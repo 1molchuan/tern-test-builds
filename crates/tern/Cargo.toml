@@ -32,6 +32,7 @@ stencil-image.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true
 stencil-lens.workspace = true
+stencil-plugins.workspace = true
 stencil-procs.workspace = true
 # Screen blocks: the screen sharing protocol and the viewer's mirror (every
 # target); the daemon hosts sessions where the platform can capture.
@@ -55,6 +56,8 @@ getrandom.workspace = true
 iroh.workspace = true
 jiff.workspace = true
 libc.workspace = true
+# Plugins' window half: Luau handlers on the UI thread (`plugins::window`).
+mlua.workspace = true
 # The file hub: hot-exit journals (deflate) and content identity (FxHash).
 miniz_oxide.workspace = true
 noq.workspace = true

@@ -1,7 +1,9 @@
 //! `tern open` from the programs this window runs itself (a headless session, a
-//! window without its daemon; see [`crate::daemon::open`]).
+//! window without its daemon), and from its daemons' panes, relayed by the
+//! daemon; see [`crate::daemon::open`].
 //!
-//! The window opens the files as its own open would ([`file::open`]) and, for
+//! The window opens the files as its own open would, plugins' routes first
+//! ([`file::open_from`]) and, for
 //! `--wait`, answers again once every block closed, telling the command about
 //! unsaved changes on the way (so a window closing mid-wait still says whether
 //! they were discarded).
@@ -9,9 +11,11 @@
 use super::{Tern, file};
 use crate::{
 	daemon::open::{Incoming, Place, Replier, Reply, Request, Watch},
+	plugins::Origin,
 	session::{
 		Pane,
 		file::{FileRef, Open, Where},
+		hosts::{self, HostId},
 	},
 };
 
@@ -35,10 +39,12 @@ struct Wait {
 }
 
 /// Opens what `tern open` asked since the last call (on the window's
-/// wake).
+/// wake): through this window's socket, then relayed by its daemons.
 pub fn poll(app: &mut Tern) {
-	for Incoming { request, mut reply } in app.session.take_opens() {
-		let blocks = match open(app, &request) {
+	let own = app.session.take_opens().into_iter().map(|i| (hosts::LOCAL, i));
+	let relayed = app.session.take_relayed_opens();
+	for (host, Incoming { request, mut reply }) in own.chain(relayed).collect::<Vec<_>>() {
+		let blocks = match open(app, &request, host) {
 			Ok(blocks) => blocks,
 			Err(error) => {
 				tracing::warn!(error = %error, "cannot open requested files");
@@ -60,11 +66,11 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Opens `request`'s files: the first beside the pane that asked (a file
-/// already open is focused instead, unless a split or tab is asked for),
-/// the rest stacked after it; the first takes focus unless it is a
-/// preview.
-fn open(app: &mut Tern, request: &Request) -> Result<Vec<u64>, String> {
+/// Opens `request`'s files on host `host`: the first beside the pane that
+/// asked (a file already open is focused instead, unless a split or tab is
+/// asked for), the rest stacked after it; the first takes focus unless it
+/// is a preview. A plugin route may open a plugin block instead.
+fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<u64>, String> {
 	let _span = tracing::debug_span!("open_request", count = request.files.len()).entered();
 	// `tern db`: a database with its command-line startup.
 	if let Some(db) = &request.database {
@@ -93,7 +99,7 @@ fn open(app: &mut Tern, request: &Request) -> Result<Vec<u64>, String> {
 	let near = request.pane.filter(|&p| app.session.pane(p).is_some());
 	let mut blocks: Vec<u64> = Vec::with_capacity(request.files.len());
 	for (n, target) in request.files.iter().enumerate() {
-		let file = FileRef::local(&target.path);
+		let file = FileRef { host, path: target.path.clone().into() };
 		let how = match (request.place, n) {
 			(Place::Preview, _) => Where::Preview,
 			(Place::Default, _) if !app.session.blocks_showing(&file).is_empty() => Where::Default,
@@ -107,7 +113,7 @@ fn open(app: &mut Tern, request: &Request) -> Result<Vec<u64>, String> {
 			app.session.focus(beside);
 		}
 		let open = Open { file, line: target.line, col: target.col, how };
-		let Some(id) = file::open(app, open) else {
+		let Some(id) = file::open_from(app, open, Origin::Cli) else {
 			return Err(format!("{} cannot open in a file block", target.path));
 		};
 		blocks.push(id);
@@ -129,10 +135,13 @@ pub fn sync(app: &mut Tern) {
 	opens.waits.retain_mut(|wait| {
 		let discarded = &mut wait.discarded;
 		wait.watches.retain_mut(|w| {
-			let shown = session
-				.pane(w.block)
-				.and_then(Pane::file)
-				.filter(|b| w.shows(&b.file.path));
+			let pane = session.pane(w.block);
+			// A plugin block a route opened instead is waited on until it
+			// closes.
+			if pane.is_some_and(|p| p.plugin.is_some()) {
+				return true;
+			}
+			let shown = pane.and_then(Pane::file).filter(|b| w.shows(&b.file.path));
 			if let Some(block) = shown {
 				w.saw(block.dirty);
 				true

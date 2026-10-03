@@ -541,6 +541,7 @@ fn label(action: &Action) -> String {
 		Action::Sqlite(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Notebook(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Board(chord) => chord.label().trim_end_matches('…').to_owned(),
+		Action::Plugin(name) => name.to_string(),
 	}
 }
 
@@ -561,6 +562,7 @@ fn hint(action: &Action) -> String {
 		Action::Sqlite(_) => "In SQLite blocks.",
 		Action::Notebook(_) => "In notebook blocks.",
 		Action::Board(_) => "In board blocks.",
+		Action::Plugin(_) => "A plugin's action.",
 		_ => "",
 	};
 	if when.is_empty() {
@@ -579,7 +581,7 @@ fn place(action: &Action) -> (usize, usize) {
 			.unwrap_or(usize::MAX)
 	};
 	match action {
-		Action::Palette => (3, 0),
+		Action::Palette | Action::Plugin(_) => (3, 0),
 		Action::Tab(_) | Action::LastTab => (0, at(Command::NextTab)),
 		Action::Focus(_) => (1, at(Command::PrevPane) + 1),
 		Action::Resize(_) => (1, at(Command::Equalize)),

@@ -105,6 +105,16 @@ message SurfaceEnv {
   bool complete = 5;
 }
 
+// A plugin block type a pane runs in place of a program (protocol 14).
+message PluginLaunch {
+  // The block type (`plugin.block`).
+  string kind = 1;
+  // Its arguments.
+  repeated string args = 2;
+  // The state its `save` last returned (JSON); unset: a fresh block.
+  optional string state = 3;
+}
+
 // How to start a pane's program.
 message Spawn {
   // The pane id (the window allocates it from its id block).
@@ -127,6 +137,9 @@ message Spawn {
   // A native prompt style by name (`PromptStyle::name`); unset: p10k draws
   // as usual. A name this build does not know is the default style.
   optional string prompt = 9;
+  // A plugin block type to run instead of a program; when set, `program`
+  // and `args` are ignored.
+  PluginLaunch plugin = 10;
 }
 
 // What a window asks the daemon.
@@ -363,6 +376,36 @@ message Request {
     uint64 id = 1;
     string exe = 2;
   }
+  // Reload every plugin; answered by `Reply.Plugins` carrying `id` (and
+  // broadcast with id 0).
+  message PluginReload {
+    uint64 id = 1;
+  }
+  // An event from a lens block's native surface (fire-and-forget).
+  message BlockEvent {
+    uint64 pane = 1;
+    // The block's surface id.
+    uint32 block = 2;
+    // The event (JSON).
+    string event = 3;
+  }
+  // Open something in a window (from a CLI client): relayed to a window
+  // that said `Opens` as `Reply.OpenCall`, answered by `Reply.Open`.
+  message Open {
+    uint64 id = 1;
+    // The request (`open::Request` JSON).
+    string request = 2;
+  }
+  // A window's answer to `Reply.OpenCall`.
+  message OpenAnswer {
+    // The daemon's call id.
+    uint64 call = 1;
+    // The answer (`open::Reply` JSON).
+    string reply = 2;
+  }
+  // This window takes relayed opens: only windows that said so get
+  // `Reply.OpenCall`s.
+  message Opens {}
 
   oneof kind {
     Hello hello = 1;
@@ -400,6 +443,12 @@ message Request {
     // encodings; a level-12 peer ignores these).
     Fs fs = 32;
     Screen screen = 33;
+    // Plugins since level 14.
+    PluginReload plugin_reload = 34;
+    BlockEvent block_event = 35;
+    Open open = 36;
+    OpenAnswer open_answer = 37;
+    Opens opens = 38;
   }
   reserved 23, 29;
 }
@@ -532,6 +581,8 @@ message Reply {
     // `wire::VERSION` as the daemon knows it: a window of a higher level
     // tells the user to restart the daemon.
     uint32 version = 7;
+    // The plugin catalog (JSON); unset from a daemon before level 14.
+    optional string plugins = 8;
   }
   // A pane's screen for a fresh `cols`×`rows` screen.
   message Snapshot {
@@ -663,6 +714,35 @@ message Reply {
     // (`stencil_screen::proto::Event`).
     bytes event = 2;
   }
+  // The plugin catalog (JSON): the answer to `Request.PluginReload`, or
+  // with id 0 the broadcast after any reload.
+  message Plugins {
+    uint64 id = 1;
+    string catalog = 2;
+  }
+  // A lens block's native view after a block event (unset: none).
+  message LensView {
+    uint64 pane = 1;
+    uint32 block = 2;
+    optional string view = 3;
+  }
+  // Effects a plugin asks of this window (JSON list).
+  message Effects {
+    string effects = 1;
+  }
+  // An open for this window to run and answer with `Request.OpenAnswer`
+  // carrying `call`.
+  message OpenCall {
+    uint64 call = 1;
+    // The request (`open::Request` JSON).
+    string request = 2;
+  }
+  // The answer to `Request.Open`.
+  message Open {
+    uint64 id = 1;
+    // The answer (`open::Reply` JSON).
+    string reply = 2;
+  }
 
   oneof kind {
     Welcome welcome = 1;
@@ -689,6 +769,12 @@ message Reply {
     // encodings; a level-12 peer ignores these).
     Fs fs = 22;
     Screen screen = 23;
+    // Plugins since level 14.
+    Plugins plugins = 24;
+    LensView lens_view = 25;
+    Effects effects = 26;
+    OpenCall open_call = 27;
+    Open open = 28;
   }
   reserved 17, 21;
 }
@@ -728,6 +814,8 @@ message PaneState {
   // protobuf (`stencil_term::Screen::save_history`); a level-12 daemon
   // wrote `TSH3`, which `stencil_term::Screen::restore_history` also reads.
   bytes history = 15;
+  // The plugin block type it runs instead of a program, with its state.
+  PluginLaunch plugin = 16;
 }
 
 // What the daemon keeps on disk so that a daemon started after it crashed

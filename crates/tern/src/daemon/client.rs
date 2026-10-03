@@ -107,6 +107,8 @@ pub struct Welcome {
 	pub build:    Option<String>,
 	/// The daemon's protocol level ([`wire::VERSION`] of its build).
 	pub version:  u32,
+	/// The daemon's plugin catalog (JSON); `None` before protocol 14.
+	pub plugins:  Option<String>,
 }
 
 /// An older build's daemon holds the socket: it hung up on the hello
@@ -204,6 +206,28 @@ pub enum Update {
 		json: String,
 		/// The connection it came over ([`Client::conn_id`]).
 		conn: u64,
+	},
+	/// The daemon's plugin catalog (JSON) after a reload.
+	Plugins(String),
+	/// A lens block's native view after a block event
+	/// ([`Client::block_event`]).
+	LensView {
+		/// The pane.
+		pane:  u64,
+		/// The block's surface id.
+		block: u32,
+		/// The view (JSON); `None`: none.
+		view:  Option<String>,
+	},
+	/// Effects a plugin asks of this window (JSON list).
+	Effects(String),
+	/// An open for this window to run ([`Client::take_opens`]): answer it
+	/// with [`Client::answer_open`] under `call`.
+	OpenCall {
+		/// The daemon's call id.
+		call:    u64,
+		/// The request (`open::Request` JSON).
+		request: String,
 	},
 	/// The connection is gone for good: the local daemon died, or a remote
 	/// link gave up (after [`LinkState::Failed`]).
@@ -482,15 +506,25 @@ impl Shared {
 				}
 			},
 			Reply::KeepOpen { pane, on } => self.keep(pane, on),
+			Reply::Plugins { id: 0, catalog } => self.push(Update::Plugins(catalog)),
 			Reply::Inspect { id, .. }
 			| Reply::Process { id, .. }
 			| Reply::Capture { id, .. }
 			| Reply::Waited { id, .. }
 			| Reply::Error { id, .. }
-			| Reply::Browser { id, .. } => {
+			| Reply::Browser { id, .. }
+			| Reply::Plugins { id, .. } => {
 				let answer = self.answers.lock().remove(&id);
 				if let Some(answer) = answer {
 					let _ = answer.send(reply);
+				}
+			},
+			// A relayed open answers more than once: its [`RelayedOpen`]
+			// forgets the call.
+			Reply::Open { id, .. } => {
+				let mut answers = self.answers.lock();
+				if answers.get(&id).is_some_and(|a| a.send(reply).is_err()) {
+					answers.remove(&id);
 				}
 			},
 			Reply::Event(event) => {
@@ -521,6 +555,9 @@ impl Shared {
 				let conn = self.conn.load(Ordering::Relaxed);
 				self.push(Update::BrowserCall { call, json, conn });
 			},
+			Reply::LensView { pane, block, view } => self.push(Update::LensView { pane, block, view }),
+			Reply::Effects { effects } => self.push(Update::Effects(effects)),
+			Reply::OpenCall { call, request } => self.push(Update::OpenCall { call, request }),
 			Reply::Welcome { .. } | Reply::Identity(_) => {},
 		}
 	}
@@ -738,13 +775,14 @@ impl Client {
 		Ok((client, welcome, Restart::Restored))
 	}
 
-	/// Has the daemon become `exe` in place ([`Request::Upgrade`]): done
-	/// once it closes this connection without answering.
+	/// Has the daemon become `exe` in place ([`Request::Upgrade`]; this
+	/// client must be a window on its machine): done once it closes this
+	/// connection without answering.
 	///
 	/// # Errors
 	/// When it answers why it cannot, or does not close within [`UPGRADE`].
 	#[cfg(not(target_arch = "wasm32"))]
-	fn upgrade(&self, exe: &Path) -> io::Result<()> {
+	pub(in crate::daemon) fn upgrade(&self, exe: &Path) -> io::Result<()> {
 		let exe = exe.to_string_lossy().into_owned();
 		match self.ask(|id| Request::Upgrade { id, exe }, Some(UPGRADE)) {
 			Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => Ok(()),
@@ -827,7 +865,21 @@ impl Client {
 			kind = ?kind
 		)
 		.entered();
-		let mut stream = transport::connect(socket)?;
+		Self::over(transport::connect(socket)?, kind, window)
+	}
+
+	/// [`Client::connect_as`] over `stream`, already connected to the
+	/// daemon (the network service's login helper checks whose daemon it is
+	/// first).
+	///
+	/// # Errors
+	/// As [`Client::connect_as`], once connected.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(in crate::daemon) fn over(
+		mut stream: Stream,
+		kind: ClientKind,
+		window: &str,
+	) -> io::Result<(Self, Welcome)> {
 		// Asked now: macOS no longer says once a refusing daemon hangs up.
 		let peer = transport::peer_pid(&stream).ok();
 		stream.set_read_timeout(Some(HANDSHAKE))?;
@@ -860,7 +912,8 @@ impl Client {
 			Err(error) => return Err(error),
 		};
 		let first = Reply::decode(Bytes::from(first)).map_err(malformed)?;
-		let Reply::Welcome { ids, layout, panes, identity, conn, build, version } = first else {
+		let Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins } = first
+		else {
 			return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
 		};
 		let shared = Arc::new(Shared::new(Box::new(Socket(Mutex::new(stream.try_clone()?)))));
@@ -897,7 +950,7 @@ impl Client {
 					reader.wake();
 				}
 			})?;
-		Ok((Self { shared }, Welcome { ids, layout, identity, conn, build, version }))
+		Ok((Self { shared }, Welcome { ids, layout, identity, conn, build, version, plugins }))
 	}
 
 	/// This connection's id at the daemon: the `conn` of its entry in
@@ -1110,6 +1163,54 @@ impl Client {
 		self.shared.send(&Request::Browsers);
 	}
 
+	/// Sends pane `pane`'s lens block `block` the event `event` (JSON) from
+	/// its native surface; the new view arrives as [`Update::LensView`].
+	pub fn block_event(&self, pane: u64, block: u32, event: String) {
+		self.shared.send(&Request::BlockEvent { pane, block, event });
+	}
+
+	/// Asks the daemon to reload every plugin ([`Request::PluginReload`]);
+	/// the new catalog arrives as [`Update::Plugins`].
+	pub fn reload_plugins(&self) {
+		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
+		self.shared.send(&Request::PluginReload { id });
+	}
+
+	/// Asks the daemon to reload every plugin ([`Request::PluginReload`])
+	/// and waits at most `timeout` for the new catalog (JSON).
+	///
+	/// # Errors
+	/// When the time runs out or the connection drops.
+	pub fn reload_plugins_and_wait(&self, timeout: Duration) -> io::Result<String> {
+		match self.ask(|id| Request::PluginReload { id }, Some(timeout))? {
+			Reply::Plugins { catalog, .. } => Ok(catalog),
+			_ => Err(unexpected()),
+		}
+	}
+
+	/// Tells the daemon this window takes relayed opens ([`Request::Opens`]):
+	/// only then does it get [`Update::OpenCall`]s.
+	pub fn take_opens(&self) {
+		self.shared.send(&Request::Opens);
+	}
+
+	/// Answers the open the daemon relayed as call `call`
+	/// ([`Update::OpenCall`]) with `reply` (`open::Reply` JSON).
+	pub fn answer_open(&self, call: u64, reply: String) {
+		self.shared.send(&Request::OpenAnswer { call, reply });
+	}
+
+	/// Has the daemon relay the open `request` (`open::Request` JSON) to a
+	/// window that takes opens ([`Request::Open`]); its answers arrive on
+	/// the returned [`RelayedOpen`].
+	pub fn relay_open(&self, request: String) -> RelayedOpen {
+		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
+		let (tx, rx) = kanal::unbounded();
+		self.shared.answers.lock().insert(id, tx);
+		self.shared.send(&Request::Open { id, request });
+		RelayedOpen { id, rx, shared: Arc::clone(&self.shared) }
+	}
+
 	/// Whether `other` is this very connection (clones share it).
 	pub fn same(&self, other: &Self) -> bool {
 		Arc::ptr_eq(&self.shared, &other.shared)
@@ -1263,6 +1364,39 @@ impl Client {
 /// An answer of another kind than the question's.
 fn unexpected() -> io::Error {
 	io::Error::new(io::ErrorKind::InvalidData, "the session daemon answered another question")
+}
+
+/// The answers to a [`Client::relay_open`], as the window sends them;
+/// dropping it stops listening.
+pub struct RelayedOpen {
+	/// The request's id.
+	id:     u64,
+	/// Where its answers arrive.
+	rx:     Receiver<Reply>,
+	/// The connection, to forget the call on drop.
+	shared: Arc<Shared>,
+}
+
+impl RelayedOpen {
+	/// The next answer (`open::Reply` JSON, or `{"unrouted":true}` when no
+	/// window takes opens), waiting as long as it takes; `None` once the
+	/// connection is gone or the daemon refused the request.
+	pub fn recv(&self) -> Option<String> {
+		match self.rx.recv().ok()? {
+			Reply::Open { reply, .. } => Some(reply),
+			Reply::Error { error, .. } => {
+				tracing::warn!(error = %error, "the daemon refused a relayed open");
+				None
+			},
+			_ => None,
+		}
+	}
+}
+
+impl Drop for RelayedOpen {
+	fn drop(&mut self) {
+		self.shared.answers.lock().remove(&self.id);
+	}
 }
 
 /// The events a [`Client::subscribe`] asked for, as they arrive; dropping

@@ -1,0 +1,39 @@
+[package]
+name = "stencil-plugins"
+description = "Tern plugins: plugin.toml packages, the catalog every replica shares, Luau VMs with the tern API, and the host runtime that runs plugin blocks and command lenses on worker threads."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+stencil-lens.workspace = true
+stencil-term.workspace = true
+tracing.workspace = true
+
+# The VM and the shared `tern` API: desktop and iOS (mlua has no
+# wasm32-unknown-unknown backend).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mlua.workspace = true
+parking_lot.workspace = true
+stencil-platform.workspace = true
+stencil-surface.workspace = true
+toml.workspace = true
+
+# Native codegen where executable memory is allowed: the workspace's one
+# member-selected dependency feature (iOS forbids JIT, so it runs the
+# interpreter).
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+mlua = { workspace = true, features = ["luau-jit"] }
+# Plugin blocks' TSP blobs: base64 bodies named by their SHA-256.
+base64.workspace = true
+kanal.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

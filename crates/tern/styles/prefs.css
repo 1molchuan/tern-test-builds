@@ -272,6 +272,28 @@ html.lay-tiles .tn-stage > .pf {
 		user-select: text;
 	}
 }
+/* Plugins page: a plugin's status badge beside its switch */
+.tn-pf-badge {
+	height: 20px;
+	padding: 0 8px;
+	border-radius: 999px;
+	display: inline-flex;
+	align-items: center;
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--t3);
+	background: var(--chip-bg);
+	&.ok {
+		color: var(--ok);
+	}
+	&.bad {
+		color: var(--bad);
+	}
+}
+.tn-pf-in {
+	flex: 1;
+	min-width: 0;
+}
 .tn-pf-val {
 	flex: 1;
 	display: flex;

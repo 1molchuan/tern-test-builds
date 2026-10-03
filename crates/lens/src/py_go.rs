@@ -1529,9 +1529,9 @@ mod tests {
 	use crate::testing::{find, view};
 
 	/// The lens id this family opens for `line`, bypassing the other families.
-	fn id(line: &str) -> Option<&'static str> {
+	fn id(line: &str) -> Option<String> {
 		let run = Invocation { line, typed: line, cwd: Some(Path::new("/tmp")) };
-		open(&Command::parse(&run)?).map(|l| l.id())
+		open(&Command::parse(&run)?).map(|l| l.id().to_owned())
 	}
 
 	/// The final view of `line` over `fixture`.
@@ -1562,28 +1562,28 @@ mod tests {
 
 	#[test]
 	fn recognizes_commands_and_declines_non_runs() {
-		assert_eq!(id("pytest -q tests"), Some("py.test"));
-		assert_eq!(id("python3 -m pytest -x"), Some("py.test"));
-		assert_eq!(id("python3.12 -u -m pytest"), Some("py.test"));
-		assert_eq!(id("pytest --version"), None);
-		assert_eq!(id("python -m pytest --collect-only"), None);
-		assert_eq!(id("python script.py -m pytest"), None);
-		assert_eq!(id("pip list"), Some("py.pkg"));
-		assert_eq!(id("pip3 list --format=json"), None);
-		assert_eq!(id("python -m pip install requests"), Some("py.pkg"));
-		assert_eq!(id("pip --version"), None);
-		assert_eq!(id("uv pip list"), Some("py.pkg"));
-		assert_eq!(id("uv --directory app tree"), Some("py.pkg"));
-		assert_eq!(id("uv run pytest"), None);
-		assert_eq!(id("ruff check src"), Some("py.lint"));
-		assert_eq!(id("ruff format"), None);
-		assert_eq!(id("mypy app.py"), Some("py.lint"));
-		assert_eq!(id("go test ./..."), Some("go.test"));
-		assert_eq!(id("go test -json ./..."), None);
-		assert_eq!(id("go -C svc build ./..."), Some("go.build"));
-		assert_eq!(id("go mod tidy"), Some("go.build"));
-		assert_eq!(id("go mod download"), None);
-		assert_eq!(id("go run ."), None);
+		assert_eq!(id("pytest -q tests").as_deref(), Some("py.test"));
+		assert_eq!(id("python3 -m pytest -x").as_deref(), Some("py.test"));
+		assert_eq!(id("python3.12 -u -m pytest").as_deref(), Some("py.test"));
+		assert_eq!(id("pytest --version").as_deref(), None);
+		assert_eq!(id("python -m pytest --collect-only").as_deref(), None);
+		assert_eq!(id("python script.py -m pytest").as_deref(), None);
+		assert_eq!(id("pip list").as_deref(), Some("py.pkg"));
+		assert_eq!(id("pip3 list --format=json").as_deref(), None);
+		assert_eq!(id("python -m pip install requests").as_deref(), Some("py.pkg"));
+		assert_eq!(id("pip --version").as_deref(), None);
+		assert_eq!(id("uv pip list").as_deref(), Some("py.pkg"));
+		assert_eq!(id("uv --directory app tree").as_deref(), Some("py.pkg"));
+		assert_eq!(id("uv run pytest").as_deref(), None);
+		assert_eq!(id("ruff check src").as_deref(), Some("py.lint"));
+		assert_eq!(id("ruff format").as_deref(), None);
+		assert_eq!(id("mypy app.py").as_deref(), Some("py.lint"));
+		assert_eq!(id("go test ./...").as_deref(), Some("go.test"));
+		assert_eq!(id("go test -json ./...").as_deref(), None);
+		assert_eq!(id("go -C svc build ./...").as_deref(), Some("go.build"));
+		assert_eq!(id("go mod tidy").as_deref(), Some("go.build"));
+		assert_eq!(id("go mod download").as_deref(), None);
+		assert_eq!(id("go run .").as_deref(), None);
 	}
 
 	#[test]

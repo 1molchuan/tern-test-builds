@@ -883,7 +883,7 @@ fn owner_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 			let Some(m) = fuzzy(query, &label) else {
 				continue;
 			};
-			let icon = p.body.icon();
+			let icon = p.icon();
 			out.push(Row {
 				pick: Pick::Block(id),
 				group: if Some(i) == own {

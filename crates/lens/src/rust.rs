@@ -1810,22 +1810,22 @@ mod tests {
 
 	#[test]
 	fn recognizes_build_runs_and_declines_machine_output() {
-		assert_eq!(recognize("cargo build"), Some("rust.cargo"));
-		assert_eq!(recognize("cango +nightly c -p stencil-color"), Some("rust.cargo"));
-		assert_eq!(recognize("cargo run -- --help"), Some("rust.cargo"));
-		assert_eq!(recognize("cargo t -p foo"), Some("rust.test"));
-		assert_eq!(recognize("cargo nextest run --no-fail-fast"), Some("rust.test"));
-		assert_eq!(recognize("cargo build --message-format=json"), None);
-		assert_eq!(recognize("cargo check --message-format json-diagnostic-rendered-ansi"), None);
-		assert_eq!(recognize("cargo nextest list"), None);
-		assert_eq!(recognize("gcc-13 -Wall -shared -o x.so x.c"), Some("build.diag"));
-		assert_eq!(recognize("rustc --print cfg"), None);
-		assert_eq!(recognize("just -l"), Some("build.make"));
-		assert_eq!(recognize("cmake --build build"), Some("build.make"));
-		assert_eq!(recognize("cmake -S . -B build"), None);
-		assert_eq!(recognize("swift test"), Some("build.swift"));
-		assert_eq!(recognize("swift package init"), None);
-		assert_eq!(recognize("xcodebuild -list"), None);
+		assert_eq!(recognize("cargo build").as_deref(), Some("rust.cargo"));
+		assert_eq!(recognize("cango +nightly c -p stencil-color").as_deref(), Some("rust.cargo"));
+		assert_eq!(recognize("cargo run -- --help").as_deref(), Some("rust.cargo"));
+		assert_eq!(recognize("cargo t -p foo").as_deref(), Some("rust.test"));
+		assert_eq!(recognize("cargo nextest run --no-fail-fast").as_deref(), Some("rust.test"));
+		assert_eq!(recognize("cargo build --message-format=json").as_deref(), None);
+		assert_eq!(recognize("cargo check --message-format json-diagnostic-rendered-ansi").as_deref(), None);
+		assert_eq!(recognize("cargo nextest list").as_deref(), None);
+		assert_eq!(recognize("gcc-13 -Wall -shared -o x.so x.c").as_deref(), Some("build.diag"));
+		assert_eq!(recognize("rustc --print cfg").as_deref(), None);
+		assert_eq!(recognize("just -l").as_deref(), Some("build.make"));
+		assert_eq!(recognize("cmake --build build").as_deref(), Some("build.make"));
+		assert_eq!(recognize("cmake -S . -B build").as_deref(), None);
+		assert_eq!(recognize("swift test").as_deref(), Some("build.swift"));
+		assert_eq!(recognize("swift package init").as_deref(), None);
+		assert_eq!(recognize("xcodebuild -list").as_deref(), None);
 	}
 
 	#[test]

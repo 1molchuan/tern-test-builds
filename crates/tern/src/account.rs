@@ -25,6 +25,12 @@
 //! `invalid_grant` deletes the blob, and network or server errors keep the
 //! session (offline never locks anyone out) until the next launch.
 //!
+//! A Tern with no browser that could reach a loopback redirect (`tern
+//! remote update` on a server, over SSH) signs in with a device code
+//! instead ([`device_code`], [`device_token`]): a browser anywhere confirms
+//! the code, and the access token that comes back is used once and kept
+//! nowhere.
+//!
 //! Stencil services (the updater's `build.stencil.so`) take an access
 //! token: [`Access::token`] asks the worker for one, which it gets by the
 //! same refresh (reporting its [`Check`] like a launch check). Every window
@@ -65,6 +71,12 @@ pub const CLIENT_ID: &str = "tern";
 
 /// The scopes Tern asks for, space-separated.
 pub const SCOPE: &str = "openid profile email offline_access";
+
+/// The device authorization grant's `grant_type` (RFC 8628).
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// How much longer each poll waits after the issuer says `slow_down`.
+const SLOW_DOWN: Duration = Duration::from_secs(5);
 
 /// The secret store account holding the [`Stored`] blob.
 pub const SECRET_ACCOUNT: &str = "stencil-account";
@@ -372,7 +384,12 @@ fn token_request(origin: &str, form: &[(&str, &str)]) -> Result<Tokens, TokenErr
 	if !(200..300).contains(&status) {
 		return Err(classify(status, &body));
 	}
-	let json: Value = serde_json::from_slice(&body)
+	tokens(&body)
+}
+
+/// The tokens of a successful token response.
+fn tokens(body: &[u8]) -> Result<Tokens, TokenError> {
+	let json: Value = serde_json::from_slice(body)
 		.map_err(|e| TokenError::Transient(format!("The token answer is not JSON: {e}")))?;
 	let text = |key: &str| {
 		json
@@ -424,6 +441,103 @@ pub fn revoke(origin: &str, refresh_token: &str) {
 	if post(origin, "/oauth/revoke", &[("token", refresh_token), ("client_id", CLIENT_ID)]).is_err()
 	{
 		tracing::warn!("account revocation unavailable");
+	}
+}
+
+// ------------------------------------------------------------- device code
+
+/// A device-code sign-in under way ([`device_code`]): the code a person
+/// confirms in a browser, and what [`device_token`] polls with.
+#[derive(Clone, Debug)]
+pub struct DeviceCode {
+	/// The code to confirm (`BCDF-GHJK`).
+	pub user_code:  String,
+	/// The issuer's page that takes it, the code filled in.
+	pub verify_url: String,
+	/// What the token requests name it by (`device_code`).
+	code:           String,
+	/// The wait between polls the issuer asked for.
+	interval:       Duration,
+	/// When the code expires.
+	expires:        Instant,
+}
+
+/// Starts a device-code sign-in at `origin` (RFC 8628) for an access token
+/// alone: no refresh token, so nothing to store.
+///
+/// # Errors
+/// The issuer is unreachable, refuses (an issuer that predates device codes
+/// for Tern answers `unauthorized_client`) or answers incompletely.
+pub fn device_code(origin: &str) -> Result<DeviceCode, String> {
+	let _span = tracing::debug_span!("account_device_code").entered();
+	let (status, body) = post(origin, "/oauth/device_authorization", &[
+		("client_id", CLIENT_ID),
+		("scope", "openid"),
+	])?;
+	if !(200..300).contains(&status) {
+		return Err(classify(status, &body).message().to_owned());
+	}
+	let json: Value = serde_json::from_slice(&body)
+		.map_err(|e| format!("The device authorization answer is not JSON: {e}"))?;
+	let text = |key: &str| {
+		json
+			.get(key)
+			.and_then(Value::as_str)
+			.filter(|t| !t.is_empty())
+			.map(str::to_owned)
+	};
+	let secs = |key: &str, default: u64| {
+		Duration::from_secs(json.get(key).and_then(Value::as_u64).unwrap_or(default))
+	};
+	let verify_url = text("verification_uri_complete").or_else(|| text("verification_uri"));
+	let (Some(device_code), Some(user_code), Some(verify_url)) =
+		(text("device_code"), text("user_code"), verify_url)
+	else {
+		return Err(String::from("The sign-in server's device authorization is incomplete."));
+	};
+	Ok(DeviceCode {
+		user_code,
+		verify_url,
+		code: device_code,
+		interval: secs("interval", 5),
+		expires: Instant::now() + secs("expires_in", 900),
+	})
+}
+
+/// Waits until someone confirms `code` at `origin`, polling as often as the
+/// issuer allows: the tokens (an access token, no refresh token).
+///
+/// # Errors
+/// [`TokenError::Denied`]: the code was refused, or the account has no Tern
+/// access; [`TokenError::Invalid`]: it expired unconfirmed;
+/// [`TokenError::Transient`]: the network or the server.
+pub fn device_token(origin: &str, code: &DeviceCode) -> Result<Tokens, TokenError> {
+	let _span = tracing::debug_span!("account_device_token").entered();
+	let expired = || TokenError::Invalid(String::from("The code expired before it was confirmed."));
+	let mut interval = code.interval;
+	loop {
+		std::thread::sleep(interval);
+		if Instant::now() >= code.expires {
+			return Err(expired());
+		}
+		let (status, body) = post(origin, "/oauth/token", &[
+			("grant_type", DEVICE_GRANT),
+			("device_code", &code.code),
+			("client_id", CLIENT_ID),
+		])
+		.map_err(TokenError::Transient)?;
+		if (200..300).contains(&status) {
+			return tokens(&body);
+		}
+		let error = serde_json::from_slice::<Value>(&body)
+			.ok()
+			.and_then(|json| json.get("error")?.as_str().map(str::to_owned));
+		match error.as_deref() {
+			Some("authorization_pending") => {},
+			Some("slow_down") => interval += SLOW_DOWN,
+			Some("expired_token") => return Err(expired()),
+			_ => return Err(classify(status, &body)),
+		}
 	}
 }
 

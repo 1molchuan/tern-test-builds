@@ -708,7 +708,7 @@ mod tests {
 			("jj --no-pager diff --git", "jj.diff"),
 			("jj log -r ::@", "jj.log"),
 		] {
-			assert_eq!(open(&cmd(line)).map(|l| l.id()), Some(id), "{line}");
+			assert_eq!(open(&cmd(line)).map(|l| l.id().to_owned()).as_deref(), Some(id), "{line}");
 		}
 	}
 

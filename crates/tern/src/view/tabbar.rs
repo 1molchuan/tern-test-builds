@@ -122,6 +122,8 @@ pub struct Status {
 	pub lines:   usize,
 	/// Grid size.
 	pub size:    (u16, u16),
+	/// The plugins' segments (`tern.chrome.status`), after the size.
+	pub plugin:  Vec<crate::plugins::Segment>,
 }
 
 /// One mounted tab button and the parts [`fill`] changes in place.
@@ -172,6 +174,8 @@ pub struct Tabbar {
 	lines:  NodeId,
 	/// `#statusline` grid size.
 	size:   NodeId,
+	/// `#statusline` plugin segments.
+	plugin: NodeId,
 	/// Tabs last shown.
 	shown:  Option<Vec<TabRow>>,
 	/// Status last shown.
@@ -188,8 +192,10 @@ pub struct Tabbar {
 	nums:   bool,
 }
 
-/// The current space's tabs' rows, in tab order.
-pub fn tab_rows(s: &Session) -> Vec<TabRow> {
+/// The current space's tabs' rows, in tab order; a plugin's
+/// `tern.chrome.tab_title` titles them where it gives one.
+pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
+	let retitle = plugins.formatters().tab;
 	s.space_tabs(s.space)
 		.into_iter()
 		.map(|i| {
@@ -199,14 +205,19 @@ pub fn tab_rows(s: &Session) -> Vec<TabRow> {
 				.pane(t.focus)
 				.map(|p| display_path(&p.cwd))
 				.unwrap_or_default();
+			let title = retitle
+				.then(|| plugins.tab_title(&crate::plugins::TabInput::of(s, t)))
+				.flatten();
 			TabRow {
 				id: t.id,
 				index: i,
-				title: if s.settings.layout == Layout::Studio {
-					s.tab_caption(t)
-				} else {
-					s.tab_title(t)
-				},
+				title: title.unwrap_or_else(|| {
+					if s.settings.layout == Layout::Studio {
+						s.tab_caption(t)
+					} else {
+						s.tab_title(t)
+					}
+				}),
 				color: t.color,
 				sub: if panes > 1 {
 					format!("{cwd} · {panes} panes")
@@ -461,6 +472,7 @@ pub fn mount(app: &mut Tern) {
 			<span class="tb-sp"/>
 			<span ref=lines class="sl-n" title="Scrollback"/>
 			<span ref=size class="sl-n" title="Columns × rows"/>
+			<span ref=plugin class="sl-plugins"/>
 		</footer>
 	);
 	tabdrag::attach(ui, r.tabs, List::Bar);
@@ -478,6 +490,7 @@ pub fn mount(app: &mut Tern) {
 		run: s.run,
 		lines: s.lines,
 		size: s.size,
+		plugin: s.plugin,
 		..Tabbar::default()
 	};
 	super::inbox::badge(app, r.inner, None);
@@ -538,7 +551,9 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	if ev.key != Some(Key::Escape)
-		&& let Some(index) = tab_rows(&app.session).get(at).map(|r| r.index)
+		&& let Some(index) = tab_rows(&app.session, &app.plugins)
+			.get(at)
+			.map(|r| r.index)
 	{
 		app.session.select_tab(index);
 		app.render();
@@ -550,7 +565,7 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 /// Syncs the tabs and the status line.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_sync").entered();
-	let rows = tab_rows(&app.session);
+	let rows = tab_rows(&app.session, &app.plugins);
 	if app.tabbar.shown.as_ref() != Some(&rows) {
 		let before = app.tabbar.shown.take();
 		if before.as_ref().is_none_or(|old| old.len() != rows.len()) {
@@ -577,7 +592,7 @@ pub fn sync_line(app: &mut Tern) {
 		}
 		return;
 	}
-	let status = status(&app.session);
+	let status = status(&app.session, &app.plugins);
 	if app.tabbar.status.as_ref() != Some(&status) || app.tabbar.facts.is_some() {
 		app.tabbar.facts = None;
 		sync_status(app, &status);
@@ -653,9 +668,14 @@ fn set_typing(app: &mut Tern, on: bool) {
 	}
 }
 
-/// The focused pane's status.
-pub fn status(s: &Session) -> Status {
+/// The focused pane's status, with the plugins' segments for it.
+pub fn status(s: &Session, plugins: &crate::plugins::Window) -> Status {
 	s.focused().map_or_else(Status::default, |p| Status {
+		plugin:  if plugins.formatters().status {
+			plugins.status(&crate::plugins::PaneInput::of(p))
+		} else {
+			Vec::new()
+		},
 		cwd:     display_path(&p.cwd),
 		git:     s.git_of(p.id).cloned(),
 		running: p
@@ -1092,4 +1112,44 @@ fn sync_status(app: &mut Tern, s: &Status) {
 		String::new()
 	};
 	ui.set_text(size, &grid);
+	sync_segments(app, &s.plugin);
+}
+
+/// Rebuilds the plugins' status segments: `.sl-plugin` spans (with
+/// `data-plugin` and `data-tone`), a click running a segment's command.
+fn sync_segments(app: &mut Tern, segments: &[crate::plugins::Segment]) {
+	let host = app.tabbar.plugin;
+	let ui = &mut app.ui;
+	ui.clear_children(host);
+	for segment in segments {
+		let span = ui!(ui, host => <span class="sl-plugin" data-plugin={segment.plugin.clone()}/>).root;
+		if let Some(tone) = &segment.tone {
+			ui.set_attr(span, "data-tone", tone.clone());
+		}
+		if let Some(icon) = segment
+			.icon
+			.as_deref()
+			.and_then(stencil_surface::icons::named)
+		{
+			icon.mount(ui, span);
+		}
+		ui.append_text(span, &segment.text);
+		let Some(command) = &segment.command else {
+			continue;
+		};
+		let action = command.parse::<keymap::Action>();
+		ui.add_class(span, "on");
+		ui.set_attr(span, "role", "button");
+		ui.set_attr(span, "title", command.clone());
+		let command = command.clone();
+		ui.on(span, EventKind::Click, move |app: &mut Tern, _| match action.clone() {
+			Ok(action) => super::keys::run(app, action),
+			Err(err) => stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				"A status segment's command is unknown",
+				&format!("{command}: {err}"),
+			),
+		});
+	}
 }

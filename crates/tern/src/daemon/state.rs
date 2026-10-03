@@ -651,6 +651,7 @@ mod tests {
 			prompt:           None,
 			screen:           Bytes::from(screen.save()),
 			history:          Bytes::from(screen.save_history()),
+			plugin:           None,
 		}
 	}
 

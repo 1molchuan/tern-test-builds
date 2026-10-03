@@ -43,13 +43,15 @@ use crate::{
 /// [`Reply::History`], [`PaneState`]) — the Files and screen sharing ones on
 /// new `oneof` numbers so that a level-12 peer ignores them instead of
 /// failing on them; the remote handshake's own version
-/// (`remote::proto::VERSION`) is separate.
+/// (`remote::proto::VERSION`) is separate. 14: plugins ([`PluginLaunch`],
+/// [`Reply::Welcome`]'s `plugins`, [`Request::PluginReload`],
+/// [`Request::BlockEvent`], the open relay and their replies).
 ///
 /// Bumped when a message, a field or a value is added, never a gate: peers
 /// of different levels serve each other, skipping what they do not know
 /// (the compatibility notes in `proto/daemon.proto`), and a window compares
 /// the daemon's to tell the user it is behind.
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -329,6 +331,51 @@ pub enum Request {
 		/// The executable to become.
 		exe: String,
 	},
+	/// Reload every plugin; [`Reply::Plugins`] answers `id` (and is
+	/// broadcast with id 0).
+	PluginReload {
+		/// The question's id.
+		id: u64,
+	},
+	/// An event from a lens block's native surface (fire-and-forget).
+	BlockEvent {
+		/// The pane.
+		pane:  u64,
+		/// The block's surface id.
+		block: u32,
+		/// The event (JSON).
+		event: String,
+	},
+	/// Open something in a window (from a CLI client): relayed to a window
+	/// that sent [`Request::Opens`] as [`Reply::OpenCall`], answered by
+	/// [`Reply::Open`] carrying `id`.
+	Open {
+		/// The client's id for the answer.
+		id:      u64,
+		/// The request (`open::Request` JSON).
+		request: String,
+	},
+	/// A window's answer to [`Reply::OpenCall`] `call`.
+	OpenAnswer {
+		/// The daemon's call id.
+		call:  u64,
+		/// The answer (`open::Reply` JSON).
+		reply: String,
+	},
+	/// This window takes relayed opens: only windows that said so get
+	/// [`Reply::OpenCall`]s.
+	Opens,
+}
+
+/// A plugin block type a pane runs in place of a program.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginLaunch {
+	/// The block type.
+	pub kind:  String,
+	/// Its arguments.
+	pub args:  Vec<String>,
+	/// The state its `save` last returned (JSON); `None`: a fresh block.
+	pub state: Option<String>,
 }
 
 /// What connects to the daemon.
@@ -759,6 +806,9 @@ pub struct Spawn {
 	/// in this look (the window's Native prompt setting); `None`: p10k draws
 	/// as usual.
 	pub prompt:    Option<PromptStyle>,
+	/// A plugin block type to run instead of a program; when set,
+	/// `program` and `args` are ignored.
+	pub plugin:    Option<PluginLaunch>,
 }
 
 /// What the daemon tells a window (not `Eq`: [`Reply::Fs`] events carry
@@ -789,6 +839,8 @@ pub enum Reply {
 		/// [`VERSION`] as the daemon knows it: a window of a higher level
 		/// tells the user to restart the daemon.
 		version:  u32,
+		/// The plugin catalog (JSON); `None` from a daemon before level 14.
+		plugins:  Option<String>,
 	},
 	/// Pane `pane`'s screen for a fresh `cols`×`rows` screen
 	/// (`stencil_term::Screen::save`).
@@ -928,6 +980,43 @@ pub enum Reply {
 		id:    u64,
 		/// The host's event.
 		event: stencil_screen::proto::Event,
+	},
+	/// The plugin catalog (JSON): the answer to [`Request::PluginReload`]
+	/// `id`, or with id 0 the broadcast after any reload.
+	Plugins {
+		/// The request (0: the broadcast).
+		id:      u64,
+		/// The catalog.
+		catalog: String,
+	},
+	/// A lens block's native view after a block event.
+	LensView {
+		/// The pane.
+		pane:  u64,
+		/// The block's surface id.
+		block: u32,
+		/// The view (JSON); `None`: none.
+		view:  Option<String>,
+	},
+	/// Effects a plugin asks of this window (JSON list).
+	Effects {
+		/// The effects.
+		effects: String,
+	},
+	/// An open for this window to run and answer with
+	/// [`Request::OpenAnswer`] carrying `call`.
+	OpenCall {
+		/// The daemon's call id.
+		call:    u64,
+		/// The request (`open::Request` JSON).
+		request: String,
+	},
+	/// The answer to [`Request::Open`] `id`.
+	Open {
+		/// The request.
+		id:    u64,
+		/// The answer (`open::Reply` JSON).
+		reply: String,
 	},
 }
 
@@ -1087,6 +1176,8 @@ pub struct PaneState {
 	/// Its scrollback at `cols` (`stencil_term::Screen::save_history`; empty:
 	/// none).
 	pub history:          Bytes,
+	/// The plugin block type it runs instead of a program, with its state.
+	pub plugin:           Option<PluginLaunch>,
 }
 
 impl State {
@@ -1386,6 +1477,19 @@ impl From<pb::SurfaceEnv> for SurfaceEnv {
 	}
 }
 
+impl From<&PluginLaunch> for pb::PluginLaunch {
+	fn from(launch: &PluginLaunch) -> Self {
+		Self { kind: launch.kind.clone(), args: launch.args.clone(), state: launch.state.clone() }
+	}
+}
+
+impl From<pb::PluginLaunch> for PluginLaunch {
+	fn from(pb: pb::PluginLaunch) -> Self {
+		let pb::PluginLaunch { kind, args, state } = pb;
+		Self { kind, args, state }
+	}
+}
+
 impl From<&Spawn> for pb::Spawn {
 	fn from(spawn: &Spawn) -> Self {
 		Self {
@@ -1398,6 +1502,7 @@ impl From<&Spawn> for pb::Spawn {
 			theme:     spawn.theme.as_deref().map(pb::Theme::from),
 			keep_open: spawn.keep_open,
 			prompt:    spawn.prompt.map(prompt_code),
+			plugin:    spawn.plugin.as_ref().map(pb::PluginLaunch::from),
 		}
 	}
 }
@@ -1419,6 +1524,7 @@ impl TryFrom<pb::Spawn> for Spawn {
 				.transpose()?,
 			keep_open: pb.keep_open,
 			prompt:    pb.prompt.as_deref().map(prompt_of),
+			plugin:    pb.plugin.map(PluginLaunch::from),
 		})
 	}
 }
@@ -1731,6 +1837,17 @@ impl From<&Request> for pb::Request {
 			Request::Upgrade { id, exe } => {
 				Kind::Upgrade(request::Upgrade { id: *id, exe: exe.clone() })
 			},
+			&Request::PluginReload { id } => Kind::PluginReload(request::PluginReload { id }),
+			Request::BlockEvent { pane, block, event } => {
+				Kind::BlockEvent(request::BlockEvent { pane: *pane, block: *block, event: event.clone() })
+			},
+			Request::Open { id, request } => {
+				Kind::Open(request::Open { id: *id, request: request.clone() })
+			},
+			Request::OpenAnswer { call, reply } => {
+				Kind::OpenAnswer(request::OpenAnswer { call: *call, reply: reply.clone() })
+			},
+			Request::Opens => Kind::Opens(request::Opens {}),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -1835,6 +1952,11 @@ impl TryFrom<pb::Request> for Request {
 			},
 			Kind::Scrollback(m) => Self::Scrollback { lines: m.lines },
 			Kind::Upgrade(m) => Self::Upgrade { id: m.id, exe: m.exe },
+			Kind::PluginReload(m) => Self::PluginReload { id: m.id },
+			Kind::BlockEvent(m) => Self::BlockEvent { pane: m.pane, block: m.block, event: m.event },
+			Kind::Open(m) => Self::Open { id: m.id, request: m.request },
+			Kind::OpenAnswer(m) => Self::OpenAnswer { call: m.call, reply: m.reply },
+			Kind::Opens(_) => Self::Opens,
 		})
 	}
 }
@@ -1875,7 +1997,7 @@ impl From<&Reply> for pb::Reply {
 	fn from(reply: &Reply) -> Self {
 		use reply::Kind;
 		let kind = match reply {
-			Reply::Welcome { ids, layout, panes, identity, conn, build, version } => {
+			Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins } => {
 				Kind::Welcome(reply::Welcome {
 					ids:      *ids,
 					layout:   layout.clone(),
@@ -1884,6 +2006,7 @@ impl From<&Reply> for pb::Reply {
 					conn:     *conn,
 					build:    build.clone(),
 					version:  *version,
+					plugins:  plugins.clone(),
 				})
 			},
 			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
@@ -1941,6 +2064,17 @@ impl From<&Reply> for pb::Reply {
 			Reply::Screen { id, event } => {
 				Kind::Screen(reply::Screen { id: *id, event: nested(|out| event.encode(out)) })
 			},
+			Reply::Plugins { id, catalog } => {
+				Kind::Plugins(reply::Plugins { id: *id, catalog: catalog.clone() })
+			},
+			Reply::LensView { pane, block, view } => {
+				Kind::LensView(reply::LensView { pane: *pane, block: *block, view: view.clone() })
+			},
+			Reply::Effects { effects } => Kind::Effects(reply::Effects { effects: effects.clone() }),
+			Reply::OpenCall { call, request } => {
+				Kind::OpenCall(reply::OpenCall { call: *call, request: request.clone() })
+			},
+			Reply::Open { id, reply } => Kind::Open(reply::Open { id: *id, reply: reply.clone() }),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -1960,6 +2094,7 @@ impl TryFrom<pb::Reply> for Reply {
 				conn:     m.conn,
 				build:    m.build,
 				version:  m.version,
+				plugins:  m.plugins,
 			},
 			Kind::Snapshot(m) => Self::Snapshot {
 				pane:      m.pane,
@@ -2008,6 +2143,11 @@ impl TryFrom<pb::Reply> for Reply {
 				id:    m.id,
 				event: stencil_screen::proto::Event::decode(&m.event).map_err(screen_error)?,
 			},
+			Kind::Plugins(m) => Self::Plugins { id: m.id, catalog: m.catalog },
+			Kind::LensView(m) => Self::LensView { pane: m.pane, block: m.block, view: m.view },
+			Kind::Effects(m) => Self::Effects { effects: m.effects },
+			Kind::OpenCall(m) => Self::OpenCall { call: m.call, request: m.request },
+			Kind::Open(m) => Self::Open { id: m.id, reply: m.reply },
 		})
 	}
 }
@@ -2047,7 +2187,8 @@ impl Reply {
 			| Self::Output { pane, .. }
 			| Self::Exited { pane, .. }
 			| Self::Failed { pane, .. }
-			| Self::KeepOpen { pane, .. } => Some(Route::Pane(*pane)),
+			| Self::KeepOpen { pane, .. }
+			| Self::LensView { pane, .. } => Some(Route::Pane(*pane)),
 			Self::Screen { id, .. } => Some(Route::Screen(*id)),
 			_ => None,
 		}
@@ -2072,6 +2213,7 @@ impl From<&PaneState> for pb::PaneState {
 			prompt:           pane.prompt.map(prompt_code),
 			screen:           pane.screen.clone(),
 			history:          pane.history.clone(),
+			plugin:           pane.plugin.as_ref().map(pb::PluginLaunch::from),
 		}
 	}
 }
@@ -2096,6 +2238,7 @@ impl TryFrom<pb::PaneState> for PaneState {
 			prompt:           pb.prompt.as_deref().map(prompt_of),
 			screen:           pb.screen,
 			history:          pb.history,
+			plugin:           pb.plugin.map(PluginLaunch::from),
 		})
 	}
 }
@@ -2213,6 +2356,7 @@ mod tests {
 				theme:     Some(Box::new(theme())),
 				keep_open: true,
 				prompt:    None,
+				plugin:    None,
 			}),
 			Request::Spawn(Spawn {
 				pane:      8,
@@ -2224,6 +2368,11 @@ mod tests {
 				theme:     None,
 				keep_open: false,
 				prompt:    Some(PromptStyle::Imported),
+				plugin:    Some(PluginLaunch {
+					kind:  String::from("weather.forecast"),
+					args:  vec![String::from("Oslo ü")],
+					state: Some(String::from("{\"n\":1}")),
+				}),
 			}),
 			Request::Spawn(Spawn {
 				pane:      9,
@@ -2235,6 +2384,7 @@ mod tests {
 				theme:     Some(Box::default()),
 				keep_open: false,
 				prompt:    Some(PromptStyle::Starship),
+				plugin:    Some(PluginLaunch::default()),
 			}),
 			Request::Input { pane: 7, bytes: Bytes::from_static(b"ls\r\x1b[A") },
 			Request::Resize { pane: 7, cols: 120, rows: 40, width: 960, height: 640 },
@@ -2342,6 +2492,11 @@ mod tests {
 			Request::Browser { id: u64::MAX, json: String::from("{\"op\":\"state\",\"ü\":1}") },
 			Request::BrowserAnswer { call: 3, json: String::from("{\"ok\":{}}") },
 			Request::Browsers,
+			Request::PluginReload { id: 5 },
+			Request::BlockEvent { pane: 7, block: u32::MAX, event: String::from("{\"click\":\"ü\"}") },
+			Request::Open { id: 6, request: String::from("{\"target\":\"https://x\"}") },
+			Request::OpenAnswer { call: 2, reply: String::from("{\"opened\":true}") },
+			Request::Opens,
 		];
 		for message in requests {
 			let mut stream = Vec::new();
@@ -2359,6 +2514,7 @@ mod tests {
 				conn:     u64::MAX,
 				build:    Some(String::from("abcdef0123")),
 				version:  VERSION,
+				plugins:  Some(String::from("{\"blocks\":[]}")),
 			},
 			Reply::Welcome {
 				ids:      1,
@@ -2368,6 +2524,7 @@ mod tests {
 				conn:     1,
 				build:    None,
 				version:  0,
+				plugins:  None,
 			},
 			Reply::Snapshot {
 				pane:      2,
@@ -2501,6 +2658,13 @@ mod tests {
 			Reply::Event(Event::Bell { pane: 2 }),
 			Reply::Browser { id: 9, json: String::from("{\"ok\":{}}") },
 			Reply::BrowserCall { call: 1, json: String::new() },
+			Reply::Plugins { id: 0, catalog: String::from("{\"blocks\":[\"ü\"]}") },
+			Reply::Plugins { id: 4, catalog: String::new() },
+			Reply::LensView { pane: 2, block: 3, view: Some(String::from("{\"kind\":\"text\"}")) },
+			Reply::LensView { pane: 2, block: 0, view: None },
+			Reply::Effects { effects: String::from("[{\"copy\":\"ü\"}]") },
+			Reply::OpenCall { call: 7, request: String::from("{\"target\":\"a\"}") },
+			Reply::Open { id: 6, reply: String::from("{\"unrouted\":true}") },
 		];
 		for message in replies {
 			let pane = match &message {
@@ -2509,7 +2673,8 @@ mod tests {
 				| Reply::Output { pane, .. }
 				| Reply::Exited { pane, .. }
 				| Reply::Failed { pane, .. }
-				| Reply::KeepOpen { pane, .. } => Some(*pane),
+				| Reply::KeepOpen { pane, .. }
+				| Reply::LensView { pane, .. } => Some(*pane),
 				_ => None,
 			};
 			assert_eq!(message.route(), pane.map(Route::Pane), "routing {message:?}");
@@ -2776,6 +2941,7 @@ mod tests {
 				conn:     1,
 				build:    None,
 				version:  VERSION,
+				plugins:  None,
 			})),
 		};
 		assert_eq!(Reply::decode(missing.encode_to_vec().into()), Err(DecodeError::Malformed));
@@ -2823,6 +2989,11 @@ mod tests {
 			} else {
 				Bytes::new()
 			},
+			plugin: (pane == 2).then(|| PluginLaunch {
+				kind:  String::from("notes.pad"),
+				args:  vec![String::from("a")],
+				state: Some(String::from("{\"text\":\"ü\"}")),
+			}),
 		}
 	}
 
@@ -3021,7 +3192,11 @@ mod tests {
 
 	#[test]
 	fn a_state_file_of_the_previous_encoding_still_reads() {
-		let state = state();
+		// That encoding predates plugin panes.
+		let mut state = state();
+		for pane in &mut state.panes {
+			pane.plugin = None;
+		}
 		let v7 = V7::state(&state);
 		assert_eq!(State::decode(&v7), Ok(state.clone()));
 		// Without surfaces, with an empty theme (what a daemon that never

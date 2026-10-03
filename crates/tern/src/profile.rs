@@ -21,10 +21,13 @@
 //! `keybind`s are `keybinds`, and Linux-style `ctrl+shift` keys over a
 //! Ctrl/⌘ swap (Karabiner) are [`crate::settings::Settings::swap_ctrl_cmd`].
 
-use std::{path::PathBuf, sync::LazyLock};
+use std::{
+	path::PathBuf,
+	sync::{Arc, LazyLock},
+};
 
 use stencil_platform::user::Env;
-use stencil_term::{Config, TermProgram, Theme};
+use stencil_term::{Config, Lenses, TermProgram, Theme};
 use stencil_termview::{Keyboard, Options};
 use stencil_ui::text::{Family, FontSystem, TextStyle};
 
@@ -250,20 +253,22 @@ pub fn blob_cache() -> Option<PathBuf> {
 }
 
 /// A pane's screen settings with the colors `theme`, keeping
-/// `scrollback_lines` lines of scrollback.
+/// `scrollback_lines` lines of scrollback and reading commands with
+/// `lenses` (built-in lenses plus the claims of the pane's host's plugins:
+/// every replica of a pane must use the same rules).
 ///
 /// Programs learn they
 /// run in Tern (`TERM_PROGRAM`, the surface `hello`), surfaces are
 /// modeled (the "Native program surfaces" setting turns the answer off at
 /// runtime through [`stencil_term::SurfaceEnv`]) and their images kept in
 /// [`blob_cache`].
-pub fn config(theme: Theme, scrollback_lines: usize) -> Config {
+pub fn config(theme: Theme, scrollback_lines: usize, lenses: Arc<dyn Lenses>) -> Config {
 	Config {
 		scrollback_lines,
 		theme,
 		surfaces: true,
 		blob_cache: blob_cache(),
-		lenses: Some(stencil_lens::registry()),
+		lenses: Some(lenses),
 		term_program: Some(TermProgram {
 			name:    String::from("tern"),
 			version: String::from(crate::VERSION),

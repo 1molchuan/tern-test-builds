@@ -1515,15 +1515,15 @@ mod tests {
 
 	#[test]
 	fn recognizes_the_family_and_declines_unread_formats() {
-		assert_eq!(recognize("git status"), Some("git.status"));
-		assert_eq!(recognize("git -C src status -sb"), Some("git.status"));
-		assert_eq!(recognize("git diff --cached --stat"), Some("git.diff"));
-		assert_eq!(recognize("git branch -vv"), Some("git.branch"));
-		assert_eq!(recognize("git tag -n"), Some("git.tag"));
-		assert_eq!(recognize("git remote -v"), Some("git.remote"));
-		assert_eq!(recognize("git pull --ff-only"), Some("git.transfer"));
-		assert_eq!(recognize("git ls-files"), Some("git.files"));
-		assert_eq!(recognize("git ls-tree -r --name-only HEAD"), Some("git.files"));
+		assert_eq!(recognize("git status").as_deref(), Some("git.status"));
+		assert_eq!(recognize("git -C src status -sb").as_deref(), Some("git.status"));
+		assert_eq!(recognize("git diff --cached --stat").as_deref(), Some("git.diff"));
+		assert_eq!(recognize("git branch -vv").as_deref(), Some("git.branch"));
+		assert_eq!(recognize("git tag -n").as_deref(), Some("git.tag"));
+		assert_eq!(recognize("git remote -v").as_deref(), Some("git.remote"));
+		assert_eq!(recognize("git pull --ff-only").as_deref(), Some("git.transfer"));
+		assert_eq!(recognize("git ls-files").as_deref(), Some("git.files"));
+		assert_eq!(recognize("git ls-tree -r --name-only HEAD").as_deref(), Some("git.files"));
 		for line in [
 			"git status --porcelain=v2",
 			"git status -z",

@@ -41,7 +41,10 @@
 //! (groups that match better list first); the Branches and Commits scopes,
 //! shown only there, list every branch and loaded commit.
 
-use std::path::{Path, PathBuf};
+use std::{
+	borrow::Cow,
+	path::{Path, PathBuf},
+};
 
 use stencil_icons::Icon;
 use stencil_kit::{Kbd, Kbds, browser::address, fuzzy::fuzzy};
@@ -194,6 +197,10 @@ enum Action {
 	Notebook(super::keymap::NotebookChord),
 	/// Run a board block action in the focused block.
 	Board(super::keymap::BoardChord),
+	/// Run plugin row `n` of [`Palette::plugin_rows`].
+	PluginCommand(usize),
+	/// Open a block of plugin type `n` of [`Palette::plugin_blocks`].
+	PluginBlock(usize),
 }
 
 /// One candidate row.
@@ -201,7 +208,7 @@ struct Item {
 	/// What choosing it does.
 	action: Action,
 	/// Group it lists under.
-	group:  &'static str,
+	group:  Cow<'static, str>,
 	/// Leading icon.
 	icon:   Icon,
 	/// Label (matched).
@@ -255,6 +262,12 @@ pub struct Palette {
 	/// reads the app).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(crate) git: std::cell::RefCell<super::git::palette::Listed>,
+	/// The plugins' rows whose `available` check passed at the last
+	/// listing ([`crate::plugins::palette_commands`]).
+	plugin_rows:    Vec<crate::plugins::Command>,
+	/// The plugin block types (`plugin.block`) the listed "New … block"
+	/// rows open (set while the rows are listed, which only reads the app).
+	plugin_blocks:  std::cell::RefCell<Vec<String>>,
 }
 
 /// A file row's target: file, line, column.
@@ -510,7 +523,7 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 			}
 			Item {
 				action: Action::Space(space.id),
-				group:  "Sessions",
+				group:  "Sessions".into(),
 				icon:   if space.id == s.space {
 					Icon::Check
 				} else {
@@ -530,7 +543,7 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 	if create && !query.is_empty() && !s.spaces.iter().any(|x| x.name.eq_ignore_ascii_case(query)) {
 		out.push(Item {
 			action: Action::CreateSpace,
-			group:  "Create",
+			group:  "Create".into(),
 			icon:   Icon::Plus,
 			label:  format!("Create session “{query}”"),
 			sub:    String::new(),
@@ -552,7 +565,7 @@ fn host_items(app: &Tern) -> Vec<Item> {
 		.filter(|h| pick != super::hosts::Pick::Disconnect || !h.is_local())
 		.map(|h| Item {
 			action: Action::Host(h.id),
-			group:  pick.group(),
+			group:  pick.group().into(),
 			icon:   if h.id == s.current_host() && pick == super::hosts::Pick::Switch {
 				Icon::Check
 			} else if h.is_local() {
@@ -569,7 +582,7 @@ fn host_items(app: &Tern) -> Vec<Item> {
 	if pick == super::hosts::Pick::Switch {
 		out.push(Item {
 			action: Action::Run(Command::AddRemoteHost),
-			group:  "Add",
+			group:  "Add".into(),
 			icon:   Icon::Plus,
 			label:  Command::AddRemoteHost.label().to_owned(),
 			sub:    String::from("an address or a tailnet peer"),
@@ -601,7 +614,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		for (split, label) in [(false, "in a browser block"), (true, "in a split")] {
 			out.push(Item {
 				action: Action::OpenUrl(split),
-				group:  "Open",
+				group:  "Open".into(),
 				icon:   Icon::Globe,
 				label:  format!("Open {url} {label}"),
 				sub:    String::new(),
@@ -629,7 +642,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			};
 			out.push(Item {
 				action: Action::Pane(id),
-				group:  "Panes",
+				group:  "Panes".into(),
 				// The row mounts the pane's tile over it.
 				icon:   Icon::Terminal,
 				label:  pane.label(),
@@ -670,7 +683,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 		let action = super::keymap::Action::Sqlite(chord);
 		out.push(Item {
 			action: Action::Sqlite(chord),
-			group:  "Database",
+			group:  "Database".into(),
 			icon:   Icon::Database,
 			label:  chord.label().to_owned(),
 			sub:    String::new(),
@@ -684,7 +697,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 		let action = super::keymap::Action::Notebook(chord);
 		out.push(Item {
 			action: Action::Notebook(chord),
-			group:  "Notebook",
+			group:  "Notebook".into(),
 			icon:   Icon::AppPython,
 			label:  chord.label().to_owned(),
 			sub:    String::new(),
@@ -697,7 +710,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 		let action = super::keymap::Action::Board(chord);
 		out.push(Item {
 			action: Action::Board(chord),
-			group:  "Board",
+			group:  "Board".into(),
 			icon:   Icon::Kanban,
 			label:  chord.label().to_owned(),
 			sub:    String::new(),
@@ -708,6 +721,20 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			),
 		});
 	}
+	// The plugins' commands, each under its plugin's group.
+	for (n, row) in app.palette.plugin_rows.iter().enumerate() {
+		let action = super::keymap::Action::Plugin(row.action.as_str().into());
+		out.push(Item {
+			action: Action::PluginCommand(n),
+			group:  row.group.clone().into(),
+			icon:   stencil_surface::icons::named(&row.icon).unwrap_or(Icon::Puzzle),
+			label:  row.title.clone(),
+			sub:    String::new(),
+			keys:   super::keymap::shown_caps(&action),
+			danger: false,
+		});
+	}
+	out.extend(block_items(app));
 	for command in Command::ALL.into_iter().filter(|c| c.available(app)) {
 		let sub = match command {
 			Command::Theme => s
@@ -781,7 +808,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 		};
 		out.push(Item {
 			action: Action::Run(command),
-			group: "Commands",
+			group: "Commands".into(),
 			icon: if command.current(app) {
 				Icon::Check
 			} else {
@@ -800,6 +827,38 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 	out
 }
 
+/// "New <title> block" for every block type the current host's Ready
+/// plugins offer in the palette, remembered for the choice.
+fn block_items(app: &Tern) -> Vec<Item> {
+	let s = &app.session;
+	let mut kinds = Vec::new();
+	let mut out = Vec::new();
+	if let Some(host) = s.host(s.current_host()) {
+		let ready = host
+			.catalog
+			.plugins
+			.iter()
+			.filter(|e| e.status == stencil_plugins::catalog::Status::Ready);
+		for (entry, block) in ready.flat_map(|e| e.blocks.iter().map(move |b| (e, b))) {
+			if !block.palette {
+				continue;
+			}
+			out.push(Item {
+				action: Action::PluginBlock(kinds.len()),
+				group:  "Plugins".into(),
+				icon:   stencil_surface::icons::named(&block.icon).unwrap_or(Icon::Puzzle),
+				label:  format!("New {} block", block.title),
+				sub:    entry.name.clone(),
+				keys:   Vec::new(),
+				danger: false,
+			});
+			kinds.push(format!("{}.{}", entry.id, block.id));
+		}
+	}
+	app.palette.plugin_blocks.replace(kinds);
+	out
+}
+
 /// The git rows of the scope ([`super::git::palette::rows`]), remembered
 /// for the render and the choice.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -813,7 +872,7 @@ fn git_items(app: &Tern, query: &str) -> Vec<Item> {
 			let item = &hit.item;
 			out.push(Item {
 				action: Action::Git(listed.hits.len()),
-				group:  section.group.title(),
+				group:  section.group.title().into(),
 				icon:   item.icon(),
 				label:  item.label.clone(),
 				sub:    item.sub.clone().unwrap_or_default(),
@@ -843,6 +902,11 @@ fn relist(app: &mut Tern) {
 fn render(app: &mut Tern) {
 	let _span = tracing::trace_span!("palette_render").entered();
 	let query = app.ui.input_value(app.palette.input).trim().to_owned();
+	app.palette.plugin_rows = if matches!(app.palette.scope, Scope::All | Scope::Commands) {
+		crate::plugins::palette_commands(app)
+	} else {
+		Vec::new()
+	};
 	let mut hits: Vec<(Item, Vec<usize>, f64, usize)> = items(app, &query)
 		.into_iter()
 		.enumerate()
@@ -902,21 +966,21 @@ fn render(app: &mut Tern) {
 		"Changed files" => 4,
 		_ => 5,
 	};
-	let mut best: Vec<(&'static str, f64)> = Vec::new();
+	let mut best: Vec<(Cow<'static, str>, f64)> = Vec::new();
 	if !query.is_empty() {
 		for (item, _, score, _) in &hits {
 			match best.iter_mut().find(|(g, _)| *g == item.group) {
 				Some((_, top)) => *top = top.max(*score),
-				None => best.push((item.group, *score)),
+				None => best.push((item.group.clone(), *score)),
 			}
 		}
 	}
-	let best_of = |g: &str| best.iter().find(|(x, _)| *x == g).map_or(0.0, |&(_, s)| s);
+	let best_of = |g: &str| best.iter().find(|(x, _)| x == g).map_or(0.0, |(_, s)| *s);
 	hits.sort_by(|a, b| {
-		group_rank(a.0.group)
-			.cmp(&group_rank(b.0.group))
-			.then(best_of(b.0.group).total_cmp(&best_of(a.0.group)))
-			.then(group_order(a.0.group).cmp(&group_order(b.0.group)))
+		group_rank(&a.0.group)
+			.cmp(&group_rank(&b.0.group))
+			.then(best_of(&b.0.group).total_cmp(&best_of(&a.0.group)))
+			.then(group_order(&a.0.group).cmp(&group_order(&b.0.group)))
 			.then(b.2.total_cmp(&a.2))
 			.then(a.3.cmp(&b.3))
 	});
@@ -937,19 +1001,19 @@ fn render(app: &mut Tern) {
 			</div>
 		);
 	}
-	let mut group = "";
+	let mut group: Cow<'static, str> = Cow::Borrowed("");
 	for (item, marks, ..) in hits {
 		if item.group != group {
-			group = item.group;
+			group.clone_from(&item.group);
 			let ui = &mut app.ui;
 			#[cfg_attr(
 				any(target_arch = "wasm32", target_os = "ios"),
 				expect(unused_variables, reason = "only git groups add to their header")
 			)]
-			let head = ui!(ui, list => <div class="ck-group">{group}</div>).root;
+			let head = ui!(ui, list => <div class="ck-group">{group.to_string()}</div>).root;
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			if matches!(item.action, Action::Git(_)) {
-				super::git::palette::more(app, head, group);
+				super::git::palette::more(app, head, &group);
 			}
 		}
 		let i = rows.len();
@@ -1067,7 +1131,8 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		};
 		dismiss(app);
 		let how = how.unwrap_or(if split { Where::Beside } else { Where::Default });
-		super::file::open(app, Open { file: file.clone(), line, col, how });
+		let open = Open { file: file.clone(), line, col, how };
+		super::file::open_from(app, open, crate::plugins::Origin::Palette);
 		app.files.note_recent(&file);
 		super::stage::focus_grid(app);
 		return;
@@ -1136,6 +1201,21 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		Action::Notebook(_) => {},
 		Action::Board(chord) => super::board::run_chord(app, chord),
+		Action::PluginCommand(n) => {
+			if let Some(row) = app.palette.plugin_rows.get(n) {
+				let action = row.action.clone();
+				crate::plugins::run_action(app, &action);
+			}
+		},
+		Action::PluginBlock(n) => {
+			let kind = app.palette.plugin_blocks.borrow().get(n).cloned();
+			if let Some(kind) = kind {
+				app
+					.session
+					.new_plugin_block(&kind, Vec::new(), None, how.unwrap_or(Where::Default));
+				app.render();
+			}
+		},
 		Action::OpenFile(..) => {},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(_) => {},
@@ -1245,7 +1325,7 @@ fn file_items(app: &Tern, query: &str) -> Vec<Item> {
 		.map(|(n, (group, file, rel))| {
 			let item = Item {
 				action: Action::OpenFile(n, false),
-				group,
+				group: group.into(),
 				icon: stencil_editor::Kind::guess(&file.path).icon(),
 				label: file.name().to_owned(),
 				sub: rel
@@ -1302,7 +1382,7 @@ fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 		.into_iter()
 		.map(|(split, label)| Item {
 			action: Action::OpenFile(0, split),
-			group: "Open",
+			group: "Open".into(),
 			icon: Icon::File,
 			label,
 			sub: if exists {

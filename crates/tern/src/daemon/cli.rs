@@ -1,7 +1,8 @@
 //! `tern ls`, `tern split`, `tern wait`, `tern open` …: the session daemon from
 //! the command line.
 //!
-//! Built over [`super::script`] and [`super::open`] ([`SYNTAX`] lists them).
+//! Built over [`super::script`] and [`super::open`] ([`SYNTAX`] lists them);
+//! `tern plugin` over [`crate::plugins::cli`].
 //! Blocks are named by id, `@focused`, title or program name, as
 //! `session/block` to look in one session. Output is short and plain; `--json`
 //! prints what any command found or did as JSON instead.
@@ -21,10 +22,13 @@ use super::{
 	script::{self, Block, Created, Inspection, Launch, Move, Script, Tree},
 	wire::{self, ClientKind, Events, ProcessInfo, Until},
 };
-use crate::layout::{Axis, Corner, Dir};
+use crate::{
+	layout::{Axis, Corner, Dir},
+	plugins::cli as plugin,
+};
 
 /// The commands, as `tern <command>`.
-const COMMANDS: [&str; 21] = [
+const COMMANDS: [&str; 22] = [
 	"ls",
 	"inspect",
 	"new",
@@ -46,11 +50,12 @@ const COMMANDS: [&str; 21] = [
 	"open",
 	"db",
 	"browser",
+	"plugin",
 ];
 
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them.
-const SYNTAX: [(&str, &str); 24] = [
+const SYNTAX: [(&str, &str); 31] = [
 	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
 	("inspect", "tern inspect [--json]                     that, every pane and every client"),
 	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
@@ -82,6 +87,13 @@ const SYNTAX: [(&str, &str); 24] = [
 		"browser",
 		"tern browser JSON [--timeout SECONDS]     a browser automation op, its JSON answer",
 	),
+	("plugin", "tern plugin list [--json]                 plugins, how they loaded, problems"),
+	("plugin", "tern plugin reload [--json]               the daemon loads every plugin again"),
+	("plugin", "tern plugin dir                           where plugins are installed"),
+	("plugin", "tern plugin install SRC [--force]         from a git URL or a directory"),
+	("plugin", "tern plugin remove ID"),
+	("plugin", "tern plugin link DIR | unlink ID          use a plugin where it is"),
+	("plugin", "tern plugin types DIR                     writes DIR/tern.d.luau for luau-lsp"),
 ];
 
 /// Which window's sessions a command works on.
@@ -101,7 +113,7 @@ BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
 look in one session. --json prints what a command found or did as JSON.";
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 6] = [
+const DETAILS: [(&str, &str); 7] = [
 	("wait", "`tern wait` exits with the program's status (124: out of time)."),
 	(
 		"pip",
@@ -143,6 +155,18 @@ opens a browser picture in picture over BLOCK and answers its block;
 state, goto, nav, events, close, eval, capture, input … take that
 block.",
 	),
+	(
+		"plugin",
+		"\
+`tern plugin` manages the plugins in the plugins directory (`tern plugin
+dir`). list shows the running daemon's plugins, else the directory's.
+install copies a package there: SRC is an https://, http://, git@ or
+ssh:// URL or github.com/OWNER/REPO (cloned with git), else a directory;
+--force replaces an installed copy. link uses a package where it is
+(a <id>.path file names it). Each change reloads the daemon's plugins;
+reload does so alone and exits 1 when a plugin fails or the directory
+has problems.",
+	),
 ];
 
 /// `tern <name>`'s usage: its syntax, what its words mean and its details,
@@ -174,8 +198,11 @@ fn usage(name: &str) -> String {
 		text.push_str("\n\n");
 		text.push_str(details);
 	}
-	text.push_str("\n\n");
-	text.push_str(WINDOW_NOTE);
+	// The plugins directory is the machine's, not a window's.
+	if name != "plugin" {
+		text.push_str("\n\n");
+		text.push_str(WINDOW_NOTE);
+	}
 	text.push_str("\n\n`tern help` lists every command; `tern COMMAND --help` shows one.");
 	text
 }
@@ -759,11 +786,106 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				"the session daemon stopped",
 			)))
 		},
+		("plugin", ["list"]) => {
+			args.allow(&[])?;
+			let catalog = plugin::catalog(&args.window());
+			if json {
+				print_json(&catalog)
+			} else {
+				Ok(out(&plugin::text(&catalog)))
+			}
+		},
+		("plugin", ["reload"]) => {
+			args.allow(&[])?;
+			let catalog = plugin::reload(&args.window())?;
+			if json {
+				print_json(&catalog)?;
+			} else {
+				out(&plugin::text(&catalog));
+			}
+			Ok(if plugin::healthy(&catalog) {
+				ExitCode::SUCCESS
+			} else {
+				ExitCode::FAILURE
+			})
+		},
+		("plugin", ["dir"]) => {
+			args.allow(&[])?;
+			let dir = plugin::plugins_dir()?;
+			if json {
+				print_json(&serde_json::json!({ "dir": dir }))
+			} else {
+				Ok(out(&dir.display().to_string()))
+			}
+		},
+		("plugin", ["install", source]) => {
+			args.allow(&["--force"])?;
+			let added = plugin::install(source, args.has("--force"))?;
+			if json {
+				print_json(&added)?;
+			} else {
+				out(&format!("installed {} {} → {}", added.id, added.version, added.dir.display()));
+			}
+			Ok(reloaded(&args.window(), json))
+		},
+		("plugin", ["remove", id]) => {
+			args.allow(&[])?;
+			let dir = plugin::remove(id)?;
+			if json {
+				print_json(&serde_json::json!({ "removed": dir }))?;
+			} else {
+				out(&format!("removed {id} ({})", dir.display()));
+			}
+			Ok(reloaded(&args.window(), json))
+		},
+		("plugin", ["link", dir]) => {
+			args.allow(&[])?;
+			let added = plugin::link(dir)?;
+			if json {
+				print_json(&added)?;
+			} else {
+				out(&format!("linked {} {} → {}", added.id, added.version, added.dir.display()));
+			}
+			Ok(reloaded(&args.window(), json))
+		},
+		("plugin", ["unlink", id]) => {
+			args.allow(&[])?;
+			let file = plugin::unlink(id)?;
+			if json {
+				print_json(&serde_json::json!({ "removed": file }))?;
+			} else {
+				out(&format!("unlinked {id} ({})", file.display()));
+			}
+			Ok(reloaded(&args.window(), json))
+		},
+		("plugin", ["types", dir]) => {
+			args.allow(&[])?;
+			let file = plugin::types(dir)?;
+			if json {
+				print_json(&serde_json::json!({ "file": file }))
+			} else {
+				Ok(out(&format!("wrote {}", file.display())))
+			}
+		},
 		_ => Err(Fail::Usage(if handles(name) {
 			format!("{name} takes other arguments")
 		} else {
 			format!("no command {name}")
 		})),
+	}
+}
+
+/// After a change to the plugins directory: reloads the daemon serving
+/// `window` and says what came of it (to standard error under `--json`).
+fn reloaded(window: &str, json: bool) -> ExitCode {
+	let note = plugin::apply(window);
+	if json {
+		if !note.is_empty() {
+			eprintln!("{note}");
+		}
+		ExitCode::SUCCESS
+	} else {
+		out(&note)
 	}
 }
 

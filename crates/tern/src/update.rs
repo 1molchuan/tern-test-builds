@@ -34,6 +34,11 @@
 //! ([`Status::Installed`]). `check.lock` lets one window check at a time;
 //! `state.lock` guards the state file and installs.
 //!
+//! `tern remote update` installs without a window ([`install_newest`]):
+//! the same download, checks, unpack and swap, at once, with an access
+//! token it got itself, staged beside the installation rather than in the
+//! cache (it runs as root).
+//!
 //! The Tern [`relaunch`] starts knows it ([`restarted`]): its user chose to
 //! update, so its window replaces a session daemon of an older protocol
 //! without asking again (`view::daemon`).
@@ -495,12 +500,36 @@ fn staged_bundle(root: &Path) -> Result<PathBuf, String> {
 /// The process's installation, found once (on Linux the executable's path
 /// changes once an install renamed it aside: [`locate`] runs at launch).
 static INSTALLATION: LazyLock<Result<Install, String>> = LazyLock::new(|| {
+	let exe = std::env::current_exe().map_err(|e| format!("Tern can't find itself: {e}"))?;
+	installation(&exe)
+});
+
+/// The installation the executable `exe` runs from, when this build updates
+/// itself: a build.stencil.so package in a folder this process may write.
+///
+/// # Errors
+/// The message to show: a development build, not a package, or a
+/// read-only folder.
+pub fn installation(exe: &Path) -> Result<Install, String> {
 	if crate::commit().is_none() {
 		return Err(String::from("This is a development build: it doesn't update itself."));
 	}
-	let exe = std::env::current_exe().map_err(|e| format!("Tern can't find itself: {e}"))?;
-	Install::locate(&exe)
-});
+	Install::locate(exe)
+}
+
+/// Whether `exe`, a running process's executable, is one an install
+/// renamed aside: the process runs a build an update replaced.
+///
+/// Set-aside entries are `.<name>.old-<stamp>` (on macOS the bundle). On
+/// Linux a process's executable path follows the file it started from, so
+/// it sees its own.
+pub fn replaced(exe: &Path) -> bool {
+	exe.components().any(|c| {
+		c.as_os_str()
+			.to_str()
+			.is_some_and(|name| name.starts_with('.') && name.contains(".old-"))
+	})
+}
 
 /// Deletes a file, a symlink or a folder with everything in it.
 fn remove(path: &Path) -> io::Result<()> {
@@ -1031,7 +1060,13 @@ fn fetch(
 				.is_none_or(|r| r.id != o.release.id || !store.root(&r.id).is_dir())
 	});
 	if let Some(offer) = wanted {
-		stage(&offer, install, store, emit)?;
+		stage(&offer, install, &store.build_dir(&offer.release.id), &mut |received| {
+			emit(Status::Downloading {
+				release: offer.release.clone(),
+				received,
+				total: offer.size,
+			});
+		})?;
 		let _lock = store.state_lock().map_err(|e| e.to_string())?;
 		shared = store.load();
 		shared.ready = Some(offer.release.clone());
@@ -1044,30 +1079,27 @@ fn fetch(
 	store.save(&shared).map_err(|e| e.to_string())
 }
 
-/// Downloads `offer` into its build folder, checks it and unpacks it into
-/// `root`.
+/// Downloads `offer` into `dir` (emptied first), reporting bytes received,
+/// checks it and unpacks it into `dir/root`; on a failure `dir` goes.
 fn stage(
 	offer: &Offer,
 	install: &Install,
-	store: &Store,
-	emit: &mut impl FnMut(Status),
+	dir: &Path,
+	progress: &mut dyn FnMut(u64),
 ) -> Result<(), String> {
 	let _span = tracing::debug_span!("update_stage").entered();
-	let dir = store.build_dir(&offer.release.id);
-	let _ = fs::remove_dir_all(&dir);
-	fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+	let _ = fs::remove_dir_all(dir);
+	fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	let archive = dir.join(&offer.name);
-	download(offer, &archive, &mut |received| {
-		emit(Status::Downloading { release: offer.release.clone(), received, total: offer.size });
-	})?;
-	let root = store.root(&offer.release.id);
+	download(offer, &archive, progress)?;
+	let root = dir.join("root");
 	fs::create_dir(&root).map_err(|e| format!("{}: {e}", root.display()))?;
 	let unpacked = unpack(&archive, &root)
 		.and_then(|()| install.entries(&root).map(drop))
 		.and_then(|()| install.trusts(&root));
 	let _ = fs::remove_file(&archive);
 	if unpacked.is_err() {
-		let _ = fs::remove_dir_all(&dir);
+		let _ = fs::remove_dir_all(dir);
 	}
 	if unpacked.is_ok() {
 		tracing::info!("update staged and verified");
@@ -1180,6 +1212,45 @@ fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, St
 	store.save(&shared).map_err(|e| e.to_string())?;
 	tracing::info!("update installed");
 	Ok(Some(release))
+}
+
+/// Installs the newest build of this target on build service `base` over
+/// `install` at once, with no window to quit first (`tern remote update`).
+///
+/// Downloaded with the access token `token`, checked, unpacked and swapped
+/// in, staged in a folder beside the installation (on its volume, and
+/// nowhere a user owns: it runs as root). `announce` hears the build and
+/// its size before the download starts. `None` when the newest build is
+/// this one's commit.
+///
+/// # Errors
+/// The build service refused the token or has no build for this target,
+/// the download failed its checks, the package isn't signed like this Tern
+/// (macOS), or the swap failed and was rolled back.
+pub fn install_newest(
+	base: &str,
+	install: &Install,
+	token: &str,
+	announce: &mut dyn FnMut(&Release, u64),
+) -> Result<Option<Release>, String> {
+	let _span = tracing::debug_span!("update_install_newest").entered();
+	let offer = latest(base, token)?
+		.ok_or_else(|| format!("{base} has no Tern build for {}.", target()))?;
+	if Some(offer.release.commit.as_str()) == crate::commit() {
+		return Ok(None);
+	}
+	announce(&offer.release, offer.size);
+	install.sweep();
+	let dir = install
+		.dir
+		.join(format!(".tern-update-{}", std::process::id()));
+	let installed = stage(&offer, install, &dir, &mut |_| {})
+		.and_then(|()| install.entries(&dir.join("root")))
+		.and_then(|pairs| swap(&pairs, now()));
+	let _ = fs::remove_dir_all(&dir);
+	installed?;
+	tracing::info!("update installed");
+	Ok(Some(offer.release))
 }
 
 /// Why a quitting window starts Tern again ([`relaunch`]).
@@ -1581,6 +1652,37 @@ mod tests {
 		assert_eq!(store.load().ready, None);
 		assert_eq!(install_ready(&install, &store).expect("install"), None);
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn install_newest_swaps_the_new_build_in_at_once() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, install) = package(tmp.path(), "new");
+		let sha = hex(&Sha256::digest(&bytes));
+		let (base, _) = serve(&name, bytes, &sha);
+		assert!(install_newest(&base, &install, "bad", &mut |_, _| {}).is_err());
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");
+
+		let installed = install_newest(&base, &install, "good", &mut |_, _| {}).expect("install");
+		assert_eq!(installed, Some(release("20260930-120000-abcdef0", "abcdef0123456789")));
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
+		// Nothing staged stays beside it; the old build waits aside for the
+		// next sweep.
+		let staged = fs::read_dir(&install.dir)
+			.expect("dir")
+			.flatten()
+			.any(|e| e.file_name().to_string_lossy().starts_with(".tern-update-"));
+		assert!(!staged);
+	}
+
+	#[test]
+	fn replaced_names_only_what_installs_set_aside() {
+		assert!(replaced(Path::new("/opt/tern/.tern.old-1759450000")));
+		assert!(replaced(Path::new("/opt/tern/.tern.old-1759450000 (deleted)")));
+		assert!(replaced(Path::new("/Applications/.Tern.app.old-17/Contents/MacOS/tern")));
+		assert!(!replaced(Path::new("/opt/tern/tern")));
+		assert!(!replaced(Path::new("/home/me/.local/tern/tern")));
 	}
 
 	#[test]

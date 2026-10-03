@@ -1033,15 +1033,15 @@ mod tests {
 
 	#[test]
 	fn recognizes_and_declines() {
-		assert_eq!(recognize("rg foo"), Some("search.grep"));
-		assert_eq!(recognize("grep -rn foo ."), Some("search.grep"));
-		assert_eq!(recognize("egrep foo a b"), Some("search.grep"));
-		assert_eq!(recognize("git -C x grep -n foo"), Some("search.grep"));
-		assert_eq!(recognize("ag foo"), Some("search.grep"));
-		assert_eq!(recognize("rg --json foo"), None);
-		assert_eq!(recognize("rg -o foo"), None);
-		assert_eq!(recognize("grep -Z -r foo ."), None);
-		assert_eq!(recognize("rg --null foo"), None);
-		assert_eq!(recognize("grep -q foo x"), None);
+		assert_eq!(recognize("rg foo").as_deref(), Some("search.grep"));
+		assert_eq!(recognize("grep -rn foo .").as_deref(), Some("search.grep"));
+		assert_eq!(recognize("egrep foo a b").as_deref(), Some("search.grep"));
+		assert_eq!(recognize("git -C x grep -n foo").as_deref(), Some("search.grep"));
+		assert_eq!(recognize("ag foo").as_deref(), Some("search.grep"));
+		assert_eq!(recognize("rg --json foo").as_deref(), None);
+		assert_eq!(recognize("rg -o foo").as_deref(), None);
+		assert_eq!(recognize("grep -Z -r foo .").as_deref(), None);
+		assert_eq!(recognize("rg --null foo").as_deref(), None);
+		assert_eq!(recognize("grep -q foo x").as_deref(), None);
 	}
 }

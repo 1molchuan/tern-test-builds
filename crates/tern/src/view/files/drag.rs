@@ -840,7 +840,8 @@ fn open_files(
 	let mut last = None;
 	for path in files {
 		let how = last.map_or(first, |l| Where::Split(l, dir));
-		last = file::open(app, Open::new(FileRef { host, path }, how)).or(last);
+		let open = Open::new(FileRef { host, path }, how);
+		last = file::open_from(app, open, crate::plugins::Origin::Drop).or(last);
 	}
 	last.is_some()
 }

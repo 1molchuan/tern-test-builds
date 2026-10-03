@@ -13,8 +13,18 @@
 //! (a JSON script's frame embeds it as it is). It never times out: callers
 //! do.
 //!
+//! Beside it, the open relay: a CLI's [`Request::Open`] (`tern open` in a
+//! daemon pane, whose window halves' routes should see it) goes to one
+//! window that takes opens as [`Reply::OpenCall`], and each of the window's
+//! [`Request::OpenAnswer`]s goes back as [`Reply::Open`] until the call
+//! ends: on `failed`, `closed`, or `opened` when the request does not
+//! `wait`. A window leaving ends its calls as `failed`; with no window to
+//! take it, the CLI hears `{"unrouted":true}` at once and opens itself.
+//!
 //! [`Request::Browser`]: super::wire::Request::Browser
 //! [`Request::BrowserAnswer`]: super::wire::Request::BrowserAnswer
+//! [`Request::Open`]: super::wire::Request::Open
+//! [`Request::OpenAnswer`]: super::wire::Request::OpenAnswer
 
 use std::collections::HashMap;
 
@@ -46,16 +56,34 @@ struct Relayed {
 	pin:    Pin,
 }
 
-/// The relay's state: ops in flight and pinned blocks.
+/// An open relayed to a window and not ended yet.
+#[derive(Debug)]
+struct Opening {
+	/// The CLI's connection.
+	cli:    u64,
+	/// The CLI's id for the answers.
+	id:     u64,
+	/// The window it went to.
+	window: u64,
+	/// The request waits for its blocks to close (`opened` does not end it).
+	wait:   bool,
+}
+
+/// The relay's state: ops and opens in flight and pinned blocks.
 #[derive(Debug, Default)]
 pub(super) struct Relay {
 	/// Ops relayed and not answered, by call id.
 	calls: HashMap<u64, Relayed>,
-	/// The last call id given out.
+	/// Opens relayed and not ended, by call id.
+	opens: HashMap<u64, Opening>,
+	/// The last call id given out (ops and opens share them).
 	last:  u64,
 	/// The window each automated block lives in, by block.
 	pins:  HashMap<u64, u64>,
 }
+
+/// The answer a CLI's open gets when no window takes it.
+const UNROUTED: &str = "{\"unrouted\":true}";
 
 /// A frame for a client: its connection and the reply.
 pub(super) type Frame = (u64, Reply);
@@ -134,12 +162,73 @@ impl Relay {
 		Some((relayed.script, Reply::Browser { id: relayed.id, json }))
 	}
 
+	/// CLI `cli`'s open `id` (`request`, `open::Request` JSON): the frame
+	/// to send, a [`Reply::OpenCall`] to `window`, or with no window at once
+	/// a [`Reply::Open`] of [`UNROUTED`] to the CLI.
+	pub(super) fn open(&mut self, cli: u64, id: u64, request: String, window: Option<u64>) -> Frame {
+		let _span = tracing::trace_span!("open_relay", id, bytes = request.len()).entered();
+		let Some(window) = window else {
+			return (cli, Reply::Open { id, reply: String::from(UNROUTED) });
+		};
+		let wait = serde_json::from_str::<Json>(&request)
+			.ok()
+			.and_then(|r| r.get("wait").and_then(Json::as_bool))
+			.unwrap_or(false);
+		self.last += 1;
+		let call = self.last;
+		self.opens.insert(call, Opening { cli, id, window, wait });
+		(window, Reply::OpenCall { call, request })
+	}
+
+	/// Client `from`'s answer `reply` (`open::Reply` JSON) to open call
+	/// `call`: the frame for the CLI that asked, only from the window the
+	/// call went to (anything else is dropped). The call ends on `failed`,
+	/// `closed`, or `opened` when the request does not wait; an answer that
+	/// is not JSON reaches the CLI as `failed` and ends it.
+	pub(super) fn open_answer(&mut self, from: u64, call: u64, reply: String) -> Option<Frame> {
+		let _span = tracing::trace_span!("open_reply", id = call, bytes = reply.len()).entered();
+		let opening = self.opens.get(&call)?;
+		if opening.window != from {
+			return None;
+		}
+		let (cli, id, wait) = (opening.cli, opening.id, opening.wait);
+		let kind = serde_json::from_str::<Json>(&reply).ok().map(|answer| {
+			answer
+				.get("reply")
+				.and_then(Json::as_str)
+				.unwrap_or_default()
+				.to_owned()
+		});
+		let (reply, ends) = match kind.as_deref() {
+			None => {
+				tracing::warn!(id = call, "malformed open reply");
+				(open_failed("the Tern window's answer is not JSON"), true)
+			},
+			Some("failed" | "closed") => (reply, true),
+			Some("opened") => (reply, !wait),
+			Some(_) => (reply, false),
+		};
+		if ends {
+			self.opens.remove(&call);
+		}
+		Some((cli, Reply::Open { id, reply }))
+	}
+
 	/// Client `client` left: the calls a window held fail as
-	/// `window_closed` (frames for their scripts) and its pins go; a
-	/// script's calls are forgotten (late answers are dropped).
+	/// `window_closed` and its opens as `failed` (frames for their scripts
+	/// and CLIs) and its pins go; a script's or CLI's calls are forgotten
+	/// (late answers are dropped).
 	pub(super) fn left(&mut self, client: u64) -> Vec<Frame> {
 		self.pins.retain(|_, window| *window != client);
 		let mut frames = Vec::new();
+		self.opens.retain(|_, opening| {
+			if opening.window == client {
+				let reply = open_failed("the window left");
+				frames.push((opening.cli, Reply::Open { id: opening.id, reply }));
+				return false;
+			}
+			opening.cli != client
+		});
 		self.calls.retain(|_, relayed| {
 			if relayed.window == client {
 				let error =
@@ -151,6 +240,11 @@ impl Relay {
 		});
 		frames
 	}
+}
+
+/// An `open::Reply` `failed` with `error`, as JSON.
+fn open_failed(error: &str) -> String {
+	serde_json::json!({ "reply": "failed", "error": error }).to_string()
 }
 
 #[cfg(test)]
@@ -257,5 +351,66 @@ mod tests {
 		let late = call(relay.ask(script, 6, String::from(r#"{"op":"blocks"}"#), |_| Some(3)), 3);
 		assert!(relay.left(script).is_empty());
 		assert_eq!(relay.answer(3, late, String::from(r#"{"ok":{}}"#)), None, "its script is gone");
+	}
+
+	/// The call id of a [`Reply::OpenCall`] to `to`, else a panic.
+	fn open_call(frame: Frame, to: u64) -> u64 {
+		match frame {
+			(conn, Reply::OpenCall { call, .. }) if conn == to => call,
+			other => panic!("not an open call to {to}: {other:?}"),
+		}
+	}
+
+	/// The `reply` kind of a [`Reply::Open`] to `to` answering `id`, else a
+	/// panic.
+	fn opened(frame: Option<Frame>, to: u64, id: u64) -> String {
+		match frame {
+			Some((conn, Reply::Open { id: answered, reply })) if conn == to && answered == id => {
+				let reply: Json = serde_json::from_str(&reply).expect("answers are JSON");
+				reply["reply"].as_str().unwrap_or("unrouted").to_owned()
+			},
+			other => panic!("not an open answer {id} to {to}: {other:?}"),
+		}
+	}
+
+	#[test]
+	fn opens_go_back_until_they_end_and_a_departing_window_fails_them() {
+		let mut relay = Relay::default();
+		let (cli, window, other) = (1, 2, 3);
+		assert_eq!(
+			relay.open(cli, 4, String::from("{}"), None),
+			(cli, Reply::Open { id: 4, reply: String::from(UNROUTED) }),
+			"no window"
+		);
+		// Without `wait`, `opened` ends the call; only its window answers.
+		let quick =
+			open_call(relay.open(cli, 5, String::from(r#"{"files":[]}"#), Some(window)), window);
+		assert_eq!(relay.open_answer(other, quick, String::from(r#"{"reply":"opened"}"#)), None);
+		let answer =
+			relay.open_answer(window, quick, String::from(r#"{"reply":"opened","blocks":[1]}"#));
+		assert_eq!(opened(answer, cli, 5), "opened");
+		assert_eq!(relay.open_answer(window, quick, String::from(r#"{"reply":"closed"}"#)), None);
+		// With `wait`, it runs on through `dirty` until `closed`.
+		let waiting =
+			open_call(relay.open(cli, 6, String::from(r#"{"wait":true}"#), Some(window)), window);
+		for (answer, kind) in [
+			(r#"{"reply":"opened","blocks":[1]}"#, "opened"),
+			(r#"{"reply":"dirty","dirty":true}"#, "dirty"),
+			(r#"{"reply":"closed","discarded":false}"#, "closed"),
+		] {
+			assert_eq!(opened(relay.open_answer(window, waiting, answer.into()), cli, 6), kind);
+		}
+		assert_eq!(relay.open_answer(window, waiting, String::from(r#"{"reply":"dirty"}"#)), None);
+		// An answer that is not JSON fails it.
+		let broken = open_call(relay.open(cli, 7, String::from("{}"), Some(window)), window);
+		assert_eq!(opened(relay.open_answer(window, broken, String::from("{")), cli, 7), "failed");
+		// The window leaving fails what it held; a CLI leaving forgets its own.
+		open_call(relay.open(cli, 8, String::from(r#"{"wait":true}"#), Some(window)), window);
+		let frames = relay.left(window);
+		assert_eq!(frames.len(), 1);
+		assert_eq!(opened(frames.into_iter().next(), cli, 8), "failed");
+		let late = open_call(relay.open(cli, 9, String::from("{}"), Some(other)), other);
+		assert!(relay.left(cli).is_empty());
+		assert_eq!(relay.open_answer(other, late, String::from(r#"{"reply":"opened"}"#)), None);
 	}
 }

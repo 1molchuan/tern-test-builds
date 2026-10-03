@@ -1123,7 +1123,8 @@ pub fn activate(app: &mut Tern, i: usize, how: file::Where, focus_editor: bool) 
 		input::toggle_row(app, i, false);
 		return;
 	}
-	let opened = file::open(app, file::Open::new(FileRef { host, path }, how));
+	let open = file::Open::new(FileRef { host, path }, how);
+	let opened = file::open_from(app, open, crate::plugins::Origin::Files);
 	if opened.is_some() && !focus_editor {
 		focus_rows(app);
 	}

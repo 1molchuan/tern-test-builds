@@ -302,7 +302,8 @@ fn open(app: &mut Tern, kind: Kind, beside: bool) {
 			} else {
 				Where::Default
 			};
-			file::open(app, Open { file: FileRef::local(path), line, col, how });
+			let open = Open { file: FileRef::local(path), line, col, how };
+			file::open_from(app, open, crate::plugins::Origin::Link);
 		},
 		Kind::Dir => super::files::open_dir(app, &FileRef::local(path)),
 		Kind::Missing => {},

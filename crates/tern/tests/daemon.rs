@@ -148,6 +148,7 @@ fn pane(pane: u64, program: &str, args: &[&str]) -> Spawn {
 		theme: None,
 		keep_open: false,
 		prompt: None,
+		plugin: None,
 	}
 }
 
@@ -269,6 +270,7 @@ fn a_program_keeps_running_while_detached_and_reattaching_restores_it() {
 		theme: None,
 		keep_open: false,
 		prompt: None,
+		plugin: None,
 	};
 	let mut term = client.spawn(spawn, Config::default());
 	let before = last_tick(&wait_for(&mut term, "the counter", |t| last_tick(t) >= 20));
@@ -323,6 +325,7 @@ fn a_daemon_killed_hard_comes_back_with_the_structure_screen_and_scrollback() {
 		theme: None,
 		keep_open: false,
 		prompt: None,
+		plugin: None,
 	};
 	let mut term = client.spawn(spawn, Config::default());
 	wait_for(&mut term, "the output", |t| t.contains("before-crash"));
@@ -551,6 +554,7 @@ fn the_daemon_answers_the_surface_hello_without_further_input_and_names_tern() {
 		theme: None,
 		keep_open: false,
 		prompt: None,
+		plugin: None,
 	};
 	// The window's own screen drops its replies (the daemon's is
 	// authoritative), and nothing is ever typed into the pane.
@@ -575,6 +579,7 @@ fn a_second_window_sees_the_same_pane_live_and_its_input_reaches_the_program() {
 		theme: None,
 		keep_open: false,
 		prompt: None,
+		plugin: None,
 	};
 	let mut mine = first.spawn(spawn, Config::default());
 	// The other window gets the new pane's screen, then its output.

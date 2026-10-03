@@ -212,6 +212,16 @@ pub enum Ask {
 	},
 	/// Show this mermaid diagram large ([`lightbox::open_diagram`]).
 	Diagram(String),
+	/// Pass this user event from plugin lens block `key` of pane `pane` to
+	/// the plugin ([`crate::session::Session::block_event`]).
+	Block {
+		/// The pane.
+		pane:  u64,
+		/// The lens block.
+		key:   SurfaceId,
+		/// The event (`{"ev": …}`).
+		event: Value,
+	},
 }
 
 impl Views {
@@ -357,8 +367,12 @@ impl Views {
 			};
 			let (open, seq) = (surface.is_open(), surface.seq());
 			// A command block's program has exited (or never listened): its
-			// view's events (a card folding inside it) go nowhere.
+			// view's events go to the plugin whose lens shows it, if any.
 			let block = surface.mode() == SurfaceMode::Block;
+			let plugin_lens = block
+				&& surface
+					.role()
+					.is_some_and(|role| role.starts_with("lens.plugin."));
 			if let Some(r) = surface.reveal()
 				&& r.serial > m.reveal
 			{
@@ -374,6 +388,9 @@ impl Views {
 			}
 			for out in m.view.take() {
 				match out {
+					Output::Event(event) if plugin_lens => {
+						asks.push(Ask::Block { pane, key: m.key, event });
+					},
 					Output::Event(_) if block => {},
 					Output::Event(event) => events.push(event),
 					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
@@ -643,6 +660,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::Open { pane, target, mods } => app.open_url(pane, &target, mods),
 			Ask::Zoom { shots, at } => lightbox::open(app, shots, at),
 			Ask::Diagram(source) => lightbox::open_diagram(app, &source),
+			Ask::Block { pane, key, event } => app.session.block_event(pane, key.get(), event.to_string()),
 			Ask::Menu { pane, key, node, x, y, items } => {
 				let items = items
 					.into_iter()
@@ -757,6 +775,26 @@ pub fn find_hits(term: &Terminal, query: &str) -> Vec<NodeHit> {
 		}
 	}
 	hits
+}
+
+/// Whether a node of one of `term`'s surfaces (their documents and lens
+/// blocks' native views) holds `text` in its own text.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn shows(term: &Terminal, text: &str) -> bool {
+	term.screen().surfaces().iter().any(|surface| {
+		let doc = surface.doc();
+		let mut stack: Vec<_> = ["main", "native"]
+			.into_iter()
+			.filter_map(|id| doc.get(id))
+			.collect();
+		while let Some(node) = stack.pop() {
+			if node_text(node).contains(text) {
+				return true;
+			}
+			stack.extend(doc.children(node));
+		}
+		false
+	})
 }
 
 /// A node's own searchable text: its primary text and the text of its

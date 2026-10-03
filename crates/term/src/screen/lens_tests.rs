@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
 	CaptureFormat, Config, Event, Invocation, Kind, Lens, Lenses, OutputLine, Screen, Surface,
-	SurfaceEnv, SurfaceMode,
+	SurfaceEnv, SurfaceId, SurfaceMode, output_lines,
 };
 
 /// Reads `ls` (a text node per output line) and `cat` (never a view);
@@ -24,6 +24,8 @@ struct TestLenses {
 	seen:  Arc<Mutex<Vec<OutputLine>>>,
 	/// `view` calls.
 	views: Arc<AtomicUsize>,
+	/// Every block a lens was opened on.
+	opened: Arc<Mutex<Vec<SurfaceId>>>,
 }
 
 impl Lenses for TestLenses {
@@ -32,16 +34,19 @@ impl Lenses for TestLenses {
 			.asked
 			.lock()
 			.push((run.line.to_owned(), run.typed.to_owned()));
-		let reads = match run.line.split_whitespace().next()? {
-			"ls" => true,
-			"cat" => false,
+		let (reads, keeps) = match run.line.split_whitespace().next()? {
+			"ls" => (true, false),
+			"cat" => (false, false),
+			"keep" => (false, true),
 			_ => return None,
 		};
 		Some(Box::new(Collect {
 			reads,
+			keeps,
 			lines: Vec::new(),
 			seen: Arc::clone(&self.seen),
 			views: Arc::clone(&self.views),
+			opened: Arc::clone(&self.opened),
 		}))
 	}
 }
@@ -49,18 +54,30 @@ impl Lenses for TestLenses {
 /// A lens listing its lines as text nodes, or never showing anything.
 struct Collect {
 	/// Whether it has a view.
-	reads: bool,
+	reads:  bool,
+	/// Whether its block stays without a view.
+	keeps:  bool,
 	/// Lines so far.
-	lines: Vec<String>,
+	lines:  Vec<String>,
 	/// Shared with [`TestLenses::seen`].
-	seen:  Arc<Mutex<Vec<OutputLine>>>,
+	seen:   Arc<Mutex<Vec<OutputLine>>>,
 	/// Shared with [`TestLenses::views`].
-	views: Arc<AtomicUsize>,
+	views:  Arc<AtomicUsize>,
+	/// Shared with [`TestLenses::opened`].
+	opened: Arc<Mutex<Vec<SurfaceId>>>,
 }
 
 impl Lens for Collect {
 	fn id(&self) -> &'static str {
 		"test.list"
+	}
+
+	fn keeps(&self) -> bool {
+		self.keeps
+	}
+
+	fn opened(&mut self, block: SurfaceId) {
+		self.opened.lock().push(block);
 	}
 
 	fn line(&mut self, line: &OutputLine) {
@@ -288,6 +305,63 @@ fn output_no_lens_reads_unwraps_into_an_identical_grid() {
 }
 
 #[test]
+fn a_keeping_lens_without_a_view_ends_done() {
+	let (mut s, lenses) = lensed(20, 6, 100);
+	s.set_surface_clock(1000);
+	s.feed(run("keep f").as_bytes());
+	s.feed(b"one\r\ntwo\r\n");
+	s.set_surface_clock(1500);
+	s.feed(b"\x1b]133;D;2\x07");
+	assert_eq!(lenses.seen.lock().len(), 2);
+	assert_eq!(prop(&s, "state"), "done");
+	assert_eq!(prop(&s, "exit"), 2);
+	assert!(prop(&s, "took").is_u64(), "took: {}", prop(&s, "took"));
+	assert!(native(&s).is_empty());
+	assert_eq!(block(&s).and_then(Surface::block_raw), Some("one\r\ntwo\r\n"));
+}
+
+#[test]
+fn opened_gets_the_block_and_set_lens_view_drives_native() {
+	let (mut s, lenses) = lensed(20, 6, 100);
+	s.feed(run("keep f").as_bytes());
+	let key = block(&s).map(Surface::key).expect("block");
+	assert_eq!(*lenses.opened.lock(), [key]);
+	s.feed(b"x\r\n");
+	assert!(s.set_lens_view(key, Some(json!({"k": "text", "p": {"text": "first"}}))));
+	assert_eq!(native(&s), ["first"]);
+	s.feed(b"\x1b]133;D;0\x07");
+	assert!(s.set_lens_view(key, Some(json!({"k": "text", "p": {"text": "second"}}))));
+	assert_eq!(native(&s), ["second"]);
+	assert!(s.set_lens_view(key, None));
+	assert!(native(&s).is_empty());
+	assert!(block(&s).and_then(|b| b.doc().get("native")).is_none());
+	assert_eq!(prop(&s, "state"), "done");
+
+	let missing = SurfaceId::new(key.get() + 100).expect("nonzero");
+	assert!(!s.set_lens_view(missing, None));
+	s.feed(b"\x1b_tsp;o;{\"id\":\"p1\"}\x1b\\");
+	let inline = s
+		.surfaces()
+		.iter()
+		.find(|x| x.mode() == SurfaceMode::Inline)
+		.map(Surface::key)
+		.expect("inline surface");
+	assert!(!s.set_lens_view(inline, Some(json!({"k": "text"}))));
+}
+
+#[test]
+fn output_lines_match_what_a_lens_reads() {
+	for bytes in [&b"abcdefghijklmnopqrstuvwxyz\r\nshort\r\n"[..], b"50%\r100%\r\nab\rX\r\n\x1b[1mbold\x1b[m tail"] {
+		let (mut s, lenses) = lensed(10, 4, 100);
+		s.feed(run("ls").as_bytes());
+		s.feed(bytes);
+		s.feed(b"\x1b]133;D;0\x07");
+		let raw = block(&s).and_then(Surface::block_raw).expect("raw").to_owned();
+		assert_eq!(output_lines(&raw, 10), *lenses.seen.lock());
+	}
+}
+
+#[test]
 fn a_block_survives_the_prompt_that_discards_program_surfaces() {
 	let (mut s, _) = lensed(20, 8, 100);
 	s.feed(b"\x1b]133;A\x07$ ls\r\n");
@@ -366,6 +440,8 @@ fn a_running_block_resumes_after_a_snapshot() {
 	let mut copy = Screen::restore(&saved, config).expect("restores");
 	assert_eq!(prop(&copy, "state"), "running");
 	assert!(copy.lens.is_some(), "captures again");
+	let key = block(&copy).map(Surface::key).expect("block");
+	assert_eq!(*lenses.opened.lock(), [key, key], "opened on resume");
 	for screen in [&mut s, &mut copy] {
 		screen.feed(b"last\r\n\x1b]133;D;0\x07");
 	}

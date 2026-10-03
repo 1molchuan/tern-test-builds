@@ -703,7 +703,7 @@ fn open(
 		col:  at.and_then(|a| a.1),
 		how:  how.place(),
 	};
-	file::open(app, open)
+	file::open_from(app, open, crate::plugins::Origin::Palette)
 		.ok_or_else(|| CommandError::Failed(format!("{} did not open", path.display())))?;
 	app.render();
 	Ok(())

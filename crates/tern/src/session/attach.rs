@@ -242,6 +242,10 @@ pub struct SavedPane {
 	/// The note attached to it (`note:<id>`; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) note:     Option<String>,
+	/// The plugin block it runs (`None`: not a plugin block; older
+	/// structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) plugin:   Option<super::PluginPane>,
 }
 
 /// How [`Session::adopt`] treats what the window shows.
@@ -513,6 +517,9 @@ impl Session {
 		if host == LOCAL && super::web::DRIVES_PAGES {
 			client.offer_browsers();
 		}
+		// `tern open` in its panes reaches this window's plugin routes.
+		#[cfg(not(target_arch = "wasm32"))]
+		client.take_opens();
 		#[cfg(not(target_arch = "wasm32"))]
 		if host == LOCAL {
 			self.daemon_build = welcome.build;
@@ -530,6 +537,8 @@ impl Session {
 		if let Some(old) = h.client.replace(client) {
 			old.detach();
 		}
+		// Before the screens restore: they open the lenses its plugins claim.
+		self.hear_catalog(host, welcome.plugins.as_deref());
 		if reattach {
 			tracing::info!(host, "daemon reattached");
 		} else {
@@ -736,6 +745,7 @@ impl Session {
 					profiler: p.profile().cloned(),
 					restored: false,
 					note:     p.note.clone(),
+					plugin:   p.plugin.clone(),
 				})
 				.collect(),
 			recent,
@@ -792,7 +802,7 @@ impl Session {
 		};
 		let tag = |id: u64| tagged(host, id);
 		let shown = self.tab().map(|t| t.id);
-		let config = profile::config(self.colors, self.scrollback);
+		let config = profile::config(self.colors, self.scrollback, self.host_lenses(host));
 		let (mut old, others): (Vec<Pane>, Vec<Pane>) = std::mem::take(&mut self.panes)
 			.into_iter()
 			.partition(|p| host_of(p.id) == host);
@@ -894,6 +904,9 @@ impl Session {
 				pane.command = None;
 			}
 			pane.note = saved.note;
+			if saved.plugin.is_some() {
+				pane.plugin = saved.plugin;
+			}
 			if pane.term.is_none() && pane.body.is_program() {
 				// New here, or back after its host was lost.
 				pane.term = daemon.take_terminal(saved.id, config.clone());
@@ -1008,7 +1021,7 @@ impl Session {
 		let updates = daemon.updates();
 		let mut changed = !updates.is_empty();
 		// Panes whose screen arrived after they were adopted.
-		let config = profile::config(self.colors, self.scrollback);
+		let config = profile::config(self.colors, self.scrollback, self.host_lenses(host));
 		for pane in self
 			.panes
 			.iter_mut()
@@ -1031,6 +1044,10 @@ impl Session {
 					Update::Link(_) => "link",
 					Update::Lost => "lost",
 					Update::BrowserCall { .. } => "browser_call",
+					Update::Plugins(_) => "plugins",
+					Update::LensView { .. } => "lens_view",
+					Update::Effects(_) => "effects",
+					Update::OpenCall { .. } => "open_call",
 				},
 				"daemon message received"
 			);
@@ -1097,6 +1114,17 @@ impl Session {
 				Update::BrowserCall { call, json, conn } => {
 					self.queue_browser_call(host, &daemon, (call, conn), json);
 				},
+				Update::Plugins(json) => self.hear_reload(host, &json),
+				Update::LensView { pane, block, view } => {
+					self.hear_lens_view(tag(pane), block, view);
+				},
+				Update::Effects(json) => self.hear_effects(&json),
+				#[cfg(not(target_arch = "wasm32"))]
+				Update::OpenCall { call, request } => {
+					self.hear_open_call(host, &daemon, call, &request);
+				},
+				#[cfg(target_arch = "wasm32")]
+				Update::OpenCall { .. } => {},
 			}
 		}
 		changed | self.hear_host(host)
@@ -1463,6 +1491,32 @@ mod tests {
 			!json
 				.contains(&format!(r#""id":{},"cwd":"/tmp","command":null,"browser""#, native(shell)))
 		);
+	}
+
+	#[test]
+	fn plugin_blocks_round_trip_through_the_structure() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let shell = s.focus_id().expect("a pane");
+		s.split(crate::layout::Axis::Row);
+		let block = s.focus_id().expect("the split");
+		let plugin = super::super::PluginPane {
+			kind:  String::from("hello.counter"),
+			args:  vec![String::from("3")],
+			title: String::from("Counter"),
+			icon:  String::from("puzzle"),
+		};
+		s.pane_mut(block).expect("the block").plugin = Some(plugin.clone());
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let saved = |id: u64| back.panes.iter().find(|p| p.id == native(id)).expect("saved");
+		assert_eq!(saved(block).plugin.as_ref(), Some(&plugin));
+		assert_eq!(saved(shell).plugin, None);
+		// Only plugin blocks write the field, so older readers see the rest
+		// unchanged and older structures read as terminals.
+		assert_eq!(json.matches(r#""plugin":"#).count(), 1);
+		let old = r#"{"id":1,"cwd":"/tmp","command":null}"#;
+		let pane: SavedPane = serde_json::from_str(old).expect("an older pane parses");
+		assert_eq!(pane.plugin, None);
 	}
 
 	#[test]

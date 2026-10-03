@@ -1,0 +1,359 @@
+use std::{
+	fs,
+	path::{Path, PathBuf},
+	thread,
+	time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use stencil_lens::{Invocation, OutputLine, command::Command};
+use stencil_term::{Config, LENS_TICK, Screen, SurfaceId};
+
+use super::*;
+
+fn fixtures() -> PathBuf {
+	Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
+}
+
+fn runtime(plugins: &Path, data: &Path) -> Runtime {
+	Runtime::load(
+		Paths { plugins: plugins.to_path_buf(), data: data.to_path_buf() },
+		Switches::default(),
+		Arc::new(|| {}),
+	)
+}
+
+/// Drains `rt` until `done` holds for everything drained (or `limit`
+/// passes), then returns it all.
+fn collect(rt: &Runtime, limit: Duration, done: impl Fn(&[Out]) -> bool) -> Vec<Out> {
+	let until = Instant::now() + limit;
+	let mut outs = Vec::new();
+	loop {
+		outs.extend(rt.drain());
+		if done(&outs) || Instant::now() >= until {
+			return outs;
+		}
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+fn views(outs: &[Out]) -> Vec<&Value> {
+	outs
+		.iter()
+		.filter_map(|o| match o {
+			Out::LensView { view: Some(view), .. } => Some(view),
+			_ => None,
+		})
+		.collect()
+}
+
+fn toasts(outs: &[Out]) -> Vec<&Effect> {
+	outs
+		.iter()
+		.flat_map(|o| match o {
+			Out::Effects { effects, .. } => effects.iter().collect(),
+			_ => Vec::new(),
+		})
+		.filter(|e| matches!(e, Effect::Toast { .. }))
+		.collect()
+}
+
+/// Every node of `kind` in wire tree `node`.
+fn find<'a>(node: &'a Value, kind: &str, out: &mut Vec<&'a Value>) {
+	if node["k"] == kind {
+		out.push(node);
+	}
+	for child in node["c"].as_array().into_iter().flatten() {
+		find(child, kind, out);
+	}
+}
+
+/// The rows of the view's table and its badge's text.
+fn greeting(view: &Value) -> (usize, String) {
+	let (mut tables, mut badges) = (Vec::new(), Vec::new());
+	find(view, "table", &mut tables);
+	find(view, "badge", &mut badges);
+	assert_eq!(tables.len(), 1, "{view}");
+	assert_eq!(badges.len(), 1, "{view}");
+	assert_eq!(badges[0]["p"]["actions"], json!({"click": "flip"}));
+	let rows = tables[0]["p"]["rows"].as_array().map_or(0, Vec::len);
+	(
+		rows,
+		badges[0]["p"]["text"]
+			.as_str()
+			.unwrap_or_default()
+			.to_owned(),
+	)
+}
+
+fn ready(rt: &Runtime, id: &str) {
+	let entry = rt
+		.catalog()
+		.plugins
+		.iter()
+		.find(|e| e.id == id)
+		.expect("installed");
+	assert_eq!(entry.status, Status::Ready, "{:?}", rt.catalog());
+}
+
+#[test]
+fn fixture_lens_end_to_end() {
+	let tmp = tempfile::tempdir().unwrap();
+	let mut rt = runtime(&fixtures(), tmp.path());
+	ready(&rt, "hello");
+	let line = "tern-hello a b";
+	let run = Invocation { line, typed: line, cwd: None };
+	assert_eq!(
+		rt.catalog()
+			.claim(&Command::parse(&run).unwrap())
+			.as_deref(),
+		Some("hello.greet")
+	);
+	assert!(rt.catalog_json().contains("\"greet\""));
+
+	let lenses = rt.lenses_for(7);
+	let mut lens = lenses.open(&run).expect("claimed");
+	assert_eq!(lens.id(), "plugin.hello.greet");
+	assert!(lens.keeps());
+	let block = SurfaceId::new(3).unwrap();
+	lens.opened(block);
+	for text in ["a b c", "d e f", "g h i"] {
+		lens.line(&OutputLine { text: text.into(), ..OutputLine::default() });
+	}
+	lens.finish(0);
+	assert_eq!(lens.view(), None);
+	let outs = collect(&rt, Duration::from_secs(5), |o| !views(o).is_empty());
+	thread::sleep(LENS_TICK + Duration::from_millis(100));
+	let outs: Vec<Out> = outs.into_iter().chain(rt.drain()).collect();
+	let shown = views(&outs);
+	assert_eq!(shown.len(), 1, "{outs:?}");
+	assert!(matches!(outs[0], Out::LensView { pane: 7, block: 3, .. }), "{outs:?}");
+	assert_eq!(greeting(shown[0]), (3, "Hello".into()));
+
+	let flip = r#"{"ev":"action","id":"main.0","act":"flip"}"#;
+	rt.lens_event(7, 3, flip.into(), None);
+	let outs =
+		collect(&rt, Duration::from_secs(5), |o| !views(o).is_empty() && !toasts(o).is_empty());
+	let flipped = views(&outs)[0].clone();
+	assert_eq!(greeting(&flipped), (3, "Goodbye".into()));
+	assert_eq!(toasts(&outs).len(), 1, "{outs:?}");
+	assert!(
+		outs
+			.iter()
+			.any(|o| matches!(o, Out::Effects { to: Target::Pane(7), .. }))
+	);
+
+	// A reloaded worker has no state for the block: it re-runs the lens from
+	// the block's raw output and lands on the same view.
+	rt.reload(Switches::default());
+	ready(&rt, "hello");
+	let seed = LensSeed {
+		line:  line.into(),
+		typed: line.into(),
+		cwd:   None,
+		raw:   "a b c\r\nd e f\r\ng h i\r\n".into(),
+		cols:  80,
+		exit:  Some(0),
+	};
+	rt.lens_event(7, 3, flip.into(), Some(seed));
+	let outs = collect(&rt, Duration::from_secs(5), |o| !views(o).is_empty());
+	assert_eq!(views(&outs)[0], &flipped);
+	drop(lens);
+}
+
+/// All `PaneBytes` of `pane` in `outs`, joined.
+fn bytes(outs: &[Out], pane: u64) -> String {
+	outs
+		.iter()
+		.filter_map(|o| match o {
+			Out::PaneBytes { pane: p, bytes } if *p == pane => {
+				Some(String::from_utf8_lossy(bytes).into_owned())
+			},
+			_ => None,
+		})
+		.collect()
+}
+
+fn state(outs: &[Out]) -> Option<&str> {
+	outs.iter().rev().find_map(|o| match o {
+		Out::PaneState { state, .. } => Some(state.as_str()),
+		_ => None,
+	})
+}
+
+#[test]
+fn counter_block_runs_saves_and_restarts() {
+	let tmp = tempfile::tempdir().unwrap();
+	let mut rt = runtime(&fixtures(), tmp.path());
+	let launch = BlockLaunch { kind: "hello.counter".into(), ..BlockLaunch::default() };
+	let missing = BlockLaunch { kind: "hello.nope".into(), ..BlockLaunch::default() };
+	assert_eq!(
+		rt.start_block(1, &missing, 80, 24).err().as_deref(),
+		Some("no block type hello.nope on this host")
+	);
+	let mut link = rt.start_block(9, &launch, 80, 24).expect("starts");
+	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 9).contains("tsp;f;"));
+	let started = bytes(&outs, 9);
+	assert!(started.starts_with("\x1b_tsp;q;"), "{started:?}");
+	assert!(started.contains("\x1b[>9u"));
+	assert!(started.contains("\"role\":\"plugin.hello.counter\""), "{started:?}");
+	assert!(started.contains("\"t\":\"0\""), "{started:?}");
+	assert!(started.contains("\x1b]2;Counter 0\x1b\\"), "{started:?}");
+	assert_eq!(state(&outs), Some(r#"{"count":0}"#));
+
+	link.write(b"+");
+	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
+	let frame = bytes(&outs, 9);
+	assert!(frame.starts_with("\x1b_tsp;f;"), "{frame:?}");
+	assert!(frame.contains("\"t\":\"1\""), "{frame:?}");
+	assert!(frame.contains("Counter 1"), "{frame:?}");
+	assert_eq!(state(&outs), Some(r#"{"count":1}"#));
+
+	// The bytes drive a real screen: the block's surface holds the view.
+	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+	screen.feed(started.as_bytes());
+	screen.feed(frame.as_bytes());
+	let surface = screen
+		.surfaces()
+		.iter()
+		.find(|s| s.is_open())
+		.expect("open surface");
+	assert_eq!(surface.role(), Some("plugin.hello.counter"));
+	let text: String = surface
+		.doc()
+		.get("main.0")
+		.and_then(|n| n.props().get("spans"))
+		.map(Value::to_string)
+		.unwrap_or_default();
+	assert!(text.contains("\"1\""), "{text}");
+
+	// A click on `+`, then a reload: the block restarts from its saved count.
+	link.write(b"\x1b_tsp;e;{\"ev\":\"action\",\"id\":\"main.1.1\",\"act\":\"+\"}\x1b\\");
+	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
+	assert_eq!(state(&outs), Some(r#"{"count":2}"#));
+	assert!(!rt.reload(Switches::default()), "same plugins, same catalog");
+	ready(&rt, "hello");
+	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 9).contains("tsp;f;"));
+	let restarted = bytes(&outs, 9);
+	assert!(restarted.contains("tsp;o;"), "{restarted:?}");
+	assert!(restarted.contains("\"t\":\"2\""), "{restarted:?}");
+	link.write(b"\r");
+	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
+	assert_eq!(state(&outs), Some(r#"{"count":3}"#));
+	assert_eq!(link.exit_status(), None);
+}
+
+#[test]
+fn spawn_filters_and_hooks() {
+	let tmp = tempfile::tempdir().unwrap();
+	let rt = runtime(&fixtures(), tmp.path());
+	let mut spec = SpawnSpec {
+		program: "zsh".into(),
+		env: vec![("A".into(), "1".into())],
+		..SpawnSpec::default()
+	};
+	rt.filter_spawn(&mut spec);
+	assert_eq!(spec.env, [("A".into(), "1".into()), ("HELLO".into(), "1".into())]);
+	assert_eq!(spec.program, "zsh");
+
+	let mut slow =
+		SpawnSpec { env: vec![("HELLO_SLOW".into(), "1".into())], ..SpawnSpec::default() };
+	let started = Instant::now();
+	rt.filter_spawn(&mut slow);
+	assert!(started.elapsed() < Duration::from_millis(150), "{:?}", started.elapsed());
+	assert_eq!(slow.env, [("HELLO_SLOW".into(), "1".into())]);
+
+	rt.hook(HostEvent::CommandFinished {
+		pane:    4,
+		line:    "false".into(),
+		status:  1,
+		took_ms: 3,
+	});
+	let kv = tmp.path().join("hello/kv.json");
+	let until = Instant::now() + Duration::from_secs(5);
+	let mut stored = Value::Null;
+	while Instant::now() < until {
+		if let Ok(text) = fs::read_to_string(&kv) {
+			stored = serde_json::from_str(&text).unwrap_or_default();
+			if stored.get("last").is_some() {
+				break;
+			}
+		}
+		thread::sleep(Duration::from_millis(10));
+	}
+	assert_eq!(stored["last"], json!({"line": "false", "status": 1}));
+}
+
+fn plugin(root: &Path, id: &str, extra: &str, host: &str) {
+	let dir = root.join(id);
+	fs::create_dir_all(&dir).unwrap();
+	fs::write(
+		dir.join("plugin.toml"),
+		format!(
+			"schema = 1\nid = \"{id}\"\nname = \"{id}\"\nversion = \"1\"\nhost = \
+			 \"host.luau\"\n{extra}"
+		),
+	)
+	.unwrap();
+	fs::write(dir.join("host.luau"), host).unwrap();
+}
+
+#[test]
+fn undefined_declarations_fail_the_plugin() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(&plugins, "lensless", "[[lenses]]\nid = \"l\"\nmatch = [\"x *\"]\n", "");
+	plugin(&plugins, "broken", "", "error('boom')");
+	plugin(&plugins, "off", "", "");
+	let rt = Runtime::load(
+		Paths { plugins, data: tmp.path().join("data") },
+		Switches { enabled: true, disabled: vec!["off".into()] },
+		Arc::new(|| {}),
+	);
+	let status = |id: &str| {
+		rt.catalog()
+			.plugins
+			.iter()
+			.find(|e| e.id == id)
+			.map(|e| e.status.clone())
+	};
+	let Some(Status::Failed(error)) = status("lensless") else {
+		panic!("{:?}", rt.catalog());
+	};
+	assert!(error.contains("lens l is declared"), "{error}");
+	assert!(matches!(status("broken"), Some(Status::Failed(e)) if e.contains("boom")));
+	assert_eq!(status("off"), Some(Status::Disabled));
+	let run = Invocation { line: "x y", typed: "x y", cwd: None };
+	assert!(rt.catalog().claim(&Command::parse(&run).unwrap()).is_none());
+}
+
+#[test]
+fn a_spinning_handler_trips_and_the_worker_keeps_serving() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(
+		&plugins,
+		"spin",
+		"",
+		r#"
+		tern.on("command_started", function() while true do end end)
+		tern.on("spawn", function(spec) spec.env.SPUN = "1"; return spec end)
+		"#,
+	);
+	let rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "spin");
+	let started = Instant::now();
+	rt.hook(HostEvent::CommandStarted { pane: 2, line: "x".into(), cwd: None });
+	let outs = collect(&rt, Duration::from_secs(10), |o| !toasts(o).is_empty());
+	let took = started.elapsed();
+	assert!(took >= Duration::from_millis(1900) && took < Duration::from_secs(4), "{took:?}");
+	let [Effect::Toast { text, sub, .. }] = toasts(&outs)[..] else {
+		panic!("{outs:?}");
+	};
+	assert_eq!(text, "Plugin spin: command_started failed");
+	assert!(sub.as_deref().is_some_and(|s| s.contains("exceeded")), "{sub:?}");
+	assert!(matches!(outs[0], Out::Effects { to: Target::Pane(2), .. }));
+	let mut spec = SpawnSpec::default();
+	rt.filter_spawn(&mut spec);
+	assert_eq!(spec.env, [("SPUN".into(), "1".into())]);
+}

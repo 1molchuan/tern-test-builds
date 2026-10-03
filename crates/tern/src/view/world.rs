@@ -52,6 +52,13 @@
 //! - `remote loopback|state|identity|add|stage|peers|popover|hosts|switch|
 //!   disconnect|rtt|hold|release …`: remote hosts, played by an in-process
 //!   daemon; see [`super::remoteworld`].
+//! - `plugins fixtures`: this process's plugins become
+//!   `crates/plugins/fixtures`, loaded into the window now, host halves
+//!   included (no daemon: one's plugins are its own); `plugins run <action>`
+//!   runs an action by name as a key would (`new_tab`,
+//!   `plugin.hello.say_hi`); `plugins expect "<text>"` waits (real time)
+//!   until a surface of the focused pane (a plugin block, a lens block's
+//!   native view) shows `text`.
 //! - `prefs [<page>]`, `prefs search "<query>"`, `prefs preview "<theme>"`,
 //!   `prefs known-hosts "<file>"`, `prefs close`: the preferences page (see
 //!   [`super::prefs::Script`]).
@@ -230,6 +237,24 @@ pub enum World {
 	/// Auto update: `update …`.
 	#[cfg(not(target_os = "ios"))]
 	Update(super::update::Script),
+	/// Plugins: `plugins fixtures`, `plugins run <action>`.
+	Plugins(Plugins),
+}
+
+/// What `plugins` does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Plugins {
+	/// `plugins fixtures`: this process's plugins are the repository's
+	/// fixtures (`crates/plugins/fixtures`), loaded now; only without a
+	/// daemon, whose plugins are its own.
+	Fixtures,
+	/// `plugins run <action>`: runs an action by name, as a key would
+	/// (`new_tab`, `plugin.hello.say_hi`).
+	Run(String),
+	/// `plugins expect "<text>"`: waits (real time) until a surface of the
+	/// focused pane (a plugin block's view, a lens block's native view)
+	/// shows `text`.
+	Expect(String),
 }
 
 /// Where `focus` moves.
@@ -422,6 +447,12 @@ impl scenario::World for World {
 			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
 			#[cfg(not(target_os = "ios"))]
 			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
+			"plugins" => match words(a).as_slice() {
+				["fixtures"] => Ok(Self::Plugins(Plugins::Fixtures)),
+				["run", action] => Ok(Self::Plugins(Plugins::Run((*action).to_owned()))),
+				["expect", text] => Ok(Self::Plugins(Plugins::Expect((*text).to_owned()))),
+				_ => Err(String::from("plugins takes fixtures, run <action> or expect \"<text>\"")),
+			},
 			_ => return None,
 		};
 		Some(parsed)
@@ -587,6 +618,29 @@ impl scenario::World for World {
 			Self::Account(script) => return script.run(app),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => return script.run(app),
+			Self::Plugins(Plugins::Fixtures) => {
+				if app.session.attached() {
+					return Err(CommandError::Failed(String::from(
+						"plugins fixtures: a daemon runs this machine's panes, with its own plugins",
+					)));
+				}
+				let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/fixtures");
+				crate::plugins::use_dir(fixtures);
+				app.session.reload_plugins();
+				crate::plugins::reload(app);
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Plugins(Plugins::Run(name)) => {
+				let action = name
+					.parse::<super::keymap::Action>()
+					.map_err(|e| CommandError::Failed(e.to_string()))?;
+				super::keys::run(app, action);
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Plugins(Plugins::Expect(text)) => {
+				app.script.expect = Some(text.clone());
+				return Ok(Settle::Until { done: surface_expected, then: SETTLED_MS });
+			},
 		}
 		app.render();
 		// New shells start in the background: wait for their prompts.
@@ -675,6 +729,9 @@ impl fmt::Display for World {
 			Self::Account(script) => write!(f, "{script}"),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => write!(f, "{script}"),
+			Self::Plugins(Plugins::Fixtures) => write!(f, "plugins fixtures"),
+			Self::Plugins(Plugins::Run(name)) => write!(f, "plugins run {name}"),
+			Self::Plugins(Plugins::Expect(text)) => write!(f, "plugins expect {text:?}"),
 		}
 	}
 }
@@ -721,6 +778,17 @@ fn expected(app: &Tern) -> bool {
 					.contains(text)
 			})
 		})
+}
+
+/// Whether a surface of the focused pane shows the `plugins expect` text.
+fn surface_expected(app: &Tern) -> bool {
+	let Some(text) = app.script.expect.as_deref() else {
+		return true;
+	};
+	app.session
+		.focused()
+		.and_then(|p| p.term.as_ref())
+		.is_some_and(|t| super::surface::shows(t, text))
 }
 
 /// Whether the `run` deadline passed.
@@ -780,6 +848,10 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			 running or inside a Tern pane (`tern COMMAND --help` shows a command's arguments)",
 		),
 		("tern whoami [--json]", "the identity chain of the pane it runs in"),
+		(
+			"tern plugin list|reload|dir|install|remove|link|unlink|types ...",
+			"manage the plugins in the plugins directory (`tern plugin --help`)",
+		),
 		(
 			"tern daemon [--socket PATH]",
 			"the session daemon keeping panes' programs alive between windows (windows start it)",
@@ -951,6 +1023,11 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		(
 			"update idle|checking|downloading <percent>|ready|installed|failed|unsupported ...",
 			"the auto update in that status",
+		),
+		(
+			"plugins fixtures|run <action>|expect \"<text>\"",
+			"plugins: load crates/plugins/fixtures (no daemon), run an action by name, or wait for a \
+			 surface to show text",
 		),
 	],
 };

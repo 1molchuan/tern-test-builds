@@ -1,0 +1,90 @@
+//! What host plugins change in the window: their global style sheets and
+//! the effects they ask for (toasts, opens, copies).
+//!
+//! Each host's catalog carries its plugins' manifest `styles`; they cascade
+//! over Tern's sheets as `plugin:<host>:<id>:styles`. This machine's are the
+//! window runtime's ([`crate::plugins`] installs `plugin:local:*` from the
+//! same packages and drops them on its reload), so only remote hosts' are
+//! installed here: one owner per sheet, never two copies of one plugin's.
+
+use stencil_kit::ToastLevel;
+use stencil_plugins::{catalog::Status, effect::Effect};
+use stencil_termview::TermHost;
+use stencil_ui::Modifiers;
+
+use super::Tern;
+use crate::session::hosts::LOCAL;
+
+/// The remote hosts' plugin sheets in the document.
+#[derive(Debug, Default)]
+pub struct Sheets {
+	/// [`crate::session::Session::plugin_version`] at the last sync.
+	version: Option<u64>,
+	/// The sheets installed, by name.
+	names:   Vec<String>,
+}
+
+/// Brings the remote hosts' plugin sheets in line with their catalogs when
+/// one changed: each Ready plugin with styles as
+/// `plugin:<host slot>:<id>:styles`, those gone removed.
+pub fn sync_css(app: &mut Tern) {
+	let version = app.session.plugin_version;
+	if app.plugin_sheets.version == Some(version) {
+		return;
+	}
+	app.plugin_sheets.version = Some(version);
+	let mut names = Vec::new();
+	for host in app.session.hosts().iter().filter(|h| h.id != LOCAL) {
+		let styled = host
+			.catalog
+			.plugins
+			.iter()
+			.filter(|e| e.status == Status::Ready && !e.css.is_empty());
+		for entry in styled {
+			let name = format!("plugin:{}:{}:styles", host.id, entry.id);
+			let errors = app.ui.replace_sheet(&name, &entry.css);
+			if !errors.is_empty() {
+				tracing::warn!(sheet = name, errors = ?errors, "plugin style sheet has errors");
+			}
+			names.push(name);
+		}
+	}
+	for gone in app
+		.plugin_sheets
+		.names
+		.iter()
+		.filter(|name| !names.contains(name))
+	{
+		app.ui.remove_sheet(gone);
+	}
+	app.plugin_sheets.names = names;
+}
+
+/// Does what host plugins asked of the window since the last poll.
+pub fn effects(app: &mut Tern) {
+	let effects = app.session.take_plugin_effects();
+	if effects.is_empty() {
+		return;
+	}
+	for (pane, effect) in effects {
+		match effect {
+			Effect::Toast { level, text, sub } => {
+				let level = match level.as_str() {
+					"success" => ToastLevel::Success,
+					"error" | "warn" | "warning" => ToastLevel::Error,
+					_ => ToastLevel::Info,
+				};
+				stencil_kit::toast_level(&mut app.ui, level, &text, sub.as_deref().unwrap_or_default());
+			},
+			Effect::Copy(text) => app.ui.input.copied = Some(text),
+			Effect::Open(target) => {
+				let from = pane
+					.filter(|&id| app.session.pane(id).is_some())
+					.or_else(|| app.session.focus_id())
+					.unwrap_or_default();
+				app.open_url(from, &target, Modifiers::default());
+			},
+		}
+	}
+	app.render();
+}

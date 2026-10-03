@@ -1795,9 +1795,9 @@ mod tests {
 
 	#[test]
 	fn registry_recognizes_family() {
-		assert_eq!(testing::recognize("ping -c 3 example.com"), Some("net.ping"));
-		assert_eq!(testing::recognize("curl -i https://example.com"), Some("net.http"));
-		assert_eq!(testing::recognize("dig example.com"), Some("net.dns"));
-		assert_eq!(testing::recognize("traceroute example.com"), Some("net.trace"));
+		assert_eq!(testing::recognize("ping -c 3 example.com").as_deref(), Some("net.ping"));
+		assert_eq!(testing::recognize("curl -i https://example.com").as_deref(), Some("net.http"));
+		assert_eq!(testing::recognize("dig example.com").as_deref(), Some("net.dns"));
+		assert_eq!(testing::recognize("traceroute example.com").as_deref(), Some("net.trace"));
 	}
 }

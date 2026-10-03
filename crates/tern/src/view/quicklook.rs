@@ -503,7 +503,7 @@ fn go(app: &mut Tern, beside: bool) {
 			} else {
 				Where::Replace(owner)
 			};
-			file::open(app, Open { file, line, col, how });
+			file::open_from(app, Open { file, line, col, how }, crate::plugins::Origin::Link);
 		},
 		Target::Url(url) if beside => {
 			app.session.focus(owner);

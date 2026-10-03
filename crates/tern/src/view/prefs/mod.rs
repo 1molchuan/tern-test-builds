@@ -53,6 +53,7 @@ mod keyboard;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod notebooks;
 mod pages;
+mod plugins;
 mod prompt;
 
 use std::{fmt, path::PathBuf};
@@ -92,6 +93,8 @@ pub enum Page {
 	/// Git blocks and the focused repository.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Git,
+	/// Plugins: which load, reload, install.
+	Plugins,
 	/// The session daemon and launch.
 	Sessions,
 	/// Remote hosts and their keys.
@@ -103,7 +106,7 @@ pub enum Page {
 impl Page {
 	/// Every page in nav order.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub const ALL: [Self; 10] = [
+	pub const ALL: [Self; 11] = [
 		Self::General,
 		Self::Appearance,
 		Self::Terminal,
@@ -111,18 +114,20 @@ impl Page {
 		Self::Notebooks,
 		Self::Keyboard,
 		Self::Git,
+		Self::Plugins,
 		Self::Sessions,
 		Self::Hosts,
 		Self::Advanced,
 	];
 	/// Every page in nav order.
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	pub const ALL: [Self; 8] = [
+	pub const ALL: [Self; 9] = [
 		Self::General,
 		Self::Appearance,
 		Self::Terminal,
 		Self::Databases,
 		Self::Keyboard,
+		Self::Plugins,
 		Self::Sessions,
 		Self::Hosts,
 		Self::Advanced,
@@ -140,6 +145,7 @@ impl Page {
 			Self::Keyboard => "keyboard",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "git",
+			Self::Plugins => "plugins",
 			Self::Sessions => "sessions",
 			Self::Hosts => "hosts",
 			Self::Advanced => "advanced",
@@ -164,6 +170,7 @@ impl kit::Page for Page {
 			Self::Keyboard => "Keyboard",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "Git",
+			Self::Plugins => "Plugins",
 			Self::Sessions => "Sessions",
 			Self::Hosts => "Hosts",
 			Self::Advanced => "Advanced",
@@ -181,6 +188,7 @@ impl kit::Page for Page {
 			Self::Keyboard => Icon::Keyboard,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => Icon::Branch,
+			Self::Plugins => Icon::Puzzle,
 			Self::Sessions => Icon::Layers,
 			Self::Hosts => Icon::Server,
 			Self::Advanced => Icon::File,
@@ -198,6 +206,7 @@ impl kit::Page for Page {
 			Self::Keyboard => "Keyboard shortcuts",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "Git blocks and repositories",
+			Self::Plugins => "Luau plugins",
 			Self::Sessions => "Sessions that outlive the window",
 			Self::Hosts => "Remote hosts",
 			Self::Advanced => "Rendering, files and first-run offers",
@@ -234,6 +243,10 @@ impl kit::Page for Page {
 				 who commits are signed as; and the focused repository's git-flow, LFS and sparse \
 				 checkout."
 			},
+			Self::Plugins => {
+				"Plugins add blocks, command lenses, commands and styles, on this machine and on the \
+				 hosts you connect to. Each one can be turned off."
+			},
 			Self::Sessions => {
 				"A session daemon owns every program, so closing a window only disconnects it. It \
 				 quits by itself once no window and no program is left."
@@ -262,7 +275,7 @@ type GitShape = ();
 /// whose theme the gallery chooses, and, while the Git page is built, its
 /// repository and profiles (other pages stay put as focus moves between
 /// checkouts).
-type Shape = (Vec<(u8, String)>, bool, bool, GitShape);
+type Shape = (Vec<(u8, String)>, bool, bool, GitShape, (u64, u64));
 
 /// The mounted preferences.
 #[derive(Default)]
@@ -295,6 +308,15 @@ pub struct Prefs {
 	pub(crate) git: git::GitPrefs,
 	/// The open dialog the Databases page waits on, and what it picks.
 	dialog:         Option<(stencil_window::DialogId, databases::Picking)>,
+	/// The Plugins page's Install… field and running install.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	install:        plugins::Install,
+}
+
+/// Reports a finished Plugins › Install… (`Tern::poll`).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn poll(app: &mut Tern) {
+	plugins::poll(app);
 }
 
 /// `settings` without what changes without restructuring the page: the
@@ -343,12 +365,23 @@ impl PrefsApp for Tern {
 			.seen
 			.as_ref()
 			.is_some_and(|seen| keymap(seen) != keymap(&self.session.settings));
+		// Plugins turned on or off reload in the daemon and this window.
+		let switches = |s: &Settings| (s.plugins, s.plugins_disabled.clone());
+		let plugins = self
+			.prefs
+			.seen
+			.as_ref()
+			.is_some_and(|seen| switches(seen) != switches(&self.session.settings));
 		seen(self);
 		self.session.save_settings();
 		if keys {
 			super::keys::apply(self);
 		}
-		if rows || keys {
+		if plugins {
+			self.session.reload_plugins();
+			crate::plugins::reload(self);
+		}
+		if rows || keys || plugins {
 			kit::refresh(self);
 		}
 	}
@@ -380,13 +413,14 @@ impl PrefsApp for Tern {
 			.then(|| git::key(self));
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		let git = ();
-		(hosts, attached, self.dark_slot(), git)
+		let plugins = (self.session.plugin_version, self.plugins.version());
+		(hosts, attached, self.dark_slot(), git, plugins)
 	}
 
 	fn groups(&self) -> Vec<Group<Page>> {
-		// The last three pages are the system's: Sessions, Hosts, Advanced.
-		let (app, system) = Page::ALL.split_at(Page::ALL.len() - 3);
-		vec![Group::new("App", app.to_vec()), Group::new("System", system.to_vec())]
+		const SYSTEM: [Page; 3] = [Page::Sessions, Page::Hosts, Page::Advanced];
+		let app = Page::ALL.into_iter().filter(|p| !SYSTEM.contains(p)).collect();
+		vec![Group::new("App", app), Group::new("System", SYSTEM.to_vec())]
 	}
 
 	fn build(&mut self, page: Page) {
@@ -401,6 +435,7 @@ impl PrefsApp for Tern {
 			Page::Keyboard => keyboard::build(self),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Page::Git => git::build(self),
+			Page::Plugins => plugins::build(self),
 			Page::Sessions => pages::sessions(self),
 			Page::Hosts => hosts::build(self),
 			Page::Advanced => pages::advanced(self),

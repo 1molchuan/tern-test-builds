@@ -361,6 +361,7 @@ impl Doc for Tern {
 			super::update::start(self, wake.clone());
 		}
 		super::windows::attach(self, wake.clone());
+		crate::plugins::set_wake(self, wake.clone());
 		self.launch = Launch { wake: Some(wake), frames: 0 };
 	}
 
@@ -433,6 +434,10 @@ impl Doc for Tern {
 			&& let Some(text) = self.whats_new.take()
 		{
 			self.whats_new = super::file::seeded_note(self, text).err();
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if !self.plugins.settled() && self.session.local_settled() {
+			crate::plugins::window_start(self);
 		}
 		fps::tick(self);
 		tabbar::follow(self);
@@ -585,6 +590,12 @@ impl Doc for Tern {
 			},
 			SystemEvent::OpenFiles(paths) => {
 				super::file::open_files(self, paths);
+				return;
+			},
+			// A registered link: as a link in the focused pane would open.
+			SystemEvent::OpenUrl(url) => {
+				let focus = self.session.focus_id().unwrap_or_default();
+				stencil_termview::TermHost::open_url(self, focus, url, stencil_ui::Modifiers::default());
 				return;
 			},
 			_ => {},

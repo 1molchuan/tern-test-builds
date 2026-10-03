@@ -37,12 +37,15 @@ pub struct SurfaceId(NonZeroU32);
 
 impl SurfaceId {
 	/// The handle numbered `n` (0 has none).
-	pub(crate) fn new(n: u32) -> Option<Self> {
+	#[must_use]
+	pub fn new(n: u32) -> Option<Self> {
 		NonZeroU32::new(n).map(Self)
 	}
 
-	/// The handle's number (packed lines and snapshots store it).
-	pub(crate) const fn get(self) -> u32 {
+	/// The handle's number (packed lines, snapshots and the daemon wire
+	/// carry it).
+	#[must_use]
+	pub const fn get(self) -> u32 {
 		self.0.get()
 	}
 }

@@ -156,7 +156,7 @@ linux-musl-*)
 	;;
 linux-*)
 	if [[ ! -e /etc/almalinux-release ]]; then
-		in_container almalinux:8 almalinux 'dnf install -qy gcc git tar gzip >/dev/null'
+		in_container almalinux:8 almalinux 'dnf install -qy gcc gcc-c++ git tar gzip >/dev/null'
 	fi
 	;;
 esac
@@ -220,7 +220,7 @@ macos-*)
 	# rustc writes the line tables to tern.dSYM with dsymutil (LLVM's),
 	# then strips the executable.
 	env=${triple//-/_}
-	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "AR_$env=llvm-ar"
+	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
 	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)")
 	cross=(env SDKROOT="$stage/MacOSX$sdk_version.sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}"
 		CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)

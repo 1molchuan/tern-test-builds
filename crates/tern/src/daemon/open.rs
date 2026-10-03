@@ -5,10 +5,13 @@
 //! Where a request goes: a pane of a window that runs its programs itself
 //! (a headless `tern serve`, a window whose daemon is unavailable) has
 //! [`WINDOW_SOCKET_ENV`], that window's own socket ([`Listener`]), which the
-//! window answers (`crate::view::open`). Everything else is a structure
-//! edit in the session daemon ([`Script::open`]) that every attached window
-//! adopts: the daemon of the pane it runs in, else the user's, started
-//! when none runs; a daemon no window shows gets one started for it.
+//! window answers (`crate::view::open`). Everything else goes to the
+//! session daemon: the daemon of the pane it runs in, else the user's,
+//! started when none runs. The daemon relays the request to a window that
+//! takes opens (`Request::Open`), which answers as through its socket, so
+//! its plugins' `tern.route.open` handlers see it. With no such window it
+//! is a structure edit in the daemon ([`Script::open`]) that every attached
+//! window adopts; a daemon no window shows gets one started for it.
 //!
 //! The files open beside the block `tern open` runs in (else the focused
 //! block of the tab shown): the first to its right (`--split down`: below
@@ -46,6 +49,7 @@ use serde::{Deserialize, Serialize};
 use stencil_window::Wake;
 
 use super::{
+	client::Client,
 	identity::{PANE_ENV, PANE_SOCKET_ENV},
 	script::{self, Script},
 	transport::{self, Claim, Stream},
@@ -291,20 +295,53 @@ pub struct Incoming {
 }
 
 /// Answers one `tern open`; every call says whether it is still listening.
-pub struct Replier(Stream);
+pub struct Replier(Answer);
+
+/// Where a [`Replier`]'s answers go.
+enum Answer {
+	/// The window socket's connection.
+	Socket(Stream),
+	/// The session daemon's open relay, as answers to call `call`.
+	Relay {
+		/// The window's connection to the daemon.
+		client: Client,
+		/// The daemon's call id.
+		call:   u64,
+	},
+}
 
 impl Replier {
-	/// Sends `reply`; false once `tern open` is gone.
+	/// Answers the open the daemon relayed through `client` as call `call`
+	/// (`Update::OpenCall`).
+	pub const fn relayed(client: Client, call: u64) -> Self {
+		Self(Answer::Relay { client, call })
+	}
+
+	/// Sends `reply`; false once `tern open` is gone. Block ids go out as
+	/// the daemon knows them.
 	pub fn send(&mut self, reply: &Reply) -> bool {
-		let Ok(mut line) = serde_json::to_vec(reply) else {
-			return false;
-		};
-		line.push(b'\n');
-		self
-			.0
-			.write_all(&line)
-			.and_then(|()| self.0.flush())
-			.is_ok()
+		match &mut self.0 {
+			Answer::Socket(stream) => {
+				let Ok(mut line) = serde_json::to_vec(reply) else {
+					return false;
+				};
+				line.push(b'\n');
+				stream.write_all(&line).and_then(|()| stream.flush()).is_ok()
+			},
+			Answer::Relay { client, call } => {
+				let native = match reply {
+					Reply::Opened { blocks } => Reply::Opened {
+						blocks: blocks.iter().map(|&b| crate::session::hosts::native(b)).collect(),
+					},
+					reply => reply.clone(),
+				};
+				let Ok(json) = serde_json::to_string(&native) else {
+					return false;
+				};
+				client.answer_open(*call, json);
+				true
+			},
+		}
 	}
 }
 
@@ -351,7 +388,7 @@ impl Listener {
 								return;
 							}
 							let _ = stream.set_read_timeout(None);
-							let mut reply = Replier(stream);
+							let mut reply = Replier(Answer::Socket(stream));
 							match serde_json::from_str::<Request>(&line) {
 								Ok(request) => {
 									if tx.send(Incoming { request, reply }).is_ok() {
@@ -410,7 +447,38 @@ pub fn open(files: &[Target], place: Place, wait: bool, window: &str) -> io::Res
 		let request = Request { files: files.to_vec(), place, pane, wait, database: None };
 		return in_window(Path::new(&socket), &request);
 	}
-	in_daemon(files, place, wait, window)
+	let (script, near) = daemon(window)?;
+	let request = Request { files: files.to_vec(), place, pane: near, wait, database: None };
+	if let Some(opened) = relayed(&script, &request)? {
+		return Ok(opened);
+	}
+	in_daemon(script, near, files, place, wait)
+}
+
+/// Asks a window the daemon relays opens to (`Request::Open`), so its
+/// plugins' routes see them; `None` when no window takes them (or the
+/// daemon does not relay).
+fn relayed(script: &Script, request: &Request) -> io::Result<Option<Opened>> {
+	let json = serde_json::to_string(request).map_err(io::Error::other)?;
+	let call = script.relay_open(json);
+	let Some(first) = call.recv() else {
+		return Ok(None);
+	};
+	let unrouted = serde_json::from_str::<serde_json::Value>(&first)
+		.is_ok_and(|v| v.get("unrouted").and_then(serde_json::Value::as_bool) == Some(true));
+	if unrouted {
+		return Ok(None);
+	}
+	let mut first = Some(first);
+	let next = || -> io::Result<Option<Reply>> {
+		match first.take().or_else(|| call.recv()) {
+			Some(line) => serde_json::from_str(&line)
+				.map(Some)
+				.map_err(io::Error::other),
+			None => Ok(None),
+		}
+	};
+	follow(request.wait, next).map(Some)
 }
 
 /// Opens database `db` in a SQLite block as `place` says, in the Tern
@@ -477,7 +545,7 @@ fn in_window(socket: &Path, request: &Request) -> io::Result<Opened> {
 	stream.write_all(&line)?;
 	stream.flush()?;
 	let mut replies = BufReader::new(stream).lines();
-	let mut next = || -> io::Result<Option<Reply>> {
+	let next = || -> io::Result<Option<Reply>> {
 		match replies.next().transpose()? {
 			Some(line) => serde_json::from_str(&line)
 				.map(Some)
@@ -485,12 +553,18 @@ fn in_window(socket: &Path, request: &Request) -> io::Result<Opened> {
 			None => Ok(None),
 		}
 	};
+	follow(request.wait, next)
+}
+
+/// Reads a window's answers from `next` (`None`: the window went away):
+/// the blocks, then with `wait` their dirty state until they all closed.
+fn follow(wait: bool, mut next: impl FnMut() -> io::Result<Option<Reply>>) -> io::Result<Opened> {
 	let blocks = match next()? {
 		Some(Reply::Opened { blocks }) => blocks,
 		Some(Reply::Failed { error }) => return Err(io::Error::other(error)),
 		_ => return Err(io::Error::new(io::ErrorKind::InvalidData, "the window answered no blocks")),
 	};
-	if !request.wait {
+	if !wait {
 		return Ok(Opened { blocks, discarded: false });
 	}
 	let mut dirty = false;
@@ -498,18 +572,23 @@ fn in_window(socket: &Path, request: &Request) -> io::Result<Opened> {
 		match next()? {
 			Some(Reply::Dirty { dirty: now }) => dirty = now,
 			Some(Reply::Closed { discarded }) => return Ok(Opened { blocks, discarded }),
-			Some(_) => {},
-			// The window closed: changes still unsaved went unwritten.
-			None => return Ok(Opened { blocks, discarded: dirty }),
+			Some(Reply::Opened { .. }) => {},
+			// The window closed (the relay says it left): changes still
+			// unsaved went unwritten.
+			Some(Reply::Failed { .. }) | None => return Ok(Opened { blocks, discarded: dirty }),
 		}
 	}
 }
 
-/// Opens the files through the session daemon, in window key `window`'s
-/// structure.
-fn in_daemon(files: &[Target], place: Place, wait: bool, window: &str) -> io::Result<Opened> {
-	// Run in one of this daemon's panes: beside it.
-	let (mut script, near) = daemon(window)?;
+/// Opens the files through the session daemon `script` connects to, in its
+/// window key's structure, beside pane `near` (the one this runs in).
+fn in_daemon(
+	mut script: Script,
+	near: Option<u64>,
+	files: &[Target],
+	place: Place,
+	wait: bool,
+) -> io::Result<Opened> {
 	let blocks = script.open(files, place, near)?;
 	let launched = !script.viewed();
 	if launched {

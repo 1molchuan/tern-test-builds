@@ -809,9 +809,9 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 	let mut snapshots = 0;
 	let (welcome, panes) = loop {
 		match session.replies.recv().await.ok_or_else(closed)? {
-			Reply::Welcome { ids, layout, panes, identity, conn, build, version } => {
+			Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins } => {
 				shared.upgrade().ok_or_else(closed)?.welcomed(conn);
-				break (Welcome { ids, layout, identity, conn, build, version }, panes);
+				break (Welcome { ids, layout, identity, conn, build, version, plugins }, panes);
 			},
 			other => {
 				snapshots += u32::from(matches!(other, Reply::Snapshot { .. }));

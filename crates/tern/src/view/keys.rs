@@ -477,12 +477,13 @@ pub fn markdown_chord(app: &Tern, press: &KeyPress) -> Option<MarkdownChord> {
 	}
 }
 
-/// Puts `settings.json`'s preset and `keybinds` in effect (ending a
-/// sequence under way) and rebuilds the menu bar, which shows them; entries
-/// that do not parse or were left out raise an error toast.
+/// Puts `settings.json`'s preset, the plugins' binds and `keybinds` in
+/// effect (ending a sequence under way) and rebuilds the menu bar, which
+/// shows them; `keybinds` entries that do not parse or were left out raise
+/// an error toast.
 pub fn apply(app: &mut Tern) {
 	app.sequence = Sequence::default();
-	let errors = keymap::apply(&app.session.settings);
+	let errors = keymap::apply(&app.session.settings, app.plugins.binds());
 	app.bar.set_bar(super::window::menu_bar(app));
 	if let Some(first) = errors.first() {
 		let more = match errors.len() {
@@ -646,7 +647,7 @@ fn is_field(app: &Tern, node: NodeId) -> bool {
 }
 
 /// Runs a shortcut's action.
-fn run(app: &mut Tern, action: Action) {
+pub(super) fn run(app: &mut Tern, action: Action) {
 	let _span = tracing::trace_span!("keymap_action").entered();
 	match action {
 		Action::Run(command) => command.run(app),
@@ -698,6 +699,16 @@ fn run(app: &mut Tern, action: Action) {
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		Action::Notebook(_) => {},
 		Action::Board(chord) => super::board::run_chord(app, chord),
+		Action::Plugin(name) => {
+			if !crate::plugins::run_action(app, &name) {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					stencil_kit::ToastLevel::Error,
+					"No plugin has this action",
+					&name,
+				);
+			}
+		},
 	}
 }
 
@@ -780,7 +791,7 @@ mod tests {
 			keymap: crate::settings::KeymapPreset::Tmux,
 			..Default::default()
 		};
-		Keymap::new(&settings).0
+		Keymap::new(&settings, &[]).0
 	}
 
 	#[test]

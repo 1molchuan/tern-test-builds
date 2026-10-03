@@ -8,7 +8,13 @@
 
 use std::{ops::Range, path::Path, time::Duration};
 
-use crate::cell::Pen;
+use crate::{Screen, cell::Pen, surface::SurfaceId};
+
+/// A block's `raw` output replayed `cols` wide, as the lines a capture hands
+/// [`Lens::line`].
+pub fn output_lines(raw: &str, cols: u16) -> Vec<OutputLine> {
+	Screen::output_lines(raw, cols)
+}
 
 /// Least time between two [`Lens::view`] calls while the command runs.
 pub const LENS_TICK: Duration = Duration::from_millis(250);
@@ -38,7 +44,16 @@ pub struct Invocation<'a> {
 /// One command's reading of its output.
 pub trait Lens: Send {
 	/// Stable id, `family.name` (`git.log`); the block's role is `lens.<id>`.
-	fn id(&self) -> &'static str;
+	fn id(&self) -> &str;
+	/// Whether the block stays (done, raw kept) when `view` is `None` at
+	/// finish, instead of unwinding into the grid.
+	fn keeps(&self) -> bool {
+		false
+	}
+	/// The block surface was allocated (or resumed after a snapshot restore).
+	fn opened(&mut self, block: SurfaceId) {
+		let _ = block;
+	}
 	/// A finished logical output line: wrapped rows joined, `\r` overwrites and
 	/// cursor moves resolved.
 	fn line(&mut self, line: &OutputLine);

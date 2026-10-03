@@ -316,8 +316,10 @@ fn link_items(id: u64, url: String, hyperlink: bool, target: LinkTarget) -> Vec<
 		}));
 		copy_item("Copy path", path)
 	} else if browser::is_web(&url) {
-		let outside = open_item("Open link in browser", Icon::Open, &url, hyperlink, |app, url| {
-			app.system.open_url(url);
+		let outside = open_item("Open link in browser", Icon::Open, &url, hyperlink, move |app, url| {
+			if !super::routed_link(app, id, &url, Modifiers::default()) {
+				app.system.open_url(url);
+			}
 		});
 		let inside = open_item("Open link in Tern", Icon::Globe, &url, hyperlink, |app, url| {
 			browser::open(app, &url);
@@ -328,8 +330,8 @@ fn link_items(id: u64, url: String, hyperlink: bool, target: LinkTarget) -> Vec<
 		}
 		copy_item("Copy link", url)
 	} else {
-		items.push(open_item("Open link", Icon::Open, &url, hyperlink, |app, url| {
-			app.system.open_url(url);
+		items.push(open_item("Open link", Icon::Open, &url, hyperlink, move |app, url| {
+			app.open_url(id, &url, Modifiers::default());
 		}));
 		copy_item("Copy link", url)
 	};

@@ -253,6 +253,49 @@ html.tn-status {
 .sl-n {
 	flex: none;
 }
+/* Plugins' segments (tern.chrome.status), after the size: tone by
+   data-tone, a pointer where a click runs the segment's command. */
+.sl-plugins {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 10px;
+	&:empty {
+		display: none;
+	}
+}
+.sl-plugin {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--t3);
+	.ico {
+		width: 12px;
+		height: 12px;
+	}
+	&.on {
+		cursor: pointer;
+		&:hover {
+			color: var(--t1);
+		}
+	}
+	&[data-tone="accent"] {
+		color: var(--accent);
+	}
+	&[data-tone="muted"] {
+		color: var(--t4);
+	}
+	&[data-tone="ok"] {
+		color: var(--ok);
+	}
+	&[data-tone="warn"] {
+		color: var(--warn);
+	}
+	&[data-tone="error"],
+	&[data-tone="bad"] {
+		color: var(--bad);
+	}
+}
 
 /* ---------- rail: two-line tabs down the left edge on the glass, the
    traffic lights above them (--tn-rail-top: their room in window px,

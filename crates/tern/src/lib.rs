@@ -52,6 +52,7 @@ pub mod login_env;
 pub mod paste;
 pub mod pathlink;
 mod pb;
+pub mod plugins;
 pub mod profile;
 pub mod program;
 pub mod session;

@@ -1,0 +1,556 @@
+//! Plugins on this machine (`crates/tern/PLUGINS.md`): where their packages
+//! live, which of them load, and the window half of the runtime.
+//!
+//! A plugin's host half (blocks, lenses, pane hooks) runs in
+//! [`stencil_plugins::host::Runtime`], owned by the session daemon (or by a
+//! window without one); its window half runs on the window's UI thread
+//! ([`Window`], `Tern.plugins`): commands, key binds, overrides, routes,
+//! chrome formatters, CSS and window hooks. The web client runs no Lua: its
+//! [`Window`] has no plugins and every call says no plugin acted.
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cli;
+#[cfg(not(target_arch = "wasm32"))]
+mod cx;
+#[cfg(not(target_arch = "wasm32"))]
+mod window;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+
+#[cfg(not(target_arch = "wasm32"))]
+use parking_lot::Mutex;
+
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_plugins::manifest::{Paths, Switches};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::settings::Settings;
+#[cfg(target_arch = "wasm32")]
+use crate::view::Tern;
+use crate::session::{Pane, Session, Tab, file::Where};
+
+/// The plugins directory [`use_dir`] put in place of the user's, for
+/// goldens and tests (world command `plugins fixtures`).
+#[cfg(not(target_arch = "wasm32"))]
+static OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Makes [`dir`] answer `dir` in this process from now on (world command
+/// `plugins fixtures`, tests); the runtimes see it at their next load.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn use_dir(dir: PathBuf) {
+	*OVERRIDE.lock() = Some(dir);
+}
+
+/// Whether [`use_dir`] put a directory in place of the user's.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn overridden() -> bool {
+	OVERRIDE.lock().is_some()
+}
+
+/// Where this machine's plugin packages live: `<config>/plugins`, on iOS
+/// `<home>/Documents/Plugins` (the Files app's "On My iPad › Tern ›
+/// Plugins"); `None` when there is no config directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn dir() -> Option<PathBuf> {
+	let overridden = OVERRIDE.lock().clone();
+	if overridden.is_some() {
+		return overridden;
+	}
+	if cfg!(target_os = "ios") {
+		return stencil_platform::user::home().map(|home| home.join("Documents").join("Plugins"));
+	}
+	crate::settings::config_dir().map(|dir| dir.join("plugins"))
+}
+
+/// The plugins directory and the root of their data directories
+/// (`<state>/plugin-data`, each plugin's `TERN_PLUGIN_DATA` beneath it).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn paths() -> Option<Paths> {
+	Some(Paths { plugins: dir()?, data: crate::daemon::state_dir()?.join("plugin-data") })
+}
+
+/// Which plugins `settings` lets load.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn switches(settings: &Settings) -> Switches {
+	Switches { enabled: settings.plugins, disabled: settings.plugins_disabled.clone() }
+}
+
+/// What lens block `surface` keeps for re-running its lens elsewhere.
+///
+/// Its command, directory, raw output, width and (once done) exit status,
+/// for a worker that never saw its capture; `None` for a surface that is
+/// no lens block.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn lens_seed(
+	surface: &stencil_term::surface::Surface,
+) -> Option<stencil_plugins::host::LensSeed> {
+	use serde_json::Value;
+	let raw = surface.block_raw()?;
+	let b = surface.doc().get("b")?;
+	let text = |key: &str| b.prop(key).and_then(Value::as_str).map(str::to_owned);
+	let typed = text("cmd").unwrap_or_default();
+	let done = b.prop("state").and_then(Value::as_str) == Some("done");
+	Some(stencil_plugins::host::LensSeed {
+		line: text("line").unwrap_or_else(|| typed.clone()),
+		typed,
+		cwd: text("cwd"),
+		raw: raw.to_owned(),
+		cols: b
+			.prop("cols")
+			.and_then(Value::as_u64)
+			.and_then(|cols| u16::try_from(cols).ok())
+			.unwrap_or(80),
+		exit: done.then(|| {
+			b.prop("exit")
+				.and_then(Value::as_i64)
+				.and_then(|status| i32::try_from(status).ok())
+				.unwrap_or(0)
+		}),
+	})
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use window::{
+	Window, load, override_command, palette_commands, poll, reload, route_link, route_open,
+	run_action, set_wake, window_start,
+};
+
+/// Something the window's plugins hear about through `tern.on`, pushed by
+/// the session where it happens and handed to them after the render
+/// ([`poll`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+	/// The focused pane changed (`focus`).
+	Focus {
+		/// The pane.
+		pane: u64,
+		/// Its tab.
+		tab:  u64,
+	},
+	/// A pane was added (`pane_created`).
+	PaneCreated {
+		/// The pane.
+		pane: u64,
+	},
+	/// A pane went away (`pane_closed`).
+	PaneClosed {
+		/// The pane.
+		pane: u64,
+	},
+	/// A tab was opened (`tab_created`).
+	TabCreated {
+		/// The tab.
+		tab: u64,
+	},
+	/// A tab went away (`tab_closed`).
+	TabClosed {
+		/// The tab.
+		tab: u64,
+	},
+	/// A shell began a command line (`command_started`).
+	CommandStarted {
+		/// The pane.
+		pane: u64,
+		/// The command line.
+		line: String,
+	},
+	/// The command line ended (`command_finished`).
+	CommandFinished {
+		/// The pane.
+		pane:    u64,
+		/// The command line.
+		line:    String,
+		/// Its exit status.
+		status:  i32,
+		/// How long it ran.
+		took_ms: u64,
+	},
+	/// A pane's working directory changed (`cwd`).
+	Cwd {
+		/// The pane.
+		pane: u64,
+		/// The new directory.
+		path: String,
+	},
+	/// A pane's program set its title (`title`).
+	Title {
+		/// The pane.
+		pane:  u64,
+		/// The title.
+		title: String,
+	},
+}
+
+impl Event {
+	/// The `tern.on` name handlers subscribe to.
+	pub const fn name(&self) -> &'static str {
+		match self {
+			Self::Focus { .. } => "focus",
+			Self::PaneCreated { .. } => "pane_created",
+			Self::PaneClosed { .. } => "pane_closed",
+			Self::TabCreated { .. } => "tab_created",
+			Self::TabClosed { .. } => "tab_closed",
+			Self::CommandStarted { .. } => "command_started",
+			Self::CommandFinished { .. } => "command_finished",
+			Self::Cwd { .. } => "cwd",
+			Self::Title { .. } => "title",
+		}
+	}
+}
+
+/// What a `tern.route.open` or `tern.route.link` handler decided.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+	/// Open a plugin block of `kind` (`plugin.block`) with `args` instead.
+	Block {
+		/// The block kind.
+		kind: String,
+		/// Its launch arguments.
+		args: Vec<String>,
+	},
+	/// Open this URL instead.
+	Url(String),
+	/// Open this path with the built-in open instead.
+	Path {
+		/// The rewritten path.
+		path: String,
+		/// Where it opens (`default|beside|below|split|tab|replace|preview`).
+		how:  Option<String>,
+	},
+	/// The plugin handled it: nothing else runs.
+	Handled,
+}
+
+/// What asked Tern to open a file (`req.origin`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+	/// The ⌘K palette.
+	Palette,
+	/// The Files pane.
+	Files,
+	/// A drop onto the window.
+	Drop,
+	/// A link in a pane.
+	Link,
+	/// The system (Finder's Open With, a dock drop).
+	System,
+	/// `tern open` in a pane.
+	Cli,
+	/// A menu.
+	Menu,
+}
+
+impl Origin {
+	/// Its `origin` string.
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Palette => "palette",
+			Self::Files => "files",
+			Self::Drop => "drop",
+			Self::Link => "link",
+			Self::System => "system",
+			Self::Cli => "cli",
+			Self::Menu => "menu",
+		}
+	}
+}
+
+/// A file open `tern.route.open` handlers may claim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenRequest {
+	/// The path.
+	pub path:   String,
+	/// The line to reveal (1-based).
+	pub line:   Option<u32>,
+	/// The column on it (1-based).
+	pub col:    Option<u32>,
+	/// The host the file lives on (its name).
+	pub host:   String,
+	/// Where it opens (`default|beside|below|split|tab|replace|preview`).
+	pub how:    String,
+	/// What asked for it.
+	pub origin: Origin,
+}
+
+/// The modifiers held over a clicked link.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+	/// ⌘ (Super on PCs).
+	pub cmd:   bool,
+	/// ⌥ / Alt.
+	pub alt:   bool,
+	/// ⇧.
+	pub shift: bool,
+	/// ⌃.
+	pub ctrl:  bool,
+}
+
+/// A link click `tern.route.link` handlers may claim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkRequest {
+	/// The URL.
+	pub url:  String,
+	/// The pane it is in.
+	pub pane: Option<u64>,
+	/// The modifiers held.
+	pub mods: Mods,
+}
+
+/// A palette row a plugin registered (`tern.command`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+	/// Its action name, `plugin.<plugin>.<id>`.
+	pub action: String,
+	/// The row's label.
+	pub title:  String,
+	/// Its icon's name (`stencil_surface::icons::named`).
+	pub icon:   String,
+	/// The group it lists under (default: the plugin's name).
+	pub group:  String,
+}
+
+/// A status line segment a plugin's `tern.chrome.status` formatter added.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Segment {
+	/// The plugin's id (`data-plugin` on the segment).
+	pub plugin:  String,
+	/// Its text.
+	pub text:    String,
+	/// Its icon's name.
+	pub icon:    Option<String>,
+	/// Its tone (`data-tone`: `accent`, `muted`, `error`, …).
+	pub tone:    Option<String>,
+	/// The action name a click runs (`new_tab`, `plugin.<plugin>.<id>`).
+	pub command: Option<String>,
+}
+
+/// Which chrome formatters the plugins registered, so the chrome builds
+/// their inputs only when one will read them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Formatters {
+	/// `tern.chrome.tab_title`.
+	pub tab:    bool,
+	/// `tern.chrome.window_title`.
+	pub window: bool,
+	/// `tern.chrome.status`.
+	pub status: bool,
+}
+
+/// A tab as `tern.chrome.tab_title` sees it (the formatter's cache key).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TabInput {
+	/// The tab.
+	pub id:      u64,
+	/// The name the user gave it.
+	pub name:    Option<String>,
+	/// Its focused pane's directory.
+	pub cwd:     String,
+	/// Its focused pane's program.
+	pub program: String,
+	/// Its focused pane's title.
+	pub title:   String,
+	/// How many panes it has.
+	pub panes:   usize,
+	/// Whether one of them is busy.
+	pub busy:    bool,
+}
+
+impl TabInput {
+	/// What `s` says about tab `tab`.
+	pub fn of(s: &Session, tab: &Tab) -> Self {
+		let focus = s.pane(tab.focus);
+		Self {
+			id:      tab.id,
+			name:    tab.name.clone(),
+			cwd:     focus.map(|p| p.cwd.to_string_lossy().into_owned()).unwrap_or_default(),
+			program: focus.map(Pane::program_name).unwrap_or_default(),
+			title:   focus.map(Pane::label).unwrap_or_default(),
+			panes:   tab.root.leaves().len(),
+			busy:    s.tab_busy(tab),
+		}
+	}
+}
+
+/// The window as `tern.chrome.window_title` sees it (the formatter's cache
+/// key).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WinInput {
+	/// The current session's name.
+	pub space: String,
+	/// The active tab's title.
+	pub tab:   Option<String>,
+	/// The focused pane.
+	pub pane:  Option<u64>,
+	/// Its directory.
+	pub cwd:   Option<String>,
+	/// How many tabs the current session has.
+	pub tabs:  usize,
+}
+
+impl WinInput {
+	/// What `s` says about the window.
+	pub fn of(s: &Session) -> Self {
+		let focus = s.focused();
+		Self {
+			space: s
+				.spaces
+				.iter()
+				.find(|x| x.id == s.space)
+				.map(|x| x.name.clone())
+				.unwrap_or_default(),
+			tab:   s.tab().map(|t| s.tab_title(t)),
+			pane:  focus.map(|p| p.id),
+			cwd:   focus.map(|p| p.cwd.to_string_lossy().into_owned()),
+			tabs:  s.space_tabs(s.space).len(),
+		}
+	}
+}
+
+/// A pane as `tern.chrome.status` and `cx.session:panes()` see it (the
+/// formatter's cache key).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PaneInput {
+	/// The pane.
+	pub pane:    u64,
+	/// Its directory.
+	pub cwd:     String,
+	/// Its program.
+	pub program: String,
+	/// Its title.
+	pub title:   String,
+}
+
+impl PaneInput {
+	/// What `pane` says about itself.
+	pub fn of(pane: &Pane) -> Self {
+		Self {
+			pane:    pane.id,
+			cwd:     pane.cwd.to_string_lossy().into_owned(),
+			program: pane.program_name(),
+			title:   pane.label(),
+		}
+	}
+}
+
+/// Where a `how` name (`default|beside|below|split|tab|replace|preview`)
+/// opens a file, `focus` being the focused pane (`replace`); `None` for an
+/// unknown name.
+pub fn how(name: &str, focus: Option<u64>) -> Option<Where> {
+	Some(match name {
+		"default" => Where::Default,
+		"beside" | "split" => Where::Beside,
+		"below" => Where::Below,
+		"tab" => Where::Tab,
+		"replace" => focus.map_or(Where::Default, Where::Replace),
+		"preview" => Where::Preview,
+		_ => return None,
+	})
+}
+
+/// The web client's window half: no Lua, so no plugins, and every call says
+/// no plugin acted.
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug, Default)]
+pub struct Window;
+
+#[cfg(target_arch = "wasm32")]
+impl Window {
+	/// Bumps on every (re)load; always 0 here.
+	pub const fn version(&self) -> u64 {
+		0
+	}
+
+	/// The keymap's plugin layer: none.
+	pub const fn binds(&self) -> &[(String, String)] {
+		&[]
+	}
+
+	/// The plugins' palette rows: none.
+	pub const fn commands(&self) -> &[Command] {
+		&[]
+	}
+
+	/// This window's plugins: none.
+	pub const fn loaded(&self) -> Vec<stencil_plugins::catalog::Entry> {
+		Vec::new()
+	}
+
+	/// The chrome formatters registered: none.
+	pub const fn formatters(&self) -> Formatters {
+		Formatters { tab: false, window: false, status: false }
+	}
+
+	/// Whether `window_start` ran: nothing to run here.
+	pub const fn settled(&self) -> bool {
+		true
+	}
+
+	/// No formatter retitles a tab.
+	pub const fn tab_title(&self, _: &TabInput) -> Option<String> {
+		None
+	}
+
+	/// No formatter retitles the window.
+	pub const fn window_title(&self, _: &WinInput) -> Option<String> {
+		None
+	}
+
+	/// No formatter adds status segments.
+	pub const fn status(&self, _: &PaneInput) -> Vec<Segment> {
+		Vec::new()
+	}
+}
+
+/// Loads nothing: the web client runs no Lua.
+#[cfg(target_arch = "wasm32")]
+pub const fn load(_: &mut Tern) {}
+
+/// Reloads nothing.
+#[cfg(target_arch = "wasm32")]
+pub const fn reload(_: &mut Tern) {}
+
+/// No plugin action runs here.
+#[cfg(target_arch = "wasm32")]
+pub const fn run_action(_: &mut Tern, _: &str) -> bool {
+	false
+}
+
+/// No override runs here.
+#[cfg(target_arch = "wasm32")]
+pub const fn override_command(_: &mut Tern, _: &str) -> bool {
+	false
+}
+
+/// No route runs here.
+#[cfg(target_arch = "wasm32")]
+pub const fn route_open(_: &mut Tern, _: &OpenRequest) -> Option<Decision> {
+	None
+}
+
+/// No route runs here.
+#[cfg(target_arch = "wasm32")]
+pub const fn route_link(_: &mut Tern, _: &LinkRequest) -> Option<Decision> {
+	None
+}
+
+/// No plugin rows here.
+#[cfg(target_arch = "wasm32")]
+pub const fn palette_commands(_: &mut Tern) -> Vec<Command> {
+	Vec::new()
+}
+
+/// No window hook runs here.
+#[cfg(target_arch = "wasm32")]
+pub const fn window_start(_: &mut Tern) {}
+
+/// No plugin wakes the window here.
+#[cfg(target_arch = "wasm32")]
+pub fn set_wake(_: &mut Tern, _: stencil_window::Wake) {}
+
+/// Drops the session's events (no handler hears them here); no timer runs.
+#[cfg(target_arch = "wasm32")]
+pub fn poll(app: &mut Tern) -> Option<std::time::Instant> {
+	app.session.plugin_events.clear();
+	None
+}

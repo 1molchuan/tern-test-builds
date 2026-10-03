@@ -116,9 +116,9 @@ pub fn view(mut lens: Box<dyn Lens>, ansi: &str, status: i32) -> Option<Node> {
 /// Recognizes `line` (cwd `/tmp`) with the full registry: the lens id, or
 /// `None`.
 #[must_use]
-pub fn recognize(line: &str) -> Option<&'static str> {
+pub fn recognize(line: &str) -> Option<String> {
 	let run = Invocation { line, typed: line, cwd: Some(Path::new("/tmp")) };
-	registry().open(&run).map(|lens| lens.id())
+	registry().open(&run).map(|lens| lens.id().to_owned())
 }
 
 /// Every node of `kind` in `node`, depth-first (for assertions).

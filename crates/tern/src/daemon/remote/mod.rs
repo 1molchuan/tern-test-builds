@@ -12,7 +12,9 @@
 //!
 //! Two modes:
 //! - **System** (root, from launchd or systemd; `tern remote install` writes
-//!   the unit, `/etc/pam.d/tern` and a deny-all `/etc/tern/access.toml`): every
+//!   the unit, `/etc/pam.d/tern` and a deny-all `/etc/tern/access.toml`, and
+//!   `tern remote update` ([`update`]) later installs the newest build and
+//!   restarts it, each user's daemon following in place): every
 //!   connection is a real login ([`login`]) — PAM account and session, the
 //!   user's groups, uid and gid, a `utmpx` entry so it shows in `who`, the
 //!   login environment and PAM's per-user limits — before the user's daemon is
@@ -210,6 +212,8 @@ mod tailscale;
 #[cfg(not(target_arch = "wasm32"))]
 mod tls;
 #[cfg(all(unix, not(target_os = "ios")))]
+mod update;
+#[cfg(all(unix, not(target_os = "ios")))]
 mod utmp;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -239,6 +243,8 @@ pub fn main() -> ExitCode {
 		#[cfg(all(unix, not(target_os = "ios")))]
 		"install" => install::main(rest),
 		#[cfg(all(unix, not(target_os = "ios")))]
+		"update" => update::main(rest),
+		#[cfg(all(unix, not(target_os = "ios")))]
 		"login" => login::main(rest),
 		"trust" => trust_main(rest),
 		"hosts" => {
@@ -260,7 +266,8 @@ pub fn main() -> ExitCode {
 			eprintln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--access FILE] \
 				 [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
-				 tern remote install [--prefix DIR]\n       tern remote trust HOST FINGERPRINT\n       \
+				 tern remote install [--prefix DIR]\n       tern remote update\n       \
+				 tern remote trust HOST FINGERPRINT\n       \
 				 tern remote hosts | discover"
 			);
 			ExitCode::from(2)

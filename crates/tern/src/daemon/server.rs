@@ -23,6 +23,11 @@
 //! output and exits reach only its key's windows, a structure only its
 //! key's other windows, and among a key's windows sizes follow the one
 //! focused last.
+//!
+//! The daemon hosts this machine's plugins' host halves ([`plugins`]):
+//! their lenses read its panes' commands, their blocks run as panes, and
+//! their hooks hear its shells. A CLI's `tern open` goes through a window
+//! that takes opens ([`Relay`]), so its routes see it.
 
 use std::{
 	collections::{BTreeMap, HashMap},
@@ -51,8 +56,8 @@ use kanal::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
-	CellSize, Key, KeyAction, KeyEvent, Mods, MouseEvent, PromptStyle, ShellIntegration,
-	SpawnOptions, SurfaceEnv, TermError, Terminal, Theme,
+	CellSize, Inbox, Key, KeyAction, KeyEvent, Mods, MouseEvent, PromptStyle, ShellIntegration,
+	SpawnOptions, SurfaceEnv, Terminal, Theme,
 };
 
 use super::{
@@ -63,7 +68,7 @@ use super::{
 	transport::{self, Claim, Listener},
 	wire::{
 		self, ClientInfo, ClientKind, DecodeError, Depth, Event, Events, Inspect, PaneInfo,
-		PaneState, ProcessInfo, Reply, Request, Spawn, State, Until,
+		PaneState, PluginLaunch, ProcessInfo, Reply, Request, Spawn, State, Until,
 	},
 };
 use crate::{
@@ -91,6 +96,9 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 
 #[cfg(unix)]
 mod handoff;
+mod plugins;
+
+use plugins::Hook;
 
 /// How long the daemon lingers with no window and nothing running.
 const IDLE_EXIT: Duration = Duration::from_secs(10);
@@ -160,6 +168,8 @@ enum Note {
 	/// A pane's program wrote (its terminal queued the output) or exited.
 	#[cfg(windows)]
 	Pane(u64),
+	/// The plugins have outputs waiting, or their directory changed.
+	Plugins,
 }
 
 /// How other threads reach the loop: the note channel, and on Unix the
@@ -262,6 +272,14 @@ struct Pane {
 	/// omp it ran ([`state::typed_resume`]); `None` once typed, or once the
 	/// shell ran a command first.
 	resume:    Option<String>,
+	/// The plugin block it runs in place of a program, with the state the
+	/// block saved last.
+	plugin:    Option<PluginLaunch>,
+	/// Where a plugin block's output goes (its terminal reads it).
+	inbox:     Option<Inbox>,
+	/// The shell command it runs and when that began (hooks hear how long
+	/// it took).
+	running:   Option<(String, Instant)>,
 }
 
 impl Pane {
@@ -344,6 +362,8 @@ struct Client {
 	screens:  HashMap<u64, Screen>,
 	/// A local window that runs browser ops ([`Request::Browsers`]).
 	browsers: bool,
+	/// A window that takes relayed opens ([`Request::Opens`]).
+	opens:    bool,
 	/// The window key it shows or scripts (empty: the first window).
 	window:   String,
 	/// A JSON script ([`json`]): it says only hello and browser ops, so it
@@ -449,8 +469,11 @@ struct Daemon {
 	/// notes are looked for then).
 	notes_told: bool,
 	/// Scripts' browser ops in flight to windows, and which window each
-	/// automated browser block lives in.
+	/// automated browser block lives in; CLIs' opens in flight.
 	relay:      Relay,
+	/// The host halves of this machine's plugins (`None`: none load here).
+	#[cfg(not(target_os = "ios"))]
+	plugins:    Option<stencil_plugins::host::Runtime>,
 }
 
 /// Why the loop ended.
@@ -551,6 +574,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	let settings = Settings::load();
 	daemon.surfaces = surfaces_of(&settings);
 	daemon.scrollback = settings.scrollback_lines;
+	daemon.load_plugins(&settings);
 	accept(listener, notes)?;
 	match handoff {
 		#[cfg(unix)]
@@ -563,6 +587,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		},
 	}
 	let end = daemon.run(wakeup, &claim);
+	daemon.stop_plugins();
 	let signal = if let End::Stopped(signal) = end {
 		// The programs die with the daemon: what they showed last is saved
 		// for the next one to restore.
@@ -732,6 +757,8 @@ impl Daemon {
 			files,
 			notes_told: false,
 			relay: Relay::default(),
+			#[cfg(not(target_os = "ios"))]
+			plugins: None,
 		}
 	}
 
@@ -1035,6 +1062,7 @@ impl Daemon {
 					prompt: p.prompt,
 					screen: Bytes::from(screen.save()),
 					history: Bytes::from(screen.save_history_within(history_cap)),
+					plugin: p.plugin.clone(),
 				}
 			})
 			.collect();
@@ -1053,9 +1081,10 @@ impl Daemon {
 	/// there): an agent pane whose omp session file is known resuming it
 	/// ([`state::relaunch`]), any other its program as a login shell (with
 	/// its native prompt style), which resumes the omp it was running once
-	/// its prompt shows ([`state::typed_resume`]). The structure marks the
-	/// login shells restored so windows drop the agent commands they named
-	/// ([`mark_restored`]).
+	/// its prompt shows ([`state::typed_resume`]). A plugin block starts
+	/// again from the state it saved last, on a blank screen. The structure
+	/// marks the login shells restored so windows drop the agent commands
+	/// they named ([`mark_restored`]).
 	fn restore(&mut self, saved: State) {
 		let _span = tracing::debug_span!("daemon_restore", count = saved.panes.len()).entered();
 		tracing::info!(count = saved.panes.len(), "restoring daemon panes");
@@ -1080,7 +1109,12 @@ impl Daemon {
 				.copied()
 				.unwrap_or_default()
 				.to_owned();
-			let seed = state::seed(&pane, profile::config(self.theme, self.scrollback));
+			if pane.plugin.is_some() {
+				self.restore_block(pane, window);
+				continue;
+			}
+			let seed =
+				state::seed(&pane, profile::config(self.theme, self.scrollback, self.mirror_lenses()));
 			let file = pane.omp_session_file.as_deref();
 			let relaunch = state::relaunch(&pane.program, &pane.args, file);
 			let relaunched = relaunch.is_some();
@@ -1099,6 +1133,7 @@ impl Daemon {
 				theme:     None,
 				keep_open: pane.keep_open,
 				prompt:    pane.prompt,
+				plugin:    None,
 			};
 			if let Err(error) = self.start(&spawn, pane.identity, window) {
 				tracing::warn!(id = spawn.pane, error = %error, "cannot restore daemon pane");
@@ -1130,6 +1165,31 @@ impl Daemon {
 			.map(|(window, layout)| (window.clone(), mark_restored(layout, &restored)))
 			.collect();
 		self.tell_notes();
+	}
+
+	/// Starts saved plugin block pane `pane` again in window key `window`:
+	/// its block with the state it saved last, at its last size, on a blank
+	/// screen.
+	fn restore_block(&mut self, pane: PaneState, window: String) {
+		let spawn = Spawn {
+			pane:      pane.pane,
+			cwd:       pane.cwd,
+			program:   String::new(),
+			args:      Vec::new(),
+			cols:      pane.cols,
+			rows:      pane.rows,
+			theme:     None,
+			keep_open: pane.keep_open,
+			prompt:    None,
+			plugin:    pane.plugin,
+		};
+		if let Err(error) = self.start(&spawn, pane.identity, window) {
+			tracing::warn!(id = spawn.pane, error = %error, "cannot restore plugin block");
+			return;
+		}
+		if let Some(p) = self.panes.get_mut(&spawn.pane) {
+			p.resize(pane.cols, pane.rows, pane.width, pane.height);
+		}
 	}
 
 	/// Reads what pane `id`'s program wrote, then parses and tees it.
@@ -1164,7 +1224,7 @@ impl Daemon {
 		}
 		self.dirty = true;
 		pane.wrote_at = Instant::now();
-		let events = answer(id, pane);
+		let (events, hooks) = answer(id, pane);
 		if pane.resume.is_some()
 			&& state::at_prompt(pane.term.screen())
 			&& let Some(line) = pane.resume.take()
@@ -1175,6 +1235,15 @@ impl Daemon {
 		self.tell_pane(id, &Reply::Output { pane: id, bytes: Bytes::from(out) });
 		for event in events {
 			self.emit(&event);
+		}
+		let relist = hooks
+			.iter()
+			.any(|hook| matches!(hook, Hook::Cwd(_) | Hook::Title(_)));
+		for hook in hooks {
+			self.hook(id, hook);
+		}
+		if relist {
+			self.sync_panes();
 		}
 	}
 
@@ -1197,11 +1266,16 @@ impl Daemon {
 				exits.push((id, status));
 			}
 		}
-		self.dirty |= !exits.is_empty();
+		if exits.is_empty() {
+			return;
+		}
+		self.dirty = true;
 		for (pane, status) in exits {
 			self.tell_pane(pane, &Reply::Exited { pane, status });
 			self.emit(&Event::PaneExited { pane, status });
+			self.hook(pane, Hook::Exited(status));
 		}
+		self.sync_panes();
 	}
 
 	/// Applies one note from another thread.
@@ -1218,6 +1292,7 @@ impl Daemon {
 					fs: HashMap::new(),
 					screens: HashMap::new(),
 					browsers: false,
+					opens: false,
 					window: String::new(),
 					json: false,
 				});
@@ -1266,6 +1341,7 @@ impl Daemon {
 			Note::Screen { client, id } => self.screen_events(client, id),
 			#[cfg(windows)]
 			Note::Pane(id) => self.output(id),
+			Note::Plugins => self.plugins_ready(),
 		}
 	}
 
@@ -1279,7 +1355,10 @@ impl Daemon {
 				Request::Input { bytes, .. } => bytes.len(),
 				Request::Layout(json)
 				| Request::Browser { json, .. }
-				| Request::BrowserAnswer { json, .. } => json.len(),
+				| Request::BrowserAnswer { json, .. }
+				| Request::BlockEvent { event: json, .. }
+				| Request::Open { request: json, .. }
+				| Request::OpenAnswer { reply: json, .. } => json.len(),
 				Request::Paste { text, .. } => text.len(),
 				_ => 0,
 			}
@@ -1327,6 +1406,7 @@ impl Daemon {
 				if self.panes.remove(&pane).is_some() {
 					self.dirty = true;
 					self.emit(&Event::PaneClosed { pane, by: from });
+					self.sync_panes();
 				}
 			},
 			Request::Layout(json) => {
@@ -1392,6 +1472,26 @@ impl Daemon {
 				} else {
 					let error = String::from("only a window on this machine may upgrade the daemon");
 					self.send(from, &Reply::Error { id, error });
+				}
+			},
+			Request::PluginReload { id } => self.reload_plugins(from, id),
+			Request::BlockEvent { pane, block, event } => self.block_event(pane, block, event),
+			Request::Open { id, request } => {
+				let window = self.window_of(from);
+				let to = open_window(&self.clients, &window, self.focused);
+				let (to, reply) = self.relay.open(from, id, request, to);
+				self.send(to, &reply);
+			},
+			Request::OpenAnswer { call, reply } => {
+				if let Some((to, reply)) = self.relay.open_answer(from, call, reply) {
+					self.send(to, &reply);
+				}
+			},
+			Request::Opens => {
+				if let Some(client) = self.clients.get_mut(&from)
+					&& client.kind != ClientKind::Cli
+				{
+					client.opens = true;
 				}
 			},
 			Request::ListDir { id, path, depth, dirs_only } => {
@@ -1724,6 +1824,7 @@ impl Daemon {
 			(false, kind) => kind,
 		};
 		let layout = self.welcome_layout(&window, kind);
+		let catalog = self.catalog_json();
 		let Some(client) = self.clients.get_mut(&id) else {
 			return;
 		};
@@ -1773,6 +1874,7 @@ impl Daemon {
 			conn: id,
 			build: crate::commit().map(str::to_owned),
 			version: wire::VERSION,
+			plugins: catalog,
 		}];
 		if screens {
 			for &(pane, p) in &shown {
@@ -1831,7 +1933,7 @@ impl Daemon {
 			Err(error) => {
 				tracing::error!(id = spawn.pane, error = %error, "cannot spawn pane process");
 				if let Some(client) = self.clients.get(&from) {
-					let failed = Reply::Failed { pane: spawn.pane, error: error.to_string() };
+					let failed = Reply::Failed { pane: spawn.pane, error };
 					let _ = client.tx.send(Arc::from(failed.encode()));
 				}
 			},
@@ -1839,22 +1941,26 @@ impl Daemon {
 	}
 
 	/// Starts `spawn`'s program as pane `spawn.pane` of window key
-	/// `window`, on behalf of `identity`; no program means the daemon
-	/// user's login shell.
+	/// `window`, on behalf of `identity`: its plugin block when it names
+	/// one, else its program (no program means the daemon user's login
+	/// shell) as the plugins' `spawn` filters leave it.
 	///
 	/// # Errors
-	/// When the pseudoterminal or the program cannot start.
-	fn start(&mut self, spawn: &Spawn, identity: Identity, window: String) -> Result<(), TermError> {
+	/// When the block type is unknown here, or the pseudoterminal or the
+	/// program cannot start.
+	fn start(&mut self, spawn: &Spawn, identity: Identity, window: String) -> Result<(), String> {
 		let _span = tracing::debug_span!("pane_spawn", id = spawn.pane).entered();
-		let (program, args) = if spawn.program.is_empty() {
+		if let Some(launch) = &spawn.plugin {
+			return self.start_block(spawn, launch, identity, window);
+		}
+		let (mut program, mut args) = if spawn.program.is_empty() {
 			login_shell(&spawn.args)
 		} else {
 			(spawn.program.clone(), spawn.args.clone())
 		};
-		let argv: Vec<&str> = args.iter().map(String::as_str).collect();
 		// A window cannot know a remote home: `~` expands here, and a
 		// directory that is gone starts the program at home.
-		let cwd = Some(expand_home(&spawn.cwd))
+		let mut cwd = Some(expand_home(&spawn.cwd))
 			.filter(|dir| dir.is_dir())
 			.unwrap_or_else(crate::session::home_dir);
 		let mut env = vec![
@@ -1868,6 +1974,8 @@ impl Daemon {
 			(String::from(super::open::WINDOW_SOCKET_ENV), String::new()),
 		];
 		env.extend(crate::settings::pane_vars(self.surfaces.lenses, self.surfaces.complete));
+		self.filter_spawn(&mut program, &mut args, &mut cwd, &mut env);
+		let argv: Vec<&str> = args.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
 			program:           &program,
 			args:              &argv,
@@ -1877,6 +1985,7 @@ impl Daemon {
 			config:            profile::config(
 				spawn.theme.as_deref().copied().unwrap_or(self.theme),
 				self.scrollback,
+				self.lenses_for(spawn.pane),
 			),
 			shell_integration: spawn
 				.prompt
@@ -1885,7 +1994,7 @@ impl Daemon {
 			env:               &env,
 		};
 		#[cfg(unix)]
-		let mut term = Terminal::spawn_unread(options)?;
+		let mut term = Terminal::spawn_unread(options).map_err(|error| error.to_string())?;
 		// A ConPTY cannot be polled: the terminal's reader thread queues the
 		// output and wakes the loop, as does its program's exit.
 		#[cfg(windows)]
@@ -1893,7 +2002,8 @@ impl Daemon {
 			let (notes, pane) = (self.notes.clone(), spawn.pane);
 			Terminal::spawn_with(options, move || {
 				let _ = notes.send(Note::Pane(pane));
-			})?
+			})
+			.map_err(|error| error.to_string())?
 		};
 		tracing::debug!(
 			id = spawn.pane,
@@ -1917,7 +2027,11 @@ impl Daemon {
 			window,
 			omp: None,
 			resume: None,
+			plugin: None,
+			inbox: None,
+			running: None,
 		});
+		self.sync_panes();
 		Ok(())
 	}
 }
@@ -1956,7 +2070,30 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Browsers => "browsers",
 		Request::Stop => "stop",
 		Request::Upgrade { .. } => "upgrade",
+		Request::PluginReload { .. } => "plugin_reload",
+		Request::BlockEvent { .. } => "block_event",
+		Request::Open { .. } => "open",
+		Request::OpenAnswer { .. } => "open_answer",
+		Request::Opens => "opens",
 	}
+}
+
+/// The window a CLI of window key `window` has open its files among
+/// `clients`: `focused` when it takes relayed opens ([`Request::Opens`])
+/// and shows that key, else the one of them that said hello last.
+fn open_window(clients: &HashMap<u64, Client>, window: &str, focused: Option<u64>) -> Option<u64> {
+	let takes = |id: &u64| {
+		clients
+			.get(id)
+			.is_some_and(|c| c.ready && c.kind != ClientKind::Cli && c.opens && c.window == window)
+	};
+	focused.filter(takes).or_else(|| {
+		clients
+			.iter()
+			.filter(|&(id, _)| takes(id))
+			.max_by_key(|&(&id, c)| (c.since, id))
+			.map(|(&id, _)| id)
+	})
 }
 
 /// The window a browser op of window key `window`'s script goes to among
@@ -2121,12 +2258,15 @@ fn press(term: &mut Terminal, key: Key, mods: Mods) {
 
 /// Answers what pane `id`'s program asked of the terminal itself
 /// (clipboard reads, permissions and file transfers are refused, as windows
-/// do), follows the omp it runs ([`Pane::omp`]) and returns what
-/// subscribers hear of the rest: title, directory, bell.
-fn answer(id: u64, pane: &mut Pane) -> Vec<Event> {
+/// do), follows the omp it runs ([`Pane::omp`]) and the command its shell
+/// runs ([`Pane::running`]), and returns what subscribers hear of the rest
+/// (title, directory, bell) and what the plugins' hooks hear (commands,
+/// title, directory).
+fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>) {
 	use stencil_term::Event as Term;
 	let term = &mut pane.term;
 	let mut heard = Vec::new();
+	let mut hooks = Vec::new();
 	for event in term.events() {
 		match event {
 			Term::UserVar { name, value } if name == state::OMP_SESSION_VAR => {
@@ -2135,11 +2275,23 @@ fn answer(id: u64, pane: &mut Pane) -> Vec<Event> {
 					.and_then(state::session_file)
 					.map(str::to_owned);
 			},
-			Term::CommandStarted { .. } => {
+			Term::CommandStarted { cmdline } => {
 				pane.omp = None;
 				pane.resume = None;
+				let cwd = term
+					.screen()
+					.cwd()
+					.map(|dir| dir.to_string_lossy().into_owned());
+				hooks.push(Hook::Started { line: cmdline.clone(), cwd });
+				pane.running = Some((cmdline, Instant::now()));
 			},
-			Term::CommandFinished { .. } => pane.omp = None,
+			Term::CommandFinished { exit_status } => {
+				pane.omp = None;
+				if let Some((line, began)) = pane.running.take() {
+					let took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+					hooks.push(Hook::Finished { line, status: exit_status, took_ms });
+				}
+			},
 			Term::ClipboardRead(request) => term.respond(|s| s.clipboard_read_denied(&request)),
 			Term::ClipboardPermission(request) => {
 				term.respond(|s| {
@@ -2147,18 +2299,24 @@ fn answer(id: u64, pane: &mut Pane) -> Vec<Event> {
 				});
 			},
 			Term::TransferRequest(request) => term.respond(|s| s.permit_transfer(&request.id, false)),
-			Term::TitleChanged { title, .. } => heard.push(Event::TitleChanged { pane: id, title }),
-			Term::CwdChanged { path, .. } => heard.push(Event::CwdChanged {
-				pane: id,
-				cwd:  path
+			Term::TitleChanged { title, .. } => {
+				hooks.push(Hook::Title(title.clone()));
+				heard.push(Event::TitleChanged { pane: id, title });
+			},
+			Term::CwdChanged { path, .. } => {
+				let cwd = path
 					.map(|p| p.to_string_lossy().into_owned())
-					.unwrap_or_default(),
-			}),
+					.unwrap_or_default();
+				if !cwd.is_empty() {
+					hooks.push(Hook::Cwd(cwd.clone()));
+				}
+				heard.push(Event::CwdChanged { pane: id, cwd });
+			},
 			Term::Bell => heard.push(Event::Bell { pane: id }),
 			_ => {},
 		}
 	}
-	heard
+	(heard, hooks)
 }
 
 /// Why a request about a pane that does not exist fails.
@@ -2674,6 +2832,7 @@ mod tests {
 			theme:     Some(Box::default()),
 			keep_open: false,
 			prompt:    None,
+			plugin:    None,
 		};
 		wire::write_frame(&mut early, &Request::Spawn(spawn).encode()).expect("write");
 		assert!(wire::read_frame(&mut early).is_err(), "dropped without an answer");

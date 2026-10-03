@@ -1008,6 +1008,42 @@ impl Session {
 			.map_or_else(Vec::new, crate::daemon::open::Listener::take)
 	}
 
+	/// Queues the `tern open` host `host`'s daemon relayed through `client`
+	/// as call `call` (`request`: `open::Request` JSON, its pane the
+	/// daemon's id) for the view, and wakes the window; a request that does
+	/// not decode is answered failed at once.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn hear_open_call(
+		&mut self,
+		host: HostId,
+		client: &crate::daemon::client::Client,
+		call: u64,
+		request: &str,
+	) {
+		use crate::daemon::open::{Incoming, Replier, Reply, Request};
+		let mut reply = Replier::relayed(client.clone(), call);
+		let mut request = match serde_json::from_str::<Request>(request) {
+			Ok(request) => request,
+			Err(error) => {
+				tracing::warn!(host, error = %error, "malformed relayed open request");
+				reply.send(&Reply::Failed { error: format!("not a request: {error}") });
+				return;
+			},
+		};
+		request.pane = request.pane.map(|p| hosts::tagged(host, p));
+		self.relayed_opens.push((host, Incoming { request, reply }));
+		if let Some(wake) = &self.wake {
+			wake();
+		}
+	}
+
+	/// The `tern open` requests the daemons relayed since the last call,
+	/// with the host each came from.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn take_relayed_opens(&mut self) -> Vec<(HostId, crate::daemon::open::Incoming)> {
+		std::mem::take(&mut self.relayed_opens)
+	}
+
 	/// The daemon client of every attached host, for the file hub links
 	/// (a host without one — this machine without a daemon — is absent).
 	pub fn file_links(&self) -> Vec<(HostId, crate::daemon::client::Client)> {

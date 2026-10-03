@@ -152,11 +152,11 @@ impl Conn {
 		match (phase, reply) {
 			(
 				Phase::Hello,
-				Some(Reply::Welcome { ids, layout, panes, identity, conn, build, version }),
+				Some(Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins }),
 			) => {
 				let shared = Arc::new(Shared::new(Box::new(Socket(self.socket.clone()))));
 				shared.welcomed(conn);
-				let welcome = Welcome { ids, layout, identity, conn, build, version };
+				let welcome = Welcome { ids, layout, identity, conn, build, version, plugins };
 				self.screens(panes, shared, welcome);
 			},
 			(Phase::Hello, _) => self.refuse(String::from("the daemon did not say hello")),

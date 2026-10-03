@@ -196,6 +196,8 @@ pub enum Command {
 	OpenConfig,
 	/// Re-read `settings.json`.
 	ReloadConfig,
+	/// Reload every host's plugins and the window's.
+	ReloadPlugins,
 	/// Write a snapshot of Tern's live state into the log folder, then open
 	/// the folder in Files and the snapshot in a block.
 	OpenLogs,
@@ -346,7 +348,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 164] = [
+	pub const ALL: [Self; 165] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -439,6 +441,7 @@ impl Command {
 		Self::Preferences,
 		Self::OpenConfig,
 		Self::ReloadConfig,
+		Self::ReloadPlugins,
 		Self::OpenLogs,
 		Self::OpenAppData,
 		Self::ClosePane,
@@ -602,6 +605,7 @@ impl Command {
 			Self::Preferences => "Settings…",
 			Self::OpenConfig => "Open settings.json",
 			Self::ReloadConfig => "Reload settings",
+			Self::ReloadPlugins => "Reload plugins",
 			Self::OpenLogs => "Open logs and app state",
 			Self::OpenAppData => "Open app data folder",
 			Self::Quit => "Quit Tern",
@@ -771,6 +775,7 @@ impl Command {
 			Self::Layout(Layout::Studio) => "layout:studio",
 			Self::OpenConfig => "open_config",
 			Self::ReloadConfig => "reload_config",
+			Self::ReloadPlugins => "reload_plugins",
 			Self::OpenLogs => "open_logs",
 			Self::OpenAppData => "open_app_data",
 			Self::Quit => "quit",
@@ -989,6 +994,7 @@ impl Command {
 			Self::PromptStyle => Icon::Ink,
 			Self::NextLayout | Self::Layout(_) => Icon::Layers,
 			Self::Preferences | Self::OpenConfig | Self::ReloadConfig => Icon::Sliders,
+			Self::ReloadPlugins => Icon::Puzzle,
 			Self::OpenLogs => Icon::Bug,
 			Self::OpenAppData => Icon::Database,
 			Self::ToggleTabOrientation | Self::Tabs(TabOrientation::Vertical) => Icon::TabsV,
@@ -1129,6 +1135,11 @@ impl Command {
 	/// Runs the command and re-renders.
 	pub fn run(self, app: &mut Tern) {
 		let _span = tracing::trace_span!("ui_command", kind = self.id()).entered();
+		// A plugin's `tern.override` may take it over (its `cx:command` runs
+		// this built-in: the plugins are out of reach while it runs).
+		if crate::plugins::override_command(app, self.id()) {
+			return;
+		}
 		if matches!(
 			self,
 			Self::NewTab
@@ -1437,6 +1448,10 @@ impl Command {
 				s.reload_settings();
 				super::keys::apply(app);
 				stencil_kit::toast(&mut app.ui, "Reloaded settings", "settings.json");
+			},
+			Self::ReloadPlugins => {
+				s.reload_plugins();
+				crate::plugins::reload(app);
 			},
 			Self::OpenLogs => {
 				palette::close(app);

@@ -15,10 +15,14 @@
 //!    (logging when it cannot);
 //! 4. builds the login environment ([`login_env`]) and from it the socket the
 //!    user's daemon uses ([`crate::daemon::socket_path_in`]);
-//! 5. connects there if the daemon runs, else starts `tern daemon` as the user
-//!    — new session, `setlogin` (macOS), the user's groups ([`groups`]), gid,
-//!    uid, home, the login environment, no descriptor but its standard three
-//!    ([`close_inherited`]) — and waits for it;
+//! 5. connects there if the daemon runs — and has one of an older packaged
+//!    build become this one in place, every program running on
+//!    ([`upgrade_outdated`]: after `tern remote update` restarted the service,
+//!    each user's daemon follows as their first window reconnects) — else
+//!    starts `tern daemon` as the user — new session, `setlogin` (macOS), the
+//!    user's groups ([`groups`]), gid, uid, home, the login environment, no
+//!    descriptor but its standard three ([`close_inherited`]) — and waits for
+//!    it;
 //! 6. prints `ready SOCKET` (or `error MESSAGE`) and waits for end of input,
 //!    then marks the `utmpx` record dead and closes the PAM session.
 //!
@@ -38,7 +42,11 @@ use stencil_platform::user::Env;
 
 use super::{pam, policy::Pam, utmp};
 use crate::{
-	daemon::identity::{IDENTITY_ENV, Identity},
+	daemon::{
+		client::{Client, Welcome, upgrades_in_place},
+		identity::{IDENTITY_ENV, Identity},
+		wire::{self, ClientKind},
+	},
 	login_env::{Account, basics},
 };
 
@@ -46,6 +54,9 @@ use crate::{
 const KEPT: [&str; 3] = ["LANG", "LC_ALL", "TZ"];
 /// How long a freshly started daemon gets to answer.
 const STARTUP: Duration = Duration::from_secs(5);
+/// The window key the helper's own look at a running daemon uses: no
+/// window shows it, so the daemon sends it no screens.
+const UPGRADE_KEY: &str = "tern-remote-login";
 
 /// The groups `account` belongs to at login (the group database's
 /// `getgrouplist`), its primary group first, without duplicates.
@@ -149,6 +160,45 @@ pub(super) fn connect_owned(socket: &Path, uid: libc::uid_t) -> io::Result<UnixS
 		));
 	}
 	Ok(stream)
+}
+
+/// Has the user's running daemon, reached on `daemon`, become this build
+/// when it is an [`outdated`] one, every program running on; failures leave
+/// it as it is (logged). A helper whose own executable an install already
+/// replaced leaves it too: the service that started it is the stale one.
+fn upgrade_outdated(daemon: UnixStream) {
+	let _span = tracing::debug_span!("remote_login_upgrade").entered();
+	let Some(commit) = crate::commit() else {
+		return;
+	};
+	let exe = match std::env::current_exe() {
+		Ok(exe) if !crate::update::replaced(&exe) => exe,
+		_ => return,
+	};
+	let (client, welcome) = match Client::over(daemon, ClientKind::Window, UPGRADE_KEY) {
+		Ok(attached) => attached,
+		Err(error) => {
+			tracing::warn!(error = %error, "cannot ask the session daemon its build");
+			return;
+		},
+	};
+	if outdated(&welcome, commit) {
+		match client.upgrade(&exe) {
+			Ok(()) => tracing::info!("session daemon upgraded in place"),
+			Err(error) => tracing::warn!(error = %error, "session daemon did not upgrade in place"),
+		}
+	}
+	client.detach();
+}
+
+/// Whether a running daemon that said `welcome` is to become this build
+/// (`commit`): another packaged build (a development one is someone's
+/// choice) that upgrades in place and speaks no newer protocol than this
+/// one (which would make it the newer build).
+fn outdated(welcome: &Welcome, commit: &str) -> bool {
+	welcome.build.as_deref().is_some_and(|build| build != commit)
+		&& upgrades_in_place(welcome.version)
+		&& welcome.version <= wire::VERSION
 }
 
 /// Starts `tern daemon --socket SOCKET` as `account`: a new session, its
@@ -373,7 +423,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let Some(socket) = crate::daemon::socket_path_in(Env::new(&lookup)) else {
 		return fail("no directory for the user's daemon socket");
 	};
-	if connect_owned(&socket, account.uid).is_err() {
+	if let Ok(daemon) = connect_owned(&socket, account.uid) {
+		upgrade_outdated(daemon);
+	} else {
 		if let Err(error) = start_daemon_as(&account, groups, &env, &socket) {
 			return fail(&format!("could not start the session daemon: {error}"));
 		}
@@ -568,6 +620,25 @@ mod tests {
 			eof_after(true) < Duration::from_secs(1),
 			"close_inherited keeps it from the program"
 		);
+	}
+
+	#[test]
+	fn only_older_packaged_daemons_that_hand_over_are_upgraded() {
+		let welcome = |build: Option<&str>, version| Welcome {
+			ids: 0,
+			layout: None,
+			identity: Identity { hops: Vec::new() },
+			conn: 0,
+			build: build.map(str::to_owned),
+			version,
+			plugins: None,
+		};
+		assert!(outdated(&welcome(Some("old"), wire::VERSION), "new"));
+		assert!(outdated(&welcome(Some("old"), wire::HANDOFF), "new"), "an older protocol");
+		assert!(!outdated(&welcome(Some("new"), wire::VERSION), "new"), "this build");
+		assert!(!outdated(&welcome(None, wire::VERSION), "new"), "a development build");
+		assert!(!outdated(&welcome(Some("old"), wire::HANDOFF - 1), "new"), "cannot hand over");
+		assert!(!outdated(&welcome(Some("newer"), wire::VERSION + 1), "new"), "a newer protocol");
 	}
 
 	#[test]

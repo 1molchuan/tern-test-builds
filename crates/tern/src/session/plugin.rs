@@ -1,0 +1,805 @@
+//! Plugins in the session ([`crate::plugins`]): what each host's plugins
+//! offer, their blocks as panes, their lens views and their effects.
+//!
+//! Every [`Host`](super::hosts::Host) keeps its plugin catalog, from its
+//! daemon's welcome and later broadcasts, and the lens claims its mirrored
+//! screens share: a replica opens the same lens blocks as the host, which
+//! sends their views out of band. A view that arrives before its block's
+//! bytes waits ([`PendingView`]) until the block shows, for a while.
+//!
+//! A plugin block is a pane whose program is Lua ([`PluginPane`]): its host
+//! runs it like a program, so the window spawns it (`Spawn.plugin`) and
+//! mirrors its screen as any pane's. Without a daemon, this machine's
+//! plugins run here ([`Local`]): the window owns a host runtime from its
+//! first pane on, feeding it lens captures, block input and pane hooks and
+//! applying what it sends back in [`Session::poll`].
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use std::collections::HashMap;
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use stencil_kit::ToastLevel;
+use stencil_plugins::{
+	catalog::{Catalog, Status},
+	effect::Effect,
+};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use stencil_plugins::{
+	host::{BlockLaunch, HostEvent, Out, PaneInfo, Runtime, SpawnSpec, Target},
+	manifest::Paths,
+};
+use stencil_term::{Screen, SurfaceId, SurfaceMode};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use stencil_term::{Inbox, Terminal};
+use web_time::Instant;
+
+use super::{
+	Axis, Session, Toast,
+	file::Where,
+	hosts::{self, HostId},
+};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use super::{hosts::LOCAL, profile};
+
+/// How long a lens view waits for its block to show.
+const VIEW_WAIT: Duration = Duration::from_secs(5);
+
+/// What a plugin block pane runs: its block type and launch arguments, and
+/// how lists name and show it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginPane {
+	/// The block type, `plugin.block`.
+	pub kind:  String,
+	/// Its launch arguments.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub args:  Vec<String>,
+	/// Its title in the catalog (the pane's title until the block sets one).
+	pub title: String,
+	/// Its icon name (`stencil_surface::icons::named`).
+	pub icon:  String,
+}
+
+/// A plugin block a new pane runs (`launch.block`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginBlock {
+	/// The block type, `plugin.block`.
+	pub kind: String,
+	/// Its launch arguments.
+	pub args: Vec<String>,
+}
+
+/// A lens view that arrived before its block showed.
+#[derive(Debug)]
+pub(super) struct PendingView {
+	/// The pane.
+	pane:  u64,
+	/// The block's surface.
+	block: u32,
+	/// The view.
+	view:  Option<Value>,
+	/// When it arrived.
+	since: Instant,
+}
+
+/// This machine's plugins, run in the window while no daemon runs its
+/// panes.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub(super) struct Local {
+	/// The host runtime.
+	runtime: Runtime,
+	/// Where it loaded its plugins from.
+	paths:   Paths,
+	/// The output inboxes of the plugin blocks it runs, by pane.
+	inboxes: HashMap<u64, Inbox>,
+	/// What each plugin block last saved, by pane (a restart resumes it).
+	states:  HashMap<u64, String>,
+}
+
+impl Session {
+	/// The lenses host `host`'s mirrored screens run: its plugins' claims,
+	/// then the built-in lenses.
+	pub(super) fn host_lenses(&self, host: HostId) -> Arc<dyn stencil_term::Lenses> {
+		match self.host(host) {
+			Some(h) => Arc::clone(&h.lenses) as Arc<dyn stencil_term::Lenses>,
+			None => stencil_lens::registry(),
+		}
+	}
+
+	/// What a pane running block type `kind` with `args` on host `host`
+	/// shows; `None` when no Ready plugin there defines it.
+	pub fn plugin_pane(&self, host: HostId, kind: &str, args: Vec<String>) -> Option<PluginPane> {
+		let (_, block) = self.host(host)?.catalog.block(kind)?;
+		Some(PluginPane {
+			kind: kind.to_owned(),
+			args,
+			title: block.title.clone(),
+			icon: block.icon.clone(),
+		})
+	}
+
+	/// Opens a block of plugin type `kind` with `args` on the current host,
+	/// in `cwd` (`None`: where a new pane starts), placed where `how` says;
+	/// it takes focus. `None` when no Ready plugin there defines `kind`.
+	pub fn new_plugin_block(
+		&mut self,
+		kind: &str,
+		args: Vec<String>,
+		cwd: Option<PathBuf>,
+		how: Where,
+	) -> Option<u64> {
+		let host = self.current_host();
+		let plugin = self.plugin_pane(host, kind, args)?;
+		let cwd = cwd.unwrap_or_else(|| self.start_dir());
+		let focus = self.focus_id();
+		let id = self.add_pane_on(host, cwd, None, Some(plugin));
+		match how {
+			Where::Tab => self.open_beside(None, id),
+			Where::Below => self.open_split(focus, id, Axis::Column),
+			Where::Split(target, dir) => self.split_file(target, id, dir),
+			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) => {
+				self.open_beside(focus, id);
+			},
+		}
+		Some(id)
+	}
+
+	/// Host `host`'s plugin catalog as its daemon sent it at hello (JSON;
+	/// `None`: a daemon from before plugins, which has none). One that does
+	/// not parse is ignored.
+	pub(super) fn hear_catalog(&mut self, host: HostId, json: Option<&str>) {
+		let catalog = match json.map(Catalog::from_json).transpose() {
+			Ok(catalog) => catalog.unwrap_or_default(),
+			Err(error) => {
+				tracing::warn!(host, error, "cannot decode plugin catalog");
+				return;
+			},
+		};
+		self.set_catalog(host, catalog);
+	}
+
+	/// Host `host`'s daemon reloaded its plugins and broadcast the catalog
+	/// (`tern plugin reload`, a change on disk): this machine's reload
+	/// reaches the window's plugins too.
+	pub(super) fn hear_reload(&mut self, host: HostId, json: &str) {
+		self.window_reload |= host == LOCAL;
+		self.hear_catalog(host, Some(json));
+	}
+
+	/// Whether this machine's daemon sent its plugin catalog since the last
+	/// call (`tern plugin reload`, a change on disk): the window's plugins
+	/// reload too.
+	pub fn take_window_reload(&mut self) -> bool {
+		std::mem::take(&mut self.window_reload)
+	}
+
+	/// Makes `catalog` host `host`'s: its mirrored screens' claims follow at
+	/// once, and its problems are announced.
+	fn set_catalog(&mut self, host: HostId, catalog: Catalog) {
+		let Some(h) = self.host_mut(host) else {
+			return;
+		};
+		if h.catalog == catalog {
+			return;
+		}
+		let failed = catalog.plugins.iter().filter_map(|e| match &e.status {
+			Status::Failed(error) => Some(error.as_str()),
+			Status::Ready | Status::Disabled => None,
+		});
+		let problems: Vec<&str> = catalog
+			.problems
+			.iter()
+			.map(|p| p.error.as_str())
+			.chain(failed)
+			.collect();
+		let toast = problems.first().map(|first| Toast {
+			level: ToastLevel::Error,
+			text:  match problems.len() {
+				1 => String::from("1 plugin has problems"),
+				n => format!("{n} plugins have problems"),
+			},
+			sub:   first.lines().next().unwrap_or_default().to_owned(),
+			pane:  None,
+		});
+		h.rules.set(catalog.clone());
+		h.catalog = catalog;
+		h.plugin_version += 1;
+		tracing::debug!(host, "plugin catalog changed");
+		self.toasts.extend(toast);
+		self.plugin_version += 1;
+		self.touch();
+	}
+
+	/// Pane `pane`'s lens block `block` has view `view` (JSON; `None`: its
+	/// raw output) from its host; true when it showed at once.
+	pub(super) fn hear_lens_view(&mut self, pane: u64, block: u32, view: Option<String>) -> bool {
+		let view = match view.as_deref().map(serde_json::from_str::<Value>).transpose() {
+			Ok(view) => view,
+			Err(error) => {
+				tracing::warn!(pane, block, error = %error, "cannot decode lens view");
+				return false;
+			},
+		};
+		self.put_lens_view(pane, block, view)
+	}
+
+	/// Shows `view` in pane `pane`'s lens block `block`, or keeps it until
+	/// the block shows ([`Self::retry_lens_views`]); true when it showed.
+	fn put_lens_view(&mut self, pane: u64, block: u32, view: Option<Value>) -> bool {
+		self
+			.pending_views
+			.retain(|v| (v.pane, v.block) != (pane, block));
+		let Some(key) = SurfaceId::new(block) else {
+			return false;
+		};
+		if let Some(screen) = self.lens_screen(pane, key) {
+			return screen.set_lens_view(key, view);
+		}
+		self
+			.pending_views
+			.push(PendingView { pane, block, view, since: Instant::now() });
+		false
+	}
+
+	/// Pane `pane`'s screen when it shows lens block `key`.
+	fn lens_screen(&mut self, pane: u64, key: SurfaceId) -> Option<&mut Screen> {
+		let screen = self.pane_mut(pane)?.term.as_mut()?.screen_mut();
+		screen
+			.surfaces()
+			.get(key)
+			.is_some_and(|s| s.mode() == SurfaceMode::Block)
+			.then_some(screen)
+	}
+
+	/// Shows the lens views whose blocks showed since they arrived; drops
+	/// those older than [`VIEW_WAIT`] at `now` and those of gone panes. True
+	/// when one showed.
+	pub(super) fn retry_lens_views(&mut self, now: Instant) -> bool {
+		if self.pending_views.is_empty() {
+			return false;
+		}
+		let mut shown = false;
+		for pending in std::mem::take(&mut self.pending_views) {
+			if self.pane(pending.pane).is_none()
+				|| now.saturating_duration_since(pending.since) >= VIEW_WAIT
+			{
+				tracing::debug!(pane = pending.pane, block = pending.block, "lens view dropped");
+				continue;
+			}
+			let key = SurfaceId::new(pending.block);
+			match key.and_then(|key| self.lens_screen(pending.pane, key).map(|s| (key, s))) {
+				Some((key, screen)) => shown |= screen.set_lens_view(key, pending.view),
+				None => self.pending_views.push(pending),
+			}
+		}
+		shown
+	}
+
+	/// Effects host plugins asked of the window (JSON list), for
+	/// [`Self::take_plugin_effects`].
+	pub(super) fn hear_effects(&mut self, json: &str) {
+		match serde_json::from_str::<Vec<Effect>>(json) {
+			Ok(effects) => self
+				.plugin_effects
+				.extend(effects.into_iter().map(|e| (None, e))),
+			Err(error) => tracing::warn!(error = %error, "cannot decode plugin effects"),
+		}
+	}
+
+	/// What host plugins asked of the window since the last call, with the
+	/// pane each came from when known, oldest first.
+	pub fn take_plugin_effects(&mut self) -> Vec<(Option<u64>, Effect)> {
+		std::mem::take(&mut self.plugin_effects)
+	}
+
+	/// Pane `pane`'s lens block `block` heard user event `event` (JSON) from
+	/// its view: to the host whose plugin shows it (a daemon's, or this
+	/// machine's here, with what the block keeps for a plugin that lost
+	/// its state).
+	pub fn block_event(&self, pane: u64, block: u32, event: String) {
+		let host = hosts::host_of(pane);
+		if let Some(client) = self.host(host).and_then(|h| h.client.as_ref()) {
+			client.block_event(hosts::native(pane), block, event);
+			return;
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if let Some(local) = &self.plugins
+			&& host == LOCAL
+		{
+			let seed = SurfaceId::new(block)
+				.zip(self.pane(pane).and_then(|p| p.term.as_ref()))
+				.and_then(|(key, term)| term.screen().surfaces().get(key))
+				.and_then(crate::plugins::lens_seed);
+			local.runtime.lens_event(pane, block, event, seed);
+		}
+	}
+
+	/// Has every host reload its plugins: daemons reload theirs (the new
+	/// catalogs arrive as updates); this machine's runtime here reloads (or
+	/// starts again, when the plugins directory moved).
+	pub fn reload_plugins(&mut self) {
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.reload_plugins();
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			let paths = crate::plugins::paths();
+			if let Some(local) = &mut self.plugins
+				&& paths.as_ref() == Some(&local.paths)
+			{
+				if local.runtime.reload(crate::plugins::switches(&self.settings)) {
+					let catalog = local.runtime.catalog().clone();
+					self.hear_local_catalog(catalog);
+				}
+				return;
+			}
+			let blocks: Vec<u64> = self
+				.panes
+				.iter()
+				.filter(|p| p.plugin.is_some() && hosts::host_of(p.id) == LOCAL && p.term.is_some())
+				.map(|p| p.id)
+				.collect();
+			self.plugins = None;
+			if !self.attached() {
+				self.start_local_plugins();
+				if self.plugins.is_none() {
+					self.hear_local_catalog(Catalog::default());
+				}
+			}
+			for id in blocks {
+				self.restart(id);
+			}
+		}
+	}
+
+	/// `catalog`, from this machine's runtime here, as this machine's,
+	/// unless a daemon runs its panes (whose catalog is then this
+	/// machine's).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn hear_local_catalog(&mut self, catalog: Catalog) {
+		if !self.attached() {
+			self.set_catalog(LOCAL, catalog);
+		}
+	}
+
+	/// Starts this machine's plugins here: a window's own (a headless
+	/// session's only with fixtures in place, so goldens never see the
+	/// user's), once the wake exists.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn start_local_plugins(&mut self) {
+		if self.ephemeral && !crate::plugins::overridden() {
+			return;
+		}
+		let (Some(wake), Some(paths)) = (self.wake.clone(), crate::plugins::paths()) else {
+			return;
+		};
+		let runtime = Runtime::load(paths.clone(), crate::plugins::switches(&self.settings), wake);
+		let catalog = runtime.catalog().clone();
+		self.plugins =
+			Some(Local { runtime, paths, inboxes: HashMap::new(), states: HashMap::new() });
+		self.hear_local_catalog(catalog);
+	}
+
+	/// This machine's plugins here, started on first use.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn local_plugins(&mut self) -> Option<&mut Local> {
+		if self.plugins.is_none() {
+			self.start_local_plugins();
+		}
+		self.plugins.as_mut()
+	}
+
+	/// The lenses of pane `id` running here: its plugins' claims run on
+	/// their workers, the rest are the built-in lenses.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn lenses_here(&mut self, id: u64) -> Arc<dyn stencil_term::Lenses> {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(local) = self.local_plugins() {
+			return local.runtime.lenses_for(id);
+		}
+		let _ = id;
+		stencil_lens::registry()
+	}
+
+	/// Runs the plugins' `spawn` filters on a shell about to start here:
+	/// `program` with `args` in `cwd`, `env` set over its environment (a
+	/// directory that is not one is ignored).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn filter_spawn_here(
+		&mut self,
+		program: &mut String,
+		args: &mut Vec<String>,
+		cwd: &mut PathBuf,
+		env: &mut Vec<(String, String)>,
+	) {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(local) = self.local_plugins() {
+			let mut spec = SpawnSpec {
+				program: std::mem::take(program),
+				args:    std::mem::take(args),
+				cwd:     Some(cwd.to_string_lossy().into_owned()),
+				env:     std::mem::take(env),
+			};
+			local.runtime.filter_spawn(&mut spec);
+			*program = spec.program;
+			*args = spec.args;
+			*env = spec.env;
+			if let Some(dir) = spec.cwd.map(PathBuf::from).filter(|dir| dir.is_dir()) {
+				*cwd = dir;
+			}
+		}
+		#[cfg(target_os = "ios")]
+		let _ = (program, args, cwd, env);
+	}
+
+	/// Starts plugin block `plugin` as pane `id` in `cwd` on this machine's
+	/// runtime here.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub(super) fn start_block_here(&mut self, id: u64, plugin: &PluginPane, cwd: &Path) {
+		let (colors, scrollback, surfaces) = (self.colors, self.scrollback, self.surface_env);
+		let started = match self.local_plugins() {
+			None => Err(format!("no block type {} on this host", plugin.kind)),
+			Some(local) => {
+				let launch = BlockLaunch {
+					kind:  plugin.kind.clone(),
+					args:  plugin.args.clone(),
+					state: local.states.get(&id).cloned(),
+					cwd:   Some(cwd.to_string_lossy().into_owned()),
+				};
+				local.runtime.start_block(id, &launch, 80, 24).map(|link| {
+					let config = profile::config(colors, scrollback, local.runtime.lenses_for(id));
+					let mut screen = Screen::with_config(80, 24, config);
+					screen.set_surface_env(surfaces);
+					let inbox = Inbox::new();
+					let term = Terminal::remote(screen, link, &inbox);
+					local.inboxes.insert(id, inbox);
+					term
+				})
+			},
+		};
+		let Some(pane) = self.pane_mut(id) else {
+			return;
+		};
+		match started {
+			Ok(term) => {
+				pane.term = Some(term);
+				pane.ended = None;
+				pane.error = None;
+			},
+			Err(error) => {
+				tracing::warn!(id, kind = plugin.kind, error, "cannot start plugin block");
+				pane.error = Some(error.clone());
+				self.toasts.push(Toast {
+					level: ToastLevel::Error,
+					text:  String::from("Could not start the block"),
+					sub:   error,
+					pane:  Some(id),
+				});
+			},
+		}
+		self.sync_panes_here();
+	}
+
+	/// Tells this machine's plugins here which of its panes run
+	/// (`tern.pane.list()`).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn sync_panes_here(&self) {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(local) = &self.plugins {
+			let panes = self
+				.panes
+				.iter()
+				.filter(|p| hosts::host_of(p.id) == LOCAL && p.term.is_some())
+				.map(|p| PaneInfo {
+					pane:    p.id,
+					cwd:     Some(p.cwd.to_string_lossy().into_owned()),
+					program: p
+						.plugin
+						.as_ref()
+						.map_or_else(|| p.program_name(), |b| b.kind.clone()),
+					title:   p.label(),
+				})
+				.collect();
+			local.runtime.set_panes(panes);
+		}
+	}
+
+	/// Applies what this machine's plugins here sent (reloading them first
+	/// when their directory changed); true when the session changed.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn poll_plugins(&mut self) -> bool {
+		#[cfg(not(target_os = "ios"))]
+		{
+			let Some(local) = &mut self.plugins else {
+				return false;
+			};
+			let reloaded = (local.runtime.stale()
+				&& local
+					.runtime
+					.reload(crate::plugins::switches(&self.settings)))
+			.then(|| local.runtime.catalog().clone());
+			let panes = &self.panes;
+			let here = |id: &u64| panes.iter().any(|p| p.id == *id);
+			local.inboxes.retain(|id, _| here(id));
+			local.states.retain(|id, _| here(id));
+			let outs = local.runtime.drain();
+			let mut changed = reloaded.is_some();
+			if let Some(catalog) = reloaded {
+				tracing::info!("plugins changed on disk; reloaded");
+				self.hear_local_catalog(catalog);
+			}
+			for out in outs {
+				changed |= self.apply_out(out);
+			}
+			changed
+		}
+		#[cfg(target_os = "ios")]
+		false
+	}
+
+	/// Applies one output of this machine's plugins here; true when the
+	/// session changed.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn apply_out(&mut self, out: Out) -> bool {
+		match out {
+			Out::LensView { pane, block, view } => return self.put_lens_view(pane, block, view),
+			Out::PaneBytes { pane, bytes } => {
+				if let Some(inbox) = self.plugins.as_ref().and_then(|l| l.inboxes.get(&pane)) {
+					inbox.push(&bytes);
+				}
+			},
+			// The block's link reports the status; the poll reaps it.
+			Out::PaneExit { pane, status } => tracing::debug!(id = pane, status, "plugin block ended"),
+			Out::PaneState { pane, state } => {
+				if let Some(local) = &mut self.plugins {
+					local.states.insert(pane, state);
+				}
+			},
+			Out::Effects { to, effects } => {
+				let pane = match to {
+					Target::Pane(pane) => Some(pane),
+					Target::All => None,
+				};
+				self
+					.plugin_effects
+					.extend(effects.into_iter().map(|e| (pane, e)));
+				return true;
+			},
+			Out::PaneWrite { pane, bytes } => {
+				if let Some(term) = self.pane_mut(pane).and_then(|p| p.term.as_mut()) {
+					term.write(&bytes);
+				}
+			},
+		}
+		false
+	}
+
+	/// Tells this machine's plugins here what its panes did in this poll:
+	/// the window's plugin events from `heard` on and the programs that
+	/// exited (`exits`). Nothing while a daemon runs them (its plugins
+	/// hear them there).
+	pub(super) fn hook_here(&self, heard: usize, exits: &[(u64, i32)]) {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			use crate::plugins::Event;
+			let Some(local) = self.plugins.as_ref().filter(|_| !self.attached()) else {
+				return;
+			};
+			let here = |pane: u64| hosts::host_of(pane) == LOCAL;
+			for event in self.plugin_events.get(heard..).unwrap_or_default() {
+				let hook = match event {
+					Event::CommandStarted { pane, line } => HostEvent::CommandStarted {
+						pane: *pane,
+						line: line.clone(),
+						cwd:  self
+							.pane(*pane)
+							.map(|p| p.cwd.to_string_lossy().into_owned()),
+					},
+					Event::CommandFinished { pane, line, status, took_ms } => {
+						HostEvent::CommandFinished {
+							pane:    *pane,
+							line:    line.clone(),
+							status:  *status,
+							took_ms: *took_ms,
+						}
+					},
+					Event::Cwd { pane, path } => HostEvent::Cwd { pane: *pane, path: path.clone() },
+					Event::Title { pane, title } => {
+						HostEvent::Title { pane: *pane, title: title.clone() }
+					},
+					_ => continue,
+				};
+				if here(hook.pane()) {
+					local.runtime.hook(hook);
+				}
+			}
+			for &(pane, status) in exits.iter().filter(|(pane, _)| here(*pane)) {
+				local.runtime.hook(HostEvent::PaneExited { pane, status });
+			}
+		}
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		let _ = (heard, exits);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use serde_json::json;
+	use stencil_plugins::{
+		catalog::{Catalog, Entry, LensRule, Status},
+		lens::{Lenses, Rules},
+	};
+	use stencil_term::{Inbox, Link, Screen, SurfaceEnv, SurfaceMode, Terminal};
+	use web_time::Instant;
+
+	use super::{Session, VIEW_WAIT};
+	use crate::{profile, settings::Settings};
+
+	/// A far end that takes nothing.
+	struct Quiet;
+
+	impl Link for Quiet {
+		fn write(&mut self, _: &[u8]) {}
+
+		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+		fn paste(&mut self, _: &str) {}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			None
+		}
+
+		fn clear(&mut self) {}
+	}
+
+	/// A headless session whose focused pane mirrors a host where plugin
+	/// `hello` claims `tern-hello *`; the pane and its inbox.
+	fn mirrored() -> (Session, u64, Inbox) {
+		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let id = s.focus_id().expect("a pane");
+		let catalog = Catalog {
+			plugins: vec![Entry {
+				id: "hello".into(),
+				status: Status::Ready,
+				host: true,
+				lenses: vec![LensRule { id: "greet".into(), patterns: vec!["tern-hello *".into()] }],
+				..Entry::default()
+			}],
+			..Catalog::default()
+		};
+		let lenses = Lenses::mirror(Rules::new(catalog));
+		let config = profile::config(stencil_term::Theme::default(), 1000, lenses);
+		let mut screen = Screen::with_config(80, 24, config);
+		screen.set_surface_env(SurfaceEnv { enabled: true, lenses: true, ..SurfaceEnv::default() });
+		let inbox = Inbox::new();
+		s.pane_mut(id).expect("the pane").term =
+			Some(Terminal::remote(screen, Box::new(Quiet), &inbox));
+		(s, id, inbox)
+	}
+
+	/// The text of the pane's lens block's native view, if it has one.
+	fn native(s: &Session, id: u64) -> Option<String> {
+		let screen = s.pane(id)?.term.as_ref()?.screen();
+		let doc = screen
+			.surfaces()
+			.iter()
+			.find(|x| x.mode() == SurfaceMode::Block)?
+			.doc();
+		let mut stack = vec![doc.get("native")?];
+		let mut text = String::new();
+		while let Some(node) = stack.pop() {
+			text.push_str(node.text());
+			stack.extend(doc.children(node));
+		}
+		Some(text)
+	}
+
+	#[test]
+	fn a_lens_view_waits_for_its_block_then_shows() {
+		let (mut s, id, inbox) = mirrored();
+		let view = json!({"k": "text", "p": {"text": "hi"}}).to_string();
+		assert!(!s.hear_lens_view(id, 1, Some(view.clone())), "no block yet");
+		assert_eq!(s.pending_views.len(), 1);
+		// A newer view for the block replaces the waiting one.
+		assert!(!s.hear_lens_view(id, 1, Some(view)));
+		assert_eq!(s.pending_views.len(), 1);
+		inbox.push(b"\x1b]133;C;cmdline=tern-hello\\ a\x07one\r\n");
+		s.poll();
+		assert!(s.pending_views.is_empty(), "shown once the block arrived");
+		assert_eq!(native(&s, id).as_deref(), Some("hi"));
+		// With the block there, a view shows at once.
+		let bye = json!({"k": "text", "p": {"text": "bye"}}).to_string();
+		assert!(s.hear_lens_view(id, 1, Some(bye)));
+		assert_eq!(native(&s, id).as_deref(), Some("bye"));
+	}
+
+	#[test]
+	fn a_waiting_lens_view_goes_after_a_while_or_with_its_pane() {
+		let (mut s, id, _inbox) = mirrored();
+		assert!(!s.hear_lens_view(id, 7, None));
+		assert!(!s.retry_lens_views(Instant::now()));
+		assert_eq!(s.pending_views.len(), 1, "still waiting");
+		assert!(!s.retry_lens_views(Instant::now() + VIEW_WAIT));
+		assert!(s.pending_views.is_empty(), "dropped after the wait");
+
+		assert!(!s.hear_lens_view(id, 7, None));
+		s.close_pane(id);
+		assert!(!s.retry_lens_views(Instant::now()));
+		assert!(s.pending_views.is_empty(), "dropped with its pane");
+	}
+
+	#[test]
+	fn a_bad_view_or_catalog_is_ignored() {
+		let (mut s, id, _inbox) = mirrored();
+		assert!(!s.hear_lens_view(id, 1, Some(String::from("{"))));
+		assert!(s.pending_views.is_empty());
+		let before = s.plugin_version;
+		s.hear_catalog(super::LOCAL, Some("not json"));
+		assert_eq!(s.plugin_version, before);
+	}
+
+	#[test]
+	fn a_catalog_with_problems_says_so_once() {
+		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let catalog = Catalog {
+			plugins: vec![Entry {
+				id: "bad".into(),
+				status: Status::Failed("host.luau:3: boom".into()),
+				..Entry::default()
+			}],
+			..Catalog::default()
+		};
+		let json = catalog.to_json();
+		s.hear_catalog(super::LOCAL, Some(&json));
+		assert_eq!(s.plugin_version, 1);
+		assert_eq!(
+			s.toasts.last().map(|t| (t.text.as_str(), t.sub.as_str())),
+			Some(("1 plugin has problems", "host.luau:3: boom"))
+		);
+		let toasts = s.toasts.len();
+		s.hear_catalog(super::LOCAL, Some(&json));
+		assert_eq!((s.plugin_version, s.toasts.len()), (1, toasts), "unchanged: nothing new");
+	}
+
+	#[test]
+	fn plugin_block_rows_need_a_ready_type() {
+		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		assert_eq!(
+			s.new_plugin_block("hello.counter", Vec::new(), None, super::Where::Default),
+			None
+		);
+		let catalog = Catalog {
+			plugins: vec![Entry {
+				id: "hello".into(),
+				icon: "sparkle".into(),
+				status: Status::Ready,
+				host: true,
+				blocks: vec![stencil_plugins::catalog::BlockType {
+					id: "counter".into(),
+					title: "Counter".into(),
+					icon: "puzzle".into(),
+					palette: true,
+					..Default::default()
+				}],
+				..Entry::default()
+			}],
+			..Catalog::default()
+		};
+		s.hear_catalog(super::LOCAL, Some(&catalog.to_json()));
+		let id = s
+			.new_plugin_block("hello.counter", vec!["3".into()], None, super::Where::Default)
+			.expect("a block");
+		let pane = s.pane(id).expect("the pane");
+		assert_eq!(pane.plugin.as_ref().map(|p| p.args.clone()), Some(vec![String::from("3")]));
+		assert_eq!(pane.title(), Some("Counter"));
+		assert_eq!(pane.icon(), stencil_icons::Icon::Puzzle);
+		assert!(!pane.runs_program(), "closing a block asks nothing");
+		assert_eq!(s.focus_id(), Some(id));
+	}
+}

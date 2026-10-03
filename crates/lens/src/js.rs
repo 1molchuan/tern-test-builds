@@ -2059,35 +2059,35 @@ mod tests {
 
 	#[test]
 	fn recognizes_tools_and_declines_arbitrary_or_interactive_runs() {
-		assert_eq!(recognize("tsc --noEmit"), Some("js.tsc"));
-		assert_eq!(recognize("npx vue-tsc --noEmit"), Some("js.tsc"));
-		assert_eq!(recognize("tsc --watch"), None);
-		assert_eq!(recognize("eslint src"), Some("js.lint"));
-		assert_eq!(recognize("eslint -f json src"), None);
-		assert_eq!(recognize("bunx oxlint src"), Some("js.lint"));
-		assert_eq!(recognize("biome check ."), Some("js.lint"));
-		assert_eq!(recognize("biome start"), None);
-		assert_eq!(recognize("prettier --check src"), Some("js.lint"));
-		assert_eq!(recognize("prettier --write src"), None);
-		assert_eq!(recognize("bun test"), Some("js.test"));
-		assert_eq!(recognize("jest --watch"), None);
-		assert_eq!(recognize("vitest run"), Some("js.test"));
-		assert_eq!(recognize("vitest"), None);
-		assert_eq!(recognize("node --test"), Some("js.test"));
-		assert_eq!(recognize("node server.js"), None);
-		assert_eq!(recognize("bun add left-pad"), Some("js.install"));
-		assert_eq!(recognize("npm ci"), Some("js.install"));
-		assert_eq!(recognize("yarn"), Some("js.install"));
-		assert_eq!(recognize("pnpm outdated"), Some("js.pkg"));
-		assert_eq!(recognize("npm ls --all"), Some("js.pkg"));
-		assert_eq!(recognize("npm ls --json"), None);
-		assert_eq!(recognize("bun pm ls"), Some("js.pkg"));
-		assert_eq!(recognize("npm run"), Some("js.pkg"));
-		assert_eq!(recognize("bun run"), Some("js.pkg"));
-		assert_eq!(recognize("npm run build"), None);
-		assert_eq!(recognize("bun run typecheck"), None);
-		assert_eq!(recognize("pnpm run dev"), None);
-		assert_eq!(recognize("yarn dev"), None);
+		assert_eq!(recognize("tsc --noEmit").as_deref(), Some("js.tsc"));
+		assert_eq!(recognize("npx vue-tsc --noEmit").as_deref(), Some("js.tsc"));
+		assert_eq!(recognize("tsc --watch").as_deref(), None);
+		assert_eq!(recognize("eslint src").as_deref(), Some("js.lint"));
+		assert_eq!(recognize("eslint -f json src").as_deref(), None);
+		assert_eq!(recognize("bunx oxlint src").as_deref(), Some("js.lint"));
+		assert_eq!(recognize("biome check .").as_deref(), Some("js.lint"));
+		assert_eq!(recognize("biome start").as_deref(), None);
+		assert_eq!(recognize("prettier --check src").as_deref(), Some("js.lint"));
+		assert_eq!(recognize("prettier --write src").as_deref(), None);
+		assert_eq!(recognize("bun test").as_deref(), Some("js.test"));
+		assert_eq!(recognize("jest --watch").as_deref(), None);
+		assert_eq!(recognize("vitest run").as_deref(), Some("js.test"));
+		assert_eq!(recognize("vitest").as_deref(), None);
+		assert_eq!(recognize("node --test").as_deref(), Some("js.test"));
+		assert_eq!(recognize("node server.js").as_deref(), None);
+		assert_eq!(recognize("bun add left-pad").as_deref(), Some("js.install"));
+		assert_eq!(recognize("npm ci").as_deref(), Some("js.install"));
+		assert_eq!(recognize("yarn").as_deref(), Some("js.install"));
+		assert_eq!(recognize("pnpm outdated").as_deref(), Some("js.pkg"));
+		assert_eq!(recognize("npm ls --all").as_deref(), Some("js.pkg"));
+		assert_eq!(recognize("npm ls --json").as_deref(), None);
+		assert_eq!(recognize("bun pm ls").as_deref(), Some("js.pkg"));
+		assert_eq!(recognize("npm run").as_deref(), Some("js.pkg"));
+		assert_eq!(recognize("bun run").as_deref(), Some("js.pkg"));
+		assert_eq!(recognize("npm run build").as_deref(), None);
+		assert_eq!(recognize("bun run typecheck").as_deref(), None);
+		assert_eq!(recognize("pnpm run dev").as_deref(), None);
+		assert_eq!(recognize("yarn dev").as_deref(), None);
 	}
 
 	#[test]

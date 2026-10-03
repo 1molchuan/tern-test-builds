@@ -219,6 +219,16 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 	let _ = host;
 	let session = &app.session;
+	let titled = app
+		.plugins
+		.formatters()
+		.window
+		.then(|| app.plugins.window_title(&crate::plugins::WinInput::of(session)))
+		.flatten();
+	if let Some(title) = titled {
+		app.system.set_title(&title);
+		return;
+	}
 	let name = session
 		.spaces
 		.iter()

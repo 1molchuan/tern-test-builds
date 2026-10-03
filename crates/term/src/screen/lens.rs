@@ -88,95 +88,20 @@ impl Capture {
 
 	/// Hands the rows the scratch screen scrolled off to the lens.
 	fn drain_history(&mut self) {
-		if self.scratch.history.len() == 0 {
-			return;
-		}
-		for row in std::mem::take(&mut self.scratch.history).into_lines() {
-			self.push_row(&row);
-		}
+		let (lens, dirty) = (&mut self.lens, &mut self.dirty);
+		drain_history(&mut self.scratch, &mut self.line, &mut |line| {
+			lens.line(line);
+			*dirty = true;
+		});
 	}
 
-	/// Hands every remaining row to the lens: the scrolled-off ones, then
-	/// the scratch grid down to its last row with visible text (zsh's
-	/// `PROMPT_SP` padding, written before 133;D, is only spaces).
+	/// Hands every remaining row to the lens.
 	fn drain_all(&mut self) {
-		self.drain_history();
-		let grid = std::mem::take(&mut self.scratch.grid);
-		let used = grid
-			.iter()
-			.rposition(|row| {
-				row.cells()
-					.iter()
-					.any(|c| !c.is_blank() && !c.ch().is_whitespace())
-			})
-			.map_or(0, |row| row + 1);
-		for row in grid.range(..used) {
-			self.push_row(row);
-		}
-		if !self.line.text.is_empty() {
-			self.end_line();
-		}
-	}
-
-	/// Appends a scratch row to the line being joined, ending the line
-	/// unless the row wraps.
-	fn push_row(&mut self, row: &Line) {
-		let used = if row.wrapped {
-			row.cells().len()
-		} else {
-			row.cells()
-				.iter()
-				.rposition(|c| !c.is_blank())
-				.map_or(0, |i| i + 1)
-		};
-		let line = &mut self.line;
-		for (col, cell) in row.cells()[..used].iter().enumerate() {
-			let start = line.text.len();
-			row.push_text(col, &mut line.text);
-			let end = line.text.len();
-			if end == start {
-				continue;
-			}
-			if cell.style() != Style::DEFAULT {
-				let cell_pen = cell.pen();
-				match line.styles.last_mut() {
-					Some((range, pen)) if range.end == start && *pen == cell_pen => range.end = end,
-					_ => line.styles.push((start..end, cell_pen)),
-				}
-			}
-			if cell.link() != 0
-				&& let Some(url) = self.scratch.hyperlink(cell.link())
-			{
-				match line.links.last_mut() {
-					Some((range, href)) if range.end == start && href == url => range.end = end,
-					_ => line.links.push((start..end, url.to_owned())),
-				}
-			}
-		}
-		if !row.wrapped {
-			self.end_line();
-		}
-	}
-
-	/// Delivers the joined line, its trailing blanks trimmed.
-	fn end_line(&mut self) {
-		let mut line = std::mem::take(&mut self.line);
-		let len = line.text.trim_end_matches(' ').len();
-		line.text.truncate(len);
-		line.styles.retain_mut(|(range, _)| {
-			range.end = range.end.min(len);
-			range.start < range.end
+		let (lens, dirty) = (&mut self.lens, &mut self.dirty);
+		drain_all(&mut self.scratch, &mut self.line, &mut |line| {
+			lens.line(line);
+			*dirty = true;
 		});
-		line.links.retain_mut(|(range, _)| {
-			range.end = range.end.min(len);
-			range.start < range.end
-		});
-		self.lens.line(&line);
-		self.dirty = true;
-		line.text.clear();
-		line.styles.clear();
-		line.links.clear();
-		self.line = line;
 	}
 
 	/// The op appending the pending bytes to `raw`, if any.
@@ -189,23 +114,121 @@ impl Capture {
 
 	/// The ops putting `view` in as the block's `native` child (before
 	/// `raw`), replacing the one there with `replace`.
-	fn native(&mut self, mut view: Value, replace: bool, ops: &mut Vec<Value>) {
-		assign_ids(&mut view, &mut self.ids);
-		if replace {
-			ops.push(json!(["del", "native"]));
-		}
-		let mut native = Map::new();
-		native.insert("id".into(), "native".into());
-		native.insert("k".into(), "col".into());
-		native.insert("c".into(), Value::Array(vec![view]));
-		ops.push(Value::Array(vec![
-			"add".into(),
-			"native".into(),
-			"b".into(),
-			"raw".into(),
-			Value::Object(native),
-		]));
+	fn native(&mut self, view: Value, replace: bool, ops: &mut Vec<Value>) {
+		native_ops(Some(view), replace, &mut self.ids, ops);
 	}
+}
+
+/// Hands the rows `scratch` scrolled off to `emit`, joining them in `line`.
+fn drain_history(scratch: &mut Screen, line: &mut OutputLine, emit: &mut dyn FnMut(&OutputLine)) {
+	if scratch.history.len() == 0 {
+		return;
+	}
+	for row in std::mem::take(&mut scratch.history).into_lines() {
+		push_row(scratch, line, &row, emit);
+	}
+}
+
+/// Hands every remaining row of `scratch` to `emit`: the scrolled-off ones,
+/// then the grid down to its last row with visible text (zsh's `PROMPT_SP`
+/// padding, written before 133;D, is only spaces).
+fn drain_all(scratch: &mut Screen, line: &mut OutputLine, emit: &mut dyn FnMut(&OutputLine)) {
+	drain_history(scratch, line, emit);
+	let grid = std::mem::take(&mut scratch.grid);
+	let used = grid
+		.iter()
+		.rposition(|row| {
+			row.cells()
+				.iter()
+				.any(|c| !c.is_blank() && !c.ch().is_whitespace())
+		})
+		.map_or(0, |row| row + 1);
+	for row in grid.range(..used) {
+		push_row(scratch, line, row, emit);
+	}
+	if !line.text.is_empty() {
+		end_line(line, emit);
+	}
+}
+
+/// Appends a row of `scratch` to the line being joined, ending the line
+/// unless the row wraps.
+fn push_row(scratch: &Screen, line: &mut OutputLine, row: &Line, emit: &mut dyn FnMut(&OutputLine)) {
+	let used = if row.wrapped {
+		row.cells().len()
+	} else {
+		row.cells()
+			.iter()
+			.rposition(|c| !c.is_blank())
+			.map_or(0, |i| i + 1)
+	};
+	for (col, cell) in row.cells()[..used].iter().enumerate() {
+		let start = line.text.len();
+		row.push_text(col, &mut line.text);
+		let end = line.text.len();
+		if end == start {
+			continue;
+		}
+		if cell.style() != Style::DEFAULT {
+			let cell_pen = cell.pen();
+			match line.styles.last_mut() {
+				Some((range, pen)) if range.end == start && *pen == cell_pen => range.end = end,
+				_ => line.styles.push((start..end, cell_pen)),
+			}
+		}
+		if cell.link() != 0
+			&& let Some(url) = scratch.hyperlink(cell.link())
+		{
+			match line.links.last_mut() {
+				Some((range, href)) if range.end == start && href == url => range.end = end,
+				_ => line.links.push((start..end, url.to_owned())),
+			}
+		}
+	}
+	if !row.wrapped {
+		end_line(line, emit);
+	}
+}
+
+/// Delivers the joined line, its trailing blanks trimmed, and clears it.
+fn end_line(line: &mut OutputLine, emit: &mut dyn FnMut(&OutputLine)) {
+	let len = line.text.trim_end_matches(' ').len();
+	line.text.truncate(len);
+	line.styles.retain_mut(|(range, _)| {
+		range.end = range.end.min(len);
+		range.start < range.end
+	});
+	line.links.retain_mut(|(range, _)| {
+		range.end = range.end.min(len);
+		range.start < range.end
+	});
+	emit(line);
+	line.text.clear();
+	line.styles.clear();
+	line.links.clear();
+}
+
+/// The ops putting `view` in as a block's `native` child (before `raw`),
+/// deleting the one there first with `replace`; `None` only deletes.
+fn native_ops(view: Option<Value>, replace: bool, ids: &mut u64, ops: &mut Vec<Value>) {
+	if replace {
+		ops.push(json!(["del", "native"]));
+	}
+	let Some(mut view) = view else {
+		return;
+	};
+	assign_ids(&mut view, ids);
+	let mut native = Map::new();
+	native.insert("id".into(), "native".into());
+	native.insert("k".into(), "col".into());
+	native.insert("c".into(), Value::Array(vec![view]));
+	ops.push(Value::Array(vec![
+		"add".into(),
+		"native".into(),
+		"b".into(),
+		"raw".into(),
+		Value::Object(native),
+	]));
 }
 
 impl Screen {
@@ -221,6 +244,32 @@ impl Screen {
 		let mut screen = Self::scratch(cols);
 		screen.feed(raw.as_bytes());
 		screen
+	}
+
+	/// A block's `raw` output as the lines a capture hands its lens.
+	pub(crate) fn output_lines(raw: &str, cols: u16) -> Vec<OutputLine> {
+		let mut scratch = Self::scratch(cols);
+		let mut line = OutputLine::default();
+		let mut lines = Vec::new();
+		scratch.feed(raw.as_bytes());
+		drain_all(&mut scratch, &mut line, &mut |l| lines.push(l.clone()));
+		lines
+	}
+
+	/// Puts `view` in as the native view of the block surface `block`
+	/// (`None` removes it); `false` when there is no such block.
+	pub fn set_lens_view(&mut self, block: SurfaceId, view: Option<Value>) -> bool {
+		let Some(surface) = self.surfaces.get(block) else {
+			return false;
+		};
+		if surface.mode != SurfaceMode::Block {
+			return false;
+		}
+		let replace = surface.doc.get("native").is_some();
+		let mut ops = Vec::new();
+		native_ops(view, replace, &mut 0, &mut ops);
+		self.lens_apply(block, &ops);
+		true
 	}
 
 	/// `OSC 133;C`: asks the lenses about the command (`expanded` is the
@@ -241,11 +290,12 @@ impl Screen {
 		};
 		let line = expanded.unwrap_or(typed);
 		let run = Invocation { line, typed, cwd: self.cwd.as_deref() };
-		let Some(lens) = lenses.open(&run) else {
+		let Some(mut lens) = lenses.open(&run) else {
 			return;
 		};
 		tracing::debug!("command lens opened");
 		let key = self.surfaces.allocate();
+		lens.opened(key);
 		let id = format!("lens{}", key.get());
 		let anchored = self.anchor_inline(key);
 		if let Some(row) = anchored
@@ -404,10 +454,11 @@ impl Screen {
 		tracing::debug!(status, "command lens finished");
 		cap.drain_all();
 		cap.lens.finish(status);
-		let Some(view) = cap.lens.view() else {
+		let view = cap.lens.view();
+		if view.is_none() && !cap.lens.keeps() {
 			self.lens_unwind(*cap);
 			return;
-		};
+		}
 		let clock = self.surfaces.clock;
 		let (took, replace) = self.surfaces.get(cap.key).map_or((0, false), |s| {
 			let took = s.doc.get("b").and_then(|b| b.age_at(clock)).unwrap_or(0);
@@ -415,7 +466,9 @@ impl Screen {
 		});
 		let mut ops = Vec::new();
 		cap.flush(&mut ops);
-		cap.native(view, replace, &mut ops);
+		if let Some(view) = view {
+			cap.native(view, replace, &mut ops);
+		}
 		ops.push(json!(["set", "b", {"state": "done", "exit": status, "took": took, "age": null}]));
 		self.lens_apply(cap.key, &ops);
 		self.enforce_surface_budget();
@@ -526,9 +579,10 @@ impl Screen {
 		let raw = surface.block_raw().unwrap_or_default().to_owned();
 		let cols = surface.block_cols();
 		let run = Invocation { line: &line, typed: &typed, cwd: cwd.as_deref() };
-		let Some(lens) = lenses.open(&run) else {
+		let Some(mut lens) = lenses.open(&run) else {
 			return false;
 		};
+		lens.opened(key);
 		let mut cap = Capture::new(key, lens, cols, None);
 		cap.len = raw.len();
 		cap.scratch.feed(raw.as_bytes());

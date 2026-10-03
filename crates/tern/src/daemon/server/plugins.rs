@@ -1,0 +1,403 @@
+//! The daemon's plugin host ([`crate::plugins`]): the host halves of this
+//! machine's plugins run on [`stencil_plugins::host::Runtime`] workers,
+//! which never touch the loop's state. The loop hands them lens lines (each
+//! pane's screen runs their lenses), block input, pane hooks and lens block
+//! events; their outputs come back through [`Note::Plugins`] and are applied
+//! here: lens views to the screens and their windows, block output to the
+//! block panes' inboxes, effects to windows, saved block state to the panes.
+//!
+//! A plugin block is a pane whose program is Lua: a remote terminal whose
+//! link reaches its plugin's worker, so windows mirror, scripts read and the
+//! state file keeps it like any pane. iOS hosts no plugins: its daemon's
+//! panes run the built-in lenses and no block starts there.
+
+#[cfg(not(target_os = "ios"))]
+use std::time::Instant;
+use std::{path::PathBuf, sync::Arc};
+
+#[cfg(not(target_os = "ios"))]
+use serde_json::Value;
+#[cfg(not(target_os = "ios"))]
+use stencil_plugins::host::{BlockLaunch, HostEvent, Out, PaneInfo, Runtime, SpawnSpec, Target};
+#[cfg(not(target_os = "ios"))]
+use stencil_term::{Inbox, Screen, Terminal, surface::SurfaceId};
+
+use super::{ClientKind, Daemon, Identity, Note, PluginLaunch, Reply, Spawn};
+#[cfg(not(target_os = "ios"))]
+use super::{Pane, expand_home};
+use crate::settings::Settings;
+#[cfg(not(target_os = "ios"))]
+use crate::{plugins, profile};
+
+/// A pane event for the plugins' host hooks (`tern.on`).
+pub(super) enum Hook {
+	/// A shell command began (`command_started`).
+	Started {
+		/// The command line.
+		line: String,
+		/// The shell's working directory.
+		cwd:  Option<String>,
+	},
+	/// A shell command ended (`command_finished`).
+	Finished {
+		/// The command line.
+		line:    String,
+		/// Its exit status.
+		status:  i32,
+		/// How long it ran.
+		took_ms: u64,
+	},
+	/// The working directory changed (`cwd`).
+	Cwd(String),
+	/// The title changed (`title`).
+	Title(String),
+	/// The program exited (`pane_exited`).
+	Exited(i32),
+}
+
+/// Why a block pane of kind `kind` cannot start.
+fn no_block(kind: &str) -> String {
+	format!("no block type {kind} on this host")
+}
+
+impl Daemon {
+	/// Starts the plugins `settings` allow, waking the loop with
+	/// [`Note::Plugins`] when they have something for it; none without a
+	/// config directory.
+	pub(super) fn load_plugins(&mut self, settings: &Settings) {
+		#[cfg(not(target_os = "ios"))]
+		{
+			let Some(paths) = plugins::paths() else {
+				return;
+			};
+			let notes = Arc::clone(&self.notes);
+			let wake: stencil_plugins::vm::Wake = Arc::new(move || {
+				let _ = notes.send(Note::Plugins);
+			});
+			self.plugins = Some(Runtime::load(paths, plugins::switches(settings), wake));
+		}
+		#[cfg(target_os = "ios")]
+		let _ = settings;
+	}
+
+	/// Stops every plugin (at the loop's end, before a handoff) and applies
+	/// what they left, so their blocks' last saved state is kept.
+	pub(super) fn stop_plugins(&mut self) {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(plugins) = &mut self.plugins {
+			plugins.stop();
+			self.plugins_ready();
+		}
+	}
+
+	/// Starts the plugins again after [`Daemon::stop_plugins`] (a handoff
+	/// that failed): running blocks resume from their saved state.
+	#[cfg(unix)]
+	pub(super) fn restart_plugins(&mut self) {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(plugins) = &mut self.plugins {
+			plugins.reload(plugins::switches(&Settings::load()));
+		}
+	}
+
+	/// The lenses of pane `pane`'s screen: the plugins' claims run on their
+	/// workers, the rest are Tern's built-in lenses.
+	pub(super) fn lenses_for(&self, pane: u64) -> Arc<dyn stencil_term::Lenses> {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(plugins) = &self.plugins {
+			return plugins.lenses_for(pane);
+		}
+		let _ = pane;
+		stencil_lens::registry()
+	}
+
+	/// Lenses with the plugins' claims that run nothing (scratch screens a
+	/// restore reads saved panes into).
+	pub(super) fn mirror_lenses(&self) -> Arc<dyn stencil_term::Lenses> {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(plugins) = &self.plugins {
+			return stencil_plugins::lens::Lenses::mirror(plugins.rules());
+		}
+		stencil_lens::registry()
+	}
+
+	/// The plugin catalog windows are welcomed with (JSON); `None` without
+	/// plugins.
+	pub(super) fn catalog_json(&self) -> Option<String> {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(plugins) = &self.plugins {
+			return Some(plugins.catalog_json().to_owned());
+		}
+		None
+	}
+
+	/// Starts plugin block `launch` as pane `spawn.pane` of window key
+	/// `window`, on behalf of `identity`: a remote terminal over the block's
+	/// link, at `spawn`'s size, starting blank.
+	///
+	/// # Errors
+	/// `no block type KIND on this host` when no plugin here defines it.
+	pub(super) fn start_block(
+		&mut self,
+		spawn: &Spawn,
+		launch: &PluginLaunch,
+		identity: Identity,
+		window: String,
+	) -> Result<(), String> {
+		#[cfg(not(target_os = "ios"))]
+		{
+			let Some(plugins) = &self.plugins else {
+				return Err(no_block(&launch.kind));
+			};
+			let cwd = Some(expand_home(&spawn.cwd))
+				.filter(|dir| dir.is_dir())
+				.unwrap_or_else(crate::session::home_dir);
+			let block = BlockLaunch {
+				kind:  launch.kind.clone(),
+				args:  launch.args.clone(),
+				state: launch.state.clone(),
+				cwd:   Some(cwd.to_string_lossy().into_owned()),
+			};
+			let link = plugins.start_block(spawn.pane, &block, spawn.cols, spawn.rows)?;
+			let config = profile::config(
+				spawn.theme.as_deref().copied().unwrap_or(self.theme),
+				self.scrollback,
+				plugins.lenses_for(spawn.pane),
+			);
+			let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
+			screen.set_surface_env(self.surfaces);
+			let inbox = Inbox::new();
+			let term = Terminal::remote(screen, link, &inbox);
+			tracing::debug!(id = spawn.pane, kind = %launch.kind, "plugin block started");
+			self.panes.insert(spawn.pane, Pane {
+				term,
+				open: true,
+				exited: None,
+				identity,
+				cwd,
+				program: launch.kind.clone(),
+				pixels: (0, 0),
+				args: launch.args.clone(),
+				keep_open: spawn.keep_open,
+				prompt: None,
+				wrote_at: Instant::now(),
+				window,
+				omp: None,
+				resume: None,
+				plugin: Some(launch.clone()),
+				inbox: Some(inbox),
+				running: None,
+			});
+			self.sync_panes();
+			Ok(())
+		}
+		#[cfg(target_os = "ios")]
+		{
+			let _ = (spawn, identity, window);
+			Err(no_block(&launch.kind))
+		}
+	}
+
+	/// Runs the plugins' `spawn` filters on a shell pane about to start
+	/// `program` with `args` in `cwd`, `env` set over its environment, and
+	/// applies what they return (a directory that is not one is ignored).
+	pub(super) fn filter_spawn(
+		&self,
+		program: &mut String,
+		args: &mut Vec<String>,
+		cwd: &mut PathBuf,
+		env: &mut Vec<(String, String)>,
+	) {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(plugins) = &self.plugins {
+			let mut spec = SpawnSpec {
+				program: std::mem::take(program),
+				args:    std::mem::take(args),
+				cwd:     Some(cwd.to_string_lossy().into_owned()),
+				env:     std::mem::take(env),
+			};
+			plugins.filter_spawn(&mut spec);
+			*program = spec.program;
+			*args = spec.args;
+			*env = spec.env;
+			if let Some(dir) = spec.cwd.map(|dir| expand_home(&dir))
+				&& dir.is_dir()
+			{
+				*cwd = dir;
+			}
+		}
+		#[cfg(target_os = "ios")]
+		let _ = (program, args, cwd, env);
+	}
+
+	/// Tells the plugins' hooks pane `pane`'s `hook`.
+	pub(super) fn hook(&self, pane: u64, hook: Hook) {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(plugins) = &self.plugins {
+			plugins.hook(match hook {
+				Hook::Started { line, cwd } => HostEvent::CommandStarted { pane, line, cwd },
+				Hook::Finished { line, status, took_ms } => {
+					HostEvent::CommandFinished { pane, line, status, took_ms }
+				},
+				Hook::Cwd(path) => HostEvent::Cwd { pane, path },
+				Hook::Title(title) => HostEvent::Title { pane, title },
+				Hook::Exited(status) => HostEvent::PaneExited { pane, status },
+			});
+		}
+		#[cfg(target_os = "ios")]
+		let _ = (pane, hook);
+	}
+
+	/// Tells the plugins which panes run (`tern.pane.list()`): every pane
+	/// whose program has not exited.
+	pub(super) fn sync_panes(&self) {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(plugins) = &self.plugins {
+			let panes = self
+				.panes
+				.iter()
+				.filter(|(_, p)| p.exited.is_none())
+				.map(|(&pane, p)| {
+					let screen = p.term.screen();
+					PaneInfo {
+						pane,
+						cwd: Some(
+							screen
+								.cwd()
+								.unwrap_or(p.cwd.as_path())
+								.to_string_lossy()
+								.into_owned(),
+						),
+						program: p.program.clone(),
+						title: screen.title().to_owned(),
+					}
+				})
+				.collect();
+			plugins.set_panes(panes);
+		}
+	}
+
+	/// Client `from`'s [`Request::PluginReload`](super::Request::PluginReload)
+	/// `id`: the settings read again and every plugin reloaded, the catalog
+	/// to it as the answer and to every window as the broadcast (id 0).
+	pub(super) fn reload_plugins(&mut self, from: u64, id: u64) {
+		let settings = Settings::load();
+		#[cfg(not(target_os = "ios"))]
+		match &mut self.plugins {
+			Some(plugins) => {
+				plugins.reload(plugins::switches(&settings));
+			},
+			None => self.load_plugins(&settings),
+		}
+		#[cfg(target_os = "ios")]
+		let _ = settings;
+		let catalog = self
+			.catalog_json()
+			.unwrap_or_else(|| stencil_plugins::catalog::Catalog::default().to_json());
+		tracing::info!(id, "plugins reloaded");
+		self.send(from, &Reply::Plugins { id, catalog: catalog.clone() });
+		self.tell_windows(&Reply::Plugins { id: 0, catalog });
+	}
+
+	/// Pane `pane`'s lens block `block` heard `event` (JSON) from a window:
+	/// to the plugin whose lens it shows, with what the block keeps for a
+	/// worker that never saw its capture (after a reload or a restart).
+	pub(super) fn block_event(&self, pane: u64, block: u32, event: String) {
+		#[cfg(not(target_os = "ios"))]
+		if let Some(plugins) = &self.plugins {
+			let seed = SurfaceId::new(block)
+				.zip(self.panes.get(&pane))
+				.and_then(|(key, p)| p.term.screen().surfaces().get(key))
+				.and_then(crate::plugins::lens_seed);
+			plugins.lens_event(pane, block, event, seed);
+		}
+		#[cfg(target_os = "ios")]
+		let _ = (pane, block, event);
+	}
+
+	/// Sends `reply` to every welcomed window, whatever its key (not
+	/// scripts).
+	pub(super) fn tell_windows(&self, reply: &Reply) {
+		let mut frame: Option<Arc<[u8]>> = None;
+		for client in self.clients.values() {
+			if client.ready && client.kind != ClientKind::Cli {
+				let frame = frame.get_or_insert_with(|| Arc::from(reply.encode()));
+				let _ = client.tx.send(Arc::clone(frame));
+			}
+		}
+	}
+
+	/// [`Note::Plugins`]: reloads when the plugins directory changed, then
+	/// applies what the plugins' workers queued.
+	pub(super) fn plugins_ready(&mut self) {
+		#[cfg(not(target_os = "ios"))]
+		{
+			let Some(plugins) = &mut self.plugins else {
+				return;
+			};
+			if plugins.stale() && plugins.reload(plugins::switches(&Settings::load())) {
+				let catalog = plugins.catalog_json().to_owned();
+				tracing::info!("plugins changed on disk; reloaded");
+				self.tell_windows(&Reply::Plugins { id: 0, catalog });
+			}
+			let outs = self
+				.plugins
+				.as_ref()
+				.map(Runtime::drain)
+				.unwrap_or_default();
+			for out in outs {
+				self.apply_out(out);
+			}
+		}
+	}
+
+	/// Applies one plugin output.
+	#[cfg(not(target_os = "ios"))]
+	fn apply_out(&mut self, out: Out) {
+		match out {
+			Out::LensView { pane, block, view } => {
+				let Some((p, key)) = self.panes.get_mut(&pane).zip(SurfaceId::new(block)) else {
+					return;
+				};
+				let json = view.as_ref().map(Value::to_string);
+				if p.term.screen_mut().set_lens_view(key, view) {
+					self.dirty = true;
+					self.tell_pane(pane, &Reply::LensView { pane, block, view: json });
+				}
+			},
+			Out::PaneBytes { pane, bytes } => {
+				if let Some(inbox) = self.panes.get(&pane).and_then(|p| p.inbox.as_ref()) {
+					inbox.push(&bytes);
+					self.output(pane);
+				}
+			},
+			// The block's link reports the status; the loop reaps it next.
+			Out::PaneExit { pane, status } => tracing::debug!(id = pane, status, "plugin block ended"),
+			Out::PaneState { pane, state } => {
+				if let Some(launch) = self.panes.get_mut(&pane).and_then(|p| p.plugin.as_mut()) {
+					launch.state = Some(state);
+					self.dirty = true;
+				}
+			},
+			Out::Effects { to, effects } => {
+				let effects = match serde_json::to_string(&effects) {
+					Ok(json) => json,
+					Err(error) => {
+						tracing::warn!(error = %error, "cannot encode plugin effects");
+						return;
+					},
+				};
+				let reply = Reply::Effects { effects };
+				match to {
+					Target::Pane(pane) => self.tell_pane(pane, &reply),
+					Target::All => self.tell_windows(&reply),
+				}
+			},
+			Out::PaneWrite { pane, bytes } => {
+				if let Some(p) = self.panes.get_mut(&pane) {
+					p.term.write(&bytes);
+				}
+			},
+		}
+	}
+}

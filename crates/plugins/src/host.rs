@@ -1,0 +1,863 @@
+//! The host runtime: plugins' host halves on worker threads.
+//!
+//! One worker thread per Ready plugin with a `host` entry owns that
+//! plugin's [`Vm`](crate::vm::Vm). The owner (the session daemon, or a
+//! window without one) never runs Lua: it sends [`In`]s (block input, lens
+//! lines, hooks) through the runtime and drains [`Out`]s (pane bytes, lens
+//! views, effects) after `wake`. Blocks and lens captures reach their
+//! worker through a [`Router`], so a reload hands running blocks to the new
+//! worker (restarted from their last saved state) while running lens
+//! captures finish on the worker that opened them.
+
+use std::{
+	collections::{HashMap, VecDeque},
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+	thread::JoinHandle,
+	time::Duration,
+};
+
+use kanal::{ReceiveErrorTimeout, Sender};
+use parking_lot::{Mutex, RwLock};
+use serde_json::Value;
+use stencil_lens::{Invocation, OutputLine, command::Command};
+
+use crate::{
+	block::input::{ExitCell, Input, LuaLink},
+	catalog::{Catalog, Entry, Status},
+	effect::Effect,
+	lens::{HostLink, Lenses, Rules},
+	manifest::{self, Paths, Switches},
+	vm::Wake,
+	watch::Watcher,
+};
+
+mod worker;
+
+/// Longest the daemon waits for one plugin's `spawn` filter.
+const SPAWN_WAIT: Duration = Duration::from_millis(50);
+/// Longest a reload waits for a retiring worker to let go of its blocks.
+const RETIRE_WAIT: Duration = Duration::from_secs(3);
+/// Most lens blocks whose plugin the router remembers for block events.
+const LENS_OWNERS: usize = 4096;
+
+/// Where effects go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+	/// Every window of the pane's window key.
+	Pane(u64),
+	/// Every window.
+	All,
+}
+
+/// A pane event host hooks hear (`tern.on`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostEvent {
+	/// `command_started`: a shell command began.
+	CommandStarted {
+		/// The pane.
+		pane: u64,
+		/// The command line.
+		line: String,
+		/// The shell's working directory.
+		cwd:  Option<String>,
+	},
+	/// `command_finished`: a shell command ended.
+	CommandFinished {
+		/// The pane.
+		pane:    u64,
+		/// The command line.
+		line:    String,
+		/// Its exit status.
+		status:  i32,
+		/// How long it ran.
+		took_ms: u64,
+	},
+	/// `cwd`: the pane's working directory changed.
+	Cwd {
+		/// The pane.
+		pane: u64,
+		/// The new directory.
+		path: String,
+	},
+	/// `title`: the pane's title changed.
+	Title {
+		/// The pane.
+		pane:  u64,
+		/// The new title.
+		title: String,
+	},
+	/// `pane_exited`: the pane's program exited.
+	PaneExited {
+		/// The pane.
+		pane:   u64,
+		/// Its exit status.
+		status: i32,
+	},
+}
+
+impl HostEvent {
+	/// The hook name (`tern.on`).
+	#[must_use]
+	pub const fn name(&self) -> &'static str {
+		match self {
+			Self::CommandStarted { .. } => "command_started",
+			Self::CommandFinished { .. } => "command_finished",
+			Self::Cwd { .. } => "cwd",
+			Self::Title { .. } => "title",
+			Self::PaneExited { .. } => "pane_exited",
+		}
+	}
+
+	/// The pane it concerns.
+	#[must_use]
+	pub const fn pane(&self) -> u64 {
+		match self {
+			Self::CommandStarted { pane, .. }
+			| Self::CommandFinished { pane, .. }
+			| Self::Cwd { pane, .. }
+			| Self::Title { pane, .. }
+			| Self::PaneExited { pane, .. } => *pane,
+		}
+	}
+}
+
+/// A shell pane about to spawn, as the `spawn` hook filters it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpawnSpec {
+	/// The program.
+	pub program: String,
+	/// Its arguments.
+	pub args:    Vec<String>,
+	/// Its working directory.
+	pub cwd:     Option<String>,
+	/// Variables set on top of the pane's environment, in order.
+	pub env:     Vec<(String, String)>,
+}
+
+/// What a lens block keeps, for re-running its lens on a worker that never
+/// saw the capture (after a reload or a daemon restart).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LensSeed {
+	/// The command line the lens matched.
+	pub line:  String,
+	/// The line as typed.
+	pub typed: String,
+	/// The shell's working directory.
+	pub cwd:   Option<String>,
+	/// The block's raw output.
+	pub raw:   String,
+	/// The width it was captured at.
+	pub cols:  u16,
+	/// The exit status, once the command finished.
+	pub exit:  Option<i32>,
+}
+
+/// A pane, as `tern.pane.list()` reports it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PaneInfo {
+	/// The pane.
+	pub pane:    u64,
+	/// Its working directory.
+	pub cwd:     Option<String>,
+	/// Its program.
+	pub program: String,
+	/// Its title.
+	pub title:   String,
+}
+
+/// What a plugin block pane runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockLaunch {
+	/// The block kind, `plugin.block`.
+	pub kind:  String,
+	/// Launch arguments (`init`'s `args`).
+	pub args:  Vec<String>,
+	/// The last `save` result, JSON (`init`'s `saved`).
+	pub state: Option<String>,
+	/// The pane's working directory (`cx.cwd`).
+	pub cwd:   Option<String>,
+}
+
+/// The command a lens claimed, as its `open` sees it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LensRun {
+	/// The lens id within its plugin.
+	pub lens:    String,
+	/// The command line.
+	pub line:    String,
+	/// The line as typed.
+	pub typed:   String,
+	/// The shell's working directory.
+	pub cwd:     Option<String>,
+	/// The program, after wrappers and `VAR=` prefixes.
+	pub program: String,
+	/// Its arguments.
+	pub args:    Vec<String>,
+}
+
+impl LensRun {
+	/// The run of lens `lens` for `cmd`, parsed from `run`.
+	#[must_use]
+	pub fn new(lens: &str, run: &Invocation<'_>, cmd: &Command<'_>) -> Self {
+		Self {
+			lens:    lens.to_owned(),
+			line:    run.line.to_owned(),
+			typed:   run.typed.to_owned(),
+			cwd:     run.cwd.map(|p| p.display().to_string()),
+			program: cmd.program.clone(),
+			args:    cmd.args.clone(),
+		}
+	}
+}
+
+/// A request to a plugin's worker.
+#[derive(Debug)]
+pub enum In {
+	/// Start block `kind` in `pane`.
+	BlockStart {
+		/// The pane.
+		pane:  u64,
+		/// The block kind, `plugin.block`.
+		kind:  String,
+		/// Launch arguments.
+		args:  Vec<String>,
+		/// The last saved state, JSON.
+		state: Option<String>,
+		/// The pane's working directory.
+		cwd:   Option<String>,
+		/// Width in cells.
+		cols:  u16,
+		/// Height in cells.
+		rows:  u16,
+	},
+	/// Keys and events for a block (decoded by [`LuaLink`]).
+	BlockInput {
+		/// The pane.
+		pane:  u64,
+		/// What arrived.
+		input: Vec<Input>,
+	},
+	/// A block's pane resized.
+	BlockResize {
+		/// The pane.
+		pane: u64,
+		/// Width in cells.
+		cols: u16,
+		/// Height in cells.
+		rows: u16,
+	},
+	/// Text pasted into a block.
+	BlockPaste {
+		/// The pane.
+		pane: u64,
+		/// The text.
+		text: String,
+	},
+	/// A block's pane was cleared.
+	BlockClear {
+		/// The pane.
+		pane: u64,
+	},
+	/// A block's pane closed.
+	BlockStop {
+		/// The pane.
+		pane: u64,
+	},
+	/// A lens capture began in block `block` of `pane`.
+	LensOpen {
+		/// The pane.
+		pane:  u64,
+		/// The lens block.
+		block: u32,
+		/// The command.
+		run:   LensRun,
+	},
+	/// An output line of a capture.
+	LensLine {
+		/// The pane.
+		pane:  u64,
+		/// The lens block.
+		block: u32,
+		/// The line.
+		line:  OutputLine,
+	},
+	/// A capture's command finished.
+	LensFinish {
+		/// The pane.
+		pane:   u64,
+		/// The lens block.
+		block:  u32,
+		/// Its exit status.
+		status: i32,
+	},
+	/// A capture ended without finishing (aborted, pane gone).
+	LensDrop {
+		/// The pane.
+		pane:  u64,
+		/// The lens block.
+		block: u32,
+	},
+	/// A user event from a lens block's view.
+	LensEvent {
+		/// The pane.
+		pane:      u64,
+		/// The lens block.
+		block:     u32,
+		/// The event, JSON (`{"ev": …}`).
+		event:     String,
+		/// What to re-run the lens from when the worker has no state for it.
+		rehydrate: Option<LensSeed>,
+	},
+	/// A pane event for `tern.on` hooks.
+	Hook(HostEvent),
+	/// Run the `spawn` filters on `spec`; the filtered spec comes back on
+	/// `reply`.
+	Spawn {
+		/// The pane about to spawn.
+		spec:  SpawnSpec,
+		/// Where the result goes.
+		reply: Sender<SpawnSpec>,
+	},
+}
+
+/// What workers ask of the runtime's owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Out {
+	/// Program output of block pane `pane` (push into its `Inbox`).
+	PaneBytes {
+		/// The pane.
+		pane:  u64,
+		/// The bytes.
+		bytes: Vec<u8>,
+	},
+	/// Block pane `pane` exited.
+	PaneExit {
+		/// The pane.
+		pane:   u64,
+		/// Its exit status.
+		status: i32,
+	},
+	/// Block pane `pane` saved state (persist it with the pane).
+	PaneState {
+		/// The pane.
+		pane:  u64,
+		/// The state, JSON.
+		state: String,
+	},
+	/// Lens block `block`'s native view (`None`: raw output).
+	LensView {
+		/// The pane.
+		pane:  u64,
+		/// The lens block.
+		block: u32,
+		/// The view node.
+		view:  Option<Value>,
+	},
+	/// Effects for windows.
+	Effects {
+		/// Which windows.
+		to:      Target,
+		/// What to do.
+		effects: Vec<Effect>,
+	},
+	/// Input for a pane's pty (`tern.pane.write`).
+	PaneWrite {
+		/// The pane.
+		pane:  u64,
+		/// The bytes.
+		bytes: Vec<u8>,
+	},
+}
+
+/// What a worker's channel carries.
+#[derive(Debug)]
+pub(crate) enum Msg {
+	/// A request.
+	In(In),
+	/// A timer or process callback may be due.
+	Poke,
+	/// A reload replaced the worker: drop blocks and hooks, finish the lens
+	/// captures in flight, then end; acknowledge on the sender.
+	Retire(Sender<()>),
+	/// End now.
+	Stop,
+}
+
+/// A running plugin block, as the runtime restarts it after a reload.
+#[derive(Debug)]
+struct BlockRecord {
+	/// Its plugin.
+	plugin: String,
+	/// What it runs, `state` kept current.
+	launch: BlockLaunch,
+	/// Width in cells.
+	cols:   u16,
+	/// Height in cells.
+	rows:   u16,
+	/// Its exit status, shared with its [`LuaLink`].
+	exit:   ExitCell,
+}
+
+/// Which plugin captured each recent lens block.
+#[derive(Debug, Default)]
+struct LensOwners {
+	/// `(pane, block)` → plugin.
+	map:   HashMap<(u64, u32), String>,
+	/// Insertion order, for forgetting the oldest.
+	order: VecDeque<(u64, u32)>,
+}
+
+/// The routes every link, lens and the runtime share.
+#[derive(Debug, Default)]
+struct Routes {
+	/// Each running plugin's current worker.
+	workers: RwLock<HashMap<String, Sender<Msg>>>,
+	/// Running blocks by pane.
+	blocks:  Mutex<HashMap<u64, BlockRecord>>,
+	/// Recent lens blocks' plugins.
+	lenses:  Mutex<LensOwners>,
+}
+
+/// Routes blocks' and lenses' traffic to the worker currently serving their
+/// plugin, and keeps what a reload needs to restart blocks.
+#[derive(Clone, Debug, Default)]
+pub struct Router(Arc<Routes>);
+
+impl Router {
+	/// `plugin`'s current worker.
+	pub(crate) fn sender(&self, plugin: &str) -> Option<Sender<Msg>> {
+		self.0.workers.read().get(plugin).cloned()
+	}
+
+	/// Sends `input` to `plugin`'s current worker; false when it has none.
+	pub(crate) fn send(&self, plugin: &str, input: In) -> bool {
+		self
+			.sender(plugin)
+			.is_some_and(|tx| tx.send(Msg::In(input)).is_ok())
+	}
+
+	/// Remembers that `plugin` captured lens block `block` of `pane`.
+	pub(crate) fn lens_opened(&self, pane: u64, block: u32, plugin: &str) {
+		let mut owners = self.0.lenses.lock();
+		if owners
+			.map
+			.insert((pane, block), plugin.to_owned())
+			.is_none()
+		{
+			owners.order.push_back((pane, block));
+		}
+		while owners.order.len() > LENS_OWNERS {
+			if let Some(old) = owners.order.pop_front() {
+				owners.map.remove(&old);
+			}
+		}
+	}
+
+	/// The plugin that captured lens block `block` of `pane`.
+	fn lens_owner(&self, pane: u64, block: u32) -> Option<String> {
+		self.0.lenses.lock().map.get(&(pane, block)).cloned()
+	}
+
+	/// Block `pane` resized.
+	pub(crate) fn block_resized(&self, pane: u64, cols: u16, rows: u16) {
+		if let Some(record) = self.0.blocks.lock().get_mut(&pane) {
+			record.cols = cols;
+			record.rows = rows;
+		}
+	}
+
+	/// Block `pane` saved `state`.
+	pub(crate) fn block_saved(&self, pane: u64, state: &str) {
+		if let Some(record) = self.0.blocks.lock().get_mut(&pane) {
+			record.launch.state = Some(state.to_owned());
+		}
+	}
+
+	/// Block `pane` exited with `status`: no reload restarts it.
+	pub(crate) fn block_exited(&self, pane: u64, status: i32) {
+		let record = self.0.blocks.lock().remove(&pane);
+		if let Some(record) = record {
+			*record.exit.lock() = Some(status);
+		}
+	}
+
+	/// Forgets block `pane` (its pane closed); whether it was running.
+	pub(crate) fn forget_block(&self, pane: u64) -> bool {
+		self.0.blocks.lock().remove(&pane).is_some()
+	}
+}
+
+/// What workers share with the runtime's owner.
+#[derive(Clone)]
+pub(crate) struct Shared {
+	/// Outputs not yet drained.
+	outbox: Arc<Mutex<Vec<Out>>>,
+	/// Wakes the owner.
+	wake:   Wake,
+	/// The routes.
+	router: Router,
+	/// What `tern.pane.list()` returns.
+	panes:  Arc<RwLock<Vec<PaneInfo>>>,
+}
+
+impl Shared {
+	/// Queues `outs` for the owner and wakes it.
+	pub(crate) fn push(&self, outs: Vec<Out>) {
+		if outs.is_empty() {
+			return;
+		}
+		self.outbox.lock().extend(outs);
+		(self.wake)();
+	}
+}
+
+/// A worker thread and how to reach it.
+struct Worker {
+	/// Its plugin.
+	id:     String,
+	/// Its channel.
+	tx:     Sender<Msg>,
+	/// Whether it registered a `spawn` hook.
+	spawn:  Arc<AtomicBool>,
+	/// The thread.
+	thread: Option<JoinHandle<()>>,
+}
+
+impl Worker {
+	/// Tells the worker to end and waits for it.
+	fn stop(&mut self) {
+		let _ = self.tx.send(Msg::Stop);
+		if let Some(thread) = self.thread.take() {
+			let _ = thread.join();
+		}
+	}
+}
+
+/// The host halves of a machine's plugins.
+pub struct Runtime {
+	/// Where plugins and their data live.
+	paths:    Paths,
+	/// The `plugins` settings.
+	switches: Switches,
+	/// What workers share.
+	shared:   Shared,
+	/// The catalog.
+	catalog:  Catalog,
+	/// The catalog as JSON.
+	json:     String,
+	/// The lens claims every pane's lenses read.
+	rules:    Rules,
+	/// Current workers, by plugin id.
+	workers:  Vec<Worker>,
+	/// Workers a reload replaced, finishing their lens captures.
+	retired:  Vec<Worker>,
+	/// The plugins directory watch.
+	watcher:  Option<Watcher>,
+}
+
+impl std::fmt::Debug for Runtime {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Runtime")
+			.field("paths", &self.paths)
+			.field("catalog", &self.catalog)
+			.finish_non_exhaustive()
+	}
+}
+
+impl Runtime {
+	/// Loads the plugins in `paths.plugins` that `switches` allow, starting a
+	/// worker per host half; `wake` is called (from any thread) when outputs
+	/// wait in [`Runtime::drain`] or the directory changed.
+	#[must_use]
+	pub fn load(paths: Paths, switches: Switches, wake: Wake) -> Self {
+		let shared =
+			Shared { outbox: Arc::default(), wake, router: Router::default(), panes: Arc::default() };
+		let mut runtime = Self {
+			paths,
+			switches,
+			shared,
+			catalog: Catalog::default(),
+			json: String::new(),
+			rules: Rules::default(),
+			workers: Vec::new(),
+			retired: Vec::new(),
+			watcher: None,
+		};
+		runtime.start();
+		runtime.rules.set(runtime.catalog.clone());
+		runtime
+	}
+
+	/// Reads the plugins directory, starts a worker per allowed host half and
+	/// builds the catalog.
+	fn start(&mut self) {
+		let installed = manifest::load(&self.paths.plugins);
+		let mut entries: Vec<Entry> = Vec::with_capacity(installed.packages.len());
+		let mut starting = Vec::new();
+		for (at, package) in installed.packages.iter().enumerate() {
+			if !self.switches.allows(package.id()) {
+				entries.push(package.entry(Status::Disabled));
+				continue;
+			}
+			entries.push(package.entry(Status::Ready));
+			if package.manifest.host.is_none() {
+				continue;
+			}
+			let data = package.data_dir(&self.paths);
+			match worker::spawn(package.clone(), data, self.shared.clone()) {
+				Ok(spawned) => starting.push((at, spawned)),
+				Err(error) => entries[at].status = Status::Failed(error),
+			}
+		}
+		let mut jit = false;
+		let mut routes = HashMap::new();
+		for (at, spawned) in starting {
+			let mut worker = Worker {
+				id:     entries[at].id.clone(),
+				tx:     spawned.tx,
+				spawn:  spawned.spawn,
+				thread: Some(spawned.thread),
+			};
+			match spawned.loaded.recv() {
+				Ok(Ok(vm_jit)) => {
+					jit |= vm_jit;
+					routes.insert(worker.id.clone(), worker.tx.clone());
+					self.workers.push(worker);
+				},
+				Ok(Err(error)) => {
+					tracing::warn!(plugin = worker.id, %error, "plugin failed to load");
+					entries[at].status = Status::Failed(error);
+					worker.stop();
+				},
+				Err(_) => {
+					entries[at].status = Status::Failed("the plugin's worker stopped".into());
+					worker.stop();
+				},
+			}
+		}
+		*self.shared.router.0.workers.write() = routes;
+		self.catalog = Catalog { plugins: entries, problems: installed.problems.clone(), jit };
+		self.json = self.catalog.to_json();
+		self.watcher =
+			Some(Watcher::new(&self.paths.plugins, &installed, Arc::clone(&self.shared.wake)));
+	}
+
+	/// Reloads every plugin with `switches`: workers restart, running blocks
+	/// restart from their last saved state on the new workers, running lens
+	/// captures finish on the old ones. True when the catalog JSON changed.
+	pub fn reload(&mut self, switches: Switches) -> bool {
+		let before = std::mem::take(&mut self.json);
+		self.switches = switches;
+		let retiring: Vec<(Worker, kanal::Receiver<()>)> = self
+			.workers
+			.drain(..)
+			.map(|w| {
+				let (ack, done) = kanal::bounded(1);
+				let _ = w.tx.send(Msg::Retire(ack));
+				(w, done)
+			})
+			.collect();
+		for (worker, done) in retiring {
+			if done.recv_timeout(RETIRE_WAIT).is_err() {
+				tracing::warn!(plugin = worker.id, "plugin worker didn't retire in time");
+			}
+			self.retired.push(worker);
+		}
+		self
+			.retired
+			.retain(|w| w.thread.as_ref().is_some_and(|t| !t.is_finished()));
+		self.shared.router.0.workers.write().clear();
+		self.start();
+		self.rules.set(self.catalog.clone());
+		self.restart_blocks();
+		self.json != before
+	}
+
+	/// Starts every running block on its plugin's new worker; ends those
+	/// whose plugin or block type is gone.
+	fn restart_blocks(&self) {
+		let router = &self.shared.router;
+		let mut gone = Vec::new();
+		{
+			let blocks = router.0.blocks.lock();
+			for (&pane, record) in blocks.iter() {
+				let start = In::BlockStart {
+					pane,
+					kind: record.launch.kind.clone(),
+					args: record.launch.args.clone(),
+					state: record.launch.state.clone(),
+					cwd: record.launch.cwd.clone(),
+					cols: record.cols,
+					rows: record.rows,
+				};
+				if self.catalog.block(&record.launch.kind).is_none()
+					|| !router.send(&record.plugin, start)
+				{
+					gone.push((pane, record.launch.kind.clone()));
+				}
+			}
+		}
+		let mut outs = Vec::new();
+		for (pane, kind) in gone {
+			let mut bytes = Vec::new();
+			crate::block::close(&mut bytes, Some(&format!("no block type {kind} on this host")));
+			outs.push(Out::PaneBytes { pane, bytes });
+			outs.push(Out::PaneExit { pane, status: 1 });
+			router.block_exited(pane, 1);
+		}
+		self.shared.push(outs);
+	}
+
+	/// The catalog.
+	#[must_use]
+	pub const fn catalog(&self) -> &Catalog {
+		&self.catalog
+	}
+
+	/// The catalog as JSON (`Welcome.plugins`).
+	#[must_use]
+	pub fn catalog_json(&self) -> &str {
+		&self.json
+	}
+
+	/// The lens claims, shared with every pane's lenses and updated in place
+	/// by [`Runtime::reload`].
+	#[must_use]
+	pub fn rules(&self) -> Rules {
+		self.rules.clone()
+	}
+
+	/// The lenses of pane `pane`: plugin claims run on the plugins' workers,
+	/// the rest are Tern's built-in lenses.
+	#[must_use]
+	pub fn lenses_for(&self, pane: u64) -> Arc<dyn stencil_term::Lenses> {
+		Lenses::host(self.rules.clone(), HostLink::new(pane, self.shared.router.clone()))
+	}
+
+	/// Starts plugin block `launch.kind` in pane `pane`; its output arrives as
+	/// [`Out::PaneBytes`] for the pane's `Inbox`, and the returned link is the
+	/// pane's `Terminal::remote` link.
+	///
+	/// # Errors
+	/// `no block type KIND on this host` when no Ready plugin defines it.
+	pub fn start_block(
+		&self,
+		pane: u64,
+		launch: &BlockLaunch,
+		cols: u16,
+		rows: u16,
+	) -> Result<Box<dyn stencil_term::Link>, String> {
+		let missing = || format!("no block type {} on this host", launch.kind);
+		let (entry, _) = self.catalog.block(&launch.kind).ok_or_else(missing)?;
+		let plugin = entry.id.clone();
+		let router = &self.shared.router;
+		let exit = ExitCell::default();
+		router.0.blocks.lock().insert(pane, BlockRecord {
+			plugin: plugin.clone(),
+			launch: launch.clone(),
+			cols,
+			rows,
+			exit: Arc::clone(&exit),
+		});
+		let start = In::BlockStart {
+			pane,
+			kind: launch.kind.clone(),
+			args: launch.args.clone(),
+			state: launch.state.clone(),
+			cwd: launch.cwd.clone(),
+			cols,
+			rows,
+		};
+		if !router.send(&plugin, start) {
+			router.forget_block(pane);
+			return Err(missing());
+		}
+		Ok(Box::new(LuaLink::new(pane, plugin, router.clone(), exit)))
+	}
+
+	/// A user event `event` (JSON) from lens block `block` of `pane`; `seed`
+	/// re-runs the lens when its worker has no state for the block.
+	pub fn lens_event(&self, pane: u64, block: u32, event: String, seed: Option<LensSeed>) {
+		let router = &self.shared.router;
+		let claimed = seed.as_ref().and_then(|s| {
+			let run = Invocation { line: &s.line, typed: &s.typed, cwd: None };
+			let claim = self.catalog.claim(&Command::parse(&run)?)?;
+			claim.split_once('.').map(|(plugin, _)| plugin.to_owned())
+		});
+		let Some(plugin) = claimed.or_else(|| router.lens_owner(pane, block)) else {
+			tracing::debug!(pane, block, "lens event for a block no plugin claims");
+			return;
+		};
+		router.send(&plugin, In::LensEvent { pane, block, event, rehydrate: seed });
+	}
+
+	/// Runs the `tern.on` hooks of every plugin on `event`.
+	pub fn hook(&self, event: HostEvent) {
+		for worker in &self.workers {
+			let _ = worker.tx.send(Msg::In(In::Hook(event.clone())));
+		}
+	}
+
+	/// Runs each plugin's `spawn` filter on `spec`, in id order, waiting at
+	/// most 50 ms for each; a filter that takes longer is left out.
+	pub fn filter_spawn(&self, spec: &mut SpawnSpec) {
+		for worker in self
+			.workers
+			.iter()
+			.filter(|w| w.spawn.load(Ordering::Acquire))
+		{
+			let (reply, answer) = kanal::bounded(1);
+			let request = Msg::In(In::Spawn { spec: spec.clone(), reply });
+			if worker.tx.send(request).is_err() {
+				continue;
+			}
+			match answer.recv_timeout(SPAWN_WAIT) {
+				Ok(filtered) => *spec = filtered,
+				Err(ReceiveErrorTimeout::Timeout) => {
+					tracing::warn!(plugin = worker.id, "plugin spawn filter took over 50 ms; skipped");
+				},
+				Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => {},
+			}
+		}
+	}
+
+	/// Sets what `tern.pane.list()` returns.
+	pub fn set_panes(&self, panes: Vec<PaneInfo>) {
+		*self.shared.panes.write() = panes;
+	}
+
+	/// Whether the plugins directory changed since the last call: the owner
+	/// re-reads its settings and calls [`Runtime::reload`].
+	pub fn stale(&self) -> bool {
+		self.watcher.as_ref().is_some_and(Watcher::dirty)
+	}
+
+	/// The outputs workers queued.
+	pub fn drain(&self) -> Vec<Out> {
+		std::mem::take(&mut *self.shared.outbox.lock())
+	}
+
+	/// Stops every worker (blocks end without output).
+	pub fn stop(&mut self) {
+		self.shared.router.0.workers.write().clear();
+		for worker in self.workers.iter_mut().chain(self.retired.iter_mut()) {
+			let _ = worker.tx.send(Msg::Stop);
+		}
+		for mut worker in self.workers.drain(..).chain(self.retired.drain(..)) {
+			worker.stop();
+		}
+		self.watcher = None;
+	}
+}
+
+impl Drop for Runtime {
+	fn drop(&mut self) {
+		self.stop();
+	}
+}
+
+#[cfg(test)]
+mod tests;

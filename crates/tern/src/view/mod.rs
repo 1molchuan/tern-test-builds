@@ -66,7 +66,7 @@ pub mod guard;
 pub mod hosts;
 pub mod inbox;
 mod keymap;
-mod keys;
+pub(crate) mod keys;
 pub mod lightbox;
 pub mod melt;
 pub mod menus;
@@ -83,6 +83,7 @@ pub mod picker;
 pub mod picture;
 pub mod pip;
 pub mod place;
+pub mod plugins;
 pub mod prefs;
 pub mod procs;
 pub mod profiler;
@@ -344,6 +345,13 @@ pub struct Tern {
 	/// What the git blocks and the Files pane's git tabs share.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub git:            git::Git,
+	/// The window half of this machine's plugins ([`crate::plugins`]).
+	pub plugins:        crate::plugins::Window,
+	/// When the timer re-polling for the plugins' next timer fires
+	/// ([`Self::wake_for_plugins`]).
+	pub plugin_wake:    Option<std::time::Instant>,
+	/// The remote hosts' plugin style sheets ([`plugins::sync_css`]).
+	pub plugin_sheets:  plugins::Sheets,
 }
 
 impl Tern {
@@ -438,7 +446,13 @@ impl Tern {
 			update: update::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			git,
+			plugins: crate::plugins::Window::default(),
+			plugin_wake: None,
+			plugin_sheets: plugins::Sheets::default(),
 		};
+		// After the app's sheets (plugin CSS cascades over them), before the
+		// keymap is first applied (it layers the plugins' binds).
+		crate::plugins::load(&mut app);
 		shell::mount(&mut app);
 		picker::mount(&mut app);
 		complete::mount(&mut app);
@@ -480,6 +494,7 @@ impl Tern {
 			.applies(self.system_motion);
 		self.ui.set_reduced_motion(reduce);
 		self.apply_theme();
+		plugins::sync_css(self);
 		shell::sync(self);
 		zoom::sync(self);
 		picker::sync_style(self);
@@ -579,8 +594,29 @@ impl Tern {
 			Polled::Screens => self.render_screens(),
 			Polled::Nothing => {},
 		}
+		plugins::effects(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		prefs::poll(self);
+		if self.session.take_window_reload() {
+			crate::plugins::reload(self);
+		}
 		self.wake_for_sync();
 		automation::run(self);
+		if let Some(due) = crate::plugins::poll(self) {
+			self.wake_for_plugins(due);
+		}
+	}
+
+	/// Schedules a poll for when the plugins' earliest timer is due (one
+	/// timer at a time, moved earlier when a sooner one appears).
+	fn wake_for_plugins(&mut self, due: std::time::Instant) {
+		let now = std::time::Instant::now();
+		if self.plugin_wake.is_some_and(|w| w > now && w <= due) {
+			return;
+		}
+		self.plugin_wake = Some(due);
+		let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
+		self.ui.after(ms, |app: &mut Self| app.poll());
 	}
 
 	/// Schedules a poll for when the earliest held synchronized update times
@@ -721,44 +757,12 @@ impl TermHost for Tern {
 	/// where [`crate::settings::Settings::link_target`] says (⌥: the other
 	/// place), anything else through the window's system integration (a
 	/// failure becomes a toast). Surface links (`surface::Ask::Open`) open
-	/// here too.
+	/// here too. Plugins' `tern.route.link` handlers decide first
+	/// ([`routed_link`]), and their `tern.route.open` handlers see the
+	/// files.
 	fn open_url(&mut self, id: u64, url: &str, mods: stencil_ui::Modifiers) {
-		let (target, written) = match file::file_url(url) {
-			Some(target) => (Some(target), false),
-			None => (file::link_path(self, id, url), true),
-		};
-		if let Some((path, line, col)) = target {
-			let host = crate::session::hosts::host_of(id);
-			if written && crate::session::hosts::on_this_machine(host) && !path.exists() {
-				self.session.toasts.push(crate::session::Toast {
-					level: stencil_kit::ToastLevel::Error,
-					text:  String::from("File not found"),
-					sub:   path.display().to_string(),
-					pane:  Some(id),
-				});
-				self.render();
-				return;
-			}
-			self.session.focus(id);
-			#[cfg(not(target_arch = "wasm32"))]
-			if host == crate::session::hosts::LOCAL && path.is_dir() {
-				files::open_dir(self, &file::FileRef { host, path });
-				return;
-			}
-			let how = if mods.alt {
-				file::Where::Beside
-			} else {
-				file::Where::Default
-			};
-			file::open(self, file::Open { file: file::FileRef { host, path }, line, col, how });
-			return;
-		}
-		let in_tern = self.session.settings.link_target == LinkTarget::Tern;
-		if browser::is_web(url) && in_tern != mods.alt {
-			self.session.focus(id);
-			browser::open(self, url);
-		} else {
-			self.system.open_url(url);
+		if !routed_link(self, id, url, mods) {
+			follow_link(self, id, url, mods, true);
 		}
 	}
 
@@ -792,6 +796,105 @@ impl TermHost for Tern {
 		if self.session.settings.copy_on_select {
 			keys::copy(self, id);
 		}
+	}
+}
+
+/// Runs what the plugins' `tern.route.link` handlers decide for link `url`
+/// clicked in pane `id` with `mods` held: a plugin block (beside the pane
+/// with ⌥), another URL (handled built-in, routes not asked again), a path
+/// (opened in a file block on the pane's host), or nothing more. False when
+/// no handler decided, so the caller's own handling runs.
+pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::Modifiers) -> bool {
+	use crate::plugins::{Decision, LinkRequest, Mods};
+	let link = LinkRequest {
+		url:  url.to_owned(),
+		pane: app.session.pane(id).map(|p| p.id),
+		mods: Mods { cmd: mods.meta, alt: mods.alt, shift: mods.shift, ctrl: mods.ctrl },
+	};
+	let how = if mods.alt {
+		file::Where::Beside
+	} else {
+		file::Where::Default
+	};
+	match crate::plugins::route_link(app, &link) {
+		None => return false,
+		Some(Decision::Handled) => {},
+		Some(Decision::Url(url)) => follow_link(app, id, &url, mods, false),
+		Some(Decision::Path { path, how: named }) => {
+			let host = crate::session::hosts::host_of(id);
+			let how = named
+				.and_then(|h| crate::plugins::how(&h, app.session.focus_id()))
+				.unwrap_or(how);
+			let file = file::FileRef { host, path: std::path::PathBuf::from(path) };
+			file::open(app, file::Open::new(file, how));
+		},
+		Some(Decision::Block { kind, args }) => {
+			let cwd = app.session.pane(id).map(|p| p.cwd.clone());
+			if app.session.pane(id).is_some() {
+				app.session.focus(id);
+			}
+			if app.session.new_plugin_block(&kind, args, cwd, how).is_none() {
+				tracing::warn!(kind, url, "no plugin block type for a routed link");
+			}
+		},
+	}
+	app.render();
+	true
+}
+
+/// The built-in handling of link `url` in pane `id` with `mods` held
+/// ([`TermHost::open_url`]): a file in a file block (`routes`: through the
+/// plugins' `tern.route.open` handlers first), a folder in the Files pane,
+/// a web link in a browser block or the browser, anything else through
+/// the system.
+pub(crate) fn follow_link(
+	app: &mut Tern,
+	id: u64,
+	url: &str,
+	mods: stencil_ui::Modifiers,
+	routes: bool,
+) {
+	let (target, written) = match file::file_url(url) {
+		Some(target) => (Some(target), false),
+		None => (file::link_path(app, id, url), true),
+	};
+	if let Some((path, line, col)) = target {
+		let host = crate::session::hosts::host_of(id);
+		if written && crate::session::hosts::on_this_machine(host) && !path.exists() {
+			app.session.toasts.push(crate::session::Toast {
+				level: stencil_kit::ToastLevel::Error,
+				text:  String::from("File not found"),
+				sub:   path.display().to_string(),
+				pane:  Some(id),
+			});
+			app.render();
+			return;
+		}
+		app.session.focus(id);
+		#[cfg(not(target_arch = "wasm32"))]
+		if host == crate::session::hosts::LOCAL && path.is_dir() {
+			files::open_dir(app, &file::FileRef { host, path });
+			return;
+		}
+		let how = if mods.alt {
+			file::Where::Beside
+		} else {
+			file::Where::Default
+		};
+		let open = file::Open { file: file::FileRef { host, path }, line, col, how };
+		if routes {
+			file::open_from(app, open, crate::plugins::Origin::Link);
+		} else {
+			file::open(app, open);
+		}
+		return;
+	}
+	let in_tern = app.session.settings.link_target == LinkTarget::Tern;
+	if browser::is_web(url) && in_tern != mods.alt {
+		app.session.focus(id);
+		browser::open(app, url);
+	} else {
+		app.system.open_url(url);
 	}
 }
 

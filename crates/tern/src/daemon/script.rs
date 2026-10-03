@@ -65,6 +65,10 @@ pub const FOCUSED: &str = "@focused";
 /// name for one).
 pub const MEMORY_DB: &str = ":memory:";
 
+/// How long [`Script::reload_plugins`] waits for the daemon's new catalog
+/// (each host entry may run for 2 s as it loads).
+const PLUGIN_RELOAD: Duration = Duration::from_secs(60);
+
 /// The socket scripts reach: `$TERN_DAEMON_SOCKET`, else the daemon of the
 /// pane this runs in, else the user's ([`super::socket_path`]).
 pub fn socket() -> Option<PathBuf> {
@@ -315,6 +319,9 @@ pub struct Script {
 	panes:     Vec<PaneInfo>,
 	/// Every client that said hello.
 	clients:   Vec<ClientInfo>,
+	/// The daemon's plugin catalog (JSON) as it said hello; `None` from a
+	/// daemon without plugins.
+	plugins:   Option<String>,
 }
 
 impl Script {
@@ -359,9 +366,31 @@ impl Script {
 			structure: Structure::default(),
 			panes: Vec::new(),
 			clients: Vec::new(),
+			plugins: welcome.plugins,
 		};
 		script.reload()?;
 		Ok(script)
+	}
+
+	/// Has the daemon relay the open `request` (`open::Request` JSON) to a
+	/// window that takes opens, whose plugins' routes see it; its answers
+	/// follow on the returned [`RelayedOpen`](super::client::RelayedOpen).
+	pub fn relay_open(&self, request: String) -> super::client::RelayedOpen {
+		self.client.relay_open(request)
+	}
+
+	/// The daemon's plugin catalog (JSON) as it was when this connected.
+	pub fn plugins(&self) -> Option<&str> {
+		self.plugins.as_deref()
+	}
+
+	/// Has the daemon reload every plugin; the new catalog (JSON).
+	///
+	/// # Errors
+	/// When the daemon does not answer within a minute or the connection
+	/// drops.
+	pub fn reload_plugins(&self) -> io::Result<String> {
+		self.client.reload_plugins_and_wait(PLUGIN_RELOAD)
 	}
 
 	/// Loads what runs again (windows may have changed it since).
@@ -656,6 +685,7 @@ impl Script {
 			theme: None,
 			keep_open: launch.keep_open,
 			prompt: crate::settings::Settings::load().prompt(),
+			plugin: None,
 		});
 		SavedPane {
 			id,
@@ -673,6 +703,7 @@ impl Script {
 			profiler: None,
 			restored: false,
 			note: None,
+			plugin: None,
 		}
 	}
 
@@ -1140,6 +1171,7 @@ impl Script {
 				profiler: None,
 				restored: false,
 				note: None,
+				plugin: None,
 			};
 			self.place_pane(pane, place, anchor, last);
 			last = Some(id);
@@ -1229,6 +1261,7 @@ impl Script {
 			profiler: None,
 			restored: false,
 			note: None,
+			plugin: None,
 		};
 		// A database has no preview block: it opens beside.
 		let place = if place == open::Place::Preview {
@@ -1278,6 +1311,7 @@ impl Script {
 			profiler: None,
 			restored: false,
 			note: None,
+			plugin: None,
 		};
 		// A notebook has no preview block: it opens beside.
 		let place = if place == open::Place::Preview {
@@ -2161,6 +2195,7 @@ mod tests {
 			profiler: None,
 			restored: false,
 			note: None,
+			plugin: None,
 		}
 	}
 

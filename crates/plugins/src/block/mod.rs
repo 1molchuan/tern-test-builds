@@ -1,0 +1,167 @@
+//! Plugin blocks: panes whose program is Lua (`tern.block.define`).
+//!
+//! A block speaks the Tern Surface Protocol like any program
+//! (`crates/tern/SURFACE_PROTOCOL.md`): at start it sends the hello query,
+//! `p` with role `plugin.<plugin>.<block>`; every handler is followed by a
+//! frame of the view's changes ([`reconcile`]) and an OSC 2 title when it
+//! changed; it ends with `x` and an exit status. Its input arrives through
+//! [`input::LuaLink`] as keys and events.
+
+pub mod input;
+pub mod reconcile;
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+
+/// The block's surface id.
+pub(crate) const SURFACE: &str = "p";
+
+/// Largest message body before chunking (the protocol's default `apc`).
+const APC_LIMIT: usize = 65_536;
+
+/// Appends `ESC _ tsp;<verb><params>[;c=<id>[;m=1]];<body> ESC \`, split into
+/// chunks of the same verb past [`APC_LIMIT`] (`params` is `;k=v…` or empty).
+fn message(out: &mut Vec<u8>, verb: &str, params: &str, chunk_id: &str, body: &[u8]) {
+	let mut push = |chunk: Option<bool>, body: &[u8]| {
+		out.extend_from_slice(b"\x1b_tsp;");
+		out.extend_from_slice(verb.as_bytes());
+		out.extend_from_slice(params.as_bytes());
+		if let Some(more) = chunk {
+			out.extend_from_slice(b";c=");
+			out.extend_from_slice(chunk_id.as_bytes());
+			if more {
+				out.extend_from_slice(b";m=1");
+			}
+		}
+		out.push(b';');
+		out.extend_from_slice(body);
+		out.extend_from_slice(b"\x1b\\");
+	};
+	if body.len() <= APC_LIMIT {
+		push(None, body);
+		return;
+	}
+	let parts: Vec<&[u8]> = body.chunks(APC_LIMIT).collect();
+	for (i, part) in parts.iter().enumerate() {
+		push(Some(i + 1 < parts.len()), part);
+	}
+}
+
+/// What a block sends when it starts: the hello query naming `plugin`, the
+/// kitty keyboard flags, and the open of its screen surface.
+pub(crate) fn start(plugin: &str, block: &str, title: &str) -> Vec<u8> {
+	let mut out = Vec::new();
+	let hello = json!({"q": "hello", "v": [1], "app": plugin, "features": []});
+	message(&mut out, "q", "", "", hello.to_string().as_bytes());
+	out.extend_from_slice(b"\x1b[>9u");
+	let open = json!({
+		"id": SURFACE,
+		"mode": "screen",
+		"title": title,
+		"role": format!("plugin.{plugin}.{block}"),
+	});
+	message(&mut out, "o", "", "", open.to_string().as_bytes());
+	out
+}
+
+/// Frame `seq` of the block's surface applying `ops`.
+pub(crate) fn frame(out: &mut Vec<u8>, seq: u64, ops: Vec<Value>) {
+	let body = json!({"sf": SURFACE, "s": seq, "ops": ops});
+	message(out, "f", "", &format!("f{seq}"), body.to_string().as_bytes());
+}
+
+/// Blob `id` of type `mime`.
+pub(crate) fn blob(out: &mut Vec<u8>, id: &str, mime: &str, data: &[u8]) {
+	let b64 = base64::engine::general_purpose::STANDARD.encode(data);
+	let params = format!(";id={id};mime={}", mime.replace(';', ""));
+	message(out, "b", &params, &format!("b{}", &id[..id.len().min(8)]), b64.as_bytes());
+}
+
+/// The id of blob `data`: its SHA-256, hex.
+pub(crate) fn blob_id(data: &[u8]) -> String {
+	use sha2::Digest as _;
+	sha2::Sha256::digest(data)
+		.iter()
+		.fold(String::with_capacity(64), |mut s, b| {
+			use std::fmt::Write as _;
+			let _ = write!(s, "{b:02x}");
+			s
+		})
+}
+
+/// OSC 2 setting the pane title (control characters dropped).
+pub(crate) fn title(out: &mut Vec<u8>, title: &str) {
+	out.extend_from_slice(b"\x1b]2;");
+	out.extend(
+		title
+			.chars()
+			.filter(|c| !c.is_control())
+			.collect::<String>()
+			.bytes(),
+	);
+	out.extend_from_slice(b"\x1b\\");
+}
+
+/// The block's end: `error` (if any) as plain output, then the close of its
+/// surface.
+pub(crate) fn close(out: &mut Vec<u8>, error: Option<&str>) {
+	if let Some(error) = error {
+		out.extend_from_slice(b"\r\n");
+		for line in error.lines() {
+			out.extend(
+				line
+					.chars()
+					.filter(|c| !c.is_control() || *c == '\t')
+					.collect::<String>()
+					.bytes(),
+			);
+			out.extend_from_slice(b"\r\n");
+		}
+	}
+	message(out, "x", "", "", json!({"id": SURFACE, "keep": false}).to_string().as_bytes());
+}
+
+/// What `clear` sends: home, erase the screen and the scrollback.
+pub(crate) const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn messages_and_chunks() {
+		let start = String::from_utf8(start("hello", "counter", "Counter")).unwrap();
+		assert!(start.starts_with("\x1b_tsp;q;{"), "{start}");
+		assert!(start.contains("\"q\":\"hello\"") && start.contains("\"app\":\"hello\""), "{start}");
+		assert!(start.contains("\x1b[>9u\x1b_tsp;o;"), "{start}");
+		assert!(start.contains("\"role\":\"plugin.hello.counter\""), "{start}");
+		assert!(start.contains("\"mode\":\"screen\""), "{start}");
+
+		let mut out = Vec::new();
+		let big = "x".repeat(APC_LIMIT + 10);
+		frame(&mut out, 3, vec![json!(["text", "main", "replace", big])]);
+		let text = String::from_utf8(out).unwrap();
+		let parts: Vec<&str> = text.split("\x1b_tsp;").skip(1).collect();
+		assert_eq!(parts.len(), 2);
+		assert!(parts[0].starts_with("f;c=f3;m=1;{"), "{}", &parts[0][..40]);
+		assert!(parts[1].starts_with("f;c=f3;"));
+
+		let mut out = Vec::new();
+		blob(&mut out, &blob_id(b"ABC"), "image/png", b"ABC");
+		let text = String::from_utf8(out).unwrap();
+		assert!(
+			text.starts_with(
+				"\x1b_tsp;b;id=b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78;\
+				 mime=image/png;QUJD\x1b\\"
+			),
+			"{text}"
+		);
+
+		let mut out = Vec::new();
+		close(&mut out, Some("boom\nat line 2"));
+		assert_eq!(
+			String::from_utf8(out).unwrap(),
+			"\r\nboom\r\nat line 2\r\n\x1b_tsp;x;{\"id\":\"p\",\"keep\":false}\x1b\\"
+		);
+	}
+}

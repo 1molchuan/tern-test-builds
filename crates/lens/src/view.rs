@@ -1806,7 +1806,7 @@ mod tests {
 			("column -t -s, data.csv", "view.table"),
 			("csvlook data.csv", "view.table"),
 		] {
-			assert_eq!(recognize(line), Some(id), "{line}");
+			assert_eq!(recognize(line).as_deref(), Some(id), "{line}");
 		}
 		for line in [
 			"cat",
@@ -1829,7 +1829,7 @@ mod tests {
 			"column data.txt",
 			"column -t",
 		] {
-			assert_eq!(recognize(line), None, "{line}");
+			assert_eq!(recognize(line).as_deref(), None, "{line}");
 		}
 	}
 

@@ -399,6 +399,7 @@ fn spawn(pane: u64, cwd: &Path, program: &str, args: &[&str]) -> Spawn {
 		theme: None,
 		keep_open: false,
 		prompt: None,
+		plugin: None,
 	}
 }
 
@@ -747,7 +748,7 @@ fn commands_are_lensed_in_a_pane_a_window_took_from_the_host_as_in_one_it_starte
 	}
 	// Both windows have command lenses on and make their screens as Tern does.
 	let env = SurfaceEnv { enabled: true, lenses: true, ..SurfaceEnv::default() };
-	let config = profile::config(Theme::default(), profile::SCROLLBACK_LINES);
+	let config = profile::config(Theme::default(), profile::SCROLLBACK_LINES, stencil_lens::registry());
 	let (mine, welcome) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("I log in");
 	mine.surfaces(env);
 

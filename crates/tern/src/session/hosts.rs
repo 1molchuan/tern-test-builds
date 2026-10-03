@@ -21,10 +21,14 @@
 //! its [`LinkState`] shows as [`HostState::Reconnecting`] and, when it gives
 //! up, [`HostState::Failed`] with a retry.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 #[cfg(not(target_arch = "wasm32"))]
 use kanal::{Receiver, Sender};
+use stencil_plugins::{
+	catalog::Catalog,
+	lens::{Lenses, Rules},
+};
 use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -57,7 +61,7 @@ pub fn host_of(id: u64) -> HostId {
 }
 
 /// Daemon id `id` of host `host`, tagged for the session.
-pub(super) fn tagged(host: HostId, id: u64) -> u64 {
+pub(crate) fn tagged(host: HostId, id: u64) -> u64 {
 	(u64::from(host) << SHIFT) | (id & NATIVE)
 }
 
@@ -206,6 +210,17 @@ pub struct Host {
 	/// Its daemon; `None` while connecting, after a failure or (local)
 	/// without a daemon.
 	pub(super) client:    Option<Client>,
+	/// Its plugins, as its daemon (or, for this machine without one, the
+	/// window's own host runtime) reported them.
+	pub catalog:          Catalog,
+	/// Its plugins' lens claims, shared with every screen mirroring one of
+	/// its panes and updated in place when its catalog changes.
+	pub(super) rules:     Rules,
+	/// The lenses its mirrored screens run: its claims, then the built-in
+	/// lenses.
+	pub(super) lenses:    Arc<Lenses>,
+	/// Bumped whenever its catalog changes.
+	pub plugin_version:   u64,
 	/// How to reach it (remote hosts).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) spec:      Option<HostSpec>,
@@ -231,7 +246,12 @@ pub(super) enum Show {
 impl Host {
 	/// This machine, before its daemon attaches; ids start at `next`.
 	pub(super) fn local(next: u64) -> Self {
+		let rules = Rules::default();
 		Self {
+			lenses: Lenses::mirror(rules.clone()),
+			rules,
+			catalog: Catalog::default(),
+			plugin_version: 0,
 			id: LOCAL,
 			name: crate::daemon::identity::hostname(),
 			kind: HostKind::Local,
@@ -655,8 +675,13 @@ impl Session {
 		let id = (1..=HostId::MAX)
 			.find(|slot| self.host(*slot).is_none())
 			.ok_or_else(|| String::from("too many hosts"))?;
+		let rules = Rules::default();
 		self.hosts.push(Host {
 			id,
+			lenses: Lenses::mirror(rules.clone()),
+			rules,
+			catalog: Catalog::default(),
+			plugin_version: 0,
 			named: name.is_some(),
 			name: name.unwrap_or_else(|| spec.name()),
 			kind: HostKind::Remote(spec.to_string()),

@@ -2693,7 +2693,7 @@ mod tests {
 			("az vm list", "cloud.json"),
 			("gcloud compute instances list --format json", "cloud.json"),
 		] {
-			assert_eq!(recognize(line), Some(id), "{line}");
+			assert_eq!(recognize(line).as_deref(), Some(id), "{line}");
 		}
 		for line in [
 			"docker ps --format '{{.Names}}'",
@@ -2713,8 +2713,8 @@ mod tests {
 			"gcloud compute instances list",
 			"az vm list -o table",
 		] {
-			assert_eq!(recognize(line), None, "{line}");
+			assert_eq!(recognize(line).as_deref(), None, "{line}");
 		}
-		assert_ne!(recognize("kubectl get pods --help"), Some("k8s.get"));
+		assert_ne!(recognize("kubectl get pods --help").as_deref(), Some("k8s.get"));
 	}
 }

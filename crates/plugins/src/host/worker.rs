@@ -1,0 +1,1275 @@
+//! One plugin's host worker: the thread owning its host-context VM.
+//!
+//! The thread loads the plugin's `host` entry with the host API
+//! (`tern.block`, `tern.lens`, `tern.on`, `tern.pane`), reports whether it
+//! loaded, then serves [`Msg`]s, due timers and finished processes until it
+//! is stopped (or, retired by a reload, until its last lens capture ends).
+//! What Lua asks for through a `cx` (renders, saves, exits, frames, blobs,
+//! effects) is queued and applied after each call returns, so no handler
+//! runs inside another.
+
+use std::{
+	cell::{Cell, RefCell},
+	collections::HashMap,
+	path::PathBuf,
+	rc::Rc,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+	thread::{self, JoinHandle},
+	time::Instant,
+};
+
+use kanal::{ReceiveErrorTimeout, Receiver, Sender};
+use mlua::{
+	AnyUserData, FromLuaMulti, Function, IntoLuaMulti, Lua, LuaSerdeExt, LuaString, MultiValue,
+	Table, UserData, UserDataFields, UserDataMethods, Value,
+};
+use parking_lot::RwLock;
+use serde_json::Value as Json;
+use stencil_lens::{Invocation, OutputLine, command::Command};
+use stencil_term::LENS_TICK;
+
+use super::{HostEvent, In, LensRun, LensSeed, Msg, Out, PaneInfo, Shared, SpawnSpec, Target};
+use crate::{
+	api::json::{from_json, to_json},
+	block::{
+		self,
+		input::{Input, Key},
+		reconcile::View,
+	},
+	catalog::{Catalog, Status},
+	effect::Effect,
+	manifest::Package,
+	vm::{Context, Failure, Setup, Vm, Wake},
+};
+
+/// Most lens captures a worker keeps state for.
+const LENS_STATES: usize = 256;
+/// Most rounds of queued `cx` requests applied after one call (a view
+/// calling `cx:render` would loop forever).
+const QUEUE_ROUNDS: usize = 8;
+/// Hooks `tern.on` accepts in the host context.
+const HOOKS: [&str; 6] =
+	["spawn", "command_started", "command_finished", "cwd", "title", "pane_exited"];
+/// Block events a block's `event` handler hears (the rest are protocol
+/// traffic: acks, resizes, theme and visibility changes, errors).
+const USER_EVENTS: [&str; 7] = ["action", "select", "activate", "toggle", "focus", "edit", "undo"];
+
+/// A started worker thread.
+pub(super) struct Spawned {
+	/// Its channel.
+	pub(super) tx:     Sender<Msg>,
+	/// Whether it registered a `spawn` hook.
+	pub(super) spawn:  Arc<AtomicBool>,
+	/// The thread.
+	pub(super) thread: JoinHandle<()>,
+	/// Whether it loaded (with native codegen), or why not.
+	pub(super) loaded: Receiver<Result<bool, String>>,
+}
+
+/// Starts the worker of `package`, its data in `data`.
+///
+/// # Errors
+/// When the thread cannot start.
+pub(super) fn spawn(package: Package, data: PathBuf, shared: Shared) -> Result<Spawned, String> {
+	let (tx, rx) = kanal::unbounded();
+	let (report, loaded) = kanal::bounded(1);
+	let spawn = Arc::new(AtomicBool::new(false));
+	let poke = tx.clone();
+	let flag = Arc::clone(&spawn);
+	let thread = thread::Builder::new()
+		.name(format!("plugin {}", package.id()))
+		.spawn(move || {
+			let wake: Wake = Arc::new(move || {
+				let _ = poke.send(Msg::Poke);
+			});
+			match Worker::load(&package, data, shared, wake, flag) {
+				Ok(mut worker) => {
+					let _ = report.send(Ok(worker.vm.jit()));
+					worker.flush();
+					worker.serve(&rx);
+				},
+				Err(error) => {
+					let _ = report.send(Err(error));
+				},
+			}
+		})
+		.map_err(|e| format!("cannot start the plugin's worker: {e}"))?;
+	Ok(Spawned { tx, spawn, thread, loaded })
+}
+
+/// A request from Lua, applied after the call that made it.
+enum Cmd {
+	/// Re-render block `pane` (`cx:render`).
+	Render(u64),
+	/// Save block `pane` (`cx:save`).
+	Save(u64),
+	/// End block `pane` with a status (`cx:exit`).
+	Exit(u64, i32),
+	/// Raw frame ops for block `pane` (`cx:frame`).
+	Frame(u64, Vec<Json>),
+	/// A blob for block `pane` (`cx:blob`).
+	Blob {
+		/// The pane.
+		pane: u64,
+		/// Its id.
+		id:   String,
+		/// Its type.
+		mime: String,
+		/// Its bytes.
+		data: Vec<u8>,
+	},
+	/// An effect for windows.
+	Effect(Target, Effect),
+	/// Input for a pane's pty (`tern.pane.write`).
+	Write(u64, Vec<u8>),
+}
+
+/// What the host API's Lua callbacks share with the worker.
+struct HostState {
+	/// Block ids `plugin.toml` declares.
+	declared_blocks: Vec<String>,
+	/// Lens ids `plugin.toml` declares.
+	declared_lenses: Vec<String>,
+	/// `tern.block.define`d block types.
+	blocks:          RefCell<HashMap<String, Table>>,
+	/// `tern.lens.define`d lenses.
+	lenses:          RefCell<HashMap<String, Table>>,
+	/// `tern.on` handlers, in registration order.
+	hooks:           RefCell<Vec<(String, Function)>>,
+	/// Requests waiting for the current call to return.
+	queue:           RefCell<Vec<Cmd>>,
+	/// Set once a `spawn` hook exists.
+	spawn:           Arc<AtomicBool>,
+	/// What `tern.pane.list()` returns.
+	panes:           Arc<RwLock<Vec<PaneInfo>>>,
+}
+
+impl HostState {
+	/// Queues `cmd`.
+	fn push(&self, cmd: Cmd) {
+		self.queue.borrow_mut().push(cmd);
+	}
+
+	/// Releases every Lua reference (before the VM closes).
+	fn clear(&self) {
+		self.blocks.borrow_mut().clear();
+		self.lenses.borrow_mut().clear();
+		self.hooks.borrow_mut().clear();
+		self.queue.borrow_mut().clear();
+	}
+
+	/// The `tern.on` handlers of `name`.
+	fn handlers(&self, name: &str) -> Vec<Function> {
+		self
+			.hooks
+			.borrow()
+			.iter()
+			.filter(|(n, _)| n == name)
+			.map(|(_, f)| f.clone())
+			.collect()
+	}
+}
+
+/// Installs the host API on `tern`.
+fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
+	let block = lua.create_table()?;
+	let h = Rc::clone(host);
+	block.set(
+		"define",
+		lua.create_function(move |_, (id, def): (String, Table)| {
+			if !h.declared_blocks.contains(&id) {
+				return Err(mlua::Error::runtime(format!(
+					"tern.block.define: block {id:?} is not declared in plugin.toml"
+				)));
+			}
+			require_functions("tern.block.define", &id, &def, &["init", "view"])?;
+			h.blocks.borrow_mut().insert(id, def);
+			Ok(())
+		})?,
+	)?;
+	tern.set("block", block)?;
+
+	let lens = lua.create_table()?;
+	let h = Rc::clone(host);
+	lens.set(
+		"define",
+		lua.create_function(move |_, (id, def): (String, Table)| {
+			if !h.declared_lenses.contains(&id) {
+				return Err(mlua::Error::runtime(format!(
+					"tern.lens.define: lens {id:?} is not declared in plugin.toml"
+				)));
+			}
+			require_functions("tern.lens.define", &id, &def, &["open", "line", "finish", "view"])?;
+			h.lenses.borrow_mut().insert(id, def);
+			Ok(())
+		})?,
+	)?;
+	tern.set("lens", lens)?;
+
+	let h = Rc::clone(host);
+	tern.set(
+		"on",
+		lua.create_function(move |_, (name, f): (String, Function)| {
+			if !HOOKS.contains(&name.as_str()) {
+				return Err(mlua::Error::runtime(format!(
+					"tern.on: unknown host event {name:?} ({})",
+					HOOKS.join(", ")
+				)));
+			}
+			if name == "spawn" {
+				h.spawn.store(true, Ordering::Release);
+			}
+			h.hooks.borrow_mut().push((name, f));
+			Ok(())
+		})?,
+	)?;
+
+	let pane = lua.create_table()?;
+	let h = Rc::clone(host);
+	pane.set(
+		"write",
+		lua.create_function(move |_, (pane, text): (u64, LuaString)| {
+			h.push(Cmd::Write(pane, text.as_bytes().to_vec()));
+			Ok(())
+		})?,
+	)?;
+	let h = Rc::clone(host);
+	pane.set(
+		"list",
+		lua.create_function(move |lua, ()| {
+			let list = lua.create_table()?;
+			for p in h.panes.read().iter() {
+				let t = lua.create_table()?;
+				t.set("pane", p.pane)?;
+				t.set("cwd", p.cwd.as_deref())?;
+				t.set("program", p.program.as_str())?;
+				t.set("title", p.title.as_str())?;
+				list.raw_push(t)?;
+			}
+			list.set_metatable(Some(lua.array_metatable()))?;
+			Ok(list)
+		})?,
+	)?;
+	tern.set("pane", pane)
+}
+
+/// Errors unless `def` has a function under each of `names`.
+fn require_functions(api: &str, id: &str, def: &Table, names: &[&str]) -> mlua::Result<()> {
+	for name in names {
+		if !matches!(def.get::<Value>(*name)?, Value::Function(_)) {
+			return Err(mlua::Error::runtime(format!("{api}: {id}: `{name}` must be a function")));
+		}
+	}
+	Ok(())
+}
+
+/// A `cx` whose `toast`/`open`/`copy` reach windows.
+trait Effects {
+	/// Which windows.
+	fn target(&self) -> Target;
+	/// Where requests queue.
+	fn host(&self) -> &HostState;
+}
+
+/// `cx:toast(level, text, sub?)`, `cx:open(target)`, `cx:copy(text)`.
+fn effect_methods<T: Effects + 'static, M: UserDataMethods<T>>(methods: &mut M) {
+	methods.add_method("toast", |_, this, (level, text, sub): (String, String, Option<String>)| {
+		this
+			.host()
+			.push(Cmd::Effect(this.target(), Effect::Toast { level, text, sub }));
+		Ok(())
+	});
+	methods.add_method("open", |_, this, target: String| {
+		this
+			.host()
+			.push(Cmd::Effect(this.target(), Effect::Open(target)));
+		Ok(())
+	});
+	methods.add_method("copy", |_, this, text: String| {
+		this
+			.host()
+			.push(Cmd::Effect(this.target(), Effect::Copy(text)));
+		Ok(())
+	});
+}
+
+/// The `cx` of lenses and hooks.
+struct EffectCx {
+	/// Where effects go.
+	target: Target,
+	/// The worker's queue.
+	host:   Rc<HostState>,
+}
+
+impl Effects for EffectCx {
+	fn target(&self) -> Target {
+		self.target
+	}
+
+	fn host(&self) -> &HostState {
+		&self.host
+	}
+}
+
+impl UserData for EffectCx {
+	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+		effect_methods(methods);
+	}
+}
+
+/// The `cx` of a plugin block (valid for the block's life, so timers and
+/// process callbacks may keep it).
+struct BlockCx {
+	/// The pane.
+	pane: u64,
+	/// Its working directory.
+	cwd:  Option<String>,
+	/// Its size in cells.
+	dims: Rc<Cell<(u16, u16)>>,
+	/// The worker's queue.
+	host: Rc<HostState>,
+}
+
+impl Effects for BlockCx {
+	fn target(&self) -> Target {
+		Target::Pane(self.pane)
+	}
+
+	fn host(&self) -> &HostState {
+		&self.host
+	}
+}
+
+impl UserData for BlockCx {
+	fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+		fields.add_field_method_get("pane", |_, this| Ok(this.pane));
+		fields.add_field_method_get("cwd", |_, this| Ok(this.cwd.clone()));
+		fields.add_field_method_get("cols", |_, this| Ok(this.dims.get().0));
+		fields.add_field_method_get("rows", |_, this| Ok(this.dims.get().1));
+	}
+
+	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+		effect_methods(methods);
+		methods.add_method("render", |_, this, ()| {
+			this.host.push(Cmd::Render(this.pane));
+			Ok(())
+		});
+		methods.add_method("save", |_, this, ()| {
+			this.host.push(Cmd::Save(this.pane));
+			Ok(())
+		});
+		methods.add_method("exit", |_, this, code: Option<i32>| {
+			this.host.push(Cmd::Exit(this.pane, code.unwrap_or(0)));
+			Ok(())
+		});
+		methods.add_method("frame", |_, this, ops: Value| {
+			let Json::Array(ops) = to_json(&ops)? else {
+				return Err(mlua::Error::runtime("cx:frame: ops must be a list"));
+			};
+			this.host.push(Cmd::Frame(this.pane, ops));
+			Ok(())
+		});
+		methods.add_method("blob", |_, this, (bytes, mime): (LuaString, String)| {
+			let data = bytes.as_bytes().to_vec();
+			let id = block::blob_id(&data);
+			this
+				.host
+				.push(Cmd::Blob { pane: this.pane, id: id.clone(), mime, data });
+			Ok(id)
+		});
+	}
+}
+
+/// A running block.
+struct Block {
+	/// Its id within the plugin.
+	id:    String,
+	/// Its `tern.block.define` table.
+	def:   Table,
+	/// Its Lua state.
+	state: Value,
+	/// Its `cx`.
+	cx:    AnyUserData,
+	/// Its size in cells, shared with `cx`.
+	dims:  Rc<Cell<(u16, u16)>>,
+	/// The view last sent.
+	view:  View,
+	/// The last frame's sequence number.
+	seq:   u64,
+	/// The title last sent.
+	title: Option<String>,
+	/// The state last saved, JSON.
+	saved: Option<String>,
+}
+
+/// A lens capture's state.
+struct LensState {
+	/// The lens id.
+	lens:     String,
+	/// Its `tern.lens.define` table.
+	def:      Table,
+	/// Its Lua state.
+	state:    Value,
+	/// Its `cx`.
+	cx:       AnyUserData,
+	/// Whether the command finished (or the capture was rebuilt from a
+	/// seed: no more lines come).
+	finished: bool,
+	/// When a view was last sent (or the capture opened).
+	last:     Instant,
+	/// Whether lines arrived since.
+	pending:  bool,
+	/// Last use, for eviction.
+	used:     u64,
+}
+
+/// One plugin's worker.
+struct Worker {
+	/// The plugin id.
+	plugin:  String,
+	/// The plugin's catalog, for claiming rehydrated captures.
+	claims:  Catalog,
+	/// What the owner shares.
+	shared:  Shared,
+	/// The host API's state.
+	host:    Rc<HostState>,
+	/// Running blocks.
+	blocks:  HashMap<u64, Block>,
+	/// Lens captures by (pane, block).
+	lenses:  HashMap<(u64, u32), LensState>,
+	/// The last lens use stamp.
+	used:    u64,
+	/// Outputs of the current step.
+	out:     Vec<Out>,
+	/// Whether a reload replaced this worker.
+	retired: bool,
+	/// The block titles `plugin.toml` declares.
+	titles:  HashMap<String, String>,
+	/// The VM (dropped last).
+	vm:      Vm,
+}
+
+impl Drop for Worker {
+	fn drop(&mut self) {
+		self.blocks.clear();
+		self.lenses.clear();
+		self.host.clear();
+	}
+}
+
+impl Worker {
+	/// Creates the VM, installs the host API and runs the plugin's host
+	/// entry; errors when it fails or leaves a declared block or lens
+	/// undefined.
+	fn load(
+		package: &Package,
+		data: PathBuf,
+		shared: Shared,
+		wake: Wake,
+		spawn: Arc<AtomicBool>,
+	) -> Result<Self, String> {
+		let vm = Vm::new(Setup { context: Context::Host, package, data, wake })?;
+		let manifest = &package.manifest;
+		let host = Rc::new(HostState {
+			declared_blocks: manifest.blocks.iter().map(|b| b.id.clone()).collect(),
+			declared_lenses: manifest.lenses.iter().map(|l| l.id.clone()).collect(),
+			blocks: RefCell::default(),
+			lenses: RefCell::default(),
+			hooks: RefCell::default(),
+			queue: RefCell::default(),
+			spawn,
+			panes: Arc::clone(&shared.panes),
+		});
+		let worker = Self {
+			plugin: package.id().to_owned(),
+			claims: Catalog { plugins: vec![package.entry(Status::Ready)], ..Catalog::default() },
+			shared,
+			host,
+			blocks: HashMap::new(),
+			lenses: HashMap::new(),
+			used: 0,
+			out: Vec::new(),
+			retired: false,
+			titles: manifest
+				.blocks
+				.iter()
+				.map(|b| (b.id.clone(), b.title.clone()))
+				.collect(),
+			vm,
+		};
+		install(worker.vm.lua(), &worker.vm.api(), &worker.host).map_err(|e| e.to_string())?;
+		let entry = manifest.host.as_deref().unwrap_or_default();
+		worker.vm.run(&package.path(entry))?;
+		for id in &worker.host.declared_blocks {
+			if !worker.host.blocks.borrow().contains_key(id) {
+				return Err(format!(
+					"block {id} is declared in plugin.toml but not defined with tern.block.define"
+				));
+			}
+		}
+		for id in &worker.host.declared_lenses {
+			if !worker.host.lenses.borrow().contains_key(id) {
+				return Err(format!(
+					"lens {id} is declared in plugin.toml but not defined with tern.lens.define"
+				));
+			}
+		}
+		Ok(worker)
+	}
+
+	/// Serves until stopped, or retired with no capture left.
+	fn serve(&mut self, rx: &Receiver<Msg>) {
+		loop {
+			if self.retired && !self.lenses.values().any(|l| !l.finished) {
+				break;
+			}
+			let deadline = [self.vm.next_deadline(), self.lens_deadline()]
+				.into_iter()
+				.flatten()
+				.min();
+			let msg = match deadline {
+				Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+				None => rx.recv().map_err(|_| ReceiveErrorTimeout::SendClosed),
+			};
+			match msg {
+				Ok(Msg::Stop) | Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => {
+					break;
+				},
+				Ok(Msg::Retire(ack)) => {
+					self.retired = true;
+					self.blocks.clear();
+					self.host.queue.borrow_mut().clear();
+					self.flush();
+					let _ = ack.send(());
+				},
+				Ok(Msg::In(input)) => self.handle(input),
+				Ok(Msg::Poke) | Err(ReceiveErrorTimeout::Timeout) => {},
+			}
+			for ready in self.vm.ready() {
+				let args = MultiValue::from_vec(ready.args);
+				let _: Option<()> = self.call(ready.hook, Target::All, &ready.func, args);
+			}
+			self.tick_lenses();
+			self.flush();
+		}
+	}
+
+	/// Calls `f` with `args` as hook `hook`; a failure is logged and toasted
+	/// to `target`.
+	fn call<R: FromLuaMulti>(
+		&self,
+		hook: &str,
+		target: Target,
+		f: &Function,
+		args: impl IntoLuaMulti,
+	) -> Option<R> {
+		let budget = self.vm.context().budget();
+		match self.vm.call(hook, budget, |_| f.call::<R>(args)) {
+			Ok(r) => Some(r),
+			Err(failure) => {
+				self.fail(&failure, target);
+				None
+			},
+		}
+	}
+
+	/// Reports a failed call.
+	fn fail(&self, failure: &Failure, target: Target) {
+		if failure.disabled {
+			tracing::debug!(plugin = self.plugin, hook = failure.hook, "disabled plugin hook skipped");
+			return;
+		}
+		tracing::warn!(
+			plugin = self.plugin,
+			hook = failure.hook,
+			error = failure.message,
+			"plugin handler failed"
+		);
+		let (text, sub) = failure.toast(self.vm.name());
+		self.host.push(Cmd::Effect(target, Effect::Toast {
+			level: "error".into(),
+			text,
+			sub: Some(sub),
+		}));
+	}
+
+	/// Reports a bad value a handler returned.
+	fn bad_value(&self, hook: &str, error: &str, target: Target) {
+		self.fail(
+			&Failure {
+				hook:     hook.to_owned(),
+				message:  error.to_owned(),
+				tripped:  false,
+				disabled: false,
+			},
+			target,
+		);
+	}
+
+	/// Handles one request.
+	fn handle(&mut self, input: In) {
+		match input {
+			In::BlockStart { pane, kind, args, state, cwd, cols, rows } => {
+				self.start_block(pane, &kind, &args, state.as_deref(), cwd, (cols, rows));
+			},
+			In::BlockInput { pane, input } => {
+				for item in input {
+					match item {
+						Input::Key(key) => self.block_key(pane, &key),
+						Input::Event(event) => self.block_event(pane, &event),
+					}
+				}
+			},
+			In::BlockResize { pane, cols, rows } => {
+				let Some(b) = self.blocks.get(&pane) else {
+					return;
+				};
+				b.dims.set((cols, rows));
+				let (id, state, cx) = (b.id.clone(), b.state.clone(), b.cx.clone());
+				if let Ok(f) = b.def.get::<Function>("resize") {
+					let _: Option<()> = self.call(
+						&format!("{id}.resize"),
+						Target::Pane(pane),
+						&f,
+						(state, cols, rows, cx),
+					);
+					self.after(pane);
+				}
+			},
+			In::BlockPaste { pane, text } => {
+				let key = Key { name: "paste".into(), text: Some(text), ..Key::default() };
+				self.block_key(pane, &key);
+			},
+			In::BlockClear { pane } => {
+				if self.blocks.contains_key(&pane) {
+					self
+						.out
+						.push(Out::PaneBytes { pane, bytes: block::CLEAR.to_vec() });
+				}
+			},
+			In::BlockStop { pane } => {
+				self.blocks.remove(&pane);
+			},
+			In::LensOpen { pane, block, run } => self.lens_open(pane, block, &run),
+			In::LensLine { pane, block, line } => self.lens_line(pane, block, &line),
+			In::LensFinish { pane, block, status } => self.lens_finish(pane, block, status),
+			In::LensDrop { pane, block } => {
+				self.lenses.remove(&(pane, block));
+			},
+			In::LensEvent { pane, block, event, rehydrate } => {
+				self.lens_event(pane, block, &event, rehydrate.as_ref());
+			},
+			In::Hook(event) => self.hook(&event),
+			In::Spawn { spec, reply } => self.spawn(spec, &reply),
+		}
+	}
+
+	/// Starts block `kind` in `pane`.
+	fn start_block(
+		&mut self,
+		pane: u64,
+		kind: &str,
+		args: &[String],
+		saved: Option<&str>,
+		cwd: Option<String>,
+		dims: (u16, u16),
+	) {
+		self.blocks.remove(&pane);
+		let id = kind.split_once('.').map_or(kind, |(_, id)| id).to_owned();
+		let title = self.titles.get(&id).cloned().unwrap_or_else(|| id.clone());
+		self
+			.out
+			.push(Out::PaneBytes { pane, bytes: block::start(&self.plugin, &id, &title) });
+		let def = self.host.blocks.borrow().get(&id).cloned();
+		let Some(def) = def else {
+			self.end_block(pane, 1, Some(&format!("no block type {kind} on this host")));
+			return;
+		};
+		let lua = self.vm.lua();
+		let dims = Rc::new(Cell::new(dims));
+		let made = (|| {
+			let cx = lua.create_userdata(BlockCx {
+				pane,
+				cwd,
+				dims: Rc::clone(&dims),
+				host: Rc::clone(&self.host),
+			})?;
+			let args = from_json(lua, &Json::from(args.to_vec()))?;
+			let saved_json = saved.and_then(|s| serde_json::from_str::<Json>(s).ok());
+			let saved = match &saved_json {
+				Some(json) => from_json(lua, json)?,
+				None => Value::Nil,
+			};
+			let init: Function = def.get("init")?;
+			Ok::<_, mlua::Error>((cx, args, saved, saved_json, init))
+		})();
+		let (cx, args, saved, saved_json, init) = match made {
+			Ok(made) => made,
+			Err(error) => {
+				self.end_block(pane, 1, Some(&error.to_string()));
+				return;
+			},
+		};
+		let hook = format!("{id}.init");
+		let budget = self.vm.context().budget();
+		let state = match self
+			.vm
+			.call(&hook, budget, |_| init.call::<Value>((cx.clone(), args, saved)))
+		{
+			Ok(state) => state,
+			Err(failure) => {
+				self.fail(&failure, Target::Pane(pane));
+				self.end_block(pane, 1, Some(&failure.message));
+				return;
+			},
+		};
+		self.blocks.insert(pane, Block {
+			id,
+			def,
+			state,
+			cx,
+			dims,
+			view: View::default(),
+			seq: 0,
+			title: None,
+			saved: saved_json.map(|j| j.to_string()),
+		});
+		self.after(pane);
+	}
+
+	/// Ends block `pane` with `status`, printing `error` first.
+	fn end_block(&mut self, pane: u64, status: i32, error: Option<&str>) {
+		self.blocks.remove(&pane);
+		let mut bytes = Vec::new();
+		block::close(&mut bytes, error);
+		self.out.push(Out::PaneBytes { pane, bytes });
+		self.out.push(Out::PaneExit { pane, status });
+		self.shared.router.block_exited(pane, status);
+	}
+
+	/// A key for block `pane`.
+	fn block_key(&mut self, pane: u64, key: &Key) {
+		let Some(b) = self.blocks.get(&pane) else {
+			return;
+		};
+		let Ok(f) = b.def.get::<Function>("key") else {
+			return;
+		};
+		let (id, state, cx) = (b.id.clone(), b.state.clone(), b.cx.clone());
+		let Ok(table) = key_table(self.vm.lua(), key) else {
+			return;
+		};
+		let _: Option<Value> =
+			self.call(&format!("{id}.key"), Target::Pane(pane), &f, (state, table, cx));
+		self.after(pane);
+	}
+
+	/// A TSP event for block `pane`.
+	fn block_event(&mut self, pane: u64, event: &Json) {
+		let name = event.get("ev").and_then(Json::as_str).unwrap_or_default();
+		if !USER_EVENTS.contains(&name) {
+			return;
+		}
+		let Some(b) = self.blocks.get(&pane) else {
+			return;
+		};
+		let Ok(f) = b.def.get::<Function>("event") else {
+			return;
+		};
+		let (id, state, cx) = (b.id.clone(), b.state.clone(), b.cx.clone());
+		let Ok(ev) = from_json(self.vm.lua(), event) else {
+			return;
+		};
+		let _: Option<()> =
+			self.call(&format!("{id}.event"), Target::Pane(pane), &f, (state, ev, cx));
+		self.after(pane);
+	}
+
+	/// What follows every block handler: a render and a save.
+	fn after(&mut self, pane: u64) {
+		self.render(pane);
+		self.save(pane);
+	}
+
+	/// Sends block `pane`'s view changes and title.
+	fn render(&mut self, pane: u64) {
+		let Some(b) = self.blocks.get(&pane) else {
+			return;
+		};
+		let (id, def, state, cx) = (b.id.clone(), b.def.clone(), b.state.clone(), b.cx.clone());
+		let target = Target::Pane(pane);
+		let Ok(view_fn) = def.get::<Function>("view") else {
+			return;
+		};
+		let hook = format!("{id}.view");
+		let Some(view) = self.call::<Value>(&hook, target, &view_fn, (state.clone(), cx)) else {
+			return;
+		};
+		let next = match to_json(&view)
+			.map_err(|e| e.to_string())
+			.and_then(|j| View::new(&j))
+		{
+			Ok(next) => next,
+			Err(error) => {
+				self.bad_value(&hook, &error, target);
+				return;
+			},
+		};
+		let title = match def.get::<Function>("title") {
+			Ok(f) => self
+				.call::<Option<String>>(&format!("{id}.title"), target, &f, state)
+				.flatten(),
+			Err(_) => None,
+		};
+		let Some(b) = self.blocks.get_mut(&pane) else {
+			return;
+		};
+		let mut bytes = Vec::new();
+		let ops = b.view.ops(&next, block::SURFACE);
+		if !ops.is_empty() {
+			b.seq += 1;
+			block::frame(&mut bytes, b.seq, ops);
+		}
+		b.view = next;
+		if title.is_some() && title != b.title {
+			block::title(&mut bytes, title.as_deref().unwrap_or_default());
+			b.title = title;
+		}
+		if !bytes.is_empty() {
+			self.out.push(Out::PaneBytes { pane, bytes });
+		}
+	}
+
+	/// Runs block `pane`'s `save`; sends the state when it changed.
+	fn save(&mut self, pane: u64) {
+		let Some(b) = self.blocks.get(&pane) else {
+			return;
+		};
+		let Ok(f) = b.def.get::<Function>("save") else {
+			return;
+		};
+		let (id, state) = (b.id.clone(), b.state.clone());
+		let hook = format!("{id}.save");
+		let Some(value) = self.call::<Value>(&hook, Target::Pane(pane), &f, state) else {
+			return;
+		};
+		let json = match to_json(&value) {
+			Ok(json) => json.to_string(),
+			Err(error) => {
+				self.bad_value(&hook, &error.to_string(), Target::Pane(pane));
+				return;
+			},
+		};
+		let Some(b) = self.blocks.get_mut(&pane) else {
+			return;
+		};
+		if b.saved.as_deref() == Some(json.as_str()) {
+			return;
+		}
+		b.saved = Some(json.clone());
+		self.shared.router.block_saved(pane, &json);
+		self.out.push(Out::PaneState { pane, state: json });
+	}
+
+	/// The next stamp for a lens use.
+	const fn stamp(&mut self) -> u64 {
+		self.used += 1;
+		self.used
+	}
+
+	/// Opens a capture of lens `run.lens` in block `block` of `pane`.
+	fn lens_open(&mut self, pane: u64, block: u32, run: &LensRun) {
+		let def = self.host.lenses.borrow().get(&run.lens).cloned();
+		let Some(def) = def else {
+			tracing::debug!(plugin = self.plugin, lens = run.lens, "capture of an undefined lens");
+			return;
+		};
+		let lua = self.vm.lua();
+		let made = (|| {
+			let cx = lua.create_userdata(EffectCx {
+				target: Target::Pane(pane),
+				host:   Rc::clone(&self.host),
+			})?;
+			let t = lua.create_table()?;
+			t.set("line", run.line.as_str())?;
+			t.set("typed", run.typed.as_str())?;
+			t.set("cwd", run.cwd.as_deref())?;
+			t.set("program", run.program.as_str())?;
+			t.set("args", from_json(lua, &Json::from(run.args.clone()))?)?;
+			Ok::<_, mlua::Error>((cx, t, def.get::<Function>("open")?))
+		})();
+		let Ok((cx, table, open)) = made else {
+			return;
+		};
+		let hook = format!("{}.open", run.lens);
+		let Some(state) = self.call::<Value>(&hook, Target::Pane(pane), &open, (table, cx.clone()))
+		else {
+			return;
+		};
+		let used = self.stamp();
+		self.lenses.insert((pane, block), LensState {
+			lens: run.lens.clone(),
+			def,
+			state,
+			cx,
+			finished: false,
+			last: Instant::now(),
+			pending: false,
+			used,
+		});
+		if self.lenses.len() > LENS_STATES {
+			let victim = self
+				.lenses
+				.iter()
+				.min_by_key(|(_, l)| (!l.finished, l.used))
+				.map(|(k, _)| *k);
+			if let Some(victim) = victim {
+				self.lenses.remove(&victim);
+			}
+		}
+	}
+
+	/// Feeds a line to the capture in block `block` of `pane`.
+	fn lens_line(&mut self, pane: u64, block: u32, line: &OutputLine) {
+		let used = self.stamp();
+		let Some(l) = self.lenses.get_mut(&(pane, block)) else {
+			return;
+		};
+		l.used = used;
+		l.pending = true;
+		let (lens, def, state) = (l.lens.clone(), l.def.clone(), l.state.clone());
+		let Ok(f) = def.get::<Function>("line") else {
+			return;
+		};
+		let Ok(table) = line_table(self.vm.lua(), line) else {
+			return;
+		};
+		let _: Option<()> =
+			self.call(&format!("{lens}.line"), Target::Pane(pane), &f, (state, table));
+	}
+
+	/// Finishes the capture in block `block` of `pane` and sends its view.
+	fn lens_finish(&mut self, pane: u64, block: u32, status: i32) {
+		let Some(l) = self.lenses.get_mut(&(pane, block)) else {
+			return;
+		};
+		l.finished = true;
+		let (lens, def, state) = (l.lens.clone(), l.def.clone(), l.state.clone());
+		if let Ok(f) = def.get::<Function>("finish") {
+			let _: Option<()> =
+				self.call(&format!("{lens}.finish"), Target::Pane(pane), &f, (state, status));
+		}
+		self.lens_view(pane, block);
+	}
+
+	/// Runs a lens block's `event` (re-running the lens from `seed` when this
+	/// worker has no state for it) and sends its view.
+	fn lens_event(&mut self, pane: u64, block: u32, event: &str, seed: Option<&LensSeed>) {
+		if !self.lenses.contains_key(&(pane, block)) {
+			let Some(seed) = seed else {
+				tracing::debug!(plugin = self.plugin, pane, block, "lens event without state or seed");
+				return;
+			};
+			self.rehydrate(pane, block, seed);
+		}
+		let used = self.stamp();
+		let Some(l) = self.lenses.get_mut(&(pane, block)) else {
+			return;
+		};
+		l.used = used;
+		let (lens, def, state, cx) = (l.lens.clone(), l.def.clone(), l.state.clone(), l.cx.clone());
+		let ev = match serde_json::from_str::<Json>(event) {
+			Ok(json) => from_json(self.vm.lua(), &json),
+			Err(error) => {
+				tracing::debug!(plugin = self.plugin, %error, "malformed lens event");
+				return;
+			},
+		};
+		let Ok(ev) = ev else {
+			return;
+		};
+		if let Ok(f) = def.get::<Function>("event") {
+			let _: Option<()> =
+				self.call(&format!("{lens}.event"), Target::Pane(pane), &f, (state, ev, cx));
+		}
+		self.lens_view(pane, block);
+	}
+
+	/// Re-runs the lens claiming `seed`'s command over its raw output.
+	fn rehydrate(&mut self, pane: u64, block: u32, seed: &LensSeed) {
+		let invocation = Invocation { line: &seed.line, typed: &seed.typed, cwd: None };
+		let Some(cmd) = Command::parse(&invocation) else {
+			return;
+		};
+		let Some(claim) = self.claims.claim(&cmd) else {
+			return;
+		};
+		let lens = claim.split_once('.').map_or(claim.as_str(), |(_, l)| l);
+		let mut run = LensRun::new(lens, &invocation, &cmd);
+		run.cwd.clone_from(&seed.cwd);
+		self.lens_open(pane, block, &run);
+		for line in stencil_term::output_lines(&seed.raw, seed.cols) {
+			self.lens_line(pane, block, &line);
+		}
+		if let Some(exit) = seed.exit {
+			let Some(l) = self.lenses.get(&(pane, block)) else {
+				return;
+			};
+			let (def, state) = (l.def.clone(), l.state.clone());
+			if let Ok(f) = def.get::<Function>("finish") {
+				let _: Option<()> =
+					self.call(&format!("{lens}.finish"), Target::Pane(pane), &f, (state, exit));
+			}
+		}
+		if let Some(l) = self.lenses.get_mut(&(pane, block)) {
+			l.finished = true;
+			l.pending = false;
+		}
+	}
+
+	/// Sends the view of the capture in block `block` of `pane`.
+	fn lens_view(&mut self, pane: u64, block: u32) {
+		let Some(l) = self.lenses.get_mut(&(pane, block)) else {
+			return;
+		};
+		l.last = Instant::now();
+		l.pending = false;
+		let (lens, def, state) = (l.lens.clone(), l.def.clone(), l.state.clone());
+		let Ok(f) = def.get::<Function>("view") else {
+			return;
+		};
+		let hook = format!("{lens}.view");
+		let Some(value) = self.call::<Value>(&hook, Target::Pane(pane), &f, state) else {
+			return;
+		};
+		let view = match &value {
+			Value::Nil => None,
+			value => match to_json(value) {
+				Ok(json) => Some(json),
+				Err(error) => {
+					self.bad_value(&hook, &error.to_string(), Target::Pane(pane));
+					return;
+				},
+			},
+		};
+		self.out.push(Out::LensView { pane, block, view });
+	}
+
+	/// When the next coalesced lens view is due.
+	fn lens_deadline(&self) -> Option<Instant> {
+		self
+			.lenses
+			.values()
+			.filter(|l| l.pending && !l.finished)
+			.map(|l| l.last + LENS_TICK)
+			.min()
+	}
+
+	/// Sends the views of running captures whose tick came.
+	fn tick_lenses(&mut self) {
+		let now = Instant::now();
+		let due: Vec<(u64, u32)> = self
+			.lenses
+			.iter()
+			.filter(|(_, l)| l.pending && !l.finished && now >= l.last + LENS_TICK)
+			.map(|(k, _)| *k)
+			.collect();
+		for (pane, block) in due {
+			self.lens_view(pane, block);
+		}
+	}
+
+	/// Runs the `tern.on` handlers of `event`.
+	fn hook(&self, event: &HostEvent) {
+		let handlers = self.host.handlers(event.name());
+		if handlers.is_empty() {
+			return;
+		}
+		let target = Target::Pane(event.pane());
+		let lua = self.vm.lua();
+		let made = (|| {
+			let cx = lua.create_userdata(EffectCx { target, host: Rc::clone(&self.host) })?;
+			Ok::<_, mlua::Error>((event_table(lua, event)?, cx))
+		})();
+		let Ok((table, cx)) = made else {
+			return;
+		};
+		for f in handlers {
+			let _: Option<()> = self.call(event.name(), target, &f, (table.clone(), cx.clone()));
+		}
+	}
+
+	/// Runs the `spawn` filters on `spec` and replies with the result.
+	fn spawn(&self, mut spec: SpawnSpec, reply: &Sender<SpawnSpec>) {
+		for f in self.host.handlers("spawn") {
+			let Ok(table) = spec_table(self.vm.lua(), &spec) else {
+				break;
+			};
+			match self.call::<Value>("spawn", Target::All, &f, table) {
+				Some(Value::Table(t)) => match spec_from(&t, &spec) {
+					Ok(filtered) => spec = filtered,
+					Err(error) => self.bad_value("spawn", &error.to_string(), Target::All),
+				},
+				Some(Value::Nil) | None => {},
+				Some(other) => self.bad_value(
+					"spawn",
+					&format!("spawn must return a spec table or nil, got {}", other.type_name()),
+					Target::All,
+				),
+			}
+		}
+		let _ = reply.send(spec);
+	}
+
+	/// Applies queued `cx` requests and hands the step's outputs over.
+	fn flush(&mut self) {
+		for _ in 0..QUEUE_ROUNDS {
+			let cmds = std::mem::take(&mut *self.host.queue.borrow_mut());
+			if cmds.is_empty() {
+				break;
+			}
+			for cmd in cmds {
+				self.apply(cmd);
+			}
+		}
+		let left = std::mem::take(&mut *self.host.queue.borrow_mut());
+		if !left.is_empty() {
+			tracing::warn!(
+				plugin = self.plugin,
+				dropped = left.len(),
+				"plugin keeps re-rendering; requests dropped"
+			);
+		}
+		self.shared.push(std::mem::take(&mut self.out));
+	}
+
+	/// Applies one `cx` request.
+	fn apply(&mut self, cmd: Cmd) {
+		match cmd {
+			Cmd::Render(pane) => self.after(pane),
+			Cmd::Save(pane) => self.save(pane),
+			Cmd::Exit(pane, status) => {
+				if self.blocks.contains_key(&pane) {
+					self.end_block(pane, status, None);
+				}
+			},
+			Cmd::Frame(pane, ops) => {
+				if let Some(b) = self.blocks.get_mut(&pane) {
+					b.seq += 1;
+					let mut bytes = Vec::new();
+					block::frame(&mut bytes, b.seq, ops);
+					self.out.push(Out::PaneBytes { pane, bytes });
+				}
+			},
+			Cmd::Blob { pane, id, mime, data } => {
+				if self.blocks.contains_key(&pane) {
+					let mut bytes = Vec::new();
+					block::blob(&mut bytes, &id, &mime, &data);
+					self.out.push(Out::PaneBytes { pane, bytes });
+				}
+			},
+			Cmd::Effect(to, effect) => match self.out.last_mut() {
+				Some(Out::Effects { to: last, effects }) if *last == to => effects.push(effect),
+				_ => self.out.push(Out::Effects { to, effects: vec![effect] }),
+			},
+			Cmd::Write(pane, bytes) => self.out.push(Out::PaneWrite { pane, bytes }),
+		}
+	}
+}
+
+/// `key` as `{name, text?, ctrl, alt, shift, meta}`.
+fn key_table(lua: &Lua, key: &Key) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	t.set("name", key.name.as_str())?;
+	t.set("text", key.text.as_deref())?;
+	t.set("ctrl", key.ctrl)?;
+	t.set("alt", key.alt)?;
+	t.set("shift", key.shift)?;
+	t.set("meta", key.meta)?;
+	Ok(t)
+}
+
+/// `line` as `{text, links = {{from, to, href}}}` (1-based, inclusive byte
+/// offsets).
+fn line_table(lua: &Lua, line: &OutputLine) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	t.set("text", line.text.as_str())?;
+	let links = lua.create_table()?;
+	for (range, href) in &line.links {
+		let l = lua.create_table()?;
+		l.set("from", range.start + 1)?;
+		l.set("to", range.end)?;
+		l.set("href", href.as_str())?;
+		links.raw_push(l)?;
+	}
+	links.set_metatable(Some(lua.array_metatable()))?;
+	t.set("links", links)?;
+	Ok(t)
+}
+
+/// `event`'s payload table.
+fn event_table(lua: &Lua, event: &HostEvent) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	t.set("pane", event.pane())?;
+	match event {
+		HostEvent::CommandStarted { line, cwd, .. } => {
+			t.set("line", line.as_str())?;
+			t.set("cwd", cwd.as_deref())?;
+		},
+		HostEvent::CommandFinished { line, status, took_ms, .. } => {
+			t.set("line", line.as_str())?;
+			t.set("status", *status)?;
+			t.set("took_ms", *took_ms)?;
+		},
+		HostEvent::Cwd { path, .. } => t.set("path", path.as_str())?,
+		HostEvent::Title { title, .. } => t.set("title", title.as_str())?,
+		HostEvent::PaneExited { status, .. } => t.set("status", *status)?,
+	}
+	Ok(t)
+}
+
+/// `spec` as `{program, args, cwd?, env = {NAME = value}}`.
+fn spec_table(lua: &Lua, spec: &SpawnSpec) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	t.set("program", spec.program.as_str())?;
+	t.set("args", from_json(lua, &Json::from(spec.args.clone()))?)?;
+	t.set("cwd", spec.cwd.as_deref())?;
+	let env = lua.create_table()?;
+	for (k, v) in &spec.env {
+		env.set(k.as_str(), v.as_str())?;
+	}
+	t.set("env", env)?;
+	Ok(t)
+}
+
+/// The spec a `spawn` filter returned: variables keep `old`'s order, new ones
+/// follow sorted.
+fn spec_from(t: &Table, old: &SpawnSpec) -> mlua::Result<SpawnSpec> {
+	let program: Option<String> = t.get("program")?;
+	let args: Option<Vec<String>> = t.get("args")?;
+	let cwd: Option<String> = t.get("cwd")?;
+	let mut vars: HashMap<String, String> = HashMap::new();
+	if let Some(env) = t.get::<Option<Table>>("env")? {
+		for pair in env.pairs::<String, String>() {
+			let (k, v) = pair?;
+			vars.insert(k, v);
+		}
+	}
+	let mut env: Vec<(String, String)> = old
+		.env
+		.iter()
+		.filter_map(|(k, _)| vars.remove(k).map(|v| (k.clone(), v)))
+		.collect();
+	let mut added: Vec<(String, String)> = vars.into_iter().collect();
+	added.sort();
+	env.extend(added);
+	Ok(SpawnSpec {
+		program: program.unwrap_or_else(|| old.program.clone()),
+		args: args.unwrap_or_else(|| old.args.clone()),
+		cwd,
+		env,
+	})
+}

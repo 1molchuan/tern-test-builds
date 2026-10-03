@@ -4,7 +4,11 @@
 
 use stencil_window::{Action, Menu};
 
-use super::{Tern, file::Where, input, ops};
+use super::{
+	Tern,
+	file::{FileRef, Where},
+	input, ops,
+};
 use crate::{
 	filetree::{self, RootKey},
 	session::hosts,
@@ -84,6 +88,13 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 				.item(act("files.open_tab", "Open in New Tab", "Alt+CmdOrCtrl+Enter", true));
 			if local {
 				m = m.item(act("files.open_default", "Open with Default App", "", true));
+			}
+			let file = rows.first().and_then(|&i| super::row_path(app, i));
+			let openers = file.map_or_else(Vec::new, |(host, path, _)| {
+				super::file::openers(app, &FileRef { host, path })
+			});
+			for (i, (_, title)) in openers.into_iter().enumerate() {
+				m = m.item(act(&format!("files.open_with.{i}"), &format!("Open with {title}"), "", true));
 			}
 			m = m
 				.separator()
@@ -214,6 +225,13 @@ pub fn action(app: &mut Tern, id: &str) -> bool {
 		return false;
 	};
 	let cursor = input::cursor(app);
+	if let Some(i) = name.strip_prefix("open_with.") {
+		let file = cursor.and_then(|i| super::row_path(app, i));
+		if let (Some((host, path, false)), Ok(i)) = (file, i.parse::<usize>()) {
+			super::file::open_with(app, &FileRef { host, path }, i);
+		}
+		return true;
+	}
 	match name {
 		"open" => input::open_selection(app, Where::Default, true),
 		"open_beside" => input::open_selection(app, Where::Beside, true),

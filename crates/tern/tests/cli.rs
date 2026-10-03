@@ -3,7 +3,8 @@
 //! events` and `tern open` against a real `tern daemon` on a temporary
 //! socket, with a stand-in window that publishes a structure and adopts the
 //! ones the commands publish, and with a real window session that must show
-//! what the commands add and keep it when it publishes again.
+//! what the commands add and keep it when it publishes again; and `tern
+//! plugin` on a temporary plugins directory with no daemon.
 #![cfg(unix)]
 
 use std::{
@@ -218,6 +219,7 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 		theme:     None,
 		keep_open: false,
 		prompt:    None,
+		plugin:    None,
 	});
 	window.publish(
 		json!({
@@ -538,4 +540,108 @@ fn open_wait_shows_files_beside_the_block_and_returns_once_they_close() {
 	std::fs::write(&message, "Fix the frobnicator\n").expect("the save");
 	session.close_pane(saved);
 	assert_eq!(frames_until_exit(&mut session, &mut wait), Some(0), "saved, then closed");
+}
+
+/// `tern plugin ARGS…` with Tern's config (and so its plugins directory)
+/// in `config`, run there, and no daemon.
+fn plugin(config: &Path, args: &[&str]) -> Output {
+	let socket = config.join("no-daemon.sock");
+	command(&socket, &[&["plugin"], args].concat())
+		.env("TERN_CONFIG_DIR", config)
+		.current_dir(config)
+		.output()
+		.expect("tern plugin runs")
+}
+
+/// What `tern plugin ARGS…` printed, asserting it succeeded.
+fn plugin_ok(config: &Path, args: &[&str]) -> String {
+	let output = plugin(config, args);
+	assert!(
+		output.status.success(),
+		"tern plugin {args:?} failed ({}): {}",
+		output.status,
+		String::from_utf8_lossy(&output.stderr)
+	);
+	String::from_utf8(output.stdout).expect("UTF-8 output")
+}
+
+/// What failed `tern plugin ARGS…` said.
+fn plugin_err(config: &Path, args: &[&str]) -> String {
+	let output = plugin(config, args);
+	assert_eq!(output.status.code(), Some(1), "tern plugin {args:?} fails");
+	String::from_utf8(output.stderr).expect("UTF-8 output")
+}
+
+#[test]
+fn plugin_commands_install_list_link_and_remove_packages() {
+	let config = tempfile::tempdir().expect("tmp");
+	let config = std::fs::canonicalize(config.path()).expect("canonical");
+	let plugins = config.join("plugins");
+	let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/fixtures/hello");
+	let fixture = std::fs::canonicalize(fixture).expect("the fixture");
+	let source = fixture.to_str().expect("UTF-8");
+	let line = "hello 0.1.0 Hello — 1 blocks, 1 lenses, window  ready";
+
+	assert_eq!(plugin_ok(&config, &["dir"]).trim(), plugins.to_str().expect("UTF-8"));
+	assert_eq!(plugin_ok(&config, &["list"]).trim(), "no plugins");
+	assert!(plugin_err(&config, &["reload"]).contains("no daemon running"));
+
+	// Installed: a copy, listed from the directory with no daemon to ask.
+	let installed = plugin_ok(&config, &["install", source]);
+	let copy = plugins.join("hello");
+	assert_eq!(
+		installed,
+		format!(
+			"installed hello 0.1.0 → {}\nno daemon running; changes apply at next start\n",
+			copy.display()
+		)
+	);
+	assert!(copy.join("plugin.toml").is_file());
+	assert_eq!(plugin_ok(&config, &["list"]).trim(), line);
+	let listed = json_of_plugin(&config);
+	assert_eq!(listed["plugins"][0]["id"], "hello");
+	assert_eq!(listed["plugins"][0]["status"], "ready");
+
+	// Again only with --force, which replaces the copy.
+	assert!(plugin_err(&config, &["install", source]).contains("already installed"));
+	std::fs::write(copy.join("stale"), "").expect("write");
+	plugin_ok(&config, &["install", "--force", source]);
+	assert!(copy.join("plugin.toml").is_file());
+	assert!(!copy.join("stale").exists(), "--force replaces the copy");
+
+	let removed = plugin_ok(&config, &["remove", "hello"]);
+	assert!(removed.starts_with("removed hello"), "{removed}");
+	assert!(!copy.exists());
+	assert_eq!(plugin_ok(&config, &["list"]).trim(), "no plugins");
+	assert!(plugin_err(&config, &["remove", "hello"]).contains("no plugin hello"));
+
+	// Linked: a .path file naming the package where it is.
+	let linked = plugin_ok(&config, &["link", source]);
+	assert!(linked.starts_with(&format!("linked hello 0.1.0 → {source}\n")), "{linked}");
+	let link = plugins.join("hello.path");
+	assert_eq!(std::fs::read_to_string(&link).expect("the link").trim(), source);
+	assert_eq!(plugin_ok(&config, &["list"]).trim(), line);
+	assert!(plugin_err(&config, &["remove", "hello"]).contains("linked; use unlink"));
+	assert!(plugin_err(&config, &["install", source]).contains("already installed"));
+	let unlinked = plugin_ok(&config, &["unlink", "hello"]);
+	assert!(unlinked.starts_with("unlinked hello"), "{unlinked}");
+	assert!(!link.exists());
+	assert!(fixture.join("plugin.toml").is_file(), "unlink leaves the package");
+	assert!(plugin_err(&config, &["unlink", "hello"]).contains("no plugin hello"));
+
+	// Not a plugin.
+	let empty = config.join("empty");
+	std::fs::create_dir(&empty).expect("mkdir");
+	assert!(plugin_err(&config, &["install", "empty"]).contains("is not a plugin"));
+
+	let types = plugin_ok(&config, &["types", "types"]);
+	let file = config.join("types/tern.d.luau");
+	assert_eq!(types.trim(), format!("wrote {}", file.display()));
+	assert_eq!(std::fs::read_to_string(file).expect("the types"), stencil_plugins::TYPES);
+}
+
+/// `tern plugin list --json` in `config`, parsed.
+fn json_of_plugin(config: &Path) -> Value {
+	let text = plugin_ok(config, &["list", "--json"]);
+	serde_json::from_str(&text).unwrap_or_else(|e| panic!("no JSON ({e}): {text}"))
 }

@@ -885,6 +885,11 @@ pub struct Settings {
 	/// Recognized commands (git, ls, cargo, docker…) show their output as
 	/// native blocks, the raw output one toggle away; off, they print cells.
 	pub command_lenses:       bool,
+	/// Plugins under `<config>/plugins` (`crates/tern/PLUGINS.md`) load on
+	/// this machine; off, none does.
+	pub plugins:              bool,
+	/// Plugin ids that stay unloaded while [`Self::plugins`] is on.
+	pub plugins_disabled:     Vec<String>,
 	/// The shell's Tab completions show in a native popover at the cursor
 	/// (the shell still decides what completes); off, the shell lists them.
 	pub native_completion:    bool,
@@ -1158,6 +1163,8 @@ impl Default for Settings {
 			density: Density::default(),
 			native_surfaces: true,
 			command_lenses: true,
+			plugins: true,
+			plugins_disabled: Vec::new(),
 			native_completion: true,
 			native_editing: true,
 			program_colors: true,

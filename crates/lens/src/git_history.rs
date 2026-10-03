@@ -1306,7 +1306,7 @@ mod tests {
 			("git blame -L 1,40 Cargo.toml", "git.blame"),
 			("git shortlog -sn", "git.shortlog"),
 		] {
-			assert_eq!(lens(line).map(|l| l.id()), Some(id), "{line}");
+			assert_eq!(lens(line).map(|l| l.id().to_owned()).as_deref(), Some(id), "{line}");
 		}
 	}
 

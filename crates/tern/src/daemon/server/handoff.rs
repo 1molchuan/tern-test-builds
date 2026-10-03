@@ -10,7 +10,9 @@
 //! connections included: they reconnect to the same socket), and leaves
 //! the rest in a handoff file beside its state file ([`Handoff`]), which
 //! the new image's command line names (`tern daemon --handoff PATH`) and
-//! [`take`] reads back.
+//! [`take`] reads back. Plugin blocks have no pseudoterminal: the plugins
+//! stop before the `exec`, and the new image starts each block again from
+//! the state it saved last, as a restore does.
 
 use std::{
 	collections::HashMap,
@@ -20,10 +22,11 @@ use std::{
 	},
 	path::{Path, PathBuf},
 	process::Command,
+	sync::Arc,
 	time::Instant,
 };
 
-use stencil_term::{Screen, Terminal};
+use stencil_term::{Lenses, Screen, Terminal};
 
 use super::{Daemon, Pane};
 use crate::{
@@ -44,7 +47,9 @@ impl Daemon {
 		let Some(path) = self.store.handoff() else {
 			return String::from("no directory for the daemon's state");
 		};
-		// What the programs wrote so far goes on their screens first.
+		// The plugins stop with their blocks' state saved; what the programs
+		// wrote so far goes on their screens first.
+		self.stop_plugins();
 		let ids: Vec<u64> = self.panes.keys().copied().collect();
 		for id in ids {
 			self.output(id);
@@ -64,7 +69,7 @@ impl Daemon {
 		let mut snapshot = self.snapshot(usize::MAX);
 		snapshot
 			.panes
-			.retain(|s| panes.iter().any(|h| h.pane == s.pane));
+			.retain(|s| s.plugin.is_some() || panes.iter().any(|h| h.pane == s.pane));
 		// A new image that cannot read the handoff restores this instead,
 		// as after a crash.
 		if let Some(saved) = self.state() {
@@ -79,6 +84,7 @@ impl Daemon {
 			scrollback: u64::try_from(self.scrollback).unwrap_or(u64::MAX),
 		};
 		if let Err(error) = state::write(&path, &handoff.encode()) {
+			self.restart_plugins();
 			return format!("cannot write the handoff: {error}");
 		}
 		let kept: Vec<RawFd> = [lock, listener]
@@ -102,13 +108,15 @@ impl Daemon {
 		// Still this image: as it was.
 		let _ = set_fd_flags(&kept, libc::FD_CLOEXEC);
 		let _ = std::fs::remove_file(&path);
+		self.restart_plugins();
 		error
 	}
 
 	/// Takes over what the image before the `exec` that started this one
 	/// handed over ([`Daemon::hand_over`]): its structure and settings,
 	/// and every pane's program and pseudoterminal with its screen and
-	/// scrollback, running on.
+	/// scrollback, running on; each plugin block starts again from the
+	/// state it saved last.
 	pub(super) fn take_over(&mut self, handoff: Handoff) {
 		let Handoff { state, panes, scrollback, .. } = handoff;
 		tracing::info!(count = panes.len(), "taking over daemon panes");
@@ -121,14 +129,29 @@ impl Daemon {
 		self.scrollback = usize::try_from(scrollback).unwrap_or(usize::MAX);
 		self.layouts = state.layouts;
 		let mut held: HashMap<u64, HandoffPane> = panes.into_iter().map(|p| (p.pane, p)).collect();
+		// A block goes back to the window key whose structure names it.
+		let owners: HashMap<u64, String> = self
+			.layouts
+			.iter()
+			.flat_map(|(window, layout)| {
+				super::pane_ids(layout)
+					.into_iter()
+					.map(|id| (id, window.clone()))
+			})
+			.collect();
 		for saved in state.panes {
+			if saved.plugin.is_some() {
+				let window = owners.get(&saved.pane).cloned().unwrap_or_default();
+				self.restore_block(saved, window);
+				continue;
+			}
 			let Some(pane) = held.remove(&saved.pane) else {
 				continue;
 			};
 			// SAFETY: the image before handed this descriptor over, open;
 			// nothing else in this one owns it.
 			let master = unsafe { OwnedFd::from_raw_fd(pane.master) };
-			let screen = self.screen_of(&saved);
+			let screen = self.screen_of(&saved, self.lenses_for(saved.pane));
 			let term = match Terminal::adopt(master, pane.pid, saved.exited, screen) {
 				Ok(term) => term,
 				Err(error) => {
@@ -151,6 +174,9 @@ impl Daemon {
 				window: pane.window,
 				omp: saved.omp_session_file,
 				resume: None,
+				plugin: None,
+				inbox: None,
+				running: None,
 			});
 		}
 		// A descriptor no saved pane names (none should) closes.
@@ -161,9 +187,10 @@ impl Daemon {
 		self.tell_notes();
 	}
 
-	/// Pane `saved`'s screen and scrollback as they were.
-	fn screen_of(&self, saved: &PaneState) -> Screen {
-		let config = profile::config(self.theme, self.scrollback);
+	/// Pane `saved`'s screen and scrollback as they were, its commands read
+	/// by `lenses` (the pane's: the same rules as before the handoff).
+	fn screen_of(&self, saved: &PaneState, lenses: Arc<dyn Lenses>) -> Screen {
+		let config = profile::config(self.theme, self.scrollback, lenses);
 		let mut screen = Screen::restore(&saved.screen, config.clone()).unwrap_or_else(|_| {
 			tracing::warn!(id = saved.pane, "cannot read a handed-over screen");
 			Screen::with_config(saved.cols, saved.rows, config)

@@ -30,6 +30,10 @@ const PAM_DEBIAN: &str = include_str!("../../../dist/pam.d/tern-debian");
 const PAM_REDHAT: &str = include_str!("../../../dist/pam.d/tern-redhat");
 /// The deny-all policy with commented examples.
 const ACCESS: &str = include_str!("../../../dist/access.toml");
+/// The systemd unit's name (`tern remote update` restarts it).
+pub(super) const SYSTEMD_UNIT: &str = "tern-remote.service";
+/// The launchd daemon's label (`tern remote update` restarts it).
+pub(super) const LAUNCHD_LABEL: &str = "so.stencil.tern.remote";
 
 /// One file to install.
 struct File {
@@ -141,12 +145,11 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		prefix.join("etc/tern/access.toml").display()
 	);
 	if cfg!(target_os = "macos") {
-		println!(
-			"  sudo launchctl bootstrap system /Library/LaunchDaemons/so.stencil.tern.remote.plist"
-		);
+		println!("  sudo launchctl bootstrap system /Library/LaunchDaemons/{LAUNCHD_LABEL}.plist");
 	} else {
-		println!("  sudo systemctl daemon-reload && sudo systemctl enable --now tern-remote");
+		println!("  sudo systemctl daemon-reload && sudo systemctl enable --now {SYSTEMD_UNIT}");
 	}
+	println!("Later, `sudo tern remote update` brings it to the newest build.");
 	ExitCode::SUCCESS
 }
 

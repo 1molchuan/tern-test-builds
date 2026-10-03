@@ -14,7 +14,9 @@ publish = false
 authors = ["Stencil Labs, Inc."]
 
 # All dependency versions and feature unions live here; member crates use
-# `dep.workspace = true` and never select dependency features locally.
+# `dep.workspace = true` and never select dependency features locally. The
+# one exception: stencil-plugins adds mlua's `luau-jit` on desktop targets
+# (see `mlua` below).
 [workspace.dependencies]
 # Workspace crates.
 stencil-app = { path = "crates/app" }
@@ -37,6 +39,7 @@ stencil-markdown = { path = "crates/markdown" }
 stencil-math = { path = "crates/math" }
 stencil-notebook = { path = "crates/notebook" }
 stencil-platform = { path = "crates/platform" }
+stencil-plugins = { path = "crates/plugins" }
 stencil-procs = { path = "crates/procs" }
 stencil-screen = { path = "crates/screen" }
 stencil-sqlite = { path = "crates/sqlite" }
@@ -138,6 +141,9 @@ lz4_flex = { version = "0.11.6", default-features = false, features = ["std", "c
 # (already in the tree).
 memchr = "2.8.3"
 merman = { version = "0.8.0-alpha.6", default-features = false, features = ["svg"] }
+# stencil-plugins: the Luau VM Tern plugins run in. stencil-plugins adds
+# `luau-jit` on desktop targets only (iOS forbids JIT; no VM on wasm32).
+mlua = { version = "0.12", default-features = false, features = ["luau", "serde"] }
 # stencil-term: zlib payloads of the kitty graphics and file transfer
 # protocols; stencil-image: Deflate-compressed TIFF strips.
 miniz_oxide = "0.9.1"

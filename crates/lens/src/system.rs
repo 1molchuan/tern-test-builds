@@ -1884,7 +1884,7 @@ mod tests {
 
 	#[test]
 	fn pgrep_needs_names_and_reads_full_lines() {
-		assert_eq!(testing::recognize("pgrep zsh"), None);
+		assert_eq!(testing::recognize("pgrep zsh").as_deref(), None);
 		let v = run("pgrep -a zsh", include_str!("../tests/fixtures/system/pgrep_a.txt"));
 		assert_eq!(cell(&v, 0, "COMMAND").0, "/bin/zsh --login");
 		let v = run("pgrep -l zsh", include_str!("../tests/fixtures/system/pgrep_l.txt"));
@@ -2001,7 +2001,7 @@ mod tests {
 			.filter_map(|b| b["p"]["text"].as_str())
 			.collect();
 		assert!(badges.iter().any(|b| b.contains("LISTEN 5")), "{badges:?}");
-		assert_eq!(testing::recognize("netstat -rn"), None);
+		assert_eq!(testing::recognize("netstat -rn").as_deref(), None);
 	}
 
 	#[test]
@@ -2032,7 +2032,7 @@ mod tests {
 		assert_eq!(cell(&v, 8, "Remote").0, "192.168.10.173:49153");
 		assert_eq!(cell(&v, 8, "State").1, "success");
 		assert_eq!(cell(&v, 9, "Proto").0, "UDP4");
-		assert_eq!(testing::recognize("lsof +D /tmp"), None);
+		assert_eq!(testing::recognize("lsof +D /tmp").as_deref(), None);
 	}
 
 	#[test]
@@ -2065,7 +2065,7 @@ mod tests {
 
 	#[test]
 	fn info_reads_uname_and_key_value_tools() {
-		assert_eq!(testing::recognize("uname"), None);
+		assert_eq!(testing::recognize("uname").as_deref(), None);
 		let v = run("uname -a", include_str!("../tests/fixtures/system/uname_mac.txt"));
 		let all = text(&v);
 		assert!(all.contains("Machinearm64"));
@@ -2095,7 +2095,7 @@ mod tests {
 
 	#[test]
 	fn cal_marks_today_from_inverse_video() {
-		assert_eq!(testing::recognize("date"), None);
+		assert_eq!(testing::recognize("date").as_deref(), None);
 		let v = run("cal", include_str!("../tests/fixtures/system/cal.txt"));
 		assert_eq!(rows(&v).len(), 5);
 		assert_eq!(cell(&v, 4, "We"), ("30".to_owned(), "accent strong"));
@@ -2124,7 +2124,7 @@ mod tests {
 		let names: Vec<String> = find(sections[0], "text").iter().map(|t| text(t)).collect();
 		assert_eq!(names[..6], ["abseil", "actionlint", "ada-url", "agg", "aom", "asciinema"]);
 		assert_eq!(text(&sections[1]["p"]["head"]), "Casks  7");
-		assert_eq!(testing::recognize("brew list git"), None);
+		assert_eq!(testing::recognize("brew list git").as_deref(), None);
 		let v = run("brew search rip", include_str!("../tests/fixtures/system/brew_search.txt"));
 		assert_eq!(find(&v, "section").len(), 2);
 	}

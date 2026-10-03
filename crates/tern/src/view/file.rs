@@ -1,8 +1,10 @@
 //! File blocks in the window: opening files and the window side of the file
 //! service.
 //!
-//! The one way to open a file is [`open`] (every entry point goes through it),
-//! then what follows a file the tree renamed or trashed ([`moved`],
+//! The one way to open a file is [`open`] (every entry point goes through it;
+//! the ones a person starts go through [`open_from`] first, where plugins'
+//! `tern.route.open` handlers may claim it), then what follows a file the
+//! tree renamed or trashed ([`moved`],
 //! [`removed`]). The file service side: which document each block shows,
 //! loading it from its host's file hub
 //! ([`crate::files`]), forwarding edits, saves and closes, and the states the
@@ -42,6 +44,7 @@ use crate::{
 		client::{self, FileEvent, Origin},
 		wire,
 	},
+	plugins::{self, Decision, OpenRequest},
 	session::{Pane, hosts::HostId},
 	settings::AutoSave,
 };
@@ -289,6 +292,65 @@ impl Doc {
 	}
 }
 
+/// Opens `open` for `origin` (a person asked: the palette, the Files pane, a
+/// drop, a link, the system, `tern open`, a menu): the plugins'
+/// `tern.route.open` handlers decide first (a plugin block, a URL, another
+/// path, or nothing more), else [`open`]. Returns the block showing it, if
+/// one does.
+pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Option<u64> {
+	open.file.path = resolve(app, &open.file);
+	let request = OpenRequest {
+		path: open.file.path.to_string_lossy().into_owned(),
+		line: open.line,
+		col: open.col,
+		host: app.session.host(open.file.host).map(|h| h.name.clone()).unwrap_or_default(),
+		how: String::from(how_name(open.how)),
+		origin,
+	};
+	match plugins::route_open(app, &request) {
+		None => {},
+		Some(Decision::Block { kind, args }) => {
+			let dir = (open.file.host == app.session.current_host())
+				.then(|| open.file.path.parent().map(Path::to_path_buf))
+				.flatten();
+			let id = app.session.new_plugin_block(&kind, args, dir, open.how);
+			if id.is_none() {
+				tracing::warn!(kind, path = %open.file.path.display(), "no plugin block type for a routed open");
+			}
+			app.render();
+			return id;
+		},
+		Some(Decision::Url(url)) => {
+			let focus = app.session.focus_id().unwrap_or_default();
+			if !super::routed_link(app, focus, &url, Modifiers::default()) {
+				super::follow_link(app, focus, &url, Modifiers::default(), false);
+			}
+			return None;
+		},
+		Some(Decision::Path { path, how }) => {
+			open.file.path = PathBuf::from(path);
+			if let Some(how) = how.and_then(|h| plugins::how(&h, app.session.focus_id())) {
+				open.how = how;
+			}
+		},
+		Some(Decision::Handled) => return None,
+	}
+	self::open(app, open)
+}
+
+/// The `how` name (`req.how` of `tern.route.open`) of `how`.
+const fn how_name(how: Where) -> &'static str {
+	match how {
+		Where::Default => "default",
+		Where::Preview => "preview",
+		Where::Beside => "beside",
+		Where::Below => "below",
+		Where::Split(..) => "split",
+		Where::Tab => "tab",
+		Where::Replace(_) => "replace",
+	}
+}
+
 /// Opens `open.file` per `open.how`; returns the block showing it (`None`
 /// when its host is not attached, or it is a directory, which the file
 /// tree shows instead).
@@ -387,7 +449,7 @@ pub fn open_files(app: &mut Tern, paths: &[PathBuf]) {
 			app.session.new_tab_in(path.clone());
 			continue;
 		}
-		open(app, Open::new(FileRef::local(path.clone()), Where::Tab));
+		open_from(app, Open::new(FileRef::local(path.clone()), Where::Tab), plugins::Origin::System);
 	}
 	app.render();
 }
@@ -2264,7 +2326,16 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				.stage
 				.file(id)
 				.map(|v| v.more_entries(text.as_ref().map(|t| t.borrow()).as_deref()));
-			rows(id, entries.unwrap_or_default())
+			let menu = rows(id, entries.unwrap_or_default());
+			let file = app.session.pane(id).and_then(Pane::file).map(|b| b.file.clone());
+			let openers = file.map(|f| openers(app, &f)).unwrap_or_default();
+			if openers.is_empty() {
+				menu
+			} else {
+				openers.into_iter().enumerate().fold(menu.separator(), |m, (i, (_, title))| {
+					m.item(Action::new(format!("file.{id}.open_with.{i}"), format!("Open with {title}")))
+				})
+			}
 		},
 		MenuContext::Encoding => rows(id, encoding_entries(stored.map(|m| m.encoding))),
 		MenuContext::LineEndings => rows(id, line_ending_entries(stored.map(|m| m.eol))),
@@ -2341,6 +2412,38 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	app.bar.popup(menu, x, y);
 }
 
+/// The plugin block types that open `file` ("Open with <title>"), as
+/// (kind, title): those of the Ready plugins on its host whose `files`
+/// globs match its name. None for a file on a host other than the current
+/// space's, where the block would start.
+pub(super) fn openers(app: &Tern, file: &FileRef) -> Vec<(String, String)> {
+	if file.host != app.session.current_host() {
+		return Vec::new();
+	}
+	let Some(name) = file.path.file_name().map(|n| n.to_string_lossy()) else {
+		return Vec::new();
+	};
+	app.session.host(file.host).map_or_else(Vec::new, |h| {
+		h.catalog
+			.openers(&name)
+			.into_iter()
+			.map(|(entry, block)| (format!("{}.{}", entry.id, block.id), block.title.clone()))
+			.collect()
+	})
+}
+
+/// Opens `file` in its `i`th [`openers`] block type, beside the focused
+/// pane in the file's folder (a menu's "Open with <title>").
+pub(super) fn open_with(app: &mut Tern, file: &FileRef, i: usize) {
+	let Some((kind, _)) = openers(app, file).into_iter().nth(i) else {
+		return;
+	};
+	let path = file.path.to_string_lossy().into_owned();
+	let dir = file.path.parent().map(Path::to_path_buf);
+	app.session.new_plugin_block(&kind, vec![path], dir, Where::Beside);
+	app.render();
+}
+
 /// A context command's menu id.
 const fn context_id(what: stencil_editor::ContextCommand) -> &'static str {
 	use stencil_editor::ContextCommand as C;
@@ -2406,6 +2509,12 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 		"open" => {
 			if let Some(target) = app.files.menu_target.take() {
 				EditorHost::open(app, block, &target, Modifiers::default());
+			}
+		},
+		"open_with" => {
+			let file = app.session.pane(block).and_then(Pane::file).map(|b| b.file.clone());
+			if let (Some(file), Ok(i)) = (file, arg.parse::<usize>()) {
+				open_with(app, &file, i);
 			}
 		},
 		_ => return false,
@@ -2844,13 +2953,19 @@ impl EditorHost for Tern {
 				} else {
 					Where::Replace(id)
 				};
-				open(self, Open { file, line: *line, col: *col, how });
+				open_from(self, Open { file, line: *line, col: *col, how }, plugins::Origin::Link);
 			},
-			OpenTarget::Url(url) if mods.alt => {
-				self.session.focus(id);
-				super::browser::open(self, url);
+			OpenTarget::Url(url) => {
+				if super::routed_link(self, id, url, mods) {
+					return;
+				}
+				if mods.alt {
+					self.session.focus(id);
+					super::browser::open(self, url);
+				} else {
+					self.system.open_url(url.clone());
+				}
 			},
-			OpenTarget::Url(url) => self.system.open_url(url.clone()),
 			OpenTarget::Anchor(anchor) => {
 				let Self { ui, stage, files, .. } = self;
 				if let (Some(view), Some(text)) =

@@ -13,7 +13,7 @@
 //!   serve`); `tern ctl` talks to one.
 //! - `tern daemon [--socket PATH]` runs the session daemon that keeps panes'
 //!   programs alive between windows (windows start it themselves).
-//! - `tern remote serve|install|login|trust|hosts|discover` is remoting: the
+//! - `tern remote serve|install|update|login|trust|hosts|discover` is remoting: the
 //!   network service in front of session daemons and its tools
 //!   (`stencil_tern::daemon::remote`).
 //! - `tern web serve [--listen ADDR:PORT] [--token FILE] [--assets DIR]
@@ -21,6 +21,8 @@
 //!   daemon to browsers: its wire protocol and the scripting commands as JSON,
 //!   over `WebSockets` (`stencil_tern::daemon::web`).
 //! - `tern whoami [--json]` prints the identity chain of the pane it runs in.
+//! - `tern plugin list|reload|dir|install|remove|link|unlink|types …` manages
+//!   the plugins in the plugins directory (`stencil_tern::plugins::cli`).
 //! - `tern ls|inspect|new|split|run|move|rename|focus|close|kill|wait|
 //!   keep-open|send|capture|process|events …` script the sessions through the
 //!   daemon; every window follows live (`tern ls --help`,

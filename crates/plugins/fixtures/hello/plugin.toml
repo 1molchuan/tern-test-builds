@@ -1,0 +1,18 @@
+schema = 1
+id = "hello"
+name = "Hello"
+version = "0.1.0"
+description = "The plugin fixture: a greeting lens, a counter block and a few hooks."
+icon = "sparkle"
+host = "host.luau"
+window = "window.luau"
+styles = ["hello.css"]
+
+[[blocks]]
+id = "counter"
+title = "Counter"
+files = ["*.json"]
+
+[[lenses]]
+id = "greet"
+match = ["tern-hello *"]

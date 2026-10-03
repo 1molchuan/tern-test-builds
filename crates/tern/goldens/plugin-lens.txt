@@ -1,0 +1,6 @@
+# A plugin's command lens without a daemon: the hello fixture's `greet` lens, run by the window's own plugin host, reads `tern-hello a b` into a three-column table under its Hello badge, and the plugin's global sheet (hello.css) tints the block gold.
+ready
+plugins fixtures
+feed "goldens/fixtures/plugin-lens.txt"
+plugins expect "Hello"
+shot plugin-lens

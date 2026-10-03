@@ -6,8 +6,10 @@
 //! [`ProcsBlock`]), a repository (a git block, [`GitBlock`]), a database (a
 //! SQLite block, [`SqliteBlock`]), a Jupyter notebook (a notebook block,
 //! [`NotebookBlock`]), a Markdown task file (a board block,
-//! [`BoardBlock`]), its host's display (a screen block, [`ScreenBlock`]) or
-//! a process's sampled call stacks (a profile block, [`ProfileBlock`]).
+//! [`BoardBlock`]), its host's display (a screen block, [`ScreenBlock`]),
+//! a process's sampled call stacks (a profile block, [`ProfileBlock`]) or
+//! a plugin's Lua block, which its host runs like a program
+//! ([`PluginPane`], [`plugin`]).
 //!
 //! The session owns every [`Pane`] (its [`Terminal`], what shell integration
 //! reported — working directory, running and last command — and unseen
@@ -213,6 +215,9 @@ pub struct Pane {
 	/// The note attached to it (`note:<id>`, [`Session::pane_note`]):
 	/// the structure names it, so it outlives every block showing it.
 	pub note:         Option<String>,
+	/// The plugin block it runs in place of a program ([`Body::Program`]
+	/// still: its host runs the block like a program).
+	pub plugin:       Option<PluginPane>,
 }
 
 impl Pane {
@@ -240,6 +245,7 @@ impl Pane {
 			palette: crate::themes::Heard::new(),
 			body: Body::Program,
 			note: None,
+			plugin: None,
 		}
 	}
 
@@ -270,7 +276,11 @@ impl Pane {
 	/// finished its turn is idle.
 	pub fn runs_program(&self) -> bool {
 		use program::Program;
-		if !self.body.is_program() || self.exited.is_some() || self.error.is_some() {
+		if !self.body.is_program()
+			|| self.plugin.is_some()
+			|| self.exited.is_some()
+			|| self.error.is_some()
+		{
 			return false;
 		}
 		let program = Program::of(self);
@@ -331,6 +341,24 @@ impl Pane {
 			Body::Profile(block) => return Some(&block.process),
 			Body::Program => {},
 		}
+		self
+			.program_title()
+			.or_else(|| self.plugin.as_ref().map(|p| p.title.as_str()))
+	}
+
+	/// The glyph lists of blocks show for it: its body's, or a plugin
+	/// block's own icon.
+	pub fn icon(&self) -> stencil_icons::Icon {
+		match &self.plugin {
+			Some(plugin) => {
+				stencil_surface::icons::named(&plugin.icon).unwrap_or(stencil_icons::Icon::Puzzle)
+			},
+			None => self.body.icon(),
+		}
+	}
+
+	/// [`Self::title`] of a pane running a program.
+	fn program_title(&self) -> Option<&str> {
 		let title = self.title.trim();
 		let surfaces = self
 			.term
@@ -404,6 +432,20 @@ impl Pane {
 			return dir;
 		}
 		format!("{dir} - {}", base(program))
+	}
+
+	/// The name of the program in front: the running command's, else the
+	/// block's command's, else the login shell's (`cargo`, `zsh`).
+	pub fn program_name(&self) -> String {
+		let base = |word: &str| word.rsplit('/').next().unwrap_or(word).trim_start_matches('-').to_owned();
+		let line = self
+			.running
+			.as_ref()
+			.map(|r| r.line.as_str())
+			.filter(|l| !l.is_empty())
+			.or(self.command.as_deref());
+		line.and_then(|l| l.split_whitespace().next())
+			.map_or_else(|| base(profile::shell().0), base)
 	}
 
 	/// The arguments the block's login shell runs with: none beyond the
@@ -548,6 +590,17 @@ impl TabColor {
 	}
 }
 
+/// What a pane the window's plugins open runs (`cx.layout`'s `launch`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Launch {
+	/// Where it starts (`None`: where a new tab or split would).
+	pub cwd:     Option<PathBuf>,
+	/// The command line its login shell runs (`None`: the shell).
+	pub command: Option<String>,
+	/// The plugin block it runs instead (`command` then goes unused).
+	pub block:   Option<PluginBlock>,
+}
+
 /// A toast the view shows next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toast {
@@ -609,6 +662,10 @@ pub struct Session {
 	/// Browser automation ops the daemons relayed, oldest first, for the
 	/// view to run ([`Self::take_browser_calls`]).
 	browser_calls:      Vec<web::BrowserCall>,
+	/// `tern open` requests the daemons relayed, by host, oldest first, for
+	/// the view to run ([`Self::take_relayed_opens`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	relayed_opens:      Vec<(hosts::HostId, crate::daemon::open::Incoming)>,
 	/// The window has key focus.
 	pub window_focused: bool,
 	/// The colors programs see ([`Session::set_colors`]).
@@ -700,6 +757,29 @@ pub struct Session {
 	/// (started with the first of them).
 	#[cfg(not(target_arch = "wasm32"))]
 	opens:              Option<crate::daemon::open::Listener>,
+	/// What happened since the window's plugins last heard, oldest first
+	/// ([`crate::plugins::poll`] drains it after the render).
+	pub plugin_events:  Vec<crate::plugins::Event>,
+	/// The focused pane the last [`crate::plugins::Event::Focus`] named.
+	plugin_focus:       Option<u64>,
+	/// Bumped whenever a host's plugin catalog changes (the palette's block
+	/// rows and the plugins' style sheets follow).
+	pub plugin_version: u64,
+	/// Lens views that arrived before their block ([`plugin`]), retried
+	/// on every poll for a while.
+	pending_views:      Vec<plugin::PendingView>,
+	/// What host plugins asked of the window (toasts, opens, copies), with
+	/// the pane they came from when known, oldest first
+	/// ([`Self::take_plugin_effects`]).
+	plugin_effects:     Vec<(Option<u64>, stencil_plugins::effect::Effect)>,
+	/// This machine's daemon broadcast its plugin catalog: the window's
+	/// plugins reload too ([`Self::take_window_reload`]).
+	window_reload:      bool,
+	/// The host halves of this machine's plugins, run here while no daemon
+	/// runs this machine's panes (started with the first pane that runs
+	/// here).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	plugins:            Option<plugin::Local>,
 }
 
 impl Session {
@@ -744,6 +824,8 @@ impl Session {
 			filters: NotificationFilters::default(),
 			completions: Vec::new(),
 			browser_calls: Vec::new(),
+			#[cfg(not(target_arch = "wasm32"))]
+			relayed_opens: Vec::new(),
 			window_focused: true,
 			colors: stencil_term::Theme::default(),
 			scrollback,
@@ -790,6 +872,14 @@ impl Session {
 			checkout_epoch: 0,
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: None,
+			plugin_events: Vec::new(),
+			plugin_focus: None,
+			plugin_version: 0,
+			pending_views: Vec::new(),
+			plugin_effects: Vec::new(),
+			window_reload: false,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			plugins: None,
 		};
 		session.new_tab();
 		session
@@ -864,6 +954,13 @@ impl Session {
 				self.previous_tab = self.shown_tab;
 			}
 			self.shown_tab = shown;
+		}
+		let focus = self.tab().map(|t| (t.focus, t.id));
+		if focus.map(|(pane, _)| pane) != self.plugin_focus {
+			self.plugin_focus = focus.map(|(pane, _)| pane);
+			if let Some((pane, tab)) = focus {
+				self.plugin_events.push(crate::plugins::Event::Focus { pane, tab });
+			}
 		}
 	}
 
@@ -1012,9 +1109,23 @@ impl Session {
 
 	/// [`Self::add_block`] on host `host`.
 	fn add_block_on(&mut self, host: hosts::HostId, cwd: PathBuf, command: Option<String>) -> u64 {
+		self.add_pane_on(host, cwd, command, None)
+	}
+
+	/// Adds a block on host `host` in `cwd` running `command` (`None`: the
+	/// shell), or plugin block `plugin` when given, and starts it (once the
+	/// wake exists).
+	fn add_pane_on(
+		&mut self,
+		host: hosts::HostId,
+		cwd: PathBuf,
+		command: Option<String>,
+		plugin: Option<PluginPane>,
+	) -> u64 {
 		let id = self.id_on(host);
 		tracing::debug!(id, host, path = %cwd.display(), "pane created");
-		self.panes.push(Pane::new(id, cwd, command));
+		self.panes.push(Pane { plugin, ..Pane::new(id, cwd, command) });
+		self.plugin_events.push(crate::plugins::Event::PaneCreated { pane: id });
 		if self.wake.is_some() {
 			self.start(id);
 		}
@@ -1045,6 +1156,7 @@ impl Session {
 			.iter()
 			.find(|h| h.id == host)
 			.and_then(|h| h.client.as_ref());
+		let lenses = self.host_lenses(host);
 		let unreachable = !here && daemon.is_none();
 		let name = self.host(host).map(|h| h.name.clone()).unwrap_or_default();
 		// The shell setting names a program on this machine.
@@ -1088,9 +1200,14 @@ impl Session {
 				theme: Some(Box::new(colors)),
 				keep_open: false,
 				prompt,
+				plugin: pane.plugin.as_ref().map(|p| crate::daemon::wire::PluginLaunch {
+					kind:  p.kind.clone(),
+					args:  p.args.clone(),
+					state: None,
+				}),
 			};
 			daemon.surfaces(surfaces);
-			pane.term = Some(daemon.spawn(spawn, profile::config(colors, scrollback)));
+			pane.term = Some(daemon.spawn(spawn, profile::config(colors, scrollback, lenses)));
 			pane.ended = None;
 			pane.error = None;
 			return;
@@ -1108,12 +1225,21 @@ impl Session {
 		let Some(wake) = self.wake.clone() else {
 			return;
 		};
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if let Some(plugin) = self.pane(id).and_then(|p| p.plugin.clone()) {
+			self.start_block_here(id, &plugin, cwd);
+			return;
+		}
 		let surfaces = self.surface_env;
 		let mut env = self.open_env(id);
 		env.extend(crate::settings::pane_vars(
 			self.settings.command_lenses,
 			self.settings.native_completion,
 		));
+		let (mut program, mut args, mut cwd) = (program.to_owned(), args.to_vec(), cwd.to_path_buf());
+		self.filter_spawn_here(&mut program, &mut args, &mut cwd, &mut env);
+		let lenses = self.lenses_here(id);
+		let (program, cwd) = (program.as_str(), cwd.as_path());
 		let args: Vec<&str> = args.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
 			program,
@@ -1121,7 +1247,7 @@ impl Session {
 			cwd,
 			cols: 80,
 			rows: 24,
-			config: profile::config(self.colors, self.scrollback),
+			config: profile::config(self.colors, self.scrollback, lenses),
 			shell_integration: self
 				.settings
 				.prompt()
@@ -1139,6 +1265,7 @@ impl Session {
 				pane.term = Some(term);
 				pane.ended = None;
 				pane.error = None;
+				self.sync_panes_here();
 			},
 			Err(error) => {
 				tracing::error!(id, program, error = %error, "cannot start pane program");
@@ -1157,12 +1284,109 @@ impl Session {
 	/// Opens a tab with one pane where [`Settings::new_tabs`] says: the
 	/// focused pane's directory, or home.
 	pub fn new_tab(&mut self) {
-		let cwd = match self.settings.new_tabs {
+		let cwd = self.tab_dir();
+		self.new_tab_in(cwd);
+	}
+
+	/// Where a new tab starts by [`Settings::new_tabs`]: the focused pane's
+	/// directory, or home.
+	fn tab_dir(&self) -> PathBuf {
+		match self.settings.new_tabs {
 			TabDir::Focused => self.start_dir(),
 			TabDir::Home if self.current_host() == hosts::LOCAL => self.home.clone(),
 			TabDir::Home => hosts::remote_home(),
+		}
+	}
+
+	/// Opens a tab in the current space with one pane running `launch` (in
+	/// [`Self::new_tab`]'s directory unless it names one), and makes it
+	/// active; returns the pane. `None` when `launch` names a block type its
+	/// host lacks.
+	pub fn new_tab_with(&mut self, launch: Launch) -> Option<u64> {
+		let host = hosts::host_of(self.space);
+		let plugin = match launch.block {
+			Some(b) => Some(self.plugin_pane(host, &b.kind, b.args)?),
+			None => None,
 		};
-		self.new_tab_in(cwd);
+		let cwd = launch.cwd.unwrap_or_else(|| self.tab_dir());
+		let pane = self.add_pane_on(host, cwd, launch.command, plugin);
+		self.open_split(None, pane, Axis::Row);
+		Some(pane)
+	}
+
+	/// Splits pane `target` (a `PiP`: the leaf it floats over) with a new
+	/// pane on its `dir` side running `launch` (in `target`'s directory
+	/// unless it names one), on `target`'s host; the new pane takes its
+	/// tab's focus. `None` when `target` is in no tab, or `launch` names a
+	/// block type its host lacks.
+	pub fn split_at(&mut self, target: u64, dir: Dir, launch: Launch) -> Option<u64> {
+		let target = self.pip(target).map_or(target, |p| p.owner);
+		let at = self.tab_of(target)?;
+		let cwd = match launch.cwd {
+			Some(cwd) => cwd,
+			None => self.pane(target)?.cwd.clone(),
+		};
+		let host = hosts::host_of(target);
+		let plugin = match launch.block {
+			Some(b) => Some(self.plugin_pane(host, &b.kind, b.args)?),
+			None => None,
+		};
+		let pane = self.add_pane_on(host, cwd, launch.command, plugin);
+		let split = self.id_on(host);
+		let tab = &mut self.tabs[at];
+		tab.root.insert(target, pane, split, dir);
+		tab.focus = pane;
+		tab.zoomed = false;
+		self.touch();
+		Some(pane)
+	}
+
+	/// Moves pane `pane`'s nearest divider toward `dir` by `step` (a
+	/// fraction of its split's area), every pane keeping `floor`; false
+	/// when no split on its path runs that way.
+	pub fn resize_pane(&mut self, pane: u64, dir: Dir, step: f32, floor: Floor) -> bool {
+		let Some(at) = self.tab_of(pane) else {
+			return false;
+		};
+		let moved = self.tabs[at].root.resize(pane, dir, step, floor);
+		if moved {
+			self.touch();
+		}
+		moved
+	}
+
+	/// The pane `spec` names, as `tern` scripts name blocks: an id,
+	/// `@focused`, an exact title, a title in any case, then a program
+	/// name; among several, one in the active tab first.
+	pub fn resolve(&self, spec: &str) -> Option<u64> {
+		let spec = spec.trim();
+		if spec == "@focused" {
+			return self.focus_id();
+		}
+		if let Ok(id) = spec.parse::<u64>()
+			&& self.tab_of(id).is_some()
+		{
+			return Some(id);
+		}
+		let lower = spec.to_lowercase();
+		let near = self.tab().map(Tab::blocks).unwrap_or_default();
+		let tiers: [&dyn Fn(&Pane) -> bool; 3] = [
+			&|p: &Pane| p.label() == spec,
+			&|p: &Pane| p.label().to_lowercase() == lower,
+			&|p: &Pane| p.program_name().to_lowercase() == lower,
+		];
+		for tier in tiers {
+			let found: Vec<u64> = self
+				.panes
+				.iter()
+				.filter(|p| self.tab_of(p.id).is_some() && tier(p))
+				.map(|p| p.id)
+				.collect();
+			if let Some(&first) = found.first() {
+				return Some(found.iter().copied().find(|id| near.contains(id)).unwrap_or(first));
+			}
+		}
+		None
 	}
 
 	/// Opens a tab with one pane starting in `cwd`.
@@ -1178,6 +1402,7 @@ impl Session {
 		let pane = self.add_block_on(host, cwd, command);
 		let id = self.id_on(host);
 		tracing::debug!(id, host, pane, "tab created");
+		self.plugin_events.push(crate::plugins::Event::TabCreated { tab: id });
 		self.tabs.push(Tab {
 			id,
 			space,
@@ -1347,6 +1572,7 @@ impl Session {
 		} else {
 			let space = self.space;
 			tracing::debug!(id, pane, space, "tab created");
+			self.plugin_events.push(crate::plugins::Event::TabCreated { tab: id });
 			self.tabs.push(Tab {
 				id,
 				space,
@@ -1369,6 +1595,7 @@ impl Session {
 			if self.pane(id).is_some_and(|p| p.body.is_program()) {
 				self.kill(id);
 			}
+			self.plugin_events.push(crate::plugins::Event::PaneClosed { pane: id });
 		}
 		self.panes.retain(|p| !ids.contains(&p.id));
 	}
@@ -1406,6 +1633,7 @@ impl Session {
 		}
 		let tab = self.tabs.remove(index);
 		tracing::debug!(id = tab.id, "tab closed");
+		self.plugin_events.push(crate::plugins::Event::TabClosed { tab: tab.id });
 		self.end(&tab.blocks());
 		if self.active > index {
 			self.active -= 1;
@@ -1903,7 +2131,8 @@ impl Session {
 		// Focus on the pane or on a PiP traveling with it leaves the tab.
 		let focus_leaves = tab.focus == pane || carried.iter().any(|p| p.pane == tab.focus);
 		if tab.root == Node::Leaf(pane) {
-			self.tabs.remove(at);
+			let gone = self.tabs.remove(at);
+			self.plugin_events.push(crate::plugins::Event::TabClosed { tab: gone.id });
 			if self.active > at {
 				self.active -= 1;
 			}
@@ -2094,6 +2323,7 @@ impl Session {
 		}
 		let pips = self.detach(pane);
 		let id = self.id_on(hosts::host_of(pane));
+		self.plugin_events.push(crate::plugins::Event::TabCreated { tab: id });
 		self.tabs.push(Tab {
 			id,
 			space,
@@ -2450,9 +2680,10 @@ impl Session {
 	pub fn poll(&mut self) -> Polled {
 		let _span = tracing::trace_span!("session_poll", panes = self.panes.len()).entered();
 		#[cfg(not(target_arch = "wasm32"))]
-		let daemon_changed = self.poll_attempts() | self.apply_daemon();
+		let daemon_changed = self.poll_attempts() | self.apply_daemon() | self.poll_plugins();
 		#[cfg(target_arch = "wasm32")]
 		let daemon_changed = self.apply_daemon();
+		let heard = self.plugin_events.len();
 		let visible: Vec<u64> = self.tab().map(Tab::visible).unwrap_or_default();
 		let focus = self.window_focused.then(|| self.focus_id()).flatten();
 		let clock = self.surface_clock();
@@ -2499,7 +2730,12 @@ impl Session {
 							alerts.push((pane.id, Alert::Bell, None));
 						}
 					},
-					Event::TitleChanged { title, .. } => pane.title = title,
+					Event::TitleChanged { title, .. } => {
+						self
+							.plugin_events
+							.push(crate::plugins::Event::Title { pane: pane.id, title: title.clone() });
+						pane.title = title;
+					},
 					Event::CwdChanged { path, host } => {
 						pane.cwd_reported = true;
 						let Some(path) = path else {
@@ -2507,12 +2743,19 @@ impl Session {
 						};
 						let at = hosts::host_of(pane.id);
 						pane.cwd_host = host.filter(|h| !hosts::names_machine_of(&self.hosts, at, h));
+						self.plugin_events.push(crate::plugins::Event::Cwd {
+							pane: pane.id,
+							path: path.to_string_lossy().into_owned(),
+						});
 						// A new directory is read as it comes into sight
 						// (`watch_git` below).
 						pane.cwd = path;
 					},
 					Event::CommandStarted { cmdline } => {
 						self.completions.push(Completing::Moved(pane.id));
+						self
+							.plugin_events
+							.push(crate::plugins::Event::CommandStarted { pane: pane.id, line: cmdline.clone() });
 						pane.running = Some(Running { line: cmdline, started: Instant::now() });
 						pane.surfaced = false;
 						pane.reports = false;
@@ -2552,6 +2795,12 @@ impl Session {
 							}
 						}
 						let took = run.started.elapsed();
+						self.plugin_events.push(crate::plugins::Event::CommandFinished {
+							pane:    pane.id,
+							line:    run.line.clone(),
+							status:  exit_status,
+							took_ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
+						});
 						if took >= LONG_COMMAND && !seen {
 							let detail = crate::inbox::done_detail(&run.line, exit_status, Some(took));
 							alerts.push((pane.id, Alert::Done(exit_status), Some(detail)));
@@ -2631,6 +2880,8 @@ impl Session {
 				changed = true;
 			}
 		}
+		self.hook_here(heard, &exits);
+		screens |= self.retry_lens_views(Instant::now());
 		for (id, status) in exits {
 			tracing::debug!(id, status, "pane program exited");
 			let kept = self.keeps_open(id);
@@ -2650,9 +2901,10 @@ impl Session {
 						Some(crate::inbox::exited_detail(status, &place)),
 					));
 				}
+				let what = if pane.plugin.is_some() { "Block" } else { "Shell" };
 				toasts.push(Toast {
 					level: ToastLevel::Error,
-					text:  format!("Shell exited with {status}"),
+					text:  format!("{what} exited with {status}"),
 					sub:   place,
 					pane:  Some(id),
 				});
@@ -2750,6 +3002,7 @@ pub mod git;
 pub mod hosts;
 pub mod notebook;
 pub mod pip;
+pub mod plugin;
 pub mod procs;
 pub mod profiler;
 pub mod screen;
@@ -2760,6 +3013,7 @@ pub use board::BoardBlock;
 pub use file::FileBlock;
 pub use git::GitBlock;
 pub use notebook::NotebookBlock;
+pub use plugin::{PluginBlock, PluginPane};
 pub use procs::ProcsBlock;
 pub use profiler::ProfileBlock;
 pub use screen::ScreenBlock;
@@ -3016,7 +3270,11 @@ mod tests {
 		let screen = stencil_term::Screen::with_config(
 			80,
 			24,
-			profile::config(stencil_term::Theme::default(), profile::SCROLLBACK_LINES),
+			profile::config(
+				stencil_term::Theme::default(),
+				profile::SCROLLBACK_LINES,
+				stencil_lens::registry(),
+			),
 		);
 		s.pane_mut(id).expect("the pane").term =
 			Some(Terminal::remote(screen, Box::new(Played), &inbox));
@@ -3304,7 +3562,11 @@ mod tests {
 		let screen = stencil_term::Screen::with_config(
 			80,
 			24,
-			profile::config(stencil_term::Theme::default(), profile::SCROLLBACK_LINES),
+			profile::config(
+				stencil_term::Theme::default(),
+				profile::SCROLLBACK_LINES,
+				stencil_lens::registry(),
+			),
 		);
 		s.pane_mut(id).expect("the pane").term =
 			Some(Terminal::remote(screen, Box::new(Played), &inbox));

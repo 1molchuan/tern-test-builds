@@ -1237,9 +1237,9 @@ mod tests {
 	use crate::testing::{find, view};
 
 	/// The lens id `open` picks for `line`.
-	fn opened(line: &str) -> Option<&'static str> {
+	fn opened(line: &str) -> Option<String> {
 		let run = Invocation { line, typed: line, cwd: None };
-		open(&Command::parse(&run)?).map(|l| l.id())
+		open(&Command::parse(&run)?).map(|l| l.id().to_owned())
 	}
 
 	/// The final view of `f` over `ansi`.
@@ -1323,24 +1323,24 @@ mod tests {
 
 	#[test]
 	fn recognizes_docs_commands() {
-		assert_eq!(opened("man ls"), Some("docs.man"));
-		assert_eq!(opened("man 5 crontab"), Some("docs.man"));
-		assert_eq!(opened("man -k socket"), None);
-		assert_eq!(opened("cargo --help"), Some("docs.help"));
-		assert_eq!(opened("cargo build --help"), Some("docs.help"));
-		assert_eq!(opened("rg -h"), Some("docs.help"));
-		assert_eq!(opened("go help build"), Some("docs.help"));
-		assert_eq!(opened("git --help"), None);
-		assert_eq!(opened("curl --help -v"), None);
-		assert_eq!(opened("df -h"), None);
-		assert_eq!(opened("tldr tar"), Some("docs.tldr"));
-		assert_eq!(opened("tldr --update"), None);
-		assert_eq!(opened("systemctl status nginx"), Some("docs.systemd"));
-		assert_eq!(opened("systemctl"), Some("docs.systemd"));
-		assert_eq!(opened("systemctl restart nginx"), None);
-		assert_eq!(opened("journalctl -u nginx -o short-iso"), Some("docs.systemd"));
-		assert_eq!(opened("journalctl -o json"), None);
-		assert_eq!(opened("journalctl --list-boots"), None);
+		assert_eq!(opened("man ls").as_deref(), Some("docs.man"));
+		assert_eq!(opened("man 5 crontab").as_deref(), Some("docs.man"));
+		assert_eq!(opened("man -k socket").as_deref(), None);
+		assert_eq!(opened("cargo --help").as_deref(), Some("docs.help"));
+		assert_eq!(opened("cargo build --help").as_deref(), Some("docs.help"));
+		assert_eq!(opened("rg -h").as_deref(), Some("docs.help"));
+		assert_eq!(opened("go help build").as_deref(), Some("docs.help"));
+		assert_eq!(opened("git --help").as_deref(), None);
+		assert_eq!(opened("curl --help -v").as_deref(), None);
+		assert_eq!(opened("df -h").as_deref(), None);
+		assert_eq!(opened("tldr tar").as_deref(), Some("docs.tldr"));
+		assert_eq!(opened("tldr --update").as_deref(), None);
+		assert_eq!(opened("systemctl status nginx").as_deref(), Some("docs.systemd"));
+		assert_eq!(opened("systemctl").as_deref(), Some("docs.systemd"));
+		assert_eq!(opened("systemctl restart nginx").as_deref(), None);
+		assert_eq!(opened("journalctl -u nginx -o short-iso").as_deref(), Some("docs.systemd"));
+		assert_eq!(opened("journalctl -o json").as_deref(), None);
+		assert_eq!(opened("journalctl --list-boots").as_deref(), None);
 	}
 
 	#[test]
