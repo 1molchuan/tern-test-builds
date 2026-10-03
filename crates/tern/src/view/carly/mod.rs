@@ -233,10 +233,10 @@ pub fn mount(app: &mut Tern) {
 	// The root takes focus from a press on her card, so Esc and ⌘C stay hers.
 	let r = ui!(ui, body =>
 		<div id="carly" class="tn-carly" role="dialog" aria-label="Carly" tabindex="-1" hidden
-			data-phase="idle" on:keydown={escape}
-			on:pointerenter={|app: &mut Tern, _| hover(app, true)}
-			on:pointerleave={|app: &mut Tern, _| hover(app, false)}>
-			<div class="cy-pill" data-web-hole>
+			data-phase="idle" on:keydown={escape}>
+			<div class="cy-pill" data-web-hole
+				on:pointerenter={|app: &mut Tern, _| hover(app, true)}
+				on:pointerleave={|app: &mut Tern, _| hover(app, false)}>
 				<span class="cy-glow" aria-hidden="true"></span>
 				<button ref=orb class="cy-orb" title="Carly" aria-label="Carly"
 					on:click={|app: &mut Tern, _| orb(app)}>
@@ -254,6 +254,8 @@ pub fn mount(app: &mut Tern) {
 				<span ref=spin class="cy-spin" aria-hidden="true"></span>
 			</div>
 			<button ref=close class="cy-close" title="Close  Esc" aria-label="Close Carly"
+				on:pointerenter={|app: &mut Tern, _| hover(app, true)}
+				on:pointerleave={|app: &mut Tern, _| hover(app, false)}
 				on:click={|app: &mut Tern, _| close(app)}>
 				<i:x/>
 			</button>
@@ -394,9 +396,14 @@ pub fn open(app: &mut Tern) {
 		app.carly.restore = super::palette::opener(app);
 		show(app);
 	}
-	let input = app.carly.nodes.input;
-	app.ui.focus(input);
-	app.ui.select_input(input);
+	let Nodes { root, input, .. } = app.carly.nodes;
+	// While she works the field is disabled: her root takes the keys (Esc).
+	if app.ui.attr(input, "disabled").is_some() {
+		app.ui.focus(root);
+	} else {
+		app.ui.focus(input);
+		app.ui.select_input(input);
+	}
 }
 
 /// Shows Carly without moving the keys (an alert).
@@ -479,8 +486,9 @@ fn submit(app: &mut Tern) {
 	poll(app);
 }
 
-/// The pointer over Carly shows the corner's × (CSS `:hover`); over a web
-/// page it cuts through the page then, as the pill and the card always do.
+/// The pointer over the pill (or the ×) shows the corner's × (CSS
+/// `:hover`); over a web page it cuts through the page then, as the pill
+/// and the card always do.
 fn hover(app: &mut Tern, on: bool) {
 	app.ui.set_attr(app.carly.nodes.close, "data-web-hole", on);
 }
@@ -608,7 +616,10 @@ fn apply(app: &mut Tern, event: Event) {
 
 /// Runs a host tool call, answering at once or once its wait is over.
 fn run_call(app: &mut Tern, call: &Call) {
-	let held = app.carly.open && app.ui.focused() == Some(app.carly.nodes.input);
+	let held = app
+		.ui
+		.focused()
+		.filter(|&f| app.carly.open && app.ui.closest(f, "#carly").is_some());
 	match tools::run(app, call) {
 		tools::Outcome::Now(answer) => {
 			if let Some(agent) = &mut app.carly.agent {
@@ -617,9 +628,11 @@ fn run_call(app: &mut Tern, call: &Call) {
 		},
 		tools::Outcome::Wait(wait) => app.carly.waits.push((call.id.clone(), wait)),
 	}
-	// A focus Carly moved leaves her field the keys while she shows.
-	if held && app.carly.open {
-		app.ui.focus(app.carly.nodes.input);
+	// A focus Carly moved leaves her the keys while she shows.
+	if let Some(node) = held
+		&& app.carly.open
+	{
+		app.ui.focus(node);
 	}
 }
 
@@ -803,6 +816,10 @@ pub fn sync(app: &mut Tern) {
 	let shown = (phase.clone(), app.carly.voice.on);
 	let n = app.carly.nodes;
 	if app.carly.shown.as_ref() != Some(&shown) {
+		let busy = shown.0 == "thinking";
+		if busy != app.carly.shown.as_ref().is_some_and(|(p, _)| p == "thinking") {
+			hold_field(app, busy);
+		}
 		app.ui.set_attr(n.root, "data-phase", phase);
 		app.ui
 			.set_attr(n.mic, "aria-pressed", if shown.1 { "true" } else { "false" });
@@ -831,6 +848,22 @@ pub fn sync(app: &mut Tern) {
 	}
 	let shows = app.carly.turns.last().is_some_and(Turn::shows) || notice.is_some();
 	app.ui.set_attr(n.card, "hidden", !shows);
+}
+
+/// Disables the field (dimmed) while she works on its question, her root
+/// taking the keys meanwhile (Esc); the field takes them back, the question
+/// selected, once she is done.
+fn hold_field(app: &mut Tern, busy: bool) {
+	let Nodes { root, input, .. } = app.carly.nodes;
+	let focused = app.ui.focused();
+	if busy && focused == Some(input) {
+		app.ui.focus(root);
+	}
+	app.ui.set_attr(input, "disabled", busy);
+	if !busy && focused == Some(root) {
+		app.ui.focus(input);
+		app.ui.select_input(input);
+	}
 }
 
 /// The orb's phase: the voice's, else thinking while a turn runs, else

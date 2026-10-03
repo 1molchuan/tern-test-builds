@@ -29,6 +29,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Disabled input while Carly processes a question, dimming it and moving focus to the pill
+- Added hover handling for the close button so the × appears only when the pointer is over the pill or the button
 - Refined Carly's thinking animation and input interaction for smoother usage
 - Plugins now receive an accurate list of active panes, including those currently initializing
 - Added support for plugins to skip rendering or saving state on key events by returning false
