@@ -1639,11 +1639,11 @@
 /* provider marks are round, like the rail's nodes */
 .sf-chat-spine .pk-mark {
 	border-radius: 50%;
-	font-size: 8.5px;
+	font-size: 10px;
 }
 .sf-chat-spine .sf-picker.lay-cards .pk-mark {
 	border-radius: 50%;
-	font-size: 9.5px;
+	font-size: 10px;
 }
 /* tabs: quiet buttons, the active one over a 1px accent underline */
 .sf-chat-spine .pk-tabs {

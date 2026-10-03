@@ -210,7 +210,7 @@
 [data-role='omp.composer.context'] :is(.sf-mt-lbl, .sf-mt-total) {
 	position: absolute;
 	top: -1px;
-	font: 500 9.5px/11px var(--mono);
+	font: 500 10px/11px var(--mono);
 	opacity: 0;
 	transition: opacity 0.18s var(--ease);
 }

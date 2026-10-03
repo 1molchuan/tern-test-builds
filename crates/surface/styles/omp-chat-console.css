@@ -2385,7 +2385,7 @@
 }
 /* provider marks: small squares */
 .sf-chat-console .pk-mark {
-	--cn-fs: 9px;
+	--cn-fs: 10px;
 	width: 16px;
 	height: 16px;
 	border-radius: 2px;
@@ -3498,7 +3498,7 @@
 	line-height: 30px;
 }
 .sf-chat-console .sf-prefs .pf.rail .pf-nav .nav-row .meta {
-	--cn-fs: 9px;
+	--cn-fs: 10px;
 	top: 1px;
 	right: 1px;
 }
