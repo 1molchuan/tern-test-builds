@@ -159,8 +159,8 @@ Raised by `tern` members; the member pages give each in context.
 
 | Message | Cause | Fix |
 | --- | --- | --- |
-| Toast "Could not start the block" / `no block type <kind> on this host` | A window without a daemon started a block whose type no Ready plugin on this machine defines | Install or enable the plugin; check its status |
-| Toast "Could not start the shell" / `no block type <kind> on this host` | The same, for a pane the session daemon was asked to start (the daemon reports every start failure with this toast) | As above, on the host that runs the pane |
+| Toast "Could not start the block" / `no block type <kind> on this host` | A block pane's host has no Ready plugin defining its type: the session daemon (or, without one, the window) was asked to start it. The pane shows the same "Could not start the block" card with Retry | Install or enable the plugin on the host that runs the pane; check its status |
+| Toast "Could not open the block" / `No plugin on <host> defines block type <kind>` | A `tern.route.open` or `tern.route.link` decision named a kind no Ready plugin on the file's (or link pane's) host defines; nothing opened | Install the plugin on that host, or return the decision only for hosts that have it (`req.host`) |
 | `no block type <kind> on this host` printed in the pane, exit status 1 | After a reload the block's plugin or type is gone | Restore the plugin, then start the block again |
 
 Block types live on the host that runs the pane: a remote host needs the

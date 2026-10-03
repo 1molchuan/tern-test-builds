@@ -847,17 +847,14 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 			file::open(app, file::Open::new(file, how));
 		},
 		Some(Decision::Block { kind, args }) => {
-			let cwd = app.session.pane(id).map(|p| p.cwd.clone());
-			if app.session.pane(id).is_some() {
+			let (host, cwd) = match app.session.pane(id) {
+				Some(pane) => (crate::session::hosts::host_of(id), Some(pane.cwd.clone())),
+				None => (app.session.current_host(), None),
+			};
+			if cwd.is_some() {
 				app.session.focus(id);
 			}
-			if app
-				.session
-				.new_plugin_block(&kind, args, cwd, how)
-				.is_none()
-			{
-				tracing::warn!(kind, url, "no plugin block type for a routed link");
-			}
+			app.session.routed_plugin_block(host, &kind, args, cwd, how);
 		},
 	}
 	app.render();

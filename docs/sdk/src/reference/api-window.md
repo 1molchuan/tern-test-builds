@@ -246,13 +246,16 @@ order below, decides; the others are ignored.
 | Decision | From `route.open` | From `route.link` |
 | --- | --- | --- |
 | `nil` | Next handler, then the built-in open | Next handler, then the built-in handling |
-| `{ block = "<plugin>.<id>", args = {…} }` | Opens that plugin block with `args`, placed by the request's `how`, in the file's directory when the file is on the current host | Opens the block, beside the pane when ⌥ was held, in the pane's directory |
+| `{ block = "<plugin>.<id>", args = {…} }` | Opens that plugin block with `args` on the file's host (`req.host`), in the file's directory, placed by the request's `how` | Opens the block on the clicked pane's host, in the pane's directory, beside the pane when ⌥ was held |
 | `{ url = "…" }` | Treats the URL as a clicked link: link routes see it once, then the built-in handling | The built-in link handling of that URL (routes don't run again) |
 | `{ path = "…", how = … }` | Replaces the path (and the placement, when `how` is set), then the built-in open | Opens the path in a file block on the pane's host, placed by `how` (default: beside with ⌥, else default) |
 | `{ handled = true }` | Nothing else runs | Nothing else runs |
 
-A route whose `block` names a kind no Ready plugin on the host defines opens
-nothing (logged `no plugin block type for a routed open` or `… link`).
+A route whose `block` names a kind no Ready plugin on that host defines
+opens nothing and toasts an error: "Could not open the block", with `No
+plugin on <host> defines block type <kind>` beneath (also logged as `no
+plugin block type for a route decision`). The decision still counts: the
+built-in open doesn't run.
 
 A bad result is reported as a failure of the route's hook and counts as
 `nil`:
@@ -454,7 +457,7 @@ already in use`.
 | `cx.layout` | [Layout cx](#layout-cx) | |
 | `cx:run(pane, text)` | Writes `text` to the pane's program as typed; end with `"\r"` to run a shell command | `no program runs in that pane` |
 | `cx:open(target, how?)` | Tern's own open (routes don't run). With `how`, a path (absolute, `file://`, or relative to the focused pane's directory) opens in a file block placed by `how`. Without `how`, or for a non-path, `target` opens as a link clicked in the focused pane: files in a file block, folders in the Files pane, web links in a browser block or the browser, anything else through the system | ``unknown how `<how>` `` |
-| `cx:new_block(kind, args?, how?)` | Opens a plugin block of `kind` (`"<plugin>.<id>"`) with `args` on the current host, placed by `how` (default `default`), and focuses it; returns its pane, or `nil` when no Ready plugin there defines `kind` | ``unknown how `<how>` `` |
+| `cx:new_block(kind, args?, how?)` | Opens a plugin block of `kind` (`"<plugin>.<id>"`) with `args` on the window's current host, placed by `how` (default `default`), and focuses it; returns its pane, or `nil` (no toast: the caller decides) when no Ready plugin there defines `kind` | ``unknown how `<how>` `` |
 | `cx:command(id)` | Runs built-in command `id`; overrides don't run | ``unknown command `<id>` `` |
 | `cx:toast(level, text, sub?)` | Shows a toast in this window; `sub` is a second line | ``unknown toast level `<level>` (success, info or error)`` |
 | `cx:copy(text)` | Puts `text` on the clipboard | |

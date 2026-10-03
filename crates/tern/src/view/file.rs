@@ -310,13 +310,10 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opt
 	match plugins::route_open(app, &request) {
 		None => {},
 		Some(Decision::Block { kind, args }) => {
-			let dir = (open.file.host == app.session.current_host())
-				.then(|| open.file.path.parent().map(Path::to_path_buf))
-				.flatten();
-			let id = app.session.new_plugin_block(&kind, args, dir, open.how);
-			if id.is_none() {
-				tracing::warn!(kind, path = %open.file.path.display(), "no plugin block type for a routed open");
-			}
+			let dir = open.file.path.parent().map(Path::to_path_buf);
+			let id = app
+				.session
+				.routed_plugin_block(open.file.host, &kind, args, dir, open.how);
 			app.render();
 			return id;
 		},
@@ -2445,7 +2442,8 @@ pub(super) fn open_with(app: &mut Tern, file: &FileRef, i: usize) {
 	};
 	let path = file.path.to_string_lossy().into_owned();
 	let dir = file.path.parent().map(Path::to_path_buf);
-	app.session.new_plugin_block(&kind, vec![path], dir, Where::Beside);
+	app.session
+		.new_plugin_block(file.host, &kind, vec![path], dir, Where::Beside);
 	app.render();
 }
 

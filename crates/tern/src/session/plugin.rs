@@ -122,19 +122,24 @@ impl Session {
 		})
 	}
 
-	/// Opens a block of plugin type `kind` with `args` on the current host,
-	/// in `cwd` (`None`: where a new pane starts), placed where `how` says;
-	/// it takes focus. `None` when no Ready plugin there defines `kind`.
+	/// Opens a block of plugin type `kind` with `args` on host `host`, in
+	/// `cwd` (`None`: where a new pane starts there), placed where `how`
+	/// says; it takes focus. `None` when no Ready plugin there defines
+	/// `kind`.
 	pub fn new_plugin_block(
 		&mut self,
+		host: HostId,
 		kind: &str,
 		args: Vec<String>,
 		cwd: Option<PathBuf>,
 		how: Where,
 	) -> Option<u64> {
-		let host = self.current_host();
 		let plugin = self.plugin_pane(host, kind, args)?;
-		let cwd = cwd.unwrap_or_else(|| self.start_dir());
+		let cwd = cwd.unwrap_or_else(|| match host {
+			_ if host == self.current_host() => self.start_dir(),
+			hosts::LOCAL => self.home.clone(),
+			_ => hosts::remote_home(),
+		});
 		let focus = self.focus_id();
 		let id = self.add_pane_on(host, cwd, None, Some(plugin));
 		match how {
@@ -146,6 +151,31 @@ impl Session {
 			},
 		}
 		Some(id)
+	}
+
+	/// [`Self::new_plugin_block`] for a plugin's route decision: when host
+	/// `host` has no Ready block of type `kind`, an error toast says so.
+	pub fn routed_plugin_block(
+		&mut self,
+		host: HostId,
+		kind: &str,
+		args: Vec<String>,
+		cwd: Option<PathBuf>,
+		how: Where,
+	) -> Option<u64> {
+		let id = self.new_plugin_block(host, kind, args, cwd, how);
+		if id.is_none() {
+			let name = self.host(host).map_or("this host", |h| h.name.as_str());
+			tracing::warn!(host, kind, "no plugin block type for a route decision");
+			let sub = format!("No plugin on {name} defines block type {kind}");
+			self.toasts.push(Toast {
+				level: ToastLevel::Error,
+				text: String::from("Could not open the block"),
+				sub,
+				pane: None,
+			});
+		}
+		id
 	}
 
 	/// Host `host`'s plugin catalog as its daemon sent it at hello (JSON;
@@ -780,7 +810,7 @@ mod tests {
 	fn plugin_block_rows_need_a_ready_type() {
 		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
 		assert_eq!(
-			s.new_plugin_block("hello.counter", Vec::new(), None, super::Where::Default),
+			s.new_plugin_block(super::LOCAL, "hello.counter", Vec::new(), None, super::Where::Default),
 			None
 		);
 		let catalog = Catalog {
@@ -802,7 +832,7 @@ mod tests {
 		};
 		s.hear_catalog(super::LOCAL, Some(&catalog.to_json()));
 		let id = s
-			.new_plugin_block("hello.counter", vec!["3".into()], None, super::Where::Default)
+			.new_plugin_block(super::LOCAL, "hello.counter", vec!["3".into()], None, super::Where::Default)
 			.expect("a block");
 		let pane = s.pane(id).expect("the pane");
 		assert_eq!(pane.plugin.as_ref().map(|p| p.args.clone()), Some(vec![String::from("3")]));

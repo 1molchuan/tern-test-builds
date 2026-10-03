@@ -174,9 +174,10 @@ impl UserData for Cx<'_> {
 					Some(name) => super::how(name, focus)
 						.ok_or_else(|| mlua::Error::runtime(format!("unknown how `{name}`")))?,
 				};
+				let host = app.session.current_host();
 				Ok(app
 					.session
-					.new_plugin_block(&kind, args.unwrap_or_default(), None, how)
+					.new_plugin_block(host, &kind, args.unwrap_or_default(), None, how)
 					.map(lua_id))
 			},
 		);

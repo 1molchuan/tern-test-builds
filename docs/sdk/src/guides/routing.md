@@ -105,15 +105,19 @@ them is an error: `a route decision sets block, url, path or handled = true`.
 | Decision | From `tern.route.open` | From `tern.route.link` |
 | --- | --- | --- |
 | `nil` | Next handler, then the built-in open. | Next handler, then the built-in link handling. |
-| `{block = "<plugin>.<block>", args = {…}}` | Opens that plugin block with `args` (default `{}`) beside the focused pane (in a new tab or below it when `req.how` is `tab` or `below`), starting in the file's folder when the file is on the current host. | Opens that plugin block with `args` beside the link's pane, starting in that pane's directory. |
+| `{block = "<plugin>.<block>", args = {…}}` | Opens that plugin block with `args` (default `{}`) on the file's host (`req.host`), beside the focused pane (in a new tab or below it when `req.how` is `tab` or `below`), starting in the file's folder. | Opens that plugin block with `args` on the link's pane's host, beside that pane, starting in its directory. |
 | `{url = "…"}` | Follows the URL instead: `tern.route.link` handlers see it once, then the built-in link handling, which doesn't route a file URL back through `tern.route.open`. | Follows that URL with the built-in handling; no route sees it again. |
 | `{path = "…", how? = …}` | Opens that path with the built-in open, placed by `how` when given, else by `req.how`. | Opens that path in a file block on the pane's host, placed by `how` when given, else in the default place (beside the pane with ⌥). |
 | `{handled = true}` | Nothing else runs. | Nothing else runs. |
 
 A `how` in a decision that isn't one of the seven names is an error. A
-`block` kind must be a block type of a Ready plugin on the current session's
-host; when it isn't, the open does nothing (the built-in doesn't run either)
-and the log says `no plugin block type for a routed open` (or `routed link`).
+`block` kind must be a block type of a Ready plugin on the host the block
+opens on: the file's for `tern.route.open`, the link's pane's for
+`tern.route.link`. A file on a remote host opens the block there, so the
+plugin's host half must be installed on that machine. When no Ready plugin
+there defines the kind, nothing opens (the built-in doesn't run either) and
+an error toast says "Could not open the block", with `No plugin on <host>
+defines block type <kind>` beneath.
 
 `handled` means the plugin did whatever the open needed, often through `cx`.
 It must be exactly `true`; `{handled = false}` is an error, not a pass.

@@ -392,7 +392,8 @@ export type LinkRequest = {
 
 --- Window only: a route's answer, with one of `block`, `url`, `path` or `handled` set; returning nil runs the built-in.
 export type RouteDecision = {
-	--- Opens a plugin block of this kind (`"plugin.kind"`) instead, on the window's current host (dropped with a log warning when that host lacks it).
+	--- Opens a plugin block of this kind (`"plugin.kind"`) instead, on the file's host (`route.open`) or the clicked
+	--- pane's (`route.link`); when no Ready plugin there defines it, an error toast names the kind and host.
 	block: string?,
 	--- Launch arguments of that block.
 	args: { string }?,
@@ -580,7 +581,8 @@ declare extern type WindowCx with
 	function run(self, pane: number, text: string): ()
 	--- Opens a file path or URL with the built-in open (routes don't re-run).
 	function open(self, target: string, how: How?): ()
-	--- Opens a plugin block of `kind` (`"plugin.kind"`); returns its pane.
+	--- Opens a plugin block of `kind` (`"plugin.kind"`) on the window's current host; returns its pane (nil, with no
+	--- toast, when no Ready plugin there defines it).
 	function new_block(self, kind: string, args: { string }?, how: How?): number?
 	--- Runs a built-in command by id (`"new_tab"`; built-in ids only, else ``unknown command `<id>` ``); overrides don't re-run.
 	function command(self, id: string): ()

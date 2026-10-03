@@ -276,7 +276,7 @@ Handlers run in plugin order until one decides. Decisions:
 | Decision | Effect |
 | --- | --- |
 | `nil` | Next plugin, then the built-in. |
-| `{block = "<plugin>.<kind>", args = {…}}` | Opens that plugin block instead, on the window's current host; if that host lacks the block type, the open is dropped with only a log warning. |
+| `{block = "<plugin>.<kind>", args = {…}}` | Opens that plugin block instead, on the file's host (`route.open`; in the file's folder) or the clicked pane's host (`route.link`; in its directory). When no Ready plugin there defines the kind, an error toast says so: "Could not open the block", `No plugin on <host> defines block type <kind>`. |
 | `{url = "…"}` | Opens the URL instead (from `route.open`, link routes see it once; from `route.link`, built-in handling). |
 | `{path = "…", how? = …}` | Rewrites the path (and placement), then the built-in open. |
 | `{handled = true}` | Nothing else runs. |
@@ -327,7 +327,7 @@ Pane and tab ids are Lua numbers. A remote host's panes carry a host tag that Te
 - `launch = {cwd?, command?, block?, args?}`: a shell (running `command` when set) or plugin block `block = "<plugin>.<kind>"`.
 - `cx:run(pane, text)`: types into a pane (end with `"\r"` to run).
 - `cx:open(target, how?)`: built-in open of a path or URL; routes don't run again.
-- `cx:new_block(kind, args?, how?) -> pane?`.
+- `cx:new_block(kind, args?, how?) -> pane?`: on the window's current host; `nil` (no toast) when no Ready plugin there defines `kind`.
 - `cx:command(id)`: runs a built-in command (built-in ids only; else ``unknown command `<id>` ``); overrides don't run again.
 - `cx:toast(level, text, sub?)`, `cx:copy(text)`.
 

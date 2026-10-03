@@ -1210,9 +1210,14 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		Action::PluginBlock(n) => {
 			let kind = app.palette.plugin_blocks.borrow().get(n).cloned();
 			if let Some(kind) = kind {
-				app
-					.session
-					.new_plugin_block(&kind, Vec::new(), None, how.unwrap_or(Where::Default));
+				let host = app.session.current_host();
+				app.session.new_plugin_block(
+					host,
+					&kind,
+					Vec::new(),
+					None,
+					how.unwrap_or(Where::Default),
+				);
 				app.render();
 			}
 		},
