@@ -1,0 +1,15 @@
+[book]
+title = "Tern Plugin SDK"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/stencil-hq/stencil"
+default-theme = "navy"
+preferred-dark-theme = "navy"
+additional-css = ["theme/custom.css"]
+additional-js = ["theme/mermaid.js"]

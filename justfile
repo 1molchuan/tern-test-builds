@@ -223,6 +223,12 @@ tern-vt-bench *args:
     cargo build --release --locked -p stencil-term --features bench --example bench
     bun tools/tern/vt-bench.ts {{ args }}
 
+# Serve the Tern plugin SDK docs (docs/sdk, an mdBook) with live reload; `just tern-sdk-docs build`
+# writes the static site to docs/sdk/book instead.
+[group('tern')]
+tern-sdk-docs cmd="serve":
+    mdbook {{ cmd }} docs/sdk
+
 # Re-vendor omp's built-in themes into crates/tern/themes/omp.json from the pi checkout
 # (`OMP_SRC`, default /work/pi).
 [group('tern')]
