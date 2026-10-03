@@ -18,7 +18,7 @@ plugin changes.
 | `tern.on("tab_closed")` | Forgetting a workspace when its last tab closes |
 | `tern.override("new_tab", fn)` | New tabs at the workspace root |
 | `cx.layout:new_tab`, `cx:open` | The override's tab; opening the file |
-| `tern.chrome.status` | The workspace's name in the status line |
+| `tern.chrome.status`, `tern.chrome.refresh` | The workspace's name in the status line, redrawn when a workspace opens or closes |
 | `styles` in the manifest | Styling the plugin's own segment |
 
 ## Install
@@ -150,15 +150,15 @@ returns `true`, so the built-in doesn't run. Anywhere else it returns
 The status formatter returns the workspace's name for a pane inside an
 opened root. It reads only the in-memory `opened` table, never the disk:
 formatters run while Tern draws, under a 4 ms budget, and Tern caches each
-answer per input (`{pane, cwd, program, title}`) until a plugin reloads or
-registers something.
+answer per input (`{pane, cwd, program, title}`) until a plugin reloads,
+registers something or calls `tern.chrome.refresh()`.
 
-That cache has a visible consequence. Panes in the tabs a workspace opens
-are new, so their inputs are new and they show the name at once. A pane
-that already existed inside the root keeps its cached answer, no segment,
-until its directory, program or title changes. The plugin accepts this
-rather than re-registering the formatter to drop the cache, which would
-also rebuild every plugin's keys and the menu bar.
+`opened` is not part of that input, so a pane that already existed inside
+the root would keep its cached answer, no segment, after the workspace
+opens. Every change to `opened` (a build, adopting restored tabs at launch,
+the last tab of a workspace closing) therefore calls
+`tern.chrome.refresh()`, which drops the cached answers and redraws the
+status line with the current `opened`.
 
 Clicking the segment runs "Edit workspace file". The manifest's
 `workspaces.css` makes the segment bold; Tern installs it as the sheet

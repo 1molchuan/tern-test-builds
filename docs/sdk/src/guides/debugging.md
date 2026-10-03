@@ -312,8 +312,9 @@ entries reloads itself in a loop. Write to `tern.plugin.data`.
 
 Chrome formatters are cached by their input. A formatter that reads the
 clock, a file or a process result shows the first answer until its input
-changes. Keep the data in an upvalue and register the formatter again when
-it changes. See [Chrome and Styling](chrome.md#formatters).
+changes. Keep the data in an upvalue and call `tern.chrome.refresh()` when
+it changes (from a timer for a clock). See
+[Chrome and Styling](chrome.md#refreshing).
 
 ### A chord that does nothing
 

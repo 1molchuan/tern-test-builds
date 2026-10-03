@@ -175,6 +175,7 @@ tern.on("window_start", function(cx: WindowCx)
 	end
 	if next(restored.tabs) then
 		opened[root] = restored
+		tern.chrome.refresh()
 	else
 		build(cx, w)
 	end
@@ -186,6 +187,7 @@ tern.on("tab_closed", function(ev: TabEvent, _cx: WindowCx)
 			entry.tabs[ev.tab] = nil
 			if next(entry.tabs) == nil then
 				opened[root] = nil -- the last of its tabs closed
+				tern.chrome.refresh()
 			end
 		end
 	end
@@ -202,8 +204,7 @@ tern.override("new_tab", function(cx: WindowCx): boolean
 end)
 
 -- Pure: reads only `opened`, never the disk. Tern caches the answer per
--- pane input, so a pane already shown before its workspace opened keeps
--- its old segment until its directory, program or title changes.
+-- pane input, so every change to `opened` calls `tern.chrome.refresh()`.
 tern.chrome.status(function(pane: PaneInfo): { StatusSegment }?
 	local entry = owner(pane.cwd)
 	if entry == nil then
