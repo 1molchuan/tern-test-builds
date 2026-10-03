@@ -1,6 +1,8 @@
 //! Card metadata read from a card's text: tags, a due date and the inline
 //! spans (text, code, links) left to show.
 
+use std::fmt::Write as _;
+
 use crate::Date;
 
 /// What a card's text holds: the spans to show, its tags and due date.
@@ -31,7 +33,8 @@ pub enum Span {
 }
 
 impl Meta {
-	/// Replaces supplied tag and due fields, preserving other text and inline Markdown.
+	/// Replaces supplied tag and due fields, preserving other text and inline
+	/// Markdown.
 	pub fn replace(text: &str, tags: Option<&[String]>, due: Option<Option<Date>>) -> String {
 		if tags.is_none() && due.is_none() {
 			return text.to_string();
@@ -55,8 +58,12 @@ impl Meta {
 				i += len;
 				continue;
 			}
-			if (i == 0 || text[..i].chars().next_back().is_some_and(char::is_whitespace))
-				&& let Some(after) = token(&text[i..], &mut Meta::default())
+			if (i == 0
+				|| text[..i]
+					.chars()
+					.next_back()
+					.is_some_and(char::is_whitespace))
+				&& let Some(after) = token(&text[i..], &mut Self::default())
 			{
 				let tag = text[i..].starts_with('#');
 				let end = text.len() - after.len();
@@ -83,7 +90,7 @@ impl Meta {
 			if !out.is_empty() {
 				out.push(' ');
 			}
-			out.push_str(&format!("due:{due}"));
+			let _ = write!(out, "due:{due}");
 		}
 		out
 	}
