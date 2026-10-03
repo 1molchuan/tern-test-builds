@@ -158,7 +158,17 @@ impl Daemon {
 				state: launch.state.clone(),
 				cwd:   Some(cwd.to_string_lossy().into_owned()),
 			};
-			let link = plugins.start_block(spawn.pane, &block, spawn.cols, spawn.rows)?;
+			let mut panes = self.pane_infos();
+			panes.push(PaneInfo {
+				pane:    spawn.pane,
+				cwd:     block.cwd.clone(),
+				program: launch.kind.clone(),
+				title:   String::new(),
+			});
+			plugins.set_panes(panes);
+			let link = plugins
+				.start_block(spawn.pane, &block, spawn.cols, spawn.rows)
+				.inspect_err(|_| self.sync_panes())?;
 			let config = profile::config(
 				spawn.theme.as_deref().copied().unwrap_or(self.theme),
 				self.scrollback,
@@ -253,28 +263,32 @@ impl Daemon {
 	pub(super) fn sync_panes(&self) {
 		#[cfg(not(target_os = "ios"))]
 		if let Some(plugins) = &self.plugins {
-			let panes = self
-				.panes
-				.iter()
-				.filter(|(_, p)| p.exited.is_none())
-				.map(|(&pane, p)| {
-					let screen = p.term.screen();
-					PaneInfo {
-						pane,
-						cwd: Some(
-							screen
-								.cwd()
-								.unwrap_or(p.cwd.as_path())
-								.to_string_lossy()
-								.into_owned(),
-						),
-						program: p.program.clone(),
-						title: screen.title().to_owned(),
-					}
-				})
-				.collect();
-			plugins.set_panes(panes);
+			plugins.set_panes(self.pane_infos());
 		}
+	}
+
+	/// Every pane whose program has not exited, as `tern.pane.list()` shows it.
+	#[cfg(not(target_os = "ios"))]
+	fn pane_infos(&self) -> Vec<PaneInfo> {
+		self.panes
+			.iter()
+			.filter(|(_, p)| p.exited.is_none())
+			.map(|(&pane, p)| {
+				let screen = p.term.screen();
+				PaneInfo {
+					pane,
+					cwd: Some(
+						screen
+							.cwd()
+							.unwrap_or(p.cwd.as_path())
+							.to_string_lossy()
+							.into_owned(),
+					),
+					program: p.program.clone(),
+					title: screen.title().to_owned(),
+				}
+			})
+			.collect()
 	}
 
 	/// Client `from`'s [`Request::PluginReload`](super::Request::PluginReload)

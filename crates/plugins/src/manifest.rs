@@ -373,8 +373,13 @@ fn link(file: &Path) -> Result<PathBuf, String> {
 	Ok(dir)
 }
 
-/// The package in `dir`: its manifest, entries and styles.
-fn package(dir: &Path) -> Result<Package, String> {
+/// The package in `dir`: its manifest, entries and styles, or the problem
+/// that keeps it from loading.
+///
+/// # Errors
+/// When `plugin.toml` is missing, too large or invalid, an entry is
+/// missing, or a style cannot be read or the styles are too large.
+pub fn package(dir: &Path) -> Result<Package, String> {
 	let file = dir.join("plugin.toml");
 	let meta = fs::metadata(&file).map_err(|_| "no plugin.toml".to_owned())?;
 	if meta.len() > MANIFEST_MAX {

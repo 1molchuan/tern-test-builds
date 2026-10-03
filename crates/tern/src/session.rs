@@ -437,14 +437,22 @@ impl Pane {
 	/// The name of the program in front: the running command's, else the
 	/// block's command's, else the login shell's (`cargo`, `zsh`).
 	pub fn program_name(&self) -> String {
-		let base = |word: &str| word.rsplit('/').next().unwrap_or(word).trim_start_matches('-').to_owned();
+		let base = |word: &str| {
+			word
+				.rsplit('/')
+				.next()
+				.unwrap_or(word)
+				.trim_start_matches('-')
+				.to_owned()
+		};
 		let line = self
 			.running
 			.as_ref()
 			.map(|r| r.line.as_str())
 			.filter(|l| !l.is_empty())
 			.or(self.command.as_deref());
-		line.and_then(|l| l.split_whitespace().next())
+		line
+			.and_then(|l| l.split_whitespace().next())
 			.map_or_else(|| base(profile::shell().0), base)
 	}
 
@@ -964,7 +972,9 @@ impl Session {
 		if focus.map(|(pane, _)| pane) != self.plugin_focus {
 			self.plugin_focus = focus.map(|(pane, _)| pane);
 			if let Some((pane, tab)) = focus {
-				self.plugin_events.push(crate::plugins::Event::Focus { pane, tab });
+				self
+					.plugin_events
+					.push(crate::plugins::Event::Focus { pane, tab });
 			}
 		}
 	}
@@ -1129,8 +1139,12 @@ impl Session {
 	) -> u64 {
 		let id = self.id_on(host);
 		tracing::debug!(id, host, path = %cwd.display(), "pane created");
-		self.panes.push(Pane { plugin, ..Pane::new(id, cwd, command) });
-		self.plugin_events.push(crate::plugins::Event::PaneCreated { pane: id });
+		self
+			.panes
+			.push(Pane { plugin, ..Pane::new(id, cwd, command) });
+		self
+			.plugin_events
+			.push(crate::plugins::Event::PaneCreated { pane: id });
 		if self.wake.is_some() {
 			self.start(id);
 		}
@@ -1205,11 +1219,14 @@ impl Session {
 				theme: Some(Box::new(colors)),
 				keep_open: false,
 				prompt,
-				plugin: pane.plugin.as_ref().map(|p| crate::daemon::wire::PluginLaunch {
-					kind:  p.kind.clone(),
-					args:  p.args.clone(),
-					state: None,
-				}),
+				plugin: pane
+					.plugin
+					.as_ref()
+					.map(|p| crate::daemon::wire::PluginLaunch {
+						kind:  p.kind.clone(),
+						args:  p.args.clone(),
+						state: None,
+					}),
 			};
 			daemon.surfaces(surfaces);
 			pane.term = Some(daemon.spawn(spawn, profile::config(colors, scrollback, lenses)));
@@ -1388,7 +1405,13 @@ impl Session {
 				.map(|p| p.id)
 				.collect();
 			if let Some(&first) = found.first() {
-				return Some(found.iter().copied().find(|id| near.contains(id)).unwrap_or(first));
+				return Some(
+					found
+						.iter()
+						.copied()
+						.find(|id| near.contains(id))
+						.unwrap_or(first),
+				);
 			}
 		}
 		None
@@ -1407,7 +1430,9 @@ impl Session {
 		let pane = self.add_block_on(host, cwd, command);
 		let id = self.id_on(host);
 		tracing::debug!(id, host, pane, "tab created");
-		self.plugin_events.push(crate::plugins::Event::TabCreated { tab: id });
+		self
+			.plugin_events
+			.push(crate::plugins::Event::TabCreated { tab: id });
 		self.tabs.push(Tab {
 			id,
 			space,
@@ -1577,7 +1602,9 @@ impl Session {
 		} else {
 			let space = self.space;
 			tracing::debug!(id, pane, space, "tab created");
-			self.plugin_events.push(crate::plugins::Event::TabCreated { tab: id });
+			self
+				.plugin_events
+				.push(crate::plugins::Event::TabCreated { tab: id });
 			self.tabs.push(Tab {
 				id,
 				space,
@@ -1600,7 +1627,9 @@ impl Session {
 			if self.pane(id).is_some_and(|p| p.body.is_program()) {
 				self.kill(id);
 			}
-			self.plugin_events.push(crate::plugins::Event::PaneClosed { pane: id });
+			self
+				.plugin_events
+				.push(crate::plugins::Event::PaneClosed { pane: id });
 		}
 		self.panes.retain(|p| !ids.contains(&p.id));
 	}
@@ -1638,7 +1667,9 @@ impl Session {
 		}
 		let tab = self.tabs.remove(index);
 		tracing::debug!(id = tab.id, "tab closed");
-		self.plugin_events.push(crate::plugins::Event::TabClosed { tab: tab.id });
+		self
+			.plugin_events
+			.push(crate::plugins::Event::TabClosed { tab: tab.id });
 		self.end(&tab.blocks());
 		if self.active > index {
 			self.active -= 1;
@@ -2137,7 +2168,9 @@ impl Session {
 		let focus_leaves = tab.focus == pane || carried.iter().any(|p| p.pane == tab.focus);
 		if tab.root == Node::Leaf(pane) {
 			let gone = self.tabs.remove(at);
-			self.plugin_events.push(crate::plugins::Event::TabClosed { tab: gone.id });
+			self
+				.plugin_events
+				.push(crate::plugins::Event::TabClosed { tab: gone.id });
 			if self.active > at {
 				self.active -= 1;
 			}
@@ -2328,7 +2361,9 @@ impl Session {
 		}
 		let pips = self.detach(pane);
 		let id = self.id_on(hosts::host_of(pane));
-		self.plugin_events.push(crate::plugins::Event::TabCreated { tab: id });
+		self
+			.plugin_events
+			.push(crate::plugins::Event::TabCreated { tab: id });
 		self.tabs.push(Tab {
 			id,
 			space,
@@ -2760,7 +2795,10 @@ impl Session {
 						self.completions.push(Completing::Moved(pane.id));
 						self
 							.plugin_events
-							.push(crate::plugins::Event::CommandStarted { pane: pane.id, line: cmdline.clone() });
+							.push(crate::plugins::Event::CommandStarted {
+								pane: pane.id,
+								line: cmdline.clone(),
+							});
 						pane.running = Some(Running { line: cmdline, started: Instant::now() });
 						pane.surfaced = false;
 						pane.reports = false;
@@ -2800,12 +2838,14 @@ impl Session {
 							}
 						}
 						let took = run.started.elapsed();
-						self.plugin_events.push(crate::plugins::Event::CommandFinished {
-							pane:    pane.id,
-							line:    run.line.clone(),
-							status:  exit_status,
-							took_ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
-						});
+						self
+							.plugin_events
+							.push(crate::plugins::Event::CommandFinished {
+								pane:    pane.id,
+								line:    run.line.clone(),
+								status:  exit_status,
+								took_ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
+							});
 						if took >= LONG_COMMAND && !seen {
 							let detail = crate::inbox::done_detail(&run.line, exit_status, Some(took));
 							alerts.push((pane.id, Alert::Done(exit_status), Some(detail)));
@@ -2906,7 +2946,11 @@ impl Session {
 						Some(crate::inbox::exited_detail(status, &place)),
 					));
 				}
-				let what = if pane.plugin.is_some() { "Block" } else { "Shell" };
+				let what = if pane.plugin.is_some() {
+					"Block"
+				} else {
+					"Shell"
+				};
 				toasts.push(Toast {
 					level: ToastLevel::Error,
 					text:  format!("{what} exited with {status}"),

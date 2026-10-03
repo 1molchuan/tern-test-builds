@@ -1511,7 +1511,13 @@ mod tests {
 		s.pane_mut(block).expect("the block").plugin = Some(plugin.clone());
 		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
 		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let saved = |id: u64| back.panes.iter().find(|p| p.id == native(id)).expect("saved");
+		let saved = |id: u64| {
+			back
+				.panes
+				.iter()
+				.find(|p| p.id == native(id))
+				.expect("saved")
+		};
 		assert_eq!(saved(block).plugin.as_ref(), Some(&plugin));
 		assert_eq!(saved(shell).plugin, None);
 		// Only plugin blocks write the field, so older readers see the rest

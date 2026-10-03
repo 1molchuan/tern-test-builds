@@ -441,6 +441,7 @@ impl Session {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(super) fn start_block_here(&mut self, id: u64, plugin: &PluginPane, cwd: &Path) {
 		let (colors, scrollback, surfaces) = (self.colors, self.scrollback, self.surface_env);
+		let panes = self.pane_infos_here(Some(id));
 		let started = match self.local_plugins() {
 			None => Err(format!("no block type {} on this host", plugin.kind)),
 			Some(local) => {
@@ -450,6 +451,7 @@ impl Session {
 					state: local.states.get(&id).cloned(),
 					cwd:   Some(cwd.to_string_lossy().into_owned()),
 				};
+				local.runtime.set_panes(panes);
 				local.runtime.start_block(id, &launch, 80, 24).map(|link| {
 					let config = profile::config(colors, scrollback, local.runtime.lenses_for(id));
 					let mut screen = Screen::with_config(80, 24, config);
@@ -490,22 +492,28 @@ impl Session {
 	pub(super) fn sync_panes_here(&self) {
 		#[cfg(not(target_os = "ios"))]
 		if let Some(local) = &self.plugins {
-			let panes = self
-				.panes
-				.iter()
-				.filter(|p| hosts::host_of(p.id) == LOCAL && p.term.is_some())
-				.map(|p| PaneInfo {
-					pane:    p.id,
-					cwd:     Some(p.cwd.to_string_lossy().into_owned()),
-					program: p
-						.plugin
-						.as_ref()
-						.map_or_else(|| p.program_name(), |b| b.kind.clone()),
-					title:   p.label(),
-				})
-				.collect();
-			local.runtime.set_panes(panes);
+			local.runtime.set_panes(self.pane_infos_here(None));
 		}
+	}
+
+	/// This machine's running panes here, and pane `starting` (a block about
+	/// to start, listed before its `init` runs), as `tern.pane.list()` shows
+	/// them.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn pane_infos_here(&self, starting: Option<u64>) -> Vec<PaneInfo> {
+		self.panes
+			.iter()
+			.filter(|p| hosts::host_of(p.id) == LOCAL && (p.term.is_some() || Some(p.id) == starting))
+			.map(|p| PaneInfo {
+				pane:    p.id,
+				cwd:     Some(p.cwd.to_string_lossy().into_owned()),
+				program: p
+					.plugin
+					.as_ref()
+					.map_or_else(|| p.program_name(), |b| b.kind.clone()),
+				title:   p.label(),
+			})
+			.collect()
 	}
 
 	/// Applies what this machine's plugins here sent (reloading them first

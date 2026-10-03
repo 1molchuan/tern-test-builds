@@ -629,14 +629,19 @@ impl Worker {
 				};
 				b.dims.set((cols, rows));
 				let (id, state, cx) = (b.id.clone(), b.state.clone(), b.cx.clone());
-				if let Ok(f) = b.def.get::<Function>("resize") {
-					let _: Option<()> = self.call(
-						&format!("{id}.resize"),
-						Target::Pane(pane),
-						&f,
-						(state, cols, rows, cx),
-					);
-					self.after(pane);
+				// The view may read `cx.cols`/`cx.rows`: it renders again either
+				// way; only a `resize` handler can change the state to save.
+				match b.def.get::<Function>("resize") {
+					Ok(f) => {
+						let _: Option<()> = self.call(
+							&format!("{id}.resize"),
+							Target::Pane(pane),
+							&f,
+							(state, cols, rows, cx),
+						);
+						self.after(pane);
+					},
+					Err(_) => self.render(pane),
 				}
 			},
 			In::BlockPaste { pane, text } => {
@@ -762,9 +767,12 @@ impl Worker {
 		let Ok(table) = key_table(self.vm.lua(), key) else {
 			return;
 		};
-		let _: Option<Value> =
+		let handled: Option<Value> =
 			self.call(&format!("{id}.key"), Target::Pane(pane), &f, (state, table, cx));
-		self.after(pane);
+		// `false` says the key changed nothing: no render, no save.
+		if !matches!(handled, Some(Value::Boolean(false))) {
+			self.after(pane);
+		}
 	}
 
 	/// A TSP event for block `pane`.

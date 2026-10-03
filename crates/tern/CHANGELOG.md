@@ -26,6 +26,11 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Plugins now receive an accurate list of active panes, including those currently initializing
+- Added support for plugins to skip rendering or saving state on key events by returning false
+- Plugin resize handlers are now optional; the host automatically triggers a render if no handler is defined
+- Plugin directory paths now support home directory expansion (~)
+- Suppressed debug logging for disabled plugin hooks to reduce terminal noise
 - Optimized UI responsiveness and rendering efficiency by introducing a multi-pass layout 'fit' lifecycle
 - Added 'flushes' metric to performance diagnostics to track layout pass frequency during high-load scenarios
 - Simplified function paths in profiler views by removing redundant module prefixes
@@ -38,6 +43,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Improved plugin validation logic to prevent installation of invalid or incomplete manifests
 - Fixed omp's transcript jumping into place only after its composer finished folding or unfolding (switching panes): it now moves with the composer, instead of disappearing under it or leaving a gap above it
 - Fixed scrolling a little inside long output (an expanded tool's or command's output) dragging the pane on through the output to its end or start: the view now stays where the scroll left it
 - Fixed clicking into another pane sometimes leaving it unfocused, so keys and ⌘W still went to the pane you came from: clicking a video, PDF or audio file or a notebook's interactive output, or right-clicking an item in omp's transcript, now focuses its pane, as does tabbing into a block

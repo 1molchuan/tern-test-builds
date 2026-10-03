@@ -208,20 +208,18 @@ pub fn install(source: &str, force: bool) -> io::Result<Added> {
 		|| found
 			.as_deref()
 			.is_some_and(|dir| dir.parent() != Some(plugins.as_path()));
-	if linked || found.is_some() || fs::symlink_metadata(&dest).is_ok() {
-		if !force {
-			let at = found.as_deref().unwrap_or(&dest).display();
-			return Err(io::Error::new(
-				io::ErrorKind::AlreadyExists,
-				format!("{id} is already installed ({at}); --force replaces it"),
-			));
-		}
-		if linked {
-			return Err(io::Error::new(
-				io::ErrorKind::AlreadyExists,
-				format!("{id} is already installed, linked; use unlink first"),
-			));
-		}
+	let at = found.as_deref().unwrap_or(&dest).display();
+	if linked {
+		return Err(io::Error::new(
+			io::ErrorKind::AlreadyExists,
+			format!("{id} is linked ({at}); use unlink first"),
+		));
+	}
+	if !force && (found.is_some() || fs::symlink_metadata(&dest).is_ok()) {
+		return Err(io::Error::new(
+			io::ErrorKind::AlreadyExists,
+			format!("{id} is already installed ({at}); --force replaces it"),
+		));
 	}
 	fs::create_dir_all(&plugins)?;
 	let staging = Scratch(sibling(&plugins, &id, "new"));
@@ -401,9 +399,16 @@ fn clone(url: &str) -> io::Result<Scratch> {
 	Ok(scratch)
 }
 
-/// Local directory `path` (relative to the current directory), absolute.
+/// Local directory `path` (`~` or `~/…` under the home directory, else
+/// relative to the current directory), absolute.
 fn local_dir(path: &str) -> io::Result<PathBuf> {
-	let dir = std::env::current_dir()?.join(path);
+	let dir = match path.strip_prefix('~') {
+		Some("") => crate::session::home_dir(),
+		Some(rest) if rest.starts_with('/') => {
+			crate::session::home_dir().join(rest.trim_start_matches('/'))
+		},
+		_ => std::env::current_dir()?.join(path),
+	};
 	let dir = dunce::canonicalize(&dir)
 		.map_err(|e| io::Error::new(e.kind(), format!("no directory {path}: {e}")))?;
 	if dir.is_dir() {
@@ -418,19 +423,7 @@ fn validate(dir: &Path) -> io::Result<Manifest> {
 	let invalid = |why: String| {
 		io::Error::new(io::ErrorKind::InvalidData, format!("{} is not a plugin: {why}", dir.display()))
 	};
-	let text = fs::read_to_string(dir.join("plugin.toml"))
-		.map_err(|e| invalid(format!("no plugin.toml ({e})")))?;
-	let manifest = manifest::parse(&text).map_err(invalid)?;
-	let files = [&manifest.host, &manifest.window]
-		.into_iter()
-		.flatten()
-		.chain(&manifest.styles);
-	for file in files {
-		if !dir.join(file).is_file() {
-			return Err(invalid(format!("missing {file}")));
-		}
-	}
-	Ok(manifest)
+	manifest::package(dir).map(|p| p.manifest).map_err(invalid)
 }
 
 /// Fails for an id that could name something outside the plugins

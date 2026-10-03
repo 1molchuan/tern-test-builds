@@ -515,10 +515,11 @@ fn cached<K: Hash + Eq + Clone, V: Clone>(
 /// The toast for `failure` in `plugin` (none for a hook already disabled:
 /// its trip was toasted).
 fn toast(plugin: &WindowPlugin, failure: &Failure) -> Option<Toast> {
-	tracing::warn!(plugin = plugin.vm.id(), hook = failure.hook, error = %failure.message, "plugin handler failed");
 	if failure.disabled {
+		tracing::debug!(plugin = plugin.vm.id(), hook = failure.hook, "disabled plugin hook skipped");
 		return None;
 	}
+	tracing::warn!(plugin = plugin.vm.id(), hook = failure.hook, error = %failure.message, "plugin handler failed");
 	let (text, sub) = failure.toast(plugin.vm.name());
 	Some(Toast { level: ToastLevel::Error, text, sub, pane: None })
 }
