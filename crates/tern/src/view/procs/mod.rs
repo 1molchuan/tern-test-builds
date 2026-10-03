@@ -33,7 +33,7 @@
 //! to the name); off the rows (meters, column headers, the foot) it opens the
 //! pane menu (`stage::procs_press`).
 
-mod table;
+pub(crate) mod table;
 mod units;
 
 use std::{
@@ -110,6 +110,25 @@ impl Procs {
 	/// Hands the sampler the window's wake (`Doc::waker`).
 	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
 		self.live.set_wake(wake);
+	}
+
+	/// Starts or refreshes the shared process sampler without blocking the
+	/// window thread.
+	pub fn request_snapshot(&mut self) -> bool {
+		if !stencil_procs::SUPPORTED {
+			return false;
+		}
+		self
+			.live
+			.run(true, Duration::from_millis(INTERVALS[self.interval]));
+		self.live.refresh();
+		true
+	}
+
+	/// The latest process inventory, after adopting any newer background sample.
+	pub fn latest_snapshot(&mut self) -> Option<&Snapshot> {
+		self.take();
+		self.snapshot.as_deref()
 	}
 
 	/// Takes the sampler's newest snapshot when it is newer than the one
@@ -256,20 +275,20 @@ struct Meter {
 /// The selection's details under the table.
 struct Foot {
 	/// `.pr-foot`.
-	root:  NodeId,
+	root:    NodeId,
 	/// The program glyph's host.
-	icon:  NodeId,
+	icon:    NodeId,
 	/// The glyph mounted in `icon`: remounting an unchanged one would
 	/// replace its nodes (and their rasters) on every sync.
-	glyph: Option<Icon>,
+	glyph:   Option<Icon>,
 	/// Name.
-	name:  NodeId,
+	name:    NodeId,
 	/// Facts (id, parent, user, state, age, threads).
-	facts: NodeId,
+	facts:   NodeId,
 	/// The command line.
-	cmd:   NodeId,
+	cmd:     NodeId,
 	/// Stop or Continue.
-	pause: NodeId,
+	pause:   NodeId,
 	/// Profile (one process selected, where processes can be sampled).
 	profile: NodeId,
 }
@@ -520,13 +539,13 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 		note: r.note,
 		pool,
 		foot: Foot {
-			root:  r.foot,
-			icon:  r.icon,
-			glyph: None,
-			name:  r.name,
-			facts: r.facts,
-			cmd:   r.cmd,
-			pause: r.stop,
+			root:    r.foot,
+			icon:    r.icon,
+			glyph:   None,
+			name:    r.name,
+			facts:   r.facts,
+			cmd:     r.cmd,
+			pause:   r.stop,
 			profile: r.prof,
 		},
 		rows: Vec::new(),
@@ -735,7 +754,8 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, procs: &Pro
 	let used = format!("{} of {}", units::size(t.memory_used), units::size(t.memory_total));
 	ui.set_text(mem.value, &used);
 	let share = procs.history.back().map_or(0.0, |h| h[2]);
-	ui.style(mem.paint[0]).set(P::Width, Length::Percent(share * 100.0));
+	ui.style(mem.paint[0])
+		.set(P::Width, Length::Percent(share * 100.0));
 	ui.toggle_class(mem.root, "high", share > 0.9);
 	let swap = if t.swap_total > 0 {
 		format!(" · swap {} of {}", units::size(t.swap_used), units::size(t.swap_total))
@@ -1653,6 +1673,143 @@ impl fmt::Display for Script {
 			Self::Quit(true) => write!(f, "procs quit force"),
 		}
 	}
+}
+
+/// Reads a capped process inventory from the existing background sampler.
+pub fn inspect(app: &mut Tern, caps: &super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+
+	let Some(snapshot) = app.procs.latest_snapshot() else {
+		return json!({
+			"supported": stencil_procs::SUPPORTED,
+			"sampled": false,
+			"processes": [],
+		});
+	};
+	let totals = json!({
+		"cpu": snapshot.totals.cpu,
+		"cores": snapshot.totals.cores,
+		"memory_used": snapshot.totals.memory_used,
+		"memory_total": snapshot.totals.memory_total,
+		"swap_used": snapshot.totals.swap_used,
+		"swap_total": snapshot.totals.swap_total,
+		"gpu": snapshot.totals.gpu,
+		"load": snapshot.totals.load,
+		"uptime": snapshot.totals.uptime,
+	});
+	let mut processes: Vec<_> = snapshot.procs.iter().collect();
+	processes.sort_by(|a, b| {
+		b.cpu
+			.total_cmp(&a.cpu)
+			.then_with(|| b.memory.cmp(&a.memory))
+			.then_with(|| a.pid.cmp(&b.pid))
+	});
+	let total = processes.len();
+	let from = caps.from.unwrap_or(1).saturating_sub(1).min(total);
+	fn clip(text: &str, remaining: &mut usize) -> String {
+		let text = super::read::prefix(text, *remaining).to_owned();
+		*remaining = remaining.saturating_sub(text.chars().count());
+		text
+	}
+	let mut text_remaining = caps.chars;
+	let rows: Vec<_> = processes
+		.into_iter()
+		.skip(from)
+		.take(caps.rows)
+		.map(|process| {
+			let name = clip(&process.name, &mut text_remaining);
+			let executable = process
+				.exe
+				.as_ref()
+				.map(|path| clip(&path.to_string_lossy(), &mut text_remaining));
+			let user = process
+				.user
+				.as_deref()
+				.map(|user| clip(user, &mut text_remaining));
+			let mut command = Vec::new();
+			for arg in process.cmd.iter().take(caps.nodes) {
+				if text_remaining == 0 {
+					break;
+				}
+				command.push(clip(arg, &mut text_remaining));
+			}
+			json!({
+				"pid": process.pid,
+				"parent": process.parent,
+				"name": name,
+				"executable": executable,
+				"command": command,
+				"user": user,
+				"state": format!("{:?}", process.state).to_lowercase(),
+				"cpu": process.cpu,
+				"memory": process.memory,
+				"gpu": process.gpu,
+				"gpu_memory": process.gpu_memory,
+				"threads": process.threads,
+				"started": process.started,
+			})
+		})
+		.collect();
+	json!({
+		"supported": true,
+		"sampled": true,
+		"machine": app.session.hosts().iter().find(|host| host.is_local()).map(|host| host.name.as_str()),
+		"totals": totals,
+		"first": from + 1,
+		"total": total,
+		"more": total.saturating_sub(from + rows.len()),
+		"processes": rows,
+	})
+}
+
+/// Reads the displayed process arrangement and the latest machine sample.
+pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+	let Some(v) = app.stage.procs(id) else {
+		return json!({ "sampled": false, "rows": [] });
+	};
+	let block = app
+		.session
+		.pane(id)
+		.and_then(Pane::procs)
+		.copied()
+		.unwrap_or_default();
+	let mut selected: Vec<_> = v.selected.iter().copied().collect();
+	selected.sort_unstable();
+	let mut value = json!({
+		"sampled": v.shown.is_some() && app.procs.snapshot.is_some(),
+		"sort": block.sort.code(), "descending": block.descending,
+		"tree": block.tree, "filter": super::read::prefix(&v.query, caps.chars),
+		"selected": selected,
+		"rows": [],
+	});
+	let Some(snap) = &app.procs.snapshot else {
+		return value;
+	};
+	let totals = &snap.totals;
+	value["totals"] = json!({
+		"cpu": totals.cpu, "cores": totals.cores,
+		"memory_used": totals.memory_used, "memory_total": totals.memory_total,
+		"swap_used": totals.swap_used, "swap_total": totals.swap_total, "load": totals.load,
+	});
+	let from = caps.from.unwrap_or(1).saturating_sub(1).min(v.rows.len());
+	let shown = v.rows.iter().skip(from).take(caps.rows);
+	let rows: Vec<_> = shown
+		.filter_map(|row| {
+			let p = snap.procs.get(row.at)?;
+			Some(json!({
+				"pid": p.pid, "parent": p.parent, "name": super::read::prefix(&p.name, caps.chars),
+				"user": p.user.as_deref().map(|s| super::read::prefix(s, caps.chars)),
+				"state": format!("{:?}", p.state).to_lowercase(),
+				"cpu": p.cpu, "memory": p.memory, "threads": p.threads, "depth": row.depth,
+			}))
+		})
+		.collect();
+	value["first"] = json!(from + 1);
+	value["total"] = json!(v.rows.len());
+	value["more"] = json!(v.rows.len().saturating_sub(from + rows.len()));
+	value["rows"] = json!(rows);
+	value
 }
 
 /// Every task-manager block's view for `state.task_manager_blocks[]`:

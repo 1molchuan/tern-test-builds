@@ -60,7 +60,7 @@ use crate::session::{
 	profiler::{ProfileBlock, Take},
 };
 
-/// The longest a recording samples (s).
+/// The default duration of a process recording (s).
 pub const SECONDS: u32 = 20;
 /// How often the recording dials tick (ms).
 const TICK_MS: f64 = 100.0;
@@ -260,7 +260,13 @@ mod live {
 			.join("profiles");
 		let name: String = process
 			.chars()
-			.map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+			.map(|c| {
+				if c.is_alphanumeric() || c == '-' || c == '_' {
+					c
+				} else {
+					'_'
+				}
+			})
 			.take(48)
 			.collect();
 		Some(dir.join(format!("{name}-{pid}-{since}.{}", profile::EXTENSION)))
@@ -272,7 +278,8 @@ mod live {
 		let ours = stencil_platform::user::Env::current()
 			.cache_dir("Tern")
 			.is_some_and(|c| path.starts_with(c.join("profiles")));
-		if ours && let Err(err) = std::fs::remove_file(path)
+		if ours
+			&& let Err(err) = std::fs::remove_file(path)
 			&& err.kind() != std::io::ErrorKind::NotFound
 		{
 			tracing::debug!(error = %err, "cannot remove an old profile");
@@ -673,7 +680,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 	ui.set_attr(mode.root, "aria-label", "Call tree");
 	ui.on(r.filter, EventKind::FocusIn, move |app: &mut Tern, _| input::show_find(app, id));
 	ui.on(r.filter, EventKind::FocusOut, move |app: &mut Tern, _| {
-		app.ui.after(0.0, move |app: &mut Tern| input::show_find(app, id));
+		app.ui
+			.after(0.0, move |app: &mut Tern| input::show_find(app, id));
 	});
 	ui.on(r.canvas, EventKind::Wheel, move |app: &mut Tern, ev| input::graph_wheel(app, id, ev));
 	ui.on(r.canvas, EventKind::Magnify, move |app: &mut Tern, ev| {
@@ -736,23 +744,24 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 /// Profiles process `pid` (`process` its name): a profile block beside the
 /// focused pane records it for up to [`SECONDS`].
 pub fn record(app: &mut Tern, pid: u32, process: &str) {
+	if let Err(error) = record_for(app, pid, process, SECONDS) {
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't profile", &error);
+	}
+}
+
+/// Opens a profile block recording local `pid` for `seconds`; returns its pane.
+pub fn record_for(app: &mut Tern, pid: u32, process: &str, seconds: u32) -> Result<u64, String> {
 	let since = live::now_ms();
-	let Some(path) = live::path(process, pid, since) else {
-		stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			"Couldn't profile",
-			"Tern has no cache folder to keep the profile in.",
-		);
-		return;
-	};
+	let path = live::path(process, pid, since)
+		.ok_or_else(|| String::from("Tern has no cache folder to keep the profile in."))?;
 	tracing::debug!(pid, "profile recording");
-	let block = ProfileBlock::recording(path.clone(), process.to_owned(), pid, since, SECONDS);
+	let block = ProfileBlock::recording(path.clone(), process.to_owned(), pid, since, seconds);
 	let id = app.session.new_profile(block);
 	app.profiles
 		.live
-		.start(id, pid, path, std::time::Duration::from_secs(u64::from(SECONDS)));
+		.start(id, pid, path, std::time::Duration::from_secs(u64::from(seconds)));
 	app.render();
+	Ok(id)
 }
 
 /// Records block `id`'s process again into a new file (the old one goes).
@@ -771,9 +780,9 @@ pub fn again(app: &mut Tern, id: u64) {
 		path.clone(),
 		std::time::Duration::from_secs(u64::from(SECONDS)),
 	);
-	if let Some(old) =
-		app.session
-			.rerecord_profile(id, path, Take::Recording { since, secs: SECONDS })
+	if let Some(old) = app
+		.session
+		.rerecord_profile(id, path, Take::Recording { since, secs: SECONDS })
 	{
 		live::forget(&old);
 	}
@@ -839,9 +848,7 @@ pub fn open_path(app: &mut Tern, path: &Path) -> u64 {
 
 /// Whether the focused pane is a profile block.
 pub fn focused(app: &Tern) -> bool {
-	app.session
-		.focused()
-		.is_some_and(|p| p.profile().is_some())
+	app.session.focused().is_some_and(|p| p.profile().is_some())
 }
 
 /// Takes recordings and file reads that ended since the last sync (the
@@ -866,7 +873,8 @@ pub fn poll(app: &mut Tern) {
 				app.session.set_profile_take(id, Take::Recorded { ms });
 			},
 			Err(err) => {
-				let take = Take::Failed { title: err.title().to_owned(), detail: err.detail().to_owned() };
+				let take =
+					Take::Failed { title: err.title().to_owned(), detail: err.detail().to_owned() };
 				app.session.set_profile_take(id, take);
 			},
 		}
@@ -956,7 +964,11 @@ fn show_of(app: &Tern, id: u64, block: &ProfileBlock) -> Show {
 			None => {
 				let now = live::now_ms();
 				let end = since + u64::from(*secs) * 1000 + STALE_MS;
-				if now > end { Show::Interrupted } else { Show::Elsewhere }
+				if now > end {
+					Show::Interrupted
+				} else {
+					Show::Elsewhere
+				}
 			},
 		},
 		Take::Recorded { .. } => {
@@ -979,10 +991,25 @@ fn show_of(app: &Tern, id: u64, block: &ProfileBlock) -> Show {
 
 /// Brings `view` up to date: the bar, the state card or the graph, the
 /// sheet and the foot.
-fn sync_view(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock, show: Show, profiles: &Profiles) {
+fn sync_view(
+	ui: &mut Ui<Tern>,
+	view: &mut ProfilerView,
+	block: &ProfileBlock,
+	show: Show,
+	profiles: &Profiles,
+) {
 	ui.set_text(view.name, &block.process);
-	ui.set_text(view.pid, &if block.pid == 0 { String::new() } else { block.pid.to_string() });
-	view.mode.set_value(ui, if block.inverted { "up" } else { "down" });
+	ui.set_text(
+		view.pid,
+		&if block.pid == 0 {
+			String::new()
+		} else {
+			block.pid.to_string()
+		},
+	);
+	view
+		.mode
+		.set_value(ui, if block.inverted { "up" } else { "down" });
 	ui.toggle_class(view.idle, "on", block.show_idle);
 	ui.set_attr(view.idle, "aria-checked", if block.show_idle { "true" } else { "false" });
 	ui.toggle_class(view.side_btn, "on", view.side_open);
@@ -1001,7 +1028,11 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock, s
 			if size[0] > 0.0 && size[1] > 0.0 {
 				view.flame.borrow_mut().size = size;
 			}
-			let shape = Shape { thread: view.thread, hide_idle: !block.show_idle, inverted: block.inverted };
+			let shape = Shape {
+				thread:    view.thread,
+				hide_idle: !block.show_idle,
+				inverted:  block.inverted,
+			};
 			if view.shape != Some(shape) {
 				build(ui, view, shape);
 			}
@@ -1073,7 +1104,15 @@ fn arrange(ui: &mut Ui<Tern>, view: &mut ProfilerView) {
 	ui.set_text(view.side_n, &stencil_editor::find::thousands(view.rows.len()));
 	for (head, sort) in view.heads.into_iter().zip([Sort::Own, Sort::Total]) {
 		ui.toggle_class(head, "on", view.sort == sort);
-		ui.set_attr(head, "aria-sort", if view.sort == sort { "descending" } else { "none" });
+		ui.set_attr(
+			head,
+			"aria-sort",
+			if view.sort == sort {
+				"descending"
+			} else {
+				"none"
+			},
+		);
 	}
 	refill(ui, view);
 }
@@ -1146,7 +1185,8 @@ fn sync_facts(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock) {
 	let (Some(profile), Some(tree)) = (&view.profile, &view.tree) else {
 		return;
 	};
-	let mut facts = vec![format!("{} samples", stencil_editor::find::thousands(to_usize(tree.nodes[0].total)))];
+	let mut facts =
+		vec![format!("{} samples", stencil_editor::find::thousands(to_usize(tree.nodes[0].total)))];
 	let ms = match block.take {
 		Take::Recorded { ms } if ms > 0 => ms,
 		_ => profile.meta.duration_ms,
@@ -1167,7 +1207,10 @@ fn sync_facts(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock) {
 		});
 	}
 	if tree.hidden > 0 {
-		facts.push(format!("{} idle hidden", functions::share(tree.hidden, tree.hidden + tree.nodes[0].total)));
+		facts.push(format!(
+			"{} idle hidden",
+			functions::share(tree.hidden, tree.hidden + tree.nodes[0].total)
+		));
 	}
 	ui.set_text(view.facts, &facts.join(" · "));
 	ui.set_attr(
@@ -1306,7 +1349,11 @@ fn foot(ui: &mut Ui<Tern>, view: &ProfilerView, selected: Option<u32>) {
 	ui.set_attr(
 		view.canvas,
 		"aria-label",
-		format!("Flame graph; selected {} ({})", profile::short(&name), functions::share(node.total, whole)),
+		format!(
+			"Flame graph; selected {} ({})",
+			profile::short(&name),
+			functions::share(node.total, whole)
+		),
 	);
 }
 
@@ -1336,6 +1383,10 @@ fn card(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock) {
 		},
 		Show::Sampling | Show::Elsewhere => {
 			let here = view.show == Show::Sampling;
+			let seconds = match block.take {
+				Take::Recording { secs, .. } => secs,
+				_ => SECONDS,
+			};
 			let r = ui!(ui, view.state =>
 				<div class="fl-card rec">
 					<div class="fl-dial">
@@ -1347,7 +1398,7 @@ fn card(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock) {
 						</svg>
 						<div class="fl-dial-c">
 							<span ref=time class="fl-dial-t"/>
-							<span class="fl-dial-of">{format!("of {}", clock(u64::from(SECONDS) * 1000))}</span>
+							<span class="fl-dial-of">{format!("of {}", clock(u64::from(seconds) * 1000))}</span>
 						</div>
 					</div>
 					<div class="fl-card-t"><span class="fl-live" aria-hidden="true"/>{format!("Profiling {process}")}</div>
@@ -1487,6 +1538,59 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	}
 	app.ui.input.copied = Some(name);
 	true
+}
+
+/// Reads the current profile's function sheet, including its unloaded state.
+pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+	let Some(v) = app.stage.profiler(id) else {
+		return json!({ "show": "blank", "functions": [] });
+	};
+	let block = app.session.pane(id).and_then(Pane::profile);
+	let flame = v.flame.borrow();
+	let from = caps.from.unwrap_or(1).saturating_sub(1).min(v.rows.len());
+	let functions: Vec<_> = v
+		.rows
+		.iter()
+		.skip(from)
+		.take(caps.rows)
+		.filter_map(|&at| {
+			let f = v.functions.get(at)?;
+			let name = v
+				.profile
+				.as_ref()?
+				.frames
+				.get(f.frame as usize)?
+				.name
+				.as_str();
+			Some(json!({
+				"name": super::read::prefix(name, caps.chars), "self": f.own, "total": f.total,
+				"name_clipped": super::read::prefix(name, caps.chars).len() < name.len(),
+			}))
+		})
+		.collect();
+	json!({
+		"process": block.map(|b| super::read::prefix(&b.process, caps.chars)),
+		"pid": block.map(|b| b.pid),
+		"take": block.map(|b| &b.take), "samples": v.whole(),
+		"show": match &v.show {
+			Show::Blank => "blank", Show::Sampling => "sampling", Show::Reading => "reading",
+			Show::Elsewhere => "elsewhere", Show::Interrupted => "interrupted",
+			Show::Failed(..) => "failed", Show::Ready => "ready",
+		},
+		"error": match &v.show {
+			Show::Failed(title, detail) => Some(json!({
+				"title": super::read::prefix(title, caps.chars),
+				"detail": super::read::prefix(detail, caps.chars),
+			})),
+			_ => None,
+		},
+		"focus": (flame.focus != 0).then(|| v.label(flame.focus)),
+		"thread": v.thread.and_then(|t| v.profile.as_ref()?.threads.get(t as usize)),
+		"query": super::read::prefix(&v.query, caps.chars),
+		"functions": functions, "first": from + 1,
+		"total": v.rows.len(), "more": v.rows.len().saturating_sub(from + functions.len()),
+	})
 }
 
 /// Every profile block's view for `state.profile_blocks[]`: what it shows,

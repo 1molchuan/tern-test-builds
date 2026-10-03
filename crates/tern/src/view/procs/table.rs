@@ -42,6 +42,34 @@ pub struct Row {
 /// under the parents in `shut`. Filtering a tree keeps each match's
 /// ancestors (as context) and unfolds everything.
 pub fn arrange(procs: &[Proc], block: ProcsBlock, filter: &str, shut: &HashSet<u32>) -> Vec<Row> {
+	arrange_selected(
+		procs,
+		block,
+		Selection {
+			matched:  procs.iter().map(|p| matches(p, filter)).collect(),
+			filtered: !filter.is_empty(),
+		},
+		shut,
+	)
+}
+
+/// A process selection, whether filtered (to retain and unfold matching
+/// ancestors).
+pub(crate) struct Selection {
+	/// Which process indices match.
+	pub matched:  Vec<bool>,
+	/// A filter is active.
+	pub filtered: bool,
+}
+
+/// Arranges a checked selection with the same column order and tree as the
+/// process table.
+pub(crate) fn arrange_selected(
+	procs: &[Proc],
+	block: ProcsBlock,
+	selection: Selection,
+	shut: &HashSet<u32>,
+) -> Vec<Row> {
 	// Names fold case once per arrangement, not once per comparison.
 	let names: Vec<String> = if block.sort == Column::Name {
 		procs.iter().map(|p| p.name.to_lowercase()).collect()
@@ -49,7 +77,7 @@ pub fn arrange(procs: &[Proc], block: ProcsBlock, filter: &str, shut: &HashSet<u
 		Vec::new()
 	};
 	let order = |&a: &usize, &b: &usize| compare(procs, &names, a, b, block);
-	let matched: Vec<bool> = procs.iter().map(|p| matches(p, filter)).collect();
+	let matched = selection.matched;
 	if !block.tree {
 		let mut at: Vec<usize> = (0..procs.len()).filter(|&i| matched[i]).collect();
 		at.sort_by(order);
@@ -67,7 +95,7 @@ pub fn arrange(procs: &[Proc], block: ProcsBlock, filter: &str, shut: &HashSet<u
 	};
 	// Kept: every match and, while filtering, its ancestors.
 	let mut kept = matched.clone();
-	if !filter.is_empty() {
+	if selection.filtered {
 		for i in (0..procs.len()).filter(|&i| matched[i]) {
 			let mut at = parent(i);
 			let mut steps = 0;
@@ -103,7 +131,7 @@ pub fn arrange(procs: &[Proc], block: ProcsBlock, filter: &str, shut: &HashSet<u
 			if shown {
 				rows.push(Row { at: i, depth, kids: !kids[i].is_empty(), context: !matched[i] });
 			}
-			let open = shown && (!filter.is_empty() || !shut.contains(&procs[i].pid));
+			let open = shown && (selection.filtered || !shut.contains(&procs[i].pid));
 			stack.extend(
 				kids[i]
 					.iter()
@@ -345,7 +373,8 @@ impl RowView<Tern> for Fill<'_> {
 		for (i, cell) in [(0, slot.cols[2]), (1, slot.cols[3])] {
 			if slot.bars[i] != bars[i] {
 				slot.bars[i] = bars[i];
-				ui.style(cell).var("--p", Length::Percent(f32::from(bars[i])));
+				ui.style(cell)
+					.var("--p", Length::Percent(f32::from(bars[i])));
 			}
 		}
 	}
