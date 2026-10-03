@@ -1,0 +1,10 @@
+# The live composer does not bounce on mount; hover feedback and opaque
+# accessibility materials preserve its stop/model controls.
+ready
+freeze-anims
+surface-play "goldens/fixtures/omp-composer-working.jsonl" until 1
+shot omp-native-composer-initial
+reduce-motion on
+reduce-transparency on
+increase-contrast on
+shot omp-native-composer-accessible

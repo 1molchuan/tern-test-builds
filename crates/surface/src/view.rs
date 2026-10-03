@@ -708,6 +708,9 @@ struct Window {
 	index_dirty: bool,
 	/// Each block's [`decor_sig`], in `main`'s order.
 	sigs:        Vec<u64>,
+	/// Whether each block is a prompt ([`is_prompt`]), in `main`'s order:
+	/// [`View::marks`] reads these instead of every block's props.
+	prompts:     Vec<bool>,
 	/// Index in `main`'s children of the first block mounted.
 	first:       usize,
 	/// A measurement moved a mounted block's extent: the next sync picks
@@ -740,6 +743,7 @@ impl Window {
 			prefix:      Vec::new(),
 			index_dirty: false,
 			sigs:        Vec::new(),
+			prompts:     Vec::new(),
 			first:       0,
 			moved:       false,
 			first_paint: None,
@@ -1741,15 +1745,28 @@ impl View {
 		let main = st.regions[0];
 		let origin = ui.rect(main).y;
 		let top = st.spacing.1;
-		let ids = doc.get("main").map_or(&[][..], Node::children);
+		let main_node = doc.get("main");
+		let ids = main_node.map_or(&[][..], Node::children);
+		// In step with `main`, the window has every block's extent and whether
+		// it is a prompt: no block's id or props need looking up.
+		let window = &st.window;
+		let in_step = main_node.is_some_and(|m| m.version() == window.version)
+			&& window.ruler.children.len() == ids.len()
+			&& window.prompts.len() == ids.len();
 		let (mut n, mut y, mut changed) = (0, top, false);
-		for id in ids {
+		for (i, id) in ids.iter().enumerate() {
 			let below = y;
-			y += st.extent(id).px;
-			let Some(node) = doc
-				.get(id)
-				.filter(|n| Props(n.props()).str("role") == Some("omp.user"))
-			else {
+			let prompt = if in_step {
+				y += window.ruler.children[i].px;
+				window.prompts[i]
+			} else {
+				y += st.extent(id).px;
+				doc.get(id).is_some_and(is_prompt)
+			};
+			if !prompt {
+				continue;
+			}
+			let Some(node) = doc.get(id) else {
 				continue;
 			};
 			let top = st
@@ -2438,6 +2455,12 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 	changed
 }
 
+/// Whether `main`'s block `block` is one of omp's prompts (`omp.user`), which
+/// [`View::marks`] reports.
+fn is_prompt(block: &Node) -> bool {
+	Props(block.props()).str("role") == Some("omp.user")
+}
+
 /// What the work fold ([`fold`]) and the thought chains ([`thoughts`]) read
 /// of `main`'s block `block`, hashed: its kind and role; a tool's or card's
 /// props; a message's children's kinds and whether they think, and the
@@ -2516,14 +2539,17 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 		}
 		let mut extents = std::mem::take(&mut st.window.ruler.children);
 		let mut sigs = std::mem::take(&mut st.window.sigs);
+		let mut prompts = std::mem::take(&mut st.window.prompts);
 		extents.clear();
 		if fresh {
 			sigs.clear();
 			sigs.resize(ids.len(), 0);
+			prompts.clear();
+			prompts.resize(ids.len(), false);
 			*decor = true;
 		}
 		let seen = st.window.subtree;
-		for (id, old) in ids.iter().zip(&mut sigs) {
+		for ((id, old), prompt) in ids.iter().zip(&mut sigs).zip(&mut prompts) {
 			let block = doc.get(id);
 			if let Some(block) = block {
 				guess(st, id, block);
@@ -2533,11 +2559,13 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 				let sig = block.map_or(0, |b| decor_sig(doc, b));
 				*decor |= *old != sig;
 				*old = sig;
+				*prompt = block.is_some_and(is_prompt);
 			}
 		}
 		st.window.ruler.children = extents;
 		st.window.index_dirty = true;
 		st.window.sigs = sigs;
+		st.window.prompts = prompts;
 		st.window.version = node.version();
 	} else if st.window.subtree != node.subtree() {
 		// Stamps only grow: the blocks stamped past the last call are the
@@ -2558,6 +2586,7 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 				st.window.sigs[i] = sig;
 				*decor = true;
 			}
+			st.window.prompts[i] = is_prompt(block);
 		}
 	}
 	st.window.subtree = node.subtree();

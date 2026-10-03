@@ -36,6 +36,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Optimized UI rendering by caching prompt state for `omp.user` blocks to reduce metadata lookups during layout passes
 - Improved Carly's answer summaries by skipping Markdown fences and empty lines
 - Disabled input while Carly processes a question, dimming it and moving focus to the pill
 - Added hover handling for the close button so the × appears only when the pointer is over the pill or the button

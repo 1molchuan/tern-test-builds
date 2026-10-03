@@ -47,7 +47,9 @@ pub struct Remote {
 /// A git identity (`user.name`, `user.email`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitUser {
+	/// `user.name`.
 	pub name:  String,
+	/// `user.email`.
 	pub email: String,
 }
 

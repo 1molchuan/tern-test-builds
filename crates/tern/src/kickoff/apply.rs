@@ -201,7 +201,12 @@ fn configure(user: Option<&GitUser>) -> Result<(), String> {
 			}
 		}
 	}
-	execute(git(None, &["config", "--global", "url.https://github.com/.insteadOf", "git@github.com:"]))?;
+	execute(git(None, &[
+		"config",
+		"--global",
+		"url.https://github.com/.insteadOf",
+		"git@github.com:",
+	]))?;
 	execute(git(None, &[
 		"config",
 		"--global",
