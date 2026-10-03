@@ -24,8 +24,8 @@
 //! waitlisted or failed, until a Stencil account with Tern access signs in.
 //! Behind it, a desktop window updates itself ([`update`]): a Restart to
 //! update pill in the chrome once a new build is ready. At the top right,
-//! a desktop window's assistant ([`carly`], ⇧⌘Space): a glass pill over
-//! the conversation, running on the user's omp.
+//! a desktop window's assistant ([`carly`], ⇧⌘Space): Siri's liquid glass
+//! pill over her last answer, running on the user's omp.
 //!
 //! State lives in the [`Session`]; handlers call session methods and then
 //! [`Tern::render`], which lets every module sync its DOM from the session
@@ -350,7 +350,7 @@ pub struct Tern {
 	/// What the git blocks and the Files pane's git tabs share.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub git:            git::Git,
-	/// Carly, the assistant: her pill, conversation and agent.
+	/// Carly, the assistant: her pill, last answer and agent.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub carly:          carly::Carly,
 	/// The window half of this machine's plugins ([`crate::plugins`]).

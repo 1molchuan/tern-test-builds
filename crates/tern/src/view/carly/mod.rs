@@ -1,9 +1,13 @@
-//! Carly, the personal assistant (⇧⌘Space, palette Ask Carly…): a liquid
-//! glass pill at the window's top right in Siri's shape (her small glyph,
-//! "Ask Carly…", the microphone, which turns into a spinner while she
-//! thinks; a close button on the corner while the pointer is over her) over
-//! a card holding her last answer. Like Siri she shows no thread: each
-//! question replaces the card, while omp keeps the conversation.
+//! Carly, the personal assistant (⇧⌘Space, palette Ask Carly…).
+//!
+//! A liquid glass pill at the window's top right in Siri's shape (her small
+//! glyph, "Ask Carly…", the microphone, which turns into a spinner while
+//! she thinks; a close button on the corner while the pointer is over her)
+//! over a card holding her last answer. Like Siri the pill keeps the question
+//! (what she heard, for the voice) and the card only the answer, no thread:
+//! each question replaces it, while omp keeps the conversation. She stays
+//! above web pages: the pill, the card and the × cut holes in the native
+//! views under them (`data-web-hole`).
 //!
 //! She runs on the user's omp ([`stencil_carly`]: `omp --mode rpc` on the
 //! model Settings › Carly picks, `@smol` by default) with Tern's tools
@@ -20,7 +24,8 @@
 //! Esc anywhere in her, the corner's ×, or ⇧⌘Space again closes her (the
 //! voice stops; a turn under way goes on and its answer comes back as a
 //! toast); a press outside closes her when she is idle. A press on her card
-//! keeps the keys with her. ↵ asks, ↑ recalls the last question, `/new`
+//! keeps the keys with her. ↵ asks (the question stays in the field,
+//! selected, so typing replaces it), ↑/↓ walk the questions asked, `/new`
 //! starts a new conversation, a click on the glyph stops her mid-turn.
 //!
 //! Headless windows never start omp: the `carly …` world commands play her
@@ -35,7 +40,11 @@ use serde_json::{Value, json};
 use stencil_carly::{Agent, Answer, Call, Event, Origin, ToolState, Voice};
 use stencil_icons::Icon;
 use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel, lens::Lenses};
-use stencil_ui::{Component as _, Event as UiEvent, EventKind, Key, NodeId, ScrollBehavior, Tag, ui};
+use stencil_ui::{
+	Component as _, Event as UiEvent, EventKind, Key, NodeId, Tag,
+	css::{Property as P, TransformFn},
+	ui,
+};
 use stencil_window::Wake;
 
 use super::Tern;
@@ -110,6 +119,8 @@ struct Nodes {
 	input:  NodeId,
 	/// The microphone button.
 	mic:    NodeId,
+	/// The × on the pill's corner.
+	close:  NodeId,
 	/// The card under the pill.
 	card:   NodeId,
 	/// The turns.
@@ -189,14 +200,21 @@ impl Turn {
 			&self.said
 		}
 	}
+
+	/// Whether the card has something of it to show: work, an answer or a
+	/// failure (until then the pill's spinner is all she shows).
+	fn shows(&self) -> bool {
+		self.kind == Kind::Alert
+			|| !self.chips.is_empty()
+			|| !self.answer().is_empty()
+			|| self.error.is_some()
+	}
 }
 
 /// A turn's nodes.
 struct TurnDom {
 	/// `.cy-turn`.
 	root:  NodeId,
-	/// The question line.
-	asked: NodeId,
 	/// The chips row.
 	chips: NodeId,
 	/// The answer.
@@ -215,8 +233,10 @@ pub fn mount(app: &mut Tern) {
 	// The root takes focus from a press on her card, so Esc and ⌘C stay hers.
 	let r = ui!(ui, body =>
 		<div id="carly" class="tn-carly" role="dialog" aria-label="Carly" tabindex="-1" hidden
-			data-phase="idle" on:keydown={escape}>
-			<div class="cy-pill">
+			data-phase="idle" on:keydown={escape}
+			on:pointerenter={|app: &mut Tern, _| hover(app, true)}
+			on:pointerleave={|app: &mut Tern, _| hover(app, false)}>
+			<div class="cy-pill" data-web-hole>
 				<span class="cy-glow" aria-hidden="true"></span>
 				<button ref=orb class="cy-orb" title="Carly" aria-label="Carly"
 					on:click={|app: &mut Tern, _| orb(app)}>
@@ -225,34 +245,40 @@ pub fn mount(app: &mut Tern) {
 					<span class="cy-blob c" aria-hidden="true"></span>
 				</button>
 				<input ref=input class="cy-input" autocomplete="off" spellcheck="false" placeholder="Ask Carly"
-					aria-label="Ask Carly" on:keydown={keydown}/>
+					aria-label="Ask Carly" on:keydown={keydown}
+					on:input={|app: &mut Tern, _| app.carly.recall = None}/>
 				<button ref=mic class="cy-mic" title="Talk to Carly" aria-label="Talk to Carly" aria-pressed="false"
 					on:click={|app: &mut Tern, _| toggle_voice(app)}>
 					<i:mic/>
 				</button>
 				<span ref=spin class="cy-spin" aria-hidden="true"></span>
 			</div>
-			<button class="cy-close" title="Close  Esc" aria-label="Close Carly"
+			<button ref=close class="cy-close" title="Close  Esc" aria-label="Close Carly"
 				on:click={|app: &mut Tern, _| close(app)}>
 				<i:x/>
 			</button>
-			<div ref=card class="cy-card" hidden>
+			<div ref=card class="cy-card" data-web-hole hidden>
 				<div ref=log class="cy-log" role="log" aria-live="polite"></div>
 				<div ref=notice class="cy-notice" hidden></div>
 			</div>
 		</div>
 	);
+	// The ticks go round the ring; `--i` staggers their fade (carly.css).
 	for i in 0..SPIN_TICKS {
 		let tick = ui.create(Tag::Span);
 		ui.add_class(tick, "cy-tick");
+		let angle = f32::from(i) * 360.0 / f32::from(SPIN_TICKS);
+		ui.style(tick)
+			.set(P::Transform, TransformFn::rotate(angle))
+			.var("--i", f32::from(i));
 		ui.append(r.spin, tick);
-		ui.style(tick).var("--i", f32::from(i));
 	}
 	app.carly.nodes = Nodes {
 		root:   r.root,
 		orb:    r.orb,
 		input:  r.input,
 		mic:    r.mic,
+		close:  r.close,
 		card:   r.card,
 		log:    r.log,
 		notice: r.notice,
@@ -368,7 +394,9 @@ pub fn open(app: &mut Tern) {
 		app.carly.restore = super::palette::opener(app);
 		show(app);
 	}
-	app.ui.focus(app.carly.nodes.input);
+	let input = app.carly.nodes.input;
+	app.ui.focus(input);
+	app.ui.select_input(input);
 }
 
 /// Shows Carly without moving the keys (an alert).
@@ -397,6 +425,7 @@ pub fn close(app: &mut Tern) {
 	{
 		agent.voice_stop();
 	}
+	hover(app, false);
 	let c = &mut app.carly;
 	c.open = false;
 	c.recall = None;
@@ -414,23 +443,29 @@ pub fn close(app: &mut Tern) {
 	}
 }
 
-/// Asks Carly `text` about what the user is looking at.
-pub fn ask(app: &mut Tern, text: &str) {
-	let text = text.trim();
+/// Asks what her field holds about what the user is looking at. The pill
+/// keeps the question, selected so typing replaces it (Siri's way); `/new`
+/// starts a new conversation and empties the field.
+fn submit(app: &mut Tern) {
+	let input = app.carly.nodes.input;
+	let text = app.ui.input_value(input).trim().to_owned();
 	if text.is_empty() {
 		return;
 	}
 	if text == "/new" {
+		app.ui.set_input_value(input, "");
 		new_conversation(app);
 		return;
 	}
-	app.carly.history.push(text.to_owned());
-	app.carly.recall = None;
+	app.ui.select_input(input);
+	app.carly.history.push(text.clone());
+	// The field shows the last question: ↑ goes to the one before.
+	app.carly.recall = Some(app.carly.history.len() - 1);
 	app.carly.notice = None;
-	push(app, Turn::new(Kind::Asked, text.to_owned()));
+	push(app, Turn::new(Kind::Asked, text.clone()));
 	let context = tools::context(app, app.carly.target.or_else(|| app.session.focus_id()));
 	match &mut app.carly.agent {
-		Some(agent) => agent.ask(text, &context),
+		Some(agent) => agent.ask(&text, &context),
 		// Headless windows play her side with `carly …`; a desktop window
 		// without one had no folder to keep her state in.
 		None if !app.session.ephemeral() => {
@@ -439,7 +474,15 @@ pub fn ask(app: &mut Tern, text: &str) {
 		},
 		None => {},
 	}
+	// The spinner turns at once, before omp says anything.
+	sync(app);
 	poll(app);
+}
+
+/// The pointer over Carly shows the corner's × (CSS `:hover`); over a web
+/// page it cuts through the page then, as the pill and the card always do.
+fn hover(app: &mut Tern, on: bool) {
+	app.ui.set_attr(app.carly.nodes.close, "data-web-hole", on);
 }
 
 /// Starts a new conversation: Carly saves what matters first.
@@ -600,6 +643,8 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 			{
 				push(app, Turn::new(Kind::Spoken, String::new()));
 			}
+			// The pill shows what she heard, as it shows a typed question.
+			app.ui.set_input_value(app.carly.nodes.input, &text);
 			if let Some(turn) = app.carly.turns.last_mut() {
 				turn.asked = text;
 				turn.heard = last;
@@ -665,6 +710,8 @@ fn push(app: &mut Tern, turn: Turn) {
 		!t.done
 	});
 	carly.turns.push(turn);
+	// The new answer reads from its top.
+	ui.set_scroll(carly.nodes.log, 0.0, 0.0);
 }
 
 /// The turn events apply to: the last one still under way.
@@ -727,11 +774,7 @@ fn escape(app: &mut Tern, ev: &mut UiEvent) {
 fn keydown(app: &mut Tern, ev: &mut UiEvent) {
 	let input = app.carly.nodes.input;
 	match ev.key {
-		Some(Key::Enter) if !ev.mods.shift => {
-			let text = app.ui.input_value(input).to_owned();
-			app.ui.set_input_value(input, "");
-			ask(app, &text);
-		},
+		Some(Key::Enter) if !ev.mods.shift => submit(app),
 		Some(Key::Up) if !app.carly.history.is_empty() => {
 			let at = app
 				.carly
@@ -784,15 +827,10 @@ pub fn sync(app: &mut Tern) {
 	if let Some(i) = app.carly.turns.len().checked_sub(1)
 		&& app.carly.turns[i].dirty
 	{
-		let fresh = app.carly.turns[i].dom.is_none();
 		draw(app, i);
-		// A new answer reads from its top.
-		if fresh {
-			app.ui.scroll_to(n.log, 0.0, 0.0, ScrollBehavior::Instant);
-		}
 	}
-	let empty = app.carly.turns.is_empty() && notice.is_none();
-	app.ui.set_attr(n.card, "hidden", empty);
+	let shows = app.carly.turns.last().is_some_and(Turn::shows) || notice.is_some();
+	app.ui.set_attr(n.card, "hidden", !shows);
 }
 
 /// The orb's phase: the voice's, else thinking while a turn runs, else
@@ -816,9 +854,15 @@ fn draw(app: &mut Tern, i: usize) {
 	let log = app.carly.nodes.log;
 	if app.carly.turns[i].dom.is_none() {
 		let ui = &mut app.ui;
+		// The question stays in the pill; an alert, which nobody asked for,
+		// says where it came from.
+		let turn = &app.carly.turns[i];
+		let (alert, head) = (turn.kind == Kind::Alert, turn.asked.clone());
 		let r = ui!(ui, log =>
 			<div class="cy-turn">
-				<div ref=asked class="cy-asked"></div>
+				if alert {
+					<div class="cy-head"><span class="cy-ic"><i:bell/></span>{head}</div>
+				}
 				<div ref=chips class="cy-chips" hidden></div>
 				<div ref=body class="cy-reply"></div>
 				<div ref=error class="cy-error" hidden></div>
@@ -829,7 +873,6 @@ fn draw(app: &mut Tern, i: usize) {
 			.mount(ui, r.body);
 		app.carly.turns[i].dom = Some(TurnDom {
 			root: r.root,
-			asked: r.asked,
 			chips: r.chips,
 			reply,
 			shown: String::new(),
@@ -841,11 +884,6 @@ fn draw(app: &mut Tern, i: usize) {
 	turn.dirty = false;
 	let (kind, done) = (turn.kind, turn.done);
 	let answer = turn.answer().to_owned();
-	let asked = if turn.asked.is_empty() && kind == Kind::Spoken {
-		String::from("Listening…")
-	} else {
-		turn.asked.clone()
-	};
 	let chips = turn.chips.clone();
 	let error = turn.error.clone();
 	let Some(dom) = turn.dom.as_mut() else {
@@ -854,16 +892,6 @@ fn draw(app: &mut Tern, i: usize) {
 	ui.toggle_class(dom.root, "done", done);
 	ui.toggle_class(dom.root, "alert", kind == Kind::Alert);
 	ui.toggle_class(dom.root, "spoken", kind == Kind::Spoken);
-	ui.clear_children(dom.asked);
-	let icon = match kind {
-		Kind::Asked => None,
-		Kind::Spoken => Some(Icon::Mic),
-		Kind::Alert => Some(Icon::Bell),
-	};
-	if let Some(icon) = icon {
-		ui!(ui, dom.asked => <span class="cy-ic">{icon}</span>);
-	}
-	ui.append_text(dom.asked, &asked);
 	ui.clear_children(dom.chips);
 	ui.set_attr(dom.chips, "hidden", chips.is_empty());
 	for (_, label, state) in chips {
@@ -874,7 +902,6 @@ fn draw(app: &mut Tern, i: usize) {
 		};
 		ui!(ui, dom.chips => <span class="cy-chip" class={tone} title={label.clone()}>{icon}<span class="lbl">{label}</span></span>);
 	}
-	ui.toggle_class(dom.reply.root, "waiting", answer.is_empty() && !done);
 	if dom.shown != answer {
 		dom.reply.set_streaming(!done);
 		dom.reply.set_source(ui, &answer);

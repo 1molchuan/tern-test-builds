@@ -1,8 +1,9 @@
-//! Liquid-glass displacement lenses: rounded-rect displacement maps
-//! rasterized once per shape and registered as `url(#id)` filters in the
-//! paint state, so page CSS like `backdrop-filter: url(#lens)` refracts
-//! what floats under the glass (the canvas app's prompt bar and expanded
-//! surface, Tern's Carly pill).
+//! Liquid-glass displacement lenses.
+//!
+//! Rounded-rect displacement maps rasterized once per shape and registered
+//! as `url(#id)` filters in the paint state, so page CSS like
+//! `backdrop-filter: url(#lens)` refracts what floats under the glass (the
+//! canvas app's prompt bar and expanded surface, Tern's Carly pill).
 //!
 //! ```ignore
 //! app.lenses.set(&mut app.ui, "lens", [600, 58], 29.0, 24.4, [-80.0, -88.0, -96.0], 0.25);
@@ -68,9 +69,10 @@ const fn clamped_u8(v: f64) -> u8 {
 	b
 }
 
-/// The rounded-rect displacement map (the canvas prototype's `lensMap(w, h,
-/// r, band)`, a pill passing `r = h / 2`, `band = h * .42`): opaque rows,
-/// R/G = outward normal scaled by a falloff over the edge band, B = 128.
+/// The rounded-rect displacement map (the canvas prototype's `lensMap`).
+///
+/// A pill passes `r = h / 2`, `band = h * .42`. Opaque rows, R/G = outward
+/// normal scaled by a falloff over the edge band, B = 128.
 pub fn lens_map(w: u32, h: u32, r: f64, band: f64) -> Vec<Rgba8> {
 	let (wf, hf) = (f64::from(w), f64::from(h));
 	let mut d = Vec::with_capacity(w as usize * h as usize);

@@ -1,6 +1,7 @@
-# Carly's voice: the microphone is on (the button tinted), the orb swells
-# with the sound, what she heard heads the turn and her spoken answer follows
-# while the work she handed her agent shows as chips.
+# Carly's voice: the microphone is on (the button tinted), her glyph and the
+# glow swell with the sound, what she heard fills the pill like a typed
+# question and her spoken answer fills the card while the work she handed her
+# agent shows as chips.
 ready
 carly open
 carly voice listening 0.55

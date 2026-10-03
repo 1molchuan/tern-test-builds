@@ -147,8 +147,8 @@ impl Script {
 			Self::Close => super::close(app),
 			Self::New => super::new_conversation(app),
 			Self::Ask(text) => {
-				app.ui.set_input_value(app.carly.nodes.input, "");
-				super::ask(app, text);
+				app.ui.set_input_value(app.carly.nodes.input, text);
+				super::submit(app);
 			},
 			Self::Stream(text) => super::apply(app, Event::Reply(text.clone())),
 			Self::Reply(text) => super::apply(app, Event::Done(Origin::User, text.clone(), None)),
