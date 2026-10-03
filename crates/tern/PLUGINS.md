@@ -244,7 +244,7 @@ Hook `cx` has `toast`, `open` (through the window's `route.link`, then `route.op
 #### Panes
 
 - `tern.pane.write(pane, text)`: writes into a pane's pty (`cmd .. "\r"` runs it).
-- `tern.pane.list() -> {{pane, cwd?, program, title}}`.
+- `tern.pane.list() -> {{pane, cwd?, program, title}}`. A block's own pane is listed before its `init` runs.
 
 ### 4.3 Window context
 
