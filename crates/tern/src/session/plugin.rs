@@ -331,7 +331,7 @@ impl Session {
 			if let Some(local) = &mut self.plugins
 				&& paths.as_ref() == Some(&local.paths)
 			{
-				if local.runtime.reload(crate::plugins::switches(&self.settings)) {
+				if local.runtime.reload(switches) {
 					let catalog = local.runtime.catalog().clone();
 					self.hear_local_catalog(catalog);
 				}
@@ -358,6 +358,7 @@ impl Session {
 
 	/// `catalog`, from this machine's runtime here, as this machine's,
 	/// unless a daemon runs its panes (whose catalog is then this
+			let switches = crate::plugins::switches_for(self);
 	/// machine's).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn hear_local_catalog(&mut self, catalog: Catalog) {
@@ -377,7 +378,7 @@ impl Session {
 		let (Some(wake), Some(paths)) = (self.wake.clone(), crate::plugins::paths()) else {
 			return;
 		};
-		let runtime = Runtime::load(paths.clone(), crate::plugins::switches(&self.settings), wake);
+		let runtime = Runtime::load(paths.clone(), crate::plugins::switches_for(self), wake);
 		let catalog = runtime.catalog().clone();
 		self.plugins =
 			Some(Local { runtime, paths, inboxes: HashMap::new(), states: HashMap::new() });
@@ -525,11 +526,9 @@ impl Session {
 			let Some(local) = &mut self.plugins else {
 				return false;
 			};
-			let reloaded = (local.runtime.stale()
-				&& local
-					.runtime
-					.reload(crate::plugins::switches(&self.settings)))
-			.then(|| local.runtime.catalog().clone());
+			let reloaded = switches
+				.is_some_and(|switches| local.runtime.reload(switches))
+				.then(|| local.runtime.catalog().clone());
 			let panes = &self.panes;
 			let here = |id: &u64| panes.iter().any(|p| p.id == *id);
 			local.inboxes.retain(|id, _| here(id));
@@ -552,6 +551,8 @@ impl Session {
 	/// Applies one output of this machine's plugins here; true when the
 	/// session changed.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			let stale = self.plugins.as_ref().is_some_and(|l| l.runtime.stale());
+			let switches = stale.then(|| crate::plugins::switches_for(self));
 	fn apply_out(&mut self, out: Out) -> bool {
 		match out {
 			Out::LensView { pane, block, view } => return self.put_lens_view(pane, block, view),

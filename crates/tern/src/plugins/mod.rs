@@ -76,6 +76,18 @@ pub fn switches(settings: &Settings) -> Switches {
 	Switches { enabled: settings.plugins, disabled: settings.plugins_disabled.clone() }
 }
 
+/// Which plugins load in `session`'s window and in its host runtime here:
+/// the saved settings', as the daemon reads them at every load (a hand
+/// edit applies at the next reload, as it does there); a headless
+/// session's own, which never reads `settings.json`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn switches_for(session: &Session) -> Switches {
+	if session.ephemeral() {
+		return switches(&session.settings);
+	}
+	switches(&Settings::load())
+}
+
 /// What lens block `surface` keeps for re-running its lens elsewhere.
 ///
 /// Its command, directory, raw output, width and (once done) exit status,

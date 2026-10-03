@@ -54,7 +54,9 @@
 //!   daemon; see [`super::remoteworld`].
 //! - `plugins fixtures`: this process's plugins become
 //!   `crates/plugins/fixtures`, loaded into the window now, host halves
-//!   included (no daemon: one's plugins are its own); `plugins run <action>`
+//!   included (no daemon: one's plugins are its own), under the `plugins`
+//!   and `plugins_disabled` that `settings.json` saves (a headless
+//!   session's settings are otherwise the defaults); `plugins run <action>`
 //!   runs an action by name as a key would (`new_tab`,
 //!   `plugin.hello.say_hi`); `plugins expect "<text>"` waits (real time)
 //!   until a surface of the focused pane (a plugin block, a lens block's
@@ -252,8 +254,9 @@ pub enum World {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Plugins {
 	/// `plugins fixtures`: this process's plugins are the repository's
-	/// fixtures (`crates/plugins/fixtures`), loaded now; only without a
-	/// daemon, whose plugins are its own.
+	/// fixtures (`crates/plugins/fixtures`), loaded now under the saved
+	/// `plugins` and `plugins_disabled`; only without a daemon, whose
+	/// plugins are its own.
 	Fixtures,
 	/// `plugins run <action>`: runs an action by name, as a key would
 	/// (`new_tab`, `plugin.hello.say_hi`).
@@ -637,6 +640,11 @@ impl scenario::World for World {
 				}
 				let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/fixtures");
 				crate::plugins::use_dir(fixtures);
+				// Both halves read their switches from the session's settings,
+				// which a headless session starts at the defaults.
+				let saved = crate::settings::Settings::load();
+				app.session.settings.plugins = saved.plugins;
+				app.session.settings.plugins_disabled = saved.plugins_disabled;
 				app.session.reload_plugins();
 				crate::plugins::reload(app);
 				return Ok(Settle::After(SETTLED_MS));

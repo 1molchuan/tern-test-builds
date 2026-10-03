@@ -797,7 +797,7 @@ fn start(
 		window.rebuild();
 		return window;
 	};
-	let switches = super::switches(&app.session.settings);
+	let switches = super::switches_for(&app.session);
 	let installed = manifest::load(&paths.plugins);
 	for problem in &installed.problems {
 		tracing::warn!(dir = problem.dir, error = problem.error, "not a usable plugin");
