@@ -458,6 +458,78 @@ fn a_window_rides_out_a_daemon_crash_and_reattaches_to_its_restored_panes() {
 	wait_for(&mut term, "the fresh shell", |t| t.contains("rejoined-42"));
 }
 
+/// A stand-in login shell, `sh` in a directory of its own: its first run
+/// prints a prompt between shell-integration marks and plays `first` as
+/// though typed there; a run after that (the daemon restoring it) prints
+/// `restored`, a prompt, and keeps the line it is typed in `typed` beside
+/// itself. `omp` stands for omp starting in it: its command mark and the
+/// session file it reports (`session.jsonl` beside it).
+fn fake_shell(dir: &Path, first: &str) -> PathBuf {
+	std::fs::create_dir_all(dir).expect("the shell's directory");
+	std::fs::write(dir.join("session.jsonl"), b"{}\n").expect("the session file");
+	let shell = dir.join("sh");
+	let script = format!(
+		r#"#!/bin/sh
+here=$(dirname "$0")
+prompt() {{ printf '\033]133;A\007$ \033]133;B\007'; }}
+omp() {{
+	printf 'omp\r\n\033]133;C;cmdline=omp\007'
+	file=$(printf %s "$here/session.jsonl" | base64 | tr -d '\n')
+	printf '\033]1337;SetUserVar=omp_session_file=%s\007' "$file"
+}}
+if [ -e "$here/ran" ]; then
+	echo restored
+	prompt
+	IFS= read -r line
+	printf '%s\n' "$line" > "$here/typed"
+	exec sleep 30
+fi
+: > "$here/ran"
+prompt
+{first}
+exec sleep 30
+"#
+	);
+	std::fs::write(&shell, script).expect("the shell");
+	std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+	shell
+}
+
+#[test]
+fn a_restored_shell_resumes_the_omp_it_was_running_and_not_one_that_ended() {
+	let mut d = daemon_with("ompshell", &[("SHELL", "/bin/sh")]);
+	let dir = std::env::temp_dir().join(format!("tern-ompshell-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let running = fake_shell(&dir.join("running"), "omp; echo omp-running");
+	let ended =
+		fake_shell(&dir.join("ended"), "omp; printf '\\033]133;D;0\\007'; prompt; echo omp-ended");
+	let (client, welcome) = connect(&d.socket);
+	let (a, b) = (welcome.ids + 1, welcome.ids + 2);
+	let running_str = running.to_str().expect("UTF-8");
+	let ended_str = ended.to_str().expect("UTF-8");
+	let _a = client.spawn(pane(a, running_str, &["-l"]), Config::default());
+	let _b = client.spawn(pane(b, ended_str, &["-l"]), Config::default());
+	capture_until(&client, a, "omp running", |t| t.contains("omp-running"));
+	capture_until(&client, b, "omp ended", |t| t.contains("omp-ended"));
+	// The structure is saved at once, with what the panes showed.
+	client.publish(format!(r#"{{"panes":[{{"id":{a}}},{{"id":{b}}}]}}"#));
+	let state = d.state();
+	eventually("the state file", || state.exists().then_some(()));
+	d.crash_and_restart();
+
+	let (client, _) = connect(&d.socket);
+	let typed = eventually("the resume typed into the shell omp ran in", || {
+		std::fs::read_to_string(dir.join("running/typed")).ok()
+	});
+	let file = dir.join("running/session.jsonl");
+	assert_eq!(typed.trim_end(), format!("omp --resume '{}'", file.display()));
+	// The other shell's prompt is up too, and nothing is typed there.
+	capture_until(&client, b, "the restored prompt", |t| t.contains("restored"));
+	thread::sleep(Duration::from_millis(300));
+	assert!(!dir.join("ended/typed").exists(), "an omp that ended is not resumed");
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_daemon_answers_the_surface_hello_without_further_input_and_names_tern() {
 	let d = daemon("hello");
@@ -992,6 +1064,72 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	assert_ne!(u32::try_from(daemon).ok(), Some(stand_in.0.id()));
 	// SAFETY: kill has no memory preconditions.
 	unsafe { libc::kill(daemon, libc::SIGKILL) };
+	let _ = std::fs::remove_file(&socket);
+	let _ = std::fs::remove_file(state_of(&socket));
+}
+
+/// The env var naming the socket whose stale daemon
+/// [`replacer_in_a_stale_pane`] replaces.
+const REPLACED_SOCKET: &str = "TERN_TEST_REPLACED_DAEMON";
+
+/// A Tern started from a shell in one of the stale daemon's panes (its
+/// `TERN_PANE_SOCKET` names that daemon's socket) replacing it, then
+/// running on while that pane hangs up on it. Runs only as the child of
+/// [`a_tern_in_a_pane_of_the_stale_daemon_outlives_replacing_it`].
+#[test]
+#[ignore = "child of a_tern_in_a_pane_of_the_stale_daemon_outlives_replacing_it"]
+fn replacer_in_a_stale_pane() {
+	let Some(socket) = std::env::var_os(REPLACED_SOCKET).map(PathBuf::from) else {
+		return;
+	};
+	let stale = eventually("the stale daemon's hang-up", || match Client::connect_to(&socket) {
+		Err(error) => match ConnectError::from(error) {
+			ConnectError::Stale(stale) => Some(stale),
+			ConnectError::Failed(_) => None,
+		},
+		Ok(_) => panic!("the stand-in welcomed a window"),
+	});
+	let (client, _) = Client::replace(Path::new(env!("CARGO_BIN_EXE_tern")), &socket, &stale, "")
+		.expect("replaced");
+	// Long enough for the hang-up to arrive.
+	thread::sleep(Duration::from_secs(2));
+	client.detach();
+}
+
+#[test]
+fn a_tern_in_a_pane_of_the_stale_daemon_outlives_replacing_it() {
+	use std::os::unix::process::ExitStatusExt as _;
+
+	let socket = std::env::temp_dir().join(format!("tern-stale-pane-{}.sock", std::process::id()));
+	let _ = std::fs::remove_file(&socket);
+	let _ = std::fs::remove_file(state_of(&socket));
+	let test = std::env::current_exe().expect("the test binary");
+	let mut stand_in = Reaped(
+		Command::new(&test)
+			.args(["stale_daemon_stand_in", "--exact", "--ignored", "--nocapture"])
+			.env(STALE_SOCKET, &socket)
+			.spawn()
+			.expect("the stand-in starts"),
+	);
+	let mut replacer = Reaped(
+		Command::new(&test)
+			.args(["replacer_in_a_stale_pane", "--exact", "--ignored", "--nocapture"])
+			.env(REPLACED_SOCKET, &socket)
+			.env("TERN_PANE_SOCKET", &socket)
+			.spawn()
+			.expect("the replacer starts"),
+	);
+	let status =
+		eventually("the replacer stopping the stand-in", || stand_in.0.try_wait().expect("a status"));
+	assert_eq!(status.signal(), Some(libc::SIGTERM), "stopped politely: {status:?}");
+	// The stopped daemon's panes hang up: the shell the replacer was started
+	// from passes SIGHUP on to its jobs.
+	let pid = libc::pid_t::try_from(replacer.0.id()).expect("a pid");
+	// SAFETY: kill has no memory preconditions.
+	unsafe { libc::kill(pid, libc::SIGHUP) };
+	let status = replacer.0.wait().expect("the replacer's status");
+	assert!(status.success(), "the hang-up ended the replacer: {status:?}");
+	// The daemon it started finds its socket gone and exits.
 	let _ = std::fs::remove_file(&socket);
 	let _ = std::fs::remove_file(state_of(&socket));
 }

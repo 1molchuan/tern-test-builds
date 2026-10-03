@@ -23,7 +23,6 @@ use std::{
 	time::Instant,
 };
 
-use base64::Engine as _;
 use stencil_term::{Screen, Terminal};
 
 use super::{Daemon, Pane};
@@ -150,6 +149,8 @@ impl Daemon {
 				prompt: saved.prompt,
 				wrote_at: Instant::now(),
 				window: pane.window,
+				omp: saved.omp_session_file,
+				resume: None,
 			});
 		}
 		// A descriptor no saved pane names (none should) closes.
@@ -160,8 +161,7 @@ impl Daemon {
 		self.tell_notes();
 	}
 
-	/// Pane `saved`'s screen and scrollback as they were, and the omp
-	/// session file its omp reported, which only the screen kept.
+	/// Pane `saved`'s screen and scrollback as they were.
 	fn screen_of(&self, saved: &PaneState) -> Screen {
 		let config = profile::config(self.theme, self.scrollback);
 		let mut screen = Screen::restore(&saved.screen, config.clone()).unwrap_or_else(|_| {
@@ -174,11 +174,6 @@ impl Daemon {
 			tracing::warn!(id = saved.pane, error = %error, "cannot read a handed-over scrollback");
 		}
 		screen.set_surface_env(self.surfaces);
-		if let Some(file) = &saved.omp_session_file {
-			let file = base64::engine::general_purpose::STANDARD.encode(file);
-			let var = state::OMP_SESSION_VAR;
-			screen.feed(format!("\x1b]1337;SetUserVar={var}={file}\x07").as_bytes());
-		}
 		screen
 	}
 }

@@ -29,7 +29,9 @@
 //! Every other pane runs its program as a login shell (with the native
 //! prompt style it had), and the structure the next window's welcome offers
 //! marks it `"restored": true` (its window drops the agent command it
-//! named). The daemon's own saves replace the file from then on.
+//! named). A shell that was running an omp gets `omp --resume FILE` typed
+//! at its first prompt ([`typed_resume`]), so that omp comes back in it as
+//! if typed again. The daemon's own saves replace the file from then on.
 
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
@@ -78,9 +80,14 @@ const RELAUNCHED: &str = "tern";
 /// session file's escaped text and a closing `'`: PowerShell joins all after
 /// `-c` into one command, so the file goes in as a single-quoted literal.
 const POWERSHELL_RESUME: &str = " --resume '";
+/// What a restored login shell is typed before the session file (escaped
+/// for its single quotes) and a closing `'` to resume the omp it ran
+/// ([`typed_resume`]).
+const TYPED_RESUME: &str = "omp --resume '";
 
-/// The shell a pane's `-c COMMAND` runs in ([`crate::profile::shell`]),
-/// which decides how a relaunch passes it the session file.
+/// The shell a pane runs in ([`crate::profile::shell`]), which decides how
+/// a relaunch of its `-c COMMAND` passes it the session file, and how a
+/// [`typed_resume`] quotes it.
 #[derive(Clone, Copy)]
 enum Flavor {
 	/// A POSIX shell (`zsh`, `bash`, `sh`): the file is its first positional
@@ -121,6 +128,25 @@ impl Flavor {
 		match self {
 			Self::Fish => FISH_RESUME,
 			Self::Posix | Self::PowerShell => POSIX_RESUME,
+		}
+	}
+
+	/// Appends `text` to `line` as the inside of one of this shell's
+	/// single-quoted words.
+	fn quote_into(self, text: &str, line: &mut String) {
+		for c in text.chars() {
+			match self {
+				Self::Posix if c == '\'' => line.push_str("'\\''"),
+				Self::Fish if matches!(c, '\'' | '\\') => {
+					line.push('\\');
+					line.push(c);
+				},
+				Self::PowerShell if powershell_quote(c) => {
+					line.push(c);
+					line.push(c);
+				},
+				_ => line.push(c),
+			}
 		}
 	}
 }
@@ -212,17 +238,33 @@ fn relaunch_in(shell: Flavor, args: &[String], file: Option<&str>) -> Option<Vec
 		]),
 		Flavor::PowerShell => {
 			let mut line = format!("{command}{POWERSHELL_RESUME}");
-			for c in file.chars() {
-				if powershell_quote(c) {
-					line.push(c);
-				}
-				line.push(c);
-			}
+			shell.quote_into(file, &mut line);
 			line.push('\'');
 			relaunched.push(line);
 		},
 	}
 	Some(relaunched)
+}
+
+/// What a restored login shell `program` (its `args` run no command) is
+/// typed at its first prompt to resume the omp its saved pane was running
+/// when the daemon stopped, which reported session file `file`: `omp
+/// --resume 'FILE'`, quoted for the shell. `None` when `args` run a command
+/// (`-c`: [`relaunch`] runs it again), the shell is of no known [`Flavor`],
+/// or the file is not an existing [`session_file`].
+pub(super) fn typed_resume(program: &str, args: &[String], file: Option<&str>) -> Option<String> {
+	if args.iter().any(|a| a == "-c") {
+		return None;
+	}
+	let shell = Flavor::of(program)?;
+	let file = session_file(file?)?;
+	if !Path::new(file).is_file() {
+		return None;
+	}
+	let mut line = String::from(TYPED_RESUME);
+	shell.quote_into(file, &mut line);
+	line.push('\'');
+	Some(line)
 }
 
 /// Where the daemon on `socket` keeps its state: `daemon.state` in the
@@ -505,6 +547,9 @@ pub(super) struct Seed {
 	/// The title its program last set (the pane's caption until the new
 	/// shell sets one).
 	pub title:    String,
+	/// Its shell was running a command (`OSC 133;C` without its end), not
+	/// waiting at a prompt: an omp it reported was still that command.
+	pub running:  bool,
 }
 
 /// Pane `saved`'s scrollback with its screen below it, as one scrollback
@@ -519,6 +564,7 @@ pub(super) fn seed(saved: &PaneState, config: Config) -> Option<Seed> {
 	if !saved.history.is_empty() {
 		let _ = screen.restore_history(&saved.history);
 	}
+	let running = screen.command_running();
 	let prompt = prompt_start(&screen);
 	// Back on the main grid with the margins reset, each line feed on the
 	// last row scrolls the top line into the scrollback.
@@ -537,9 +583,15 @@ pub(super) fn seed(saved: &PaneState, config: Config) -> Option<Seed> {
 	screen.feed(&b"\n".repeat(used));
 	Some(Seed {
 		surfaces: screen.history_surfaces(),
-		history:  screen.save_history(),
-		title:    screen.title().to_owned(),
+		history: screen.save_history(),
+		title: screen.title().to_owned(),
+		running,
 	})
+}
+
+/// Whether `screen`'s shell waits at its prompt ([`prompt_start`]).
+pub(super) fn at_prompt(screen: &Screen) -> bool {
+	prompt_start(screen).is_some()
 }
 
 /// The row the prompt starts on (its `OSC 133;A` mark: a native prompt's
@@ -767,6 +819,46 @@ mod tests {
 		assert_eq!(relaunch(&own(&["-NoLogo"]), Some(other)), None, "a shell runs no command");
 		assert_eq!(relaunch(&own(&["-NoLogo", "-c", " "]), Some(other)), None);
 		assert_eq!(relaunch(&own(&["-NoLogo", "-c", "omp", "x"]), Some(other)), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_typed_resume_reaches_omp_as_one_argument_in_each_shell() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let file = dir.path().join("it's a \"session\" $HOME `x` \\n.jsonl");
+		std::fs::write(&file, b"{}\n").expect("writes");
+		let file = file.to_str().expect("UTF-8");
+		let login = [String::from("-l")];
+		// `omp` stands in as a function printing its arguments.
+		let shells = [
+			("/bin/sh", "omp() { printf '%s\\n' \"$@\"; }; "),
+			("fish", "function omp; printf '%s\\n' $argv; end; "),
+		];
+		for (shell, omp) in shells {
+			let line = typed_resume(shell, &login, Some(file)).expect("typed");
+			// Where the shell is installed, omp gets the file whole.
+			if let Ok(out) = std::process::Command::new(shell)
+				.args(["-c", &format!("{omp}{line}")])
+				.output()
+			{
+				let out = String::from_utf8(out.stdout).expect("UTF-8");
+				assert_eq!(out, format!("--resume\n{file}\n"), "{shell}: {line}");
+			}
+		}
+		let quoted = file.replace('\'', "''");
+		assert_eq!(
+			typed_resume("pwsh", &[String::from("-NoLogo")], Some(file)),
+			Some(format!("omp --resume '{quoted}'"))
+		);
+		// An agent pane relaunches its command instead; nothing is typed
+		// without a session file to resume, or in a shell Tern can't quote
+		// for.
+		let agent = [String::from("-l"), String::from("-c"), String::from("omp")];
+		assert_eq!(typed_resume("/bin/sh", &agent, Some(file)), None);
+		let missing = dir.path().join("gone.jsonl");
+		assert_eq!(typed_resume("/bin/sh", &login, missing.to_str()), None);
+		assert_eq!(typed_resume("/bin/sh", &login, None), None);
+		assert_eq!(typed_resume("/usr/bin/nu", &login, Some(file)), None);
 	}
 
 	#[test]
