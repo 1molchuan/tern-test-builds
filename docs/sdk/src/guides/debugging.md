@@ -214,7 +214,7 @@ endpoint and send it commands, including three for plugins:
 | --- | --- |
 | `plugins run <action>` | Runs an action by name, as a key bound to it would: `plugins run plugin.scratch.scratch`, `plugins run new_tab`. |
 | `plugins expect "<text>"` | Waits until a surface of the focused pane (a plugin block's view, a lens block's native view) shows the text. |
-| `plugins fixtures` | Replaces the plugins folder with the Tern repository's `crates/plugins/fixtures` and loads them, host halves included. |
+| `plugins fixtures` | Replaces the plugins folder with the Tern repository's `crates/plugins/fixtures` and loads them, host halves included, under the `plugins` and `plugins_disabled` that `settings.json` saves. |
 
 A window started with `--control` runs your plugins as usual, so `plugins
 run` and `plugins expect` test a real package:

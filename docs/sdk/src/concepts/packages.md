@@ -114,10 +114,11 @@ starts. Lua sees its absolute path as `tern.plugin.data`; programs run with
 file and a rename on every `tern.kv.set`.
 
 Both halves of a plugin, and the window half in every window, share this
-folder. Each VM reads `kv.json` once, keeps its own copy in memory and writes
-the whole file back on each `set`, so one VM does not see another's later
-writes, and the last writer wins. Keep a given key, or all of `tern.kv`, to
-one half. See [Files, Processes, and Storage](../guides/io.md).
+folder and one `tern.kv` store: each VM re-reads `kv.json` when the file's
+modification time or length changed, so a `get` sees other VMs' writes and a
+`set` never writes back a stale copy. Two `set`s at the same instant still
+race, and the last rename wins. See
+[Files, Processes, and Storage](../guides/io.md).
 
 ## Settings
 
@@ -130,9 +131,12 @@ reads its own settings; nothing syncs between hosts.
 | `plugins_disabled` | `[]` | Plugin ids that stay unloaded (status Disabled). |
 
 Preferences › Plugins edits both and reloads the plugins of the session and
-the window when either changes. The daemon reads `settings.json` again at
-every reload, so a hand edit takes effect there at the next reload; a window
-uses the settings it holds in memory, which Preferences keeps current.
+the window when either changes. Both halves read `settings.json` again at
+every load and reload (the daemon, the window, and a window's own host
+runtime when no daemon runs), so a hand edit takes effect everywhere at the
+next reload. A headless run (`tern shot`, `tern serve`) loads plugins only
+with the `plugins fixtures` scenario command, which reads the two keys from
+`settings.json` too.
 
 ## Ids and names
 
