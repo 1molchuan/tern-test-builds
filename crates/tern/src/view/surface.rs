@@ -807,6 +807,7 @@ pub fn fit<A: stencil_ui::HasUi>(
 			ui.wake_at(now);
 			break;
 		}
+		rounds += 1;
 		grid.draw(ui, term);
 		draw = views.fit(ui, grid, term, cx, pane, true);
 	}
@@ -820,7 +821,6 @@ pub fn fit<A: stencil_ui::HasUi>(
 pub fn tick<A: stencil_ui::HasUi>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
-		rounds += 1;
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,

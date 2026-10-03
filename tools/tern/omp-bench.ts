@@ -4,7 +4,7 @@
 //
 //   bun tools/tern/omp-bench.ts record [--bin PATH] [--omp CMD] [--keep] SESSION...
 //   bun tools/tern/omp-bench.ts scenario [--seed N] [--steps N]
-//   bun tools/tern/omp-bench.ts run [--live] [--bin PATH]
+//   bun tools/tern/omp-bench.ts run [--live] [--profile] [--bin PATH]
 //
 // record captures each omp session file (in order: pane NN) as two TSP recordings under
 // crates/tern/bench/omp/, replacing what is there: NN-resume.jsonl, omp resuming the session
@@ -26,10 +26,15 @@
 // default settings and prints the frame timing (`perf`; the whole summary goes to
 // target/bench/): headless by default (`tern serve`: CPU phases of offscreen frames on a
 // virtual 120 Hz clock, so runs draw nearly the same frames) or, with --live, in a window (GPU
-// time, presents and dropped frames on the real display).
+// time, presents and dropped frames on the real display). The work per frame (elements
+// restyled, boxes laid out and written, style and layout passes) does not depend on what else
+// the machine runs: compare it when the times are noisy. --profile samples Tern's stacks with
+// macOS `sample` from `perf on` to the end (the report goes next to the summary) and lists the
+// functions of Tern's own code found running most often.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import type { Subprocess } from 'bun';
 import { copyBlobs, field, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR } from './omp-rig';
 
 const BENCH = join(TERN_DIR, 'bench', 'omp');
@@ -317,7 +322,9 @@ function cells(stat: unknown) {
 
 async function runScenario() {
    const live = args.includes('--live');
-   const bin = option('--bin', join(ROOT, 'target', 'release', 'tern'));
+   const profile = args.includes('--profile');
+   // Absolute: Tern runs in the crate's directory.
+   const bin = resolve(option('--bin', join(ROOT, 'target', 'release', 'tern')));
    if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build --release -p stencil-tern) or pass --bin`);
    if (!existsSync(SCENARIO)) throw new Error(`no ${SCENARIO}: run scenario first`);
    const dir = mkdtempSync(join(tmpdir(), 'tern-omp-bench-'));
@@ -335,28 +342,58 @@ async function runScenario() {
    try {
       for (let i = 0; i < 300 && !existsSync(control); i++) await Bun.sleep(100);
       if (!existsSync(control)) throw new Error('Tern never opened its control endpoint');
+      const mode = live ? 'live' : 'headless';
+      const results = join(ROOT, 'target', 'bench');
+      mkdirSync(results, { recursive: true });
+      const stem = join(results, `omp-${mode}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
       const started = performance.now();
-      const played = ctl('--file', SCENARIO);
-      if (played.exitCode !== 0) {
+      // The scenario, each line after the previous reply; `sample` (--profile) starts once its
+      // `perf on` is answered and stops when it ends.
+      const played = Bun.spawn([bin, 'ctl', '--control', control, '--file', SCENARIO], { env, stdout: 'pipe', stderr: 'inherit' });
+      let output = '';
+      let sampler: Subprocess | undefined;
+      for await (const chunk of played.stdout.pipeThrough(new TextDecoderStream())) {
+         output += chunk;
+         if (profile && !sampler && output.includes('> perf on\n')) {
+            const sample = ['sample', String(tern.pid), '3600', '1', '-mayDie', '-file', `${stem}.sample.txt`];
+            sampler = Bun.spawn(sample, { stdout: 'ignore', stderr: 'ignore' });
+         }
+      }
+      const failed = (await played.exited) !== 0;
+      sampler?.kill('SIGINT');
+      await sampler?.exited;
+      if (failed) {
          const tail = (text: string) => text.trimEnd().split('\n').slice(-6).join('\n');
-         throw new Error(`the scenario failed:\n${tail(played.stdout.toString())}\n${tail(readFileSync(log, 'utf8'))}`);
+         throw new Error(`the scenario failed:\n${tail(output)}\n${tail(readFileSync(log, 'utf8'))}`);
       }
       const seconds = (performance.now() - started) / 1000;
       const summary: unknown = JSON.parse(ctl('perf').stdout.toString());
       if (field(summary, 'ok') !== true) throw new Error(`perf: ${JSON.stringify(summary)}`);
-      const mode = live ? 'live' : 'headless';
-      const results = join(ROOT, 'target', 'bench');
-      mkdirSync(results, { recursive: true });
-      const file = join(results, `omp-${mode}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+      const file = `${stem}.json`;
       writeFileSync(file, `${JSON.stringify(summary, null, 2)}\n`);
       const count = (key: string) => String(field(summary, key));
       console.log(`${mode}: ${count('frames')} frames in ${count('seconds')} s (scenario ${seconds.toFixed(1)} s)`);
       console.log(`dropped ${count('dropped')}, cpu > 8 ms ${count('over8ms')}, gpu > 8 ms ${count('gpuOver8ms')}`);
-      console.log(`${''.padEnd(9)}${'p50'.padStart(7)} ${'p95'.padStart(7)} ${'max'.padStart(7)}  (ms)`);
-      for (const stat of ['cpu', 'app', 'input', 'tick', 'update', 'style', 'layout', 'paint', 'plan', 'encode', 'present', 'gpu', 'gap']) {
-         console.log(`${stat.padEnd(9)}${cells(field(summary, stat))}`);
+      const tables: [string, string[]][] = [
+         ['ms', ['cpu', 'app', 'input', 'tick', 'update', 'style', 'layout', 'paint', 'plan', 'encode', 'present', 'gpu', 'gap']],
+         ['per frame', ['restyled', 'laidOut', 'emitted', 'flushes']],
+      ];
+      for (const [unit, stats] of tables) {
+         console.log(`${''.padEnd(9)}${'p50'.padStart(7)} ${'p95'.padStart(7)} ${'max'.padStart(7)}  (${unit})`);
+         for (const stat of stats) console.log(`${stat.padEnd(9)}${cells(field(summary, stat))}`);
       }
       console.log(file);
+      if (sampler) {
+         // `(in <binary>)` marks Tern's own functions; waits and system code are left out.
+         const report = readFileSync(`${stem}.sample.txt`, 'utf8');
+         const hottest = (report.split('Sort by top of stack')[1] ?? '')
+            .split('\n')
+            .filter(line => line.includes(`(in ${basename(bin)})`))
+            .slice(0, 15);
+         console.log('hottest Tern functions (samples on top of the stack):');
+         for (const line of hottest) console.log(`   ${line.trim()}`);
+         console.log(`${stem}.sample.txt`);
+      }
    } finally {
       ctl('quit');
       await Promise.race([tern.exited, Bun.sleep(10_000)]);
