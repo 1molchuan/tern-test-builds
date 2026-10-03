@@ -345,10 +345,12 @@ fn stop_when_idle(shared: &Weak<Shared>, inbox: &Arc<Mutex<Inbox>>) {
 }
 
 /// The omp executable: the first on `env`'s `PATH`, else in omp's install
-/// directories (`~/.local/bin` from its installer and `~/.bun/bin` from
-/// `bun install -g`; `%LOCALAPPDATA%\omp` and `%USERPROFILE%\.bun\bin` on
+/// directories.
+///
+/// Those are `~/.local/bin` from its installer and `~/.bun/bin` from `bun
+/// install -g` (`%LOCALAPPDATA%\omp` and `%USERPROFILE%\.bun\bin` on
 /// Windows), which a login shell's `PATH` lacks when only an interactive
-/// shell's profile adds them. Tern's Carly finds hers the same way.
+/// shell's profile adds them. Tern's Carly finds hers here too.
 pub fn find_omp(env: Option<&[(String, String)]>) -> Option<PathBuf> {
 	let var = |key: &str| match env {
 		Some(env) => env

@@ -56,8 +56,8 @@ use kanal::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
-	CellSize, Inbox, Key, KeyAction, KeyEvent, Mods, MouseEvent, PromptStyle, ShellIntegration,
-	SpawnOptions, SurfaceEnv, Terminal, Theme,
+	CellSize, Inbox, MouseEvent, PromptStyle, ShellIntegration, SpawnOptions, SurfaceEnv, Terminal,
+	Theme,
 };
 
 use super::{

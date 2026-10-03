@@ -675,7 +675,14 @@ impl Terminal {
 		let (text, shifted_key) = match key {
 			Key::Char(ch) if shift => {
 				let upper = ch.to_uppercase().next().unwrap_or(ch);
-				(if plain { upper.to_string() } else { String::new() }, Some(upper))
+				(
+					if plain {
+						upper.to_string()
+					} else {
+						String::new()
+					},
+					Some(upper),
+				)
 			},
 			Key::Char(ch) if plain => (ch.to_string(), None),
 			_ => (String::new(), None),
