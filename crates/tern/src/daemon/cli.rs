@@ -155,7 +155,18 @@ prints its answer: {\"ok\": …}, or {\"error\": {\"kind\", \"message\"}} and ex
 1; 124 when --timeout runs out. '{\"op\":\"open\",\"owner\":BLOCK,\"url\":URL}'
 opens a browser picture in picture over BLOCK and answers its block;
 state, goto, nav, events, close, eval, capture, input … take that
-block.",
+block. snapshot reads its DOM without enabling Tern's dialog policy:
+{op:\"snapshot\",block,root?:REF_OR_CSS,depth?,nodes?:400,mode?:\"outline\",
+format?:\"tree\"}; mode also accepts \"text\", format also accepts \"text\".
+It returns URL/title, tree or text, omitted-node count and iframe addresses;
+password values are masked, element refs stay stable until navigation.
+act uses a snapshot ref: {op:\"act\",block,action,ref,text?,keys?,dx?,dy?}.
+Actions: click, fill (text), press (keys: a chord or array, e.g. \"Meta+a\"),
+select (text: option value), check, uncheck, hover, scroll (dy defaults 600).
+It returns {done:true,url,title}; a stale ref answers not_found.
+Both snapshot and act use native page calls: headless returns failed, other
+unsupported platforms return unsupported. Native calls install the platform
+browser driver even for a snapshot.",
 	),
 	(
 		"plugin",

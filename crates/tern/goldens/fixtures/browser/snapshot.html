@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Browser snapshot fixture</title>
+<style>
+	body { font: 16px system-ui; max-width: 48rem; margin: 2rem auto; }
+	label { display: block; margin: .75rem 0; }
+	.hidden { display: none; }
+	.invisible { visibility: hidden; }
+	#links a { display: block; }
+</style>
+<main>
+	<h1>Snapshot and actions</h1>
+	<form aria-label="Account" onsubmit="event.preventDefault(); status.textContent = 'Submitted'">
+		<label>Name <input id="name" name="name" value="Ada" required></label>
+		<label>Password <input id="password" type="password" value="never-export-this"></label>
+		<label>Notes <textarea id="notes">First line
+Second line</textarea></label>
+		<label>Language <select id="language">
+			<option value="en">English</option>
+			<option value="fr">French</option>
+		</select></label>
+		<label><input id="subscribe" type="checkbox"> Subscribe</label>
+		<label><input id="selected" type="checkbox" checked> Already checked</label>
+		<label><input type="radio" name="choice" checked> First choice</label>
+		<label><input type="radio" name="choice"> Second choice</label>
+		<button type="submit">Save</button>
+		<button type="button" disabled>Unavailable</button>
+		<button type="button" aria-expanded="false"
+			onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true')">
+			Expand
+		</button>
+		<button type="button" onclick="window.confirm('Snapshot must not hold this confirm')">
+			Confirm
+		</button>
+		<p id="status" role="status" aria-live="polite">Ready</p>
+	</form>
+	<div id="shadow"></div>
+	<iframe title="Nested page" srcdoc="<h1>Do not enter this frame</h1><button>Frame button</button>">
+	</iframe>
+	<div hidden><button>Hidden attribute</button></div>
+	<div class="hidden"><button>Display none</button></div>
+	<div class="invisible"><button>Visibility hidden</button></div>
+	<div aria-hidden="true"><button>ARIA hidden</button></div>
+	<div inert><button>Inert button</button></div>
+	<section aria-label="Many links" id="links"></section>
+</main>
+<script>
+	const shadow = document.getElementById("shadow").attachShadow({mode: "open"});
+	shadow.innerHTML = '<section aria-label="Shadow form"><label>Shadow name '
+		+ '<input value="Shadow value"></label><button>Shadow button</button></section>';
+	const links = document.getElementById("links");
+	for (let index = 1; index <= 600; index++) {
+		const link = document.createElement("a");
+		link.href = "#link-" + index;
+		link.textContent = "Link " + index;
+		links.append(link);
+	}
+</script>
+</html>
