@@ -1,7 +1,8 @@
 //! Hosts: this Mac and the remote hosts whose sessions join the window
 //! (connection, who acts there, rename / trust / retry / disconnect), saved
-//! hosts not connected now (rename / connect), and the host keys Tern pinned
-//! (trust on first use, `daemon::remote::KnownHosts`), each forgettable.
+//! hosts not connected now (rename / connect), the host keys Tern pinned
+//! (trust on first use, `daemon::remote::KnownHosts`), each forgettable,
+//! and Kick off to cloud's preferences ([`crate::settings::cloud`]).
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
@@ -9,6 +10,8 @@ use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::prefs::refresh;
 use stencil_kit::prefs::{actions, section};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use stencil_kit::prefs::{segmented, switch, text};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_ui::Ui;
 use stencil_ui::{NodeId, ui};
@@ -76,6 +79,8 @@ pub fn build(app: &mut Tern) {
 	);
 	#[cfg(not(target_arch = "wasm32"))]
 	known(app);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	cloud(app);
 }
 
 /// One connected (or connecting) host's row.
@@ -136,7 +141,7 @@ fn remote_actions(ui: &mut Ui<Tern>, acts: NodeId, id: HostId, name: &str, state
 	);
 	ui!(ui, acts =>
 		<button class="icon-btn" aria-label={label} title={icon_title}
-			on:click={move |app: &mut Tern, _| { app.session.disconnect_host(id); app.render(); }}><i:x/></button>
+			on:click={move |app: &mut Tern, _| crate::view::hosts::disconnect(app, id)}><i:x/></button>
 	);
 }
 
@@ -202,6 +207,40 @@ fn known_path(app: &Tern) -> Option<PathBuf> {
 			.then(KnownHosts::default_path)
 			.flatten()
 	})
+}
+
+/// Kick off to cloud: the machine size, whether the GitHub sign-in
+/// travels, and which ignored files go along.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn cloud(app: &mut Tern) {
+	use crate::settings::cloud::MachineSize;
+	let sec = section(app, "Cloud");
+	segmented(
+		app,
+		sec,
+		"Machine size",
+		"What Kick off to cloud asks cloud.stencil.so for",
+		&MachineSize::ALL.map(|s| (s, s.label())),
+		|s| s.cloud.size,
+		|s, v| s.cloud.size = v,
+	);
+	switch(
+		app,
+		sec,
+		"Send GitHub sign-in",
+		"Your gh (else git credential) token, so clone, push and gh work on the machine",
+		|s| s.cloud.github,
+		|s, v| s.cloud.github = v,
+	);
+	text(
+		app,
+		sec,
+		"Also send ignored files",
+		"Git-ignored files matching these globs travel too",
+		"**/.env **/.env.*",
+		|s| s.cloud.include.join(" "),
+		|s, v| s.cloud.include = v.split_whitespace().map(str::to_owned).collect(),
+	);
 }
 
 /// The pinned host keys, each with Forget.

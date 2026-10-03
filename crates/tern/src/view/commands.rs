@@ -292,6 +292,9 @@ pub enum Command {
 	NewSessionOnHost,
 	/// Pick a remote host to disconnect from.
 	DisconnectHost,
+	/// Send the focused pane's checkout to a cloud.stencil.so machine and
+	/// open a session there.
+	KickOff,
 	/// Open the preferences page (Settings…).
 	Preferences,
 	/// Show or hide the frames-per-second meter.
@@ -356,21 +359,22 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 167] = [
+	pub const ALL: [Self; 169] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
 		Self::CarlyNewConversation,
+		Self::CarlyTasks,
 		Self::SwitchSession,
 		Self::NewSession,
 		Self::RenameSession,
-		Self::CarlyTasks,
 		Self::LockSession,
 		Self::CloseSession,
 		Self::SwitchHost,
 		Self::AddRemoteHost,
 		Self::NewSessionOnHost,
 		Self::DisconnectHost,
+		Self::KickOff,
 		Self::NewShellBlock,
 		Self::NewAgentBlock,
 		Self::NewBrowserBlock,
@@ -534,11 +538,11 @@ impl Command {
 			Self::NewWindow => "New window",
 			Self::Carly => "Ask Carly…",
 			Self::CarlyNewConversation => "Carly: New conversation",
+			Self::CarlyTasks => "Carly: Scheduled tasks",
 			Self::SwitchSession => "Switch session…",
 			Self::NewSession => "New session",
 			Self::RenameSession => "Rename session…",
 			Self::LockSession => "Lock session",
-			Self::CarlyTasks => "Carly: Scheduled tasks",
 			Self::CloseSession => "Close session",
 			Self::NewShellBlock => "New shell block",
 			Self::NewAgentBlock => "New agent block",
@@ -673,6 +677,7 @@ impl Command {
 			Self::AddRemoteHost => "Add remote host…",
 			Self::NewSessionOnHost => "New session on host…",
 			Self::DisconnectHost => "Disconnect from host…",
+			Self::KickOff => "Kick off to cloud",
 			Self::Fps => "Debug: Show FPS",
 			Self::Screenshot => "Screenshot",
 			Self::ShowCommands => "Show all commands",
@@ -708,12 +713,12 @@ impl Command {
 			Self::NewWindow => "new_window",
 			Self::Carly => "carly",
 			Self::CarlyNewConversation => "carly_new_conversation",
+			Self::CarlyTasks => "carly_tasks",
 			Self::SwitchSession => "switch_session",
 			Self::NewSession => "new_session",
 			Self::RenameSession => "rename_session",
 			Self::LockSession => "lock_session",
 			Self::CloseSession => "close_session",
-			Self::CarlyTasks => "carly_tasks",
 			Self::NewShellBlock => "new_shell_block",
 			Self::NewAgentBlock => "new_agent_block",
 			Self::NewBrowserBlock => "new_browser_block",
@@ -846,6 +851,7 @@ impl Command {
 			Self::AddRemoteHost => "add_remote_host",
 			Self::NewSessionOnHost => "new_session_on_host",
 			Self::DisconnectHost => "disconnect_host",
+			Self::KickOff => "kick_off",
 			Self::Preferences => "preferences",
 			Self::Fps => "fps",
 			Self::Screenshot => "screenshot",
@@ -1042,6 +1048,7 @@ impl Command {
 			Self::SwitchHost => Icon::Server,
 			Self::AddRemoteHost | Self::NewSessionOnHost => Icon::Plus,
 			Self::DisconnectHost => Icon::X,
+			Self::KickOff => Icon::Rocket,
 			Self::Fps => Icon::Gauge,
 			Self::Screenshot => Icon::Image,
 			Self::ShowCommands => Icon::Slash,
@@ -1104,6 +1111,11 @@ impl Command {
 			Self::RestartSessionDaemon => super::daemon::outdated(app),
 			#[cfg(target_arch = "wasm32")]
 			Self::RestartSessionDaemon => false,
+			// A signed-in window, from this machine's pane in a git checkout.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::KickOff => super::kickoff::available(app),
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::KickOff => false,
 			// Only where this machine's processes can be read.
 			Self::NewTaskManagerBlock => stencil_procs::SUPPORTED,
 			// One process selected in a focused task-manager block.
@@ -1203,6 +1215,11 @@ impl Command {
 				super::carly::open(app);
 				return;
 			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::CarlyTasks => {
+				super::prefs::open_carly_tasks(app);
+				return;
+			},
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks => return,
 			Self::NewWindow => {
@@ -1215,11 +1232,6 @@ impl Command {
 			},
 			Self::NewSession => {
 				s.new_space(None);
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::CarlyTasks => {
-				super::prefs::open_carly_tasks(app);
-				return;
-			},
 			},
 			Self::RenameSession => {
 				palette::close(app);
@@ -1634,6 +1646,12 @@ impl Command {
 			},
 			Self::DisconnectHost => {
 				hosts::open_pick(app, hosts::Pick::Disconnect);
+				return;
+			},
+			Self::KickOff => {
+				palette::close(app);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				super::kickoff::start(app);
 				return;
 			},
 			Self::Preferences => {

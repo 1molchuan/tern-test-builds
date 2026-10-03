@@ -71,6 +71,8 @@ pub mod hosts;
 pub mod inbox;
 pub(crate) mod keymap;
 pub(crate) mod keys;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod kickoff;
 pub mod lightbox;
 pub mod melt;
 pub mod menus;
@@ -175,6 +177,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("complete.css", include_str!("../../styles/complete.css")),
 	("gate.css", include_str!("../../styles/gate.css")),
 	("update.css", include_str!("../../styles/update.css")),
+	("kickoff.css", include_str!("../../styles/kickoff.css")),
 	("git.css", include_str!("../../styles/git.css")),
 	("git-graph.css", include_str!("../../styles/git-graph.css")),
 	("git-inspector.css", include_str!("../../styles/git-inspector.css")),
@@ -348,6 +351,9 @@ pub struct Tern {
 	/// Auto update: the updater, where it stands, the Restart pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub update:         update::View,
+	/// Kick off to cloud: the running job, the machines, the progress pills.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub kickoff:        kickoff::View,
 	/// What the git blocks and the Files pane's git tabs share.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub git:            git::Git,
@@ -454,6 +460,8 @@ impl Tern {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			update: update::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			kickoff: kickoff::View::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			git,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			carly: carly::Carly::default(),
@@ -483,6 +491,8 @@ impl Tern {
 		gate::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::mount(&mut app);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		kickoff::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -537,6 +547,8 @@ impl Tern {
 		gate::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::sync(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		kickoff::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		carly::configure(self);
 		#[cfg(not(target_arch = "wasm32"))]
@@ -606,6 +618,10 @@ impl Tern {
 		picture::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::poll(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		kickoff::poll(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		crate::plugins::pending::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		carly::poll(self);
 		match self.session.poll() {

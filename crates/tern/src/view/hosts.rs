@@ -774,7 +774,8 @@ fn host_rtt(app: &Tern, id: HostId) -> Option<u128> {
 	app.session.pane_rtt(pane.id).map(|d| d.as_millis())
 }
 
-/// Disconnects from host `id` and says so.
+/// Disconnects from host `id` and says so; a cloud machine's host asks
+/// first, since disconnecting releases the machine ([`super::kickoff`]).
 pub fn disconnect(app: &mut Tern, id: HostId) {
 	let Some(name) = app
 		.session
@@ -784,6 +785,11 @@ pub fn disconnect(app: &mut Tern, id: HostId) {
 	else {
 		return;
 	};
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if let Some(machine) = super::kickoff::machine_of(app, id).map(|m| m.id.clone()) {
+		super::ask::release(app, id, machine, &name);
+		return;
+	}
 	#[cfg(not(target_arch = "wasm32"))]
 	app.session.disconnect_host(id);
 	stencil_kit::toast(

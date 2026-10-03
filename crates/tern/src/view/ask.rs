@@ -2,8 +2,9 @@
 //!
 //! A clipboard write under [`Settings::clipboard_write`] Ask, an OSC 8
 //! hyperlink under [`Settings::hyperlinks`] Ask, a paste [`crate::paste`]
-//! holds back, and quitting processes from a task-manager block
-//! ([`super::procs`]), and closing what [`super::guard`] asks about.
+//! holds back, quitting processes from a task-manager block
+//! ([`super::procs`]), closing what [`super::guard`] asks about, and
+//! releasing a cloud machine or stopping a kick off ([`super::kickoff`]).
 //! Answers come back through [`dialog`].
 //!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
@@ -12,6 +13,8 @@
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, guard};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use crate::session::hosts::HostId;
 use crate::{
 	paste::{self, Paste, Target},
 	session::Pane,
@@ -61,6 +64,18 @@ enum Ask {
 	},
 	/// Closing `target`: button 0 closes it.
 	Close(guard::Target),
+	/// Disconnecting from cloud host `host` releases machine `machine`:
+	/// button 0 releases it.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Release {
+		/// The host.
+		host:    HostId,
+		/// The machine's id at cloud.stencil.so.
+		machine: String,
+	},
+	/// Stopping the running kick off: button 0 stops it.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	StopKickoff,
 }
 
 /// Asks about the clipboard writes programs made under Ask
@@ -231,6 +246,42 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 	app.asks.open.push((id, Ask::Close(target)));
 }
 
+/// Asks whether to disconnect from cloud host `host`, which releases
+/// machine `machine` (called `name`): Release or Cancel.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn release(app: &mut Tern, host: HostId, machine: String, name: &str) {
+	let id = app.system.message_box(MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Release cloud machine?")),
+		message:  format!(
+			"Disconnecting releases {name}: the machine and everything on it that isn't pushed is \
+			 deleted."
+		),
+		detail:   None,
+		buttons:  vec![String::from("Release"), String::from("Cancel")],
+		default:  1,
+		cancel:   Some(1),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::Release { host, machine }));
+}
+
+/// Asks whether to stop kicking off `name`: Stop or Keep Going.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn stop_kickoff(app: &mut Tern, name: &str) {
+	let id = app.system.message_box(MessageBox {
+		kind:     MessageKind::Question,
+		title:    Some(String::from("Stop kicking off?")),
+		message:  format!("Stop kicking off {name}? Its cloud machine is released."),
+		detail:   None,
+		buttons:  vec![String::from("Stop"), String::from("Keep Going")],
+		default:  1,
+		cancel:   Some(1),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::StopKickoff));
+}
+
 /// A message box answered; whether it was one of these.
 pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	let Some(at) = app.asks.open.iter().position(|(d, _)| *d == id) else {
@@ -256,6 +307,12 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 			super::procs::signal(app, &targets, signal);
 		},
 		Ask::Close(target) if button == 0 => guard::perform(app, target),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Ask::Release { host, machine } if button == 0 => {
+			super::kickoff::released(app, host, &machine);
+		},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Ask::StopKickoff if button == 0 => super::kickoff::stop(app),
 		_ => return true,
 	}
 	app.render();

@@ -625,7 +625,8 @@ const fn topic(command: Command) -> usize {
 		| Command::SwitchHost
 		| Command::AddRemoteHost
 		| Command::NewSessionOnHost
-		| Command::DisconnectHost => 0,
+		| Command::DisconnectHost
+		| Command::KickOff => 0,
 		Command::NewShellBlock
 		| Command::NewAgentBlock
 		| Command::NewBrowserBlock
