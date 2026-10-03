@@ -87,16 +87,16 @@
 //!   menu [lane]|drag LANE SLOT [hold] "<card>"|write "<markdown>"|wait`: board
 //!   blocks (see [`super::board::world::Script`]); `state.board_blocks`
 //!   describes them.
-//! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
-//!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
-//!   [X Y] [to P] [hold]`).
-//! - `account signed-out|waiting|waitlisted ["<username>"]|failed
 //! - `profile fixture NAME|open PATH|record|stop|zoom "<function>"|root|
 //!   select|hover|pick "<function>"|none|find "<text>"|invert on|off|idle
 //!   on|off|thread "<name>"|all|sort self|total`: profile blocks (see
 //!   [`super::profiler::Script`]): a committed report from
 //!   goldens/fixtures/profile, or a recording of the focused task-manager
 //!   block's selected process; `state.profile_blocks` describes them.
+//! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
+//!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
+//!   [X Y] [to P] [hold]`).
+//! - `account signed-out|waiting|waitlisted ["<username>"]|failed
 //!   "<message>"|signed-in ["<username>"] [picture "<file>"]`: the closed-beta
 //!   gate in that state, as if the window were gated (headless runs never are;
 //!   see [`super::gate::Script`]).
@@ -223,12 +223,12 @@ pub enum World {
 	Notebook(super::notebook::world::Script),
 	/// Board blocks: `board …`.
 	Board(super::board::world::Script),
+	/// Profile blocks: `profile …`.
+	Profile(super::profiler::Script),
 	/// The closed-beta gate: `account …`.
 	Account(super::gate::Script),
 	/// Auto update: `update …`.
 	#[cfg(not(target_os = "ios"))]
-	/// Profile blocks: `profile …`.
-	Profile(super::profiler::Script),
 	Update(super::update::Script),
 }
 
@@ -418,6 +418,7 @@ impl scenario::World for World {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			"notebook" => super::notebook::world::Script::parse(&words(a)).map(Self::Notebook),
 			"board" => super::board::world::Script::parse(&words(a)).map(Self::Board),
+			"profile" => super::profiler::Script::parse(&words(a)).map(Self::Profile),
 			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
 			#[cfg(not(target_os = "ios"))]
 			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
@@ -436,7 +437,6 @@ impl scenario::World for World {
 				return Ok(Settle::Until { done: git_read, then: SETTLED_MS });
 			},
 			Self::LinkRead => {
-			"profile" => super::profiler::Script::parse(&words(a)).map(Self::Profile),
 				return Ok(Settle::Until { done: link_read, then: 100.0 });
 			},
 			Self::Run(line) => {
@@ -580,6 +580,10 @@ impl scenario::World for World {
 				app.render();
 				return script.run(app);
 			},
+			Self::Profile(script) => {
+				app.render();
+				return script.run(app);
+			},
 			Self::Account(script) => return script.run(app),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => return script.run(app),
@@ -603,10 +607,6 @@ fn open_menu(app: &mut Tern, pane: bool) {
 		return;
 	};
 	let r = app.ui.rect(app.regions.panel);
-			Self::Profile(script) => {
-				app.render();
-				return script.run(app);
-			},
 	let menu = GridMenu { x: r.x + r.w * 0.5, y: r.y + r.h * 0.3, ..Default::default() };
 	menus::pane_menu(app, id, menu);
 }
@@ -666,6 +666,7 @@ impl fmt::Display for World {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebook(script) => write!(f, "{script}"),
 			Self::Board(script) => write!(f, "{script}"),
+			Self::Profile(script) => write!(f, "{script}"),
 			Self::Prefs(script) => write!(f, "{script}"),
 			Self::SurfacePlay(play) => write!(f, "{play}"),
 			Self::Feed(path) => write!(f, "feed {:?}", path.display().to_string()),
@@ -707,7 +708,6 @@ fn expected(app: &Tern) -> bool {
 		return true;
 	};
 	app.session
-			Self::Profile(script) => write!(f, "{script}"),
 		.focused()
 		.and_then(|p| p.term.as_ref())
 		.is_some_and(|t| {
@@ -939,6 +939,12 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			 move and drag cards",
 		),
 		(
+			"profile fixture|open|record|stop|zoom|select|hover|pick|find|invert|idle|thread|sort \
+			 ...",
+			"profile blocks: open a profile (fixtures from goldens/fixtures/profile) or record the \
+			 selected process, zoom, select and search the flame graph",
+		),
+		(
 			"account signed-out|waiting|waitlisted|failed|signed-in ...",
 			"the closed-beta gate in that state",
 		),
@@ -984,12 +990,6 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		(
 			"NSSpeechRecognitionUsageDescription",
 			"A program running in Tern would like to use speech recognition."
-		),
-		(
-			"profile fixture|open|record|stop|zoom|select|hover|pick|find|invert|idle|thread|sort \
-			 ...",
-			"profile blocks: open a profile (fixtures from goldens/fixtures/profile) or record the \
-			 selected process, zoom, select and search the flame graph",
 		),
 		(
 			"NSAppleEventsUsageDescription",
@@ -1333,6 +1333,7 @@ impl Tern {
 			state["notebook_blocks"] = super::notebook::state(self);
 		}
 		state["board_blocks"] = super::board::state(self);
+		state["profile_blocks"] = super::profiler::state(self);
 		state["font_family"] = json!(self.session.settings.font_family);
 		state["face"] = json!(face.used());
 		state["tabs_out"] = json!(super::sidebar::out(self));
@@ -1343,4 +1344,3 @@ impl Tern {
 		state
 	}
 }
-		state["profile_blocks"] = super::profiler::state(self);

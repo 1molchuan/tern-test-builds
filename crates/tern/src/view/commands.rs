@@ -1250,17 +1250,17 @@ impl Command {
 				super::procs::open(app);
 				return;
 			},
-			Self::NewScreenBlock => {
-				super::screen::open(app);
-				return;
-			},
-			Self::NewGitBlock => {
 			Self::ProfileProcess => {
 				if let Some((pid, name)) = super::procs::profile_target(app) {
 					super::profiler::record(app, pid, &name);
 				}
 				return;
 			},
+			Self::NewScreenBlock => {
+				super::screen::open(app);
+				return;
+			},
+			Self::NewGitBlock => {
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				super::git::open(app);
 				return;

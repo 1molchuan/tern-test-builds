@@ -628,9 +628,9 @@ const fn topic(command: Command) -> usize {
 		| Command::NewAgentBlock
 		| Command::NewBrowserBlock
 		| Command::NewTaskManagerBlock
+		| Command::ProfileProcess
 		| Command::NewBoardBlock
 		| Command::OpenBoard
-		| Command::ProfileProcess
 		| Command::OpenAsBoard
 		| Command::NewGitBlock
 		| Command::NewDatabase

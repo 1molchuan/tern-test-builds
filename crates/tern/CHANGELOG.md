@@ -12,6 +12,11 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added profile inversion view to display flame graphs bottom‑up
+- Added profile zoom command for focusing on a specific function
+- Added profile pick command to highlight a function and its callers
+- Added profile sort total option to order functions by total time
+- Added profile idle on flag to include idle samples in profiling
 - Added cross-platform process profiling with native support for Linux, macOS, and Windows
 - Added interactive flame graph visualization and function-level execution analysis
 - Added 'Profile' option to process context menus and footer views

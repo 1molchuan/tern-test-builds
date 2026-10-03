@@ -413,6 +413,7 @@ impl Tern {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			notebooks: notebook::Notebooks::default(),
 			boards: board::Boards::default(),
+			profiles: profiler::Profiles::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -420,7 +421,6 @@ impl Tern {
 			automation: automation::Automation::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: open::Opens::default(),
-			profiles: profiler::Profiles::default(),
 			links: termlinks::TermLinks::default(),
 			asks: ask::Asks::default(),
 			close_window: false,
@@ -562,6 +562,7 @@ impl Tern {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		notebook::poll(self);
 		board::poll(self);
+		profiler::poll(self);
 		termlinks::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		hosts::poll(self);
@@ -572,7 +573,6 @@ impl Tern {
 		#[cfg(not(target_arch = "wasm32"))]
 		picture::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		profiler::poll(self);
 		update::poll(self);
 		match self.session.poll() {
 			Polled::State => self.render(),

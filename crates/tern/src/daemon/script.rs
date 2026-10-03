@@ -160,13 +160,13 @@ pub struct Block {
 	/// A screen block: the display it shows (empty: its host's main one).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub screen:    Option<String>,
+	/// A profile block: the process it samples.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub profile:   Option<String>,
 	/// Columns.
 	pub cols:      u16,
 	/// Rows.
 	pub rows:      u16,
-	/// A profile block: the process it samples.
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub profile:   Option<String>,
 	/// Its program's exit status, once it exited.
 	pub exited:    Option<i32>,
 	/// It stays after its program exits.
@@ -241,13 +241,13 @@ impl Block {
 		if self.screen.is_some() {
 			return String::from(crate::session::screen::TITLE);
 		}
+		if let Some(process) = &self.profile {
+			return format!("{} of {process}", crate::session::profiler::TITLE);
+		}
 		basename(&self.program)
 	}
 }
 
-		if let Some(process) = &self.profile {
-			return format!("{} of {process}", crate::session::profiler::TITLE);
-		}
 /// A tab and its blocks.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TabView {
@@ -493,6 +493,9 @@ impl Script {
 			screen: saved
 				.and_then(|p| p.screen.as_ref())
 				.map(|s| s.display.clone().unwrap_or_default()),
+			profile: saved
+				.and_then(|p| p.profiler.as_ref())
+				.map(|b| b.process.clone()),
 			cols: info.map_or(0, |p| p.cols),
 			rows: info.map_or(0, |p| p.rows),
 			exited: info.and_then(|p| p.exited),
@@ -515,9 +518,6 @@ impl Script {
 	/// its session (`move nvim below shell`: the shell beside nvim).
 	///
 	/// # Errors
-			profile: saved
-				.and_then(|p| p.profiler.as_ref())
-				.map(|b| b.process.clone()),
 	/// When no block has that name, or several do.
 	pub fn resolve_near(&self, spec: &str, near: Option<u64>) -> io::Result<u64> {
 		let found = match lookup(&self.structure, &self.named(false), spec, near) {
@@ -612,6 +612,9 @@ impl Script {
 				if block.screen.is_some() {
 					names.push(String::from("screen"));
 				}
+				if block.profile.is_some() {
+					names.push(String::from("profile"));
+				}
 				if processes
 					&& block.live
 					&& block.exited.is_none()
@@ -634,9 +637,6 @@ impl Script {
 	/// Starts a block as `launch` says (in `cwd` unless it names one) and
 	/// returns it as the structure keeps it.
 	fn start(&mut self, launch: &Launch, cwd: String) -> SavedPane {
-				if block.profile.is_some() {
-					names.push(String::from("profile"));
-				}
 		let id = self.id();
 		let cwd = launch.cwd.clone().unwrap_or(cwd);
 		let args = launch
@@ -670,6 +670,7 @@ impl Script {
 			notebook: None,
 			board: None,
 			screen: None,
+			profiler: None,
 			restored: false,
 			note: None,
 		}
@@ -693,7 +694,6 @@ impl Script {
 			self.client.inspect()?;
 			let failed = self.client.updates().into_iter().find_map(|u| match u {
 				Update::Failed { error, .. } => Some(error),
-			profiler: None,
 				_ => None,
 			});
 			if let Some(error) = failed {
@@ -1137,6 +1137,7 @@ impl Script {
 				notebook: None,
 				board: None,
 				screen: None,
+				profiler: None,
 				restored: false,
 				note: None,
 			};
@@ -1160,7 +1161,6 @@ impl Script {
 	///
 	/// # Errors
 	/// When `db` names a project that doesn't read, or the daemon does not
-				profiler: None,
 	/// answer.
 	pub fn open_database(
 		&mut self,
@@ -1226,6 +1226,7 @@ impl Script {
 			notebook: None,
 			board: None,
 			screen: None,
+			profiler: None,
 			restored: false,
 			note: None,
 		};
@@ -1249,7 +1250,6 @@ impl Script {
 		place: open::Place,
 		anchor: Option<u64>,
 		last: Option<u64>,
-			profiler: None,
 	) -> (u64, bool) {
 		let reuse = matches!(place, open::Place::Default | open::Place::Preview)
 			.then(|| self.structure.showing_notebook(&block.path))
@@ -1275,6 +1275,7 @@ impl Script {
 			notebook: Some(block),
 			board: None,
 			screen: None,
+			profiler: None,
 			restored: false,
 			note: None,
 		};
@@ -1298,7 +1299,6 @@ impl Script {
 		anchor: Option<u64>,
 		last: Option<u64>,
 	) {
-			profiler: None,
 		let split = self.id();
 		let (first, rest) = if place == open::Place::Down {
 			(Axis::Column, Axis::Row)
@@ -2006,6 +2006,7 @@ impl Structure {
 			Some(p) if p.notebook.is_some() => NOTEBOOK_SIZE,
 			Some(p) if p.board.is_some() => BOARD_SIZE,
 			Some(p) if p.screen.is_some() => SCREEN_SIZE,
+			Some(p) if p.profiler.is_some() => PROFILE_SIZE,
 			_ => TERMINAL_SIZE,
 		}
 	}
@@ -2029,7 +2030,6 @@ impl Structure {
 	}
 
 	/// The leaf a block beside pane `pane` splits: `pane`, or the leaf a
-			Some(p) if p.profiler.is_some() => PROFILE_SIZE,
 	/// `PiP` floats over.
 	fn leaf_of(&self, pane: u64) -> u64 {
 		self
@@ -2158,6 +2158,7 @@ mod tests {
 			notebook: None,
 			board: None,
 			screen: None,
+			profiler: None,
 			restored: false,
 			note: None,
 		}
@@ -2181,7 +2182,6 @@ mod tests {
 
 	/// A block called `title`, going by `names`.
 	fn named(id: u64, title: &str, names: &[&str]) -> Named {
-			profiler: None,
 		Named { id, title: title.to_owned(), names: names.iter().map(|n| (*n).to_owned()).collect() }
 	}
 

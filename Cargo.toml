@@ -240,15 +240,15 @@ noq = { version = "1.3.0", default-features = false, features = ["runtime-tokio"
 rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
 regex = "1.13.1"
 resvg = "0.48.1"
+# stencil-platform: Rust symbol names in process profiles (legacy and v0
+# mangling).
+rustc-demangle = "0.1.28"
 rustc-hash = "2.1.3"
 # stencil-sqlite: the database engine behind Tern's SQLite block, SQLite
 # compiled in (`bundled`, no system library). No default features: those pull
 # in the wasm32 FFI shim, and the block runs only where files are local.
 rusqlite = { version = "0.40.2", default-features = false, features = [
 	"backup",
-# stencil-platform: Rust symbol names in process profiles (legacy and v0
-# mangling).
-rustc-demangle = "0.1.28"
 	"bundled",
 	"cache",
 	"collation",
@@ -471,13 +471,13 @@ windows-sys = { version = "0.61.2", features = [
 	"Win32_System_Diagnostics_ToolHelp",
 	"Win32_System_IO",
 	"Win32_System_JobObjects",
+	"Win32_System_Kernel",
 	"Win32_System_LibraryLoader",
 	"Win32_System_Memory",
 	"Win32_System_Ole",
 	"Win32_System_Performance",
 	"Win32_System_Pipes",
 	"Win32_System_Power",
-	"Win32_System_Kernel",
 	"Win32_System_Registry",
 	"Win32_System_RemoteDesktop",
 	"Win32_System_StationsAndDesktops",

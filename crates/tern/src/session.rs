@@ -2751,6 +2751,7 @@ pub mod hosts;
 pub mod notebook;
 pub mod pip;
 pub mod procs;
+pub mod profiler;
 pub mod screen;
 pub mod sqlite;
 mod web;
@@ -2760,6 +2761,7 @@ pub use file::FileBlock;
 pub use git::GitBlock;
 pub use notebook::NotebookBlock;
 pub use procs::ProcsBlock;
+pub use profiler::ProfileBlock;
 pub use screen::ScreenBlock;
 pub use sqlite::SqliteBlock;
 pub use web::{BrowserCall, Caller, DRIVES_PAGES};
@@ -2901,7 +2903,6 @@ mod tests {
 	#[test]
 	fn an_agent_guards_closing_only_mid_turn() {
 		let running = |line: &str| Some(Running { line: line.into(), started: Instant::now() });
-pub mod profiler;
 		let mut omp = Pane::new(1, PathBuf::from("/tmp"), Some(String::from("omp")));
 		omp.running = running("omp");
 		assert!(!omp.runs_program(), "omp between turns, before any report");
@@ -2911,7 +2912,6 @@ pub mod profiler;
 		let mut build = Pane::new(2, PathBuf::from("/tmp"), None);
 		build.running = running("sleep 100");
 		assert!(build.runs_program(), "a command that never reports");
-pub use profiler::ProfileBlock;
 		build.reports = true;
 		assert!(!build.runs_program(), "a reporting command with its progress cleared");
 	}

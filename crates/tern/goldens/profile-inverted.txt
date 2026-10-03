@@ -1,0 +1,11 @@
+# Profile block bottom up: the innermost functions on top, their callers
+# under them; the functions sheet sorted by total, the recursive style visit
+# picked (every call of it lit, the rest faded), and the idle samples shown.
+ready
+profile fixture tern
+zoom
+profile invert on
+profile idle on
+profile sort total
+profile pick "stencil_ui::style::visit"
+shot profile-inverted
