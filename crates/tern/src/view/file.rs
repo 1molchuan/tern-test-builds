@@ -3024,26 +3024,11 @@ impl EditorHost for Tern {
 		id != super::quicklook::BLOCK && super::quicklook::open(self, id, target, at)
 	}
 
+	/// A notebook's cell editor makes its cell the selection; which pane
+	/// has focus the stage's pane listeners decide, as for every block.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn activate(&mut self, id: u64) {
-		if id == super::quicklook::BLOCK || id == super::lightbox::BLOCK {
-			return;
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		if super::sqlite::code_of(id).is_some() {
-			super::menus::close(self);
-			super::sqlite::activate(self, id);
-			return;
-		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		if super::notebook::code_of(id).is_some() {
-			super::notebook::activate(self, id);
-			return;
-		}
-		super::menus::close(self);
-		if self.session.focus_id() != Some(id) {
-			self.session.focus(id);
-			self.render();
-		}
+		super::notebook::activate(self, id);
 	}
 
 	fn image(&mut self, id: u64) -> Option<stencil_editor::ImageMut<'_, Self>> {

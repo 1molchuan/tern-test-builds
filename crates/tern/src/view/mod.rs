@@ -772,14 +772,6 @@ impl TermHost for Tern {
 		self.session.settings.link_click == LinkClick::Click
 	}
 
-	fn grid_pressed(&mut self, id: u64) {
-		menus::close(self);
-		if self.session.focus_id() != Some(id) {
-			self.session.focus(id);
-			self.render();
-		}
-	}
-
 	/// omp's subagent view goes back to the main session, as its `esc main`
 	/// pill does.
 	fn grid_back(&mut self, id: u64) {

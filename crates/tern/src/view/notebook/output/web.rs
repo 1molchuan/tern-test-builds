@@ -50,12 +50,6 @@ pub enum Content<'a> {
 	Script(&'a str),
 }
 
-/// A mounted web view output.
-pub struct WebOutput {
-	/// The element the page fills.
-	pub page: NodeId,
-}
-
 /// The full page for `content`, styled for the dark theme or the light
 /// one.
 pub fn page(content: Content<'_>, dark: bool) -> String {
@@ -137,7 +131,7 @@ pub fn write(runtime: &Path, content: Content<'_>, dark: bool) -> std::io::Resul
 }
 
 /// Mounts a web view showing the page at `url` under `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) -> WebOutput {
+pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) {
 	let root = ui.create(Tag::Div);
 	ui.add_class(root, "nbo-web");
 	ui.append(parent, root);
@@ -216,7 +210,6 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) -> WebOutput {
 		app.ui.set_style(page, InlineStyle::new().with(P::Height, h));
 		ev.stop();
 	});
-	WebOutput { page }
 }
 
 #[cfg(test)]

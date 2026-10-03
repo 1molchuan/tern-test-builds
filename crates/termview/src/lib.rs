@@ -194,7 +194,10 @@ pub const ASIDE_SHARE: f32 = 0.6;
 
 /// The app document hosting grids: gives the grid's handlers the grid and
 /// its terminal by id, and receives what only the app can do (menus,
-/// focus bookkeeping, opening URLs).
+/// typing and selection bookkeeping, opening URLs).
+///
+/// Which of several grids is active is the app's to tell from the events
+/// reaching each grid's container (a press, focus moving in).
 pub trait TermHost: HasUi + Sized + 'static {
 	/// Grid `id` with the document and its terminal (`None` while no program
 	/// runs); `None` when the grid is gone.
@@ -203,10 +206,6 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// The secondary button (or ⌃-click on macOS) on grid `id`: the host
 	/// opens its context menu for `menu`.
 	fn grid_menu(&mut self, id: u64, menu: GridMenu);
-
-	/// A press landed on grid `id`, before it focuses and selects: hosts
-	/// with several grids make it the active one here.
-	fn grid_pressed(&mut self, _id: u64) {}
 
 	/// The mouse's Back side button on grid `id` where its program does not
 	/// take it (no mouse reporting, or a press on surface content): hosts
@@ -2602,7 +2601,6 @@ enum Pressed {
 /// opens the context menu and Back goes back too (a node with its own
 /// `menu` actions stopped the press before it got here).
 fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
-	app.grid_pressed(id);
 	let plain = app.plain_links();
 	let (x, y) = (ev.x, ev.y);
 	let pressed = {

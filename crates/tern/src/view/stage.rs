@@ -36,7 +36,7 @@ use stencil_kit::{
 use stencil_term::ProgressState;
 use stencil_termview::{Grid, GridMenu, Options};
 use stencil_ui::{
-	Component, Event, NodeId, TimerId,
+	Component, Event, EventKind, NodeId, TimerId, WebEvent,
 	anim::{AnimId, Fill, Timing},
 	InlineStyle,
 	css::{Length, Property},
@@ -957,8 +957,23 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	// In the body, so the bar spans and clips to the content's rounded box
 	// in every layout.
 	let progress = ui!(ui, r.body => <div class="tn-prog"/>).root;
+	// Whatever happens in the body makes this the focused pane, whichever
+	// block it shows: a press (in the capture phase, so no handler in the
+	// block can keep it), keyboard focus moving in, or a web view in it
+	// taking focus (a click into a page, which the native view keeps from
+	// the document).
+	ui.on_capture(r.body, EventKind::PointerDown, move |app: &mut Tern, _| {
+		menus::close(app);
+		claim(app, id);
+	});
+	ui.on_capture(r.body, EventKind::FocusIn, move |app: &mut Tern, _| claim(app, id));
+	ui.on_capture(r.body, EventKind::WebView, move |app: &mut Tern, ev| {
+		if matches!(ev.web, Some(WebEvent::Focus(true))) {
+			claim(app, id);
+		}
+	});
 	if matches!(body, BodyView::Procs(_) | BodyView::Screen(_)) {
-		ui.on(r.body, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev| {
+		ui.on(r.body, EventKind::PointerDown, move |app: &mut Tern, ev| {
 			procs_press(app, id, ev);
 		});
 	}
@@ -1037,6 +1052,15 @@ fn head_double_click(app: &mut Tern, id: u64) {
 		app.session.toggle_zoom();
 	}
 	app.render();
+}
+
+/// Pane `id` becomes the focused pane: something happened in its body
+/// ([`mount_pane`]'s listeners).
+fn claim(app: &mut Tern, id: u64) {
+	if app.session.focus_id() != Some(id) {
+		app.session.focus(id);
+		app.render();
+	}
 }
 
 /// A press on a task-manager or screen block's body: the secondary button

@@ -1564,13 +1564,9 @@ pub fn focused(app: &Tern) -> Option<u64> {
 		.map(|p| p.id)
 }
 
-/// A press anywhere in block `id`: it takes focus; the secondary button
-/// off the areas' own menus opens the pane menu.
+/// A press anywhere in block `id`: the secondary button off the areas' own
+/// menus opens the pane menu.
 fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
-	if app.session.focus_id() != Some(id) {
-		app.session.focus(id);
-		app.render();
-	}
 	let secondary =
 		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
 	if secondary && app.ui.closest(ev.target, "input,textarea").is_none() {
@@ -3153,17 +3149,6 @@ pub fn code_font_px(points: u8) -> u16 {
 pub fn set_font_size(app: &mut Tern, id: u64, px: u16) {
 	if let Some((block, _)) = code_of(id) {
 		execute::set_font_size(app, block, px);
-	}
-}
-
-/// SQLite editor `id` took focus or a press: its block becomes the
-/// focused pane.
-pub fn activate(app: &mut Tern, id: u64) {
-	if let Some((block, _)) = code_of(id)
-		&& app.session.focus_id() != Some(block)
-	{
-		app.session.focus(block);
-		app.render();
 	}
 }
 

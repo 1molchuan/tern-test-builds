@@ -787,20 +787,6 @@ fn sync_view(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Hides (`covered`) or shows every notebook block's interactive outputs'
-/// web views, which draw over the window and would cover an overlay
-/// (menus, the palette, sheets) above them.
-pub fn cover_webs(app: &mut Tern, covered: bool) {
-	let Tern { ui, stage, .. } = app;
-	for view in stage.notebook_views() {
-		for cell in view.views.values() {
-			if let Some(area) = &cell.area {
-				area.set_covered(ui, covered);
-			}
-		}
-	}
-}
-
 /// The toolbar, the containers and the state card.
 fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, shown: &Shown) {
 	let dir = block
@@ -1232,13 +1218,9 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
 }
 
-/// A press anywhere in block `id`: it takes focus; the secondary button
-/// off the outputs' own menus opens the pane menu.
+/// A press anywhere in block `id`: the secondary button off the outputs'
+/// own menus opens the pane menu.
 fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
-	if app.session.focus_id() != Some(id) {
-		app.session.focus(id);
-		app.render();
-	}
 	let secondary =
 		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
 	if secondary && app.ui.closest(ev.target, "input,textarea").is_none() {
@@ -1876,23 +1858,19 @@ pub fn set_font_size(app: &mut Tern, id: u64, px: u16) {
 	}
 }
 
-/// Cell editor `id` took focus or a press: its block becomes the focused
-/// pane and its cell the selection (edit mode).
+/// Cell editor `id` took focus or a press: its cell becomes the selection
+/// (edit mode).
 pub fn activate(app: &mut Tern, id: u64) {
 	let Some((block, key)) = code_of(id) else {
 		return;
 	};
-	menus::close(app);
-	if app.session.focus_id() != Some(block) {
-		app.session.focus(block);
-	}
 	if let Some(model) = app.stage.notebook_mut(block).and_then(|v| v.model.as_mut())
 		&& let Some(index) = model.index(key)
 		&& model.selection.active != key
 	{
 		model.select(index);
+		app.render();
 	}
-	app.render();
 }
 
 /// The caret leaves cell editor `id` (`EditorHost::code_exit`): Esc goes

@@ -165,9 +165,10 @@ pub trait EditorHost: HasUi + Sized + 'static {
 		None
 	}
 
-	/// Block `id` took keyboard focus or a press anywhere inside it: the
-	/// host makes it its focused block, so block-scoped commands (close,
-	/// split, zoom, find, copy) act on it.
+	/// Block `id` took keyboard focus or a press anywhere inside it, or its
+	/// external page took focus: hosts tracking an active view among several
+	/// update it here (Tern selects a notebook's cell; which pane has focus
+	/// it decides from its pane containers' own listeners).
 	fn activate(&mut self, _id: u64) {}
 
 	/// Keyboard focus left block `id` (DOM `focusout` on its view or its

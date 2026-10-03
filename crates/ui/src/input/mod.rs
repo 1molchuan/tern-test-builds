@@ -731,7 +731,9 @@ impl Event {
 		self.drop_op
 	}
 
-	/// Stops bubbling to ancestors (DOM `stopPropagation`).
+	/// Stops propagation (DOM `stopPropagation`): bubbling to ancestors, or,
+	/// from a capture-phase handler ([`Ui::on_capture`](crate::Ui::on_capture)),
+	/// the rest of the path down to the target and back.
 	pub const fn stop(&mut self) {
 		self.stopped = true;
 	}

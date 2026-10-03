@@ -422,8 +422,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 		Meter { root: r.root, value: r.value, paint }
 	};
 	let r = ui!(ui, body =>
-		<div class="tn-procs" role="region" aria-label="Processes"
-			on:pointerdown={move |app: &mut Tern, _| pressed(app, id)}>
+		<div class="tn-procs" role="region" aria-label="Processes">
 			<div ref=bar class="pr-bar-row">
 				<div ref=meters class="pr-meters"/>
 				<span ref=summary class="pr-sum"/>
@@ -895,14 +894,6 @@ fn facts(p: &Proc, snap: &Snapshot) -> String {
 		));
 	}
 	out.join(" · ")
-}
-
-/// A press anywhere in block `id`: it takes focus.
-fn pressed(app: &mut Tern, id: u64) {
-	if app.session.focus_id() != Some(id) {
-		app.session.focus(id);
-		app.render();
-	}
 }
 
 /// The view of block `id` with the snapshot it shows.

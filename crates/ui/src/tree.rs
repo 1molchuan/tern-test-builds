@@ -1416,10 +1416,15 @@ type NodeHandlers<A> = SmallVec<[(EventKind, Handler<A>); 2]>;
 
 /// A [`Document`] plus the event handlers of app type `A`. Derefs to the
 /// document, so every DOM method is available on it; handler-aware methods
-/// ([`Ui::on`], [`Ui::remove`]) live here.
+/// ([`Ui::on`], [`Ui::on_capture`], [`Ui::remove`]) live here.
 pub struct Ui<A: 'static> {
 	pub(crate) doc:       Document,
 	handlers:             FxHashMap<NodeId, NodeHandlers<A>>,
+	/// Capture-phase handlers ([`Ui::on_capture`]).
+	captures:             FxHashMap<NodeId, NodeHandlers<A>>,
+	/// How many capture-phase handlers each kind has: dispatch walks the
+	/// capture phase only for these.
+	capturing:            FxHashMap<EventKind, usize>,
 	/// Timers and animation-finish callbacks ([`crate::callbacks`]).
 	pub(crate) callbacks: crate::callbacks::Callbacks<A>,
 }
@@ -1436,6 +1441,8 @@ impl<A: 'static> Ui<A> {
 		Self {
 			doc:       Document::new(),
 			handlers:  FxHashMap::default(),
+			captures:  FxHashMap::default(),
+			capturing: FxHashMap::default(),
 			callbacks: crate::callbacks::Callbacks::default(),
 		}
 	}
@@ -1460,7 +1467,33 @@ impl<A: 'static> Ui<A> {
 		}
 	}
 
-	/// Removes every handler of `kind` on `id`.
+	/// Subscribes `handler` to `kind` events targeting `id` or a descendant,
+	/// in the capture phase (DOM `addEventListener(…, { capture: true })`):
+	/// before every [`Ui::on`] handler on the path, outermost node first. A
+	/// handler below that stops the event cannot keep it from `id`; stopping
+	/// it here keeps it from everything below.
+	///
+	/// For policy a container applies to whatever happens inside it (a pane
+	/// taking focus from any press in it); assistive technology does not
+	/// count it as making `id` interactive.
+	pub fn on_capture(
+		&mut self,
+		id: NodeId,
+		kind: EventKind,
+		handler: impl Fn(&mut A, &mut Event) + 'static,
+	) {
+		if !self.doc.contains(id) {
+			return;
+		}
+		self
+			.captures
+			.entry(id)
+			.or_default()
+			.push((kind, Rc::new(handler)));
+		*self.capturing.entry(kind).or_default() += 1;
+	}
+
+	/// Removes every handler of `kind` on `id`, capture-phase ones too.
 	pub fn off(&mut self, id: NodeId, kind: EventKind) {
 		if let Some(list) = self.handlers.get_mut(&id) {
 			list.retain(|(k, _)| *k != kind);
@@ -1469,22 +1502,39 @@ impl<A: 'static> Ui<A> {
 				self.doc.changed(id);
 			}
 		}
+		if let Some(list) = self.captures.get_mut(&id) {
+			let before = list.len();
+			list.retain(|(k, _)| *k != kind);
+			let gone = before - list.len();
+			self.uncount(kind, gone);
+		}
+	}
+
+	/// Takes `n` capture-phase handlers of `kind` off the count.
+	fn uncount(&mut self, kind: EventKind, n: usize) {
+		if let Some(count) = self.capturing.get_mut(&kind) {
+			*count -= n;
+			if *count == 0 {
+				self.capturing.remove(&kind);
+			}
+		}
 	}
 
 	/// Handlers of `kind` on `id`, cloned so the caller can run them with `&mut
 	/// A`.
 	pub fn handlers(&self, id: NodeId, kind: EventKind) -> SmallVec<[Handler<A>; 2]> {
-		self
-			.handlers
-			.get(&id)
-			.map(|list| {
-				list
-					.iter()
-					.filter(|(k, _)| *k == kind)
-					.map(|(_, h)| Rc::clone(h))
-					.collect()
-			})
-			.unwrap_or_default()
+		of_kind(self.handlers.get(&id), kind)
+	}
+
+	/// Capture-phase handlers of `kind` on `id` ([`Ui::on_capture`]), cloned
+	/// as [`Ui::handlers`] are.
+	pub(crate) fn capture_handlers(&self, id: NodeId, kind: EventKind) -> SmallVec<[Handler<A>; 2]> {
+		of_kind(self.captures.get(&id), kind)
+	}
+
+	/// Whether any node has a capture-phase handler of `kind`.
+	pub(crate) fn captures(&self, kind: EventKind) -> bool {
+		self.capturing.contains_key(&kind)
 	}
 
 	/// Whether `id` has any handler of `kind`.
@@ -1500,6 +1550,11 @@ impl<A: 'static> Ui<A> {
 		let mut stack = vec![id];
 		while let Some(node) = stack.pop() {
 			self.handlers.remove(&node);
+			if let Some(list) = self.captures.remove(&node) {
+				for (kind, _) in list {
+					self.uncount(kind, 1);
+				}
+			}
 			self
 				.doc
 				.a11y
@@ -1529,6 +1584,19 @@ impl<A: 'static> Ui<A> {
 	pub const fn document_mut(&mut self) -> &mut Document {
 		&mut self.doc
 	}
+}
+
+/// The handlers of `kind` in one node's `list`, cloned.
+fn of_kind<A>(list: Option<&NodeHandlers<A>>, kind: EventKind) -> SmallVec<[Handler<A>; 2]> {
+	list
+		.map(|list| {
+			list
+				.iter()
+				.filter(|(k, _)| *k == kind)
+				.map(|(_, h)| Rc::clone(h))
+				.collect()
+		})
+		.unwrap_or_default()
 }
 
 impl<A: 'static> Deref for Ui<A> {

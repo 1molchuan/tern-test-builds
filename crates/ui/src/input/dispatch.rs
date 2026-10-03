@@ -1,11 +1,16 @@
-//! Event propagation: target → ancestors with the app borrowed mutably by
-//! each handler, and the queue of events raised by default actions and
-//! document-level calls (Focus, Blur, Input, Scroll).
+//! Event propagation: the capture phase root → target, then target →
+//! ancestors, with the app borrowed mutably by each handler, and the queue
+//! of events raised by default actions and document-level calls (Focus,
+//! Blur, Input, Scroll).
 
 use smallvec::SmallVec;
 
 use super::{Event, EventKind, UiOf};
-use crate::{Document, NodeId};
+use crate::{Document, NodeId, Ui, tree::Handler};
+
+/// Picks the handlers one phase runs on a node ([`Ui::capture_handlers`] or
+/// [`Ui::handlers`]).
+type HandlersOf<A> = fn(&Ui<A>, NodeId, EventKind) -> SmallVec<[Handler<A>; 2]>;
 
 /// At most this many queued events are delivered per flush (handlers that
 /// keep queueing events cannot loop forever).
@@ -35,47 +40,72 @@ pub(super) const fn bubbles(kind: EventKind) -> bool {
 	)
 }
 
-/// Runs the handlers of `event.kind` on the target, then (for bubbling kinds)
-/// on each ancestor, until one stops propagation. All handlers of one node run
-/// even when an earlier one stops (DOM `stopPropagation`). Nodes removed by an
-/// earlier handler are skipped. Returns whether any handler ran.
+/// Runs the handlers of `event.kind` along the target's path: the
+/// capture-phase ones ([`Ui::on_capture`]) from the root down to the target,
+/// then the target's own and (for bubbling kinds) each ancestor's, until one
+/// stops propagation. All handlers of one node run even when an earlier one
+/// stops (DOM `stopPropagation`). Nodes removed by an earlier handler are
+/// skipped. Returns whether any handler ran.
 pub fn dispatch<A: 'static>(app: &mut A, ui_of: UiOf<A>, event: &mut Event) -> bool {
 	let _span = tracing::trace_span!("event_dispatch", kind = ?event.kind).entered();
-	let path: SmallVec<[NodeId; 32]> = {
-		let doc: &Document = ui_of(app);
-		if !doc.contains(event.target) {
+	let (path, capture) = {
+		let ui: &Ui<A> = ui_of(app);
+		if !ui.contains(event.target) {
 			tracing::debug!(id = ?event.target, kind = ?event.kind, "event target was removed");
 			return false;
 		}
-		event.time = doc.input.time.unwrap_or(doc.now);
-		if bubbles(event.kind) {
-			doc.inclusive_ancestors(event.target).collect()
+		event.time = ui.input.time.unwrap_or(ui.now);
+		let capture = ui.captures(event.kind);
+		let path: SmallVec<[NodeId; 32]> = if capture || bubbles(event.kind) {
+			ui.inclusive_ancestors(event.target).collect()
 		} else {
 			smallvec::smallvec![event.target]
-		}
+		};
+		(path, capture)
 	};
 	let mut ran = false;
-	for node in path {
-		let handlers = {
-			let ui = ui_of(app);
-			if !ui.contains(node) {
-				continue;
+	if capture {
+		for &node in path.iter().rev() {
+			ran |= run(app, ui_of, event, node, Ui::capture_handlers);
+			if event.is_stopped() {
+				return ran;
 			}
-			ui.handlers(node, event.kind)
-		};
-		if handlers.is_empty() {
-			continue;
 		}
-		ran = true;
-		event.current = node;
-		for handler in handlers {
-			handler(app, event);
-		}
+	}
+	let bubble = if bubbles(event.kind) { path.len() } else { 1 };
+	for &node in &path[..bubble] {
+		ran |= run(app, ui_of, event, node, Ui::handlers);
 		if event.is_stopped() {
 			break;
 		}
 	}
 	ran
+}
+
+/// Runs `node`'s handlers of `event.kind` that `of` picks; whether any ran
+/// (none on a node an earlier handler removed).
+fn run<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	event: &mut Event,
+	node: NodeId,
+	of: HandlersOf<A>,
+) -> bool {
+	let handlers = {
+		let ui = ui_of(app);
+		if !ui.contains(node) {
+			return false;
+		}
+		of(ui, node, event.kind)
+	};
+	if handlers.is_empty() {
+		return false;
+	}
+	event.current = node;
+	for handler in handlers {
+		handler(app, event);
+	}
+	true
 }
 
 /// Queues a detail-free event of `kind` at `target` for the next flush.

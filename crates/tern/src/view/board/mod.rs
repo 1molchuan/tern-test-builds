@@ -478,13 +478,9 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
 }
 
-/// A press anywhere in block `id`: it takes focus; the secondary button off
-/// cards, lanes and fields opens the pane menu.
+/// A press anywhere in block `id`: the secondary button off cards, lanes
+/// and fields opens the pane menu.
 fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
-	if app.session.focus_id() != Some(id) {
-		app.session.focus(id);
-		app.render();
-	}
 	let secondary =
 		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
 	if secondary

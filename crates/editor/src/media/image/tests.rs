@@ -24,6 +24,8 @@ struct App {
 	copied: Option<(u32, u32)>,
 	/// Selection-changed calls.
 	picks:  u32,
+	/// Activate calls.
+	active: u32,
 }
 
 impl HasUi for App {
@@ -55,6 +57,10 @@ impl EditorHost for App {
 		self.picks += 1;
 	}
 
+	fn activate(&mut self, _id: u64) {
+		self.active += 1;
+	}
+
 	fn copy_image(&mut self, _id: u64, image: &Bitmap) {
 		self.copied = Some((image.width, image.height));
 	}
@@ -77,7 +83,7 @@ fn app(kind: Kind, reduced: bool) -> App {
 	ui.append(body, host);
 	let mut view = FileView::mount(&mut ui, host, 1, kind, Mode::Image, false, Arc::new(|| {}));
 	view.ensure_image(&mut ui);
-	App { ui, view: Some(view), copied: None, picks: 0 }
+	App { ui, view: Some(view), copied: None, picks: 0, active: 0 }
 }
 
 impl App {
@@ -393,6 +399,26 @@ fn an_external_file_loads_scoped_and_falls_back_to_the_card() {
 	assert_eq!(ext.unavailable(), Some("web views are not supported"));
 	assert!(ext.take_changed());
 	assert!(app.ui.web_slot(page).is_none());
+}
+
+#[test]
+fn a_click_into_the_external_page_activates_the_block() {
+	let mut app = app(Kind::External, false);
+	let page = {
+		let App { ui, view, .. } = &mut app;
+		let ext = view.as_mut().expect("view").ensure_external(ui);
+		ext.show(ui, Some(std::path::Path::new("/tmp/clip.mp4")), "clip.mp4", "");
+		ext.page()
+	};
+	// The native view keeps the press from the document: its focus is all
+	// the block hears.
+	let focus = |app: &mut App, on| {
+		Ui::web_event(app, |a| &mut a.ui, page, stencil_ui::WebEvent::Focus(on));
+	};
+	focus(&mut app, false);
+	assert_eq!(app.active, 0);
+	focus(&mut app, true);
+	assert_eq!(app.active, 1);
 }
 
 #[test]

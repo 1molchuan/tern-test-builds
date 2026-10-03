@@ -120,6 +120,69 @@ fn handler_removing_an_ancestor_ends_the_path() {
 	assert_eq!(app.log, ["body"]);
 }
 
+/// Logs `label` whenever `kind` reaches `node` in the capture phase.
+fn log_capture(app: &mut App, node: NodeId, kind: EventKind, label: &'static str) {
+	app.ui
+		.on_capture(node, kind, move |app: &mut App, event: &mut Event| {
+			assert_eq!(event.current, node);
+			app.log.push(label.to_owned());
+		});
+}
+
+#[test]
+fn capture_runs_root_first_before_bubbling_and_outlives_a_stop_below() {
+	let mut app = app();
+	let body = app.ui.body();
+	let outer = el(&mut app, body, Tag::Div);
+	let inner = el(&mut app, outer, Tag::Span);
+	log(&mut app, inner, EventKind::PointerDown, "inner");
+	app.ui
+		.on(inner, EventKind::PointerDown, |_: &mut App, event: &mut Event| event.stop());
+	log(&mut app, outer, EventKind::PointerDown, "outer");
+	log_capture(&mut app, inner, EventKind::PointerDown, "inner capture");
+	log_capture(&mut app, outer, EventKind::PointerDown, "outer capture");
+	log_capture(&mut app, body, EventKind::PointerDown, "body capture");
+	send(&mut app, down(1), Some(inner));
+	send(&mut app, up(), Some(inner));
+	assert_eq!(app.log, ["body capture", "outer capture", "inner capture", "inner"]);
+
+	app.log.clear();
+	app.ui
+		.on_capture(outer, EventKind::PointerDown, |_: &mut App, event: &mut Event| event.stop());
+	send(&mut app, down(1), Some(inner));
+	send(&mut app, up(), Some(inner));
+	assert_eq!(app.log, ["body capture", "outer capture"], "a stop here keeps it from below");
+}
+
+#[test]
+fn capture_sees_events_that_do_not_bubble_until_its_node_goes() {
+	let mut app = app();
+	let body = app.ui.body();
+	let outer = el(&mut app, body, Tag::Div);
+	let inner = el(&mut app, outer, Tag::Span);
+	log(&mut app, inner, EventKind::Focus, "inner");
+	log(&mut app, outer, EventKind::Focus, "outer");
+	log_capture(&mut app, outer, EventKind::Focus, "outer capture");
+	log_capture(&mut app, body, EventKind::Focus, "body capture");
+	let focus = |app: &mut App| {
+		dispatch::dispatch(app, ui_of, &mut Event::new(EventKind::Focus, inner));
+	};
+	focus(&mut app);
+	assert_eq!(app.log, ["body capture", "outer capture", "inner"], "no bubbling to outer");
+
+	// Another node's capture handlers going leaves the rest in place.
+	app.log.clear();
+	app.ui.off(outer, EventKind::Focus);
+	focus(&mut app);
+	assert_eq!(app.log, ["body capture", "inner"]);
+	app.log.clear();
+	let side = el(&mut app, body, Tag::Div);
+	log_capture(&mut app, side, EventKind::Focus, "side capture");
+	app.ui.remove(side);
+	focus(&mut app);
+	assert_eq!(app.log, ["body capture", "inner"]);
+}
+
 #[test]
 fn click_fires_once_at_common_ancestor_and_dblclick_on_second_click() {
 	let mut app = app();

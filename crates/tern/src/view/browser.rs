@@ -97,18 +97,6 @@ impl BrowserHost for Tern {
 		self.session.new_browser(url);
 		self.render();
 	}
-
-	/// Block `id` takes focus.
-	fn browser_pressed(&mut self, id: u64) {
-		if id == super::quicklook::BLOCK {
-			return;
-		}
-		super::menus::close(self);
-		if self.session.focus_id() != Some(id) {
-			self.session.focus(id);
-		}
-		self.render();
-	}
 }
 
 /// Records only a web address's scheme and host, never credentials or its path.
@@ -205,30 +193,34 @@ const fn git_covers(_app: &Tern) -> bool {
 	false
 }
 
-/// Applies Tern's policy to the browser blocks' web views before the window
+/// Applies Tern's policy to the web views on the stage before the window
 /// syncs them.
 ///
-/// Hidden while an overlay covers the stage; keyboard focus on the focused
-/// block's page unless its address field holds it, else back to the document.
+/// Every one (browser pages, files in the platform's reader, notebooks'
+/// interactive outputs) hides while an overlay covers the stage. Keyboard
+/// focus goes to the focused browser block's page unless its address field
+/// holds it, else back to the document.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("browser_sync").entered();
 	let covered = covered(app);
-	// Interactive notebook outputs' web views hide under the same overlays.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	super::notebook::cover_webs(app, covered);
 	let focus = app.session.focus_id();
 	let Tern { ui, stage, .. } = app;
+	let root = stage.root();
+	for i in 0..ui.web_slots().len() {
+		let page = ui.web_slots()[i].node;
+		if ui.ancestors(page).any(|a| a == root) {
+			ui.set_web_hidden(page, covered);
+		}
+	}
 	for (id, view) in stage.webs() {
-		ui.set_web_hidden(view.page(), covered);
 		let want = !covered && focus == Some(id) && ui.focused() != Some(view.field());
 		ui.web_focus(view.page(), want);
 	}
 	// File blocks showing a PDF, video or audio in the platform's reader:
-	// the same covering, and keys go to the page while the block has focus
-	// and no field of the block (location, find) holds them.
+	// keys go to the page while the block has focus and no field of the
+	// block (location, find) holds them.
 	for (id, view) in stage.files() {
 		if let Some(external) = view.external() {
-			ui.set_web_hidden(external.page(), covered);
 			let want = !covered
 				&& focus == Some(id)
 				&& view.mode() == stencil_editor::Mode::External

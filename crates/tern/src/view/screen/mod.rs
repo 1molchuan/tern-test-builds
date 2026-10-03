@@ -376,14 +376,10 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 	}
 }
 
-/// A press anywhere in block `id` (the canvas, its toolbar, a card): the
-/// block takes focus and its input keeps the keys, so they go on to the
-/// host whatever was pressed (the toolbar's buttons still click).
+/// A press anywhere in block `id` (the canvas, its toolbar, a card): its
+/// input keeps the keys, so they go on to the host whatever was pressed
+/// (the toolbar's buttons still click).
 fn pressed(app: &mut Tern, id: u64, ev: &mut UiEvent) {
-	if app.session.focus_id() != Some(id) {
-		app.session.focus(id);
-		app.render();
-	}
 	if let Some(view) = app.stage.screen(id) {
 		app.ui.focus(view.input);
 		ev.keep_focus();

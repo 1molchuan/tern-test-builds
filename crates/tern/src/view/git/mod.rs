@@ -266,14 +266,6 @@ pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: PathBuf) -> G
 			<div ref=state class="gb-state"/>
 		</div>
 	);
-	// A press anywhere in the block focuses it, as a press on a terminal
-	// grid does (its keys, ⌘W and the focus ring follow).
-	ui.on(r.root, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, _| {
-		if app.session.focus_id() != Some(id) {
-			app.session.focus(id);
-			app.render();
-		}
-	});
 	GitView {
 		id,
 		root,

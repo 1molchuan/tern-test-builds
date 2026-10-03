@@ -53,7 +53,7 @@ use self::{
 	images::{Hold, Key, Save, Src},
 	mime::{Choice, Kind},
 	stream::StreamView,
-	web::{Content, WebOutput},
+	web::Content,
 };
 use crate::view::Tern;
 
@@ -210,12 +210,11 @@ impl Payload {
 enum Body {
 	/// Text (stream, error, plain): its chunks.
 	Text(Rc<RefCell<StreamView>>),
-	/// Static DOM.
+	/// Static DOM (a web view's element too: the stage hides it under
+	/// overlays with the rest).
 	Static,
 	/// A markdown view (Markdown, LaTeX).
 	Markdown(Box<MarkdownHandle<Tern>>),
-	/// A web view.
-	Web(WebOutput),
 }
 
 /// One shown output.
@@ -398,16 +397,6 @@ impl OutputArea {
 			if let Body::Text(text) = &shown.body {
 				let view = *view.get_or_insert_with(|| visible(ui, self.root, scrolled));
 				text.borrow_mut().reveal(ui, view);
-			}
-		}
-	}
-
-	/// Hides the web views of interactive outputs while an overlay covers
-	/// the stage (they draw above the document), shows them again after.
-	pub fn set_covered(&self, ui: &mut Ui<Tern>, covered: bool) {
-		for shown in &self.shown {
-			if let Body::Web(web) = &shown.body {
-				ui.set_web_hidden(web.page, covered);
 			}
 		}
 	}
@@ -706,8 +695,8 @@ fn web_body(
 	match web::write(runtime, content, dark) {
 		Ok(path) => {
 			let url = web::file_url(&path);
-			let view = web::mount(ui, body, &url);
-			(Body::Web(view), copy(Some(url)))
+			web::mount(ui, body, &url);
+			(Body::Static, copy(Some(url)))
 		},
 		Err(e) => {
 			tracing::warn!(error = %e, "cannot write a notebook web page");

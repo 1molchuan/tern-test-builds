@@ -46,9 +46,6 @@ pub fn down(app: &mut Tern, id: u64, key: u32, ev: &mut Event) {
 	}
 	ev.stop();
 	ev.prevent();
-	if app.session.focus_id() != Some(id) {
-		app.session.focus(id);
-	}
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};

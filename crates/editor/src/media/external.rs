@@ -15,7 +15,9 @@
 //! Policy stays with the app, as for browser blocks: a web view draws above
 //! everything, so the app hides [`ExternalView::page`] while its overlays
 //! cover it ([`stencil_ui::Document::set_web_hidden`]) and says when the page
-//! takes keyboard focus ([`stencil_ui::Document::web_focus`]). Motion the
+//! takes keyboard focus ([`stencil_ui::Document::web_focus`]). The page
+//! taking focus itself (a click into it, which the native view keeps from
+//! the document) activates the block ([`EditorHost::activate`]). Motion the
 //! native view cannot follow (a picture-in-picture morph) is stood in for by
 //! the window's stills; `.pip-glance` makes the page ignore the pointer.
 
@@ -57,8 +59,12 @@ impl ExternalView {
 			<div class="ed-ext">
 				<div ref=page class="ed-ext-page" role="document" aria-label="File"
 					on:webview={move |app: &mut A, ev| {
-						if let Some(event) = ev.web.clone() {
-							with(app, id, |ui, v| v.report(ui, &event));
+						let Some(event) = ev.web.as_ref() else {
+							return;
+						};
+						with(app, id, |ui, v| v.report(ui, event));
+						if matches!(event, WebEvent::Focus(true)) {
+							app.activate(id);
 						}
 					}}/>
 			</div>

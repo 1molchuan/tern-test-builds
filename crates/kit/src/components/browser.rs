@@ -39,7 +39,11 @@
 //! the app hides it while its overlays cover the page
 //! ([`Document::set_web_hidden`](stencil_ui::Document::set_web_hidden) on
 //! [`BrowserView::page`]) and says when the page should have keyboard focus
-//! ([`Document::web_focus`](stencil_ui::Document::web_focus)).
+//! ([`Document::web_focus`](stencil_ui::Document::web_focus)). The page
+//! taking focus itself (a click into it, which the native view keeps from
+//! the document) bubbles from the page area as a `WebView` event
+//! ([`WebEvent::Focus`]), where an app with several views makes that one the
+//! active one.
 //!
 //! ```ignore
 //! // The view owns its page: only the host hook and the default browser.
@@ -262,11 +266,6 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	fn new_window(&mut self, id: u64, url: &str) {
 		self.navigate(id, url);
 	}
-
-	/// A press landed on view `id`'s toolbar or address field, or its page
-	/// took keyboard focus: hosts with several views (or panes) make it the
-	/// active one here.
-	fn browser_pressed(&mut self, _id: u64) {}
 }
 
 /// A browser view borrowed from its [`BrowserHost`] with the document.
@@ -354,7 +353,6 @@ impl BrowserView {
 						on:click={move |app: &mut A, _| go(app, id, None)}><i:redo/></button>
 					<input ref=field class="kit-web-url" autocomplete="off" spellcheck="false"
 						placeholder="Search or enter an address" aria-label="Address"
-						on:pointerdown={move |app: &mut A, _| app.browser_pressed(id)}
 						on:keydown={move |app: &mut A, ev| field_key(app, id, ev)}/>
 					<button class="icon-btn kit-web-btn" title="Open in the default browser"
 						aria-label="Open in the default browser"
@@ -579,7 +577,6 @@ fn go<A: BrowserHost>(app: &mut A, id: u64, nav: Option<WebNav>) {
 	let Some((node, page)) = page_of(app, id) else {
 		return;
 	};
-	app.browser_pressed(id);
 	let nav = nav.unwrap_or_else(|| {
 		if page.loading.is_some() {
 			WebNav::Stop
@@ -635,8 +632,8 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 		return;
 	};
 	match event {
-		WebEvent::Focus(true) => app.browser_pressed(id),
-		WebEvent::Focus(false) => {},
+		// The host sees it bubble (see the module docs).
+		WebEvent::Focus(_) => {},
 		WebEvent::NewWindow(url) => app.new_window(id, url),
 		// The slot keeps it; the still draws once the page area repaints.
 		WebEvent::Snapshot { .. } => {
