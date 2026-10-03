@@ -1,0 +1,17 @@
+# Carly reads terminal surfaces and native board/SQLite models through the shared reader.
+ready
+run "printf 'shared terminal reader\\n'"
+ready
+carly open
+carly lua "return cx.session:read('@focused', {as = 'text', lines = 8})"
+carly last "shared terminal reader"
+shot carly-read-terminal
+board fixture checklist
+carly lua "local p = cx.session:pane('@focused'); return {kind = p.kind, text = cx.session:read(p.pane, {as = 'text', rows = 4})}"
+carly last "Lemons #produce"
+shot carly-read-board
+sqlite fixture sample
+sqlite area browse
+carly lua "return cx.session:read('@focused', {as = 'text', rows = 3})"
+carly last "SELECT"
+shot carly-read-sqlite

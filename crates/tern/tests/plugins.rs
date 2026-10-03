@@ -365,7 +365,10 @@ fn a_disabled_plugin_leaves_its_commands_to_the_grid() {
 	assert!(mirror.greet().is_none(), "no lens block on the mirror");
 	eventually("the rows on the daemon's grid", || {
 		let text = client
-			.capture(id, CaptureFormat::Text, true)
+			.capture(id, CaptureFormat::Text, stencil_term::Capture {
+				scrollback: true,
+				surfaces:   false,
+			})
 			.expect("a capture");
 		(text.contains("a b c") && text.contains("d e f")).then_some(())
 	});
@@ -544,7 +547,7 @@ end)
 		client.spawn(pane(filtered, "/bin/sh", &["-c", script]), mirror_config(&welcome));
 	let text = eventually("the filtered environment", || {
 		let text = client
-			.capture(filtered, CaptureFormat::Text, false)
+			.capture(filtered, CaptureFormat::Text, stencil_term::Capture::default())
 			.expect("a capture");
 		text.contains("HELLO=").then_some(text)
 	});

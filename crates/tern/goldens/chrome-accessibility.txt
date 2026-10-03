@@ -1,0 +1,28 @@
+# Opaque materials and clear outlines stay inside the smaller window
+# with enlarged chrome. Keyboard open/close remains available in all modes.
+ready
+feed "goldens/fixtures/prompt-native.txt"
+font 18
+layout float
+reduce-motion on
+reduce-transparency on
+increase-contrast on
+freeze-anims
+palette "Split"
+motion-at 1
+shot chrome-accessibility-palette
+key Escape
+themes
+motion-at 1
+shot chrome-accessibility-themes
+key Escape
+shot chrome-accessibility-float
+layout studio
+prefs appearance
+motion-at 1
+shot chrome-accessibility-preferences
+prefs close
+pane-headers always
+status-bar off
+motion-at 1
+shot chrome-accessibility-header-place

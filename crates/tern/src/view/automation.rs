@@ -6,6 +6,9 @@
 //! daemon (another host's answers `unsupported`) and is answered with
 //! `{"ok": …}` or [`browser_error`].
 //!
+//! Lua window contexts share this executor through VM-owned awaitables;
+//! resetting a VM drops its pending answers, never retargeting a new VM.
+//!
 //! Tern-level ops work on the session and the view: `open` floats a browser
 //! block over `owner` (a `PiP`'s owner when `owner` floats) without taking
 //! focus, in its own website data store (`profile`, default `agent`) at a
@@ -18,9 +21,16 @@
 //! ([`stencil_window::webcall`]'s table) handed to the block's page through
 //! the document's [`WebCalls`].
 //!
-//! A block is driven from its first op on: its page reports what it does
-//! ([`WebReport::Page`]) and its web view's own reports (address, title,
-//! progress, failures, history, new windows) into an event ring the
+//! `snapshot` reads the DOM in an isolated world, preserving document-local
+//! element refs for `act` (click/fill/press/select/check/uncheck/hover/scroll).
+//! Like `state` and `blocks`, it never enables Tern's driving or dialog
+//! policy. Lua `events` only reads an existing ring; daemon `events` retains
+//! its original behavior of arming reports. Native eval still installs the
+//! platform browser driver.
+//!
+//! A block is driven from its first acting runtime op on: its page reports what
+//! it does ([`WebReport::Page`]) and its web view's own reports (address,
+//! title, progress, failures, history, new windows) into an event ring the
 //! `events` op reads by sequence number; a driven page asking for a new
 //! window is only reported. Whenever a driven block's native view opens
 //! (first made, or made again) the executor turns dialog reports on and
@@ -35,13 +45,15 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use mlua::Lua;
 use serde_json::{Value as Json, json};
 use stencil_kit::browser::{BrowserView, Page};
 use stencil_platform::Host;
+use stencil_plugins::vm::Awaitable;
 use stencil_ui::{NodeId, WebEvent, WebNav};
 use stencil_window::{
 	WebCalls, WebReport,
-	webcall::{self, DialogKind, WebCall, WebPageEvent},
+	webcall::{self, DialogKind, WebCall, WebPageEvent, WebWorld},
 };
 
 use super::Tern;
@@ -183,6 +195,24 @@ enum Held {
 	Chooser,
 }
 
+/// Where an automation answer belongs; a Lua handle does not keep its VM state
+/// alive.
+#[derive(Clone, Debug)]
+enum To {
+	/// A request relayed by the daemon.
+	Script(Caller),
+	/// An awaitable owned by the original Lua VM, never a replacement VM.
+	Lua { lua: Lua, id: u64 },
+}
+
+impl To {
+	/// Whether this answer belongs to the Lua VM being reset.
+	fn owns(&self, lua: &Lua) -> bool {
+		matches!(self, Self::Lua { lua: owner, .. }
+			if owner.current_thread() == lua.current_thread())
+	}
+}
+
 /// What a runtime call's answer is for.
 #[derive(Clone, Debug)]
 enum Waiting {
@@ -190,7 +220,7 @@ enum Waiting {
 	/// once a page shows).
 	Relay {
 		/// Where its answer goes.
-		to:    Caller,
+		to:    To,
 		/// The block.
 		block: u64,
 		/// It is an `eval`.
@@ -198,6 +228,12 @@ enum Waiting {
 		/// It answers a held dialog or chooser.
 		held:  Option<Held>,
 	},
+	/// A snapshot, without dialog reports or a driven-block entry.
+	Read { to: To, block: u64 },
+	/// Resolving an action's isolated-world ref before trusted input.
+	Act { to: To, block: u64, node: NodeId, op: Json },
+	/// An action's native steps, played in order and stopped on failure.
+	Steps { to: To, block: u64, node: NodeId, calls: VecDeque<WebCall> },
 	/// The first call on an `open`ed block's page: its answer means the
 	/// page takes calls.
 	Arm {
@@ -216,7 +252,12 @@ impl Waiting {
 	/// The block whose page the call went to.
 	const fn block(&self) -> u64 {
 		match self {
-			Self::Relay { block, .. } | Self::Arm { block } | Self::Own { block } => *block,
+			Self::Relay { block, .. }
+			| Self::Read { block, .. }
+			| Self::Act { block, .. }
+			| Self::Steps { block, .. }
+			| Self::Arm { block }
+			| Self::Own { block } => *block,
 		}
 	}
 }
@@ -227,7 +268,7 @@ struct Opening {
 	/// The block it made.
 	block: u64,
 	/// Where its answer goes.
-	to:    Caller,
+	to:    To,
 	/// The address it opened.
 	url:   String,
 }
@@ -246,7 +287,7 @@ pub struct Automation {
 	opening: Vec<Opening>,
 	/// Clipboard ops waiting for the host, in the order they came: the
 	/// text to write, or `None` to read.
-	clips:   Vec<(Caller, Option<String>)>,
+	clips:   Vec<(To, Option<String>)>,
 }
 
 impl Automation {
@@ -266,10 +307,36 @@ pub fn run(app: &mut Tern) {
 	let _span = tracing::trace_span!("automation_batch").entered();
 	forget_gone(app);
 	for BrowserCall { caller, json } in app.session.take_browser_calls() {
-		if let Some(answer) = execute(app, &caller, &json) {
-			reply(app, &caller, answer);
+		let to = To::Script(caller);
+		let op = serde_json::from_str::<Json>(&json).unwrap_or(Json::Null);
+		if let Some(answer) = execute(app, &to, &op) {
+			reply(app, &to, answer);
 		}
 	}
+}
+
+/// Runs a browser operation for an awaitable held by `lua`.
+pub fn call(app: &mut Tern, lua: &Lua, id: u64, op: &Json) {
+	let to = To::Lua { lua: lua.clone(), id };
+	if let Some(answer) = execute(app, &to, op) {
+		reply(app, &to, answer);
+	}
+}
+
+/// Drops in-flight answers belonging to a reset VM; late native results are
+/// ignored.
+pub fn cancel(app: &mut Tern, lua: &Lua) {
+	app.automation.waiting.retain(|_, waiting| match waiting {
+		Waiting::Relay { to, .. }
+		| Waiting::Read { to, .. }
+		| Waiting::Act { to, .. }
+		| Waiting::Steps { to, .. } => !to.owns(lua),
+		Waiting::Arm { .. } | Waiting::Own { .. } => true,
+	});
+	app.automation
+		.opening
+		.retain(|opening| !opening.to.owns(lua));
+	app.automation.clips.retain(|(to, _)| !to.owns(lua));
 }
 
 /// Runs the clipboard ops waiting for the host, in the order they came
@@ -352,49 +419,67 @@ pub fn new_window(app: &mut Tern, block: u64, url: &str) -> bool {
 }
 
 /// Sends `answer` where `to` says.
-fn reply(app: &Tern, to: &Caller, answer: Answer) {
+fn reply(app: &Tern, to: &To, answer: Answer) {
 	tracing::debug!(
 		success = answer.is_ok(),
 		kind = answer.as_ref().err().map(|fail| fail.kind),
 		"automation operation answered"
 	);
-	let json = match answer {
-		Ok(value) => json!({ "ok": value }).to_string(),
-		Err(fail) => browser_error(fail.kind, &fail.message),
-	};
-	app.session.answer_browser(to, json);
+	match to {
+		To::Script(caller) => {
+			let json = match answer {
+				Ok(value) => json!({ "ok": value }).to_string(),
+				Err(fail) => browser_error(fail.kind, &fail.message),
+			};
+			app.session.answer_browser(caller, json);
+		},
+		To::Lua { lua, id } => {
+			let value = match answer {
+				Ok(value) => json!({ "ok": value }),
+				Err(fail) => json!({ "error": { "kind": fail.kind, "message": fail.message } }),
+			};
+			Awaitable::settle(
+				lua,
+				*id,
+				stencil_plugins::api::json::from_json(lua, &value).map_err(|e| e.to_string()),
+			);
+		},
+	}
 }
 
-/// Runs op `json` from `to`: its answer, or `None` when it comes later.
-fn execute(app: &mut Tern, to: &Caller, json: &str) -> Option<Answer> {
-	if to.host() != LOCAL {
+/// Runs `op` from `to`: its answer, or `None` when it comes later.
+fn execute(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
+	if matches!(to, To::Script(caller) if caller.host() != LOCAL) {
 		return Some(Err(Fail::new("unsupported", "browser automation from remote hosts is off")));
 	}
 	if !DRIVES_PAGES {
-		return Some(Err(Fail::new("unsupported", "browser automation needs Tern on macOS")));
+		return Some(Err(Fail::new(
+			"unsupported",
+			"browser automation needs Tern on macOS or Linux",
+		)));
 	}
-	let Ok(op @ Json::Object(_)) = serde_json::from_str::<Json>(json) else {
+	if !op.is_object() {
 		return Some(Err(Fail::invalid("a browser op is a JSON object")));
-	};
+	}
 	let Some(name) = op.get("op").and_then(Json::as_str) else {
 		return Some(Err(Fail::invalid("`op` names the operation")));
 	};
 	let _span = tracing::debug_span!("automation_op", kind = name).entered();
 	tracing::debug!(kind = name, "automation operation received");
 	match name {
-		"open" => open(app, to, &op).err().map(Err),
+		"open" => open(app, to, op).err().map(Err),
 		"blocks" => Some(Ok(blocks(app))),
-		"clipboard" => clipboard(app, to, &op),
-		_ => match block_of(app, &op) {
+		"clipboard" => clipboard(app, to, op),
+		_ => match block_of(app, op) {
 			Err(fail) => Some(Err(fail)),
-			Ok(block) => on_block(app, to, block, name, &op),
+			Ok(block) => on_block(app, to, block, name, op),
 		},
 	}
 }
 
 /// Runs op `name` (`op`) from `to` on browser block `block`: its answer, or
 /// `None` when it comes later.
-fn on_block(app: &mut Tern, to: &Caller, block: u64, name: &str, op: &Json) -> Option<Answer> {
+fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Option<Answer> {
 	let Some(node) = app.stage.web(block).map(BrowserView::page) else {
 		return Some(Err(no_block(block)));
 	};
@@ -402,13 +487,24 @@ fn on_block(app: &mut Tern, to: &Caller, block: u64, name: &str, op: &Json) -> O
 	match name {
 		"close" => Some(Ok(close(app, block))),
 		"state" => Some(Ok(state(app, block, node))),
+		"snapshot" => snapshot(app, &target, op).err().map(Err),
+		"act" => act(app, &target, op).err().map(Err),
 		"goto" => Some(goto(app, block, op)),
 		"nav" => Some(nav(app, node, op)),
 		"viewport" => Some(viewport(app, block, op)),
 		"dialogs" => Some(dialogs(app, block, node, op)),
 		"events" => {
 			let after = op.get("after").and_then(Json::as_u64).unwrap_or(0);
-			Some(Ok(driven(app, block, node).ring.since(after)))
+			let answer = match to {
+				To::Script(_) => driven(app, block, node).ring.since(after),
+				To::Lua { .. } => app
+					.automation
+					.blocks
+					.iter()
+					.find(|d| d.block == block)
+					.map_or_else(|| Ring::new().since(after), |d| d.ring.since(after)),
+			};
+			Some(Ok(answer))
 		},
 		"dialog" | "files" => {
 			let answer = match webcall::parse_call(op) {
@@ -453,11 +549,241 @@ fn on_block(app: &mut Tern, to: &Caller, block: u64, name: &str, op: &Json) -> O
 /// block's page element.
 struct Target<'a> {
 	/// Where the answer goes.
-	to:    &'a Caller,
+	to:    &'a To,
 	/// The block.
 	block: u64,
 	/// Its page element.
 	node:  NodeId,
+}
+
+/// Isolated-world snapshot and action-ref resolution.
+const SNAPSHOT: &str = include_str!("automation/snapshot.js");
+
+/// Evaluates the shared DOM reader in its private, document-local world.
+fn dom_call(op: &Json) -> WebCall {
+	WebCall::Eval {
+		function: SNAPSHOT.to_owned(),
+		args:     json!([op]).to_string(),
+		world:    WebWorld::Isolated,
+		frame:    None,
+	}
+}
+
+/// Queues a read without making the block driven.
+fn snapshot(app: &mut Tern, target: &Target<'_>, op: &Json) -> Result<(), Fail> {
+	for field in ["depth", "nodes"] {
+		if let Some(value) = op.get(field)
+			&& value.as_u64().is_none()
+		{
+			return Err(Fail::invalid(format!("snapshot: `{field}` is a nonnegative integer")));
+		}
+	}
+	for (field, allowed) in [("mode", ["outline", "text"]), ("format", ["tree", "text"])] {
+		if let Some(value) = op.get(field)
+			&& !value.as_str().is_some_and(|value| allowed.contains(&value))
+		{
+			return Err(Fail::invalid(format!("snapshot: unknown `{field}`")));
+		}
+	}
+	if let Some(root) = op.get("root")
+		&& !root.is_string()
+	{
+		return Err(Fail::invalid("snapshot: `root` is a ref or CSS selector"));
+	}
+	let id = app.automation.web.call(target.node, dom_call(op));
+	app.automation
+		.waiting
+		.insert(id, Waiting::Read { to: target.to.clone(), block: target.block });
+	Ok(())
+}
+
+/// Resolves a stable ref before dispatching trusted native input.
+fn act(app: &mut Tern, target: &Target<'_>, op: &Json) -> Result<(), Fail> {
+	let action = op
+		.get("action")
+		.and_then(Json::as_str)
+		.ok_or_else(|| Fail::invalid("act: `action` names the action"))?;
+	if !matches!(
+		action,
+		"click" | "fill" | "press" | "select" | "check" | "uncheck" | "hover" | "scroll"
+	) {
+		return Err(Fail::invalid("act: unknown action"));
+	}
+	if !op
+		.get("ref")
+		.and_then(Json::as_str)
+		.is_some_and(|s| !s.is_empty())
+	{
+		return Err(Fail::invalid("act: `ref` names a snapshot element"));
+	}
+	if matches!(action, "fill" | "select") && !op.get("text").is_some_and(Json::is_string) {
+		return Err(Fail::invalid("act: `text` is required"));
+	}
+	if action == "press" {
+		press_events(op, false)?;
+	}
+	for field in ["dx", "dy"] {
+		if let Some(value) = op.get(field)
+			&& value.as_f64().is_none()
+		{
+			return Err(Fail::invalid(format!("act: `{field}` is a number")));
+		}
+	}
+	driven(app, target.block, target.node);
+	let id = app.automation.web.call(target.node, dom_call(op));
+	app.automation.waiting.insert(id, Waiting::Act {
+		to:    target.to.clone(),
+		block: target.block,
+		node:  target.node,
+		op:    op.clone(),
+	});
+	Ok(())
+}
+
+/// Key chords, one string or an array of strings, as native key down/up pairs.
+fn press_events(op: &Json, generate: bool) -> Result<Vec<webcall::WebInput>, Fail> {
+	let keys = op
+		.get("keys")
+		.ok_or_else(|| Fail::invalid("act press: `keys` is required"))?;
+	let chords = match keys {
+		Json::String(_) => std::slice::from_ref(keys),
+		Json::Array(keys) => keys.as_slice(),
+		_ => return Err(Fail::invalid("act press: `keys` is a chord or array of chords")),
+	};
+	if chords.is_empty() {
+		return Err(Fail::invalid("act press: `keys` must not be empty"));
+	}
+	let mut events = Vec::with_capacity(if generate { chords.len() * 2 } else { 0 });
+	for chord in chords {
+		let chord = chord
+			.as_str()
+			.ok_or_else(|| Fail::invalid("act press: `keys` holds strings"))?;
+		let (parts, key) = chord.rsplit_once('+').unwrap_or(("", chord));
+		if key.is_empty() {
+			return Err(Fail::invalid("act press: empty key"));
+		}
+		let mut mods = webcall::Modifiers::default();
+		for part in parts.split('+').filter(|part| !part.is_empty()) {
+			if part.eq_ignore_ascii_case("shift") {
+				mods.shift = true;
+			} else if part.eq_ignore_ascii_case("ctrl") || part.eq_ignore_ascii_case("control") {
+				mods.ctrl = true;
+			} else if part.eq_ignore_ascii_case("alt") || part.eq_ignore_ascii_case("option") {
+				mods.alt = true;
+			} else if part.eq_ignore_ascii_case("meta")
+				|| part.eq_ignore_ascii_case("cmd")
+				|| part.eq_ignore_ascii_case("command")
+			{
+				mods.cmd = true;
+			} else {
+				return Err(Fail::invalid("act press: unknown modifier"));
+			}
+		}
+		let key = match key {
+			"Space" => " ",
+			"Esc" => "Escape",
+			other => other,
+		};
+		if generate {
+			for down in [true, false] {
+				events.push(webcall::WebInput::Key {
+					down,
+					key: key.to_owned(),
+					code: None,
+					text: None,
+					mods,
+				});
+			}
+		}
+	}
+	Ok(events)
+}
+
+/// A DOM eval's payload, including structured stale-ref and invalid-target
+/// failures.
+fn dom_answer(result: Result<webcall::WebAnswer, String>) -> Answer {
+	let value = webcall::answer_json(result.map_err(|message| Fail::new("failed", message))?)
+		.get("value")
+		.cloned()
+		.ok_or_else(|| Fail::new("failed", "DOM reader returned no value"))?;
+	if let Some(error) = value.get("error") {
+		let kind = match error.get("kind").and_then(Json::as_str) {
+			Some("not_found") => "not_found",
+			_ => "invalid",
+		};
+		return Err(Fail::new(
+			kind,
+			error
+				.get("message")
+				.and_then(Json::as_str)
+				.unwrap_or("DOM operation failed"),
+		));
+	}
+	Ok(value)
+}
+
+/// Plays action steps in order, retaining the final DOM facts as its result.
+fn action_steps(op: &Json, point: &Json) -> Result<VecDeque<WebCall>, Fail> {
+	let mut calls = VecDeque::new();
+	if point.get("skip") != Some(&Json::Bool(true)) {
+		let action = op["action"].as_str().unwrap_or_default();
+		let x = point["x"]
+			.as_f64()
+			.ok_or_else(|| Fail::new("failed", "no element center"))?;
+		let y = point["y"]
+			.as_f64()
+			.ok_or_else(|| Fail::new("failed", "no element center"))?;
+		let mods = webcall::Modifiers::default();
+		let mouse = |action| webcall::WebInput::Mouse {
+			action,
+			x,
+			y,
+			button: webcall::MouseButton::Left,
+			clicks: u32::from(action != webcall::PointerAction::Move),
+			mods,
+		};
+		let mut events = vec![mouse(webcall::PointerAction::Move)];
+		if matches!(action, "click" | "fill" | "check" | "uncheck") {
+			events.push(mouse(webcall::PointerAction::Down));
+			events.push(mouse(webcall::PointerAction::Up));
+		}
+		if action == "press" {
+			events.extend(press_events(op, true)?);
+		}
+		if action == "scroll" {
+			events.push(webcall::WebInput::Wheel {
+				x,
+				y,
+				dx: op.get("dx").and_then(Json::as_f64).unwrap_or(0.0),
+				dy: op.get("dy").and_then(Json::as_f64).unwrap_or(600.0),
+				mods,
+			});
+		}
+		calls.push_back(WebCall::Input(events));
+		if action == "fill" {
+			calls.push_back(WebCall::Edit(webcall::WebEdit::SelectAll));
+			calls.push_back(WebCall::Input(vec![webcall::WebInput::Text(
+				op["text"].as_str().unwrap_or_default().to_owned(),
+			)]));
+		}
+	}
+	calls.push_back(WebCall::Eval {
+		function: String::from("() => ({done:true,url:location.href,title:document.title})"),
+		args:     String::from("[]"),
+		world:    WebWorld::Isolated,
+		frame:    None,
+	});
+	Ok(calls)
+}
+
+/// Queues the next native action step.
+fn step(app: &mut Tern, to: To, block: u64, node: NodeId, mut calls: VecDeque<WebCall>) {
+	if let Some(call) = calls.pop_front() {
+		let id = app.automation.web.call(node, call);
+		app.automation
+			.waiting
+			.insert(id, Waiting::Steps { to, block, node, calls });
+	}
 }
 
 /// `open`: a browser block floating over `owner`, answered once its page
@@ -465,7 +791,7 @@ struct Target<'a> {
 ///
 /// # Errors
 /// A request that does not read, or an owner in no tab of this window.
-fn open(app: &mut Tern, to: &Caller, op: &Json) -> Result<(), Fail> {
+fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	let owner = op
 		.get("owner")
 		.and_then(Json::as_u64)
@@ -644,8 +970,16 @@ pub fn forget_gone(app: &mut Tern) {
 	let mut lost = Vec::new();
 	automation.waiting.retain(|_, waiting| {
 		let kept = !gone(waiting.block());
-		if let (false, Waiting::Relay { to, block, .. }) = (kept, &*waiting) {
-			lost.push((to.clone(), *block));
+		if !kept {
+			match &*waiting {
+				Waiting::Relay { to, block, .. }
+				| Waiting::Read { to, block }
+				| Waiting::Act { to, block, .. }
+				| Waiting::Steps { to, block, .. } => {
+					lost.push((to.clone(), *block));
+				},
+				Waiting::Arm { .. } | Waiting::Own { .. } => {},
+			}
 		}
 		kept
 	});
@@ -784,7 +1118,7 @@ fn dialogs(app: &mut Tern, block: u64, node: NodeId, op: &Json) -> Answer {
 
 /// `clipboard`: writes `text` to the system clipboard, or reads it; both
 /// run in [`sync`] in the order they came.
-fn clipboard(app: &mut Tern, to: &Caller, op: &Json) -> Option<Answer> {
+fn clipboard(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 	let write = match op.get("text") {
 		None | Some(Json::Null) => None,
 		Some(Json::String(text)) => Some(text.clone()),
@@ -832,6 +1166,22 @@ fn answered(app: &mut Tern, id: u64, result: Result<webcall::WebAnswer, String>)
 				.map(webcall::answer_json)
 				.map_err(|message| Fail::new(if eval && shown { "js" } else { "failed" }, message));
 			reply(app, &to, answer);
+		},
+		Waiting::Read { to, .. } => reply(app, &to, dom_answer(result)),
+		Waiting::Act { to, block, node, op } => {
+			match dom_answer(result).and_then(|point| action_steps(&op, &point)) {
+				Ok(calls) => step(app, to, block, node, calls),
+				Err(fail) => reply(app, &to, Err(fail)),
+			}
+		},
+		Waiting::Steps { to, block, node, calls } => {
+			if calls.is_empty() {
+				reply(app, &to, dom_answer(result));
+			} else if let Err(message) = result {
+				reply(app, &to, Err(Fail::new("failed", message)));
+			} else {
+				step(app, to, block, node, calls);
+			}
 		},
 		// Answered either way: the page takes calls (a headless session's
 		// refuse them all).

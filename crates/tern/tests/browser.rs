@@ -367,6 +367,131 @@ fn run(
 
 #[cfg(target_os = "macos")]
 #[test]
+fn a_headless_snapshot_fails_without_driving_and_keeps_the_sync_page_read() {
+	use stencil_plugins::{
+		api::json,
+		vm::{Awaitable, Context, Owner, Profile, Setup, Vm},
+	};
+	use stencil_tern::view::{automation, read};
+	use stencil_ui::WebEvent;
+
+	let d = daemon("snapshot");
+	let (mut session, _) = window(&d.socket);
+	let fixture =
+		Path::new(env!("CARGO_MANIFEST_DIR")).join("goldens/fixtures/browser/snapshot.html");
+	let url = format!("file://{}", fixture.display());
+	let block = session.app().session.new_browser(&url);
+	session
+		.app()
+		.session
+		.web_event(block, &WebEvent::Title(String::from("Snapshot fixture")));
+	session.app().render();
+	assert!(!session.app().automation.drives(block));
+
+	let (snapshot, ok) = run(
+		&mut session,
+		&d.socket,
+		&json!({
+			"op": "snapshot", "block": block,
+		}),
+	);
+	assert!(!ok);
+	assert_eq!(snapshot["error"]["kind"], "failed", "{snapshot}");
+	assert_eq!(snapshot["error"]["message"], "a headless session shows no pages");
+	assert!(!session.app().automation.drives(block));
+	assert!(!automation::new_window(session.app(), block, "https://example.com"));
+	let value = read::read(session.app(), block, &read::Caps::default()).expect("page facts");
+	assert_eq!(value["url"], url);
+	assert_eq!(value["title"], "Snapshot fixture");
+	let (blocks, ok) = run(&mut session, &d.socket, &json!({ "op": "blocks" }));
+	assert!(ok, "{blocks}");
+	assert_eq!(blocks["ok"]["blocks"], json!([]));
+
+	// The same executor settles the original VM's awaitable, not a callback-only
+	// API.
+	let scratch = tempfile::tempdir().expect("VM scratch directory");
+	let vm = Vm::new(Setup {
+		context: Context::Window,
+		owner:   Owner {
+			id:   String::from("browser-test"),
+			name: String::from("Browser test"),
+			dir:  scratch.path().to_owned(),
+		},
+		data:    scratch.path().join("lua"),
+		profile: Profile::Plugin,
+		wake:    std::sync::Arc::new(|| {}),
+	})
+	.expect("window VM");
+	let events = Awaitable::hold(vm.lua(), "browser").expect("events awaitable");
+	let events_id = events.borrow::<Awaitable>().expect("events id").id;
+	automation::call(
+		session.app(),
+		vm.lua(),
+		events_id,
+		&json!({
+			"op": "events", "block": block,
+		}),
+	);
+	let events = json::to_json(
+		&vm.outcome(events_id)
+			.expect("sync events")
+			.expect("events result envelope"),
+	)
+	.expect("events JSON");
+	assert_eq!(events["ok"]["events"], json!([]));
+	assert!(!session.app().automation.drives(block), "Lua events are non-driving");
+
+	let pending = Awaitable::hold(vm.lua(), "browser").expect("awaitable");
+	let id = pending.borrow::<Awaitable>().expect("awaitable id").id;
+	automation::call(
+		session.app(),
+		vm.lua(),
+		id,
+		&json!({
+			"op": "snapshot", "block": block,
+		}),
+	);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let answer = loop {
+		if let Some(answer) = vm.outcome(id) {
+			break answer.expect("browser result envelope");
+		}
+		assert!(Instant::now() < deadline, "Lua browser awaitable never settled");
+		frames(&mut session, 16);
+	};
+	let answer = json::to_json(&answer).expect("JSON result");
+	assert_eq!(answer["error"]["kind"], "failed", "{answer}");
+
+	let late = Awaitable::hold(vm.lua(), "browser").expect("reset awaitable");
+	let late_id = late.borrow::<Awaitable>().expect("awaitable id").id;
+	automation::call(
+		session.app(),
+		vm.lua(),
+		late_id,
+		&json!({
+			"op": "snapshot", "block": block,
+		}),
+	);
+	automation::cancel(session.app(), vm.lua());
+	frames(&mut session, 50);
+	assert!(vm.outcome(late_id).is_none(), "a reset VM's late result is dropped");
+	assert!(!session.app().automation.drives(block));
+
+	let (action, ok) = run(
+		&mut session,
+		&d.socket,
+		&json!({
+			"op": "act", "block": block, "action": "fill", "ref": "e1", "text": "Grace",
+		}),
+	);
+	assert!(!ok);
+	assert_eq!(action["error"]["kind"], "failed", "{action}");
+	assert_eq!(action["error"]["message"], "a headless session shows no pages");
+	assert!(session.app().automation.drives(block), "actions enable Tern driving");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
 	let d = daemon("window");
 	let (mut session, shell) = window(&d.socket);
