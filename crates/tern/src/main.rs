@@ -20,6 +20,8 @@
 //!   [--allow-origin ORIGIN]… [--access FILE]` serves the web client and the
 //!   daemon to browsers: its wire protocol and the scripting commands as JSON,
 //!   over `WebSockets` (`stencil_tern::daemon::web`).
+//! - `tern kickoff apply DIR` rebuilds a checkout a window kicked off to this
+//!   machine (`stencil_tern::kickoff`).
 //! - `tern whoami [--json]` prints the identity chain of the pane it runs in.
 //! - `tern plugin list|reload|dir|install|remove|link|unlink|types …` manages
 //!   the plugins in the plugins directory (`stencil_tern::plugins::cli`).
@@ -49,7 +51,8 @@
 use std::process::ExitCode;
 
 /// `tern daemon`, `tern remote …`, `tern whoami` and the scripting
-/// commands serve, inspect and drive sessions ([`stencil_tern::daemon`]);
+/// commands serve, inspect and drive sessions ([`stencil_tern::daemon`]),
+/// `tern kickoff` applies a kicked-off checkout ([`stencil_tern::kickoff`]);
 /// everything else is the app's command line.
 fn main() -> ExitCode {
 	let command = std::env::args().nth(1);
@@ -90,6 +93,8 @@ fn main() -> ExitCode {
 		Some("web") => stencil_tern::daemon::web::main(),
 		#[cfg(not(target_arch = "wasm32"))]
 		Some("whoami") => stencil_tern::daemon::whoami(),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Some("kickoff") => stencil_tern::kickoff::main(),
 		#[cfg(not(target_arch = "wasm32"))]
 		Some(command) if stencil_tern::daemon::cli::handles(command) => stencil_tern::daemon::cli::main(),
 		_ => {
@@ -128,6 +133,7 @@ fn trace(command: Option<&str>) {
 			_ => init(Config::new("Tern", "tern-remote").without_file()),
 		},
 		Some("web") => init(Config::new("Tern", "tern-web")),
+		Some("kickoff") => init(Config::new("Tern", "tern").without_file()),
 		Some(command) if command == "whoami" || stencil_tern::daemon::cli::handles(command) => {
 			init(Config::new("Tern", "tern").without_file());
 		},
@@ -177,6 +183,7 @@ fn is_command_line(command: &str) -> bool {
 			| "remote"
 			| "web"
 			| "whoami"
+			| "kickoff"
 			| "shot"
 			| "serve"
 			| "ctl"

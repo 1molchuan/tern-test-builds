@@ -1,0 +1,275 @@
+//! Snapshots a checkout as git objects for the machine.
+//!
+//! The index and the working tree become two synthetic commits made from
+//! trees: `write-tree` on a copy of the index, then on that copy after
+//! `add --all` and the included ignored files (`**/.env`). The index commit's
+//! parent is HEAD, the working-tree commit's parent the index commit, and
+//! `git bundle` packs the latter with everything the remote lacks (or the
+//! whole history: no remote, or the thin bundle could not be applied).
+//! [`super::apply`] rebuilds HEAD, the index and the working tree from
+//! them on the machine. Nothing here touches the user's index, working
+//! tree or branches: only loose objects are added, as `git stash create`
+//! does.
+
+use std::{
+	fs,
+	path::{Path, PathBuf},
+	process::Command,
+	time::{SystemTime, UNIX_EPOCH},
+};
+
+use stencil_git::{GitConfig, GitError, Identity, Repo};
+
+use super::{
+	BUNDLE, REF,
+	manifest::{GitUser, Manifest, Remote},
+};
+
+/// Author and committer of the two synthetic commits.
+const AUTHOR: (&str, &str) = ("Tern", "kickoff@tern.invalid");
+
+/// A captured checkout: what the machine is told, the repository it came
+/// from and the temporary directory holding the working copy of the index
+/// and the bundle (removed when dropped).
+#[derive(Debug)]
+pub struct Capture {
+	/// What the machine is told.
+	pub manifest: Manifest,
+	repo:         Repo,
+	dir:          PathBuf,
+}
+
+impl Capture {
+	/// Snapshots the checkout containing `dir`: `include` are the glob
+	/// patterns of ignored files to carry (`**/.env`), `git` the settings
+	/// of Tern's git blocks (the git executable; its identity is replaced,
+	/// the synthetic commits are Tern's). Fails on a directory outside a
+	/// repository, mid-merge, or when git fails.
+	pub fn new(dir: &Path, include: &[String], git: GitConfig) -> Result<Self, String> {
+		let config = GitConfig {
+			identity: Some(Identity { name: AUTHOR.0.into(), email: AUTHOR.1.into() }),
+			..git
+		};
+		let repo = Repo::open(dir, config).map_err(|e| e.to_string())?;
+		let dir = temp_dir()?;
+		match snapshot(&repo, &dir, include) {
+			Ok(manifest) => Ok(Self { manifest, repo, dir }),
+			Err(why) => {
+				let _ = fs::remove_dir_all(&dir);
+				Err(why)
+			},
+		}
+	}
+
+	/// Writes the bundle carrying the working-tree commit (`kickoff.bundle`
+	/// in the temporary directory) and returns its path: what the remote
+	/// lacks, or the whole history with `full` or without a remote, which
+	/// the manifest then says.
+	pub fn bundle(&mut self, full: bool) -> Result<PathBuf, String> {
+		let full = full || self.manifest.remote.is_none();
+		let path = self.dir.join(BUNDLE);
+		git(&self.repo, &["update-ref", REF, &self.manifest.worktree], None)?;
+		let args = ["bundle", "create"];
+		let mut command = self.repo.command(&args);
+		command.arg(&path).arg(REF);
+		if let (false, Some(remote)) = (full, &self.manifest.remote) {
+			command
+				.arg("--not")
+				.arg(format!("--remotes={}", remote.name));
+		}
+		let created = run(&self.repo, command, &args, None);
+		let deleted = git(&self.repo, &["update-ref", "-d", REF], None);
+		created?;
+		deleted?;
+		self.manifest.full = full;
+		Ok(path)
+	}
+}
+
+impl Drop for Capture {
+	fn drop(&mut self) {
+		if let Err(error) = fs::remove_dir_all(&self.dir) {
+			tracing::debug!(dir = %self.dir.display(), %error, "cannot remove the capture directory");
+		}
+	}
+}
+
+/// A fresh private directory `tern-kickoff-<pid>-<nanos>` under the
+/// temporary directory.
+fn temp_dir() -> Result<PathBuf, String> {
+	let nanos = SystemTime::now()
+		.duration_since(UNIX_EPOCH)
+		.map_or(0, |d| d.as_nanos());
+	let dir = std::env::temp_dir().join(format!("tern-kickoff-{}-{nanos}", std::process::id()));
+	let mut builder = fs::DirBuilder::new();
+	#[cfg(unix)]
+	std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+	builder
+		.create(&dir)
+		.map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+	Ok(dir)
+}
+
+/// The manifest of `repo`: HEAD and the branch, the two synthetic commits
+/// (through a copy of the index in `dir`), the remote, the upstream and
+/// the identity.
+fn snapshot(repo: &Repo, dir: &Path, include: &[String]) -> Result<Manifest, String> {
+	let head = optional(repo, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?;
+	let branch = optional(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
+	let index_tree = git(repo, &["write-tree"], None)
+		.map_err(|_| format!("Finish or abort the merge in {} first", repo.root.display()))?;
+	let worktree_tree = worktree_tree(repo, dir, include)?;
+	let mut args = vec!["commit-tree", "--no-gpg-sign", index_tree.as_str()];
+	if let Some(head) = &head {
+		args.extend(["-p", head.as_str()]);
+	}
+	args.extend(["-m", "Tern kickoff: index"]);
+	let index = git(repo, &args, None)?;
+	let worktree = git(
+		repo,
+		&[
+			"commit-tree",
+			"--no-gpg-sign",
+			worktree_tree.as_str(),
+			"-p",
+			index.as_str(),
+			"-m",
+			"Tern kickoff: working tree",
+		],
+		None,
+	)?;
+	let (remote, merge) = upstream(repo, branch.as_deref())?;
+	let user = match (
+		optional(repo, &["config", "--get", "user.name"])?,
+		optional(repo, &["config", "--get", "user.email"])?,
+	) {
+		(Some(name), Some(email)) => Some(GitUser { name, email }),
+		_ => None,
+	};
+	Ok(Manifest {
+		name: super::project_name(&repo.root),
+		branch,
+		head,
+		index,
+		worktree,
+		remote,
+		merge,
+		full: false,
+		user,
+		github: false,
+	})
+}
+
+/// The tree of the working tree: a copy of the index in `dir` with every
+/// change and untracked file added, plus the ignored files matching
+/// `include`.
+fn worktree_tree(repo: &Repo, dir: &Path, include: &[String]) -> Result<String, String> {
+	let index = dir.join("index");
+	let real = repo
+		.root
+		.join(git(repo, &["rev-parse", "--git-path", "index"], None)?);
+	match fs::copy(&real, &index) {
+		Ok(_) => {},
+		// A repository without an index yet (fresh `git init`).
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+			fs::write(&index, []).map_err(|e| format!("cannot write {}: {e}", index.display()))?;
+		},
+		Err(error) => return Err(format!("cannot copy the index to {}: {error}", index.display())),
+	}
+	let staged = |args: &[&str], input: Option<&[u8]>| {
+		let mut command = repo.command(args);
+		command.env("GIT_INDEX_FILE", &index);
+		run(repo, command, args, input)
+	};
+	staged(&["add", "--all"], None)?;
+	if !include.is_empty() {
+		let mut args = vec![
+			"ls-files",
+			"-z",
+			"--others",
+			"--ignored",
+			"--exclude-standard",
+			"--directory",
+			"--no-empty-directory",
+			"--",
+		];
+		let specs: Vec<String> = include.iter().map(|p| format!(":(glob){p}")).collect();
+		args.extend(specs.iter().map(String::as_str));
+		let listed = staged(&args, None)?;
+		let files: Vec<u8> = listed
+			.split(|&b| b == 0)
+			.filter(|entry| !entry.is_empty() && entry.last() != Some(&b'/'))
+			.flat_map(|entry| entry.iter().copied().chain([0]))
+			.collect();
+		if !files.is_empty() {
+			staged(
+				&["add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"],
+				Some(&files),
+			)?;
+		}
+	}
+	let tree = staged(&["write-tree"], None)?;
+	Ok(String::from_utf8_lossy(&tree).trim().to_owned())
+}
+
+/// The remote the machine clones and the branch's upstream ref on it: the
+/// branch's own remote (not `.`), else `origin`, else the first remote,
+/// else none. The upstream travels only with the branch's own remote.
+fn upstream(repo: &Repo, branch: Option<&str>) -> Result<(Option<Remote>, Option<String>), String> {
+	let url_of = |name: &str| git(repo, &["remote", "get-url", name], None).ok();
+	if let Some(branch) = branch
+		&& let Some(name) = optional(repo, &["config", "--get", &format!("branch.{branch}.remote")])?
+		&& name != "."
+		&& let Some(url) = url_of(&name)
+	{
+		let merge = optional(repo, &["config", "--get", &format!("branch.{branch}.merge")])?;
+		return Ok((Some(Remote { name, url }), merge));
+	}
+	if let Some(url) = url_of("origin") {
+		return Ok((Some(Remote { name: String::from("origin"), url }), None));
+	}
+	let listed = git(repo, &["remote"], None)?;
+	if let Some(name) = listed.lines().next().filter(|n| !n.is_empty())
+		&& let Some(url) = url_of(name)
+	{
+		return Ok((Some(Remote { name: name.to_owned(), url }), None));
+	}
+	Ok((None, None))
+}
+
+/// `git <args>` in `repo`: its trimmed output.
+fn git(repo: &Repo, args: &[&str], input: Option<&[u8]>) -> Result<String, String> {
+	run(repo, repo.command(args), args, input)
+		.map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+}
+
+/// `git <args>` in `repo` where exit 1 means "there is none" (a missing
+/// ref or setting): its trimmed output, or `None`.
+fn optional(repo: &Repo, args: &[&str]) -> Result<Option<String>, String> {
+	match stencil_git::run(repo.command(args), &repo.config.program, args, None) {
+		Ok(out) => {
+			Ok(Some(String::from_utf8_lossy(&out).trim().to_owned()).filter(|s| !s.is_empty()))
+		},
+		Err(GitError::Failed { code: Some(1), .. }) => Ok(None),
+		Err(error) => Err(message(args, error)),
+	}
+}
+
+/// Runs `command` (`git <args>` in `repo`) with `input` on its standard
+/// input and returns its output.
+fn run(
+	repo: &Repo,
+	command: Command,
+	args: &[&str],
+	input: Option<&[u8]>,
+) -> Result<Vec<u8>, String> {
+	stencil_git::run(command, &repo.config.program, args, input).map_err(|e| message(args, e))
+}
+
+/// A failed `git <args>` for people: git's own words after the subcommand.
+fn message(args: &[&str], error: GitError) -> String {
+	match error {
+		GitError::Failed { message, .. } => format!("git {}: {message}", args.first().unwrap_or(&"")),
+		other => other.to_string(),
+	}
+}

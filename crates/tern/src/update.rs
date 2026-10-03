@@ -195,20 +195,20 @@ pub fn short(commit: &str) -> &str {
 	commit.get(..7).unwrap_or(commit)
 }
 
-/// The build service's answer for this target: the release, its archive
-/// and a short-lived link to it.
+/// The build service's answer for a target: the release, its archive and
+/// a short-lived link to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Offer {
+pub(crate) struct Offer {
 	/// The build.
-	release:  Release,
+	pub(crate) release:  Release,
 	/// The archive's file name.
-	name:     String,
+	name:                String,
 	/// Its size in bytes.
-	size:     u64,
+	size:                u64,
 	/// Its SHA-256, lowercase hex.
-	sha256:   String,
+	pub(crate) sha256:   String,
 	/// A presigned GET for it.
-	download: String,
+	pub(crate) download: String,
 }
 
 /// `GET /api/products/tern/latest/{target}`'s body.
@@ -255,10 +255,9 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 	})
 }
 
-/// Asks `base` for the newest build of this target; `None` when it has
-/// none.
-fn latest(base: &str, token: &str) -> Result<Option<Offer>, String> {
-	let url = format!("{base}/api/products/{PRODUCT}/latest/{}", target());
+/// Asks `base` for the newest build of `target`; `None` when it has none.
+fn latest(base: &str, token: &str, target: &str) -> Result<Option<Offer>, String> {
+	let url = format!("{base}/api/products/{PRODUCT}/latest/{target}");
 	let mut response = account::http_agent(Some(API_TIMEOUT))
 		.get(&url)
 		.header("Authorization", &format!("Bearer {token}"))
@@ -277,6 +276,17 @@ fn latest(base: &str, token: &str) -> Result<Option<Offer>, String> {
 		403 => Err(String::from("This Stencil account has no access to Tern builds.")),
 		_ => Err(format!("The build service answered {status}.")),
 	}
+}
+
+/// The newest build of `target` on the build service ([`build_url`]), with
+/// a token from `access`: what a kick off installs on a machine.
+///
+/// # Errors
+/// No token, the service unreachable or refusing, or no build of `target`.
+pub(crate) fn newest(access: &Access, target: &str) -> Result<Offer, String> {
+	let token = access.token(TOKEN_WAIT)?;
+	latest(&build_url(), &token, target)?
+		.ok_or_else(|| format!("The build service has no {target} build of Tern."))
 }
 
 // ------------------------------------------------------------ installation
@@ -1046,7 +1056,7 @@ fn fetch(
 	emit: &mut impl FnMut(Status),
 ) -> Result<(), String> {
 	let token = access.token(TOKEN_WAIT)?;
-	let offer = latest(base, &token)?;
+	let offer = latest(base, &token, target())?;
 	let mut shared = store.load();
 	let wanted = offer.filter(|o| {
 		Some(o.release.commit.as_str()) != crate::commit()
@@ -1061,11 +1071,7 @@ fn fetch(
 	});
 	if let Some(offer) = wanted {
 		stage(&offer, install, &store.build_dir(&offer.release.id), &mut |received| {
-			emit(Status::Downloading {
-				release: offer.release.clone(),
-				received,
-				total: offer.size,
-			});
+			emit(Status::Downloading { release: offer.release.clone(), received, total: offer.size });
 		})?;
 		let _lock = store.state_lock().map_err(|e| e.to_string())?;
 		shared = store.load();
@@ -1234,7 +1240,7 @@ pub fn install_newest(
 	announce: &mut dyn FnMut(&Release, u64),
 ) -> Result<Option<Release>, String> {
 	let _span = tracing::debug_span!("update_install_newest").entered();
-	let offer = latest(base, token)?
+	let offer = latest(base, token, target())?
 		.ok_or_else(|| format!("{base} has no Tern build for {}.", target()))?;
 	if Some(offer.release.commit.as_str()) == crate::commit() {
 		return Ok(None);

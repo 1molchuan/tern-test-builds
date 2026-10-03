@@ -16,7 +16,9 @@
 //! `account` is the Stencil account a desktop window signs in with during
 //! the closed beta (OAuth with PKCE, the session in the secret store; the
 //! gate in `view::gate` shows it), and `update` keeps a packaged desktop
-//! Tern on the newest build.stencil.so build (`view::update` shows it);
+//! Tern on the newest build.stencil.so build (`view::update` shows it),
+//! and `kickoff` sends a checkout to a cloud.stencil.so machine and
+//! connects to it (`view::kickoff` shows it);
 //! `firstrun` moves a downloaded macOS bundle to Applications
 //! (`view::relocate` asks) and integrates a Linux tarball with the desktop;
 //! `crashlog` writes a Windows panic where the user can find it;
@@ -48,6 +50,8 @@ pub mod filetree;
 pub mod firstrun;
 pub mod gitinfo;
 pub mod inbox;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod kickoff;
 pub mod layout;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod login_env;
