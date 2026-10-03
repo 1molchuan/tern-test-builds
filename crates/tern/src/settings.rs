@@ -988,6 +988,9 @@ pub struct Settings {
 	/// Notebook blocks: the kernel, running, editing, outputs and saving
 	/// (Settings › Notebooks).
 	pub notebook:             notebook::NotebookSettings,
+	/// Carly, the assistant: her model, voice and heartbeat (Settings ›
+	/// Carly).
+	pub carly:                carly::CarlySettings,
 	/// Keys bound over the defaults, by shortcut (`ctrl+a`): each replaces
 	/// every default binding of its keys (`view::keymap` names the
 	/// actions). Edited in `settings.json` or on the Keyboard page.
@@ -1195,6 +1198,7 @@ impl Default for Settings {
 			git: stencil_git::settings::GitSettings::default(),
 			sqlite: sqlite::SqliteSettings::default(),
 			notebook: notebook::NotebookSettings::default(),
+			carly: carly::CarlySettings::default(),
 			keybinds: BTreeMap::new(),
 			keymap: KeymapPreset::default(),
 			keymap_prefix: String::from(DEFAULT_PREFIX),
@@ -1306,6 +1310,7 @@ impl Settings {
 		settings.frame_latency = settings.frame_latency.clamp(1, MAX_FRAME_LATENCY);
 		settings.sqlite.clamp();
 		settings.notebook.clamp();
+		settings.carly.clamp();
 		settings
 	}
 
@@ -1364,6 +1369,7 @@ pub fn flush() {
 	writer::flush();
 }
 
+pub mod carly;
 pub mod notebook;
 pub mod sqlite;
 #[cfg(not(target_arch = "wasm32"))]

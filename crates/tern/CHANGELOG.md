@@ -12,6 +12,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added Carly, a personal assistant (⇧⌘Space, or Ask Carly… in the palette): a glass pill at the window's top right that knows which block you were on. She runs on your omp (the `@smol` model by default, Settings › Carly) and acts in Tern: she lists your tabs and blocks, reads a terminal's screen, a file or a page, types into terminals and waits for the command's output, switches tabs and blocks, opens links and files, starts terminals and runs Tern's commands. She remembers in Markdown files you can edit (Settings › Carly › Open memory), and her heartbeat goes through `HEARTBEAT.md` every 30 minutes and speaks up only when something needs you. The microphone talks to her out loud through omp's realtime voice (needs an omp with RPC live mode, signed in to ChatGPT)
 - Added profile inversion view to display flame graphs bottom‑up
 - Added profile zoom command for focusing on a specific function
 - Added profile pick command to highlight a function and its callers
@@ -44,9 +45,13 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - Improved plugin validation logic to prevent installation of invalid or incomplete manifests
+- Fixed clicking + sometimes sending you back to the tab you came from, or leaving the tab bar highlighting it over the new, empty tab while Tern kept switching between the two: a pane that redrew while the button was held no longer takes focus back once the new tab opens
+- Fixed clicking an item in a macOS right-click or ⋯ menu closing the menu without running its action
 - Fixed omp's transcript jumping into place only after its composer finished folding or unfolding (switching panes): it now moves with the composer, instead of disappearing under it or leaving a gap above it
 - Fixed scrolling a little inside long output (an expanded tool's or command's output) dragging the pane on through the output to its end or start: the view now stays where the scroll left it
+- Fixed scrolling up a long omp chat snapping back down to the end: messages coming into view at their real height (taller or shorter than guessed) no longer move what you are reading, and resizing the pane keeps you on the same message
 - Fixed clicking into another pane sometimes leaving it unfocused, so keys and ⌘W still went to the pane you came from: clicking a video, PDF or audio file or a notebook's interactive output, or right-clicking an item in omp's transcript, now focuses its pane, as does tabbing into a block
+- Fixed bursts of `empty paths and horizontal/vertical lines cannot be filled` warnings in the terminal Tern was launched from, most often when opening the task manager: shapes with no area to fill (a straight line, or a meter's trace with only its first sample) are now skipped instead of handed to the rasterizer
 
 ## 0.3.1
 

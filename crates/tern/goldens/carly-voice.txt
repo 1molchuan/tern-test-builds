@@ -1,0 +1,11 @@
+# Carly's voice: the microphone is on (the button tinted), the orb swells
+# with the sound, what she heard heads the turn and her spoken answer follows
+# while the work she handed her agent shows as chips.
+ready
+carly open
+carly voice listening 0.55
+carly heard "switch to my git tab and tell me what changed"
+carly chip ok "Switch tab"
+carly chip run "Read the git block"
+carly said "On it — you're on the git tab now, reading the changes."
+shot carly-voice

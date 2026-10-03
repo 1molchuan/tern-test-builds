@@ -1,0 +1,31 @@
+//! Carly, Tern's personal assistant, without its UI: an omp agent driven
+//! over RPC, her memory and her heartbeat.
+//!
+//! Carly runs on the user's own omp (`omp --mode rpc`, on the model role the
+//! host picks, `@smol` by default) with none of omp's coding tools: the host
+//! app hands in its own as RPC host tools ([`Tool`]; Tern's switch tabs and
+//! blocks, read them and type into them), answered through [`Agent::answer`],
+//! and Carly brings her memory tools, which run here. omp's realtime voice
+//! (`live_start`) talks to the user and delegates to the same agent, so voice
+//! requests reach the same tools.
+//!
+//! ```text
+//!  window ──ask/beat/voice──▶ Carly ──JSON lines──▶ omp --mode rpc
+//!     ▲                         │  ◀── frames ──────┘   (model, sign-ins)
+//!     └──── Event (reply, tool calls, alerts, voice) ┘
+//! ```
+//!
+//! - [`rpc`]: the child process and its line protocol.
+//! - [`agent`]: [`Agent`], the queue of work, turns and events.
+//! - [`memory`]: the workspace of Markdown files (openclaw's layout).
+//! - [`heartbeat`]: the periodic check and its all-clear contract.
+//! - [`prompt`]: the system prompt, the voice's instructions, requests.
+
+pub mod agent;
+pub mod heartbeat;
+pub mod memory;
+pub mod prompt;
+pub mod rpc;
+
+pub use agent::{Agent, Answer, Call, Config, Event, IDLE, Origin, Tool, ToolState, Voice};
+pub use rpc::{Launcher, Wake};

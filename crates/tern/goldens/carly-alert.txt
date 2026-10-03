@@ -1,0 +1,5 @@
+# A heartbeat alert: Carly's card opens on its own, without taking the keys
+# from the terminal, carrying what her checklist found.
+ready
+carly alert "The `cargo test` run in tab 2 finished with 3 failures in `parser::tests`."
+shot carly-alert

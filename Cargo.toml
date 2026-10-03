@@ -21,6 +21,7 @@ authors = ["Stencil Labs, Inc."]
 # Workspace crates.
 stencil-app = { path = "crates/app" }
 stencil-board = { path = "crates/board" }
+stencil-carly = { path = "crates/carly" }
 stencil-color = { path = "crates/color" }
 stencil-css = { path = "crates/css" }
 stencil-diagram = { path = "crates/diagram" }

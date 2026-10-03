@@ -1,0 +1,427 @@
+/* Carly (view/carly.rs): the assistant's glass pill at the window's top right
+   in Siri's shape (orb · field · microphone) over the conversation's card.
+   `#carly[data-phase]` is idle, thinking, or the voice's connecting,
+   listening, speaking, working, muted or error; `--cy-level` (0–1) is the
+   louder of the microphone and the speaker while the voice is on. The whole
+   thing scales with the font (`--tn-zoom`); its top clears the layout's bar
+   (`--tn-bar`, window px). */
+
+#carly.tn-carly {
+	--cy-level: 0;
+	--cy-glass: light-dark(rgba(250, 250, 252, 0.74), rgba(26, 24, 30, 0.7));
+	position: fixed;
+	z-index: 96;
+	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 10px);
+	right: 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 440px;
+	max-width: calc(100vw / var(--tn-zoom, 1) - 24px);
+	zoom: var(--tn-zoom, 1);
+	animation: cyIn 0.34s var(--out);
+
+	&[hidden] {
+		display: none;
+	}
+
+	/* The pill: liquid glass with Siri's chromatic edge. */
+	.cy-pill {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		height: 52px;
+		padding: 0 8px 0 9px;
+		border-radius: 26px;
+		background: var(--cy-glass);
+		-webkit-backdrop-filter: blur(30px) saturate(190%);
+		backdrop-filter: blur(30px) saturate(190%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			inset 0 1px 0 var(--glass-hi),
+			0 20px 54px -16px rgba(0, 0, 0, 0.4),
+			0 0 70px -30px rgba(236, 72, 153, 0.45);
+
+		&::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+			border-radius: inherit;
+			pointer-events: none;
+			box-shadow:
+				inset 2px 0 3px -1px rgba(255, 90, 140, 0.26),
+				inset -2px 0 3px -1px rgba(70, 140, 255, 0.3);
+		}
+	}
+
+	/* The orb: three colored lights turning inside a dark sphere. */
+	.cy-orb {
+		position: relative;
+		flex: none;
+		width: 34px;
+		height: 34px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		overflow: hidden;
+		isolation: isolate;
+		cursor: default;
+		background: radial-gradient(circle at 50% 45%, #2a1b4a 0, #0c0716 70%);
+		box-shadow:
+			inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+			0 0 16px -3px rgba(236, 72, 153, 0.55);
+		transition:
+			transform 0.12s var(--ease),
+			box-shadow 0.3s var(--ease);
+
+		.cy-blob {
+			position: absolute;
+			inset: -18%;
+			border-radius: 50%;
+			pointer-events: none;
+			animation: cyTurn 9s linear infinite;
+
+			&.a {
+				background: radial-gradient(circle at 28% 34%, rgba(255, 64, 140, 0.95) 0, transparent 48%);
+			}
+
+			&.b {
+				background: radial-gradient(circle at 72% 38%, rgba(56, 132, 255, 0.95) 0, transparent 48%);
+				animation-duration: 11s;
+				animation-direction: reverse;
+			}
+
+			&.c {
+				background: radial-gradient(circle at 50% 76%, rgba(170, 92, 255, 0.92) 0, transparent 50%);
+				animation-duration: 14s;
+			}
+		}
+
+		&:active {
+			transform: scale(0.94);
+		}
+	}
+
+	.cy-input {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		padding: 0;
+		border: 0;
+		background: none;
+		font: 400 16.5px/1 var(--sans);
+		letter-spacing: -0.012em;
+		color: var(--t1);
+		caret-color: #ff4f9a;
+
+		&::placeholder {
+			color: var(--t3);
+		}
+	}
+
+	.cy-mic {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 34px;
+		height: 34px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: none;
+		color: var(--t2);
+		transition:
+			background 0.15s var(--ease),
+			color 0.15s var(--ease),
+			box-shadow 0.2s var(--ease);
+
+		.ico {
+			width: 17px;
+			height: 17px;
+		}
+
+		&:hover {
+			background: var(--l1);
+			color: var(--t1);
+		}
+
+		&[aria-pressed='true'] {
+			color: #fff;
+			background: linear-gradient(135deg, #ff4f9a, #7b5cff);
+			box-shadow: 0 0 0 4px rgba(236, 72, 153, 0.18);
+		}
+	}
+
+	/* The card: the conversation, under the pill. */
+	.cy-card {
+		position: relative;
+		border-radius: 20px;
+		overflow: hidden;
+		background: var(--cy-glass);
+		-webkit-backdrop-filter: blur(30px) saturate(190%);
+		backdrop-filter: blur(30px) saturate(190%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			inset 0 1px 0 var(--glass-hi),
+			0 24px 60px -20px rgba(0, 0, 0, 0.42);
+		animation: cyCard 0.3s var(--out);
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cy-log {
+		display: flex;
+		flex-direction: column;
+		max-height: min(58vh, 540px);
+		overflow-y: auto;
+		padding: 2px 16px 14px;
+		scrollbar-width: thin;
+	}
+
+	.cy-turn {
+		padding-top: 12px;
+		animation: cyRise 0.26s var(--out) both;
+
+		& + .cy-turn {
+			margin-top: 12px;
+			border-top: 1px solid var(--l1);
+		}
+
+		/* Earlier turns step back. */
+		&.done:not(:last-child) {
+			opacity: 0.62;
+		}
+	}
+
+	.cy-asked {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font: 500 13px/1.4 var(--sans);
+		color: var(--t2);
+		user-select: text;
+
+		.cy-ic {
+			display: inline-flex;
+			color: var(--t3);
+
+			.ico {
+				width: 13px;
+				height: 13px;
+			}
+		}
+	}
+
+	.cy-turn.alert .cy-asked {
+		color: var(--ink-pen);
+
+		.cy-ic {
+			color: var(--ink-pen);
+		}
+	}
+
+	.cy-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 5px;
+		margin-top: 8px;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cy-chip {
+		--tc: var(--t3);
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		max-width: 100%;
+		height: 21px;
+		padding: 0 8px 0 6px;
+		border-radius: 999px;
+		font: 500 11.5px/1 var(--sans);
+		color: var(--tc);
+		background: rgb(from var(--tc) r g b / 9%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b / 20%);
+		animation: cyRise 0.22s var(--out) both;
+
+		.ico {
+			flex: none;
+			width: 12px;
+			height: 12px;
+		}
+
+		.lbl {
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+
+		&.run {
+			--tc: var(--live);
+
+			.ico {
+				animation: cyPulse 1.2s var(--ease) infinite;
+			}
+		}
+
+		&.ok {
+			--tc: light-dark(#5b6170, #a1a1aa);
+		}
+
+		&.bad {
+			--tc: var(--bad);
+		}
+	}
+
+	.cy-reply {
+		margin-top: 7px;
+		font-size: 14px;
+		line-height: 1.5;
+		color: var(--t1);
+		user-select: text;
+
+		.md {
+			> :first-child {
+				margin-top: 0;
+			}
+
+			> :last-child {
+				margin-bottom: 0;
+			}
+
+			/* Thinking: a shimmer where the answer will be. */
+			&.waiting {
+				width: 46%;
+				height: 10px;
+				margin-top: 10px;
+				border-radius: 5px;
+				background: linear-gradient(90deg, var(--l1) 0, var(--l3) 40%, var(--l1) 80%);
+				background-size: 300% 100%;
+				animation: cyShimmer 1.5s var(--ease) infinite;
+			}
+		}
+	}
+
+	.cy-error {
+		margin-top: 7px;
+		font: 12px/1.45 var(--mono);
+		color: var(--bad);
+		user-select: text;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cy-notice {
+		padding: 9px 16px 11px;
+		border-top: 1px solid var(--l1);
+		font: 12.5px/1.4 var(--sans);
+		color: var(--t3);
+
+		&[hidden] {
+			display: none;
+		}
+
+		&:first-child {
+			border-top: 0;
+		}
+	}
+
+	/* Thinking: the lights hurry and the sphere glows. */
+	&[data-phase='thinking'] .cy-orb {
+		box-shadow:
+			inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+			0 0 22px -2px rgba(168, 85, 247, 0.7);
+
+		.cy-blob {
+			animation-duration: 1.8s;
+
+			&.b {
+				animation-duration: 2.3s;
+			}
+
+			&.c {
+				animation-duration: 2.9s;
+			}
+		}
+	}
+
+	/* The voice: the orb breathes with the sound. */
+	&[data-phase='connecting'] .cy-orb {
+		animation: cyPulse 1.1s var(--ease) infinite;
+	}
+
+	&[data-phase='listening'],
+	&[data-phase='speaking'],
+	&[data-phase='working'] {
+		.cy-orb {
+			transform: scale(calc(1 + var(--cy-level) * 0.4));
+			box-shadow:
+				inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+				0 0 calc(14px + var(--cy-level) * 40px) 0 rgba(236, 72, 153, 0.6);
+		}
+	}
+
+	&[data-phase='speaking'] .cy-blob {
+		animation-duration: 3s;
+	}
+
+	&[data-phase='working'] .cy-blob {
+		animation-duration: 1.8s;
+	}
+
+	&[data-phase='error'] .cy-orb {
+		box-shadow:
+			inset 0 0 0 1px rgb(from var(--bad) r g b / 50%),
+			0 0 18px -2px rgb(from var(--bad) r g b / 60%);
+	}
+}
+
+@keyframes cyIn {
+	from {
+		opacity: 0;
+		transform: translateY(-6px) scale(0.97);
+	}
+}
+
+@keyframes cyCard {
+	from {
+		opacity: 0;
+		transform: translateY(-8px);
+	}
+}
+
+@keyframes cyRise {
+	from {
+		opacity: 0;
+		transform: translateY(5px);
+	}
+}
+
+@keyframes cyTurn {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@keyframes cyPulse {
+	50% {
+		opacity: 0.55;
+	}
+}
+
+@keyframes cyShimmer {
+	from {
+		background-position: 100% 0;
+	}
+
+	to {
+		background-position: -100% 0;
+	}
+}

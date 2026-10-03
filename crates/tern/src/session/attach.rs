@@ -1091,13 +1091,17 @@ impl Session {
 				},
 				Update::Failed { pane, error } => {
 					tracing::warn!(host, id = pane, error = %error, "daemon could not start pane");
+					let mut what = "shell";
 					if let Some(p) = self.pane_mut(tag(pane)) {
 						p.term = None;
 						p.error = Some(error.clone());
+						if p.plugin.is_some() {
+							what = "block";
+						}
 					}
 					self.toasts.push(Toast {
 						level: ToastLevel::Error,
-						text:  String::from("Could not start the shell"),
+						text:  format!("Could not start the {what}"),
 						sub:   error,
 						pane:  Some(tag(pane)),
 					});

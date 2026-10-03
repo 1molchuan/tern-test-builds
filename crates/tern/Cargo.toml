@@ -84,6 +84,9 @@ toml.workspace = true
 ureq.workspace = true
 # Git blocks: the git client core (it runs the `git` executable).
 stencil-git.workspace = true
+# Carly, the assistant: her omp agent, memory and heartbeat (she runs the
+# `omp` executable).
+stencil-carly.workspace = true
 # Notebook blocks: the nbformat model and the Python kernel (it runs a
 # `python` executable).
 stencil-notebook.workspace = true

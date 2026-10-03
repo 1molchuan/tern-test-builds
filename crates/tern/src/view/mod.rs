@@ -851,7 +851,11 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 			if app.session.pane(id).is_some() {
 				app.session.focus(id);
 			}
-			if app.session.new_plugin_block(&kind, args, cwd, how).is_none() {
+			if app
+				.session
+				.new_plugin_block(&kind, args, cwd, how)
+				.is_none()
+			{
 				tracing::warn!(kind, url, "no plugin block type for a routed link");
 			}
 		},

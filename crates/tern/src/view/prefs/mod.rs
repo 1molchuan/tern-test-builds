@@ -20,7 +20,8 @@
 //! its style picker with rendered samples ([`prompt`]), the built-in profile),
 //! Databases (the SQLite block's DB Browser for SQLite preferences;
 //! [`databases`]), Notebooks (desktop: notebook blocks' kernel, running,
-//! editing, outputs and saving; `notebooks`),
+//! editing, outputs and saving; `notebooks`), Carly (desktop: the
+//! assistant's model, memory, voice and heartbeat; `carly`),
 //! Keyboard (every command's shortcuts, to unbind, record or reset;
 //! [`keyboard`]), Git (desktop: git blocks' fetching, history, diffs,
 //! identities, SSH, signing, AI, and the focused repository's git-flow, LFS
@@ -45,6 +46,8 @@
 //! sheet open; closing gives the focused pane its keys back.
 
 mod appearance;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod carly;
 mod databases;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod git;
@@ -88,6 +91,9 @@ pub enum Page {
 	/// Notebook blocks: the kernel, running, editing, outputs, saving.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Notebooks,
+	/// Carly: her model, memory, voice and heartbeat.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Carly,
 	/// Every shortcut.
 	Keyboard,
 	/// Git blocks and the focused repository.
@@ -106,12 +112,13 @@ pub enum Page {
 impl Page {
 	/// Every page in nav order.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub const ALL: [Self; 11] = [
+	pub const ALL: [Self; 12] = [
 		Self::General,
 		Self::Appearance,
 		Self::Terminal,
 		Self::Databases,
 		Self::Notebooks,
+		Self::Carly,
 		Self::Keyboard,
 		Self::Git,
 		Self::Plugins,
@@ -142,6 +149,8 @@ impl Page {
 			Self::Databases => "databases",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebooks => "notebooks",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Carly => "carly",
 			Self::Keyboard => "keyboard",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "git",
@@ -167,6 +176,8 @@ impl kit::Page for Page {
 			Self::Databases => "Databases",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebooks => "Notebooks",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Carly => "Carly",
 			Self::Keyboard => "Keyboard",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "Git",
@@ -185,6 +196,8 @@ impl kit::Page for Page {
 			Self::Databases => Icon::Database,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebooks => Icon::AppPython,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Carly => Icon::Sparkle,
 			Self::Keyboard => Icon::Keyboard,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => Icon::Branch,
@@ -203,6 +216,8 @@ impl kit::Page for Page {
 			Self::Databases => "SQLite databases",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebooks => "Jupyter notebooks",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Carly => "Your assistant",
 			Self::Keyboard => "Keyboard shortcuts",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "Git blocks and repositories",
@@ -230,6 +245,12 @@ impl kit::Page for Page {
 			Self::Notebooks => {
 				"Which Python notebook blocks run, and how cells edit, run, show their outputs and \
 				 save, as Jupyter does."
+			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Carly => {
+				"Carly (⇧⌘Space) runs on your omp: she reads and types into your blocks, switches \
+				 tabs, opens things and remembers what you tell her. The microphone talks to her out \
+				 loud."
 			},
 			Self::Keyboard => {
 				"Every command and its shortcuts: Tern's, or another terminal's over them. Hover a \
@@ -331,6 +352,8 @@ fn discrete(settings: &Settings) -> Settings {
 		sqlite: databases::discrete(&settings.sqlite),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		notebook: notebooks::discrete(&settings.notebook),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		carly: carly::discrete(&settings.carly),
 		..settings.clone()
 	}
 }
@@ -432,6 +455,8 @@ impl PrefsApp for Tern {
 			Page::Databases => databases::build(self),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Page::Notebooks => notebooks::build(self),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Page::Carly => carly::build(self),
 			Page::Keyboard => keyboard::build(self),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Page::Git => git::build(self),

@@ -1,0 +1,110 @@
+//! What Carly is told: the system prompt a conversation starts with, the
+//! live voice's instructions, the request wrapper and the memory flush.
+
+use crate::memory::Workspace;
+
+/// The system prompt's template (`{{…}}` filled by [`system`]).
+const SYSTEM: &str = include_str!("../prompts/system.md");
+
+/// The realtime voice's instructions: a Handlebars template omp renders with
+/// `firstName` and `username`.
+pub const LIVE: &str = include_str!("../prompts/live.md");
+
+/// The silent turn before a conversation is archived: Carly saves what is
+/// worth keeping, then answers [`NO_REPLY`](crate::heartbeat::NO_REPLY).
+pub const FLUSH: &str = "[memory flush] This conversation is about to be archived and a new one \
+                         starts. Save what is worth keeping with memory_write: durable facts or \
+                         decisions to MEMORY.md, the user's preferences to USER.md, and one line \
+                         on what you did and any open follow-ups to daily. Write nothing if \
+                         nothing is worth keeping. Then reply exactly NO_REPLY.";
+
+/// What the host app tells Carly about itself.
+#[derive(Clone, Debug, Default)]
+pub struct Host {
+	/// The app's name (`Tern`).
+	pub name:  String,
+	/// How it is organized and how its tools reach it (Markdown).
+	pub guide: String,
+}
+
+/// The system prompt: Carly's identity and rules, the host's guide, and the
+/// workspace's files as they stand (`memory`, from
+/// [`Workspace::bootstrap`]).
+pub fn system(host: &Host, workspace: &Workspace, memory: &str) -> String {
+	let memory = if memory.is_empty() { "(empty)" } else { memory };
+	fill(SYSTEM, &[
+		("host_name", &host.name),
+		("host", host.guide.trim()),
+		("workspace", &workspace.root().display().to_string()),
+		("memory", memory),
+	])
+}
+
+/// The user's `text` behind the `context` the host gathered (none: the
+/// text alone).
+pub fn request(context: &str, text: &str) -> String {
+	let context = context.trim();
+	if context.is_empty() {
+		return text.trim().to_owned();
+	}
+	format!("<context>\n{context}\n</context>\n\n{}", text.trim())
+}
+
+/// `template` with each `{{key}}` replaced by its value; values are not
+/// scanned again, so a file quoting `{{memory}}` stays as written.
+fn fill(template: &str, values: &[(&str, &str)]) -> String {
+	let mut out =
+		String::with_capacity(template.len() + values.iter().map(|(_, v)| v.len()).sum::<usize>());
+	let mut rest = template;
+	while let Some(start) = rest.find("{{") {
+		out.push_str(&rest[..start]);
+		let after = &rest[start + 2..];
+		let Some(end) = after.find("}}") else {
+			out.push_str(&rest[start..]);
+			return out;
+		};
+		let key = &after[..end];
+		match values.iter().find(|(k, _)| *k == key) {
+			Some((_, value)) => out.push_str(value),
+			None => out.push_str(&rest[start..start + 2 + end + 2]),
+		}
+		rest = &after[end + 2..];
+	}
+	out.push_str(rest);
+	out
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+
+	#[test]
+	fn fill_replaces_known_keys_once_and_keeps_the_rest() {
+		assert_eq!(fill("a {{x}} b {{y}} {{x}}", &[("x", "{{y}}")]), "a {{y}} b {{y}} {{y}}");
+		assert_eq!(fill("open {{x", &[("x", "1")]), "open {{x");
+	}
+
+	#[test]
+	fn the_system_prompt_carries_the_host_and_the_memory() {
+		let host = Host { name: String::from("Tern"), guide: String::from("Blocks live in tabs.") };
+		let ws = Workspace::new(PathBuf::from("/carly"));
+		let prompt = system(&host, &ws, "<file path=\"USER.md\">\nLikes jj\n</file>");
+		assert!(prompt.starts_with("You are Carly, the personal assistant built into Tern."));
+		assert!(prompt.contains("# Where you are\nBlocks live in tabs.\n"));
+		assert!(
+			prompt.contains("# Your workspace (/carly)\n<file path=\"USER.md\">\nLikes jj\n</file>")
+		);
+		assert!(system(&host, &ws, "").contains("(empty)"));
+	}
+
+	#[test]
+	fn requests_carry_their_context_first() {
+		assert_eq!(request("", "  hi "), "hi");
+		assert_eq!(
+			request("Focused: block 3", "what failed?"),
+			"<context>\nFocused: block 3\n</context>\n\nwhat failed?"
+		);
+	}
+}
