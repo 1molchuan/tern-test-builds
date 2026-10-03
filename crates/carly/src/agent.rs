@@ -6,8 +6,8 @@
 //! starts with the first job and stops after [`Config::idle`] with nothing to
 //! do. What omp says comes back from [`Agent::poll`] as [`Event`]s: the visible
 //! turn's reply and tool chips, the host's tool calls to run and answer
-//! ([`Agent::answer`]), scheduled task results and the voice's state. Memory tools
-//! run here, never reaching the host.
+//! ([`Agent::answer`]), scheduled task results and the voice's state. Memory
+//! tools run here, never reaching the host.
 //!
 //! A conversation spans a day: the child resumes it (`--continue`) until
 //! the date changes, then a silent memory flush lets Carly save what matters
@@ -396,7 +396,9 @@ impl Agent {
 			id.0,
 			heartbeat::ACK,
 		);
-		self.queue.push_back(Job::Prompt(prompt::request(context, &text), Origin::Task(id)));
+		self
+			.queue
+			.push_back(Job::Prompt(prompt::request(context, &text), Origin::Task(id)));
 		self.pump();
 		true
 	}
@@ -422,7 +424,8 @@ impl Agent {
 		self.pump();
 	}
 
-	/// Stops the running turn and discards waiting user prompts, keeping scheduled jobs.
+	/// Stops the running turn and discards waiting user prompts, keeping
+	/// scheduled jobs.
 	pub fn abort(&mut self) {
 		self
 			.queue
@@ -644,7 +647,8 @@ impl Agent {
 		}
 	}
 
-	/// Failed launches still settle accepted tasks so their runner can record the failure.
+	/// Failed launches still settle accepted tasks so their runner can record
+	/// the failure.
 	fn start_failed(&mut self, why: String) {
 		let mut task = false;
 		for job in std::mem::take(&mut self.queue) {
@@ -1139,7 +1143,9 @@ impl Agent {
 		};
 		child.process.send(&json!({ "type": "abort" }));
 		for id in std::mem::take(&mut self.calls) {
-			self.events.retain(|event| !matches!(event, Event::Call(call) if call.id == id));
+			self
+				.events
+				.retain(|event| !matches!(event, Event::Call(call) if call.id == id));
 			self.events.push(Event::Cancel(id));
 		}
 		self.voice_resume = None;
@@ -1149,7 +1155,9 @@ impl Agent {
 		}
 		if self.voice {
 			self.voice = false;
-			self.events.push(Event::Voice(Voice::Ended(Some(String::from("Task took too long")))));
+			self
+				.events
+				.push(Event::Voice(Voice::Ended(Some(String::from("Task took too long")))));
 		}
 		// Dropping the process closes stdin and kills a child that ignores abort.
 		// Unlike a process crash, a deadline never discards waiting jobs.
@@ -1573,14 +1581,12 @@ done
 		let mut fake = Fake::new();
 		assert!(fake.carly.run_task(TaskId(0), "Heartbeat", "use-tool", ""));
 		let events = fake.until(|_, events| events.iter().any(|e| matches!(e, Event::Call(_))));
-		assert!(
-			events
-				.iter()
-				.any(|event| {
-					matches!(event, Event::Call(call) if call.origin == Origin::Task(TaskId(0)))
-				})
-		);
-		fake.carly.answer("h-read_block", Answer::ok("Read block 3"));
+		assert!(events.iter().any(|event| {
+			matches!(event, Event::Call(call) if call.origin == Origin::Task(TaskId(0)))
+		}));
+		fake
+			.carly
+			.answer("h-read_block", Answer::ok("Read block 3"));
 		fake.until(|agent, _| !agent.busy());
 		// A voice delegation has no queued prompt job; omp starts it itself.
 		fake.carly.frame(json!({"type": "agent_start"}));
@@ -1626,14 +1632,11 @@ done
 		let mut fake = Fake::new();
 		fake.carly.wake = None;
 		assert!(fake.carly.run_task(TaskId(3), "Reminder", "hi", ""));
-		assert_eq!(
-			fake.carly.poll(Instant::now()),
-			vec![Event::Done(
-				Origin::Task(TaskId(3)),
-				String::new(),
-				Some(String::from("Carly is not ready yet")),
-			)]
-		);
+		assert_eq!(fake.carly.poll(Instant::now()), vec![Event::Done(
+			Origin::Task(TaskId(3)),
+			String::new(),
+			Some(String::from("Carly is not ready yet")),
+		)]);
 		assert!(!fake.carly.busy());
 		assert_eq!(fake.carly.load_day().turns, 0);
 	}
@@ -1674,7 +1677,11 @@ done
 	fn tasks_show_started_reply_tool_and_done_with_the_call_origin() {
 		let mut fake = Fake::new();
 		let origin = Origin::Task(TaskId(4));
-		assert!(fake.carly.run_task(TaskId(4), "Release build", "use-tool", "Block 3"));
+		assert!(
+			fake
+				.carly
+				.run_task(TaskId(4), "Release build", "use-tool", "Block 3")
+		);
 		let mut events =
 			fake.until(|_, events| events.iter().any(|event| matches!(event, Event::Call(_))));
 		assert_eq!(events.first(), Some(&Event::Started(origin)));
@@ -1685,7 +1692,9 @@ done
 			ToolState::Running,
 		)));
 		assert!(
-			events.iter().any(|event| matches!(event, Event::Call(call) if call.origin == origin))
+			events
+				.iter()
+				.any(|event| matches!(event, Event::Call(call) if call.origin == origin))
 		);
 		fake.carly.answer("h-read_block", Answer::ok("Read"));
 		events.extend(fake.settled());
@@ -1780,8 +1789,11 @@ done
 			Some(String::from("Task took too long")),
 		)));
 		assert!(fake.carly.calls.is_empty());
-		// The original child is gone; even an injected late result cannot settle it twice.
-		fake.carly.frame(json!({"type": "prompt_result", "id": request, "status": "aborted"}));
+		// The original child is gone; even an injected late result cannot settle
+		// it twice.
+		fake
+			.carly
+			.frame(json!({"type": "prompt_result", "id": request, "status": "aborted"}));
 		events.extend(fake.until(|agent, _| !agent.busy()));
 		assert_eq!(
 			events
@@ -1872,9 +1884,7 @@ done
 		let start = log.rfind(r#""type":"live_start""#).unwrap();
 		assert!(stop < launch && launch < start, "{log}");
 		assert!(log[start..].contains("hold-voice"), "{log}");
-		fake
-			.carly
-			.answer("h-read_block", Answer::ok("Read again"));
+		fake.carly.answer("h-read_block", Answer::ok("Read again"));
 		fake.until(|agent, _| !agent.busy());
 	}
 
