@@ -20,6 +20,11 @@
 	font: 13px/1.4 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t1);
+	/* Keep focus independent of the buttons' selection and material shadows. */
+	button:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
 }
 .pk-dim {
 	position: absolute;
@@ -1326,7 +1331,6 @@
 	flex-direction: column;
 	gap: 12px;
 	min-width: 0;
-	animation: sf-fade 0.15s var(--ease);
 	font: 12.5px/1.5 var(--sans);
 	user-select: text;
 	-webkit-user-select: text;
@@ -1617,7 +1621,6 @@
 .sf-still .pk-sheet,
 .sf-still .pk-dim,
 .sf-still .pk-row,
-.sf-still .pk-pv-slot,
 .sf-still .pk-meter > i,
 .sf-still .pk-confirm {
 	animation: none;
@@ -1635,7 +1638,6 @@
 	.pk-sheet,
 	.pk-dim,
 	.pk-row,
-	.pk-pv-slot,
 	.pk-meter > i,
 	.pk-confirm,
 	.pk-sk .b,

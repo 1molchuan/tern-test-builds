@@ -18,7 +18,7 @@ layout tiles
 shot chrome-hierarchy-tiles
 layout studio
 shot chrome-hierarchy-studio
-palette "Preferences"
+palette "Settings"
 shot chrome-hierarchy-palette
 key Escape
 prefs appearance

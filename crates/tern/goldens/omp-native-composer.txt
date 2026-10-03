@@ -1,5 +1,6 @@
 # The live composer does not bounce on mount; hover feedback and opaque
-# accessibility materials preserve its stop/model controls.
+# accessibility materials preserve its stop/model controls. Stop and the
+# working status are visible on the frozen initial frame, without an entrance.
 ready
 freeze-anims
 surface-play "goldens/fixtures/omp-composer-working.jsonl" until 1
