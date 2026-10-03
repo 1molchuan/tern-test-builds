@@ -14,6 +14,12 @@ Every name a window plugin can pass to [`tern.override`](api-window.md#ternoverr
 
 `tern.override` and `cx:command` accept only the [command ids](#commands) below: both look the id up in Tern's command list (`Command::from_id`). Every other action name, including another plugin's `plugin.*` command, is rejected.
 
+`cx:action(name)` runs every action-name form above immediately, not just commands.
+View actions apply to the focused view. Unknown plugin actions raise rather than
+silently doing nothing. Carly has the same action capabilities as a loaded window
+plugin: built-in commands, keymap-only actions, focused-view actions and commands
+from every loaded plugin.
+
 ## Commands
 
 Tern has 167 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
@@ -129,6 +135,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | --- | --- | --- |
 | `carly` | Ask Carly… |  |
 | `carly_new_conversation` | Carly: New conversation |  |
+| `carly_tasks` | Carly: Scheduled tasks | Opens Settings › Carly › Scheduled |
 
 ### Databases and notebooks
 

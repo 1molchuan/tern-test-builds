@@ -1,0 +1,280 @@
+//! High-level Markdown task boards for Carly and window plugins.
+
+use std::{
+	path::PathBuf,
+	sync::Arc,
+	time::{Duration, Instant},
+};
+
+use mlua::{AnyUserData, Lua, Table, UserData, UserDataMethods, Value};
+use serde_json::json;
+use stencil_plugins::api::json as luajson;
+
+use super::{Shared, app_id, borrow, lua_id};
+use crate::{
+	session::{Pane, file::Where, hosts},
+	view::{
+		Tern,
+		board::{self, api},
+	},
+};
+
+/// The scoped task-board namespace.
+pub(super) struct BoardCx<'a> {
+	/// The window the operation belongs to.
+	pub(super) app: Shared<'a>,
+}
+
+impl UserData for BoardCx<'_> {
+	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+		methods.add_method("open", |_, cx, (path, opts): (String, Option<Table>)| {
+			let mut app = borrow(&cx.app)?;
+			let path = path_in(&app, &path)?;
+			let how = match opts
+				.as_ref()
+				.map(|t| t.get::<Option<String>>("how"))
+				.transpose()?
+				.flatten()
+				.as_deref()
+			{
+				None | Some("default") => Where::Default,
+				Some("beside") => Where::Beside,
+				Some("tab") => Where::Tab,
+				Some("below") => Where::Below,
+				Some("pip") => Where::Pip,
+				Some("preview") => Where::Preview,
+				Some(_) => {
+					return Err(mlua::Error::runtime(
+						"how must be default, beside, below, tab, pip or preview",
+					));
+				},
+			};
+			Ok(lua_id(board::open_path(&mut app, &path, how)))
+		});
+		methods.add_method("boards", |lua, cx, ()| {
+			let mut app = borrow(&cx.app)?;
+			let mut opened = Vec::new();
+			let mut dirs = std::collections::HashSet::new();
+			for pane in &app.session.panes {
+				if let Some(board) = pane.board() {
+					opened.push(json!({"pane":lua_id(pane.id), "path":board.path, "open":true}));
+				}
+				if hosts::host_of(pane.id) == hosts::LOCAL {
+					dirs.insert(pane.cwd.clone());
+				}
+			}
+			let (send, recv) = kanal::bounded(1);
+			std::thread::spawn(move || {
+				let mut seen: std::collections::HashSet<PathBuf> = opened
+					.iter()
+					.filter_map(|v| v["path"].as_str().map(PathBuf::from))
+					.collect();
+				for dir in dirs {
+					let root = dir
+						.ancestors()
+						.find(|p| p.join(".git").exists())
+						.unwrap_or(&dir);
+					for dir in [&dir, root] {
+						let Ok(entries) = std::fs::read_dir(dir) else {
+							continue;
+						};
+						for entry in entries.flatten() {
+							let path = entry.path();
+							if !path
+								.extension()
+								.is_some_and(|e| e.eq_ignore_ascii_case("md"))
+							{
+								continue;
+							}
+							let path = std::fs::canonicalize(&path).unwrap_or(path);
+							if seen.contains(&path) {
+								continue;
+							}
+							let name = path
+								.file_name()
+								.unwrap_or_default()
+								.to_string_lossy()
+								.to_lowercase();
+							let task =
+								matches!(name.as_str(), "todo.md" | "tasks.md") || name.contains("kanban");
+							let is_board = task
+								|| std::fs::read_to_string(&path).ok().is_some_and(|text| {
+									text.contains("kanban-plugin:")
+										|| stencil_board::Board::parse(&text).counts() != (0, 0)
+								});
+							if is_board && seen.insert(path.clone()) {
+								opened.push(json!({"path":path, "open":false}));
+							}
+						}
+					}
+				}
+				opened.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+				let _ = send.send(Ok(json!(opened)));
+			});
+			hold(lua, &mut app, recv)
+		});
+		methods.add_method("read", |lua, cx, (board, opts): (Value, Option<Table>)| {
+			call(lua, cx, board, "read", options(opts)?)
+		});
+		methods.add_method("add", |lua, cx, (board, opts): (Value, Table)| {
+			call(lua, cx, board, "add", options(Some(opts))?)
+		});
+		methods.add_method("move", |lua, cx, (card, lane, opts): (String, String, Option<Table>)| {
+			let mut args = options(opts)?;
+			args["card"] = json!(card);
+			args["lane"] = json!(lane);
+			card_call(lua, cx, "move", args)
+		});
+		methods.add_method("check", |lua, cx, (card, done): (String, bool)| {
+			card_call(lua, cx, "check", json!({"card":card,"done":done}))
+		});
+		methods.add_method("edit", |lua, cx, (card, opts): (String, Table)| {
+			let mut args = options(Some(opts))?;
+			args["card"] = json!(card);
+			card_call(lua, cx, "edit", args)
+		});
+		methods.add_method("remove", |lua, cx, card: String| {
+			card_call(lua, cx, "remove", json!({"card":card}))
+		});
+		methods.add_method("add_lane", |lua, cx, (board, opts): (Value, Table)| {
+			call(lua, cx, board, "add_lane", options(Some(opts))?)
+		});
+		methods.add_method(
+			"rename_lane",
+			|lua, cx, (board, lane, title): (Value, String, String)| {
+				call(lua, cx, board, "rename_lane", json!({"lane":lane,"title":title}))
+			},
+		);
+		methods.add_method("remove_lane", |lua, cx, (board, lane): (Value, String)| {
+			call(lua, cx, board, "remove_lane", json!({"lane":lane}))
+		});
+	}
+}
+
+/// Converts a Lua options table, retaining an empty object when absent.
+fn options(opts: Option<Table>) -> mlua::Result<serde_json::Value> {
+	let Some(table) = opts else {
+		return Ok(json!({}));
+	};
+	let mut value = luajson::to_json(&Value::Table(table.clone()))?;
+	for field in ["tags", "subtasks"] {
+		if let Value::Table(items) = table.get::<Value>(field)?
+			&& items.pairs::<Value, Value>().next().is_none()
+		{
+			value[field] = json!([]);
+		}
+	}
+	Ok(value)
+}
+
+/// Resolves paths relative to the focused local pane, never a remote cwd.
+fn path_in(app: &Tern, text: &str) -> mlua::Result<PathBuf> {
+	let path = PathBuf::from(text);
+	let path = if path.is_absolute() {
+		path
+	} else {
+		let pane = app
+			.session
+			.focused()
+			.ok_or_else(|| mlua::Error::runtime("no focused pane for relative board path"))?;
+		if hosts::host_of(pane.id) != hosts::LOCAL {
+			return Err(mlua::Error::runtime("use an absolute local board path from a remote pane"));
+		}
+		pane.cwd.join(path)
+	};
+	Ok(std::fs::canonicalize(&path).unwrap_or(path))
+}
+
+/// Uses the card reference's owning board without asking for UI focus.
+fn card_call(
+	lua: &Lua,
+	cx: &BoardCx<'_>,
+	op: &str,
+	args: serde_json::Value,
+) -> mlua::Result<AnyUserData> {
+	let (path, ..) = api::decode(&args["card"]).map_err(mlua::Error::runtime)?;
+	call(lua, cx, Value::String(lua.create_string(path.to_string_lossy().as_bytes())?), op, args)
+}
+
+/// Runs mounted edits immediately; closed-file work stays off the window
+/// thread.
+fn call(
+	lua: &Lua,
+	cx: &BoardCx<'_>,
+	spec: Value,
+	op: &str,
+	args: serde_json::Value,
+) -> mlua::Result<AnyUserData> {
+	let mut app = borrow(&cx.app)?;
+	let path = match spec {
+		Value::Integer(id) => app
+			.session
+			.pane(app_id(id))
+			.and_then(Pane::board)
+			.map(|b| b.path.clone())
+			.ok_or_else(|| mlua::Error::runtime("no such board pane"))?,
+		Value::Number(id) if id.fract() == 0.0 => app
+			.session
+			.pane(app_id(id as i64))
+			.and_then(Pane::board)
+			.map(|b| b.path.clone())
+			.ok_or_else(|| mlua::Error::runtime("no such board pane"))?,
+		Value::String(text) => path_in(&app, &text.to_str()?)?,
+		_ => return Err(mlua::Error::runtime("board must be a path or board pane id")),
+	};
+	if let Some(id) = api::pane(&app, &path) {
+		let op = op.to_string();
+		return crate::plugins::pending::hold(
+			lua,
+			&mut app,
+			"board",
+			Some(Instant::now() + Duration::from_secs(30)),
+			Box::new(move |app, _| {
+				if app.session.pane(id).is_none() {
+					return Some(Err("board pane closed".into()));
+				}
+				if app.stage.board(id).is_none() {
+					app.render();
+				}
+				if app.stage.board(id).is_none() {
+					return None;
+				}
+				let result = api::mounted(app, id, &op, &args);
+				if result
+					.as_ref()
+					.is_err_and(|s| s.starts_with("board has not loaded"))
+				{
+					None
+				} else {
+					Some(result)
+				}
+			}),
+		);
+	}
+	let files = Arc::clone(&app.boards.files);
+	let op = op.to_string();
+	let (send, recv) = kanal::bounded(1);
+	std::thread::spawn(move || {
+		let result = api::closed(&mut files.lock(), &path, &op, &args);
+		let _ = send.send(result);
+	});
+	hold(lua, &mut app, recv)
+}
+
+/// Settles a background file operation into the VM that requested it.
+fn hold(
+	lua: &Lua,
+	app: &mut Tern,
+	recv: kanal::Receiver<Result<serde_json::Value, String>>,
+) -> mlua::Result<AnyUserData> {
+	crate::plugins::pending::hold(
+		lua,
+		app,
+		"board",
+		Some(Instant::now() + Duration::from_secs(30)),
+		Box::new(move |_, _| match recv.try_recv() {
+			Ok(value) => value,
+			Err(e) => Some(Err(e.to_string())),
+		}),
+	)
+}

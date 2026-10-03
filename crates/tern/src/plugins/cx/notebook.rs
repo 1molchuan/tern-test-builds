@@ -1,0 +1,67 @@
+//! Notebook cells and kernel execution shared by plugins and Carly.
+
+use std::path::Path;
+
+use mlua::{Table, UserData, UserDataMethods};
+use stencil_plugins::api::json;
+
+use super::{Shared, app_id, borrow, lua_id};
+use crate::{session::file::Where, view::notebook};
+
+/// A scoped window's notebook operations, exposed as `cx.notebook`.
+pub(super) struct NotebookCx<'a> {
+	/// The window the call belongs to.
+	pub(super) app: Shared<'a>,
+}
+
+impl UserData for NotebookCx<'_> {
+	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+		methods.add_method("open", |_, cx, path: String| {
+			let mut app = borrow(&cx.app)?;
+			let id = notebook::open_path(&mut app, Path::new(&path), Where::Beside)
+				.ok_or_else(|| mlua::Error::runtime("could not open notebook"))?;
+			Ok(lua_id(id))
+		});
+		methods.add_method("cells", |lua, cx, nb: i64| {
+			let app = borrow(&cx.app)?;
+			let cells = notebook::api::cells(&app, app_id(nb)).map_err(mlua::Error::runtime)?;
+			json::from_json(lua, &cells)
+		});
+		methods.add_method("run", |lua, cx, (nb, opts): (i64, Table)| {
+			let cell: Option<u32> = opts.get("cell")?;
+			let all = opts.get::<Option<bool>>("all")?.unwrap_or(false);
+			if cell.is_some() == all {
+				return Err(mlua::Error::runtime("notebook.run needs exactly one of cell or all=true"));
+			}
+			let mut app = borrow(&cx.app)?;
+			notebook::api::run(lua, &mut app, app_id(nb), cell)
+		});
+		methods.add_method("add", |_, cx, (nb, opts): (i64, Table)| {
+			let kind: String = opts.get("kind")?;
+			let kind = match kind.as_str() {
+				"code" => stencil_notebook::CellKind::Code,
+				"markdown" => stencil_notebook::CellKind::Markdown,
+				"raw" => stencil_notebook::CellKind::Raw,
+				_ => return Err(mlua::Error::runtime("cell kinds: code, markdown, raw")),
+			};
+			let source: String = opts.get("source")?;
+			let after: Option<u32> = opts.get("after")?;
+			let mut app = borrow(&cx.app)?;
+			notebook::api::add(&mut app, app_id(nb), kind, &source, after)
+				.map_err(mlua::Error::runtime)
+		});
+		methods.add_method("edit", |_, cx, (nb, cell, source): (i64, u32, String)| {
+			let mut app = borrow(&cx.app)?;
+			notebook::api::edit(&mut app, app_id(nb), cell, &source).map_err(mlua::Error::runtime)
+		});
+		methods.add_method("kernel_status", |lua, cx, nb: i64| {
+			let app = borrow(&cx.app)?;
+			let state = notebook::api::status(&app, app_id(nb)).map_err(mlua::Error::runtime)?;
+			json::from_json(lua, &state)
+		});
+		methods.add_method("kernel_restart", |lua, cx, nb: i64| {
+			let mut app = borrow(&cx.app)?;
+			notebook::api::restart(lua, &mut app, app_id(nb))
+		});
+	}
+}

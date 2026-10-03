@@ -19,6 +19,7 @@
 - [Building Views](guides/views.md)
 - [Host Hooks and the Spawn Filter](guides/hooks.md)
 - [Commands, Keys, and Overrides](guides/commands.md)
+- [Extending Carly](guides/carly.md)
 - [Routing Opens and Links](guides/routing.md)
 - [Chrome and Styling](guides/chrome.md)
 - [Layout and Workspaces](guides/layout.md)
