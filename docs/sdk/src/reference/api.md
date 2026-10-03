@@ -107,8 +107,6 @@ narrower or different, the member pages say so in their notes:
 - `cx.layout:move` and `cx.layout:resize` return a boolean (whether
   anything moved); the declarations return nothing.
 - `LensDef.finish` always receives a number; the declaration allows `nil`.
-- A block's `key` return value is ignored; the declaration describes it as
-  "true when handled".
 - Block `cx:exit` takes an optional code (default `0`).
 - `tern.ui.badge` accepts a missing `tone`.
 - Host `cx:toast` accepts any level string; see

@@ -182,14 +182,14 @@ A plugin block is a pane whose program is Lua, living in the daemon's pane table
 | `init` | yes | `(cx, args: {string}, saved) -> state`; `saved` is the last `save` result, `nil` for a new block |
 | `view` | yes | `(state, cx) -> {main?, dock?, layer?}`: a node tree per region; the region's root node itself is not drawn (see below) |
 | `title` | no | `(state) -> string?` |
-| `key` | no | `(state, key, cx)`: the return value is ignored; a render follows every key |
+| `key` | no | `(state, key, cx)`: return exactly `false` when the key changed nothing (no render, no save; use it for keys the block ignores); any other return (`true`, `nil`) renders and saves |
 | `event` | no | `(state, ev, cx)`: an event from the view's nodes (`{ev = "action", act, …}`, `select`, `activate`, `toggle`, `focus`, `edit`, `undo`) |
-| `resize` | no | `(state, cols, rows, cx)`; without it the block is not re-rendered when its pane resizes |
+| `resize` | no | `(state, cols, rows, cx)`, then a render and a save; without it the block still re-renders (no save) on resize, with `cx.cols`/`cx.rows` updated |
 | `save` | no | `(state) -> any`: JSON-able; passed back to `init` after a restart |
 
 **Regions.** A region's root node is never drawn: only its `role` prop (set as `data-role` on the region element) and its children are. `main = tern.ui.text(…)` shows nothing, and a `list` returned as `main` loses `selected`, `max` and its events; wrap the root in `tern.ui.col`.
 
-**View model.** `view` returns the whole tree every time; Tern diffs it against the last tree sent and sends only the changes. After every handler (`init`, `key`, `event`, `resize`, `cx:render()`), Tern calls `view`, sends one frame of changes and, when `title` changed, the new title; then `save` runs (when defined) and is stored only if its JSON changed. Node ids are `region.(props.key or index)` down the tree: give list items a `key` so they keep their identity (scroll, focus, collapsed state) across reorders. Two siblings with the same key are an error. Same id and kind → changed props (removed props become `null`) and, for text kinds, an append when the new text extends the old; a kind change replaces the node; children are deleted, moved and added by id.
+**View model.** `view` returns the whole tree every time; Tern diffs it against the last tree sent and sends only the changes. After every handler (`init`, `key` unless it returned `false`, `event`, `resize`, `cx:render()`), Tern calls `view`, sends one frame of changes and, when `title` changed, the new title; then `save` runs (when defined) and is stored only if its JSON changed. A resize without a `resize` handler renders but doesn't save. Node ids are `region.(props.key or index)` down the tree: give list items a `key` so they keep their identity (scroll, focus, collapsed state) across reorders. Two siblings with the same key are an error. Same id and kind → changed props (removed props become `null`) and, for text kinds, an append when the new text extends the old; a kind change replaces the node; children are deleted, moved and added by id.
 
 **Keys.** `key = {name, text?, ctrl, alt, shift, meta}`; `name` is `"a"`, `"+"`, `"enter"`, `"up"`, `"f5"`, `"space"`, …. Paste arrives at `key` as `{name = "paste", text = …}`.
 

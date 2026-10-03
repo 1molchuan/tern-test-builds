@@ -63,10 +63,10 @@ type BlockView = {
 | `init(cx, args, saved)` | yes | When the block starts, after a reload, and after a daemon restart | `<id>.init` |
 | `view(state, cx)` | yes | After every handler and every `cx:render()` | `<id>.view` |
 | `title(state)` | no | After every `view` | `<id>.title` |
-| `key(state, key, cx)` | no | On each key press and paste | `<id>.key` |
+| `key(state, key, cx)` | no | On each key press and paste; returns exactly `false` for a key that changed nothing | `<id>.key` |
 | `event(state, ev, cx)` | no | On each user event from the view's nodes | `<id>.event` |
-| `resize(state, cols, rows, cx)` | no | When the pane's size in cells changes | `<id>.resize` |
-| `save(state)` | no | After every handler, and on `cx:save()` | `<id>.save` |
+| `resize(state, cols, rows, cx)` | no | When the pane's size in cells changes (without it, the block still re-renders) | `<id>.resize` |
+| `save(state)` | no | After every handler (not after a `key` that returned `false`), and on `cx:save()` | `<id>.save` |
 
 `init` receives:
 
@@ -77,14 +77,15 @@ type BlockView = {
   new block.
 
 `init`'s return value is the block's state, passed to every other handler.
-Mutate it in place; handlers other than `init` return nothing that is kept.
+Mutate it in place; handlers other than `init` return nothing that is kept
+(`key`'s return only decides whether a render follows).
 
 An `init` that raises ends the block: its error text (with traceback) is
 printed in the pane, the pane exits with status 1, and the failure is
 toasted.
 
-**After every handler** (`init`, `key`, `event`, `resize`, and a
-`cx:render()`), the worker:
+**After every handler** (`init`, `key` unless it returned exactly `false`,
+`event`, `resize`, and a `cx:render()`), the worker:
 
 1. calls `view` and diffs the result against the last view it sent;
 2. sends one frame of changes when there are any;
@@ -97,9 +98,19 @@ toasted.
 A handler that raises is reported and loses only that call: the render and
 save after it still run.
 
-`key`'s return value is ignored. Keys reach the block the way they reach any
-pane's program: the window's keymap takes the keys it binds first, and every
-other key goes to the block whether `key` handles it or not.
+A resize of a block without a `resize` handler runs steps 1 to 3 (`cx.cols`
+and `cx.rows` changed, so `view` may lay out differently); nothing changed
+the state, so `save` doesn't run. With a handler, the handler runs, then all
+four steps.
+
+`key` returns exactly `false` when the key changed nothing: the worker
+skips the render and the save. Any other return (`true`, `nil`, no return)
+renders and saves. A `key` that changes the state and returns `false` leaves
+the view stale until the next render, so return `false` only for keys the
+block doesn't use. The return doesn't route keys: they reach the block the
+way they reach any pane's program, the window's keymap takes the keys it
+binds first, and every other key goes to the block whether `key` handles it
+or not.
 
 ### View model
 

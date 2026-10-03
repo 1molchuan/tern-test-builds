@@ -42,10 +42,10 @@ pane title until your `title` handler gives one. The optional keys `icon`,
 | `init(cx, args, saved) -> state` | yes | When the block starts, and when it restarts after a reload or a daemon restart |
 | `view(state, cx) -> {main?, dock?, layer?}` | yes | After every handler and every `cx:render()` |
 | `title(state) -> string?` | no | After every `view` |
-| `key(state, key, cx)` | no | For each key press and paste while the pane has focus |
+| `key(state, key, cx) -> boolean?` | no | For each key press and paste while the pane has focus; return exactly `false` for a key that changed nothing |
 | `event(state, ev, cx)` | no | When someone acts on the view's nodes |
-| `resize(state, cols, rows, cx)` | no | When the pane's size in cells changes |
-| `save(state) -> any` | no | After every handler, and on `cx:save()` |
+| `resize(state, cols, rows, cx)` | no | When the pane's size in cells changes; without it the block re-renders on its own |
+| `save(state) -> any` | no | After every handler (except a `key` that returned `false`), and on `cx:save()` |
 
 A block declared but not defined when `host.luau` finishes loading fails the
 plugin. Every call has the host's 2 s budget.
@@ -75,13 +75,17 @@ handler returns, in order, so no handler runs inside another.
 
 ## The render cycle
 
-You never send a view yourself. After every handler (`init`, `key`,
-`event`, `resize`) and every `cx:render()`, the worker:
+You never send a view yourself. After every handler (`init`, `key` unless
+it returned exactly `false`, `event`, `resize`) and every `cx:render()`,
+the worker:
 
 1. calls `view` and diffs the result against the last view it sent;
 2. sends one frame with the changes, if there are any;
 3. calls `title` and sends the title if it changed;
 4. calls `save` and stores the result if its JSON changed.
+
+A resize of a block without a `resize` handler runs steps 1 to 3: the view
+may read `cx.cols` and `cx.rows`, but nothing changed the state to save.
 
 So the model is: mutate `state` in a handler, return, and the view follows.
 A handler that raises loses its call, is reported as a toast "Plugin
@@ -156,9 +160,21 @@ types something. `meta` is Cmd on macOS. The full list is in
 A paste arrives as one call with `name = "paste"` and `text` holding the
 pasted text, newlines included.
 
-The declaration describes `key`'s return value as "true when handled", but
-Tern doesn't act on it: a key `key` ignores is not passed anywhere else, and
-the render after it runs either way.
+`key`'s return value decides whether a render follows. Return exactly
+`false` when the key changed nothing: the worker skips the render and the
+save, so keys the block ignores cost no `view` call. Any other return
+(`true`, or nothing at all) renders and saves. A handler that changes the
+state and then returns `false` leaves the view (and the saved state) behind
+until something else renders it, so return `true` (or nothing) from every
+branch that changes something and `false` only for keys you don't use. The
+return value doesn't route keys: a key `key` ignores is not passed anywhere
+else.
+
+When the pane resizes, `cx.cols` and `cx.rows` change and the block
+re-renders, so a `view` that lays out by `cx.cols` follows the pane with no
+`resize` handler. A `resize` handler runs first when there is one (to
+recompute something from the new size), then the block renders and saves;
+without one it only renders.
 
 ## Events from the view
 

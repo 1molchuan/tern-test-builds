@@ -833,9 +833,6 @@ tern.block.define("explorer", {
 		return true
 	end,
 
-	-- Defined so the view runs again at the new height (see `list_lines`).
-	resize = function(_state: State, _cols: number, _rows: number, _cx: BlockCx) end,
-
 	event = function(state: State, ev: UiEvent, cx: BlockCx)
 		if ev.ev == "action" and ev.act == "open" then
 			open_as_text(state, cx)

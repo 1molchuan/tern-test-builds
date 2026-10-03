@@ -11,7 +11,7 @@ file-backed block and for `tern.route.open`.
 | Surface | Half | Used for |
 | --- | --- | --- |
 | `[[blocks]]` with `files` and `palette = false` | Manifest | "Open with › JSON Explorer" for `*.json` and `*.geojson` |
-| `tern.block.define` with `init`, `title`, `view`, `key`, `event`, `resize`, `save` | Host | The explorer |
+| `tern.block.define` with `init`, `title`, `view`, `key`, `event`, `save` | Host | The explorer |
 | Launch `args`, `BlockCx.cwd` | Host | The file to show |
 | `tern.process.run` (`wc -c`), `tern.fs.read` | Host | Measuring, then reading the file |
 | `ui.list` with `selected`, `max` and keyed items | Host | The tree, its cursor and clicks |
@@ -131,8 +131,8 @@ As in the [Review Queue](review-queue.md), the list sits inside
 `ui.col({ … })`, because a region draws the children of the node `view`
 returns rather than that node, and it has a `max = { lines = … }` height
 derived from `cx.rows`, so it scrolls itself and keeps the cursor in view.
-The `resize` handler is empty; defining it is what makes Tern run `view`
-again when the pane changes size.
+The block has no `resize` handler: Tern runs `view` again when the pane
+changes size, and the height follows `cx.rows`.
 
 ### Keys
 

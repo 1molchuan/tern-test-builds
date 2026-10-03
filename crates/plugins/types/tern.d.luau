@@ -230,11 +230,13 @@ export type BlockDef<S> = {
 	view: (state: S, cx: BlockCx) -> BlockView,
 	--- The pane title for `state`.
 	title: ((state: S) -> string?)?,
-	--- Handles a key press; the return value is ignored and a render follows every key.
+	--- Handles a key press. Return exactly `false` when the key changed nothing (no render, no save); any other
+	--- return (`true`, nil) renders and saves. Changing state and returning `false` leaves the view stale.
 	key: ((state: S, key: Key, cx: BlockCx) -> boolean?)?,
 	--- Handles an event from the view's nodes.
 	event: ((state: S, ev: UiEvent, cx: BlockCx) -> ())?,
-	--- Called when the pane resizes to `cols` × `rows` cells; without it the block isn't re-rendered on resize.
+	--- Called when the pane resizes to `cols` × `rows` cells, then the block renders and saves; without it the block
+	--- still re-renders (no save), with `cx.cols`/`cx.rows` updated.
 	resize: ((state: S, cols: number, rows: number, cx: BlockCx) -> ())?,
 	--- What to persist (JSON values); it is passed back to `init` after a restart.
 	save: ((state: S) -> any)?,

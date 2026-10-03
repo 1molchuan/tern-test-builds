@@ -10,7 +10,7 @@ by a background process, and for a window command that opens a block.
 
 | Surface | Half | Used for |
 | --- | --- | --- |
-| `tern.block.define` with `init`, `title`, `view`, `key`, `event`, `resize`, `save` | Host | The Review Queue block |
+| `tern.block.define` with `init`, `title`, `view`, `key`, `event`, `save` | Host | The Review Queue block |
 | `tern.process.run` with `timeout_ms` and `env` | Host | Running `gh` off the worker thread |
 | `tern.timer`, `BlockCx:render`, `tern.pane.list` | Host | Polling while the pane exists |
 | `tern.json.decode` | Host | Reading `gh`'s JSON |
@@ -116,8 +116,8 @@ Two details of how blocks are drawn shape the view:
   progress bar.
 - A list keeps its selected row in view only when it scrolls itself, which
   it does once it has a `max` height. The block sets
-  `max = { lines = … }` from `cx.rows` and defines a `resize` handler, so
-  the view runs again (and the height follows) when the pane resizes.
+  `max = { lines = … }` from `cx.rows`. It needs no `resize` handler:
+  Tern runs `view` again when the pane resizes, and the height follows.
 
 Rows put the repository and number before the title in the label, and the
 author and age in the right-aligned value. A list item's `detail` takes
@@ -139,8 +139,8 @@ time, so `epoch` converts the date with the days-from-civil algorithm.
 | `d` | Show or hide drafts |
 
 The handler ignores keys with Ctrl, Alt or Cmd held, and returns `false`
-for keys it doesn't use; the current host ignores that return value, so it
-documents intent rather than routing keys.
+for keys it doesn't use, so they cost no render and no save; every key it
+acts on returns `true`.
 
 Whether drafts show is the block's only saved state: `save` returns
 `{drafts = …}` and `init` reads it back from `saved` after a restart. Tern

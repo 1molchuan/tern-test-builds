@@ -451,9 +451,6 @@ tern.block.define("queue", {
 		return true
 	end,
 
-	-- Defined so the view runs again at the new height (see `list_lines`).
-	resize = function(_state: State, _cols: number, _rows: number, _cx: BlockCx) end,
-
 	event = function(state: State, ev: UiEvent, cx: BlockCx)
 		if ev.ev == "action" and ev.act == "retry" then
 			refresh(state)
