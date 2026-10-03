@@ -103,11 +103,11 @@ pub fn short(name: &str) -> Cow<'_, str> {
 	}
 }
 
-/// `name` without the crate and module paths before the last module of
-/// each path, for labels: `stencil_tern::view::stage::sync` reads
-/// `stage::sync`, `<stencil_ui::tree::Document>::flush` reads
-/// `<tree::Document>::flush`. Type and namespace segments (capitalized, as
-/// C++ classes are) stay.
+/// `name` with each path cut to its last module, for labels.
+///
+/// `stencil_tern::view::stage::sync` reads `stage::sync`,
+/// `<stencil_ui::tree::Document>::flush` reads `<tree::Document>::flush`.
+/// Type and namespace segments (capitalized, as C++ classes are) stay.
 ///
 /// ```
 /// use stencil_platform::profile::compact;
