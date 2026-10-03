@@ -35,6 +35,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed omp's transcript jumping into place only after its composer finished folding or unfolding (switching panes): it now moves with the composer, instead of disappearing under it or leaving a gap above it
 - Fixed clicking into another pane sometimes leaving it unfocused, so keys and ⌘W still went to the pane you came from: clicking a video, PDF or audio file or a notebook's interactive output, or right-clicking an item in omp's transcript, now focuses its pane, as does tabbing into a block
 
+- Fixed scrolling a little inside long output (an expanded tool's or command's output) dragging the pane on through the output to its end or start: the view now stays where the scroll left it
 ## 0.3.1
 
 ### Added

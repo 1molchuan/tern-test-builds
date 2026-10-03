@@ -1710,7 +1710,8 @@ impl Grid {
 	/// deepest first node reaching below the viewport's top edge, and its
 	/// y from the block's top. Nodes with `overflow-anchor: none` are passed
 	/// over, as in CSS: a virtualized view's spacers move with what it
-	/// mounts, not with the content.
+	/// mounts and a mini terminal's painted window with the viewport, not
+	/// with the content.
 	fn find_anchor<A: 'static>(&self, ui: &mut Ui<A>) -> Option<(SurfaceId, NodeId, f32)> {
 		let (top_row, _) = self.layout.at(self.scroll);
 		let key = self.anchors.iter().find(|&&(row, _)| row == top_row)?.1;

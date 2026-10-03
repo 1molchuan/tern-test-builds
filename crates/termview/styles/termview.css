@@ -91,10 +91,13 @@
 	font-size: var(--tv-fs, 12px);
 	line-height: var(--tv-lh, 17px);
 }
+/* the painted window moves to wherever the viewport is, not with the output: as the pane's scroll anchor
+   (Grid::find_anchor), each repick would read as content moving and scroll the pane on, frame after frame */
 .tv-mini-rows {
 	position: absolute;
 	left: 0;
 	right: 0;
+	overflow-anchor: none;
 }
 
 /* ---------- surface hosts (Tern Surface Protocol): blocks drawn in their
