@@ -30,6 +30,14 @@ pub enum TimingFunction {
 	CubicBezier(f32, f32, f32, f32),
 	/// `steps(n, position)`; `step-start` / `step-end` map here.
 	Steps(u32, StepPosition),
+	/// Analytic spring, with perceptual duration in seconds and bounce in (-1,
+	/// 1).
+	Spring {
+		/// Positive perceptual duration in seconds.
+		duration: f32,
+		/// Signed bounce strictly between -1 and 1.
+		bounce:   f32,
+	},
 }
 
 /// Solver tolerance, as in Chromium (`kBezierEpsilon`).
@@ -61,6 +69,17 @@ impl TimingFunction {
 					.solve(f64::from(t)) as f32
 			},
 			Self::Steps(steps, position) => evaluate_steps(steps, position, t),
+			Self::Spring { duration, bounce } => {
+				if t <= 0.0 {
+					return 0.0;
+				}
+				if t >= 1.0 {
+					return 1.0;
+				}
+				let spring =
+					crate::physics::SpringParams::from_duration(f64::from(duration), f64::from(bounce));
+				(1.0 + spring.eval(-1.0, 0.0, f64::from(t * duration)).0) as f32
+			},
 		}
 	}
 }

@@ -59,10 +59,30 @@ fn lengths_print_as_css_that_parses_back() {
 		"calc(max(1vw, 10px, 2em) - 3px)",
 	];
 	for css in cases {
-		let Value::Length(length) = parsed(Property::Width, css) else { panic!("{css}") };
+		let Value::Length(length) = parsed(Property::Width, css) else {
+			panic!("{css}")
+		};
 		let printed = length.to_string();
 		assert_eq!(parsed(Property::Width, &printed), Value::Length(length), "{css} → {printed}");
 	}
+}
+
+#[test]
+fn filter_amounts_reject_negative_values_but_accept_extended_ranges() {
+	for function in ["brightness", "contrast", "grayscale", "invert", "opacity", "saturate", "sepia"]
+	{
+		for amount in ["-0.1", "-10%"] {
+			let (_, errors) = parse_inline(&format!("filter:{function}({amount})"));
+			assert!(!errors.is_empty(), "{function}({amount}) must be invalid");
+		}
+		// Upper bounds are applied at use/interpolation time, not rejected.
+		parsed(Property::Filter, &format!("{function}(200%)"));
+	}
+	parsed(Property::Filter, "hue-rotate(-450deg)");
+	assert_eq!(
+		parsed(Property::MixBlendMode, "plus-lighter"),
+		Value::Keyword(stencil_css::Keyword::PlusLighter),
+	);
 }
 
 #[test]

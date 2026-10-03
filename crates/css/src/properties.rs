@@ -175,7 +175,7 @@ properties! {
 		Color => "color", "black", true, true, Paint;
 		ColorScheme => "color-scheme", "normal", true, false, Paint;
 		BackgroundColor => "background-color", "transparent", false, true, Paint;
-		BackgroundImage => "background-image", "none", false, false, Paint;
+		BackgroundImage => "background-image", "none", false, true, Paint;
 		BackgroundPosition => "background-position", "0% 0%", false, true, Paint;
 		BackgroundSize => "background-size", "auto", false, true, Paint;
 		BackgroundRepeat => "background-repeat", "repeat", false, false, Paint;
@@ -210,6 +210,24 @@ properties! {
 		PerspectiveOrigin => "perspective-origin", "50% 50%", false, true, Composite;
 		Filter => "filter", "none", false, true, Composite;
 		BackdropFilter => "backdrop-filter", "none", false, true, Composite;
+		StencilCaretAnimation => "-stencil-caret-animation", "auto", true, true, Paint;
+		StencilShape => "-stencil-shape", "none", false, true, Paint;
+		StencilProgress => "-stencil-progress", "1", false, true, Paint;
+		StencilTime => "-stencil-time", "0s", false, true, Paint;
+		StencilTextEffect => "-stencil-text-effect", "none", false, false, Paint;
+		StencilTextStagger => "-stencil-text-stagger", "0", false, true, Paint;
+		StencilTextOffset => "-stencil-text-offset", "0 0", false, true, Paint;
+		StencilTextScale => "-stencil-text-scale", "1 1", false, true, Paint;
+		StencilTextBlur => "-stencil-text-blur", "0", false, true, Paint;
+		StencilTextDuration => "-stencil-text-duration", "300ms", false, true, Paint;
+		StencilSnapshotTransition => "-stencil-snapshot-transition", "none", false, false, Paint;
+		StencilSnapshotDuration => "-stencil-snapshot-duration", "300ms", false, true, Paint;
+		StencilSnapshotTarget => "-stencil-snapshot-target", "0 0 0 0", false, true, Paint;
+		StencilBackgroundExtension => "-stencil-background-extension", "none", false, false, Paint;
+		StencilParticles => "-stencil-particles", "none", false, true, Paint;
+		StencilFollow => "-stencil-follow", "none", false, true, Composite;
+		StencilFollowTarget => "-stencil-follow-target", "0 0", false, true, Composite;
+		StencilSquash => "-stencil-squash", "0", false, true, Composite;
 		MaskImage => "mask-image", "none", false, false, Paint;
 		MaskPosition => "mask-position", "0% 0%", false, true, Paint;
 		MaskSize => "mask-size", "auto", false, true, Paint;
@@ -1037,6 +1055,24 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::TransformOrigin | P::PerspectiveOrigin => origin(input),
 		P::Perspective => length_or(input, &[K::None], false),
 		P::Filter | P::BackdropFilter => values::filters(input).map(Value::Filters),
+		P::StencilCaretAnimation
+		| P::StencilShape
+		| P::StencilProgress
+		| P::StencilTime
+		| P::StencilTextEffect
+		| P::StencilTextStagger
+		| P::StencilTextOffset
+		| P::StencilTextScale
+		| P::StencilTextBlur
+		| P::StencilTextDuration
+		| P::StencilSnapshotTransition
+		| P::StencilSnapshotDuration
+		| P::StencilSnapshotTarget
+		| P::StencilBackgroundExtension
+		| P::StencilParticles
+		| P::StencilFollow
+		| P::StencilFollowTarget
+		| P::StencilSquash => crate::native::property(property, input),
 		P::MixBlendMode => kw(input, BLEND),
 		P::ClipPath => clip_path(input),
 		P::Zoom => zoom(input),
@@ -1195,6 +1231,10 @@ impl Property {
 			Self::Opacity | Self::StrokeOpacity | Self::FillOpacity | Self::StopOpacity => {
 				Value::Number(n.clamp(0.0, 1.0))
 			},
+			Self::StencilProgress if n.is_finite() => Value::Number(n),
+			Self::StencilTextStagger if n.is_finite() && n >= 0.0 => Value::Number(n),
+			Self::StencilSquash if (0.0..=0.15).contains(&n) => Value::Number(n),
+			Self::StencilTextBlur if n.is_finite() && n >= 0.0 => Value::Length(Length::Px(n)),
 			Self::FlexGrow
 			| Self::FlexShrink
 			| Self::StrokeMiterlimit

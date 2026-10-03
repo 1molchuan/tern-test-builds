@@ -66,7 +66,7 @@ pub fn interpolate(a: &Value, b: &Value, t: f32) -> Option<Value> {
 		(V::Dashes(x), V::Dashes(y)) if !x.is_empty() && !y.is_empty() => {
 			V::Dashes(lerp_dashes(x, y, t))
 		},
-		_ => return (a == b).then(|| a.clone()),
+		_ => return crate::native_interpolate::value(a, b, t),
 	})
 }
 
@@ -202,7 +202,13 @@ const fn filter_identity(f: &FilterFn) -> Option<FilterFn> {
 		FilterFn::Saturate(_) => FilterFn::Saturate(1.0),
 		FilterFn::Sepia(_) => FilterFn::Sepia(0.0),
 		FilterFn::DropShadow(_) => FilterFn::DropShadow(Shadow::transparent(false)),
-		FilterFn::Url(_) => return None,
+		FilterFn::Url(_)
+		| FilterFn::AnalyticLens { .. }
+		| FilterFn::Ripple { .. }
+		| FilterFn::ColorMatrix(_)
+		| FilterFn::VariableBlur { .. }
+		| FilterFn::SnapshotWarp { .. }
+		| FilterFn::Dissolve { .. } => return None,
 	})
 }
 
@@ -220,7 +226,7 @@ fn lerp_filter(a: &FilterFn, b: &FilterFn, t: f32) -> Option<FilterFn> {
 		(F::Saturate(x), F::Saturate(y)) => F::Saturate(lerp(*x, *y, t).max(0.0)),
 		(F::Sepia(x), F::Sepia(y)) => F::Sepia(lerp(*x, *y, t).clamp(0.0, 1.0)),
 		(F::DropShadow(x), F::DropShadow(y)) => F::DropShadow(lerp_shadow(x, y, t)?),
-		_ => return (a == b).then(|| a.clone()),
+		_ => return crate::native_interpolate::filter(a, b, t),
 	})
 }
 

@@ -270,7 +270,8 @@ impl fmt::Display for Length {
 /// The inside of a `calc()`: `100% - 20px`, `(1em + 2px) * 3`, `min(10px, 5%)`.
 impl fmt::Display for Calc {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		/// A product/quotient operand, parenthesized when it is a sum or difference.
+		/// A product/quotient operand, parenthesized when it is a sum or
+		/// difference.
 		fn operand(c: &Calc, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 			match c {
 				Calc::Sum(..) | Calc::Difference(..) => write!(f, "({c})"),
@@ -296,7 +297,11 @@ impl fmt::Display for Calc {
 			Self::Difference(a, b) => write!(f, "{a} - {b}"),
 			Self::Product(a, b) | Self::Quotient(a, b) => {
 				operand(a, f)?;
-				f.write_str(if matches!(self, Self::Product(..)) { " * " } else { " / " })?;
+				f.write_str(if matches!(self, Self::Product(..)) {
+					" * "
+				} else {
+					" / "
+				})?;
 				operand(b, f)
 			},
 			Self::Min(items) => list("min", items, f),
@@ -477,6 +482,12 @@ pub enum Image {
 	Linear(LinearGradient),
 	/// Radial gradient.
 	Radial(RadialGradient),
+	/// Configurable animated radial color field.
+	ColorField(crate::ColorField),
+	/// Explicit vertex-colored triangle mesh.
+	Mesh(crate::MeshGradient),
+	/// Rounded rectangle perimeter gradient.
+	Perimeter(crate::PerimeterGradient),
 }
 
 /// `background-size` / `mask-size` for one layer.
@@ -612,6 +623,54 @@ impl TransformFn {
 /// A filter function (`filter`, `backdrop-filter`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum FilterFn {
+	/// `analytic-lens(band, r-strength g-strength b-strength [, pre-blur])`.
+	AnalyticLens {
+		/// Positive refraction band width.
+		band:     Length,
+		/// Signed red, green and blue displacement distances.
+		strength: [Length; 3],
+		/// Gaussian sigma before refraction.
+		pre_blur: Length,
+	},
+	/// `ripple(x y, amplitude, frequency, decay, speed)`, driven by
+	/// `-stencil-time`.
+	Ripple {
+		/// Wave origin in the reference box.
+		center:    [Length; 2],
+		/// Signed displacement amplitude.
+		amplitude: Length,
+		/// Angular oscillation frequency.
+		frequency: f32,
+		/// Temporal exponential decay.
+		decay:     f32,
+		/// Wavefront speed in CSS pixels/second.
+		speed:     f32,
+	},
+	/// `color-matrix(<20 numbers>)`: four rows of a straight-RGBA affine matrix.
+	ColorMatrix([[f32; 5]; 4]),
+	/// `variable-blur(sigma, gradient-or-url)`.
+	VariableBlur {
+		/// Maximum Gaussian sigma.
+		sigma: Length,
+		/// Alpha mask sampled over normalized reference bounds.
+		mask:  Box<Image>,
+	},
+	/// `snapshot-warp(progress, x y width height [, curvature])`.
+	SnapshotWarp {
+		/// Zero is unchanged; one has disappeared into the target.
+		progress:  f32,
+		/// Target x, y, width and height.
+		target:    [Length; 4],
+		/// Signed bend factor; defaults to 0.35.
+		curvature: f32,
+	},
+	/// `dissolve(progress [, seed])`: deterministic coverage dissolution.
+	Dissolve {
+		/// Zero is unchanged; one is transparent.
+		progress: f32,
+		/// Stable coverage seed.
+		seed:     u32,
+	},
 	/// `blur(<length>)` (σ = length).
 	Blur(Length),
 	/// `brightness()`.
@@ -743,6 +802,28 @@ pub enum TransitionTarget {
 /// are `Rc<[T]>`, so cloning a computed value never allocates.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
+	/// Caret on/off/fade seconds, or document defaults for `auto`.
+	CaretAnimation(Option<[f32; 3]>),
+	/// A single time in seconds.
+	Time(f32),
+	/// Two length-percentage components.
+	LengthPair([Length; 2]),
+	/// Two numeric components.
+	NumberPair([f32; 2]),
+	/// Rectangle x, y, width and height.
+	Rect([Length; 4]),
+	/// Shared analytic fill/content/backdrop geometry.
+	ShapeUnion(Option<crate::ShapeUnion>),
+	/// Shaped-cluster animation mode.
+	TextEffect(crate::TextEffect),
+	/// Captured-subtree transition mode.
+	SnapshotTransition(crate::SnapshotTransition),
+	/// Background scene extension mode.
+	BackgroundExtension(crate::BackgroundExtension),
+	/// Deterministic particle descriptor.
+	Particles(Option<crate::Particles>),
+	/// Stateful following solver configuration.
+	Follow(Option<crate::Follow>),
 	/// `inherit` / `initial` / `unset`.
 	Wide(CssWide),
 	/// An identifier keyword.
@@ -907,7 +988,22 @@ pub fn keyword(input: &mut Parser<'_>, allowed: &[Keyword]) -> PResult<Keyword> 
 
 /// Parses a plain number.
 pub fn number(input: &mut Parser<'_>) -> PResult<f32> {
-	Ok(input.expect_number()?)
+	let token = input.next()?.clone();
+	let value = match token {
+		Token::Number { value, .. } => value,
+		Token::Function(name) if is_math_fn(&name) => {
+			let name = name.to_ascii_lowercase();
+			match input.parse_nested_block(|i| time_math(&name, i))? {
+				(value, false) => value,
+				(_, true) => return invalid("expected a number, not a time"),
+			}
+		},
+		t => return unexpected(&t),
+	};
+	if !value.is_finite() {
+		return invalid("number must be finite");
+	}
+	Ok(value)
 }
 
 /// Parses a number or a percentage (as a fraction, `50%` is `0.5`).
@@ -963,7 +1059,7 @@ pub fn length(input: &mut Parser<'_>, unitless: bool) -> PResult<Length> {
 }
 
 /// Parses the arguments of `calc()` / `min()` / `max()` / `clamp()`.
-fn math_fn(name: &str, input: &mut Parser<'_>) -> PResult<Calc> {
+pub(crate) fn math_fn(name: &str, input: &mut Parser<'_>) -> PResult<Calc> {
 	match name {
 		"calc" => calc_sum(input),
 		"min" | "max" => {
@@ -1249,24 +1345,14 @@ fn color_function(name: &str, input: &mut Parser<'_>) -> PResult<AbsColor> {
 	let mut values = [0.0_f32; 4];
 	for (i, component) in origin.components.iter().enumerate() {
 		let v = component.unwrap_or(0.0);
-		values[i] = if hue == Some(i) {
-			v
-		} else {
-			v * scale
-		};
+		values[i] = if hue == Some(i) { v } else { v * scale };
 	}
 	values[3] = origin.alpha.unwrap_or(0.0);
 	let env = ChannelEnv { names, values };
 	let mut components = [None; 3];
 	for (i, slot) in components.iter_mut().enumerate() {
 		let channel = relative_channel(input, &env, percent_refs[i], hue == Some(i))?;
-		*slot = channel.map(|v| {
-			if hue == Some(i) {
-				v
-			} else {
-				v / scale
-			}
-		});
+		*slot = channel.map(|v| if hue == Some(i) { v } else { v / scale });
 	}
 	// Unlike an absolute color's, an omitted alpha is the origin's.
 	let alpha = if input.is_exhausted() {
@@ -1280,7 +1366,9 @@ fn color_function(name: &str, input: &mut Parser<'_>) -> PResult<AbsColor> {
 		Space::Srgb => components.map(|c| clamp(c, 0.0, 1.0)),
 		Space::Hsl => [components[0], clamp(components[1], 0.0, 1.0), clamp(components[2], 0.0, 1.0)],
 		Space::Oklab => [clamp(components[0], 0.0, 1.0), components[1], components[2]],
-		_ => [clamp(components[0], 0.0, 1.0), clamp(components[1], 0.0, f32::INFINITY), components[2]],
+		_ => {
+			[clamp(components[0], 0.0, 1.0), clamp(components[1], 0.0, f32::INFINITY), components[2]]
+		},
 	};
 	Ok(AbsColor { space, components, alpha })
 }
@@ -1339,9 +1427,7 @@ fn scalar_value(
 			Some(v) => Ok(v),
 			None => invalid(format!("unknown channel keyword `{name}`")),
 		},
-		Token::ParenthesisBlock => {
-			input.parse_nested_block(|i| scalar_sum(i, env, percent_ref, hue))
-		},
+		Token::ParenthesisBlock => input.parse_nested_block(|i| scalar_sum(i, env, percent_ref, hue)),
 		Token::Function(name) if is_math_fn(&name) => {
 			let name = name.to_ascii_lowercase();
 			input.parse_nested_block(|i| scalar_math(&name, i, env, percent_ref, hue))
@@ -1747,12 +1833,15 @@ pub fn image(input: &mut Parser<'_>) -> PResult<Image> {
 		"repeating-linear-gradient" => input.parse_nested_block(|i| linear_gradient(i, true)),
 		"radial-gradient" => input.parse_nested_block(|i| radial_gradient(i, false)),
 		"repeating-radial-gradient" => input.parse_nested_block(|i| radial_gradient(i, true)),
+		"color-field" | "mesh-gradient" | "perimeter-gradient" => {
+			input.parse_nested_block(|i| crate::native::image(&name, i))
+		},
 		_ => invalid(format!("unsupported image function `{name}()`")),
 	}
 }
 
 /// Parses the color stop list (after the optional prelude).
-fn color_stops(input: &mut Parser<'_>) -> PResult<Vec<ColorStop>> {
+pub(crate) fn color_stops(input: &mut Parser<'_>) -> PResult<Vec<ColorStop>> {
 	let mut stops = Vec::new();
 	loop {
 		let color = color(input)?;
@@ -2022,6 +2111,17 @@ pub fn timing(input: &mut Parser<'_>) -> PResult<TimingFunction> {
 				}
 				Ok(TimingFunction::CubicBezier(x1, y1, x2, y2))
 			}),
+		Token::Function(name) if name.eq_ignore_ascii_case("spring") => {
+			input.parse_nested_block(|i| {
+				let duration = crate::native::time(i, true)?;
+				i.expect_comma()?;
+				let bounce = number(i)?;
+				if bounce <= -1.0 || bounce >= 1.0 {
+					return invalid("spring bounce must be in (-1, 1)");
+				}
+				Ok(TimingFunction::Spring { duration, bounce })
+			})
+		},
 		Token::Function(name) if name.eq_ignore_ascii_case("steps") => {
 			input.parse_nested_block(|i| {
 				let n = integer(i)?;
@@ -2241,7 +2341,11 @@ fn filter_fn(name: &str, input: &mut Parser<'_>) -> PResult<FilterFn> {
 		if i.is_exhausted() {
 			Ok(1.0)
 		} else {
-			number_or_percent(i)
+			let value = number_or_percent(i)?;
+			if value < 0.0 {
+				return invalid("filter amount must be non-negative");
+			}
+			Ok(value)
 		}
 	};
 	Ok(match name {
@@ -2263,7 +2367,7 @@ fn filter_fn(name: &str, input: &mut Parser<'_>) -> PResult<FilterFn> {
 			angle(input)?
 		}),
 		"drop-shadow" => FilterFn::DropShadow(shadow(input, false)?),
-		_ => return invalid(format!("unsupported filter function `{name}()`")),
+		_ => return crate::native::filter(name, input),
 	})
 }
 

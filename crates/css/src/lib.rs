@@ -17,7 +17,11 @@
 
 mod interpolate;
 mod keywords;
+mod native;
+mod native_interpolate;
 mod parse;
+/// Shared analytic spring and following solvers.
+pub mod physics;
 mod properties;
 mod selectors;
 mod timing;
@@ -29,6 +33,10 @@ pub use crate::{
 		lerp_length, lerp_transforms, multiply, transform_matrix,
 	},
 	keywords::Keyword,
+	native::{
+		BackgroundExtension, ColorAnchor, ColorField, Follow, MeshGradient, MeshVertex, ParticleKind,
+		Particles, PerimeterGradient, RoundRect, ShapeUnion, SnapshotTransition, TextEffect,
+	},
 	parse::{
 		contains_light_dark, contains_var, for_each_var, parse_expanded, parse_inline,
 		parse_stylesheet, parse_value, pick_light_dark, resolve_unresolved, substitute_vars,
