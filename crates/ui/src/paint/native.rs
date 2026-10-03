@@ -46,7 +46,8 @@ struct CachedMask {
 impl NativeCache {
 	/// Retire resources as soon as a class/style stops selecting them.
 	pub(crate) fn refresh(&mut self, style: &ComputedStyle) {
-		if !has_shape(style)
+		if self.shape.is_some()
+			&& !has_shape(style)
 			&& ![Property::Filter, Property::BackdropFilter]
 				.into_iter()
 				.any(|p| {
@@ -206,8 +207,12 @@ pub(crate) fn filter_bounds(
 	h: f32,
 	mut bounds: gfx::Rect,
 ) -> gfx::Rect {
+	let filters = convert::filter_list(style, Property::Filter);
+	if filters.is_empty() {
+		return bounds;
+	}
 	let cx = style.length_context(w.min(h));
-	for f in convert::filter_list(style, Property::Filter) {
+	for f in filters {
 		let margin = match f {
 			css::FilterFn::Blur(r) => r.resolve(&cx).max(0.0) * 3.0,
 			css::FilterFn::DropShadow(s) => {
@@ -252,8 +257,12 @@ pub(crate) fn filters(
 	bounds: gfx::Rect,
 	out: &mut Vec<gfx::Filter>,
 ) {
+	let filters = convert::filter_list(style, property);
+	if filters.is_empty() {
+		return;
+	}
 	let cx = style.length_context(w.min(h));
-	for (index, f) in convert::filter_list(style, property).iter().enumerate() {
+	for (index, f) in filters.iter().enumerate() {
 		let filter = match f {
 			css::FilterFn::AnalyticLens { band, strength, pre_blur } => {
 				let strength = strength.each_ref().map(|v| v.resolve(&cx));

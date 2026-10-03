@@ -2,16 +2,12 @@
 //! only its real subtree is rasterized, in the host's coordinate space. The
 //! host's own extension is never part of that source. Unchanged source content,
 //! geometry and raster scale reuse the image; class changes and removal drop
-//! it.
+//! it. Membership follows changes to the cached paint look; preparation visits
+//! only opted-in hosts and does no discovery scan in ordinary documents.
 
 use rustc_hash::FxHashMap;
 
-use crate::{
-	Document, NodeId,
-	css::{BackgroundExtension, Property, Value},
-	gfx,
-	snapshot::Snapshot,
-};
+use crate::{Document, NodeId, gfx, snapshot::Snapshot};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
@@ -38,11 +34,24 @@ pub(super) struct Extensions {
 }
 
 impl Extensions {
+	/// Synchronizes one changed paint look, never an ordinary repaint.
+	pub(super) fn style_changed(&mut self, node: NodeId, enabled: bool) {
+		if enabled {
+			self.entries.entry(node).or_default();
+		} else {
+			self.entries.remove(&node);
+		}
+	}
+
 	pub(super) fn remove(&mut self, node: NodeId) {
 		self.entries.remove(&node);
-		self
-			.entries
-			.retain(|_, mirror| mirror.key.is_none_or(|key| key.source != node));
+		for mirror in self.entries.values_mut() {
+			if mirror.key.is_some_and(|key| key.source == node) {
+				// The host is still opted in. Its next source may appear without
+				// changing its style, so release the image but keep registration.
+				*mirror = Mirror::default();
+			}
+		}
 	}
 
 	pub(super) fn contains(&self, node: NodeId) -> bool {
@@ -76,19 +85,6 @@ impl Extensions {
 
 /// Called after paint generations are invalidated, before ordinary emission.
 pub(super) fn prepare(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
-	for &node in &doc.paint.dirty_nodes {
-		let enabled = doc.nodes.get(node).is_some_and(|n| {
-			matches!(
-				n.style.computed.get(Property::StencilBackgroundExtension),
-				Value::BackgroundExtension(BackgroundExtension::Mirror)
-			)
-		});
-		if enabled {
-			doc.paint.extensions.entries.entry(node).or_default();
-		} else {
-			doc.paint.extensions.entries.remove(&node);
-		}
-	}
 	if doc.paint.extensions.entries.is_empty() {
 		return;
 	}
@@ -236,6 +232,19 @@ mod tests {
 		let changed = render(&mut doc, &gpu, &mut renderer);
 		assert_eq!(doc.background_extension_captures(), 2);
 		assert_eq!(&changed.pixel(31, 30).0[..3], &[0, 255, 0]);
+		doc.remove(source);
+		doc.update(45.0);
+		let empty = render(&mut doc, &gpu, &mut renderer);
+		assert_eq!(doc.background_extension_images(), 0, "removed source releases its image");
+		assert_eq!(empty.pixel(31, 30).0[3], 0);
+		let replacement = doc.create(crate::Tag::Div);
+		doc.add_class(replacement, "source");
+		doc.append(host, replacement);
+		doc.update(50.0);
+		let replaced = render(&mut doc, &gpu, &mut renderer);
+		assert_eq!(doc.background_extension_images(), 1, "unchanged host style stays registered");
+		assert_eq!(doc.background_extension_captures(), 3);
+		assert_eq!(&replaced.pixel(31, 30).0[..3], &[0, 0, 255]);
 		doc.remove_class(host, "mirror");
 		doc.update(60.0);
 		let removed = render(&mut doc, &gpu, &mut renderer);

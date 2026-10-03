@@ -37,7 +37,6 @@ use slotmap::SecondaryMap;
 use super::{
 	geometry::{self, BoxGeom},
 	look::Look,
-	native,
 };
 use crate::{Document, Node, NodeId, gfx, layout};
 
@@ -252,7 +251,7 @@ impl Sig {
 			// is a sticky scrollport. A change must patch and reindex the
 			// descendant dependencies, not merely replay their old inputs.
 			scroll_container: geometry::is_scroll_container(&n.style.computed),
-			effects:          local_effects(doc, node),
+			effects:          local_effects(doc, node, &look),
 		}
 	}
 
@@ -638,7 +637,7 @@ pub struct Plan {
 /// item with an integer `z-index`.
 pub fn is_stacking_context(doc: &Document, node: NodeId, look: &Look) -> bool {
 	look.stacking
-		|| local_effects(doc, node)
+		|| local_effects(doc, node, look)
 		|| (look.z_set
 			&& doc
 				.parent(node)
@@ -647,8 +646,8 @@ pub fn is_stacking_context(doc: &Document, node: NodeId, look: &Look) -> bool {
 
 /// Typed and CSS spatial effects operate in a node's border-box coordinate
 /// space.
-fn local_effects(doc: &Document, node: NodeId) -> bool {
-	doc.paint.has_effects(node) || native::local_space(&doc.node(node).style.computed)
+fn local_effects(doc: &Document, node: NodeId, look: &Look) -> bool {
+	look.local_space || doc.paint.has_effects(node)
 }
 
 /// Children that may generate paint items: none for `svg`, whose content its
@@ -1376,7 +1375,7 @@ impl Plan {
 		let look = Look::of_node(n);
 		let mut geo = outer;
 		let mut space = None;
-		let force_space = local_effects(doc, node);
+		let force_space = local_effects(doc, node, &look);
 		let local = if look.transform || force_space {
 			let local =
 				geometry::node_transform(doc, node).or_else(|| force_space.then_some(Mat4::IDENTITY));

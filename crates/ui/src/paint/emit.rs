@@ -616,9 +616,8 @@ impl<'a> Emitter<'a> {
 			|| !n.layout.anonymous.is_empty()
 			|| crate::glyph_effect::has_effects(doc, node);
 		let svg = n.tag() == Some(crate::Tag::Svg) && !n.children.is_empty();
-		let particles =
-			matches!(n.style.computed.get(Property::StencilParticles), Value::Particles(Some(_)));
-		let extension = doc.paint.extensions.contains(node);
+		let particles = look.particles;
+		let extension = look.extension && doc.paint.extensions.contains(node);
 		let content = n.painter.is_some() || has_inline || svg || particles || extension;
 		if !(paints_canvas || look.decorated || look.outline || content || n.layout.symbol.is_some())
 		{

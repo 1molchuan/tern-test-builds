@@ -605,7 +605,13 @@ fn invalidate(doc: &mut Document, frame: u64) {
 			return false;
 		};
 		n.dirty.remove(Dirty::PAINT);
+		let extension = n.paint.look.extension;
 		look::refresh(n);
+		if extension != n.paint.look.extension {
+			doc.paint
+				.extensions
+				.style_changed(id, n.paint.look.extension);
+		}
 		true
 	});
 	for &id in &dirty {

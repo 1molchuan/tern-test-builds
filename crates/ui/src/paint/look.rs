@@ -12,7 +12,7 @@ use std::rc::Rc;
 use super::{NodePaint, background, convert, geometry};
 use crate::{
 	ComputedStyle, Node,
-	css::{Image, Keyword, Property, Value},
+	css::{BackgroundExtension, Image, Keyword, Property, Value},
 	gfx,
 };
 
@@ -35,6 +35,12 @@ pub struct Look {
 	/// Needs an offscreen layer for effects (transforms are decided
 	/// separately).
 	pub layer:        bool,
+	/// CSS spatial effects require border-box coordinates.
+	pub local_space:  bool,
+	/// A CSS particle emitter paints content.
+	pub particles:    bool,
+	/// A mirrored background uses a retained source image.
+	pub extension:    bool,
 	/// Any of `translate`, `rotate`, `scale` or `transform` is set.
 	pub transform:    bool,
 	/// `position` other than `static`.
@@ -120,6 +126,12 @@ impl Look {
 				Some(Keyword::Flex | Keyword::InlineFlex | Keyword::Grid | Keyword::InlineGrid)
 			),
 			layer,
+			local_space: super::native::local_space(style),
+			particles: matches!(style.get(Property::StencilParticles), Value::Particles(Some(_))),
+			extension: matches!(
+				style.get(Property::StencilBackgroundExtension),
+				Value::BackgroundExtension(BackgroundExtension::Mirror)
+			),
 			transform,
 			positioned,
 			fixed,
@@ -141,7 +153,16 @@ impl Look {
 	/// only painting a box reads: boxes whose looks have equal order parts
 	/// are ordered alike.
 	pub const fn order(self) -> Self {
-		Self { hidden: false, decorated: false, outline: false, rounded: false, spill: 0, ..self }
+		Self {
+			hidden: false,
+			decorated: false,
+			outline: false,
+			rounded: false,
+			particles: false,
+			extension: false,
+			spill: 0,
+			..self
+		}
 	}
 
 	/// The look of `n`'s computed style (see the [module](self) docs).
