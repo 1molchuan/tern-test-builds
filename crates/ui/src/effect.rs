@@ -117,6 +117,7 @@ impl Document {
 		if let Some(playing) = &mut self.effect.playing {
 			playing.start = self.now - ms;
 		}
+		tick(self);
 	}
 }
 
@@ -125,24 +126,36 @@ fn progress(playing: &Playing, now: f64) -> f32 {
 	((now - playing.start) / playing.effect.duration()).clamp(0.0, 1.0) as f32
 }
 
+/// Retires completed effects on the document clock, independently of painting.
+pub(crate) fn tick(doc: &mut Document) {
+	let mut changed = doc.effect.snapshots.tick(doc.now, doc.reduced_motion);
+	if doc
+		.effect
+		.playing
+		.as_ref()
+		.is_some_and(|playing| progress(playing, doc.now) >= 1.0)
+	{
+		doc.effect.playing = None;
+		changed = true;
+	}
+	doc.paint.dirty |= changed;
+}
+
 /// Appends the playing effect to the freshly built scene, or ends it when
 /// its time is up; then honors a pending request by capturing that scene.
 pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
+	tick(doc);
 	crate::snapshot::end_scene(doc, gpu, renderer);
 	let _span = tracing::trace_span!("screen_effect").entered();
 	if let Some(playing) = &doc.effect.playing {
 		let t = progress(playing, doc.now);
-		if t >= 1.0 {
-			doc.effect.playing = None;
-		} else {
-			let clip = doc.window_corners().map(|c| c.shape(doc.viewport));
-			if let Some((rect, radii)) = clip {
-				doc.paint.scene.push_clip(rect, radii);
-			}
-			compose(&mut doc.paint.scene, playing, t, doc.viewport);
-			if clip.is_some() {
-				doc.paint.scene.pop_clip();
-			}
+		let clip = doc.window_corners().map(|c| c.shape(doc.viewport));
+		if let Some((rect, radii)) = clip {
+			doc.paint.scene.push_clip(rect, radii);
+		}
+		compose(&mut doc.paint.scene, playing, t, doc.viewport);
+		if clip.is_some() {
+			doc.paint.scene.pop_clip();
 		}
 	}
 	let Some(effect) = doc.effect.pending.take() else {

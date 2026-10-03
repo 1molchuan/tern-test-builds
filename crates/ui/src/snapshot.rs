@@ -413,6 +413,21 @@ struct Playing {
 	handle:      SnapshotPlayback,
 }
 
+impl Playing {
+	fn progress(&self, now: f64, reduced_motion: bool) -> f32 {
+		let duration = if reduced_motion {
+			self.duration.min(150.0)
+		} else {
+			self.duration
+		};
+		if duration > 0.0 {
+			((now - self.start) / duration).clamp(0.0, 1.0) as f32
+		} else {
+			1.0
+		}
+	}
+}
+
 /// Snapshot queues owned by the document's effect state.
 #[derive(Debug, Default)]
 pub(crate) struct SnapshotState {
@@ -427,6 +442,26 @@ impl SnapshotState {
 
 	pub(crate) const fn pending(&self) -> bool {
 		!self.pending.is_empty()
+	}
+
+	/// Releases completed overlays even when the driver is not painting.
+	pub(crate) fn tick(&mut self, now: f64, reduced_motion: bool) -> bool {
+		let count = self.playing.len();
+		self.playing.retain(|playing| {
+			if !playing.handle.active() {
+				return false;
+			}
+			if playing.snapshot.status() != SnapshotStatus::Ready {
+				playing.handle.cancel();
+				return false;
+			}
+			if playing.progress(now, reduced_motion) >= 1.0 {
+				playing.handle.0.set(PlaybackStatus::Finished);
+				return false;
+			}
+			true
+		});
+		count != self.playing.len()
 	}
 
 	pub(crate) fn seek(&mut self, now: f64, ms: f64) {
@@ -618,33 +653,13 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 	if let Some((rect, radii)) = corners {
 		doc.paint.scene.push_clip(rect, radii);
 	}
-	doc.effect.snapshots.playing.retain(|playing| {
-		if !playing.handle.active() {
-			return false;
-		}
+	for playing in &doc.effect.snapshots.playing {
 		// The capture frame still contains the source DOM. Its callback will
 		// mutate that DOM before the following frame; do not double it here.
 		if doc.paint.frame <= playing.after_frame {
-			return true;
+			continue;
 		}
-		if playing.snapshot.status() != SnapshotStatus::Ready {
-			playing.handle.cancel();
-			return false;
-		}
-		let duration = if doc.reduced_motion {
-			playing.duration.min(150.0)
-		} else {
-			playing.duration
-		};
-		let t = if duration > 0.0 {
-			((doc.now - playing.start) / duration).clamp(0.0, 1.0) as f32
-		} else {
-			1.0
-		};
-		if t >= 1.0 {
-			playing.handle.0.set(PlaybackStatus::Finished);
-			return false;
-		}
+		let t = playing.progress(doc.now, doc.reduced_motion);
 		if let Some(info) = playing.snapshot.info() {
 			playing.snapshot.draw_transition(
 				&mut doc.paint.scene,
@@ -654,8 +669,7 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 				doc.reduced_motion,
 			);
 		}
-		true
-	});
+	}
 	if corners.is_some() {
 		doc.paint.scene.pop_clip();
 	}
@@ -798,8 +812,8 @@ mod tests {
 		doc.scene(&gpu, &mut renderer);
 		assert!(playback.active(), "painting without clock movement cannot finish it");
 		doc.seek_animations(100.0);
+		assert_eq!(playback.status(), PlaybackStatus::Finished, "seeking retires before paint");
 		doc.scene(&gpu, &mut renderer);
-		assert_eq!(playback.status(), PlaybackStatus::Finished);
 		let cancelled = doc
 			.play_snapshot(
 				snapshot.clone(),
@@ -982,9 +996,13 @@ mod tests {
 		let snapshot = app.captured.as_ref().unwrap();
 		let playback = snapshot.playback().expect("CSS selected fade");
 		assert!(playback.active());
-		app.ui.seek_animations(100.0);
+		app.ui.update(100.0);
+		assert_eq!(
+			playback.status(),
+			PlaybackStatus::Finished,
+			"clock advancement retires before paint"
+		);
 		app.ui.scene(&gpu, &mut renderer);
-		assert_eq!(playback.status(), PlaybackStatus::Finished);
 	}
 
 	#[test]

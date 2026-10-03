@@ -122,6 +122,7 @@ impl Document {
 		self.set_time(now_ms);
 		anim::tick(self);
 		crate::glyph_effect::tick(self);
+		crate::effect::tick(self);
 		let scrolling = input::tick(self);
 		self.flush();
 		// After the flush: a class change since the last frame starts its
