@@ -364,14 +364,14 @@ On macOS, Linux and Windows, Luau compiles plugin code to native code where the 
 
 ## 8. CLI
 
-`tern plugin` manages this machine's plugins folder. Every verb accepts `--json` and `--window`, though the help lists `--json` only for `list` and `reload`.
+`tern plugin` manages this machine's plugins folder. Every verb accepts `--json` and `--window`. Local sources (`install`, `link`) expand a leading `~` to the home directory.
 
 | Command | Does | Prints |
 | --- | --- | --- |
 | `tern plugin list` | The running daemon's catalog, else the folder's (no plugin run) | One line per plugin: `ID VERSION NAME — N blocks, M lenses[, window]  ready\|disabled\|failed: …`, then `problem DIR: ERROR` lines; `no plugins` when empty |
 | `tern plugin reload` | The daemon loads every plugin again | Same as `list`; exit 1 when a plugin failed or there are problems; fails with `no daemon running` without one |
 | `tern plugin dir` | | The plugins folder |
-| `tern plugin install SRC [--force]` | `SRC` starting with `https://`, `http://`, `git@`, `ssh://` or `github.com/` is cloned (`git clone --depth 1`), anything else is a local directory; validated, then copied to `<plugins>/<id>` without `.git` | `installed ID VERSION → DIR`. An installed id fails `ID is already installed (DIR); --force replaces it`. A linked id fails the same way without `--force`, and with `--force` fails `… linked; use unlink first`. Git sources take the default branch; to pin a commit, clone it yourself and install the directory |
+| `tern plugin install SRC [--force]` | `SRC` starting with `https://`, `http://`, `git@`, `ssh://` or `github.com/` is cloned (`git clone --depth 1`), anything else is a local directory; validated, then copied to `<plugins>/<id>` without `.git` | `installed ID VERSION → DIR`. An installed id fails `ID is already installed (DIR); --force replaces it`. A linked id fails `ID is linked (DIR); use unlink first`, with or without `--force`. Git sources take the default branch; to pin a commit, clone it yourself and install the directory |
 | `tern plugin remove ID` | Deletes an installed copy | `removed ID (DIR)`; a linked id fails `ID is linked; use unlink` |
 | `tern plugin link DIR` | Uses the package where it is (`<plugins>/<id>.path`) | `linked ID VERSION → DIR` |
 | `tern plugin unlink ID` | Removes the `.path` file | `unlinked ID (FILE)`; an installed id fails `ID is installed, not linked; use remove` |

@@ -55,7 +55,7 @@ const COMMANDS: [&str; 22] = [
 
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them.
-const SYNTAX: [(&str, &str); 31] = [
+const SYNTAX: [(&str, &str); 32] = [
 	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
 	("inspect", "tern inspect [--json]                     that, every pane and every client"),
 	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
@@ -87,13 +87,14 @@ const SYNTAX: [(&str, &str); 31] = [
 		"browser",
 		"tern browser JSON [--timeout SECONDS]     a browser automation op, its JSON answer",
 	),
-	("plugin", "tern plugin list [--json]                 plugins, how they loaded, problems"),
-	("plugin", "tern plugin reload [--json]               the daemon loads every plugin again"),
+	("plugin", "tern plugin list                          plugins, how they loaded, problems"),
+	("plugin", "tern plugin reload                        the daemon loads every plugin again"),
 	("plugin", "tern plugin dir                           where plugins are installed"),
 	("plugin", "tern plugin install SRC [--force]         from a git URL or a directory"),
 	("plugin", "tern plugin remove ID"),
 	("plugin", "tern plugin link DIR | unlink ID          use a plugin where it is"),
 	("plugin", "tern plugin types DIR                     writes DIR/tern.d.luau for luau-lsp"),
+	("plugin", "      every verb also takes [--json] [--window KEY]"),
 ];
 
 /// Which window's sessions a command works on.
@@ -161,11 +162,13 @@ block.",
 `tern plugin` manages the plugins in the plugins directory (`tern plugin
 dir`). list shows the running daemon's plugins, else the directory's.
 install copies a package there: SRC is an https://, http://, git@ or
-ssh:// URL or github.com/OWNER/REPO (cloned with git), else a directory;
---force replaces an installed copy. link uses a package where it is
-(a <id>.path file names it). Each change reloads the daemon's plugins;
-reload does so alone and exits 1 when a plugin fails or the directory
-has problems.",
+ssh:// URL or github.com/OWNER/REPO (cloned with git), else a directory
+(a leading ~ is the home directory); --force replaces an installed copy,
+never a linked one. link uses a package where it is (a <id>.path file
+names it). Each change reloads the daemon's plugins; reload does so alone
+and exits 1 when a plugin fails or the directory has problems. --window
+KEY picks the window whose daemon list and reload ask; --json prints
+what a verb found or did as JSON.",
 	),
 ];
 
