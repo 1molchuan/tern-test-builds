@@ -163,8 +163,8 @@ Raised by `tern` members; the member pages give each in context.
 | Toast "Could not start the block" / `no block type <kind> on this host` | A block pane's host has no Ready plugin defining its type: the session daemon (or, without one, the window) was asked to start it. The pane shows the same "Could not start the block" card with Retry | Install or enable the plugin on the host that runs the pane; check its status |
 | Toast "Could not open the block" / `No plugin on <host> defines block type <kind>` | A `tern.route.open` or `tern.route.link` decision named a kind no Ready plugin on the file's (or link pane's) host defines; nothing opened | Install the plugin on that host, or return the decision only for hosts that have it (`req.host`) |
 | `no block type <kind> on this host` printed in the pane, exit status 1 | After a reload the block's plugin or type is gone | Restore the plugin, then start the block again |
-
 | ``could not start block `<kind>` ``, the second value `cx.layout:tab` returns (not raised, not toasted) | A leaf of the workspace names a kind no Ready plugin on the host defines. The first leaf: no tab opens (the id is `nil`). A later one: it and its subtree are left out, the rest is built and named. Several are comma-separated | Install the plugin on that host, or fix the kind |
+
 Block types live on the host that runs the pane: a remote host needs the
 plugin installed there. iOS runs no host halves, so plugin blocks run only on
 the hosts an iOS device connects to.

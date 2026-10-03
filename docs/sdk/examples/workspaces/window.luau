@@ -61,19 +61,32 @@ end
 local function build(cx: WindowCx, w: workspace.Workspace)
 	local entry: Opened = { name = w.name, root = w.root, tabs = {} }
 	local count = 0
+	-- What couldn't start: a tab whose first pane failed is missing, a
+	-- split whose new side failed is left out of its tab.
+	local problems: { string } = {}
 	for _, spec in w.tabs do
-		local tab = cx.layout:tab(spec)
+		local tab, err = cx.layout:tab(spec)
 		if tab then
 			entry.tabs[tab] = true
 			count += 1
 		end
+		if err then
+			table.insert(problems, err)
+		end
 	end
 	if count == 0 then
-		cx:toast("error", "Workspace " .. w.name .. " opened no tabs", tilde(w.root))
+		local why = if #problems > 0 then table.concat(problems, "; ") else tilde(w.root)
+		cx:toast("error", "Workspace " .. w.name .. " opened no tabs", why)
 		return
 	end
 	opened[w.root] = entry
-	cx:toast("success", "Opened " .. w.name, string.format("%d tabs · %s", count, tilde(w.root)))
+	-- Panes already inside the root get the segment too.
+	tern.chrome.refresh()
+	if #problems > 0 then
+		cx:toast("error", "Opened " .. w.name .. " incomplete", table.concat(problems, "; "))
+	else
+		cx:toast("success", "Opened " .. w.name, string.format("%d tabs · %s", count, tilde(w.root)))
+	end
 end
 
 -- Reads the workspace at `root`, toasting the problem when it doesn't load.

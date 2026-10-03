@@ -13,7 +13,7 @@ plugin changes.
 | `tern.command`, `tern.bind` | "Open workspace" and "Edit workspace file" |
 | `cx.session:focused()`, `cx.session:panes()` | The focused pane's directory |
 | `tern.fs.exists`, `tern.fs.read`, `tern.json.decode` | Finding and reading the workspace file |
-| `cx.layout:tab(spec)` | Building each tab from a split tree |
+| `cx.layout:tab(spec)` | Building each tab from a split tree, and reporting panes that couldn't start |
 | `tern.on("window_start")`, `tern.getenv`, `cx.session:tabs()` | Opening `TERN_WORKSPACE` at launch, adopting restored tabs |
 | `tern.on("tab_closed")` | Forgetting a workspace when its last tab closes |
 | `tern.override("new_tab", fn)` | New tabs at the workspace root |
@@ -176,9 +176,11 @@ plugin's segments. See [Chrome and Styling](../guides/chrome.md).
   workspace is found only if the same path exists locally.
 - **Missing directories.** A `cwd` that doesn't exist starts the pane at
   the home directory.
-- **Missing blocks.** `cx.layout:tab` skips a split whose new side would
-  start with a block kind no loaded plugin defines, and the rest of that
-  split with it; a tab whose first pane is such a block isn't opened.
+- **Missing blocks.** `cx.layout:tab` leaves out a split whose new side
+  would start with a block kind no loaded plugin defines, with everything
+  under it, and builds the rest; a tab whose first pane is such a block
+  isn't opened. Either way it returns an error as its second value, and
+  `build` collects them into an "Opened *name* incomplete" toast.
 - **Plain JSON.** No comments or trailing commas.
 
 ## Code
