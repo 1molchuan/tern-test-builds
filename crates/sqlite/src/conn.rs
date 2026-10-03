@@ -2042,7 +2042,11 @@ mod tests {
 		assert!(conn.add_record(&ObjectId::main("t")).is_err());
 		assert!(conn.schema().table(&ObjectId::main("t")).is_some());
 		assert!(conn.raw().unwrap().is_readonly("main").unwrap());
-		assert!(conn.execute_clean("INSERT INTO t VALUES (1)", Source::User).is_err());
+		assert!(
+			conn
+				.execute_clean("INSERT INTO t VALUES (1)", Source::User)
+				.is_err()
+		);
 	}
 
 	#[test]
@@ -2561,16 +2565,26 @@ mod tests {
 	#[test]
 	fn readonly_query_caps_rows_and_refuses_writes_on_writable_connections() {
 		let conn = memory("CREATE TABLE t(v); INSERT INTO t VALUES (1), (2), (3);");
-		let rows = conn.query_readonly("SELECT v FROM t ORDER BY v", 2).unwrap();
+		let rows = conn
+			.query_readonly("SELECT v FROM t ORDER BY v", 2)
+			.unwrap();
 		assert_eq!(rows.columns, vec!["v"]);
 		assert_eq!(rows.rows, vec![vec![Value::Integer(1)], vec![Value::Integer(2)]]);
 		let empty = conn.query_readonly("SELECT v FROM t", 0).unwrap();
 		assert_eq!(empty.columns, vec!["v"]);
 		assert!(empty.rows.is_empty());
-		assert!(conn.query_readonly("INSERT INTO t VALUES (4) RETURNING v", 1).is_err());
+		assert!(
+			conn
+				.query_readonly("INSERT INTO t VALUES (4) RETURNING v", 1)
+				.is_err()
+		);
 		assert!(conn.query_readonly("DELETE FROM t", 1).is_err());
 		assert!(conn.query_readonly("PRAGMA user_version = 1", 1).is_err());
-		assert!(conn.query_readonly("CREATE TEMP TABLE hidden(v)", 1).is_err());
+		assert!(
+			conn
+				.query_readonly("CREATE TEMP TABLE hidden(v)", 1)
+				.is_err()
+		);
 		assert_eq!(conn.query_value("SELECT count(*) FROM t").unwrap(), Value::Integer(3));
 	}
 
