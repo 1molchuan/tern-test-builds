@@ -327,12 +327,7 @@ impl AncestorDeps {
 			let Some(subject) = &entry.subject else {
 				return false;
 			};
-			if !out
-				.iter()
-				.any(|(s, r)| *r == root && Rc::ptr_eq(s, subject))
-			{
-				out.push((Rc::clone(subject), root));
-			}
+			push_subject(out, subject, root);
 		}
 		true
 	}
@@ -1025,6 +1020,16 @@ pub(super) fn element_bounds(doc: &Document, parent: NodeId) -> (Option<NodeId>,
 	let children = &doc.nodes[parent].children;
 	let pick = |c: &&NodeId| is_element_sibling(&doc.nodes[**c]);
 	(children.iter().find(pick).copied(), children.iter().rev().find(pick).copied())
+}
+
+/// Adds active subject `subject` rooted at `root` to `out`, once.
+pub(super) fn push_subject(out: &mut Vec<(Subject, NodeId)>, subject: &Subject, root: NodeId) {
+	if !out
+		.iter()
+		.any(|(s, r)| *r == root && Rc::ptr_eq(s, subject))
+	{
+		out.push((Rc::clone(subject), root));
+	}
 }
 
 /// Whether element `node` matches one of `subjects` (the active ones of

@@ -28,6 +28,9 @@ impl Job {
 	/// Takes `lines` on `stream`; they stay plain.
 	pub fn push(&self, _stream: usize, _lines: Arc<[String]>) {}
 
+	/// Takes source-backed lines on `stream`; they stay plain.
+	pub fn push_source(&self, _stream: usize, _source: Arc<str>, _rows: Arc<[Range<usize>]>) {}
+
 	/// Takes a discontinuity on `stream`.
 	pub const fn reset(&self, _stream: usize) {}
 

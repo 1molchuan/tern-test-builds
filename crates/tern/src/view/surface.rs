@@ -33,8 +33,8 @@
 //! block is one hit when its raw output's plain text holds it, ringed whole.
 //!
 //! World command (`surface-play`, see `world`): `surface-play
-//! "<file.jsonl>" [from <frame>] [until <frame>] [paced [<times>]]` feeds a
-//! recording of a program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
+//! "<file.jsonl>" [from <frame>] [until <frame>] [paced [<times>]]` feeds a recording of a
+//! program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
 //! `{"t","dir","verb","params","body"}` per message; the `out`
 //! `o`/`t`/`f`/`x`/`b` messages are replayed, and a hand-written `osc`
 //! line, `{"dir":"out","verb":"osc","body":"2;Title"}`, is played as the
@@ -58,7 +58,7 @@ use std::{fmt, path::PathBuf};
 
 use serde_json::{Value, json};
 use stencil_surface::{
-	Chat, Env, Hosts, Output, View,
+	Chat, Env, Hosts, Output, View, Viewport,
 	find::{Hit, Query},
 };
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
@@ -252,7 +252,7 @@ const fn env<'a>(
 	pane: &PaneCx<'a>,
 	cell: (f32, f32),
 	now: f64,
-	viewport: Option<(f32, f32)>,
+	viewport: Viewport,
 ) -> Env<'a> {
 	Env {
 		surfaces,
@@ -273,6 +273,34 @@ const fn env<'a>(
 		native_editing: cx.native_editing,
 		markdown_composer: cx.markdown_composer,
 		plain_links: cx.plain_links,
+	}
+}
+
+/// Bounds a view before its first layout instead of asking it to mount everything.
+fn viewport<A: 'static>(
+	ui: &Ui<A>,
+	grid: &Grid,
+	m: &Mounted,
+	tail: Option<SurfaceId>,
+) -> Viewport {
+	if m.cover {
+		let main = ui
+			.children(grid.cover())
+			.iter()
+			.copied()
+			.find(|&node| ui.has_class(node, "sf-main"));
+		let top = main.map_or(0.0, |node| ui.node(node).scroll[1]);
+		let height = main.map_or(0.0, |node| ui.client_size(node)[1]);
+		return Viewport::Range {
+			top,
+			bottom: top + if height > 0.0 { height } else { ui.viewport[1] },
+		};
+	}
+	match grid.block_view(m.key).or(m.fitted) {
+		Some((top, bottom)) if bottom > top => Viewport::Range { top, bottom },
+		Some(_) => Viewport::Hidden,
+		None if tail == Some(m.key) => Viewport::Tail { height: ui.viewport[1] },
+		None => Viewport::Hidden,
 	}
 }
 
@@ -318,6 +346,11 @@ impl Views {
 			.is_some_and(|s| s.mode() == SurfaceMode::Screen);
 		grid.set_covered(ui, covered);
 		let cell = cell(grid, screen);
+		let tail = surfaces
+			.iter()
+			.filter(|surface| surface.mode() != SurfaceMode::Screen)
+			.last()
+			.map(|surface| surface.key());
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surface.mode() == SurfaceMode::Screen;
@@ -342,11 +375,11 @@ impl Views {
 					remark: false,
 				});
 			}
-			let viewport = if cover { None } else { grid.block_view(key) };
-			let env = env(surfaces, cx, pane, cell, ui.now, viewport);
 			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 				continue;
 			};
+			let requested = viewport(ui, grid, m, tail);
+			let env = env(surfaces, cx, pane, cell, ui.now, requested);
 			let drawn = m.view.sync(ui, surface, &env);
 			if !cover {
 				grid.set_ruler(key, &m.view.ruler());
@@ -377,20 +410,22 @@ impl Views {
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
 		let cell = cell(grid, screen);
+		let tail = surfaces
+			.iter()
+			.filter(|surface| surface.mode() != SurfaceMode::Screen)
+			.last()
+			.map(|surface| surface.key());
 		let mut marked = false;
 		for m in &mut self.mounted {
 			let Some(surface) = surfaces.get(m.key) else {
 				continue;
 			};
-			let viewport = if m.cover {
-				None
-			} else {
-				grid.block_view(m.key)
-			};
-			if moved && viewport == m.fitted {
+			let measured = if m.cover { None } else { grid.block_view(m.key) };
+			if moved && measured == m.fitted {
 				continue;
 			}
-			let env = env(surfaces, cx, pane, cell, ui.now, viewport);
+			let requested = viewport(ui, grid, m, tail);
+			let env = env(surfaces, cx, pane, cell, ui.now, requested);
 			m.remark |= m.view.fit(ui, surface, &env);
 			if !m.cover {
 				grid.set_ruler(m.key, &m.view.ruler());
@@ -399,14 +434,14 @@ impl Views {
 				copy.fit(ui, surface, &env);
 			}
 			// The scrollbar's minimap: the transcript's prompts.
-			if !m.cover && (m.remark || m.fitted != viewport) {
+			if !m.cover && (m.remark || m.fitted != measured) {
 				m.remark = false;
 				if let Some(marks) = m.view.marks(ui, surface) {
 					grid.set_marks(m.key, marks);
 					marked = true;
 				}
 			}
-			m.fitted = viewport;
+			m.fitted = measured;
 		}
 		marked
 	}
@@ -1005,9 +1040,9 @@ impl Play {
 		let mut rest = rest.iter().peekable();
 		while let Some(&word) = rest.next() {
 			if word == "paced" {
-				let times = rest
-					.next_if(|w| w.parse::<f64>().is_ok())
-					.map_or(Some(1.0), |w| w.parse::<f64>().ok().filter(|t| t.is_finite() && *t > 0.0));
+				let times = rest.next_if(|w| w.parse::<f64>().is_ok()).map_or(Some(1.0), |w| {
+					w.parse::<f64>().ok().filter(|t| t.is_finite() && *t > 0.0)
+				});
 				play.paced = Some(times.ok_or(USAGE)?);
 				continue;
 			}
@@ -1036,16 +1071,10 @@ impl Play {
 				"surface-play from <frame> continues a recording playing in the focused pane",
 			)));
 		}
-		let messages =
-			messages(&text, self.from.as_ref(), self.until.as_ref()).map_err(CommandError::Failed)?;
+		let messages = messages(&text, self.from.as_ref(), self.until.as_ref())
+			.map_err(CommandError::Failed)?;
 		let Some(times) = self.paced else {
-			return feed(
-				app,
-				&messages
-					.into_iter()
-					.flat_map(|(_, bytes)| bytes)
-					.collect::<Vec<_>>(),
-			);
+			return feed(app, &messages.into_iter().flat_map(|(_, bytes)| bytes).collect::<Vec<_>>());
 		};
 		let Some(pane) = listener(app)? else {
 			return Ok(Settle::Retry(listening));
@@ -1056,13 +1085,8 @@ impl Play {
 			)));
 		}
 		let first = messages.first().map_or(0.0, |(t, _)| *t);
-		let queue = messages
-			.into_iter()
-			.map(|(t, bytes)| (t - first, bytes))
-			.collect();
-		app.plays
-			.playing
-			.push(Paced { pane, times, start: app.ui.now, queue });
+		let queue = messages.into_iter().map(|(t, bytes)| (t - first, bytes)).collect();
+		app.plays.playing.push(Paced { pane, times, start: app.ui.now, queue });
 		pump(app);
 		Ok(Settle::NONE)
 	}
@@ -1377,15 +1401,8 @@ mod tests {
 "##;
 
 	/// The bytes `surface-play` feeds at once: every message's, in order.
-	fn replay(
-		recording: &str,
-		from: Option<&Mark>,
-		until: Option<&Mark>,
-	) -> Result<Vec<u8>, String> {
-		Ok(messages(recording, from, until)?
-			.into_iter()
-			.flat_map(|(_, bytes)| bytes)
-			.collect())
+	fn replay(recording: &str, from: Option<&Mark>, until: Option<&Mark>) -> Result<Vec<u8>, String> {
+		Ok(messages(recording, from, until)?.into_iter().flat_map(|(_, bytes)| bytes).collect())
 	}
 
 	fn verbs(bytes: &[u8]) -> Vec<String> {
@@ -1424,11 +1441,7 @@ mod tests {
 	#[test]
 	fn messages_keep_their_recorded_times() {
 		let times = |recording: &str| -> Vec<f64> {
-			messages(recording, None, None)
-				.expect("replays")
-				.into_iter()
-				.map(|(t, _)| t)
-				.collect()
+			messages(recording, None, None).expect("replays").into_iter().map(|(t, _)| t).collect()
 		};
 		// The `in` ack (t 2) and the size-only blob are not played.
 		assert_eq!(times(RECORDING), [1.0, 1.0, 3.0, 4.0, 5.0, 6.0]);

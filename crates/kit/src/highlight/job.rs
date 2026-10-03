@@ -35,6 +35,8 @@ const STREAMS: usize = 2;
 enum Piece {
 	/// Lines, continuing the stream.
 	Lines(Arc<[String]>),
+	/// Borrowed line slices of one source snapshot; no per-line strings.
+	Source(Arc<str>, Arc<[Range<usize>]>),
 	/// A discontinuity (a hunk boundary): parser state starts over.
 	Reset,
 }
@@ -43,6 +45,8 @@ enum Piece {
 enum Part {
 	/// `lines[range]`.
 	Lines(Arc<[String]>, Range<usize>),
+	/// A batch of source-backed lines.
+	Source(Arc<str>, Arc<[Range<usize>]>, Range<usize>),
 	/// Start over.
 	Reset,
 }
@@ -78,6 +82,17 @@ impl Stream {
 				Piece::Reset => {
 					parts.push(Part::Reset);
 					self.queue.pop_front();
+				},
+				Piece::Source(text, rows) => {
+					let end = rows.len().min(self.taken + BATCH - lines);
+					parts.push(Part::Source(Arc::clone(text), Arc::clone(rows), self.taken..end));
+					lines += end - self.taken;
+					if end == rows.len() {
+						self.queue.pop_front();
+						self.taken = 0;
+					} else {
+						self.taken = end;
+					}
 				},
 				Piece::Lines(chunk) => {
 					let end = chunk.len().min(self.taken + BATCH - lines);
@@ -221,7 +236,7 @@ impl Shared {
 			lines = parts
 				.iter()
 				.map(|p| match p {
-					Part::Lines(_, range) => range.len(),
+					Part::Lines(_, range) | Part::Source(_, _, range) => range.len(),
 					Part::Reset => 0,
 				})
 				.sum::<usize>()
@@ -231,6 +246,17 @@ impl Shared {
 		for part in parts {
 			match part {
 				Part::Reset => parsers[stream] = HighlightStream::new(Some(lang)),
+				Part::Source(source, rows, range) => {
+					let rows = &rows[range];
+					let mut text = String::with_capacity(rows.iter().map(|r| r.len() + 1).sum());
+					for row in rows {
+						text.push_str(&source[row.clone()]);
+						text.push('\n');
+					}
+					let mut got = parsers[stream].push(&text);
+					got.resize_with(rows.len(), Vec::new);
+					spans.extend(got);
+				},
 				Part::Lines(chunk, range) => {
 					let lines = &chunk[range];
 					let mut text = String::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
@@ -456,6 +482,13 @@ impl Job {
 		self.queue(stream, Piece::Lines(lines));
 	}
 
+	/// Queues source-backed lines without making one heap string per line.
+	pub fn push_source(&self, stream: usize, source: Arc<str>, rows: Arc<[Range<usize>]>) {
+		if !rows.is_empty() {
+			self.queue(stream, Piece::Source(source, rows));
+		}
+	}
+
 	/// Queues a discontinuity on `stream`: later lines parse from scratch.
 	pub fn reset(&self, stream: usize) {
 		self.queue(stream, Piece::Reset);
@@ -550,6 +583,29 @@ mod tests {
 		}
 		assert!(h.spans(0, 0).is_none());
 		assert!(h.spans(1, lines.len()).is_none());
+	}
+
+	#[test]
+	fn source_backed_batches_keep_absolute_ranges_and_mixed_stream_context() {
+		let lines = source(3 * BATCH + 17);
+		let want = one_pass(&lines);
+		let prefix = "not part of the code\n";
+		let text: Arc<str> = Arc::from(format!("{prefix}{}\nnot code either", lines.join("\n")));
+		let mut at = prefix.len();
+		let rows: Vec<_> = lines.iter().map(|line| {
+			let row = at..at + line.len();
+			at = row.end + 1;
+			row
+		}).collect();
+		let mut h = Job::start(Grammar::Path(String::from("a.ts")), || {});
+		h.push_source(1, Arc::clone(&text), Arc::from(&rows[..5]));
+		h.push(1, Arc::from(lines[5..=BATCH].to_vec()));
+		h.push_source(1, text, Arc::from(&rows[BATCH + 1..]));
+		until(&mut h, |h| h.spans(1, lines.len() - 1).is_some());
+		for (i, want) in want.iter().enumerate() {
+			assert_eq!(h.spans(1, i), Some(want), "source-backed line {i}");
+		}
+		assert!(h.spans(0, 0).is_none());
 	}
 
 	#[test]

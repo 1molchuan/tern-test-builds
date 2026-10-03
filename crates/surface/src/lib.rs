@@ -66,13 +66,15 @@ pub mod text;
 pub mod thoughts;
 pub mod tokens;
 pub mod view;
+mod flow;
+mod virtualize;
 
 pub use self::{
 	kinds::{
 		editing::Op as EditOp,
 		editor::{Edited, Misspelling},
 	},
-	view::{Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, View, Zoomed},
+	view::{Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, View, Viewport, Zoomed},
 };
 
 /// The stylesheets (`name`, source) in cascade order, which hosts add once

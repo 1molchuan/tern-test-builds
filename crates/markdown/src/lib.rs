@@ -349,6 +349,20 @@ pub fn parse_with<'a>(src: &'a str, opts: &Options, defs: &Definitions) -> Docum
 	block::parse(src, opts.skip_title, defs, None)
 }
 
+/// Prepares a read-only source window, retaining the full block/list/table
+/// structure but deferring inline parsing of leaves outside `window`.
+///
+/// Off-window inline vectors are empty until the caller prepares a new
+/// window. Keep the original source authoritative for copy/find; this
+/// partial tree is not suitable for serialization or source-map editing.
+/// Whole-document reference definitions still resolve normally.
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "matches the parse options API")]
+pub fn parse_visible<'a>(
+	src: &'a str, opts: &Options, defs: &Definitions, window: std::ops::Range<usize>,
+) -> Document<'a> {
+	block::parse_visible(src, opts.skip_title, defs, window)
+}
+
 /// [`parse_with`], also mapping the document to its source (see
 /// [`SourceMap`]); offsets are relative to `src`.
 #[allow(

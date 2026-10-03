@@ -49,12 +49,21 @@
 //!   out on every append; it becomes a figure once its closing fence arrives or
 //!   streaming stops.
 //!
+//! Read-only transcript windows opt in with [`MarkdownView::window`] and
+//! [`MarkdownHandle::set_window`]: code lines, list items and table rows near
+//! the interval mount with estimated spacers for the rest. Source byte ranges
+//! stay authoritative for copy/find, and [`MarkdownHandle::reveal_source`]
+//! materializes a source match before a host maps its rendered glyphs. Full
+//! standalone views and mapped editors keep every row.
+//!
 //! With a [`Sink`] (an editor), the builder walks the parse's
 //! [`SourceMap`] alongside the tree and records which element renders each
 //! block and which DOM node renders each run, so positions map between the
 //! DOM and the source.
 
-use std::rc::Rc;
+use std::{collections::BTreeMap, ops::Range, rc::Rc, sync::Arc};
+
+mod window;
 
 use stencil_color::Rgba8;
 use stencil_icons::Icon;
@@ -216,6 +225,11 @@ pub struct Built {
 	pub images:   Images,
 	/// A mermaid fence the source leaves open was drawn as code.
 	pub held:     bool,
+	/// Mounted code bytes within an explicitly supplied source backing.
+	/// Other constructs are mapped by the read-only view's prepared rows.
+	pub visible_source: Option<Range<usize>>,
+	/// Mounted source rows, for precise read-only find/reveal glyph scoping.
+	pub source_rows: Vec<(Range<usize>, NodeId)>,
 }
 
 /// A drawn mermaid figure.
@@ -340,6 +354,8 @@ pub struct MarkdownView<A: 'static> {
 	streaming:  bool,
 	/// The whole document's definitions (the source is a chunk of it).
 	defs:       Rc<Definitions>,
+	/// A finite interval in document-local CSS px; absent for full captures.
+	window:     Option<Range<f32>>,
 }
 
 impl<A: 'static> Default for MarkdownView<A> {
@@ -350,11 +366,20 @@ impl<A: 'static> Default for MarkdownView<A> {
 			hooks:      Hooks::default(),
 			streaming:  false,
 			defs:       Rc::default(),
+			window:     None,
 		}
 	}
 }
 
 impl<A: 'static> MarkdownView<A> {
+	/// Mounts only content near this document-local CSS-pixel interval.
+	/// Omit this for standalone documents and full headless captures.
+	#[must_use]
+	pub fn window(mut self, window: Range<f32>) -> Self {
+		self.window = Some(window);
+		self
+	}
+
 	/// Sets the markdown source.
 	#[must_use]
 	pub fn source(mut self, source: impl Into<String>) -> Self {
@@ -449,6 +474,14 @@ pub struct MarkdownHandle<A: 'static> {
 	held:         bool,
 	/// The whole document's definitions.
 	defs:         Rc<Definitions>,
+	/// Source retained for scrolling without asking the host to resend it.
+	source:       Arc<str>,
+	/// The current finite content interval (absent means full rendering).
+	window:       Option<Range<f32>>,
+	/// Source-row preparation and measured heights retained across scrolls.
+	prepared:     window::Prepared,
+	/// Source-byte intervals of the mounted rich-content rows.
+	source_rows:  Vec<(Range<usize>, NodeId)>,
 }
 
 impl<A: 'static> Handle for MarkdownHandle<A> {
@@ -483,19 +516,118 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.images.refresh(ui, &self.hooks);
 	}
 
-	/// Re-renders the document from `source`.
+	/// Changes the finite content interval without changing the source.
+	/// `None` restores full rendering, including every source row.
+	pub fn set_window(&mut self, ui: &mut Ui<A>, window: Option<Range<f32>>) {
+		let measured = self.prepared.measure(ui);
+		let painted = self.prepared.allow_overscan(ui);
+		if self.window == window && !measured && !painted {
+			return;
+		}
+		self.window = window;
+		if self.window.is_some() && self.prepared.is_empty() {
+			self.prepared = window::Prepared::new(&self.source);
+		}
+		self.render(ui);
+	}
+
+	/// The host should schedule another render after the first visible paint
+	/// so the next `set_window` can mount overscan without blocking activation.
+	#[must_use]
+	pub fn window_pending(&self) -> bool {
+		self.window.as_ref().is_some_and(|r| r.end > r.start) && self.prepared.pending()
+	}
+
+	/// Estimated document-local y of a source byte. The host can scroll to
+	/// this position, then call `set_window` to materialize a find match.
+	#[must_use]
+	pub fn source_y(&self, offset: usize) -> f32 {
+		self.prepared.source_y(offset)
+	}
+
+	/// Materializes an offscreen source position and returns the local scroll
+	/// origin. Corrects an estimated jump against the mounted byte interval,
+	/// rather than highlighting an unrelated visible occurrence.
+	pub fn reveal_source(&mut self, ui: &mut Ui<A>, offset: usize, height: f32) -> f32 {
+		if self.window.is_none() {
+			if self.prepared.is_empty() { self.prepared = window::Prepared::new(&self.source); }
+			return self.source_y(offset);
+		}
+		self.prepared.measure(ui);
+		let target = offset.min(self.source.len().saturating_sub(1));
+		let height = height.max(1.0);
+		let mut low = 0.0;
+		let mut high = self.prepared.height().max(height);
+		let mut y = (self.source_y(target) - height * 0.25).max(0.0).min(high);
+		loop {
+			self.set_window(ui, Some(y..y + height));
+			let visible = self.visible_source();
+			if visible.contains(&target) || high - low <= 1.0 { return y; }
+			if !visible.is_empty() && target < visible.start { high = y; }
+			else { low = y; }
+			let next = (low + high) * 0.5;
+			if next == y { return y; }
+			y = next;
+		}
+	}
+
+	/// Source bytes represented by the mounted body window. Full captures
+	/// return the whole source; an empty finite window returns an empty range.
+	#[must_use]
+	pub fn visible_source(&self) -> Range<usize> {
+		if self.window.is_none() { 0..self.source.len() }
+		else { self.prepared.visible_source() }
+	}
+
+	/// The mounted code/list/table row drawing this source byte. Scope a
+	/// find highlight to this element, excluding Copy buttons and headers;
+	/// the returned range lets the host count occurrences within that row.
+	#[must_use]
+	pub fn source_row(&self, offset: usize) -> Option<(Range<usize>, NodeId)> {
+		self.source_rows.iter().find(|(range, _)| range.contains(&offset)).cloned()
+	}
+
+	/// The complete source, never the mounted subset.
+	#[must_use]
+	pub fn source(&self) -> &str {
+		&self.source
+	}
+
+	/// Re-renders the document from `source`, retaining the content window.
 	pub fn set_source(&mut self, ui: &mut Ui<A>, source: &str) {
 		let _span = tracing::trace_span!("markdown_set_source", bytes = source.len()).entered();
+		if self.source.as_ref() != source {
+			self.source = Arc::from(source);
+			self.prepared = if self.window.is_some() {
+				window::Prepared::new(source)
+			} else {
+				window::Prepared::default()
+			};
+		}
+		self.render(ui);
+	}
+
+	/// Rebuilds only the prepared visible rows; all DOM work stays on the UI thread.
+	fn render(&mut self, ui: &mut Ui<A>) {
 		ui.clear_children(self.root);
 		let opts = Options { skip_title: self.skip_title };
-		let doc = stencil_markdown::parse_with(source, &opts, &self.defs);
-		let built = Builder::new(ui, &self.hooks, &mut self.highlights)
-			.streaming(self.streaming)
-			.build(self.root, &doc);
+		let built = if let Some(range) = self.window.clone() {
+			self.prepared.build(
+				ui, self.root, &self.source, &opts, &self.defs, &self.hooks,
+				&mut self.highlights, self.streaming, range,
+			)
+		} else {
+			let doc = stencil_markdown::parse_with(&self.source, &opts, &self.defs);
+			let mut builder = Builder::new(ui, &self.hooks, &mut self.highlights)
+				.streaming(self.streaming);
+			builder.backing = Some(Arc::clone(&self.source));
+			builder.build(self.root, &doc)
+		};
 		self.headings = built.headings;
 		self.figures = built.figures;
 		self.images = built.images;
 		self.held = built.held;
+		self.source_rows = built.source_rows;
 	}
 }
 
@@ -506,6 +638,12 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "md");
 		ui.append(parent, root);
+		let source: Arc<str> = Arc::from(self.source);
+		let prepared = if self.window.is_some() {
+			window::Prepared::new(&source)
+		} else {
+			window::Prepared::default()
+		};
 		let mut handle = MarkdownHandle {
 			root,
 			headings: Vec::new(),
@@ -517,8 +655,12 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 			streaming: self.streaming,
 			held: false,
 			defs: self.defs,
+			source,
+			window: self.window,
+			prepared,
+			source_rows: Vec::new(),
 		};
-		handle.set_source(ui, &self.source);
+		handle.render(ui);
 		handle
 	}
 }
@@ -539,12 +681,20 @@ pub struct Builder<'b, A: 'static> {
 	out:        Built,
 	/// The next highlighted code block.
 	code_index: usize,
+	/// The next source table, including tables with no mounted DOM.
+	table_index: usize,
 	/// The next block of the source map.
 	block:      u32,
 	/// The next run of the current leaf.
 	run:        usize,
 	/// The next task item.
 	task:       u32,
+	/// Finite bounds within the document.
+	window:     Option<Range<f32>>,
+	/// Estimated vertical position of the current block.
+	y:          f32,
+	/// Owned source backing borrowed fence text and Copy callbacks.
+	backing:    Option<Arc<str>>,
 }
 
 impl<'b, A: HasUi> Builder<'b, A> {
@@ -563,9 +713,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			sink: None,
 			out: Built::default(),
 			code_index: 0,
+			table_index: 0,
 			block: 0,
 			run: 0,
 			task: 0,
+			window: None,
+			y: 0.0,
+			backing: None,
 		}
 	}
 
@@ -573,6 +727,14 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	#[must_use]
 	pub const fn streaming(mut self, streaming: bool) -> Self {
 		self.streaming = streaming;
+		self
+	}
+
+	/// Bounds mounting within document-local CSS-pixel coordinates.
+	/// A mapped editor render remains full: its sink owns every caret stop.
+	#[must_use]
+	pub fn window(mut self, window: Range<f32>) -> Self {
+		self.window = Some(window);
 		self
 	}
 
@@ -607,9 +769,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// Takes the next block of the source map (a leaf's runs start being
 	/// consumed); `None` without a sink.
 	fn enter(&mut self) -> Option<u32> {
-		let sink = self.sink.as_ref()?;
 		let index = self.block;
 		self.block += 1;
+		let sink = self.sink.as_ref()?;
 		let span = sink.map.blocks.get(index as usize)?;
 		if span.kind.is_leaf() {
 			self.run = span.runs.start as usize;
@@ -642,9 +804,23 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		}
 	}
 
+	/// Records borrowed source bytes without allocating a source-map tree.
+	fn visible_text(&mut self, text: &str) {
+		if text.is_empty() { return; }
+		let Some(source) = &self.backing else { return; };
+		let Some(start) = (text.as_ptr() as usize).checked_sub(source.as_ptr() as usize) else { return; };
+		let end = start.saturating_add(text.len());
+		if end > source.len() { return; }
+		match &mut self.out.visible_source {
+			Some(range) => { range.start = range.start.min(start); range.end = range.end.max(end); },
+			None => self.out.visible_source = Some(start..end),
+		}
+	}
+
 	/// Appends a text node drawing source text: with a sink, it records the
 	/// text runs it draws (skipping the markers between them).
 	fn source_text(&mut self, parent: NodeId, text: &str) {
+		self.visible_text(text);
 		if text.is_empty() {
 			return;
 		}
@@ -700,6 +876,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// Appends one block; returns its outermost element.
 	fn block(&mut self, parent: NodeId, block: &Block) -> NodeId {
+		let top = self.y;
+		let height = window::block_height(block);
+		if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, height) {
+			self.skip(block);
+			self.y += height;
+			return self.spacer(parent, Tag::Div, height);
+		}
 		let index = self.enter();
 		let el = match block {
 			Block::Heading { level, id, content } => {
@@ -780,6 +963,38 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			Block::Rule => self.el(parent, Tag::Hr, &[]),
 		};
 		self.record(el, index);
+		self.y = top + height;
+		el
+	}
+
+	/// Advances stable block/task ordinals without preparing invisible DOM.
+	fn skip(&mut self, block: &Block) {
+		self.block += 1;
+		match block {
+			Block::List { items, .. } => {
+				for item in items {
+					self.block += 1;
+					self.task += u32::from(item.task.is_some());
+					for block in &item.blocks {
+						self.skip(block);
+					}
+				}
+			},
+			Block::Quote(blocks) | Block::Callout { blocks, .. } => {
+				for block in blocks {
+					self.skip(block);
+				}
+			},
+			Block::Table { .. } => self.table_index += 1,
+			_ => {},
+		}
+	}
+
+	/// A non-selectable estimate for rows that have no mounted body.
+	fn spacer(&mut self, parent: NodeId, tag: Tag, height: f32) -> NodeId {
+		let el = self.el(parent, tag, &["md-window-space"]);
+		self.ui.set_attr(el, "aria-hidden", "true");
+		self.ui.set_style(el, format!("display:block;height:{height}px;margin:0;padding:0;pointer-events:none;user-select:none"));
 		el
 	}
 
@@ -799,7 +1014,24 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		if let Some(n) = first {
 			self.ui.set_attr(list, "start", n.to_string());
 		}
+		let mut gap = 0.0;
 		for (k, item) in (0_u64..).zip(items) {
+			let height = window::item_height(item, shape.tight);
+			let top = self.y;
+			if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, height) {
+				self.block += 1;
+				self.task += u32::from(item.task.is_some());
+				for block in &item.blocks {
+					self.skip(block);
+				}
+				self.y += height;
+				gap += height;
+				continue;
+			}
+			if gap > 0.0 {
+				self.spacer(list, Tag::Div, gap);
+				gap = 0.0;
+			}
 			let index = self.enter();
 			let (li, cb) = match item.task {
 				Some(true) => {
@@ -818,7 +1050,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				None => (self.el(list, Tag::Li, &[]), None),
 			};
 			self.record(li, index);
-			if let Some(n) = first {
+			if let Some(n) = first.or_else(|| (self.window.is_some() && self.sink.is_none()).then_some(start).flatten()) {
 				// stencil-ui numbers markers from 1 and ignores `start`: the
 				// marker text is the item's own `list-style-type` string.
 				self
@@ -852,6 +1084,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			for b in blocks {
 				self.block(t, b);
 			}
+			self.y = top + height;
+		}
+		if gap > 0.0 {
+			self.spacer(list, Tag::Div, gap);
 		}
 		list
 	}
@@ -896,6 +1132,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["tbl"]);
 		let table = self.el(wrap, Tag::Table, &[]);
+		if self.window.is_some() {
+			self.ui.set_attr(table, "data-md-table", self.table_index.to_string());
+		}
+		self.table_index += 1;
 		let thead = self.el(table, Tag::Thead, &[]);
 		let tr = self.el(thead, Tag::Tr, &[]);
 		for (k, content) in head.iter().enumerate() {
@@ -903,7 +1143,20 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			self.content(th, content);
 		}
 		let tbody = self.el(table, Tag::Tbody, &[]);
+		self.y += window::TABLE_HEAD;
+		let mut gap = 0.0;
 		for row in rows {
+			let height = window::table_row_height(row);
+			let top = self.y;
+			self.y += height;
+			if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, height) {
+				gap += height;
+				continue;
+			}
+			if gap > 0.0 {
+				self.table_space(tbody, head.len(), gap);
+				gap = 0.0;
+			}
 			let tr = self.el(tbody, Tag::Tr, &[]);
 			for (k, cell) in row.iter().enumerate() {
 				let td = self.cell(tr, Tag::Td, align.get(k).copied());
@@ -919,7 +1172,19 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				}
 			}
 		}
+		if gap > 0.0 {
+			self.table_space(tbody, head.len(), gap);
+		}
 		wrap
+	}
+
+	/// One spanning empty row, not a cell for every invisible row.
+	fn table_space(&mut self, parent: NodeId, columns: usize, height: f32) {
+		let tr = self.el(parent, Tag::Tr, &["md-window-space"]);
+		self.ui.set_attr(tr, "aria-hidden", "true");
+		let td = self.el(tr, Tag::Td, &[]);
+		self.ui.set_attr(td, "colspan", columns.to_string());
+		self.ui.set_style(td, format!("height:{height}px;padding:0;border:0"));
 	}
 
 	/// A `th`/`td` with the column's `text-align` inline style.
@@ -947,30 +1212,81 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		self.ui.add_class(copy.root, "code-copy");
 		let pre = self.el(wrap, Tag::Pre, &[]);
 		let code = self.el(pre, Tag::Code, &[]);
+		let (full, copied) = if let Some(source) = &self.backing {
+			let start = (text.as_ptr() as usize).checked_sub(source.as_ptr() as usize);
+			if let Some(start) = start.filter(|&start| start + text.len() <= source.len()) {
+				(Arc::clone(source), start..start + text.len())
+			} else {
+				(Arc::from(text), 0..text.len())
+			}
+		} else {
+			(Arc::from(text), 0..text.len())
+		};
+		let finite = self.window.is_some() && self.sink.is_none();
+		let mut targets = Vec::new();
 		let mut lines = Vec::new();
-		for (i, line) in text.split('\n').enumerate() {
-			if i > 0 {
+		let mut gap = 0.0;
+		let mut drawn = false;
+		let mut byte = copied.start;
+		for (row, line) in text.split('\n').enumerate() {
+			let source_line = byte..byte + line.len();
+			byte += line.len() + 1;
+			let top = self.y + window::CODE_HEAD;
+			self.y += window::CODE_LINE;
+			if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, window::CODE_LINE) {
+				gap += window::CODE_LINE;
+				continue;
+			}
+			if gap > 0.0 {
+				self.spacer(code, Tag::Span, gap);
+				gap = 0.0;
+			}
+			if drawn && !finite {
 				if mapped {
 					self.source_text(code, "\n");
 				} else {
 					self.ui.append_text(code, "\n");
 				}
 			}
+			drawn = true;
+			if self.backing.as_ref().is_some_and(|source| Arc::ptr_eq(source, &full)) {
+				match &mut self.out.visible_source {
+					Some(range) => range.end = source_line.end,
+					None => self.out.visible_source = Some(source_line.clone()),
+				}
+			}
 			let span = self.el(code, Tag::Span, &[]);
+			if self.backing.as_ref().is_some_and(|source| Arc::ptr_eq(source, &full)) {
+				self.out.source_rows.push((source_line, span));
+			}
+			if finite {
+				self.ui.set_style(span, format!("display:block;min-height:{}px", window::CODE_LINE));
+			}
 			if mapped {
 				self.source_text(span, line);
 			} else {
 				self.text(span, line);
 			}
 			if !lang.is_empty() {
-				lines.push((span, line.to_owned()));
+				if finite {
+					targets.push((row, span));
+				} else {
+					lines.push((span, line.to_owned()));
+				}
 			}
+		}
+		if gap > 0.0 {
+			self.spacer(code, Tag::Span, gap);
 		}
 		if !lang.is_empty() {
 			if self.code_index == self.highlights.len() {
 				self.highlights.push(highlight::Fill::default());
 			}
-			self.highlights[self.code_index].set(self.ui, Grammar::Name(lang), lines);
+			if finite {
+				self.highlights[self.code_index].set_window(self.ui, Grammar::Name(lang), Arc::clone(&full), copied.clone(), targets);
+			} else {
+				self.highlights[self.code_index].set(self.ui, Grammar::Name(lang), lines);
+			}
 			self.code_index += 1;
 		}
 		let on_copy = self.hooks.on_copy.clone();
@@ -978,7 +1294,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			.ui
 			.on(copy.root, EventKind::Click, move |app: &mut A, _| {
 				let ui = app.ui();
-				let text = ui.text_content(pre);
+				let text = &full[copied.clone()];
 				copy.set_label(ui, "Copied");
 				ui.after(COPIED_MS, move |app: &mut A| {
 					let ui = app.ui();
@@ -987,7 +1303,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					}
 				});
 				if let Some(f) = &on_copy {
-					f(app, &text);
+					f(app, text);
 				}
 			});
 		wrap
@@ -1137,6 +1453,11 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// Inline nodes.
 	fn inlines(&mut self, parent: NodeId, nodes: &[Inline]) {
 		for node in nodes {
+			match node {
+				Inline::Text(t) | Inline::Html(t) | Inline::Code { text: t, .. } | Inline::Math { tex: t, .. } => self.visible_text(t),
+				Inline::Swatch { text, .. } => self.visible_text(text),
+				_ => {},
+			}
 			match node {
 				Inline::Text(t) => match &self.hooks.on_prose {
 					Some(f) if !t.is_empty() && self.sink.is_none() => f(self.ui, parent, t),

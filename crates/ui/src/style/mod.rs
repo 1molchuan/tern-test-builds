@@ -57,11 +57,13 @@ pub use self::inline::{InlineStyle, Style, VarValue};
 use self::{
 	cascade::{CascadeInput, WORDS, cascade},
 	groups::Values,
-	matching::{AncestorDeps, Bloom, Feature, STATES, Subject, element_bounds, matches_any},
+	matching::{
+		AncestorDeps, Bloom, Feature, STATES, Subject, element_bounds, matches_any, push_subject,
+	},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
 use crate::{
-	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Tag, anim,
+	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Nodes, Tag, anim,
 	css::{
 		self, ContentItem, CssWide, DeclValue, FontFamily, GenericFamily, Invalidation, Keyword,
 		Length, LengthContext, Property, PseudoElement, Scheme, Value,
@@ -128,13 +130,18 @@ struct NodeCache {
 	deferred:          bool,
 	/// The omitted pass lost nonlocal cascade or selector invalidation.
 	deferred_full:     bool,
+	/// Descendant invalidation subjects active when a hidden pass omitted
+	/// the descendants (a hover or focus change on the boundary or above):
+	/// on resolution they re-match only the descendants they reach, not the
+	/// whole subtree ([`defer_children`]).
+	deferred_subjects: Vec<(Subject, NodeId)>,
 	/// Sparse descendant dirty paths remain to be consumed on resolution.
 	deferred_dirty:    bool,
 	/// Display under which the children were last resolved, before hiding.
 	deferred_display:  Option<Keyword>,
-	/// A canceled CSS effect must restart on reveal without restyling clean
-	/// siblings or losing a paused/filling effect from the sparse index.
-	restart_animation: bool,
+	/// CSS effects parked (or never started) while hidden resume on reveal,
+	/// without restyling clean siblings ([`deferred_animation`]).
+	resume_animation:  bool,
 	/// Moved out of a deferred subtree: its old parent may have unpublished
 	/// inheritance and selector changes.
 	deferred_move:     bool,
@@ -742,6 +749,8 @@ struct Walk {
 	subjects: Vec<(Subject, NodeId)>,
 	/// The hidden boundary requested by an explicit style read.
 	resolve:  Option<NodeId>,
+	/// An element stopped being `display: none`.
+	revealed: bool,
 }
 
 /// Re-runs the cascade for dirty nodes, starts transitions for changed values
@@ -773,6 +782,12 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 		force: false,
 	};
 	visit(doc, root, pass, &mut walk);
+	// The walk prunes a revealed element's clean subtree, so CSS animations
+	// configured there while hidden start now, sampled by a pass over them.
+	if std::mem::take(&mut walk.revealed) && anim::start_revealed(doc) {
+		visit(doc, root, Pass::default(), &mut walk);
+		walk.revealed = false;
+	}
 	doc.styles.walk = walk;
 	let nodes = &doc.nodes;
 	doc.styles.hidden_roots.retain(|id| nodes.contains_key(*id));
@@ -806,7 +821,10 @@ impl Document {
 	/// This is an opt-in for retained offscreen views, not CSS containment:
 	/// the boundary itself always resolves normally, and revealing it
 	/// resolves its descendants against the current tree, sheets and
-	/// inherited values before layout. Hidden CSS effects are canceled;
+	/// inherited values before layout. Unlike `display: none`, hiding keeps
+	/// the descendants' CSS transitions and animations: their timelines go
+	/// on unsampled, so a hidden view costs no frames, and revealing resumes
+	/// them where the timeline is (a finished entrance stays finished).
 	/// WAAPI effects keep advancing and are sampled again on resolution.
 	///
 	/// While hidden, `node().style` below this boundary is a last-resolved
@@ -882,10 +900,10 @@ fn request_resolution(doc: &mut Document, node: NodeId) {
 }
 
 /// Whether an opted-in hidden ancestor excludes `node` from rendering.
-pub(crate) fn hidden_boundary(doc: &Document, node: NodeId) -> bool {
-	let mut at = doc.nodes[node].parent;
+pub(crate) fn hidden_boundary(nodes: &Nodes, node: NodeId) -> bool {
+	let mut at = nodes[node].parent;
 	while let Some(id) = at {
-		let n = &doc.nodes[id];
+		let n = &nodes[id];
 		if n.style.cache.defer_hidden && n.style.computed.is(Property::Display, Keyword::None) {
 			return true;
 		}
@@ -928,9 +946,10 @@ fn only_display(doc: &Document, change: Change) -> bool {
 }
 
 /// Records sparse animation work beneath an omitted boundary, without
-/// scheduling a visible ancestor pass. The CSS effect restarts on reveal.
+/// scheduling a visible ancestor pass: on reveal the node's CSS effects
+/// resume where the timeline is, and the ones never started start.
 pub(crate) fn deferred_animation(doc: &mut Document, node: NodeId) {
-	doc.nodes[node].style.cache.restart_animation = true;
+	doc.nodes[node].style.cache.resume_animation = true;
 	doc.nodes[node].dirty.insert(Dirty::ANIMATED);
 	let mut at = doc.nodes[node].parent;
 	while let Some(id) = at {
@@ -945,7 +964,9 @@ pub(crate) fn deferred_animation(doc: &mut Document, node: NodeId) {
 }
 
 /// Omits hidden children without discarding sparse dirty paths or promoting
-/// a display-only hide/show into a full subtree cascade.
+/// a display-only hide/show into a full subtree cascade. Active descendant
+/// invalidation subjects (a hidden pane losing `:hover`) are kept for the
+/// reveal, which re-matches only what they reach.
 fn defer_children(
 	doc: &mut Document,
 	node: NodeId,
@@ -967,6 +988,14 @@ fn defer_children(
 	cache.deferred = has_children;
 	cache.deferred_full |= plan.full;
 	cache.deferred_dirty |= plan.dirty;
+	if cache.deferred_full {
+		// The full replay re-matches everything the subjects reach.
+		cache.deferred_subjects.clear();
+	} else if has_children {
+		for (subject, root) in &walk.subjects {
+			push_subject(&mut cache.deferred_subjects, subject, *root);
+		}
+	}
 	walk.subjects.truncate(subjects);
 	clear_style_flags(doc, node);
 	true
@@ -980,7 +1009,7 @@ fn clear_style_flags(doc: &mut Document, node: NodeId) {
 	dirty.remove(Dirty::ANIMATED);
 	dirty.remove(Dirty::CASCADE);
 	doc.nodes[node].style.cache.deferred_move = false;
-	doc.nodes[node].style.cache.restart_animation = false;
+	doc.nodes[node].style.cache.resume_animation = false;
 }
 
 /// SVG presentation attributes and the longhands they set, as hints. Values
@@ -1159,8 +1188,8 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 	}
 	let flags = n.dirty;
 	let display_before = n.style.computed.keyword(Property::Display);
-	let restart_animation = n.style.cache.restart_animation;
-	if restart_animation {
+	let resume_animation = n.style.cache.resume_animation;
+	if resume_animation {
 		pass.fresh = true;
 	}
 	if n.is_text() {
@@ -1252,7 +1281,7 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 		if !walk.subjects.is_empty() && n.pseudo.is_none() {
 			let subjects = walk.subjects.len();
 			let deferred = DeferredPlan {
-				full:    !walk.subjects.is_empty(),
+				full:    false,
 				dirty:   flags.contains(Dirty::DESCENDANT),
 				display: display_before,
 			};
@@ -1389,12 +1418,14 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 			anim::style_changed(doc, node, None, &base);
 		}
 		doc.nodes[node].style.cache.own_vars = own_vars;
-	} else if restart_animation {
+	} else if resume_animation {
 		let base = Rc::clone(&doc.nodes[node].style.base);
 		anim::style_changed(doc, node, None, &base);
 	}
 	let mut change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
 	doc.nodes[node].style.cache.styled = true;
+	walk.revealed |= display_before == Some(Keyword::None)
+		&& !doc.nodes[node].style.computed.is(Property::Display, Keyword::None);
 
 	if need_cascade || change.inherit || style_dirty || rematch {
 		update_pseudo_styles(doc, node);
@@ -1402,10 +1433,7 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 	}
 
 	let deferred = DeferredPlan {
-		full:    pass.full
-			|| rematch_children
-			|| !walk.subjects.is_empty()
-			|| (change.inherit && !only_display(doc, change)),
+		full:    pass.full || rematch_children || (change.inherit && !only_display(doc, change)),
 		dirty:   flags.contains(Dirty::DESCENDANT),
 		display: display_before,
 	};
@@ -1417,6 +1445,7 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 	let replay = std::mem::take(&mut cache.deferred);
 	let replay_full = std::mem::take(&mut cache.deferred_full);
 	let replay_dirty = std::mem::take(&mut cache.deferred_dirty);
+	let replay_subjects = std::mem::take(&mut cache.deferred_subjects);
 	let previous_display = cache.deferred_display.take();
 	if replay && !replay_full && previous_display == display && only_display(doc, change) {
 		// None was never published below this boundary. Restoring the same
@@ -1430,6 +1459,10 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 	}
 	if replay_dirty {
 		doc.nodes[node].dirty.insert(Dirty::DESCENDANT);
+	}
+	// Left with this element by `visit_children`, as its own subjects are.
+	for (subject, root) in &replay_subjects {
+		push_subject(&mut walk.subjects, subject, *root);
 	}
 
 	// `:first-child` / `:last-child` invalidation.

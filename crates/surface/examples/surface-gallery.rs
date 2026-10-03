@@ -16,7 +16,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::Digest as _;
 use stencil_kit::Theme;
-use stencil_surface::{Chat, Env, Hosts, View};
+use stencil_surface::{Chat, Env, Hosts, View, Viewport};
 use stencil_term::{Config, Screen};
 use stencil_ui::{HasUi, Tag, Ui, color::Rgba8, gfx};
 
@@ -105,7 +105,7 @@ fn main() {
 				font: FONT,
 				cell: CELL,
 				now,
-				viewport: None,
+				viewport: Viewport::All,
 				visible: true,
 				sized_headings: false,
 				split_diffs: false,

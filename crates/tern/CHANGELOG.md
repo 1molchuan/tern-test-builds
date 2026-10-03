@@ -12,6 +12,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Implemented viewport virtualization for large-scale content rendering to improve UI responsiveness and reduce memory usage for long documents and data sets
 - Added history navigation to Carly using arrow keys to recall previous questions
 - Added Carly, a personal assistant (⇧⌘Space, or Ask Carly… in the palette): a liquid glass pill in Siri's shape at the window's top right that knows which block you were on. Like Siri, your question stays in the pill, the microphone turns into a spinner while she thinks and the card under it shows only her last answer; Esc, or the × on the pill's corner, closes her, and she stays above web pages. She runs on your omp (the `@smol` model by default, Settings › Carly) and acts in Tern: she lists your tabs and blocks, reads a terminal's screen, a file or a page, types into terminals and waits for the command's output, switches tabs and blocks, opens links and files, starts terminals and runs Tern's commands. She remembers in Markdown files you can edit (Settings › Carly › Open memory), and her heartbeat goes through `HEARTBEAT.md` every 30 minutes and speaks up only when something needs you. The microphone talks to her out loud through omp's realtime voice (needs an omp with RPC live mode, signed in to ChatGPT)
 - Added profile inversion view to display flame graphs bottom‑up

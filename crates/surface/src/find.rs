@@ -140,6 +140,14 @@ pub(crate) fn set<A: 'static>(ui: &mut Ui<A>, st: &mut State, hit: Option<Hit>) 
 		return;
 	}
 	if let Some(mut old) = st.hit.take() {
+		if let Some(m) = st.nodes.get_mut(&old.hit.id) {
+			match m.kind {
+				stencil_term::Kind::Md => kinds::md::clear_hit::<A>(m),
+				stencil_term::Kind::Code => kinds::code::clear_hit(m),
+				_ => {},
+			}
+		}
+		st.dirty = true;
 		old.unmark(ui);
 		if let Some(layer) = old.layer {
 			ui.remove(layer);
@@ -235,6 +243,21 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		found.boxes.clear();
 		return found.unmark(cx.ui);
 	};
+	let prepared = if cx.env.viewport != crate::Viewport::All {
+		found.hit.occurrence.as_ref().and_then(|(query, nth)| {
+			let node = cx.doc().get(&found.hit.id)?;
+			let mut mounted = cx.st.nodes.remove(&found.hit.id)?;
+			let target = match mounted.kind {
+				stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mut mounted, query, *nth),
+				stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth),
+				_ => None,
+			};
+			cx.st.nodes.insert(found.hit.id.clone(), mounted);
+			target
+		})
+	} else {
+		None
+	};
 	let origin = cx.ui.rect(main);
 	let r = cx.ui.rect(el);
 	let drawn = (el, subtree, [r.x - origin.x, r.y - origin.y, r.w, r.h]);
@@ -246,7 +269,10 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		.hit
 		.occurrence
 		.as_ref()
-		.map(|(query, nth)| occurrence(cx.ui, el, query, *nth))
+		.map(|(query, nth)| {
+			let (target, nth) = prepared.unwrap_or((el, *nth));
+			occurrence(cx.ui, target, query, nth)
+		})
 		.unwrap_or_default();
 	let local = |b: gfx::Rect| gfx::Rect::new(b.x - origin.x, b.y - origin.y, b.w, b.h);
 	found.unmark(cx.ui);

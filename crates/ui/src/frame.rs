@@ -140,6 +140,11 @@ impl Document {
 		self.styles.dirty || self.layout.dirty
 	}
 
+	/// Completed display-list builds; content preparers use this to defer invisible work.
+	pub const fn painted_frames(&self) -> u64 {
+		self.paint.frame
+	}
+
 	/// Whether the display list [`Self::scene`] built last no longer shows
 	/// the document: paint, style or layout work is pending, a screen
 	/// transition plays (each frame draws its next step) or a capture waits

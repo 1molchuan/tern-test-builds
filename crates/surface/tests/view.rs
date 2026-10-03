@@ -2,7 +2,7 @@
 //! `stencil-term` screen and are drawn into a `stencil-ui` document.
 
 use serde_json::{Value, json};
-use stencil_surface::{Chat, EditOp, Env, Hosts, Output, View, view::DESIGN_FONT};
+use stencil_surface::{Chat, EditOp, Env, Hosts, Output, View, Viewport, view::DESIGN_FONT};
 use stencil_term::{Config, Screen};
 use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
@@ -106,7 +106,7 @@ impl Pane {
 			font: DESIGN_FONT,
 			cell: self.cell,
 			now: self.now,
-			viewport,
+			viewport: viewport.map_or(Viewport::All, |(top, bottom)| Viewport::Range { top, bottom }),
 			visible: true,
 			sized_headings: false,
 			split_diffs: false,
@@ -1925,6 +1925,139 @@ fn ids_and_heads_beside_a_long_command_show_whole() {
 			.map_or(0.0, |i| i.paragraph.max_content);
 		assert!(needed <= shown, "{:?} needs {needed}px in {shown}px", ui.text_content(cell));
 	}
+}
+
+/// The first data window, before any fitter can replace an eager cold DOM.
+fn sync_data_cold(pane: &mut Pane, viewport: Viewport) {
+	let surface = pane.screen.surfaces().live().expect("live surface");
+	let env = Env {
+		surfaces: pane.screen.surfaces(),
+		dark: false,
+		reduce_motion: true,
+		program_colors: false,
+		font: DESIGN_FONT,
+		cell: pane.cell,
+		now: pane.now,
+		viewport,
+		visible: true,
+		sized_headings: false,
+		split_diffs: false,
+		fold_work: false,
+		chat: pane.chat,
+		focused: true,
+		caption: "",
+		native_editing: true,
+		markdown_composer: false,
+		plain_links: false,
+	};
+	pane.view.sync(&mut pane.app.ui, surface, &env);
+	pane.app.ui.flush();
+}
+
+fn attached_data_rows(pane: &Pane, class: &str) -> Vec<NodeId> {
+	pane.app.ui.nodes.iter().filter_map(|(id, _)| {
+		(pane.app.ui.is_attached(id) && pane.app.ui.has_class(id, class)
+			&& !pane.app.ui.has_class(id, "head")).then_some(id)
+	}).collect()
+}
+
+#[test]
+fn a_cold_table_mounts_only_its_window_and_scrolls_to_real_late_cells() {
+	let mut pane = Pane::new();
+	let rows: Vec<_> = (0..10_050).map(|i| json!({
+		"id": format!("r{i}"),
+		"cells": {"name": format!("row {i}"), "use": {"meter": {"value": 0.5}}},
+	})).collect();
+	let cols = json!([{"id": "name", "head": "Name", "grow": 1}, {"id": "use", "head": "Use"}]);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "table", "k": "table", "p": {"cols": cols, "rows": rows}},
+	]}]]));
+	sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
+	assert!(attached_data_rows(&pane, "sf-tbl-row").len() <= 14, "cold DOM mounts no invisible overscan before paint");
+	pane.sync(Some((0.0, 300.0)));
+	let table = pane.el("table").expect("table");
+	let height = pane.app.ui.box_size(table)[1];
+	pane.sync(Some((height - 200.0, height)));
+	let rows = attached_data_rows(&pane, "sf-tbl-row");
+	assert!(rows.len() < 40);
+	let last = rows.iter().copied().find(|&row| {
+		pane.app.ui.attr(row, "data-key").and_then(|v| v.text()).is_some_and(|id| id == "r10049")
+	}).expect("last raw row becomes a real row");
+	assert!(pane.app.ui.text_content(last).contains("row 10049"));
+	assert!(pane.app.ui.query_all(".sf-tbl-c .sf-meter[aria-valuenow=\"50\"]").expect("meters").len() > 0);
+	// A streamed replacement invalidates raw row indices and column widths;
+	// explicit capture renders the complete replacement, not the old window.
+	let replacement: Vec<_> = (0..80).map(|i| json!({"id": format!("new{i}"), "cells": {"name": format!("new {i}")}})).collect();
+	pane.frame(json!([["set", "table", {"cols": cols, "rows": replacement}]]));
+	pane.sync(None);
+	assert_eq!(attached_data_rows(&pane, "sf-tbl-row").len(), 80);
+	assert!(pane.app.ui.text_content(table).contains("new 79"));
+}
+
+#[test]
+fn a_cold_tree_expands_a_large_branch_without_mounting_its_invisible_labels() {
+	let mut pane = Pane::new();
+	let children: Vec<_> = (0..10_050).map(|i| json!({"id": format!("n{i}"), "label": format!("leaf {i}")})).collect();
+	let nodes = json!([{"id": "root", "label": "Root", "open": false, "children": children}]);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "tree", "k": "tree", "p": {"nodes": nodes}},
+	]}]]));
+	sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
+	assert_eq!(attached_data_rows(&pane, "sf-tree-node").len(), 1, "closed children never cold-mount");
+	let root = pane.app.ui.query_all(".sf-tree-tw[data-key=\"root\"]").expect("root disclosure")[0];
+	pane.click(root);
+	pane.sync(Some((0.0, 300.0)));
+	assert!(attached_data_rows(&pane, "sf-tree-node").len() < 40);
+	let tree = pane.el("tree").expect("tree");
+	let height = pane.app.ui.box_size(tree)[1];
+	pane.sync(Some((height - 200.0, height)));
+	assert!(attached_data_rows(&pane, "sf-tree-node").len() < 40);
+	assert!(pane.app.ui.text_content(tree).contains("leaf 10049"));
+	let leaf = attached_data_rows(&pane, "sf-tree-node").into_iter().find(|&el| {
+		pane.app.ui.text_content(el) == "leaf 10049"
+	}).expect("late leaf");
+	assert_eq!(pane.app.ui.attr(leaf, "aria-level").and_then(|v| v.text()).as_deref(), Some("2"));
+	assert_eq!(pane.app.ui.attr(leaf, "aria-posinset").and_then(|v| v.text()).as_deref(), Some("10050"));
+	// Leaving and returning to the disclosure preserves a local expansion.
+	pane.sync(Some((0.0, 300.0)));
+	let root = pane.app.ui.query_all(".sf-tree-tw[data-key=\"root\"]").expect("root disclosure")[0];
+	let root_item = pane.app.ui.closest(root, ".sf-tree-node").expect("root item");
+	assert_eq!(pane.app.ui.attr(root_item, "aria-expanded").and_then(|v| v.text()).as_deref(), Some("true"));
+	pane.click(root);
+	pane.sync(Some((0.0, 300.0)));
+	assert_eq!(attached_data_rows(&pane, "sf-tree-node").len(), 1);
+	assert!(pane.view.take().iter().any(|out| matches!(out, Output::Event(ev) if ev["ev"] == "toggle" && ev["collapsed"] == true)));
+	let children: Vec<_> = (0..25).map(|i| json!({"id": format!("full{i}"), "label": format!("full {i}")})).collect();
+	pane.frame(json!([["set", "tree", {"nodes": [{"id": "root", "label": "Root", "open": false, "children": children}]}]]));
+	pane.sync(None);
+	assert_eq!(attached_data_rows(&pane, "sf-tree-node").len(), 26, "full capture retains the nested shut descendants");
+}
+
+#[test]
+fn a_cold_wrapping_kv_window_keeps_late_values_and_full_capture() {
+	let mut pane = Pane::new();
+	let items: Vec<_> = (0..10_050).map(|i| json!({"k": format!("key{i}"), "v": format!("value {i}\nsecond line")})).collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "kv", "k": "kv", "p": {"items": items}},
+	]}]]));
+	sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
+	assert!(attached_data_rows(&pane, "sf-kv-item").len() <= 9, "wrapping rows mount no invisible overscan before paint");
+	pane.sync(Some((0.0, 300.0)));
+	let kv = pane.el("kv").expect("kv");
+	let height = pane.app.ui.box_size(kv)[1];
+	pane.sync(Some((height - 150.0, height)));
+	assert!(attached_data_rows(&pane, "sf-kv-item").len() < 40);
+	assert!(pane.app.ui.text_content(kv).contains("value 10049"));
+	pane.app.ui.set_viewport(220.0, 600.0, 1.0);
+	pane.sync(Some((0.0, 300.0)));
+	assert!(attached_data_rows(&pane, "sf-kv-item").len() < 40, "rewrapping stays bounded");
+	let height = pane.app.ui.box_size(kv)[1];
+	pane.sync(Some((height - 150.0, height)));
+	assert!(pane.app.ui.text_content(kv).contains("value 10049"), "resize retains real late values");
+	pane.frame(json!([["set", "kv", {"items": [{"k": "one", "v": "a\nb"}, {"k": "two", "v": "c"}]}]]));
+	pane.sync(None);
+	assert_eq!(attached_data_rows(&pane, "sf-kv-item").len(), 2);
+	assert!(pane.app.ui.text_content(kv).contains("a\nb"));
 }
 
 #[test]

@@ -131,6 +131,28 @@ pub struct Hosts {
 	pub layer: NodeId,
 }
 
+/// Content requested by a host, including a bounded window before first layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Viewport {
+	/// Render the complete document, for standalone full-content captures.
+	#[default]
+	All,
+	/// Keep only estimated extents while this transcript block is offscreen.
+	Hidden,
+	/// A measured interval in pixels from `main`'s top.
+	Range {
+		/// First visible pixel.
+		top: f32,
+		/// End of the visible interval.
+		bottom: f32,
+	},
+	/// Bootstrap the followed tail before the block has a layout box.
+	Tail {
+		/// Available height in window pixels.
+		height: f32,
+	},
+}
+
 /// Host state for one [`View::sync`] or [`View::fit`].
 #[derive(Clone, Copy)]
 pub struct Env<'a> {
@@ -150,9 +172,8 @@ pub struct Env<'a> {
 	pub cell:              (f32, f32),
 	/// Document time (ms, `ui.now`).
 	pub now:               f64,
-	/// The visible `[top, bottom)` of `main` in its own px, or `None` to
-	/// mount everything.
-	pub viewport:          Option<(f32, f32)>,
+	/// The visible part of `main`; unknown first-layout bounds stay finite.
+	pub viewport:          Viewport,
 	/// Whether the pane is shown (motion pauses when not).
 	pub visible:           bool,
 	/// Tern's "Markdown headings" setting: `md` headings scale with their
@@ -531,7 +552,7 @@ pub struct State {
 	/// `main`'s width its extents were last taken at ([`respace`]).
 	flow:              f32,
 	/// The host viewport at the last fit.
-	viewport:          Option<(f32, f32)>,
+	viewport:          Viewport,
 	/// The host viewport this sync or fit took ([`State::sight`]).
 	sight:             Option<Sight>,
 	/// `main`: spacers above and below the mounted window.
@@ -726,15 +747,31 @@ impl State {
 	/// Takes the host's `viewport` over `main` for this sync or fit, with
 	/// the spot at its top on the ruler the host placed it by: call before
 	/// the pass changes any extent.
-	fn set_sight(&mut self, viewport: Option<(f32, f32)>) {
-		self.sight = viewport.map(|px| Sight { px, spot: self.window.ruler.spot(f64::from(px.0)) });
+	fn set_sight(&mut self, viewport: Viewport) {
+		self.sight = match viewport {
+			Viewport::All => None,
+			Viewport::Hidden => Some(Sight::Hidden),
+			Viewport::Tail { height } => Some(Sight::Tail { height }),
+			Viewport::Range { top, bottom } => Some(Sight::Range {
+				px: (top, bottom),
+				spot: self.window.ruler.spot(f64::from(top)),
+			}),
+		};
 	}
 
 	/// The viewport over `main` as its blocks are now: the host's, moved
 	/// with the spot at its top as blocks settle to new heights during the
 	/// pass, as the host's next layout moves it.
 	fn sight(&self) -> Option<(f32, f32)> {
-		let Sight { px: (top, bottom), spot } = self.sight?;
+		let (top, bottom, spot) = match self.sight? {
+			Sight::Hidden => return Some((0.0, 0.0)),
+			Sight::Tail { height } => {
+				let total = self.window.ruler.top
+					+ self.window.ruler.children.iter().map(|child| child.px).sum::<f32>();
+				return Some(((total - height).max(0.0), total.max(height)));
+			},
+			Sight::Range { px: (top, bottom), spot } => (top, bottom, spot),
+		};
 		let Some(at) = spot.and_then(|s| self.window.ruler.y(s)) else {
 			return Some((top, bottom));
 		};
@@ -770,7 +807,7 @@ impl State {
 	}
 
 	/// Registers node `id`'s fit to run `when` ([`FitWhen`]).
-	fn fitter(&mut self, id: &str, when: FitWhen) {
+	pub(crate) fn fitter(&mut self, id: &str, when: FitWhen) {
 		match self.fitters.get_mut(id) {
 			Some(old) => *old = when,
 			None => {
@@ -782,12 +819,13 @@ impl State {
 
 /// The host's viewport over `main` as one sync or fit took it.
 #[derive(Clone, Copy)]
-struct Sight {
-	/// Its top and bottom (px).
-	px:   (f32, f32),
-	/// The spot at its top on the ruler as the host laid it out; `None`
-	/// beside `main`'s blocks.
-	spot: Option<Spot>,
+enum Sight {
+	Hidden,
+	Tail { height: f32 },
+	Range {
+		px: (f32, f32),
+		spot: Option<Spot>,
+	},
 }
 
 /// A prompt as [`View::marks`] last reported it.
@@ -895,6 +933,8 @@ pub struct Cx<'a, A: 'static> {
 	pub env:     &'a Env<'a>,
 	/// The surface drawn.
 	pub surface: &'a Surface,
+	/// Estimated top of the node being mounted in `main`, before layout.
+	pub(crate) origin: Option<f32>,
 }
 
 impl<'a, A: HasUi> Cx<'a, A> {
@@ -962,11 +1002,18 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	pub fn visible_part(&self, el: NodeId) -> Option<(f32, f32)> {
 		let (top, bottom) = self.st.sight()?;
 		let main = self.st.regions[0];
-		if !self.ui.ancestors(el).any(|a| a == main) {
+		if !self.ui.ancestors(el).any(|a| a == main) && self.origin.is_none() {
 			return None;
 		}
+		if self.env.viewport == Viewport::Hidden {
+			return Some((0.0, 0.0));
+		}
+		if !self.ui.node(el).layout.has_box {
+			let origin = self.origin.unwrap_or(0.0);
+			return Some(((top - origin).max(0.0), (bottom - origin).max(0.0)));
+		}
 		let (r, m) = (client_rect(self.ui, el), client_rect(self.ui, main));
-		let y = r.y - m.y;
+		let y = r.y - m.y + self.ui.node(main).scroll[1];
 		Some(((top - y).clamp(0.0, r.h), (bottom - y).clamp(0.0, r.h)))
 	}
 
@@ -1046,7 +1093,7 @@ impl View {
 			fitters: FxHashMap::default(),
 			widths: [0.0; 3],
 			flow: 0.0,
-			viewport: None,
+			viewport: Viewport::All,
 			sight: None,
 			pads,
 			heights: FxHashMap::default(),
@@ -1196,7 +1243,7 @@ impl View {
 				ui.toggle_class(el, chat.class(), !block && chat == env.chat);
 			}
 		}
-		let mut cx = Cx { ui, st, rc: &rc, env, surface };
+		let mut cx = Cx { ui, st, rc: &rc, env, surface, origin: None };
 		resolve_acts(&mut cx);
 		cx.st.set_sight(env.viewport);
 		if cx.st.force {
@@ -1271,7 +1318,7 @@ impl View {
 		let st = &mut *guard;
 		// A host fitting outside its frame lays out first.
 		ui.flush();
-		let mut cx = Cx { ui, st, rc: &rc, env, surface };
+		let mut cx = Cx { ui, st, rc: &rc, env, surface, origin: None };
 		measure_fold(&mut cx);
 		cx.st.set_sight(env.viewport);
 		let reflow = respace(&mut cx);
@@ -2192,7 +2239,7 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 	order.clear();
 	let mut decor = false;
 	let mut changed = stale;
-	if cx.env.viewport.is_some() && windowed(cx, node, reflow, &mut decor) {
+	if cx.env.viewport != Viewport::All && windowed(cx, node, reflow, &mut decor) {
 		changed |= sync_window(cx, node, &mut m, &mut order);
 		if order != cx.st.window.order {
 			place(cx.ui, el, &order);
@@ -2205,7 +2252,7 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 				cx.ui.detach(pad);
 			}
 		}
-		if cx.env.viewport.is_none() {
+		if cx.env.viewport == Viewport::All {
 			cx.st.window.version = u64::MAX;
 		}
 		cx.st.window.first = 0;
@@ -2278,6 +2325,7 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 	let doc = cx.doc();
 	let ids = node.children();
 	let width = cx.ui.node(cx.st.regions[0]).layout.width;
+	let width = if width > 0.0 { width } else { cx.ui.viewport[0] };
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a column count")]
 	let cols = if width > 0.0 && cx.env.cell.0 > 0.0 {
 		((width / cx.env.cell.0) as usize).max(ESTIMATE_COLS)
@@ -2287,7 +2335,9 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 	let st = &mut *cx.st;
 	// Counts the rows of `block` when unmeasured and changed since counted.
 	let guess = |st: &mut State, id: &str, block: &Node| {
-		if !st.heights.contains_key(id) && st.guesses.get(id).is_none_or(|g| g.0 != block.subtree()) {
+		if !st.heights.contains_key(id)
+			&& st.guesses.get(id).is_none_or(|g| g.0 != block.subtree() || g.1 != cols)
+		{
 			let rows = content_rows(doc, block, cols);
 			st.guesses
 				.insert(id.to_owned(), (block.subtree(), cols, rows));
@@ -2348,13 +2398,14 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 	}
 	st.window.subtree = node.subtree();
 	let total: f32 = st.window.ruler.children.iter().map(|e| e.px).sum();
-	ids.len() > VIRTUAL_MIN || total > st.line * VIRTUAL_LINES
+	cx.env.viewport == Viewport::Hidden
+		|| ids.len() > VIRTUAL_MIN || total > st.line * VIRTUAL_LINES
 }
 
 /// The rows `block`'s content takes wrapped at `cols` columns, roughly: the
 /// text, terminal lines and diff lines of its subtree.
 #[expect(clippy::cast_precision_loss, reason = "a row count")]
-fn content_rows(doc: &Document, block: &Node, cols: usize) -> f32 {
+pub(crate) fn content_rows(doc: &Document, block: &Node, cols: usize) -> f32 {
 	let mut rows = Wrapped { cols, rows: 0, col: 0 };
 	let mut stack = vec![block];
 	while let Some(node) = stack.pop() {
@@ -2506,7 +2557,11 @@ fn sync_window<A: HasUi>(
 	let viewport = cx.st.sight().unwrap_or((0.0, f32::MAX));
 	let gap = cx.st.spacing.0;
 	let ids = node.children();
-	let Bands { need, keep, hold } = cx.st.bands(viewport);
+	let Bands { need, keep, hold } = if cx.env.viewport == Viewport::Hidden {
+		Bands { need: (0, 0), keep: (0, 0), hold: (0, 0) }
+	} else {
+		cx.st.bands(viewport)
+	};
 	let (first, last) = match held(ids, cx.st.window.first, &m.kids) {
 		Some((f, l)) if f <= need.0 && need.1 <= l && hold.0 <= f && l <= hold.1 => (f, l),
 		Some((f, l)) if f <= need.1 && need.0 <= l => {
@@ -2540,7 +2595,9 @@ fn sync_window<A: HasUi>(
 	if above > 0.0 {
 		order.push(pad_top);
 	}
-	for id in window {
+	let mut top = cx.st.window.ruler.top + above;
+	for (index, id) in window.iter().enumerate() {
+		let origin = std::mem::replace(&mut cx.origin, Some(top));
 		// A block `main` already listed at the last pick scrolls back into
 		// the window rather than arriving: `.sf-back` skips its arrival
 		// animations, which would fade in every block a scroll remounts.
@@ -2551,6 +2608,8 @@ fn sync_window<A: HasUi>(
 			}
 			order.push(el);
 		}
+		cx.origin = origin;
+		top += cx.st.window.ruler.children[first + index].px;
 	}
 	if cx.st.window.listed_at != node.version() {
 		cx.st.window.listed_at = node.version();
@@ -2583,7 +2642,7 @@ fn sync_window<A: HasUi>(
 /// the view's own `.sf-deco` elements (the work fold's heads, placed after).
 /// Elements move as by [`stencil_ui::Document::lift`]: one placed again by
 /// the next update, here or under another slot, keeps its motion.
-fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
+pub(crate) fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 	let mut cur: Vec<NodeId> = ui
 		.children(slot)
 		.iter()
@@ -2612,13 +2671,32 @@ fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 
 /// Reconciles `node`'s children into `slot`.
 fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: NodeId) {
+	if crate::flow::reconcile(cx, node, m, slot) {
+		return;
+	}
 	let ids = node.children();
 	for old in std::mem::take(&mut m.kids) {
 		if !ids.iter().any(|id| **id == *old) {
 			release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
 		}
 	}
-	m.kids = cx.place_children(slot, ids);
+	if node.id() == "main" && cx.env.viewport != Viewport::All {
+		let mut top = cx.st.window.ruler.top;
+		let mut order = Vec::with_capacity(ids.len());
+		m.kids.clear();
+		for (index, id) in ids.iter().enumerate() {
+			let origin = std::mem::replace(&mut cx.origin, Some(top));
+			if let Some(el) = cx.child(id) {
+				order.push(el);
+				m.kids.push(id.to_string());
+			}
+			cx.origin = origin;
+			top += cx.st.window.ruler.children.get(index).map_or(cx.st.line, |child| child.px);
+		}
+		place(cx.ui, slot, &order);
+	} else {
+		m.kids = cx.place_children(slot, ids);
+	}
 }
 
 impl Mounted {
@@ -2696,7 +2774,7 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 				// included; an empty one that grows is a spacer and stays.
 				let spacer =
 					m.kids.is_empty() && Props(node.props()).num("grow").is_some_and(|g| g > 0.0);
-				let void = !spacer
+				let void = !spacer && !crate::flow::active(&m)
 					&& m.kids.iter().all(|kid| {
 						cx.st.nodes.get(kid).is_none_or(|k| {
 							cx.ui.has_class(k.el, "sf-void") || cx.ui.has_class(k.el, "sf-hidden")
@@ -2744,7 +2822,13 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 /// when that parent already drew it in this sync, else lifted out and kept
 /// in [`State::orphans`] for that parent ([`sweep_orphans`] drops it if
 /// none draws it).
-fn release<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &str, from: &str) {
+pub(crate) fn release<A: 'static>(
+	ui: &mut Ui<A>,
+	st: &mut State,
+	doc: &Document,
+	id: &str,
+	from: &str,
+) {
 	let moved = doc.get(id).is_some_and(|node| node.parent() != Some(from));
 	if !moved {
 		drop_node(ui, st, doc, id);
@@ -3249,6 +3333,9 @@ fn with_mounted<A: HasUi>(
 		return;
 	};
 	f(cx, node, &mut m);
+	if let Some(when) = m.fit {
+		cx.st.fitter(id, when);
+	}
 	cx.st.nodes.insert(id.to_owned(), m);
 }
 

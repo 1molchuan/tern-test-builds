@@ -27,18 +27,20 @@
 use std::{
 	borrow::Cow,
 	cell::RefCell,
+	ops::Range,
 	rc::{Rc, Weak},
 };
 
 use stencil_kit::{MarkdownHandle, MarkdownView};
 use stencil_markdown::{Block, Definitions, Options};
 use stencil_term::Node;
-use stencil_ui::{Component, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, css::Property};
 
 use crate::{
 	props::Props,
 	text::{self, Span},
-	view::{CopiedTable, Cx, MarkdownAt, Mounted, Output, Pass, State},
+	view::{CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State},
+	virtualize::Window,
 };
 
 /// The `marks` spans a view's prose draws, shared with its chunks' views.
@@ -48,8 +50,12 @@ pub type Marks = Rc<RefCell<Vec<Span>>>;
 struct Chunk<A: 'static> {
 	/// Its source.
 	src:  String,
-	/// Its view.
-	view: MarkdownHandle<A>,
+	/// Byte position in the complete Markdown source.
+	start: usize,
+	/// Its view, only while near the viewport.
+	view: Option<MarkdownHandle<A>>,
+	/// Tokens or definitions changed while it was outside the window.
+	dirty: bool,
 }
 
 /// A drawn `md` node.
@@ -64,6 +70,14 @@ struct MdState<A: 'static> {
 	marks:  Marks,
 	/// The source's link reference definitions, shared by the chunks.
 	defs:   Rc<Definitions>,
+	/// Chunk extents and their finite viewport.
+	window: Window,
+	pads: Option<[NodeId; 2]>,
+	first_paint: Option<u64>,
+	/// An explicit source occurrence materialized for find.
+	hit: Option<usize>,
+	/// Geometry used by unmounted estimates.
+	geometry: (f32, f32),
 }
 
 impl<A: 'static> Default for MdState<A> {
@@ -74,8 +88,29 @@ impl<A: 'static> Default for MdState<A> {
 			stream: false,
 			marks:  Marks::default(),
 			defs:   Rc::default(),
+			window: Window::default(),
+			pads: None,
+			first_paint: None,
+			hit: None,
+			geometry: (0.0, 0.0),
 		}
 	}
+}
+
+/// Source and host context for one retained Markdown chunk.
+pub(crate) struct Content<'a> {
+	/// The complete source chunk.
+	pub source: &'a str,
+	/// An unfinished streamed chunk.
+	pub streaming: bool,
+	/// Source-backed prose marks.
+	pub marks: Marks,
+	/// The whole document's reference links.
+	pub definitions: Rc<Definitions>,
+	/// The owning surface view.
+	pub state: Weak<RefCell<State>>,
+	/// Finite content bounds; `None` requests a full capture.
+	pub window: Option<Range<f32>>,
 }
 
 /// Mounts a markdown view of `src` into `parent`.
@@ -84,19 +119,16 @@ impl<A: 'static> Default for MdState<A> {
 /// `streaming` while `src` is still arriving; its Copy buttons queue
 /// [`Output::Copy`] and its figures' Open buttons [`Output::Diagram`] on the
 /// view state.
-pub fn mount_view<A: HasUi>(
+pub(crate) fn mount_view<A: HasUi>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
-	src: &str,
-	streaming: bool,
-	marks: Marks,
-	defs: Rc<Definitions>,
-	st: Weak<RefCell<State>>,
+	content: Content<'_>,
 ) -> MarkdownHandle<A> {
-	let view = MarkdownView::<A>::default()
-		.source(src)
+	let Content { source, streaming, marks, definitions, state: st, window } = content;
+	let mut view = MarkdownView::<A>::default()
+		.source(source)
 		.streaming(streaming)
-		.definitions(defs)
+		.definitions(definitions)
 		.on_prose(move |ui, el, prose| text::append(ui, el, &marked(prose, &marks.borrow())))
 		.on_copy({
 			let st = st.clone();
@@ -105,6 +137,9 @@ pub fn mount_view<A: HasUi>(
 		.on_open(move |_app: &mut A, _, source: &str, _| {
 			push(&st, Output::Diagram(source.to_owned()));
 		});
+	if let Some(window) = window {
+		view = view.window(window);
+	}
 	Component::<A>::mount(view, ui, parent)
 }
 
@@ -118,63 +153,215 @@ fn push(st: &Weak<RefCell<State>>, out: Output) {
 	}
 }
 
-/// Builds or patches an `md` node (see the module docs).
+/// Patches chunk metadata, mounting only the visible source window.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
 	let p = Props(node.props());
-	let text = p.str("text").unwrap_or_default();
+	let source = p.str("text").unwrap_or_default();
 	let stream = p.flag("stream");
-	let marks = p.text("marks");
+	let bounds = cx.visible_part(m.el);
 	let el = m.el;
 	let s = m.state::<MdState<A>>();
-	let remark = *s.marks.borrow() != marks;
-	if !pass.first && s.source == text && s.stream == stream && !remark {
-		return;
-	}
+	let remark = *s.marks.borrow() != p.text("marks");
 	if remark {
-		*s.marks.borrow_mut() = marks;
+		*s.marks.borrow_mut() = p.text("marks");
 	}
-	let defs = stencil_markdown::definitions(text);
-	// New definitions can change any chunk's links: all re-render.
-	let redefined = *s.defs != defs;
-	if redefined {
-		s.defs = Rc::new(defs);
+	let changed = s.source != source;
+	let geometry = (cx.ui.box_size(el)[0], cx.st.line);
+	let reflow = geometry != s.geometry;
+	s.geometry = geometry;
+	let redefined = if changed {
+		let definitions = stencil_markdown::definitions(source);
+		if *s.defs != definitions {
+			s.defs = Rc::new(definitions);
+			true
+		} else {
+			false
+		}
+	} else {
+		false
+	};
+	if changed || pass.first {
+		let parts = stencil_markdown::chunks(source);
+		s.window.resize(parts.len());
+		for (index, range) in parts.iter().enumerate() {
+			let part = &source[range.clone()];
+			match s.chunks.get_mut(index) {
+				Some(chunk) if chunk.src == part => {
+					chunk.start = range.start;
+				},
+				Some(chunk) => {
+					part.clone_into(&mut chunk.src);
+					chunk.start = range.start;
+					chunk.dirty = true;
+					s.window.set(index, estimate(part, cx.st.line));
+				},
+				None => {
+					s.chunks.push(Chunk { src: part.to_owned(), start: range.start, view: None, dirty: true });
+					s.window.set(index, estimate(part, cx.st.line));
+				},
+			}
+		}
+		for gone in s.chunks.drain(parts.len()..) {
+			if let Some(view) = gone.view {
+				cx.ui.remove(view.root);
+			}
+		}
+		source.clone_into(&mut s.source);
 	}
-	let parts = stencil_markdown::chunks(text);
-	let tail = parts.len().saturating_sub(1);
-	for (i, range) in parts.iter().enumerate() {
-		let part = &text[range.clone()];
-		let live = stream && i == tail;
-		match s.chunks.get_mut(i) {
-			// A diagram held back as code draws once the chunk is settled.
-			Some(chunk)
-				if chunk.src == part
-					&& !remark && !redefined
-					&& (live || !chunk.view.holds_diagram()) => {},
-			Some(chunk) => {
-				chunk.view.set_streaming(live);
-				chunk.view.set_definitions(Rc::clone(&s.defs));
-				chunk.view.set_source(cx.ui, part);
-				part.clone_into(&mut chunk.src);
-			},
-			None => {
-				let (marks, defs) = (Rc::clone(&s.marks), Rc::clone(&s.defs));
-				let view = mount_view(cx.ui, el, part, live, marks, defs, Rc::downgrade(cx.rc));
-				s.chunks.push(Chunk { src: part.to_owned(), view });
-			},
+	if remark || redefined || reflow || s.stream != stream {
+		for (index, chunk) in s.chunks.iter_mut().enumerate() {
+			chunk.dirty = true;
+			if reflow {
+				s.window.set(index, estimate(&chunk.src, cx.st.line));
+			}
 		}
 	}
-	for gone in s.chunks.drain(parts.len()..) {
-		cx.ui.remove(gone.view.root);
-	}
-	for (i, chunk) in s.chunks.iter().enumerate() {
-		cx.ui
-			.toggle_class(chunk.view.root, "streaming", stream && i == tail);
-	}
-	text.clone_into(&mut s.source);
 	s.stream = stream;
+	let pending = draw(cx, el, s, bounds);
+	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending });
+	if pending {
+		cx.st.dirty = true;
+		let now = cx.ui.now;
+		cx.ui.wake_at(now);
+	}
+}
+
+/// A conservative source extent; fitting replaces visible chunk estimates.
+fn estimate(source: &str, line: f32) -> f32 {
+	let rows = source.split('\n').filter(|part| !part.trim().is_empty()).count().max(1);
+	#[expect(clippy::cast_precision_loss, reason = "Markdown source row counts")]
+	let height = rows as f32 * line;
+	height
+}
+
+/// Mounts the chunk window and passes finite local bounds into rich inner blocks.
+fn draw<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	el: NodeId,
+	s: &mut MdState<A>,
+	bounds: Option<(f32, f32)>,
+) -> bool {
+	let frames = cx.ui.painted_frames();
+	let prefetch = s.first_paint.is_some_and(|first| frames > first);
+	let requested = s.hit.map(|byte| {
+		let index = s.chunks.partition_point(|chunk| chunk.start <= byte).saturating_sub(1);
+		let top = s.window.top(index);
+		(top, top + cx.ui.viewport[1])
+	}).or(bounds);
+	let selected = requested.map(|bounds| s.window.slice(
+		bounds,
+		if prefetch { (bounds.1 - bounds.0).max(cx.st.line * 20.0) } else { 0.0 },
+	));
+	let range = selected.as_ref().map_or(0..s.chunks.len(), |slice| slice.range.clone());
+	if bounds.is_some() && !range.is_empty() && s.first_paint.is_none() {
+		s.first_paint = Some(frames);
+	}
+	let pads = *s.pads.get_or_insert_with(|| {
+		std::array::from_fn(|_| {
+			let pad = cx.ui.create(Tag::Div);
+			cx.ui.add_class(pad, "sf-pad");
+			cx.ui.set_attr(pad, "aria-hidden", "true");
+			pad
+		})
+	});
+	let mut order = Vec::with_capacity(range.len() + 2);
+	if let Some(slice) = &selected {
+		if slice.above > 0.0 {
+			cx.ui.style(pads[0]).set(Property::Height, cx.st.css(slice.above));
+			order.push(pads[0]);
+		}
+	}
+	let tail = s.chunks.len().saturating_sub(1);
+	let mut pending = bounds.is_some() && s.first_paint.is_some_and(|first| frames <= first);
+	for index in 0..s.chunks.len() {
+		if !range.contains(&index) {
+			if let Some(view) = s.chunks[index].view.take() {
+				cx.ui.remove(view.root);
+			}
+			continue;
+		}
+		let top = s.window.top(index);
+		let local = requested.map(|(lo, hi)| (lo - top).max(0.0)..(hi - top).max(0.0));
+		let chunk = &mut s.chunks[index];
+		let live = s.stream && index == tail;
+		if chunk.view.is_none() {
+			chunk.view = Some(mount_view(cx.ui, el, Content {
+				source: &chunk.src,
+				streaming: live,
+				marks: Rc::clone(&s.marks),
+				definitions: Rc::clone(&s.defs),
+				state: Rc::downgrade(cx.rc),
+				window: local.clone(),
+			}));
+			chunk.dirty = false;
+		}
+		let view = chunk.view.as_mut().expect("a selected chunk is mounted");
+		if chunk.dirty {
+			view.set_streaming(live);
+			view.set_definitions(Rc::clone(&s.defs));
+			view.set_source(cx.ui, &chunk.src);
+			chunk.dirty = false;
+		}
+		if let Some(byte) = s.hit.filter(|&byte| byte >= chunk.start && byte < chunk.start + chunk.src.len()) {
+			view.reveal_source(cx.ui, byte - chunk.start, cx.ui.viewport[1]);
+		} else {
+			view.set_window(cx.ui, local);
+		}
+		cx.ui.toggle_class(view.root, "streaming", live);
+		pending |= view.window_pending();
+		order.push(view.root);
+	}
+	if let Some(slice) = &selected {
+		if slice.below > 0.0 {
+			cx.ui.style(pads[1]).set(Property::Height, cx.st.css(slice.below));
+			order.push(pads[1]);
+		}
+	}
+	crate::view::place(cx.ui, el, &order);
+	pending
+}
+
+/// Measures mounted chunk extents and refills the finite window after layout.
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let el = m.el;
+	if let Some(s) = m.state.as_mut().and_then(|state| state.downcast_mut::<MdState<A>>()) {
+		for (index, chunk) in s.chunks.iter().enumerate() {
+			if let Some(view) = &chunk.view {
+				s.window.set(index, cx.ui.box_size(view.root)[1]);
+			}
+		}
+	}
+	render(cx, node, m, Pass { first: false, props: false });
+}
+
+/// Materializes the chunk and exact source row for a find occurrence.
+pub(crate) fn reveal_hit<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	node: &Node,
+	m: &mut Mounted,
+	query: &crate::find::Query,
+	nth: usize,
+) -> Option<(NodeId, usize)> {
+	let byte = query.find_in(Props(node.props()).str("text")?).nth(nth)?.start;
+	m.state::<MdState<A>>().hit = Some(byte);
+	render(cx, node, m, Pass { first: false, props: false });
+	let state = m.get::<MdState<A>>()?;
+	let chunk = state.chunks.iter().find(|chunk| {
+		byte >= chunk.start && byte < chunk.start + chunk.src.len()
+	})?;
+	let view = chunk.view.as_ref()?;
+	let local = byte - chunk.start;
+	let (range, target) = view.source_row(local)
+		.unwrap_or_else(|| (view.visible_source(), view.root));
+	let skipped = query.find_in(&state.source[..chunk.start + range.start]).count();
+	Some((target, nth.saturating_sub(skipped)))
+}
+
+/// Releases find-only chunk materialization.
+pub(crate) fn clear_hit<A: 'static>(m: &mut Mounted) {
+	if let Some(state) = m.state.as_mut().and_then(|state| state.downcast_mut::<MdState<A>>()) {
+		state.hit = None;
+	}
 }
 
 /// The markdown of the block (top-level chunk) of drawn `md` node `m` that
@@ -183,9 +370,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<MarkdownAt> {
 	let inside = |root: NodeId| ui.inclusive_ancestors(el).any(|n| n == root);
 	let state = m.get::<MdState<A>>()?;
-	let chunk = state.chunks.iter().find(|c| inside(c.view.root))?;
-	let diagram = chunk
-		.view
+	let chunk = state.chunks.iter().find(|c| c.view.as_ref().is_some_and(|view| inside(view.root)))?;
+	let view = chunk.view.as_ref()?;
+	let diagram = view
 		.figures
 		.iter()
 		.find(|f| inside(f.el))
@@ -196,7 +383,7 @@ pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<Markd
 	let table = ui
 		.inclusive_ancestors(el)
 		.find(|&n| ui.node(n).tag() == Some(Tag::Table))
-		.and_then(|table| copied_table(ui, chunk.view.root, table, &chunk.src, &state.defs));
+		.and_then(|table| copied_table(ui, view.root, table, &chunk.src, &state.defs));
 	Some(MarkdownAt { markdown: chunk.src.trim_end().to_owned(), diagram, table, tex })
 }
 
@@ -222,6 +409,10 @@ fn copied_table<A: 'static>(
 		}
 		stack.extend(ui.children(node).iter().rev());
 	}
+	let index = ui.attr(table, "data-md-table")
+		.and_then(|value| value.text())
+		.and_then(|value| value.parse::<usize>().ok())
+		.unwrap_or(index);
 	let doc = stencil_markdown::parse_with(src, &Options::default(), defs);
 	let mut tables = Vec::new();
 	tables_in(&doc.blocks, &mut tables);

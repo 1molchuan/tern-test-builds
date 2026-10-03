@@ -38,8 +38,23 @@ pub fn parse<'a>(
 	defs: &Definitions,
 	map: Option<&mut SourceMap>,
 ) -> Document<'a> {
+	parse_filtered(src, skip_title, defs, map, None)
+}
+
+/// Prepares only the inline leaves intersecting a source-byte window.
+pub fn parse_visible<'a>(
+	src: &'a str, skip_title: bool, defs: &Definitions, window: std::ops::Range<usize>,
+) -> Document<'a> {
+	parse_filtered(src, skip_title, defs, None, Some(window))
+}
+
+fn parse_filtered<'a>(
+	src: &'a str, skip_title: bool, defs: &Definitions, map: Option<&mut SourceMap>,
+	window: Option<std::ops::Range<usize>>,
+) -> Document<'a> {
 	let lines = source_lines(src);
 	let mut machine = Machine::new(src, &lines, defs);
+	machine.window = window;
 	machine.run();
 	let mut m = Mapper { map, parent: BlockSpan::ROOT };
 	let mut mermaid = 0;
@@ -587,6 +602,8 @@ struct Machine<'s, 'a, 'd> {
 	unclosed:  Vec<(Unclosed<'a>, usize)>,
 	/// The fence still open at the end of the source.
 	eof_fence: Option<usize>,
+	/// Inline leaves outside this source interval are deferred.
+	window:    Option<std::ops::Range<usize>>,
 }
 
 /// A math opener whose closer a lookahead searches for.
@@ -809,6 +826,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			cur: Cursor::new(""),
 			unclosed: Vec::new(),
 			eof_fence: None,
+			window: None,
 		}
 	}
 
@@ -1464,6 +1482,12 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 
 	/// Inline content, with its runs when mapping.
 	fn inlines(&self, content: &Content<'a>, m: &Mapper<'_>) -> (Vec<Inline<'a>>, Option<TextRuns>) {
+		if !m.on()
+			&& let Some(window) = &self.window
+			&& content.source_range(self.src).is_some_and(|span| span.end <= window.start || span.start >= window.end)
+		{
+			return (Vec::new(), None);
+		}
 		if m.on() {
 			let mut runs = TextRuns::default();
 			let nodes = inline::parse_mapped(content, &self.refs, &mut runs);

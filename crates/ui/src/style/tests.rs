@@ -1426,11 +1426,8 @@ fn deferred_warm_hide_show_keeps_clean_descendants_warm() {
 		let trace = doc.work_trace.take().expect("trace");
 		assert!(leaves.iter().all(|n| !trace.restyled.contains(n)));
 		assert!(!trace.restyled.contains(&branch));
-		assert!(
-			!trace.restyled.contains(&animated),
-			"effect restart needs no selector/cascade replay"
-		);
-		assert!(!doc.node(animated).anim.is_empty(), "only the CSS effect restarts");
+		assert!(!trace.restyled.contains(&animated), "a settled effect needs no replay");
+		assert!(!doc.node(animated).anim.is_empty(), "the settled CSS effect stays attached");
 		doc.now += 2.0;
 		crate::anim::tick(&mut doc);
 		restyle(&mut doc);
@@ -1457,6 +1454,57 @@ fn deferred_warm_hide_show_keeps_clean_descendants_warm() {
 	);
 	assert_eq!(px(&doc.node(leaves[3]).style.computed, Property::PaddingLeft), 7.0);
 	assert_eq!(px(&doc.node(leaves[7]).style.computed, Property::PaddingLeft), 7.0);
+}
+
+#[test]
+fn deferred_hide_under_a_hover_change_re_matches_only_its_subjects_on_show() {
+	const CSS: &str = ".pane{display:block}.pane.off{display:none}
+		.pane:hover .btn{opacity:.5}.pane:hover>.head{margin-left:1px}
+		.stage:hover .btn{margin-top:2px}";
+	let fixture = |policy| {
+		let mut doc = doc_with(CSS);
+		let body = doc.body();
+		let stage = el(&mut doc, body, Tag::Div, "stage");
+		let pane = el(&mut doc, stage, Tag::Div, "pane");
+		let head = el(&mut doc, pane, Tag::Div, "head");
+		let btn = el(&mut doc, head, Tag::Div, "btn");
+		fillers(&mut doc, pane, 40);
+		doc.set_hidden_styles(pane, policy);
+		for n in [stage, pane] {
+			doc.node_mut(n).state.set(ElementState::HOVER, true);
+			doc.mark_style(n);
+		}
+		doc.flush();
+		(doc, [stage, pane, head, btn])
+	};
+	let (mut eager, e) = fixture(HiddenStyles::Eager);
+	let (mut deferred, d) = fixture(HiddenStyles::Deferred);
+	assert_eq!(deferred.node(d[3]).style.computed.number(Property::Opacity), Some(0.5));
+	// A tab switch under the pointer: the pane hides as it loses `:hover`,
+	// then its ancestor loses it while it is hidden.
+	for (doc, [stage, pane, ..]) in [(&mut eager, e), (&mut deferred, d)] {
+		doc.add_class(pane, "off");
+		doc.node_mut(pane).state.set(ElementState::HOVER, false);
+		doc.mark_style(pane);
+		doc.flush();
+		doc.node_mut(stage).state.set(ElementState::HOVER, false);
+		doc.mark_style(stage);
+		doc.flush();
+	}
+	assert!(!deferred.node(d[1]).style.cache.deferred_full);
+
+	deferred.work_trace = Some(crate::WorkTrace::default());
+	for (doc, [_, pane, ..]) in [(&mut eager, e), (&mut deferred, d)] {
+		doc.remove_class(pane, "off");
+		doc.flush();
+	}
+	let trace = deferred.work_trace.take().expect("trace");
+	assert_eq!(trace.restyled, [d[1], d[2], d[3]], "the pane and what its subjects reach");
+	assert_same_subtree(&eager, e[0], &deferred, d[0]);
+	let btn = &deferred.node(d[3]).style.computed;
+	assert_eq!(btn.number(Property::Opacity), Some(1.0));
+	assert_eq!(px(btn, Property::MarginTop), 0.0, "the ancestor's change while hidden");
+	assert_eq!(px(&deferred.node(d[2]).style.computed, Property::MarginLeft), 0.0);
 }
 
 #[test]
@@ -1755,8 +1803,8 @@ fn deferred_hidden_css_fills_and_paused_effects_do_not_block_pruning() {
 	assert!(!doc.node(paused).anim.is_empty(), "paused CSS effect is still attached");
 	doc.add_class(pane, "off");
 	restyle(&mut doc);
-	assert!(doc.node(leaf).anim.is_empty());
-	assert!(doc.node(paused).anim.is_empty());
+	assert!(!doc.node(leaf).anim.is_empty(), "hiding keeps the finished fill");
+	assert!(!doc.node(paused).anim.is_empty(), "hiding keeps the paused effect");
 	assert!(doc.node(pane).style.cache.deferred);
 	assert!(!doc.styles.dirty);
 
@@ -1775,14 +1823,75 @@ fn deferred_hidden_css_fills_and_paused_effects_do_not_block_pruning() {
 	doc.now = 500.0;
 	doc.remove_class(pane, "off");
 	restyle(&mut doc);
-	assert_eq!(doc.node(leaf).style.computed.number(Property::Opacity), Some(0.0));
+	assert_eq!(doc.node(leaf).style.computed.number(Property::Opacity), Some(1.0));
 	assert_eq!(rgba(doc.node(leaf).style.computed.color(Property::Color))[0], 255);
 	assert!(!doc.node(leaf).anim.animates(Property::Color), "hidden changes do not transition");
 	doc.now = 550.0;
 	crate::anim::tick(&mut doc);
 	restyle(&mut doc);
-	assert_eq!(doc.node(leaf).style.computed.number(Property::Opacity), Some(0.5));
 	assert_eq!(doc.node(paused).style.computed.number(Property::Opacity), Some(0.0));
+}
+
+#[test]
+fn deferred_hidden_effects_resume_where_the_timeline_is() {
+	let mut doc = doc_with(
+		".pane.off{display:none}
+		 .arrive{animation:fade 200ms linear both}
+		 .spin{animation:fade 1000ms linear infinite}
+		 @keyframes fade{from{opacity:0}to{opacity:1}}",
+	);
+	let body = doc.body();
+	let pane = el(&mut doc, body, Tag::Div, "pane");
+	let settled = el(&mut doc, pane, Tag::Div, "arrive");
+	let spin = el(&mut doc, pane, Tag::Div, "spin");
+	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	restyle(&mut doc);
+	doc.now = 1150.0;
+	let late = el(&mut doc, pane, Tag::Div, "arrive");
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	doc.now = 1250.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	let opacity = |doc: &Document, n| doc.node(n).style.computed.number(Property::Opacity);
+	assert_eq!(opacity(&doc, settled), Some(1.0));
+	assert_eq!(opacity(&doc, late), Some(0.5));
+	assert_eq!(opacity(&doc, spin), Some(0.25));
+
+	doc.add_class(pane, "off");
+	restyle(&mut doc);
+	doc.now = 2500.0;
+	assert!(!crate::anim::tick(&mut doc), "a hidden view runs no frames");
+	doc.remove_class(pane, "off");
+	restyle(&mut doc);
+	assert_eq!(opacity(&doc, settled), Some(1.0), "a settled entrance stays settled");
+	assert_eq!(opacity(&doc, late), Some(1.0), "a cut-off entrance finished meanwhile");
+	assert_eq!(opacity(&doc, spin), Some(0.5), "a loop resumes in phase");
+	assert_eq!(doc.anim.running(), [spin]);
+}
+
+#[test]
+fn revealing_an_ancestor_starts_the_css_animations_below() {
+	let mut doc = doc_with(
+		".off{display:none}
+		 .spin{animation:fade 1000ms linear infinite}
+		 @keyframes fade{from{opacity:0}to{opacity:1}}",
+	);
+	let body = doc.body();
+	let overlay = el(&mut doc, body, Tag::Div, "off");
+	let wrap = el(&mut doc, overlay, Tag::Div, "");
+	let spin = el(&mut doc, wrap, Tag::Div, "spin");
+	restyle(&mut doc);
+	doc.now = 400.0;
+	assert!(!crate::anim::tick(&mut doc), "nothing runs while hidden");
+	doc.remove_class(overlay, "off");
+	restyle(&mut doc);
+	let opacity = |doc: &Document| doc.node(spin).style.computed.number(Property::Opacity);
+	assert_eq!(opacity(&doc), Some(0.0), "it starts at the reveal");
+	doc.now = 650.0;
+	assert!(crate::anim::tick(&mut doc), "and keeps running");
+	restyle(&mut doc);
+	assert_eq!(opacity(&doc), Some(0.25));
 }
 
 #[test]

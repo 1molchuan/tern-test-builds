@@ -632,6 +632,233 @@ fn streaming_code_updates_context_and_discards_obsolete_highlights() {
 }
 
 #[test]
+fn finite_markdown_windows_bound_cold_rows_and_reveal_source_matches() {
+	let list: String = (0..10_500).map(|i| format!("- item-{i:05}\n")).collect();
+	let table: String = format!("| Name | Value |\n|---|---|\n{}", (0..10_500)
+		.map(|i| format!("| row-{i:05} | {i} |\n")).collect::<String>());
+	let code: String = format!("```text\n{}\n```", (0..10_500)
+		.map(|i| format!("line-{i:05}")).collect::<Vec<_>>().join("\n"));
+	for (source, selector, needle) in [
+		(list, "li", "item-09000"),
+		(table, "tbody > tr", "row-09000"),
+		(code, "pre > code > span:not(.md-window-space)", "line-09000"),
+	] {
+		let mut app = App { ui: Ui::new() };
+		stencil_kit::install(&mut app.ui);
+		let body = app.ui.body();
+		let mut handle = Component::mount(
+			MarkdownView::default().source(&source).window(0.0..600.0),
+			&mut app.ui, body,
+		);
+		let mounted = |ui: &Ui<App>| ui.query_all(selector).expect("row selector").len();
+		assert!(mounted(&app.ui) > 0 && mounted(&app.ui) < 100, "bounded cold {selector}");
+		assert!(!app.ui.text_content(handle.root).contains(needle), "tail initially unmounted");
+		let at = source.find(needle).expect("source match");
+		let y = handle.reveal_source(&mut app.ui, at, 600.0);
+		assert!(y > 0.0);
+		assert!(app.ui.text_content(handle.root).contains(needle), "reveal previously unseen {selector}");
+		assert!(mounted(&app.ui) < 100, "scroll keeps a bounded row window");
+		assert!(handle.visible_source().contains(&at), "mounted byte interval contains the revealed match");
+		let (row_source, row_el) = handle.source_row(at).expect("exact mounted row source");
+		assert!(row_source.contains(&at));
+		assert!(app.ui.text_content(row_el).contains(needle), "find scopes to source content, not control labels");
+		assert!(handle.visible_source().start > 0, "omitted prefix stays source-addressable");
+		assert_eq!(handle.source(), source, "find/copy retain the complete source");
+
+		handle.set_window(&mut app.ui, Some(0.0..0.0));
+		assert_eq!(mounted(&app.ui), 0, "hidden interval mounts no rows, not overscan");
+		assert!(handle.visible_source().is_empty());
+		handle.set_window(&mut app.ui, None);
+		assert_eq!(mounted(&app.ui), 10_500, "explicit full capture restores every row");
+		assert_eq!(handle.visible_source(), 0..source.len());
+	}
+}
+
+#[test]
+fn finite_fence_source_rows_remain_exact_after_crlf_normalization() {
+	let source = format!("```text\r\n{}\r\n```", (0..10_500)
+		.map(|i| format!("crlf-{i:05}")).collect::<Vec<_>>().join("\r\n"));
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let body = app.ui.body();
+	let mut handle = Component::mount(
+		MarkdownView::default().source(&source).window(0.0..600.0), &mut app.ui, body);
+	let at = source.find("crlf-09000").expect("match");
+	handle.reveal_source(&mut app.ui, at, 600.0);
+	let (bytes, row) = handle.source_row(at).expect("normalized row source mapping");
+	assert!(bytes.contains(&at));
+	assert!(app.ui.text_content(row).contains("crlf-09000"));
+	assert!(handle.visible_source().contains(&at));
+	assert!(app.ui.query_all("pre > code > span:not(.md-window-space)").expect("rows").len() < 100);
+}
+
+#[test]
+fn finite_nested_markdown_lists_defer_invisible_leaf_content_and_reveal_tail() {
+	let source = format!("- outer\n{}", (0..10_500)
+		.map(|i| format!("  - nested-{i:05} **strong** [link](https://example.com/{i})\n"))
+		.collect::<String>());
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let body = app.ui.body();
+	let mut handle = Component::mount(
+		MarkdownView::default().source(&source).window(0.0..600.0), &mut app.ui, body);
+	assert!(app.ui.query_all("li").expect("items").len() < 100);
+	assert!(!app.ui.text_content(handle.root).contains("nested-09000"));
+	let at = source.find("nested-09000").expect("source match");
+	handle.reveal_source(&mut app.ui, at, 600.0);
+	assert!(app.ui.text_content(handle.root).contains("nested-09000"));
+	assert!(handle.visible_source().contains(&at));
+	assert!(app.ui.query_all("li").expect("items").len() < 100);
+}
+
+#[test]
+fn finite_markdown_preserves_reference_links_and_task_positions() {
+	let source: String = format!("{}{}", (0..10_500)
+		.map(|i| format!("- [ ] [task-{i:05}][target]\n")).collect::<String>(),
+		"\n[target]: https://example.com/full \"Resolved\"\n");
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let body = app.ui.body();
+	let mut handle = Component::mount(
+		MarkdownView::default().source(&source).window(0.0..400.0),
+		&mut app.ui, body,
+	);
+	let y = handle.source_y(source.find("task-09000").expect("match"));
+	handle.set_window(&mut app.ui, Some(y..y + 400.0));
+	let links = app.ui.query_all("li a").expect("links");
+	assert!(!links.is_empty() && links.len() < 100);
+	assert!(links.iter().all(|&node| app.ui.attr(node, "href").and_then(|v| v.text())
+		.is_some_and(|v| v == "https://example.com/full")));
+	let items = app.ui.query_all("li").expect("items");
+	assert!(items.iter().all(|&node| app.ui.attr(node, "aria-setsize").and_then(|v| v.text()).is_some_and(|v| v == "10500")));
+	let first = items[0];
+	let pos = app.ui.attr(first, "aria-posinset").and_then(|v| v.text()).expect("source position")
+		.parse::<usize>().expect("number");
+	assert!(pos > 8900 && pos < 9100, "the mounted slice retains global item ordinals");
+	assert!(app.ui.text_content(handle.root).contains("task-09000"));
+}
+
+#[test]
+fn finite_markdown_reuses_measured_typography_without_full_row_mounting() {
+	let source: String = (0..10_500).map(|i| format!("- sized-{i:05}\n")).collect();
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let body = app.ui.body();
+	let mut handle = Component::mount(
+		MarkdownView::default().source(&source).window(0.0..400.0), &mut app.ui, body);
+	let at = source.find("sized-09000").expect("match");
+	let estimated = handle.source_y(at);
+	let errors = app.ui.add_sheet("large-md-type.css", ".md li{line-height:80px}");
+	assert!(errors.is_empty(), "{errors:?}");
+	app.ui.update(0.0);
+	let _ = app.ui.rect(handle.root);
+	handle.set_window(&mut app.ui, Some(0.0..400.0));
+	assert!(handle.source_y(at) > estimated * 2.0, "measured typography updates unseen row estimates");
+	handle.reveal_source(&mut app.ui, at, 400.0);
+	assert!(app.ui.text_content(handle.root).contains("sized-09000"));
+	assert!(app.ui.query_all("li").expect("rows").len() < 100);
+}
+
+#[test]
+fn finite_code_copy_uses_complete_source_not_visible_spans() {
+	use std::{cell::RefCell, rc::Rc};
+	let code = (0..10_500).map(|i| format!("line-{i:05}")).collect::<Vec<_>>().join("\n");
+	let copied = Rc::new(RefCell::new(String::new()));
+	let capture = Rc::clone(&copied);
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let body = app.ui.body();
+	let handle = Component::mount(MarkdownView::default()
+		.source(format!("```text\n{code}\n```")).window(0.0..400.0)
+		.on_copy(move |_: &mut App, text| *capture.borrow_mut() = text.to_owned()),
+		&mut app.ui, body);
+	assert!(!app.ui.text_content(handle.root).contains("line-09000"));
+	let button = with_class(&app.ui, handle.root, "code-copy")[0];
+	let rect = app.ui.rect(button);
+	let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+	let pointer = Pointer::MOUSE;
+	let mods = Modifiers::default();
+	let button = PointerButton::Primary;
+	Ui::handle_input(&mut app, |app| &mut app.ui, InputEvent::PointerDown {
+		x, y, button, clicks: 1, pointer, mods,
+	});
+	Ui::handle_input(&mut app, |app| &mut app.ui, InputEvent::PointerUp {
+		x, y, button, pointer, mods,
+	});
+	assert_eq!(*copied.borrow(), code);
+}
+
+#[test]
+fn finite_markdown_does_not_mount_overscan_before_a_real_paint() {
+	let source = format!("```not-a-grammar\n{}\n```", "line\n".repeat(10_500));
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let body = app.ui.body();
+	let mut handle = Component::mount(
+		MarkdownView::default().source(source).window(0.0..100.0), &mut app.ui, body);
+	let rows = |ui: &Ui<App>| ui.query_all("pre > code > span:not(.md-window-space)").expect("rows").len();
+	let initial = rows(&app.ui);
+	assert!(initial <= 3, "cold mount renders only the finite visible body");
+	assert!(handle.window_pending(), "host requests an actual visible paint before overscan");
+	stencil_kit::highlight::settle();
+	app.ui.update(0.0);
+	stencil_ui::run_callbacks(&mut app);
+	handle.set_window(&mut app.ui, Some(0.0..100.0));
+	assert_eq!(rows(&app.ui), initial, "due callbacks are not proof that the view painted");
+	assert!(handle.window_pending());
+}
+
+#[test]
+fn finite_streaming_fence_keeps_hidden_tail_and_full_copy_source() {
+	let source = format!("```text\n{}", (0..10_500)
+		.map(|i| format!("stream-{i:05}\n")).collect::<String>());
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let body = app.ui.body();
+	let mut handle = Component::mount(
+		MarkdownView::default().source(&source).streaming(true).window(0.0..400.0),
+		&mut app.ui, body,
+	);
+	let appended = format!("{source}new-tail\n```");
+	handle.set_source(&mut app.ui, &appended);
+	assert!(!app.ui.text_content(handle.root).contains("new-tail"));
+	let y = handle.source_y(appended.find("new-tail").expect("tail"));
+	handle.set_window(&mut app.ui, Some(y - 100.0..y + 400.0));
+	assert!(app.ui.text_content(handle.root).contains("new-tail"));
+	assert!(app.ui.query_all("pre > code > span:not(.md-window-space)").expect("rows").len() < 100);
+}
+
+#[test]
+fn finite_code_highlighting_keeps_multiline_context_after_tail_reveal() {
+	let source = format!("```ts\n/*\n{}tail-comment\n*/\nconst after = 1;\n```",
+		"comment line\n".repeat(10_500));
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let body = app.ui.body();
+	let mut handle = Component::mount(
+		MarkdownView::default().source(&source).window(0.0..400.0),
+		&mut app.ui, body,
+	);
+	stencil_kit::highlight::settle();
+	app.ui.update(0.0);
+	stencil_ui::run_callbacks(&mut app);
+	let y = handle.source_y(source.find("tail-comment").expect("match"));
+	handle.set_window(&mut app.ui, Some(y - 100.0..y + 400.0));
+	assert!(with_class(&app.ui, handle.root, "tk-comment").iter()
+		.any(|&node| app.ui.text_content(node).contains("tail-comment")),
+		"tail rows use the full source parser state, not a fresh visible-slice lexer");
+	handle.set_source(&mut app.ui, &source.replace("const after = 1;", "const after = 10;"));
+	assert!(with_class(&app.ui, handle.root, "tk-comment").iter()
+		.any(|&node| app.ui.text_content(node).contains("tail-comment")),
+		"streamed source replacement retains the visible multiline colors before the new batch");
+	assert!(with_class(&app.ui, handle.root, "tk-keyword").iter()
+		.any(|&node| app.ui.text_content(node) == "const"));
+	assert!(app.ui.query_all("pre > code > span:not(.md-window-space)").expect("rows").len() < 100);
+}
+
+#[test]
 fn code_blocks_highlight_in_the_background() {
 	let (mut app, md) = mount("```ts\n/* one\ntwo */\nconst x = 1;\n```\n\n```nolang\nplain\n```");
 	let pres = |ui: &Ui<App>| {

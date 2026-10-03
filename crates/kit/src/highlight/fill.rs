@@ -19,6 +19,8 @@ use super::{Job, Spans, job};
 pub struct Fill {
 	#[cfg(not(target_arch = "wasm32"))]
 	state: Rc<RefCell<State>>,
+	#[cfg(not(target_arch = "wasm32"))]
+	window: Rc<RefCell<WindowState>>,
 }
 
 impl Fill {
@@ -27,6 +29,13 @@ impl Fill {
 	/// Changing the grammar discards the cache. On wasm32 lines stay plain.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn set<A: HasUi>(&mut self, ui: &mut Ui<A>, grammar: Grammar, lines: Vec<(NodeId, String)>) {
+		{
+			let mut window = self.window.borrow_mut();
+			window.job = None;
+			window.finished = false;
+			window.next = 0;
+			window.epoch = window.epoch.wrapping_add(1);
+		}
 		let mut s = self.state.borrow_mut();
 		let same_grammar = s.grammar.as_ref() == Some(&grammar);
 		let changed = !same_grammar
@@ -82,6 +91,84 @@ impl Fill {
 			schedule(ui, Rc::clone(&self.state), s.epoch);
 		}
 	}
+
+	/// Highlights mounted rows of `source[range]`, while the bounded worker
+	/// retains the full fence's multiline context. The source snapshot is
+	/// shared with its view, without copying the source or unseen line strings.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn set_window<A: HasUi>(
+		&mut self, ui: &mut Ui<A>, grammar: Grammar, source: std::sync::Arc<str>,
+		range: std::ops::Range<usize>, targets: Vec<(usize, NodeId)>,
+	) {
+		{
+			let mut full = self.state.borrow_mut();
+			full.job = None;
+			full.epoch = full.epoch.wrapping_add(1);
+		}
+		let mut s = self.window.borrow_mut();
+		if s.grammar.as_ref() != Some(&grammar) || !Arc::ptr_eq(&s.source, &source) || s.range != range {
+			let same_grammar = s.grammar.as_ref() == Some(&grammar);
+			let old_source = Arc::clone(&s.source);
+			let old_rows = Arc::clone(&s.rows);
+			s.job = None;
+			s.grammar = Some(grammar.clone());
+			s.source = source;
+			s.range = range.clone();
+			let mut at = range.start;
+			s.rows = s.source[range].split('\n').map(|line| {
+				let row = at..at + line.len();
+				at += line.len() + 1;
+				row
+			}).collect::<Vec<_>>().into();
+			let source = Arc::clone(&s.source);
+			let rows = Arc::clone(&s.rows);
+			s.spans.retain(|&row, spans| {
+				if !same_grammar { return false; }
+				let Some((old, new)) = old_rows.get(row).zip(rows.get(row)) else { return false; };
+				let prefix: usize = old_source[old.clone()].chars().zip(source[new.clone()].chars())
+					.take_while(|(a, b)| a == b).map(|(ch, _)| ch.len_utf8()).sum();
+				spans.retain(|(_, range)| range.end <= prefix);
+				!spans.is_empty()
+			});
+			s.next = 0;
+			s.finished = false;
+			s.epoch = s.epoch.wrapping_add(1);
+		}
+		s.targets = targets;
+		let visible: Vec<_> = s.targets.iter().map(|&(row, _)| row).collect();
+		s.spans.retain(|row, _| visible.contains(row));
+		for &(row, node) in &s.targets {
+			if let Some(spans) = s.spans.get(&row) {
+				apply(ui, node, &s.source[s.rows[row].clone()], spans);
+			}
+		}
+		// A completed job still owns its source-context spans, so scrolling
+		// backwards does not need a new lex or a wrong fresh parser state.
+		if let Some(job) = &s.job {
+			let fetched: Vec<_> = s.targets.iter()
+				.filter(|&&(row, _)| !s.spans.contains_key(&row))
+				.filter_map(|&(row, node)| job.spans(0, row).map(|spans| (row, node, spans.clone())))
+				.collect();
+			for (row, node, spans) in fetched {
+				apply(ui, node, &s.source[s.rows[row].clone()], &spans);
+				s.spans.insert(row, spans);
+			}
+		}
+		if s.job.is_none() && !s.finished && !s.targets.is_empty() {
+			s.next = 0;
+			let job = Job::start(grammar, || {});
+			job.push_source(0, Arc::clone(&s.source), Arc::clone(&s.rows));
+			s.job = Some(job);
+			schedule_window(ui, Rc::clone(&self.window), s.epoch);
+		}
+	}
+
+	/// Leaves source-window lines plain on wasm32.
+	#[cfg(target_arch = "wasm32")]
+	pub fn set_window<A: HasUi>(
+		&mut self, _ui: &mut Ui<A>, _grammar: Grammar, _source: std::sync::Arc<str>,
+		_range: std::ops::Range<usize>, _targets: Vec<(usize, NodeId)>,
+	) {}
 
 	/// Leaves mounted lines plain on wasm32, which has no highlighter.
 	#[cfg(target_arch = "wasm32")]
@@ -149,6 +236,72 @@ struct State {
 	next:     usize,
 	epoch:    u64,
 	finished: bool,
+}
+
+/// A source snapshot and the currently mounted subset of its lines.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct WindowState {
+	grammar: Option<Grammar>,
+	source: Arc<str>,
+	range: std::ops::Range<usize>,
+	rows: Arc<[std::ops::Range<usize>]>,
+	targets: Vec<(usize, NodeId)>,
+	spans: std::collections::BTreeMap<usize, Spans>,
+	job: Option<Job>,
+	next: usize,
+	epoch: u64,
+	finished: bool,
+}
+
+/// Applies published batches on the UI thread; disappeared targets cancel.
+#[cfg(not(target_arch = "wasm32"))]
+fn schedule_window<A: HasUi>(ui: &mut Ui<A>, state: Rc<RefCell<WindowState>>, epoch: u64) {
+	let state = Rc::downgrade(&state);
+	ui.after(0.0, move |app: &mut A| {
+		let Some(state) = state.upgrade() else { return; };
+		let mut s = state.borrow_mut();
+		if s.epoch != epoch { return; }
+		let ui = app.ui();
+		if !s.targets.iter().any(|&(_, node)| ui.contains(node)) {
+			s.job = None;
+			return;
+		}
+		let Some(job) = s.job.as_mut() else { return; };
+		let pending = job.pending();
+		job.sync();
+		// One UI callback consumes at most one worker batch.
+		for _ in 0..400 {
+			let row = s.next;
+			if s.job.as_ref().and_then(|j| j.spans(0, row)).is_none() { break; }
+			if s.targets.iter().any(|&(i, _)| i == row) {
+				let spans = s.job.as_ref().and_then(|j| j.spans(0, row)).expect("published row").clone();
+				for &(i, node) in &s.targets {
+					if i == row {
+						apply(ui, node, &s.source[s.rows[row].clone()], &spans);
+					}
+				}
+				s.spans.insert(row, spans);
+			}
+			s.next += 1;
+		}
+		// Rows requested after their batch passed can still read the job's cache.
+		let fetched: Vec<_> = s.targets.iter()
+			.filter(|&&(row, _)| row < s.next && !s.spans.contains_key(&row))
+			.filter_map(|&(row, node)| s.job.as_ref().and_then(|j| j.spans(0, row))
+				.map(|spans| (row, node, spans.clone())))
+			.collect();
+		for (row, node, spans) in fetched {
+			apply(ui, node, &s.source[s.rows[row].clone()], &spans);
+			s.spans.insert(row, spans);
+		}
+		let stopped_plain = s.job.as_ref().is_some_and(|job| job.spans(0, s.next).is_none());
+		s.finished = !pending && (s.next >= s.rows.len() || stopped_plain);
+		if !s.finished {
+			drop(s);
+			schedule_window(ui, state, epoch);
+		}
+	});
 }
 
 /// Polls only the generation this callback was scheduled for.

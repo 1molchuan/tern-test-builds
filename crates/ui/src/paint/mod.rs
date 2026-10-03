@@ -276,7 +276,7 @@ pub struct PaintState {
 	web:           web::Scratch,
 	caches:        Caches,
 	/// Builds so far.
-	frame:         u64,
+	pub(crate) frame: u64,
 	timed:         Vec<NodeId>,
 	/// Nodes flagged [`Dirty::PAINT`] since the last build, each listed once
 	/// (removed ones may linger).

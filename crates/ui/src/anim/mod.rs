@@ -244,8 +244,9 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 /// `old` is `None` on the element's first style resolution (insertion: no
 /// transitions, but `@keyframes` animations start). Starts, retargets or
 /// cancels transitions, restarts animations whose `animation-name` changed,
-/// cancels everything when the element stops rendering (`display: none`), and
-/// samples new effects at `doc.now` so the first frame is already correct.
+/// cancels everything when the element stops rendering (`display: none`;
+/// below a hidden opted-in boundary they are kept instead: [`hide_deferred`]),
+/// and samples new effects at `doc.now` so the first frame is already correct.
 pub(crate) fn style_changed(
 	doc: &mut Document,
 	node: NodeId,
@@ -396,7 +397,11 @@ fn update<'k>(
 	{
 		return false;
 	}
-	let rendered = !new.is(Property::Display, Keyword::None) && !hidden_by_ancestor(nodes, node);
+	let shown = !new.is(Property::Display, Keyword::None);
+	let rendered = shown && !hidden_by_ancestor(nodes, node);
+	// Out of sight only behind a hidden opted-in boundary: the retained
+	// subtree keeps its effects for the reveal ([`hide_deferred`]).
+	let retained = shown && !rendered && crate::style::hidden_boundary(nodes, node);
 	let Some(n) = nodes.get_mut(node) else {
 		return false;
 	};
@@ -410,12 +415,42 @@ fn update<'k>(
 		}
 		keyframes::update(anim, &mut state.next_id, now, new, lookup);
 		anim.effects.sort_by_key(Effect::order);
-	} else {
+	} else if !retained {
 		// Unrendered elements lose their CSS transitions and animations; WAAPI
 		// animations survive, as in browsers.
 		anim.effects.retain(|e| matches!(e.kind, Kind::Waapi));
 	}
 	refresh(nodes, state, now, node, Some(new)).changed
+}
+
+/// Starts the CSS animations of elements styled while an ancestor hid them
+/// (`display: none`) that render now: the style walk prunes a revealed
+/// element's clean subtree, so their unchanged styles never report the
+/// reveal. Marks the nodes whose overlay changed; returns whether any did.
+pub(crate) fn start_revealed(doc: &mut Document) -> bool {
+	let now = doc.now;
+	let mut stack = std::mem::take(&mut doc.anim.stack);
+	let nodes = &doc.nodes;
+	stack.extend(
+		doc.anim
+			.effect_nodes
+			.iter()
+			.copied()
+			.filter(|&id| nodes.get(id).is_some_and(|n| n.anim.pending_css)),
+	);
+	let mut changed = false;
+	while let Some(node) = stack.pop() {
+		let Some(base) = doc.nodes.get(node).map(|n| Rc::clone(&n.style.base)) else {
+			continue;
+		};
+		let styles = &doc.styles;
+		if update(&mut doc.nodes, &mut doc.anim, now, node, None, &base, |name| styles.keyframes(name)) {
+			doc.mark_animated(node);
+			changed = true;
+		}
+	}
+	doc.anim.stack = stack;
+	changed
 }
 
 /// Drops the sparse effect entry when a node is freed.
@@ -425,44 +460,49 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 	}
 }
 
-/// Cancel CSS effects below opted-in hidden boundaries, including paused
-/// and filling ones; preserve WAAPI playback. Run once per restyle, over
-/// only nodes with effects, not once per hidden pane or clean descendant.
+/// Parks the effects below opted-in hidden boundaries
+/// ([`Document::set_hidden_styles`]): the retained subtree keeps its CSS
+/// transitions and animations, and their timelines go on, but nothing
+/// samples them while hidden, so a hidden view costs no frames. The reveal
+/// resumes the parked ones where the timeline is and starts the ones never
+/// started ([`crate::style::deferred_animation`]); finished and paused ones
+/// hold their values meanwhile. WAAPI animations keep advancing. Runs once
+/// per restyle, over only nodes with effects, not once per hidden pane or
+/// clean descendant.
 pub(crate) fn hide_deferred(doc: &mut Document) {
 	let mut stack = std::mem::take(&mut doc.anim.stack);
 	stack.extend(doc.anim.effect_nodes.iter().copied());
-	let mut canceled = false;
+	let mut parked = false;
 	while let Some(node) = stack.pop() {
 		if !doc.nodes.contains_key(node) {
 			doc.anim.effect_nodes.remove(&node);
 			continue;
 		}
-		if !crate::style::hidden_boundary(doc, node) {
+		if !crate::style::hidden_boundary(&doc.nodes, node) {
 			continue;
 		}
-		let n = &mut doc.nodes[node];
-		n.anim.hidden = true;
-		n.anim.pending_css = !keyframes::no_animations(&n.style.base);
-		let pending_css = n.anim.pending_css;
-		let before = n.anim.effects.len();
-		n.anim.effects.retain(|e| matches!(e.kind, Kind::Waapi));
-		if n.anim.effects.len() == before {
-			if pending_css {
-				crate::style::deferred_animation(doc, node);
-			}
+		let anim = &mut doc.nodes[node].anim;
+		// A running WAAPI animation keeps the node advancing, CSS effects too.
+		let advancing = anim
+			.effects
+			.iter()
+			.any(|e| e.running() && matches!(e.kind, Kind::Waapi));
+		let park = !advancing && anim.effects.iter().any(Effect::running);
+		let unstarted = anim.pending_css
+			&& !anim
+				.effects
+				.iter()
+				.any(|e| matches!(e.kind, Kind::Css { .. }));
+		if !park && !unstarted {
 			continue;
 		}
-		canceled = true;
+		if park {
+			parked |= std::mem::take(&mut anim.queued);
+		}
 		crate::style::deferred_animation(doc, node);
-		let result = refresh(&mut doc.nodes, &mut doc.anim, doc.now, node, None);
-		if !result.running {
-			doc.nodes[node].anim.queued = false;
-		}
-		// deferred_animation retained the sparse dirty path even when a
-		// filling effect happened to match the base value.
 	}
 	doc.anim.stack = stack;
-	if canceled {
+	if parked {
 		doc.anim
 			.running
 			.retain(|node| doc.nodes.get(*node).is_some_and(|n| n.anim.queued));

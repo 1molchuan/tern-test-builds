@@ -55,6 +55,23 @@ impl<'a> Content<'a> {
 		Self { text: Cow::Owned(text), map }
 	}
 
+	/// The enclosing source interval of this leaf's pieces, excluding
+	/// static padding. Used to defer inline preparation outside a window.
+	pub(crate) fn source_range(&self, src: &str) -> Option<Range<usize>> {
+		if let Cow::Borrowed(text) = &self.text {
+			return offset_in(src, text).map(|start| start..start + text.len());
+		}
+		let mut start = usize::MAX;
+		let mut end = 0;
+		for (_, piece) in &self.map {
+			if let Some(at) = offset_in(src, piece) {
+				start = start.min(at);
+				end = end.max(at + piece.len());
+			}
+		}
+		(start != usize::MAX).then_some(start..end)
+	}
+
 	/// The joined text.
 	pub fn as_str(&self) -> &str {
 		&self.text
