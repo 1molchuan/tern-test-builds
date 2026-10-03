@@ -711,7 +711,10 @@ impl RepoSession {
 		self.running.retain(|p| p.ticket != ticket);
 		if let Some(at) = self.observers.iter().position(|(id, _)| *id == ticket) {
 			let (_, sender) = self.observers.swap_remove(at);
-			let answer = result.as_ref().map(|outcome| outcome.message.clone()).map_err(Clone::clone);
+			let answer = result
+				.as_ref()
+				.map(|outcome| outcome.message.clone())
+				.map_err(Clone::clone);
 			let _ = sender.send(answer);
 		}
 		match result {
@@ -1830,7 +1833,10 @@ impl RepoSession {
 	}
 
 	/// Queues a mutation on the shared worker and reports its actual completion.
-	pub fn run_observed(&mut self, op: Op) -> Result<kanal::Receiver<Result<String, String>>, String> {
+	pub fn run_observed(
+		&mut self,
+		op: Op,
+	) -> Result<kanal::Receiver<Result<String, String>>, String> {
 		if !self.ready {
 			return Err(String::from("the repository is still loading"));
 		}
@@ -2196,21 +2202,33 @@ mod tests {
 		let repo = TempRepo::new("observed", 1);
 		let (mut s, mut notes) = open(&repo);
 		repo.write("f0.txt", "changed\n");
-		let staged = s.run_observed(Op::Stage(vec![String::from("f0.txt")])).unwrap();
-		settle(&mut s, &mut notes, |s| {
-			s.running.is_empty() && s.snap.working.staged().count() == 1
-		});
+		let staged = s
+			.run_observed(Op::Stage(vec![String::from("f0.txt")]))
+			.unwrap();
+		settle(&mut s, &mut notes, |s| s.running.is_empty() && s.snap.working.staged().count() == 1);
 		assert!(staged.recv().unwrap().is_ok());
-		let committed = s.run_observed(Op::Commit {
-			summary: String::from("automation"), body: String::new(), amend: false, push: false,
-		}).unwrap();
+		let committed = s
+			.run_observed(Op::Commit {
+				summary: String::from("automation"),
+				body:    String::new(),
+				amend:   false,
+				push:    false,
+			})
+			.unwrap();
 		settle(&mut s, &mut notes, |s| {
-			s.running.is_empty() && s.snap.commits.first().is_some_and(|c| c.subject == "automation")
+			s.running.is_empty()
+				&& s
+					.snap
+					.commits
+					.first()
+					.is_some_and(|c| c.subject == "automation")
 		});
 		assert!(committed.recv().unwrap().is_ok());
 		assert_eq!(s.undo.len(), 1);
 		assert!(s.snap.working.files.is_empty());
-		let failed = s.run_observed(Op::Checkout(String::from("no-such-branch"))).unwrap();
+		let failed = s
+			.run_observed(Op::Checkout(String::from("no-such-branch")))
+			.unwrap();
 		settle(&mut s, &mut notes, |s| s.running.is_empty());
 		assert!(failed.recv().unwrap().is_err());
 		assert_eq!(s.undo.len(), 1);

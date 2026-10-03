@@ -1669,9 +1669,8 @@ mod tests {
 		let changed = patch_path(&t.repo, &Scope::Unstaged, Some(name), usize::MAX).unwrap();
 		assert!(changed.contains("-first") && changed.contains("+second"));
 		t.write("new [file].txt", "untracked\n");
-		let untracked = patch_path(
-			&t.repo, &Scope::Unstaged, Some("new [file].txt"), usize::MAX,
-		).unwrap();
+		let untracked =
+			patch_path(&t.repo, &Scope::Unstaged, Some("new [file].txt"), usize::MAX).unwrap();
 		assert!(untracked.contains("+untracked"));
 		let empty = patch_path(&t.repo, &Scope::Staged, Some(name), usize::MAX).unwrap();
 		assert!(empty.is_empty());
