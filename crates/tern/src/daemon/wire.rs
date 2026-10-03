@@ -218,6 +218,8 @@ pub enum Request {
 		format:     CaptureFormat,
 		/// Its scrollback too.
 		scrollback: bool,
+		/// Include surface main-region text.
+		surfaces:   bool,
 	},
 	/// A key press for pane `pane`, encoded as its program's keyboard modes
 	/// ask (application cursor keys, the kitty keyboard flags).
@@ -1780,16 +1782,26 @@ impl From<&Request> for pb::Request {
 			&Request::SetKeepOpen { pane, on } => Kind::SetKeepOpen(request::SetKeepOpen { pane, on }),
 			&Request::Inspect { id } => Kind::Inspect(request::Inspect { id }),
 			&Request::Process { id, pane } => Kind::Process(request::Process { id, pane }),
-			&Request::Capture { id, pane, format, scrollback } => Kind::Capture(request::Capture {
-				id,
-				pane,
-				format: match format {
-					CaptureFormat::Text => request::CaptureFormat::Text,
-					CaptureFormat::Html => request::CaptureFormat::Html,
-					CaptureFormat::Ansi => request::CaptureFormat::Ansi,
-				} as i32,
-				scrollback,
+			Request::Put { id, path, offset, bytes, done } => Kind::Put(request::Put {
+				id:     *id,
+				path:   path.clone(),
+				offset: *offset,
+				bytes:  bytes.clone(),
+				done:   *done,
 			}),
+			&Request::Capture { id, pane, format, scrollback, surfaces } => {
+				Kind::Capture(request::Capture {
+					id,
+					pane,
+					format: match format {
+						CaptureFormat::Text => request::CaptureFormat::Text,
+						CaptureFormat::Html => request::CaptureFormat::Html,
+						CaptureFormat::Ansi => request::CaptureFormat::Ansi,
+					} as i32,
+					scrollback,
+					surfaces,
+				})
+			},
 			Request::Key { pane, key, mods } => {
 				Kind::Key(request::Key { pane: *pane, key: key.clone(), mods: u32::from(mods.bits()) })
 			},
@@ -1910,6 +1922,7 @@ impl TryFrom<pb::Request> for Request {
 					},
 				},
 				scrollback: m.scrollback,
+				surfaces:   m.surfaces,
 			},
 			Kind::Key(m) => Self::Key { pane: m.pane, key: m.key, mods: mods_of(m.mods)? },
 			Kind::Mouse(m) => Self::Mouse {
@@ -2443,18 +2456,21 @@ mod tests {
 				pane:       7,
 				format:     CaptureFormat::Text,
 				scrollback: false,
+				surfaces:   false,
 			},
 			Request::Capture {
 				id:         4,
 				pane:       7,
 				format:     CaptureFormat::Html,
 				scrollback: true,
+				surfaces:   true,
 			},
 			Request::Capture {
 				id:         5,
 				pane:       7,
 				format:     CaptureFormat::Ansi,
 				scrollback: false,
+				surfaces:   true,
 			},
 			Request::Key { pane: 7, key: String::from("Up"), mods: Mods::CTRL | Mods::SHIFT },
 			Request::Key { pane: 7, key: String::from("ü"), mods: Mods::EMPTY },
@@ -2899,6 +2915,7 @@ mod tests {
 				pane:       2,
 				format:     0,
 				scrollback: false,
+				surfaces:   false,
 			})),
 		};
 		assert_eq!(Request::decode(unspecified.encode_to_vec().into()), Err(DecodeError::Malformed));

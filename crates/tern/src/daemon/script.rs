@@ -1022,13 +1022,17 @@ impl Script {
 		self.client.wait(pane, until, timeout)
 	}
 
-	/// Block `pane`'s screen as `format`, under its scrollback with
-	/// `scrollback`.
+	/// Block `pane`'s screen as `format`, with the extras selected by `what`.
 	///
 	/// # Errors
 	/// When there is no such block.
-	pub fn capture(&self, pane: u64, format: CaptureFormat, scrollback: bool) -> io::Result<String> {
-		self.client.capture(pane, format, scrollback)
+	pub fn capture(
+		&self,
+		pane: u64,
+		format: CaptureFormat,
+		what: stencil_term::Capture,
+	) -> io::Result<String> {
+		self.client.capture(pane, format, what)
 	}
 
 	/// Block `pane`'s program and the job in front of its terminal.

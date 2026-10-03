@@ -29,7 +29,7 @@
 //! | `send_keys` | `block`, `keys` (`["Ctrl+c", "Up"]`) | `{block}` |
 //! | `send_text`, `paste` | `block`, `text` | `{block}` |
 //! | `mouse` | `block`, `action` (`press`/`release`/`move`), `col`, `row`, `button`?, `mods`? | `{block}` |
-//! | `capture` | `block`, `format`? (`text`/`html`/`ansi`), `scrollback`? | `{block, text}` |
+//! | `capture` | `block`, `format`? (`text`/`html`/`ansi`), `scrollback`?, `surfaces`? | `{block, text}` |
 //! | `process` | `block` | the program and the job in front |
 //! | `events` | `filter`? (event names) | `null`, then `{"event":…}` messages |
 //!
@@ -379,6 +379,9 @@ struct CaptureParams {
 	/// Under its scrollback.
 	#[serde(default)]
 	scrollback: bool,
+	/// Include surface main-region text for text and HTML.
+	#[serde(default)]
+	surfaces:   bool,
 }
 
 /// `events`.
@@ -598,7 +601,10 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 				},
 			};
 			let block = script.resolve(&p.block.spec())?;
-			let text = script.capture(block, format, p.scrollback)?;
+			let text = script.capture(block, format, stencil_term::Capture {
+				scrollback: p.scrollback,
+				surfaces:   p.surfaces,
+			})?;
 			Ok(json!({ "block": block, "text": text }))
 		},
 		"process" => {

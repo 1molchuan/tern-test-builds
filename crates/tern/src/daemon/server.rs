@@ -1546,9 +1546,18 @@ impl Daemon {
 				};
 				self.send(from, &reply);
 			},
-			Request::Capture { id, pane, format, scrollback } => {
+			Request::Put { id, path, offset, bytes, done } => {
+				self.put(from, id, &path, offset, bytes, done);
+			},
+			Request::Capture { id, pane, format, scrollback, surfaces } => {
 				let reply = match self.panes.get(&pane) {
-					Some(p) => Reply::Capture { id, text: p.term.screen().capture(format, scrollback) },
+					Some(p) => Reply::Capture {
+						id,
+						text: p
+							.term
+							.screen()
+							.capture(format, stencil_term::Capture { scrollback, surfaces }),
+					},
 					None => Reply::Error { id, error: String::from(NO_PANE) },
 				};
 				self.send(from, &reply);

@@ -215,7 +215,7 @@ fn capture_until(client: &Client, pane: u64, what: &str, done: impl Fn(&str) -> 
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
 		let text = client
-			.capture(pane, CaptureFormat::Text, false)
+			.capture(pane, CaptureFormat::Text, stencil_term::Capture::default())
 			.expect("a capture");
 		if done(&text) {
 			return text;
@@ -736,14 +736,19 @@ fn capture_reads_the_daemons_screen_as_text_html_and_ansi() {
 	script.start(pane(id, "/bin/sh", &["-c", print]));
 	let text = capture_until(&script, id, "the marker", |t| t.contains("marker <tag> & bold"));
 	assert!(text.ends_with("bold\n"), "trailing blanks trimmed: {text:?}");
-	let html = script.capture(id, CaptureFormat::Html, true).expect("html");
+	let html = script
+		.capture(id, CaptureFormat::Html, stencil_term::Capture {
+			scrollback: true,
+			surfaces:   false,
+		})
+		.expect("html");
 	assert!(html.starts_with("<pre"), "{html}");
 	assert!(
 		html.contains("marker &lt;tag&gt; &amp; <span style=\"font-weight:bold;\">bold</span>"),
 		"{html}"
 	);
 	let ansi = script
-		.capture(id, CaptureFormat::Ansi, false)
+		.capture(id, CaptureFormat::Ansi, stencil_term::Capture::default())
 		.expect("ansi");
 	assert!(ansi.contains("marker <tag> & \x1b[0;1mbold\x1b[m"), "{ansi:?}");
 }

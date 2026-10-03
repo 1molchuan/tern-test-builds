@@ -74,7 +74,7 @@ const SYNTAX: [(&str, &str); 32] = [
 	("keep-open", "tern keep-open BLOCK on|off"),
 	("send", "tern send BLOCK keys COMBO... | text TEXT | paste TEXT"),
 	("send", "tern send BLOCK mouse press|release|move COL ROW [--button B] [--mods M]"),
-	("capture", "tern capture BLOCK [--html|--ansi] [--scrollback]"),
+	("capture", "tern capture BLOCK [--html|--ansi] [--scrollback] [--surfaces]"),
 	("process", "tern process BLOCK [--json]"),
 	("events", "tern events [--filter KIND,...]           JSON lines until interrupted"),
 	("open", "tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]..."),
@@ -114,7 +114,8 @@ BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
 look in one session. --json prints what a command found or did as JSON.";
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 7] = [
+const DETAILS: [(&str, &str); 8] = [
+	("capture", "--surfaces includes surface main-region text in text and HTML; ANSI stays raw."),
 	("wait", "`tern wait` exits with the program's status (124: out of time)."),
 	(
 		"pip",
@@ -734,7 +735,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			Ok(ExitCode::SUCCESS)
 		},
 		("capture", [block]) => {
-			args.allow(&["--html", "--ansi", "--scrollback"])?;
+			args.allow(&["--html", "--ansi", "--scrollback", "--surfaces"])?;
 			let format = match (args.has("--html"), args.has("--ansi")) {
 				(true, true) => return Err(Fail::Usage(String::from("pick --html or --ansi"))),
 				(true, false) => CaptureFormat::Html,
@@ -743,7 +744,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			};
 			let script = Script::connect(&args.window())?;
 			let block = script.resolve(block)?;
-			let text = script.capture(block, format, args.has("--scrollback"))?;
+			let text = script.capture(block, format, stencil_term::Capture {
+				scrollback: args.has("--scrollback"),
+				surfaces:   args.has("--surfaces"),
+			})?;
 			if json {
 				print_json(&serde_json::json!({ "block": block, "text": text }))
 			} else {

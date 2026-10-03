@@ -1112,8 +1112,22 @@ impl Client {
 	/// # Errors
 	/// When there is no such pane, the daemon does not answer in time or the
 	/// connection drops.
-	pub fn capture(&self, pane: u64, format: CaptureFormat, scrollback: bool) -> io::Result<String> {
-		match self.ask(|id| Request::Capture { id, pane, format, scrollback }, Some(QUERY))? {
+	pub fn capture(
+		&self,
+		pane: u64,
+		format: CaptureFormat,
+		what: stencil_term::Capture,
+	) -> io::Result<String> {
+		match self.ask(
+			|id| Request::Capture {
+				id,
+				pane,
+				format,
+				scrollback: what.scrollback,
+				surfaces: what.surfaces,
+			},
+			Some(QUERY),
+		)? {
 			Reply::Capture { text, .. } => Ok(text),
 			_ => Err(unexpected()),
 		}
@@ -1166,7 +1180,9 @@ impl Client {
 	/// Sends pane `pane`'s lens block `block` the event `event` (JSON) from
 	/// its native surface; the new view arrives as [`Update::LensView`].
 	pub fn block_event(&self, pane: u64, block: u32, event: String) {
-		self.shared.send(&Request::BlockEvent { pane, block, event });
+		self
+			.shared
+			.send(&Request::BlockEvent { pane, block, event });
 	}
 
 	/// Asks the daemon to reload every plugin ([`Request::PluginReload`]);

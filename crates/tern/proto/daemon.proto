@@ -249,6 +249,8 @@ message Request {
     CaptureFormat format = 3;
     // Its scrollback too.
     bool scrollback = 4;
+    // Surface main-region text for text and HTML (absent means false).
+    bool surfaces = 5;
   }
   // A key press for a pane, encoded as its program's keyboard modes ask.
   message Key {
