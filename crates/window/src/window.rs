@@ -348,6 +348,20 @@ impl<D: Doc> DocWindow<D> {
 		}
 	}
 
+	/// Ends a turn that ran app code: delivers the events stencil-ui queued
+	/// (Focus, Blur, Input, Scroll, …) that nothing delivered yet, and asks
+	/// for a frame when handlers ran, as they may have changed the document.
+	/// Input handling and a frame's update deliver what they queue; menu
+	/// actions, system and host events, wakes and the post-update `sync`
+	/// do not. Without this, a later input's handlers would run before the
+	/// events an earlier turn queued, and a stale Focus would reach its
+	/// handlers after focus moved on.
+	fn deliver_queued(&mut self, host: &mut Host) {
+		if Ui::dispatch_pending(&mut self.doc, D::ui) {
+			host.request_frame();
+		}
+	}
+
 	/// Feeds one input event to the document.
 	fn dispatch(&mut self, event: InputEvent) -> bool {
 		Ui::handle_input(&mut self.doc, D::ui, event)
@@ -823,6 +837,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
+		self.deliver_queued(host);
 		crate::perf::launch_mark("hooks");
 		host.request_frame();
 	}
@@ -999,6 +1014,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
+		self.deliver_queued(host);
 	}
 
 	fn event(&mut self, host: &mut Host, event: Event) -> bool {
@@ -1016,6 +1032,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.flush_move(host);
 		let handled = self.timed(host, event, host.event_time());
 		self.sync(host);
+		self.deliver_queued(host);
 		host.request_frame();
 		handled
 	}
@@ -1030,6 +1047,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
 		self.sync(host);
+		self.deliver_queued(host);
 		host.request_frame();
 	}
 }

@@ -32,6 +32,9 @@ pub trait Pane {
 	fn update(&mut self, now_ms: f64) -> bool;
 	/// [`Doc::refresh`].
 	fn refresh(&mut self);
+	/// Delivers the events stencil-ui queued ([`Ui::dispatch_pending`]);
+	/// returns whether a handler ran.
+	fn dispatch_pending(&mut self) -> bool;
 	/// [`Doc::appearance`].
 	fn appearance(&mut self, dark: bool);
 	/// [`Doc::reduce_motion`].
@@ -94,6 +97,10 @@ impl<D: Doc> Pane for D {
 
 	fn refresh(&mut self) {
 		Doc::refresh(self);
+	}
+
+	fn dispatch_pending(&mut self) -> bool {
+		Ui::dispatch_pending(self, D::ui)
 	}
 
 	fn appearance(&mut self, dark: bool) {

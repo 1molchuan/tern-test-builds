@@ -1019,6 +1019,24 @@ impl<A: App> Session<A> {
 			self.pane(i).refresh();
 		}
 		self.wants = true;
+		self.deliver_queued();
+	}
+
+	/// Ends a turn that ran app code, as a window's turns end: delivers the
+	/// events stencil-ui queued in every document (Focus, Blur, Input,
+	/// Scroll, …) that nothing delivered yet. Input handling and a frame's
+	/// update deliver what they queue; wakes, menu and system hooks and app
+	/// code after the update do not. Without this, a later input's handlers
+	/// would run before the events an earlier turn queued, and a stale Focus
+	/// would reach its handlers after focus moved on. Returns whether a
+	/// handler ran (the window then draws another frame).
+	fn deliver_queued(&mut self) -> bool {
+		let mut ran = false;
+		for i in 0..self.slots.len() {
+			ran |= self.pane(i).dispatch_pending();
+		}
+		self.wants |= ran;
+		ran
 	}
 
 	/// Resumes the document timeline after `freeze-anims`.
@@ -1039,6 +1057,7 @@ impl<A: App> Session<A> {
 			self.poll_wakes();
 			let more = if self.perf.is_some() {
 				self.timed_frame();
+				self.deliver_queued();
 				self.wants
 			} else {
 				let mut ticking = false;
@@ -1074,7 +1093,7 @@ impl<A: App> Session<A> {
 			self.input_ms += self.timings.update;
 			self.input_cpu += perf::thread_cpu_ms() - cpu;
 		}
-		more
+		self.deliver_queued() || more
 	}
 
 	/// One display frame of the main document with timing: tick and update,
@@ -1349,6 +1368,7 @@ impl<A: App> Session<A> {
 			},
 			Control::System => {
 				self.settle_menus();
+				self.deliver_queued();
 				let mut system = self
 					.target()
 					.system()
@@ -1709,6 +1729,109 @@ mod tests {
 		assert_eq!(run("menus").expect("menus").expect("json")["popup"], Value::Null);
 		drop(run);
 		assert_eq!(log(&mut session), ["wrap", "cut", "closed", "closed"]);
+	}
+
+	/// A document whose wakes and updates move focus by app code, logging
+	/// the focus events its two focusable elements hear and its presses.
+	struct Relay {
+		/// The UI.
+		ui:        Ui<Self>,
+		/// The focusable elements.
+		fields:    [stencil_ui::NodeId; 2],
+		/// The element the next wake focuses.
+		on_wake:   Option<stencil_ui::NodeId>,
+		/// The element the next update focuses, after the update's own
+		/// delivery of queued events.
+		on_update: Option<stencil_ui::NodeId>,
+		/// `focus N`, `focusin N` and `down` as handlers run.
+		log:       Vec<String>,
+	}
+
+	impl HasUi for Relay {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Relay {
+		fn update(&mut self, now_ms: f64) -> bool {
+			let more = crate::update(self, now_ms);
+			if let Some(node) = self.on_update.take() {
+				self.ui.focus(node);
+			}
+			more
+		}
+
+		fn refresh(&mut self) {
+			if let Some(node) = self.on_wake.take() {
+				self.ui.focus(node);
+			}
+		}
+	}
+
+	impl App for Relay {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "relay";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			ui.add_sheet("relay.css", "div{height:50px}");
+			let body = ui.body();
+			let fields = [0, 1].map(|n| {
+				let node = ui.create(stencil_ui::Tag::Div);
+				ui.append(body, node);
+				ui.set_attr(node, "tabindex", "0");
+				ui.on(node, EventKind::Focus, move |relay: &mut Self, _| {
+					relay.log.push(format!("focus {n}"));
+				});
+				ui.on(node, EventKind::FocusIn, move |relay: &mut Self, _| {
+					relay.log.push(format!("focusin {n}"));
+				});
+				node
+			});
+			let root = ui.root();
+			ui.on(root, EventKind::PointerDown, |relay: &mut Self, _| {
+				relay.log.push("down".to_owned());
+			});
+			Ok(Self { ui, fields, on_wake: None, on_update: None, log: Vec::new() })
+		}
+	}
+
+	/// Presses and releases the primary button at `[x, y]` as one input
+	/// turn each.
+	fn press_at(session: &mut Session<Relay>, [x, y]: [f32; 2]) {
+		let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+		session.input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		session.input(InputEvent::PointerUp { x, y, button, pointer, mods });
+	}
+
+	#[test]
+	fn focus_queued_by_a_wake_or_after_an_update_arrives_before_the_next_input() {
+		let mut session = Session::<Relay>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("relay", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		let below = [200.0, 250.0];
+		let log = |session: &mut Session<Relay>| std::mem::take(&mut session.app().log);
+
+		// A wake moves focus; the next input comes before any frame.
+		let [first, second] = session.app().fields;
+		session.app().on_wake = Some(first);
+		session.refresh();
+		press_at(&mut session, below);
+		assert_eq!(log(&mut session), ["focus 0", "focusin 0", "down"]);
+
+		// App code after a frame's update moves focus; input follows.
+		session.app().on_update = Some(second);
+		session.frame();
+		press_at(&mut session, below);
+		assert_eq!(log(&mut session), ["focus 1", "focusin 1", "down"]);
 	}
 
 	/// A document with a drop zone taking files, a plain element and a drag
