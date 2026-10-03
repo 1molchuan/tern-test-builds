@@ -15,7 +15,10 @@
 //! updater. Each window's title is its session's name, so Mission Control
 //! and the Window menu tell them apart.
 
-use std::{cell::RefCell, collections::BTreeSet};
+use std::{
+	cell::RefCell,
+	collections::{BTreeMap, BTreeSet},
+};
 
 use stencil_kit::ToastLevel;
 use stencil_platform::Host;
@@ -35,13 +38,15 @@ const TARGET: &str = "window";
 struct Registry {
 	/// Every window key this process opened or the daemon reported, so a
 	/// new window never takes one.
-	keys:     BTreeSet<String>,
+	keys:      BTreeSet<String>,
 	/// The open windows' slots and wakes.
-	open:     Vec<(u64, Wake)>,
+	open:      Vec<(u64, Wake)>,
+	/// The persistent session key of each live slot.
+	open_keys: BTreeMap<u64, String>,
 	/// The last slot given.
-	next:     u64,
+	next:      u64,
 	/// A quit under way.
-	quitting: Option<Quitting>,
+	quitting:  Option<Quitting>,
 }
 
 /// A quit under way: the window that asked runs its quit (and the
@@ -81,6 +86,7 @@ impl Drop for Slot {
 			.try_with(|registry| {
 				let mut r = registry.borrow_mut();
 				r.open.retain(|(slot, _)| *slot != id);
+				r.open_keys.remove(&id);
 				let Some(q) = &mut r.quitting else {
 					return Vec::new();
 				};
@@ -119,12 +125,18 @@ pub enum Quit {
 pub fn attach(app: &mut Tern, wake: Wake) {
 	let key = app.session.window_key().to_owned();
 	let id = REGISTRY.with_borrow_mut(|r| {
-		r.keys.insert(key);
+		r.keys.insert(key.clone());
 		r.next += 1;
+		r.open_keys.insert(r.next, key);
 		r.open.push((r.next, wake));
 		r.next
 	});
 	app.windows.slot = Some(Slot(id));
+}
+
+/// Whether a persistent owner window is currently attached.
+pub fn is_open_key(key: &str) -> bool {
+	REGISTRY.with_borrow(|r| r.open_keys.values().any(|open| open == key))
 }
 
 /// Whether window `app` can open another.
@@ -223,7 +235,10 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 		.plugins
 		.formatters()
 		.window
-		.then(|| app.plugins.window_title(&crate::plugins::WinInput::of(session)))
+		.then(|| {
+			app.plugins
+				.window_title(&crate::plugins::WinInput::of(session))
+		})
 		.flatten();
 	if let Some(title) = titled {
 		app.system.set_title(&title);

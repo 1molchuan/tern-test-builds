@@ -164,6 +164,7 @@ impl Daemon {
 				cwd:     block.cwd.clone(),
 				program: launch.kind.clone(),
 				title:   String::new(),
+				busy:    false,
 			});
 			plugins.set_panes(panes);
 			let link = plugins
@@ -270,7 +271,8 @@ impl Daemon {
 	/// Every pane whose program has not exited, as `tern.pane.list()` shows it.
 	#[cfg(not(target_os = "ios"))]
 	fn pane_infos(&self) -> Vec<PaneInfo> {
-		self.panes
+		self
+			.panes
 			.iter()
 			.filter(|(_, p)| p.exited.is_none())
 			.map(|(&pane, p)| {
@@ -286,6 +288,7 @@ impl Daemon {
 					),
 					program: p.program.clone(),
 					title: screen.title().to_owned(),
+					busy: p.running.is_some(),
 				}
 			})
 			.collect()

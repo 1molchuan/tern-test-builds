@@ -672,7 +672,7 @@ fn set_typing(app: &mut Tern, on: bool) {
 pub fn status(s: &Session, plugins: &crate::plugins::Window) -> Status {
 	s.focused().map_or_else(Status::default, |p| Status {
 		plugin:  if plugins.formatters().status {
-			plugins.status(&crate::plugins::PaneInput::of(p))
+			plugins.status(&crate::plugins::PaneInput::of(s, p))
 		} else {
 			Vec::new()
 		},
@@ -1122,7 +1122,8 @@ fn sync_segments(app: &mut Tern, segments: &[crate::plugins::Segment]) {
 	let ui = &mut app.ui;
 	ui.clear_children(host);
 	for segment in segments {
-		let span = ui!(ui, host => <span class="sl-plugin" data-plugin={segment.plugin.clone()}/>).root;
+		let span =
+			ui!(ui, host => <span class="sl-plugin" data-plugin={segment.plugin.clone()}/>).root;
 		if let Some(tone) = &segment.tone {
 			ui.set_attr(span, "data-tone", tone.clone());
 		}

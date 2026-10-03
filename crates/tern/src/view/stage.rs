@@ -2041,6 +2041,11 @@ pub fn focus_grid(app: &mut Tern) {
 		|| super::glass::is_open(app)
 		|| super::prefs::has_focus(app)
 		|| super::files::has_focus(app)
+		|| (super::carly::is_open(app)
+			&& app
+				.ui
+				.focused()
+				.is_some_and(|f| app.ui.closest(f, "#carly").is_some()))
 	{
 		return;
 	}
@@ -2283,6 +2288,116 @@ mod tests {
 	/// Delivers the Focus/Blur events focus moves queued, as a frame does.
 	fn deliver(app: &mut Tern) {
 		Ui::dispatch_pending(app, |app: &mut Tern| &mut app.ui);
+	}
+
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[test]
+	fn canvas_actions_are_delivered_without_a_layout_pass() {
+		use stencil_plugins::block::canvas::KIND;
+
+		use crate::view::carly::{lua, tools::Outcome};
+
+		let settings = Settings {
+			shell: String::from("/bin/sh"),
+			reduce_motion: crate::settings::ReduceMotion::On,
+			..Settings::default()
+		};
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(Arc::new(|| {}));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let call = stencil_carly::Call {
+			id:     String::from("canvas-click"),
+			name:   String::from("lua"),
+			origin: stencil_carly::Origin::User,
+			args:   serde_json::json!({"code": r#"
+				return cx.canvas:open {
+					title = "CI", about = "Retry checks CI status.",
+					view = tern.ui.node("badge", {text = "Retry", actions = {click = "retry"}}),
+				}
+			"#}),
+		};
+		let mut outcome = lua::run(&mut app, &call);
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+		loop {
+			assert!(std::time::Instant::now() < deadline, "canvas Lua call settles");
+			match outcome {
+				Outcome::Now(answer) => {
+					assert!(!answer.error, "{}", answer.text);
+					break;
+				},
+				Outcome::Wait(mut pending) => {
+					app.poll();
+					if let Some(answer) = pending.step(&mut app, std::time::Instant::now()) {
+						assert!(!answer.error, "{}", answer.text);
+						break;
+					}
+					outcome = Outcome::Wait(pending);
+					std::thread::sleep(std::time::Duration::from_millis(1));
+				},
+			}
+		}
+		let pane = app
+			.session
+			.panes
+			.iter()
+			.find(|p| p.plugin.as_ref().is_some_and(|p| p.kind == KIND))
+			.expect("Lua opened a native canvas")
+			.id;
+		app.poll();
+		app.poll();
+		app.render();
+		app.ui.update(0.0);
+		fit(&mut app);
+		app.ui.update(1000.0);
+		deliver(&mut app);
+		assert_eq!(
+			crate::plugins::cx::canvas::metadata(&app.session, pane)
+				.expect("native replica has metadata")
+				.owner,
+			"carly",
+		);
+		let badge = app
+			.ui
+			.query_all("[data-surface='plugin.tern.canvas'] .sf-badge")
+			.unwrap()[0];
+		let r = app.ui.rect(badge);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::PointerMove {
+			x,
+			y,
+			pointer,
+			mods,
+		});
+		stencil_window::Doc::tick(&mut app, 1000.0);
+		app.ui.update(1000.0);
+		stencil_window::Doc::fit(&mut app);
+		app.ui.update(1000.0);
+		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::PointerUp {
+			x,
+			y,
+			button,
+			pointer,
+			mods,
+		});
+		deliver(&mut app);
+		// Only the input-frame update follows: no later tick or terminal wake.
+		stencil_window::Doc::update(&mut app, 1000.0);
+		let action = app
+			.carly
+			.last
+			.as_ref()
+			.expect("the Action fallback was queued");
+		assert!(action.text.contains("[canvas action]"));
+		assert!(action.text.contains("Retry checks CI status."));
 	}
 
 	#[test]

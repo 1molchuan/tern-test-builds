@@ -296,7 +296,7 @@ type GitShape = ();
 /// whose theme the gallery chooses, and, while the Git page is built, its
 /// repository and profiles (other pages stay put as focus moves between
 /// checkouts).
-type Shape = (Vec<(u8, String)>, bool, bool, GitShape, (u64, u64));
+type Shape = (Vec<(u8, String)>, bool, bool, GitShape, (u64, u64), u64);
 
 /// The mounted preferences.
 #[derive(Default)]
@@ -327,6 +327,9 @@ pub struct Prefs {
 	/// The Git page's path pickers and AI key field.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(crate) git: git::GitPrefs,
+	/// Scheduled task disclosures and the unsaved inline editor.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	carly:          carly::TaskPrefs,
 	/// The open dialog the Databases page waits on, and what it picks.
 	dialog:         Option<(stencil_window::DialogId, databases::Picking)>,
 	/// The Plugins page's Install… field and running install.
@@ -437,7 +440,11 @@ impl PrefsApp for Tern {
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		let git = ();
 		let plugins = (self.session.plugin_version, self.plugins.version());
-		(hosts, attached, self.dark_slot(), git, plugins)
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		let tasks = super::carly::tasks::digest(self);
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		let tasks = 0;
+		(hosts, attached, self.dark_slot(), git, plugins, tasks)
 	}
 
 	fn groups(&self) -> Vec<Group<Page>> {
@@ -517,6 +524,21 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 	app.ui.blur();
 	kit::show(app, page);
 	kit::focus_search(app);
+}
+
+/// Opens Carly's scheduled task management and reveals its section.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn open_carly_tasks(app: &mut Tern) {
+	open(app, Some(Page::Carly));
+	kit::sync(app);
+	let section = app
+		.ui
+		.query_all("#carly-scheduled")
+		.ok()
+		.and_then(|v| v.first().copied());
+	if let Some(section) = section {
+		app.ui.scroll_into_view(section, ScrollBlock::Start);
+	}
 }
 
 /// Closes the sheet (saving pending edits) and gives the terminal focus

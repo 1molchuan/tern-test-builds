@@ -39,6 +39,8 @@ pub enum Command {
 	/// Start a new conversation with Carly (she saves what matters from the
 	/// last one first).
 	CarlyNewConversation,
+	/// Open Carly's scheduled tasks in Settings.
+	CarlyTasks,
 	/// Open the palette's session switcher.
 	SwitchSession,
 	/// Create a session with a random name and switch to it.
@@ -362,6 +364,7 @@ impl Command {
 		Self::SwitchSession,
 		Self::NewSession,
 		Self::RenameSession,
+		Self::CarlyTasks,
 		Self::LockSession,
 		Self::CloseSession,
 		Self::SwitchHost,
@@ -535,6 +538,7 @@ impl Command {
 			Self::NewSession => "New session",
 			Self::RenameSession => "Rename session…",
 			Self::LockSession => "Lock session",
+			Self::CarlyTasks => "Carly: Scheduled tasks",
 			Self::CloseSession => "Close session",
 			Self::NewShellBlock => "New shell block",
 			Self::NewAgentBlock => "New agent block",
@@ -709,6 +713,7 @@ impl Command {
 			Self::RenameSession => "rename_session",
 			Self::LockSession => "lock_session",
 			Self::CloseSession => "close_session",
+			Self::CarlyTasks => "carly_tasks",
 			Self::NewShellBlock => "new_shell_block",
 			Self::NewAgentBlock => "new_agent_block",
 			Self::NewBrowserBlock => "new_browser_block",
@@ -927,7 +932,7 @@ impl Command {
 	pub const fn icon(self) -> Icon {
 		match self {
 			Self::NewTab | Self::NewWindow => Icon::Plus,
-			Self::Carly | Self::CarlyNewConversation => Icon::Sparkle,
+			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks => Icon::Sparkle,
 			Self::SwitchSession => Icon::Layers,
 			Self::NewSession => Icon::Plus,
 			Self::RenameSession => Icon::Pen,
@@ -1120,7 +1125,7 @@ impl Command {
 			Self::OpenAsBoard => super::board::markdown_file(app).is_some(),
 			Self::NewWindow => super::windows::can_open(app),
 			// Carly runs omp: desktop windows only.
-			Self::Carly | Self::CarlyNewConversation => {
+			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks => {
 				cfg!(not(any(target_arch = "wasm32", target_os = "ios")))
 			},
 			_ => true,
@@ -1199,7 +1204,7 @@ impl Command {
 				return;
 			},
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-			Self::Carly | Self::CarlyNewConversation => return,
+			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks => return,
 			Self::NewWindow => {
 				palette::close(app);
 				super::windows::request(app);
@@ -1210,6 +1215,11 @@ impl Command {
 			},
 			Self::NewSession => {
 				s.new_space(None);
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::CarlyTasks => {
+				super::prefs::open_carly_tasks(app);
+				return;
+			},
 			},
 			Self::RenameSession => {
 				palette::close(app);
