@@ -193,10 +193,10 @@ The route claims an open only when all of these hold:
 The decision is `{block = "jsonx.explorer", args = {req.path}}`.
 
 The switch is the command "Toggle JSON explorer for .json opens", stored
-under `route_json` in the window half's `tern.kv`. Absent means on. The
-window VM reads `kv.json` once and keeps its own copy, so the value is read
-into a local when the window half loads and flipped in place by the
-command; another open window keeps its own value until its plugins reload.
+under `route_json` in `tern.kv`. Absent means on. The route reads it on
+every open: `tern.kv` is one store shared by every window (a VM re-reads
+`kv.json` only when the file changed), so flipping the switch in one window
+applies in every other at once.
 
 ## Limits
 
