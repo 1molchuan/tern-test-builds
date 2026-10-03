@@ -11,6 +11,10 @@
 //! Stepped runs ([`Watch`]) go one frame at a time and check every frame:
 //! its work against the §6 budget, and every row inside the viewport
 //! showing its model row's name (no blank or stale row, ever).
+//!
+//! `.config/nextest.toml` reserves all test slots for this binary: the
+//! wall-clock phase budgets must not measure other workspace tests' CPU/GPU
+//! contention. Run this binary alone when using the cargo test runner.
 
 mod hermetic;
 
@@ -50,8 +54,8 @@ const FILTER_FILES: usize = 50_000;
 /// The filter query typed.
 const QUERY: &str = "f001";
 /// Runs of a scenario timed by the wall clock (style, layout, paint),
-/// which a loaded machine's preemption inflates: the best run counts (a
-/// real miss misses in every run).
+/// allowing for transient system preemption even with workspace tests isolated:
+/// the best run counts; the per-frame limits remain unchanged.
 const RUNS: usize = 3;
 
 /// Runs control line `line`; panics on an error.
