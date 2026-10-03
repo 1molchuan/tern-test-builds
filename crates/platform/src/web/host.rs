@@ -121,6 +121,22 @@ impl Host {
 		self.shared.reduce_motion.get()
 	}
 
+	/// `prefers-reduced-transparency: reduce`; false if unsupported by the
+	/// browser.
+	pub fn reduce_transparency(&self) -> bool {
+		self.shared.reduce_transparency.get()
+	}
+
+	/// `prefers-contrast: more`; false if unsupported by the browser.
+	pub fn increase_contrast(&self) -> bool {
+		self.shared.increase_contrast.get()
+	}
+
+	/// No standardized browser media query exposes Differentiate Without Color.
+	pub const fn differentiate_without_color(&self) -> bool {
+		false
+	}
+
 	/// The `prefers-color-scheme: dark` media query.
 	pub fn dark_appearance(&self) -> bool {
 		self.shared.dark.get()

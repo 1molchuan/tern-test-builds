@@ -665,6 +665,27 @@ impl<A: App> Session<A> {
 				self.wants = true;
 				self.frame();
 			},
+			Op::ReduceTransparency(on) => {
+				for i in 0..self.slots.len() {
+					self.pane(i).reduce_transparency(*on);
+				}
+				self.wants = true;
+				self.frame();
+			},
+			Op::IncreaseContrast(on) => {
+				for i in 0..self.slots.len() {
+					self.pane(i).increase_contrast(*on);
+				}
+				self.wants = true;
+				self.frame();
+			},
+			Op::DifferentiateWithoutColor(on) => {
+				for i in 0..self.slots.len() {
+					self.pane(i).differentiate_without_color(*on);
+				}
+				self.wants = true;
+				self.frame();
+			},
 			Op::FreezeAnims => self.frozen = true,
 			Op::MotionAt(ms) => {
 				self.frozen = true;
@@ -737,6 +758,14 @@ impl<A: App> Session<A> {
 				pane.web_event(node, event.clone());
 				self.wants = true;
 				self.frame();
+			},
+			Op::HapticReply { id, result } => {
+				let event = self
+					.target()
+					.system()
+					.ok_or_else(|| String::from("haptic-reply: no pending haptic"))?
+					.answer_haptic(*id, result.clone())?;
+				self.system_event(self.target, &event);
 			},
 			Op::Dialog { id, answer } => {
 				let (id, result) = self
@@ -2183,6 +2212,49 @@ mod tests {
 			});
 			Ok(Self { ui, system: crate::System::default(), opened: Vec::new(), events: Vec::new() })
 		}
+	}
+
+	#[test]
+	fn accessibility_preferences_and_haptic_replies_reach_document() {
+		let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("preferences", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		for (word, on) in [("on", true), ("off", false)] {
+			for preference in [
+				"reduce-motion",
+				"reduce-transparency",
+				"increase-contrast",
+				"differentiate-without-color",
+			] {
+				session
+					.control(&format!("{preference} {word}"))
+					.0
+					.expect("sets preference");
+			}
+			let ui = &session.app().ui;
+			assert_eq!(ui.reduced_motion, on);
+			assert_eq!(ui.reduced_transparency, on);
+			assert_eq!(ui.increased_contrast, on);
+			assert_eq!(ui.differentiate_without_color, on);
+		}
+		let id = session
+			.app()
+			.system
+			.haptic(platform::HapticFeedback::Alignment);
+		session.control("wait 1").0.expect("flushes request");
+		assert!(session.app().events.is_empty());
+		session
+			.control("haptic-reply unsupported")
+			.0
+			.expect("answers request");
+		assert_eq!(session.app().events, [SystemEvent::Haptic {
+			id,
+			feedback: platform::HapticFeedback::Alignment,
+			result: Err(platform::HostError::Unsupported),
+		}]);
+		assert!(session.control("haptic-reply submitted").0.is_err());
 	}
 
 	#[test]

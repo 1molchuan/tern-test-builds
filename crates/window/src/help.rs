@@ -204,8 +204,9 @@ const CONTROL: &[(&str, &str)] = &[
 	("menus", "the native menus: menu bar, Dock menu, tray and any open context menu"),
 	(
 		"system",
-		"dialogs, notifications, shell calls, shares, Dock and window state, associations, headless \
-		 secret accounts (answered by dialog, notification-click, global-shortcut, share-finish, …)",
+		"dialogs, haptic capability and requests, notifications, shell calls, shares, Dock and \
+		 window state, associations, headless secret accounts (answered by dialog, haptic-reply, \
+		 notification-click, global-shortcut, share-finish, …)",
 	),
 	(
 		"css [NAME [PATH]]",

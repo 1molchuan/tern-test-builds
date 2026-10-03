@@ -31,6 +31,7 @@ use windows_sys::{
 			SystemServices::{MK_LBUTTON, MK_MBUTTON, MK_RBUTTON},
 		},
 		UI::{
+			Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
 			Controls::WM_MOUSELEAVE,
 			HiDpi::{
 				AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
@@ -56,13 +57,13 @@ use windows_sys::{
 				MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_REMOVE, PeekMessageW,
 				PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
 				SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_MENUDROPALIGNMENT,
-				SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
-				SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-				SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu, SetTimer,
-				SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, SystemParametersInfoW,
-				TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_TOPALIGN, TranslateMessage, WA_INACTIVE,
-				WINDOWPLACEMENT, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
-				WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+				SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+				SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+				SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu,
+				SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
+				SystemParametersInfoW, TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_TOPALIGN, TranslateMessage,
+				WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
+				WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
 				WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
 				WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_HOTKEY,
 				WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION,
@@ -220,113 +221,117 @@ struct Restore {
 /// Everything the window procedure and the [`Host`] share.
 pub struct Shared {
 	/// The window (null until `WM_NCCREATE`).
-	hwnd:              Cell<HWND>,
+	hwnd:                    Cell<HWND>,
 	/// Minimum client size in points.
-	min_size:          Size,
+	min_size:                Size,
 	/// Background painted until the first frame (`None` for a window with a
 	/// material, which has no redirection surface to paint).
-	background:        Option<HBRUSH>,
+	background:              Option<HBRUSH>,
 	/// The window's chrome as opened, or as [`Self::request_decorations`]
 	/// switched it between [`Chrome::Integrated`] and [`Chrome::Client`];
 	/// `Client` has the custom frame while [`Self::custom_frame`].
-	chrome:            Cell<Chrome>,
+	chrome:                  Cell<Chrome>,
 	/// The window's material: DWM draws a backdrop behind it.
-	material:          Option<Material>,
+	material:                Option<Material>,
 	/// The app's maximize control in view points ([`Host::set_maximize_rect`]).
-	maximize_button:   Cell<Option<Rect>>,
+	maximize_button:         Cell<Option<Rect>>,
 	/// The pointer is over the maximize control, a non-client area
 	/// (`HTMAXBUTTON`), and the app was told it moved there.
-	on_maximize:       Cell<bool>,
+	on_maximize:             Cell<bool>,
 	/// The app and host; `None` before attach and while a callback runs.
-	client:            RefCell<Option<Client>>,
+	client:                  RefCell<Option<Client>>,
 	/// `attach` ran and the window is not destroyed.
-	attached:          Cell<bool>,
+	attached:                Cell<bool>,
 	/// Host actions to perform once the current callback returns.
-	deferred:          RefCell<Vec<Deferred>>,
+	deferred:                RefCell<Vec<Deferred>>,
 	/// Events, resizes and wakes that arrived re-entrantly.
-	queued:            RefCell<Vec<Queued>>,
+	queued:                  RefCell<Vec<Queued>>,
 	/// `WebView2` callbacks running app code on this thread's stack.
-	web_callbacks:     Cell<u32>,
+	web_callbacks:           Cell<u32>,
 	/// The frame clock.
-	pacer:             OnceCell<Arc<Pacer>>,
+	pacer:                   OnceCell<Arc<Pacer>>,
 	/// The app asked for another frame.
-	frame_requested:   Cell<bool>,
+	frame_requested:         Cell<bool>,
 	/// A frame ran; the background is no longer painted.
-	framed:            Cell<bool>,
+	framed:                  Cell<bool>,
 	/// When the pending `request_frame_after` timer is due.
-	timer_deadline:    Cell<Option<f64>>,
+	timer_deadline:          Cell<Option<f64>>,
 	/// Client size (px) and DPI last delivered to [`App::resized`].
-	delivered:         Cell<Option<(i32, i32, u32)>>,
+	delivered:               Cell<Option<(i32, i32, u32)>>,
 	/// Client size in points.
-	pub size:          Cell<Size>,
+	pub size:                Cell<Size>,
 	/// Device px per point.
-	pub scale:         Cell<f64>,
+	pub scale:               Cell<f64>,
 	/// Requested cursor.
-	cursor:            Cell<Cursor>,
+	cursor:                  Cell<Cursor>,
 	/// `TrackMouseEvent` is armed: the pointer is over the client area.
-	tracking:          Cell<bool>,
+	tracking:                Cell<bool>,
 	/// Mouse buttons held since a press in the client area (bit per
 	/// [`MouseButton`]); the window has mouse capture while non-zero.
-	buttons:           Cell<u8>,
+	buttons:                 Cell<u8>,
 	/// Previous press, for click counting.
-	last_press:        Cell<Option<Press>>,
+	last_press:              Cell<Option<Press>>,
 	/// Pen and touch contacts down in the client area (pointer ids), in
 	/// press order.
-	contacts:          RefCell<Vec<u32>>,
+	contacts:                RefCell<Vec<u32>>,
 	/// Previous primary pen or touch press, for tap counting.
-	last_tap:          Cell<Option<Press>>,
+	last_tap:                Cell<Option<Press>>,
 	/// A left-button press is being dispatched (window drags allowed).
-	pub pressing:      Cell<bool>,
+	pub pressing:            Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
-	caret:             Cell<Option<Rect>>,
+	caret:                   Cell<Option<Rect>>,
 	/// A non-empty IME composition was reported.
-	marked:            Cell<bool>,
+	marked:                  Cell<bool>,
 	/// High surrogate of a `WM_CHAR` pair awaiting its low half.
-	high_surrogate:    Cell<Option<u16>>,
+	high_surrogate:          Cell<Option<u16>>,
 	/// The Alt code being typed on the numeric keypad.
-	alt_code:          Cell<AltCode>,
+	alt_code:                Cell<AltCode>,
 	/// Inside the system's size/move loop.
-	pub live_resizing: Cell<bool>,
+	pub live_resizing:       Cell<bool>,
 	/// Windowed placement while in full screen.
-	fullscreen:        RefCell<Option<Restore>>,
+	fullscreen:              RefCell<Option<Restore>>,
 	/// Last reported dark theme.
-	pub dark:          Cell<bool>,
+	pub dark:                Cell<bool>,
 	/// Last reported Reduce Motion setting.
-	pub reduce_motion: Cell<bool>,
+	pub reduce_motion:       Cell<bool>,
+	/// Last reported transparency-effects preference.
+	pub reduce_transparency: Cell<bool>,
+	/// Last reported high-contrast setting.
+	pub increase_contrast:   Cell<bool>,
 	/// The app's name (the window title) for role labels and the About box.
-	title:             String,
+	title:                   String,
 	/// The message the taskbar broadcasts when it is (re)created.
-	taskbar_created:   u32,
+	taskbar_created:         u32,
 	/// The installed menu (detached from the window in full screen).
-	bar:               RefCell<Option<MenuBar>>,
+	bar:                     RefCell<Option<MenuBar>>,
 	/// The menu `bar` replaced, kept for `WM_COMMAND`s still queued from it.
-	retired_bar:       RefCell<Option<MenuBar>>,
+	retired_bar:             RefCell<Option<MenuBar>>,
 	/// Generation of the next menu bar's command ids.
-	bar_generation:    Cell<u16>,
+	bar_generation:          Cell<u16>,
 	/// The context menu to show next.
-	popup:             RefCell<Option<Popup>>,
+	popup:                   RefCell<Option<Popup>>,
 	/// The popup menu being tracked.
-	open_menu:         Cell<Option<OpenMenu>>,
+	open_menu:               Cell<Option<OpenMenu>>,
 	/// The tray icon.
-	tray:              RefCell<Option<TrayIcon>>,
+	tray:                    RefCell<Option<TrayIcon>>,
 	/// The window's icons at its DPI.
-	icons:             WindowIcons,
+	icons:                   WindowIcons,
 	/// The accessibility adapter and its state.
-	pub a11y:          Accessibility,
+	pub a11y:                Accessibility,
 	/// Drag and drop in both directions.
-	pub drag:          Drag,
+	pub drag:                Drag,
 	/// The taskbar button's progress and badge.
-	pub taskbar:       Taskbar,
+	pub taskbar:             Taskbar,
 	/// The global shortcuts this window registered.
-	pub shortcuts:     Shortcuts,
+	pub shortcuts:           Shortcuts,
 	/// The system state last reported to the app.
-	pub system:        SystemState,
+	pub system:              SystemState,
 	/// The toast notifications this window posted.
-	pub toasts:        Toasts,
+	pub toasts:              Toasts,
 	/// The share sheet and the share in flight.
-	pub sharing:       Sharing,
+	pub sharing:             Sharing,
 	/// The app's web views (`WebView2`).
-	pub webviews:      WebViews,
+	pub webviews:            WebViews,
 }
 
 /// Sets up the process and window and runs the message loop; exits the
@@ -532,6 +537,8 @@ impl Shared {
 			fullscreen: RefCell::new(None),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
+			reduce_transparency: Cell::new(false),
+			increase_contrast: Cell::new(false),
 			title: options.title.clone(),
 			taskbar_created,
 			bar: RefCell::new(None),
@@ -1017,6 +1024,8 @@ impl Shared {
 		let hwnd = self.hwnd();
 		self.dark.set(dark_theme());
 		self.reduce_motion.set(reduce_motion());
+		self.reduce_transparency.set(reduce_transparency());
+		self.increase_contrast.set(increase_contrast());
 		set_dark_title_bar(hwnd, self.dark.get());
 		self.icons.update(hwnd);
 		let _ = self.pacer.set(Pacer::start(hwnd, WM_TICK));
@@ -2288,6 +2297,14 @@ impl Shared {
 		if self.reduce_motion.replace(reduce) != reduce {
 			self.dispatch(Event::ReduceMotion(reduce));
 		}
+		let reduce = reduce_transparency();
+		if self.reduce_transparency.replace(reduce) != reduce {
+			self.dispatch(Event::ReduceTransparency(reduce));
+		}
+		let contrast = increase_contrast();
+		if self.increase_contrast.replace(contrast) != contrast {
+			self.dispatch(Event::IncreaseContrast(contrast));
+		}
 		let tray = self.tray.take();
 		if let Some(mut tray) = tray {
 			tray.theme_changed();
@@ -2348,6 +2365,27 @@ fn reduce_motion() -> bool {
 		SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut animate).cast::<c_void>(), 0)
 	};
 	animate == 0
+}
+
+/// The user's Transparency Effects switch; absent values are not a preference.
+fn reduce_transparency() -> bool {
+	personalize(w!("EnableTransparency")) == Some(0)
+}
+
+/// The real Windows High Contrast setting (not inferred from the theme).
+fn increase_contrast() -> bool {
+	let mut setting =
+		HIGHCONTRASTW { cbSize: mem::size_of::<HIGHCONTRASTW>() as u32, ..HIGHCONTRASTW::default() };
+	// SAFETY: SPI_GETHIGHCONTRAST writes the sized HIGHCONTRASTW structure.
+	let read = unsafe {
+		SystemParametersInfoW(
+			SPI_GETHIGHCONTRAST,
+			setting.cbSize,
+			(&raw mut setting).cast::<c_void>(),
+			0,
+		)
+	};
+	read != 0 && setting.dwFlags & HCF_HIGHCONTRASTON != 0
 }
 
 /// Draws the title bar dark or light (Windows 10 20H1 and later; ignored

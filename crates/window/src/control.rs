@@ -656,6 +656,16 @@ pub fn a11y_json(doc: &mut stencil_ui::Document, title: Option<&str>) -> Value {
 	a11y_node(&nodes, root, tree.focus, Affine::IDENTITY)
 }
 
+/// The exposed accessibility subtree rooted at `root`, absent when hidden.
+pub fn a11y_subtree_json(doc: &mut stencil_ui::Document, root: NodeId) -> Option<Value> {
+	doc.flush();
+	let tree = doc.accessibility_tree(None);
+	let nodes: HashMap<NodeId, &Node> = tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
+	nodes
+		.contains_key(&root)
+		.then(|| a11y_node(&nodes, root, tree.focus, Affine::IDENTITY))
+}
+
 /// One node of [`a11y_json`] and its subtree; `space` maps its parent's
 /// coordinates to viewport CSS px.
 fn a11y_node(nodes: &HashMap<NodeId, &Node>, id: NodeId, focus: NodeId, space: Affine) -> Value {

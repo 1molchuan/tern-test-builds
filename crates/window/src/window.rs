@@ -731,7 +731,19 @@ impl<D: Doc> DocWindow<D> {
 		match event {
 			Event::ReduceMotion(on) => {
 				self.doc.reduce_motion(on);
-				false
+				true
+			},
+			Event::ReduceTransparency(on) => {
+				self.doc.reduce_transparency(on);
+				true
+			},
+			Event::IncreaseContrast(on) => {
+				self.doc.increase_contrast(on);
+				true
+			},
+			Event::DifferentiateWithoutColor(on) => {
+				self.doc.differentiate_without_color(on);
+				true
 			},
 			Event::Appearance { dark } => {
 				self.doc.appearance(dark);
@@ -812,6 +824,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		self.start = host.now();
 		self.doc.reduce_motion(host.reduce_motion());
+		self.doc.reduce_transparency(host.reduce_transparency());
+		self.doc.increase_contrast(host.increase_contrast());
+		self
+			.doc
+			.differentiate_without_color(host.differentiate_without_color());
 		// Wayland ends touchpad scrolls at `axis_stop` without momentum: the
 		// document coasts them on.
 		self.doc.ui().kinetic_wheel = cfg!(target_os = "linux");

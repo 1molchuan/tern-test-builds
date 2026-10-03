@@ -122,8 +122,8 @@ fn media_queries() {
 	assert_eq!(narrow.len(), 2);
 	assert_eq!(media.iter().filter(|m| m.max_height == Some(860.0)).count(), 1);
 	assert_eq!(media.iter().filter(|m| m.reduced_motion).count(), 1);
-	assert!(narrow[0].matches(1360.0, 900.0, false));
-	assert!(!narrow[0].matches(1440.0, 900.0, false));
+	assert!(narrow[0].matches(1360.0, 900.0, false, false, false));
+	assert!(!narrow[0].matches(1440.0, 900.0, false, false, false));
 }
 
 #[test]

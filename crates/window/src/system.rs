@@ -19,8 +19,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_platform::{
 	self as platform, Accelerator, Associations, ClipboardData, Contents, DialogId, DialogResult,
-	Display, Host, HostError, KeepAwake, MessageBox, Notification, OpenDialog, PowerEvent, Progress,
-	Rect, SaveDialog, ShareData,
+	Display, HapticCapability, HapticFeedback, HapticOutcome, Host, HostError, KeepAwake,
+	MessageBox, Notification, OpenDialog, PowerEvent, Progress, Rect, SaveDialog, ShareData,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -74,6 +74,10 @@ pub fn second_instance(args: Vec<String>, cwd: PathBuf) -> Vec<SystemEvent> {
 	events
 }
 
+/// A semantic haptic request, unique within its [`System`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HapticId(pub u64);
+
 /// A system service call that can fail, named in [`SystemEvent::Failed`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Call {
@@ -102,9 +106,19 @@ pub enum Call {
 ///
 /// Delivered on every driver: headless through the scenario's `dialog`,
 /// `notification-click`, `open-files`, `open-url`, `second-instance`,
-/// `global-shortcut`, `power` and `share-finish` commands.
+/// `global-shortcut`, `power`, `share-finish` and `haptic-reply` commands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SystemEvent {
+	/// A haptic request was submitted, refused, or answered by a headless
+	/// scenario. `Submitted` is not proof of physical hardware delivery.
+	Haptic {
+		/// The id returned by [`System::haptic`].
+		id:       HapticId,
+		/// The requested semantic pattern.
+		feedback: HapticFeedback,
+		/// Backend acknowledgement or explicit failure.
+		result:   Result<HapticOutcome, HostError>,
+	},
 	/// A dialog [`System`] opened closed with its answer.
 	Dialog {
 		/// The id its [`System`] call returned.
@@ -198,6 +212,8 @@ enum Request {
 	Notify(Notification),
 	/// Remove a notification.
 	RemoveNotification(String),
+	/// Submit a semantic haptic under this runtime id.
+	Haptic(HapticId, HapticFeedback),
 	/// The system alert sound.
 	Beep,
 	/// Bounce the Dock icon / flash the taskbar button (`true`: until the
@@ -309,50 +325,60 @@ struct State {
 ///
 /// Headless sessions record every request (the `system` control command)
 /// and answer them through scenario commands (`dialog open /a`, `dialog
-/// button 1`, `notification-click ID`, `share-finish`, …); there every call
-/// succeeds, and registration only flips the recorded state (the system is
-/// never touched).
+/// button 1`, `notification-click ID`, `share-finish`, `haptic-reply`, …).
+/// Haptics wait for an explicit simulated reply (including unsupported and
+/// failed); other requests are accepted and registration only flips recorded
+/// state. The system and physical feedback hardware are never touched.
 /// Clipboard, idle-time and cursor-position reads stay
 /// [`Host`](stencil_platform::Host) queries.
 #[derive(Debug, Default)]
 pub struct System {
 	/// One-shot requests since the last push.
-	queue:        Vec<Request>,
+	queue:             Vec<Request>,
 	/// The state the app wants.
-	want:         State,
+	want:              State,
 	/// The state last pushed.
-	pushed:       State,
+	pushed:            State,
 	/// `want` changed since the last push.
-	dirty:        bool,
+	dirty:             bool,
 	/// The last dialog id handed out.
-	last_dialog:  u64,
+	last_dialog:       u64,
+	/// The last haptic id handed out.
+	last_haptic:       u64,
+	/// Haptic requests awaiting headless replies.
+	#[cfg(not(target_arch = "wasm32"))]
+	haptics:           Vec<(HapticId, HapticFeedback)>,
+	/// The app's haptic preference (false by default, so requests are allowed).
+	haptics_disabled:  bool,
+	/// Backend capability, read without producing feedback when attached.
+	haptic_capability: HapticCapability,
 	/// Open dialogs, oldest first.
-	pending:      Vec<(DialogId, Dialog)>,
+	pending:           Vec<(DialogId, Dialog)>,
 	/// Host dialog ids of the shown dialogs and their runtime ids.
-	host_dialogs: Vec<(platform::DialogId, DialogId)>,
+	host_dialogs:      Vec<(platform::DialogId, DialogId)>,
 	/// Posted notifications (not clicked or removed).
-	posted:       Vec<Notification>,
+	posted:            Vec<Notification>,
 	/// Recent documents added, oldest first (since the last clear).
-	recent:       Vec<PathBuf>,
+	recent:            Vec<PathBuf>,
 	/// A clear of the recent documents is the last recent-documents request.
-	cleared:      bool,
+	cleared:           bool,
 	/// The system accent color at attach or its last change.
-	accent:       Option<stencil_color::Rgba>,
+	accent:            Option<stencil_color::Rgba>,
 	/// The displays at attach or their last change.
-	displays:     Vec<Display>,
+	displays:          Vec<Display>,
 	/// The share UI shown (what it shares, its anchor), until it finishes.
-	sharing:      Option<(ShareData, Rect)>,
+	sharing:           Option<(ShareData, Rect)>,
 	/// The associations are registered (headless state; windows follow the
 	/// results).
-	registered:   bool,
+	registered:        bool,
 	/// Failures and results of the last pushes, for the document.
-	events:       Vec<SystemEvent>,
+	events:            Vec<SystemEvent>,
 	/// Results of calls running on worker threads.
 	#[cfg(not(target_arch = "wasm32"))]
-	inbox:        Arc<Mutex<Vec<SystemEvent>>>,
+	inbox:             Arc<Mutex<Vec<SystemEvent>>>,
 	/// The latest one-shot requests, for inspection.
 	#[cfg(not(target_arch = "wasm32"))]
-	log:          VecDeque<Value>,
+	log:               VecDeque<Value>,
 }
 
 impl System {
@@ -426,6 +452,49 @@ impl System {
 	/// Moves `path` to the Trash / Recycle Bin.
 	pub fn trash_path(&mut self, path: impl Into<PathBuf>) {
 		self.shell(Call::TrashPath(path.into()));
+	}
+
+	/// Requests semantic tactile feedback after the handler returns. The
+	/// outcome arrives as [`SystemEvent::Haptic`] under the returned id.
+	/// macOS uses public AppKit patterns; other backends explicitly refuse.
+	/// Headless requests wait for `haptic-reply`, without touching hardware.
+	pub fn haptic(&mut self, feedback: HapticFeedback) -> HapticId {
+		self.last_haptic += 1;
+		let id = HapticId(self.last_haptic);
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "haptic", "id": id.0, "feedback": feedback.name() }));
+		self.queue.push(Request::Haptic(id, feedback));
+		id
+	}
+
+	/// Applies the app's haptic preference. Disabled requests report a failure
+	/// without reaching the OS; this does not alter any global system setting.
+	pub const fn set_haptics_enabled(&mut self, enabled: bool) {
+		self.haptics_disabled = !enabled;
+	}
+
+	/// Whether the app allows haptic requests (the OS may still suppress them).
+	pub const fn haptics_enabled(&self) -> bool {
+		!self.haptics_disabled
+	}
+
+	/// Capability read at attach, without playing feedback; simulated headless.
+	/// `Unverified` deliberately makes no claim about available hardware.
+	pub const fn haptic_capability(&self) -> HapticCapability {
+		self.haptic_capability
+	}
+
+	/// Rejects a request disabled by the app before it can reach hardware.
+	fn disabled_haptic(&mut self, id: HapticId, feedback: HapticFeedback) -> bool {
+		if !self.haptics_disabled {
+			return false;
+		}
+		self.events.push(SystemEvent::Haptic {
+			id,
+			feedback,
+			result: Err(HostError::Failed(String::from("haptic feedback is disabled by the app"))),
+		});
+		true
 	}
 
 	/// Plays the system alert sound.
@@ -626,6 +695,7 @@ impl System {
 	pub(crate) fn attach(&mut self, host: &Host) {
 		self.accent = host.accent_color();
 		self.displays = host.displays();
+		self.haptic_capability = host.haptic_capability();
 	}
 
 	/// Pushes queued requests and changed state to `host`; failures and
@@ -691,6 +761,14 @@ impl System {
 				Request::RemoveNotification(id) => {
 					tracing::debug!("system request: remove notification");
 					host.remove_notification(&id);
+				},
+				Request::Haptic(id, feedback) => {
+					if !self.disabled_haptic(id, feedback) {
+						let result = host.haptic(feedback);
+						self
+							.events
+							.push(SystemEvent::Haptic { id, feedback, result });
+					}
 				},
 				Request::Beep => {
 					tracing::debug!("system request: beep");
@@ -846,14 +924,19 @@ impl System {
 /// Headless answers and inspection.
 #[cfg(not(target_arch = "wasm32"))]
 impl System {
-	/// Headless: applies queued requests without a host (they all succeed;
-	/// registration results wait in [`System::take_events`] and never touch
-	/// the system). Returns the last clipboard write.
+	/// Headless: applies requests without a host. Haptics wait for an explicit
+	/// scenario reply; disabled haptics and registration results wait in
+	/// [`System::take_events`]. Returns the last clipboard write.
 	pub(crate) fn settle(&mut self) -> Option<ClipboardData> {
 		let mut copied = None;
 		for request in std::mem::take(&mut self.queue) {
 			match request {
 				Request::Clipboard(data) => copied = Some(data),
+				Request::Haptic(id, feedback) => {
+					if !self.disabled_haptic(id, feedback) {
+						self.haptics.push((id, feedback));
+					}
+				},
 				Request::Associations(job) => {
 					let event = job.simulate(&mut self.registered);
 					self.events.push(event);
@@ -865,6 +948,32 @@ impl System {
 			self.pushed.clone_from(&self.want);
 		}
 		copied
+	}
+
+	/// Headless: answers one pending haptic, oldest first unless `id` is given.
+	/// A reply is simulated and never reaches a host or physical device.
+	pub(crate) fn answer_haptic(
+		&mut self,
+		id: Option<u64>,
+		result: Result<HapticOutcome, HostError>,
+	) -> Result<SystemEvent, String> {
+		let at = match id {
+			Some(id) => self
+				.haptics
+				.iter()
+				.position(|(pending, _)| pending.0 == id)
+				.ok_or_else(|| format!("haptic-reply: no pending haptic {id}"))?,
+			None if self.haptics.is_empty() => {
+				return Err(String::from("haptic-reply: no pending haptic"));
+			},
+			None => 0,
+		};
+		let (id, feedback) = self.haptics.remove(at);
+		self.record(json!({
+			"op": "haptic-reply", "id": id.0, "simulated": true,
+			"result": haptic_result_json(&result),
+		}));
+		Ok(SystemEvent::Haptic { id, feedback, result })
 	}
 
 	/// Headless: answers the pending dialog `id` (the oldest when `None`)
@@ -934,6 +1043,13 @@ impl System {
 		let associations = associations();
 		json!({
 			"dialogs": self.pending.iter().map(|(id, d)| d.json(*id)).collect::<Vec<_>>(),
+			"haptics": {
+				"capability": self.haptic_capability.name(),
+				"enabled": self.haptics_enabled(),
+				"pending": self.haptics.iter().map(|(id, feedback)| json!({
+					"id": id.0, "feedback": feedback.name(),
+				})).collect::<Vec<_>>(),
+			},
 			"notifications": self.posted.iter().map(notification_json).collect::<Vec<_>>(),
 			"badge": want.badge,
 			"progress": progress_json(want.progress),
@@ -959,6 +1075,16 @@ impl System {
 			},
 			"log": self.log,
 		})
+	}
+}
+
+/// The truthful backend acknowledgement or explicit failure as inspection JSON.
+#[cfg(not(target_arch = "wasm32"))]
+fn haptic_result_json(result: &Result<HapticOutcome, HostError>) -> Value {
+	match result {
+		Ok(HapticOutcome::Submitted) => json!({ "status": "submitted" }),
+		Err(HostError::Unsupported) => json!({ "status": "unsupported" }),
+		Err(HostError::Failed(message)) => json!({ "status": "failed", "message": message }),
 	}
 }
 
@@ -1195,4 +1321,88 @@ fn display_json(d: &Display) -> Value {
 		"scale": d.scale,
 		"primary": d.primary,
 	})
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn headless_haptics_wait_for_explicit_replies_and_keep_request_identity() {
+		let mut system = System::default();
+		let first = system.haptic(HapticFeedback::Alignment);
+		let second = system.haptic(HapticFeedback::LevelChange);
+		system.settle();
+		assert!(system.take_events().is_empty(), "no fake success before a reply");
+		assert_eq!(
+			system.json()["haptics"]["pending"],
+			json!([
+				{ "id": first.0, "feedback": "alignment" },
+				{ "id": second.0, "feedback": "level-change" },
+			])
+		);
+		assert!(
+			system
+				.answer_haptic(Some(999), Ok(HapticOutcome::Submitted))
+				.is_err()
+		);
+		assert_eq!(
+			system
+				.answer_haptic(Some(second.0), Err(HostError::Unsupported))
+				.unwrap(),
+			SystemEvent::Haptic {
+				id:       second,
+				feedback: HapticFeedback::LevelChange,
+				result:   Err(HostError::Unsupported),
+			}
+		);
+		assert_eq!(
+			system
+				.answer_haptic(None, Err(HostError::Failed("device unavailable".into())))
+				.unwrap(),
+			SystemEvent::Haptic {
+				id:       first,
+				feedback: HapticFeedback::Alignment,
+				result:   Err(HostError::Failed("device unavailable".into())),
+			}
+		);
+		assert!(
+			system
+				.answer_haptic(None, Ok(HapticOutcome::Submitted))
+				.is_err()
+		);
+		let state = system.json();
+		assert_eq!(state["haptics"]["pending"], json!([]));
+		assert_eq!(state["log"][2]["result"]["status"], "unsupported");
+		assert_eq!(state["log"][3]["simulated"], true);
+	}
+
+	#[test]
+	fn app_haptic_preference_rejects_queued_requests_before_dispatch() {
+		let mut system = System::default();
+		let id = system.haptic(HapticFeedback::Generic);
+		system.set_haptics_enabled(false);
+		system.settle();
+		assert!(matches!(system.take_events().as_slice(), [
+			SystemEvent::Haptic {
+				id: rejected,
+				feedback: HapticFeedback::Generic,
+				result: Err(HostError::Failed(_)),
+			}
+		] if *rejected == id));
+		assert!(system.haptics.is_empty());
+		system.set_haptics_enabled(true);
+		let id = system.haptic(HapticFeedback::Generic);
+		system.settle();
+		assert_eq!(
+			system
+				.answer_haptic(None, Ok(HapticOutcome::Submitted))
+				.unwrap(),
+			SystemEvent::Haptic {
+				id,
+				feedback: HapticFeedback::Generic,
+				result: Ok(HapticOutcome::Submitted),
+			}
+		);
+	}
 }

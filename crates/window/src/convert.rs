@@ -413,6 +413,9 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		Event::Fullscreen(_)
 		| Event::Appearance { .. }
 		| Event::ReduceMotion(_)
+		| Event::ReduceTransparency(_)
+		| Event::IncreaseContrast(_)
+		| Event::DifferentiateWithoutColor(_)
 		| Event::WindowMoved
 		| Event::CloseRequested
 		| Event::Menu(_)

@@ -35,6 +35,10 @@ use crate::{
 pub const DARK_QUERY: &str = "(prefers-color-scheme: dark)";
 /// Media query for the Reduce Motion setting.
 pub const REDUCE_MOTION_QUERY: &str = "(prefers-reduced-motion: reduce)";
+/// Media query for reduced transparency (false in browsers lacking it).
+pub const REDUCE_TRANSPARENCY_QUERY: &str = "(prefers-reduced-transparency: reduce)";
+/// Media query for the preference for higher contrast.
+pub const INCREASE_CONTRAST_QUERY: &str = "(prefers-contrast: more)";
 
 /// The app together with the host handle it is called with.
 pub struct Client {
@@ -87,114 +91,118 @@ pub type Handler = fn(&Shared, &web_sys::Event);
 /// Everything the host keeps per mounted canvas.
 pub struct Shared {
 	/// This state, for callbacks registered after mounting.
-	this:                Weak<Self>,
+	this:                    Weak<Self>,
 	/// The browser window.
-	pub window:          Window,
+	pub window:              Window,
 	/// The page.
-	pub document:        Document,
+	pub document:            Document,
 	/// The clock behind [`Host::now`].
-	performance:         Performance,
+	performance:             Performance,
 	/// The canvas the app renders into.
-	pub canvas:          HtmlCanvasElement,
+	pub canvas:              HtmlCanvasElement,
 	/// Hidden element that receives typing and IME composition while text
 	/// input is on.
-	pub textarea:        HtmlTextAreaElement,
+	pub textarea:            HtmlTextAreaElement,
 	/// Keyboard conventions of the platform.
-	pub keymap:          Keymap,
+	pub keymap:              Keymap,
 	/// The app and host; `None` while a callback runs (and after unmount).
-	client:              RefCell<Option<Client>>,
+	client:                  RefCell<Option<Client>>,
 	/// Listeners, timers and the app are live.
-	mounted:             Cell<bool>,
+	mounted:                 Cell<bool>,
 	/// [`Host::quit`] was called: unmount once the callback returns.
-	quit:                Cell<bool>,
+	quit:                    Cell<bool>,
 	/// Events, resizes and wakes that arrived re-entrantly.
-	queued:              RefCell<Vec<Queued>>,
+	queued:                  RefCell<Vec<Queued>>,
 	/// The app asked for another frame.
-	frame_requested:     Cell<bool>,
+	frame_requested:         Cell<bool>,
 	/// Pending `requestAnimationFrame` handle.
-	animation_frame:     Cell<Option<i32>>,
+	animation_frame:         Cell<Option<i32>>,
 	/// Timestamp of the previous animation frame, in ms.
-	last_frame:          Cell<f64>,
+	last_frame:              Cell<f64>,
 	/// Measured display refresh interval, in seconds.
-	refresh_interval:    Cell<f64>,
+	refresh_interval:        Cell<f64>,
 	/// Pending `request_frame_after` timeout handle.
-	timer:               Cell<Option<i32>>,
+	timer:                   Cell<Option<i32>>,
 	/// [`Host::now`] at which `timer` fires.
-	timer_deadline:      Cell<f64>,
+	timer_deadline:          Cell<f64>,
 	/// Animation-frame callback.
-	on_animation_frame:  RefCell<Option<Callback<f64>>>,
+	on_animation_frame:      RefCell<Option<Callback<f64>>>,
 	/// Timeout callback.
-	on_timer:            RefCell<Option<Closure<dyn FnMut()>>>,
+	on_timer:                RefCell<Option<Closure<dyn FnMut()>>>,
 	/// Watches the canvas's CSS content box.
-	resize_observer:     RefCell<Option<(ResizeObserver, Callback<js_sys::Array>)>>,
+	resize_observer:         RefCell<Option<(ResizeObserver, Callback<js_sys::Array>)>>,
 	/// Media query matching only the current `devicePixelRatio`, and its
 	/// change callback.
-	scale_query:         RefCell<Option<(MediaQueryList, Callback<web_sys::Event>)>>,
+	scale_query:             RefCell<Option<(MediaQueryList, Callback<web_sys::Event>)>>,
 	/// DOM listeners.
-	listeners:           RefCell<Vec<Listener>>,
+	listeners:               RefCell<Vec<Listener>>,
 	/// Canvas CSS size in points.
-	size:                Cell<Size>,
+	size:                    Cell<Size>,
 	/// Device px per CSS px.
-	scale:               Cell<f64>,
+	scale:                   Cell<f64>,
 	/// Size and scale last delivered to [`App::resized`].
-	delivered:           Cell<Option<(Size, f64)>>,
+	delivered:               Cell<Option<(Size, f64)>>,
 	/// Requested cursor.
-	cursor:              Cell<Cursor>,
+	cursor:                  Cell<Cursor>,
 	/// Caret rect of the focused text field; `Some` enables text input.
-	pub caret:           Cell<Option<Rect>>,
+	pub caret:               Cell<Option<Rect>>,
 	/// A non-empty IME composition was reported.
-	pub marked:          Cell<bool>,
+	pub marked:              Cell<bool>,
 	/// Clipboard contents from the last paste or clipboard write.
-	pub clipboard:       Clipboard,
+	pub clipboard:           Clipboard,
 	/// The copy or cut event being dispatched, whose clipboard data
 	/// [`Host::set_clipboard`] writes.
-	pub clipboard_event: RefCell<Option<ClipboardEvent>>,
+	pub clipboard_event:     RefCell<Option<ClipboardEvent>>,
 	/// Clipboard data was written into `clipboard_event`.
-	pub clipboard_wrote: Cell<bool>,
+	pub clipboard_wrote:     Cell<bool>,
 	/// The canvas or its text-input element has keyboard focus.
-	pub focused:         Cell<bool>,
+	pub focused:             Cell<bool>,
 	/// The canvas is the fullscreen element.
-	pub fullscreen:      Cell<bool>,
+	pub fullscreen:          Cell<bool>,
 	/// Last reported dark color scheme.
-	pub dark:            Cell<bool>,
+	pub dark:                Cell<bool>,
 	/// Last reported Reduce Motion setting.
-	pub reduce_motion:   Cell<bool>,
+	pub reduce_motion:       Cell<bool>,
+	/// Last reported Reduce Transparency setting.
+	pub reduce_transparency: Cell<bool>,
+	/// Last reported preference for higher contrast.
+	pub increase_contrast:   Cell<bool>,
 	/// Previous press, for click counting.
-	pub last_press:      Cell<Option<Press>>,
+	pub last_press:          Cell<Option<Press>>,
 	/// Previous primary pen or touch press, for tap counting.
-	pub last_tap:        Cell<Option<Press>>,
+	pub last_tap:            Cell<Option<Press>>,
 	/// Pen and touch contacts down on the canvas (pointer ids), in press
 	/// order.
-	pub contacts:        RefCell<Vec<i32>>,
+	pub contacts:            RefCell<Vec<i32>>,
 	/// The Safari trackpad pinch or rotation in progress.
-	pub gesture:         Cell<Option<Gesture>>,
+	pub gesture:             Cell<Option<Gesture>>,
 	/// Pointer of the last press on the canvas (which captures it).
-	pub pointer_id:      Cell<Option<i32>>,
+	pub pointer_id:          Cell<Option<i32>>,
 	/// Pointer whose press dismissed a context menu: its moves and release
 	/// are not the app's.
-	pub dismissed_press: Cell<Option<i32>>,
+	pub dismissed_press:     Cell<Option<i32>>,
 	/// The window menu resolved for the page, whose accelerators unconsumed
 	/// key-downs trigger.
-	pub menu:            RefCell<Vec<Entry>>,
+	pub menu:                RefCell<Vec<Entry>>,
 	/// Context menu requested by the running callback, shown once it returns.
-	pub pending_popup:   RefCell<Option<PendingPopup>>,
+	pub pending_popup:       RefCell<Option<PendingPopup>>,
 	/// The open context menu.
-	pub popup:           RefCell<Option<Popup>>,
+	pub popup:               RefCell<Option<Popup>>,
 	/// The accessibility tree mirrored into the page.
-	pub a11y:            Mirror,
+	pub a11y:                Mirror,
 	/// Drags onto and out of the canvas.
-	pub drag:            Drag,
+	pub drag:                Drag,
 	/// Badge, accent color, displays and wake-lock state.
-	pub system:          System,
+	pub system:              System,
 	/// Open file chooser and message boxes.
-	pub dialogs:         Dialogs,
+	pub dialogs:             Dialogs,
 	/// Posted notifications.
-	pub notifications:   Notifications,
+	pub notifications:       Notifications,
 	/// The app's web views (frames over the canvas).
-	pub webviews:        WebViews,
+	pub webviews:            WebViews,
 	/// `timeStamp` of the DOM event being handled (seconds on the
 	/// `performance.now()` clock).
-	pub event_time:      Cell<Option<f64>>,
+	pub event_time:          Cell<Option<f64>>,
 }
 
 impl Shared {
@@ -219,6 +227,8 @@ impl Shared {
 		};
 		let dark = matches(DARK_QUERY);
 		let reduce_motion = matches(REDUCE_MOTION_QUERY);
+		let reduce_transparency = matches(REDUCE_TRANSPARENCY_QUERY);
+		let increase_contrast = matches(INCREASE_CONTRAST_QUERY);
 		let fullscreen = document
 			.fullscreen_element()
 			.is_some_and(|element| canvas.is_same_node(Some(element.as_ref())));
@@ -262,6 +272,8 @@ impl Shared {
 			fullscreen: Cell::new(fullscreen),
 			dark: Cell::new(dark),
 			reduce_motion: Cell::new(reduce_motion),
+			reduce_transparency: Cell::new(reduce_transparency),
+			increase_contrast: Cell::new(increase_contrast),
 			last_press: Cell::new(None),
 			last_tap: Cell::new(None),
 			contacts: RefCell::new(Vec::new()),

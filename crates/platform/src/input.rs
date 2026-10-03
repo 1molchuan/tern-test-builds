@@ -519,6 +519,12 @@ pub enum Event {
 	},
 	/// The Reduce Motion accessibility setting changed.
 	ReduceMotion(bool),
+	/// The Reduce Transparency accessibility setting changed.
+	ReduceTransparency(bool),
+	/// The Increase Contrast accessibility setting changed.
+	IncreaseContrast(bool),
+	/// The Differentiate Without Color accessibility setting changed.
+	DifferentiateWithoutColor(bool),
 	/// The window's frame origin changed (macOS `windowDidMove:`).
 	WindowMoved,
 	/// The user asked to close the window: the compositor's close button or

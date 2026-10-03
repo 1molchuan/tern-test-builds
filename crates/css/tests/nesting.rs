@@ -154,6 +154,38 @@ fn nested_media_combines_with_the_enclosing_conditions() {
 }
 
 #[test]
+fn accessibility_media_preferences_match_both_states_and_contradictions() {
+	let sheet = parse(
+		"@media (prefers-reduced-transparency:reduce){.a{color:red}}
+		 @media (prefers-reduced-transparency:no-preference){.b{color:red}}
+		 @media (prefers-contrast:more){.c{color:red}}
+		 @media (prefers-contrast:no-preference){.d{color:red}}
+		 @media (prefers-contrast:more) and (prefers-contrast:no-preference){.e{color:red}}
+		 @media (prefers-reduced-transparency:reduce){
+		   @media (prefers-reduced-transparency:no-preference){.f{color:red}}
+		 }
+		 @media (max-width:600px) and (prefers-contrast:more){
+		   @media (prefers-reduced-transparency:reduce){.g{color:red}}
+		 }",
+	);
+	let matches = |width, transparency, contrast| {
+		sheet
+			.rules
+			.iter()
+			.map(|r| {
+				r.media
+					.unwrap()
+					.matches(width, 900.0, false, transparency, contrast)
+			})
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(matches(500.0, false, false), [false, true, false, true, false, false, false]);
+	assert_eq!(matches(500.0, true, true), [true, false, true, false, false, false, true]);
+	assert_eq!(matches(800.0, true, true), [true, false, true, false, false, false, false]);
+	assert_eq!(matches(500.0, true, false), [true, false, false, true, false, false, false]);
+}
+
+#[test]
 fn rules_without_declarations_file_nothing() {
 	let sheet = parse(".a{.b{color:red}}.c{}");
 	let [rule] = sheet.rules.as_slice() else {

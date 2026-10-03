@@ -241,9 +241,10 @@ pub fn remove_notification(id: &str) {
 	}
 }
 
-/// Reads the settings portal's appearance (color scheme, accent color, and
-/// GNOME's animation switch as reduced motion) on a thread, then follows
-/// its changes; each change reaches the windows as [`Message::Appearance`].
+/// Reads the settings portal's appearance (color scheme, accent color,
+/// contrast, and GNOME's animation switch as reduced motion) on a thread, then
+/// follows its changes; each change reaches the windows as
+/// [`Message::Appearance`].
 pub fn watch_appearance(shared: &Rc<Shared>) {
 	let waker = Arc::clone(&shared.waker);
 	let spawned = std::thread::Builder::new()
@@ -253,6 +254,7 @@ pub fn watch_appearance(shared: &Rc<Shared>) {
 			for (namespace, key) in [
 				("org.freedesktop.appearance", "color-scheme"),
 				("org.freedesktop.appearance", "accent-color"),
+				("org.freedesktop.appearance", "contrast"),
 				("org.gnome.desktop.interface", "enable-animations"),
 			] {
 				let mut args = vec!["call", "--session"];
@@ -318,7 +320,7 @@ pub fn watch_appearance(shared: &Rc<Shared>) {
 /// `appearance`.
 fn apply_setting(appearance: &mut Appearance, namespace: &str, key: &str, value: &str) {
 	match (namespace, key) {
-		("org.freedesktop.appearance", "color-scheme") => {
+		("org.freedesktop.appearance", "color-scheme" | "contrast") => {
 			if let Some(scheme) = value
 				.split("uint32 ")
 				.nth(1)
@@ -330,7 +332,11 @@ fn apply_setting(appearance: &mut Appearance, namespace: &str, key: &str, value:
 				})
 				.and_then(|digits| digits.parse::<u32>().ok())
 			{
-				appearance.dark = scheme == 1;
+				if key == "contrast" {
+					appearance.increase_contrast = scheme == 1;
+				} else {
+					appearance.dark = scheme == 1;
+				}
 			}
 		},
 		("org.freedesktop.appearance", "accent-color") => {
@@ -385,6 +391,19 @@ mod tests {
 			"<false>)",
 		);
 		assert!(appearance.reduce_motion);
+	}
+
+	#[test]
+	fn portal_contrast_changes_do_not_change_color_scheme() {
+		let mut appearance = Appearance { dark: true, ..Appearance::default() };
+		apply_setting(&mut appearance, "org.freedesktop.appearance", "contrast", "<uint32 1>)");
+		assert!(appearance.increase_contrast);
+		assert!(appearance.dark);
+		apply_setting(&mut appearance, "org.freedesktop.appearance", "contrast", "<uint32 0>)");
+		assert!(!appearance.increase_contrast);
+		assert!(appearance.dark);
+		apply_setting(&mut appearance, "org.freedesktop.appearance", "contrast", "<invalid>)");
+		assert!(!appearance.increase_contrast);
 	}
 
 	#[test]

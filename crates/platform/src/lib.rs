@@ -47,31 +47,31 @@
 //!   custom frame instead while it shows no menu bar and is not in full screen:
 //!   no caption, resize borders, the DWM shadow and rounded corners, and the
 //!   app's own window controls (`Host::decorations`), its maximize control
-//!   opening Snap Layouts (`Host::set_maximize_rect`); `Host::request_decorations`
-//!   trades it for the caption and back at run time. The GPU presents through
-//!   a `DirectComposition` swapchain; a window with a [`Material`] has no
-//!   redirection surface, so its transparent pixels show a DWM system backdrop
-//!   (Acrylic or Mica on Windows 11 22H2 and later, an Acrylic or blur accent
-//!   before) or else the desktop. Input is the mouse and touchpad (wheel steps;
-//!   pinches as phaseless Ctrl+wheel magnify steps) plus pen and touch contacts
-//!   from `WM_POINTER*` messages (pressure, pen tilt); touch pinch and rotate
-//!   are the document's to recognize from the touches. Its accessibility tree
-//!   is exposed to Narrator and other UI Automation clients through AccessKit's
-//!   Windows adapter. Drag and drop goes through OLE: the window is a drop
-//!   target for files, text and URLs from other apps, and `Host::start_drag`
-//!   runs `DoDragDrop` with a shell data object and drag image. Dialogs are
-//!   modal, owned by the window (`IFileOpenDialog`, `IFileSaveDialog`, task
-//!   dialogs); the shell opens, reveals and recycles files; notifications are
-//!   `WinRT` toasts under an `AppUserModelID` derived from the executable's
-//!   name; the clipboard carries text, HTML (`CF_HTML`), images (PNG and DIBs)
-//!   and files (`CF_HDROP`). The taskbar button shows progress and a drawn
-//!   badge overlay (`ITaskbarList3`) and flashes for attention; recent
-//!   documents feed the Jump List; global shortcuts are hot keys
-//!   (`RegisterHotKey`); sleep, wake, lock and unlock, accent-color and display
-//!   changes come from window messages. There is no represented file or edited
-//!   dot, and files and URLs the system opens the app with arrive on the
-//!   command line (with [`single_instance`], as `Event::SecondInstance`), not
-//!   as `Event::OpenFiles`/`Event::OpenUrl`.
+//!   opening Snap Layouts (`Host::set_maximize_rect`);
+//!   `Host::request_decorations` trades it for the caption and back at run
+//!   time. The GPU presents through a `DirectComposition` swapchain; a window
+//!   with a [`Material`] has no redirection surface, so its transparent pixels
+//!   show a DWM system backdrop (Acrylic or Mica on Windows 11 22H2 and later,
+//!   an Acrylic or blur accent before) or else the desktop. Input is the mouse
+//!   and touchpad (wheel steps; pinches as phaseless Ctrl+wheel magnify steps)
+//!   plus pen and touch contacts from `WM_POINTER*` messages (pressure, pen
+//!   tilt); touch pinch and rotate are the document's to recognize from the
+//!   touches. Its accessibility tree is exposed to Narrator and other UI
+//!   Automation clients through AccessKit's Windows adapter. Drag and drop goes
+//!   through OLE: the window is a drop target for files, text and URLs from
+//!   other apps, and `Host::start_drag` runs `DoDragDrop` with a shell data
+//!   object and drag image. Dialogs are modal, owned by the window
+//!   (`IFileOpenDialog`, `IFileSaveDialog`, task dialogs); the shell opens,
+//!   reveals and recycles files; notifications are `WinRT` toasts under an
+//!   `AppUserModelID` derived from the executable's name; the clipboard carries
+//!   text, HTML (`CF_HTML`), images (PNG and DIBs) and files (`CF_HDROP`). The
+//!   taskbar button shows progress and a drawn badge overlay (`ITaskbarList3`)
+//!   and flashes for attention; recent documents feed the Jump List; global
+//!   shortcuts are hot keys (`RegisterHotKey`); sleep, wake, lock and unlock,
+//!   accent-color and display changes come from window messages. There is no
+//!   represented file or edited dot, and files and URLs the system opens the
+//!   app with arrive on the command line (with [`single_instance`], as
+//!   `Event::SecondInstance`), not as `Event::OpenFiles`/`Event::OpenUrl`.
 //! - Linux: [`run`] connects to the Wayland compositor through the system
 //!   libwayland (loaded at run time; [`wayland_display`] hands its `wl_display`
 //!   to the GPU), opens `xdg_toplevel` windows (the first, and more through
@@ -82,27 +82,27 @@
 //!   decorations when their chrome is integrated and client-side ones when it
 //!   is `Chrome::Client` (`Host::request_decorations` switches at run time);
 //!   the compositor decides, client-side without `xdg-decoration`
-//!   (`Host::decorations` reports its choice). Client-decorated windows
-//!   other than frameless ones get a GTK-like frame while they float:
-//!   libadwaita's shadow outside the window on subsurfaces, resize handles
-//!   in a band outside the edges, and rounded corners
-//!   (`Host::window_radius`) the app clips its content to; maximized, tiled and
-//!   full-screen windows are square without a shadow. Frameless and tiled
-//!   windows resize from a band inside their edges. Windows with a material are
-//!   translucent (the desktop shows through unblurred), blurred behind by
-//!   compositors with `ext_background_effect_v1` (`Host::set_backdrop`). The
-//!   compositor's close button arrives as `Event::CloseRequested` first. Input
-//!   is the pointer (wheel notches, touchpad scrolls with phases, pinch, rotate
-//!   and three-finger swipe gestures), touch points and the keyboard through
-//!   xkbcommon (compose sequences, client-side repeat); text input goes through
-//!   the input method (`zwp_text_input_v3`), cursors through the cursor-shape
-//!   protocol or the cursor theme. There is no menu bar (its accelerators
-//!   apply), no native context menu (`Host::popup_menu` closes at once; apps
-//!   draw them and end them with `Host::end_drawn_menu`), no Dock, tray, badge
-//!   or global shortcuts, and no accessibility adapter. The clipboard and drag
-//!   and drop are the data device's (text, HTML, PNG images, files as URI
-//!   lists); dialogs, notifications, opening and revealing files, secrets and
-//!   the desktop's appearance go through the freedesktop tools (`zenity` or
+//!   (`Host::decorations` reports its choice). Client-decorated windows other
+//!   than frameless ones get a GTK-like frame while they float: libadwaita's
+//!   shadow outside the window on subsurfaces, resize handles in a band outside
+//!   the edges, and rounded corners (`Host::window_radius`) the app clips its
+//!   content to; maximized, tiled and full-screen windows are square without a
+//!   shadow. Frameless and tiled windows resize from a band inside their edges.
+//!   Windows with a material are translucent (the desktop shows through
+//!   unblurred), blurred behind by compositors with `ext_background_effect_v1`
+//!   (`Host::set_backdrop`). The compositor's close button arrives as
+//!   `Event::CloseRequested` first. Input is the pointer (wheel notches,
+//!   touchpad scrolls with phases, pinch, rotate and three-finger swipe
+//!   gestures), touch points and the keyboard through xkbcommon (compose
+//!   sequences, client-side repeat); text input goes through the input method
+//!   (`zwp_text_input_v3`), cursors through the cursor-shape protocol or the
+//!   cursor theme. There is no menu bar (its accelerators apply), no native
+//!   context menu (`Host::popup_menu` closes at once; apps draw them and end
+//!   them with `Host::end_drawn_menu`), no Dock, tray, badge or global
+//!   shortcuts, and no accessibility adapter. The clipboard and drag and drop
+//!   are the data device's (text, HTML, PNG images, files as URI lists);
+//!   dialogs, notifications, opening and revealing files, secrets and the
+//!   desktop's appearance go through the freedesktop tools (`zenity` or
 //!   `kdialog`, `notify-send`, `xdg-open`, `gdbus`, `secret-tool`); the trash
 //!   is the freedesktop.org trash specification's, implemented directly.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
@@ -253,7 +253,8 @@ pub use mac::{Host, Proxy, Window};
 pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind, Tray};
 pub use share::{ShareData, ShareMenu};
 pub use system::{
-	ClipboardData, Display, HostError, KeepAwake, Notification, PowerEvent, Progress,
+	ClipboardData, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
+	Notification, PowerEvent, Progress,
 };
 pub use trash::Trashed;
 #[cfg(any(target_vendor = "apple", target_os = "linux", windows))]

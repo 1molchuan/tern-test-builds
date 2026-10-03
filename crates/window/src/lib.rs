@@ -235,14 +235,14 @@ pub use stencil_macros::app;
 use stencil_platform::{self as platform, Event, Host};
 pub use stencil_platform::{
 	AccelMods, Accelerator, Action, AppIcon, AppIdentity, Associations, Check, ClipboardData,
-	Contents, DialogId, DialogResult, Display, FileFilter, FileRole, FileType, HostError, Image,
-	KeepAwake, Menu, MenuItem, MessageBox, MessageKind, Notification, OpenDialog, Pick, PowerEvent,
-	Progress, Rect, Role, RoleItem, SaveDialog, ShareData, ShareMenu, Submenu, SubmenuKind, Tray,
-	UrlScheme, WindowOptions,
+	Contents, DialogId, DialogResult, Display, FileFilter, FileRole, FileType, HapticCapability,
+	HapticFeedback, HapticOutcome, HostError, Image, KeepAwake, Menu, MenuItem, MessageBox,
+	MessageKind, Notification, OpenDialog, Pick, PowerEvent, Progress, Rect, Role, RoleItem,
+	SaveDialog, ShareData, ShareMenu, Submenu, SubmenuKind, Tray, UrlScheme, WindowOptions,
 };
 pub use stencil_ui::gfx::RenderOptions;
 use stencil_ui::{HasUi, Ui, color::Rgba, input::InputState, paint};
-pub use system::{Call, System, SystemEvent, associations, set_associations};
+pub use system::{Call, HapticId, System, SystemEvent, associations, set_associations};
 pub use webcall::{WebCalls, WebReport};
 pub use window::DocWindow;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -316,6 +316,23 @@ pub trait Doc: HasUi + 'static {
 	/// itself.
 	fn reduce_motion(&mut self, on: bool) {
 		self.ui().set_reduced_motion(on);
+	}
+
+	/// The system Reduce Transparency preference, at startup and on changes.
+	/// Override only when the document supplies its own material preference.
+	fn reduce_transparency(&mut self, on: bool) {
+		self.ui().set_reduced_transparency(on);
+	}
+
+	/// The system Increase Contrast preference, at startup and on changes.
+	fn increase_contrast(&mut self, on: bool) {
+		self.ui().set_increased_contrast(on);
+	}
+
+	/// The system Differentiate Without Color preference, at startup and on
+	/// changes.
+	fn differentiate_without_color(&mut self, on: bool) {
+		self.ui().set_differentiate_without_color(on);
 	}
 
 	/// The color behind the document: its canvas background (CSS root

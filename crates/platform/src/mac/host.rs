@@ -462,6 +462,21 @@ impl Host {
 		self.view.reduce_motion()
 	}
 
+	/// The Reduce Transparency accessibility setting.
+	pub fn reduce_transparency(&self) -> bool {
+		self.view.reduce_transparency()
+	}
+
+	/// The Increase Contrast accessibility setting.
+	pub fn increase_contrast(&self) -> bool {
+		self.view.increase_contrast()
+	}
+
+	/// The Differentiate Without Color accessibility setting.
+	pub fn differentiate_without_color(&self) -> bool {
+		self.view.differentiate_without_color()
+	}
+
 	/// Whether the effective appearance is dark.
 	pub fn dark_appearance(&self) -> bool {
 		self.view.dark_appearance()

@@ -7,3 +7,31 @@
 		transition-duration: 0s !important;
 	}
 }
+
+@media (prefers-reduced-transparency: reduce) {
+	:root {
+		--page: light-dark(#efefec, #08080a) !important;
+		--panel: light-dark(#fbfbfa, #0f0f12) !important;
+		--pop-bg: light-dark(#fff, #232327) !important;
+		--xp-bg: light-dark(#fcfcfb, #1d1d21) !important;
+		--topbar-bg: var(--page) !important;
+		--tile-a: light-dark(#fff, #1e1e22) !important;
+	}
+	*,
+	*::before,
+	*::after {
+		backdrop-filter: none !important;
+	}
+}
+
+@media (prefers-contrast: more) {
+	:root {
+		--t1: light-dark(#000, #fff) !important;
+		--t2: light-dark(#303030, #ddd) !important;
+		--t3: light-dark(#505050, #bbb) !important;
+		--t4: light-dark(#606060, #aaa) !important;
+		--l1: light-dark(rgba(0, 0, 0, 0.35), rgba(255, 255, 255, 0.3)) !important;
+		--l2: light-dark(rgba(0, 0, 0, 0.45), rgba(255, 255, 255, 0.4)) !important;
+		--l3: light-dark(rgba(0, 0, 0, 0.6), rgba(255, 255, 255, 0.55)) !important;
+	}
+}

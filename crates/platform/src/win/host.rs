@@ -211,6 +211,21 @@ impl Host {
 		self.shared.reduce_motion.get()
 	}
 
+	/// The Windows Transparency Effects switch is off.
+	pub fn reduce_transparency(&self) -> bool {
+		self.shared.reduce_transparency.get()
+	}
+
+	/// The Windows High Contrast setting.
+	pub fn increase_contrast(&self) -> bool {
+		self.shared.increase_contrast.get()
+	}
+
+	/// Windows exposes no separate Differentiate Without Color preference here.
+	pub const fn differentiate_without_color(&self) -> bool {
+		false
+	}
+
 	/// Whether apps use the dark theme (Settings → Personalization → Colors).
 	pub fn dark_appearance(&self) -> bool {
 		self.shared.dark.get()

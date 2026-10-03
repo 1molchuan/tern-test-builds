@@ -15,7 +15,10 @@ use web_sys::{
 use super::{
 	a11y, clipboard, drag,
 	input::{self, GestureEvent},
-	shared::{DARK_QUERY, Handler, REDUCE_MOTION_QUERY, Shared},
+	shared::{
+		DARK_QUERY, Handler, INCREASE_CONTRAST_QUERY, REDUCE_MOTION_QUERY, REDUCE_TRANSPARENCY_QUERY,
+		Shared,
+	},
 	system,
 };
 use crate::{
@@ -88,8 +91,12 @@ pub fn install(shared: &Rc<Shared>) {
 	shared.listen(document, "cut", cut);
 	shared.listen(document, "paste", paste);
 	shared.listen(document, "fullscreenchange", fullscreen_change);
-	let queries: [(&str, Handler); 2] =
-		[(DARK_QUERY, appearance_change), (REDUCE_MOTION_QUERY, reduce_motion_change)];
+	let queries: [(&str, Handler); 4] = [
+		(DARK_QUERY, appearance_change),
+		(REDUCE_MOTION_QUERY, reduce_motion_change),
+		(REDUCE_TRANSPARENCY_QUERY, reduce_transparency_change),
+		(INCREASE_CONTRAST_QUERY, increase_contrast_change),
+	];
 	for (query, handler) in queries {
 		if let Some(list) = shared.window.match_media(query).ok().flatten() {
 			shared.listen(&list, "change", handler);
@@ -678,6 +685,28 @@ fn appearance_change(shared: &Shared, event: &web_sys::Event) {
 	if shared.dark.replace(dark) != dark {
 		tracing::debug!(dark, "appearance changed");
 		shared.dispatch(Event::Appearance { dark });
+	}
+}
+
+/// The reduced-transparency preference changed.
+fn reduce_transparency_change(shared: &Shared, event: &web_sys::Event) {
+	let Some(list) = event.current_target() else {
+		return;
+	};
+	let on = list.unchecked_into::<MediaQueryList>().matches();
+	if shared.reduce_transparency.replace(on) != on {
+		shared.dispatch(Event::ReduceTransparency(on));
+	}
+}
+
+/// The higher-contrast preference changed.
+fn increase_contrast_change(shared: &Shared, event: &web_sys::Event) {
+	let Some(list) = event.current_target() else {
+		return;
+	};
+	let on = list.unchecked_into::<MediaQueryList>().matches();
+	if shared.increase_contrast.replace(on) != on {
+		shared.dispatch(Event::IncreaseContrast(on));
 	}
 }
 

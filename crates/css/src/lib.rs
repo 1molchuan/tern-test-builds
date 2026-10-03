@@ -179,20 +179,41 @@ pub enum DeclValue {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MediaQuery {
 	/// `(max-width: N px)`.
-	pub max_width:      Option<f32>,
+	pub max_width:            Option<f32>,
 	/// `(max-height: N px)`.
-	pub max_height:     Option<f32>,
+	pub max_height:           Option<f32>,
 	/// `(prefers-reduced-motion: reduce)`.
-	pub reduced_motion: bool,
+	pub reduced_motion:       bool,
+	/// `prefers-reduced-transparency`: `reduce` is true, `no-preference` false.
+	pub reduced_transparency: Option<bool>,
+	/// `prefers-contrast`: `more` is true, `no-preference` false.
+	pub increased_contrast:   Option<bool>,
+	/// Contradictory features (including nested conditions) never match.
+	pub never_matches:        bool,
 }
 
 impl MediaQuery {
-	/// Whether the query matches a viewport and motion preference.
+	/// Whether the query matches a viewport and the user's accessibility
+	/// preferences.
 	#[must_use]
-	pub fn matches(&self, viewport_width: f32, viewport_height: f32, reduced_motion: bool) -> bool {
-		self.max_width.is_none_or(|w| viewport_width <= w)
+	pub fn matches(
+		&self,
+		viewport_width: f32,
+		viewport_height: f32,
+		reduced_motion: bool,
+		reduced_transparency: bool,
+		increased_contrast: bool,
+	) -> bool {
+		!self.never_matches
+			&& self.max_width.is_none_or(|w| viewport_width <= w)
 			&& self.max_height.is_none_or(|h| viewport_height <= h)
 			&& (!self.reduced_motion || reduced_motion)
+			&& self
+				.reduced_transparency
+				.is_none_or(|v| v == reduced_transparency)
+			&& self
+				.increased_contrast
+				.is_none_or(|v| v == increased_contrast)
 	}
 
 	/// Both conditions at once (an `@media` nested in another).
@@ -203,9 +224,15 @@ impl MediaQuery {
 			(a, b) => a.or(b),
 		};
 		Self {
-			max_width:      min(self.max_width, other.max_width),
-			max_height:     min(self.max_height, other.max_height),
-			reduced_motion: self.reduced_motion || other.reduced_motion,
+			max_width:            min(self.max_width, other.max_width),
+			max_height:           min(self.max_height, other.max_height),
+			reduced_motion:       self.reduced_motion || other.reduced_motion,
+			reduced_transparency: self.reduced_transparency.or(other.reduced_transparency),
+			increased_contrast:   self.increased_contrast.or(other.increased_contrast),
+			never_matches:        self.never_matches
+				|| other.never_matches
+				|| matches!((self.reduced_transparency, other.reduced_transparency), (Some(a), Some(b)) if a != b)
+				|| matches!((self.increased_contrast, other.increased_contrast), (Some(a), Some(b)) if a != b),
 		}
 	}
 }

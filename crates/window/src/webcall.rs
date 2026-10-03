@@ -31,6 +31,30 @@
 //! | `credentials` | `username`, `password` (both absent: clear) | `{}` |
 //! | `insecure` | `value` | `{}` |
 //!
+//! Tern's browser executor adds the following app-level operations (not
+//! accepted by [`parse_call`]); their evals use the isolated world and `act`
+//! follows ref resolution with the trusted `input`/`edit` calls above:
+//!
+//! | `op` | fields | answer |
+//! |---|---|---|
+//! | `snapshot` | `block`, optional caps/root/format below | `{url,title,tree\|text,more,frames}` |
+//! | `act` | `block`, `action`, `ref`, action arguments below | `{done:true,url,title}` |
+//!
+//! Snapshot accepts `root` (ref/CSS), `depth`, `nodes` (400, max 3000),
+//! `mode` (`outline`/`text`) and `format` (`tree`/`text`); defaults are
+//! outline and tree. Frames are `{title?,src}`. Act accepts `click`, `fill`,
+//! `press`, `select`, `check`, `uncheck`, `hover` and `scroll`. Fill/select
+//! require `text` (select's option value), press requires `keys` (a chord
+//! or chord array), scroll accepts `dx`/`dy` (default 0/600 CSS px).
+//! Stale refs answer `not_found`.
+//!
+//! `snapshot` does not enable Tern dialog handling or create a driven-block
+//! entry. Any native eval still installs the platform driver. Refs survive
+//! snapshots of the same document, not navigation. Password values are masked;
+//! iframe addresses are listed rather than entered. Key chords use `+`, e.g.
+//! `Meta+a`, `Enter`, or `["Tab","Shift+Tab"]`. `select` dispatches DOM
+//! `input`/`change` events because native select popups cannot be driven.
+//!
 //! `mods` lists `shift`, `ctrl`, `alt` and `meta`. A cookie is
 //! `{"name","value","domain","path","expires" (Unix seconds or
 //! null),"httpOnly","secure","sameSite" (or null)}`. Page reports are objects

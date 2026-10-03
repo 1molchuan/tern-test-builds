@@ -425,7 +425,11 @@ fn media_query(input: &mut Parser<'_>) -> PResult<MediaQuery> {
 				if ["and", "screen", "all", "only"]
 					.iter()
 					.any(|k| word.eq_ignore_ascii_case(k)) => {},
-			Token::ParenthesisBlock => input.parse_nested_block(|i| media_feature(i, &mut query))?,
+			Token::ParenthesisBlock => {
+				let mut feature = MediaQuery::default();
+				input.parse_nested_block(|i| media_feature(i, &mut feature))?;
+				query = query.and(feature);
+			},
 			t => return unexpected(&t),
 		}
 	}
@@ -448,6 +452,22 @@ fn media_feature(input: &mut Parser<'_>, query: &mut MediaQuery) -> PResult<()> 
 		"prefers-reduced-motion" => match values::ident_lower(input)?.as_str() {
 			"reduce" => query.reduced_motion = true,
 			other => return invalid(format!("unsupported prefers-reduced-motion value `{other}`")),
+		},
+		"prefers-reduced-transparency" => {
+			query.reduced_transparency = Some(match values::ident_lower(input)?.as_str() {
+				"reduce" => true,
+				"no-preference" => false,
+				other => {
+					return invalid(format!("unsupported prefers-reduced-transparency value `{other}`"));
+				},
+			});
+		},
+		"prefers-contrast" => {
+			query.increased_contrast = Some(match values::ident_lower(input)?.as_str() {
+				"more" => true,
+				"no-preference" => false,
+				other => return invalid(format!("unsupported prefers-contrast value `{other}`")),
+			});
 		},
 		_ => return invalid(format!("unsupported media feature `{name}`")),
 	}

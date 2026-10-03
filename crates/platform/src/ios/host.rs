@@ -186,6 +186,21 @@ impl Host {
 		self.view.reduce_motion()
 	}
 
+	/// The UIKit Reduce Transparency preference.
+	pub fn reduce_transparency(&self) -> bool {
+		self.view.reduce_transparency()
+	}
+
+	/// The UIKit Increase Contrast preference.
+	pub fn increase_contrast(&self) -> bool {
+		self.view.increase_contrast()
+	}
+
+	/// The UIKit Differentiate Without Color preference.
+	pub fn differentiate_without_color(&self) -> bool {
+		self.view.differentiate_without_color()
+	}
+
 	/// Whether the view's appearance is dark; changes arrive as
 	/// [`Event::Appearance`](crate::Event::Appearance).
 	pub fn dark_appearance(&self) -> bool {

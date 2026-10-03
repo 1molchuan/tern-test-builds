@@ -330,6 +330,22 @@ impl Host {
 		self.win.shared.appearance.get().reduce_motion
 	}
 
+	/// No reduced-transparency signal is exposed by the desktop settings portal.
+	pub const fn reduce_transparency(&self) -> bool {
+		false
+	}
+
+	/// The settings portal's `org.freedesktop.appearance` contrast preference.
+	/// False until the initial asynchronous read, or if the portal lacks it.
+	pub fn increase_contrast(&self) -> bool {
+		self.win.shared.appearance.get().increase_contrast
+	}
+
+	/// The settings portal exposes no Differentiate Without Color preference.
+	pub const fn differentiate_without_color(&self) -> bool {
+		false
+	}
+
 	/// Whether the desktop prefers the dark color scheme (the settings
 	/// portal's `color-scheme`).
 	pub fn dark_appearance(&self) -> bool {

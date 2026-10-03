@@ -96,59 +96,65 @@ fn draw_waiting() {
 /// Instance variables of [`StencilView`].
 pub struct ViewIvars {
 	/// The app and host; `None` before attach and while a callback runs.
-	client:            RefCell<Option<Client>>,
+	client: RefCell<Option<Client>>,
 	/// `attach` ran and `detach` did not; before that events are dropped.
-	attached:          Cell<bool>,
+	attached: Cell<bool>,
 	/// Events, resizes and wakes that arrived re-entrantly.
-	queued:            RefCell<Vec<Queued>>,
+	queued: RefCell<Vec<Queued>>,
 	/// The vsync clock; paused while no frame is requested.
-	link:              RefCell<Option<Retained<CADisplayLink>>>,
+	link: RefCell<Option<Retained<CADisplayLink>>>,
 	/// The app asked for another frame.
-	frame_requested:   Cell<bool>,
+	frame_requested: Cell<bool>,
 	/// A frame skipped for want of a drawable draws when one comes back
 	/// ([`StencilView::request_frame_when_presentable`]).
 	awaiting_drawable: Cell<bool>,
 	/// Pending `request_frame_after` timer.
-	timer:             RefCell<Option<Retained<NSTimer>>>,
+	timer: RefCell<Option<Retained<NSTimer>>>,
 	/// `CACurrentMediaTime` at which `timer` fires.
-	timer_deadline:    Cell<f64>,
+	timer_deadline: Cell<f64>,
 	/// The size and scale last reported through `resized`.
-	reported:          Cell<Option<(Size, f64)>>,
+	reported: Cell<Option<(Size, f64)>>,
 	/// Caret rect of the focused text field; `Some` enables text input.
-	caret:             Cell<Option<Rect>>,
+	caret: Cell<Option<Rect>>,
 	/// The software keyboard is wanted (a field is focused and the user
 	/// touched the view since).
-	keyboard:          Cell<bool>,
+	keyboard: Cell<bool>,
 	/// A touch is being dispatched.
-	touching:          Cell<bool>,
+	touching: Cell<bool>,
 	/// Current IME marked text.
-	marked:            RefCell<String>,
+	marked: RefCell<String>,
 	/// IME selection inside `marked` (UTF-16 start, end).
-	marked_selection:  Cell<(usize, usize)>,
+	marked_selection: Cell<(usize, usize)>,
 	/// The marked-text style UIKit set.
-	marked_style:      RefCell<Option<Retained<AnyObject>>>,
+	marked_style: RefCell<Option<Retained<AnyObject>>>,
 	/// The input system's delegate (`inputDelegate`, weak).
-	input_delegate:    RefCell<Option<Weak<AnyObject>>>,
+	input_delegate: RefCell<Option<Weak<AnyObject>>>,
 	/// `UITextInputStringTokenizer` over the document.
-	tokenizer:         OnceCell<Retained<AnyObject>>,
+	tokenizer: OnceCell<Retained<AnyObject>>,
 	/// An empty `inputView`: no software keyboard.
-	no_keyboard:       OnceCell<Retained<UIView>>,
+	no_keyboard: OnceCell<Retained<UIView>>,
 	/// Last reported dark appearance.
-	dark:              Cell<bool>,
+	dark: Cell<bool>,
 	/// Last reported Reduce Motion setting.
-	reduce_motion:     Cell<bool>,
+	reduce_motion: Cell<bool>,
+	/// Last reported reduced-transparency setting.
+	reduce_transparency: Cell<bool>,
+	/// Last reported higher-contrast setting.
+	increase_contrast: Cell<bool>,
+	/// Last reported Differentiate Without Color setting.
+	differentiate_without_color: Cell<bool>,
 	/// The fingers on the view.
-	fingers:           RefCell<Fingers>,
+	fingers: RefCell<Fingers>,
 	/// The key row's Control is held for the next key.
-	control:           Cell<bool>,
+	control: Cell<bool>,
 	/// The right Option key is down.
-	right_alt:         Cell<bool>,
+	right_alt: Cell<bool>,
 	/// The latest `UITouch.timestamp` of the touches being delivered.
-	event_time:        Cell<Option<f64>>,
+	event_time: Cell<Option<f64>>,
 	/// The row above the software keyboard.
-	key_row:           RefCell<Option<Retained<KeyRowView>>>,
+	key_row: RefCell<Option<Retained<KeyRowView>>>,
 	/// The window menu, resolved: its accelerators apply to hardware keys.
-	menu:              RefCell<Vec<Entry>>,
+	menu: RefCell<Vec<Entry>>,
 }
 
 define_class!(
@@ -305,9 +311,17 @@ define_class!(
 
 		#[unsafe(method(stencilReduceMotionChanged:))]
 		fn reduce_motion_changed(&self, _notification: &NSNotification) {
-			let on = UIAccessibilityIsReduceMotionEnabled().as_bool();
-			if self.ivars().reduce_motion.replace(on) != on {
-				self.dispatch(Event::ReduceMotion(on));
+			let iv = self.ivars();
+			let settings: [(&Cell<bool>, bool, fn(bool) -> Event); 4] = [
+				(&iv.reduce_motion, UIAccessibilityIsReduceMotionEnabled().as_bool(), Event::ReduceMotion),
+				(&iv.reduce_transparency, uikit::UIAccessibilityIsReduceTransparencyEnabled().as_bool(), Event::ReduceTransparency),
+				(&iv.increase_contrast, uikit::UIAccessibilityDarkerSystemColorsEnabled().as_bool(), Event::IncreaseContrast),
+				(&iv.differentiate_without_color, uikit::UIAccessibilityShouldDifferentiateWithoutColor().as_bool(), Event::DifferentiateWithoutColor),
+			];
+			for (previous, on, event) in settings {
+				if previous.replace(on) != on {
+					self.dispatch(event(on));
+				}
 			}
 		}
 	}
@@ -696,32 +710,35 @@ impl StencilView {
 	/// until the first frame.
 	pub(crate) fn new(mtm: MainThreadMarker, background: stencil_color::Rgba) -> Retained<Self> {
 		let this = Self::alloc(mtm).set_ivars(ViewIvars {
-			client:            RefCell::new(None),
-			attached:          Cell::new(false),
-			queued:            RefCell::new(Vec::new()),
-			link:              RefCell::new(None),
-			frame_requested:   Cell::new(false),
+			client: RefCell::new(None),
+			attached: Cell::new(false),
+			queued: RefCell::new(Vec::new()),
+			link: RefCell::new(None),
+			frame_requested: Cell::new(false),
 			awaiting_drawable: Cell::new(false),
-			timer:             RefCell::new(None),
-			timer_deadline:    Cell::new(0.0),
-			reported:          Cell::new(None),
-			caret:             Cell::new(None),
-			keyboard:          Cell::new(false),
-			touching:          Cell::new(false),
-			marked:            RefCell::new(String::new()),
-			marked_selection:  Cell::new((0, 0)),
-			marked_style:      RefCell::new(None),
-			input_delegate:    RefCell::new(None),
-			tokenizer:         OnceCell::new(),
-			no_keyboard:       OnceCell::new(),
-			dark:              Cell::new(false),
-			reduce_motion:     Cell::new(false),
-			fingers:           RefCell::new(Fingers::default()),
-			control:           Cell::new(false),
-			right_alt:         Cell::new(false),
-			event_time:        Cell::new(None),
-			key_row:           RefCell::new(None),
-			menu:              RefCell::new(Vec::new()),
+			timer: RefCell::new(None),
+			timer_deadline: Cell::new(0.0),
+			reported: Cell::new(None),
+			caret: Cell::new(None),
+			keyboard: Cell::new(false),
+			touching: Cell::new(false),
+			marked: RefCell::new(String::new()),
+			marked_selection: Cell::new((0, 0)),
+			marked_style: RefCell::new(None),
+			input_delegate: RefCell::new(None),
+			tokenizer: OnceCell::new(),
+			no_keyboard: OnceCell::new(),
+			dark: Cell::new(false),
+			reduce_motion: Cell::new(false),
+			reduce_transparency: Cell::new(false),
+			increase_contrast: Cell::new(false),
+			differentiate_without_color: Cell::new(false),
+			fingers: RefCell::new(Fingers::default()),
+			control: Cell::new(false),
+			right_alt: Cell::new(false),
+			event_time: Cell::new(None),
+			key_row: RefCell::new(None),
+			menu: RefCell::new(Vec::new()),
 		});
 		let frame = uikit::rect(0.0, 0.0, 0.0, 0.0);
 		// SAFETY: `initWithFrame:` is UIView's designated initializer.
@@ -753,18 +770,32 @@ impl StencilView {
 		iv.dark.set(self.is_dark());
 		iv.reduce_motion
 			.set(UIAccessibilityIsReduceMotionEnabled().as_bool());
+		iv.reduce_transparency
+			.set(uikit::UIAccessibilityIsReduceTransparencyEnabled().as_bool());
+		iv.increase_contrast
+			.set(uikit::UIAccessibilityDarkerSystemColorsEnabled().as_bool());
+		iv.differentiate_without_color
+			.set(uikit::UIAccessibilityShouldDifferentiateWithoutColor().as_bool());
 		self.start_display_link();
 		let observer: &AnyObject = self;
 		// SAFETY: the observer implements the selector taking an
 		// NSNotification and lives as long as the window; the name is an
 		// immutable UIKit constant.
 		unsafe {
-			NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
-				observer,
-				sel!(stencilReduceMotionChanged:),
-				Some(UIAccessibilityReduceMotionStatusDidChangeNotification),
-				None,
-			);
+			let center = NSNotificationCenter::defaultCenter();
+			for name in [
+				UIAccessibilityReduceMotionStatusDidChangeNotification,
+				uikit::UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+				uikit::UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
+				uikit::UIAccessibilityShouldDifferentiateWithoutColorDidChangeNotification,
+			] {
+				center.addObserver_selector_name_object(
+					observer,
+					sel!(stencilReduceMotionChanged:),
+					Some(name),
+					None,
+				);
+			}
 		}
 		iv.client.replace(Some(Client { app, host }));
 		iv.attached.set(true);
@@ -803,6 +834,21 @@ impl StencilView {
 	/// The last reported Reduce Motion setting.
 	pub(crate) fn reduce_motion(&self) -> bool {
 		self.ivars().reduce_motion.get()
+	}
+
+	/// Last reported reduced-transparency preference.
+	pub(crate) fn reduce_transparency(&self) -> bool {
+		self.ivars().reduce_transparency.get()
+	}
+
+	/// Last reported higher-contrast preference.
+	pub(crate) fn increase_contrast(&self) -> bool {
+		self.ivars().increase_contrast.get()
+	}
+
+	/// Last reported Differentiate Without Color preference.
+	pub(crate) fn differentiate_without_color(&self) -> bool {
+		self.ivars().differentiate_without_color.get()
 	}
 
 	/// The view's size in points.

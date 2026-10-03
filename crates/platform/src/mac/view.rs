@@ -134,86 +134,92 @@ enum Queued {
 /// Instance variables of [`StencilView`].
 pub struct ViewIvars {
 	/// Options from the window.
-	config:                ViewConfig,
+	config: ViewConfig,
 	/// The app and host; `None` before attach and while a callback runs.
-	client:                RefCell<Option<Client>>,
+	client: RefCell<Option<Client>>,
 	/// `attach` ran; before that events and resizes are dropped.
-	attached:              Cell<bool>,
+	attached: Cell<bool>,
 	/// Host actions to perform once the current callback returns.
-	deferred:              RefCell<Vec<Deferred>>,
+	deferred: RefCell<Vec<Deferred>>,
 	/// Events and resizes that arrived re-entrantly.
-	queued:                RefCell<Vec<Queued>>,
+	queued: RefCell<Vec<Queued>>,
 	/// The vsync clock; paused while no frame is requested.
-	link:                  RefCell<Option<Retained<CADisplayLink>>>,
+	link: RefCell<Option<Retained<CADisplayLink>>>,
 	/// The app asked for another frame.
-	frame_requested:       Cell<bool>,
+	frame_requested: Cell<bool>,
 	/// A frame skipped for want of a drawable draws when one comes back
 	/// ([`StencilView::request_frame_when_presentable`]).
-	awaiting_drawable:     Cell<bool>,
+	awaiting_drawable: Cell<bool>,
 	/// Display-link callbacks so far: numbers the refresh interval running
 	/// now (it only advances while the link runs).
-	refresh:               Cell<u64>,
+	refresh: Cell<u64>,
 	/// The refresh in which the last synchronous resize frame ran.
-	resized_in:            Cell<Option<u64>>,
+	resized_in: Cell<Option<u64>>,
 	/// A resize waits for the next display-link frame (coalesced).
-	resize_deferred:       Cell<bool>,
+	resize_deferred: Cell<bool>,
 	/// Pending `request_frame_after` timer.
-	timer:                 RefCell<Option<Retained<NSTimer>>>,
+	timer: RefCell<Option<Retained<NSTimer>>>,
 	/// `CACurrentMediaTime` at which `timer` fires.
-	timer_deadline:        Cell<f64>,
+	timer_deadline: Cell<f64>,
 	/// The `NSEvent` being dispatched (for window drags).
-	current_event:         RefCell<Option<Retained<NSEvent>>>,
+	current_event: RefCell<Option<Retained<NSEvent>>>,
 	/// Key-down already delivered from `performKeyEquivalent:` that AppKit
 	/// will re-send to `keyDown:`.
-	passed_equivalent:     RefCell<Option<Retained<NSEvent>>>,
+	passed_equivalent: RefCell<Option<Retained<NSEvent>>>,
 	/// The visible-rect tracking area is installed for the view's lifetime.
-	tracking_installed:    Cell<bool>,
+	tracking_installed: Cell<bool>,
 	/// Requested cursor.
-	cursor:                Cell<Cursor>,
+	cursor: Cell<Cursor>,
 	/// Caret rect of the focused text field; `Some` enables text input.
-	caret:                 Cell<Option<Rect>>,
+	caret: Cell<Option<Rect>>,
 	/// Current IME marked text.
-	marked:                RefCell<String>,
+	marked: RefCell<String>,
 	/// IME selection inside `marked`, in UTF-16 units.
-	marked_selection:      Cell<NSRange>,
+	marked_selection: Cell<NSRange>,
 	/// Inside `viewWillStartLiveResize` / `viewDidEndLiveResize`.
-	live_resizing:         Cell<bool>,
+	live_resizing: Cell<bool>,
 	/// Entering or in full screen.
-	fullscreen:            Cell<bool>,
+	fullscreen: Cell<bool>,
 	/// Last reported dark appearance.
-	dark:                  Cell<bool>,
+	dark: Cell<bool>,
 	/// Last reported Reduce Motion setting.
-	reduce_motion:         Cell<bool>,
+	reduce_motion: Cell<bool>,
+	/// Last reported Reduce Transparency setting.
+	reduce_transparency: Cell<bool>,
+	/// Last reported Increase Contrast setting.
+	increase_contrast: Cell<bool>,
+	/// Last reported Differentiate Without Color setting.
+	differentiate_without_color: Cell<bool>,
 	/// Re-entrancy guard for traffic-light layout (it posts frame
 	/// notifications we observe).
-	laying_out_titlebar:   Cell<bool>,
+	laying_out_titlebar: Cell<bool>,
 	/// A traffic-light layout is queued on the main queue, to run after
 	/// the titlebar layout pass AppKit is in the middle of.
-	titlebar_relayout:     Cell<bool>,
+	titlebar_relayout: Cell<bool>,
 	/// Native traffic-light spacing and group width, measured once.
 	traffic_light_metrics: Cell<Option<window::TrafficLightMetrics>>,
 	/// The window's menu bar, shown while the window is key.
-	menu:                  RefCell<Option<Built>>,
+	menu: RefCell<Option<Built>>,
 	/// The context menu being tracked.
-	popup:                 RefCell<Option<Retained<NSMenu>>>,
+	popup: RefCell<Option<Retained<NSMenu>>>,
 	/// The next context menu to show and its top-left in view points.
-	popup_next:            RefCell<Option<(Retained<NSMenu>, NSPoint)>>,
+	popup_next: RefCell<Option<(Retained<NSMenu>, NSPoint)>>,
 	/// The row chosen in the tracked context menu.
-	popup_choice:          RefCell<Option<Retained<NSMenuItem>>>,
+	popup_choice: RefCell<Option<Retained<NSMenuItem>>>,
 	/// A chosen context menu retained until AppKit sends its delayed action;
 	/// dropping it earlier discards the action along with its rows.
-	popup_late:            RefCell<Option<Retained<NSMenu>>>,
+	popup_late: RefCell<Option<Retained<NSMenu>>>,
 	/// The window's status item.
-	tray:                  RefCell<Option<Retained<NSStatusItem>>>,
+	tray: RefCell<Option<Retained<NSStatusItem>>>,
 	/// The AccessKit adapter exposing the app's accessibility tree.
-	accessibility:         Accessibility,
+	accessibility: Accessibility,
 	/// The system drag over the view and the app's answer to it.
-	drop_target:           DropTarget,
+	drop_target: DropTarget,
 	/// The app's own drag out, from its start until it ends.
-	drag_source:           Cell<Option<Source>>,
+	drag_source: Cell<Option<Source>>,
 	/// Three fingers are being tracked on the trackpad: their centroid at
 	/// the last step (normalized trackpad coordinates, y up).
-	fingers:               Cell<Option<NSPoint>>,
+	fingers: Cell<Option<NSPoint>>,
 }
 
 impl ViewIvars {
@@ -244,6 +250,9 @@ impl ViewIvars {
 			fullscreen: Cell::new(false),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
+			reduce_transparency: Cell::new(false),
+			increase_contrast: Cell::new(false),
+			differentiate_without_color: Cell::new(false),
 			laying_out_titlebar: Cell::new(false),
 			titlebar_relayout: Cell::new(false),
 			traffic_light_metrics: Cell::new(None),
@@ -697,9 +706,18 @@ define_class!(
 
 		#[unsafe(method(stencilAccessibilityChanged:))]
 		fn accessibility_changed(&self, _notification: &NSNotification) {
-			let on = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
-			if self.ivars().reduce_motion.replace(on) != on {
-				self.dispatch(Event::ReduceMotion(on));
+			let workspace = NSWorkspace::sharedWorkspace();
+			let iv = self.ivars();
+			let settings: [(&Cell<bool>, bool, fn(bool) -> Event); 4] = [
+				(&iv.reduce_motion, workspace.accessibilityDisplayShouldReduceMotion(), Event::ReduceMotion),
+				(&iv.reduce_transparency, workspace.accessibilityDisplayShouldReduceTransparency(), Event::ReduceTransparency),
+				(&iv.increase_contrast, workspace.accessibilityDisplayShouldIncreaseContrast(), Event::IncreaseContrast),
+				(&iv.differentiate_without_color, workspace.accessibilityDisplayShouldDifferentiateWithoutColor(), Event::DifferentiateWithoutColor),
+			];
+			for (previous, on, event) in settings {
+				if previous.replace(on) != on {
+					self.dispatch(event(on));
+				}
 			}
 		}
 
@@ -944,8 +962,15 @@ impl StencilView {
 	pub(crate) fn attach(&self, app: Box<dyn App>, host: Host) {
 		let iv = self.ivars();
 		iv.dark.set(self.is_dark());
+		let workspace = NSWorkspace::sharedWorkspace();
 		iv.reduce_motion
-			.set(NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion());
+			.set(workspace.accessibilityDisplayShouldReduceMotion());
+		iv.reduce_transparency
+			.set(workspace.accessibilityDisplayShouldReduceTransparency());
+		iv.increase_contrast
+			.set(workspace.accessibilityDisplayShouldIncreaseContrast());
+		iv.differentiate_without_color
+			.set(workspace.accessibilityDisplayShouldDifferentiateWithoutColor());
 		self.start_display_link();
 		let center = NSWorkspace::sharedWorkspace().notificationCenter();
 		let observer: &AnyObject = self;
@@ -1103,6 +1128,21 @@ impl StencilView {
 	/// Last known Reduce Motion state.
 	pub(crate) fn reduce_motion(&self) -> bool {
 		self.ivars().reduce_motion.get()
+	}
+
+	/// Last known Reduce Transparency state.
+	pub(crate) fn reduce_transparency(&self) -> bool {
+		self.ivars().reduce_transparency.get()
+	}
+
+	/// Last known Increase Contrast state.
+	pub(crate) fn increase_contrast(&self) -> bool {
+		self.ivars().increase_contrast.get()
+	}
+
+	/// Last known Differentiate Without Color state.
+	pub(crate) fn differentiate_without_color(&self) -> bool {
+		self.ivars().differentiate_without_color.get()
 	}
 
 	/// Whether the app is attached (events reach it).

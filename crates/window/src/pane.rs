@@ -39,6 +39,12 @@ pub trait Pane {
 	fn appearance(&mut self, dark: bool);
 	/// [`Doc::reduce_motion`].
 	fn reduce_motion(&mut self, on: bool);
+	/// [`Doc::reduce_transparency`].
+	fn reduce_transparency(&mut self, on: bool);
+	/// [`Doc::increase_contrast`].
+	fn increase_contrast(&mut self, on: bool);
+	/// [`Doc::differentiate_without_color`].
+	fn differentiate_without_color(&mut self, on: bool);
 	/// [`Doc::background`].
 	fn background(&mut self) -> Rgba;
 	/// [`Doc::render_options`].
@@ -109,6 +115,18 @@ impl<D: Doc> Pane for D {
 
 	fn reduce_motion(&mut self, on: bool) {
 		Doc::reduce_motion(self, on);
+	}
+
+	fn reduce_transparency(&mut self, on: bool) {
+		Doc::reduce_transparency(self, on);
+	}
+
+	fn increase_contrast(&mut self, on: bool) {
+		Doc::increase_contrast(self, on);
+	}
+
+	fn differentiate_without_color(&mut self, on: bool) {
+		Doc::differentiate_without_color(self, on);
 	}
 
 	fn background(&mut self) -> Rgba {

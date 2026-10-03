@@ -275,11 +275,13 @@ pub struct Seat {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Appearance {
 	/// Dark color scheme preferred.
-	pub dark:          bool,
+	pub dark:              bool,
 	/// Animations disabled.
-	pub reduce_motion: bool,
+	pub reduce_motion:     bool,
+	/// Higher contrast preferred by the settings portal.
+	pub increase_contrast: bool,
 	/// Accent color.
-	pub accent:        Option<stencil_color::Rgba>,
+	pub accent:            Option<stencil_color::Rgba>,
 }
 
 /// Work other threads hand to the event loop.
@@ -607,6 +609,9 @@ impl Shared {
 		}
 		if old.reduce_motion != appearance.reduce_motion {
 			events.push(Event::ReduceMotion(appearance.reduce_motion));
+		}
+		if old.increase_contrast != appearance.increase_contrast {
+			events.push(Event::IncreaseContrast(appearance.increase_contrast));
 		}
 		if old.accent != appearance.accent
 			&& let Some(accent) = appearance.accent

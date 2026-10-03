@@ -103,9 +103,22 @@ unsafe extern "C" {
 
 	/// Whether Settings → Accessibility → Motion → Reduce Motion is on.
 	pub safe fn UIAccessibilityIsReduceMotionEnabled() -> Bool;
+	/// Whether translucent materials should be opaque.
+	pub safe fn UIAccessibilityIsReduceTransparencyEnabled() -> Bool;
+	/// Whether higher contrast colors are preferred.
+	pub safe fn UIAccessibilityDarkerSystemColorsEnabled() -> Bool;
+	/// Whether information should be differentiated by more than color.
+	pub safe fn UIAccessibilityShouldDifferentiateWithoutColor() -> Bool;
 
 	/// Posted when Reduce Motion changes.
 	pub static UIAccessibilityReduceMotionStatusDidChangeNotification: &'static NSString;
+	/// Posted when Reduce Transparency changes.
+	pub static UIAccessibilityReduceTransparencyStatusDidChangeNotification: &'static NSString;
+	/// Posted when Increase Contrast changes.
+	pub static UIAccessibilityDarkerSystemColorsStatusDidChangeNotification: &'static NSString;
+	/// Posted when Differentiate Without Color changes.
+	pub static UIAccessibilityShouldDifferentiateWithoutColorDidChangeNotification:
+		&'static NSString;
 	/// Posted before the software keyboard (or its accessory bar) moves.
 	pub static UIKeyboardWillChangeFrameNotification: &'static NSString;
 	/// The keyboard's end frame (an `NSValue` of a `CGRect` in screen

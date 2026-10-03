@@ -783,6 +783,18 @@ impl<D: crate::Doc> DocWindow<D> {
 				self.inject(host, Event::ReduceMotion(*on));
 				done(Ok(None))
 			},
+			Op::ReduceTransparency(on) => {
+				self.inject(host, Event::ReduceTransparency(*on));
+				done(Ok(None))
+			},
+			Op::IncreaseContrast(on) => {
+				self.inject(host, Event::IncreaseContrast(*on));
+				done(Ok(None))
+			},
+			Op::DifferentiateWithoutColor(on) => {
+				self.inject(host, Event::DifferentiateWithoutColor(*on));
+				done(Ok(None))
+			},
 			Op::FreezeAnims => {
 				self.frozen.get_or_insert(self.now);
 				done(Ok(None))
@@ -874,6 +886,11 @@ impl<D: crate::Doc> DocWindow<D> {
 			Op::Shot(name) => done(self.shot(name)),
 			// Routed to the hub, never here.
 			Op::Target(_) => done(Ok(None)),
+			Op::HapticReply { .. } => done(Err(
+				"haptic-reply: simulated responses are headless only; live requests use the native \
+				 backend"
+					.to_owned(),
+			)),
 			Op::Dialog { .. } => done(Err(
 				"dialog: a window's dialogs are native: answer them on screen (headless `serve` and \
 				 `shot` answer them)"

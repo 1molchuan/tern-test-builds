@@ -58,6 +58,9 @@
 //!   ([`Doc::appearance`](crate::Doc::appearance)).
 //! - `reduce-motion on|off`: the system Reduce Motion setting every document
 //!   follows (animations and transitions jump to their end).
+//! - `reduce-transparency on|off`, `increase-contrast on|off`,
+//!   `differentiate-without-color on|off`: document accessibility preferences.
+//!   These affect only the session, never global OS settings.
 //! - `target <name>`: later input and inspection commands go to another of the
 //!   app's documents (Reel's `popup`); `main` is the first.
 //! - `menu <id>`: choose the enabled menu action `id` of the target document
@@ -92,6 +95,9 @@
 //!     message box, a button it lacks, several paths for a single pick). A
 //!     `save` of `save_file` writes the file. Headless only: a live window's
 //!     dialogs are native.
+//!   - `haptic-reply [ID] submitted|unsupported|failed "MESSAGE"`: answers the
+//!     oldest pending haptic request (or `ID`). Headless only, with no physical
+//!     feedback. Submitted acknowledges a request, not hardware delivery.
 //!   - `notification-click ID [ACTION]`: the user clicks the posted
 //!     notification `ID` (or its action button); fails for unknown ones.
 //!   - `global-shortcut ACCEL`: the user presses a registered global shortcut
@@ -126,8 +132,8 @@
 use std::{fmt, path::PathBuf};
 
 use stencil_platform::{
-	Accelerator, DragData, DropOp, Modifiers, PowerEvent, ScrollPhase, SwipeDirection,
-	accesskit::Action,
+	Accelerator, DragData, DropOp, HapticOutcome, HostError, Modifiers, PowerEvent, ScrollPhase,
+	SwipeDirection, accesskit::Action,
 };
 use stencil_ui::WebEvent;
 
@@ -383,6 +389,12 @@ pub enum Op {
 	Appearance(bool),
 	/// `reduce-motion on|off`: the system Reduce Motion setting.
 	ReduceMotion(bool),
+	/// `reduce-transparency on|off`: prefer opaque material fallbacks.
+	ReduceTransparency(bool),
+	/// `increase-contrast on|off`: prefer higher contrast.
+	IncreaseContrast(bool),
+	/// `differentiate-without-color on|off`: use non-color status cues.
+	DifferentiateWithoutColor(bool),
 	/// `freeze-anims`: stop the document timeline.
 	FreezeAnims,
 	/// `motion-at <ms>`: stop the document timeline and put every running
@@ -437,6 +449,14 @@ pub enum Op {
 		id:     Option<u64>,
 		/// The answer.
 		answer: DialogAnswer,
+	},
+	/// `haptic-reply [ID] submitted|unsupported|failed "MESSAGE"`:
+	/// supplies a deterministic headless haptic response.
+	HapticReply {
+		/// The request; `None`: the oldest pending one.
+		id:     Option<u64>,
+		/// Simulated acknowledgement or failure.
+		result: Result<HapticOutcome, HostError>,
 	},
 	/// `notification-click ID [ACTION]`: clicks a posted notification.
 	NotificationClick {
@@ -493,6 +513,9 @@ impl Op {
 			Self::WindowFocus(_) => "window-focus",
 			Self::Appearance(_) => "appearance",
 			Self::ReduceMotion(_) => "reduce-motion",
+			Self::ReduceTransparency(_) => "reduce-transparency",
+			Self::IncreaseContrast(_) => "increase-contrast",
+			Self::DifferentiateWithoutColor(_) => "differentiate-without-color",
 			Self::FreezeAnims => "freeze-anims",
 			Self::MotionAt(_) => "motion-at",
 			Self::Shot(_) => "shot",
@@ -504,6 +527,7 @@ impl Op {
 			Self::DragEnd(_) => "drag-end",
 			Self::WebView { .. } => "webview",
 			Self::Dialog { .. } => "dialog",
+			Self::HapticReply { .. } => "haptic-reply",
 			Self::NotificationClick { .. } => "notification-click",
 			Self::GlobalShortcut(_) => "global-shortcut",
 			Self::OpenFiles(_) => "open-files",
@@ -643,6 +667,9 @@ impl Op {
 				v => return Err(format!("appearance: expected light|dark, got {v:?}")),
 			},
 			"reduce-motion" => Self::ReduceMotion(a.on_off()?),
+			"reduce-transparency" => Self::ReduceTransparency(a.on_off()?),
+			"increase-contrast" => Self::IncreaseContrast(a.on_off()?),
+			"differentiate-without-color" => Self::DifferentiateWithoutColor(a.on_off()?),
 			"freeze-anims" => {
 				a.arity(0)?;
 				Self::FreezeAnims
@@ -690,6 +717,7 @@ impl Op {
 			},
 			"webview" => parse_webview(a)?,
 			"dialog" => parse_dialog(a)?,
+			"haptic-reply" => parse_haptic_reply(a)?,
 			"notification-click" => match a.args {
 				[id] => Self::NotificationClick { id: id.text.clone(), action: None },
 				[id, action] => Self::NotificationClick {
@@ -764,7 +792,11 @@ impl fmt::Display for Op {
 			},
 			Self::FreezeAnims | Self::MenuClose => Ok(()),
 			Self::Wait(ms) | Self::MotionAt(ms) => write!(f, " {ms}"),
-			Self::WindowFocus(on) | Self::ReduceMotion(on) => {
+			Self::WindowFocus(on)
+			| Self::ReduceMotion(on)
+			| Self::ReduceTransparency(on)
+			| Self::IncreaseContrast(on)
+			| Self::DifferentiateWithoutColor(on) => {
 				write!(f, " {}", if *on { "on" } else { "off" })
 			},
 			Self::Appearance(dark) => write!(f, " {}", if *dark { "dark" } else { "light" }),
@@ -920,6 +952,19 @@ impl fmt::Display for Op {
 				};
 				write!(f, " {kind} ")?;
 				quoted(f, text)
+			},
+			Self::HapticReply { id, result } => {
+				if let Some(id) = id {
+					write!(f, " {id}")?;
+				}
+				match result {
+					Ok(HapticOutcome::Submitted) => f.write_str(" submitted"),
+					Err(HostError::Unsupported) => f.write_str(" unsupported"),
+					Err(HostError::Failed(message)) => {
+						f.write_str(" failed ")?;
+						quoted(f, message)
+					},
+				}
 			},
 			Self::Dialog { id, answer } => {
 				if let Some(id) = id {
@@ -1113,6 +1158,25 @@ fn parse_touch(a: &Args<'_>) -> Result<Op, String> {
 		return Err(format!("touch: bad touch id {id}"));
 	}
 	Ok(Op::Touch { id: id as u32, action })
+}
+
+/// Parses a haptic response using the same optional leading id as dialogs.
+fn parse_haptic_reply(a: &Args<'_>) -> Result<Op, String> {
+	const USAGE: &str = "haptic-reply: expected [ID] submitted|unsupported|failed \"MESSAGE\"";
+	let mut args = a.args;
+	let id = args
+		.first()
+		.and_then(|token| token.text.parse::<u64>().ok());
+	if id.is_some() {
+		args = &args[1..];
+	}
+	let result = match args {
+		[status] if status.text == "submitted" => Ok(HapticOutcome::Submitted),
+		[status] if status.text == "unsupported" => Err(HostError::Unsupported),
+		[status, message] if status.text == "failed" => Err(HostError::Failed(message.text.clone())),
+		_ => return Err(USAGE.to_owned()),
+	};
+	Ok(Op::HapticReply { id, result })
 }
 
 /// The `power` command's events by DSL name.
@@ -1802,6 +1866,26 @@ mod tests {
 		assert_eq!(steps[1].line, 3);
 		for cmd in cmds {
 			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+		}
+	}
+
+	#[test]
+	fn haptic_reply_preserves_failure_message_and_rejects_ambiguous_answers() {
+		for line in [
+			"haptic-reply submitted",
+			"haptic-reply 12 unsupported",
+			"haptic-reply 3 failed \"feedback disabled\"",
+		] {
+			let command = parse_line::<Run>(line).unwrap().unwrap();
+			assert_eq!(parse_line::<Run>(&command.to_string()).unwrap(), Some(command));
+		}
+		for line in [
+			"haptic-reply",
+			"haptic-reply delivered",
+			"haptic-reply failed",
+			"haptic-reply -1 submitted",
+		] {
+			assert!(parse_line::<Run>(line).is_err(), "{line}");
 		}
 	}
 

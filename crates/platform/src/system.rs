@@ -2,6 +2,16 @@
 //! `app.dock`, `globalShortcut`, `powerMonitor`, `powerSaveBlocker`,
 //! `screen`, `systemPreferences` and `clipboard`): the vocabulary of the
 //! matching [`Host`](crate::Host) methods and events.
+//!
+//! Accessibility preferences are queried at window attach and observed on
+//! change: macOS uses NSWorkspace and iOS uses UIKit for all four signals;
+//! browsers use matchMedia for motion, transparency and contrast (no standard
+//! Differentiate Without Color signal). Windows uses client-area animation,
+//! High Contrast and Transparency Effects settings, but exposes no separate
+//! Differentiate Without Color signal here. Linux uses the settings portal's
+//! contrast and GNOME animation switch asynchronously; transparency and
+//! Differentiate Without Color remain unavailable, not inferred from theme.
+//! Missing signals read false, meaning no observed preference, not support.
 
 use std::{fmt, path::PathBuf};
 
@@ -27,6 +37,109 @@ impl fmt::Display for HostError {
 }
 
 impl std::error::Error for HostError {}
+
+/// Semantic haptic patterns supported by AppKit's public feedback manager.
+/// These are not sounds or private sensory-effect assets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HapticFeedback {
+	/// A dragged or adjusted value reached an alignment point.
+	Alignment,
+	/// A discrete level or threshold changed.
+	LevelChange,
+	/// A general tactile acknowledgement.
+	Generic,
+}
+
+impl HapticFeedback {
+	/// Stable name used by system request logs.
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Alignment => "alignment",
+			Self::LevelChange => "level-change",
+			Self::Generic => "generic",
+		}
+	}
+}
+
+/// What the feedback backend can truthfully report without playing anything.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HapticCapability {
+	/// There is no haptic backend for these patterns.
+	Unsupported,
+	/// AppKit accepts requests, but exposes no public hardware-capability or
+	/// delivery query. A request may be silent on non-haptic hardware or when
+	/// the user disables trackpad feedback. This is not verified support.
+	Unverified,
+	/// A document not attached to a host; headless scenarios supply replies.
+	#[default]
+	Simulated,
+}
+
+impl HapticCapability {
+	/// Stable name used by system inspection.
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Unsupported => "unsupported",
+			Self::Unverified => "unverified",
+			Self::Simulated => "simulated",
+		}
+	}
+}
+
+/// The strongest acknowledgement AppKit's public API can provide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HapticOutcome {
+	/// Submitted to the system, not proof that hardware produced feedback.
+	Submitted,
+}
+
+impl crate::Host {
+	/// Reports backend capability without triggering haptics. AppKit cannot
+	/// detect unavailable hardware through its public feedback API; other
+	/// backends explicitly report unsupported, never simulated success.
+	pub const fn haptic_capability(&self) -> HapticCapability {
+		#[cfg(target_os = "macos")]
+		{
+			HapticCapability::Unverified
+		}
+		#[cfg(not(target_os = "macos"))]
+		{
+			HapticCapability::Unsupported
+		}
+	}
+
+	/// Requests a public semantic haptic. AppKit honors the user's trackpad
+	/// feedback settings; this does not mutate preferences or play a sound.
+	///
+	/// # Errors
+	/// [`HostError::Unsupported`] on backends without these patterns.
+	/// AppKit exposes neither a hardware-availability query nor a delivery
+	/// result: its acknowledgement means submitted, not physically delivered.
+	pub fn haptic(&mut self, feedback: HapticFeedback) -> Result<HapticOutcome, HostError> {
+		#[cfg(target_os = "macos")]
+		{
+			use objc2_app_kit::{
+				NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime,
+				NSHapticFeedbackPerformer,
+			};
+			let pattern = match feedback {
+				HapticFeedback::Alignment => NSHapticFeedbackPattern::Alignment,
+				HapticFeedback::LevelChange => NSHapticFeedbackPattern::LevelChange,
+				HapticFeedback::Generic => NSHapticFeedbackPattern::Generic,
+			};
+			NSHapticFeedbackManager::defaultPerformer().performFeedbackPattern_performanceTime(
+				pattern,
+				NSHapticFeedbackPerformanceTime::Default,
+			);
+			Ok(HapticOutcome::Submitted)
+		}
+		#[cfg(not(target_os = "macos"))]
+		{
+			let _ = feedback;
+			Err(HostError::Unsupported)
+		}
+	}
+}
 
 /// A system notification (Notification Center, Windows toasts, the web
 /// Notification API). Posting one with the same [`id`](Self::id) replaces
