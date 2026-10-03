@@ -1,6 +1,8 @@
 //! `tern.json` and the one Lua ↔ JSON conversion every context uses (view
 //! trees, kv values, block state, events).
 
+use std::collections::HashSet;
+
 use mlua::{Lua, LuaSerdeExt, Table, Value};
 use serde_json::{Map, Number, Value as Json};
 
@@ -17,7 +19,13 @@ const MAX_DEPTH: usize = 128;
 /// For functions, userdata, threads, non-finite numbers, keys that are not
 /// strings or numbers, and nesting deeper than 128 (cycles).
 pub fn to_json(value: &Value) -> mlua::Result<Json> {
-	convert(value, 0)
+	convert(value, 0, None, &mut HashSet::new())
+}
+
+/// Converts a value with path-bearing errors, rejecting cycles at their first
+/// back edge.
+pub fn to_json_at(value: &Value, path: &str) -> mlua::Result<Json> {
+	convert(value, 0, Some(path), &mut HashSet::new())
 }
 
 /// `value` as a Lua value: arrays get the array tag, `null` in arrays is
@@ -54,20 +62,45 @@ pub fn from_json(lua: &Lua, value: &Json) -> mlua::Result<Value> {
 	})
 }
 
-fn convert(value: &Value, depth: usize) -> mlua::Result<Json> {
+fn convert(
+	value: &Value,
+	depth: usize,
+	path: Option<&str>,
+	active: &mut HashSet<usize>,
+) -> mlua::Result<Json> {
 	Ok(match value {
 		Value::Nil => Json::Null,
 		Value::LightUserData(p) if p.0.is_null() => Json::Null,
 		Value::Boolean(b) => Json::Bool(*b),
 		Value::Integer(i) => Json::from(*i),
-		Value::Number(n) => number(*n)?,
+		Value::Number(n) => number(*n).map_err(|error| match path {
+			Some(path) => mlua::Error::runtime(format!("{path}: {error}")),
+			None => error,
+		})?,
 		Value::String(s) => Json::String(s.to_string_lossy()),
-		Value::Table(t) => table(t, depth)?,
+		Value::Table(t) => {
+			let id = if path.is_some() {
+				t.to_pointer() as usize
+			} else {
+				0
+			};
+			if let Some(path) = path
+				&& !active.insert(id)
+			{
+				return Err(mlua::Error::runtime(format!("{path}: cyclic table")));
+			}
+			let result = table(t, depth, path, active);
+			if path.is_some() {
+				active.remove(&id);
+			}
+			result?
+		},
 		other => {
-			return Err(mlua::Error::runtime(format!(
-				"cannot encode a {} as JSON",
-				other.type_name()
-			)));
+			let message = format!("cannot encode a {} as JSON", other.type_name());
+			return Err(mlua::Error::runtime(match path {
+				Some(path) => format!("{path}: {message}"),
+				None => message,
+			}));
 		},
 	})
 }
@@ -83,11 +116,17 @@ fn number(n: f64) -> mlua::Result<Json> {
 		.ok_or_else(|| mlua::Error::runtime(format!("cannot encode {n} as JSON")))
 }
 
-fn table(t: &Table, depth: usize) -> mlua::Result<Json> {
+fn table(
+	t: &Table,
+	depth: usize,
+	path: Option<&str>,
+	active: &mut HashSet<usize>,
+) -> mlua::Result<Json> {
 	if depth >= MAX_DEPTH {
-		return Err(mlua::Error::runtime(
-			"cannot encode tables nested this deep (or cyclic) as JSON",
-		));
+		return Err(mlua::Error::runtime(match path {
+			Some(path) => format!("{path}: cannot encode tables nested this deep as JSON"),
+			None => String::from("cannot encode tables nested this deep (or cyclic) as JSON"),
+		}));
 	}
 	let pairs: Vec<(Value, Value)> = t.pairs::<Value, Value>().collect::<mlua::Result<_>>()?;
 	if pairs.is_empty() {
@@ -103,7 +142,8 @@ fn table(t: &Table, depth: usize) -> mlua::Result<Json> {
 		let mut items = vec![Json::Null; pairs.len()];
 		for (k, v) in &pairs {
 			if let Value::Integer(i) = k {
-				items[(*i - 1) as usize] = convert(v, depth + 1)?;
+				let child = path.map(|path| format!("{path}[{i}]"));
+				items[(*i - 1) as usize] = convert(v, depth + 1, child.as_deref(), active)?;
 			}
 		}
 		return Ok(Json::Array(items));
@@ -115,10 +155,11 @@ fn table(t: &Table, depth: usize) -> mlua::Result<Json> {
 			Value::Integer(i) => i.to_string(),
 			Value::Number(n) => n.to_string(),
 			other => {
-				return Err(mlua::Error::runtime(format!(
-					"cannot encode a {} key as JSON",
-					other.type_name()
-				)));
+				let message = format!("cannot encode a {} key as JSON", other.type_name());
+				return Err(mlua::Error::runtime(match path {
+					Some(path) => format!("{path}: {message}"),
+					None => message,
+				}));
 			},
 		};
 		entries.push((key, v));
@@ -127,7 +168,9 @@ fn table(t: &Table, depth: usize) -> mlua::Result<Json> {
 	entries.sort_by(|a, b| a.0.cmp(&b.0));
 	let mut map = Map::with_capacity(entries.len());
 	for (key, v) in entries {
-		map.insert(key, convert(v, depth + 1)?);
+		let child = path.map(|path| format!("{path}.{key}"));
+		let value = convert(v, depth + 1, child.as_deref(), active)?;
+		map.insert(key, value);
 	}
 	Ok(Json::Object(map))
 }

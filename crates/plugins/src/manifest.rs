@@ -257,6 +257,9 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 	if !valid_id(&m.id) {
 		return Err(format!("invalid id {:?} (lowercase letters, digits and -, 1-32 long)", m.id));
 	}
+	if m.id == "tern" {
+		return Err("plugin id \"tern\" is reserved for native blocks".into());
+	}
 	let name_len = m.name.chars().count();
 	if !(1..=64).contains(&name_len) {
 		return Err("name must be 1-64 characters".into());
@@ -466,6 +469,7 @@ match = ["kubectl get *", "k get *"]
 		let base = "schema = 1\nid = \"x\"\nname = \"X\"\nversion = \"1\"\nhost = \"h.luau\"\n";
 		rejects(&base.replace("\"x\"", "\"X-bad\""), "invalid id");
 		rejects(&base.replace("\"x\"", "\"1x\""), "invalid id");
+		rejects(&base.replace("\"x\"", "\"tern\""), "reserved");
 		rejects(&base.replace("\"x\"", &format!("\"{}\"", "a".repeat(33))), "invalid id");
 		rejects(&base.replace("schema = 1", "schema = 2"), "unsupported schema 2");
 		rejects(&base.replace("schema = 1\n", ""), "missing schema");
