@@ -544,6 +544,7 @@
 .sf-chat-reader
 	:is(
 		.sf-row[data-role='omp.working'],
+		.sf-row[data-role='omp.hint.retry'],
 		.sf-row[data-role='omp.working.idle'],
 		.sf-col[data-role='omp.queue'],
 		.sf-row[data-role='omp.hud'],
@@ -555,7 +556,7 @@
 	margin-left: auto;
 	margin-right: auto;
 }
-.sf-chat-reader .sf-row[data-role='omp.working'] {
+.sf-chat-reader .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
 	height: 22px;
 	padding: 0 2px;
 	margin-bottom: 6px;

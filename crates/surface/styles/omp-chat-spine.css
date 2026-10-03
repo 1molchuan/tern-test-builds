@@ -810,8 +810,9 @@
 	background: var(--t4);
 }
 /* rows above the paper: in the rail's column, the working row a node on the
-   rail (its spinner sits where a block's dot would) */
-.sf-chat-spine .sf-row[data-role='omp.working'] {
+   rail (its spinner sits where a block's dot would); the retry hint that
+   replaces it after a failed tool call puts its loop icon there */
+.sf-chat-spine .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
 	position: relative;
 	height: 28px;
 	margin: 0 var(--sp-side) 10px;
@@ -819,7 +820,11 @@
 	font-size: 12.5px;
 	color: var(--t2);
 }
-.sf-chat-spine [data-role='omp.working'] > .sf-spinner {
+.sf-chat-spine .sf-row[data-role='omp.hint.retry'] {
+	color: var(--t3);
+}
+.sf-chat-spine [data-role='omp.working'] > .sf-spinner,
+.sf-chat-spine [data-role='omp.hint.retry'] > .sf-icon {
 	position: absolute;
 	left: 7px;
 	top: 7px;

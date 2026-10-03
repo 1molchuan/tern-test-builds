@@ -864,7 +864,7 @@
 .sf-chat-console [data-role='omp.working.idle'] .sf-rate {
 	color: var(--t3);
 }
-.sf-chat-console .sf-row[data-role='omp.working'] {
+.sf-chat-console .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
 	height: var(--sf-lh);
 	margin: 0 0 6px max(0px, (100% - 1040px) / 2);
 	padding: 0;
@@ -872,7 +872,13 @@
 	font: inherit;
 	color: var(--t2);
 }
-.sf-chat-console [data-role='omp.working'] > .sf-spinner {
+/* the retry hint holds the working row's place after a failed tool call; its
+   key is plain line text, as in the terminal (with the exit hint's below) */
+.sf-chat-console .sf-row[data-role='omp.hint.retry'] {
+	color: var(--t3);
+}
+.sf-chat-console [data-role='omp.working'] > .sf-spinner,
+.sf-chat-console [data-role='omp.hint.retry'] > .sf-icon {
 	justify-content: center;
 	width: calc(2 * var(--sf-cw));
 }
@@ -1008,7 +1014,7 @@
 .sf-chat-console .sf-row[data-role='omp.composer.exit']:hover {
 	background: none;
 }
-.sf-chat-console [data-role='omp.composer.exit'] .kbd {
+.sf-chat-console :is([data-role='omp.composer.exit'], [data-role='omp.hint.retry']) .kbd {
 	height: auto;
 	min-width: 0;
 	padding: 0;

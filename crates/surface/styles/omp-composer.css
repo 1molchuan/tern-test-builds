@@ -881,8 +881,10 @@
 /* ---------- working row: starburst · intent · elapsed, tok/s at the right
    as quiet as the intent. omp shows the row
    exactly while the composer's Stop is up, so the row's own stop button
-   (`omp.working.stop`, the same `interrupt`) stays hidden */
-.sf-row[data-role='omp.working'] {
+   (`omp.working.stop`, the same `interrupt`) stays hidden. When a turn dies
+   on a tool call, the retry hint (`omp.hint.retry`: loop icon · keycap ·
+   "to retry") takes the row's place, quieter */
+.sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
 	height: 26px;
 	margin: 0 12px 6px;
 	padding: 0 6px 0 16px;
@@ -890,6 +892,9 @@
 	font: 400 13px/1 var(--sans);
 	color: var(--t2);
 	animation: omp-rise 0.28s var(--out) both;
+}
+.sf-row[data-role='omp.hint.retry'] {
+	color: var(--t3);
 }
 [data-role='omp.working'] .sf-spinner {
 	color: currentColor;
@@ -1323,6 +1328,7 @@
 /* ---------- reduced motion: no droplet, no rainbow drift, no rises */
 .sf-still .sf-col[data-role^='omp.editor'],
 .sf-still [data-role='omp.working'],
+.sf-still [data-role='omp.hint.retry'],
 .sf-still [data-role='omp.queue.item'],
 .sf-still [data-role='omp.hud.pill'],
 .sf-still [data-role='omp.composer.stop'],
@@ -1353,6 +1359,7 @@
 @media (prefers-reduced-motion: reduce) {
 	.sf-col[data-role^='omp.editor'],
 	[data-role='omp.working'],
+	[data-role='omp.hint.retry'],
 	[data-role='omp.queue.item'],
 	[data-role='omp.hud.pill'],
 	[data-role='omp.composer.stop'],

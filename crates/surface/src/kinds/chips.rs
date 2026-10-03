@@ -79,7 +79,8 @@ pub fn append_icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId, icon: Icon) -> No
 }
 
 /// The keycap for key name `key` in macOS glyphs (`ctrl` → `⌃`, `enter` →
-/// `⏎`); single letters are upper-cased, other names kept.
+/// `⏎`); single letters and function keys (`f5` → `F5`) are upper-cased,
+/// other names kept.
 pub fn keycap(key: &str) -> String {
 	let lower = key.to_ascii_lowercase();
 	let glyph = match lower.as_str() {
@@ -102,7 +103,10 @@ pub fn keycap(key: &str) -> String {
 		"home" => "↖",
 		"end" => "↘",
 		_ => {
-			return if key.chars().count() == 1 {
+			let function = lower.len() > 1
+				&& lower.starts_with('f')
+				&& lower[1..].bytes().all(|b| b.is_ascii_digit());
+			return if function || key.chars().count() == 1 {
 				key.to_uppercase()
 			} else {
 				key.to_owned()
@@ -133,10 +137,10 @@ mod tests {
 
 	#[test]
 	fn modifiers_and_named_keys_take_platform_glyphs() {
-		let caps: Vec<String> = ["ctrl", "Shift", "cmd", "enter", "o", "F5", "up"]
+		let caps: Vec<String> = ["ctrl", "Shift", "cmd", "enter", "o", "f5", "f12", "fn", "up"]
 			.iter()
 			.map(|k| keycap(k))
 			.collect();
-		assert_eq!(caps, ["⌃", "⇧", "⌘", "⏎", "O", "F5", "↑"]);
+		assert_eq!(caps, ["⌃", "⇧", "⌘", "⏎", "O", "F5", "F12", "fn", "↑"]);
 	}
 }
