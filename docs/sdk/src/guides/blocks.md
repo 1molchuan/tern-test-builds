@@ -53,8 +53,13 @@ plugin. Every call has the host's 2 s budget.
 ## The block `cx`
 
 Every handler except `title` and `save` receives the block's `cx`. There is
-one per running block, valid for the block's life, so timers and process
-callbacks may keep it.
+one per running block, so timers and process callbacks may keep it, but
+retaining it neither keeps the block alive nor cancels background work.
+After the block ends, `render`, `save`, `exit`, `frame` and `blob` requests
+are ignored when applied if no block is running in that pane (`blob` still
+returns its computed id). The checks are pane-based, not a retained-context
+lifetime token. `toast`, `open` and `copy` are not guarded by block liveness
+and can still affect the windows after the block ends.
 
 | Member | Meaning |
 | --- | --- |
@@ -201,6 +206,10 @@ a closure.
 A block has no "closed" handler, so background work must notice the block
 is gone on its own. `tern.pane.list()` lists the host's panes whose program
 hasn't exited, blocks included; stop when the block's pane isn't there.
+Cancel producers where possible and check again in completion callbacks
+before updating state or sending effects. When your own code ends the block
+with `cx:exit()`, also set a local stopped flag before queuing the exit:
+the pane list does not reflect queued requests until the handler returns.
 
 This block runs its launch arguments as a command every two seconds and
 shows the output:
@@ -227,7 +236,13 @@ local watch: BlockDef<WatchState> = {
 	init = function(cx, args, _saved)
 		local state: WatchState = { argv = args, out = "", status = nil, at = 0 }
 		local function tick()
+			if not running(cx.pane) then
+				return
+			end
 			tern.process.run(state.argv, { cwd = cx.cwd, timeout_ms = 10000 }, function(r)
+				if not running(cx.pane) then
+					return
+				end
 				state.out, state.status, state.at = r.stdout .. r.stderr, r.status, tern.now()
 				cx:render()
 				tern.timer(EVERY_MS, function()
@@ -262,7 +277,8 @@ local watch: BlockDef<WatchState> = {
 tern.block.define("watch", watch)
 ```
 
-The liveness check sits in the timer, where it notices the block ending.
+Liveness is checked before launching each process, in its completion
+callback, and in the timer before scheduling another run.
 The block's own pane is listed from before `init` runs, so the same check in
 `init` passes too. The process itself runs on
 a pool thread, so the worker stays free for keys and other blocks in the

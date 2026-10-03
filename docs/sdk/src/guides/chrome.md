@@ -192,7 +192,9 @@ Give your own nodes a `role` (any node takes one) and style by it: role
 names are yours, and `[data-role='myplugin.row']` won't collide with Tern's
 styles. Tern's sheets color through variables such as `--accent`, `--t1` to
 `--t4` (text from strongest to faintest), `--ok`, `--warn` and `--bad`;
-using them keeps a plugin's styles right in light and dark themes.
+using them keeps a plugin's styles right in light and dark themes. Paint
+white text or glyphs on `--accent-fill`, the theme's accent darkened until
+white reads on it; `--accent` itself is for rings, tints and borders.
 
 ## Worked examples
 
@@ -313,7 +315,7 @@ styles = ["reviews.css"]
 #statusline .sl-plugin[data-plugin='reviews'] {
 	padding: 0 6px;
 	border-radius: 4px;
-	background: var(--accent);
+	background: var(--accent-fill);
 	color: white;
 }
 

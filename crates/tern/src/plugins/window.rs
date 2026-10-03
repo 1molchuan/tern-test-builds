@@ -2,10 +2,10 @@
 //! on the UI thread ([`Window`], `Tern.plugins`).
 //!
 //! Loading runs each entry, whose `tern.command`, `tern.bind`,
-//! `tern.override`, `tern.route`, `tern.chrome`, `tern.css` and `tern.on`
-//! calls fill the plugin's handler tables. Every call that hands a handler
-//! a `cx` goes through [`with`], which takes the runtime out of the window
-//! for the call's duration: a handler that reaches a hook path again (an
+//! `tern.override`, `tern.route`, `tern.chrome`, `tern.css`, `tern.on` and
+//! `tern.carly` calls fill the plugin's handler tables. Every call that hands a
+//! handler a `cx` goes through [`with`], which takes the runtime out of the
+//! window for the call's duration: a handler that reaches a hook path again (an
 //! override running the built-in command through `cx:command`) finds no
 //! plugins there and runs Tern's own behavior, which is what keeps
 //! overrides and routes from recursing.
@@ -41,6 +41,9 @@ use super::{
 };
 use crate::{session::Toast, view::Tern};
 
+#[cfg(not(target_os = "ios"))]
+pub(crate) mod carly;
+
 /// The budget of a chrome formatter or an `available` check.
 const FORMATTER: Duration = Duration::from_millis(4);
 /// The budget of every other window call.
@@ -48,8 +51,9 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 10] = [
+const EVENTS: [&str; 11] = [
 	"window_start",
+	"canvas_action",
 	"focus",
 	"pane_created",
 	"pane_closed",
@@ -98,6 +102,9 @@ pub struct Window {
 	/// A reload was asked while the runtime was out: [`with`] or [`poll`]
 	/// runs it.
 	reload_asked: bool,
+	/// User questions queued while a plugin handler has the runtime out.
+	#[cfg(not(target_os = "ios"))]
+	carly_asks:   Vec<String>,
 	/// Watches the plugins directory (none for ephemeral sessions).
 	watcher:      Option<Watcher>,
 	/// The window's wake, once it exists: timers, processes and the
@@ -125,34 +132,43 @@ struct WindowPlugin {
 #[derive(Default)]
 struct Handlers {
 	/// `tern.command` rows.
-	commands:     Vec<Def>,
+	commands:      Vec<Def>,
 	/// `tern.bind` and `keys`: chord, action name.
-	binds:        Vec<(String, String)>,
+	binds:         Vec<(String, String)>,
 	/// Function binds, `plugin.<id>.bind.<n>` naming the `n`th.
-	funcs:        Vec<Function>,
+	funcs:         Vec<Function>,
 	/// `tern.override`: command id, handler.
-	overrides:    Vec<(String, Function)>,
+	overrides:     Vec<(String, Function)>,
 	/// `tern.route.open` handlers.
-	open:         Vec<Function>,
+	open:          Vec<Function>,
 	/// `tern.route.link` handlers.
-	link:         Vec<Function>,
+	link:          Vec<Function>,
 	/// `tern.chrome.tab_title`.
-	tab_title:    Option<Function>,
+	tab_title:     Option<Function>,
 	/// `tern.chrome.window_title`.
-	window_title: Option<Function>,
+	window_title:  Option<Function>,
 	/// `tern.chrome.status`.
-	status:       Option<Function>,
+	status:        Option<Function>,
 	/// `tern.on`: event name, handler.
-	events:       Vec<(String, Function)>,
+	events:        Vec<(String, Function)>,
+	/// Carly's documented exports.
+	#[cfg(not(target_os = "ios"))]
+	carly_exports: Vec<carly::Export>,
+	/// Carly's request context provider.
+	#[cfg(not(target_os = "ios"))]
+	carly_context: Option<Function>,
+	/// Cross-VM exports awaiting a callback.
+	#[cfg(not(target_os = "ios"))]
+	carly_pending: Vec<carly::Pending>,
 	/// `tern.css` sheets not installed yet: name, source.
-	sheets:       Vec<(String, String)>,
+	sheets:        Vec<(String, String)>,
 	/// Rows, binds or formatters changed since the window last read them.
-	changed:      bool,
+	changed:       bool,
 	/// `tern.chrome.refresh` was called since the window last read it.
-	refresh:      bool,
+	refresh:       bool,
 	/// One of this plugin's formatters runs now (`tern.chrome.refresh`
 	/// refuses: it would run the formatter again on every frame).
-	formatting:   bool,
+	formatting:    bool,
 }
 
 /// A `tern.command` row.
@@ -262,7 +278,7 @@ impl Window {
 							p,
 							"status",
 							&func,
-							|lua| pane_table(lua, pane),
+							|lua| pane_value(lua, pane, &pane.value()),
 							|_, v| segments(p.vm.id(), v),
 						)
 						.unwrap_or_default()
@@ -345,9 +361,10 @@ impl WindowPlugin {
 	fn start(package: &Package, entry: &str, paths: &Paths, wake: vm::Wake) -> Result<Self, String> {
 		let vm = Vm::new(Setup {
 			context: Context::Window,
-			package,
-			data: package.data_dir(paths),
-			wake: Arc::clone(&wake),
+			owner:   vm::Owner::from(package),
+			profile: vm::Profile::Plugin,
+			data:    package.data_dir(paths),
+			wake:    Arc::clone(&wake),
 		})?;
 		let handlers = Rc::new(RefCell::new(Handlers::default()));
 		install(&vm, &handlers, Arc::clone(&wake)).map_err(|e| e.to_string())?;
@@ -359,6 +376,8 @@ impl WindowPlugin {
 /// Adds the window context's members to `vm`'s `tern` table, registering
 /// into `handlers`; `wake` wakes the window (`tern.chrome.refresh`).
 fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>, wake: vm::Wake) -> mlua::Result<()> {
+	#[cfg(not(target_os = "ios"))]
+	carly::install(vm, handlers)?;
 	let lua = vm.lua();
 	let tern = vm.api();
 	let plugin = vm.id().to_owned();
@@ -628,6 +647,10 @@ fn decision(value: Value) -> mlua::Result<Option<Decision>> {
 pub(super) fn tab_table(lua: &Lua, tab: &TabInput) -> mlua::Result<Table> {
 	let t = lua.create_table()?;
 	t.set("id", lua_id(tab.id))?;
+	t.set("session", lua_id(tab.session))?;
+	t.set("color", tab.color)?;
+	t.set("position", tab.position)?;
+	t.set("pane", lua_id(tab.pane))?;
 	t.set("name", tab.name.as_deref())?;
 	t.set("cwd", tab.cwd.as_str())?;
 	t.set("program", tab.program.as_str())?;
@@ -648,13 +671,18 @@ fn win_table(lua: &Lua, win: &WinInput) -> mlua::Result<Table> {
 	Ok(t)
 }
 
-/// Pane `pane` as `tern.chrome.status` and `cx.session:panes()` see it.
+/// Pane `pane` as the window's session inspection sees it.
 pub(super) fn pane_table(lua: &Lua, pane: &PaneInput) -> mlua::Result<Table> {
-	let t = lua.create_table()?;
+	pane_value(lua, pane, &pane.info())
+}
+
+/// Converts a pane projection while keeping Lua ids exact.
+fn pane_value(lua: &Lua, pane: &PaneInput, value: &serde_json::Value) -> mlua::Result<Table> {
+	let Value::Table(t) = stencil_plugins::api::json::from_json(lua, value)? else {
+		return Err(mlua::Error::runtime("pane information is not a table"));
+	};
 	t.set("pane", lua_id(pane.pane))?;
-	t.set("cwd", pane.cwd.as_str())?;
-	t.set("program", pane.program.as_str())?;
-	t.set("title", pane.title.as_str())?;
+	t.set("tab", pane.tab.map(lua_id))?;
 	Ok(t)
 }
 
@@ -702,6 +730,10 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R
 	let inner = std::mem::replace(&mut app.plugins, window);
 	app.plugins.reload_asked |= inner.reload_asked;
 	settle(app);
+	#[cfg(not(target_os = "ios"))]
+	for text in inner.carly_asks {
+		crate::view::carly::ask(app, &text);
+	}
 	if render && app.plugins.live && app.plugins.reload_asked {
 		reload(app);
 	}
@@ -719,6 +751,8 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R
 /// follows); a `tern.chrome.refresh` drops the formatters' caches and asks
 /// for a chrome redraw.
 fn settle(app: &mut Tern) {
+	#[cfg(not(target_os = "ios"))]
+	carly::poll(&app.plugins);
 	let Window { plugins, sheets, .. } = &mut app.plugins;
 	let (mut changed, mut refresh) = (false, false);
 	for p in plugins.iter() {
@@ -765,7 +799,7 @@ fn invoke<R>(
 ) -> Option<R> {
 	let result = plugin.vm.call(hook, budget, |lua| {
 		let mut args = args(lua)?;
-		cx::scoped(lua, app, |cx| {
+		cx::scoped(lua, app, &cx::Caller::Plugin(plugin.vm.id().to_owned()), |cx| {
 			args.push_back(Value::UserData(cx));
 			convert(func.call::<Value>(args)?)
 		})
@@ -806,6 +840,8 @@ pub fn reload(app: &mut Tern) {
 		return;
 	}
 	let mut old = std::mem::take(&mut app.plugins);
+	#[cfg(not(target_os = "ios"))]
+	carly::reload(&old);
 	for name in &old.sheets {
 		app.ui.remove_sheet(name);
 	}
@@ -908,6 +944,13 @@ pub fn set_wake(app: &mut Tern, wake: stencil_window::Wake) {
 	*app.plugins.wake.lock() = Some(wake);
 }
 
+/// Queues a user question until the runtime and its context providers are back
+/// in the window.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn ask_carly(app: &mut Tern, text: String) {
+	app.plugins.carly_asks.push(text);
+}
+
 /// Runs plugin action `name`: `plugin.<plugin>.<id>` (a `tern.command`)
 /// or `plugin.<plugin>.bind.<n>` (a function bind). False when no loaded
 /// plugin has it.
@@ -975,6 +1018,35 @@ pub fn override_command(app: &mut Tern, id: &str) -> bool {
 				invoke(p, app, &hook, CALL, func, |_| Ok(MultiValue::new()), |v| Ok(truthy(&v)))
 					.unwrap_or(false)
 			})
+		})
+	})
+}
+
+/// Runs only `owner`'s canvas handlers, stopping at the first truthy result.
+pub(super) fn canvas_action(app: &mut Tern, owner: &str, event: &serde_json::Value) -> bool {
+	with(app, true, |w, app| {
+		let Some(p) = w.plugins.iter().find(|p| p.vm.id() == owner) else {
+			return false;
+		};
+		let funcs: Vec<Function> = p
+			.handlers
+			.borrow()
+			.events
+			.iter()
+			.filter(|(name, _)| name == "canvas_action")
+			.map(|(_, func)| func.clone())
+			.collect();
+		funcs.iter().any(|func| {
+			invoke(
+				p,
+				app,
+				"canvas_action",
+				CALL,
+				func,
+				|lua| Ok(MultiValue::from_vec(vec![Value::Table(super::canvas_table(lua, event)?)])),
+				|value| Ok(truthy(&value)),
+			)
+			.unwrap_or(false)
 		})
 	})
 }
@@ -1143,6 +1215,8 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	}
 	let failures = app.plugins.failures.take();
 	let events = std::mem::take(&mut app.session.plugin_events);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	crate::view::carly::tasks::events(app, &events);
 	if !app.plugins.plugins.is_empty() {
 		with(app, true, |w, app| {
 			for event in &events {
@@ -1166,7 +1240,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 			}
 			for p in &w.plugins {
 				for ready in p.vm.ready() {
-					let vm::Ready { hook, func, args } = ready;
+					let vm::Ready { hook, func, args, .. } = ready;
 					invoke(p, app, hook, CALL, &func, |_| Ok(MultiValue::from_vec(args)), |_| Ok(()));
 				}
 			}
@@ -1176,9 +1250,16 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		app.session.toasts.extend(failures);
 		app.render();
 	}
-	app.plugins
+	let deadline = app
+		.plugins
 		.plugins
 		.iter()
 		.filter_map(|p| p.vm.next_deadline())
-		.min()
+		.min();
+	#[cfg(not(target_os = "ios"))]
+	let deadline = deadline
+		.into_iter()
+		.chain(carly::deadline(&app.plugins))
+		.min();
+	deadline
 }

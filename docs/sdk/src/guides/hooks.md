@@ -80,9 +80,10 @@ put text on the prompt for the person to confirm. The write is applied after
 the handler returns, and a pane that no longer exists is ignored.
 
 `tern.pane.list()` returns every pane on this host whose program hasn't
-exited, as `{pane, cwd?, program, title}` records. `program` is the
+exited, as `{pane, cwd?, program, title, busy}` records. `program` is the
 program's name, or the block kind for a plugin block; a block's pane is
-listed from before its `init` runs.
+listed from before its `init` runs. `busy` reports a running shell-integrated
+command, not general process activity.
 
 ```lua
 local function title_of(pane: number): string?

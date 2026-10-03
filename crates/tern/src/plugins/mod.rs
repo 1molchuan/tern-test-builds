@@ -11,7 +11,9 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 #[cfg(not(target_arch = "wasm32"))]
-mod cx;
+pub(crate) mod cx;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub(crate) mod pending;
 #[cfg(not(target_arch = "wasm32"))]
 mod window;
 
@@ -20,15 +22,14 @@ use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex;
-
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_plugins::manifest::{Paths, Switches};
 
+use crate::session::{Pane, Session, Tab, file::Where};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::settings::Settings;
 #[cfg(target_arch = "wasm32")]
 use crate::view::Tern;
-use crate::session::{Pane, Session, Tab, file::Where};
 
 /// The plugins directory [`use_dir`] put in place of the user's, for
 /// goldens and tests (world command `plugins fixtures`).
@@ -122,11 +123,107 @@ pub fn lens_seed(
 	})
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub(crate) use window::carly::install_tasks as install_carly_tasks;
 #[cfg(not(target_arch = "wasm32"))]
 pub use window::{
 	Window, load, override_command, palette_commands, poll, reload, route_link, route_open,
 	run_action, set_wake, window_start,
 };
+
+/// Cancels pending exports from one cancelled Carly Lua tool.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub(crate) fn cancel_exports(app: &crate::view::Tern, lua: &mlua::Lua, scope: u64) {
+	window::carly::cancel(app, lua, Some(scope));
+}
+
+/// Bounded request data from locally installed plugins the user enabled for
+/// Carly.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn carly_context(app: &mut crate::view::Tern) -> String {
+	window::carly::context(app)
+}
+
+/// Delivers a canvas click to its owner in this window, or its durable
+/// fallback.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn canvas_action(app: &mut crate::view::Tern, pane: u64, event: serde_json::Value) {
+	use serde_json::{Value, json};
+
+	if event.get("ev").and_then(Value::as_str) != Some("action") {
+		return;
+	}
+	let Some(canvas) = cx::canvas::metadata(&app.session, pane) else {
+		return;
+	};
+	let Some(act) = event.get("act").and_then(Value::as_str) else {
+		return;
+	};
+	let node = event.get("id").and_then(Value::as_str).unwrap_or_default();
+	let text = app
+		.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|term| {
+			term
+				.screen()
+				.surfaces()
+				.iter()
+				.find(|surface| surface.role() == Some("plugin.tern.canvas"))
+		})
+		.and_then(|surface| surface.doc().get(node))
+		.map_or("", stencil_term::surface::Node::text);
+	let payload = json!({
+		"pane": pane, "owner": canvas.owner, "act": act, "node": node,
+		"value": event.get("value"), "mods": event.get("mods"),
+		"text": text, "title": canvas.title, "about": canvas.about,
+	});
+	if canvas.owner == "carly" {
+		#[cfg(not(target_os = "ios"))]
+		{
+			if !crate::view::carly::lua::canvas_action(app, &payload) {
+				crate::view::carly::act(app, pane, &payload.to_string());
+			}
+			return;
+		}
+	} else if window::canvas_action(app, &canvas.owner, &payload) {
+		return;
+	}
+	app.session.toasts.push(crate::session::Toast {
+		level: stencil_kit::ToastLevel::Info,
+		text:  format!("Nothing handles “{act}” here"),
+		sub:   String::new(),
+		pane:  Some(pane),
+	});
+	app.render();
+}
+
+/// Web clients have no window Lua or Carly to receive a canvas action.
+#[cfg(target_arch = "wasm32")]
+pub fn canvas_action(_: &mut Tern, _: u64, _: serde_json::Value) {}
+
+/// A canvas payload with its pane id made exact for Lua.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn canvas_table(
+	lua: &mlua::Lua,
+	event: &serde_json::Value,
+) -> mlua::Result<mlua::Table> {
+	use mlua::LuaSerdeExt;
+
+	let mlua::Value::Table(table) = lua.to_value_with(
+		event,
+		mlua::serde::SerializeOptions::new()
+			.serialize_none_to_null(false)
+			.serialize_unit_to_null(false),
+	)?
+	else {
+		return Err(mlua::Error::runtime("canvas action must be an object"));
+	};
+	if let Some(pane) = event.get("pane").and_then(serde_json::Value::as_u64) {
+		table.set("pane", cx::lua_id(pane))?;
+	}
+	Ok(table)
+}
 
 /// Something the window's plugins hear about through `tern.on`, pushed by
 /// the session where it happens and handed to them after the render
@@ -249,6 +346,8 @@ pub enum Origin {
 	System,
 	/// `tern open` in a pane.
 	Cli,
+	/// Carly's window context.
+	Carly,
 }
 
 impl Origin {
@@ -261,6 +360,7 @@ impl Origin {
 			Self::Link => "link",
 			Self::System => "system",
 			Self::Cli => "cli",
+			Self::Carly => "carly",
 		}
 	}
 }
@@ -350,19 +450,27 @@ pub struct Formatters {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TabInput {
 	/// The tab.
-	pub id:      u64,
+	pub id:       u64,
+	/// Its session id.
+	pub session:  u64,
+	/// Its color label.
+	pub color:    Option<&'static str>,
+	/// Its one-based position within its session.
+	pub position: usize,
+	/// Its focused block.
+	pub pane:     u64,
 	/// The name the user gave it.
-	pub name:    Option<String>,
+	pub name:     Option<String>,
 	/// Its focused pane's directory.
-	pub cwd:     String,
+	pub cwd:      String,
 	/// Its focused pane's program.
-	pub program: String,
+	pub program:  String,
 	/// Its focused pane's title.
-	pub title:   String,
+	pub title:    String,
 	/// How many panes it has.
-	pub panes:   usize,
+	pub panes:    usize,
 	/// Whether one of them is busy.
-	pub busy:    bool,
+	pub busy:     bool,
 }
 
 impl TabInput {
@@ -370,13 +478,19 @@ impl TabInput {
 	pub fn of(s: &Session, tab: &Tab) -> Self {
 		let focus = s.pane(tab.focus);
 		Self {
-			id:      tab.id,
-			name:    tab.name.clone(),
-			cwd:     focus.map(|p| p.cwd.to_string_lossy().into_owned()).unwrap_or_default(),
-			program: focus.map(Pane::program_name).unwrap_or_default(),
-			title:   focus.map(Pane::label).unwrap_or_default(),
-			panes:   tab.root.leaves().len(),
-			busy:    s.tab_busy(tab),
+			id:       tab.id,
+			session:  tab.space,
+			color:    tab.color.map(|c| c.key()),
+			position: s.tab_number(tab.id).unwrap_or_default(),
+			pane:     tab.focus,
+			name:     tab.name.clone(),
+			cwd:      focus
+				.map(|p| p.cwd.to_string_lossy().into_owned())
+				.unwrap_or_default(),
+			program:  focus.map(Pane::program_name).unwrap_or_default(),
+			title:    focus.map(Pane::label).unwrap_or_default(),
+			panes:    tab.root.leaves().len(),
+			busy:     s.tab_busy(tab),
 		}
 	}
 }
@@ -421,24 +535,110 @@ impl WinInput {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PaneInput {
 	/// The pane.
-	pub pane:    u64,
+	pub pane:      u64,
 	/// Its directory.
-	pub cwd:     String,
+	pub cwd:       String,
 	/// Its program.
-	pub program: String,
+	pub program:   String,
 	/// Its title.
-	pub title:   String,
+	pub title:     String,
+	/// Whether the block reports work in progress.
+	pub busy:      bool,
+	/// The native block kind.
+	pub kind:      &'static str,
+	/// The tab holding it.
+	pub tab:       Option<u64>,
+	/// Whether it has window focus.
+	pub focused:   bool,
+	/// Whether it floats over another pane.
+	pub floating:  bool,
+	/// Whether the terminal is listening or showing a prompt.
+	pub at_prompt: bool,
+	/// The current command and its start time.
+	pub running:   Option<(String, std::time::Instant)>,
+	/// The last command, status and duration in milliseconds.
+	pub last:      Option<(String, i32, u128)>,
+	/// The exited program's status.
+	pub exited:    Option<i32>,
+	/// Why its program failed to start.
+	pub error:     Option<String>,
+	/// Whether it has an unseen alert.
+	pub alert:     bool,
+	/// The browser address.
+	pub url:       Option<String>,
+	/// The native block's path.
+	pub path:      Option<String>,
+	/// The plugin-qualified block kind.
+	pub block:     Option<String>,
 }
 
 impl PaneInput {
-	/// What `pane` says about itself.
-	pub fn of(pane: &Pane) -> Self {
+	/// What `session` knows about `pane`, without mounting or focusing it.
+	pub fn of(session: &Session, pane: &Pane) -> Self {
+		let path = match &pane.body {
+			crate::session::Body::File(block) => Some(block.file.path.as_path()),
+			crate::session::Body::Git(block) => Some(block.root.as_path()),
+			crate::session::Body::Sqlite(block) => block.target.path(),
+			crate::session::Body::Notebook(block) => Some(block.path.as_path()),
+			crate::session::Body::Board(block) => Some(block.path.as_path()),
+			crate::session::Body::Profile(block) => Some(block.path.as_path()),
+			_ => None,
+		};
+		let tab = session.tab_of(pane.id).map(|at| &session.tabs[at]);
 		Self {
-			pane:    pane.id,
-			cwd:     pane.cwd.to_string_lossy().into_owned(),
-			program: pane.program_name(),
-			title:   pane.label(),
+			pane:      pane.id,
+			cwd:       pane.cwd.to_string_lossy().into_owned(),
+			program:   pane.program_name(),
+			title:     pane.label(),
+			busy:      pane.busy(),
+			kind:      crate::view::read::kind(pane),
+			tab:       tab.map(|tab| tab.id),
+			focused:   session.focus_id() == Some(pane.id),
+			floating:  tab.is_some_and(|tab| tab.pips.iter().any(|pip| pip.pane == pane.id)),
+			at_prompt: pane.at_prompt(),
+			running:   pane
+				.running
+				.as_ref()
+				.map(|run| (run.line.clone(), run.started)),
+			last:      pane
+				.last
+				.as_ref()
+				.map(|last| (last.line.clone(), last.status, last.took.as_millis())),
+			exited:    pane.exited,
+			error:     pane.error.clone(),
+			alert:     pane.alert.is_some(),
+			url:       pane.page().map(|page| page.url.clone()),
+			path:      path.map(|path| path.to_string_lossy().into_owned()),
+			block:     pane.plugin.as_ref().map(|plugin| plugin.kind.clone()),
 		}
+	}
+
+	/// The existing status formatter payload with native ids.
+	pub fn value(&self) -> serde_json::Value {
+		serde_json::json!({
+			"pane": self.pane, "cwd": self.cwd, "program": self.program, "title": self.title,
+			"kind": self.kind, "tab": self.tab, "focused": self.focused, "floating": self.floating,
+			"busy": self.busy, "at_prompt": self.at_prompt,
+			"running": self.running.as_ref().map(|(line, started)| serde_json::json!({
+				"line": line, "ms": started.elapsed().as_millis() })),
+			"last": self.last.as_ref().map(|(line, status, ms)| serde_json::json!({
+				"line": line, "status": status, "took_ms": ms })),
+			"exited": self.exited, "error": self.error, "alert": self.alert,
+			"url": self.url, "path": self.path, "block": self.block,
+		})
+	}
+
+	/// Pane information without shell state on native or plugin blocks.
+	pub fn info(&self) -> serde_json::Value {
+		let mut value = self.value();
+		if !matches!(self.kind, "terminal" | "agent")
+			&& let Some(fields) = value.as_object_mut()
+		{
+			for key in ["program", "at_prompt", "running", "last", "busy", "exited"] {
+				fields.remove(key);
+			}
+		}
+		value
 	}
 }
 

@@ -66,6 +66,7 @@ as `nil`; the next handler runs.
 | `link` | A file path clicked in a terminal; a file link in a pane that no `tern.route.link` handler claimed; a link in a file block; opening a peek's file. |
 | `system` | The system: Finder's Open With, a drop on the Dock icon, `--open-file`, a second launch. |
 | `cli` | `tern open` in a pane (see [below](#tern-open-from-a-pane)). |
+| `carly` | A file opened by Carly's window context; URL opens consult `tern.route.link` first. |
 
 A path printed in a terminal goes straight to `tern.route.open` (origin
 `link`); it is a path, not a URL, so `tern.route.link` never sees it. A

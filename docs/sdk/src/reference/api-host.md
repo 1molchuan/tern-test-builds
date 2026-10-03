@@ -272,8 +272,24 @@ end
 ```
 
 One `cx` per running block, passed to `init`, `view`, `key`, `event` and
-`resize`. It stays valid for the block's life, so timers and process
-callbacks may keep it; after the block ends its requests are ignored.
+`resize`. Timers and process callbacks may retain it, but retaining it does
+not keep the block alive or cancel asynchronous work when the block ends.
+
+After the block ends, block-bound requests (`render`, `save`, `exit`,
+`frame` and `blob`) are ignored when applied if no block is running in that
+pane. `blob` still computes and returns its id; it does not store the blob
+for an ended block. These checks are pane-based, not a lifetime token for
+the retained context.
+
+Effects are different: `toast`, `open` and `copy` can still be forwarded to
+the windows showing the pane after the block ends. They are not guarded by
+block liveness. Cancel asynchronous producers where possible and check
+liveness before acting on their callbacks, especially before effects.
+There is no block-close callback; see
+[Updating in the background](../guides/blocks.md#updating-in-the-background)
+for a `tern.pane.list()` check. Keep a local stopped flag as well when your
+own code calls `cx:exit()`, since requests apply only after the handler
+returns.
 
 | Member | Behavior |
 | --- | --- |
@@ -299,6 +315,16 @@ last `view` result, not against what raw ops changed.
 init = function(cx, _args, _saved)
 	local state = { lines = {} }
 	tern.process.run({ "uptime" }, function(r)
+		local live = false
+		for _, pane in tern.pane.list() do
+			if pane.pane == cx.pane then
+				live = true
+				break
+			end
+		end
+		if not live then
+			return
+		end
 		table.insert(state.lines, r.stdout)
 		cx:render()
 	end)
@@ -582,6 +608,7 @@ type PaneInfo = {
 	cwd: string?,
 	program: string,
 	title: string,
+	busy: boolean,
 }
 ```
 
@@ -594,6 +621,7 @@ reported them. A block's own pane is listed before its `init` runs.
 | `cwd` | Its working directory |
 | `program` | Its program name, or the block kind for a plugin block |
 | `title` | Its title |
+| `busy` | Whether shell integration reports a command running; `false` after exit |
 
 ## Related pages
 

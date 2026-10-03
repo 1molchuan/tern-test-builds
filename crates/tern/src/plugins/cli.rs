@@ -65,7 +65,7 @@ pub fn catalog(window: &str) -> Catalog {
 /// package ready unless the settings turn it off.
 pub fn local() -> Catalog {
 	let Some(dir) = super::dir() else {
-		return Catalog::default();
+		return Catalog { canvas: true, ..Catalog::default() };
 	};
 	let installed = manifest::load(&dir);
 	let switches = super::switches(&Settings::load());
@@ -83,6 +83,7 @@ pub fn local() -> Catalog {
 			.collect(),
 		problems: installed.problems,
 		jit:      false,
+		canvas:   true,
 	}
 }
 
@@ -134,7 +135,12 @@ pub fn text(catalog: &Catalog) -> String {
 		.plugins
 		.iter()
 		.map(line)
-		.chain(catalog.problems.iter().map(|p| format!("problem {}: {}", p.dir, p.error)))
+		.chain(
+			catalog
+				.problems
+				.iter()
+				.map(|p| format!("problem {}: {}", p.dir, p.error)),
+		)
 		.collect();
 	lines.join("\n")
 }
@@ -147,7 +153,12 @@ fn trouble(catalog: &Catalog) -> String {
 		.iter()
 		.filter(|entry| matches!(entry.status, Status::Failed(_)))
 		.map(line)
-		.chain(catalog.problems.iter().map(|p| format!("problem {}: {}", p.dir, p.error)))
+		.chain(
+			catalog
+				.problems
+				.iter()
+				.map(|p| format!("problem {}: {}", p.dir, p.error)),
+		)
 		.collect();
 	lines.join("\n")
 }
@@ -240,7 +251,8 @@ pub fn install(source: &str, force: bool) -> io::Result<Added> {
 pub fn remove(id: &str) -> io::Result<PathBuf> {
 	let plugins = plugins_dir()?;
 	named(id)?;
-	let linked = || io::Error::new(io::ErrorKind::InvalidInput, format!("{id} is linked; use unlink"));
+	let linked =
+		|| io::Error::new(io::ErrorKind::InvalidInput, format!("{id} is linked; use unlink"));
 	if plugins.join(format!("{id}.path")).is_file() {
 		return Err(linked());
 	}
@@ -373,11 +385,8 @@ fn remote(source: &str) -> Option<String> {
 
 /// A shallow clone of `url` in a temporary directory.
 fn clone(url: &str) -> io::Result<Scratch> {
-	let scratch = Scratch(std::env::temp_dir().join(format!(
-		"tern-plugin-{}-{}",
-		std::process::id(),
-		nanos()
-	)));
+	let scratch =
+		Scratch(std::env::temp_dir().join(format!("tern-plugin-{}-{}", std::process::id(), nanos())));
 	let output = Command::new("git")
 		.args(["clone", "--depth", "1", "--quiet", "--"])
 		.arg(url)
@@ -421,7 +430,10 @@ fn local_dir(path: &str) -> io::Result<PathBuf> {
 /// The manifest of the package in `dir`, whose entries and styles exist.
 fn validate(dir: &Path) -> io::Result<Manifest> {
 	let invalid = |why: String| {
-		io::Error::new(io::ErrorKind::InvalidData, format!("{} is not a plugin: {why}", dir.display()))
+		io::Error::new(
+			io::ErrorKind::InvalidData,
+			format!("{} is not a plugin: {why}", dir.display()),
+		)
 	};
 	manifest::package(dir).map(|p| p.manifest).map_err(invalid)
 }
@@ -467,7 +479,10 @@ fn replace(new: &Path, dest: &Path) -> io::Result<()> {
 		return fs::rename(new, dest);
 	}
 	let parent = dest.parent().unwrap_or(dest);
-	let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("plugin");
+	let name = dest
+		.file_name()
+		.and_then(|n| n.to_str())
+		.unwrap_or("plugin");
 	let old = sibling(parent, name, "old");
 	fs::rename(dest, &old)?;
 	if let Err(error) = fs::rename(new, dest) {
@@ -524,7 +539,8 @@ mod tests {
 
 	#[test]
 	fn git_sources_are_urls_and_github_paths() {
-		for url in ["https://example.com/p.git", "http://h/p", "git@github.com:o/p.git", "ssh://h/p"] {
+		for url in ["https://example.com/p.git", "http://h/p", "git@github.com:o/p.git", "ssh://h/p"]
+		{
 			assert_eq!(remote(url).as_deref(), Some(url));
 		}
 		assert_eq!(remote("github.com/o/p").as_deref(), Some("https://github.com/o/p"));

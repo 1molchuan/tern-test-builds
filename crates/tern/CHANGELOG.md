@@ -19,6 +19,15 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added one-call Carly tab regrouping (`arrange`) and shared layout/session APIs for moving, naming, coloring and ordering tabs, split-tree inspection and arrangement snapshots; regrouping keeps focus on the same block and Carly offers one Undo per rearranging turn, while plugins and Carly share revealing moves and raw closes
+
+- Removed Carly-only plugin approvals, capability tiers, attendance and anchor gates, built-in command restrictions, and filesystem/environment limits; Carly uses the same Tern window-plugin APIs and local window plugins as the trusted Tern window
+- Added Carly's high-level inspection of hosts, sessions, tabs, panes, agents, settings, processes and native blocks, plus typed preference updates, session management, action discovery/execution and process signaling
+
+- Added shared capped pane/model, TSP surface and accessibility reads for plugins and Carly, plus awaitable browser snapshots and ref-based browser actions
+
+- Added persistent native canvases for plugins and Carly through `cx.canvas`; plugins update their own canvases, Carly can update any canvas, and clicked actions can start a Carly turn
+
 - Implemented viewport virtualization for large-scale content rendering to improve UI responsiveness and reduce memory usage for long documents and data sets
 - Added history navigation to Carly using arrow keys to recall previous questions
 - Added Carly, a personal assistant (⇧⌘Space, or Ask Carly… in the palette): a liquid glass pill in Siri's shape at the window's top right that knows which block you were on. Like Siri, your question stays in the pill, the microphone turns into a spinner while she thinks and the card under it shows only her last answer; Esc, or the × on the pill's corner, closes her, and she stays above web pages. She runs on your omp (the `@smol` model by default, Settings › Carly) and acts in Tern: she lists your tabs and blocks, reads a terminal's screen, a file or a page, types into terminals and waits for the command's output, switches tabs and blocks, opens links and files, starts terminals and runs Tern's commands. She remembers in Markdown files you can edit (Settings › Carly › Open memory), and her heartbeat goes through `HEARTBEAT.md` every 30 minutes and speaks up only when something needs you. The microphone talks to her out loud through omp's realtime voice (needs an omp with RPC live mode, signed in to ChatGPT)
@@ -56,15 +65,6 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Fixed switching tabs with the pointer over a block stalling on long omp chats: a tab hidden while it lost the pointer's hover no longer restyles its whole transcript when shown again, only what the hover selectors reach
-- Improved plugin validation logic to prevent installation of invalid or incomplete manifests
-- Fixed clicking + sometimes sending you back to the tab you came from, or leaving the tab bar highlighting it over the new, empty tab while Tern kept switching between the two: a pane that redrew while the button was held no longer takes focus back once the new tab opens
-- Fixed clicking an item in a macOS right-click or ⋯ menu closing the menu without running its action
-- Fixed omp's transcript jumping into place only after its composer finished folding or unfolding (switching panes): it now moves with the composer, instead of disappearing under it or leaving a gap above it
-- Fixed scrolling a little inside long output (an expanded tool's or command's output) dragging the pane on through the output to its end or start: the view now stays where the scroll left it
-- Fixed scrolling up a long omp chat snapping back down to the end: messages coming into view at their real height (taller or shorter than guessed) no longer move what you are reading, and resizing the pane keeps you on the same message
-- Fixed clicking into another pane sometimes leaving it unfocused, so keys and ⌘W still went to the pane you came from: clicking a video, PDF or audio file or a notebook's interactive output, or right-clicking an item in omp's transcript, now focuses its pane, as does tabbing into a block
-- Fixed bursts of `empty paths and horizontal/vertical lines cannot be filled` warnings in the terminal Tern was launched from, most often when opening the task manager: shapes with no area to fill (a straight line, or a meter's trace with only its first sample) are now skipped instead of handed to the rasterizer
 - Required explicit approval of each `.tern-env` file's exact contents in the SDK's Directory Variables block before importing it into new shells; changed files need approval again, and bounded reads reject oversized files, symlinks and nonregular files without blocking on FIFOs
 - Fixed routed plugin files opening in the wrong host's session, including floating placements
 - Fixed plugin KV read errors silently discarding saved keys and failed writes leaving partial temporary files
@@ -76,6 +76,18 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed Git preferences discarding unsubmitted input when their repository cache expires
 - Fixed the SDK's Review Queue accumulating polling loops after restart, Longrun clocks losing focus after reload or continuing after shell exit, and other Slow Commands blocks retaining cleared history
 - Fixed the Terraform SDK example copying truncated resource addresses containing `=`, and corrected the SDK's collapsible-card and retained block-context contracts
+- Fixed switching tabs with the pointer over a block stalling on long omp chats: a tab hidden while it lost the pointer's hover no longer restyles its whole transcript when shown again, only what the hover selectors reach
+- Improved plugin validation logic to prevent installation of invalid or incomplete manifests
+- Fixed clicking + sometimes sending you back to the tab you came from, or leaving the tab bar highlighting it over the new, empty tab while Tern kept switching between the two: a pane that redrew while the button was held no longer takes focus back once the new tab opens
+- Fixed clicking an item in a macOS right-click or ⋯ menu closing the menu without running its action
+- Fixed omp's transcript jumping into place only after its composer finished folding or unfolding (switching panes): it now moves with the composer, instead of disappearing under it or leaving a gap above it
+- Fixed scrolling a little inside long output (an expanded tool's or command's output) dragging the pane on through the output to its end or start: the view now stays where the scroll left it
+- Fixed scrolling up a long omp chat snapping back down to the end: messages coming into view at their real height (taller or shorter than guessed) no longer move what you are reading, and resizing the pane keeps you on the same message
+- Fixed scrolling through long omp replies bouncing back at every step, ping-ponging forever near a reply's summary or a long code block: what is in view now stays put while the reply's other parts settle to their real heights, a reply keeps its measured height when it scrolls out of view and back, and the content just past the screen is laid out before you reach it
+- Fixed code blocks in long omp transcripts showing blank, or with all their lines run together on one row
+- Fixed long omp transcripts sometimes opening short of their end, with the last turn's summary below the composer
+- Fixed clicking into another pane sometimes leaving it unfocused, so keys and ⌘W still went to the pane you came from: clicking a video, PDF or audio file or a notebook's interactive output, or right-clicking an item in omp's transcript, now focuses its pane, as does tabbing into a block
+- Fixed bursts of `empty paths and horizontal/vertical lines cannot be filled` warnings in the terminal Tern was launched from, most often when opening the task manager: shapes with no area to fill (a straight line, or a meter's trace with only its first sample) are now skipped instead of handed to the rasterizer
 
 ## 0.3.1
 
@@ -93,9 +105,6 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Fixed scrolling through long omp replies bouncing back at every step, ping-ponging forever near a reply's summary or a long code block: what is in view now stays put while the reply's other parts settle to their real heights, a reply keeps its measured height when it scrolls out of view and back, and the content just past the screen is laid out before you reach it
-- Fixed code blocks in long omp transcripts showing blank, or with all their lines run together on one row
-- Fixed long omp transcripts sometimes opening short of their end, with the last turn's summary below the composer
 - Fixed updating Tern sometimes opening onto blank panes instead of your sessions
 - Fixed panes restored after an update or a daemon restart losing the omp transcript, the command that started it and the output of a command still running
 - Fixed an omp you started yourself in a shell pane not coming back when the session daemon is restored (after a crash or a restart that can't keep programs running): the shell now runs `omp --resume` on that session, while an omp you had quit stays quit
