@@ -200,12 +200,11 @@ command; another open window keeps its own value until its plugins reload.
 
 ## Limits
 
-- Routed opens start the block on the window's current host, and the
-  route cannot see which host that is. A `.json` file shown from another
-  host is read at the same path on the current one. "Open with" is offered
-  only for files on the current host and has no such problem.
-- If the current host doesn't have the plugin, a routed open shows nothing
-  (Tern logs a warning); turn the switch off or install the plugin there.
+- Routed opens start the block on the file's host, so a `.json` file on a
+  remote host is read there, by that host's copy of the plugin.
+- If the file's host doesn't have the plugin, a routed open shows nothing
+  but an error toast ("Could not open the block"); install the plugin there,
+  or turn the switch off.
 - Files over 4 MiB are refused rather than streamed.
 - Duplicate member names keep the last value; the earlier ones are not
   shown.
