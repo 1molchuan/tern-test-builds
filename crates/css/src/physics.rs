@@ -25,7 +25,7 @@ impl SpringParams {
 		params
 	}
 
-	/// Modern SwiftUI duration/bounce mapping, duration in seconds. For
+	/// Modern `SwiftUI` duration/bounce mapping, duration in seconds. For
 	/// `0 <= bounce < 1`, ζ=1-bounce; for `-1 < bounce < 0`, ζ=1/(1+bounce).
 	/// Duration is perceptual, not physical settling time. Undamped bounce=1
 	/// is excluded because it cannot deliver settling completion.
@@ -154,7 +154,7 @@ impl FollowState {
 	}
 
 	/// Adopts a target instantly, clearing all residual motion/deformation.
-	pub fn snap(&mut self, target: [f64; 2]) {
+	pub const fn snap(&mut self, target: [f64; 2]) {
 		self.position = target;
 		self.velocity = [0.0; 2];
 		self.acceleration = [0.0; 2];

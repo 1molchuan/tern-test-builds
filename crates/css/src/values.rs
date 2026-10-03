@@ -1059,7 +1059,7 @@ pub fn length(input: &mut Parser<'_>, unitless: bool) -> PResult<Length> {
 }
 
 /// Parses the arguments of `calc()` / `min()` / `max()` / `clamp()`.
-pub(crate) fn math_fn(name: &str, input: &mut Parser<'_>) -> PResult<Calc> {
+pub(super) fn math_fn(name: &str, input: &mut Parser<'_>) -> PResult<Calc> {
 	match name {
 		"calc" => calc_sum(input),
 		"min" | "max" => {
@@ -1841,7 +1841,7 @@ pub fn image(input: &mut Parser<'_>) -> PResult<Image> {
 }
 
 /// Parses the color stop list (after the optional prelude).
-pub(crate) fn color_stops(input: &mut Parser<'_>) -> PResult<Vec<ColorStop>> {
+pub(super) fn color_stops(input: &mut Parser<'_>) -> PResult<Vec<ColorStop>> {
 	let mut stops = Vec::new();
 	loop {
 		let color = color(input)?;

@@ -167,7 +167,7 @@ pub struct Follow {
 }
 
 /// Parses finite seconds, optionally strictly positive.
-pub(crate) fn time(input: &mut Parser<'_>, positive: bool) -> PResult<f32> {
+pub(super) fn time(input: &mut Parser<'_>, positive: bool) -> PResult<f32> {
 	let value = values::time(input)?;
 	if !value.is_finite() || value < 0.0 || (positive && value == 0.0) {
 		return invalid("time must be finite and nonnegative (positive where required)");
@@ -321,7 +321,7 @@ fn shape(input: &mut Parser<'_>) -> PResult<ShapeUnion> {
 	})
 }
 /// Parses native extension longhands.
-pub(crate) fn property(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
+pub(super) fn property(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 	use Property as P;
 	Ok(match property {
 		P::StencilCaretAnimation => {
@@ -442,7 +442,7 @@ pub(crate) fn property(property: Property, input: &mut Parser<'_>) -> PResult<Va
 	})
 }
 /// Parses native filter function bodies.
-pub(crate) fn filter(name: &str, i: &mut Parser<'_>) -> PResult<FilterFn> {
+pub(super) fn filter(name: &str, i: &mut Parser<'_>) -> PResult<FilterFn> {
 	Ok(match name {
 		"analytic-lens" => {
 			let band = positive_length(i, true)?;
@@ -509,7 +509,7 @@ pub(crate) fn filter(name: &str, i: &mut Parser<'_>) -> PResult<FilterFn> {
 	})
 }
 /// Parses native image function bodies.
-pub(crate) fn image(name: &str, i: &mut Parser<'_>) -> PResult<Image> {
+pub(super) fn image(name: &str, i: &mut Parser<'_>) -> PResult<Image> {
 	Ok(match name {
 		"color-field" => {
 			let anchors = i.parse_comma_separated(|i| {
