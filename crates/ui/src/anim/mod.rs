@@ -134,6 +134,12 @@ pub struct AnimState {
 	lifted:       Vec<NodeId>,
 	/// Reused subtree walk stack.
 	stack:        Vec<NodeId>,
+	/// [`hide_deferred`]'s answers per walked node: it or an ancestor hides
+	/// ([`crate::style::hidden_boundary_memo`]); cleared every pass, kept for
+	/// its capacity.
+	below_hidden: FxHashMap<NodeId, bool>,
+	/// Reused ancestor path of that walk.
+	path:         Vec<NodeId>,
 }
 
 impl AnimState {
@@ -466,22 +472,28 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 /// samples them while hidden, so a hidden view costs no frames. The reveal
 /// resumes the parked ones where the timeline is and starts the ones never
 /// started ([`crate::style::deferred_animation`]); finished and paused ones
-/// hold their values meanwhile. WAAPI animations keep advancing. Runs once
-/// per restyle, over only nodes with effects, not once per hidden pane or
-/// clean descendant.
+/// hold their values meanwhile. WAAPI animations keep advancing. Runs on a
+/// restyle while some boundary hides, over only nodes with effects, not once
+/// per hidden pane or clean descendant: effects parked by an earlier pass are
+/// skipped, and the walk for a hidden boundary above visits each ancestor
+/// once per pass.
 pub(crate) fn hide_deferred(doc: &mut Document) {
 	let mut stack = std::mem::take(&mut doc.anim.stack);
 	stack.extend(doc.anim.effect_nodes.iter().copied());
+	let mut below = std::mem::take(&mut doc.anim.below_hidden);
+	let mut path = std::mem::take(&mut doc.anim.path);
+	below.clear();
 	let mut parked = false;
 	while let Some(node) = stack.pop() {
 		if !doc.nodes.contains_key(node) {
 			doc.anim.effect_nodes.remove(&node);
 			continue;
 		}
-		if !crate::style::hidden_boundary(&doc.nodes, node) {
+		let anim = &doc.nodes[node].anim;
+		// Parked by an earlier pass: off the running list, marked for the reveal.
+		if !anim.queued && crate::style::awaits_reveal(&doc.nodes, node) {
 			continue;
 		}
-		let anim = &mut doc.nodes[node].anim;
 		// A running WAAPI animation keeps the node advancing, CSS effects too.
 		let advancing = anim
 			.effects
@@ -493,15 +505,19 @@ pub(crate) fn hide_deferred(doc: &mut Document) {
 				.effects
 				.iter()
 				.any(|e| matches!(e.kind, Kind::Css { .. }));
-		if !park && !unstarted {
+		if !(park || unstarted)
+			|| !crate::style::hidden_boundary_memo(&doc.nodes, node, &mut below, &mut path)
+		{
 			continue;
 		}
 		if park {
-			parked |= std::mem::take(&mut anim.queued);
+			parked |= std::mem::take(&mut doc.nodes[node].anim.queued);
 		}
 		crate::style::deferred_animation(doc, node);
 	}
 	doc.anim.stack = stack;
+	doc.anim.below_hidden = below;
+	doc.anim.path = path;
 	if parked {
 		doc.anim
 			.running

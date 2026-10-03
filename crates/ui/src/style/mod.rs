@@ -790,8 +790,10 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 	}
 	doc.styles.walk = walk;
 	let nodes = &doc.nodes;
-	doc.styles.hidden_roots.retain(|id| nodes.contains_key(*id));
-	if !doc.styles.hidden_roots.is_empty() {
+	let roots = &mut doc.styles.hidden_roots;
+	roots.retain(|id| nodes.contains_key(*id));
+	// Nothing parks while every opted-in boundary shows.
+	if roots.iter().any(|&root| hides(nodes, root)) {
 		anim::hide_deferred(doc);
 	}
 	// Generated-node bookkeeping during the walk may have re-set flags that the
@@ -899,17 +901,59 @@ fn request_resolution(doc: &mut Document, node: NodeId) {
 	doc.styles.dirty = true;
 }
 
+/// Whether `node` is an opted-in boundary ([`Document::set_hidden_styles`])
+/// that hides its subtree now (`display: none`).
+pub(crate) fn hides(nodes: &Nodes, node: NodeId) -> bool {
+	let n = &nodes[node];
+	n.style.cache.defer_hidden && n.style.computed.is(Property::Display, Keyword::None)
+}
+
 /// Whether an opted-in hidden ancestor excludes `node` from rendering.
 pub(crate) fn hidden_boundary(nodes: &Nodes, node: NodeId) -> bool {
 	let mut at = nodes[node].parent;
 	while let Some(id) = at {
-		let n = &nodes[id];
-		if n.style.cache.defer_hidden && n.style.computed.is(Property::Display, Keyword::None) {
+		if hides(nodes, id) {
 			return true;
 		}
-		at = n.parent;
+		at = nodes[id].parent;
 	}
 	false
+}
+
+/// [`hidden_boundary`] for many nodes in one pass: `memo` keeps, for every
+/// node walked, whether it or an ancestor hides, so an ancestor the nodes
+/// share is walked once per pass instead of once per node below it. The
+/// answers hold while no node moves and no boundary shows or hides; `path`
+/// is scratch.
+pub(crate) fn hidden_boundary_memo(
+	nodes: &Nodes,
+	node: NodeId,
+	memo: &mut FxHashMap<NodeId, bool>,
+	path: &mut Vec<NodeId>,
+) -> bool {
+	path.clear();
+	let mut at = nodes[node].parent;
+	let hidden = loop {
+		let Some(id) = at else {
+			break false;
+		};
+		if let Some(&known) = memo.get(&id) {
+			break known;
+		}
+		path.push(id);
+		if hides(nodes, id) {
+			break true;
+		}
+		at = nodes[id].parent;
+	};
+	memo.extend(path.drain(..).map(|id| (id, hidden)));
+	hidden
+}
+
+/// Whether [`deferred_animation`] parked `node`'s CSS effects for the reveal
+/// and no pass has resolved it since.
+pub(crate) fn awaits_reveal(nodes: &Nodes, node: NodeId) -> bool {
+	nodes[node].style.cache.resume_animation
 }
 
 /// Carries invalidation out of a hidden boundary before the old parent is
@@ -953,11 +997,11 @@ pub(crate) fn deferred_animation(doc: &mut Document, node: NodeId) {
 	doc.nodes[node].dirty.insert(Dirty::ANIMATED);
 	let mut at = doc.nodes[node].parent;
 	while let Some(id) = at {
-		let n = &mut doc.nodes[id];
-		if n.style.cache.defer_hidden && n.style.computed.is(Property::Display, Keyword::None) {
-			n.style.cache.deferred_dirty = true;
+		if hides(&doc.nodes, id) {
+			doc.nodes[id].style.cache.deferred_dirty = true;
 			break;
 		}
+		let n = &mut doc.nodes[id];
 		n.dirty.insert(Dirty::DESCENDANT);
 		at = n.parent;
 	}
