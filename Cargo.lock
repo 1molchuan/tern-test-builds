@@ -6816,6 +6816,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -7126,6 +7127,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "kanal",
+ "libc",
  "mlua",
  "parking_lot",
  "serde",
@@ -7341,6 +7343,7 @@ dependencies = [
  "stencil-image",
  "stencil-kit",
  "stencil-lens",
+ "stencil-markdown",
  "stencil-notebook",
  "stencil-platform",
  "stencil-plugins",
