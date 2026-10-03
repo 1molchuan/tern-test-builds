@@ -178,6 +178,16 @@ pub fn build(app: &mut Tern) {
 		|s| s.tabs_autohide,
 		|s, v| s.tabs_autohide = v,
 	);
+	#[cfg(any(target_os = "linux", windows))]
+	switch(
+		app,
+		sec,
+		"System title bar",
+		"The system's title bar and window controls above the tab bar, in place of Tern's own at \
+		 its end. Some Linux desktops (GNOME) have none to offer.",
+		|s| s.system_title_bar,
+		|s, v| s.system_title_bar = v,
+	);
 
 	// What a pane says about itself, the same in every layout: its
 	// directory and branch have one home — the status line while it shows,

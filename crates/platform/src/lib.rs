@@ -47,7 +47,8 @@
 //!   custom frame instead while it shows no menu bar and is not in full screen:
 //!   no caption, resize borders, the DWM shadow and rounded corners, and the
 //!   app's own window controls (`Host::decorations`), its maximize control
-//!   opening Snap Layouts (`Host::set_maximize_rect`). The GPU presents through
+//!   opening Snap Layouts (`Host::set_maximize_rect`); `Host::request_decorations`
+//!   trades it for the caption and back at run time. The GPU presents through
 //!   a `DirectComposition` swapchain; a window with a [`Material`] has no
 //!   redirection surface, so its transparent pixels show a DWM system backdrop
 //!   (Acrylic or Mica on Windows 11 22H2 and later, an Acrylic or blur accent
@@ -78,12 +79,13 @@
 //!   a `Window` handle) and runs until the last closes. Frames follow the
 //!   compositor's frame callbacks; scales its fractional scale (with the
 //!   viewporter) or integer buffer scale. Windows ask for server-side
-//!   decorations when their chrome is integrated and take the compositor's
-//!   preference when it is `Chrome::Client`, client-side without
-//!   `xdg-decoration` (`Host::decorations` reports what the compositor chose).
-//!   Client-decorated windows other than frameless ones get a GTK-like frame
-//!   while they float: libadwaita's shadow outside the window on subsurfaces,
-//!   resize handles in a band outside the edges, and rounded corners
+//!   decorations when their chrome is integrated and client-side ones when it
+//!   is `Chrome::Client` (`Host::request_decorations` switches at run time);
+//!   the compositor decides, client-side without `xdg-decoration`
+//!   (`Host::decorations` reports its choice). Client-decorated windows
+//!   other than frameless ones get a GTK-like frame while they float:
+//!   libadwaita's shadow outside the window on subsurfaces, resize handles
+//!   in a band outside the edges, and rounded corners
 //!   (`Host::window_radius`) the app clips its content to; maximized, tiled and
 //!   full-screen windows are square without a shadow. Frameless and tiled
 //!   windows resize from a band inside their edges. Windows with a material are
@@ -375,9 +377,11 @@ pub enum Chrome {
 	/// The app's topbar is the title bar on every platform: macOS as
 	/// [`Chrome::Integrated`]; Linux and Windows show no system title bar,
 	/// and the app draws its own minimize, maximize and close controls
-	/// while `Host::decorations` is [`Decorations::Client`] (Linux takes
-	/// the compositor's preferred decorations: server-side on KDE and tiling
-	/// compositors, client-side on GNOME).
+	/// while `Host::decorations` is [`Decorations::Client`] (Linux asks
+	/// the compositor for client-side decorations, which sway refuses tiled
+	/// windows). `Host::request_decorations` switches Linux and Windows
+	/// windows between this and [`Chrome::Integrated`]'s system title bar
+	/// at run time.
 	Client,
 	/// No traffic lights (Electron `frame: false`): still a titled,
 	/// rounded-corner, shadowed window that can become key, whose whole

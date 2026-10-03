@@ -855,6 +855,11 @@ pub struct Settings {
 	/// and slides out while the pointer rests there (or the filter, ⌥'s tab
 	/// numbers or one of its menus needs it): `view::sidebar`.
 	pub tabs_autohide:        bool,
+	/// Linux and Windows: the system draws the title bar and window
+	/// controls above the tab bar (the compositor's server-side decorations
+	/// where it offers them, Windows' caption); off, the default, the tab
+	/// bar is the title bar with Tern's own controls (`view::csd`).
+	pub system_title_bar:     bool,
 	/// When panes wear their headers.
 	pub pane_headers:         PaneHeaders,
 	/// The status line under the panes shows: the focused pane's
@@ -1144,6 +1149,7 @@ impl Default for Settings {
 			agent_command: String::from(DEFAULT_AGENT),
 			tabs: TabOrientation::default(),
 			tabs_autohide: false,
+			system_title_bar: false,
 			pane_headers: PaneHeaders::default(),
 			status_bar: false,
 			material: Material::default(),

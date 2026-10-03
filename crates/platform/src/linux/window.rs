@@ -34,8 +34,9 @@ use super::{
 	web::WebViews,
 };
 use crate::{
-	App, Backdrop, Chrome, Cursor, EditCommand, Event, FrameTime, KeepAwake, Key, Menu, MouseButton,
-	Point, Pointer, PointerKind, Rect, Role, ScrollPhase, Size, WindowOptions, app_identity,
+	App, Backdrop, Chrome, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Menu,
+	MouseButton, Point, Pointer, PointerKind, Rect, Role, ScrollPhase, Size, WindowOptions,
+	app_identity,
 	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
 	input::vk,
 	menu::{Command, Entry, Target, find_accelerator, resolve},
@@ -139,8 +140,11 @@ pub struct Win {
 	xdg:          XdgSurface,
 	/// Its toplevel.
 	pub toplevel: XdgToplevel,
-	/// Server-side decoration negotiation.
+	/// Decoration negotiation (`None` for [`Chrome::None`] windows and
+	/// compositors without `xdg-decoration`).
 	decoration:   Option<ZxdgToplevelDecorationV1>,
+	/// The decorations last asked of the compositor.
+	asked:        Cell<Decorations>,
 	/// The shadow and outer resize handles while decorations are the
 	/// client's (`None` for [`Chrome::None`] windows and without
 	/// subsurfaces or shared memory).
@@ -244,19 +248,21 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 		toplevel.set_min_size(points(options.size.width), points(options.size.height));
 		toplevel.set_max_size(points(options.size.width), points(options.size.height));
 	}
-	// Integrated chrome asks for server-side decorations. Client chrome
-	// takes the compositor's preference: tiling compositors (niri, sway,
-	// Hyprland) want server-side ones and fill their borders behind windows
-	// that decline them.
+	// Integrated chrome asks for server-side decorations, client chrome for
+	// client-side ones (`Host::request_decorations` changes it later); the
+	// compositor decides (sway keeps tiled windows server-side).
+	let asked = if options.chrome == Chrome::Integrated {
+		Decorations::Server
+	} else {
+		Decorations::Client
+	};
 	let decoration = globals
 		.decorations
 		.as_ref()
 		.filter(|_| options.chrome != Chrome::None)
 		.map(|manager| {
 			let decoration = manager.get_toplevel_decoration(&toplevel, qh, id);
-			if options.chrome == Chrome::Integrated {
-				decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
-			}
+			decoration.set_mode(mode_of(asked));
 			decoration
 		});
 	let frame = (options.chrome != Chrome::None)
@@ -281,6 +287,7 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 		xdg,
 		toplevel,
 		decoration,
+		asked: Cell::new(asked),
 		frame,
 		effect,
 		backdrop: Cell::new(Backdrop::Material),
@@ -334,6 +341,14 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 		"window created"
 	);
 	win
+}
+
+/// The `xdg-decoration` mode that asks for `decorations`.
+const fn mode_of(decorations: Decorations) -> zxdg_toplevel_decoration_v1::Mode {
+	match decorations {
+		Decorations::Server => zxdg_toplevel_decoration_v1::Mode::ServerSide,
+		Decorations::Client => zxdg_toplevel_decoration_v1::Mode::ClientSide,
+	}
 }
 
 impl Win {
@@ -618,6 +633,18 @@ impl Win {
 		self.blurred.replace(None);
 		if self.sync_blur() {
 			self.frame_wanted.set(true);
+		}
+	}
+
+	/// Asks the compositor for `decorations` unless they were the last
+	/// asked for; its choice arrives as a decoration configure
+	/// ([`Self::set_decorated`]).
+	pub fn request_decorations(&self, decorations: Decorations) {
+		if let Some(decoration) = &self.decoration
+			&& self.asked.replace(decorations) != decorations
+		{
+			tracing::debug!(id = self.id, ?decorations, "decorations requested");
+			decoration.set_mode(mode_of(decorations));
 		}
 	}
 

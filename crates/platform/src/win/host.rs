@@ -99,9 +99,10 @@ impl Host {
 	pub const fn set_titlebar_height(&mut self, _height: f64) {}
 
 	/// Who draws the window's title bar and controls:
-	/// [`Decorations::Client`] while a window opened with
-	/// [`Chrome::Client`](crate::Chrome::Client) has its custom frame (no
-	/// native menu bar, not in full screen). Then it has no caption: the
+	/// [`Decorations::Client`] while a window with
+	/// [`Chrome::Client`](crate::Chrome::Client) (opened with it, or
+	/// switched to it by [`Self::request_decorations`]) has its custom frame
+	/// (no native menu bar, not in full screen). Then it has no caption: the
 	/// app's `app-region: drag` areas move it, the app's own controls
 	/// minimize ([`Self::minimize`]), maximize
 	/// ([`Self::titlebar_double_click`], [`Self::set_maximize_rect`]) and
@@ -110,6 +111,18 @@ impl Host {
 	/// [`Decorations::Server`]: the native caption.
 	pub fn decorations(&self) -> Decorations {
 		self.shared.decorations()
+	}
+
+	/// Switches the window between the native caption
+	/// ([`Decorations::Server`]) and the custom frame the app draws its
+	/// title bar in ([`Decorations::Client`]), in place of what its chrome
+	/// had at open. A menu bar or full screen still keeps the custom frame
+	/// away ([`Self::decorations`] tells); a window not shown yet keeps its
+	/// content size, a shown one its outer size.
+	/// [`Chrome::None`](crate::Chrome::None) windows keep their caption and
+	/// ignore it, as every window does a repeat of the current request.
+	pub fn request_decorations(&mut self, decorations: Decorations) {
+		self.shared.request_decorations(decorations);
 	}
 
 	/// Minimizes the window after the current callback returns.

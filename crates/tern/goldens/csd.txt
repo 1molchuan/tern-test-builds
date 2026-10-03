@@ -1,7 +1,7 @@
-# Linux without server-side decorations (Weston, GNOME): minimize, maximize and
-# close sit at the top bar's trailing end in every layout, above the bar, which
-# keeps clear of them and still drags the window. Forced here: headless shots
-# have no compositor.
+# Linux and Windows with Tern's own title bar (the default; Preferences ›
+# Appearance › System title bar off): minimize, maximize and close sit at the top
+# bar's trailing end in every layout, above the bar, which keeps clear of them
+# and still drags the window. Forced here: headless shots have no compositor.
 ready
 decorations client
 shot csd

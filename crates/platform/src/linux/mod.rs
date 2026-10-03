@@ -9,8 +9,9 @@
 //! (`wp_fractional_scale_v1` with `wp_viewporter`) or integer buffer
 //! scales. Decorations are negotiated through `zxdg_decoration_manager_v1`
 //! where the compositor offers it: integrated chrome asks for server-side
-//! ones, `Chrome::Client` takes the compositor's preference (client-side
-//! where it lacks the protocol). Client-side windows are the app's to
+//! ones, `Chrome::Client` for client-side ones (`Host::request_decorations`
+//! switches at run time), and the compositor decides (client-side where it
+//! lacks the protocol). Client-side windows are the app's to
 //! title (its `app-region: drag` areas move them, its controls minimize,
 //! maximize and close them); unless frameless they get a GTK-like frame
 //! while they float (see `frame`): libadwaita's shadow on subsurfaces below

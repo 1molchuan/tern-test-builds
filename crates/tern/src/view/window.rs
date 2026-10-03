@@ -63,7 +63,8 @@ pub fn options() -> WindowOptions {
 		// surface the compositor blurs where it can.
 		material: (!cfg!(target_os = "ios")).then_some(Material::Hud),
 		// The tab bar is the title bar everywhere: Linux and Windows get
-		// Tern's own window controls ([`super::csd`]).
+		// Tern's own window controls unless the settings pick the system's
+		// title bar ([`super::csd`]).
 		chrome: Chrome::Client,
 		..WindowOptions::default()
 	}
@@ -330,6 +331,13 @@ impl Doc for Tern {
 	#[cfg(target_os = "ios")]
 	fn attached(&mut self, host: &mut Host) {
 		host.set_key_row(Some(key_row()));
+	}
+
+	// Before the first configure (Linux) and before the window shows
+	// (Windows): it opens with the title bar the settings pick.
+	#[cfg(any(target_os = "linux", windows))]
+	fn attached(&mut self, host: &mut Host) {
+		super::csd::request(self, host);
 	}
 
 	fn gpu(&mut self, info: &stencil_ui::gfx::GpuInfo) {

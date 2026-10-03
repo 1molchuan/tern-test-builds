@@ -1,9 +1,11 @@
 //! Window controls the app draws itself (`html.csd`).
 //!
 //! Minimize, maximize and close sit at the trailing end of the top bar,
-//! where the window has no system title bar: Linux compositors that prefer
-//! client-side decorations or lack `xdg-decoration` (GNOME), and Windows,
-//! whose caption the host removes. The top bar already moves the window
+//! where the window has no system title bar: on Linux, whose compositor
+//! Tern asks for client-side decorations (GNOME and Weston have no others;
+//! sway keeps its tiled windows' own), and on Windows, whose caption the
+//! host removes. Preferences › Appearance › System title bar asks for the
+//! system's instead ([`request`]). The top bar already moves the window
 //! (`app-region: drag`: drag, double-click maximizes, right-click opens the
 //! window menu on Linux), and the host resizes from the window's edges.
 //!
@@ -11,6 +13,8 @@
 //! shots have no compositor, so the `decorations client|server` world
 //! command forces them ([`force`]).
 
+#[cfg(any(target_os = "linux", windows))]
+use stencil_platform::Decorations;
 use stencil_ui::{NodeId, ui};
 
 use super::Tern;
@@ -80,12 +84,26 @@ pub fn force(app: &mut Tern, client: bool) {
 	sync(app, client);
 }
 
-/// Shows the controls for the decorations `host` reports, tells Windows
-/// where the maximize button is (Snap Layouts), and carries out a clicked
-/// control. Returns whether the window closed.
+/// Asks `host` for the decorations Preferences › Appearance › System title
+/// bar picks (the host ignores a repeated request). The window asks as it
+/// attaches too, so it opens with them.
+#[cfg(any(target_os = "linux", windows))]
+pub fn request(app: &Tern, host: &mut stencil_platform::Host) {
+	host.request_decorations(if app.session.settings.system_title_bar {
+		Decorations::Server
+	} else {
+		Decorations::Client
+	});
+}
+
+/// Asks for the decorations the settings pick ([`request`]), shows the
+/// controls for the ones `host` reports, tells Windows where the maximize
+/// button is (Snap Layouts), and carries out a clicked control. Returns
+/// whether the window closed.
 #[cfg(any(target_os = "linux", windows))]
 pub fn apply(app: &mut Tern, host: &mut stencil_platform::Host) -> bool {
-	let on = sync(app, host.decorations() == stencil_platform::Decorations::Client);
+	request(app, host);
+	let on = sync(app, host.decorations() == Decorations::Client);
 	#[cfg(windows)]
 	{
 		let rect = app.csd.maximize.filter(|_| on).map(|node| {

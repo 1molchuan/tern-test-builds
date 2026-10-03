@@ -226,9 +226,10 @@ pub struct Shared {
 	/// Background painted until the first frame (`None` for a window with a
 	/// material, which has no redirection surface to paint).
 	background:        Option<HBRUSH>,
-	/// The window was opened with [`Chrome::Client`]: it has the custom
-	/// frame while [`Self::custom_frame`].
-	client_chrome:     bool,
+	/// The window's chrome as opened, or as [`Self::request_decorations`]
+	/// switched it between [`Chrome::Integrated`] and [`Chrome::Client`];
+	/// `Client` has the custom frame while [`Self::custom_frame`].
+	chrome:            Cell<Chrome>,
 	/// The window's material: DWM draws a backdrop behind it.
 	material:          Option<Material>,
 	/// The app's maximize control in view points ([`Host::set_maximize_rect`]).
@@ -500,7 +501,7 @@ impl Shared {
 			hwnd: Cell::new(ptr::null_mut()),
 			min_size: options.min_size,
 			background,
-			client_chrome: options.chrome == Chrome::Client,
+			chrome: Cell::new(options.chrome),
 			material: options.material,
 			maximize_button: Cell::new(None),
 			on_maximize: Cell::new(false),
@@ -575,9 +576,33 @@ impl Shared {
 		if let Some(material) = self.material {
 			frame::set_backdrop(hwnd, material, Backdrop::Material);
 		}
-		if self.client_chrome {
+		if self.chrome.get() == Chrome::Client {
 			frame::round_corners(hwnd);
 			self.frame_changed();
+		}
+	}
+
+	/// Trades the custom frame ([`Decorations::Client`]) for the native
+	/// caption ([`Decorations::Server`]) or back (see
+	/// [`Host::request_decorations`]); a window not shown yet keeps its
+	/// content size. A [`Chrome::None`] window keeps its caption.
+	pub fn request_decorations(&self, decorations: Decorations) {
+		let chrome = match decorations {
+			Decorations::Client => Chrome::Client,
+			Decorations::Server => Chrome::Integrated,
+		};
+		if self.chrome.get() == Chrome::None || self.chrome.replace(chrome) == chrome {
+			return;
+		}
+		let hwnd = self.hwnd();
+		if chrome == Chrome::Client {
+			frame::round_corners(hwnd);
+		}
+		self.frame_changed();
+		// SAFETY: plain query of this window.
+		let shown = unsafe { IsWindowVisible(hwnd) } != 0;
+		if !shown && !self.is_fullscreen() {
+			self.place(self.size.get());
 		}
 	}
 
@@ -603,11 +628,11 @@ impl Shared {
 		}
 	}
 
-	/// Whether the window has the custom frame: opened with
-	/// [`Chrome::Client`], without a menu bar (which needs the caption) and
-	/// not in full screen.
+	/// Whether the window has the custom frame: its chrome is
+	/// [`Chrome::Client`], it has no menu bar (which needs the caption) and
+	/// is not in full screen.
 	pub fn custom_frame(&self) -> bool {
-		self.client_chrome && !self.is_fullscreen() && !self.has_bar()
+		self.chrome.get() == Chrome::Client && !self.is_fullscreen() && !self.has_bar()
 	}
 
 	/// Who draws the window's title bar and controls.
@@ -2036,7 +2061,7 @@ impl Shared {
 			}
 			// The menu bar needs the caption: the custom frame goes while it
 			// shows.
-			if self.client_chrome {
+			if self.chrome.get() == Chrome::Client {
 				self.frame_changed();
 			}
 		}

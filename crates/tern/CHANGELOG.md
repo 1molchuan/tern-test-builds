@@ -20,6 +20,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added cross-platform process profiling with native support for Linux, macOS, and Windows
 - Added interactive flame graph visualization and function-level execution analysis
 - Added 'Profile' option to process context menus and footer views
+- Added System title bar (Preferences › Appearance) on Linux and Windows: the system's title bar and window controls above the tab bar instead of Tern's own
 
 ### Changed
 
@@ -29,6 +30,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Enhanced visual feedback for selected narrow functions
 - Added activity bars to self-time metrics in function lists
 - Disabled automatic pane focus on internal profiler clicks
+- On KDE Plasma and other Linux desktops that draw their own title bars, Tern's window now has the tab bar as its title bar with Tern's own minimize, maximize and close at its end, as on GNOME and Windows
 
 ### Fixed
 

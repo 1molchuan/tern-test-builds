@@ -9,7 +9,8 @@
 //! top edge resize it, DWM keeps its shadow and rounded corners, the app's
 //! own controls minimize, maximize and close it, and the rect it reports
 //! for its maximize control is the maximize button to Windows (Snap
-//! Layouts). A window with a [`Material`](crate::Material) has no
+//! Layouts); `Host::request_decorations` switches it to the title bar and
+//! back. A window with a [`Material`](crate::Material) has no
 //! redirection surface: its swapchain's transparent pixels show a DWM
 //! system backdrop (Acrylic or Mica, Windows 11 22H2 and later; an Acrylic or
 //! blur accent before) or the desktop.
