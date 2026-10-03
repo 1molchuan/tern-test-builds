@@ -106,7 +106,12 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 				stop(1.0 / far, rgba(24, 26, 44, 0.16)),
 				stop(1.4 / far, Rgba::TRANSPARENT),
 			],
-			tile:   Some(Tile { origin: [0.0, 0.0], size: [16.0, 16.0] }),
+			tile:   Some(Tile {
+				origin:  [0.0, 0.0],
+				size:    [16.0, 16.0],
+				repeat:  [true; 2],
+				spacing: [0.0; 2],
+			}),
 		}),
 	);
 

@@ -81,7 +81,12 @@ fn fs_comp(in: COut) -> @location(0) vec4f {
 		let uv = (in.pos.xy - c.src.xy) / c.src.zw * c.extra.xy;
 		color = textureSampleLevel(tex, lin, uv, 0.0);
 	}
-	if c.shape.z > 0.0 {
+	if c.shape.z < 0.0 {
+		cov *= edge_cov(shape_sample(u32(c.sr0.x), ep).z / px);
+		if c.sr0.y >= 0.0 {
+			cov *= clip_cov_at_scale(u32(c.sr0.y), ep, 1.0 / px);
+		}
+	} else if c.shape.z > 0.0 {
 		cov *= edge_cov(rrect_sd(ep, c.shape, c.sr0, c.sr1) / px);
 	}
 	if c.params.z >= 0.0 {

@@ -24,12 +24,14 @@ mod timing;
 pub use atlas::AtlasGeometry;
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use options::RenderOptions;
+pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
 pub use scene::{
-	BlendMode, Dash, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, ImageId, Layer,
-	LineStyle, LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Sampling, Scene, Shadow,
-	Stop, Tile,
+	AnalyticLens, BlendMode, ColorAnchor, ColorField, Dash, Filter, GlyphEffect, GlyphImage,
+	GlyphInstance, GlyphKey, GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient,
+	Mask, Mesh, MeshVertex, Paint, Perimeter, RadialGradient, Radii, Rect, Sampling, Scene, Shadow,
+	Shape, ShapeSet, Stop, Tile,
 };
 pub use surface::{Presented, Surface};
 pub use timing::FrameTimings;

@@ -1,7 +1,12 @@
 //! GPU resources, per-frame buffers, command encoding and the public
 //! [`Renderer`] entry points. Scene traversal lives in `plan.rs`.
 
-use std::{borrow::Cow, collections::VecDeque, ops::Range};
+use std::{
+	borrow::Cow,
+	collections::VecDeque,
+	ops::Range,
+	sync::{Arc, Mutex, Weak},
+};
 
 use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
@@ -14,7 +19,7 @@ use crate::{
 	atlas::{Atlas, AtlasGeometry},
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
 	image::{ImageData, ImageFormat, ImageRegion},
-	scene::{BlendMode, GlyphSource, ImageId, Scene},
+	scene::{BlendMode, GlyphSource, ImageId, ImageLease, ImageRetirement, Scene},
 	surface::Acquired,
 };
 
@@ -354,6 +359,8 @@ pub struct Renderer {
 	pub(crate) cache: FxHashMap<u64, CacheEntry>,
 	pub(crate) images: FxHashMap<u64, ImageEntry>,
 	free_images: FreeImages,
+	retired_images: Arc<Mutex<Vec<ImageId>>>,
+	image_leases: FxHashMap<u64, Weak<ImageRetirement>>,
 	next_image: u64,
 	pub(crate) frame: u64,
 	pub(crate) max_dim: u32,
@@ -601,7 +608,11 @@ impl Pipelines {
 		});
 		let filter_g0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 			label:   Some("stencil filter g0"),
-			entries: &[uniform_entry(0, SLOT, wgpu::ShaderStages::FRAGMENT), sampler_entry(1)],
+			entries: &[
+				uniform_entry(0, SLOT, wgpu::ShaderStages::FRAGMENT),
+				sampler_entry(1),
+				storage_entry(5),
+			],
 		});
 		let main_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
 			label:              Some("stencil main"),
@@ -613,8 +624,17 @@ impl Pipelines {
 			bind_group_layouts: &[Some(&filter_g0), Some(&tex_layout), Some(&tex_layout)],
 			immediate_size:     0,
 		});
-		let filter_module =
-			shader(device, "stencil filter", Cow::Borrowed(include_str!("shaders/filter.wgsl")));
+		let filter_module = shader(
+			device,
+			"stencil filter",
+			Cow::Borrowed(concat!(
+				include_str!("shaders/shape_math.wgsl"),
+				"\n",
+				include_str!("shaders/shape_data.wgsl"),
+				"\n",
+				include_str!("shaders/filter.wgsl")
+			)),
+		);
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
 			label: Some("stencil linear"),
 			address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -676,13 +696,29 @@ impl Raster {
 		let prim_module = sampled_shader(
 			device,
 			"stencil prim",
-			concat!(include_str!("shaders/common.wgsl"), "\n", include_str!("shaders/prim.wgsl")),
+			concat!(
+				include_str!("shaders/shape_math.wgsl"),
+				"\n",
+				include_str!("shaders/shape_data.wgsl"),
+				"\n",
+				include_str!("shaders/common.wgsl"),
+				"\n",
+				include_str!("shaders/prim.wgsl")
+			),
 			samples,
 		);
 		let comp_module = sampled_shader(
 			device,
 			"stencil composite",
-			concat!(include_str!("shaders/common.wgsl"), "\n", include_str!("shaders/composite.wgsl")),
+			concat!(
+				include_str!("shaders/shape_math.wgsl"),
+				"\n",
+				include_str!("shaders/shape_data.wgsl"),
+				"\n",
+				include_str!("shaders/common.wgsl"),
+				"\n",
+				include_str!("shaders/composite.wgsl")
+			),
 			samples,
 		);
 		let strip = wgpu::PrimitiveTopology::TriangleStrip;
@@ -860,6 +896,8 @@ impl Renderer {
 			cache: FxHashMap::default(),
 			images: FxHashMap::default(),
 			free_images: FreeImages::default(),
+			retired_images: Arc::new(Mutex::new(Vec::new())),
+			image_leases: FxHashMap::default(),
 			next_image: 1,
 			frame: 0,
 			max_dim: device.limits().max_texture_dimension_2d,
@@ -1026,6 +1064,7 @@ impl Renderer {
 					binding:  1,
 					resource: wgpu::BindingResource::Sampler(&pipes.sampler),
 				},
+				wgpu::BindGroupEntry { binding: 5, resource: buf.binding(Region::Data, None) },
 			],
 		})
 	}
@@ -1035,6 +1074,7 @@ impl Renderer {
 	/// freed by [`Self::remove_image`] with the same size and format lends
 	/// its texture, so replacing a raster only writes texels.
 	pub fn upload_image(&mut self, gpu: &Gpu, image: &ImageData) -> ImageId {
+		self.drain_retired_images();
 		let _span =
 			tracing::trace_span!("upload_image", width = image.width, height = image.height).entered();
 		let bpp = image.format.bytes_per_pixel();
@@ -1227,9 +1267,48 @@ impl Renderer {
 		self.full_redraw = true;
 	}
 
+	/// Current content revision, or `None` after the image was removed.
+	/// Only successful pixel updates advance this stamp.
+	pub fn image_version(&self, image: ImageId) -> Option<u64> {
+		self.images.get(&image.0).map(|entry| entry.version)
+	}
+
+	/// Arranges retirement when the last lease (including scene references)
+	/// drops. Repeated registration of a live image shares the same lifetime.
+	pub fn retire_image_on_drop(&mut self, image: ImageId) -> ImageLease {
+		if let Some(lease) = self.image_leases.get(&image.0).and_then(Weak::upgrade) {
+			return ImageLease(lease);
+		}
+		let lease = Arc::new(ImageRetirement { image, queue: Arc::downgrade(&self.retired_images) });
+		self.image_leases.insert(image.0, Arc::downgrade(&lease));
+		ImageLease(lease)
+	}
+
+	pub(crate) fn drain_retired_images(&mut self) {
+		let mut queue = self
+			.retired_images
+			.lock()
+			.unwrap_or_else(|e| e.into_inner());
+		for id in queue.drain(..) {
+			if self
+				.image_leases
+				.get(&id.0)
+				.and_then(Weak::upgrade)
+				.is_some()
+			{
+				continue;
+			}
+			self.image_leases.remove(&id.0);
+			if let Some(entry) = self.images.remove(&id.0) {
+				self.free_images.put(entry);
+			}
+		}
+	}
+
 	/// Frees an uploaded image; later references to it draw nothing. Its
 	/// texture stays for a while for [`Self::upload_image`] to reuse.
 	pub fn remove_image(&mut self, id: ImageId) {
+		self.image_leases.remove(&id.0);
 		if let Some(entry) = self.images.remove(&id.0) {
 			self.free_images.put(entry);
 		}

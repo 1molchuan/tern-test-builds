@@ -12,14 +12,20 @@ use naga::{
 	valid::{Capabilities, ValidationFlags, Validator},
 };
 
+const SHAPES: &str = concat!(
+	include_str!("../src/shaders/shape_math.wgsl"),
+	"\n",
+	include_str!("../src/shaders/shape_data.wgsl"),
+	"\n",
+);
 const COMMON: &str = include_str!("../src/shaders/common.wgsl");
 
 #[test]
 fn every_entry_point_translates_to_glsl() {
 	let modules = [
-		("prim", format!("{COMMON}\n{}", include_str!("../src/shaders/prim.wgsl"))),
-		("composite", format!("{COMMON}\n{}", include_str!("../src/shaders/composite.wgsl"))),
-		("filter", include_str!("../src/shaders/filter.wgsl").to_owned()),
+		("prim", format!("{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/prim.wgsl"))),
+		("composite", format!("{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/composite.wgsl"))),
+		("filter", format!("{SHAPES}{}", include_str!("../src/shaders/filter.wgsl"))),
 	];
 	let versions =
 		[glsl::Version::Embedded { version: 320, is_webgl: false }, glsl::Version::Desktop(430)];

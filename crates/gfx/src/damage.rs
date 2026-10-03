@@ -17,8 +17,8 @@ use stencil_color::Rgba;
 use crate::{
 	renderer::ImageEntry,
 	scene::{
-		BlendMode, Cmd, Dash, Filter, ImageId, Layer, Mask, Paint, Radii, Rect, Scene, Shadow, Stop,
-		Tile,
+		BlendMode, Cmd, Dash, Filter, GlyphEffect, ImageId, Layer, Mask, Paint, Radii, Rect, Scene,
+		Shadow, ShapeSet, Stop, Tile,
 	},
 };
 
@@ -124,6 +124,29 @@ impl Feed for Tile {
 	fn feed(&self, h: &mut FxHasher) {
 		self.origin.feed(h);
 		self.size.feed(h);
+		self.repeat.feed(h);
+		self.spacing.feed(h);
+	}
+}
+
+impl Feed for ShapeSet {
+	fn feed(&self, h: &mut FxHasher) {
+		self.smoothness.feed(h);
+		h.write_usize(self.shapes.len());
+		for shape in self.shapes.iter() {
+			shape.rect.feed(h);
+			shape.radii.feed(h);
+			shape.exponent.feed(h);
+		}
+	}
+}
+
+impl Feed for GlyphEffect {
+	fn feed(&self, h: &mut FxHasher) {
+		self.offset.feed(h);
+		self.scale.feed(h);
+		self.opacity.feed(h);
+		self.blur.feed(h);
 	}
 }
 
@@ -149,6 +172,43 @@ impl Feed for Paint {
 				g.stops.feed(h);
 				g.tile.feed(h);
 			},
+			Self::ColorField(field) => {
+				h.write_u8(3);
+				field.time.feed(h);
+				field.tile.feed(h);
+				h.write_usize(field.anchors.len());
+				for a in field.anchors.iter() {
+					a.position.feed(h);
+					a.radius.feed(h);
+					a.color.feed(h);
+					a.amplitude.feed(h);
+					a.frequency.feed(h);
+					a.phase.feed(h);
+				}
+			},
+			Self::Mesh(mesh) => {
+				h.write_u8(4);
+				mesh.tile.feed(h);
+				h.write_usize(mesh.vertices.len());
+				for v in mesh.vertices.iter() {
+					v.position.feed(h);
+					v.color.feed(h);
+				}
+				h.write_usize(mesh.triangles.len());
+				for triangle in mesh.triangles.iter() {
+					for &i in triangle {
+						h.write_u32(i);
+					}
+				}
+			},
+			Self::Perimeter(p) => {
+				h.write_u8(5);
+				p.rect.feed(h);
+				p.radii.feed(h);
+				p.stops.feed(h);
+				p.phase.feed(h);
+				p.tile.feed(h);
+			},
 		}
 	}
 }
@@ -172,7 +232,39 @@ impl Feed for Dash {
 
 impl Feed for Filter {
 	fn feed(&self, h: &mut FxHasher) {
-		match *self {
+		match self {
+			Self::ColorMatrix(rows) => {
+				h.write_u8(7);
+				rows.feed(h);
+			},
+			Self::AnalyticLens(lens) => {
+				h.write_u8(8);
+				lens.shape.feed(h);
+				lens.strength.feed(h);
+				lens.band.feed(h);
+				lens.pre_blur.feed(h);
+			},
+			Self::Ripple { center, time, amplitude, frequency, decay, speed } => {
+				h.write_u8(9);
+				center.feed(h);
+				[*time, *amplitude, *frequency, *decay, *speed].feed(h);
+			},
+			Self::VariableBlur { mask, sigma } => {
+				h.write_u8(10);
+				mask.0.feed(h);
+				sigma.feed(h);
+			},
+			Self::SnapshotWarp { progress, target, curvature } => {
+				h.write_u8(11);
+				progress.feed(h);
+				target.feed(h);
+				curvature.feed(h);
+			},
+			Self::Dissolve { progress, seed } => {
+				h.write_u8(12);
+				progress.feed(h);
+				h.write_u32(*seed);
+			},
 			Self::Blur(s) => {
 				h.write_u8(0);
 				s.feed(h);
@@ -205,7 +297,7 @@ impl Feed for Filter {
 				h.write_u8(6);
 				progress.feed(h);
 				column.feed(h);
-				h.write_u32(seed);
+				h.write_u32(*seed);
 			},
 		}
 	}
@@ -264,7 +356,7 @@ pub fn filters_hash(filters: &[Filter], images: &FxHashMap<u64, ImageEntry>) -> 
 	let mut h = FxHasher::default();
 	filters.feed(&mut h);
 	for f in filters {
-		if let Filter::Displacement { map, .. } = f {
+		if let Filter::Displacement { map, .. } | Filter::VariableBlur { mask: map, .. } = f {
 			h.write_u64(image_hash(images, *map));
 		}
 	}
@@ -290,6 +382,7 @@ fn raster_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>, h: &mut FxH
 	let o = anchor(layer);
 	[layer.bounds.w, layer.bounds.h].feed(h);
 	layer.clip.map(|(r, radii)| (rel(&r, o), radii)).feed(h);
+	layer.shape.feed(h);
 	h.write_u64(filters_hash(&layer.filters, images));
 	layer.raster_scale.feed(h);
 	layer.raster_offset.feed(h);
@@ -302,6 +395,7 @@ pub fn composite_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>) -> u
 	layer.opacity.feed(&mut h);
 	layer.blend.feed(&mut h);
 	layer.mask.feed(&mut h);
+	layer.shape.feed(&mut h);
 	h.write_u64(filters_hash(&layer.backdrop, images));
 	let o = anchor(layer);
 	layer
@@ -416,6 +510,20 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			radii.feed(&mut h);
 		},
 		Cmd::PopClip => h.write_u8(2),
+		Cmd::FillShape { shape, paint } => {
+			h.write_u8(11);
+			shape.feed(&mut h);
+			paint.feed(&mut h);
+		},
+		Cmd::GlyphsEffects { range, effects, paint } => {
+			h.write_u8(12);
+			for g in &scene.glyphs[range.clone()] {
+				h.write_u64(g.key.0);
+				[g.x - o[0], g.y - o[1]].feed(&mut h);
+			}
+			scene.glyph_effects[effects.clone()].feed(&mut h);
+			paint.feed(&mut h);
+		},
 		Cmd::Fill { rect, radii, paint } => {
 			h.write_u8(3);
 			rel(rect, o).feed(&mut h);

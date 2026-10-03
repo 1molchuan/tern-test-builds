@@ -1,7 +1,10 @@
 //! Display list: the drawing vocabulary the page's CSS needs, recorded in
 //! logical (CSS) px and replayed by [`Renderer`](crate::Renderer).
 
-use std::ops::Range;
+use std::{
+	ops::Range,
+	sync::{Arc, Mutex, Weak},
+};
 
 use stencil_color::Rgba;
 
@@ -160,14 +163,18 @@ pub struct Stop {
 	pub color:  Rgba,
 }
 
-/// Background tiling for a gradient paint (`background-size` /
-/// `background-position` with `repeat`).
+/// Background tiling for gradient and procedural paints (`background-size`,
+/// `background-position`, per-axis repetition and `space` gaps).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Tile {
 	/// Tile grid origin, relative to the primitive (see [`Paint`]).
-	pub origin: [f32; 2],
+	pub origin:  [f32; 2],
 	/// Tile size in logical px.
-	pub size:   [f32; 2],
+	pub size:    [f32; 2],
+	/// Whether each axis repeats; false clips paint outside its one tile.
+	pub repeat:  [bool; 2],
+	/// Transparent gap after each repeated tile, in logical px.
+	pub spacing: [f32; 2],
 }
 
 /// `linear-gradient()` / `repeating-linear-gradient()`.
@@ -198,6 +205,161 @@ pub struct RadialGradient {
 	pub tile:   Option<Tile>,
 }
 
+/// One analytic rounded rectangle. Exponent 2 uses elliptical corners;
+/// larger exponents produce squircle corners. Rendering clamps to 2..=8;
+/// nonfinite exponents use 2. Geometry uses gradient-normalized implicit
+/// distance.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Shape {
+	/// Geometry in the current coordinate space.
+	pub rect:     Rect,
+	/// Per-corner elliptical radii.
+	pub radii:    Radii,
+	/// Corner superellipse exponent, clamped to 2..=8.
+	pub exponent: f32,
+}
+
+/// Retained analytic geometry, smoothly unioned in recording order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeSet {
+	/// Retained shapes; empty and nonfinite rectangles are ignored.
+	pub shapes:     Arc<[Shape]>,
+	/// Smooth-min blend width in local px; zero is an ordinary union.
+	pub smoothness: f32,
+}
+
+impl ShapeSet {
+	/// Retains shapes without copying their shared storage.
+	pub fn new(shapes: impl Into<Arc<[Shape]>>, smoothness: f32) -> Self {
+		Self { shapes: shapes.into(), smoothness }
+	}
+
+	/// Conservative local bounds, including every smooth-min bulge.
+	pub fn bounds(&self) -> Rect {
+		let mut bounds: Option<Rect> = None;
+		let mut count = 0;
+		for shape in self.shapes.iter().filter(|s| s.valid()) {
+			bounds = Some(bounds.map_or(shape.rect, |b| b.union(&shape.rect)));
+			count += 1;
+		}
+		let smoothness = if self.smoothness.is_finite() {
+			self.smoothness.max(0.0)
+		} else {
+			0.0
+		};
+		bounds.map_or(Rect::default(), |b| b.outset(smoothness * 0.25 * (count - 1) as f32))
+	}
+}
+
+impl Shape {
+	pub(crate) fn valid(&self) -> bool {
+		!self.rect.is_empty()
+			&& [self.rect.x, self.rect.y, self.rect.w, self.rect.h]
+				.iter()
+				.all(|v| v.is_finite())
+	}
+}
+
+#[cfg(test)]
+mod shape_tests {
+	use super::*;
+
+	#[test]
+	fn empty_and_nonfinite_geometry_cannot_expand_a_layer() {
+		let invalid = Shape {
+			rect:     Rect::new(f32::NAN, 0.0, 5.0, 5.0),
+			radii:    Radii::ZERO,
+			exponent: 2.0,
+		};
+		assert!(ShapeSet::new(vec![invalid], 12.0).bounds().is_empty());
+		assert!(ShapeSet::new(Vec::<Shape>::new(), 12.0).bounds().is_empty());
+		let valid = Shape { rect: Rect::new(10.0, 20.0, 5.0, 6.0), ..invalid };
+		assert_eq!(ShapeSet::new(vec![invalid, valid], f32::INFINITY).bounds(), valid.rect);
+	}
+
+	#[test]
+	fn smooth_union_bounds_include_accumulated_bulge() {
+		let shape =
+			Shape { rect: Rect::new(0.0, 0.0, 10.0, 10.0), radii: Radii::ZERO, exponent: 2.0 };
+		let set = ShapeSet::new(vec![shape; 16], 8.0);
+		// Each fold can lower signed distance by at most k/4.
+		let mut distance = 0.0_f32;
+		for _ in 1..16 {
+			let h = (0.5 + 0.5 * -distance / 8.0).clamp(0.0, 1.0);
+			distance = distance * h - 8.0 * h * (1.0 - h);
+		}
+		let bounds = set.bounds();
+		assert!(bounds.x <= distance && bounds.right() >= 10.0 - distance);
+		assert_eq!(ShapeSet::new(vec![shape; 16], 0.0).bounds(), shape.rect);
+	}
+}
+
+/// A moving radial anchor, in paint-local px. Angular frequencies use seconds.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ColorAnchor {
+	/// Resting center relative to the primitive origin.
+	pub position:  [f32; 2],
+	/// Smooth falloff reach in local px.
+	pub radius:    f32,
+	/// Straight-alpha anchor color.
+	pub color:     Rgba,
+	/// Per-axis orbit amplitude in local px.
+	pub amplitude: [f32; 2],
+	/// Per-axis angular frequency in radians per second.
+	pub frequency: [f32; 2],
+	/// Per-axis phase in radians; x uses sine, y cosine.
+	pub phase:     [f32; 2],
+}
+
+/// Smooth normalized blend of moving radial anchors. Coverage is multiplied
+/// by the clamped total anchor weight, fading to transparency at their edges.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorField {
+	/// Retained field anchors.
+	pub anchors: Arc<[ColorAnchor]>,
+	/// Animation time in seconds.
+	pub time:    f32,
+	/// Optional repetition grid; geometry is relative to each tile.
+	pub tile:    Option<Tile>,
+}
+
+/// A vertex in a paint-local triangle mesh.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct MeshVertex {
+	/// Position relative to the primitive origin.
+	pub position: [f32; 2],
+	/// Straight-alpha vertex color.
+	pub color:    Rgba,
+}
+
+/// Premultiplied barycentric color interpolation. Invalid triangles are
+/// skipped.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mesh {
+	/// Shared vertex storage.
+	pub vertices:  Arc<[MeshVertex]>,
+	/// Vertex indices, in draw order; first covering interior wins.
+	/// Adjacent edge antialiasing is combined to avoid mesh seams.
+	pub triangles: Arc<[[u32; 3]]>,
+	/// Optional repetition grid; geometry is relative to each tile.
+	pub tile:      Option<Tile>,
+}
+
+/// Clockwise gradient along a rounded rectangle; phase is measured in turns.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Perimeter {
+	/// Perimeter rectangle relative to the primitive origin.
+	pub rect:  Rect,
+	/// Rounded perimeter corner radii.
+	pub radii: Radii,
+	/// Clockwise color stops, offsets from 0 to 1.
+	pub stops: Vec<Stop>,
+	/// Phase offset in turns.
+	pub phase: f32,
+	/// Optional repetition grid; the perimeter is relative to each tile.
+	pub tile:  Option<Tile>,
+}
+
 /// How a primitive's covered pixels are colored.
 ///
 /// Gradient geometry is in logical px relative to the primitive's rect
@@ -211,6 +373,12 @@ pub enum Paint {
 	Linear(LinearGradient),
 	/// Radial gradient.
 	Radial(RadialGradient),
+	/// Animated radial color field.
+	ColorField(ColorField),
+	/// Vertex-colored triangles.
+	Mesh(Mesh),
+	/// Gradient following a rounded perimeter.
+	Perimeter(Perimeter),
 }
 
 impl From<Rgba> for Paint {
@@ -279,6 +447,55 @@ pub struct GlyphInstance {
 	pub y:   f32,
 }
 
+/// Optional per-glyph animation, applied around the glyph ink center.
+/// Blur is sigma in post-scale local px; missing entries use identity.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct GlyphEffect {
+	/// Ink translation in local px.
+	pub offset:  [f32; 2],
+	/// Scale about the ink center; negative components mirror the bitmap.
+	pub scale:   [f32; 2],
+	/// Alpha multiplier, clamped to 0..=1.
+	pub opacity: f32,
+	/// Gaussian sigma in post-scale local px.
+	pub blur:    f32,
+}
+
+impl Default for GlyphEffect {
+	fn default() -> Self {
+		Self { offset: [0.0; 2], scale: [1.0; 2], opacity: 1.0, blur: 0.0 }
+	}
+}
+
+/// Retains a renderer image until the last lease and scene reference are
+/// dropped.
+#[derive(Clone, Debug)]
+pub struct ImageLease(pub(crate) Arc<ImageRetirement>);
+
+impl ImageLease {
+	/// The retained image handle.
+	pub fn id(&self) -> ImageId {
+		self.0.image
+	}
+}
+
+#[derive(Debug)]
+pub(crate) struct ImageRetirement {
+	pub image: ImageId,
+	pub queue: Weak<Mutex<Vec<ImageId>>>,
+}
+
+impl Drop for ImageRetirement {
+	fn drop(&mut self) {
+		if let Some(queue) = self.queue.upgrade() {
+			queue
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+				.push(self.image);
+		}
+	}
+}
+
 /// Handle to an image uploaded with
 /// [`Renderer::upload_image`](crate::Renderer::upload_image).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -304,10 +521,69 @@ pub struct Dash {
 	pub offset:  f32,
 }
 
+/// Refraction through retained analytic geometry, without displacement-map
+/// rasterization.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnalyticLens {
+	/// Shared local geometry that defines the refracting edge.
+	pub shape:    ShapeSet,
+	/// Per-channel displacement strength in local px.
+	pub strength: [f32; 3],
+	/// Interior edge-band width in local px.
+	pub band:     f32,
+	/// Source Gaussian sigma in local px before refraction.
+	pub pre_blur: f32,
+}
+
 /// A filter step for [`Layer::filters`] / [`Layer::backdrop`] (CSS
 /// `filter` / `backdrop-filter`), applied in order.
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Filter {
+	/// Four rows on straight sRGB RGBA; fifth column is bias.
+	ColorMatrix([[f32; 5]; 4]),
+	/// Analytic SDF-normal refraction.
+	AnalyticLens(AnalyticLens),
+	/// A propagating, exponentially decaying radial distortion in local px.
+	Ripple {
+		/// Wave origin in the layer's local logical pixels.
+		center:    [f32; 2],
+		/// Elapsed time in seconds.
+		time:      f32,
+		/// Maximum displacement in logical pixels.
+		amplitude: f32,
+		/// Angular oscillation frequency in radians per second.
+		frequency: f32,
+		/// Exponential attenuation rate per second.
+		decay:     f32,
+		/// Wavefront travel speed in logical pixels per second.
+		speed:     f32,
+	},
+	/// Spatial Gaussian sigma multiplied by normalized mask coverage.
+	VariableBlur {
+		/// A8 coverage or RGBA alpha mask stretched over the local filter bounds.
+		mask:  ImageId,
+		/// Maximum Gaussian sigma in local logical pixels, scaled by mask
+		/// coverage.
+		sigma: f32,
+	},
+	/// Curved inverse-mapped contraction from layer bounds toward a local
+	/// target.
+	SnapshotWarp {
+		/// Normalized transition progress.
+		progress:  f32,
+		/// Local destination rectangle.
+		target:    Rect,
+		/// Finite signed bend strength; 0 is straight, 0.35 the default genie.
+		curvature: f32,
+	},
+	/// Deterministic spatial alpha dissolve; progress 0 intact, 1 empty.
+	Dissolve {
+		/// Removed fraction: zero preserves the source and one makes it
+		/// transparent.
+		progress: f32,
+		/// Stable seed selecting the spatial removal pattern.
+		seed:     u32,
+	},
 	/// Gaussian blur with this sigma in logical px (CSS `blur(r)` has sigma
 	/// `r`).
 	Blur(f32),
@@ -417,6 +693,8 @@ pub struct Layer {
 	pub opacity:        f32,
 	/// Rounded clip on the content (local px), applied before filters.
 	pub clip:           Option<(Rect, Radii)>,
+	/// Shared analytic clip for content and filtered backdrop, in local px.
+	pub shape:          Option<ShapeSet>,
 	/// Filters applied to the rendered content, in order.
 	pub filters:        Vec<Filter>,
 	/// Backdrop filters applied to the parent content under `backdrop_shape`.
@@ -449,6 +727,7 @@ impl Layer {
 			transform: glam::Mat4::IDENTITY,
 			opacity: 1.0,
 			clip: None,
+			shape: None,
 			filters: Vec::new(),
 			backdrop: Vec::new(),
 			backdrop_shape: None,
@@ -467,6 +746,15 @@ pub enum Cmd {
 	PopLayer,
 	PushClip(Rect, Radii),
 	PopClip,
+	FillShape {
+		shape: ShapeSet,
+		paint: Paint,
+	},
+	GlyphsEffects {
+		range:   Range<usize>,
+		effects: Range<usize>,
+		paint:   Paint,
+	},
 	Fill {
 		rect:  Rect,
 		radii: Radii,
@@ -518,9 +806,11 @@ pub enum Cmd {
 /// A display list in logical px, replayed by the renderer in order.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
-	pub(crate) cmds:   Vec<Cmd>,
-	pub(crate) glyphs: Vec<GlyphInstance>,
-	pub(crate) points: Vec<[f32; 2]>,
+	pub(crate) cmds:          Vec<Cmd>,
+	pub(crate) glyphs:        Vec<GlyphInstance>,
+	pub(crate) points:        Vec<[f32; 2]>,
+	pub(crate) glyph_effects: Vec<GlyphEffect>,
+	pub(crate) leases:        Vec<ImageLease>,
 }
 
 impl Scene {
@@ -534,11 +824,41 @@ impl Scene {
 		self.cmds.clear();
 		self.glyphs.clear();
 		self.points.clear();
+		self.glyph_effects.clear();
+		self.leases.clear();
 	}
 
 	/// True when nothing has been recorded.
 	pub const fn is_empty(&self) -> bool {
 		self.cmds.is_empty()
+	}
+
+	/// Images actually sampled by recorded draws and layer filters, in
+	/// recording order. Handles can repeat; iteration does not allocate.
+	pub fn image_dependencies(&self) -> impl Iterator<Item = ImageId> + '_ {
+		self.cmds.iter().flat_map(|cmd| {
+			let direct = match cmd {
+				Cmd::Image { image, .. } => Some(*image),
+				Cmd::Mask { mask, .. } => Some(*mask),
+				_ => None,
+			};
+			let (filters, backdrop): (&[Filter], &[Filter]) = match cmd {
+				Cmd::PushLayer(layer) => (&layer.filters, &layer.backdrop),
+				_ => (&[], &[]),
+			};
+			direct
+				.into_iter()
+				.chain(
+					filters
+						.iter()
+						.chain(backdrop)
+						.filter_map(|filter| match filter {
+							Filter::Displacement { map, .. } => Some(*map),
+							Filter::VariableBlur { mask, .. } => Some(*mask),
+							_ => None,
+						}),
+				)
+		})
 	}
 
 	/// Every layer in recording order with its nesting depth (0 = top level),
@@ -577,6 +897,45 @@ impl Scene {
 	/// Restores the clip before the matching [`Self::push_clip`].
 	pub fn pop_clip(&mut self) {
 		self.cmds.push(Cmd::PopClip);
+	}
+
+	/// Keeps an image alive for all recorded draws until this scene is cleared.
+	pub fn retain_image(&mut self, lease: &ImageLease) {
+		if !self.leases.iter().any(|l| Arc::ptr_eq(&l.0, &lease.0)) {
+			self.leases.push(lease.clone());
+		}
+	}
+
+	/// Fills a retained smooth-union analytic shape.
+	pub fn fill_shape(&mut self, shape: &ShapeSet, paint: &Paint) {
+		self
+			.cmds
+			.push(Cmd::FillShape { shape: shape.clone(), paint: paint.clone() });
+	}
+
+	/// Draws glyphs with optional per-glyph effects without changing static
+	/// glyph instances.
+	pub fn glyphs_effects(
+		&mut self,
+		glyphs: &[GlyphInstance],
+		effects: &[GlyphEffect],
+		paint: &Paint,
+	) {
+		if effects.is_empty() {
+			self.glyphs(glyphs, paint);
+			return;
+		}
+		let start = self.glyphs.len();
+		let effect_start = self.glyph_effects.len();
+		self.glyphs.extend_from_slice(glyphs);
+		self
+			.glyph_effects
+			.extend_from_slice(&effects[..effects.len().min(glyphs.len())]);
+		self.cmds.push(Cmd::GlyphsEffects {
+			range:   start..self.glyphs.len(),
+			effects: effect_start..self.glyph_effects.len(),
+			paint:   paint.clone(),
+		});
 	}
 
 	/// Fills a rounded rect.

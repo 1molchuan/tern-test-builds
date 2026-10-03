@@ -25,93 +25,6 @@ fn paint(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	return gradient(pr.paint, p, fp);
 }
 
-// Quarter-ellipse arc length (Ramanujan), 0 when either radius is.
-fn quarter_arc(r: vec2f) -> f32 {
-	if r.x <= 0.0 || r.y <= 0.0 {
-		return 0.0;
-	}
-	return 0.78539816 * (3.0 * (r.x + r.y) - sqrt((3.0 * r.x + r.y) * (r.x + 3.0 * r.y)));
-}
-
-// Position of p along the border's centerline: (side t r b l, arc length s
-// from the side's start, side length). Each side runs clockwise from the
-// middle of its leading corner arc to the middle of its trailing one, so
-// every corner sits on a pattern boundary shared by its two sides.
-fn border_perimeter(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, w: vec4f) -> vec3f {
-	let c0 = rect.xy + vec2f(w.w, w.x) * 0.5;
-	let c1 = rect.xy + rect.zw - vec2f(w.y, w.z) * 0.5;
-	// Centerline radii per corner tl tr br bl.
-	var r = array<vec2f, 4>(
-		max(r0.xy - vec2f(w.w, w.x) * 0.5, vec2f(0.0)),
-		max(r0.zw - vec2f(w.y, w.x) * 0.5, vec2f(0.0)),
-		max(r1.xy - vec2f(w.y, w.z) * 0.5, vec2f(0.0)),
-		max(r1.zw - vec2f(w.w, w.z) * 0.5, vec2f(0.0)),
-	);
-	for (var k = 0u; k < 4u; k++) {
-		if r[k].x <= 0.0 || r[k].y <= 0.0 {
-			r[k] = vec2f(0.0);
-		}
-	}
-	var arc = array<f32, 4>(quarter_arc(r[0]), quarter_arc(r[1]), quarter_arc(r[2]), quarter_arc(r[3]));
-	let straight = vec4f(
-		c1.x - r[1].x - c0.x - r[0].x,
-		c1.y - r[2].y - c0.y - r[1].y,
-		c1.x - r[2].x - c0.x - r[3].x,
-		c1.y - r[3].y - c0.y - r[0].y,
-	);
-	var len = array<f32, 4>(
-		max(arc[0] * 0.5 + straight.x + arc[1] * 0.5, 0.0),
-		max(arc[1] * 0.5 + straight.y + arc[2] * 0.5, 0.0),
-		max(arc[2] * 0.5 + straight.z + arc[3] * 0.5, 0.0),
-		max(arc[3] * 0.5 + straight.w + arc[0] * 0.5, 0.0),
-	);
-	var ws = array<f32, 4>(w.x, w.y, w.z, w.w);
-	// Outward normals of sides t r b l.
-	var n = array<vec2f, 4>(vec2f(0.0, -1.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(-1.0, 0.0));
-	var centers = array<vec2f, 4>(
-		c0 + r[0],
-		vec2f(c1.x - r[1].x, c0.y + r[1].y),
-		c1 - r[2],
-		vec2f(c0.x + r[3].x, c1.y - r[3].y),
-	);
-	// Corner k joins side (k + 3) % 4 (leading) to side k (trailing).
-	for (var k = 0u; k < 4u; k++) {
-		let e = (k + 3u) % 4u;
-		let d = p - centers[k];
-		let a = dot(d, n[e]);
-		let b = dot(d, n[k]);
-		if a <= 0.0 || b <= 0.0 {
-			continue;
-		}
-		// Radius along n[e] is x for the left / right sides, y otherwise.
-		let rk = select(r[k].yx, r[k], (k & 1u) == 0u);
-		let div = select(vec2f(max(ws[e], 1e-3), max(ws[k], 1e-3)), rk, rk.x > 0.0);
-		let t = atan2(b / div.y, a / div.x) * 0.63661977;
-		if t < 0.5 {
-			return vec3f(f32(e), len[e] - arc[k] * (0.5 - t), len[e]);
-		}
-		return vec3f(f32(k), arc[k] * (t - 0.5), len[k]);
-	}
-	// Straight part: the nearest centerline edge.
-	let dist = vec4f(abs(p.y - c0.y), abs(p.x - c1.x), abs(p.y - c1.y), abs(p.x - c0.x));
-	var side = 0u;
-	var best = dist.x;
-	for (var i = 1u; i < 4u; i++) {
-		if dist[i] < best {
-			best = dist[i];
-			side = i;
-		}
-	}
-	var s: f32;
-	switch side {
-		case 0u: { s = p.x - c0.x - r[0].x; }
-		case 1u: { s = p.y - c0.y - r[1].y; }
-		case 2u: { s = c1.x - r[2].x - p.x; }
-		default: { s = c1.y - r[3].y - p.y; }
-	}
-	return vec3f(f32(side), arc[side] * 0.5 + s, len[side]);
-}
-
 // Coverage of the dashed (style 1) or dotted (style 2) pattern at p on a
 // border side of width `w`, `ring` being the plain ring coverage: a whole
 // number of periods per side, a dash or dot centered on each corner.
@@ -394,6 +307,66 @@ fn pixel_center(p: vec2f) -> vec2f {
 	return g.origin + (floor((p - g.origin) * g.scale) + 0.5) / g.scale;
 }
 
+// Bilinear filtering of one atlas slot with transparent extension. Clamp
+// the sampler to this glyph's texel centers, then restore the fractional
+// edge coverage that zero texels outside the slot would contribute.
+fn glyph_sample(uv: vec4f, local: vec2f, layer: i32, colored: bool) -> vec4f {
+	if any(uv.zw <= vec2f(0.0)) {
+		return vec4f(0.0);
+	}
+	let edge = clamp(min(local + vec2f(0.5), uv.zw + vec2f(0.5) - local), vec2f(0.0), vec2f(1.0));
+	let coverage = edge.x * edge.y;
+	if coverage <= 0.0 {
+		return vec4f(0.0);
+	}
+	let at = uv.xy + clamp(local, vec2f(0.5), max(uv.zw - vec2f(0.5), vec2f(0.5)));
+	if colored {
+		let size = vec2f(textureDimensions(color_atlas));
+		return textureSampleLevel(color_atlas, lin, at / size, layer, 0.0) * coverage;
+	}
+	let size = vec2f(textureDimensions(mono_atlas));
+	return vec4f(textureSampleLevel(mono_atlas, lin, at / size, layer, 0.0).r * coverage);
+}
+
+fn shade_glyph_effect(pr: Prim, p: vec2f, pc: vec2f, fp: vec2f) -> vec4f {
+	if any(pr.rect.zw <= vec2f(0.0)) || pr.p0.y <= 0.0 {
+		return vec4f(0.0);
+	}
+	let colored = pr.kind == 9u;
+	let uv = pr.p1;
+	var local = (pc - pr.rect.xy) / pr.rect.zw * uv.zw;
+	local = select(local, uv.zw - local, pr.r0.xy < vec2f(0.0));
+	let sigma = max(pr.p0.z, 0.0);
+	var sample: vec4f;
+	if sigma <= 1e-4 {
+		sample = glyph_sample(uv, local, i32(pr.p0.x), colored);
+	} else {
+		// Opt-in bounded Gaussian quadrature. Half-sigma spacing (at least
+		// one device pixel) covers three sigma with at most 13x13 taps;
+		// static and zero-blur glyphs never enter this loop.
+		let spacing = max(1.0 / g.scale, sigma * 0.5);
+		let ratio = uv.zw / pr.rect.zw;
+		let radius = min(i32(ceil(3.0 * sigma / spacing)), 6);
+		var sum = vec4f(0.0);
+		var weights = 0.0;
+		for (var y = -radius; y <= radius; y++) {
+			for (var x = -radius; x <= radius; x++) {
+				let delta = vec2f(f32(x), f32(y)) * spacing;
+				let weight = exp(-0.5 * dot(delta / sigma, delta / sigma));
+				sum += glyph_sample(uv, local + delta * ratio, i32(pr.p0.x), colored) * weight;
+				weights += weight;
+			}
+		}
+		sample = sum / max(weights, 1e-6);
+	}
+	let opacity = clamp(pr.p0.y, 0.0, 1.0);
+	let ink = paint(pr, p, fp);
+	if colored {
+		return sample * (ink.a * opacity);
+	}
+	return ink * (sample.r * opacity);
+}
+
 @fragment
 fn fs_prim(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
@@ -453,6 +426,15 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 		}
 		case 6u: {
 			out = paint(pr, p, fp) * shade_stroke(pr, p);
+		}
+		case 7u: {
+			let coverage = edge_cov(shape_sample(pr.extra, p).z * g.scale);
+			if coverage > 0.0 {
+				out = paint(pr, p, fp) * coverage;
+			}
+		}
+		case 8u, 9u: {
+			out = shade_glyph_effect(pr, p, pc, fp);
 		}
 		default: {}
 	}

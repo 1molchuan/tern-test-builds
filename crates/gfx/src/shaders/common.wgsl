@@ -117,10 +117,30 @@ fn phi(x: f32, sigma: f32) -> f32 {
 	return 0.5 + 0.5 * erf_approx(x / (1.41421356 * sigma));
 }
 
-// Clip coverage from a clip record (rect, radii, radii) in `data`, at the
-// surface point `p` (logical px).
+// Mixed rounded-rect/ShapeSet clip chain. Indices always refer to earlier
+// records, so traversal is bounded by the actual retained clip depth.
+fn clip_cov_at_scale(idx: u32, p: vec2f, scale: f32) -> f32 {
+	var cursor = idx;
+	var coverage = 1.0;
+	loop {
+		let meta = data[cursor + 3u];
+		var distance: f32;
+		if meta.x > 0.5 {
+			distance = shape_sample(u32(meta.z), p).z;
+		} else {
+			distance = rrect_sd(p, data[cursor], data[cursor + 1u], data[cursor + 2u]);
+		}
+		coverage = min(coverage, edge_cov(distance * scale));
+		if coverage <= 0.0 || meta.y < 0.0 {
+			break;
+		}
+		cursor = u32(meta.y);
+	}
+	return coverage;
+}
+
 fn clip_cov(idx: u32, p: vec2f) -> f32 {
-	return rrect_cov(p, data[idx], data[idx + 1u], data[idx + 2u]);
+	return clip_cov_at_scale(idx, p, g.scale);
 }
 
 // 4x4 ordered-dither offset in (-0.5, 0.5) for the device pixel `fp`.
@@ -132,20 +152,283 @@ fn bayer(fp: vec2f) -> f32 {
 	return (f32(v) + 0.5) / 16.0 - 0.5;
 }
 
+// Quarter-ellipse arc length (Ramanujan), 0 when either radius is.
+fn quarter_arc(r: vec2f) -> f32 {
+	if r.x <= 0.0 || r.y <= 0.0 {
+		return 0.0;
+	}
+	return 0.78539816 * (3.0 * (r.x + r.y) - sqrt((3.0 * r.x + r.y) * (r.x + 3.0 * r.y)));
+}
+
+// Clockwise side lengths, shared by dashed borders and perimeter paints.
+fn perimeter_lengths(rect: vec4f, r0: vec4f, r1: vec4f, w: vec4f) -> vec4f {
+	let extent = rect.zw - vec2f(w.w + w.y, w.x + w.z) * 0.5;
+	var a = max(r0.xy - vec2f(w.w, w.x) * 0.5, vec2f(0.0));
+	var b = max(r0.zw - vec2f(w.y, w.x) * 0.5, vec2f(0.0));
+	var c = max(r1.xy - vec2f(w.y, w.z) * 0.5, vec2f(0.0));
+	var d = max(r1.zw - vec2f(w.w, w.z) * 0.5, vec2f(0.0));
+	if any(a <= vec2f(0.0)) { a = vec2f(0.0); }
+	if any(b <= vec2f(0.0)) { b = vec2f(0.0); }
+	if any(c <= vec2f(0.0)) { c = vec2f(0.0); }
+	if any(d <= vec2f(0.0)) { d = vec2f(0.0); }
+	let arcs = vec4f(quarter_arc(a), quarter_arc(b), quarter_arc(c), quarter_arc(d));
+	return max(vec4f(
+		extent.x - a.x - b.x,
+		extent.y - b.y - c.y,
+		extent.x - c.x - d.x,
+		extent.y - d.y - a.y,
+	) + (arcs + arcs.yzwx) * 0.5, vec4f(0.0));
+}
+
+// Position of p along the border's centerline: (side t r b l, arc length s
+// from the side's start, side length). Each corner is a side boundary.
+// Elliptical arc position uses normalized angle times Ramanujan arc length,
+// matching the existing border pattern approximation, not exact elliptic
+// arc-length integration.
+fn border_perimeter(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, w: vec4f) -> vec3f {
+	let c0 = rect.xy + vec2f(w.w, w.x) * 0.5;
+	let c1 = rect.xy + rect.zw - vec2f(w.y, w.z) * 0.5;
+	var r = array<vec2f, 4>(
+		max(r0.xy - vec2f(w.w, w.x) * 0.5, vec2f(0.0)),
+		max(r0.zw - vec2f(w.y, w.x) * 0.5, vec2f(0.0)),
+		max(r1.xy - vec2f(w.y, w.z) * 0.5, vec2f(0.0)),
+		max(r1.zw - vec2f(w.w, w.z) * 0.5, vec2f(0.0)),
+	);
+	for (var k = 0u; k < 4u; k++) {
+		if r[k].x <= 0.0 || r[k].y <= 0.0 {
+			r[k] = vec2f(0.0);
+		}
+	}
+	var arc = array<f32, 4>(quarter_arc(r[0]), quarter_arc(r[1]), quarter_arc(r[2]), quarter_arc(r[3]));
+	var lengths = perimeter_lengths(vec4f(c0, c1 - c0), vec4f(r[0], r[1]), vec4f(r[2], r[3]), vec4f(0.0));
+	var ws = array<f32, 4>(w.x, w.y, w.z, w.w);
+	var n = array<vec2f, 4>(vec2f(0.0, -1.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(-1.0, 0.0));
+	var centers = array<vec2f, 4>(
+		c0 + r[0],
+		vec2f(c1.x - r[1].x, c0.y + r[1].y),
+		c1 - r[2],
+		vec2f(c0.x + r[3].x, c1.y - r[3].y),
+	);
+	for (var k = 0u; k < 4u; k++) {
+		let e = (k + 3u) % 4u;
+		let d = p - centers[k];
+		let a = dot(d, n[e]);
+		let b = dot(d, n[k]);
+		if a <= 0.0 || b <= 0.0 {
+			continue;
+		}
+		let rk = select(r[k].yx, r[k], (k & 1u) == 0u);
+		let div = select(vec2f(max(ws[e], 1e-3), max(ws[k], 1e-3)), rk, rk.x > 0.0);
+		let t = atan2(b / div.y, a / div.x) * 0.63661977;
+		if t < 0.5 {
+			return vec3f(f32(e), lengths[e] - arc[k] * (0.5 - t), lengths[e]);
+		}
+		return vec3f(f32(k), arc[k] * (t - 0.5), lengths[k]);
+	}
+	let dist = vec4f(abs(p.y - c0.y), abs(p.x - c1.x), abs(p.y - c1.y), abs(p.x - c0.x));
+	var side = 0u;
+	var best = dist.x;
+	for (var i = 1u; i < 4u; i++) {
+		if dist[i] < best {
+			best = dist[i];
+			side = i;
+		}
+	}
+	var s: f32;
+	switch side {
+		case 0u: { s = p.x - c0.x - r[0].x; }
+		case 1u: { s = p.y - c0.y - r[1].y; }
+		case 2u: { s = c1.x - r[2].x - p.x; }
+		default: { s = c1.y - r[3].y - p.y; }
+	}
+	return vec3f(f32(side), arc[side] * 0.5 + s, lengths[side]);
+}
+
+fn paint_dither(c: vec4f, fp: vec2f) -> vec4f {
+	let dither = bayer(fp) / 255.0;
+	return vec4f(clamp(c.rgb + vec3f(dither), vec3f(0.0), vec3f(c.a)), c.a);
+}
+
+// Shared ordered stops: offset row followed by a premultiplied color row.
+fn paint_stops(base: u32, count: u32, t: f32) -> vec4f {
+	if count == 0u {
+		return vec4f(0.0);
+	}
+	if t <= data[base].x {
+		return data[base + 1u];
+	}
+	for (var i = 1u; i < count; i++) {
+		let at = base + 2u * i;
+		let next = data[at].x;
+		if t <= next {
+			let previous = data[at - 2u].x;
+			var f = 1.0;
+			if next > previous {
+				f = clamp((t - previous) / (next - previous), 0.0, 1.0);
+			}
+			return mix(data[at - 1u], data[at + 1u], f);
+		}
+	}
+	return data[base + 2u * (count - 1u) + 1u];
+}
+
+// Tile geometry is origin.xy/extent.zw, followed by metadata containing
+// repeat.x/repeat.y/spacing.x/spacing.y. xy returns tile-local coordinates;
+// z is zero for an invalid tile, no-repeat exterior, or a `space` gap.
+// Untiled field/mesh coordinates still subtract their primitive origin.
+fn paint_tile_local(p: vec2f, tile: vec4f, metadata: vec4f, tiled: bool) -> vec3f {
+	var local = p - tile.xy;
+	if !tiled {
+		return vec3f(local, 1.0);
+	}
+	if any(tile.zw <= vec2f(0.0)) {
+		return vec3f(0.0);
+	}
+	let extent = tile.zw;
+	let period = extent + metadata.zw;
+	for (var axis = 0u; axis < 2u; axis++) {
+		if metadata[axis] > 0.5 {
+			if period[axis] <= 0.0 {
+				return vec3f(0.0);
+			}
+			local[axis] -= floor(local[axis] / period[axis]) * period[axis];
+		}
+		if local[axis] < 0.0 || local[axis] >= extent[axis] {
+			return vec3f(0.0);
+		}
+	}
+	return vec3f(local, 1.0);
+}
+
+fn color_field(base: u32, p: vec2f) -> vec4f {
+	let header = data[base];
+	let tile = paint_tile_local(p, data[base + 1u], data[base + 2u], header.w > 0.5);
+	if tile.z <= 0.0 {
+		return vec4f(0.0);
+	}
+	let local = tile.xy;
+	var color = vec4f(0.0);
+	var weights = 0.0;
+	for (var i = 0u; i < u32(header.y); i++) {
+		let at = base + 3u + i * 4u;
+		let anchor = data[at];
+		if anchor.z <= 0.0 {
+			continue;
+		}
+		let motion = data[at + 2u];
+		let angle = header.z * motion.zw + data[at + 3u].xy;
+		let center = anchor.xy + motion.xy * vec2f(sin(angle.x), cos(angle.y));
+		let w = smoothstep(0.0, 1.0, clamp(1.0 - length(local - center) / anchor.z, 0.0, 1.0));
+		color += data[at + 1u] * w;
+		weights += w;
+	}
+	// Normalize overlapping colors; retain smooth finite-support coverage.
+	return color / max(weights, 1.0);
+}
+
+fn cross_2d(a: vec2f, b: vec2f) -> f32 {
+	return a.x * b.y - a.y * b.x;
+}
+
+fn mesh_paint(base: u32, p: vec2f) -> vec4f {
+	let header = data[base];
+	let tile = paint_tile_local(p, data[base + 1u], data[base + 2u], header.w > 0.5);
+	if tile.z <= 0.0 {
+		return vec4f(0.0);
+	}
+	let local = tile.xy;
+	var color = vec4f(0.0);
+	var coverage_sum = 0.0;
+	for (var i = 0u; i < u32(header.y); i++) {
+		let at = base + 3u + i * 6u;
+		let a = data[at].xy;
+		let ab = data[at + 2u].xy - a;
+		let ac = data[at + 4u].xy - a;
+		let determinant = cross_2d(ab, ac);
+		if abs(determinant) <= 1e-8 {
+			continue;
+		}
+		let rel = local - a;
+		let v = cross_2d(rel, ac) / determinant;
+		let w = cross_2d(ab, rel) / determinant;
+		let u = 1.0 - v - w;
+		let altitude = vec3f(abs(determinant)) / max(vec3f(length(ac - ab), length(ac), length(ab)), vec3f(1e-6));
+		let distances = vec3f(u, v, w) * altitude;
+		let coverage = edge_cov(-min(distances.x, min(distances.y, distances.z)) * g.scale);
+		if coverage <= 0.0 {
+			continue;
+		}
+		let barycentric = max(vec3f(u, v, w), vec3f(0.0));
+		let sum = dot(barycentric, vec3f(1.0));
+		let sample = (data[at + 1u] * barycentric.x + data[at + 3u] * barycentric.y + data[at + 5u] * barycentric.z) / sum;
+		if coverage >= 1.0 {
+			return sample;
+		}
+		// Adjacent triangles add their complementary shared-edge coverage
+		// instead of producing a dark seam. Exterior edges remain analytic
+		// AA even for single-sample targets.
+		color += sample * coverage;
+		coverage_sum += coverage;
+	}
+	return color / max(coverage_sum, 1.0);
+}
+
+fn perimeter_paint(base: u32, p: vec2f) -> vec4f {
+	let header = data[base];
+	let rect = data[base + 1u];
+	let r0 = data[base + 2u];
+	let r1 = data[base + 3u];
+	var local = p;
+	if header.w > 0.5 {
+		let tile = paint_tile_local(p, data[base + 4u], data[base + 5u], true);
+		if tile.z <= 0.0 {
+			return vec4f(0.0);
+		}
+		local = tile.xy;
+	}
+	let at = border_perimeter(local, rect, r0, r1, vec4f(0.0));
+	let lengths = perimeter_lengths(rect, r0, r1, vec4f(0.0));
+	let total = dot(lengths, vec4f(1.0));
+	var along = at.y;
+	for (var i = 0u; i < u32(at.x); i++) {
+		along += lengths[i];
+	}
+	var t = 0.0;
+	if total > 1e-6 {
+		t = fract(along / total + header.z);
+	}
+	return paint_stops(base + 6u, u32(header.y), t);
+}
+
 // Gradient record at `base`:
 //   [0] kind (0 linear, 1 radial), stop count, repeating, tiled
 //   [1] linear x0 y0 x1 y1 | radial cx cy rx ry (surface px, or tile px when tiled)
 //   [2] tile origin xy, tile size zw
-//   [3 + 2i] stop offset, [4 + 2i] premultiplied stop color
+//   [3] tile repeat.xy, spacing.zw
+//   [4 + 2i] stop offset, [5 + 2i] premultiplied stop color
 fn gradient(base: u32, p_in: vec2f, fp: vec2f) -> vec4f {
 	let h = data[base];
 	let n = u32(h.y);
+	if n == 0u {
+		return vec4f(0.0);
+	}
+	if h.x > 3.5 {
+		return paint_dither(perimeter_paint(base, p_in), fp);
+	}
+	if h.x > 2.5 {
+		return paint_dither(mesh_paint(base, p_in), fp);
+	}
+	if h.x > 1.5 {
+		return paint_dither(color_field(base, p_in), fp);
+	}
 	let geo = data[base + 1u];
 	var p = p_in;
 	if h.w > 0.5 {
-		let tile = data[base + 2u];
-		let rel = p - tile.xy;
-		p = rel - floor(rel / tile.zw) * tile.zw;
+		let tile = paint_tile_local(p, data[base + 2u], data[base + 3u], true);
+		if tile.z <= 0.0 {
+			return vec4f(0.0);
+		}
+		p = tile.xy;
 	}
 	var t: f32;
 	if h.x < 0.5 {
@@ -155,27 +438,12 @@ fn gradient(base: u32, p_in: vec2f, fp: vec2f) -> vec4f {
 	} else {
 		t = length((p - geo.xy) / max(geo.zw, vec2f(1e-6)));
 	}
-	let s0 = base + 3u;
+	let s0 = base + 4u;
 	let first = data[s0].x;
 	let last = data[s0 + 2u * (n - 1u)].x;
 	if h.z > 0.5 && last > first {
 		let span = last - first;
 		t = first + fract((t - first) / span) * span;
 	}
-	var c = data[s0 + 2u * (n - 1u) + 1u];
-	if t <= first {
-		c = data[s0 + 1u];
-	} else {
-		for (var i = 1u; i < n; i++) {
-			let o1 = data[s0 + 2u * i].x;
-			if t <= o1 {
-				let o0 = data[s0 + 2u * (i - 1u)].x;
-				let f = select(1.0, (t - o0) / (o1 - o0), o1 > o0);
-				c = mix(data[s0 + 2u * (i - 1u) + 1u], data[s0 + 2u * i + 1u], clamp(f, 0.0, 1.0));
-				break;
-			}
-		}
-	}
-	let dither = bayer(fp) / 255.0;
-	return vec4f(clamp(c.rgb + vec3f(dither), vec3f(0.0), vec3f(c.a)), c.a);
+	return paint_dither(paint_stops(s0, n, t), fp);
 }

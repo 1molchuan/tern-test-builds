@@ -23,6 +23,10 @@ pub mod kind {
 	pub const MASK: u32 = 5;
 	/// One tile of a polyline stroke.
 	pub const STROKE: u32 = 6;
+	/// Analytic smooth-union shape.
+	pub const SHAPE: u32 = 7;
+	pub const GLYPH_EFFECT: u32 = 8;
+	pub const GLYPH_COLOR_EFFECT: u32 = 9;
 }
 
 /// Filter pass modes understood by `fs_filter`.
@@ -47,6 +51,11 @@ pub mod fmode {
 	pub const FILL: u32 = 8;
 	/// Doom screen wipe strips ([`crate::melt`]).
 	pub const MELT: u32 = 9;
+	pub const ANALYTIC_LENS: u32 = 10;
+	pub const RIPPLE: u32 = 11;
+	pub const VARIABLE_BLUR: u32 = 12;
+	pub const SNAPSHOT_WARP: u32 = 13;
+	pub const DISSOLVE: u32 = 14;
 }
 
 /// Per-pass uniforms for the primitive and composite pipelines (256-byte

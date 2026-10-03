@@ -23,7 +23,7 @@ use crate::{
 	},
 	scene::{
 		BlendMode, Cmd, Dash, Filter, GlyphSource, Layer, LineStyle, Mask, Paint, Radii, Rect,
-		Sampling, Scene, Shadow, Stop, Tile,
+		Sampling, Scene, Shadow, ShapeSet, Stop, Tile,
 	},
 };
 
@@ -251,6 +251,9 @@ struct DispSpace {
 	t:          [f32; 2],
 	/// Local -> parent logical linear part (columns).
 	fwd:        [f32; 4],
+	/// Exact z=0-plane homographies for analytic spatial filters.
+	project:    Mat3,
+	unproject:  Mat3,
 	/// Rect the map is stretched over (local).
 	map:        Rect,
 	/// Logical origin of the surface the filtered texture belongs to.
@@ -266,14 +269,16 @@ impl DispSpace {
 			inv: [1.0, 0.0, 0.0, 1.0],
 			t: [0.0; 2],
 			fwd: [1.0, 0.0, 0.0, 1.0],
+			project: Mat3::IDENTITY,
+			unproject: Mat3::IDENTITY,
 			map,
 			origin,
 			tex_origin: [0.0; 2],
 		}
 	}
 
-	/// Space for a backdrop under `m` (the affine part; perspective is ignored
-	/// for the displacement lookup).
+	/// Space for a backdrop under `m`. Legacy map displacement uses the
+	/// affine part; analytic spatial effects use the exact plane homography.
 	fn from_transform(m: &Mat4, map: Rect, origin: [f32; 2], tex_origin: [f32; 2]) -> Self {
 		let fwd =
 			Mat2::from_cols(Vec2::new(m.x_axis.x, m.x_axis.y), Vec2::new(m.y_axis.x, m.y_axis.y));
@@ -283,10 +288,22 @@ impl DispSpace {
 			Mat2::IDENTITY
 		};
 		let t = -(inv * Vec2::new(m.w_axis.x, m.w_axis.y));
+		let project = Mat3::from_cols(
+			Vec3::new(m.x_axis.x, m.x_axis.y, m.x_axis.w),
+			Vec3::new(m.y_axis.x, m.y_axis.y, m.y_axis.w),
+			Vec3::new(m.w_axis.x, m.w_axis.y, m.w_axis.w),
+		);
+		let unproject = if project.determinant().abs() > 1e-8 {
+			project.inverse()
+		} else {
+			Mat3::IDENTITY
+		};
 		Self {
 			inv: inv.to_cols_array(),
 			t: t.to_array(),
 			fwd: fwd.to_cols_array(),
+			project,
+			unproject,
 			map,
 			origin,
 			tex_origin,
@@ -300,6 +317,22 @@ const fn r4(r: &Rect) -> [f32; 4] {
 
 const fn radii4(r: &Radii) -> ([f32; 4], [f32; 4]) {
 	([r.tl[0], r.tl[1], r.tr[0], r.tr[1]], [r.br[0], r.br[1], r.bl[0], r.bl[1]])
+}
+
+fn paint_tile(tile: Option<Tile>, origin: [f32; 2]) -> [f32; 4] {
+	tile.map_or([origin[0], origin[1], 0.0, 0.0], |t| {
+		[origin[0] + t.origin[0], origin[1] + t.origin[1], t.size[0].max(1e-3), t.size[1].max(1e-3)]
+	})
+}
+
+fn tile_covers_plane(tile: Option<Tile>) -> bool {
+	tile.is_none_or(|t| t.repeat == [true; 2] && t.spacing.iter().all(|s| *s <= 0.0))
+}
+
+fn paint_tile_meta(tile: Option<Tile>) -> [f32; 4] {
+	tile.map_or([1.0, 1.0, 0.0, 0.0], |t| {
+		[flag(t.repeat[0]), flag(t.repeat[1]), t.spacing[0].max(0.0), t.spacing[1].max(0.0)]
+	})
 }
 
 const fn flag(b: bool) -> f32 {
@@ -487,9 +520,10 @@ fn retarget_last(ops: &mut [Op], from: Tex, to: Tex) -> bool {
 fn slot_spacing(filters: &[Filter], scale: f32) -> (u32, u32) {
 	let mut align = 1_u32;
 	for f in filters {
-		let sigma = match *f {
-			Filter::Blur(s) => s,
-			Filter::Displacement { pre_blur, .. } => pre_blur,
+		let sigma = match f {
+			Filter::Blur(s) => *s,
+			Filter::Displacement { pre_blur, .. } => *pre_blur,
+			Filter::AnalyticLens(lens) => lens.pre_blur,
 			_ => continue,
 		};
 		// The halvings `Renderer::blur` does (it stops at sigma 4).
@@ -564,11 +598,12 @@ fn project_bounds(m: &Mat4, r: &Rect) -> Option<Rect> {
 	out
 }
 
-/// How far (logical px) `filters` can spread content.
-fn filter_margin(filters: &[Filter]) -> f32 {
+/// Conservative spatial sampling margin in local px. Snapshot warps also
+/// require the union of the source and target rectangles (not a scalar margin).
+pub fn filter_margin(filters: &[Filter]) -> f32 {
 	filters
 		.iter()
-		.map(|f| match *f {
+		.map(|f| match f {
 			Filter::Blur(s) => 3.0 * s.max(0.0),
 			Filter::DropShadow { offset, sigma, .. } => {
 				3.0 * sigma.max(0.0) + offset[0].abs().max(offset[1].abs())
@@ -576,9 +611,18 @@ fn filter_margin(filters: &[Filter]) -> f32 {
 			Filter::Displacement { scale, pre_blur, .. } => {
 				3.0 * pre_blur.max(0.0) + scale.iter().fold(0.0_f32, |m, s| m.max(s.abs())) * 0.5
 			},
-			Filter::Saturate(_) | Filter::Brightness(_) | Filter::Opacity(_) | Filter::Melt { .. } => {
-				0.0
+			Filter::AnalyticLens(lens) => {
+				3.0 * lens.pre_blur.max(0.0) + lens.strength.iter().fold(0.0_f32, |m, s| m.max(s.abs()))
 			},
+			Filter::Ripple { amplitude, .. } => amplitude.abs(),
+			Filter::VariableBlur { sigma, .. } => 3.0 * sigma.max(0.0),
+			Filter::ColorMatrix(_)
+			| Filter::SnapshotWarp { .. }
+			| Filter::Dissolve { .. }
+			| Filter::Saturate(_)
+			| Filter::Brightness(_)
+			| Filter::Opacity(_)
+			| Filter::Melt { .. } => 0.0,
 		})
 		.sum()
 }
@@ -609,6 +653,7 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 	) -> Tex {
+		self.drain_retired_images();
 		self.frame += 1;
 		self.timings.backdrops = 0;
 		// Last frame's instances and glyph runs stay readable for reuse.
@@ -856,6 +901,17 @@ impl Renderer {
 				Cmd::PopClip => {
 					surf.clips.pop();
 				},
+				Cmd::FillShape { shape, paint } => self.shape_prim(scale, surf, shape, paint),
+				Cmd::GlyphsEffects { range, effects, paint } => {
+					self.glyph_run(
+						cx,
+						surf,
+						range.clone(),
+						Some(effects.clone()),
+						paint,
+						self.hashes.cmd[at],
+					);
+				},
 				Cmd::Fill { rect, radii, paint } => {
 					self.rrect(scale, surf, *rect, *radii, paint, [0.0; 4]);
 				},
@@ -869,7 +925,7 @@ impl Renderer {
 				},
 				Cmd::Shadow { rect, radii, shadow } => self.shadow(scale, surf, *rect, *radii, shadow),
 				Cmd::Glyphs { range, paint } => {
-					self.glyph_run(cx, surf, range.clone(), paint, self.hashes.cmd[at]);
+					self.glyph_run(cx, surf, range.clone(), None, paint, self.hashes.cmd[at]);
 				},
 				Cmd::Image { rect, radii, image, opacity, sampling } => {
 					self.image(scale, surf, *rect, *radii, image.0, *opacity, *sampling);
@@ -929,9 +985,65 @@ impl Renderer {
 			None => (rect, radii.clamped(&rect)),
 		};
 		let (a, b) = radii4(&radii);
-		let data = self.push_data(&[r4(&rect), a, b]);
+		let data = self.push_data(&[r4(&rect), a, b, [0.0, surf.clip_f(), 0.0, 0.0]]);
 		let hash = mix(surf.clip_hash(), hash_of(&(rect, radii)));
 		surf.clips.push(ClipEntry { rect, radii, data, hash });
+	}
+
+	fn push_shape(&mut self, shape: &ShapeSet) -> u32 {
+		let smoothness = if shape.smoothness.is_finite() {
+			shape.smoothness.max(0.0)
+		} else {
+			0.0
+		};
+		let base = self.push_data(&[[0.0, smoothness, 0.0, 0.0]]);
+		let mut count = 0;
+		for s in shape.shapes.iter().filter(|s| s.valid()) {
+			let (r0, r1) = radii4(&s.radii.clamped(&s.rect));
+			let exponent = if s.exponent.is_finite() {
+				s.exponent.clamp(2.0, 8.0)
+			} else {
+				2.0
+			};
+			self.push_data(&[r4(&s.rect), r0, r1, [exponent, 0.0, 0.0, 0.0]]);
+			count += 1;
+		}
+		self.data[base as usize][0] = count as f32;
+		base
+	}
+
+	fn push_shape_clip(&mut self, surf: &mut Surf, shape: &ShapeSet) {
+		let shape_index = self.push_shape(shape);
+		let rect = shape.bounds().intersect(&surf.visible());
+		let data = self.push_data(&[r4(&rect), [0.0; 4], [0.0; 4], [
+			1.0,
+			surf.clip_f(),
+			shape_index as f32,
+			0.0,
+		]]);
+		let hash = mix(surf.clip_hash(), hash_of(shape));
+		surf
+			.clips
+			.push(ClipEntry { rect, radii: Radii::ZERO, data, hash });
+	}
+
+	fn shape_prim(&mut self, scale: f32, surf: &mut Surf, shape: &ShapeSet, paint: &Paint) {
+		let rect = shape.bounds();
+		let quad = rect.outset(1.0 / scale);
+		if rect.is_empty() || !quad.intersects(&surf.visible()) {
+			return;
+		}
+		let (paint, color) = self.push_paint(paint, [rect.x, rect.y]);
+		if paint == NONE && color.0[3] <= 0.0 {
+			return;
+		}
+		let mut p = prim(kind::SHAPE);
+		p.rect = r4(&rect);
+		p.quad = r4(&quad);
+		p.extra = self.push_shape(shape);
+		p.paint = paint;
+		p.color = color;
+		self.push_prim(surf, p, Tex::Dummy);
 	}
 
 	/// Data index and solid color for a paint; gradient geometry is offset by
@@ -949,6 +1061,78 @@ impl Renderer {
 				let geo = [g.center[0] + o[0], g.center[1] + o[1], g.radius[0], g.radius[1]];
 				self.push_gradient(1.0, geo, &g.stops, false, g.tile, origin)
 			},
+			Paint::ColorField(field) => {
+				if field.anchors.is_empty() {
+					return (NONE, PremulRgba::default());
+				}
+				let base = self.push_data(&[
+					[2.0, field.anchors.len() as f32, field.time, flag(field.tile.is_some())],
+					paint_tile(field.tile, origin),
+					paint_tile_meta(field.tile),
+				]);
+				for a in field.anchors.iter() {
+					self.push_data(&[
+						[a.position[0], a.position[1], a.radius.max(0.0), 0.0],
+						a.color.clamp().premultiply().0,
+						[a.amplitude[0], a.amplitude[1], a.frequency[0], a.frequency[1]],
+						[a.phase[0], a.phase[1], 0.0, 0.0],
+					]);
+				}
+				(base, PremulRgba::default())
+			},
+			Paint::Mesh(mesh) => {
+				let base = self.push_data(&[
+					[3.0, 0.0, 0.0, flag(mesh.tile.is_some())],
+					paint_tile(mesh.tile, origin),
+					paint_tile_meta(mesh.tile),
+				]);
+				let mut count = 0;
+				for triangle in mesh.triangles.iter() {
+					if triangle.iter().any(|&i| i as usize >= mesh.vertices.len()) {
+						continue;
+					}
+					for &i in triangle {
+						let v = mesh.vertices[i as usize];
+						self.push_data(&[
+							[v.position[0], v.position[1], 0.0, 0.0],
+							v.color.clamp().premultiply().0,
+						]);
+					}
+					count += 1;
+				}
+				self.data[base as usize][1] = count as f32;
+				(base, PremulRgba::default())
+			},
+			Paint::Perimeter(perimeter) => {
+				match perimeter.stops.as_slice() {
+					[] => return (NONE, PremulRgba::default()),
+					[only] if tile_covers_plane(perimeter.tile) => {
+						return (NONE, only.color.clamp().premultiply());
+					},
+					_ => {},
+				}
+				let o = if perimeter.tile.is_some() {
+					[0.0; 2]
+				} else {
+					origin
+				};
+				let rect = perimeter.rect.translate(o[0], o[1]);
+				let (r0, r1) = radii4(&perimeter.radii.clamped(&rect));
+				let base = self.push_data(&[
+					[4.0, perimeter.stops.len() as f32, perimeter.phase, flag(perimeter.tile.is_some())],
+					r4(&rect),
+					r0,
+					r1,
+					paint_tile(perimeter.tile, origin),
+					paint_tile_meta(perimeter.tile),
+				]);
+				let mut previous = 0.0_f32;
+				for stop in &perimeter.stops {
+					previous = stop.offset.max(previous);
+					self.push_data(&[[previous, 0.0, 0.0, 0.0], stop.color.clamp().premultiply().0]);
+				}
+				(base, PremulRgba::default())
+			},
 		}
 	}
 
@@ -963,26 +1147,20 @@ impl Renderer {
 	) -> (u32, PremulRgba) {
 		match stops {
 			[] => return (NONE, PremulRgba::default()),
-			[only] => return (NONE, only.color.clamp().premultiply()),
+			[only] if tile_covers_plane(tile) => return (NONE, only.color.clamp().premultiply()),
 			_ => {},
 		}
 		if stops.iter().all(|s| s.color.a() <= 0.0) {
 			return (NONE, PremulRgba::default());
 		}
 		let base = self.data.len() as u32;
-		let tile_row = tile.map_or([0.0; 4], |t| {
-			[
-				origin[0] + t.origin[0],
-				origin[1] + t.origin[1],
-				t.size[0].max(1e-3),
-				t.size[1].max(1e-3),
-			]
-		});
+		let tile_row = paint_tile(tile, origin);
 		self
 			.data
 			.push([kind, stops.len() as f32, flag(repeating), flag(tile.is_some())]);
 		self.data.push(geo);
 		self.data.push(tile_row);
+		self.data.push(paint_tile_meta(tile));
 		let mut prev = f32::NEG_INFINITY;
 		for s in stops {
 			let o = if s.offset.is_finite() {
@@ -1100,6 +1278,7 @@ impl Renderer {
 		cx: &mut Cx<'_, '_>,
 		surf: &mut Surf,
 		range: Range<usize>,
+		effects: Option<Range<usize>>,
 		paint: &Paint,
 		hash: u64,
 	) {
@@ -1135,7 +1314,11 @@ impl Renderer {
 		let mut pages = Some(0);
 		let mut bounds: Option<Rect> = None;
 		let span = tracing::trace_span!("rasterize_glyphs", count = range.len()).entered();
-		for g in &cx.scene.glyphs[range] {
+		for (i, g) in cx.scene.glyphs[range].iter().enumerate() {
+			let effect = effects
+				.as_ref()
+				.and_then(|r| cx.scene.glyph_effects[r.clone()].get(i))
+				.copied();
 			let Some(slot) = self
 				.atlas
 				.get(&cx.gpu.queue, &mut *cx.glyphs, g.key, self.frame)
@@ -1143,12 +1326,35 @@ impl Renderer {
 				continue;
 			};
 			pages = pages.zip(slot.page_set()).map(|(a, b)| a | b);
-			let quad = Rect::new(
+			let mut ink = Rect::new(
 				g.x + slot.left as f32 / scale,
 				g.y - slot.top as f32 / scale,
 				slot.w as f32 / scale,
 				slot.h as f32 / scale,
 			);
+			let e = effect.unwrap_or_default();
+			if effect.is_some() {
+				if !e
+					.offset
+					.iter()
+					.chain(e.scale.iter())
+					.chain([e.opacity, e.blur].iter())
+					.all(|v| v.is_finite())
+					|| e.opacity <= 0.0
+					|| e.scale[0] == 0.0
+					|| e.scale[1] == 0.0
+				{
+					continue;
+				}
+				let size = [ink.w * e.scale[0].abs(), ink.h * e.scale[1].abs()];
+				ink = Rect::new(
+					ink.x + (ink.w - size[0]) * 0.5 + e.offset[0],
+					ink.y + (ink.h - size[1]) * 0.5 + e.offset[1],
+					size[0],
+					size[1],
+				);
+			}
+			let quad = ink.outset(3.0 * e.blur.max(0.0));
 			if !quad.intersects(&vis) {
 				continue;
 			}
@@ -1158,8 +1364,17 @@ impl Renderer {
 				kind::GLYPH
 			});
 			p.quad = r4(&quad);
-			p.rect = p.quad;
+			p.rect = r4(&ink);
 			p.p0 = [slot.page as f32, 0.0, 0.0, 0.0];
+			if effect.is_some() {
+				p.kind = if slot.color {
+					kind::GLYPH_COLOR_EFFECT
+				} else {
+					kind::GLYPH_EFFECT
+				};
+				p.p0 = [slot.page as f32, e.opacity.clamp(0.0, 1.0), e.blur.max(0.0), 0.0];
+				p.r0 = [e.scale[0].signum(), e.scale[1].signum(), 0.0, 0.0];
+			}
 			p.p1 = [slot.x as f32, slot.y as f32, slot.w as f32, slot.h as f32];
 			p.color = color;
 			p.paint = paint_idx;
@@ -1400,16 +1615,34 @@ impl Renderer {
 		if let Some((r, _)) = &layer.clip {
 			full = full.intersect(r);
 		}
+		if let Some(shape) = &layer.shape {
+			full = full.intersect(&shape.bounds());
+		}
 		let margin = filter_margin(&layer.filters);
 		let mut content = full;
-		if let Some(v) = inverse_bounds(&layer.transform, &parent.visible()) {
+		let warp_target = layer
+			.filters
+			.iter()
+			.filter_map(|filter| match filter {
+				Filter::SnapshotWarp { target, .. } => Some(*target),
+				_ => None,
+			})
+			.reduce(|a, b| a.union(&b));
+		if warp_target.is_none()
+			&& let Some(v) = inverse_bounds(&layer.transform, &parent.visible())
+		{
 			content = content.intersect(&v.outset(margin));
 		}
 		if content.is_empty() || opacity <= 0.0 {
 			*cursor = self.hashes.end[at];
 			return;
 		}
-		let area = content.outset(margin);
+		let area = warp_target
+			.map_or(content, |target| content.union(&target))
+			.outset(margin);
+		let full_area = warp_target
+			.map_or(full, |target| full.union(&target))
+			.outset(margin);
 		let max = self.max_dim as f32;
 		let scale = layer_scale(layer, parent.scale, cx.scale, &area, max);
 		let offset = layer
@@ -1477,7 +1710,7 @@ impl Renderer {
 			// Cached rasters cover more than is visible so small pans and
 			// scrolls keep hitting.
 			let rect = if cacheable {
-				expand(need, texel_rect(&full.outset(margin), scale, [fx, fy], max), max)
+				expand(need, texel_rect(&full_area, scale, [fx, fy], max), max)
 			} else {
 				need
 			};
@@ -1523,6 +1756,9 @@ impl Renderer {
 			surf.anchor = anchor;
 			if let Some((r, radii)) = &layer.clip {
 				self.push_clip(&mut surf, *r, *radii);
+			}
+			if let Some(shape) = &layer.shape {
+				self.push_shape_clip(&mut surf, shape);
 			}
 			self.plan_cmds(cx, cursor, &mut surf, false);
 			self.flush_backdrops(cx.gpu, &mut surf);
@@ -1595,7 +1831,11 @@ impl Renderer {
 		let src_used =
 			Rect::new(origin[0], origin[1], uw as f32 * factor / scale, uh as f32 * factor / scale);
 		if !layer.backdrop.is_empty()
-			&& let Some((shape, radii)) = layer.backdrop_shape
+			&& let Some((shape, radii)) = layer
+				.shape
+				.as_ref()
+				.map(|s| (s.bounds(), Radii::ZERO))
+				.or(layer.backdrop_shape)
 		{
 			self.plan_backdrop(cx, parent, layer, &m, shape, radii, opacity);
 		}
@@ -1638,6 +1878,16 @@ impl Renderer {
 		if parent.depth >= self.items.len() {
 			return;
 		}
+		// An alpha bias creates coverage even where the subtree has no ink.
+		// Track that full output independently of its child draw items.
+		if layer
+			.filters
+			.iter()
+			.any(|f| matches!(f, Filter::ColorMatrix(rows) if rows[3][4] > 0.0))
+		{
+			let bounds = project_bounds(&m, &src).unwrap_or(parent.bounds);
+			self.items[parent.depth].push((bounds, mix(key, mix(how, clip))));
+		}
 		// Planned items are in the layer's px; cached ones relative to the
 		// texel its anchor fell in.
 		let (items, child_items, [dx, dy]) = match items_at {
@@ -1653,7 +1903,10 @@ impl Renderer {
 			},
 		};
 		for (b, h) in child_items {
-			let local = b.translate(dx, dy).outset(spread).intersect(&src);
+			let local = b.translate(dx, dy).outset(spread);
+			let local = warp_target
+				.map_or(local, |target| local.union(&target))
+				.intersect(&src);
 			if local.is_empty() {
 				continue;
 			}
@@ -1768,7 +2021,7 @@ impl Renderer {
 			return;
 		}
 		let (rw, rh) = ((rx1 - rx0) as u32, (ry1 - ry0) as u32);
-		let margin = (filter_margin(&layer.backdrop) * scale)
+		let margin = (filter_margin(&layer.backdrop) * scale * transform_scale(&m, &shape))
 			.ceil()
 			.clamp(0.0, 2048.0) as u32;
 		let (align, guard) = slot_spacing(&layer.backdrop, scale);
@@ -1790,6 +2043,7 @@ impl Renderer {
 		let mut h = rustc_hash::FxHasher::default();
 		filters_hash(&layer.backdrop, &self.images).feed(&mut h);
 		(shape, radii).feed(&mut h);
+		layer.shape.feed(&mut h);
 		(m, layer.clip).feed(&mut h);
 		(parent.origin, parent.scale).feed(&mut h);
 		[rx0, ry0, rx1, ry1, parent.clear[0] as f32, parent.clear[3] as f32].feed(&mut h);
@@ -1827,11 +2081,17 @@ impl Renderer {
 			let cell =
 				[(tw + 2 * guard).div_ceil(align) * align, (th + 2 * guard).div_ceil(align) * align];
 			let area = u64::from(cell[0]) * u64::from(cell[1]);
-			let shares = !layer
-				.backdrop
-				.iter()
-				.any(|f| matches!(f, Filter::Displacement { .. }))
-				&& cell[0].max(cell[1]) <= self.max_dim / 2;
+			let shares = !layer.backdrop.iter().any(|f| {
+				matches!(
+					f,
+					Filter::Displacement { .. }
+						| Filter::AnalyticLens(_)
+						| Filter::Ripple { .. }
+						| Filter::VariableBlur { .. }
+						| Filter::SnapshotWarp { .. }
+						| Filter::Dissolve { .. }
+				)
+			}) && cell[0].max(cell[1]) <= self.max_dim / 2;
 			let sig = shares.then(|| hash_of(&layer.backdrop[..]));
 			// Something drawn since the batch began shows through this region:
 			// its passes must run later than the batch's.
@@ -1901,7 +2161,19 @@ impl Renderer {
 			Some(clip) => intersect_rounded((shape, radii), clip),
 			None => (shape, radii.clamped(&shape)),
 		};
-		let (sr0, sr1) = radii4(&radii);
+		let (mut sr0, sr1) = radii4(&radii);
+		let mut coverage = r4(&shape);
+		if let Some(set) = &layer.shape {
+			let index = self.push_shape(set);
+			let local_clip = if let Some((r, radii)) = layer.clip {
+				let (a, b) = radii4(&radii.clamped(&r));
+				self.push_data(&[r4(&r), a, b, [0.0, -1.0, 0.0, 0.0]]) as f32
+			} else {
+				-1.0
+			};
+			coverage[2] = -1.0;
+			sr0 = [index as f32, local_clip, 0.0, 0.0];
+		}
 		let (mask_kind, mask_geo, mask_base, mask_n) =
 			self.push_mask(layer.mask.as_ref(), [layer.bounds.x, layer.bounds.y]);
 		// A result computed this frame gets its slot once its batch is packed.
@@ -1912,7 +2184,7 @@ impl Renderer {
 			m: m.to_cols_array(),
 			quad: r4(&shape.outset(1.5 / scale)),
 			src,
-			shape: r4(&shape),
+			shape: coverage,
 			sr0,
 			sr1,
 			mask: mask_geo,
@@ -2115,7 +2387,92 @@ impl Renderer {
 			if noop {
 				continue;
 			}
+			let spatial = |mode| {
+				let mut p = FParams::new(mode);
+				p.v[0] = space.inv;
+				p.v[1] = [space.t[0], space.t[1], 0.0, 0.0];
+				p.v[2] = space.fwd;
+				p.v[3] = r4(&space.map);
+				p.v[5] = [space.tex_origin[0], space.tex_origin[1], scale, 0.0];
+				p.v[6] = [space.origin[0], space.origin[1], ext[0] as f32, ext[1] as f32];
+				for (row, column) in p.v[8..11]
+					.iter_mut()
+					.zip(space.unproject.to_cols_array_2d())
+				{
+					*row = [column[0], column[1], column[2], 0.0];
+				}
+				for (row, column) in p.v[11..14].iter_mut().zip(space.project.to_cols_array_2d()) {
+					*row = [column[0], column[1], column[2], 0.0];
+				}
+				p
+			};
+			// The shared geometry is borrowed; scalar-only variants below remain
+			// cheap copies without cloning a retained shape on every filter step.
+			if let Filter::AnalyticLens(lens) = f {
+				let src =
+					self.blur(device, cur, ext, lens.pre_blur.max(0.0) * scale, clamp, ops, release);
+				let mut p = spatial(fmode::ANALYTIC_LENS);
+				p.n = self.push_shape(&lens.shape) as i32;
+				p.v[4] = [lens.strength[0], lens.strength[1], lens.strength[2], lens.band.max(0.0)];
+				let next = self.filter_op(device, ext, p, src, Tex::Dummy, ops);
+				if release && src != cur {
+					self.release(src);
+				}
+				if release && cur != input {
+					self.release(cur);
+				}
+				cur = next;
+				continue;
+			}
 			let next = match *f {
+				Filter::AnalyticLens(_) => unreachable!("analytic geometry handled above"),
+				Filter::ColorMatrix(rows) => {
+					let mut p = FParams::new(fmode::MATRIX);
+					for c in 0..4 {
+						p.v[c] = [rows[0][c], rows[1][c], rows[2][c], rows[3][c]];
+					}
+					p.v[4] = [rows[0][4], rows[1][4], rows[2][4], rows[3][4]];
+					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
+				},
+				Filter::Ripple { center, time, amplitude, frequency, decay, speed } => {
+					let mut p = spatial(fmode::RIPPLE);
+					p.v[4] = [center[0], center[1], time, amplitude];
+					p.v[7] = [frequency, decay.max(0.0), speed, 0.0];
+					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
+				},
+				Filter::VariableBlur { mask, sigma } => {
+					let Some(image) = self.images.get(&mask.0) else {
+						continue;
+					};
+					let mut p = spatial(fmode::VARIABLE_BLUR);
+					p.flags = u32::from(clamp);
+					p.v[4] = [sigma.max(0.0), flag(image.a8), 1.0, 0.0];
+					let horizontal = self.filter_op(device, ext, p, cur, Tex::Image(mask.0), ops);
+					p.v[4][2] = 0.0;
+					p.v[4][3] = 1.0;
+					let next = self.filter_op(device, ext, p, horizontal, Tex::Image(mask.0), ops);
+					if release {
+						self.release(horizontal);
+					}
+					next
+				},
+				Filter::SnapshotWarp { progress, target, curvature } => {
+					let mut p = spatial(fmode::SNAPSHOT_WARP);
+					p.v[4] = r4(&target);
+					p.v[7][0] = progress.clamp(0.0, 1.0);
+					p.v[7][1] = if curvature.is_finite() {
+						curvature
+					} else {
+						0.35
+					};
+					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
+				},
+				Filter::Dissolve { progress, seed } => {
+					let mut p = spatial(fmode::DISSOLVE);
+					p.n = i32::from_ne_bytes(seed.to_ne_bytes());
+					p.v[4][0] = progress.clamp(0.0, 1.0);
+					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
+				},
 				Filter::Blur(s) => self.blur(device, cur, ext, s * scale, clamp, ops, release),
 				Filter::Saturate(s) => self.color_matrix(device, cur, ext, saturate_rows(s), ops),
 				Filter::Brightness(b) => self.color_matrix(device, cur, ext, diag(b, b, b, 1.0), ops),

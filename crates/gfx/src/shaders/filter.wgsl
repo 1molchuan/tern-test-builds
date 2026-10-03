@@ -12,6 +12,7 @@ struct FParams {
 
 @group(0) @binding(0) var<uniform> fp: FParams;
 @group(0) @binding(1) var lin: sampler;
+@group(0) @binding(5) var<storage, read> data: array<vec4f>;
 @group(1) @binding(0) var src: texture_2d<f32>;
 @group(2) @binding(0) var aux: texture_2d<f32>;
 
@@ -91,6 +92,210 @@ fn unpremul(c: vec4f) -> vec4f {
 		return vec4f(0.0);
 	}
 	return vec4f(c.rgb / c.a, c.a);
+}
+
+// New spatial modes share the map displacement origin convention, with
+// full planar homographies (inverse v8..10, forward v11..13) for perspective
+// backdrops. v6.zw is the used extent, not the pooled texture allocation.
+// Returned z is the homogeneous divisor: nonpositive/near-zero is invalid.
+fn spatial_local(device: vec2f) -> vec3f {
+	let scale = max(fp.v[5].z, 1e-6);
+	let parent = fp.v[6].xy + (fp.v[5].xy + device) / scale;
+	let projected = mat3x3f(fp.v[8].xyz, fp.v[9].xyz, fp.v[10].xyz) * vec3f(parent, 1.0);
+	if projected.z <= 1e-6 {
+		return vec3f(0.0, 0.0, projected.z);
+	}
+	return vec3f(projected.xy / projected.z, projected.z);
+}
+
+fn spatial_device(local: vec2f) -> vec3f {
+	let projected = mat3x3f(fp.v[11].xyz, fp.v[12].xyz, fp.v[13].xyz) * vec3f(local, 1.0);
+	if projected.z <= 1e-6 {
+		return vec3f(0.0, 0.0, projected.z);
+	}
+	let device = (projected.xy / projected.z - fp.v[6].xy) * fp.v[5].z - fp.v[5].xy;
+	return vec3f(device, projected.z);
+}
+
+// Bilinear source sampling with explicit used-extent boundaries: neither
+// clamping nor transparent extension can read stale pooled texture texels.
+fn spatial_sample(device: vec2f) -> vec4f {
+	let extent = fp.v[6].zw;
+	if any(extent <= vec2f(0.0)) {
+		return vec4f(0.0);
+	}
+	var coverage = 1.0;
+	if (fp.flags & 1u) == 0u {
+		let edge = clamp(min(device + vec2f(0.5), extent + vec2f(0.5) - device), vec2f(0.0), vec2f(1.0));
+		coverage = edge.x * edge.y;
+		if coverage <= 0.0 {
+			return vec4f(0.0);
+		}
+	}
+	let at = clamp(device, vec2f(0.5), max(extent - vec2f(0.5), vec2f(0.5)));
+	return textureSampleLevel(src, lin, at / vec2f(textureDimensions(src)), 0.0) * coverage;
+}
+
+fn spatial_sample_local(local: vec2f) -> vec4f {
+	let projected = spatial_device(local);
+	if projected.z <= 1e-6 {
+		return vec4f(0.0);
+	}
+	return spatial_sample(projected.xy);
+}
+
+fn analytic_lens(device: vec2f) -> vec4f {
+	let original = textureLoad(src, vec2i(device), 0);
+	let strength = fp.v[4].xyz;
+	let band = fp.v[4].w;
+	if all(strength == vec3f(0.0)) || band <= 0.0 {
+		return original;
+	}
+	let local = spatial_local(device);
+	if local.z <= 1e-6 {
+		return original;
+	}
+	let sample = shape_sample(u32(fp.n), local.xy);
+	if sample.z >= 0.0 || sample.z <= -band {
+		return original;
+	}
+	let depth = clamp(-sample.z / band, 0.0, 1.0);
+	// A compact rim profile, zero at both the boundary and the flat core.
+	// This is Stencil's public-math lens, not an Apple private glass shader.
+	let profile = 4.0 * depth * (1.0 - depth);
+	let direction = shape_unit(sample.xy) * profile;
+	let red = spatial_sample_local(local.xy + direction * strength.x);
+	let green = spatial_sample_local(local.xy + direction * strength.y);
+	let blue = spatial_sample_local(local.xy + direction * strength.z);
+	// A coherent alpha leaves equal/zero channel offsets an identity and
+	// bounds every premultiplied output channel, including transparent edges.
+	let alpha = max(red.a, max(green.a, blue.a));
+	return vec4f(red.r, green.g, blue.b, alpha);
+}
+
+fn ripple(device: vec2f) -> vec4f {
+	let original = textureLoad(src, vec2i(device), 0);
+	let speed = fp.v[7].z;
+	if speed <= 0.0 || fp.v[4].z <= 0.0 || fp.v[4].w == 0.0 {
+		return original;
+	}
+	let local = spatial_local(device);
+	if local.z <= 1e-6 {
+		return original;
+	}
+	let delta = local.xy - fp.v[4].xy;
+	let distance = length(delta);
+	let age = fp.v[4].z - distance / speed;
+	if age <= 0.0 || distance <= 1e-6 {
+		return original;
+	}
+	// Finite propagation and temporal decay from Apple's public WWDC24
+	// ripple sample; no private filter behavior is assumed.
+	let amount = fp.v[4].w * sin(fp.v[7].x * age) * exp(-max(fp.v[7].y, 0.0) * age);
+	return spatial_sample_local(local.xy + delta * (amount / distance));
+}
+
+fn variable_blur(device: vec2f) -> vec4f {
+	let original = textureLoad(src, vec2i(device), 0);
+	if fp.v[4].x <= 0.0 || any(fp.v[3].zw <= vec2f(0.0)) {
+		return original;
+	}
+	let local = spatial_local(device);
+	if local.z <= 1e-6 {
+		return original;
+	}
+	let uv = (local.xy - fp.v[3].xy) / fp.v[3].zw;
+	if any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) {
+		return original;
+	}
+	let mask = textureSampleLevel(aux, lin, uv, 0.0);
+	let amount = clamp(select(mask.a, mask.r, fp.v[4].y > 0.5), 0.0, 1.0);
+	let projected_axis = spatial_device(local.xy + fp.v[4].zw);
+	if projected_axis.z <= 1e-6 {
+		return original;
+	}
+	let axis_length = length(projected_axis.xy - device);
+	let sigma = fp.v[4].x * amount * axis_length;
+	if sigma <= 1e-4 || axis_length <= 1e-6 {
+		return original;
+	}
+	// Each pixel gets its own Gaussian support and weights. This is a
+	// separable spatially-varying approximation, never a fixed-blur crossfade.
+	let spacing = max(1.0, sigma * 0.25);
+	let radius = min(i32(ceil(3.0 * sigma / spacing)), 12);
+	let step = fp.v[4].zw * (spacing / axis_length);
+	var sum = vec4f(0.0);
+	var weights = 0.0;
+	for (var i = -radius; i <= radius; i++) {
+		let normalized = f32(i) * spacing / sigma;
+		let weight = exp(-0.5 * normalized * normalized);
+		sum += spatial_sample_local(local.xy + step * f32(i)) * weight;
+		weights += weight;
+	}
+	return sum / max(weights, 1e-6);
+}
+
+fn snapshot_warp(device: vec2f) -> vec4f {
+	let progress = clamp(fp.v[7].x, 0.0, 1.0);
+	if progress <= 0.0 {
+		return textureLoad(src, vec2i(device), 0);
+	}
+	if progress >= 1.0 || any(fp.v[3].zw <= vec2f(0.0)) {
+		return vec4f(0.0);
+	}
+	let bounds = fp.v[3];
+	let target = fp.v[4];
+	let local_position = spatial_local(device);
+	if local_position.z <= 1e-6 {
+		return vec4f(0.0);
+	}
+	let local = local_position.xy;
+	let top = mix(bounds.y, target.y, progress);
+	let height = max(mix(bounds.w, max(target.w, 0.0), progress), 1e-4);
+	let v = (local.y - top) / height;
+	// Bend toward the nearest end of the destination as the material
+	// narrows. The inverse map stays single-valued at every active time.
+	let target_above = target.y + target.w * 0.5 < bounds.y + bounds.w * 0.5;
+	let throat = smoothstep(0.0, 1.0, clamp(select(v, 1.0 - v, target_above), 0.0, 1.0));
+	let bend = clamp(progress + fp.v[7].y * sin(3.14159265 * progress) * (2.0 * throat - 1.0), 0.0, 1.0);
+	let left = mix(bounds.x, target.x, bend);
+	let width = max(mix(bounds.z, max(target.z, 0.0), bend), 1e-4);
+	let u = (local.x - left) / width;
+	let normalized = vec2f(u, v);
+	let dx = spatial_device(local + vec2f(1.0, 0.0));
+	let dy = spatial_device(local + vec2f(0.0, 1.0));
+	if dx.z <= 1e-6 || dy.z <= 1e-6 {
+		return vec4f(0.0);
+	}
+	let extent = vec2f(length(dx.xy - device) * width, length(dy.xy - device) * height);
+	let edge = clamp(min(normalized, vec2f(1.0) - normalized) * extent + vec2f(0.5), vec2f(0.0), vec2f(1.0));
+	let coverage = edge.x * edge.y;
+	if coverage <= 0.0 {
+		return vec4f(0.0);
+	}
+	let source = bounds.xy + normalized * bounds.zw;
+	return spatial_sample_local(source) * coverage;
+}
+
+fn snapshot_dissolve(device: vec2f) -> vec4f {
+	let progress = clamp(fp.v[4].x, 0.0, 1.0);
+	let original = textureLoad(src, vec2i(device), 0);
+	if progress <= 0.0 {
+		return original;
+	}
+	if progress >= 1.0 {
+		return vec4f(0.0);
+	}
+	// Seeded two-local-pixel grains stay attached to the snapshot under
+	// scrolling, transforms and high-DPI rasterization.
+	let local = spatial_local(device);
+	if local.z <= 1e-6 {
+		return original;
+	}
+	let cell = vec2i(floor(local.xy * 0.5));
+	let key = bitcast<u32>(cell.x) ^ melt_hash(bitcast<u32>(cell.y)) ^ bitcast<u32>(fp.n);
+	let noise = 0.035 + 0.93 * melt_unit(key);
+	return original * smoothstep(progress - 0.035, progress + 0.035, noise);
 }
 
 @fragment
@@ -205,6 +410,21 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 				return vec4f(0.0);
 			}
 			return textureLoad(src, vec2i(q.x, sy), 0);
+		}
+		case 10u: {
+			return analytic_lens(pos.xy);
+		}
+		case 11u: {
+			return ripple(pos.xy);
+		}
+		case 12u: {
+			return variable_blur(pos.xy);
+		}
+		case 13u: {
+			return snapshot_warp(pos.xy);
+		}
+		case 14u: {
+			return snapshot_dissolve(pos.xy);
 		}
 		default: {}
 	}
