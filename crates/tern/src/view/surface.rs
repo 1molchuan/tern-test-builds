@@ -28,8 +28,8 @@
 //! command block is one hit when its raw output's plain text holds it.
 //!
 //! World command (`surface-play`, see `world`): `surface-play
-//! "<file.jsonl>" [from <frame>] [until <frame>]` feeds a recording of a
-//! program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
+//! "<file.jsonl>" [from <frame>] [until <frame>] [paced [<times>]]` feeds a
+//! recording of a program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
 //! `{"t","dir","verb","params","body"}` per message; the `out`
 //! `o`/`t`/`f`/`x`/`b` messages are replayed, and a hand-written `osc`
 //! line, `{"dir":"out","verb":"osc","body":"2;Title"}`, is played as the
@@ -40,8 +40,15 @@
 //! starts after it (a second `surface-play` continuing the first). The pane
 //! answers a recording like a live program (acks, events, errors), so the
 //! first play restarts the pane as a stand-in `omp` that reads those
-//! answers and ignores them ([`StandIn`]).
+//! answers and ignores them ([`StandIn`]). Played at once, the whole range
+//! lands in one frame; `paced` plays it at its recorded pace instead
+//! (`<times>` faster, default 1) without holding up the script: each message
+//! goes into the pane the play started in when its time comes on the
+//! document clock ([`Plays`], [`pump`]), whichever pane has focus by then,
+//! so a recorded turn streams in while the script moves elsewhere.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::VecDeque;
 use std::{fmt, path::PathBuf};
 
 use serde_json::{Value, json};
@@ -771,9 +778,9 @@ fn node_text(node: &stencil_term::Node) -> String {
 
 // ---------------------------------------------------------------- play
 
-/// `surface-play "<file.jsonl>" [from <frame>] [until <frame>]` (see the
-/// module docs).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `surface-play "<file.jsonl>" [from <frame>] [until <frame>] [paced
+/// [<times>]]` (see the module docs).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Play {
 	/// The recording.
 	pub file:  PathBuf,
@@ -781,6 +788,8 @@ pub struct Play {
 	pub from:  Option<Mark>,
 	/// Stop after this frame.
 	pub until: Option<Mark>,
+	/// Play at the recorded pace, this many times faster; `None`: at once.
+	pub paced: Option<f64>,
 }
 
 /// A frame of a recording: `<seq>` (the first frame with that sequence
@@ -826,11 +835,18 @@ impl Play {
 	/// Parses the arguments after `surface-play`.
 	pub fn parse(words: &[&str], file: impl Fn(&str) -> PathBuf) -> Result<Self, String> {
 		const USAGE: &str = "surface-play takes a recording, then optionally from <frame> and until \
-		                     <frame> (<seq> or <sf>#<seq>)";
+		                     <frame> (<seq> or <sf>#<seq>), and paced [<times>]";
 		let (path, rest) = words.split_first().ok_or(USAGE)?;
-		let mut play = Self { file: file(path), from: None, until: None };
-		let mut rest = rest.iter();
+		let mut play = Self { file: file(path), from: None, until: None, paced: None };
+		let mut rest = rest.iter().peekable();
 		while let Some(&word) = rest.next() {
+			if word == "paced" {
+				let times = rest
+					.next_if(|w| w.parse::<f64>().is_ok())
+					.map_or(Some(1.0), |w| w.parse::<f64>().ok().filter(|t| t.is_finite() && *t > 0.0));
+				play.paced = Some(times.ok_or(USAGE)?);
+				continue;
+			}
 			let seq = rest.next().and_then(|s| Mark::parse(s)).ok_or(USAGE)?;
 			match word {
 				"from" => play.from = Some(seq),
@@ -841,13 +857,12 @@ impl Play {
 		Ok(play)
 	}
 
-	/// Feeds the recording into the focused pane ([`feed`]).
+	/// Feeds the recording into the focused pane: at once ([`feed`]), or
+	/// paced ([`Plays`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let text = std::fs::read_to_string(&self.file)
 			.map_err(|e| CommandError::Failed(format!("{}: {e}", self.file.display())))?;
-		let bytes =
-			replay(&text, self.from.as_ref(), self.until.as_ref()).map_err(CommandError::Failed)?;
 		let absent = app
 			.session
 			.focused()
@@ -857,42 +872,143 @@ impl Play {
 				"surface-play from <frame> continues a recording playing in the focused pane",
 			)));
 		}
-		feed(app, &bytes)
+		let messages =
+			messages(&text, self.from.as_ref(), self.until.as_ref()).map_err(CommandError::Failed)?;
+		let Some(times) = self.paced else {
+			return feed(
+				app,
+				&messages
+					.into_iter()
+					.flat_map(|(_, bytes)| bytes)
+					.collect::<Vec<_>>(),
+			);
+		};
+		let Some(pane) = listener(app)? else {
+			return Ok(Settle::Retry(listening));
+		};
+		if app.plays.playing.iter().any(|p| p.pane == pane) {
+			return Err(CommandError::Failed(String::from(
+				"a paced recording is still playing in the focused pane",
+			)));
+		}
+		let first = messages.first().map_or(0.0, |(t, _)| *t);
+		let queue = messages
+			.into_iter()
+			.map(|(t, bytes)| (t - first, bytes))
+			.collect();
+		app.plays
+			.playing
+			.push(Paced { pane, times, start: app.ui.now, queue });
+		pump(app);
+		Ok(Settle::NONE)
+	}
+}
+
+/// Recordings playing at their recorded pace (`surface-play … paced`), each
+/// into the pane it started in; [`pump`] feeds them on the document clock.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub struct Plays {
+	/// The recordings with messages still to feed.
+	playing: Vec<Paced>,
+	/// When the pending [`pump`] timer fires (document ms).
+	wake:    Option<f64>,
+}
+
+/// A recording playing at its pace ([`Plays`]).
+#[cfg(not(target_arch = "wasm32"))]
+struct Paced {
+	/// The pane it plays into.
+	pane:  u64,
+	/// How many times faster than recorded.
+	times: f64,
+	/// Document time (ms) its first message was due.
+	start: f64,
+	/// Messages not fed yet, in order: recorded ms after the first, bytes.
+	queue: VecDeque<(f64, Vec<u8>)>,
+}
+
+/// Feeds every paced recording's messages due by now into its pane (one
+/// whose pane closed stops), applies what they raised, and sets a timer for
+/// the next one due.
+#[cfg(not(target_arch = "wasm32"))]
+fn pump(app: &mut Tern) {
+	let now = app.ui.now;
+	let Tern { plays, session, .. } = app;
+	if plays.wake.is_some_and(|w| w <= now) {
+		plays.wake = None;
+	}
+	let mut fed = false;
+	let mut next: Option<f64> = None;
+	plays.playing.retain_mut(|play| {
+		let Some(term) = session.pane_mut(play.pane).and_then(|p| p.term.as_mut()) else {
+			return false;
+		};
+		let due = |at: f64| play.start + at / play.times;
+		while let Some((at, _)) = play.queue.front()
+			&& due(*at) <= now
+			&& let Some((_, bytes)) = play.queue.pop_front()
+		{
+			term.screen_mut().feed(&bytes);
+			fed = true;
+		}
+		let Some((at, _)) = play.queue.front() else {
+			return false;
+		};
+		let at = due(*at);
+		next = Some(next.map_or(at, |n: f64| n.min(at)));
+		true
+	});
+	if let Some(due) = next
+		&& plays.wake.is_none_or(|w| due < w)
+	{
+		plays.wake = Some(due);
+		app.ui.after(due - now, pump);
+	}
+	if fed {
+		// Fed bytes raise events (titles, surface changes) that only a poll
+		// applies, and the silent stand-in never wakes one.
+		app.poll();
 	}
 }
 
 /// Feeds `bytes` into the focused pane as if its program printed them, once
-/// the stand-in runs there: restarts the pane as the stand-in first (see
-/// [`StandIn`]) and runs again once it listens.
+/// the stand-in runs there ([`listener`]), then runs again once it listens.
 ///
 /// # Errors
 /// No pane has focus.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn feed(app: &mut Tern, bytes: &[u8]) -> Result<Settle<Tern>, CommandError> {
-	let id = app
-		.session
-		.focus_id()
-		.ok_or_else(|| CommandError::Failed(String::from("no pane has focus")))?;
-	let pane = app
-		.session
-		.pane_mut(id)
-		.ok_or_else(|| CommandError::Failed(String::from("no pane has focus")))?;
+	let Some(id) = listener(app)? else {
+		return Ok(Settle::Retry(listening));
+	};
+	if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+		term.screen_mut().feed(bytes);
+	}
+	// Fed bytes raise events (titles, surface changes) that only a poll
+	// applies, and the silent stand-in never wakes one.
+	app.session.poll();
+	app.render();
+	Ok(Settle::After(PLAYED_MS))
+}
+
+/// The focused pane once the stand-in listens there (see [`StandIn`]);
+/// `None` while it starts, restarting the pane as the stand-in first.
+///
+/// # Errors
+/// No pane has focus.
+#[cfg(not(target_arch = "wasm32"))]
+fn listener(app: &mut Tern) -> Result<Option<u64>, CommandError> {
+	let unfocused = || CommandError::Failed(String::from("no pane has focus"));
+	let id = app.session.focus_id().ok_or_else(unfocused)?;
+	let pane = app.session.pane_mut(id).ok_or_else(unfocused)?;
 	match StandIn::of(pane) {
-		StandIn::Listening => {
-			if let Some(term) = pane.term.as_mut() {
-				term.screen_mut().feed(bytes);
-			}
-			// Fed bytes raise events (titles, surface changes) that only a
-			// poll applies, and the silent stand-in never wakes one.
-			app.session.poll();
-			app.render();
-			Ok(Settle::After(PLAYED_MS))
-		},
-		StandIn::Starting => Ok(Settle::Retry(listening)),
+		StandIn::Listening => Ok(Some(id)),
+		StandIn::Starting => Ok(None),
 		StandIn::Absent => {
 			pane.command = Some(String::from(STAND_IN));
 			app.session.restart(id);
-			Ok(Settle::Retry(listening))
+			Ok(None)
 		},
 	}
 }
@@ -963,23 +1079,32 @@ impl fmt::Display for Play {
 		if let Some(until) = &self.until {
 			write!(f, " until {until}")?;
 		}
+		if let Some(times) = self.paced {
+			write!(f, " paced {times}")?;
+		}
 		Ok(())
 	}
 }
 
 /// The terminal-bound bytes of a recording's `out` `q`/`o`/`t`/`f`/`x`/`b`
-/// messages after frame `from` and through frame `until`, each as
-/// `ESC _ tsp;<verb>[;<params>];<body> ESC \`, chunked past [`CHUNK`], and
-/// its `osc` lines as `ESC ] <body> BEL`. A blob recorded as its size only
-/// (`<N base64 chars>`) is left out.
+/// messages after frame `from` and through frame `until`, one entry per
+/// message with its recorded time `t` (ms; a line without one keeps the
+/// previous line's): each as `ESC _ tsp;<verb>[;<params>];<body> ESC \`,
+/// chunked past [`CHUNK`], and its `osc` lines as `ESC ] <body> BEL`. A blob
+/// recorded as its size only (`<N base64 chars>`) is left out.
 ///
 /// # Errors
 /// A line that is not JSON.
 #[cfg(not(target_arch = "wasm32"))]
-fn replay(recording: &str, from: Option<&Mark>, until: Option<&Mark>) -> Result<Vec<u8>, String> {
-	let mut out = Vec::new();
+fn messages(
+	recording: &str,
+	from: Option<&Mark>,
+	until: Option<&Mark>,
+) -> Result<Vec<(f64, Vec<u8>)>, String> {
+	let mut played = Vec::new();
 	let mut started = from.is_none();
 	let mut chunks = 0u32;
+	let mut t = 0.0;
 	for (n, line) in recording
 		.lines()
 		.enumerate()
@@ -987,6 +1112,7 @@ fn replay(recording: &str, from: Option<&Mark>, until: Option<&Mark>) -> Result<
 	{
 		let message: Value =
 			serde_json::from_str(line).map_err(|e| format!("line {}: {e}", n + 1))?;
+		t = message.get("t").and_then(Value::as_f64).unwrap_or(t);
 		let verb = message
 			.get("verb")
 			.and_then(Value::as_str)
@@ -1002,11 +1128,13 @@ fn replay(recording: &str, from: Option<&Mark>, until: Option<&Mark>) -> Result<
 			started = frame && from.is_some_and(|m| m.is(&body));
 			continue;
 		}
+		let mut out = Vec::new();
 		if verb == "osc" {
 			if let Some(osc) = body.as_str() {
 				out.extend_from_slice(b"\x1b]");
 				out.extend_from_slice(osc.as_bytes());
 				out.push(0x07);
+				played.push((t, out));
 			}
 			continue;
 		}
@@ -1037,11 +1165,12 @@ fn replay(recording: &str, from: Option<&Mark>, until: Option<&Mark>) -> Result<
 				encode(&mut out, verb, &params, Some((&id, i + 1 < parts.len())), part);
 			}
 		}
+		played.push((t, out));
 		if frame && until.is_some_and(|m| m.is(&body)) {
 			break;
 		}
 	}
-	Ok(out)
+	Ok(played)
 }
 
 /// Appends one TSP message:
@@ -1083,6 +1212,18 @@ mod tests {
 {"t":6,"dir":"out","verb":"x","body":{"id":"s:1","keep":true}}
 "##;
 
+	/// The bytes `surface-play` feeds at once: every message's, in order.
+	fn replay(
+		recording: &str,
+		from: Option<&Mark>,
+		until: Option<&Mark>,
+	) -> Result<Vec<u8>, String> {
+		Ok(messages(recording, from, until)?
+			.into_iter()
+			.flat_map(|(_, bytes)| bytes)
+			.collect())
+	}
+
 	fn verbs(bytes: &[u8]) -> Vec<String> {
 		String::from_utf8_lossy(bytes)
 			.split("\x1b_tsp;")
@@ -1117,6 +1258,23 @@ mod tests {
 	}
 
 	#[test]
+	fn messages_keep_their_recorded_times() {
+		let times = |recording: &str| -> Vec<f64> {
+			messages(recording, None, None)
+				.expect("replays")
+				.into_iter()
+				.map(|(t, _)| t)
+				.collect()
+		};
+		// The `in` ack (t 2) and the size-only blob are not played.
+		assert_eq!(times(RECORDING), [1.0, 1.0, 3.0, 4.0, 5.0, 6.0]);
+		// A hand-written line without a time plays with the previous one.
+		let osc = r#"{"t":7,"dir":"out","verb":"osc","body":"2;omp"}
+{"dir":"out","verb":"f","body":{"sf":"s:1","s":3,"ops":[]}}"#;
+		assert_eq!(times(osc), [7.0, 7.0]);
+	}
+
+	#[test]
 	fn long_bodies_go_out_in_chunks_that_join_back() {
 		let text = "x".repeat(CHUNK * 2);
 		let line = json!({"dir": "out", "verb": "f", "body": {"sf": "s:1", "s": 1, "ops": [["text", "a", "append", text]]}});
@@ -1148,5 +1306,14 @@ mod tests {
 		assert_eq!(play.to_string(), "surface-play \"a.jsonl\" from 3 until s:2#9");
 		assert!(Play::parse(&["a.jsonl", "until"], file).is_err());
 		assert!(Play::parse(&[], file).is_err());
+		// `paced` takes an optional speed, before or after the bounds.
+		let paced = |words: &[&str]| Play::parse(words, file).map(|p| p.paced);
+		assert_eq!(paced(&["a.jsonl", "paced"]), Ok(Some(1.0)));
+		assert_eq!(paced(&["a.jsonl", "paced", "4", "from", "3"]), Ok(Some(4.0)));
+		assert_eq!(paced(&["a.jsonl", "until", "3", "paced", "0.5"]), Ok(Some(0.5)));
+		assert!(paced(&["a.jsonl", "paced", "0"]).is_err());
+		assert!(paced(&["a.jsonl", "paced", "-2"]).is_err());
+		let play = Play::parse(&["a.jsonl", "paced", "2", "until", "s:1#4"], file).expect("parses");
+		assert_eq!(play.to_string(), "surface-play \"a.jsonl\" until s:1#4 paced 2");
 	}
 }

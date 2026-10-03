@@ -300,6 +300,9 @@ pub struct Tern {
 	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
 	pub lightbox:       lightbox::Lightbox,
+	/// Recordings playing at their recorded pace (`surface-play … paced`).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub plays:          surface::Plays,
 	/// Scripts driving browser blocks' pages ([`automation`]).
 	pub automation:     automation::Automation,
 	/// `tern open --wait` commands of the programs this window runs.
@@ -408,6 +411,8 @@ impl Tern {
 			boards: board::Boards::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
+			#[cfg(not(target_arch = "wasm32"))]
+			plays: surface::Plays::default(),
 			automation: automation::Automation::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: open::Opens::default(),
