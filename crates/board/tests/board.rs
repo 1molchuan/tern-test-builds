@@ -1,6 +1,6 @@
 //! Reading, writing and editing task files as boards.
 
-use stencil_board::{Board, CardId, Date, History, Span};
+use stencil_board::{Board, CardId, Date, History, Meta, Span};
 
 const OBSIDIAN: &str = include_str!("fixtures/obsidian.md");
 const TODO: &str = include_str!("fixtures/todo.md");
@@ -367,6 +367,25 @@ fn history_undoes_and_redoes_with_the_same_ids() {
 	assert!(!history.can_redo());
 	assert!(history.undo(board.clone()).is_some());
 	assert!(history.undo(board).is_none());
+}
+
+#[test]
+fn board_api_metadata_replaces_fields_without_flattening_markdown() {
+	let text = "**Task** `#keep` [link](url) #old 📅 2026-01-01";
+	assert_eq!(
+		Meta::replace(text, Some(&["new".into()]), Some(None)),
+		"**Task** `#keep` [link](url) #new",
+	);
+	assert_eq!(Meta::replace("No change  ", None, None), "No change  ");
+	let due = Date::parse("2026-10-03").unwrap();
+	assert_eq!(
+		Meta::replace("Task #old @{2026-01-01}", None, Some(Some(due))),
+		"Task #old due:2026-10-03",
+	);
+	assert_eq!(
+		Meta::replace("Task ``#not-a-token` #replace", Some(&[]), None),
+		"Task ``#not-a-token`",
+	);
 }
 
 #[test]

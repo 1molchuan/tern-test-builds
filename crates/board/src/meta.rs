@@ -30,6 +30,65 @@ pub enum Span {
 	},
 }
 
+impl Meta {
+	/// Replaces supplied tag and due fields, preserving other text and inline Markdown.
+	pub fn replace(text: &str, tags: Option<&[String]>, due: Option<Option<Date>>) -> String {
+		if tags.is_none() && due.is_none() {
+			return text.to_string();
+		}
+		let mut out = String::with_capacity(text.len());
+		let mut i = 0;
+		while i < text.len() {
+			let inline = match text.as_bytes()[i] {
+				b'`' => code(text, i),
+				b'[' => link(text, i),
+				_ => None,
+			};
+			if let Some((_, end)) = inline {
+				out.push_str(&text[i..end]);
+				i = end;
+				continue;
+			}
+			if text.as_bytes()[i] == b'`' {
+				let len = text[i..].bytes().take_while(|&b| b == b'`').count();
+				out.push_str(&text[i..i + len]);
+				i += len;
+				continue;
+			}
+			if (i == 0 || text[..i].chars().next_back().is_some_and(char::is_whitespace))
+				&& let Some(after) = token(&text[i..], &mut Meta::default())
+			{
+				let tag = text[i..].starts_with('#');
+				let end = text.len() - after.len();
+				if (tag && tags.is_some()) || (!tag && due.is_some()) {
+					i = end;
+					continue;
+				}
+			}
+			let c = text[i..].chars().next().expect("character boundary");
+			out.push(c);
+			i += c.len_utf8();
+		}
+		out.truncate(out.trim_end().len());
+		if let Some(tags) = tags {
+			for tag in tags {
+				if !out.is_empty() {
+					out.push(' ');
+				}
+				out.push('#');
+				out.push_str(tag);
+			}
+		}
+		if let Some(Some(due)) = due {
+			if !out.is_empty() {
+				out.push(' ');
+			}
+			out.push_str(&format!("due:{due}"));
+		}
+		out
+	}
+}
+
 /// Reads a card's text.
 pub fn parse(text: &str) -> Meta {
 	let mut meta = Meta::default();
