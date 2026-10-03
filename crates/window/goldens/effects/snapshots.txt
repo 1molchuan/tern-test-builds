@@ -36,17 +36,18 @@ shot snapshot-poof-mid
 fx-snapshot mirror
 wait 32
 fx-assert source
-fx-assert mirror
+# Mirror resources are materialized by paint, not by advancing time.
 shot snapshot-mirror
+fx-assert mirror
 wait 200
 fx-assert mirror
 shot snapshot-mirror-retained
 # The amber Sibling must never be baked into the moved/mirrored source.
 fx-cancel
 wait 16
+shot snapshot-released
 fx-assert released
 fx-assert idle
-shot snapshot-released
 # Cancel before the capture paints: no stale source-removing callback.
 fx-reset
 fx-capture-cancel

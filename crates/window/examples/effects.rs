@@ -702,14 +702,23 @@ impl Gallery {
 }
 /// Fixed scenario/control commands; failed assertions stop the native runner.
 pub enum World {
+	/// Starts the named CSS-authored effect family.
 	Start(String),
+	/// Retargets the current shape and motion toward their opposite state.
 	Reverse,
+	/// Cancels active effects and releases their transient state.
 	Cancel,
+	/// Releases a subtree capture before its next paint.
 	CancelCapture,
+	/// Restores the gallery's initial content and styling.
 	Reset,
+	/// Seeks running effects to elapsed document milliseconds.
 	Seek(f64),
+	/// Captures and plays the named CSS-described snapshot transition.
 	Snapshot(String),
+	/// Drives the caret field's focus, content or timing.
 	Caret(String),
+	/// Checks a named observable gallery-state invariant.
 	Assert(String),
 }
 impl WorldCommand for World {
@@ -817,7 +826,7 @@ impl WorldCommand for World {
 					_ => unreachable!(),
 				};
 				if !ok {
-					return Err(CommandError::Stop(format!("fx-assert {s}: {}", a.state())));
+					return Err(CommandError::Failed(format!("fx-assert {s}: {}", a.state())));
 				}
 			},
 		}

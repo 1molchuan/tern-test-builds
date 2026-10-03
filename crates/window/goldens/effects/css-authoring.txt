@@ -3,25 +3,25 @@
 fx-reset
 wait 32
 freeze-anims
-click #shape-toggle
+click "#shape-toggle"
 motion-at 180
 shot css-shape-topology-mid
-click #colors-start
+click "#colors-start"
 motion-at 450
 shot css-color-field-mesh-perimeter
-click #glyph-reveal
+click "#glyph-reveal"
 motion-at 160
 shot css-glyph-reveal
-click #glyph-morph
+click "#glyph-morph"
 motion-at 160
 shot css-glyph-morph
-click #glyph-roll
+click "#glyph-roll"
 motion-at 150
 shot css-numeric-roll
-click #ripple-start
+click "#ripple-start"
 motion-at 220
 shot css-ripple
-click #particles-start
+click "#particles-start"
 motion-at 250
 shot css-particles
 fx-cancel

@@ -24,6 +24,7 @@ key Enter
 wait 60
 shot keyboard-activated
 key Escape
-wait 16
+# Include the button's ordinary 150ms release feedback before checking idle.
+wait 180
 fx-assert idle
 shot keyboard-cancelled
