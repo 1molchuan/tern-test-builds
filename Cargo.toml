@@ -639,11 +639,16 @@ too_many_lines = "allow"     # Arbitrary limits don't account for necessary comp
 # incremental rebuilds fast while cutting most of the opt-level 0 overhead, and
 # skipping DWARF shrinks objects and link time. Panic messages keep file:line
 # (those come from `Location`, not DWARF); backtraces show symbols only. Use
-# `release-profiling` when you need line info in a profiler. No LTO. Mirrored in
+# `release-profiling` when you need line info in a profiler. No LTO: above
+# opt-level 0 rustc otherwise runs ThinLTO across a crate's codegen units, and
+# an incremental build reruns it over all of them for a one-line edit (20 of
+# 32 s rebuilding stencil-tern; 7.5 s in total without it). The flag, not
+# `lto = "off"`, which would reach dependencies too. Mirrored in
 # .cargo/config.toml so user-global [profile.dev] config cannot override it.
 [profile.dev]
 opt-level = 1
 debug = false
+rustflags = ["-Clto=off"]
 
 # Dependencies are optimized at opt-level 3 in every profile: the edit loop
 # renders and inspects frames, and wgpu/naga and the rest of the render path
@@ -651,10 +656,12 @@ debug = false
 # proc-macros and their deps, which the built-in `build-override` would
 # otherwise compile at opt-level 0 (in release, a second copy of every crate
 # shared between build and runtime). Custom profiles inherit it from `release`.
+# They keep rustc's ThinLTO across their codegen units: built once, run hot.
 # Mirrored in .cargo/config.toml.
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+rustflags = []
 
 # Broad framework bindings: defer codegen to the few items we actually call.
 [profile.dev.package.objc2-app-kit]

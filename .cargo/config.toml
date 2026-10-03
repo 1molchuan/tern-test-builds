@@ -36,7 +36,8 @@ embed-metadata = false
 # Enables the `hint-mostly-unused` profile key: a broad API crate (objc2
 # framework bindings) defers codegen to the consumers that actually call it.
 profile-hint-mostly-unused = true
-# Enables the `rustflags` and `trim-paths` profile keys ([profile.ci]).
+# Enables the `rustflags` and `trim-paths` profile keys ([profile.dev],
+# [profile.ci]).
 profile-rustflags = true
 trim-paths = true
 # Enables `build.fingerprint = "content"` above.
@@ -56,10 +57,12 @@ feature-unification = "workspace"
 [profile.dev]
 opt-level = 1
 debug = false
+rustflags = ["-Clto=off"]
 
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+rustflags = []
 [profile.release]
 debug = false
 split-debuginfo = "off"
