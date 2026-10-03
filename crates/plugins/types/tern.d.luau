@@ -799,14 +799,14 @@ declare tern: {
 		window_title: (fn: (win: WindowInfo) -> string?) -> (),
 		--- Window only: status line segments for the focused pane; nil adds none.
 		status: (fn: (pane: PaneInfo) -> { StatusSegment }?) -> (),
-	},
-
 		--- Window only: drops this window's cached formatter results and redraws its tabs, status line and title on
 		--- the next frame, so answers that depend on more than their input (a clock, a file, a process result) show.
 		--- Call it from a timer, event or command, not from a formatter (that raises an error).
 		refresh: () -> (),
 	--- Window only: installs global CSS as sheet `plugin:local:<id>:<name>`, replacing an earlier one of that name.
 	--- Plugin blocks carry `data-surface="plugin.<plugin>.<block>"` on `.sf-main`/`.sf-dock`/`.sf-layer`; lens blocks
+	},
+
 	--- are `.sf-block[data-role='lens.plugin.<plugin>.<lens>']`. The web tab runs no window entry, so `tern.css`
 	--- sheets don't reach it; manifest `styles` do.
 	css: (name: string, source: string) -> (),
