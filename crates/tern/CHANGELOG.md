@@ -26,6 +26,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Optimized UI responsiveness and rendering efficiency by introducing a multi-pass layout 'fit' lifecycle
+- Added 'flushes' metric to performance diagnostics to track layout pass frequency during high-load scenarios
 - Simplified function paths in profiler views by removing redundant module prefixes
 - Improved flame graph color-coding by crate/namespace family
 - Refined zoom logic to prioritize local context within the current view

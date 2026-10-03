@@ -1245,7 +1245,6 @@ pub fn sync(app: &mut Tern) {
 	let studio = app.session.settings.layout == crate::settings::Layout::Studio;
 	// Whether a tree pane wears its header (Preferences › Panes).
 	let headed = app.session.settings.pane_headers.shows(multi);
-	let mut asks = Vec::new();
 	let shown = super::surface::Cx::of(app, true);
 	let mut unfloated = Vec::new();
 	let Tern { ui, session, stage, pip, .. } = app;
@@ -1302,18 +1301,15 @@ pub fn sync(app: &mut Tern) {
 			web_view.show(ui, web);
 		}
 		// An exited program's transcript draws once more, its surfaces
-		// closed.
-		let ended = pane.term.is_none();
+		// closed. The grid fits its element once the frame is laid out
+		// ([`fit`]).
 		if let Some(grid) = view.body.grid_mut() {
 			grid.set_options(ui, grid_options);
 			grid.set_font(font);
 			let caption = pane.label();
 			let me = super::surface::PaneCx { id: view.id, focused: on, caption: &caption };
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
-				if !ended {
-					grid.fit(ui, term);
-				}
-				super::surface::draw(ui, grid, &mut view.surfaces, term, &me, &shown, &mut asks);
+				super::surface::sync(ui, grid, &mut view.surfaces, term, &me, &shown);
 			}
 		}
 		let float = session_pip.then_some(pip.expanded_is(me));
@@ -1333,7 +1329,6 @@ pub fn sync(app: &mut Tern) {
 			ui.after(BELL_MS, move |app: &mut Tern| app.ui.remove_class(root, "bell"));
 		}
 	}
-	super::surface::answer(app, asks);
 	super::file::sync(app);
 	super::procs::sync(app);
 	super::screen::sync(app);
@@ -2143,8 +2138,45 @@ pub fn focus_grid(app: &mut Tern) {
 	}
 }
 
-/// Follows pane resizes and blinks the focused cursor; returns whether
-/// frames are needed.
+/// The fits of a frame, once it is laid out ([`stencil_window::Doc::fit`]):
+/// every visible pane's views and grid ([`super::surface::fit`]); the tab
+/// bar shows a grid size that changed in the same frame.
+pub fn fit(app: &mut Tern) {
+	let _span = tracing::trace_span!("stage_fit").entered();
+	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
+	let focus = app.session.tab().map(|t| t.focus);
+	let shown = super::surface::Cx::of(app, true);
+	let mut asks = Vec::new();
+	let mut resized = false;
+	let Tern { ui, session, stage, .. } = app;
+	for view in &mut stage.panes {
+		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
+			continue;
+		};
+		let Some(pane) = session.pane_mut(view.id) else {
+			continue;
+		};
+		let live = pane.term.is_some();
+		let caption = pane.label();
+		let me = super::surface::PaneCx {
+			id:      view.id,
+			focused: focus == Some(view.id),
+			caption: &caption,
+		};
+		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
+			resized |=
+				super::surface::fit(ui, grid, &mut view.surfaces, term, &me, &shown, live, &mut asks);
+		}
+	}
+	super::surface::answer(app, asks);
+	if resized {
+		super::tabbar::sync(app);
+	}
+}
+
+/// Makes room for panes at their floor, steps the grids (blinks, glides,
+/// echo predictions) and syncs the visible panes' surface views; returns
+/// whether frames are needed.
 pub fn tick(app: &mut Tern) -> bool {
 	let _span = tracing::trace_span!("stage_tick").entered();
 	// The stage shrank (or the font grew) under panes at their floor: the
@@ -2156,7 +2188,6 @@ pub fn tick(app: &mut Tern) -> bool {
 	let focus = app.session.tab().map(|t| t.focus);
 	let window = app.session.window_focused;
 	let shown = super::surface::Cx::of(app, true);
-	let mut asks = Vec::new();
 	let Tern { ui, session, stage, .. } = app;
 	let mut frames = false;
 	for view in &mut stage.panes {
@@ -2189,12 +2220,10 @@ pub fn tick(app: &mut Tern) -> bool {
 				caption: &caption,
 			};
 			if let Some(term) = pane.term.as_mut() {
-				frames |=
-					super::surface::tick(ui, grid, &mut view.surfaces, term, &me, &shown, &mut asks);
+				frames |= super::surface::tick(ui, grid, &mut view.surfaces, term, &me, &shown);
 			}
 		}
 	}
-	super::surface::answer(app, asks);
 	frames |= super::file::tick(app, &visible, window);
 	super::procs::fit(app);
 	super::board::fit(app);

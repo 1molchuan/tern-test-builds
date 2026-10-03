@@ -944,7 +944,9 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	ui.toggle_class(card.node, "alert", key.alert.is_some());
 	ui.set_style(
 		card.thumb,
-		InlineStyle::new().with(P::Width, width).with(P::Height, width * sh / sw.max(1.0)),
+		InlineStyle::new()
+			.with(P::Width, width)
+			.with(P::Height, width * sh / sw.max(1.0)),
 	);
 	ui.set_style(
 		card.scene,
@@ -1101,7 +1103,8 @@ fn draw_thumbnails(app: &mut Tern) {
 			let caption = pane.label();
 			let me = super::surface::PaneCx { id, focused: focus.contains(&id), caption: &caption };
 			if let Some(term) = pane.term.as_mut() {
-				super::surface::draw(ui, grid, views, term, &me, &cx, &mut asks);
+				super::surface::sync(ui, grid, views, term, &me, &cx);
+				super::surface::fit(ui, grid, views, term, &me, &cx, false, &mut asks);
 			}
 		}
 	}
@@ -1176,10 +1179,7 @@ fn apply(app: &mut Tern) {
 		let (kx, ky) = (sx + (1.0 - sx) * t, sy + (1.0 - sy) * t);
 		ui.style(stage)
 			.set(P::Transform, vec![TransformFn::translate(tx, ty), TransformFn::Scale(kx, ky, 1.0)])
-			.set(
-				P::TransformOrigin,
-				Value::Position(Position { x: Length::ZERO, y: Length::ZERO }),
-			)
+			.set(P::TransformOrigin, Value::Position(Position { x: Length::ZERO, y: Length::ZERO }))
 			.set(P::Opacity, 1.0)
 			.set(P::ZIndex, 31);
 		ui.style(root).set(P::Opacity, 1.0 - t);
@@ -1210,10 +1210,10 @@ fn apply(app: &mut Tern) {
 		.set(P::Opacity, (peek - deep * 1.6).clamp(0.0, 1.0));
 	let scale = 0.94 + 0.06 * deep;
 	ui.style(mc)
-		.set(
-			P::Transform,
-			vec![TransformFn::translate_y((1.0 - deep) * -28.0), TransformFn::scale(scale)],
-		)
+		.set(P::Transform, vec![
+			TransformFn::translate_y((1.0 - deep) * -28.0),
+			TransformFn::scale(scale),
+		])
 		.set(P::Opacity, (deep * 1.4 - 0.2).clamp(0.0, 1.0));
 }
 

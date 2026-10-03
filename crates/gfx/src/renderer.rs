@@ -111,7 +111,8 @@ pub struct Target {
 #[derive(Debug)]
 pub struct CacheEntry {
 	pub target:  Target,
-	/// Texel rect `[x0, y0, w, h]` of the raster (before minification).
+	/// Texel rect `[x0, y0, w, h]` of the raster (before minification),
+	/// relative to the texel the layer's anchor falls in.
 	pub rect:    [i64; 4],
 	pub scale:   f32,
 	pub offset:  [f32; 2],
@@ -123,8 +124,15 @@ pub struct CacheEntry {
 	pub created: u64,
 	/// Last frame that sampled it.
 	pub used:    u64,
-	/// What was drawn into it: `(bounds, hash)` per item, in its local px.
+	/// Its passes run in planning order (it was planned outside every
+	/// see-through surface), so later layers of the frame it was rendered
+	/// in may sample it too.
+	pub ordered: bool,
+	/// What was drawn into it: `(bounds, hash)` per item, in its local px
+	/// relative to the texel its anchor falls in.
 	pub items:   Vec<(crate::Rect, u64)>,
+	/// Cache entries of the layers nested in it: kept while it is reused.
+	pub nested:  Vec<u64>,
 }
 
 /// A cached backdrop-filter result: a slot of a backdrop atlas.
@@ -213,43 +221,71 @@ impl FreeImages {
 	}
 }
 
-/// A growable GPU buffer.
-#[derive(Debug)]
-struct Buf {
-	raw:   wgpu::Buffer,
-	cap:   u64,
-	usage: wgpu::BufferUsages,
-	label: &'static str,
+/// Regions of a [`FrameBuf`], in buffer order: the arrays every frame
+/// rewrites, the largest (primitives) last.
+#[derive(Copy, Clone, Debug)]
+enum Region {
+	/// Pass globals, one [`SLOT`] each (dynamic uniform offsets).
+	Globals,
+	/// Filter params, one [`SLOT`] each (dynamic uniform offsets).
+	FParams,
+	/// Layer and backdrop composites.
+	Comps,
+	/// Clip, paint and mask rows.
+	Data,
+	/// Primitive instances.
+	Prims,
 }
 
-impl Buf {
-	fn new(device: &wgpu::Device, label: &'static str, cap: u64, usage: wgpu::BufferUsages) -> Self {
-		let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-			label:              Some(label),
-			size:               cap,
-			usage:              usage | wgpu::BufferUsages::COPY_DST,
+/// One GPU buffer holding a frame's per-frame arrays in fixed regions
+/// ([`Region`]), so a frame uploads them with a single staged copy. Each
+/// region's capacity is a power of two of at least [`SLOT`] bytes (keeping
+/// every region offset aligned for uniform and storage bindings); a region
+/// outgrowing it replaces the buffer.
+#[derive(Debug)]
+struct FrameBuf {
+	raw:  wgpu::Buffer,
+	/// Byte capacity per region, indexed by [`Region`].
+	caps: [u64; 5],
+}
+
+impl FrameBuf {
+	fn new(device: &wgpu::Device, caps: [u64; 5]) -> Self {
+		let raw = device.create_buffer(&wgpu::BufferDescriptor {
+			label:              Some("stencil frame data"),
+			size:               caps.iter().sum(),
+			usage:              wgpu::BufferUsages::STORAGE
+				| wgpu::BufferUsages::UNIFORM
+				| wgpu::BufferUsages::COPY_DST,
 			mapped_at_creation: false,
 		});
-		Self { raw: buffer, cap, usage, label }
+		Self { raw, caps }
 	}
 
-	/// Grows to hold `bytes`; true when the buffer was replaced.
-	fn ensure(&mut self, device: &wgpu::Device, bytes: u64) -> bool {
-		if bytes <= self.cap {
+	/// Byte offset of `region`.
+	fn offset(&self, region: Region) -> u64 {
+		self.caps[..region as usize].iter().sum()
+	}
+
+	/// Grows the regions to hold `sizes` bytes each; true when the buffer
+	/// was replaced (its bind groups must be rebuilt).
+	fn ensure(&mut self, device: &wgpu::Device, sizes: [u64; 5]) -> bool {
+		if sizes.iter().zip(&self.caps).all(|(s, c)| s <= c) {
 			return false;
 		}
-		tracing::debug!(buffer = self.label, from = self.cap, bytes, "growing a gpu buffer");
-		*self = Self::new(device, self.label, bytes.next_power_of_two(), self.usage);
+		let caps = std::array::from_fn(|i| self.caps[i].max(sizes[i].next_power_of_two()));
+		tracing::debug!(from = ?self.caps, to = ?caps, "growing the frame buffer");
+		*self = Self::new(device, caps);
 		true
 	}
 
-	/// Records a copy of `bytes` (staged in `belt`) to the buffer's start.
-	fn stage(&self, belt: &mut StagingBelt, encoder: &mut wgpu::CommandEncoder, bytes: &[u8]) {
-		if let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) {
-			belt
-				.write_buffer(encoder, &self.raw, 0, size)
-				.copy_from_slice(bytes);
-		}
+	/// `size` bytes of `region` (its whole capacity when `None`).
+	fn binding(&self, region: Region, size: Option<u64>) -> wgpu::BindingResource<'_> {
+		wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+			buffer: &self.raw,
+			offset: self.offset(region),
+			size:   wgpu::BufferSize::new(size.unwrap_or(self.caps[region as usize])),
+		})
 	}
 }
 
@@ -342,11 +378,8 @@ pub struct Renderer {
 	pub(crate) chain: Vec<crate::plan::ChainSurf>,
 	/// Reused, mapped staging memory for each frame's buffer uploads.
 	belt: StagingBelt,
-	prim_buf: Buf,
-	comp_buf: Buf,
-	data_buf: Buf,
-	globals_buf: Buf,
-	fparams_buf: Buf,
+	/// This frame's instances, data and uniforms on the GPU.
+	frame_buf: FrameBuf,
 	main_bind: wgpu::BindGroup,
 	filter_bind: wgpu::BindGroup,
 	/// CPU phases of the last [`Renderer::render`].
@@ -374,6 +407,8 @@ pub struct Renderer {
 	pub(crate) root_reads: Vec<crate::Rect>,
 	/// Drawn items per surface of `chain`: `(logical bounds, hash)`.
 	pub(crate) items: Vec<Vec<(crate::Rect, u64)>>,
+	/// Per surface of `chain`: cache entries its nested layers composite.
+	pub(crate) nested: Vec<Vec<u64>>,
 	/// Content hashes of the scene being planned.
 	pub(crate) hashes: crate::damage::SceneHashes,
 	/// Filter params of the frame's damage clear (the clear color).
@@ -808,23 +843,15 @@ impl Renderer {
 		let pipes = Pipelines::new(device);
 		let atlas = Atlas::new(device, geometry);
 		let dummy = create_target(device, &pipes.tex_layout, 1, 1);
-		let storage = wgpu::BufferUsages::STORAGE;
-		let uniform = wgpu::BufferUsages::UNIFORM;
-		let prim_buf = Buf::new(device, "stencil prims", 1024 * size_of::<Prim>() as u64, storage);
-		let comp_buf = Buf::new(device, "stencil comps", 64 * size_of::<Comp>() as u64, storage);
-		let data_buf = Buf::new(device, "stencil data", 4096 * 16, storage);
-		let globals_buf = Buf::new(device, "stencil globals", 16 * SLOT, uniform);
-		let fparams_buf = Buf::new(device, "stencil filter params", 32 * SLOT, uniform);
-		let main_bind = Self::make_main_bind(
-			device,
-			&pipes,
-			&atlas,
-			&prim_buf,
-			&comp_buf,
-			&data_buf,
-			&globals_buf,
-		);
-		let filter_bind = Self::make_filter_bind(device, &pipes, &fparams_buf);
+		let frame_buf = FrameBuf::new(device, [
+			16 * SLOT,
+			32 * SLOT,
+			(64 * size_of::<Comp>() as u64).next_power_of_two(),
+			4096 * 16,
+			(1024 * size_of::<Prim>() as u64).next_power_of_two(),
+		]);
+		let main_bind = Self::make_main_bind(device, &pipes, &atlas, &frame_buf);
+		let filter_bind = Self::make_filter_bind(device, &pipes, &frame_buf);
 		Self {
 			pipes,
 			atlas,
@@ -848,11 +875,7 @@ impl Renderer {
 			hold: 0,
 			chain: Vec::new(),
 			belt: StagingBelt::new(device.clone(), BELT_CHUNK),
-			prim_buf,
-			comp_buf,
-			data_buf,
-			globals_buf,
-			fparams_buf,
+			frame_buf,
 			main_bind,
 			filter_bind,
 			timings: crate::FrameTimings::default(),
@@ -867,6 +890,7 @@ impl Renderer {
 			redraw: None,
 			root_reads: Vec::new(),
 			items: Vec::new(),
+			nested: Vec::new(),
 			hashes: crate::damage::SceneHashes::default(),
 			clear_params: 0,
 			read_mid: Vec::new(),
@@ -956,10 +980,7 @@ impl Renderer {
 		device: &wgpu::Device,
 		pipes: &Pipelines,
 		atlas: &Atlas,
-		prims: &Buf,
-		comps: &Buf,
-		data: &Buf,
-		globals: &Buf,
+		buf: &FrameBuf,
 	) -> wgpu::BindGroup {
 		device.create_bind_group(&wgpu::BindGroupDescriptor {
 			label:   Some("stencil main"),
@@ -967,15 +988,11 @@ impl Renderer {
 			entries: &[
 				wgpu::BindGroupEntry {
 					binding:  0,
-					resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-						buffer: &globals.raw,
-						offset: 0,
-						size:   wgpu::BufferSize::new(size_of::<Globals>() as u64),
-					}),
+					resource: buf.binding(Region::Globals, Some(size_of::<Globals>() as u64)),
 				},
-				wgpu::BindGroupEntry { binding: 1, resource: prims.raw.as_entire_binding() },
-				wgpu::BindGroupEntry { binding: 2, resource: comps.raw.as_entire_binding() },
-				wgpu::BindGroupEntry { binding: 3, resource: data.raw.as_entire_binding() },
+				wgpu::BindGroupEntry { binding: 1, resource: buf.binding(Region::Prims, None) },
+				wgpu::BindGroupEntry { binding: 2, resource: buf.binding(Region::Comps, None) },
+				wgpu::BindGroupEntry { binding: 3, resource: buf.binding(Region::Data, None) },
 				wgpu::BindGroupEntry {
 					binding:  4,
 					resource: wgpu::BindingResource::TextureView(atlas.mono_view()),
@@ -992,18 +1009,18 @@ impl Renderer {
 		})
 	}
 
-	fn make_filter_bind(device: &wgpu::Device, pipes: &Pipelines, fparams: &Buf) -> wgpu::BindGroup {
+	fn make_filter_bind(
+		device: &wgpu::Device,
+		pipes: &Pipelines,
+		buf: &FrameBuf,
+	) -> wgpu::BindGroup {
 		device.create_bind_group(&wgpu::BindGroupDescriptor {
 			label:   Some("stencil filter"),
 			layout:  &pipes.filter_g0,
 			entries: &[
 				wgpu::BindGroupEntry {
 					binding:  0,
-					resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-						buffer: &fparams.raw,
-						offset: 0,
-						size:   wgpu::BufferSize::new(SLOT),
-					}),
+					resource: buf.binding(Region::FParams, Some(SLOT)),
 				},
 				wgpu::BindGroupEntry {
 					binding:  1,
@@ -1555,20 +1572,32 @@ impl Renderer {
 			.max(v.min(self.max_dim))
 	}
 
+	/// Index of the free pool target that best fits a `bw x bh` bucket among
+	/// those `usable` allows: the smallest covering it with at most twice its
+	/// area, so content of a new size reuses a target instead of creating one.
+	fn best_fit(&self, bw: u32, bh: u32, usable: impl Fn(&Target) -> bool) -> Option<usize> {
+		let area = |t: &Target| u64::from(t.w) * u64::from(t.h);
+		let most = 2 * u64::from(bw) * u64::from(bh);
+		self
+			.pool
+			.iter()
+			.enumerate()
+			.filter_map(|(i, slot)| slot.as_ref().map(|t| (i, t)))
+			.filter(|(_, t)| !t.busy && t.w >= bw && t.h >= bh && area(t) <= most && usable(t))
+			.min_by_key(|(_, t)| area(t))
+			.map(|(i, _)| i)
+	}
+
 	/// Pool index of a free target at least `w x h` (64 px buckets).
 	pub(crate) fn acquire(&mut self, device: &wgpu::Device, w: u32, h: u32) -> usize {
 		let (bw, bh) = (self.bucket(w), self.bucket(h));
 		let frame = self.frame;
-		for (i, slot) in self.pool.iter_mut().enumerate() {
-			if let Some(t) = slot
-				&& !t.busy
-				&& t.w == bw
-				&& t.h == bh
-			{
-				t.busy = true;
-				t.last_used = frame;
-				return i;
-			}
+		if let Some(i) = self.best_fit(bw, bh, |_| true)
+			&& let Some(t) = &mut self.pool[i]
+		{
+			t.busy = true;
+			t.last_used = frame;
+			return i;
 		}
 		let mut t = create_target(device, &self.pipes.tex_layout, bw, bh);
 		self.timings.created += 1;
@@ -1585,13 +1614,9 @@ impl Renderer {
 	pub(crate) fn take_target(&mut self, device: &wgpu::Device, w: u32, h: u32) -> Target {
 		let (bw, bh) = (self.bucket(w), self.bucket(h));
 		let frame = self.frame;
-		let free = self.pool.iter_mut().find_map(|slot| {
-			slot
-				.as_ref()
-				.is_some_and(|t| !t.busy && t.last_used < frame && t.w == bw && t.h == bh)
-				.then(|| slot.take())
-				.flatten()
-		});
+		let free = self
+			.best_fit(bw, bh, |t| t.last_used < frame)
+			.and_then(|i| self.pool[i].take());
 		let mut t = free.unwrap_or_else(|| {
 			self.timings.created += 1;
 			create_target(device, &self.pipes.tex_layout, bw, bh)
@@ -1785,9 +1810,9 @@ impl Renderer {
 	}
 
 	/// Stages this frame's instances, data and uniforms in the reused
-	/// staging belt and records their copies at the start of `encoder`,
-	/// growing buffers as needed. (`Queue::write_buffer` would allocate a
-	/// fresh staging buffer per call and frame.)
+	/// staging belt and records their single copy into the frame buffer at
+	/// the start of `encoder`, growing it as needed. (`Queue::write_buffer`
+	/// would allocate a fresh staging buffer per call and frame.)
 	fn upload(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
 		let _span = tracing::trace_span!("upload", prims = self.prims.len()).entered();
 		let device = &gpu.device;
@@ -1806,44 +1831,46 @@ impl Renderer {
 		if self.fparams.is_empty() {
 			self.fparams.push(FParams::new(fmode::COPY));
 		}
-		let globals_len = self.globals.len() as u64 * SLOT;
-		let prims: &[u8] = bytemuck::cast_slice(&self.prims);
+		let fparams: &[u8] = bytemuck::cast_slice(&self.fparams);
 		let comps: &[u8] = bytemuck::cast_slice(&self.comps);
 		let data: &[u8] = bytemuck::cast_slice(&self.data);
-		let fparams: &[u8] = bytemuck::cast_slice(&self.fparams);
-		let mut main_dirty = self.prim_buf.ensure(device, prims.len() as u64);
-		main_dirty |= self.comp_buf.ensure(device, comps.len() as u64);
-		main_dirty |= self.data_buf.ensure(device, data.len() as u64);
-		main_dirty |= self.globals_buf.ensure(device, globals_len);
-		if main_dirty {
-			self.main_bind = Self::make_main_bind(
-				device,
-				&self.pipes,
-				&self.atlas,
-				&self.prim_buf,
-				&self.comp_buf,
-				&self.data_buf,
-				&self.globals_buf,
-			);
+		let prims: &[u8] = bytemuck::cast_slice(&self.prims);
+		let sizes = [
+			self.globals.len() as u64 * SLOT,
+			fparams.len() as u64,
+			comps.len() as u64,
+			data.len() as u64,
+			prims.len() as u64,
+		];
+		let buf = &mut self.frame_buf;
+		if buf.ensure(device, sizes) {
+			self.main_bind = Self::make_main_bind(device, &self.pipes, &self.atlas, buf);
+			self.filter_bind = Self::make_filter_bind(device, &self.pipes, buf);
 		}
-		if self.fparams_buf.ensure(device, fparams.len() as u64) {
-			self.filter_bind = Self::make_filter_bind(device, &self.pipes, &self.fparams_buf);
+		// One copy up to the end of the primitives: the unused tails of the
+		// other regions ride along and are never read.
+		let at = |r: Region| buf.offset(r) as usize;
+		let end = buf.offset(Region::Prims) + sizes[Region::Prims as usize];
+		let Some(size) = wgpu::BufferSize::new(end) else {
+			return;
+		};
+		let mut view = self.belt.write_buffer(encoder, &buf.raw, 0, size);
+		// Each pass's globals open a dynamic-offset slot; the rest of the slot
+		// is never bound.
+		for (i, g) in self.globals.iter().enumerate() {
+			let o = at(Region::Globals) + i * SLOT as usize;
+			view
+				.slice(o..o + size_of::<Globals>())
+				.copy_from_slice(bytemuck::bytes_of(g));
 		}
-		let belt = &mut self.belt;
-		self.prim_buf.stage(belt, encoder, prims);
-		self.comp_buf.stage(belt, encoder, comps);
-		self.data_buf.stage(belt, encoder, data);
-		self.fparams_buf.stage(belt, encoder, fparams);
-		if let Some(size) = wgpu::BufferSize::new(globals_len) {
-			// Each pass's globals open a dynamic-offset slot; the rest of the
-			// slot is never bound.
-			let mut view = belt.write_buffer(encoder, &self.globals_buf.raw, 0, size);
-			for (i, g) in self.globals.iter().enumerate() {
-				let at = i * SLOT as usize;
-				view
-					.slice(at..at + size_of::<Globals>())
-					.copy_from_slice(bytemuck::bytes_of(g));
-			}
+		for (region, bytes) in [
+			(Region::FParams, fparams),
+			(Region::Comps, comps),
+			(Region::Data, data),
+			(Region::Prims, prims),
+		] {
+			let o = at(region);
+			view.slice(o..o + bytes.len()).copy_from_slice(bytes);
 		}
 	}
 

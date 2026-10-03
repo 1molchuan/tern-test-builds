@@ -155,6 +155,8 @@ pub struct ChainSurf {
 	to_parent:   Mat4,
 	/// Whether backdrops inside see the parent's content too.
 	see_through: bool,
+	/// Origin its items' hashes are relative to ([`crate::damage::anchor`]).
+	anchor:      [f32; 2],
 }
 
 /// Whether `layer` leaves its backdrop root to an ancestor (it only moves
@@ -194,6 +196,9 @@ struct Surf {
 	depth:   usize,
 	/// Bounds of what the current command drew so far.
 	pending: Option<Rect>,
+	/// Origin the scene's command hashes are relative to here
+	/// ([`crate::damage::anchor`]; the root's is zero).
+	anchor:  [f32; 2],
 	/// A see-through layer's surface (its backdrop work can run up front).
 	through: bool,
 	/// Backdrop recomputation waiting to be flushed.
@@ -529,6 +534,11 @@ fn pack(cells: &[[u32; 2]], max: u32) -> (Vec<[u32; 2]>, [u32; 2]) {
 	(at, [used, y + row])
 }
 
+/// Texel rect `r` moved by `by` texels.
+const fn shift(r: [i64; 4], by: [i64; 2]) -> [i64; 4] {
+	[r[0] + by[0], r[1] + by[1], r[2], r[3]]
+}
+
 /// Whether texel rect `outer` covers `inner`.
 const fn contains(outer: [i64; 4], inner: [i64; 4]) -> bool {
 	let (outer_right, outer_bottom) = (outer[0] + outer[2], outer[1] + outer[3]);
@@ -631,6 +641,10 @@ impl Renderer {
 			self.items.push(Vec::new());
 		}
 		self.items[0].clear();
+		if self.nested.is_empty() {
+			self.nested.push(Vec::new());
+		}
+		self.nested[0].clear();
 		self.hold = 0;
 		self.chain.clear();
 		self.chain.push(ChainSurf {
@@ -640,6 +654,7 @@ impl Renderer {
 			scale,
 			to_parent: Mat4::IDENTITY,
 			see_through: false,
+			anchor: [0.0; 2],
 		});
 		let mut cx = Cx { gpu, scene, glyphs, scale };
 		let mut cursor = 0;
@@ -765,6 +780,7 @@ impl Renderer {
 			segs: Vec::new(),
 			depth,
 			pending: None,
+			anchor: [0.0; 2],
 			through: false,
 			batch: None,
 		}
@@ -1095,7 +1111,7 @@ impl Renderer {
 		let vis = surf.visible();
 		let clip = surf.clip_idx();
 		let start = self.prims.len() as u32;
-		let key = mix(hash, hash_of(&(vis, scale)));
+		let key = mix(hash, hash_of(&((vis, scale), surf.anchor)));
 		let epoch = self.atlas.epoch();
 		if let Some(run) = self.prev_runs.get(&key).filter(|r| r.epoch == epoch) {
 			let run = run.clone();
@@ -1425,21 +1441,32 @@ impl Renderer {
 		// A see-through layer's raster depends on its ancestors' content (the
 		// backdrops inside read it), so it is never cached.
 		let through = see_through(layer) && self.hashes.backdrop_below[at];
-		let key = mix(self.hashes.layer[at], hash_of(&(scale, [fx, fy])));
+		// The layer's content hash is relative to its anchor: the raster is
+		// keyed by it and the anchor's phase on the texel grid, and placed
+		// by the texel the anchor falls in, so a layer moved by whole texels
+		// (scrolled, or shifted by content above) keeps its raster.
+		let anchor = crate::damage::anchor(layer);
+		let at_texel = [anchor[0] * scale + fx, anchor[1] * scale + fy];
+		let grid = [at_texel[0].floor(), at_texel[1].floor()];
+		let phase = [at_texel[0] - grid[0], at_texel[1] - grid[1]];
+		let grid = [grid[0] as i64, grid[1] as i64];
+		// That texel's origin in local px, which cached items are relative to.
+		let lift = [grid[0] as f32 / scale, grid[1] as f32 / scale];
+		let key = mix(self.hashes.layer[at], hash_of(&((scale, [fx, fy]), phase)));
 		let hit = !through
 			&& self.cache.get(&key).is_some_and(|e| {
-				e.created < frame
+				(e.created < frame || e.ordered)
 					&& e.scale == scale
 					&& e.offset == [fx, fy]
 					&& e.factor == factor
-					&& contains(e.rect, need)
+					&& contains(shift(e.rect, grid), need)
 			});
-		let hit_entry = if hit { self.cache.get_mut(&key) } else { None };
 		// Where the layer's drawn items are read from: its cache entry, or
 		// the planning scratch of its depth.
-		let (out, rect, [uw, uh], items_at) = if let Some(e) = hit_entry {
-			e.used = frame;
-			let found = (Tex::Cache(key), e.rect, e.ext, None);
+		let (out, rect, [uw, uh], items_at) = if hit {
+			self.keep(key);
+			let e = &self.cache[&key];
+			let found = (Tex::Cache(key), shift(e.rect, grid), e.ext, None);
 			*cursor = self.hashes.end[at];
 			found
 		} else {
@@ -1456,9 +1483,10 @@ impl Renderer {
 			};
 			let (w, h) = (rect[2] as u32, rect[3] as u32);
 			let origin = origin_of(rect);
+			let rel = shift(rect, [-grid[0], -grid[1]]);
 			let direct = cacheable && layer.filters.is_empty() && factor == 1.0;
 			let target = if direct {
-				self.insert_cache(&cx.gpu.device, key, rect, scale, [fx, fy], factor, [w, h]);
+				self.insert_cache(&cx.gpu.device, key, rel, scale, [fx, fy], factor, [w, h]);
 				Tex::Cache(key)
 			} else {
 				Tex::Pool(self.acquire(&cx.gpu.device, w, h))
@@ -1477,16 +1505,22 @@ impl Renderer {
 				scale,
 				to_parent: layer.transform,
 				see_through: through,
+				anchor,
 			});
 			let depth = self.chain.len() - 1;
 			if self.items.len() <= depth {
 				self.items.resize_with(depth + 1, Vec::new);
 			}
 			self.items[depth].clear();
+			if self.nested.len() <= depth {
+				self.nested.resize_with(depth + 1, Vec::new);
+			}
+			self.nested[depth].clear();
 			self.read_mid.truncate(depth);
 			self.read_mid.resize(depth + 1, false);
 			let mut surf = self.new_surf(target, origin, [w, h], scale, [0.0; 4], depth);
 			surf.through = through;
+			surf.anchor = anchor;
 			if let Some((r, radii)) = &layer.clip {
 				self.push_clip(&mut surf, *r, *radii);
 			}
@@ -1519,7 +1553,7 @@ impl Renderer {
 				self.minify(&cx.gpu.device, filtered, [w, h], factor, &mut ops, !through);
 			let out = if cacheable && small != Tex::Cache(key) {
 				// The last pass writes the cache entry directly when it can.
-				self.insert_cache(&cx.gpu.device, key, rect, scale, [fx, fy], factor, ext);
+				self.insert_cache(&cx.gpu.device, key, rel, scale, [fx, fy], factor, ext);
 				if !retarget_last(&mut ops, small, Tex::Cache(key)) {
 					ops.push(Op::Copy { src: small, dst: Tex::Cache(key), extent: ext });
 				}
@@ -1540,10 +1574,22 @@ impl Renderer {
 				.get_mut(&key)
 				.filter(|e| e.created == frame && cacheable)
 			{
-				e.items.clone_from(&self.items[depth]);
+				let [dx, dy] = lift;
+				e.items.clear();
+				e.items.extend(
+					self.items[depth]
+						.iter()
+						.map(|(b, h)| (b.translate(-dx, -dy), *h)),
+				);
+				e.nested.clone_from(&self.nested[depth]);
 			}
 			(out, rect, ext, Some(depth))
 		};
+		if out == Tex::Cache(key)
+			&& let Some(nested) = self.nested.get_mut(parent.depth)
+		{
+			nested.push(key);
+		}
 		let origin = origin_of(rect);
 		let src = Rect::new(origin[0], origin[1], rect[2] as f32 / scale, rect[3] as f32 / scale);
 		let src_used =
@@ -1584,7 +1630,7 @@ impl Renderer {
 		// (brightness, shadow color/direction, ...). Include them here too,
 		// not just in the raster cache key, so parents redraw those pixels.
 		let how = hash_of(&(
-			(rect.map(|v| v as f32), [scale, fx, fy, factor]),
+			((rect.map(|v| v as f32), anchor), [scale, fx, fy, factor]),
 			(m, (composite_params(layer, &self.images), filters_hash(&layer.filters, &self.images))),
 		));
 		let spread = margin + factor / scale;
@@ -1592,20 +1638,22 @@ impl Renderer {
 		if parent.depth >= self.items.len() {
 			return;
 		}
-		let (items, child_items) = match items_at {
+		// Planned items are in the layer's px; cached ones relative to the
+		// texel its anchor fell in.
+		let (items, child_items, [dx, dy]) = match items_at {
 			// The layer's chain depth is past its parent's.
 			Some(depth) if depth > parent.depth && depth < self.items.len() => {
 				let (head, tail) = self.items.split_at_mut(depth);
-				(&mut head[parent.depth], &tail[0])
+				(&mut head[parent.depth], &tail[0], [0.0; 2])
 			},
 			Some(_) => return,
 			None => match self.cache.get(&key) {
-				Some(e) => (&mut self.items[parent.depth], &e.items),
+				Some(e) => (&mut self.items[parent.depth], &e.items, lift),
 				None => return,
 			},
 		};
 		for (b, h) in child_items {
-			let local = b.outset(spread).intersect(&src);
+			let local = b.translate(dx, dy).outset(spread).intersect(&src);
 			if local.is_empty() {
 				continue;
 			}
@@ -1637,10 +1685,28 @@ impl Renderer {
 			ext,
 			created: frame,
 			used: frame,
+			ordered: self.hold == 0,
 			items: Vec::new(),
+			nested: Vec::new(),
 		};
 		if let Some(old) = self.cache.insert(key, entry) {
 			self.give_back(old.target);
+		}
+	}
+
+	/// Marks the cache entry `key` and every entry its raster was drawn from
+	/// used this frame, so a reused raster keeps its nested layers' rasters
+	/// for when it is redrawn.
+	fn keep(&mut self, key: u64) {
+		let frame = self.frame;
+		let mut stack = vec![key];
+		while let Some(k) = stack.pop() {
+			if let Some(e) = self.cache.get_mut(&k)
+				&& e.used != frame
+			{
+				e.used = frame;
+				stack.extend_from_slice(&e.nested);
+			}
 		}
 	}
 
@@ -1730,7 +1796,7 @@ impl Renderer {
 		let mut root_read = None;
 		for (i, map) in (root..self.chain.len()).zip(&maps) {
 			let s = self.chain[i];
-			(s.to_parent, (s.origin, s.scale)).feed(&mut h);
+			(s.to_parent, ((s.origin, s.anchor), s.scale)).feed(&mut h);
 			let region = inverse_bounds(map, &read);
 			if i == 0 {
 				root_read = Some(region.unwrap_or(Rect::new(-1e9, -1e9, 2e9, 2e9)));
@@ -2223,6 +2289,12 @@ impl Renderer {
 		let mut cw = ext;
 		let mut s = sigma;
 		let mut factor = 1.0_f32;
+		if let Some((t, w, f)) = self.fold_downsample(device, src, ext, sigma, ops) {
+			cur = t;
+			cw = w;
+			factor = f as f32;
+			s = sigma / factor;
+		}
 		while s > 4.0 && cw[0] > 4 && cw[1] > 4 {
 			let nw = [cw[0].div_ceil(2), cw[1].div_ceil(2)];
 			let mut p = FParams::new(fmode::RESAMPLE);
@@ -2277,6 +2349,58 @@ impl Renderer {
 			self.release(t2);
 		}
 		up
+	}
+
+	/// Moves [`Self::blur`]'s halvings of `src` (extent `ext`, for `sigma`)
+	/// into the extraction pass that writes it, when that pass is the last
+	/// planned op: the extraction then writes the downsampled atlas (each
+	/// texel the mean of its block, which the halvings compute level by
+	/// level; slots and the atlas extent are multiples of the block, see
+	/// [`slot_spacing`]). Returns the new texture, its extent and the factor.
+	fn fold_downsample(
+		&mut self,
+		device: &wgpu::Device,
+		src: Tex,
+		ext: [u32; 2],
+		sigma: f32,
+		ops: &mut [Op],
+	) -> Option<(Tex, [u32; 2], u32)> {
+		let Some(Op::Extract { target, extent, slots, .. }) = ops.last() else {
+			return None;
+		};
+		if *target != src || *extent != ext {
+			return None;
+		}
+		let (mut s, mut cw, mut f) = (sigma, ext, 1_u32);
+		while s > 4.0 && cw[0] > 4 && cw[1] > 4 {
+			cw = [cw[0].div_ceil(2), cw[1].div_ceil(2)];
+			s *= 0.5;
+			f *= 2;
+		}
+		let slot = |p: u32| p as usize / SLOT as usize;
+		let exact = ext[0].is_multiple_of(f)
+			&& ext[1].is_multiple_of(f)
+			&& slots.iter().all(|&(p, r)| {
+				r.iter().all(|v| v.is_multiple_of(f))
+					&& self.fparams.get(slot(p)).is_some_and(|p| p.v[1][3] <= 1.0)
+			});
+		if f == 1 || !exact {
+			return None;
+		}
+		let out = Tex::Pool(self.acquire(device, cw[0], cw[1]));
+		let Some(Op::Extract { target, extent, slots, .. }) = ops.last_mut() else {
+			return None;
+		};
+		*target = out;
+		*extent = cw;
+		for (p, r) in slots.iter_mut() {
+			*r = r.map(|v| v / f);
+			if let Some(p) = self.fparams.get_mut(slot(*p)) {
+				p.v[1][3] = f as f32;
+			}
+		}
+		self.release(src);
+		Some((out, cw, f))
 	}
 
 	/// CSS `drop-shadow()`: blurred, tinted, offset alpha under the source.

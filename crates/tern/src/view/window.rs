@@ -452,6 +452,11 @@ impl Doc for Tern {
 		stage || pip || peek || files || git || launching
 	}
 
+	fn fit(&mut self) {
+		let _span = tracing::trace_span!("view_fit").entered();
+		stage::fit(self);
+	}
+
 	fn sync(&mut self, host: &mut Host) {
 		let _span = tracing::trace_span!("view_sync").entered();
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]

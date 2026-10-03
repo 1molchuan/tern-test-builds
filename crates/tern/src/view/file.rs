@@ -2051,6 +2051,16 @@ pub fn focused(app: &Tern) -> Option<u64> {
 		.filter(|&id| app.session.pane(id).and_then(Pane::file).is_some())
 }
 
+/// The text file block `id`'s editor holds, unsaved changes included
+/// (`None` before it loads, or for a file shown as media or hex): Copy as
+/// Markdown, and what Carly reads of a file block.
+pub fn text(app: &Tern, id: u64) -> Option<String> {
+	app.files
+		.doc_of_block(id)
+		.and_then(|d| d.text.as_ref())
+		.map(|t| t.borrow().text.to_string())
+}
+
 /// Where file block `id`'s document load stands (`None`: it shows no
 /// document yet). For world commands and `state`.
 pub fn load(app: &Tern, id: u64) -> Option<Load> {
@@ -2184,12 +2194,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 		FileAction::Compare => compare(app, id),
 		FileAction::Close => super::guard::close(app, super::guard::Target::Pane(id)),
 		FileAction::CopyAsMarkdown => {
-			let text = app
-				.files
-				.doc_of_block(id)
-				.and_then(|d| d.text.as_ref())
-				.map(|t| t.borrow().text.to_string());
-			if let Some(text) = text {
+			if let Some(text) = text(app, id) {
 				copy_text(app, &text);
 			}
 		},

@@ -118,9 +118,11 @@ impl Pane {
 			markdown_composer: self.markdown,
 			plain_links: self.plain,
 		};
-		let changed = self.view.sync(&mut self.app.ui, surface, &env);
+		let synced = self.view.sync(&mut self.app.ui, surface, &env);
 		self.app.ui.update(self.now);
-		changed
+		let fitted = self.view.fit(&mut self.app.ui, surface, &env);
+		self.app.ui.flush();
+		synced || fitted
 	}
 
 	/// Elements with `data-id` = `id`.
@@ -715,6 +717,49 @@ fn windowing_preserves_transcript_extent_and_settles_at_the_tail() {
 			}
 		}
 	}
+}
+
+#[test]
+fn a_followed_tail_streaming_into_its_last_block_unmounts_nothing() {
+	// Text streams into the last block of a windowed transcript and the
+	// viewport follows it down: every frame moves the viewport and settles
+	// the block's height, and every block mounted stays mounted (its
+	// element and its arrival kept) until a new block needs the window.
+	let mut pane = Pane::new();
+	let blocks: Vec<Value> = (0..200)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	let follow = |pane: &mut Pane| {
+		let height = pane.view.height(&mut pane.app.ui);
+		Some(((height - 450.0).max(0.0), height.max(450.0)))
+	};
+	for _ in 0..16 {
+		let end = follow(&mut pane);
+		pane.sync(end);
+	}
+	let mounted = |pane: &Pane| -> Vec<(usize, NodeId)> {
+		(0..200)
+			.filter_map(|i| pane.el(&format!("t{i}")).map(|el| (i, el)))
+			.collect()
+	};
+	let tail = mounted(&pane);
+	assert!(!tail.is_empty() && tail.len() < 200 && tail[0].0 > 0, "windowed: {tail:?}");
+	for line in 0..20 {
+		pane.frame(json!([["text", "t199", "append", format!("\nline {line}")]]));
+		let end = follow(&mut pane);
+		pane.sync(end);
+		assert_eq!(mounted(&pane), tail, "line {line}: the followed tail remounted blocks");
+	}
+	// A new block takes the window again, keeping what is still near.
+	pane.frame(
+		json!([["add", "t200", "main", null, {"id": "t200", "k": "text", "p": {"text": "new"}}]]),
+	);
+	let end = follow(&mut pane);
+	pane.sync(end);
+	let last = tail.last().expect("mounted").1;
+	assert_eq!(pane.el("t199"), Some(last), "the streamed block keeps its element");
+	assert!(pane.el("t200").is_some(), "the new block mounts");
 }
 
 #[test]
@@ -1917,7 +1962,10 @@ fn a_reveal_in_a_sheet_scrolls_the_sheet_to_the_node() {
 	pane.frame(json!([["reveal", "0.split/body/s3", "start"]]));
 	pane.sync(None);
 	let (top, scroll) = (pane.app.ui.offset_in(s3, body)[1], pane.app.ui.node(body).scroll[1]);
-	assert!(top > 0.0 && (scroll - top).abs() < 1.0, "the section's top at the body's: {scroll} vs {top}");
+	assert!(
+		top > 0.0 && (scroll - top).abs() < 1.0,
+		"the section's top at the body's: {scroll} vs {top}"
+	);
 }
 
 #[test]

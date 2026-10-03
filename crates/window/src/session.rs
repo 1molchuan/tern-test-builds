@@ -1321,7 +1321,15 @@ impl<A: App> Session<A> {
 			Control::Pick(x, y) => Ok(Some(dump::pick_json(self.target().doc(), x, y))),
 			Control::State => Ok(Some(self.app.state())),
 			Control::Stats => Ok(Some(self.stats())),
-			Control::Layers => Ok(Some(control::layers_json(self.target().doc()))),
+			Control::Layers => {
+				// Headless frames paint only while timed: bring the display list up
+				// to date as the window's next paint would.
+				let (pane, slot, gpu) = self.parts(self.target);
+				if pane.doc().needs_paint() {
+					pane.doc().scene(gpu, &mut slot.renderer);
+				}
+				Ok(Some(control::layers_json(pane.doc())))
+			},
 			Control::A11y => {
 				let (pane, slot, _) = self.parts(self.target);
 				Ok(Some(control::a11y_json(pane.doc(), Some(slot.title.as_str()))))
@@ -1572,7 +1580,9 @@ pub fn run_file_observed<A: App>(
 mod tests {
 	use std::fmt;
 
-	use stencil_ui::{DragData, DragOps, DropOp, EventKind, HasUi, InlineStyle, Ui, css::Property as P};
+	use stencil_ui::{
+		DragData, DragOps, DropOp, EventKind, HasUi, InlineStyle, Ui, css::Property as P,
+	};
 
 	use super::*;
 	use crate::{

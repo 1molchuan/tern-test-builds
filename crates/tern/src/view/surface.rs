@@ -7,9 +7,13 @@
 //! in the grid's block for its anchor row, the live surface's `dock` pinned
 //! to the pane's bottom and its overlays over the pane, a screen-mode
 //! surface (overlays included) over the whole pane, hiding the inline one
-//! until it closes. Every frame the views diff the documents
-//! (cheap when nothing changed), the grid lays the blocks out, and every
-//! drawn frame is acknowledged to the program (`ack`, flow control §12).
+//! until it closes. Every frame the views diff the documents (cheap when
+//! nothing changed) with the frame's other writes ([`tick`], [`sync`]);
+//! once the frame is laid out the grid fits its element and lays the
+//! blocks out from their measured heights, and the views fit to the part
+//! of their blocks it then shows ([`fit`]: a frame with nothing moving
+//! lays out once). Every drawn frame is acknowledged to the program
+//! (`ack`, flow control §12).
 //! What the pane does to the program's view of it is reported as events:
 //! `resize` when the columns or cell change, `visible` when the pane is
 //! hidden or shown (the appearance and Reduce Motion go out from
@@ -88,9 +92,12 @@ struct Mounted {
 	reveal: u64,
 	/// Views in thumbnails: the mirror and its view.
 	copies: Vec<(NodeId, View)>,
-	/// The part of its block shown when its marks were last read
-	/// ([`View::marks`]): a change (a reflow, a scroll) reads them again.
-	marked: Option<(f32, f32)>,
+	/// The part of its block shown at its last fit ([`View::fit`]): a
+	/// change (a reflow, a scroll) fits it again and reads its marks
+	/// ([`View::marks`]) again.
+	fitted: Option<(f32, f32)>,
+	/// Drawn since its marks were last read.
+	remark: bool,
 }
 
 /// A pane's surface views (see the module docs).
@@ -102,8 +109,6 @@ pub struct Views {
 	told:    Option<(u16, (u32, u32), bool)>,
 	/// When the pending wake-up timer fires ([`Views::tick`]).
 	wake:    Option<f64>,
-	/// The grid's reserved aside changed: it must fit again ([`draw`]).
-	refit:   bool,
 }
 
 /// What a pane's views need from the window this frame.
@@ -224,10 +229,53 @@ pub enum Ask {
 	},
 }
 
+/// The measured cell of `grid`, else the pty's whole-pixel one of `screen`:
+/// `--sf-cw` widths must hold as many glyphs as they count.
+fn cell(grid: &Grid, screen: &stencil_term::Screen) -> (f32, f32) {
+	grid.cell().map_or_else(
+		|| {
+			let c = screen.cell_size();
+			(px(c.width), px(c.height))
+		},
+		stencil_termview::Cell::size,
+	)
+}
+
+/// What a view of `surfaces` in pane `pane` syncs and fits with.
+const fn env<'a>(
+	surfaces: &'a stencil_term::Surfaces,
+	cx: &Cx,
+	pane: &PaneCx<'a>,
+	cell: (f32, f32),
+	now: f64,
+	viewport: Option<(f32, f32)>,
+) -> Env<'a> {
+	Env {
+		surfaces,
+		dark: cx.dark,
+		reduce_motion: cx.reduce_motion,
+		program_colors: cx.program_colors,
+		font: cx.font,
+		cell,
+		now,
+		viewport,
+		visible: cx.visible,
+		sized_headings: cx.sized_headings,
+		split_diffs: cx.split_diffs,
+		fold_work: cx.fold_work,
+		chat: cx.chat,
+		focused: pane.focused,
+		caption: pane.caption,
+		native_editing: cx.native_editing,
+		markdown_composer: cx.markdown_composer,
+		plain_links: cx.plain_links,
+	}
+}
+
 impl Views {
 	/// Mounts views for new surfaces, drops those of gone ones and diffs
-	/// every view with its document; true when any DOM changed (the grid
-	/// must lay out again).
+	/// every view with its document ([`View::sync`]); true when any DOM
+	/// changed.
 	fn sync<A: stencil_ui::HasUi>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -265,15 +313,7 @@ impl Views {
 			.live()
 			.is_some_and(|s| s.mode() == SurfaceMode::Screen);
 		grid.set_covered(ui, covered);
-		// The measured cell, not the pty's whole-pixel one: `--sf-cw` widths
-		// must hold as many glyphs as they count.
-		let cell = grid.cell().map_or_else(
-			|| {
-				let c = screen.cell_size();
-				(px(c.width), px(c.height))
-			},
-			stencil_termview::Cell::size,
-		);
+		let cell = cell(grid, screen);
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surface.mode() == SurfaceMode::Screen;
@@ -294,57 +334,84 @@ impl Views {
 					seq: 0,
 					reveal: 0,
 					copies: Vec::new(),
-					marked: None,
+					fitted: None,
+					remark: false,
 				});
 			}
 			let viewport = if cover { None } else { grid.block_view(key) };
-			let env = Env {
-				surfaces,
-				dark: cx.dark,
-				reduce_motion: cx.reduce_motion,
-				program_colors: cx.program_colors,
-				font: cx.font,
-				cell,
-				now: ui.now,
-				viewport,
-				visible: cx.visible,
-				sized_headings: cx.sized_headings,
-				split_diffs: cx.split_diffs,
-				fold_work: cx.fold_work,
-				chat: cx.chat,
-				focused: pane.focused,
-				caption: pane.caption,
-				native_editing: cx.native_editing,
-				markdown_composer: cx.markdown_composer,
-				plain_links: cx.plain_links,
-			};
+			let env = env(surfaces, cx, pane, cell, ui.now, viewport);
 			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 				continue;
 			};
 			let drawn = m.view.sync(ui, surface, &env);
+			m.remark |= drawn;
 			changed |= drawn;
 			for (_, copy) in &mut m.copies {
 				copy.sync(ui, surface, &env);
 			}
+		}
+		changed
+	}
+
+	/// Fits the views to the laid-out frame ([`View::fit`]): every view,
+	/// or with `moved` only those whose part of their block shown changed
+	/// since their last fit (a draw of the grid scrolled them), and reads
+	/// the marks of the views drawn or scrolled since. True when the marks
+	/// changed: the grid draws its track again.
+	fn fit<A: stencil_ui::HasUi>(
+		&mut self,
+		ui: &mut Ui<A>,
+		grid: &mut Grid,
+		term: &Terminal,
+		cx: &Cx,
+		pane: &PaneCx<'_>,
+		moved: bool,
+	) -> bool {
+		let screen = term.screen();
+		let surfaces = screen.surfaces();
+		let cell = cell(grid, screen);
+		let mut marked = false;
+		for m in &mut self.mounted {
+			let Some(surface) = surfaces.get(m.key) else {
+				continue;
+			};
+			let viewport = if m.cover {
+				None
+			} else {
+				grid.block_view(m.key)
+			};
+			if moved && viewport == m.fitted {
+				continue;
+			}
+			let env = env(surfaces, cx, pane, cell, ui.now, viewport);
+			m.remark |= m.view.fit(ui, surface, &env);
+			for (_, copy) in &mut m.copies {
+				copy.fit(ui, surface, &env);
+			}
 			// The scrollbar's minimap: the transcript's prompts.
-			if !cover && (drawn || m.marked != viewport) {
-				m.marked = viewport;
+			if !m.cover && (m.remark || m.fitted != viewport) {
+				m.remark = false;
 				if let Some(marks) = m.view.marks(ui, surface) {
-					grid.set_marks(key, marks);
-					changed = true;
+					grid.set_marks(m.key, marks);
+					marked = true;
 				}
 			}
+			m.fitted = viewport;
 		}
-		let focused = surfaces
-			.live_id()
-			.and_then(|live| self.mounted.iter().find(|m| m.key == live));
-		// A settings sheet in the live inline surface's layer docks at the
-		// pane's right edge: the grid (and the program) narrow beside it.
-		let aside = !covered && focused.is_some_and(|m| m.view.aside());
-		self.refit |= grid.set_aside(ui, aside.then_some(cx.aside));
-		let caret = focused.and_then(|m| m.view.caret(ui));
-		grid.set_caret(ui, caret);
-		changed
+		marked
+	}
+
+	/// Reserves the grid's aside ([`Grid::set_aside`]) for a settings sheet
+	/// docked in the live inline surface's layer: the grid (and the
+	/// program) narrow beside it at the pane's right edge.
+	fn reserve<A: 'static>(&self, ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal, cx: &Cx) {
+		let covered = term
+			.screen()
+			.surfaces()
+			.live()
+			.is_some_and(|s| s.mode() == SurfaceMode::Screen);
+		let aside = !covered && self.live(term).is_some_and(View::aside);
+		grid.set_aside(ui, aside.then_some(cx.aside));
 	}
 
 	/// After the grid drew: acknowledges the frames now on screen, tells
@@ -512,6 +579,13 @@ impl Views {
 		false
 	}
 
+	/// Puts the grid's IME field at the live view's focused editor's caret
+	/// ([`Grid::set_caret`]), where the frame's draws left it.
+	fn place_caret<A: 'static>(&self, ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal) {
+		let caret = self.live(term).and_then(|v| v.caret(ui));
+		grid.set_caret(ui, caret);
+	}
+
 	/// The view of `term`'s live surface: where the program's focused
 	/// editor is ([`super::composer`]).
 	pub fn live(&self, term: &Terminal) -> Option<&View> {
@@ -576,50 +650,71 @@ impl Views {
 	}
 }
 
-/// Syncs pane `pane`'s surfaces, draws its grid and acknowledges what it
-/// drew; asks for the window go to `asks`.
-pub fn draw<A: stencil_ui::HasUi>(
+/// Draws of the grid one [`fit`] makes at most: a draw scrolls the views,
+/// whose fits may settle their blocks to heights the next draw lays out.
+const DRAW_ROUNDS: usize = 3;
+
+/// The writes of pane `pane`'s frame: syncs its surfaces' views and draws
+/// its grid, both from the layout as last flushed; [`fit`] follows once
+/// the frame is laid out.
+pub fn sync<A: stencil_ui::HasUi>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
 	cx: &Cx,
-	asks: &mut Vec<Ask>,
 ) {
 	let _span = tracing::trace_span!("pane_draw", id = pane.id).entered();
-	sync(ui, grid, views, term, cx, pane);
+	views.sync(ui, grid, term, cx, pane);
 	grid.draw(ui, term);
-	// Blocks just laid out tell their views which part shows (their
-	// virtualization window) and may settle to new heights.
-	if sync(ui, grid, views, term, cx, pane) {
-		grid.draw(ui, term);
-	}
-	views.after_draw(ui, grid, term, pane.id, cx, asks);
 }
 
-/// [`Views::sync`], then fits the grid again when the reserved aside
-/// changed (the terminal resizes to what is left); true when any DOM
-/// changed.
-fn sync<A: stencil_ui::HasUi>(
+/// The fits of pane `pane`'s frame once it is laid out
+/// ([`stencil_window::Doc::fit`]); true when the terminal took a new size.
+///
+/// Fits its grid to its element (`live`: its program still runs; an
+/// exited one's transcript keeps its size), draws it again when that or
+/// its blocks' heights moved, fits the views to the part of their blocks
+/// it then shows (drawing again while their fits move what it lays out),
+/// puts the IME field at a surface caret and acknowledges what the pane
+/// shows; asks for the window go to `asks`.
+#[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
+pub fn fit<A: stencil_ui::HasUi>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
-	cx: &Cx,
 	pane: &PaneCx<'_>,
+	cx: &Cx,
+	live: bool,
+	asks: &mut Vec<Ask>,
 ) -> bool {
-	let changed = views.sync(ui, grid, term, cx, pane);
-	if std::mem::take(&mut views.refit) {
-		grid.fit(ui, term);
-		return true;
+	let _span = tracing::trace_span!("pane_fit", id = pane.id).entered();
+	views.reserve(ui, grid, term, cx);
+	let size = (term.screen().cols(), term.screen().rows());
+	let fitted = live && grid.fit(ui, term);
+	let resized = size != (term.screen().cols(), term.screen().rows());
+	// The blocks as the frame laid them out place the views' viewports
+	// before the views fit to them.
+	if fitted || !grid.laid_out(ui) {
+		grid.draw(ui, term);
 	}
-	changed
+	let mut draw = views.fit(ui, grid, term, cx, pane, false);
+	for _ in 0..DRAW_ROUNDS {
+		if !draw && grid.laid_out(ui) {
+			break;
+		}
+		grid.draw(ui, term);
+		draw = views.fit(ui, grid, term, cx, pane, true);
+	}
+	views.place_caret(ui, grid, term);
+	views.after_draw(ui, grid, term, pane.id, cx, asks);
+	resized
 }
 
-/// A frame for pane `pane`: diffs its views (cheap when nothing changed)
-/// and draws when they changed; returns whether frames are needed (motion
-/// the views clock).
+/// A frame's writes for pane `pane`: diffs its views (cheap when nothing
+/// changed); returns whether frames are needed (motion the views clock).
 pub fn tick<A: stencil_ui::HasUi>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
@@ -627,15 +722,9 @@ pub fn tick<A: stencil_ui::HasUi>(
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
 	cx: &Cx,
-	asks: &mut Vec<Ask>,
 ) -> bool {
 	let _span = tracing::trace_span!("pane_surface_tick", id = pane.id).entered();
-	if sync(ui, grid, views, term, cx, pane) {
-		grid.draw(ui, term);
-		views.after_draw(ui, grid, term, pane.id, cx, asks);
-	} else if !views.is_empty() {
-		views.after_draw(ui, grid, term, pane.id, cx, asks);
-	}
+	views.sync(ui, grid, term, cx, pane);
 	views.tick(ui)
 }
 

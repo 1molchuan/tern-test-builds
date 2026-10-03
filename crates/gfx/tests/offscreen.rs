@@ -571,6 +571,55 @@ fn partial_redraw_of_moving_content_matches_full_renders() {
 	}
 }
 
+/// A scrolled pane (a layer) holding two identical cards (layers, each with
+/// a nested layer) and text, its content moved up by `scroll` px.
+fn scrolled_scene(scroll: f32) -> Scene {
+	let mut scene = Scene::new();
+	scene.fill(Rect::new(0.0, 0.0, 220.0, 160.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+	scene.push_layer(Layer::new(Rect::new(10.0, 10.0, 200.0, 140.0)));
+	for top in [20.0, 80.0] {
+		let y = top - scroll;
+		let mut card = Layer::new(Rect::new(20.0, y, 120.0, 50.0));
+		card.clip = Some((Rect::new(20.0, y, 120.0, 50.0), Radii::all(10.0)));
+		scene.push_layer(card);
+		scene.fill(Rect::new(20.0, y, 120.0, 50.0), Radii::all(10.0), &Paint::Solid(RED));
+		let mut badge = Layer::new(Rect::new(30.0, y + 10.0, 30.0, 30.0));
+		badge.opacity = 0.5;
+		scene.push_layer(badge);
+		scene.fill(
+			Rect::new(30.0, y + 10.0, 30.0, 30.0),
+			Radii::all(15.0),
+			&Paint::Solid(Rgba::BLACK),
+		);
+		scene.pop_layer();
+		let glyphs: Vec<GlyphInstance> = (0..5)
+			.map(|i| GlyphInstance { key: GlyphKey(i), x: 70.0 + i as f32 * 6.0, y: y + 30.0 })
+			.collect();
+		scene.glyphs(&glyphs, &Paint::Solid(Rgba::WHITE));
+		scene.pop_layer();
+	}
+	scene.pop_layer();
+	scene
+}
+
+#[test]
+fn scrolled_layers_reuse_their_rasters_and_match_fresh_renders() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	// (scroll, passes): the pane is redrawn whenever its content moves; the
+	// cards keep their rasters across whole-pixel moves (the twin card
+	// shares its raster even in the first frame), also after a frame that
+	// reused the pane's raster without visiting them, and are rasterized
+	// again when a fractional move puts them on another texel phase.
+	let steps = [(0.0, 4), (7.0, 2), (7.0, 0), (19.0, 2), (19.5, 4), (31.5, 2)];
+	for (scroll, passes) in steps {
+		let scene = scrolled_scene(scroll);
+		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
+		assert_eq!(img, render(&scene, 220, 160, Rgba::WHITE), "scroll {scroll}");
+		assert_eq!(renderer.frame_timings().passes, passes, "scroll {scroll}");
+	}
+}
+
 /// A renderer drawing with `antialias` and `msaa` samples.
 fn renderer_with(gpu: &Gpu, antialias: bool, msaa: u32) -> Renderer {
 	let mut renderer = Renderer::new(gpu);

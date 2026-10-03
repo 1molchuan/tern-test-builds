@@ -44,7 +44,7 @@ use parking_lot::Mutex;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use web_time::Instant;
 
-use crate::{CellSize, Event, KeyEvent, MouseButton, MouseEvent, Screen};
+use crate::{CellSize, Event, Key, KeyAction, KeyEvent, Mods, MouseButton, MouseEvent, Screen};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{Config, TermProgram, shell, terminfo};
 
@@ -661,6 +661,33 @@ impl Terminal {
 		}
 		self.write(&bytes);
 		true
+	}
+
+	/// Types `key` with `mods` as a press (`tern send BLOCK keys`, Carly's
+	/// keys), encoded like [`Self::key`]; a character key carries its text
+	/// unless a modifier other than Shift turns it into a shortcut. False
+	/// when it sends nothing.
+	pub fn press(&mut self, key: Key, mods: Mods) -> bool {
+		let shift = mods.contains(Mods::SHIFT);
+		let plain = mods
+			.without(Mods::SHIFT | Mods::CAPS_LOCK | Mods::NUM_LOCK)
+			.is_empty();
+		let (text, shifted_key) = match key {
+			Key::Char(ch) if shift => {
+				let upper = ch.to_uppercase().next().unwrap_or(ch);
+				(if plain { upper.to_string() } else { String::new() }, Some(upper))
+			},
+			Key::Char(ch) if plain => (ch.to_string(), None),
+			_ => (String::new(), None),
+		};
+		self.key(&KeyEvent {
+			key,
+			mods,
+			action: KeyAction::Press,
+			shifted_key,
+			base_layout_key: None,
+			text: &text,
+		})
 	}
 
 	/// Reports `event` to the program if its mouse modes ask for it, and says

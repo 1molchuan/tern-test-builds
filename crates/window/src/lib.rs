@@ -286,10 +286,19 @@ pub trait Doc: HasUi + 'static {
 
 	/// Brings the document to document time `now_ms` (app time minus
 	/// `freeze-anims` spans): animations, due timers and callbacks, style,
-	/// layout and hover. Returns whether another frame is needed.
+	/// layout, [`Doc::fit`] and hover. Returns whether another frame is
+	/// needed.
 	fn update(&mut self, now_ms: f64) -> bool {
 		update(self, now_ms)
 	}
+
+	/// Fits what depends on measured sizes (text cut to its box, virtualized
+	/// windows, terminal grids sized to their elements) to the frame's
+	/// layout, right after [`update`] laid the document out: reads cost no
+	/// further style or layout pass, and only a fit that writes the DOM
+	/// lays the document out once more, before hover and paint. Writes that
+	/// need no measurement belong in [`Doc::tick`].
+	fn fit(&mut self) {}
 
 	/// A [`Wake`] arrived: applies background results and changes made by
 	/// other documents.
@@ -387,10 +396,13 @@ pub trait Doc: HasUi + 'static {
 }
 
 /// The default [`Doc::update`]: document update, due callbacks, forced
-/// style and layout, hover. Returns whether another frame is needed.
+/// style and layout, [`Doc::fit`] (and style and layout again when it
+/// wrote), hover. Returns whether another frame is needed.
 pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
 	let animating = doc.ui().update(now_ms);
 	stencil_ui::run_callbacks(doc);
+	doc.ui().flush();
+	doc.fit();
 	doc.ui().flush();
 	let hovered = Ui::update_hover(doc, D::ui);
 	animating || hovered || doc.ui().animating()

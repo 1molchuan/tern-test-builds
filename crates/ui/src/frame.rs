@@ -24,6 +24,9 @@ pub struct FlushTimes {
 	pub laid_out:  u64,
 	/// Boxes whose layout output was written.
 	pub emitted:   u64,
+	/// Flushes that ran a style or layout pass: one per frame when nothing
+	/// reads sizes between writes.
+	pub flushes:   u64,
 }
 
 /// The elements behind [`FlushTimes`]' counts, recorded while
@@ -110,6 +113,9 @@ impl Document {
 	/// Brings style and layout up to date without advancing time (forced
 	/// layout, like reading `offsetHeight` in the DOM).
 	pub fn flush(&mut self) {
+		if self.needs_flush() {
+			self.flush_times.flushes += 1;
+		}
 		if self.styles.dirty {
 			let start = Instant::now();
 			let span = tracing::trace_span!("style", restyled = tracing::field::Empty).entered();
@@ -126,6 +132,12 @@ impl Document {
 			span.record("laid_out", self.flush_times.laid_out - before);
 			self.flush_times.layout_ms += ms_since(start);
 		}
+	}
+
+	/// Whether style or layout work is pending: reading sizes or positions
+	/// now sees them as last flushed, and [`Self::flush`] would run a pass.
+	pub const fn needs_flush(&self) -> bool {
+		self.styles.dirty || self.layout.dirty
 	}
 
 	/// Whether the display list [`Self::scene`] built last no longer shows

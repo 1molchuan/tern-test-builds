@@ -19,25 +19,30 @@
 //!   state and running motion, wherever the walk meets the two parents
 //!   ([`release`]).
 //!
-//! After the walk a **fit** pass runs, with layout flushed, for the nodes
-//! whose look depends on measured size: truncation, priority dropping,
-//! preview clamps, mini terminal widths, and windows of virtualized content
-//! (which also re-run when the host's viewport over `main` moves). Fits run
-//! deepest node first, so a card clamps the body its children already fit;
-//! the texts at one depth share a single layout (all shown whole, measured,
-//! then cut), so a resize lays out once per depth rather than twice per
-//! truncated label.
+//! The walk only writes: it reads the layout as last flushed and never
+//! forces another. Once the host laid the frame out, [`View::fit`] runs the
+//! **fit** pass for the nodes whose look depends on measured size:
+//! truncation, priority dropping, preview clamps, mini terminal widths, and
+//! windows of virtualized content (which also re-run when the host's
+//! viewport over `main` moves). Fits run deepest node first, so a card
+//! clamps the body its children already fit; the texts at one depth share a
+//! single layout (all shown whole, measured, then cut), so a resize lays out
+//! once per depth rather than twice per truncated label. A fit pass with
+//! nothing due reads the layout and writes nothing.
 //!
 //! `main` itself is virtualized once it holds many blocks, or blocks whose
 //! extents add up to many lines, and the host gives a viewport: only blocks
 //! near the viewport are mounted, the rest are two spacers sized from
 //! measured heights, or estimates from the blocks' content while unmeasured.
 //! The extents are kept between syncs: a frame streaming into one block
-//! re-estimates only the blocks stamped since the last sync, and a scroll
-//! or a settled measurement picks the window again from them.
+//! re-estimates only the blocks stamped since the last sync. The window
+//! moves only when the viewport and its overscan leave the blocks mounted
+//! (a scroll past them, a new block at a followed tail, blocks settling
+//! shorter), and keeps what is still near, so a viewport following a
+//! growing tail or heights settling never unmount a block.
 //!
-//! A sync whose document version, host inputs and region layout are all as
-//! the last one left them, with nothing local waiting, does nothing.
+//! A sync whose document version and host inputs are as the last one left
+//! them, with nothing local waiting, does nothing.
 //!
 //! # Events
 //!
@@ -116,7 +121,7 @@ pub struct Hosts {
 	pub layer: NodeId,
 }
 
-/// Host state for one [`View::sync`].
+/// Host state for one [`View::sync`] or [`View::fit`].
 #[derive(Clone, Copy)]
 pub struct Env<'a> {
 	/// The screen's surfaces: blobs and the clock.
@@ -366,7 +371,7 @@ pub struct FitWhen {
 	pub resize: bool,
 	/// When the host's viewport over `main` moved (virtual windows).
 	pub scroll: bool,
-	/// On every sync that ran a pass (overlays following anchors).
+	/// On every fit pass (overlays following anchors).
 	pub always: bool,
 }
 
@@ -509,7 +514,9 @@ pub struct State {
 	fitters:           FxHashMap<String, FitWhen>,
 	/// Region widths at the last fit.
 	widths:            [f32; 3],
-	/// The host viewport at the last sync.
+	/// `main`'s width its extents were last taken at ([`respace`]).
+	flow:              f32,
+	/// The host viewport at the last fit.
 	viewport:          Option<(f32, f32)>,
 	/// `main`: spacers above and below the mounted window.
 	pads:              [NodeId; 2],
@@ -576,9 +583,6 @@ pub struct State {
 	drawn:             Option<Drawn>,
 	/// `main`'s window, kept in step with the document ([`Window`]).
 	window:            Window,
-	/// Mounted fitters that run on every pass ([`FitWhen::always`]): no
-	/// sync is idle while there are any.
-	always:            usize,
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
 	/// that drew `layer`.
 	aside:             bool,
@@ -589,16 +593,14 @@ pub struct State {
 struct Drawn {
 	/// The document's version ([`Document::version`]): any node, the focus
 	/// and the `reveal` and `scroll` requests.
-	doc:      u64,
+	doc:     u64,
 	/// A command block (no chat skin).
-	block:    bool,
+	block:   bool,
 	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`] and
 	/// [`Env::sized_headings`].
-	flags:    [bool; 4],
-	/// [`Env::viewport`].
-	viewport: Option<(f32, f32)>,
+	flags:   [bool; 4],
 	/// [`Env::caption`].
-	caption:  String,
+	caption: String,
 }
 
 impl Drawn {
@@ -612,23 +614,20 @@ impl Drawn {
 		self.doc == surface.doc().version()
 			&& self.block == (surface.mode() == SurfaceMode::Block)
 			&& self.flags == Self::flags(env)
-			&& self.viewport == env.viewport
 			&& self.caption == env.caption
 	}
 
 	/// Records `surface` and `env` as drawn into `slot`.
 	fn record(slot: &mut Option<Self>, surface: &Surface, env: &Env<'_>) {
 		let d = slot.get_or_insert_with(|| Self {
-			doc:      0,
-			block:    false,
-			flags:    [false; 4],
-			viewport: None,
-			caption:  String::new(),
+			doc:     0,
+			block:   false,
+			flags:   [false; 4],
+			caption: String::new(),
 		});
 		d.doc = surface.doc().version();
 		d.block = surface.mode() == SurfaceMode::Block;
 		d.flags = Self::flags(env);
-		d.viewport = env.viewport;
 		if d.caption != env.caption {
 			env.caption.clone_into(&mut d.caption);
 		}
@@ -703,10 +702,10 @@ impl State {
 	}
 
 	/// Whether a sync with `surface`, `env` and their `look` and `palette`
-	/// ([`View::sync`]) has nothing to draw, short of the host's layout
-	/// having moved under it: what the last one drew from holds, and
-	/// nothing local (a toggle, an action, a refit, an unfolding composer,
-	/// a window to pick again, an overlay following its anchor) waits.
+	/// ([`View::sync`]) has nothing to draw: what the last one drew from
+	/// holds, and nothing local (a toggle, an action, an unfolding
+	/// composer) waits. Refits, windows to pick again and overlays
+	/// following their anchors are [`View::fit`]'s.
 	fn idle(
 		&self,
 		surface: &Surface,
@@ -717,9 +716,6 @@ impl State {
 		!self.dirty
 			&& !self.force
 			&& self.acts.is_empty()
-			&& self.refit.is_empty()
-			&& self.always == 0
-			&& !self.window.moved
 			&& self.unfold_end.is_none()
 			&& self.look == look
 			&& self.palette == palette
@@ -734,16 +730,11 @@ impl State {
 	/// Registers node `id`'s fit to run `when` ([`FitWhen`]).
 	fn fitter(&mut self, id: &str, when: FitWhen) {
 		match self.fitters.get_mut(id) {
-			Some(old) if *old == when => return,
-			Some(old) => {
-				self.always -= usize::from(old.always);
-				*old = when;
-			},
+			Some(old) => *old = when,
 			None => {
 				self.fitters.insert(id.to_owned(), when);
 			},
 		}
-		self.always += usize::from(when.always);
 	}
 }
 
@@ -1000,6 +991,7 @@ impl View {
 			fits: Vec::new(),
 			fitters: FxHashMap::default(),
 			widths: [0.0; 3],
+			flow: 0.0,
 			viewport: None,
 			pads,
 			heights: FxHashMap::default(),
@@ -1027,7 +1019,6 @@ impl View {
 			prompts: Vec::new(),
 			drawn: None,
 			window: Window::new(),
-			always: 0,
 			aside: false,
 		}));
 		for el in [main, dock, layer] {
@@ -1046,12 +1037,13 @@ impl View {
 		Self { st }
 	}
 
-	/// Diffs `surface` into the DOM (see the module docs). Returns whether
-	/// the DOM changed, so the host re-measures `main`.
+	/// Diffs `surface` into the DOM (see the module docs): the frame's
+	/// writes, read from the layout as last flushed and never forcing
+	/// another; [`View::fit`] follows once the host laid the frame out.
+	/// Returns whether the DOM changed, so the host re-measures `main`.
 	///
-	/// Idle when the document, the host's inputs and its layout are as the
-	/// last sync left them and nothing local waits: then it only drops
-	/// evicted image uploads and keeps a pinned `reveal` in view.
+	/// Idle when the document and the host's inputs are as the last sync
+	/// left them and nothing local waits.
 	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
 		let _span = tracing::trace_span!("surface_apply", nodes = surface.doc().len()).entered();
 		let rc = Rc::clone(&self.st);
@@ -1073,16 +1065,7 @@ impl View {
 			.flatten()
 			.map(|p| (p.version, env.dark));
 		if st.idle(surface, env, look, palette) {
-			// The host's layout moving under the regions (a resize, a split
-			// animating) refits them all the same.
-			ui.flush();
-			if st.regions.map(|el| ui.box_size(el)[0]) == st.widths
-				&& spacing(ui, st.regions[0]) == st.spacing
-			{
-				st.images.prune(ui, env.surfaces);
-				repin(ui, st);
-				return false;
-			}
+			return false;
 		}
 		let mut changed = std::mem::take(&mut st.dirty);
 		if st.sf != surface.id() {
@@ -1159,26 +1142,8 @@ impl View {
 		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		resolve_acts(&mut cx);
-		cx.ui.flush();
-		let spacing = spacing(cx.ui, cx.st.regions[0]);
-		let reflow = cx.st.force
-			|| cx.st.spacing != spacing
-			|| cx.st.widths[0] != cx.ui.node(cx.st.regions[0]).layout.width;
-		// Heights measured before a reflow stay the window's estimates until
-		// their blocks are measured again: dropping them would window `main`
-		// by guesses, unmounting the blocks on screen for a frame (they fade
-		// back in with their arrival) on every width a split animates through.
-		// Only the gap each extent includes is carried over exactly.
-		if cx.st.spacing.0 != spacing.0 {
-			let delta = spacing.0 - cx.st.spacing.0;
-			for h in cx.st.heights.values_mut().filter(|h| **h > 0.0) {
-				*h = (*h + delta).max(0.0);
-			}
-		}
-		cx.st.spacing = spacing;
+		let reflow = cx.st.force | respace(&mut cx);
 		let doc = surface.doc();
-		let viewport_moved = cx.st.viewport != env.viewport;
-		cx.st.viewport = env.viewport;
 		let force = cx.st.force;
 		cx.st.pass += 1;
 		for (i, region) in ["main", "dock", "layer"].into_iter().enumerate() {
@@ -1188,7 +1153,7 @@ impl View {
 				(Some(_), None) | (None, Some(_)) => true,
 				(None, None) => false,
 			};
-			if stale || (i == 0 && (viewport_moved || reflow || cx.st.window.moved)) {
+			if stale || (i == 0 && reflow && doc.get(region).is_some()) {
 				changed |= sync_region(&mut cx, region, el, reflow);
 				if i == 2 {
 					let layer = cx.st.regions[2];
@@ -1224,16 +1189,48 @@ impl View {
 		changed |= sync_brand(&mut cx);
 		sync_fold(&mut cx);
 		changed |= refocus(&mut cx);
+		sweep_orphans(&mut cx);
+		Drawn::record(&mut cx.st.drawn, surface, env);
+		changed
+	}
+
+	/// The frame's fits, once the host laid out what [`View::sync`] wrote
+	/// (see the module docs): follows `main`'s width, spacing and viewport
+	/// (picking its window again only when the viewport leaves it), handles
+	/// a new `reveal`, runs the fits due deepest first, a `scroll` request,
+	/// drops evicted image uploads and keeps a pinned `reveal` in view.
+	/// Returns whether the DOM changed: the host lays out again before it
+	/// measures `main`.
+	///
+	/// Reads the layout as it is: nothing is flushed unless a fit wrote
+	/// what the next one reads.
+	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
+		let _span = tracing::trace_span!("surface_fit").entered();
+		let rc = Rc::clone(&self.st);
+		let mut guard = rc.borrow_mut();
+		let st = &mut *guard;
+		// A host fitting outside its frame lays out first.
+		ui.flush();
+		let mut cx = Cx { ui, st, rc: &rc, env, surface };
+		let reflow = respace(&mut cx);
+		let viewport_moved = cx.st.viewport != env.viewport;
+		cx.st.viewport = env.viewport;
+		let main = cx.st.regions[0];
+		let mut changed = false;
+		if (reflow || viewport_moved)
+			&& (surface.doc().get("main").is_some() || cx.st.nodes.contains_key("main"))
+		{
+			changed |= sync_region(&mut cx, "main", main, reflow);
+		}
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx, viewport_moved);
 		// The window was picked by estimates; measured, its blocks can end
 		// short of the viewport, which would paint the spacer below them
-		// until the next sync. Picked again until it holds.
+		// until the next frame. Picked again until it holds.
 		for _ in 0..WINDOW_ROUNDS {
 			if !cx.st.window.moved {
 				break;
 			}
-			let main = cx.st.regions[0];
 			changed |= sync_region(&mut cx, "main", main, false);
 			changed |= fit_pass(&mut cx, false);
 		}
@@ -1241,13 +1238,12 @@ impl View {
 		scroll(&mut cx);
 		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(cx.ui, cx.st);
-		Drawn::record(&mut cx.st.drawn, surface, env);
 		changed
 	}
 
 	/// Advances terminal-clocked text (timers, rates). Returns when it next
 	/// needs a call (document ms), `None` when nothing moves; now while
-	/// `main`'s window is still settling, so the next sync runs on the next
+	/// `main`'s window is still settling, so the next fit runs on the next
 	/// frame rather than on the next input.
 	pub fn tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
 		let st = self.st.borrow();
@@ -2307,33 +2303,97 @@ impl Wrapped {
 	}
 }
 
+/// The blocks (indices into `extents`, end exclusive) reaching into
+/// `lo..=hi` px of `main`, its first block at `top`.
+fn band(extents: &[f32], top: f32, lo: f32, hi: f32) -> (usize, usize) {
+	let (mut first, mut last) = (extents.len(), 0);
+	let mut y = top;
+	for (i, h) in extents.iter().enumerate() {
+		if y + h >= lo && y <= hi {
+			first = first.min(i);
+			last = i + 1;
+		}
+		y += h;
+	}
+	(first.min(last), last)
+}
+
+/// The blocks around a viewport `main` mounts ([`State::bands`]), as
+/// (first, end) indices.
+struct Bands {
+	/// Those the viewport and an overscan of its height (at least 20
+	/// lines) each way reach: the window holds at least these.
+	need: (usize, usize),
+	/// Within twice the overscan: a window picked again keeps those of its
+	/// blocks.
+	keep: (usize, usize),
+	/// Within three times the overscan: a window holding the needed blocks
+	/// stays as it is while it reaches no further.
+	hold: (usize, usize),
+}
+
+impl State {
+	/// The [`Bands`] of `viewport` by the [`Window`]'s extents.
+	fn bands(&self, (top, bottom): (f32, f32)) -> Bands {
+		let over = (bottom - top).max(self.line * 20.0);
+		let (extents, at) = (&self.window.extents, self.spacing.1);
+		let around = |n: f32| band(extents, at, n.mul_add(-over, top), n.mul_add(over, bottom));
+		Bands { need: around(1.0), keep: around(2.0), hold: around(3.0) }
+	}
+}
+
+/// Where `main`'s mounted blocks `kids` sit among its children `ids`
+/// (from the first of them still there to the last, end exclusive);
+/// `first` is where the first sat when mounted.
+fn held(ids: &[Arc<str>], first: usize, kids: &[String]) -> Option<(usize, usize)> {
+	let at = |id: &str, hint: usize| {
+		if ids.get(hint).is_some_and(|b| **b == *id) {
+			Some(hint)
+		} else {
+			ids.iter().position(|b| **b == *id)
+		}
+	};
+	let start = kids
+		.iter()
+		.enumerate()
+		.find_map(|(i, k)| at(k, first + i))?;
+	let end = kids
+		.iter()
+		.enumerate()
+		.rev()
+		.find_map(|(i, k)| at(k, first + i))?;
+	(start <= end).then_some((start, end + 1))
+}
+
 /// `main` virtualized: mounts the blocks near the viewport between two
 /// spacers sized from the blocks' extents ([`windowed`]), and lists what
 /// `main` should hold in `order` (the caller places it). True when a
 /// spacer's height changed.
+///
+/// The window moves only when the viewport and its overscan leave it, or
+/// it reaches past the [`Bands::hold`]: then it takes the blocks they reach
+/// and keeps those mounted within the [`Bands::keep`], so a viewport
+/// following a growing tail, a scroll within the window or heights
+/// settling unmount nothing, and blocks left far behind go together.
 fn sync_window<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &Node,
 	m: &mut Mounted,
 	order: &mut Vec<NodeId>,
 ) -> bool {
-	let (top, bottom) = cx.env.viewport.unwrap_or((0.0, f32::MAX));
-	let over = (bottom - top).max(cx.st.line * 20.0);
-	let (gap, mut y) = cx.st.spacing;
+	let viewport = cx.env.viewport.unwrap_or((0.0, f32::MAX));
+	let gap = cx.st.spacing.0;
 	let ids = node.children();
+	let Bands { need, keep, hold } = cx.st.bands(viewport);
+	let (first, last) = match held(ids, cx.st.window.first, &m.kids) {
+		Some((f, l)) if f <= need.0 && need.1 <= l && hold.0 <= f && l <= hold.1 => (f, l),
+		Some((f, l)) if f <= need.1 && need.0 <= l => {
+			(f.min(need.0).max(keep.0), l.max(need.1).min(keep.1))
+		},
+		_ => need,
+	};
 	let extents = &cx.st.window.extents;
-	let (mut first, mut last) = (ids.len(), 0);
 	let (mut above, mut below) = (0.0, 0.0);
-	for (i, h) in extents.iter().enumerate() {
-		if y + h >= top - over && y <= bottom + over {
-			first = first.min(i);
-			last = i + 1;
-		}
-		y += h;
-	}
-	if first > last {
-		first = last;
-	}
 	for (i, h) in extents.iter().enumerate() {
 		if i < first {
 			above += h;
@@ -2389,7 +2449,8 @@ fn sync_window<A: HasUi>(
 		let height = cx.st.css((space - gap).max(0.0));
 		if cx.st.window.pads[i] != height {
 			cx.st.window.pads[i] = height;
-			cx.ui.set_style(pad, InlineStyle::new().with(Property::Height, height));
+			cx.ui
+				.set_style(pad, InlineStyle::new().with(Property::Height, height));
 			moved = true;
 		}
 	}
@@ -2543,9 +2604,9 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 		if props || kinds::children(kind) != Children::None {
 			cx.st.fits.push(id.to_owned());
 		}
-	} else if cx.st.fitters.remove(id).is_some_and(|w| w.always) {
+	} else {
 		// The kind no longer fits (a list that stopped virtualizing).
-		cx.st.always -= 1;
+		cx.st.fitters.remove(id);
 	}
 	m.version = node.version();
 	m.subtree = node.subtree();
@@ -2604,9 +2665,7 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &st
 		st.timers.remove(&kinds::work::sub_timer(id));
 	}
 	st.rates.remove(id);
-	if st.fitters.remove(id).is_some_and(|w| w.always) {
-		st.always -= 1;
-	}
+	st.fitters.remove(id);
 	st.actions.remove(id);
 	if !st.regions.contains(&m.el) && ui.contains(m.el) {
 		ui.remove(m.el);
@@ -2649,7 +2708,9 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			style = style.with(Property::FlexBasis, Length::Percent(pct));
 		},
 		Some(Value::String(s)) if s == "content" => {
-			style = style.with(Property::FlexBasis, Keyword::Auto).with(Property::FlexShrink, 0.0);
+			style = style
+				.with(Property::FlexBasis, Keyword::Auto)
+				.with(Property::FlexShrink, 0.0);
 		},
 		_ => {},
 	}
@@ -2936,6 +2997,30 @@ fn repin<A: 'static>(ui: &mut Ui<A>, st: &mut State) {
 	st.pin = Some((id, block, Some(now)));
 }
 
+/// Takes `main`'s spacing ([`spacing`]) and width from the layout as it
+/// is; true when either changed since its extents were taken (a reflow:
+/// [`windowed`] takes them all again).
+fn respace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let main = cx.st.regions[0];
+	let spacing = spacing(cx.ui, main);
+	let width = cx.ui.node(main).layout.width;
+	let reflow = cx.st.spacing != spacing || cx.st.flow != width;
+	// Heights measured before a reflow stay the window's estimates until
+	// their blocks are measured again: dropping them would window `main`
+	// by guesses, unmounting the blocks on screen for a frame (they fade
+	// back in with their arrival) on every width a split animates through.
+	// Only the gap each extent includes is carried over exactly.
+	if cx.st.spacing.0 != spacing.0 {
+		let delta = spacing.0 - cx.st.spacing.0;
+		for h in cx.st.heights.values_mut().filter(|h| **h > 0.0) {
+			*h = (*h + delta).max(0.0);
+		}
+	}
+	cx.st.spacing = spacing;
+	cx.st.flow = width;
+	reflow
+}
+
 /// `main`'s resolved row gap and content top (px), after layout.
 fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 	let main = ui.node(main);
@@ -3096,9 +3181,12 @@ fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if lost {
 		cx.st.window.version = u64::MAX;
 	}
-	// New heights move the window; without a viewport `main` never windows,
-	// so they leave the mounted blocks as they are.
-	if changed && cx.env.viewport.is_some() {
-		cx.st.window.moved = true;
+	// New heights move the window only once the viewport and its overscan
+	// reach past the blocks mounted (they settled shorter); without a
+	// viewport `main` never windows, so they leave the mounted blocks be.
+	if changed && let Some(viewport) = cx.env.viewport {
+		let need = cx.st.bands(viewport).need;
+		let kids = cx.st.nodes.get("main").map_or(0, |m| m.kids.len());
+		cx.st.window.moved |= need.0 < first || first + kids < need.1;
 	}
 }

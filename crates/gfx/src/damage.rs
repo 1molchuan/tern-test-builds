@@ -10,7 +10,7 @@
 
 use std::hash::Hasher;
 
-use glam::Mat4;
+use glam::{Mat4, Vec3, Vec4};
 use rustc_hash::{FxHashMap, FxHasher};
 use stencil_color::Rgba;
 
@@ -271,36 +271,75 @@ pub fn filters_hash(filters: &[Filter], images: &FxHashMap<u64, ImageEntry>) -> 
 	h.finish()
 }
 
+/// Where a layer's content is hashed from: the origin of its bounds (local
+/// px). Hashes of what a layer draws are relative to it, so a subtree moved
+/// as a whole keeps its hash and its cached raster.
+pub const fn anchor(layer: &Layer) -> [f32; 2] {
+	[layer.bounds.x, layer.bounds.y]
+}
+
+/// `r` relative to origin `o`.
+fn rel(r: &Rect, o: [f32; 2]) -> Rect {
+	Rect::new(r.x - o[0], r.y - o[1], r.w, r.h)
+}
+
 /// Hash of what `layer`'s own raster depends on besides its content (how it
-/// composites — transform, opacity, blend, mask, backdrop — is excluded).
+/// composites — transform, opacity, blend, mask, backdrop — is excluded),
+/// relative to its [`anchor`].
 fn raster_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>, h: &mut FxHasher) {
-	layer.bounds.feed(h);
-	layer.clip.feed(h);
+	let o = anchor(layer);
+	[layer.bounds.w, layer.bounds.h].feed(h);
+	layer.clip.map(|(r, radii)| (rel(&r, o), radii)).feed(h);
 	h.write_u64(filters_hash(&layer.filters, images));
 	layer.raster_scale.feed(h);
 	layer.raster_offset.feed(h);
 }
 
 /// Hash of everything about `layer` that affects its composite into the
-/// parent (besides the raster itself).
+/// parent besides the raster itself and where it lands (its transform).
 pub fn composite_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>) -> u64 {
 	let mut h = FxHasher::default();
-	layer.transform.feed(&mut h);
 	layer.opacity.feed(&mut h);
 	layer.blend.feed(&mut h);
 	layer.mask.feed(&mut h);
 	h.write_u64(filters_hash(&layer.backdrop, images));
-	layer.backdrop_shape.feed(&mut h);
+	let o = anchor(layer);
+	layer
+		.backdrop_shape
+		.map(|(r, radii)| (rel(&r, o), radii))
+		.feed(&mut h);
 	h.finish()
 }
 
-/// Per-command hashes of a scene.
+/// Hash of where `layer`'s content lands in its parent's content, relative
+/// to the parent's anchor `parent`: an affine transform with its
+/// translation taken between the two anchors; a perspective one (not
+/// translation-invariant) with both anchors.
+fn placement(layer: &Layer, parent: [f32; 2]) -> u64 {
+	let m = layer.transform;
+	let o = anchor(layer);
+	let mut h = FxHasher::default();
+	if m.x_axis.w == 0.0 && m.y_axis.w == 0.0 && m.z_axis.w == 0.0 && m.w_axis.w == 1.0 {
+		let at = m.transform_point3(Vec3::new(o[0], o[1], 0.0));
+		let mut moved = m;
+		moved.w_axis = Vec4::new(at.x - parent[0], at.y - parent[1], at.z, 1.0);
+		moved.feed(&mut h);
+	} else {
+		(m, (o, parent)).feed(&mut h);
+	}
+	h.finish()
+}
+
+/// Per-command hashes of a scene. Every hash is relative to the [`anchor`]
+/// of the innermost enclosing layer (top-level commands: absolute), so
+/// planners that need the absolute content mix in that anchor.
 #[derive(Debug, Default)]
 pub struct SceneHashes {
 	/// Per command: the command's own content (drawing commands and clips).
 	pub cmd:            Vec<u64>,
 	/// Per `PushLayer` command: its subtree's raster content (raster
-	/// parameters plus every command inside, nested layers included).
+	/// parameters plus every command inside, nested layers included),
+	/// independent of where the layer lies.
 	pub layer:          Vec<u64>,
 	/// Per `PushLayer`: cursor immediately after its matching pop, or EOF.
 	pub end:            Vec<usize>,
@@ -323,20 +362,22 @@ impl SceneHashes {
 		// Number of backdrop layers seen so far. Comparing at push/pop
 		// marks descendants without walking every open ancestor.
 		let mut backdrops = 0usize;
-		// Open layers: (push index, subtree hasher, backdrop count at push).
-		let mut open: Vec<(usize, FxHasher, usize)> = Vec::new();
+		// Open layers: (push index, subtree hasher, backdrop count at push,
+		// anchor).
+		let mut open: Vec<(usize, FxHasher, usize, [f32; 2])> = Vec::new();
 		let mut top = FxHasher::default();
 		for (i, cmd) in scene.cmds.iter().enumerate() {
+			let origin = open.last().map_or([0.0; 2], |o| o.3);
 			let own = match cmd {
 				Cmd::PushLayer(layer) => {
 					let mut h = FxHasher::default();
 					raster_params(layer, images, &mut h);
 					backdrops += usize::from(!layer.backdrop.is_empty());
-					open.push((i, h, backdrops));
+					open.push((i, h, backdrops, anchor(layer)));
 					continue;
 				},
 				Cmd::PopLayer => {
-					let Some((at, h, before)) = open.pop() else {
+					let Some((at, h, before, _)) = open.pop() else {
 						continue;
 					};
 					self.end[at] = i + 1;
@@ -346,42 +387,44 @@ impl SceneHashes {
 					let Cmd::PushLayer(layer) = &scene.cmds[at] else {
 						continue;
 					};
-					mix(composite_params(layer, images), content)
+					let parent = open.last().map_or([0.0; 2], |p| p.3);
+					let at = placement(layer, parent);
+					mix(mix(composite_params(layer, images), content), at)
 				},
-				_ => cmd_hash(scene, cmd, images),
+				_ => cmd_hash(scene, cmd, images, origin),
 			};
 			self.cmd[i] = own;
 			let h = open.last_mut().map_or(&mut top, |o| &mut o.1);
 			h.write_u64(own);
 		}
 		// Unbalanced pushes: close them like the planner does (at the end).
-		while let Some((at, h, before)) = open.pop() {
+		while let Some((at, h, before, _)) = open.pop() {
 			self.backdrop_below[at] = backdrops != before;
 			self.layer[at] = h.finish();
 		}
 	}
 }
 
-/// Hash of one non-layer command's content.
-fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>) -> u64 {
+/// Hash of one non-layer command's content, its geometry relative to `o`.
+fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f32; 2]) -> u64 {
 	let mut h = FxHasher::default();
 	match cmd {
 		Cmd::PushLayer(_) | Cmd::PopLayer => {},
 		Cmd::PushClip(rect, radii) => {
 			h.write_u8(1);
-			rect.feed(&mut h);
+			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 		},
 		Cmd::PopClip => h.write_u8(2),
 		Cmd::Fill { rect, radii, paint } => {
 			h.write_u8(3);
-			rect.feed(&mut h);
+			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 			paint.feed(&mut h);
 		},
 		Cmd::Border { rect, radii, widths, colors, styles } => {
 			h.write_u8(4);
-			rect.feed(&mut h);
+			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 			widths.feed(&mut h);
 			colors.feed(&mut h);
@@ -391,14 +434,14 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>) -> u6
 		},
 		Cmd::Ring { rect, radii, width, paint } => {
 			h.write_u8(5);
-			rect.feed(&mut h);
+			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 			width.feed(&mut h);
 			paint.feed(&mut h);
 		},
 		Cmd::Shadow { rect, radii, shadow } => {
 			h.write_u8(6);
-			rect.feed(&mut h);
+			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 			shadow.feed(&mut h);
 		},
@@ -407,13 +450,14 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>) -> u6
 			// Two words per glyph: text runs dominate a frame's hashing.
 			for g in &scene.glyphs[range.clone()] {
 				h.write_u64(g.key.0);
-				h.write_u64(u64::from(g.x.to_bits()) | u64::from(g.y.to_bits()) << 32);
+				let (x, y) = (g.x - o[0], g.y - o[1]);
+				h.write_u64(u64::from(x.to_bits()) | u64::from(y.to_bits()) << 32);
 			}
 			paint.feed(&mut h);
 		},
 		Cmd::Image { rect, radii, image, opacity, sampling } => {
 			h.write_u8(8);
-			rect.feed(&mut h);
+			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 			h.write_u64(image_hash(images, *image));
 			opacity.feed(&mut h);
@@ -421,13 +465,17 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>) -> u6
 		},
 		Cmd::Mask { rect, mask, paint } => {
 			h.write_u8(9);
-			rect.feed(&mut h);
+			rel(rect, o).feed(&mut h);
 			h.write_u64(image_hash(images, *mask));
 			paint.feed(&mut h);
 		},
 		Cmd::Stroke { points, width, paint, dash, round_caps } => {
 			h.write_u8(10);
-			scene.points[points.clone()].feed(&mut h);
+			let pts = &scene.points[points.clone()];
+			h.write_usize(pts.len());
+			for p in pts {
+				[p[0] - o[0], p[1] - o[1]].feed(&mut h);
+			}
 			width.feed(&mut h);
 			paint.feed(&mut h);
 			dash.feed(&mut h);

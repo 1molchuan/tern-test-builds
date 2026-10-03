@@ -3,7 +3,9 @@
 //! Every drawn frame records its CPU
 //! phases (and GPU time from timestamp queries when on) and how many elements
 //! it restyled and boxes it laid out and wrote (`restyled`, `laidOut`,
-//! `emitted`: flat while an edit stays local). `STENCIL_PERF=1`
+//! `emitted`: flat while an edit stays local) in how many style and layout
+//! passes (`flushes`: one unless something read sizes between writes).
+//! `STENCIL_PERF=1`
 //! (or `=N` frames) prints p50/p95/max every 120 (N) frames to stderr; the
 //! control protocol's `perf` returns the same summary since the last reset
 //! as JSON.
@@ -122,6 +124,9 @@ pub struct Sample {
 	/// Boxes whose layout was written inside the frame
 	/// ([`FlushTimes::emitted`]).
 	pub emitted:  u32,
+	/// Style and layout passes inside the frame ([`FlushTimes::flushes`]):
+	/// one when nothing read sizes between its writes.
+	pub flushes:  u32,
 	/// Display-list build (paint).
 	pub paint:    f64,
 	/// Renderer phases (plan, encode, acquire, present) and pass counts.
@@ -232,6 +237,7 @@ impl Sample {
 		self.restyled = count(f.restyled);
 		self.laid_out = count(f.laid_out);
 		self.emitted = count(f.emitted);
+		self.flushes = count(f.flushes);
 	}
 
 	/// The app's main-thread work: input, tick, update and paint (the
@@ -369,6 +375,7 @@ impl Window {
 			"restyled": of(|s| f64::from(s.restyled)),
 			"laidOut": of(|s| f64::from(s.laid_out)),
 			"emitted": of(|s| f64::from(s.emitted)),
+			"flushes": of(|s| f64::from(s.flushes)),
 			"paint": of(|s| s.paint),
 			"plan": of(|s| s.gfx.plan_ms),
 			"encode": of(|s| s.gfx.encode_ms),
@@ -599,9 +606,9 @@ impl Perf {
 	}
 
 	/// The frames since [`Perf::mark`] (`perf since`): their summary plus
-	/// `settled`, `{frames, ms, cpu, restyled, laidOut, emitted}` of the
-	/// frames up to the first that asked for no other (`null` while none
-	/// has), the work summed; with [`Perf::traces_nodes`], `nodes`: per
+	/// `settled`, `{frames, ms, cpu, restyled, laidOut, emitted, flushes}`
+	/// of the frames up to the first that asked for no other (`null` while
+	/// none has), the work summed; with [`Perf::traces_nodes`], `nodes`: per
 	/// frame, the paths of the elements it restyled, laid out and wrote.
 	///
 	/// # Errors
@@ -635,6 +642,7 @@ impl Perf {
 				"restyled": sum(|s| s.restyled),
 				"laidOut": sum(|s| s.laid_out),
 				"emitted": sum(|s| s.emitted),
+				"flushes": sum(|s| s.flushes),
 			})
 		});
 		if let Some(map) = summary.as_object_mut() {

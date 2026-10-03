@@ -348,8 +348,8 @@ fn stop_when_idle(shared: &Weak<Shared>, inbox: &Arc<Mutex<Inbox>>) {
 /// directories (`~/.local/bin` from its installer and `~/.bun/bin` from
 /// `bun install -g`; `%LOCALAPPDATA%\omp` and `%USERPROFILE%\.bun\bin` on
 /// Windows), which a login shell's `PATH` lacks when only an interactive
-/// shell's profile adds them.
-fn find_omp(env: Option<&[(String, String)]>) -> Option<PathBuf> {
+/// shell's profile adds them. Tern's Carly finds hers the same way.
+pub fn find_omp(env: Option<&[(String, String)]>) -> Option<PathBuf> {
 	let var = |key: &str| match env {
 		Some(env) => env
 			.iter()

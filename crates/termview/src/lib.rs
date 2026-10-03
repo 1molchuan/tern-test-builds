@@ -72,8 +72,12 @@
 //! let grid = Grid::mount(&mut app.ui, parent, id);
 //! ```
 //!
-//! Each frame the app calls [`Grid::tick`] (fits the grid to its element,
-//! blinks the cursor, reports focus) and after new output [`Grid::draw`].
+//! Each frame the app calls [`Grid::tick`] (blinks the cursor, reports
+//! focus) with its other writes, then once the frame is laid out
+//! [`Grid::fit`] (sizes the terminal to the element) and, when it or a
+//! surface block's height moved ([`Grid::laid_out`]), [`Grid::draw`]; after
+//! new output too. A draw reads sizes as last laid out and forces no style
+//! or layout pass of its own.
 //!
 //! A grid whose program is far away ([`Grid::set_echo`]: the link's RTT and
 //! whether the shell waits at its prompt) draws what typing will echo
@@ -139,6 +143,7 @@ use stencil_ui::{
 	css::{Keyword, Length, Property as P, TransformFn, Value},
 	gfx,
 	input::Preedit,
+	paint::client_rect,
 	ui,
 };
 use web_time::{Duration, Instant};
@@ -189,6 +194,9 @@ const PROMPT_HOLD_MS: f64 = 100.0;
 /// How deep scroll anchoring looks inside a block for the node under the
 /// viewport's top.
 const ANCHOR_DEPTH: usize = 24;
+/// The scrollbar track's inset from the pane's top and bottom edges (px,
+/// `.tv-bar` in the sheet).
+const BAR_INSET: f32 = 2.0;
 /// Largest share of the pane [`Grid::set_aside`] reserves.
 pub const ASIDE_SHARE: f32 = 0.6;
 
@@ -522,9 +530,10 @@ pub struct Grid {
 	/// The element's height as last fitted (px): the dock rides its bottom
 	/// edge, so the content above it moves with every px, not whole rows.
 	box_h:         f32,
-	/// What [`Grid::fit`] last fitted from and to: until the document or
-	/// the screen's size changes, fitting again finds nothing to do.
-	fitted:        Option<Fitted>,
+	/// The last [`Grid::draw`] laid the blocks out from sizes as last
+	/// flushed, with style and layout pending: [`Grid::laid_out`] asks for
+	/// a draw on the flushed layout.
+	stale:         bool,
 	/// How far the blocks may run on under the dock, fading out (px,
 	/// [`Grid::set_underlap`]).
 	underlap:      Option<f32>,
@@ -569,33 +578,6 @@ pub struct Grid {
 	uploads:       images::Uploads,
 	/// Document time the next animated image frame is due (0: none).
 	anim_due:      f64,
-}
-
-/// A state [`Grid::fit`] found nothing to do in: the document as of its
-/// [`stencil_ui::Document::generation`] (every style, layout and element
-/// change takes a new one) and the screen at its size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Fitted {
-	/// The document's generation.
-	generation: u64,
-	/// The screen's columns.
-	cols:       u16,
-	/// The screen's rows.
-	rows:       u16,
-	/// The screen's cell.
-	cell:       CellSize,
-}
-
-impl Fitted {
-	/// The state of `ui` and `screen` now.
-	fn of<A: 'static>(ui: &Ui<A>, screen: &stencil_term::Screen) -> Self {
-		Self {
-			generation: ui.generation(),
-			cols:       screen.cols(),
-			rows:       screen.rows(),
-			cell:       screen.cell_size(),
-		}
-	}
 }
 
 /// A landmark inside a surface block that the scrollbar's track shows as a
@@ -648,6 +630,8 @@ struct Block {
 	/// Its top in the viewport (px) and height as last drawn; `None`
 	/// while not laid out (no anchor on the main screen).
 	shown:  Option<(f32, f32)>,
+	/// Its element's height (px) the last draw laid it out at.
+	height: f32,
 	/// Its landmarks, top to bottom ([`Grid::set_marks`]).
 	marks:  Vec<Mark>,
 }
@@ -796,7 +780,9 @@ impl Grid {
 			return;
 		}
 		let (x, y) = options.padding;
-		ui.style(self.root).var("--tv-px", Length::Px(x)).var("--tv-py", Length::Px(y));
+		ui.style(self.root)
+			.var("--tv-px", Length::Px(x))
+			.var("--tv-py", Length::Px(y));
 		if options.bold_is_bright != self.options.bold_is_bright {
 			let mut frame = self.frame.borrow_mut();
 			frame.bold_bright = options.bold_is_bright;
@@ -855,9 +841,14 @@ impl Grid {
 		}
 		let parent = self.blocks_el;
 		let el = ui!(ui, parent => <div class="tv-block gone"/>).root;
-		self
-			.blocks
-			.push(Block { key, el, copies: Vec::new(), shown: None, marks: Vec::new() });
+		self.blocks.push(Block {
+			key,
+			el,
+			copies: Vec::new(),
+			shown: None,
+			height: f32::NAN,
+			marks: Vec::new(),
+		});
 		el
 	}
 
@@ -943,18 +934,17 @@ impl Grid {
 	/// rows, blocks, the dock and the scroll bar end that much short (at
 	/// most [`ASIDE_SHARE`] of the pane), `--tv-aside` on `.tv` says how
 	/// wide the sheet is, and the next [`Grid::fit`] resizes the terminal
-	/// to what is left. True when the reserved width changed.
-	pub fn set_aside<A: 'static>(&mut self, ui: &mut Ui<A>, width: Option<f32>) -> bool {
+	/// to what is left.
+	pub fn set_aside<A: 'static>(&mut self, ui: &mut Ui<A>, width: Option<f32>) {
 		let w = width.map_or(0.0, |want| {
 			ui.flush();
 			want.min(ui.box_size(self.root)[0] * ASIDE_SHARE).round()
 		});
 		if (w - self.aside).abs() < 0.5 {
-			return false;
+			return;
 		}
 		self.aside = w;
 		ui.style(self.root).var("--tv-aside", Length::Px(w));
-		true
 	}
 
 	/// Lets the surface blocks run `fade` px on under the dock, fading out
@@ -981,6 +971,25 @@ impl Grid {
 		let (top, h) = self.blocks.iter().find(|b| b.key == key)?.shown?;
 		let view = px(self.view_h.max(self.layout.row_h)) + self.under;
 		Some(((-top).clamp(0.0, h), (view - top).clamp(0.0, h)))
+	}
+
+	/// Whether the last [`Grid::draw`] laid the content out from the
+	/// surface blocks' and the dock's heights as they are now (laid out
+	/// first when style or layout is pending): false asks the host for
+	/// another draw, once the frame's layout has moved them.
+	pub fn laid_out<A: 'static>(&self, ui: &mut Ui<A>) -> bool {
+		if self.blocks.is_empty() {
+			return true;
+		}
+		ui.flush();
+		let held = |el: NodeId, h: f32| (ui.box_size(el)[1] - h).abs() < 0.01;
+		!self.stale
+			&& self
+				.anchors
+				.iter()
+				.filter_map(|&(_, key)| self.blocks.iter().find(|b| b.key == key))
+				.all(|b| held(b.el, b.height))
+			&& self.docked.is_none_or(|(dock, ..)| held(self.dock, dock))
 	}
 
 	/// Puts the IME field at a focused surface editor's caret element, or
@@ -1012,14 +1021,10 @@ impl Grid {
 	/// composition drawn inline.
 	fn place_input<A: 'static>(&self, ui: &mut Ui<A>) {
 		if let Some([x, y]) = self.caret_at {
-			let width = self
-				.preedit
-				.as_ref()
-				.zip(self.metrics)
-				.and_then(|(p, m)| {
-					let cells = Composition::lay_out(p, (0, 0), u16::MAX)?.end;
-					Some(f32::from(cells).mul_add(m.w, THIN).ceil())
-				});
+			let width = self.preedit.as_ref().zip(self.metrics).and_then(|(p, m)| {
+				let cells = Composition::lay_out(p, (0, 0), u16::MAX)?.end;
+				Some(f32::from(cells).mul_add(m.w, THIN).ceil())
+			});
 			let mut style = InlineStyle::new().with(P::Left, x).with(P::Top, y);
 			if let Some(width) = width {
 				style = style.with(P::Width, width);
@@ -1129,10 +1134,11 @@ impl Grid {
 	/// `font-family`, `--tv-font`) changed and resizes `term` to
 	/// the columns and rows that fit the element (telling the program the
 	/// cell's pixel size); true when it must draw again: the grid size
-	/// changed, or the element's or the dock's height while surface blocks
+	/// changed, the element's or the dock's height while surface blocks
 	/// show (the content ends above the dock on its bottom edge, so it
 	/// follows a dock growing or shrinking frame by frame, a composer
-	/// folding).
+	/// folding), or the element's height under a shown scrollbar (its
+	/// track).
 	///
 	/// A shell waiting at its prompt
 	/// ([`stencil_term::Screen::redraws_prompt`]) hears of the size only
@@ -1142,16 +1148,14 @@ impl Grid {
 	/// so a pane resized frame by frame (an animated split, a divider drag)
 	/// would pile them up. A program on the screen (a command, a
 	/// full-screen app) is told every size as it comes.
+	///
+	/// Hosts call it once the frame is laid out: it reads that layout (and
+	/// flushes only what is still pending), so a grid whose element, font
+	/// and dock are as they were finds nothing to do without another style
+	/// or layout pass.
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
 		let _span = tracing::trace_span!("grid_fit", id = self.id).entered();
 		let font = self.font;
-		if self.metrics.is_some_and(|m| m.font == font)
-			&& !term.size_untold()
-			&& self.fitted == Some(Fitted::of(ui, term.screen()))
-		{
-			return false;
-		}
-		self.fitted = None;
 		ui.flush();
 		let face = ui.node(self.probe).style.computed.get(P::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
@@ -1184,7 +1188,6 @@ impl Grid {
 		};
 		// The layout box, before transforms: a grid moved or scaled by a
 		// transform (a host's peek or zoom animation) never reflows.
-		ui.flush();
 		let [w, h] = ui.box_size(self.root);
 		let Some((cols, rows)) = grid_size(w - self.aside, h, m, self.options.padding) else {
 			return false;
@@ -1192,7 +1195,11 @@ impl Grid {
 		let redocked = self
 			.docked
 			.is_some_and(|(dock, ..)| (ui.box_size(self.dock)[1] - dock).abs() >= 0.5);
-		let moved = ((h - self.box_h).abs() >= 0.5 || redocked) && !self.blocks.is_empty();
+		// The content ends above the dock on the element's bottom edge, and
+		// the scrollbar's track spans the element: both follow every px.
+		let grown = (h - self.box_h).abs() >= 0.5;
+		let moved =
+			((grown || redocked) && !self.blocks.is_empty()) || (grown && self.bar_geo.is_some());
 		self.box_h = h;
 		let screen = term.screen();
 		#[expect(
@@ -1203,7 +1210,6 @@ impl Grid {
 		let cell = CellSize::new(m.w.round() as u32, m.h.round() as u32);
 		let changed = (cols, rows) != (screen.cols(), screen.rows()) || screen.cell_size() != cell;
 		if !changed && !term.size_untold() {
-			self.fitted = Some(Fitted::of(ui, screen));
 			return moved;
 		}
 		if changed {
@@ -1230,6 +1236,7 @@ impl Grid {
 		let Some(m) = self.metrics else {
 			return;
 		};
+		let docked = self.docked;
 		self.lay_out(ui, term, m);
 		let preedit = ui.node(self.input).input.preedit.clone();
 		let recomposed = preedit != self.preedit;
@@ -1405,7 +1412,11 @@ impl Grid {
 				ui.toggle_class(self.cursor, "thin", caret.shape != CursorShape::Block);
 				ui.set_style(
 					self.cursor,
-					InlineStyle::new().with(P::Left, x).with(P::Top, top).with(P::Width, w).with(P::Height, h),
+					InlineStyle::new()
+						.with(P::Left, x)
+						.with(P::Top, top)
+						.with(P::Width, w)
+						.with(P::Height, h),
 				);
 				let ch = if caret.shape == CursorShape::Block {
 					caret.ch.as_str()
@@ -1439,7 +1450,7 @@ impl Grid {
 			}
 			self.up = up;
 		}
-		self.sync_bar(ui, term);
+		self.sync_bar(ui, term, docked);
 		let rows = i64::from(term.screen().rows());
 		let shown = self.hit.and_then(|(r, c, n)| {
 			let row = r.checked_add(offset)?;
@@ -1474,6 +1485,10 @@ impl Grid {
 	/// the content under the viewport's top (a node inside the top block
 	/// keeps its place when content above it changes height, like CSS
 	/// `overflow-anchor`).
+	///
+	/// Sizes are read as last laid out: with style or layout pending the
+	/// blocks keep their anchor until [`Grid::laid_out`] has the grid drawn
+	/// again on the flushed layout.
 	fn lay_out<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, m: Metrics) {
 		let screen = term.screen();
 		let was_pixels = self.pixels;
@@ -1494,18 +1509,19 @@ impl Grid {
 			owner.map_or_else(|| screen.anchors(), |a| vec![a])
 		};
 		let row_h = f64::from(m.h);
-		if !self.blocks.is_empty() {
-			ui.flush();
-		}
+		self.stale = !self.blocks.is_empty() && ui.needs_flush();
 		let spans: Vec<Span> = self
 			.anchors
 			.iter()
 			.map(|&(row, key)| {
 				let h = self
 					.blocks
-					.iter()
+					.iter_mut()
 					.find(|b| b.key == key)
-					.map_or(0.0, |b| ui.box_size(b.el)[1]);
+					.map_or(0.0, |b| {
+						b.height = ui.box_size(b.el)[1];
+						b.height
+					});
 				Span { row, h: f64::from(h).max(row_h) }
 			})
 			.collect();
@@ -1602,8 +1618,11 @@ impl Grid {
 			&& self.anchors.iter().any(|&(row, k)| k == key && row == top)
 			&& let Some(block) = self.blocks.iter().find(|b| b.key == key)
 		{
-			let now = ui.rect(node).y - ui.rect(block.el).y;
+			// Where the anchor sits in its block as last laid out; taken as
+			// its place from here, so a draw before the next layout keeps it.
+			let now = client_rect(ui, node).y - client_rect(ui, block.el).y;
 			self.pos.px += f64::from(now - rel);
+			self.anchor = Some((key, node, now));
 		}
 		let s = if self.pos.follow {
 			self.tail()
@@ -1616,12 +1635,12 @@ impl Grid {
 			s
 		};
 		self.settle(term, s);
+		if self.pos.follow {
+			self.anchor = None;
+		} else if !self.stale {
+			self.anchor = self.find_anchor(ui);
+		}
 		self.layout_blocks(ui);
-		self.anchor = if self.pos.follow {
-			None
-		} else {
-			self.find_anchor(ui)
-		};
 	}
 
 	/// Ends the blocks (fading out over the `under` px they run on under
@@ -1642,12 +1661,22 @@ impl Grid {
 		// The scrollbar's track ends above the dock unless the dock floats
 		// clear of the bar's edge; the empty value falls back to the sheet's.
 		let bar = if dock > 0.0 && self.bar_end == BarEnd::Dock {
-			format!("calc({dock}px + var(--tv-py, 0px) + 2px)")
+			format!("calc({dock}px + var(--tv-py, 0px) + {BAR_INSET}px)")
 		} else {
 			String::new()
 		};
 		ui.style(self.bar).text(P::Bottom, &bar);
 		ui.style(self.pill).var("--tv-dock-h", Length::Px(dock));
+	}
+
+	/// How far above the pane's bottom edge the scrollbar's track ends
+	/// with the dock `docked` (px): above a dock it ends at
+	/// ([`Grid::dock_styles`]), else the sheet's [`BAR_INSET`].
+	fn bar_bottom(&self, docked: Option<(f32, f32, BarEnd)>) -> f32 {
+		match docked {
+			Some((dock, _, BarEnd::Dock)) if dock > 0.0 => dock + self.options.padding.1 + BAR_INSET,
+			_ => BAR_INSET,
+		}
 	}
 
 	/// The tail-locked scroll position: the content's end at the viewport's
@@ -1712,24 +1741,33 @@ impl Grid {
 	/// over, as in CSS: a virtualized view's spacers move with what it
 	/// mounts and a mini terminal's painted window with the viewport, not
 	/// with the content.
-	fn find_anchor<A: 'static>(&self, ui: &mut Ui<A>) -> Option<(SurfaceId, NodeId, f32)> {
+	///
+	/// Read from the layout as last flushed, before the draw moves the
+	/// block from where it was drawn ([`Block::shown`]) to its new top, so
+	/// it takes no style or layout pass of its own.
+	fn find_anchor<A: 'static>(&self, ui: &Ui<A>) -> Option<(SurfaceId, NodeId, f32)> {
 		let (top_row, _) = self.layout.at(self.scroll);
 		let key = self.anchors.iter().find(|&&(row, _)| row == top_row)?.1;
 		let block = self.blocks.iter().find(|b| b.key == key)?;
-		let base = ui.rect(block.el).y;
-		let edge = ui.rect(self.rows_el).y;
+		let (drawn, _) = block.shown?;
+		let base = client_rect(ui, block.el);
+		// The block's move in viewport px (through the transforms carrying
+		// the pane, as its rect is): the rects inside it move with it.
+		let scale = match ui.box_size(block.el)[1] {
+			h if h > 0.0 => base.h / h,
+			_ => 1.0,
+		};
+		let shift = (px(self.layout.y(top_row) - self.scroll) - drawn) * scale;
+		let edge = client_rect(ui, self.rows_el).y - shift;
+		let base = base.y;
 		let mut node = block.el;
 		for _ in 0..ANCHOR_DEPTH {
 			let mut next = None;
 			for i in 0..ui.children(node).len() {
 				let child = ui.children(node)[i];
-				let r = ui.rect(child);
-				let excluded = ui
-					.node(child)
-					.style
-					.computed
-					.keyword(P::OverflowAnchor)
-					== Some(Keyword::None);
+				let r = client_rect(ui, child);
+				let excluded =
+					ui.node(child).style.computed.keyword(P::OverflowAnchor) == Some(Keyword::None);
 				if r.h > 0.0 && r.y + r.h > edge && !excluded {
 					next = Some(child);
 					break;
@@ -1740,7 +1778,7 @@ impl Grid {
 				None => break,
 			}
 		}
-		(node != block.el).then(|| (key, node, ui.rect(node).y - base))
+		(node != block.el).then(|| (key, node, client_rect(ui, node).y - base))
 	}
 
 	/// Scrolls the view to content y `s` (clamped) as the user asked,
@@ -2022,8 +2060,15 @@ impl Grid {
 	/// Sizes and places the scrollbar's thumb for the content and reveals
 	/// the bar when a plain grid's view scrolled (not when output merely
 	/// kept a scrolled-back view on its text; scrolls through surface
-	/// blocks reveal it themselves).
-	fn sync_bar<A: 'static>(&mut self, ui: &mut Ui<A>, term: &Terminal) {
+	/// blocks reveal it themselves). The track is measured as last laid
+	/// out, with the dock it was laid out for (`docked`, [`Grid::docked`]),
+	/// or laid out first when it just showed.
+	fn sync_bar<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		term: &Terminal,
+		docked: Option<(f32, f32, BarEnd)>,
+	) {
 		let screen = term.screen();
 		let (offset, history) = (screen.display_offset(), screen.history_len());
 		if !self.layout.segmented()
@@ -2039,11 +2084,24 @@ impl Grid {
 		self.scrolled = Some((offset, history));
 		let total = self.layout.total();
 		let shown = total > self.view_h && !screen.alt_screen();
+		let had = ui.has_class(self.bar, "has");
 		ui.toggle_class(self.bar, "has", shown);
 		if !shown {
 			return;
 		}
-		let track = ui.rect(self.bar).h;
+		let track = if had {
+			// The track's end rides the dock ([`Grid::dock_styles`]): a dock
+			// this draw moved moves it as much, through the transforms
+			// carrying the pane as the track's rect is.
+			let r = client_rect(ui, self.bar);
+			let scale = match ui.box_size(self.bar)[1] {
+				h if h > 0.0 => r.h / h,
+				_ => 1.0,
+			};
+			(self.bar_bottom(docked) - self.bar_bottom(self.docked)).mul_add(scale, r.h)
+		} else {
+			ui.rect(self.bar).h
+		};
 		self.sync_ticks(ui, track, total);
 		let back = self.layout.max_scroll(self.view_h) - self.scroll;
 		let geo = scrollbar::thumb_back(track, self.view_h, total, back);
@@ -2141,7 +2199,11 @@ impl Grid {
 			let flash = ui!(ui, host => <div class="tv-flash"/>).root;
 			ui.set_style(
 				flash,
-				InlineStyle::new().with(P::Left, r.x).with(P::Top, r.y).with(P::Width, r.w).with(P::Height, r.h),
+				InlineStyle::new()
+					.with(P::Left, r.x)
+					.with(P::Top, r.y)
+					.with(P::Width, r.w)
+					.with(P::Height, r.h),
 			);
 		}
 		let top = if below {
@@ -2160,11 +2222,11 @@ impl Grid {
 		self.copied = ui.now + COPIED_MS;
 	}
 
-	/// A frame: follows element resizes (redrawing after one), moves a
-	/// glide on, shows IME composition (inline in the cells at the terminal
-	/// cursor, in the IME field at a surface caret), reports focus changes
-	/// to the program and blinks the cursor. `window`: the window has key
-	/// focus.
+	/// A frame's writes: moves a glide on, shows IME composition (inline in
+	/// the cells at the terminal cursor, in the IME field at a surface
+	/// caret), reports focus changes to the program and blinks the cursor;
+	/// following element resizes is [`Grid::fit`]'s, once the frame is laid
+	/// out. `window`: the window has key focus.
 	/// Returns whether frames are needed (a glide, or an echo prediction
 	/// awaiting judging); the cursor's next blink and the bar's and the
 	/// chip's timeouts are wake-ups instead
@@ -2181,7 +2243,7 @@ impl Grid {
 		if let Some(term) = term {
 			// An overdue echo is judged on a frame, output or not.
 			let judged = self.predict.pending() && self.predict.cull(term.screen(), ui.now);
-			if self.fit(ui, term) || judged || recomposed {
+			if judged || recomposed {
 				self.draw(ui, term);
 			}
 			self.animate(ui, term);
@@ -3042,7 +3104,8 @@ fn bar_up<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 fn overscroll<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, id: u64, delta: f32) {
 	grid.over = scroll::rubber(grid.over, delta);
 	ui.remove_class(grid.body, "settle");
-	ui.style(grid.body).set(P::Transform, TransformFn::translate_y(grid.over));
+	ui.style(grid.body)
+		.set(P::Transform, TransformFn::translate_y(grid.over));
 	if let Some(timer) = grid.settle.take() {
 		ui.cancel_timer(timer);
 	}
@@ -3053,7 +3116,8 @@ fn overscroll<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, id: u64, delta: f32)
 		grid.settle = None;
 		grid.over = 0.0;
 		ui.add_class(grid.body, "settle");
-		ui.style(grid.body).set(P::Transform, TransformFn::translate_y(0.0));
+		ui.style(grid.body)
+			.set(P::Transform, TransformFn::translate_y(0.0));
 	}));
 }
 

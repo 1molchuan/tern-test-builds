@@ -137,16 +137,26 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			return vec4f(r.rgb * r.a, r.a);
 		}
 		// EXTRACT: v0 = (region origin.xy, region size.xy) in the source,
-		// v1 = (margin, slot origin.xy in the target), v2.xy = slot extent
-		// (region plus margins). The margin mirrors the region's edges; past
-		// the slot (its guard band) the slot's edge repeats.
+		// v1 = (margin, slot origin.xy in the extracted atlas, downsampling
+		// factor), v2.xy = slot extent (region plus margins). The margin
+		// mirrors the region's edges; past the slot (its guard band) the
+		// slot's edge repeats. With a factor f > 1 the target holds the atlas
+		// box-filtered by f (each texel the mean of its f x f atlas texels).
 		case 4u: {
 			let origin = vec2i(fp.v[0].xy);
 			let size = vec2i(fp.v[0].zw);
-			let local = clamp(q - vec2i(fp.v[1].yz), vec2i(0), vec2i(fp.v[2].xy) - vec2i(1));
-			let rel = local - vec2i(i32(fp.v[1].x));
-			let m = vec2i(mirror(rel.x, size.x), mirror(rel.y, size.y));
-			return post(textureLoad(src, origin + m, 0));
+			let f = max(i32(fp.v[1].w), 1);
+			var sum = vec4f(0.0);
+			for (var dy = 0; dy < f; dy++) {
+				for (var dx = 0; dx < f; dx++) {
+					let p = q * f + vec2i(dx, dy);
+					let local = clamp(p - vec2i(fp.v[1].yz), vec2i(0), vec2i(fp.v[2].xy) - vec2i(1));
+					let rel = local - vec2i(i32(fp.v[1].x));
+					let m = vec2i(mirror(rel.x, size.x), mirror(rel.y, size.y));
+					sum += post(textureLoad(src, origin + m, 0));
+				}
+			}
+			return sum / f32(f * f);
 		}
 		// TINT: v0 = premultiplied color, times source alpha.
 		case 5u: {

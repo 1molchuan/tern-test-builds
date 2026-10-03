@@ -6,9 +6,11 @@
 //! mounts three region elements into host elements (`main` flows in the
 //! pane, `dock` is pinned by the host, `layer` holds overlays), diffs the
 //! document into retained `stencil-ui` DOM on every [`View::sync`] (walking
-//! only the subtrees whose stamps moved), styles every v1 kind with the
-//! design system's tokens in both themes ([`SHEETS`]), clocks motion itself
-//! ([`View::tick`]) and hands pointer actions back as [`Output`]s.
+//! only the subtrees whose stamps moved), fits what depends on measured
+//! sizes once the frame is laid out ([`View::fit`]), styles every v1 kind
+//! with the design system's tokens in both themes ([`SHEETS`]), clocks
+//! motion itself ([`View::tick`]) and hands pointer actions back as
+//! [`Output`]s.
 //!
 //! ```ignore
 //! stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
@@ -19,7 +21,9 @@
 //!     sized_headings: false, split_diffs: false, fold_work: false, chat: Chat::Reader,
 //!     focused: true, caption: "", native_editing: true, markdown_composer: false,
 //!     plain_links: false };
-//! if view.sync(ui, surface, &env) {
+//! let synced = view.sync(ui, surface, &env);
+//! ui.update(now); // the frame's style and layout
+//! if view.fit(ui, surface, &env) || synced {
 //!     let height = view.height(ui); // re-measure the block
 //! }
 //! for out in view.take() {

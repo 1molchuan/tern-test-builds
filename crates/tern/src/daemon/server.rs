@@ -1555,7 +1555,7 @@ impl Daemon {
 			},
 			Request::Key { pane, key, mods } => {
 				if let (Some(p), Some(key)) = (self.panes.get_mut(&pane), wire::key_named(&key)) {
-					press(&mut p.term, key, mods);
+					let _ = p.term.press(key, mods);
 				}
 			},
 			Request::Mouse { pane, action, button, col, row, mods } => {
@@ -2221,39 +2221,6 @@ fn login_shell(args: &[String]) -> (String, Vec<String>) {
 		.collect();
 	all.extend_from_slice(args);
 	(program.to_owned(), all)
-}
-
-/// Types `key` with `mods` into `term` as a press, encoded in the
-/// program's keyboard modes; a character key carries its text unless a
-/// modifier other than Shift turns it into a shortcut.
-fn press(term: &mut Terminal, key: Key, mods: Mods) {
-	let shift = mods.contains(Mods::SHIFT);
-	let plain = mods
-		.without(Mods::SHIFT | Mods::CAPS_LOCK | Mods::NUM_LOCK)
-		.is_empty();
-	let (text, shifted_key) = match key {
-		Key::Char(ch) if shift => {
-			let upper = ch.to_uppercase().next().unwrap_or(ch);
-			(
-				if plain {
-					upper.to_string()
-				} else {
-					String::new()
-				},
-				Some(upper),
-			)
-		},
-		Key::Char(ch) if plain => (ch.to_string(), None),
-		_ => (String::new(), None),
-	};
-	let _ = term.key(&KeyEvent {
-		key,
-		mods,
-		action: KeyAction::Press,
-		shifted_key,
-		base_layout_key: None,
-		text: &text,
-	});
 }
 
 /// Answers what pane `id`'s program asked of the terminal itself

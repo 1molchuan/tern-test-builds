@@ -117,10 +117,10 @@ fn main() {
 				markdown_composer: false,
 				plain_links: false,
 			};
-			// Twice: the second pass fits what the first laid out.
+			// Drawn, laid out, then fit to that layout.
 			view.sync(&mut app.ui, surface, &env);
 			app.ui.update(now);
-			view.sync(&mut app.ui, surface, &env);
+			view.fit(&mut app.ui, surface, &env);
 			view.tick(&mut app.ui, now + 1_500.0);
 			height = height.max(view.height(&mut app.ui));
 		}
@@ -283,10 +283,25 @@ fn transcript(blob: &str) -> Value {
 	n("main", "col", &json!({}), &[
 		n("welcome", "card", &json!({"role": "omp.welcome"}), &[
 			n("wl", "row", &json!({"align": "center", "gap": "md", "role": "omp.welcome.lockup"}), &[
-				n("wlogo", "image", &json!({"builtin": "omp", "alt": "omp", "w": 128, "role": "omp.welcome.logo"}), &[]),
+				n(
+					"wlogo",
+					"image",
+					&json!({"builtin": "omp", "alt": "omp", "w": 128, "role": "omp.welcome.logo"}),
+					&[],
+				),
 				n("wmark", "col", &json!({"role": "omp.welcome.mark"}), &[
-					n("wword", "text", &json!({"wrap": "none", "role": "omp.welcome.wordmark", "spans": [s("omp", "strong")]}), &[]),
-					n("wver", "text", &json!({"wrap": "none", "role": "omp.welcome.version", "spans": [s("v14.2.0", "dim mono")]}), &[]),
+					n(
+						"wword",
+						"text",
+						&json!({"wrap": "none", "role": "omp.welcome.wordmark", "spans": [s("omp", "strong")]}),
+						&[],
+					),
+					n(
+						"wver",
+						"text",
+						&json!({"wrap": "none", "role": "omp.welcome.version", "spans": [s("v14.2.0", "dim mono")]}),
+						&[],
+					),
 				]),
 			]),
 			n("wtip", "row", &json!({"gap": "sm", "align": "start", "role": "omp.welcome.tip"}), &[
