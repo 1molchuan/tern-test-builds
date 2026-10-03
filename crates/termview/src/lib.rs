@@ -117,6 +117,7 @@
 //! repainted whenever [`Grid::draw`] changes them. Mirrors have no cursor or
 //! input; hosts scale them with a CSS `transform`.
 
+mod anchor;
 mod boxdraw;
 mod compose;
 pub mod contrast;
@@ -153,6 +154,7 @@ use stencil_ui::{
 use web_time::{Duration, Instant};
 
 use self::{
+	anchor::Anchor,
 	compose::Composition,
 	keys::{Press, press, send_key, term_mods},
 	look::cell_text,
@@ -547,10 +549,9 @@ pub struct Grid {
 	/// Where the scrollbar's track ends while a dock shows
 	/// ([`Grid::set_bar_end`]).
 	bar_end:       BarEnd,
-	/// Where the viewport's top is inside the block it falls in: the
-	/// block's surface and the spot on its ruler, which places the viewport
-	/// from layout to layout.
-	spot:          Option<(SurfaceId, Spot)>,
+	/// Where the viewport's top is held inside the block it falls in, which
+	/// places the viewport from layout to layout.
+	spot:          Option<Hold>,
 	/// The focused surface editor's caret in the cells' own px (from
 	/// `.tv-rows`' origin, before transforms, whole): the IME field follows
 	/// it instead of the terminal cursor.
@@ -580,6 +581,21 @@ pub struct Grid {
 	uploads:       images::Uploads,
 	/// Document time the next animated image frame is due (0: none).
 	anim_due:      f64,
+}
+
+/// Where the viewport's top is held inside the surface block it falls in.
+#[derive(Clone, Copy, Debug)]
+struct Hold {
+	/// The block's surface.
+	key:    SurfaceId,
+	/// The spot on the block's ruler: places the viewport while its child
+	/// is estimated, out of the DOM or pending a layout pass.
+	spot:   Spot,
+	/// The element at the spot as last laid out: places it to the pixel
+	/// while content inside the spot's child settles.
+	anchor: Option<Anchor>,
+	/// How far into the block the viewport's top was when taken (px).
+	at:     f64,
 }
 
 /// A landmark inside a surface block that the scrollbar's track shows as a
@@ -874,8 +890,9 @@ impl Grid {
 
 	/// Sets where the children of surface `key`'s view sit in its block, as
 	/// the view laid them out: from the next [`Grid::draw`] the viewport's
-	/// top inside the block keeps to the child it is on. Hosts set it
-	/// after every sync and fit of the view. Nothing without a block for
+	/// top inside the block keeps to the child's stable [`Child::id`], even
+	/// after insertion, deletion or reorder. Hosts set it after every sync
+	/// and fit of the view. Nothing without a block for
 	/// `key`.
 	pub fn set_ruler(&mut self, key: SurfaceId, ruler: &Ruler) {
 		if let Some(block) = self.blocks.iter_mut().find(|b| b.key == key)
@@ -926,7 +943,7 @@ impl Grid {
 				ui.remove(el);
 			}
 			ui.remove(block.el);
-			if self.spot.is_some_and(|(k, _)| k == key) {
+			if self.spot.is_some_and(|hold| hold.key == key) {
 				self.spot = None;
 			}
 		}
@@ -1033,6 +1050,23 @@ impl Grid {
 				.filter_map(|&(_, key)| self.blocks.iter().find(|b| b.key == key))
 				.all(|b| held(b.el, b.height))
 			&& self.docked.is_none_or(|d| held(self.dock, d.h))
+			&& self.anchor_held(ui)
+	}
+
+	/// Whether the element the viewport's top is anchored on is where the
+	/// last draw left it: content settling above it inside its block can
+	/// move it without changing the block's height.
+	fn anchor_held<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		let Some(hold) = self.spot.filter(|_| !self.pos.follow) else {
+			return true;
+		};
+		let Some(block) = self.blocks.iter().find(|b| b.key == hold.key) else {
+			return true;
+		};
+		hold
+			.anchor
+			.and_then(|a| a.top(ui, block.el))
+			.is_none_or(|y| (y - hold.at).abs() < 0.5)
 	}
 
 	/// Puts the IME field at a focused surface editor's caret element, or
@@ -1657,15 +1691,22 @@ impl Grid {
 		}
 		let top = self.pos.lead - back;
 		if !self.pos.follow
-			&& let Some((key, spot)) = self.spot
-			&& self.anchors.iter().any(|&(row, k)| k == key && row == top)
-			&& let Some(y) = self
-				.blocks
+			&& let Some(hold) = self.spot
+			&& self
+				.anchors
 				.iter()
-				.find(|b| b.key == key)
-				.and_then(|b| b.ruler.y(spot))
+				.any(|&(row, k)| k == hold.key && row == top)
+			&& let Some(block) = self.blocks.iter().find(|b| b.key == hold.key)
 		{
-			self.pos.px = y;
+			// The anchor is read off the layout as flushed: with a pass
+			// pending, the ruler places the viewport until the next draw.
+			let anchored = hold
+				.anchor
+				.filter(|_| !self.stale)
+				.and_then(|a| a.top(ui, block.el));
+			if let Some(y) = anchored.or_else(|| block.ruler.y(hold.spot)) {
+				self.pos.px = y;
+			}
 		}
 		let s = if self.pos.follow {
 			self.tail()
@@ -1681,7 +1722,7 @@ impl Grid {
 		if self.pos.follow {
 			self.spot = None;
 		} else if !self.stale {
-			self.spot = self.find_spot();
+			self.spot = self.hold(ui);
 		}
 		self.layout_blocks(ui);
 	}
@@ -1796,14 +1837,20 @@ impl Grid {
 		}
 	}
 
-	/// The spot at the viewport's top on the ruler of the block it falls in
-	/// ([`Grid::set_ruler`]); `None` on a grid row or a gap, or in a block
-	/// beside its view's children.
-	fn find_spot(&self) -> Option<(SurfaceId, Spot)> {
+	/// Where the viewport's top is held now: the spot at it on the ruler of
+	/// the block it falls in ([`Grid::set_ruler`]), and the element at it
+	/// unless a layout pass is pending; `None` on a grid row or a gap, or in
+	/// a block beside its view's children.
+	fn hold<A: 'static>(&self, ui: &Ui<A>) -> Option<Hold> {
 		let (row, into) = self.layout.at(self.scroll);
 		let key = self.anchors.iter().find(|&&(r, _)| r == row)?.1;
 		let block = self.blocks.iter().find(|b| b.key == key)?;
-		Some((key, block.ruler.spot(into)?))
+		let anchor = if ui.needs_flush() {
+			None
+		} else {
+			Anchor::find(ui, block.el, into)
+		};
+		Some(Hold { key, spot: block.ruler.spot(into)?, anchor, at: into })
 	}
 
 	/// Scrolls the view to content y `s` (clamped) as the user asked,
@@ -1821,8 +1868,7 @@ impl Grid {
 		let s = s.clamp(0.0, tail);
 		self.pos.follow = s >= tail - 0.5;
 		self.settle(term, s);
-		// Read off the ruler, so sizes pending a layout pass don't hold it.
-		self.spot = self.find_spot();
+		self.spot = self.hold(ui);
 		self.show_bar(ui);
 		self.draw(ui, term);
 	}

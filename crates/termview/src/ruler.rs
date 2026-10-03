@@ -19,6 +19,9 @@ pub struct Ruler {
 /// One child of the view on a [`Ruler`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Child {
+	/// Stable identity, unique within this ruler's producer. Never reuse it
+	/// for a different child while a saved spot can still refer to it.
+	pub id:       u64,
 	/// The px it takes, its margins and the gap after it included.
 	pub px:       f32,
 	/// The part of `px` after its box: its bottom margin and the gap. A
@@ -39,7 +42,7 @@ pub struct Child {
 /// otherwise (an estimate measured, the child rewrapped at a new width).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
-	/// The child's index.
+	/// The child's index when captured; a lookup hint, not its identity.
 	pub index: usize,
 	/// How far into the child (px; negative above it).
 	into:      f64,
@@ -73,14 +76,36 @@ impl Ruler {
 		after
 	}
 
-	/// Block y of `spot` with the children as they are now; `None` when its
-	/// child is gone.
+	/// Block y of `spot` with the children as they are now. A removed child
+	/// falls back to the start of the child at its former index, or the end
+	/// of the last remaining child. An empty ruler places nothing.
 	pub fn y(&self, spot: Spot) -> Option<f64> {
-		let now = *self.children.get(spot.index)?;
-		let above: f64 = self.children[..spot.index]
-			.iter()
-			.map(|c| f64::from(c.px))
-			.sum();
+		// The common height-only update keeps the index. Search identities
+		// only after structural edits; Spot is refreshed after layout.
+		let index = if self
+			.children
+			.get(spot.index)
+			.is_some_and(|c| c.id == spot.child.id)
+		{
+			Some(spot.index)
+		} else {
+			self.children.iter().position(|c| c.id == spot.child.id)
+		};
+		let Some(index) = index else {
+			if self.children.is_empty() {
+				return None;
+			}
+			let before = spot.index.min(self.children.len());
+			return Some(
+				f64::from(self.top)
+					+ self.children[..before]
+						.iter()
+						.map(|c| f64::from(c.px))
+						.sum::<f64>(),
+			);
+		};
+		let now = self.children[index];
+		let above: f64 = self.children[..index].iter().map(|c| f64::from(c.px)).sum();
 		let px = f64::from(now.px);
 		let into = if spot.into < 0.0 {
 			spot.into
@@ -101,17 +126,20 @@ mod tests {
 
 	/// A child of `px` (10 of them after its box) measured in `layout`.
 	const fn measured(px: f32, layout: u32) -> Child {
-		Child { px, after: 10.0, measured: layout }
+		Child { id: 1, px, after: 10.0, measured: layout }
 	}
 
 	/// A child of `px` (10 of them after its box) estimated.
 	const fn guessed(px: f32) -> Child {
-		Child { px, after: 10.0, measured: 0 }
+		Child { id: 3, px, after: 10.0, measured: 0 }
 	}
 
 	/// Children of 100, 0 (hidden) and 300 px from y 10, the last guessed.
 	fn ruler() -> Ruler {
-		Ruler { top: 10.0, children: vec![measured(100.0, 1), measured(0.0, 1), guessed(300.0)] }
+		Ruler {
+			top:      10.0,
+			children: vec![measured(100.0, 1), Child { id: 2, ..measured(0.0, 1) }, guessed(300.0)],
+		}
 	}
 
 	#[test]
@@ -135,7 +163,7 @@ mod tests {
 		let on_guess = r.spot(160.0).expect("on the guessed child");
 		let in_gap = r.spot(105.0).expect("in the gap above it");
 		r.children[0] = measured(40.0, 1);
-		r.children[1] = measured(25.0, 1);
+		r.children[1] = Child { id: 2, ..measured(25.0, 1) };
 		assert_eq!(r.y(on_guess), Some(10.0 + 65.0 + 50.0));
 		assert_eq!(r.y(in_gap), Some(10.0 + 65.0 - 5.0));
 	}
@@ -147,7 +175,7 @@ mod tests {
 		let on_measured = r.spot(60.0).expect("50 px into the first child");
 		// The estimate measured: the same share of the child.
 		let mut settled = r.clone();
-		settled.children[2] = measured(30.0, 1);
+		settled.children[2] = Child { id: 3, ..measured(30.0, 1) };
 		assert_eq!(settled.y(on_guess), Some(110.0 + 5.0));
 		// Text streamed in below the spot: the px into the child hold, and a
 		// child that shrank past the spot ends it.
@@ -163,10 +191,35 @@ mod tests {
 	}
 
 	#[test]
-	fn a_spot_on_a_child_gone_places_nothing() {
+	fn identity_survives_prepend_delete_and_reorder() {
+		let mut r = ruler();
+		let spot = r.spot(160.0).unwrap();
+		let gap = r.spot(105.0).unwrap();
+		r.children.insert(0, Child { id: 4, ..measured(70.0, 1) });
+		assert_eq!(r.y(spot), Some(230.0));
+		assert_eq!(r.y(gap), Some(175.0));
+		r.children.remove(1);
+		assert_eq!(r.y(spot), Some(130.0));
+		r.children.swap(0, 2);
+		assert_eq!(r.y(spot), Some(60.0));
+		assert_eq!(r.y(gap), Some(5.0));
+	}
+
+	#[test]
+	fn removal_uses_the_replacement_start_not_the_removed_childs_offset() {
+		let mut r = ruler();
+		let spot = r.spot(60.0).unwrap();
+		r.children.remove(0);
+		assert_eq!(r.y(spot), Some(10.0));
+	}
+
+	#[test]
+	fn a_removed_child_falls_back_to_its_former_slot_or_the_end() {
 		let mut r = ruler();
 		let spot = r.spot(160.0).expect("on the last child");
 		r.children.pop();
+		assert_eq!(r.y(spot), Some(110.0));
+		r.children.clear();
 		assert_eq!(r.y(spot), None);
 	}
 }

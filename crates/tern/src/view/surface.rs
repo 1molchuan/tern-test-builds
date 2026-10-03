@@ -776,13 +776,22 @@ pub fn fit<A: stencil_ui::HasUi>(
 	let fitted = live && grid.fit(ui, term);
 	let resized = size != (term.screen().cols(), term.screen().rows());
 	// The blocks as the frame laid them out place the views' viewports
-	// before the views fit to them.
-	if fitted || !grid.laid_out(ui) {
+	// before the views fit to them. `laid_out` flushes first, so every draw
+	// here reads the layout the fits left: a draw on pending sizes would
+	// place the viewport by the ruler alone, which can't see content
+	// settling inside a block's children.
+	if !grid.laid_out(ui) || fitted {
 		grid.draw(ui, term);
 	}
 	let mut draw = views.fit(ui, grid, term, cx, pane, false);
-	for _ in 0..DRAW_ROUNDS {
-		if !draw && grid.laid_out(ui) {
+	let mut rounds = 0;
+	while !grid.laid_out(ui) || draw {
+		// Still settling after the rounds (a long transcript's windows
+		// measuring what they mounted): the next frame goes on from here
+		// rather than leaving the view drawn on heights already gone.
+		if rounds == DRAW_ROUNDS {
+			let now = ui.now;
+			ui.wake_at(now);
 			break;
 		}
 		grid.draw(ui, term);
@@ -798,6 +807,7 @@ pub fn fit<A: stencil_ui::HasUi>(
 pub fn tick<A: stencil_ui::HasUi>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
+		rounds += 1;
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,

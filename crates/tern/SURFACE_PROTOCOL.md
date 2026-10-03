@@ -153,6 +153,10 @@ termview draws the pane as **segments**: runs of grid rows with fixed row height
 
 **Scroll anchoring.** When content changes height above what the user is looking at (a collapsed card expands in scrollback, a past entry is replaced), the view stays anchored to the content under the viewport. Nothing jumps. Inside a surface block the scroll position is not px into the block but a child of `main` and how far into it (termview's `Ruler` and `Spot`, published by the view after every sync and fit): children above it changing height carry it along, and its own child scales it while that child's height is an estimate or the child rewraps at a new width, else keeps the px into it (text streaming in below it). While tail-locked (following the live end), the tail stays pinned instead. Ops on nodes outside the viewport are applied immediately to the document. Layout of those nodes is lazy: a cheap height estimate updates the scroll extent now, and exact layout runs when they come into view, correcting the estimate under the same anchoring rule; the view's window follows the viewport by the same spot while it measures, so it never unmounts what the viewport is on.
 
+The anchor follows the child's identity across inserts, deletions and moves
+before it, not its previous index. If that child is removed, the former
+slot is used when available, otherwise the end of the remaining content.
+
 **Transcript windowing.** Spacer extents use the active stylesheet's resolved gap and padding, measured block margins, and fold-head heights; hidden blocks contribute no space. Width, font or chat-style changes invalidate old measurements. Replacing mounted blocks with spacers must preserve the transcript's extent, so an unchanged tail settles without repeatedly remounting and decoding images.
 
 ### 4.3 Regions

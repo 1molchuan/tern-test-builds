@@ -10,6 +10,13 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+- Fixed native blocks being described as idle shells in Carly's pane inspection; plugin status formatter inputs remain unchanged
+
+- Kept Carly's window context and its domain objects usable across Lua slices and awaits, while refusing context access outside a live call
+- Fixed omp's "F5 to retry" hint after an interrupted tool call rendering as a mono line at the pane's edge; it now takes the working row's place in every chat style, and function-key keycaps read `F5` instead of `f5`
+- Fixed omp's transcript disappearing above the HUD pills (jobs, todos, agents) when scrolled back; it now runs on behind the pills and the working row and fades out just above the composer
+
 ### Added
 
 - Implemented viewport virtualization for large-scale content rendering to improve UI responsiveness and reduce memory usage for long documents and data sets
@@ -58,7 +65,6 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed scrolling up a long omp chat snapping back down to the end: messages coming into view at their real height (taller or shorter than guessed) no longer move what you are reading, and resizing the pane keeps you on the same message
 - Fixed clicking into another pane sometimes leaving it unfocused, so keys and ⌘W still went to the pane you came from: clicking a video, PDF or audio file or a notebook's interactive output, or right-clicking an item in omp's transcript, now focuses its pane, as does tabbing into a block
 - Fixed bursts of `empty paths and horizontal/vertical lines cannot be filled` warnings in the terminal Tern was launched from, most often when opening the task manager: shapes with no area to fill (a straight line, or a meter's trace with only its first sample) are now skipped instead of handed to the rasterizer
-- Fixed omp's transcript disappearing above the HUD pills (jobs, todos, agents) when scrolled back; it now runs on behind the pills and the working row and fades out just above the composer
 
 ## 0.3.1
 
@@ -76,6 +82,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Fixed scrolling through long omp replies bouncing back at every step, ping-ponging forever near a reply's summary or a long code block: what is in view now stays put while the reply's other parts settle to their real heights, a reply keeps its measured height when it scrolls out of view and back, and the content just past the screen is laid out before you reach it
+- Fixed code blocks in long omp transcripts showing blank, or with all their lines run together on one row
+- Fixed long omp transcripts sometimes opening short of their end, with the last turn's summary below the composer
 - Fixed updating Tern sometimes opening onto blank panes instead of your sessions
 - Fixed panes restored after an update or a daemon restart losing the omp transcript, the command that started it and the output of a command still running
 - Fixed an omp you started yourself in a shell pane not coming back when the session daemon is restored (after a crash or a restart that can't keep programs running): the shell now runs `omp --resume` on that session, while an omp you had quit stays quit
