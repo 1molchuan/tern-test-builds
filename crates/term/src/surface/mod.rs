@@ -334,7 +334,8 @@ pub struct ProgramFeatures {
 	/// from it in its editors only then.
 	pub undo: bool,
 	/// `send`: it atomically submits supplied text through the addressed
-	/// editable composer's ordinary submission path (§11.3).
+	/// editable composer's ordinary submission path when that node reports
+	/// `sendable:true` (§11.3).
 	pub send: bool,
 }
 

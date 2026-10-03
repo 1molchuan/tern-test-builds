@@ -202,22 +202,23 @@ fn transcript(pane: &Pane, last: usize) -> Vec<Json> {
 	out
 }
 
-fn last_message(pane: &Pane) -> Option<String> {
-	let surface = chat(pane)?;
-	let doc = surface.doc();
-	fn last(doc: &Document, node: &Node) -> Option<String> {
+fn last_reply(pane: &Pane) -> Option<&Node> {
+	let doc = chat(pane)?.doc();
+	fn last<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a Node> {
 		for child in node.children().iter().rev().filter_map(|id| doc.get(id)) {
-			if let Some(value) = last(doc, child) {
-				return Some(value);
+			if let Some(reply) = last(doc, child) {
+				return Some(reply);
 			}
 		}
-		if role(node) == "omp.assistant" {
-			let value = content(doc, node);
-			return (!value.is_empty()).then_some(value);
-		}
-		None
+		(role(node) == "omp.assistant").then_some(node)
 	}
 	last(doc, doc.get("main")?)
+}
+
+fn last_message(pane: &Pane) -> Option<String> {
+	let reply = last_reply(pane)?;
+	let value = content(chat(pane)?.doc(), reply);
+	(!value.is_empty()).then_some(value)
 }
 
 fn state(pane: &Pane) -> &'static str {
@@ -281,7 +282,7 @@ enum Delivery {
 	Pty,
 }
 
-/// Whether the program has shown an editable composer, not merely opened a PTY.
+/// Whether the program can accept this prompt, not merely edit its composer.
 fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 	let Some(term) = pane.term.as_ref().filter(|_| pane.alive()) else {
 		return Ok(None);
@@ -303,14 +304,16 @@ fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 			));
 		}
 		let doc = surface.doc();
-		let editable = |node: &Node| {
+		let target_ready = |node: &Node| {
 			matches!(node.kind(), Kind::Editor | Kind::Input)
 				&& node.props().get("readonly").and_then(Json::as_bool) != Some(true)
 				&& node.props().get("disabled").and_then(Json::as_bool) != Some(true)
+				&& (!surfaces.features().send
+					|| node.props().get("sendable").and_then(Json::as_bool) == Some(true))
 		};
 		let target = if omp {
 			find(doc, doc.root(), &|node| {
-				if !editable(node) || doc.focus() != Some(node.id()) {
+				if !target_ready(node) || doc.focus() != Some(node.id()) {
 					return false;
 				}
 				let mut ancestor = Some(node);
@@ -323,7 +326,7 @@ fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 				false
 			})
 		} else {
-			find(doc, doc.root(), &editable)
+			find(doc, doc.root(), &target_ready)
 		};
 		return Ok(target.map(|node| {
 			if surfaces.features().send {
@@ -543,6 +546,18 @@ fn wait_idle(
 	let deadline = Instant::now()
 		.checked_add(Duration::from_millis(timeout))
 		.ok_or_else(|| mlua::Error::runtime("timeout is too large"))?;
+	let awaiting_submission = app
+		.session
+		.pane(id)
+		.is_some_and(|pane| pane.agent_pending || pane.agent_prompt.is_some());
+	let previous_reply = if awaiting_submission {
+		app.session
+			.pane(id)
+			.and_then(last_reply)
+			.map(|reply| reply.id().to_owned())
+	} else {
+		None
+	};
 	crate::plugins::pending::hold(
 		lua,
 		app,
@@ -556,7 +571,19 @@ fn wait_idle(
 				return Some(Err(error.clone()));
 			}
 			match state(pane) {
-				"idle" => Some(Ok(json!(last_message(pane)))),
+				"idle" => {
+					let message = last_message(pane);
+					if awaiting_submission
+						&& (chat(pane).is_some()
+							|| pane.command.as_deref().is_some_and(|command| {
+								crate::program::Program::of_line(command) == crate::program::Program::Omp
+							})) && (last_reply(pane).map(Node::id) == previous_reply.as_deref()
+						|| message.is_none())
+					{
+						return None;
+					}
+					Some(Ok(json!(message)))
+				},
 				"exited" => Some(Err(String::from("agent exited before becoming idle"))),
 				_ => None,
 			}
@@ -618,13 +645,14 @@ mod tests {
 	}
 
 	fn fixture(session: &mut Session, id: u64) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
-		fixture_features(session, id, &["edit", "undo", "send"])
+		fixture_features(session, id, &["edit", "undo", "send"], true)
 	}
 
 	fn fixture_features(
 		session: &mut Session,
 		id: u64,
 		features: &[&str],
+		sendable: bool,
 	) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
 		let input = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
 		let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
@@ -639,7 +667,13 @@ mod tests {
 			.as_bytes(),
 		);
 		for line in include_str!("../../../goldens/fixtures/omp-chat.jsonl").lines() {
-			let value: Json = serde_json::from_str(line).expect("fixture JSON");
+			let mut value: Json = serde_json::from_str(line).expect("fixture JSON");
+			if !sendable && value["verb"] == "f" && value["body"]["s"] == 1 {
+				value["body"]["ops"]
+					.as_array_mut()
+					.expect("ops")
+					.push(json!(["set", "k.line/input", {"sendable": false}]));
+			}
 			let verb = value["verb"].as_str().expect("verb");
 			if value["dir"] == "out" && matches!(verb, "o" | "f") {
 				screen.feed(format!("\x1b_tsp;{verb};{}\x1b\\", value["body"]).as_bytes());
@@ -720,6 +754,20 @@ mod tests {
 		);
 	}
 
+	fn sendability(session: &mut Session, id: u64, seq: u64, sendable: bool) {
+		feed(
+			session,
+			id,
+			format!(
+				"\x1b_tsp;f;{}\x1b\\",
+				json!({
+					"sf": "s:1", "s": seq, "ops": [["set", "k.line/input", {"sendable": sendable}]]
+				})
+			)
+			.as_bytes(),
+		);
+	}
+
 	#[test]
 	fn agents_start_owns_prompt_and_submits_once_when_ready() {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
@@ -744,7 +792,20 @@ mod tests {
 			Some("first\nsecond")
 		);
 		assert!(!poll(&mut app.session));
-		let input = fixture(&mut app.session, id);
+		let input = fixture_features(&mut app.session, id, &["edit", "undo", "send"], false);
+		assert!(!poll(&mut app.session));
+		assert!(!poll(&mut app.session));
+		assert!(input.lock().is_empty());
+		let pane = app.session.pane(id).expect("agent");
+		let doc = chat(pane).expect("chat").doc();
+		let editor = doc.get("k.line/input").expect("composer");
+		assert_eq!(doc.focus(), Some(editor.id()));
+		assert_ne!(editor.props().get("readonly").and_then(Json::as_bool), Some(true));
+		assert_ne!(editor.props().get("disabled").and_then(Json::as_bool), Some(true));
+		assert_eq!(editor.props().get("sendable").and_then(Json::as_bool), Some(false));
+		assert_eq!(pane.agent_prompt.as_deref(), Some("first\nsecond"));
+		assert!(pane.agent_pending && pane.agent_error.is_none());
+		sendability(&mut app.session, id, 100, true);
 		assert!(poll(&mut app.session));
 		assert_eq!(*input.lock(), event("first\nsecond"));
 		assert!(!poll(&mut app.session));
@@ -806,12 +867,49 @@ mod tests {
 	}
 
 	#[test]
+	fn agents_ask_keeps_editable_focused_prompt_until_sendable_after_vm_reset() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let id = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
+		let input = fixture_features(&mut app.session, id, &["edit", "undo", "send"], false);
+		let lua = mlua::Lua::new();
+		super::super::scoped(&lua, &mut app, &super::super::Caller::Plugin("test".into()), |cx| {
+			lua.globals().set("cx", cx)?;
+			lua.globals().set("agent", lua_id(id))?;
+			lua.load(
+				"
+				cx.agents:ask(agent, '  ask first\\nask second  ')
+				assert(not pcall(function() cx.agents:ask(agent, 'overwrite') end))
+			",
+			)
+			.exec()
+		})
+		.expect("queued ask");
+		drop(lua);
+		assert!(!poll(&mut app.session));
+		assert!(!poll(&mut app.session));
+		assert!(input.lock().is_empty());
+		let pane = app.session.pane(id).expect("agent");
+		assert_eq!(pane.agent_prompt.as_deref(), Some("  ask first\nask second  "));
+		assert!(pane.agent_pending && pane.agent_error.is_none());
+		sendability(&mut app.session, id, 100, true);
+		assert!(poll(&mut app.session));
+		assert_eq!(*input.lock(), event("  ask first\nask second  "));
+		assert!(!poll(&mut app.session));
+		assert_eq!(*input.lock(), event("  ask first\nask second  "));
+		let pane = app.session.pane(id).expect("agent");
+		assert!(pane.agent_prompt.is_none() && pane.agent_pending && pane.agent_error.is_none());
+		assert_eq!(state(pane), "working");
+	}
+
+	#[test]
 	fn agents_unsupported_native_send_reports_update_without_typing_or_losing_prompt() {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		let id = app
 			.session
 			.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
-		let input = fixture_features(&mut app.session, id, &["edit", "undo"]);
+		let input = fixture_features(&mut app.session, id, &["edit", "undo"], true);
 		assert!(
 			submit(&mut app, id, "ask\nprompt")
 				.expect_err("unsupported")
@@ -932,10 +1030,31 @@ mod tests {
 		assert!(vm.outcome(id).is_none(), "waiting for user input is not idle");
 		app.session.pane_mut(pane).expect("agent").progress = None;
 		crate::plugins::pending::poll(&mut app);
+		assert!(vm.outcome(id).is_none(), "old progress must not return the previous reply");
+		let surface = app
+			.session
+			.pane(pane)
+			.unwrap()
+			.term
+			.as_ref()
+			.unwrap()
+			.screen()
+			.surfaces()
+			.live()
+			.unwrap();
+		let frame = json!({
+			"sf": surface.id(), "s": surface.seq() + 1,
+			"ops": [["add", "new-reply", "main", null, {
+				"id": "new-reply", "k": "card", "p": {"role": "omp.assistant"},
+				"c": [{"id": "new-reply.text", "k": "md", "p": {"text": "new reply"}}]
+			}]]
+		});
+		feed(&mut app.session, pane, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		crate::plugins::pending::poll(&mut app);
 		let Value::String(answer) = vm.outcome(id).expect("settled").expect("idle") else {
 			panic!("assistant message")
 		};
-		assert!(answer.to_str().expect("text").starts_with("Pick based on"));
+		assert_eq!(&*answer.to_str().expect("text"), "new reply");
 
 		app.session.pane_mut(pane).expect("agent").agent_error = Some(String::from("update omp"));
 		let data = wait_idle(vm.lua(), &mut app, pane, 30_000).expect("delivery wait");

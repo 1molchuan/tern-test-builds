@@ -599,7 +599,7 @@ export type AgentMessage = {
 declare extern type AgentsCx with
 	--- Synchronously lists agent blocks across all sessions, with progress/input state and last assistant text.
 	function list(self): { AgentBlock }
-	--- Synchronously opens an agent; the window submits prompt once its editable composer is ready.
+	--- Synchronously opens an agent; the window retains prompt until its composer reports sendable=true.
 	--- Omitted command/how use agent settings; queued prompts survive a Carly/plugin VM reset.
 	--- cwd "~"/"~/…" expands using the launch host's home. Native omp requires TSP send.
 	function start(self, opts: {
@@ -607,7 +607,8 @@ declare extern type AgentsCx with
 		how: ("split" | "tab" | "replace_if_alone")?,
 	}): number
 	--- Synchronously queues/submits one prompt; native omp uses one atomic TSP send event.
-	--- Queues until ready; blank/concurrent pending prompts or unsupported native omp error.
+	--- Native prompts queue until sendable=true, even if already editable/focused; bootstrap false is not an error.
+	--- Blank/concurrent pending prompts or unsupported native omp error.
 	function ask(self, agent: number | string, text: string): ()
 	--- Desktop async: resolves with last assistant text when idle; timeout is ms (default 30000).
 	--- Queued/newly submitted prompts are not idle; delivery errors reject the awaitable.

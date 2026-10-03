@@ -154,7 +154,7 @@ impl Screen {
 	/// listens ([`Surfaces::listening`]): an event naming a surface (`sf`)
 	/// needs that surface open, any other some surface. `send` additionally
 	/// requires the advertised capability, string text and a live editable
-	/// target.
+	/// target whose owner explicitly reports `sendable:true`.
 	pub fn surface_event(&mut self, event: &Value) {
 		if event.get("ev").and_then(Value::as_str) == Some("send") {
 			let Some(surface) = event
@@ -177,6 +177,7 @@ impl Screen {
 							|| node.props().get("readonly").and_then(Value::as_bool) == Some(true)
 							|| node.props().get("disabled").and_then(Value::as_bool) == Some(true)
 							|| node.props().get("hidden").and_then(Value::as_bool) == Some(true)
+							|| node.props().get("sendable").and_then(Value::as_bool) != Some(true)
 					}) {
 				return;
 			}

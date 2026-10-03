@@ -476,8 +476,10 @@ Targets accept pane ids or `cx.session:resolve` specs. Inspection methods are sy
 placement (`how = "split" | "tab" | "replace_if_alone"` overrides the setting).
 `start` returns the pane synchronously; `cwd = "~"` or `"~/…"` expands using the
 launch host's shell home, including remote launches. Its window-owned prompt is
-submitted once the editable composer is ready, even if the launching VM resets.
-Synchronous `:ask(agent, text)` likewise queues until ready. Both preserve multiline
+submitted once the editable composer reports `sendable:true`, even if the launching
+VM resets. Editability and focus alone do not mean its submission handler is ready.
+Synchronous `:ask(agent, text)` likewise retains its prompt until that readiness
+frame; bootstrap `sendable:false` is pending, not an error. Both preserve multiline
 text and send exactly one TSP `send` event to native omp advertising that feature,
 not a paste/Enter sequence. Older native omp fails with an actionable update error
 (`delivery_error` and `wait`); its queued prompt is retained, never typed raw.

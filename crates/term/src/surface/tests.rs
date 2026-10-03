@@ -486,13 +486,13 @@ trait Pipe: Sized {
 impl<T> Pipe for T {}
 
 #[test]
-fn send_requires_capability_and_a_live_editable_target() {
+fn send_requires_capability_and_a_live_editable_ready_target() {
 	let mut s = screen(80, 24, 100, 1 << 20);
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	s.feed(&msg(
 		"f",
 		&json!({"sf": "s1", "s": 1, "ops": [
-			["add", "ed", "s1", null, {"id": "ed", "k": "editor", "p": {"text": ""}}],
+			["add", "ed", "s1", null, {"id": "ed", "k": "editor", "p": {"text": "", "sendable": true}}],
 			["add", "label", "s1", null, {"id": "label", "k": "text", "p": {"text": "label"}}]
 		]}),
 	));
@@ -526,6 +526,46 @@ fn send_requires_capability_and_a_live_editable_target() {
 	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
 	s.surface_event(&send);
 	assert!(s.take_surface_input().is_empty(), "closed");
+}
+
+#[test]
+fn send_requires_explicit_per_input_readiness_even_when_editable_and_focused() {
+	for kind in ["editor", "input"] {
+		let mut s = screen(80, 24, 100, 1 << 20);
+		s.feed(&msg("q", &json!({"q": "hello", "v": [1], "features": ["send"]})));
+		s.feed(&msg("o", &json!({"id": "s1"})));
+		s.feed(&msg(
+			"f",
+			&json!({"sf": "s1", "s": 1, "ops": [
+				["add", "ed", "s1", null, {"id": "ed", "k": kind,
+					"p": {"text": "", "sendable": false}}],
+				["add", "other", "s1", null, {"id": "other", "k": kind,
+					"p": {"text": "", "sendable": true}}],
+				["focus", "ed"]
+			]}),
+		));
+		s.take_replies();
+		let send = json!({"ev": "send", "sf": "s1", "id": "ed", "text": "  first\nsecond  "});
+		s.surface_event(&send);
+		assert!(s.take_surface_input().is_empty(), "{kind}: unready despite a ready sibling");
+		assert!(s.take_replies().is_empty(), "bootstrap is not an error");
+		s.feed(&msg("f", &json!({"sf": "s1", "s": 2, "ops": [["set", "ed", {"sendable": true}]]})));
+		assert_eq!(doc_of(&s).focus(), Some("ed"));
+		s.surface_event(&send);
+		assert_eq!(messages(&s.take_surface_input()), vec![(String::from("e"), send.clone())]);
+		for (i, unready) in [Value::Null, json!(false), json!(1), json!("true")]
+			.into_iter()
+			.enumerate()
+		{
+			s.feed(&msg(
+				"f",
+				&json!({"sf": "s1", "s": i + 3, "ops": [["set", "ed", {"sendable": unready}]]}),
+			));
+			s.surface_event(&send);
+			assert!(s.take_surface_input().is_empty(), "{kind}: requires boolean true");
+			assert!(s.take_replies().is_empty(), "unready send is silently dropped");
+		}
+	}
 }
 
 #[test]
