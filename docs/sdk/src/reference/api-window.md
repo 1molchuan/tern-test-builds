@@ -270,9 +270,11 @@ Pure functions over a small input table: no `cx`, 4 ms budget, hook names
 `tab_title`, `window_title` and `status`. Each plugin has one formatter of
 each kind (a later call replaces it). Results are cached per distinct input
 (up to 256 inputs per kind, then the cache starts over) and the cache is
-cleared whenever a plugin's registrations change, so a formatter runs again
-only when its input changes. Failures are toasted at the window's next
-poll; a formatter that runs past 4 ms is disabled until the next reload.
+cleared whenever a plugin's registrations change or a plugin calls
+[`tern.chrome.refresh`](#ternchromerefresh), so otherwise a formatter runs
+again only when its input changes. Failures are toasted at the window's
+next poll; a formatter that runs past 4 ms is disabled until the next
+reload.
 
 ### `tern.chrome.tab_title`
 
@@ -368,6 +370,54 @@ tern.chrome.status(function(pane)
 		return { { text = "k8s", icon = "box", tone = "accent", command = "plugin.k8s.contexts" } }
 	end
 	return nil
+end)
+```
+
+### `tern.chrome.refresh`
+
+```lua
+tern.chrome.refresh: () -> ()
+```
+
+Drops this window's cached results of every formatter and wakes the window,
+which redraws its tabs, status line and title on the next frame: every
+formatter runs again with the current input. Call it after data a formatter
+reads outside its input changes (an upvalue fed by a timer, a process, an
+event). Other windows keep their caches; each runs its own window half.
+
+Raises `tern.chrome.refresh: not from a formatter` when called from a
+formatter. A ticking segment refreshes from a timer only while there is
+something to count:
+
+```lua
+local started: { [number]: number } = {}
+local tick: TimerHandle? = nil
+
+local function schedule()
+	if tick == nil and next(started) ~= nil then
+		tick = tern.timer(1000, function()
+			tick = nil
+			tern.chrome.refresh()
+			schedule()
+		end)
+	end
+end
+
+tern.on("command_started", function(ev, _cx)
+	started[ev.pane] = tern.now()
+	schedule()
+end)
+tern.on("command_finished", function(ev, _cx)
+	started[ev.pane] = nil
+	tern.chrome.refresh()
+end)
+
+tern.chrome.status(function(pane)
+	local since = started[pane.pane]
+	if since == nil then
+		return nil
+	end
+	return { { text = string.format("%ds", (tern.now() - since) // 1000), icon = "clock" } }
 end)
 ```
 

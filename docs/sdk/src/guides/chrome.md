@@ -37,18 +37,36 @@ Formatters are pure:
 - **Cached by input.** Each distinct input table is formatted once; Tern
   reuses the result until the input changes. The cache keeps up to 256
   inputs per formatter and is dropped whenever a plugin reloads or registers
-  anything (a command, bind or formatter).
-
-Because of the cache, a formatter whose answer depends on something outside
-its input (the clock, a file, a process result) shows a stale value until the
-input changes. To show fresh data, keep it in an upvalue and register the
-formatter again after updating it: the registration drops every cached
-result, and the new values show at the window's next redraw. The
-[example below](#a-segment-fed-by-a-process) does this.
+  anything (a command, bind or formatter), and on `tern.chrome.refresh()`.
 
 Failures (an error, a wrong return type, running over budget) are toasted as
 `Plugin <name>: <slot> failed` after the frame that hit them; the frame uses
 Tern's own title or no segments.
+
+## Refreshing
+
+Tern redraws the chrome when the session changes (focus, a title, a
+directory, a command starting or ending) and when a pane prints. A formatter
+whose answer depends on something outside its input (the clock, a file, a
+process result) would show its first answer until one of those happens.
+Keep that data in an upvalue and call `tern.chrome.refresh()` after it
+changes:
+
+- It drops this window's cached results of every formatter (tab titles, the
+  window title, status segments).
+- It wakes the window and redraws its tabs, status line and title on the
+  next frame, so every formatter runs again with the current input.
+
+Only that window refreshes; each window has its own window half. Calling
+`refresh` from a formatter raises `tern.chrome.refresh: not from a
+formatter` (it would run the formatter again on every frame): call it from a
+timer, a process callback, an event handler or a command.
+
+A segment that ticks calls it from a `tern.timer`, once a second while there
+is something to count, and stops the timer when there isn't, so an idle
+window runs no Lua. [Long-Running Commands](../examples/longrun.md) shows
+the focused pane's running time this way. The
+[example below](#a-segment-fed-by-a-process) refreshes after each poll.
 
 ## Inputs
 
@@ -234,8 +252,8 @@ end)
 ### A segment fed by a process
 
 This plugin polls `gh` every minute for the number of pull requests awaiting
-review, and re-registers its formatter after each answer so the cached
-segments are dropped. Clicking the segment runs the plugin's command.
+review, and calls `tern.chrome.refresh()` after each answer so the segment
+shows the new count. Clicking the segment runs the plugin's command.
 
 ```lua
 local pending: number? = nil
@@ -255,7 +273,7 @@ local function poll()
 			local ok, list = pcall(tern.json.decode, result.stdout)
 			if ok then
 				pending = #list
-				tern.chrome.status(segments) -- drops the cached segments
+				tern.chrome.refresh() -- drops the cached segments and redraws
 			end
 		end
 		tern.timer(60000, poll)

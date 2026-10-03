@@ -154,6 +154,7 @@ Raised by `tern` members; the member pages give each in context.
 | ``unknown toast level `<level>` (success, info or error)`` | Window `cx:toast` | Host `cx:toast` accepts any level instead |
 | ``unknown how `<how>` `` | Window `cx:open`, `cx:new_block` | |
 | ``unknown direction `<dir>` (right, down, left or up)`` | `cx.layout` methods | |
+| `tern.chrome.refresh: not from a formatter` | `tern.chrome.refresh` | Called while a chrome formatter runs; call it from a timer, event or command |
 
 ## Blocks that cannot start
 

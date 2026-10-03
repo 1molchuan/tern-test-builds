@@ -790,8 +790,8 @@ declare tern: {
 		link: (fn: (link: LinkRequest, cx: WindowCx) -> RouteDecision?) -> (),
 	},
 
-	--- Window only: pure formatters for window chrome, cached per input (cleared only on reload or a registration).
-	--- The status line redraws only on session changes or pane output, so segments can't tick with time.
+	--- Window only: pure formatters for window chrome, cached per input (cleared on reload, a registration or
+	--- `refresh`). The chrome redraws on session changes and pane output; `refresh` redraws it for anything else.
 	chrome: {
 		--- Window only: a tab's title; nil keeps the default.
 		tab_title: (fn: (tab: TabInfo) -> string?) -> (),
@@ -801,6 +801,10 @@ declare tern: {
 		status: (fn: (pane: PaneInfo) -> { StatusSegment }?) -> (),
 	},
 
+		--- Window only: drops this window's cached formatter results and redraws its tabs, status line and title on
+		--- the next frame, so answers that depend on more than their input (a clock, a file, a process result) show.
+		--- Call it from a timer, event or command, not from a formatter (that raises an error).
+		refresh: () -> (),
 	--- Window only: installs global CSS as sheet `plugin:local:<id>:<name>`, replacing an earlier one of that name.
 	--- Plugin blocks carry `data-surface="plugin.<plugin>.<block>"` on `.sf-main`/`.sf-dock`/`.sf-layer`; lens blocks
 	--- are `.sf-block[data-role='lens.plugin.<plugin>.<lens>']`. The web tab applies no plugin CSS.

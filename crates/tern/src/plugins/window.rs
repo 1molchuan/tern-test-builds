@@ -89,6 +89,9 @@ pub struct Window {
 	live:         bool,
 	/// The window settled and `window_start` ran.
 	settled:      bool,
+	/// A plugin called `tern.chrome.refresh`: the caches are dropped and the
+	/// chrome redraws once a call that may render returns ([`with`]).
+	redraw:       bool,
 	/// The plugins whose `window_start` handlers ran (a reload doesn't run
 	/// them again; a plugin new since does).
 	started:      Vec<String>,
@@ -145,6 +148,11 @@ struct Handlers {
 	sheets:       Vec<(String, String)>,
 	/// Rows, binds or formatters changed since the window last read them.
 	changed:      bool,
+	/// `tern.chrome.refresh` was called since the window last read it.
+	refresh:      bool,
+	/// One of this plugin's formatters runs now (`tern.chrome.refresh`
+	/// refuses: it would run the formatter again on every frame).
+	formatting:   bool,
 }
 
 /// A `tern.command` row.
@@ -202,7 +210,8 @@ impl Window {
 	}
 
 	/// Tab `tab`'s title from the first plugin whose `tern.chrome.tab_title`
-	/// gives one; computed once per distinct input.
+	/// gives one; computed once per distinct input until a reload,
+	/// registration or `tern.chrome.refresh`.
 	pub fn tab_title(&self, tab: &TabInput) -> Option<String> {
 		if !self.formatters.tab {
 			return None;
@@ -218,8 +227,8 @@ impl Window {
 	}
 
 	/// The window's title from the first plugin whose
-	/// `tern.chrome.window_title` gives one; computed once per distinct
-	/// input.
+	/// `tern.chrome.window_title` gives one; cached as [`Self::tab_title`]
+	/// is.
 	pub fn window_title(&self, win: &WinInput) -> Option<String> {
 		if !self.formatters.window {
 			return None;
@@ -235,7 +244,7 @@ impl Window {
 	}
 
 	/// Every plugin's status line segments for the focused pane `pane`, in
-	/// plugin order; computed once per distinct input.
+	/// plugin order; cached as [`Self::tab_title`] is.
 	pub fn status(&self, pane: &PaneInput) -> Vec<Segment> {
 		if !self.formatters.status {
 			return Vec::new();
@@ -273,10 +282,12 @@ impl Window {
 		input: impl FnOnce(&Lua) -> mlua::Result<Table>,
 		convert: impl FnOnce(&Lua, Value) -> mlua::Result<R>,
 	) -> Option<R> {
+		plugin.handlers.borrow_mut().formatting = true;
 		let result = plugin.vm.call(hook, FORMATTER, |lua| {
 			let value = func.call::<Value>(input(lua)?)?;
 			convert(lua, value)
 		});
+		plugin.handlers.borrow_mut().formatting = false;
 		match result {
 			Ok(out) => Some(out),
 			Err(failure) => {
@@ -306,6 +317,11 @@ impl Window {
 			self.formatters.status |= h.status.is_some();
 		}
 		self.version += 1;
+		self.forget_formatted();
+	}
+
+	/// Drops the formatters' caches: the next chrome sync calls them again.
+	fn forget_formatted(&self) {
 		self.tab_titles.borrow_mut().clear();
 		self.win_titles.borrow_mut().clear();
 		self.statuses.borrow_mut().clear();
@@ -327,18 +343,22 @@ impl Def {
 impl WindowPlugin {
 	/// Runs `package`'s window entry `entry` in a fresh VM.
 	fn start(package: &Package, entry: &str, paths: &Paths, wake: vm::Wake) -> Result<Self, String> {
-		let vm =
-			Vm::new(Setup { context: Context::Window, package, data: package.data_dir(paths), wake })?;
+		let vm = Vm::new(Setup {
+			context: Context::Window,
+			package,
+			data: package.data_dir(paths),
+			wake: Arc::clone(&wake),
+		})?;
 		let handlers = Rc::new(RefCell::new(Handlers::default()));
-		install(&vm, &handlers).map_err(|e| e.to_string())?;
+		install(&vm, &handlers, Arc::clone(&wake)).map_err(|e| e.to_string())?;
 		vm.run(&package.path(entry))?;
 		Ok(Self { vm, handlers })
 	}
 }
 
 /// Adds the window context's members to `vm`'s `tern` table, registering
-/// into `handlers`.
-fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>) -> mlua::Result<()> {
+/// into `handlers`; `wake` wakes the window (`tern.chrome.refresh`).
+fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>, wake: vm::Wake) -> mlua::Result<()> {
 	let lua = vm.lua();
 	let tern = vm.api();
 	let plugin = vm.id().to_owned();
@@ -455,6 +475,20 @@ fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>) -> mlua::Result<()> {
 			})?,
 		)?;
 	}
+	let h = Rc::clone(handlers);
+	chrome.set(
+		"refresh",
+		lua.create_function(move |_, ()| {
+			let mut h = h.borrow_mut();
+			if h.formatting {
+				return Err(mlua::Error::runtime("tern.chrome.refresh: not from a formatter"));
+			}
+			h.refresh = true;
+			drop(h);
+			wake();
+			Ok(())
+		})?,
+	)?;
 	tern.set("chrome", chrome)?;
 
 	let h = Rc::clone(handlers);
@@ -672,23 +706,32 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&Window, &mut Tern) -> R
 		reload(app);
 	}
 	if render && (app.session.version != version || app.session.toasts.len() != toasts) {
+		app.plugins.redraw = false;
 		app.render();
+	} else if render && std::mem::take(&mut app.plugins.redraw) {
+		crate::view::tabbar::sync(app);
 	}
 	out
 }
 
 /// Installs the sheets plugins added with `tern.css` and, when they
 /// registered rows, binds or formatters, reads them (and the keymap
-/// follows).
+/// follows); a `tern.chrome.refresh` drops the formatters' caches and asks
+/// for a chrome redraw.
 fn settle(app: &mut Tern) {
 	let Window { plugins, sheets, .. } = &mut app.plugins;
-	let mut changed = false;
+	let (mut changed, mut refresh) = (false, false);
 	for p in plugins.iter() {
 		let mut h = p.handlers.borrow_mut();
 		changed |= h.changed;
+		refresh |= std::mem::take(&mut h.refresh);
 		for (name, source) in h.sheets.drain(..) {
 			install_sheet(&mut app.ui, sheets, &format!("plugin:local:{}:{name}", p.vm.id()), &source);
 		}
+	}
+	if refresh {
+		app.plugins.forget_formatted();
+		app.plugins.redraw = true;
 	}
 	if changed {
 		app.plugins.rebuild();

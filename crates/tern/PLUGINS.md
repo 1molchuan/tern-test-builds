@@ -283,8 +283,9 @@ Handlers run in plugin order until one decides. Decisions:
 
 #### Chrome formatters
 
-Pure functions: no `cx`, 4 ms budget, cached per distinct input and re-run only when it changes; the cache is cleared only on reload or a new registration. The status line redraws only on session changes or pane output, so a segment can't tick with time. The first plugin giving a non-`nil` result wins (status segments: every plugin's, in plugin order).
+Pure functions: no `cx`, 4 ms budget, cached per distinct input and re-run only when it changes; the cache is cleared on reload, a new registration or `tern.chrome.refresh()`. The chrome redraws on session changes and pane output. The first plugin giving a non-`nil` result wins (status segments: every plugin's, in plugin order).
 
+- `tern.chrome.refresh()`: drops this window's cached formatter results and redraws its tabs, status line and title on the next frame (it wakes the window). Call it when an answer depends on more than its input: a clock, a file, a process result. A segment that ticks calls it from a `tern.timer` (see `docs/sdk/examples/longrun`). Calling it from a formatter raises `tern.chrome.refresh: not from a formatter`.
 - `tern.chrome.tab_title(fn(tab) -> string?)`, `tab = {id, name?, cwd, program, title, panes, busy}`.
 - `tern.chrome.window_title(fn(win) -> string?)`, `win` a table of the window's state.
 - `tern.chrome.status(fn(pane) -> segments?)` for the focused pane (`{pane, cwd, program, title}`; in the window `cwd` is always a string, `""` when unknown); `segments = {{text, icon?, tone?, command?}}`, `command` an action name run on click. Segments render as `.sl-plugin` elements with `data-plugin="<id>"`.
