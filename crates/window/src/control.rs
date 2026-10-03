@@ -488,8 +488,6 @@ pub enum Control {
 	Trace(TraceCmd),
 	/// `resize W H`: the viewport or window content, without a settle.
 	Resize(f32, f32),
-	/// `thaw`: undo `freeze-anims`.
-	Thaw,
 	/// `quit`: stop the server or close the app.
 	Quit,
 	/// `webcall SELECTOR JSON`: runs a web call (the JSON form of
@@ -557,7 +555,6 @@ impl Control {
 					_ => Err("css: expected [NAME [PATH]]".to_owned()),
 				}
 			},
-			"thaw" => bare(Self::Thaw),
 			"quit" => bare(Self::Quit),
 			"webcall" => match rest.find('{') {
 				Some(at) if !rest[..at].trim().is_empty() => serde_json::from_str::<Value>(&rest[at..])

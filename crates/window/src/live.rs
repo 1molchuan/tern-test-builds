@@ -584,13 +584,6 @@ impl<D: crate::Doc> DocWindow<D> {
 				now(Ok(None))
 			},
 			Control::Trace(cmd) => now(control::trace_json(&cmd)),
-			Control::Thaw => {
-				if let Some(at) = self.frozen.take() {
-					self.lag += self.now - at;
-				}
-				host.request_frame();
-				now(Ok(None))
-			},
 			Control::Quit => {
 				tracing::info!(window = self.name, "quit requested over the control channel");
 				self.live.quit_at = Some(host.now() + QUIT_S);
@@ -797,6 +790,13 @@ impl<D: crate::Doc> DocWindow<D> {
 			},
 			Op::FreezeAnims => {
 				self.frozen.get_or_insert(self.now);
+				done(Ok(None))
+			},
+			Op::Thaw => {
+				if let Some(at) = self.frozen.take() {
+					self.lag += self.now - at;
+				}
+				host.request_frame();
 				done(Ok(None))
 			},
 			Op::MotionAt(ms) => {

@@ -397,6 +397,8 @@ pub enum Op {
 	DifferentiateWithoutColor(bool),
 	/// `freeze-anims`: stop the document timeline.
 	FreezeAnims,
+	/// `thaw`: resume the stopped document timeline.
+	Thaw,
 	/// `motion-at <ms>`: stop the document timeline and put every running
 	/// animation `ms` into its run.
 	MotionAt(f64),
@@ -517,6 +519,7 @@ impl Op {
 			Self::IncreaseContrast(_) => "increase-contrast",
 			Self::DifferentiateWithoutColor(_) => "differentiate-without-color",
 			Self::FreezeAnims => "freeze-anims",
+			Self::Thaw => "thaw",
 			Self::MotionAt(_) => "motion-at",
 			Self::Shot(_) => "shot",
 			Self::Target(_) => "target",
@@ -674,6 +677,10 @@ impl Op {
 				a.arity(0)?;
 				Self::FreezeAnims
 			},
+			"thaw" => {
+				a.arity(0)?;
+				Self::Thaw
+			},
 			"motion-at" => {
 				a.arity(1)?;
 				let ms = a.num(0, "ms")?;
@@ -790,7 +797,7 @@ impl fmt::Display for Op {
 				}
 				Ok(())
 			},
-			Self::FreezeAnims | Self::MenuClose => Ok(()),
+			Self::FreezeAnims | Self::Thaw | Self::MenuClose => Ok(()),
 			Self::Wait(ms) | Self::MotionAt(ms) => write!(f, " {ms}"),
 			Self::WindowFocus(on)
 			| Self::ReduceMotion(on)

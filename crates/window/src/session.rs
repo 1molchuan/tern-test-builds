@@ -687,6 +687,7 @@ impl<A: App> Session<A> {
 				self.frame();
 			},
 			Op::FreezeAnims => self.frozen = true,
+			Op::Thaw => self.thaw(),
 			Op::MotionAt(ms) => {
 				self.frozen = true;
 				for i in 0..self.slots.len() {
@@ -1442,10 +1443,6 @@ impl<A: App> Session<A> {
 				Ok(None)
 			},
 			Control::Trace(cmd) => control::trace_json(&cmd),
-			Control::Thaw => {
-				self.thaw();
-				Ok(None)
-			},
 			Control::Quit => return (Ok(None), true),
 			Control::WebCall { .. } | Control::WebReports(_) => {
 				Err(String::from("a headless session shows no pages"))
