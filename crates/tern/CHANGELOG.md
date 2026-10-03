@@ -12,6 +12,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added support for a JSON-based browser automation protocol, allowing tools like omp's browser tool to open pages and interact with Tern blocks natively
 - Added a Scrollback setting (Settings › Terminal › Scrolling; `scrollback_lines` in settings.json, 200,000 lines by default): how many lines each pane keeps. A change applies to running panes at once, so lowering it trims a long-running pane's scrollback without closing it
 
 ### Changed

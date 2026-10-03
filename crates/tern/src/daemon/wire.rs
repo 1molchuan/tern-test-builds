@@ -1060,7 +1060,8 @@ pub struct PaneState {
 	/// The program's arguments (an agent pane's login shell `-c` command).
 	pub args:             Vec<String>,
 	/// The session file the omp it runs reported (`omp_session_file`), which
-	/// a restart resumes.
+	/// a restart resumes: its program's, or the command its shell was
+	/// running (older daemons kept a shell's after that omp ended).
 	pub omp_session_file: Option<String>,
 	/// Its working directory: the last one its shell reported, else where
 	/// it started.

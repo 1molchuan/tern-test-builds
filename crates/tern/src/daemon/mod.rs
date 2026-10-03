@@ -34,7 +34,8 @@
 //!
 //! The daemon also keeps that structure, every pane's program and
 //! arguments, size, directory, screen and (capped) scrollback, and the omp
-//! session file its agent reported, in a state file ([`wire::State`]),
+//! session file the omp it runs reported (its agent, or the command its
+//! shell runs), in a state file ([`wire::State`]),
 //! written off its loop after each structure change and every few seconds
 //! of output, once more when SIGTERM, SIGHUP or SIGINT (Unix) or a window's
 //! [`Request::Stop`](wire::Request::Stop) stops it, and deleted when it
@@ -43,7 +44,8 @@
 //! directory, under its saved screen and scrollback (without the prompt a
 //! shell sat at; omp transcripts as read-only surfaces): an agent pane whose
 //! session file is still there runs its command again with `--resume` that
-//! file, every other pane a login shell.
+//! file, every other pane a login shell, which gets `omp --resume` that
+//! file typed at its first prompt when omp was the command it ran.
 //! It offers each saved structure to the next window of its key, the login
 //! shells marked restored.
 //!
@@ -67,7 +69,9 @@
 //! length, then a protobuf `tern.daemon.Request` or `Reply`
 //! (`proto/daemon.proto`), so builds of different protocol levels keep
 //! talking: a field a peer does not know is skipped, a message kind it does
-//! not know is ignored, and no daemon refuses a client by version. A window
+//! not know is ignored, and no daemon refuses a client by version (a
+//! connection whose first frame is JSON speaks `json.rs`'s protocol: see
+//! [Browser automation](self#browser-automation)). A window
 //! says [`Request::Hello`](wire::Request::Hello) with its protocol level; the
 //! daemon answers [`Reply::Welcome`](wire::Reply::Welcome) (the window's id
 //! block, the saved structure, how many panes follow, the connection's id
@@ -156,6 +160,12 @@
 //! over the block `owner` names (as `TERN_PANE` does) without taking focus,
 //! the rest drive its page.
 //!
+//! A program that does not link Tern (omp's `browser` tool, which finds the
+//! socket in `TERN_PANE_SOCKET`) sends the same ops in JSON frames instead
+//! (`json.rs`): `{"hello":{}}`, then `{"id":N,"browser":OP}` answered by
+//! `{"id":N,"browser":ANSWER}`. The relay serves it as any other script,
+//! and it depends on no protocol level.
+//!
 //! # Screen sharing
 //!
 //! The daemon shares its machine's display with any client it admits (a
@@ -207,6 +217,8 @@
 pub mod cli;
 pub mod client;
 pub mod identity;
+#[cfg(not(target_arch = "wasm32"))]
+mod json;
 pub(crate) mod legacy;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;

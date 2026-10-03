@@ -37,6 +37,8 @@ use stencil_term::{
 	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, Screen, Terminal,
 };
 
+#[cfg(unix)]
+use super::identity::PANE_SOCKET_ENV;
 #[cfg(not(target_arch = "wasm32"))]
 use super::transport::{self, Stream};
 pub use super::wire::Depth;
@@ -726,6 +728,8 @@ impl Client {
 				Err(error) => tracing::warn!(error = %error, "session daemon did not upgrade in place"),
 			}
 		}
+		#[cfg(unix)]
+		outlive_pane(&path);
 		self.shared.send(&Request::Stop);
 		if !gone_within(&path, STOP) {
 			return Err(String::from("the session daemon did not stop"));
@@ -1509,6 +1513,7 @@ fn gone_within(socket: &Path, wait: Duration) -> bool {
 #[cfg(unix)]
 fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 	let target = libc::pid_t::try_from(pid).map_err(|e| e.to_string())?;
+	outlive_pane(socket);
 	for signal in [libc::SIGTERM, libc::SIGKILL] {
 		// SAFETY: kill has no memory preconditions.
 		if unsafe { libc::kill(target, signal) } != 0 {
@@ -1522,6 +1527,34 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 		}
 	}
 	Err(format!("the old session daemon (pid {pid}) did not stop"))
+}
+
+/// Keeps this process running through its pane's hang-up when it was
+/// started from a shell in a pane of the daemon on `socket` (its
+/// `TERN_PANE_SOCKET` names that socket), which it is about to stop: the
+/// shell passes SIGHUP on to its jobs as the daemon ends it, and the
+/// signal's default action would end this window with them. SIGHUP gets a
+/// handler that does nothing rather than `SIG_IGN`, which every program
+/// this process starts from then on would inherit.
+#[cfg(unix)]
+fn outlive_pane(socket: &Path) {
+	const extern "C" fn hung_up(_: libc::c_int) {}
+
+	if std::env::var_os(PANE_SOCKET_ENV).is_none_or(|own| Path::new(&own) != socket) {
+		return;
+	}
+	// SAFETY: a zeroed `sigaction` is a valid value to fill in, and the
+	// handler does nothing.
+	let installed = unsafe {
+		let mut action: libc::sigaction = std::mem::zeroed();
+		action.sa_sigaction = hung_up as extern "C" fn(libc::c_int) as libc::sighandler_t;
+		action.sa_flags = libc::SA_RESTART;
+		libc::sigemptyset(&raw mut action.sa_mask);
+		libc::sigaction(libc::SIGHUP, &raw const action, std::ptr::null_mut())
+	};
+	if installed != 0 {
+		tracing::warn!(error = %io::Error::last_os_error(), "cannot outlive the pane's hang-up");
+	}
 }
 
 /// Stops the daemon `pid` serving `socket` with `TerminateProcess` (an

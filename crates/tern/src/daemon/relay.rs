@@ -8,8 +8,10 @@
 //! window that made it (its answer's `ok.block`) until a `close` of it
 //! succeeds or the window leaves; later ops on it go there. The relay reads
 //! nothing of an op but its `op` and `block`, nor of an answer but an
-//! `open`'s `ok.block` and whether a `close` succeeded. It never times out:
-//! callers do.
+//! `open`'s `ok.block` and whether a `close` succeeded; an answer that is
+//! not JSON reaches the script as a `failed` error, so every answer is JSON
+//! (a JSON script's frame embeds it as it is). It never times out: callers
+//! do.
 //!
 //! [`Request::Browser`]: super::wire::Request::Browser
 //! [`Request::BrowserAnswer`]: super::wire::Request::BrowserAnswer
@@ -97,25 +99,28 @@ impl Relay {
 	/// Client `from`'s answer `json` to call `call`: the frame for the
 	/// script that asked, once, and only from the window the call went to
 	/// (anything else is dropped). A successful `open` pins its block to
-	/// that window; a successful `close` unpins its block.
+	/// that window; a successful `close` unpins its block. An answer that is
+	/// not JSON becomes a `failed` error.
 	pub(super) fn answer(&mut self, from: u64, call: u64, json: String) -> Option<Frame> {
 		let _span = tracing::trace_span!("browser_reply", id = call, bytes = json.len()).entered();
 		if self.calls.get(&call)?.window != from {
 			return None;
 		}
 		let relayed = self.calls.remove(&call)?;
-		let answer = serde_json::from_str::<Json>(&json)
-			.inspect_err(|error| {
+		let answer = match serde_json::from_str::<Json>(&json) {
+			Ok(answer) => answer,
+			Err(error) => {
 				tracing::warn!(
 					id = call,
 					line = error.line(),
 					column = error.column(),
 					"malformed browser reply"
 				);
-			})
-			.ok();
-		let ok = answer.as_ref().and_then(|a| a.get("ok"));
-		match (relayed.pin, ok) {
+				let error = browser_error("failed", "the Tern window's answer is not JSON");
+				return Some((relayed.script, Reply::Browser { id: relayed.id, json: error }));
+			},
+		};
+		match (relayed.pin, answer.get("ok")) {
 			(Pin::Open, Some(ok)) => {
 				if let Some(block) = ok.get("block").and_then(Json::as_u64) {
 					self.pins.insert(block, from);
@@ -231,6 +236,15 @@ mod tests {
 			window,
 		);
 		relay.answer(window, open, String::from(r#"{"ok":{"block":4}}"#));
+		let broken =
+			call(relay.ask(script, 7, String::from(r#"{"op":"blocks"}"#), |_| Some(window)), window);
+		let (_, failed) = browser(
+			relay
+				.answer(window, broken, String::from(r#"{"ok":"#))
+				.expect("answered"),
+			script,
+		);
+		assert_eq!(failed["error"]["kind"], "failed", "an answer that is not JSON");
 		call(relay.ask(script, 4, String::from(r#"{"op":"state","block":4}"#), |p| p), window);
 		let frames = relay.left(window);
 		assert_eq!(frames.len(), 1);

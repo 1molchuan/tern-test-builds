@@ -8,7 +8,9 @@
 //! Only the daemon's own user (and on Unix root: the network service's
 //! proxy) may talk to it ([`transport`](super::transport) sees to it). A
 //! connection must say hello before anything but `Whoami`, or it is
-//! dropped.
+//! dropped. Its first frame also picks its protocol: protobuf
+//! ([`wire`]), or JSON for a script that drives browser blocks
+//! ([`json`]).
 //!
 //! The loop also captures what a restarted daemon needs ([`super::state`]):
 //! right after a structure arrives and, while panes write, every few
@@ -55,7 +57,7 @@ use stencil_term::{
 
 use super::{
 	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
-	process,
+	json, process,
 	relay::Relay,
 	state::{self, Store},
 	transport::{self, Claim, Listener},
@@ -137,6 +139,8 @@ enum Note {
 	Joined(u64, Sender<Arc<[u8]>>),
 	/// A window sent a request.
 	Request(u64, Request),
+	/// A JSON script ([`json`]) said hello.
+	JsonHello(u64),
 	/// A window disconnected.
 	Gone(u64),
 	/// A client's Files tree session has events ready.
@@ -249,6 +253,15 @@ struct Pane {
 	wrote_at:  Instant,
 	/// The window key whose windows show it.
 	window:    String,
+	/// The session file of the omp it runs, as that omp reported it
+	/// ([`state::OMP_SESSION_VAR`]): its program, or the command its shell
+	/// runs. Forgotten as its shell starts or finishes a command, so a
+	/// restore resumes an omp only while it ran.
+	omp:       Option<String>,
+	/// What its restored shell is typed at its first prompt to resume the
+	/// omp it ran ([`state::typed_resume`]); `None` once typed, or once the
+	/// shell ran a command first.
+	resume:    Option<String>,
 }
 
 impl Pane {
@@ -333,12 +346,25 @@ struct Client {
 	browsers: bool,
 	/// The window key it shows or scripts (empty: the first window).
 	window:   String,
+	/// A JSON script ([`json`]): it says only hello and browser ops, so it
+	/// hears only its welcome and their answers, through [`Self::frame`].
+	json:     bool,
 }
 
 impl Client {
 	/// What [`Request::Inspect`] and client events tell about it.
 	fn info(&self, conn: u64) -> ClientInfo {
 		ClientInfo { conn, identity: self.identity.clone(), kind: self.kind, since: self.since }
+	}
+
+	/// `reply` as a frame for it: protobuf, or for a JSON script the
+	/// replies it reads (`None` for the rest).
+	fn frame(&self, reply: &Reply) -> Option<Arc<[u8]>> {
+		if self.json {
+			json::encode(reply).map(Arc::from)
+		} else {
+			Some(Arc::from(reply.encode()))
+		}
 	}
 }
 
@@ -607,6 +633,8 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 				let reader_thread = thread::Builder::new()
 					.name("tern-daemon-read".into())
 					.spawn(move || {
+						// Picked by the first frame.
+						let mut is_json = None;
 						loop {
 							let note = match wire::read_frame(&mut reader) {
 								Ok(payload) => {
@@ -617,8 +645,19 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 										bytes = payload.len()
 									)
 									.entered();
-									match Request::decode(Bytes::from(payload)) {
-										Ok(request) => Note::Request(id, request),
+									let decoded = if *is_json.get_or_insert_with(|| json::opens(&payload)) {
+										json::decode(&payload).map(|message| match message {
+											json::Message::Hello => Note::JsonHello(id),
+											json::Message::Browser { id: op, json } => {
+												Note::Request(id, Request::Browser { id: op, json })
+											},
+										})
+									} else {
+										Request::decode(Bytes::from(payload))
+											.map(|request| Note::Request(id, request))
+									};
+									match decoded {
+										Ok(note) => note,
 										Err(DecodeError::Unknown) => {
 											tracing::debug!(id, "request of a newer protocol ignored");
 											continue;
@@ -976,17 +1015,11 @@ impl Daemon {
 			.iter()
 			.map(|(&pane, p)| {
 				let screen = p.term.screen();
-				let omp_session_file = screen
-					.user_vars()
-					.iter()
-					.find(|(name, _)| name == state::OMP_SESSION_VAR)
-					.and_then(|(_, file)| state::session_file(file))
-					.map(str::to_owned);
 				PaneState {
 					pane,
 					program: p.program.clone(),
 					args: p.args.clone(),
-					omp_session_file,
+					omp_session_file: p.omp.clone(),
 					cwd: screen
 						.cwd()
 						.unwrap_or(p.cwd.as_path())
@@ -1019,8 +1052,10 @@ impl Daemon {
 	/// under its saved screen and scrollback (its surfaces closed, read-only
 	/// there): an agent pane whose omp session file is known resuming it
 	/// ([`state::relaunch`]), any other its program as a login shell (with
-	/// its native prompt style). The structure marks those restored so
-	/// windows drop the agent commands they named ([`mark_restored`]).
+	/// its native prompt style), which resumes the omp it was running once
+	/// its prompt shows ([`state::typed_resume`]). The structure marks the
+	/// login shells restored so windows drop the agent commands they named
+	/// ([`mark_restored`]).
 	fn restore(&mut self, saved: State) {
 		let _span = tracing::debug_span!("daemon_restore", count = saved.panes.len()).entered();
 		tracing::info!(count = saved.panes.len(), "restoring daemon panes");
@@ -1046,9 +1081,14 @@ impl Daemon {
 				.unwrap_or_default()
 				.to_owned();
 			let seed = state::seed(&pane, profile::config(self.theme, self.scrollback));
-			let relaunch =
-				state::relaunch(&pane.program, &pane.args, pane.omp_session_file.as_deref());
+			let file = pane.omp_session_file.as_deref();
+			let relaunch = state::relaunch(&pane.program, &pane.args, file);
 			let relaunched = relaunch.is_some();
+			let resume = seed
+				.as_ref()
+				.is_some_and(|s| s.running)
+				.then(|| state::typed_resume(&pane.program, &pane.args, file))
+				.flatten();
 			let spawn = Spawn {
 				pane:      pane.pane,
 				cwd:       pane.cwd,
@@ -1069,6 +1109,7 @@ impl Daemon {
 			}
 			if let Some(p) = self.panes.get_mut(&pane.pane) {
 				p.resize(pane.cols, pane.rows, pane.width, pane.height);
+				p.resume = resume;
 				if let Some(seed) = seed {
 					let screen = p.term.screen_mut();
 					screen.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);
@@ -1123,7 +1164,14 @@ impl Daemon {
 		}
 		self.dirty = true;
 		pane.wrote_at = Instant::now();
-		let events = answer(id, &mut pane.term);
+		let events = answer(id, pane);
+		if pane.resume.is_some()
+			&& state::at_prompt(pane.term.screen())
+			&& let Some(line) = pane.resume.take()
+		{
+			tracing::debug!(id, "restored shell resuming its omp");
+			pane.term.write(format!("{line}\r").as_bytes());
+		}
 		self.tell_pane(id, &Reply::Output { pane: id, bytes: Bytes::from(out) });
 		for event in events {
 			self.emit(&event);
@@ -1171,6 +1219,7 @@ impl Daemon {
 					screens: HashMap::new(),
 					browsers: false,
 					window: String::new(),
+					json: false,
 				});
 			},
 			Note::Gone(id) => {
@@ -1201,6 +1250,18 @@ impl Daemon {
 				});
 			},
 			Note::Request(id, request) => self.request(id, request),
+			Note::JsonHello(id) => {
+				if let Some(client) = self.clients.get_mut(&id) {
+					client.json = true;
+				}
+				let hello = Request::Hello {
+					version:  wire::VERSION,
+					identity: None,
+					kind:     ClientKind::Cli,
+					window:   String::new(),
+				};
+				self.request(id, hello);
+			},
 			Note::Fs { client, id } => self.fs_events(client, id),
 			Note::Screen { client, id } => self.screen_events(client, id),
 			#[cfg(windows)]
@@ -1482,8 +1543,10 @@ impl Daemon {
 
 	/// Sends `reply` to client `to`.
 	fn send(&self, to: u64, reply: &Reply) {
-		if let Some(client) = self.clients.get(&to) {
-			let _ = client.tx.send(Arc::from(reply.encode()));
+		if let Some(client) = self.clients.get(&to)
+			&& let Some(frame) = client.frame(reply)
+		{
+			let _ = client.tx.send(frame);
 		}
 	}
 
@@ -1676,7 +1739,10 @@ impl Daemon {
 		client.ready = true;
 		tracing::info!(id, kind = ?kind, "daemon client attached");
 		client.window = window;
-		if let Some(hub) = &self.files {
+		// A JSON script asks for no files.
+		if !client.json
+			&& let Some(hub) = &self.files
+		{
 			// Scripts only look; windows edit as the daemon's user could.
 			let access = if client.kind == ClientKind::Cli {
 				Access::View
@@ -1729,8 +1795,8 @@ impl Daemon {
 				});
 			}
 		}
-		for frame in frames {
-			let _ = client.tx.send(Arc::from(frame.encode()));
+		for frame in frames.iter().filter_map(|frame| client.frame(frame)) {
+			let _ = client.tx.send(frame);
 		}
 		let joined = client.info(id);
 		self.emit(&Event::ClientConnected(joined));
@@ -1849,6 +1915,8 @@ impl Daemon {
 			prompt: spawn.prompt,
 			wrote_at: Instant::now(),
 			window,
+			omp: None,
+			resume: None,
 		});
 		Ok(())
 	}
@@ -2051,15 +2119,27 @@ fn press(term: &mut Terminal, key: Key, mods: Mods) {
 	});
 }
 
-/// Answers what pane `pane`'s program asked of the terminal itself
+/// Answers what pane `id`'s program asked of the terminal itself
 /// (clipboard reads, permissions and file transfers are refused, as windows
-/// do) and returns what subscribers hear of the rest: title, directory,
-/// bell.
-fn answer(pane: u64, term: &mut Terminal) -> Vec<Event> {
+/// do), follows the omp it runs ([`Pane::omp`]) and returns what
+/// subscribers hear of the rest: title, directory, bell.
+fn answer(id: u64, pane: &mut Pane) -> Vec<Event> {
 	use stencil_term::Event as Term;
+	let term = &mut pane.term;
 	let mut heard = Vec::new();
 	for event in term.events() {
 		match event {
+			Term::UserVar { name, value } if name == state::OMP_SESSION_VAR => {
+				pane.omp = value
+					.as_deref()
+					.and_then(state::session_file)
+					.map(str::to_owned);
+			},
+			Term::CommandStarted { .. } => {
+				pane.omp = None;
+				pane.resume = None;
+			},
+			Term::CommandFinished { .. } => pane.omp = None,
 			Term::ClipboardRead(request) => term.respond(|s| s.clipboard_read_denied(&request)),
 			Term::ClipboardPermission(request) => {
 				term.respond(|s| {
@@ -2067,14 +2147,14 @@ fn answer(pane: u64, term: &mut Terminal) -> Vec<Event> {
 				});
 			},
 			Term::TransferRequest(request) => term.respond(|s| s.permit_transfer(&request.id, false)),
-			Term::TitleChanged { title, .. } => heard.push(Event::TitleChanged { pane, title }),
+			Term::TitleChanged { title, .. } => heard.push(Event::TitleChanged { pane: id, title }),
 			Term::CwdChanged { path, .. } => heard.push(Event::CwdChanged {
-				pane,
-				cwd: path
+				pane: id,
+				cwd:  path
 					.map(|p| p.to_string_lossy().into_owned())
 					.unwrap_or_default(),
 			}),
-			Term::Bell => heard.push(Event::Bell { pane }),
+			Term::Bell => heard.push(Event::Bell { pane: id }),
 			_ => {},
 		}
 	}

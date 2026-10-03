@@ -1,13 +1,16 @@
 //! Browser automation end to end against a real `tern daemon` on a
 //! temporary socket: scripts' ops reach one window (the focused one, else
 //! the newest; the one a block was opened in once pinned), fail at once
-//! with no window and when the window holding them leaves; and a headless
+//! with no window and when the window holding them leaves; a JSON script
+//! (omp's `browser` tool) gets the same answers by id; and a headless
 //! Tern window attached to the daemon runs them: `open` floats a browser
 //! block over the owner without taking focus, `state`, `events` and
 //! `close` answer, runtime ops answer the headless error.
 #![cfg(unix)]
 
 use std::{
+	io::{Read as _, Write as _},
+	os::unix::net::UnixStream,
 	path::{Path, PathBuf},
 	process::{Child, Command, Output},
 	thread,
@@ -184,6 +187,84 @@ fn ops_reach_the_focused_window_stay_with_the_window_a_block_opened_in_and_fail_
 	let (call, _) = next_call(&second);
 	second.answer_browser(call, browser_error_json());
 	assert_eq!(after.join().expect("answered")["error"]["kind"], "not_found");
+}
+
+#[test]
+fn a_json_script_greets_and_gets_each_answer_under_its_own_id() {
+	let d = daemon("json");
+	let mut script = JsonScript::connect(&d.socket);
+
+	// No window: an error at once, under the op's id.
+	script.send(&json!({ "id": 5, "browser": { "op": "blocks" } }));
+	let none = script.next();
+	assert_eq!((&none["id"], &none["browser"]["error"]["kind"]), (&json!(5), &json!("no_window")));
+
+	// A message kind this daemon does not know is skipped; answers come back
+	// by id in the order the window gives them.
+	let (window, _) = connect(&d.socket, ClientKind::Window);
+	offer(&window);
+	script.send(&json!({ "id": 6, "capture": {} }));
+	script.send(&json!({ "id": 7, "browser": { "op": "open", "owner": 3, "url": "about:blank" } }));
+	let (open, op) = next_call(&window);
+	assert_eq!(op, json!({ "op": "open", "owner": 3, "url": "about:blank" }), "relayed as sent");
+	script.send(&json!({ "id": 8, "browser": { "op": "blocks" } }));
+	let (blocks, _) = next_call(&window);
+	window.answer_browser(blocks, String::from(r#"{"ok":{"blocks":[]}}"#));
+	window.answer_browser(open, String::from(r#"{"ok":{"block":42}}"#));
+	assert_eq!(script.next(), json!({ "id": 8, "browser": { "ok": { "blocks": [] } } }));
+	assert_eq!(script.next(), json!({ "id": 7, "browser": { "ok": { "block": 42 } } }));
+
+	// A window answer that is not JSON still reaches the script as JSON.
+	script.send(&json!({ "id": 9, "browser": { "op": "state", "block": 42 } }));
+	let (state, _) = next_call(&window);
+	window.answer_browser(state, String::from(r#"{"ok":"#));
+	let broken = script.next();
+	assert_eq!((&broken["id"], &broken["browser"]["error"]["kind"]), (&json!(9), &json!("failed")));
+}
+
+/// A JSON script's connection to the daemon: `u32` LE length-prefixed JSON
+/// frames, as omp's `browser` tool writes them.
+struct JsonScript(UnixStream);
+
+impl JsonScript {
+	/// Connects to the daemon on `socket` (waiting for it to listen) and
+	/// greets it.
+	fn connect(socket: &Path) -> Self {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let stream = loop {
+			match UnixStream::connect(socket) {
+				Ok(stream) => break stream,
+				Err(error) if Instant::now() >= deadline => {
+					panic!("no daemon on {}: {error}", socket.display())
+				},
+				Err(_) => thread::sleep(Duration::from_millis(20)),
+			}
+		};
+		stream
+			.set_read_timeout(Some(Duration::from_secs(10)))
+			.expect("a read timeout");
+		let mut script = Self(stream);
+		script.send(&json!({ "hello": {} }));
+		assert_eq!(script.next(), json!({ "welcome": {} }));
+		script
+	}
+
+	/// Sends `frame`.
+	fn send(&mut self, frame: &Value) {
+		let payload = frame.to_string();
+		let len = u32::try_from(payload.len()).expect("a small frame");
+		self.0.write_all(&len.to_le_bytes()).expect("write");
+		self.0.write_all(payload.as_bytes()).expect("write");
+	}
+
+	/// The next frame the daemon sends, parsed.
+	fn next(&mut self) -> Value {
+		let mut len = [0; 4];
+		self.0.read_exact(&mut len).expect("a frame");
+		let mut payload = vec![0; usize::try_from(u32::from_le_bytes(len)).expect("fits")];
+		self.0.read_exact(&mut payload).expect("a frame");
+		serde_json::from_slice(&payload).expect("frames are JSON")
+	}
 }
 
 /// Window `window` runs browser ops, and the daemon has heard it.
