@@ -65,6 +65,17 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed scrolling up a long omp chat snapping back down to the end: messages coming into view at their real height (taller or shorter than guessed) no longer move what you are reading, and resizing the pane keeps you on the same message
 - Fixed clicking into another pane sometimes leaving it unfocused, so keys and ⌘W still went to the pane you came from: clicking a video, PDF or audio file or a notebook's interactive output, or right-clicking an item in omp's transcript, now focuses its pane, as does tabbing into a block
 - Fixed bursts of `empty paths and horizontal/vertical lines cannot be filled` warnings in the terminal Tern was launched from, most often when opening the task manager: shapes with no area to fill (a straight line, or a meter's trace with only its first sample) are now skipped instead of handed to the rasterizer
+- Required explicit approval of each `.tern-env` file's exact contents in the SDK's Directory Variables block before importing it into new shells; changed files need approval again, and bounded reads reject oversized files, symlinks and nonregular files without blocking on FIFOs
+- Fixed routed plugin files opening in the wrong host's session, including floating placements
+- Fixed plugin KV read errors silently discarding saved keys and failed writes leaving partial temporary files
+- Fixed Carly losing keyboard focus during terminal redraws, heartbeat alerts hiding requested answers, and conversation resets abandoning outstanding tool calls
+- Fixed Carly model changes made while busy taking effect only after an idle restart, and new conversations retaining stale memory instructions
+- Fixed Carly mistaking an interrupted command's completion for its replacement, typing commands into shell startup questions, ignoring the focused directory for new terminals, and opening requested floating files as tiled splits
+- Fixed transcript reading positions moving to another message after insertion, deletion or reordering, and minimap ticks remaining after the transcript stops overflowing
+- Fixed sticky content retaining stale paint and hit-test positions after its scroll container changes
+- Fixed Git preferences discarding unsubmitted input when their repository cache expires
+- Fixed the SDK's Review Queue accumulating polling loops after restart, Longrun clocks losing focus after reload or continuing after shell exit, and other Slow Commands blocks retaining cleared history
+- Fixed the Terraform SDK example copying truncated resource addresses containing `=`, and corrected the SDK's collapsible-card and retained block-context contracts
 
 ## 0.3.1
 

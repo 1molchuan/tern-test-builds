@@ -1,4 +1,5 @@
 # A sample .tern-env: copy it to a project as `.tern-env`.
+# Review and explicitly approve its bytes in the Directory Variables block.
 # One KEY=VALUE per line; lines starting with # are comments.
 
 # Bare values end at a ` #` comment and expand ${NAME}.

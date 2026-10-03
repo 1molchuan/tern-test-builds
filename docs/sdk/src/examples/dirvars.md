@@ -1,8 +1,9 @@
 # Directory Variables
 
 `dirvars` gives each new shell the variables of the `.tern-env` files
-between its directory and the home directory, the way `direnv` does for a
-shell that is already running. It is the example for the host's `spawn`
+between its directory and the home directory, after explicit approval of
+each file's exact contents. Like `direnv`, it does not trust arbitrary
+checkout-controlled environment files automatically. It is the example for the host's `spawn`
 filter: a synchronous hook on the daemon's spawn path, with a hard time
 limit and an environment that holds less than you might expect.
 
@@ -13,7 +14,8 @@ limit and an environment that holds less than you might expect.
 | `tern.on("spawn", fn(spec) -> spec?)` | Adding variables to a shell before it starts |
 | `tern.on("cwd")`, `EffectCx:toast` | Telling a running shell that the files where it is now differ |
 | `tern.on("pane_exited")` | Forgetting a pane's baseline |
-| `tern.fs.exists`, `tern.fs.read` | Walking up the tree and reading files without a process |
+| `tern.fs.exists`, `tern.fs.read(path, max_bytes)` | Walking up the tree and safely bounding regular-file reads |
+| `tern.block.define`, `tern.kv` | Reviewing and approving exact file contents on the host |
 | `tern.getenv` | The daemon's own environment, as a fallback for `${NAME}` |
 | `tern.log.warn` | Reporting malformed lines without interrupting anyone |
 | `require("./envfile")` | A parser module kept apart from the hook code |
@@ -34,8 +36,29 @@ While you change it, link it instead so Tern reloads it on every save:
 tern plugin link docs/sdk/examples/dirvars
 ```
 
-Copy `sample.tern-env` to a project as `.tern-env`, open a new pane there
-and run `echo $TERN_DIRVARS`.
+Copy `sample.tern-env` to a project as `.tern-env`. Open **Directory
+Variables** from the block palette in that project, review the complete
+escaped contents, and click **Approve these exact bytes** for each file.
+Only then open a new shell pane and run `echo $TERN_DIRVARS`. The optional
+block argument selects an absolute project directory.
+
+### Approval is content-specific
+
+Every spawn re-reads each file with the native 64 KiB bound, then compares
+its bytes to that path's approved bytes in the plugin's existing KV.
+Unknown, changed, unreadable and nonregular content is denied by default.
+A change to even a comment invalidates approval; observing a change removes
+the stored approval. The block displays every byte (non-ASCII/control bytes
+are escaped), with no truncated preview. Clicking approval re-reads the
+file and rejects changes since display; it cannot approve unseen contents.
+**Refresh files** reviews edits and **Revoke approval** denies future imports.
+Approval stores at most 64 KiB per path, on the daemon's machine; the
+manifest-listed host block also appears in the palette on remote hosts.
+
+Review the entire file, not just familiar variable names: variables such
+as `ZDOTDIR` can make a shell execute checkout-controlled startup code.
+Trust in this installed plugin does not imply trust in every project.
+No variable denylist is a substitute for this explicit approval step.
 
 ## The file format
 
@@ -85,9 +108,10 @@ are how the pane talks back to Tern.
 
 ### Nearer files win
 
-`chain(cwd)` walks from the pane's directory up to `$HOME`, or to `/` for a
-directory outside home, and collects each `.tern-env` that exists, farthest
-first. `apply` then sets every file's keys in that order, so a key in
+`chain(cwd)` walks from the pane's directory up to `$HOME` (`USERPROFILE`
+on Windows), or to the filesystem root for a directory outside home, and
+collects each `.tern-env` that exists, farthest first. Only approved content
+applies. `apply` then sets those files' keys in that order, so a key in
 `~/src/webapp/api/.tern-env` replaces the same key from
 `~/src/webapp/.tern-env`. Expansion happens while applying, so a nearer
 file sees what the farther ones set:
@@ -111,8 +135,8 @@ moment it hands the spec over. A filter that runs longer is skipped for
 that spawn (the log says `plugin spawn filter took over 50 ms; skipped`),
 and the shell starts without its variables. The wait includes any queue:
 a host worker handles one message at a time, so a slow hook or block
-render in the same plugin delays the filter. `dirvars` has no blocks and
-its hooks are short, which keeps that queue empty.
+render in the same plugin delays the filter. The approval block reads and
+renders only bounded files; it shares that queue with the filter.
 
 The work per spawn is one `exists` per ancestor directory (typically four
 to eight) and one `read` per file found. `tern.fs` has no `stat`, so the
@@ -128,7 +152,13 @@ content instead:
 Reading a few small files is microseconds when the operating system has
 them cached; parsing is the part worth skipping, and comparing the text
 with the cached copy skips it. Files over 64 KiB are refused, which bounds
-both the read and the parse.
+both the buffered read and the parse. The bound is enforced in native IO
+before allocating/reading oversized contents, not after creating a Lua
+string. Only regular, non-symlink files are accepted: FIFOs, devices,
+directories and raced-in nonregular targets are rejected on Unix and
+Windows. A one-byte probe detects growth beyond the bound. Slow regular
+files (for example on a network filesystem) can still exceed the filter's
+time limit; the bound is not a deadline.
 
 ### Running shells
 

@@ -1,15 +1,26 @@
 --!strict
 -- dirvars, host half: a `spawn` filter that gives each new shell the
 -- variables of the `.tern-env` files between its directory and the home
--- directory, and a `cwd` hook that says when a running shell enters a
--- directory whose files differ from the ones it started with.
+-- directory, but only after the user approves each file's exact contents
+-- in the Directory Variables block. A `cwd` hook reports approved changes.
 
 local envfile = require("./envfile")
 
 local FILE = ".tern-env"
 -- Larger files are skipped: an env file this big is a mistake.
 local MAX_BYTES = 64 * 1024
-local HOME = tern.getenv("HOME")
+local function normalize(path: string): string
+	local clean = string.gsub(string.gsub(path, "\\", "/"), "/+$", "")
+	if clean == "" then
+		return "/"
+	end
+	return if string.match(clean, "^%a:$") then clean .. "/" else clean
+end
+
+local home = tern.getenv("HOME") or tern.getenv("USERPROFILE")
+local HOME = if home then normalize(home) else nil
+local ui = tern.ui
+local APPROVAL = "approved:"
 
 -- A file read this far, with what it parsed to. `text` is the cache key:
 -- `tern.fs` has no mtime, so every lookup reads the file and parsing runs
@@ -26,21 +37,22 @@ type Applied = {
 }
 
 local parsed: { [string]: Parsed } = {}
+local invalidated: { [string]: boolean } = {}
 -- What each pane started with, by pane id (from the spec's `TERN_PANE`).
 local started: { [number]: Applied } = {}
 -- Directories each pane was already told about.
 local told: { [number]: { [string]: boolean } } = {}
 
 local function parent(dir: string): string?
-	if dir == "/" then
+	if dir == "/" or string.match(dir, "^%a:/$") or string.match(dir, "^//[^/]+/[^/]+$") then
 		return nil
 	end
 	local up = string.match(dir, "^(.*)/[^/]*$")
-	return if up == nil or up == "" then "/" else up
+	return if up == nil or up == "" then "/" else normalize(up)
 end
 
 local function join(dir: string, name: string): string
-	return if dir == "/" then "/" .. name else dir .. "/" .. name
+	return if string.sub(dir, -1) == "/" then dir .. name else dir .. "/" .. name
 end
 
 local function tilde(path: string): string
@@ -54,10 +66,7 @@ end
 -- for a directory outside home), farthest first.
 local function chain(cwd: string): { string }
 	local found: { string } = {}
-	local dir: string? = string.gsub(cwd, "/+$", "")
-	if dir == "" then
-		dir = "/"
-	end
+	local dir: string? = normalize(cwd)
 	while dir do
 		local path = join(dir, FILE)
 		if tern.fs.exists(path) then
@@ -75,17 +84,13 @@ end
 -- can't be read (gone since `exists`, a directory, no permission) or is too
 -- large.
 local function load(path: string): Parsed?
-	local ok, text = pcall(tern.fs.read, path)
+	local ok, text = pcall(tern.fs.read, path, MAX_BYTES)
 	if not ok then
 		return nil
 	end
 	local hit = parsed[path]
 	if hit and hit.text == text then
 		return hit
-	end
-	if #text > MAX_BYTES then
-		tern.log.warn(string.format("%s is larger than 64 KiB; skipped", path))
-		return nil
 	end
 	local entries, problems = envfile.parse(text)
 	for _, problem in problems do
@@ -96,12 +101,31 @@ local function load(path: string): Parsed?
 	return fresh
 end
 
+-- Persist the bounded bytes, not a path-only trust flag. KV failures deny.
+-- Forget approval as soon as different or unreadable content is observed.
+local function approved(path: string, file: Parsed?): boolean
+	local ok, text = pcall(tern.kv.get, APPROVAL .. path)
+	if not ok then
+		invalidated[path] = true
+		return false
+	end
+	if not invalidated[path] and file and type(text) == "string" and #text <= MAX_BYTES and text == file.text then
+		return true
+	end
+	if text ~= nil then
+		invalidated[path] = true
+		pcall(tern.kv.set, APPROVAL .. path, nil)
+	end
+	return false
+end
+
 -- The files that apply in `cwd` and their contents.
 local function applied(cwd: string): Applied
 	local result: Applied = { paths = {}, texts = {} }
 	for _, path in chain(cwd) do
 		local file = load(path)
-		if file then
+		local allowed = approved(path, file)
+		if file and allowed then
 			table.insert(result.paths, path)
 			result.texts[path] = file.text
 		end
@@ -184,3 +208,104 @@ tern.on("pane_exited", function(ev: PaneExitedEvent, _cx: EffectCx)
 	started[ev.pane] = nil
 	told[ev.pane] = nil
 end)
+
+-- An approval always refers to the bytes last displayed, never a fresh
+-- unseen file. Re-read at click time to reject edits while the block is open.
+type Review = { path: string, text: string, token: string }
+type State = { cwd: string?, review: { Review } }
+
+local function button(label: string, action: string): Node
+	local node = ui.badge(label, "accent")
+	local props = node.p or {}
+	props.actions = { click = action }
+	node.p = props
+	return node
+end
+
+tern.block.define("approve", {
+	init = function(cx: BlockCx, args: { string }, _saved: unknown): State
+		return { cwd = args[1] or cx.cwd, review = {} }
+	end,
+	title = function(_state: State): string?
+		return "Directory Variables"
+	end,
+	view = function(state: State, _cx: BlockCx): BlockView
+		state.review = {}
+		local parts: { Node } = {
+			ui.text("Review every byte before approving. These variables can execute shell startup code. Approval is for this path and exact content only."),
+		}
+		if state.cwd == nil or state.cwd == "" then
+			table.insert(parts, ui.text("No working directory. Open this block from a project pane, or pass an absolute directory as its argument."))
+		else
+			for _, path in chain(state.cwd) do
+				local file = load(path)
+				local allowed = approved(path, file)
+				table.insert(parts, ui.text(path))
+				if file then
+					local token = tern.json.encode({ path = path, text = file.text })
+					table.insert(state.review, { path = path, text = file.text, token = token })
+					-- Quote each line so controls and escape sequences cannot hide bytes.
+					-- Include comments and malformed lines too; no truncated preview.
+					local lines: { Node } = {}
+					for line in string.gmatch(file.text .. "\n", "(.-)\n") do
+						local quoted = string.format("%q", line)
+						quoted = string.gsub(quoted, "[^ -~]", function(byte: string): string
+							return string.format("\\x%02X", string.byte(byte))
+						end)
+						table.insert(lines, ui.text(quoted))
+					end
+					table.insert(parts, ui.lines(lines))
+					table.insert(parts, button(
+						if allowed then "Revoke approval" else "Approve these exact bytes",
+						(if allowed then "revoke=" else "approve=") .. token
+					))
+				else
+					table.insert(parts, ui.text("Rejected: unreadable, nonregular, symlink, or larger than 64 KiB."))
+				end
+			end
+			if #state.review == 0 then
+				table.insert(parts, ui.text("No readable .tern-env files here. Nothing will be imported."))
+			end
+		end
+		return {
+			main = ui.col(parts),
+			dock = ui.row({ button("Refresh files", "refresh") }),
+		}
+	end,
+	event = function(state: State, ev: UiEvent, cx: BlockCx)
+		if ev.ev ~= "action" then
+			return
+		end
+		if ev.act == "refresh" then
+			cx:render()
+			return
+		end
+		-- A delayed click carries the bytes that its own frame displayed,
+		-- even if another render or block restart has replaced state.review.
+		local review: Review? = nil
+		for _, candidate in state.review do
+			if candidate.token == ev.value then
+				review = candidate
+				break
+			end
+		end
+		if review == nil then
+			return
+		end
+		if ev.act == "revoke" then
+			invalidated[review.path] = true
+			tern.kv.set(APPROVAL .. review.path, nil)
+		elseif ev.act == "approve" then
+			local current = load(review.path)
+			if current == nil or current.text ~= review.text then
+				approved(review.path, current)
+				cx:toast("warn", "File changed; not approved", "Refresh and review the new contents.")
+			else
+				tern.kv.set(APPROVAL .. review.path, review.text)
+				invalidated[review.path] = nil
+				cx:toast("info", "Exact contents approved", "Only new shells load these variables.")
+			end
+		end
+		cx:render()
+	end,
+})
