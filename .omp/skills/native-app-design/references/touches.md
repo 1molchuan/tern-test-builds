@@ -1,0 +1,245 @@
+# Touches — the small things that make it feel like Apple
+
+The catalogue behind SKILL.md §5–§6: motion, feedback, controls and materials for `stencil-ui` + `stencil_kit::motion`. **Evidence labels matter:** §1 is a recording estimate; explicitly labeled SDK/public API, runtime measurement and private binary default claims have narrower scopes. All other prescriptions and CSS are **Stencil policy/recipes**, sometimes inspired by linked community examples, not measurements of Apple controls. `~` means approximate, not verified. Numeric framework evidence below is limited to **macOS 27.0 build 26A428**; the older macOS 26 recording has not been revalidated. Check new recipe uses with a golden (`motion-at` for mid-flight frames).
+
+Contents: 1 Field notes: Siri & Control Center (macOS 26) · 2 Timing & springs · 3 Press, hover, release · 4 Toggles, sliders, thumbs · 5 Submission · 6 Appear, dismiss, morph · 7 Glass, light, living color · 8 Text & numbers · 9 Working states · 10 Restraint · 11 Engine limits & workarounds · Sources
+
+## 1. Field notes: Siri & Control Center, macOS 26
+
+**Recording estimates, not runtime measurements:** notes from a 30 s variable-rate macOS 26 recording (up to 120 fps), not revalidated here. Frame spacing limits timing precision; the original ~17 ms estimate is not a guaranteed error bound. These observations describe this Siri/Control Center capture, not every Mac control or the current OS.
+
+**Idle bar**
+- The hero glass is never a flat tint. A soft brand-colored wash lives inside it and drifts the whole time (pink-brown → olive → amber over ~3 s). You notice the bar is alive without ever seeing it move.
+- The caret is accent blue and about 2px wide. It *breathes* rather than blinks: ~680 ms on and ~320 ms off, with ~60–80 ms fades between, and it stays solid while you type. (Our engine toggles it hard every 500 ms; see §11.)
+- Each suggestion under the bar is its own small glass capsule (app icon plus a 13px label), not rows in a card.
+
+**Hovering the mic button**
+- A light circular plate appears under the glyph on the same frame the pointer arrives, with the glyph inverted on it. It leaves in ~50 ms. Hover in is instant; hover out eases.
+- **The field previews what the control will do.** The placeholder dissolves in place from "Type to Siri" to "Talk to Siri": a ~100 ms cross-dissolve with both strings overlapping and no slide, and the caret hides because voice doesn't type. After the pointer leaves, the field waits ~70–150 ms before dissolving back, so a pointer passing through never flickers it.
+- **The light starts at the control.** The bar's color brightens from the mic end and sweeps across the bar over ~900 ms while the hue shifts (blue → violet → magenta). The placeholder text picks up the tint. On leave it falls back to the muted wash in ~100 ms: slow in, fast out. Each hover lands on a different hue (orange the first time, magenta the next).
+
+**Submitting (Enter)**
+- Same captured frame: the caret disappears and the field freezes. This shows prompt acknowledgement in the recording; input-to-display latency was not measured.
+- The suggestions are **absorbed back into the bar**: the rows close up toward it, fade, blur and slide *under* it in ~200 ms. Helpers go home; they don't just fade where they are.
+- The mic glyph cross-fades (~140 ms, overlapping) into the working indicator **in the same slot**: a ring of ~12 dots in the brand palette with the colors traveling around it. Nothing new appears anywhere else.
+- The submitted text stays in the field, motionless, until the answer exists.
+
+**The answer arriving**
+- A glass bud grows out of the bar's bottom edge at its center. It starts as a ~15px teardrop joined to the bar by concave fillets (a liquid neck). Height outruns width: full height at ~90 ms, full width at ~140 ms. It stays joined while it widens, then pinches off and leaves an 8px gap, ~160 ms in total. The web-results card does the same thing.
+- While the bud forms, the consumed query blurs out (~90 ms). The placeholder and caret return only once the bud has separated, so the field resets for the next turn at the moment the answer lands.
+- The answer text **resolves in place** from heavy blur to sharp: ~200 ms for one line, ~400 ms for a results list. Nothing slides. The thinking ring turns back into the mic on the same frame the answer starts.
+- **Don't copy this:** when the window grew, the bar's glass jumped ~2 bar-heights down for one frame and eased back over ~210 ms, and a full-size card flashed for 2 frames before the bud appeared. Stale FLIP geometry is a possible explanation [INFERENCE], not an established implementation cause. When a floating surface grows, its anchored edge stays put, and the first frame of a morph is always the old geometry.
+
+**After the answer**
+- The bar's color bleeds into the answer card like ink spreading through water (~450 ms to fill), and the card's rim brightens as it fills. It holds ~1 s and drains over ~1 s. Glass in one group shares light. (What triggers it isn't clear from the recording; the pointer was resting on the bar.)
+
+**Dismissing**
+- There is no reverse morph and no slide. The backdrop blur drops out first (1–2 frames), then the tint and content fade together. The whole exit takes ~130 ms against ~200 ms for the entrance. Exits are plain and quick; entrances are choreographed.
+
+**Opening**
+- The content (icon, placeholder, mic) sits at its final position, dim, from the first frame. The glass pours down from the menu bar around it: the bottom edge leads, the top edge follows ~70 ms behind, and the drop pinches off the top edge and settles into the pill by ~200 ms with no overshoot. The content never rides the morph; the material grows to meet it.
+
+**Control Center**
+- Opening (~200 ms): the backdrop blur comes first, then the modules fade in, and the "on" fills (the white Dark Mode disc) arrive last (~250 ms). Structure first, then state.
+- At rest a slider is only its track and fill. When the pointer enters the module, a capsule knob **materializes** at the end of the fill (translucent → opaque white in ~150–200 ms), and a disclosure chevron fades in at the module's edge. Affordances appear when the hand arrives.
+- Pressing a module brightens it on mouse-down, the same frame, before anything else happens.
+- Module → detail (~200 ms, no overshoot): the clicked module lifts out (~8px up, ~1.03×, stronger material and shadow) above its siblings, which fade and blur away beneath it. It grows into the detail panel, its old content cross-fades to the new content mid-flight, and the panel resizes to fit. What you clicked becomes what you get. Closing reverses the morph toward the module while fading (~150 ms).
+- Row hover highlights (e.g. "Display Settings…") are instant.
+
+## 2. Timing & springs
+
+**Stencil uses (duration, bounce) for new spring recipes.** SwiftUI also exposes response/damping and physical-parameter APIs; not every Apple spring uses this parameterization. For **d > 0 and 0 ≤ b ≤ 1**, `SpringParams::from_response(d, 1.0 - b)` (`stencil_kit::motion::fling`) gives the unit-mass `k = (2π/d)²`, `c = 4π(1−b)/d` matching SwiftUI's `Spring(duration:bounce:)` solution. Runtime comparison sampled d .15/.2/.5, b 0/.15/.3 and initial velocities −5/0/5; disassembly supports the stated mapping. For **−1 < b < 0**, SwiftUI instead maps ζ to `1/(1+b)`; do not extend `1−b` to negative bounce. Pass the derived `k`/`c` to `spring_animate`, `flip_spring` or `reveal_spring`, rather than hand-picking them.
+
+The first four table rows are **SDK/public API defaults with runtime measurements on the stated build**; their use column is Stencil policy. Legacy interactive and house recipes are separate:
+
+| Spring | d (s) | bounce | k | c | Use |
+|---|---|---|---|---|---|
+| smooth | .5 | 0 | 157.9 | 25.1 | default: state changes, programmatic moves, anything the user didn't throw |
+| snappy | .5 | .15 | 157.9 | 21.4 | thumbs, toggles, chips, icon swaps that should feel brisk |
+| bouncy | .5 | .3 | 157.9 | 17.6 | the end of a thrown gesture; rare hero moments |
+| modern interactive | .15 | .15 (ζ .85) | 1754.6 | 71.21 | optional spring-smoothed following; introduces lag |
+| legacy interactive | response .15 | ζ .86 | 1754.6 | 72.05 | explicit `interactiveSpring(response:dampingFraction:)`, not the modern default |
+| press in / out | .2 | .15 / .3 | 987 | 53.4 / 44.0 | hero button dip and release |
+| house rail morph | .414 | ζ .956 | 230 | 29 | `RailMorph` (existing) |
+
+- **Tuning order:** set the duration for pacing first, then the bounce. 0 reads as smooth, .15 reads as brisk rather than bouncy, .3 is where bounce becomes visible, and above .4 is a cartoon. Default to 0. ([WWDC23 10158](https://developer.apple.com/videos/play/wwdc2023/10158/))
+- **Bounce is a Stencil policy choice, not Apple law.** Prefer smooth/no overshoot for clicks, keys and system updates; reserve visible bounce for thrown momentum, rare hero feedback and the explicit hero press/release exception (§3). A release faster than ~200 px/s may get .15–.2 as a house threshold. Snappy is underdamped and can overshoot slightly: choose smooth when strict no-overshoot is required, and account for inherited velocity. WWDC's Music tap/swipe example motivates the distinction, not a universal rule. ([WWDC18 803](https://developer.apple.com/videos/play/wwdc2018/803/))
+- **Mass per object class.** Light things (chips, thumbs, pips) use d .25–.35, medium (rows, popovers) .4–.5, heavy (panel, sheets, splits) .45–.55. Pick one class per object kind and keep it, so the same object always moves the same way.
+- **Properties finish at different times.** A lift runs `transform` on snappy while its shadow and opacity run on smooth. A sheet's transform rides a spring, the dim is a .2 s ease, and the content fade starts ~40 ms late. One shared timeline reads as a canned tween. ([WWDC23 10158](https://developer.apple.com/videos/play/wwdc2023/10158/))
+- **Chain at perceptual duration when the next beat need not wait for rest (Stencil policy).** Runtime `Spring.settlingDuration` at d .5 reports smooth .800000 s, snappy .876827 s and bouncy 1.044713 s on the stated build: there is no uniform 300 ms tail, and this is not Stencil's solver completion threshold. Start an independent next beat at `d` with `ui.after(d_ms, …)`; wait for completion when correctness requires settled geometry.
+- **Retarget and keep velocity.** Every spring the user can interrupt keeps its live `Spring { x, v }` in view state; a new target re-samples from there (`spring_frames_from(params, x0, v0, …)`), never from rest. An open that gets interrupted turns into a close from wherever it is. Never set `pointer-events:none` during motion. ([WWDC24 10145](https://developer.apple.com/videos/play/wwdc2024/10145/))
+- **Drag → release hand-off.** While dragging, follow the pointer 1:1 for direct manipulation. An optional `interactive` spring smooths changes but introduces lag; it is not equivalent to direct tracking. On release, take the velocity from `VelocityTracker`, choose the target with `project(x, v)` (UIScrollView's `r = .998`: a fling coasts about `v × 0.5 s`), and run smooth or snappy from that `v0`. Past a bound, use `rubber_band(overshoot, d)` (`c = .55`) and return on smooth. Drag ghosts appear after 3px and keep the grab offset, never the center.
+- **Defaults are API- and context-specific.** Runtime `Animation.default.animate` matched `Animation.smooth` at .1/.25/.5/.8 s using an actual `CustomAnimation` context from a state-driven `NSHostingView` rectangle resize on this build. SwiftUI's `easeInOut`, `easeIn`, `easeOut` and `linear` convenience defaults are .35 s; neither establishes a universal AppKit curve. For house cubic recipes, drawers may use `cubic-bezier(.32,.72,0,1)` over .5 s (community: Vaul), and ambient loops ease-in-out at ~1 s. Prefer linear for rotation and avoid ease-in on immediate feedback.
+- **Keyframes are video clips.** Use `@keyframes` only for one-shot flourishes and ambient loops. State the user can re-trigger (toggles, expand/collapse, hover, toasts arriving quickly) uses `transition`, which retargets mid-flight. ([WWDC23 10157](https://developer.apple.com/videos/play/wwdc2023/10157/), [Sonner](https://emilkowal.ski/ui/building-a-toast-component))
+- **Motion stretching:** a fast travel across a long distance strobes. Add a velocity-proportional stretch along the travel axis (`scale` 1→~1.06 `~`) or shorten the path and fade instead.
+
+## 3. Press, hover, release
+
+- **The press lands on the pointerdown frame.** Highlight or tint immediately, commit on pointer-up *inside*, un-press when the pointer drags off, re-arm when it comes back (capture the pointer; browser `:active` stays lit outside the box, which is the wrong cue). Give bare icon buttons ~4px of extra hit margin. ([WWDC18 803](https://developer.apple.com/videos/play/wwdc2018/803/))
+- **Asymmetric timing:** press and hover come *in* instantly; release and hover-out ease (hover-out .15s everywhere, press release .3–.5s). Linear treats a hover-out that snaps instead of easing as a named bug. One rule for every control, written as the destination state's `transition`:
+```css
+.icon-btn{transition:background .15s var(--ease),color .15s var(--ease),transform .3s var(--out);
+  &:hover{background:var(--l1);color:var(--t1);transition:background 0s,color 0s,transform .3s var(--out)}
+  &:active{transform:scale(.97);transition:transform .1s var(--out)}}
+```
+- **Press depth (Stencil recipe, not measured Apple scale):** .97 for dense buttons and toolbar icons. Hero and submit buttons use .95 on a snappy .2 s spring and release on a bouncy .2 s spring, so the release pushes back. Never go below .95. Rows, cards and anything wider than ~240px get a tint only, never scale. Keep desktop motion subtler than touch-oriented community examples; no fixed Apple amplitude ratio is established. ([WWDC24 10151](https://developer.apple.com/videos/play/wwdc2024/10151/), [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion))
+- **Light from where it landed (Stencil recipe; timings/alpha are house values):** on hero glass, write `--px/--py` at pointerdown on the control itself, grow a radial highlight from there (~250 ms `--out`, white 10–14% `~`) and fade it over ~400 ms. Neighbouring glass in the same group gets a faint echo. A uniform scale "feels lifeless". ([WWDC25 219](https://developer.apple.com/videos/play/wwdc2025/219/))
+- **Cues are instant; reveals wait.** Tint and plate hovers apply at once. Hovers that *reveal* content (expanding a rail label, a status segment's detail, a peek) wait .8 s to expand and .2 s to collapse, so glancing around never triggers them. Keep 2–4px between hoverable rows so highlights don't touch. ([WWDC24 10152](https://developer.apple.com/videos/play/wwdc2024/10152/))
+- **Hero affordances can materialize when the hand arrives** (the Control Center slider knob and chevron): a Control Center-inspired slider may show only its value at rest and fade/scale the handle in on hover, focus or drag (~180 ms house timing). Ordinary sliders keep a visible resting affordance. Always reveal on `:focus-visible` too, and never make hover the only way to reach something.
+```css
+.sl{.knob{opacity:0;transform:scale(.6);transition:opacity .18s var(--out),transform .18s var(--out)}
+  &:hover .knob,&:focus-visible .knob,&.held .knob{opacity:1;transform:none}}
+```
+- **Hover previews the consequence** (Siri's placeholder): when a control changes what the main field will do, show that in the field — dissolve the placeholder, hide the caret — and wait ~100 ms after leave before reverting, so a passing pointer never flickers it.
+- **One sliding hover plate per toolbar group:** buttons in a `.tb-group` abut (padding, not margins) so the pointer never falls into a gap, and the hover tint can glide between them on snappy instead of flashing off and on. ([HIG Pointing devices](https://developer.apple.com/design/human-interface-guidelines/pointing-devices))
+- **The trigger stays pressed while its surface is open:** a button whose menu or popover is showing keeps an `.open` (pressed or selected) look until it closes.
+- **Mac, not web:** no `cursor:pointer`, and no hover fills on content rows or plain buttons where a Mac app shows none. Keep them on bare toolbar icons, nav rows and menu items. ([Raycast](https://www.raycast.com/blog/a-technical-deep-dive-into-the-new-raycast))
+- **States are not a monotonic ladder:** hover and press add feedback to rest; selected independently marks persistent state. Disabled reduces emphasis and drops shadow and hover response while remaining recognizable. Never make the active target harder to distinguish.
+
+## 4. Toggles, sliders, thumbs
+
+- **The switch knob swells while held (Stencil recipe).** On press it widens toward its travel (18→22px), moves, and contracts ~200 ms after release. These are house dimensions/timing, not measured NSSwitch knob metrics; the runtime probe measured a 54×24pt outer switch, not its held animation. With our `left`-positioned knob:
+```css
+.pf-sw{.knob{transition:left .32s var(--out),width .2s var(--out)}
+  &:active .knob{width:22px}  &.on:active .knob{left:12px}}   /* grow toward the travel side */
+```
+- **The knob carries velocity:** a click runs snappy, and a drag follows the pointer 1:1 with no spring (a spring here reads as lag), rubber-bands past the ends, and flips the track color at the midpoint with the track's own ~.2 s transition (never a half tint). A drag that ends on the side it started swallows the click. ([WWDC23 10158](https://developer.apple.com/videos/play/wwdc2023/10158/), [liqui.design](https://liqui.design/docs/components/switch))
+- **Lift into glass while held (community-inspired Stencil recipe):** the resting thumb is solid and quiet; while held it scales up into a glass lens over the value (touch-oriented rebuild ~1.55×; house desktop range ~1.15–1.3×), and it settles back to solid on release with snappy. These are not measured platform-wide control scales. Reserve this for hero controls; routine settings switches only swell. ([WWDC25 219](https://developer.apple.com/videos/play/wwdc2025/219/), [LiquidGlassKit](https://github.com/DnV1eX/LiquidGlassKit))
+- **Sliders:** keep a resting handle for ordinary controls; reserve hover-materializing handles for the hero recipe (§3). A press on the rail grabs, so the thumb jumps to the pointer and follows; at the min or max clamp the end glyph bounces once (scale 1→1.15→1, bouncy ~.3 s); a ± value fills from its neutral point (`neutralValue`), not from the leading edge.
+- **Squash and stretch on moving pills:** a segmented thumb or tab fill riding a spring deforms with acceleration, `scale(1+s, 1−s)` with `s = a·k`, clamped to ±.15 in the desktop house recipe (community touch example ±.3, not an iOS-wide constant). It reads as a droplet with mass. Skip under reduced motion. ([LiquidGlassKit `LiquidLensView`](https://github.com/DnV1eX/LiquidGlassKit))
+- **Labels change color with the thumb, frame-exact:** stack a copy of the label row styled "active" and clip it to the thumb's rect (`clip-path: inset(0 R 0 L round 7px)`) on the same spring as the thumb. A separate color transition never lines up with the moving fill. ([Emil, clip-path](https://emilkowal.ski/ui/the-magic-of-clip-path))
+- **Icon swaps carry meaning:** down-up (old shrinks, new grows) for a plain state change, up-up for forward progress, off-up (old vanishes instantly) to emphasize the next action (play/pause). Keep what's shared and animate only the difference (draw the mute slash with `stroke-dashoffset`). Values: scale .25–.6→1, opacity, blur 4→0, about .25–.3 s with no bounce. ([WWDC23 10197](https://developer.apple.com/videos/play/wwdc2023/10197/), [Jakub](https://github.com/jakubkrehel/skills/blob/main/skills/better-ui/icon-transitions.md))
+- **Mac toggle grammar:** a regular switch for a section's master setting and mini switches for its children; switches and checkboxes belong in the window body, never in a toolbar (toolbar toggles are `.on`-tinted buttons); 2–5 radios, otherwise a pop-up. ([HIG Toggles](https://developer.apple.com/design/human-interface-guidelines/toggles))
+
+## 5. Submission
+
+A submit should feel like something *left*. This is **Stencil choreography**, inspired by the Siri recording and linked guidance; Siri does not establish all the delays, trajectories or bounce values below:
+
+1. **Acknowledge on the same frame:** freeze the field (hide the caret, set it read-only) and press the button. Nothing waits on IPC.
+2. **Clear the stage:** transient helpers (suggestions, autocomplete, the options menu) are absorbed back into their source. Rows close up toward it, then fade and blur out, in ~200 ms.
+3. **Busy in place:** the control that started it becomes the indicator, in the same slot. A glyph cross-fades into a spinner, or the button label turns into `[spinner] Committing…` at a fixed width (measure the wider label first). Show it only after 150–300 ms, and once shown keep it for at least 300–500 ms so it never flashes. ([HIG Buttons](https://developer.apple.com/design/human-interface-guidelines/buttons), [Vercel guidelines](https://vercel.com/design/guidelines))
+4. **Leave by a different path than a dismiss:** a dismiss may return to its source or fade, while a send leaves somewhere new. The payload lifts toward its destination (a FLIP ghost of the composer text into the new history row, the commit dot into the graph, the `↑1` pip) and the input blurs out. "If I wanted to communicate that I was sending it somewhere, this is how." ([WWDC18 803](https://developer.apple.com/videos/play/wwdc2018/803/))
+5. **The result comes out of the source:** a card buds from the bar's edge, or the new row appears where it will live, and the destination's icon bounces once (1→1.18→1, bouncy ~.35 s).
+6. **Reset only after it lands:** the placeholder and caret come back once the result has settled, ready for the next turn.
+7. **Confirm in proportion:** if the effect is visible in place (a row moved, a count ticked), success is silent. Toast only effects that are invisible or remote (push, fetch, a background job). A check that draws on (ring ~480 ms on `cubic-bezier(.23,1,.32,1)`, then the tick ~260 ms behind it, using `pathLength=1` and `stroke-dashoffset 1→0`) is for rare hero moments. Confetti appears at most once in the whole app. ([HIG Feedback](https://developer.apple.com/design/human-interface-guidelines/feedback), [Family](https://benji.org/family-values))
+
+Related rules:
+- **Return is the default action;** Esc and ⌘. cancel. A destructive button is never the default, unless the user deliberately chose the destructive command (Empty Trash), in which case the confirm stays neutral so Return works.
+- **Undo proves itself:** ⌘Z scrolls to what it restored and flashes it (accent 12% → 0 over ~.6 s `~`), and the menu names the action ("Undo Stage File"). ([HIG Undo](https://developer.apple.com/design/human-interface-guidelines/undo-and-redo))
+- **Escalating verbs keep their shared letters:** Continue → Confirm keeps "Con" still and animates only the rest. ([Family](https://benji.org/family-values))
+- **An overlooked call to action wiggles once:** ±3px or ±8°, three swings of ~.125 s, toward the action (the submit chevron when someone tries to leave with an uncommitted draft). Never loop it.
+- **Hold-to-confirm** is an alternative to a confirm dialog for pointer-only destructive buttons: a fill clips in over 2 s linear while held and snaps back in 200 ms if released. Keep the dialog path for the keyboard.
+
+## 6. Appear, dismiss, morph
+
+**SDK/public API:** `GlassEffectTransition` offers `matchedGeometry`, `materialize` and `identity`; there is no single mandatory entry/exit choreography. The recipes below are Stencil choices, not a universal implementation of those APIs.
+
+**Private binary defaults (stated build only):** `GlassContainer.TransitionSettings.default` constructs `Spring(duration: .5, bounce: .3)` with `delayFactor .4`, `minDelay .1`, `maxDelay .2`. `ScalePulseSettings.default` stores max scale 1.2 per axis, 16pt point-scale caps, `scaleDownHeightDelay .135`, `scaleDownWidthDelay .17`, and `transitionBlurRadius 10`. These field values do not establish active control callsites, actual animation timings, CSS pixel radii or rendered effects.
+
+- **Grow from the source.** Popovers, menus and dialogs start at the invoking control's rect and radius (FLIP from it, with `transform-origin` on the control's side), never from the screen center and never from `scale(0)` (.9–.97 is the floor). For source-return morphs, return there on close; for quick dismissals, use the fade recipe below instead. Button-anchored menus "pop open"; right-click menus open with **no** animation, blink the chosen item, then fade. ([WWDC25 219](https://developer.apple.com/videos/play/wwdc2025/219/), [Rauno](https://rauno.me/craft/interaction-design))
+- **Exits take about half the entrance:** a plain fade, optionally with blur(4px) and a small fixed offset, with no reverse choreography. The Siri recording suggests ~130 ms out against ~200 ms in, not an exact half-duration law. When a surface is dismissed repeatedly, removing it outright is fine.
+- **Material and content are separate tracks (Stencil CSS approximation).** For the house materializing entrance, ramp blur and saturation from 0/100% to their resting values (with the rim) as tint comes in; delay content ~40 ms. For its matching quick exit, remove blur before fading content. This recipe is not a measurement of SwiftUI materialization and does not forbid identity or simple fades where appropriate.
+```css
+@keyframes glassIn{from{background-color:transparent;backdrop-filter:blur(0px) saturate(100%);transform:scale(.97)}}
+.pop.arrive{animation:glassIn .26s var(--out) both; >*{animation:rise .2s var(--out) .04s both}}
+```
+- **Morph the box; cross-fade the content.** The container springs its width, height and radius between fixed sizes (`reveal_spring` uses `clip-path: inset(… round r)`, so corners stay true; scale would warp them). The content cross-fades on its own clock: out with opacity → 0, scale .9 and blur 4px, in the reverse, ~200 ms ease-out, both together. ([Dynamic Island anatomy](https://godui.design/docs/components/overlays/dynamic-island/learn))
+- **Budding (liquid split/merge):** a surface spawned from another piece of glass starts as a small rect (~16px) on the parent's edge, grows taller faster than it grows wider, stays joined by a neck whose inverted-corner fillets (radial-gradient corners) spring to radius 0, then pinches off. Run it in reverse to absorb a surface back in. This extends `motion::droplet`, whose `from` rect is the bud. ([GlassEffectContainer](https://developer.apple.com/documentation/swiftui/glasseffectcontainer))
+- **Container transform** (Control Center module → detail, row → expanded surface): the clicked element lifts above its siblings, which recede with fade and blur. It grows into the destination and its content cross-fades mid-flight. Move the persistent parts (the title) as themselves, with a FLIP of the same node or a pinned ghost, never as a second copy fading in.
+- **Anchored edges hold.** When a floating surface grows (results arriving, a popover's page changing), the edge it hangs from stays put and its height eases. The first frame of every morph is the old geometry. Multi-step popovers vary their height on purpose so each step change is visible. ([HIG Popovers](https://developer.apple.com/design/human-interface-guidelines/popovers))
+- **Concentric radii:** inner radius = outer radius − padding (16px panel − 8px gutter = 8px inner card). A nested element that stands alone falls back to its own token.
+- **Reorders:** FLIP only the row the user is tracking (the selection) and cross-fade the rest; fifty rows sliding past each other is noise. A move the user didn't cause (monitor change, layout restore) is fade out → move → fade in, not a flight. ([WWDC23 10194](https://developer.apple.com/videos/play/wwdc2023/10194/))
+- **Drops:** a rejected drop springs back to its source, or evaporates (scale 1→1.15 while fading out over ~.2 s). After a drop, the dropped item stays selected. ([HIG Drag and drop](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop))
+- **No animation on first paint:** state restored at launch (open sheets, folded sections, dock marks) appears in place. Theme flips also don't animate: wrap the swap in `html.no-anim *{transition:none!important}` and remove it two frames later, otherwise every hover transition smears.
+
+## 7. Glass, light, living color
+
+**Runtime distinction:** plain SwiftUI `Material` and Liquid Glass are not interchangeable. In the offscreen, non-key Dark Aqua control probe at backing scale 1, plain material exposed `colorSaturate`/`gaussianBlur` filters; Liquid Glass exposed `glassBackground` with separate refraction, face, bleed, blur and highlight fields. A configuration dump is not a visual measurement, and these private filter values are not CSS units or recipes.
+
+- **Bigger glass uses denser house styling (Stencil recipe, not native blur measurements).** Derive CSS parameters from size: a chip or button uses blur 8–12 and a `0 8px 20px` shadow, a popover uses blur 24, a large sheet uses blur 32, a denser tint and a `0 30px 80px` shadow. A house droplet that grows moves along that same scale. Prefer a stable appearance for large glass; small bars may adapt to their backdrop. In the native geometry probe, larger geometry changed refraction, not the reported blur radius; it does not validate these CSS blur tiers. ([WWDC25 219](https://developer.apple.com/videos/play/wwdc2025/219/))
+- **Living color, for the one hero element only:** a soft wash inside the glass made from tokens (`--a1 --a2 --live`), drifting slowly by animating `background-position` on an oversized blurred gradient (`background-image` itself can't animate). Interaction intensifies it *from the control*: a radial flare anchored at the hovered control grows its `background-size` over ~.9 s on `--out` and drops back in ~.12 s. Vary the hue each time. Keep the resting wash at or below ~.5 alpha.
+```css
+.hero{.wash{position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:.5;filter:blur(18px);
+    background-image:linear-gradient(100deg,var(--a1),var(--a2),var(--live),var(--a1));background-size:400% 100%;
+    animation:wash 16s linear infinite}
+  .flare{position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;
+    background-image:radial-gradient(closest-side,rgb(from var(--live) r g b/55%),transparent);background-repeat:no-repeat;
+    background-position:100% 50%;background-size:0% 200%;transition:background-size .12s var(--ease),opacity .12s var(--ease)}
+  &.hot .flare{opacity:1;background-size:260% 260%;transition:background-size .9s var(--out),opacity .3s var(--ease)}}
+@keyframes wash{to{background-position:400% 0}}
+```
+- **Glass in one group shares light (Stencil recipe):** echo a press glow faintly into neighbours. A hero's color may bleed into its card using the Siri recording estimates (~450 ms fill, ~1 s hold, ~1 s drain); the recording did not establish a press as the trigger or a native shared-light implementation.
+- **Assistant edge glow (community example adapted as Stencil policy, not measured Apple internals):** for a window-wide "agent working" state, the linked rebuild uses 4 stacked rings, 6/9/11/15px wide and blurred 0/4/12/15px, with a crisp core ring and bloom only inward. The color stops are re-randomized every .25–.5 s and eased over .5–1 s, it starts at the trigger, and it is scoped to `--live` states. Without `conic-gradient`: masked rings (the rim idiom) carrying wide linear gradients whose `background-position` is driven per frame. A bounded orb/glow growing from its invoking control is the house preference; the linked MacRumors report is not runtime evidence that all Siri surfaces changed. ([AppleIntelligenceGlowEffect](https://github.com/jacobamobin/AppleIntelligenceGlowEffect), [MacRumors](https://www.macrumors.com/2026/06/16/iphone-18-could-make-siri-a-circle))
+- **Glow is a blurred, tinted copy behind crisp content,** applied to the active word or line (`text-shadow: 0 0 8px rgb(from var(--live) r g b/45%)`), never to whole blocks. ([WWDC24 10144](https://developer.apple.com/videos/play/wwdc2024/10144/))
+- **Shadows adapt:** a floating bar over scrolled text raises its shadow alpha (add a class when `scrollTop > 0`) and lowers it over empty space.
+- **Scroll edge effect instead of a hairline under floating bars:** soft (a mask-image fade plus blur band about as tall as the bar plus 12px) or hard (an opaque band, for pinned headers and the Mac default). Show it only while content actually sits under the bar, and use one per pane. ([HIG Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views))
+- **Tint the glass, not the glyph, and only once per bar.** When everything is tinted, nothing stands out. Colored states stay opaque (`color-mix`); only neutral fills are translucent. Status text sits bare on glass with no capsule, because a capsule makes it look like a button. ([HIG Color](https://developer.apple.com/design/human-interface-guidelines/color))
+- **Clear glass over bright media** (canvas images, Reel previews) needs a 30–35% black dim behind its content.
+- **An inactive window recedes (Stencil approximation, not measured native recipe):** on `WindowFocus(false)`, set `html.inactive`. House glass drops saturation (180%→100%), selection turns `--l2` gray, and glows and specular highlights go away, over ~.2 s. Restore them on focus. (Scenario: `window-focus off`.)
+```css
+html.inactive{.glass,.pop{backdrop-filter:blur(24px) saturate(100%)} .nav-row.on,.tree-row.on{background:var(--l2);box-shadow:none}}
+```
+- **Tahoe's failures, to avoid:** menus that swap opacity on hover (the target dims just when it needs contrast); corner radii that change with content; white glass on white; a Reduce Transparency mode that broke. Mark focus with tint or outline, never with translucency, and give every glass recipe a solid fallback. Under Increase Contrast, the rim becomes a solid 1px `--l4` border. ([Mac Observer](https://www.macobserver.com/news/users-say-liquid-glass-breaks-menu-focus-in-macos-tahoe))
+
+## 8. Text & numbers
+
+- **Text resolves; it doesn't slide in.** Arriving prose (agent replies, an answer card, a suggested commit message) enters from `blur(~lineHeight/16 → 0)` plus `translateY(-3px) → 0` and opacity. That is ~.2 s per line (Siri) and ~.35–.4 s for a block. Only key tokens (a branch name, a result) get per-glyph treatment; everything else fades in over .2 s. Glyphs must not pixel-snap mid-spring. ([WWDC24 10151](https://developer.apple.com/videos/play/wwdc2024/10151/))
+```css
+@keyframes resolve{from{opacity:0;filter:blur(6px);transform:translateY(-3px)}}
+.answer{animation:resolve .3s var(--out) both}
+```
+- **In-place swaps dissolve with blur.** Copy → Copied, Type → Talk, a status chip changing state: stack both states and cross-fade over 100–200 ms with `blur(2px)` and `scale(.96)` on the outgoing one, so they fuse into one changing object instead of two overlapping ones. Never slide.
+- **Digits roll with direction (Stencil/NumberFlow-inspired recipe):** only the changed digits move, up on an increase and down on a decrease (±.6em on snappy), with mono tabular figures and a `mask-image` fade at the top and bottom edges. Use it for counts that change while watched (ahead/behind, `+12 −3`, test counts, elapsed time). Animate from the old value when the user caused the change; background refreshes can snap. ([contentTransition](https://developer.apple.com/documentation/swiftui/contenttransition), [NumberFlow](https://number-flow.barvian.me/))
+- **Private binary evidence is narrower:** `ContentTransition.NumericTextConfiguration.offset` decodes a stored signed byte divided by 32; the observed default 19 yields .59375. This is a coefficient, not proof of `.6em`, travel direction, per-digit behavior or a snappy spring. Public `ContentTransition.numericText` supports numeric transitions without prescribing this house recipe.
+- **Status copy names the work and the object:** "Fetching origin…", "Rebasing 3 of 12…", never a bare "Loading…" or "Processing…". ([HIG Generative AI](https://developer.apple.com/design/human-interface-guidelines/generative-ai))
+
+## 9. Working, listening, thinking
+
+- **One vocabulary across apps** (SF Symbols effects): **pulse** (opacity) = ongoing activity; **breathe** (opacity + scale .85↔1, ~1.6 s ease-in-out `~`) = live or recording; **iterative chase** (one segment lit at a time) = searching or listening; **cumulative fill** = connecting; **rotate** (only the moving part) = working. One meaning per effect. ([WWDC23 10197](https://developer.apple.com/videos/play/wwdc2023/10197/), [WWDC24 10188](https://developer.apple.com/videos/play/wwdc2024/10188/))
+- **The working indicator replaces the action glyph** in its slot (Siri's mic → dot ring). One `steps()` rotation of a ring of tinted dots makes the colors travel and costs one wake per step:
+```css
+.think{position:relative;width:18px;height:18px;animation:think .9s steps(12) infinite;
+  >i{position:absolute;left:8px;top:8px;width:2px;height:2px;border-radius:50%;background:var(--c);
+     transform:rotate(calc(var(--i) * 30deg)) translateY(-7px)}}
+@keyframes think{to{rotate:360deg}}
+```
+- **Thinking text shimmers:** `background-clip:text` with a highlight band sweeping over 2 s linear on the status label itself, instead of a separate spinner.
+```css
+.shimmer{color:transparent;background-image:linear-gradient(90deg,var(--t3) 40%,var(--t1) 50%,var(--t3) 60%);
+  background-size:300% 100%;background-position:100% 0;background-clip:text;animation:shim 2s linear infinite}
+@keyframes shim{to{background-position:-200% 0}}
+```
+- **Loops have an intro, a body and an outro.** They ease in on the first cycle and finish the current cycle on stop, never snapping to rest mid-turn. A faster spinner (~.6–.8 s per turn) makes the work feel faster. Attention loops use color change (ink ↔ `--ink-pen`, 1 s ease-in-out), not alpha pulses, which are "really subtle". Avoid slow (~0.2 Hz) oscillation of large areas. ([WWDC23 10157](https://developer.apple.com/videos/play/wwdc2023/10157/), [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion))
+- **Honest progress:** keep it moving and never jump backward, switch from indeterminate to determinate as soon as the total is known, and never morph a spinner into a bar (they live in separate slots). Skip skeletons for loads under ~150 ms; a flash of skeleton is worse than a brief blank. ([HIG Progress](https://developer.apple.com/design/human-interface-guidelines/progress-indicators))
+
+## 10. Restraint
+
+| Frequency | Motion |
+|---|---|
+| 100+ a day (shortcuts, ⌘K open, j/k, typing) | none; keyboard-initiated changes never animate |
+| tens a day (hover, row selection, tab switch) | instant, or ≤100 ms tint |
+| occasional (sheets, popovers, toasts, morphs) | the standard choreography above |
+| rare / first time (welcome, first push, finished review) | delight allowed, once |
+
+- **Polish order:** latency, then continuity (springs, velocity, interruption), then correct exits, then press states, then material response. Celebrations come last. Delight is "the sum of the consideration", not confetti. ([WWDC26 250](https://developer.apple.com/videos/play/wwdc2026/250/))
+- **Per view:** one materializing surface at a time, one looping indicator, one hero glass, one scroll-edge effect per pane.
+- **Expert speed skips novice UI:** a quick ⌃Tab or tab-MRU tap commits without showing the switcher, which appears only if the modifier is held ~150–200 ms `~`. A warm tooltip shows with no delay *and* no entrance animation. Don't put double-click on anything whose single click must feel instant.
+- **Motion is never the only channel:** every animated state also has a static marker (a pip, a color, a label) that survives reduced motion and screenshots. A golden frozen at `motion-at 0` must read correctly too.
+- **Reduce Motion means fewer and gentler, not zero:** bounce goes to 0; slides, zooms, depth and droplets become ~150 ms fades; blur-ins are dropped; cross-fades stay; drags still track the pointer 1:1. The CSS sheet handles keyframes and transitions; every `ui.animate` spring checks `ui.reduced_motion` itself. ([HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility))
+- **Live with it a week** before keeping any new effect. Anything still noticed after the novelty wears off goes.
+
+## 11. Engine limits & workarounds
+
+- **No `linear()` easing:** springs are sampled into linear keyframes (`spring_animate`, `spring_frames_from`). Keyframe springs don't retarget on their own; keep `Spring { x, v }` and re-sample. CSS `transition`s do retarget (Blink reversing-shortening), so use them for re-triggerable state.
+- **Custom properties and `background-image` are discrete:** no tweened `--glow`, no gradient-stop animation. Animate `background-position`/`background-size`, `filter`/`backdrop-filter` (`blur`, `brightness`, `saturate`, `opacity`), `opacity` of stacked layers, and `clip-path: inset()`. `contrast`, `hue-rotate`, `invert` and `sepia` parse but don't paint (`crates/ui/src/paint/convert.rs`), so cycle hue by sliding a multi-stop gradient instead. Write per-frame pointer values (`--mx`, `--px`) on the smallest node that reads them, never on `html` or `#panel`, because custom properties inherit and restyle the whole subtree.
+- **Missing CSS:** `conic-gradient`, `@property`, `@starting-style` (use an `@keyframes` arrival or a pre-state class), `transition-behavior` (removal is the toast's fade-then-remove dance), `:has()`, `mix-blend-mode` other than multiply/screen. The parser reports each one, so `cargo run -p stencil-css --example equiv -- x.css x.css` checks a new sheet.
+- **No haptics, no UI sound** (`NSBeep` only). Don't fake them. Where Apple pairs a haptic (a snap to a detent or guide, a slider clamp, a dock slot), make the visual snap crisp (snappy) and visible on the same frame (a guide or flash). If haptics arrive: alignment for snaps, level-change for discrete steps, user actions only, fired on the next present.
+- **Signature effects beyond CSS** (glass budding and merging, color fields, ripples, per-glyph text, snapshot transitions): `engine-fx.md` lists what exists today and the engine primitive each one needs.
+- **Caret:** the engine's documented hard 500/500 ms blink differs from the Siri recording estimate in §1 (~680/320 ms with ~60–80 ms fades, solid while typing). That capture does not establish all macOS caret behavior. Any shared caret change belongs in the engine, not a per-view emulation.
+
+## Sources
+
+**Framework provenance:** macOS 27.0 build 26A428, arm64; SwiftUICore UUID `641D6FF5-405D-3C0B-9F98-2D8524FC484B`, SwiftUI UUID `D3349306-583A-30D3-AFC7-A64E41430375`. Spring evidence: public `Spring(duration:bounce:)`, `Spring.settlingDuration`, `Animation.default` in the probed runtime context and cubic convenience defaults; binary getters/constructors named in §§2, 6 and 8. Private settings are version-specific, not API contracts. Public references: [Spring](https://developer.apple.com/documentation/swiftui/spring) · [Animation](https://developer.apple.com/documentation/swiftui/animation) · [GlassEffectTransition](https://developer.apple.com/documentation/swiftui/glasseffecttransition) · [ContentTransition](https://developer.apple.com/documentation/swiftui/contenttransition).
+
+Apple: [WWDC18 803 Designing Fluid Interfaces](https://developer.apple.com/videos/play/wwdc2018/803/) · [WWDC23 10158 Animate with springs](https://developer.apple.com/videos/play/wwdc2023/10158/) · [WWDC23 10157 Wind your way through advanced animations](https://developer.apple.com/videos/play/wwdc2023/10157/) · [WWDC23 10197 Animate symbols](https://developer.apple.com/videos/play/wwdc2023/10197/) · [WWDC24 10145 Enhance your UI animations and transitions](https://developer.apple.com/videos/play/wwdc2024/10145/) · [WWDC24 10151 Create custom visual effects](https://developer.apple.com/videos/play/wwdc2024/10151/) · [WWDC25 219 Meet Liquid Glass](https://developer.apple.com/videos/play/wwdc2025/219/) · [WWDC25 323 Build a SwiftUI app with the new design](https://developer.apple.com/videos/play/wwdc2025/323/) · [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion) · [HIG Feedback](https://developer.apple.com/design/human-interface-guidelines/feedback) · [HIG Materials](https://developer.apple.com/design/human-interface-guidelines/materials) · [HIG Playing haptics](https://developer.apple.com/design/human-interface-guidelines/playing-haptics).
+Community: [Rauno, Invisible Details](https://rauno.me/craft/interaction-design) · [Emil Kowalski](https://emilkowal.ski/ui/great-animations) · [Jakub Krehel](https://jakub.kr/writing/details-that-make-interfaces-feel-better) · [Benji Taylor, Family Values](https://benji.org/family-values) · [Nathan Gitter, Building Fluid Interfaces](https://medium.com/@nathangitter/building-fluid-interfaces-ios-swift-9732bb934bf5) · [Linear, Quality Wednesdays](https://linear.app/now/quality-wednesdays) · [Vercel Web Interface Guidelines](https://vercel.com/design/guidelines).

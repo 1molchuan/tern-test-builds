@@ -1,0 +1,96 @@
+# Layout & type — Apple's desktop metrics, mapped to Geist
+
+The detail behind SKILL.md §1 and §3. Values marked [measured] were read from AppKit on macOS 27; "≤15" means the compact (pre-Tahoe) metrics. **Geist at 13px matches SF at 13pt** (width, x-height and cap height all within ~1%), so Apple's pt tables map 1:1 to our px.
+
+Contents: 1 Type scale · 2 Tracking & leading · 3 Numbers & mono · 4 Truncation & wrapping · 5 Capitalization · 6 Spacing · 7 Controls & rows · 8 Chrome, splits, settings · 9 Radii · 10 Icons & text · 11 Density · 12 Known gaps
+
+## 1. Type scale
+
+| Apple style | Size/line | Weight (emphasized) | Ours |
+|---|---|---|---|
+| Large Title | 26/32 | Regular (Bold) | doc titles 26–27 |
+| Title 1 / 2 / 3 | 22/26 · 17/22 · 15/20 | Regular (Bold / Bold / Semibold) | titles 15–17 at 550 |
+| Headline | 13/16 | **Bold** (Heavy) | row titles at 550 |
+| Body | 13/16 | Regular (Semibold) | chrome labels 13 |
+| Callout / Subheadline | 12/15 · 11/14 | Regular (Semibold) | meta 11.5–12.5 |
+| Footnote / Captions | 10/13 | Regular / Medium | 10 = the floor |
+
+- Native menus, menu bar, tooltips, sheets and alerts are 13; palettes and tooltips are 11. Our 14px body is ~8% bigger than the native UI around it. **13px for chrome labels** (rows, menus, buttons, status, sheets); **14px for copy** (docs, transcripts, commit bodies). [measured]
+- **Emphasis is a weight step, not a size step:** Headline and Body are both 13; only weight separates them. Inside a row, go from 400 to 550 at the same px. +1px breaks row baselines. ([WWDC20 10175](https://developer.apple.com/videos/play/wwdc2020/10175/))
+- **Floor 10px, after zoom.** Tern's `--tn-zoom` at font 11 turns 11.5px meta into ~9.7px; clamp role sizes so nothing renders below 10. ([HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility))
+
+## 2. Tracking & leading
+
+- **Tracking depends on size:** SF goes positive below 12pt (+.012em at 10, +.006 at 11), is 0 at 12, then negative from 13 (−.006em at 13, −.011 at 14, −.026 at 17). Geist has no optical-size axis and no tracking table, so set it per role: 11–12px meta 0 to +.005em (never negative); 13–14px about −.003em; 15–20px titles −.014 to −.02em; 24px+ −.028 to −.04em (Vercel's own Geist CSS: 0 for 12–16px labels, −.02em for 14–20 headings, −.04em at 24+). ([HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography), [Geist](https://vercel.com/geist/typography))
+- **Declare tracking on each text role, not on `body`:** `em` letter-spacing resolves where it is declared and inherits as px.
+- **Leading:** Apple's styles are tight (13/16, 12/15, 11/14, 15/20, 17/22), and the tight/loose variants are exactly −2/+2. Single-line labels use 16px boxes at 13px and 20px at 14px. Two-line rows use the tight pairs (13/14 + 11/13). The 1.45–1.5 ratio is for reading copy only; on a flex row label it inflates the row. Line heights sit on a 4px grid (16/20/24/32…).
+- **Line length:** cap prose at ~66ch (~600px at 14px) even inside a wide panel.
+
+## 3. Numbers & mono
+
+- **Geist digits are proportional by default** ("0" is 663 units, "1" is 384). Put `font-variant-numeric: tabular-nums` on every number that updates, sits in a column, or is right-aligned: nav counts, badges, `+12 −3`, the status bar, timers, progress. Numbers inside prose stay proportional.
+- **Mixed sans and mono in one row aligns on the baseline,** not the center (`align-items: baseline`). With equal line boxes, Berkeley Mono 13 sits ~.35px off Geist 14, and 12 sits ~.7px off; both are visible at 2×. Mono one px smaller than the sans beside it (13 next to 14) reads as deliberately secondary.
+- Geist has no slashed zero, and the engine has no `font-feature-settings`, so identifiers where 0/O or l/I matter (SHAs, IDs, tokens) go in mono. Only `tabular-nums` is wired among the font-variant features.
+
+## 4. Truncation & wrapping
+
+- **Truncate paths, file names, branches and refs in the middle;** the distinctive part is the end (`…/view/place.rs`, `feature/…-v2`). Cut at separators first and keep the leaf. Tail truncation is for prose (commit subjects, titles). The full value always goes in `title`. Apple: "an ellipsis in the middle preserves the beginning and end". ([HIG Lists and tables](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables))
+- **Tighten before truncating** (Apple's `allowsDefaultTighteningForTruncation`): a single-line label may tighten down to ~−.02em before it ellipsizes. Never apply this to mono.
+- **Wrapping:** use `text-wrap: balance` on short headlines (empty states, dialog and toast titles, callouts) and `line-clamp: 2` for message previews. The engine ignores `text-wrap: pretty` and `text-box-trim`.
+
+## 5. Capitalization & ellipses
+
+- Sentence case stays the rule in our DOM; the current HIG allows it when used consistently. **Native menus are the exception:** items in the menu bar and context menus built through `stencil_window` menus use Title Case ("Copy Path", "Reveal in Finder"), because they sit beside system items such as "Enter Full Screen".
+- A command that asks for more input before acting ends in "…" (U+2026): "Rename…", "Settings…", "New Branch…".
+- In a menu group, either every item has an icon or none does. Column headings take no trailing colon.
+
+## 6. Spacing
+
+- **8 / 12 / 20:** 8px between related controls, ≥12px around a separator, 20px to the container edge, 16–20px before the action row. AppKit still encodes this (standard spacing 8, edge 20, `NSStackView` 8, grid 6). [measured] Dense chrome keeps our 10–14px paddings and 2–8px gaps; forms, dialogs and settings breathe on 8/12/20.
+- **Forms:** either a two-column form (labels right-aligned on a shared axis, controls left-aligned 8px after) or grouped inset sections (System Settings: ~37–38px rows with hairlines, label leading, control trailing, ~9px between sections). Dependent options indent under their parent's leading edge. A group label shares its baseline with the first control.
+
+## 7. Controls & rows
+
+| Control (pt) [measured] | mini | small | regular | large | x-large |
+|---|---|---|---|---|---|
+| Push / pop-up / segmented / search | 16 (≤15: 13) | 20 (16) | **24** (20) | 28 | **36** |
+| Text field | 19 | 22 | 24 | 24 | — |
+| Checkbox / radio row | 12 | 14 | 16 | 18 | — |
+| Font | 9 | 11 | 13 | 13 | 13 |
+
+Keep the table's AppKit context when quoting it. A separate macOS 27.0 (26A428) `NSHostingView` fitting-size probe of `Button("Hello")` with `.glass` and `.bordered` measured heights **13/20/24/28/36**; its mini value differs from the AppKit table. Control/style/context matters, and a fitting rectangle is not a knob size or hit target.
+
+- **Mapping:** 24 = a regular form control; 28 = large (toolbar, `.btn.sm`); 32–36 = the one hero action per view. Inspectors, sheets and popovers use the compact tier (20–22px controls), as Apple does with `prefersCompactControlSizeMetrics`. Shape follows height: a rounded rect up to 24px tall, a capsule from 28px up. ([WWDC25 310](https://developer.apple.com/videos/play/wwdc2025/310/))
+- **Rows:** sidebars come in small, medium and large sizes: 24/28/32 (HIG, 11/13/15pt text, 16/20/24 icons), now 24/32/40 in AppKit. Table rows are 24 with 28px column headers. Outline indent is 13. Menu items are 24 with 5px vertical menu padding and ~11px separators. Our nav rows (30–32) and 24px trees already sit on these. Check `.pop .mi` against 24 + 5.
+- **Hit targets:** 28×28 is the default and 20×20 the minimum. Hover actions inside rows need a ≥20px box even when the glyph is 12–14px.
+
+## 8. Chrome, splits, settings
+
+- The title bar is 32 (28 before Tahoe). Toolbars are 52 unified, 40 compact, 68 expanded. Traffic lights are 14px with a 23px pitch; in a 52px unified bar the first one sits 19px from the edge, vertically centered. [measured]
+- Toolbar symbols are 13pt at large scale, an ~18px box. Our 15px icons read a step smaller than native; 16 is closer.
+- **Splits:** sidebar minimum 144; content minimum 200; the default inspector is 270 wide (min = max); thin dividers are 1px. Docked sheets default to ~270–320px with a ~240px minimum. Every hidden pane has a toolbar button, a menu command and a shortcut. Nothing critical lives only at the bottom edge of a window (the status bar holds redundant facts only).
+- **Settings windows:** no minimize or zoom; the title is the current pane; reopen on the last pane.
+
+## 9. Radii
+
+- Apple has three shapes: **fixed**, **capsule** (height/2) and **concentric** (parent radius − padding, with a fallback radius when the element stands alone). ([WWDC25 356](https://developer.apple.com/videos/play/wwdc2025/356/))
+- **Our panel sits inside the window corner.** macOS 27 window corners are 16 (Sequoia 10). A 16px panel 8px inside a 16px window corner is rounder than its container and pinches the gutter. The concentric value is window radius − gutter (~8). Check on a real window shot before changing it.
+- **Glass bars:** a 46–48px bar at radius 14 holding 26–28px buttons at ~10px inset wants inner radius ~4. Otherwise make the bar a capsule with capsule buttons, which is Tahoe's answer.
+- Dense surfaces don't copy Tahoe's large radii; corners limit what fits in them.
+
+## 10. Icons & text
+
+- **Geist's cap-height center is exactly the center of its content area,** so `align-items:center` on a line box equal to the text's line-height aligns an icon to cap height with no nudge. Lowercase-only labels look ~1px low next to an icon; Apple doesn't correct this, and neither do we.
+- **Size by scale:** ~1.1× the font size for icons in rows (Apple's medium: 14 at 13pt) and ~1.35× for toolbar icons (large: 18 at 13pt). Stroke weight follows text weight: 1.45 next to 400–500 text, ~1.6–1.7 next to 550 titles.
+
+## 11. Density
+
+- Tahoe made macOS ~20% less dense: regular controls went 20→24, medium sidebar rows 28→32, the title bar 28→32. Apple itself keeps compact metrics for "complex inspectors and popovers", and critics (Hockenberry, Heer, Heger) call out lost density and tiny menu icons.
+- **Two tiers:** chrome and navigation are Tahoe-like (28–32px rows, 24–28px controls, 13–14px text). Inspectors, trees, the git block, tables and popovers are compact (22–24px rows, 20–22px controls, 11–12px text, 12–14px icons). Mac density is limited by legibility (the 10px floor), not by fingers.
+
+## 12. Known gaps
+
+- There is no shared middle-truncation helper; it is done ad hoc in `surface/kinds/picker.rs` and `editor/styles/file.css`.
+- The engine has no `font-feature-settings`, `text-wrap: pretty` or `text-box-trim`; don't write them expecting an effect.
+
+Sources: [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography) · [WWDC20 10175 The details of UI typography](https://developer.apple.com/videos/play/wwdc2020/10175/) · [WWDC25 310 Build an AppKit app with the new design](https://developer.apple.com/videos/play/wwdc2025/310/) · [WWDC25 356 Get to know the new design system](https://developer.apple.com/videos/play/wwdc2025/356/) · [HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout) · [HIG Split views](https://developer.apple.com/design/human-interface-guidelines/split-views) · [HIG Menus](https://developer.apple.com/design/human-interface-guidelines/menus) · [Apple HIG 2004 (Aqua spacing)](http://cui.unige.ch/isi/cours/interfaces/presentations04/Documents/OSXHIGuidelines.pdf) · [Vercel Geist typography](https://vercel.com/geist/typography) · [Michael Tsai, One size does not fit all](https://mjtsai.com/blog/2025/09/05/one-size-does-not-fit-all/).

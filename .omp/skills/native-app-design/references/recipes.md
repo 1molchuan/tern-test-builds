@@ -2,6 +2,8 @@
 
 All snippets are lifted from shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/tern/styles`). Tokens only; a literal color carries both themes as `light-dark(light, dark)`, a tint is a relative color on its token (`rgb(from var(--accent) r g b/10%)`).
 
+Treat these as Stencil recipes, not recovered Apple constants. In particular, CSS blur/saturation, displacement lenses, chromatic fringes and press timings approximate a look; native Liquid Glass uses a distinct `glassBackground` pipeline whose private input values are not CSS-equivalent lengths. Read appearance §5 and touches §2/§6 for versioned evidence and limits.
+
 Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes · Dock
 
 ## Rim (edge catches light)
@@ -21,7 +23,7 @@ Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip /
 Palette scale: radius 16, `blur(32px) saturate(190%)`, extra `0 0 120px -40px rgb(from var(--accent) r g b/35%)` bloom.
 
 ## Liquid glass bar (one hero per screen)
-See `crates/app/styles/glass.css` (`.glass`, `.glass::before` rim, `.glass::after` inner light + chromatic fringes `inset 2px 0 2px -1px rgba(255,90,130,.22), inset -2px 0 2px -1px rgba(60,140,255,.28)`, `.spec` pointer highlight at `var(--mx)`), `.glass.refract{backdrop-filter:url(#lens) saturate(1.8) brightness(1.05)}` with the lens from `crates/app/src/lens.rs`, and the droplet open/close from `stencil_kit::motion::droplet`. Height 58, radius 29, `blur(6px) saturate(1.9)`.
+See `crates/app/styles/glass.css` (`.glass`, `.glass::before` rim, `.glass::after` inner light + chromatic fringes `inset 2px 0 2px -1px rgba(255,90,130,.22), inset -2px 0 2px -1px rgba(60,140,255,.28)`, `.spec` pointer highlight at `var(--mx)`), `.glass.refract{backdrop-filter:url(#lens) saturate(1.8) brightness(1.05)}` with the lens from `crates/kit/src/lens.rs`, and the droplet open/close from `stencil_kit::motion::droplet`. Height 58, radius 29, `blur(6px) saturate(1.9)`.
 
 ## Panel
 ```css
@@ -41,7 +43,7 @@ See `crates/app/styles/glass.css` (`.glass`, `.glass::before` rim, `.glass::afte
 
 ## Chip / tier badge (tone via one color var)
 ```css
-.tier-focus{--tc:var(--ink-pen)} .tier-review{--tc:var(--accent)} .tier-ezpz{--tc:light-dark(#8a8c94,#a1a1a1)}
+.tier-focus{--tc:var(--ink-pen)} .tier-review{--tc:var(--accent)} .tier-ezpz{--tc:var(--t2)}
 .tb{height:18px;padding:0 6px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;font:500 11px/1 var(--sans);
   color:var(--tc);background:rgb(from var(--tc) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--tc) r g b/22%)}
 ```
