@@ -33,8 +33,8 @@
 //! block is one hit when its raw output's plain text holds it, ringed whole.
 //!
 //! World command (`surface-play`, see `world`): `surface-play
-//! "<file.jsonl>" [from <frame>] [until <frame>] [paced [<times>]]` feeds a recording of a
-//! program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
+//! "<file.jsonl>" [from <frame>] [until <frame>] [paced [<times>]]` feeds a
+//! recording of a program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
 //! `{"t","dir","verb","params","body"}` per message; the `out`
 //! `o`/`t`/`f`/`x`/`b` messages are replayed, and a hand-written `osc`
 //! line, `{"dir":"out","verb":"osc","body":"2;Title"}`, is played as the
@@ -221,6 +221,13 @@ pub enum Ask {
 	},
 	/// Show this mermaid diagram large ([`lightbox::open_diagram`]).
 	Diagram(String),
+	/// Deliver an action from a native canvas to its owner in this window.
+	Canvas {
+		/// The pane.
+		pane:  u64,
+		/// The surface's action event.
+		event: Value,
+	},
 	/// Pass this user event from plugin lens block `key` of pane `pane` to
 	/// the plugin ([`crate::session::Session::block_event`]).
 	Block {
@@ -276,13 +283,9 @@ const fn env<'a>(
 	}
 }
 
-/// Bounds a view before its first layout instead of asking it to mount everything.
-fn viewport<A: 'static>(
-	ui: &Ui<A>,
-	grid: &Grid,
-	m: &Mounted,
-	tail: Option<SurfaceId>,
-) -> Viewport {
+/// Bounds a view before its first layout instead of asking it to mount
+/// everything.
+fn viewport<A: 'static>(ui: &Ui<A>, grid: &Grid, m: &Mounted, tail: Option<SurfaceId>) -> Viewport {
 	if m.cover {
 		let main = ui
 			.children(grid.cover())
@@ -426,7 +429,11 @@ impl Views {
 			let Some(surface) = surfaces.get(m.key) else {
 				continue;
 			};
-			let measured = if m.cover { None } else { grid.block_view(m.key) };
+			let measured = if m.cover {
+				None
+			} else {
+				grid.block_view(m.key)
+			};
 			if moved && measured == m.fitted {
 				continue;
 			}
@@ -487,6 +494,7 @@ impl Views {
 			// A command block's program has exited (or never listened): its
 			// view's events go to the plugin whose lens shows it, if any.
 			let block = surface.mode() == SurfaceMode::Block;
+			let canvas = surface.role() == Some("plugin.tern.canvas");
 			let plugin_lens = block
 				&& surface
 					.role()
@@ -506,6 +514,11 @@ impl Views {
 			}
 			for out in m.view.take() {
 				match out {
+					Output::Event(event) if canvas => {
+						if event.get("ev").and_then(Value::as_str) == Some("action") {
+							asks.push(Ask::Canvas { pane, event });
+						}
+					},
 					Output::Event(event) if plugin_lens => {
 						asks.push(Ask::Block { pane, key: m.key, event });
 					},
@@ -836,10 +849,13 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 	for ask in asks {
 		match ask {
 			Ask::Copy(text) => app.ui.input.copied = Some(text),
+			Ask::Canvas { pane, event } => crate::plugins::canvas_action(app, pane, event),
 			Ask::Open { pane, target, mods } => app.open_url(pane, &target, mods),
 			Ask::Zoom { shots, at } => lightbox::open(app, shots, at),
 			Ask::Diagram(source) => lightbox::open_diagram(app, &source),
-			Ask::Block { pane, key, event } => app.session.block_event(pane, key.get(), event.to_string()),
+			Ask::Block { pane, key, event } => {
+				app.session.block_event(pane, key.get(), event.to_string())
+			},
 			Ask::Menu { pane, key, node, x, y, items } => {
 				let items = items
 					.into_iter()
@@ -945,7 +961,12 @@ pub fn find_hits(term: &Terminal, query: &Query) -> Vec<NodeHit> {
 		let mut stack = vec![main];
 		while let Some(node) = stack.pop() {
 			let n = query.find_in(&node_text(node)).count();
-			hits.extend((0..n).map(|nth| NodeHit { key, row, id: node.id().to_owned(), nth: Some(nth) }));
+			hits.extend((0..n).map(|nth| NodeHit {
+				key,
+				row,
+				id: node.id().to_owned(),
+				nth: Some(nth),
+			}));
 			let mark = stack.len();
 			stack.extend(doc.children(node));
 			stack[mark..].reverse();
@@ -1056,9 +1077,9 @@ impl Play {
 		let mut rest = rest.iter().peekable();
 		while let Some(&word) = rest.next() {
 			if word == "paced" {
-				let times = rest.next_if(|w| w.parse::<f64>().is_ok()).map_or(Some(1.0), |w| {
-					w.parse::<f64>().ok().filter(|t| t.is_finite() && *t > 0.0)
-				});
+				let times = rest
+					.next_if(|w| w.parse::<f64>().is_ok())
+					.map_or(Some(1.0), |w| w.parse::<f64>().ok().filter(|t| t.is_finite() && *t > 0.0));
 				play.paced = Some(times.ok_or(USAGE)?);
 				continue;
 			}
@@ -1087,10 +1108,16 @@ impl Play {
 				"surface-play from <frame> continues a recording playing in the focused pane",
 			)));
 		}
-		let messages = messages(&text, self.from.as_ref(), self.until.as_ref())
-			.map_err(CommandError::Failed)?;
+		let messages =
+			messages(&text, self.from.as_ref(), self.until.as_ref()).map_err(CommandError::Failed)?;
 		let Some(times) = self.paced else {
-			return feed(app, &messages.into_iter().flat_map(|(_, bytes)| bytes).collect::<Vec<_>>());
+			return feed(
+				app,
+				&messages
+					.into_iter()
+					.flat_map(|(_, bytes)| bytes)
+					.collect::<Vec<_>>(),
+			);
 		};
 		let Some(pane) = listener(app)? else {
 			return Ok(Settle::Retry(listening));
@@ -1101,8 +1128,13 @@ impl Play {
 			)));
 		}
 		let first = messages.first().map_or(0.0, |(t, _)| *t);
-		let queue = messages.into_iter().map(|(t, bytes)| (t - first, bytes)).collect();
-		app.plays.playing.push(Paced { pane, times, start: app.ui.now, queue });
+		let queue = messages
+			.into_iter()
+			.map(|(t, bytes)| (t - first, bytes))
+			.collect();
+		app.plays
+			.playing
+			.push(Paced { pane, times, start: app.ui.now, queue });
 		pump(app);
 		Ok(Settle::NONE)
 	}
@@ -1417,8 +1449,15 @@ mod tests {
 "##;
 
 	/// The bytes `surface-play` feeds at once: every message's, in order.
-	fn replay(recording: &str, from: Option<&Mark>, until: Option<&Mark>) -> Result<Vec<u8>, String> {
-		Ok(messages(recording, from, until)?.into_iter().flat_map(|(_, bytes)| bytes).collect())
+	fn replay(
+		recording: &str,
+		from: Option<&Mark>,
+		until: Option<&Mark>,
+	) -> Result<Vec<u8>, String> {
+		Ok(messages(recording, from, until)?
+			.into_iter()
+			.flat_map(|(_, bytes)| bytes)
+			.collect())
 	}
 
 	fn verbs(bytes: &[u8]) -> Vec<String> {
@@ -1457,7 +1496,11 @@ mod tests {
 	#[test]
 	fn messages_keep_their_recorded_times() {
 		let times = |recording: &str| -> Vec<f64> {
-			messages(recording, None, None).expect("replays").into_iter().map(|(t, _)| t).collect()
+			messages(recording, None, None)
+				.expect("replays")
+				.into_iter()
+				.map(|(t, _)| t)
+				.collect()
 		};
 		// The `in` ack (t 2) and the size-only blob are not played.
 		assert_eq!(times(RECORDING), [1.0, 1.0, 3.0, 4.0, 5.0, 6.0]);
