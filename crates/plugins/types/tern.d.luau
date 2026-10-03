@@ -638,8 +638,8 @@ declare tern: {
 	--- Calls `fn` once after `ms` milliseconds; in the window context it receives a fresh `cx`.
 	timer: (ms: number, fn: (cx: WindowCx?) -> ()) -> TimerHandle,
 
-	--- Persistent key/value store of JSON values in `<data>/kv.json`. Each VM caches the file after its first read:
-	--- the halves and other windows don't see each other's later writes, and the last writer wins.
+	--- Persistent key/value store of JSON values in `<data>/kv.json`, shared by both halves and every window: each
+	--- VM reads the file again when it changed on disk, so gets see other VMs' sets.
 	kv: {
 		--- The value stored under `key`, or nil.
 		get: (key: string) -> any,

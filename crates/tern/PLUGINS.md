@@ -124,7 +124,7 @@ A package has up to two halves, each its own Luau VM. `tern.context` says which 
 
 **Storage and files**
 
-- `tern.kv.get(key) -> any`, `tern.kv.set(key, value)` (`nil` deletes): JSON values in `<data>/kv.json`, rewritten atomically (temp file + rename) on every set. Each VM caches `kv.json` after its first read, so the host half, the window half and other windows don't see each other's later writes, and the last writer wins the file.
+- `tern.kv.get(key) -> any`, `tern.kv.set(key, value)` (`nil` deletes): JSON values in `<data>/kv.json`, rewritten atomically (temp file + rename) on every set. Each VM keeps the map in memory and re-reads `kv.json` when its (mtime, length) changed, so both halves and every window share one coherent store; a set never writes back a stale copy.
 - `tern.fs.read(path) -> string` (raw bytes, no UTF-8 check), `write(path, text)`, `list(path) -> {string}` (sorted names), `exists(path) -> boolean`, `mkdir(path)` (with parents), `remove(path)` (directories recursively). Synchronous, on this context's machine; relative paths resolve against the plugin folder; failures raise.
 
 **Processes**
