@@ -17,7 +17,8 @@ that uses both halves for one feature, with a module they share.
 | `tern.timer`, `BlockCx:render` | Host | Live elapsed times, only while something runs |
 | `tern.command`, `tern.bind` | Window | "Show slow commands" and its key |
 | `cx.session:panes()`, `cx.layout:focus`, `cx:new_block` | Window | Focusing the block, or opening it |
-| `tern.chrome.status` | Window | A status segment that opens the block |
+| `tern.on("window_start" / "focus" / "command_started" / "command_finished" / "pane_closed")` | Window | Knowing which pane has focus and what it runs |
+| `tern.chrome.status`, `tern.chrome.refresh`, `tern.timer` | Window | A status segment with the focused pane's running time, ticking once a second |
 | `require("./common")` | Both | Shared parsing and formatting |
 
 ## Install
@@ -51,13 +52,14 @@ the host:
 | Concern | Host half | Window half |
 | --- | --- | --- |
 | Panes it hears | Every pane of the daemon, including sessions no window shows | Only the panes of its own window, and only while the window is open |
-| `tern.kv` writers | One VM per daemon: the only writer | One VM per window, each caching `kv.json` after its first read; concurrent writers would overwrite each other's history |
+| `tern.kv` writers | One VM per daemon | One VM per window, so one history entry would be written once per open window |
 | Command directory | `command_started` carries `cwd` | No `cwd` on the event |
 
 A build that finishes in a session whose window was closed still lands in
 the history, and the toast reaches every window of that pane's window key
 when one is open. The window half only does what needs a window: the
-command, the key and the status segment.
+command, the key and the status segment. It hears the same events for its
+own panes, which is all the segment needs.
 
 ### Deciding what is slow
 
@@ -94,7 +96,8 @@ least a second old with their elapsed times, and the history table. Its
 title counts the history ("Slow Commands (12)").
 
 Elapsed times must move, but Tern runs a block's `view` only after one of
-its handlers (`init`, `key`, `event`, `resize`) or a `cx:render()` call.
+its handlers (`init`, `key`, `event`, `resize`), a resize of its pane or a
+`cx:render()` call.
 The host keeps every open block's `BlockCx` from `init` (a block's `cx`
 outlives the call that received it), and `schedule()` arms a one-second
 `tern.timer` only while at least one
@@ -112,9 +115,8 @@ copies the selected command line, `c` clears the history and `+`/`-`
 change the threshold by five seconds. The dock repeats the keys and offers
 Copy and Clear badges, whose `actions.click` names arrive in the block's
 `event` handler as `{ev = "action", act = ...}`. The `key` handler returns
-`true` for the keys it uses and `false` for the rest, as the API declares;
-the current host ignores that return value, so it documents intent rather
-than changing which keys reach the block.
+`true` for every key it acts on and `false` for the rest: an exact `false`
+tells Tern the key changed nothing, so it skips the render and the save.
 
 ### Opening the block
 
@@ -128,32 +130,43 @@ installed, and the command toasts that instead of failing silently.
 The manifest sets `palette = false` on the block, so the palette shows only
 the command, not a second "New Slow Commands block" row.
 
-### The status segment does not tick
+### A status segment that ticks
 
-The obvious status segment would show "cargo · 1m 12s" for the focused
-pane, counting up. Tern's status formatter cannot do that, for three
-reasons in how it is called:
+While the focused pane runs a command, the status line shows its program
+and how long it has been running, "cargo · 1m 12s", counting up; clicking
+it runs `plugin.longrun.show`, which opens the block.
 
-- The result is cached per input, `{pane, cwd, program, title}`, and the
-  cache is dropped only when a plugin reloads or registers something.
-- The status line is redrawn when the session changes or the pane prints
-  output, not merely because a plugin timer fired.
-- Re-registering the formatter every second to drop the cache would also
-  rebuild the keymap and the menu bar every second, and would still not
-  redraw a quiet pane.
+The window half keeps its own `running` table from the window's
+`command_started` and `command_finished` events: the program
+(`common.program`, so `FOO=1 cargo build` shows `cargo`) and `tern.now()`
+at the start. Interactive programs are left out, as in the history. It
+tracks the focused pane from `window_start` (`cx.session:focused()`) and
+the `focus` event.
 
-So the segment uses an input that changes exactly when the answer does:
-`pane.program` is the running command's program while one runs and the
-login shell's name at a prompt. The formatter returns a segment naming the
-program (nothing at a prompt or in an interactive program), and clicking it
-runs `plugin.longrun.show`, which opens the block where the clock is live.
-See [Chrome and Styling](../guides/chrome.md) for the formatter rules.
+A status formatter is called with `{pane, cwd, program, title}` and Tern
+caches its answer per input, but the running time depends on the clock,
+which is not part of the input. Two things keep the segment current:
+
+- `schedule()` arms a one-second `tern.timer` while the focused pane runs a
+  command. Each tick calls `tern.chrome.refresh()`, which drops the cached
+  answers and redraws the status line, so the formatter runs again with the
+  new time; then it schedules the next tick. When the command ends or focus
+  moves to an idle pane, the next tick finds nothing running and stops, so
+  an idle window runs no timer. Focusing a running pane starts it again.
+- `command_started` and `command_finished` also call `refresh`, so a
+  cached answer from an earlier run with the same input never shows.
+
+The formatter returns nothing during a command's first second, so quick
+commands don't flash a segment, and writes whole seconds under a minute
+(`42s`), then `common.duration`'s `1m 12s` and `2h 5m`. See
+[Chrome and Styling](../guides/chrome.md#refreshing) for the rules.
 
 ## Limits
 
 - Panes without shell integration report no commands, so nothing is timed.
-- The program name in the segment is the first word of the command line,
-  so `FOO=1 cargo build` shows `FOO=1`.
+- The segment times only commands the window half saw start: one already
+  running when the window opened or the plugin reloaded shows no segment
+  until the next command.
 - The history and threshold belong to the daemon's machine
   (`<state>/plugin-data/longrun/kv.json`).
 
