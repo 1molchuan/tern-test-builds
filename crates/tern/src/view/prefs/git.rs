@@ -30,7 +30,7 @@ use stencil_kit::{
 use stencil_ui::{Event, EventKind, Key as KeyName, NodeId, css::Property as P, ui};
 
 use super::Tern;
-use crate::view::git::{Origin, focused_root, follow, menus, pathpick};
+use crate::view::git::{Origin, focused_root, menus, pathpick};
 
 /// Reads a setting.
 type Get<T> = kit::Get<Tern, T>;
@@ -59,6 +59,87 @@ pub(super) fn key(app: &Tern) -> Key {
 		(dir, prefs)
 	});
 	(repo, (settings.profiles.clone(), settings.profile.clone()))
+}
+
+/// The checkout currently displayed by the visible page (including search,
+/// which builds all pages). Recomputed from focus so a hidden page or a
+/// previously focused checkout never keeps an unrelated repository alive.
+pub(crate) fn retained_root(app: &Tern) -> Option<PathBuf> {
+	let kit = &app.prefs.kit;
+	if !kit.is_open() || (kit.page() != Some(super::Page::Git) && kit.query().is_empty()) {
+		return None;
+	}
+	focused_root(app)
+}
+
+#[cfg(test)]
+mod retention_tests {
+	use std::{
+		process::Command,
+		sync::atomic::{AtomicU64, Ordering},
+	};
+
+	use super::*;
+
+	struct Checkouts(PathBuf);
+
+	impl Checkouts {
+		fn new() -> Self {
+			static NEXT: AtomicU64 = AtomicU64::new(0);
+			let path = std::env::temp_dir().join(format!(
+				"stencil-git-prefs-{}-{}",
+				std::process::id(),
+				NEXT.fetch_add(1, Ordering::Relaxed)
+			));
+			std::fs::create_dir_all(&path).unwrap();
+			Self(path)
+		}
+
+		fn add(&self, name: &str) -> PathBuf {
+			let path = self.0.join(name);
+			std::fs::create_dir_all(&path).unwrap();
+			assert!(
+				Command::new("git")
+					.args(["init", "-q"])
+					.current_dir(&path)
+					.status()
+					.unwrap()
+					.success()
+			);
+			dunce::canonicalize(path).unwrap()
+		}
+	}
+
+	impl Drop for Checkouts {
+		fn drop(&mut self) {
+			let _ = std::fs::remove_dir_all(&self.0);
+		}
+	}
+
+	#[test]
+	fn preferences_retention_tracks_visible_page_search_and_current_focus() {
+		let checkouts = Checkouts::new();
+		let a = checkouts.add("a");
+		let b = checkouts.add("b");
+		let session =
+			crate::session::Session::new(crate::settings::Settings::default(), a.clone(), true);
+		let mut app = Tern::new(session);
+		let pane = app.session.focus_id().unwrap();
+		assert_eq!(retained_root(&app), None, "closed preferences retain nothing");
+		super::super::open(&mut app, Some(super::super::Page::Git));
+		assert_eq!(retained_root(&app), Some(a));
+		app.session.pane_mut(pane).unwrap().cwd = b.clone();
+		assert_eq!(retained_root(&app), Some(b.clone()), "do not pin stale focus");
+		super::super::open(&mut app, Some(super::super::Page::General));
+		assert_eq!(retained_root(&app), None, "leaving Git releases the checkout");
+		kit::set_query(&mut app, "lfs");
+		assert_eq!(retained_root(&app), Some(b), "search builds the Git controls too");
+		kit::set_query(&mut app, "");
+		assert_eq!(retained_root(&app), None);
+		super::super::open(&mut app, Some(super::super::Page::Git));
+		super::super::close(&mut app);
+		assert_eq!(retained_root(&app), None);
+	}
 }
 
 /// The page is about to show: re-reads the focused repository's state.
@@ -631,7 +712,6 @@ fn repo_state(app: &mut Tern) -> Option<(String, Option<RepoPrefs>)> {
 		},
 		Opening::Failed(_) => return None,
 	};
-	follow(app, &root);
 	let repo = app.session.repos.get_mut(&root)?;
 	if repo.prefs.is_none() {
 		repo.load_prefs();

@@ -50,7 +50,7 @@ mod appearance;
 mod carly;
 mod databases;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-mod git;
+pub(super) mod git;
 mod hosts;
 mod keyboard;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

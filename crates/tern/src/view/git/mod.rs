@@ -415,13 +415,9 @@ pub fn sync(app: &mut Tern) {
 	active.sort();
 	active.dedup();
 	app.session.repos.set_active(&active);
-	let tabs = tab_roots(app);
-	app.session.retain_repos(&tabs);
-}
-
-/// Keeps the Git settings page's repository warm while it is used.
-pub fn follow(app: &mut Tern, root: &Path) {
-	app.session.repos.keep_warm(root);
+	let mut retained = tab_roots(app);
+	retained.extend(super::prefs::git::retained_root(app));
+	app.session.retain_repos(&retained);
 }
 
 /// The repositories the Files pane's Changes and Refs tabs opened (roots as

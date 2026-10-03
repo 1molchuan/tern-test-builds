@@ -300,11 +300,6 @@ impl Repos {
 		}
 	}
 
-	/// Keeps a repository used by a transient view (Git settings) warm.
-	pub fn keep_warm(&mut self, root: &Path) {
-		self.activate(root);
-	}
-
 	/// The repository at `root`, when open.
 	pub fn get(&self, root: &Path) -> Option<&RepoSession> {
 		self.entries.get(root).map(|e| &e.repo)
@@ -670,6 +665,37 @@ mod tests {
 		assert!(repos.get(&root).is_none());
 		repos.open(&root);
 		assert_ne!(repos.get(&root).unwrap().limit, 12345, "eviction must close the session");
+	}
+
+	#[test]
+	fn visible_preferences_retention_survives_grace_then_releases_old_focus() {
+		let checkouts = Checkouts::new();
+		let a = checkouts.add("a");
+		let b = checkouts.add("b");
+		let mut repos = repos();
+		repos.start(&a);
+		repos.start(&b);
+		repos.get_mut(&a).unwrap().limit = 12345;
+		let now = Instant::now();
+		repos.retain_at(|root| root == a, now);
+		repos.evict(now + WARM_GRACE);
+		assert_eq!(repos.get(&a).unwrap().limit, 12345);
+		assert!(repos.get(&b).is_none());
+		assert!(!repos.entries[&a].active, "preferences must not enable auto-fetch");
+
+		// Focus moves while the page is visible: only the new checkout stays.
+		repos.start(&b);
+		let moved = now + WARM_GRACE;
+		repos.retain_at(|root| root == b, moved);
+		repos.evict(moved + WARM_GRACE);
+		assert!(repos.get(&a).is_none(), "old focus is not pinned");
+		assert!(repos.get(&b).is_some());
+
+		// Closing or leaving the page releases its last checkout too.
+		let closed = moved + WARM_GRACE;
+		repos.retain_at(|_| false, closed);
+		repos.evict(closed + WARM_GRACE);
+		assert!(repos.get(&b).is_none());
 	}
 
 	#[test]
