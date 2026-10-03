@@ -289,7 +289,6 @@ fn transcript(blob: &str) -> Value {
 					n("wver", "text", &json!({"wrap": "none", "role": "omp.welcome.version", "spans": [s("v14.2.0", "dim mono")]}), &[]),
 				]),
 			]),
-			n("wgreet", "text", &json!({"wrap": "none", "role": "omp.welcome.greeting", "spans": [s("Welcome back!", "strong")]}), &[]),
 			n("wtip", "row", &json!({"gap": "sm", "align": "start", "role": "omp.welcome.tip"}), &[
 				n("wtipi", "icon", &json!({"name": "lightbulb", "role": "omp.welcome.tip-icon"}), &[]),
 				n(

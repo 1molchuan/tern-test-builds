@@ -1086,7 +1086,7 @@
 }
 
 /* ---------- welcome: omp's mark is the rail's first node, the wordmark and version its
-   title, the greeting and the passing tip under it */
+   title, the passing tip under it */
 .sf-chat-spine.sf-main > .sf-card[data-role='omp.welcome'] > .sf-card-body {
 	align-items: flex-start;
 	padding: 0;
@@ -1104,12 +1104,6 @@
 .sf-chat-spine [data-role='omp.welcome.wordmark'] {
 	font: 600 15px/28px var(--mono);
 	letter-spacing: -0.02em;
-}
-.sf-chat-spine [data-role='omp.welcome.greeting'] {
-	margin-top: 0;
-	font: 13px/1.5 var(--sans);
-	letter-spacing: 0;
-	color: var(--t2);
 }
 .sf-chat-spine .sf-image[data-role='omp.welcome.logo'] {
 	position: absolute;

@@ -4199,11 +4199,6 @@
 	font-weight: 600;
 	line-height: 0.9;
 }
-.sf-chat-console [data-role='omp.welcome.greeting'] {
-	font-weight: 600;
-	line-height: var(--sf-lh);
-	color: var(--t1);
-}
 .sf-chat-console [data-role='omp.welcome.version'] {
 	color: var(--t4);
 }

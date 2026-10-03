@@ -21,6 +21,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Windows and session daemons of different Tern builds now work together: the daemon no longer has to be replaced after every update, Tern offers to restart it instead
 - Panes' saved screens and scrollback, Files panes, screen sharing and remote sign-in now keep working between Tern builds of different versions
 - Windows bring back a pane's long scrollback faster when they attach to the session daemon, and the daemon's own saves restore it faster too: only the scrollback pages with a shell prompt on them are unpacked now, so 100,000 lines of build output come back in about a tenth of a millisecond instead of 20 milliseconds
+- omp's browser tool talks to Tern in plain JSON, so it keeps opening its pages in Tern whichever versions of Tern and omp you run. Needs an omp released after this Tern; an older one uses its own Chromium
 - Restarting the session daemon to finish an update keeps every program running on macOS and Linux: the daemon becomes the new Tern in place and hands its panes over with their screens and scrollback, so omp sessions, builds and editors carry on instead of ending and coming back as shells. The daemon running when this update arrives predates it, so that one restart still restores panes the old way
 
 ### Fixed
@@ -33,6 +34,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed Tern on Windows drawing every frame on the CPU, slow and busy, on machines whose display driver has no Direct3D 12 (VMware and other VMs, older GPUs): it now renders on the GPU through the driver's Vulkan or OpenGL 4.3, without the window's translucency and material there. Settings › Advanced › Rendering names the graphics API in use
 - Fixed updating Tern opening onto blank panes running in the window: the new session daemon was started while the old one was still saving its sessions, found it still there and quit. Tern now waits for the old daemon to finish, so the update comes back with your sessions
 - Fixed panes restored after an update or a daemon restart coming back without the omp session that ran in them: its transcript and the line that started it vanished, along with the output of a command still running, and what did come back vanished at the new shell's first prompt. They now stay in the pane's scrollback
+- Fixed an omp you started yourself in a shell pane staying gone when the session daemon is restored (after a crash, replacing an older daemon, or a restart that can't keep programs running): the restored shell now runs `omp --resume` on that session at its first prompt, as agent panes already resumed theirs. An omp you had quit stays quit
+- Fixed a Tern started from a terminal in one of the session daemon's panes quitting the moment it replaced or restarted that daemon, leaving no Tern with the sessions: it now outlives the pane it was started from
 
 ## 0.3.0
 
