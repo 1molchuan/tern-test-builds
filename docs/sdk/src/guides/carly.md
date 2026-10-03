@@ -96,8 +96,9 @@ end)
 ```
 
 One provider per plugin, replaced on re-registration. `fn(cx)` returns a string
-or nil. It runs under 4 ms; errors and overruns are omitted without blocking the
-question. Registered providers and export names appear under a labelled **Plugins**
+or nil. The plugin VM enforces its 4 ms budget; errors and interrupted overruns
+are omitted without blocking the question. Successful results are not discarded
+by a second wall-clock check. Registered providers and export names appear under a labelled **Plugins**
 heading. Each plugin contributes at most 400 characters, with 1600 total.
 
 ## Ask from a plugin
