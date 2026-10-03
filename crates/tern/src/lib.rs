@@ -33,6 +33,8 @@
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod account;
+#[cfg(not(target_arch = "wasm32"))]
+mod bounded;
 pub mod browse;
 pub mod changelog;
 #[cfg(windows)]

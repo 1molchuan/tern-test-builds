@@ -14,13 +14,15 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::{
 	io::Read as _,
 	net::IpAddr,
-	process::{Command, Stdio},
+	process::Command,
 	time::{Duration, Instant},
 };
 #[cfg(unix)]
 use std::{io::Write as _, os::unix::net::UnixStream, path::Path};
 
 use serde_json::Value;
+
+use crate::bounded::{self, Bounded};
 
 /// Where tailscaled's `LocalAPI` listens (Linux packages, then the
 /// open-source daemon on macOS).
@@ -315,83 +317,13 @@ fn cli(args: &[&str], deadline: Instant) -> Result<Vec<u8>, String> {
 	for exe in CLIS {
 		let mut command = Command::new(exe);
 		stencil_platform::console::windowless(&mut command).args(args);
-		match bounded(command, deadline) {
+		match bounded::output(command, None, deadline, MAX_RESPONSE) {
 			Err(Bounded::NotFound) => {},
 			Ok(out) => return Ok(out),
 			Err(Bounded::Failed(why)) => return Err(format!("tailscale {}: {why}", args.join(" "))),
 		}
 	}
 	Err(String::from("tailscale is not installed"))
-}
-
-/// Why [`bounded`] has no output.
-#[derive(Debug, PartialEq, Eq)]
-enum Bounded {
-	/// The program does not exist.
-	NotFound,
-	/// It failed, ran late or wrote too much.
-	Failed(String),
-}
-
-/// The standard output of `command` if it exits successfully by
-/// `deadline` having written at most [`MAX_RESPONSE`] bytes; otherwise it
-/// is killed. Either way it is reaped before this returns.
-fn bounded(mut command: Command, deadline: Instant) -> Result<Vec<u8>, Bounded> {
-	let failed = |why: &str| Bounded::Failed(why.to_owned());
-	let mut child = match command
-		.stdin(Stdio::null())
-		.stdout(Stdio::piped())
-		.stderr(Stdio::null())
-		.spawn()
-	{
-		Ok(child) => child,
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(Bounded::NotFound),
-		Err(error) => return Err(Bounded::Failed(error.to_string())),
-	};
-	let Some(mut stdout) = child.stdout.take() else {
-		let _ = child.kill();
-		let _ = child.wait();
-		return Err(failed("no output pipe"));
-	};
-	let (tx, rx) = kanal::unbounded();
-	// The reader ends at end of output: at exit, or when the child is
-	// killed below.
-	let reader = std::thread::Builder::new()
-		.name("tern-tailscale-cli".into())
-		.spawn(move || {
-			let mut out = Vec::new();
-			let limit = u64::try_from(MAX_RESPONSE).unwrap_or(u64::MAX) + 1;
-			let result = std::io::Read::take(&mut stdout, limit)
-				.read_to_end(&mut out)
-				.map(|_| out);
-			let _ = tx.send(result);
-		});
-	let output = match reader {
-		Err(error) => Err(Bounded::Failed(error.to_string())),
-		Ok(_) => match remaining(deadline).map(|left| rx.recv_timeout(left)) {
-			Ok(Ok(Ok(out))) if out.len() <= MAX_RESPONSE => Ok(out),
-			Ok(Ok(Ok(_))) => Err(failed("too much output")),
-			Ok(Ok(Err(error))) => Err(Bounded::Failed(error.to_string())),
-			Ok(Err(_)) | Err(_) => Err(failed("timed out")),
-		},
-	};
-	if output.is_err() {
-		let _ = child.kill();
-		let _ = child.wait();
-		return output;
-	}
-	loop {
-		match child.try_wait() {
-			Ok(Some(status)) if status.success() => return output,
-			Ok(Some(status)) => return Err(Bounded::Failed(status.to_string())),
-			Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-			Ok(None) | Err(_) => {
-				let _ = child.kill();
-				let _ = child.wait();
-				return Err(failed("timed out"));
-			},
-		}
-	}
 }
 
 #[cfg(test)]
@@ -429,50 +361,6 @@ mod tests {
 		assert!(!tailnet_ingress(ip("100.64.0.7"), &ifaces), "no interface has it");
 		assert!(!arrived_on_tailnet(None), "an unknown local address never counts");
 		assert!(!arrived_on_tailnet(Some(ip("127.0.0.1"))));
-	}
-
-	#[test]
-	#[cfg(unix)]
-	fn helper_programs_are_killed_when_late_or_flooding() {
-		let sh = |script: &str| {
-			let mut command = Command::new("/bin/sh");
-			command.args(["-c", script]);
-			command
-		};
-		let start = Instant::now();
-		assert_eq!(bounded(sh("echo hi"), start + TIMEOUT), Ok(b"hi\n".to_vec()));
-		assert!(matches!(bounded(sh("exit 3"), start + TIMEOUT), Err(Bounded::Failed(_))));
-		assert_eq!(
-			bounded(Command::new("/no/such/tailscale"), start + TIMEOUT),
-			Err(Bounded::NotFound)
-		);
-		// One that never exits: late, killed and reaped.
-		let pid_file = tempfile::NamedTempFile::new().expect("tmp");
-		let script = format!("echo $$ > {}; exec sleep 60", pid_file.path().display());
-		let begun = Instant::now();
-		let late = bounded(sh(&script), begun + Duration::from_millis(300));
-		assert_eq!(late, Err(Bounded::Failed(String::from("timed out"))));
-		assert!(
-			begun.elapsed() < Duration::from_secs(3),
-			"the deadline holds: {:?}",
-			begun.elapsed()
-		);
-		let pid: libc::pid_t = std::fs::read_to_string(pid_file.path())
-			.expect("pid")
-			.trim()
-			.parse()
-			.expect("a pid");
-		// SAFETY: kill with signal 0 only checks the process exists.
-		let alive = unsafe { libc::kill(pid, 0) } == 0;
-		assert!(!alive, "the child is gone (killed and reaped)");
-		// One that floods its output: stopped at the cap, well before the
-		// deadline.
-		let begun = Instant::now();
-		assert_eq!(
-			bounded(Command::new("yes"), begun + Duration::from_secs(20)),
-			Err(Bounded::Failed(String::from("too much output")))
-		);
-		assert!(begun.elapsed() < Duration::from_secs(10));
 	}
 
 	#[test]
