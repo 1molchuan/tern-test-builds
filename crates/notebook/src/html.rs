@@ -18,6 +18,10 @@
 //!
 //! The tree builder is not HTML's full insertion-mode machine: there is no
 //! foster parenting of text misplaced inside tables and no implied `tbody`.
+//! Like browsers' parsers (Blink's past 512), it bounds the tree's depth:
+//! inside 128 open elements, an element is added empty where it starts and
+//! its content goes on in the innermost element kept, so the native views
+//! that build and lay the tree out recursively stay within their stack.
 
 use std::borrow::Cow;
 
@@ -159,6 +163,9 @@ const SCOPE: &[&str] =
 const NO_WHITESPACE: &[&str] =
 	&["table", "thead", "tbody", "tfoot", "tr", "colgroup", "select", "ul", "ol", "dl"];
 
+/// Open elements inside which a start tag adds its element empty.
+const MAX_DEPTH: usize = 128;
+
 /// An element still open.
 struct Open {
 	tag:      String,
@@ -176,9 +183,11 @@ struct Tree {
 }
 
 impl Tree {
-	/// The children list nodes go into now.
+	/// The children list nodes go into now: the innermost open element's,
+	/// or past [`MAX_DEPTH`] the innermost kept one's.
 	fn children(&mut self) -> &mut Vec<Node> {
-		match self.stack.last_mut() {
+		let kept = self.stack.len().min(MAX_DEPTH);
+		match self.stack[..kept].last_mut() {
 			Some(open) => &mut open.children,
 			None => &mut self.root,
 		}
@@ -209,9 +218,12 @@ impl Tree {
 		}
 	}
 
-	/// Closes the innermost open element.
+	/// Closes the innermost open element (one past [`MAX_DEPTH`] was added
+	/// when it started).
 	fn pop(&mut self) {
-		if let Some(open) = self.stack.pop() {
+		if let Some(open) = self.stack.pop()
+			&& self.stack.len() < MAX_DEPTH
+		{
 			let node =
 				Node::Element { tag: open.tag, attrs: open.attrs, children: open.children };
 			self.children().push(node);
@@ -294,6 +306,17 @@ impl Tree {
 		}
 		let is_foreign = foreign || lower == "svg" || lower == "math";
 		let tag = if foreign { name.to_owned() } else { lower };
+		if self.stack.len() >= MAX_DEPTH {
+			let node = Node::Element { tag: tag.clone(), attrs, children: Vec::new() };
+			self.children().push(node);
+			self.stack.push(Open {
+				tag,
+				attrs: Vec::new(),
+				children: Vec::new(),
+				foreign: is_foreign,
+			});
+			return;
+		}
 		self
 			.stack
 			.push(Open { tag, attrs, children: Vec::new(), foreign: is_foreign });
@@ -1051,6 +1074,35 @@ mod tests {
 		assert_eq!(
 			show(&parse("<table><tr><td><table><tr><td>in</table>out</table>")),
 			r#"table(tr(td(table(tr(td("in"))) "out")))"#
+		);
+	}
+
+	/// The deepest element nesting in `nodes`.
+	fn depth(nodes: &[Node]) -> usize {
+		nodes
+			.iter()
+			.map(|node| match node {
+				Node::Element { children, .. } => depth(children) + 1,
+				Node::Text(_) => 0,
+			})
+			.max()
+			.unwrap_or(0)
+	}
+
+	#[test]
+	fn nesting_past_the_depth_limit_flattens_in_order() {
+		let html = format!(
+			"{}a<img src=i.png>b<span>c</span>{}after",
+			"<div>".repeat(200),
+			"</div>".repeat(200)
+		);
+		let nodes = parse(&html);
+		assert_eq!(depth(&nodes), MAX_DEPTH + 1, "elements past the limit are empty leaves");
+		assert!(matches!(&nodes[..], [Node::Element { .. }, Node::Text(t)] if t == "after"));
+		assert_eq!(text(&nodes[0]), "abc", "content keeps its order");
+		let img = elements(&nodes, "img");
+		assert!(
+			matches!(img[..], [Node::Element { attrs, .. }] if attrs == &[("src".into(), "i.png".into())])
 		);
 	}
 
