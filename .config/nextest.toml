@@ -10,13 +10,6 @@ fail-fast = false
 # Nothing in the unit/integration tier should take a minute.
 slow-timeout = { period = "60s", terminate-after = 4 }
 
-# Files' per-frame wall-clock budgets must not include preemption by other
-# workspace tests. Reserve the entire scheduler, including when -j is changed;
-# a one-slot group would still compete with tests outside that group.
-[[profile.default.overrides]]
-filter = 'package(stencil-tern) & binary(files_perf)'
-threads-required = "num-test-threads"
-
 [profile.ci]
 failure-output = "immediate-final"
 fail-fast = false
