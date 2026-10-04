@@ -1,6 +1,6 @@
 //! URL schemes and file types the app handles (Electron's
 //! `app.setAsDefaultProtocolClient` and electron-builder's
-//! `protocols` / `fileAssociations`).
+//! `protocols` / `fileAssociations`), and folders the app opens.
 //!
 //! Declared once as [`Associations`], they reach the system two ways:
 //! packaged into the app (the macOS bundle's `Info.plist`, [`info_plist`])
@@ -13,9 +13,18 @@
 //! Opening a registered link or file launches (or reaches) the app:
 //! [`Event::OpenUrl`](crate::Event::OpenUrl) /
 //! [`Event::OpenFiles`](crate::Event::OpenFiles). Where the system passes
-//! them on the command line (Windows, the macOS launcher) it uses
+//! them on the command line (Windows, the macOS launcher, Linux) it uses
 //! [`OPEN_URL_FLAG`] and [`OPEN_FILE_FLAG`]; [`split_launch`] takes them back
 //! out of `argv`.
+//!
+//! [`Associations::folders`] offers the app where the file browser has a
+//! place for it, never as the folders' default: on macOS a Finder service
+//! titled [`folder_action`] and a folder document type (folders dropped on
+//! the Dock icon), on Windows a [`folder_action`] verb on folders and folder
+//! backgrounds (Windows 11 lists it under "Show more options"), on Linux an
+//! "Open With" choice for folders when the desktop already names their
+//! default application (else declaring `inode/directory` would make the app
+//! the one that opens them).
 
 use std::path::PathBuf;
 
@@ -43,6 +52,15 @@ pub struct Associations {
 	pub schemes:    Vec<UrlScheme>,
 	/// File types.
 	pub file_types: Vec<FileType>,
+	/// Whether the app opens folders, as
+	/// [`Event::OpenFiles`](crate::Event::OpenFiles) carrying their paths (see
+	/// the module docs for where it is offered).
+	pub folders:    bool,
+}
+
+/// The title of the action opening a folder with `app`: `Open in <name>`.
+pub fn folder_action(app: &AppIdentity) -> String {
+	format!("Open in {}", app.name)
 }
 
 /// A URL scheme (`example://…`).
@@ -89,7 +107,8 @@ pub enum FileRole {
 ///
 /// The app becomes the default handler of its schemes (file types become "Open
 /// With" choices; making the app their default is the user's call on every
-/// platform). Idempotent; re-registers after the binary moved.
+/// platform; folders get the action the module docs list). Idempotent;
+/// re-registers after the binary moved.
 ///
 /// # Errors
 /// The system refused, or the platform cannot register (the web: schemes
@@ -129,6 +148,16 @@ pub fn is_default_for_scheme(app: &AppIdentity, scheme: &str) -> bool {
 	imp::is_default_for_scheme(app, scheme)
 }
 
+/// Whether [`register`] would leave the desktop entries as they are.
+///
+/// They are in place and the same as it would write now (this executable,
+/// these types, the desktop's folder defaults): a launch need not register
+/// again.
+#[cfg(target_os = "linux")]
+pub fn is_current(app: &AppIdentity, associations: &Associations) -> bool {
+	imp::is_current(app, associations)
+}
+
 /// The `Info.plist` of a macOS bundle for `app`.
 ///
 /// It holds the identity, `version`, the
@@ -136,8 +165,9 @@ pub fn is_default_for_scheme(app: &AppIdentity, scheme: &str) -> bool {
 /// (`CFBundleIconFile`, without `.icns`), `CFBundleURLTypes`,
 /// `CFBundleDocumentTypes`
 /// and `UTExportedTypeDeclarations` for the types with a
-/// [`uti`](FileType::uti), `NSHighResolutionCapable`, `LSMinimumSystemVersion`
-/// 13.0.
+/// [`uti`](FileType::uti), for [`folders`](Associations::folders)
+/// `public.folder` and an `NSServices` entry, `NSHighResolutionCapable`,
+/// `LSMinimumSystemVersion` 13.0.
 pub fn info_plist(
 	app: &AppIdentity,
 	associations: &Associations,

@@ -1,7 +1,8 @@
 # Agent done: an agent's turn ends while focus is in the shell beside it. Its edge closes like an
 # activity ring in --ok, holds and breathes out; its tab's check buds out of the live dot's place,
 # ticks on and stays until the pane is seen. Under the glow (Carly's prompt) the ring takes over
-# from it in sight too. Reduced motion leaves only the check.
+# from it once focus leaves; a turn ending in the focused pane only fades its glow. Reduced motion
+# leaves only the check.
 ready
 split right
 feed "goldens/fixtures/prompt-native.txt"
@@ -17,16 +18,21 @@ motion-at 1600
 shot fx-agent-done-rest
 thaw
 key Meta+[
-carly open
-carly lua "cx.agents:ask('@focused', 'Fix the build'); return 'asked'"
-carly ok
-carly close
+carly tool send_input {"block":"@focused","text":"Fix the build","submit":true}
 surface-play "goldens/fixtures/agent-turn.jsonl" paced
 wait 300
 shot fx-agent-done-glowing
+key Meta+]
 wait 500
 motion-at 400
 shot fx-agent-done-from-glow
+thaw
+key Meta+[
+carly tool send_input {"block":"@focused","text":"Fix the build","submit":true}
+surface-play "goldens/fixtures/agent-turn.jsonl" paced
+wait 800
+motion-at 400
+shot fx-agent-done-in-sight
 thaw
 reduce-motion on
 surface-play "goldens/fixtures/agent-turn.jsonl" paced

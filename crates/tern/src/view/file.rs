@@ -392,9 +392,11 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	Some(opened.id)
 }
 
-/// The file types Tern opens in file blocks: an alternate handler ("Open
-/// With"), never the default, for text, source code, Markdown, images and
-/// SVG.
+/// What Tern opens for the system: files in file blocks, folders in a tab.
+///
+/// An alternate handler ("Open With"), never the default, for text, source
+/// code, Markdown, images and SVG; folders get "Open in Tern"
+/// ([`open_files`]).
 pub fn associations() -> stencil_window::Associations {
 	use stencil_window::{FileRole, FileType};
 	let kind = |name: &str, role: FileRole, extensions: &[&str], mime: &[&str]| FileType {
@@ -438,6 +440,7 @@ pub fn associations() -> stencil_window::Associations {
 			]),
 			kind("Jupyter notebook", FileRole::Editor, &["ipynb"], &["application/x-ipynb+json"]),
 		],
+		folders:    true,
 	}
 }
 

@@ -2345,4 +2345,30 @@ mod tests {
 		assert_eq!(settings.keybinds.get("cmd+d>d"), Some(&one("split_right")));
 		assert!(Keymap::new(&settings, &[]).0.starts(&keys("cmd+d")));
 	}
+
+	#[test]
+	fn zz_probe_shifted_letters() {
+		let mut settings = user(&[
+			("ctrl+a", one("edit.select_all")),
+			("ctrl+left", one("text:\\x1bb")),
+			("ctrl+right", one("text:\\x1bf")),
+			("end", one("scroll_bottom_at_shell")),
+			("home", one("scroll_top_at_shell")),
+			("shift+enter", one("text:\\x1b\\r")),
+		]);
+		settings.keymap_prefix = "ctrl+b".into();
+		for keyboard in [Keyboard::Apple, Keyboard::Swapped] {
+			let (map, errors) = Keymap::on(keyboard, &settings, &[]);
+			eprintln!("{keyboard:?} errors {errors:?}");
+			for c in 'A'..='Z' {
+				let press = us_press(Key::Char(c), Modifiers { shift: true, ..Modifiers::default() });
+				for chord in Shortcut::pressed(&press) {
+					let got = map.get(&[chord.clone()]);
+					if !got.is_empty() || map.starts(&[chord.clone()]) {
+						eprintln!("{keyboard:?} {c} {chord} -> {got:?} starts={}", map.starts(&[chord.clone()]));
+					}
+				}
+			}
+		}
+	}
 }

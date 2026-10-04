@@ -19,6 +19,13 @@
 //! (`SHChangeNotify(SHCNE_ASSOCCHANGED)`). The [`FileRole`](crate::FileRole)
 //! makes no difference: Windows opens both with the `open` verb.
 //!
+//! [Folders](crate::Associations::folders) get the verb `<app id>` under
+//! `Directory\shell` (a folder) and `Directory\Background\shell` (inside an
+//! open one): default value the [`folder_action`], `Icon` the executable's
+//! and `command` `"<exe>" --open-file "%V\."` (the `\.` keeps a drive root's
+//! trailing backslash from escaping the closing quote; the open request
+//! drops the `.`). Windows 11 lists such verbs under "Show more options".
+//!
 //! Every value is recorded before it is first written, under
 //! `HKCU\Software\<app id>\Associations`: the value it replaced
 //! (`Previous`) or that it was absent (`Absent`), what was written
@@ -58,7 +65,9 @@ use windows_sys::Win32::{
 };
 
 use super::menu::wide;
-use crate::{AppIdentity, Associations, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG};
+use crate::{
+	AppIdentity, Associations, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG, associations::folder_action,
+};
 
 /// Where per-user classes live (under `HKEY_CURRENT_USER`).
 const CLASSES: &str = r"Software\Classes";
@@ -359,7 +368,7 @@ pub fn is_default_for_scheme(_app: &AppIdentity, scheme: &str) -> bool {
 			return false;
 		},
 	};
-	let Ok(ours) = command(&exe, OPEN_URL_FLAG) else {
+	let Ok(ours) = command(&exe, OPEN_URL_FLAG, "%1") else {
 		return false;
 	};
 	effective_command(scheme).is_some_and(|command| command.eq_ignore_ascii_case(&ours))
@@ -381,13 +390,22 @@ fn plan(app: &AppIdentity, associations: &Associations, exe: &Path) -> Result<Pl
 		plan.value(
 			&format!(r"{root}\shell\open\command"),
 			"",
-			Raw::sz(&command(exe, OPEN_URL_FLAG)?),
+			Raw::sz(&command(exe, OPEN_URL_FLAG, "%1")?),
 		);
+	}
+	if associations.folders {
+		let open_folder = command(exe, OPEN_FILE_FLAG, r"%V\.")?;
+		for place in [r"Directory\shell", r"Directory\Background\shell"] {
+			let verb = format!(r"{CLASSES}\{place}\{}", app.id);
+			plan.value(&verb, "", Raw::sz(&folder_action(app)));
+			plan.value(&verb, "Icon", Raw::sz(&exe_icon));
+			plan.value(&format!(r"{verb}\command"), "", Raw::sz(&open_folder));
+		}
 	}
 	if associations.file_types.is_empty() {
 		return Ok(plan);
 	}
-	let open_file = command(exe, OPEN_FILE_FLAG)?;
+	let open_file = command(exe, OPEN_FILE_FLAG, "%1")?;
 	let exe_name = exe
 		.file_name()
 		.and_then(|name| name.to_str())
@@ -526,14 +544,14 @@ fn shell_path(path: &Path) -> Result<PathBuf, HostError> {
 	Ok(shell)
 }
 
-/// The shell command opening `%1` with `exe` through `flag`:
-/// `"<exe>" <flag> "%1"`.
-fn command(exe: &Path, flag: &str) -> Result<String, HostError> {
+/// The shell command opening `target` (a placeholder the shell fills in:
+/// `%1`, `%V`) with `exe` through `flag`: `"<exe>" <flag> "<target>"`.
+fn command(exe: &Path, flag: &str, target: &str) -> Result<String, HostError> {
 	let exe = exe
 		.to_str()
 		.filter(|exe| !exe.contains('\0'))
 		.ok_or_else(|| HostError::Failed(format!("unusable executable path {}", exe.display())))?;
-	Ok(format!("{} {flag} {}", quote(exe), quote("%1")))
+	Ok(format!("{} {flag} {}", quote(exe), quote(target)))
 }
 
 /// A `DefaultIcon` value: the first icon of `path` (`"<path>",0`).
@@ -873,11 +891,11 @@ mod tests {
 	fn open_commands_pass_the_link_or_file_after_its_flag() {
 		let exe = Path::new(r"C:\Program Files\Example\example.exe");
 		assert_eq!(
-			command(exe, OPEN_URL_FLAG).unwrap(),
+			command(exe, OPEN_URL_FLAG, "%1").unwrap(),
 			r#""C:\Program Files\Example\example.exe" --open-url "%1""#
 		);
 		assert_eq!(
-			command(exe, OPEN_FILE_FLAG).unwrap(),
+			command(exe, OPEN_FILE_FLAG, "%1").unwrap(),
 			r#""C:\Program Files\Example\example.exe" --open-file "%1""#
 		);
 	}
@@ -909,6 +927,7 @@ mod tests {
 			let associations = Associations {
 				schemes:    vec![UrlScheme { scheme: scheme.to_owned(), name: "x".to_owned() }],
 				file_types: Vec::new(),
+				folders:    false,
 			};
 			assert!(plan(&app(), &associations, Path::new(r"C:\k.exe")).is_err(), "{scheme}");
 		}
@@ -933,6 +952,7 @@ mod tests {
 				uti:        None,
 				icon:       None,
 			}],
+			folders:    true,
 		};
 		let plan = plan(&app(), &associations, Path::new(r"C:\K\example.exe")).unwrap();
 		let value = |path: &str, name: &str| {
@@ -977,6 +997,16 @@ mod tests {
 				.count(),
 			1
 		);
+		// Folders and the inside of an open folder; a drive root's `C:\`
+		// arrives as `C:\\.`, not as `C:"`.
+		for place in [r"Directory\shell", r"Directory\Background\shell"] {
+			let verb = format!(r"Software\Classes\{place}\so.stencil.example");
+			assert_eq!(value(&verb, ""), Some(Raw::sz("Open in Example")));
+			assert_eq!(
+				value(&format!(r"{verb}\command"), ""),
+				Some(Raw::sz(r#""C:\K\example.exe" --open-file "%V\.""#))
+			);
+		}
 		let keys = |prefix: &str| plan.keys.iter().position(|key| key == prefix).unwrap();
 		assert!(keys(r"Software\Classes\example") < keys(r"Software\Classes\example\shell"));
 		assert!(

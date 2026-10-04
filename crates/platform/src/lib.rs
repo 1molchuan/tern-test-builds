@@ -227,6 +227,8 @@ pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
 /// The accessibility tree vocabulary of [`Host::update_accessibility`] and
 /// [`Event::AccessibilityAction`].
 pub use accesskit;
+#[cfg(target_os = "linux")]
+pub use associations::is_current as associations_current;
 pub use associations::{
 	Associations, FileRole, FileType, Launch, OPEN_FILE_FLAG, OPEN_URL_FLAG, UrlScheme, info_plist,
 	is_default_for_scheme, register as register_associations, split_launch,

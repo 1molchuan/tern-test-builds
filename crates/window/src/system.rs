@@ -48,16 +48,23 @@ pub fn set_associations(associations: Associations) -> bool {
 /// The URL schemes and file types from [`set_associations`] (none before).
 pub fn associations() -> &'static Associations {
 	/// What an app without associations handles.
-	static NONE: Associations = Associations { schemes: Vec::new(), file_types: Vec::new() };
+	static NONE: Associations =
+		Associations { schemes: Vec::new(), file_types: Vec::new(), folders: false };
 	ASSOCIATIONS.get().unwrap_or(&NONE)
 }
 
 /// The system events of a launch's open requests: each URL, then the files
-/// (relative paths resolved against `cwd`) as one [`SystemEvent::OpenFiles`].
+/// (relative paths resolved against `cwd`, `.` components and trailing
+/// separators dropped: Windows' folder verb passes `C:\dir\.`) as one
+/// [`SystemEvent::OpenFiles`].
 pub fn opens(urls: Vec<String>, files: Vec<PathBuf>, cwd: &Path) -> Vec<SystemEvent> {
 	let mut events: Vec<SystemEvent> = urls.into_iter().map(SystemEvent::OpenUrl).collect();
 	if !files.is_empty() {
-		events.push(SystemEvent::OpenFiles(files.into_iter().map(|file| cwd.join(file)).collect()));
+		let files = files
+			.into_iter()
+			.map(|file| cwd.join(file).components().collect())
+			.collect();
+		events.push(SystemEvent::OpenFiles(files));
 	}
 	events
 }
@@ -1072,6 +1079,7 @@ impl System {
 					"name": t.name,
 					"extensions": t.extensions,
 				})).collect::<Vec<_>>(),
+				"folders": associations.folders,
 			},
 			"log": self.log,
 		})
@@ -1404,5 +1412,31 @@ mod tests {
 				result: Ok(HapticOutcome::Submitted),
 			}
 		);
+	}
+
+	#[test]
+	fn opened_folders_lose_the_dot_a_folder_verb_appends() {
+		let files = |paths: &[&str], cwd: &str| match opens(
+			Vec::new(),
+			paths.iter().map(PathBuf::from).collect(),
+			Path::new(cwd),
+		)
+		.as_slice()
+		{
+			[SystemEvent::OpenFiles(files)] => files.clone(),
+			other => panic!("{other:?}"),
+		};
+		if cfg!(windows) {
+			assert_eq!(files(&[r"C:\Users\me\.", r"C:\\."], r"D:\"), [
+				PathBuf::from(r"C:\Users\me"),
+				PathBuf::from(r"C:\")
+			]);
+		} else {
+			assert_eq!(files(&["/home/me/.", "src/./a.rs", "../x/"], "/work"), [
+				PathBuf::from("/home/me"),
+				PathBuf::from("/work/src/a.rs"),
+				PathBuf::from("/work/../x"),
+			]);
+		}
 	}
 }

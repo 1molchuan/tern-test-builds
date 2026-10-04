@@ -47,7 +47,9 @@ use objc2_foundation::{
 	ns_string,
 };
 
-use crate::{AppIdentity, Associations, FileType, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG};
+use crate::{
+	AppIdentity, Associations, FileType, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG, plist::FOLDER_UTI,
+};
 
 /// Version written into a launcher's `Info.plist`.
 const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -436,8 +438,8 @@ fn info_strings(bundle: &NSBundle, key: &NSString, fields: &[&NSString]) -> Vec<
 
 /// Whether a bundle declaring URL `schemes` and document types by
 /// `types` (UTIs and extensions) covers `associations`: every scheme, every
-/// defined type's UTI, every other type's extensions (all compared without
-/// case).
+/// defined type's UTI, every other type's extensions, and for folders
+/// [`FOLDER_UTI`] (all compared without case).
 fn declares(schemes: &[String], types: &[String], associations: &Associations) -> bool {
 	let has =
 		|list: &[String], wanted: &str| list.iter().any(|item| item.eq_ignore_ascii_case(wanted));
@@ -450,6 +452,7 @@ fn declares(schemes: &[String], types: &[String], associations: &Associations) -
 		.iter()
 		.all(|scheme| has(schemes, &scheme.scheme))
 		&& associations.file_types.iter().all(covers_type)
+		&& (!associations.folders || has(types, FOLDER_UTI))
 }
 
 /// Writes (or refreshes) the launcher bundle for the running binary and
@@ -782,6 +785,7 @@ mod tests {
 					icon:       None,
 				},
 			],
+			folders:    true,
 		};
 		let strings = |items: &[&str]| {
 			items
@@ -789,8 +793,12 @@ mod tests {
 				.map(|item| (*item).to_owned())
 				.collect::<Vec<_>>()
 		};
-		let types = strings(&["so.stencil.example.workspace", "MD", "markdown"]);
+		let types = strings(&["so.stencil.example.workspace", "MD", "markdown", "public.folder"]);
 		assert!(declares(&strings(&["Example"]), &types, &associations));
+		assert!(
+			!declares(&strings(&["example"]), &types[..3], &associations),
+			"folders declared by public.folder"
+		);
 		assert!(!declares(&strings(&["other"]), &types, &associations));
 		assert!(!declares(
 			&strings(&["example"]),

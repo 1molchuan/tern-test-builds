@@ -18,9 +18,10 @@
 //! Linux: a packaged Tern (a baked commit) runs from wherever its tarball
 //! was extracted and [`integrate`]s itself at each launch, off the UI
 //! thread: it registers its desktop entry, icons and scheme handlers (what
-//! `tern register` does) when the launcher's entry is missing or runs
-//! another executable, and links `~/.local/bin/tern` to itself when nothing
-//! is there or only a link to a path that is gone.
+//! `tern register` does) when the entries are missing or differ from what
+//! this build writes (another executable, other types), and links
+//! `~/.local/bin/tern` to itself when nothing is there or only a link to a
+//! path that is gone.
 //!
 //! Windows: the installer registers Tern's file types (`tern register`),
 //! but updates replace the files in place without it, so a packaged Tern
@@ -30,7 +31,7 @@
 
 #[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
 use std::path::Path;
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
@@ -392,7 +393,7 @@ pub fn integrate() {
 		.name(String::from("tern-integrate"))
 		.spawn(move || {
 			let _span = tracing::debug_span!("desktop_integration").entered();
-			register(&exe);
+			register();
 			if let Some(home) = stencil_platform::user::home() {
 				let at = home.join(".local/bin/tern");
 				if let Err(error) = link(&exe, &at) {
@@ -430,26 +431,17 @@ pub fn integrate() {
 	}
 }
 
-/// Registers the desktop entry, icons and scheme handlers when the
-/// launcher's entry (`<app id>.desktop`) is missing or runs another
-/// executable than `exe`.
+/// Registers the desktop entries, icons and scheme handlers unless the
+/// entries are what this build writes
+/// ([`stencil_platform::associations_current`]).
 #[cfg(target_os = "linux")]
-fn register(exe: &Path) {
+fn register() {
 	let app = stencil_platform::app_identity();
-	let Some(data) = stencil_platform::user::Env::current().data_home() else {
-		return;
-	};
-	let entry = data
-		.join("applications")
-		.join(format!("{}.desktop", app.id));
-	let current = fs::read_to_string(&entry)
-		.ok()
-		.and_then(|text| entry_exe(&text));
-	if current.as_deref() == Some(exe) {
+	let associations = stencil_window::associations();
+	if stencil_platform::associations_current(app, associations) {
 		return;
 	}
-	if let Err(error) = stencil_platform::register_associations(app, stencil_window::associations())
-	{
+	if let Err(error) = stencil_platform::register_associations(app, associations) {
 		tracing::warn!(error = %error, "cannot register with the desktop");
 	}
 }
@@ -503,34 +495,6 @@ fn link_action(link: &Path) -> Link {
 		},
 		_ => Link::Keep,
 	}
-}
-
-/// The executable a desktop entry's `Exec` runs: its first argument,
-/// unquoted and unescaped as the desktop entry specification says.
-#[cfg(any(target_os = "linux", test))]
-fn entry_exe(entry: &str) -> Option<PathBuf> {
-	let exec = entry
-		.lines()
-		.find_map(|line| line.strip_prefix("Exec="))?
-		.trim_start();
-	let Some(quoted) = exec.strip_prefix('"') else {
-		let program = exec.split_whitespace().next()?;
-		return Some(PathBuf::from(program.replace("%%", "%")));
-	};
-	let mut program = String::new();
-	let mut chars = quoted.chars();
-	loop {
-		match chars.next()? {
-			'"' => break,
-			'\\' => program.push(chars.next()?),
-			'%' => {
-				chars.next().filter(|c| *c == '%')?;
-				program.push('%');
-			},
-			c => program.push(c),
-		}
-	}
-	Some(PathBuf::from(program))
 }
 
 #[cfg(test)]
@@ -668,15 +632,5 @@ mod tests {
 		);
 		std::fs::write(other.join("tern"), "another tern").expect("on PATH");
 		assert_eq!(order(&format!("{path}:{}", other.display())), None, "tern runs already");
-	}
-
-	#[test]
-	fn desktop_entries_name_their_executable() {
-		let entry = "[Desktop Entry]\nType=Application\nName=Tern\nExec=\"/home/me/tern \\\"x\\\" \
-		             100%%/tern\" --open-file %f\n";
-		assert_eq!(entry_exe(entry), Some(PathBuf::from("/home/me/tern \"x\" 100%/tern")));
-		assert_eq!(entry_exe("Exec=/opt/tern/tern %u\n"), Some(PathBuf::from("/opt/tern/tern")));
-		assert_eq!(entry_exe("[Desktop Entry]\nName=Tern\n"), None);
-		assert_eq!(entry_exe("Exec=\"/unterminated\n"), None);
 	}
 }

@@ -4,7 +4,15 @@
 
 use std::fmt::Write;
 
-use crate::{AppIdentity, Associations, FileRole};
+use crate::{AppIdentity, Associations, FileRole, associations::folder_action};
+
+/// The folder type a bundle opens for [`Associations::folders`]: plain
+/// folders and volumes, not packages such as apps.
+pub const FOLDER_UTI: &str = "public.folder";
+
+/// The `NSMessage` of the folders' Finder service: the services provider's
+/// `openFolders:userData:error:` (`mac::app_events`).
+const FOLDER_MESSAGE: &str = "openFolders";
 
 /// See [`crate::info_plist`].
 pub fn info_plist(
@@ -53,7 +61,7 @@ pub fn info_plist(
 		}
 		line(&mut out, 1, "</array>");
 	}
-	if !associations.file_types.is_empty() {
+	if !associations.file_types.is_empty() || associations.folders {
 		line(&mut out, 1, "<key>CFBundleDocumentTypes</key>");
 		line(&mut out, 1, "<array>");
 		for kind in &associations.file_types {
@@ -91,6 +99,34 @@ pub fn info_plist(
 			}
 			line(&mut out, 2, "</dict>");
 		}
+		if associations.folders {
+			// Folders dropped on the Dock icon; Finder keeps opening them.
+			line(&mut out, 2, "<dict>");
+			entry(&mut out, 3, "CFBundleTypeName", "Folder");
+			entry(&mut out, 3, "CFBundleTypeRole", "Viewer");
+			entry(&mut out, 3, "LSHandlerRank", "Alternate");
+			strings(&mut out, 3, "LSItemContentTypes", [FOLDER_UTI]);
+			line(&mut out, 2, "</dict>");
+		}
+		line(&mut out, 1, "</array>");
+	}
+	if associations.folders {
+		// Finder's Services (Quick Actions) menu for selected folders; a
+		// required context, even an empty one, has it shown without the user
+		// enabling it first.
+		line(&mut out, 1, "<key>NSServices</key>");
+		line(&mut out, 1, "<array>");
+		line(&mut out, 2, "<dict>");
+		line(&mut out, 3, "<key>NSMenuItem</key>");
+		line(&mut out, 3, "<dict>");
+		entry(&mut out, 4, "default", &folder_action(app));
+		line(&mut out, 3, "</dict>");
+		entry(&mut out, 3, "NSMessage", FOLDER_MESSAGE);
+		entry(&mut out, 3, "NSPortName", &app.name);
+		line(&mut out, 3, "<key>NSRequiredContext</key>");
+		line(&mut out, 3, "<dict/>");
+		strings(&mut out, 3, "NSSendFileTypes", [FOLDER_UTI]);
+		line(&mut out, 2, "</dict>");
 		line(&mut out, 1, "</array>");
 	}
 	let exported: Vec<_> = associations
@@ -227,6 +263,7 @@ mod tests {
 					icon:       None,
 				},
 			],
+			folders:    false,
 		};
 		let plist = info_plist(&app(), &associations, "example", "0.1.0", Some("Example"));
 		assert!(plist.contains("<key>CFBundleIconFile</key>\n\t<string>Example</string>"));
@@ -253,11 +290,32 @@ mod tests {
 	}
 
 	#[test]
+	fn folders_are_an_alternate_document_type_and_a_finder_service() {
+		let associations = Associations { folders: true, ..Associations::default() };
+		let plist = info_plist(&app(), &associations, "example", "1", None);
+		assert!(plist.contains(concat!(
+			"\t\t\t<key>LSHandlerRank</key>\n\t\t\t<string>Alternate</string>\n",
+			"\t\t\t<key>LSItemContentTypes</key>\n\t\t\t<array>\n",
+			"\t\t\t\t<string>public.folder</string>\n"
+		)));
+		assert!(
+			plist.contains("<key>default</key>\n\t\t\t\t<string>Open in Example &amp; Co</string>")
+		);
+		assert!(plist.contains("<key>NSMessage</key>\n\t\t\t<string>openFolders</string>"));
+		assert!(plist.contains("<key>NSRequiredContext</key>\n\t\t\t<dict/>"));
+		assert!(plist.contains(
+			"<key>NSSendFileTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>public.folder</string>"
+		));
+		assert!(!plist.contains("UTExportedTypeDeclarations"));
+	}
+
+	#[test]
 	fn nothing_to_declare_leaves_the_keys_out() {
 		let plist = info_plist(&app(), &Associations::default(), "example", "1", None);
 		assert!(!plist.contains("CFBundleIconFile"));
 		assert!(!plist.contains("CFBundleURLTypes"));
 		assert!(!plist.contains("CFBundleDocumentTypes"));
 		assert!(!plist.contains("UTExportedTypeDeclarations"));
+		assert!(!plist.contains("NSServices"));
 	}
 }

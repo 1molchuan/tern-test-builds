@@ -357,10 +357,10 @@ html.tn-status .tn-head .tn-git {
 	}
 }
 
-/* an agent finished its turn (session.rs `Pane::turns`, stage.rs `finish`) under the glow, or where the user wasn't
-   looking: its edge closes like an activity ring, --ok light drawing round the body in .8s on --out behind a bright
-   head, then the closed ring holds and breathes out by 1.5s (stage.rs `FINISH_MS`). The tab keeps a check until the
-   pane is seen (shell.css `.tn-alert.agent-done`); reduced motion leaves only the check. */
+/* an agent finished its turn (session.rs `Pane::turns`, stage.rs `finish`) where the user wasn't looking (never the
+   focused pane of the focused window): its edge closes like an activity ring, --ok light drawing round the body in .8s
+   on --out behind a bright head, then the closed ring holds and breathes out by 1.5s (stage.rs `FINISH_MS`). The tab
+   keeps a check until the pane is seen (shell.css `.tn-alert.agent-done`); reduced motion leaves only the check. */
 .tn-pane.finished .tn-glow {
 	--tn-done-tail: rgb(from var(--ok) r g b/55%);
 	--tn-done-head: color-mix(in oklab, var(--ok), white 35%);

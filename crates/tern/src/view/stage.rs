@@ -1369,12 +1369,12 @@ pub fn sync(app: &mut Tern) {
 			.as_ref()
 			.is_some_and(|t| view.surfaces.live(t).is_some());
 		sync_progress(ui, view, pane.progress.filter(|_| !own));
-		// An agent's turn that ended under the glow, or where the user
-		// wasn't looking (not the focused pane of the focused window),
-		// closes its edge ring; a new turn under the glow ends it.
+		// An agent's turn that ended where the user wasn't looking (not the
+		// focused pane of the focused window) closes its edge ring; in sight,
+		// the glow just fades. A new turn under the glow ends the ring.
 		if pane.turns != view.turns {
 			view.turns = pane.turns;
-			if ui.has_class(view.root, "working") || !(on && window_focused) {
+			if !(on && window_focused) {
 				finish(ui, view);
 			}
 		} else if pane.carly_working() {

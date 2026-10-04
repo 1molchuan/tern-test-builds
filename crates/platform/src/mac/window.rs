@@ -153,7 +153,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
 	menu::install_standard(mtm);
 	crate::launch_mark("menus");
-	app_events::install();
+	app_events::install(mtm);
 	system::install(mtm);
 	let delegate = AppDelegate::new(mtm, options, app);
 	ns_app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));

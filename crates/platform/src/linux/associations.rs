@@ -5,6 +5,13 @@
 //! [`OPEN_FILE_FLAG`]; `xdg-mime` makes it the default for each scheme, and
 //! `update-desktop-database` refreshes the handler cache when present.
 //!
+//! [Folders](crate::Associations::folders) add [`FOLDER_MIME`] to the file
+//! entry, which file managers list under "Open With", but only while the
+//! desktop names the default application for folders
+//! ([`folders_have_default`]): with none named, the first entry declaring them
+//! opens every folder (`xdg-open`, a browser's "Show in folder"), and the
+//! user's entries come first.
+//!
 //! The app's icon goes into the user's `hicolor` theme under the app id,
 //! which the entries name as `Icon=` (and `StartupWMClass=`, the Wayland
 //! app id, so docks match windows to the entry).
@@ -14,7 +21,10 @@ use std::{
 	process::{Command, Stdio},
 };
 
-use crate::{AppIdentity, Associations, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG};
+use crate::{AppIdentity, Associations, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG, user::Env};
+
+/// The media type of folders.
+const FOLDER_MIME: &str = "inode/directory";
 
 /// Sizes of the `hicolor` theme's fixed-size app icon directories the
 /// app's PNGs fill.
@@ -176,35 +186,136 @@ fn tool(program: &str, args: &[&str]) -> Result<(), HostError> {
 	}
 }
 
+/// The desktop entries [`register`] writes for `associations` run from this
+/// executable, as (file name, contents): the URL entry for schemes, the file
+/// entry for file types and folders.
+fn written(
+	app: &AppIdentity,
+	associations: &Associations,
+) -> Result<Vec<(String, String)>, HostError> {
+	let exe = std::env::current_exe().map_err(|err| HostError::Failed(err.to_string()))?;
+	let exe = quoted(&exe.to_string_lossy());
+	let [url_entry, file_entry] = entries(app);
+	let mut written = Vec::new();
+	if !associations.schemes.is_empty() {
+		let mimes: String = associations
+			.schemes
+			.iter()
+			.flat_map(|s| ["x-scheme-handler/", s.scheme.as_str(), ";"])
+			.collect();
+		let entry = desktop_entry(app, &format!("{exe} {OPEN_URL_FLAG} %u"), &mimes, true);
+		written.push((url_entry, entry));
+	}
+	let folders = associations.folders && folders_have_default(Env::current());
+	if !associations.file_types.is_empty() || folders {
+		let mimes: String = associations
+			.file_types
+			.iter()
+			.flat_map(|t| t.mime_types.iter().map(String::as_str))
+			.chain(folders.then_some(FOLDER_MIME))
+			.flat_map(|mime| [mime, ";"])
+			.collect();
+		let entry = desktop_entry(app, &format!("{exe} {OPEN_FILE_FLAG} %f"), &mimes, false);
+		written.push((file_entry, entry));
+	}
+	Ok(written)
+}
+
+/// Whether the desktop names the application that opens folders: a
+/// `[Default Applications]` entry for [`FOLDER_MIME`] naming an installed
+/// desktop entry, in any `mimeapps.list` (or legacy `defaults.list`) of the
+/// configuration and data directories, desktop-specific ones
+/// (`<desktop>-mimeapps.list`) included.
+fn folders_have_default(env: Env) -> bool {
+	let dirs = |var: &str, default: &str| -> Vec<PathBuf> {
+		let list = env.var(var).unwrap_or_else(|| default.into());
+		std::env::split_paths(&list)
+			.filter(|dir| dir.is_absolute())
+			.collect()
+	};
+	let data: Vec<PathBuf> = env
+		.data_home()
+		.into_iter()
+		.chain(dirs("XDG_DATA_DIRS", "/usr/local/share:/usr/share"))
+		.map(|dir| dir.join("applications"))
+		.collect();
+	let config_home = env
+		.path("XDG_CONFIG_HOME")
+		.filter(|dir| dir.is_absolute())
+		.or_else(|| env.home().map(|home| home.join(".config")));
+	let desktops: Vec<String> = env
+		.var("XDG_CURRENT_DESKTOP")
+		.map(|names| {
+			names
+				.to_string_lossy()
+				.split(':')
+				.map(str::to_lowercase)
+				.collect()
+		})
+		.unwrap_or_default();
+	let lists = config_home
+		.into_iter()
+		.chain(dirs("XDG_CONFIG_DIRS", "/etc/xdg"))
+		.chain(data.iter().cloned())
+		.flat_map(|dir| {
+			desktops
+				.iter()
+				.map(|desktop| format!("{desktop}-mimeapps.list"))
+				.chain(["mimeapps.list".to_owned(), "defaults.list".to_owned()])
+				.map(move |name| dir.join(name))
+				.collect::<Vec<_>>()
+		});
+	let installed = |id: &str| data.iter().any(|dir| dir.join(id).is_file());
+	lists
+		.filter_map(|list| std::fs::read_to_string(list).ok())
+		.any(|text| defaults(&text, FOLDER_MIME).into_iter().any(installed))
+}
+
+/// The desktop entry ids `text` (a `mimeapps.list`) names as `mime`'s
+/// default applications, in order.
+fn defaults<'a>(text: &'a str, mime: &str) -> Vec<&'a str> {
+	let mut section = "";
+	for line in text.lines().map(str::trim) {
+		if let Some(name) = line
+			.strip_prefix('[')
+			.and_then(|line| line.strip_suffix(']'))
+		{
+			section = name;
+		} else if section == "Default Applications"
+			&& let Some((key, ids)) = line.split_once('=')
+			&& key.trim() == mime
+		{
+			return ids
+				.split(';')
+				.map(str::trim)
+				.filter(|id| !id.is_empty())
+				.collect();
+		}
+	}
+	Vec::new()
+}
+
+/// See [`crate::associations::is_current`]: every desktop entry
+/// [`register`] would write is there with the same contents.
+pub fn is_current(app: &AppIdentity, associations: &Associations) -> bool {
+	let (Ok(dir), Ok(written)) = (applications(), written(app, associations)) else {
+		return false;
+	};
+	written
+		.iter()
+		.all(|(name, entry)| std::fs::read_to_string(dir.join(name)).is_ok_and(|text| text == *entry))
+}
+
 /// Installs the app's icon, writes its desktop entries and makes it the
 /// default handler of its schemes.
 pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	install_icons(app)?;
 	let dir = applications()?;
 	std::fs::create_dir_all(&dir).map_err(|err| HostError::Failed(err.to_string()))?;
-	let exe = std::env::current_exe().map_err(|err| HostError::Failed(err.to_string()))?;
-	let exe = quoted(&exe.to_string_lossy());
-	let [url_entry, file_entry] = entries(app);
-	let write = |name: &str, contents: String| {
-		std::fs::write(dir.join(name), contents).map_err(|err| HostError::Failed(err.to_string()))
-	};
-	if !associations.schemes.is_empty() {
-		let mimes: String = associations
-			.schemes
-			.iter()
-			.map(|s| format!("x-scheme-handler/{};", s.scheme))
-			.collect();
-		write(&url_entry, desktop_entry(app, &format!("{exe} {OPEN_URL_FLAG} %u"), &mimes, true))?;
+	for (name, entry) in written(app, associations)? {
+		std::fs::write(dir.join(name), entry).map_err(|err| HostError::Failed(err.to_string()))?;
 	}
-	if !associations.file_types.is_empty() {
-		let mimes: String = associations
-			.file_types
-			.iter()
-			.flat_map(|t| t.mime_types.iter())
-			.map(|m| format!("{m};"))
-			.collect();
-		write(&file_entry, desktop_entry(app, &format!("{exe} {OPEN_FILE_FLAG} %f"), &mimes, false))?;
-	}
+	let [url_entry, _] = entries(app);
 	for scheme in &associations.schemes {
 		tool("xdg-mime", &["default", &url_entry, &format!("x-scheme-handler/{}", scheme.scheme)])?;
 	}
@@ -271,5 +382,45 @@ mod tests {
 		assert!(!entry.contains("Icon="), "{entry}");
 		assert!(!entry.contains("NoDisplay"), "{entry}");
 		assert!(entry.contains("\nStartupWMClass=so.stencil.tern\n"), "{entry}");
+	}
+
+	#[test]
+	fn folders_count_as_defaulted_only_by_an_installed_named_entry() {
+		let tmp = std::env::temp_dir().join(format!("stencil-mimeapps-{}", std::process::id()));
+		let (config, data) = (tmp.join("config"), tmp.join("data"));
+		std::fs::create_dir_all(data.join("applications")).expect("data");
+		let vars = |key: &str| -> Option<std::ffi::OsString> {
+			match key {
+				"HOME" => Some(tmp.join("home").into()),
+				"XDG_CONFIG_HOME" => Some(config.clone().into()),
+				"XDG_CONFIG_DIRS" => Some(tmp.join("etc").into()),
+				"XDG_DATA_HOME" => Some(tmp.join("home-data").into()),
+				"XDG_DATA_DIRS" => Some(data.clone().into()),
+				"XDG_CURRENT_DESKTOP" => Some("ubuntu:GNOME".into()),
+				_ => None,
+			}
+		};
+		let env = Env::new(&vars);
+		assert!(!folders_have_default(env), "nothing names a default");
+		let list = data.join("applications/gnome-mimeapps.list");
+		std::fs::write(
+			&list,
+			"[Added Associations]\ninode/directory=files.desktop;\n[Default \
+			 Applications]\ntext/plain=edit.desktop\ninode/directory = gone.desktop; files.desktop;\n",
+		)
+		.expect("list");
+		assert!(!folders_have_default(env), "neither named entry is installed");
+		std::fs::write(data.join("applications/files.desktop"), "[Desktop Entry]\n").expect("entry");
+		assert!(folders_have_default(env), "the desktop's own list names an installed one");
+		std::fs::remove_file(&list).expect("rm");
+		std::fs::create_dir_all(&config).expect("config");
+		std::fs::write(
+			config.join("mimeapps.list"),
+			"[Added Associations]\ninode/directory=files.desktop;\n",
+		)
+		.expect("added only");
+		let added_only = folders_have_default(env);
+		std::fs::remove_dir_all(&tmp).expect("cleanup");
+		assert!(!added_only, "an added association is no default");
 	}
 }

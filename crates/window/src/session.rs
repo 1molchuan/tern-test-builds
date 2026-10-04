@@ -2495,6 +2495,7 @@ mod tests {
 				name:   "Launcher link".to_owned(),
 			}],
 			file_types: Vec::new(),
+			folders:    false,
 		});
 		let mut session = launcher(&[]);
 		session.control("click .register").0.expect("registers");

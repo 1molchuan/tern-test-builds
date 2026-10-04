@@ -295,6 +295,39 @@ fn spaces_typed_at_a_heading_end_stay() {
 }
 
 #[test]
+fn zz_probe_spaces() {
+	let cases: &[(&str, &str)] = &[
+		("First paragraph.\n", "First paragraph."),
+		("First paragraph.\n", "First"),
+		("# Title\n", "# Title"),
+		("- item one\n", "- item one"),
+		("> quoted\n", "> quoted"),
+		("| a | b |\n| --- | --- |\n| cell | x |\n", "| cell"),
+		("Some **bold** text\n", "Some **bold**"),
+	];
+	for &(text, after) in cases {
+		let mut app = app(text);
+		frame(&mut app, 0.0);
+		let ed = app.ed.as_mut().expect("mounted");
+		let at = text.find(after).unwrap() + after.len();
+		ed.sel = Selection::caret(at);
+		let mut now = 16.0;
+		let mut xs = Vec::new();
+		let ed = app.ed.as_mut().expect("mounted");
+		xs.push(ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.x));
+		for ch in [" ", " ", "x", " "] {
+			let ed = app.ed.as_mut().expect("mounted");
+			ed.type_text(&mut app.ui, &mut app.doc, ch);
+			frame(&mut app, now);
+			now += 16.0;
+			let ed = app.ed.as_mut().expect("mounted");
+			xs.push(ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.x));
+		}
+		eprintln!("{after:?}: {xs:?} -> {:?}", &*app.doc.text.text(0..app.doc.text.len()));
+	}
+}
+
+#[test]
 fn a_click_past_a_line_end_lands_at_that_line_end() {
 	let text = "# Title\n\nFirst paragraph.\n\n1. Numbered\n2. Lists\n   1. nested and \
 	            numbered\n\n> Quoted line.\n\n```rust\nfn main() {}\n```\n\nLast.\n";
@@ -408,5 +441,76 @@ fn goto_lands_on_a_visible_stop_anywhere() {
 		let ed = app.ed.as_mut().expect("mounted");
 		let a = ed.anchor(&mut app.ui);
 		assert_eq!(a.offset, head, "the ⌘E anchor is the caret");
+	}
+}
+
+#[test]
+fn zz_probe_enter() {
+	let long = corpus(200 << 10);
+	let short = corpus(4 << 10);
+	let cases: &[(&str, &str)] = &[
+		("para end", "Paragraph 1801 with **bold**, *emphasis*, `code`, a [link](https://example.com/1801) and more words to wrap across the column width."),
+		("mid para", "Paragraph 1801 with **bold**"),
+		("list end", "- item two with ~~strike~~"),
+		("heading end", "## Section 1800"),
+		("quote end", "for two lines."),
+		("ordered end", "3. third"),
+		("table", "| a1804 "),
+		("math", "escape \\* here."),
+	];
+	for (label, text) in [("long", &long), ("short", &short)] {
+		for &(name, needle) in cases {
+			let needle = if label == "short" {
+				needle.replace("1801", "10").replace("1800", "9").replace("1804", "13")
+			} else {
+				needle.to_owned()
+			};
+			let Some(pos) = text.find(&needle) else {
+				eprintln!("{label} {name}: not found");
+				continue;
+			};
+			let at = pos + needle.len();
+			let mut app = app(text);
+			frame(&mut app, 0.0);
+			let root = app.ed.as_ref().unwrap().root();
+			let ed = app.ed.as_mut().expect("mounted");
+			ed.goto(&mut app.ui, &app.doc, at);
+			let mut now = 16.0;
+			for _ in 0..3 {
+				frame(&mut app, now);
+				now += 16.0;
+			}
+			let view = app.ui.rect(root);
+			let ed = app.ed.as_mut().expect("mounted");
+			let s0 = app.ui.node(root).scroll[1];
+			let c0 = ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.y - view.y);
+			for k in 0..2 {
+				let ed = app.ed.as_mut().expect("mounted");
+				let did = ed.edit(&mut app.ui, &mut app.doc, super::ops::block::split);
+				let s1 = app.ui.node(root).scroll[1];
+				let c1 = ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.y - view.y);
+				let mut trace = Vec::new();
+				for _ in 0..5 {
+					frame(&mut app, now);
+					now += 16.0;
+					let ed = app.ed.as_mut().expect("mounted");
+					let s = app.ui.node(root).scroll[1];
+					let c = ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.y - view.y);
+					let o = ed.overlay.borrow().caret.map(|r| r.y + app.ui.rect(ed.col).y - view.y);
+					trace.push((s, c, o));
+				}
+				eprintln!(
+					"{label} {name} enter#{k} ok={} s0={s0} c0={c0:?} commit: s={s1} c={c1:?} frames: {trace:?}",
+					matches!(did, Did::Edited(_))
+				);
+			}
+			let ed = app.ed.as_mut().expect("mounted");
+			ed.type_text(&mut app.ui, &mut app.doc, "x");
+			frame(&mut app, now);
+			let ed = app.ed.as_mut().expect("mounted");
+			let s = app.ui.node(root).scroll[1];
+			let c = ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.y - view.y);
+			eprintln!("{label} {name} typed: s={s} c={c:?}");
+		}
 	}
 }
