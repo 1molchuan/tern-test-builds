@@ -9,8 +9,10 @@
 //! page sealed while it is full packs in place, on the thread feeding the
 //! screen, so output arriving faster than the packers keep up shares their
 //! work instead of piling up unpacked lines or sleeping until a packer wakes
-//! (Kanal's waits yield the thread, which macOS deprioritizes). Without
-//! threads (wasm32), or without a packer thread, pages pack in place.
+//! (a waiting thread yields, which macOS deprioritizes). An idle packer spins
+//! briefly before it sleeps ([`Queue`]), so streaming output does not pay
+//! for waking one every page. Without threads (wasm32), or without a packer
+//! thread, pages pack in place.
 //!
 //! The packer hands the packed lines' cell buffers back ([`Packed::poll`])
 //! blanked, for the screen to take as rows scroll in instead of allocating.
@@ -22,8 +24,13 @@
 use std::cell::OnceCell;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-	sync::{Arc, LazyLock},
+	collections::VecDeque,
+	sync::{
+		Arc, LazyLock,
+		atomic::{AtomicUsize, Ordering},
+	},
 	thread,
+	time::{Duration, Instant},
 };
 
 use kanal::Receiver;
@@ -155,8 +162,119 @@ impl Clone for Packed {
 /// Shared queue and completion boundary, including pages already evicted.
 #[cfg(not(target_arch = "wasm32"))]
 struct Pool {
-	sender:   kanal::Sender<Job>,
+	queue:    Arc<Queue<Job>>,
 	progress: Arc<Progress>,
+}
+
+/// How long a packer that ran out of jobs looks for the next one before it
+/// sleeps: about the time a screen takes to fill a page while output streams,
+/// so a stream of pages wakes no thread.
+#[cfg(not(target_arch = "wasm32"))]
+const SPIN: Duration = Duration::from_micros(100);
+
+/// The packers' bounded job queue.
+///
+/// Waking a sleeping thread costs the screen's thread a system call, which
+/// for one page every few microseconds of streaming output came to several
+/// percent of its time. So one idle packer at a time spins for [`SPIN`]
+/// first, and [`Queue::try_push`] wakes a sleeping one only when more jobs
+/// wait than packers spin.
+#[cfg(not(target_arch = "wasm32"))]
+struct Queue<T> {
+	state:    Mutex<QueueState<T>>,
+	ready:    Condvar,
+	/// Jobs waiting, for the spinning packer to watch without the lock.
+	queued:   AtomicUsize,
+	/// Jobs waiting at most; pushing one more fails.
+	capacity: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct QueueState<T> {
+	jobs:     VecDeque<T>,
+	/// Packers waiting on `ready`.
+	sleeping: usize,
+	/// Whether a packer spins.
+	spinning: bool,
+	/// No more jobs come: waiting packers return.
+	#[cfg(test)]
+	closed:   bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<T> Queue<T> {
+	fn new(capacity: usize) -> Self {
+		Self {
+			state: Mutex::new(QueueState {
+				jobs:                VecDeque::with_capacity(capacity),
+				sleeping:            0,
+				spinning:            false,
+				#[cfg(test)]
+				closed:              false,
+			}),
+			ready: Condvar::new(),
+			queued: AtomicUsize::new(0),
+			capacity,
+		}
+	}
+
+	/// Queues `job`, or gives it back when the queue is full.
+	fn try_push(&self, job: T) -> Result<(), T> {
+		let mut state = self.state.lock();
+		if state.jobs.len() >= self.capacity {
+			return Err(job);
+		}
+		state.jobs.push_back(job);
+		self.queued.store(state.jobs.len(), Ordering::Relaxed);
+		let wake = state.sleeping > 0 && state.jobs.len() > usize::from(state.spinning);
+		drop(state);
+		if wake {
+			self.ready.notify_one();
+		}
+		Ok(())
+	}
+
+	/// The next job, waiting for one (spinning first when no other packer
+	/// does); `None` once the queue is closed.
+	fn pop(&self) -> Option<T> {
+		let mut state = self.state.lock();
+		let mut spun = false;
+		loop {
+			if let Some(job) = state.jobs.pop_front() {
+				self.queued.store(state.jobs.len(), Ordering::Relaxed);
+				return Some(job);
+			}
+			#[cfg(test)]
+			if state.closed {
+				return None;
+			}
+			if !spun && !state.spinning {
+				state.spinning = true;
+				drop(state);
+				let deadline = Instant::now() + SPIN;
+				while self.queued.load(Ordering::Relaxed) == 0 && Instant::now() < deadline {
+					for _ in 0..32 {
+						std::hint::spin_loop();
+					}
+				}
+				state = self.state.lock();
+				state.spinning = false;
+				spun = true;
+				continue;
+			}
+			state.sleeping += 1;
+			self.ready.wait(&mut state);
+			state.sleeping -= 1;
+			spun = false;
+		}
+	}
+
+	/// Ends the queue: packers return once it is empty.
+	#[cfg(test)]
+	fn close(&self) {
+		self.state.lock().closed = true;
+		self.ready.notify_all();
+	}
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -206,9 +324,9 @@ struct Job {
 #[cfg(not(target_arch = "wasm32"))]
 static PACKER: LazyLock<Option<Pool>> = LazyLock::new(|| {
 	let packers = thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, PACKERS));
-	let (jobs, queue) = kanal::bounded::<Job>(BACKLOG * packers);
+	let queue = Arc::new(Queue::new(BACKLOG * packers));
 	let spawn = |_| {
-		let queue = queue.clone();
+		let queue = Arc::clone(&queue);
 		thread::Builder::new()
 			.name(String::from("stencil-term packer"))
 			.spawn(move || {
@@ -240,13 +358,13 @@ static PACKER: LazyLock<Option<Pool>> = LazyLock::new(|| {
 	};
 	// Every packer spawns (no short-circuit); any one is enough.
 	let spawned = (0..packers).map(spawn).filter(|&ok| ok).count();
-	(spawned > 0).then(|| Pool { sender: jobs, progress: Arc::new(Progress::default()) })
+	(spawned > 0).then(|| Pool { queue, progress: Arc::new(Progress::default()) })
 });
 
 /// Takes jobs off the shared queue until it closes.
 #[cfg(not(target_arch = "wasm32"))]
-fn work<T>(queue: &Receiver<T>, mut process: impl FnMut(T)) {
-	while let Ok(job) = queue.recv() {
+fn work<T>(queue: &Queue<T>, mut process: impl FnMut(T)) {
+	while let Some(job) = queue.pop() {
 		process(job);
 	}
 }
@@ -269,14 +387,14 @@ fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
 	};
 	let (answer, receiver) = kanal::bounded(1);
 	let completion = packer.progress.begin();
-	let mut job = Some(Job { lines, answer, completion });
-	if packer.sender.try_send_option(&mut job) == Ok(true) {
-		return Ok(receiver);
+	match packer.queue.try_push(Job { lines, answer, completion }) {
+		Ok(()) => Ok(receiver),
+		Err(Job { lines, answer, completion }) => {
+			drop(answer);
+			drop(completion);
+			Err(lines)
+		},
 	}
-	let Job { lines, answer, completion } = job.take().expect("an unsent job");
-	drop(answer);
-	drop(completion);
-	Err(lines)
 }
 
 /// No threads: the page packs in place.
@@ -287,19 +405,16 @@ fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-	use std::time::Duration;
-
 	use super::*;
 	use crate::cell::Color;
 
 	#[test]
 	fn workers_take_jobs_while_another_job_is_running() {
-		let (sender, receiver) = kanal::unbounded::<Receiver<()>>();
-		let queue = receiver;
+		let queue = Arc::new(Queue::<Receiver<()>>::new(4));
 		let (started, running) = kanal::unbounded();
 		let workers: Vec<_> = (0..2)
 			.map(|_| {
-				let queue = queue.clone();
+				let queue = Arc::clone(&queue);
 				let started = started.clone();
 				thread::spawn(move || {
 					work(&queue, |release| {
@@ -311,17 +426,29 @@ mod tests {
 			.collect();
 		let (release_a, job_a) = kanal::unbounded();
 		let (release_b, job_b) = kanal::unbounded();
-		sender.send(job_a).expect("workers");
-		sender.send(job_b).expect("workers");
+		// Apart, so the second job finds one packer busy and the other one
+		// spinning or asleep, and together.
+		assert!(queue.try_push(job_a).is_ok());
+		thread::sleep(Duration::from_millis(1));
+		assert!(queue.try_push(job_b).is_ok());
 		let first = running.recv_timeout(Duration::from_secs(5));
 		let second = running.recv_timeout(Duration::from_secs(5));
 		let _ = release_a.send(());
 		let _ = release_b.send(());
-		drop(sender);
+		let (release_c, job_c) = kanal::unbounded();
+		let (release_d, job_d) = kanal::unbounded();
+		assert!(queue.try_push(job_c).is_ok());
+		assert!(queue.try_push(job_d).is_ok());
+		let third = running.recv_timeout(Duration::from_secs(5));
+		let fourth = running.recv_timeout(Duration::from_secs(5));
+		let _ = release_c.send(());
+		let _ = release_d.send(());
+		queue.close();
 		for worker in workers {
 			worker.join().expect("worker");
 		}
 		assert!(first.is_ok() && second.is_ok(), "both jobs must start before release");
+		assert!(third.is_ok() && fourth.is_ok(), "both jobs must start before release");
 	}
 
 	#[test]
@@ -376,18 +503,21 @@ mod tests {
 	#[test]
 	fn completion_waits_for_discarded_results_and_failed_sends() {
 		let progress = Arc::new(Progress::default());
-		let (sender, queue) = kanal::bounded::<Job>(1);
-		let pool = Pool { sender, progress: Arc::clone(&progress) };
+		let queue = Arc::new(Queue::new(1));
+		let pool = Pool { queue: Arc::clone(&queue), progress: Arc::clone(&progress) };
 		let (answer, result) = kanal::bounded(1);
 		drop(result);
-		pool
-			.sender
-			.send(Job { lines: Vec::new(), answer, completion: progress.begin() })
-			.unwrap_or_else(|_| panic!("queue open"));
+		assert!(
+			pool
+				.queue
+				.try_push(Job { lines: Vec::new(), answer, completion: progress.begin() })
+				.is_ok(),
+			"queue open"
+		);
 		let (started, running) = kanal::unbounded();
 		let (release, released) = kanal::unbounded();
 		let worker = thread::spawn(move || {
-			let Job { lines, answer, completion } = queue.recv().expect("queued");
+			let Job { lines, answer, completion } = queue.pop().expect("queued");
 			started.send(()).expect("test waiting");
 			released.recv().expect("released");
 			let _ = answer.send((pack::pack_lines(&lines), Vec::new()));
@@ -410,13 +540,18 @@ mod tests {
 		assert!(early.is_err(), "settle returned with a job still running");
 		assert!(finished.is_ok(), "settle did not observe completion");
 
-		let (answer, _receiver) = kanal::bounded(1);
-		let failed =
+		// A full queue gives the job back, and dropping it completes it.
+		let fill = |progress: &Arc<Progress>| {
+			let (answer, _receiver) = kanal::bounded(1);
 			pool
-				.sender
-				.send(Job { lines: Vec::new(), answer, completion: progress.begin() });
+				.queue
+				.try_push(Job { lines: Vec::new(), answer, completion: progress.begin() })
+		};
+		assert!(fill(&progress).is_ok());
+		let failed = fill(&progress);
 		assert!(failed.is_err());
 		drop(failed);
+		drop(pool.queue.pop());
 		progress.settle();
 		assert_eq!(*progress.outstanding.lock(), 0);
 		settle();
