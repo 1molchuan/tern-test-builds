@@ -9,13 +9,16 @@
 //! once no window is attached and no program is left running.
 //!
 //! The daemon keeps one authoritative `stencil_term` screen per pane (its
-//! scrollback compressed in memory) and reads every pseudoterminal from a
-//! single poll loop, so idle panes cost no thread. On Windows, where a
-//! `ConPTY` pipe cannot be polled, each pane's reader thread (and a thread
-//! waiting for its program to exit) wakes the same loop through its note
-//! channel instead. It also keeps the last
-//! structure a window sent (sessions, tabs, splits, the session and tab
-//! each showed), opaque JSON it hands to the next window.
+//! scrollback compressed in memory), parsed on a single loop. Each pane's
+//! reader thread gathers what its program writes (a batch of up to 64 KiB
+//! while the program streams, at once for an interactive trickle), queues
+//! it and wakes the loop through its note channel, so reading the
+//! pseudoterminal overlaps parsing and a streaming program rarely waits on
+//! the loop; a pane whose queue is full stops being read until the loop
+//! catches up. On Windows a thread waiting for each program to exit wakes
+//! the loop too, as a `ConPTY` pipe stays open after its program ends. It
+//! also keeps the last structure a window sent (sessions, tabs, splits, the
+//! session and tab each showed), opaque JSON it hands to the next window.
 //!
 //! # Windows
 //!
@@ -284,24 +287,6 @@ pub fn socket_path_in(env: Env<'_>) -> Option<PathBuf> {
 		.runtime_dir("Tern")
 		.or_else(|| crate::settings::config_dir_in(env))?;
 	Some(dir.join("daemon.sock"))
-}
-
-/// Puts the calling thread in the user-initiated QoS class on macOS: the
-/// daemon's loop and the threads carrying pane output to windows are what a
-/// user waits on, and a thread without a class may sit on an efficiency core
-/// and wake late for every refill of a pane's kernel queue, which caps how
-/// fast a program's output drains.
-pub(crate) fn user_initiated() {
-	#[cfg(target_os = "macos")]
-	{
-		// SAFETY: sets the calling thread's own class; no pointers.
-		let status = unsafe {
-			libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INITIATED, 0)
-		};
-		if status != 0 {
-			tracing::debug!(status, "cannot raise the thread's QoS class");
-		}
-	}
 }
 
 /// A browser automation error answer ([module docs](self#browser-automation)):

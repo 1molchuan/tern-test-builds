@@ -2,8 +2,9 @@
 //! resizing.
 //!
 //! state mouse reporting needs. Output is read on a background thread into a
-//! queue; the UI calls [`Terminal::pump`] (after its `wake`) to parse it on its
-//! own thread and draw the screen.
+//! queue, in batches while the program streams and up to a bound
+//! (`reader`); the UI calls [`Terminal::pump`] (after its `wake`) to parse it
+//! on its own thread and draw the screen.
 //!
 //! A terminal may also mirror a program that runs elsewhere
 //! ([`Terminal::remote`]): its output arrives through an [`Inbox`] and its
@@ -19,6 +20,8 @@ mod adopted;
 mod conpty_input;
 #[cfg(any(windows, test))]
 mod conpty_output;
+#[cfg(not(target_arch = "wasm32"))]
+mod reader;
 #[cfg(all(test, unix))]
 mod tests;
 #[cfg(windows)]
@@ -27,7 +30,7 @@ mod windows;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
 	borrow::Cow,
-	io::{Read, Write},
+	io::Write,
 	path::{Path, PathBuf},
 	thread,
 };
@@ -196,9 +199,8 @@ enum Backend {
 		input:  kanal::Sender<Vec<u8>>,
 		/// The program.
 		child:  Box<dyn Child + Send + Sync>,
-		/// The output reader when the caller drives it
-		/// ([`Terminal::spawn_unread`]).
-		unread: Option<Box<dyn Read + Send>>,
+		/// The thread reading its output into the queue.
+		reader: reader::Reader,
 	},
 	/// A program served elsewhere.
 	Remote(Box<dyn Link>),
@@ -246,7 +248,8 @@ impl Terminal {
 	/// Spawns the user's login shell in `cwd` at `cols`×`rows`
 	/// (`$SHELL -l`, else `/bin/zsh` or `/bin/sh`; `%COMSPEC%` or `cmd.exe` on
 	/// Windows), like kitty's default child. `wake` runs on the reader thread
-	/// when output arrives or the program exits.
+	/// when output arrives (once until a [`Terminal::pump`] takes it) and
+	/// when the program's output ends (on Windows when the program exits).
 	///
 	/// # Errors
 	/// When the pseudoterminal, the shell or the reader thread cannot start.
@@ -320,43 +323,12 @@ impl Terminal {
 		options: SpawnOptions<'_>,
 		wake: impl Fn() + Send + Sync + 'static,
 	) -> Result<Self, TermError> {
-		let (term, reader) = Self::open(options)?;
-		let queue = Arc::clone(&term.inbox);
-		let wake = Arc::new(wake);
-		// ConPTY keeps its output pipe open after the program exits (until
-		// the pseudoconsole closes with the terminal), so the reader never
-		// sees the end: a thread waiting on the process wakes for the exit.
-		#[cfg(windows)]
-		if let Backend::Pty { child, .. } = &term.backend {
-			let wake = Arc::clone(&wake);
-			windows::watch_exit(child.as_ref(), move || wake())?;
-		}
-		thread::Builder::new()
-			.name("term-pty-reader".into())
-			.spawn(move || read_loop(reader, &queue, &*wake))
-			.inspect_err(|e| {
-				tracing::warn!(error = %e, "cannot start pty reader");
-			})?;
-		Ok(term)
+		Self::open(options, Arc::new(wake))
 	}
 
-	/// Spawns like [`Terminal::spawn_with`] but starts no reader thread: the
-	/// caller waits for [`Terminal::pty_fd`] to become readable (one poll
-	/// loop for many terminals) and calls [`Terminal::read_pty`].
-	///
-	/// # Errors
-	/// When the pseudoterminal or the program cannot start.
-	#[cfg(not(target_arch = "wasm32"))]
-	pub fn spawn_unread(options: SpawnOptions<'_>) -> Result<Self, TermError> {
-		let (mut term, reader) = Self::open(options)?;
-		if let Backend::Pty { unread, .. } = &mut term.backend {
-			*unread = Some(reader);
-		}
-		Ok(term)
-	}
-
-	/// The pseudoterminal's file descriptor, for a poll loop over
-	/// [`Terminal::spawn_unread`] terminals (`None` for remote ones).
+	/// The pseudoterminal's controlling side's file descriptor, which a
+	/// process handing its programs over keeps open across `exec`
+	/// ([`Terminal::adopt`]); `None` for remote terminals.
 	#[cfg(unix)]
 	#[must_use]
 	pub fn pty_fd(&self) -> Option<std::os::fd::RawFd> {
@@ -366,38 +338,48 @@ impl Terminal {
 		}
 	}
 
-	/// Reads what the program wrote into the output queue ([`Terminal::pump`]
-	/// parses it) after [`Terminal::pty_fd`] turned readable; returns the
-	/// bytes read, 0 once the pseudoterminal closed. Blocks while nothing is
-	/// there; terminals with a reader thread read nothing here.
-	///
-	/// # Errors
-	/// When the read fails (on macOS a closed pseudoterminal reports an
-	/// error rather than end of file).
-	#[cfg(not(target_arch = "wasm32"))]
-	pub fn read_pty(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-		let Backend::Pty { unread: Some(reader), .. } = &mut self.backend else {
-			return Ok(0);
-		};
-		let n = reader.read(buf).inspect_err(|e| {
-			if e.raw_os_error() == Some(libc::EIO) {
-				tracing::debug!(error = %e, "pty output closed");
-			} else {
-				tracing::warn!(error = %e, "cannot read pty output");
-			}
-		})?;
-		if n == 0 {
-			tracing::debug!("pty output closed");
+	/// Stops the reader thread and waits for it: everything it read is
+	/// queued for [`Terminal::pump`], and what the program writes from now
+	/// on stays in the pseudoterminal (for [`Terminal::resume_reading`], or
+	/// a process that adopts it after `exec`). Nothing for remote
+	/// terminals.
+	#[cfg(unix)]
+	pub fn stop_reading(&mut self) {
+		if let Backend::Pty { reader, .. } = &mut self.backend {
+			reader.stop();
 		}
-		let _span = tracing::trace_span!("pty_read", bytes = n).entered();
-		self.inbox.lock().extend_from_slice(&buf[..n]);
-		Ok(n)
 	}
 
-	/// Opens the pseudoterminal and starts the program; the output reader is
-	/// the caller's to drive.
+	/// Reads the program's output again after [`Terminal::stop_reading`].
+	///
+	/// # Errors
+	/// When the reader thread cannot start again.
+	#[cfg(unix)]
+	pub fn resume_reading(&mut self) -> Result<(), TermError> {
+		if let Backend::Pty { reader, .. } = &mut self.backend {
+			reader.resume().map_err(|e| TermError::Io(e.to_string()))?;
+		}
+		Ok(())
+	}
+
+	/// Whether the program's output ended: the pseudoterminal closed (every
+	/// process holding it is gone) and the reader stopped; what it read is
+	/// queued still. Never for remote terminals, nor on Windows, where the
+	/// pseudoconsole stays open until the terminal drops.
+	#[must_use]
+	pub fn output_closed(&self) -> bool {
+		match &self.backend {
+			#[cfg(not(target_arch = "wasm32"))]
+			Backend::Pty { reader, .. } => reader.closed(),
+			Backend::Remote(_) => false,
+		}
+	}
+
+	/// Opens the pseudoterminal, starts the program and the thread reading
+	/// its output, which runs `wake` when output arrives or the
+	/// pseudoterminal closes (on Windows also when the program exits).
 	#[cfg(not(target_arch = "wasm32"))]
-	fn open(options: SpawnOptions<'_>) -> Result<(Self, Box<dyn Read + Send>), TermError> {
+	fn open(options: SpawnOptions<'_>, wake: reader::Wake) -> Result<Self, TermError> {
 		let SpawnOptions {
 			program,
 			args,
@@ -416,6 +398,10 @@ impl Terminal {
 				tracing::warn!(error = %e, "cannot open the pty");
 				TermError::Open(e.to_string())
 			})?;
+		#[cfg(unix)]
+		if let Some(fd) = pair.master.as_raw_fd() {
+			Self::enable_iutf8(fd);
+		}
 
 		let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
 		let mut env = child_env(base_env, cwd, &shell_integration, config.term_program.as_ref());
@@ -441,14 +427,22 @@ impl Terminal {
 		})?;
 		tracing::debug!(program, pid = child.process_id(), cols, rows, "pty program spawned");
 		drop(pair.slave);
-		let reader = pair
+		#[cfg(unix)]
+		let source = pair
+			.master
+			.as_raw_fd()
+			.ok_or_else(|| std::io::Error::other("the pty has no descriptor"))
+			.and_then(reader::duplicate)
+			.map_err(|e| TermError::Io(e.to_string()))?;
+		#[cfg(windows)]
+		let source = pair
 			.master
 			.try_clone_reader()
 			.map_err(|e| TermError::Io(e.to_string()))?;
 		// Programs drawing in the legacy console's default colors write its
 		// black background as SGR 40: the default background instead.
 		#[cfg(windows)]
-		let reader: Box<dyn Read + Send> = Box::new(conpty_output::BlackAsDefault::new(reader));
+		let source: reader::Source = Box::new(conpty_output::BlackAsDefault::new(source));
 		let writer = pair
 			.master
 			.take_writer()
@@ -458,18 +452,27 @@ impl Terminal {
 		#[cfg(windows)]
 		let writer: Box<dyn Write + Send> = Box::new(conpty_input::TspOverOsc::new(writer));
 		let input = start_writer(writer)?;
-		let term = Self {
-			backend:         Backend::Pty { master: pair.master, input, child, unread: None },
-			inbox:           Arc::new(Mutex::new(Vec::new())),
-			screen:          Screen::with_config(cols, rows, config),
-			status:          None,
+		// ConPTY keeps its output pipe open after the program exits (until
+		// the pseudoconsole closes with the terminal), so the reader never
+		// sees the end: a thread waiting on the process wakes for the exit.
+		#[cfg(windows)]
+		{
+			let wake = Arc::clone(&wake);
+			windows::watch_exit(child.as_ref(), move || wake())?;
+		}
+		let inbox = Arc::new(Mutex::new(Vec::new()));
+		let reader = reader::Reader::start(source, Arc::clone(&inbox), wake)?;
+		Ok(Self {
+			backend: Backend::Pty { master: pair.master, input, child, reader },
+			inbox,
+			screen: Screen::with_config(cols, rows, config),
+			status: None,
 			last_mouse_cell: None,
-			held_button:     None,
-			focus:           None,
-			sync_started:    None,
-			untold:          false,
-		};
-		Ok((term, reader))
+			held_button: None,
+			focus: None,
+			sync_started: None,
+			untold: false,
+		})
 	}
 
 	/// A terminal for a program already running on a pseudoterminal this
@@ -477,38 +480,37 @@ impl Terminal {
 	/// child of this process (a session daemon that replaced its image
 	/// with `exec` keeps both), `screen` what it showed so far
 	/// ([`Screen::restore`]) and `status` its exit status when it already
-	/// exited. As with [`Terminal::spawn_unread`], the caller drives the
-	/// reads; `master` is closed on `exec` again.
+	/// exited. A reader thread reads on as [`Terminal::spawn_with`]'s does,
+	/// running `wake`; `master` is closed on `exec` again.
 	///
 	/// # Errors
 	/// When `master` is not an open descriptor or cannot be duplicated, or
-	/// the writer thread cannot start.
+	/// the writer or reader thread cannot start.
 	#[cfg(unix)]
 	pub fn adopt(
 		master: std::os::fd::OwnedFd,
 		pid: u32,
 		status: Option<i32>,
 		screen: Screen,
+		wake: impl Fn() + Send + Sync + 'static,
 	) -> Result<Self, TermError> {
+		use std::os::fd::AsRawFd as _;
+
 		let pid = libc::pid_t::try_from(pid).map_err(|e| TermError::Io(e.to_string()))?;
+		let source =
+			reader::duplicate(master.as_raw_fd()).map_err(|e| TermError::Io(e.to_string()))?;
 		let master: Box<dyn MasterPty + Send> =
 			Box::new(adopted::Master::new(master).map_err(|e| TermError::Io(e.to_string()))?);
-		let reader = master
-			.try_clone_reader()
-			.map_err(|e| TermError::Io(e.to_string()))?;
 		let writer = master
 			.take_writer()
 			.map_err(|e| TermError::Io(e.to_string()))?;
 		let input = start_writer(writer)?;
+		let inbox = Arc::new(Mutex::new(Vec::new()));
+		let reader = reader::Reader::start(source, Arc::clone(&inbox), Arc::new(wake))?;
 		tracing::debug!(pid, "pty program adopted");
 		Ok(Self {
-			backend: Backend::Pty {
-				master,
-				input,
-				child: Box::new(adopted::Child(pid)),
-				unread: Some(reader),
-			},
-			inbox: Arc::new(Mutex::new(Vec::new())),
+			backend: Backend::Pty { master, input, child: Box::new(adopted::Child(pid)), reader },
+			inbox,
 			screen,
 			status,
 			last_mouse_cell: None,
@@ -576,7 +578,14 @@ impl Terminal {
 	/// old start: the completed frame is no longer on the screen to draw, and
 	/// restarting the timer would let back-to-back blocks starve drawing.
 	fn pump_inner(&mut self, tee: Option<&mut Vec<u8>>) -> bool {
-		let bytes = std::mem::take(&mut *self.inbox.lock());
+		let bytes = {
+			let mut inbox = self.inbox.lock();
+			match &self.backend {
+				#[cfg(not(target_arch = "wasm32"))]
+				Backend::Pty { reader, .. } => reader.taken(&mut inbox),
+				Backend::Remote(_) => std::mem::take(&mut *inbox),
+			}
+		};
 		let mut changed = !bytes.is_empty();
 		if changed {
 			let _span = tracing::trace_span!("pty_parse", bytes = bytes.len()).entered();
@@ -992,6 +1001,28 @@ impl Terminal {
 		}
 	}
 
+	/// Turns on IUTF8 before the program starts so canonical-mode line
+	/// editing erases whole UTF-8 characters, not single bytes. The master
+	/// and slave share one termios, so setting it through the master works on
+	/// macOS and Linux alike.
+	#[cfg(unix)]
+	fn enable_iutf8(fd: std::os::fd::RawFd) {
+		let mut attrs = std::mem::MaybeUninit::<libc::termios>::uninit();
+		// SAFETY: `fd` is the freshly opened master pseudoterminal, open for
+		// the call; `attrs` is a valid pointer to a `termios` it fills in.
+		if unsafe { libc::tcgetattr(fd, attrs.as_mut_ptr()) } != 0 {
+			tracing::warn!(error = %std::io::Error::last_os_error(), "cannot read pty termios");
+			return;
+		}
+		// SAFETY: `tcgetattr` returned 0, so it initialized `attrs`.
+		let mut attrs = unsafe { attrs.assume_init() };
+		attrs.c_iflag |= libc::IUTF8;
+		// SAFETY: `fd` is open and `attrs` is an initialized `termios`.
+		if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw const attrs) } != 0 {
+			tracing::warn!(error = %std::io::Error::last_os_error(), "cannot set IUTF8 on the pty");
+		}
+	}
+
 	/// Signals the foreground process group when `byte` is the pseudoterminal's
 	/// interrupt, quit or suspend character and the line discipline would
 	/// handle signals; returns whether it did.
@@ -1225,37 +1256,6 @@ fn set_env(env: &mut Vec<(String, String)>, key: &str, value: &str) {
 	} else {
 		env.push((key.to_owned(), value.to_owned()));
 	}
-}
-
-/// The reader thread: appends output to `queue` and wakes the UI until the
-/// pseudoterminal closes.
-#[cfg(not(target_arch = "wasm32"))]
-fn read_loop(mut reader: Box<dyn Read + Send>, queue: &Mutex<Vec<u8>>, wake: &dyn Fn()) {
-	tracing::debug!("pty reader started");
-	let mut buf = vec![0; 64 * 1024];
-	loop {
-		match reader.read(&mut buf) {
-			Ok(0) => {
-				tracing::debug!("pty reader reached end of output");
-				break;
-			},
-			Ok(n) => {
-				let _span = tracing::trace_span!("pty_read", bytes = n).entered();
-				queue.lock().extend_from_slice(&buf[..n]);
-				wake();
-			},
-			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {},
-			Err(e) => {
-				if e.raw_os_error() == Some(libc::EIO) {
-					tracing::debug!(error = %e, "pty reader reached end of output");
-				} else {
-					tracing::warn!(error = %e, "pty reader exited after a read failure");
-				}
-				break;
-			},
-		}
-	}
-	wake();
 }
 
 /// The shell to run and its arguments.

@@ -204,6 +204,7 @@ pub mod secrets;
 mod share;
 pub mod spelling;
 mod system;
+pub mod thread;
 mod trash;
 pub mod user;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]

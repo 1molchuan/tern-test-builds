@@ -2,6 +2,7 @@
 //! back through the screen, so they need a Unix host and a `sh`.
 
 use std::{
+	fmt::Write as _,
 	path::{Path, PathBuf},
 	thread,
 	time::{Duration, Instant},
@@ -114,6 +115,19 @@ fn input_to_a_program_that_is_not_reading_does_not_block() {
 }
 
 #[test]
+fn line_editing_erases_whole_utf8_characters() {
+	let script = "stty -echo; printf 'GO\\n'; read l; printf 'LINE[%s]\\n' \"$l\"";
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 80, 8, || {})
+			.expect("spawn /bin/sh");
+	ready(&mut term);
+	term.paste("é\x7f\n");
+	assert!(wait_for_text(&mut term, "LINE[", Duration::from_secs(10)), "{}", screen_text(&term));
+	let text = screen_text(&term);
+	assert!(text.contains("LINE[]"), "{text}");
+}
+
+#[test]
 fn program_output_reaches_the_screen_and_exit_is_reported() {
 	let dir = std::env::temp_dir();
 	let mut term =
@@ -128,49 +142,124 @@ fn program_output_reaches_the_screen_and_exit_is_reported() {
 
 #[test]
 fn an_adopted_program_runs_on_with_its_input_output_size_and_exit() {
-	use std::os::fd::{FromRawFd as _, OwnedFd};
-
-	/// Reads `term`'s pseudoterminal until its screen shows `needle`.
-	fn read_until(term: &mut Terminal, needle: &str) {
-		let mut buf = vec![0; 4096];
-		while !screen_text(term).contains(needle) {
-			assert!(term.read_pty(&mut buf).expect("reads") > 0, "{}", screen_text(term));
-			term.pump();
-		}
-	}
-
 	let dir = std::env::temp_dir();
 	let script = "stty raw -echo; printf 'GO\\n'; head -c 2; stty size; exit 3";
-	let mut first = Terminal::spawn_unread(SpawnOptions {
-		program:           "/bin/sh",
-		args:              &["-c", script],
-		cwd:               &dir,
-		cols:              40,
-		rows:              8,
-		config:            Config::default(),
-		shell_integration: ShellIntegration::Disabled,
-		base_env:          None,
-		env:               &[],
-	})
+	let mut first = Terminal::spawn_with(
+		SpawnOptions {
+			program:           "/bin/sh",
+			args:              &["-c", script],
+			cwd:               &dir,
+			cols:              40,
+			rows:              8,
+			config:            Config::default(),
+			shell_integration: ShellIntegration::Disabled,
+			base_env:          None,
+			env:               &[],
+		},
+		|| {},
+	)
 	.expect("spawn /bin/sh");
-	read_until(&mut first, "GO");
-	let fd = first.pty_fd().expect("a pseudoterminal");
-	let pid = first.child_pid().expect("a process");
-	// SAFETY: duplicates an open descriptor into a fresh one this test owns.
-	let master = unsafe { OwnedFd::from_raw_fd(libc::dup(fd)) };
-	// The image that started it is gone without hanging up on it, as an
-	// `exec` leaves it.
-	std::mem::forget(first);
-	let mut term = Terminal::adopt(master, pid, None, Screen::new(40, 8)).expect("adopts");
+	assert!(wait_for_text(&mut first, "GO", Duration::from_secs(10)), "{}", screen_text(&first));
+	let mut term = hand_over(first, Screen::new(40, 8));
 	term.resize(50, 9);
 	term.write(b"hi");
-	read_until(&mut term, "9 50");
+	assert!(wait_for_text(&mut term, "9 50", Duration::from_secs(10)), "{}", screen_text(&term));
 	assert!(screen_text(&term).contains("hi"), "{}", screen_text(&term));
 	let deadline = Instant::now() + Duration::from_secs(10);
 	while term.exit_status().is_none() && Instant::now() < deadline {
 		thread::sleep(Duration::from_millis(20));
 	}
 	assert_eq!(term.exit_status(), Some(3));
+}
+
+/// What a daemon's upgrade does with `first`: stops its reader, leaves it
+/// without hanging up on its program (as `exec` does) and adopts the
+/// program again showing `screen`.
+fn hand_over(mut first: Terminal, screen: Screen) -> Terminal {
+	use std::os::fd::{FromRawFd as _, OwnedFd};
+
+	first.stop_reading();
+	let fd = first.pty_fd().expect("a pseudoterminal");
+	let pid = first.child_pid().expect("a process");
+	// SAFETY: duplicates an open descriptor into a fresh one this test owns.
+	let master = unsafe { OwnedFd::from_raw_fd(libc::dup(fd)) };
+	std::mem::forget(first);
+	Terminal::adopt(master, pid, None, screen, || {}).expect("adopts")
+}
+
+#[test]
+fn stopping_the_reader_loses_none_of_the_output() {
+	// (macOS `seq` prints 1000000 as `1e+06`.)
+	let script = "stty raw -echo; seq 1 999999; printf END; exec cat";
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 5, || {})
+			.expect("spawn /bin/sh");
+	let mut out = Vec::new();
+	// Stopped mid-stream: what it read is queued, the rest still in the
+	// pseudoterminal for when it reads on.
+	for _ in 0..5 {
+		thread::sleep(Duration::from_millis(2));
+		term.stop_reading();
+		term.pump_tee(&mut out);
+		term.resume_reading().expect("reads on");
+	}
+	term.stop_reading();
+	term.pump_tee(&mut out);
+	// And handed over: the next owner reads what is left.
+	let mut term = hand_over(term, Screen::new(40, 5));
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !out.ends_with(b"END") {
+		assert!(Instant::now() < deadline, "{} bytes", out.len());
+		thread::sleep(Duration::from_millis(5));
+		term.pump_tee(&mut out);
+	}
+	let mut expected = String::new();
+	for n in 1..1_000_000 {
+		writeln!(expected, "{n}").expect("formats");
+	}
+	expected.push_str("END");
+	let got = String::from_utf8_lossy(&out).replace('\r', "");
+	let at = got
+		.bytes()
+		.zip(expected.bytes())
+		.take_while(|(a, b)| a == b)
+		.count();
+	assert!(
+		got == expected,
+		"{} bytes, differ at {at}: {:?} vs {:?}",
+		out.len(),
+		&got[at.saturating_sub(20)..(at + 20).min(got.len())],
+		&expected[at.saturating_sub(20)..(at + 20).min(expected.len())]
+	);
+}
+
+#[test]
+fn a_flood_nobody_parses_stays_bounded_and_finishes_once_parsed() {
+	const TOTAL: usize = 8 << 20;
+	let script = format!("stty raw -echo; head -c {TOTAL} /dev/zero | tr '\\0' x");
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, || {})
+			.expect("spawn /bin/sh");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while term.inbox.lock().len() < reader::QUEUE_CAP {
+		assert!(Instant::now() < deadline, "{} bytes queued", term.inbox.lock().len());
+		thread::sleep(Duration::from_millis(10));
+	}
+	thread::sleep(Duration::from_millis(200));
+	let queued = term.inbox.lock().len();
+	assert!(queued <= reader::QUEUE_CAP + reader::BATCH, "{queued} bytes queued");
+	assert_eq!(term.exit_status(), None, "the program is held back");
+	let mut out = Vec::new();
+	let deadline = Instant::now() + Duration::from_secs(20);
+	while !term.output_closed() || term.exit_status().is_none() {
+		assert!(Instant::now() < deadline, "{} bytes parsed", out.len());
+		term.pump_tee(&mut out);
+		thread::sleep(Duration::from_millis(1));
+	}
+	term.pump_tee(&mut out);
+	assert_eq!(out.len(), TOTAL);
+	assert!(out.iter().all(|&b| b == b'x'));
+	assert_eq!(term.exit_status(), Some(0));
 }
 
 #[test]

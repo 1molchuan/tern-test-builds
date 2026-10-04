@@ -19,7 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
-- Improved daemon output responsiveness on macOS by setting USER_INITIATED thread QoS and aggregating reads with streaming detection
+- Changed how panes read what programs print: each pane reads it on a thread of its own, in batches, while the last batch is drawn, so fast output (a long `cat`, a build log) streams faster with less CPU, and a program flooding a pane is held back instead of growing Tern's memory
 - Changed switching tabs to move the highlight like a drop of liquid: it stretches toward the new tab and its tail catches up, in the tiles, float and studio layouts
 - Changed splitting and closing panes where panes are separate cards (the tiles layout, or Islands): a new card comes out of the old one as one piece, then the two pull apart from the ends toward the middle as their corners round; a closed card melts into the neighbor that takes its place instead of sliding away beside it
 - Changed the find bar, picture-in-picture chips and Carly's pill to clear glass that bends the text behind its edges
@@ -32,6 +32,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed an omp chat jumping between two scroll positions while a reply with a table or a long list streams in: the wheel no longer fights you when you scroll up, and no large blank gap opens after the last block at the live end
 - Fixed scrolling down through an omp chat kicking you back up while an open task card above updates as its agents work: the view no longer jumps back by the height of the task's description at every update
 - Fixed copy buttons in omp's sheets
+- Fixed backspace in programs that read a whole line at a time (`read`, `cat > file`) erasing only part of an accented or other non-ASCII character
 - Fixed blurry traffic lights on macOS at font sizes other than the default, most visibly on non-Retina displays
 
 ## 0.4.1

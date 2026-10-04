@@ -1,9 +1,11 @@
-//! The daemon's side (see the [module docs](super)): one loop over every
-//! pseudoterminal and the notes other threads send, a reader and a writer
-//! thread per attached window. On Unix the loop polls the pseudoterminals
-//! and a wake socket the other threads poke after each note; on Windows it
-//! waits on the note channel alone, which each pane's reader and exit
-//! threads feed too ([`Note::Pane`]).
+//! The daemon's side (see the [module docs](super)): one loop over the
+//! notes other threads send, a reader and a writer thread per attached
+//! window, and a thread per pane reading its pseudoterminal, which queues
+//! the output in the pane's terminal and sends a note ([`Note::Pane`]) for
+//! the loop to parse it. On Unix the loop polls a wake socket the other
+//! threads (and a stop signal's handler) poke after each note; on Windows
+//! it waits on the note channel itself, which each pane's exit thread feeds
+//! too.
 //!
 //! Only the daemon's own user (and on Unix root: the network service's
 //! proxy) may talk to it ([`transport`](super::transport) sees to it). A
@@ -108,20 +110,6 @@ const IDLE_EXIT: Duration = Duration::from_secs(10);
 const CLAIM_CHECK: Duration = Duration::from_secs(1);
 /// The id block each window gets (see [`Reply::Welcome`]).
 const ID_BLOCK: u64 = 1 << 32;
-/// Most bytes read from one pseudoterminal per turn of the loop.
-#[cfg(unix)]
-const READ_CHUNK: usize = 64 * 1024;
-/// Bytes gathered in one turn that mark a pseudoterminal's program as
-/// streaming: macOS hands the master at most about 1 KiB per read however
-/// much is queued, so a full read means the writer is waiting on the queue.
-#[cfg(unix)]
-const SATURATED: usize = 1024;
-/// Immediate retries a streaming pseudoterminal gets when it runs dry. The
-/// writer refills the queue within microseconds, and a sleep in `poll` per
-/// refill would hold the program to one read per turn of the loop (8 to 16
-/// retries catch over 90% of the gaps).
-#[cfg(unix)]
-const REFILL_RETRIES: usize = 16;
 /// Most Files tree sessions one client may keep open.
 const MAX_TREES: usize = 8;
 /// Most screen sharing sessions one client may keep open.
@@ -178,8 +166,8 @@ enum Note {
 		/// The session.
 		id:     u64,
 	},
-	/// A pane's program wrote (its terminal queued the output) or exited.
-	#[cfg(windows)]
+	/// A pane's program wrote (its terminal queued the output), its
+	/// pseudoterminal closed or (Windows) it exited.
 	Pane(u64),
 	/// The plugins have outputs waiting, or their directory changed.
 	Plugins,
@@ -222,16 +210,13 @@ impl Notes {
 }
 
 /// What the loop sleeps on besides its timeout: the note channel, and on
-/// Unix the wake socket's read end, polled with the pseudoterminals.
+/// Unix the wake socket's read end, which it polls.
 struct Wakeup {
 	/// The note channel.
 	rx:   Receiver<Note>,
 	/// The wake socket's read end (non-blocking).
 	#[cfg(unix)]
 	poke: UnixStream,
-	/// Where pseudoterminal output is read into.
-	#[cfg(unix)]
-	buf:  Vec<u8>,
 }
 
 /// The loop's side of the note channel and the other threads'.
@@ -242,7 +227,7 @@ fn channel() -> io::Result<(Wakeup, Notes)> {
 	{
 		let (poke, wake) = UnixStream::pair()?;
 		poke.set_nonblocking(true)?;
-		Ok((Wakeup { rx, poke, buf: vec![0; READ_CHUNK] }, Notes { tx, poke: wake }))
+		Ok((Wakeup { rx, poke }, Notes { tx, poke: wake }))
 	}
 	#[cfg(windows)]
 	{
@@ -254,7 +239,8 @@ fn channel() -> io::Result<(Wakeup, Notes)> {
 struct Pane {
 	/// The program and its authoritative screen.
 	term:      Terminal,
-	/// Its pseudoterminal is still open (polled on Unix).
+	/// Its pseudoterminal is still open: its program runs, or its output
+	/// has not ended yet ([`Terminal::output_closed`]).
 	open:      bool,
 	/// Its exit status once it ended.
 	exited:    Option<i32>,
@@ -660,7 +646,7 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 				let writer_thread = thread::Builder::new()
 					.name("tern-daemon-write".into())
 					.spawn(move || {
-						super::user_initiated();
+						stencil_platform::thread::user_initiated();
 						while let Ok(frame) = queue.recv() {
 							if let Err(error) = wire::write_frame(&mut writer, &frame) {
 								tracing::debug!(id, error = %error, "daemon client writer ended");
@@ -865,11 +851,11 @@ impl Daemon {
 		}
 	}
 
-	/// The loop: waits for the pseudoterminals and the notes, applies
-	/// requests, tees output, notices exits, saves the state, until it
-	/// idles out, polling fails, a stop signal arrives or `claim` is lost.
-	fn run(&mut self, mut wakeup: Wakeup, claim: &Claim) -> End {
-		super::user_initiated();
+	/// The loop: waits for the notes, applies requests, parses and tees
+	/// output, notices exits, saves the state, until it idles out, polling
+	/// fails, a stop signal arrives or `claim` is lost.
+	fn run(&mut self, wakeup: Wakeup, claim: &Claim) -> End {
+		stencil_platform::thread::user_initiated();
 		let mut idle_since = Some(Instant::now());
 		let mut checked = Instant::now();
 		loop {
@@ -883,7 +869,7 @@ impl Daemon {
 			} else {
 				self.idle_wait().map_or(1000, |ms| ms.min(1000))
 			};
-			if !self.wait(&mut wakeup, timeout) {
+			if !self.wait(&wakeup, timeout) {
 				return End::Failed;
 			}
 			#[cfg(unix)]
@@ -923,53 +909,33 @@ impl Daemon {
 		}
 	}
 
-	/// Sleeps until a pseudoterminal has output or a note arrives (at most
-	/// `timeout` milliseconds), then reads the one and applies the others;
-	/// false when polling fails.
+	/// Sleeps until the wake socket is poked (at most `timeout`
+	/// milliseconds), then applies every note waiting; false when polling
+	/// fails.
 	#[cfg(unix)]
-	fn wait(&mut self, wakeup: &mut Wakeup, timeout: i32) -> bool {
-		let mut fds: Vec<libc::pollfd> = vec![pollfd(wakeup.poke.as_raw_fd())];
-		let ids: Vec<u64> = self
-			.panes
-			.iter()
-			.filter(|(_, p)| p.open)
-			.filter_map(|(&id, p)| p.term.pty_fd().map(|fd| (id, fd)))
-			.map(|(id, fd)| {
-				fds.push(pollfd(fd));
-				id
-			})
-			.collect();
-		let nfds = libc::nfds_t::try_from(fds.len()).unwrap_or(libc::nfds_t::MAX);
-		// SAFETY: `fds` is a valid array of `nfds` pollfd structs that
-		// outlives the call.
-		let ready = unsafe { libc::poll(fds.as_mut_ptr(), nfds, timeout) };
+	fn wait(&mut self, wakeup: &Wakeup, timeout: i32) -> bool {
+		let mut fd =
+			libc::pollfd { fd: wakeup.poke.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+		// SAFETY: `fd` is one valid pollfd that outlives the call.
+		let ready = unsafe { libc::poll(&raw mut fd, 1, timeout) };
 		if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
 			tracing::error!(error = %io::Error::last_os_error(), "daemon polling failed");
 			return false;
 		}
-		if fds[0].revents != 0 {
+		if fd.revents != 0 {
 			drain(&wakeup.poke);
 			while let Ok(Some(note)) = wakeup.rx.try_recv() {
 				self.note(note);
-			}
-		}
-		for (fd, id) in fds[1..].iter().zip(ids) {
-			if fd.revents != 0 {
-				self.read(id, &mut wakeup.buf);
 			}
 		}
 		true
 	}
 
 	/// Sleeps until a note arrives (at most `timeout` milliseconds), then
-	/// applies it and every other waiting; pane output arrives as notes
-	/// ([`Note::Pane`]). False when no thread can send any more.
+	/// applies it and every other waiting. False when no thread can send
+	/// any more.
 	#[cfg(windows)]
-	#[allow(
-		clippy::needless_pass_by_ref_mut,
-		reason = "the Unix loop reads output into the wakeup's buffer"
-	)]
-	fn wait(&mut self, wakeup: &mut Wakeup, timeout: i32) -> bool {
+	fn wait(&mut self, wakeup: &Wakeup, timeout: i32) -> bool {
 		let timeout = Duration::from_millis(u64::try_from(timeout).unwrap_or(0));
 		match wakeup.rx.recv_timeout(timeout) {
 			Ok(note) => self.note(note),
@@ -1211,41 +1177,17 @@ impl Daemon {
 		}
 	}
 
-	/// Reads what pane `id`'s program wrote, then parses and tees it. The
-	/// reads go on while the pseudoterminal stays readable, up to
-	/// [`READ_CHUNK`], and the batch is parsed and teed once: one read gets
-	/// at most about 1 KiB on macOS, and a turn of the loop per read would
-	/// leave a streaming program waiting on the loop rather than the screen.
-	#[cfg(unix)]
-	fn read(&mut self, id: u64, buf: &mut [u8]) {
-		let Some(pane) = self.panes.get_mut(&id) else {
-			return;
-		};
-		let Some(fd) = pane.term.pty_fd() else {
-			return;
-		};
-		let mut gathered = 0;
-		loop {
-			match pane.term.read_pty(buf) {
-				Ok(0) => pane.open = false,
-				Err(error) => {
-					tracing::debug!(id, error = %error, "pane pty reader ended");
-					pane.open = false;
-				},
-				Ok(n) => gathered += n,
-			}
-			if !pane.open || gathered >= READ_CHUNK {
-				break;
-			}
-			// An interactive trickle gets one look; a stream rides out the
-			// writer's refill gaps.
-			let retries = if gathered >= SATURATED { REFILL_RETRIES } else { 1 };
-			if !(0..retries).any(|_| readable(fd)) {
-				break;
-			}
-		}
-		if gathered > 0 {
-			self.output(id);
+	/// Pane `id`'s reader queued output or reached the end of it: parses
+	/// what it queued ([`Daemon::output`]) and notes a closed
+	/// pseudoterminal, whose program the loop then reaps.
+	fn pane_wrote(&mut self, id: u64) {
+		self.output(id);
+		if let Some(pane) = self.panes.get_mut(&id)
+			&& pane.open
+			&& pane.term.output_closed()
+		{
+			tracing::debug!(id, "pane pty output ended");
+			pane.open = false;
 		}
 	}
 
@@ -1380,8 +1322,7 @@ impl Daemon {
 			},
 			Note::Fs { client, id } => self.fs_events(client, id),
 			Note::Screen { client, id } => self.screen_events(client, id),
-			#[cfg(windows)]
-			Note::Pane(id) => self.output(id),
+			Note::Pane(id) => self.pane_wrote(id),
 			Note::Plugins => self.plugins_ready(),
 		}
 	}
@@ -2043,18 +1984,11 @@ impl Daemon {
 			base_env:          crate::login_env::pane(&program, &argv),
 			env:               &env,
 		};
-		#[cfg(unix)]
-		let mut term = Terminal::spawn_unread(options).map_err(|error| error.to_string())?;
-		// A ConPTY cannot be polled: the terminal's reader thread queues the
-		// output and wakes the loop, as does its program's exit.
-		#[cfg(windows)]
-		let mut term = {
-			let (notes, pane) = (self.notes.clone(), spawn.pane);
-			Terminal::spawn_with(options, move || {
-				let _ = notes.send(Note::Pane(pane));
-			})
-			.map_err(|error| error.to_string())?
-		};
+		let (notes, pane) = (self.notes.clone(), spawn.pane);
+		let mut term = Terminal::spawn_with(options, move || {
+			let _ = notes.send(Note::Pane(pane));
+		})
+		.map_err(|error| error.to_string())?;
 		tracing::debug!(
 			id = spawn.pane,
 			program = %program,
@@ -2413,21 +2347,6 @@ fn retire<T: Send + 'static>(engines: Vec<T>) {
 	let _ = thread::Builder::new()
 		.name("tern-daemon-close".into())
 		.spawn(move || drop(engines));
-}
-
-/// A poll entry waiting for input on `fd`.
-#[cfg(unix)]
-const fn pollfd(fd: RawFd) -> libc::pollfd {
-	libc::pollfd { fd, events: libc::POLLIN, revents: 0 }
-}
-
-/// Whether `fd` has input (or a hangup) waiting, without waiting for any:
-/// a read then returns at once.
-#[cfg(unix)]
-fn readable(fd: RawFd) -> bool {
-	let mut entry = pollfd(fd);
-	// SAFETY: `entry` is one valid pollfd that outlives the call.
-	unsafe { libc::poll(&raw mut entry, 1, 0) > 0 }
 }
 
 /// The signals that stop `tern daemon` ([`serve_process`]): a handler

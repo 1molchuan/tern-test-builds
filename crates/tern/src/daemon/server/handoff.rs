@@ -28,7 +28,7 @@ use std::{
 
 use stencil_term::{Lenses, Screen, Terminal};
 
-use super::{Daemon, Pane};
+use super::{Daemon, Note, Pane};
 use crate::{
 	daemon::{
 		state,
@@ -47,9 +47,14 @@ impl Daemon {
 		let Some(path) = self.store.handoff() else {
 			return String::from("no directory for the daemon's state");
 		};
-		// The plugins stop with their blocks' state saved; what the programs
-		// wrote so far goes on their screens first.
+		// The plugins stop with their blocks' state saved; the panes'
+		// readers stop, and what they read goes on the screens first. What
+		// the programs write from now on waits in their pseudoterminals for
+		// the new image.
 		self.stop_plugins();
+		for pane in self.panes.values_mut() {
+			pane.term.stop_reading();
+		}
 		let ids: Vec<u64> = self.panes.keys().copied().collect();
 		for id in ids {
 			self.output(id);
@@ -84,6 +89,7 @@ impl Daemon {
 			scrollback: u64::try_from(self.scrollback).unwrap_or(u64::MAX),
 		};
 		if let Err(error) = state::write(&path, &handoff.encode()) {
+			self.resume_reading();
 			self.restart_plugins();
 			return format!("cannot write the handoff: {error}");
 		}
@@ -108,8 +114,18 @@ impl Daemon {
 		// Still this image: as it was.
 		let _ = set_fd_flags(&kept, libc::FD_CLOEXEC);
 		let _ = std::fs::remove_file(&path);
+		self.resume_reading();
 		self.restart_plugins();
 		error
+	}
+
+	/// Has every pane's reader read on after a handoff failed.
+	fn resume_reading(&mut self) {
+		for (id, pane) in &mut self.panes {
+			if let Err(error) = pane.term.resume_reading() {
+				tracing::error!(id, error = %error, "pane output is no longer read");
+			}
+		}
 	}
 
 	/// Takes over what the image before the `exec` that started this one
@@ -152,7 +168,11 @@ impl Daemon {
 			// nothing else in this one owns it.
 			let master = unsafe { OwnedFd::from_raw_fd(pane.master) };
 			let screen = self.screen_of(&saved, self.lenses_for(saved.pane));
-			let term = match Terminal::adopt(master, pane.pid, saved.exited, screen) {
+			let (notes, id) = (self.notes.clone(), saved.pane);
+			let wake = move || {
+				let _ = notes.send(Note::Pane(id));
+			};
+			let term = match Terminal::adopt(master, pane.pid, saved.exited, screen, wake) {
 				Ok(term) => term,
 				Err(error) => {
 					tracing::warn!(id = saved.pane, error = %error, "cannot take over daemon pane");

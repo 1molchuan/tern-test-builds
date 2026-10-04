@@ -973,6 +973,80 @@ fn a_kept_open_pane_outlives_its_program_until_it_is_killed() {
 }
 
 #[test]
+fn a_daemon_upgraded_in_place_keeps_every_line_a_streaming_program_wrote() {
+	use std::os::unix::net::UnixStream;
+
+	use stencil_tern::daemon::wire::{Reply, Request};
+
+	let d = daemon("upgrade");
+	let (client, welcome) = connect(&d.socket);
+	let id = welcome.ids + 1;
+	// About a thousand lines a second, so some are on their way whenever
+	// the daemon hands over.
+	let script = "i=0; while [ $i -lt 2000 ]; do i=$((i+1)); echo \"line $i\"; [ $((i % 10)) = 0 ] \
+	              && sleep 0.01; done; echo END; exec sleep 30";
+	let _term = client.spawn(pane(id, "/bin/sh", &["-c", script]), Config::default());
+	capture_until(&client, id, "the stream under way", |t| {
+		t.lines()
+			.filter_map(|l| l.trim().strip_prefix("line ")?.parse::<u32>().ok())
+			.any(|n| n >= 300)
+	});
+
+	// A window asks the daemon to become this build again mid-stream.
+	let mut window = UnixStream::connect(&d.socket).expect("connects");
+	window
+		.set_read_timeout(Some(Duration::from_secs(10)))
+		.expect("a timeout");
+	let hello = Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Window,
+		window:   String::new(),
+	};
+	let upgrade = Request::Upgrade { id: 1, exe: env!("CARGO_BIN_EXE_tern").to_owned() };
+	wire::write_frame(&mut window, &hello.encode()).expect("says hello");
+	wire::write_frame(&mut window, &upgrade.encode()).expect("asks");
+	// It closes the connection once it hands over, answering only a failure.
+	loop {
+		match wire::read_frame(&mut window) {
+			Ok(frame) => {
+				if let Ok(Reply::Error { error, .. }) = Reply::decode(Bytes::from(frame)) {
+					panic!("no upgrade: {error}");
+				}
+			},
+			Err(error) => {
+				assert!(
+					!matches!(
+						error.kind(),
+						std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+					),
+					"the daemon never handed over"
+				);
+				break;
+			},
+		}
+	}
+	drop(client);
+
+	let (client, _) = connect(&d.socket);
+	let mut term = client
+		.take_terminal(id, Config::default())
+		.expect("the pane runs on");
+	term
+		.screen_mut()
+		.restore_history(&history(&client, id))
+		.expect("a scrollback snapshot");
+	let text = wait_for(&mut term, "the stream's end", |t| t.contains("END"));
+	let lines: Vec<&str> = text
+		.lines()
+		.map(str::trim_end)
+		.filter(|l| l.starts_with("line "))
+		.collect();
+	let expected: Vec<String> = (1..=2000).map(|n| format!("line {n}")).collect();
+	assert!(lines == expected, "every line once, in order:\n{text}");
+}
+
+#[test]
 fn an_empty_program_is_the_daemon_users_login_shell() {
 	let d = daemon_with("login", &[("SHELL", "/bin/sh")]);
 	let (script, welcome) = connect_cli(&d.socket);
