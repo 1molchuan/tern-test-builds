@@ -447,6 +447,8 @@ impl Terminal {
 			.master
 			.take_writer()
 			.map_err(|e| TermError::Io(e.to_string()))?;
+		#[cfg(unix)]
+		let writer = Waiting::boxed(writer, &source)?;
 		// ConPTY's input parser drops APC strings: TSP replies and events
 		// travel to the program as OSC 877 instead.
 		#[cfg(windows)]
@@ -504,7 +506,7 @@ impl Terminal {
 		let writer = master
 			.take_writer()
 			.map_err(|e| TermError::Io(e.to_string()))?;
-		let input = start_writer(writer)?;
+		let input = start_writer(Waiting::boxed(writer, &source)?)?;
 		let inbox = Arc::new(Mutex::new(Vec::new()));
 		let reader = reader::Reader::start(source, Arc::clone(&inbox), Arc::new(wake))?;
 		tracing::debug!(pid, "pty program adopted");
@@ -1118,6 +1120,70 @@ impl Drop for Terminal {
 			}
 			let _ = child.kill();
 		}
+	}
+}
+
+/// A pseudoterminal master's writer that waits for room in the program's
+/// input queue. The master is non-blocking for its reader
+/// ([`reader::set_nonblocking`]), and reader and writer share one open
+/// file, so a write to a full queue (a large paste into a program that is
+/// not reading) would fail rather than wait.
+#[cfg(unix)]
+struct Waiting {
+	/// portable-pty's writer, which sends end-of-file when it drops.
+	writer: Box<dyn Write + Send>,
+	/// A duplicate of the master, polled for room.
+	master: std::fs::File,
+}
+
+#[cfg(unix)]
+impl Waiting {
+	/// Wraps `writer`, writing to the master `source` duplicates, and makes
+	/// that master non-blocking.
+	///
+	/// # Errors
+	/// When the master cannot be duplicated or made non-blocking.
+	fn boxed(
+		writer: Box<dyn Write + Send>,
+		source: &std::fs::File,
+	) -> Result<Box<dyn Write + Send>, TermError> {
+		use std::os::fd::AsRawFd as _;
+
+		let io = |e: std::io::Error| TermError::Io(e.to_string());
+		let master = reader::duplicate(source.as_raw_fd()).map_err(io)?;
+		reader::set_nonblocking(&master).map_err(io)?;
+		Ok(Box::new(Self { writer, master }))
+	}
+}
+
+#[cfg(unix)]
+impl Write for Waiting {
+	fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+		use std::os::fd::AsRawFd as _;
+
+		loop {
+			match self.writer.write(buf) {
+				Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+					let mut fd = libc::pollfd {
+						fd:      self.master.as_raw_fd(),
+						events:  libc::POLLOUT,
+						revents: 0,
+					};
+					// SAFETY: `fd` is one valid pollfd that outlives the call.
+					if unsafe { libc::poll(&raw mut fd, 1, -1) } < 0 {
+						let error = std::io::Error::last_os_error();
+						if error.kind() != std::io::ErrorKind::Interrupted {
+							return Err(error);
+						}
+					}
+				},
+				result => return result,
+			}
+		}
+	}
+
+	fn flush(&mut self) -> std::io::Result<()> {
+		self.writer.flush()
 	}
 }
 

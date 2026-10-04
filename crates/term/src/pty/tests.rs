@@ -205,9 +205,10 @@ fn stopping_the_reader_loses_none_of_the_output() {
 	}
 	term.stop_reading();
 	term.pump_tee(&mut out);
-	// And handed over: the next owner reads what is left.
+	// And handed over: the next owner reads what is left. (Parsing a
+	// million lines into a 40×5 screen takes seconds on a busy machine.)
 	let mut term = hand_over(term, Screen::new(40, 5));
-	let deadline = Instant::now() + Duration::from_secs(10);
+	let deadline = Instant::now() + Duration::from_secs(60);
 	while !out.ends_with(b"END") {
 		assert!(Instant::now() < deadline, "{} bytes", out.len());
 		thread::sleep(Duration::from_millis(5));

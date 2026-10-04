@@ -1,15 +1,20 @@
 //! A local terminal's reader thread: it drains the pseudoterminal into the
 //! terminal's queue, so reading overlaps parsing.
 //!
-//! macOS hands the master at most about 1 KiB per read however much the
-//! program wrote (the kernel queue holds no more at the default speed), so
-//! a thread that woke its consumer per read would wake it per KiB. After a
-//! read the thread keeps reading while the pseudoterminal is readable at
-//! once, up to [`BATCH`]; a stream that filled the kernel queue
-//! ([`SATURATED`]) gets [`REFILL_RETRIES`] immediate looks to ride out the
-//! writer's refill gaps, an interactive trickle one, so it never waits. The
-//! batch is queued with one lock and the consumer woken once, and only when
-//! it has not been woken for output it has yet to take.
+//! macOS hands the master at most 1 KiB per read however much the program
+//! wrote, so a thread that woke its consumer per read would wake it per KiB,
+//! and every syscall per KiB caps the stream. The master is non-blocking
+//! (writes wait for room in `pty::Waiting`): after `poll` reports output the
+//! thread reads until the pseudoterminal runs dry, up to [`BATCH`], one
+//! syscall per KiB. An interactive trickle is queued at once. A stream that
+//! filled the kernel queue ([`SATURATED`]) gets [`REFILL_RETRIES`]
+//! immediate reads to ride out the writer's refill gaps, then waits in
+//! `poll` for the next refill ([`BRIDGE_MS`]), within [`BATCH_BUDGET`] of
+//! the batch's first read: a sleeping wait takes neither the CPU nor the
+//! tty's lock, which the writer needs to refill, and full batches cost the
+//! consumer one turn per 64 KiB. The batch is queued with one lock and the
+//! consumer woken once, and only when it has not been woken for output it
+//! has yet to take.
 //!
 //! The queue is bounded: while it holds [`QUEUE_CAP`] bytes the thread reads
 //! nothing until the consumer takes them ([`Reader::taken`]), so a program
@@ -46,11 +51,23 @@ pub(super) const BATCH: usize = 64 * 1024;
 /// on macOS, so the writer is waiting for room.
 #[cfg(unix)]
 const SATURATED: usize = 1024;
-/// Immediate looks a streaming batch gets when the pseudoterminal runs dry
-/// before it is queued. The writer refills the kernel queue within
-/// microseconds; 8 to 16 catch over 90% of the gaps.
+/// Immediate reads a streaming batch gets each time the pseudoterminal
+/// runs dry, before it waits in `poll`: the writer refills the kernel queue
+/// within microseconds, and a failed read is cheaper than a sleep and a
+/// wakeup, which on a busy machine may come late enough to stall the
+/// writer. Measured with a window drawing the stream: 64 drains `cat`
+/// steadiest (median 222 MB/s, worst 210), against 8 (135, worst 58), 16
+/// and 32.
 #[cfg(unix)]
-const REFILL_RETRIES: usize = 16;
+const REFILL_RETRIES: usize = 64;
+/// The longest a streaming batch waits in `poll` for one refill before it
+/// is queued: the writer paused.
+#[cfg(unix)]
+const BRIDGE_MS: libc::c_int = 1;
+/// The longest a streaming batch gathers: well under a frame, so batching
+/// never shows.
+#[cfg(unix)]
+const BATCH_BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
 /// The most a terminal's queue holds before its reader stops reading.
 ///
 /// 1 MiB is 16 batches. A consumer parsing faster than the program writes
@@ -259,16 +276,34 @@ impl Drop for Reader {
 	}
 }
 
-/// Duplicates the master `fd` for the reader to own (closed on `exec`), so
-/// it stays valid however long the thread outlives the terminal.
+/// Duplicates the master `fd` for a thread to own (closed on `exec`), so it
+/// stays valid however long the thread outlives the terminal.
 ///
 /// # Errors
 /// When the descriptor cannot be duplicated.
 #[cfg(unix)]
-pub(super) fn duplicate(fd: RawFd) -> std::io::Result<Source> {
+pub(super) fn duplicate(fd: RawFd) -> std::io::Result<File> {
 	// SAFETY: `fd` is the terminal's open master, which outlives this call.
 	let fd = unsafe { BorrowedFd::borrow_raw(fd) };
 	Ok(File::from(fd.try_clone_to_owned()?))
+}
+
+/// Makes the master behind `file` non-blocking, for the reader's reads and
+/// (it is one open file) the writer's writes, which `pty::Waiting` holds
+/// until there is room.
+///
+/// # Errors
+/// When the descriptor's flags cannot be read or set.
+#[cfg(unix)]
+pub(super) fn set_nonblocking(file: &File) -> std::io::Result<()> {
+	let fd = file.as_raw_fd();
+	// SAFETY: `fd` is open for the call; F_GETFL takes no argument.
+	let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+	// SAFETY: as above; F_SETFL takes the new flags.
+	if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+		return Err(std::io::Error::last_os_error());
+	}
+	Ok(())
 }
 
 /// The thread on Unix: waits for room in the queue and for output (or the
@@ -310,21 +345,46 @@ fn read_loop(source: &mut File, stopped: &PipeReader, shared: &Shared, wake: &dy
 	tracing::debug!("pty reader stopped");
 }
 
-/// Reads one batch into `buf` from the readable `source`: on while it stays
-/// readable (see the [module docs](self)). Returns the bytes read and
-/// whether the pseudoterminal ended.
+/// Reads one batch into `buf` from the non-blocking `source` until it runs
+/// dry (see the [module docs](self)). Returns the bytes read and whether
+/// the pseudoterminal ended.
 #[cfg(unix)]
 fn gather(source: &mut File, buf: &mut [u8]) -> (usize, bool) {
-	let fd = source.as_raw_fd();
+	let started = std::time::Instant::now();
 	let mut gathered = 0;
+	let mut retries = 0;
 	loop {
 		match source.read(&mut buf[gathered..]) {
 			Ok(0) => {
 				tracing::debug!("pty reader reached end of output");
 				return (gathered, true);
 			},
-			Ok(n) => gathered += n,
-			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+			Ok(n) => {
+				gathered += n;
+				retries = 0;
+				if gathered == buf.len() {
+					return (gathered, false);
+				}
+			},
+			Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+				if gathered < SATURATED {
+					return (gathered, false);
+				}
+				if retries < REFILL_RETRIES {
+					retries += 1;
+					continue;
+				}
+				if started.elapsed() >= BATCH_BUDGET {
+					return (gathered, false);
+				}
+				let mut entry = pollfd(source.as_raw_fd());
+				// SAFETY: `entry` is one valid pollfd that outlives the call.
+				if unsafe { libc::poll(&raw mut entry, 1, BRIDGE_MS) } <= 0 {
+					return (gathered, false);
+				}
+				retries = 0;
+			},
+			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {},
 			Err(e) => {
 				// macOS reports a closed pseudoterminal as EIO.
 				if e.raw_os_error() == Some(libc::EIO) {
@@ -335,17 +395,6 @@ fn gather(source: &mut File, buf: &mut [u8]) -> (usize, bool) {
 				return (gathered, true);
 			},
 		}
-		if gathered == buf.len() {
-			return (gathered, false);
-		}
-		let retries = if gathered >= SATURATED {
-			REFILL_RETRIES
-		} else {
-			1
-		};
-		if !(0..retries).any(|_| readable(fd)) {
-			return (gathered, false);
-		}
 	}
 }
 
@@ -353,15 +402,6 @@ fn gather(source: &mut File, buf: &mut [u8]) -> (usize, bool) {
 #[cfg(unix)]
 const fn pollfd(fd: RawFd) -> libc::pollfd {
 	libc::pollfd { fd, events: libc::POLLIN, revents: 0 }
-}
-
-/// Whether `fd` has input (or a hangup) waiting, without waiting for any:
-/// a read then returns at once.
-#[cfg(unix)]
-fn readable(fd: RawFd) -> bool {
-	let mut entry = pollfd(fd);
-	// SAFETY: `entry` is one valid pollfd that outlives the call.
-	unsafe { libc::poll(&raw mut entry, 1, 0) > 0 }
 }
 
 /// The thread on Windows: waits for room in the queue, reads and queues
