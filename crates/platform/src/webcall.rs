@@ -117,7 +117,9 @@ pub enum WebCall {
 	/// Replaces the app's scripts run in every document the page loads from
 	/// now on (the host's own stay). Answers [`WebAnswer::Done`].
 	Scripts(Vec<WebScript>),
-	/// The user agent pages see (`None`: the engine's). Answers
+	/// The user agent pages see (`None`: the default, which reads as the
+	/// current Safari: on macOS WebKit's own with the installed Safari's
+	/// `Version/… Safari/…` tokens, elsewhere the engine's). Answers
 	/// [`WebAnswer::Done`].
 	Agent(Option<String>),
 	/// The appearance pages see through `prefers-color-scheme` (`Some(true)`:

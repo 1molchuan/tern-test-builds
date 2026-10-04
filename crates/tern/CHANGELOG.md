@@ -17,6 +17,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - Resizing a window by dragging its edge or corner on Linux keeps up with the pointer instead of lagging behind it
+- The built-in browser identifies itself as current Safari on macOS, so Confluence and other Atlassian Cloud pages no longer say the browser is unsupported
 
 ## 0.4.2
 

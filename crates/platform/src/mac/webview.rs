@@ -28,6 +28,7 @@ use std::{
 	cell::{Cell, RefCell},
 	ffi::c_void,
 	ptr::NonNull,
+	sync::LazyLock,
 };
 
 use block2::RcBlock;
@@ -41,8 +42,9 @@ use objc2::{
 use objc2_app_kit::{NSApplication, NSEvent, NSEventType, NSImage, NSResponder, NSView};
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
-	NSComparisonResult, NSError, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration,
-	NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest,
+	NSBundle, NSComparisonResult, NSError, NSKeyValueObservingOptions,
+	NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSPoint, NSProcessInfo, NSRect,
+	NSSize, NSString, NSURL, NSURLRequest,
 };
 use objc2_quartz_core::{CACornerMask, CAShapeLayer, CATransaction, CATransform3DIdentity};
 use objc2_web_kit::{
@@ -353,6 +355,38 @@ impl Watcher {
 	}
 }
 
+/// What every view appends to WebKit's user agent: Safari's own tokens,
+/// `Version/<installed Safari> Safari/605.1.15`. WebKit's bare agent ends at
+/// `(KHTML, like Gecko)`, which browser checks (Atlassian's among them) read
+/// as an unknown, unsupported browser. With no custom agent set
+/// (`WebCall::Agent(None)`) WebKit builds the agent from this. Read once.
+static SAFARI_NAME: LazyLock<String> =
+	LazyLock::new(|| format!("Version/{} Safari/605.1.15", safari_version()));
+
+/// The installed Safari's `major.minor`, which tracks the system's WebKit;
+/// derived from the macOS release when Safari's bundle can't be read.
+fn safari_version() -> String {
+	let key = NSString::from_str("CFBundleShortVersionString");
+	let installed = NSBundle::bundleWithPath(&NSString::from_str("/Applications/Safari.app"))
+		.and_then(|safari| safari.objectForInfoDictionaryKey(&key))
+		.and_then(|version| version.downcast::<NSString>().ok())
+		.map(|version| version.to_string());
+	if let Some(version) = installed {
+		let mut parts = version.split('.');
+		let major = parts.next().unwrap_or_default();
+		let minor = parts.next().unwrap_or("0");
+		return format!("{major}.{minor}");
+	}
+	let os = NSProcessInfo::processInfo().operatingSystemVersion();
+	// macOS 11–15 shipped Safari 14–18; from 26 on Safari shares the number.
+	let major = if os.majorVersion < 26 {
+		os.majorVersion + 3
+	} else {
+		os.majorVersion
+	};
+	format!("{major}.{}", os.minorVersion)
+}
+
 impl WebView {
 	/// A web view in `view` at `rect` reporting as `id`, with its watcher,
 	/// keeping its data in `profile`'s store; loads `url` (nothing while
@@ -367,6 +401,10 @@ impl WebView {
 		let mtm = view.mtm();
 		// SAFETY: a fresh configuration on the main thread.
 		let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+		// SAFETY: a plain property write on a configuration no view uses yet.
+		unsafe {
+			configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&SAFARI_NAME)));
+		};
 		if let Some(profile) = profile {
 			// SAFETY: setting the store of a configuration no view uses yet.
 			unsafe { configuration.setWebsiteDataStore(&webstore::store(profile, mtm)) };
