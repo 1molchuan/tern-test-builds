@@ -1693,8 +1693,6 @@ impl Grid {
 			self.motion.clear();
 		}
 		let top = self.pos.lead - back;
-		let kick_before = (self.scroll, self.pos.px);
-		let mut kick_dbg = None;
 		if !self.pos.follow
 			&& let Some(hold) = self.spot
 			&& self
@@ -1709,15 +1707,6 @@ impl Grid {
 				.anchor
 				.filter(|_| !self.stale)
 				.and_then(|a| a.top(ui, block.el));
-			let ruled = block.ruler.y(hold.spot);
-			kick_dbg = Some((
-				anchored,
-				ruled,
-				hold.anchor.is_some(),
-				hold.at,
-				format!("{:?}", hold.spot),
-				block.ruler.children.get(hold.spot.index).copied(),
-			));
 			if let Some(y) = anchored.or_else(|| block.ruler.y(hold.spot)) {
 				self.pos.px = y;
 			}
@@ -1727,17 +1716,6 @@ impl Grid {
 		} else {
 			(self.layout.y(top) + self.pos.px).clamp(0.0, self.layout.max_scroll(self.view_h))
 		};
-		if !self.pos.follow && (s - kick_before.0).abs() > 30.0 {
-			tracing::warn!(
-				target: "kick",
-				before = kick_before.0,
-				px_before = kick_before.1,
-				s,
-				stale = self.stale,
-				dbg = ?kick_dbg,
-				"lay_out jump"
-			);
-		}
 		let s = if was_pixels && !self.pixels {
 			self.layout.snap(s).0
 		} else {
@@ -1888,12 +1866,30 @@ impl Grid {
 
 	/// Makes content y `s` (clamped) the viewport's top and draws:
 	/// tail-locked when it reaches the end.
+	///
+	/// `s` is read off the view as last drawn. While content has moved
+	/// under that view's anchor since (a layout pass pending, or one flushed
+	/// but not drawn on, as a program's output read between two frames
+	/// leaves it), the anchor moves along with the viewport rather than
+	/// being found again: one found at `s` would sit on whatever slid under
+	/// that spot, and the draw would keep the content's move instead of
+	/// holding the view through it.
 	fn place<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, s: f64) {
 		let tail = self.tail();
 		let s = s.clamp(0.0, tail);
+		let moved = self
+			.spot
+			.filter(|_| ui.needs_flush() || !self.anchor_held(ui))
+			.and_then(|h| Some((h.key, h.anchor?.moved(s - self.scroll))));
 		self.pos.follow = s >= tail - 0.5;
 		self.settle(term, s);
 		self.spot = self.hold(ui);
+		if let Some(hold) = &mut self.spot
+			&& let Some((key, anchor)) = moved
+			&& hold.key == key
+		{
+			hold.anchor = Some(anchor);
+		}
 		self.show_bar(ui);
 		self.draw(ui, term);
 	}
