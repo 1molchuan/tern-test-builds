@@ -27,8 +27,9 @@
 //! the edge its neighbor takes over. The dividers travel with the panes
 //! after them. Where panes are cards with a gap between them, a split's
 //! two cards ride as one body and then pinch apart, and a closed pane's
-//! card fuses into the neighbor taking its place ([`Seam`]). Reduced
-//! motion rearranges at once.
+//! card fuses into the neighbor taking its place ([`Seam`]). When the
+//! Files pane hides, the panes grow into its room as into a closed
+//! neighbor's ([`grow_from`]). Reduced motion rearranges at once.
 
 use stencil_editor::FileView;
 use stencil_kit::{
@@ -1670,6 +1671,39 @@ fn start_motion(
 	motion.timer = Some(timer);
 }
 
+/// Grows the panes on screen out of the stage's old box `was` (viewport
+/// px) into the larger one it now has, over `ms`.
+///
+/// The Files pane gave its room back. As under a closed neighbor, each
+/// pane is laid out at its new size at once (one resize) and uncovered
+/// from where it stood, its content riding the moving edge; the dividers
+/// travel with them. A rearrangement under way lands first; [`end_motion`]
+/// lands this one.
+pub fn grow_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
+	end_motion(app);
+	end_seams(app);
+	let now = app.ui.rect(app.stage.root);
+	let Some(laid) = &app.stage.laid else {
+		return;
+	};
+	if app.ui.reduced_motion || was == now || now.w <= 0.0 || now.h <= 0.0 {
+		return;
+	}
+	// Where each pane stood, in fractions of the stage now.
+	let (sx, sy) = (was.w / now.w, was.h / now.h);
+	let (dx, dy) = ((was.x - now.x) / now.w, (was.y - now.y) / now.h);
+	let before = |r: Rect| Rect { x: dx + r.x * sx, y: dy + r.y * sy, w: r.w * sx, h: r.h * sy };
+	let paths: Paths = laid
+		.panes
+		.iter()
+		.map(|&(id, to)| {
+			let how = How::Reveal { layout: to, pin: (Pin::Start, Pin::Start) };
+			(id, Path { from: before(to), to, how })
+		})
+		.collect();
+	start_motion(app, &paths, &[], &[], &[], ms);
+}
+
 /// Where two cards face each other across a gap, in stage px.
 #[derive(Clone, Copy, Debug)]
 struct Gap {
@@ -2053,7 +2087,7 @@ pub fn drop_ripple(app: &mut Tern, id: u64, x: f32, y: f32) {
 
 /// Lands the rearrangement under way: the held panes take their new boxes
 /// at the next sync, the ghosts go, the animations end.
-fn end_motion(app: &mut Tern) {
+pub fn end_motion(app: &mut Tern) {
 	let Some(motion) = app.stage.motion.take() else {
 		return;
 	};

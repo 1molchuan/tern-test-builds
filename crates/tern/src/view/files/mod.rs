@@ -55,9 +55,13 @@ use stencil_files::{
 	model::{Load, NodeIx},
 	proto::{Prio, rel_of},
 };
-use stencil_kit::{RowPool, ToastLevel, TypeAhead};
+use stencil_kit::{
+	RowPool, ToastLevel, TypeAhead,
+	motion::{OUT, flip, timing},
+};
 use stencil_ui::{
-	Event, NodeId, PointerButton,
+	Event, NodeId, PointerButton, TimerId,
+	anim::{AnimId, Fill},
 	css::{Length, Property as P},
 	ui,
 };
@@ -192,9 +196,11 @@ pub struct TreeView {
 	card:         Option<(u8, String)>,
 	/// The stage's `margin-left` set (px) and whether overlaid.
 	width:        Option<(u16, bool)>,
-	/// Shown (the stage narrows at once on show, widens once the slide-out
-	/// ends on hide).
+	/// Shown (the stage narrows or widens at once: [`sync_width`]).
 	open:         bool,
+	/// The slide-out under way: the pane's travel and the timer that hides
+	/// it.
+	leaving:      Option<(Option<AnimId>, TimerId)>,
 	/// The grip being dragged: pointer x and width at the press.
 	grip:         Option<(f32, f32)>,
 	/// Type-to-select.
@@ -678,8 +684,9 @@ fn remember_scroll(app: &mut Tern) {
 /// Sets the stage's `margin-left`: the pane's width while shown (0 when it
 /// overlays a narrow stage, or hidden). The pane hangs outside the stage, so
 /// it slides inside the room the margin makes: showing narrows the stage
-/// first and slides the pane into the room; hiding slides it out and widens
-/// the stage once it is gone (one resize each way).
+/// first and slides the pane into the room; hiding gives the room back at
+/// once and slides the pane out past the panel's edge, glued to the stage's
+/// panes growing into it ([`super::stage::grow_from`]). One resize each way.
 fn sync_width(app: &mut Tern, open: bool) {
 	let width = clamp_width(app, app.session.settings.file_tree.width);
 	let panel = app.ui.viewport[0];
@@ -709,30 +716,42 @@ fn sync_width(app: &mut Tern, open: bool) {
 		app.ui.toggle_class(html, "ft-over", want.1);
 	};
 	let node = app.tree.root;
-	if open && !was_open && !first && !app.ui.reduced_motion {
-		// Make room (or float over a narrow stage), then slide into it; a
-		// pane still leaving turns around.
+	// A pane still sliding out turns around: its slide and the stage's
+	// growth land first.
+	if let Some((slide, end)) = app.tree.leaving.take() {
+		app.ui.cancel_timer(end);
+		if let Some(slide) = slide {
+			app.ui.anim_cancel(slide);
+		}
+		super::stage::end_motion(app);
 		app.ui.remove_class(node, "leave");
 		app.ui.remove_attr(node, "inert");
+	}
+	if open && !was_open && !first && !app.ui.reduced_motion {
+		// Make room (or float over a narrow stage), then slide into it.
 		set(app);
 		app.ui.add_class(node, "enter");
 		app.ui
 			.after(SLIDE_MS, move |app: &mut Tern| app.ui.remove_class(node, "enter"));
 	} else if !open && was_open && !app.ui.reduced_motion {
-		// Slide out of the room, then give it back to the stage once. Hits
-		// pass through the leaving pane: `inert`, not `pointer-events`,
-		// which every element under it inherits (restyling them all twice).
+		// Give the room back at once and ride out with the stage's edge as
+		// its panes grow into it. Hits pass through the leaving pane:
+		// `inert`, not `pointer-events`, which every element under it
+		// inherits (restyling them all twice).
 		app.ui.remove_class(node, "enter");
 		app.ui.add_class(node, "leave");
 		app.ui.set_attr(node, "inert", true);
-		app.ui.after(SLIDE_MS, move |app: &mut Tern| {
-			if app.tree.open {
-				return;
-			}
+		let (was, from) = (app.ui.rect(app.stage.root()), app.ui.rect(node));
+		set(app);
+		let to = app.ui.rect(node);
+		let slide = flip(&mut app.ui, node, from, to, 1.0, timing(SLIDE_MS, OUT, Fill::None));
+		super::stage::grow_from(app, was, SLIDE_MS);
+		let end = app.ui.after(SLIDE_MS, move |app: &mut Tern| {
+			app.tree.leaving = None;
 			app.ui.remove_class(node, "leave");
 			app.ui.remove_attr(node, "inert");
-			set(app);
 		});
+		app.tree.leaving = Some((slide, end));
 	} else {
 		set(app);
 	}
