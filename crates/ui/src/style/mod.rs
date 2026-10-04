@@ -643,7 +643,7 @@ impl Styles {
 }
 
 /// How a node is reached during a restyle walk.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Pass {
 	/// Everything is recomputed (sheets or environment changed).
 	full:           bool,
@@ -746,7 +746,7 @@ const INDEPENDENT: [Property; 3] =
 	[Property::Cursor, Property::PointerEvents, Property::Visibility];
 
 /// What a restyle of one node changed.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Change {
 	/// `computed` was replaced.
 	changed: bool,
@@ -772,6 +772,9 @@ struct Walk {
 	resolve:  Option<NodeId>,
 	/// An element stopped being `display: none`.
 	revealed: bool,
+	/// The elements whose children the walk is in, outermost first: the
+	/// walk's own stack ([`visit`]), kept for its allocation.
+	frames:   Vec<Frame>,
 }
 
 /// Re-runs the cascade for dirty nodes, starts transitions for changed values
@@ -1239,8 +1242,25 @@ pub(crate) fn has_content(doc: &Document, node: NodeId) -> bool {
 	}
 }
 
-/// Restyles `node` and, where needed, its subtree.
-fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
+/// Restyles `root` and, where needed, its subtree, depth first. The walk
+/// keeps its own stack of [`Frame`]s instead of recursing, so a DOM of any
+/// depth restyles in constant native stack.
+fn visit(doc: &mut Document, root: NodeId, pass: Pass, walk: &mut Walk) {
+	let mut frames = std::mem::take(&mut walk.frames);
+	frames.extend(enter(doc, root, pass, walk));
+	while let Some(frame) = frames.last_mut() {
+		if let Some((child, pass)) = frame.next_child(doc) {
+			frames.extend(enter(doc, child, pass, walk));
+		} else if let Some(frame) = frames.pop() {
+			frame.leave(doc, walk);
+		}
+	}
+	walk.frames = frames;
+}
+
+/// Restyles `node`; returns the frame entering its children when the walk
+/// goes on below it.
+fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> Option<Frame> {
 	let n = &doc.nodes[node];
 	pass.force |= walk.resolve == Some(node);
 	if n.style.cache.deferred_move {
@@ -1267,7 +1287,7 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 			sync_text(doc, node);
 		}
 		clear_style_flags(doc, node);
-		return;
+		return None;
 	}
 	let styled = n.style.cache.styled;
 	let style_dirty = flags.contains(Dirty::STYLE) || !styled;
@@ -1351,14 +1371,13 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 				display: display_before,
 			};
 			if !defer_children(doc, node, pass.force, subjects, deferred, walk) {
-				visit_children(doc, node, &ChildPlan::default(), subjects, walk);
+				return Some(Frame::element(doc, node, ChildPlan::default(), subjects, walk));
 			}
 		}
-		return;
+		return None;
 	}
 	if n.pseudo.is_some() {
-		visit_generated(doc, node, pass, animated, walk);
-		return;
+		return enter_generated(doc, node, pass, animated);
 	}
 
 	let parent = n.parent;
@@ -1506,7 +1525,7 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 		display: display_before,
 	};
 	if defer_children(doc, node, pass.force, subjects, deferred, walk) {
-		return;
+		return None;
 	}
 	let display = doc.nodes[node].style.computed.keyword(Property::Display);
 	let cache = &mut doc.nodes[node].style.cache;
@@ -1557,11 +1576,11 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 		fresh: pass.fresh || replay,
 		force: pass.force,
 	};
-	visit_children(doc, node, &plan, subjects, walk);
+	Some(Frame::element(doc, node, plan, subjects, walk))
 }
 
 /// How the walk enters an element's children.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct ChildPlan {
 	/// Everything is recomputed.
 	full:             bool,
@@ -1579,52 +1598,109 @@ struct ChildPlan {
 	force:            bool,
 }
 
-/// Visits element `node`'s children as `plan` says, then leaves `node`: drops
-/// its features from the bloom filter and the descendant invalidation
-/// subjects it pushed (those past the first `subjects`), and clears its
-/// style flags.
-fn visit_children(
-	doc: &mut Document,
-	node: NodeId,
-	plan: &ChildPlan,
-	subjects: usize,
-	walk: &mut Walk,
-) {
-	walk.bloom.push(&doc.nodes[node]);
-	let mut ordinal = 0;
-	let mut prev = None;
-	// Visiting a child can change its generated children, but never this
-	// sibling list: the host's generated children were synchronized above.
-	for index in 0..doc.nodes[node].children.len() {
-		let child = doc.nodes[node].children[index];
-		let child_pass = Pass {
-			full: plan.full,
-			rematch: plan.full || plan.rematch,
-			resibling: plan.siblings_changed || plan.edge_changed.contains(&child),
+impl ChildPlan {
+	/// How the walk reaches `child`, after element sibling `prev`.
+	fn pass(&self, child: NodeId, prev: Option<NodeId>) -> Pass {
+		Pass {
+			full: self.full,
+			rematch: self.full || self.rematch,
+			resibling: self.siblings_changed || self.edge_changed.contains(&child),
 			prev,
-			recascade: plan.full || plan.change.inherit,
-			prune: if plan.full { None } else { plan.change.prune },
-			vars: plan.change.vars,
-			parent_changed: plan.full || plan.change.changed,
-			fresh: plan.fresh,
-			force: plan.force,
-		};
-		visit(doc, child, child_pass, walk);
-		let c = &doc.nodes[child];
-		if c.pseudo.is_none() && !c.is_text() {
-			prev = Some(child);
-		}
-		if c.pseudo.is_none()
-			&& !c.is_text()
-			&& c.style.computed.is(Property::Display, Keyword::ListItem)
-		{
-			ordinal += 1;
-			renumber_marker(doc, child, ordinal);
+			recascade: self.full || self.change.inherit,
+			prune: if self.full { None } else { self.change.prune },
+			vars: self.change.vars,
+			parent_changed: self.full || self.change.changed,
+			fresh: self.fresh,
+			force: self.force,
 		}
 	}
-	walk.bloom.pop(&doc.nodes[node]);
-	walk.subjects.truncate(subjects);
-	clear_style_flags(doc, node);
+}
+
+/// A node whose children the walk is in ([`visit`]).
+#[derive(Debug)]
+struct Frame {
+	node: NodeId,
+	/// Its child count: visiting a child can change that child's generated
+	/// children, but never this sibling list (the host's generated children
+	/// were synchronized when it was entered).
+	len:  usize,
+	/// The index of the child the walk enters next.
+	next: usize,
+	kind: FrameKind,
+}
+
+/// What a [`Frame`] enters its node's children with.
+#[derive(Debug)]
+enum FrameKind {
+	/// An element's children, entered as `plan` says.
+	Element {
+		plan:     ChildPlan,
+		/// The descendant invalidation subjects there were before the
+		/// element pushed its own.
+		subjects: usize,
+		/// The last element child visited (`+` selectors).
+		prev:     Option<NodeId>,
+		/// The list items visited (`::marker` ordinals).
+		ordinal:  usize,
+	},
+	/// A generated node's children, all entered with `pass`.
+	Generated { pass: Pass },
+}
+
+impl Frame {
+	/// Enters element `node`'s children as `plan` says, adding its features
+	/// to the bloom filter.
+	fn element(
+		doc: &Document,
+		node: NodeId,
+		plan: ChildPlan,
+		subjects: usize,
+		walk: &mut Walk,
+	) -> Self {
+		let n = &doc.nodes[node];
+		walk.bloom.push(n);
+		let kind = FrameKind::Element { plan, subjects, prev: None, ordinal: 0 };
+		Self { node, len: n.children.len(), next: 0, kind }
+	}
+
+	/// Finishes the child visited last (its subtree is done) and returns the
+	/// next one with how the walk reaches it, if any.
+	fn next_child(&mut self, doc: &mut Document) -> Option<(NodeId, Pass)> {
+		if self.next > 0
+			&& let FrameKind::Element { prev, ordinal, .. } = &mut self.kind
+		{
+			let child = doc.nodes[self.node].children[self.next - 1];
+			let c = &doc.nodes[child];
+			if c.pseudo.is_none() && !c.is_text() {
+				*prev = Some(child);
+				if c.style.computed.is(Property::Display, Keyword::ListItem) {
+					*ordinal += 1;
+					renumber_marker(doc, child, *ordinal);
+				}
+			}
+		}
+		if self.next == self.len {
+			return None;
+		}
+		let child = doc.nodes[self.node].children[self.next];
+		self.next += 1;
+		let pass = match &self.kind {
+			FrameKind::Element { plan, prev, .. } => plan.pass(child, *prev),
+			FrameKind::Generated { pass } => *pass,
+		};
+		Some((child, pass))
+	}
+
+	/// Leaves the node, clearing its style flags. An element also drops its
+	/// features from the bloom filter and the descendant invalidation
+	/// subjects it pushed.
+	fn leave(self, doc: &mut Document, walk: &mut Walk) {
+		if let FrameKind::Element { subjects, .. } = self.kind {
+			walk.bloom.pop(&doc.nodes[self.node]);
+			walk.subjects.truncate(subjects);
+		}
+		clear_style_flags(doc, self.node);
+	}
 }
 
 /// Hash of `parent`'s element children in order with the features structural
@@ -1669,8 +1745,8 @@ fn hash_sibling(doc: &Document, c: NodeId, hasher: &mut FxHasher) {
 }
 
 /// Restyles a generated `::before` / `::after` / `::marker` node from its
-/// host's pseudo-element style.
-fn visit_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool, walk: &mut Walk) {
+/// host's pseudo-element style; returns the frame entering its children.
+fn enter_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool) -> Option<Frame> {
 	let n = &doc.nodes[node];
 	let styled = n.style.cache.styled;
 	let source = n.parent.and_then(|host| {
@@ -1684,7 +1760,7 @@ fn visit_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool,
 	});
 	let Some(new) = source else {
 		clear_style_flags(doc, node);
-		return;
+		return None;
 	};
 	let base_changed = !styled || !Rc::ptr_eq(&new, &n.style.base);
 	let vars = if styled {
@@ -1701,23 +1777,20 @@ fn visit_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool,
 	}
 	let change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
 	doc.nodes[node].style.cache.styled = true;
-	for index in 0..doc.nodes[node].children.len() {
-		let child = doc.nodes[node].children[index];
-		let child_pass = Pass {
-			full:           pass.full,
-			rematch:        false,
-			resibling:      false,
-			prev:           None,
-			recascade:      change.inherit || pass.full,
-			prune:          None,
-			vars:           VarMask::default(),
-			parent_changed: change.changed || pass.full,
-			fresh:          pass.fresh,
-			force:          pass.force,
-		};
-		visit(doc, child, child_pass, walk);
-	}
-	clear_style_flags(doc, node);
+	let pass = Pass {
+		full:           pass.full,
+		rematch:        false,
+		resibling:      false,
+		prev:           None,
+		recascade:      change.inherit || pass.full,
+		prune:          None,
+		vars:           VarMask::default(),
+		parent_changed: change.changed || pass.full,
+		fresh:          pass.fresh,
+		force:          pass.force,
+	};
+	let len = doc.nodes[node].children.len();
+	Some(Frame { node, len, next: 0, kind: FrameKind::Generated { pass } })
 }
 
 /// Points a text node's style at its parent's computed style.

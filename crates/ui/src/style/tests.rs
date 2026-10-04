@@ -1240,6 +1240,28 @@ fn an_independent_inherited_change_reaches_children_without_a_cascade() {
 }
 
 #[test]
+fn deep_trees_restyle_in_constant_stack() {
+	// Recursing per level, the walk overflowed a stack this size a hundred
+	// levels down (Windows gives the UI thread 1 MiB by default).
+	std::thread::Builder::new()
+		.stack_size(256 * 1024)
+		.spawn(|| {
+			let mut doc = doc_with(".x{color:rgb(9,0,0)} body.big{font-size:20px}");
+			let mut leaf = doc.body();
+			for _ in 0..20_000 {
+				leaf = el(&mut doc, leaf, Tag::Div, "x");
+			}
+			assert_eq!(rgba(style(&mut doc, leaf).color(Property::Color))[0], 9);
+			let body = doc.body();
+			doc.add_class(body, "big");
+			assert_eq!(px(&style(&mut doc, leaf), Property::FontSize), 20.0, "inherited all the way");
+		})
+		.expect("spawning the restyle thread")
+		.join()
+		.expect("restyling 20000 levels");
+}
+
+#[test]
 fn empty_follows_the_text_filling_and_emptying() {
 	let mut doc = doc_with(".f{display:block} .f:empty{display:none}");
 	let body = doc.body();
