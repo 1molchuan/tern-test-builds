@@ -429,11 +429,24 @@ pub fn clamp_lines(spans: &[Span], cols: usize, lines: usize, wrap: Wrap) -> Vec
 	let Some(keep) = fits_in_lines(&text, cols, lines, wrap) else {
 		return spans.to_vec();
 	};
-	// Leave room for the ellipsis on the last line and drop trailing space.
 	let kept: Vec<char> = text.chars().take(keep).collect();
-	let mut end = keep.saturating_sub(1);
-	while end > 0 && kept[end - 1].is_whitespace() {
-		end -= 1;
+	let trimmed = |mut end: usize| {
+		while end > 0 && kept[end - 1].is_whitespace() {
+			end -= 1;
+		}
+		end
+	};
+	// Drop the space the last line breaks at first: it hangs past the edge
+	// in CSS, but the ellipsis that replaces it takes a cell of its own.
+	let mut end = trimmed(keep);
+	// Then make room for the ellipsis when the last line is full.
+	let cols = cols.max(1);
+	let start = lines
+		.checked_sub(1)
+		.and_then(|n| fits_in_lines(&text, cols, n, wrap))
+		.unwrap_or(0);
+	if end.saturating_sub(start) >= cols {
+		end = trimmed(start + cols - 1);
 	}
 	cut(spans, end + 1, Truncate::End)
 }
@@ -526,5 +539,14 @@ mod tests {
 			"line one\nline two…"
 		);
 		assert_eq!(clamp_lines(&spans, 80, 2, Wrap::Word), spans);
+	}
+
+	#[test]
+	fn clamp_keeps_the_ellipsis_inside_a_last_line_that_fills_the_width() {
+		// `bbbbbbb` fills the 7-cell second line exactly and a space follows.
+		let out = plain(&clamp_lines(&[span("aaa bbbbbbb ccc", "")], 7, 2, Wrap::Word));
+		assert_eq!(out, "aaa bbbbbb…");
+		let out = plain(&clamp_lines(&[span("abcdefg hij", "")], 7, 1, Wrap::Char));
+		assert_eq!(out, "abcdef…");
 	}
 }

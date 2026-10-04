@@ -88,10 +88,11 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 		Rect::new(0.0, 0.0, w, h),
 		Radii::ZERO,
 		&Paint::Radial(RadialGradient {
-			center: [600.0, 0.0],
-			radius: [1000.0, 800.0],
-			stops:  vec![stop(0.0, Rgba::from_u32(0xf3f5fc)), stop(1.0, Rgba::from_u32(0xe4e8f4))],
-			tile:   None,
+			center:    [600.0, 0.0],
+			radius:    [1000.0, 800.0],
+			stops:     vec![stop(0.0, Rgba::from_u32(0xf3f5fc)), stop(1.0, Rgba::from_u32(0xe4e8f4))],
+			repeating: false,
+			tile:      None,
 		}),
 	);
 	let far = 8.0 * std::f32::consts::SQRT_2;
@@ -99,14 +100,15 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 		Rect::new(0.0, 0.0, w, h),
 		Radii::ZERO,
 		&Paint::Radial(RadialGradient {
-			center: [8.0, 8.0],
-			radius: [far, far],
-			stops:  vec![
+			center:    [8.0, 8.0],
+			radius:    [far, far],
+			stops:     vec![
 				stop(0.0, rgba(24, 26, 44, 0.16)),
 				stop(1.0 / far, rgba(24, 26, 44, 0.16)),
 				stop(1.4 / far, Rgba::TRANSPARENT),
 			],
-			tile:   Some(Tile {
+			repeating: false,
+			tile:      Some(Tile {
 				origin:  [0.0, 0.0],
 				size:    [16.0, 16.0],
 				repeat:  [true; 2],
@@ -155,9 +157,10 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	let mut blurred = Layer::new(Rect::new(560.0, 60.0, 240.0, 168.0));
 	blurred.filters = vec![Filter::Blur(4.0)];
 	blurred.mask = Some(Mask::Linear {
-		start: [0.0, 0.0],
-		end:   [0.0, 168.0],
-		stops: vec![(0.6, 1.0), (1.0, 0.0)],
+		start:     [0.0, 0.0],
+		end:       [0.0, 168.0],
+		stops:     vec![(0.6, 1.0), (1.0, 0.0)],
+		repeating: false,
 	});
 	scene.push_layer(blurred);
 	blob(scene, 620.0, 120.0, 40.0, Rgba::from_u32(0xff7a59));

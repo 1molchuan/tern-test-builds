@@ -30,8 +30,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Prevented unintended text injection into markdown blocks during drag-and-drop operations
 - ⏎ at the end of a list item with nested items under it, or of a paragraph in a quote or callout, no longer scrolls a rendered Markdown file far down with no caret; the caret lands on the new line
 - On Windows, Linux and Macs with Ctrl and ⌘ swapped, Ctrl+Shift+V pastes in file editors as it does in terminals, instead of switching a Markdown file to its source
+- An empty callout in a rendered Markdown file takes the caret when you click it, and ⌫ or Delete there removes the callout instead of deleting text from the paragraph above
 - omp's esc-esc rewind page on a long session opens at the turn it picks again, instead of at the top of the transcript
 - `tern ~/project`, Open in Tern and a file manager's folder now open a tab in that folder even when Tern brings back your previous sessions, and a folder opened as Tern starts no longer adds a second tab at home
+- ⌘C copies the text you selected in a browser block, and the other shortcuts Tern doesn't use there (⌘V, ⌘A, ⌘Z) reach the page instead of doing nothing
 
 ## 0.4.4
 

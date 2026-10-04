@@ -12,7 +12,8 @@
 //! `.pf` DOM from the node's data and sends every pointer action back as a
 //! TSP event:
 //!
-//! - page nav row, search result heading → `action {act:"page", value}`;
+//! - page nav row, search result heading → `action {act:"page", value}`
+//!   (nothing for a disabled page);
 //! - a control → `change {item: row, value}` (switch `bool`, choice `string`,
 //!   number `number`, multi `string[]` in order, Reset `null`); switches and
 //!   segments flip at once, the program confirms;
@@ -38,8 +39,7 @@
 //! Children are previews placed by `role`: `omp.prefs.preview.status` after
 //! the `status-line` section, `omp.prefs.editor` in a glass card over the
 //! page (sub-editors without a native control) and a `picker` (a large
-//! choice's submenu) as its own sheet over the page, anything else after the
-//! sections.
+//! choice's submenu) in that same card, anything else after the sections.
 //!
 //! DOM: `div.sf-prefs > div.pf.on[.rail|.sheet] > [nav.pf-nav >
 //! (div.pf-brand > (…, button.pf-close), div.pf-search, div.pf-groups),
@@ -575,7 +575,9 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 	}
 }
 
-/// A search result page heading (click: open the page); returns its body.
+/// A search result page heading (click: open the page; a disabled page's
+/// heading is `.off`, titled with the reason, and opens nothing); returns
+/// its body.
 fn draw_part<A: 'static>(ui: &mut Ui<A>, doc: NodeId, p: Props<'_>, page: &str) -> NodeId {
 	let entry = p
 		.arr("pages")
@@ -589,6 +591,11 @@ fn draw_part<A: 'static>(ui: &mut Ui<A>, doc: NodeId, p: Props<'_>, page: &str) 
 	ui.add_class(h, "pf-part-h");
 	ui.set_attr(h, "data-act", "page");
 	ui.set_attr(h, "data-v", page.to_owned());
+	let disabled = e.and_then(|e| e.str("disabled"));
+	if let Some(why) = disabled {
+		ui.set_attr(h, "title", why.to_owned());
+	}
+	ui.toggle_class(h, "off", disabled.is_some());
 	append_icon(
 		ui,
 		h,

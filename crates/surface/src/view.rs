@@ -535,6 +535,8 @@ struct Caption {
 pub struct State {
 	/// The surface's wire id (`sf` of events).
 	pub sf:             String,
+	/// The `o` role the regions carry as `data-surface`.
+	role:               Option<String>,
 	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
 	pub regions:        [NodeId; 3],
 	/// The folded composer's caption deco, while it is drawn.
@@ -966,6 +968,7 @@ impl State {
 			&& self.markdown == env.markdown_composer
 			&& self.chat == env.chat
 			&& self.sf == surface.id()
+			&& self.role.as_deref() == surface.role()
 			&& self.sheets_version == surface.sheets_version()
 			&& self.drawn.as_ref().is_some_and(|d| d.holds(surface, env))
 	}
@@ -1275,6 +1278,7 @@ impl View {
 		let pads = [pad(ui), pad(ui)];
 		let st = Rc::new(RefCell::new(State {
 			sf: String::new(),
+			role: None,
 			regions: [main, dock, layer],
 			caption: None,
 			brand: None,
@@ -1387,18 +1391,25 @@ impl View {
 			return false;
 		}
 		let mut changed = std::mem::take(&mut st.dirty);
-		// The program's stylesheets restyle the regions.
-		changed |= sync_sheets(ui, st, surface);
+		// Before the sheets: their `error` events carry the surface id.
 		if st.sf != surface.id() {
 			surface.id().clone_into(&mut st.sf);
-			// The `o` role names the page (`omp.rewind`): sheets style a
-			// screen by it. Not `data-role`, which the region nodes' props own.
-			if let Some(role) = surface.role() {
-				for &el in &st.regions {
-					ui.set_attr(el, "data-surface", role.to_owned());
+		}
+		// The `o` role names the page (`omp.rewind`): sheets style a screen by
+		// it. Not `data-role`, which the region nodes' props own. An adopting
+		// `o` may replace it on the same surface.
+		if st.role.as_deref() != surface.role() {
+			st.role = surface.role().map(str::to_owned);
+			for &el in &st.regions {
+				match surface.role() {
+					Some(role) => ui.set_attr(el, "data-surface", role.to_owned()),
+					None => ui.remove_attr(el, "data-surface"),
 				}
 			}
+			changed = true;
 		}
+		// The program's stylesheets restyle the regions.
+		changed |= sync_sheets(ui, st, surface);
 		if st.look != look || st.palette != palette {
 			st.force |= st.look != look;
 			st.look = look;
@@ -3314,6 +3325,11 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	] {
 		let Some(bounds) = p.obj(prop) else { continue };
 		for (axis, property) in ["w", "h"].into_iter().zip(props) {
+			// A status segment's `min.w` is how far its strip's fit lets it
+			// truncate (the last one standing goes below it), not a floor.
+			if node.kind() == Kind::Seg && prop == "min" && axis == "w" {
+				continue;
+			}
 			if let Some(e) = bounds.get(axis).and_then(Extent::parse) {
 				style = style.with_text(property, &e.css());
 			}

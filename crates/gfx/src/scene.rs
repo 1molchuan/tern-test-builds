@@ -193,17 +193,20 @@ pub struct LinearGradient {
 	pub tile:      Option<Tile>,
 }
 
-/// `radial-gradient()` with an explicit ellipse.
+/// `radial-gradient()` / `repeating-radial-gradient()` with an explicit
+/// ellipse.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RadialGradient {
 	/// Ellipse center.
-	pub center: [f32; 2],
+	pub center:    [f32; 2],
 	/// Ellipse radii `[rx, ry]` (offset 1 lies on this ellipse).
-	pub radius: [f32; 2],
+	pub radius:    [f32; 2],
 	/// Color stops in ascending offset order.
-	pub stops:  Vec<Stop>,
+	pub stops:     Vec<Stop>,
+	/// Repeat the stop range outward as concentric rings.
+	pub repeating: bool,
 	/// Optional tiling; geometry is then relative to each tile's top-left.
-	pub tile:   Option<Tile>,
+	pub tile:      Option<Tile>,
 }
 
 /// An analytic rounded rectangle with gradient-normalized implicit distance.
@@ -664,20 +667,24 @@ pub enum Mask {
 	/// Linear alpha ramp.
 	Linear {
 		/// Offset-0 point.
-		start: [f32; 2],
+		start:     [f32; 2],
 		/// Offset-1 point.
-		end:   [f32; 2],
+		end:       [f32; 2],
 		/// `(offset, alpha)` stops in ascending order.
-		stops: Vec<(f32, f32)>,
+		stops:     Vec<(f32, f32)>,
+		/// Repeat the stop range along the line.
+		repeating: bool,
 	},
 	/// Elliptical alpha ramp.
 	Radial {
 		/// Ellipse center.
-		center: [f32; 2],
+		center:    [f32; 2],
 		/// Ellipse radii.
-		radius: [f32; 2],
+		radius:    [f32; 2],
 		/// `(offset, alpha)` stops in ascending order.
-		stops:  Vec<(f32, f32)>,
+		stops:     Vec<(f32, f32)>,
+		/// Repeat the stop range outward as concentric rings.
+		repeating: bool,
 	},
 }
 

@@ -505,17 +505,20 @@ pub fn is_gap(ctx: &Ctx, at: usize) -> bool {
 	prev_blank && next_blank
 }
 
-/// Whether block `b` is hollow: a list item or quote holding no block.
+/// Whether block `b` is hollow: a list item, quote or callout holding no
+/// block.
 ///
-/// Such as `- `, `- [ ] ` or `> `. No leaf gives it a caret stop, so it is a
-/// stop of its own at its marker line's end ([`hollow_stop`]), where typed text
-/// becomes its content.
+/// Such as `- `, `- [ ] `, `> ` or `> [!NOTE]` (with or without an empty
+/// `> ` line under it). No leaf gives it a caret stop, so it is a stop of its
+/// own at its last line's end ([`hollow_stop`]), where typed text becomes its
+/// content.
 pub fn is_hollow(ctx: &Ctx, b: u32) -> bool {
-	matches!(ctx.block(b).kind, BlockKind::ListItem { .. } | BlockKind::Quote)
+	matches!(ctx.block(b).kind, BlockKind::ListItem { .. } | BlockKind::Quote | BlockKind::Callout)
 		&& ctx.map.blocks.get(ix(b) + 1).is_none_or(|n| n.parent != b)
 }
 
-/// Hollow block `b`'s caret stop (local): the end of its marker line.
+/// Hollow block `b`'s caret stop (local): the end of its last line (its
+/// marker line; a callout's empty `> ` line under its `[!KIND]` line).
 pub fn hollow_stop(ctx: &Ctx, b: u32) -> usize {
 	line_end(ctx.src, ix(ctx.block(b).span.end))
 }
@@ -807,8 +810,17 @@ pub fn replace(
 		&& l1.is_none()
 		&& !text.starts_with(char::is_whitespace)
 		&& !ctx.src[..a].ends_with([' ', '\t'])
-		&& hollow_at(ctx, a).is_some_and(|h| hollow_stop(ctx, h) == a)
+		&& let Some(h) = hollow_at(ctx, a).filter(|&h| hollow_stop(ctx, h) == a)
 	{
+		let first = line_start(ctx.src, ix(ctx.block(h).span.start));
+		if ctx.block(h).kind == BlockKind::Callout && line_start(ctx.src, a) == first {
+			// A callout's `> [!NOTE]` line alone: its content goes on a
+			// line of its own under it, prefixed as the marker line is.
+			let marker = ctx.src[first..a].find("[!").unwrap_or(0);
+			let new = format!("{}{}{text}", ctx.style.eol, &ctx.src[first..first + marker]);
+			let caret = a + new.len();
+			return Some((vec![(a..a, new)], caret));
+		}
 		// A bare marker (`-`, `>`): its content starts after a space.
 		return Some((vec![(a..a, format!(" {text}"))], a + 1 + text.len()));
 	}

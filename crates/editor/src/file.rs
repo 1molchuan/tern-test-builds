@@ -258,6 +258,9 @@ pub struct FileView {
 	fitting:        Fitting,
 	/// The toolbar spec last applied.
 	chrome:         Option<Chrome>,
+	/// The host's mode-toggle keys label last shown on the toolbar
+	/// ([`EditorHost::mode_keys`]); a change re-applies the chrome.
+	mode_keys:      String,
 	/// `.ed-bars`.
 	bars:           NodeId,
 	/// `.ed-body`.
@@ -417,6 +420,7 @@ impl FileView {
 				dir:    String::new(),
 			},
 			chrome: None,
+			mode_keys: String::new(),
 			bars: r.bars,
 			body: r.body,
 			card: r.card,
@@ -1572,25 +1576,35 @@ impl FileView {
 		more
 	}
 
+	/// Relabels the mode control's tooltips from the host's current
+	/// [`EditorHost::mode_keys`]. The app calls this after its keymap
+	/// changes, so a rebind shows at once instead of at the next mount.
+	pub fn refresh_keys<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		self.apply_chrome(ui);
+	}
+
 	/// Applies the toolbar spec of the current kind and mode ([`chrome`]):
 	/// the root's `data-kind`/`data-mode`, the view tools' visibility and
-	/// the mode control (rebuilt when its options differ, never relabeled;
-	/// else only its selection moves). A no-op while the spec is the one
-	/// applied.
+	/// the mode control (rebuilt when its options or the host's mode keys
+	/// differ; else only its selection moves). A no-op while the spec and
+	/// keys are the ones applied.
 	fn apply_chrome<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		let spec = chrome(self.kind, self.mode, self.rendered);
+		let keys = A::mode_keys();
 		let old = self.chrome.replace(spec);
-		if old == Some(spec) {
+		let keys_old = std::mem::replace(&mut self.mode_keys, keys.clone());
+		if old == Some(spec) && keys_old == keys {
 			return;
 		}
 		ui.set_attr(self.root, "data-kind", kind_name(spec.kind));
 		ui.set_attr(self.root, "data-mode", spec.mode.name());
 		ui.toggle_class(self.tools, "ed-off", !spec.tools);
 		self.fitting.widths = None;
-		self.sync_mode_toggle(ui, spec);
+		self.sync_mode_toggle(ui, spec, &keys);
 		if let (Some(old), Some(seg)) = (old, self.seg)
 			&& old.modes == spec.modes
 			&& old.seg_title == spec.seg_title
+			&& keys_old == keys
 		{
 			seg.set_value(ui, spec.mode.name());
 			return;
@@ -1614,22 +1628,24 @@ impl FileView {
 		let handle = seg.mount(ui, self.modes);
 		ui.add_class(handle.root, "mode-seg");
 		ui.set_attr(handle.root, "aria-label", "View");
-		ui.set_attr(handle.root, "title", spec.seg_title);
+		ui.set_attr(handle.root, "title", mode_title(spec.seg_title, &keys));
 		self.seg = Some(handle);
 	}
 
 	/// Syncs the folded mode control: one button switching to the mode
-	/// not shown (`Show Source  ⌘E`), shown instead of the control when
-	/// the block is narrow ([`fit::Step::Compact`]).
-	fn sync_mode_toggle<A: EditorHost>(&self, ui: &mut Ui<A>, spec: Chrome) {
+	/// not shown (`Show Source`, with the host's keys appended by
+	/// [`mode_title`]), shown instead of the control when the block is
+	/// narrow ([`fit::Step::Compact`]).
+	fn sync_mode_toggle<A: EditorHost>(&self, ui: &mut Ui<A>, spec: Chrome, keys: &str) {
 		ui.clear_children(self.mode_t);
 		let Some(&next) = spec.modes.iter().find(|&&m| m != spec.mode) else {
 			return;
 		};
 		let id = self.id;
 		let label = format!("Show {}", mode_label(next));
+		let title = mode_title(&label, keys);
 		let r = ui!(ui, self.mode_t =>
-			<button class="icon-btn" title={format!("{label}  ⌘E")} aria-label={label}
+			<button class="icon-btn" title={title} aria-label={label}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
 				on:click={move |app: &mut A, _| app.mode(id, next)}/>
 		);
@@ -1933,7 +1949,8 @@ struct Chrome {
 	mode:      Mode,
 	/// The mode control's options, in order (empty: no control).
 	modes:     &'static [Mode],
-	/// The mode control's tooltip.
+	/// The mode control's tooltip, without the host's keys label
+	/// ([`mode_title`] appends it).
 	seg_title: &'static str,
 	/// The shown view's own tools (the image's zoom menu and `ⓘ`) show.
 	tools:     bool,
@@ -1942,12 +1959,13 @@ struct Chrome {
 /// The toolbar spec for `kind` shown in `mode` (`rendered`: Markdown lists
 /// Rendered first). The mode control offers only the kind's everyday
 /// views; hex and the metadata card are `⋯` choices, and while one of them
-/// shows the control steps aside.
+/// shows the control steps aside. Its tooltips carry the host's mode-toggle
+/// keys ([`mode_title`]).
 const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 	let (modes, seg_title): (&'static [Mode], &'static str) = match kind {
-		Kind::Markdown if rendered => (&[Mode::Rendered, Mode::Source], "Rendered or source  ⌘E"),
-		Kind::Markdown => (&[Mode::Source, Mode::Rendered], "Rendered or source  ⌘E"),
-		Kind::Vector => (&[Mode::Image, Mode::Source], "Image or source  ⌘E"),
+		Kind::Markdown if rendered => (&[Mode::Rendered, Mode::Source], "Rendered or source"),
+		Kind::Markdown => (&[Mode::Source, Mode::Rendered], "Rendered or source"),
+		Kind::Vector => (&[Mode::Image, Mode::Source], "Image or source"),
 		_ => (&[], ""),
 	};
 	let offered = matches!(mode, Mode::Rendered | Mode::Source | Mode::Image) && !modes.is_empty();
@@ -1957,6 +1975,17 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 		modes: if offered { modes } else { &[] },
 		seg_title: if offered { seg_title } else { "" },
 		tools: matches!(mode, Mode::Image),
+	}
+}
+
+/// Tooltip `base` (the mode control's wording) with the host's mode-toggle
+/// keys `keys` appended ([`EditorHost::mode_keys`]): `Rendered or source
+/// Ctrl+E`, or `base` alone when no key runs the toggle.
+fn mode_title(base: &str, keys: &str) -> String {
+	if keys.is_empty() {
+		base.to_owned()
+	} else {
+		format!("{base}  {keys}")
 	}
 }
 

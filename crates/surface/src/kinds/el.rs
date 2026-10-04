@@ -238,10 +238,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if pass.first {
 		if ctl.is_some() {
 			let id = node.id().to_owned();
+			// A click on a control is the control's even when it cannot
+			// flip (disabled, or a surface that does not listen): it never
+			// reaches a label around it.
 			cx.on(el, EventKind::Click, move |st, ui, ev| {
-				if flip(st, ui, &id) {
-					ev.stop();
-				}
+				flip(st, ui, &id);
+				ev.stop();
 			});
 		} else if name(p) == "label" {
 			let id = label_ref(&cx.st.scope, node.id());
@@ -487,7 +489,7 @@ pub fn values(doc: &Document, node: &Node, st: &State) -> Option<Value> {
 /// Flips control `id` as a click on it does, when its surface listens and
 /// it is enabled: its element at once, its local state, and a `change`
 /// queued for the next sync ([`changed`]). A checked radio stays checked.
-/// Returns whether the click was the control's.
+/// Returns whether the control took the click (flipped, or a checked radio).
 fn flip<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) -> bool {
 	if !st.listens {
 		return false;

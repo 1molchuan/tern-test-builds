@@ -216,7 +216,10 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	let age = p.num("age");
 	let took = p.num("took");
 	#[expect(clippy::cast_precision_loss, reason = "ms ages far below 2^52")]
-	let live_age = age.map(|a| node.age_at(cx.env.surfaces.clock()).map_or(a, |x| x as f64));
+	let live_age = node
+		.age_at(cx.env.surfaces.clock())
+		.map(|a| a as f64)
+		.or(age);
 	let timer = match status {
 		"running" | "pending" => live_age.map(|a| Timer::new(now, a, None, Format::Short)),
 		_ => took

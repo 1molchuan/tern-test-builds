@@ -1410,7 +1410,7 @@ fn messages(
 		} else {
 			chunks += 1;
 			let id = format!("p{chunks}");
-			let parts: Vec<&[u8]> = payload.as_bytes().chunks(CHUNK).collect();
+			let parts: Vec<&[u8]> = stencil_term::tsp_chunks(payload.as_bytes(), CHUNK).collect();
 			for (i, part) in parts.iter().enumerate() {
 				encode(&mut out, verb, &params, Some((&id, i + 1 < parts.len())), part);
 			}
@@ -1548,6 +1548,31 @@ mod tests {
 			})
 			.collect();
 		assert_eq!(serde_json::from_str::<Value>(&joined).ok(), Some(line["body"].clone()));
+	}
+
+	#[test]
+	fn chunks_never_start_with_a_parameter_shaped_segment() {
+		use stencil_term::{Config, Screen};
+		let marker = "abc=def;ghi";
+		let frame = |text: &str| {
+			json!({"sf": "s:1", "s": 1, "ops": [
+				["add", "t", "s:1", null, {"id": "t", "k": "text", "p": {"text": text}}],
+			]})
+		};
+		// Pad the text so a fixed-size cut lands right on the marker.
+		let at = frame(marker).to_string().find(marker).expect("the marker");
+		let text = format!("{}{marker}", ".".repeat(CHUNK - at));
+		let open = json!({"dir": "out", "verb": "o", "body": {"id": "s:1", "mode": "screen"}});
+		let line = json!({"dir": "out", "verb": "f", "body": frame(&text)});
+		let bytes = replay(&format!("{open}\n{line}"), None, None).expect("replays");
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		screen.feed(&bytes);
+		let surface = screen
+			.surfaces()
+			.iter()
+			.find(|s| s.is_open())
+			.expect("open surface");
+		assert_eq!(surface.doc().node_text("t"), Some(text.as_str()));
 	}
 
 	#[test]

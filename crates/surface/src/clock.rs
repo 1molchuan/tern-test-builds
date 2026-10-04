@@ -5,10 +5,11 @@
 //! document clock; these two change text, so [`crate::View::tick`] drives
 //! them.
 //!
-//! Time travels as ages: a timer's start is `now − age` when the renderer
-//! first sees the node's current version (`Node::age_at` on the screen's
-//! clock), so daemon replay and late mounting stay exact. A negative age is
-//! a countdown to that many milliseconds from now.
+//! Time travels as ages: a timer's start is `now − age`, where `age` is the
+//! sent age advanced by the screen clock since that age arrived
+//! (`Node::age_at`, `Node::nested_age_at`), so redraws, daemon replay and
+//! late mounting stay exact. A negative age is a countdown ending that many
+//! milliseconds after it arrived.
 
 /// How an `elapsed` timer reads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -77,9 +78,16 @@ pub struct Timer {
 }
 
 impl Timer {
-	/// A timer whose age is `age` ms at document time `now`.
+	/// A timer whose age is `age` ms at document time `now`; a negative age
+	/// counts down.
 	pub fn new(now: f64, age: f64, stopped: Option<f64>, format: Format) -> Self {
 		Self { anchor: now - age, countdown: age < 0.0, stopped, format }
+	}
+
+	/// The same timer as a countdown: one whose age has passed zero (it was
+	/// sent negative and has since ended) shows zero rather than counting up.
+	pub const fn counting_down(self) -> Self {
+		Self { countdown: true, ..self }
 	}
 
 	/// The milliseconds shown at `now`.

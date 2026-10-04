@@ -60,6 +60,16 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	/// and apply it with [`FileView::set_mode`].
 	fn mode(&mut self, id: u64, mode: Mode);
 
+	/// The keys the host shows for the mode toggle (the segmented control
+	/// and the folded button), appended to their tooltips: `⌘E` by default.
+	/// A host whose users can rebind the toggle answers with the label of
+	/// the first keys its keymap binds it to in a view, on the keyboard in
+	/// effect — `⌘E` on Apple keyboards, `Ctrl+E` on PCs — or nothing when
+	/// no key runs it.
+	fn mode_keys() -> String {
+		String::from("⌘E")
+	}
+
 	/// A toolbar, bar or card button of `id` that only the app can carry
 	/// out.
 	fn action(&mut self, id: u64, action: FileAction);

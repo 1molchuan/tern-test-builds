@@ -994,6 +994,43 @@ fn keys_go_to_the_focused_field_and_are_left_to_the_host_unless_prevented() {
 	assert!(send(&mut app, key(Key::Enter, false), None), "handlers get Enter once it ends");
 }
 
+/// While a page has the keyboard, the app's handlers see its chords first:
+/// one they prevent stays the app's, any other goes on to the page, ⌘C too
+/// (it copies the page's selection, not one left in the document).
+#[test]
+fn keys_go_on_to_a_focused_page_unless_prevented() {
+	let (mut app, first, second) = paragraphs_app();
+	send(&mut app, down(2), Some(first));
+	send(&mut app, up(), Some(first));
+	let body = app.ui.body();
+	app.ui
+		.on(body, EventKind::KeyDown, |app: &mut App, event: &mut Event| {
+			if let Some(Key::Char(c)) = event.key {
+				app.log.push(c.to_string());
+			}
+			if event.key == Some(Key::Char('t')) {
+				event.prevent();
+			}
+		});
+	let cmd = |c| InputEvent::KeyDown {
+		key:      Key::Char(c),
+		mods:     Modifiers { meta: true, ..Modifiers::default() },
+		repeat:   false,
+		physical: Default::default(),
+	};
+	app.ui.embed_web(second, "https://example.com/");
+	app.ui.web_focus(second, true);
+	assert!(!send(&mut app, cmd('c'), None), "⌘C goes on to the page");
+	assert_eq!(app.ui.input.copied, None, "the document's selection stays uncopied");
+	assert!(!send(&mut app, cmd('a'), None), "an unprevented chord goes on to the page");
+	assert!(send(&mut app, cmd('t'), None), "a prevented chord stays the app's");
+	assert_eq!(app.log, ["c", "a", "t"], "the app's handlers see every chord");
+
+	app.ui.set_web_hidden(second, true);
+	assert!(send(&mut app, cmd('c'), None), "a hidden page has no keys: ⌘C is the document's");
+	assert_eq!(app.ui.input.copied.as_deref(), Some("first"));
+}
+
 #[test]
 fn focus_visible_follows_blinks_keyboard_heuristic() {
 	let mut app = app();

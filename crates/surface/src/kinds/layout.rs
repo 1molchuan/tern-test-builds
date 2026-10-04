@@ -188,7 +188,8 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 					.remove(s.key.as_deref().unwrap_or_else(|| node.id()));
 			}
 		}
-		s.preview = match p.get("preview") {
+		// Sections have no preview clamp: collapsed, their body always hides.
+		s.preview = match p.get("preview").filter(|_| card) {
 			Some(serde_json::Value::String(a)) if a == "auto" => Some(AUTO_PREVIEW),
 			Some(serde_json::Value::Object(o)) => Props(o).count("lines").filter(|&n| n > 0),
 			_ => None,

@@ -3123,6 +3123,12 @@ impl EditorHost for Tern {
 		self.render();
 	}
 
+	fn mode_keys() -> String {
+		super::keymap::shown_label(&super::keymap::Action::Run(
+			super::commands::Command::ToggleSource,
+		))
+	}
+
 	fn action(&mut self, id: u64, what: FileAction) {
 		if id == super::quicklook::BLOCK {
 			super::quicklook::action(self, what);

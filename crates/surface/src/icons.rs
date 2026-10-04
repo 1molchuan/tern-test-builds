@@ -23,7 +23,6 @@ const ALIASES: &[(&str, Icon)] = &[
 	("model", Icon::Sparkle),
 	("plan", Icon::List),
 	("goal", Icon::Pin),
-	("pause", Icon::Stop),
 	("loop", Icon::Redo),
 	("git", Icon::Branch),
 	("pr", Icon::Merge),
@@ -55,26 +54,19 @@ const ALIASES: &[(&str, Icon)] = &[
 	("todo", Icon::List),
 	("task", Icon::Layers),
 	("thinking", Icon::Sparkle),
-	("image", Icon::Image),
 	("settings", Icon::Sliders),
 	// Settings pages (omp's `tab.*` symbols).
 	("appearance", Icon::Ink),
 	("interaction", Icon::Keyboard),
 	("memory", Icon::Brain),
-	("files", Icon::Folder),
 	("tools", Icon::Wand),
 	("tasks", Icon::List),
 	("providers", Icon::Server),
 	("plugins", Icon::Box),
 	("advisor", Icon::Sparkle),
-	("key", Icon::Key),
 	// Picker heads and scopes (§4.7).
 	("git-branch", Icon::Branch),
 	("sparkles", Icon::Sparkle),
-	("lock", Icon::Lock),
-	("warn", Icon::Warn),
-	// The TTSR notice's inline icon.
-	("shield-alert", Icon::Warn),
 	// Slash-command icons (omp's `SlashCommandIconName`) not named after a
 	// Tern icon.
 	("action", Icon::Terminal),
@@ -108,7 +100,7 @@ const ALIASES: &[(&str, Icon)] = &[
 	("time_spent", Icon::Clock),
 ];
 
-/// Role suffixes (the segment after `omp.tool.` or the last segment) and
+/// Role suffixes (the segment after `omp.tool.`, else the second segment) and
 /// their icons.
 const ROLES: &[(&str, Icon)] = &[
 	("bash", Icon::Terminal),
@@ -236,6 +228,18 @@ mod tests {
 		assert_eq!(for_role("lens.jj"), Some(Icon::Commit));
 		assert_eq!(for_role("lens.mystery.thing"), Some(Icon::Terminal));
 		assert_eq!(for_role("lens."), Some(Icon::Terminal));
+	}
+
+	#[test]
+	fn every_alias_applies() {
+		let dead: Vec<_> = ALIASES
+			.iter()
+			.filter(|(alias, icon)| {
+				Icon::ALL.iter().any(|i| i.name() == *alias) || named(alias) != Some(*icon)
+			})
+			.map(|(alias, _)| *alias)
+			.collect();
+		assert!(dead.is_empty(), "aliases shadowed by an icon name or an earlier alias: {dead:?}");
 	}
 
 	#[test]

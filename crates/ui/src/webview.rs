@@ -340,6 +340,13 @@ impl Document {
 		self.web.iter().find(|s| s.node == node)
 	}
 
+	/// Whether a shown page has keyboard focus ([`WebSlot::focused`]): key
+	/// presses the document's handlers leave unprevented go on to it
+	/// (`input::keys::down`).
+	pub(crate) fn page_focused(&self) -> bool {
+		self.web.iter().any(|s| s.focused && !s.hidden)
+	}
+
 	/// Every web view slot, in the order they were embedded (drivers keep
 	/// their native views in step with them).
 	pub fn web_slots(&self) -> &[WebSlot] {

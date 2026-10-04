@@ -108,8 +108,8 @@ export type Span = {
 	href: string?,
 }
 
---- A span list: spans and plain strings in order, or one plain string.
-export type Spans = { Span | string } | string
+--- A span list: spans and plain strings in order, or one span or plain string.
+export type Spans = { Span | string } | Span | string
 
 --- A TSP wire node `{k, p, c}`.
 export type Node = {

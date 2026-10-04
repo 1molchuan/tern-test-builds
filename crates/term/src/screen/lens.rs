@@ -466,7 +466,11 @@ impl Screen {
 		}
 		let clock = self.surfaces.clock;
 		let (took, replace) = self.surfaces.get(cap.key).map_or((0, false), |s| {
-			let took = s.doc.get("b").and_then(|b| b.age_at(clock)).unwrap_or(0);
+			let took = s
+				.doc
+				.get("b")
+				.and_then(|b| b.age_at(clock))
+				.map_or(0, |a| a.max(0));
 			(took, s.doc.get("native").is_some())
 		});
 		let mut ops = Vec::new();

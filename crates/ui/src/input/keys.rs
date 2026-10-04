@@ -32,8 +32,11 @@ fn activate<A: 'static>(app: &mut A, ui_of: UiOf<A>, button: NodeId) {
 /// Key pressed. Consumed when a handler prevented it or a default action ran;
 /// with a text field or an edit context focused, handlers that do not
 /// prevent leave the key to the host's text input (so typing still reaches
-/// it). While the focused field's or edit context's IME composition is open,
-/// keys without ⌘ or ⌃ belong to the IME and are not dispatched.
+/// it). While a page has keyboard focus ([`Document::web_focus`]) they leave
+/// it to the page and the menu bar (⌘C copies the page's selection), and no
+/// default action runs. While the focused field's or edit context's IME
+/// composition is open, keys without ⌘ or ⌃ belong to the IME and are not
+/// dispatched.
 pub(super) fn down<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
@@ -56,6 +59,9 @@ pub(super) fn down<A: 'static>(
 		return true;
 	}
 	let doc: &mut Document = ui_of(app);
+	if doc.page_focused() {
+		return false;
+	}
 	// The handlers may have moved focus.
 	let editing = editing.filter(|&node| doc.focused() == Some(node));
 	let focused = focus::focused_field(doc);

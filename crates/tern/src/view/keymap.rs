@@ -28,7 +28,9 @@
 //! every binding of its keys and of the sequences it starts or begins,
 //! and its first keys become the ones menus and tooltips show. A preset
 //! keeps the editor's chords on the keys it takes, ahead of its own
-//! actions; a `keybinds` entry replaces those too:
+//! actions, and gives its copy and paste keys the editor's copy and paste
+//! after them, so a terminal's copy or paste key copies or pastes where
+//! text is edited too; a `keybinds` entry replaces those too:
 //!
 //! ```json
 //! "keymap": "tmux",
@@ -633,9 +635,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+tab", "show_previous_tab"),
 	("ctrl+alt+down", "peek"),
 	("ctrl+alt+up", "mission_control"),
+	// Ctrl+Shift+C and Ctrl+Shift+V copy and paste where text is edited too
+	// (editors, text fields), so a terminal's keys never run anything else
+	// there.
 	("pc:ctrl+shift+c", "copy"),
-	// Ctrl+Shift+V pastes where text is edited too (editors, fields), so a
-	// terminal's paste key never runs anything else there.
+	("pc:ctrl+shift+c", "edit.copy"),
 	("pc:ctrl+shift+v", "paste"),
 	("pc:ctrl+shift+v", "edit.paste"),
 	("pc:ctrl+shift+s", "paste_selection"),
@@ -899,13 +903,29 @@ impl Keymap {
 			Under::Dropped,
 		);
 		for table in presets::tables(settings.keymap) {
-			let rows = table.iter().filter_map(|&(keys, name)| {
-				let action = match name {
-					// tmux's `send-prefix`: the prefix's own control byte.
-					"send_prefix" => Action::Send(Rc::from([send_prefix?].as_slice())),
-					name => name.parse().expect("preset actions parse"),
+			let rows = table.iter().flat_map(|&(keys, name)| {
+				let Some(keys) = default_keys(keyboard, keys, &prefix, Scope::Tern) else {
+					return Vec::new();
 				};
-				Some((default_keys(keyboard, keys, &prefix, Scope::Tern)?, action))
+				let Some(action) = (match name {
+					// tmux's `send-prefix`: the prefix's own control byte.
+					"send_prefix" => send_prefix.map(|b| Action::Send(Rc::from([b].as_slice()))),
+					name => Some(name.parse().expect("preset actions parse")),
+				}) else {
+					return Vec::new();
+				};
+				// A preset's copy or paste key also copies or pastes where
+				// text is edited (editors, text fields), after its own
+				// action, as Tern's defaults do: the editor's command
+				// applies where the terminal's does not.
+				let edit = match action {
+					Action::Run(Command::Copy) => Some(EditCommand::Copy),
+					Action::Run(Command::Paste) => Some(EditCommand::Paste),
+					_ => None,
+				};
+				let mut rows = vec![(keys.clone(), action)];
+				rows.extend(edit.map(|command| (keys, Action::Edit(command))));
+				rows
 			});
 			map.over(layer(rows), Under::EditorKept);
 		}
@@ -2016,6 +2036,10 @@ mod tests {
 			Action::Sqlite(_) => &[Place::Sqlite],
 			Action::Notebook(_) => &[Place::Notebook],
 			Action::Board(_) => &[Place::Board],
+			// A text editing command applies in the editors and fields,
+			// not in the terminal or a view's chrome, so it never takes a
+			// view chord's place.
+			Action::Edit(_) => TEXT,
 			Action::FindStep(_) => return (&[Place::Terminal], true),
 			Action::Run(Command::ReopenNote) => return (ALL, true),
 			Action::Run(Command::FocusAddress) => &[Place::Code, Place::Markdown, Place::Browser],
@@ -2135,6 +2159,12 @@ mod tests {
 			Action::Run(Command::Paste),
 			Action::Edit(EditCommand::Paste)
 		]);
+		// Ctrl+Shift+C copies where text is edited too, ahead of the SQLite
+		// and hex cell chords it also reaches.
+		assert!(get("ctrl+shift+c").starts_with(&[
+			Action::Run(Command::Copy),
+			Action::Edit(EditCommand::Copy)
+		]));
 		assert_eq!(get("ctrl+e"), [
 			Action::Run(Command::ToggleSource),
 			Action::Code(CodeChord::UseSelection),
@@ -2360,5 +2390,31 @@ mod tests {
 		]);
 		assert_eq!(settings.keybinds.get("cmd+d>d"), Some(&one("split_right")));
 		assert!(Keymap::new(&settings, &[]).0.starts(&keys("cmd+d")));
+	}
+
+	#[test]
+	fn a_presets_paste_and_copy_keys_edit_text_too() {
+		let paste = [Action::Run(Command::Paste), Action::Edit(EditCommand::Paste)];
+		let copy = [Action::Run(Command::Copy), Action::Edit(EditCommand::Copy)];
+		for keyboard in [Keyboard::Apple, Keyboard::Windows, Keyboard::Linux] {
+			let kitty = Keymap::on(keyboard, &preset(KeymapPreset::Kitty, DEFAULT_PREFIX), &[]).0;
+			let ghostty =
+				Keymap::on(keyboard, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX), &[]).0;
+			let get = |map: &Keymap, spelled: &str| {
+				map.get(&keybind_keys(keyboard, spelled).expect(spelled)).to_vec()
+			};
+			// kitty's `kitty_mod` (Ctrl+Shift) keys bind on every keyboard;
+			// the terminal's action runs first, the editor's where text is.
+			assert_eq!(get(&kitty, "ctrl+shift+v"), paste.clone(), "{keyboard:?}");
+			assert!(get(&kitty, "ctrl+shift+c").ends_with(&copy), "{keyboard:?}");
+			// Ghostty's are its Linux (GTK) keys, so PC keyboards alone; on
+			// Apple ⌘C and ⌘V are the grid's and it binds no paste at all.
+			if keyboard.is_pc() {
+				assert_eq!(get(&ghostty, "ctrl+shift+v"), paste.clone(), "{keyboard:?}");
+				assert!(get(&ghostty, "ctrl+shift+c").ends_with(&copy), "{keyboard:?}");
+			} else {
+				assert!(ghostty.keys(&Action::Run(Command::Paste)).next().is_none());
+			}
+		}
 	}
 }

@@ -531,7 +531,7 @@
 		background: var(--t3);
 	}
 }
-.code {
+.md .code {
 	margin: 4px 0 22px;
 	border-radius: 12px;
 	background: var(--code-bg);
@@ -548,7 +548,7 @@
 	color: var(--t3);
 	border-bottom: 1px solid var(--l1);
 }
-.code pre {
+.md .code pre {
 	margin: 0;
 	padding: 14px 16px 16px;
 	overflow: auto;

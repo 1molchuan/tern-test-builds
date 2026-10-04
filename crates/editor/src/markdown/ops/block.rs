@@ -7,14 +7,15 @@
 //! its constructs stay whole. New syntax follows the document's
 //! [`Style`](super::Style): its bullet, its line ending, its hard break.
 
-use std::fmt::Write as _;
+use std::{borrow::Cow, fmt::Write as _};
 
 use stencil_markdown::{BlockKind, BlockSpan, CalloutKind, RunKind};
 use stencil_textbuf::{EditKind, Selection, Transaction};
 
 use super::{
-	Ctx, LocalEdit, Pending, blank_line, gap_after, gap_before, hollow_at, hollow_stop,
-	inline::Kind, is_gap, is_hollow, ix, line_end, line_start, next_line, replace, trimmed,
+	Ctx, LocalEdit, Pending, blank_line, empty_lines, gap_after, gap_before, hollow_at,
+	hollow_stop, inline::Kind, is_gap, is_hollow, ix, line_end, line_start, next_line, replace,
+	trimmed,
 };
 
 /// What a block can be turned into (block menu, slash menu).
@@ -124,8 +125,12 @@ pub fn split(ctx: &Ctx, sel: Selection) -> Option<Transaction> {
 		return Some(tx(ctx, vec![(a..a, eol.to_owned())], sel, a + eol.len(), EditKind::Insert));
 	}
 	let Some(leaf) = ctx.leaf_at(a) else {
-		// An empty list item or quote has no leaf.
-		return empty_item(ctx, sel, hollow_at(ctx, a)?);
+		// An empty list item or quote has no leaf; an empty line inside one
+		// is a stop of its own ([`empty_lines`]).
+		if let Some(owner) = hollow_at(ctx, a) {
+			return empty_item(ctx, sel, owner);
+		}
+		return empty_line_split(ctx, sel, a);
 	};
 	if !matches!(ctx.block(leaf).kind, BlockKind::Paragraph | BlockKind::Heading { .. }) {
 		return None;
@@ -272,12 +277,34 @@ fn reprefix<'a>(
 		line_start = matches!(p.kind, Kind::Soft | Kind::Break);
 		out.push(p);
 	}
-	// Leading whitespace of the new line would indent it.
-	while out
-		.first()
-		.is_some_and(|p| p.kind == Kind::Glue || matches!(p.kind, Kind::Soft))
-	{
-		out.remove(0);
+	// The new block starts at its first non-space character: splitting just
+	// before a space would otherwise start the block with hidden indentation,
+	// and four spaces make it an indented code block.
+	loop {
+		let Some(p) = out.first() else {
+			break;
+		};
+		if p.kind == Kind::Glue || p.kind == Kind::Soft {
+			out.remove(0);
+			continue;
+		}
+		if p.kind != Kind::Text {
+			break;
+		}
+		let off = p.text.len() - p.text.trim_start_matches([' ', '\t']).len();
+		if off == 0 {
+			break;
+		}
+		let text = match &p.text {
+			Cow::Borrowed(s) => Cow::Borrowed(&s[off..]),
+			Cow::Owned(s) => Cow::Owned(s[off..].to_owned()),
+		};
+		if text.is_empty() {
+			out.remove(0);
+		} else {
+			out[0].text = text;
+			break;
+		}
 	}
 	out
 }
@@ -376,6 +403,45 @@ fn empty_item(ctx: &Ctx, sel: Selection, item: u32) -> Option<Transaction> {
 	Some(tx(ctx, vec![(ls..le, text)], sel, caret, EditKind::Insert))
 }
 
+/// The block whose empty line ([`empty_lines`]) holds local `at`: a list
+/// item's marker line above the items it holds, or an empty line of a
+/// quote, callout or list item.
+fn empty_line_at(ctx: &Ctx, at: usize) -> Option<u32> {
+	empty_lines(ctx).into_iter().find_map(|(stop, owner)| (stop == at).then_some(owner))
+}
+
+/// Whether an empty line's stop ([`empty_lines`]) lies strictly between
+/// local `a` and `b`.
+fn empty_between(ctx: &Ctx, a: usize, b: usize) -> bool {
+	empty_lines(ctx).into_iter().any(|(stop, _)| a < stop && stop < b)
+}
+
+/// ⏎ on an empty line inside a list item or quote ([`empty_lines`]): its
+/// marker or prefix goes, ending the container there; the text after stays
+/// (a nested list under its item, or a quote again after a blank line).
+fn empty_line_split(ctx: &Ctx, sel: Selection, at: usize) -> Option<Transaction> {
+	empty_line_at(ctx, at)?;
+	let ls = line_start(ctx.src, at);
+	Some(tx(ctx, vec![(ls..at, String::new())], sel, ls, EditKind::Delete))
+}
+
+/// ⌫ on an empty line inside a list item or quote ([`empty_lines`]): the
+/// split is undone — from the stop before to the caret goes, leaving the
+/// caret there.
+fn empty_line_backspace(ctx: &Ctx, sel: Selection, at: usize) -> Option<Transaction> {
+	empty_line_at(ctx, at)?;
+	let from = super::nav::left(ctx, at, Unit::Char)?;
+	Some(tx(ctx, vec![(from..at, String::new())], sel, from, EditKind::Delete))
+}
+
+/// ⌦ on an empty line inside a list item or quote ([`empty_lines`]): the
+/// line goes, pulling the next line up.
+fn empty_line_delete(ctx: &Ctx, sel: Selection, at: usize) -> Option<Transaction> {
+	empty_line_at(ctx, at)?;
+	let ls = line_start(ctx.src, at);
+	Some(tx(ctx, vec![(ls..next_line(ctx.src, ls), String::new())], sel, ls, EditKind::Delete))
+}
+
 /// Whether a hollow block's stop lies strictly between local `a` and `b`.
 fn hollow_between(ctx: &Ctx, a: usize, b: usize) -> bool {
 	(0..u32::try_from(ctx.map.blocks.len()).expect("blocks fit u32"))
@@ -423,7 +489,10 @@ pub fn backspace(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transaction> {
 		return Some(tx(ctx, vec![(range, String::new())], sel, caret, EditKind::Delete));
 	}
 	let Some(leaf) = ctx.leaf_at(a) else {
-		return empty_item(ctx, sel, hollow_at(ctx, a)?);
+		if let Some(owner) = hollow_at(ctx, a) {
+			return empty_item(ctx, sel, owner);
+		}
+		return empty_line_backspace(ctx, sel, a);
 	};
 	if a > ctx.first_stop(leaf) {
 		let from = super::nav::left(ctx, a, unit)?;
@@ -464,11 +533,12 @@ pub fn backspace(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transaction> {
 	}
 	let prev = ctx.prev_leaf(leaf)?;
 	let from = ctx.last_stop(prev);
-	// Not across an empty list item or quote between them: the editor
-	// selects that block instead.
+	// Not across an empty list item, quote or empty line between them: the
+	// editor selects that block instead.
 	if !ctx.is_inline(prev)
 		|| matches!(ctx.block(prev).kind, BlockKind::Table { .. })
 		|| hollow_between(ctx, from, a)
+		|| empty_between(ctx, from, a)
 	{
 		return None;
 	}
@@ -535,7 +605,10 @@ pub fn delete_forward(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transacti
 		return Some(tx(ctx, vec![(a..next, String::new())], sel, a, EditKind::Delete));
 	}
 	let Some(leaf) = ctx.leaf_at(a) else {
-		return empty_item(ctx, sel, hollow_at(ctx, a)?);
+		if let Some(owner) = hollow_at(ctx, a) {
+			return empty_item(ctx, sel, owner);
+		}
+		return empty_line_delete(ctx, sel, a);
 	};
 	if a < ctx.last_stop(leaf) {
 		let to = super::nav::right(ctx, a, unit)?;
@@ -559,6 +632,11 @@ pub fn delete_forward(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transacti
 		|| hollow_between(ctx, a, to)
 	{
 		return None;
+	}
+	// An empty line between: it goes, never the text after it (which stays
+	// under its item or in its quote).
+	if let Some(stop) = empty_lines(ctx).into_iter().map(|(s, _)| s).find(|&s| a < s && s < to) {
+		return Some(tx(ctx, vec![(a..stop, String::new())], sel, a, EditKind::Delete));
 	}
 	let (edits, caret) = replace(ctx, sel.head..ctx.base + to, "", Pending::default(), false)?;
 	Some(tx(ctx, edits, sel, caret, EditKind::Delete))

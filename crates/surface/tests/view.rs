@@ -3160,3 +3160,403 @@ fn a_program_sheet_error_is_reported_once() {
 	pane.sync(None);
 	assert_eq!(pane.events(), [] as [Value; 0], "an unchanged sheet is not parsed again");
 }
+
+#[test]
+fn a_program_sheet_error_on_the_first_sync_names_its_surface() {
+	let mut pane = Pane::new();
+	pane.sheet("main", Some(".a { position: fixed }"));
+	pane.main(&[]);
+	let events = pane.events();
+	assert_eq!(events.len(), 1, "{events:?}");
+	assert_eq!(events[0]["ev"], "error");
+	assert_eq!(events[0]["sf"], "s1", "{events:?}");
+}
+
+#[test]
+fn adopting_with_a_new_role_renames_the_regions() {
+	let roles = |pane: &Pane| -> Vec<String> {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.filter(|&(nid, _)| ui.is_attached(nid))
+			.filter_map(|(nid, _)| {
+				ui.attr(nid, "data-surface")
+					.and_then(|v| v.text())
+					.map(|v| v.into_owned())
+			})
+			.collect()
+	};
+	let mut pane = Pane::new();
+	pane.screen.feed(&apc("x", &json!({"id": "s1"})));
+	pane
+		.screen
+		.feed(&apc("o", &json!({"id": "s1", "mode": "inline", "adopt": true, "role": "omp.a"})));
+	pane.main(&[]);
+	assert_eq!(roles(&pane), ["omp.a"; 3]);
+	pane.screen.feed(&apc("x", &json!({"id": "s1"})));
+	pane
+		.screen
+		.feed(&apc("o", &json!({"id": "s1", "mode": "inline", "adopt": true, "role": "omp.b"})));
+	pane.sync(None);
+	assert_eq!(roles(&pane), ["omp.b"; 3]);
+}
+
+#[test]
+fn a_collapsed_section_ignores_preview() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "s", "k": "section", "p": {"head": "Env", "collapsible": true, "collapsed": true, "preview": {"lines": 2}}, "c": [
+			{"id": "body", "k": "text", "p": {"text": "PATH\nHOME\nUSER"}},
+		]},
+	]}]]));
+	pane.sync(None);
+	let section = pane.el("s").expect("section drawn");
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(section, "collapsed"));
+	assert!(ui.has_class(section, "nopreview"), "a section has no preview: its body hides");
+	assert!(!ui.has_class(section, "clamped"));
+}
+
+#[test]
+fn a_click_on_a_disabled_control_in_a_label_flips_nothing() {
+	let mut pane = Pane::new();
+	pane.main(&[el("l", json!({"tag": "label", "text": "Large"}), &[
+		input("a", "checkbox", json!({})),
+		input("b", "checkbox", json!({"disabled": true})),
+	])]);
+	pane.click_id("b");
+	assert!(!pane.checked("a") && !pane.checked("b"), "neither control flips");
+	assert_eq!(pane.events(), [] as [Value; 0]);
+}
+
+#[test]
+fn a_disabled_page_opens_neither_from_its_nav_row_nor_its_search_heading() {
+	let mut pane = Pane::new();
+	let row = |id: &str| json!({"id": id, "label": id, "control": {"k": "switch", "value": false}});
+	pane.main(&[json!({"id": "pf", "k": "prefs", "p": {
+		"title": "Settings", "page": "a", "query": "x",
+		"pages": [{"id": "a", "label": "A"}, {"id": "b", "label": "B", "disabled": "Needs a login"}],
+		"sections": [
+			{"id": "sa", "page": "a", "rows": [row("ra")]},
+			{"id": "sb", "page": "b", "rows": [row("rb")]},
+		],
+	}})]);
+	// The attached element with class `class` and `data-v` = `page`.
+	let find = |pane: &Pane, class: &str, page: &str| {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(nid, _)| nid)
+			.find(|&nid| {
+				ui.is_attached(nid)
+					&& ui.has_class(nid, class)
+					&& ui.attr(nid, "data-v").and_then(|v| v.text()).as_deref() == Some(page)
+			})
+			.expect("drawn")
+	};
+	let heading = find(&pane, "pf-part-h", "b");
+	assert!(pane.app.ui.has_class(heading, "off"), "marked off like its nav row");
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(heading, "title")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("Needs a login")
+	);
+	for class in ["pf-part-h", "nav-row"] {
+		let el = find(&pane, class, "b");
+		pane.click(el);
+		pane.sync(None);
+		assert_eq!(pane.events(), [] as [Value; 0], "{class} of a disabled page");
+		let el = find(&pane, class, "a");
+		pane.click(el);
+		pane.sync(None);
+		assert_eq!(
+			pane.events(),
+			[json!({"ev": "action", "id": "pf", "act": "page", "value": "a", "sf": "s1"})],
+			"{class} of an enabled page"
+		);
+	}
+}
+
+/// The first element with class `class` in the subtree of `id`'s element.
+fn classed_under(pane: &Pane, id: &str, class: &str) -> NodeId {
+	let ui = &pane.app.ui;
+	let mut stack = vec![pane.el(id).expect("node drawn")];
+	while let Some(n) = stack.pop() {
+		if ui.has_class(n, class) {
+			return n;
+		}
+		stack.extend(ui.children(n).iter().rev());
+	}
+	panic!("no .{class} under {id}");
+}
+
+#[test]
+fn a_lang_editor_takes_no_markdown_code_block_look() {
+	let mut pane = Pane::new();
+	let pair = |id: &str, p: Value| {
+		[
+			json!({"id": id, "k": "editor", "p": p}),
+			json!({"id": format!("{id}.after"), "k": "text", "p": {"text": "after"}}),
+		]
+	};
+	let [plain, plain_after] = pair("plain", json!({"text": "let x = 1;"}));
+	let [code, code_after] = pair("code", json!({"text": "let x = 1;", "lang": "rust"}));
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		plain, plain_after, code, code_after,
+	]}]]));
+	pane.sync(None);
+	let [plain, code, plain_after, code_after] =
+		["plain", "code", "plain.after", "code.after"].map(|id| pane.el(id).expect("node drawn"));
+	let ui = &mut pane.app.ui;
+	assert!(ui.has_class(code, "code") && !ui.has_class(plain, "code"));
+	let mut gap = |field: NodeId, after: NodeId| {
+		let field = ui.rect(field);
+		ui.rect(after).y - (field.y + field.h)
+	};
+	let (code_gap, plain_gap) = (gap(code, code_after), gap(plain, plain_after));
+	assert!(
+		(code_gap - plain_gap).abs() < 0.5,
+		"a lang editor leaves the same space below it as a plain one ({code_gap} vs {plain_gap})"
+	);
+	let ui = &pane.app.ui;
+	let look = |el: NodeId| {
+		let c = &ui.node(el).style.computed;
+		[Property::BackgroundColor, Property::MarginTop, Property::MarginBottom, Property::BoxShadow]
+			.map(|p| c.get(p).clone())
+	};
+	assert_eq!(
+		look(code),
+		look(plain),
+		"a lang editor keeps the field's own fill, margins and ring"
+	);
+}
+
+#[test]
+fn vim_mode_looks_belong_to_omps_composer() {
+	let mut pane = Pane::new();
+	let editor = |id: &str, mode: &str| json!({"id": id, "k": "editor", "p": {"text": "word", "cursor": 0, "mode": mode}});
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		editor("ins", "INSERT"),
+		editor("nor", "NORMAL"),
+		editor("rep", "REPLACE"),
+		{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			editor("omp.ins", "INSERT"),
+			editor("omp.nor", "NORMAL"),
+		]},
+	]}]]));
+	pane.sync(None);
+	let ui = &pane.app.ui;
+	let chip = |id: &str| classed_under(&pane, id, "sf-ed-mode");
+	let shown = |id: &str| {
+		!ui.node(chip(id))
+			.style
+			.computed
+			.is(Property::Display, Keyword::None)
+	};
+	assert!(shown("ins"), "an editor's insert chip shows outside omp's composer");
+	assert!(!shown("omp.ins"), "omp's composer hides its insert chip");
+	let ink = |id: &str| {
+		ui.node(chip(id))
+			.style
+			.computed
+			.get(Property::Color)
+			.clone()
+	};
+	assert_eq!(ink("nor"), ink("rep"), "a normal chip outside omp's composer is a plain chip");
+	assert_ne!(ink("omp.nor"), ink("nor"), "omp's composer tints its normal chip");
+	let [ins, nor, omp_ins, omp_nor] =
+		["ins", "nor", "omp.ins", "omp.nor"].map(|id| classed_under(&pane, id, "sf-caret"));
+	let [ins, nor, omp_ins, omp_nor] = [ins, nor, omp_ins, omp_nor].map(|c| pane.app.ui.rect(c).w);
+	assert!(
+		(nor - ins).abs() < 0.5,
+		"an editor keeps its beam caret in normal mode outside omp's composer ({nor} vs {ins})"
+	);
+	assert!(
+		omp_nor > omp_ins + 2.0,
+		"omp's composer draws a block caret in normal mode ({omp_nor} vs {omp_ins})"
+	);
+}
+
+#[test]
+fn a_ring_parts_start_eases_with_its_length() {
+	let mut pane = Pane::new();
+	let ring = |first: f64| json!({"style": "ring", "parts": [{"value": first}, {"value": 0.2}]});
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "ring", "k": "meter", "p": ring(0.2)},
+	]}]]));
+	pane.sync(None);
+	pane.now = 1000.0;
+	pane.sync(None);
+	pane.frame(json!([["set", "ring", ring(0.6)]]));
+	pane.sync(None);
+	let second = {
+		let ui = &pane.app.ui;
+		let svg = classed_under(&pane, "ring", "sf-mt-ring");
+		ui.children(svg)
+			.iter()
+			.copied()
+			.filter(|&c| ui.has_class(c, "arc"))
+			.nth(1)
+			.expect("the second part's arc")
+	};
+	let offset = |pane: &Pane| match pane
+		.app
+		.ui
+		.node(second)
+		.style
+		.computed
+		.get(Property::StrokeDashoffset)
+	{
+		stencil_ui::css::Value::Number(n) => *n,
+		stencil_ui::css::Value::Length(l) => l.as_px().expect("a px offset"),
+		v => panic!("stroke-dashoffset {v:?}"),
+	};
+	pane.app.ui.update(1200.0);
+	let mid = offset(&pane);
+	assert!(
+		mid < -0.21 && mid > -0.59,
+		"the second part's start eases from 0.2 to 0.6 with the first part's length, at {mid}"
+	);
+	pane.app.ui.update(2000.0);
+	assert!((offset(&pane) + 0.6).abs() < 1e-3, "the start lands at 0.6");
+}
+
+#[test]
+fn a_kept_status_segment_too_wide_for_its_box_ends_in_an_ellipsis() {
+	// Fixed segments on the right beside a path that truncates to a min: the
+	// path's text must end inside its own box (where its ellipsis draws), not
+	// run under the errors segment, and the last one standing truncates below
+	// its min to end inside the strip's row (which clips).
+	let mut pane = Pane::new();
+	let strip = |id: &str, props: Value| {
+		let seg = |name: &str, p: Value| json!({"id": format!("{id}.{name}"), "k": "seg", "p": p});
+		json!({"id": id, "k": "status", "p": props, "c": [
+			seg("branch", json!({"icon": "branch", "text": "main", "priority": 3})),
+			seg("path", json!({"spans": [{"t": "~/work/stencil/crates/surface", "s": "path"}],
+				"min": {"w": "12ch"}, "priority": 5})),
+			seg("errors", json!({"side": "right", "icon": "warn", "tone": "error", "text": "2", "priority": 4})),
+			seg("clock", json!({"side": "right", "text": "14:32", "priority": 1})),
+		]})
+	};
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		strip("bar", json!({})),
+		strip("narrow", json!({"max": {"w": 0.45}})),
+	]}]]));
+	for width in [300.0, 230.0] {
+		pane.app.ui.set_viewport(width, 400.0, 1.0);
+		pane.sync(None);
+		pane.app.ui.flush();
+		for strip in ["bar", "narrow"] {
+			let mut prev: Option<(&str, f32)> = None;
+			for name in ["branch", "path", "errors", "clock"] {
+				let el = pane.el(&format!("{strip}.{name}")).expect("drawn");
+				let t = pane.child(el, "sf-seg-t");
+				let icon = pane.child(el, "sf-seg-ic");
+				let ui = &mut pane.app.ui;
+				if ui.has_class(el, "sf-drop") {
+					continue;
+				}
+				let (seg, text) = (ui.rect(el), ui.rect(t));
+				let row = ui
+					.parent(el)
+					.and_then(|side| ui.parent(side))
+					.expect("in a row");
+				let row = ui.rect(row);
+				assert!(
+					seg.x + seg.w <= row.x + row.w + 0.5,
+					"{width}px {strip}.{name}: ends at {}, past the row's edge {}",
+					seg.x + seg.w,
+					row.x + row.w
+				);
+				// Padding is symmetric: the first drawn child sits one pad in.
+				let first = if ui.has_class(icon, "sf-hidden") {
+					text.x
+				} else {
+					ui.rect(icon).x
+				};
+				let content_end = seg.x + seg.w - (first - seg.x);
+				assert!(
+					text.x + text.w <= content_end + 0.5,
+					"{width}px {strip}.{name}: text ends at {}, past its box's content edge \
+					 {content_end}",
+					text.x + text.w
+				);
+				if let Some((before, end)) = prev {
+					assert!(
+						end <= seg.x + 0.5,
+						"{width}px {strip}: {before} ends at {end}, over {name} starting at {}",
+						seg.x
+					);
+				}
+				prev = Some((name, seg.x + seg.w));
+			}
+		}
+		if width == 300.0 {
+			let ui = &pane.app.ui;
+			let kept = ["branch", "path", "errors", "clock"]
+				.map(|name| !ui.has_class(pane.el(&format!("bar.{name}")).expect("drawn"), "sf-drop"));
+			assert_eq!(kept, [true; 4], "at 300px the path truncates to its min beside all three");
+		}
+	}
+}
+
+#[test]
+fn timers_and_countdowns_keep_counting_through_unrelated_prop_patches() {
+	/// The first element with `class` below `el`.
+	fn below(ui: &Ui<App>, el: NodeId, class: &str) -> NodeId {
+		fn find(ui: &Ui<App>, el: NodeId, class: &str) -> Option<NodeId> {
+			ui.children(el).iter().find_map(|&c| {
+				if ui.has_class(c, class) {
+					Some(c)
+				} else {
+					find(ui, c, class)
+				}
+			})
+		}
+		find(ui, el, class).unwrap_or_else(|| panic!("no .{class}"))
+	}
+	let mut pane = Pane::new();
+	let at = |pane: &mut Pane, ms: u32| {
+		pane.screen.set_surface_clock(u64::from(ms));
+		pane.now = f64::from(ms);
+	};
+	at(&mut pane, 1000);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "down", "k": "elapsed", "p": {"age": -10_000}},
+		{"id": "a", "k": "agent", "p": {"name": "runner", "status": "running",
+			"stats": {"age": 5000, "tools": 1}, "tool": {"name": "bash", "age": 1000}}},
+		{"id": "r", "k": "agent", "p": {"name": "crawler", "status": "running",
+			"stats": {"requests": 1}, "retry": {"delay": 30_000, "age": 2000}}},
+	]}]]));
+	pane.sync(None);
+	let shown = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let (a, r) = (pane.el("a").expect("a"), pane.el("r").expect("r"));
+		[
+			ui.text_content(pane.el("down").expect("down")),
+			ui.text_content(below(ui, below(ui, a, "sf-agent-stats"), "time")),
+			ui.text_content(below(ui, below(ui, a, "sf-agent-now"), "time")),
+			ui.text_content(below(ui, below(ui, r, "retry"), "time")),
+		]
+	};
+	assert_eq!(shown(&pane), ["10.0s", "5.0s", "1.0s", "28.0s"]);
+	// 3 s later every node gets a patch that leaves its age alone; `stats`
+	// arrives again (a new tool count) with the same age.
+	at(&mut pane, 4000);
+	pane.frame(json!([
+		["set", "down", {"title": "Retry"}],
+		["set", "a", {"task": "Build", "stats": {"age": 5000, "tools": 2}}],
+		["set", "r", {"task": "Fetch"}],
+	]));
+	pane.sync(None);
+	assert_eq!(shown(&pane), ["7.0s", "8.0s", "4.0s", "25.0s"]);
+	// Past its end a countdown rests at zero, redraws included.
+	at(&mut pane, 12_000);
+	pane.frame(json!([["set", "down", {"title": "Now"}]]));
+	pane.sync(None);
+	assert_eq!(pane.app.ui.text_content(pane.el("down").expect("down")), "0.0s");
+}

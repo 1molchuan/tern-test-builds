@@ -738,6 +738,18 @@
 		transform: translateX(2px);
 		color: var(--t3);
 	}
+	/* a disabled page's heading in search results, dimmed as its nav row */
+	&.off {
+		opacity: 0.42;
+		cursor: default;
+		&:hover {
+			background: transparent;
+		}
+		&:hover > .ico:last-child {
+			transform: none;
+			color: var(--t4);
+		}
+	}
 }
 .pf-part .pf-sec {
 	margin-top: 10px;

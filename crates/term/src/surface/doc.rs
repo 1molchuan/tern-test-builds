@@ -147,6 +147,10 @@ pub struct Node {
 	settled:  bool,
 	/// Surface clock (ms) when the `age` prop last arrived.
 	received: u64,
+	/// Surface clock (ms) when each object prop's nested `age` (an `agent`'s
+	/// `stats.age`) last changed, by prop key; one entry per object prop
+	/// holding a numeric `age`.
+	nested:   Vec<(String, u64)>,
 	/// Retention weight of the node's own state (id, props, overhead).
 	weight:   usize,
 }
@@ -218,25 +222,59 @@ impl Node {
 		self.settled
 	}
 
-	/// The `age` prop (an `elapsed` timer's milliseconds) advanced by the
-	/// surface clock time since it arrived; `None` without a numeric `age`.
+	/// The `age` prop (milliseconds already elapsed when it was sent,
+	/// negative for a countdown) advanced by the surface clock time since it
+	/// arrived; `None` without a numeric `age`. A countdown's age passes zero
+	/// when it ends and keeps growing.
 	#[must_use]
-	pub fn age_at(&self, now_ms: u64) -> Option<u64> {
+	pub fn age_at(&self, now_ms: u64) -> Option<i64> {
 		let age = self.props.get("age").and_then(Value::as_f64)?;
-		let age = if age.is_finite() && age > 0.0 {
-			age.round()
-		} else {
-			0.0
-		};
-		// `as` saturates and `age` is a rounded non-negative finite value.
-		#[allow(
-			clippy::cast_possible_truncation,
-			clippy::cast_sign_loss,
-			reason = "rounded, clamped"
-		)]
-		let age = age as u64;
-		Some(age.saturating_add(now_ms.saturating_sub(self.received)))
+		Some(advance(age, self.received, now_ms))
 	}
+
+	/// The `age` inside object prop `key` (an `agent`'s `stats.age`,
+	/// `tool.age`, `retry.age`) advanced by the surface clock time since that
+	/// age last changed: resending the object with the same `age` (to update
+	/// another field) keeps the count running. `None` without a numeric
+	/// `age` there.
+	#[must_use]
+	pub fn nested_age_at(&self, key: &str, now_ms: u64) -> Option<i64> {
+		let age = self.props.get(key)?.get("age")?.as_f64()?;
+		let received = self
+			.nested
+			.iter()
+			.find(|(k, _)| k == key)
+			.map_or(now_ms, |(_, at)| *at);
+		Some(advance(age, received, now_ms))
+	}
+
+	/// Records that prop `key` was just set (`old` its previous value) or
+	/// deleted at surface clock `now`: `age` re-anchors on every arrival, an
+	/// object prop's nested `age` only when its value changes.
+	fn stamp(&mut self, key: &str, old: Option<&Value>, now: u64) {
+		if key == "age" {
+			self.received = now;
+			return;
+		}
+		let nested_age = |v: Option<&Value>| v.and_then(|v| v.get("age")).and_then(Value::as_f64);
+		let new = nested_age(self.props.get(key));
+		match (new, self.nested.iter().position(|(k, _)| k == key)) {
+			(None, Some(i)) => {
+				self.nested.swap_remove(i);
+			},
+			(Some(_), Some(i)) if new != nested_age(old) => self.nested[i].1 = now,
+			(Some(_), None) => self.nested.push((key.to_owned(), now)),
+			_ => {},
+		}
+	}
+}
+
+/// Age `age` (ms, as sent) advanced from surface clock `received` to `now`.
+fn advance(age: f64, received: u64, now: u64) -> i64 {
+	// `as` saturates (NaN to 0); JSON numbers are finite.
+	#[expect(clippy::cast_possible_truncation, reason = "rounded, saturating")]
+	let age = age.round() as i64;
+	age.saturating_add(i64::try_from(now.saturating_sub(received)).unwrap_or(i64::MAX))
 }
 
 /// Where a `reveal` op asks to scroll a node.
@@ -337,6 +375,7 @@ impl Document {
 			subtree:  1,
 			settled:  false,
 			received: 0,
+			nested:   Vec::new(),
 			weight:   0,
 		};
 		node.weight = weight_of(&node);
@@ -519,6 +558,9 @@ impl Document {
 	pub(crate) fn rebase_clock(&mut self, delta: u64) {
 		for node in self.nodes.values_mut() {
 			node.received = node.received.saturating_add(delta);
+			for (_, at) in &mut node.nested {
+				*at = at.saturating_add(delta);
+			}
 		}
 	}
 
@@ -613,12 +655,11 @@ impl Document {
 				let node = self.nodes.get_mut(&id).expect("looked up");
 				for (key, value) in props {
 					if value.is_null() {
-						node.props.shift_remove(key);
+						let old = node.props.shift_remove(key);
+						node.stamp(key, old.as_ref(), now);
 					} else {
-						node.props.insert(key.clone(), value.clone());
-						if key == "age" {
-							node.received = now;
-						}
+						let old = node.props.insert(key.clone(), value.clone());
+						node.stamp(key, old.as_ref(), now);
 					}
 				}
 				self.reweigh(&id);
@@ -909,17 +950,18 @@ impl Document {
 		let id: Arc<str> = Arc::from(id);
 		seen.insert(Arc::clone(&id));
 		let mut props = Map::new();
-		let mut received = 0;
 		if let Some(Value::Object(p)) = field("p") {
 			for (key, value) in p {
 				if !value.is_null() {
 					props.insert(key.clone(), value.clone());
 				}
 			}
-			if props.contains_key("age") {
-				received = now;
-			}
 		}
+		let nested = props
+			.iter()
+			.filter(|(_, v)| v.get("age").is_some_and(Value::is_number))
+			.map(|(k, _)| (k.clone(), now))
+			.collect();
 		let slot = out.len();
 		out.push(Node {
 			id: Arc::clone(&id),
@@ -930,7 +972,8 @@ impl Document {
 			version: 0,
 			subtree: 0,
 			settled: false,
-			received,
+			received: now,
+			nested,
 			weight: 0,
 		});
 		out[slot].weight = weight_of(&out[slot]);

@@ -85,7 +85,7 @@ impl Screen {
 	}
 
 	/// Advances the host clock (monotonic milliseconds) that times chunk
-	/// inactivity and `elapsed` ages. The crate never reads wall time; call
+	/// inactivity and nodes' ages. The crate never reads wall time; call
 	/// this before feeding output. Until the first call time stands still,
 	/// and the first call makes whatever arrived before it (a restored
 	/// snapshot included) arrive at `now_ms`.
@@ -441,7 +441,8 @@ impl Screen {
 	}
 
 	/// `o`: open, adopt, or (with the private `key=` parameter of a
-	/// snapshot) restore a surface; lens blocks only come back this way.
+	/// snapshot being replayed) restore a surface; lens blocks only come
+	/// back this way. A program's `key=` and `buf=` are ignored.
 	fn surface_open(&mut self, message: &Message, body: &Value) {
 		let Some(id) = body
 			.get("id")
@@ -468,7 +469,10 @@ impl Screen {
 			self.surface_adopt(id, title, role, quiet);
 			return;
 		}
-		let restored = message.param("key").and_then(|k| k.parse::<u32>().ok());
+		let restored = message
+			.param("key")
+			.filter(|_| self.surfaces_restoring)
+			.and_then(|k| k.parse::<u32>().ok());
 		let (key, buffer) = if let Some(n) = restored {
 			let key = SurfaceId::new(n).filter(|key| self.surfaces.get(*key).is_none());
 			let Some(key) = key else {
@@ -1131,7 +1135,7 @@ impl Screen {
 	/// stylesheets (`s`), one `f` adding the document with its settle hints,
 	/// focus and suspension, and `x` for closed ones. Closed surfaces come
 	/// first so the open ones end up open.
-	/// `elapsed` ages are advanced to the current clock. A listening
+	/// Clocked ages are advanced to the current clock. A listening
 	/// program's `hello` goes first, so the restored screen knows its name
 	/// and features ([`Surfaces::app`], [`Surfaces::features`]; the restore
 	/// drops the reply).
@@ -1295,20 +1299,32 @@ impl Screen {
 		out
 	}
 
-	/// Rewrites the `age` of the `elapsed` nodes (and running lens blocks)
-	/// in `wire` to the current clock.
+	/// Rewrites every age Tern clocks in `wire` to the current clock: the
+	/// `age` of `elapsed`, `tool` and running lens `block` nodes, and an
+	/// `agent`'s `stats.age`, `tool.age` and `retry.age`.
 	fn advance_ages(&self, doc: &crate::surface::Document, wire: &mut Value) {
 		let Some(object) = wire.as_object_mut() else {
 			return;
 		};
 		let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
-		if let Some(node) = doc
-			.get(id)
-			.filter(|n| matches!(n.kind(), Kind::Elapsed | Kind::Block))
-			&& let Some(age) = node.age_at(self.surfaces.clock)
+		let clock = self.surfaces.clock;
+		if let Some(node) = doc.get(id)
 			&& let Some(Value::Object(props)) = object.get_mut("p")
 		{
-			props.insert("age".into(), age.into());
+			match node.kind() {
+				Kind::Elapsed | Kind::Tool | Kind::Block => {
+					rewrite_age(props, node.age_at(clock));
+				},
+				Kind::Agent => {
+					for key in ["stats", "tool", "retry"] {
+						let age = node.nested_age_at(key, clock);
+						if let Some(Value::Object(inner)) = props.get_mut(key) {
+							rewrite_age(inner, age);
+						}
+					}
+				},
+				_ => {},
+			}
 		}
 		if let Some(Value::Array(children)) = object.get_mut("c") {
 			for child in children {
@@ -1376,10 +1392,22 @@ pub(super) struct Anchored {
 	pub(super) size:          (usize, usize),
 }
 
-/// Appends `body` as `verb` messages of at most [`SNAPSHOT_CHUNK`] bytes
-/// each, chunked with `c=` (`chunk`) when it doesn't fit one.
+/// Sets `props`' `age` to `age`, its value now. A countdown (a negative age
+/// as sent) stays one once it has ended: at `-1` it shows zero, where `0` or
+/// more would count up.
+fn rewrite_age(props: &mut Map<String, Value>, age: Option<i64>) {
+	let (Some(age), Some(sent)) = (age, props.get("age").and_then(Value::as_f64)) else {
+		return;
+	};
+	let age = if sent < 0.0 { age.min(-1) } else { age };
+	props.insert("age".into(), age.into());
+}
+
+/// Appends `body` as `verb` messages of about [`SNAPSHOT_CHUNK`] bytes
+/// each, chunked with `c=` (`chunk`) when it doesn't fit one, cut only where
+/// the parser reads every piece back whole ([`wire::tsp_chunks`]).
 fn chunked(out: &mut Vec<u8>, verb: &str, chunk: &str, body: &[u8]) {
-	let pieces: Vec<&[u8]> = body.chunks(SNAPSHOT_CHUNK).collect();
+	let pieces: Vec<&[u8]> = wire::tsp_chunks(body, SNAPSHOT_CHUNK).collect();
 	let last = pieces.len().saturating_sub(1);
 	for (i, piece) in pieces.iter().enumerate() {
 		out.extend_from_slice(b"\x1b_tsp;");

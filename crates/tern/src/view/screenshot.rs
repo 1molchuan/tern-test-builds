@@ -103,6 +103,7 @@ fn framing(app: &Tern) -> Framing {
 				offset: 1.0,
 				color:  color.with_alpha(0.0),
 			}],
+			repeating: false,
 			tile: None,
 		})
 	};

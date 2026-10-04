@@ -82,7 +82,7 @@ pub use self::{
 	surface::{
 		Blob, Document, Kind, Node, ProgramFeatures, ProgramPalette, ProgramSheet, Reveal, RevealAt,
 		ScrollBy, ScrollRequest, Surface, SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState, Surfaces,
-		TermProgram, blob_cache::prune as prune_blob_cache,
+		TermProgram, blob_cache::prune as prune_blob_cache, wire::tsp_chunks,
 	},
 	terminfo::QueryInfo,
 	transfer::{TransferAction, TransferDirection, TransferPath, TransferRequest},

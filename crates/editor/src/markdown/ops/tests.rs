@@ -718,3 +718,68 @@ fn writing_an_unedited_leaf_reproduces_it() {
 		}
 	}
 }
+#[test]
+fn empty_lines_in_lists_and_quotes_take_their_keys() {
+	let bs = |ctx: &Ctx, sel| block::backspace(ctx, sel, Unit::Char);
+	let del = |ctx: &Ctx, sel| block::delete_forward(ctx, sel, Unit::Char);
+	let split = block::split;
+	// ⏎ at the end of an item with children leaves an empty item taking
+	// them. On that empty line ⌫ undoes the split, ⏎ ends the item (a blank
+	// line; the children stay under the parent) and ⌦ pulls the next line
+	// up. None may eat the children.
+	assert_eq!(
+		run("- Parent item\n- ‸\n  - child 0\n  - child 1\n", bs),
+		"- Parent item‸\n  - child 0\n  - child 1\n"
+	);
+	assert_eq!(
+		run("- Parent item\n- ‸\n  - child 0\n  - child 1\n", split),
+		"- Parent item\n‸\n  - child 0\n  - child 1\n"
+	);
+	assert_eq!(
+		run("- Parent item\n- ‸\n  - child 0\n  - child 1\n", del),
+		"- Parent item\n‸  - child 0\n  - child 1\n"
+	);
+	// ⌦ at the end of the line above goes through the empty line, not the
+	// children.
+	assert_eq!(run("- Parent item‸\n- \n  - child 0\n", del), "- Parent item‸\n  - child 0\n");
+	// A quote's empty line: ⌫ undoes the split, ⏎ ends the quote there (the
+	// text after stays a quote below), ⌦ pulls the next quote line up.
+	assert_eq!(
+		run("> Quoted paragraph\n>\n> ‸\n>\n> quoted line 0\n", bs),
+		"> Quoted paragraph‸\n>\n> quoted line 0\n"
+	);
+	assert_eq!(
+		run("> Quoted paragraph\n>\n> ‸\n>\n> quoted line 0\n", split),
+		"> Quoted paragraph\n>\n‸\n>\n> quoted line 0\n"
+	);
+	assert_eq!(
+		run("> Quoted paragraph\n>\n> ‸\n>\n> quoted line 0\n", del),
+		"> Quoted paragraph\n>\n‸>\n> quoted line 0\n"
+	);
+	assert_eq!(
+		run("> Quoted paragraph‸\n>\n> \n>\n> quoted line 0\n", del),
+		"> Quoted paragraph‸\n>\n> quoted line 0\n"
+	);
+}
+
+#[test]
+fn splitting_before_a_space_starts_at_the_text() {
+	let split = block::split;
+	// The new block drops the leading spaces at the split point.
+	assert_eq!(run("foo‸ bar", split), "foo\n\n‸bar");
+	assert_eq!(run("- foo‸ bar", split), "- foo\n- ‸bar");
+	assert_eq!(run("> foo‸ bar", split), "> foo\n>\n> ‸bar");
+	assert_eq!(run("## foo‸ bar", split), "## foo\n\n‸bar");
+	// Spaces before the caret on the first line stay.
+	assert_eq!(run("ab ‸cd", split), "ab \n\n‸cd");
+	// Repeated ⏎ never builds indentation into a code block.
+	let mut s = "foo‸ bar".to_owned();
+	for _ in 0..3 {
+		s = run(&s, split);
+	}
+	assert_eq!(s, "foo\n\n\n\n\n\n‸bar");
+	assert!(
+		s.lines().all(|l| !l.starts_with([' ', '\t'])) && !s.contains("    "),
+		"no leading spaces or code block: {s:?}"
+	);
+}

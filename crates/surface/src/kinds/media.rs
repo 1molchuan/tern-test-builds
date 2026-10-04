@@ -12,8 +12,8 @@
 //!   fills the width but never grows past it, and `max` bounds it (its width
 //!   through the common props, its height here). `alt` names it. A blob that is
 //!   missing (not sent, or evicted) or does not decode shows a calm placeholder
-//!   card instead: `div.sf-img.missing > div.sf-img-card > (image icon + alt)`.
-//!   DOM when shown: `div.sf-img > div.sf-img-frame[role=img]`. The upload is
+//!   card instead: `div.sf-image.missing > div.sf-img-card > (image icon +
+//!   alt)`. DOM when shown: `div.sf-image > img.sf-img-frame`. The upload is
 //!   shared by blob id within the view; [`unmount`] returns it to a bounded
 //!   idle cache so scrolling an image away and back does not decode it again.
 //!   Raster misses decode on a bounded native worker pool, showing a loading

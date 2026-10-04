@@ -1425,3 +1425,122 @@ fn el_nodes_carry_primary_text() {
 	assert_eq!(doc_of(&s).node_text("e"), Some("Run now"));
 	assert_eq!(doc_of(&s).text(), "Run now\n");
 }
+
+#[test]
+fn snapshots_carry_every_clocked_age_and_countdowns_stay_countdowns() {
+	let mut s = screen(40, 8, 100, crate::SURFACE_BUDGET);
+	s.set_surface_clock(1000);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "up", "k": "elapsed", "p": {"age": 2000}},
+				{"id": "down", "k": "elapsed", "p": {"age": -10_000}},
+				{"id": "over", "k": "elapsed", "p": {"age": -1000}},
+				{"id": "t", "k": "tool", "p": {"name": "bash", "status": "running", "age": 500}},
+				{"id": "a", "k": "agent", "p": {"status": "running",
+					"stats": {"age": 5000, "tools": 1},
+					"tool": {"name": "bash", "age": 1000},
+					"retry": {"delay": 30_000, "age": 2000}}},
+			]}],
+		]}),
+	));
+	// The program updates `tools`, resending `stats` with the same age, and
+	// starts a new tool step (a changed `tool.age`).
+	s.set_surface_clock(3000);
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 2, "ops": [
+			["set", "a", {"stats": {"age": 5000, "tools": 2}, "tool": {"name": "read", "age": 100}}],
+			["set", "down", {"format": "clock"}],
+		]}),
+	));
+	assert!(s.take_replies().is_empty());
+	s.set_surface_clock(4000);
+	let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+	copy.set_surface_clock(4000);
+	let doc = doc_of(&copy);
+	let props = |id: &str| doc.get(id).expect("restored").props().clone();
+	assert_eq!(props("up")["age"], 5000);
+	assert_eq!(props("down")["age"], -7000, "a countdown 3 s in has 7 s left");
+	assert_eq!(props("over")["age"], -1, "an ended countdown replays as one, not a count-up");
+	assert_eq!(props("t")["age"], 3500, "a running tool's age advances");
+	let agent = props("a");
+	assert_eq!(
+		agent["stats"],
+		json!({"age": 8000, "tools": 2}),
+		"an unchanged nested age keeps running"
+	);
+	assert_eq!(agent["tool"], json!({"name": "read", "age": 1100}), "a changed one restarts");
+	assert_eq!(agent["retry"]["age"], 5000);
+	// The restored ages keep counting from the replay.
+	copy.set_surface_clock(6000);
+	let doc = doc_of(&copy);
+	let age = |id: &str| doc.get(id).and_then(|n| n.age_at(6000));
+	assert_eq!(age("down"), Some(-5000));
+	assert_eq!(age("over"), Some(1999), "past its end: the renderer shows zero");
+	assert_eq!(doc.get("a").and_then(|n| n.nested_age_at("stats", 6000)), Some(10_000));
+}
+
+/// The bodies of the `f` messages in `bytes`, in order.
+fn frame_pieces(bytes: &[u8]) -> Vec<Vec<u8>> {
+	let text = std::str::from_utf8(bytes).expect("utf-8");
+	text
+		.split("\x1b_tsp;")
+		.skip(1)
+		.filter_map(|m| m.split("\x1b\\").next())
+		.filter(|m| m.starts_with("f;"))
+		.map(|m| super::wire::split(m.as_bytes()).expect("a message").body)
+		.collect()
+}
+
+#[test]
+fn snapshot_replay_never_cuts_a_chunk_before_a_parameter_shaped_segment() {
+	let marker = "abc=def;ghi";
+	let build = |pad: usize| {
+		let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+		s.feed(&msg("o", &json!({"id": "s1", "mode": "flow"})));
+		let text = format!("{}{marker}", ".".repeat(pad));
+		s.feed(&msg(
+			"f",
+			&json!({"sf": "s1", "s": 1, "ops": [
+				["add", "t", "s1", null, {"id": "t", "k": "text", "p": {"text": text}}],
+			]}),
+		));
+		s
+	};
+	// Pad the text so the replay's chunk size falls right on the marker.
+	let pieces = frame_pieces(&build(70_000).history_surfaces().1);
+	let size = pieces[0].len();
+	let at = pieces
+		.concat()
+		.windows(marker.len())
+		.position(|w| w == marker.as_bytes())
+		.expect("the marker");
+	let s = build(70_000 - (at - size));
+	assert!(
+		frame_pieces(&s.history_surfaces().1).concat()[size..].starts_with(marker.as_bytes()),
+		"a fixed-size cut would start a chunk with the marker"
+	);
+	let saved = s.save();
+	let copy = Screen::restore(&saved, Config::default()).expect("restores");
+	assert_eq!(doc_of(&copy).to_wire(), doc_of(&s).to_wire());
+	assert_eq!(copy.save(), saved);
+}
+
+#[test]
+fn a_program_cannot_pick_surface_keys() {
+	let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	s.feed(&apc("o", "key=40;buf=a", br#"{"id":"s1","mode":"flow"}"#));
+	let key = key_of(&s);
+	assert_ne!(key.get(), 40, "key= is the snapshot's, not the program's");
+	s.feed(&apc("o", &format!("key={}", key.get()), br#"{"id":"s2","mode":"flow"}"#));
+	let errors: Vec<Value> = messages(&s.take_replies())
+		.into_iter()
+		.map(|(_, body)| body)
+		.filter(|body| body["ev"] == "error")
+		.collect();
+	assert!(errors.is_empty(), "{errors:?}");
+	assert!(s.surfaces().iter().any(|x| x.id() == "s2"));
+}

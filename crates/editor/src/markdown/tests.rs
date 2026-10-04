@@ -496,3 +496,170 @@ fn enter_above_a_tall_block_keeps_the_caret_on_the_new_line() {
 		assert!((typed.y - caret.y).abs() < 1.0, "{end:?}: the text went on the new line");
 	}
 }
+
+#[test]
+fn an_empty_callout_or_quote_takes_the_caret_and_its_deletes() {
+	// An empty callout (as the slash menu inserts it, or typed with or without
+	// its empty body line) or quote: a click in it puts the caret there,
+	// typing goes into it, and ⌫ or ⌦ there removes it, never touching the
+	// blocks around it (they had no caret stop: the click and the deletes
+	// landed in the paragraph above).
+	use super::ops::block::{Unit, backspace, delete_forward};
+	let (above, below) = ("A paragraph above.", "## Done");
+	for block in [
+		"> [!CAUTION]\n> ",
+		"> [!NOTE]\n> ",
+		"> [!TIP]\n> ",
+		"> [!IMPORTANT]\n> ",
+		"> [!WARNING]\n> ",
+		"> [!CAUTION]",
+		"> [!CAUTION]\n>",
+		">",
+	] {
+		let text = format!("- [ ] a task\n\n{above}\n\n{block}\n\n{below}\n");
+		let start = text.find(block).expect("the block");
+		for act in ["type", "backspace", "delete"] {
+			let mut app = app(&text);
+			frame(&mut app, 0.0);
+			let ed = app.ed.as_mut().expect("mounted");
+			let i = ed.chunks.index_of(start);
+			let key = ed.chunks.list[i].key;
+			let base = ed.chunks.list[i].start;
+			let el = ed.doms[&key]
+				.blocks
+				.iter()
+				.find(|&&(_, b)| {
+					ed.doms[&key].map.blocks[b as usize].span.start as usize + base == start
+				})
+				.map(|&(el, _)| el)
+				.expect("the block's element");
+			let r = app.ui.rect(el);
+			let at = ed
+				.offset_at(&mut app.ui, r.x + r.w / 2.0, r.y + r.h - 4.0)
+				.expect("a position");
+			assert!(
+				(start..=start + block.len()).contains(&at),
+				"{block:?}: the click lands in it ({at}, not in {:?})",
+				&text[at.saturating_sub(10)..at]
+			);
+			ed.set_selection(&mut app.ui, Selection::caret(at));
+			let caret = ed
+				.caret_rect(&mut app.ui, at)
+				.expect("the caret has a place");
+			assert!(
+				caret.y >= r.y - 1.0 && caret.y + caret.h <= r.y + r.h + 1.0,
+				"{block:?}: the caret {caret:?} is drawn in it {r:?}"
+			);
+			let did = match act {
+				"type" => ed.type_text(&mut app.ui, &mut app.doc, "x"),
+				"backspace" => {
+					ed.edit(&mut app.ui, &mut app.doc, |ctx, sel| backspace(ctx, sel, Unit::Char))
+				},
+				_ => {
+					ed.edit(&mut app.ui, &mut app.doc, |ctx, sel| delete_forward(ctx, sel, Unit::Char))
+				},
+			};
+			assert!(matches!(did, Did::Edited(_)), "{block:?}: {act} edits");
+			frame(&mut app, 16.0);
+			let now = app.doc.text.text(0..app.doc.text.len()).into_owned();
+			assert!(
+				now.contains(&format!("{above}\n")),
+				"{block:?}: {act} keeps the paragraph above: {now:?}"
+			);
+			assert!(
+				now.ends_with(&format!("{below}\n")),
+				"{block:?}: {act} keeps the heading below: {now:?}"
+			);
+			match act {
+				"type" => {
+					let (map, base) = {
+						let ed = app.ed.as_mut().expect("mounted");
+						let i = ed.chunks.index_of(start);
+						(ed.chunks.map(i), ed.chunks.list[i].start)
+					};
+					let x = now.find('x').expect("the typed text");
+					let owner = map
+						.blocks
+						.iter()
+						.filter(|b| b.kind.is_leaf())
+						.find(|b| {
+							(b.span.start as usize + base..=b.span.end as usize + base).contains(&x)
+						})
+						.map(|b| b.parent)
+						.expect("a paragraph");
+					assert!(
+						matches!(
+							map.blocks[owner as usize].kind,
+							stencil_markdown::BlockKind::Quote | stencil_markdown::BlockKind::Callout
+						),
+						"{block:?}: typing goes into it: {now:?}"
+					);
+				},
+				_ => assert!(!now.contains('>'), "{block:?}: {act} removes it: {now:?}"),
+			}
+		}
+	}
+}
+
+#[test]
+fn a_tall_list_at_the_viewport_top_holds_the_view_across_edits() {
+	// The viewport top sits inside a 300-item list (one chunk taller than
+	// the viewport); every edit inside it rebuilds the chunk, and the view
+	// must not creep: the anchored text stays at the same screen y.
+	let mut list = String::new();
+	for k in 0..300 {
+		let _ = writeln!(list, "- item {k}");
+	}
+	let text = format!("{list}\n{}", corpus(200 << 10));
+	let mut app = app(&text);
+	frame(&mut app, 0.0);
+	let root = app.ed.as_ref().expect("mounted").root();
+	let mut now = 16.0;
+	let mut scroll = |app: &mut App, y: f32| {
+		for _ in 0..3 {
+			app.ui.set_scroll(root, 0.0, y);
+			app.ed.as_mut().expect("mounted").dirty = true;
+			frame(app, now);
+			now += 16.0;
+		}
+	};
+	// The viewport top lands mid-way inside the tall list chunk.
+	scroll(&mut app, 3_000.0);
+	let (top, _) = app.ed.as_mut().expect("mounted").top_block(&mut app.ui);
+	let chunk = app.ed.as_mut().expect("mounted").chunks.index_of(top);
+	assert_eq!(chunk, 0, "the top is inside the first (tall list) chunk");
+	// A caret stop on a block well inside the viewport (never auto-revealed).
+	let view = app.ui.rect(root);
+	let at = {
+		let ed = app.ed.as_mut().expect("mounted");
+		ed.units(&mut app.ui)
+			.into_iter()
+			.find(|(_, _, r)| r.y >= view.y + 60.0 && r.y + r.h <= view.y + view.h - 60.0)
+			.map(|(_, range, _)| range.start)
+			.expect("a block inside the viewport")
+	};
+	let at = app.ed.as_mut().expect("mounted").snap(at);
+	let ed = app.ed.as_mut().expect("mounted");
+	ed.sel = Selection::caret(at);
+	let y0 = ed.caret_rect(&mut app.ui, at).expect("a caret rect").y;
+	assert!(y0 >= view.y && y0 < view.y + view.h, "the caret is visible at {y0}");
+	let scroll0 = app.ui.node(root).scroll[1];
+	// Five edits at the caret: the same line stays put.
+	let mut y = y0;
+	for k in 1..=5 {
+		let ed = app.ed.as_mut().expect("mounted");
+		assert_eq!(ed.sel.head, at + k - 1, "the caret is on the anchored line");
+		let did = ed.type_text(&mut app.ui, &mut app.doc, "x");
+		assert!(matches!(did, Did::Edited(_)), "edit {k} edits");
+		frame(&mut app, now);
+		now += 16.0;
+		let ed = app.ed.as_mut().expect("mounted");
+		y = ed.caret_rect(&mut app.ui, at + k).expect("a caret rect").y;
+		let drift = y - y0;
+		let went = app.ui.node(root).scroll[1] - scroll0;
+		eprintln!("edit {k}: y {y} (drift {drift:.2}), scroll moved {went:.2}");
+		assert!(drift.abs() < 1.0, "edit {k}: the line drifted {drift:.2} px");
+		assert!(went.abs() < 1.0, "edit {k}: the view scrolled {went:.2} px");
+	}
+	assert!((y - y0).abs() < 1.0, "no accumulation over 5 edits");
+}

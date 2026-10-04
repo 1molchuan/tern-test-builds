@@ -24,7 +24,8 @@ pub(crate) const SURFACE: &str = "p";
 const APC_LIMIT: usize = 65_536;
 
 /// Appends `ESC _ tsp;<verb><params>[;c=<id>[;m=1]];<body> ESC \`, split into
-/// chunks of the same verb past [`APC_LIMIT`] (`params` is `;k=v…` or empty).
+/// chunks of the same verb past [`APC_LIMIT`] where the terminal reads each
+/// back whole ([`stencil_term::tsp_chunks`]; `params` is `;k=v…` or empty).
 fn message(out: &mut Vec<u8>, verb: &str, params: &str, chunk_id: &str, body: &[u8]) {
 	let mut push = |chunk: Option<bool>, body: &[u8]| {
 		out.extend_from_slice(b"\x1b_tsp;");
@@ -45,7 +46,7 @@ fn message(out: &mut Vec<u8>, verb: &str, params: &str, chunk_id: &str, body: &[
 		push(None, body);
 		return;
 	}
-	let parts: Vec<&[u8]> = body.chunks(APC_LIMIT).collect();
+	let parts: Vec<&[u8]> = stencil_term::tsp_chunks(body, APC_LIMIT).collect();
 	for (i, part) in parts.iter().enumerate() {
 		push(Some(i + 1 < parts.len()), part);
 	}
@@ -167,5 +168,33 @@ mod tests {
 			String::from_utf8(out).unwrap(),
 			"\r\nboom\r\nat line 2\r\n\x1b_tsp;x;{\"id\":\"p\",\"keep\":false}\x1b\\"
 		);
+	}
+
+	#[test]
+	fn a_frame_cut_before_a_parameter_shaped_segment_reaches_the_document_whole() {
+		use stencil_term::{Config, Screen};
+		let marker = "abc=def;ghi";
+		let add = |text: String| {
+			vec![json!(["add", "t", SURFACE, null, {"id": "t", "k": "text", "p": {"text": text}}])]
+		};
+		// Pad the text so a fixed-size cut lands right on the marker.
+		let mut out = Vec::new();
+		frame(&mut out, 1, add(marker.to_owned()));
+		let body = &out[b"\x1b_tsp;f;".len()..];
+		let at = body
+			.windows(marker.len())
+			.position(|w| w == marker.as_bytes())
+			.expect("the marker");
+		let text = format!("{}{marker}", ".".repeat(APC_LIMIT - at));
+		let mut out = start("hello", "counter", "Counter");
+		frame(&mut out, 1, add(text.clone()));
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		screen.feed(&out);
+		let surface = screen
+			.surfaces()
+			.iter()
+			.find(|s| s.is_open())
+			.expect("open surface");
+		assert_eq!(surface.doc().node_text("t"), Some(text.as_str()));
 	}
 }

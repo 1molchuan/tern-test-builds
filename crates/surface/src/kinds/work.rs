@@ -3,18 +3,18 @@
 //!
 //! `checklist` DOM, by `mode`:
 //! - `full` (default): `div.sf-checklist.full > div.sf-ck-phase[.done]
-//!   [.folded] > [div.sf-ck-ph(role=button when done) > svg.sf-ring + span.t +
-//!   span.n] + div.sf-ck-items > div.sf-ck-item.st-<status>[.fresh] >
-//!   [span.sf-ck-g, span.sf-ck-t, div.sf-ck-note]`. A lone untitled phase drops
-//!   its phase row. Completed phases fold to their row; a click on the row
-//!   unfolds it (local state by phase id).
-//! - `hud`: `button.sf-ck-pill > svg.sf-ring + span.t (the active item) +
-//!   span.n` over a glass `div.sf-ck-pop` holding the `full` list; a click
-//!   opens or closes the popover and tells the program (`activate`, item
-//!   `hud`).
-//! - `reminder`: `div.sf-ck-rem > [div.sf-ck-rh(role=button) > icon + span.t
-//!   ("4 todos still open") + span.n (`note`) + chevron] + div.sf-ck-items`
-//!   (the open items only, disclosed on click).
+//!   [.folded] > [div.sf-ck-ph(role=button) > svg.sf-ring + span.t + span.n] +
+//!   div.sf-ck-items > div.sf-ck-item.st-<status>[.fresh] > [span.sf-ck-g,
+//!   span.sf-ck-t, div.sf-ck-note]`. A lone untitled phase drops its phase row.
+//!   Completed phases fold to their row; a click on the row unfolds it (local
+//!   state by phase id).
+//! - `hud`: `div.sf-checklist.hud[.open] > button.sf-ck-pill > svg.sf-ring +
+//!   span.t (the active item) + span.n` over a glass `div.sf-ck-pop` holding
+//!   the `full` list; a click opens or closes the popover and tells the program
+//!   (`activate`, item `hud`).
+//! - `reminder`: `div.sf-checklist.reminder[.open] > [div.sf-ck-rh` (role
+//!   button: icon, `span.t` "4 todos still open", `span.n` with the `note`,
+//!   chevron) `+ div.sf-ck-items]` (the open items only, disclosed on click).
 //!
 //! Items that turned `done` since the last draw get `.fresh`: the check
 //! scales in and the strike draws once, never again on redraws.
@@ -26,7 +26,9 @@
 //! span.cost, span.time)] + div.sf-agent-now (running: tool icon, name,
 //! shimmering intent, the tool's timer; or the retry countdown) +
 //! div.sf-agent-kids (children)]`. The row's timer runs in the view's table
-//! under the node id; the tool/retry timer under [`sub_timer`].
+//! under the node id; the tool/retry timer under [`sub_timer`]. Each starts
+//! from its nested `age` advanced since that age last changed
+//! (`Node::nested_age_at`), so redraws for other props keep counting.
 
 use std::collections::HashSet;
 
@@ -533,6 +535,11 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		.filter(|s| AGENT_STATUSES.contains(s))
 		.unwrap_or("pending");
 	let now = cx.env.now;
+	let clock = cx.env.surfaces.clock();
+	// Nested age `sent` of prop `key`, advanced by the screen clock since it
+	// changed, so a redraw for another prop keeps the count.
+	#[expect(clippy::cast_precision_loss, reason = "ms ages far below 2^52")]
+	let aged = |key: &str, sent: f64| node.nested_age_at(key, clock).map_or(sent, |a| a as f64);
 	let stats = p.obj("stats");
 	let el_ = m.el;
 	let s = m.state::<Agent>();
@@ -666,7 +673,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		}
 		let live = matches!(status, "running" | "pending");
 		match (live, st.num("age"), st.num("took")) {
-			(true, Some(age), _) => Some(Timer::new(now, age, None, Format::Short)),
+			(true, Some(age), _) => Some(Timer::new(now, aged("stats", age), None, Format::Short)),
 			(false, _, Some(took)) | (false, Some(took), None) => {
 				Some(Timer::new(now, took, Some(took), Format::Short))
 			},
@@ -694,11 +701,11 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	let mut sub_t = None;
 	if let Some(r) = retry {
 		let (attempt, max) = (r.count("attempt").unwrap_or(1), r.count("max").unwrap_or(1));
-		let left = r.num("delay").unwrap_or(0.0) - r.num("age").unwrap_or(0.0);
+		let left = r.num("delay").unwrap_or(0.0) - r.num("age").map_or(0.0, |a| aged("retry", a));
 		let w = el(ui, line2, Tag::Span, "retry");
 		ui.append_text(w, &format!("\u{21bb} retry {attempt}/{max} in "));
 		let t = el(ui, w, Tag::Span, "time");
-		let timer = Timer::new(now, -left.max(0.0), None, Format::Short);
+		let timer = Timer::new(now, -left, None, Format::Short).counting_down();
 		ui.set_text(t, &timer.text(now));
 		sub_t = Some((t, timer));
 		if let Some(err) = r.str("error") {
@@ -728,7 +735,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		}
 		if let Some(age) = t.num("age") {
 			let tt = el(ui, line2, Tag::Span, "time");
-			let timer = Timer::new(now, age, None, Format::Short);
+			let timer = Timer::new(now, aged("tool", age), None, Format::Short);
 			ui.set_text(tt, &timer.text(now));
 			sub_t = Some((tt, timer));
 		}

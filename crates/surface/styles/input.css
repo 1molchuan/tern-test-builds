@@ -274,7 +274,7 @@
 }
 .sf-st-l,
 .sf-st-r {
-	flex: 0 1 auto;
+	flex: none;
 	min-width: 0;
 	display: flex;
 	align-items: center;
@@ -308,6 +308,11 @@
 .sf-seg.shrinks {
 	flex: 0 1 auto;
 	overflow: hidden;
+}
+/* a side gives up width only when it holds a shrinking segment */
+.sf-st-l.shrinks,
+.sf-st-r.shrinks {
+	flex: 0 1 auto;
 }
 .sf-seg-ic {
 	flex: none;

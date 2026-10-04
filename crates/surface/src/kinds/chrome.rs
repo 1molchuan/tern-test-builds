@@ -17,10 +17,10 @@
 //! own element stays empty and hidden; unmounting removes a toast still up.
 //!
 //! DOM: `div.sf-status[.transparent](role=group) > div.sf-st-row >
-//! [div.sf-st-l, div.sf-st-r]` holding `div.sf-seg[data-tone][.sf-drop|
-//! .shrinks] > [span.sf-seg-ic > svg, span.sf-seg-k (children: a context
-//! `meter`), span.sf-seg-t (spans)]`; `div.sf-toast`
-//! (empty) plus kit's `div.toast` under `<body>`.
+//! [div.sf-st-l, div.sf-st-r][.shrinks]` holding
+//! `div.sf-seg[data-tone][.sf-drop| .shrinks] > [span.sf-seg-ic > svg,
+//! span.sf-seg-k (children: a context `meter`), span.sf-seg-t (spans)]`;
+//! `div.sf-toast` (empty) plus kit's `div.toast` under `<body>`.
 
 use stencil_icons::Icon;
 use stencil_kit::ToastLevel;
@@ -321,6 +321,9 @@ pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, m: &Mounted) {
 			cx.ui.remove_class(child.el, "shrinks");
 		}
 	}
+	for side in [strip.left, strip.right].into_iter().flatten() {
+		cx.ui.remove_class(side, "shrinks");
+	}
 }
 
 /// Fits a status strip: drops and truncates segments to its width.
@@ -385,9 +388,21 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let kept = kept_segments(&widths, &priorities, &mins, available);
 	let alone = kept.iter().filter(|&&k| k).count() == 1;
 	let ui = &mut *cx.ui;
+	let mut sides_shrink = [false; 2];
 	for (i, &(_, el)) in segs.iter().enumerate() {
+		let shrinks = kept[i] && (mins[i].is_some() || alone);
 		ui.toggle_class(el, "sf-drop", !kept[i]);
-		ui.toggle_class(el, "shrinks", kept[i] && (mins[i].is_some() || alone));
+		ui.toggle_class(el, "shrinks", shrinks);
+		if shrinks && let Some(side) = ui.parent(el) {
+			sides_shrink[usize::from(Some(side) == strip.right)] |= true;
+		}
+	}
+	// Only a side holding a shrinking segment gives up width: a side of
+	// fixed segments that shrank would push them over its neighbour.
+	for (side, shrinks) in [strip.left, strip.right].into_iter().zip(sides_shrink) {
+		if let Some(side) = side {
+			ui.toggle_class(side, "shrinks", shrinks);
+		}
 	}
 }
 

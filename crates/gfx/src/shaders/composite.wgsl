@@ -44,10 +44,17 @@ fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
 	} else {
 		t = length((lp - c.mask.xy) / max(c.mask.zw, vec2f(1e-6)));
 	}
+	// Stop rows: offset, alpha, repeating flag.
 	let base = u32(c.extra.z);
 	let n = u32(c.extra.w);
 	if n == 0u {
 		return 1.0;
+	}
+	let first = data[base].x;
+	let last = data[base + n - 1u].x;
+	if data[base].z > 0.5 && last > first {
+		let span = last - first;
+		t = first + fract((t - first) / span) * span;
 	}
 	if t <= data[base].x {
 		return data[base].y;

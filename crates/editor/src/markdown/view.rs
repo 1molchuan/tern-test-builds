@@ -518,13 +518,23 @@ impl MarkdownEditor {
 		f64::from(ui.node(self.col).style.computed.zoom())
 	}
 
+	/// The window-px y of the chunk list's origin below the scroller's box:
+	/// the column's offset plus its top padding (the top spacer is the
+	/// column's first child). Chunk heights and the spacers are measured
+	/// from there, so `scroll - origin` is the viewport's top in their
+	/// coordinate (the column's CSS px once over the zoom). Reading it from
+	/// the DOM keeps it exact when the padding differs (the PiP glance's
+	/// 16px) and over a zoom.
+	fn origin<A: 'static>(&self, ui: &Ui<A>) -> f64 {
+		f64::from(ui.offset_in(self.top, self.root)[1])
+	}
+
 	/// The document y of the viewport's top, and the viewport height (the
 	/// column's CSS px).
 	fn viewport<A: 'static>(&self, ui: &Ui<A>) -> (f64, f64) {
 		let z = self.zoom(ui);
 		let scroll = f64::from(ui.node(self.root).scroll[1]);
-		let pad = f64::from(ui.offset_in(self.col, self.root)[1]);
-		((scroll - pad) / z, f64::from(ui.box_size(self.root)[1]) / z)
+		((scroll - self.origin(ui)) / z, f64::from(ui.box_size(self.root)[1]) / z)
 	}
 
 	/// Keeps the mounted window (see the module docs of the editor):
@@ -646,8 +656,7 @@ impl MarkdownEditor {
 		if let Some((key, px)) = self.anchor
 			&& let Some(dom) = self.doms.get(&key)
 		{
-			let pad = ui.offset_in(self.col, self.root)[1];
-			let want_scroll = (f64::from(ui.offset_in(dom.section, self.col)[1] + pad)
+			let want_scroll = (f64::from(ui.offset_in(dom.section, self.root)[1])
 				+ px * self.zoom(ui))
 			.max(0.0) as f32;
 			let now = ui.node(self.root).scroll;
@@ -661,6 +670,7 @@ impl MarkdownEditor {
 	/// px): from the DOM when it is mounted, else from the heights.
 	fn anchor_at<A: 'static>(&mut self, ui: &Ui<A>, top: f64) -> Option<(u64, f64)> {
 		let z = self.zoom(ui);
+		let origin = self.origin(ui);
 		for i in self.mounted.clone() {
 			let Some(c) = self.chunks.list.get(i) else {
 				break;
@@ -668,7 +678,7 @@ impl MarkdownEditor {
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
-			let y = f64::from(ui.offset_in(dom.section, self.col)[1]) / z;
+			let y = (f64::from(ui.offset_in(dom.section, self.root)[1]) - origin) / z;
 			let h = f64::from(c.height);
 			if y <= top && top < y + h {
 				return Some((c.key, top - y));
@@ -677,7 +687,7 @@ impl MarkdownEditor {
 		if self.chunks.list.is_empty() {
 			return None;
 		}
-		let (i, dy) = self.chunks.at_y(top.max(0.0));
+		let (i, dy) = self.chunks.at_y(top);
 		Some((self.chunks.list[i].key, dy))
 	}
 
@@ -720,16 +730,19 @@ impl MarkdownEditor {
 			defs: &self.chunks.defs,
 		};
 		let Some(leaf) = ctx.leaf_at(local) else {
-			// An empty list item or quote: its element (an empty to-do:
-			// after its box).
+			// An empty list item, quote or callout: its element (an empty
+			// to-do: after its box).
 			let item = ops::hollow_at(&ctx, local)?;
 			let el = dom.blocks.iter().find(|b| b.1 == item)?.0;
-			let cb = ui
-				.children(el)
-				.iter()
-				.copied()
-				.find(|&n| ui.has_class(n, "cb"));
-			return Some(cb.map_or(Placed::Element(el, false), |cb| Placed::Element(cb, true)));
+			let kids = ui.children(el);
+			let cb = kids.iter().copied().find(|&n| ui.has_class(n, "cb"));
+			// An empty callout: at its body's start, beside its icon.
+			let body = kids.iter().copied().find(|&n| ui.has_class(n, "co-body"));
+			return Some(match (cb, body) {
+				(Some(cb), _) => Placed::Element(cb, true),
+				(None, Some(body)) => Placed::Element(body, false),
+				(None, None) => Placed::Element(el, false),
+			});
 		};
 		let local = match in_cell(ui, &ctx, dom, leaf, local) {
 			Ok(local) => local,
@@ -1108,9 +1121,9 @@ impl MarkdownEditor {
 			return;
 		}
 		let y = self.chunks.y_of(i) * self.zoom(ui);
-		let pad = f64::from(ui.offset_in(self.col, self.root)[1]);
+		let origin = self.origin(ui);
 		let x = ui.node(self.root).scroll[0];
-		ui.set_scroll(self.root, x, (y + pad) as f32);
+		ui.set_scroll(self.root, x, (y + origin) as f32);
 		self.anchor = Some((key, 0.0));
 		self.update_window(ui, doc);
 	}

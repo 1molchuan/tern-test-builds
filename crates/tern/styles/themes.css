@@ -22,8 +22,6 @@ html.tn-themed {
 	--topbar-bg: light-dark(rgb(from var(--tn-page) r g b/72%), rgb(from var(--tn-page) r g b/56%));
 	--sf-neutral: var(--ink);
 	--tv-sel: light-dark(rgb(from var(--tn-sel) r g b/22%), rgb(from var(--tn-sel) r g b/34%));
-	--tv-m2: light-dark(rgb(from var(--accent) r g b/26%), rgb(from var(--accent) r g b/34%));
-	--tv-m3: light-dark(rgb(from var(--accent) r g b/24%), rgb(from var(--accent) r g b/32%));
 	/* glass windows: the page and the panel let the blurred desktop through,
      as much as the opacity setting says (view/picker.rs sets the alphas for
      the appearance) */

@@ -97,18 +97,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Spinner => spinner(cx, node, p, m),
 		Kind::Shimmer => shimmer(cx, p, m),
 		Kind::Elapsed => {
-			let age = p.num("age").unwrap_or(0.0);
-			// Positive ages advance by the screen clock since they arrived; a
-			// negative age (a countdown) counts from now.
+			let sent = p.num("age").unwrap_or(0.0);
+			// The age advanced by the screen clock since it arrived, so a redraw
+			// for another prop keeps the count (and a countdown its end).
 			#[expect(clippy::cast_precision_loss, reason = "ms ages far below 2^52")]
-			let age = if age >= 0.0 {
-				node
-					.age_at(cx.env.surfaces.clock())
-					.map_or(age, |a| a as f64)
-			} else {
-				age
-			};
+			let age = node
+				.age_at(cx.env.surfaces.clock())
+				.map_or(sent, |a| a as f64);
 			let timer = Timer::new(cx.env.now, age, p.num("stopped"), Format::parse(p.str("format")));
+			let timer = if sent < 0.0 {
+				timer.counting_down()
+			} else {
+				timer
+			};
 			cx.ui.set_text(m.el, &timer.text(cx.env.now));
 			cx.ui.set_attr(m.el, "role", "timer");
 			cx.st.timers.insert(node.id().to_owned(), (m.el, timer));
@@ -457,13 +458,12 @@ fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, p: Props<'_>, m: &mut Mounted) {
 	ui.toggle_class(el, "kitt", mode == "kitt");
 	if let Some(palette) = p.obj("palette") {
 		for (key, var) in [("low", "--sh-lo"), ("mid", "--sh-mid"), ("high", "--sh-hi")] {
-			let text = match palette
+			// The first span token, when it names a color (`strong` doesn't).
+			let text = palette
 				.str(key)
 				.and_then(|t| tokens::span_classes(t).first().copied())
-			{
-				Some(token) => format!("var(--sf-c-{token})"),
-				None => "initial".to_owned(),
-			};
+				.and_then(tokens::fill_color)
+				.unwrap_or_else(|| "initial".to_owned());
 			ui.style(el).var(var, &text);
 		}
 	}

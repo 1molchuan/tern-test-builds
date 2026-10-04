@@ -571,6 +571,13 @@ pub fn apply(app: &mut Tern) {
 	app.sequence = Sequence::default();
 	let errors = keymap::apply(&app.session.settings, app.plugins.binds());
 	app.bar.set_bar(super::window::menu_bar(app));
+	// The mode controls show the keys: relabel them from the new keymap.
+	let ids: Vec<u64> = app.stage.files().map(|(id, _)| id).collect();
+	for id in ids {
+		if let Some(view) = app.stage.file_mut(id) {
+			view.refresh_keys(&mut app.ui);
+		}
+	}
 	if let Some(first) = errors.first() {
 		let more = match errors.len() {
 			1 => String::new(),
@@ -1103,6 +1110,62 @@ mod tests {
 
 		type_key(&mut app, &letter('e', ctrl(NONE)));
 		assert_eq!(mode(&app), Some(Mode::Source));
+	}
+
+	/// The first node at or under `node` whose class list holds `class`.
+	fn find_class(ui: &Ui<Tern>, node: NodeId, class: &str) -> Option<NodeId> {
+		if ui.has_class(node, class) {
+			return Some(node);
+		}
+		ui.children(node)
+			.iter()
+			.find_map(|&child| find_class(ui, child, class))
+	}
+
+	/// The Markdown block's mode control tooltip on `settings`' keyboard,
+	/// whose keymap the toggle key comes from: Ctrl+E where ⌘ is Ctrl (a Mac
+	/// with `swap_ctrl_cmd`, Windows, Linux), ⌘E on Apple keyboards.
+	#[test]
+	fn the_mode_control_tooltip_shows_the_keymap_key() {
+		let title = |settings: crate::settings::Settings| {
+			let dir = tempfile::tempdir().expect("tmp");
+			let mut app =
+				Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+			app.session.set_wake(std::sync::Arc::new(|| {}));
+			app.ui.set_viewport(1280.0, 800.0, 1.0);
+			apply(&mut app);
+			let parent = app.ui.body();
+			let view = stencil_editor::FileView::mount(
+				&mut app.ui,
+				parent,
+				1,
+				stencil_editor::Kind::Markdown,
+				Mode::Rendered,
+				true,
+				std::sync::Arc::new(|| {}),
+			);
+			let seg = find_class(&app.ui, view.root(), "mode-seg").expect("the mode control");
+			app
+				.ui
+				.attr(seg, "title")
+				.and_then(|v| v.text())
+				.map(std::borrow::Cow::into_owned)
+				.expect("a tooltip")
+		};
+
+		let pc = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			swap_ctrl_cmd: true,
+			..crate::settings::Settings::default()
+		};
+		assert!(pc.keyboard().is_pc());
+		assert_eq!(title(pc), "Rendered or source  Ctrl+E");
+		let apple = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			..crate::settings::Settings::default()
+		};
+		assert!(!apple.keyboard().is_pc());
+		assert_eq!(title(apple), "Rendered or source  ⌘E");
 	}
 
 	#[test]

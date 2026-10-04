@@ -1059,7 +1059,7 @@ impl Renderer {
 			Paint::Radial(g) => {
 				let o = if g.tile.is_some() { [0.0; 2] } else { origin };
 				let geo = [g.center[0] + o[0], g.center[1] + o[1], g.radius[0], g.radius[1]];
-				self.push_gradient(1.0, geo, &g.stops, false, g.tile, origin)
+				self.push_gradient(1.0, geo, &g.stops, g.repeating, g.tile, origin)
 			},
 			Paint::ColorField(field) => {
 				if field.anchors.is_empty() {
@@ -1570,20 +1570,25 @@ impl Renderer {
 		}
 	}
 
-	/// Mask kind, geometry (offset by `origin`), stop index and count.
+	/// Mask kind, geometry (offset by `origin`), stop index and count. Stop
+	/// rows are `[offset, alpha, repeating, 0]`.
 	fn push_mask(&mut self, mask: Option<&Mask>, origin: [f32; 2]) -> (f32, [f32; 4], f32, f32) {
 		let Some(mask) = mask else {
 			return (0.0, [0.0; 4], 0.0, 0.0);
 		};
-		let (k, geo, stops) = match mask {
-			Mask::Linear { start, end, stops } => (
+		let (k, geo, stops, repeating) = match mask {
+			Mask::Linear { start, end, stops, repeating } => (
 				1.0,
 				[start[0] + origin[0], start[1] + origin[1], end[0] + origin[0], end[1] + origin[1]],
 				stops,
+				*repeating,
 			),
-			Mask::Radial { center, radius, stops } => {
-				(2.0, [center[0] + origin[0], center[1] + origin[1], radius[0], radius[1]], stops)
-			},
+			Mask::Radial { center, radius, stops, repeating } => (
+				2.0,
+				[center[0] + origin[0], center[1] + origin[1], radius[0], radius[1]],
+				stops,
+				*repeating,
+			),
 		};
 		if stops.is_empty() {
 			return (0.0, [0.0; 4], 0.0, 0.0);
@@ -1593,7 +1598,7 @@ impl Renderer {
 		for (o, a) in stops {
 			let o = o.max(prev);
 			prev = o;
-			self.data.push([o, a.clamp(0.0, 1.0), 0.0, 0.0]);
+			self.data.push([o, a.clamp(0.0, 1.0), flag(repeating), 0.0]);
 		}
 		(k, geo, base, stops.len() as f32)
 	}

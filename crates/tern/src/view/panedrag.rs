@@ -106,9 +106,10 @@ pub fn mount(app: &mut Tern) {
 		.on(body, EventKind::DragEnd, |app: &mut Tern, _: &mut Event| end(app));
 }
 
-/// Makes pane `pane`'s view a drop target and gives it its grip. The view
-/// takes a dragged pane in the capture phase, so the content inside (an
-/// editor, a page) never sees the drag nor takes its payload as dropped
+/// Makes pane `pane`'s view a drop target and gives it its grip.
+///
+/// The view takes a dragged pane in the capture phase, so the content inside
+/// (an editor, a page) never sees the drag nor takes its payload as dropped
 /// text; other drags pass on to it.
 pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
 	ui!(ui, root =>

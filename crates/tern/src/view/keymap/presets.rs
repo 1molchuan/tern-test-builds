@@ -12,6 +12,8 @@
 //! is left out, so Tern's own binding of that key stays: kitty's `⌃⇧1`
 //! focuses its first window (pane), which Tern can't, so it still shows
 //! tab 1. Copy and paste on ⌘C and ⌘V need no rows: the grid takes them.
+//! A copy or paste row copies or pastes where text is edited too, as
+//! Tern's defaults do, so its key never runs anything else in an editor.
 
 use crate::settings::KeymapPreset;
 

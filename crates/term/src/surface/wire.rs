@@ -9,7 +9,10 @@
 //! (`[A-Za-z0-9_-]+=` followed by printable ASCII other than `;`) and another
 //! `;` follows it; the body is the rest, exactly as omp's `splitTspMessage`.
 //! A body larger than the sender's limit arrives in chunks tagged `c=<id>`,
-//! with `m=1` on every chunk but the last; the bodies join byte-wise.
+//! with `m=1` on every chunk but the last; the bodies join byte-wise. Every
+//! chunk is split like a whole message, so a sender must not cut a body where
+//! the next piece would start with a parameter-shaped segment
+//! ([`tsp_chunks`]).
 
 use serde_json::Value;
 
@@ -75,16 +78,70 @@ pub(crate) fn split(inner: &[u8]) -> Option<Message> {
 fn parameter(segment: &[u8]) -> Option<(String, String)> {
 	let eq = segment.iter().position(|&b| b == b'=')?;
 	let (key, value) = (&segment[..eq], &segment[eq + 1..]);
-	let key_ok = !key.is_empty()
-		&& key
-			.iter()
-			.all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-	let value_ok = value
-		.iter()
-		.all(|&b| (0x21..=0x7e).contains(&b) && b != b';');
+	let key_ok = !key.is_empty() && key.iter().copied().all(key_byte);
+	let value_ok = value.iter().copied().all(value_byte);
 	(key_ok && value_ok).then(|| {
 		(String::from_utf8_lossy(key).into_owned(), String::from_utf8_lossy(value).into_owned())
 	})
+}
+
+/// A byte of a parameter key.
+const fn key_byte(b: u8) -> bool {
+	b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+/// A byte of a parameter value: printable ASCII other than `;`.
+fn value_byte(b: u8) -> bool {
+	(0x21..=0x7e).contains(&b) && b != b';'
+}
+
+/// Whether [`split`] would take the start of `rest`, placed right after a
+/// message's parameters, as one more parameter: a `key=value` segment with
+/// a `;` after it.
+fn leads_with_parameter(rest: &[u8]) -> bool {
+	let key = rest.iter().take_while(|&&b| key_byte(b)).count();
+	if key == 0 || rest.get(key) != Some(&b'=') {
+		return false;
+	}
+	rest[key + 1..].iter().find(|&&b| !value_byte(b)) == Some(&b';')
+}
+
+/// Splits a TSP message body into chunk bodies that a receiver's parser reads
+/// back whole.
+///
+/// A sender writes them as `c=<id>` messages with `m=1` on all but the last.
+/// Each chunk is `limit` bytes or shorter, cut at the nearest point before
+/// (when there is none before, after) where a cut is safe: on a UTF-8
+/// character boundary, and where the next piece doesn't lead with a
+/// parameter-shaped segment (`key=value;`), which the parser would read as a
+/// parameter of that chunk and drop from its body. The cut before a `;` is
+/// always safe, so a body with a `;` in every `limit` bytes chunks within
+/// `limit`. A body of at most `limit` bytes is one chunk; an empty one has
+/// none.
+pub fn tsp_chunks(body: &[u8], limit: usize) -> impl Iterator<Item = &[u8]> {
+	let mut start = 0;
+	std::iter::from_fn(move || {
+		(start < body.len()).then(|| {
+			let end = chunk_end(body, start, limit);
+			let piece = &body[start..end];
+			start = end;
+			piece
+		})
+	})
+}
+
+/// Where the chunk of `body` starting at `start` ends ([`tsp_chunks`]).
+fn chunk_end(body: &[u8], start: usize, limit: usize) -> usize {
+	let target = start.saturating_add(limit.max(1));
+	if target >= body.len() {
+		return body.len();
+	}
+	let safe = |at: usize| body[at] & 0xc0 != 0x80 && !leads_with_parameter(&body[at..]);
+	(start + 1..=target)
+		.rev()
+		.find(|&at| safe(at))
+		.or_else(|| (target + 1..body.len()).find(|&at| safe(at)))
+		.unwrap_or(body.len())
 }
 
 /// A chunk sequence being joined.
@@ -235,6 +292,21 @@ mod tests {
 		assert_eq!(m.body, br#"{"a":"x=1;y"}"#);
 		assert_eq!(msg("q").body, b"");
 		assert!(split(b";x").is_none());
+	}
+
+	#[test]
+	fn tsp_chunks_never_leave_a_parameter_shaped_piece() {
+		let body = r#"{"t":"...abc=def;ghi é"}"#.as_bytes();
+		let pieces: Vec<&[u8]> = tsp_chunks(body, 9).collect();
+		// The naive cut at 9 would start the next piece with `abc=def;`.
+		assert_eq!(pieces[0].len(), 8);
+		for piece in &pieces {
+			assert!(!piece.is_empty());
+			assert!(std::str::from_utf8(piece).is_ok(), "{piece:?}");
+			let m = split(&[b"f;c=1;m=1;".as_slice(), piece].concat()).expect("a message");
+			assert_eq!(&m.body, piece);
+		}
+		assert_eq!(pieces.concat(), body);
 	}
 
 	#[test]

@@ -170,6 +170,7 @@ impl Feed for Paint {
 				g.center.feed(h);
 				g.radius.feed(h);
 				g.stops.feed(h);
+				g.repeating.feed(h);
 				g.tile.feed(h);
 			},
 			Self::ColorField(field) => {
@@ -306,17 +307,19 @@ impl Feed for Filter {
 impl Feed for Mask {
 	fn feed(&self, h: &mut FxHasher) {
 		match self {
-			Self::Linear { start, end, stops } => {
+			Self::Linear { start, end, stops, repeating } => {
 				h.write_u8(0);
 				start.feed(h);
 				end.feed(h);
 				stops.feed(h);
+				repeating.feed(h);
 			},
-			Self::Radial { center, radius, stops } => {
+			Self::Radial { center, radius, stops, repeating } => {
 				h.write_u8(1);
 				center.feed(h);
 				radius.feed(h);
 				stops.feed(h);
+				repeating.feed(h);
 			},
 		}
 	}

@@ -18,7 +18,7 @@ enum Geometry {
 	/// Gradient line with its length (percent base for stop lengths).
 	Linear { start: [f32; 2], end: [f32; 2], len: f32, repeating: bool },
 	/// Ellipse center and radii (`rx` is the stop-length base).
-	Radial { center: [f32; 2], radius: [f32; 2] },
+	Radial { center: [f32; 2], radius: [f32; 2], repeating: bool },
 }
 
 /// Geometry and stops of a gradient image.
@@ -104,8 +104,10 @@ fn geometry<'a>(
 					[a.resolve(&style.length_context(w)), b.resolve(&style.length_context(h))]
 				},
 			};
-			(radius[0] > 0.0 && radius[1] > 0.0)
-				.then_some((Geometry::Radial { center: [cx, cy], radius }, &g.stops[..]))
+			(radius[0] > 0.0 && radius[1] > 0.0).then_some((
+				Geometry::Radial { center: [cx, cy], radius, repeating: g.repeating },
+				&g.stops[..],
+			))
 		},
 		Image::None | Image::Url(_) | Image::ColorField(_) | Image::Mesh(_) | Image::Perimeter(_) => {
 			None
@@ -181,9 +183,15 @@ pub fn gradient_paint(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> O
 			stops(list, len, style, &mut out);
 			gfx::Paint::Linear(gfx::LinearGradient { start, end, stops: out, repeating, tile: None })
 		},
-		Geometry::Radial { center, radius } => {
+		Geometry::Radial { center, radius, repeating } => {
 			stops(list, radius[0], style, &mut out);
-			gfx::Paint::Radial(gfx::RadialGradient { center, radius, stops: out, tile: None })
+			gfx::Paint::Radial(gfx::RadialGradient {
+				center,
+				radius,
+				stops: out,
+				repeating,
+				tile: None,
+			})
 		},
 	})
 }
@@ -194,13 +202,13 @@ fn gradient_mask(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> Option
 	let mut out = Vec::with_capacity(list.len());
 	let alpha = |out: &[gfx::Stop]| out.iter().map(|s| (s.offset, s.color.a())).collect();
 	Some(match geo {
-		Geometry::Linear { start, end, len, .. } => {
+		Geometry::Linear { start, end, len, repeating } => {
 			stops(list, len, style, &mut out);
-			gfx::Mask::Linear { start, end, stops: alpha(&out) }
+			gfx::Mask::Linear { start, end, stops: alpha(&out), repeating }
 		},
-		Geometry::Radial { center, radius } => {
+		Geometry::Radial { center, radius, repeating } => {
 			stops(list, radius[0], style, &mut out);
-			gfx::Mask::Radial { center, radius, stops: alpha(&out) }
+			gfx::Mask::Radial { center, radius, stops: alpha(&out), repeating }
 		},
 	})
 }
