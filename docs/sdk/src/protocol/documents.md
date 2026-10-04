@@ -123,9 +123,11 @@ removes the shimmer and adds a closing line:
 - You never send per-frame updates. Motion kinds (`spinner`, `shimmer`,
   `elapsed`, `rate`) and span effects (`fx`) are clocked by Tern at the
   display's refresh rate and pause when the pane is hidden.
-- **Ages, not times.** Durations travel as ages: `elapsed.age` is the
-  milliseconds already elapsed when you wrote the frame, and Tern stores
-  `start = receive time − age`. There is no clock to sync, and replaying a
+- **Ages, not times.** Durations travel as ages: `elapsed.age` (and a
+  `tool`'s `age`, an `agent`'s `stats.age`, `tool.age` and `retry.age`) is
+  the milliseconds already elapsed when you wrote the frame, negative for a
+  countdown, and Tern stores `start = receive time − age`. There is no clock
+  to sync, a patch of other props leaves the count running, and replaying a
   snapshot stays right because Tern rewrites ages when it takes the snapshot.
 - **Reduce Motion** (the system's setting or Tern's) turns motion into still
   equivalents: a still spinner with its label, no shimmer, timers that still

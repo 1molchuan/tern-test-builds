@@ -128,7 +128,7 @@ changes the colors, not the font.
 | `ghost` | string | `""` | Inline completion suffix drawn dim right after the caret |
 | `placeholder` | string | `""` | Dim text shown while `text` is empty (and no `ghost`); also `aria-placeholder` |
 | `prompt` | spans | none | Spans before the first line (`> `, a shell prompt) |
-| `mode` | string | none | A vim mode label: shows it in a mode chip (`title` `Mode: <label>`) and sets `data-mode` (lowercased) on the field and the chip; turns native editing off. Tern's sheets hide the `insert` chip, tint `normal` accent and `visual` warning, and draw a block caret in `normal` and `visual` (an `editor` only) |
+| `mode` | string | none | A vim mode label: shows it in a mode chip (`title` `Mode: <label>`) and sets `data-mode` (lowercased) on the field and the chip; turns native editing off. The chip is a neutral pill; an `insert` chip is tinted accent. The caret keeps its beam in every mode |
 | `lang` | string | none | The text is code in this language: highlighted, `.code` |
 | `readonly` | boolean | `false` | Not editable: hides the caret unless focused, default cursor, `aria-readonly`, no `focus` event on click, no native editing, no `send` |
 | `sendable` | boolean | `false` | The owner accepts an atomic `send` into this field ([Sending](../protocol/input.md#native-editing), with the `send` hello feature). Tern drops a `send` to a field that isn't `sendable: true` or is `readonly`, `disabled` or `hidden`. Plugin blocks don't advertise `send`, so it has no effect from a block |
@@ -196,12 +196,13 @@ ring while focused. Text color `var(--tv-fg, var(--t1))`; the caret is
 `var(--tv-cur, var(--accent))`: in a pane, the terminal theme's cursor color,
 not the accent; selection is the accent at 20 % (light) / 34 % (dark); prompt
 `--t3`; ghost and placeholder `--t4`. Line height is `--sf-lh` (see
-[Variables](../styles/variables.md)). A `.code` field also picks up the kit's
-`.code` block rule: a `--code-bg` fill and a `4px 0 22px` margin.
+[Variables](../styles/variables.md)). A `.code` field looks like any other
+field: the colors change, the box doesn't.
 
 omp's composer (an editor inside an `omp.editor*` role) draws its Markdown
-inline (`.markdown` with `md-*` spans); that look applies only there, never in
-a plugin view.
+inline (`.markdown` with `md-*` spans) and has its own vim look: the `insert`
+chip hidden, `normal` tinted accent, `visual` warning, and a block caret in
+`normal` and `visual`. Those looks apply only there, never in a plugin view.
 
 ```lua
 local ui = tern.ui

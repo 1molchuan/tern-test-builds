@@ -35,7 +35,7 @@ The parameters Tern reads:
 | --- | --- | --- |
 | `c`, `m` | any verb | [Chunking](#chunking) |
 | `id`, `mime` | `b` | The blob's SHA-256 and MIME type ([Blobs](#blobs)) |
-| `key`, `buf`, `seeded` | `o` | Reserved: Tern writes them into the snapshots its session daemon replays. Never send them. |
+| `key`, `buf`, `seeded` | `o` | Reserved for the snapshots Tern's session daemon replays, and read only there: on a program's `o` they are ignored. |
 
 | Verb | Direction | Meaning |
 | --- | --- | --- |
@@ -68,9 +68,10 @@ A body larger than the negotiated `apc` limit (65 536 bytes unless the hello
 reply says otherwise) is split across messages with the same verb, each
 carrying `c=<chunk-id>` (a token you choose) and, on every chunk except the
 last, `m=1`. Tern joins the bodies byte by byte before parsing, so a split
-may fall anywhere, even inside a UTF-8 character. The joined message keeps
-the first chunk's other parameters (a blob's `id` and `mime`); later chunks'
-are ignored:
+may fall inside a UTF-8 character, but not where the next chunk's body would
+start with a parameter-shaped segment (below). The joined message keeps the
+first chunk's other parameters (a blob's `id` and `mime`); later chunks' are
+ignored:
 
 ```text
 ESC _ tsp;f;c=k7;m=1;{"sf":"s1","s":9,"ops":[["text","log","append","…first 65 000 bytes… ESC \
@@ -88,8 +89,10 @@ message that interrupts a sequence is still handled on its own.
 Every chunk is parsed for parameters like any message, so a chunk's body
 must not itself start with a parameter-shaped segment: a JSON chunk that
 begins `x=1;y…` loses `x=1` as a parameter, silently. When a split point
-would leave such a prefix, move it. Base64 has no `;`, so blob chunks are
-safe.
+would leave such a prefix, move it: a split right before a `;`, or before
+any byte other than `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-`, is always safe.
+Base64 has no `;`, so blob chunks are safe. Tern's own chunker (the
+snapshots its session daemon replays) follows the same rule.
 
 Tern's parser abandons an APC string longer than 262 144 bytes (everything
 after `ESC _`, parameters included) without an `error`, and the rest of the

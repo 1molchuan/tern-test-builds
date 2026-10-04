@@ -244,7 +244,9 @@ set `checked` yourself.
   it. A click on a control inside a label is that control's alone, so a
   label with two controls flips only the one clicked (or the first, when the
   click lands on the label's text).
-- A disabled control does not flip, and neither does its label's click.
+- A click on a disabled control does nothing, not even in a label holding
+  other controls. A click on a label whose first control is disabled does
+  nothing either.
 
 The flip shows at once, before your code runs; `change` follows on the next
 sync.

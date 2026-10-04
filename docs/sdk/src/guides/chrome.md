@@ -334,7 +334,7 @@ tern.command({
 	title = "Toggle compact review rows",
 	run = function(_cx)
 		compact = not compact
-		tern.css("density", if compact then ".sf-main[data-surface='plugin.reviews.queue'] .sf-item { padding: 0; }" else "")
+		tern.css("density", if compact then ".sf-main[data-surface='plugin.reviews.queue'] .sf-item { min-height: var(--sf-lh); }" else "")
 	end,
 })
 ```

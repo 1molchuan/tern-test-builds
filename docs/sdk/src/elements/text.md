@@ -71,7 +71,8 @@ When fitting runs:
 - One line (`wrap = "none"`, `lines = 1`, or a bare `truncate`): Tern cuts only when the text really overflows
   and cuts by `truncate`.
 - `lines = N` with wrapping: Tern counts cells per line (the face is monospace) as `wrap` would break them, keeps
-  what fits in N lines, drops trailing space and ends with `…`. `truncate` does not apply here: the clamp always
+  what fits in N lines, drops trailing space and ends with `…` (inside the last line: a full last line gives up
+  its final character for it). `truncate` does not apply here: the clamp always
   cuts at the end.
 - `truncate = "middle"` with a span styled `path` first drops whole leading directories of that span
   (`Edited …/src/routes/users.ts`), then cuts the middle of the whole text if that was not enough.
@@ -87,7 +88,7 @@ ui.node("text", { truncate = "middle", spans = {
 	ui.span("app/server/src/routes/users.ts", "path"), ui.span(" +12", "ins num"),
 } })
 ui.node("text", { lines = 2, spans = { ui.span("lines=2 ", "dim"),
-	s .. ", and then warming the type cache for every open file." } })
+	s .. ", then warming the type cache for every open file." } })
 ```
 
 <figure class="tn-figure">

@@ -34,8 +34,8 @@ There are two kinds of clock.
   asks for no frames at all.
 
 Time travels as **ages**, never as wall-clock timestamps. `elapsed.age` is how many milliseconds had already passed
-when you built the node. Tern sets the start to "now − age" the first time it sees that version of the node, so a
-late mount or a replay after reattaching still shows the right time.
+when you built the node. Tern sets the start to "time the age arrived − age", so a redraw, a late mount or a replay
+after reattaching still shows the right time.
 
 ### Hidden, covered and reduced motion
 
@@ -230,7 +230,7 @@ in `--t3`. It has `role="timer"`.
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `age` | number (ms) | `0` | Milliseconds already elapsed when you built the node. A negative age is a countdown that ends that many ms from now |
+| `age` | number (ms) | `0` | Milliseconds already elapsed when you built the node. A negative age is a countdown that ends that many ms after it arrives |
 | `stopped` | number (ms) | none | Freezes the display at this many ms. The timer no longer ticks |
 | `format` | `"short"` \| `"clock"` | `"short"` | How the time reads. An unknown value reads as `short` |
 
@@ -248,9 +248,9 @@ How ages work:
   or in a `set` that includes it) re-anchors the count, even when the number is unchanged. A `set` of other props
   leaves the count running. So compute `age` from your own start time whenever you send it
   (`(os.clock() - started) * 1000`, or the equivalent from your plugin's time source).
-- A negative `age` counts down from `-age` ms and stops at `0:00` / `0.0s`. The countdown starts when Tern draws
-  the node's props, and it starts over from `-age` whenever any of the node's props change. Send a fresh
-  negative `age` with every update to a running countdown.
+- A negative `age` counts down from `-age` ms and stops at `0:00` / `0.0s`. It is anchored the same way: it ends
+  `-age` ms after that `age` value arrived, a `set` of other props leaves it running, and a new `age` (even the
+  same number) starts it over. Once it reaches zero it stays there.
 - `stopped` shows a fixed duration, for example the final time of a finished job.
 
 **Children:** none (ignored).

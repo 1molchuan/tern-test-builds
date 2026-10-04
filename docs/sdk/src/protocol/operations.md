@@ -67,7 +67,8 @@ applies without laying out anything between it and the viewport.
   `listen`, `title` and `role`), its palette (`t`) and stylesheets (`s`), and
   one frame with your last `s` adding the whole document followed by
   `settle`s for settled nodes, the focus and `suspend` when suspended. Closed
-  surfaces get their `x` (`keep:true`) after it. `elapsed` ages are rewritten
+  surfaces get their `x` (`keep:true`) after it. Every age Tern clocks
+  (`elapsed`, `tool` and `agent` timers, countdowns included) is rewritten
   to the snapshot time. None of Tern's answers to the replay reach your
   program.
 - On detach and re-attach, a live surface carries on: your program keeps

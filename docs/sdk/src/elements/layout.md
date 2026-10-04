@@ -443,7 +443,7 @@ open, even on a section that is not collapsible.
 | --- | --- | --- | --- |
 | `head` | spans, string, or a child's id | none | Head content |
 | `collapsible` | boolean | `false` | The head flips the fold; adds `collapsible` |
-| `collapsed` | boolean | `false` | Starting fold state (needs `collapsible`); adds `collapsed`, and `nopreview` unless a `preview` prop is set (the body hides either way) |
+| `collapsed` | boolean | `false` | Starting fold state (needs `collapsible`); adds `collapsed` and `nopreview` (the body hides; a `preview` prop is ignored) |
 | `key` | string | none | Identity, and the key local collapse is kept under |
 
 **Children:** the `head` child into `div.sf-head`, the rest into `div.sf-section-body`.

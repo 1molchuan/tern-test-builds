@@ -182,13 +182,14 @@ two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`.
   sizes, `at <position>` (default: ellipse, farthest-corner, at center).
 - Color stops take one or two positions; a gradient needs at least two stops. A stop color cannot be
   `currentColor`.
-- `repeating-radial-gradient()` parses but currently paints a single cycle, like `radial-gradient()`.
-  `repeating-linear-gradient()` repeats.
+- The `repeating-` forms repeat their stop range: stripes along the gradient line, concentric rings outward
+  from the center.
 
 ```css
 .linear  { background: linear-gradient(135deg, var(--a1), var(--a2)); }
 .stripes { background: repeating-linear-gradient(45deg, var(--accent) 0 6px, transparent 6px 12px); }
 .radial  { background: radial-gradient(circle closest-side, #fff, var(--accent) 70%, transparent 72%); }
+.rings   { background: repeating-radial-gradient(circle, var(--accent) 0 3px, transparent 3px 8px); }
 .layers  {
 	background:
 		radial-gradient(circle at 25% 30%, rgb(255 255 255 / 60%), transparent 40%),
@@ -197,9 +198,9 @@ two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`.
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/styles-css-gradients.light.png" srcset="../figures/styles-css-gradients.light.png 2x" alt="Four tiles: a diagonal blue linear gradient, blue diagonal stripes, a white-to-blue radial disc, and a green-to-blue gradient with a white highlight layered on top">
-<img class="tn-dark" src="../figures/styles-css-gradients.dark.png" srcset="../figures/styles-css-gradients.dark.png 2x" alt="Four tiles: a diagonal blue linear gradient, blue diagonal stripes, a white-to-blue radial disc, and a green-to-blue gradient with a white highlight layered on top">
-<figcaption>The four rules above, one tile each.</figcaption>
+<img class="tn-light" src="../figures/styles-css-gradients.light.png" srcset="../figures/styles-css-gradients.light.png 2x" alt="Five tiles: a diagonal blue linear gradient, blue diagonal stripes, a white-to-blue radial disc, blue concentric rings, and a green-to-blue gradient with a white highlight layered on top">
+<img class="tn-dark" src="../figures/styles-css-gradients.dark.png" srcset="../figures/styles-css-gradients.dark.png 2x" alt="Five tiles: a diagonal blue linear gradient, blue diagonal stripes, a white-to-blue radial disc, blue concentric rings, and a green-to-blue gradient with a white highlight layered on top">
+<figcaption>The five rules above, one tile each.</figcaption>
 </figure>
 
 `conic-gradient()`, `image-set()` and `cross-fade()` are rejected with `unsupported image function`. Stencil adds
@@ -782,7 +783,6 @@ scoped sheet:
   positions, no `linear()` easing, no math beyond `calc()`, `min()`, `max()` and `clamp()`.
 - Colors: no `hwb()`, `lab()`, `lch()` or `color()` functions, no system colors. `color-mix()` and relative colors
   work.
-- No `conic-gradient()`, and `repeating-radial-gradient()` paints only one cycle; `cursor` takes no `url()`;
-  `clip-path` takes only `inset()`.
+- No `conic-gradient()`; `cursor` takes no `url()`; `clip-path` takes only `inset()`.
 - `::-webkit-scrollbar` only hides the scrollbar; `::selection` only takes colors.
 - Transitions and animations don't skip themselves under reduced motion; add the media query.

@@ -65,6 +65,7 @@ group, everything else in the left group.
 | Row inside the padding | `.sf-st-row` (inner, may change) |
 | Left group | `.sf-st-l` (inner, may change) |
 | Right group | `.sf-st-r` (inner, may change) |
+| Group holding a truncating segment (only such a group gives up width; the other keeps its segments whole) | `.sf-st-l.shrinks`, `.sf-st-r.shrinks` (inner, may change) |
 
 Set `--sf-status-bg` on the strip or an ancestor to change its fill without
 overriding `background`.
@@ -88,7 +89,7 @@ own.
 | `tone` | string | none | `neutral`, `accent`, `info`, `success`, `warning`, `error`, `pending`, `muted`, `user`: colors the icon (`--tc`) and lifts the text to `--t2`. `neutral` leaves the icon uncolored |
 | `side` | `"right"` | left | Inside a `status`, the right group |
 | `priority` | number | `0` | Drop order when the strip is narrow: lower drops first |
-| `min` | `{ w = extent }` | none | Truncate down to this width instead of dropping. `"20ch"` (cells) or a fraction of the row (`0.3`); `"Nlines"` is ignored here. As a common prop it also sets `min-width` |
+| `min` | `{ w = extent }` | none | Truncate down to this width instead of dropping. `"20ch"` (cells) or a fraction of the row (`0.3`); `"Nlines"` is ignored here. On a `seg`, `min.w` is not a CSS `min-width`: the strip's fit applies it, and the last segment standing truncates below it |
 | `actions` | `{ click?, dblclick?, menu? }` | none | Common actions: a click sends an `action` event |
 
 A `role` of `omp.status.<icon>` also picks an icon when `icon` is absent;

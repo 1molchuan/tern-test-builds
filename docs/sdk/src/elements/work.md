@@ -294,8 +294,11 @@ pool: CI runners, crawlers, sync workers.
 | `stats.cost` | `.cost`: `$0.42`, or `<$0.01` (when above 0) |
 | `stats.age` / `stats.took` | `.time`: live timer from `age` while `running`/`pending`; otherwise frozen `took` (else `age`) |
 
-Unlike a `tool`'s `age`, `stats.age`, `tool.age` and `retry.age` restart from the
-value sent each time the node's props change: send them fresh with every update.
+Like a `tool`'s `age`, `stats.age`, `tool.age` and `retry.age` count on from the
+time they arrived, so a patch of other props leaves them running. Because they sit
+inside an object, `stats` (or `tool`, `retry`) arriving again with the same `age`,
+say to update `tools`, also leaves the count running; a different `age` starts it
+over from that value.
 
 **Line 2.** With `retry` set it shows `↻ retry A/M in <countdown>` (counting down
 `delay - age` ms), with `error` as tooltip. Otherwise, while `running` with `tool`
@@ -676,7 +679,7 @@ of rows. Each row has a `control` whose `k` is one of seven kinds.
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `title` | string | `"Settings"` | Brand title and the page's accessible name. |
-| `pages` | array of `{ id, label?, group?, icon?, disabled?, changed? }` | `[]` | Nav rows. Consecutive pages with the same `group` share a group with that heading. `icon` is an [icon name](data.md#icon) (default `sliders`). `disabled` (a reason string) dims the row and becomes its tooltip; it can't be opened. `changed` (a count above 0) shows a "N changed from default" count. |
+| `pages` | array of `{ id, label?, group?, icon?, disabled?, changed? }` | `[]` | Nav rows. Consecutive pages with the same `group` share a group with that heading. `icon` is an [icon name](data.md#icon) (default `sliders`). `disabled` (a reason string) dims the row and becomes its tooltip; it can't be opened, from its nav row or from its search result heading (marked `.off`, with the same tooltip). `changed` (a count above 0) shows a "N changed from default" count. |
 | `page` | string | `""` | Current page id: highlighted in the nav; the header shows `NN · Label` and the label. |
 | `lead` | string | none | A paragraph under the page title. |
 | `sections` | array of sections | `[]` | The document's sections (see below). |
@@ -735,7 +738,7 @@ submenu). Anything else goes after the sections in `.pf-extra`.
 
 | User does | Event |
 | --- | --- |
-| Clicks a nav row or a search result page heading | `action { act = "page", value = <page id> }` (a disabled nav row sends nothing) |
+| Clicks a nav row or a search result page heading | `action { act = "page", value = <page id> }` (nothing for a disabled page, from either) |
 | Clicks Close (or the sheet's x) | `action { act = "close" }` |
 | Flips a switch, a segment, a menu option, a stepper, a chip, reorders, or presses Reset | `change { item = <row>, value }`: switch `bool`, choice `string`, number `number`, multi `string[]` in order, Reset `null` |
 | Clicks a popup button or a text field | `activate { item = <row> }` |
@@ -788,7 +791,7 @@ plugin block's `event`.
 | The node | `.sf-prefs`; in the layer, `.sf-layer .sf-prefs` |
 | Page, rail, sheet | `.pf`, `.pf.rail`, `.pf.sheet` (kit classes, inner, may change) |
 | Nav | `.pf-nav`, `.pf-brand`, `.pf-close`, `.pf-search .q` (`.ph`, `.pf-caret`), `.pf-groups`, `.nav-group`, `.nav-head`, `.nav-row` (`.on`, `.off`), `.pf-changed` (inner, may change) |
-| Document | `.pf-scroll`, `.pf-doc` (`.arrive`), `.pf-head` (`.pf-found` for search), `.pf-eyebrow`, `.pf-title`, `.pf-lead`, `.pf-part`, `.pf-part-h`, `.pf-part-b`, `.pf-none` (inner, may change) |
+| Document | `.pf-scroll`, `.pf-doc` (`.arrive`), `.pf-head` (`.pf-found` for search), `.pf-eyebrow`, `.pf-title`, `.pf-lead`, `.pf-part`, `.pf-part-h` (`.off`), `.pf-part-b`, `.pf-none` (inner, may change) |
 | Sections | `.pf-sec[data-sec='<id>']` (`.focus`), `.pf-sec-t`, `.pf-rows`, `.pf-preview`, `.pf-extra`, `.pf-editor.on` (inner, may change) |
 | Rows | `.pf-row[data-row='<id>']` with `.changed`, `.warn`, `.off`, `.editing`, `.stack` (multi), `.focus`, `.pf-key` (keys); `.pf-dot`, `.pf-lbl .t`, `.pf-lbl .h`, `.pf-warn`, `.pf-why`, `.pf-ctl`, `.pf-reset`, `mark` (inner, may change) |
 | Controls | `.pf-sw` (`.on`, `.sm`, `.knob`); `.pf-seg > button.on`; `.pf-pop`, `.pf-pick`, `.pf-menu` (`.still`), `.mi` (`.cur`, `.sel`, `.two`), `.pf-check`, `.pf-ml .t`, `.pf-ml .d`; `.pf-step`, `.pf-step .v`; `.pf-in` (`.mono`, `.editing`, `.v`, `.ph`, `.secret`); `.pf-chord .kbd`; `.pf-chips`, `.pf-chip` (`.on`, `.sel`); `.pf-order`, `.pf-oi` (`.on`, `.sel`, `.drag`), `.pf-grip`, `.pf-oi .n` (inner, may change) |

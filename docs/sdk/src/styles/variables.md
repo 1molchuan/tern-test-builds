@@ -22,8 +22,8 @@ Three layers set the variables. Each layer overrides the one before it:
    `--bad-fill`, `--warn`, `--live`, `--live-fill`, `--card`, `--raise`, `--code-bg`, `--tbl-head`, `--tv-bg`,
    `--tv-fg`, `--tv-cur`, `--tv-cur-ink`, `--tv-sel-a`, `--tv-sel-b`, `--ansi0`…`--ansi15`, plus internal
    `--tn-*` channels. `html.tn-themed` (`themes.css`) then derives `--page`, `--panel`,
-   `--l1`…`--l4`, `--ink2`…`--ink4`, `--chip-bg`, `--well-line`, `--pop-bg`, `--topbar-bg`, `--sf-neutral`,
-   `--tv-sel`, `--tv-m2` and `--tv-m3` from those values.
+   `--l1`…`--l4`, `--ink2`…`--ink4`, `--chip-bg`, `--well-line`, `--pop-bg`, `--topbar-bg`, `--sf-neutral`
+   and `--tv-sel` from those values.
 3. **The surface view.** On each region element (`.sf-main`, `.sf-dock`, `.sf-layer`), the view
    sets the grid metrics `--sf-zoom`, `--sf-fs`, `--sf-lh` and `--sf-cw`. When a
    program sends a palette, it also sets the program palette variables (see
@@ -247,9 +247,9 @@ look like the terminal grid.
 | `--tv-cur-ink` | Text under the cursor. | `#fcfcfb` / `#0b0b0c` | set | stable |
 | `--tv-sel` | Selection fill. | accent at 20% / 32% | derived from the theme's selection color (22% / 34%) | stable |
 | `--tv-sel-a`, `--tv-sel-b` | Top and bottom stops of the selection wash. When set, they replace the flat `--tv-sel`. | not defined | set | context |
-| `--tv-m1` | Search match highlight. | amber at 42% / 34% | not set | stable |
-| `--tv-m2` | Current match highlight. | accent at 26% / 34% | derived from `--accent` | stable |
-| `--tv-m3` | Third mark color. | `--live` at 24% / 32% | derived from `--accent` | stable |
+| `--tv-m1` | Search match highlight (mark group 1). | amber at 42% / 34% | not set | stable |
+| `--tv-m2` | Current match highlight (mark group 2). | accent at 26% / 34% | follows the theme's `--accent` | stable |
+| `--tv-m3` | Mark group 3. | `--live` at 24% / 32% | follows the theme's `--live` | stable |
 | `--ansi0` … `--ansi15` | The 16 ANSI colors: 0–7 normal (black, red, green, yellow, blue, magenta, cyan, white), 8–15 bright. | Tern's own palette (`--ansi1` is `#cf3a3f` / `#ff6166`) | set from the theme | stable |
 | `--tv-contrast` | Minimum WCAG ratio for automatic text contrast correction. | not defined | set by the "minimum contrast" option | internal |
 

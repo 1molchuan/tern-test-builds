@@ -125,7 +125,7 @@ These work on every kind, in addition to the kind's own props.
 | `href` | string | A link for the node: ⌘-click opens it, and the `copy` and `open` actions use it. Exposed as `data-href` |
 | `grow`, `shrink` | number | Flex grow and shrink inside a `row` or `col` |
 | `basis` | number or `"content"` | Flex basis: a fraction of the parent (`0.5` is half), or `"content"` for the node's own size without shrinking |
-| `min`, `max` | `{w?, h?}` | Size bounds. Each is `"<n>ch"` (character cells), `"<n>lines"` (text lines) or a number as a fraction of the parent (`0.5` is half); negative or other values are ignored. Never pixels, so a view scales with the font. A `max.h` also clips the node (class `sf-clip`, `overflow: hidden`) |
+| `min`, `max` | `{w?, h?}` | Size bounds. Each is `"<n>ch"` (character cells), `"<n>lines"` (text lines) or a number as a fraction of the parent (`0.5` is half); negative or other values are ignored. Never pixels, so a view scales with the font. A `max.h` also clips the node (class `sf-clip`, `overflow: hidden`). A `seg`'s `min.w` sets no CSS bound: it is how far the status strip lets the segment truncate ([`seg`](chrome.md#seg)) |
 
 Tone across kinds, as the badge, spinner, progress and card kinds draw it:
 
