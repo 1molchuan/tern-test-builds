@@ -362,7 +362,7 @@ fn agent(app: &Tern) -> Option<Agent> {
 /// user's omp ([`crate::omp`]).
 fn launch_omp() -> Result<std::process::Command, String> {
 	match std::env::var_os("TERN_CARLY_OMP").filter(|p| !p.is_empty()) {
-		Some(program) => Ok(crate::omp::command_at(program.into())),
+		Some(program) => Ok(crate::omp::command_at(program.as_ref())),
 		None => crate::omp::command()
 			.ok_or_else(|| String::from("omp not found: Carly runs on omp, install it from omp.sh")),
 	}

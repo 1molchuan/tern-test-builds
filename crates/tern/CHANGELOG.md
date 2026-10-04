@@ -35,6 +35,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed backspace in programs that read a whole line at a time (`read`, `cat > file`) erasing only part of an accented or other non-ASCII character
 - Fixed blurry traffic lights on macOS at font sizes other than the default, most visibly on non-Retina displays
 - Fixed Carly and the git AI help failing with `env: bun: No such file or directory` when omp is installed with bun and only `.zshrc` puts `~/.bun/bin` on `PATH`
+- Fixed commands Tern runs for you (`tern new -- COMMAND`, a workspace's pane commands, agent panes, kick-offs, notebook kernels) missing what `.zshrc` and the like add to `PATH`, such as bun's `~/.bun/bin`: they now get the `PATH` your prompt has. Tern asks your shell again until it answers instead of keeping a failed or timed-out answer
 
 ## 0.4.1
 

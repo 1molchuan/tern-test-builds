@@ -550,6 +550,10 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	};
 	tracing::info!(path = %socket.display(), handed = handoff.is_some(), "daemon started");
 	#[cfg(unix)]
+	if process {
+		crate::login_env::warm();
+	}
+	#[cfg(unix)]
 	let held = process.then(|| transport::descriptors(&claim, &listener));
 	let (wakeup, notes) = channel()?;
 	if process {

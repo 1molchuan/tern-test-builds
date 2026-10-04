@@ -10,21 +10,28 @@
 //! runs as `SHELL`, and the session variables in [`KEPT`] read from this
 //! process. Windows panes inherit this process's environment.
 //!
-//! `PATH` is [`DEFAULT_PATH`] for a login shell, which builds its own from
-//! the system's and the user's profiles (a longer one would come back with
-//! the profile's entries twice). Anything else (a program run directly, a
-//! shell named without a path) gets the `PATH` the login shell builds
-//! ([`login_path`], asked once): the one `tern new -- COMMAND` sees through
-//! `$SHELL -l -c`.
+//! `PATH` is [`DEFAULT_PATH`] for an interactive login shell, which builds
+//! its own from the system's and the user's startup files (a longer one would
+//! come back with their entries twice). Anything else gets the `PATH` an
+//! interactive login shell builds ([`login_path`]), the one a pane's prompt
+//! has: a program run directly, a shell named without a path, and a login
+//! shell running a command (`tern new -- COMMAND` is `$SHELL -l -c
+//! COMMAND`), which reads the profile but not `.zshrc` and the like, where
+//! installers such as bun's put their directories (entries the profile adds
+//! may then come twice). It is asked for once, and again until it answers
+//! ([`direct`]).
 
 #[cfg(unix)]
 use std::{
 	ffi::{CStr, CString},
-	io::Read as _,
+	io::{self, Read as _},
 	os::unix::process::CommandExt as _,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
-	sync::LazyLock,
+	sync::{
+		LazyLock, OnceLock,
+		atomic::{AtomicBool, Ordering},
+	},
 	thread,
 	time::{Duration, Instant},
 };
@@ -66,9 +73,24 @@ const KEPT: [&str; 17] = [
 #[cfg(unix)]
 const KEPT_PREFIXES: [&str; 3] = ["LC_", "XPC_", "XDG_SESSION_"];
 
-/// How long the login shell gets to report its `PATH` ([`login_path`]).
+/// How long the login shell gets to report its `PATH` the first time
+/// ([`direct`]), which the program asking waits for.
 #[cfg(unix)]
-const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(3);
+const FIRST_CAPTURE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long the login shell gets to report its `PATH` when asked again in
+/// the background ([`direct`]), which nothing waits for.
+#[cfg(unix)]
+const RETRY_CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Brackets the `PATH` the login shell prints ([`login_path`]), apart from
+/// whatever its startup files print.
+#[cfg(unix)]
+const PATH_MARK: &str = "__tern_login_path__";
+
+/// A login shell pane's environment ([`local`]).
+#[cfg(unix)]
+static LOGIN: LazyLock<Vec<(String, String)>> = LazyLock::new(local);
 
 /// A local user, from the password database.
 #[cfg(unix)]
@@ -164,29 +186,78 @@ pub(crate) fn basics(account: &Account) -> Vec<(String, String)> {
 /// The environment a local pane running `program` with `args` starts from.
 ///
 /// See the [module docs](self); `None` inherits this process's (Windows).
-/// The first program that is not a login shell named by path waits once
-/// for [`login_path`].
+/// The first program that is not an interactive login shell named by path
+/// waits for [`login_path`] ([`direct`]) unless [`warm`] has had it asked.
 #[cfg(unix)]
 pub fn pane(program: &str, args: &[&str]) -> Option<&'static [(String, String)]> {
-	/// A login shell's.
-	static LOGIN: LazyLock<Vec<(String, String)>> = LazyLock::new(local);
-	/// Anything else's: the login shell's `PATH`.
-	static DIRECT: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
-		let mut env = LOGIN.clone();
-		if let Some(path) = login_path(crate::profile::shell().0, &env) {
-			set(&mut env, "PATH", path);
-		}
-		env
-	});
-	let login = Path::new(program).is_absolute()
+	let prompt = Path::new(program).is_absolute()
 		&& args
 			.first()
-			.is_some_and(|flag| matches!(*flag, "-l" | "--login"));
-	Some(if login {
-		LOGIN.as_slice()
-	} else {
-		DIRECT.as_slice()
-	})
+			.is_some_and(|flag| matches!(*flag, "-l" | "--login"))
+		&& !args.contains(&"-c");
+	Some(if prompt { LOGIN.as_slice() } else { direct() })
+}
+
+/// Has the login shell asked for its `PATH` ([`direct`]) in the background,
+/// so the first pane running a command need not wait for it. The daemon calls
+/// it as it starts.
+#[cfg(unix)]
+pub fn warm() {
+	let warm = thread::Builder::new()
+		.name("tern-login-path-warm".into())
+		.spawn(|| {
+			direct();
+		});
+	if let Err(error) = warm {
+		tracing::warn!(error = %error, "cannot start login environment capture");
+	}
+}
+
+/// The environment of a pane running anything but an interactive login
+/// shell: a login shell's ([`LOGIN`]) with the `PATH` an interactive login
+/// builds
+/// ([`login_path`]).
+///
+/// The first ask waits for the login shell, up to [`FIRST_CAPTURE_TIMEOUT`];
+/// so do asks made meanwhile. Until one answers, every later ask gets
+/// [`LOGIN`] at once and has the login shell asked again in the background,
+/// one at a time, for up to [`RETRY_CAPTURE_TIMEOUT`]. Once one answers, its
+/// `PATH` is kept for the life of the process.
+#[cfg(unix)]
+fn direct() -> &'static [(String, String)] {
+	/// [`LOGIN`] with the `PATH` the login shell answered with.
+	static CAPTURED: OnceLock<Vec<(String, String)>> = OnceLock::new();
+	/// Set once the first ask has been made, which the asks during it wait for.
+	static FIRST: OnceLock<()> = OnceLock::new();
+	/// Whether the login shell is being asked again in the background.
+	static RETRYING: AtomicBool = AtomicBool::new(false);
+
+	/// Asks the login shell for `PATH`, keeping its answer.
+	fn capture(timeout: Duration) {
+		let mut env = LOGIN.clone();
+		if let Some(path) = login_path(crate::profile::shell().0, &env, timeout) {
+			set(&mut env, "PATH", path);
+			let _ = CAPTURED.set(env);
+		}
+	}
+
+	FIRST.get_or_init(|| capture(FIRST_CAPTURE_TIMEOUT));
+	if let Some(env) = CAPTURED.get() {
+		return env;
+	}
+	if !RETRYING.swap(true, Ordering::AcqRel) {
+		let retry = thread::Builder::new()
+			.name("tern-login-path-retry".into())
+			.spawn(|| {
+				capture(RETRY_CAPTURE_TIMEOUT);
+				RETRYING.store(false, Ordering::Release);
+			});
+		if let Err(error) = retry {
+			tracing::warn!(error = %error, "cannot start login environment retry");
+			RETRYING.store(false, Ordering::Release);
+		}
+	}
+	LOGIN.as_slice()
 }
 
 /// The environment a local pane running `program` with `args` starts from;
@@ -223,12 +294,17 @@ fn local() -> Vec<(String, String)> {
 	env
 }
 
-/// The `PATH` `shell` builds as a login shell started with `env`
-/// (`printenv PATH` through `-l -c`, the last line it prints); `None` when it
-/// fails or takes longer than [`LOGIN_PATH_TIMEOUT`], which kills it and
-/// what it started in its process group.
+/// The `PATH` `shell` builds as an interactive login shell started with
+/// `env`: what `printenv PATH` prints between two [`PATH_MARK`] lines
+/// through `-l -i -c`, so what its startup files print is left out. `None`
+/// when it fails, prints no `PATH` or takes longer than `timeout`.
+///
+/// The shell runs in a session of its own, without a terminal to take over
+/// when Tern has one. Once it has answered or run out of time, it goes with
+/// everything left in its session: its logout files, and what its startup
+/// files left running, which could hold the output open.
 #[cfg(unix)]
-fn login_path(shell: &str, env: &[(String, String)]) -> Option<String> {
+fn login_path(shell: &str, env: &[(String, String)], timeout: Duration) -> Option<String> {
 	let _span = tracing::debug_span!("login_environment").entered();
 	let started = Instant::now();
 	let home = env
@@ -237,68 +313,91 @@ fn login_path(shell: &str, env: &[(String, String)]) -> Option<String> {
 		.map(|(_, home)| home.as_str())
 		.filter(|home| Path::new(home).is_dir())
 		.unwrap_or("/");
-	let mut child = Command::new(shell)
-		.args(["-l", "-c", "printenv PATH"])
+	let mut command = Command::new(shell);
+	command
+		.args(["-l", "-i", "-c", &format!("echo {PATH_MARK}; printenv PATH; echo {PATH_MARK}")])
 		.env_clear()
 		.envs(env.iter().map(|(key, value)| (key, value)))
 		.current_dir(home)
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
-		.stderr(Stdio::null())
-		.process_group(0)
+		.stderr(Stdio::null());
+	// SAFETY: setsid is async-signal-safe and touches no memory of this
+	// process, so it may run between fork and exec.
+	unsafe {
+		command.pre_exec(|| {
+			if libc::setsid() < 0 {
+				return Err(io::Error::last_os_error());
+			}
+			Ok(())
+		});
+	}
+	let mut child = command
 		.spawn()
 		.inspect_err(|error| {
 			tracing::warn!(error = %error, "cannot start login environment capture");
 		})
 		.ok()?;
-	let mut stdout = child.stdout.take()?;
-	let (tx, rx) = kanal::unbounded();
-	thread::Builder::new()
-		.name("tern-login-path".into())
-		.spawn(move || {
-			let mut out = Vec::new();
-			if let Err(error) = stdout.read_to_end(&mut out) {
-				tracing::warn!(error = %error, "cannot read login environment capture");
-			}
-			let _ = tx.send(out);
-		})
-		.inspect_err(|error| {
+	let (tx, rx) = kanal::bounded(1);
+	let reader = child.stdout.take().map(|mut stdout| {
+		thread::Builder::new()
+			.name("tern-login-path".into())
+			.spawn(move || {
+				let mut out = Vec::new();
+				let mut chunk = [0; 4096];
+				let path = loop {
+					match stdout.read(&mut chunk) {
+						Ok(0) => break None,
+						Ok(read) => {
+							out.extend_from_slice(&chunk[..read]);
+							if let Some(path) = marked(&out) {
+								break Some(path);
+							}
+						},
+						Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
+						Err(error) => {
+							tracing::warn!(error = %error, "cannot read login environment capture");
+							break None;
+						},
+					}
+				};
+				let _ = tx.send(path);
+			})
+	});
+	let path = match reader {
+		Some(Ok(_)) => rx.recv_timeout(timeout).ok().flatten(),
+		Some(Err(error)) => {
 			tracing::warn!(error = %error, "cannot start login environment reader");
-		})
-		.ok()?;
-	let deadline = Instant::now() + LOGIN_PATH_TIMEOUT;
-	let out = rx.recv_timeout(LOGIN_PATH_TIMEOUT).ok();
-	// Its output ends when it exits, or what a profile left running holds
-	// the pipe: until the deadline to exit, then it and its group go.
-	let exited = loop {
-		match child.try_wait() {
-			Ok(Some(status)) => break status.success(),
-			Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-			_ => {
-				if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-					// SAFETY: signals the child's own process group, which it
-					// leads until reaped below.
-					unsafe { libc::kill(-pid, libc::SIGKILL) };
-				}
-				let _ = child.wait();
-				break false;
-			},
-		}
+			None
+		},
+		None => None,
 	};
+	if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+		// SAFETY: signals the child's own session's process group, which it
+		// leads until reaped below.
+		unsafe { libc::kill(-pid, libc::SIGKILL) };
+	}
+	let _ = child.wait();
 	tracing::debug!(
 		elapsed = ?started.elapsed(),
-		success = exited,
+		success = path.is_some(),
 		"login environment capture ended"
 	);
-	if !exited {
+	if path.is_none() {
 		tracing::warn!("login environment capture failed or timed out");
-		return None;
 	}
-	let out = String::from_utf8(out?).ok()?;
-	out.lines()
-		.map(str::trim)
-		.rfind(|line| !line.is_empty())
-		.map(str::to_owned)
+	path
+}
+
+/// The `PATH` between the first two [`PATH_MARK`]s in `out`, once both are
+/// there.
+#[cfg(unix)]
+fn marked(out: &[u8]) -> Option<String> {
+	let out = String::from_utf8_lossy(out);
+	let mut parts = out.split(PATH_MARK).skip(1);
+	let path = parts.next()?.trim();
+	parts.next()?;
+	(!path.is_empty()).then(|| path.to_owned())
 }
 
 /// Sets `key` in `env`, replacing an earlier entry with the same key.
@@ -307,5 +406,66 @@ fn set(env: &mut Vec<(String, String)>, key: &str, value: String) {
 	match env.iter_mut().find(|(existing, _)| existing == key) {
 		Some(entry) => entry.1 = value,
 		None => env.push((key.to_owned(), value)),
+	}
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use super::*;
+
+	/// A home holding `files` (name, contents) and the environment a capture
+	/// in it starts from; `None` without `/bin/zsh`.
+	fn zsh_home(name: &str, files: &[(&str, &str)]) -> Option<(PathBuf, Vec<(String, String)>)> {
+		if !Path::new("/bin/zsh").exists() {
+			return None;
+		}
+		let home = std::env::temp_dir().join(format!("tern-login-{name}-{}", std::process::id()));
+		std::fs::create_dir_all(&home).unwrap();
+		for (file, contents) in files {
+			std::fs::write(home.join(file), contents).unwrap();
+		}
+		let env = vec![
+			(String::from("HOME"), home.display().to_string()),
+			(String::from("PATH"), String::from(DEFAULT_PATH)),
+		];
+		Some((home, env))
+	}
+
+	#[test]
+	fn the_path_comes_from_zshrc_too_without_what_startup_files_print() {
+		let Some((home, env)) = zsh_home("zshrc", &[
+			(".zprofile", "echo profile says hi\n"),
+			(".zshrc", "echo zshrc banner\nexport PATH=\"$HOME/rc-bin:$PATH\"\n"),
+			(".zlogout", "echo bye\n"),
+		]) else {
+			return;
+		};
+		let path = login_path("/bin/zsh", &env, Duration::from_secs(10));
+		std::fs::remove_dir_all(&home).unwrap();
+		let path = path.expect("the shell answers");
+		assert!(path.starts_with(&format!("{}/rc-bin:", home.display())), "{path}");
+		assert!(!path.contains(char::is_whitespace), "{path}");
+	}
+
+	#[test]
+	fn a_job_holding_the_output_open_does_not_hold_up_the_answer() {
+		let Some((home, env)) = zsh_home("job", &[(".zshrc", "sleep 30 &\n")]) else {
+			return;
+		};
+		let started = Instant::now();
+		let path = login_path("/bin/zsh", &env, Duration::from_secs(10));
+		let took = started.elapsed();
+		std::fs::remove_dir_all(&home).unwrap();
+		assert!(path.is_some());
+		assert!(took < Duration::from_secs(5), "took {took:?}");
+	}
+
+	#[test]
+	fn a_path_counts_once_both_marks_are_in() {
+		let mark = |text: &str| marked(text.replace('M', PATH_MARK).as_bytes());
+		assert_eq!(mark("motd\nM\n/a:/b\nM\nbye\n"), Some(String::from("/a:/b")));
+		assert_eq!(mark("motd\nM\n/a:/b"), None, "the end may still come");
+		assert_eq!(mark("M\n\nM\n"), None, "no PATH");
+		assert_eq!(mark("no marks at all\n"), None);
 	}
 }

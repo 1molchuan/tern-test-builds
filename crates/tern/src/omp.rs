@@ -2,14 +2,19 @@
 //!
 //! Carly (`omp --mode rpc`) and the git AI help (`omp auth-gateway stdio`)
 //! both start it from [`command`], in the environment a pane running `omp`
-//! starts from ([`login_env::pane`]: the login shell's `PATH`).
+//! starts from ([`login_env::pane`]: an interactive login shell's `PATH`).
 //!
-//! A login shell's `PATH` lacks what only the interactive profile adds
-//! (`.zshrc`, where bun's installer puts `~/.bun/bin`), so omp is also looked
-//! for where it installs, and runs with its own directory on `PATH`: omp from
+//! That `PATH` can still lack omp (a profile that never added its directory,
+//! or a login shell that has not answered yet), so omp is also looked for
+//! where it installs, and runs with its own directory on `PATH`: omp from
 //! `bun install -g` is a `#!/usr/bin/env bun` script beside `bun`.
 
-use std::{ffi::OsString, path::PathBuf, process::Command, sync::OnceLock};
+use std::{
+	ffi::OsString,
+	path::{Path, PathBuf},
+	process::Command,
+	sync::OnceLock,
+};
 
 use crate::login_env;
 
@@ -23,20 +28,19 @@ use crate::login_env;
 /// one is, every call looks again, and the first waits for the login shell to
 /// report `PATH`.
 pub fn command() -> Option<Command> {
-	static FOUND: OnceLock<Launch> = OnceLock::new();
+	static FOUND: OnceLock<PathBuf> = OnceLock::new();
 	let env = env();
-	if let Some(launch) = FOUND.get() {
-		return Some(launch.command(env));
+	if let Some(program) = FOUND.get() {
+		return Some(launch(program, env));
 	}
-	let found = Launch::new(find(env)?, env);
-	Some(FOUND.get_or_init(|| found).command(env))
+	let found = find(env)?;
+	Some(launch(FOUND.get_or_init(|| found), env))
 }
 
 /// [`command`] for the omp at `program` (a development build) instead of the
 /// user's.
-pub fn command_at(program: PathBuf) -> Command {
-	let env = env();
-	Launch::new(program, env).command(env)
+pub fn command_at(program: &Path) -> Command {
+	launch(program, env())
 }
 
 /// The environment omp is found and run in: a pane's running `omp`; `None`
@@ -45,42 +49,26 @@ fn env() -> Option<&'static [(String, String)]> {
 	login_env::pane("omp", &[])
 }
 
-/// An omp and how it starts.
-struct Launch {
-	/// The executable.
-	program: PathBuf,
-	/// `PATH` with the executable's directory first, when the environment's
-	/// lacks it.
-	path:    Option<OsString>,
-}
-
-impl Launch {
-	/// `program` run in `env`.
-	fn new(program: PathBuf, env: Option<&[(String, String)]>) -> Self {
-		let path = search_path(env);
-		let path = program
-			.parent()
-			.filter(|dir| !dir.as_os_str().is_empty() && !path.iter().any(|entry| entry == dir))
-			.and_then(|dir| {
-				std::env::join_paths(std::iter::once(dir).chain(path.iter().map(PathBuf::as_path))).ok()
-			});
-		Self { program, path }
-	}
-
-	/// The command starting it in `env`, without a console window.
-	fn command(&self, env: Option<&[(String, String)]>) -> Command {
-		let mut command = Command::new(&self.program);
-		if let Some(env) = env {
-			command
-				.env_clear()
-				.envs(env.iter().map(|(key, value)| (key, value)));
-		}
-		if let Some(path) = &self.path {
-			command.env("PATH", path);
-		}
-		stencil_platform::console::windowless(&mut command);
+/// The command starting `program` in `env` without a console window, its
+/// directory first on `PATH` when `env`'s lacks it.
+fn launch(program: &Path, env: Option<&[(String, String)]>) -> Command {
+	let mut command = Command::new(program);
+	if let Some(env) = env {
 		command
+			.env_clear()
+			.envs(env.iter().map(|(key, value)| (key, value)));
 	}
+	let path = search_path(env);
+	if let Some(dir) = program
+		.parent()
+		.filter(|dir| !dir.as_os_str().is_empty() && !path.iter().any(|entry| entry == dir))
+		&& let Ok(joined) =
+			std::env::join_paths(std::iter::once(dir).chain(path.iter().map(PathBuf::as_path)))
+	{
+		command.env("PATH", joined);
+	}
+	stencil_platform::console::windowless(&mut command);
+	command
 }
 
 /// The omp executable in `env` ([`command`] says where it is looked for).
@@ -151,12 +139,9 @@ mod tests {
 			(String::from("HOME"), home.display().to_string()),
 		];
 		let program = find(Some(&env));
-		let output = program.clone().map(|program| {
-			Launch::new(program, Some(&env))
-				.command(Some(&env))
-				.arg("--version")
-				.output()
-		});
+		let output = program
+			.as_deref()
+			.map(|program| launch(program, Some(&env)).arg("--version").output());
 		std::fs::remove_dir_all(&home).unwrap();
 		assert_eq!(program, Some(bin.join("omp")));
 		let output = output.unwrap().unwrap();
