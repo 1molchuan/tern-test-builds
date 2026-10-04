@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { Subprocess } from 'bun';
-import { copyBlobs, field, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR } from './omp-rig';
+import { copyBlobs, field, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR, trim } from './omp-rig';
 
 const BENCH = join(TERN_DIR, 'bench', 'omp');
 const SCENARIO = join(BENCH, 'bench.txt');
@@ -74,14 +74,6 @@ interface Part {
    thinking: string;
    name: string;
    arguments: Record<string, unknown> | undefined;
-}
-
-/** `text` cut at a word boundary to about `max` characters. */
-function trim(text: string, max: number) {
-   const clean = text.trim();
-   if (clean.length <= max) return clean;
-   const cut = clean.slice(0, max);
-   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max / 2))}…`;
 }
 
 /** The parts of session entry `entry` (parsed JSON) when it is a message from `role`. */

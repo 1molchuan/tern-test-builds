@@ -713,8 +713,8 @@ mod tests {
 	fn wgsl_folds_into_tokens() {
 		let code = "/* outer /* nested */ still */\nstruct VertexOutput { @builtin(position) pos: \
 		            vec4f, }\n@group(0) @binding(1) var<storage, read_write> buf: array<vec4<f32>, \
-		            4>;\n@vertex fn vs_main(@location(0) uv: vec2f) -> VertexOutput {\n\tlet lt = \
-		            i < n && j > m; // cmp\n\treturn VertexOutput(vec4f(uv, 0.5h, 1.0), 0x1fu);\n}\n";
+		            4>;\n@vertex fn vs_main(@location(0) uv: vec2f) -> VertexOutput {\n\tlet lt = i \
+		            < n && j > m; // cmp\n\treturn VertexOutput(vec4f(uv, 0.5h, 1.0), 0x1fu);\n}\n";
 		assert_eq!(token_at("wgsl", code, 0, "still"), Some(Token::Comment));
 		assert_eq!(token_at("wgsl", code, 1, "struct"), Some(Token::Keyword));
 		assert_eq!(token_at("wgsl", code, 1, "VertexOutput"), Some(Token::Type));
@@ -742,8 +742,8 @@ mod tests {
 		let code = "#include \"common.hlsli\"\ncbuffer Frame : register(b0) { float4x4 ViewProj; \
 		            };\nTexture2D<float4> tex : register(t0);\n[numthreads(8, 8, 1)]\nvoid \
 		            main(uint3 id : SV_DispatchThreadID, linear float2 uv : TEXCOORD0) {\n\tfloat \
-		            sample = a < b ? c : d; /* end */\n\tresult[id.xy] = tex.SampleLevel(samp, \
-		            uv, 0) * 0.5f;\n}\n";
+		            sample = a < b ? c : d; /* end */\n\tresult[id.xy] = tex.SampleLevel(samp, uv, \
+		            0) * 0.5f;\n}\n";
 		assert_eq!(token_at("hlsl", code, 0, "#include"), Some(Token::Keyword));
 		assert_eq!(token_at("hlsl", code, 0, "common"), Some(Token::String));
 		assert_eq!(token_at("hlsl", code, 1, "cbuffer"), Some(Token::Keyword));

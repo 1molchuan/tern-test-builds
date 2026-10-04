@@ -223,6 +223,15 @@ tern-vt-bench *args:
     cargo build --release --locked -p stencil-term --features bench --example bench
     bun tools/tern/vt-bench.ts {{ args }}
 
+# Benchmark Tern against Ghostty as apps, each in a window on the same grid: CPU and GPU time while
+# the vt-bench corpora stream in (`stream`), and over one omp turn with omp's ANSI renderer in each
+# and the Tern Surface Protocol in Tern, with the bytes omp sent and read (`omp`). See
+# tools/tern/window-bench.ts, e.g. `just tern-window-bench stream --corpus ascii,gitlog`.
+[group('tern')]
+tern-window-bench scenario *args:
+    cargo build --release --locked -p stencil-tern
+    bun tools/tern/window-bench.ts {{ scenario }} {{ args }}
+
 # Serve the Tern plugin SDK docs (docs/sdk, an mdBook) with live reload.
 [group('tern')]
 tern-sdk-docs:

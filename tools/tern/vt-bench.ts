@@ -9,32 +9,16 @@
 // read 64 KiB chunks. Ghostty rounds retention to whole pages; Tern evicts exact rows
 // and clamps retention to at least the viewport height. Parser semantics differ, so
 // parser results are diagnostic only and have no cross-engine ratio.
-// GHOSTTY_SRC defaults to /work/ghostty. Missing tools are built there. Existing corpora
-// are regenerated only with explicit --fresh; otherwise a size mismatch is an error.
-// Keep --fresh out of revision comparisons. Never run two benchmarks at once.
-import { createHash } from 'node:crypto';
+// GHOSTTY_SRC defaults to /work/ghostty. Missing tools are built there. The corpora are
+// tools/tern/corpora.ts's; existing ones are regenerated only with explicit --fresh,
+// otherwise a size mismatch is an error. Keep --fresh out of revision comparisons. Never
+// run two benchmarks at once.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { $ } from 'bun';
+import { buildGhosttyTools, CORPORA, corpusPath, GEN, GHOSTTY, generate, quote, ROOT, sha256 } from './corpora';
 
-const ROOT = resolve(import.meta.dir, '..', '..');
 const OUT = join(ROOT, 'target', 'vt-bench');
-const GHOSTTY = resolve(process.env.GHOSTTY_SRC ?? '/work/ghostty');
-const GEN = join(GHOSTTY, 'zig-out', 'bin', 'ghostty-gen');
-// POSIX quoting also works with hyperfine's shell-free command argument parser.
-const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-
-/** Corpus name → the shell pipeline writing it (endless; cut at --size). */
-const CORPORA: Record<string, string> = {
-   ascii: `${quote(GEN)} +ascii`,
-   lines: `${quote(GEN)} +ascii --line-min=20 --line-max=120`,
-   utf8: `${quote(GEN)} +utf8 --seed=42 --ascii-printable-only=true`,
-   styled: `${quote(GEN)} +styled --seed=42 --style-rate=0.8`,
-   unicode: `${quote(GEN)} +styled --seed=42 --weight-two=1 --weight-three=1 --weight-four=0.5 --grapheme-rate=0.1`,
-   mixed: `${quote(GEN)} +styled --seed=42 --style-rate=0.3 --weight-two=0.5 --weight-three=0.25 --weight-four=0.1 --grapheme-rate=0.05 --osc8-rate=0.1`,
-   osc: `${quote(GEN)} +osc`,
-   gitlog: `while git -C ${quote(ROOT)} log -p --color=always --no-ext-diff; do :; done`,
-};
 
 const flags: Record<string, true> = {
    '--size': true, '--runs': true, '--warmup': true, '--cols': true, '--rows': true,
@@ -116,7 +100,7 @@ type Run = {
 };
 
 const bytes = size * 2 ** 20;
-const paths = Object.fromEntries(names.map(name => [name, join(OUT, 'corpus', `${name}-${size}M.bin`)]));
+const paths = Object.fromEntries(names.map(name => [name, corpusPath(name, size)]));
 function checkSize(path: string) {
    const actual = statSync(path).size;
    if (actual !== bytes) throw new Error(`${path}: expected ${bytes} bytes, found ${actual}; refusing to regenerate or benchmark`);
@@ -128,23 +112,12 @@ for (const name in paths) {
    else if (!fresh) checkSize(paths[name]);
 }
 if (!existsSync(BENCH.tern)) throw new Error(`no ${BENCH.tern}: build with \`just tern-vt-bench\` or supply --tern-bin`);
-mkdirSync(join(OUT, 'corpus'), { recursive: true });
-if (!existsSync(BENCH.ghostty) || ((fresh || missingCorpus) && !existsSync(GEN))) {
-   console.error(`building Ghostty's bench tools in ${GHOSTTY}…`);
-   await $`zig build -Demit-bench -Doptimize=ReleaseFast -Demit-macos-app=false -Dxcframework-target=native`.cwd(GHOSTTY);
-}
-async function sha256(path: string) {
-   const hash = createHash('sha256');
-   for await (const chunk of Bun.file(path).stream()) hash.update(chunk);
-   return hash.digest('hex');
-}
+mkdirSync(OUT, { recursive: true });
+if (!existsSync(BENCH.ghostty) || ((fresh || missingCorpus) && !existsSync(GEN))) await buildGhosttyTools();
 const corpora: Record<string, Corpus> = {};
 for (const name of names) {
    const path = paths[name];
-   if (fresh || !existsSync(path)) {
-      console.error(`generating ${name} (${size} MiB)…`);
-      await $`sh -c ${`${CORPORA[name]} | head -c ${bytes} > ${quote(path)}`}`;
-   }
+   if (fresh || !existsSync(path)) await generate(name, path, size);
    checkSize(path);
    corpora[name] = { bytes: statSync(path).size, sha256: await sha256(path) };
 }

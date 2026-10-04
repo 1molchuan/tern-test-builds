@@ -48,6 +48,14 @@ function textOf(message: Message) {
    return message.content.map(part => (typeof part?.text === 'string' ? part.text : '')).join('');
 }
 
+/** `text` cut at a word boundary to about `max` characters. */
+export function trim(text: string, max: number) {
+   const clean = text.trim();
+   if (clean.length <= max) return clean;
+   const cut = clean.slice(0, max);
+   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max / 2))}…`;
+}
+
 /** Splits `text` into the pieces a model streams: a few words each, whitespace kept. */
 function pieces(text: string) {
    const words = text.match(/\S+\s*|\s+/g) ?? [];
@@ -62,7 +70,7 @@ function pieces(text: string) {
  * holding one of the script's prompts and answered with the reply for the number of assistant
  * turns since it. Streams a piece every `pace` ms. Every request is appended to `log`.
  */
-class Model {
+export class Model {
    readonly #script: Script;
    readonly #title: string;
    readonly #log: string;
@@ -71,6 +79,7 @@ class Model {
    /** Replies streamed to the end, per prompt. */
    readonly #served = new Map<string, number>();
    #calls = 0;
+   #first: number | undefined;
 
    constructor(script: Script, title: string, log: string, pace = 35) {
       this.#script = script;
@@ -84,8 +93,39 @@ class Model {
       return `http://127.0.0.1:${this.#server.port}/v1`;
    }
 
+   /** When the first chat request arrived (`performance.now()`), once one has. */
+   get firstRequest() {
+      return this.#first;
+   }
+
    stop() {
       this.#server.stop(true);
+   }
+
+   /**
+    * Registers the model in omp home `home` as provider `demo`, model `demo` ("Demo Model"),
+    * with a context window of `contextWindow` tokens.
+    */
+   install(home: string, contextWindow = 200_000) {
+      writeFileSync(
+         join(home, '.omp', 'agent', 'models.yml'),
+         [
+            'providers:',
+            '  demo:',
+            `    baseUrl: ${this.url}`,
+            '    api: openai-completions',
+            '    auth: none',
+            '    models:',
+            '      - id: demo',
+            '        name: Demo Model',
+            '        reasoning: false',
+            '        input: [text]',
+            `        contextWindow: ${contextWindow}`,
+            '        maxTokens: 16384',
+            '        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }',
+            '',
+         ].join('\n'),
+      );
    }
 
    /** Waits until every reply scripted for `prompt` has been streamed. */
@@ -105,6 +145,7 @@ class Model {
       if (request.method !== 'POST' || !url.pathname.endsWith('/chat/completions')) {
          return new Response('not found', { status: 404 });
       }
+      this.#first ??= performance.now();
       const body = (await request.json()) as { messages: Message[] };
       appendFileSync(this.#log, `${JSON.stringify(body)}\n`);
       const messages = body.messages ?? [];
@@ -413,7 +454,7 @@ export function copyBlobs(text: string, home: string) {
 }
 
 /** The environment the pane's shell (and so omp) gets: no user config, no credentials. */
-function paneEnv(home: string): Record<string, string> {
+export function paneEnv(home: string): Record<string, string> {
    const env: Record<string, string> = { HOME: home, TERN_CONFIG_DIR: join(home, '..', 'tern'), SHELL: '/bin/zsh', LANG: 'en_US.UTF-8' };
    for (const name of ['PATH', 'USER', 'LOGNAME', 'TMPDIR']) {
       const value = process.env[name];
@@ -422,20 +463,27 @@ function paneEnv(home: string): Record<string, string> {
    return env;
 }
 
+/**
+ * Makes `home` a fresh omp home. No onboarding wizard or update banner: the transcript starts
+ * like a configured omp's. No ghost-text word completion or typo marks either: they arrive at
+ * timing-dependent frames. `Model.install` adds the model.
+ */
+export function ompHome(home: string) {
+   mkdirSync(join(home, '.omp', 'agent'), { recursive: true });
+   writeFileSync(
+      join(home, '.omp', 'agent', 'config.yml'),
+      'startup:\n  setupWizard: false\n  checkUpdate: false\nspelling:\n  typoDetection: false\n  autocomplete: "off"\n',
+   );
+}
+
 /** Runs `recipe` as `name` (its scratch state under /tmp/omp-rec/<name>) and returns the recording. */
 export async function record(name: string, recipe: Recipe, tools: Tools): Promise<Recording> {
    const dir = join(SCRATCH, name);
    fresh(dir);
    const home = join(dir, 'home');
-   mkdirSync(join(home, '.omp', 'agent'), { recursive: true });
+   ompHome(home);
    writeFileSync(join(home, '.zshrc'), '');
    mkdirSync(join(dir, 'tern'), { recursive: true });
-   // No onboarding wizard or update banner: the transcript starts like a configured omp's. No
-   // ghost-text word completion or typo marks either: they arrive at timing-dependent frames.
-   writeFileSync(
-      join(home, '.omp', 'agent', 'config.yml'),
-      'startup:\n  setupWizard: false\n  checkUpdate: false\nspelling:\n  typoDetection: false\n  autocomplete: "off"\n',
-   );
    recipe.setup(recipe.cwd, dir, home);
 
    const [ompHead = 'omp', ...ompArgs] = tools.omp.split(' ');
@@ -448,25 +496,7 @@ export async function record(name: string, recipe: Recipe, tools: Tools): Promis
       return head[0];
    };
    const model = new Model(recipe.script?.(tag) ?? {}, recipe.title ?? 'Demo', join(dir, 'requests.jsonl'));
-   writeFileSync(
-      join(home, '.omp', 'agent', 'models.yml'),
-      [
-         'providers:',
-         '  demo:',
-         `    baseUrl: ${model.url}`,
-         '    api: openai-completions',
-         '    auth: none',
-         '    models:',
-         '      - id: demo',
-         '        name: Demo Model',
-         '        reasoning: false',
-         '        input: [text]',
-         `        contextWindow: ${recipe.contextWindow ?? 200_000}`,
-         '        maxTokens: 16384',
-         '        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }',
-         '',
-      ].join('\n'),
-   );
+   model.install(home, recipe.contextWindow);
 
    // The shell reads its startup files from the empty ZDOTDIR; omp's own environment goes on its
    // command line (panes start from a fresh login's environment, whatever Tern's).

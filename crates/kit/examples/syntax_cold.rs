@@ -42,6 +42,9 @@ fn main() {
 		("ts", "const x = 1;\n"),
 		("jl", "f(x) = x\n"),
 		("nix", "{ a = 1; }\n"),
+		("wgsl", "@vertex fn f() -> @builtin(position) vec4f { return vec4f(0.0); }\n"),
+		("hlsl", "float4 f(float4 p : SV_Position) : SV_Target { return p; }\n"),
+		("metal", "fragment half4 f(float4 p [[position]]) { return half4(p); }\n"),
 	] {
 		let t = Instant::now();
 		let spans = HighlightStream::new(lookup(lang)).push(line);
