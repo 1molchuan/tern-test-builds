@@ -8,6 +8,17 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
+## 0.4.1
+
+### Added
+
+- Added Snap text to pixels (Settings › Rendering): every letter lands on whole pixels, as in most terminals, so text that sits between pixels (centered labels, padding in `em`, symbols from fallback fonts) no longer blurs, at the cost of spacing up to half a pixel uneven. Plugin and theme CSS can turn it on for part of the window with `-stencil-text-snap: pixel`
+
+### Fixed
+
+- Fixed Tern 0.4.0 crashing at startup on Windows
+- Fixed an omp chat kicking back while you read above a reply that is still streaming in: scrolling up with the mouse or trackpad now stays put as new text arrives below, instead of jolting by a line at each update
+
 ## 0.4.0
 
 ### Added
