@@ -638,6 +638,42 @@ pub fn test_summary(passed: u32, failed: u32, skipped: u32, took: Option<&str>) 
 	row(vec![bar, text(counts)]).tone(tone)
 }
 
+/// A generic HTML-subset element `tag` (`div`, `form`, `label`, `button`, …)
+/// over `c`; set `class`, `text` and `attrs` with [`NodeExt::prop`].
+pub fn el(tag: &str, c: Vec<Node>) -> Node {
+	node("el", props([("tag", tag.into())]), c)
+}
+
+/// A pointer-only checkbox control named `name` (its value reads as a bool,
+/// or `"on"` among same-named boxes in a form's `values`).
+pub fn checkbox(name: &str, checked: bool) -> Node {
+	node(
+		"el",
+		props([
+			("tag", "input".into()),
+			("type", "checkbox".into()),
+			("name", name.into()),
+			("checked", checked.into()),
+		]),
+		Vec::new(),
+	)
+}
+
+/// A pointer-only radio control of group `name` carrying `value`.
+pub fn radio(name: &str, value: &str, checked: bool) -> Node {
+	node(
+		"el",
+		props([
+			("tag", "input".into()),
+			("type", "radio".into()),
+			("name", name.into()),
+			("value", value.into()),
+			("checked", checked.into()),
+		]),
+		Vec::new(),
+	)
+}
+
 /// Muted "… N more (Raw shows everything)" line.
 pub fn overflow(hidden: usize) -> Node {
 	text(vec![span(format!("… {hidden} more (Raw shows everything)"), "muted")])
@@ -688,6 +724,19 @@ impl NodeExt for Node {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn el_controls_are_input_elements() {
+		let r = radio("size", "lg", true);
+		assert_eq!(
+			r,
+			json!({"k": "el", "p": {"tag": "input", "type": "radio", "name": "size",
+			"value": "lg", "checked": true}})
+		);
+		let f = el("form", vec![checkbox("tos", false)]).prop("class", "f");
+		assert_eq!(f["p"], json!({"tag": "form", "class": "f"}));
+		assert_eq!(f["c"][0]["p"]["type"], "checkbox");
+	}
 
 	#[test]
 	fn paths_link_to_absolute_file_urls() {
