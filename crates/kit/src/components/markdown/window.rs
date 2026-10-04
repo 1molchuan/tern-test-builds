@@ -55,7 +55,7 @@ pub(super) fn block_height(block: &Block<'_>) -> f32 {
 }
 
 /// Row shape recognized without inline parsing.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Shape {
 	List { start: Option<u64>, tight: bool },
 	Table { prefix: usize },
@@ -134,6 +134,36 @@ impl Section {
 					.map(|i| self.row_height(i))
 					.sum::<f32>()
 				+ self.foot()
+		}
+	}
+
+	/// Takes what `old`, a section of the replaced source `was`, measured
+	/// that still holds for this one of `source`: all of it for the same
+	/// text, else, for the same shape, the row heights of the leading rows
+	/// whose text is unchanged (all but the tail of a streamed append).
+	fn keep(&mut self, old: &Self, was: &str, source: &str) {
+		if self.shape != old.shape || self.code != old.code {
+			return;
+		}
+		let same = |old: &Range<usize>, new: &Range<usize>| was[old.clone()] == source[new.clone()];
+		// The unit and width the heights were measured at: without them the
+		// next measure would take the style for changed and drop the heights.
+		self.unit = old.unit;
+		self.width = old.width;
+		let kept = self
+			.rows
+			.iter()
+			.zip(&old.rows)
+			.take_while(|(new, old)| same(old, new))
+			.count();
+		self.heights = old
+			.heights
+			.range(..kept)
+			.map(|(&row, &h)| (row, h))
+			.collect();
+		if same(&old.source, &self.source) {
+			self.height = old.height;
+			self.measured = old.measured;
 		}
 	}
 
@@ -304,6 +334,34 @@ impl Prepared {
 			exact:     false,
 			reached:   None,
 		}
+	}
+
+	/// Prepares `source`, which replaced `was`, keeping what was measured
+	/// and painted of the content both share. A streamed append then leaves
+	/// everything above its tail as tall as it was laid out: estimated
+	/// again, the rows above a viewport inside the document would move what
+	/// it shows on every append, until the next measure moved it back.
+	/// New link definitions start over (links may wrap differently).
+	pub(super) fn revise(&mut self, was: &str, source: &str) {
+		let mut fresh = Self::new(source);
+		if fresh.defs != self.defs {
+			*self = fresh;
+			return;
+		}
+		for (new, old) in fresh.sections.iter_mut().zip(&self.sections) {
+			new.keep(old, was, source);
+		}
+		if let Some(line) = self.code_line {
+			for section in fresh.sections.iter_mut().filter(|s| s.code) {
+				section.line = line;
+				section.height = CODE_HEAD + section.rows.len() as f32 * line + 38.0;
+			}
+		}
+		fresh.code_line = self.code_line;
+		fresh.painted = self.painted;
+		fresh.overscan = self.overscan;
+		fresh.reached = self.reached.take();
+		*self = fresh;
 	}
 
 	/// Reads already-computed geometry under `root` as the last build laid
@@ -491,12 +549,22 @@ impl Prepared {
 				};
 				// Fences are cheap borrowed slices. Builder bounds their lines
 				// (and nested rich rows in unusual complex chunks).
+				//
+				// The rows picked stand at the section's average row height,
+				// while the builder mounts by each block's own estimate
+				// ([`block_height`], [`item_height`]): a paragraph ahead of a
+				// list puts every item lower for the builder. Leaves are
+				// prepared a window's length past either end, so none the
+				// builder mounts is left empty (an item filling in on the next
+				// build would move everything below it).
+				let reach = range.end - range.start;
+				let leaves = source_window(section, &(range.start - reach..range.end + reach), y);
 				let doc = stencil_markdown::parse_visible(
 					part,
 					&opts,
 					&defs,
-					bytes.start.saturating_sub(section.source.start)
-						..bytes.end.saturating_sub(section.source.start),
+					leaves.start.saturating_sub(section.source.start)
+						..leaves.end.saturating_sub(section.source.start),
 				);
 				section.height = if section.code {
 					CODE_HEAD + section.rows.len() as f32 * section.line + 38.0
@@ -940,6 +1008,86 @@ mod tests {
 			Some("1")
 		);
 		assert!(app.ui.text_content(tables[0]).contains("selected"));
+	}
+
+	/// A windowed view of `source` over `window` in a `width` px column,
+	/// laid out.
+	fn windowed(app: &mut App, source: &str, window: Range<f32>, width: f32) -> MarkdownHandle<App> {
+		crate::install(&mut app.ui);
+		let body = app.ui.body();
+		let column = app.ui.create(Tag::Div);
+		app.ui.set_style(column, format!("width:{width}px"));
+		app.ui.append(body, column);
+		let view = MarkdownView::<App>::default()
+			.source(source)
+			.streaming(true)
+			.window(window);
+		let handle = Component::<App>::mount(view, &mut app.ui, column);
+		app.ui.flush();
+		handle
+	}
+
+	/// A tight list of `n` one-line items, `- item <i><rest>`.
+	fn list(n: usize, rest: &str) -> String {
+		use std::fmt::Write;
+		let mut source = String::new();
+		for i in 0..n {
+			let _ = writeln!(source, "- item {i}{rest}");
+		}
+		source
+	}
+
+	/// The mounted list items' texts and tops in the view.
+	fn items(app: &App, handle: &MarkdownHandle<App>) -> Vec<(String, f32)> {
+		let lis = app.ui.query_all("li").expect("list items");
+		lis.iter()
+			.map(|&li| (app.ui.text_content(li), app.ui.offset_in(li, handle.root)[1]))
+			.collect()
+	}
+
+	#[test]
+	fn a_streamed_append_leaves_the_rows_in_view_where_they_were() {
+		// Items wrapping to several lines in the narrow column: taller laid
+		// out than their one-line estimates.
+		let source = list(300, " wraps across a few lines of a narrow column");
+		let window = 4000.0..4600.0;
+		let mut app = App { ui: Ui::new() };
+		let mut handle = windowed(&mut app, &source, 0.0..600.0, 160.0);
+		// Read down to the window: the rows above it are measured on the way.
+		for start in (0..=40).map(|step| step as f32 * 100.0) {
+			for _ in 0..2 {
+				handle.set_window(&mut app.ui, Some(start..start + 600.0));
+				app.ui.flush();
+			}
+		}
+		let before = items(&app, &handle);
+		let shown = before
+			.iter()
+			.find(|(_, y)| window.contains(y))
+			.cloned()
+			.expect("an item in view");
+		handle.set_source(&mut app.ui, &format!("{source}- item 300"));
+		app.ui.flush();
+		let after = items(&app, &handle);
+		assert_eq!(after.iter().find(|(text, _)| *text == shown.0), Some(&shown));
+	}
+
+	#[test]
+	fn items_a_paragraph_pushes_down_mount_with_their_text() {
+		let source = format!("Intro.\n{}", list(68, ""));
+		// The paragraph's estimate places each item ~10 px lower for the
+		// builder than the rows' average height does: a window starting in
+		// that band reaches an item the byte selection alone would skip.
+		for k in 5..15 {
+			let start = 70.0 + k as f32 * LIST_LINE;
+			let mut app = App { ui: Ui::new() };
+			let handle = windowed(&mut app, &source, start..start + 300.0, 720.0);
+			let empty: Vec<(String, f32)> = items(&app, &handle)
+				.into_iter()
+				.filter(|(text, _)| text.trim().is_empty())
+				.collect();
+			assert!(empty.is_empty(), "window from {start}: {empty:?}");
+		}
 	}
 
 	#[test]

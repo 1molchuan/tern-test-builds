@@ -630,16 +630,17 @@ impl<A: HasUi> MarkdownHandle<A> {
 		&self.source
 	}
 
-	/// Re-renders the document from `source`, retaining the content window.
+	/// Re-renders the document from `source`, retaining the content window
+	/// and the measured heights of what the old and new source share.
 	pub fn set_source(&mut self, ui: &mut Ui<A>, source: &str) {
 		let _span = tracing::trace_span!("markdown_set_source", bytes = source.len()).entered();
 		if self.source.as_ref() != source {
-			self.source = Arc::from(source);
-			self.prepared = if self.window.is_some() {
-				window::Prepared::new(source)
+			if self.window.is_some() {
+				self.prepared.revise(&self.source, source);
 			} else {
-				window::Prepared::default()
-			};
+				self.prepared = window::Prepared::default();
+			}
+			self.source = Arc::from(source);
 		}
 		self.render(ui);
 	}
