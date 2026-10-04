@@ -59,6 +59,15 @@ impl Screen {
 		self.history.len()
 	}
 
+	/// Lines that ever entered the scrollback, the ones its cap dropped
+	/// since included (a resize rewrapping it moves the count with its
+	/// length). A scrolled-back viewport kept on its text moves as far back
+	/// as this grows, also once [`Screen::history_len`] stays at the cap.
+	#[must_use]
+	pub const fn lines_pushed(&self) -> u64 {
+		self.pushed
+	}
+
 	/// Waits on the shared packing pool, including evicted pages, in isolated
 	/// benchmarks.
 	#[cfg(feature = "bench")]

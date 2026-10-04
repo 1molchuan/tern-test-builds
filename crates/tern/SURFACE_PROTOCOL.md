@@ -157,6 +157,13 @@ The anchor follows the child's identity across inserts, deletions and moves
 before it, not its previous index. If that child is removed, the former
 slot is used when available, otherwise the end of the remaining content.
 
+The view follows its block wherever the block's anchor row goes: output
+scrolling the screen below it (at the live end or into a full scrollback)
+moves the block's row, not what the view shows. A pane out of sight (a tab
+not shown, drawn only for its thumbnails) measures nothing and keeps its
+anchor, so it shows the same content when it comes back, whatever arrived
+meanwhile.
+
 **Transcript windowing.** Spacer extents use the active stylesheet's resolved gap and padding, measured block margins, and fold-head heights; hidden blocks contribute no space. Width, font or chat-style changes invalidate old measurements. Replacing mounted blocks with spacers must preserve the transcript's extent, so an unchanged tail settles without repeatedly remounting and decoding images.
 
 ### 4.3 Regions

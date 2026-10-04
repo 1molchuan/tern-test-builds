@@ -1449,6 +1449,11 @@ impl View {
 	///
 	/// Reads the layout as it is: nothing is flushed unless a fit wrote
 	/// what the next one reads.
+	///
+	/// A `main` out of the render tree (its host hidden, as a pane in a tab
+	/// out of sight is) has no layout to read: every block in it would
+	/// measure 0 px, collapsing the ruler the host holds its viewport by.
+	/// The fits wait until it is rendered again.
 	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
 		let _span = tracing::trace_span!("surface_fit").entered();
 		let dirty = self.st.borrow().dirty;
@@ -1458,6 +1463,9 @@ impl View {
 		let st = &mut *guard;
 		// A host fitting outside its frame lays out first.
 		ui.flush();
+		if !ui.node(st.regions[0]).layout.has_box {
+			return synced;
+		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface, origin: None };
 		measure_fold(&mut cx);
 		if !cx.st.window.prefetched

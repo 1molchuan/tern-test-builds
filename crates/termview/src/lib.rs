@@ -476,9 +476,9 @@ pub struct Grid {
 	bar_geo:       Option<(f32, f32)>,
 	/// Where the thumb was grabbed (px below its top) while dragged.
 	grab:          Option<f32>,
-	/// The (offset, scrollback length) last drawn, to tell scrolling from
-	/// output.
-	scrolled:      Option<(usize, usize)>,
+	/// The (offset, lines pushed into the scrollback) last drawn, to tell
+	/// scrolling from output ([`stencil_term::Screen::lines_pushed`]).
+	scrolled:      Option<(usize, u64)>,
 	/// Rubber-band travel past an end (px, positive: pulled down).
 	over:          f32,
 	/// The spring-back after the overscroll.
@@ -1683,24 +1683,25 @@ impl Grid {
 			return;
 		}
 		// Someone else moved the terminal's view (find, keys): take its row.
-		if let Some((was_offset, was_history)) = self.scrolled
-			&& offset != was_offset
-			&& offset.wrapping_sub(was_offset) != history.wrapping_sub(was_history)
+		// Output moves it back by the lines it pushed, keeping the text.
+		if let Some(was) = self.scrolled
+			&& moved_by_other(was, (offset, screen.lines_pushed()))
 		{
 			self.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };
 			self.spot = None;
 			self.glide = None;
 			self.motion.clear();
 		}
-		let top = self.pos.lead - back;
+		let mut top = self.pos.lead - back;
 		if !self.pos.follow
 			&& let Some(hold) = self.spot
-			&& self
-				.anchors
-				.iter()
-				.any(|&(row, k)| k == hold.key && row == top)
+			&& let Some(&(row, _)) = self.anchors.iter().find(|&&(_, k)| k == hold.key)
 			&& let Some(block) = self.blocks.iter().find(|b| b.key == hold.key)
 		{
+			// The view stays in its block wherever the block's row went:
+			// output scrolling the live screen moves it up a row per line
+			// while the display offset stays at the live end.
+			top = row;
 			// The anchor is read off the layout as flushed: with a pass
 			// pending, the ruler places the viewport until the next draw.
 			let anchored = hold
@@ -1724,7 +1725,11 @@ impl Grid {
 		self.settle(term, s);
 		if self.pos.follow {
 			self.spot = None;
-		} else if !self.stale {
+		} else if !self.stale && ui.node(self.root).layout.has_box {
+			// A grid out of the render tree (a hidden tab's pane, drawn for
+			// its thumbnails) has nothing laid out to anchor on: it keeps
+			// the hold its last shown layout left, and shows the same content
+			// when it is shown again.
 			self.spot = self.hold(ui);
 		}
 		self.layout_blocks(ui);
@@ -1804,7 +1809,7 @@ impl Grid {
 			top
 		};
 		let screen = term.screen();
-		let history = screen.history_len();
+		let (history, pushed) = (screen.history_len(), screen.lines_pushed());
 		let want = (-first_row).clamp(0, i64::try_from(history).unwrap_or(i64::MAX));
 		let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
 		if want != offset {
@@ -1813,7 +1818,7 @@ impl Grid {
 		self.pos.lead = top + want;
 		self.pos.px = px;
 		self.scroll = s;
-		self.scrolled = Some((usize::try_from(want).unwrap_or(0), history));
+		self.scrolled = Some((usize::try_from(want).unwrap_or(0), pushed));
 	}
 
 	/// Places every block at its anchor row (and its mirror copies), or hides
@@ -2162,18 +2167,14 @@ impl Grid {
 		screen: &stencil_term::Screen,
 		docked: Option<Docked>,
 	) {
-		let (offset, history) = (screen.display_offset(), screen.history_len());
+		let now = (screen.display_offset(), screen.lines_pushed());
 		if !self.layout.segmented()
-			&& let Some((was_offset, was_history)) = self.scrolled
-			&& offset != was_offset
-			&& {
-				let (moved, grew) =
-					(offset.wrapping_sub(was_offset), history.wrapping_sub(was_history));
-				moved != grew
-			} {
+			&& let Some(was) = self.scrolled
+			&& moved_by_other(was, now)
+		{
 			self.show_bar(ui);
 		}
-		self.scrolled = Some((offset, history));
+		self.scrolled = Some(now);
 		let total = self.layout.total();
 		let shown = total > self.view_h && !screen.alt_screen();
 		ui.toggle_class(self.bar, "has", shown);
@@ -2576,6 +2577,19 @@ const fn px(v: f64) -> f32 {
 )]
 const fn whole_rows(v: f64) -> usize {
 	v.max(0.0).ceil() as usize
+}
+
+/// Whether a terminal's display offset went from `was` to `now` (offset,
+/// [`stencil_term::Screen::lines_pushed`]) by other than output: output
+/// moves a scrolled-back view back by the lines it pushed into the
+/// scrollback, its cap reached or not, keeping its text in view (and leaves
+/// the live end be); find or keys move it anywhere.
+const fn moved_by_other(
+	(was_offset, was_pushed): (usize, u64),
+	(offset, pushed): (usize, u64),
+) -> bool {
+	offset != was_offset
+		&& (offset as u64).wrapping_sub(was_offset as u64) != pushed.wrapping_sub(was_pushed)
 }
 
 /// The row height for font size `font`.

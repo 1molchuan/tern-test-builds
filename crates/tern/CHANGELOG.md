@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Resizing a window by dragging its edge or corner on Linux keeps up with the pointer instead of lagging behind it
 - The built-in browser identifies itself as current Safari on macOS, so Confluence and other Atlassian Cloud pages no longer say the browser is unsupported
+- Scrolling through a long session no longer jumps to the top or bottom: a scrolled-up transcript or scrollback keeps its place when you come back from another tab or session, and output arriving below it no longer throws the view off
 
 ## 0.4.2
 
