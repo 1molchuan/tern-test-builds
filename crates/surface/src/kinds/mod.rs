@@ -32,6 +32,7 @@ pub mod diff;
 pub mod editing;
 pub mod editor;
 pub mod effort;
+pub mod el;
 pub mod layout;
 pub mod list;
 pub mod md;
@@ -57,9 +58,10 @@ pub enum Children {
 	Own,
 }
 
-/// How `kind` draws its children.
-pub const fn children(kind: Kind) -> Children {
-	match kind {
+/// How `node` draws its children (an `el` by its `tag`).
+pub fn children(node: &Node) -> Children {
+	match node.kind() {
+		Kind::El => el::children(node),
 		Kind::Col | Kind::Row | Kind::Overlay => Children::Slot,
 		// A picker's children are its preview.
 		Kind::Picker => Children::Slot,
@@ -77,9 +79,10 @@ pub const fn children(kind: Kind) -> Children {
 	}
 }
 
-/// The element a node of `kind` gets.
-pub const fn tag(kind: Kind) -> Tag {
-	match kind {
+/// The element `node` gets (an `el` by its `tag`).
+pub fn tag(node: &Node) -> Tag {
+	match node.kind() {
+		Kind::El => el::tag(node),
 		Kind::Badge
 		| Kind::Kbd
 		| Kind::Icon
@@ -121,6 +124,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Tool => tool::render(cx, node, m, pass),
 		Kind::Checklist | Kind::Agent => work::render(cx, node, m, pass),
 		Kind::Block => block::render(cx, node, m, pass),
+		Kind::El => el::render(cx, node, m, pass),
 	}
 }
 
