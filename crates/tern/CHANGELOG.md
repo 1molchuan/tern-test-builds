@@ -17,6 +17,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Open in Tern for folders**: right-click a folder and pick Open in Tern for a tab there: in Finder's Services (Quick Actions) menu on macOS, in Explorer's context menu on a folder or inside one on Windows (Windows 11 keeps it under Show more options), and in your file manager's Open With list on Linux. Folders dropped on Tern's Dock icon open the same way. Your file manager stays the app that opens folders
 - An agent finishing its turn in the pane you're focused on no longer flashes the green ring; its glow just fades. The ring still closes around agents that finish while you look elsewhere
 
+### Fixed
+
+- omp's esc-esc rewind page on a long session opens at the turn it picks again, instead of at the top of the transcript
+
 ## 0.4.4
 
 ### Added

@@ -869,6 +869,26 @@ impl State {
 		child
 	}
 
+	/// Where `main`'s top-level block holding node `id` sits, drawn or not:
+	/// its `(top, height)` in `main`'s px by the blocks' measured (else
+	/// estimated) extents ([`State::extent`]). `None` when `id` is not in
+	/// `main`.
+	fn estimate(&self, doc: &Document, id: &str) -> Option<(f32, f32)> {
+		let mut block = doc.get(id)?;
+		while block.parent() != Some("main") {
+			block = doc.get(block.parent()?)?;
+		}
+		let (gap, mut top) = self.spacing;
+		for kid in doc.get("main")?.children() {
+			let h = self.extent(kid).px;
+			if **kid == *block.id() {
+				return Some((top, (h - gap).max(0.0)));
+			}
+			top += h;
+		}
+		None
+	}
+
 	/// Takes the host's `viewport` over `main` for this sync or fit, with
 	/// the spot at its top on the ruler the host placed it by: call before
 	/// the pass changes any extent.
@@ -1800,20 +1820,7 @@ impl View {
 			let (r, top) = (ui.rect(m.el), ui.rect(main));
 			return Some((r.y - top.y, r.h));
 		}
-		let doc = surface.doc();
-		let mut block = doc.get(id)?;
-		while block.parent() != Some("main") {
-			block = doc.get(block.parent()?)?;
-		}
-		let (gap, mut top) = st.spacing;
-		for kid in doc.get("main")?.children() {
-			let h = st.extent(kid).px;
-			if **kid == *block.id() {
-				return Some((top, (h - gap).max(0.0)));
-			}
-			top += h;
-		}
-		None
+		st.estimate(surface.doc(), id)
 	}
 
 	/// omp's prompts (the `omp.user` blocks of `main`) as the scrollbar
@@ -3499,12 +3506,31 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 		return;
 	}
 	if surface.mode() == SurfaceMode::Screen {
+		seek(cx, &r.id);
 		cx.st.pin = Some((r.id.clone(), block, None));
 		return;
 	}
 	cx.st
 		.out
 		.push(Output::Reveal { id: r.id.clone(), at: r.at });
+}
+
+/// Brings a screen surface's `reveal` node that `main`'s window left out
+/// into it, so [`repin`] finds it drawn: the window is picked again around
+/// its block's estimated place ([`State::estimate`]), a viewport above and
+/// below, which holds what shows however the reveal aligns it. The host's
+/// next viewport, at the scroll [`repin`] lands on, takes over from there.
+fn seek<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) {
+	if cx.st.nodes.contains_key(id) {
+		return;
+	}
+	let Some((top, h)) = cx.st.estimate(cx.doc(), id) else {
+		return;
+	};
+	let view = cx.ui.client_size(cx.st.regions[0])[1];
+	cx.st
+		.set_sight(Viewport::Range { top: (top - view).max(0.0), bottom: top + h + view });
+	cx.st.window.moved = true;
 }
 
 /// Handles a new `scroll` request, after the fits so heights are current:

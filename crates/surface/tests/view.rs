@@ -2612,6 +2612,50 @@ fn a_reveal_in_a_sheet_scrolls_the_sheet_to_the_node() {
 }
 
 #[test]
+fn a_screen_reveal_scrolls_to_a_block_its_window_left_out() {
+	// The rewind page (a screen surface) opens on a long session at the turn
+	// it picked, far below the first window `main` mounts at its top.
+	let mut pane = Pane::new();
+	pane
+		.app
+		.ui
+		.add_sheet("screen.css", ".sf-main{height:500px;overflow-y:auto;scroll-padding-top:100px}");
+	pane
+		.screen
+		.feed(&apc("o", &json!({"id": "s2", "mode": "screen"})));
+	let blocks: Vec<Value> = (0..200)
+		.map(
+			|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}\nmore")}}),
+		)
+		.collect();
+	pane.screen.feed(&apc(
+		"f",
+		&json!({"sf": "s2", "s": 1, "ops": [
+			["add", "main", "s2", null, {"id": "main", "k": "col", "c": blocks}],
+			["reveal", "t150", "start"],
+		]}),
+	));
+	let main = {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|&id| ui.is_attached(id) && ui.has_class(id, "sf-main"))
+			.expect("main is drawn")
+	};
+	// As the host drives a cover: the viewport is `main`'s own scroll.
+	for _ in 0..4 {
+		let top = pane.app.ui.node(main).scroll[1];
+		pane.sync(Some((top, top + 500.0)));
+	}
+	let el = pane.el("t150").expect("the revealed block is drawn");
+	let ui = &pane.app.ui;
+	let at = ui.offset_in(el, main)[1] - ui.node(main).scroll[1];
+	assert!((at - 100.0).abs() < 1.0, "the block sits at the scroll padding: {at}");
+	assert!(pane.el("t0").is_none(), "the window left the top");
+}
+
+#[test]
 fn a_picker_update_does_not_regrow_its_bars() {
 	let mut pane = Pane::new();
 	let item = |ctx: f64| json!([{"id": "a", "label": "Agent", "facts": {"ctx": ctx}}]);
