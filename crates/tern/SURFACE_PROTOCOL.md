@@ -8,16 +8,17 @@ TSP lets a terminal program describe its UI as a tree of semantic components. Th
 
 | Question | Decision | Why |
 | --- | --- | --- |
-| At what level does omp describe its UI? | **A closed vocabulary of generic components** (card, text spans, markdown, code, diff, ANSI output, list, editor, status bar, spinner, …). Every node can carry a `role` (`omp.tool.bash`) that styling can target. | omp's agent-event model (`AgentSessionEvent`/`SessionEntry`, what collab-web renders) would force Tern to re-implement ~50 tool renderers, ~90 overlays and the status line, and to track every omp release. A component vocabulary keeps omp the authority on *what* to show while Tern owns *how*, and it works for any TUI, not only omp. |
+| At what level does omp describe its UI? | **A vocabulary of generic components** (card, text spans, markdown, code, diff, ANSI output, list, editor, status bar, spinner, …), **plus `el`**: a fixed subset of HTML elements that the program styles with its own stylesheets, which only reach inside its surface (§8.9, §10.1). Every node can carry a `role` (`omp.tool.bash`) that styling can target. | omp's agent-event model (`AgentSessionEvent`/`SessionEntry`, what collab-web renders) would force Tern to re-implement ~50 tool renderers, ~90 overlays and the status line, and to track every omp release. A component vocabulary keeps omp the authority on *what* to show while Tern owns *how*, and it works for any TUI, not only omp. Software whose UI fits no component (a form, a bespoke widget) builds it from `el` instead of painting `rows`. |
 | Transport | **In-band APC on the pty** (`ESC _ tsp;… ESC \`; into a Windows ConPTY, OSC 877, §2.1.1). | Works over ssh. It stays ordered with every other byte the program writes. The Tern daemon (`crates/tern/src/daemon`) already tees raw pty bytes and snapshots the screen, so surfaces persist and re-attach with no second channel. omp already has an APC protocol with the same shape (the Glyph Protocol, `packages/tui/src/glyph-protocol.ts`, `ESC _ 25a1;…`). |
 | Encoding | **UTF-8 JSON** in the APC body; base64 only for binary blobs. | JSON escapes every control character (`\u001b`, `\u0007`), so a body can never contain ESC or BEL. `stencil-term` treats 8-bit `0x9C` inside a string as payload, not a terminator (`crates/term/src/parser.rs` test `osc_terminators`), so raw UTF-8 is safe. JSON is also debuggable and native to omp. |
 | Who owns layout? | **Tern.** The program never measures text and never learns the width in cells, except for the fallback node (§8.12). | This is the whole point. |
 | Who owns animation? | **Tern.** Nodes declare motion (`spinner`, `shimmer`, `elapsed`); Tern runs the clock and honors Reduce Motion. | omp's frame timers (`Loader` at 30 fps, `shimmer.ts`, the thinking starburst) disappear, and so does their render traffic. |
 | Who owns state and input? | **The program.** Keys still reach omp as pty input (kitty keyboard protocol). The editor, vim mode, kill ring, autocomplete and selection lists stay omp's state machines, rendered by Tern from state omp sends. Pointer actions come back as structured events. | omp's input logic is large and correct. Moving it would fork behavior and add nothing the user sees. |
 | Can content that scrolled out of view still change? | **Yes. Every node stays addressable by id for the surface's lifetime, wherever it sits: viewport, scrollback, or collapsed.** The protocol has no "final" rows. `settle` is a performance hint the next op on the node undoes. Grid rows (non-surface bytes) keep normal terminal semantics. | A description can be updated in place. Examples: a tool card finishing long after it scrolled away, `Ctrl+O` expanding every tool in the whole transcript, rewind/branch replacing past entries, late diagnostics attaching to an old edit, reactions on an old message, and theme or width changes relaying out history. None of these is possible with ANSI rows. |
-| Who owns view-only state? | **Tern**, for things like collapse, hover and scroll position. It notifies the program so omp can mirror the state (e.g. `Ctrl+O` "expand all"). | Local toggles need no round-trip. |
+| Who owns view-only state? | **Tern**, for things like collapse, hover, scroll position and a click on an `el` checkbox or radio. It notifies the program so omp can mirror the state (e.g. `Ctrl+O` "expand all"), and every event from inside an `el` form carries the form's values (§11.3). | Local toggles need no round-trip, and reading a form needs no query. |
 | Theme | **The program's theme wins by default.** omp sends its palette (every theme token, dark and light variants) with the surface before the first frame. Tern colors that surface's tokens, tones and card tints from it. A user setting switches back to Tern's own theme (§10). | omp users chose their omp theme. A native surface that ignored it would look like a different app. Tern's theme still owns the window chrome around the pane. |
 | Fallback | Negotiated per kind. A kind Tern doesn't list falls back to pre-rendered ANSI rows inside the surface (`rows`, §8.12). A terminal without TSP gets today's ANSI renderer, unchanged. | Lets omp migrate component by component. The default omp screens must end with zero `rows` nodes (tracked by a debug counter, §15). |
+| Programs that aren't full-screen | **A `flow` surface** (§4.1): it sits in the command's output like printed text, never owns the pane, and stays in scrollback after the program exits. `listen:false` lets a program that never reads its input print one. | A CLI that prints a table or asks one question must not blank the pane like a full-screen app, and its output must survive the next prompt like any other output. |
 
 ```mermaid
 flowchart LR
@@ -56,6 +57,7 @@ ESC _ tsp ; <verb> [; <key>=<value>]* ; <body> ESC \
 | `f` | program → terminal | frame: an atomic batch of document ops |
 | `b` | program → terminal | blob chunk (base64) |
 | `t` | program → terminal | program palette (optional, §10) |
+| `s` | program → terminal | stylesheet (optional, §10.1) |
 | `x` | program → terminal | close a surface |
 | `r` | terminal → program | reply to `q` |
 | `e` | terminal → program | event (ack, pointer, toggle, resize, error, …) |
@@ -102,19 +104,19 @@ ESC _ tsp;f;{"sf":"s1","s":812,"ops":[["text","a41","append"," and then the pars
 
    ```json
    {"r":"hello","v":1,"term":"tern","ver":"0.1.0",
-    "kinds":["col","row","card","text","md","code","diff","ansi","spinner","shimmer","elapsed","progress","list","item","table","tree","kv","tabs","editor","input","status","seg","overlay","toast","badge","kbd","icon","image","math","rule","rows"],
-    "features":["blobs","settle","adopt","dock","program-palette","reduce-motion","aside","scroll"],
+    "kinds":["col","row","card","text","md","code","diff","ansi","spinner","shimmer","elapsed","progress","list","item","table","tree","kv","tabs","editor","input","status","seg","overlay","toast","badge","kbd","icon","image","math","rule","rows","el"],
+    "features":["blobs","settle","adopt","dock","program-palette","reduce-motion","aside","scroll","styles","flow"],
     "apc":65536,"credits":2,
     "cols":120,"cell":{"w":8,"h":17},"dark":true,"reduceMotion":false}
    ```
 
-   `kinds` drives per-kind fallback. `features` names behavior a kind alone doesn't imply (`aside`: §4.3; `scroll`: the `scroll` op, §5.1). `cols` and `cell` exist only so `rows` fallback and ANSI-width decisions can be made (§8.12). `credits` sets flow control (§12).
+   `kinds` drives per-kind fallback. `features` names behavior a kind alone doesn't imply (`aside`: §4.3; `scroll`: the `scroll` op, §5.1; `styles`: the `s` verb, §10.1; `flow`: flow surfaces and `listen`, §4.1). `cols` and `cell` exist only so `rows` fallback and ANSI-width decisions can be made (§8.12). `credits` sets flow control (§12).
 3. **Environment hints.** Tern sets `TERM_PROGRAM=tern` and `TERM_PROGRAM_VERSION` in `child_env` (`crates/term/src/pty.rs`, from `Config::term_program`) for every pane: in-window, in the session daemon, and in a daemon reached through `tern remote serve`, which all spawn with `profile::config`. omp has `tern` in `TerminalId` (`packages/tui/src/terminal-capabilities.ts`) for capability flags, and the variable enables the optimistic start (item 1). The **handshake is authoritative**: the environment doesn't survive ssh, the query does.
 4. **Opt-outs.** omp: `PI_TUI_NATIVE=0` (and `=1` to force the probe on an unknown terminal). Tern: a "Native program surfaces" setting; when off, Tern never answers `hello`. Inside tmux, screen or zellij (`classifyTerminalMultiplexer`), omp doesn't probe, because they swallow APC.
 
 ## 4. Surfaces
 
-A **surface** is a program-owned document shown in a pane. A pane can hold any number of *closed* surfaces in its scrollback, but at most one *live* inline surface and one *live* screen surface per screen buffer.
+A **surface** is a program-owned document shown in a pane. A pane can hold any number of *closed* surfaces in its scrollback, but at most one *live* surface of each mode (inline, screen, flow) per screen buffer.
 
 Everything in a live surface is editable at any time, including parts that scrolled up into history. Scrollback is part of the document, not a sealed record of past rows.
 
@@ -126,14 +128,23 @@ Everything in a live surface is editable at any time, including parts that scrol
 ```
 
 - `mode:"inline"` anchors the surface at the cursor row in the main screen. It flows with scrollback, which is how omp runs today. `mode:"screen"` fills the pane like the alternate screen and is used for omp's full-screen apps (`src/apps/*`, full-screen overlays). It is discarded on close whatever `keep` says, never kept.
+- `mode:"flow"` (feature `flow`) is for programs that aren't full-screen: a CLI that prints a table, asks one question or shows progress, then exits. It anchors at the cursor row of the main screen like `inline` (an error on the alternate screen), but it never owns the pane (**Clean pane** doesn't apply): the shell's rows above it and the output below it stay, and it spans the pane like the rows do, without the transcript's chat style. It is command output: closing it (`x` with `keep:true`, the program exiting) keeps it in place, and so does the next prompt (closing it first if the program left it open), like the terminal's command-lens blocks, until its anchor row leaves the scrollback. While open it is a live surface like an inline one: frames, events, `dock` and `layer`.
+- `listen:false` (any mode; default `true`) says the program never reads its input. Tern then sends nothing about the surface (§11.3 **Only to a listening program**): no acks (the program sends frames without waiting for credits), no events, no errors, and its controls don't flip. A program that prints a static view this way needs no raw mode and leaves nothing in the input queue for the shell:
+
+  ```
+  ESC _ tsp;o;{"id":"ls","mode":"flow","listen":false} ESC \
+  ESC _ tsp;s;{"sf":"ls","name":"main","css":".size{text-align:right}"} ESC \
+  ESC _ tsp;f;{"sf":"ls","s":1,"ops":[["add","main","ls",null,{"id":"main","k":"col","c":[…]}]]} ESC \
+  ESC _ tsp;x;{"id":"ls","keep":true} ESC \
+  ```
 - **Role.** `o`'s `role` names the surface and is exposed on its three region elements as `[data-surface]`, so sheets style a screen by what it is: omp's session is `omp.session`, and its esc-esc rewind page is a screen surface with role `omp.rewind` (the replayed transcript, which the chat styles keep on their transcript measure instead of spanning the pane like other screens).
 - **Screen over inline.** A program that doesn't use the alternate screen (omp in native mode) shows a full-screen view by opening a screen surface while its inline surface is live. The screen surface *covers* the pane: the grid rows and the inline surface's `main`, `dock` and overlays are hidden, and pointer input, the caret and view events (`resize`, `visible`) go to the screen surface. It never closes or changes the inline surface. The inline document, `dock`, `layer`, focus and frame sequence stay as they were, and frames addressed to the inline surface are still applied (the program usually sends none while covered). When the screen surface closes, the inline surface shows again exactly as it was and takes the caret and events back. Nothing has to be resent.
-- **Replacement.** A buffer holds at most one live surface of each mode. A new `o` replaces the buffer's live surface of the same mode: an inline one is closed as if `keep:true`, a screen one is discarded. A new inline `o` (a program starting its session) also discards any screen surface still covering the buffer. A screen `o` never touches the inline surface.
-- `x` with `{"id":"s1","keep":true}` closes the surface: the live-only regions (§4.3 `dock`, overlays, focus) are removed and the `main` document stays in scrollback until the shell's next prompt (**Back at the prompt**). `keep:false` removes it.
+- **Replacement.** A buffer holds at most one live surface of each mode. A new `o` replaces the buffer's live surface of the same mode: an inline or flow one is closed as if `keep:true`, a screen one is discarded. A new inline `o` (a program starting its session) also discards any screen surface still covering the buffer. A screen `o` never touches the inline surface, and neither touches a flow surface.
+- `x` with `{"id":"s1","keep":true}` closes the surface: the live-only regions (§4.3 `dock`, overlays, focus) are removed and the `main` document stays in scrollback until the shell's next prompt (**Back at the prompt**; a flow surface stays past it). `keep:false` removes it.
 - **Adopt.** `o` with `{"id":"s1","adopt":true}` reopens a closed surface that is still in this pane's scrollback: the same document, fully editable again, with a fresh `dock`. omp adopts after a stop/start cycle (external editor) so the transcript continues in place instead of printing a second copy. If the id isn't in the pane (evicted, or another pane), the reply event is `{"ev":"gone","ids":["s1"]}` and the program opens a new surface.
 - `["suspend"]` / `["resume"]` frame ops hand the pane back to the grid temporarily, for example for `!`-interactive bash or an external `$EDITOR`. A suspended surface keeps its place and stops receiving pointer focus. Grid output then appears below it.
-- **Crash safety.** Every live surface of the pane is closed automatically on RIS (`ESC c`) and when the pane's process exits: inline ones as if `keep:true` (a dead pane stays to be read), screen ones discarded. The program is then known to be gone, and the terminal sends nothing more until something asks (`q`) or opens a surface (`o`) (§11.3).
-- **Back at the prompt.** OSC 133;A (the shell printed a prompt, so the program is gone) discards every program surface of the pane, including the ones the program already closed with `keep:true` (the terminal's own `mode:"block"` command-lens surfaces stay: they are command output): like leaving the alternate screen, quitting omp takes its transcript off the pane and the shell's rows show as they were, plus the anchor row left blank. `keep:true` therefore only lasts while the program still owns the pane without a prompt in between (an external editor, a stop/start cycle). After a job-control suspend (`^Z`, `fg`) the `adopt` hears `gone` and the program opens a fresh surface. The "no answers" rule of crash safety applies here too.
+- **Crash safety.** Every live surface of the pane is closed automatically on RIS (`ESC c`) and when the pane's process exits: inline and flow ones as if `keep:true` (a dead pane stays to be read), screen ones discarded. The program is then known to be gone, and the terminal sends nothing more until something asks (`q`) or opens a surface (`o`) (§11.3).
+- **Back at the prompt.** OSC 133;A (the shell printed a prompt, so the program is gone) discards every program surface of the pane, including the ones the program already closed with `keep:true` (flow surfaces stay, closed, and so do the terminal's own `mode:"block"` command-lens surfaces: they are command output): like leaving the alternate screen, quitting omp takes its transcript off the pane and the shell's rows show as they were, plus the anchor row left blank. `keep:true` therefore only lasts while the program still owns the pane without a prompt in between (an external editor, a stop/start cycle). After a job-control suspend (`^Z`, `fg`) the `adopt` hears `gone` and the program opens a fresh surface. The "no answers" rule of crash safety applies here too.
 - **Leaving.** A program closes its surfaces (`x`) *before* it stops reading input, then drains its input briefly, so replies and events already in flight never reach the next reader of the pty. That reader is usually the shell, which takes them as typed text: zsh reads `ESC _` as insert-last-word and types the previous command's last word, then the event's JSON. A program never prints or echoes TSP input it receives.
 - **Clean pane.** A live inline surface owns the pane like the alternate screen: the shell's rows, the command that started the program, the scrollback and older closed surfaces are not drawn, and nothing scrolls above the surface's first row (`Screen::owning_anchor`). They come back when the surface closes or suspends.
 - **Title.** The tab and pane header show the title the program sets (OSC 0/2). When a command opens its first surface, Tern drops the title the shell gave it (zsh's preexec title is the command line), so the `o` `title` names the pane until the program sets its own; omp therefore writes its title only after the `o`. Later surfaces of the same command (an adopt after a stop/start cycle) leave the program's title alone (`Session::poll`, `Pane::surfaced`).
@@ -194,7 +205,7 @@ A frame is `{"sf": surface, "s": seq, "ops": [op…]}`, applied atomically: Tern
 | --- | --- | --- |
 | `add` | `["add", id, parent, before\|null, node]` | Insert `node` (a full subtree) under `parent`, before sibling `before` or last. |
 | `set` | `["set", id, props]` | Shallow-merge props. A `null` value deletes a prop. |
-| `text` | `["text", id, "append"\|"replace", string]` | Update the node's primary text (`md`/`code`/`ansi`/`text`). `append` is the streaming path; Tern re-parses only the tail. |
+| `text` | `["text", id, "append"\|"replace", string]` | Update the node's primary text (`md`/`code`/`ansi`/`text`/`el`). `append` is the streaming path; Tern re-parses only the tail. |
 | `splice` | `["splice", id, at, del, string]` | Replace `del` UTF-16 code units at `at` in the primary text (editor edits, large pastes). |
 | `move` | `["move", id, parent, before\|null]` | Reparent or reorder. |
 | `del` | `["del", id]` | Remove a subtree. |
@@ -340,6 +351,43 @@ Tern draws them with the glass recipe of the design system. Keyboard focus stays
 
 `{"k":"rows","p":{"cols":118,"lines":["\u001b[1m…", …]}}` contains pre-rendered ANSI rows, painted as a small fixed grid. It exists **only for migration**: components without `describe()` render through their existing `render(width)` at the `cols` the terminal announced (`hello.cols` minus the surface's inner padding, refreshed by `resize` events). A debug counter counts the `rows` nodes on screen (§15). The default omp screens must reach zero.
 
+### 8.9 Elements: `el`
+
+For UI no other kind describes (a form, a bespoke widget, a command's own look), a program builds elements from a fixed subset of HTML and styles them with its own stylesheets (§10.1).
+
+| Prop | Meaning |
+| --- | --- |
+| `tag` | `div` `span` `p` `section` `header` `footer` `nav` `aside` `main` `article` `figure` `blockquote` `ul` `ol` `li` `dl` `dt` `dd` `h1`–`h4` `pre` `code` `kbd` `strong` `em` `b` `i` `del` `mark` `hr` `table` `thead` `tbody` `tr` `th` `td` `label` `button` `form` `input`. `form` is drawn as a `div` that groups controls (§11.3 **Form values**). Any other tag is drawn as a `div` and reported with an `error` event naming the node. A changed `tag` rebuilds the element. |
+| `class` | Space-separated class names, for the program's stylesheets. `sf` and `sf-*` are the view's and ignored. |
+| `attrs` | `data-*`, `aria-*`, `role`, `colspan` and `rowspan`, with string, number or bool values. Attributes the view owns (`data-id`, `data-role`, `data-tone`, `data-mark`, `data-href`, `data-scope`, `aria-label`, `aria-checked`) and any other name are ignored. |
+| `text` | Plain text drawn before the children; the node's primary text (§5.1 `text`, `splice`). |
+| children | Any kinds, in order; none for `input` and `hr`. |
+
+Every common prop applies (§6): `actions` makes any element a click target (`button` is the natural one), `role` is still `[data-role]`, `aria` names the element, `hidden` hides it.
+
+**Controls.** `tag:"input"` with `type` `checkbox` or `radio` (any other `type` counts as an unknown tag) is a native control with `name`, `value` (default `"on"`), `checked` (bool) and `disabled` (bool). It is pointer-only: it never takes the keys, which stay the program's (arrows, Space). A click flips it at once, locally, the way `toggle` folds a card: a checkbox toggles; a radio checks itself and unchecks the radios with its `name` in the same `form` (the radios outside every form, without one; a radio without a `name` has no group), and a checked radio stays checked; a click elsewhere in a `label` flips the first control inside it. Each flip sends `change` (§11.3). The program still owns the state: a change of a control's `checked` replaces the local state (the whole group's, for a radio changed to `true`), while its other props leave the user's flip alone. A program mirrors `change` into `checked`, so that it can set the control later and so that the state survives a window restart, which forgets local state. Controls of a closed surface, or of one opened with `listen:false`, don't flip. Stylesheets see a control as `[role=checkbox]` or `[role=radio]` with `:checked` and `:disabled`; Tern draws them like its own checkboxes until a sheet says otherwise. A control's accessible name is its `aria`, else its `label`'s text.
+
+A flow surface asking for a size, with a button that submits it:
+
+```json
+{"id":"f","k":"el","p":{"tag":"form","class":"ask"},"c":[
+  {"id":"q","k":"el","p":{"tag":"p","text":"Pick a size"}},
+  {"id":"s","k":"el","p":{"tag":"label"},"c":[
+    {"id":"s.r","k":"el","p":{"tag":"input","type":"radio","name":"size","value":"s","checked":true}},
+    {"id":"s.t","k":"el","p":{"tag":"span","text":"Small"}}]},
+  {"id":"l","k":"el","p":{"tag":"label"},"c":[
+    {"id":"l.r","k":"el","p":{"tag":"input","type":"radio","name":"size","value":"l"}},
+    {"id":"l.t","k":"el","p":{"tag":"span","text":"Large"}}]},
+  {"id":"go","k":"el","p":{"tag":"button","text":"Continue","actions":{"click":"submit"}}}]}
+```
+
+A click on "Large", then on Continue, sends:
+
+```json
+{"ev":"change","sf":"pick","id":"l.r","name":"size","value":"l","checked":true,"values":{"size":"l"}}
+{"ev":"action","sf":"pick","id":"go","act":"submit","values":{"size":"l"}}
+```
+
 ## 9. Animation and time
 
 - The program never sends per-frame updates. Motion nodes (`spinner`, `shimmer`, `elapsed`, `rate`, `fx` spans) are clocked by Tern at display refresh and pause when the pane isn't visible.
@@ -359,6 +407,16 @@ Tern draws them with the glass recipe of the design system. Keyboard focus stays
   Tern still owns the pane chrome around the surface, typography, layout and motion. Contrast correction guards every program color against the surface it actually lands on.
 - **Off:** Tern resolves tones, span tokens and roles through its active theme (omp's own themes, which tint the window), mapping omp token names to the nearest semantic tone (`toolDiffAdded` → `ins`, `statusLineModel` → `accent`, `userMessageBg` → the `user` tone). The palette is kept, so switching back needs no resend.
 - **Variant choice.** Tern picks the palette variant that matches its own appearance (`dark` or `light`), which it also reports to the program with `{"ev":"theme","dark":bool}`. A program with only one variant gets that one either way.
+
+### 10.1 Program stylesheets (`s`)
+
+`ESC _ tsp;s;{"sf":"s1","name":"main","css":"…"} ESC \` (feature `styles`) installs or replaces stylesheet `name` (1–64 of `A–Z a–z 0–9 _ -`) of surface `sf` (the live surface when absent); a null, absent or empty `css` removes it. A surface's sheets cascade after Tern's own in the order they were first sent (a replaced sheet keeps its place), stay with the surface after close so its scrollback keeps its look, and are replayed by snapshots (§14). A surface holds at most 256 KiB of CSS; an `s` over that, with a bad name or for an unknown surface is rejected with an `error` event and changes nothing.
+
+- **Confined to the surface.** Every selector is relative to the surface: `.ask label` matches inside the surface's `main`, `dock` and `layer` regions and nowhere else, so Tern's chrome, other panes and other surfaces are out of reach. The scope adds no specificity: a program rule beats a Tern rule of equal specificity.
+- **Stable hooks.** `el` tags and classes, `[data-role]` (§6), `[data-id]`, `.sf-<kind>` on every node's element and the regions' `[data-surface]` (§4.1 **Role**). Other classes in Tern's DOM are its implementation and change without notice.
+- **Out of reach.** Declarations with `url()` (images, masks, filters) and `position: fixed` are dropped, and `@font-face` and `@import` are ignored. A sheet's `@keyframes` are its own; an animation naming keyframes the sheet doesn't define gets Tern's.
+- **What works.** The CSS stencil-ui implements: custom properties and `var()` (the program palette's tokens are `--sf-p-<token>` while program colors are on, §10, so give a fallback), `light-dark()`, `@media`, nesting, attribute selectors, `:hover`, `:checked`, `:disabled`, `:nth-child()`, `:is()`, `:not()`, `:where()`, and the descendant, child and next-sibling combinators.
+- **Errors.** The window skips what it can't parse, declaration by declaration and rule by rule, and reports a sheet's problems once per version as `{"ev":"error","sf","sheet":name,"msg":"<line>:<col>: …"}`.
 
 ## 11. Input and events
 
@@ -380,6 +438,8 @@ Keys still reach the program as pty input: kitty keyboard protocol, bracketed pa
 | `activate` | program | `{"ev":"activate","id","item"}` (double-click / ⏎-equivalent) |
 | `<custom>` | program | `{"ev":"action","id","act","mods"}` |
 
+Every event an action sends from inside an `el` `form` also carries the form's `values` (§11.3).
+
 Hover, scrolling, text selection, tooltips and the context menu are Tern-local. The context menu offers the node's `menu` actions plus Copy. Over an editor's `typo` decoration, when the program applies `edit` events, the pane menu leads with the platform spell checker's guesses; a pick sends an `edit` replacing the word.
 
 ### 11.3 Terminal → program events
@@ -392,18 +452,26 @@ Hover, scrolling, text selection, tooltips and the context menu are Tern-local. 
 | `motion` | `reduce` | Reduce Motion toggled. |
 | `visible` | `bool` | The pane was hidden or shown (omp may pause expensive work). |
 | `toggle` / `select` / `activate` / `action` | §11.2 | User action. |
+| `change` | `id`, `name`, `value`, `checked`, `values` | The user flipped an `el` control (§8.9): `id` is the control, `checked` its new state. |
 | `focus` | `id` | A primary click asked for the keys: in an `editor`/`input` (not `readonly`) that isn't the focus (§5.1 `focus`), or in a `prefs` node while the focus is in a field outside it. The program moves its keyboard focus there (and answers with a `focus` op), or ignores it: a modal overlay keeps the keys. |
 | `edit` | `id`, `from`, `to`, `text`, `cursor`, `len` | Native editing (§8.5): replace UTF-16 `[from, to)` of editor `id`'s text with `text` (one undo unit), then put the caret at `cursor` in the result. `from == to` with an empty `text` only moves the caret. `len` is the UTF-16 length of the text Tern saw: the program ignores the event when its text has changed since (keys in flight). Sent only to a program whose `hello` lists the `edit` feature (§3). |
 | `undo` | `id` | Native editing (§8.5): undo the last change to editor `id`'s text through the program's own history (an `edit` is one step); nothing when there is none. Written to the pty in order with the keys around it, so it needs no `len`. Sent only to a program whose `hello` lists the `undo` feature (§3). |
 | `send` | `sf`, `id`, `text` | Submit the supplied prompt atomically through editable composer `id`'s ordinary program submission path, preserving multiline text, commands, attachments and history. `sf` and `id` are nonempty strings and `text` is a string. Sent only to a live, editable target whose `sendable` is exactly `true` on a program advertising `send`; invalid, unready, suspended, closed or unsupported targets are silently ignored. It is not a paste followed by an Enter key. The program routes it to the editor owner; native UI submit actions remain unchanged. |
-| `error` | `s`, `op`, `msg` | A rejected op, a dropped chunk. |
+| `error` | `s`, `op`, `msg`; or `sheet`, `msg`; or `id`, `msg` | A rejected op or message, a dropped chunk; from the window, a stylesheet's parse errors (`sheet`, §10.1) or an `el` with an unknown tag (`id`, §8.9). |
 | `gone` | `ids` | Tern dropped these nodes or surfaces under its retention budget (§12), or an `adopt` found nothing. The program stops referencing them. |
+
+**Form values.** An `action`, `select`, `activate` or `change` event whose node sits inside an `el` `form` carries `values`: each enabled, named control of that form as it is at that moment. A radio group gives its checked radio's `value` (`null` when none is checked), a lone checkbox `true` or `false`, and checkboxes sharing a name the array of the checked ones' values in document order. The click that submits a form carries what was picked, so the program never has to ask:
+
+```json
+{"ev":"action","sf":"pick","id":"go","act":"submit","values":{"size":"l","notify":true,"tags":["a","c"]}}
+```
 
 Events are APC on the input side: `ESC _ tsp;e;{…} ESC \` (OSC 877 through a ConPTY, §2.1.1). omp's TUI routes complete `tsp` APC strings to the native backend before key matching, like `isGlyphProtocolSequence` today.
 
 **Only to a listening program.** Whatever the terminal sends is typed text to a shell, so it sends only what a program reads:
 
 - Events Tern originates (`ack`, `resize`, `visible`, `theme`, `motion`, pointer and view actions) go out only while some surface of the pane is open, and an event that names a surface (`sf`) only while that surface is open.
+- A surface opened with `listen:false` (§4.1) never hears anything: no acks, events or errors about it, and after its `o` no answers at all until the next `q` or listening `o`.
 - Answers to what the program sent (replies to `q`, `error`, `gone`) go out unless the program is known to be gone: after a shell prompt (OSC 133;A), the pane's process exiting, or RIS, until something asks (`q`) or opens a surface (`o`). What a program on its way out still writes, such as a late `f` or the `x` of a surface the prompt already discarded, gets no answer. A program that closed its own surfaces with `x` still hears about its mistakes, because it may still be reading (§4.1 **Leaving**).
 
 ## 12. Flow control and performance
@@ -423,7 +491,7 @@ Events are APC on the input side: `ESC _ tsp;e;{…} ESC \` (OSC 877 through a C
 ## 14. Persistence, daemon and snapshot
 
 - `stencil-term` owns the surface documents: `crates/term/src/surface/` (wire parsing, the document, op application, validation). The Tern daemon's authoritative `Screen` holds them, and every attached window's `Screen` receives the same raw bytes. Documents therefore persist across window restarts the same way grid content does.
-- `snapshot`/`history_snapshot` (`crates/term/src/screen/snapshot.rs`) emit, after the grid, one synthetic `o` plus `f` per surface: a single `add` of the full document, followed by `settle`s for settled subtrees. `elapsed` nodes get their ages rewritten to the snapshot time. Attach replays them through the normal parser; no second code path.
+- `snapshot`/`history_snapshot` (`crates/term/src/screen/snapshot.rs`) emit, after the grid, one synthetic `o` (with the surface's mode and `listen`), its palette (`t`) and stylesheets (`s`), plus `f` per surface: a single `add` of the full document, followed by `settle`s for settled subtrees. `elapsed` nodes get their ages rewritten to the snapshot time. Attach replays them through the normal parser; no second code path.
 - On detach and re-attach, a live surface continues: omp keeps sending frames into the pty and the new window renders the current document.
 
 ## 15. Debugging and testing
@@ -435,9 +503,10 @@ Events are APC on the input side: `ESC _ tsp;e;{…} ESC \` (OSC 877 through a C
 
 ## 16. Security
 
-- A closed vocabulary: no HTML, no CSS, no scripts, no raw colors for backgrounds. Markdown is rendered without raw HTML.
+- No scripts and no raw HTML. `el` builds elements from a fixed tag list with an attribute allowlist (§8.9); Markdown is rendered without raw HTML.
+- Program CSS only reaches inside its own surface, and it can't load anything (`url()`), escape the pane (`position: fixed`) or bring fonts (§10.1). Spans and props take tokens, never raw colors.
 - Links behave like OSC 8: shown on hover, opened only on an explicit gesture. `file://` links are limited to paths; no command execution.
-- Limits: 16 MiB per blob, 256 MiB of blobs per surface (LRU-evicted when unreferenced), 200 000 nodes per surface (further `add`s are rejected with `error`), 64 levels of depth. Blobs are content-addressed (sha256), so a program can't overwrite another's blob.
+- Limits: 16 MiB per blob, 256 MiB of blobs per surface (LRU-evicted when unreferenced), 200 000 nodes per surface (further `add`s are rejected with `error`), 64 levels of depth, 256 KiB of stylesheets per surface. Blobs are content-addressed (sha256), so a program can't overwrite another's blob.
 - Events carry only ids the program created, plus user-chosen values. Tern never sends typed text through events (that stays key input).
 
 ## 17. omp mapping
