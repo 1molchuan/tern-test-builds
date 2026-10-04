@@ -13,7 +13,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Added
 
 - Added syntax highlighting for WGSL, HLSL and Metal shaders: `.wgsl`, `.hlsl`, `.hlsli`, `.fx`, `.fxh`, `.usf`, `.ush` and `.metal` files, and `wgsl`, `hlsl` and `metal` (or `msl`) code blocks in Markdown
-- Added an edge glow around a block while an agent works in it (omp, or another coding agent that reports its progress to the terminal): a ring of slowly turning color that fades once the agent finishes its turn
+- Added an edge glow around an agent block while it works on a prompt from Carly (omp, or another coding agent that reports its progress to the terminal): a ring of slowly turning color that fades once the agent finishes Carly's turn. Turns you prompt yourself stay plain
 - Added a ripple when a terminal rings its bell, spreading from the cursor, and a smaller one where files land when you drop them onto a terminal
 - Added Start with voice to Settings › Carly: opening Carly turns her microphone on, so you can talk to her right away
 

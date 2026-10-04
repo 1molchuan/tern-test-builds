@@ -215,6 +215,9 @@ pub struct Pane {
 	pub agent_prompt:        Option<String>,
 	/// Why a queued prompt cannot be delivered; reported by agent list/wait.
 	pub agent_error:         Option<String>,
+	/// Carly prompted the agent's turn (`cx.agents`), queued or under way;
+	/// the turn's progress clearing ends it ([`Pane::carly_working`]).
+	pub carly_turn:          bool,
 	/// The exited program's screen, its surfaces closed (kept to draw the
 	/// transcript it left without its live parts).
 	pub ended:               Option<Terminal>,
@@ -240,6 +243,7 @@ impl Pane {
 			agent_pending: false,
 			agent_prompt: None,
 			agent_error: None,
+			carly_turn: false,
 			term: None,
 			cwd,
 			cwd_host: None,
@@ -281,6 +285,13 @@ impl Pane {
 	/// command runs at all.
 	pub const fn busy(&self) -> bool {
 		self.progress.is_some() || (self.running.is_some() && !self.reports)
+	}
+
+	/// Whether its agent works on the prompt Carly handed it: the turn is
+	/// hers ([`Pane::carly_turn`]), delivered, and reports progress
+	/// (OSC 9;4). The view gives it the edge glow (stage.css `.tn-glow`).
+	pub const fn carly_working(&self) -> bool {
+		self.carly_turn && self.agent_prompt.is_none() && self.progress.is_some()
 	}
 
 	/// Whether closing it ends more than an idle shell: its program is alive
@@ -2980,6 +2991,11 @@ impl Session {
 						if state != ProgressState::Unset && pane.agent_prompt.is_none() {
 							pane.agent_pending = false;
 						}
+						// Carly's turn ends when progress clears after the
+						// agent took her prompt.
+						if pane.progress.is_none() && !pane.agent_pending {
+							pane.carly_turn = false;
+						}
 					},
 					Event::ClipboardWrite { target: ClipboardTarget::Clipboard, data } => {
 						let text = data
@@ -3039,6 +3055,7 @@ impl Session {
 				pane.agent_prompt = None;
 				pane.agent_pending = false;
 				pane.agent_error = None;
+				pane.carly_turn = false;
 				// A kept-open pane whose program succeeded just stays to be read.
 				if status == 0 {
 					continue;

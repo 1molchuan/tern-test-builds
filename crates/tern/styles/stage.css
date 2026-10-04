@@ -285,7 +285,8 @@ html.tn-status .tn-head .tn-git {
 	}
 }
 
-/* an agent at work (stage.rs `agent_working`: it reports progress): light running round the body's edge, --accent
+/* an agent at work on Carly's prompt (session.rs `Pane::carly_working`: she prompted the turn through cx.agents and
+   it reports progress; the user's own turns stay plain): light running round the body's edge, --accent
    turning into --live and back the warm way round the hue circle (oklch, increasing from the accent: through violet
    and pink from a blue or teal accent, never through green), as a crisp 1.5px ring over a wider blurred band that
    the body's rounded box clips, so the bloom only spills inward. The phase turns in 70ms steps (~14 fps) and holds

@@ -1,8 +1,8 @@
 //! Agent blocks at conversation level, shared by Carly and window plugins.
 
-use std::path::Path;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::time::{Duration, Instant};
+use std::{path::Path, rc::Rc};
 
 use mlua::{Table, UserData, UserDataMethods, Value};
 use serde_json::{Value as Json, json};
@@ -12,7 +12,7 @@ use stencil_term::{
 	surface::{Document, Kind, Node, Surface},
 };
 
-use super::{Shared, app_id, borrow, lua_id};
+use super::{Caller, Shared, app_id, borrow, lua_id};
 use crate::{
 	session::{Pane, Session, hosts},
 	settings::AgentPlacement,
@@ -22,7 +22,20 @@ use crate::{
 /// A scoped conversation-level agent API.
 pub(super) struct AgentsCx<'a> {
 	/// The scoped window.
-	pub(super) app: Shared<'a>,
+	pub(super) app:    Shared<'a>,
+	/// Who prompts: Carly's prompts mark the agent's turn
+	/// ([`Pane::carly_turn`]).
+	pub(super) caller: Rc<Caller>,
+}
+
+/// Whether `caller` is Carly, whose prompts light the agent's edge glow
+/// ([`Pane::carly_working`]); a plugin's do not.
+const fn by_carly(caller: &Caller) -> bool {
+	match caller {
+		Caller::Plugin(_) => false,
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Caller::Carly { .. } => true,
+	}
 }
 
 /// Which sessions an agent inspection includes.
@@ -351,10 +364,14 @@ pub(crate) fn poll(session: &mut Session) -> bool {
 	let mut changed = false;
 	for pane in &mut session.panes {
 		if exited(pane) {
-			changed |= pane.agent_prompt.is_some() || pane.agent_pending || pane.agent_error.is_some();
+			changed |= pane.agent_prompt.is_some()
+				|| pane.agent_pending
+				|| pane.agent_error.is_some()
+				|| pane.carly_turn;
 			pane.agent_prompt = None;
 			pane.agent_pending = false;
 			pane.agent_error = None;
+			pane.carly_turn = false;
 			continue;
 		}
 		let Some(prompt) = pane
@@ -373,6 +390,7 @@ pub(crate) fn poll(session: &mut Session) -> bool {
 			Err(error) => {
 				pane.agent_error = Some(error);
 				pane.agent_pending = false;
+				pane.carly_turn = false;
 				changed = true;
 			},
 			Ok(None) => {},
@@ -467,6 +485,9 @@ impl UserData for AgentsCx<'_> {
 			let mut app = borrow(&cx.app)?;
 			let id = resolve(&app, spec)?;
 			submit(&mut app, id, &text).map_err(mlua::Error::runtime)?;
+			if by_carly(&cx.caller) {
+				app.session.pane_mut(id).expect("resolved agent").carly_turn = true;
+			}
 			Ok(())
 		});
 		methods.add_method("interrupt", |_, cx, spec: Value| {
@@ -523,6 +544,7 @@ fn start_method<'a, M: UserDataMethods<AgentsCx<'a>>>(methods: &mut M) {
 		let pane = app.session.pane_mut(id).expect("new agent");
 		pane.agent_prompt = Some(prompt);
 		pane.agent_pending = true;
+		pane.carly_turn = by_carly(&cx.caller);
 		poll(&mut app.session);
 		Ok(lua_id(id))
 	});
@@ -1096,5 +1118,36 @@ mod tests {
 		assert_eq!(state(pane), "waiting_input");
 		pane.exited = Some(0);
 		assert_eq!(state(pane), "exited");
+	}
+
+	#[test]
+	fn agents_glow_only_while_working_on_carly_prompts() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let id = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
+		fixture(&mut app.session, id);
+		let ask = |app: &mut Tern, caller: Caller| {
+			let lua = mlua::Lua::new();
+			super::super::scoped(&lua, app, &caller, |cx| {
+				lua.globals().set("cx", cx)?;
+				lua.globals().set("agent", lua_id(id))?;
+				lua.load("cx.agents:ask(agent, 'go')").exec()
+			})
+			.expect("ask");
+		};
+		let report = |app: &mut Tern, progress: &[u8]| {
+			feed(&mut app.session, id, progress);
+			app.session.poll();
+			app.session.pane(id).expect("agent").carly_working()
+		};
+		ask(&mut app, Caller::Plugin("test".into()));
+		assert!(!report(&mut app, b"\x1b]9;4;3\x07"), "a plugin's prompt stays plain");
+		assert!(!report(&mut app, b"\x1b]9;4;0\x07"));
+		ask(&mut app, Caller::Carly { origin: stencil_carly::Origin::User, turn: 1 });
+		assert!(!report(&mut app, b"\x1b]9;4;0\x07"), "an idle report before acceptance");
+		assert!(report(&mut app, b"\x1b]9;4;3\x07"), "Carly's prompt glows while it works");
+		assert!(!report(&mut app, b"\x1b]9;4;0\x07"));
+		assert!(!report(&mut app, b"\x1b]9;4;3\x07"), "the user's next turn stays plain");
 	}
 }

@@ -47,7 +47,6 @@ use crate::{
 	gitinfo::Summary,
 	layout::{Axis, Floor, Rect},
 	profile,
-	program::Program,
 	session::{Pane, display_path},
 };
 
@@ -961,7 +960,8 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
 		super::termlinks::attach(ui, r.body, id);
-		// The edge glow while an agent works ([`agent_working`]).
+		// The edge glow while an agent works on Carly's prompt
+		// ([`Pane::carly_working`]).
 		ui!(ui, r.body =>
 			<div class="tn-glow" aria-hidden="true">
 				<div class="tn-glow-bloom"><div class="tn-glow-band"/></div>
@@ -1349,7 +1349,7 @@ pub fn sync(app: &mut Tern) {
 			.as_ref()
 			.is_some_and(|t| view.surfaces.live(t).is_some());
 		sync_progress(ui, view, pane.progress.filter(|_| !own));
-		ui.toggle_class(view.root, "working", agent_working(pane));
+		ui.toggle_class(view.root, "working", pane.carly_working());
 		if pane.bells > view.bells {
 			view.bells = pane.bells;
 			let cursor = pane
@@ -1717,18 +1717,6 @@ pub fn drop_ripple(app: &mut Tern, id: u64, x: f32, y: f32) {
 	if let Some(view) = stage.panes.iter_mut().find(|v| v.id == id) {
 		ripple(ui, view, Ripple::Drop, Some((x, y)));
 	}
-}
-
-/// Whether an agent works in `pane`, which then wears the edge glow
-/// (stage.css `.tn-glow`): it reports progress (OSC 9;4) and is a coding
-/// agent or runs in an agent block.
-fn agent_working(pane: &Pane) -> bool {
-	pane.progress.is_some()
-		&& (pane.command.is_some()
-			|| matches!(
-				Program::of(pane),
-				Program::Omp | Program::Claude | Program::Codex | Program::Agent
-			))
 }
 
 /// Lands the rearrangement under way: the held panes take their new boxes

@@ -173,7 +173,7 @@ fn space<'scope, 'env>(
 		"notebook" => scope.create_userdata(notebook::NotebookCx { app }),
 		"screen" => scope.create_userdata(screen::ScreenCx { app }),
 		"actions" => scope.create_userdata(actions::ActionsCx { app }),
-		"agents" => scope.create_userdata(agents::AgentsCx { app }),
+		"agents" => scope.create_userdata(agents::AgentsCx { app, caller }),
 		#[cfg(not(target_os = "ios"))]
 		"procs" => scope.create_userdata(procs::ProcsCx { app }),
 		_ => Err(mlua::Error::runtime(format!("no cx namespace `{name}`"))),
