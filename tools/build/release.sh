@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Releases a Stencil product: tags HEAD `<product>-v<version>` and pushes the
-# tag, which builds the product and publishes it to build.stencil.so
+# Releases a Stencil product: cuts its changelog's Unreleased notes into the
+# version's section, commits them on HEAD, tags that commit
+# `<product>-v<version>` and pushes both to main, which builds the product and
+# publishes it with those notes to build.stencil.so
 # (.github/workflows/<product>.yml).
 #
 #   tools/build/release.sh PRODUCT [VERSION | patch | minor | major] [-y]
@@ -12,8 +14,12 @@
 # PRODUCT is tern. Without a VERSION it bumps the patch of the newest tag
 # (releasing it when that is a pre-release, 1.1.0-rc.2 -> 1.1.0), or
 # releases the product crate's Cargo version when there is none yet. HEAD
-# must already be on origin/main, and the version must be above the newest
-# tag's. It asks before tagging unless -y is given.
+# must be origin/main, the changelog committed, and the version above the
+# newest tag's. `tools/build/changelog.ts cut` fixes the changelog (bullets
+# added to released sections move back to Unreleased), retitles Unreleased
+# `## <version>` under a new, empty Unreleased and prints the notes. It asks
+# before committing, tagging and pushing unless -y is given; declining puts
+# the changelog back.
 set -euo pipefail
 
 usage() {
@@ -44,8 +50,13 @@ esac
 
 cd "$(dirname "$0")/../.."
 git fetch --quiet --tags origin main
-if ! git merge-base --is-ancestor HEAD origin/main; then
-	echo "$0: HEAD ($(git rev-parse --short HEAD)) is not on origin/main; push it first" >&2
+# The notes commit goes on top of HEAD and fast-forwards main.
+if [[ $(git rev-parse HEAD) != "$(git rev-parse origin/main)" ]]; then
+	echo "$0: HEAD ($(git rev-parse --short HEAD)) is not origin/main ($(git rev-parse --short origin/main)); push or pull first" >&2
+	exit 1
+fi
+if ! git diff --quiet HEAD -- "$changelog"; then
+	echo "$0: $changelog has uncommitted changes; commit them first" >&2
 	exit 1
 fi
 
@@ -101,16 +112,25 @@ if [[ -n $latest ]]; then
 fi
 
 # The release notes CI publishes with the build are the version's changelog
-# section at HEAD.
-if ! grep -qxF "## $version" "$changelog"; then
-	echo "$0: $changelog has no '## $version' section; add the release notes and push them first" >&2
-	exit 1
-fi
-echo "Releasing $product $version${latest:+ (after $latest)} from $(git log -1 --format='%h %s' HEAD)"
+# section at the tag.
+bun tools/build/changelog.ts cut "$changelog" "$version"
+# Until the notes are committed, any exit puts the changelog back.
+trap 'git checkout --quiet -- "$changelog"' EXIT
+echo "Releasing $product $version${latest:+ (after $latest)} on $(git log -1 --format='%h %s' HEAD)"
 if [[ -z $yes ]]; then
-	read -r -p "Tag $tag and push it? [y/N] " answer
+	read -r -p "Commit these notes, tag $tag and push both? [y/N] " answer
 	[[ $answer == [yY]* ]] || exit 1
 fi
+# Nothing to commit when an earlier run's notes commit already reached main.
+if ! git diff --quiet -- "$changelog"; then
+	git commit --quiet --message "docs($product): cut the $version release notes" -- "$changelog"
+fi
+trap - EXIT
 git tag --annotate "$tag" --message "$product $version" HEAD
-git push --quiet origin "refs/tags/$tag"
+# Atomic: the tag never lands without the notes it publishes.
+if ! git push --quiet --atomic origin HEAD:refs/heads/main "refs/tags/$tag"; then
+	git tag --delete "$tag" >/dev/null
+	echo "$0: push failed; deleted the local $tag. Land the notes commit on main, then rerun" >&2
+	exit 1
+fi
 echo "Pushed $tag: https://github.com/stencil-hq/monorepo/actions/workflows/$product.yml"
