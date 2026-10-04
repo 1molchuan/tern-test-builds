@@ -1,0 +1,997 @@
+//! Carets that take an app's cursor settings: their shape ([`CaretShape`]),
+//! a glide to each new position (a smooth caret), a blink that can fade, and
+//! trails and pulses after popular cursor shaders and Neovide's
+//! cursor effects ([`Trail`], [`Pulse`]), all set by one [`CursorStyle`].
+//! Terminal grids (`stencil-termview`, which also carries a program
+//! composer's caret) and editors (`stencil-editor`) keep a [`Motion`] per
+//! caret, feed it the caret's box as it changes, show the caret where
+//! [`Motion::place`] puts it and draw [`Motion::effects`] under it with
+//! [`draw`] (inside their own painter) or [`painter`] (an overlay element).
+//!
+//! The effects keep a custom-shader cursor model: the caret's box
+//! now and before its last change, and when that change happened
+//! (`iCurrentCursor`, `iPreviousCursor`, `iTimeCursorChange`). A trail runs
+//! when the caret jumps farther than one and a half rows, a pulse when its
+//! width changes by half or more (block ↔ bar, as Vim switches modes).
+//! Scrolling carries the boxes with the content instead of setting anything
+//! off, and with the glide on they lead to the caret as drawn, so a trail
+//! streams behind it on its way. Each effect is evaluated once a frame into
+//! quads, boxes, rings and dots the renderer fills with anti-aliased edges,
+//! so nothing reads the text back; particles are seeded by the jump, so a
+//! replayed frame draws the same. Lengths the shaders give in units of half
+//! the screen's height are rows here, as they measure on a typical window.
+//!
+//! - `sahaj-b/ghostty-cursor-shaders` (`cursor_warp`, `cursor_tail`,
+//!   `ripple_cursor`, `sonic_boom_cursor`, `ripple_rectangle_cursor`,
+//!   `rectangle_boom_cursor`) for [`Trail::Warp`], [`Trail::Comet`] and every
+//!   [`Pulse`].
+//! - `KroneCorylus/ghostty-shader-playground` (`cursor_blaze`) for
+//!   [`Trail::Blaze`].
+//!
+//! Both are under the MIT License:
+//!
+//! Copyright (c) 2026 Sahaj Bhatt
+//! Copyright (c) 2025 Krone Corylus
+//!
+//! Permission is hereby granted, free of charge, to any person obtaining a
+//! copy of this software and associated documentation files (the
+//! "Software"), to deal in the Software without restriction, including
+//! without limitation the rights to use, copy, modify, merge, publish,
+//! distribute, sublicense, and/or sell copies of the Software, and to permit
+//! persons to whom the Software is furnished to do so, subject to the
+//! following conditions:
+//!
+//! The above copyright notice and this permission notice shall be included
+//! in all copies or substantial portions of the Software.
+//!
+//! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+//! OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+//! MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+//! NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+//! DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+//! OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+//! USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+use std::{cell::RefCell, f32::consts::TAU, rc::Rc, sync::Arc};
+
+use serde::{Deserialize, Serialize};
+use stencil_ui::{
+	PaintCx, Painter,
+	color::Rgba,
+	css::Property as P,
+	gfx::{self, Rect},
+};
+
+/// A caret's shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaretShape {
+	/// The whole cell (the character under it inverted, in terminals).
+	Block,
+	/// A thin beam before the character.
+	Bar,
+	/// A thin line under the character.
+	Underline,
+}
+
+impl CaretShape {
+	/// Every shape, in the picker's order.
+	pub const ALL: [Self; 3] = [Self::Block, Self::Bar, Self::Underline];
+
+	/// Label for the picker.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Block => "Block",
+			Self::Bar => "Bar",
+			Self::Underline => "Underline",
+		}
+	}
+
+	/// The box a caret of this shape takes of `cell`: all of it for a block,
+	/// a beam `thin` px wide at its left edge for a bar, a line `thin` px
+	/// tall along its bottom for an underline.
+	pub fn of(self, cell: Rect, thin: f32) -> Rect {
+		match self {
+			Self::Block => cell,
+			Self::Bar => Rect::new(cell.x, cell.y, thin, cell.h),
+			Self::Underline => Rect::new(cell.x, cell.bottom() - thin, cell.w, thin),
+		}
+	}
+}
+
+/// What the caret leaves behind when it jumps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trail {
+	/// Nothing.
+	#[default]
+	Off,
+	/// Neovide's smear: the caret stretches to its new place, the leading
+	/// corners first, fading toward where it left (`cursor_warp`, faded).
+	Warp,
+	/// A spike tapering back to where the caret left, which catches up as it
+	/// fades, like kitty's `cursor_trail` (after `cursor_tail`).
+	Comet,
+	/// A yellow-to-red streak fading from the caret back to where it was
+	/// (`cursor_blaze`).
+	Blaze,
+	/// Glitter left along the way, drifting off and twinkling out, like
+	/// Neovide's pixiedust.
+	Sparks,
+	/// Afterimages of the caret along the way, fading oldest first.
+	Echo,
+}
+
+impl Trail {
+	/// Every trail, in the picker's order.
+	pub const ALL: [Self; 6] =
+		[Self::Off, Self::Warp, Self::Comet, Self::Blaze, Self::Sparks, Self::Echo];
+
+	/// Label for the picker.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Off => "Off",
+			Self::Warp => "Warp",
+			Self::Comet => "Comet",
+			Self::Blaze => "Blaze",
+			Self::Sparks => "Sparks",
+			Self::Echo => "Echo",
+		}
+	}
+}
+
+/// What a change of the caret's shape sets off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pulse {
+	/// Nothing.
+	#[default]
+	Off,
+	/// A ring spreading from the caret (`ripple_cursor`).
+	Ripple,
+	/// A disc bursting from the caret (`sonic_boom_cursor`).
+	SonicBoom,
+	/// A box outline spreading from the caret (`ripple_rectangle_cursor`).
+	BoxRipple,
+	/// A box bursting from the caret (`rectangle_boom_cursor`).
+	BoxBoom,
+}
+
+impl Pulse {
+	/// Every pulse, in the picker's order.
+	pub const ALL: [Self; 5] =
+		[Self::Off, Self::Ripple, Self::SonicBoom, Self::BoxRipple, Self::BoxBoom];
+
+	/// Label for the picker.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Off => "Off",
+			Self::Ripple => "Ripple",
+			Self::SonicBoom => "Boom",
+			Self::BoxRipple => "Box ripple",
+			Self::BoxBoom => "Box boom",
+		}
+	}
+}
+
+/// How a caret looks and moves. Reduced motion stills it
+/// ([`CursorStyle::still`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CursorStyle {
+	/// Its shape; `None` keeps the host's own (a terminal's block, an
+	/// editor's bar). Programs may still change it (DECSCUSR, Vim modes).
+	pub shape:        Option<CaretShape>,
+	/// It blinks (in terminals, as programs ask); off, it holds steady.
+	pub blink:        bool,
+	/// The blink fades out and in instead of switching.
+	pub smooth_blink: bool,
+	/// How long it glides to a new place (ms); 0 jumps there.
+	pub glide_ms:     u16,
+	/// What a jump leaves behind.
+	pub trail:        Trail,
+	/// What a change of shape sets off.
+	pub pulse:        Pulse,
+}
+
+impl CursorStyle {
+	/// The host's own caret: its shape, blinking by switching, jumping, no
+	/// effects.
+	pub const PLAIN: Self = Self {
+		shape:        None,
+		blink:        true,
+		smooth_blink: false,
+		glide_ms:     0,
+		trail:        Trail::Off,
+		pulse:        Pulse::Off,
+	};
+
+	/// The same caret without its glide and effects: under reduced motion,
+	/// or where it does not have focus.
+	pub const fn still(self) -> Self {
+		Self { glide_ms: 0, trail: Trail::Off, pulse: Pulse::Off, ..self }
+	}
+
+	/// Whether any effect draws.
+	pub const fn effects(self) -> bool {
+		!matches!((self.trail, self.pulse), (Trail::Off, Pulse::Off))
+	}
+}
+
+/// What a [`Shape`] is filled with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tint {
+	/// The caret's color.
+	Caret,
+	/// [`BLAZE`] at corners 0 and 1 (the caret's end), [`BLAZE_TIP`] at 2
+	/// and 3.
+	Blaze,
+}
+
+/// One shape an effect draws this frame, in the caret's px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+	/// A quadrilateral (corners in order around it; a triangle repeats its
+	/// last) with each corner's opacity.
+	Quad {
+		/// Its corners.
+		corners: [[f32; 2]; 4],
+		/// Each corner's opacity.
+		alpha:   [f32; 4],
+		/// Its colors.
+		tint:    Tint,
+	},
+	/// A filled box in the caret's color (a disc with a radius of half its
+	/// size).
+	Fill {
+		/// Its bounds.
+		rect:   Rect,
+		/// Its corner radius.
+		radius: f32,
+		/// Its opacity.
+		alpha:  f32,
+	},
+	/// A rim `width` wide just inside `rect`, in the caret's color.
+	Ring {
+		/// Its outer bounds.
+		rect:   Rect,
+		/// Its outer corner radius.
+		radius: f32,
+		/// Its width.
+		width:  f32,
+		/// Its opacity.
+		alpha:  f32,
+	},
+}
+
+/// Where a caret shows and the boxes its effects animate between.
+#[derive(Debug, Default)]
+pub struct Motion {
+	/// The box the caret shows (mid-glide: on its way).
+	shown:    Option<Rect>,
+	/// The glide under way: the box it left from and when (document ms).
+	glide:    Option<(Rect, f64)>,
+	/// The caret's box since its last change (`iCurrentCursor`).
+	current:  Option<Rect>,
+	/// Its box before that change (`iPreviousCursor`).
+	previous: Option<Rect>,
+	/// When it changed (`iTimeCursorChange`, document ms).
+	changed:  f64,
+}
+
+impl Motion {
+	/// The caret shows at `to` without moving there: first shown, or shown
+	/// again after its text was measured anew.
+	pub const fn jump(&mut self, to: Rect) {
+		self.shown = Some(to);
+		self.glide = None;
+		self.current = Some(to);
+		self.previous = Some(to);
+	}
+
+	/// The content moved `dy` px under a caret that kept its place (a
+	/// scroll): the glide and the effects move with it.
+	pub fn shift(&mut self, dy: f32) {
+		let by = |r: &mut Rect| *r = r.translate(0.0, dy);
+		for r in [&mut self.shown, &mut self.current, &mut self.previous]
+			.into_iter()
+			.flatten()
+		{
+			by(r);
+		}
+		if let Some((from, _)) = &mut self.glide {
+			by(from);
+		}
+	}
+
+	/// The caret moved to box `to` (another place or shape) at document time
+	/// `now`: it glides there from where it shows, and its effects start
+	/// from the box it had. A caret never shown jumps.
+	pub fn moved(&mut self, to: Rect, now: f64) {
+		if self.current.is_none() {
+			self.jump(to);
+			return;
+		}
+		self.glide = Some((self.shown.unwrap_or(to), now));
+		self.previous = self.current;
+		self.current = Some(to);
+		self.changed = now;
+	}
+
+	/// Feeds the caret's box as it is now: [`Motion::moved`] when it
+	/// changed, nothing otherwise; true when it moved.
+	pub fn follow(&mut self, to: Rect, now: f64) -> bool {
+		let moved = self.current != Some(to);
+		if moved {
+			self.moved(to, now);
+		}
+		moved
+	}
+
+	/// The caret is hidden or out of view: a glide never resumes from where
+	/// it was. Effects under way finish.
+	pub const fn hide(&mut self) {
+		self.shown = None;
+		self.glide = None;
+	}
+
+	/// The box to show at `now` for a caret at `to` gliding for `ms`; the
+	/// glide ends once it arrives.
+	pub fn place(&mut self, to: Rect, now: f64, ms: u16) -> Rect {
+		let at = match self.glide {
+			Some((from, start)) if ms > 0 && now - start < f64::from(ms) => {
+				#[expect(clippy::cast_possible_truncation, reason = "a fraction in 0..1")]
+				let t = ((now - start).max(0.0) / f64::from(ms)) as f32;
+				lerp_rect(from, to, ease_out_cubic(t))
+			},
+			_ => {
+				self.glide = None;
+				to
+			},
+		};
+		self.shown = Some(at);
+		at
+	}
+
+	/// A glide is under way.
+	pub const fn gliding(&self) -> bool {
+		self.glide.is_some()
+	}
+
+	/// The caret's box since its last change, where a glide ends.
+	pub const fn target(&self) -> Option<Rect> {
+		self.current
+	}
+
+	/// The shapes `style`'s effects draw at `now` into `out` (cleared
+	/// first); rows are `row` px tall. Empty once they are done.
+	pub fn effects(&self, now: f64, style: CursorStyle, row: f32, out: &mut Vec<Shape>) {
+		out.clear();
+		let (Some(current), Some(previous)) = (self.current, self.previous) else {
+			return;
+		};
+		if !style.effects() {
+			return;
+		}
+		#[expect(clippy::cast_possible_truncation, reason = "seconds of an animation")]
+		let t = ((now - self.changed).max(0.0) / 1000.0) as f32;
+		// Mid-glide the caret shows on its way: the effects lead there.
+		let drawn = self.shown.unwrap_or(current);
+		let jump = Jump::of(previous, current, drawn);
+		#[expect(clippy::cast_possible_truncation, reason = "a seed's low bits")]
+		let seed = hash(self.changed.to_bits() as u32 ^ (self.changed.to_bits() >> 32) as u32, 0);
+		match style.trail {
+			Trail::Off => {},
+			Trail::Warp => out.extend(warp(previous, drawn, t)),
+			Trail::Comet => out.extend(comet(previous, drawn, t)),
+			Trail::Blaze => out.extend(blaze(previous, drawn, t)),
+			Trail::Sparks => sparks(&jump, current, t, row, seed, out),
+			Trail::Echo => echo(&jump, previous, current, t, out),
+		}
+		out.extend(pulse(style.pulse, previous, current, drawn, t, row));
+	}
+}
+
+/// A jump's path between the boxes' centers and how much of it the caret
+/// as drawn has covered (all of it, without a glide).
+struct Jump {
+	/// The old box's center.
+	from:    [f32; 2],
+	/// The new box's center.
+	to:      [f32; 2],
+	/// The distance between them.
+	length:  f32,
+	/// The unit direction from `from` to `to`.
+	dir:     [f32; 2],
+	/// The share of the way the drawn caret has come.
+	reached: f32,
+}
+
+impl Jump {
+	fn of(previous: Rect, current: Rect, drawn: Rect) -> Self {
+		let (from, to) = (center(previous), center(current));
+		let length = distance(from, to);
+		let dir = if length > 0.0 {
+			[(to[0] - from[0]) / length, (to[1] - from[1]) / length]
+		} else {
+			[0.0; 2]
+		};
+		let at = center(drawn);
+		let reached = if length > 0.0 {
+			(((at[0] - from[0]) * dir[0] + (at[1] - from[1]) * dir[1]) / length).clamp(0.0, 1.0)
+		} else {
+			1.0
+		};
+		Self { from, to, length, dir, reached }
+	}
+}
+
+/// `cursor_warp`: the box's corners each slide from the old box to the new
+/// one, those leading the move fastest, so it stretches and catches up;
+/// it fades toward the old box (the shader's `FADE_ENABLED`).
+fn warp(previous: Rect, current: Rect, t: f32) -> Option<Shape> {
+	const DURATION: f32 = 0.2;
+	/// 0: the corners move together; 1: the leading ones jump at once.
+	const TRAIL_SIZE: f32 = 0.8;
+	/// The trail's width across the box's width.
+	const THICKNESS_X: f32 = 0.9;
+	let (from, to) = (center(previous), center(current));
+	if distance(from, to) <= 1.5 * current.h || t >= DURATION - 0.001 {
+		return None;
+	}
+	let lead = DURATION * (1.0 - TRAIL_SIZE);
+	let side = f32::midpoint(lead, DURATION);
+	let s = [sign(to[0] - from[0]), sign(to[1] - from[1])];
+	let duration = |dot: f32| {
+		if dot >= 0.5 {
+			lead
+		} else if dot >= -0.5 {
+			side
+		} else {
+			DURATION
+		}
+	};
+	// Top-left, top-right, bottom-right, bottom-left, as directions (y down).
+	let dirs = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+	let dots = dirs.map(|d: [f32; 2]| d[0] * s[0] + d[1] * s[1]);
+	let mut durations = dots.map(duration);
+	// The edge moving across keeps its two corners together.
+	if s[0] > 0.0 {
+		let rail = duration(f32::midpoint(dots[1], dots[2]));
+		durations[1] = rail;
+		durations[2] = rail;
+	} else if s[0] < 0.0 {
+		let rail = duration(f32::midpoint(dots[0], dots[3]));
+		durations[0] = rail;
+		durations[3] = rail;
+	}
+	let corners = |r: Rect| {
+		let (cx, half) = (r.x + r.w * 0.5, r.w * 0.5 * THICKNESS_X);
+		let (left, right) = (cx - half, cx + half);
+		[[left, r.y], [right, r.y], [right, r.bottom()], [left, r.bottom()]]
+	};
+	let (old, new) = (corners(previous), corners(current));
+	let mut quad = [[0.0; 2]; 4];
+	for (i, corner) in quad.iter_mut().enumerate() {
+		*corner = mix2(old[i], new[i], ease_out_circ((t / durations[i]).clamp(0.0, 1.0)));
+	}
+	// Opaque where it reached, clear where it left.
+	let way = [to[0] - from[0], to[1] - from[1]];
+	let span = way[0] * way[0] + way[1] * way[1];
+	let alpha = quad
+		.map(|c| (((c[0] - from[0]) * way[0] + (c[1] - from[1]) * way[1]) / span).clamp(0.0, 1.0));
+	Some(Shape::Quad { corners: quad, alpha, tint: Tint::Caret })
+}
+
+/// A comet: a spike from across the caret back to a tip that starts where
+/// it left and catches up, clear at the tip (kitty's `cursor_trail`, after
+/// `cursor_tail`).
+fn comet(previous: Rect, current: Rect, t: f32) -> Option<Shape> {
+	const DURATION: f32 = 0.28;
+	let (from, to) = (center(previous), center(current));
+	let length = distance(from, to);
+	let progress = t / DURATION;
+	if length <= 1.5 * current.h || progress >= 1.0 {
+		return None;
+	}
+	let dir = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+	let across = [-dir[1], dir[0]];
+	// Half the caret's extent across the move.
+	let half = (across[0] * current.w).abs() * 0.5 + (across[1] * current.h).abs() * 0.5;
+	let base = |side: f32| [to[0] + across[0] * half * side, to[1] + across[1] * half * side];
+	let tip = mix2(from, to, ease_out_cubic(progress));
+	Some(Shape::Quad {
+		corners: [base(-1.0), base(1.0), tip, tip],
+		alpha:   [1.0, 1.0, 0.0, 0.0],
+		tint:    Tint::Caret,
+	})
+}
+
+/// `cursor_blaze`: the parallelogram between the boxes, opaque at the caret
+/// and fading out over a reach that decays to nothing (it ends once that is
+/// under half a pixel).
+fn blaze(previous: Rect, current: Rect, t: f32) -> Option<Shape> {
+	const DURATION: f32 = 0.5;
+	let to = center(current);
+	let length = distance(center(previous), to);
+	let reach = (1.0 - blend(t / DURATION)).powi(10);
+	if t >= DURATION || length <= 1.5 * current.w.max(current.h) || length * reach < 0.5 {
+		return None;
+	}
+	let [v0, v1, v2, v3] = band(previous, current);
+	let near = |v: [f32; 2]| (1.0 - distance(v, to) / (length * reach)).clamp(0.0, 1.0);
+	Some(Shape::Quad {
+		corners: [v0, v1, mix2(v1, v2, reach), mix2(v0, v3, reach)],
+		alpha:   [near(v0), near(v1), 0.0, 0.0],
+		tint:    Tint::Blaze,
+	})
+}
+
+/// Sparks: dots scattered across the way as the caret passes, each drifting
+/// off, shrinking and twinkling out over its own life.
+fn sparks(jump: &Jump, current: Rect, t: f32, row: f32, seed: u32, out: &mut Vec<Shape>) {
+	/// The longest a spark lives (s).
+	const LIFE: f32 = 0.55;
+	/// How long the sparks take to appear along the way (s).
+	const SPAWN: f32 = 0.08;
+	if jump.length <= 1.5 * current.h || t >= SPAWN + LIFE {
+		return;
+	}
+	let across = [-jump.dir[1], jump.dir[0]];
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "a small positive count"
+	)]
+	let count = ((jump.length / (0.4 * row)) as u32).clamp(10, 48);
+	#[expect(clippy::cast_precision_loss, reason = "a small count")]
+	let total = count as f32;
+	for i in 0..count {
+		let r = |k: u32| unit(seed, i * 8 + k);
+		#[expect(clippy::cast_precision_loss, reason = "a small index")]
+		let f = (i as f32 + r(0)) / total;
+		let age = t - f * SPAWN;
+		let life = LIFE * (0.55 + 0.45 * r(1));
+		if f > jump.reached || age < 0.0 || age >= life {
+			continue;
+		}
+		let p = age / life;
+		let base = mix2(jump.from, jump.to, f);
+		let side = (r(2) - 0.5) * current.h * 0.9;
+		let angle = r(3) * TAU;
+		let travel = row * (0.8 + 1.6 * r(4)) * age * (1.0 - 0.5 * p);
+		let pos = [
+			base[0] + across[0] * side + angle.cos() * travel,
+			base[1] + across[1] * side + angle.sin() * travel - row * 0.6 * age,
+		];
+		let radius = row * (0.08 + 0.1 * r(5)) * (1.0 - 0.6 * p);
+		let twinkle = 0.6 + 0.4 * (age * 36.0 + r(6) * TAU).sin();
+		let alpha = ((1.0 - p) * (1.0 - p) * twinkle).clamp(0.0, 1.0);
+		out.push(Shape::Fill { rect: boxed(pos, [2.0 * radius; 2]), radius, alpha });
+	}
+}
+
+/// Echo: afterimages of the caret along the way, brighter nearer it, the
+/// oldest fading first.
+fn echo(jump: &Jump, previous: Rect, current: Rect, t: f32, out: &mut Vec<Shape>) {
+	const DURATION: f32 = 0.34;
+	const GHOSTS: u8 = 5;
+	if jump.length <= 1.5 * current.h || t >= DURATION {
+		return;
+	}
+	for k in 1..=GHOSTS {
+		let f = f32::from(k) / f32::from(GHOSTS + 1);
+		let fade = 1.0 - t / (DURATION * (0.45 + 0.55 * f));
+		if f > jump.reached || fade <= 0.0 {
+			continue;
+		}
+		let ghost = lerp_rect(previous, current, f);
+		out.push(Shape::Fill {
+			rect:   ghost,
+			radius: ghost.w.min(ghost.h) * 0.2,
+			alpha:  fade * (0.18 + 0.5 * f),
+		});
+	}
+}
+
+/// The pulse around box `drawn` of a caret whose box went from `previous`
+/// to `current` `t` seconds ago, rows `row` px tall: only a change of width
+/// by half or more (block ↔ bar) sets one off.
+fn pulse(
+	kind: Pulse,
+	previous: Rect,
+	current: Rect,
+	drawn: Rect,
+	t: f32,
+	row: f32,
+) -> Option<Shape> {
+	const DURATION: f32 = 0.15;
+	let progress = t / DURATION;
+	let widest = current.w.max(previous.w);
+	if kind == Pulse::Off || progress >= 1.0 || (current.w - previous.w).abs() < 0.5 * widest {
+		return None;
+	}
+	let grown = ease_out_circ(progress);
+	let alpha = (1.0 - progress) * (1.0 - progress);
+	let thickness = 0.5 * row;
+	let middle = center(drawn);
+	Some(match kind {
+		Pulse::Off => return None,
+		Pulse::Ripple => ring(boxed(middle, [0.0; 2]), grown * 1.25 * row, thickness, alpha, true),
+		Pulse::SonicBoom => {
+			let r = grown * 1.5 * row;
+			Shape::Fill { rect: boxed(middle, [2.0 * r; 2]), radius: r, alpha }
+		},
+		Pulse::BoxRipple => ring(drawn.outset(grown * 1.25 * row), 0.0, thickness, alpha, false),
+		Pulse::BoxBoom => Shape::Fill { rect: drawn.outset(grown * 1.25 * row), radius: 0.0, alpha },
+	})
+}
+
+/// The band `thickness` wide along the edge of `inner` grown by `by`:
+/// round (a circle's) or square.
+fn ring(inner: Rect, by: f32, thickness: f32, alpha: f32, round: bool) -> Shape {
+	let half = thickness * 0.5;
+	let outer = inner.outset(by).outset(half);
+	let radius = if round { by + half } else { half };
+	let width = thickness.min(outer.w.min(outer.h) * 0.5);
+	Shape::Ring { rect: outer, radius, width, alpha }
+}
+
+/// The parallelogram a box sweeps from `previous` to `current` (corners
+/// 0–1 at `current`): along the diagonal facing the move, so it spans both
+/// boxes (the shaders' `getTopVertexFlag`).
+fn band(previous: Rect, current: Rect) -> [[f32; 2]; 4] {
+	let down_right = current.x >= previous.x && current.y >= previous.y;
+	let up_left = previous.x >= current.x && current.y <= previous.y;
+	let f = if down_right || up_left { 0.0 } else { 1.0 };
+	let w = current.w;
+	[
+		[current.x + w * f, current.bottom()],
+		[current.x + w * (1.0 - f), current.y],
+		[previous.x + w * (1.0 - f), previous.y],
+		[previous.x + w * f, previous.bottom()],
+	]
+}
+
+/// The box of `size` centered on `middle`.
+const fn boxed(middle: [f32; 2], size: [f32; 2]) -> Rect {
+	Rect::new(middle[0] - size[0] * 0.5, middle[1] - size[1] * 0.5, size[0], size[1])
+}
+
+fn center(r: Rect) -> [f32; 2] {
+	[r.x + r.w * 0.5, r.y + r.h * 0.5]
+}
+
+fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
+	(a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn mix2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+	[a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
+fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
+	let [x, y] = mix2([a.x, a.y], [b.x, b.y], t);
+	let [w, h] = mix2([a.w, a.h], [b.w, b.h], t);
+	Rect::new(x, y, w, h)
+}
+
+/// GLSL's `sign`: 0 for 0.
+fn sign(v: f32) -> f32 {
+	if v == 0.0 { 0.0 } else { v.signum() }
+}
+
+fn ease_out_cubic(x: f32) -> f32 {
+	1.0 - (1.0 - x).powi(3)
+}
+
+fn ease_out_circ(x: f32) -> f32 {
+	(1.0 - (x - 1.0).powi(2)).max(0.0).sqrt()
+}
+
+/// `cursor_blaze`'s S-curve over `0..=1`.
+fn blend(t: f32) -> f32 {
+	let t = t.clamp(0.0, 1.0);
+	let sq = t * t;
+	sq / (2.0 * (sq - t) + 1.0)
+}
+
+/// An integer hash (lowbias32) of `seed` and `n`.
+const fn hash(seed: u32, n: u32) -> u32 {
+	let mut x = seed ^ n.wrapping_mul(0x9e37_79b9);
+	x ^= x >> 16;
+	x = x.wrapping_mul(0x7feb_352d);
+	x ^= x >> 15;
+	x = x.wrapping_mul(0x846c_a68b);
+	x ^ (x >> 16)
+}
+
+/// A number in `0..1` drawn from `seed` and `n`.
+#[expect(clippy::cast_precision_loss, reason = "24 bits fit an f32 exactly")]
+fn unit(seed: u32, n: u32) -> f32 {
+	(hash(seed, n) >> 8) as f32 / (1 << 24) as f32
+}
+
+/// [`Trail::Blaze`]'s color at the caret.
+const BLAZE: Rgba = Rgba::new(1.0, 0.725, 0.161, 1.0);
+/// [`Trail::Blaze`]'s color at its far end.
+const BLAZE_TIP: Rgba = Rgba::new(1.0, 0.0, 0.0, 1.0);
+
+/// A painter drawing `shapes` over its element, relative to its content
+/// box, in the element's `color` (the caret's).
+pub fn painter(shapes: Rc<RefCell<Vec<Shape>>>) -> Painter {
+	Rc::new(move |cx: &mut PaintCx<'_>| {
+		let ink = cx.style.color(P::Color);
+		draw(cx.scene, &shapes.borrow(), ink, [cx.content.x, cx.content.y]);
+	})
+}
+
+/// Draws `shapes` (a [`Motion::effects`] frame) at `origin` in the caret's
+/// color `ink`.
+pub fn draw(scene: &mut gfx::Scene, shapes: &[Shape], ink: Rgba, origin: [f32; 2]) {
+	for &shape in shapes {
+		match shape {
+			Shape::Fill { rect, radius, alpha } => {
+				let rect = rect.translate(origin[0], origin[1]);
+				scene.fill(rect, gfx::Radii::all(radius).clamped(&rect), &ink.fade(alpha).into());
+			},
+			Shape::Ring { rect, radius, width, alpha } => {
+				let rect = rect.translate(origin[0], origin[1]);
+				let radii = gfx::Radii::all(radius).clamped(&rect);
+				scene.ring(rect, radii, width, &ink.fade(alpha).into());
+			},
+			Shape::Quad { corners, alpha, tint } => quad(scene, corners, alpha, tint, ink, origin),
+		}
+	}
+}
+
+/// Draws a [`Shape::Quad`] as two vertex-colored triangles.
+fn quad(
+	scene: &mut gfx::Scene,
+	corners: [[f32; 2]; 4],
+	alpha: [f32; 4],
+	tint: Tint,
+	ink: Rgba,
+	origin: [f32; 2],
+) {
+	let corners = corners.map(|[x, y]| [x + origin[0], y + origin[1]]);
+	let (x0, y0, x1, y1) = corners
+		.iter()
+		.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(x0, y0, x1, y1), &[x, y]| {
+			(x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+		});
+	// A pixel of room for the edges' anti-aliasing.
+	let bounds = Rect::new(x0, y0, x1 - x0, y1 - y0).outset(1.0);
+	let color = |i: usize| match tint {
+		Tint::Caret => ink,
+		Tint::Blaze if i < 2 => BLAZE,
+		Tint::Blaze => BLAZE_TIP,
+	};
+	let vertices: Arc<[gfx::MeshVertex]> = (0..4)
+		.map(|i| gfx::MeshVertex {
+			position: [corners[i][0] - bounds.x, corners[i][1] - bounds.y],
+			color:    color(i).fade(alpha[i]),
+		})
+		.collect();
+	let mesh = gfx::Mesh { vertices, triangles: Arc::new([[0, 1, 2], [0, 2, 3]]), tile: None };
+	scene.fill(bounds, gfx::Radii::ZERO, &gfx::Paint::Mesh(mesh));
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A block caret of 8×16 px cells at (col, row).
+	fn block(col: f32, row: f32) -> Rect {
+		Rect::new(col * 8.0, row * 16.0, 8.0, 16.0)
+	}
+
+	/// A bar caret at (col, row).
+	fn bar(col: f32, row: f32) -> Rect {
+		CaretShape::Bar.of(block(col, row), 2.0)
+	}
+
+	/// A caret that moved from `from` to `to` at 1 s, without a glide.
+	fn moved(from: Rect, to: Rect) -> Motion {
+		let mut motion = Motion::default();
+		motion.jump(from);
+		motion.moved(to, 1000.0);
+		motion.place(to, 1000.0, 0);
+		motion
+	}
+
+	fn shapes(motion: &Motion, ms: f64, trail: Trail, pulse: Pulse) -> Vec<Shape> {
+		let mut out = Vec::new();
+		let style = CursorStyle { trail, pulse, ..CursorStyle::PLAIN };
+		motion.effects(1000.0 + ms, style, 16.0, &mut out);
+		out
+	}
+
+	/// The centers of `shapes`' boxes and corners.
+	fn points(shapes: &[Shape]) -> Vec<[f32; 2]> {
+		shapes
+			.iter()
+			.flat_map(|s| match *s {
+				Shape::Quad { corners, .. } => corners.to_vec(),
+				Shape::Fill { rect, .. } | Shape::Ring { rect, .. } => vec![center(rect)],
+			})
+			.collect()
+	}
+
+	#[test]
+	fn trails_follow_jumps_past_a_row_and_a_half_until_they_are_spent() {
+		let typed = moved(block(4.0, 2.0), block(5.0, 2.0));
+		let jumped = moved(block(4.0, 2.0), block(30.0, 9.0));
+		let spent = [
+			(Trail::Warp, 200.0),
+			(Trail::Comet, 280.0),
+			(Trail::Echo, 340.0),
+			(Trail::Sparks, 630.0),
+		];
+		for (trail, ms) in spent {
+			assert!(shapes(&typed, 10.0, trail, Pulse::Off).is_empty(), "{trail:?} on a keystroke");
+			assert!(!shapes(&jumped, 30.0, trail, Pulse::Off).is_empty(), "{trail:?} on a jump");
+			assert!(shapes(&jumped, ms, trail, Pulse::Off).is_empty(), "{trail:?} after {ms} ms");
+		}
+		assert_eq!(shapes(&jumped, 150.0, Trail::Blaze, Pulse::Off).len(), 1);
+		assert!(shapes(&jumped, 400.0, Trail::Blaze, Pulse::Off).is_empty(), "sub-pixel reach");
+	}
+
+	#[test]
+	fn warp_leads_with_the_corners_facing_the_move_and_fades_behind() {
+		let right = moved(block(0.0, 5.0), block(40.0, 5.0));
+		let [Shape::Quad { corners, alpha, .. }] = shapes(&right, 36.0, Trail::Warp, Pulse::Off)[..]
+		else {
+			panic!("one quad");
+		};
+		// Top-right and bottom-right have nearly arrived, the left edge lags.
+		let target = block(40.0, 5.0);
+		assert!(target.right() - corners[1][0] < 4.0);
+		assert!((corners[1][0] - corners[2][0]).abs() < 1e-3, "the right rail moves as one");
+		assert!(corners[0][0] < target.x - 100.0);
+		assert!(alpha[0] < 0.7 && alpha[1] > 0.95, "clear behind, opaque ahead: {alpha:?}");
+	}
+
+	#[test]
+	fn the_comet_tapers_to_a_clear_tip_that_catches_up() {
+		let down = moved(block(2.0, 1.0), block(20.0, 12.0));
+		let tip = |ms: f64| match shapes(&down, ms, Trail::Comet, Pulse::Off)[..] {
+			[Shape::Quad { corners: c, alpha, .. }] => {
+				assert_eq!((c[2], alpha[2]), (c[3], 0.0), "one clear tip");
+				distance(c[2], center(block(20.0, 12.0)))
+			},
+			_ => panic!("one spike at {ms} ms"),
+		};
+		assert!(tip(150.0) < tip(10.0) * 0.2);
+	}
+
+	#[test]
+	fn the_blaze_reach_shrinks_toward_the_caret() {
+		let up = moved(block(10.0, 20.0), block(30.0, 2.0));
+		let far = |ms: f64| match shapes(&up, ms, Trail::Blaze, Pulse::Off)[..] {
+			[Shape::Quad { corners: c, alpha, .. }] => {
+				assert_eq!(alpha[2..], [0.0, 0.0], "clear at the far end");
+				distance(c[2], center(block(30.0, 2.0)))
+			},
+			_ => panic!("one quad"),
+		};
+		assert!(far(50.0) < far(0.0) && far(200.0) < far(50.0));
+	}
+
+	#[test]
+	fn sparks_scatter_near_the_way_and_die_out() {
+		let jumped = moved(block(0.0, 0.0), block(40.0, 10.0));
+		let early = shapes(&jumped, 60.0, Trail::Sparks, Pulse::Off);
+		let late = shapes(&jumped, 450.0, Trail::Sparks, Pulse::Off);
+		assert!(early.len() >= 10 && late.len() < early.len(), "{} → {}", early.len(), late.len());
+		let (a, b) = (center(block(0.0, 0.0)), center(block(40.0, 10.0)));
+		let near = |p: &[f32; 2]| {
+			let ab = [b[0] - a[0], b[1] - a[1]];
+			let k = (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1])
+				/ (ab[0] * ab[0] + ab[1] * ab[1]))
+				.clamp(0.0, 1.0);
+			distance(*p, mix2(a, b, k)) < 2.0 * 16.0
+		};
+		assert!(points(&early).iter().all(near), "within two rows of the way");
+		// The same jump draws the same sparks.
+		assert_eq!(early, shapes(&jumped, 60.0, Trail::Sparks, Pulse::Off));
+	}
+
+	#[test]
+	fn echoes_brighten_toward_the_caret() {
+		let jumped = moved(block(0.0, 3.0), block(50.0, 3.0));
+		let ghosts: Vec<(f32, f32)> = shapes(&jumped, 20.0, Trail::Echo, Pulse::Off)
+			.iter()
+			.map(|s| match *s {
+				Shape::Fill { rect, alpha, .. } => (rect.x, alpha),
+				_ => panic!("ghost boxes"),
+			})
+			.collect();
+		assert_eq!(ghosts.len(), 5);
+		assert!(
+			ghosts
+				.windows(2)
+				.all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1),
+			"{ghosts:?}"
+		);
+	}
+
+	#[test]
+	fn pulses_fire_on_a_change_of_shape_not_a_move() {
+		let reshaped = moved(block(5.0, 5.0), bar(5.0, 5.0));
+		let walked = moved(block(5.0, 5.0), block(30.0, 9.0));
+		for pulse in &Pulse::ALL[1..] {
+			assert_eq!(shapes(&reshaped, 50.0, Trail::Off, *pulse).len(), 1, "{pulse:?}");
+			assert!(shapes(&reshaped, 150.0, Trail::Off, *pulse).is_empty(), "{pulse:?} ends");
+			assert!(shapes(&walked, 50.0, Trail::Off, *pulse).is_empty(), "{pulse:?} on a move");
+		}
+		let disc = |ms: f64| match shapes(&reshaped, ms, Trail::Off, Pulse::SonicBoom)[..] {
+			[Shape::Fill { rect, alpha, .. }] => (rect.w, alpha),
+			_ => panic!("a disc"),
+		};
+		let ((small, early), (big, late)) = (disc(10.0), disc(100.0));
+		assert!(big > small && late < early);
+	}
+
+	#[test]
+	fn the_glide_eases_from_where_it_shows_and_arrives_on_time() {
+		let mut motion = Motion::default();
+		let (a, b, c) = (block(0.0, 0.0), block(10.0, 0.0), block(10.0, 4.0));
+		motion.jump(a);
+		motion.moved(b, 0.0);
+		let mid = motion.place(b, 40.0, 80);
+		assert!(mid.x > a.x && mid.x < b.x);
+		assert!(motion.gliding());
+		// Retargeted mid-way, it leaves from where it shows.
+		motion.moved(c, 40.0);
+		let next = motion.place(c, 41.0, 80);
+		assert!((next.x - mid.x).abs() < 1.0 && next.y < c.y);
+		assert_eq!(motion.place(c, 120.0, 80), c);
+		assert!(!motion.gliding());
+		// Off, it jumps.
+		motion.moved(a, 200.0);
+		assert_eq!(motion.place(a, 200.0, 0), a);
+		// A caret never shown appears where it is.
+		let mut fresh = Motion::default();
+		assert!(fresh.follow(b, 0.0));
+		assert_eq!(fresh.place(b, 0.0, 80), b);
+		assert!(!fresh.follow(b, 5.0));
+	}
+
+	#[test]
+	fn mid_glide_trails_stream_behind_the_caret_as_drawn() {
+		for trail in [Trail::Warp, Trail::Comet, Trail::Blaze, Trail::Echo, Trail::Sparks] {
+			let mut motion = Motion::default();
+			let target = block(60.0, 5.0);
+			motion.jump(block(0.0, 5.0));
+			motion.moved(target, 1000.0);
+			let drawn = motion.place(target, 1040.0, 160);
+			assert!(drawn.right() < target.x - 100.0, "still on its way");
+			let shapes = shapes(&motion, 40.0, trail, Pulse::Off);
+			// Sparks drift up to about a row from where they were shed.
+			let slack = if trail == Trail::Sparks { 16.0 } else { 1e-3 };
+			assert!(
+				points(&shapes)
+					.iter()
+					.all(|p| p[0] <= drawn.right() + slack),
+				"{trail:?}: nothing ahead of the caret"
+			);
+		}
+	}
+
+	#[test]
+	fn a_scroll_carries_the_effects_without_setting_one_off() {
+		let mut motion = moved(block(0.0, 2.0), block(0.0, 12.0));
+		let before = shapes(&motion, 20.0, Trail::Echo, Pulse::Off);
+		motion.shift(-32.0);
+		let after = shapes(&motion, 20.0, Trail::Echo, Pulse::Off);
+		let shifted = points(&before)
+			.iter()
+			.zip(points(&after))
+			.all(|(a, b)| (b[0] - a[0]).abs() < 1e-3 && (b[1] - (a[1] - 32.0)).abs() < 1e-3);
+		assert!(!before.is_empty() && shifted);
+		let mut still = Motion::default();
+		still.jump(block(3.0, 3.0));
+		still.shift(-32.0);
+		assert!(shapes(&still, 0.0, Trail::Warp, Pulse::Ripple).is_empty());
+	}
+}

@@ -11,6 +11,7 @@ kanal.workspace = true
 bytemuck.workspace = true
 resvg.workspace = true
 rustc-hash.workspace = true
+serde.workspace = true
 stencil-color.workspace = true
 stencil-diagram.workspace = true
 stencil-icons.workspace = true
