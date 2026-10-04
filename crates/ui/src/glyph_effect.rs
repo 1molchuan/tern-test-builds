@@ -162,8 +162,6 @@ pub(crate) struct GlyphEffects {
 	layout_epoch: u64,
 	css_layout:   u64,
 	css_reduced:  bool,
-	/// Prevents an automatic CSS morph from intercepting its own text commit.
-	committing:   bool,
 }
 
 impl GlyphEffects {
@@ -608,9 +606,7 @@ impl Document {
 			}
 		}
 		self.clear_glyph_effects(node);
-		let committing = std::mem::replace(&mut self.glyph_effects.committing, true);
-		self.set_text(node, value);
-		self.glyph_effects.committing = committing;
+		self.commit_text(node, value);
 		if self.reduced_motion {
 			return;
 		}
@@ -801,7 +797,7 @@ fn apply_css(entry: &mut Entry, css: CssMotion) {
 /// Intercepts ordinary DOM text updates only for CSS-selected morph/numeric
 /// owners. Class changes resolve before capture, without flushing plain docs.
 pub(crate) fn css_set_text(doc: &mut Document, node: NodeId, value: &str) -> bool {
-	if doc.glyph_effects.committing || !doc.contains(node) {
+	if !doc.contains(node) {
 		return false;
 	}
 	if !doc.styles.uses_glyph_effects() {

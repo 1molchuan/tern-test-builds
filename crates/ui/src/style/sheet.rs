@@ -16,6 +16,11 @@ use crate::{
 /// The built-in user-agent stylesheet.
 const UA_CSS: &str = include_str!("ua.css");
 
+/// The attribute a scoped sheet's root carries: rules of
+/// [`Document::replace_scoped_sheet`] match only strict descendants of an
+/// element whose `data-scope` equals the sheet's scope (TSP program sheets).
+pub const SCOPE_ATTR: &str = "data-scope";
+
 /// Cascade origin of a rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Origin {
@@ -241,6 +246,118 @@ fn add_parsed(
 	styles.sheets.insert(at, record);
 }
 
+/// Confines `sheet` (named `name`) to the subtree below the `scope` root, as
+/// [`Document::replace_scoped_sheet`] documents, pushing one error per
+/// dropped declaration onto `errors`.
+fn confine(
+	sheet: &mut css::Stylesheet,
+	name: &str,
+	scope: &str,
+	errors: &mut Vec<css::ParseError>,
+) {
+	let root = css::Compound {
+		attrs: vec![css::AttrSelector {
+			name:             SCOPE_ATTR.into(),
+			op:               css::AttrOp::Equals,
+			value:            scope.into(),
+			case_insensitive: false,
+		}],
+		..css::Compound::default()
+	};
+	// A name no CSS identifier can spell, unique to this scope and sheet.
+	let private = |keyframes: &str| format!("{keyframes} {scope} {name}");
+	let own: Vec<String> = sheet.keyframes.iter().map(|k| k.name.clone()).collect();
+	for keyframes in &mut sheet.keyframes {
+		let original = std::mem::take(&mut keyframes.name);
+		keyframes.name = private(&original);
+		for frame in &mut keyframes.frames {
+			frame.declarations.retain(|d| match escape(d) {
+				Some(reason) => {
+					errors.push(css::ParseError {
+						file:    name.into(),
+						line:    0,
+						column:  0,
+						message: format!("{reason} dropped in @keyframes {original}"),
+					});
+					false
+				},
+				None => true,
+			});
+		}
+	}
+	for rule in &mut sheet.rules {
+		for selector in &mut rule.selectors {
+			selector
+				.parts
+				.insert(0, (css::Combinator::Descendant, root.clone()));
+			if let Some((combinator, _)) = selector.parts.get_mut(1) {
+				*combinator = css::Combinator::Descendant;
+			}
+		}
+		rule.declarations.retain_mut(|d| {
+			if let Some(reason) = escape(d) {
+				errors.push(css::ParseError {
+					file:    name.into(),
+					line:    rule.line,
+					column:  rule.column,
+					message: format!("{reason} dropped: {} outside the surface", d.property.name()),
+				});
+				return false;
+			}
+			if let DeclValue::Value(Value::AnimationNames(names)) = &mut d.value {
+				*names = names
+					.iter()
+					.map(|n| match n {
+						Some(n) if own.contains(n) => Some(private(n)),
+						other => other.clone(),
+					})
+					.collect();
+			}
+			true
+		});
+	}
+}
+
+/// Why `declaration` reaches outside a scoped sheet's surface (`None`: it
+/// does not): a `url()` anywhere in its value, or `position: fixed` (a
+/// `var()` in `position` may resolve to it).
+fn escape(declaration: &Declaration) -> Option<&'static str> {
+	const URL: &str = "url()";
+	match &declaration.value {
+		DeclValue::Unresolved(raw) | DeclValue::Custom { value: raw, .. }
+			if raw.to_ascii_lowercase().contains("url(") =>
+		{
+			Some(URL)
+		},
+		DeclValue::Unresolved(_) if declaration.property == Property::Position => {
+			Some("position: var()")
+		},
+		DeclValue::Value(Value::Keyword(css::Keyword::Fixed))
+			if declaration.property == Property::Position =>
+		{
+			Some("position: fixed")
+		},
+		DeclValue::Value(value) if has_url(value) => Some(URL),
+		_ => None,
+	}
+}
+
+/// Whether `value` holds a `url()`: directly, as an image layer, or in a
+/// filter (`url(#id)`, a `variable-blur()` mask).
+fn has_url(value: &Value) -> bool {
+	let image = |image: &css::Image| matches!(image, css::Image::Url(_));
+	match value {
+		Value::Url(_) => true,
+		Value::Images(images) => images.iter().any(image),
+		Value::Filters(filters) => filters.iter().any(|f| match f {
+			css::FilterFn::Url(_) => true,
+			css::FilterFn::VariableBlur { mask, .. } => image(mask),
+			_ => false,
+		}),
+		_ => false,
+	}
+}
+
 impl Document {
 	/// Registers a stylesheet after every sheet so far. Author rules cascade
 	/// by specificity, then by sheet in registration order, then by place in
@@ -261,6 +378,32 @@ impl Document {
 	/// the cascade (a restyled built-in keeps its order); a new `name` is
 	/// added last, as [`Document::add_sheet`] does. Returns the parse errors.
 	pub fn replace_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
+		let (sheet, errors) = css::parse_stylesheet(src, name);
+		self.replace_parsed(name, sheet);
+		errors
+	}
+
+	/// [`Document::replace_sheet`] for a sheet confined to `scope`, as TSP
+	/// program stylesheets are: every selector gets a leading
+	/// `[data-scope="<scope>"]` ancestor ([`SCOPE_ATTR`]; specificity
+	/// unchanged), the sheet's own `@keyframes` are private to it (references
+	/// to others stay global), and declarations that reach outside the surface
+	/// (`url()`, `position: fixed`) are dropped and reported with the parse
+	/// errors.
+	pub fn replace_scoped_sheet(
+		&mut self,
+		name: &str,
+		src: &str,
+		scope: &str,
+	) -> Vec<css::ParseError> {
+		let (mut sheet, mut errors) = css::parse_stylesheet(src, name);
+		confine(&mut sheet, name, scope, &mut errors);
+		self.replace_parsed(name, sheet);
+		errors
+	}
+
+	/// Swaps the sheets named `name` for `sheet`, in the first one's slot.
+	fn replace_parsed(&mut self, name: &str, sheet: css::Stylesheet) {
 		let slot = self
 			.styles
 			.sheets
@@ -268,10 +411,8 @@ impl Document {
 			.find(|s| &*s.name == name)
 			.map(|s| s.slot);
 		self.styles.remove_sheets(name);
-		let (sheet, errors) = css::parse_stylesheet(src, name);
 		add_parsed(&mut self.styles, name, sheet, Origin::Author, slot);
 		self.style_dirty();
-		errors
 	}
 
 	/// Drops every author sheet named `name`, returning how many were there.

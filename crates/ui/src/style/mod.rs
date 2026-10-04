@@ -32,6 +32,8 @@
 //! pseudo-element's style (inheriting from the host) and whose single text
 //! child holds the generated text. Text nodes share their parent's computed
 //! style `Rc` (refreshed whenever the parent's computed style changes).
+//! Generated text commits bypass DOM glyph-effect capture: the cascade already
+//! owns style resolution, and layout shapes the updated text afterward.
 
 mod cascade;
 mod groups;
@@ -53,7 +55,6 @@ use smallvec::SmallVec;
 use stencil_color::Rgba;
 
 pub(crate) use self::cascade::zoom_lengths;
-pub use self::inline::{InlineStyle, Style, VarValue};
 use self::{
 	cascade::{CascadeInput, WORDS, cascade},
 	groups::Values,
@@ -61,6 +62,10 @@ use self::{
 		AncestorDeps, Bloom, Feature, STATES, Subject, element_bounds, matches_any, push_subject,
 	},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
+};
+pub use self::{
+	inline::{InlineStyle, Style, VarValue},
+	sheet::SCOPE_ATTR,
 };
 use crate::{
 	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Nodes, Tag, anim,
@@ -2396,7 +2401,7 @@ fn set_generated_text(doc: &mut Document, id: NodeId, text: &str) {
 	let text_child = doc.nodes[id].children.first().copied();
 	match (text_child, text.is_empty()) {
 		(Some(child), true) => doc.remove(child),
-		(Some(child), false) => doc.set_text(child, text),
+		(Some(child), false) => doc.commit_text(child, text),
 		(None, false) => {
 			let child = doc.create_text(text);
 			doc.nodes[child].parent = Some(id);

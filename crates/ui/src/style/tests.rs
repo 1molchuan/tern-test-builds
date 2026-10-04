@@ -515,6 +515,44 @@ fn before_generates_and_removes_node() {
 }
 
 #[test]
+fn generated_text_updates_with_css_glyph_effects() {
+	let mut doc = doc_with(
+		".content{-stencil-text-effect:morph;-stencil-text-duration:100ms}
+		 .content::before{content:attr(data-label)}
+		 .content::after{content:'suffix'}
+		 .changed{color:rgb(7,0,0)}",
+	);
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "content");
+	doc.set_attr(host, "data-label", "prefix");
+	doc.append_text(host, "cab!");
+	doc.flush();
+	let before = generated(&doc, host, PseudoElement::Before).unwrap();
+	let after = generated(&doc, host, PseudoElement::After).unwrap();
+	assert_eq!(first_text(&doc, before).as_deref(), Some("prefix"));
+
+	// A changed pseudo style dirties the document while the host is still
+	// being visited; the existing text already has shaped layout.
+	doc.add_class(host, "changed");
+	doc.flush();
+	assert_eq!(first_text(&doc, before).as_deref(), Some("prefix"));
+	assert_eq!(rgba(doc.node(before).style.computed.color(Property::Color))[0], 7);
+	for label in ["a longer prefix", "", "x"] {
+		doc.set_attr(host, "data-label", label);
+		doc.flush();
+		assert_eq!(first_text(&doc, before).as_deref(), (!label.is_empty()).then_some(label));
+		assert_eq!(first_text(&doc, after).as_deref(), Some("suffix"));
+		assert_eq!(doc.text_content(host), "cab!");
+	}
+
+	doc.set_text(host, "abc");
+	assert_eq!(doc.text_content(host), "abc");
+	assert!(doc.glyph_effects_active(host), "ordinary text updates still morph");
+	assert_eq!(first_text(&doc, before).as_deref(), Some("x"));
+	assert_eq!(first_text(&doc, after).as_deref(), Some("suffix"));
+}
+
+#[test]
 fn generated_children_updates_preserve_wide_sibling_walks() {
 	let mut doc = doc_with(
 		".on li::before{content:'x'} li:nth-child(even){margin-left:2px}
@@ -587,11 +625,11 @@ fn animation_overlay_removal_restores_explicit_inheritance() {
 
 #[test]
 fn ordered_list_markers_number_items() {
-	let mut doc = doc_with("li::marker{color:rgb(5,5,5)}");
+	let mut doc = doc_with("li{-stencil-text-effect:numeric}li::marker{color:rgb(5,5,5)}");
 	let body = doc.body();
 	let ol = el(&mut doc, body, Tag::Ol, "");
 	let items: Vec<NodeId> = (0..3).map(|_| el(&mut doc, ol, Tag::Li, "")).collect();
-	restyle(&mut doc);
+	doc.flush();
 	for (i, &li) in items.iter().enumerate() {
 		let marker = generated(&doc, li, PseudoElement::Marker).expect("marker node");
 		assert_eq!(doc.children(li)[0], marker);
@@ -600,16 +638,16 @@ fn ordered_list_markers_number_items() {
 	}
 	let first = doc.create(Tag::Li);
 	doc.insert_before(ol, first, Some(items[0]));
-	restyle(&mut doc);
+	doc.flush();
 	let marker = generated(&doc, items[2], PseudoElement::Marker).unwrap();
 	assert_eq!(first_text(&doc, marker).as_deref(), Some("4. "));
 	doc.remove(first);
-	restyle(&mut doc);
+	doc.flush();
 	assert_eq!(first_text(&doc, marker).as_deref(), Some("3. "));
 
 	let ul = el(&mut doc, body, Tag::Ul, "");
 	let li = el(&mut doc, ul, Tag::Li, "");
-	restyle(&mut doc);
+	doc.flush();
 	let marker = generated(&doc, li, PseudoElement::Marker).unwrap();
 	assert_eq!(first_text(&doc, marker).as_deref(), Some("\u{2022} "));
 }
@@ -2013,4 +2051,214 @@ fn svg_content_keeps_user_units_under_zoom() {
 	assert_eq!(s.zoom(), 1.0);
 	assert_eq!(px(&s, Property::StrokeWidth), 3.0, "inherited back to user units");
 	assert_eq!(px(&s, Property::StrokeDashoffset), 2.0);
+}
+
+/// The red channel of `node`'s color after a restyle.
+fn red(doc: &mut Document, node: NodeId) -> i32 {
+	rgba(style(doc, node).color(Property::Color))[0]
+}
+
+/// A body holding a `data-scope="s1"` root with a `.x` child, a `.x` outside
+/// it and a `.x` under a `data-scope="s2"` root: `(root, inside, outside,
+/// other)`.
+fn scoped_tree(doc: &mut Document) -> (NodeId, NodeId, NodeId, NodeId) {
+	let body = doc.body();
+	let root = el(doc, body, Tag::Div, "x");
+	doc.set_attr(root, crate::SCOPE_ATTR, "s1");
+	let inside = el(doc, root, Tag::Div, "x");
+	let outside = el(doc, body, Tag::Div, "x");
+	let other_root = el(doc, body, Tag::Div, "");
+	doc.set_attr(other_root, crate::SCOPE_ATTR, "s2");
+	let other = el(doc, other_root, Tag::Div, "x");
+	(root, inside, outside, other)
+}
+
+#[test]
+fn scoped_rules_match_only_strict_descendants_of_their_scope_root() {
+	let mut doc = Document::new();
+	assert!(
+		doc.replace_scoped_sheet("p", ".x{color:rgb(9,0,0)}", "s1")
+			.is_empty()
+	);
+	let (root, inside, outside, other) = scoped_tree(&mut doc);
+	assert_eq!(red(&mut doc, inside), 9);
+	assert_eq!(red(&mut doc, root), 0, "the root itself is outside the scope");
+	assert_eq!(red(&mut doc, outside), 0);
+	assert_eq!(red(&mut doc, other), 0, "another scope value");
+
+	// Re-scoping the root moves the rule's reach with it.
+	doc.set_attr(root, crate::SCOPE_ATTR, "s2");
+	assert_eq!(red(&mut doc, inside), 0);
+	assert_eq!(red(&mut doc, other), 0);
+	doc.set_attr(root, crate::SCOPE_ATTR, "s1");
+	assert_eq!(red(&mut doc, inside), 9);
+}
+
+#[test]
+fn scoped_sheets_keep_specificity_and_their_cascade_place() {
+	let mut doc = Document::new();
+	doc.replace_scoped_sheet("p", ".x{color:rgb(1,0,0)}", "s1");
+	doc.add_sheet("later.css", ".x{color:rgb(2,0,0)}");
+	let (_, inside, ..) = scoped_tree(&mut doc);
+	assert_eq!(red(&mut doc, inside), 2, "an equal-specificity later sheet wins");
+
+	// Replacing keeps the slot before the later sheet.
+	doc.replace_scoped_sheet("p", ".x{color:rgb(3,0,0)}", "s1");
+	assert_eq!(red(&mut doc, inside), 2);
+	doc.replace_scoped_sheet("p", "div.x{color:rgb(3,0,0)}", "s1");
+	assert_eq!(red(&mut doc, inside), 3, "more specific wins");
+
+	// The scope root adds no specificity: a later scoped sheet wins a tie.
+	doc.replace_scoped_sheet("q", "div.x{color:rgb(4,0,0)}", "s1");
+	assert_eq!(red(&mut doc, inside), 4);
+	doc.add_sheet("last.css", "div.x{color:rgb(5,0,0)}");
+	assert_eq!(red(&mut doc, inside), 5);
+	assert_eq!(doc.remove_sheet("p"), 1);
+}
+
+#[test]
+fn scoped_keyframes_are_private_and_global_ones_resolve() {
+	let mut doc = doc_with("@keyframes fade{from{opacity:0}to{opacity:1}}");
+	let body = doc.body();
+	let a_root = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(a_root, crate::SCOPE_ATTR, "a");
+	let a = el(&mut doc, a_root, Tag::Div, "spin");
+	let b_root = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(b_root, crate::SCOPE_ATTR, "b");
+	let b = el(&mut doc, b_root, Tag::Div, "spin");
+	let c = el(&mut doc, b_root, Tag::Div, "fade");
+	let sheet = |w: u32| {
+		format!(
+			".spin{{animation:spin 100ms \
+			 linear}}.fade{{animation-name:fade;animation-duration:100ms;animation-timing-function:\
+			 linear}}@keyframes spin{{from{{width:0px}}to{{width:{w}px}}}}"
+		)
+	};
+	assert!(
+		doc.replace_scoped_sheet("a.css", &sheet(10), "a")
+			.is_empty()
+	);
+	assert!(
+		doc.replace_scoped_sheet("b.css", &sheet(20), "b")
+			.is_empty()
+	);
+	restyle(&mut doc);
+	doc.now = 50.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	assert_eq!(px(&doc.node(a).style.computed, Property::Width), 5.0);
+	assert_eq!(px(&doc.node(b).style.computed, Property::Width), 10.0);
+	assert_eq!(doc.node(c).style.computed.number(Property::Opacity), Some(0.5));
+	assert!(doc.styles.keyframes("spin").is_none(), "nothing leaks under the bare name");
+}
+
+#[test]
+fn scoped_sheets_drop_urls_and_fixed_positions_with_errors() {
+	let mut doc = Document::new();
+	let errors = doc.replace_scoped_sheet(
+		"p",
+		".x{color:rgb(7,0,0);background-image:url(a.png);position:fixed;filter:url(#f);--u:url(b.\
+		 png);width:3px}",
+		"s1",
+	);
+	let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
+	assert_eq!(errors.len(), 4, "{messages:?}");
+	assert!(errors.iter().all(|e| (e.line, e.column) == (1, 1)), "{errors:?}");
+	assert!(messages.iter().any(|m| m.contains("position: fixed")), "{messages:?}");
+	assert_eq!(messages.iter().filter(|m| m.contains("url()")).count(), 3, "{messages:?}");
+	let (_, inside, ..) = scoped_tree(&mut doc);
+	let computed = style(&mut doc, inside);
+	assert_eq!(rgba(computed.color(Property::Color))[0], 7);
+	assert_eq!(px(&computed, Property::Width), 3.0);
+	assert_eq!(computed.get(Property::Position), &Value::Keyword(Keyword::Static));
+	assert_eq!(computed.var("--u"), None);
+}
+
+#[test]
+fn checked_and_disabled_follow_their_attributes() {
+	let mut doc = doc_with(
+		".x{color:rgb(1,0,0)}.x:checked{color:rgb(2,0,0)}.x:disabled{width:4px}:checked \
+		 .y{color:rgb(3,0,0)}",
+	);
+	let body = doc.body();
+	let x = el(&mut doc, body, Tag::Div, "x");
+	let y = el(&mut doc, x, Tag::Div, "y");
+	assert_eq!(red(&mut doc, x), 1);
+	doc.set_attr(x, "checked", true);
+	assert_eq!(red(&mut doc, x), 2);
+	assert_eq!(red(&mut doc, y), 3, "descendants restyle too");
+	doc.remove_attr(x, "checked");
+	assert_eq!(red(&mut doc, x), 1);
+	assert_eq!(red(&mut doc, y), 1, "inherits again");
+	doc.set_attr(x, "disabled", true);
+	assert_eq!(px(&style(&mut doc, x), Property::Width), 4.0);
+	doc.remove_attr(x, "disabled");
+	assert_ne!(style(&mut doc, x).get(Property::Width), &Value::Length(Length::Px(4.0)));
+}
+
+#[test]
+fn tag_names_round_trip() {
+	for tag in [
+		Tag::Html,
+		Tag::Body,
+		Tag::Div,
+		Tag::Span,
+		Tag::A,
+		Tag::Hr,
+		Tag::Blockquote,
+		Tag::Section,
+		Tag::Header,
+		Tag::Footer,
+		Tag::Nav,
+		Tag::Aside,
+		Tag::Main,
+		Tag::Article,
+		Tag::Figure,
+		Tag::Label,
+		Tag::Button,
+		Tag::I,
+		Tag::B,
+		Tag::Strong,
+		Tag::Em,
+		Tag::Del,
+		Tag::Mark,
+		Tag::P,
+		Tag::Ul,
+		Tag::Ol,
+		Tag::Li,
+		Tag::H1,
+		Tag::H2,
+		Tag::H3,
+		Tag::H4,
+		Tag::Pre,
+		Tag::Code,
+		Tag::Kbd,
+		Tag::Table,
+		Tag::Thead,
+		Tag::Tbody,
+		Tag::Tr,
+		Tag::Th,
+		Tag::Td,
+		Tag::Dl,
+		Tag::Dt,
+		Tag::Dd,
+		Tag::Input,
+		Tag::Textarea,
+		Tag::Img,
+		Tag::Svg,
+		Tag::G,
+		Tag::Defs,
+		Tag::LinearGradient,
+		Tag::Stop,
+		Tag::Path,
+		Tag::Circle,
+		Tag::Line,
+		Tag::Rect,
+		Tag::Mask,
+		Tag::Text,
+	] {
+		assert_eq!(Tag::from_name(tag.name()), Some(tag));
+	}
+	assert_eq!(Tag::from_name("blink"), None);
+	assert_eq!(Tag::from_name("DIV"), None);
 }

@@ -433,70 +433,6 @@ fn relaxed_prefix(parts: &[(Combinator, Compound)]) -> Box<[(Combinator, Compile
 	out.into_boxed_slice()
 }
 
-/// The type selector's tag, `None` for names the document has no element for.
-pub(super) fn tag_named(name: &str) -> Option<Tag> {
-	Some(match name {
-		"html" => Tag::Html,
-		"body" => Tag::Body,
-		"div" => Tag::Div,
-		"span" => Tag::Span,
-		"a" => Tag::A,
-		"hr" => Tag::Hr,
-		"blockquote" => Tag::Blockquote,
-		"section" => Tag::Section,
-		"header" => Tag::Header,
-		"footer" => Tag::Footer,
-		"nav" => Tag::Nav,
-		"aside" => Tag::Aside,
-		"main" => Tag::Main,
-		"article" => Tag::Article,
-		"figure" => Tag::Figure,
-		"label" => Tag::Label,
-		"button" => Tag::Button,
-		"i" => Tag::I,
-		"b" => Tag::B,
-		"strong" => Tag::Strong,
-		"em" => Tag::Em,
-		"del" => Tag::Del,
-		"mark" => Tag::Mark,
-		"p" => Tag::P,
-		"ul" => Tag::Ul,
-		"ol" => Tag::Ol,
-		"li" => Tag::Li,
-		"h1" => Tag::H1,
-		"h2" => Tag::H2,
-		"h3" => Tag::H3,
-		"h4" => Tag::H4,
-		"pre" => Tag::Pre,
-		"code" => Tag::Code,
-		"kbd" => Tag::Kbd,
-		"table" => Tag::Table,
-		"thead" => Tag::Thead,
-		"tbody" => Tag::Tbody,
-		"tr" => Tag::Tr,
-		"th" => Tag::Th,
-		"td" => Tag::Td,
-		"dl" => Tag::Dl,
-		"dt" => Tag::Dt,
-		"dd" => Tag::Dd,
-		"input" => Tag::Input,
-		"textarea" => Tag::Textarea,
-		"img" => Tag::Img,
-		"svg" => Tag::Svg,
-		"g" => Tag::G,
-		"defs" => Tag::Defs,
-		"linearGradient" | "lineargradient" => Tag::LinearGradient,
-		"stop" => Tag::Stop,
-		"path" => Tag::Path,
-		"circle" => Tag::Circle,
-		"line" => Tag::Line,
-		"rect" => Tag::Rect,
-		"mask" => Tag::Mask,
-		"text" => Tag::Text,
-		_ => return None,
-	})
-}
-
 impl CompiledSelector {
 	/// Compiles `selector`, recording its ancestor features into `deps`.
 	pub(super) fn new(selector: &Selector, deps: &mut AncestorDeps) -> Self {
@@ -648,7 +584,7 @@ impl CompiledCompound {
 	/// Interns a compound's names.
 	fn new(compound: &Compound) -> Self {
 		let (tag, never) = match &compound.tag {
-			Some(name) => tag_named(name).map_or((None, true), |t| (Some(t), false)),
+			Some(name) => Tag::from_name(name).map_or((None, true), |t| (Some(t), false)),
 			None => (None, false),
 		};
 		Self {
@@ -659,9 +595,15 @@ impl CompiledCompound {
 			attrs: compound
 				.attrs
 				.iter()
-				.map(|a| (Atom::new(&a.name), a.clone()))
+				.cloned()
+				.chain(compound.pseudo.iter().filter_map(presence_attr))
+				.map(|a| (Atom::new(&a.name), a))
 				.collect(),
-			pseudo: compound.pseudo.iter().map(CompiledPseudo::new).collect(),
+			pseudo: compound
+				.pseudo
+				.iter()
+				.filter_map(CompiledPseudo::new)
+				.collect(),
 		}
 	}
 
@@ -845,10 +787,28 @@ impl CompiledCompound {
 	}
 }
 
+/// The `[name]` test a pseudo-class that is an attribute's presence
+/// (`:checked`, `:disabled`) stands for, so it matches, indexes and
+/// invalidates as that attribute selector does.
+fn presence_attr(pseudo: &PseudoClass) -> Option<AttrSelector> {
+	let name = match pseudo {
+		PseudoClass::Checked => "checked",
+		PseudoClass::Disabled => "disabled",
+		_ => return None,
+	};
+	Some(AttrSelector {
+		name:             name.into(),
+		op:               css::AttrOp::Exists,
+		value:            String::new(),
+		case_insensitive: false,
+	})
+}
+
 impl CompiledPseudo {
-	/// Compiles one pseudo-class.
-	fn new(pseudo: &PseudoClass) -> Self {
-		match pseudo {
+	/// Compiles one pseudo-class; `None` for the ones [`presence_attr`]
+	/// turns into attribute tests.
+	fn new(pseudo: &PseudoClass) -> Option<Self> {
+		Some(match pseudo {
 			PseudoClass::Hover => Self::State(ElementState::HOVER),
 			PseudoClass::Active => Self::State(ElementState::ACTIVE),
 			PseudoClass::Focus => Self::State(ElementState::FOCUS),
@@ -873,7 +833,8 @@ impl CompiledPseudo {
 			PseudoClass::Is(list) | PseudoClass::Where(list) => {
 				Self::Is(list.iter().map(CompiledCompound::new).collect())
 			},
-		}
+			PseudoClass::Checked | PseudoClass::Disabled => return None,
+		})
 	}
 }
 

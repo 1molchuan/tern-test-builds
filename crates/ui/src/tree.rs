@@ -159,6 +159,72 @@ impl Tag {
 		}
 	}
 
+	/// The tag named `name` (the inverse of [`Tag::name`]; `lineargradient`,
+	/// as case-folding CSS may spell it, too), `None` for names the document
+	/// has no element for. Type selectors and TSP `el` nodes resolve names here.
+	pub fn from_name(name: &str) -> Option<Self> {
+		Some(match name {
+			"html" => Self::Html,
+			"body" => Self::Body,
+			"div" => Self::Div,
+			"span" => Self::Span,
+			"a" => Self::A,
+			"hr" => Self::Hr,
+			"blockquote" => Self::Blockquote,
+			"section" => Self::Section,
+			"header" => Self::Header,
+			"footer" => Self::Footer,
+			"nav" => Self::Nav,
+			"aside" => Self::Aside,
+			"main" => Self::Main,
+			"article" => Self::Article,
+			"figure" => Self::Figure,
+			"label" => Self::Label,
+			"button" => Self::Button,
+			"i" => Self::I,
+			"b" => Self::B,
+			"strong" => Self::Strong,
+			"em" => Self::Em,
+			"del" => Self::Del,
+			"mark" => Self::Mark,
+			"p" => Self::P,
+			"ul" => Self::Ul,
+			"ol" => Self::Ol,
+			"li" => Self::Li,
+			"h1" => Self::H1,
+			"h2" => Self::H2,
+			"h3" => Self::H3,
+			"h4" => Self::H4,
+			"pre" => Self::Pre,
+			"code" => Self::Code,
+			"kbd" => Self::Kbd,
+			"table" => Self::Table,
+			"thead" => Self::Thead,
+			"tbody" => Self::Tbody,
+			"tr" => Self::Tr,
+			"th" => Self::Th,
+			"td" => Self::Td,
+			"dl" => Self::Dl,
+			"dt" => Self::Dt,
+			"dd" => Self::Dd,
+			"input" => Self::Input,
+			"textarea" => Self::Textarea,
+			"img" => Self::Img,
+			"svg" => Self::Svg,
+			"g" => Self::G,
+			"defs" => Self::Defs,
+			"linearGradient" | "lineargradient" => Self::LinearGradient,
+			"stop" => Self::Stop,
+			"path" => Self::Path,
+			"circle" => Self::Circle,
+			"line" => Self::Line,
+			"rect" => Self::Rect,
+			"mask" => Self::Mask,
+			"text" => Self::Text,
+			_ => return None,
+		})
+	}
+
 	/// Whether this is a text field (`input`, `textarea`): an editable value
 	/// with caret, selection, IME composition and undo, laid out as the
 	/// element's text.
@@ -1117,9 +1183,14 @@ impl Document {
 	/// Replaces the content of `id` with `text` (DOM `textContent = …`). On a
 	/// text node, sets its text.
 	pub fn set_text(&mut self, id: NodeId, text: &str) {
-		if crate::glyph_effect::css_set_text(self, id, text) {
-			return;
+		if !crate::glyph_effect::css_set_text(self, id, text) {
+			self.commit_text(id, text);
 		}
+	}
+
+	/// Commits text without effect capture or style resolution, for generated
+	/// content during the cascade and glyph transitions after capture.
+	pub(crate) fn commit_text(&mut self, id: NodeId, text: &str) {
 		if let NodeKind::Text(current) = &mut self.nodes[id].kind {
 			if current != text {
 				// Text filling or emptying may flip the parent's `:empty`.
@@ -1147,7 +1218,7 @@ impl Document {
 		if let [only] = self.nodes[id].children[..]
 			&& self.nodes[only].is_text()
 		{
-			self.set_text(only, text);
+			self.commit_text(only, text);
 			return;
 		}
 		crate::glyph_effect::text_changed(self, id);
