@@ -54,7 +54,9 @@ pub(in crate::daemon) use pipe::Pipe as Stream;
 pub(in crate::daemon) fn connect(socket: &Path) -> io::Result<Stream> {
 	#[cfg(unix)]
 	{
-		Stream::connect(socket)
+		let stream = Stream::connect(socket)?;
+		widen(&stream);
+		Ok(stream)
 	}
 	#[cfg(windows)]
 	{
@@ -135,6 +137,7 @@ impl Iterator for Listener {
 				};
 				// Another user's connection is closed unheard.
 				if peer_uid(&stream).is_ok_and(|peer| admits(peer, self.me)) {
+					widen(&stream);
 					return Some(Ok(stream));
 				}
 			}
@@ -142,6 +145,39 @@ impl Iterator for Listener {
 		#[cfg(windows)]
 		{
 			self.pipe.accept()
+		}
+	}
+}
+
+/// The socket buffer each way of a connection. A pane's output reaches
+/// its windows in frames of up to about a MiB, and a local socket's
+/// default 8 KiB (`net.local.stream.sendspace`) would pass each in over a
+/// hundred round trips between the daemon's writer and the window's
+/// reader, each a sleep and a wakeup on both sides. The kernel takes
+/// memory for what is in flight only.
+#[cfg(unix)]
+const SOCKET_BUFFER: libc::c_int = 4 << 20;
+
+/// Gives `stream` [`SOCKET_BUFFER`] both ways; a socket that keeps a
+/// smaller buffer still works, in smaller steps.
+#[cfg(unix)]
+fn widen(stream: &Stream) {
+	let size = SOCKET_BUFFER;
+	let len = libc::socklen_t::try_from(std::mem::size_of::<libc::c_int>()).unwrap_or(4);
+	for option in [libc::SO_SNDBUF, libc::SO_RCVBUF] {
+		// SAFETY: `stream` is an open socket and `size` a c_int of `len`
+		// bytes that outlives the call.
+		let set = unsafe {
+			libc::setsockopt(
+				stream.as_raw_fd(),
+				libc::SOL_SOCKET,
+				option,
+				(&raw const size).cast(),
+				len,
+			)
+		};
+		if set != 0 {
+			tracing::debug!(error = %io::Error::last_os_error(), option, "cannot widen a daemon socket");
 		}
 	}
 }
