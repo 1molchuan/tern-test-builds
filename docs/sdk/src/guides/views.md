@@ -93,7 +93,8 @@ ui.node("kbd", { keys = { "ctrl", "o" } })
 ui.node("elapsed", { age = 1500, format = "short" })
 ```
 
-The kinds and their props are listed in `crates/tern/SURFACE_PROTOCOL.md`.
+[Elements](../elements/index.md) documents every kind, its props, events and
+styling hooks.
 
 ## Props every node takes
 
@@ -141,7 +142,7 @@ yours and arrives as an event.
 | `open` | Tern opens the node's `href` or `path` | none |
 | `zoom` | Tern shows an `image` node large | none |
 | `select` | Your code decides | `{ev = "select", id, item}` |
-| `activate` | Your code decides (double-click, Enter) | `{ev = "activate", id, item}` |
+| `activate` | Your code decides (double-click) | `{ev = "activate", id, item}` |
 | any other name | Your code decides | `{ev = "action", id, act, value?, mods?}` |
 
 For `select` and `activate` on an item of a `list`, `id` is the list and
@@ -178,7 +179,8 @@ across restarts.
 `tern.ui.el` draws plain elements (`div`, `label`, `button`, `form`, …) and
 two controls: `input` with `type = "checkbox"` or `"radio"`. Controls are
 pointer-only: a click flips them at once in the window, without waiting for
-your code, and sends a `change` event. Keys stay yours.
+your code, and sends a `change` event. Keys stay yours. Controls work in
+blocks; in a lens view they don't flip (see [HTML Elements](../elements/el.md)).
 
 ```lua
 local ui = tern.ui
@@ -248,6 +250,9 @@ A span's `s` is a space-separated list of tokens:
 | `num`, `path`, `key`, `link` | Colors for numbers, paths, keys and links |
 | `ins`, `del` | Added and removed text, as in diffs |
 | `mark` | Highlighted, as a search match |
+
+The full list, with omp's theme tokens and what each does, is in
+[Text and Code](../elements/text.md).
 
 Unknown tokens are ignored. Tones and tokens name roles, not colors: the
 active theme supplies the colors, so a view reads right in light and dark
@@ -364,5 +369,9 @@ the raw output.
 
 - [UI Builders](../reference/ui.md): every builder's exact output and
   argument errors.
+- [Elements](../elements/index.md): every node kind, its props, events and
+  DOM.
+- [Styling Views](../styles/index.md): every style hook, CSS variable and
+  supported CSS feature.
 - [Blocks](blocks.md) and [Command Lenses](lenses.md): where views go.
 - [Chrome and Styling](chrome.md): sheets, the cascade, status segments.

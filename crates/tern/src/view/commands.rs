@@ -228,6 +228,9 @@ pub enum Command {
 	ToggleTabOrientation,
 	/// Put the tab list along the top or down the side.
 	Tabs(TabOrientation),
+	/// Hide the vertical tab column to a strip at the window's edge, or show
+	/// it again ([`super::sidebar::toggle`]).
+	Sidebar,
 	/// Show the tab shown before this one (again: back).
 	ShowPreviousTab,
 	/// Name the active tab after its panes' programs.
@@ -359,7 +362,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 169] = [
+	pub const ALL: [Self; 170] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -499,6 +502,7 @@ impl Command {
 		Self::ToggleTabOrientation,
 		Self::Tabs(TabOrientation::Horizontal),
 		Self::Tabs(TabOrientation::Vertical),
+		Self::Sidebar,
 		Self::PaneHeaders(PaneHeaders::Never),
 		Self::PaneHeaders(PaneHeaders::Split),
 		Self::PaneHeaders(PaneHeaders::Always),
@@ -635,6 +639,7 @@ impl Command {
 			Self::ToggleTabOrientation => "Toggle tab orientation",
 			Self::Tabs(TabOrientation::Horizontal) => "Horizontal tabs",
 			Self::Tabs(TabOrientation::Vertical) => "Vertical tabs",
+			Self::Sidebar => "Show/hide sidebar",
 			Self::ShowPreviousTab => "Show previous tab",
 			Self::TidyTabTitle => "Tidy tab title",
 			Self::FocusTabs => "Focus tab list",
@@ -809,6 +814,7 @@ impl Command {
 			Self::ToggleTabOrientation => "toggle_tab_orientation",
 			Self::Tabs(TabOrientation::Horizontal) => "tabs:horizontal",
 			Self::Tabs(TabOrientation::Vertical) => "tabs:vertical",
+			Self::Sidebar => "toggle_sidebar",
 			Self::ShowPreviousTab => "show_previous_tab",
 			Self::TidyTabTitle => "tidy_tab_title",
 			Self::FocusTabs => "focus_tabs",
@@ -1021,7 +1027,9 @@ impl Command {
 			Self::ReloadPlugins => Icon::Puzzle,
 			Self::OpenLogs => Icon::Bug,
 			Self::OpenAppData => Icon::Database,
-			Self::ToggleTabOrientation | Self::Tabs(TabOrientation::Vertical) => Icon::TabsV,
+			Self::ToggleTabOrientation | Self::Tabs(TabOrientation::Vertical) | Self::Sidebar => {
+				Icon::TabsV
+			},
 			Self::Tabs(TabOrientation::Horizontal) => Icon::TabsH,
 			Self::ShowPreviousTab => Icon::History,
 			Self::TidyTabTitle => Icon::Wand,
@@ -1136,6 +1144,8 @@ impl Command {
 			// A Markdown file on this machine has focus.
 			Self::OpenAsBoard => super::board::markdown_file(app).is_some(),
 			Self::NewWindow => super::windows::can_open(app),
+			// A column to hide: tabs down the side.
+			Self::Sidebar => vtabs::vertical(app),
 			// Carly runs omp: desktop windows only.
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks => {
 				cfg!(not(any(target_arch = "wasm32", target_os = "ios")))
@@ -1545,6 +1555,10 @@ impl Command {
 					vtabs::toggle(app);
 				}
 				return;
+			},
+			Self::Sidebar => {
+				palette::close(app);
+				super::sidebar::toggle(app);
 			},
 			Self::ShowPreviousTab => {
 				s.show_previous_tab();

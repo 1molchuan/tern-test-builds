@@ -23,6 +23,7 @@ type Span = {
 	t: string,               -- text
 	s: string?,              -- space-separated style tokens
 	href: string?,           -- link target
+	fx: string?,             -- effect: "shimmer", "pulse" or "none"
 }
 
 type Spans = { Span | string } | string
@@ -193,7 +194,7 @@ tern.ui.spark: (series: { { any } }) -> Node
 
 A bar chart or a sparkline of `{ label, value }` pairs (`label` a string or
 number, `value` a number). Output
-`{k = "chart", p = {kind = "bars" | "spark", series = {{label, value}, …}}}`.
+`{k = "chart", p = {kind = "bars" | "spark", series = {{value = value, label = label}, …}}}`.
 
 ```lua
 local series: { { any } } = {}
@@ -293,8 +294,9 @@ type MeterCell = {
 	meter: {
 		value: number?,
 		thresholds: { warn: number, bad: number }?,
-		parts: { { value: number, token: string } }?,
+		parts: { { value: number, token: string, label: string?, hatch: boolean? } }?,
 		tone: string?,
+		title: string?,
 	},
 }
 ```
@@ -366,8 +368,9 @@ tern.ui.list({
 | `md` | `(text: string) -> Node` | `{k = "md", p = {text}}`: Markdown |
 | `ansi` | `(text: string) -> Node` | `{k = "ansi", p = {text}}`: a mini terminal rendering ANSI escape sequences |
 
-`text`, `md`, `code` and `ansi` are text kinds: in a block, a `text` prop
-that grows by a suffix is sent as an append. See
+`text`, `md`, `code` and `ansi` are text kinds, as are `math`, `editor`,
+`input`, `shimmer` and `el` (see [Elements](../elements/index.md#every-kind)):
+in a block, a `text` prop that grows by a suffix is sent as an append. See
 [Host API](api-host.md#view-model).
 
 ## Diagnostics
@@ -430,8 +433,8 @@ tern.ui.node: (kind: string, props: { [string]: any }?, children: { Node }?) -> 
 
 Any surface protocol node kind: `{k = kind, p = props, c = children}`, with
 `p` and `c` left out when empty. Use it for kinds without a builder (`image`
-with a `blob` prop from `cx:blob`, `spacer`, …). The vocabulary is
-`crates/tern/SURFACE_PROTOCOL.md`; an unknown kind is rejected by Tern when
+with a `blob` prop from `cx:blob`, `spacer`, …). [Elements](../elements/index.md)
+documents every kind and its props; an unknown kind is rejected by Tern when
 the node is shown, not by the builder.
 
 ```lua

@@ -145,8 +145,8 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 				} else {
 					o.colors[0]
 				};
-				cx.scene
-					.fill(rect, gfx::Radii::all(1.0), &gfx::Paint::Solid(ink));
+				let radii = crate::cursor::radii(o.shape, rect);
+				cx.scene.fill(rect, radii, &gfx::Paint::Solid(ink));
 			}
 		}
 	})
@@ -178,7 +178,7 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	let shape = ed.cursor.shape;
 	let caret = caret.filter(|_| ed.editable && ed.sel.is_empty()).map(|c| {
 		let w = match shape {
-			Some(CaretShape::Block | CaretShape::Underline) => {
+			Some(CaretShape::Block | CaretShape::Soft | CaretShape::Underline) => {
 				ed.next_width(ui, c).unwrap_or(c.h * CELL_W)
 			},
 			_ => 0.0,

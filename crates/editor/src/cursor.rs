@@ -1,12 +1,13 @@
 //! What the host's [`CursorStyle`] ([`crate::Prefs::cursor`]) makes of the
 //! editors' painted carets, shared by the code view and the Markdown
-//! editor: the box a shape takes of a caret's cell ([`shaped`]), how
-//! opaque it fills it ([`fill_alpha`]) and how far its blink has hidden it
-//! ([`blink`]). Glides, trails and pulses are `stencil_kit::caret`'s
-//! [`stencil_kit::caret::Motion`], kept by each view for its primary caret.
+//! editor: the box a shape takes of a caret's cell ([`shaped`]), its
+//! corners ([`radii`]), how opaque it fills it ([`fill_alpha`]) and how far
+//! its blink has hidden it ([`blink`]). Glides, trails and pulses are
+//! `stencil_kit::caret`'s [`stencil_kit::caret::Motion`], kept by each view
+//! for its primary caret.
 
 use stencil_kit::caret::{CaretShape, CursorStyle};
-use stencil_ui::gfx::Rect;
+use stencil_ui::gfx::{self, Rect};
 
 /// A bar's width and an underline's height (px).
 pub const THIN: f32 = 2.0;
@@ -30,9 +31,15 @@ pub fn shaped(shape: Option<CaretShape>, cell: Rect) -> Rect {
 	}
 }
 
+/// The corners of a caret of `shape` filling box `b`: the editors' own
+/// beam's barely rounded ones for `None`, else the shape's.
+pub fn radii(shape: Option<CaretShape>, b: Rect) -> gfx::Radii {
+	shape.map_or_else(|| gfx::Radii::all(1.0), |s| s.radii(b))
+}
+
 /// The opacity a focused caret of `shape` fills its box with.
 pub fn fill_alpha(shape: Option<CaretShape>) -> f32 {
-	if shape == Some(CaretShape::Block) {
+	if shape.is_some_and(CaretShape::covers) {
 		BLOCK_ALPHA
 	} else {
 		1.0

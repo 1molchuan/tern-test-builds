@@ -47,6 +47,9 @@ quitting. The window half sees and changes one window. See
 - **React to what shells do:** [host hooks](guides/hooks.md) see commands
   start and finish, directories and titles change, and can rewrite how shells
   spawn.
+- **Look up a node kind or a style hook:** [Elements](elements/index.md)
+  documents every kind a view can hold, and [Styling Views](styles/index.md)
+  every class, attribute and variable a sheet can use.
 
 Start with [Getting Started](guides/getting-started.md), then read the
 [example plugins](examples/index.md): each is a complete, realistic plugin.

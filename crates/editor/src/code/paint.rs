@@ -924,8 +924,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				} else {
 					caret
 				};
-				cx.scene
-					.fill(b, gfx::Radii::all(1.0), &gfx::Paint::Solid(ink));
+				let radii = crate::cursor::radii(*shape, b);
+				cx.scene.fill(b, radii, &gfx::Paint::Solid(ink));
 			}
 		} else {
 			// Hollow: a hairline ring around the caret's box.

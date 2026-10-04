@@ -27,6 +27,25 @@
 - [Debugging](guides/debugging.md)
 - [Distribution](guides/distribution.md)
 
+# Elements
+
+- [Elements](elements/index.md)
+  - [Layout](elements/layout.md)
+  - [Text and Code](elements/text.md)
+  - [Data](elements/data.md)
+  - [Lists, Tabs and Pickers](elements/lists.md)
+  - [Progress and Motion](elements/motion.md)
+  - [Inputs](elements/input.md)
+  - [Bars, Toasts and Overlays](elements/chrome.md)
+  - [Tool, Agent and Task Kinds](elements/work.md)
+  - [HTML Elements](elements/el.md)
+
+# Styles
+
+- [Styling Views](styles/index.md)
+  - [CSS Variables](styles/variables.md)
+  - [Supported CSS](styles/css.md)
+
 # Examples
 
 - [Example Plugins](examples/index.md)

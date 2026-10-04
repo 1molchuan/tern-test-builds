@@ -341,8 +341,8 @@ pub struct Options {
 	/// Scrolls by pixels and eases discrete wheel steps, unless motion is
 	/// reduced. Precise trackpad and touch input follows the pointer.
 	pub smooth_scroll:  bool,
-	/// The cursor's shape (where its program has not set one), blink, glide
-	/// and effects.
+	/// The cursor's shape (a set one whatever the program asks; else the
+	/// program's, else a block), blink, glide and effects.
 	pub cursor:         CursorStyle,
 	/// The same for the composer's caret, a focused surface editor in the
 	/// dock ([`Grid::set_caret`]).
@@ -882,7 +882,8 @@ impl Grid {
 			!= (self.options.cursor.shape, self.options.cursor.blink);
 		let shape = options.composer.shape;
 		for (class, on) in [
-			("caret-block", shape == Some(CaretShape::Block)),
+			("caret-block", shape.is_some_and(CaretShape::covers)),
+			("caret-soft", shape == Some(CaretShape::Soft)),
 			("caret-bar", shape == Some(CaretShape::Bar)),
 			("caret-underline", shape == Some(CaretShape::Underline)),
 			("caret-steady", !options.composer.blink),
@@ -1584,15 +1585,16 @@ impl Grid {
 		self
 			.bars
 			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
-		// The program's shape, else the host's (a block by default).
-		let shape = if screen.cursor_shape_set() {
-			match screen.cursor_shape() {
+		// The host's shape when it sets one (shells' integration asks for a
+		// bar at every prompt), else the program's, else a block.
+		let shape = match self.options.cursor.shape {
+			Some(shape) => shape,
+			None if screen.cursor_shape_set() => match screen.cursor_shape() {
 				CursorShape::Block => CaretShape::Block,
 				CursorShape::Beam => CaretShape::Bar,
 				CursorShape::Underline => CaretShape::Underline,
-			}
-		} else {
-			self.options.cursor.shape.unwrap_or(CaretShape::Block)
+			},
+			None => CaretShape::Block,
 		};
 		let caret = Caret { at, ch, cols: cols.max(1), shape, y: y.to_bits(), field };
 		let moved = self.caret.as_ref() != Some(&caret);
@@ -1622,9 +1624,10 @@ impl Grid {
 				}
 				self.seen = Some(caret.clone());
 				ui.remove_class(self.cursor, "gone");
-				ui.toggle_class(self.cursor, "thin", caret.shape != CaretShape::Block);
+				ui.toggle_class(self.cursor, "thin", !caret.shape.covers());
+				ui.toggle_class(self.cursor, "soft", caret.shape == CaretShape::Soft);
 				self.place_cursor(ui);
-				let ch = if caret.shape == CaretShape::Block {
+				let ch = if caret.shape.covers() {
 					caret.ch.as_str()
 				} else {
 					""
@@ -2577,7 +2580,11 @@ impl Grid {
 		self.composer_fx.effects(ui.now, style, row, &mut top);
 		let mid = glide.filter(|(to, at)| at != to);
 		if let Some((_, at)) = mid {
-			top.push(caret::Shape::Fill { rect: at, radius: 1.0, alpha: 1.0 });
+			let radius = style.shape.map_or(1.0, |s| {
+				let [rx, ry] = s.radii(at).tl;
+				rx.min(ry)
+			});
+			top.push(caret::Shape::Fill { rect: at, radius, alpha: 1.0 });
 		}
 		if let Some(c) = self.composer_at.filter(|&c| ui.contains(c)) {
 			ui.toggle_class(c, "tv-gliding", mid.is_some());

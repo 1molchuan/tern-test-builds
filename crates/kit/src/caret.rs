@@ -68,6 +68,8 @@ use stencil_ui::{
 pub enum CaretShape {
 	/// The whole cell (the character under it inverted, in terminals).
 	Block,
+	/// The whole cell with soft, deeply rounded corners: a gentler block.
+	Soft,
 	/// A thin beam before the character.
 	Bar,
 	/// A thin line under the character.
@@ -76,15 +78,22 @@ pub enum CaretShape {
 
 impl CaretShape {
 	/// Every shape, in the picker's order.
-	pub const ALL: [Self; 3] = [Self::Block, Self::Bar, Self::Underline];
+	pub const ALL: [Self; 4] = [Self::Block, Self::Soft, Self::Bar, Self::Underline];
 
 	/// Label for the picker.
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::Block => "Block",
+			Self::Soft => "Soft",
 			Self::Bar => "Bar",
 			Self::Underline => "Underline",
 		}
+	}
+
+	/// Whether it covers the cell (a block, soft or not), so the character
+	/// under it shows inside.
+	pub const fn covers(self) -> bool {
+		matches!(self, Self::Block | Self::Soft)
 	}
 
 	/// The box a caret of this shape takes of `cell`: all of it for a block,
@@ -92,10 +101,25 @@ impl CaretShape {
 	/// tall along its bottom for an underline.
 	pub fn of(self, cell: Rect, thin: f32) -> Rect {
 		match self {
-			Self::Block => cell,
+			Self::Block | Self::Soft => cell,
 			Self::Bar => Rect::new(cell.x, cell.y, thin, cell.h),
 			Self::Underline => Rect::new(cell.x, cell.bottom() - thin, cell.w, thin),
 		}
+	}
+
+	/// The corners of its box `b`: a block's slightly rounded, a soft
+	/// block's 40% of its width across and 25% of its height down (CSS
+	/// `border-radius: 40% / 25%`), a beam's and a line's barely.
+	pub fn radii(self, b: Rect) -> gfx::Radii {
+		let radii = match self {
+			Self::Block => gfx::Radii::all(2.0),
+			Self::Soft => {
+				let r = [b.w * 0.4, b.h * 0.25];
+				gfx::Radii { tl: r, tr: r, br: r, bl: r }
+			},
+			Self::Bar | Self::Underline => gfx::Radii::all(1.0),
+		};
+		radii.clamped(&b)
 	}
 }
 
@@ -178,8 +202,9 @@ impl Pulse {
 /// ([`CursorStyle::still`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CursorStyle {
-	/// Its shape; `None` keeps the host's own (a terminal's block, an
-	/// editor's bar). Programs may still change it (DECSCUSR, Vim modes).
+	/// Its shape, whatever programs ask for; `None` keeps the host's own (a
+	/// terminal's block, an editor's bar), which programs may change
+	/// (DECSCUSR, Vim modes).
 	pub shape:        Option<CaretShape>,
 	/// It blinks (in terminals, as programs ask); off, it holds steady.
 	pub blink:        bool,

@@ -300,8 +300,9 @@ fn cursor(app: &mut Tern) {
 		app,
 		sec,
 		"Shape",
-		"Auto keeps each place's own: a block in terminals, a bar in editors. Programs can still \
-		 change a terminal's, and Vim's modes the composer's.",
+		"A shape picked here always shows. Auto keeps each place's own, a block in terminals and \
+		 a bar in editors, and lets programs change it: shells ask for a bar at the prompt, Vim \
+		 switches with its modes.",
 		&shapes,
 		|s| s.cursor.shape,
 		|s, v| s.cursor.shape = v,
@@ -348,7 +349,8 @@ fn cursor(app: &mut Tern) {
 		app,
 		sec,
 		"Pulse",
-		"What the cursor sets off when it changes shape, from block to bar as Vim switches modes.",
+		"What the cursor sets off when a program changes its shape, from block to bar as Vim \
+		 switches modes (with Shape on Auto).",
 		&pulses,
 		|s| s.cursor.pulse,
 		|s, v| s.cursor.pulse = v,

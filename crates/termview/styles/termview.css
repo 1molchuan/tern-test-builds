@@ -190,6 +190,10 @@
 	&.thin {
 		border-radius: 1px;
 	}
+	/* the grid options' soft block */
+	&.soft {
+		border-radius: 40% / 25%;
+	}
 	&.off {
 		background: transparent;
 		color: transparent;
@@ -233,21 +237,26 @@
 }
 
 /* ---------- the composer's caret (a surface editor in the dock) as the grid options style it (Grid::set_options):
-   Vim's normal and visual modes keep their block, a still, paused or unfocused pane its steady caret */
-.tv-dock {
-	&.caret-block .sf-editor:not([data-mode='normal']):not([data-mode='visual']) .sf-caret,
-	&.caret-underline .sf-editor:not([data-mode='normal']):not([data-mode='visual']) .sf-caret {
+   a picked shape whatever Vim's mode or the chat style ask (an underline as the full-height caret's inset bottom
+   edge, so it sits at the line's foot), and a still, paused or unfocused pane's steady caret */
+.tv .tv-dock {
+	&.caret-block .sf-ed-text .sf-caret,
+	&.caret-underline .sf-ed-text .sf-caret {
 		width: var(--sf-cw, 0.6em);
 		margin-right: calc(-1 * var(--sf-cw, 0.6em));
 	}
-	&.caret-block .sf-editor.focused:not([data-mode='normal']):not([data-mode='visual']) .sf-caret {
+	&.caret-block .sf-editor.focused .sf-ed-text .sf-caret {
 		opacity: 0.6;
 	}
-	&.caret-underline .sf-editor:not([data-mode='normal']):not([data-mode='visual']) .sf-caret {
-		height: 2px;
-		margin-top: calc(var(--sf-lh) - 2px);
+	&.caret-soft .sf-ed-text .sf-caret {
+		border-radius: 40% / 25%;
 	}
-	&.caret-bar .sf-editor:not([data-mode='normal']):not([data-mode='visual']) .sf-caret {
+	&.caret-underline .sf-ed-text .sf-caret {
+		border-radius: 0;
+		background: transparent;
+		box-shadow: inset 0 -2px 0 var(--tv-cur, var(--accent));
+	}
+	&.caret-bar .sf-ed-text .sf-caret {
 		width: 2px;
 		margin-right: -2px;
 	}

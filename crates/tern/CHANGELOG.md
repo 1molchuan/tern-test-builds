@@ -12,8 +12,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added Sidebar command to toggle tab column visibility
 - **Any command can draw native UI**: programs that speak the Tern Surface Protocol can now print a native block among their output instead of taking over the pane, so a CLI can ask a question with real radio buttons and checkboxes and leave its answer in your scrollback. They can also build their own elements and style them with their own CSS, which only reaches inside their block
-- **Your cursor** (Settings › Appearance › Cursor): pick its shape (block, bar or underline; programs can still change a terminal's), stop or smooth its blink, and let it glide to where it moves. Choose where it applies: terminals, omp's chat composer and file editors
+- **Your cursor** (Settings › Appearance › Cursor): pick its shape (block, a softer rounded block, bar or underline), which stays put even when the shell or a program asks for another, stop or smooth its blink, and let it glide to where it moves. Choose where it applies: terminals, omp's chat composer and file editors
 - **Cursor trails and pulses**: effects from popular cursor shaders and Neovide, built in. A jump leaves a stretching warp, kitty's comet, a blaze, a dust of sparks or fading echoes behind; changing shape (block to bar, as Vim switches modes) sets off a ripple or a boom
 
 ### Fixed

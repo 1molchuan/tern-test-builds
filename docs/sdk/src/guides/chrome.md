@@ -342,6 +342,8 @@ tern.command({
 ## See also
 
 - [Building Views](views.md): node kinds, `role` and `tone` props.
+- [Styling Views](../styles/index.md): the hooks of view nodes,
+  [CSS variables](../styles/variables.md) and [supported CSS](../styles/css.md).
 - [Commands, Keys, and Overrides](commands.md#action-names): action names
   for segment `command`s.
 - [Window API](../reference/api-window.md): `TabInfo`, `PaneInfo`,

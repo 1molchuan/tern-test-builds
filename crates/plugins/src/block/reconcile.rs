@@ -12,13 +12,10 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
+use stencil_term::Kind;
 
 /// The regions of a block's surface, in the order they are added.
 const REGIONS: [&str; 3] = ["main", "dock", "layer"];
-
-/// Kinds whose `text` prop is primary text, updated with the `text` op
-/// (`stencil_term::Kind::has_text`).
-const TEXT_KINDS: [&str; 8] = ["text", "md", "code", "ansi", "math", "editor", "input", "shimmer"];
 
 /// One node of a view with its id assigned.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,9 +85,9 @@ impl Tree {
 		Value::Object(out)
 	}
 
-	/// Whether the `text` prop is primary text.
+	/// Whether the `text` prop is primary text, updated with the `text` op.
 	fn has_text(&self) -> bool {
-		TEXT_KINDS.contains(&self.kind.as_str())
+		Kind::parse(&self.kind).is_some_and(Kind::has_text)
 	}
 }
 
