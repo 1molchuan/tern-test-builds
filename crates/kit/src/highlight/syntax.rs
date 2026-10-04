@@ -84,6 +84,9 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["c", "h"], "C"),
 	(&["cpp", "cc", "cxx", "c++", "hpp", "hxx", "hh"], "C++"),
 	(&["cs", "csharp"], "C#"),
+	(&["wgsl"], "WGSL"),
+	(&["hlsl", "hlsli"], "HLSL"),
+	(&["metal", "msl"], "Metal"),
 	(&["php"], "PHP"),
 	(&["sh", "bash", "zsh", "shell"], "Bash"),
 	(&["ps1", "powershell"], "PowerShell"),
@@ -679,6 +682,10 @@ mod tests {
 		assert_eq!(name("sub/Makefile"), Some("Makefile"));
 		assert_eq!(name("page.astro"), Some("Astro"));
 		assert_eq!(name("flake.nix"), Some("Nix"));
+		assert_eq!(name("shaders/blur.wgsl"), Some("WGSL"));
+		assert_eq!(name("Common.hlsli"), Some("HLSL"));
+		assert_eq!(name("post.fx"), Some("HLSL"));
+		assert_eq!(name("Shaders.metal"), Some("Metal"));
 		assert_eq!(name("README"), None);
 		assert_eq!(name("data.unknownext"), None);
 	}
@@ -700,6 +707,103 @@ mod tests {
 		assert_eq!(token_at("mermaid", code, 1, "Start"), Some(Token::String));
 		assert_eq!(token_at("mermaid", code, 1, "-->"), Some(Token::Operator));
 		assert_eq!(token_at("mermaid", code, 2, "note"), Some(Token::Comment));
+	}
+
+	#[test]
+	fn wgsl_folds_into_tokens() {
+		let code = "/* outer /* nested */ still */\nstruct VertexOutput { @builtin(position) pos: \
+		            vec4f, }\n@group(0) @binding(1) var<storage, read_write> buf: array<vec4<f32>, \
+		            4>;\n@vertex fn vs_main(@location(0) uv: vec2f) -> VertexOutput {\n\tlet lt = \
+		            i < n && j > m; // cmp\n\treturn VertexOutput(vec4f(uv, 0.5h, 1.0), 0x1fu);\n}\n";
+		assert_eq!(token_at("wgsl", code, 0, "still"), Some(Token::Comment));
+		assert_eq!(token_at("wgsl", code, 1, "struct"), Some(Token::Keyword));
+		assert_eq!(token_at("wgsl", code, 1, "VertexOutput"), Some(Token::Type));
+		assert_eq!(token_at("wgsl", code, 1, "@builtin"), Some(Token::Keyword));
+		assert_eq!(token_at("wgsl", code, 1, "position"), None);
+		assert_eq!(token_at("wgsl", code, 1, "vec4f"), Some(Token::Type));
+		assert_eq!(token_at("wgsl", code, 2, "<"), Some(Token::Punctuation));
+		assert_eq!(token_at("wgsl", code, 2, "storage"), Some(Token::Keyword));
+		assert_eq!(token_at("wgsl", code, 2, "read_write"), Some(Token::Keyword));
+		assert_eq!(token_at("wgsl", code, 2, "array"), Some(Token::Type));
+		assert_eq!(token_at("wgsl", code, 2, "f32"), Some(Token::Keyword));
+		assert_eq!(token_at("wgsl", code, 2, "4>"), Some(Token::Number));
+		assert_eq!(token_at("wgsl", code, 3, "vs_main"), Some(Token::Function));
+		assert_eq!(token_at("wgsl", code, 3, "->"), Some(Token::Punctuation));
+		// A comparison opens no template list.
+		assert_eq!(token_at("wgsl", code, 4, "<"), Some(Token::Operator));
+		assert_eq!(token_at("wgsl", code, 4, "cmp"), Some(Token::Comment));
+		assert_eq!(token_at("wgsl", code, 5, "return"), Some(Token::Keyword));
+		assert_eq!(token_at("wgsl", code, 5, "0.5h"), Some(Token::Number));
+		assert_eq!(token_at("wgsl", code, 5, "0x1fu"), Some(Token::Number));
+	}
+
+	#[test]
+	fn hlsl_folds_into_tokens() {
+		let code = "#include \"common.hlsli\"\ncbuffer Frame : register(b0) { float4x4 ViewProj; \
+		            };\nTexture2D<float4> tex : register(t0);\n[numthreads(8, 8, 1)]\nvoid \
+		            main(uint3 id : SV_DispatchThreadID, linear float2 uv : TEXCOORD0) {\n\tfloat \
+		            sample = a < b ? c : d; /* end */\n\tresult[id.xy] = tex.SampleLevel(samp, \
+		            uv, 0) * 0.5f;\n}\n";
+		assert_eq!(token_at("hlsl", code, 0, "#include"), Some(Token::Keyword));
+		assert_eq!(token_at("hlsl", code, 0, "common"), Some(Token::String));
+		assert_eq!(token_at("hlsl", code, 1, "cbuffer"), Some(Token::Keyword));
+		assert_eq!(token_at("hlsl", code, 1, "Frame"), Some(Token::Type));
+		assert_eq!(token_at("hlsl", code, 1, "register"), Some(Token::Keyword));
+		assert_eq!(token_at("hlsl", code, 1, "float4x4"), Some(Token::Type));
+		assert_eq!(token_at("hlsl", code, 1, "ViewProj"), None);
+		assert_eq!(token_at("hlsl", code, 2, "Texture2D"), Some(Token::Type));
+		assert_eq!(token_at("hlsl", code, 2, "<"), Some(Token::Punctuation));
+		assert_eq!(token_at("hlsl", code, 3, "numthreads"), Some(Token::Keyword));
+		assert_eq!(token_at("hlsl", code, 3, "8"), Some(Token::Number));
+		assert_eq!(token_at("hlsl", code, 4, "main"), Some(Token::Function));
+		assert_eq!(token_at("hlsl", code, 4, "uint3"), Some(Token::Type));
+		assert_eq!(token_at("hlsl", code, 4, "SV_DispatchThreadID"), Some(Token::Keyword));
+		assert_eq!(token_at("hlsl", code, 4, "linear"), Some(Token::Keyword));
+		assert_eq!(token_at("hlsl", code, 4, "TEXCOORD0"), Some(Token::Keyword));
+		// Modifier words used as names, a comparison and a ternary's false
+		// branch stay ordinary code.
+		assert_eq!(token_at("hlsl", code, 5, "sample"), None);
+		assert_eq!(token_at("hlsl", code, 5, "<"), Some(Token::Operator));
+		assert_eq!(token_at("hlsl", code, 5, "d;"), None);
+		assert_eq!(token_at("hlsl", code, 5, "end"), Some(Token::Comment));
+		assert_eq!(token_at("hlsl", code, 6, "["), Some(Token::Punctuation));
+		assert_eq!(token_at("hlsl", code, 6, "SampleLevel"), Some(Token::Function));
+		assert_eq!(token_at("hlsl", code, 6, "0.5f"), Some(Token::Number));
+	}
+
+	#[test]
+	fn metal_folds_into_tokens() {
+		let code = "#include <metal_stdlib>\nusing namespace metal;\nstruct VertexOut { float4 \
+		            position [[position]]; half2 uv [[user(locn0)]]; };\nfragment half4 \
+		            frag(VertexOut in [[stage_in]], texture2d<half, access::sample> tex \
+		            [[texture(0)]], constant float &k [[buffer(1)]]) {\n\tchar c = 'x'; uint n = \
+		            1'000u;\n\treturn tex.sample(s, float2(in.uv)) * half(k > 0.5h);\n}\n";
+		assert_eq!(token_at("metal", code, 0, "#include"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 0, "metal_stdlib"), Some(Token::String));
+		assert_eq!(token_at("metal", code, 1, "namespace"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 2, "VertexOut"), Some(Token::Type));
+		assert_eq!(token_at("metal", code, 2, "float4"), Some(Token::Type));
+		assert_eq!(token_at("metal", code, 2, "position "), None);
+		assert_eq!(token_at("metal", code, 2, "[["), Some(Token::Punctuation));
+		assert_eq!(token_at("metal", code, 2, "position]]"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 2, "user"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 2, "locn0"), None);
+		assert_eq!(token_at("metal", code, 3, "fragment"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 3, "half4"), Some(Token::Type));
+		assert_eq!(token_at("metal", code, 3, "frag("), Some(Token::Function));
+		assert_eq!(token_at("metal", code, 3, "stage_in"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 3, "texture2d"), Some(Token::Type));
+		assert_eq!(token_at("metal", code, 3, "half,"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 3, "::"), Some(Token::Operator));
+		assert_eq!(token_at("metal", code, 3, "texture("), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 3, "constant"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 3, "buffer"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 4, "'x'"), Some(Token::String));
+		assert_eq!(token_at("metal", code, 4, "1'000u"), Some(Token::Number));
+		assert_eq!(token_at("metal", code, 5, "return"), Some(Token::Keyword));
+		assert_eq!(token_at("metal", code, 5, "sample"), Some(Token::Function));
+		assert_eq!(token_at("metal", code, 5, ">"), Some(Token::Operator));
+		assert_eq!(token_at("metal", code, 5, "0.5h"), Some(Token::Number));
 	}
 
 	/// With the JavaScript grammar, TS type annotations corrupted parser

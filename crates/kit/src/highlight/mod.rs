@@ -1,10 +1,11 @@
 //! Syntax highlighting for code views.
 //!
-//! Syntect's grammars (its defaults plus vendored Rust, TypeScript, TSX,
-//! Astro, Julia, Nix and Mermaid syntaxes; a vendored grammar overrides the
-//! default of the same name) run on the Oniguruma regex engine, with
-//! every scope folded into one of eleven [`Token`] categories styled by the
-//! `.tk-*` classes of kit's `highlight.css` (loaded by [`crate::install`]).
+//! Syntect's grammars (its defaults plus the `syntaxes/` kit vendors or
+//! writes itself, such as Rust, TypeScript, Astro, WGSL, HLSL and Metal; one
+//! there overrides the default of the same name) run on the Oniguruma regex
+//! engine, with every scope folded into one of eleven [`Token`] categories
+//! styled by the `.tk-*` classes of kit's `highlight.css` (loaded by
+//! [`crate::install`]).
 //! Oniguruma does not build for wasm32: there the engine is absent, [`fill`]
 //! leaves code plain and a [`Job`] publishes no spans (the same types, so
 //! every view compiles unchanged).
