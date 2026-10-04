@@ -177,6 +177,9 @@ pub struct Win {
 	min_size:     Size,
 	/// The toplevel configure waiting for its `xdg_surface.configure`.
 	pending:      Cell<(i32, i32, States)>,
+	/// The serial of the latest `xdg_surface.configure`, acknowledged and
+	/// applied once the events read with it are dispatched.
+	unacked:      Cell<Option<u32>>,
 	/// The first configure arrived: buffers may be attached.
 	configured:   Cell<bool>,
 	/// States in effect.
@@ -303,6 +306,7 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 		wanted: Cell::new(options.size),
 		min_size: options.min_size,
 		pending: Cell::new((0, 0, States::default())),
+		unacked: Cell::new(None),
 		configured: Cell::new(false),
 		states: Cell::new(States::default()),
 		decorated: Cell::new(false),
@@ -453,6 +457,7 @@ impl Win {
 		}
 		drop(self.client.borrow_mut().take());
 		self.queued.borrow_mut().clear();
+		self.unacked.set(None);
 		self.webviews.close_all();
 		if let Some(inhibitor) = self.inhibitor.borrow_mut().take() {
 			inhibitor.destroy();
@@ -496,9 +501,27 @@ impl Win {
 		self.pending.set((width, height, States::parse(states)));
 	}
 
-	/// `xdg_surface.configure` (acknowledged by the caller): applies the
-	/// size and states, delivering resizes and full-screen changes.
-	pub fn configure(&self) {
+	/// `xdg_surface.configure`: waits for [`Self::apply_configure`].
+	pub fn surface_configure(&self, serial: u32) {
+		self.unacked.set(Some(serial));
+	}
+
+	/// Acknowledges and applies the latest configure, if one arrived since
+	/// the last call. The loop calls it once the events read together are
+	/// dispatched: of the configures an interactive resize streams in
+	/// meanwhile, only the latest is rendered (xdg-shell lets a client skip
+	/// to it), so the window keeps up with the pointer instead of rendering
+	/// each intermediate size in turn.
+	pub fn apply_configure(&self) {
+		if let Some(serial) = self.unacked.take() {
+			self.xdg.ack_configure(serial);
+			self.configure();
+		}
+	}
+
+	/// Applies the acknowledged configure's size and states, delivering
+	/// resizes and full-screen changes.
+	fn configure(&self) {
 		let (width, height, states) = self.pending.get();
 		let was = self.states.replace(states);
 		let size = if width > 0 && height > 0 {

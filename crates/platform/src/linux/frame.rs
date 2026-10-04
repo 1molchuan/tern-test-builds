@@ -6,16 +6,24 @@
 //! corners are rounded by [`RADIUS`] (the app clips its content to them,
 //! `Host::window_radius`) and a drop shadow surrounds it: libadwaita's
 //! window shadow, lighter while the window is inactive, drawn on the CPU
-//! into shared-memory buffers on four subsurfaces placed below the window.
-//! The strips (top and bottom across the full width, left and right
-//! between them) keep the buffers proportional to the perimeter; they are
-//! redrawn only when the size, scale or activation changes. Their input
+//! into shared-memory buffers on eight subsurfaces placed below the window:
+//! a square strip at each corner and an edge strip along each side between
+//! them. The shadow is the same all along an edge, so an edge's buffer is
+//! one pixel long and `wp_viewport` stretches it: resizing the window only
+//! moves the strips and stretches the edges, as an interactive resize
+//! reconfigures it many times a second. The buffers are redrawn when the
+//! scale or activation changes, the corners also while the window is too
+//! small for the full radius, and the edges on every resize without
+//! `wp_viewporter` (one line across them computed, then tiled). The input
 //! regions are GTK's resize handles: a [`HANDLE`]-wide band outside the
 //! edges whose ends ([`CORNER`] along each edge) resize diagonally. The
 //! shadow lies outside the window geometry (`xdg_surface.set_window_geometry`
 //! covers the content only), so the compositor snaps and tiles the content.
 
-use std::cell::{Cell, RefCell};
+use std::{
+	cell::{Cell, RefCell},
+	iter,
+};
 
 use stencil_color::Rgba8;
 use wayland_client::{
@@ -76,7 +84,14 @@ pub struct StripOf {
 	pub strip:  usize,
 }
 
-/// What the frame shows: redrawn when it changes.
+/// Number of strips: the corners (top left, top right, bottom left, bottom
+/// right), then the edges (top, bottom, left, right).
+const STRIPS: usize = 8;
+/// Index of the first edge strip.
+const EDGES: usize = 4;
+
+/// What the frame shows: the strips follow it when it changes, redrawn
+/// when their [`Paint`] or buffer size does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
 	/// Content size in whole points.
@@ -89,25 +104,73 @@ pub struct Look {
 	pub resizable: bool,
 }
 
+/// What the strips' pixels depend on besides their buffer size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Paint {
+	/// Device pixels per point of the buffers (whole without
+	/// `wp_viewporter`).
+	scale:   f64,
+	/// The window is active (the darker shadow).
+	active:  bool,
+	/// The content size while it limits the corner radius (`None`: the full
+	/// [`RADIUS`], with which the corners look the same at every size).
+	limited: Option<(i32, i32)>,
+}
+
+impl Paint {
+	/// The paint of `look`, its scale whole unless `stretch` (buffers are
+	/// scaled by `wp_viewport`).
+	fn of(look: Look, stretch: bool) -> Self {
+		let (width, height) = look.size;
+		Self {
+			scale:   if stretch {
+				look.scale
+			} else {
+				look.scale.round().max(1.0)
+			},
+			active:  look.active,
+			limited: (corner_radius(width, height) < RADIUS).then_some(look.size),
+		}
+	}
+}
+
+/// A strip's attached buffer: the compositor may read it until replaced.
+struct Attached {
+	/// The buffer.
+	buffer: WlBuffer,
+	/// Its size in pixels.
+	pixels: (u32, u32),
+}
+
 /// One subsurface of the frame.
 struct Strip {
 	/// Its surface.
 	surface:    WlSurface,
 	/// Its role, below the window.
 	subsurface: WlSubsurface,
-	/// Buffer-to-surface scaling for fractional scales.
+	/// Buffer-to-surface scaling: fractional scales and stretched edges.
 	viewport:   Option<WpViewport>,
+	/// The buffer attached (`None`: hidden).
+	attached:   RefCell<Option<Attached>>,
+}
+
+impl Strip {
+	/// Hides the strip (with the window's next commit) and frees its buffer.
+	fn detach(&self) {
+		if let Some(old) = self.attached.borrow_mut().take() {
+			self.surface.attach(None, 0, 0);
+			self.surface.commit();
+			old.buffer.destroy();
+		}
+	}
 }
 
 /// The shadow and resize handles around a client-decorated window.
 pub struct Frame {
-	/// Top, bottom, left and right.
-	strips:  [Strip; 4],
-	/// The buffers attached, one per strip (the compositor may read them
-	/// until replaced).
-	buffers: RefCell<[Option<WlBuffer>; 4]>,
-	/// What was drawn last (`None`: hidden).
-	drawn:   Cell<Option<Look>>,
+	/// The corners, then the edges (see [`STRIPS`]).
+	strips: [Strip; STRIPS],
+	/// What the strips show (`None`: hidden).
+	drawn:  Cell<Option<Look>>,
 }
 
 impl Frame {
@@ -128,65 +191,90 @@ impl Frame {
 				.viewporter
 				.as_ref()
 				.map(|viewporter| viewporter.get_viewport(&surface, qh, ()));
-			Strip { surface, subsurface, viewport }
+			Strip { surface, subsurface, viewport, attached: RefCell::new(None) }
 		});
-		Some(Self { strips, buffers: RefCell::new([None, None, None, None]), drawn: Cell::new(None) })
+		Some(Self { strips, drawn: Cell::new(None) })
 	}
 
 	/// Shows the frame as `look`, or hides it (`None`). Returns whether
 	/// anything changed; the change applies with the window's next commit
-	/// (the strips are synchronized subsurfaces).
+	/// (the strips are synchronized subsurfaces). A resize moves the strips
+	/// and stretches the edges; buffers are drawn only for a new [`Paint`]
+	/// or buffer size.
 	pub fn sync(&self, shared: &Shared, look: Option<Look>) -> bool {
-		if self.drawn.replace(look) == look {
+		let old = self.drawn.replace(look);
+		if old == look {
 			return false;
 		}
-		let mut buffers = self.buffers.borrow_mut();
 		let Some(look) = look else {
-			for (strip, buffer) in self.strips.iter().zip(buffers.iter_mut()) {
-				strip.surface.attach(None, 0, 0);
-				strip.surface.commit();
-				if let Some(buffer) = buffer.take() {
-					buffer.destroy();
-				}
+			for strip in &self.strips {
+				strip.detach();
 			}
 			return true;
 		};
+		let stretch = shared.globals.viewporter.is_some();
+		let paint = Paint::of(look, stretch);
+		let repaint = old.is_none_or(|old| Paint::of(old, stretch) != paint);
+		let handles_changed = old.is_none_or(|old| old.resizable != look.resizable);
 		let (width, height) = look.size;
-		let rects = strips(width, height);
-		for ((strip, buffer), (index, rect)) in self
-			.strips
-			.iter()
-			.zip(buffers.iter_mut())
-			.zip(rects.into_iter().enumerate())
-		{
+		let was = old.map(|old| strips(old.size.0, old.size.1));
+		for (index, (strip, rect)) in self.strips.iter().zip(strips(width, height)).enumerate() {
 			let [x, y, w, h] = rect;
-			let drawn = (w > 0 && h > 0).then(|| draw(shared, look, rect)).flatten();
-			let Some((new, px)) = drawn else {
-				strip.surface.attach(None, 0, 0);
-				strip.surface.commit();
-				if let Some(old) = buffer.take() {
-					old.destroy();
-				}
+			if w <= 0 || h <= 0 {
+				strip.detach();
 				continue;
+			}
+			let shown = strip.attached.borrow().as_ref().map(|a| a.pixels);
+			// Where the strip was, if it showed.
+			let before = was.filter(|_| shown.is_some()).map(|was| was[index]);
+			let full = (pixels(w, paint.scale), pixels(h, paint.scale));
+			// The pixels whose shadow is computed: an edge's is the same all
+			// along it, so one line across it.
+			let line = if index < EDGES {
+				full
+			} else if index < EDGES + 2 {
+				(1, full.1)
+			} else {
+				(full.0, 1)
 			};
-			strip.subsurface.set_position(x, y);
-			match &strip.viewport {
-				Some(viewport) => viewport.set_destination(w, h),
-				None => strip
+			let size = if stretch { line } else { full };
+			let moved = before.is_none_or(|[bx, by, ..]| (bx, by) != (x, y));
+			let reshaped = before.is_none_or(|[.., bw, bh]| (bw, bh) != (w, h));
+			let redraw = repaint || shown != Some(size);
+			if moved {
+				strip.subsurface.set_position(x, y);
+			}
+			if redraw {
+				let Some(buffer) = draw(shared, look.size, paint, rect, line, size) else {
+					strip.detach();
+					continue;
+				};
+				if strip.viewport.is_none() {
+					strip.surface.set_buffer_scale(paint.scale as i32);
+				}
+				strip.surface.attach(Some(&buffer), 0, 0);
+				strip
 					.surface
-					.set_buffer_scale(look.scale.round().max(1.0) as i32),
+					.damage_buffer(0, 0, size.0 as i32, size.1 as i32);
+				let new = Attached { buffer, pixels: size };
+				if let Some(old) = strip.attached.borrow_mut().replace(new) {
+					old.buffer.destroy();
+				}
 			}
-			strip.surface.attach(Some(&new), 0, 0);
-			strip.surface.damage_buffer(0, 0, px.0, px.1);
-			let region = shared.globals.compositor.create_region(&shared.qh, ());
-			if look.resizable {
-				handles(&region, index, width, height, [x, y]);
+			if reshaped && let Some(viewport) = &strip.viewport {
+				viewport.set_destination(w, h);
 			}
-			strip.surface.set_input_region(Some(&region));
-			region.destroy();
-			strip.surface.commit();
-			if let Some(old) = buffer.replace(new) {
-				old.destroy();
+			let rehandled = redraw || moved || reshaped || handles_changed;
+			if rehandled {
+				let region = shared.globals.compositor.create_region(&shared.qh, ());
+				if look.resizable {
+					handles(&region, rect, width, height);
+				}
+				strip.surface.set_input_region(Some(&region));
+				region.destroy();
+			}
+			if redraw || rehandled {
+				strip.surface.commit();
 			}
 		}
 		true
@@ -202,12 +290,10 @@ impl Frame {
 
 	/// Destroys the strips (before the window's surface).
 	pub fn destroy(&self) {
-		for buffer in self.buffers.borrow_mut().iter_mut() {
-			if let Some(buffer) = buffer.take() {
-				buffer.destroy();
-			}
-		}
 		for strip in &self.strips {
+			if let Some(old) = strip.attached.borrow_mut().take() {
+				old.buffer.destroy();
+			}
 			if let Some(viewport) = &strip.viewport {
 				viewport.destroy();
 			}
@@ -218,18 +304,31 @@ impl Frame {
 }
 
 /// The strips' rects `[x, y, width, height]` around a `width` × `height`
-/// window (points, relative to its content): top and bottom span the
-/// shadow's full width and reach into the rounded corners, left and right
-/// fill between them.
-fn strips(width: i32, height: i32) -> [[i32; 4]; 4] {
+/// window (points, relative to its content), in [`STRIPS`] order: the
+/// corners reach into the window by the corner radius (the rounding shows
+/// the shadow), the edges lie outside between them.
+fn strips(width: i32, height: i32) -> [[i32; 4]; STRIPS] {
 	let r = corner_radius(width, height).ceil() as i32;
-	let side = (height - 2 * r).max(0);
+	// Where the right and bottom corners start: past the left and top ones
+	// on a window narrower than two radii, so the corners never overlap.
+	let (right, bottom) = ((width - r).max(r), (height - r).max(r));
+	let (far_w, far_h) = (width + EXTENT - right, height + EXTENT - bottom);
+	let near = EXTENT + r;
 	[
-		[-EXTENT, -EXTENT, width + 2 * EXTENT, EXTENT + r],
-		[-EXTENT, height - r, width + 2 * EXTENT, EXTENT + r],
-		[-EXTENT, r, EXTENT, side],
-		[width, r, EXTENT, side],
+		[-EXTENT, -EXTENT, near, near],
+		[right, -EXTENT, far_w, near],
+		[-EXTENT, bottom, near, far_h],
+		[right, bottom, far_w, far_h],
+		[r, -EXTENT, right - r, EXTENT],
+		[r, height, right - r, EXTENT],
+		[-EXTENT, r, EXTENT, bottom - r],
+		[width, r, EXTENT, bottom - r],
 	]
+}
+
+/// Device pixels across `points` at `scale`.
+fn pixels(points: i32, scale: f64) -> u32 {
+	(f64::from(points) * scale).ceil() as u32
 }
 
 /// [`RADIUS`], limited to half the window's smaller side.
@@ -237,12 +336,11 @@ fn corner_radius(width: i32, height: i32) -> f64 {
 	RADIUS.min(f64::from(width.min(height).max(0)) / 2.0)
 }
 
-/// Adds strip `index`'s share of the resize handles to `region`: the band
-/// [`HANDLE`] wide around the window, less the window, in the strip's
-/// coordinates (the strip at `origin`).
-fn handles(region: &WlRegion, index: usize, width: i32, height: i32, [x, y]: [i32; 2]) {
+/// Adds the share of the resize handles of the strip at `rect` to
+/// `region`: the band [`HANDLE`] wide around the `width` × `height`
+/// window, less the window, in the strip's coordinates.
+fn handles(region: &WlRegion, [x, y, w, h]: [i32; 4], width: i32, height: i32) {
 	let band = HANDLE as i32;
-	let [_, _, w, h] = strips(width, height)[index];
 	let (left, top) = ((-band).max(x), (-band).max(y));
 	let (right, bottom) = ((width + band).min(x + w), (height + band).min(y + h));
 	if right <= left || bottom <= top {
@@ -252,21 +350,35 @@ fn handles(region: &WlRegion, index: usize, width: i32, height: i32, [x, y]: [i3
 	region.subtract(-x, -y, width, height);
 }
 
-/// Strip `rect` of the frame drawn for `look` into a new buffer, with its
-/// size in pixels; `None` when the buffer cannot be made.
-fn draw(shared: &Shared, look: Look, rect: [i32; 4]) -> Option<(WlBuffer, (i32, i32))> {
-	let [x, y, w, h] = rect;
-	let scale = if shared.globals.viewporter.is_some() {
-		look.scale
+/// The strip at `rect` around a window of `content` size drawn for `paint`
+/// into a new buffer of `size` pixels: the shadow computed at the centers
+/// of `line` pixels across the rect, `size` itself or one line of an edge
+/// tiled along it. `None` when the buffer cannot be made.
+fn draw(
+	shared: &Shared,
+	content: (i32, i32),
+	paint: Paint,
+	rect: [i32; 4],
+	line: (u32, u32),
+	size: (u32, u32),
+) -> Option<WlBuffer> {
+	let pixels = shade(content, paint, rect, line);
+	if line == size {
+		shared.shm_buffer(size.0, size.1, &pixels)
 	} else {
-		look.scale.round().max(1.0)
-	};
-	let (pw, ph) = ((f64::from(w) * scale).ceil() as u32, (f64::from(h) * scale).ceil() as u32);
+		shared.shm_buffer(size.0, size.1, &tile(&pixels, line, size))
+	}
+}
+
+/// The shadow around a window of `content` size drawn for `paint` at the
+/// centers of `pw` × `ph` pixels spread over `rect` (points).
+fn shade(content: (i32, i32), paint: Paint, rect: [i32; 4], (pw, ph): (u32, u32)) -> Vec<Rgba8> {
+	let [x, y, w, h] = rect;
 	let (sx, sy) = (f64::from(w) / f64::from(pw), f64::from(h) / f64::from(ph));
-	let (width, height) = (f64::from(look.size.0), f64::from(look.size.1));
-	let radius = corner_radius(look.size.0, look.size.1);
-	let layers: &[Layer] = if look.active { &ACTIVE } else { &BACKDROP };
-	let pixel = sx.max(sy);
+	let (width, height) = (f64::from(content.0), f64::from(content.1));
+	let radius = corner_radius(content.0, content.1);
+	let layers: &[Layer] = if paint.active { &ACTIVE } else { &BACKDROP };
+	let pixel = paint.scale.recip();
 	let mut pixels = Vec::with_capacity(pw as usize * ph as usize);
 	for row in 0..ph {
 		let py = f64::from(y) + (f64::from(row) + 0.5) * sy;
@@ -277,8 +389,23 @@ fn draw(shared: &Shared, look: Look, rect: [i32; 4]) -> Option<(WlBuffer, (i32, 
 			pixels.push(Rgba8([0, 0, 0, (alpha * 255.0).round() as u8]));
 		}
 	}
-	let buffer = shared.shm_buffer(pw, ph, &pixels)?;
-	Some((buffer, (pw as i32, ph as i32)))
+	pixels
+}
+
+/// `line` (one row or column of `lw` × `lh` pixels) repeated to fill
+/// `width` × `height`: a row down, a column's pixels across.
+fn tile(line: &[Rgba8], (lw, lh): (u32, u32), (width, height): (u32, u32)) -> Vec<Rgba8> {
+	let mut pixels = Vec::with_capacity(width as usize * height as usize);
+	if lw == width && lh == 1 {
+		for _ in 0..height {
+			pixels.extend_from_slice(line);
+		}
+	} else {
+		for &pixel in line {
+			pixels.extend(iter::repeat_n(pixel, width as usize));
+		}
+	}
+	pixels
 }
 
 /// Signed distance from `p` to the `width` × `height` rect at the origin
@@ -456,6 +583,57 @@ mod tests {
 		assert!(near > 0.1 && near < 0.35, "{near}");
 		assert!(far < 0.01, "{far}");
 		assert!(shadow(&BACKDROP, 4.0, 1.0) < shadow(&ACTIVE, 4.0, 1.0), "inactive is lighter");
+	}
+
+	#[test]
+	fn strips_cover_the_shadow_once() {
+		for (width, height) in [(800, 600), (31, 29), (20, 40), (29, 29), (1, 1)] {
+			let rects = strips(width, height);
+			let r = corner_radius(width, height).ceil() as i32;
+			for y in -EXTENT..height + EXTENT {
+				for x in -EXTENT..width + EXTENT {
+					let covering = rects
+						.iter()
+						.filter(|&&[rx, ry, rw, rh]| x >= rx && x < rx + rw && y >= ry && y < ry + rh)
+						.count();
+					let inside = x >= 0 && y >= 0 && x < width && y < height;
+					let in_corner = (x < r || x >= width - r) && (y < r || y >= height - r);
+					let wanted = usize::from(!inside || in_corner);
+					assert_eq!(covering, wanted, "({x}, {y}) of {width}x{height}");
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn a_stretched_edge_shows_the_full_shadow() {
+		let size = (800, 600);
+		for scale in [1.0, 1.25, 2.0] {
+			let paint = Paint { scale, active: true, limited: None };
+			for (index, rect) in strips(size.0, size.1).into_iter().enumerate().skip(EDGES) {
+				let full = (pixels(rect[2], scale), pixels(rect[3], scale));
+				let line = if index < EDGES + 2 {
+					(1, full.1)
+				} else {
+					(full.0, 1)
+				};
+				let tiled = tile(&shade(size, paint, rect, line), line, full);
+				assert!(tiled == shade(size, paint, rect, full), "edge {index} at {scale}");
+			}
+		}
+	}
+
+	#[test]
+	fn corners_look_the_same_at_every_size() {
+		let paint = Paint { scale: 1.5, active: false, limited: None };
+		let (small, large) = (strips(400, 300), strips(1280, 900));
+		for corner in 0..EDGES {
+			let dims = (pixels(small[corner][2], 1.5), pixels(small[corner][3], 1.5));
+			let a = shade((400, 300), paint, small[corner], dims);
+			let b = shade((1280, 900), paint, large[corner], dims);
+			let off = a.iter().zip(&b).map(|(a, b)| a.0[3].abs_diff(b.0[3])).max();
+			assert!(off <= Some(1), "corner {corner} differs by {off:?}");
+		}
 	}
 
 	#[test]

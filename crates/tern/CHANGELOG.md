@@ -14,6 +14,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Removed complex pane seam animation and associated CSS/test artifacts
 
+### Fixed
+
+- Resizing a window by dragging its edge or corner on Linux keeps up with the pointer instead of lagging behind it
+
 ## 0.4.2
 
 ### Added

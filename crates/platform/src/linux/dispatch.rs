@@ -397,17 +397,16 @@ impl Dispatch<WlCallback, u64> for State {
 impl Dispatch<XdgSurface, u64> for State {
 	fn event(
 		state: &mut Self,
-		xdg: &XdgSurface,
+		_: &XdgSurface,
 		event: xdg_surface::Event,
 		&id: &u64,
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
-		if let xdg_surface::Event::Configure { serial } = event {
-			xdg.ack_configure(serial);
-			if let Some(win) = state.window(id) {
-				win.configure();
-			}
+		if let xdg_surface::Event::Configure { serial } = event
+			&& let Some(win) = state.window(id)
+		{
+			win.surface_configure(serial);
 		}
 	}
 }

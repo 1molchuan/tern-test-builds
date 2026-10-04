@@ -674,6 +674,9 @@ impl Shared {
 			if let Err(err) = queue.dispatch_pending(state) {
 				fail(&format!("Wayland dispatch failed: {err}"));
 			}
+			for win in self.all_windows() {
+				win.apply_configure();
+			}
 			self.service();
 			drop(span);
 			if self.windows.borrow().is_empty() || self.quitting.get() {
