@@ -119,6 +119,10 @@ pub enum PseudoClass {
 	Root,
 	/// `:empty`: no child elements or text (generated content does not count).
 	Empty,
+	/// `:checked`: the element carries a `checked` attribute.
+	Checked,
+	/// `:disabled`: the element carries a `disabled` attribute.
+	Disabled,
 	/// `:not(<compound>#)`.
 	Not(Vec<Compound>),
 	/// `:is(<compound>#)`: any of the listed compounds.
@@ -605,6 +609,8 @@ fn compound(
 							"last-of-type" => PseudoClass::NthLastOfType(Nth::FIRST),
 							"root" => PseudoClass::Root,
 							"empty" => PseudoClass::Empty,
+							"checked" => PseudoClass::Checked,
+							"disabled" => PseudoClass::Disabled,
 							_ => return invalid(format!("unsupported pseudo-class `:{lower}`")),
 						});
 					},
