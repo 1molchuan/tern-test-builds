@@ -552,11 +552,11 @@ fn titlebar_views(window: &NSWindow) -> Vec<Retained<NSView>> {
 	views
 }
 
-/// Places the traffic lights: the titlebar container becomes `height` tall
-/// at the top of the window, the buttons are vertically centered in it and
-/// the close button's left edge sits at `x`, keeping the native spacing
-/// (measured once into `metrics`). Skipped in full screen, where AppKit owns
-/// the buttons.
+/// Places the traffic lights: the titlebar container becomes `height`
+/// (rounded to whole points) tall at the top of the window, the buttons are
+/// vertically centered in it and the close button's left edge sits at `x`,
+/// keeping the native spacing (measured once into `metrics`). Skipped in
+/// full screen, where AppKit owns the buttons.
 pub fn layout_traffic_lights(
 	window: &NSWindow,
 	height: f64,
@@ -586,6 +586,10 @@ pub fn layout_traffic_lights(
 			measured
 		})
 		.stride;
+	// A fractional height (a topbar scaled by the app's zoom) would put the
+	// container, and the buttons in it, between pixels: AppKit resamples
+	// them, blurry. Whole points sit on the pixel grid at every scale.
+	let height = height.round();
 	let window_height = window.frame().size.height;
 	let mut frame = container.frame();
 	if frame.size.height != height || frame.origin.y != window_height - height {

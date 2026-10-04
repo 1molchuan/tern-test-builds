@@ -28,6 +28,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Fixed an omp chat jumping between two scroll positions while a reply with a table or a long list streams in: the wheel no longer fights you when you scroll up, and no large blank gap opens after the last block at the live end
 - Fixed copy buttons in omp's sheets
+- Fixed blurry traffic lights on macOS at font sizes other than the default, most visibly on non-Retina displays
 
 ## 0.4.1
 
