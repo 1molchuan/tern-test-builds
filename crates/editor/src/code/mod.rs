@@ -40,6 +40,16 @@
 //! that of the window's viewport, so a long one in a scrolling page places
 //! what can show.
 //!
+//! **Carets.** The host's [`CursorStyle`] ([`CodeView::set_cursor`]) shapes
+//! every caret (the editor's own 2 px bar by default; a translucent block
+//! over the cell, or an underline) and blinks it on the terminal's period,
+//! switching or fading, or holds it steady. The primary caret glides to
+//! each new place and leaves `stencil_kit::caret`'s trails and pulses
+//! behind it while the view has focus and motion is not reduced: a
+//! [`caret::Motion`] fed its box in text px (x from column 0, y from a
+//! visual row re-based near the caret, so scrolling moves nothing and
+//! `f32` stays exact), drawn by the painter under the carets.
+//!
 //! **Motion and `PiP`.** While an ancestor has `.pip-moving` the view defers
 //! wrap re-measurement and pauses highlighting (results queue); under
 //! `.pip-glance` it hides the gutter. A wrap width change applies only once
@@ -60,7 +70,10 @@ mod wrap;
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use smallvec::SmallVec;
-use stencil_kit::highlight::{Exact, Grammar, Lines, Run, Token, Tracker};
+use stencil_kit::{
+	caret::{self, CursorStyle},
+	highlight::{Exact, Grammar, Lines, Run, Token, Tracker},
+};
 use stencil_textbuf::{
 	ChangeSet, EditKind, Rope, Selection, Selections, Transaction,
 	encoding::{Eol, Indent},
@@ -96,8 +109,6 @@ use crate::{
 const PROBE: usize = 64;
 /// Smallest and largest font sizes (px).
 pub const FONT_RANGE: (u16, u16) = (8, 32);
-/// Caret blink half-period (ms), the terminal's.
-const BLINK_MS: f64 = 530.0;
 /// How long a new box size must hold before lines re-wrap (ms).
 pub const SETTLE_MS: f64 = 120.0;
 /// How long the scrollbar stays after the last scroll (ms).
@@ -385,6 +396,19 @@ pub struct CodeView {
 	window:          bool,
 	/// When the blink phase started (ms).
 	epoch:           f64,
+	/// The host's caret style ([`CodeView::set_cursor`]).
+	cursor:          CursorStyle,
+	/// Where the primary caret shows mid-glide and the boxes its effects
+	/// run between, in text px from visual row `travel_row`'s top (x from
+	/// column 0, before horizontal scroll).
+	travel:          caret::Motion,
+	/// The visual row `travel`'s y counts from: re-based near the caret, so
+	/// its boxes stay exact in `f32` however far down the text it is.
+	travel_row:      u64,
+	/// The primary caret's head when `travel` was last fed: its box changing
+	/// under the same head is a re-measure (font, wrap, line height), which
+	/// jumps.
+	travel_head:     Option<usize>,
 	/// A mouse selection in progress.
 	drag:            Option<Drag>,
 	/// The selections the last ⌘D / ⌥⌘D left, and whether its run started
@@ -521,6 +545,10 @@ impl CodeView {
 			focused: false,
 			window: true,
 			epoch: 0.0,
+			cursor: CursorStyle::PLAIN,
+			travel: caret::Motion::default(),
+			travel_row: 0,
+			travel_head: None,
 			drag: None,
 			word_find: None,
 			find,
@@ -1157,6 +1185,19 @@ impl CodeView {
 		self.epoch = ui.now;
 	}
 
+	/// Sets the host's caret style: its shape, blink, glide and the trails
+	/// and pulses the primary caret leaves (focused, motion not reduced).
+	pub fn set_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, style: CursorStyle) {
+		if style != self.cursor {
+			self.cursor = style;
+			self.frame.borrow_mut().shape = style.shape;
+			ui.mark_paint(self.text_el);
+			// The next tick re-blinks and re-places the caret.
+			let now = ui.now;
+			ui.wake_at(now);
+		}
+	}
+
 	/// Sets the font size (the shared terminal size); the cell is
 	/// re-measured on the next tick.
 	pub fn set_font<A: 'static>(&mut self, ui: &mut Ui<A>, px: u16) {
@@ -1601,6 +1642,7 @@ impl CodeView {
 		}
 		self.want_highlight(doc);
 		self.blink(ui, now);
+		self.step_caret(ui, now);
 		if self.bar_until > 0.0 && now >= self.bar_until && self.grab.is_none() {
 			self.bar_until = 0.0;
 			ui.remove_class(self.bar_el, "on");
@@ -2522,17 +2564,83 @@ impl CodeView {
 	}
 
 	/// Blinks the carets: solid right after a keystroke, then on the
-	/// terminal's period while focused; steady under reduced motion.
+	/// terminal's period while focused, switching or fading as the caret
+	/// style says; steady under reduced motion or a style that does not
+	/// blink.
 	fn blink<A: 'static>(&self, ui: &mut Ui<A>, now: f64) {
-		let phases = ((now - self.epoch).max(0.0) / BLINK_MS).floor();
-		let off = self.focused && !ui.reduced_motion && phases as u64 % 2 == 1;
+		let live = self.focused && !ui.reduced_motion;
+		let (hidden, wake) = crate::cursor::blink(self.cursor, live, self.epoch, now);
 		let mut frame = self.frame.borrow_mut();
-		if frame.blink_off != off {
-			frame.blink_off = off;
+		if frame.blink != hidden {
+			frame.blink = hidden;
 			ui.mark_paint(self.text_el);
 		}
-		if self.focused && !ui.reduced_motion {
-			ui.wake_at(phases.mul_add(BLINK_MS, self.epoch) + BLINK_MS);
+		if let Some(at) = wake {
+			ui.wake_at(at);
+		}
+	}
+
+	/// A frame of the primary caret's glide and of its trails and pulses
+	/// (focused, motion not reduced): feeds [`caret::Motion`] the caret's
+	/// box as laid out, hands the painter the box it shows at mid-glide and
+	/// the effects' shapes, and asks for the next frame while either goes
+	/// on.
+	fn step_caret<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+		/// Rows the caret may be from `travel_row` before it is re-based.
+		const REBASE_ROWS: u64 = 4096;
+		let Some(m) = self.metrics else {
+			return;
+		};
+		let style = if self.focused && !ui.reduced_motion {
+			self.cursor
+		} else {
+			self.cursor.still()
+		};
+		let animated = style.glide_ms > 0 || style.effects();
+		let head = self.sels.primary().head;
+		let mut frame = self.frame.borrow_mut();
+		let primary = frame.carets.first().copied();
+		if let Some(c) = primary {
+			if c.row.abs_diff(self.travel_row) > REBASE_ROWS {
+				let dy = (self.travel_row as f64 - c.row as f64) * f64::from(m.h);
+				self.travel.shift(dy as f32);
+				self.travel_row = c.row;
+			}
+			let y = (c.row as f64 - self.travel_row as f64) * f64::from(m.h);
+			let cell = gfx::Rect::new(c.col as f32 * m.w, y as f32, m.w, m.h);
+			let to = crate::cursor::shaped(self.cursor.shape, cell);
+			// The box lands a layout after the selection moved: compare the
+			// head when it does. A new box under the same head (font, wrap,
+			// focus) is the caret measured anew.
+			if self.travel.target() != Some(to) {
+				let moved = self.travel_head.replace(head) != Some(head);
+				if animated && moved {
+					self.travel.moved(to, now);
+				} else {
+					self.travel.jump(to);
+				}
+			}
+		} else {
+			self.travel.hide();
+		}
+		let drew = frame.glide.is_some() || !frame.fx.is_empty();
+		frame.glide = None;
+		if let (Some(c), Some(to)) = (primary, self.travel.target())
+			&& self.travel.gliding()
+		{
+			let at = self.travel.place(to, now, style.glide_ms);
+			if at != to {
+				frame.glide = Some((c, at));
+			}
+		}
+		self.travel.effects(now, style, m.h, &mut frame.fx);
+		frame.fx_row = self.travel_row;
+		let draws = frame.glide.is_some() || !frame.fx.is_empty();
+		if drew || draws {
+			ui.mark_paint(self.text_el);
+		}
+		if self.travel.gliding() || draws {
+			ui.wake_at(now);
 		}
 	}
 

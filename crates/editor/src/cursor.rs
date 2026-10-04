@@ -1,0 +1,105 @@
+//! What the host's [`CursorStyle`] ([`crate::Prefs::cursor`]) makes of the
+//! editors' painted carets, shared by the code view and the Markdown
+//! editor: the box a shape takes of a caret's cell ([`shaped`]), how
+//! opaque it fills it ([`fill_alpha`]) and how far its blink has hidden it
+//! ([`blink`]). Glides, trails and pulses are `stencil_kit::caret`'s
+//! [`stencil_kit::caret::Motion`], kept by each view for its primary caret.
+
+use stencil_kit::caret::{CaretShape, CursorStyle};
+use stencil_ui::gfx::Rect;
+
+/// A bar's width and an underline's height (px).
+pub const THIN: f32 = 2.0;
+/// Caret blink half-period (ms), the terminal's.
+pub const BLINK_MS: f64 = 530.0;
+/// How long a smooth blink fades the caret out (ms), the terminal's.
+const FADE_OUT_MS: f64 = 250.0;
+/// How long a smooth blink fades it back in (ms), the terminal's.
+const FADE_IN_MS: f64 = 100.0;
+/// A block's opacity: the character under it shows through.
+const BLOCK_ALPHA: f32 = 0.5;
+
+/// The box a caret of `shape` takes of `cell` (the character after it, at
+/// its left edge): the editors' own [`THIN`] beam centered on that edge
+/// for `None` and [`CaretShape::Bar`], the whole cell for a block, a
+/// [`THIN`] line along its bottom for an underline.
+pub fn shaped(shape: Option<CaretShape>, cell: Rect) -> Rect {
+	match shape {
+		None | Some(CaretShape::Bar) => Rect::new(cell.x - THIN * 0.5, cell.y, THIN, cell.h),
+		Some(shape) => shape.of(cell, THIN),
+	}
+}
+
+/// The opacity a focused caret of `shape` fills its box with.
+pub fn fill_alpha(shape: Option<CaretShape>) -> f32 {
+	if shape == Some(CaretShape::Block) {
+		BLOCK_ALPHA
+	} else {
+		1.0
+	}
+}
+
+/// How far `style`'s blink has hidden a caret at `now` (0 shown, 1 hidden)
+/// whose blink started at `epoch`, and when it next changes (`now` while a
+/// smooth blink fades). It shows steady unless `live` (focused, motion not
+/// reduced) and `style` blinks; switching, it is shown for a phase, hidden
+/// for the next; fading, each off phase fades it out and each later on
+/// phase back in, as the terminal's cursor does.
+pub fn blink(style: CursorStyle, live: bool, epoch: f64, now: f64) -> (f32, Option<f64>) {
+	if !live || !style.blink {
+		return (0.0, None);
+	}
+	let phases = ((now - epoch).max(0.0) / BLINK_MS).floor();
+	let start = phases.mul_add(BLINK_MS, epoch);
+	let end = start + BLINK_MS;
+	let off = phases as u64 % 2 == 1;
+	if !style.smooth_blink {
+		return (if off { 1.0 } else { 0.0 }, Some(end));
+	}
+	// Right after a keystroke (phase 0) it is simply shown.
+	let ramp = if off {
+		FADE_OUT_MS
+	} else if phases > 0.0 {
+		FADE_IN_MS
+	} else {
+		0.0
+	};
+	let t = if ramp > 0.0 {
+		((now - start).max(0.0) / ramp).min(1.0)
+	} else {
+		1.0
+	};
+	let eased = t * t * 2.0f64.mul_add(-t, 3.0);
+	let hidden = if off { eased } else { 1.0 - eased };
+	(hidden as f32, Some(if t < 1.0 { now } else { end }))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn shapes_take_the_cell_the_editor_bar_straddles_its_edge() {
+		let cell = Rect::new(10.0, 20.0, 8.0, 16.0);
+		assert_eq!(shaped(None, cell), Rect::new(9.0, 20.0, THIN, 16.0));
+		assert_eq!(shaped(Some(CaretShape::Bar), cell), shaped(None, cell));
+		assert_eq!(shaped(Some(CaretShape::Block), cell), cell);
+		assert_eq!(shaped(Some(CaretShape::Underline), cell), Rect::new(10.0, 34.0, 8.0, THIN));
+	}
+
+	#[test]
+	fn blinks_switch_or_fade_and_hold_steady_when_off_or_still() {
+		let plain = CursorStyle::PLAIN;
+		assert_eq!(blink(plain, true, 0.0, 100.0), (0.0, Some(BLINK_MS)));
+		assert_eq!(blink(plain, true, 0.0, 600.0), (1.0, Some(2.0 * BLINK_MS)));
+		assert_eq!(blink(plain, false, 0.0, 600.0), (0.0, None));
+		let steady = CursorStyle { blink: false, ..plain };
+		assert_eq!(blink(steady, true, 0.0, 600.0), (0.0, None));
+		let fade = CursorStyle { smooth_blink: true, ..plain };
+		let (mid, wake) = blink(fade, true, 0.0, BLINK_MS + FADE_OUT_MS * 0.5);
+		assert!((mid - 0.5).abs() < 1e-6 && wake == Some(BLINK_MS + FADE_OUT_MS * 0.5));
+		assert_eq!(blink(fade, true, 0.0, BLINK_MS + 300.0), (1.0, Some(2.0 * BLINK_MS)));
+		assert_eq!(blink(fade, true, 0.0, 2.0 * BLINK_MS + 200.0), (0.0, Some(3.0 * BLINK_MS)));
+		assert_eq!(blink(fade, true, 0.0, 10.0), (0.0, Some(BLINK_MS)));
+	}
+}

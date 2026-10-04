@@ -1,7 +1,9 @@
 //! The code painter: one painted element draws the visible rows of a
 //! [`Frame`] — row fills (current line, find marks, selections, bracket
 //! boxes, indent guides, the goto flash), glyphs pinned to the cell grid,
-//! underlines, carets — and the gutter's line numbers at a fixed x.
+//! underlines, the primary caret's trails and pulses, carets in the host's
+//! shape (the primary's box mid-glide) — and the gutter's line numbers at a
+//! fixed x.
 //!
 //! Glyphs never go through per-row shaping. Each distinct grapheme cluster
 //! is laid out once at the current font ([`Clusters`]'s arena, ASCII by
@@ -22,7 +24,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
-use stencil_kit::highlight::Token;
+use stencil_kit::{
+	caret::{self, CaretShape},
+	highlight::Token,
+};
 use stencil_ui::{
 	ComputedStyle, PaintCx, Painter, VarColor,
 	color::Rgba,
@@ -186,8 +191,6 @@ pub const TINT_MOD: u8 = 2;
 pub const TINT_DEL: u8 = 3;
 /// Width of the git lane (px).
 pub const GIT_LANE: f32 = 3.0;
-/// Width of the beam caret (px).
-const BEAM: f32 = 2.0;
 /// Corner radius of find marks (px).
 const MARK_RADIUS: f32 = 2.0;
 /// How long the goto flash lasts (ms).
@@ -386,8 +389,19 @@ pub struct Frame {
 	pub lines:         SmallVec<[u64; 4]>,
 	/// Carets; the first is the primary.
 	pub carets:        Vec<Caret>,
-	/// The carets are in their blink's hidden phase.
-	pub blink_off:     bool,
+	/// The carets' shape (`None`: the editor's bar).
+	pub shape:         Option<CaretShape>,
+	/// How far the blink has hidden the carets (0 shown, 1 hidden; between
+	/// while a smooth blink fades).
+	pub blink:         f32,
+	/// The primary caret mid-glide: the caret it glides to and the box it
+	/// shows now, in text px from the top of visual row `fx_row` (x from
+	/// column 0, before horizontal scroll).
+	pub glide:         Option<(Caret, gfx::Rect)>,
+	/// The primary caret's trails and pulses this frame, in the same px.
+	pub fx:            Vec<caret::Shape>,
+	/// The visual row `glide` and `fx` count y from.
+	pub fx_row:        u64,
 	/// The view has keyboard focus in a focused window (else carets are
 	/// hollow and no line is current).
 	pub focused:       bool,
@@ -611,7 +625,11 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		current,
 		lines,
 		carets,
-		blink_off,
+		shape,
+		blink,
+		glide,
+		fx,
+		fx_row,
 		focused,
 		brackets,
 		unit,
@@ -879,35 +897,51 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			cx.scene.stroke(&points, 1.0, &paint, None, true);
 		}
 	}
-	// Carets.
+	// The primary caret's trails and pulses, then the carets over them.
 	let caret = inks.fill[fill::CARET];
-	for c in carets.iter() {
-		let Some(y) = row_top(c.row) else {
-			continue;
+	// Where the glide's and effects' px start.
+	let fx_y = content.y + (*fx_row as f64 - first as f64).mul_add(f64::from(m.h), top) as f32;
+	if !fx.is_empty() {
+		caret::draw(cx.scene, fx, caret, [origin_x, fx_y]);
+	}
+	let fill_a = (1.0 - *blink) * crate::cursor::fill_alpha(*shape);
+	for (k, c) in carets.iter().enumerate() {
+		let gliding = glide.filter(|(to, _)| k == 0 && to == c);
+		let b = if let Some((_, at)) = gliding {
+			let at = at.translate(origin_x, fx_y);
+			gfx::Rect::new(snap(at.x), snap(at.y), at.w, at.h)
+		} else {
+			let Some(y) = row_top(c.row) else {
+				continue;
+			};
+			let b = crate::cursor::shaped(*shape, gfx::Rect::new(x_of(c.col), y, m.w, m.h));
+			gfx::Rect::new(snap(b.x), snap(b.y), b.w, b.h)
 		};
-		let x = snap(x_of(c.col) - BEAM * 0.5);
 		if *focused {
-			if !*blink_off {
-				cx.scene.fill(
-					gfx::Rect::new(x, y, BEAM, m.h),
-					gfx::Radii::all(1.0),
-					&gfx::Paint::Solid(caret),
-				);
+			if fill_a > 0.0 {
+				let ink = if fill_a < 1.0 {
+					caret.with_alpha(caret.a() * fill_a)
+				} else {
+					caret
+				};
+				cx.scene
+					.fill(b, gfx::Radii::all(1.0), &gfx::Paint::Solid(ink));
 			}
 		} else {
+			// Hollow: a hairline ring around the caret's box.
 			let ring = gfx::Paint::Solid(caret.with_alpha(caret.a() * 0.7));
 			let t = 1.0 / scale.max(1.0);
 			cx.scene
-				.fill(gfx::Rect::new(x - t, y, BEAM + 2.0 * t, t), gfx::Radii::ZERO, &ring);
+				.fill(gfx::Rect::new(b.x - t, b.y, b.w + 2.0 * t, t), gfx::Radii::ZERO, &ring);
 			cx.scene.fill(
-				gfx::Rect::new(x - t, y + m.h - t, BEAM + 2.0 * t, t),
+				gfx::Rect::new(b.x - t, b.y + b.h - t, b.w + 2.0 * t, t),
 				gfx::Radii::ZERO,
 				&ring,
 			);
 			cx.scene
-				.fill(gfx::Rect::new(x - t, y, t, m.h), gfx::Radii::ZERO, &ring);
+				.fill(gfx::Rect::new(b.x - t, b.y, t, b.h), gfx::Radii::ZERO, &ring);
 			cx.scene
-				.fill(gfx::Rect::new(x + BEAM, y, t, m.h), gfx::Radii::ZERO, &ring);
+				.fill(gfx::Rect::new(b.x + b.w, b.y, t, b.h), gfx::Radii::ZERO, &ring);
 		}
 	}
 	cx.scene.pop_clip();

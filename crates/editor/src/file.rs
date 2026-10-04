@@ -32,7 +32,7 @@ mod fit;
 
 use std::{path::Path, sync::Arc};
 
-use stencil_kit::{Kbds, Segmented, SegmentedHandle};
+use stencil_kit::{Kbds, Segmented, SegmentedHandle, caret::CursorStyle};
 use stencil_textbuf::Rope;
 use stencil_ui::{
 	Component, Event, Key, NodeId, Ui,
@@ -70,6 +70,9 @@ pub struct Prefs {
 	pub wrap:         bool,
 	/// Line numbers in the gutter.
 	pub line_numbers: bool,
+	/// How carets look and move in the code view and the Markdown editor
+	/// (shape, blink, glide, trails and pulses).
+	pub cursor:       CursorStyle,
 }
 
 /// A save that failed, shown inline with its fix ([`Status::save_failed`]).
@@ -859,6 +862,9 @@ impl FileView {
 		if let (Some(code), Some(doc)) = (self.code.as_mut(), doc) {
 			apply_prefs(ui, code, doc, prefs, self.kind);
 		}
+		if let Some(md) = self.markdown.as_mut() {
+			md.set_cursor(ui, prefs.cursor);
+		}
 		if let Some(hex) = self.hex.as_mut() {
 			hex.set_font(ui, prefs.font);
 		}
@@ -883,6 +889,9 @@ impl FileView {
 					.get_or_insert_with(|| crate::markdown::MarkdownEditor::mount(ui, body, id, waker));
 				if fresh && self.git.is_some() {
 					md.set_git_bases(ui, doc, self.git.clone());
+				}
+				if fresh && let Some(prefs) = self.prefs {
+					md.set_cursor(ui, prefs.cursor);
 				}
 				md.set_editable(ui, !doc.read_only());
 				md.show(ui, doc);
@@ -1876,6 +1885,7 @@ fn apply_prefs<A: 'static>(
 ) {
 	code.set_font(ui, prefs.font);
 	code.set_line_numbers(ui, prefs.line_numbers);
+	code.set_cursor(ui, prefs.cursor);
 	code.set_line_height(
 		ui,
 		if kind == Kind::Markdown {

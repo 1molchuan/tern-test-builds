@@ -2,6 +2,7 @@
 
 pub mod code;
 pub mod compare;
+mod cursor;
 pub mod document;
 pub mod file;
 pub mod find;

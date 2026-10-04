@@ -264,7 +264,8 @@ impl MarkdownEditor {
 			} else {
 				let slot = self.next_slot;
 				self.next_slot += 1;
-				let view = CodeView::mount(ui, f.host, self.id, slot, Layout::Inline);
+				let mut view = CodeView::mount(ui, f.host, self.id, slot, Layout::Inline);
+				view.set_cursor(ui, self.cursor);
 				self.codes.push(InlineCode {
 					slot,
 					view,

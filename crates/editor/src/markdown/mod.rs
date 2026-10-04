@@ -13,7 +13,8 @@
 //! [`stencil_ui::EditContext`]) holds `div.mde-col`, the reading column:
 //! `div.mde-pad` (top spacer), one `section.mde-chunk` per mounted chunk,
 //! `div.mde-pad` (bottom spacer), and the overlays — `div.mde-over` (a
-//! painter drawing the selection and the caret; no DOM per caret move),
+//! painter drawing the selection and the caret in the host's caret style,
+//! with its glide, trails and pulses; no DOM per caret move),
 //! the block handle, the drop line, popovers. Past [`VIRTUAL_MIN`] chunks
 //! only the chunks near the viewport are mounted; the spacers stand for the
 //! rest with measured heights, or estimates learned from measurements
@@ -55,7 +56,10 @@ use std::{cell::RefCell, fmt::Write as _, ops::Range, rc::Rc, sync::Arc};
 pub use input::run_chord;
 pub(crate) use input::{menu_command, menu_diagram};
 use rustc_hash::FxHashMap;
-use stencil_kit::markdown::Picture;
+use stencil_kit::{
+	caret::{self, CursorStyle},
+	markdown::Picture,
+};
 use stencil_textbuf::{Bias, Selection, Transaction};
 use stencil_ui::{EditContext, ImageKey, NodeId, Ui, ui};
 
@@ -77,8 +81,6 @@ use crate::{
 pub const VIRTUAL_MIN: usize = 64;
 /// Pixels mounted beyond each viewport edge.
 const OVERSCAN_PX: f64 = 900.0;
-/// Caret blink half-period (ms), the terminal's and the code view's.
-const BLINK_MS: f64 = 530.0;
 /// Images wider than this (device px) are scaled down on decode: the
 /// column never shows more.
 const IMAGE_MAX_PX: u32 = 2048;
@@ -184,6 +186,14 @@ pub struct MarkdownEditor {
 	editable:      bool,
 	/// When the caret blink phase started.
 	epoch:         f64,
+	/// The host's caret style ([`MarkdownEditor::set_cursor`]).
+	cursor:        CursorStyle,
+	/// Where the caret shows mid-glide and the boxes its effects run
+	/// between (column px).
+	travel:        caret::Motion,
+	/// The selection head when `travel` was last fed: the caret's box
+	/// changing under the same head is a re-layout, which jumps.
+	travel_head:   Option<usize>,
 	/// The IME composition.
 	preedit:       Option<Preedit>,
 	/// Block selection: selected units' document ranges.
@@ -269,6 +279,9 @@ impl MarkdownEditor {
 			goal: None,
 			editable: false,
 			epoch: 0.0,
+			cursor: CursorStyle::PLAIN,
+			travel: caret::Motion::default(),
+			travel_head: None,
 			preedit: None,
 			picked: Vec::new(),
 			menu_unit: None,
@@ -366,6 +379,26 @@ impl MarkdownEditor {
 			c.stale = true;
 		}
 		self.dirty = true;
+	}
+
+	/// Sets the host's caret style: the caret's shape, blink, glide and the
+	/// trails and pulses it leaves (focused, motion not reduced), here and
+	/// in the inline code views.
+	pub fn set_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, style: CursorStyle) {
+		if style == self.cursor {
+			return;
+		}
+		self.cursor = style;
+		self.overlay.borrow_mut().shape = style.shape;
+		for code in &mut self.codes {
+			code.view.set_cursor(ui, style);
+		}
+		// The caret's cell (a block's width) is measured anew on the next
+		// tick.
+		self.dirty = true;
+		ui.mark_paint(self.over);
+		let now = ui.now;
+		ui.wake_at(now);
 	}
 
 	/// Shows `doc`: replays its changes since the version last shown
@@ -705,6 +738,7 @@ impl MarkdownEditor {
 			overlay::update_marks(self, ui, &doc.text);
 		}
 		more |= self.blink(ui, now);
+		more |= overlay::step_caret(self, ui, now);
 		let window = ui.focused().is_some();
 		for code in &mut self.codes {
 			if code.attached {
@@ -766,19 +800,21 @@ impl MarkdownEditor {
 		self.dirty = true;
 	}
 
-	/// Blinks the caret; true while it blinks.
+	/// Blinks the caret, switching or fading as the caret style says; true
+	/// while it blinks.
 	fn blink<A: 'static>(&self, ui: &mut Ui<A>, now: f64) -> bool {
 		let focused = ui.focused() == Some(self.root);
 		let blinking = focused
 			&& self.editable
 			&& self.sel.is_empty()
 			&& self.picked.is_empty()
-			&& !ui.reduced_motion;
-		let off = blinking && ((now - self.epoch).max(0.0) / BLINK_MS).floor() as u64 % 2 == 1;
+			&& !ui.reduced_motion
+			&& self.cursor.blink;
+		let (hidden, _) = crate::cursor::blink(self.cursor, blinking, self.epoch, now);
 		let mut o = self.overlay.borrow_mut();
 		let hollow = !focused;
-		if o.blink_off != off || o.hollow != hollow {
-			o.blink_off = off;
+		if o.blink != hidden || o.hollow != hollow {
+			o.blink = hidden;
 			o.hollow = hollow;
 			drop(o);
 			ui.mark_paint(self.over);
