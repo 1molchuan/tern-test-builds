@@ -467,7 +467,8 @@ retry message rather than replacing newer text. Async calls fail after 30 second
 
 #### Agent conversations
 
-`cx.agents:list()` lists agent blocks across sessions with `pane`, `command`,
+`cx.agents:list()` lists agents across sessions, agent blocks and shells running
+omp (`kind = "agent"` both; a shell's `command` is null), with `pane`, `command`,
 `model` when known, `cwd`, `state` (`idle`, `working`, `waiting_input`, `exited`),
 `delivery_error` when a queued prompt cannot be delivered, and `last_message`.
 Targets accept pane ids or `cx.session:resolve` specs. Inspection methods are synchronous.

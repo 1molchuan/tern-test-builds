@@ -128,7 +128,7 @@ field adds `.code`.
 | `mode` | string | none | A vim mode label: shows a mode chip and sets `data-mode` (lowercased) on the field; turns native editing off |
 | `lang` | string | none | The text is code in this language: highlighted, mono face, `.code` |
 | `readonly` | boolean | `false` | Not editable: hides the caret unless focused, default cursor, `aria-readonly`, no `focus` event on click |
-| `sendable` | boolean | `false` | The owner accepts an atomic `send` into this field (TSP §8.5, with the `send` hello feature). Plugin blocks don't advertise `send`, so it has no effect from a block |
+| `sendable` | boolean | `false` | The owner accepts an atomic `send` into this field ([Sending](../protocol/input.md#native-editing), with the `send` hello feature). Plugin blocks don't advertise `send`, so it has no effect from a block |
 | `maxLines` | number | none | Cap the height at N lines (`calc(N * var(--sf-lh))`) and scroll inside; adds `.capped`. `0` or absent: no cap |
 | `aria` | string | `"Message"` | Accessible name (common prop) |
 

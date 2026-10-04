@@ -47,6 +47,9 @@ quitting. The window half sees and changes one window. See
 - **React to what shells do:** [host hooks](guides/hooks.md) see commands
   start and finish, directories and titles change, and can rewrite how shells
   spawn.
+- **Make any program draw natively:** a CLI, TUI or agent that isn't a
+  plugin speaks the [Surface Protocol](protocol/index.md) on its pty and gets
+  the same native elements, in a flow among its output or full-screen.
 - **Look up a node kind or a style hook:** [Elements](elements/index.md)
   documents every kind a view can hold, and [Styling Views](styles/index.md)
   every class, attribute and variable a sheet can use.
@@ -76,6 +79,10 @@ writes the `tern.d.luau` declarations luau-lsp needs. Paths written
 ([Packages and Manifests](concepts/packages.md#directories)). The
 [API Reference](reference/api.md) follows the `tern.d.luau` declarations the
 runtime ships; when a guide and the reference disagree, the reference wins.
+
+Every page is also published as Markdown at its own path with `.md` in place
+of `.html` (`protocol/surfaces.md`, `index.md`), for agents and other tools
+that read text.
 
 Installing a plugin means trusting it, as with Neovim or WezTerm plugins: the
 `tern` API can write files and spawn processes. See

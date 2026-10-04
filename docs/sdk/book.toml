@@ -15,3 +15,8 @@ default-theme = "navy"
 preferred-dark-theme = "navy"
 additional-css = ["theme/custom.css"]
 additional-js = ["theme/mermaid.js"]
+
+# Every page's Markdown with its includes expanded, which `just tern-sdk-site` publishes next to the
+# page (`protocol/surfaces.html` → `protocol/surfaces.md`) for agents; each page's head links it
+# (`theme/head.hbs`).
+[output.markdown]

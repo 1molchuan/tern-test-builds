@@ -46,6 +46,17 @@
   - [CSS Variables](styles/variables.md)
   - [Supported CSS](styles/css.md)
 
+# Surface Protocol
+
+- [Surface Protocol](protocol/index.md)
+  - [Transport](protocol/transport.md)
+  - [Handshake](protocol/handshake.md)
+  - [Surfaces](protocol/surfaces.md)
+  - [Documents and Frames](protocol/documents.md)
+  - [Input and Events](protocol/input.md)
+  - [Palette, Stylesheets and Icons](protocol/theme.md)
+  - [Flow Control, Persistence and Security](protocol/operations.md)
+
 # Examples
 
 - [Example Plugins](examples/index.md)

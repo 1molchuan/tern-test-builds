@@ -43,7 +43,7 @@ the bad rules and declarations, and applies the rest.
 
 A program that isn't a plugin (omp, or any tool speaking the Tern Surface
 Protocol on its pty) sends sheets with the `s` verb
-(`crates/tern/SURFACE_PROTOCOL.md` §10.1):
+([Stylesheets](../protocol/theme.md#stylesheets)):
 
 ```text
 ESC _ tsp;s;{"sf":"s1","name":"main","css":"…"} ESC \
@@ -149,8 +149,8 @@ is output, not a screen, so its regions take no chat skin.
 
 ## Stable hooks
 
-Target these. They are part of the protocol (`SURFACE_PROTOCOL.md` §10.1)
-and stay put across versions.
+Target these. They are part of the protocol
+([Stylesheets](../protocol/theme.md#stylesheets)) and stay put across versions.
 
 | Hook | On | Set from |
 | --- | --- | --- |

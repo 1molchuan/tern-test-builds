@@ -207,7 +207,7 @@ changes) does not:
 
 `id` is the node id the worker assigned (`main.0.2`, or `main.rows` for a
 child keyed `rows`; see [View model](#view-model)). The payloads are the
-surface protocol's (`crates/tern/SURFACE_PROTOCOL.md`, §11). Tern sends
+surface protocol's ([Input and Events](../protocol/input.md#events)). Tern sends
 `edit` only to programs whose hello lists the `edit` feature and `undo` only
 to those listing `undo`; a plugin block's hello lists no features, so these
 two do not arrive in practice.

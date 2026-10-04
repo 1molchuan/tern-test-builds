@@ -975,9 +975,11 @@ Operations on a loading or failed notebook raise the real loading/file error.
 
 ### Agent cx
 
-`cx.agents:list()` returns agent blocks across every session: `{pane, command,
-model, cwd, state, last_message}`. Unknown metadata is `tern.json.null`. Targets
-accept pane ids or resolve specs such as `"@focused"` and an agent title.
+`cx.agents:list()` returns agents across every session: agent blocks, and shells
+running omp (typed at the prompt; their `command` is `tern.json.null`), both of
+`kind = "agent"`: `{pane, command, model, cwd, state, last_message}`. Unknown
+metadata is `tern.json.null`. Targets accept pane ids or resolve specs such as
+`"@focused"` and an agent title.
 
 - `start({prompt, cwd, command?, how?}) -> pane`: opens like New agent block;
   omitted command and placement use settings. `how` is `"split"`, `"tab"` or

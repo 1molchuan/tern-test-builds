@@ -408,8 +408,9 @@ See [Styling Views](index.md) for the full span token class list.
 
 ## Program palette
 
-`crates/surface/src/palette.rs`. A program that sends a palette (the surface protocol's `t` message, spec
-§10; omp does) colors its own surface when the user has "Use program colors" on (the default). The view
+`crates/surface/src/palette.rs`. A program that sends a palette (the surface protocol's `t` message,
+[Program palette](../protocol/theme.md#program-palette); omp does) colors its own surface when the user has
+"Use program colors" on (the default). The view
 then sets these properties inline on the region elements and adds the class `.sf-pal` to them. All text
 colors are contrast-corrected against the surface background (`--tv-bg`), against each tint, and toward the
 theme's ANSI colors.

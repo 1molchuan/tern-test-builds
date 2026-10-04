@@ -26,8 +26,9 @@ ui.node("spinner", { style = "dots", label = { ui.span("Waiting for CI", "muted"
 
 How your views reach the screen, how block node ids and keys work, and how
 events come back are in [Building Views](../guides/views.md) and
-[Blocks](../guides/blocks.md). How to style what these pages describe is in
-[Styling Views](../styles/index.md).
+[Blocks](../guides/blocks.md). A program that isn't a plugin sends the same
+nodes over the [Surface Protocol](../protocol/index.md). How to style what
+these pages describe is in [Styling Views](../styles/index.md).
 
 ## Every kind
 
