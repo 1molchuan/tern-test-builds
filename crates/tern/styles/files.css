@@ -67,14 +67,15 @@
 			18px 0 50px -12px rgba(0, 0, 0, 0.3),
 			inset 0 1px 0 var(--glass-hi);
 	}
-	/* show/hide: the pane slides within the room the stage's margin makes: the stage narrows, then the pane slides in; it
-     slides out, then the stage widens. A leaving pane is [inert], so hits pass through it (view/files/mod.rs) */
+	/* show/hide: the pane slides within the room the stage's margin makes: the stage narrows, then the pane slides in.
+     Hiding gives the room back at once and the pane rides out past the panel's edge (a transform from Rust), glued to
+     the stage's panes growing into it (view/files/mod.rs sync_width, stage.rs grow_from). A leaving pane is [inert], so
+     hits pass through it */
 	&.enter {
 		animation: ft-in 0.28s var(--out) both;
 	}
 	&.leave {
 		display: flex;
-		animation: ft-out 0.22s var(--ease) both;
 	}
 }
 @keyframes ft-in {
@@ -87,16 +88,6 @@
 		transform: none;
 		opacity: 1;
 		clip-path: inset(0 0 0 0);
-	}
-}
-@keyframes ft-out {
-	from {
-		transform: none;
-		opacity: 1;
-	}
-	to {
-		transform: translateX(-14px);
-		opacity: 0;
 	}
 }
 

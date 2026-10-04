@@ -26,6 +26,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Changed counts to roll only their changed digits, up or down: find matches, completions, the inbox, git changes and upstream distance, and CPU and GPU use in task-manager blocks. In the status line, a finished command's line turns into its result (`✓ 412ms`) instead of switching
 - Changed the Restart to update and kick-off pills to arrive with a wash of color as their words come into focus
 - Changed ↵ in Carly's empty pill to turn her microphone on or off, as a click on it does
+- Changed the `Thought for …` line above an omp thought to italic, and left it out of text selection so copying a thought takes only its text
 
 ### Fixed
 

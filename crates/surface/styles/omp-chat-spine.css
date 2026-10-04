@@ -183,7 +183,7 @@
 /* thinking: a quiet 28px row beside its dot */
 .sf-chat-spine .sf-section[data-role^='omp.thinking'] > .sf-section-head {
 	min-height: 28px;
-	font: 12.5px/1.3 var(--sans);
+	font: italic 12.5px/1.3 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t3);
 }
