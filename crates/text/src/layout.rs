@@ -659,24 +659,32 @@ impl Prepared {
 			item_clusters.push(first..clusters.len());
 		}
 
-		let mut cursor = 0;
-		breaks::opportunities(&text, |at, brk| {
-			while cursor < clusters.len() && (clusters[cursor].end as usize) < at {
-				cursor += 1;
-			}
-			if cursor < clusters.len() && clusters[cursor].end as usize == at {
-				// The break goes after end edges sitting at `at` and before
-				// start edges (which follow them in logical order).
-				let mut target = cursor;
-				while target + 1 < clusters.len()
-					&& clusters[target + 1].kind == Kind::EdgeEnd
-					&& clusters[target + 1].end as usize == at
-				{
-					target += 1;
+		// Text that never wraps breaks only where it is forced (UAX #14's BK,
+		// CR, LF and NL classes): without those characters it needs no break
+		// analysis, the bulk of preparing a terminal row, which repaints
+		// every frame while a program streams output.
+		let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
+		let forced = ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
+		if wraps || text.contains(forced) {
+			let mut cursor = 0;
+			breaks::opportunities(&text, |at, brk| {
+				while cursor < clusters.len() && (clusters[cursor].end as usize) < at {
+					cursor += 1;
 				}
-				clusters[target].brk = brk;
-			}
-		});
+				if cursor < clusters.len() && clusters[cursor].end as usize == at {
+					// The break goes after end edges sitting at `at` and before
+					// start edges (which follow them in logical order).
+					let mut target = cursor;
+					while target + 1 < clusters.len()
+						&& clusters[target + 1].kind == Kind::EdgeEnd
+						&& clusters[target + 1].end as usize == at
+					{
+						target += 1;
+					}
+					clusters[target].brk = brk;
+				}
+			});
+		}
 
 		let level = bidi::base_level(&text, para.direction);
 		if let Some(base) = level {
