@@ -1,0 +1,10 @@
+# Drop ripple: a file dropped onto a terminal goes in at its prompt and the grid ripples once
+# from the drop point, smaller than a bell's (150/400 ms into the 0.7 s run).
+ready
+feed "goldens/fixtures/prompt-native.txt"
+freeze-anims
+drop 300 210 file "/tmp/notes.md"
+motion-at 150
+shot fx-drop-ripple-150
+motion-at 400
+shot fx-drop-ripple-400

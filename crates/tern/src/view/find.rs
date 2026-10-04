@@ -60,8 +60,11 @@ pub struct Find {
 	root:    NodeId,
 	/// The query field.
 	input:   NodeId,
-	/// Match count.
-	count:   NodeId,
+	/// The current match's number in the count (`3`), apart so it rolls
+	/// in the direction of the step.
+	at:      NodeId,
+	/// The rest of the count: ` of 12`, `12 matches`, `No matches`.
+	of:      NodeId,
 	/// The pane searched, while open.
 	pane:    Option<u64>,
 	/// The query searched, when not empty.
@@ -96,7 +99,7 @@ pub fn mount(app: &mut Tern) {
 				aria-label="Find in scrollback"
 				on:input={|app: &mut Tern, _| apply(app)}
 				on:keydown={keydown}/>
-			<span ref=count class="tn-find-n" aria-live="polite"/>
+			<span class="tn-find-n" aria-live="polite"><span ref=at/><span ref=of/></span>
 			<button class="icon-btn" title="Older match  ↵" aria-label="Older match"
 				on:click={|app: &mut Tern, _| step(app, true)}><i:chev-up/></button>
 			<button class="icon-btn" title="Newer match  ⇧↵" aria-label="Newer match"
@@ -105,7 +108,7 @@ pub fn mount(app: &mut Tern) {
 				on:click={|app: &mut Tern, _| close(app)}><i:x/></button>
 		</div>
 	);
-	app.find = Find { root: r.root, input: r.input, count: r.count, ..Find::default() };
+	app.find = Find { root: r.root, input: r.input, at: r.at, of: r.of, ..Find::default() };
 }
 
 /// Opens the bar on the focused pane (moves it there when open on
@@ -371,14 +374,15 @@ pub fn step(app: &mut Tern, back: bool) {
 fn show(app: &mut Tern, id: u64) {
 	let query_empty = app.ui.input_value(app.find.input).is_empty();
 	let (n, current) = (app.find.hits.len(), app.find.current);
-	let text = match (query_empty, n, current) {
-		(true, ..) => String::new(),
-		(false, 0, _) => String::from("No matches"),
-		(false, n, Some(i)) => format!("{} of {n}", i + 1),
-		(false, n, None) => format!("{n} matches"),
+	let (at_text, of_text) = match (query_empty, n, current) {
+		(true, ..) => (String::new(), String::new()),
+		(false, 0, _) => (String::new(), String::from("No matches")),
+		(false, n, Some(i)) => ((i + 1).to_string(), format!(" of {n}")),
+		(false, n, None) => (String::new(), format!("{n} matches")),
 	};
-	let (root, count) = (app.find.root, app.find.count);
-	app.ui.set_text(count, &text);
+	let (root, at, of) = (app.find.root, app.find.at, app.find.of);
+	app.ui.set_text(at, &at_text);
+	app.ui.set_text(of, &of_text);
 	app.ui.toggle_class(root, "none", !query_empty && n == 0);
 	let hit = current.and_then(|i| app.find.hits.get(i).cloned());
 	let Tern { ui, session, stage, find, .. } = app;

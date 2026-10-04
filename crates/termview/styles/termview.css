@@ -148,6 +148,7 @@
 	inset: 0;
 	z-index: 6;
 	pointer-events: none;
+	cursor: auto;
 }
 .tv-cover {
 	position: absolute;
@@ -443,11 +444,18 @@
 	inset: 0;
 	z-index: 1;
 	pointer-events: none;
+	/* a surface's copy (Grid::flash_copied_at): its node may sit in a sheet in the layer */
+	&.over {
+		z-index: 7;
+	}
 }
 .tv-flash {
 	position: absolute;
 	border-radius: 3px;
 	opacity: 0;
+	.tv-flashes.over & {
+		border-radius: 6px;
+	}
 	.tv-flashes.on.a & {
 		animation: tvFlashA 0.7s var(--out) forwards;
 	}
@@ -501,6 +509,9 @@
 		width: 12px;
 		height: 12px;
 		stroke-width: 1.8;
+	}
+	&.over {
+		z-index: 8;
 	}
 	&.on {
 		display: inline-flex;

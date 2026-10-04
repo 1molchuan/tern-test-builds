@@ -1,0 +1,46 @@
+# The active tab's fill flowing to another tab as one liquid body (tiles, the default layout).
+# Four tabs; `freeze-anims` before each switch keeps the end-of-motion timer from firing, `motion-at` holds the
+# fill N ms in (its leading end on TAB_SPRING, its trailing end 40 ms later on the softer TRAIL_SPRING; ~580 ms in all).
+# Adjacent (tab 1 → 2): one body stretching across and drawing in. Distant (tab 1 → 4): the body
+# stretches, necks, parts into a drop chasing the fill (100 ms), merges back and settles as the tab's pill.
+# Last, reduced motion: the fill is on the new tab at once.
+ready
+rename "server"
+tab new
+rename "build"
+tab new
+rename "logs"
+tab new
+rename "notes"
+tab 1
+wait 900
+shot fx-liquid-tabs-rest
+freeze-anims
+tab 2
+motion-at 40
+shot fx-liquid-tabs-adj-40
+motion-at 90
+shot fx-liquid-tabs-adj-90
+motion-at 160
+shot fx-liquid-tabs-adj-160
+thaw
+wait 900
+tab 1
+wait 900
+freeze-anims
+tab 4
+motion-at 60
+shot fx-liquid-tabs-far-60
+motion-at 100
+shot fx-liquid-tabs-far-100
+motion-at 130
+shot fx-liquid-tabs-far-130
+motion-at 170
+shot fx-liquid-tabs-far-170
+thaw
+wait 900
+shot fx-liquid-tabs-landed
+reduce-motion on
+tab 2
+wait 16
+shot fx-liquid-tabs-reduced

@@ -246,9 +246,9 @@
 	padding: 0 4px 0 11px;
 	border-radius: 12px;
 	zoom: var(--tn-zoom, 1);
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
+	background: light-dark(rgb(from var(--pop-bg) r g b/64%), rgb(from var(--pop-bg) r g b/76%));
+	-webkit-backdrop-filter: analytic-lens(14px, -16px -18px -21px) blur(2px) saturate(180%);
+	backdrop-filter: analytic-lens(14px, -16px -18px -21px) blur(2px) saturate(180%);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 16px 40px -18px rgba(0, 0, 0, 0.35),
@@ -303,6 +303,11 @@
 	color: var(--t3);
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
+	/* ↵ / ⇧↵ and the query roll the changed digits */
+	-stencil-text-effect: numeric;
+	-stencil-text-offset: 0 7px;
+	-stencil-text-blur: 2px;
+	-stencil-text-duration: 220ms;
 	.tn-find.none & {
 		color: var(--bad);
 	}

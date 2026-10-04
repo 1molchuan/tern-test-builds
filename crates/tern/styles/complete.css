@@ -86,6 +86,11 @@
 	font: 11px var(--mono);
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
+	/* the filter's changes roll the count */
+	-stencil-text-effect: numeric;
+	-stencil-text-offset: 0 7px;
+	-stencil-text-blur: 2px;
+	-stencil-text-duration: 200ms;
 }
 
 .tn-cmp-list {

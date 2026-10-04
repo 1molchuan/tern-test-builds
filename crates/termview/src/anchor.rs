@@ -80,9 +80,14 @@ impl Anchor {
 	/// laid out now, else by its nearest ancestor still in the block; `None`
 	/// once none is.
 	pub fn top<A: 'static>(self, ui: &Ui<A>, block: NodeId) -> Option<f64> {
-		self.chain[..self.len].iter().find_map(|&(el, below)| {
+		self.chain[..self.len].iter().enumerate().find_map(|(i, &(el, below))| {
 			let held =
 				ui.contains(el) && ui.node(el).layout.has_box && ui.ancestors(el).any(|a| a == block);
+			if held && i > 0 {
+				let n = ui.node(el);
+				let classes: Vec<String> = n.classes.iter().map(|c| format!("{c:?}")).collect();
+				tracing::warn!(target: "kick", depth = i, fallback = %classes.join("."), "anchor fallback");
+			}
 			held.then(|| f64::from(ui.offset_in(el, block)[1]) - below)
 		})
 	}

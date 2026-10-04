@@ -15,7 +15,7 @@
    tinted with the theme; overflowing tabs fade out at the strip's far
    edge; the inbox bell stays out of the strip (alerts ride on the tabs,
    the inbox opens from its shortcut or the palette). Motion (tabbar.rs,
-   stage.rs): the fill glides to a new tab as a .tb-pill, panes slide in
+   stage.rs): the fill flows to a new tab as a liquid .tb-pill, panes slide in
    and give way. Overlays (the ⌘K palette and pickers, omp's picker
    sheets, popovers and panels) speak the same language: the theme's
    glass, the search a soft pill, the selection the active
@@ -158,8 +158,10 @@ html.lay-studio {
 			inset 0 0 0 1px var(--l1),
 			inset 0 1px 0 var(--glass-hi);
 	}
+	/* the ring would trace the pill's box, not its liquid shape */
 	.tb-pill {
 		border-radius: 999px;
+		box-shadow: none;
 	}
 	&.tn-themed .tt.on,
 	&.tn-themed .tb-pill {
@@ -177,10 +179,6 @@ html.lay-studio {
 		}
 	}
 	.tb-tabs {
-		&.flying .tt.on {
-			background: transparent;
-			box-shadow: none;
-		}
 		&.over {
 			mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
 		}

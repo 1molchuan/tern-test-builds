@@ -13,14 +13,21 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Added
 
 - Added syntax highlighting for WGSL, HLSL and Metal shaders: `.wgsl`, `.hlsl`, `.hlsli`, `.fx`, `.fxh`, `.usf`, `.ush` and `.metal` files, and `wgsl`, `hlsl` and `metal` (or `msl`) code blocks in Markdown
+- Added an edge glow around a block while an agent works in it (omp, or another coding agent that reports its progress to the terminal): a ring of slowly turning color that fades once the agent finishes its turn
+- Added a ripple when a terminal rings its bell, spreading from the cursor, and a smaller one where files land when you drop them onto a terminal
 
 ### Changed
 
 - Improved daemon output responsiveness on macOS by setting USER_INITIATED thread QoS and aggregating reads with streaming detection
+- Changed switching tabs to move the highlight like a drop of liquid: it stretches toward the new tab and its tail catches up, in the tiles, float and studio layouts
+- Changed the find bar, picture-in-picture chips and Carly's pill to clear glass that bends the text behind its edges
+- Changed counts to roll only their changed digits, up or down: find matches, completions, the inbox, git changes and upstream distance, and CPU and GPU use in task-manager blocks. In the status line, a finished command's line turns into its result (`✓ 412ms`) instead of switching
+- Changed the Restart to update and kick-off pills to arrive with a wash of color as their words come into focus
 
 ### Fixed
 
 - Fixed an omp chat jumping between two scroll positions while a reply with a table or a long list streams in: the wheel no longer fights you when you scroll up, and no large blank gap opens after the last block at the live end
+- Fixed copy buttons in omp's sheets
 
 ## 0.4.1
 

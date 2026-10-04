@@ -1,0 +1,21 @@
+# Task-manager meters roll: a new sample lands and the CPU and GPU shares roll only their changed
+# digits (frozen ~80 ms in), memory and the load summary snap; the filter's match count rolls as the filter
+# narrows. The processes are the machine's, live (the shell beside it waits out a sample).
+size 1600 900
+ready
+procs open
+wait 2500
+focus left
+freeze-anims
+run "true"
+run "true"
+motion-at 80
+shot fx-procs-roll
+thaw
+focus right
+procs filter "t"
+wait 600
+freeze-anims
+procs filter "te"
+motion-at 80
+shot fx-procs-roll-filter

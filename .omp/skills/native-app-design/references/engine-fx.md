@@ -22,6 +22,8 @@ Contents: 1 Capability map · 2 Copy-ready CSS · 3 Snapshot lifecycle · 4 Runt
 
 Ordinary CSS still handles fades, blur-replace, press light, shimmer, spinner rotation and SVG icon motion. Use `flip_spring` / `reveal_spring` for layout choreography. Do not replace a cheap static surface with a custom painter just because one is available.
 
+Shipped uses to copy from: the canvas app's prompt (`crates/app/styles/glass.css`: lens + finite field) and Tern (`crates/tern`): P1 liquid tab fill (`view/tabbar.rs` `liquid_frames`); P2 clear glass on the find bar, PiP chips and Carly's pill (`styles/overlays.css` `.tn-find`, `pip.css`, `carly.css`); P3 agent-working edge glow (`styles/stage.css` `.tn-glow`: masked perimeter rings, `steps()`-capped phase) and arrival washes (`update.css`, `kickoff.css`); P4 numeric counts (`view/place.rs` `GitPart`, `.tn-find-n`, `.tn-ib-pip`), status-line morph (`layouts.css` `.sl-run`) and pill reveals; P6 bell and drop ripples (`view/stage.rs` `ripple`, `stage.css` `.rip-bell`/`.rip-drop`).
+
 ## 2. Copy-ready CSS
 
 These declarations use the gallery's actual grammar; selectors are illustrative. Lengths accept the engine's length-percentages and `calc()`. CSS times require units (`ms` or `s`); typed `Value::Time` and native descriptor lifetimes use seconds. `-stencil-time` has no implicit running clock: animate it only while the effect is active.

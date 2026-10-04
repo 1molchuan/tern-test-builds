@@ -9,8 +9,9 @@
 //! the updater reports. The first time a build is ready (or another
 //! window installed one) an "Update ready" toast offers Restart; from then
 //! on a "Restart to update" pill sits in the chrome of every layout
-//! (hidden behind the gate), the palette offers "Restart to update" and
-//! the macOS app menu's "Check for Updates…" reads "Restart to Update".
+//! (hidden behind the gate; it arrives once with a settling color field
+//! and its label resolving, [`arrive`]), the palette offers "Restart to update"
+//! and the macOS app menu's "Check for Updates…" reads "Restart to Update".
 //! Automatic checks and downloads say nothing; one the user asked for
 //! ([`check`]) answers with a toast once it settles.
 //!
@@ -28,7 +29,7 @@ use stencil_kit::{
 	ToastLevel,
 	prefs::{actions, section as prefs_section, switch},
 };
-use stencil_ui::{Component, NodeId, ui};
+use stencil_ui::{Component, NodeId, TimerId, Ui, ui};
 use stencil_window::{CommandError, Settle, Wake};
 
 use super::{Tern, inbox};
@@ -54,12 +55,18 @@ pub struct View {
 	/// The chrome's Restart to update pills (tab bar, the vertical tab
 	/// column).
 	pills:     Vec<NodeId>,
+	/// Ends the pills' arrival ([`arrive`]).
+	arrival:   Option<TimerId>,
 	/// What the pills and the menu bar last showed: whether the window
 	/// updates, and the pending release.
 	shown:     (bool, Option<String>),
 	/// The Updates section of the open preferences page.
 	rows:      Option<Rows>,
 }
+
+/// How long a chrome pill's arrival runs (ms): its color field settles
+/// and its label resolves (`.arrive` in `update.css`, `kickoff.css`).
+const ARRIVE_MS: f64 = 1600.0;
 
 /// The Updates section's live nodes.
 #[derive(Clone, Debug)]
@@ -87,6 +94,7 @@ pub fn mount(app: &mut Tern) {
 		let ui = &mut app.ui;
 		let pill = ui!(ui, parent =>
 			<button class="tn-up" aria-label="Restart to update" on:click={|app: &mut Tern, _| restart(app)}>
+				<span class="tn-up-fx" aria-hidden="true"/>
 				<i:download/><span class="lbl">"Restart to update"</span>
 			</button>
 		)
@@ -291,7 +299,11 @@ pub fn sync(app: &mut Tern) {
 	}
 	let html = app.ui.root();
 	let show = pending(app).is_some() && !super::gate::is_shown(app);
-	app.ui.toggle_class(html, "tn-update", show);
+	if show != app.ui.has_class(html, "tn-update") {
+		app.ui.toggle_class(html, "tn-update", show);
+		let pills = app.update.pills.clone();
+		arrive(&mut app.ui, &pills, show, &mut app.update.arrival);
+	}
 	let shown = (applies(app), pending(app).map(Release::label));
 	if app.update.shown != shown {
 		let title = shown
@@ -305,6 +317,32 @@ pub fn sync(app: &mut Tern) {
 		app.bar.set_bar(super::window::menu_bar(app));
 	}
 	sync_rows(app);
+}
+
+/// Plays the chrome `pills`' arrival as they show (`shows`).
+///
+/// `.arrive` stays for [`ARRIVE_MS`] (the field's run and the label's
+/// reveal), then goes so the label is plain text again and the field
+/// rests. Hiding them drops it at once. `timer` is the owner's slot for
+/// the end, so a pill shown again soon after gets its whole arrival.
+pub fn arrive(ui: &mut Ui<Tern>, pills: &[NodeId], shows: bool, timer: &mut Option<TimerId>) {
+	if let Some(end) = timer.take() {
+		ui.cancel_timer(end);
+	}
+	for &pill in pills {
+		ui.toggle_class(pill, "arrive", shows);
+	}
+	if !shows {
+		return;
+	}
+	let pills = pills.to_vec();
+	*timer = Some(ui.after(ARRIVE_MS, move |app: &mut Tern| {
+		for &pill in &pills {
+			if app.ui.contains(pill) {
+				app.ui.remove_class(pill, "arrive");
+			}
+		}
+	}));
 }
 
 /// Where the update stands, for the status line: a tone class, an icon and

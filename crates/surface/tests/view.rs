@@ -2426,7 +2426,10 @@ fn clicks_resolve_actions_against_the_document() {
 	pane.click(y);
 	pane.sync(None);
 	let out = pane.view.take();
-	assert!(out.contains(&Output::Copy("copy me".into())), "{out:?}");
+	assert!(
+		out.contains(&Output::Copy { text: "copy me".into(), node: Some("x".into()) }),
+		"{out:?}"
+	);
 	assert!(
 		out.contains(&Output::Event(json!({"ev": "action", "id": "y", "act": "rerun", "sf": "s1"}))),
 		"{out:?}"

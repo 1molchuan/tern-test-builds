@@ -905,15 +905,26 @@
 		font-family: var(--sans);
 	}
 }
-/* the session id and file: a click anywhere on the line copies it, the icon says so */
+/* the session id and file: a click anywhere on the line copies it, the icon says so. Hover
+   and press tint at once and ease out; the press is a second tint (an inset fill) so its
+   release eases on its own clock while the hover stays */
 .sf-row[data-role='omp.info.copy'] {
 	min-width: 0;
 	margin: -3px -6px;
 	padding: 3px 6px;
 	border-radius: 6px;
-	transition: background-color 0.15s var(--ease);
+	transition:
+		background-color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease);
 	&:hover {
 		background: var(--l1);
+		transition:
+			background-color 0s,
+			box-shadow 0.3s var(--ease);
+	}
+	&:active {
+		box-shadow: inset 0 0 0 99px var(--l1);
+		transition: box-shadow 0s;
 	}
 }
 .sf-icon[data-role='omp.info.copy.ic'] {
@@ -930,6 +941,7 @@
 }
 .sf-row[data-role='omp.info.copy']:hover > .sf-icon {
 	color: var(--t1);
+	transition: color 0s;
 }
 .sf-card[data-role='omp.jobs'] > .sf-card-body {
 	gap: 6px;

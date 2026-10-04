@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use stencil_carly::{Agent, Answer, Call, Event, Origin, ToolState, Voice};
 use stencil_icons::Icon;
-use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel, lens::Lenses};
+use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel};
 use stencil_ui::{
 	Component as _, Event as UiEvent, EventKind, Key, NodeId, Tag,
 	css::{Property as P, TransformFn},
@@ -52,16 +52,6 @@ use super::Tern;
 
 /// The notification a heartbeat alert posts (its click opens Carly).
 pub const NOTIFICATION: &str = "carly";
-
-/// The pill's `backdrop-filter: url(#carly-lens)`.
-const LENS: &str = "carly-lens";
-
-/// The pill's size in CSS px (`.cy-pill`), the lens map's shape.
-const PILL: [u32; 2] = [440, 48];
-
-/// The lens's displacement per channel (R, G, B): the edge bends what is
-/// behind it, splitting colors a little.
-const LENS_SCALE: [f32; 3] = [-44.0, -50.0, -56.0];
 
 /// Ticks in the thinking spinner (`.cy-spin`).
 const SPIN_TICKS: u8 = 12;
@@ -121,8 +111,6 @@ pub struct Carly {
 	world: Option<tools::Pending>,
 	/// What the root's attributes last showed.
 	shown: Option<(String, bool)>,
-	/// The pill's refraction map.
-	lenses: Lenses,
 }
 
 /// The pill's and card's nodes.
@@ -250,8 +238,7 @@ struct TurnDom {
 	error: NodeId,
 }
 
-/// Mounts the hidden pill and card into `<body>` and registers the pill's
-/// lens.
+/// Mounts the hidden pill and card into `<body>`.
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
@@ -324,10 +311,6 @@ pub fn mount(app: &mut Tern) {
 			close(app);
 		}
 	});
-	let h = f64::from(PILL[1]);
-	app.carly
-		.lenses
-		.set(&mut app.ui, LENS, PILL, h / 2.0, h * 0.42, LENS_SCALE, 0.25);
 }
 
 /// Gives Carly her agent once the window can be woken: desktop windows

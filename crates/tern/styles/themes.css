@@ -95,6 +95,16 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 			-webkit-backdrop-filter: none;
 			backdrop-filter: none;
 		}
+		.tn-find,
+		#cmp,
+		.tn-ib,
+		.tn-pip-tab,
+		.tn-pip-chip,
+		#carly.tn-carly .cy-pill {
+			background: var(--tn-pop);
+			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
+		}
 	}
 }
 @media (prefers-contrast: more) {
@@ -113,6 +123,21 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 			-webkit-backdrop-filter: none;
 			backdrop-filter: none;
 			outline: 1px solid var(--t2);
+		}
+		.tn-find,
+		#cmp,
+		.tn-ib,
+		.tn-pip-tab,
+		.tn-pip-chip,
+		#carly.tn-carly .cy-pill {
+			background: var(--tn-pop);
+			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
+			box-shadow: 0 0 0 1px var(--l4);
+		}
+		#carly.tn-carly .cy-pill::before,
+		#carly.tn-carly .cy-pill::after {
+			display: none;
 		}
 	}
 }

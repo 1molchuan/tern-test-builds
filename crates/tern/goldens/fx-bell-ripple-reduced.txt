@@ -1,0 +1,8 @@
+# Bell with reduced motion: the terminal stays still and the soft ink-pen edge flash stands
+# for the bell (120 ms in, where the ripple would run).
+ready
+reduce-motion on
+freeze-anims
+feed "goldens/fixtures/bell.txt"
+motion-at 120
+shot fx-bell-ripple-reduced

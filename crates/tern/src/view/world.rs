@@ -242,6 +242,9 @@ pub enum World {
 	/// Auto update: `update …`.
 	#[cfg(not(target_os = "ios"))]
 	Update(super::update::Script),
+	/// Kick off to cloud's pill: `kickoff …`.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Kickoff(super::kickoff::Script),
 	/// Carly: `carly …`.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Carly(super::carly::world::Script),
@@ -457,6 +460,8 @@ impl scenario::World for World {
 			#[cfg(not(target_os = "ios"))]
 			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			"kickoff" => super::kickoff::Script::parse(&words(a)).map(Self::Kickoff),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			"carly" => super::carly::world::Script::parse(&words(a)).map(Self::Carly),
 			"plugins" => match words(a).as_slice() {
 				["fixtures"] => Ok(Self::Plugins(Plugins::Fixtures)),
@@ -632,6 +637,8 @@ impl scenario::World for World {
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => return script.run(app),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Kickoff(script) => return script.run(app),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Carly(script) => return script.run(app),
 			Self::Plugins(Plugins::Fixtures) => {
 				if app.session.attached() {
@@ -750,6 +757,8 @@ impl fmt::Display for World {
 			Self::Account(script) => write!(f, "{script}"),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => write!(f, "{script}"),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Kickoff(script) => write!(f, "{script}"),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Carly(script) => write!(f, "{script}"),
 			Self::Plugins(Plugins::Fixtures) => write!(f, "plugins fixtures"),
@@ -1047,6 +1056,11 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		(
 			"update idle|checking|downloading <percent>|ready|installed|failed|unsupported ...",
 			"the auto update in that status",
+		),
+		(
+			"kickoff packing|starting|installing|connecting|uploading <sent> <total>|setting-up \
+			 \"<line>\"|off",
+			"the Kick off to cloud pill at that step (a stand-in job), or gone",
 		),
 		(
 			"carly open|close|new|ask|stream|reply|chip|fail|tool|voice|heard|said|alert|context ...",

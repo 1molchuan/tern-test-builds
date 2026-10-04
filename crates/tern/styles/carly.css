@@ -1,5 +1,5 @@
 /* Carly (view/carly/mod.rs): the assistant at the window's top right in
-   Siri's shape. A liquid glass pill (the `#carly-lens` refraction, a rim
+   Siri's shape. A liquid glass pill (an analytic lens at the edge, a rim
    that catches light, Siri's colors glowing inside) holds her small glyph,
    the field (the question stays there, bold) and the microphone, which
    turns into a spinner while she thinks; a × sits on the pill's corner
@@ -47,16 +47,16 @@
 		border-radius: 24px;
 		overflow: hidden;
 		background: light-dark(rgba(255, 255, 255, 0.24), rgb(from var(--pop-bg) r g b/46%));
-		-webkit-backdrop-filter: url(#carly-lens) blur(1.5px) saturate(1.8) brightness(1.04);
-		backdrop-filter: url(#carly-lens) blur(1.5px) saturate(1.8) brightness(1.04);
+		-webkit-backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.8) brightness(1.04);
+		backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.8) brightness(1.04);
 		box-shadow:
 			0 1px 1px rgba(20, 30, 60, 0.06),
 			0 14px 34px -12px rgba(20, 24, 60, 0.36),
 			0 34px 70px -34px rgba(20, 24, 60, 0.3);
 
 		[data-theme='dark'] & {
-			-webkit-backdrop-filter: url(#carly-lens) blur(1.5px) saturate(1.3) brightness(0.92);
-			backdrop-filter: url(#carly-lens) blur(1.5px) saturate(1.3) brightness(0.92);
+			-webkit-backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.3) brightness(0.92);
+			backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.3) brightness(0.92);
 			box-shadow:
 				0 1px 1px rgba(0, 0, 0, 0.4),
 				0 18px 40px -14px rgba(0, 0, 0, 0.75);

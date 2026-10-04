@@ -134,8 +134,11 @@
 [data-role='omp.user.images'] > .sf-image .sf-img-frame {
 	max-height: 160px;
 }
-/* hover toolbar: time · Copy · Rewind, top-right, fades in */
+/* hover toolbar: time · Copy · Rewind, top-right, fades in. Chrome, so nothing in it
+   selects (the transcript around it does) and the pointer stays the arrow */
 [data-role='omp.user.tools'] {
+	user-select: none;
+	-webkit-user-select: none;
 	position: absolute;
 	top: 6px;
 	right: 8px;
@@ -166,6 +169,7 @@
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
+/* Copy and Rewind: the tint arrives at once and eases out; a press dips them */
 [data-role='omp.user.tool'] {
 	height: 18px;
 	padding: 0 7px;
@@ -173,12 +177,21 @@
 	line-height: 18px;
 	color: var(--t2);
 	transition:
-		background 0.12s,
-		color 0.12s;
-}
-[data-role='omp.user.tool']:hover {
-	background: var(--l1);
-	color: var(--t1);
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
+	&:hover {
+		background: var(--l1);
+		color: var(--t1);
+		transition:
+			background-color 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
+	}
 }
 [data-role='omp.user.badges'] {
 	margin-top: -2px;

@@ -16,7 +16,10 @@
 //! ([`tabdrag`]). `#statusline` holds the focused pane's
 //! directory, last run, scrollback and size while the status bar shows
 //! ([`Session::status_bar`], `html.tn-status`). Both rebuild only when what
-//! they show changes.
+//! they show changes. When the focused pane's command finishes, its line
+//! morphs into how it ended (`cargo build` → `✓ 412ms`, `.sl-say`); a
+//! command starting, a pane switch and an image's readout show at once
+//! (`.sl-run.snap`).
 //!
 //! In the float layout the tab pill fades while you type into a grid
 //! ([`typed`]) and returns when the pointer moves.
@@ -25,12 +28,15 @@
 //! tabs open, close or move, each tab that stays slides from where it shows
 //! (a dragged tab: where it was let go)
 //! to its new place (FLIP on `transform`) and, where the active tab is a
-//! floating fill (float, tiles, studio), the fill glides from the tab
-//! that was active to the new one as a `.tb-pill`, changing width on the
-//! way (the tabs' own fill hides meanwhile, `.tb-tabs.flying`); both ride
-//! [`TAB_SPRING`], critically damped (~280 ms, no
-//! overshoot). A new tab's contents drift in from the right as they fade
-//! in ([`ARRIVE_MS`]); a closed tab's last frame fades out in place
+//! floating fill (float, tiles, studio), the fill flows from the tab
+//! that was active to the new one as a liquid `.tb-pill` ([`glide`]): its
+//! leading end rides [`TAB_SPRING`] with the tabs (critically damped,
+//! ~280 ms, no overshoot), its trailing end follows on the softer
+//! [`TRAIL_SPRING`], so the fill stretches toward the new tab, necks and
+//! parts on a long way, and draws back into one pill there (the tabs' own
+//! fill hides meanwhile, `.tb-tabs.flying`). A new tab's contents drift
+//! in from the right as they fade in ([`ARRIVE_MS`]); a closed tab's last
+//! frame fades out in place
 //! ([`LEAVE_MS`]) while its neighbors close the gap. Another session's
 //! tabs swap in sequence: the old fade out, a beat, the new fade in
 //! ([`SWAP_OUT_MS`]). Selecting another tab glides the fill the same way
@@ -38,7 +44,7 @@
 
 use stencil_kit::{
 	DotState, Kbd, Kbds, StatusDot,
-	motion::{Frame, OUT, Pin, flip_spring, frames, reveal_spring, timing, translate},
+	motion::{Frame, OUT, Spring, flip_spring, frames, lerp, px, timing, translate},
 };
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, TimerId,
@@ -60,10 +66,23 @@ use crate::{
 	settings::Layout,
 };
 
-/// The tabs' and the active fill's slides: a critically damped spring,
-/// ω ≈ 23 rad/s (stiffness ω², damping 2ω), τ ≈ 43 ms: 90 % in ~170 ms,
-/// 98 % in 250 ms, no overshoot.
+/// The tabs' slides and the active fill's leading end: a critically damped
+/// spring, ω ≈ 23 rad/s (stiffness ω², damping 2ω), τ ≈ 43 ms: 90 % in
+/// ~170 ms, 98 % in 250 ms, no overshoot.
 pub(super) const TAB_SPRING: (f64, f64) = (529.0, 46.0);
+/// The active fill's trailing end ([`glide`]): critically damped and softer
+/// than [`TAB_SPRING`] (ω = 17 rad/s: 90 % in ~230 ms), started
+/// [`TRAIL_DELAY_MS`] late, so the fill stretches toward the new tab and
+/// draws in after it, up to ~40 % of the way behind.
+const TRAIL_SPRING: (f64, f64) = (289.0, 34.0);
+/// How long the fill's trailing end holds before it follows (ms).
+const TRAIL_DELAY_MS: f64 = 40.0;
+/// How much the fill's trailing end narrows and flattens at full stretch
+/// (fractions of its width and height): the tail.
+const TAIL: (f64, f64) = (0.35, 0.3);
+/// How far the fill's trailing end may fall behind its leading one: the
+/// gap between them, in smoothnesses (past ½ the two drops part).
+const REACH: f64 = 0.75;
 /// How long a new tab's contents take to come in (ms; opaque at 60 %).
 const ARRIVE_MS: f64 = 250.0;
 /// How far right of its place a new tab's contents start (px).
@@ -108,9 +127,11 @@ pub struct TabRow {
 /// What the status line shows about the focused pane.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
+	/// The focused pane (another pane's run state shows at once).
+	pub pane:    u64,
 	/// Working directory, `~`-abbreviated.
 	pub cwd:     String,
-	/// Its git summary ([`super::place::git`]).
+	/// Its git summary ([`super::place::GitPart`]).
 	pub git:     Option<crate::gitinfo::Summary>,
 	/// The running command.
 	pub running: Option<String>,
@@ -167,9 +188,14 @@ pub struct Tabbar {
 	/// `#statusline` directory.
 	cwd:    NodeId,
 	/// `#statusline` git part.
-	git:    NodeId,
+	git:    super::place::GitPart,
 	/// `#statusline` run state.
 	run:    NodeId,
+	/// `.sl-run`'s live dot (collapsed, `.sl-run.idle`, unless the command
+	/// is busy).
+	dot:    NodeId,
+	/// `.sl-run`'s words: the command line, else how the last one ended.
+	say:    NodeId,
 	/// `#statusline` scrollback lines.
 	lines:  NodeId,
 	/// `#statusline` grid size.
@@ -468,13 +494,20 @@ pub fn mount(app: &mut Tern) {
 		<footer id="statusline" aria-label="Focused pane">
 			<span ref=cwd class="sl-cwd"/>
 			<span ref=git class="tn-git sl-git" style="display:none"/>
-			<span ref=run class="sl-run"/>
+			<span ref=run class="sl-run"><span ref=say class="sl-say"/></span>
 			<span class="tb-sp"/>
 			<span ref=lines class="sl-n" title="Scrollback"/>
 			<span ref=size class="sl-n" title="Columns × rows"/>
 			<span ref=plugin class="sl-plugins"/>
 		</footer>
 	);
+	let dot = StatusDot::new(DotState::Idle)
+		.title("Running")
+		.mount(ui, s.run)
+		.root;
+	ui.insert_before(s.run, dot, Some(s.say));
+	ui.add_class(s.run, "idle");
+	ui.set_attr(dot, "aria-hidden", "true");
 	tabdrag::attach(ui, r.tabs, List::Bar);
 	// One Tab stop (the active tab); ← → Home End move to another, ⏎ / Space
 	// select it (`strip_key`).
@@ -486,8 +519,10 @@ pub fn mount(app: &mut Tern) {
 		inner: r.inner,
 		tabs: r.tabs,
 		cwd: s.cwd,
-		git: s.git,
+		git: super::place::GitPart::mount(ui, s.git),
 		run: s.run,
+		dot,
+		say: s.say,
 		lines: s.lines,
 		size: s.size,
 		plugin: s.plugin,
@@ -613,25 +648,26 @@ fn focused_image(app: &Tern) -> Option<stencil_editor::ImageFacts> {
 /// pointer (or the frame), format and file size, dimensions and zoom.
 fn sync_image(app: &mut Tern, facts: &stencil_editor::ImageFacts) {
 	let t = &app.tabbar;
-	let (cwd, git, run, lines, size) = (t.cwd, t.git, t.run, t.lines, t.size);
+	let (cwd, git, run, dot, say) = (t.cwd, t.git, t.run, t.dot, t.say);
+	let (lines, size) = (t.lines, t.size);
 	let ui = &mut app.ui;
-	super::place::git(ui, git, None);
+	git.sync(ui, None);
 	ui.set_text(cwd, &format!("{} · {}", facts.kind(), stencil_editor::human_size(facts.bytes)));
 	ui.set_attr(cwd, "title", "Format and file size");
-	ui.clear_children(run);
+	// The readout follows the pointer: it never morphs.
+	ui.add_class(run, "snap");
+	ui.add_class(run, "idle");
 	ui.remove_class(run, "bad");
 	ui.remove_class(run, "ok");
-	match (facts.readout(), facts.frame) {
-		(Some(readout), _) => {
-			ui.append_text(run, &readout);
-			ui.set_attr(run, "title", "Pixel under the pointer  ⇧⌘C copies its color");
-		},
-		(None, Some((at, of))) => {
-			ui.append_text(run, &format!("Frame {at} / {of}"));
-			ui.set_attr(run, "title", "Frame");
-		},
-		(None, None) => ui.set_attr(run, "title", ""),
-	}
+	ui.remove_class(dot, "live");
+	ui.set_attr(dot, "aria-hidden", "true");
+	let (text, title) = match (facts.readout(), facts.frame) {
+		(Some(readout), _) => (readout, "Pixel under the pointer  ⇧⌘C copies its color"),
+		(None, Some((at, of))) => (format!("Frame {at} / {of}"), "Frame"),
+		(None, None) => (String::new(), ""),
+	};
+	ui.set_text(say, &text);
+	ui.set_attr(run, "title", title);
 	ui.set_text(lines, &format!("{} × {}", facts.width, facts.height));
 	ui.set_text(size, &format!("{:.0}%", facts.zoom));
 }
@@ -671,6 +707,7 @@ fn set_typing(app: &mut Tern, on: bool) {
 /// The focused pane's status, with the plugins' segments for it.
 pub fn status(s: &Session, plugins: &crate::plugins::Window) -> Status {
 	s.focused().map_or_else(Status::default, |p| Status {
+		pane:    p.id,
 		plugin:  if plugins.formatters().status {
 			plugins.status(&crate::plugins::PaneInput::of(s, p))
 		} else {
@@ -919,7 +956,7 @@ const fn pill_layout(layout: Layout) -> bool {
 /// With some tab staying (tabs opened, closed or moved): the ones that
 /// stay slide to their new places, new ones' contents fade in drifting
 /// [`ARRIVE_DX`] px leftward, closed ones fade out, and the active fill
-/// glides to the active tab on [`PILL_SPRING`]. With none staying (another
+/// flows to the active tab ([`glide`]). With none staying (another
 /// session's tabs): the old contents fade out, the strip rests empty a
 /// beat, and the new contents fade in; the fill is there at once.
 fn animate_tabs(
@@ -997,11 +1034,12 @@ fn animate_tabs(
 	app.tabbar.motion = Some(motion);
 }
 
-/// Glides the active fill from tab box `from` to `to` (strip content
-/// coordinates) on [`TAB_SPRING`] as a `.tb-pill` in `host` (`.tb-tabs`),
-/// laid out over both places and cropped to the pill on its way, the
+/// Flows the active fill from tab box `from` to `to` (strip content
+/// coordinates) as a `.tb-pill` in `host` (`.tb-tabs`), laid out over both
+/// places and shaped as a liquid body on its way ([`liquid_frames`]), the
 /// tabs' own fill hidden meanwhile (`.flying`); records it in `motion`
-/// and returns how long it takes (ms).
+/// and returns how long it takes (ms, both of its ends' springs). Never
+/// under reduced motion: the fill is on the new tab at once there.
 fn glide(
 	ui: &mut stencil_ui::Ui<Tern>,
 	host: NodeId,
@@ -1029,16 +1067,87 @@ fn glide(
 	);
 	ui.add_class(host, "flying");
 	let radius = if layout == Layout::Studio {
-		to.h / 2.0
+		f64::from(to.h) / 2.0
 	} else {
 		8.0
 	};
-	let pin = (Pin::Start, Pin::Start);
-	let (anim, ms) =
-		reveal_spring(ui, pill, over, (from, to), pin, radius, TAB_SPRING, Fill::Forwards);
-	motion.anims.push(anim);
+	let (keys, ms) = liquid_frames(over, (from, to), radius);
+	motion
+		.anims
+		.push(ui.animate(pill, keys, timing(ms, TimingFunction::Linear, Fill::Forwards)));
 	motion.nodes.push(pill);
 	ms
+}
+
+/// The liquid fill's 60 Hz keyframes from tab box `from` to `to` in a
+/// `.tb-pill` laid out at `over` with corners `radius` (px), and their
+/// duration (ms): its leading end on [`TAB_SPRING`], its trailing end on
+/// [`TRAIL_SPRING`] after [`TRAIL_DELAY_MS`], sampled until both settle
+/// (at most 2.4 s); the last frame is exactly `to`.
+fn liquid_frames(over: Rect, (from, to): (Rect, Rect), radius: f64) -> (Vec<KeyframeSpec>, f64) {
+	const DT: f64 = 1.0 / 60.0;
+	let settled = |s: Spring| (s.x - 1.0).abs() < 0.0015 && s.v.abs() < 0.02;
+	let (mut lead, mut trail) = (Spring::default(), Spring::default());
+	let mut keys = Vec::new();
+	let mut t = 0.0_f64;
+	loop {
+		if t > 2.4 || (t > 0.12 && settled(lead) && settled(trail)) {
+			keys.push(liquid(over, (from, to), (1.0, 1.0), radius).into());
+			break;
+		}
+		keys.push(liquid(over, (from, to), (lead.x, trail.x), radius).into());
+		lead.step(1.0, TAB_SPRING.0, TAB_SPRING.1, DT);
+		let held = (t + DT - TRAIL_DELAY_MS / 1000.0).clamp(0.0, DT);
+		trail.step(1.0, TRAIL_SPRING.0, TRAIL_SPRING.1, held);
+		t += DT;
+	}
+	(keys, (t * 1000.0).max(16.0))
+}
+
+/// The liquid fill's frame with its leading end `lead` and its trailing
+/// end `trail` of the way from tab box `from` to `to`, as a
+/// `-stencil-shape` in the px of a pill laid out at `over`: two rounded
+/// rectangles (corners `radius`) in a smooth union whose smoothness (up
+/// to half the tab's height half a tab's width apart) and the trailing
+/// end's [`TAIL`] (in full a tab's width apart) grow with how far apart
+/// the ends are, the trailing end held within [`REACH`] of the leading
+/// one, so the fill is exactly the tab at rest, one stretched body on a
+/// short way and a body that necks and just parts on a long one.
+fn liquid(over: Rect, (from, to): (Rect, Rect), (lead, trail): (f64, f64), radius: f64) -> Frame {
+	let at = |x: f64| {
+		[
+			lerp(from.x, to.x, x) - f64::from(over.x),
+			lerp(from.y, to.y, x) - f64::from(over.y),
+			lerp(from.w, to.w, x),
+			lerp(from.h, to.h, x),
+		]
+	};
+	let [lx, ly, lw, lh] = at(lead);
+	let [tx, ty, tw, th] = at(trail);
+	let (dx, dy) = (lx + lw / 2.0 - tx - tw / 2.0, ly + lh / 2.0 - ty - th / 2.0);
+	let apart = dx.hypot(dy);
+	let stretch = (apart / f64::from(from.w.min(to.w))).min(1.0);
+	let smooth = (2.0 * stretch).min(1.0) * f64::from(to.h) / 2.0;
+	let (nw, nh) = (tw * (1.0 - TAIL.0 * stretch), th * (1.0 - TAIL.1 * stretch));
+	let reach = f64::midpoint(lw, nw) + REACH * smooth;
+	let pull = if apart > reach {
+		1.0 - reach / apart
+	} else {
+		0.0
+	};
+	let (cx, cy) = (tx + tw / 2.0 + dx * pull, ty + th / 2.0 + dy * pull);
+	let round = |[x, y, w, h]: [f64; 4]| {
+		format!("round-rect({} {} {} {} / {})", px(x), px(y), px(w), px(h), px(radius))
+	};
+	Frame::new().set(
+		Property::StencilShape,
+		format!(
+			"shape-union({}, {}, {})",
+			px(smooth),
+			round([lx, ly, lw, lh]),
+			round([cx - nw / 2.0, cy - nh / 2.0, nw, nh]),
+		),
+	)
 }
 
 /// An opacity fade `from` → `to`.
@@ -1070,37 +1179,38 @@ pub(super) fn end_motion(app: &mut Tern) {
 /// Rebuilds the status line: `~/dir ⎇ main ●1  ✓ 412ms … 1204 lines  128×44`.
 fn sync_status(app: &mut Tern, s: &Status) {
 	let t = &app.tabbar;
-	let (cwd, git, run, lines, size) = (t.cwd, t.git, t.run, t.lines, t.size);
+	let (cwd, git, run, dot, say) = (t.cwd, t.git, t.run, t.dot, t.say);
+	let (lines, size) = (t.lines, t.size);
+	// The same pane's command line morphs into how it ended; a command
+	// starting and another pane's state show at once.
+	let snap = s.running.is_some() || t.status.as_ref().is_none_or(|was| was.pane != s.pane);
 	let ui = &mut app.ui;
 	ui.set_text(cwd, &s.cwd);
-	ui.set_attr(run, "title", "");
 	ui.set_attr(cwd, "title", s.cwd.clone());
-	super::place::git(ui, git, s.git.as_ref());
-	ui.clear_children(run);
-	ui.remove_class(run, "bad");
-	ui.remove_class(run, "ok");
-	if let Some(line) = &s.running {
-		if s.busy {
-			StatusDot::new(DotState::Live)
-				.title("Running")
-				.mount(ui, run);
-		}
-		ui.append_text(run, line);
-		ui.set_attr(run, "title", line.clone());
-	} else if let Some((status, took)) = &s.last {
-		let (class, text, title) = if *status == 0 {
-			("ok", format!("✓ {took}"), format!("Last command finished in {took}"))
-		} else {
-			(
-				"bad",
-				format!("✗ {status} · {took}"),
-				format!("Last command failed with {status} after {took}"),
-			)
-		};
-		ui.add_class(run, class);
-		ui.append_text(run, &text);
-		ui.set_attr(run, "title", title);
-	}
+	git.sync(ui, s.git.as_ref());
+	let (tone, text, title) = match (&s.running, &s.last) {
+		(Some(line), _) => (None, line.clone(), line.clone()),
+		(None, Some((0, took))) => {
+			(Some("ok"), format!("✓ {took}"), format!("Last command finished in {took}"))
+		},
+		(None, Some((status, took))) => (
+			Some("bad"),
+			format!("✗ {status} · {took}"),
+			format!("Last command failed with {status} after {took}"),
+		),
+		(None, None) => (None, String::new(), String::new()),
+	};
+	// The dot pings only while it shows; finishing, it folds away as the
+	// line morphs.
+	let live = s.running.is_some() && s.busy;
+	ui.toggle_class(run, "snap", snap);
+	ui.toggle_class(run, "idle", !live);
+	ui.toggle_class(dot, "live", live);
+	ui.set_attr(dot, "aria-hidden", if live { "false" } else { "true" });
+	ui.toggle_class(run, "ok", tone == Some("ok"));
+	ui.toggle_class(run, "bad", tone == Some("bad"));
+	ui.set_text(say, &text);
+	ui.set_attr(run, "title", title);
 	ui.set_text(lines, &match s.lines {
 		0 => String::new(),
 		1 => String::from("1 line"),

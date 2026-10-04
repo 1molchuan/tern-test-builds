@@ -1,0 +1,24 @@
+# Status line morph: the running command's line (live dot) morphs into how it ended when it finishes,
+# `build` → `✓ 2.0s` (frozen ~60, ~120 and ~180 ms in), then at rest; a failing one (`check`) ends
+# in red the same way. A command starting shows at once.
+ready
+status-bar on
+run "build() { sleep 2; }; check() { sleep 2; return 1; }; clear"
+run "build"
+shot fx-status-morph-running
+freeze-anims
+ready
+motion-at 60
+shot fx-status-morph-60
+motion-at 120
+shot fx-status-morph-120
+motion-at 180
+shot fx-status-morph-180
+motion-at 600
+shot fx-status-morph-rest
+thaw
+run "check"
+freeze-anims
+ready
+motion-at 600
+shot fx-status-morph-failed

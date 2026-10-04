@@ -45,24 +45,53 @@
 			color: var(--t3);
 		}
 	}
-	.n {
+	/* counts: the text is the number (it rolls when it changes), the mark
+	   before it is content; a count at 0 is [hidden] */
+	.n,
+	.ab {
 		flex: none;
+		-stencil-text-effect: numeric;
+		-stencil-text-offset: 0 7px;
+		-stencil-text-blur: 2px;
+		-stencil-text-duration: 240ms;
+		&[hidden] {
+			display: none;
+		}
+	}
+	.n {
 		&.mod {
 			color: var(--warn);
+			&::before {
+				content: '●';
+			}
 		}
 		&.stg {
 			color: var(--ok);
+			&::before {
+				content: '+';
+			}
 		}
 		&.new {
 			color: var(--t3);
+			&::before {
+				content: '?';
+			}
 		}
 		&.bad {
 			color: var(--bad);
+			&::before {
+				content: '!';
+			}
 		}
 	}
 	.ab {
-		flex: none;
 		color: var(--t3);
+		&.up::before {
+			content: '↑';
+		}
+		&.dn::before {
+			content: '↓';
+		}
 	}
 	/* after a shown directory: a quiet chevron joins them (`~/work/stencil › main`) */
 	&.sep::before {

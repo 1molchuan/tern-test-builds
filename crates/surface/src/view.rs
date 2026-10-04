@@ -303,8 +303,15 @@ impl Chat {
 pub enum Output {
 	/// A TSP event for the program (`Screen::surface_event`), `sf` set.
 	Event(Value),
-	/// Put this text on the clipboard (§11.2 `copy`).
-	Copy(String),
+	/// Put `text` on the clipboard (§11.2 `copy`).
+	Copy {
+		/// What to copy.
+		text: String,
+		/// The node it came from, for the host to show the copy on
+		/// ([`View::rect`]); `None` when the control that copied says so
+		/// itself (a code block's Copy button reads "Copied").
+		node: Option<String>,
+	},
 	/// Open this URL or path (§11.2 `open`, ⌘-click). `mods` are the keys
 	/// the click held, for hosts that open elsewhere by them (Tern: a
 	/// `file://` URL in a file block, ⌥ beside).
@@ -1916,7 +1923,7 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 						.str("href")
 						.map_or_else(|| copy_text(cx.doc(), node), str::to_owned)
 				};
-				cx.st.out.push(Output::Copy(text));
+				cx.st.out.push(Output::Copy { text, node: Some(id) });
 			},
 			"open" => {
 				let p = Props(node.props());

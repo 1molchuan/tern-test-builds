@@ -15,9 +15,7 @@
 		background: rgb(from var(--accent) r g b/10%);
 	}
 }
-.tn-ib-pip-host {
-	display: contents;
-}
+/* the count pip: kept while the count changes, so its digits roll inside it */
 .tn-ib-pip {
 	position: absolute;
 	top: 1px;
@@ -32,12 +30,20 @@
 	font: 550 10px/15px var(--mono);
 	text-align: center;
 	font-variant-numeric: tabular-nums;
+	overflow: hidden;
+	-stencil-text-effect: numeric;
+	-stencil-text-offset: 0 7px;
+	-stencil-text-blur: 1.5px;
+	-stencil-text-duration: 260ms;
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
 	html[data-theme='dark'] & {
 		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
 	}
 	&.pop {
 		animation: tnIbPip 0.45s var(--out);
+	}
+	&[hidden] {
+		display: none;
 	}
 }
 @keyframes tnIbPip {
@@ -116,6 +122,10 @@
 	font: 11.5px var(--mono);
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
+	-stencil-text-effect: numeric;
+	-stencil-text-offset: 0 7px;
+	-stencil-text-blur: 2px;
+	-stencil-text-duration: 220ms;
 }
 .tn-ib-sp {
 	flex: 1;

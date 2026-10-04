@@ -1,0 +1,31 @@
+# Kick off to cloud arrives: the progress pill's field drifts and settles while its words resolve
+# (frozen ~250, ~600 and ~1100 ms in), then drifts slowly at 10 fps while the job works; the next step's
+# words replace them; reduced motion rests at once; reduced transparency or more contrast drop the field.
+ready
+freeze-anims
+kickoff packing
+motion-at 250
+shot fx-kickoff-arrive-250
+motion-at 600
+shot fx-kickoff-arrive-600
+motion-at 1100
+shot fx-kickoff-arrive-1100
+motion-at 2000
+shot fx-kickoff-arrive-rest
+thaw
+kickoff uploading 12 48
+wait 3000
+shot fx-kickoff-working
+kickoff off
+reduce-motion on
+freeze-anims
+kickoff starting
+motion-at 250
+shot fx-kickoff-arrive-reduced
+reduce-transparency on
+motion-at 1
+shot fx-kickoff-transparency
+reduce-transparency off
+increase-contrast on
+motion-at 1
+shot fx-kickoff-contrast

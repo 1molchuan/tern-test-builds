@@ -68,8 +68,10 @@ pub struct Complete {
 	prefix: NodeId,
 	/// The filter field.
 	input:  NodeId,
-	/// How many candidates show.
-	count:  NodeId,
+	/// How many candidates match (rolls as the filter narrows or widens).
+	found:  NodeId,
+	/// ` of 48` after `found` while a filter narrows them, else empty.
+	of:     NodeId,
 	/// The scrolling rows.
 	list:   NodeId,
 	/// The open request (`None`: closed).
@@ -132,7 +134,7 @@ pub fn mount(app: &mut Tern) {
 				<input ref=input autocomplete="off" spellcheck="false" aria-label="Filter completions"
 					on:input={|app: &mut Tern, _| render(app)}
 					on:keydown={keydown}/>
-				<span ref=count class="tn-cmp-n"/>
+				<span class="tn-cmp-n"><span ref=found/><span ref=of/></span>
 			</div>
 			<div ref=list class="tn-cmp-list" role="listbox" aria-label="Completions"></div>
 		</div>
@@ -141,7 +143,8 @@ pub fn mount(app: &mut Tern) {
 		root:   r.root,
 		prefix: r.prefix,
 		input:  r.input,
-		count:  r.count,
+		found:  r.found,
+		of:     r.of,
 		list:   r.list,
 		open:   None,
 	};
@@ -196,6 +199,10 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 	ui.remove_attr(root, "hidden");
 	app.complete.open = Some(Open { pane, request, hits: Vec::new(), rows: Vec::new(), sel: 0 });
 	render(app);
+	// A new popover's count shows at once; the filter's changes roll.
+	let (found, of) = (app.complete.found, app.complete.of);
+	app.ui.clear_glyph_effects(found);
+	app.ui.clear_glyph_effects(of);
 	place(app);
 	app.ui.focus(input);
 }
@@ -312,7 +319,7 @@ fn render(app: &mut Tern) {
 	let _span = tracing::trace_span!("completion_render").entered();
 	let filter = app.ui.input_value(app.complete.input).to_owned();
 	let c = &mut app.complete;
-	let (list, count) = (c.list, c.count);
+	let (list, found_n, of) = (c.list, c.found, c.of);
 	let Some(o) = &mut c.open else {
 		return;
 	};
@@ -329,12 +336,13 @@ fn render(app: &mut Tern) {
 	};
 	let ui = &mut app.ui;
 	ui.clear_children(list);
-	let label = if filter.is_empty() {
-		total.to_string()
+	let (n, rest) = if filter.is_empty() {
+		(total, String::new())
 	} else {
-		format!("{found} of {total}")
+		(found, format!(" of {total}"))
 	};
-	ui.set_text(count, &label);
+	ui.set_text(found_n, &n.to_string());
+	ui.set_text(of, &rest);
 	let mut rows = Vec::with_capacity(hits.len());
 	let mut group = None;
 	for (i, hit) in hits.iter().enumerate() {

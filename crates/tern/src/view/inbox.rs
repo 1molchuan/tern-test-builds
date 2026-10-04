@@ -35,7 +35,7 @@ const EDGE: f32 = 8.0;
 struct Badge {
 	/// The button.
 	button: NodeId,
-	/// The count pip's host.
+	/// The count pip (`[hidden]` while nothing needs attention).
 	pip:    NodeId,
 }
 
@@ -135,7 +135,7 @@ pub fn badge(app: &mut Tern, parent: NodeId, before: Option<NodeId>) {
 			aria-expanded="false" title={Command::Inbox.title()}
 			on:click={|app: &mut Tern, _| toggle(app)}>
 			<i:bell/>
-			<span ref=pip class="tn-ib-pip-host"/>
+			<span ref=pip class="tn-ib-pip" aria-hidden="true" hidden/>
 		</button>
 	);
 	if before.is_some() {
@@ -239,7 +239,9 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Shows `count` on the badge; `grew`: the pip pops.
+/// Shows `count` on the badge. The pip pops in when it appears because the
+/// count `grew` (shown at once otherwise), then rolls its digits as the
+/// count changes.
 fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 	let keys = Command::Inbox.shortcut();
 	let (title, label) = match count {
@@ -248,17 +250,24 @@ fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 	};
 	if let Some(badge) = app.inbox.bar {
 		let ui = &mut app.ui;
-		ui.clear_children(badge.pip);
 		ui.toggle_class(badge.button, "has", count > 0);
 		ui.set_attr(badge.button, "title", title);
 		ui.set_attr(badge.button, "aria-label", label);
-		if count > 0 {
-			let text = if count > 99 {
-				String::from("99+")
-			} else {
-				count.to_string()
-			};
-			ui!(ui, badge.pip => <span class="tn-ib-pip" class:pop={grew} aria-hidden="true">{text}</span>);
+		let appears = ui.attr(badge.pip, "hidden").is_some();
+		ui.set_attr(badge.pip, "hidden", count == 0);
+		if count == 0 {
+			ui.remove_class(badge.pip, "pop");
+			return;
+		}
+		let text = if count > 99 {
+			String::from("99+")
+		} else {
+			count.to_string()
+		};
+		ui.set_text(badge.pip, &text);
+		if appears {
+			ui.clear_glyph_effects(badge.pip);
+			ui.toggle_class(badge.pip, "pop", grew);
 		}
 	}
 }
@@ -346,8 +355,10 @@ fn list(app: &mut Tern, groups: &[Group]) {
 	let ui = &mut app.ui;
 	ui.clear_children(list);
 	ui.toggle_class(root, "empty", total == 0);
-	// Rows stagger in when the popover opens, not on every change after.
-	ui.toggle_class(list, "arrive", app.inbox.shown.is_none());
+	// Rows stagger in when the popover opens, not on every change after;
+	// the count shows at once then and rolls as entries come and go.
+	let arrive = app.inbox.shown.is_none();
+	ui.toggle_class(list, "arrive", arrive);
 	ui.set_text(
 		count,
 		&if total > 0 {
@@ -356,6 +367,9 @@ fn list(app: &mut Tern, groups: &[Group]) {
 			String::new()
 		},
 	);
+	if arrive {
+		ui.clear_glyph_effects(count);
+	}
 	ui.set_attr(clear, "disabled", total == 0);
 	app.inbox.rows.clear();
 	if total == 0 {

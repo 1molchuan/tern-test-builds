@@ -363,9 +363,9 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	pointer-events: auto;
 	color: var(--t2);
 	border-radius: 0 8px 8px 0;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
+	background: light-dark(rgb(from var(--pop-bg) r g b/58%), rgb(from var(--pop-bg) r g b/66%));
+	-webkit-backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
+	backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 8px 24px -8px rgba(0, 0, 0, 0.3),
@@ -423,9 +423,9 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	font: 10.5px var(--mono);
 	font-variant-numeric: tabular-nums;
 	color: var(--t2);
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
+	background: light-dark(rgb(from var(--pop-bg) r g b/58%), rgb(from var(--pop-bg) r g b/66%));
+	-webkit-backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
+	backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 6px 16px -6px rgba(0, 0, 0, 0.3),

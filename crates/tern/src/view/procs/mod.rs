@@ -748,7 +748,8 @@ fn every_label(ms: u64) -> String {
 fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, procs: &Procs) {
 	let t = &snap.totals;
 	let [cpu, mem, gpu] = &view.meters;
-	ui.set_text(cpu.value, &format!("{:.0}%", t.cpu));
+	// The `%` is the meter's CSS, so the text rolls up or down as a number.
+	ui.set_text(cpu.value, &format!("{:.0}", t.cpu));
 	ui.set_attr(cpu.root, "title", format!("CPU: {:.1}% of {} cores", t.cpu, t.cores.len()));
 	trace(ui, cpu, procs.history.iter().map(|h| h[0]));
 	let used = format!("{} of {}", units::size(t.memory_used), units::size(t.memory_total));
@@ -766,7 +767,7 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, procs: &Pro
 	match t.gpu {
 		Some(g) => {
 			ui.toggle_class(gpu.root, "none", false);
-			ui.set_text(gpu.value, &format!("{g:.0}%"));
+			ui.set_text(gpu.value, &format!("{g:.0}"));
 			ui.set_attr(gpu.root, "title", format!("GPU: {g:.1}%"));
 			trace(ui, gpu, procs.history.iter().map(|h| h[1]));
 		},

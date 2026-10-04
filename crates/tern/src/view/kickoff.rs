@@ -4,7 +4,9 @@
 //!
 //! [`start`] runs one [`Job`] on a thread; while it runs a pill in the
 //! chrome names its step (`kickoff.css`, hidden behind the gate like the
-//! Restart to update pill) and a click asks to stop it
+//! Restart to update pill; it arrives like that pill,
+//! [`super::update::arrive`], then its color field drifts at a few frames
+//! a second while the job works) and a click asks to stop it
 //! ([`super::ask::stop_kickoff`]). [`poll`] applies what the job reports:
 //! once the machine is ready ([`adopt`]) the host "`<name> (cloud)`" joins
 //! the window and its first session opens at the project
@@ -19,13 +21,14 @@
 //!
 //! The feature ships behind the `TERN_KICKOFF` flag
 //! ([`crate::kickoff::enabled`]), off by default: then this view stays
-//! empty, the command is not offered, and no keeper starts.
+//! empty, the command is not offered, and no keeper starts. Scenarios
+//! show the pill at a step without the cloud (`kickoff …`, [`Script`]).
 
-use std::path::PathBuf;
+use std::{fmt, path::PathBuf};
 
 use stencil_kit::ToastLevel;
-use stencil_ui::{NodeId, ui};
-use stencil_window::Wake;
+use stencil_ui::{NodeId, TimerId, ui};
+use stencil_window::{CommandError, Settle, Wake};
 
 use super::{Tern, ask, gate, inbox};
 use crate::{
@@ -58,8 +61,13 @@ pub struct View {
 	step:      Option<String>,
 	/// The chrome's pills (tab bar, the vertical tab column).
 	pills:     Vec<NodeId>,
+	/// Ends the pills' arrival ([`super::update::arrive`]).
+	arrival:   Option<TimerId>,
 	/// What the pills last showed: the step while a job runs.
 	shown:     Option<String>,
+	/// A scenario's stand-in for a running job: the checkout it names
+	/// ([`Script`]).
+	scripted:  Option<String>,
 	/// The machine ids the keeper heartbeats: those whose host is
 	/// connected.
 	connected: Vec<String>,
@@ -75,6 +83,7 @@ pub fn mount(app: &mut Tern) {
 		let ui = &mut app.ui;
 		let pill = ui!(ui, parent =>
 			<button class="tn-kick" aria-label="Kicking off to cloud" on:click={|app: &mut Tern, _| stop_asked(app)}>
+				<span class="tn-kick-fx" aria-hidden="true"/>
 				<i:rocket/><span class="lbl"/>
 			</button>
 		)
@@ -446,17 +455,21 @@ pub fn stop(app: &mut Tern) {
 /// Shows the pills while a job runs, with its step.
 pub fn sync(app: &mut Tern) {
 	let html = app.ui.root();
-	let running = app.kickoff.job.is_some() && !gate::is_shown(app);
-	app.ui.toggle_class(html, "tn-kickoff", running);
+	let name = match (&app.kickoff.job, &app.kickoff.scripted) {
+		(Some(job), _) => Some(job.name()),
+		(None, scripted) => scripted.as_deref(),
+	};
+	let title = name.map_or_else(String::new, |n| format!("Kicking off {n} · Click to stop"));
+	let running = name.is_some() && !gate::is_shown(app);
+	if running != app.ui.has_class(html, "tn-kickoff") {
+		app.ui.toggle_class(html, "tn-kickoff", running);
+		let pills = app.kickoff.pills.clone();
+		super::update::arrive(&mut app.ui, &pills, running, &mut app.kickoff.arrival);
+	}
 	let shown = running.then(|| app.kickoff.step.clone().unwrap_or_default());
 	if app.kickoff.shown == shown {
 		return;
 	}
-	let title = app
-		.kickoff
-		.job
-		.as_ref()
-		.map_or_else(String::new, |j| format!("Kicking off {} · Click to stop", j.name()));
 	let label = shown.clone().unwrap_or_default();
 	for pill in app.kickoff.pills.clone() {
 		let lbl = app.ui.children(pill).last().copied();
@@ -468,9 +481,93 @@ pub fn sync(app: &mut Tern) {
 	app.kickoff.shown = shown;
 }
 
+/// The checkout [`Script`] kicks off.
+const SCRIPT_NAME: &str = "stencil";
+
+/// The `kickoff` world command: shows the pill at a step as if a job ran
+/// (for the checkout [`SCRIPT_NAME`]), without the cloud.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Script {
+	/// `kickoff packing|starting|installing|connecting`, `kickoff
+	/// uploading <sent> <total>` (MB) or `kickoff setting-up "<line>"`.
+	Step(Step),
+	/// `kickoff off`: the stand-in job ends.
+	Off,
+}
+
+impl Script {
+	/// Parses the words after `kickoff`.
+	///
+	/// # Errors
+	/// An unknown step, or `uploading` without two sizes.
+	pub fn parse(words: &[&str]) -> Result<Self, String> {
+		let bytes = |megabytes: &str| megabytes.parse::<u64>().ok().map(|n| n * 1_000_000);
+		match words {
+			["packing"] => Ok(Self::Step(Step::Packing)),
+			["starting"] => Ok(Self::Step(Step::Starting)),
+			["installing"] => Ok(Self::Step(Step::Installing)),
+			["connecting"] => Ok(Self::Step(Step::Connecting)),
+			["uploading", sent, total] => match (bytes(sent), bytes(total)) {
+				(Some(sent), Some(total)) => Ok(Self::Step(Step::Uploading { sent, total })),
+				_ => Err(String::from("kickoff uploading takes <sent> <total> (MB)")),
+			},
+			["setting-up", line] => Ok(Self::Step(Step::SettingUp((*line).to_owned()))),
+			["off"] => Ok(Self::Off),
+			_ => Err(String::from(
+				"kickoff takes packing, starting, installing, connecting, uploading <sent> <total>, \
+				 setting-up \"<line>\" or off",
+			)),
+		}
+	}
+
+	/// Puts the stand-in job at the step (or ends it) and settles.
+	///
+	/// # Errors
+	/// None: every step applies.
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		match self {
+			Self::Step(step) => {
+				app.kickoff.scripted = Some(String::from(SCRIPT_NAME));
+				app.kickoff.step = Some(describe(SCRIPT_NAME, step));
+			},
+			Self::Off => {
+				app.kickoff.scripted = None;
+				app.kickoff.step = None;
+			},
+		}
+		app.render();
+		Ok(Settle::After(450.0))
+	}
+}
+
+impl fmt::Display for Script {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Step(Step::Packing) => write!(f, "kickoff packing"),
+			Self::Step(Step::Starting) => write!(f, "kickoff starting"),
+			Self::Step(Step::Installing) => write!(f, "kickoff installing"),
+			Self::Step(Step::Connecting) => write!(f, "kickoff connecting"),
+			Self::Step(Step::Uploading { sent, total }) => {
+				write!(f, "kickoff uploading {} {}", mb(*sent), mb(*total))
+			},
+			Self::Step(Step::SettingUp(line)) => write!(f, "kickoff setting-up {line:?}"),
+			Self::Off => write!(f, "kickoff off"),
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn scenario_steps_parse_and_print_back() {
+		for line in ["kickoff packing", "kickoff uploading 12 48", "kickoff off"] {
+			let words: Vec<&str> = line.split(' ').skip(1).collect();
+			assert_eq!(Script::parse(&words).map(|s| s.to_string()).as_deref(), Ok(line));
+		}
+		assert!(Script::parse(&["uploading", "12"]).is_err());
+	}
 
 	#[test]
 	fn steps_read_as_the_pill_says_them() {

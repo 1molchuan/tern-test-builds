@@ -99,6 +99,11 @@
 .sf-void {
 	display: none !important;
 }
+/* a node with a click action is a button: the arrow, even over its selectable text (links
+   keep the hand: .sf-link) */
+.sf-act {
+	cursor: default;
+}
 /* a `max.h` bound (view.rs `common`) clamps the node: what runs past it is cut, never
    drawn over its siblings (kinds that scroll their bound, `.sf-ansi.scroll`, win) */
 .sf-clip {

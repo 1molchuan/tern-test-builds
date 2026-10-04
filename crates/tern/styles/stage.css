@@ -1,9 +1,10 @@
 /* The stage: the active tab's panes at percentages of the panel, 1px
    divider lines with 7px grips, pane headers on `.headed` panes (Preferences
    › Panes: never, once a tab is split, or always; the focused one carries
-   the brand bar), a veil over unfocused panes, the
-   bell flash, the OSC 9;4 progress bar, the exit/error card and the empty
-   state. The header names the pane's directory and branch unless the status
+   the brand bar), a veil over unfocused panes, the bell flash and ripple,
+   the drop ripple, an agent's edge glow, the OSC 9;4 progress bar, the
+   exit/error card and the empty state. The header names the pane's
+   directory and branch unless the status
    line shows (html.tn-status), which is then their one home.
 
    The pane's chrome follows the font size (view/zoom.rs): the header, the
@@ -235,16 +236,19 @@ html.tn-status .tn-head .tn-git {
 	}
 }
 
-/* bell */
+/* bell: a soft --ink-pen edge flash; a terminal also ripples out of its cursor's cell (stage.rs `ripple` writes the
+   center as --tn-rx/--tn-ry and takes it away with the class). Files dropped onto a terminal ripple it once from the
+   drop, smaller. Reduced motion keeps the flash, standing still. */
 .tn-pane.bell .tn-body::after {
 	content: '';
 	position: absolute;
 	inset: 0;
 	z-index: 6;
 	pointer-events: none;
-	background: rgb(from var(--ink-pen) r g b/6%);
-	box-shadow: inset 0 0 0 2px rgb(from var(--ink-pen) r g b/50%);
-	animation: tnBell 0.65s var(--out) forwards;
+	border-radius: inherit;
+	background: rgb(from var(--ink-pen) r g b/4%);
+	box-shadow: inset 0 0 0 1.5px rgb(from var(--ink-pen) r g b/55%);
+	animation: tnBell 0.5s var(--ease) forwards;
 }
 @keyframes tnBell {
 	from {
@@ -252,6 +256,131 @@ html.tn-status .tn-head .tn-git {
 	}
 	to {
 		opacity: 0;
+	}
+}
+.tn-body {
+	&.rip-bell {
+		filter: ripple(var(--tn-rx) var(--tn-ry), 4px, 22, 3.5, 620);
+		animation: tnRipBell 1.1s linear;
+	}
+	&.rip-drop {
+		filter: ripple(var(--tn-rx) var(--tn-ry), 3px, 30, 5, 480);
+		animation: tnRipDrop 0.7s linear;
+	}
+}
+@keyframes tnRipBell {
+	from {
+		-stencil-time: 0s;
+	}
+	to {
+		-stencil-time: 1.1s;
+	}
+}
+@keyframes tnRipDrop {
+	from {
+		-stencil-time: 0s;
+	}
+	to {
+		-stencil-time: 0.7s;
+	}
+}
+
+/* an agent at work (stage.rs `agent_working`: it reports progress): light running round the body's edge, --accent
+   turning into --live and back the warm way round the hue circle (oklch, increasing from the accent: through violet
+   and pink from a blue or teal accent, never through green), as a crisp 1.5px ring over a wider blurred band that
+   the body's rounded box clips, so the bloom only spills inward. The phase turns in 70ms steps (~14 fps) and holds
+   while the agent rests, so it comes back where it stopped; it fades in over .45s and out over .3s, and stands
+   still in an inactive window. */
+.tn-glow {
+	--tn-glow-stops:
+		var(--accent) 0%, color-mix(in oklch increasing hue, var(--accent) 60%, var(--live)) 16%,
+		color-mix(in oklch increasing hue, var(--accent) 25%, var(--live)) 32%, var(--live) 44%,
+		color-mix(in oklch increasing hue, var(--accent), var(--live)) 62%, rgb(from var(--accent) r g b/45%) 82%,
+		var(--accent) 100%;
+	position: absolute;
+	inset: 0;
+	z-index: 6;
+	pointer-events: none;
+	border-radius: inherit;
+	overflow: hidden;
+	opacity: 0;
+	visibility: hidden;
+	transition:
+		opacity 0.3s var(--ease),
+		visibility 0s linear 0.3s;
+	.tn-pane.working & {
+		opacity: 1;
+		visibility: visible;
+		transition:
+			opacity 0.45s var(--out),
+			visibility 0s;
+	}
+	.tn-glow-bloom {
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		filter: blur(10px) saturate(180%);
+		opacity: 0.4;
+	}
+	:is(.tn-glow-ring, .tn-glow-band) {
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		background-image: perimeter-gradient(12px, 0, var(--tn-glow-stops));
+		-webkit-mask:
+			linear-gradient(#000 0 0) content-box,
+			linear-gradient(#000 0 0);
+		-webkit-mask-composite: xor;
+		mask-composite: exclude;
+		animation: tnGlow 5.6s steps(80) infinite paused;
+		.tn-pane.working & {
+			animation-play-state: running;
+		}
+		html.inactive .tn-pane.working & {
+			animation-play-state: paused;
+		}
+	}
+	.tn-glow-ring {
+		padding: 1.5px;
+	}
+	.tn-glow-band {
+		padding: 7px;
+	}
+}
+[data-theme='dark'] .tn-glow .tn-glow-bloom {
+	opacity: 0.65;
+}
+@keyframes tnGlow {
+	to {
+		background-image: perimeter-gradient(12px, 1, var(--tn-glow-stops));
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tn-pane.bell .tn-body::after {
+		animation: none;
+	}
+	.tn-body:is(.rip-bell, .rip-drop) {
+		filter: none;
+		animation: none;
+	}
+	.tn-glow :is(.tn-glow-ring, .tn-glow-band) {
+		animation: none;
+	}
+}
+@media (prefers-reduced-transparency: reduce) {
+	.tn-glow .tn-glow-bloom {
+		display: none;
+	}
+}
+@media (prefers-contrast: more) {
+	.tn-glow {
+		.tn-glow-bloom {
+			display: none;
+		}
+		.tn-glow-ring {
+			padding: 2px;
+		}
 	}
 }
 

@@ -1,0 +1,14 @@
+# Bell ripple: a bell rings in a terminal at its prompt; the grid ripples out of the cursor's
+# cell under a soft ink-pen edge flash (120/350/700 ms into the 1.1 s run), then rests.
+ready
+freeze-anims
+feed "goldens/fixtures/bell.txt"
+motion-at 120
+shot fx-bell-ripple-120
+motion-at 350
+shot fx-bell-ripple-350
+motion-at 700
+shot fx-bell-ripple-700
+thaw
+wait 1300
+shot fx-bell-ripple-rest

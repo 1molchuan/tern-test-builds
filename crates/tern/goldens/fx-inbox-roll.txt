@@ -1,0 +1,23 @@
+# Inbox count roll: another alert lands while the inbox is open; the bell's pip and the popover's
+# count roll up one digit (frozen ~110 ms in), then at rest.
+ready
+rename "build"
+alert done 1 "cargo test --workspace" 84
+tab new
+rename "notes"
+alert bell "vim notes.md"
+tab new
+ready
+rename "claude"
+alert waiting "Claude needs your permission to use Bash"
+tab new
+ready
+rename "web"
+inbox
+wait 500
+freeze-anims
+alert done 0 "npm run build" 12
+motion-at 110
+shot fx-inbox-roll
+motion-at 600
+shot fx-inbox-roll-rest

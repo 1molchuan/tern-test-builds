@@ -158,10 +158,11 @@ html.lay-studio {
 	}
 }
 
-/* motion (tabbar.rs): the active fill gliding to another tab is a
-   .tb-pill laid over both tabs and cropped to the pill on its way, the
-   tabs' own fill hidden meanwhile; a closed tab's button fades out at its
-   last place */
+/* motion (tabbar.rs): the active fill flowing to another tab is a
+   .tb-pill laid over both tabs and shaped on its way (an animated
+   -stencil-shape: the tab it leaves stretching toward the new one), the
+   tabs' own fill hidden meanwhile and handed over without a fade; a closed
+   tab's button fades out at its last place */
 .tb-tabs {
 	position: relative;
 	z-index: 0;
@@ -179,9 +180,19 @@ html.lay-studio {
 		display: block;
 	}
 }
-html[class] .tb-tabs.flying .tt.on {
-	background: transparent;
-	box-shadow: none;
+#tabbar .tb-tabs.flying .tt {
+	transition: none;
+	&.on {
+		background: transparent;
+		box-shadow: none;
+	}
+}
+html.lay-float,
+html.lay-tiles,
+html.lay-studio {
+	#tabbar .tt.on {
+		transition: none;
+	}
 }
 .tt.leaving {
 	pointer-events: none;
@@ -240,14 +251,47 @@ html.tn-status {
 	align-items: center;
 	gap: 6px;
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
 	color: var(--t3);
+	transition: color 0.24s var(--ease);
 	&.ok {
 		color: var(--ok);
 	}
 	&.bad {
 		color: var(--bad);
+	}
+	/* the live dot while the command is busy; it folds away as a finished
+	   command's line morphs into how it ended (tabbar.rs) */
+	.sdot {
+		background: var(--live);
+		transition:
+			width 0.24s var(--ease),
+			margin-right 0.24s var(--ease),
+			opacity 0.12s var(--ease);
+	}
+	&.idle .sdot {
+		width: 0;
+		margin-right: -6px;
+		opacity: 0;
+	}
+	.sl-say {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		-stencil-text-effect: morph;
+		-stencil-text-offset: 0 3px;
+		-stencil-text-scale: 0.96 0.96;
+		-stencil-text-blur: 3px;
+		-stencil-text-duration: 240ms;
+	}
+	/* a command starting, a pane switch, an image's readout: at once */
+	&.snap {
+		transition: none;
+		.sdot {
+			transition: none;
+		}
+		.sl-say {
+			-stencil-text-effect: none;
+		}
 	}
 }
 .sl-n {

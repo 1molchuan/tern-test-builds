@@ -50,6 +50,9 @@
 	font-size: 11.5px;
 	color: var(--t3);
 }
+/* the CPU and GPU values roll their changed digits with each sample, up or
+   down with the share: their text is the number, the % is content. Memory
+   (`98 GB of 128 GB`, units that change) snaps. */
 .pr-mv {
 	font: 500 12px var(--mono);
 	color: var(--t1);
@@ -57,6 +60,16 @@
 	min-width: 30px;
 	.pr-m.mem & {
 		min-width: 0;
+	}
+	.pr-m.cpu &,
+	.pr-m.gpu & {
+		-stencil-text-effect: numeric;
+		-stencil-text-offset: 0 7px;
+		-stencil-text-blur: 2px;
+		-stencil-text-duration: 240ms;
+		&::after {
+			content: '%';
+		}
 	}
 }
 .pr-trace {
@@ -455,6 +468,10 @@
 	font: 11px var(--mono);
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
+	-stencil-text-effect: numeric;
+	-stencil-text-offset: 0 7px;
+	-stencil-text-blur: 2px;
+	-stencil-text-duration: 200ms;
 }
 .pr-find-x {
 	flex: none;

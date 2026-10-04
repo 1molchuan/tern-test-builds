@@ -525,7 +525,13 @@ impl Views {
 					Output::Event(_) if block => {},
 					Output::Event(event) => events.push(event),
 					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
-					Output::Copy(text) => asks.push(Ask::Copy(text)),
+					Output::Copy { text, node } => {
+						// It shows where it came from, as a copied selection does.
+						if let Some(rect) = node.and_then(|id| m.view.rect(ui, &id)) {
+							grid.flash_copied_at(ui, rect);
+						}
+						asks.push(Ask::Copy(text));
+					},
 					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
 					Output::Diagram(source) => asks.push(Ask::Diagram(source)),
 					Output::Zoom { images, at } => {

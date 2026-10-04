@@ -4,6 +4,7 @@
    bell), and the vertical tab column where rail has no tab bar. */
 
 .tn-up {
+	position: relative;
 	display: none;
 	flex: none;
 	align-items: center;
@@ -23,8 +24,12 @@
 		background 0.15s var(--ease),
 		transform 0.15s var(--ease);
 	.ico {
+		position: relative;
 		width: 13px;
 		height: 13px;
+	}
+	.lbl {
+		position: relative;
 	}
 	&:hover {
 		background: rgb(from var(--accent) r g b/16%);
@@ -42,11 +47,87 @@
 		display: inline-flex;
 		animation: tnUpIn 0.4s var(--out);
 	}
+	/* living color: an accent/live field inside the pill. It drifts and
+	   settles once as the pill arrives (.arrive, update.rs), then rests as
+	   a static field (no tick) at its last pose. */
+	.tn-up-fx {
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		pointer-events: none;
+		opacity: 0.45;
+		background-image: color-field(
+			anchor(rgb(from var(--accent) r g b/36%), 10% 50%, 72px, 14% 20%, 0.9 0.7, 0 0),
+			anchor(rgb(from var(--live) r g b/22%), 58% 50%, 64px, 16% 25%, 0.7 1, 1.5 2),
+			anchor(rgb(from var(--accent) r g b/28%), 100% 50%, 64px, 10% 20%, 1.1 0.6, 3 1)
+		);
+		-stencil-time: 1.6s;
+		html.inactive & {
+			opacity: 0.2;
+		}
+	}
+	&.arrive {
+		.tn-up-fx {
+			animation: tnUpField 1.6s var(--out) both;
+		}
+		/* the words resolve from blur once the material is in */
+		.lbl {
+			-stencil-text-effect: reveal;
+			-stencil-text-scale: 0.96 0.96;
+			-stencil-text-blur: 4px;
+			-stencil-text-stagger: 0.03;
+			-stencil-text-duration: 360ms;
+			animation: tnUpSay 0.7s linear 0.12s both;
+		}
+	}
 }
 @keyframes tnUpIn {
 	from {
 		opacity: 0;
 		transform: translateY(-4px);
+	}
+}
+@keyframes tnUpField {
+	0% {
+		opacity: 0;
+		-stencil-time: 0s;
+	}
+	30% {
+		opacity: 0.9;
+	}
+	100% {
+		opacity: 0.45;
+		-stencil-time: 1.6s;
+	}
+}
+@keyframes tnUpSay {
+	from {
+		-stencil-progress: 0;
+	}
+	to {
+		-stencil-progress: 1;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	/* the field shows at rest and the words whole */
+	.tn-up.arrive {
+		.tn-up-fx {
+			animation: none;
+		}
+		.lbl {
+			-stencil-text-effect: none;
+			animation: none;
+		}
+	}
+}
+@media (prefers-reduced-transparency: reduce) {
+	.tn-up .tn-up-fx {
+		display: none;
+	}
+}
+@media (prefers-contrast: more) {
+	.tn-up .tn-up-fx {
+		display: none;
 	}
 }
 

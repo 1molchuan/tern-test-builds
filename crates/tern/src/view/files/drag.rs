@@ -795,10 +795,12 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 	} else if has_surface(app, pane) {
 		let text = browse::attach_text(&p.cwd, &paths);
 		app.paste_into(pane, &text);
+		crate::view::stage::drop_ripple(app, pane, ev.x, ev.y);
 	} else {
 		let mut text = browse::insert_text(&p.cwd, &paths);
 		text.push(' ');
 		app.paste_into(pane, &text);
+		crate::view::stage::drop_ripple(app, pane, ev.x, ev.y);
 	}
 	app.session.focus(pane);
 	keys_to_pane(app);

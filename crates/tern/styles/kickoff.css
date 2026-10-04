@@ -5,6 +5,7 @@
    vertical tab column where rail has no tab bar. */
 
 .tn-kick {
+	position: relative;
 	display: none;
 	flex: none;
 	align-items: center;
@@ -24,10 +25,12 @@
 		background 0.15s var(--ease),
 		transform 0.15s var(--ease);
 	.ico {
+		position: relative;
 		width: 13px;
 		height: 13px;
 	}
 	.lbl {
+		position: relative;
 		max-width: 280px;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -48,11 +51,100 @@
 		display: inline-flex;
 		animation: tnKickIn 0.4s var(--out);
 	}
+	/* living color: an accent/live field inside the pill. It drifts and
+	   settles as the pill arrives (.arrive, update.rs `arrive`), then keeps
+	   drifting slowly at 10 frames a second while the job works. */
+	.tn-kick-fx {
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		pointer-events: none;
+		opacity: 0.45;
+		background-image: color-field(
+			anchor(rgb(from var(--live) r g b/26%), 10% 50%, 72px, 14% 20%, 0.9 0.7, 0 1),
+			anchor(rgb(from var(--accent) r g b/36%), 55% 50%, 64px, 16% 25%, 0.7 1, 2 0),
+			anchor(rgb(from var(--live) r g b/20%), 100% 50%, 64px, 10% 20%, 1.1 0.6, 1 3)
+		);
+		-stencil-time: 1.6s;
+		html.tn-kickoff & {
+			animation: tnKickWork 12s steps(120) infinite alternate;
+		}
+		html.inactive & {
+			opacity: 0.2;
+			animation-play-state: paused;
+		}
+	}
+	&.arrive {
+		/* over the working drift (html.tn-kickoff), which takes over at
+		   the arrival's last pose once .arrive goes */
+		html.tn-kickoff & .tn-kick-fx {
+			animation: tnKickField 1.6s var(--out) both;
+		}
+		/* the words resolve from blur once the material is in */
+		.lbl {
+			-stencil-text-effect: reveal;
+			-stencil-text-scale: 0.96 0.96;
+			-stencil-text-blur: 4px;
+			-stencil-text-stagger: 0.03;
+			-stencil-text-duration: 360ms;
+			animation: tnKickSay 0.7s linear 0.12s both;
+		}
+	}
 }
 @keyframes tnKickIn {
 	from {
 		opacity: 0;
 		transform: translateY(-4px);
+	}
+}
+@keyframes tnKickField {
+	0% {
+		opacity: 0;
+		-stencil-time: 0s;
+	}
+	30% {
+		opacity: 0.9;
+	}
+	100% {
+		opacity: 0.45;
+		-stencil-time: 1.6s;
+	}
+}
+@keyframes tnKickWork {
+	from {
+		-stencil-time: 1.6s;
+	}
+	to {
+		-stencil-time: 9.6s;
+	}
+}
+@keyframes tnKickSay {
+	from {
+		-stencil-progress: 0;
+	}
+	to {
+		-stencil-progress: 1;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	/* the field shows at rest and the words whole */
+	html.tn-kickoff .tn-kick .tn-kick-fx,
+	html.tn-kickoff .tn-kick.arrive .tn-kick-fx {
+		animation: none;
+	}
+	.tn-kick.arrive .lbl {
+		-stencil-text-effect: none;
+		animation: none;
+	}
+}
+@media (prefers-reduced-transparency: reduce) {
+	.tn-kick .tn-kick-fx {
+		display: none;
+	}
+}
+@media (prefers-contrast: more) {
+	.tn-kick .tn-kick-fx {
+		display: none;
 	}
 }
 

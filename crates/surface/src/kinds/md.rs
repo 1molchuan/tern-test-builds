@@ -156,7 +156,9 @@ pub(crate) fn mount_view<A: HasUi>(
 		.on_prose(move |ui, el, prose| text::append(ui, el, &marked(prose, &marks.borrow())))
 		.on_copy({
 			let st = st.clone();
-			move |_app: &mut A, text: &str| push(&st, Output::Copy(text.to_owned()))
+			move |_app: &mut A, text: &str| {
+				push(&st, Output::Copy { text: text.to_owned(), node: None });
+			}
 		})
 		.on_open(move |_app: &mut A, _, source: &str, _| {
 			push(&st, Output::Diagram(source.to_owned()));

@@ -195,6 +195,9 @@ const THIN: f32 = 2.0;
 const BAR_HOLD_MS: f64 = 900.0;
 /// How long the copy flash and chip show (ms).
 const COPIED_MS: f64 = 950.0;
+/// The room the "Copied" chip takes above what it rises from (px); what
+/// starts closer to the top edge raises it below instead.
+const CHIP_ROOM: f32 = 26.0;
 /// How long the grid's size must hold before a shell at its prompt is told
 /// it ([`Grid::fit`]; ms).
 const PROMPT_HOLD_MS: f64 = 100.0;
@@ -1690,6 +1693,8 @@ impl Grid {
 			self.motion.clear();
 		}
 		let top = self.pos.lead - back;
+		let kick_before = (self.scroll, self.pos.px);
+		let mut kick_dbg = None;
 		if !self.pos.follow
 			&& let Some(hold) = self.spot
 			&& self
@@ -1704,6 +1709,15 @@ impl Grid {
 				.anchor
 				.filter(|_| !self.stale)
 				.and_then(|a| a.top(ui, block.el));
+			let ruled = block.ruler.y(hold.spot);
+			kick_dbg = Some((
+				anchored,
+				ruled,
+				hold.anchor.is_some(),
+				hold.at,
+				format!("{:?}", hold.spot),
+				block.ruler.children.get(hold.spot.index).copied(),
+			));
 			if let Some(y) = anchored.or_else(|| block.ruler.y(hold.spot)) {
 				self.pos.px = y;
 			}
@@ -1713,6 +1727,17 @@ impl Grid {
 		} else {
 			(self.layout.y(top) + self.pos.px).clamp(0.0, self.layout.max_scroll(self.view_h))
 		};
+		if !self.pos.follow && (s - kick_before.0).abs() > 30.0 {
+			tracing::warn!(
+				target: "kick",
+				before = kick_before.0,
+				px_before = kick_before.1,
+				s,
+				stale = self.stale,
+				dbg = ?kick_dbg,
+				"lay_out jump"
+			);
+		}
 		let s = if was_pixels && !self.pixels {
 			self.layout.snap(s).0
 		} else {
@@ -2258,13 +2283,32 @@ impl Grid {
 			.map(|r| gfx::Rect::new(r.x - host.x, r.y - host.y, r.w, r.h))
 			.filter(|r| r.y + r.h > 0.0 && r.y < host.h && r.w > 0.0)
 			.collect();
-		let top_edge = rects.first().is_some_and(|r| r.y < 26.0);
+		let top_edge = rects.first().is_some_and(|r| r.y < CHIP_ROOM);
 		self.show_copied(ui, &rects, top_edge);
+	}
+
+	/// Flashes `rect` (viewport px: the node a surface's `copy` action
+	/// copied) and raises the "Copied" chip from it, starting this frame.
+	/// Both draw over the surface's overlays (`.over`), since the node may
+	/// sit in a sheet; nothing shows when the node is out of sight.
+	pub fn flash_copied_at<A: 'static>(&mut self, ui: &mut Ui<A>, rect: gfx::Rect) {
+		let pane = ui.rect(self.root);
+		let shown = rect.intersect(&pane);
+		if shown.is_empty() {
+			return;
+		}
+		let host = ui.rect(self.flashes);
+		let local = shown.translate(-host.x, -host.y);
+		self.show_copied(ui, &[local], shown.y - pane.y < CHIP_ROOM);
+		for node in [self.chip, self.flashes] {
+			ui.add_class(node, "over");
+		}
 	}
 
 	/// Shows the copy feedback over `rects` (grid-local px): a flash per
 	/// rectangle and the chip above the first, or below it when `below`
-	/// (the selection starts at the top edge).
+	/// (the selection starts at the top edge), at the grid's level under
+	/// the surface's overlays ([`Grid::flash_copied_at`] lifts them).
 	fn show_copied<A: 'static>(&mut self, ui: &mut Ui<A>, rects: &[gfx::Rect], below: bool) {
 		ui.clear_children(self.flashes);
 		let Some(&first) = rects.first() else {
@@ -2285,7 +2329,7 @@ impl Grid {
 		let top = if below {
 			first.y + first.h + 4.0
 		} else {
-			first.y - 26.0
+			first.y - CHIP_ROOM
 		};
 		ui.set_style(self.chip, InlineStyle::new().with(P::Left, first.x).with(P::Top, top));
 		self.copy_odd = !self.copy_odd;
@@ -2294,6 +2338,7 @@ impl Grid {
 			ui.toggle_class(node, "a", self.copy_odd);
 			ui.toggle_class(node, "b", !self.copy_odd);
 			ui.add_class(node, "on");
+			ui.remove_class(node, "over");
 		}
 		self.copied = ui.now + COPIED_MS;
 	}

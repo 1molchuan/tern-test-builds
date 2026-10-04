@@ -29,7 +29,7 @@
 //! for out in view.take() {
 //!     match out {
 //!         Output::Event(ev) => screen.surface_event(&ev),
-//!         Output::Copy(text) => clipboard.write(text),
+//!         Output::Copy { text, .. } => clipboard.write(text),
 //!         Output::Open { target, .. } => system.open(target),
 //!         Output::Menu { .. }
 //!         | Output::Reveal { .. }

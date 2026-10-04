@@ -47,11 +47,17 @@ use crate::{
 	gitinfo::Summary,
 	layout::{Axis, Floor, Rect},
 	profile,
+	program::Program,
 	session::{Pane, display_path},
 };
 
-/// How long the bell flash stays on a pane (ms).
-const BELL_MS: f64 = 650.0;
+/// How long a bell marks a pane (ms): its terminal's ripple (stage.css
+/// `tnRipBell`), the shorter edge flash inside it.
+const BELL_MS: f64 = 1100.0;
+
+/// How long files dropped onto a terminal ripple it (ms, stage.css
+/// `tnRipDrop`).
+const DROP_MS: f64 = 700.0;
 
 /// How long the focus stripe takes to pass from one pane to another (ms;
 /// the `tnFocus*` animations in stage.css run as long).
@@ -204,7 +210,7 @@ struct PaneView {
 	/// Header working directory.
 	cwd:      NodeId,
 	/// Header git part.
-	git:      NodeId,
+	git:      super::place::GitPart,
 	/// Header status (running dot, failed exit).
 	status:   NodeId,
 	/// Header grid size.
@@ -215,12 +221,16 @@ struct PaneView {
 	progress: NodeId,
 	/// `.tn-card` host.
 	card:     NodeId,
+	/// `.tn-body`, which a ripple distorts.
+	inner:    NodeId,
 	/// What shows its body.
 	body:     BodyView,
 	/// Views of its program's surfaces.
 	surfaces: super::surface::Views,
 	/// Bells already flashed.
 	bells:    u32,
+	/// Ends the ripple (and bell flash) under way.
+	ripple:   Option<TimerId>,
 	/// The header last shown.
 	head:     Option<Head>,
 	/// The card last shown.
@@ -951,6 +961,13 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
 		super::termlinks::attach(ui, r.body, id);
+		// The edge glow while an agent works ([`agent_working`]).
+		ui!(ui, r.body =>
+			<div class="tn-glow" aria-hidden="true">
+				<div class="tn-glow-bloom"><div class="tn-glow-band"/></div>
+				<div class="tn-glow-ring"/>
+			</div>
+		);
 		BodyView::Grid(Box::new(grid))
 	};
 	let card = ui!(ui, r.body => <div class="tn-card-host"/>).root;
@@ -996,15 +1013,17 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		pipb: r.pipb,
 		title: r.title,
 		cwd: r.cwd,
-		git: r.git,
+		git: super::place::GitPart::mount(ui, r.git),
 		status: r.status,
 		size: r.size,
 		zoom: r.zoom,
 		progress,
 		card,
+		inner: r.body,
 		body,
 		surfaces: super::surface::Views::default(),
 		bells: 0,
+		ripple: None,
 		head: None,
 		shown: None,
 		prog: None,
@@ -1330,11 +1349,16 @@ pub fn sync(app: &mut Tern) {
 			.as_ref()
 			.is_some_and(|t| view.surfaces.live(t).is_some());
 		sync_progress(ui, view, pane.progress.filter(|_| !own));
+		ui.toggle_class(view.root, "working", agent_working(pane));
 		if pane.bells > view.bells {
 			view.bells = pane.bells;
-			ui.add_class(view.root, "bell");
-			let root = view.root;
-			ui.after(BELL_MS, move |app: &mut Tern| app.ui.remove_class(root, "bell"));
+			let cursor = pane
+				.term
+				.as_ref()
+				.and_then(|t| t.screen().cursor())
+				.and_then(|(row, col)| view.body.grid()?.cell_rect(ui, row, col, 1))
+				.map(|c| (c.x + c.w / 2.0, c.y + c.h / 2.0));
+			ripple(ui, view, Ripple::Bell, cursor);
 		}
 	}
 	super::file::sync(app);
@@ -1609,6 +1633,104 @@ fn travel(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, from: Rect, to: Rect, t: 
 	ui.animate(node, frames([frame(from), frame(to)]), t)
 }
 
+/// What sets a pane's ripple off ([`ripple`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ripple {
+	/// Its program rang the bell: the edge flash, and the terminal ripples
+	/// from its cursor.
+	Bell,
+	/// Files dropped onto its terminal: a smaller ripple from the drop.
+	Drop,
+}
+
+impl Ripple {
+	/// The `.tn-body` class running it (stage.css).
+	const fn class(self) -> &'static str {
+		match self {
+			Self::Bell => "rip-bell",
+			Self::Drop => "rip-drop",
+		}
+	}
+
+	/// How long it runs (ms).
+	const fn ms(self) -> f64 {
+		match self {
+			Self::Bell => BELL_MS,
+			Self::Drop => DROP_MS,
+		}
+	}
+}
+
+/// Ripples `view`'s terminal from viewport point `at` (`None`: the body's
+/// middle) for `kind`, restarting one under way; a bell also flashes the
+/// pane's edge, the whole of it in a pane with no grid. The center goes in
+/// as `--tn-rx`/`--tn-ry` on `.tn-body`; one timer takes class and center
+/// away.
+fn ripple(
+	ui: &mut stencil_ui::Ui<Tern>,
+	view: &mut PaneView,
+	kind: Ripple,
+	at: Option<(f32, f32)>,
+) {
+	if let Some(timer) = view.ripple.take() {
+		ui.cancel_timer(timer);
+		end_ripple(ui, view);
+		// The classes come back on a fresh style, so their runs restart.
+		ui.flush();
+	}
+	if kind == Ripple::Bell {
+		ui.add_class(view.root, "bell");
+	}
+	if view.body.grid().is_some() {
+		let b = ui.rect(view.inner);
+		let (x, y) = at.unwrap_or((b.x + b.w / 2.0, b.y + b.h / 2.0));
+		ui.style(view.inner)
+			.var("--tn-rx", Length::Px(x - b.x))
+			.var("--tn-ry", Length::Px(y - b.y));
+		ui.add_class(view.inner, kind.class());
+	}
+	let id = view.id;
+	view.ripple = Some(ui.after(kind.ms(), move |app: &mut Tern| {
+		let Tern { ui, stage, .. } = app;
+		if let Some(view) = stage.panes.iter_mut().find(|v| v.id == id) {
+			view.ripple = None;
+			end_ripple(ui, view);
+		}
+	}));
+}
+
+/// Takes `view`'s ripple and bell flash away.
+fn end_ripple(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView) {
+	ui.remove_class(view.root, "bell");
+	for kind in [Ripple::Bell, Ripple::Drop] {
+		ui.remove_class(view.inner, kind.class());
+	}
+	ui.style(view.inner)
+		.clear_var("--tn-rx")
+		.clear_var("--tn-ry");
+}
+
+/// Ripples pane `id`'s terminal from viewport point (`x`, `y`), where
+/// files dropped onto it went in ([`super::files::drag`]).
+pub fn drop_ripple(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let Tern { ui, stage, .. } = app;
+	if let Some(view) = stage.panes.iter_mut().find(|v| v.id == id) {
+		ripple(ui, view, Ripple::Drop, Some((x, y)));
+	}
+}
+
+/// Whether an agent works in `pane`, which then wears the edge glow
+/// (stage.css `.tn-glow`): it reports progress (OSC 9;4) and is a coding
+/// agent or runs in an agent block.
+fn agent_working(pane: &Pane) -> bool {
+	pane.progress.is_some()
+		&& (pane.command.is_some()
+			|| matches!(
+				Program::of(pane),
+				Program::Omp | Program::Claude | Program::Codex | Program::Agent
+			))
+}
+
 /// Lands the rearrangement under way: the held panes take their new boxes
 /// at the next sync, the ghosts go, the animations end.
 fn end_motion(app: &mut Tern) {
@@ -1879,8 +2001,8 @@ fn sync_head(
 				.is_some_and(|rest| rest.starts_with(" - ") || rest.starts_with(": ")));
 	super::place::path(ui, view.cwd, if said { "" } else { head.cwd.as_str() });
 	ui.set_attr(view.cwd, "title", head.cwd.clone());
-	super::place::git(ui, view.git, head.git.as_ref());
-	ui.toggle_class(view.git, "sep", !said);
+	view.git.sync(ui, head.git.as_ref());
+	ui.toggle_class(view.git.root, "sep", !said);
 	// A file block's facts sit in its toolbar, before the mode control.
 	let size = if let Some(file) = &head.file {
 		if let Some(bar) = view.body.file_mut() {

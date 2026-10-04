@@ -150,7 +150,7 @@ pub struct TreeView {
 	/// The status footer.
 	foot:         NodeId,
 	/// The footer's git part.
-	git:          NodeId,
+	git:          place::GitPart,
 	/// Meta text ("3 selected", "Not live").
 	meta:         NodeId,
 	/// The pin button.
@@ -419,7 +419,7 @@ fn mount(app: &mut Tern) {
 	t.name = r.name;
 	t.host = r.host;
 	t.foot = r.foot;
-	t.git = r.git;
+	t.git = place::GitPart::mount(&mut app.ui, r.git);
 	t.meta = r.meta;
 	t.pin = r.pin;
 	t.filter = r.filter;
@@ -812,7 +812,7 @@ fn sync_head(app: &mut Tern) {
 				let (name, foot, git, meta, host) = (t.name, t.foot, t.git, t.meta, t.host);
 				app.ui.set_text(name, "No folder");
 				app.ui.set_attr(app.tree.body, "aria-label", "Files");
-				place::git(&mut app.ui, git, None);
+				git.sync(&mut app.ui, None);
 				app.ui.set_text(meta, "");
 				app.ui.remove_class(foot, "on");
 				app.ui.set_text(host, "");
@@ -860,7 +860,7 @@ fn sync_head(app: &mut Tern) {
 	ui.toggle_class(host, "on", !key.host.is_empty());
 	ui.toggle_class(host, "off", key.offline);
 	let summary = key.git.as_ref().filter(|_| key.selected <= 1);
-	place::git(ui, git, summary);
+	git.sync(ui, summary);
 	let meta_text = if key.selected > 1 {
 		format!("{} selected", key.selected)
 	} else if !key.live {
