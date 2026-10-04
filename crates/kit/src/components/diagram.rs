@@ -18,7 +18,6 @@
 #[cfg(target_arch = "wasm32")]
 use std::collections::VecDeque;
 use std::{
-	borrow::Cow,
 	cell::RefCell,
 	hash::{Hash, Hasher},
 	rc::Rc,
@@ -185,16 +184,7 @@ thread_local! {
 	static RASTERS: RefCell<Rasterizer> = RefCell::new(Rasterizer::new());
 	/// The page fonts for diagrams drawn on this thread ([`diagram_raster`],
 	/// [`diagram_svg`]).
-	static FONTS: Fonts = Fonts::from_data(page_fonts());
-}
-
-/// The page fonts' bytes, skipping (and logging) unreadable files.
-fn page_fonts() -> impl Iterator<Item = Cow<'static, [u8]>> {
-	fonts::files().filter_map(|font| {
-		font
-			.inspect_err(|e| tracing::warn!(error = %e, "cannot read a page font for diagrams"))
-			.ok()
-	})
+	static FONTS: Fonts = Fonts::from_data(fonts::files());
 }
 
 /// Largest copied raster, in pixels ([`diagram_raster`]).
@@ -345,9 +335,9 @@ struct Jobs {
 }
 
 impl Jobs {
-	/// Loads the page fonts (unreadable files are skipped).
+	/// Loads the page fonts.
 	fn new() -> Self {
-		Self { fonts: Fonts::from_data(page_fonts()), parsed: FxHashMap::default() }
+		Self { fonts: Fonts::from_data(fonts::files()), parsed: FxHashMap::default() }
 	}
 
 	/// Runs `job`.

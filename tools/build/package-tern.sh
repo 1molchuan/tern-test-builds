@@ -53,8 +53,8 @@
 #            (its installer is package-tern-setup.sh's);
 #            Tern-VERSION-TARGET-symbols.zip: tern/tern.pdb and
 #            tern/tern_console.pdb (tern.com's)
-# Each carries assets/fonts where stencil-kit's assets::dir() finds them: the
-# bundle's Resources/assets, else an assets/ beside the executable.
+# The fonts are compiled into the executable (stencil-kit), so the build needs
+# the LFS-tracked assets/fonts and the packages carry none.
 #
 # Every executable ships stripped: no symbol table, no debug info, no
 # function names. The line tables the ci profile builds (Cargo.toml) go to
@@ -338,8 +338,6 @@ macos-*)
 	"$target_dir/ci/tern" bundle --exe "$bin" --icns crates/tern/assets/icon/tern.icns \
 		--out "$stage/bundle" --version "$version" >&2
 	app=$stage/bundle/Tern.app
-	mkdir -p "$app/Contents/Resources/assets"
-	cp -R assets/fonts "$app/Contents/Resources/assets/fonts"
 	archive=$out/$name.zip
 	image=$out/$name.dmg
 	symbols=$out/$name-symbols.zip
@@ -372,10 +370,9 @@ macos-*)
 	exit
 	;;
 linux-*)
-	mkdir -p "$stage/tern/assets" "$stage/symbols/tern"
+	mkdir -p "$stage/tern" "$stage/symbols/tern"
 	objcopy --only-keep-debug "$bin" "$stage/symbols/tern/tern.debug"
 	objcopy --strip-all --add-gnu-debuglink="$stage/symbols/tern/tern.debug" "$bin" "$stage/tern/tern"
-	cp -R assets/fonts "$stage/tern/assets/fonts"
 	artifact=$out/$name.tar.gz
 	symbols=$out/$name-symbols.tar.gz
 	tar -C "$stage" -czf "$artifact" tern
@@ -394,11 +391,10 @@ windows-*)
 	console=build/native/runtimes/$conpty_arch/OpenConsole.exe
 	unzip -q "$nupkg" "$dll" "$console" -d "$stage/conpty"
 
-	mkdir -p "$stage/tern/assets" "$stage/symbols/tern"
+	mkdir -p "$stage/tern" "$stage/symbols/tern"
 	cp "$bin.exe" "$stage/tern/tern.exe"
 	cp "$(dirname "$bin")/tern-console.exe" "$stage/tern/tern.com"
 	cp "$stage/conpty/$dll" "$stage/conpty/$console" "$stage/tern/"
-	cp -R assets/fonts "$stage/tern/assets/fonts"
 	cp "$(dirname "$bin")"/{tern,tern_console}.pdb "$stage/symbols/tern/"
 	artifact=$out/$name.zip
 	symbols=$out/$name-symbols.zip

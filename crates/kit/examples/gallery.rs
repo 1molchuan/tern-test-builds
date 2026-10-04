@@ -27,10 +27,7 @@
 //!
 //! `cargo run -p stencil-kit --example gallery`.
 
-use std::{
-	fs,
-	path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -38,7 +35,7 @@ use stencil_kit::{
 	Dialog, DialogSize, Dock, DockItem, DockPip, FlatRow, MarkdownView, Menu, MenuItem, NavGroup,
 	NavKind, NavRow, NavToggle, Navigator, NumberField, NumberRange, RowPool, RowView, SearchField,
 	Select, SelectOption, Side, Split, TREE_ROW, TextField, Theme, ToggleMark, Tree, TreeItem,
-	TreePane, assets, flatten, form,
+	TreePane, flatten, form,
 };
 use stencil_ui::{
 	Component, HasUi, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
@@ -239,11 +236,11 @@ fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 	ui.set_viewport(WIDTH as f32, HEIGHT as f32, SCALE);
 
-	let seeds = assets::dir().join("seeds");
-	let doc_src =
-		fs::read_to_string(seeds.join("auth-architecture.md")).expect("auth-architecture seed");
-	let tiles = ["request-flow.mmd", "session-lifecycle.mmd"]
-		.map(|name| fs::read_to_string(seeds.join(name)).expect("diagram seed"));
+	let doc_src = include_str!("../../../assets/seeds/auth-architecture.md");
+	let tiles = [
+		include_str!("../../../assets/seeds/request-flow.mmd"),
+		include_str!("../../../assets/seeds/session-lifecycle.mmd"),
+	];
 
 	let body = ui.body();
 	ui.set_style(body, "margin:0");

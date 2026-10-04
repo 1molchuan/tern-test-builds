@@ -6,7 +6,7 @@
 #   tools/build/package-tern-setup.sh dist/Tern-0.1.0-windows-arm64.zip 0.1.0 arm64 dist
 #
 # ARCH is x86_64 or arm64. Unpacks ZIP (package-tern.sh's tern/ folder:
-# tern.exe, tern.com, conpty.dll, OpenConsole.exe, assets/),
+# tern.exe, tern.com, conpty.dll, OpenConsole.exe),
 # compiles tools/build/tern-setup.iss around it and writes
 # OUT_DIR/Tern-VERSION-windows-ARCH-setup.exe, printing its path last. Runs on
 # Linux with Docker: Inno Setup's compiler runs under Wine in the

@@ -2,7 +2,10 @@
 //! generic-family aliases, cascade fallback, interned font instances and line
 //! metrics.
 
-use std::path::{Path, PathBuf};
+use std::{
+	borrow::Cow,
+	path::{Path, PathBuf},
+};
 
 use harfrust::{ShaperData, ShaperInstance, Tag, Variation};
 use rustc_hash::FxHashMap;
@@ -166,8 +169,8 @@ impl FontMetrics {
 
 /// A loaded font face: bytes for shaping plus the backend's handle for raster.
 pub struct Face {
-	/// sfnt bytes (file contents, or tables copied from CoreText).
-	pub data:     Vec<u8>,
+	/// sfnt bytes (compiled in, file contents, or tables copied from CoreText).
+	pub data:     Cow<'static, [u8]>,
 	/// Face index inside a collection.
 	pub index:    u32,
 	/// harfrust caches for this face.
@@ -196,7 +199,7 @@ pub struct Face {
 impl Face {
 	/// Parses `data` into a face.
 	pub(crate) fn new(
-		data: Vec<u8>,
+		data: Cow<'static, [u8]>,
 		index: u32,
 		weight: Option<(f32, f32)>,
 		italic: bool,
@@ -522,13 +525,15 @@ impl FontSystem {
 
 	/// Registers an `@font-face` from font file bytes: `family` served for CSS
 	/// weights `weight` (e.g. `(100., 900.)` for a variable face) and style.
+	/// `'static` bytes (`include_bytes!`) are borrowed, not copied.
 	pub fn add_face_data(
 		&mut self,
 		family: &str,
-		data: Vec<u8>,
+		data: impl Into<Cow<'static, [u8]>>,
 		weight: (f32, f32),
 		italic: bool,
 	) -> Result<(), Error> {
+		let data = data.into();
 		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
 		let weight = (weight.0.min(weight.1), weight.0.max(weight.1));
 		let face = Face::new(data, 0, Some(weight), italic, false, None, Default::default())

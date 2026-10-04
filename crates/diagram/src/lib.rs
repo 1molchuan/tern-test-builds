@@ -15,7 +15,7 @@ mod config;
 mod labels;
 mod measure;
 
-use std::{borrow::Cow, ops::Range, path::Path, sync::Arc};
+use std::{ops::Range, path::Path, sync::Arc};
 
 use merman::{
 	Engine, MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
@@ -221,9 +221,8 @@ impl Fonts {
 		Self::from_db(db)
 	}
 
-	/// [`Self::load`] from in-memory font files, for hosts without a
-	/// filesystem. Unparsable data is skipped.
-	pub fn from_data(files: impl IntoIterator<Item = Cow<'static, [u8]>>) -> Self {
+	/// [`Self::load`] from compiled-in font files. Unparsable data is skipped.
+	pub fn from_data(files: impl IntoIterator<Item = &'static [u8]>) -> Self {
 		let mut db = fontdb::Database::new();
 		for data in files {
 			db.load_font_source(fontdb::Source::Binary(Arc::new(data)));

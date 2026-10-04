@@ -2,7 +2,7 @@
 ; User Setup (no administrator rights). Built by tools/build/package-tern-setup.sh
 ; from a portable package's tern\ folder (tern.exe, the GUI-subsystem app;
 ; tern.com, the console launcher a typed `tern` runs; conpty.dll and
-; OpenConsole.exe, the ConPTY Tern's panes run on; assets\):
+; OpenConsole.exe, the ConPTY Tern's panes run on):
 ;
 ;   iscc /DAppVersion=0.1.0 /DArch=x64|arm64 /DSource=<dir with tern.exe>
 ;        /DOutputDir=<dir> /DOutputName=<file name without .exe> tern-setup.iss
@@ -14,7 +14,7 @@
 ; schemes and file types (`tern register`) and an Add/Remove Programs entry
 ; whose uninstaller undoes all of it. Tern then updates itself in that folder
 ; (crates/tern/src/update.rs); installing over a running Tern renames the
-; running executables, ConPTY and assets aside the way the updater does, so
+; running executables and ConPTY aside the way the updater does, so
 ; the session daemon (holding conpty.dll, running OpenConsole.exe per pane)
 ; keeps every program alive.
 
@@ -86,7 +86,7 @@ Filename: "{app}\tern.exe"; Parameters: "unregister"; Flags: runhidden; RunOnceI
 
 [UninstallDelete]
 ; What installs and updates set aside (.tern.exe.old-*, .conpty.dll.old-*,
-; .assets.old-*, …).
+; …).
 Type: filesandordirs; Name: "{app}\.*.old-*"
 Type: filesandordirs; Name: "{app}\.*.new-*"
 
@@ -157,7 +157,6 @@ begin
   SetAside('tern.com', Stamp);
   SetAside('conpty.dll', Stamp);
   SetAside('OpenConsole.exe', Stamp);
-  SetAside('assets', Stamp);
   Result := '';
 end;
 

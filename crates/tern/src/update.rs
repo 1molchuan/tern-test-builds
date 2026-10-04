@@ -17,13 +17,12 @@
 //!
 //! What is installed where ([`Install`]): on macOS the `.app` bundle the
 //! executable runs from; elsewhere the entries of the package's `tern/`
-//! folder (the executable, `assets/`, on Windows also `tern.com`,
-//! `conpty.dll` and `OpenConsole.exe`) in the executable's folder. Each old
-//! entry is renamed aside to `.<name>.old-<stamp>` first (running programs,
-//! the session daemon and its `OpenConsole.exe`s among them, keep their
-//! open files), the new one renamed into place (copied across volumes), and
-//! a failure renames everything back. The next updater start deletes what
-//! was set aside.
+//! folder (the executable, on Windows also `tern.com`, `conpty.dll` and
+//! `OpenConsole.exe`) in the executable's folder. Each old entry is renamed
+//! aside to `.<name>.old-<stamp>` first (running programs, the session
+//! daemon and its `OpenConsole.exe`s among them, keep their open files), the
+//! new one renamed into place (copied across volumes), and a failure renames
+//! everything back. The next updater start deletes what was set aside.
 //!
 //! Every window is a process of its own, so what they share lives in
 //! `<cache>/updates/state.json` ([`Shared`]): when the last check was (a
@@ -305,7 +304,7 @@ pub struct Install {
 /// The executable's name inside a package's `tern/` folder.
 const PACKAGED_EXE: &str = if cfg!(windows) { "tern.exe" } else { "tern" };
 
-/// What a Windows package holds beside the executable and `assets/`
+/// What a Windows package holds beside the executable
 /// (`tools/build/package-tern.sh`): the console launcher and the `ConPTY`
 /// panes run on (`conpty.dll`, loaded by the session daemon, starts an
 /// `OpenConsole.exe` per pane). An install replaces them like the rest.
@@ -317,7 +316,8 @@ const SIDECARS: &[&str] = if cfg!(windows) {
 
 impl Install {
 	/// Where the running executable is installed; the reason when it
-	/// cannot update itself (not packaged, or its folder is read-only).
+	/// cannot update itself (on macOS not in an app bundle, or its folder is
+	/// read-only).
 	///
 	/// # Errors
 	/// The message to show.
@@ -354,12 +354,6 @@ impl Install {
 			.parent()
 			.ok_or("The executable has no folder.")?
 			.to_path_buf();
-		if !dir.join("assets").is_dir() {
-			return Err(String::from(
-				"This Tern isn't installed from a build.stencil.so package (no assets/ beside it), so \
-				 it can't update itself.",
-			));
-		}
 		Ok(Self { dir, exe, bundle: None })
 	}
 
@@ -462,8 +456,7 @@ impl Install {
 			.file_name()
 			.map(|n| n.to_string_lossy().into_owned())
 			.unwrap_or_default();
-		[exe, String::from("assets")]
-			.into_iter()
+		std::iter::once(exe)
 			.chain(SIDECARS.iter().map(|&n| n.to_owned()))
 			.collect()
 	}
@@ -1450,41 +1443,38 @@ mod tests {
 	fn swap_installs_every_entry_or_none() {
 		let tmp = tempfile::tempdir().expect("tmp");
 		let (staged, dir) = (tmp.path().join("staged"), tmp.path().join("app"));
-		fs::create_dir_all(staged.join("assets/fonts")).expect("mkdir");
-		fs::create_dir_all(dir.join("assets")).expect("mkdir");
-		fs::write(staged.join("tern"), "new").expect("write");
-		fs::write(staged.join("assets/fonts/a.ttf"), "new").expect("write");
-		fs::write(dir.join("tern"), "old").expect("write");
-		fs::write(dir.join("assets/old.ttf"), "old").expect("write");
-		let pairs =
-			vec![(staged.join("assets"), dir.join("assets")), (staged.join("tern"), dir.join("tern"))];
+		let read = |name: &str| fs::read_to_string(dir.join(name)).expect("read");
+		fs::create_dir_all(&staged).expect("mkdir");
+		fs::create_dir_all(&dir).expect("mkdir");
+		for name in ["tern", "conpty.dll"] {
+			fs::write(staged.join(name), "new").expect("write");
+			fs::write(dir.join(name), "old").expect("write");
+		}
+		let pairs = vec![
+			(staged.join("conpty.dll"), dir.join("conpty.dll")),
+			(staged.join("tern"), dir.join("tern")),
+		];
 		swap(&pairs, 7).expect("swap");
-		assert_eq!(fs::read_to_string(dir.join("tern")).expect("read"), "new");
-		assert!(dir.join("assets/fonts/a.ttf").is_file());
-		assert!(!dir.join("assets/old.ttf").exists());
-		assert!(dir.join(".tern.old-7").is_file());
+		assert_eq!(read("tern"), "new");
+		assert_eq!(read("conpty.dll"), "new");
+		assert_eq!(read(".tern.old-7"), "old");
 
 		// A staged entry missing halfway: the first one goes back.
-		fs::create_dir_all(staged.join("assets")).expect("mkdir");
-		fs::write(staged.join("assets/b.ttf"), "newer").expect("write");
+		fs::write(staged.join("conpty.dll"), "newer").expect("write");
 		let pairs = vec![
-			(staged.join("assets"), dir.join("assets")),
+			(staged.join("conpty.dll"), dir.join("conpty.dll")),
 			(staged.join("missing"), dir.join("tern")),
 		];
 		assert!(swap(&pairs, 8).is_err());
-		assert!(dir.join("assets/fonts/a.ttf").is_file());
-		assert!(!dir.join("assets/b.ttf").exists());
-		assert_eq!(fs::read_to_string(dir.join("tern")).expect("read"), "new");
+		assert_eq!(read("conpty.dll"), "new");
+		assert_eq!(read("tern"), "new");
 	}
 
 	#[test]
 	fn sweep_deletes_only_what_installs_set_aside() {
 		let tmp = tempfile::tempdir().expect("tmp");
 		let dir = tmp.path();
-		fs::create_dir_all(dir.join("assets")).expect("mkdir");
-		for name in
-			["tern", ".tern.old-1", ".assets.old-1", ".tern.new-2", ".ternx.old-1", "notes.txt"]
-		{
+		for name in ["tern", ".tern.old-1", ".tern.new-2", ".ternx.old-1", "notes.txt"] {
 			fs::write(dir.join(name), "").expect("write");
 		}
 		let install = Install { dir: dir.to_path_buf(), exe: dir.join("tern"), bundle: None };
@@ -1494,7 +1484,7 @@ mod tests {
 			.map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
 			.collect();
 		left.sort();
-		assert_eq!(left, [".ternx.old-1", "assets", "notes.txt", "tern"]);
+		assert_eq!(left, [".ternx.old-1", "notes.txt", "tern"]);
 	}
 
 	/// A package of `exe_text` for this platform: the archive's name and
@@ -1526,9 +1516,7 @@ mod tests {
 			(String::from("Tern-0.2.0-macos-arm64.zip"), bytes, Install::of(&exe).expect("bundle"))
 		} else {
 			write_exe(&pkg.join("tern/tern"), exe_text);
-			fs::create_dir_all(pkg.join("tern/assets/fonts")).expect("mkdir");
 			write_exe(&dir.join("tern"), "old");
-			fs::create_dir_all(dir.join("assets")).expect("mkdir");
 			tool("tar", &["-C", "pkg", "-czf", "pkg.tar.gz", "tern"]);
 			let bytes = fs::read(tmp.join("pkg.tar.gz")).expect("tar");
 			(

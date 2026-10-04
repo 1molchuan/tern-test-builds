@@ -54,10 +54,6 @@ mkdir -p "$app"
 cp "target/$target/$profile/tern" "$app/Tern"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 sed -e "s/@VERSION@/$version/g" -e "s/@PLATFORM@/$platform/g" tools/ios/Info.plist >"$app/Info.plist"
-# The page and terminal fonts: stencil-kit finds `assets/` beside the
-# executable (the flat iOS bundle's root).
-mkdir -p "$app/assets"
-cp -R assets/fonts "$app/assets/fonts"
 
 # The app icon (crates/tern/assets/icon/ios, `just tern-icons`): an asset
 # catalog compiled into Assets.car, whose Info.plist keys (CFBundleIcons,

@@ -449,7 +449,7 @@ fn system_face(fonts: &mut FontSystem, font: CFRetained<CTFont>) -> Option<FaceI
 	let color = is_color(&font);
 	let apple_ui = postscript.starts_with('.');
 	let handle = FaceHandle { ct: Some(Cf(font)), cg: None };
-	let face = Face::new(data, 0, None, italic, apple_ui, Some(color), handle)
+	let face = Face::new(data.into(), 0, None, italic, apple_ui, Some(color), handle)
 		.map_err(|error| {
 			tracing::warn!(family = %postscript, error = %error, "cannot parse CoreText font");
 		})

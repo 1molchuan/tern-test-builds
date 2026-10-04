@@ -287,7 +287,7 @@ fn load(fonts: &mut FontSystem, pick: Pick) -> Option<FaceId> {
 			tracing::warn!(path = %key.0.display(), error = %error, "cannot read installed font");
 		})
 		.ok()?;
-	let face = Face::new(data, key.1, None, pick.italic, false, None, FaceHandle::default())
+	let face = Face::new(data.into(), key.1, None, pick.italic, false, None, FaceHandle::default())
 		.map_err(|error| {
 			tracing::warn!(path = %key.0.display(), error = %error, "cannot parse installed font");
 		})

@@ -11,13 +11,12 @@
 //! renames the copy into place as [`BUNDLE`]; a bundle that was in
 //! Downloads goes to the Trash after. [`open`] starts the moved copy.
 //!
-//! Linux: a packaged Tern (a baked commit, `assets/` beside the
-//! executable) runs from wherever its tarball was extracted and
-//! [`integrate`]s itself at each launch, off the UI thread: it registers
-//! its desktop entry, icons and scheme handlers (what `tern register`
-//! does) when the launcher's entry is missing or runs another executable,
-//! and links `~/.local/bin/tern` to itself when nothing is there or only a
-//! link to a path that is gone.
+//! Linux: a packaged Tern (a baked commit) runs from wherever its tarball
+//! was extracted and [`integrate`]s itself at each launch, off the UI
+//! thread: it registers its desktop entry, icons and scheme handlers (what
+//! `tern register` does) when the launcher's entry is missing or runs
+//! another executable, and links `~/.local/bin/tern` to itself when nothing
+//! is there or only a link to a path that is gone.
 //!
 //! Windows: the installer registers Tern's file types (`tern register`),
 //! but updates replace the files in place without it, so a packaged Tern
@@ -281,18 +280,16 @@ fn writable(dir: &Path) -> bool {
 	unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
-/// Integrates a packaged Tern (a baked commit, `assets/` beside the
-/// executable) with the desktop on a worker thread; failures are logged.
+/// Integrates a packaged Tern (a baked commit) with the desktop on a worker
+/// thread; failures are logged.
 #[cfg(target_os = "linux")]
 pub fn integrate() {
+	if crate::commit().is_none() {
+		return;
+	}
 	let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) else {
 		return;
 	};
-	let packaged =
-		crate::commit().is_some() && exe.parent().is_some_and(|dir| dir.join("assets").is_dir());
-	if !packaged {
-		return;
-	}
 	let spawned = std::thread::Builder::new()
 		.name(String::from("tern-integrate"))
 		.spawn(move || {

@@ -12,7 +12,6 @@
 
 extern crate self as stencil_kit;
 
-pub mod assets;
 pub mod components;
 pub mod effects;
 pub mod focus;
@@ -38,7 +37,7 @@ pub use theme::Theme;
 /// applies the light theme.
 ///
 /// # Panics
-/// If a font file is missing or unreadable (see [`assets::read`]).
+/// If a compiled-in font does not parse (see [`register_fonts`]).
 pub fn install<A: 'static>(ui: &mut Ui<A>) {
 	install_with(ui, SHEETS);
 }
@@ -47,11 +46,11 @@ pub fn install<A: 'static>(ui: &mut Ui<A>) {
 /// sheets sit between kit's in the cascade; `sheets` holds kit's too.
 ///
 /// # Panics
-/// If a font file is missing or unreadable (see [`assets::read`]).
+/// If a compiled-in font does not parse (see [`register_fonts`]).
 pub fn install_with<A: 'static>(ui: &mut Ui<A>, sheets: &[(&str, &str)]) {
 	let _span = tracing::debug_span!("install_kit").entered();
 	if let Err(err) = fonts::register(&mut ui.fonts) {
-		panic!("stencil-kit: cannot load the page fonts (set STENCIL_ASSETS): {err}");
+		panic!("stencil-kit: cannot load the page fonts (run `git lfs pull`): {err}");
 	}
 	add_sheets(ui, sheets);
 	Theme::Light.apply(ui);
