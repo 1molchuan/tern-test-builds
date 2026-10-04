@@ -39,19 +39,9 @@ const SPACE_CELLS: f32 = 3.0;
 /// side instead: a failed status.
 const KEEP: u8 = 3;
 
-/// Columns `c` covers in the grid (0 for combining marks and controls).
-fn char_cols(c: char) -> usize {
-	xutf::width_char(c)
-}
-
-/// Columns `text` covers.
+/// Columns `text` covers, cluster by cluster as the grid lays it out.
 fn text_cols(text: &StyledText) -> usize {
-	text
-		.0
-		.iter()
-		.flat_map(|run| run.text.chars())
-		.map(char_cols)
-		.sum()
+	text.0.iter().map(|run| xutf::width_str(&run.text)).sum()
 }
 
 /// The cells of styled bar `bar` on a `cols` wide row, as runs: prefix and
@@ -243,8 +233,8 @@ impl Cells {
 	/// Appends `text` up to the row's end.
 	fn put(&mut self, text: &StyledText) {
 		for run in &text.0 {
-			for c in run.text.chars() {
-				if !self.push(c, run) {
+			for cluster in xutf::graphemes_str(&run.text) {
+				if !self.push(cluster, run) {
 					return;
 				}
 			}
@@ -268,8 +258,11 @@ impl Cells {
 		}
 		let mut w = 0;
 		while w == 0 {
-			let Some(c) = last.text.pop() else { break };
-			w = char_cols(c);
+			let Some(cluster) = xutf::graphemes_str(&last.text).next_back() else {
+				break;
+			};
+			w = xutf::width_str(cluster);
+			last.text.truncate(last.text.len() - cluster.len());
 		}
 		let len = last.text.len();
 		last.clusters.retain(|&start| (start as usize) < len);
@@ -302,49 +295,52 @@ impl Cells {
 
 	/// Repeats `text` from the next column up to column `until`.
 	fn fill(&mut self, text: &StyledText, until: usize) {
-		let chars: Vec<(char, &StyledRun)> = text
+		let clusters: Vec<(&str, usize, &StyledRun)> = text
 			.0
 			.iter()
-			.flat_map(|run| run.text.chars().map(move |c| (c, run)))
-			.filter(|&(c, _)| char_cols(c) > 0)
+			.flat_map(|run| xutf::graphemes_str(&run.text).map(move |g| (g, xutf::width_str(g), run)))
+			.filter(|&(_, w, _)| w > 0)
 			.collect();
-		for &(c, run) in chars.iter().cycle() {
-			if self.col + char_cols(c) > until || !self.push(c, run) {
+		for &(cluster, w, run) in clusters.iter().cycle() {
+			if self.col + w > until || !self.push(cluster, run) {
 				return;
 			}
 		}
 	}
 
-	/// Places `c` in `style`; false when it doesn't fit. Each run holds
-	/// characters of one width, which the painter pins to their columns.
-	fn push(&mut self, c: char, style: &StyledRun) -> bool {
-		let w = char_cols(c);
+	/// Places grapheme cluster `cluster` in `style`; false when it doesn't
+	/// fit. Each run holds cells of one width, which the painter pins to
+	/// their columns; a cluster of several characters starts a run of its own.
+	fn push(&mut self, cluster: &str, style: &StyledRun) -> bool {
+		let w = xutf::width_str(cluster);
 		if self.col + w > self.limit {
 			return false;
 		}
 		let pen = pen(style);
 		let col = u16::try_from(self.col).unwrap_or(u16::MAX);
+		let single = cluster.chars().nth(1).is_none();
 		match self.runs.last_mut() {
-			// A combining mark joins the cell before it.
+			// A lone combining mark joins the cell before it.
 			Some(last) if w == 0 => {
 				if last.clusters.is_empty() {
 					last.clusters = last.text.char_indices().map(|(i, _)| i as u32).collect();
 				}
-				last.text.push(c);
+				last.text.push_str(cluster);
 			},
 			Some(last)
-				if last.pen == pen
+				if single
+					&& last.pen == pen
 					&& last.col + last.cols == col
 					&& last.clusters.is_empty()
 					&& usize::from(last.cols) == last.text.chars().count() * w =>
 			{
-				last.text.push(c);
+				last.text.push_str(cluster);
 				last.cols += u16::try_from(w).unwrap_or(0);
 			},
 			_ if w == 0 => {},
 			_ => self.runs.push(Run {
-				text: c.to_string(),
-				clusters: Vec::new(),
+				text: cluster.to_owned(),
+				clusters: if single { Vec::new() } else { vec![0] },
 				pen,
 				link: 0,
 				mark: 0,

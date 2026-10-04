@@ -10,7 +10,7 @@ use super::{Charset, Screen};
 use crate::{
 	cell::{Cell, Multicell, Width},
 	parser::{Osc, printable_ascii_prefix},
-	width::{MAX_CLUSTER_CHARS, Segmenter, char_width, cluster_width, is_emoji_presentation_base},
+	width::{MAX_CLUSTER_CHARS, Segmenter, char_width, cluster_width},
 };
 
 /// Variation selector 15: asks for the narrow (text) presentation.
@@ -387,7 +387,7 @@ impl Screen {
 		let mut rest = String::with_capacity(extra.len() + c.len_utf8());
 		rest.push_str(extra);
 		rest.push(c);
-		let emoji = is_emoji_presentation_base(base);
+		let emoji = xutf::is_emoji_presentation_base(base);
 		// VS15 narrows a two-column character: a plain wide one (also a
 		// VS16-widened emoji) or an OSC 66 block whose `w` key was 2. VS16 only
 		// widens a one-column cell that is not a block, as in kitty.

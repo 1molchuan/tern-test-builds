@@ -16,9 +16,10 @@
 //!   first character, with U+FE0F adding a cell to a narrow emoji presentation
 //!   base and U+FE0E removing one from a wide one.
 //!
-//! Widths come from [`xutf::width_char`]'s UAX #11 table, which already agrees
-//! with kitty on wide/fullwidth = 2, ambiguous = 1 and private use = 1;
-//! uses xutf's extended grapheme clusters ([`xutf::grapheme_indices_str`]),
+//! Widths are kitty's, from [`xutf::width_char`] and [`xutf::simple_width`].
+//! Clustering uses xutf's extended grapheme clusters
+//! ([`xutf::grapheme_indices_str`]), with kitty's own regional-indicator rule
+//! on top: see [`Segmenter::step`].
 //!
 //! The integrator drives this per printed character, in this order:
 //!
@@ -46,36 +47,23 @@ pub(crate) const MAX_CLUSTER_CHARS: usize = 24;
 /// selectors), default-ignorable code points, controls and noncharacters, all
 /// of which kitty treats as adding nothing to a cell.
 #[must_use]
+#[inline]
 pub(crate) fn char_width(c: char) -> u8 {
-	let cp = c as u32;
-	let block = (cp >> OVERRIDE_BLOCK_SHIFT) as usize;
-	if OVERRIDE_BLOCKS[block / 64] >> (block % 64) & 1 != 0
-		&& let Some(width) = range_lookup(&WIDTH_OVERRIDES, cp)
-	{
-		return width;
-	}
-	xutf::width_char(c).min(2) as u8
+	xutf::width_char(c) as u8
 }
 
-/// Code points per bit of [`OVERRIDE_BLOCKS`], as a shift.
-const OVERRIDE_BLOCK_SHIFT: u32 = 12;
-
-/// One bit per 4096 code points holding any of [`WIDTH_OVERRIDES`], so most
-/// characters skip their binary search.
-const OVERRIDE_BLOCKS: [u64; 5] = {
-	let mut blocks = [0u64; 5];
-	let mut i = 0;
-	while i < WIDTH_OVERRIDES.len() {
-		let (first, last, _) = WIDTH_OVERRIDES[i];
-		let mut block = first >> OVERRIDE_BLOCK_SHIFT;
-		while block <= last >> OVERRIDE_BLOCK_SHIFT {
-			blocks[(block / 64) as usize] |= 1 << (block % 64);
-			block += 1;
-		}
-		i += 1;
-	}
-	blocks
-};
+/// The cells `c` occupies when it is *simple* ([`xutf::simple_width`]), 0 when
+/// it is not.
+///
+/// Simple characters never join each other, and after one the segmenter is in
+/// the state the character alone would leave it in, so a run of them is
+/// written a cell (or two) per character with no segmentation at all
+/// ([`Segmenter::breaks_before_simple`]).
+#[must_use]
+#[inline]
+pub(crate) fn simple_width(c: char) -> u8 {
+	xutf::simple_width(c) as u8
+}
 
 /// Whether `c` is one of the 26 regional indicator symbols (U+1F1E6…U+1F1FF),
 /// which kitty pairs into flag clusters.
@@ -102,17 +90,6 @@ enum Ri {
 	Plain,
 	/// The previous character was a regional indicator waiting for its pair.
 	Pending,
-}
-
-/// Whether a variation selector can switch `c` between one and two cells,
-/// presentation, plus the narrow emoji bases (`©`, the keycap bases, `❤`, …)
-/// that U+FE0F widens.
-///
-/// The text path uses this for the variation selectors: U+FE0F widens a cell
-/// whose last two characters are such a base and itself, U+FE0E narrows a
-/// two-column one.
-pub(crate) fn is_emoji_presentation_base(c: char) -> bool {
-	in_ranges(&EMOJI_PRESENTATION_BASES, c as u32)
 }
 
 /// Splits the text printed at the cursor into cells.
@@ -203,6 +180,14 @@ impl Segmenter {
 		continues
 	}
 
+	/// Whether a [`simple_width`] character steps as the start of a new cell:
+	/// the last character stepped was simple too. False for a segmenter
+	/// nothing was stepped into, which takes any character as its cell's
+	/// first.
+	pub(crate) fn breaks_before_simple(&self) -> bool {
+		self.prev.is_some_and(|prev| simple_width(prev) != 0)
+	}
+
 	/// Whether `c` would continue the cell being built, without adding it.
 	#[cfg(test)]
 	fn peek(&mut self, c: char) -> bool {
@@ -235,11 +220,11 @@ pub(crate) fn cluster_width(cluster: &str) -> u8 {
 			// A character that continues the cell adds nothing, but the two
 			// variation selectors change the width of the base before them.
 			match c {
-				'\u{fe0f}' if prev.is_some_and(is_emoji_presentation_base) && prev_width == 1 => {
+				'\u{fe0f}' if prev.is_some_and(xutf::is_emoji_presentation_base) && prev_width == 1 => {
 					total = (total + 1).min(2);
 					prev_width = 2;
 				},
-				'\u{fe0e}' if prev.is_some_and(is_emoji_presentation_base) && prev_width == 2 => {
+				'\u{fe0e}' if prev.is_some_and(xutf::is_emoji_presentation_base) && prev_width == 2 => {
 					total = total.saturating_sub(1);
 					prev_width = 1;
 				},
@@ -256,21 +241,6 @@ pub(crate) fn cluster_width(cluster: &str) -> u8 {
 	total.min(2)
 }
 
-/// The value of the sorted, disjoint `(first, last, value)` range containing
-/// `cp`, if any.
-fn range_lookup<T: Copy>(table: &[(u32, u32, T)], cp: u32) -> Option<T> {
-	let cmp = |&(first, last, _)| {
-		if cp < first {
-			Ordering::Greater
-		} else if cp > last {
-			Ordering::Less
-		} else {
-			Ordering::Equal
-		}
-	};
-	table.binary_search_by(cmp).ok().map(|i| table[i].2)
-}
-
 /// Whether `cp` falls inside a range of the sorted, disjoint table.
 fn in_ranges(table: &[(u32, u32)], cp: u32) -> bool {
 	let cmp = |&(first, last)| {
@@ -285,421 +255,11 @@ fn in_ranges(table: &[(u32, u32)], cp: u32) -> bool {
 	table.binary_search_by(cmp).is_ok()
 }
 
-/// Code points whose width kitty reports differently from
-/// [`xutf::width_char`], as `(first, last, cells)`, sorted and disjoint.
-///
-/// Derived by comparing kitty's own width table (Unicode 17.0.0, the version
-/// its generated `char-props-data.h` carries) with xutf's, which tracks the
-/// same Unicode version:
-///
-///   folds `Mn`, `Mc` and `Me` alike into its zero width combining set; the
-///   Tifinagh consonant joiner U+2D7F; the `Cf` prepended concatenation marks
-///   (U+0600…U+0604, U+06DD, U+110BD, U+110CD), interlinear annotation
-///   characters (U+FFF9…U+FFFB) and Egyptian hieroglyph format controls
-///   (U+13430…U+1343F); and the noncharacters (U+FDD0…U+FDEF and the last two
-///   code points of every plane), which kitty rejects as invalid. xutf counts
-///   all of these as one cell.
-/// * `1` — the conjoining Hangul jamo vowels and trailing consonants
-///   (U+1161…U+11FF, U+D7B0…U+D7C6 and U+D7CB…U+D7FB), the letters with the
-///   Prepend grapheme break property (U+0D4E, U+111C2/U+111C3, U+113D1,
-///   U+1193F, U+11941, U+11A84…U+11A89, U+11D46, U+11F02), U+A8FA and
-///   U+FF9E/U+FF9F, all of which xutf counts as zero width, plus U+17A4, which
-///   it gives two cells.
-/// * `2` — the regional indicators (U+1F1E6…U+1F1FF) and the emoji modifier
-///   bases without emoji presentation (U+261D, U+26F9, U+270C/U+270D,
-///   U+1F3CB/U+1F3CC, U+1F574/U+1F575, U+1F590), which xutf gives one cell, and
-///   the East Asian wide characters xutf counts as zero width: the marks
-///   U+302A…U+302F, U+3099/U+309A, U+16FE4 and U+16FF0/U+16FF1, and the Hangul
-///   filler U+3164. kitty makes these two cells wide before it applies its
-///   combining rule, so the wide width wins.
-///
-/// If xutf is upgraded, these ranges must be re-derived.
-const WIDTH_OVERRIDES: [(u32, u32, u8); 219] = [
-	(0x600, 0x604, 0),
-	(0x6dd, 0x6dd, 0),
-	(0x903, 0x903, 0),
-	(0x93b, 0x93b, 0),
-	(0x93e, 0x940, 0),
-	(0x949, 0x94c, 0),
-	(0x94e, 0x94f, 0),
-	(0x982, 0x983, 0),
-	(0x9bf, 0x9c0, 0),
-	(0x9c7, 0x9c8, 0),
-	(0x9cb, 0x9cc, 0),
-	(0xa03, 0xa03, 0),
-	(0xa3e, 0xa40, 0),
-	(0xa83, 0xa83, 0),
-	(0xabe, 0xac0, 0),
-	(0xac9, 0xac9, 0),
-	(0xacb, 0xacc, 0),
-	(0xb02, 0xb03, 0),
-	(0xb40, 0xb40, 0),
-	(0xb47, 0xb48, 0),
-	(0xb4b, 0xb4c, 0),
-	(0xbbf, 0xbbf, 0),
-	(0xbc1, 0xbc2, 0),
-	(0xbc6, 0xbc8, 0),
-	(0xbca, 0xbcc, 0),
-	(0xc01, 0xc03, 0),
-	(0xc41, 0xc44, 0),
-	(0xc82, 0xc83, 0),
-	(0xcbe, 0xcbe, 0),
-	(0xcc1, 0xcc1, 0),
-	(0xcc3, 0xcc4, 0),
-	(0xcf3, 0xcf3, 0),
-	(0xd02, 0xd03, 0),
-	(0xd3f, 0xd40, 0),
-	(0xd46, 0xd48, 0),
-	(0xd4a, 0xd4c, 0),
-	(0xd4e, 0xd4e, 1),
-	(0xd82, 0xd83, 0),
-	(0xdd0, 0xdd1, 0),
-	(0xdd8, 0xdde, 0),
-	(0xdf2, 0xdf3, 0),
-	(0xf3e, 0xf3f, 0),
-	(0xf7f, 0xf7f, 0),
-	(0x102b, 0x102c, 0),
-	(0x1031, 0x1031, 0),
-	(0x1038, 0x1038, 0),
-	(0x103b, 0x103c, 0),
-	(0x1056, 0x1057, 0),
-	(0x1062, 0x1064, 0),
-	(0x1067, 0x106d, 0),
-	(0x1083, 0x1084, 0),
-	(0x1087, 0x108c, 0),
-	(0x108f, 0x108f, 0),
-	(0x109a, 0x109c, 0),
-	(0x1161, 0x11ff, 1),
-	(0x17a4, 0x17a4, 1),
-	(0x17b6, 0x17b6, 0),
-	(0x17be, 0x17c5, 0),
-	(0x17c7, 0x17c8, 0),
-	(0x1923, 0x1926, 0),
-	(0x1929, 0x192b, 0),
-	(0x1930, 0x1931, 0),
-	(0x1933, 0x1938, 0),
-	(0x1a19, 0x1a1a, 0),
-	(0x1a55, 0x1a55, 0),
-	(0x1a57, 0x1a57, 0),
-	(0x1a61, 0x1a61, 0),
-	(0x1a63, 0x1a64, 0),
-	(0x1a6d, 0x1a72, 0),
-	(0x1b04, 0x1b04, 0),
-	(0x1b3e, 0x1b41, 0),
-	(0x1b82, 0x1b82, 0),
-	(0x1ba1, 0x1ba1, 0),
-	(0x1ba6, 0x1ba7, 0),
-	(0x1be7, 0x1be7, 0),
-	(0x1bea, 0x1bec, 0),
-	(0x1bee, 0x1bee, 0),
-	(0x1c24, 0x1c2b, 0),
-	(0x1c34, 0x1c35, 0),
-	(0x1ce1, 0x1ce1, 0),
-	(0x1cf7, 0x1cf7, 0),
-	(0x261d, 0x261d, 2),
-	(0x26f9, 0x26f9, 2),
-	(0x270c, 0x270d, 2),
-	(0x2d7f, 0x2d7f, 0),
-	(0x302a, 0x302f, 2),
-	(0x3099, 0x309a, 2),
-	(0x3164, 0x3164, 2),
-	(0xa823, 0xa824, 0),
-	(0xa827, 0xa827, 0),
-	(0xa880, 0xa881, 0),
-	(0xa8b4, 0xa8c3, 0),
-	(0xa8fa, 0xa8fa, 1),
-	(0xa952, 0xa952, 0),
-	(0xa983, 0xa983, 0),
-	(0xa9b4, 0xa9b5, 0),
-	(0xa9ba, 0xa9bb, 0),
-	(0xa9be, 0xa9bf, 0),
-	(0xaa2f, 0xaa30, 0),
-	(0xaa33, 0xaa34, 0),
-	(0xaa4d, 0xaa4d, 0),
-	(0xaa7b, 0xaa7b, 0),
-	(0xaa7d, 0xaa7d, 0),
-	(0xaaeb, 0xaaeb, 0),
-	(0xaaee, 0xaaef, 0),
-	(0xaaf5, 0xaaf5, 0),
-	(0xabe3, 0xabe4, 0),
-	(0xabe6, 0xabe7, 0),
-	(0xabe9, 0xabea, 0),
-	(0xabec, 0xabec, 0),
-	(0xd7b0, 0xd7c6, 1),
-	(0xd7cb, 0xd7fb, 1),
-	(0xfdd0, 0xfdef, 0),
-	(0xff9e, 0xff9f, 1),
-	(0xfff9, 0xfffb, 0),
-	(0xfffe, 0xffff, 0),
-	(0x11000, 0x11000, 0),
-	(0x11002, 0x11002, 0),
-	(0x11082, 0x11082, 0),
-	(0x110b0, 0x110b2, 0),
-	(0x110b7, 0x110b8, 0),
-	(0x110bd, 0x110bd, 0),
-	(0x110cd, 0x110cd, 0),
-	(0x1112c, 0x1112c, 0),
-	(0x11145, 0x11146, 0),
-	(0x11182, 0x11182, 0),
-	(0x111b3, 0x111b5, 0),
-	(0x111bf, 0x111bf, 0),
-	(0x111c2, 0x111c3, 1),
-	(0x111ce, 0x111ce, 0),
-	(0x1122c, 0x1122e, 0),
-	(0x11232, 0x11233, 0),
-	(0x112e0, 0x112e2, 0),
-	(0x11302, 0x11303, 0),
-	(0x1133f, 0x1133f, 0),
-	(0x11341, 0x11344, 0),
-	(0x11347, 0x11348, 0),
-	(0x1134b, 0x1134c, 0),
-	(0x11362, 0x11363, 0),
-	(0x113b9, 0x113ba, 0),
-	(0x113ca, 0x113ca, 0),
-	(0x113cc, 0x113cd, 0),
-	(0x113d1, 0x113d1, 1),
-	(0x11435, 0x11437, 0),
-	(0x11440, 0x11441, 0),
-	(0x11445, 0x11445, 0),
-	(0x114b1, 0x114b2, 0),
-	(0x114b9, 0x114b9, 0),
-	(0x114bb, 0x114bc, 0),
-	(0x114be, 0x114be, 0),
-	(0x114c1, 0x114c1, 0),
-	(0x115b0, 0x115b1, 0),
-	(0x115b8, 0x115bb, 0),
-	(0x115be, 0x115be, 0),
-	(0x11630, 0x11632, 0),
-	(0x1163b, 0x1163c, 0),
-	(0x1163e, 0x1163e, 0),
-	(0x116ac, 0x116ac, 0),
-	(0x116ae, 0x116af, 0),
-	(0x1171e, 0x1171e, 0),
-	(0x11720, 0x11721, 0),
-	(0x11726, 0x11726, 0),
-	(0x1182c, 0x1182e, 0),
-	(0x11838, 0x11838, 0),
-	(0x11931, 0x11935, 0),
-	(0x11937, 0x11938, 0),
-	(0x1193f, 0x1193f, 1),
-	(0x11940, 0x11940, 0),
-	(0x11941, 0x11941, 1),
-	(0x11942, 0x11942, 0),
-	(0x119d1, 0x119d3, 0),
-	(0x119dc, 0x119df, 0),
-	(0x119e4, 0x119e4, 0),
-	(0x11a39, 0x11a39, 0),
-	(0x11a57, 0x11a58, 0),
-	(0x11a84, 0x11a89, 1),
-	(0x11a97, 0x11a97, 0),
-	(0x11b61, 0x11b61, 0),
-	(0x11b65, 0x11b65, 0),
-	(0x11b67, 0x11b67, 0),
-	(0x11c2f, 0x11c2f, 0),
-	(0x11c3e, 0x11c3e, 0),
-	(0x11ca9, 0x11ca9, 0),
-	(0x11cb1, 0x11cb1, 0),
-	(0x11cb4, 0x11cb4, 0),
-	(0x11d46, 0x11d46, 1),
-	(0x11d8a, 0x11d8e, 0),
-	(0x11d93, 0x11d94, 0),
-	(0x11d96, 0x11d96, 0),
-	(0x11ef5, 0x11ef6, 0),
-	(0x11f02, 0x11f02, 1),
-	(0x11f03, 0x11f03, 0),
-	(0x11f34, 0x11f35, 0),
-	(0x11f3e, 0x11f3f, 0),
-	(0x13430, 0x1343f, 0),
-	(0x1612a, 0x1612c, 0),
-	(0x16f51, 0x16f87, 0),
-	(0x16fe4, 0x16fe4, 2),
-	(0x16ff0, 0x16ff1, 2),
-	(0x1f1e6, 0x1f1ff, 2),
-	(0x1f3cb, 0x1f3cc, 2),
-	(0x1f574, 0x1f575, 2),
-	(0x1f590, 0x1f590, 2),
-	(0x1fffe, 0x1ffff, 0),
-	(0x2fffe, 0x2ffff, 0),
-	(0x3fffe, 0x3ffff, 0),
-	(0x4fffe, 0x4ffff, 0),
-	(0x5fffe, 0x5ffff, 0),
-	(0x6fffe, 0x6ffff, 0),
-	(0x7fffe, 0x7ffff, 0),
-	(0x8fffe, 0x8ffff, 0),
-	(0x9fffe, 0x9ffff, 0),
-	(0xafffe, 0xaffff, 0),
-	(0xbfffe, 0xbffff, 0),
-	(0xcfffe, 0xcffff, 0),
-	(0xdfffe, 0xdffff, 0),
-	(0xefffe, 0xeffff, 0),
-	(0xffffe, 0xfffff, 0),
-	(0x10fffe, 0x10ffff, 0),
-];
-
-/// disjoint `(first, last)` ranges: those it would render with an emoji
-/// presentation, together with the narrow emoji bases (U+0023, U+002A, the
-/// digits, `©`, `®`, `™`, the arrows, the keycap bases, U+2764, …) that U+FE0F
-/// widens. Taken from the same generated table as [`WIDTH_OVERRIDES`].
-const EMOJI_PRESENTATION_BASES: [(u32, u32); 151] = [
-	(0x23, 0x23),
-	(0x2a, 0x2a),
-	(0x30, 0x39),
-	(0xa9, 0xa9),
-	(0xae, 0xae),
-	(0x203c, 0x203c),
-	(0x2049, 0x2049),
-	(0x2122, 0x2122),
-	(0x2139, 0x2139),
-	(0x2194, 0x2199),
-	(0x21a9, 0x21aa),
-	(0x231a, 0x231b),
-	(0x2328, 0x2328),
-	(0x23cf, 0x23cf),
-	(0x23e9, 0x23f3),
-	(0x23f8, 0x23fa),
-	(0x24c2, 0x24c2),
-	(0x25aa, 0x25ab),
-	(0x25b6, 0x25b6),
-	(0x25c0, 0x25c0),
-	(0x25fb, 0x25fe),
-	(0x2600, 0x2604),
-	(0x260e, 0x260e),
-	(0x2611, 0x2611),
-	(0x2614, 0x2615),
-	(0x2618, 0x2618),
-	(0x261d, 0x261d),
-	(0x2620, 0x2620),
-	(0x2622, 0x2623),
-	(0x2626, 0x2626),
-	(0x262a, 0x262a),
-	(0x262e, 0x262f),
-	(0x2638, 0x263a),
-	(0x2640, 0x2640),
-	(0x2642, 0x2642),
-	(0x2648, 0x2653),
-	(0x265f, 0x2660),
-	(0x2663, 0x2663),
-	(0x2665, 0x2666),
-	(0x2668, 0x2668),
-	(0x267b, 0x267b),
-	(0x267e, 0x267f),
-	(0x2692, 0x2697),
-	(0x2699, 0x2699),
-	(0x269b, 0x269c),
-	(0x26a0, 0x26a1),
-	(0x26a7, 0x26a7),
-	(0x26aa, 0x26ab),
-	(0x26b0, 0x26b1),
-	(0x26bd, 0x26be),
-	(0x26c4, 0x26c5),
-	(0x26c8, 0x26c8),
-	(0x26ce, 0x26cf),
-	(0x26d1, 0x26d1),
-	(0x26d3, 0x26d4),
-	(0x26e9, 0x26ea),
-	(0x26f0, 0x26f5),
-	(0x26f7, 0x26fa),
-	(0x26fd, 0x26fd),
-	(0x2702, 0x2702),
-	(0x2705, 0x2705),
-	(0x2708, 0x270d),
-	(0x270f, 0x270f),
-	(0x2712, 0x2712),
-	(0x2714, 0x2714),
-	(0x2716, 0x2716),
-	(0x271d, 0x271d),
-	(0x2721, 0x2721),
-	(0x2728, 0x2728),
-	(0x2733, 0x2734),
-	(0x2744, 0x2744),
-	(0x2747, 0x2747),
-	(0x274c, 0x274c),
-	(0x274e, 0x274e),
-	(0x2753, 0x2755),
-	(0x2757, 0x2757),
-	(0x2763, 0x2764),
-	(0x2795, 0x2797),
-	(0x27a1, 0x27a1),
-	(0x27b0, 0x27b0),
-	(0x27bf, 0x27bf),
-	(0x2934, 0x2935),
-	(0x2b05, 0x2b07),
-	(0x2b1b, 0x2b1c),
-	(0x2b50, 0x2b50),
-	(0x2b55, 0x2b55),
-	(0x3030, 0x3030),
-	(0x303d, 0x303d),
-	(0x3297, 0x3297),
-	(0x3299, 0x3299),
-	(0x1f004, 0x1f004),
-	(0x1f0cf, 0x1f0cf),
-	(0x1f170, 0x1f171),
-	(0x1f17e, 0x1f17f),
-	(0x1f18e, 0x1f18e),
-	(0x1f191, 0x1f19a),
-	(0x1f1e6, 0x1f1ff),
-	(0x1f201, 0x1f202),
-	(0x1f21a, 0x1f21a),
-	(0x1f22f, 0x1f22f),
-	(0x1f232, 0x1f23a),
-	(0x1f250, 0x1f251),
-	(0x1f300, 0x1f321),
-	(0x1f324, 0x1f393),
-	(0x1f396, 0x1f397),
-	(0x1f399, 0x1f39b),
-	(0x1f39e, 0x1f3f0),
-	(0x1f3f3, 0x1f3f5),
-	(0x1f3f7, 0x1f4fd),
-	(0x1f4ff, 0x1f53d),
-	(0x1f549, 0x1f54e),
-	(0x1f550, 0x1f567),
-	(0x1f56f, 0x1f570),
-	(0x1f573, 0x1f57a),
-	(0x1f587, 0x1f587),
-	(0x1f58a, 0x1f58d),
-	(0x1f590, 0x1f590),
-	(0x1f595, 0x1f596),
-	(0x1f5a4, 0x1f5a5),
-	(0x1f5a8, 0x1f5a8),
-	(0x1f5b1, 0x1f5b2),
-	(0x1f5bc, 0x1f5bc),
-	(0x1f5c2, 0x1f5c4),
-	(0x1f5d1, 0x1f5d3),
-	(0x1f5dc, 0x1f5de),
-	(0x1f5e1, 0x1f5e1),
-	(0x1f5e3, 0x1f5e3),
-	(0x1f5e8, 0x1f5e8),
-	(0x1f5ef, 0x1f5ef),
-	(0x1f5f3, 0x1f5f3),
-	(0x1f5fa, 0x1f64f),
-	(0x1f680, 0x1f6c5),
-	(0x1f6cb, 0x1f6d2),
-	(0x1f6d5, 0x1f6d8),
-	(0x1f6dc, 0x1f6e5),
-	(0x1f6e9, 0x1f6e9),
-	(0x1f6eb, 0x1f6ec),
-	(0x1f6f0, 0x1f6f0),
-	(0x1f6f3, 0x1f6fc),
-	(0x1f7e0, 0x1f7eb),
-	(0x1f7f0, 0x1f7f0),
-	(0x1f90c, 0x1f93a),
-	(0x1f93c, 0x1f945),
-	(0x1f947, 0x1f9ff),
-	(0x1fa70, 0x1fa7c),
-	(0x1fa80, 0x1fa8a),
-	(0x1fa8e, 0x1fac6),
-	(0x1fac8, 0x1fac8),
-	(0x1facd, 0x1fadc),
-	(0x1fadf, 0x1faea),
-	(0x1faef, 0x1faf8),
-];
-
 /// kitty's CR, LF and Control grapheme break classes, as sorted, disjoint
 /// `(first, last)` ranges: the C0 and C1 controls (CR and LF among them), the
 /// `Cf` format characters, the line and paragraph separators, and the tag and
 /// other default-ignorable ranges — without U+200C and U+200D (which extend a
 /// cluster) and the prepend characters. Only kitty's regional-indicator rule
-/// needs them; taken from the same generated table as [`WIDTH_OVERRIDES`].
 const CONTROL_CLASS: [(u32, u32); 17] = [
 	(0x0, 0x1f),
 	(0x7f, 0x9f),
@@ -733,6 +293,59 @@ mod tests {
 	const ZWJ: char = '\u{200d}';
 	const HEART: char = '\u{2764}';
 	const GRINNING: char = '\u{1f600}';
+
+	/// The ASCII fast paths write printable ASCII a cell per byte.
+	#[test]
+	fn printable_ascii_is_simple() {
+		for c in (0x20..0x7f).map(char::from) {
+			assert_eq!(simple_width(c), 1, "{c:?}");
+		}
+	}
+
+	#[test]
+	fn simple_characters_never_join_a_cell() {
+		// Letters, CJK, Hangul syllables, an Indic consonant, emoji, private
+		// use and unassigned code points are simple.
+		let simple = ['a', 'é', '中', '가', '각', 'क', GRINNING, '\u{e000}', '\u{50000}', 'ア'];
+		for c in simple {
+			assert_ne!(simple_width(c), 0, "{c:?}");
+		}
+		// Joiners, marks, controls, prepend characters, conjoining jamo and
+		// regional indicators are not.
+		for c in [
+			COMBINING_ACUTE,
+			ZWJ,
+			VS16,
+			'\u{85}',
+			'\u{600}',
+			'\u{d4e}',
+			'\u{1100}',
+			'\u{1161}',
+			'\u{11a8}',
+			'\u{1f1e6}',
+			'\u{903}',
+		] {
+			assert_eq!(simple_width(c), 0, "{c:?}");
+		}
+		// Every pair breaks, whatever joined the first one's cluster.
+		for prefix in ["", "\u{600}", "\u{1f600}\u{200d}", "\u{1100}"] {
+			for &a in &simple {
+				for &b in &simple {
+					let mut segmenter = Segmenter::new();
+					for c in prefix.chars() {
+						segmenter.step(c);
+					}
+					segmenter.step(a);
+					assert!(segmenter.breaks_before_simple());
+					assert!(!segmenter.step(b), "{prefix:?} {a:?} {b:?}");
+				}
+			}
+		}
+		let mut segmenter = Segmenter::new();
+		assert!(!segmenter.breaks_before_simple());
+		segmenter.step('\u{600}');
+		assert!(!segmenter.breaks_before_simple());
+	}
 
 	/// The cells `s` takes, after checking that it is a single cluster.
 	fn cells(s: &str) -> u8 {
@@ -815,8 +428,8 @@ mod tests {
 
 	#[test]
 	fn hangul_and_indic_widths() {
-		// The Hangul jamo vowels and trailing consonants are one cell wide,
-		// though xutf counts them as zero.
+		// The Hangul jamo vowels and trailing consonants are one cell wide on
+		// their own (wcwidth counts them as zero).
 		assert_eq!(char_width('\u{1161}'), 1);
 		assert_eq!(char_width('\u{11a8}'), 1);
 		assert_eq!(char_width('\u{1100}'), 2);

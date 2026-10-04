@@ -526,7 +526,7 @@ fn bytes(s: &str) -> Option<u64> {
 	})
 }
 
-/// A character of a listing row that takes cells.
+/// A grapheme cluster of a listing row that takes cells.
 #[derive(Clone, Copy)]
 struct Glyph {
 	/// Its first column.
@@ -539,16 +539,19 @@ struct Glyph {
 	start: bool,
 }
 
-/// Characters of `text` that take cells, grouped into shell words: a word
-/// starting with a quote (`'my notes.txt'`, `"it's"`, `$'a\tb'`) runs over
-/// spaces until its quotes close, and `\ ` escapes a space. A row whose
-/// quotes don't close is read with quotes as plain characters.
+/// Grapheme clusters of `text` that take cells (each read by its first
+/// character), grouped into shell words: a word starting with a quote
+/// (`'my notes.txt'`, `"it's"`, `$'a\tb'`) runs over spaces until its quotes
+/// close, and `\ ` escapes a space. A row whose quotes don't close is read
+/// with quotes as plain characters.
 fn layout(text: &str) -> Vec<Glyph> {
 	let mut col = 0;
 	let mut out = Vec::with_capacity(text.len());
-	for (b, c) in text.char_indices() {
-		let w = xutf::width_char(c);
-		if w > 0 {
+	for (b, cluster) in xutf::grapheme_indices_str(text) {
+		let w = xutf::width_str(cluster);
+		if let Some(c) = cluster.chars().next()
+			&& w > 0
+		{
 			out.push((col, b, c));
 			col += w;
 		}

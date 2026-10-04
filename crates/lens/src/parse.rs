@@ -126,44 +126,44 @@ pub fn packed(lines: &[&str]) -> Vec<String> {
 /// A line laid out in display columns (tabs expanded to 8-column stops).
 struct Laid {
 	/// The text, tabs expanded.
-	text:  String,
-	/// Each character: byte offset, display column, width.
-	chars: Vec<(usize, usize, usize)>,
+	text:     String,
+	/// Each grapheme cluster: byte offset, display column, width.
+	clusters: Vec<(usize, usize, usize)>,
 	/// Display columns the line takes.
-	width: usize,
+	width:    usize,
 }
 
 impl Laid {
 	/// Lays out `line`.
 	fn new(line: &str) -> Self {
 		let mut text = String::with_capacity(line.len());
-		let mut chars = Vec::with_capacity(line.len());
+		let mut clusters = Vec::with_capacity(line.len());
 		let mut col = 0;
-		for c in line.chars() {
-			if c == '\t' {
+		for cluster in xutf::graphemes_str(line) {
+			if cluster == "\t" {
 				for _ in 0..8 - col % 8 {
-					chars.push((text.len(), col, 1));
+					clusters.push((text.len(), col, 1));
 					text.push(' ');
 					col += 1;
 				}
 				continue;
 			}
-			let w = xutf::width_char(c);
+			let w = xutf::width_str(cluster);
 			let at = if w == 0 {
-				chars.last().map_or(col, |l| l.1)
+				clusters.last().map_or(col, |l| l.1)
 			} else {
 				col
 			};
-			chars.push((text.len(), at, w));
-			text.push(c);
+			clusters.push((text.len(), at, w));
+			text.push_str(cluster);
 			col += w;
 		}
-		Self { text, chars, width: col }
+		Self { text, clusters, width: col }
 	}
 
 	/// Clears `blank` at every column a visible character covers.
 	fn fill(&self, blank: &mut [bool]) {
-		for &(byte, col, w) in &self.chars {
+		for &(byte, col, w) in &self.clusters {
 			if !self.text[byte..].starts_with(char::is_whitespace) {
 				blank[col..col + w].fill(false);
 			}
@@ -174,7 +174,7 @@ impl Laid {
 	fn words(&self) -> Vec<(usize, usize)> {
 		let mut out: Vec<(usize, usize)> = Vec::new();
 		let mut open = false;
-		for &(byte, col, w) in &self.chars {
+		for &(byte, col, w) in &self.clusters {
 			if self.text[byte..].starts_with(char::is_whitespace) {
 				open = false;
 			} else if open && let Some(last) = out.last_mut() {
@@ -187,11 +187,11 @@ impl Laid {
 		out
 	}
 
-	/// The characters starting in display columns `from..to`.
+	/// The clusters starting in display columns `from..to`.
 	fn slice(&self, from: usize, to: usize) -> &str {
 		let byte = |col: usize| {
 			self
-				.chars
+				.clusters
 				.iter()
 				.find(|c| c.1 >= col)
 				.map_or(self.text.len(), |c| c.0)

@@ -2,8 +2,9 @@
 //! covers a whole number of cells, so x ↔ byte conversions are arithmetic,
 //! never shaping.
 //!
-//! - A cluster covers its xutf width (CJK and emoji: 2, combining marks join
-//!   their base, zero-width format characters: 0), capped at 2.
+//! - A cluster covers its xutf width, kitty's: that of its first character (CJK
+//!   and emoji: 2, combining marks join their base, zero-width format
+//!   characters: 0), resized only by a variation selector or Thai/Lao AM.
 //! - A tab advances to the next multiple of the tab width, measured from the
 //!   line's start (its logical column), so a tab keeps its width on a wrapped
 //!   continuation row.
@@ -54,7 +55,7 @@ pub fn width(cluster: &str) -> u32 {
 	if cluster.len() == 1 {
 		return 1;
 	}
-	(xutf::width_str(cluster) as u32).min(2)
+	xutf::width_str(cluster) as u32
 }
 
 /// Cells `cluster` covers at logical column `col` with tab stops every
