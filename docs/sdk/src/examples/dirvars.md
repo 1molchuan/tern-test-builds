@@ -24,16 +24,16 @@ The plugin is host-only: the manifest names no window entry.
 
 ## Install
 
-From the repository root:
+From where you unpacked [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install docs/sdk/examples/dirvars
+tern plugin install tern-sdk/examples/dirvars
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link docs/sdk/examples/dirvars
+tern plugin link tern-sdk/examples/dirvars
 ```
 
 Copy `sample.tern-env` to a project as `.tern-env`. Open **Directory

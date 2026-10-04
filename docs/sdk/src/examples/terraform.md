@@ -23,16 +23,16 @@ concern.
 
 ## Install
 
-From the repository root:
+From where you unpacked [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install docs/sdk/examples/terraform
+tern plugin install tern-sdk/examples/terraform
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link docs/sdk/examples/terraform
+tern plugin link tern-sdk/examples/terraform
 ```
 
 Lenses need shell integration (it reports each command line) and the

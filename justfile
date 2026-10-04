@@ -223,11 +223,26 @@ tern-vt-bench *args:
     cargo build --release --locked -p stencil-term --features bench --example bench
     bun tools/tern/vt-bench.ts {{ args }}
 
-# Serve the Tern plugin SDK docs (docs/sdk, an mdBook) with live reload; `just tern-sdk-docs build`
-# writes the static site to docs/sdk/book instead.
+# Serve the Tern plugin SDK docs (docs/sdk, an mdBook) with live reload.
 [group('tern')]
-tern-sdk-docs cmd="serve":
-    mdbook {{ cmd }} docs/sdk
+tern-sdk-docs:
+    mdbook serve docs/sdk
+
+# Build the published Tern plugin SDK site (docs.stencil.so/tern/, deployed by can.ac's
+# `publish.py docs`) into `out`: the docs/sdk mdBook plus `tern-sdk.tar.gz`, which unpacks to
+# `tern-sdk/` holding the example plugins and the `tern.d.luau` definitions.
+[group('tern')]
+tern-sdk-site out="target/tern-sdk-site":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{ quote(absolute_path(out)) }}
+    mdbook build docs/sdk --dest-dir "$out"
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    mkdir "$stage/tern-sdk"
+    cp -R docs/sdk/examples "$stage/tern-sdk/examples"
+    cp crates/plugins/types/tern.d.luau "$stage/tern-sdk/tern.d.luau"
+    COPYFILE_DISABLE=1 tar -czf "$out/tern-sdk.tar.gz" --exclude .DS_Store -C "$stage" tern-sdk
 
 # Re-vendor omp's built-in themes into crates/tern/themes/omp.json from the pi checkout
 # (`OMP_SRC`, default /work/pi).

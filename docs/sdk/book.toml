@@ -7,8 +7,10 @@ src = "src"
 build-dir = "book"
 create-missing = false
 
+# Published at https://docs.stencil.so/tern/ (`just tern-sdk-site`); `site-url` is the path the
+# 404 page loads its assets from.
 [output.html]
-git-repository-url = "https://github.com/stencil-hq/stencil"
+site-url = "/tern/"
 default-theme = "navy"
 preferred-dark-theme = "navy"
 additional-css = ["theme/custom.css"]

@@ -23,16 +23,16 @@ that uses both halves for one feature, with a module they share.
 
 ## Install
 
-From the repository root:
+From where you unpacked [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install docs/sdk/examples/longrun
+tern plugin install tern-sdk/examples/longrun
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link docs/sdk/examples/longrun
+tern plugin link tern-sdk/examples/longrun
 ```
 
 The timings come from shell integration's prompt marks, so panes need it on

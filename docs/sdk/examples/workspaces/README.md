@@ -36,19 +36,19 @@ hosts.
 
 ## Install
 
-From the repository root:
+From where you unpacked the SDK:
 
 ```sh
-tern plugin install docs/sdk/examples/workspaces
+tern plugin install tern-sdk/examples/workspaces
 ```
 
 or, to load it in place and reload on every save:
 
 ```sh
-tern plugin link docs/sdk/examples/workspaces
+tern plugin link tern-sdk/examples/workspaces
 ```
 
 To try the sample, open a shell in this folder and run **Open workspace**:
 the tabs' directories that don't exist start at your home directory.
 
-Walkthrough: `docs/sdk/src/examples/workspaces.md`.
+Walkthrough: <https://docs.stencil.so/tern/examples/workspaces.html>.

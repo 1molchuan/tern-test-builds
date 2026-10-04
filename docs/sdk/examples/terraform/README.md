@@ -17,19 +17,19 @@ prompt that the native view would hide.
 
 ## Install
 
-From the repository root:
+From where you unpacked the SDK:
 
 ```sh
-tern plugin install docs/sdk/examples/terraform
+tern plugin install tern-sdk/examples/terraform
 ```
 
 or, to load it in place and reload on every save:
 
 ```sh
-tern plugin link docs/sdk/examples/terraform
+tern plugin link tern-sdk/examples/terraform
 ```
 
 Command lenses must be on (the `command_lenses` setting, on by default), and
 the shell needs Tern's shell integration, which reports each command line.
 
-Walkthrough: `docs/sdk/src/examples/terraform.md`.
+Walkthrough: <https://docs.stencil.so/tern/examples/terraform.html>.

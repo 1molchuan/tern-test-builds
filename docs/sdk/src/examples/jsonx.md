@@ -23,16 +23,16 @@ file-backed block and for `tern.route.open`.
 
 ## Install
 
-From the repository root:
+From where you unpacked [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install docs/sdk/examples/jsonx
+tern plugin install tern-sdk/examples/jsonx
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link docs/sdk/examples/jsonx
+tern plugin link tern-sdk/examples/jsonx
 ```
 
 Open a `.json` file from the Files pane or the palette, or choose

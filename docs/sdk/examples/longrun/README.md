@@ -22,16 +22,16 @@ marks.
 
 ## Install
 
-From the repository root:
+From where you unpacked the SDK:
 
 ```sh
-tern plugin install docs/sdk/examples/longrun
+tern plugin install tern-sdk/examples/longrun
 ```
 
 or, to load it in place and reload on every save:
 
 ```sh
-tern plugin link docs/sdk/examples/longrun
+tern plugin link tern-sdk/examples/longrun
 ```
 
 The threshold is stored in the plugin's `kv.json` as `threshold_ms`; the
@@ -44,4 +44,4 @@ works without refocusing; a shell that exits without its next prompt mark
 loses its segment and stops the clock. No timer runs for an idle focused pane.
 Commands already running when the window half loads are not timed.
 
-Walkthrough: `docs/sdk/src/examples/longrun.md`.
+Walkthrough: <https://docs.stencil.so/tern/examples/longrun.html>.

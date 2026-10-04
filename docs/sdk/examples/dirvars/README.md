@@ -24,16 +24,16 @@ approved files up.
 
 ## Install
 
-From the repository root:
+From where you unpacked the SDK:
 
 ```sh
-tern plugin install docs/sdk/examples/dirvars
+tern plugin install tern-sdk/examples/dirvars
 ```
 
 or, to load it in place and reload on every save:
 
 ```sh
-tern plugin link docs/sdk/examples/dirvars
+tern plugin link tern-sdk/examples/dirvars
 ```
 
 ## Approve a project
@@ -66,4 +66,4 @@ denylist that substitutes for trust in the whole file.
   Regular-file IO on slow/network disks can still take time.
   Parse problems are logged under `tern::plugin`.
 
-Walkthrough: `docs/sdk/src/examples/dirvars.md`.
+Walkthrough: <https://docs.stencil.so/tern/examples/dirvars.html>.

@@ -51,6 +51,20 @@ quitting. The window half sees and changes one window. See
 Start with [Getting Started](guides/getting-started.md), then read the
 [example plugins](examples/index.md): each is a complete, realistic plugin.
 
+## The SDK
+
+[`tern-sdk.tar.gz`](https://docs.stencil.so/tern/tern-sdk.tar.gz) unpacks
+into `tern-sdk/`: `examples/` holds the [example plugins](examples/index.md),
+one installable folder each, and `tern.d.luau` the definitions they
+type-check against.
+
+```sh
+curl -fsSL https://docs.stencil.so/tern/tern-sdk.tar.gz | tar -xz
+```
+
+The bundled `tern.d.luau` matches these docs; `tern plugin types DIR`
+writes the one your Tern ships.
+
 ## Documentation conventions
 
 Code is Luau as Tern runs it: `--!strict` works, and `tern plugin types DIR`

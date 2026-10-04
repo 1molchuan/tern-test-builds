@@ -4,7 +4,7 @@ A window-only plugin that opens a persistent native canvas and handles its
 Refresh button. No host entry, background program or worker is needed.
 
 ```sh
-tern plugin install docs/sdk/examples/canvas
+tern plugin install tern-sdk/examples/canvas
 ```
 
 Run **Open canvas dashboard** from the palette. Refresh replaces only the
@@ -18,5 +18,5 @@ window. If the plugin is disabled or absent there, clicking shows an info
 toast instead. The content persists in the host across daemon restarts.
 
 See `window.luau` for `open`, replica `list`, keyed `set` and `canvas_action`;
-`plugin.toml` declares only the window entry. Full API and limits are in
-`docs/sdk/src/reference/api-window.md` under **Canvas cx**.
+`plugin.toml` declares only the window entry. Full API and limits:
+<https://docs.stencil.so/tern/reference/api-window.html#canvas-cx>.

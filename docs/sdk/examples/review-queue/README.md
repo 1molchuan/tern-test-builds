@@ -26,17 +26,17 @@ chain.
 ## Install
 
 The block runs `gh` on the machine that runs your panes, so install and
-sign in to the GitHub CLI there (`gh auth login`). Then, from the
-repository root:
+sign in to the GitHub CLI there (`gh auth login`). Then, from where you
+unpacked the SDK:
 
 ```sh
-tern plugin install docs/sdk/examples/review-queue
+tern plugin install tern-sdk/examples/review-queue
 ```
 
 or, to load it in place and reload on every save:
 
 ```sh
-tern plugin link docs/sdk/examples/review-queue
+tern plugin link tern-sdk/examples/review-queue
 ```
 
-Walkthrough: `docs/sdk/src/examples/review-queue.md`.
+Walkthrough: <https://docs.stencil.so/tern/examples/review-queue.html>.

@@ -23,16 +23,16 @@ plugin changes.
 
 ## Install
 
-From the repository root:
+From where you unpacked [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install docs/sdk/examples/workspaces
+tern plugin install tern-sdk/examples/workspaces
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link docs/sdk/examples/workspaces
+tern plugin link tern-sdk/examples/workspaces
 ```
 
 Then open a shell inside a project that has `.tern/workspace.json` (the
