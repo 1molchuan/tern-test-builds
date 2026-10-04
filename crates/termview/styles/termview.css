@@ -165,6 +165,7 @@
 .tv {
 	&.covered .tv-rows,
 	&.covered .tv-blocks,
+	&.covered .tv-fx,
 	&.covered .tv-cursor,
 	&.covered .tv-dock,
 	&.covered .tv-layer,
@@ -206,6 +207,79 @@
 	}
 	&.gone {
 		display: none;
+	}
+}
+/* the grid options' smooth blink: the cursor fades out, and back in quickly */
+.tv.smooth-blink .tv-cursor {
+	transition: opacity 0.1s var(--ease);
+	&.off {
+		background: var(--tv-cur);
+		color: var(--tv-cur-ink);
+		opacity: 0;
+		transition: opacity 0.25s var(--ease);
+	}
+}
+/* the cursor's trails and pulses (stencil-kit caret.rs), painted in its color under it; .top: the composer
+   caret's, and its stand-in while it glides, over the dock */
+.tv-fx {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	pointer-events: none;
+	color: var(--tv-cur);
+	&.top {
+		z-index: 4;
+	}
+}
+
+/* ---------- the composer's caret (a surface editor in the dock) as the grid options style it (Grid::set_options):
+   Vim's normal and visual modes keep their block, a still, paused or unfocused pane its steady caret */
+.tv-dock {
+	&.caret-block .sf-editor:not([data-mode='normal']):not([data-mode='visual']) .sf-caret,
+	&.caret-underline .sf-editor:not([data-mode='normal']):not([data-mode='visual']) .sf-caret {
+		width: var(--sf-cw, 0.6em);
+		margin-right: calc(-1 * var(--sf-cw, 0.6em));
+	}
+	&.caret-block .sf-editor.focused:not([data-mode='normal']):not([data-mode='visual']) .sf-caret {
+		opacity: 0.6;
+	}
+	&.caret-underline .sf-editor:not([data-mode='normal']):not([data-mode='visual']) .sf-caret {
+		height: 2px;
+		margin-top: calc(var(--sf-lh) - 2px);
+	}
+	&.caret-bar .sf-editor:not([data-mode='normal']):not([data-mode='visual']) .sf-caret {
+		width: 2px;
+		margin-right: -2px;
+	}
+	&.caret-steady .sf-editor.focused .sf-caret {
+		animation: none;
+	}
+	&.caret-fade .sf-editor.focused .sf-caret {
+		animation: tv-caret-fade 1.06s var(--ease) infinite;
+	}
+	.sf-still &.caret-fade .sf-editor.focused .sf-caret,
+	.sf-paused &.caret-fade .sf-editor.focused .sf-caret,
+	.sf-unfocused &.caret-fade .sf-editor.focused .sf-caret,
+	&.caret-fade .sf-still .sf-editor.focused .sf-caret,
+	&.caret-fade .sf-paused .sf-editor.focused .sf-caret,
+	&.caret-fade .sf-unfocused .sf-editor.focused .sf-caret {
+		animation: none;
+	}
+	.sf-caret.tv-gliding {
+		visibility: hidden;
+	}
+}
+@keyframes tv-caret-fade {
+	0%,
+	30% {
+		opacity: 1;
+	}
+	50%,
+	80% {
+		opacity: 0;
+	}
+	100% {
+		opacity: 1;
 	}
 }
 .tv-input {

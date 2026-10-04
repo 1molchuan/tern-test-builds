@@ -7,7 +7,12 @@
 //! 256-color and truecolor exact), and rows are reshaped only when their
 //! runs change. Over it sit a cursor in the program's shape (block, beam,
 //! underline) that blinks while focused and turns hollow when not, and a
-//! visually hidden `<textarea>` at the cursor that owns keyboard focus. An
+//! visually hidden `<textarea>` at the cursor that owns keyboard focus. The
+//! host's [`CursorStyle`] ([`stencil_kit::caret`]) picks the shape a program
+//! has not, can stop or fade the blink, glide the cursor to each new cell and
+//! leave trails and pulses behind it, drawn by a painter under the cursor;
+//! a second style does the same for the composer's caret (a surface editor
+//! in the dock), its effects and glide drawn by a painter over the dock. An
 //! IME composition is drawn inline (`compose.rs`): the marked text in the
 //! cells from the cursor, underlined, in the grid's face and colors, the
 //! cursor and the textarea (where the system anchors its candidate window)
@@ -135,6 +140,7 @@ mod smooth;
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_kit::{
+	caret::{self, CaretShape, CursorStyle},
 	scroll::{self, AUTO_MS, SETTLE_MS},
 	scrollbar,
 };
@@ -335,6 +341,12 @@ pub struct Options {
 	/// Scrolls by pixels and eases discrete wheel steps, unless motion is
 	/// reduced. Precise trackpad and touch input follows the pointer.
 	pub smooth_scroll:  bool,
+	/// The cursor's shape (where its program has not set one), blink, glide
+	/// and effects.
+	pub cursor:         CursorStyle,
+	/// The same for the composer's caret, a focused surface editor in the
+	/// dock ([`Grid::set_caret`]).
+	pub composer:       CursorStyle,
 }
 
 impl Default for Options {
@@ -346,6 +358,8 @@ impl Default for Options {
 			option_as_alt:  None,
 			keyboard:       Keyboard::HOST,
 			smooth_scroll:  false,
+			cursor:         CursorStyle::PLAIN,
+			composer:       CursorStyle::PLAIN,
 		}
 	}
 }
@@ -395,8 +409,8 @@ struct Caret {
 	ch:    String,
 	/// Columns it covers (2 over a wide character).
 	cols:  u16,
-	/// The program's cursor shape.
-	shape: CursorShape,
+	/// The cursor's shape: the program's, else the host's.
+	shape: CaretShape,
 	/// Its top (px below the cells' origin, as `f32` bits).
 	y:     u32,
 	/// The (row, column) the IME field sits at: the caret of the
@@ -418,6 +432,29 @@ pub struct Grid {
 	rows_el:       NodeId,
 	/// The cursor.
 	cursor:        NodeId,
+	/// `.tv-fx`: the cursor's trails and pulses, under the cursor.
+	fx:            NodeId,
+	/// What `.tv-fx` draws this frame.
+	fx_shapes:     Rc<RefCell<Vec<caret::Shape>>>,
+	/// Where the cursor shows mid-glide and the boxes its effects run
+	/// between.
+	travel:        caret::Motion,
+	/// `.tv-fx.top`: the composer caret's trails, pulses and glide, over the
+	/// dock.
+	fx_top:        NodeId,
+	/// What `.tv-fx.top` draws this frame.
+	top_shapes:    Rc<RefCell<Vec<caret::Shape>>>,
+	/// The composer's caret element while it has focus.
+	composer_at:   Option<NodeId>,
+	/// Where the composer's caret shows mid-glide and the boxes its effects
+	/// run between (`.tv` px).
+	composer_fx:   caret::Motion,
+	/// The cursor's shape or blink option changed: the next tick draws it
+	/// again.
+	restyled:      bool,
+	/// The cursor as it last showed: tells a move from content scrolling
+	/// under it.
+	seen:          Option<Caret>,
 	/// The hidden `<textarea>` holding keyboard focus.
 	input:         NodeId,
 	/// The cell-width probe.
@@ -745,6 +782,7 @@ impl Grid {
 					<div ref=blocks class="tv-blocks"/>
 					<div ref=flashes class="tv-flashes" aria-hidden="true"/>
 					<span ref=chip class="tv-copied" aria-hidden="true"><i:check/>"Copied"</span>
+					<div ref=fx class="tv-fx" aria-hidden="true"/>
 					<div ref=cursor class="tv-cursor gone"/>
 					<textarea ref=input class="tv-input" aria-label="Terminal input" spellcheck="false"
 						autocomplete="off"
@@ -762,6 +800,7 @@ impl Grid {
 					<i:arrow-down/><span ref=back class="lbl"/>
 				</button>
 				<div ref=dock class="tv-dock"/>
+				<div ref=fx_top class="tv-fx top" aria-hidden="true"/>
 				<div ref=cover class="tv-cover"/>
 				<div ref=layer class="tv-layer"/>
 				<div ref=bar class="tv-bar" aria-hidden="true"
@@ -781,12 +820,20 @@ impl Grid {
 		});
 		let frame = Rc::new(RefCell::new(Frame::default()));
 		ui.set_painter(r.rows, Some(painter(Rc::clone(&frame))));
+		let fx_shapes = Rc::new(RefCell::new(Vec::new()));
+		ui.set_painter(r.fx, Some(caret::painter(Rc::clone(&fx_shapes))));
+		let top_shapes = Rc::new(RefCell::new(Vec::new()));
+		ui.set_painter(r.fx_top, Some(caret::painter(Rc::clone(&top_shapes))));
 		let mut grid = Self {
 			id,
 			frame,
 			root: r.root,
 			rows_el: r.rows,
 			cursor: r.cursor,
+			fx: r.fx,
+			fx_shapes,
+			fx_top: r.fx_top,
+			top_shapes,
 			input: r.input,
 			probe: r.probe,
 			back: r.back,
@@ -829,6 +876,19 @@ impl Grid {
 		}
 		if options.line_height != self.options.line_height {
 			self.metrics = None;
+		}
+		ui.toggle_class(self.root, "smooth-blink", options.cursor.smooth_blink);
+		self.restyled |= (options.cursor.shape, options.cursor.blink)
+			!= (self.options.cursor.shape, self.options.cursor.blink);
+		let shape = options.composer.shape;
+		for (class, on) in [
+			("caret-block", shape == Some(CaretShape::Block)),
+			("caret-bar", shape == Some(CaretShape::Bar)),
+			("caret-underline", shape == Some(CaretShape::Underline)),
+			("caret-steady", !options.composer.blink),
+			("caret-fade", options.composer.blink && options.composer.smooth_blink),
+		] {
+			ui.toggle_class(self.dock, class, on);
 		}
 		self.options = options;
 		self.font_style(ui);
@@ -1078,6 +1138,7 @@ impl Grid {
 	/// follows the live end again.
 	pub fn set_caret<A: 'static>(&mut self, ui: &mut Ui<A>, caret: Option<NodeId>) {
 		self.composer = caret.is_some_and(|c| ui.ancestors(c).any(|a| a == self.dock));
+		self.follow_composer(ui, caret.filter(|_| self.composer));
 		// Mapped back into the cells' own px: a transform carrying the whole
 		// pane (a picture in picture moving and tilting) leaves it alone, so
 		// the field restyles (and the grid lays out) only when the caret moves.
@@ -1094,6 +1155,41 @@ impl Grid {
 		// the next tick draws it again.
 		self.preedit = None;
 		self.place_input(ui);
+	}
+
+	/// Follows the composer's caret element (`None`: no composer has focus)
+	/// for its glide and effects, in `.tv` px. Its box changing starts them
+	/// on the frames that follow.
+	fn follow_composer<A: 'static>(&mut self, ui: &mut Ui<A>, caret: Option<NodeId>) {
+		if self.composer_at != caret
+			&& let Some(old) = self.composer_at.filter(|&c| ui.contains(c))
+		{
+			ui.remove_class(old, "tv-gliding");
+		}
+		self.composer_at = caret;
+		let style = self.options.composer;
+		let at = caret
+			.filter(|_| style.glide_ms > 0 || style.effects())
+			.and_then(|c| {
+				let r = ui.rect(c);
+				let [x0, y0] = stencil_ui::paint::to_local(ui, self.fx_top, r.x, r.y)?;
+				let [x1, y1] = stencil_ui::paint::to_local(ui, self.fx_top, r.right(), r.bottom())?;
+				Some(gfx::Rect::new(x0, y0, x1 - x0, y1 - y0))
+			});
+		match (caret, at) {
+			(Some(c), Some(to)) => {
+				let now = ui.now;
+				if self.composer_fx.follow(to, now) {
+					// The stand-in takes over from the next tick; until then
+					// the caret never shows at the far end.
+					if self.composer_fx.gliding() && style.glide_ms > 0 {
+						ui.add_class(c, "tv-gliding");
+					}
+					ui.wake_at(now);
+				}
+			},
+			_ => self.composer_fx.hide(),
+		}
 	}
 
 	/// Moves the IME field to the surface caret (as wide as the composition
@@ -1202,6 +1298,13 @@ impl Grid {
 		self.frame.borrow_mut().rows.clear();
 		self.repaint(ui);
 		self.caret = None;
+		self.seen = None;
+		self.travel = caret::Motion::default();
+		self.composer_fx = caret::Motion::default();
+		self.fx_shapes.borrow_mut().clear();
+		self.top_shapes.borrow_mut().clear();
+		ui.mark_paint(self.fx);
+		ui.mark_paint(self.fx_top);
 		self.press = None;
 		self.pointer = None;
 		self.held = None;
@@ -1266,6 +1369,7 @@ impl Grid {
 			frame.metrics = self.metrics;
 			frame.invalidate();
 			self.caret = None;
+			self.seen = None;
 		}
 		let Some(m) = self.metrics else {
 			return false;
@@ -1452,7 +1556,7 @@ impl Grid {
 			.filter_map(|row| row.runs.as_deref())
 			.flatten()
 			.any(|run| run.pen.attrs.contains(stencil_term::Attrs::BLINK));
-		self.blinks = screen.cursor_blink();
+		self.blinks = screen.cursor_blink() && self.options.cursor.blink;
 		// While composing the cursor sits at the IME's caret in the
 		// composition (after it, as typing would leave it).
 		let at = match composed {
@@ -1480,36 +1584,54 @@ impl Grid {
 		self
 			.bars
 			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
-		let caret =
-			Caret { at, ch, cols: cols.max(1), shape: screen.cursor_shape(), y: y.to_bits(), field };
+		// The program's shape, else the host's (a block by default).
+		let shape = if screen.cursor_shape_set() {
+			match screen.cursor_shape() {
+				CursorShape::Block => CaretShape::Block,
+				CursorShape::Beam => CaretShape::Bar,
+				CursorShape::Underline => CaretShape::Underline,
+			}
+		} else {
+			self.options.cursor.shape.unwrap_or(CaretShape::Block)
+		};
+		let caret = Caret { at, ch, cols: cols.max(1), shape, y: y.to_bits(), field };
 		let moved = self.caret.as_ref() != Some(&caret);
 		if moved {
 			self.epoch = ui.now;
 			if let Some((_, c)) = caret.at {
-				let x = f32::from(c) * m.w;
-				let w = f32::from(caret.cols) * m.w;
-				let (w, top, h) = match caret.shape {
-					CursorShape::Block => (w, y, m.h),
-					CursorShape::Beam => (THIN, y, m.h),
-					CursorShape::Underline => (w, y + m.h - THIN, THIN),
-				};
+				let cell = gfx::Rect::new(f32::from(c) * m.w, y, f32::from(caret.cols) * m.w, m.h);
+				let to = caret.shape.of(cell, THIN);
+				match &self.seen {
+					// The same cell (or the character under it changed): the
+					// content scrolled under the cursor, or it showed again where
+					// it was before being scrolled away.
+					Some(seen)
+						if seen.at == caret.at
+							&& seen.shape == caret.shape
+							&& seen.cols == caret.cols =>
+					{
+						self.travel.shift(y - f32::from_bits(seen.y));
+					},
+					Some(_) => {
+						let now = ui.now;
+						self.travel.moved(to, now);
+						// The glide and effects step on the frames that follow.
+						ui.wake_at(now);
+					},
+					None => self.travel.jump(to),
+				}
+				self.seen = Some(caret.clone());
 				ui.remove_class(self.cursor, "gone");
-				ui.toggle_class(self.cursor, "thin", caret.shape != CursorShape::Block);
-				ui.set_style(
-					self.cursor,
-					InlineStyle::new()
-						.with(P::Left, x)
-						.with(P::Top, top)
-						.with(P::Width, w)
-						.with(P::Height, h),
-				);
-				let ch = if caret.shape == CursorShape::Block {
+				ui.toggle_class(self.cursor, "thin", caret.shape != CaretShape::Block);
+				self.place_cursor(ui);
+				let ch = if caret.shape == CaretShape::Block {
 					caret.ch.as_str()
 				} else {
 					""
 				};
 				ui.set_text(self.cursor, ch);
 			} else {
+				self.travel.hide();
 				ui.add_class(self.cursor, "gone");
 			}
 			self.caret = Some(caret);
@@ -2361,7 +2483,7 @@ impl Grid {
 		if let Some(term) = term {
 			// An overdue echo is judged on a frame, output or not.
 			let judged = self.predict.pending() && self.predict.cull(term.screen(), ui.now);
-			if judged || recomposed {
+			if judged || recomposed || std::mem::take(&mut self.restyled) {
 				self.draw(ui, term);
 			}
 			self.animate(ui, term);
@@ -2395,7 +2517,76 @@ impl Grid {
 			}
 		}
 		self.blink(ui, true);
-		self.predict.pending() || self.glide.is_some() || self.motion.active()
+		let cursor = self.step_cursor(ui);
+		self.predict.pending() || self.glide.is_some() || self.motion.active() || cursor
+	}
+
+	/// Shows the cursor element at its box as of now: on its way while it
+	/// glides (never under reduced motion).
+	fn place_cursor<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let Some(to) = self.travel.target() else {
+			return;
+		};
+		let ms = if ui.reduced_motion {
+			0
+		} else {
+			self.options.cursor.glide_ms
+		};
+		let at = self.travel.place(to, ui.now, ms);
+		ui.set_style(
+			self.cursor,
+			InlineStyle::new()
+				.with(P::Left, at.x)
+				.with(P::Top, at.y)
+				.with(P::Width, at.w)
+				.with(P::Height, at.h),
+		);
+	}
+
+	/// A frame of the cursor's and the composer caret's glides and of their
+	/// trails and pulses, which run only while the grid has focus in a
+	/// focused window and motion is not reduced; true while any goes on.
+	fn step_cursor<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		if self.travel.gliding() {
+			self.place_cursor(ui);
+		}
+		let live = !ui.reduced_motion && self.window && self.focused(ui);
+		let still = |style: CursorStyle| if live { style } else { style.still() };
+		let row = self.metrics.map_or(0.0, |m| m.h);
+		let mut shapes = self.fx_shapes.borrow_mut();
+		let drew = !shapes.is_empty();
+		self
+			.travel
+			.effects(ui.now, still(self.options.cursor), row, &mut shapes);
+		let draws = !shapes.is_empty();
+		if drew || draws {
+			ui.mark_paint(self.fx);
+		}
+		drop(shapes);
+		// The composer's caret: while it glides, a stand-in on its way over
+		// the dock and the caret itself hidden.
+		let style = still(self.options.composer);
+		let mut top = self.top_shapes.borrow_mut();
+		let drew_top = !top.is_empty();
+		let gliding = self.composer_fx.gliding();
+		let glide = self.composer_fx.target().filter(|_| gliding).map(|to| {
+			let at = self.composer_fx.place(to, ui.now, style.glide_ms);
+			(to, at)
+		});
+		let row = self.composer_fx.target().map_or(row, |t| t.h);
+		self.composer_fx.effects(ui.now, style, row, &mut top);
+		let mid = glide.filter(|(to, at)| at != to);
+		if let Some((_, at)) = mid {
+			top.push(caret::Shape::Fill { rect: at, radius: 1.0, alpha: 1.0 });
+		}
+		if let Some(c) = self.composer_at.filter(|&c| ui.contains(c)) {
+			ui.toggle_class(c, "tv-gliding", mid.is_some());
+		}
+		let draws_top = !top.is_empty();
+		if drew_top || draws_top {
+			ui.mark_paint(self.fx_top);
+		}
+		self.travel.gliding() || draws || self.composer_fx.gliding() || draws_top
 	}
 
 	/// Moves the shown kitty graphics animations to the current frame,
