@@ -12,33 +12,32 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.4.5
+
 ### Added
 
-- Added Ctrl+E shortcut to toggle between markdown source and rendered views
-- Added categorized slash menu with syntax labels and updated iconography
-- **Open in Tern for folders**: right-click a folder and pick Open in Tern for a tab there: in Finder's Services (Quick Actions) menu on macOS, in Explorer's context menu on a folder or inside one on Windows (Windows 11 keeps it under Show more options), and in your file manager's Open With list on Linux. Folders dropped on Tern's Dock icon open the same way. Your file manager stays the app that opens folders
-- An agent finishing its turn in the pane you're focused on no longer flashes the green ring; its glow just fades. The ring still closes around agents that finish while you look elsewhere
+- **Open in Tern for folders**: right-click a folder and pick Open in Tern in Finder's Services (Quick Actions) menu on macOS, Explorer's context menu on Windows (under Show more options on Windows 11), or your file manager's Open With list on Linux. Folders dropped on Tern's Dock icon open the same way
 - **Open Terminal Here on Linux**: pick Tern as your terminal in KDE's or Cinnamon's default applications, XFCE's preferred applications or `xdg-terminal-exec`, and Dolphin, Nemo and Thunar open it in the folder you right-clicked
-- `tern -e COMMAND` opens a tab running the command, as desktops start a terminal for one
+- **Run a command in a new tab** with `tern -e COMMAND`
 
 ### Changed
 
-- Enabled preservation of trailing spaces in markdown blocks for improved editing fidelity
+- **Markdown's block menu** groups blocks under quiet section titles, with line icons and their Markdown syntax on the right
+- **Markdown source toggle on PC keyboards**: Ctrl+E switches between rendered and source views on Windows, Linux and Macs with Ctrl and ⌘ swapped; ⌘E stays the key on Apple layouts. The toolbar's tooltips show your current binding, including custom rebindings
+- An agent finishing its turn in the pane you're focused on no longer flashes the green ring; its glow fades. Agents finishing in other panes still get the ring
 
 ### Fixed
 
-- Empty lines inside Markdown lists and quotes now accept Enter, Backspace and Delete, with the caret staying on an editable line; splitting before spaces no longer builds hidden indentation
-- Editing a tall Markdown list no longer shifts the view by a line per keystroke
-- Markdown blank rows stay in source order and can each be clicked; deleting a paragraph's last character returns to the preceding block instead of jumping toward the next heading
-- Editor mode tooltips show the current keyboard binding, including Ctrl+E on PC layouts and custom rebindings
-- Ghostty and kitty keymaps now copy and paste in text editors with their terminal copy/paste shortcuts
-- Prevented unintended text injection into markdown blocks during drag-and-drop operations
-- ⏎ at the end of a list item with nested items under it, or of a paragraph in a quote or callout, no longer scrolls a rendered Markdown file far down with no caret; the caret lands on the new line
-- On Windows, Linux and Macs with Ctrl and ⌘ swapped, Ctrl+Shift+V pastes in file editors as it does in terminals, instead of switching a Markdown file to its source
-- An empty callout in a rendered Markdown file takes the caret when you click it, and ⌫ or Delete there removes the callout instead of deleting text from the paragraph above
-- omp's esc-esc rewind page on a long session opens at the turn it picks again, instead of at the top of the transcript
-- `tern ~/project`, Open in Tern and a file manager's folder now open a tab in that folder even when Tern brings back your previous sessions, and a folder opened as Tern starts no longer adds a second tab at home
-- ⌘C copies the text you selected in a browser block, and the other shortcuts Tern doesn't use there (⌘V, ⌘A, ⌘Z) reach the page instead of doing nothing
+- **Spaces in the Markdown editor** visibly move the caret, including repeated spaces and spaces at the end of a paragraph or heading
+- **Markdown Enter and deletion**: empty lines inside lists and quotes accept Enter, Backspace and Delete without losing the caret or the nested items. Splitting before spaces no longer builds hidden indentation into a code block
+- **Markdown scrolling** stays put while editing tall lists. Enter above nested items or inside a long quote no longer jumps far down the document
+- **Markdown blank rows** stay in source order and can each be clicked. Deleting a paragraph's last character returns to the preceding block instead of jumping toward the next heading
+- **Empty Markdown callouts** take the caret when clicked; typing goes inside them, and Backspace or Delete removes the callout rather than text in a neighbouring paragraph
+- Dragging a pane onto a Markdown or code editor moves the pane instead of inserting its internal drag payload into the file
+- Ctrl+Shift+V pastes in file editors instead of switching Markdown to source view on PC layouts. Ghostty and kitty keymaps also copy and paste in editors with their terminal shortcuts
+- omp's Esc-Esc rewind page in a long session opens at the selected turn instead of at the top of the transcript
+- `tern ~/project`, Open in Tern and a file manager's folder open a tab in that folder even when Tern restores previous sessions; opening a folder at launch no longer adds a second tab at home
+- ⌘C copies selected text in a browser block, and shortcuts Tern doesn't use there (⌘V, ⌘A, ⌘Z) reach the page instead of doing nothing
 
 ## 0.4.4
 
