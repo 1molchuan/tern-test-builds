@@ -89,7 +89,7 @@ impl Screen {
 
 	/// OSC 0/2: the window title.
 	fn set_title(&mut self, payload: &[u8]) {
-		let title = sanitize_title(&String::from_utf8_lossy(payload));
+		let title = sanitize_title(payload);
 		if title == self.title {
 			return;
 		}
@@ -99,7 +99,7 @@ impl Screen {
 
 	/// OSC 0/1: the icon title.
 	fn set_icon(&mut self, payload: &[u8]) {
-		let icon = sanitize_title(&String::from_utf8_lossy(payload));
+		let icon = sanitize_title(payload);
 		if icon == self.icon_title {
 			return;
 		}
@@ -111,7 +111,7 @@ impl Screen {
 	/// calls its two callbacks, but the event carries both titles so the
 	/// embedder never sees a half-updated pair).
 	fn set_titles(&mut self, payload: &[u8]) {
-		let title = sanitize_title(&String::from_utf8_lossy(payload));
+		let title = sanitize_title(payload);
 		if title == self.title && title == self.icon_title {
 			return;
 		}
@@ -355,7 +355,8 @@ impl Screen {
 		}
 	}
 
-	/// OSC 133: shell integration marks.
+	/// OSC 133: shell integration marks. The marks and their options are
+	/// ASCII and matched as bytes; only a command line is decoded as text.
 	fn shell_mark(&mut self, payload: &[u8]) {
 		let _span = tracing::trace_span!("shell_integration", bytes = payload.len()).entered();
 		if payload.is_empty() || self.cursor.row >= self.rows {
@@ -366,15 +367,16 @@ impl Screen {
 			);
 			return;
 		}
-		let text = String::from_utf8_lossy(payload);
-		match text.as_bytes()[0] {
+		let (mark, rest) = (payload[0], &payload[1..]);
+		let params = rest.strip_prefix(b";");
+		match mark {
 			b'A' => {
 				self.prompt_ready = false;
 				// The shell starts (or continues) a prompt; the options of the
 				// previous prompt are forgotten.
 				self.prompt_settings = PROMPT_REDRAWS_DEFAULT;
 				let mut kind = Prompt::Start;
-				parse_prompt_mark(&text[1..], &mut kind, &mut self.prompt_settings);
+				parse_prompt_mark(rest, &mut kind, &mut self.prompt_settings);
 				if kind == Prompt::Start {
 					// A capture the shell never ended with `D` ends here,
 					// before the prompt's row is marked (an unwrapped one
@@ -397,11 +399,12 @@ impl Screen {
 				// The prompt is over before the command's output arrives.
 				self.end_live_bar();
 				self.grid[self.cursor.row].prompt = Prompt::Output;
-				let (cmdline, expanded) = text
-					.get(2..)
-					.filter(|_| text.as_bytes().get(1) == Some(&b';'))
-					.filter(|rest| rest.starts_with("cmdline"))
-					.map_or_else(|| (String::new(), None), command_lines);
+				let (cmdline, expanded) = params
+					.filter(|params| params.starts_with(b"cmdline"))
+					.map_or_else(
+						|| (String::new(), None),
+						|params| command_lines(&String::from_utf8_lossy(params)),
+					);
 				tracing::debug!("shell command started");
 				self.command_running = true;
 				self.lens_open(&cmdline, expanded.as_deref());
@@ -409,10 +412,9 @@ impl Screen {
 			},
 			b'D' => {
 				self.prompt_ready = false;
-				let status = text
-					.get(2..)
-					.filter(|_| text.as_bytes().get(1) == Some(&b';'))
-					.and_then(|rest| rest.parse::<i32>().ok())
+				let status = params
+					.and_then(|params| std::str::from_utf8(params).ok())
+					.and_then(|params| params.parse::<i32>().ok())
 					.unwrap_or(0);
 				self.lens_finish(status);
 				self.finish_command(status);
@@ -514,22 +516,25 @@ pub(super) fn frame_reply(bell: bool, payload: &[u8]) -> Vec<u8> {
 	out
 }
 
-fn sanitize_title(text: &str) -> String {
-	let filtered: String = text
-		.chars()
-		.filter(|&c| !matches!(c, '\u{0}'..='\u{19}' | '\u{80}'..='\u{9f}'))
-		.collect();
-	let mut out = String::with_capacity(filtered.len());
+fn sanitize_title(payload: &[u8]) -> String {
+	let mut out = String::with_capacity(payload.len());
 	let mut in_space = false;
-	for c in filtered.chars() {
-		if c.is_whitespace() {
-			if !in_space {
-				out.push(' ');
-				in_space = true;
-			}
-		} else {
-			out.push(c);
-			in_space = false;
+	// A dropped control character leaves `in_space` alone: the runs of
+	// whitespace are those of the text without it.
+	let mut push = |c: char| {
+		if matches!(c, '\u{0}'..='\u{19}' | '\u{80}'..='\u{9f}') {
+			return;
+		}
+		let space = c.is_whitespace();
+		if !(space && in_space) {
+			out.push(if space { ' ' } else { c });
+		}
+		in_space = space;
+	};
+	for chunk in payload.utf8_chunks() {
+		chunk.valid().chars().for_each(&mut push);
+		if !chunk.invalid().is_empty() {
+			push(char::REPLACEMENT_CHARACTER);
 		}
 	}
 	out
@@ -627,17 +632,17 @@ const fn hex(byte: u8) -> Option<u8> {
 	}
 }
 
-fn parse_prompt_mark(text: &str, kind: &mut Prompt, settings: &mut PromptSettings) {
-	for token in text.split(';') {
+fn parse_prompt_mark(options: &[u8], kind: &mut Prompt, settings: &mut PromptSettings) {
+	for token in options.split(|&b| b == b';') {
 		match token {
-			"k=s" => *kind = Prompt::Secondary,
-			"redraw=0" => settings.redraws_prompts = false,
-			"special_key=1" => settings.uses_special_keys = true,
-			"click_events=1" => {
+			b"k=s" => *kind = Prompt::Secondary,
+			b"redraw=0" => settings.redraws_prompts = false,
+			b"special_key=1" => settings.uses_special_keys = true,
+			b"click_events=1" => {
 				settings.supports_click_events = true;
 				settings.relative_click_events = false;
 			},
-			"click_events=2" => {
+			b"click_events=2" => {
 				settings.supports_click_events = true;
 				settings.relative_click_events = true;
 			},
@@ -776,6 +781,12 @@ mod tests {
 		// Setting the same title again changes nothing.
 		osc(&mut screen, "\x1b]2;a b\x1b\\");
 		assert!(screen.take_events().is_empty());
+		// Bytes that are not UTF-8 decode as in `String::from_utf8_lossy`.
+		feed(&mut screen, b"\x1b]2;\xff\xfe x  \x01 y\x07");
+		assert_eq!(screen.title(), "\u{fffd}\u{fffd} x y");
+		screen.take_events();
+		osc(&mut screen, "\x1b]2;a b\x1b\\");
+		screen.take_events();
 		// OSC 1 sets only the icon.
 		osc(&mut screen, "\x1b]1;icon\x07");
 		assert_eq!(screen.title(), "a b");

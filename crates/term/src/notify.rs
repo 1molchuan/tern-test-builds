@@ -638,11 +638,13 @@ impl Pending {
 			.icon_data
 			.take()
 			.or_else(|| icons.get(&self.icon_data_key).map(<[u8]>::to_vec));
-		let (title, body) = if self.title.is_empty() {
-			(sanitize_text(&self.body), String::new())
+		let (mut title, mut body) = if self.title.is_empty() {
+			(self.body, String::new())
 		} else {
-			(sanitize_text(&self.title), sanitize_text(&self.body))
+			(self.title, self.body)
 		};
+		sanitize_text(&mut title);
+		sanitize_text(&mut body);
 		if title.is_empty() {
 			return None;
 		}
@@ -683,11 +685,8 @@ fn truncate_chars(text: &mut String, limit: usize) {
 }
 
 /// Removes the control codes that must not reach a desktop notification: C0
-fn sanitize_text(text: &str) -> String {
-	text
-		.chars()
-		.filter(|c| !matches!(c, '\u{0}'..='\u{9}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}'))
-		.collect()
+fn sanitize_text(text: &mut String) {
+	text.retain(|c| !matches!(c, '\u{0}'..='\u{9}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}'));
 }
 
 /// Decodes a base64 metadata value to text; `None` when it is not valid base64
