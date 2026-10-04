@@ -401,7 +401,7 @@ impl Doc for Tern {
 	}
 
 	fn refresh(&mut self) {
-		self.poll();
+		self.poll_deferred();
 	}
 
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
@@ -466,6 +466,7 @@ impl Doc for Tern {
 		if !self.plugins.settled() && self.session.local_settled() {
 			crate::plugins::window_start(self);
 		}
+		self.render_stale_screens();
 		fps::tick(self);
 		tabbar::follow(self);
 		let stage = stage::tick(self);

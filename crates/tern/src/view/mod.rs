@@ -285,6 +285,10 @@ pub struct Tern {
 	/// When the timer re-polling for a held synchronized update fires, so one
 	/// timer covers every pane's hold ([`Self::wake_for_sync`]).
 	pub sync_wake:      Option<std::time::Instant>,
+	/// Output a window wake parsed has yet to reach the views that show
+	/// screens: they re-render once in the next frame's tick, however many
+	/// wakes delivered output before it ([`Self::poll_deferred`]).
+	pub screens_stale:  bool,
 	/// The session buttons.
 	pub sessions:       sessions::Sessions,
 	/// The host buttons, popover and Add remote host dialog.
@@ -427,6 +431,7 @@ impl Tern {
 			peek: peek::Peek::default(),
 			launch: window::Launch::default(),
 			sync_wake: None,
+			screens_stale: false,
 			sessions: sessions::Sessions::default(),
 			hosts: hosts::Hosts::default(),
 			prefs: prefs::Prefs::default(),
@@ -517,6 +522,7 @@ impl Tern {
 		if melt::hold(self) {
 			return;
 		}
+		self.screens_stale = false;
 		self.ui.rubber_band = self.session.settings.overscroll;
 		let reduce = self
 			.session
@@ -599,6 +605,29 @@ impl Tern {
 	/// Applies terminal output and re-renders what changed: output alone
 	/// re-syncs only the views that show screens ([`Self::render_screens`]).
 	pub fn poll(&mut self) {
+		self.poll_then(Self::render_screens);
+	}
+
+	/// [`Self::poll`] for a window wake: output alone marks the screens'
+	/// views stale for the frame the wake asks for, whose tick re-renders
+	/// them once ([`Self::render_stale_screens`]). A program streaming output
+	/// wakes the window far more often than it draws, and re-rendering the
+	/// grids per wake would spend the window's time on rows the next wake
+	/// replaces before any frame shows them.
+	pub fn poll_deferred(&mut self) {
+		self.poll_then(|app| app.screens_stale = true);
+	}
+
+	/// Re-renders the screens' views when output left them stale.
+	pub fn render_stale_screens(&mut self) {
+		if std::mem::take(&mut self.screens_stale) {
+			self.render_screens();
+		}
+	}
+
+	/// Applies terminal output and the other modules' news; output that
+	/// changed nothing but screens goes to `screens`.
+	fn poll_then(&mut self, screens: fn(&mut Self)) {
 		let _span = tracing::trace_span!("view_poll").entered();
 		picker::poll(self);
 		files::poll(self);
@@ -633,7 +662,7 @@ impl Tern {
 		carly::poll(self);
 		match self.session.poll() {
 			Polled::State => self.render(),
-			Polled::Screens => self.render_screens(),
+			Polled::Screens => screens(self),
 			Polled::Nothing => {},
 		}
 		plugins::effects(self);
@@ -687,6 +716,7 @@ impl Tern {
 		if melt::hold(self) {
 			return;
 		}
+		self.screens_stale = false;
 		stage::sync(self);
 		tabbar::sync(self);
 		tabdrag::sync(self);
