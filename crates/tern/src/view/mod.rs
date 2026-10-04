@@ -130,7 +130,10 @@ pub mod zoom;
 use stencil_kit::Theme;
 use stencil_platform::Backdrop;
 use stencil_termview::{GridMenu, GridMut, TermHost};
-use stencil_ui::{HasUi, NodeId, Ui};
+use stencil_ui::{
+	HasUi, NodeId, Ui,
+	css::{Keyword, Property},
+};
 
 use crate::{
 	session::{Polled, Session},
@@ -518,6 +521,7 @@ impl Tern {
 			.reduce_motion
 			.applies(self.system_motion);
 		self.ui.set_reduced_motion(reduce);
+		self.apply_text_snap();
 		self.apply_theme();
 		plugins::sync_css(self);
 		shell::sync(self);
@@ -706,6 +710,20 @@ impl Tern {
 	/// Whether the dark theme choice applies.
 	pub const fn dark_slot(&self) -> bool {
 		matches!(self.wanted_theme(), Theme::Dark)
+	}
+
+	/// Snaps every glyph in the window to whole pixels while
+	/// [`crate::settings::Settings::snap_text`] is on: `-stencil-text-snap`
+	/// on the root, which elements inherit unless CSS sets their own.
+	fn apply_text_snap(&mut self) {
+		let snap = self.session.settings.snap_text;
+		let root = self.ui.root();
+		let mut style = self.ui.style(root);
+		if snap {
+			style.set(Property::StencilTextSnap, Keyword::Pixel);
+		} else {
+			style.clear(Property::StencilTextSnap);
+		}
 	}
 
 	/// Sets `data-theme` to the shown theme's own appearance (the picker's

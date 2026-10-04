@@ -19,6 +19,20 @@ pub enum FontSmoothing {
 	None,
 }
 
+/// CSS `-stencil-text-snap`: where [`crate::RunGlyphs::key`] puts glyph pens
+/// horizontally.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextSnap {
+	/// `none`: quarter device pixel bins (Chrome's subpixel positioning), so
+	/// spacing follows the layout exactly.
+	#[default]
+	None,
+	/// `pixel`: the nearest whole device pixel, as terminals draw: every copy
+	/// of a glyph rasterizes alike (no stem blurred across two pixels), at
+	/// the cost of spacing off by up to half a pixel.
+	Pixel,
+}
+
 /// How a glyph's A8 coverage is produced; part of its [`GlyphKey`], so
 /// differently rasterized copies never share an atlas entry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

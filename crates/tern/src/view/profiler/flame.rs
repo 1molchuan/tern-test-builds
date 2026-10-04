@@ -24,7 +24,7 @@ use stencil_ui::{
 	color::Rgba,
 	css::{Property, Value},
 	gfx,
-	style::{font_smoothing, text_style},
+	style::{font_smoothing, text_snap, text_style},
 	text::{self, GlyphMask, InlineItem, Paragraph, ParagraphStyle, WhiteSpace},
 };
 
@@ -567,6 +567,7 @@ fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
 	let sel = cache.inks[2].get(Rgba::new(0.2, 0.4, 1.0, 1.0));
 	let smoothing = font_smoothing(cx.style);
 	let mask = GlyphMask::new(smoothing, ink.to_rgba8().rgb());
+	let snapping = text_snap(cx.style);
 	if cache.ellipsis.is_none() {
 		cache.ellipsis = Some(shape(cx, "…", font));
 	}
@@ -672,7 +673,7 @@ fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
 		glyphs.clear();
 		let mut cut = None;
 		'runs: for run in &line.runs {
-			let run_glyphs = para.run_glyphs(cx.fonts, run, mask, scale);
+			let run_glyphs = para.run_glyphs(cx.fonts, run, mask, snapping, scale);
 			for (i, g) in run.glyphs.iter().enumerate() {
 				let end = run.glyphs.get(i + 1).map_or(run.x + run.width, |n| n.x);
 				if !fits && end > limit {
@@ -693,7 +694,7 @@ fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
 			}
 			if let Some(line) = dots.lines.first() {
 				for run in &line.runs {
-					let run_glyphs = dots.run_glyphs(cx.fonts, run, mask, scale);
+					let run_glyphs = dots.run_glyphs(cx.fonts, run, mask, snapping, scale);
 					for g in &run.glyphs {
 						let (key, pen) = run_glyphs.key(g, (text_x + at + g.x) * scale);
 						glyphs.push(gfx::GlyphInstance {

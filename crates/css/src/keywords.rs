@@ -262,4 +262,6 @@ keywords! {
 	// -webkit-font-smoothing
 	Antialiased => "antialiased",
 	SubpixelAntialiased => "subpixel-antialiased",
+	// -stencil-text-snap
+	Pixel => "pixel",
 }

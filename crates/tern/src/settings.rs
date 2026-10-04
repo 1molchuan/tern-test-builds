@@ -965,6 +965,10 @@ pub struct Settings {
 	/// Shape edges are anti-aliased; off draws them hard (MSAA still
 	/// smooths them).
 	pub antialias:            bool,
+	/// Every glyph lands on a whole device pixel, as in most terminals
+	/// (`-stencil-text-snap: pixel` on the root, set by
+	/// `view::Tern::render`); off, glyphs keep quarter-pixel positions.
+	pub snap_text:            bool,
 	/// Multisample anti-aliasing: shapes shaded per sample.
 	pub msaa:                 Msaa,
 	/// Frames present on the display's refresh (vsync), the default; off
@@ -1193,6 +1197,7 @@ impl Default for Settings {
 			ask_to_move: true,
 			prefs_width: DEFAULT_PREFS_WIDTH,
 			antialias: true,
+			snap_text: false,
 			msaa: Msaa::default(),
 			sync_to_display: true,
 			frame_latency: 2,

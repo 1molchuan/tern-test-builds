@@ -136,6 +136,7 @@ pub(crate) struct CapturedGlyph {
 	pub size:         f32,
 	pub at:           [f32; 2],
 	pub mask:         text::GlyphMask,
+	pub text_snap:    text::TextSnap,
 	pub paint:        Rc<gfx::Paint>,
 	pub paint_offset: [f32; 2],
 	pub effect:       gfx::GlyphEffect,
@@ -1670,7 +1671,8 @@ pub(crate) fn paint_exits(e: &mut crate::paint::emit::Emitter<'_>, root: NodeId,
 		effects.clear();
 		let mut paint: Option<&Rc<gfx::Paint>> = None;
 		let mut paint_at = at;
-		let mut run_keys: Option<(u32, u32, text::GlyphMask, text::RunGlyphs)> = None;
+		let mut run_keys: Option<((u32, u32, text::GlyphMask, text::TextSnap), text::RunGlyphs)> =
+			None;
 		for (ci, cluster) in old.clusters.iter().enumerate() {
 			if used[ci] {
 				continue;
@@ -1690,18 +1692,24 @@ pub(crate) fn paint_exits(e: &mut crate::paint::emit::Emitter<'_>, root: NodeId,
 				}
 				paint = Some(&captured.paint);
 				paint_at = next_at;
-				let parameters = (captured.font, captured.size.to_bits(), captured.mask);
+				let parameters =
+					(captured.font, captured.size.to_bits(), captured.mask, captured.text_snap);
 				let keys = match run_keys {
-					Some((font, size, mask, keys)) if (font, size, mask) == parameters => keys,
+					Some((held, keys)) if held == parameters => keys,
 					_ => {
 						let run = text::GlyphRun {
 							font: captured.font,
 							size: captured.size,
 							..Default::default()
 						};
-						let keys =
-							text::Paragraph::default().run_glyphs(e.fonts, &run, captured.mask, e.scale);
-						run_keys = Some((parameters.0, parameters.1, parameters.2, keys));
+						let keys = text::Paragraph::default().run_glyphs(
+							e.fonts,
+							&run,
+							captured.mask,
+							captured.text_snap,
+							e.scale,
+						);
+						run_keys = Some((parameters, keys));
 						keys
 					},
 				};

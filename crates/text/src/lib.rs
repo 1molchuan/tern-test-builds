@@ -51,4 +51,4 @@ pub use layout::{
 	Align, BoxAlign, GlyphRun, InlineItem, Line, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph,
 	RunGlyphs, Shaped, WhiteSpace, Wrap, layout, layout_shaped, shape,
 };
-pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask};
+pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask, TextSnap};

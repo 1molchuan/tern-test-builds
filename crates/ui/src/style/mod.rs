@@ -2446,6 +2446,14 @@ pub fn font_smoothing(style: &ComputedStyle) -> text::FontSmoothing {
 	}
 }
 
+/// The computed `-stencil-text-snap`: where painters put glyph pens.
+pub fn text_snap(style: &ComputedStyle) -> text::TextSnap {
+	match style.keyword(Property::StencilTextSnap) {
+		Some(Keyword::Pixel) => text::TextSnap::Pixel,
+		_ => text::TextSnap::None,
+	}
+}
+
 /// Maps a named family, folding macOS system aliases onto the system fonts.
 /// Installed families such as "SF Mono" or "Menlo" stay named: Chrome walks
 /// them as ordinary families, so a glyph missing from `ui-monospace` (SF Mono,

@@ -261,6 +261,7 @@ properties! {
 		TextTransform => "text-transform", "none", true, false, Layout;
 		FontVariantNumeric => "font-variant-numeric", "normal", true, false, Layout;
 		WebkitFontSmoothing => "-webkit-font-smoothing", "auto", true, false, Paint;
+		StencilTextSnap => "-stencil-text-snap", "none", true, false, Paint;
 		TabSize => "tab-size", "8", true, true, Layout;
 		VerticalAlign => "vertical-align", "baseline", false, true, Layout;
 		ListStyleType => "list-style-type", "disc", true, false, Layout;
@@ -1115,6 +1116,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::WebkitFontSmoothing => {
 			kw(input, &[K::Auto, K::None, K::Antialiased, K::SubpixelAntialiased])
 		},
+		P::StencilTextSnap => kw(input, &[K::None, K::Pixel]),
 		P::TabSize => {
 			if let Ok(n) = input.try_parse(|i| i.expect_number()) {
 				return Ok(Value::Number(n));

@@ -8,7 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use stencil_text::{
-	Family, FontSystem, GlyphMask, InlineItem, Paragraph, ParagraphStyle, TextStyle, layout,
+	Family, FontSystem, GlyphMask, InlineItem, Paragraph, ParagraphStyle, TextSnap, TextStyle,
+	layout,
 };
 
 const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
@@ -82,7 +83,8 @@ fn fallback_rasterizes_installed_cjk_emoji_and_rare_scripts() {
 		assert_ne!(run.glyphs[0].glyph, 0, "{run:?}");
 	}
 	for (run, color) in runs.iter().zip([false, false, true, false]) {
-		let glyphs = paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, 2.0);
+		let glyphs =
+			paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, TextSnap::None, 2.0);
 		let (key, _) = glyphs.key(&run.glyphs[0], 0.0);
 		let bitmap = fonts.rasterize(key).expect("raster");
 		assert_eq!(bitmap.color, color, "{run:?}");
@@ -150,7 +152,8 @@ fn variation_selectors_pick_emoji_or_text_faces() {
 		assert_eq!(runs.len(), 1, "{text:?}: {runs:?}");
 		let run = &runs[0];
 		assert!(run.glyphs.iter().all(|glyph| glyph.glyph != 0), "{text:?}: {run:?}");
-		let glyphs = paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, 2.0);
+		let glyphs =
+			paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, TextSnap::None, 2.0);
 		let (key, _) = glyphs.key(&run.glyphs[0], 0.0);
 		let bitmap = fonts.rasterize(key).expect("raster");
 		assert_eq!(bitmap.color, color, "{text:?}: {run:?}");

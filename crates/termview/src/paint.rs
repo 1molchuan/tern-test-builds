@@ -27,7 +27,7 @@ use stencil_ui::{
 	PaintCx, Painter,
 	color::{Rgb8, Rgba},
 	gfx,
-	style::{font_smoothing, text_style},
+	style::{font_smoothing, text_snap, text_style},
 	text::{self, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, WhiteSpace},
 };
 
@@ -224,6 +224,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		})
 	};
 	let smoothing = font_smoothing(style);
+	let snapping = text_snap(style);
 	let (ox, oy) = (cx.content.x, cx.content.y);
 	if let Some(h) = frame.clip_h {
 		cx.scene
@@ -397,7 +398,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				glyphs.clear();
 				let mut shift = shifts.iter().copied();
 				for grun in &line.runs {
-					let run_glyphs = para.run_glyphs(cx.fonts, grun, mask, scale);
+					let run_glyphs = para.run_glyphs(cx.fonts, grun, mask, snapping, scale);
 					for g in &grun.glyphs {
 						let x = left + g.x + shift.next().unwrap_or(0.0);
 						if stroked.binary_search(&(g.cluster as usize)).is_ok() {

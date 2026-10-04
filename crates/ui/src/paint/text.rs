@@ -110,9 +110,10 @@ struct ParagraphPaint {
 struct RunPaint {
 	/// First instance; [`RunPaint::UNBAKED`] until the run first paints.
 	start: u32,
-	/// Bits of the paragraph's left edge, raster scale and raster x offset
-	/// and the coverage mask the keys and x were computed with.
-	x:     Option<([u32; 3], text::GlyphMask)>,
+	/// Bits of the paragraph's left edge, raster scale and raster x offset,
+	/// the coverage mask and the pen snapping the keys and x were computed
+	/// with.
+	x:     Option<([u32; 3], text::GlyphMask, text::TextSnap)>,
 	/// Bits of the paragraph's top edge, snapping origin y, raster scale and
 	/// raster y offset the y were computed with.
 	y:     Option<[u32; 4]>,
@@ -297,6 +298,8 @@ struct SpanInfo {
 	paint:      Option<gfx::Paint>,
 	/// Glyph coverage mask (`-webkit-font-smoothing` and paint luminance).
 	mask:       text::GlyphMask,
+	/// Where glyph pens land (`-stencil-text-snap`).
+	text_snap:  text::TextSnap,
 	/// `visibility: hidden`.
 	hidden:     bool,
 	/// Underline color, if underlined.
@@ -564,14 +567,15 @@ fn paragraph(
 				}));
 			}
 			let out = &mut glyphs[bake.start as usize..][..run.glyphs.len()];
-			if bake.x != Some((x_at, info.mask)) {
-				let run_glyphs = para.run_glyphs(e.fonts, run, info.mask, scale);
+			let keyed = (x_at, info.mask, info.text_snap);
+			if bake.x != Some(keyed) {
+				let run_glyphs = para.run_glyphs(e.fonts, run, info.mask, info.text_snap, scale);
 				for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
 					let (key, pen) = run_glyphs.key(glyph, (dx + glyph.x) * scale + ox);
 					out.key = gfx::GlyphKey(key.0);
 					out.x = (pen - ox) / scale;
 				}
-				bake.x = Some((x_at, info.mask));
+				bake.x = Some(keyed);
 			}
 			if bake.y != Some(y_at) {
 				for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
@@ -726,6 +730,7 @@ pub(crate) fn capture_glyphs(doc: &mut Document, target: NodeId) -> glyph_effect
 									relative[1] + inline.origin[1] + line.baseline + glyph.y,
 								],
 								mask:         info.mask,
+								text_snap:    info.text_snap,
 								paint:        Rc::clone(&paint),
 								paint_offset: [0.0; 2],
 								effect:       gfx::GlyphEffect::default(),
@@ -848,6 +853,7 @@ fn resolve(
 		positional,
 		paint,
 		mask,
+		text_snap: style::text_snap(own),
 		hidden: convert::hidden(own),
 		underline: underline.map(dim),
 		strike: strike.map(dim),

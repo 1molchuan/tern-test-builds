@@ -5,7 +5,7 @@ use std::path::Path;
 use stencil_color::Rgb8;
 use stencil_text::{
 	Direction, Family, FontSmoothing, FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph,
-	ParagraphStyle, TextStyle, TextTransform, WhiteSpace, Wrap, layout,
+	ParagraphStyle, TextSnap, TextStyle, TextTransform, WhiteSpace, Wrap, layout,
 };
 
 const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
@@ -197,7 +197,8 @@ fn variation_selectors_pick_emoji_or_text_faces_through_coretext() {
 		assert_eq!(runs.len(), 1, "{string:?}: {runs:?}");
 		let run = &runs[0];
 		assert!(run.glyphs.iter().all(|glyph| glyph.glyph != 0), "{string:?}: {run:?}");
-		let glyphs = paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, 2.0);
+		let glyphs =
+			paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, TextSnap::None, 2.0);
 		let (key, _) = glyphs.key(&run.glyphs[0], 0.0);
 		let bitmap = fonts.rasterize(key).expect("raster");
 		if let Some(color) = color {
@@ -275,7 +276,7 @@ fn rasterizes_capital_a() {
 	let run = &paragraph.lines[0].runs[0];
 	let glyph = &run.glyphs[0];
 	let (key, origin) = paragraph
-		.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, 2.0)
+		.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, TextSnap::None, 2.0)
 		.key(glyph, 10.3);
 	assert_eq!(origin, 10.0);
 	let bitmap = fonts.rasterize(key).expect("raster");
@@ -286,6 +287,30 @@ fn rasterizes_capital_a() {
 	assert!(bitmap.top > 15 && bitmap.top < 24, "top {}", bitmap.top);
 }
 
+/// Pens a quarter pixel apart take different subpixel rasters; snapped to
+/// whole pixels they round to the nearest one and share a single raster.
+#[test]
+fn pixel_snapped_pens_share_one_raster() {
+	let mut fonts = fonts();
+	let paragraph = layout(&mut fonts, &text("A", &sans(14.0)), None, &ParagraphStyle::default());
+	let run = &paragraph.lines[0].runs[0];
+	let glyph = &run.glyphs[0];
+	let mut key = |snap, x| {
+		paragraph
+			.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, snap, 1.0)
+			.key(glyph, x)
+	};
+	let (low, low_at) = key(TextSnap::None, 10.3);
+	let (high, high_at) = key(TextSnap::None, 10.6);
+	assert_eq!((low_at, high_at), (10.0, 10.0));
+	assert_ne!(low, high, "subpixel pens rasterize per quarter pixel");
+	let (low, low_at) = key(TextSnap::Pixel, 10.3);
+	let (high, high_at) = key(TextSnap::Pixel, 10.6);
+	assert_eq!((low_at, high_at), (10.0, 11.0), "pens round to the nearest pixel");
+	assert_eq!(low, high, "snapped pens share one raster");
+	assert_eq!(low.bin(), 0);
+}
+
 #[test]
 fn smoothing_masks_rasterize_separately() {
 	let mut fonts = fonts();
@@ -294,7 +319,7 @@ fn smoothing_masks_rasterize_separately() {
 	let glyph = &run.glyphs[0];
 	let mut raster = |mask| {
 		let (key, _) = paragraph
-			.run_glyphs(&mut fonts, run, mask, 1.0)
+			.run_glyphs(&mut fonts, run, mask, TextSnap::None, 1.0)
 			.key(glyph, 0.0);
 		(key, fonts.rasterize(key).expect("raster"))
 	};
@@ -337,7 +362,8 @@ fn light_hinting_lands_flat_edges_on_whole_rows() {
 		let paragraph =
 			layout(&mut fonts, &text("HET", &mono(size)), None, &ParagraphStyle::default());
 		let run = &paragraph.lines[0].runs[0];
-		let glyphs = paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, 1.0);
+		let glyphs =
+			paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, TextSnap::None, 1.0);
 		let keys: Vec<_> = run.glyphs.iter().map(|g| glyphs.key(g, 0.0).0).collect();
 		for key in keys {
 			let bitmap = fonts.rasterize(key).expect("raster");
@@ -751,7 +777,7 @@ fn opentype_svg_glyphs_rasterize_in_color() {
 			TextStyle { families: vec![Family::Named("SVG Test".into())], italic, ..sans(50.0) };
 		let paragraph = layout(fonts, &text(ch, &style), None, &ParagraphStyle::default());
 		let run = &paragraph.lines[0].runs[0];
-		let glyphs = paragraph.run_glyphs(fonts, run, GlyphMask::Antialiased, 1.0);
+		let glyphs = paragraph.run_glyphs(fonts, run, GlyphMask::Antialiased, TextSnap::None, 1.0);
 		let (key, _) = glyphs.key(&run.glyphs[0], 0.0);
 		fonts.rasterize(key).expect("raster")
 	};

@@ -1599,10 +1599,11 @@ fn paint_text(cx: &mut Cx<'_, '_>, node: NodeId, m: Affine2, alpha: f32) {
 	};
 	let scale = cx.e.scale;
 	let mask = convert::glyph_mask(style, &paint);
+	let snapping = style::text_snap(style);
 	let e = &mut *cx.e;
 	e.glyphs.clear();
 	for run in &line.runs {
-		let run_glyphs = para.run_glyphs(e.fonts, run, mask, scale);
+		let run_glyphs = para.run_glyphs(e.fonts, run, mask, snapping, scale);
 		let ox = e.offset[0];
 		for glyph in &run.glyphs {
 			let (key, pen) = run_glyphs.key(glyph, (o.x + glyph.x) * scale + ox);

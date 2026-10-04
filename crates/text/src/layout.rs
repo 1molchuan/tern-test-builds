@@ -18,7 +18,7 @@ use crate::{
 	bidi::{self, Direction, Reset},
 	breaks::{self, Break},
 	fonts::{FaceId, FontMetrics, FontSystem, LineHeight, TextStyle},
-	raster::{GlyphKey, GlyphMask},
+	raster::{GlyphKey, GlyphMask, TextSnap},
 	shape::{NO_LIGATURES, RIGHT_TO_LEFT, ShapedGlyph, TABULAR_NUMS},
 };
 
@@ -240,21 +240,27 @@ pub struct PlacedBox {
 }
 
 /// Per-run glyph key parameters, uniform across the run's glyphs: the interned
-/// sized font and the effective coverage mask.
+/// sized font, the effective coverage mask and the pen snapping.
 #[derive(Clone, Copy, Debug)]
 pub struct RunGlyphs {
 	/// Interned sized font id.
 	sized: u32,
 	/// Effective coverage mask (color faces override to antialiased).
 	mask:  GlyphMask,
+	/// Where pens land.
+	snap:  TextSnap,
 }
 
 impl RunGlyphs {
 	/// Atlas key and integer device-pixel pen origin for drawing `glyph` at
 	/// device x `device_x`. The fractional part selects one of four x bins
-	/// (`round(frac * 4)`); the bitmap's `left` is relative to the returned
-	/// origin.
+	/// (`round(frac * 4)`), or with [`TextSnap::Pixel`] rounds the pen to
+	/// the nearest pixel (bin 0); the bitmap's `left` is relative to the
+	/// returned origin.
 	pub fn key(&self, glyph: &PlacedGlyph, device_x: f32) -> (GlyphKey, f32) {
+		if self.snap == TextSnap::Pixel {
+			return (GlyphKey::new(self.sized, glyph.glyph, 0, self.mask), device_x.round());
+		}
 		let mut origin = device_x.floor();
 		let mut bin = ((device_x - origin) * 4.0).round() as u8;
 		if bin >= 4 {
@@ -1786,16 +1792,17 @@ fn shape_flags(style: &TextStyle) -> u8 {
 }
 
 impl Paragraph {
-	/// [`RunGlyphs`] for `run` with coverage `mask` at `scale` device px per
-	/// CSS px: interns the run's sized font and resolves the effective mask
-	/// once for the whole run. Color faces ignore `mask` (Skia draws them as
-	/// color bitmaps).
+	/// [`RunGlyphs`] for `run` with coverage `mask` and pens placed per `snap`
+	/// at `scale` device px per CSS px: interns the run's sized font and
+	/// resolves the effective mask once for the whole run. Color faces ignore
+	/// `mask` (Skia draws them as color bitmaps).
 	#[allow(clippy::unused_self, reason = "keeps glyph lookup on the paragraph that owns the runs")]
 	pub fn run_glyphs(
 		&self,
 		fonts: &mut FontSystem,
 		run: &GlyphRun,
 		mask: GlyphMask,
+		snap: TextSnap,
 		scale: f32,
 	) -> RunGlyphs {
 		let sized = fonts.sized_font(run.font, run.size * scale);
@@ -1805,7 +1812,7 @@ impl Paragraph {
 		} else {
 			mask
 		};
-		RunGlyphs { sized, mask }
+		RunGlyphs { sized, mask, snap }
 	}
 
 	/// Per-line rectangles `(x, y, width, height)` covering span `span`'s

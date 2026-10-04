@@ -8,10 +8,11 @@
 //! table) and a row's glyphs are those clusters placed at their cells, so
 //! code needs no ligatures and a row costs a table lookup per cluster. A
 //! row keeps its placed glyphs (atlas key, device-pixel pen, ink) until its
-//! text, the device scale, the sub-pixel phase of its origin or the theme
-//! changes; scrolling vertically reuses them, and a keystroke re-places one
-//! row. Every scratch buffer lives in the frame and is cleared, not
-//! reallocated: steady-state painting allocates nothing.
+//! text, the device scale, the sub-pixel phase of its origin, the pen
+//! snapping (`-stencil-text-snap`) or the theme changes; scrolling
+//! vertically reuses them, and a keystroke re-places one row. Every scratch
+//! buffer lives in the frame and is cleared, not reallocated: steady-state
+//! painting allocates nothing.
 //!
 //! Colors come from custom properties at paint time (`--ed-*`, `--tk-*`,
 //! `--tv-m1`/`--tv-m2`), re-parsed only when their text changes, so themes
@@ -27,10 +28,10 @@ use stencil_ui::{
 	color::Rgba,
 	css::{Property, Value},
 	gfx,
-	style::{font_smoothing, text_style},
+	style::{font_smoothing, text_snap, text_style},
 	text::{
-		self, GlyphMask, GlyphRun, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextStyle,
-		WhiteSpace,
+		self, GlyphMask, GlyphRun, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap,
+		TextStyle, WhiteSpace,
 	},
 };
 
@@ -291,8 +292,9 @@ pub struct Row {
 	pub dirty:    bool,
 	/// Placed glyphs.
 	glyphs:       Vec<Placed>,
-	/// What the glyphs were placed for: (scale, origin phase, epoch).
-	placed:       Option<(u32, u32, u64)>,
+	/// What the glyphs were placed for: (scale, origin phase, epoch, pen
+	/// snapping).
+	placed:       Option<(u32, u32, u64, TextSnap)>,
 }
 
 /// Text bytes a new row reserves: rows are pooled and refilled with
@@ -582,6 +584,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	}
 	let scale = cx.scale;
 	let snap = |v: f32| (v * scale).round() / scale;
+	let snapping = text_snap(cx.style);
 	let content = cx.content;
 	let text_x = frame.gutter as f32 * m.w;
 	let clip =
@@ -749,7 +752,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		cx.scene.pop_clip();
 		return;
 	};
-	let key = (scale.to_bits(), phase, *epoch);
+	let key = (scale.to_bits(), phase, *epoch, snapping);
 	for bucket in &mut cache.buckets {
 		bucket.clear();
 	}
@@ -768,6 +771,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				style,
 				&mut cache.clusters,
 				&cache.inks.masks,
+				snapping,
 				&cache.para,
 				cx.fonts,
 			);
@@ -797,6 +801,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 							cx.fonts,
 							run,
 							cache.inks.masks[ink::DIM as usize],
+							snapping,
 							scale,
 						);
 						for g in &run.glyphs {
@@ -977,10 +982,13 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				let idx = cache.clusters.get(cx.fonts, style, digit);
 				let cell_x = digits_end - k as f32 * m.w;
 				for run in &cache.clusters.arena[idx] {
-					let run_glyphs =
-						cache
-							.para
-							.run_glyphs(cx.fonts, run, cache.inks.masks[slot as usize], scale);
+					let run_glyphs = cache.para.run_glyphs(
+						cx.fonts,
+						run,
+						cache.inks.masks[slot as usize],
+						snapping,
+						scale,
+					);
 					for g in &run.glyphs {
 						let dev = (cell_x + g.x) * scale;
 						let (key, pen) = run_glyphs.key(g, dev);
@@ -1013,6 +1021,7 @@ fn place(
 	style: &TextStyle,
 	clusters: &mut ClusterCache,
 	masks: &[GlyphMask; ink::COUNT],
+	snap: TextSnap,
 	para: &Paragraph,
 	fonts: &mut text::FontSystem,
 ) {
@@ -1036,7 +1045,7 @@ fn place(
 		};
 		let idx = clusters.get(fonts, style, draw);
 		for run in &clusters.arena[idx] {
-			let run_glyphs = para.run_glyphs(fonts, run, masks[ink as usize], scale);
+			let run_glyphs = para.run_glyphs(fonts, run, masks[ink as usize], snap, scale);
 			for g in &run.glyphs {
 				let dev = frac + (dcol as f32).mul_add(m.w, g.x) * scale;
 				let (key, pen) = run_glyphs.key(g, dev);
