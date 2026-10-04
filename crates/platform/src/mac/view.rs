@@ -7,7 +7,10 @@
 //! `NSDraggingSource` for the app's own drags out), and it dispatches
 //! everything to the [`App`].
 
-use std::cell::{Cell, RefCell};
+use std::{
+	cell::{Cell, RefCell},
+	sync::{Arc, atomic::AtomicBool},
+};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{
@@ -143,6 +146,9 @@ pub struct ViewIvars {
 	deferred: RefCell<Vec<Deferred>>,
 	/// Events and resizes that arrived re-entrantly.
 	queued: RefCell<Vec<Queued>>,
+	/// A [`Proxy::wake`](crate::Proxy::wake) waits on the main queue; shared
+	/// by every proxy of the view so later wakes ride on it.
+	wake_queued: Arc<AtomicBool>,
 	/// The vsync clock; paused while no frame is requested.
 	link: RefCell<Option<Retained<CADisplayLink>>>,
 	/// The app asked for another frame.
@@ -224,13 +230,14 @@ pub struct ViewIvars {
 
 impl ViewIvars {
 	/// Fresh state for a view that is not attached yet.
-	const fn new(config: ViewConfig) -> Self {
+	fn new(config: ViewConfig) -> Self {
 		Self {
 			config,
 			client: RefCell::new(None),
 			attached: Cell::new(false),
 			deferred: RefCell::new(Vec::new()),
 			queued: RefCell::new(Vec::new()),
+			wake_queued: Arc::new(AtomicBool::new(false)),
 			link: RefCell::new(None),
 			frame_requested: Cell::new(false),
 			awaiting_drawable: Cell::new(false),
@@ -1782,6 +1789,12 @@ impl StencilView {
 			Deferred::Popup => self.run_popups(),
 			Deferred::StartDrag(outgoing) => self.begin_drag(outgoing),
 		}
+	}
+
+	/// The flag every [`Proxy`](crate::Proxy) of this view shares: set while
+	/// a wake waits on the main queue.
+	pub(crate) fn wake_queued(&self) -> Arc<AtomicBool> {
+		Arc::clone(&self.ivars().wake_queued)
 	}
 
 	/// Delivers a [`Proxy::wake`](crate::Proxy::wake) to the app (queued when

@@ -493,7 +493,8 @@ pub trait App: 'static {
 
 	/// [`Proxy::wake`] was called (from another thread on macOS and
 	/// Windows). Wakes that arrive while a callback runs are delivered right
-	/// after it.
+	/// after it. Wakes coalesce: one call stands for every wake posted since
+	/// the last one started, so drain all pending work, not one item.
 	fn wake(&mut self, _host: &mut Host) {}
 }
 

@@ -318,9 +318,20 @@ impl Waker {
 		Ok(Self { fd: unsafe { OwnedFd::from_raw_fd(fd) }, pending: Mutex::new(Vec::new()) })
 	}
 
-	/// Queues `message` and wakes the loop.
+	/// Queues `message` and wakes the loop. A window's wake already queued
+	/// covers a new one: the app drains all of its pending work per wake, so
+	/// a worker waking per item costs one wake per loop turn, not a backlog.
 	pub fn send(&self, message: Message) {
-		self.pending.lock().push(message);
+		let mut pending = self.pending.lock();
+		if let Message::Wake(id) = message
+			&& pending
+				.iter()
+				.any(|queued| matches!(queued, Message::Wake(other) if *other == id))
+		{
+			return;
+		}
+		pending.push(message);
+		drop(pending);
 		let one = 1u64;
 		// SAFETY: writes 8 bytes from `one` to the eventfd; a full counter
 		// (never reached) would fail harmlessly.

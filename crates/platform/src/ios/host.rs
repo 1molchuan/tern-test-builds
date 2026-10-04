@@ -1,7 +1,15 @@
 //! [`Host`]: the app's handle to its view, the view's layer and host
 //! services.
 
-use std::{ffi::c_void, path::Path, ptr::NonNull, sync::Arc};
+use std::{
+	ffi::c_void,
+	path::Path,
+	ptr::NonNull,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
@@ -93,7 +101,7 @@ impl Host {
 	/// A handle other threads use to wake the app on the main thread
 	/// ([`App::wake`](crate::App::wake)).
 	pub fn proxy(&self) -> Proxy {
-		Proxy { view: Arc::new(MainThreadBound::new(self.view.clone(), self.view.mtm())) }
+		Proxy::new(&self.view)
 	}
 
 	/// No-op: the system sizes an iOS app's window (the screen, or the
@@ -544,20 +552,41 @@ impl Host {
 	}
 }
 
-/// Wakes the app on the main thread from any thread: each
-/// [`wake`](Self::wake) schedules one [`App::wake`](crate::App::wake) on the
-/// main dispatch queue.
+/// Wakes the app on the main thread from any thread.
+///
+/// A [`wake`](Self::wake) schedules one [`App::wake`](crate::App::wake) on
+/// the main dispatch queue unless one already waits there. The app drains
+/// all of its pending work per wake, so that one covers it: a worker waking
+/// per item costs one wake per main-queue turn, not a backlog.
 #[derive(Clone)]
 pub struct Proxy {
 	/// The app's view, only touched on the main thread.
-	view: Arc<MainThreadBound<Retained<StencilView>>>,
+	view:   Arc<MainThreadBound<Retained<StencilView>>>,
+	/// A wake waits on the main queue; shared by every proxy of the view.
+	queued: Arc<AtomicBool>,
 }
 
 impl Proxy {
+	/// The proxy of `view`.
+	fn new(view: &Retained<StencilView>) -> Self {
+		Self {
+			view:   Arc::new(MainThreadBound::new(view.clone(), view.mtm())),
+			queued: view.wake_queued(),
+		}
+	}
+
 	/// Schedules [`App::wake`](crate::App::wake) on the main thread.
 	pub fn wake(&self) {
+		if self.queued.swap(true, Ordering::AcqRel) {
+			return;
+		}
 		let view = Arc::clone(&self.view);
+		let queued = Arc::clone(&self.queued);
 		DispatchQueue::main().exec_async(move || {
+			// Cleared before the app runs, so a wake posted meanwhile queues
+			// the next one; acquiring makes the work posted before every
+			// covered wake visible to this one.
+			queued.swap(false, Ordering::AcqRel);
 			if let Some(mtm) = MainThreadMarker::new() {
 				view.get(mtm).wake();
 			}

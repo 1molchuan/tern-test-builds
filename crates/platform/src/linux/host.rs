@@ -745,8 +745,9 @@ impl std::fmt::Debug for Window {
 	}
 }
 
-/// Wakes the app on the main thread from any thread: each
-/// [`wake`](Self::wake) delivers one [`App::wake`](crate::App::wake).
+/// Wakes the app on the main thread from any thread: a [`wake`](Self::wake)
+/// delivers one [`App::wake`](crate::App::wake) unless one is already queued
+/// for the window, which covers it.
 #[derive(Clone)]
 pub struct Proxy {
 	/// The window to wake.

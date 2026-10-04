@@ -9,7 +9,10 @@
 //! software keyboard shows only while a field is focused and the user
 //! touched the view since (an empty `inputView` hides it otherwise).
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::{
+	cell::{Cell, OnceCell, RefCell},
+	sync::{Arc, atomic::AtomicBool},
+};
 
 use dispatch2::DispatchQueue;
 use objc2::{
@@ -101,6 +104,9 @@ pub struct ViewIvars {
 	attached: Cell<bool>,
 	/// Events, resizes and wakes that arrived re-entrantly.
 	queued: RefCell<Vec<Queued>>,
+	/// A [`Proxy::wake`](crate::Proxy::wake) waits on the main queue; shared
+	/// by every proxy of the view so later wakes ride on it.
+	wake_queued: Arc<AtomicBool>,
 	/// The vsync clock; paused while no frame is requested.
 	link: RefCell<Option<Retained<CADisplayLink>>>,
 	/// The app asked for another frame.
@@ -713,6 +719,7 @@ impl StencilView {
 			client: RefCell::new(None),
 			attached: Cell::new(false),
 			queued: RefCell::new(Vec::new()),
+			wake_queued: Arc::new(AtomicBool::new(false)),
 			link: RefCell::new(None),
 			frame_requested: Cell::new(false),
 			awaiting_drawable: Cell::new(false),
@@ -948,6 +955,12 @@ impl StencilView {
 			menu::resolve(menu, menu::Target::Web(Keymap::Apple), &crate::app_identity().name)
 		});
 		self.ivars().menu.replace(entries);
+	}
+
+	/// The flag every [`Proxy`](crate::Proxy) of this view shares: set while
+	/// a wake waits on the main queue.
+	pub(crate) fn wake_queued(&self) -> Arc<AtomicBool> {
+		Arc::clone(&self.ivars().wake_queued)
 	}
 
 	/// Delivers a [`Proxy::wake`](crate::Proxy::wake) to the app (queued when
