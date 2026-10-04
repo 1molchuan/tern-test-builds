@@ -8,28 +8,22 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
-## Unreleased
+## 0.4.4
 
 ### Added
 
-- **Agent turn completion tracking**: when an agent (e.g., `omp`) finishes a task while in the background, its tab now displays a finished status check, and the pane briefly glows to signal task completion
-- Published comprehensive Surface Protocol (TSP) documentation, detailing architecture, lifecycle management, input event handling, and styling constraints
-- Added Sidebar command to toggle tab column visibility
 - **`tern` on your PATH on macOS**: when your shell can't find `tern`, Tern links it into the first of `~/.local/bin`, `~/bin`, `/usr/local/bin` and `/opt/homebrew/bin` that your shell searches and Tern can write to, so `tern remote serve` and the other commands work without typing the path inside `Tern.app`
-- **Any command can draw native UI**: programs that speak the Tern Surface Protocol can now print a native block among their output instead of taking over the pane, so a CLI can ask a question with real radio buttons and checkboxes and leave its answer in your scrollback. They can also build their own elements and style them with their own CSS, which only reaches inside their block
+- **Any command can draw native UI**: programs that speak the Tern Surface Protocol can now print a native block among their output instead of taking over the pane, so a CLI can ask a question with real radio buttons and checkboxes and leave its answer in your scrollback. They can also build their own elements and style them with their own CSS, which only reaches inside their block. The Tern SDK book documents the protocol, every element and its styles
 - **Your cursor** (Settings › Appearance › Cursor): pick its shape (block, a softer rounded block, bar or underline), which stays put even when the shell or a program asks for another unless you let them change it, stop or smooth its blink, and let it glide to where it moves. Choose where it applies: terminals, omp's chat composer and file editors
 - **Cursor trails and pulses**: effects from popular cursor shaders and Neovide, built in. A jump leaves a stretching warp, kitty's comet, a blaze, a dust of sparks or fading echoes behind; changing shape (block to bar, as Vim switches modes) sets off a ripple or a boom
 - **⌘B hides or shows the sidebar** (side tabs; Ctrl+Alt+Shift+\ on Windows and Linux), also as Hide Sidebar in the palette and the View menu. A hidden sidebar still slides out when you rest the pointer on the window's left edge. In a git block ⌘B still makes a branch, and in Markdown and SQLite views it still makes text bold
-
-### Changed
-
-- Migrated internal surface design specifications to modularized SDK documentation
+- **Finished agents**: when an agent such as omp finishes its turn while it glows or out of sight, a ring of light closes around its edge, and its tab keeps a check until you look at it
 
 ### Fixed
 
-- Corrected `cx.agents:list()` to properly include terminal-based `omp` shell agents
+- Tern on Windows no longer crashes when it restyles text its stylesheets draw, such as list numbers
 - Carly's bar is glass from the moment it appears, instead of turning clear while it slides in and frosting over once it lands
-- omp started by typing `omp` in a shell block now counts as an agent, the same as an agent block: it shows the Agent chip, and Carly can find it and send it prompts. Agents Carly starts or prompts now glow while they work, including when she types the prompt into them herself
+- omp started by typing `omp` in a shell block now counts as an agent, the same as an agent block: it shows the Agent chip, Carly can find it and send it prompts, and plugins see it in `cx.agents:list()`. Agents Carly starts or prompts now glow while they work, including when she types the prompt into them herself
 - Tern's icon in Finder lists, Spotlight and other small places on macOS shows the Tern logo instead of colored static
 
 ## 0.4.3
