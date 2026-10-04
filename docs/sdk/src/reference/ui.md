@@ -439,6 +439,41 @@ local id = cx:blob(tern.fs.read("chart.png"), "image/png")
 return { main = tern.ui.col({ tern.ui.node("image", { blob = id, alt = "Chart" }) }) }
 ```
 
+### `el`
+
+```lua
+tern.ui.el: (tag: string, props: { [string]: any }?, children: { Node }?) -> Node
+```
+
+A generic element: `{k = "el", p = {tag = tag, …props}, c = children}`. The
+tags are `div span p section header footer nav aside main article figure
+blockquote ul ol li dl dt dd h1 h2 h3 h4 pre code kbd strong em b i del mark
+hr table thead tbody tr th td label button form input`. `form` draws as a
+`div` and groups the controls inside it. Any other tag draws as a `div`, and
+Tern reports it once as an `error` event (`unknown el tag <tag>`).
+
+| Prop | Meaning |
+| --- | --- |
+| `class` | Space-separated classes for your CSS |
+| `attrs` | `data-*`, `aria-*`, `role`, `colspan`, `rowspan` attributes (string, number or boolean values); others are ignored |
+| `text` | Plain text drawn before the children |
+
+Common props (`role`, `key`, `actions`, `hidden`, `title`, …) apply as on any
+node. `input` and `hr` take no children.
+
+`input` is a pointer-only control with `type = "checkbox"` or `"radio"` (any
+other type counts as an unknown tag), `name`, `value` (default `"on"`),
+`checked` and `disabled`. A click flips it and sends `{ev = "change", id,
+name?, value, checked, values?}`; see [Forms and
+controls](../guides/views.md#forms-and-controls).
+
+```lua
+tern.ui.el("label", {}, {
+	tern.ui.el("input", { type = "checkbox", name = "all", checked = true }),
+	tern.ui.el("span", { text = "Show all" }),
+})
+```
+
 ## Parsers
 
 `tern.parse` raises `tern.parse.<f>: lines: expected a list of strings, got

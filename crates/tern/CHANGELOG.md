@@ -13,17 +13,14 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Added
 
 - **Any command can draw native UI**: programs that speak the Tern Surface Protocol can now print a native block among their output instead of taking over the pane, so a CLI can ask a question with real radio buttons and checkboxes and leave its answer in your scrollback. They can also build their own elements and style them with their own CSS, which only reaches inside their block
+- **Your cursor** (Settings › Appearance › Cursor): pick its shape (block, bar or underline; programs can still change a terminal's), stop or smooth its blink, and let it glide to where it moves. Choose where it applies: terminals, omp's chat composer and file editors
+- **Cursor trails and pulses**: effects from popular cursor shaders and Neovide, built in. A jump leaves a stretching warp, kitty's comet, a blaze, a dust of sparks or fading echoes behind; changing shape (block to bar, as Vim switches modes) sets off a ripple or a boom
 
 ### Fixed
 
 - Carly's bar is glass from the moment it appears, instead of turning clear while it slides in and frosting over once it lands
 
 ## 0.4.3
-
-### Added
-
-- **Your cursor** (Settings › Appearance › Cursor): pick its shape (block, bar or underline; programs can still change a terminal's), stop or smooth its blink, and let it glide to where it moves. Choose where it applies: terminals, omp's chat composer and file editors
-- **Cursor trails and pulses**: effects from popular cursor shaders and Neovide, built in. A jump leaves a stretching warp, kitty's comet, a blaze, a dust of sparks or fading echoes behind; changing shape (block to bar, as Vim switches modes) sets off a ripple or a boom
 
 ### Changed
 

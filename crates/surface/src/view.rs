@@ -742,7 +742,7 @@ impl Drawn {
 /// Whether `surface` is command output, not a transcript (a command block, a
 /// flow surface): no chat skin, whose measure would center and narrow it; it
 /// spans the pane.
-fn is_output(surface: &Surface) -> bool {
+const fn is_output(surface: &Surface) -> bool {
 	matches!(surface.mode(), SurfaceMode::Block | SurfaceMode::Flow)
 }
 

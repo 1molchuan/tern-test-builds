@@ -192,7 +192,8 @@ ev = { ev = "action", id = "main.items.i7", act = "check", value = "7" }
 
 The name is split at its first `=` into `act` and `value`, and `mods` lists
 the modifiers held, when any. `event` also receives `select`, `activate`
-and `toggle` events from nodes that ask for them. The full list and the
+and `toggle` events from nodes that ask for them, and `change` events from
+checkboxes and radios ([Forms and controls](views.md#forms-and-controls)). The full list and the
 built-in action names are in [Building Views](views.md#actions-and-events).
 
 ## Updating in the background

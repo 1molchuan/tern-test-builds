@@ -188,9 +188,12 @@ tern dir=invocation_directory() *flags:
     cargo run -p stencil-tern --release --locked -- {{ dir }} {{ flags }}
 
 # Build Tern (release) as a dev bundle and install it as /Applications/Tern.app, replacing the one
-# there; a running Tern keeps its build until it restarts. Signed with `MACOS_SIGN_IDENTITY` when set,
-# else ad hoc (secrets then live in files, not the keychain). It carries no build commit, so it never
-# updates itself from build.stencil.so.
+# there; a running Tern keeps its build until it restarts. Signed as `MACOS_SIGN_IDENTITY`, default
+# your `Apple Development` certificate (`security find-identity -v -p codesigning`): macOS keys
+# privacy grants (Accessibility, Screen Recording, …) and keychain access to a signer, which outlives
+# a rebuild, but to an ad-hoc signature's hash, which does not. `MACOS_SIGN_IDENTITY=-` signs ad hoc
+# (secrets then live in files, not the keychain). It carries no build commit, so it never updates
+# itself from build.stencil.so.
 [group('tern')]
 [macos]
 tern-install:
@@ -200,7 +203,7 @@ tern-install:
     stage=$(mktemp -d)
     trap 'rm -rf "$stage"' EXIT
     "${CARGO_TARGET_DIR:-target}/release/tern" bundle --out "$stage"
-    codesign --force --deep --sign "${MACOS_SIGN_IDENTITY:--}" \
+    codesign --force --deep --sign "${MACOS_SIGN_IDENTITY:-Apple Development}" \
         --entitlements crates/tern/assets/macos-entitlements.plist "$stage/Tern.app"
     rm -rf /Applications/Tern.app
     ditto "$stage/Tern.app" /Applications/Tern.app

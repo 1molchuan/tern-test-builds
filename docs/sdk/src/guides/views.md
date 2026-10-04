@@ -163,8 +163,8 @@ p.actions = { click = "sort=name" }
 - `id` is the node's id: in a block, the id the worker gave it; in a lens,
   an id Tern made up for that view.
 
-A block's `event(state, ev, cx)` receives `action`, `select`, `activate` and
-`toggle` events (and `focus` from editor nodes). A lens's `event` receives
+A block's `event(state, ev, cx)` receives `action`, `select`, `activate`,
+`change` and `toggle` events (and `focus` from editor nodes). A lens's `event` receives
 the events of its view the same way. In both, Tern renders again after the
 handler: a block runs its render cycle, a lens runs `view`.
 
@@ -172,6 +172,65 @@ handler: a block runs its render cycle, a lens runs `view`.
 view is diffed, a `collapsed` prop that stays the same in your view doesn't
 undo the user's choice. Record `ev.collapsed` only if you want to keep it
 across restarts.
+
+## Forms and controls
+
+`tern.ui.el` draws plain elements (`div`, `label`, `button`, `form`, …) and
+two controls: `input` with `type = "checkbox"` or `"radio"`. Controls are
+pointer-only: a click flips them at once in the window, without waiting for
+your code, and sends a `change` event. Keys stay yours.
+
+```lua
+local ui = tern.ui
+view = function(state, _cx)
+	local function size(v)
+		return ui.el("label", { class = "opt" }, {
+			ui.el("input", { type = "radio", name = "size", value = v, checked = state.size == v }),
+			ui.el("span", { text = v }),
+		})
+	end
+	return { main = ui.col({
+		ui.el("form", { class = "order" }, {
+			size("small"), size("large"),
+			ui.el("label", { class = "opt" }, {
+				ui.el("input", { type = "checkbox", name = "gift", checked = state.gift }),
+				ui.el("span", { text = "Gift wrap" }),
+			}),
+			ui.el("button", { class = "go", text = "Order", actions = { click = "order" } }),
+		}),
+	}) }
+end,
+event = function(state, ev, _cx)
+	if ev.ev == "change" then
+		-- { ev = "change", id, name = "size", value = "large", checked = true, values = {…} }
+	elseif ev.ev == "action" and ev.act == "order" then
+		state.size, state.gift = ev.values.size, ev.values.gift
+	end
+end,
+```
+
+Every `action`, `select`, `activate` and `change` event from a node inside an
+`el` form carries `values`: the form's enabled named controls at that moment.
+A radio group gives its checked `value` (nil when none is checked), a lone
+checkbox a boolean, and several checkboxes sharing a name an array of the
+checked ones' values. So the button's handler reads the whole form without
+tracking each `change`. Radios are grouped by `name` within their form. A
+click on a `label` flips the first control inside it. Setting `checked` in
+your view overrides the user's choice; leaving it unchanged keeps it.
+
+Style forms from the manifest's `styles` with the block's surface and your
+own classes; a checked control matches `:checked`, a disabled one
+`:disabled`:
+
+```css
+[data-surface='plugin.shop.order'] .opt {
+	padding: 2px 6px;
+}
+
+[data-surface='plugin.shop.order'] .opt :checked {
+	outline: 1px solid currentColor;
+}
+```
 
 ## Tones and span styles
 
