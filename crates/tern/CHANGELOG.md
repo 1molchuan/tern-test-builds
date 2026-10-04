@@ -21,6 +21,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Improved daemon output responsiveness on macOS by setting USER_INITIATED thread QoS and aggregating reads with streaming detection
 - Changed switching tabs to move the highlight like a drop of liquid: it stretches toward the new tab and its tail catches up, in the tiles, float and studio layouts
+- Changed splitting and closing panes where panes are separate cards (the tiles layout, or Islands): a new card comes out of the old one as one piece, then the two pull apart from the ends toward the middle as their corners round; a closed card melts into the neighbor that takes its place instead of sliding away beside it
 - Changed the find bar, picture-in-picture chips and Carly's pill to clear glass that bends the text behind its edges
 - Changed counts to roll only their changed digits, up or down: find matches, completions, the inbox, git changes and upstream distance, and CPU and GPU use in task-manager blocks. In the status line, a finished command's line turns into its result (`✓ 412ms`) instead of switching
 - Changed the Restart to update and kick-off pills to arrive with a wash of color as their words come into focus

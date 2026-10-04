@@ -1,0 +1,41 @@
+# Seams: in tiles a split's new card rides out of the old one as one body (the gap filled, the facing
+# corners square, ~40 ms), then the join unzips from both ends toward the middle as the corners round
+# (~160, ~220 ms) and lets go (rest); closing it fuses its card into the neighbor sweeping over it
+# (~15 ms); islands split down the same way across a horizontal gap.
+ready
+run "git log --oneline -30 --color=always"
+freeze-anims
+split right
+motion-at 40
+wait 8
+shot fx-split-seam-40
+motion-at 160
+wait 8
+shot fx-split-seam-160
+motion-at 220
+wait 8
+shot fx-split-seam-220
+motion-at 600
+wait 8
+shot fx-split-seam-rest
+thaw
+wait 600
+freeze-anims
+close
+motion-at 15
+wait 8
+shot fx-split-seam-close-15
+thaw
+split right
+wait 600
+layout studio
+style islands
+wait 600
+freeze-anims
+split down
+motion-at 40
+wait 8
+shot fx-split-seam-islands-40
+motion-at 180
+wait 8
+shot fx-split-seam-islands-180
