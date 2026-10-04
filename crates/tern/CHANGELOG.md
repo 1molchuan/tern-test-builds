@@ -22,6 +22,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - **omp's context line** shows its share and window size faintly at all times; hovering brings them to full ink
 
+### Fixed
+
+- **The Shell setting works with any shell on Windows**: Git Bash, nu, cmd, WSL and others start as set instead of failing on PowerShell's `-NoLogo` flag, and agent blocks run through cmd with `/c`. Every shell gets only the flags it takes, on every platform
+
 ## 0.4.5
 
 ### Added

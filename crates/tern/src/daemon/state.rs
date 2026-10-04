@@ -105,16 +105,11 @@ impl Flavor {
 	/// can't pass the file to (nu, xonsh, …).
 	fn of(program: &str) -> Option<Self> {
 		let program = if program.is_empty() {
-			crate::profile::shell().0
+			crate::profile::shell()
 		} else {
 			program
 		};
-		let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-		let name = name
-			.strip_suffix(".exe")
-			.unwrap_or(name)
-			.trim_start_matches('-');
-		match name {
+		match crate::profile::shell_name(program) {
 			"sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" | "yash" => Some(Self::Posix),
 			"fish" => Some(Self::Fish),
 			"pwsh" | "powershell" => Some(Self::PowerShell),

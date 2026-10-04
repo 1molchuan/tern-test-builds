@@ -28,7 +28,7 @@ fn modifier(pick: fn(&mut Modifiers) -> &mut bool) -> String {
 /// The Shell setting's hint: what runs on this machine, and the login shell
 /// an empty setting runs.
 fn shell_hint() -> String {
-	let program = profile::shell().0;
+	let program = profile::shell();
 	let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
 	let fallback = if name.is_empty() {
 		String::from("Empty runs your login shell.")
@@ -47,7 +47,7 @@ pub fn general(app: &mut Tern) {
 		sec,
 		"Shell",
 		&shell_hint(),
-		profile::shell().0,
+		profile::shell(),
 		|s| s.shell.clone(),
 		|s, v| s.shell = v,
 	);

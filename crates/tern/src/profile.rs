@@ -34,29 +34,61 @@ use stencil_ui::text::{Family, FontSystem, TextStyle};
 
 use crate::themes::Variant;
 
-/// The shell every pane runs by default, and its arguments: the user's login
-/// shell ([`login_shell`], resolved once) with `-l`.
+/// The shell every pane runs by default, started with its [`login_args`]:
+/// the user's login shell ([`login_shell`], resolved once).
 #[cfg(unix)]
-pub fn shell() -> (&'static str, &'static [&'static str]) {
+pub fn shell() -> &'static str {
 	static PROGRAM: LazyLock<String> = LazyLock::new(|| {
 		login_shell(&|key| std::env::var_os(key).map(PathBuf::from), &passwd_shell, &executable)
 	});
-	(PROGRAM.as_str(), &["-l"])
+	PROGRAM.as_str()
 }
 
-/// The shell every pane runs by default, and its arguments: Windows
-/// PowerShell, on every Windows machine (found on `PATH`), without its banner.
+/// The shell every pane runs by default, started with its [`login_args`]:
+/// Windows PowerShell, on every Windows machine (found on `PATH`).
 #[cfg(windows)]
-pub fn shell() -> (&'static str, &'static [&'static str]) {
-	("powershell.exe", &["-NoLogo"])
+pub fn shell() -> &'static str {
+	"powershell.exe"
 }
 
-/// The shell every pane runs by default, and its arguments, in the web
-/// client: an empty program, which the daemon resolves to its user's login
-/// shell, with `-l`.
+/// The shell every pane runs by default in the web client: an empty
+/// program, which the daemon resolves to its user's login shell.
 #[cfg(not(any(unix, windows)))]
-pub fn shell() -> (&'static str, &'static [&'static str]) {
-	("", &["-l"])
+pub fn shell() -> &'static str {
+	""
+}
+
+/// `program`'s name as shells are told apart: its file name without the
+/// directory, `.exe` or the `-` that marks a login shell (`/bin/zsh`,
+/// `-zsh` and `C:\Program Files\Git\bin\zsh.exe` are all `zsh`).
+pub fn shell_name(program: &str) -> &str {
+	let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+	name.strip_suffix(".exe")
+		.unwrap_or(name)
+		.trim_start_matches('-')
+}
+
+/// The arguments that start shell `program` (the default [`shell`] or the
+/// Shell setting) as an interactive login shell, by its [`shell_name`]: `-l`
+/// in the shells that take it, `-NoLogo` in PowerShell on Windows (no banner:
+/// it has no login mode there), nothing in any other (cmd, wsl, elvish…),
+/// which may refuse a flag it doesn't know. Nothing for an empty program,
+/// which the daemon resolves and gives its own.
+pub fn login_args(program: &str) -> Vec<String> {
+	let args: &[&str] = match shell_name(program) {
+		"pwsh" if cfg!(unix) => &["-l"],
+		"pwsh" | "powershell" => &["-NoLogo"],
+		"sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" | "yash" | "fish" | "nu" | "xonsh"
+		| "csh" | "tcsh" => &["-l"],
+		_ => &[],
+	};
+	args.iter().map(|a| (*a).to_owned()).collect()
+}
+
+/// The flag before the command string shell `program` runs instead of a
+/// prompt (an agent block's command): cmd's `/c`, every other shell's `-c`.
+pub fn command_flag(program: &str) -> &'static str {
+	if shell_name(program) == "cmd" { "/c" } else { "-c" }
 }
 
 /// The user's login shell: `$SHELL` when it names an executable, else the
@@ -315,6 +347,24 @@ mod tests {
 		);
 		// What would end the CSS string goes.
 		assert_eq!(css("Fira\"Code\\"), format!("\"FiraCode\", {FONT_FAMILY}"));
+	}
+
+	#[test]
+	fn a_shell_starts_with_only_the_flags_it_takes() {
+		// The Shell setting naming another shell on Windows: no PowerShell
+		// flags, which bash, nu or cmd would refuse.
+		for shell in ["C:\\Program Files\\Git\\bin\\bash.exe", "nu.exe", "/bin/zsh", "-fish"] {
+			assert_eq!(login_args(shell), ["-l"], "{shell}");
+		}
+		for shell in ["C:\\Windows\\system32\\cmd.exe", "wsl.exe", "elvish", ""] {
+			assert!(login_args(shell).is_empty(), "{shell}");
+		}
+		assert_eq!(login_args("powershell.exe"), ["-NoLogo"]);
+		// PowerShell 7 is a login shell where it has one.
+		let pwsh = login_args("C:\\Program Files\\PowerShell\\7\\pwsh.exe");
+		assert_eq!(pwsh, [if cfg!(unix) { "-l" } else { "-NoLogo" }]);
+		assert_eq!(command_flag("C:\\Windows\\system32\\cmd.exe"), "/c");
+		assert_eq!(command_flag("pwsh.exe"), "-c");
 	}
 
 	#[cfg(unix)]

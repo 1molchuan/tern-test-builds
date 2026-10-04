@@ -494,7 +494,7 @@ impl Pane {
 			.command
 			.as_deref()
 			.and_then(|c| c.split_whitespace().next())
-			.unwrap_or_else(|| profile::shell().0);
+			.unwrap_or_else(profile::shell);
 		if program.is_empty() {
 			return dir;
 		}
@@ -520,15 +520,16 @@ impl Pane {
 			.or(self.command.as_deref());
 		line
 			.and_then(|l| l.split_whitespace().next())
-			.map_or_else(|| base(profile::shell().0), base)
+			.map_or_else(|| base(profile::shell()), base)
 	}
 
-	/// The arguments the block's login shell runs with: none beyond the
-	/// login flag, or an agent command through it.
-	pub fn args(&self) -> Vec<String> {
-		let mut args: Vec<String> = profile::shell().1.iter().map(|a| (*a).to_owned()).collect();
+	/// The arguments the block's shell `program` runs with: its
+	/// [`profile::login_args`] (none for an empty program, whose daemon adds
+	/// its own), then the agent command through it when there is one.
+	pub fn args(&self, program: &str) -> Vec<String> {
+		let mut args = profile::login_args(program);
 		if let Some(command) = &self.command {
-			args.extend([String::from("-c"), command.clone()]);
+			args.extend([profile::command_flag(program).to_owned(), command.clone()]);
 		}
 		args
 	}
@@ -1339,12 +1340,10 @@ impl Session {
 			home_dir()
 		};
 		// A remote shell is the remote account's login shell: an empty
-		// program, which that host's daemon resolves.
-		let (program, args) = match (here, &pane.command) {
-			(true, _) => (program, pane.args()),
-			(false, None) => (String::new(), Vec::new()),
-			(false, Some(_)) => (String::new(), pane.args()),
-		};
+		// program, which that host's daemon resolves and starts with its
+		// login flags.
+		let program = if here { program } else { String::new() };
+		let args = pane.args(&program);
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),

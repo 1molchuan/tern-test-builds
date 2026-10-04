@@ -1084,7 +1084,6 @@ impl Daemon {
 			self.surfaces = surfaces;
 			self.told = true;
 		}
-		let login: Vec<String> = profile::shell().1.iter().map(|a| (*a).to_owned()).collect();
 		let mut restored = Vec::new();
 		// Each pane goes back to the window key whose structure names it.
 		let owners: HashMap<u64, &str> = saved
@@ -1107,6 +1106,7 @@ impl Daemon {
 			let file = pane.omp_session_file.as_deref();
 			let relaunch = state::relaunch(&pane.program, &pane.args, file);
 			let relaunched = relaunch.is_some();
+			let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
 			let resume = seed
 				.as_ref()
 				.is_some_and(|s| s.running)
@@ -1116,7 +1116,7 @@ impl Daemon {
 				pane:      pane.pane,
 				cwd:       pane.cwd,
 				program:   pane.program,
-				args:      relaunch.unwrap_or_else(|| login.clone()),
+				args,
 				cols:      pane.cols,
 				rows:      pane.rows,
 				theme:     None,
@@ -2200,14 +2200,12 @@ fn mark_restored(layout: &str, panes: &[u64]) -> String {
 }
 
 /// The daemon user's login shell running `args` ([`profile::shell`] as the
-/// daemon resolves it), with the login flag in front unless `args` has it.
+/// daemon resolves it), with its login flags ([`profile::login_args`]) in
+/// front unless `args` has them.
 fn login_shell(args: &[String]) -> (String, Vec<String>) {
-	let (program, flags) = profile::shell();
-	let mut all: Vec<String> = flags
-		.iter()
-		.filter(|flag| !args.iter().any(|a| a.as_str() == **flag))
-		.map(|flag| (*flag).to_owned())
-		.collect();
+	let program = profile::shell();
+	let mut all = profile::login_args(program);
+	all.retain(|flag| !args.contains(flag));
 	all.extend_from_slice(args);
 	(program.to_owned(), all)
 }

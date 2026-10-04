@@ -250,7 +250,7 @@ fn direct() -> &'static [(String, String)] {
 	/// Asks the login shell for `PATH`, keeping its answer.
 	fn capture(timeout: Duration) {
 		let mut env = LOGIN.clone();
-		if let Some(path) = login_path(crate::profile::shell().0, &env, timeout) {
+		if let Some(path) = login_path(crate::profile::shell(), &env, timeout) {
 			set(&mut env, "PATH", path);
 			let _ = CAPTURED.set(env);
 		}
@@ -298,7 +298,7 @@ fn local() -> Vec<(String, String)> {
 		},
 		|account| basics(&account),
 	);
-	set(&mut env, "SHELL", crate::profile::shell().0.to_owned());
+	set(&mut env, "SHELL", crate::profile::shell().to_owned());
 	env.extend(
 		std::env::vars_os()
 			.filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
