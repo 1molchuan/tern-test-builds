@@ -7,16 +7,14 @@
 //! which brings the user's omp sign-ins, model roles and fallback chains.
 //! The child starts on the first request and again after it exits; it is
 //! stopped once it has had nothing in flight for [`IDLE`] (it holds about
-//! half a gigabyte) and when the last handle drops. It is found and run in
-//! the environment an [`Env`] resolves (Tern: the login shell's `PATH`),
-//! in an empty directory so no project's omp settings apply.
+//! half a gigabyte) and when the last handle drops. It starts from the
+//! command a [`Launcher`] builds (Tern's finds the user's omp), in an empty
+//! directory so no project's omp settings apply.
 
 use std::{
 	collections::{HashMap, VecDeque},
-	ffi::OsString,
 	fmt,
 	io::{BufRead as _, BufReader, Write as _},
-	path::PathBuf,
 	process::{Child, ChildStdin, Command, Stdio},
 	sync::{
 		Arc, Weak,
@@ -38,15 +36,18 @@ const IDLE_CHECK: Duration = Duration::from_secs(15);
 /// The stderr lines kept to say why a child ended.
 const STDERR_LINES: usize = 20;
 
-/// Resolves the environment omp is found and run in, on the thread about to
-/// start it (it may block: Tern asks a login shell for `PATH`); `None`
-/// inherits this process's.
-pub type Env = fn() -> Option<&'static [(String, String)]>;
+/// Builds the omp command; `None` when no omp is installed.
+///
+/// It sets the program, its environment and how it is spawned; the server
+/// adds the arguments, the directory and the pipes. It runs on the thread
+/// about to start omp and may block, as finding omp on a login shell's `PATH`
+/// does.
+pub type Launcher = fn() -> Option<Command>;
 
 /// A failed request to omp.
 #[derive(Debug, thiserror::Error)]
 pub enum OmpError {
-	/// No omp executable on `PATH` or in omp's install directories.
+	/// No omp installed: the [`Launcher`] found none.
 	#[error("omp not found: AI help runs through omp, install it from omp.sh")]
 	Missing,
 	/// The child could not be started or written to.
@@ -77,12 +78,12 @@ pub struct Omp(Arc<Shared>);
 
 /// What every handle shares.
 struct Shared {
-	/// Where omp is found and run.
-	env:     Env,
+	/// Builds the command omp starts from.
+	launcher: Launcher,
 	/// The running child, if any.
-	process: Mutex<Option<Process>>,
+	process:  Mutex<Option<Process>>,
 	/// The next request id.
-	next:    AtomicU64,
+	next:     AtomicU64,
 }
 
 /// One running `omp auth-gateway stdio`.
@@ -109,8 +110,8 @@ struct Inbox {
 
 impl Omp {
 	/// A handle that starts omp on its first request.
-	pub fn new(env: Env) -> Self {
-		Self(Arc::new(Shared { env, process: Mutex::new(None), next: AtomicU64::new(1) }))
+	pub fn new(launcher: Launcher) -> Self {
+		Self(Arc::new(Shared { launcher, process: Mutex::new(None), next: AtomicU64::new(1) }))
 	}
 
 	/// `POST`s `body` to `path` (`/v1/chat/completions`, …); the response
@@ -162,27 +163,18 @@ impl Omp {
 
 	/// Starts omp, its output and stderr readers and its idle check.
 	fn start(&self) -> Result<Process, OmpError> {
-		let env = (self.0.env)();
-		let program = find_omp(env).ok_or(OmpError::Missing)?;
+		let mut command = (self.0.launcher)().ok_or(OmpError::Missing)?;
 		// omp reads project settings from its working directory; an empty one has
 		// none.
 		let dir = std::env::temp_dir().join("stencil-git-ai");
 		std::fs::create_dir_all(&dir).map_err(OmpError::Start)?;
-		let mut command = Command::new(&program);
 		command
 			.args(["auth-gateway", "stdio"])
 			.current_dir(&dir)
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped());
-		if let Some(env) = env {
-			command
-				.env_clear()
-				.envs(env.iter().map(|(key, value)| (key, value)));
-		}
-		let mut child = crate::windowless(&mut command)
-			.spawn()
-			.map_err(OmpError::Start)?;
+		let mut child = command.spawn().map_err(OmpError::Start)?;
 		let (Some(stdin), Some(stdout), Some(stderr)) =
 			(child.stdin.take(), child.stdout.take(), child.stderr.take())
 		else {
@@ -190,7 +182,11 @@ impl Omp {
 			let _ = child.wait();
 			return Err(OmpError::Start(std::io::Error::other("omp's pipes are missing")));
 		};
-		tracing::debug!(pid = child.id(), program = %program.display(), "omp inference server started");
+		tracing::debug!(
+			pid = child.id(),
+			program = %command.get_program().display(),
+			"omp inference server started"
+		);
 		let inbox = Arc::new(Mutex::new(Inbox {
 			waiting: HashMap::new(),
 			ended:   None,
@@ -344,48 +340,10 @@ fn stop_when_idle(shared: &Weak<Shared>, inbox: &Arc<Mutex<Inbox>>) {
 	}
 }
 
-/// The omp executable: the first on `env`'s `PATH`, else in omp's install
-/// directories.
-///
-/// Those are `~/.local/bin` from its installer and `~/.bun/bin` from `bun
-/// install -g` (`%LOCALAPPDATA%\omp` and `%USERPROFILE%\.bun\bin` on
-/// Windows), which a login shell's `PATH` lacks when only an interactive
-/// shell's profile adds them. Tern's Carly finds hers here too.
-pub fn find_omp(env: Option<&[(String, String)]>) -> Option<PathBuf> {
-	let var = |key: &str| match env {
-		Some(env) => env
-			.iter()
-			.find(|(name, _)| name == key)
-			.map(|(_, value)| OsString::from(value)),
-		None => std::env::var_os(key),
-	};
-	let path: Vec<PathBuf> = var("PATH")
-		.map(|path| std::env::split_paths(&path).collect())
-		.unwrap_or_default();
-	let under = |key: &str, dir: &[&str]| {
-		var(key).map(|root| {
-			dir.iter()
-				.fold(PathBuf::from(root), |path, part| path.join(part))
-		})
-	};
-	let installs = if cfg!(windows) {
-		[under("LOCALAPPDATA", &["omp"]), under("USERPROFILE", &[".bun", "bin"])]
-	} else {
-		[under("HOME", &[".local", "bin"]), under("HOME", &[".bun", "bin"])]
-	};
-	let name = if cfg!(windows) { "omp.exe" } else { "omp" };
-	path
-		.into_iter()
-		.filter(|dir| !dir.as_os_str().is_empty())
-		.chain(installs.into_iter().flatten())
-		.map(|dir| dir.join(name))
-		.find(|file| file.is_file())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
 	#[cfg(unix)]
-	use std::sync::LazyLock;
+	use std::{path::PathBuf, sync::LazyLock};
 
 	use super::*;
 
@@ -411,26 +369,27 @@ while IFS= read -r line; do
 done
 "#;
 
-	/// The environment [`FAKE_OMP`] is found in: a directory of its own
-	/// first on `PATH`.
+	/// Writes `body` as an executable `omp` in a temporary directory named
+	/// after `name`.
 	#[cfg(unix)]
-	static FAKE_ENV: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
+	fn script(name: &str, body: &str) -> PathBuf {
 		use std::os::unix::fs::PermissionsExt;
-		let dir = std::env::temp_dir().join(format!("stencil-git-fake-omp-{}", std::process::id()));
+		let dir = std::env::temp_dir().join(format!("stencil-git-{name}-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).unwrap();
 		let script = dir.join("omp");
-		std::fs::write(&script, FAKE_OMP).unwrap();
+		std::fs::write(&script, body).unwrap();
 		std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-		vec![
-			(String::from("PATH"), format!("{}:/usr/bin:/bin", dir.display())),
-			(String::from("HOME"), dir.display().to_string()),
-		]
-	});
+		script
+	}
+
+	/// [`FAKE_OMP`], written out.
+	#[cfg(unix)]
+	static FAKE: LazyLock<PathBuf> = LazyLock::new(|| script("fake-omp", FAKE_OMP));
 
 	/// A handle on [`FAKE_OMP`].
 	#[cfg(unix)]
 	pub fn fake() -> Omp {
-		Omp::new(|| Some(FAKE_ENV.as_slice()))
+		Omp::new(|| Some(Command::new(&*FAKE)))
 	}
 
 	/// Posts a chat request for `model`.
@@ -477,21 +436,14 @@ done
 	#[cfg(unix)]
 	fn an_omp_without_the_server_says_so() {
 		/// Answers every launch with omp's unknown-action error.
-		static OLD_ENV: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
-			use std::os::unix::fs::PermissionsExt;
-			let dir = std::env::temp_dir().join(format!("stencil-git-old-omp-{}", std::process::id()));
-			std::fs::create_dir_all(&dir).unwrap();
-			let script = dir.join("omp");
-			std::fs::write(
-				&script,
+		static OLD: LazyLock<PathBuf> = LazyLock::new(|| {
+			script(
+				"old-omp",
 				"#!/bin/sh\necho 'Error: Expected action to be one of: serve, token; got \"stdio\"' \
 				 >&2\nexit 1\n",
 			)
-			.unwrap();
-			std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-			vec![(String::from("PATH"), dir.display().to_string())]
 		});
-		let omp = Omp::new(|| Some(OLD_ENV.as_slice()));
+		let omp = Omp::new(|| Some(Command::new(&*OLD)));
 		let error = ask(&omp, "any", Duration::from_secs(10)).unwrap_err();
 		assert!(matches!(error, OmpError::Exited(_)), "{error:?}");
 		assert!(error.to_string().contains("got \"stdio\""), "{error}");
@@ -505,30 +457,5 @@ done
 		let error = ask(&omp, "slow", Duration::from_millis(200)).unwrap_err();
 		assert!(matches!(error, OmpError::Timeout(_)), "{error:?}");
 		assert!(ask(&omp, "now", Duration::from_secs(10)).is_ok());
-	}
-
-	#[test]
-	fn missing_omp_is_reported() {
-		// No `PATH` and no home: nowhere to find omp.
-		let omp = Omp::new(|| Some(&[]));
-		assert!(matches!(
-			omp.post("/v1/models", &Value::Null, Duration::from_secs(1)),
-			Err(OmpError::Missing)
-		));
-	}
-
-	#[test]
-	#[cfg(unix)]
-	fn omp_off_path_is_found_where_it_installs() {
-		let home = std::env::temp_dir().join(format!("stencil-git-omp-home-{}", std::process::id()));
-		let bin = home.join(".bun").join("bin");
-		std::fs::create_dir_all(&bin).unwrap();
-		std::fs::write(bin.join("omp"), "").unwrap();
-		let env = [
-			(String::from("PATH"), String::from("/usr/bin:/bin")),
-			(String::from("HOME"), home.display().to_string()),
-		];
-		assert_eq!(find_omp(Some(&env)), Some(bin.join("omp")));
-		std::fs::remove_dir_all(&home).unwrap();
 	}
 }

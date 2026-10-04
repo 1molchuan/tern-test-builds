@@ -34,6 +34,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed copy buttons in omp's sheets
 - Fixed backspace in programs that read a whole line at a time (`read`, `cat > file`) erasing only part of an accented or other non-ASCII character
 - Fixed blurry traffic lights on macOS at font sizes other than the default, most visibly on non-Retina displays
+- Fixed Carly and the git AI help failing with `env: bun: No such file or directory` when omp is installed with bun and only `.zshrc` puts `~/.bun/bin` on `PATH`
 
 ## 0.4.1
 

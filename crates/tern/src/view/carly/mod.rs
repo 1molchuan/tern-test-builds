@@ -358,22 +358,14 @@ fn agent(app: &Tern) -> Option<Agent> {
 	}))
 }
 
-/// The omp command: `$TERN_CARLY_OMP` (a development build), else the omp
-/// on the login shell's `PATH` or in its install directories, in the login
-/// shell's environment.
+/// The omp command: `$TERN_CARLY_OMP` (a development build), else the
+/// user's omp ([`crate::omp`]).
 fn launch_omp() -> Result<std::process::Command, String> {
-	let env = crate::login_env::pane("omp", &[]);
-	let program = match std::env::var_os("TERN_CARLY_OMP").filter(|p| !p.is_empty()) {
-		Some(program) => std::path::PathBuf::from(program),
-		None => stencil_git::omp::find_omp(env)
-			.ok_or_else(|| String::from("omp not found: Carly runs on omp, install it from omp.sh"))?,
-	};
-	let mut command = std::process::Command::new(program);
-	if let Some(env) = env {
-		command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+	match std::env::var_os("TERN_CARLY_OMP").filter(|p| !p.is_empty()) {
+		Some(program) => Ok(crate::omp::command_at(program.into())),
+		None => crate::omp::command()
+			.ok_or_else(|| String::from("omp not found: Carly runs on omp, install it from omp.sh")),
 	}
-	stencil_platform::console::windowless(&mut command);
-	Ok(command)
 }
 
 /// Applies Settings › Carly: the model, and the heartbeat in the first

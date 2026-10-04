@@ -126,20 +126,20 @@ pub struct Repos {
 impl Repos {
 	/// Starts with no repository open. `cache` is where snapshot caches
 	/// live; `None` caches nothing (ephemeral, headless sessions). The AI
-	/// assistant asks one omp inference server, found and run in the
-	/// environment `omp_env` resolves.
+	/// assistant asks one omp inference server, started from the command
+	/// `launch_omp` builds.
 	pub fn new(
 		settings: &GitSettings,
 		waker: Waker,
 		cache: Option<PathBuf>,
-		omp_env: omp::Env,
+		launch_omp: omp::Launcher,
 	) -> Self {
 		Self {
 			notes: Notes::default(),
 			creating: None,
 			version: 1,
 			entries: BTreeMap::new(),
-			ai: Ai::spawn(settings.ai_config(&Omp::new(omp_env)), waker.callback()),
+			ai: Ai::spawn(settings.ai_config(&Omp::new(launch_omp)), waker.callback()),
 			ai_tickets: Vec::new(),
 			created: Arc::new(Mutex::new(Vec::new())),
 			found: BTreeMap::new(),
