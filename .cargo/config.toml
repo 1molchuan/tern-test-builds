@@ -10,8 +10,16 @@ rustflags = [
 # which a clean Windows install (and Tern's installer) does not provide. Its
 # objects name a .pdb the CRT does not ship, which a linker writing a .pdb
 # (profile.ci) would warn about once per object (LNK4099).
+# The main thread reserves the 8 MiB stack macOS and Linux give it, not
+# Windows' default 1 MiB: the UI runs there, and stencil-ui's layout (taffy)
+# recurses once per DOM level, ~2.4 KB a level, so 1 MiB fits ~430 levels
+# and 8 MiB ~3500.
 [target.'cfg(all(windows, target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/IGNORE:4099"]
+rustflags = [
+	"-C", "target-feature=+crt-static",
+	"-C", "link-arg=/IGNORE:4099",
+	"-C", "link-arg=/STACK:8388608",
+]
 
 [build]
 # Freshness by content checksum instead of mtime: concurrent agent sessions,
