@@ -8,7 +8,7 @@
 
 use std::{fs, path::PathBuf};
 
-use stencil_markdown::{Definitions, Marks, Options, SourceMap, parse_mapped};
+use stencil_markdown::{Definitions, Marks, SourceMap, parse_mapped};
 use stencil_textbuf::{Selection, Transaction};
 
 use super::{
@@ -20,7 +20,7 @@ use super::{
 
 /// Parses `src`.
 fn map(src: &str) -> SourceMap {
-	parse_mapped(src, &Options::default(), &Definitions::default()).1
+	parse_mapped(src, &super::PARSE, &Definitions::default()).1
 }
 
 /// A marked-up source's text and selection.

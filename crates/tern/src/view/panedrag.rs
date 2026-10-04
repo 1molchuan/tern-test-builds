@@ -106,7 +106,10 @@ pub fn mount(app: &mut Tern) {
 		.on(body, EventKind::DragEnd, |app: &mut Tern, _: &mut Event| end(app));
 }
 
-/// Makes pane `pane`'s view a drop target and gives it its grip.
+/// Makes pane `pane`'s view a drop target and gives it its grip. The view
+/// takes a dragged pane in the capture phase, so the content inside (an
+/// editor, a page) never sees the drag nor takes its payload as dropped
+/// text; other drags pass on to it.
 pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
 	ui!(ui, root =>
 		<button class="tn-grip" title="Drag to move the pane  ⌃⌥←↑→↓ · click for its menu"
@@ -117,14 +120,15 @@ pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
 				super::menus::grip_menu(app, pane, ev.current);
 			}}><i:grip/></button>
 	);
-	ui.on(root, EventKind::DragEnter, move |app: &mut Tern, ev: &mut Event| {
-		over_pane(app, pane, root, ev);
-	});
-	ui.on(root, EventKind::DragOver, move |app: &mut Tern, ev: &mut Event| {
-		over_pane(app, pane, root, ev);
-	});
+	for kind in [EventKind::DragEnter, EventKind::DragOver] {
+		ui.on_capture(root, kind, move |app: &mut Tern, ev: &mut Event| {
+			over_pane(app, pane, root, ev);
+		});
+	}
 	ui.on(root, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| leave(app, pane));
-	ui.on(root, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| drop_on_pane(app, pane, ev));
+	ui.on_capture(root, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
+		drop_on_pane(app, pane, ev);
+	});
 }
 
 /// Makes tab `index`'s element `node` (in any tab list) take dropped panes.
@@ -500,5 +504,57 @@ mod tests {
 		assert_eq!(place_at(0.6, 0.95), Place::Edge(Dir::Down));
 		assert_eq!(place_at(0.9, 0.95), Place::Float(crate::layout::Corner::BottomRight));
 		assert_eq!(place_at(0.05, 0.1), Place::Float(crate::layout::Corner::TopLeft));
+	}
+
+	/// A pane dropped on a rendered Markdown block swaps with it: the editor
+	/// inside never takes the pane's payload as dropped text.
+	#[test]
+	fn a_pane_dropped_on_a_markdown_block_moves_and_types_nothing() {
+		use stencil_ui::{InputEvent, Modifiers, Ui, input::DragKinds};
+
+		use crate::view::file::{self, FileRef, Open, Where};
+
+		const TEXT: &str = "# Notes\n\nSome text.\n";
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("notes.md");
+		std::fs::write(&path, TEXT).expect("write");
+		let mut settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		settings.files.markdown_rendered = true;
+		let session = crate::session::Session::new(settings, dir.path().to_path_buf(), true);
+		let mut app = Tern::new(session);
+		app.session.set_wake(std::sync::Arc::new(|| {}));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let file = FileRef::local(dunce::canonicalize(&path).expect("the file"));
+		let block = file::open(&mut app, Open::new(file, Where::Beside)).expect("a file block");
+		let start = std::time::Instant::now();
+		while file::load(&app, block) != Some(stencil_editor::Load::Ready)
+			|| app.stage.file(block).is_none()
+		{
+			assert!(start.elapsed().as_secs() < 20, "the file never loaded");
+			std::thread::sleep(std::time::Duration::from_millis(10));
+			app.poll();
+			app.render();
+		}
+		app.ui.update(1000.0);
+		let leaves = |app: &Tern| app.session.tab().expect("a tab").root.leaves();
+		let before = leaves(&app);
+		let other = *before.iter().find(|&&p| p != block).expect("the pane beside");
+
+		begin(&mut app, other);
+		let r = app.ui.rect(app.stage.pane_root(block).expect("the block's view"));
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let mods = Modifiers::default();
+		let kinds = DragKinds { text: true, ..DragKinds::default() };
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed: DragOps::MOVE, mods });
+		assert_eq!(app.ui.input.drop_operation(), Some(DropOp::Move), "the pane takes it");
+		let data = DragData { text: Some(format!("{PAYLOAD}{other}")), ..DragData::default() };
+		input(&mut app, InputEvent::Drop { x, y, data, op: DropOp::Move });
+		app.render();
+
+		assert_eq!(file::text(&app, block).as_deref(), Some(TEXT));
+		let after = leaves(&app);
+		assert_eq!(after, before.iter().rev().copied().collect::<Vec<_>>(), "the panes swapped");
 	}
 }

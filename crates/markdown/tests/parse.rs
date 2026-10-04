@@ -526,10 +526,35 @@ fn only_a_mermaid_fence_the_source_ends_inside_is_open() {
 
 #[test]
 fn skip_title_drops_only_a_leading_h1() {
-	let opts = Options { skip_title: true };
+	let opts = Options { skip_title: true, ..Options::default() };
 	assert!(matches!(&parse("# T\n\nx", &opts).blocks[..], [Block::Paragraph(_)]));
 	assert_eq!(parse("x\n\n# T", &opts).blocks.len(), 2);
 	assert!(matches!(&parse("## T", &opts).blocks[..], [Block::Heading { level: 2, .. }]));
+}
+
+#[test]
+fn trailing_spaces_keeps_line_end_spaces_as_text() {
+	let opts = Options { trailing_spaces: true, ..Options::default() };
+	let doc = parse("# T  \n\n## U ## \n\na \nb  \nc \n", &opts);
+	match &doc.blocks[..] {
+		[
+			Block::Heading { content: t, .. },
+			Block::Heading { content: u, .. },
+			Block::Paragraph(p),
+		] => {
+			assert_eq!(t, &[text("T  ")]);
+			assert_eq!(u, &[text("U")], "a closing sequence stays syntax");
+			assert_eq!(p, &[text("a "), Inline::SoftBreak, text("b"), Inline::Break, text("c ")]);
+		},
+		other => panic!("{other:?}"),
+	}
+	assert_eq!(inlines("a \nb  \nc "), [
+		text("a"),
+		Inline::SoftBreak,
+		text("b"),
+		Inline::Break,
+		text("c")
+	]);
 }
 
 #[test]

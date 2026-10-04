@@ -379,7 +379,11 @@ impl Args {
 				.flatten()
 				.map(|d| d.to_string_lossy().into_owned())
 		});
-		Launch { command: command_line(&self.command), cwd, keep_open: self.has("--keep-open") }
+		Launch {
+			command: crate::browse::command_line(&self.command),
+			cwd,
+			keep_open: self.has("--keep-open"),
+		}
 	}
 
 	/// `--timeout`'s seconds, if given.
@@ -404,22 +408,6 @@ impl Args {
 		} else {
 			words.join(" ")
 		}
-	}
-}
-
-/// `words` as one command line for a shell: a single word as it is (`--
-/// 'make -j8 | tee log'`), several quoted where they need it.
-fn command_line(words: &[String]) -> Option<String> {
-	match words {
-		[] => None,
-		[one] => Some(one.clone()),
-		_ => Some(
-			words
-				.iter()
-				.map(|w| crate::browse::quote(w))
-				.collect::<Vec<_>>()
-				.join(" "),
-		),
 	}
 }
 
@@ -998,7 +986,7 @@ fn block_line(block: &Block, detail: bool) -> String {
 		let mut argv = vec![block.program.clone()];
 		argv.extend(block.args.iter().cloned());
 		line.push_str("  $ ");
-		line.push_str(&command_line(&argv).unwrap_or_default());
+		line.push_str(&crate::browse::command_line(&argv).unwrap_or_default());
 	}
 	if block.cols > 0 {
 		write!(line, "  {}×{}", block.cols, block.rows).ok();
@@ -1177,14 +1165,5 @@ mod tests {
 		assert!(launch.keep_open);
 		assert!(Args::parse(strings(&["x", "--until"])).is_err(), "a valued flag needs its value");
 		assert!(args.allow(&["--cwd"]).is_err(), "--keep-open is not allowed there");
-	}
-
-	#[test]
-	fn a_single_command_word_runs_as_the_shell_line_it_is() {
-		assert_eq!(
-			command_line(&strings(&["make -j8 | tee log"])).as_deref(),
-			Some("make -j8 | tee log")
-		);
-		assert_eq!(command_line(&strings(&["echo", "a b", ""])).as_deref(), Some("echo 'a b' ''"));
 	}
 }

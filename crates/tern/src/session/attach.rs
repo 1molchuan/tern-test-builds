@@ -584,6 +584,14 @@ impl Session {
 				if let Some(h) = self.host_mut(host) {
 					h.published = welcome.layout.unwrap_or_default();
 				}
+				// The kept sessions replaced the fresh tab: what the launch
+				// asked for opens among them.
+				if host == LOCAL && !rejoin {
+					self.fresh = None;
+					for (cwd, command) in std::mem::take(&mut self.launch) {
+						self.open_launch(self.space, cwd, command);
+					}
+				}
 			},
 			None => self.fresh_host(host, mode),
 		}
@@ -592,15 +600,19 @@ impl Session {
 
 	/// Gives host `host`, whose daemon kept nothing, one default session
 	/// with a tab (this machine: in place of the window's fresh tab, which
-	/// never started); a remote host asked to open at a project
-	/// ([`Session::open_fresh_at`]) gets that session, at its folder.
+	/// never started, where the launch asked for); a remote host asked to
+	/// open at a project ([`Session::open_fresh_at`]) gets that session, at
+	/// its folder.
 	fn fresh_host(&mut self, host: HostId, mode: Adopt) {
+		let mut launch = Vec::new();
 		if host == LOCAL {
 			let local = |id: &u64| host_of(*id) == LOCAL;
 			self.panes.retain(|p| !local(&p.id));
 			self.tabs.retain(|t| !local(&t.id));
 			self.recent.retain(|s, _| !local(s));
 			self.spaces.retain(|s| !local(&s.id));
+			self.fresh = None;
+			launch = std::mem::take(&mut self.launch);
 		} else if !self.host_spaces(host).is_empty() {
 			return;
 		}
@@ -616,7 +628,12 @@ impl Session {
 			.push(Space { id, name, locked: false, note: None });
 		let shown = self.tab().map(|t| t.id);
 		let current = self.space;
-		self.open_tab(id, home);
+		if launch.is_empty() {
+			self.open_tab(id, home);
+		}
+		for (cwd, command) in launch {
+			self.open_launch(id, cwd, command);
+		}
 		if matches!(mode, Adopt::Show(_)) || self.space_of(current).is_none() {
 			self.switch_space(id);
 		} else {
@@ -1685,5 +1702,26 @@ mod tests {
 		let old: SavedSpace =
 			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
 		assert!(!old.locked);
+	}
+
+	#[test]
+	fn a_launch_takes_the_fresh_tab_and_survives_the_daemon_replacing_it() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/home"), true);
+		let shown = |s: &Session| -> Vec<(PathBuf, Option<String>)> {
+			let panes = s.tabs.iter().filter_map(|t| s.pane(t.focus));
+			panes.map(|p| (p.cwd.clone(), p.command.clone())).collect()
+		};
+		s.launch_in(PathBuf::from("/a"), None);
+		assert_eq!(shown(&s), [(PathBuf::from("/a"), None)], "the fresh tab moved, no second tab");
+		s.launch_in(PathBuf::from("/b"), Some(String::from("htop")));
+		let both = [(PathBuf::from("/a"), None), (PathBuf::from("/b"), Some(String::from("htop")))];
+		assert_eq!(shown(&s), both, "a later one opens beside it");
+		// A daemon that kept nothing replaces the fresh tab: the launch's
+		// tabs, not one at home.
+		s.fresh_host(LOCAL, Adopt::Show(Show::Saved));
+		assert_eq!(shown(&s), both);
+		// Launched, a folder opens a tab of its own.
+		s.launch_in(PathBuf::from("/c"), None);
+		assert_eq!(shown(&s).len(), 3);
 	}
 }

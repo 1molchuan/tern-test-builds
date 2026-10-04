@@ -18,7 +18,8 @@
 use std::borrow::Cow;
 
 use crate::{
-	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, MAX_DEPTH, Severity,
+	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, MAX_DEPTH, Options,
+	Severity,
 	content::{self, Content, Line, Origin, TextRuns, Tiler},
 	inline,
 	link::{self, Refs},
@@ -34,26 +35,26 @@ const TAB_STOP: usize = 4;
 /// chunk of a larger document), and fills `map` when given.
 pub fn parse<'a>(
 	src: &'a str,
-	skip_title: bool,
+	opts: Options,
 	defs: &Definitions,
 	map: Option<&mut SourceMap>,
 ) -> Document<'a> {
-	parse_filtered(src, skip_title, defs, map, None)
+	parse_filtered(src, opts, defs, map, None)
 }
 
 /// Prepares only the inline leaves intersecting a source-byte window.
 pub fn parse_visible<'a>(
 	src: &'a str,
-	skip_title: bool,
+	opts: Options,
 	defs: &Definitions,
 	window: std::ops::Range<usize>,
 ) -> Document<'a> {
-	parse_filtered(src, skip_title, defs, None, Some(window))
+	parse_filtered(src, opts, defs, None, Some(window))
 }
 
 fn parse_filtered<'a>(
 	src: &'a str,
-	skip_title: bool,
+	opts: Options,
 	defs: &Definitions,
 	map: Option<&mut SourceMap>,
 	window: Option<std::ops::Range<usize>>,
@@ -61,11 +62,12 @@ fn parse_filtered<'a>(
 	let lines = source_lines(src);
 	let mut machine = Machine::new(src, &lines, defs);
 	machine.window = window;
+	machine.spaces = opts.trailing_spaces;
 	machine.run();
 	let mut m = Mapper { map, parent: BlockSpan::ROOT };
 	let mut mermaid = 0;
 	let mut blocks = machine.children(0, &mut mermaid, &mut m);
-	if skip_title && matches!(blocks.first(), Some(Block::Heading { level: 1, .. })) {
+	if opts.skip_title && matches!(blocks.first(), Some(Block::Heading { level: 1, .. })) {
 		blocks.remove(0);
 		if let Some(map) = m.map {
 			drop_first(map);
@@ -610,6 +612,9 @@ struct Machine<'s, 'a, 'd> {
 	eof_fence: Option<usize>,
 	/// Inline leaves outside this source interval are deferred.
 	window:    Option<std::ops::Range<usize>>,
+	/// Keep paragraph and heading lines' trailing spaces and tabs as text
+	/// ([`Options::trailing_spaces`]).
+	spaces:    bool,
 }
 
 /// A math opener whose closer a lookahead searches for.
@@ -651,17 +656,21 @@ fn list_marker(rest: &str) -> Option<Marker> {
 	matches!(b.get(width), None | Some(b' ' | b'\t')).then_some(Marker { start, ch, width })
 }
 
-/// An ATX heading: level and content (closing `#`s removed).
-fn atx_heading(rest: &str) -> Option<(u8, &str)> {
+/// An ATX heading: level and content (closing `#`s removed; trailing spaces
+/// and tabs too unless `spaces` keeps them).
+fn atx_heading(rest: &str, spaces: bool) -> Option<(u8, &str)> {
 	let level = rest.bytes().take_while(|&b| b == b'#').count();
 	let after = &rest[level..];
 	if !(1..=6).contains(&level) || !(after.is_empty() || after.starts_with([' ', '\t'])) {
 		return None;
 	}
-	let mut content = after.trim_matches([' ', '\t']);
-	let without = content.trim_end_matches('#');
-	if without.len() < content.len() && (without.is_empty() || without.ends_with([' ', '\t'])) {
+	let mut content = after.trim_start_matches([' ', '\t']);
+	let trimmed = content.trim_end_matches([' ', '\t']);
+	let without = trimmed.trim_end_matches('#');
+	if without.len() < trimmed.len() && (without.is_empty() || without.ends_with([' ', '\t'])) {
 		content = without.trim_end_matches([' ', '\t']);
+	} else if !spaces {
+		content = trimmed;
 	}
 	u8::try_from(level).ok().map(|level| (level, content))
 }
@@ -833,6 +842,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			unclosed: Vec::new(),
 			eof_fence: None,
 			window: None,
+			spaces: false,
 		}
 	}
 
@@ -923,7 +933,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				container = self.add(container, Kind::Quote);
 				continue;
 			}
-			if !indented && let Some((level, text)) = atx_heading(rest) {
+			if !indented && let Some((level, text)) = atx_heading(rest, self.spaces) {
 				let lines = vec![Line { pad: "", text, nl: "" }];
 				let heading = Kind::Heading { level, lines, underline: None };
 				container = self.add(container, heading);
@@ -1494,6 +1504,16 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		Some(self.line_start(first)..self.leaf_line_end(last))
 	}
 
+	/// A paragraph's or heading's `lines` as inline content: the last one's
+	/// trailing spaces and tabs dropped unless kept.
+	fn content_lines(&self, lines: &[Line<'a>]) -> Vec<Line<'a>> {
+		if self.spaces {
+			lines.to_vec()
+		} else {
+			trimmed(lines)
+		}
+	}
+
 	/// Inline content, with its runs when mapping.
 	fn inlines(&self, content: &Content<'a>, m: &Mapper<'_>) -> (Vec<Inline<'a>>, Option<TextRuns>) {
 		if !m.on()
@@ -1506,10 +1526,10 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		}
 		if m.on() {
 			let mut runs = TextRuns::default();
-			let nodes = inline::parse_mapped(content, &self.refs, &mut runs);
+			let nodes = inline::parse_mapped(content, &self.refs, self.spaces, &mut runs);
 			(nodes, Some(runs))
 		} else {
-			(inline::parse(content, &self.refs), None)
+			(inline::parse(content, &self.refs, self.spaces), None)
 		}
 	}
 
@@ -1523,7 +1543,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		underline: Option<&'a str>,
 		m: &mut Mapper<'_>,
 	) -> Block<'a> {
-		let lines = trimmed(lines);
+		let lines = self.content_lines(lines);
 		let (content, runs) = self.inlines(&content::join(self.src, &lines), m);
 		if let Some(runs) = runs {
 			let (span, marker) = match underline {
@@ -1547,7 +1567,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 	fn paragraph(&self, lines: &[Line<'a>], m: &mut Mapper<'_>) -> Option<Block<'a>> {
 		let (first, last) = (lines.first()?, lines.last()?);
 		let span = self.line_start(first)..self.leaf_line_end(last);
-		let lines = trimmed(lines);
+		let lines = self.content_lines(lines);
 		let (mut content, runs) = self.inlines(&content::join(self.src, &lines), m);
 		if let [Inline::Math { display: true, .. }] = content.as_slice()
 			&& let Some(Inline::Math { tex, .. }) = content.pop()

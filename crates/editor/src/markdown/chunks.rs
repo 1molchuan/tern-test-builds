@@ -24,10 +24,10 @@
 use std::{borrow::Cow, ops::Range, rc::Rc};
 
 use memchr::memmem;
-use stencil_markdown::{Definitions, Options, SourceMap, chunk_iter, definitions, parse_mapped};
+use stencil_markdown::{Definitions, SourceMap, chunk_iter, definitions, parse_mapped};
 use stencil_textbuf::ChangeSet;
 
-use super::ops::{Found, Style};
+use super::ops::{Found, PARSE, Style};
 
 /// Height assumed per source line before any chunk is measured (px).
 pub const LINE_PX: f32 = 23.0;
@@ -374,11 +374,8 @@ impl Chunks {
 		}
 		let range = self.list[i].range();
 		let _span = tracing::trace_span!("md_parse_chunk", bytes = range.len()).entered();
-		let (_, map) = parse_mapped(
-			&parsed_text(&self.src[range.clone()], range.start),
-			&Options::default(),
-			&self.defs,
-		);
+		let (_, map) =
+			parse_mapped(&parsed_text(&self.src[range.clone()], range.start), &PARSE, &self.defs);
 		let map = Rc::new(map);
 		self.scan_style(&map, i);
 		self.list[i].map = Some(Rc::clone(&map));
@@ -430,11 +427,8 @@ impl Chunks {
 			return (self.list[r.start].start, map);
 		}
 		let span = self.span(r);
-		let (_, map) = parse_mapped(
-			&parsed_text(&self.src[span.clone()], span.start),
-			&Options::default(),
-			&self.defs,
-		);
+		let (_, map) =
+			parse_mapped(&parsed_text(&self.src[span.clone()], span.start), &PARSE, &self.defs);
 		(span.start, Rc::new(map))
 	}
 

@@ -409,6 +409,17 @@ pub fn quote(word: &str) -> String {
 	}
 }
 
+/// `words` as one command line for a shell: a single word as it is (`--
+/// 'make -j8 | tee log'`), several [`quote`]d where they need it. `tern new
+/// -- COMMAND…` and `tern -e COMMAND…` take their commands this way.
+pub fn command_line(words: &[String]) -> Option<String> {
+	match words {
+		[] => None,
+		[one] => Some(one.clone()),
+		_ => Some(words.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ")),
+	}
+}
+
 /// The text that types `targets` at a shell prompt in `cwd`: each path
 /// relative to `cwd` when inside it (`.` for `cwd` itself), else
 /// `~`-abbreviated, [`shell_quote`]d, space-separated.
@@ -547,6 +558,17 @@ mod tests {
 			.map(|e| e.rel)
 			.collect();
 		assert_eq!(dirs, ["zdir"]);
+	}
+
+	#[test]
+	fn a_single_command_word_runs_as_the_shell_line_it_is() {
+		let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+		assert_eq!(
+			command_line(&words(&["make -j8 | tee log"])).as_deref(),
+			Some("make -j8 | tee log")
+		);
+		assert_eq!(command_line(&words(&["echo", "a b", ""])).as_deref(), Some("echo 'a b' ''"));
+		assert_eq!(command_line(&[]), None);
 	}
 
 	#[test]

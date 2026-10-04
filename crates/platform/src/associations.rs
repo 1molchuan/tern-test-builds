@@ -25,6 +25,10 @@
 //! "Open With" choice for folders when the desktop already names their
 //! default application (else declaring `inode/directory` would make the app
 //! the one that opens them).
+//!
+//! [`Associations::terminal`] lists a terminal emulator where the desktop
+//! has the user pick one; only Linux has such places (KDE's and Cinnamon's
+//! default terminal, XFCE's preferred one, `xdg-terminal-exec`).
 
 use std::path::PathBuf;
 
@@ -56,6 +60,10 @@ pub struct Associations {
 	/// [`Event::OpenFiles`](crate::Event::OpenFiles) carrying their paths (see
 	/// the module docs for where it is offered).
 	pub folders:    bool,
+	/// Whether the app is a terminal emulator: started in a folder (a file
+	/// manager's "Open Terminal Here") it opens a terminal there, and started
+	/// as `<app> -e COMMAND [ARGS…]` it runs the command in one.
+	pub terminal:   bool,
 }
 
 /// The title of the action opening a folder with `app`: `Open in <name>`.

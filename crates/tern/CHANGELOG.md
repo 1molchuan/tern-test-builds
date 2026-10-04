@@ -14,11 +14,19 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added Ctrl+E shortcut to toggle between markdown source and rendered views
+- Added categorized slash menu with syntax labels and updated iconography
 - **Open in Tern for folders**: right-click a folder and pick Open in Tern for a tab there: in Finder's Services (Quick Actions) menu on macOS, in Explorer's context menu on a folder or inside one on Windows (Windows 11 keeps it under Show more options), and in your file manager's Open With list on Linux. Folders dropped on Tern's Dock icon open the same way. Your file manager stays the app that opens folders
 - An agent finishing its turn in the pane you're focused on no longer flashes the green ring; its glow just fades. The ring still closes around agents that finish while you look elsewhere
+- **Open Terminal Here on Linux**: Tern can now be your terminal in KDE's and Cinnamon's default-terminal settings, XFCE's preferred applications and `xdg-terminal-exec`, so Dolphin, Nemo and Thunar open it in the folder you right-clicked. `tern ~/project`, a file manager's folder and "Open in Tern" now always show that folder in a tab, also when Tern brings back your previous sessions, and a folder opened at launch no longer adds a second tab at home. `tern -e COMMAND` runs a command in a new tab, as desktops start a terminal for one
+
+### Changed
+
+- Enabled preservation of trailing spaces in markdown blocks for improved editing fidelity
 
 ### Fixed
 
+- Prevented unintended text injection into markdown blocks during drag-and-drop operations
 - omp's esc-esc rewind page on a long session opens at the turn it picks again, instead of at the top of the transcript
 
 ## 0.4.4

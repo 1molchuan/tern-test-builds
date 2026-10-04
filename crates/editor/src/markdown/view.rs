@@ -9,7 +9,7 @@ use stencil_kit::{
 	highlight::{Fill, Grammar},
 	markdown::{Builder, CodeBlock, Hooks, Images, Sink, TaskToggle},
 };
-use stencil_markdown::{Block, BlockKind, BlockSpan, Options, RunKind, SourceMap, parse_mapped};
+use stencil_markdown::{Block, BlockKind, BlockSpan, RunKind, SourceMap, parse_mapped};
 use stencil_ui::{NodeId, Tag, TextPos, Ui, css::Property as P, gfx};
 
 use super::{
@@ -136,7 +136,7 @@ pub fn find_heading(chunks: &Chunks, slug: &str) -> Option<usize> {
 			continue;
 		}
 		let text = super::chunks::parsed_text(src, range.start);
-		let (doc, map) = parse_mapped(&text, &Options::default(), &chunks.defs);
+		let (doc, map) = parse_mapped(&text, &super::ops::PARSE, &chunks.defs);
 		let mut ids = Vec::new();
 		collect_headings(&doc.blocks, &mut ids);
 		let spans = map
@@ -333,7 +333,7 @@ impl MarkdownEditor {
 		let (built, map) = {
 			let src = &self.chunks.src[range.clone()];
 			let text = super::chunks::parsed_text(src, range.start);
-			let (doc, map) = parse_mapped(&text, &Options::default(), &self.chunks.defs);
+			let (doc, map) = parse_mapped(&text, &super::ops::PARSE, &self.chunks.defs);
 			let built = Builder::new(ui, &hooks, &mut highlights)
 				.sink(Sink { src, map: &map, runs: &mut runs, blocks: &mut blocks })
 				.build(section, &doc);
@@ -388,6 +388,46 @@ impl MarkdownEditor {
 						}
 					});
 				ui.insert_before(section, el, next);
+				gaps.push((g, el));
+			}
+			// So do the empty lines inside list items, quotes and callouts:
+			// in the block's content, before its first block below the line.
+			// A zero-width space gives each a line box, so an item's marker
+			// stays on its empty marker line above the blocks it holds.
+			for (g, owner) in ops::empty_lines(&ctx) {
+				let Some(&(host, _)) = blocks.iter().find(|b| b.1 == owner) else {
+					continue;
+				};
+				let content = match map.blocks[owner as usize].kind {
+					BlockKind::ListItem { .. } => Some("li-t"),
+					BlockKind::Callout => Some("co-body"),
+					_ => None,
+				};
+				let body = match content {
+					Some(class) => {
+						let Some(body) = ui
+							.children(host)
+							.iter()
+							.copied()
+							.find(|&n| ui.has_class(n, class))
+						else {
+							continue;
+						};
+						body
+					},
+					None => host,
+				};
+				let el = ui.create(Tag::P);
+				ui.add_class(el, "mde-gap");
+				ui.append_text(el, "\u{200b}");
+				let next = blocks
+					.iter()
+					.find(|&&(e, b)| {
+						let s = &map.blocks[b as usize];
+						s.parent == owner && s.span.start as usize > g && ui.parent(e) == Some(body)
+					})
+					.map(|&(e, _)| e);
+				ui.insert_before(body, el, next);
 				gaps.push((g, el));
 			}
 		}
@@ -691,9 +731,10 @@ impl MarkdownEditor {
 				.find(|&n| ui.has_class(n, "cb"));
 			return Some(cb.map_or(Placed::Element(el, false), |cb| Placed::Element(cb, true)));
 		};
-		if let Some(p) = empty_cell(ui, &ctx, dom, leaf, local) {
-			return Some(p);
-		}
+		let local = match in_cell(ui, &ctx, dom, leaf, local) {
+			Ok(local) => local,
+			Err(p) => return Some(p),
+		};
 		let has_stop = map.runs[map.blocks[leaf as usize].runs.start as usize
 			..map.blocks[leaf as usize].runs.end as usize]
 			.iter()
@@ -1037,7 +1078,10 @@ impl MarkdownEditor {
 		self.dirty = true;
 	}
 
-	/// The rect of the block holding `at` (a caret with no text position).
+	/// Where a caret with no text position at `at` stands: the first line of
+	/// the innermost block holding it, as a caret drawn at an element is
+	/// ([`Self::caret_rect`]). Never the whole block: revealing a tall list
+	/// or quote whole would scroll to its far end.
 	fn block_rect<A: 'static>(&self, ui: &mut Ui<A>, at: usize) -> Option<gfx::Rect> {
 		let i = self.chunks.index_of(at);
 		let c = self.chunks.list.get(i)?;
@@ -1047,7 +1091,9 @@ impl MarkdownEditor {
 			let s = &dom.map.blocks[*b as usize].span;
 			s.start as usize <= local && local <= s.end as usize
 		})?;
-		Some(ui.rect(*el))
+		let r = ui.rect(*el);
+		let h = line_height(ui, *el).min(r.h.max(1.0));
+		Some(gfx::Rect::new(r.x, r.y, 0.0, h))
 	}
 
 	/// Mounts the chunk holding `at` (scrolling near it by the heights if
@@ -1146,26 +1192,36 @@ enum Placed {
 	Element(NodeId, bool),
 }
 
-/// The empty table cell holding local `at` in table `leaf`, as its cell
-/// element.
-fn empty_cell<A: 'static>(
+/// Where local `at` in leaf `leaf` draws when that is a table: an empty
+/// cell as its cell element (`Err`), else `at` clamped into its cell's text
+/// (`Ok`): a caret in a cell's padding (a space typed at its end, which
+/// the cell drops) sits at that end of the cell's text, never in the next
+/// cell. Any other leaf: `Ok(at)`.
+fn in_cell<A: 'static>(
 	ui: &Ui<A>,
 	ctx: &Ctx,
 	dom: &Dom,
 	leaf: u32,
 	at: usize,
-) -> Option<Placed> {
+) -> Result<usize, Placed> {
 	if !matches!(ctx.block(leaf).kind, BlockKind::Table { .. }) {
-		return None;
+		return Ok(at);
 	}
-	let (_, r, c) = ops::table::cell_at(ctx, at)?;
-	let g = ops::table::grid(ctx, leaf)?;
-	let cell = g.rows.get(r)?.cells.get(c)?;
+	let Some((_, r, c)) = ops::table::cell_at(ctx, at) else {
+		return Ok(at);
+	};
+	let Some(cell) = ops::table::grid(ctx, leaf).and_then(|g| g.rows.get(r)?.cells.get(c).cloned())
+	else {
+		return Ok(at);
+	};
 	if !cell.content.is_empty() {
-		return None;
+		return Ok(at.clamp(cell.content.start, cell.content.end));
 	}
-	let (wrap, _) = dom.blocks.iter().find(|b| b.1 == leaf)?;
-	Some(Placed::Element(cell_element(ui, *wrap, r, c)?, false))
+	dom.blocks
+		.iter()
+		.find(|b| b.1 == leaf)
+		.and_then(|&(wrap, _)| cell_element(ui, wrap, r, c))
+		.map_or(Ok(at), |el| Err(Placed::Element(el, false)))
 }
 
 /// The `th`/`td` of grid row `r` (0 the header; 1, the delimiter row, has

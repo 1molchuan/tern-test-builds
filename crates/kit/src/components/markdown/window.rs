@@ -581,7 +581,7 @@ impl Prepared {
 		for (ordinal, section) in self.sections.iter_mut().enumerate() {
 			section.mounted.clear();
 			section.span = None;
-			let opts = Options { skip_title: opts.skip_title && ordinal == 0 };
+			let opts = Options { skip_title: opts.skip_title && ordinal == 0, ..*opts };
 			let part = &source[section.source.clone()];
 			let pick = section.pick(&range, y);
 			self.picks.push(pick.clone());

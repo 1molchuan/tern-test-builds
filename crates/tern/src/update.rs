@@ -1292,7 +1292,11 @@ pub fn relaunch(why: Relaunch) -> Result<(), String> {
 	if why == Relaunch::Update {
 		command.env(RESTARTED_ENV, "1");
 	}
+	// Home, where launchers start Tern: on Linux any other directory is a
+	// file manager's folder, which would get a tab beside the sessions the
+	// relaunch reopens.
 	command
+		.current_dir(crate::session::home_dir())
 		.env(RESTART_FROM_ENV, std::process::id().to_string())
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())

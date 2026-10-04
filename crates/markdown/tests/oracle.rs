@@ -329,7 +329,10 @@ fn render_matches_js() {
 			.unwrap_or_default();
 		let fx: Value = serde_json::from_str(&fs::read_to_string(path).expect("read fixture"))
 			.expect("fixture JSON");
-		let opts = Options { skip_title: fx["skipTitle"].as_bool().unwrap_or(false) };
+		let opts = Options {
+			skip_title: fx["skipTitle"].as_bool().unwrap_or(false),
+			..Options::default()
+		};
 		let doc = parse(field(&fx, "src"), &opts);
 
 		let html = to_html(&doc);

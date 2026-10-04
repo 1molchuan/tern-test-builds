@@ -772,6 +772,13 @@ pub struct Session {
 	wake:               Option<Wake>,
 	/// Where tabs start when no pane has a directory to inherit.
 	home:               PathBuf,
+	/// The pane of the tab [`Self::new`] opened, until this machine's daemon
+	/// replaces it ([`Self::launch_in`]).
+	fresh:              Option<u64>,
+	/// What the launch asked to show ([`Self::launch_in`]): directories and
+	/// the commands to run there (`None`: a new tab's block), for this
+	/// machine's daemon to give tabs when it replaces the fresh one.
+	launch:             Vec<(PathBuf, Option<String>)>,
 	/// The tab each space showed last (space id → tab id).
 	recent:             HashMap<u64, u64>,
 	/// State of the random space-name generator (fixed for ephemeral
@@ -921,6 +928,8 @@ impl Session {
 			restore: None,
 			wake: None,
 			home: dir,
+			fresh: None,
+			launch: Vec::new(),
 			recent: HashMap::new(),
 			names,
 			#[cfg(not(target_arch = "wasm32"))]
@@ -965,7 +974,38 @@ impl Session {
 			plugins: None,
 		};
 		session.new_tab();
+		session.fresh = session.focus_id();
 		session
+	}
+
+	/// Shows what the launch asked for: a tab in `cwd` running `command`
+	/// (`None`: [`Settings::new_blocks`]'s kind) — a path argument, the
+	/// folder a file manager started Tern in, `-e COMMAND`, a folder the
+	/// system opened with Tern.
+	///
+	/// While the window launches, the fresh tab [`Self::new`] opened takes
+	/// the first of them, so the launch shows one tab, not that and another
+	/// (later ones open tabs beside it); should this machine's daemon
+	/// replace it with the sessions it kept, their tabs open among them.
+	/// Afterwards it opens a tab.
+	pub fn launch_in(&mut self, cwd: PathBuf, command: Option<String>) {
+		let fresh = self.fresh.and_then(|id| {
+			self
+				.panes
+				.iter_mut()
+				.find(|p| p.id == id && p.term.is_none() && p.exited.is_none() && p.error.is_none())
+		});
+		match fresh {
+			Some(pane) if self.launch.is_empty() => {
+				pane.cwd.clone_from(&cwd);
+				if command.is_some() {
+					pane.command.clone_from(&command);
+				}
+			},
+			Some(_) => self.open_launch(self.space, cwd.clone(), command.clone()),
+			None => return self.open_launch(self.space, cwd, command),
+		}
+		self.launch.push((cwd, command));
 	}
 
 	/// Routes terminal output wakes to `wake` and starts every pane waiting
@@ -1536,8 +1576,22 @@ impl Session {
 	/// Opens a tab in space `space` (on its host) with one block of
 	/// [`Settings::new_blocks`]'s kind starting in `cwd`, and makes it active.
 	fn open_tab(&mut self, space: u64, cwd: PathBuf) {
-		let host = hosts::host_of(space);
 		let command = self.command(self.settings.new_blocks);
+		self.open_tab_running(space, cwd, command);
+	}
+
+	/// Opens the tab a launch asked for ([`Self::launch_in`]) in space
+	/// `space`: in `cwd` running `command`, else [`Self::open_tab`]'s block.
+	fn open_launch(&mut self, space: u64, cwd: PathBuf, command: Option<String>) {
+		match command {
+			Some(command) => self.open_tab_running(space, cwd, Some(command)),
+			None => self.open_tab(space, cwd),
+		}
+	}
+
+	/// [`Self::open_tab`] with a block running `command` (`None`: the shell).
+	fn open_tab_running(&mut self, space: u64, cwd: PathBuf, command: Option<String>) {
+		let host = hosts::host_of(space);
 		let pane = self.add_block_on(host, cwd, command);
 		let id = self.id_on(host);
 		tracing::debug!(id, host, pane, "tab created");

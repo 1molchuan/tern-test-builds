@@ -13,7 +13,10 @@ use std::ops::Range;
 use stencil_kit::{MenuHandle, MenuItem, fuzzy::fuzzy};
 use stencil_markdown::{AtomKind, CalloutKind, RunKind};
 use stencil_textbuf::Selection;
-use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, css::Property as P, gfx};
+use stencil_icons::Icon;
+use stencil_ui::{
+	Component, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, css::Property as P, gfx,
+};
 
 use super::{
 	MarkdownEditor,
@@ -30,41 +33,57 @@ const CARD_MS: f64 = 400.0;
 /// How far a handle press moves before it drags (px).
 const DRAG_SLOP: f32 = 4.0;
 
-/// One slash-menu entry: label, search words, glyph, what it inserts.
+/// One slash-menu entry: its section, label, search words, icon, the
+/// Markdown it is written with, and what it inserts.
 struct Entry {
+	/// The section it is listed under while nothing is typed.
+	section: &'static str,
 	/// The label.
-	label: &'static str,
+	label:   &'static str,
 	/// Extra words the filter matches.
-	words: &'static str,
-	/// The tile glyph.
-	glyph: &'static str,
+	words:   &'static str,
+	/// The icon.
+	icon:    Icon,
+	/// The Markdown that writes it, shown on the right as a menu shows a
+	/// key equivalent (empty: none worth teaching).
+	syntax:  &'static str,
 	/// What it inserts.
-	what:  Insert,
+	what:    Insert,
 }
 
-/// The slash menu's entries, in order.
+/// The slash menu's entries, in order, by section.
 fn entries() -> Vec<Entry> {
-	let e = |label, words, glyph, what| Entry { label, words, glyph, what };
+	let e = |section, label, words, icon, syntax, what| Entry {
+		section,
+		label,
+		words,
+		icon,
+		syntax,
+		what,
+	};
+	let callout = |label, words, icon, kind| {
+		e("Callouts", label, words, icon, "", Insert::Block(Turn::Callout(kind)))
+	};
 	vec![
-		e("Text", "paragraph plain", "T", Insert::Block(Turn::Text)),
-		e("Heading 1", "h1 title", "H1", Insert::Block(Turn::Heading(1))),
-		e("Heading 2", "h2", "H2", Insert::Block(Turn::Heading(2))),
-		e("Heading 3", "h3", "H3", Insert::Block(Turn::Heading(3))),
-		e("Bulleted list", "ul bullet", "•", Insert::Block(Turn::Bullet)),
-		e("Numbered list", "ol ordered", "1.", Insert::Block(Turn::Numbered)),
-		e("To-do list", "task checkbox todo", "☐", Insert::Block(Turn::Todo)),
-		e("Quote", "blockquote", "❝", Insert::Block(Turn::Quote)),
-		e("Callout", "note admonition", "ⓘ", Insert::Block(Turn::Callout(CalloutKind::Note))),
-		e("Tip", "callout", "✦", Insert::Block(Turn::Callout(CalloutKind::Tip))),
-		e("Warning", "callout", "⚠", Insert::Block(Turn::Callout(CalloutKind::Warning))),
-		e("Important", "callout", "!", Insert::Block(Turn::Callout(CalloutKind::Important))),
-		e("Caution", "callout danger", "⛔", Insert::Block(Turn::Callout(CalloutKind::Caution))),
-		e("Code", "snippet fence", "</>", Insert::Block(Turn::Code(""))),
-		e("Math block", "equation tex latex", "∑", Insert::Block(Turn::Math)),
-		e("Mermaid diagram", "chart flowchart graph", "◇", Insert::Mermaid),
-		e("Table", "grid", "⊞", Insert::Table),
-		e("Divider", "rule hr line", "—", Insert::Divider),
-		e("Image", "picture photo", "▣", Insert::Image(String::new())),
+		e("Text", "Text", "paragraph plain", Icon::Type, "", Insert::Block(Turn::Text)),
+		e("Text", "Heading 1", "h1 title", Icon::Heading1, "#", Insert::Block(Turn::Heading(1))),
+		e("Text", "Heading 2", "h2", Icon::Heading2, "##", Insert::Block(Turn::Heading(2))),
+		e("Text", "Heading 3", "h3", Icon::Heading3, "###", Insert::Block(Turn::Heading(3))),
+		e("Lists", "Bulleted list", "ul bullet", Icon::List, "-", Insert::Block(Turn::Bullet)),
+		e("Lists", "Numbered list", "ol ordered", Icon::ListOrdered, "1.", Insert::Block(Turn::Numbered)),
+		e("Lists", "To-do list", "task checkbox todo", Icon::ListChecks, "[ ]", Insert::Block(Turn::Todo)),
+		e("Blocks", "Quote", "blockquote", Icon::TextQuote, ">", Insert::Block(Turn::Quote)),
+		e("Blocks", "Code", "snippet fence", Icon::Code, "```", Insert::Block(Turn::Code(""))),
+		e("Blocks", "Math block", "equation tex latex", Icon::Sigma, "$$", Insert::Block(Turn::Math)),
+		e("Blocks", "Mermaid diagram", "chart flowchart graph", Icon::Diagram, "", Insert::Mermaid),
+		e("Blocks", "Table", "grid", Icon::Table, "|", Insert::Table),
+		e("Blocks", "Divider", "rule hr line", Icon::Minus, "---", Insert::Divider),
+		e("Blocks", "Image", "picture photo", Icon::Image, "![]", Insert::Image(String::new())),
+		callout("Note", "callout admonition", Icon::Info, CalloutKind::Note),
+		callout("Tip", "callout", Icon::Lightbulb, CalloutKind::Tip),
+		callout("Important", "callout", Icon::Message, CalloutKind::Important),
+		callout("Warning", "callout", Icon::Warn, CalloutKind::Warning),
+		callout("Caution", "callout danger", Icon::OctagonAlert, CalloutKind::Caution),
 	]
 }
 
@@ -353,13 +372,23 @@ impl Menus {
 			return;
 		}
 		let n = s.shown.len() as isize;
-		s.index = ((s.index as isize + by).rem_euclid(n)) as usize;
-		for (k, &row) in s.rows.iter().enumerate() {
-			ui.toggle_class(row, "on", k == s.index);
-			ui.set_attr(row, "aria-selected", if k == s.index { "true" } else { "false" });
-		}
-		if let Some(&row) = s.rows.get(s.index) {
+		let to = ((s.index as isize + by).rem_euclid(n)) as usize;
+		self.slash_highlight(ui, to);
+		if let Some(&row) = self.slash.as_ref().and_then(|s| s.rows.get(to)) {
 			ui.scroll_into_view(row, stencil_ui::ScrollBlock::Nearest);
+		}
+	}
+
+	/// Highlights the slash menu's row `index` (the keys, or the pointer
+	/// resting on it, as a menu's highlight follows the pointer).
+	fn slash_highlight<A: 'static>(&mut self, ui: &mut Ui<A>, index: usize) {
+		let Some(s) = &mut self.slash else {
+			return;
+		};
+		s.index = index;
+		for (k, &row) in s.rows.iter().enumerate() {
+			ui.toggle_class(row, "on", k == index);
+			ui.set_attr(row, "aria-selected", if k == index { "true" } else { "false" });
 		}
 	}
 
@@ -1028,20 +1057,42 @@ impl MarkdownEditor {
 			ui.append(s.pop, none);
 		}
 		let id = self.id;
+		// Nothing typed: the blocks under their sections; a query lists the
+		// matches best first.
+		let grouped = query.trim().is_empty();
+		let mut section = "";
 		for (row_k, &k) in s.shown.iter().enumerate() {
 			let e = &all[k];
+			if grouped && e.section != section {
+				section = e.section;
+				let head = ui.create(Tag::Div);
+				ui.add_class(head, "mi-sec");
+				ui.set_attr(head, "role", "presentation");
+				ui.append_text(head, section);
+				ui.append(s.pop, head);
+			}
 			let row = ui.create(Tag::Div);
 			ui.add_class(row, "mi");
 			ui.set_attr(row, "role", "option");
 			ui.set_attr(row, "aria-selected", if row_k == 0 { "true" } else { "false" });
 			ui.toggle_class(row, "on", row_k == 0);
-			let glyph = ui.create(Tag::Span);
-			ui.add_class(glyph, "mde-glyph");
-			ui.set_attr(glyph, "aria-hidden", "true");
-			ui.append_text(glyph, e.glyph);
-			ui.append(row, glyph);
-			ui.append_text(row, e.label);
+			let icon = Component::<A>::mount(e.icon, ui, row).root;
+			ui.set_attr(icon, "aria-hidden", "true");
+			let label = ui.create(Tag::Span);
+			ui.add_class(label, "mde-slash-l");
+			ui.append_text(label, e.label);
+			ui.append(row, label);
+			if !e.syntax.is_empty() {
+				let syntax = ui.create(Tag::Span);
+				ui.add_class(syntax, "sub");
+				ui.set_attr(syntax, "aria-hidden", "true");
+				ui.append_text(syntax, e.syntax);
+				ui.append(row, syntax);
+			}
 			ui.append(s.pop, row);
+			ui.on(row, EventKind::PointerEnter, move |app: &mut A, _ev| {
+				let _ = with(app, id, |ed, ui, _| ed.menus.slash_highlight(ui, row_k));
+			});
 			ui.on(row, EventKind::PointerDown, move |app: &mut A, ev| {
 				ev.prevent();
 				let did = with(app, id, |ed, ui, doc| {

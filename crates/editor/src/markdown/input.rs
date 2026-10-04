@@ -240,9 +240,10 @@ impl MarkdownEditor {
 		tx.at_ms = ui.now;
 		doc.apply(&tx);
 		self.show(ui, doc);
-		// The op placed the caret: a typed trailing space parses as hidden
-		// syntax until the next character, and snapping would put that
-		// character before it (the space would be lost).
+		// The op placed the caret: a space typed at a table cell's end (or
+		// before a heading's closing `#`s) parses as hidden padding until
+		// the next character, and snapping would put that character before
+		// it (the space would be lost).
 		self.sel = tx.after.primary();
 		self.picked.clear();
 		self.goal = None;

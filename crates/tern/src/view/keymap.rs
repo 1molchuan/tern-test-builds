@@ -51,9 +51,12 @@
 //! takes a PC chord of its own, after Windows Terminal, VS Code or kitty
 //! where they have one:
 //! Ctrl+, opens the preferences, Alt+Shift+arrows move a divider, F3 and
-//! Shift+F3 step through find matches. The editor's own chords keep ⌘ as Ctrl
-//! (Ctrl+F finds in a code view), and a default's ⌘ tap is Ctrl's (Carly is
-//! Ctrl twice). In `keybinds` there `ctrl` is the Ctrl key and
+//! Shift+F3 step through find matches, Ctrl+E switches a Markdown block
+//! between rendered and source (Obsidian's; Ctrl+Shift+E is the Files pane,
+//! as VS Code's Explorer). Kitty's Ctrl+Shift+V pastes in an editor or text
+//! field too, never running anything else there. The editor's own chords
+//! keep ⌘ as Ctrl (Ctrl+F finds in a code view), and a default's ⌘ tap is
+//! Ctrl's (Carly is Ctrl twice). In `keybinds` there `ctrl` is the Ctrl key and
 //! `cmd`/`super` the Windows or Super key, as menu accelerators name them:
 //! the example's `cmd+d` is Win+D.
 //!
@@ -631,7 +634,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+alt+down", "peek"),
 	("ctrl+alt+up", "mission_control"),
 	("pc:ctrl+shift+c", "copy"),
+	// Ctrl+Shift+V pastes where text is edited too (editors, fields), so a
+	// terminal's paste key never runs anything else there.
 	("pc:ctrl+shift+v", "paste"),
+	("pc:ctrl+shift+v", "edit.paste"),
 	("pc:ctrl+shift+s", "paste_selection"),
 	// In a git block ⌘F finds in the open diff or searches the graph.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -710,8 +716,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("apple:cmd+b", "toggle_sidebar"),
 	("pc:ctrl+alt+shift+\\", "toggle_sidebar"),
 	("alt+shift+cmd+s", "save_as"),
+	// ⌘E as a view's chord keeps ⌘ on Ctrl: Ctrl+E, Obsidian's reading view
+	// key (Ctrl+Shift+E shows the Files pane, as VS Code's Explorer).
 	("apple:cmd+e", "toggle_source"),
-	("pc:ctrl+shift+v", "toggle_source"),
+	("pc:ctrl+e", "toggle_source"),
 	("ctrl+g", "go_to_line"),
 	("alt+z", "toggle_wrap"),
 	("alt+f5", "next_change"),
@@ -2121,11 +2129,19 @@ mod tests {
 			Action::Code(CodeChord::FindStep(true)),
 			Action::Sqlite(SqliteChord::Browse(sqlite::browse::Key::FindPrevious)),
 		]);
-		// VS Code's Markdown preview key shows the source; terminals paste.
+		// Kitty's paste key pastes in terminals and where text is edited;
+		// Obsidian's reading view key shows a Markdown block's source.
 		assert_eq!(get("ctrl+shift+v"), [
 			Action::Run(Command::Paste),
-			Action::Run(Command::ToggleSource)
+			Action::Edit(EditCommand::Paste)
 		]);
+		assert_eq!(get("ctrl+e"), [
+			Action::Run(Command::ToggleSource),
+			Action::Code(CodeChord::UseSelection),
+			Action::Sqlite(SqliteChord::Sheet(crate::session::sqlite::Sheet::Cell)),
+		]);
+		let (apple, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &[]);
+		assert_eq!(apple.get(&keys("cmd+e")).first(), Some(&Action::Run(Command::ToggleSource)));
 		// Code views keep VS Code's line duplication and occurrence keys.
 		assert_eq!(get("alt+shift+up"), [
 			Action::Code(CodeChord::DuplicateLines(false)),
@@ -2344,31 +2360,5 @@ mod tests {
 		]);
 		assert_eq!(settings.keybinds.get("cmd+d>d"), Some(&one("split_right")));
 		assert!(Keymap::new(&settings, &[]).0.starts(&keys("cmd+d")));
-	}
-
-	#[test]
-	fn zz_probe_shifted_letters() {
-		let mut settings = user(&[
-			("ctrl+a", one("edit.select_all")),
-			("ctrl+left", one("text:\\x1bb")),
-			("ctrl+right", one("text:\\x1bf")),
-			("end", one("scroll_bottom_at_shell")),
-			("home", one("scroll_top_at_shell")),
-			("shift+enter", one("text:\\x1b\\r")),
-		]);
-		settings.keymap_prefix = "ctrl+b".into();
-		for keyboard in [Keyboard::Apple, Keyboard::Swapped] {
-			let (map, errors) = Keymap::on(keyboard, &settings, &[]);
-			eprintln!("{keyboard:?} errors {errors:?}");
-			for c in 'A'..='Z' {
-				let press = us_press(Key::Char(c), Modifiers { shift: true, ..Modifiers::default() });
-				for chord in Shortcut::pressed(&press) {
-					let got = map.get(&[chord.clone()]);
-					if !got.is_empty() || map.starts(&[chord.clone()]) {
-						eprintln!("{keyboard:?} {c} {chord} -> {got:?} starts={}", map.starts(&[chord.clone()]));
-					}
-				}
-			}
-		}
 	}
 }

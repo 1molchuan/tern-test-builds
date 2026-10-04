@@ -273,7 +273,7 @@ fn joined_opens(args: Vec<String>) -> Vec<String> {
 }
 
 /// The associations as indented lines: `scheme://` rows, file types with
-/// their extensions, then folders.
+/// their extensions, then folders and the terminal role.
 fn describe(associations: &Associations) -> String {
 	let mut lines = Vec::new();
 	for scheme in &associations.schemes {
@@ -290,11 +290,14 @@ fn describe(associations: &Associations) -> String {
 	if associations.folders {
 		lines.push(String::from("  folders"));
 	}
+	if associations.terminal {
+		lines.push(String::from("  terminal emulator"));
+	}
 	lines.join("\n")
 }
 
-/// `register` / `unregister`: the app's URL schemes, file types and folder
-/// action for the current user.
+/// `register` / `unregister`: the app's URL schemes, file types, folder
+/// action and terminal role for the current user.
 fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Usage> {
 	let verb = if register { "register" } else { "unregister" };
 	if !args.is_empty() {
@@ -302,9 +305,8 @@ fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Usage>
 	}
 	let app = stencil_platform::app_identity();
 	let associations = system::associations();
-	if associations.schemes.is_empty() && associations.file_types.is_empty() && !associations.folders
-	{
-		println!("{}: no URL schemes, file types or folders to {verb}", A::NAME);
+	if associations == &Associations::default() {
+		println!("{}: nothing to {verb}", A::NAME);
 		return Ok(ExitCode::SUCCESS);
 	}
 	let result = if register {

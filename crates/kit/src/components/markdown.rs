@@ -649,7 +649,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// thread.
 	fn render(&mut self, ui: &mut Ui<A>) {
 		ui.clear_children(self.root);
-		let opts = Options { skip_title: self.skip_title };
+		let opts = Options { skip_title: self.skip_title, ..Options::default() };
 		let built = if let Some(range) = self.window.clone() {
 			self.prepared.build(
 				ui,

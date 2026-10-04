@@ -32,9 +32,12 @@
 	height: 0;
 	pointer-events: none;
 }
+/* Prose keeps its spaces as written (no collapsing, none dropped at a line
+   end): every typed space moves the caret. */
 .mde-chunk {
 	display: block;
 	padding-bottom: 1px;
+	white-space: pre-wrap;
 	> :first-child {
 		margin-top: 0;
 	}
@@ -182,36 +185,66 @@
 	z-index: 5;
 	animation: popIn 0.22s var(--out);
 }
+/* The slash menu reads as a macOS menu: quiet section titles, bare line
+   icons, the Markdown a block is written with where a key equivalent
+   goes, and one solid accent row (white ink) that follows the keys and the
+   pointer. */
 .mde-slash {
-	width: 260px;
-	max-height: 320px;
+	width: 248px;
+	min-width: 0;
+	max-height: 360px;
+	padding: 5px;
 	overflow-y: auto;
 	scrollbar-width: thin;
+	.mi-sec {
+		padding: 9px 9px 3px;
+		font-size: 11px;
+		&:first-child {
+			padding-top: 4px;
+		}
+	}
 	.mi {
-		height: 32px;
-		gap: 10px;
+		height: 28px;
+		gap: 9px;
+		padding: 0 9px;
+		border-radius: 6px;
+		font-size: 13px;
 		cursor: default;
-		&.on {
-			background: rgb(from var(--accent) r g b/10%);
-			box-shadow: inset 2px 0 0 var(--accent);
+		&:hover {
+			background: none;
+		}
+		.ico {
+			width: 16px;
+			height: 16px;
+			flex: none;
+			color: var(--t2);
+		}
+		.sub {
+			font-size: 11.5px;
+			color: var(--t3);
+		}
+		&.on,
+		&.on:hover {
+			color: #fff;
+			background: var(--accent-fill);
+			.ico {
+				color: #fff;
+			}
+			.sub {
+				color: rgba(255, 255, 255, 0.75);
+			}
 		}
 	}
 }
-.mde-glyph {
-	width: 22px;
-	height: 22px;
-	flex: none;
-	display: grid;
-	place-items: center;
-	border-radius: 6px;
-	font: 600 11px/1 var(--mono);
-	color: var(--t2);
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
+.mde-slash-l {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .mde-slash-none {
-	padding: 8px 10px;
-	font-size: 12.5px;
+	padding: 6px 9px;
+	font-size: 13px;
 	color: var(--t3);
 }
 

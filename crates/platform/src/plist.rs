@@ -264,6 +264,7 @@ mod tests {
 				},
 			],
 			folders:    false,
+			terminal:   false,
 		};
 		let plist = info_plist(&app(), &associations, "example", "0.1.0", Some("Example"));
 		assert!(plist.contains("<key>CFBundleIconFile</key>\n\t<string>Example</string>"));

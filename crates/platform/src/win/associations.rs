@@ -928,6 +928,7 @@ mod tests {
 				schemes:    vec![UrlScheme { scheme: scheme.to_owned(), name: "x".to_owned() }],
 				file_types: Vec::new(),
 				folders:    false,
+				terminal:   false,
 			};
 			assert!(plan(&app(), &associations, Path::new(r"C:\k.exe")).is_err(), "{scheme}");
 		}
@@ -953,6 +954,7 @@ mod tests {
 				icon:       None,
 			}],
 			folders:    true,
+			terminal:   false,
 		};
 		let plan = plan(&app(), &associations, Path::new(r"C:\K\example.exe")).unwrap();
 		let value = |path: &str, name: &str| {

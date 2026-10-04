@@ -67,7 +67,12 @@ const MAX_DEPTH: usize = 32;
 pub struct Options {
 	/// Drop the first `#` heading when it is the first block (the doc view
 	/// shows the title separately).
-	pub skip_title: bool,
+	pub skip_title:      bool,
+	/// Keep the spaces and tabs ending a paragraph's or heading's lines as
+	/// text, as typed (CommonMark drops them; an editor draws them so a
+	/// typed space shows). Two or more before a line ending stay a hard
+	/// break.
+	pub trailing_spaces: bool,
 }
 
 /// A parsed markdown document, borrowing from its source.
@@ -342,7 +347,7 @@ pub enum Inline<'a> {
 )]
 pub fn parse<'a>(src: &'a str, opts: &Options) -> Document<'a> {
 	let _parse = tracing::trace_span!("markdown_parse", bytes = src.len()).entered();
-	block::parse(src, opts.skip_title, &Definitions::default(), None)
+	block::parse(src, *opts, &Definitions::default(), None)
 }
 
 /// Parses a chunk of a larger document ([`chunks`]).
@@ -356,7 +361,7 @@ pub fn parse<'a>(src: &'a str, opts: &Options) -> Document<'a> {
 )]
 pub fn parse_with<'a>(src: &'a str, opts: &Options, defs: &Definitions) -> Document<'a> {
 	let _parse = tracing::trace_span!("markdown_parse", bytes = src.len()).entered();
-	block::parse(src, opts.skip_title, defs, None)
+	block::parse(src, *opts, defs, None)
 }
 
 /// Prepares a read-only source window, retaining the full block/list/table
@@ -373,7 +378,7 @@ pub fn parse_visible<'a>(
 	defs: &Definitions,
 	window: std::ops::Range<usize>,
 ) -> Document<'a> {
-	block::parse_visible(src, opts.skip_title, defs, window)
+	block::parse_visible(src, *opts, defs, window)
 }
 
 /// [`parse_with`], also mapping the document to its source (see
@@ -389,7 +394,7 @@ pub fn parse_mapped<'a>(
 ) -> (Document<'a>, SourceMap) {
 	let _parse = tracing::trace_span!("markdown_parse", bytes = src.len()).entered();
 	let mut map = SourceMap::default();
-	let doc = block::parse(src, opts.skip_title, defs, Some(&mut map));
+	let doc = block::parse(src, *opts, defs, Some(&mut map));
 	(doc, map)
 }
 

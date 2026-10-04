@@ -1134,8 +1134,10 @@ impl Screen {
 		self.prompt_ready && self.at_prompt() && !self.command_running
 	}
 
-	/// Takes the pending answers to terminal queries.
-	pub(crate) fn take_replies(&mut self) -> Vec<u8> {
+	/// Takes the pending answers to terminal queries, TSP replies and errors
+	/// included: what a pty would write back to the program. Hosts without a
+	/// pty (headless renders) read them here.
+	pub fn take_replies(&mut self) -> Vec<u8> {
 		std::mem::take(&mut self.replies)
 	}
 

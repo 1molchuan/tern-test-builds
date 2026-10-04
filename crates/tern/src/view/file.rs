@@ -396,7 +396,8 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 ///
 /// An alternate handler ("Open With"), never the default, for text, source
 /// code, Markdown, images and SVG; folders get "Open in Tern"
-/// ([`open_files`]).
+/// ([`open_files`]); and a terminal emulator file managers can start in a
+/// folder (`crate::view::world::boot`'s launch directory).
 pub fn associations() -> stencil_window::Associations {
 	use stencil_window::{FileRole, FileType};
 	let kind = |name: &str, role: FileRole, extensions: &[&str], mime: &[&str]| FileType {
@@ -441,17 +442,21 @@ pub fn associations() -> stencil_window::Associations {
 			kind("Jupyter notebook", FileRole::Editor, &["ipynb"], &["application/x-ipynb+json"]),
 		],
 		folders:    true,
+		terminal:   true,
 	}
 }
 
-/// The system asked to open `paths` (Finder "Open With", the Dock icon,
-/// `--open-file`, a second launch): each file in a tab of its own, in its
-/// directory; a directory opens a tab there.
+/// The system asked to open `paths`: each file in a tab of its own, in its
+/// directory; a directory in a tab there.
+///
+/// Finder's "Open With", the Dock icon, `--open-file` and second launches
+/// ask. A directory a window launched for takes its fresh tab
+/// ([`Session::launch_in`](crate::session::Session::launch_in)).
 pub fn open_files(app: &mut Tern, paths: &[PathBuf]) {
 	for path in paths {
 		#[cfg(not(target_arch = "wasm32"))]
 		if path.is_dir() {
-			app.session.new_tab_in(path.clone());
+			app.session.launch_in(path.clone(), None);
 			continue;
 		}
 		open_from(app, Open::new(FileRef::local(path.clone()), Where::Tab), plugins::Origin::System);

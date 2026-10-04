@@ -31,6 +31,8 @@ const CORPUS: &[&str] = &[
 	"Text with trailing   \nspaces and `` ` `` ticks, `  padded  `, [a *b* c](</x y>)\n",
 	"<!--\n\ncomment with blank lines\n\n-->\n\nafter\n",
 	"para\n\n```\norphan fence\n\n# Heading\n\n| a | b |\n|---|---|\n",
+	"# Title  \n\nEnds \nsoft\t\nhard  \nlast  \n\n- item \n\n> quote \n\n## Closed ## \n\nSetext \
+	 \n===\n",
 ];
 
 /// Every fixture's source and options.
@@ -45,7 +47,10 @@ fn fixtures() -> Vec<(String, String, Options)> {
 		.map(|path| {
 			let fx: Value = serde_json::from_str(&fs::read_to_string(&path).expect("read fixture"))
 				.expect("fixture JSON");
-			let opts = Options { skip_title: fx["skipTitle"].as_bool().unwrap_or(false) };
+			let opts = Options {
+				skip_title: fx["skipTitle"].as_bool().unwrap_or(false),
+				..Options::default()
+			};
 			let name = path
 				.file_stem()
 				.and_then(|s| s.to_str())
@@ -56,8 +61,11 @@ fn fixtures() -> Vec<(String, String, Options)> {
 		.collect();
 	out.sort_by(|a, b| a.0.cmp(&b.0));
 	assert!(!out.is_empty(), "no fixtures");
+	// The editor's parse too: line-end spaces kept as text.
+	let spaces = Options { trailing_spaces: true, ..Options::default() };
 	for (i, src) in CORPUS.iter().enumerate() {
 		out.push((format!("corpus-{i}"), (*src).to_owned(), Options::default()));
+		out.push((format!("spaces-{i}"), (*src).to_owned(), spaces));
 	}
 	out
 }
@@ -382,7 +390,7 @@ fn chunked_parses_with_definitions_equal_a_whole_parse() {
 		assert_eq!(defs, merged, "{name}: definitions differ from the chunks' in order");
 		let mut chunked = Vec::new();
 		for (i, part) in parts.iter().enumerate() {
-			let o = Options { skip_title: opts.skip_title && i == 0 };
+			let o = Options { skip_title: opts.skip_title && i == 0, ..opts };
 			chunked.extend(parse_with(&src[part.clone()], &o, &defs).blocks);
 		}
 		if unnumbered(chunked) != unnumbered(parse(&src, &opts).blocks) {

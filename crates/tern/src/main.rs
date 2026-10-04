@@ -1,6 +1,8 @@
-//! `tern [DIR]`: the terminal, one tab starting in `DIR` (default: the
-//! current directory when a shell starts it, else home). On the generic
-//! runtime (`stencil_window::cli`):
+//! `tern [DIR]`: the terminal, with a tab in `DIR` beside the sessions the
+//! daemon keeps. Without `DIR` a fresh session starts in the current
+//! directory when a shell starts Tern, else home, and on Linux the folder a
+//! file manager starts it in counts as `DIR`. `tern -e COMMAND [ARGS…]` runs
+//! `COMMAND` in that tab. On the generic runtime (`stencil_window::cli`):
 //!
 //! - `tern --control EP [DIR]` also serves the automation endpoint (a socket
 //!   path or a TCP port; 0 = any, printed as

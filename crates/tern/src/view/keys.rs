@@ -139,7 +139,8 @@
 //! | keys | action |
 //! |---|---|
 //! | ⌘S / ⌥⇧⌘S | save / save as |
-//! | ⌘E | Markdown: rendered ↔ source; code: use the selection for find (the view's) |
+//! | ⌘E (PCs: Ctrl+E) | Markdown: rendered ↔ source; code: use the selection for find (the view's) |
+//! | PCs: Ctrl+Shift+V | paste (the editor's, as in a terminal) |
 //! | ⌃G | go to line (the location field with `:`) |
 //! | ⌥Z | wrap lines on or off (per kind, saved) |
 //! | ⌥F5 / ⇧⌥F5 | next / previous git change (Rendered Markdown; code views take them themselves) |
@@ -1005,6 +1006,86 @@ mod tests {
 			held.arm(&press, at);
 		}
 		assert_eq!(release(&map, &held, &KeyPress::new(CMD, NONE), 820.0, |_| true).0, None);
+	}
+
+	/// A US keyboard's press of letter `c` (lowercase) with `mods` as the host
+	/// reports them, typing the capital with ⇧.
+	fn letter(c: char, mods: Modifiers) -> KeyPress {
+		let (code, unshifted) = stencil_platform::us_physical(stencil_platform::Key::Char(c));
+		let key = Key::Char(if mods.shift { c.to_ascii_uppercase() } else { c });
+		KeyPress { key, mods, physical: stencil_ui::Physical { code, unshifted } }
+	}
+
+	/// `press` as a host delivers it to `app`: the key down, the character
+	/// it types when nothing took it and no ⌘ or ⌃ is held, the key up.
+	fn type_key(app: &mut Tern, press: &KeyPress) {
+		let KeyPress { key, mods, physical } = press.clone();
+		let down = InputEvent::KeyDown { key: key.clone(), mods, repeat: false, physical };
+		if !Ui::handle_input(app, |app: &mut Tern| &mut app.ui, down)
+			&& !mods.meta
+			&& !mods.ctrl
+			&& let Key::Char(c) = key
+		{
+			Ui::handle_input(app, |app: &mut Tern| &mut app.ui, InputEvent::Text(c.to_string()));
+		}
+		Ui::handle_input(app, |app: &mut Tern| &mut app.ui, InputEvent::KeyUp { key, mods, physical });
+		app.render();
+	}
+
+	/// On PC keyboards, and on a Mac with Ctrl and ⌘ swapped, kitty's paste
+	/// key pastes in a rendered Markdown block instead of showing its
+	/// source, Ctrl+E (⌘E as a view's chord) shows the source, and ⇧ with a
+	/// letter types the capital.
+	#[test]
+	fn ctrl_shift_v_pastes_in_rendered_markdown_and_ctrl_e_shows_the_source() {
+		use crate::view::file::{self, FileRef, Open, Where};
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("notes.md");
+		std::fs::write(&path, "# Notes\n\nSome text.\n").expect("write");
+		let mut settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			swap_ctrl_cmd: true,
+			..Default::default()
+		};
+		settings.files.markdown_rendered = true;
+		let keyboard = settings.keyboard();
+		assert!(keyboard.is_pc());
+		let session = crate::session::Session::new(settings, dir.path().to_path_buf(), true);
+		let mut app = Tern::new(session);
+		app.session.set_wake(std::sync::Arc::new(|| {}));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		let file = FileRef::local(dunce::canonicalize(&path).expect("the file"));
+		let block = file::open(&mut app, Open::new(file, Where::Default)).expect("a file block");
+		let mode = |app: &Tern| app.session.pane(block).and_then(|p| p.file()).map(|b| b.mode);
+		let start = std::time::Instant::now();
+		while file::load(&app, block) != Some(stencil_editor::Load::Ready)
+			|| app.stage.file(block).is_none()
+		{
+			assert!(start.elapsed().as_secs() < 20, "the file never loaded");
+			std::thread::sleep(std::time::Duration::from_millis(10));
+			app.poll();
+			app.render();
+		}
+		assert_eq!((file::focused(&app), mode(&app)), (Some(block), Some(Mode::Rendered)));
+		// The host reports the PC's Ctrl key as `meta`.
+		let ctrl = |mods: Modifiers| keyboard.physical(Modifiers { ctrl: true, ..mods });
+		let shift = mods(true, false, false, false);
+
+		let capital = letter('v', shift);
+		assert_eq!(resolve(&app, &capital), None);
+		type_key(&mut app, &capital);
+		assert_eq!(mode(&app), Some(Mode::Rendered));
+		assert!(file::text(&app, block).is_some_and(|t| t.contains('V')), "{:?}", file::text(&app, block));
+
+		let paste = letter('v', ctrl(shift));
+		assert_eq!(resolve(&app, &paste), Some(Resolved::Run(Action::Edit(EditCommand::Paste))));
+		type_key(&mut app, &paste);
+		assert_eq!(mode(&app), Some(Mode::Rendered));
+		assert_eq!(app.paste, Some(crate::view::Paste::Text));
+
+		type_key(&mut app, &letter('e', ctrl(NONE)));
+		assert_eq!(mode(&app), Some(Mode::Source));
 	}
 
 	#[test]

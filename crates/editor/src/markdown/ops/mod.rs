@@ -34,6 +34,11 @@ use stencil_textbuf::{ChangeSet, EditKind, Selection, Selections, Transaction};
 
 use self::inline::{Inline, Kind, Link, NONE, Piece};
 
+/// How the editor parses: as CommonMark, but keeping the spaces that end a
+/// paragraph's or heading's lines as text, so the view draws every typed
+/// space (the caret moves) and the ops see them as content.
+pub const PARSE: Options = Options { skip_title: false, trailing_spaces: true };
+
 /// The document's own conventions, which new syntax follows (plan §4.7.1:
 /// "marker choice follows the document").
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -524,8 +529,103 @@ pub fn hollow_at(ctx: &Ctx, at: usize) -> Option<u32> {
 	})
 }
 
-/// The caret stops outside every leaf, in order (local offsets): gaps and
-/// hollow blocks.
+/// The empty lines inside list items, quotes and callouts that hold a
+/// caret, in order: (local caret stop, the list item, quote or callout
+/// whose line it is).
+///
+/// No block draws such a line, and [`is_gap`] and [`is_hollow`] see only
+/// the top level and blocks holding nothing:
+/// - a list item's marker line above the blocks it holds (`- ` over a
+///   nested list: what ⏎ at the end of an item with children leaves, or
+///   deleting such an item's text);
+/// - an empty line of a quote, callout or list item between empty lines
+///   or at its edge (an empty paragraph, which ⏎ at the end of a quoted or
+///   continued paragraph leaves); one empty line alone separates blocks.
+///   A list item's own span ends at its last block, so its empty lines
+///   after that are its list's, indented to the item's content.
+///
+/// The stop is the line's end, after its prefix (`> `, the indent, the
+/// marker and task box).
+pub fn empty_lines(ctx: &Ctx) -> Vec<(usize, u32)> {
+	let src = ctx.src;
+	let n = u32::try_from(ctx.map.blocks.len()).expect("blocks fit u32");
+	let mut out = Vec::new();
+	for b in 0..n {
+		let block = ctx.block(b);
+		let (item, list) = match block.kind {
+			BlockKind::ListItem { .. } => (true, false),
+			BlockKind::List { .. } => (false, true),
+			BlockKind::Quote | BlockKind::Callout => (false, false),
+			_ => continue,
+		};
+		let end = ix(block.span.end);
+		let kids: Vec<u32> = (b + 1..n)
+			.take_while(|&k| ix(ctx.block(k).span.start) <= end)
+			.filter(|&k| ctx.block(k).parent == b)
+			.collect();
+		let Some(&first_kid) = kids.first() else {
+			// Hollow: its marker line is its stop ([`hollow_stop`]).
+			continue;
+		};
+		let first = line_start(src, ix(block.span.start));
+		if item && line_start(src, ix(ctx.block(first_kid).span.start)) > first {
+			out.push((line_end(src, first), b));
+		}
+		// The block's lines: (start, end, holds nothing but its prefix).
+		let mut lines = Vec::new();
+		let mut ls = first;
+		loop {
+			let le = line_end(src, ls);
+			let touched = kids.iter().any(|&k| {
+				let s = &ctx.block(k).span;
+				ix(s.start) <= le && ix(s.end) >= ls
+			});
+			let blank = src[ls..le]
+				.trim_matches(|c: char| c == '>' || c.is_whitespace())
+				.is_empty();
+			lines.push((ls, le, !touched && blank));
+			let next = next_line(src, ls);
+			if le >= end || next >= src.len() {
+				break;
+			}
+			ls = next;
+		}
+		for (k, &(ls, le, empty)) in lines.iter().enumerate() {
+			let prev = k == 0 || lines[k - 1].2;
+			let next = k + 1 == lines.len() || lines[k + 1].2;
+			if !(empty && prev && next) {
+				continue;
+			}
+			if !list {
+				out.push((le, b));
+				continue;
+			}
+			// Between a list's items: the item above's, when indented to its
+			// content (less is the list's own separator).
+			let owner = kids
+				.iter()
+				.rev()
+				.find(|&&k| ix(ctx.block(k).span.end) < ls)
+				.copied();
+			let content = owner.and_then(|o| {
+				let kid = o + 1;
+				(ix(kid) < ctx.map.blocks.len() && ctx.block(kid).parent == o)
+					.then(|| ctx.cont_prefix(kid).len())
+			});
+			if let (Some(owner), Some(col)) = (owner, content)
+				&& le - ls >= col
+			{
+				out.push((le, owner));
+			}
+		}
+	}
+	out.sort_unstable();
+	out
+}
+
+/// The caret stops outside every leaf, in order (local offsets): gaps,
+/// hollow blocks and the empty lines inside lists and quotes
+/// ([`empty_lines`]).
 pub fn empty_stops(ctx: &Ctx) -> Vec<usize> {
 	let mut out = gaps(ctx);
 	out.extend(
@@ -533,13 +633,16 @@ pub fn empty_stops(ctx: &Ctx) -> Vec<usize> {
 			.filter(|&b| is_hollow(ctx, b))
 			.map(|b| hollow_stop(ctx, b)),
 	);
+	out.extend(empty_lines(ctx).into_iter().map(|(at, _)| at));
 	out.sort_unstable();
 	out
 }
 
 /// Whether local `at` is a caret stop outside every leaf ([`empty_stops`]).
 pub fn is_empty_stop(ctx: &Ctx, at: usize) -> bool {
-	is_gap(ctx, at) || hollow_at(ctx, at).is_some_and(|b| hollow_stop(ctx, b) == at)
+	is_gap(ctx, at)
+		|| hollow_at(ctx, at).is_some_and(|b| hollow_stop(ctx, b) == at)
+		|| empty_lines(ctx).iter().any(|&(stop, _)| stop == at)
 }
 
 /// The gaps of the region, in order (local offsets).
@@ -775,7 +878,7 @@ fn redrawn(ctx: &Ctx, leaf: u32, edit: &LocalEdit) -> Option<Vec<(char, u8)>> {
 	text.push_str(&ctx.src[lines.start..edit.0.start]);
 	text.push_str(&edit.1);
 	text.push_str(&ctx.src[edit.0.end..lines.end]);
-	let (_, map) = stencil_markdown::parse_mapped(&text, &Options::default(), ctx.defs);
+	let (_, map) = stencil_markdown::parse_mapped(&text, &PARSE, ctx.defs);
 	let mut out = Vec::new();
 	for k in 0..u32::try_from(map.blocks.len()).expect("blocks fit u32") {
 		if !map.blocks[ix(k)].kind.is_leaf() {

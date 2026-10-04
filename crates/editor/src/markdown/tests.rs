@@ -295,35 +295,28 @@ fn spaces_typed_at_a_heading_end_stay() {
 }
 
 #[test]
-fn zz_probe_spaces() {
-	let cases: &[(&str, &str)] = &[
-		("First paragraph.\n", "First paragraph."),
-		("First paragraph.\n", "First"),
-		("# Title\n", "# Title"),
-		("- item one\n", "- item one"),
-		("> quoted\n", "> quoted"),
-		("| a | b |\n| --- | --- |\n| cell | x |\n", "| cell"),
-		("Some **bold** text\n", "Some **bold**"),
-	];
-	for &(text, after) in cases {
+fn every_typed_space_moves_the_caret() {
+	let text = "First paragraph.\n";
+	// At the paragraph's end, then a double space mid-line.
+	for at in [text.find('\n').expect("a line end"), "First".len()] {
 		let mut app = app(text);
 		frame(&mut app, 0.0);
 		let ed = app.ed.as_mut().expect("mounted");
-		let at = text.find(after).unwrap() + after.len();
 		ed.sel = Selection::caret(at);
+		let mut x = ed.caret_rect(&mut app.ui, at).expect("a caret rect").x;
 		let mut now = 16.0;
-		let mut xs = Vec::new();
-		let ed = app.ed.as_mut().expect("mounted");
-		xs.push(ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.x));
-		for ch in [" ", " ", "x", " "] {
+		for k in 1..=3 {
 			let ed = app.ed.as_mut().expect("mounted");
-			ed.type_text(&mut app.ui, &mut app.doc, ch);
+			let did = ed.type_text(&mut app.ui, &mut app.doc, " ");
+			assert!(matches!(did, Did::Edited(_)), "typing a space edits");
 			frame(&mut app, now);
 			now += 16.0;
 			let ed = app.ed.as_mut().expect("mounted");
-			xs.push(ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.x));
+			assert_eq!(ed.sel.head, at + k, "the caret is after the typed spaces");
+			let moved = ed.caret_rect(&mut app.ui, ed.sel.head).expect("a caret rect").x;
+			assert!(moved > x + 1.0, "space {k} at {at} moves the caret right: {x} then {moved}");
+			x = moved;
 		}
-		eprintln!("{after:?}: {xs:?} -> {:?}", &*app.doc.text.text(0..app.doc.text.len()));
 	}
 }
 
@@ -445,72 +438,56 @@ fn goto_lands_on_a_visible_stop_anywhere() {
 }
 
 #[test]
-fn zz_probe_enter() {
-	let long = corpus(200 << 10);
-	let short = corpus(4 << 10);
-	let cases: &[(&str, &str)] = &[
-		("para end", "Paragraph 1801 with **bold**, *emphasis*, `code`, a [link](https://example.com/1801) and more words to wrap across the column width."),
-		("mid para", "Paragraph 1801 with **bold**"),
-		("list end", "- item two with ~~strike~~"),
-		("heading end", "## Section 1800"),
-		("quote end", "for two lines."),
-		("ordered end", "3. third"),
-		("table", "| a1804 "),
-		("math", "escape \\* here."),
-	];
-	for (label, text) in [("long", &long), ("short", &short)] {
-		for &(name, needle) in cases {
-			let needle = if label == "short" {
-				needle.replace("1801", "10").replace("1800", "9").replace("1804", "13")
-			} else {
-				needle.to_owned()
-			};
-			let Some(pos) = text.find(&needle) else {
-				eprintln!("{label} {name}: not found");
-				continue;
-			};
-			let at = pos + needle.len();
-			let mut app = app(text);
-			frame(&mut app, 0.0);
-			let root = app.ed.as_ref().unwrap().root();
-			let ed = app.ed.as_mut().expect("mounted");
-			ed.goto(&mut app.ui, &app.doc, at);
-			let mut now = 16.0;
-			for _ in 0..3 {
-				frame(&mut app, now);
-				now += 16.0;
-			}
-			let view = app.ui.rect(root);
-			let ed = app.ed.as_mut().expect("mounted");
-			let s0 = app.ui.node(root).scroll[1];
-			let c0 = ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.y - view.y);
-			for k in 0..2 {
-				let ed = app.ed.as_mut().expect("mounted");
-				let did = ed.edit(&mut app.ui, &mut app.doc, super::ops::block::split);
-				let s1 = app.ui.node(root).scroll[1];
-				let c1 = ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.y - view.y);
-				let mut trace = Vec::new();
-				for _ in 0..5 {
-					frame(&mut app, now);
-					now += 16.0;
-					let ed = app.ed.as_mut().expect("mounted");
-					let s = app.ui.node(root).scroll[1];
-					let c = ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.y - view.y);
-					let o = ed.overlay.borrow().caret.map(|r| r.y + app.ui.rect(ed.col).y - view.y);
-					trace.push((s, c, o));
-				}
-				eprintln!(
-					"{label} {name} enter#{k} ok={} s0={s0} c0={c0:?} commit: s={s1} c={c1:?} frames: {trace:?}",
-					matches!(did, Did::Edited(_))
-				);
-			}
-			let ed = app.ed.as_mut().expect("mounted");
-			ed.type_text(&mut app.ui, &mut app.doc, "x");
-			frame(&mut app, now);
-			let ed = app.ed.as_mut().expect("mounted");
-			let s = app.ui.node(root).scroll[1];
-			let c = ed.caret_rect(&mut app.ui, ed.sel.head).map(|r| r.y - view.y);
-			eprintln!("{label} {name} typed: s={s} c={c:?}");
-		}
+fn enter_above_a_tall_block_keeps_the_caret_on_the_new_line() {
+	// ⏎ at the end of a list item holding 200 nested items, or of a quote's
+	// paragraph with 200 more lines after it, leaves the caret on an empty
+	// line inside the item or quote. It shows there and the view stays (it
+	// showed no caret and scrolled to the block's far end, then typing
+	// snapped back).
+	let mut nested = String::from("Intro\n\n- Parent item\n");
+	let mut quote = String::from("Intro\n\n> Quoted paragraph\n");
+	for k in 0..200 {
+		let _ = writeln!(nested, "  - child {k}");
+		let _ = writeln!(quote, ">\n> quoted line {k}");
+	}
+	nested.push_str("\nOutro\n");
+	quote.push_str("\nOutro\n");
+	for (text, end) in [(nested, "- Parent item"), (quote, "> Quoted paragraph")] {
+		let mut app = app(&text);
+		frame(&mut app, 0.0);
+		let ed = app.ed.as_mut().expect("mounted");
+		let root = ed.root();
+		let at = text.find(end).expect("the block") + end.len();
+		ed.sel = Selection::caret(at);
+		let line = ed.caret_rect(&mut app.ui, at).expect("a caret at the line's end");
+		let scroll = app.ui.node(root).scroll[1];
+		let did = ed.edit(&mut app.ui, &mut app.doc, super::ops::block::split);
+		assert!(matches!(did, Did::Edited(_)), "{end:?}: ⏎ edits");
+		frame(&mut app, 16.0);
+		let ed = app.ed.as_mut().expect("mounted");
+		assert_eq!(app.ui.node(root).scroll[1], scroll, "{end:?}: the view stays");
+		let caret = ed
+			.caret_rect(&mut app.ui, ed.sel.head)
+			.unwrap_or_else(|| panic!("{end:?}: the caret has a place"));
+		let below = caret.y - line.y;
+		assert!(
+			below > line.h * 0.5 && below < line.h * 2.5,
+			"{end:?}: the caret is on the next line ({below} px below)"
+		);
+		let col = app.ui.rect(ed.col);
+		let painted = ed.overlay.borrow().caret.map(|c| c.y + col.y);
+		assert!(
+			painted.is_some_and(|y| (y - caret.y).abs() < 0.5),
+			"{end:?}: the caret is painted there ({painted:?}, not {})",
+			caret.y
+		);
+		// Typing lands on that line, the view still.
+		let did = ed.type_text(&mut app.ui, &mut app.doc, "x");
+		assert!(matches!(did, Did::Edited(_)), "{end:?}: typing edits");
+		frame(&mut app, 32.0);
+		let ed = app.ed.as_mut().expect("mounted");
+		assert_eq!(app.ui.node(root).scroll[1], scroll, "{end:?}: the view stays as it types");
+		let typed = ed.caret_rect(&mut app.ui, ed.sel.head).expect("the caret");
+		assert!((typed.y - caret.y).abs() < 1.0, "{end:?}: the text went on the new line");
 	}
 }

@@ -120,7 +120,7 @@
 use std::{
 	fmt,
 	io::IsTerminal as _,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	time::{Duration, Instant},
 };
 
@@ -864,10 +864,16 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	commands:    &[
 		(
 			"tern [DIR]",
-			"open a window, its terminal in DIR (also --dir DIR; default: the current directory \
-			 from a shell, else home)",
+			"open a window with a tab in DIR, beside the sessions the daemon keeps (also --dir DIR, \
+			 which only a fresh session starts in; default: the current directory from a shell or, \
+			 on Linux, a file manager, else home)",
 		),
 		("tern FILE[:LINE[:COL]]", "open a window in FILE's directory, FILE in a tab"),
+		(
+			"tern -e COMMAND [ARGS...]",
+			"open a window with a tab running COMMAND in the current directory (first argument \
+			 only: how desktops start a terminal for a command)",
+		),
 		(
 			"tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]...",
 			"show files in file blocks beside the block it runs in, starting Tern when none runs; \
@@ -1087,6 +1093,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	world = World,
 	window = super::window::options,
 	help = HELP,
+	argv = exec_argv,
 	value_flags = ["--dir"],
 	default_shots = ["single", "split", "palette", "find", "tabs"],
 	appearances = [false, true],
@@ -1157,10 +1164,15 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let mut target = None;
 	// `tern FILE[:LINE[:COL]]`: its directory, then the file in a tab.
 	let mut file: Option<(PathBuf, Option<u32>, Option<u32>)> = None;
+	// `tern -e COMMAND…` ([`exec_argv`]): the launch's tab runs it.
+	let mut command = None;
 	let mut it = args.iter();
 	while let Some(arg) = it.next() {
 		match arg.as_str() {
 			"--dir" => dir = Some(PathBuf::from(it.next().ok_or("--dir needs a value")?)),
+			flag if let Some(line) = flag.strip_prefix(EXEC_FLAG) => {
+				command = Some(line.to_owned());
+			},
 			flag if flag.starts_with('-') => {},
 			path => {
 				if target.is_none() {
@@ -1180,7 +1192,14 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 			},
 		}
 	}
-	let dir = target.or(dir).unwrap_or_else(|| launch_dir(headless));
+	// A directory argument asks for a tab there, unlike `--dir` (where a
+	// shell's `tern open` or Windows' console launcher starts a fresh
+	// session) and `tern FILE`, whose file opens in a tab of its own.
+	let (dir, asked) = match (target, dir) {
+		(Some(target), _) => (target, file.is_none()),
+		(None, Some(dir)) => (dir, false),
+		(None, None) => launch_dir(headless),
+	};
 	let dir = dunce::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	// Where this Tern is installed, before an update could rename it.
 	#[cfg(not(target_os = "ios"))]
@@ -1207,7 +1226,11 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if headless {
 		stencil_screen::source::force_synthetic();
 	}
-	let mut session = Session::new(settings, dir, headless);
+	let mut session = Session::new(settings, dir.clone(), headless);
+	// Before the daemon's kept sessions replace the fresh tab.
+	if asked || command.is_some() {
+		session.launch_in(dir, command);
+	}
 	// Windows keep their programs in the session daemon; headless runs
 	// never touch it. iOS runs none: its panes are remote hosts'. While
 	// the move is offered it waits for the answer (no daemon from the
@@ -1274,16 +1297,55 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	Ok(app)
 }
 
-/// Where a window opened without a directory starts: the current directory
-/// when a shell started Tern (its standard input a terminal; on Windows
-/// `tern.com` hands the console's directory down as `--dir`) or the run is
-/// headless, else home. The Dock, Finder, the Start menu and desktop
-/// launchers start apps in `/`, `System32` or the app's own folder.
-fn launch_dir(headless: bool) -> PathBuf {
-	(headless || std::io::stdin().is_terminal())
-		.then(|| std::env::current_dir().ok())
-		.flatten()
-		.unwrap_or_else(crate::session::home_dir)
+/// The window flag `tern -e COMMAND…` becomes ([`exec_argv`]): `--exec=`
+/// and the command line.
+const EXEC_FLAG: &str = "--exec=";
+
+/// `tern -e COMMAND [ARGS…]` as one [`EXEC_FLAG`] argument, the command line
+/// [`crate::browse::command_line`] makes of the words (one word is a line
+/// as it is). The runtime's option parsing would otherwise mix the
+/// command's own arguments into Tern's. Only a leading `-e` counts, as
+/// desktops start terminals (`X-TerminalArgExec`, KDE's and XFCE's
+/// terminal launchers); anywhere else it is an ordinary argument.
+fn exec_argv(args: Vec<String>) -> Vec<String> {
+	match args.split_first() {
+		Some((flag, words)) if flag == "-e" && !words.is_empty() => {
+			let line = crate::browse::command_line(words).unwrap_or_default();
+			vec![format!("{EXEC_FLAG}{line}")]
+		},
+		_ => args,
+	}
+}
+
+/// Where a window opened without a directory starts, and whether the
+/// launch asked for it ([`Session::launch_in`]).
+///
+/// A shell's current directory (its standard input a terminal; on Windows
+/// `tern.com` hands the console's down as `--dir`) and a headless run's
+/// start a fresh session. On Linux a file manager's "Open Terminal Here"
+/// (Dolphin, Nemo, Thunar, `xdg-terminal-exec`) starts Tern in the folder
+/// without a terminal: any directory but `/` and home ([`file_manager_dir`])
+/// asks for a tab there. Else home: the Dock, Finder, the Start menu and
+/// desktop launchers start apps in `/`, home, `System32` or the app's own
+/// folder.
+fn launch_dir(headless: bool) -> (PathBuf, bool) {
+	let cwd = std::env::current_dir().ok();
+	let home = crate::session::home_dir();
+	if headless || std::io::stdin().is_terminal() {
+		return (cwd.unwrap_or(home), false);
+	}
+	match cwd.filter(|cwd| cfg!(target_os = "linux") && file_manager_dir(cwd, &home)) {
+		Some(cwd) => (cwd, true),
+		None => (home, false),
+	}
+}
+
+/// Whether `cwd` (canonical, as the current directory is) is a folder a
+/// file manager started Tern in rather than where a desktop launcher
+/// starts apps: neither `/` nor `home` (compared canonical: home may be a
+/// link, as `/home` to `/var/home` on Fedora's atomic desktops).
+fn file_manager_dir(cwd: &Path, home: &Path) -> bool {
+	cwd.parent().is_some() && dunce::canonicalize(home).map_or(true, |home| home != cwd)
 }
 
 /// Environment variable naming an OpenSSH private key file the iOS app takes as
@@ -1467,5 +1529,41 @@ impl Tern {
 			state["carly"] = super::carly::state(self);
 		}
 		state
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn strings(words: &[&str]) -> Vec<String> {
+		words.iter().map(|w| (*w).to_owned()).collect()
+	}
+
+	#[test]
+	fn a_leading_e_takes_the_rest_as_one_command_line() {
+		assert_eq!(exec_argv(strings(&["-e", "htop", "-d", "5"])), ["--exec=htop -d 5"]);
+		// One word is a command line already (XFCE's `-e "%s"`).
+		assert_eq!(exec_argv(strings(&["-e", "vim 'a b'"])), ["--exec=vim 'a b'"]);
+		assert_eq!(exec_argv(strings(&["-e", "less", "a b"])), ["--exec=less 'a b'"]);
+		for untouched in [&["-e"][..], &["~/src", "-e", "ls"], &["shot", "-e"]] {
+			assert_eq!(exec_argv(strings(untouched)), strings(untouched));
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn only_a_folder_that_is_neither_root_nor_home_is_a_file_managers() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let home = tmp.path().join("home");
+		let project = home.join("project");
+		std::fs::create_dir_all(&project).expect("dirs");
+		let home = dunce::canonicalize(&home).expect("home");
+		let link = tmp.path().join("linked-home");
+		std::os::unix::fs::symlink(&home, &link).expect("link");
+		assert!(file_manager_dir(&home.join("project"), &home));
+		assert!(!file_manager_dir(&home, &home));
+		assert!(!file_manager_dir(&home, &link), "a home reached through a link");
+		assert!(!file_manager_dir(Path::new("/"), &home));
 	}
 }

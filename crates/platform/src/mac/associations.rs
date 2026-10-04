@@ -786,6 +786,7 @@ mod tests {
 				},
 			],
 			folders:    true,
+			terminal:   false,
 		};
 		let strings = |items: &[&str]| {
 			items

@@ -2496,6 +2496,7 @@ mod tests {
 			}],
 			file_types: Vec::new(),
 			folders:    false,
+			terminal:   false,
 		});
 		let mut session = launcher(&[]);
 		session.control("click .register").0.expect("registers");

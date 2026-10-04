@@ -24,22 +24,24 @@ use crate::{
 	math, tag,
 };
 
-/// Parses a leaf's inline content.
-pub fn parse<'a>(content: &Content<'a>, refs: &Refs<'a, '_>) -> Vec<Inline<'a>> {
-	let mut scanner = Scanner::new(content, refs, false);
+/// Parses a leaf's inline content (`spaces`: keeping the spaces and tabs
+/// before a soft break as text).
+pub fn parse<'a>(content: &Content<'a>, refs: &Refs<'a, '_>, spaces: bool) -> Vec<Inline<'a>> {
+	let mut scanner = Scanner::new(content, refs, false, spaces);
 	scanner.scan();
 	scanner.process_emphasis(0);
 	scanner.build(None)
 }
 
-/// Parses a leaf's inline content, appending its runs (in text coordinates,
-/// sorted) to `runs`.
+/// [`parse`], appending the content's runs (in text coordinates, sorted) to
+/// `runs`.
 pub fn parse_mapped<'a>(
 	content: &Content<'a>,
 	refs: &Refs<'a, '_>,
+	spaces: bool,
 	runs: &mut TextRuns,
 ) -> Vec<Inline<'a>> {
-	let mut scanner = Scanner::new(content, refs, true);
+	let mut scanner = Scanner::new(content, refs, true, spaces);
 	scanner.scan();
 	scanner.process_emphasis(0);
 	scanner.build(Some(runs))
@@ -349,6 +351,8 @@ struct Scanner<'s, 'a> {
 	ticks:    Ticks,
 	/// Terminator cache.
 	last:     Last,
+	/// Whether spaces and tabs before a soft break stay text.
+	spaces:   bool,
 }
 
 /// Offset of the last occurrence of each far-reaching terminator, found on
@@ -377,8 +381,9 @@ fn occurs_from(cell: &OnceCell<Option<usize>>, s: &str, needle: &str, from: usiz
 }
 
 impl<'s, 'a> Scanner<'s, 'a> {
-	/// A scanner over `content`, recording hints when `mapped`.
-	fn new(content: &'s Content<'a>, refs: &'s Refs<'a, 's>, mapped: bool) -> Self {
+	/// A scanner over `content`, recording hints when `mapped`, keeping the
+	/// spaces before soft breaks when `spaces`.
+	fn new(content: &'s Content<'a>, refs: &'s Refs<'a, 's>, mapped: bool, spaces: bool) -> Self {
 		Self {
 			content,
 			s: content.as_str(),
@@ -391,6 +396,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 			pending: 0,
 			ticks: Ticks::default(),
 			last: Last::default(),
+			spaces,
 		}
 	}
 
@@ -462,7 +468,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 	fn newline(&mut self, pos: usize) -> usize {
 		let b = self.s.as_bytes();
 		let hard = pos >= 2 && b[pos - 1] == b' ' && b[pos - 2] == b' ';
-		self.flush(pos, true);
+		self.flush(pos, hard || !self.spaces);
 		if hard {
 			let mut spaces = pos;
 			while spaces > self.pending && matches!(b[spaces - 1], b' ' | b'\t') {
