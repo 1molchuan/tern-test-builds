@@ -21,7 +21,8 @@
 //!
 //! Collapse is view state the user owns locally (the `toggle` action): a click
 //! on the head (or "N more lines") flips it at once, remembered by the node's
-//! `key` so it survives rebuilds with new ids, and the program hears a
+//! sibling-scoped `key` so it survives rebuilds under the same parent with
+//! new ids, and the program hears a
 //! `toggle` event. A later `collapsed` prop from the program wins again.
 
 use stencil_icons::Icon;
@@ -33,7 +34,7 @@ use crate::{
 	kinds::chips,
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{Cx, FitWhen, LocalKey, Mounted, Pass, State, local_key},
 };
 
 /// Lines a collapsed card shows for `preview:"auto"`.
@@ -60,8 +61,8 @@ struct Fold {
 	more:        Option<NodeId>,
 	/// Hidden line count last drawn in the affordance.
 	more_at:     Option<usize>,
-	/// The node's `key` (local collapse survives rebuilds under it).
-	key:         Option<String>,
+	/// The node's sibling-scoped local-state identity.
+	key:         LocalKey<'static>,
 	/// Whether the head toggles.
 	collapsible: bool,
 	/// Whether it is collapsed now.
@@ -79,8 +80,8 @@ struct Fold {
 
 /// A local collapse flip ([`toggle`]).
 pub struct Toggle {
-	/// The node's `key`.
-	pub key:       Option<String>,
+	/// The node's sibling-scoped local-state identity.
+	pub key:       LocalKey<'static>,
 	/// The new state.
 	pub collapsed: bool,
 }
@@ -176,16 +177,14 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		let ui = &mut *cx.ui;
 		let el = m.el;
 		let s = m.state::<Fold>();
-		s.key = p.str("key").map(str::to_owned);
+		s.key = local_key(node).into_owned();
 		s.collapsible = p.flag("collapsible");
 		let prop = p.bool("collapsed");
 		if prop != s.prop {
 			s.prop = prop;
 			if !pass.first {
 				// The program set it: its word wins over a local toggle.
-				cx.st
-					.collapsed
-					.remove(s.key.as_deref().unwrap_or_else(|| node.id()));
+				cx.st.collapsed.remove(&s.key);
 			}
 		}
 		// Sections have no preview clamp: collapsed, their body always hides.

@@ -8,11 +8,11 @@
 //!
 //! The block shows `native` when there is one, else `raw`. Which one is a
 //! view-local choice (Native/Raw) remembered in [`State::raw`] by the node's
-//! `key` (or id): no program listens to a finished command, so nothing here
-//! sends events. Only the shown child is mounted; switching redraws the block
-//! ([`State::redraw`]) and mounts the other. Copy copies the raw output as
-//! plain text through the `copy` action (the view resolves it with
-//! `Surface::block_text`).
+//! sibling-scoped `key` (else id): no program listens to a finished command,
+//! so nothing here sends events. Only the shown child is mounted; switching
+//! redraws the block ([`State::redraw`]) and mounts the other. Copy copies the
+//! raw output as plain text through the `copy` action (the view resolves it
+//! with `Surface::block_text`).
 //!
 //! The block spans the pane from the prompt's left edge like the grid's
 //! rows (its surface takes no chat skin, see `Env::chat`). The chrome stays
@@ -38,7 +38,7 @@ use crate::{
 	icons,
 	kinds::chips,
 	props::Props,
-	view::{self, Cx, Mounted, Pass, State},
+	view::{self, Cx, LocalKey, Mounted, Pass, State, local_key},
 };
 
 /// Id of the child holding the captured output.
@@ -112,8 +112,8 @@ struct Block {
 	exit:   Option<NodeId>,
 	/// The duration.
 	took:   Option<NodeId>,
-	/// Where the local choice is remembered: the node's `key`, else its id.
-	key:    String,
+	/// Where the local choice is remembered: sibling-scoped `key`, else id.
+	key:    LocalKey<'static>,
 	/// The icon shown.
 	shown:  Option<Icon>,
 	/// Whether a native view exists and the raw output shows, as drawn.
@@ -136,14 +136,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			.find(|id| doc.get(id).is_some_and(|n| n.kind() == Kind::Ansi))
 	});
 	let native = kids.iter().copied().find(|id| Some(*id) != raw);
-	let key = p.str("key").unwrap_or_else(|| node.id()).to_owned();
+	let key = local_key(node);
 	let show_raw = native.is_none() || cx.st.raw.get(&key).copied().unwrap_or(false);
 	if pass.props {
 		chrome(cx.ui, m, p);
 	}
 	let el = m.el;
 	let b = m.state::<Block>();
-	b.key = key;
+	b.key = key.into_owned();
 	let drawn = (native.is_some(), show_raw);
 	if b.drawn != Some(drawn) {
 		b.drawn = Some(drawn);

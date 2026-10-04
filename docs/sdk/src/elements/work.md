@@ -110,7 +110,10 @@ color), so `"+8 −1"` reads like a diff stat.
 
 **Collapse.** `collapsible: true` makes the head a button (Enter or Space flips it;
 a plain click flips it, a ⌘-click doesn't). The state is local and remembered by
-`key` (else id), like a card's. `collapsed` sets the initial state; changing the
+`key` among the node's siblings (else by id), like a card's, not surface-wide.
+Deleting and adding a node with a new id and the same key under the same parent
+preserves the fold; the same key under another parent has independent state.
+`collapsed` sets the initial state; changing the
 prop later resets the remembered state to it. While collapsed:
 
 - with `preview: { lines = N }` the body is clamped to its first N lines under a
@@ -178,7 +181,7 @@ the button. A click runs `id` as an action on the tool node: the built-ins
 | `collapsed` | boolean | none | Initial collapse state (only with `collapsible`). |
 | `preview` | `{ lines = N }` \| `{ tail = N }` | none | Clamp of the collapsed body. |
 | `tools` | array of `{ id, label?, keys? }` | `[]` | Hover action buttons. |
-| `key` | string | node id | Where the collapse state is remembered. |
+| `key` | string | node id | Identity among siblings; collapse is remembered by this key under the same parent. |
 
 **Children:** drawn in order in `.sf-tool-body` (any kinds). Nested `card` and
 `tool` children draw unframed.
@@ -307,7 +310,7 @@ set, it shows the tool's icon (same table as [`tool`](#tool)), its name, its int
 `tool.age`. The line hides when empty.
 
 **Collapse.** As with `tool`: `collapsible` makes the row a button (click,
-Enter, Space; ⌘-click doesn't flip), the state is local and keyed by `key` or id,
+Enter, Space; ⌘-click doesn't flip), the state is local and keyed by `key` among siblings (else by id),
 `collapsed` sets it, and `.collapsed` hides the children.
 
 **Depth.** `depth` (0–6) sets `--sf-depth` on the node; the sheet indents the row
@@ -354,7 +357,7 @@ ui.node("col", { gap = "xs" }, {
 | `depth` | integer | `0` | Nesting depth, capped at 6. |
 | `collapsible` | boolean | `false` | Row toggles the children. |
 | `collapsed` | boolean | none | Initial collapse state. |
-| `key` | string | node id | Where the collapse state is remembered. |
+| `key` | string | node id | Identity among siblings; collapse is remembered by this key under the same parent. |
 
 **Children:** drawn in order in `.sf-agent-kids` (hidden when there are none, or
 while collapsed).
@@ -562,7 +565,10 @@ inside it: Tern wraps your view in a `col` with id `native` and inserts it as th
 block's first child, before `raw` (an `ansi` node with the captured bytes).
 
 The block shows `native` when there is one, else `raw`. Native/Raw is a local,
-per-block choice remembered by `key` (else id); only the shown child is mounted, so
+per-block choice remembered by `key` among the node's siblings (else by id), not
+surface-wide. Deleting and adding a block with a new id and the same key under
+the same parent preserves the choice; the same key under another parent has
+independent state. Only the shown child is mounted, so
 switching redraws the block. The chrome stays quiet so the block reads as command
 output:
 
@@ -593,7 +599,7 @@ of the capture's width shows it.
 | `exit` | integer | none | Exit status; non-zero (once done) adds `.failed` and the exit badge. |
 | `took` | number (ms) | none | Duration in the foot (once done, over 1000 ms). |
 | `age` | number (ms) | none | Carried by Tern but not drawn by the block. |
-| `key` | string | node id | Where the Native/Raw choice is remembered. |
+| `key` | string | node id | Identity among siblings; the Native/Raw choice is remembered by this key under the same parent. |
 
 **Children:** `native` (your lens view inside a `col`, absent until the lens has a
 view) and `raw` (`ansi`). The raw child is the one with id `raw`, else the last

@@ -13,11 +13,12 @@
 //! click never takes the keys from the program. A `label` gets an `id` its
 //! controls name themselves by (`aria-labelledby`) when they have no `aria`.
 //!
-//! Local state: a click flips a control at once ([`State::checks`] by `key`,
-//! else id, as [`State::collapsed`]); the next sync reports it ([`changed`]),
-//! unchecking its radio group. A change of the control's `checked` prop
-//! drops its local state (a radio set to `true`: its group's), so a program
-//! that mirrors `change` into `checked` stays the state's owner.
+//! Local state: a click flips a control at once ([`State::checks`] by
+//! sibling-scoped `key`, else id, as [`State::collapsed`]); the next sync
+//! reports it ([`changed`]), unchecking its radio group. A change of the
+//! control's `checked` prop drops its local state (a radio set to `true`: its
+//! group's), so a program that mirrors `change` into `checked` stays the
+//! state's owner.
 
 use serde_json::{Map, Value, json};
 use stencil_term::{Document, Kind, Node};
@@ -26,7 +27,7 @@ use stencil_ui::{Event, EventKind, HasUi, NodeId, SCOPE_ATTR, Tag, Ui};
 use crate::{
 	kinds::Children,
 	props::Props,
-	view::{Cx, Mounted, Pass, State},
+	view::{Cx, LocalKey, Mounted, Pass, State, local_key},
 };
 
 /// The tags a program may name (`form` and `input` resolve specially).
@@ -100,8 +101,8 @@ pub enum Check {
 pub struct Control<'a> {
 	/// Checkbox or radio.
 	pub check:    Check,
-	/// Its local state's key: `key`, else the id.
-	pub key:      &'a str,
+	/// Its sibling-scoped local-state identity.
+	pub key:      LocalKey<'a>,
 	/// `name` (none when absent or empty).
 	pub name:     Option<&'a str>,
 	/// `value` (`"on"` when absent).
@@ -117,7 +118,7 @@ struct Drawn {
 	/// Checkbox or radio.
 	check:    Check,
 	/// Its local state's key.
-	key:      String,
+	key:      LocalKey<'static>,
 	/// Drawn disabled.
 	disabled: bool,
 	/// The program's `checked` when drawn.
@@ -160,7 +161,7 @@ pub fn control(node: &Node) -> Option<Control<'_>> {
 	};
 	Some(Control {
 		check,
-		key: p.str("key").unwrap_or_else(|| node.id()),
+		key: local_key(node),
 		name: p.str("name").filter(|n| !n.is_empty()),
 		value: p.str("value").unwrap_or("on"),
 		checked: p.flag("checked"),
@@ -330,18 +331,18 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let was = drawn.control.as_ref().map(|d| d.checked);
 	drawn.control = Some(Drawn {
 		check:    c.check,
-		key:      c.key.to_owned(),
+		key:      c.key.clone().into_owned(),
 		disabled: c.disabled,
 		checked:  c.checked,
 	});
 	// The program's change of `checked` wins over the user's flips.
 	if was.is_some_and(|was| was != c.checked) {
-		cx.st.checks.remove(c.key);
+		cx.st.checks.remove(&c.key);
 		if c.check == Check::Radio && c.checked {
 			let doc = cx.doc();
 			for peer in group(doc, node, &c) {
 				if let Some(pc) = control(peer) {
-					cx.st.checks.remove(pc.key);
+					cx.st.checks.remove(&pc.key);
 					if let Some(pm) = cx.st.nodes.get(peer.id())
 						&& cx.ui.contains(pm.el)
 					{
@@ -351,7 +352,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 		}
 	}
-	let on = cx.st.checks.get(c.key).copied().unwrap_or(c.checked);
+	let on = cx.st.checks.get(&c.key).copied().unwrap_or(c.checked);
 	let ui = &mut *cx.ui;
 	ui.set_attr(
 		el,
@@ -458,7 +459,7 @@ pub fn values(doc: &Document, node: &Node, st: &State) -> Option<Value> {
 		let Some(name) = c.name else {
 			continue;
 		};
-		let on = st.checks.get(c.key).copied().unwrap_or(c.checked);
+		let on = st.checks.get(&c.key).copied().unwrap_or(c.checked);
 		let member = (c.check, c.value, on);
 		match groups.iter_mut().find(|(g, _)| *g == name) {
 			Some((_, members)) => members.push(member),
@@ -547,13 +548,13 @@ pub fn changed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node) {
 		return;
 	};
 	let doc = cx.doc();
-	let on = cx.st.checks.get(c.key).copied().unwrap_or(c.checked);
+	let on = cx.st.checks.get(&c.key).copied().unwrap_or(c.checked);
 	if on {
 		for peer in group(doc, node, &c) {
 			let Some(pc) = control(peer) else {
 				continue;
 			};
-			cx.st.checks.insert(pc.key.to_owned(), false);
+			cx.st.checks.insert(pc.key.into_owned(), false);
 			if let Some(m) = cx.st.nodes.get(peer.id())
 				&& cx.ui.contains(m.el)
 			{

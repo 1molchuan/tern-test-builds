@@ -278,6 +278,53 @@ fn a_card_toggles_locally_and_tells_the_program() {
 }
 
 #[test]
+fn equal_card_keys_under_different_parents_keep_separate_folds() {
+	let mut pane = Pane::new();
+	let card = |id: &str| {
+		json!({"id": id, "k": "card",
+			"p": {"key": "fold", "head": id, "collapsible": true, "collapsed": true}})
+	};
+	pane.main(&[
+		json!({"id": "left", "k": "col", "c": [card("a")]}),
+		json!({"id": "right", "k": "col", "c": [card("b")]}),
+	]);
+	let a = pane.el("a").expect("first card");
+	let b = pane.el("b").expect("second card");
+	assert!(pane.app.ui.has_class(a, "collapsed") && pane.app.ui.has_class(b, "collapsed"));
+	pane.click(pane.app.ui.children(a)[0]);
+	pane.sync(None);
+	assert_eq!(pane.events(), [
+		json!({"ev": "toggle", "id": "a", "key": "fold", "collapsed": false, "sf": "s1"})
+	]);
+	// Redraw the other card: it must not pick up the first card's local choice.
+	pane.frame(json!([["set", "b", {"head": "Other card"}]]));
+	pane.sync(None);
+	assert!(!pane.app.ui.has_class(a, "collapsed"));
+	assert!(pane.app.ui.has_class(b, "collapsed"));
+	// New ids under the same respective parents keep independent choices.
+	pane.frame(json!([["del", "a"], ["add", "a2", "left", null, card("a2")], ["del", "b"], [
+		"add",
+		"b2",
+		"right",
+		null,
+		card("b2")
+	],]));
+	pane.sync(None);
+	assert!(
+		!pane
+			.app
+			.ui
+			.has_class(pane.el("a2").expect("rebuilt first card"), "collapsed")
+	);
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("b2").expect("rebuilt second card"), "collapsed")
+	);
+}
+
+#[test]
 fn a_live_thought_shows_whole_in_every_chat_style() {
 	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
 		let mut pane = Pane::new();
@@ -2988,6 +3035,59 @@ fn a_radio_click_unchecks_its_group_in_its_own_form() {
 	pane.click_id("r2");
 	assert!(pane.checked("r2"), "a checked radio stays checked");
 	assert_eq!(pane.events(), [] as [Value; 0]);
+}
+
+#[test]
+fn equal_radio_keys_under_labels_report_the_selected_submit_value() {
+	let mut pane = Pane::new();
+	let radio = |id: &str, value: &str| {
+		input(
+			id,
+			"radio",
+			json!({
+				"key": "r", "name": "size", "value": value, "checked": value == "m"
+			}),
+		)
+	};
+	pane.main(&[el("form", json!({"tag": "form"}), &[
+		el("small", json!({"tag": "label", "key": "s", "text": "Small"}), &[radio("rs", "s")]),
+		el("medium", json!({"tag": "label", "key": "m", "text": "Medium"}), &[radio("rm", "m")]),
+		el("large", json!({"tag": "label", "key": "l", "text": "Large"}), &[radio("rl", "l")]),
+		el(
+			"submit",
+			json!({"tag": "button", "text": "Continue", "actions": {"click": "submit"}}),
+			&[],
+		),
+	])]);
+	assert!(!pane.checked("rs") && pane.checked("rm") && !pane.checked("rl"));
+	pane.click_id("rl");
+	assert!(!pane.checked("rs") && !pane.checked("rm") && pane.checked("rl"));
+	assert_eq!(pane.events(), [json!({
+		"ev": "change", "id": "rl", "name": "size", "value": "l",
+		"checked": true, "values": {"size": "l"}, "sf": "s1"
+	})]);
+	pane.click_id("submit");
+	assert_eq!(pane.events(), [json!({
+		"ev": "action", "id": "submit", "act": "submit", "values": {"size": "l"}, "sf": "s1"
+	})]);
+	// A control rebuilt under its original label keeps the user's choice.
+	pane.frame(json!([["del", "rl"], ["add", "rl2", "large", null, radio("rl2", "l")]]));
+	pane.sync(None);
+	assert!(!pane.checked("rs") && !pane.checked("rm") && pane.checked("rl2"));
+	pane.click_id("submit");
+	assert_eq!(pane.events(), [json!({
+		"ev": "action", "id": "submit", "act": "submit", "values": {"size": "l"}, "sf": "s1"
+	})]);
+	// A program change still resets the whole radio group.
+	pane.frame(json!([["set", "rm", {"checked": false}]]));
+	pane.sync(None);
+	pane.frame(json!([["set", "rm", {"checked": true}]]));
+	pane.sync(None);
+	assert!(!pane.checked("rs") && pane.checked("rm") && !pane.checked("rl2"));
+	pane.click_id("submit");
+	assert_eq!(pane.events(), [json!({
+		"ev": "action", "id": "submit", "act": "submit", "values": {"size": "m"}, "sf": "s1"
+	})]);
 }
 
 #[test]

@@ -41,6 +41,8 @@
     "!apps/**/*.tsx",
     "!packages/**/*.ts",
     "!packages/**/*.tsx",
+    "!sdk/**/*.ts",
+    "!sdk/**/*.tsx",
     "**/gen/**",
     "**/dist/**",
     "**/.output/**",

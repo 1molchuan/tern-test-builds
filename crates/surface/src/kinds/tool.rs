@@ -16,7 +16,7 @@
 //! span.sf-chev, span.sf-tool-acts > button…], div.sf-tool-body,
 //! button.sf-tool-more]`.
 //!
-//! Collapse is the same local, key-remembered state as cards:
+//! Collapse is the same local, sibling-key-remembered state as cards:
 //! collapsed with `preview:{lines}` the body is clamped to its first lines
 //! under a bottom fade ("N more lines"); with `preview:{tail}` to its last
 //! lines under a top fade ("N earlier lines · Show all ⌃O"); with none it
@@ -33,7 +33,7 @@ use crate::{
 	kinds::{chips, layout},
 	props::Props,
 	text::{self, Span},
-	view::{self, Cx, FitWhen, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, LocalKey, Mounted, Pass, State, local_key},
 };
 
 /// How a collapsed body is clamped.
@@ -73,8 +73,8 @@ struct Tool {
 	shown:       (Option<Icon>, String),
 	/// Actions drawn (id, label).
 	shown_acts:  Vec<(String, String)>,
-	/// The node's `key`.
-	key:         Option<String>,
+	/// The node's sibling-scoped local-state identity.
+	key:         LocalKey<'static>,
 	/// Whether the head toggles.
 	collapsible: bool,
 	/// Collapsed now.
@@ -236,13 +236,13 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	// `title` is the head verb here, not the common tooltip the view set.
 	ui.remove_attr(el_, "title");
 	let s = m.state::<Tool>();
-	s.key = p.str("key").map(str::to_owned);
+	s.key = local_key(node).into_owned();
 	s.collapsible = p.flag("collapsible");
 	let prop = p.bool("collapsed");
 	if prop != s.prop {
 		s.prop = prop;
 		if !first {
-			cx.st.collapsed.remove(s.key.as_deref().unwrap_or(&id));
+			cx.st.collapsed.remove(&s.key);
 		}
 	}
 	s.preview = match p.get("preview") {

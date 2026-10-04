@@ -4,18 +4,17 @@
 //! A block speaks the Tern Surface Protocol like any program
 //! (`docs/sdk/src/protocol/`): at start it sends the hello query,
 //! `p` with role `plugin.<plugin>.<block>`; every handler is followed by a
-//! frame of the view's changes ([`reconcile`]) and an OSC 2 title when it
-//! changed; it ends with `x` and an exit status. Its input arrives through
-//! [`input::LuaLink`] as keys and events. Native canvases use
+//! frame of the view's changes ([`tern_sdk::reconcile`]) and an OSC 2 title
+//! when it changed; it ends with `x` and an exit status. Its input arrives
+//! through [`input::LuaLink`] as keys and events. Native canvases use
 //! [`canvas::CanvasLink`] and persist validated pane-input updates without a
 //! worker.
 
 pub mod canvas;
 pub mod input;
-pub mod reconcile;
 
 use base64::Engine as _;
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// The block's surface id.
 pub(crate) const SURFACE: &str = "p";
@@ -69,8 +68,8 @@ pub(crate) fn start(plugin: &str, block: &str, title: &str) -> Vec<u8> {
 	out
 }
 
-/// Frame `seq` of the block's surface applying `ops`.
-pub(crate) fn frame(out: &mut Vec<u8>, seq: u64, ops: Vec<Value>) {
+/// Frame `seq` applying typed reconciler ops or a plugin's raw wire ops.
+pub(crate) fn frame(out: &mut Vec<u8>, seq: u64, ops: Vec<impl serde::Serialize>) {
 	let body = json!({"sf": SURFACE, "s": seq, "ops": ops});
 	message(out, "f", "", &format!("f{seq}"), body.to_string().as_bytes());
 }
@@ -131,6 +130,8 @@ pub(crate) const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 
 #[cfg(test)]
 mod tests {
+	use tern_sdk::wire::Op;
+
 	use super::*;
 
 	#[test]
@@ -144,7 +145,11 @@ mod tests {
 
 		let mut out = Vec::new();
 		let big = "x".repeat(APC_LIMIT + 10);
-		frame(&mut out, 3, vec![json!(["text", "main", "replace", big])]);
+		frame(&mut out, 3, vec![Op::Text {
+			id:   "main".into(),
+			mode: tern_sdk::wire::TextMode::Replace,
+			text: big,
+		}]);
 		let text = String::from_utf8(out).unwrap();
 		let parts: Vec<&str> = text.split("\x1b_tsp;").skip(1).collect();
 		assert_eq!(parts.len(), 2);
@@ -175,7 +180,16 @@ mod tests {
 		use stencil_term::{Config, Screen};
 		let marker = "abc=def;ghi";
 		let add = |text: String| {
-			vec![json!(["add", "t", SURFACE, null, {"id": "t", "k": "text", "p": {"text": text}}])]
+			vec![Op::Add {
+				parent: SURFACE.into(),
+				before: None,
+				node:   tern_sdk::wire::WireNode {
+					id: "t".into(),
+					k:  "text".into(),
+					p:  serde_json::Map::from_iter([("text".into(), text.into())]),
+					c:  Vec::new(),
+				},
+			}]
 		};
 		// Pad the text so a fixed-size cut lands right on the marker.
 		let mut out = Vec::new();

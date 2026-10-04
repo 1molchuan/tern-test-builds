@@ -5,11 +5,11 @@
 
 use serde_json::{Map, Value, json};
 use stencil_term::surface::Kind;
+use tern_sdk::reconcile::Doc;
 
 use super::{
 	SURFACE,
 	input::{Decoder, Input},
-	reconcile::View,
 };
 use crate::host::{Out, Shared};
 
@@ -155,7 +155,7 @@ impl Canvas {
 		Self::restore(state).map(|(canvas, _)| canvas)
 	}
 
-	fn restore(state: &Value) -> Result<(Self, View), String> {
+	fn restore(state: &Value) -> Result<(Self, Doc), String> {
 		if state.get("v") != Some(&json!(1)) {
 			return Err("unsupported canvas state version".into());
 		}
@@ -196,7 +196,7 @@ impl Canvas {
 
 	// The decoded change has already passed check; keep the reconciled view for
 	// the link.
-	fn apply_checked(&mut self, change: Change) -> Result<View, String> {
+	fn apply_checked(&mut self, change: Change) -> Result<Doc, String> {
 		if !self.owner.is_empty() && self.owner != change.owner {
 			return Err("canvas owner mismatch".into());
 		}
@@ -240,7 +240,7 @@ impl Canvas {
 		tree
 	}
 
-	fn validate(&self) -> Result<View, String> {
+	fn validate(&self) -> Result<Doc, String> {
 		owner(&self.owner)?;
 		text_limits(Some(&self.title), Some(&self.about))?;
 		if self
@@ -257,7 +257,7 @@ impl Canvas {
 		for root in self.view.iter().chain(&self.dock) {
 			nodes(root, 1, &mut count)?;
 		}
-		View::new(&self.tree())
+		Doc::from_json(&self.tree()).map_err(|e| e.to_string())
 	}
 }
 
@@ -280,7 +280,7 @@ pub fn check(change: &Change) -> Result<(), String> {
 	{
 		if !node.is_null() {
 			nodes(node, 1, &mut count)?;
-			View::new(&json!({"main": node}))?;
+			Doc::from_json(&json!({"main": node})).map_err(|e| e.to_string())?;
 		}
 	}
 	if change
@@ -434,7 +434,7 @@ fn keyed(mut node: Value, key: &str) -> Result<Value, String> {
 pub struct CanvasLink {
 	pane:    u64,
 	canvas:  Canvas,
-	view:    View,
+	view:    Doc,
 	seq:     u64,
 	decoder: Decoder,
 	shared:  Shared,
@@ -442,19 +442,16 @@ pub struct CanvasLink {
 
 impl CanvasLink {
 	pub(crate) fn new(pane: u64, saved: Option<&str>, shared: Shared) -> Result<Self, String> {
-		let (canvas, view) = match saved {
-			Some(saved) => {
-				Canvas::restore(&serde_json::from_str::<Value>(saved).map_err(|e| e.to_string())?)?
-			},
-			None => {
-				let canvas = Canvas::default();
-				let view = View::new(&canvas.tree())?;
-				(canvas, view)
-			},
+		let (canvas, view) = if let Some(saved) = saved {
+			Canvas::restore(&serde_json::from_str::<Value>(saved).map_err(|e| e.to_string())?)?
+		} else {
+			let canvas = Canvas::default();
+			let view = Doc::from_json(&canvas.tree()).map_err(|e| e.to_string())?;
+			(canvas, view)
 		};
 		let mut bytes = super::start("tern", "canvas", &canvas.title);
 		super::title(&mut bytes, &canvas.title);
-		super::frame(&mut bytes, 1, View::default().ops(&view, SURFACE));
+		super::frame(&mut bytes, 1, Doc::default().ops(&view, SURFACE));
 		shared.push(vec![Out::PaneBytes { pane, bytes }]);
 		Ok(Self { pane, canvas, view, seq: 1, decoder: Decoder::default(), shared })
 	}
@@ -731,7 +728,7 @@ mod tests {
 		super::super::frame(
 			&mut expected,
 			1,
-			View::default().ops(&View::new(&initial.tree()).unwrap(), SURFACE),
+			Doc::default().ops(&Doc::from_json(&initial.tree()).unwrap(), SURFACE),
 		);
 		assert_eq!(start, expected);
 
@@ -749,9 +746,9 @@ mod tests {
 		super::super::frame(
 			&mut expected,
 			2,
-			View::new(&initial.tree())
+			Doc::from_json(&initial.tree())
 				.unwrap()
-				.ops(&View::new(&updated.tree()).unwrap(), SURFACE),
+				.ops(&Doc::from_json(&updated.tree()).unwrap(), SURFACE),
 		);
 		super::super::title(&mut expected, "CI");
 		assert_eq!(bytes(&changed), expected);
@@ -778,7 +775,7 @@ mod tests {
 		super::super::frame(
 			&mut expected,
 			1,
-			View::default().ops(&View::new(&updated.tree()).unwrap(), SURFACE),
+			Doc::default().ops(&Doc::from_json(&updated.tree()).unwrap(), SURFACE),
 		);
 		assert_eq!(bytes(&rt.drain()), expected);
 		assert!(

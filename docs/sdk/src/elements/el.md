@@ -48,7 +48,7 @@ Every [common prop](index.md) applies too. On an `el` they matter like this:
 | `title` | `title="…"`: the hover tooltip |
 | `aria` | `aria-label="…"`: the element's accessible name |
 | `hidden` | adds `.sf-hidden` (`display: none`) |
-| `key` | the identity that keeps local state; a control's flips are kept under it |
+| `key` | identity among siblings; a control's local flips are remembered by this key under its parent, not surface-wide |
 | `actions` | makes the element a click target, with `.sf-act` while it has a `click` or `dblclick` (see [Actions](#actions-on-any-el)) |
 | `grow`, `shrink`, `basis`, `min`, `max` | inline flex and size styles, as on any node |
 
@@ -270,8 +270,11 @@ either: give a lens view `actions` instead, which reach its `event` handler.
 
 ### Local state and `checked`
 
-A click's flip is local state, kept under the node's `key` (else its id), the
-way a card's fold is. Your `checked` prop stays the owner:
+A click's flip is local state, remembered by the node's `key` among its
+siblings (else by its id), the way a card's fold is. Deleting and adding a
+node with a new id and the same key under the same parent preserves the
+flip; the same key under another parent has independent state.
+Your `checked` prop stays the owner:
 
 - **A change of `checked` wins.** When a node arrives with a `checked`
   different from the one last drawn, Tern drops the local flip and draws your

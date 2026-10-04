@@ -108,6 +108,7 @@ A fuller form is in [HTML Elements](../elements/el.md#recipe-a-styled-form).
 | [Input and Events](input.md) | Keys, native editing, pointer actions, every event Tern sends |
 | [Palette, Stylesheets and Icons](theme.md) | The program palette, program stylesheets, icon glyphs |
 | [Flow Control, Persistence and Security](operations.md) | Credits, retention, snapshots, debugging, limits |
+| [SDKs](sdks.md) | Libraries for Rust, Python, Go and TypeScript that speak all of the above |
 
 The node vocabulary, every kind with its props, is in [Elements](../elements/index.md),
 and styling in [Styling Views](../styles/index.md).

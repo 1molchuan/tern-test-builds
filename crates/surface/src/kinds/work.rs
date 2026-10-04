@@ -46,7 +46,7 @@ use crate::{
 	kinds::{chips, layout, meter},
 	props::Props,
 	text::{self, Span},
-	view::{Cx, Mounted, Pass, State},
+	view::{Cx, LocalKey, Mounted, Pass, State, local_key},
 };
 
 /// Builds or patches a `checklist` or `agent`.
@@ -465,8 +465,8 @@ struct Agent {
 	now:         Option<NodeId>,
 	/// The children slot.
 	kids:        Option<NodeId>,
-	/// The node's `key`.
-	key:         Option<String>,
+	/// The node's sibling-scoped local-state identity.
+	key:         LocalKey<'static>,
 	/// Whether the row toggles.
 	collapsible: bool,
 	/// Collapsed now.
@@ -543,13 +543,13 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	let stats = p.obj("stats");
 	let el_ = m.el;
 	let s = m.state::<Agent>();
-	s.key = p.str("key").map(str::to_owned);
+	s.key = local_key(node).into_owned();
 	s.collapsible = p.flag("collapsible");
 	let prop = p.bool("collapsed");
 	if prop != s.prop {
 		s.prop = prop;
 		if !first {
-			cx.st.collapsed.remove(s.key.as_deref().unwrap_or(&id));
+			cx.st.collapsed.remove(&s.key);
 		}
 	}
 	let (Some(row), Some(line2)) = (s.row, s.now) else {

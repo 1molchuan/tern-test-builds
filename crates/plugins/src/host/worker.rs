@@ -31,6 +31,7 @@ use parking_lot::RwLock;
 use serde_json::Value as Json;
 use stencil_lens::{Invocation, OutputLine, command::Command};
 use stencil_term::LENS_TICK;
+use tern_sdk::reconcile::Doc;
 
 use super::{HostEvent, In, LensRun, LensSeed, Msg, Out, PaneInfo, Shared, SpawnSpec, Target};
 use crate::{
@@ -38,7 +39,6 @@ use crate::{
 	block::{
 		self,
 		input::{Input, Key},
-		reconcile::View,
 	},
 	catalog::{Catalog, Status},
 	effect::Effect,
@@ -399,7 +399,7 @@ struct Block {
 	/// Its size in cells, shared with `cx`.
 	dims:  Rc<Cell<(u16, u16)>>,
 	/// The view last sent.
-	view:  View,
+	view:  Doc,
 	/// The last frame's sequence number.
 	seq:   u64,
 	/// The title last sent.
@@ -747,7 +747,7 @@ impl Worker {
 			state,
 			cx,
 			dims,
-			view: View::default(),
+			view: Doc::default(),
 			seq: 0,
 			title: None,
 			saved: saved_json.map(|j| j.to_string()),
@@ -828,7 +828,7 @@ impl Worker {
 		};
 		let next = match to_json(&view)
 			.map_err(|e| e.to_string())
-			.and_then(|j| View::new(&j))
+			.and_then(|j| Doc::from_json(&j).map_err(|e| e.to_string()))
 		{
 			Ok(next) => next,
 			Err(error) => {

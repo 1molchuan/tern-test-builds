@@ -85,6 +85,14 @@ test: && (doctest "--workspace")
 test-pkg pkg: && (doctest "-p" pkg)
     cargo nextest run -p {{ pkg }} --locked --no-tests=pass
 
+# Run the Tern Surface Protocol SDKs' suites (sdk/{rust,python,go,typescript}), each of which
+# also runs the shared corpus in sdk/conformance.
+[group('test')]
+sdk-test: (test-pkg "tern-sdk")
+    cd sdk/python && uv run pytest -q
+    cd sdk/go && go test ./...
+    cd sdk/typescript && bun test
+
 # Doctests, which nextest skips. cargo rejects `--doc` for a selection without
 # library targets, so bin-only selections run none.
 [private]

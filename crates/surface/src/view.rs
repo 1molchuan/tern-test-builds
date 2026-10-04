@@ -69,6 +69,7 @@
 
 use std::{
 	any::Any,
+	borrow::Cow,
 	cell::{Ref, RefCell},
 	fmt::Write as _,
 	hash::{Hash, Hasher},
@@ -441,6 +442,75 @@ pub struct Pass {
 	pub props: bool,
 }
 
+/// A node's local-state identity: its sibling-scoped key, or its id.
+#[derive(Clone, Default)]
+pub struct LocalKey<'a> {
+	/// The parent of a keyed node; `None` for an unkeyed node.
+	parent: Option<Cow<'a, str>>,
+	/// The `key` prop, or the node id when unkeyed.
+	value:  Cow<'a, str>,
+}
+
+impl LocalKey<'_> {
+	/// Retains this identity for a DOM handler or a local-state write.
+	pub fn into_owned(self) -> LocalKey<'static> {
+		LocalKey {
+			parent: self.parent.map(|parent| Cow::Owned(parent.into_owned())),
+			value:  Cow::Owned(self.value.into_owned()),
+		}
+	}
+}
+
+/// Derives local-state identity without allocating for state lookups.
+pub fn local_key(node: &Node) -> LocalKey<'_> {
+	match Props(node.props()).str("key") {
+		Some(key) => LocalKey {
+			parent: Some(Cow::Borrowed(node.parent().unwrap_or_default())),
+			value:  Cow::Borrowed(key),
+		},
+		None => LocalKey { parent: None, value: Cow::Borrowed(node.id()) },
+	}
+}
+
+/// Boolean view state, with keyed siblings separate from unkeyed node ids.
+#[derive(Default)]
+pub struct LocalState {
+	/// State of keyed nodes, grouped by parent id.
+	keyed: FxHashMap<String, FxHashMap<String, bool>>,
+	/// State of nodes without a `key`.
+	ids:   FxHashMap<String, bool>,
+}
+
+impl LocalState {
+	/// Reads a local choice without allocating an owned identity.
+	pub fn get(&self, key: &LocalKey<'_>) -> Option<&bool> {
+		match &key.parent {
+			Some(parent) => self.keyed.get(parent.as_ref())?.get(key.value.as_ref()),
+			None => self.ids.get(key.value.as_ref()),
+		}
+	}
+
+	/// Remembers a local choice.
+	pub fn insert(&mut self, key: LocalKey<'static>, value: bool) {
+		match key.parent {
+			Some(parent) => self.keyed.entry(parent.into_owned()).or_default(),
+			None => &mut self.ids,
+		}
+		.insert(key.value.into_owned(), value);
+	}
+
+	/// Lets a changed program prop take ownership again.
+	pub fn remove(&mut self, key: &LocalKey<'_>) {
+		let states = match &key.parent {
+			Some(parent) => self.keyed.get_mut(parent.as_ref()),
+			None => Some(&mut self.ids),
+		};
+		if let Some(states) = states {
+			states.remove(key.value.as_ref());
+		}
+	}
+}
+
 /// The view's record of one drawn node.
 pub struct Mounted {
 	/// Its kind when drawn.
@@ -572,14 +642,15 @@ pub struct State {
 	pub out:            Vec<Output>,
 	/// DOM changed outside a sync (local toggles); the next sync reports it.
 	pub dirty:          bool,
-	/// Local collapse state by `key` (or id): survives rebuilds with new ids.
-	pub collapsed:      FxHashMap<String, bool>,
-	/// Local Native/Raw choice of `block`s by `key` (or id): true shows the
-	/// raw output.
-	pub raw:            FxHashMap<String, bool>,
-	/// Local checked state of `el` controls the user flipped, by `key` (or
-	/// id), until the program changes the control ([`kinds::el`]).
-	pub checks:         FxHashMap<String, bool>,
+	/// Local collapse state by sibling-scoped `key` (else id): survives
+	/// rebuilds with new ids under the same parent.
+	pub collapsed:      LocalState,
+	/// Local Native/Raw choice by sibling-scoped `key` (else id): true
+	/// shows the raw output.
+	pub raw:            LocalState,
+	/// Local checked state by sibling-scoped `key` (else id), until the
+	/// program changes the control ([`kinds::el`]).
+	pub checks:         LocalState,
 	/// [`Surface::listens`] at the last sync: controls flip only then.
 	pub(crate) listens: bool,
 	/// The regions' scope token ([`SCOPE_ATTR`]), which the program's
@@ -1075,14 +1146,12 @@ impl State {
 			return;
 		};
 		let kids = m.kids.clone();
-		self
-			.collapsed
-			.insert(toggle.key.clone().unwrap_or_else(|| id.to_owned()), toggle.collapsed);
-		self.refit_below(&kids);
 		let mut ev = json!({ "ev": "toggle", "id": id, "collapsed": toggle.collapsed });
-		if let Some(key) = toggle.key {
-			ev["key"] = Value::String(key);
+		if toggle.key.parent.is_some() {
+			ev["key"] = Value::String(toggle.key.value.to_string());
 		}
+		self.collapsed.insert(toggle.key, toggle.collapsed);
+		self.refit_below(&kids);
 		self.event(ev);
 		self.refit.push(id.to_owned());
 		self.dirty = true;
@@ -1240,14 +1309,13 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	}
 
 	/// Whether node `id`'s card or section is collapsed: the local state by
-	/// `key` (or id) when the user toggled it, else the `collapsed` prop.
+	/// sibling-scoped `key` (else id) when toggled, else the `collapsed` prop.
 	pub fn collapsed(&self, node: &Node) -> bool {
 		let p = Props(node.props());
-		let key = p.str("key").unwrap_or_else(|| node.id());
 		self
 			.st
 			.collapsed
-			.get(key)
+			.get(&local_key(node))
 			.copied()
 			.unwrap_or_else(|| p.flag("collapsed"))
 	}
@@ -1294,9 +1362,9 @@ impl View {
 			kept: FxHashMap::default(),
 			out: Vec::new(),
 			dirty: false,
-			collapsed: FxHashMap::default(),
-			raw: FxHashMap::default(),
-			checks: FxHashMap::default(),
+			collapsed: LocalState::default(),
+			raw: LocalState::default(),
+			checks: LocalState::default(),
 			listens: false,
 			scope,
 			sheets_version: 0,

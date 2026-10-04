@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "sdk/rust"]
 # Patched third-party sources (see `[patch.crates-io]`) and the repo's standalone
 # crates (the poster wasm crate, research experiments) are not members.
 exclude = ["vendor/*", "packages/ui/crate", "research"]
@@ -54,6 +54,7 @@ stencil-trace = { path = "crates/trace" }
 stencil-ui = { path = "crates/ui" }
 stencil-vcs = { path = "crates/vcs" }
 stencil-window = { path = "crates/window" }
+tern-sdk = { path = "sdk/rust" }
 
 # Accessibility trees (stencil-ui builds them) and the platform adapters that
 # expose them to VoiceOver (AppKit) and UI Automation (Windows); the adapters'

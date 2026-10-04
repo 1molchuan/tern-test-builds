@@ -56,6 +56,7 @@
   - [Input and Events](protocol/input.md)
   - [Palette, Stylesheets and Icons](protocol/theme.md)
   - [Flow Control, Persistence and Security](protocol/operations.md)
+  - [SDKs](protocol/sdks.md)
 
 # Examples
 

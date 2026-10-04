@@ -122,9 +122,10 @@
    fills with usage (the share past the speculation point in its part's
    accent, all of it in error past omp's `bad` threshold). omp's boundary
    icons stand just above the line, clear of it: the line lies on the bar's
-   own ring, which can't break for them, so it runs unbroken. Hovering the
-   22px box thickens the line, lifts the icons over ticks and shows the
-   share at the fill's end and the window at the line's end. */
+   own ring, which can't break for them, so it runs unbroken. The share at
+   the fill's end and the window at the line's end read faintly at rest;
+   hovering the 22px box thickens the line, lifts the icons over ticks and
+   brings the share and window to full ink. */
 .sf-meter[data-role='omp.composer.context'] {
 	position: absolute;
 	left: 18px;
@@ -192,7 +193,7 @@
 	position: absolute;
 	top: -1px;
 	font: 500 10px/11px var(--mono);
-	opacity: 0;
+	opacity: 0.45;
 	transition: opacity 0.18s var(--ease);
 }
 [data-role='omp.composer.context'] .sf-mt-lbl {

@@ -301,8 +301,10 @@ return {
 <figcaption>The chevron points down when open and right when collapsed; <code>lens.build</code> implies the hammer icon.</figcaption>
 </figure>
 
-**Collapse state is local.** A flip by the user takes effect at once, without a round trip, and is remembered under
-the node's `key` (its id without one), so it survives rebuilds that give the card a new id. The `collapsed` prop sets
+**Collapse state is local.** A flip by the user takes effect at once, without a round trip, and is remembered by
+the node's `key` among its siblings (its id without one), not surface-wide. Deleting and adding a card with a new
+id and the same key under the same parent preserves the fold; the same key under another parent has independent
+state. The `collapsed` prop sets
 the starting state; once the user flips it, the local state wins until your view sends a *different* `collapsed`
 value, which resets it (sending the same value again changes nothing). The program hears a `toggle` event.
 
@@ -322,7 +324,7 @@ or `tern.ui.node("card", { head = …, status = "running", collapsible = true },
 | `collapsible` | boolean | `false` | The head flips the fold; adds `collapsible` and shows the chevron |
 | `collapsed` | boolean | `false` | Starting fold state (needs `collapsible`); adds `collapsed` |
 | `preview` | `"auto"` or `{ lines = n }` | none | Lines shown while collapsed. `"auto"` is 10; a fractional `lines` is truncated, and anything below 1 or of another shape means no preview |
-| `key` | string | none | Identity, and the key local collapse is kept under |
+| `key` | string | none | Identity among siblings; local collapse is remembered by this key under the same parent (by node id without a key) |
 | `selected` | boolean | `false` | Class `selected`: an accent ring and a soft 3px accent halo |
 | `inset` | boolean | `false` | Class `inset`: the body has no padding (`0 0 1px`) and its children get the card's bottom corners, so a `code`, `diff` or `table` fills the card edge to edge |
 | `variant` | `"bare"` | none | Class `bare`: no ring, fill or rounding; the head is a plain line-height row with no padding and the body indents by 24px. Keeps head, status, fold and preview. For grouped and compact presentations, such as a group of rows or one file inside a larger card |
@@ -431,7 +433,7 @@ A lighter disclosure group with no frame: a head row of a chevron and the head c
 past a 1px rule on its left (`box-shadow: inset 1px 0 0 var(--l2)`). Body children sit `--sf-inner-gap` apart.
 
 `head`, `collapsible`, `collapsed` and `key` work exactly as on [`card`](#card): the head as spans or a child's id,
-the head as a button with Enter/Space and `aria-expanded` when collapsible, local collapse state kept by `key`, and
+the head as a button with Enter/Space and `aria-expanded` when collapsible, local collapse state kept by `key` among siblings, and
 the `toggle` event. Collapsed, the body is hidden. A section has no role icon, status chip, preview clamp, "more"
 button, `selected`, `inset` or `variant`; those props are ignored. The chevron always shows, pointing down while
 open, even on a section that is not collapsible.
@@ -444,7 +446,7 @@ open, even on a section that is not collapsible.
 | `head` | spans, string, or a child's id | none | Head content |
 | `collapsible` | boolean | `false` | The head flips the fold; adds `collapsible` |
 | `collapsed` | boolean | `false` | Starting fold state (needs `collapsible`); adds `collapsed` and `nopreview` (the body hides; a `preview` prop is ignored) |
-| `key` | string | none | Identity, and the key local collapse is kept under |
+| `key` | string | none | Identity among siblings; local collapse is remembered by this key under the same parent (by node id without a key) |
 
 **Children:** the `head` child into `div.sf-head`, the rest into `div.sf-section-body`.
 
