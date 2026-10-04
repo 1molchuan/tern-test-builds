@@ -563,6 +563,7 @@ pub fn sync(app: &mut Tern) {
 			font:         settings.font_size,
 			wrap:         wraps_block(settings, block),
 			line_numbers: settings.files.line_numbers,
+			cursor:       settings.cursor.style(settings.cursor.editors),
 		};
 		view.set_prefs(ui, doc.text.as_ref().map(|t| t.borrow()).as_deref(), prefs);
 		match (&doc.text, &doc.bytes, &doc.pages) {

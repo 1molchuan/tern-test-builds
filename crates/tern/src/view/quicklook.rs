@@ -400,6 +400,8 @@ fn show_text(
 			settings.files.wrap_code
 		},
 		line_numbers: settings.files.line_numbers,
+		// A preview, never edited.
+		cursor:       stencil_kit::caret::CursorStyle::PLAIN,
 	};
 	{
 		let Tern { ui, quicklook, .. } = app;

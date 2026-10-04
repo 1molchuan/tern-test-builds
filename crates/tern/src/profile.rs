@@ -26,6 +26,7 @@ use std::{
 	sync::{Arc, LazyLock},
 };
 
+use stencil_kit::caret::CursorStyle;
 use stencil_platform::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme};
 use stencil_termview::{Keyboard, Options};
@@ -212,6 +213,8 @@ pub const GRID: Options = Options {
 	option_as_alt:  None,
 	keyboard:       Keyboard::HOST,
 	smooth_scroll:  false,
+	cursor:         CursorStyle::PLAIN,
+	composer:       CursorStyle::PLAIN,
 };
 
 /// Scrollback kept per pane by default, the `scrollback_lines` setting's

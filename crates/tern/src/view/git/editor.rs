@@ -297,10 +297,12 @@ fn tracked(app: &Tern, id: u64, path: &str) -> bool {
 /// The text settings: the file blocks' font size, the diff's wrap, line
 /// numbers.
 fn prefs(app: &Tern) -> Prefs {
+	let cursor = &app.session.settings.cursor;
 	Prefs {
 		font:         diff::font(app),
 		wrap:         app.session.settings.git.diff_wrap,
 		line_numbers: true,
+		cursor:       cursor.style(cursor.editors),
 	}
 }
 

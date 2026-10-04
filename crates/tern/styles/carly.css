@@ -35,7 +35,10 @@
 		box-shadow: none;
 	}
 
-	/* The pill: liquid glass. */
+	/* The pill: liquid glass. It fades in itself (`cyFade`), which fades
+	   its glass too: an opacity on the root would isolate the lens from
+	   the window behind (a backdrop root), leaving it clear until the
+	   fade ended. */
 	.cy-pill {
 		position: relative;
 		isolation: isolate;
@@ -46,6 +49,7 @@
 		padding: 0 9px 0 13px;
 		border-radius: 24px;
 		overflow: hidden;
+		animation: cyFade 0.28s var(--out);
 		background: light-dark(rgba(255, 255, 255, 0.24), rgb(from var(--pop-bg) r g b/46%));
 		-webkit-backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.8) brightness(1.04);
 		backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.8) brightness(1.04);
@@ -559,15 +563,14 @@
 	}
 }
 
-/* Arrival: a droplet that settles. */
+/* Arrival: a droplet that settles, transform only (the pill fades itself:
+   `cyFade`). */
 @keyframes cyIn {
 	0% {
-		opacity: 0;
 		transform: translateY(-8px) scale(0.92, 0.8);
 	}
 
 	55% {
-		opacity: 1;
 		transform: translateY(1px) scale(1.01, 1.03);
 	}
 
@@ -577,6 +580,12 @@
 
 	100% {
 		transform: none;
+	}
+}
+
+@keyframes cyFade {
+	from {
+		opacity: 0;
 	}
 }
 

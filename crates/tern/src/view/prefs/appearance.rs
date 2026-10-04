@@ -1,6 +1,7 @@
-//! Appearance: the theme gallery, appearance, text, interface style, panes
-//! (headers and the status line: what a pane says about itself, the same
-//! in every layout), program colors and the chat style.
+//! Appearance: the theme gallery, appearance, text, the cursor's motion,
+//! interface style, panes (headers and the status line: what a pane says
+//! about itself, the same in every layout), program colors and the chat
+//! style.
 //!
 //! The gallery shows every omp theme (the current appearance's first) as a
 //! tile: its background, text and swatch colors. Hovering or arrowing onto
@@ -13,6 +14,7 @@
 
 use stencil_color::Rgba;
 use stencil_kit::{
+	caret::{CaretShape, Pulse, Trail},
 	focus,
 	prefs::{Steps, actions, section, segmented, stack, stepper, switch, text},
 };
@@ -27,7 +29,7 @@ use crate::{
 	profile::Face,
 	settings::{
 		ComposerText, Contrast, DEFAULT_BLUR, Density, DiffLayout, FIXED_BLUR, Headings, Layout,
-		MAX_BLUR, Material, PaneHeaders, ReduceMotion, TabOrientation, ThemePref,
+		MAX_BLUR, MAX_CURSOR_GLIDE, Material, PaneHeaders, ReduceMotion, TabOrientation, ThemePref,
 	},
 	view::{commands::Command, keymap},
 };
@@ -90,6 +92,8 @@ pub fn build(app: &mut Tern) {
 		|s| s.reduce_motion,
 		|s, v| s.reduce_motion = v,
 	);
+
+	cursor(app);
 
 	let sec = section(app, "Interface style");
 	let layouts: Vec<(Layout, &str)> = Layout::ALL.iter().map(|&l| (l, l.label())).collect();
@@ -281,6 +285,98 @@ pub fn build(app: &mut Tern) {
 		&[(DiffLayout::Inline, "Inline"), (DiffLayout::Split, "Split")],
 		|s| s.surface_diffs,
 		|s, v| s.surface_diffs = v,
+	);
+}
+
+/// The Cursor section: the caret's shape and blink, its glide, the trails
+/// and pulses it draws where it has focus (stilled under reduced motion),
+/// and where all of it applies: terminals, the chat composer, editors.
+fn cursor(app: &mut Tern) {
+	let sec = section(app, "Cursor");
+	let shapes: Vec<(Option<CaretShape>, &str)> = std::iter::once((None, "Auto"))
+		.chain(CaretShape::ALL.iter().map(|&s| (Some(s), s.label())))
+		.collect();
+	segmented(
+		app,
+		sec,
+		"Shape",
+		"Auto keeps each place's own: a block in terminals, a bar in editors. Programs can still \
+		 change a terminal's, and Vim's modes the composer's.",
+		&shapes,
+		|s| s.cursor.shape,
+		|s, v| s.cursor.shape = v,
+	);
+	switch(
+		app,
+		sec,
+		"Blink",
+		"The cursor blinks (in terminals, when the program asks it to).",
+		|s| s.cursor.blink,
+		|s, v| s.cursor.blink = v,
+	);
+	switch(
+		app,
+		sec,
+		"Smooth blink",
+		"The cursor fades out and back in as it blinks.",
+		|s| s.cursor.smooth_blink,
+		|s, v| s.cursor.smooth_blink = v,
+	);
+	stepper(
+		app,
+		sec,
+		"Glide",
+		"How long the cursor slides to where it moves instead of jumping there.",
+		|s| i64::from(s.cursor.glide),
+		|s, v| s.cursor.glide = u16::try_from(v).unwrap_or(MAX_CURSOR_GLIDE),
+		Steps { min: 0, max: i64::from(MAX_CURSOR_GLIDE), step: 40, unit: "ms", zero: Some("Off") },
+	);
+	let trails: Vec<(Trail, &str)> = Trail::ALL.iter().map(|&t| (t, t.label())).collect();
+	let ctl = segmented(
+		app,
+		sec,
+		"Trail",
+		"What the cursor leaves behind when it jumps: Neovide's stretching warp, kitty's comet, a \
+		 blaze of fire, a dust of sparks or fading echoes.",
+		&trails,
+		|s| s.cursor.trail,
+		|s, v| s.cursor.trail = v,
+	);
+	stack(app, ctl);
+	let pulses: Vec<(Pulse, &str)> = Pulse::ALL.iter().map(|&p| (p, p.label())).collect();
+	let ctl = segmented(
+		app,
+		sec,
+		"Pulse",
+		"What the cursor sets off when it changes shape, from block to bar as Vim switches modes.",
+		&pulses,
+		|s| s.cursor.pulse,
+		|s, v| s.cursor.pulse = v,
+	);
+	stack(app, ctl);
+	switch(
+		app,
+		sec,
+		"In terminals",
+		"Terminal panes take this cursor.",
+		|s| s.cursor.terminals,
+		|s, v| s.cursor.terminals = v,
+	);
+	switch(
+		app,
+		sec,
+		"In the chat composer",
+		"omp's composer takes it too.",
+		|s| s.cursor.composer,
+		|s, v| s.cursor.composer = v,
+	);
+	switch(
+		app,
+		sec,
+		"In editors",
+		"File blocks take it while editing code, text and Markdown.",
+		|s| s.cursor.editors,
+		|s, v| s.cursor.editors = v,
 	);
 }
 

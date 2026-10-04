@@ -15,6 +15,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
 use stencil_platform::user::Env;
 use stencil_surface::Chat;
 use stencil_term::{ClipboardPolicy, PromptStyle};
@@ -72,6 +73,74 @@ pub const MIN_PREFS_WIDTH: u16 = 360;
 
 /// Most frames [`Settings::frame_latency`] lets the GPU queue.
 pub const MAX_FRAME_LATENCY: u8 = 3;
+
+/// Longest [`CursorSettings::glide`] (ms).
+pub const MAX_CURSOR_GLIDE: u16 = 240;
+
+/// The text cursor and where it applies (Settings › Appearance › Cursor):
+/// terminal panes, program composers (omp's) and file-block editors.
+/// Elsewhere carets stay plain. Its defaults keep every place's own caret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CursorSettings {
+	/// Its shape; `None` keeps each place's own (terminals a block, editors
+	/// a bar). Programs still change a terminal's (DECSCUSR), and Vim's
+	/// modes the composer's.
+	pub shape:        Option<CaretShape>,
+	/// It blinks (in terminals, as programs ask); off, it holds steady.
+	pub blink:        bool,
+	/// The blink fades out and back in instead of switching.
+	pub smooth_blink: bool,
+	/// How long it glides to a new place (ms, 0–[`MAX_CURSOR_GLIDE`]); 0
+	/// jumps there.
+	pub glide:        u16,
+	/// What it leaves behind when it jumps (after Neovide's effects), where
+	/// it has focus.
+	pub trail:        Trail,
+	/// What a change of its shape sets off (block ↔ bar, as Vim switches
+	/// modes), where it has focus.
+	pub pulse:        Pulse,
+	/// The settings apply in terminal panes.
+	pub terminals:    bool,
+	/// They apply in program composers (omp's) in terminal panes.
+	pub composer:     bool,
+	/// They apply in file blocks' editors, code and Markdown.
+	pub editors:      bool,
+}
+
+impl Default for CursorSettings {
+	fn default() -> Self {
+		Self {
+			shape:        None,
+			blink:        true,
+			smooth_blink: false,
+			glide:        0,
+			trail:        Trail::Off,
+			pulse:        Pulse::Off,
+			terminals:    true,
+			composer:     true,
+			editors:      true,
+		}
+	}
+}
+
+impl CursorSettings {
+	/// The style carets take where these settings apply (`on`), else the
+	/// place's plain caret.
+	pub const fn style(&self, on: bool) -> CursorStyle {
+		if !on {
+			return CursorStyle::PLAIN;
+		}
+		CursorStyle {
+			shape:        self.shape,
+			blink:        self.blink,
+			smooth_blink: self.smooth_blink,
+			glide_ms:     self.glide,
+			trail:        self.trail,
+			pulse:        self.pulse,
+		}
+	}
+}
 
 /// The window's color scheme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -813,6 +882,9 @@ pub struct Settings {
 	/// Scrolling rubber-bands past the ends (terminal grids, file blocks,
 	/// editors, lists); off, it stops dead there.
 	pub overscroll:           bool,
+	/// The text cursor: its shape, blink, glide and effects, and where they
+	/// apply.
+	pub cursor:               CursorSettings,
 	/// Whether motion is reduced: following the system, always, or never.
 	pub reduce_motion:        ReduceMotion,
 	/// Which click opens a link.
@@ -1149,6 +1221,7 @@ impl Default for Settings {
 			copy_on_select: false,
 			smooth_scroll: true,
 			overscroll: true,
+			cursor: CursorSettings::default(),
 			reduce_motion: ReduceMotion::System,
 			link_click: LinkClick::default(),
 			link_target: LinkTarget::default(),
@@ -1318,6 +1391,7 @@ impl Settings {
 	pub fn clamp(&mut self) {
 		let settings = self;
 		settings.font_size = settings.font_size.clamp(FONT_RANGE.0, FONT_RANGE.1);
+		settings.cursor.glide = settings.cursor.glide.min(MAX_CURSOR_GLIDE);
 		settings.opacity = settings.opacity.min(100);
 		settings.blur = settings.blur.min(MAX_BLUR);
 		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
