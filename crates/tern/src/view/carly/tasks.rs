@@ -819,10 +819,9 @@ pub fn due(app: &Tern) -> Option<Instant> {
 	Some(
 		next
 			.map_or(now + MAX_NAP, |at| {
-				let seconds = (at.as_second() - Timestamp::now().as_second())
-					.max(0)
-					.cast_unsigned();
-				now + Duration::from_secs(seconds).min(MAX_NAP)
+				// Past times (negative) wake at once.
+				let wait = Duration::try_from(at.duration_since(Timestamp::now())).unwrap_or_default();
+				now + wait.min(MAX_NAP)
 			})
 			.min(retry),
 	)
