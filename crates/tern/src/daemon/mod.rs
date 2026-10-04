@@ -286,6 +286,24 @@ pub fn socket_path_in(env: Env<'_>) -> Option<PathBuf> {
 	Some(dir.join("daemon.sock"))
 }
 
+/// Puts the calling thread in the user-initiated QoS class on macOS: the
+/// daemon's loop and the threads carrying pane output to windows are what a
+/// user waits on, and a thread without a class may sit on an efficiency core
+/// and wake late for every refill of a pane's kernel queue, which caps how
+/// fast a program's output drains.
+pub(crate) fn user_initiated() {
+	#[cfg(target_os = "macos")]
+	{
+		// SAFETY: sets the calling thread's own class; no pointers.
+		let status = unsafe {
+			libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INITIATED, 0)
+		};
+		if status != 0 {
+			tracing::debug!(status, "cannot raise the thread's QoS class");
+		}
+	}
+}
+
 /// A browser automation error answer ([module docs](self#browser-automation)):
 /// `{"error": {"kind": kind, "message": message}}`, `kind` one of
 /// `invalid`, `not_found`, `no_window`, `window_closed`, `unsupported`,

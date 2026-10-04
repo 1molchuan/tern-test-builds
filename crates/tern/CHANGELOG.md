@@ -14,6 +14,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Added syntax highlighting for WGSL, HLSL and Metal shaders: `.wgsl`, `.hlsl`, `.hlsli`, `.fx`, `.fxh`, `.usf`, `.ush` and `.metal` files, and `wgsl`, `hlsl` and `metal` (or `msl`) code blocks in Markdown
 
+### Changed
+
+- Improved daemon output responsiveness on macOS by setting USER_INITIATED thread QoS and aggregating reads with streaming detection
+
 ### Fixed
 
 - Fixed an omp chat jumping between two scroll positions while a reply with a table or a long list streams in: the wheel no longer fights you when you scroll up, and no large blank gap opens after the last block at the live end

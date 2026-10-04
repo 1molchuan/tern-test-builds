@@ -111,6 +111,17 @@ const ID_BLOCK: u64 = 1 << 32;
 /// Most bytes read from one pseudoterminal per turn of the loop.
 #[cfg(unix)]
 const READ_CHUNK: usize = 64 * 1024;
+/// Bytes gathered in one turn that mark a pseudoterminal's program as
+/// streaming: macOS hands the master at most about 1 KiB per read however
+/// much is queued, so a full read means the writer is waiting on the queue.
+#[cfg(unix)]
+const SATURATED: usize = 1024;
+/// Immediate retries a streaming pseudoterminal gets when it runs dry. The
+/// writer refills the queue within microseconds, and a sleep in `poll` per
+/// refill would hold the program to one read per turn of the loop (8 to 16
+/// retries catch over 90% of the gaps).
+#[cfg(unix)]
+const REFILL_RETRIES: usize = 16;
 /// Most Files tree sessions one client may keep open.
 const MAX_TREES: usize = 8;
 /// Most screen sharing sessions one client may keep open.
@@ -649,6 +660,7 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 				let writer_thread = thread::Builder::new()
 					.name("tern-daemon-write".into())
 					.spawn(move || {
+						super::user_initiated();
 						while let Ok(frame) = queue.recv() {
 							if let Err(error) = wire::write_frame(&mut writer, &frame) {
 								tracing::debug!(id, error = %error, "daemon client writer ended");
@@ -857,6 +869,7 @@ impl Daemon {
 	/// requests, tees output, notices exits, saves the state, until it
 	/// idles out, polling fails, a stop signal arrives or `claim` is lost.
 	fn run(&mut self, mut wakeup: Wakeup, claim: &Claim) -> End {
+		super::user_initiated();
 		let mut idle_since = Some(Instant::now());
 		let mut checked = Instant::now();
 		loop {
@@ -1198,19 +1211,41 @@ impl Daemon {
 		}
 	}
 
-	/// Reads what pane `id`'s program wrote, then parses and tees it.
+	/// Reads what pane `id`'s program wrote, then parses and tees it. The
+	/// reads go on while the pseudoterminal stays readable, up to
+	/// [`READ_CHUNK`], and the batch is parsed and teed once: one read gets
+	/// at most about 1 KiB on macOS, and a turn of the loop per read would
+	/// leave a streaming program waiting on the loop rather than the screen.
 	#[cfg(unix)]
 	fn read(&mut self, id: u64, buf: &mut [u8]) {
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
-		match pane.term.read_pty(buf) {
-			Ok(0) => pane.open = false,
-			Err(error) => {
-				tracing::debug!(id, error = %error, "pane pty reader ended");
-				pane.open = false;
-			},
-			Ok(_) => self.output(id),
+		let Some(fd) = pane.term.pty_fd() else {
+			return;
+		};
+		let mut gathered = 0;
+		loop {
+			match pane.term.read_pty(buf) {
+				Ok(0) => pane.open = false,
+				Err(error) => {
+					tracing::debug!(id, error = %error, "pane pty reader ended");
+					pane.open = false;
+				},
+				Ok(n) => gathered += n,
+			}
+			if !pane.open || gathered >= READ_CHUNK {
+				break;
+			}
+			// An interactive trickle gets one look; a stream rides out the
+			// writer's refill gaps.
+			let retries = if gathered >= SATURATED { REFILL_RETRIES } else { 1 };
+			if !(0..retries).any(|_| readable(fd)) {
+				break;
+			}
+		}
+		if gathered > 0 {
+			self.output(id);
 		}
 	}
 
@@ -2384,6 +2419,15 @@ fn retire<T: Send + 'static>(engines: Vec<T>) {
 #[cfg(unix)]
 const fn pollfd(fd: RawFd) -> libc::pollfd {
 	libc::pollfd { fd, events: libc::POLLIN, revents: 0 }
+}
+
+/// Whether `fd` has input (or a hangup) waiting, without waiting for any:
+/// a read then returns at once.
+#[cfg(unix)]
+fn readable(fd: RawFd) -> bool {
+	let mut entry = pollfd(fd);
+	// SAFETY: `entry` is one valid pollfd that outlives the call.
+	unsafe { libc::poll(&raw mut entry, 1, 0) > 0 }
 }
 
 /// The signals that stop `tern daemon` ([`serve_process`]): a handler
