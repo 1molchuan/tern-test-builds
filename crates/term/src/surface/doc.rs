@@ -102,6 +102,7 @@ kinds! {
 	Meter = "meter": "A value as a bar, ring or block grid (context %, usage).",
 	Block = "block": "A shell command's output: its `native` lens view and its `raw` ANSI bytes.",
 	Effort = "effort": "A thinking-effort glyph: a ring filling with the level, a fireball at `max`.",
+	El = "el": "A generic HTML-subset element (`tag`, `class`, `attrs`, `text`, children).",
 }
 
 impl Kind {
@@ -119,6 +120,7 @@ impl Kind {
 				| Self::Editor
 				| Self::Input
 				| Self::Shimmer
+				| Self::El
 		)
 	}
 }

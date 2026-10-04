@@ -4,10 +4,11 @@
 //! A program describes its UI as a tree of semantic components over in-band
 //! APC (`ESC _ tsp;… ESC \`); the screen parses the messages
 //! ([`wire`]), keeps one [`Document`] per [`Surface`] and applies frames op by
-//! op ([`doc`]). An inline surface is anchored in the grid by one row
+//! op ([`doc`]). An inline or flow surface is anchored in the grid by one row
 //! carrying its [`SurfaceId`] and scrolls into history with it; everything in
 //! it stays editable by id wherever it sits. Renderers read the documents
-//! through [`crate::Screen::surfaces`] and diff by the nodes' stamps.
+//! through [`crate::Screen::surfaces`] and diff by the nodes' stamps; a
+//! surface's program palette (`t`) and stylesheets (`s`) ride along with it.
 //!
 //! The screen side (dispatch, anchoring, crash-close, snapshots) lives in
 //! `screen/surface.rs`; this module holds the model. Command lens blocks
@@ -53,11 +54,16 @@ impl SurfaceId {
 /// How a surface sits in its pane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SurfaceMode {
-	/// Anchored at a grid row of the main screen, flowing with scrollback.
+	/// Anchored at a grid row of the main screen, flowing with scrollback;
+	/// while live it owns the pane (a session like omp's).
 	#[default]
 	Inline,
 	/// Filling the pane like the alternate screen; discarded on close.
 	Screen,
+	/// Anchored like `Inline`, but part of a command's output (a CLI's
+	/// widget among its printed lines): never owns the pane, and the next
+	/// prompt closes it and keeps it like a lens block.
+	Flow,
 	/// A shell command's diverted output read by a command lens: anchored
 	/// like `Inline`, terminal-originated and closed (no program talks to
 	/// it), kept past the next prompt (`crate::Lens`).
@@ -92,31 +98,38 @@ pub(crate) enum Buffer {
 #[derive(Clone, Debug)]
 pub struct Surface {
 	/// The screen-local handle.
-	pub(crate) key:     SurfaceId,
+	pub(crate) key:            SurfaceId,
 	/// The program's id.
-	pub(crate) id:      String,
-	/// Inline or full-screen.
-	pub(crate) mode:    SurfaceMode,
+	pub(crate) id:             String,
+	/// Inline, full-screen, flow or a lens block.
+	pub(crate) mode:           SurfaceMode,
 	/// Live, suspended or closed.
-	pub(crate) closed:  bool,
+	pub(crate) closed:         bool,
 	/// The buffer it belongs to.
-	pub(crate) buffer:  Buffer,
+	pub(crate) buffer:         Buffer,
 	/// `o`'s `title`.
-	pub(crate) title:   Option<String>,
+	pub(crate) title:          Option<String>,
 	/// `o`'s `role`.
-	pub(crate) role:    Option<String>,
+	pub(crate) role:           Option<String>,
 	/// The document.
-	pub(crate) doc:     Document,
+	pub(crate) doc:            Document,
 	/// The last applied frame's `s`.
-	pub(crate) seq:     u64,
+	pub(crate) seq:            u64,
 	/// The highest `s` acknowledged to the program.
-	pub(crate) acked:   u64,
+	pub(crate) acked:          u64,
 	/// The program palette its `t` messages sent.
-	pub(crate) palette: Option<ProgramPalette>,
+	pub(crate) palette:        Option<ProgramPalette>,
+	/// The stylesheets its `s` messages sent, in cascade order.
+	pub(crate) sheets:         Vec<ProgramSheet>,
+	/// [`Surfaces::sheets`] when `sheets` last changed (0: never).
+	pub(crate) sheets_version: u64,
+	/// `o` said `listen:false`: the program doesn't read its input, so
+	/// nothing (events, acks, answers) is sent for it.
+	pub(crate) quiet:          bool,
 	/// Replayed from another screen's scrollback
 	/// ([`crate::Screen::seed_surfaces`]): no program owns it, so a shell
 	/// prompt leaves it and no program adopts it.
-	pub(crate) seeded:  bool,
+	pub(crate) seeded:         bool,
 }
 
 impl Surface {
@@ -134,8 +147,32 @@ impl Surface {
 			seq: 0,
 			acked: 0,
 			palette: None,
+			sheets: Vec::new(),
+			sheets_version: 0,
+			quiet: false,
 			seeded: false,
 		}
+	}
+
+	/// The program stylesheets (`s`) of this surface in cascade order. Like
+	/// the palette they stay after close, so its scrollback keeps its look.
+	#[must_use]
+	pub fn sheets(&self) -> &[ProgramSheet] {
+		&self.sheets
+	}
+
+	/// Changes whenever [`Surface::sheets`] does, increasing screen-wide (0:
+	/// never had any), so a renderer compares it instead of the sheets.
+	#[must_use]
+	pub const fn sheets_version(&self) -> u64 {
+		self.sheets_version
+	}
+
+	/// Whether its program reads events: open and not opened with
+	/// `listen:false`. The view makes controls inert otherwise.
+	#[must_use]
+	pub const fn listens(&self) -> bool {
+		self.is_open() && !self.quiet
 	}
 
 	/// The program palette (`t`) that colors this surface, if one arrived.
@@ -158,7 +195,7 @@ impl Surface {
 		&self.id
 	}
 
-	/// Inline or full-screen.
+	/// Inline, full-screen, flow or a lens block.
 	#[must_use]
 	pub const fn mode(&self) -> SurfaceMode {
 		self.mode
@@ -322,6 +359,19 @@ pub struct ProgramPalette {
 	pub version:    u64,
 }
 
+/// One program stylesheet (`s` verb): CSS the renderer confines to the
+/// surface it came with, replaced wholesale per name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramSheet {
+	/// The program's name for it (`[A-Za-z0-9_-]{1,64}`).
+	pub name: String,
+	/// The stylesheet source.
+	pub css:  String,
+}
+
+/// Most CSS bytes one surface's stylesheets hold together.
+pub(crate) const MAX_SHEETS: usize = 256 << 10;
+
 /// What a program's `hello` listed in `features` (§3): the events beyond
 /// the core set it applies. Hosts read it through [`Surfaces::features`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -411,6 +461,8 @@ pub struct Surfaces {
 	pub(crate) blob_use:  u64,
 	/// Palette messages received (the next [`ProgramPalette::version`]).
 	pub(crate) palettes:  u64,
+	/// Stylesheet messages accepted (the next [`Surface::sheets_version`]).
+	pub(crate) sheets:    u64,
 	/// Chunk reassembly.
 	pub(crate) chunks:    wire::Reassembler,
 	/// Host clock (ms).
@@ -489,7 +541,7 @@ impl Surfaces {
 
 	/// The live (or suspended) surface on top of the active buffer: its
 	/// screen-mode surface while one covers the pane (the inline surface
-	/// stays live beneath it), else its inline one.
+	/// stays live beneath it), else its inline one, else its flow one.
 	#[must_use]
 	pub fn live(&self) -> Option<&Surface> {
 		let buffer = self.active();
@@ -497,7 +549,11 @@ impl Surfaces {
 			.list
 			.iter()
 			.filter(|s| s.is_open() && s.buffer == buffer)
-			.max_by_key(|s| s.mode == SurfaceMode::Screen)
+			.max_by_key(|s| match s.mode {
+				SurfaceMode::Screen => 2,
+				SurfaceMode::Inline | SurfaceMode::Block => 1,
+				SurfaceMode::Flow => 0,
+			})
 	}
 
 	/// The handle of [`Surfaces::live`].
@@ -527,12 +583,13 @@ impl Surfaces {
 	}
 
 	/// Whether a program reads the events the host originates (acks, view
-	/// and pointer events): some surface is open, in either buffer. Once
-	/// every one is closed, by the program or by the crash rules, the pty's
-	/// reader may be a shell that would take events as typed text.
+	/// and pointer events): some surface is open, in either buffer, and its
+	/// program listens ([`Surface::listens`]). Once every one is closed, by
+	/// the program or by the crash rules, the pty's reader may be a shell
+	/// that would take events as typed text.
 	#[must_use]
 	pub fn listening(&self) -> bool {
-		self.list.iter().any(Surface::is_open)
+		self.list.iter().any(Surface::listens)
 	}
 
 	/// A blob by its sha256 hex id.
