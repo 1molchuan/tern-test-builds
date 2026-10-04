@@ -137,6 +137,15 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 			nodes("node", "children", &children)?,
 		))
 	})?;
+	add(lua, &ui, "el", |(tag, props, children): (Value, Value, Value)| {
+		let tag = string("el", "tag", &tag)?;
+		let props = props_arg("el", "props", &props)?;
+		let mut out = build::el(&tag, nodes("el", "children", &children)?);
+		for (k, v) in props.into_iter().filter(|(k, _)| k != "tag") {
+			out = out.prop(&k, v);
+		}
+		Ok(out)
+	})?;
 	tern.set("ui", ui)
 }
 
@@ -585,7 +594,7 @@ mod tests {
 	use mlua::{Lua, Value};
 	use serde_json::{Value as Json, json};
 	use stencil_lens::build::{
-		self, Align, Cell, Col, Diag, Item, Severity, TreeNode, Truncate, link, span,
+		self, Align, Cell, Col, Diag, Item, NodeExt, Severity, TreeNode, Truncate, link, span,
 	};
 
 	use super::install;
@@ -843,5 +852,24 @@ mod tests {
 			json!({ "k": "box", "p": { "gap": "md" }, "c": [build::md("x")] }),
 		);
 		assert!(fail(&lua, "ui.node('x', {1, 2})").contains("tern.ui.node: props"));
+	}
+
+	#[test]
+	fn elements_and_controls() {
+		let lua = lua();
+		same(&lua, "ui.el('hr')", json!({ "k": "el", "p": { "tag": "hr" } }));
+		same(
+			&lua,
+			"ui.el('input', {type = 'radio', name = 'size', value = 'lg', checked = true})",
+			build::radio("size", "lg", true),
+		);
+		same(
+			&lua,
+			"ui.el('form', {class = 'f', tag = 'div', attrs = {['data-x'] = 1}}, {ui.md('x')})",
+			build::el("form", vec![build::md("x")])
+				.prop("class", "f")
+				.prop("attrs", json!({"data-x": 1})),
+		);
+		assert!(fail(&lua, "ui.el(nil)").contains("tern.ui.el: tag"));
 	}
 }

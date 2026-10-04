@@ -240,6 +240,14 @@ fn counter_block_runs_saves_and_restarts() {
 	link.write(b"\r");
 	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
 	assert_eq!(state(&outs), Some(r#"{"count":3}"#));
+
+	// A control change reaches `event` with its form's values intact.
+	link.write(
+		b"\x1b_tsp;e;{\"ev\":\"change\",\"id\":\"main.2\",\"value\":\"on\",\"checked\":true,\
+		\"values\":{\"n\":\"40\",\"tags\":[\"a\",\"b\"],\"pick\":null}}\x1b\\",
+	);
+	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
+	assert_eq!(state(&outs), Some(r#"{"count":42}"#));
 	assert_eq!(link.exit_status(), None);
 }
 

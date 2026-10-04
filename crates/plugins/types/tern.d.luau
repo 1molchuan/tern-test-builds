@@ -221,11 +221,21 @@ export type Columns = {
 }
 
 --- An event from a node of a block or lens view (`{ev = "action", act = …, …}`). Blocks get only
---- action/select/activate/toggle/focus/edit/undo; lens events are not filtered. An action name containing `=`
---- is split into `act` and `value`; `mods` lists `shift`/`ctrl`/`alt`/`meta`, present only when a modifier was held.
+--- action/select/activate/change/toggle/focus/edit/undo; lens events are not filtered. An action name containing
+--- `=` is split into `act` and `value`; `mods` lists `shift`/`ctrl`/`alt`/`meta`, present only when a modifier was
+--- held. `change` comes from a clicked `tern.ui.el` checkbox/radio (`id`, `name`, `value`, `checked`).
 export type UiEvent = {
 	--- Event name.
 	ev: string,
+	--- The node the event came from.
+	id: string?,
+	--- `change`: the control's `name`, when it has one.
+	name: string?,
+	--- `change`: whether the control is now checked.
+	checked: boolean?,
+	--- action/select/activate/change inside an `el` form: its enabled named controls (radio group: the checked
+	--- value, nil when none; lone checkbox: boolean; same-named checkboxes: array of checked values).
+	values: { [string]: any }?,
 	--- Event-specific fields.
 	[string]: any,
 }
@@ -416,7 +426,7 @@ export type TspNode = {
 
 --- The top live surface, or newest retained inline surface, in TSP wire form.
 export type SurfaceTree = {
-	surface: { id: string, title: string?, role: string?, mode: "inline" | "screen" | "block" },
+	surface: { id: string, title: string?, role: string?, mode: "inline" | "screen" | "block" | "flow" },
 	main: TspNode?, dock: TspNode?, layer: TspNode?,
 	--- Descendants in whole regions omitted after the node budget was exhausted.
 	more: number?,
@@ -1686,6 +1696,10 @@ declare tern: {
 		overflow: (hidden: number) -> Node,
 		--- Any TSP node: `{k = kind, p = props, c = children}`.
 		node: (kind: string, props: { [string]: any }?, children: { Node }?) -> Node,
+		--- A generic HTML-subset element `tag` (`div`, `form`, `label`, `button`, `input`, …); props: `class`,
+		--- `attrs` (`data-*`, `aria-*`, `role`, `colspan`, `rowspan`), `text`, common props; `input` takes `type`
+		--- (`checkbox`|`radio`), `name`, `value`, `checked`, `disabled`.
+		el: (tag: string, props: { [string]: any }?, children: { Node }?) -> Node,
 	},
 
 	--- Output parsers from Tern's built-in lenses (`stencil_lens::parse`).

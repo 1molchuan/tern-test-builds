@@ -56,7 +56,8 @@ const HOOKS: [&str; 6] =
 	["spawn", "command_started", "command_finished", "cwd", "title", "pane_exited"];
 /// Block events a block's `event` handler hears (the rest are protocol
 /// traffic: acks, resizes, theme and visibility changes, errors).
-const USER_EVENTS: [&str; 7] = ["action", "select", "activate", "toggle", "focus", "edit", "undo"];
+const USER_EVENTS: [&str; 8] =
+	["action", "select", "activate", "change", "toggle", "focus", "edit", "undo"];
 
 /// A started worker thread.
 pub(super) struct Spawned {

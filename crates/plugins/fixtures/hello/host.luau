@@ -54,7 +54,9 @@ tern.lens.define("greet", {
 })
 
 -- Block `counter`: `+`/`-` change the count; ←/→ pick a button and Enter
--- presses it (clicks do too). The count persists through `save`.
+-- presses it (clicks do too); a control `change` sets it to the form's `n`
+-- plus its checked `tags` (when no radio `pick` is checked). The count
+-- persists through `save`.
 
 tern.block.define("counter", {
 	init = function(_cx, args, saved)
@@ -95,6 +97,8 @@ tern.block.define("counter", {
 		if ev.ev == "action" and (ev.act == "+" or ev.act == "-") then
 			state.selected = ev.act
 			state.count += if ev.act == "+" then 1 else -1
+		elseif ev.ev == "change" and ev.values and ev.values.pick == nil then
+			state.count = tonumber(ev.values.n) + #ev.values.tags
 		end
 	end,
 	save = function(state)
