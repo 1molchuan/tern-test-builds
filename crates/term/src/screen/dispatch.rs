@@ -11,7 +11,7 @@ impl Handler for Screen {
 			self.lens_print(text);
 			return;
 		}
-		self.print_text(text.as_bytes());
+		self.print_text(text.as_bytes(), false);
 	}
 
 	fn print_ascii(&mut self, text: &[u8]) {
@@ -20,7 +20,7 @@ impl Handler for Screen {
 			self.lens_print(&String::from_utf8_lossy(text));
 			return;
 		}
-		self.print_text(text);
+		self.print_text(text, true);
 	}
 
 	fn execute(&mut self, byte: u8) {

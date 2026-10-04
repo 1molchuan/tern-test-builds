@@ -251,9 +251,7 @@ impl Screen {
 			},
 			// SGR.
 			(None, [], b'm') => {
-				let mut pen = self.cursor.style.pen();
-				apply_sgr(&mut pen, params);
-				self.cursor.style = Style::new(&pen);
+				apply_sgr(&mut self.cursor.style, params);
 			},
 			// modifyOtherKeys: kitty only warns about it.
 			(Some(b'>'), [], b'm') => {},

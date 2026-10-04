@@ -13,10 +13,11 @@
 //! threads (wasm32), or without a packer thread, pages pack in place.
 //!
 //! The packer hands the packed lines' cell buffers back ([`Packed::poll`])
-//! untouched: the screen blanks them as rows scroll in, instead of
-//! allocating. Blanking there rather than here keeps the buffers' cache
-//! lines with the thread that writes them next; cells are plain data and a
-//! blank is all zeros, so blanking is a memory fill.
+//! blanked, for the screen to take as rows scroll in instead of allocating.
+//! Cells are plain data and a blank is all zeros, so blanking is a memory
+//! fill; doing it here keeps it off the thread feeding the screen, which
+//! measured faster than blanking there even though the screen's first writes
+//! to a row then miss its cache.
 
 use std::cell::OnceCell;
 #[cfg(not(target_arch = "wasm32"))]
@@ -224,7 +225,7 @@ static PACKER: LazyLock<Option<Pool>> = LazyLock::new(|| {
 					raw.0.clear();
 					pack::encode_lines(&mut raw, &lines);
 					let bytes = Codec::Lz4.compress(&raw.0);
-					let spares = lines.into_iter().map(Line::into_buffer).collect();
+					let spares = lines.into_iter().map(Line::into_blank_buffer).collect();
 					// The page may be gone already; then nobody waits.
 					let _ = answer.send((bytes, spares));
 					drop(answer);

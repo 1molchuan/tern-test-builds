@@ -20,6 +20,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Changed how panes read what programs print: each pane reads it on a thread of its own, in batches, while the last batch is drawn, so fast output (a long `cat`, a build log) streams faster with less CPU, and a program flooding a pane is held back instead of growing Tern's memory
+- Changed fast output to stream faster with less CPU: plain text, colors and tab stops are read faster, window titles, notifications and shell-integration marks are handled without copying their text around, and a pane redraws once per frame however much output arrives in between
 - Changed switching tabs to move the highlight like a drop of liquid: it stretches toward the new tab and its tail catches up, in the tiles, float and studio layouts
 - Changed splitting and closing panes where panes are separate cards (the tiles layout, or Islands): a new card comes out of the old one as one piece, then the two pull apart from the ends toward the middle as their corners round; a closed card melts into the neighbor that takes its place instead of sliding away beside it
 - Changed the find bar, picture-in-picture chips and Carly's pill to clear glass that bends the text behind its edges

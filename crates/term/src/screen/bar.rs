@@ -129,6 +129,10 @@ impl Screen {
 
 	/// Lines left either end of the scrollback: their bars leave the index.
 	pub(super) fn bar_index_trim(&mut self) {
+		// Every evicted line comes here: most outputs have no bars at all.
+		if self.bar_index.is_empty() {
+			return;
+		}
 		let oldest = self.pushed - self.history.len() as u64;
 		while self.bar_index.front().is_some_and(|(abs, _)| *abs < oldest) {
 			self.bar_index.pop_front();

@@ -6,11 +6,13 @@
 //! widens or narrows that cell. Runs of printable ASCII are written in one
 //! go, with no allocation.
 
+use xutf::is_emoji_presentation_base;
+
 use super::{Charset, Screen};
 use crate::{
 	cell::{Cell, Multicell, Width},
 	parser::{Osc, printable_ascii_prefix},
-	width::{MAX_CLUSTER_CHARS, Segmenter, char_width, cluster_width},
+	width::{MAX_CLUSTER_CHARS, Segmenter, char_width, cluster_width, simple_width},
 };
 
 /// Variation selector 15: asks for the narrow (text) presentation.
@@ -24,17 +26,19 @@ const REP_MAX: usize = 65_535;
 impl Screen {
 	/// Prints a run of text at the cursor: `bytes` is UTF-8 without controls
 	/// (what [`crate::parser::Handler::print`] and
-	/// [`crate::parser::Handler::print_ascii`] receive).
-	pub(super) fn print_text(&mut self, bytes: &[u8]) {
+	/// [`crate::parser::Handler::print_ascii`] receive), all printable ASCII
+	/// when `ascii` says so.
+	pub(super) fn print_text(&mut self, bytes: &[u8], ascii: bool) {
 		self.clear_selection_on_line(self.cursor.row);
 		let mut state = TextLoop::new(self);
 		let mut i = 0;
 		while i < bytes.len() {
 			// A few ASCII characters between others cost less one by one than
 			// setting up the batch.
-			if is_printable_ascii(bytes[i])
+			if (ascii
+				|| is_printable_ascii(bytes[i])
+					&& printable_ascii_prefix(&bytes[i..bytes.len().min(i + SHORT_RUN)]) == SHORT_RUN)
 				&& self.can_batch(&state)
-				&& printable_ascii_prefix(&bytes[i..bytes.len().min(i + SHORT_RUN)]) == SHORT_RUN
 			{
 				// Two printable ASCII characters never share a cell, so the
 				// scalar path reduces to writing cells and moving the cursor,
@@ -51,7 +55,12 @@ impl Screen {
 				// row would be quadratic.
 				let room = self.cols - self.cursor.col;
 				let run = &bytes[i..bytes.len().min(i + room)];
-				let written = self.batch_ascii(&run[..printable_ascii_prefix(run)], &mut state);
+				let run = if ascii {
+					run
+				} else {
+					&run[..printable_ascii_prefix(run)]
+				};
+				let written = self.batch_ascii(run, &mut state);
 				if written == 0 {
 					// A wide character or block owns the cell: kitty's clearing
 					// rules apply.
@@ -60,6 +69,13 @@ impl Screen {
 				}
 				i += written;
 				continue;
+			}
+			if self.can_batch_simple(&state) {
+				let written = self.batch_simple(&bytes[i..], &mut state);
+				if written > 0 {
+					i += written;
+					continue;
+				}
 			}
 			let (c, len) = next_char(&bytes[i..]);
 			i += len;
@@ -220,12 +236,80 @@ impl Screen {
 		// Only the final ASCII character can take a following combining mark.
 		let c = char::from(run[written - 1]);
 		self.last_char = Some(c);
-		state.seg.reset();
-		state.seg.step(c);
+		state.start_cell(c);
 		state.prev = Some((row, last));
 		state.anchor_ok = true;
 		state.ascii = true;
 		written
+	}
+
+	/// Whether [`Self::batch_simple`] may write at the cursor: a simple
+	/// character would start a cell of its own there, and nothing it writes
+	/// over needs more than kitty's narrow and wide character rules.
+	fn can_batch_simple(&self, state: &TextLoop) -> bool {
+		self.charsets[self.shift] == Charset::Ascii
+			&& !self.modes.insert
+			&& !self.blocks
+			&& (!state.anchor_ok || state.breaks_before_simple())
+	}
+
+	/// Writes the leading simple characters ([`simple_width`]) of `bytes`,
+	/// wrapping as needed, and returns how many bytes they took.
+	///
+	/// A simple character after another starts a new cell, so kitty's
+	/// per-character loop reduces to writing the character (and a wide one's
+	/// spacer) and moving the cursor. Cells that hold a wide character take
+	/// [`Self::write_new_cell`]'s clearing rules one character at a time;
+	/// what the batch leaves (a cell that needs clearing at a wrap, a
+	/// character that is not simple) goes to [`Self::print_char`].
+	fn batch_simple(&mut self, bytes: &[u8], state: &mut TextLoop) -> usize {
+		let cols = self.cols;
+		let mut at = 0;
+		let mut last = None;
+		while at < bytes.len() {
+			let (c, len) = next_char(&bytes[at..]);
+			let width = usize::from(simple_width(c));
+			if width == 0 {
+				break;
+			}
+			let x = self.cursor_x();
+			if x + width > cols {
+				if !self.modes.autowrap
+					|| width > cols
+					|| (x < cols && self.grid[self.cursor.row].cells()[x].is_occupied())
+				{
+					break;
+				}
+				self.wrap();
+			}
+			let (row, col) = (self.cursor.row, self.cursor.col);
+			let (style, link) = (self.cursor.style, self.active_link);
+			let filled = self.grid[row].write_text(col, cols, &bytes[at..], style, link);
+			if filled.bytes == 0 {
+				// The cells under the character hold a wide one.
+				self.write_new_cell(c, width as u8, state);
+				at += len;
+				last = Some(c);
+				continue;
+			}
+			at += filled.bytes;
+			last = Some(filled.last);
+			state.prev = Some((row, filled.last_col));
+			state.anchor_ok = true;
+			if filled.end >= cols {
+				self.cursor.col = cols - 1;
+				self.cursor.wrap_pending = true;
+			} else {
+				self.cursor.col = filled.end;
+				self.cursor.wrap_pending = false;
+			}
+		}
+		if let Some(c) = last {
+			self.last_char = Some(c);
+			state.start_cell(c);
+			state.ascii = is_printable_ascii(c as u8) && c as u32 <= 0x7f;
+		}
+		at
 	}
 
 	const fn text_cell(&self, c: char) -> Cell {
@@ -234,7 +318,7 @@ impl Screen {
 
 	fn print_char(&mut self, c: char, state: &mut TextLoop) {
 		let c = self.map_char(c);
-		let continues = state.seg.step(c);
+		let continues = state.segmenter(self).step(c);
 		state.ascii = is_printable_ascii(c as u8) && c as u32 <= 0x7f;
 		if state.anchor_ok && continues {
 			// The character joins the cluster of the cell before the cursor.
@@ -244,8 +328,7 @@ impl Screen {
 		if !continues {
 			// The segmenter buffer held the previous cluster: start the new
 			// cell's cluster with this character.
-			state.seg.reset();
-			state.seg.step(c);
+			state.start_cell(c);
 		}
 		let width = char_width(c);
 		if width == 0 {
@@ -384,10 +467,7 @@ impl Screen {
 		// the cell's width.
 		let base = extra.chars().next_back().unwrap_or_else(|| cell.ch());
 		let selector = Some(c);
-		let mut rest = String::with_capacity(extra.len() + c.len_utf8());
-		rest.push_str(extra);
-		rest.push(c);
-		let emoji = xutf::is_emoji_presentation_base(base);
+		let emoji = is_emoji_presentation_base(base);
 		// VS15 narrows a two-column character: a plain wide one (also a
 		// VS16-widened emoji) or an OSC 66 block whose `w` key was 2. VS16 only
 		// widens a one-column cell that is not a block, as in kitty.
@@ -395,7 +475,7 @@ impl Screen {
 			&& emoji
 			&& (width == Width::Wide || block.is_some_and(|block| block.width() == 2));
 		let widens = selector == Some(VS16) && width == Width::Narrow && block.is_none() && emoji;
-		self.grid[row].set_extra(origin, Some(&rest));
+		self.grid[row].push_extra(origin, c);
 		if widens {
 			self.widen(row, origin, state);
 		} else if narrows {
@@ -647,13 +727,17 @@ impl Screen {
 		} else {
 			col
 		};
+		// Through `Line::set`, which keeps the row's blank end: most calls
+		// change nothing.
+		let line = &mut self.grid[row];
 		for x in start..(start + 2).min(self.cols) {
-			let cell = &mut self.grid[row].cells_mut()[x];
+			let mut cell = line.cells()[x];
 			if cell.multicell().is_none() && cell.width() != Width::Narrow {
 				cell.clear_char();
 				if spaces {
 					cell.set_ch(' ');
 				}
+				line.set(x, cell);
 			}
 		}
 	}
@@ -833,8 +917,10 @@ impl Screen {
 
 /// The segmentation state carried through one text run.
 struct TextLoop {
-	/// Splits the text into cells.
+	/// Splits the text into cells, once brought up to date ([`Seed`]).
 	seg:       Segmenter,
+	/// What `seg` still has to be fed.
+	seed:      Seed,
 	/// The cell the cursor sits after, which a continuation character would
 	/// join.
 	prev:      Option<(usize, usize)>,
@@ -851,8 +937,13 @@ impl TextLoop {
 	/// seeds the segmenter, so a character that continues its cluster joins
 	/// it.
 	fn new(screen: &Screen) -> Self {
-		let mut state =
-			Self { seg: Segmenter::new(), prev: None, anchor_ok: false, ascii: true };
+		let mut state = Self {
+			seg:       Segmenter::new(),
+			seed:      Seed::Empty,
+			prev:      None,
+			anchor_ok: false,
+			ascii:     true,
+		};
 		state.reinit(screen);
 		state
 	}
@@ -862,8 +953,7 @@ impl TextLoop {
 	/// the segmenter no longer describes the cell being built.
 	fn restart(&mut self, screen: &Screen, c: char) {
 		self.reinit(screen);
-		self.seg.reset();
-		self.seg.step(c);
+		self.start_cell(c);
 		self.ascii = is_printable_ascii(c as u8) && c as u32 <= 0x7f;
 	}
 
@@ -872,25 +962,75 @@ impl TextLoop {
 		self.prev = screen.anchor();
 		self.anchor_ok = false;
 		self.ascii = true;
-		self.seg.reset();
+		self.seed = Seed::Empty;
 		if let Some((row, col)) = self.prev
 			&& let Some((row, col)) = screen.text_origin(row, col)
 		{
 			let line = &screen.grid[row];
-			let mut last = line.cells()[col].ch();
-			self.seg.step(last);
-			if let Some(extra) = line.extra(col) {
-				for c in extra.chars() {
-					self.seg.step(c);
-					last = c;
-				}
-			}
+			let last = line
+				.extra(col)
+				.and_then(|extra| extra.chars().next_back())
+				.unwrap_or_else(|| line.cells()[col].ch());
+			self.seed = Seed::Cell { row, col, last };
 			self.anchor_ok = true;
 			// What the cluster ends with decides whether ASCII may join it: a
 			// prepend character takes the next one along.
 			self.ascii = is_printable_ascii(last as u8) && last as u32 <= 0x7f;
 		}
 	}
+
+	/// Starts a new cell whose first character is `c`.
+	const fn start_cell(&mut self, c: char) {
+		self.seed = Seed::Char(c);
+	}
+
+	/// The segmenter, brought up to date: the cell's cluster is read from
+	/// `screen`, which must not have changed since [`Self::reinit`].
+	fn segmenter(&mut self, screen: &Screen) -> &mut Segmenter {
+		match std::mem::replace(&mut self.seed, Seed::Ready) {
+			Seed::Ready => {},
+			Seed::Empty => self.seg.reset(),
+			Seed::Char(c) => {
+				self.seg.reset();
+				self.seg.step(c);
+			},
+			Seed::Cell { row, col, .. } => {
+				self.seg.reset();
+				let line = &screen.grid[row];
+				self.seg.step(line.cells()[col].ch());
+				for c in line.extra(col).unwrap_or_default().chars() {
+					self.seg.step(c);
+				}
+			},
+		}
+		&mut self.seg
+	}
+
+	/// [`Segmenter::breaks_before_simple`] of the up-to-date segmenter.
+	fn breaks_before_simple(&self) -> bool {
+		match self.seed {
+			Seed::Ready => self.seg.breaks_before_simple(),
+			Seed::Empty => false,
+			Seed::Char(last) | Seed::Cell { last, .. } => simple_width(last) != 0,
+		}
+	}
+}
+
+/// What a [`TextLoop`]'s segmenter has yet to be fed: stepping it costs a
+/// table lookup a character, which the batched paths, starting a cell per
+/// character, never need, so it is fed only when the per-character path
+/// runs.
+#[derive(Clone, Copy)]
+enum Seed {
+	/// Nothing: the segmenter is up to date.
+	Ready,
+	/// A reset: nothing was stepped into the cell.
+	Empty,
+	/// A reset and the cell's first character.
+	Char(char),
+	/// A reset and the cluster of the cell at (`row`, `col`), ending in
+	/// `last`.
+	Cell { row: usize, col: usize, last: char },
 }
 
 /// The metadata of an OSC 66 command, all zero when absent.
@@ -1968,6 +2108,145 @@ mod tests {
 		let mut s = screen(8, 4);
 		block_cmd(&mut s, "X", 0, 2, 0, 0, 0, 0);
 		assert!(s.runs(1).is_empty());
+	}
+
+	/// A screen whose text takes the per-character path only: once OSC 66
+	/// was seen (here with no text, which changes nothing else) the batched
+	/// paths for simple characters leave every cell to it.
+	fn scalar_screen(cols: u16, rows: u16) -> Screen {
+		let mut s = screen(cols, rows);
+		s.feed(b"\x1b]66;w=1;\x07");
+		assert!(s.blocks);
+		s
+	}
+
+	/// Feeds `chunks` to a screen and to [`scalar_screen`] and checks that
+	/// they agree on every row, the scrollback, the cursor and what REP
+	/// repeats.
+	fn assert_same_as_scalar(cols: u16, rows: u16, chunks: &[&[u8]]) {
+		let mut fast = screen(cols, rows);
+		let mut slow = scalar_screen(cols, rows);
+		for chunk in chunks {
+			fast.feed(chunk);
+			slow.feed(chunk);
+			let what = String::from_utf8_lossy(chunk);
+			for row in 0..usize::from(rows) {
+				assert!(fast.grid[row].blank_end_holds(), "row {row} after {what:?}");
+				assert_eq!(fast.grid[row], slow.grid[row], "row {row} after {what:?}");
+			}
+			assert_eq!(
+				(fast.cursor.row, fast.cursor.col, fast.cursor.wrap_pending, fast.last_char),
+				(slow.cursor.row, slow.cursor.col, slow.cursor.wrap_pending, slow.last_char),
+				"cursor after {what:?}"
+			);
+		}
+		assert_eq!(fast.history.len(), slow.history.len());
+		for i in 0..fast.history.len() {
+			assert_eq!(fast.history.get(i), slow.history.get(i), "history line {i}");
+		}
+	}
+
+	#[test]
+	fn simple_runs_print_like_the_scalar_path() {
+		// Wide characters meeting the row's end, with and without room.
+		assert_same_as_scalar(5, 3, &["ab中文字xy中中中".as_bytes()]);
+		assert_same_as_scalar(6, 3, &["中文字中文字中".as_bytes()]);
+		assert_same_as_scalar(1, 3, &["中a中".as_bytes()]);
+		// Combining marks, variation selectors, ZWJ sequences, regional
+		// indicators, Hangul jamo and prepend characters between simple
+		// characters, and at a wrap.
+		assert_same_as_scalar(7, 4, &["e\u{301}中\u{301}x❤\u{fe0f}y🙂\u{fe0e}z👩\u{200d}👩\\
+		                               u{200d}👧q🇩🇪🇫r\u{1100}\u{1161}\u{11a8}가\u{600}a"
+			.as_bytes()]);
+		assert_same_as_scalar(4, 3, &["abc\u{301}d\u{301}中\u{301}".as_bytes()]);
+		// Overwriting wide characters with narrow ones and the reverse, off
+		// the cell boundaries.
+		assert_same_as_scalar(8, 3, &[
+			"中文字中".as_bytes(),
+			b"\x1b[1;2H",
+			"ab中cd".as_bytes(),
+			b"\x1b[1;1H",
+			"x中".as_bytes(),
+			b"\x1b[2;1Habcdefgh\x1b[2;2H",
+			"中文".as_bytes(),
+		]);
+		// No autowrap, insert mode and a line-drawing character set take
+		// the scalar path, as does REP after a batch.
+		assert_same_as_scalar(4, 2, &[b"\x1b[?7l", "中文字中ab".as_bytes(), b"\x1b[?7h"]);
+		assert_same_as_scalar(6, 2, &[b"abcdef", b"\x1b[1;1H\x1b[4h", "中x".as_bytes()]);
+		assert_same_as_scalar(6, 2, &[
+			b"\x1b(0",
+			"qx中".as_bytes(),
+			b"\x1b(B",
+			"é中\x1b[3b".as_bytes(),
+		]);
+		// Styles and links between runs.
+		assert_same_as_scalar(6, 2, &[
+			"中\x1b[31mé\x1b]8;;http://x\x1b\\字\x1b]8;;\x1b\\\x1b[mz".as_bytes()
+		]);
+	}
+
+	#[test]
+	fn simple_runs_survive_any_chunking() {
+		// Random text over every kind of character the text path tells apart,
+		// with controls, invalid UTF-8 and cursor moves, cut into chunks at
+		// random bytes so UTF-8 sequences straddle them.
+		const PIECES: [&str; 28] = [
+			"a",
+			"Q ",
+			"é",
+			"ж",
+			"中",
+			"字",
+			"가",
+			"क",
+			"🙂",
+			"\u{e000}",
+			"\u{50000}",
+			"\u{301}",
+			"\u{200d}",
+			"\u{fe0f}",
+			"\u{fe0e}",
+			"\u{1f1e9}",
+			"\u{1100}",
+			"\u{1161}",
+			"\u{600}",
+			"\u{85}",
+			"\u{ad}",
+			"\u{94d}",
+			"\r\n",
+			"\x1b[31m",
+			"\x1b[H",
+			"\x1b[2;5H",
+			"\x1b[3@",
+			"\x1b[2K",
+		];
+		let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+		let mut next = |bound: usize| {
+			seed ^= seed << 13;
+			seed ^= seed >> 7;
+			seed ^= seed << 17;
+			(seed % bound as u64) as usize
+		};
+		for round in 0..60 {
+			let mut bytes = Vec::new();
+			for _ in 0..400 {
+				match next(40) {
+					0 => bytes.push(0x80 | next(0x40) as u8),
+					1 => bytes.push(0xe4),
+					n => bytes.extend_from_slice(PIECES[n % PIECES.len()].as_bytes()),
+				}
+			}
+			let mut chunks = Vec::new();
+			let mut rest = &bytes[..];
+			while !rest.is_empty() {
+				let (chunk, tail) = rest.split_at(next(64).min(rest.len()).max(1));
+				chunks.push(chunk);
+				rest = tail;
+			}
+			let cols = 3 + (round % 11) as u16;
+			assert_same_as_scalar(cols, 4, &chunks);
+		}
 	}
 
 	#[test]

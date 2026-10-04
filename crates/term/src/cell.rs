@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use stencil_color::Rgb8;
 
-use crate::{prompt_bar::RowBar, surface::SurfaceId};
+use crate::{prompt_bar::RowBar, surface::SurfaceId, width::simple_width};
 
 /// A foreground or background color as the program asked for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -394,6 +394,70 @@ impl Style {
 		}
 	}
 
+	/// Applies the SGR code of a parameter group without sub-parameters to
+	/// the packed words, as [`Pen`] would take it; false (and nothing
+	/// changed) for the codes that read further parameters (`38`, `48`,
+	/// `58`), which need the whole parameter list.
+	pub(crate) const fn apply_simple_sgr(&mut self, code: u32) -> bool {
+		/// Attribute flag `flag` (an [`Attrs`] bit) set or cleared.
+		const fn attr(style: &mut Style, flag: Attrs, on: bool) {
+			let low = (flag.bits() as u32 & 0x3f) << SPARE_SHIFT;
+			let high = (flag.bits() as u32 >> 6 & 1) << SPARE_SHIFT;
+			if on {
+				style.fg |= low;
+				style.bg |= high;
+			} else {
+				style.fg &= !low;
+				style.bg &= !high;
+			}
+		}
+		/// The underline style's bits in `bg`.
+		const UNDERLINE: u32 = 0b111 << (SPARE_SHIFT + 1);
+		const fn underline(style: &mut Style, underline: Underline) {
+			style.bg = style.bg & !UNDERLINE | (underline.code() as u32) << (SPARE_SHIFT + 1);
+		}
+		const fn fg(style: &mut Style, color: u32) {
+			style.fg = style.fg & !COLOR_MASK | color;
+		}
+		const fn bg(style: &mut Style, color: u32) {
+			style.bg = style.bg & !COLOR_MASK | color;
+		}
+		match code {
+			0 => *self = Self::DEFAULT,
+			1 => attr(self, Attrs::BOLD, true),
+			2 => attr(self, Attrs::DIM, true),
+			3 => attr(self, Attrs::ITALIC, true),
+			4 => underline(self, Underline::Straight),
+			5 => attr(self, Attrs::BLINK, true),
+			7 => attr(self, Attrs::INVERSE, true),
+			8 => attr(self, Attrs::HIDDEN, true),
+			9 => attr(self, Attrs::STRIKE, true),
+			21 => underline(self, Underline::Double),
+			22 => {
+				attr(self, Attrs::BOLD, false);
+				attr(self, Attrs::DIM, false);
+			},
+			23 => attr(self, Attrs::ITALIC, false),
+			24 => underline(self, Underline::None),
+			25 => attr(self, Attrs::BLINK, false),
+			27 => attr(self, Attrs::INVERSE, false),
+			28 => attr(self, Attrs::HIDDEN, false),
+			29 => attr(self, Attrs::STRIKE, false),
+			30..=37 => fg(self, COLOR_INDEXED | (code - 30)),
+			39 => fg(self, 0),
+			40..=47 => bg(self, COLOR_INDEXED | (code - 40)),
+			49 => bg(self, 0),
+			59 => self.ul = 0,
+			90..=97 => fg(self, COLOR_INDEXED | (code - 90 + 8)),
+			100..=107 => bg(self, COLOR_INDEXED | (code - 100 + 8)),
+			221 => attr(self, Attrs::BOLD, false),
+			222 => attr(self, Attrs::DIM, false),
+			38 | 48 | 58 => return false,
+			_ => {},
+		}
+		true
+	}
+
 	/// The default pen with background `bg` (an erased cell's).
 	pub(crate) const fn with_bg(bg: Color) -> Self {
 		Self { fg: 0, bg: color_bits(bg), ul: 0 }
@@ -662,6 +726,155 @@ pub(crate) fn overwrite_ascii(cells: &mut [Cell], bytes: &[u8], style: Style, li
 	}
 }
 
+/// What [`Line::write_text`] wrote.
+pub(crate) struct Filled {
+	/// The bytes of text written; 0 when nothing was.
+	pub(crate) bytes:    usize,
+	/// The column after the last cell written.
+	pub(crate) end:      usize,
+	/// The last character written.
+	pub(crate) last:     char,
+	/// The column the last character was written in.
+	pub(crate) last_col: usize,
+}
+
+/// Writes the leading simple characters ([`simple_width`]) of the valid UTF-8
+/// `bytes` into `cells` from `col` on, in `style` linking to `link`: a narrow
+/// cell each, or a wide cell and its spacer. Stops at the first character
+/// that is not simple or does not fit, and before writing over a cell a wide
+/// character holds or (for a wide character) whose clearing would reach the
+/// cell after it, which kitty's per-character rules settle; no OSC 66 block
+/// may be in the way.
+///
+/// `blank` says every cell from `col` on is [`Cell::BLANK`] (a row output
+/// scrolled in): then nothing needs checking, and every character but ASCII
+/// writes its cell and a spacer after it, which the next character
+/// overwrites when the one before was narrow, with no branch on its width.
+fn fill_text(
+	cells: &mut [Cell],
+	mut col: usize,
+	bytes: &[u8],
+	style: Style,
+	link: u32,
+	blank: bool,
+) -> Filled {
+	let narrow = Cell::text('\0', style, link);
+	let wide = Cell { bits: 1 << WIDTH_SHIFT, ..narrow };
+	let spacer = Cell { bits: 2 << WIDTH_SHIFT, ..narrow };
+	let mut filled = Filled { bytes: 0, end: col, last: '\0', last_col: col };
+	let mut at = 0;
+	if blank {
+		let start = col;
+		while col + 2 <= cells.len()
+			&& let Some(word) = bytes
+				.get(at..at + 4)
+				.and_then(|word| <[u8; 4]>::try_from(word).ok())
+		{
+			if word[0] < 0x80 {
+				// Printable ASCII: one narrow cell, no table and no spacer.
+				cells[col] = Cell { bits: u32::from(word[0]), ..narrow };
+				filled.last = char::from(word[0]);
+				filled.last_col = col;
+				col += 1;
+				at += 1;
+				continue;
+			}
+			let (c, len) = decode_word(word);
+			let width = simple_width(c);
+			if width == 0 {
+				break;
+			}
+			cells[col] = Cell { bits: c as u32 | u32::from(width >> 1) << WIDTH_SHIFT, ..narrow };
+			cells[col + 1] = spacer;
+			filled.last = c;
+			filled.last_col = col;
+			col += usize::from(width);
+			at += len;
+		}
+		if col > start && col < cells.len() {
+			// The spacer after a narrow last character.
+			cells[col] = Cell::BLANK;
+		}
+	}
+	while let Some(&lead) = bytes.get(at) {
+		if lead < 0x80 {
+			// Printable ASCII: simple and one cell.
+			if col >= cells.len() || cells[col].is_occupied() {
+				break;
+			}
+			cells[col] = Cell { bits: u32::from(lead), ..narrow };
+			filled.last_col = col;
+			col += 1;
+			at += 1;
+			filled.last = char::from(lead);
+			continue;
+		}
+		let (c, len) = decode_utf8(bytes, at);
+		match simple_width(c) {
+			1 => {
+				if col >= cells.len() || cells[col].is_occupied() {
+					break;
+				}
+				cells[col] = Cell { bits: c as u32, ..narrow };
+				filled.last_col = col;
+				col += 1;
+			},
+			2 => {
+				if col + 2 > cells.len()
+					|| cells[col].is_occupied()
+					|| cells[col + 1].is_occupied()
+					|| cells.get(col + 2).is_some_and(|cell| cell.is_occupied())
+				{
+					break;
+				}
+				cells[col] = Cell { bits: c as u32 | wide.bits, ..wide };
+				cells[col + 1] = spacer;
+				filled.last_col = col;
+				col += 2;
+			},
+			_ => break,
+		}
+		at += len;
+		filled.last = c;
+	}
+	filled.bytes = at;
+	filled.end = col;
+	filled
+}
+
+/// The character starting the valid UTF-8 in `word` (which may go on past it)
+/// and its length, without a branch on the length.
+#[inline(always)]
+fn decode_word(word: [u8; 4]) -> (char, usize) {
+	let bits = u32::from_be_bytes(word);
+	let ones = word[0].leading_ones();
+	let len = ones + u32::from(ones == 0);
+	// All four bytes as if they made one character, then the bytes past the
+	// character shifted out: the lead byte keeps 7, 5, 4 or 3 bits.
+	let all = (bits >> 24 & 0x7f >> ones) << 18
+		| (bits >> 16 & 0x3f) << 12
+		| (bits >> 8 & 0x3f) << 6
+		| bits & 0x3f;
+	let cp = all >> (6 * (4 - len));
+	(char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER), len as usize)
+}
+
+/// The character starting at `at` in the valid UTF-8 `bytes`, not ASCII, and
+/// its length.
+#[inline(always)]
+fn decode_utf8(bytes: &[u8], at: usize) -> (char, usize) {
+	let lead = u32::from(bytes[at]);
+	let cont = |i: usize| u32::from(bytes[at + i] & 0x3f);
+	let (cp, len) = if lead < 0xe0 {
+		((lead & 0x1f) << 6 | cont(1), 2)
+	} else if lead < 0xf0 {
+		((lead & 0x0f) << 12 | cont(1) << 6 | cont(2), 3)
+	} else {
+		((lead & 0x07) << 18 | cont(1) << 12 | cont(2) << 6 | cont(3), 4)
+	};
+	(char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER), len)
+}
+
 /// How many of `cells` lead with the first one's pen, hyperlink, mark and
 /// plainness ([`Cell::is_plain`]): one segment of a packed line
 /// (`screen/pack.rs`). Compares whole words.
@@ -737,6 +950,74 @@ pub(crate) fn push_utf8(cells: &[Cell], len: usize, out: &mut Vec<u8>) {
 	}
 }
 
+/// The continuation text of a row's clusters ([`Line::extra`]), back to back
+/// in one buffer, so a row's clusters cost no allocation each and a cluster
+/// being printed grows in place.
+#[derive(Clone, Debug)]
+struct Extras {
+	/// The texts, live and overwritten ones.
+	text:  String,
+	/// Each text's byte range in `text`; cells index this (1-based).
+	spans: Vec<(u32, u32)>,
+	/// The column of the cell the newest text was given to
+	/// ([`Line::push_extra`]); `usize::MAX` when unknown.
+	owner: usize,
+}
+
+impl Default for Extras {
+	fn default() -> Self {
+		Self { text: String::new(), spans: Vec::new(), owner: usize::MAX }
+	}
+}
+
+impl Extras {
+	/// Text `index` (0-based).
+	fn get(&self, index: usize) -> Option<&str> {
+		let &(start, end) = self.spans.get(index)?;
+		self.text.get(start as usize..end as usize)
+	}
+
+	/// Adds `text`, followed by `c` when given, as the newest text.
+	fn push(&mut self, text: &str, c: Option<char>) {
+		let start = self.text.len();
+		self.text.push_str(text);
+		if let Some(c) = c {
+			self.text.push(c);
+		}
+		self.spans.push((start as u32, self.text.len() as u32));
+	}
+
+	/// Adds a copy of the text in byte range `span` (none: empty) followed by
+	/// `c` as the newest text.
+	fn push_from(&mut self, span: Option<(u32, u32)>, c: char) {
+		let start = self.text.len();
+		if let Some((from, to)) = span {
+			self.text.extend_from_within(from as usize..to as usize);
+		}
+		self.text.push(c);
+		self.spans.push((start as u32, self.text.len() as u32));
+	}
+
+	/// Appends `c` to the newest text, which ends the buffer.
+	fn extend_last(&mut self, c: char) {
+		self.text.push(c);
+		if let Some(span) = self.spans.last_mut() {
+			span.1 = self.text.len() as u32;
+		}
+	}
+
+	/// Forgets every text, keeping the buffers.
+	fn clear(&mut self) {
+		self.text.clear();
+		self.spans.clear();
+	}
+
+	/// Whether there are no texts.
+	const fn is_empty(&self) -> bool {
+		self.spans.is_empty()
+	}
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Prompt {
 	/// No mark.
@@ -768,7 +1049,7 @@ pub struct Line {
 	/// Continuation text of the row's clusters, indexed by [`Cell`]s (1-based).
 	/// Overwritten cells leave their entry behind; [`Line::set_extra`]
 	/// compacts once those outnumber the row's cells.
-	extras:      Vec<Box<str>>,
+	extras:      Option<Box<Extras>>,
 	/// Whether the text continues on the next row (autowrap, not a newline).
 	pub wrapped: bool,
 	/// Shell-integration mark.
@@ -806,7 +1087,7 @@ impl Default for Line {
 			cells:      Vec::new(),
 			len:        usize::MAX,
 			blank_from: 0,
-			extras:     Vec::new(),
+			extras:     None,
 			wrapped:    false,
 			prompt:     Prompt::None,
 			surface:    None,
@@ -819,8 +1100,11 @@ impl Line {
 	/// A blank row of `cols` cells with background `bg`.
 	pub(crate) fn blank(cols: usize, bg: Color) -> Self {
 		let cell = Cell::blank(bg);
-		let blank_from = if cell == Cell::BLANK { 0 } else { cols };
-		Self { cells: vec![cell; cols], blank_from, ..Self::default() }
+		if cell == Cell::BLANK {
+			// All zeros: one zeroed allocation, not a store per cell.
+			return Self { cells: bytemuck::zeroed_vec(cols), ..Self::default() };
+		}
+		Self { cells: vec![cell; cols], blank_from: cols, ..Self::default() }
 	}
 
 	/// A row of `cells` (holding no continuation text).
@@ -841,6 +1125,14 @@ impl Line {
 	pub(crate) fn into_buffer(self) -> (Vec<Cell>, usize) {
 		let dirty = self.blank_from.min(self.cells.len());
 		(self.cells, dirty)
+	}
+
+	/// [`Line::into_buffer`] with the buffer blanked already (so no cell may
+	/// be dirty): what the scrollback packer hands back.
+	pub(crate) fn into_blank_buffer(self) -> (Vec<Cell>, usize) {
+		let (mut cells, dirty) = self.into_buffer();
+		cells[..dirty].fill(Cell::BLANK);
+		(cells, 0)
 	}
 
 	/// The row's cells.
@@ -885,6 +1177,42 @@ impl Line {
 		}
 	}
 
+	/// What a tab does to the cells it moves over, `from..to`: when every
+	/// one holds nothing or a space, each becomes a space (keeping its pen,
+	/// link, width role and mark); otherwise none changes.
+	pub(crate) fn space_out(&mut self, from: usize, to: usize) {
+		let cells = &mut self.cells[from..to];
+		if !cells
+			.iter()
+			.all(|cell| matches!(cell.bits & CHAR_MASK, 0 | 0x20))
+		{
+			return;
+		}
+		for cell in cells {
+			cell.bits = cell.bits & !CHAR_MASK | 0x20;
+		}
+		if self.blank_from != usize::MAX {
+			self.blank_from = self.blank_from.max(to);
+		}
+	}
+
+	/// [`fill_text`] at `col`, the row being `cols` cells.
+	pub(crate) fn write_text(
+		&mut self,
+		col: usize,
+		cols: usize,
+		bytes: &[u8],
+		style: Style,
+		link: u32,
+	) -> Filled {
+		let blank = col >= self.blank_from;
+		let filled = fill_text(&mut self.cells[..cols], col, bytes, style, link, blank);
+		if self.blank_from != usize::MAX {
+			self.blank_from = self.blank_from.max(filled.end);
+		}
+		filled
+	}
+
 	/// [`fill_ascii`] at `col`.
 	pub(crate) fn fill_ascii(&mut self, col: usize, bytes: &[u8], style: Style, link: u32) -> usize {
 		let written = fill_ascii(&mut self.cells[col..], bytes, style, link);
@@ -894,6 +1222,16 @@ impl Line {
 		written
 	}
 
+	/// Whether every cell from the row's blank end on is [`Cell::BLANK`].
+	#[cfg(test)]
+	pub(crate) fn blank_end_holds(&self) -> bool {
+		self
+			.cells()
+			.iter()
+			.skip(self.blank_from)
+			.all(|cell| *cell == Cell::BLANK)
+	}
+
 	/// The continuation text of the cluster in cell `col`.
 	pub(crate) fn extra(&self, col: usize) -> Option<&str> {
 		self.extra_of(*self.cells().get(col)?)
@@ -901,8 +1239,10 @@ impl Line {
 
 	/// The continuation text of `cell`, a cell of this row.
 	pub(crate) fn extra_of(&self, cell: Cell) -> Option<&str> {
-		let index = usize::from(cell.extra).checked_sub(1)?;
-		self.extras.get(index).map(|text| &**text)
+		self
+			.extras
+			.as_ref()?
+			.get(usize::from(cell.extra).checked_sub(1)?)
 	}
 
 	/// Sets (or with `None` or an empty string, clears) the continuation text
@@ -913,35 +1253,75 @@ impl Line {
 			return;
 		};
 		self.cells[col].extra = 0;
-		if self.extras.len() >= self.cells().len().max(8)
-			|| self.extras.len() >= usize::from(u16::MAX)
+		self.make_room_for_extra();
+		let extras = self.extras.get_or_insert_default();
+		extras.push(text, None);
+		extras.owner = col;
+		self.cells[col].extra = extras.spans.len() as u16;
+		self.written(col, self.cells[col]);
+	}
+
+	/// Appends `c` to the continuation text of the cluster in cell `col`
+	/// (which holds a character): in place when that text is the newest the
+	/// row keeps and was given to this cell, as it is while a cluster is being
+	/// printed. A row never holds two cells with the same text index (cells
+	/// move within it, or leave it through [`Line::push_cell`]), so a cell
+	/// moved away from `col` keeps its text.
+	pub(crate) fn push_extra(&mut self, col: usize, c: char) {
+		if let Some(extras) = &mut self.extras
+			&& usize::from(self.cells[col].extra) == extras.spans.len()
+			&& extras.owner == col
 		{
+			extras.extend_last(c);
+			return;
+		}
+		// Compacting first keeps the cell's text (renumbered).
+		self.make_room_for_extra();
+		let extras = self.extras.get_or_insert_default();
+		let span = usize::from(self.cells[col].extra)
+			.checked_sub(1)
+			.and_then(|index| extras.spans.get(index).copied());
+		extras.push_from(span, c);
+		extras.owner = col;
+		self.cells[col].extra = extras.spans.len() as u16;
+		self.written(col, self.cells[col]);
+	}
+
+	/// Compacts the extras before one more is added when the overwritten ones
+	/// may outnumber the row's cells, or the cells could no longer index them.
+	fn make_room_for_extra(&mut self) {
+		let count = self.extras.as_ref().map_or(0, |extras| extras.spans.len());
+		if count >= self.cells().len().max(8) || count >= usize::from(u16::MAX) {
 			self.compact_extras();
 		}
-		self.extras.push(text.into());
-		self.cells[col].extra = self.extras.len() as u16;
-		self.written(col, self.cells[col]);
 	}
 
 	/// Drops the extras no cell refers to any more, renumbering the rest.
 	fn compact_extras(&mut self) {
-		let mut kept: Vec<Box<str>> = Vec::new();
-		let mut moved = vec![0u16; self.extras.len()];
+		let Some(old) = self.extras.take() else {
+			return;
+		};
+		let mut fresh = Box::new(Extras {
+			text:  String::with_capacity(old.text.len()),
+			spans: Vec::with_capacity(old.spans.len()),
+			owner: usize::MAX,
+		});
+		let mut moved = vec![0u16; old.spans.len()];
 		for cell in &mut self.cells {
 			let Some(index) = usize::from(cell.extra).checked_sub(1) else {
 				continue;
 			};
-			let Some(text) = self.extras.get_mut(index) else {
+			let Some(text) = old.get(index) else {
 				cell.extra = 0;
 				continue;
 			};
 			if moved[index] == 0 {
-				kept.push(std::mem::take(text));
-				moved[index] = kept.len() as u16;
+				fresh.push(text, None);
+				moved[index] = fresh.spans.len() as u16;
 			}
 			cell.extra = moved[index];
 		}
-		self.extras = kept;
+		self.extras = Some(fresh);
 	}
 
 	/// Appends `cell` of `from`, taking its continuation text along.
@@ -951,8 +1331,7 @@ impl Line {
 		self.written(self.cells.len() - 1, cell);
 		if cell.extra != 0 {
 			let col = self.cells.len() - 1;
-			let extra = from.extra_of(cell).map(Box::<str>::from);
-			self.set_extra(col, extra.as_deref());
+			self.set_extra(col, from.extra_of(cell));
 		}
 	}
 
@@ -985,7 +1364,9 @@ impl Line {
 			.map_or(0, |i| i + 1);
 		self.cells[..used].fill(Cell::BLANK);
 		self.blank_from = 0;
-		self.extras.clear();
+		if let Some(extras) = &mut self.extras {
+			extras.clear();
+		}
 		self.wrapped = false;
 		self.prompt = Prompt::None;
 		self.surface = None;
@@ -1028,8 +1409,13 @@ impl Line {
 	pub(crate) fn truncate(&mut self, len: usize) {
 		// The cells past it stay in the buffer, `blank_from` bounding them too.
 		self.len = len.min(self.cells().len());
-		if !self.extras.is_empty() && self.cells().iter().all(|cell| cell.extra == 0) {
-			self.extras.clear();
+		if let Some(extras) = &mut self.extras
+			&& !extras.is_empty()
+			&& self.cells[..self.len.min(self.cells.len())]
+				.iter()
+				.all(|cell| cell.extra == 0)
+		{
+			extras.clear();
 		}
 	}
 
@@ -1142,7 +1528,12 @@ mod tests {
 		for _ in 0..100 {
 			line.set_extra(1, Some("\u{302}"));
 		}
-		assert!(line.extras.len() <= 8);
+		assert!(
+			line
+				.extras
+				.as_ref()
+				.is_some_and(|extras| extras.spans.len() <= 8)
+		);
 		assert_eq!(line.extra(0), Some("\u{301}"));
 		assert_eq!(line.extra(1), Some("\u{302}"));
 		// A cell moved within its row keeps its text; one appended to another
@@ -1155,6 +1546,40 @@ mod tests {
 		other.push_text(1, &mut text);
 		assert_eq!(text, "e\u{301}");
 		assert_eq!(other.extra(0), None);
+	}
+
+	#[test]
+	fn appending_to_a_cluster_survives_compaction() {
+		let mut line = Line::blank(4, Color::Default);
+		for cell in &mut line.cells {
+			cell.set_ch('e');
+		}
+		line.set_extra(0, Some("\u{301}"));
+		// Overwritten texts pile up until the next one compacts them.
+		for _ in 0..10 {
+			line.set_extra(1, Some("\u{302}"));
+		}
+		line.push_extra(0, '\u{303}');
+		line.push_extra(0, '\u{304}');
+		line.push_extra(1, '\u{305}');
+		line.push_extra(2, '\u{306}');
+		// A cell moved within the row (insert and delete characters rotate
+		// cells) keeps its text when another cell grows in its old column.
+		line.cells.swap(2, 3);
+		line.cells[2] = Cell::text('f', Style::DEFAULT, 0);
+		line.push_extra(2, '\u{307}');
+		line.push_extra(3, '\u{308}');
+		assert_eq!(line.extra(0), Some("\u{301}\u{303}\u{304}"));
+		assert_eq!(line.extra(1), Some("\u{302}\u{305}"));
+		assert_eq!(line.extra(2), Some("\u{307}"));
+		assert_eq!(line.extra(3), Some("\u{306}\u{308}"));
+		assert!(
+			line
+				.extras
+				.as_ref()
+				.is_some_and(|extras| extras.spans.len() <= 8)
+		);
+		assert_eq!(std::mem::size_of::<Line>(), 72);
 	}
 
 	#[test]

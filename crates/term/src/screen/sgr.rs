@@ -3,7 +3,7 @@
 use stencil_color::Rgb8;
 
 use crate::{
-	cell::{Attrs, Color, Pen, Underline},
+	cell::{Attrs, Color, Pen, Style, Underline},
 	parser::Params,
 };
 
@@ -35,9 +35,25 @@ fn extended_color<'a>(first: &[u32], rest: &mut impl Iterator<Item = &'a [u32]>)
 	}
 }
 
-/// Applies SGR parameters to `pen`; no parameters at all reset it.
-pub(super) fn apply_sgr(pen: &mut Pen, params: &Params) {
-	apply_sgr_groups(pen, params.iter());
+/// Applies SGR parameters to the packed `style`, exactly as
+/// [`apply_sgr_groups`] would to its [`Pen`]; no parameters at all reset it.
+/// Plain codes change the packed words in place
+/// ([`Style::apply_simple_sgr`]); from the first group that takes more
+/// (sub-parameters, an extended color) on, the rest go through the pen.
+pub(super) fn apply_sgr(style: &mut Style, params: &Params) {
+	if params.is_empty() {
+		*style = Style::DEFAULT;
+		return;
+	}
+	for i in 0..params.len() {
+		let group = params.group(i);
+		if group.len() > 1 || !style.apply_simple_sgr(group[0]) {
+			let mut pen = style.pen();
+			apply_sgr_groups(&mut pen, (i..params.len()).map(|i| params.group(i)));
+			*style = Style::new(&pen);
+			return;
+		}
+	}
 }
 
 /// Applies SGR parameter groups (each `;`-separated group with its `:`
@@ -96,5 +112,52 @@ pub(super) fn apply_sgr_groups<'a>(pen: &mut Pen, groups: impl IntoIterator<Item
 			222 => pen.attrs.remove(Attrs::DIM),
 			_ => {},
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::screen::Screen;
+
+	/// The groups of an SGR parameter string, as the parser splits them.
+	fn groups(params: &str) -> Vec<Vec<u32>> {
+		params
+			.split(';')
+			.map(|group| group.split(':').map(|v| v.parse().unwrap_or(0)).collect())
+			.collect()
+	}
+
+	#[test]
+	fn packed_sgr_matches_the_pen() {
+		let cases = [
+			"1;2;3;4;5;7;8;9",
+			"31;42;4",
+			"1;22;3;23;4;24;5;25;7;27;8;28;9;29",
+			"21;24;4:3;4:0",
+			"91;101;39;49",
+			"38;5;196;48;2;1;2;3;1",
+			"1;38:2::10:20:30;4:2;58;5;3;59",
+			"0;1;0",
+			"35;221;1;2;222;8",
+			"38;5",
+			"48;2;1",
+			"6;10;53;73;99;200;300",
+			"97;107;37;47;30;40",
+		];
+		let mut s = Screen::new(10, 2);
+		for (i, case) in cases.iter().enumerate() {
+			// From the default pen and from the one the previous case left.
+			for start in [Pen::default(), s.cursor.style.pen()] {
+				s.cursor.style = Style::new(&start);
+				s.feed(format!("\x1b[{case}m").as_bytes());
+				let mut pen = start;
+				let groups = groups(case);
+				apply_sgr_groups(&mut pen, groups.iter().map(Vec::as_slice));
+				assert_eq!(s.cursor.style, Style::new(&pen), "case {i}: {case}");
+			}
+		}
+		s.feed(b"\x1b[1;31m\x1b[m");
+		assert_eq!(s.cursor.style, Style::DEFAULT);
 	}
 }

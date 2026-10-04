@@ -1279,24 +1279,16 @@ impl Screen {
 	/// HT: moves to the next tab stop (or the last column), blanking the
 	fn tab(&mut self) {
 		let x = self.cursor_x();
-		let found = (x + 1..self.cols)
-			.find(|&col| self.tabs[col])
-			.unwrap_or(self.cols - 1);
+		let found = self
+			.tabs
+			.get(x + 1..)
+			.and_then(|tabs| tabs.iter().position(|&stop| stop))
+			.map_or(self.cols - 1, |at| x + 1 + at);
 		if found == x {
 			return;
 		}
 		if x < self.cols {
-			let line = &mut self.grid[self.cursor.row];
-			if line.cells()[x..found]
-				.iter()
-				.all(|cell| matches!(cell.ch(), '\0' | ' '))
-			{
-				for col in x..found {
-					let mut cell = line.cells()[col];
-					cell.set_ch(' ');
-					line.set(col, cell);
-				}
-			}
+			self.grid[self.cursor.row].space_out(x, found);
 		}
 		self.cursor.col = found;
 		self.cursor.wrap_pending = false;

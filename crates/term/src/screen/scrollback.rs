@@ -42,6 +42,9 @@ use crate::{cell::Line, pb::term as pb, prompt_bar::RowBar, surface::SurfaceId};
 pub(crate) const PAGE: usize = 128;
 /// Recent lines kept unpacked (the tail holds up to `HOT + PAGE`).
 const HOT: usize = 128;
+/// Pages' worth of returned cell buffers kept for rows scrolling in at most
+/// (see [`Scrollback::push_back`]).
+const SPARE_PAGES: usize = 8;
 
 /// The lines of a page that the screen indexes on the side (surface
 /// anchors, prompt bars), by index within the page, ascending: what a page
@@ -306,12 +309,36 @@ impl Scrollback {
 	/// A blank row of `cols` default cells in a packed line's buffer, when
 	/// the packer has returned one that wide.
 	pub(crate) fn spare(&mut self, cols: usize) -> Option<Line> {
-		while let Some((cells, dirty)) = self.spares.pop() {
-			if cells.len() == cols {
-				return Some(Line::from_buffer(cells, dirty));
+		loop {
+			while let Some((cells, dirty)) = self.spares.pop() {
+				if cells.len() == cols {
+					return Some(Line::from_buffer(cells, dirty));
+				}
+			}
+			// Out of buffers between two sealed pages: the oldest page in
+			// flight may be back already.
+			if !self.reclaim_oldest() {
+				return None;
 			}
 		}
-		None
+	}
+
+	/// Takes back the buffers of the oldest page in flight if the packer is
+	/// done with it; false when there is none or it is still packing.
+	fn reclaim_oldest(&mut self) -> bool {
+		let Some(&name) = self.pending.front() else {
+			return false;
+		};
+		if let Some(packed) =
+			page_mut(&mut self.pages, self.base, name).and_then(|p| p.packed.as_mut())
+		{
+			let Some(returned) = packed.poll() else {
+				return false;
+			};
+			self.spares.extend(returned);
+		}
+		self.pending.pop_front();
+		true
 	}
 
 	/// Lines in the cold pages.
@@ -358,6 +385,7 @@ impl Scrollback {
 					self.pending.push_back(name);
 				}
 			}
+			let in_flight = self.pending.len();
 			let (pages, spares) = (&mut self.pages, &mut self.spares);
 			self.pending.retain(|&name| {
 				let Some(packed) = page_mut(pages, self.base, name).and_then(|p| p.packed.as_mut())
@@ -370,8 +398,13 @@ impl Scrollback {
 				spares.extend(returned);
 				false
 			});
-			// The pages in flight return a page's worth each: keep two.
-			self.spares.truncate(2 * PAGE);
+			// The pages in flight return a page's worth each: keep two more
+			// than were in flight, so streaming output that keeps the
+			// packers behind still finds buffers while the next pages pack,
+			// and slower output gives the extra ones up.
+			self
+				.spares
+				.truncate((in_flight + 2).min(SPARE_PAGES) * PAGE);
 			self.pending.push_back(self.base + self.pages.len() as u64);
 			self.pages.push_back(Page::new(page));
 		}
