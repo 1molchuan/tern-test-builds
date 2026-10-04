@@ -13,8 +13,8 @@ your program answers with new `text` and `cursor` props.
 
 Neither kind has a builder of its own; use [`tern.ui.node`](../reference/ui.md#node).
 `tern.canvas` rejects both: a canvas node of kind `editor` or `input` (or
-`image`) fails with `canvas kind "editor" is not supported`
-(`crates/plugins/src/block/canvas.rs`). Use them in a block's view.
+`image`) fails with `canvas kind "editor" is not supported`. Use them in a
+block's view.
 
 ## The program owns the text
 
@@ -83,8 +83,8 @@ context menu over a `typo` decoration also answers with an `edit` event.
 
 Tern turns this on only for a program whose `hello` lists the `edit` feature
 (and `undo` for ⌃Z), and only on a field without `mode` and not `readonly`.
-**Plugin blocks advertise no features** (their hello sends `features: []`,
-`crates/plugins/src/block/mod.rs`), so in a block:
+**Plugin blocks advertise no features** (their hello sends `features: []`),
+so in a block:
 
 - every key, including ⇧-arrows, ⌘A and ⌃Z, reaches your `key` handler;
 - there is no native selection: draw one yourself with `anchor`;
@@ -92,7 +92,7 @@ Tern turns this on only for a program whose `hello` lists the `edit` feature
   offer guesses.
 
 A block's `event` handler still lists `edit` and `undo` among the events it
-hears (`crates/plugins/src/host/worker.rs`); a block just never receives them
+hears; a block just never receives them
 today. `focus` does arrive.
 
 ## IME

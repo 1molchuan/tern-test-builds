@@ -489,7 +489,7 @@ return ui.row({ ui.node("icon", { name = "branch", tone = "accent" }), ui.text("
 
 ### Icon names
 
-Tern ships these icons (the names in `crates/icons/svg`):
+Tern ships these icons:
 
 | Group | Names |
 | --- | --- |

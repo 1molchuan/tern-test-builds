@@ -740,7 +740,7 @@ Carly registers `tern.carly.on_canvas(fn)` in her conversation VM, with
 the same payload, a fresh ordinary-capability context and a 50 ms budget.
 Use async `:next` continuations, not root-only `await`, inside handlers.
 Handlers disappear on conversation reset. An unhandled click becomes a
-shown `Origin::Action` agent turn, quoting the action, node text, title
+shown agent turn, quoting the action, node text, title
 and persisted `about` as JSON data describing the button's purpose.
 Her reply uses normal chips/card behavior and a toast
 when the card is closed. iOS has no Carly fallback; web has no window Lua.

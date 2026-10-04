@@ -1636,7 +1636,7 @@ declare tern: {
 		& ((url: string, cb: (result: FetchResult, cx: WindowCx?) -> ()) -> ())
 		& ((url: string, opts: FetchOptions?) -> Awaitable<FetchResult>),
 
-	--- View builders, ported from Tern's built-in lenses (`stencil_lens::build`).
+	--- View builders, the same ones Tern's built-in lenses use.
 	ui: {
 		--- A span of `t` styled with the tokens `s`.
 		span: (t: string, s: string?) -> Span,
@@ -1702,7 +1702,7 @@ declare tern: {
 		el: (tag: string, props: { [string]: any }?, children: { Node }?) -> Node,
 	},
 
-	--- Output parsers from Tern's built-in lenses (`stencil_lens::parse`).
+	--- Output parsers, the same ones Tern's built-in lenses use.
 	parse: {
 		--- Reads whitespace-aligned lines (the first is the header) as a table; nil for prose.
 		columns: (lines: { string }) -> Columns?,

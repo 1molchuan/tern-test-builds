@@ -357,7 +357,7 @@ ui.el("li", { class = "file", text = path, actions = { click = "open", dblclick 
 
 ### Default look
 
-What Tern draws before your styles (`crates/surface/styles/el.css`):
+What Tern draws before your styles:
 
 - `label`: `inline-flex`, items centered, `gap: 6px`, default cursor.
 - Checkbox: a 15×15px square, radius 4px, `--card`-colored (a faint white

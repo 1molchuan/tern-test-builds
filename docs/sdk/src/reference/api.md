@@ -22,7 +22,7 @@ and never leaves the plugin directory; `.luaurc` aliases are not read. See
 ## Types for luau-lsp
 
 `tern plugin types DIR` writes `DIR/tern.d.luau`, the definition file the
-runtime ships (`crates/plugins/types/tern.d.luau`). Register it with
+runtime ships. Register it with
 luau-lsp as a definition file and both entries type-check against the
 declared global `tern`:
 

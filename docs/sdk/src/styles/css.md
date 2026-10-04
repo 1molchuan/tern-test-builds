@@ -1,7 +1,7 @@
 # Supported CSS
 
-Tern draws plugin views with its own engine, not a browser. Its CSS parser (`stencil-css`) and style system
-(`stencil-ui`) accept a defined subset of CSS, plus a few Stencil extensions. This page lists exactly what the engine
+Tern draws plugin views with its own engine, not a browser. It accepts a defined subset of CSS, plus a few
+Stencil extensions. This page lists exactly what the engine
 accepts, what it ignores, and what it rejects. For where your sheet comes from and which classes to target, see
 [Styling views](index.md). For the theme variables, see [CSS variables](variables.md).
 
@@ -77,7 +77,7 @@ all `!important` ones, so an important declaration beats any normal one.
 
 For one element, declarations win in this order (later wins):
 
-1. Tern's user-agent sheet (`ua.css`).
+1. Tern's user-agent sheet.
 2. Author rules (Tern's built-in sheets, then plugin sheets), by specificity, then by sheet order, then by position in
    the sheet. Because plugin sheets register after Tern's, your rule beats Tern's rule of equal specificity.
 3. The element's inline style.

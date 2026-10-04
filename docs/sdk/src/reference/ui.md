@@ -2,8 +2,7 @@
 
 `tern.ui` builds the nodes plugin views are made of, and `tern.parse` reads
 command output into the shapes those builders take. Both exist in both
-contexts and are the same code Tern's built-in lenses use
-(`stencil_lens::build` and `stencil_lens::parse`), so a plugin's table looks
+contexts and are the same code Tern's built-in lenses use, so a plugin's table looks
 exactly like a built-in one. Blocks return nodes from `view` per region;
 lenses return one node from `view`. See [Building Views](../guides/views.md).
 

@@ -25,7 +25,7 @@ children)` (see [UI Builders](../reference/ui.md)). Each node is a
 exception: `tool` uses `title` as its head verb, not as a tooltip.
 
 Their sheets are built in and load for every surface: `omp-tools.css` (`tool`,
-`agent`, `checklist`), `lens.css` (`block`), the kit's `prefs.css` plus
+`agent`, `checklist`), `surface-lens.css` (`block`), the kit's `prefs.css` plus
 `omp-prefs.css` (`prefs`). Stable hooks are `.sf-<kind>`, `[data-id]`,
 `[data-role]`, `[data-tone]`, `[data-state]` and region `[data-surface]`. The other
 classes listed below are Tern's inner structure: they are documented so you can
@@ -536,7 +536,7 @@ are local.
 | Body | `.sf-block-body` (inner, may change) |
 | Foot | `.sf-block-foot`, `.sf-block-foot > .sf-badge`, `.sf-block-took` (inner, may change) |
 
-Two rules in `lens.css` affect lens views: inside a block a card's body is indented
+Two rules in `surface-lens.css` affect lens views: inside a block a card's body is indented
 12px (`.sf-block-body .sf-card-body`), and a list with `role = "output"` reads as
 output lines (selectable text, no hover, wrapping unless virtual). The body's gap is
 `--sf-inner-gap`.

@@ -11,7 +11,7 @@ Related pages:
 - [CSS Variables](variables.md): the theme, surface and palette variables to
   color with, and how light and dark work.
 - [Supported CSS](css.md): the properties, values, selectors and at-rules
-  stencil-ui understands.
+  Tern understands.
 - The element pages (`../elements/*.md`): the exact DOM of each node kind,
   starting at [Elements](../elements/index.md).
 - [Chrome and Styling](../guides/chrome.md#global-css): installing sheets
@@ -22,8 +22,7 @@ Related pages:
 ### Plugin sheets
 
 A plugin's sheets are **global**: they apply to the whole window, not only to
-your views. Tern installs them with plain `replace_sheet`, without any
-scoping (`crates/tern/src/plugins/window.rs`, `crates/tern/src/view/plugins.rs`).
+your views. Tern installs them as they are, without any scoping.
 Every selector you write must scope itself, usually with your block's
 `[data-surface]` or your nodes' `[data-role]`.
 
@@ -52,8 +51,7 @@ ESC _ tsp;s;{"sf":"s1","name":"main","css":"…"} ESC \
 These sheets are **confined to the surface**. Each view has a scope token
 `sf<N>`, set as `data-scope` on its three regions. Tern installs the sheet as
 `tsp:<token>:<name>` and gives every selector a leading
-`[data-scope="sf<N>"]` ancestor, which adds no specificity
-(`crates/ui/src/style/sheet.rs`, `replace_scoped_sheet`). So `.ask label`
+`[data-scope="sf<N>"]` ancestor, which adds no specificity. So `.ask label`
 matches only inside that surface's `main`, `dock` and `layer`. Confinement
 also drops `url()` and `position: fixed` declarations, and the sheet's own
 `@keyframes` are private to it. A parse error comes back to the program once
@@ -72,7 +70,7 @@ for it, and its styling goes through manifest `styles` and `tern.css`.
 
 ## The cascade
 
-stencil-ui orders author rules by:
+Tern orders author rules by:
 
 1. `!important` over normal declarations.
 2. Specificity (ids, then classes, attributes and pseudo-classes, then tags).
@@ -87,8 +85,9 @@ regions' zoom and grid variables, so restyling those from a sheet needs
 
 Sheet order in a Tern window:
 
-1. The kit's sheets (`crates/kit/styles`), then the terminal view's.
-2. The surface sheets, in `stencil_surface::SHEETS` order: `surface.css`,
+1. The kit's sheets (`theme.css`, `highlight.css`, `motion.css` and the rest),
+   then the terminal view's `termview.css`.
+2. The surface sheets, in this order: `surface.css`,
    `surface-content.css`, `surface-data.css`, `surface-list.css`,
    `surface-input.css`, `surface-lens.css`, `surface-el.css`, then omp's
    `omp.css`, `omp-pickers.css`, `omp-prefs.css`, `omp-transcript.css`,
@@ -173,7 +172,7 @@ Target these. They are part of the protocol
 
 ## State classes and attributes
 
-The view toggles these as things change (`crates/surface/src/view.rs`).
+The view toggles these as things change.
 Sheets can read them; don't set them.
 
 ### On regions
@@ -250,7 +249,7 @@ program palette fill `--sf-tint-<tone>` when one is set. The values of
 ## Span token classes
 
 A span's `s` is a space-separated list of tokens. Each known semantic token
-becomes a class `.sf-t-<token>` on the span (`crates/surface/src/tokens.rs`).
+becomes a class `.sf-t-<token>` on the span.
 Unknown tokens are dropped.
 
 | Token | Class | Effect |
@@ -280,7 +279,7 @@ Unknown tokens are dropped.
 omp's theme tokens (`toolTitle`, `statusLineModel`, `syntaxString`, …) also
 work in `s`: each maps to the nearest semantic token's class, and with
 program colors on, its color comes from `--sf-p-<token>`. The full mapping is
-in `tokens.rs` (`OMP_TOKENS`); [Text](../elements/text.md) covers spans.
+in [Text](../elements/text.md), which also covers spans.
 
 ## Chat skins
 
@@ -324,7 +323,7 @@ for the shown theme. Two ways to follow it:
 - `[data-theme='dark'] <selector>` for anything that isn't a color.
 
 `@media (prefers-color-scheme: …)` is **not** supported: the parser rejects
-the feature and drops the rule (`crates/css/src/parse.rs`). Better still,
+the feature and drops the rule. Better still,
 color with Tern's variables (`--t1`…`--t4`, `--accent`, `--ok`, `--sf-c-*`,
 `--tc`), which already switch. See [CSS Variables](variables.md).
 
@@ -334,7 +333,7 @@ Tern runs all motion and honors Reduce Motion two ways:
 
 - `.sf-still` on the regions while the setting is on. Tern's sheets stop
   spinners, shimmers, pulses and effort arcs under it.
-- `@media (prefers-reduced-motion: reduce)`, which stencil-ui supports.
+- `@media (prefers-reduced-motion: reduce)`, which Tern supports.
 
 `.sf-paused` (a hidden pane) and `.sf-covered` (a sheet over the pane) pause
 animations without resetting them. If you add your own animation, stop it
@@ -359,7 +358,7 @@ under `.sf-still` and pause it under `.sf-paused`:
 
 ## Lens blocks
 
-A lens view sits in the command block, `kinds/block.rs`:
+A lens view sits in the command block:
 
 ```html
 <div class="sf sf-block failed" data-id="…"
@@ -545,5 +544,5 @@ tern ctl --control /tmp/tern-ctl.sock tree "[data-surface='plugin.todo.list'] [d
   sheet's name ([Log files](../guides/debugging.md#log-files)).
 
 When a rule matches but loses, compare specificity with Tern's rule for the
-same element (the element page's selectors, or `crates/surface/styles`),
+same element (the element page's selectors),
 and add one stable hook to yours.

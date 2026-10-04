@@ -215,7 +215,7 @@ endpoint and send it commands, including three for plugins:
 | --- | --- |
 | `plugins run <action>` | Runs an action by name, as a key bound to it would: `plugins run plugin.scratch.scratch`, `plugins run new_tab`. |
 | `plugins expect "<text>"` | Waits until a surface of the focused pane (a plugin block's view, a lens block's native view) shows the text. |
-| `plugins fixtures` | Replaces the plugins folder with the Tern repository's `crates/plugins/fixtures` and loads them, host halves included, under the `plugins` and `plugins_disabled` that `settings.json` saves. |
+| `plugins fixtures` | Replaces the plugins folder with Tern's test plugins and loads them, host halves included, under the `plugins` and `plugins_disabled` that `settings.json` saves. |
 
 A window started with `--control` runs your plugins as usual, so `plugins
 run` and `plugins expect` test a real package:
@@ -239,8 +239,8 @@ JSON.
 the source tree the binary was built in, and only in a process that runs its
 panes itself: headless runs (`tern shot`, `tern serve`), which load no
 plugins otherwise. In a window attached to a daemon it fails with `a daemon
-runs this machine's panes, with its own plugins`. A scenario from Tern's
-goldens shows the shape:
+runs this machine's panes, with its own plugins`. A scenario shows the
+shape:
 
 ```text
 ready

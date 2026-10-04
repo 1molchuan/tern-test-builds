@@ -126,8 +126,8 @@ Preferences. Tern never compares versions.
 
 ### `icon`
 
-An icon from Tern's set: the name of a file in `crates/icons/svg` without
-its extension (`box`, `sparkle`, `terminal`, `chev-r`), or one of the aliases
+An icon from Tern's set ([Icon names](../elements/data.md#icon-names): `box`,
+`sparkle`, `terminal`, `chev-r`, …), or one of the aliases
 Tern accepts for omp (`success`, `git-branch`). Anything up to the last `.`
 is ignored, so `icon.folder` is `folder`. An unknown or absent name becomes
 `puzzle`; this is not an error. The catalog carries the resolved name.

@@ -1,0 +1,27 @@
+/* Replaces mdBook's Open Sans and Source Code Pro with the faces Tern draws with: the served
+   subsets the web apps use, linked from `packages/ui/src/fonts` (see its `fonts.css` for
+   provenance and licenses). mdBook fingerprints the files; `resource` names the result. */
+
+@font-face {
+	font-family: 'Geist';
+	src: url('{{ resource "fonts/Geist.woff2" }}') format('woff2');
+	font-display: swap;
+	font-style: normal;
+	font-weight: 400 600;
+}
+
+@font-face {
+	font-family: 'Berkeley Mono';
+	src: url('{{ resource "fonts/BerkeleyMono-Regular.woff2" }}') format('woff2');
+	font-display: swap;
+	font-style: normal;
+	font-weight: 400;
+}
+
+@font-face {
+	font-family: 'Berkeley Mono';
+	src: url('{{ resource "fonts/BerkeleyMono-Medium.woff2" }}') format('woff2');
+	font-display: swap;
+	font-style: normal;
+	font-weight: 500;
+}

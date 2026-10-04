@@ -74,7 +74,7 @@ When fitting runs:
   what fits in N lines, drops trailing space and ends with `…`. `truncate` does not apply here: the clamp always
   cuts at the end.
 - `truncate = "middle"` with a span styled `path` first drops whole leading directories of that span
-  (`Edited …/term/src/cell.rs`), then cuts the middle of the whole text if that was not enough.
+  (`Edited …/src/routes/users.ts`), then cuts the middle of the whole text if that was not enough.
 - A cut that falls inside a span keeps that span's style, ellipsis included.
 
 ### Spans
@@ -191,7 +191,7 @@ your `event`.
 	plain text
 	<span class="sf-t-muted">Edited </span>
 	<span class="sf-t-path sf-link" data-href="file:///…" title="file:///…  ⌘-click to open">
-		<span class="dir">crates/term/src/</span>cell.rs
+		<span class="dir">app/src/routes/</span>users.ts
 	</span>
 	<span class="sf-t-icon gap" aria-hidden="true"></span>
 	<span class="sf-t-key" title="ctrl+r">⌃R</span>

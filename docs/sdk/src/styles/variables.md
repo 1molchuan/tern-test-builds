@@ -13,20 +13,19 @@ scope that defines it and whether you can rely on it. For how sheets load and ca
 
 Three layers set the variables. Each layer overrides the one before it:
 
-1. **Kit defaults.** `crates/kit/styles/theme.css` defines the design tokens on `:root`.
-   `crates/kit/styles/highlight.css` adds the `--tk-*` syntax colors. `crates/termview/styles/termview.css`
-   adds the terminal's `--tv-*` and `--ansi*` colors. `crates/surface/styles/surface.css` adds the surface
-   tones and span colors (`--sf-*`).
-2. **The theme Tern applies.** For the chosen theme variant, `Variant::tokens()`
-   (`crates/tern/src/themes.rs`) writes these properties inline on the root element: `--ink`, `--t1`…`--t4`,
+1. **Kit defaults.** The `theme.css` sheet defines the design tokens on `:root`. `highlight.css` adds the
+   `--tk-*` syntax colors. `termview.css` adds the terminal's `--tv-*` and `--ansi*` colors. `surface.css`
+   adds the surface tones and span colors (`--sf-*`).
+2. **The theme Tern applies.** For the chosen theme variant, Tern writes these properties inline on the
+   root element: `--ink`, `--t1`…`--t4`,
    `--accent`, `--accent-ink`, `--accent-fill`, `--a1`, `--a2`, `--grad-ink`, `--ok`, `--ok-fill`, `--bad`,
    `--bad-fill`, `--warn`, `--live`, `--live-fill`, `--card`, `--raise`, `--code-bg`, `--tbl-head`, `--tv-bg`,
    `--tv-fg`, `--tv-cur`, `--tv-cur-ink`, `--tv-sel-a`, `--tv-sel-b`, `--ansi0`…`--ansi15`, plus internal
-   `--tn-*` channels. `html.tn-themed` (`crates/tern/styles/themes.css`) then derives `--page`, `--panel`,
+   `--tn-*` channels. `html.tn-themed` (`themes.css`) then derives `--page`, `--panel`,
    `--l1`…`--l4`, `--ink2`…`--ink4`, `--chip-bg`, `--well-line`, `--pop-bg`, `--topbar-bg`, `--sf-neutral`,
    `--tv-sel`, `--tv-m2` and `--tv-m3` from those values.
 3. **The surface view.** On each region element (`.sf-main`, `.sf-dock`, `.sf-layer`), the view
-   (`crates/surface/src/view.rs`) sets the grid metrics `--sf-zoom`, `--sf-fs`, `--sf-lh` and `--sf-cw`. When a
+   sets the grid metrics `--sf-zoom`, `--sf-fs`, `--sf-lh` and `--sf-cw`. When a
    program sends a palette, it also sets the program palette variables (see
    [Program palette](#program-palette)).
 
@@ -35,8 +34,8 @@ hold that theme's colors. The variable names don't change, so read the names and
 
 ## Light and dark
 
-The kit's `:root` sets `color-scheme: light`, and `[data-theme='dark']` (on the root element, written by
-`Theme::apply` in `crates/kit/src/theme.rs`) sets `color-scheme: dark`. Most color tokens are written as
+The kit's `:root` sets `color-scheme: light`, and `[data-theme='dark']` (which Tern sets on the root element)
+sets `color-scheme: dark`. Most color tokens are written as
 `light-dark(<light>, <dark>)`, so each one resolves for the appearance shown. You don't need a dark-mode
 rule for tokens. When you need your own two-sided color, write it the same way:
 
@@ -53,7 +52,7 @@ layer 2 are plain colors, not `light-dark()` pairs.
 Dark mode in the kit is flat. `[data-theme='dark']` replaces `--sheet-rim`, `--sheet-in` and `--sheet-drop`
 with hairline and shadow values and sets `--cv-glow: none`.
 
-Two system settings override tokens with `!important` (`crates/kit/styles/motion.css`):
+Two system settings override tokens with `!important` (`motion.css`):
 
 - `prefers-contrast: more` sets `--t1`…`--t4` to near-black/white steps and darkens `--l1`…`--l3`.
 - `prefers-reduced-transparency: reduce` makes `--page`, `--panel`, `--pop-bg`, `--xp-bg`, `--topbar-bg`,
@@ -102,7 +101,7 @@ To get a translucent version of a token, use a relative color. Don't use a secon
 
 ## Kit tokens: text and lines
 
-Defined on `:root` in `crates/kit/styles/theme.css`. These are the tokens you will use most.
+Defined on `:root` in `theme.css`. These are the tokens you will use most.
 
 | Variable | What it is | Light / dark default | Theme | Stability |
 | --- | --- | --- | --- | --- |
@@ -196,7 +195,7 @@ variables keep their values.
 
 ## Syntax highlight tokens
 
-Defined on `:root` in `crates/kit/styles/highlight.css`. Highlighted code (the `code`, `diff` and `md` kinds)
+Defined on `:root` in `highlight.css`. Highlighted code (the `code`, `diff` and `md` kinds)
 marks tokens with `.tk-<name>` classes, and each class reads the matching variable.
 
 | Variable | Class | Light / dark default | Stability |
@@ -228,7 +227,7 @@ so the `--tk-*` colors apply.
 
 ## Terminal tokens
 
-Defined on `:root` in `crates/termview/styles/termview.css`. The theme overrides them on the root
+Defined on `:root` in `termview.css`. The theme overrides them on the root
 element. A surface region reads them for its text color and font. Use them when part of your view should
 look like the terminal grid.
 
@@ -244,13 +243,13 @@ look like the terminal grid.
 | `--tv-m1` | Search match highlight. | amber at 42% / 34% | not set | stable |
 | `--tv-m2` | Current match highlight. | accent at 26% / 34% | derived from `--accent` | stable |
 | `--tv-m3` | Third mark color. | `--live` at 24% / 32% | derived from `--accent` | stable |
-| `--ansi0` … `--ansi15` | The 16 ANSI colors: 0–7 normal (black, red, green, yellow, blue, magenta, cyan, white), 8–15 bright. | see `termview.css` lines 19–34 | set from the theme | stable |
+| `--ansi0` … `--ansi15` | The 16 ANSI colors: 0–7 normal (black, red, green, yellow, blue, magenta, cyan, white), 8–15 bright. | Tern's own palette (`--ansi1` is `#cf3a3f` / `#ff6166`) | set from the theme | stable |
 | `--tv-contrast` | Minimum WCAG ratio for automatic text contrast correction. | not defined | set by the "minimum contrast" option | internal |
 
 The ANSI colors are the theme's real palette. To make a plugin color match what a shell program would
 print in "red", use `var(--ansi1)`.
 
-Tern writes the following properties inline on the terminal element `.tv` (`crates/termview/src/lib.rs`). They
+Tern writes the following properties inline on the terminal element `.tv`. They
 are defined only inside a terminal pane, so read them with a fallback.
 
 | Variable | What it is | Stability |
@@ -267,7 +266,7 @@ region's zoomed px and stay exact.
 ## Surface grid metrics
 
 Set inline on every region element (`.sf-main`, `.sf-dock`, `.sf-layer`) by the view
-(`crates/surface/src/view.rs`) whenever the terminal font or cell size changes. They inherit into every node.
+whenever the terminal font or cell size changes. They inherit into every node.
 
 | Variable | What it is | Stability |
 | --- | --- | --- |
@@ -279,7 +278,7 @@ Set inline on every region element (`.sf-main`, `.sf-dock`, `.sf-layer`) by the 
 Tern's sheets are drawn for a 13px terminal font, and each region is zoomed by `font / 13`. So plain px in
 your sheet scale with the user's font size. Use `--sf-lh` and `--sf-cw` when a length must land exactly on
 the grid. Prop extents compile to these values: `"40ch"` becomes `calc(40 * var(--sf-cw))` and `"10lines"`
-becomes `calc(10 * var(--sf-lh))` (`crates/surface/src/props.rs`).
+becomes `calc(10 * var(--sf-lh))`.
 
 ```css
 /* a gutter exactly six cells wide, a list exactly eight lines tall */
@@ -293,7 +292,7 @@ becomes `calc(10 * var(--sf-lh))` (`crates/surface/src/props.rs`).
 
 ## Surface rhythm and fills
 
-Defined on `:root` in `crates/surface/styles/surface.css`.
+Defined on `:root` in `surface.css`.
 
 | Variable | What it is | Light / dark default | Stability |
 | --- | --- | --- | --- |
@@ -313,7 +312,7 @@ these values on your region:
 
 ## Tone colors
 
-Defined on `:root` in `crates/surface/styles/surface.css`. When a program palette is present, the palette
+Defined on `:root` in `surface.css`. When a program palette is present, the palette
 overrides some of them on the regions (see the "Palette" column).
 
 | Variable | Tone | Default | Palette | Stability |
@@ -369,8 +368,8 @@ rule wins on specificity.
 
 ## Span token colors
 
-Defined on `:root` in `crates/surface/styles/surface.css`. A span's style tokens become `.sf-t-<token>`
-classes (`crates/surface/src/tokens.rs`). Each colored token reads one `--sf-c-<token>` variable:
+Defined on `:root` in `surface.css`. A span's style tokens become `.sf-t-<token>`
+classes. Each colored token reads one `--sf-c-<token>` variable:
 
 | Variable | Class | Default | Palette source (first present) | Stability |
 | --- | --- | --- | --- | --- |
@@ -394,8 +393,8 @@ The other span tokens don't use a color variable. `strong` uses `color: var(--t1
 `rgb(from var(--accent) r g b/16%)`. `code` and `key` add `--chip-bg`/`--l1` fills.
 
 Kinds that take a color `token` (chart series, meter parts, effort) resolve it the same way. A semantic
-token becomes `var(--sf-c-<token>)` and a program token becomes `var(--sf-p-<token>, <fallback>)`
-(`tokens::fill_color`). So recoloring `--sf-c-success` also recolors a meter part with `token = "success"`.
+token becomes `var(--sf-c-<token>)` and a program token becomes `var(--sf-p-<token>, <fallback>)`.
+So recoloring `--sf-c-success` also recolors a meter part with `token = "success"`.
 
 ```css
 /* make "muted" spans quieter only in this block */
@@ -408,7 +407,7 @@ See [Styling Views](index.md) for the full span token class list.
 
 ## Program palette
 
-`crates/surface/src/palette.rs`. A program that sends a palette (the surface protocol's `t` message,
+A program that sends a palette (the surface protocol's `t` message,
 [Program palette](../protocol/theme.md#program-palette); omp does) colors its own surface when the user has
 "Use program colors" on (the default). The view
 then sets these properties inline on the region elements and adds the class `.sf-pal` to them. All text

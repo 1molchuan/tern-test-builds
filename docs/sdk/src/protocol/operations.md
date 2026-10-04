@@ -71,9 +71,6 @@ applies without laying out anything between it and the viewport.
 - **Inspecting.** The control socket's `tree` command lists a surface's
   elements (`tree "[data-surface='omp.session']"`), and `css` lists the
   installed sheets, yours included as `tsp:<scope>:<name>`.
-- **Conformance.** The Tern repository's `crates/term/tests/fixtures/tsp/*.json`
-  hold frames with the document expected after applying them, rejected ops and
-  chunking included: test an encoder against them.
 
 ## Security and limits
 

@@ -13,9 +13,6 @@ divider and `spacer` for fixed vertical space.
 | [`rule`](#rule) | `tern.ui.rule(label?)` | A hairline divider, optionally labeled |
 | [`spacer`](#spacer) | `tern.ui.node("spacer", { size = … })` | A fixed block of vertical space |
 
-The renderer for all six is `crates/surface/src/kinds/layout.rs`; the sheet rules are in
-`crates/surface/styles/surface.css`.
-
 ## Common props on layout nodes
 
 Every node takes the common props (see [Elements](index.md)). Two groups matter most for layout: the flex props,
@@ -61,7 +58,7 @@ is never voided.
 and without `justify`, draws only the children near the viewport once it has more than 64 children or its estimated
 height passes three viewports (and 64 lines). The rest is replaced by two `div.sf-pad` spacers (`aria-hidden`) above
 and below the mounted children, sized from estimated heights. Children keep their state as they scroll in and out.
-You do not opt in; set `justify` or `wrap` if a column must always mount every child (`crates/surface/src/flow.rs`).
+You do not opt in; set `justify` or `wrap` if a column must always mount every child.
 
 **Build it:** `tern.ui.col(children)` (`gap = "sm"`) or `tern.ui.lines(children)` (`gap = "none"`, for lines of
 one text stream); see [UI Builders](../reference/ui.md#layout). Or `tern.ui.node("col", { gap = "md" }, children)`.
