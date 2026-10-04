@@ -734,6 +734,7 @@ See [Commands, Keys, and Overrides](../guides/commands.md) for a walkthrough.
 - `+`-joined modifiers `ctrl`, `alt` (or `opt`), `shift`, `cmd` (or `super`), then one key.
 - The key is a character as the layout types it (`ctrl+shift+2`, `cmd+plus`), a named key, `f1`–`f20`, or a physical key (`cmd+digit_1`, `ctrl+key_a`, `alt+bracket_left`).
 - Sequences join chords with `>`: `ctrl+a>c` is ⌃A, then C. The chords before the last are a prefix.
+- A modifier alone (`cmd`, `shift`, …) is its key tapped: pressed and released with nothing else. Taps go in sequences of taps only, each within half a second of the last: `shift>shift` is Shift twice (Tern binds `cmd>cmd`, ⌘ twice, to `carly`). Any other key or a click ends them.
 - On Windows and Linux (and macOS with `swap_ctrl_cmd`), `ctrl` is the Ctrl key and `cmd`/`super` is the Windows or Super key.
 
 Plugin binds sit above Tern's defaults and the keyboard preset and below the user's `keybinds`. Plugins only add keys: a bind on keys the defaults or preset already bind, or that starts or is started by one of their sequences, is left out.

@@ -1,7 +1,8 @@
 //! [`Shortcut`]: one key chord as keymaps spell it (`ctrl+shift+t`,
-//! `cmd+/`, `alt+f5`, `cmd+digit_1`), and the chords a key press may mean,
-//! tried as its physical key and characters, then as the US key at its
-//! position on layouts typing another alphabet ([`Shortcut::pressed`]).
+//! `cmd+/`, `alt+f5`, `cmd+digit_1`) or a modifier key tapped alone (`cmd`),
+//! and the chords a key press may mean, tried as its physical key and
+//! characters, then as the US key at its position on layouts typing another
+//! alphabet ([`Shortcut::pressed`]).
 
 use std::{fmt, str::FromStr};
 
@@ -135,12 +136,43 @@ const NAMED: [(Key, &str, &[&str], &str); 14] = [
 	(Key::Space, "space", &[], "Space"),
 ];
 
+/// No modifier held.
+const NONE: Modifiers = Modifiers {
+	shift:     false,
+	ctrl:      false,
+	alt:       false,
+	meta:      false,
+	right_alt: false,
+};
+
+/// Modifier keys: the flag each sets, the name a tap of it goes by
+/// ([`Shortcut::tap`]), the `kVK_*` codes of its left and right keys, and
+/// its keycap. Hosts report a modifier key by the role it plays, as they do
+/// its flag: a PC's Ctrl key is `kVK_Command`, its flag `meta`.
+const MODIFIER_KEYS: [(Modifiers, &str, u16, u16, &str); 4] = [
+	(Modifiers { ctrl: true, ..NONE }, "ctrl", 0x3b, 0x3e, "⌃"),
+	(Modifiers { alt: true, ..NONE }, "alt", 0x3a, 0x3d, "⌥"),
+	(Modifiers { shift: true, ..NONE }, "shift", 0x38, 0x3c, "⇧"),
+	(Modifiers { meta: true, ..NONE }, "cmd", 0x37, 0x36, "⌘"),
+];
+
+/// The [`MODIFIER_KEYS`] row of the key at `code`, on either side.
+fn modifier_key(code: u16) -> Option<(Modifiers, &'static str, u16, u16, &'static str)> {
+	MODIFIER_KEYS
+		.iter()
+		.find(|&&(_, _, left, right, _)| code == left || code == right)
+		.copied()
+}
+
 /// A key with exactly these modifiers held.
 ///
 /// A character (the layout's
 /// character, case-folded: [`Key::Char`]), a named key, or a physical key
 /// ([`Key::Other`] with its `kVK_*` code: function keys and the main
-/// block's `digit_1`, `key_a`, `bracket_left`, …).
+/// block's `digit_1`, `key_a`, `bracket_left`, …). A modifier named alone
+/// (`cmd`, `shift`) is a tap of its key ([`Shortcut::tap`]): pressed and
+/// released with nothing else, which keymaps put in sequences of taps
+/// (`cmd>cmd`, ⌘ twice).
 ///
 /// Parsed from `+`-joined modifiers (`ctrl`/`control`,
 /// `alt`/`opt`/`option`, `shift`, `cmd`/`command`/`super`/`meta`) and one
@@ -218,6 +250,21 @@ impl KeyPress {
 			.flatten()
 	}
 
+	/// The modifier this press is when its key is a modifier key and no
+	/// other modifier is held (its own flag either way: hosts report it
+	/// before or after its change, on its press and release alike); `None`
+	/// for any other press. A modifier released alone after pressed alone
+	/// is a tap ([`Shortcut::tap`]).
+	pub fn lone_modifier(&self) -> Option<Modifiers> {
+		let own = self.key.modifier()?;
+		let m = self.mods;
+		let other = (m.shift && !own.shift)
+			|| (m.ctrl && !own.ctrl)
+			|| (m.alt && !own.alt)
+			|| (m.meta && !own.meta);
+		(!other).then_some(own)
+	}
+
 	/// The key as code matching characters reads it on any layout: a
 	/// non-Latin letter becomes its key's US character ([`KeyPress::us_char`];
 	/// upper case where Shift made the letter so), every other key stays.
@@ -262,7 +309,8 @@ fn non_latin_letter(c: char) -> bool {
 /// Why a shortcut string does not parse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShortcutError {
-	/// The string names no key (empty, or modifiers only).
+	/// The string names no key (empty, or modifiers ending in one:
+	/// `ctrl+shift`).
 	MissingKey,
 	/// A part before the key is not a modifier.
 	UnknownModifier(String),
@@ -316,9 +364,15 @@ impl Shortcut {
 	/// alone, so ⌃⇧2 records `ctrl+shift+2` whatever ⇧2 types, else the key
 	/// pressed. A key typing a non-Latin letter records its US character
 	/// ([`KeyPress::us_char`]: `cmd+t`, not `cmd+е`), which it matches on
-	/// every layout. `None` for a non-character key without a keycap: a
-	/// modifier alone, or a key no binding can name.
+	/// every layout. A modifier key with no modifier held is its tap, as a
+	/// recorder passes a modifier released alone; held (going down) it is
+	/// `None`, as is a non-character key without a keycap, which no binding
+	/// can name.
 	pub fn recorded(press: &KeyPress) -> Option<Self> {
+		if let Some(flag) = press.key.modifier() {
+			let held = Modifiers { right_alt: false, ..press.mods };
+			return if held == NONE { Self::tap(flag) } else { None };
+		}
 		let key = match (&press.key, press.us_char().or(press.physical.unshifted)) {
 			(Key::Char(_), Some(c)) => fold(&Key::Char(c)),
 			(key, _) => fold(key),
@@ -341,6 +395,41 @@ impl Shortcut {
 				.collect();
 		caps.push(keycap(&self.key).unwrap_or("?"));
 		caps
+	}
+
+	/// A tap of modifier `flag` (one of ⌃ ⌥ ⇧ ⌘ held): its key pressed and
+	/// released with nothing else, which a binding names by the modifier
+	/// alone (`cmd`). Its left key's code stands for either side's. `None`
+	/// for no modifier or several.
+	pub fn tap(flag: Modifiers) -> Option<Self> {
+		let flag = Modifiers { right_alt: false, ..flag };
+		MODIFIER_KEYS
+			.iter()
+			.find(|&&(f, ..)| f == flag)
+			.map(|&(_, _, left, ..)| Self { key: Key::Other(left), mods: NONE })
+	}
+
+	/// The modifier this chord taps ([`Shortcut::tap`]); `None` for a chord
+	/// on a key of its own.
+	pub fn tapped(&self) -> Option<Modifiers> {
+		if self.mods == NONE {
+			self.key.modifier()
+		} else {
+			None
+		}
+	}
+}
+
+impl Key {
+	/// The modifier this key sets, for a modifier key on either side
+	/// ([`Key::Other`] at its `kVK_*` code, which hosts report by the
+	/// modifier's role: a PC's Ctrl key is ⌘'s); `None` for every other key,
+	/// Caps Lock and Fn among them.
+	pub fn modifier(&self) -> Option<Modifiers> {
+		let Self::Other(code) = *self else {
+			return None;
+		};
+		modifier_key(code).map(|(flag, ..)| flag)
 	}
 }
 
@@ -375,7 +464,8 @@ fn keycap(key: &Key) -> Option<&'static str> {
 			None => PHYSICAL
 				.iter()
 				.find(|&&(_, at, _)| at == code)
-				.and_then(|&(.., us)| keycap(&Key::Char(us))),
+				.and_then(|&(.., us)| keycap(&Key::Char(us)))
+				.or_else(|| modifier_key(code).map(|(.., cap)| cap)),
 		},
 		ref named => NAMED
 			.iter()
@@ -435,8 +525,17 @@ impl FromStr for Shortcut {
 				.ok_or_else(|| ShortcutError::UnknownModifier(part.to_owned()))?;
 			*flag = true;
 		}
-		if key.is_empty() || modifier(&mut Modifiers::default(), key).is_some() {
+		if key.is_empty() {
 			return Err(ShortcutError::MissingKey);
+		}
+		// A modifier alone is a tap of its key; after others it names none.
+		let mut tapped = NONE;
+		if let Some(flag) = modifier(&mut tapped, key) {
+			*flag = true;
+			return match held {
+				NONE => Self::tap(tapped).ok_or(ShortcutError::MissingKey),
+				_ => Err(ShortcutError::MissingKey),
+			};
 		}
 		let key = parse_key(key).ok_or_else(|| ShortcutError::UnknownKey(key.to_owned()))?;
 		Ok(Self { key, mods: held })
@@ -460,6 +559,8 @@ impl fmt::Display for Shortcut {
 				if let Some(i) = FUNCTION_KEYS.iter().position(|&k| k == code) {
 					write!(f, "f{}", i + 1)
 				} else if let Some(&(name, ..)) = PHYSICAL.iter().find(|&&(_, at, _)| at == code) {
+					f.write_str(name)
+				} else if let Some((_, name, ..)) = modifier_key(code) {
 					f.write_str(name)
 				} else {
 					write!(f, "code{code}")
@@ -588,7 +689,7 @@ mod tests {
 	}
 
 	#[test]
-	fn recording_keeps_the_unshifted_character_and_skips_bare_modifiers() {
+	fn recording_keeps_the_unshifted_character_and_taps_modifiers_released_alone() {
 		let record = |key, mods, code, unshifted| {
 			let physical = Physical { code: Some(code), unshifted };
 			Shortcut::recorded(&KeyPress { key, mods, physical }).map(|s| s.to_string())
@@ -602,8 +703,9 @@ mod tests {
 		// every layout.
 		assert_eq!(record(Key::Char('Е'), cs, 0x11, Some('е')).as_deref(), Some("ctrl+shift+t"));
 		assert_eq!(record(Key::Left, cs, 0x7b, None).as_deref(), Some("ctrl+shift+left"));
-		// ⌘ held alone (kVK_Command) names no key.
+		// ⌘ held alone (kVK_Command) names no key; released alone it taps.
 		assert_eq!(record(Key::Other(0x37), mods(false, false, false, true), 0x37, None), None);
+		assert_eq!(record(Key::Other(0x36), NONE, 0x36, None).as_deref(), Some("cmd"));
 	}
 
 	#[test]
@@ -661,6 +763,24 @@ mod tests {
 			"ctrl+digit_x".parse::<Shortcut>(),
 			Err(ShortcutError::UnknownKey("digit_x".into()))
 		);
+	}
+
+	#[test]
+	fn a_modifier_alone_is_a_tap_of_either_of_its_keys() {
+		for s in ["ctrl", "alt", "shift", "cmd"] {
+			assert_eq!(parse(s).to_string(), s);
+			assert_eq!(parse(s).tapped(), parse(&format!("{s}+a")).mods.into());
+		}
+		assert_eq!(parse("Command"), parse("cmd"));
+		assert_eq!(parse("cmd").caps(), ["⌘"]);
+		// Hosts report either ⌘ key (and a PC's Ctrl) as ⌘'s role.
+		let right = Shortcut { key: Key::Other(0x36), mods: NONE };
+		assert_eq!(right.tapped(), parse("cmd").tapped());
+		assert_eq!(Key::Other(0x39).modifier(), None, "Caps Lock taps nothing");
+		// A modifier after others, or a chord, taps nothing; nor do several.
+		assert_eq!("shift+cmd".parse::<Shortcut>(), Err(ShortcutError::MissingKey));
+		assert_eq!(parse("cmd+t").tapped(), None);
+		assert_eq!(Shortcut::tap(mods(false, false, true, true)), None);
 	}
 
 	#[test]

@@ -1,4 +1,4 @@
-//! Carly, the personal assistant (⇧⌘Space, palette Ask Carly…).
+//! Carly, the personal assistant (⌘ tapped twice, palette Ask Carly…).
 //!
 //! A liquid glass pill at the window's top right in Siri's shape (her small
 //! glyph, "Ask Carly…", the microphone, which turns into a spinner while
@@ -20,7 +20,7 @@
 //! without taking the keys (and post a notification while the window is in
 //! the background).
 //!
-//! Esc anywhere in her, the corner's ×, or ⇧⌘Space again closes her (the
+//! Esc anywhere in her, the corner's ×, or ⌘ twice again closes her (the
 //! voice stops; a turn under way goes on and its answer comes back as a
 //! toast); a press outside closes her when she is idle. A press on her card
 //! keeps the keys with her. ↵ asks (the field empties), ↑/↓ walk the
@@ -409,7 +409,7 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.carly.open
 }
 
-/// Opens Carly with the keys, or closes her when she has them (⇧⌘Space).
+/// Opens Carly with the keys, or closes her when she has them (⌘ twice).
 pub fn toggle(app: &mut Tern) {
 	let held = app
 		.ui

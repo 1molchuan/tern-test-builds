@@ -18,6 +18,12 @@
 //! gets the bound text, not the chord. Text fields keep every key without ⌘
 //! or ⌃, so ⌥ chords (⌥1…9) type what Option makes there.
 //!
+//! A modifier key pressed and released with nothing else within
+//! [`TAP_MS`] is a tap, which the keymap names by the modifier alone
+//! (`cmd>cmd`: ⌘ twice asks Carly). Taps run what they bind on the last
+//! one's release, each pressed within [`TAP_MS`] of the one before
+//! ([`Taps`]); any other key or a click ends them, and never waits for them.
+//!
 //! The tables below are the defaults, as Apple keyboards press them. On
 //! Windows and Linux, and on a Mac with `swap_ctrl_cmd` (`keymap`), a ⌘
 //! chord is Ctrl+Shift and a ⌃ chord Ctrl (⌘D is Ctrl+Shift+D), beside
@@ -32,6 +38,7 @@
 //! | keys | action |
 //! |---|---|
 //! | ⌘K | palette |
+//! | ⌘ ⌘ (⌘ tapped twice) | ask Carly; again while she has the keys: close her |
 //! | ⇧⌘P | the palette's commands alone (its Commands scope; `>` in the palette lists them too, ⌫ on the empty query goes to Files) |
 //! | ⌘T | new tab (in the focused pane's directory; a shell or an agent, per Preferences › General) |
 //! | ⇧⌘T / ⇧⌘A | new shell block / agent block (a split of the focused pane) |
@@ -170,6 +177,81 @@ const LAST_MODIFIER: u16 = 0x3f;
 /// How long after a sequence moves focus or a divider its last key alone
 /// does it again (ms): tmux's `repeat-time` for its `bind -r` keys.
 const REPEAT_MS: f64 = 500.0;
+
+/// How long a modifier key may stay down and still be a tap, and how soon
+/// after a tap's press the next tap's must come to go on with it (ms).
+const TAP_MS: f64 = 500.0;
+
+/// Modifier keys tapped alone (`keymap`'s `cmd>cmd`): the one pressed
+/// alone, which becomes a tap if released in time, and the taps so far.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Taps {
+	/// The modifier key pressed alone and when (document time, ms); `None`
+	/// once anything else comes.
+	down: Option<(Key, f64)>,
+	/// The taps so far.
+	keys: Vec<Shortcut>,
+	/// When the last of `keys` was pressed (document time, ms).
+	last: f64,
+}
+
+impl Taps {
+	/// Notes `press` before anything handles it: anything but the held
+	/// modifier's own auto-repeat ends its tap, and anything but a modifier
+	/// pressed alone ends the taps so far.
+	fn interrupt(&mut self, press: &KeyPress) {
+		if self.down.as_ref().is_some_and(|(key, _)| *key == press.key) {
+			return;
+		}
+		self.down = None;
+		if press.lone_modifier().is_none() {
+			self.keys.clear();
+		}
+	}
+
+	/// Notes `press` at `at` once it reaches the keymap: a modifier key
+	/// pressed alone may become a tap.
+	fn arm(&mut self, press: &KeyPress, at: f64) {
+		if self.down.is_none() && press.lone_modifier().is_some() {
+			self.down = Some((press.key.clone(), at));
+		}
+	}
+}
+
+/// A key's release `up` at `at` with `taps` under way: the action that
+/// applies (`here`) of the taps it finishes, and the taps after it.
+/// Releasing the modifier pressed alone within [`TAP_MS`] taps it; the tap
+/// goes on with the taps so far when pressed within [`TAP_MS`] of the last,
+/// else starts over. Taps that run nothing and start no bound taps end.
+fn release(
+	keymap: &Keymap,
+	taps: &Taps,
+	up: &KeyPress,
+	at: f64,
+	here: impl Fn(&Action) -> bool,
+) -> (Option<Action>, Taps) {
+	let pressed = taps
+		.down
+		.as_ref()
+		.filter(|(down, from)| *down == up.key && at - from <= TAP_MS)
+		.map(|&(_, from)| from);
+	let tap = up.lone_modifier().and_then(Shortcut::tap);
+	let (Some(from), Some(tap)) = (pressed, tap) else {
+		return (None, Taps { down: None, ..taps.clone() });
+	};
+	let fresh = vec![tap];
+	let on = (!taps.keys.is_empty() && from - taps.last <= TAP_MS)
+		.then(|| [taps.keys.as_slice(), &fresh].concat());
+	for keys in on.into_iter().chain([fresh]) {
+		if let Some(action) = keymap.get(&keys).iter().find(|a| here(a)) {
+			return (Some(action.clone()), Taps::default());
+		}
+		if keymap.starts(&keys) {
+			return (None, Taps { down: None, keys, last: from });
+		}
+	}
+	(None, Taps::default())
+}
 
 /// A key sequence under way (`keymap`): the chords pressed so far.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -507,6 +589,17 @@ pub fn install(app: &mut Tern) {
 	app.ui.on(body, EventKind::KeyDown, keydown);
 	app.ui.on(body, EventKind::KeyUp, keyup);
 	app.ui.on(body, EventKind::PointerDown, pointerdown);
+	app.ui.on_capture(body, EventKind::KeyDown, interrupt);
+	app.ui.on_capture(body, EventKind::PointerDown, interrupt);
+}
+
+/// The document's capture-phase key and pointer press listener: ends the
+/// modifier tap under way, whatever handles the press ([`Taps`]).
+fn interrupt(app: &mut Tern, ev: &mut Event) {
+	match ev.key_press() {
+		Some(press) => app.taps.interrupt(&press),
+		None => app.taps = Taps::default(),
+	}
 }
 
 /// Closes the open menu or rename field on a press outside it. A target
@@ -570,6 +663,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let m = ev.mods;
+	app.taps.arm(&press, ev.time);
 	let (resolved, after) = advance(app, &press);
 	let handled = prefs::key(app, &key, m) || {
 		app.sequence = after;
@@ -610,15 +704,26 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 }
 
 /// The document keyup listener: tracks ⌥ for the tabs' numbers and the
-/// link modifier for terminal links.
+/// link modifier for terminal links, and runs what modifier taps bind
+/// ([`Taps`]).
 fn keyup(app: &mut Tern, ev: &mut Event) {
 	super::termlinks::modifiers(app, ev.mods);
-	if let Some(key) = &ev.key {
-		let shown = tabbar::numbers(app);
-		tabbar::show_numbers(app, numbers(shown, key, ev.mods, false));
-		if matches!(key, Key::Other(OPTION)) || !ev.mods.alt {
-			super::pip::option(app, false);
-		}
+	let Some(up) = ev.key_press() else {
+		return;
+	};
+	let shown = tabbar::numbers(app);
+	tabbar::show_numbers(app, numbers(shown, &up.key, ev.mods, false));
+	if matches!(up.key, Key::Other(OPTION)) || !ev.mods.alt {
+		super::pip::option(app, false);
+	}
+	let keymap = keymap::current();
+	let (ran, after) = release(&keymap, &app.taps, &up, ev.time, |a| applies(app, a));
+	app.taps = after;
+	if let Some(action) = ran {
+		app.sequence = Sequence::default();
+		run(app, action);
+		ev.prevent();
+		ev.stop();
 	}
 }
 
@@ -845,6 +950,58 @@ mod tests {
 		// key once the window has passed.
 		assert!(next(&map, &again, 1100.0, &press(Key::Char('c'), false), all).is_none());
 		assert!(next(&map, &again, 1000.0 + 3.0 * REPEAT_MS, &right, all).is_none());
+	}
+
+	/// The left ⌘ key (`kVK_Command`; a PC's Ctrl, by role).
+	const CMD: Key = Key::Other(0x37);
+	const META: Modifiers = mods(false, false, false, true);
+
+	/// ⌘ pressed at `at` with `down` held and released `held` ms later with
+	/// `up` held, after `taps`.
+	fn tap(
+		map: &Keymap,
+		taps: &Taps,
+		at: f64,
+		held: f64,
+		(down, up): (Modifiers, Modifiers),
+	) -> (Option<Action>, Taps) {
+		let press = KeyPress::new(CMD, down);
+		let mut taps = taps.clone();
+		taps.interrupt(&press);
+		taps.arm(&press, at);
+		release(map, &taps, &KeyPress::new(CMD, up), at + held, |_| true)
+	}
+
+	#[test]
+	fn cmd_tapped_twice_within_half_a_second_asks_carly() {
+		let map = Keymap::new(&crate::settings::Settings::default(), &[]).0;
+		let carly = Some(Action::Run(Command::Carly));
+		// macOS reports a modifier's own flag after its change, Wayland before.
+		for flags in [(META, NONE), (NONE, META)] {
+			let (ran, once) = tap(&map, &Taps::default(), 0.0, 80.0, flags);
+			assert_eq!(ran, None);
+			let (ran, after) = tap(&map, &once, 300.0, 80.0, flags);
+			assert_eq!(ran, carly);
+			assert_eq!(after, Taps::default());
+		}
+		let flags = (META, NONE);
+		let (_, once) = tap(&map, &Taps::default(), 0.0, 80.0, flags);
+		assert_eq!(tap(&map, &once, TAP_MS + 1.0, 80.0, flags).0, None, "too far apart");
+		assert_eq!(tap(&map, &once, 300.0, TAP_MS + 1.0, flags).0, None, "held too long");
+		let shift = mods(true, false, false, true);
+		assert_eq!(tap(&map, &once, 300.0, 80.0, (shift, NONE)).0, None, "with ⇧ held");
+		// Typing between the taps ends them.
+		let mut typed = once.clone();
+		typed.interrupt(&press(Key::Char('a'), false));
+		assert_eq!(tap(&map, &typed, 300.0, 80.0, flags).0, None);
+		// A held ⌘'s auto-repeat keeps its first press's time.
+		let mut held = once;
+		let press = KeyPress::new(CMD, META);
+		for at in [300.0, 700.0, 800.0] {
+			held.interrupt(&press);
+			held.arm(&press, at);
+		}
+		assert_eq!(release(&map, &held, &KeyPress::new(CMD, NONE), 820.0, |_| true).0, None);
 	}
 
 	#[test]

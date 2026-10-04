@@ -198,6 +198,9 @@ fn set_prefix(app: &mut Tern, _: &(), presses: &[KeyPress]) -> Result<(), String
 		.first()
 		.and_then(Shortcut::recorded)
 		.ok_or_else(String::new)?;
+	if chord.tapped().is_some() {
+		return Err(String::from("The prefix needs a key, not a modifier alone"));
+	}
 	bindable(&chord)?;
 	let spelled = keymap::spelled(std::slice::from_ref(&chord));
 	if spelled == app.session.settings.keymap_prefix {
@@ -340,10 +343,11 @@ fn remove(app: &mut Tern, row: &Rc<Row>, i: usize) {
 	crate::view::keys::apply(app);
 }
 
-/// Keys recorded on a row, one chord or a sequence: binds them (on the
-/// tab-by-number row, the whole digit row after the chords before the
-/// digit) and names what they ran before. A sequence's first chord needs a
-/// modifier like any chord; the keys after it may be bare.
+/// Keys recorded on a row, one chord, a sequence or a modifier's taps:
+/// binds them (on the tab-by-number row, the whole digit row after the
+/// chords before the digit) and names what they ran before. A sequence's
+/// first chord needs a modifier like any chord; the keys after it may be
+/// bare. Taps go only with taps.
 fn add(app: &mut Tern, row: &Rc<Row>, presses: &[KeyPress]) -> Result<(), String> {
 	let keys: Vec<Shortcut> = presses
 		.iter()
@@ -356,6 +360,9 @@ fn add(app: &mut Tern, row: &Rc<Row>, presses: &[KeyPress]) -> Result<(), String
 		return Err(String::new());
 	};
 	bindable(first)?;
+	if keymap::mixed(&keys) {
+		return Err(String::from("A modifier tapped alone goes only with more taps"));
+	}
 	let keymap = keymap::current();
 	let binds: Vec<(Vec<Shortcut>, Action)> = match &row.target {
 		Target::One(action) => vec![(keys.clone(), action.clone())],

@@ -686,7 +686,8 @@ impl Host {
 	/// Shift types it, e.g. `CmdOrCtrl+Plus` is ⇧⌘= on US keyboards), else
 	/// on the US layout; modifiers must match exactly. Registered
 	/// exclusively: fails when this app already registered the same keys,
-	/// another app holds them exclusively, or no key types the character.
+	/// another app holds them exclusively, no key types the character, or
+	/// it is a double tap ([`Accelerator::double_tap`]).
 	/// System shortcuts (Spotlight, screenshots, …) are not Carbon hot keys:
 	/// they are not reported as taken, and the system keeps them.
 	pub fn register_global_shortcut(&mut self, accelerator: Accelerator) -> Result<(), HostError> {

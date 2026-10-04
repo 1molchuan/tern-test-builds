@@ -12,10 +12,11 @@
 //! first frame never waits for a shell's output or its scrollback.
 
 use stencil_platform::{
-	Accelerator, Action, Backdrop, Chrome, EditCommand, Event, Host, Material, Menu, Role, Size,
-	Submenu, WindowOptions,
+	AccelMods, Accelerator, Action, Backdrop, Chrome, EditCommand, Event, Host, Material, Menu,
+	Role, Size, Submenu, WindowOptions,
 };
-use stencil_ui::{InputEvent, Ui};
+use stencil_termview::Keyboard;
+use stencil_ui::{InputEvent, Modifiers, Ui};
 use stencil_window::{
 	Call, Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport,
 };
@@ -35,7 +36,7 @@ const REVEAL_ITEM: &str = "view.reveal-active-file";
 const NEW_NOTE_ITEM: &str = "file.new-note";
 /// The File menu's New Window item (⌘N).
 const NEW_WINDOW_ITEM: &str = "file.new-window";
-/// The View menu's Ask Carly… item (⇧⌘Space).
+/// The View menu's Ask Carly… item (⌘ tapped twice).
 const CARLY_ITEM: &str = "view.carly";
 
 /// The window's wake, held until the first frame is up.
@@ -197,21 +198,37 @@ const fn update_item(_app: &Tern) -> Option<Action> {
 	None
 }
 
-/// Menu item `item` with `command`'s first chord in the keymap, when it has
-/// one a menu can show (a single chord: menus show no sequences).
+/// Menu item `item` with `command`'s first keys in the keymap a menu can
+/// show: a single chord, or a modifier tapped twice (`⌘⌘`; menus show no
+/// other sequences).
 fn with_keys(item: Action, command: Command) -> Action {
 	let keymap = super::keymap::current();
-	let accelerator = keymap
-		.keys(&super::keymap::Action::Run(command))
-		.find_map(|keys| match keys {
-			[chord] => Some(chord),
-			_ => None,
-		})
-		.and_then(|chord| chord.to_string().parse::<Accelerator>().ok());
+	let accelerator =
+		keymap
+			.keys(&super::keymap::Action::Run(command))
+			.find_map(|keys| match keys {
+				[chord] => chord.to_string().parse::<Accelerator>().ok(),
+				[tap, again] if tap == again => tap.tapped().and_then(double_tap),
+				_ => None,
+			});
 	match accelerator {
 		Some(accelerator) => item.accelerator(accelerator),
 		None => item,
 	}
+}
+
+/// The menu accelerator of modifier `flag`, as this host reports it, tapped
+/// twice: the shortcut key's for `meta` (⌘, a PC's Ctrl), and for `ctrl`
+/// the Control key on Apple keyboards, the Windows or Super key on PCs.
+fn double_tap(flag: Modifiers) -> Option<Accelerator> {
+	let pc = Keyboard::HOST.is_pc();
+	Accelerator::double_tap(AccelMods {
+		shortcut: flag.meta,
+		ctrl:     flag.ctrl && !pc,
+		alt:      flag.alt,
+		shift:    flag.shift,
+		meta:     flag.ctrl && pc,
+	})
 }
 
 /// Window `app`'s side of quitting: closed notes go, open files, the Files
@@ -414,9 +431,11 @@ impl Doc for Tern {
 				super::git::window_focus(self, false);
 				// Keys and buttons held on screens' hosts let go.
 				super::screen::window_blurred(self);
-				// ⌥'s release goes to whichever window has focus now.
+				// ⌥'s release goes to whichever window has focus now, as does
+				// a tap's.
 				tabbar::show_numbers(self, false);
-				super::termlinks::modifiers(self, stencil_ui::Modifiers::default());
+				self.taps = super::keys::Taps::default();
+				super::termlinks::modifiers(self, Modifiers::default());
 				super::file::window_blurred(self);
 			}
 		}

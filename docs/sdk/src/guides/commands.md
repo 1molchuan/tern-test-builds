@@ -86,7 +86,9 @@ end)
 
 Chords are spelled as in `settings.json` `keybinds`: `+`-joined modifiers
 (`ctrl`, `alt` or `opt`, `shift`, `cmd` or `super`) and one key, with `>`
-joining a sequence (`ctrl+a>c`). On a PC keyboard (Windows, Linux, and macOS
+joining a sequence (`ctrl+a>c`). A modifier alone is its key tapped, in
+sequences of taps only (`shift>shift`: Shift twice within half a second;
+Tern's `cmd>cmd` asks Carly). On a PC keyboard (Windows, Linux, and macOS
 with `swap_ctrl_cmd`) `cmd` names the Windows or Super key, as it does in
 `keybinds`.
 

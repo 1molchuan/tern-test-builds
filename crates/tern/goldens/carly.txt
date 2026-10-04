@@ -1,4 +1,4 @@
-# Carly, the assistant (⇧⌘Space): Siri's liquid glass pill at the window's top
+# Carly, the assistant (⌘ tapped twice): Siri's liquid glass pill at the window's top
 # right over a card with her last answer. Asking empties the pill (the field
 # is consumed, ↑ recalls it); the card holds only her tool chips and a Markdown answer
 # whose long command wraps rather than scrolling sideways; the pointer over the
@@ -8,7 +8,10 @@
 # headless: `carly …` plays her side.
 ready
 run "printf 'error[E0425]: cannot find value `total` in this scope\\n --> src/main.rs:12:5\\n'"
-carly open
+keydown Meta
+keyup Meta
+keydown Meta
+keyup Meta
 carly ask "why did my build fail?"
 carly chip ok "Read the zsh block"
 carly chip ok "Search memory for the build"

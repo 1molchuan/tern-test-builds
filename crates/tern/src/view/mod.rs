@@ -24,8 +24,8 @@
 //! waitlisted or failed, until a Stencil account with Tern access signs in.
 //! Behind it, a desktop window updates itself ([`update`]): a Restart to
 //! update pill in the chrome once a new build is ready. At the top right,
-//! a desktop window's assistant ([`carly`], ⇧⌘Space): Siri's liquid glass
-//! pill over her last answer, running on the user's omp.
+//! a desktop window's assistant ([`carly`], ⌘ tapped twice): Siri's liquid
+//! glass pill over her last answer, running on the user's omp.
 //!
 //! State lives in the [`Session`]; handlers call session methods and then
 //! [`Tern::render`], which lets every module sync its DOM from the session
@@ -241,6 +241,8 @@ pub struct Tern {
 	pub menus:          menus::Menus,
 	/// The key sequence under way (tmux's prefix, then a key).
 	pub sequence:       keys::Sequence,
+	/// The modifier taps under way (⌘ twice asks Carly).
+	pub taps:           keys::Taps,
 	/// ⌘Q or the window asked to quit.
 	pub quit:           bool,
 	/// The running world command's real-time state.
@@ -405,6 +407,7 @@ impl Tern {
 			find: find::Find::default(),
 			menus: menus::Menus::default(),
 			sequence: keys::Sequence::default(),
+			taps: keys::Taps::default(),
 			quit: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			script: world::Script::default(),

@@ -193,8 +193,12 @@ thread_local! {
 /// (other apps' hot keys on the same keys stop firing while it is held).
 /// Fails when this app already registered the same key and modifiers, when
 /// another app holds them exclusively, or when no key of the keyboard types
-/// the accelerator's character.
+/// the accelerator's character, and for a double tap, which no hot key
+/// can be.
 pub fn register(owner: &StencilView, accelerator: Accelerator) -> Result<(), HostError> {
+	if accelerator.double_tapped().is_some() {
+		return Err(HostError::Failed(format!("`{accelerator}` is a double tap, not a hot key")));
+	}
 	let combo = hot_key(accelerator, layout_key)
 		.ok_or_else(|| HostError::Failed(format!("no key types `{accelerator}` on this keyboard")))?;
 	HOT_KEYS.with(|registry| {

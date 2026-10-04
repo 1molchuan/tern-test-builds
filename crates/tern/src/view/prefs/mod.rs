@@ -248,15 +248,15 @@ impl kit::Page for Page {
 			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Carly => {
-				"Carly (⇧⌘Space) runs on your omp: she reads and types into your blocks, switches \
+				"Carly (⌘ twice) runs on your omp: she reads and types into your blocks, switches \
 				 tabs, opens things and remembers what you tell her. The microphone talks to her out \
 				 loud."
 			},
 			Self::Keyboard => {
 				"Every command and its shortcuts: Tern's, or another terminal's over them. Hover a \
 				 row: + records a shortcut (keys typed one after another make a sequence, like a \
-				 prefix then a key), × on a chord removes it. Search finds a command by name or by its \
-				 keys."
+				 prefix then a key; a modifier tapped alone counts, like ⌘ twice), × on a chord \
+				 removes it. Search finds a command by name or by its keys."
 			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => {

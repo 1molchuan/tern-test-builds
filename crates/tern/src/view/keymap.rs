@@ -18,6 +18,12 @@
 //! starts sequences or runs actions, never both. Sequences run Tern's
 //! actions, not the editor's chords.
 //!
+//! A modifier named alone is its key tapped: pressed and released with
+//! nothing else (`cmd>cmd`, ⌘ twice, asks Carly). Taps follow one another
+//! within half a second (`keys::Taps`); any other key or a click ends them
+//! and goes on as usual, so a tap never holds a key back. Taps go only with
+//! taps: `cmd>t` does not parse, nor is a tap the prefix.
+//!
 //! Each layer takes its keys from the ones under it: an entry replaces
 //! every binding of its keys and of the sequences it starts or begins,
 //! and its first keys become the ones menus and tooltips show. A preset
@@ -46,20 +52,21 @@
 //! where they have one:
 //! Ctrl+, opens the preferences, Alt+Shift+arrows move a divider, F3 and
 //! Shift+F3 step through find matches. The editor's own chords keep ⌘ as Ctrl
-//! (Ctrl+F finds in a code view). In `keybinds` there `ctrl` is the Ctrl
-//! key and `cmd`/`super` the Windows or Super key, as menu accelerators
-//! name them: the example's `cmd+d` is Win+D.
+//! (Ctrl+F finds in a code view), and a default's ⌘ tap is Ctrl's (Carly is
+//! Ctrl twice). In `keybinds` there `ctrl` is the Ctrl key and
+//! `cmd`/`super` the Windows or Super key, as menu accelerators name them:
+//! the example's `cmd+d` is Win+D.
 //!
 //! Keys are `+`-joined modifiers (`ctrl`, `alt`/`opt`, `shift`,
-//! `cmd`/`super`) and one key ([`Shortcut`]): a character as the layout
-//! types it (`ctrl+shift+2`, `cmd+plus`), a named key, `f1`–`f20`, or a
-//! physical key (`cmd+digit_1`, `ctrl+key_a`, `alt+bracket_left`). A press
-//! tries its physical key, the character it typed, then the
-//! character its key types alone, so `ctrl+shift+2` is ⌃⇧2 whether ⇧2
-//! types `@` (US) or `'` (Turkish); last, where the layout types a letter of
-//! another alphabet (Cyrillic, Greek, …), its key's US character, so `cmd+t`
-//! opens a tab on a Russian layout too, unless `cmd+е` is bound. Action
-//! names:
+//! `cmd`/`super`) and one key, or a modifier alone ([`Shortcut`]): a
+//! character as the layout types it (`ctrl+shift+2`, `cmd+plus`), a named
+//! key, `f1`–`f20`, or a physical key (`cmd+digit_1`, `ctrl+key_a`,
+//! `alt+bracket_left`). A press tries its physical key, the
+//! character it typed, then the character its key types alone, so
+//! `ctrl+shift+2` is ⌃⇧2 whether ⇧2 types `@` (US) or `'` (Turkish); last,
+//! where the layout types a letter of another alphabet (Cyrillic, Greek, …),
+//! its key's US character, so `cmd+t` opens a tab on a Russian layout too,
+//! unless `cmd+е` is bound. Action names:
 //!
 //! - every palette command by its [`Command::id`] (`new_tab`, `split_right`,
 //!   `layout:rail`, `move_pane:left`, …);
@@ -491,10 +498,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+shift+t", "new_tab"),
 	("cmd+t", "new_tab"),
 	("cmd+n", "new_window"),
-	// Carly: Spotlight's key with Shift on a Mac; Alt+Shift+Space on PCs,
-	// where Ctrl+Shift+Space switches sessions.
-	("apple:shift+cmd+space", "carly"),
-	("pc:alt+shift+space", "carly"),
+	// Carly: ⌘ tapped twice (on PCs Ctrl, in ⌘'s place).
+	("cmd>cmd", "carly"),
 	("apple:ctrl+cmd+k", "switch_session"),
 	("pc:ctrl+shift+space", "switch_session"),
 	("pc:ctrl+shift+h", "open_scrollback"),
@@ -973,8 +978,9 @@ fn prefix_spelled<'a>(
 	errors: &mut Vec<String>,
 ) -> &'a str {
 	let spelled = settings.keymap_prefix.as_str();
-	match keybind_keys(keyboard, spelled) {
-		Ok(keys) if keys.len() == 1 => return spelled,
+	match keybind_keys(keyboard, spelled).as_deref() {
+		Ok([chord]) if chord.tapped().is_none() => return spelled,
+		Ok([_]) => errors.push(format!("`keymap_prefix`: `{spelled}` is a modifier alone")),
 		Ok(_) => errors.push(format!("`keymap_prefix`: `{spelled}` is a sequence")),
 		Err(err) => errors.push(format!("`keymap_prefix`: {err}")),
 	}
@@ -1203,21 +1209,54 @@ fn default_keys(
 	Some(split(keys).into_iter().map(chord).collect())
 }
 
-/// The keys a `keybinds` entry names on `keyboard`: chords `>`-joined
-/// ([`split`]), each read by [`keybind_chord`].
-fn keybind_keys(keyboard: Keyboard, keys: &str) -> Result<Vec<Shortcut>, ShortcutError> {
-	split(keys)
-		.into_iter()
-		.map(|chord| keybind_chord(keyboard, chord))
-		.collect()
+/// Why the keys a `keybinds` entry names do not parse.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum KeysError {
+	/// A chord does not.
+	Chord(ShortcutError),
+	/// Taps of a modifier alone and chords in one sequence, which could
+	/// never run: taps follow only taps (`keys::Taps`).
+	Mixed,
 }
 
-/// The chord a `keybinds` chord names on `keyboard`. On PCs `ctrl` is the
-/// Ctrl key and `cmd`/`super`/`meta` the Windows or Super key, as menu
-/// accelerators name them; their hosts report the two the other way round.
+impl fmt::Display for KeysError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Chord(err) => err.fmt(f),
+			Self::Mixed => f.write_str("a modifier alone goes only with modifiers alone"),
+		}
+	}
+}
+
+impl From<ShortcutError> for KeysError {
+	fn from(err: ShortcutError) -> Self {
+		Self::Chord(err)
+	}
+}
+
+/// The keys a `keybinds` entry names on `keyboard`: chords `>`-joined
+/// ([`split`]), each read by [`keybind_chord`], or modifier taps alone.
+fn keybind_keys(keyboard: Keyboard, keys: &str) -> Result<Vec<Shortcut>, KeysError> {
+	let keys: Vec<Shortcut> = split(keys)
+		.into_iter()
+		.map(|chord| keybind_chord(keyboard, chord))
+		.collect::<Result<_, _>>()?;
+	if mixed(&keys) {
+		return Err(KeysError::Mixed);
+	}
+	Ok(keys)
+}
+
+/// Whether `keys` mix taps of a modifier alone with chords, which nothing
+/// runs: taps follow only taps (`keys::Taps`). Recording refuses them.
+pub fn mixed(keys: &[Shortcut]) -> bool {
+	let taps = keys.iter().filter(|chord| chord.tapped().is_some()).count();
+	taps > 0 && taps < keys.len()
+}
+
+/// The chord a `keybinds` chord names on `keyboard` ([`physical`]).
 fn keybind_chord(keyboard: Keyboard, chord: &str) -> Result<Shortcut, ShortcutError> {
-	let shortcut = chord.parse::<Shortcut>()?;
-	Ok(Shortcut { mods: keyboard.physical(shortcut.mods), ..shortcut })
+	Ok(physical(keyboard, &chord.parse()?))
 }
 
 /// `keys` as `keybinds` spells them on `keyboard` ([`keybind_keys`] reads
@@ -1225,12 +1264,20 @@ fn keybind_chord(keyboard: Keyboard, chord: &str) -> Result<Shortcut, ShortcutEr
 fn keybind_name(keyboard: Keyboard, keys: &[Shortcut]) -> String {
 	let chords: Vec<String> = keys
 		.iter()
-		.map(|chord| {
-			let mods = keyboard.physical(chord.mods);
-			Shortcut { key: chord.key.clone(), mods }.to_string()
-		})
+		.map(|chord| physical(keyboard, chord).to_string())
 		.collect();
 	chords.join(">")
+}
+
+/// `chord` as `keybinds` names it on `keyboard`, from what its host
+/// reports, or back. On PCs `ctrl` is the Ctrl key and `cmd`/`super`/`meta`
+/// the Windows or Super key, as menu accelerators name them; their hosts
+/// report the two the other way round, a tap of either too.
+fn physical(keyboard: Keyboard, chord: &Shortcut) -> Shortcut {
+	chord
+		.tapped()
+		.and_then(|flag| Shortcut::tap(keyboard.physical(flag)))
+		.unwrap_or_else(|| Shortcut { key: chord.key.clone(), mods: keyboard.physical(chord.mods) })
 }
 
 /// How `keys` read on the keyboard in effect, as keycaps: each chord's
@@ -1256,8 +1303,11 @@ fn caps_on(keyboard: Keyboard, keys: &[Shortcut]) -> Vec<&'static str> {
 /// Apple keyboards ([`Shortcut::caps`]: `⌃`, `⇧`, `T`); on PCs the modifiers
 /// by name in Windows' order, Ctrl for `meta` and Win (Linux: Super, a
 /// swapped Mac: Cmd) for `ctrl`, and named keys by name (`Ctrl`, `Shift`,
-/// `Enter`).
+/// `Enter`). A tap shows its modifier (`⌘`, on PCs `Ctrl`).
 fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
+	if let Some(flag) = shortcut.tapped() {
+		return modifier_caps_on(keyboard, flag);
+	}
 	let mut caps = shortcut.caps();
 	if !keyboard.is_pc() {
 		return caps;
@@ -2106,6 +2156,28 @@ mod tests {
 			assert_eq!(keybind_name(Keyboard::Windows, &keys), spelled);
 		}
 		assert_eq!(caps_on(Keyboard::Apple, &keys("ctrl+b>%")), ["⌃", "B", Kbds::THEN, "%"]);
+	}
+
+	#[test]
+	fn taps_spell_by_the_key_tapped_and_go_only_with_taps() {
+		// Carly is ⌘ twice on a Mac, Ctrl twice on PCs: hosts report both as
+		// `meta`, the tap of `kVK_Command`.
+		let carly = [Action::Run(Command::Carly)];
+		for (keyboard, spelled, cap) in
+			[(Keyboard::Apple, "cmd>cmd", "⌘"), (Keyboard::Windows, "ctrl>ctrl", "Ctrl")]
+		{
+			let taps = keybind_keys(keyboard, spelled).expect(spelled);
+			assert_eq!(taps, keys("cmd>cmd"));
+			assert_eq!(Keymap::on(keyboard, &Settings::default(), &[]).0.get(&taps), carly);
+			assert_eq!(keybind_name(keyboard, &taps), spelled);
+			assert_eq!(caps_on(keyboard, &taps), [cap, Kbds::THEN, cap]);
+		}
+		assert_eq!(keybind_keys(Keyboard::Apple, "cmd>t"), Err(KeysError::Mixed));
+		assert_eq!(keybind_keys(Keyboard::Apple, "ctrl+b>shift"), Err(KeysError::Mixed));
+		// A tap is no prefix: tmux falls back to ⌃B.
+		let (map, errors) = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "ctrl"), &[]);
+		assert!(map.starts(&keys("ctrl+b")));
+		assert_eq!(errors.len(), 1);
 	}
 
 	#[test]

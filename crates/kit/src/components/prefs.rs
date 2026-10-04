@@ -10,10 +10,9 @@
 //! field. The document is an eyebrow (`01 · General`), a headline, a lead,
 //! then sections of rows, each a label, a hint and a control: [`switch`],
 //! [`stepper`], [`text`], [`segmented`], [`keys`] (a command's shortcuts, to
-//! remove, record — a chord or a sequence of them — or reset) or any
-//! control the app mounts into [`row`]'s
-//! slot. Every change lands in the
-//! app's settings and goes through its persistence hook
+//! remove, record — a chord, a sequence of them, or a modifier's taps — or
+//! reset) or any control the app mounts into [`row`]'s slot. Every change
+//! lands in the app's settings and goes through its persistence hook
 //! ([`PrefsApp::save_settings`]): discrete controls save at once, text
 //! fields shortly after the last keystroke ([`save_soon`]).
 //!
@@ -66,7 +65,7 @@
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, KeyPress, NodeId, ScrollBehavior, Shortcut, Tag, Ui, ui,
+	Event, EventKind, HasUi, Key, KeyPress, Modifiers, NodeId, ScrollBehavior, Shortcut, Tag, Ui, ui,
 };
 
 use super::Kbds;
@@ -203,6 +202,9 @@ pub struct Prefs<A: PrefsApp> {
 	dirty:     bool,
 	/// The chords a sequence recorder has so far.
 	chords:    Vec<KeyPress>,
+	/// The modifier key pressed alone on a recorder: a tap if it goes up
+	/// before anything else goes down.
+	tap:       Option<KeyPress>,
 	/// Bumped by each recorded chord and each start or stop of a recorder:
 	/// a pending add whose count is stale is dropped.
 	chord_seq: u64,
@@ -225,6 +227,7 @@ impl<A: PrefsApp> Default for Prefs<A> {
 			save_seq:  0,
 			dirty:     false,
 			chords:    Vec::new(),
+			tap:       None,
 			chord_seq: 0,
 		}
 	}
@@ -1309,8 +1312,9 @@ pub struct KeyEdit<A, K> {
 	/// Binds the keys pressed while recording (its + button) to the row:
 	/// one chord, or with [`KeyEdit::then`] the chords of a sequence; or
 	/// says why it can't, which the recorder shows while it keeps
-	/// listening. Presses of a modifier alone and a bare Esc (which cancels)
-	/// never arrive.
+	/// listening. A modifier pressed and released alone arrives as its tap:
+	/// its key with no modifier held ([`Shortcut::recorded`]); its press
+	/// alone and a bare Esc (which cancels) never arrive.
 	pub add:    fn(&mut A, &K, &[KeyPress]) -> Result<(), String>,
 	/// Restores the row's default shortcuts; `None` while they are in
 	/// effect. `Some` marks the row changed (dot, Reset button).
@@ -1388,6 +1392,7 @@ pub fn keys<A: PrefsApp, K: Clone + 'static>(
 				}}><i:x/></button>
 		);
 	}
+	let up = key.clone();
 	ui!(ui, ctl =>
 		<button class="pf-add" title="Add a shortcut" aria-label={recorder}
 			on:click={|app: &mut A, ev: &mut Event| {
@@ -1397,7 +1402,8 @@ pub fn keys<A: PrefsApp, K: Clone + 'static>(
 				}
 			}}
 			on:blur={|app: &mut A, ev: &mut Event| record(app, ev.current, false)}
-			on:keydown={move |app: &mut A, ev: &mut Event| recorded(app, ev, &key, add, then)}>
+			on:keydown={move |app: &mut A, ev: &mut Event| recorded(app, ev, &key, add, then)}
+			on:keyup={move |app: &mut A, ev: &mut Event| released(app, ev, &up, add, then)}>
 			<i:plus/><span class="pf-rec">{RECORD_PROMPT}</span>
 		</button>
 	);
@@ -1409,6 +1415,7 @@ pub fn keys<A: PrefsApp, K: Clone + 'static>(
 fn record<A: PrefsApp>(app: &mut A, node: NodeId, on: bool) {
 	let p = app.prefs();
 	p.chords.clear();
+	p.tap = None;
 	p.chord_seq += 1;
 	let ui = app.ui();
 	if !ui.contains(node) {
@@ -1425,10 +1432,8 @@ fn record<A: PrefsApp>(app: &mut A, node: NodeId, on: bool) {
 }
 
 /// A key pressed on a shortcut recorder: while it listens, every key is
-/// its own; Esc alone stops it, a modifier alone waits for the key, any
-/// other chord goes to [`KeyEdit::add`], at once or, recording sequences
-/// ([`KeyEdit::then`]), with the chords after it once [`THEN_MS`] pass
-/// without another or ↵ is pressed.
+/// its own; Esc alone stops it, a modifier waits for the key (or, pressed
+/// alone, for its release: a tap), any other chord is [`taken`].
 fn recorded<A: PrefsApp, K: Clone + 'static>(
 	app: &mut A,
 	ev: &mut Event,
@@ -1445,6 +1450,10 @@ fn recorded<A: PrefsApp, K: Clone + 'static>(
 	};
 	ev.prevent();
 	ev.stop();
+	app.prefs().tap = press.lone_modifier().map(|_| press.clone());
+	if press.key.modifier().is_some() {
+		return;
+	}
 	let m = press.mods;
 	let bare = !(m.ctrl || m.alt || m.shift || m.meta);
 	if press.key == Key::Escape && bare {
@@ -1460,6 +1469,42 @@ fn recorded<A: PrefsApp, K: Clone + 'static>(
 	if Shortcut::recorded(&press).is_none() {
 		return;
 	}
+	taken(app, node, key, add, then, press);
+}
+
+/// A key released on a shortcut recorder: the modifier pressed alone, going
+/// up alone, is a tap, [`taken`] as its key with no modifier held.
+fn released<A: PrefsApp, K: Clone + 'static>(
+	app: &mut A,
+	ev: &mut Event,
+	key: &K,
+	add: fn(&mut A, &K, &[KeyPress]) -> Result<(), String>,
+	then: Option<fn(&KeyPress) -> String>,
+) {
+	let node = ev.current;
+	let (Some(up), Some(down)) = (ev.key_press(), app.prefs().tap.take()) else {
+		return;
+	};
+	if !app.ui().has_class(node, "rec") || up.key != down.key || up.lone_modifier().is_none() {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	let tap = KeyPress { mods: Modifiers::default(), ..up };
+	taken(app, node, key, add, then, tap);
+}
+
+/// A chord recorder `node` recorded: goes to [`KeyEdit::add`] at once or,
+/// recording sequences ([`KeyEdit::then`]), with the chords after it once
+/// [`THEN_MS`] pass without another or ↵ is pressed.
+fn taken<A: PrefsApp, K: Clone + 'static>(
+	app: &mut A,
+	node: NodeId,
+	key: &K,
+	add: fn(&mut A, &K, &[KeyPress]) -> Result<(), String>,
+	then: Option<fn(&KeyPress) -> String>,
+	press: KeyPress,
+) {
 	let Some(spell) = then else {
 		commit(app, node, key, add, &[press]);
 		return;

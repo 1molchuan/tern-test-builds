@@ -37,6 +37,11 @@ pub struct AccelMods {
 /// `Home`, `End`, `PageUp`, `PageDown` or `F1`–`F20`. Case-insensitive;
 /// [`Display`](fmt::Display) prints the canonical form, which parses back.
 ///
+/// A modifier as the key after itself alone (`Shift+Shift`,
+/// `CmdOrCtrl+CmdOrCtrl`) is that modifier tapped twice
+/// ([`Accelerator::double_tap`]): menus show it (`⌘⌘`, `Ctrl Ctrl`), but no
+/// host performs it, as key events never spell taps: the app detects them.
+///
 /// # Example
 /// ```
 /// use stencil_platform::{AccelMods, Accelerator, Key};
@@ -53,7 +58,8 @@ pub struct AccelMods {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Accelerator {
-	/// The key; ASCII letters are lowercase (Shift is in `mods`).
+	/// The key; ASCII letters are lowercase (Shift is in `mods`). A
+	/// modifier's own key (`kVK_*`) is that modifier tapped twice.
 	pub key:  Key,
 	/// Held modifiers.
 	pub mods: AccelMods,
@@ -92,6 +98,28 @@ impl Accelerator {
 		Self { key, mods }
 	}
 
+	/// Modifier `modifier` (one flag) tapped twice; `None` for no modifier
+	/// or several.
+	pub const fn double_tap(modifier: AccelMods) -> Option<Self> {
+		let AccelMods { shortcut, ctrl, alt, shift, meta } = modifier;
+		let code = match [shortcut, ctrl, alt, shift, meta] {
+			[true, false, false, false, false] | [false, false, false, false, true] => vk::COMMAND,
+			[false, true, false, false, false] => vk::CONTROL,
+			[false, false, true, false, false] => vk::OPTION,
+			[false, false, false, true, false] => vk::SHIFT,
+			_ => return None,
+		};
+		Some(Self { key: Key::Other(code), mods: modifier })
+	}
+
+	/// The modifier this accelerator taps twice ([`Accelerator::double_tap`]);
+	/// `None` for a chord.
+	pub fn double_tapped(self) -> Option<AccelMods> {
+		Self::double_tap(self.mods)
+			.filter(|tap| tap.key == self.key)
+			.map(|_| self.mods)
+	}
+
 	/// The modifiers a key event carries for this accelerator under `keymap`
 	/// ([`Modifiers::cmd`] is the shortcut key: ⌘, or Ctrl on PCs, where
 	/// [`Modifiers::ctrl`] is the Windows key).
@@ -120,6 +148,9 @@ impl Accelerator {
 	/// (`CmdOrCtrl+Plus` is ⇧= on US layouts) matches without it. Either
 	/// Option key matches.
 	pub(crate) fn matches(self, key: Key, mods: Modifiers, keymap: Keymap) -> bool {
+		if self.double_tapped().is_some() {
+			return false;
+		}
 		let mods = Modifiers { right_alt: false, ..mods };
 		let same_key = match (self.key, key) {
 			(Key::Char(want), Key::Char(got)) => got.to_lowercase().eq(std::iter::once(want)),
@@ -138,13 +169,21 @@ impl Accelerator {
 
 	/// The macOS key-equivalent character (`NSMenuItem.keyEquivalent`,
 	/// lowercase): the character, the control or private-use character of a
-	/// named key, or `NSF<n>FunctionKey`. `None` for keys macOS menus cannot
+	/// named key, or `NSF<n>FunctionKey`; for a double tap the modifier's
+	/// glyph, which AppKit draws after the same modifier (`⌘⌘`) and no key
+	/// types, so it never performs it. `None` for keys macOS menus cannot
 	/// show.
 	#[cfg_attr(
 		not(any(target_os = "macos", test)),
 		expect(dead_code, reason = "only AppKit menus take key-equivalent characters")
 	)]
 	pub(crate) fn characters(self) -> Option<char> {
+		if self.double_tapped().is_some() {
+			let m = self.modifiers(Keymap::Apple);
+			return [(m.cmd, '⌘'), (m.ctrl, '⌃'), (m.alt, '⌥'), (m.shift, '⇧')]
+				.into_iter()
+				.find_map(|(held, glyph)| held.then_some(glyph));
+		}
 		match self.key {
 			Key::Char(ch) => Some(ch),
 			Key::Other(code) => function_key(code).and_then(function_key_characters),
@@ -154,32 +193,30 @@ impl Accelerator {
 
 	/// The shortcut as a menu shows it under `keymap`: `⌥⇧⌘Z` on Apple
 	/// keyboards, `Ctrl+Alt+Shift+Z` elsewhere (the Windows, web and drawn
-	/// Linux menus; AppKit draws its own).
+	/// Linux menus; AppKit draws its own); a double tap `⌘⌘`, `Ctrl Ctrl`.
 	pub fn label(self, keymap: Keymap) -> String {
 		let m = self.modifiers(keymap);
-		let mut out = String::new();
+		let names = match keymap {
+			Keymap::Apple => [(m.ctrl, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.cmd, "⌘")],
+			Keymap::Pc => [(m.cmd, "Ctrl"), (m.ctrl, "Win"), (m.alt, "Alt"), (m.shift, "Shift")],
+		};
+		let mut held = names
+			.into_iter()
+			.filter_map(|(held, name)| held.then_some(name));
+		if self.double_tapped().is_some() {
+			let name = held.next().unwrap_or_default();
+			return match keymap {
+				Keymap::Apple => format!("{name}{name}"),
+				Keymap::Pc => format!("{name} {name}"),
+			};
+		}
 		match keymap {
-			Keymap::Apple => {
-				for (held, glyph) in [(m.ctrl, '⌃'), (m.alt, '⌥'), (m.shift, '⇧'), (m.cmd, '⌘')]
-				{
-					if held {
-						out.push(glyph);
-					}
-				}
-				out.push_str(&apple_key_label(self.key));
-			},
+			Keymap::Apple => held.chain([apple_key_label(self.key).as_str()]).collect(),
 			Keymap::Pc => {
-				for (held, name) in
-					[(m.cmd, "Ctrl+"), (m.ctrl, "Win+"), (m.alt, "Alt+"), (m.shift, "Shift+")]
-				{
-					if held {
-						out.push_str(name);
-					}
-				}
-				out.push_str(&key_name(self.key));
+				let key = key_name(self.key);
+				held.chain([key.as_str()]).collect::<Vec<_>>().join("+")
 			},
 		}
-		out
 	}
 }
 
@@ -299,60 +336,57 @@ impl FromStr for Accelerator {
 		}
 		let mut held = AccelMods::default();
 		for part in mods.split('+').filter(|part| !part.is_empty()) {
-			let flag = match part.to_ascii_lowercase().as_str() {
-				"cmdorctrl" | "commandorcontrol" => &mut held.shortcut,
-				"ctrl" | "control" => &mut held.ctrl,
-				"alt" | "option" => &mut held.alt,
-				"shift" => &mut held.shift,
-				"cmd" | "command" | "super" | "meta" => &mut held.meta,
-				_ => return Err(AcceleratorError::UnknownModifier(part.to_owned())),
-			};
-			*flag = true;
+			*modifier(&mut held, part)
+				.ok_or_else(|| AcceleratorError::UnknownModifier(part.to_owned()))? = true;
 		}
-		let key = parse_key(key).ok_or_else(|| {
-			if is_modifier(key) {
-				AcceleratorError::MissingKey
-			} else {
-				AcceleratorError::UnknownKey(key.to_owned())
-			}
-		})?;
+		// A modifier after itself alone is a double tap; after others, or
+		// alone, it names no key.
+		let mut tapped = AccelMods::default();
+		if let Some(flag) = modifier(&mut tapped, key) {
+			*flag = true;
+			return Self::double_tap(tapped)
+				.filter(|_| held == tapped)
+				.ok_or(AcceleratorError::MissingKey);
+		}
+		let key = parse_key(key).ok_or_else(|| AcceleratorError::UnknownKey(key.to_owned()))?;
 		Ok(Self::new(key, held))
 	}
 }
 
-/// Whether `part` is a modifier name (a string of modifiers only has no key).
-fn is_modifier(part: &str) -> bool {
-	matches!(
-		part.to_ascii_lowercase().as_str(),
-		"cmdorctrl"
-			| "commandorcontrol"
-			| "ctrl"
-			| "control"
-			| "alt"
-			| "option"
-			| "shift"
-			| "cmd"
-			| "command"
-			| "super"
-			| "meta"
-	)
+/// The flag of `held` that modifier name `part` sets; `None` for a part
+/// that names no modifier.
+fn modifier<'a>(held: &'a mut AccelMods, part: &str) -> Option<&'a mut bool> {
+	Some(match part.to_ascii_lowercase().as_str() {
+		"cmdorctrl" | "commandorcontrol" => &mut held.shortcut,
+		"ctrl" | "control" => &mut held.ctrl,
+		"alt" | "option" => &mut held.alt,
+		"shift" => &mut held.shift,
+		"cmd" | "command" | "super" | "meta" => &mut held.meta,
+		_ => return None,
+	})
 }
 
 impl fmt::Display for Accelerator {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		let m = self.mods;
+		let mut last = "";
 		for (held, name) in [
-			(m.shortcut, "CmdOrCtrl+"),
-			(m.ctrl, "Ctrl+"),
-			(m.meta, "Meta+"),
-			(m.alt, "Alt+"),
-			(m.shift, "Shift+"),
+			(m.shortcut, "CmdOrCtrl"),
+			(m.ctrl, "Ctrl"),
+			(m.meta, "Meta"),
+			(m.alt, "Alt"),
+			(m.shift, "Shift"),
 		] {
 			if held {
-				f.write_str(name)?;
+				write!(f, "{name}+")?;
+				last = name;
 			}
 		}
-		f.write_str(&key_name(self.key))
+		// A double tap names its one modifier again as the key.
+		match self.double_tapped() {
+			Some(_) => f.write_str(last),
+			None => f.write_str(&key_name(self.key)),
+		}
 	}
 }
 
@@ -459,6 +493,29 @@ mod tests {
 		assert_eq!(parse("F11").label(Keymap::Pc), "F11");
 		assert_eq!(parse("CmdOrCtrl+Plus").label(Keymap::Apple), "⌘+");
 		assert_eq!(parse("CmdOrCtrl+Plus").label(Keymap::Pc), "Ctrl+Plus");
+	}
+
+	#[test]
+	fn a_modifier_after_itself_is_a_double_tap_shown_but_never_performed() {
+		let carly = parse("CmdOrCtrl+CmdOrCtrl");
+		assert_eq!(carly.double_tapped(), Some(AccelMods { shortcut: true, ..AccelMods::default() }));
+		assert_eq!(carly.to_string(), "CmdOrCtrl+CmdOrCtrl");
+		assert_eq!(parse("shift+SHIFT").to_string(), "Shift+Shift");
+		assert_eq!(carly.label(Keymap::Apple), "⌘⌘");
+		assert_eq!(carly.label(Keymap::Pc), "Ctrl Ctrl");
+		assert_eq!(parse("Meta+Meta").label(Keymap::Pc), "Win Win");
+		// AppKit draws ⌘ then the glyph, which no key types.
+		assert_eq!(carly.characters(), Some('⌘'));
+		assert_eq!(parse("Ctrl+Ctrl").characters(), Some('⌃'));
+		// The modifier's own key down (its flag reported before or after
+		// the change) performs nothing.
+		for held in ["⌘", ""] {
+			assert!(!carly.matches(Key::Other(vk::COMMAND), mods(held), Keymap::Apple));
+		}
+		// After other modifiers, or alone, a modifier names no key.
+		assert_eq!("Shift+Cmd".parse::<Accelerator>(), Err(AcceleratorError::MissingKey));
+		assert_eq!("Alt+Shift+Shift".parse::<Accelerator>(), Err(AcceleratorError::MissingKey));
+		assert_eq!(parse("Shift+S").double_tapped(), None);
 	}
 
 	#[test]
