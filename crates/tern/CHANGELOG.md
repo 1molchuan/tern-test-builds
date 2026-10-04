@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **X11 on Linux**: Tern runs on X11 desktops (the Xorg sessions of GNOME, KDE, Xfce, Cinnamon, i3 and others), not only on Wayland. It uses Wayland when it's there and X11 otherwise; set `STENCIL_DISPLAY_SERVER=x11` or `=wayland` to pick one. On X11 the window manager draws the title bar when Preferences › Appearance › System title bar is on, otherwise Tern's own controls do and its top bar moves the window; windows resize from their edges, follow your `Xft.dpi` scaling and cursor theme, and the clipboard, drag and drop, input methods, touchpad scrolling and pinch gestures, and browser blocks all work
+
 ## 0.4.5
 
 ### Added

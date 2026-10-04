@@ -1,153 +1,29 @@
-//! What every window of the process shares: the connection, the globals,
-//! the seat's input state, the outputs, the waker other threads use, and
-//! the event loop [`run`] drives until the last window closes.
+//! What every window of the process shares, whichever display server it
+//! is on: the server's connection ([`Server`]), the seat's input state, the
+//! waker other threads use, the desktop's appearance, and the loop's
+//! services both servers' event loops run each turn.
 
 use std::{
-	cell::{Cell, OnceCell, RefCell},
-	fs::File,
-	io::{self, Write},
-	os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
+	cell::{Cell, RefCell},
+	io,
+	os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
 	rc::Rc,
 	sync::Arc,
 };
 
 use parking_lot::Mutex;
-use stencil_color::Rgba8;
-use wayland_client::{
-	Connection, EventQueue, QueueHandle,
-	backend::WaylandError,
-	globals::{GlobalList, registry_queue_init},
-	protocol::{
-		wl_buffer::WlBuffer,
-		wl_compositor::WlCompositor,
-		wl_data_device::WlDataDevice,
-		wl_data_device_manager::WlDataDeviceManager,
-		wl_keyboard::WlKeyboard,
-		wl_output::WlOutput,
-		wl_pointer::WlPointer,
-		wl_seat::WlSeat,
-		wl_shm::{self, WlShm},
-		wl_subcompositor::WlSubcompositor,
-		wl_touch::WlTouch,
-	},
-};
-use wayland_protocols::{
-	ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
-	wp::{
-		alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
-		cursor_shape::v1::client::{
-			wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
-			wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
-		},
-		fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
-		idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
-		linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
-		pointer_gestures::zv1::client::{
-			zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1,
-			zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1,
-			zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
-		},
-		text_input::zv3::client::{
-			zwp_text_input_manager_v3::ZwpTextInputManagerV3, zwp_text_input_v3::ZwpTextInputV3,
-		},
-		viewporter::client::wp_viewporter::WpViewporter,
-	},
-	xdg::{
-		activation::v1::client::xdg_activation_v1::XdgActivationV1,
-		decoration::zv1::client::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
-		shell::client::xdg_wm_base::XdgWmBase,
-		system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1,
-		toplevel_icon::v1::client::{
-			xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
-			xdg_toplevel_icon_v1::XdgToplevelIconV1,
-		},
-	},
-};
 
 use super::{
-	conn,
-	cursor::Cursors,
-	data::Data,
-	desktop,
-	dispatch::State,
 	keyboard::Keyboard,
-	now,
+	now, wayland,
 	web::glib::Glib,
-	window::{self, Win},
+	window::{Native, Win},
+	x11,
 };
-use crate::{App, Event, Point, WindowOptions, app_identity, conventions::Held};
-
-/// Largest app icon render handed to the compositor as a toplevel icon
-/// (the 1024 px one would take 4 MiB of shared memory).
-const TOPLEVEL_ICON_MAX: u32 = 512;
-
-/// The globals the host binds once.
-pub struct Globals {
-	/// Surfaces.
-	pub compositor:        WlCompositor,
-	/// Subsurfaces (the client-side frame's shadow).
-	pub subcompositor:     Option<WlSubcompositor>,
-	/// Toplevel windows.
-	pub wm_base:           XdgWmBase,
-	/// Shared-memory buffers (cursor themes, drag icons, toplevel icons,
-	/// window shadows).
-	pub shm:               Option<WlShm>,
-	/// The seat (the first one the compositor announces).
-	pub seat:              Option<WlSeat>,
-	/// The clipboard and drag and drop.
-	pub data:              Option<WlDataDeviceManager>,
-	/// Server-side decorations.
-	pub decorations:       Option<ZxdgDecorationManagerV1>,
-	/// Fractional scales.
-	pub fractional:        Option<WpFractionalScaleManagerV1>,
-	/// Surface scaling (fractional scales need it).
-	pub viewporter:        Option<WpViewporter>,
-	/// Named cursor shapes.
-	pub cursor_shape:      Option<WpCursorShapeManagerV1>,
-	/// Input methods.
-	pub text_input:        Option<ZwpTextInputManagerV3>,
-	/// Keeping the screen awake.
-	pub idle_inhibit:      Option<ZwpIdleInhibitManagerV1>,
-	/// Raising windows and asking for attention.
-	pub activation:        Option<XdgActivationV1>,
-	/// Touchpad pinches and swipes.
-	pub gestures:          Option<ZwpPointerGesturesV1>,
-	/// The system bell.
-	pub bell:              Option<XdgSystemBellV1>,
-	/// Window icons (`xdg_toplevel_icon_manager_v1`, staging).
-	pub icons:             Option<XdgToplevelIconManagerV1>,
-	/// Background blur (`ext_background_effect_manager_v1`, staging).
-	pub background_effect: Option<ExtBackgroundEffectManagerV1>,
-	/// GPU buffers (web pages' frames shown as the engine drew them).
-	pub dmabuf:            Option<ZwpLinuxDmabufV1>,
-	/// Surface opacity (translucent web pages, staging).
-	pub alpha_modifier:    Option<WpAlphaModifierV1>,
-}
-
-/// The app's icon as an `xdg_toplevel_icon_v1`, made once and set on
-/// every window.
-struct ToplevelIcon {
-	/// The icon.
-	icon:     XdgToplevelIconV1,
-	/// Its pixel data, which must outlive it.
-	_buffers: Vec<WlBuffer>,
-}
-
-/// A connected output (monitor).
-pub struct Output {
-	/// Its global name, for removal.
-	pub name:    u32,
-	/// The output.
-	pub proxy:   WlOutput,
-	/// Position in the compositor's space (px).
-	pub origin:  (i32, i32),
-	/// Current mode size (px).
-	pub size:    (i32, i32),
-	/// Refresh rate (mHz); 0 when unknown.
-	pub refresh: i32,
-	/// Integer scale.
-	pub scale:   i32,
-}
+use crate::{
+	App, ClipboardData, DragData, DragOps, DropOp, Event, Image, Point, WindowOptions,
+	conventions::Held,
+};
 
 /// Client-side key repeat of the key held last.
 #[derive(Clone, Copy, Debug)]
@@ -175,18 +51,18 @@ pub struct Axes {
 	pub wheel:   bool,
 	/// The source is a finger on a touchpad.
 	pub finger:  bool,
-	/// The fingers lifted (`axis_stop`).
+	/// The fingers lifted (Wayland's `axis_stop`, a pause on X11).
 	pub stopped: bool,
 	/// Anything arrived this frame.
 	pub any:     bool,
-	/// The compositor's timestamp (ms) of its latest axis event.
+	/// The server's timestamp (ms) of its latest axis event.
 	pub time:    Option<u32>,
 }
 
 /// A touch point down on a window.
 #[derive(Clone, Copy, Debug)]
 pub struct Touch {
-	/// The compositor's id.
+	/// The server's id.
 	pub id:      i32,
 	/// The window it landed on.
 	pub window:  u64,
@@ -194,40 +70,14 @@ pub struct Touch {
 	pub pos:     Point,
 	/// The first finger down.
 	pub primary: bool,
-	/// The web view and strip it landed on (positions are the strip's).
+	/// The web view and strip it landed on (positions are the strip's on
+	/// Wayland, the window's on X11).
 	pub web:     Option<(crate::WebViewId, usize)>,
 }
 
-/// What the input method sent since its last `done`.
-#[derive(Clone, Debug, Default)]
-pub struct Ime {
-	/// The new preedit and its cursor (byte offsets; negative: hidden).
-	pub preedit: Option<(String, i32, i32)>,
-	/// Text to insert.
-	pub commit:  Option<String>,
-}
-
-/// The seat's devices and input state.
+/// The seat's input state, as both servers report it.
 #[derive(Default)]
 pub struct Seat {
-	/// The pointer.
-	pub pointer:        RefCell<Option<WlPointer>>,
-	/// The keyboard.
-	pub keyboard:       RefCell<Option<WlKeyboard>>,
-	/// The touch screen.
-	pub touch:          RefCell<Option<WlTouch>>,
-	/// Cursor shapes for the pointer.
-	pub shape:          RefCell<Option<WpCursorShapeDeviceV1>>,
-	/// The input method.
-	pub text:           RefCell<Option<ZwpTextInputV3>>,
-	/// The input method's pending changes.
-	pub ime:            RefCell<Ime>,
-	/// Clipboard and drag and drop.
-	pub device:         RefCell<Option<WlDataDevice>>,
-	/// Touchpad pinches.
-	pub pinch:          RefCell<Option<ZwpPointerGesturePinchV1>>,
-	/// Touchpad swipes.
-	pub swipe:          RefCell<Option<ZwpPointerGestureSwipeV1>>,
 	/// The keymap and its state.
 	pub xkb:            RefCell<Option<Keyboard>>,
 	/// Modifiers held.
@@ -240,23 +90,15 @@ pub struct Seat {
 	pub text_focus:     Cell<Option<u64>>,
 	/// Pointer position over its window.
 	pub pointer_pos:    Cell<Point>,
-	/// Serial of the pointer's `enter` (cursor changes need it).
-	pub enter_serial:   Cell<u32>,
-	/// Serial of the latest key press or button press (clipboard,
-	/// activation).
-	pub serial:         Cell<u32>,
-	/// Serial of the latest button press (moves, resizes, drags).
-	pub press_serial:   Cell<u32>,
 	/// Mouse buttons held (bit per [`crate::MouseButton`]).
 	pub buttons:        Cell<u8>,
-	/// This pointer frame's scroll.
-	pub axes:           Cell<Axes>,
 	/// A touchpad scroll gesture is in progress (its next step continues it).
 	pub scrolling:      Cell<bool>,
-	/// Host time of the pointer frame being dispatched, when the compositor
+	/// Host time of the pointer frame being dispatched, when the server
 	/// stamped it ([`crate::Host::event_time`]).
 	pub event_time:     Cell<Option<f64>>,
-	/// Characters per second and delay (ms) of key repeat.
+	/// Characters per second and delay (ms) of client-side key repeat (0
+	/// rate: the server repeats keys itself, as X does).
 	pub repeat_info:    Cell<(i32, i32)>,
 	/// The repeating key.
 	pub repeat:         Cell<Option<Repeat>>,
@@ -338,6 +180,11 @@ impl Waker {
 		unsafe { libc::write(self.fd.as_raw_fd(), (&raw const one).cast(), 8) };
 	}
 
+	/// The descriptor the loop polls.
+	pub fn fd(&self) -> BorrowedFd<'_> {
+		self.fd.as_fd()
+	}
+
 	/// Resets the eventfd and takes the queued messages.
 	fn take(&self) -> Vec<Message> {
 		let mut count = 0u64;
@@ -347,33 +194,168 @@ impl Waker {
 	}
 }
 
+/// The app's answer to the drag event being handled
+/// ([`Host::set_drop_operation`](crate::Host::set_drop_operation)), which
+/// the server's drag protocol then reports to the drag's source.
+#[derive(Default)]
+pub struct DropAnswer {
+	/// A drag event is being handled: its answer is being collected.
+	answering: Cell<bool>,
+	/// The answer given while handling it.
+	answer:    Cell<Option<DropOp>>,
+}
+
+impl DropAnswer {
+	/// `event` is about to be handled: a drag event's answer starts as a
+	/// rejection. Returns whether it is one.
+	pub fn begin(&self, event: &Event) -> bool {
+		let drag = matches!(event, Event::DragEnter { .. } | Event::DragOver { .. });
+		if drag {
+			self.answering.set(true);
+			self.answer.set(None);
+		}
+		drag
+	}
+
+	/// Records the app's answer; no-op outside a drag event.
+	pub fn set(&self, op: Option<DropOp>) {
+		if self.answering.get() {
+			self.answer.set(op);
+		}
+	}
+
+	/// The drag event was handled: its answer.
+	pub fn end(&self) -> Option<DropOp> {
+		self.answering.set(false);
+		self.answer.take()
+	}
+}
+
+/// The display server the windows are on, with its process-wide state.
+pub enum Server {
+	/// A Wayland compositor.
+	Wayland(Rc<wayland::Conn>),
+	/// An X server.
+	X11(Rc<x11::Conn>),
+}
+
+impl Server {
+	/// Opens a window with `options` driven by `app` (see
+	/// [`window::open`](super::window::open)).
+	pub fn open(&self, shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> Rc<Win> {
+		let id = shared.next_id();
+		let native = match self {
+			Self::Wayland(wl) => Native::Wayland(wayland::Toplevel::new(wl, id, options)),
+			Self::X11(x) => Native::X11(x11::Toplevel::new(x, id, options)),
+		};
+		super::window::open(shared, id, native, options, app)
+	}
+
+	/// Plain text of the clipboard.
+	pub fn clipboard_text(&self, shared: &Shared) -> Option<String> {
+		match self {
+			Self::Wayland(wl) => wl.data.clipboard_text(wl),
+			Self::X11(x) => x.data.clipboard_text(x, shared),
+		}
+	}
+
+	/// Every flavor of the clipboard.
+	pub fn clipboard(&self, shared: &Shared) -> ClipboardData {
+		match self {
+			Self::Wayland(wl) => wl.data.clipboard(wl),
+			Self::X11(x) => x.data.clipboard(x, shared),
+		}
+	}
+
+	/// Replaces the clipboard with `data` (empty data clears it).
+	pub fn set_clipboard(&self, shared: &Shared, data: &ClipboardData) {
+		match self {
+			Self::Wayland(wl) => wl.data.set_clipboard(wl, data),
+			Self::X11(x) => x.data.set_clipboard(x, shared, data),
+		}
+	}
+
+	/// Tells the drag over `win` what a drop would do (`None`: rejected).
+	pub fn drop_answered(&self, win: &Win, op: Option<DropOp>) {
+		match self {
+			Self::Wayland(wl) => wl.data.answered(win, op),
+			Self::X11(x) => x.data.answered(x, win, op),
+		}
+	}
+
+	/// Records a drag out of `win` to start after the event being handled
+	/// (see [`Host::start_drag`](crate::Host::start_drag)).
+	pub fn request_drag(
+		&self,
+		win: &Win,
+		data: &DragData,
+		image: Option<(&Image, Point)>,
+		allowed: DragOps,
+	) {
+		match self {
+			Self::Wayland(wl) => wl.data.request_drag(wl, win, data, image, allowed),
+			Self::X11(x) => x.data.request_drag(x, win, data, image, allowed),
+		}
+	}
+
+	/// Starts the drag `win` asked for during the event it just handled.
+	pub fn start_pending_drag(&self, win: &Win) {
+		match self {
+			Self::Wayland(wl) => wl.data.start_pending_drag(wl, win),
+			Self::X11(x) => x.data.start_pending_drag(x, win),
+		}
+	}
+
+	/// The connected monitors.
+	pub fn displays(&self) -> Vec<crate::Display> {
+		match self {
+			Self::Wayland(wl) => wl.displays(),
+			Self::X11(x) => x.displays(),
+		}
+	}
+
+	/// The pointer's position on the screen in points, where the server
+	/// tells.
+	pub fn cursor_position(&self) -> Option<Point> {
+		match self {
+			Self::Wayland(_) => None,
+			Self::X11(x) => x.cursor_position(),
+		}
+	}
+
+	/// Seconds since the user's last input, where the server tells.
+	pub fn idle_seconds(&self) -> Option<f64> {
+		match self {
+			Self::Wayland(_) => None,
+			Self::X11(x) => x.idle_seconds(),
+		}
+	}
+}
+
+/// What [`Shared::poll`] found ready.
+pub struct Polled {
+	/// The server's connection is readable.
+	pub conn: bool,
+	/// Messages arrived.
+	messages: bool,
+	/// The web engine's main context, when it was polled.
+	glib:     Option<&'static Glib>,
+}
+
 /// Everything the windows share.
 pub struct Shared {
-	/// The connection.
-	pub conn:       Connection,
-	/// The queue every object dispatches on.
-	pub qh:         QueueHandle<State>,
-	/// Bound globals.
-	pub globals:    Globals,
+	/// The display server.
+	pub server:     Server,
 	/// Open windows, oldest first.
 	pub windows:    RefCell<Vec<Rc<Win>>>,
-	/// Connected outputs.
-	pub outputs:    RefCell<Vec<Output>>,
 	/// Input state.
 	pub seat:       Seat,
-	/// The clipboard and drag and drop.
-	pub data:       Data,
-	/// Pointer cursors.
-	pub cursors:    Cursors,
 	/// Cross-thread wakes and messages.
 	pub waker:      Arc<Waker>,
 	/// The desktop's appearance.
 	pub appearance: Cell<Appearance>,
-	/// The compositor blurs behind surfaces (`ext_background_effect_v1`'s
-	/// blur capability).
-	pub blur:       Cell<bool>,
-	/// The app's toplevel icon, made with the first window.
-	icon:           OnceCell<Option<ToplevelIcon>>,
+	/// The app's answer to the drag event being handled.
+	pub drop:       DropAnswer,
 	/// Id of the next window.
 	next_window:    Cell<u64>,
 	/// The app asked to quit.
@@ -381,168 +363,35 @@ pub struct Shared {
 	/// The web engine's GLib main context, driven by the loop once a web
 	/// view loaded an engine.
 	pub glib:       Cell<Option<&'static Glib>>,
+	/// The descriptors the loop polls: the server's connection, the waker,
+	/// then the web engine's (kept between turns).
+	fds:            RefCell<Vec<libc::pollfd>>,
 }
 
 impl Shared {
-	/// Binds the globals of `list`.
-	fn new(conn: Connection, qh: QueueHandle<State>, list: &GlobalList) -> Result<Self, String> {
-		let required = |what: &str, err| format!("the compositor lacks {what}: {err}");
-		let globals = Globals {
-			compositor:        list
-				.bind(&qh, 4..=6, ())
-				.map_err(|err| required("wl_compositor", err))?,
-			subcompositor:     list.bind(&qh, 1..=1, ()).ok(),
-			wm_base:           list
-				.bind(&qh, 2..=6, ())
-				.map_err(|err| required("xdg_wm_base", err))?,
-			shm:               list.bind(&qh, 1..=1, ()).ok(),
-			seat:              list.bind(&qh, 5..=9, ()).ok(),
-			data:              list.bind(&qh, 3..=3, ()).ok(),
-			decorations:       list.bind(&qh, 1..=1, ()).ok(),
-			fractional:        list.bind(&qh, 1..=1, ()).ok(),
-			viewporter:        list.bind(&qh, 1..=1, ()).ok(),
-			cursor_shape:      list.bind(&qh, 1..=1, ()).ok(),
-			text_input:        list.bind(&qh, 1..=1, ()).ok(),
-			idle_inhibit:      list.bind(&qh, 1..=1, ()).ok(),
-			activation:        list.bind(&qh, 1..=1, ()).ok(),
-			gestures:          list.bind(&qh, 1..=1, ()).ok(),
-			bell:              list.bind(&qh, 1..=1, ()).ok(),
-			icons:             list.bind(&qh, 1..=1, ()).ok(),
-			background_effect: list.bind(&qh, 1..=1, ()).ok(),
-			dmabuf:            list.bind(&qh, 3..=3, ()).ok(),
-			alpha_modifier:    list.bind(&qh, 1..=1, ()).ok(),
-		};
+	/// The state of a process on `server`.
+	///
+	/// # Errors
+	/// The loop's waker (an `eventfd`) cannot be made.
+	pub fn new(server: Server) -> Result<Self, String> {
 		let waker =
 			Waker::new().map_err(|err| format!("cannot create the event loop's waker: {err}"))?;
-		let cursors = Cursors::new(&conn, globals.shm.clone());
-		let shared = Self {
-			conn,
-			qh,
-			globals,
+		Ok(Self {
+			server,
 			windows: RefCell::new(Vec::new()),
-			outputs: RefCell::new(Vec::new()),
 			seat: Seat::default(),
-			data: Data::default(),
-			cursors,
 			waker: Arc::new(waker),
 			appearance: Cell::new(Appearance::default()),
-			blur: Cell::new(false),
-			icon: OnceCell::new(),
+			drop: DropAnswer::default(),
 			next_window: Cell::new(1),
 			quitting: Cell::new(false),
 			glib: Cell::new(None),
-		};
-		for global in list.contents().clone_list() {
-			if global.interface == "wl_output" {
-				shared.add_output(list.registry(), global.name, global.version);
-			}
-		}
-		Ok(shared)
-	}
-
-	/// Binds output `name` (announced with `version`).
-	pub fn add_output(
-		&self,
-		registry: &wayland_client::protocol::wl_registry::WlRegistry,
-		name: u32,
-		version: u32,
-	) {
-		let proxy: WlOutput = registry.bind(name, version.min(4), &self.qh, name);
-		self.outputs.borrow_mut().push(Output {
-			name,
-			proxy,
-			origin: (0, 0),
-			size: (0, 0),
-			refresh: 0,
-			scale: 1,
-		});
-	}
-
-	/// A `width` × `height` shared-memory buffer holding straight-alpha
-	/// `pixels` (as premultiplied ARGB); `None` without `wl_shm` or when
-	/// `pixels` falls short.
-	pub fn shm_buffer(&self, width: u32, height: u32, pixels: &[Rgba8]) -> Option<WlBuffer> {
-		let shm = self.globals.shm.as_ref()?;
-		let count = width as usize * height as usize;
-		let stride = width as usize * 4;
-		let size = stride * height as usize;
-		if count == 0 || pixels.len() < count {
-			return None;
-		}
-		// SAFETY: the name is NUL-terminated; the result is checked.
-		let fd = unsafe { libc::memfd_create(c"stencil-shm".as_ptr(), libc::MFD_CLOEXEC) };
-		if fd < 0 {
-			tracing::warn!(error = %io::Error::last_os_error(), "cannot create a shm memfd");
-			return None;
-		}
-		// SAFETY: a new descriptor owned by nobody else.
-		let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-		let mut bytes = Vec::with_capacity(size);
-		for pixel in &pixels[..count] {
-			let [r, g, b, a] = pixel.0;
-			let premul = |c: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
-			bytes.extend_from_slice(&[premul(b), premul(g), premul(r), a]);
-		}
-		let mut file = File::from(fd);
-		if let Err(err) = file.write_all(&bytes) {
-			tracing::warn!(error = %err, "cannot fill a shm buffer");
-			return None;
-		}
-		let pool = shm.create_pool(file.as_fd(), size as i32, &self.qh, ());
-		let buffer = pool.create_buffer(
-			0,
-			width as i32,
-			height as i32,
-			stride as i32,
-			wl_shm::Format::Argb8888,
-			&self.qh,
-			(),
-		);
-		pool.destroy();
-		Some(buffer)
-	}
-
-	/// The app's icon for toplevels: named after the app id (the themed
-	/// icon `register_associations` installs) with the app's square PNG
-	/// renders up to [`TOPLEVEL_ICON_MAX`] as pixel data. `None` when the
-	/// compositor lacks `xdg_toplevel_icon_manager_v1` or the app has no
-	/// icon; docks then match windows by app id to the desktop entry.
-	pub fn toplevel_icon(&self) -> Option<&XdgToplevelIconV1> {
-		self
-			.icon
-			.get_or_init(|| {
-				let manager = self.globals.icons.as_ref()?;
-				let app = app_identity();
-				let art = app.icon?;
-				let icon = manager.create_icon(&self.qh, ());
-				icon.set_name(app.id.clone());
-				let buffers = art
-					.png
-					.iter()
-					.filter(|&&(px, _)| px <= TOPLEVEL_ICON_MAX)
-					.filter_map(|&(_, png)| {
-						let image = stencil_image::decode(
-							stencil_image::Format::Png,
-							png,
-							stencil_image::Limits::NONE,
-						)
-						.ok()?;
-						if image.width != image.height {
-							return None;
-						}
-						let buffer = self.shm_buffer(image.width, image.height, &image.pixels)?;
-						icon.add_buffer(&buffer, 1);
-						Some(buffer)
-					})
-					.collect();
-				Some(ToplevelIcon { icon, _buffers: buffers })
-			})
-			.as_ref()
-			.map(|icon| &icon.icon)
+			fds: RefCell::new(Vec::new()),
+		})
 	}
 
 	/// A fresh window id.
-	pub fn next_id(&self) -> u64 {
+	fn next_id(&self) -> u64 {
 		let id = self.next_window.get();
 		self.next_window.set(id + 1);
 		id
@@ -568,45 +417,34 @@ impl Shared {
 			.or_else(|| self.windows.borrow().first().cloned())
 	}
 
-	/// Seconds between display refreshes of the outputs `win` is on (the
-	/// fastest), 1/60 when unknown.
-	pub fn refresh_period(&self, outputs: &[WlOutput]) -> f64 {
-		let fastest = self
-			.outputs
-			.borrow()
-			.iter()
-			.filter(|o| outputs.is_empty() || outputs.contains(&o.proxy))
-			.map(|o| o.refresh)
-			.max()
-			.unwrap_or(0);
-		if fastest > 0 {
-			1000.0 / f64::from(fastest)
-		} else {
-			1.0 / 60.0
-		}
+	/// Whether the loop is done: the last window closed or the app quit.
+	pub fn finished(&self) -> bool {
+		self.windows.borrow().is_empty() || self.quitting.get()
 	}
 
-	/// Delivers a message from another thread.
-	fn deliver(&self, message: Message) {
-		match message {
-			Message::Wake(id) => {
-				if let Some(win) = self.window(id) {
-					win.wake();
-				}
-			},
-			Message::Event(id, event) => {
-				if let Some(win) = self.window(id) {
-					win.dispatch(event);
-				}
-			},
-			Message::Appearance(appearance) => self.set_appearance(appearance),
-			Message::SecondInstance => {
-				for launch in crate::instance::take() {
-					if let Some(win) = self.key_window() {
-						win.dispatch(Event::SecondInstance { args: launch.args, cwd: launch.cwd });
+	/// Delivers the messages other threads sent.
+	pub fn deliver(&self) {
+		for message in self.waker.take() {
+			match message {
+				Message::Wake(id) => {
+					if let Some(win) = self.window(id) {
+						win.wake();
 					}
-				}
-			},
+				},
+				Message::Event(id, event) => {
+					if let Some(win) = self.window(id) {
+						win.dispatch(event);
+					}
+				},
+				Message::Appearance(appearance) => self.set_appearance(appearance),
+				Message::SecondInstance => {
+					for launch in crate::instance::take() {
+						if let Some(win) = self.key_window() {
+							win.dispatch(Event::SecondInstance { args: launch.args, cwd: launch.cwd });
+						}
+					}
+				},
+			}
 		}
 	}
 
@@ -636,8 +474,8 @@ impl Shared {
 		}
 	}
 
-	/// Due timers, frames and key repeats.
-	fn service(&self) {
+	/// Runs due timers, frames and key repeats.
+	pub fn service(&self) {
 		let now = now();
 		for win in self.all_windows() {
 			win.service(now);
@@ -655,7 +493,7 @@ impl Shared {
 	}
 
 	/// Milliseconds the loop may sleep (`-1`: until something arrives).
-	fn timeout(&self) -> i32 {
+	pub fn timeout(&self) -> i32 {
 		let now = now();
 		let mut due = self.seat.repeat.get().map(|r| r.due);
 		for win in self.windows.borrow().iter() {
@@ -666,107 +504,52 @@ impl Shared {
 		due.map_or(-1, |at| ((at - now) * 1000.0).ceil().clamp(0.0, f64::from(i32::MAX)) as i32)
 	}
 
-	/// Runs the loop until the last window closed or the app quit.
-	fn run_loop(&self, queue: &mut EventQueue<State>, state: &mut State) -> ! {
-		let mut fds = Vec::new();
-		loop {
-			let span = tracing::trace_span!("dispatch").entered();
-			if let Err(err) = queue.dispatch_pending(state) {
-				fail(&format!("Wayland dispatch failed: {err}"));
-			}
-			for win in self.all_windows() {
-				win.apply_configure();
-			}
-			self.service();
-			drop(span);
-			if self.windows.borrow().is_empty() || self.quitting.get() {
-				break;
-			}
-			match self.conn.flush() {
-				Err(WaylandError::Io(err)) if err.kind() != io::ErrorKind::WouldBlock => {
-					fail(&format!("the Wayland connection broke: {err}"));
-				},
-				Err(WaylandError::Protocol(err)) => fail(&format!("Wayland protocol error: {err}")),
-				_ => {},
-			}
-			let Some(guard) = queue.prepare_read() else {
-				continue;
-			};
-			fds.clear();
-			fds.extend_from_slice(&[
-				libc::pollfd {
-					fd:      guard.connection_fd().as_raw_fd(),
-					events:  libc::POLLIN,
-					revents: 0,
-				},
-				libc::pollfd {
-					fd:      self.waker.fd.as_fd().as_raw_fd(),
-					events:  libc::POLLIN,
-					revents: 0,
-				},
-			]);
-			let mut timeout = self.timeout();
-			let glib = self.glib.get();
-			if let Some(glib) = glib {
-				let wait = glib.prepare(&mut fds);
-				if wait >= 0 && (timeout < 0 || wait < timeout) {
-					timeout = wait;
-				}
-			}
-			// SAFETY: `fds` holds `fds.len()` initialized entries.
-			let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
-			if ready > 0 && fds[0].revents != 0 {
-				match guard.read() {
-					Err(WaylandError::Io(err)) if err.kind() != io::ErrorKind::WouldBlock => {
-						fail(&format!("the Wayland connection broke: {err}"));
-					},
-					Err(WaylandError::Protocol(err)) => fail(&format!("Wayland protocol error: {err}")),
-					_ => {},
-				}
-			} else {
-				drop(guard);
-			}
-			if ready > 0 && fds[1].revents != 0 {
-				for message in self.waker.take() {
-					self.deliver(message);
-				}
-			}
-			if let Some(glib) = glib {
-				glib.dispatch(&fds[2..]);
+	/// Sleeps until the server's connection `conn` is readable, a message
+	/// arrives, the web engine has work or the next timer is due. The loop
+	/// reads the connection if [`Polled::conn`], then hands the result to
+	/// [`after_poll`](Self::after_poll).
+	pub fn poll(&self, conn: BorrowedFd<'_>) -> Polled {
+		let mut fds = self.fds.borrow_mut();
+		fds.clear();
+		fds.extend_from_slice(&[
+			libc::pollfd { fd: conn.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+			libc::pollfd { fd: self.waker.fd().as_raw_fd(), events: libc::POLLIN, revents: 0 },
+		]);
+		let mut timeout = self.timeout();
+		let glib = self.glib.get();
+		if let Some(glib) = glib {
+			let wait = glib.prepare(&mut fds);
+			if wait >= 0 && (timeout < 0 || wait < timeout) {
+				timeout = wait;
 			}
 		}
+		// SAFETY: `fds` holds `fds.len()` initialized entries.
+		let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+		Polled {
+			conn: ready > 0 && fds[0].revents != 0,
+			messages: ready > 0 && fds[1].revents != 0,
+			glib,
+		}
+	}
+
+	/// Delivers the messages a [`poll`](Self::poll) found, then runs the web
+	/// engine's main context.
+	pub fn after_poll(&self, polled: Polled) {
+		if polled.messages {
+			self.deliver();
+		}
+		if let Some(glib) = polled.glib {
+			let fds = self.fds.take();
+			glib.dispatch(&fds[2..]);
+			self.fds.replace(fds);
+		}
+	}
+
+	/// Closes every window once the loop ended.
+	pub fn close_all(&self) {
 		tracing::info!(quitting = self.quitting.get(), "event loop ended");
 		for win in self.all_windows() {
 			win.destroy();
 		}
-		let _ = self.conn.flush();
-		std::process::exit(0)
 	}
-}
-
-/// Reports a fatal host error and exits.
-fn fail(message: &str) -> ! {
-	tracing::error!("{message}");
-	std::process::exit(1)
-}
-
-/// See [`crate::run`].
-pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
-	tracing::info!("app launched");
-	let conn = conn::connection().unwrap_or_else(|err| fail(&err.to_string()));
-	tracing::info!("compositor connection established");
-	let (list, mut queue) = registry_queue_init::<State>(&conn)
-		.unwrap_or_else(|err| fail(&format!("cannot read the Wayland globals: {err}")));
-	let shared = Rc::new(Shared::new(conn, queue.handle(), &list).unwrap_or_else(|err| fail(&err)));
-	let mut state = State { shared: Rc::clone(&shared) };
-	// Seat capabilities, keymap, outputs' modes and scales before the first
-	// window: its first configure then has what it needs.
-	if let Err(err) = queue.roundtrip(&mut state) {
-		fail(&format!("Wayland roundtrip failed: {err}"));
-	}
-	desktop::watch_appearance(&shared);
-	let waker = Arc::clone(&shared.waker);
-	crate::instance::set_waker(Box::new(move || waker.send(Message::SecondInstance)));
-	window::open(&shared, options, app);
-	shared.run_loop(&mut queue, &mut state)
 }

@@ -11,7 +11,6 @@ use std::{
 	fs::File,
 	io::{Read, Write},
 	os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
-	path::PathBuf,
 	sync::Arc,
 	time::{Duration, Instant},
 };
@@ -29,101 +28,19 @@ use wayland_client::{
 	},
 };
 
-use super::{dispatch::State, shared::Shared, window::Win};
+use super::{Conn, dispatch::State};
 use crate::{
-	ClipboardData, DragData, DragKinds, DragOps, DropOp, Event, Image, MouseButton, Point, Pointer,
+	ClipboardData, DragData, DragKinds, DragOps, DropOp, Event, Image, Point,
 	conventions::Keymap,
+	linux::{
+		payload::{self, Payload, TEXT, URI_LIST},
+		shared::Shared,
+		window::Win,
+	},
 };
 
 /// Longest wait for another client to hand over offered data.
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
-/// Media types of plain text, preferred first.
-const TEXT: [&str; 5] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"];
-/// HTML.
-const HTML: &str = "text/html";
-/// Bitmaps.
-const PNG: &str = "image/png";
-/// Files and links.
-const URI_LIST: &str = "text/uri-list";
-/// Copied files for GNOME's and KDE's file managers.
-const GNOME_FILES: &str = "x-special/gnome-copied-files";
-
-/// Data this process offers, by media type.
-#[derive(Debug, Default)]
-pub struct Payload {
-	/// Media types and their bytes.
-	flavors: Vec<(&'static str, Arc<[u8]>)>,
-	/// The clipboard contents it was built from.
-	clip:    ClipboardData,
-	/// The drag contents it was built from.
-	drag:    DragData,
-}
-
-impl Payload {
-	/// Offers `text` as every text type.
-	fn add_text(&mut self, text: &str) {
-		let bytes: Arc<[u8]> = Arc::from(text.as_bytes());
-		for mime in TEXT {
-			self.flavors.push((mime, Arc::clone(&bytes)));
-		}
-	}
-
-	/// The clipboard flavors of `data`.
-	fn clipboard(data: &ClipboardData) -> Self {
-		let mut payload = Self { clip: data.clone(), ..Self::default() };
-		if let Some(text) = &data.text {
-			payload.add_text(text);
-		}
-		if let Some(html) = &data.html {
-			payload.flavors.push((HTML, Arc::from(html.as_bytes())));
-		}
-		if let Some(png) = data.image.as_ref().and_then(encode_png) {
-			payload.flavors.push((PNG, Arc::from(png)));
-		}
-		if !data.files.is_empty() {
-			let uris: Vec<String> = data.files.iter().map(|path| file_uri(path)).collect();
-			payload
-				.flavors
-				.push((URI_LIST, Arc::from(format!("{}\r\n", uris.join("\r\n")).as_bytes())));
-			payload
-				.flavors
-				.push((GNOME_FILES, Arc::from(format!("copy\n{}", uris.join("\n")).as_bytes())));
-		}
-		payload
-	}
-
-	/// The flavors of a drag of `data`: files and URLs as a URI list, the
-	/// text (else the URLs) as text.
-	fn drag(data: &DragData) -> Self {
-		let mut payload = Self { drag: data.clone(), ..Self::default() };
-		let uris: Vec<String> = data
-			.files
-			.iter()
-			.map(|path| file_uri(path))
-			.chain(data.urls.iter().cloned())
-			.collect();
-		if !uris.is_empty() {
-			payload
-				.flavors
-				.push((URI_LIST, Arc::from(format!("{}\r\n", uris.join("\r\n")).as_bytes())));
-		}
-		match &data.text {
-			Some(text) => payload.add_text(text),
-			None if !data.urls.is_empty() => payload.add_text(&data.urls.join("\n")),
-			None => {},
-		}
-		payload
-	}
-
-	/// The bytes offered as `mime`.
-	fn bytes(&self, mime: &str) -> Option<Arc<[u8]>> {
-		self
-			.flavors
-			.iter()
-			.find(|(m, _)| *m == mime)
-			.map(|(_, bytes)| Arc::clone(bytes))
-	}
-}
 
 /// What an offer from another client carries (user data of its
 /// `wl_data_offer`).
@@ -136,13 +53,9 @@ pub struct Offered {
 }
 
 impl Offered {
-	/// The offer's first media type among `wanted`.
-	fn first(&self, wanted: &[&'static str]) -> Option<&'static str> {
-		let mimes = self.mimes.lock();
-		wanted
-			.iter()
-			.copied()
-			.find(|want| mimes.iter().any(|m| m == want))
+	/// The media types announced so far.
+	fn mimes(&self) -> Vec<String> {
+		self.mimes.lock().clone()
 	}
 }
 
@@ -199,10 +112,6 @@ pub struct Data {
 	own:       RefCell<Option<(WlDataSource, Arc<Payload>)>>,
 	/// The drag over a window.
 	incoming:  RefCell<Option<Incoming>>,
-	/// A drag event is being handled: its answer is being collected.
-	answering: Cell<bool>,
-	/// The answer given while handling it.
-	answer:    Cell<Option<DropOp>>,
 	/// The drag the app asked for.
 	pending:   RefCell<Option<Pending>>,
 	/// The drag in flight.
@@ -215,39 +124,39 @@ impl Data {
 	// --------------------------------------------------------- clipboard
 
 	/// Makes `data` the selection (empty data clears it).
-	pub fn set_clipboard(&self, shared: &Shared, data: &ClipboardData) {
-		let seat = &shared.seat;
-		let device = seat.device.borrow();
-		let (Some(device), Some(manager)) = (device.as_ref(), &shared.globals.data) else {
+	pub fn set_clipboard(&self, wl: &Conn, data: &ClipboardData) {
+		let device = wl.seat.device.borrow();
+		let (Some(device), Some(manager)) = (device.as_ref(), &wl.globals.data) else {
 			return;
 		};
 		if let Some((old, _)) = self.own.borrow_mut().take() {
 			old.destroy();
 		}
 		if data.is_empty() {
-			device.set_selection(None, seat.serial.get());
+			device.set_selection(None, wl.seat.serial.get());
 			return;
 		}
 		let payload = Arc::new(Payload::clipboard(data));
-		let source = offer_source(manager, &shared.qh, &payload);
-		device.set_selection(Some(&source), seat.serial.get());
+		let source = offer_source(manager, &wl.qh, &payload);
+		device.set_selection(Some(&source), wl.seat.serial.get());
 		*self.own.borrow_mut() = Some((source, payload));
 	}
 
 	/// The selection's plain text.
-	pub fn clipboard_text(&self, shared: &Shared) -> Option<String> {
+	pub fn clipboard_text(&self, wl: &Conn) -> Option<String> {
 		if let Some((_, payload)) = self.own.borrow().as_ref() {
 			return payload.clip.text.clone();
 		}
 		let selection = self.selection.borrow();
 		let offer = selection.as_ref()?;
-		let mime = offered(offer)?.first(&TEXT)?;
-		let bytes = receive(&shared.conn, offer, mime)?;
-		Some(text_of(&bytes))
+		let mimes = offered(offer)?.mimes();
+		let mime = payload::first(mimes.iter().map(String::as_str), &TEXT)?;
+		let bytes = receive(&wl.connection, offer, mime)?;
+		Some(payload::text_of(&bytes))
 	}
 
 	/// Every flavor of the selection.
-	pub fn clipboard(&self, shared: &Shared) -> ClipboardData {
+	pub fn clipboard(&self, wl: &Conn) -> ClipboardData {
 		if let Some((_, payload)) = self.own.borrow().as_ref() {
 			return payload.clip.clone();
 		}
@@ -255,19 +164,10 @@ impl Data {
 		let Some((offer, offered)) = selection.as_ref().and_then(|o| Some((o, offered(o)?))) else {
 			return ClipboardData::default();
 		};
-		let read = |mime: &'static str| receive(&shared.conn, offer, mime);
-		let text = offered.first(&TEXT).and_then(read).map(|b| text_of(&b));
-		let html = offered.first(&[HTML]).and_then(read).map(|b| text_of(&b));
-		let image = offered
-			.first(&[PNG])
-			.and_then(read)
-			.and_then(|png| decode_png(&png));
-		let files = offered
-			.first(&[URI_LIST])
-			.and_then(read)
-			.map(|list| parse_uris(&text_of(&list)).0)
-			.unwrap_or_default();
-		ClipboardData { text, html, image, files }
+		let mimes = offered.mimes();
+		payload::clipboard_of(mimes.iter().map(String::as_str), |mime| {
+			receive(&wl.connection, offer, mime)
+		})
 	}
 
 	/// The compositor announced a new selection.
@@ -279,39 +179,23 @@ impl Data {
 
 	// ------------------------------------------------------------ drops
 
-	/// A drag event is about to be handled: its answer starts as a
-	/// rejection.
-	pub fn answering(&self, event: &Event) {
-		if matches!(event, Event::DragEnter { .. } | Event::DragOver { .. }) {
-			self.answering.set(true);
-			self.answer.set(None);
-		}
-	}
-
-	/// The app answered the drag event it handled (see
-	/// [`Host::set_drop_operation`](crate::Host::set_drop_operation)).
-	pub fn set_answer(&self, op: Option<DropOp>) {
-		if self.answering.get() {
-			self.answer.set(op);
-		}
-	}
-
-	/// The event was handled: tells the compositor what a drop on `win`
-	/// would do.
-	pub fn answered(&self, win: &Win) {
-		if !self.answering.replace(false) {
-			return;
-		}
+	/// The app answered the drag event it handled on `win`: tells the
+	/// compositor what a drop there would do.
+	pub fn answered(&self, win: &Win, op: Option<DropOp>) {
 		let mut incoming = self.incoming.borrow_mut();
 		let Some(drag) = incoming.as_mut().filter(|d| d.window == win.id) else {
 			return;
 		};
-		let op = self.answer.get().filter(|op| drag.allowed.contains(*op));
+		let op = op.filter(|op| drag.allowed.contains(*op));
 		drag.answer = op;
 		let Some(offer) = &drag.offer else {
 			return;
 		};
-		let mime = offered(offer).and_then(|o| o.first(&[URI_LIST, TEXT[0], TEXT[1], TEXT[2]]));
+		let mime = offered(offer).and_then(|o| {
+			payload::first(o.mimes().iter().map(String::as_str), &[
+				URI_LIST, TEXT[0], TEXT[1], TEXT[2],
+			])
+		});
 		match op {
 			Some(op) => {
 				offer.accept(drag.serial, mime.map(str::to_owned));
@@ -329,18 +213,11 @@ impl Data {
 	}
 
 	/// A drag entered `win`.
-	fn enter(
-		&self,
-		shared: &Shared,
-		win: &Win,
-		serial: u32,
-		pos: Point,
-		offer: Option<WlDataOffer>,
-	) {
-		self.leave(shared);
+	fn enter(&self, wl: &Conn, win: &Win, serial: u32, pos: Point, offer: Option<WlDataOffer>) {
+		self.leave(&win.shared);
 		let data = offer
 			.as_ref()
-			.map(|offer| self.read_drag(shared, offer))
+			.map(|offer| self.read_drag(wl, offer))
 			.unwrap_or_default();
 		let allowed = match offer.as_ref().map(|o| (o.version(), offered(o))) {
 			Some((3.., Some(offered))) => offered.actions.lock().map_or(DragOps::COPY, drag_ops),
@@ -354,7 +231,7 @@ impl Data {
 		};
 		*self.incoming.borrow_mut() =
 			Some(Incoming { offer, serial, window: win.id, pos, data, answer: None, allowed });
-		let mods = shared.seat.held.get().modifiers(Keymap::Pc);
+		let mods = win.shared.seat.held.get().modifiers(Keymap::Pc);
 		win.dispatch(Event::DragEnter { pos, kinds, allowed, mods });
 	}
 
@@ -406,25 +283,18 @@ impl Data {
 		}
 	}
 
-	/// What a drag's offer carries: files and URLs from its URI list,
-	/// text from its text (this process's own drag from memory).
-	fn read_drag(&self, shared: &Shared, offer: &WlDataOffer) -> DragData {
+	/// What a drag's offer carries (this process's own drag from memory).
+	fn read_drag(&self, wl: &Conn, offer: &WlDataOffer) -> DragData {
 		if let Some(payload) = self.carried.borrow().as_ref() {
 			return payload.drag.clone();
 		}
 		let Some(offered) = offered(offer) else {
 			return DragData::default();
 		};
-		let (files, urls) = offered
-			.first(&[URI_LIST])
-			.and_then(|mime| receive(&shared.conn, offer, mime))
-			.map(|list| parse_uris(&text_of(&list)))
-			.unwrap_or_default();
-		let text = offered
-			.first(&TEXT)
-			.and_then(|mime| receive(&shared.conn, offer, mime))
-			.map(|bytes| text_of(&bytes));
-		DragData { files, blobs: Vec::new(), text, urls }
+		let mimes = offered.mimes();
+		payload::drag_of(mimes.iter().map(String::as_str), |mime| {
+			receive(&wl.connection, offer, mime)
+		})
 	}
 
 	// ------------------------------------------------------------ drags
@@ -434,16 +304,16 @@ impl Data {
 	/// is pressed, no operation is allowed or there is no data device.
 	pub fn request_drag(
 		&self,
+		wl: &Conn,
 		win: &Win,
 		data: &DragData,
 		image: Option<(&Image, Point)>,
 		allowed: DragOps,
 	) {
-		let seat = &win.shared.seat;
-		let pressed = win.pressing.get() || seat.buttons.get() != 0;
+		let pressed = win.pressing.get() || win.shared.seat.buttons.get() != 0;
 		if !pressed
 			|| allowed.is_empty()
-			|| seat.device.borrow().is_none()
+			|| wl.seat.device.borrow().is_none()
 			|| self.flight.borrow().is_some()
 		{
 			win.dispatch(Event::DragEnded(None));
@@ -458,7 +328,7 @@ impl Data {
 	}
 
 	/// Starts the drag `win` asked for during the event it just handled.
-	pub fn start_pending_drag(&self, win: &Win) {
+	pub fn start_pending_drag(&self, wl: &Conn, win: &Win) {
 		let pending = {
 			let mut pending = self.pending.borrow_mut();
 			if pending.as_ref().is_none_or(|p| p.window != win.id) {
@@ -469,32 +339,33 @@ impl Data {
 		let Some(pending) = pending else {
 			return;
 		};
-		let shared = &win.shared;
-		let seat = &shared.seat;
-		let device = seat.device.borrow();
-		let (Some(device), Some(manager)) = (device.as_ref(), &shared.globals.data) else {
+		let Some(toplevel) = win.wayland() else {
+			return;
+		};
+		let device = wl.seat.device.borrow();
+		let (Some(device), Some(manager)) = (device.as_ref(), &wl.globals.data) else {
 			return;
 		};
 		let payload = Arc::new(pending.payload);
-		let source = offer_source(manager, &shared.qh, &payload);
+		let source = offer_source(manager, &wl.qh, &payload);
 		if source.version() >= 3 {
 			source.set_actions(dnd_actions(pending.allowed));
 		}
 		let icon = pending
 			.image
 			.as_ref()
-			.and_then(|(image, grab)| icon(shared, image, *grab));
+			.and_then(|(image, grab)| icon(wl, image, *grab));
 		device.start_drag(
 			Some(&source),
-			&win.surface,
+			&toplevel.surface,
 			icon.as_ref().map(|(surface, _)| surface),
-			seat.press_serial.get(),
+			wl.seat.press_serial.get(),
 		);
 		*self.carried.borrow_mut() = Some(payload);
 		*self.flight.borrow_mut() = Some(Flight {
 			source,
 			window: win.id,
-			buttons: seat.buttons.get(),
+			buttons: win.shared.seat.buttons.get(),
 			action: Cell::new(None),
 			icon,
 		});
@@ -512,25 +383,10 @@ impl Data {
 			surface.destroy();
 			buffer.destroy();
 		}
-		let seat = &shared.seat;
-		seat.buttons.set(0);
-		let Some(win) = shared.window(flight.window) else {
-			return;
-		};
-		let pos = seat.pointer_pos.get();
-		let mods = seat.held.get().modifiers(Keymap::Pc);
-		for (bit, button) in [
-			(1, MouseButton::Left),
-			(2, MouseButton::Right),
-			(4, MouseButton::Middle),
-			(8, MouseButton::Back),
-			(16, MouseButton::Forward),
-		] {
-			if flight.buttons & bit != 0 {
-				win.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
-			}
+		match shared.window(flight.window) {
+			Some(win) => win.drag_ended(flight.buttons, op),
+			None => shared.seat.buttons.set(0),
 		}
-		win.dispatch(Event::DragEnded(op));
 	}
 
 	/// Serves `mime` of `payload` into `fd` from a thread.
@@ -618,107 +474,8 @@ fn receive(conn: &Connection, offer: &WlDataOffer, mime: &str) -> Option<Vec<u8>
 	}
 }
 
-/// Text from offered bytes (lossy UTF-8, NUL-trimmed).
-fn text_of(bytes: &[u8]) -> String {
-	String::from_utf8_lossy(bytes)
-		.trim_end_matches('\0')
-		.to_owned()
-}
-
-/// The `file://` URI of `path`, percent-encoded.
-fn file_uri(path: &std::path::Path) -> String {
-	use std::os::unix::ffi::OsStrExt;
-	let mut uri = String::from("file://");
-	for &byte in path.as_os_str().as_bytes() {
-		if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
-			uri.push(char::from(byte));
-		} else {
-			uri.push_str(&format!("%{byte:02X}"));
-		}
-	}
-	uri
-}
-
-/// Files (local `file://` URIs, decoded) and other URLs of a
-/// `text/uri-list`.
-fn parse_uris(list: &str) -> (Vec<PathBuf>, Vec<String>) {
-	use std::os::unix::ffi::OsStringExt;
-	let (mut files, mut urls) = (Vec::new(), Vec::new());
-	for line in list
-		.lines()
-		.map(str::trim)
-		.filter(|l| !l.is_empty() && !l.starts_with('#'))
-	{
-		let local = line
-			.strip_prefix("file://localhost")
-			.or_else(|| line.strip_prefix("file://"))
-			.filter(|path| path.starts_with('/'));
-		match local {
-			Some(path) => {
-				files.push(PathBuf::from(std::ffi::OsString::from_vec(percent_decode(path))))
-			},
-			None => urls.push(line.to_owned()),
-		}
-	}
-	(files, urls)
-}
-
-/// Decodes `%XX` escapes.
-fn percent_decode(text: &str) -> Vec<u8> {
-	let bytes = text.as_bytes();
-	let mut out = Vec::with_capacity(bytes.len());
-	let mut i = 0;
-	while i < bytes.len() {
-		let hex = |at: usize| bytes.get(at).and_then(|&b| char::from(b).to_digit(16));
-		match (bytes[i], hex(i + 1), hex(i + 2)) {
-			(b'%', Some(high), Some(low)) => {
-				out.push((high * 16 + low) as u8);
-				i += 3;
-			},
-			(byte, ..) => {
-				out.push(byte);
-				i += 1;
-			},
-		}
-	}
-	out
-}
-
-/// `image` as an RGBA PNG.
-fn encode_png(image: &Image) -> Option<Vec<u8>> {
-	let len = image.width as usize * image.height as usize;
-	let mut png = Vec::new();
-	if let Err(err) =
-		stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png)
-	{
-		tracing::warn!(error = %err, "cannot encode the clipboard image");
-		return None;
-	}
-	Some(png)
-}
-
-/// A PNG as an image at scale 1.
-fn decode_png(bytes: &[u8]) -> Option<Image> {
-	let decoded =
-		stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE);
-	let image = match decoded {
-		Ok(image) => image,
-		Err(err) => {
-			tracing::warn!(error = %err, "cannot decode the clipboard image");
-			return None;
-		},
-	};
-	Some(Image {
-		width:    image.width,
-		height:   image.height,
-		scale:    1.0,
-		pixels:   Arc::from(image.pixels),
-		template: false,
-	})
-}
-
 /// The Wayland actions of `op`.
-fn dnd_action(op: DropOp) -> DndAction {
+const fn dnd_action(op: DropOp) -> DndAction {
 	match op {
 		DropOp::Copy | DropOp::Link => DndAction::Copy,
 		DropOp::Move => DndAction::Move,
@@ -763,10 +520,10 @@ fn drop_op(action: DndAction) -> Option<DropOp> {
 
 /// A drag icon: `image` in a shared-memory buffer on its own surface,
 /// offset so the pointer holds it at `grab`.
-fn icon(shared: &Shared, image: &Image, grab: Point) -> Option<(WlSurface, WlBuffer)> {
+fn icon(wl: &Conn, image: &Image, grab: Point) -> Option<(WlSurface, WlBuffer)> {
 	let (width, height) = (image.width as i32, image.height as i32);
-	let buffer = shared.shm_buffer(image.width, image.height, &image.pixels)?;
-	let surface = shared.globals.compositor.create_surface(&shared.qh, 0);
+	let buffer = wl.shm_buffer(image.width, image.height, &image.pixels)?;
+	let surface = wl.globals.compositor.create_surface(&wl.qh, 0);
 	let scale = image.scale.round().max(1.0) as i32;
 	surface.set_buffer_scale(scale);
 	let (x, y) = (-(grab.x.round() as i32), -(grab.y.round() as i32));
@@ -796,13 +553,13 @@ impl Dispatch<WlDataDevice, ()> for State {
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
-		let shared = &state.shared;
-		let data = &shared.data;
+		let (shared, wl) = (&state.shared, &state.wl);
+		let data = &wl.data;
 		match event {
 			wl_data_device::Event::Enter { serial, surface, x, y, id } => {
 				let win = surface.data::<u64>().and_then(|&id| shared.window(id));
 				match win {
-					Some(win) => data.enter(shared, &win, serial, Point { x, y }, id),
+					Some(win) => data.enter(wl, &win, serial, Point { x, y }, id),
 					None => {
 						if let Some(offer) = id {
 							offer.destroy();
@@ -848,7 +605,7 @@ impl Dispatch<WlDataSource, Arc<Payload>> for State {
 		_: &QueueHandle<Self>,
 	) {
 		let shared = &state.shared;
-		let data = &shared.data;
+		let data = &state.wl.data;
 		let in_flight = data
 			.flight
 			.borrow()
@@ -884,22 +641,6 @@ impl Dispatch<WlDataSource, Arc<Payload>> for State {
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn uri_lists_split_local_files_from_links_and_decode_them() {
-		let (files, urls) = parse_uris(
-			"# comment\r\nfile:///tmp/a%20b.txt\r\nfile://localhost/etc/hosts\r\nhttps://x.dev/?q=1\r\n",
-		);
-		assert_eq!(files, [PathBuf::from("/tmp/a b.txt"), PathBuf::from("/etc/hosts")]);
-		assert_eq!(urls, ["https://x.dev/?q=1"]);
-	}
-
-	#[test]
-	fn file_uris_round_trip_through_the_parser() {
-		let path = PathBuf::from("/home/me/100% [draft].md");
-		let (files, _) = parse_uris(&file_uri(&path));
-		assert_eq!(files, [path]);
-	}
 
 	#[test]
 	fn asking_sources_allow_both_copy_and_move() {

@@ -32,12 +32,10 @@ use wayland_client::{
 		wl_buffer::WlBuffer, wl_region::WlRegion, wl_subsurface::WlSubsurface, wl_surface::WlSurface,
 	},
 };
-use wayland_protocols::{
-	wp::viewporter::client::wp_viewport::WpViewport, xdg::shell::client::xdg_toplevel::ResizeEdge,
-};
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
-use super::{dispatch::State, shared::Shared};
-use crate::{Point, Size};
+use super::{Conn, dispatch::State};
+use crate::{Point, Size, linux::window::Edge};
 
 /// Corner radius of a floating window in points: libadwaita's
 /// `--window-radius`.
@@ -176,11 +174,11 @@ pub struct Frame {
 impl Frame {
 	/// The frame of window `window` (`parent` its surface); `None` without
 	/// `wl_subcompositor` or `wl_shm`.
-	pub fn new(shared: &Shared, parent: &WlSurface, window: u64) -> Option<Self> {
-		let globals = &shared.globals;
+	pub fn new(wl: &Conn, parent: &WlSurface, window: u64) -> Option<Self> {
+		let globals = &wl.globals;
 		let subcompositor = globals.subcompositor.as_ref()?;
 		globals.shm.as_ref()?;
-		let qh: &QueueHandle<State> = &shared.qh;
+		let qh: &QueueHandle<State> = &wl.qh;
 		let strips = std::array::from_fn(|strip| {
 			let surface = globals
 				.compositor
@@ -201,7 +199,7 @@ impl Frame {
 	/// (the strips are synchronized subsurfaces). A resize moves the strips
 	/// and stretches the edges; buffers are drawn only for a new [`Paint`]
 	/// or buffer size.
-	pub fn sync(&self, shared: &Shared, look: Option<Look>) -> bool {
+	pub fn sync(&self, wl: &Conn, look: Option<Look>) -> bool {
 		let old = self.drawn.replace(look);
 		if old == look {
 			return false;
@@ -212,7 +210,7 @@ impl Frame {
 			}
 			return true;
 		};
-		let stretch = shared.globals.viewporter.is_some();
+		let stretch = wl.globals.viewporter.is_some();
 		let paint = Paint::of(look, stretch);
 		let repaint = old.is_none_or(|old| Paint::of(old, stretch) != paint);
 		let handles_changed = old.is_none_or(|old| old.resizable != look.resizable);
@@ -245,7 +243,7 @@ impl Frame {
 				strip.subsurface.set_position(x, y);
 			}
 			if redraw {
-				let Some(buffer) = draw(shared, look.size, paint, rect, line, size) else {
+				let Some(buffer) = draw(wl, look.size, paint, rect, line, size) else {
 					strip.detach();
 					continue;
 				};
@@ -266,7 +264,7 @@ impl Frame {
 			}
 			let rehandled = redraw || moved || reshaped || handles_changed;
 			if rehandled {
-				let region = shared.globals.compositor.create_region(&shared.qh, ());
+				let region = wl.globals.compositor.create_region(&wl.qh, ());
 				if look.resizable {
 					handles(&region, rect, width, height);
 				}
@@ -355,7 +353,7 @@ fn handles(region: &WlRegion, [x, y, w, h]: [i32; 4], width: i32, height: i32) {
 /// of `line` pixels across the rect, `size` itself or one line of an edge
 /// tiled along it. `None` when the buffer cannot be made.
 fn draw(
-	shared: &Shared,
+	wl: &Conn,
 	content: (i32, i32),
 	paint: Paint,
 	rect: [i32; 4],
@@ -364,9 +362,9 @@ fn draw(
 ) -> Option<WlBuffer> {
 	let pixels = shade(content, paint, rect, line);
 	if line == size {
-		shared.shm_buffer(size.0, size.1, &pixels)
+		wl.shm_buffer(size.0, size.1, &pixels)
 	} else {
-		shared.shm_buffer(size.0, size.1, &tile(&pixels, line, size))
+		wl.shm_buffer(size.0, size.1, &tile(&pixels, line, size))
 	}
 }
 
@@ -455,7 +453,7 @@ fn erfc(x: f64) -> f64 {
 /// window of `size`: in the band outside its edges, where the ends near
 /// the corners resize diagonally, and in the corners the rounding cuts off
 /// the content.
-pub fn edge(pos: Point, size: Size) -> Option<ResizeEdge> {
+pub fn edge(pos: Point, size: Size) -> Option<Edge> {
 	let (x, y, w, h) = (pos.x, pos.y, size.width, size.height);
 	if x < -HANDLE || y < -HANDLE || x > w + HANDLE || y > h + HANDLE {
 		return None;
@@ -463,7 +461,7 @@ pub fn edge(pos: Point, size: Size) -> Option<ResizeEdge> {
 	let corner = CORNER.max(RADIUS);
 	let (near_left, near_right) = (x < corner, x > w - corner);
 	let (near_top, near_bottom) = (y < corner, y > h - corner);
-	let side = |low: bool, high: bool, before: ResizeEdge, after: ResizeEdge, plain: ResizeEdge| {
+	let side = |low: bool, high: bool, before: Edge, after: Edge, plain: Edge| {
 		if low {
 			before
 		} else if high {
@@ -473,29 +471,23 @@ pub fn edge(pos: Point, size: Size) -> Option<ResizeEdge> {
 		}
 	};
 	let edge = if x < 0.0 {
-		side(near_top, near_bottom, ResizeEdge::TopLeft, ResizeEdge::BottomLeft, ResizeEdge::Left)
+		side(near_top, near_bottom, Edge::TopLeft, Edge::BottomLeft, Edge::Left)
 	} else if x > w {
-		side(near_top, near_bottom, ResizeEdge::TopRight, ResizeEdge::BottomRight, ResizeEdge::Right)
+		side(near_top, near_bottom, Edge::TopRight, Edge::BottomRight, Edge::Right)
 	} else if y < 0.0 {
-		side(near_left, near_right, ResizeEdge::TopLeft, ResizeEdge::TopRight, ResizeEdge::Top)
+		side(near_left, near_right, Edge::TopLeft, Edge::TopRight, Edge::Top)
 	} else if y > h {
-		side(
-			near_left,
-			near_right,
-			ResizeEdge::BottomLeft,
-			ResizeEdge::BottomRight,
-			ResizeEdge::Bottom,
-		)
+		side(near_left, near_right, Edge::BottomLeft, Edge::BottomRight, Edge::Bottom)
 	} else {
 		let radius = RADIUS.min(w.min(h) / 2.0);
 		if rounded_distance(pos, w, h, radius) <= 0.0 {
 			return None;
 		}
 		match (x < w / 2.0, y < h / 2.0) {
-			(true, true) => ResizeEdge::TopLeft,
-			(false, true) => ResizeEdge::TopRight,
-			(true, false) => ResizeEdge::BottomLeft,
-			(false, false) => ResizeEdge::BottomRight,
+			(true, true) => Edge::TopLeft,
+			(false, true) => Edge::TopRight,
+			(true, false) => Edge::BottomLeft,
+			(false, false) => Edge::BottomRight,
 		}
 	};
 	Some(edge)
@@ -640,11 +632,11 @@ mod tests {
 	fn handles_resize_outside_the_edges_and_in_cut_corners() {
 		let size = Size { width: 800.0, height: 600.0 };
 		let at = |x, y| edge(Point { x, y }, size);
-		assert_eq!(at(-5.0, 300.0), Some(ResizeEdge::Left));
-		assert_eq!(at(-5.0, 10.0), Some(ResizeEdge::TopLeft));
-		assert_eq!(at(20.0, -5.0), Some(ResizeEdge::TopLeft), "corners reach along the edges");
-		assert_eq!(at(400.0, 605.0), Some(ResizeEdge::Bottom));
-		assert_eq!(at(1.0, 1.0), Some(ResizeEdge::TopLeft), "cut off by the rounding");
+		assert_eq!(at(-5.0, 300.0), Some(Edge::Left));
+		assert_eq!(at(-5.0, 10.0), Some(Edge::TopLeft));
+		assert_eq!(at(20.0, -5.0), Some(Edge::TopLeft), "corners reach along the edges");
+		assert_eq!(at(400.0, 605.0), Some(Edge::Bottom));
+		assert_eq!(at(1.0, 1.0), Some(Edge::TopLeft), "cut off by the rounding");
 		assert_eq!(at(10.0, 10.0), None, "inside the rounded corner");
 		assert_eq!(at(400.0, 300.0), None);
 		assert_eq!(at(-13.0, 300.0), None, "past the band");

@@ -998,7 +998,7 @@ impl Inner {
 			},
 			WebEdit::Paste => {
 				if let Some(shared) = self.shared.upgrade() {
-					let clip = shared.data.clipboard(&shared);
+					let clip = shared.server.clipboard(&shared);
 					if let Some(text) = &clip.text {
 						self.engine.stage_paste(text, clip.html.as_deref());
 					}
@@ -1062,7 +1062,7 @@ impl Inner {
 						"web copy placed on the clipboard"
 					);
 					let data = ClipboardData { text: Some(text), html, ..ClipboardData::default() };
-					shared.data.set_clipboard(&shared, &data);
+					shared.server.set_clipboard(&shared, &data);
 				}
 				this.answer(call, Ok(WebAnswer::Done));
 			});

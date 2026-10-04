@@ -51,12 +51,12 @@ check-windows:
 build-windows *args:
     CARGO_TARGET_DIR=target/xwin cargo xwin build -p stencil-app --release --locked --target x86_64-pc-windows-msvc {{ args }}
 
-# Typecheck Tern's Linux (Wayland) client from any host (C deps need a Linux C toolchain: see tools/linux).
+# Typecheck Tern's Linux (Wayland and X11) client from any host (C deps need a Linux C toolchain: see tools/linux).
 [group('build & check')]
 check-linux:
     cargo check -p stencil-platform -p stencil-gfx -p stencil-window -p stencil-tern --all-targets --target x86_64-unknown-linux-gnu
 
-# Build Tern in a Linux container, shoot goldens headless and a two-tab window on a headless Weston into target/linux-verify.
+# Build Tern in a Linux container, shoot goldens headless and a two-tab window on a headless Weston, then check the X11 client on Xvfb + Openbox (PASS/FAIL in x11-checks.txt), into target/linux-verify. Options: --wayland-only, --x11-only, OUT_DIR.
 [group('build & check')]
 linux-verify *args:
     tools/linux/verify.sh {{ args }}

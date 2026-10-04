@@ -1,0 +1,788 @@
+//! A window's top-level X window and what the server and window manager do
+//! for it: creation with the ICCCM and EWMH properties, configures and
+//! states, frame pacing, decorations through `_MOTIF_WM_HINTS`, moves and
+//! resizes through `_NET_WM_MOVERESIZE`, activation, the SYNC counter of
+//! interactive resizes, cursors and screen saver suspension.
+
+use std::{cell::Cell, num::NonZeroU32, rc::Rc};
+
+use x11rb::{
+	connection::Connection as _,
+	properties::{WmHints, WmHintsState, WmSizeHints},
+	protocol::{
+		screensaver::ConnectionExt as _,
+		sync::{self, ConnectionExt as _},
+		xinput::ConnectionExt as _,
+		xproto::{
+			AtomEnum, ChangeWindowAttributesAux, ConfigureNotifyEvent, ConfigureWindowAux,
+			ConnectionExt as _, CreateWindowAux, EventMask, PropMode, UnmapNotifyEvent, Window,
+			WindowClass,
+		},
+	},
+	wrapper::ConnectionExt as _,
+};
+
+use super::{Conn, raw};
+use crate::{
+	Backdrop, Chrome, Cursor, Decorations, KeepAwake, Point, Rect, Size, WindowOptions,
+	app_identity,
+	linux::{
+		GpuSurface,
+		window::{Edge, States, Win},
+	},
+};
+
+/// Largest app icon render set as `_NET_WM_ICON` (docks and switchers show
+/// icons up to this size; larger ones cost the property's size squared).
+const ICON_MAX: u32 = 256;
+/// `_NET_WM_MOVERESIZE` direction of a keyboard-less move.
+const MOVE: u32 = 8;
+/// ICCCM's `IconicState`.
+const ICONIC: u32 = 3;
+/// `_NET_WM_STATE` actions.
+const REMOVE: u32 = 0;
+/// See [`REMOVE`].
+const ADD: u32 = 1;
+
+/// The `_NET_WM_MOVERESIZE` direction of resizing from `edge`.
+const fn direction(edge: Edge) -> u32 {
+	match edge {
+		Edge::TopLeft => 0,
+		Edge::Top => 1,
+		Edge::TopRight => 2,
+		Edge::Right => 3,
+		Edge::BottomRight => 4,
+		Edge::Bottom => 5,
+		Edge::BottomLeft => 6,
+		Edge::Left => 7,
+	}
+}
+
+/// A window's top-level X window and its state.
+pub struct Toplevel {
+	/// The connection.
+	pub x:        Rc<Conn>,
+	/// The X window.
+	pub window:   Window,
+	/// What the chrome asked for at open.
+	chrome:       Chrome,
+	/// The window manager is asked to frame it.
+	decorated:    Cell<bool>,
+	/// The window shows a material (translucent, 32-bit visual).
+	material:     bool,
+	/// The smallest content size in points.
+	min_size:     Size,
+	/// The one content size of a window the user cannot resize.
+	fixed:        Option<Size>,
+	/// Mapped (viewable).
+	mapped:       Cell<bool>,
+	/// Iconified (ICCCM `WM_STATE`).
+	iconic:       Cell<bool>,
+	/// The window manager's `_NET_WM_STATE`, as states.
+	wm_states:    Cell<States>,
+	/// Has keyboard focus.
+	active:       Cell<bool>,
+	/// Size in pixels as last configured.
+	pixels:       Cell<(u16, u16)>,
+	/// Position on the screen in pixels, from the window manager's
+	/// synthetic configures.
+	origin:       Cell<(i32, i32)>,
+	/// When the latest frame started (host clock).
+	last_frame:   Cell<f64>,
+	/// Seconds between refreshes of the monitor it is on.
+	period:       Cell<f64>,
+	/// Its `_NET_WM_SYNC_REQUEST_COUNTER`, when the server has SYNC.
+	counter:      Option<u32>,
+	/// The value the window manager asked for, waiting for the configure
+	/// it announces.
+	sync_asked:   Cell<Option<u64>>,
+	/// The value to set the counter to once a frame drew that configure.
+	sync_pending: Cell<Option<u64>>,
+	/// The screen saver is suspended for it.
+	awake:        Cell<bool>,
+}
+
+#[expect(
+	clippy::unused_self,
+	reason = "the window core calls both servers' parts with the same signatures"
+)]
+impl Toplevel {
+	/// The top-level window of window `id` with `options`, mapped; its first
+	/// configure follows with the `MapNotify`.
+	pub fn new(x: &Rc<Conn>, id: u64, options: &WindowOptions) -> Self {
+		let xcb = x.xcb;
+		let scale = x.scale.get();
+		let px = |v: f64| (v * scale).round().clamp(1.0, f64::from(i16::MAX)) as u16;
+		let (width, height) = (px(options.size.width), px(options.size.height));
+		let material = options.material.is_some() && compositing(x);
+		let visual = match x.argb {
+			Some(argb) if material => argb,
+			_ => x.opaque,
+		};
+		let window = xcb
+			.generate_id()
+			.unwrap_or_else(|err| super::fail(&format!("cannot allocate an X window id: {err}")));
+		let background = if material {
+			0
+		} else {
+			pixel(options.background)
+		};
+		let mut aux = CreateWindowAux::new()
+			.background_pixel(background)
+			.border_pixel(0)
+			.event_mask(
+				EventMask::EXPOSURE
+					| EventMask::STRUCTURE_NOTIFY
+					| EventMask::PROPERTY_CHANGE
+					| EventMask::FOCUS_CHANGE,
+			);
+		if visual.colormap != 0 {
+			aux = aux.colormap(visual.colormap);
+		}
+		if let Err(err) = xcb.create_window(
+			visual.depth,
+			window,
+			x.root,
+			0,
+			0,
+			width,
+			height,
+			0,
+			WindowClass::INPUT_OUTPUT,
+			visual.id,
+			&aux,
+		) {
+			super::fail(&format!("cannot create an X window: {err}"));
+		}
+		let atoms = &x.atoms;
+		let app = app_identity();
+		let class = format!("{0}\0{0}\0", app.id);
+		let _ = xcb.change_property8(
+			PropMode::REPLACE,
+			window,
+			AtomEnum::WM_CLASS,
+			AtomEnum::STRING,
+			class.as_bytes(),
+		);
+		let mut protocols = vec![atoms.WM_DELETE_WINDOW, atoms._NET_WM_PING];
+		let counter = x
+			.sync
+			.then(|| xcb.generate_id().ok())
+			.flatten()
+			.filter(|&counter| {
+				xcb.sync_create_counter(counter, sync::Int64 { hi: 0, lo: 0 })
+					.is_ok()
+			});
+		if let Some(counter) = counter {
+			protocols.push(atoms._NET_WM_SYNC_REQUEST);
+			let _ = xcb.change_property32(
+				PropMode::REPLACE,
+				window,
+				atoms._NET_WM_SYNC_REQUEST_COUNTER,
+				AtomEnum::CARDINAL,
+				&[counter],
+			);
+		}
+		let _ = xcb.change_property32(
+			PropMode::REPLACE,
+			window,
+			atoms.WM_PROTOCOLS,
+			AtomEnum::ATOM,
+			&protocols,
+		);
+		let _ = xcb.change_property32(
+			PropMode::REPLACE,
+			window,
+			atoms._NET_WM_PID,
+			AtomEnum::CARDINAL,
+			&[std::process::id()],
+		);
+		if let Some(host) = crate::user::host_name() {
+			let _ = xcb.change_property8(
+				PropMode::REPLACE,
+				window,
+				atoms.WM_CLIENT_MACHINE,
+				AtomEnum::STRING,
+				host.as_bytes(),
+			);
+		}
+		let _ = xcb.change_property32(
+			PropMode::REPLACE,
+			window,
+			atoms._NET_WM_WINDOW_TYPE,
+			AtomEnum::ATOM,
+			&[atoms._NET_WM_WINDOW_TYPE_NORMAL],
+		);
+		let mut wm = WmHints::new();
+		wm.input = Some(true);
+		wm.initial_state = Some(WmHintsState::Normal);
+		let _ = wm.set(xcb, window);
+		if let Some(icon) = icon() {
+			let _ = xcb.change_property32(
+				PropMode::REPLACE,
+				window,
+				atoms._NET_WM_ICON,
+				AtomEnum::CARDINAL,
+				&icon,
+			);
+		}
+		x.input.select(xcb, window);
+		x.data.register(x, window);
+		let decorated = options.chrome == Chrome::Integrated;
+		let toplevel = Self {
+			x: Rc::clone(x),
+			window,
+			chrome: options.chrome,
+			decorated: Cell::new(decorated),
+			material,
+			min_size: options.min_size,
+			fixed: (!options.resizable).then_some(options.size),
+			mapped: Cell::new(false),
+			iconic: Cell::new(false),
+			wm_states: Cell::new(States::default()),
+			active: Cell::new(false),
+			pixels: Cell::new((width, height)),
+			origin: Cell::new((0, 0)),
+			last_frame: Cell::new(f64::NEG_INFINITY),
+			period: Cell::new(1.0 / 60.0),
+			counter,
+			sync_asked: Cell::new(None),
+			sync_pending: Cell::new(None),
+			awake: Cell::new(false),
+		};
+		toplevel.set_title(&options.title);
+		toplevel.set_size_hints();
+		toplevel.set_motif(decorated);
+		if material {
+			toplevel.set_blur(true);
+		}
+		let _ = xcb.map_window(window);
+		tracing::debug!(id, window, width, height, material, decorated, "X window created");
+		toplevel
+	}
+
+	/// The window on the connection, for the GPU.
+	pub fn gpu_surface(&self) -> GpuSurface {
+		GpuSurface::Xcb {
+			connection: raw(self.x.xcb),
+			screen:     self.x.screen as i32,
+			window:     NonZeroU32::new(self.window).expect("X window ids are never 0"),
+		}
+	}
+
+	/// Destroys the window (after the app dropped its GPU surface).
+	pub fn destroy(&self) {
+		let xcb = self.x.xcb;
+		if self.awake.replace(false) {
+			let _ = xcb.screensaver_suspend(0);
+		}
+		if let Some(counter) = self.counter {
+			let _ = xcb.sync_destroy_counter(counter);
+		}
+		self.x.ime.forget(&self.x, self.window);
+		let _ = xcb.destroy_window(self.window);
+		let _ = xcb.flush();
+	}
+
+	// --------------------------------------------------------- configure
+
+	/// The window's size and states in points.
+	fn current(&self) -> (Size, States) {
+		let scale = self.x.scale.get();
+		let (width, height) = self.pixels.get();
+		let size = Size { width: f64::from(width) / scale, height: f64::from(height) / scale };
+		let wm = self.wm_states.get();
+		let states = States {
+			activated: self.active.get(),
+			suspended: !self.mapped.get() || self.iconic.get() || wm.suspended,
+			..wm
+		};
+		(size, states)
+	}
+
+	/// Hands the window's size and states to `win` once it is mapped.
+	fn reconfigure(&self, win: &Win) {
+		if self.mapped.get() || win.is_configured() {
+			let (size, states) = self.current();
+			win.configure(Some(size), states);
+		}
+	}
+
+	/// `ConfigureNotify`: a new size, or (synthetic, from the window manager)
+	/// a new position on the screen, maybe on a monitor of another refresh
+	/// rate. A size the window asked for and did not get (the window
+	/// manager's synthetic answer keeps the old one) is taken back too. The
+	/// frame drawing it answers a pending `_NET_WM_SYNC_REQUEST`.
+	pub fn configure_notify(&self, win: &Win, event: &ConfigureNotifyEvent) {
+		if event.response_type & 0x80 != 0 {
+			self.origin.set((i32::from(event.x), i32::from(event.y)));
+			self.update_period();
+		}
+		if let Some(value) = self.sync_asked.take() {
+			self.sync_pending.set(Some(value));
+			win.request_frame();
+		}
+		let pixels = (event.width, event.height);
+		let resized = self.pixels.replace(pixels) != pixels;
+		if resized || (win.is_configured() && win.size.get() != self.current().0) {
+			self.reconfigure(win);
+		}
+	}
+
+	/// The window was mapped (`true`) or unmapped.
+	pub fn mapped(&self, win: &Win, mapped: bool) {
+		if self.mapped.replace(mapped) == mapped {
+			return;
+		}
+		if mapped {
+			self.update_period();
+		}
+		self.reconfigure(win);
+	}
+
+	/// `_NET_WM_STATE` or `WM_STATE` changed.
+	pub fn state_changed(&self, win: &Win) {
+		let atoms = &self.x.atoms;
+		let net: Vec<u32> = self
+			.x
+			.xcb
+			.get_property(false, self.window, atoms._NET_WM_STATE, AtomEnum::ATOM, 0, 64)
+			.ok()
+			.and_then(|cookie| cookie.reply().ok())
+			.and_then(|reply| reply.value32().map(Iterator::collect))
+			.unwrap_or_default();
+		let has = |atom: u32| net.contains(&atom);
+		let wm = States {
+			maximized: has(atoms._NET_WM_STATE_MAXIMIZED_VERT)
+				&& has(atoms._NET_WM_STATE_MAXIMIZED_HORZ),
+			fullscreen: has(atoms._NET_WM_STATE_FULLSCREEN),
+			suspended: has(atoms._NET_WM_STATE_HIDDEN),
+			..States::default()
+		};
+		let iconic = self
+			.x
+			.xcb
+			.get_property(false, self.window, atoms.WM_STATE, atoms.WM_STATE, 0, 2)
+			.ok()
+			.and_then(|cookie| cookie.reply().ok())
+			.and_then(|reply| reply.value32().and_then(|mut v| v.next()))
+			== Some(ICONIC);
+		let changed = self.wm_states.replace(wm) != wm || self.iconic.replace(iconic) != iconic;
+		if changed {
+			tracing::debug!(window = self.window, ?wm, iconic, "window state changed");
+			self.reconfigure(win);
+		}
+	}
+
+	/// The window gained or lost keyboard focus.
+	pub fn set_active(&self, win: &Win, active: bool) {
+		if self.active.replace(active) != active {
+			self.reconfigure(win);
+		}
+	}
+
+	/// The scale changed: the same pixels are a new size in points, and the
+	/// size limits are new pixels.
+	pub fn rescaled(&self, win: &Win) {
+		self.set_size_hints();
+		self.reconfigure(win);
+	}
+
+	/// Sets `WM_NORMAL_HINTS`: the minimum size, and the one size of a
+	/// window the user cannot resize, in pixels at the current scale.
+	fn set_size_hints(&self) {
+		let scale = self.x.scale.get();
+		let px = |size: Size| {
+			let px = |v: f64| (v * scale).round().clamp(1.0, f64::from(i16::MAX)) as i32;
+			(px(size.width), px(size.height))
+		};
+		let mut hints = WmSizeHints::new();
+		hints.min_size = Some(px(self.fixed.unwrap_or(self.min_size)));
+		hints.max_size = self.fixed.map(px);
+		let _ = hints.set_normal_hints(self.x.xcb, self.window);
+	}
+
+	/// No-op: the window manager's frame needs nothing from the client.
+	pub const fn sync(&self, _win: &Win) -> bool {
+		false
+	}
+
+	/// Always 0: no client-side frame rounds the corners.
+	pub const fn radius(&self, _win: &Win) -> f64 {
+		0.0
+	}
+
+	/// Asks `KWin` to blur behind the window (`Blur(0)`: not), for windows
+	/// with a material. No frame needs to carry it.
+	pub fn set_backdrop(&self, _win: &Win, backdrop: Backdrop) -> bool {
+		if self.material {
+			self.set_blur(backdrop != Backdrop::Blur(0));
+		}
+		false
+	}
+
+	/// Sets or removes `KWin`'s blur region (empty: the whole window).
+	fn set_blur(&self, on: bool) {
+		let atom = self.x.atoms._KDE_NET_WM_BLUR_BEHIND_REGION;
+		let _ = if on {
+			self
+				.x
+				.xcb
+				.change_property32(PropMode::REPLACE, self.window, atom, AtomEnum::CARDINAL, &[])
+		} else {
+			self.x.xcb.delete_property(self.window, atom)
+		};
+	}
+
+	/// Asks the window manager to frame the window (`Server`) or not.
+	/// Frameless windows keep none.
+	pub fn request_decorations(&self, win: &Win, decorations: Decorations) {
+		if self.chrome == Chrome::None {
+			return;
+		}
+		let server = decorations == Decorations::Server;
+		if self.decorated.replace(server) != server {
+			tracing::debug!(id = win.id, ?decorations, "decorations requested");
+			self.set_motif(server);
+			win.request_frame();
+		}
+	}
+
+	/// Sets `_MOTIF_WM_HINTS`: decorations on (`true`) or off.
+	fn set_motif(&self, decorated: bool) {
+		let atom = self.x.atoms._MOTIF_WM_HINTS;
+		// Flags (decorations given), functions, decorations, input mode, status.
+		let hints = [2, 0, u32::from(decorated), 0, 0];
+		let _ = self
+			.x
+			.xcb
+			.change_property32(PropMode::REPLACE, self.window, atom, atom, &hints);
+	}
+
+	/// The window manager frames the window.
+	pub const fn decorated(&self) -> bool {
+		self.decorated.get()
+	}
+
+	/// Device pixels per point.
+	pub fn scale(&self, _win: &Win) -> f64 {
+		self.x.scale.get()
+	}
+
+	/// No-op: the window already has the size the app is told.
+	pub const fn resized(&self, _win: &Win, _size: Size, _scale: f64) {}
+
+	/// Asks the window manager for a content size of `size` points.
+	pub fn request_size(&self, _win: &Win, size: Size) {
+		let scale = self.x.scale.get();
+		let px = |v: f64| (v * scale).round().clamp(1.0, f64::from(i16::MAX)) as u32;
+		let aux = ConfigureWindowAux::new()
+			.width(px(size.width))
+			.height(px(size.height));
+		let _ = self.x.xcb.configure_window(self.window, &aux);
+	}
+
+	// ------------------------------------------------------------ frames
+
+	/// Re-reads the refresh period of the monitor the window is on.
+	pub fn update_period(&self) {
+		let (x, y) = self.origin.get();
+		let (width, height) = self.pixels.get();
+		let rect = [x, y, i32::from(width), i32::from(height)];
+		self.period.set(self.x.refresh_period(rect));
+	}
+
+	/// When a wanted frame may run: a refresh period after the last one.
+	pub fn frame_due(&self) -> f64 {
+		self.last_frame.get() + self.period.get()
+	}
+
+	/// Whether a frame may run at `now` (a refresh period passed since the
+	/// last one, give or take a millisecond of timer slack).
+	pub fn frame_ready(&self, now: f64) -> bool {
+		now + 0.001 >= self.frame_due()
+	}
+
+	/// A frame starts at `start`. Returns the refresh period.
+	pub fn begin_frame(&self, _win: &Win, start: f64) -> f64 {
+		self.last_frame.set(start);
+		self.period.get()
+	}
+
+	/// The frame ran: a window manager waiting for a resize to be drawn
+	/// hears it is.
+	pub fn end_frame(&self) {
+		if let (Some(counter), Some(value)) = (self.counter, self.sync_pending.take()) {
+			let value = sync::Int64 { hi: (value >> 32) as i32, lo: value as u32 };
+			let _ = self.x.xcb.sync_set_counter(counter, value);
+		}
+	}
+
+	/// The window manager asks to hear (through the counter) when the frame
+	/// after the configure it sends next is drawn (see
+	/// [`configure_notify`](Self::configure_notify)).
+	pub fn sync_request(&self, value: u64) {
+		if self.counter.is_some() {
+			self.sync_asked.set(Some(value));
+		}
+	}
+
+	// ------------------------------------------------------------ window
+
+	/// Sets the title (`_NET_WM_NAME`, and `WM_NAME` for older managers).
+	pub fn set_title(&self, title: &str) {
+		let atoms = &self.x.atoms;
+		for property in [atoms._NET_WM_NAME, AtomEnum::WM_NAME.into()] {
+			let _ = self.x.xcb.change_property8(
+				PropMode::REPLACE,
+				self.window,
+				property,
+				atoms.UTF8_STRING,
+				title.as_bytes(),
+			);
+		}
+	}
+
+	/// Asks the window manager to iconify the window (ICCCM).
+	pub fn minimize(&self) {
+		self
+			.x
+			.send_to_root(self.window, self.x.atoms.WM_CHANGE_STATE, [ICONIC, 0, 0, 0, 0]);
+	}
+
+	/// Adds or removes `_NET_WM_STATE` atoms.
+	fn wm_state(&self, on: bool, first: u32, second: u32) {
+		let action = if on { ADD } else { REMOVE };
+		self
+			.x
+			.send_to_root(self.window, self.x.atoms._NET_WM_STATE, [action, first, second, 1, 0]);
+	}
+
+	/// Enters (`true`) or leaves full screen.
+	pub fn set_fullscreen(&self, on: bool) {
+		self.wm_state(on, self.x.atoms._NET_WM_STATE_FULLSCREEN, 0);
+	}
+
+	/// Maximizes (`true`) or restores the window.
+	pub fn set_maximized(&self, on: bool) {
+		let atoms = &self.x.atoms;
+		self.wm_state(on, atoms._NET_WM_STATE_MAXIMIZED_VERT, atoms._NET_WM_STATE_MAXIMIZED_HORZ);
+	}
+
+	/// Maps a hidden window; `activate` also asks to raise and focus it.
+	pub fn show(&self, win: &Win, activate: bool) {
+		if !self.mapped.get() {
+			let _ = self.x.xcb.map_window(self.window);
+		}
+		if activate {
+			self.activate(win);
+		}
+	}
+
+	/// Withdraws the window (ICCCM: unmap, then a synthetic `UnmapNotify`
+	/// to the root window).
+	pub fn hide(&self) {
+		let xcb = self.x.xcb;
+		let _ = xcb.unmap_window(self.window);
+		let event = UnmapNotifyEvent {
+			response_type:  x11rb::protocol::xproto::UNMAP_NOTIFY_EVENT,
+			sequence:       0,
+			event:          self.x.root,
+			window:         self.window,
+			from_configure: false,
+		};
+		let _ = xcb.send_event(
+			false,
+			self.x.root,
+			EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+			event,
+		);
+	}
+
+	/// Where the window's content is on the screen, in pixels.
+	fn root_origin(&self) -> Option<(i32, i32)> {
+		let reply = self
+			.x
+			.xcb
+			.translate_coordinates(self.window, self.x.root, 0, 0)
+			.ok()?
+			.reply()
+			.ok()?;
+		Some((i32::from(reply.dst_x), i32::from(reply.dst_y)))
+	}
+
+	/// The content area in screen points.
+	pub fn frame(&self, win: &Win) -> Rect {
+		let size = win.size.get();
+		let scale = self.x.scale.get();
+		let (x, y) = self.root_origin().unwrap_or_default();
+		Rect {
+			x:      f64::from(x) / scale,
+			y:      f64::from(y) / scale,
+			width:  size.width,
+			height: size.height,
+		}
+	}
+
+	/// Asks the window manager to raise and focus the window
+	/// (`_NET_ACTIVE_WINDOW` from an application, stamped with the latest
+	/// input); managers that refuse mark it as demanding attention.
+	pub fn activate(&self, _win: &Win) {
+		self
+			.x
+			.send_to_root(self.window, self.x.atoms._NET_ACTIVE_WINDOW, [
+				1,
+				self.x.time.get(),
+				0,
+				0,
+				0,
+			]);
+	}
+
+	/// Opens the window manager's window menu at `at` for the press being
+	/// handled (`_GTK_SHOW_WINDOW_MENU`, which needs the pointer released).
+	pub fn show_window_menu(&self, _win: &Win, at: Point) {
+		let Some((x, y)) = self.root_origin() else {
+			return;
+		};
+		let scale = self.x.scale.get();
+		let (root_x, root_y) = (x + (at.x * scale).round() as i32, y + (at.y * scale).round() as i32);
+		self.release_pointer();
+		let device = u32::from(self.x.input.pointer());
+		self
+			.x
+			.send_to_root(self.window, self.x.atoms._GTK_SHOW_WINDOW_MENU, [
+				device,
+				root_x as u32,
+				root_y as u32,
+				0,
+				0,
+			]);
+	}
+
+	/// Starts a `_NET_WM_MOVERESIZE` of `direction` from the pointer's
+	/// position, button 1 held; the window manager takes the pointer once the
+	/// client lets it go.
+	fn move_resize(&self, direction: u32) -> bool {
+		let xcb = self.x.xcb;
+		let Some(pointer) = xcb
+			.query_pointer(self.x.root)
+			.ok()
+			.and_then(|c| c.reply().ok())
+		else {
+			return false;
+		};
+		self.release_pointer();
+		self
+			.x
+			.send_to_root(self.window, self.x.atoms._NET_WM_MOVERESIZE, [
+				pointer.root_x as u32,
+				pointer.root_y as u32,
+				direction,
+				1,
+				1,
+			]);
+		true
+	}
+
+	/// Ends the grab the press being handled holds on the pointer (the core
+	/// grab and `XInput`'s), so the window manager can take it.
+	fn release_pointer(&self) {
+		let xcb = self.x.xcb;
+		let _ = xcb.ungrab_pointer(x11rb::CURRENT_TIME);
+		let _ = xcb.xinput_xi_ungrab_device(x11rb::CURRENT_TIME, self.x.input.pointer());
+	}
+
+	/// Moves the window with the pointer; whether the request went out.
+	pub fn begin_move(&self, _win: &Win) -> bool {
+		self.move_resize(MOVE)
+	}
+
+	/// Resizes the window from `edge` with the pointer.
+	pub fn begin_resize(&self, _win: &Win, edge: Edge) {
+		self.move_resize(direction(edge));
+	}
+
+	/// The resize edge at `pos`: a band inside the edges (the window manager
+	/// draws no frame to resize from).
+	pub fn edge_at(&self, win: &Win, pos: Point, _on_frame: bool) -> Option<Edge> {
+		Edge::within(pos, win.size.get())
+	}
+
+	/// Keeps the screen saver (and DPMS blanking) off while `keep`.
+	pub fn prevent_sleep(&self, keep: Option<KeepAwake>) {
+		let on = keep.is_some() && self.x.screensaver;
+		if self.awake.replace(on) != on {
+			let _ = self.x.xcb.screensaver_suspend(u32::from(on));
+		}
+	}
+
+	/// Rings the bell.
+	pub fn beep(&self) {
+		let _ = self.x.xcb.bell(0);
+	}
+
+	/// Shows `cursor` over the window.
+	pub fn apply_cursor(&self, _win: &Win, cursor: Cursor) {
+		let cursor = self.x.cursors.get(&self.x, cursor);
+		let _ = self
+			.x
+			.xcb
+			.change_window_attributes(self.window, &ChangeWindowAttributesAux::new().cursor(cursor));
+	}
+
+	/// Tells the input method whether a field is focused here, and where.
+	pub fn sync_text_input(&self, win: &Win) {
+		self.x.ime.sync_text_input(&self.x, win, self.window);
+	}
+
+	/// Web views move as soon as they are placed, not with a presented frame.
+	pub const fn webviews_in_step(&self) -> bool {
+		false
+	}
+
+	/// Child windows are opaque.
+	pub const fn webview_alpha(&self) -> bool {
+		false
+	}
+}
+
+/// Whether a compositing manager runs on the screen (it owns
+/// `_NET_WM_CM_S<screen>`), so 32-bit windows show translucent.
+fn compositing(x: &Conn) -> bool {
+	let selection = x.atom(&format!("_NET_WM_CM_S{}", x.screen));
+	x.xcb
+		.get_selection_owner(selection)
+		.ok()
+		.and_then(|cookie| cookie.reply().ok())
+		.is_some_and(|reply| reply.owner != x11rb::NONE)
+}
+
+/// The 24-bit `0xRRGGBB` pixel of `color` (default true-color visuals).
+fn pixel(color: stencil_color::Rgba) -> u32 {
+	let [r, g, b, _] = color.to_rgba8().0;
+	u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+}
+
+/// The app's icon as `_NET_WM_ICON` data: each square PNG render up to
+/// [`ICON_MAX`] as its width, height and non-premultiplied ARGB pixels.
+fn icon() -> Option<Vec<u32>> {
+	let art = app_identity().icon?;
+	let mut data = Vec::new();
+	for &(px, png) in art.png.iter().filter(|&&(px, _)| px <= ICON_MAX) {
+		let Ok(image) =
+			stencil_image::decode(stencil_image::Format::Png, png, stencil_image::Limits::NONE)
+		else {
+			continue;
+		};
+		if image.width != image.height || image.width != px {
+			continue;
+		}
+		data.extend([image.width, image.height]);
+		data.extend(image.pixels.iter().map(|pixel| {
+			let [r, g, b, a] = pixel.0;
+			u32::from(a) << 24 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+		}));
+	}
+	(!data.is_empty()).then_some(data)
+}

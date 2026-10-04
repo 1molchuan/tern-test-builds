@@ -1,69 +1,166 @@
-//! The Wayland host: toplevel windows on any compositor that speaks
-//! `xdg-shell`, driven from one event loop on the main thread.
+//! The Linux host: top-level windows on a Wayland compositor ([`wayland`])
+//! or an X server ([`x11`]), driven from one event loop on the main thread.
+//! The server is picked once per process ([`gpu_display`] and [`run`] agree
+//! on it): `STENCIL_DISPLAY_SERVER=wayland` or `=x11` forces one; otherwise
+//! Wayland when `$WAYLAND_DISPLAY` (or `$WAYLAND_SOCKET`) names a reachable
+//! compositor, else X11 when `$DISPLAY` is set, else the default Wayland
+//! socket.
 //!
-//! The connection goes through the system libwayland (loaded at run time),
-//! so the GPU presents to it directly: [`wayland_display`] hands its
-//! `wl_display` to the renderer, and each window's `wl_surface` backs a
-//! Vulkan or EGL swapchain. Frames follow the compositor's frame callbacks;
-//! sizes and scales follow `xdg_toplevel` configures, fractional scales
-//! (`wp_fractional_scale_v1` with `wp_viewporter`) or integer buffer
-//! scales. Decorations are negotiated through `zxdg_decoration_manager_v1`
-//! where the compositor offers it: integrated chrome asks for server-side
-//! ones, `Chrome::Client` for client-side ones (`Host::request_decorations`
-//! switches at run time), and the compositor decides (client-side where it
-//! lacks the protocol). Client-side windows are the app's to
-//! title (its `app-region: drag` areas move them, its controls minimize,
-//! maximize and close them); unless frameless they get a GTK-like frame
-//! while they float (see `frame`): libadwaita's shadow on subsurfaces below
-//! the window, drawn into shared memory, resize handles in a band outside
-//! the edges, and rounded corners the app clips its content to, all kept
-//! out of the window geometry. Frameless and tiled windows resize from a
-//! thin band inside their edges. Windows with a material are translucent;
-//! compositors with `ext_background_effect_v1` blur behind them (the blur
-//! region carves out the rounded corners). Keys go through xkbcommon (keymap,
-//! compose sequences, client-side repeat); text input through
-//! `zwp_text_input_v3`; cursors through `wp_cursor_shape_v1` or the cursor
-//! theme; the clipboard and drag and drop through the data device. Windows
-//! carry the app icon through `xdg_toplevel_icon_v1` where the compositor
-//! has it; elsewhere docks find it through the app id, the desktop entry's
-//! `StartupWMClass` and the `hicolor` theme icon registration installs.
+//! Both servers' connections go through their system libraries (libwayland,
+//! libxcb), loaded at run time, so the GPU presents to them directly:
+//! [`gpu_display`] hands the connection to the renderer, and each window's
+//! `wl_surface` or X window backs a Vulkan or EGL swapchain. What is the
+//! same on both (the app's callbacks, input translation, menus' accelerators,
+//! frame scheduling) is the window core's ([`window`]); what a server does
+//! for a window (configures, scales, frame pacing, decorations, moves,
+//! cursors, text input, the clipboard, drag and drop) is its module's. Keys
+//! go through xkbcommon on both (keymap, compose sequences); web views (see
+//! `web`) are pages of WPE WebKit, else WebKitGTK 4.1, loaded at run time
+//! when installed, whose GLib main context runs inside the loop.
 //!
-//! Host services beyond the compositor go through the desktop's command
+//! Host services beyond the display server go through the desktop's command
 //! line tools: `xdg-open` and the file manager's D-Bus interface (`gdbus`),
 //! `gio trash`, `notify-send`, `zenity` or `kdialog`, `secret-tool`,
 //! `xdg-mime`; the appearance, reduced motion and the accent color come from
-//! the settings portal (`gdbus`). Web views (see `web`) are pages of WPE
-//! WebKit, else WebKitGTK 4.1, loaded at run time when installed, drawn on
-//! subsurfaces of the window; the engine's GLib main context runs inside
-//! this loop, and both engines' pages are driven
-//! ([`Host::webview_call`](crate::Host::webview_call): scripts, captures,
-//! PDFs, trusted input, cookies, dialogs, downloads, policies) like the
-//! macOS host's. What Wayland and the desktop have no equivalent for (Dock and
-//! tray menus, badges, progress, global shortcuts, idle time, the cursor's
-//! screen position, sharing, accessibility through AT-SPI) is a documented
-//! no-op or [`HostError::Unsupported`](crate::HostError::Unsupported).
+//! the settings portal (`gdbus`). What neither server nor the desktop has
+//! an equivalent for (Dock and tray menus, badges, progress, global
+//! shortcuts, sharing, accessibility through AT-SPI) is a documented no-op
+//! or [`HostError::Unsupported`].
 
 pub mod associations;
-mod conn;
-mod cursor;
-mod data;
 mod desktop;
 mod dialog;
-mod dispatch;
-mod frame;
 mod host;
 mod keyboard;
+mod payload;
 pub mod secrets;
 mod shared;
 pub mod spelling;
+mod wayland;
 mod web;
 mod window;
+mod x11;
 
-pub use conn::wayland_display;
+use std::{ffi::c_void, num::NonZeroU32, ptr::NonNull, sync::LazyLock};
+
 pub use host::{Host, Proxy, Window};
-pub use shared::run;
 
-/// Seconds on `CLOCK_MONOTONIC`, the clock of the compositor's timestamps.
+use crate::{App, HostError, WindowOptions};
+
+/// The display server the process's windows are on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+	/// A Wayland compositor.
+	Wayland,
+	/// An X server.
+	X11,
+}
+
+/// The server picked for the process, or why none is reachable.
+static KIND: LazyLock<Result<Kind, String>> = LazyLock::new(|| {
+	let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+	let forced = std::env::var("STENCIL_DISPLAY_SERVER").ok();
+	let order: &[Kind] = match forced.as_deref() {
+		Some("wayland") => &[Kind::Wayland],
+		Some("x11") => &[Kind::X11],
+		Some(other) => {
+			return Err(format!("STENCIL_DISPLAY_SERVER={other} is neither `wayland` nor `x11`"));
+		},
+		None if set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET") => &[Kind::Wayland, Kind::X11],
+		None if set("DISPLAY") => &[Kind::X11],
+		None => &[Kind::Wayland],
+	};
+	let mut errors = Vec::new();
+	for &kind in order {
+		let reached = match kind {
+			Kind::Wayland => wayland::connection().map(drop),
+			Kind::X11 => x11::connection().map(drop),
+		};
+		match reached {
+			Ok(()) => {
+				tracing::info!(server = ?kind, "display server picked");
+				return Ok(kind);
+			},
+			Err(err) => errors.push(err.to_string()),
+		}
+	}
+	Err(errors.join("; "))
+});
+
+/// The display server picked for the process.
+fn kind() -> Result<Kind, HostError> {
+	KIND.clone().map_err(HostError::Failed)
+}
+
+/// The display connection windows present through, for opening the GPU on
+/// it ([`gpu_display`]).
+#[derive(Clone, Copy, Debug)]
+pub enum GpuDisplay {
+	/// A Wayland compositor's `wl_display`.
+	Wayland(NonNull<c_void>),
+	/// An X server's `xcb_connection_t` and its default screen.
+	Xcb {
+		/// The connection.
+		connection: NonNull<c_void>,
+		/// The screen windows open on.
+		screen:     i32,
+	},
+}
+
+/// What the GPU presents a window's frames to
+/// ([`Host::gpu_surface`](crate::Host::gpu_surface)).
+#[derive(Clone, Copy, Debug)]
+pub enum GpuSurface {
+	/// A Wayland surface.
+	Wayland {
+		/// The connection's `wl_display`.
+		display: NonNull<c_void>,
+		/// The window's `wl_surface`.
+		surface: NonNull<c_void>,
+	},
+	/// An X window.
+	Xcb {
+		/// The connection's `xcb_connection_t`.
+		connection: NonNull<c_void>,
+		/// The screen the window is on.
+		screen:     i32,
+		/// The window.
+		window:     NonZeroU32,
+	},
+}
+
+/// The display connection of the server [`run`] will open windows on,
+/// connecting on first use from any thread (the GPU asks while the host
+/// boots); it stays valid for the rest of the process.
+///
+/// # Errors
+/// No display server is reachable (no compositor at `$WAYLAND_DISPLAY`, no
+/// X server at `$DISPLAY`, libwayland-client or libxcb missing), or
+/// `STENCIL_DISPLAY_SERVER` names neither.
+pub fn gpu_display() -> Result<GpuDisplay, HostError> {
+	match kind()? {
+		Kind::Wayland => wayland::gpu_display(),
+		Kind::X11 => x11::gpu_display(),
+	}
+}
+
+/// See [`crate::run`].
+pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
+	tracing::info!("app launched");
+	match kind() {
+		Ok(Kind::Wayland) => wayland::run(options, app),
+		Ok(Kind::X11) => x11::run(options, app),
+		Err(err) => fail(&err.to_string()),
+	}
+}
+
+/// Reports a fatal host error and exits.
+fn fail(message: &str) -> ! {
+	tracing::error!("{message}");
+	std::process::exit(1)
+}
+
+/// Seconds on `CLOCK_MONOTONIC`, the clock of both servers' timestamps.
 pub fn now() -> f64 {
 	let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
 	// SAFETY: `time` is writable; `CLOCK_MONOTONIC` always exists.
@@ -71,15 +168,15 @@ pub fn now() -> f64 {
 	time.tv_sec as f64 + time.tv_nsec as f64 / 1e9
 }
 
-/// The host time ([`now`]) of a compositor timestamp `ms` (`CLOCK_MONOTONIC`
+/// The host time ([`now`]) of a server timestamp `ms` (`CLOCK_MONOTONIC`
 /// in wrapping 32-bit milliseconds), or `None` when it is not within 10 s
-/// of now (a compositor on another clock).
+/// of now (a server on another clock).
 pub fn event_time(ms: u32) -> Option<f64> {
 	let now = now();
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
-		reason = "the compositor's wrapping milliseconds"
+		reason = "the server's wrapping milliseconds"
 	)]
 	let low = (now * 1000.0) as u64 as u32;
 	#[expect(clippy::cast_possible_wrap, reason = "signed distance on the wrapping clock")]

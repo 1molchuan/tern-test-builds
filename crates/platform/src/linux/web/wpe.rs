@@ -1,8 +1,9 @@
 //! WPE WebKit through libwpe and WPEBackend-fdo's exportable view backend:
 //! the web process draws into buffers the backend's nested compositor hands
-//! over (GPU buffers when the host's connection has EGL with `linux-dmabuf`
-//! import and the compositor `zwp_linux_dmabuf_v1`, else shared memory,
-//! which the web process then fills with software GL); input goes in
+//! over (GPU buffers when EGL on the host's display server imports
+//! `linux-dmabuf` and the presenter takes them — the compositor's
+//! `zwp_linux_dmabuf_v1` on Wayland, reading them back on X11 — else shared
+//! memory, which the web process then fills with software GL); input goes in
 //! through libwpe's events. Each profile is a `WebKitNetworkSession` with
 //! its data and cache under the app's directories.
 //!
@@ -25,12 +26,12 @@ use std::{
 	rc::Rc,
 };
 
-use wayland_client::protocol::wl_shm;
-
 use super::{
 	dl::{Library, api},
 	egl,
-	engine::{Buttons, Caps, Dmabuf, Frame, Input, Plane, Shm, Sink, TouchPhase, profile_dirs},
+	engine::{
+		Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase, profile_dirs,
+	},
 	glib::{self, Destroy, Glib},
 	webkit::{self, Report, View},
 };
@@ -338,7 +339,7 @@ impl Engine {
 				&& egl::display(caps.display)
 					.is_some_and(|display| (fdo.wpe_fdo_initialize_for_egl_display)(display));
 			if !gpu && caps.dmabuf && !gpu_disabled() {
-				tracing::warn!("WPE WebKit has no EGL on the host's connection, frames use shm");
+				tracing::warn!("WPE WebKit has no EGL on the host's display, frames use shm");
 			}
 			if !gpu && !(fdo.wpe_fdo_initialize_shm)() {
 				return Err(String::from("WPEBackend-fdo cannot start"));
@@ -924,9 +925,9 @@ unsafe extern "C" fn export_shm_buffer(data: *mut c_void, exported: *mut c_void)
 			let pixels = (fdo.wl_shm_buffer_get_data)(buffer).cast::<u8>();
 			if !pixels.is_null() && width > 0 && height > 0 && stride >= width * 4 {
 				let format = if (fdo.wl_shm_buffer_get_format)(buffer) == SHM_XRGB {
-					wl_shm::Format::Xrgb8888
+					Format::Xrgb8888
 				} else {
-					wl_shm::Format::Argb8888
+					Format::Argb8888
 				};
 				let data = std::slice::from_raw_parts(pixels, stride as usize * height as usize);
 				(state.sink.frame)(Frame::Shm(Shm { width, height, stride, format, data }));

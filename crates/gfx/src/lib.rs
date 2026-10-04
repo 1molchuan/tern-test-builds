@@ -261,7 +261,27 @@ impl Gpu {
 	pub unsafe fn new_on_wayland(
 		display: std::ptr::NonNull<std::ffi::c_void>,
 	) -> Result<Self, Error> {
-		let display = Box::new(surface::WaylandDisplay(display));
+		let display = Box::new(surface::LinuxDisplay::Wayland(display));
+		pollster::block_on(Self::open_with(wgpu::InstanceDescriptor::new_with_display_handle(
+			display,
+		)))
+	}
+
+	/// [`Self::new`] on the X server connection `connection` (an
+	/// `xcb_connection_t`) and its `screen`, which windows' surfaces
+	/// ([`Surface::from_xcb`]) then present to. As on Wayland, GL needs the
+	/// display up front (EGL's XCB platform); Vulkan does not.
+	///
+	/// # Safety
+	///
+	/// `connection` must be a live `xcb_connection_t` that outlives the
+	/// device.
+	#[cfg(target_os = "linux")]
+	pub unsafe fn new_on_xcb(
+		connection: std::ptr::NonNull<std::ffi::c_void>,
+		screen: i32,
+	) -> Result<Self, Error> {
+		let display = Box::new(surface::LinuxDisplay::Xcb(connection, screen));
 		pollster::block_on(Self::open_with(wgpu::InstanceDescriptor::new_with_display_handle(
 			display,
 		)))

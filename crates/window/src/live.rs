@@ -1115,12 +1115,18 @@ pub fn open_gpu() -> std::io::Result<GpuOpening> {
 	std::thread::Builder::new()
 		.name(String::from("stencil-gpu-open"))
 		.spawn(|| {
-			// Linux: on the compositor connection the window presents to (GL
-			// binds its EGL display to it); Vulkan alone would not need it.
+			// Linux: on the display server connection the window presents to
+			// (GL binds its EGL display to it); Vulkan alone would not need it.
 			#[cfg(target_os = "linux")]
-			let gpu = match stencil_platform::wayland_display() {
+			let gpu = match stencil_platform::gpu_display() {
 				// SAFETY: the platform's connection lives for the process.
-				Ok(display) => unsafe { Gpu::new_on_wayland(display) },
+				Ok(stencil_platform::GpuDisplay::Wayland(display)) => unsafe {
+					Gpu::new_on_wayland(display)
+				},
+				// SAFETY: as above.
+				Ok(stencil_platform::GpuDisplay::Xcb { connection, screen }) => unsafe {
+					Gpu::new_on_xcb(connection, screen)
+				},
 				Err(_) => Gpu::new(),
 			};
 			#[cfg(not(target_os = "linux"))]

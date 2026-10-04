@@ -17,8 +17,6 @@ use std::{
 	sync::OnceLock,
 };
 
-use wayland_client::protocol::wl_shm;
-
 use super::{
 	glib::Glib,
 	gtk,
@@ -37,7 +35,17 @@ pub enum Frame<'a> {
 	Dmabuf(Dmabuf),
 }
 
-/// Pixels in memory: rows of premultiplied ARGB (`wl_shm` byte order).
+/// The pixel format of a [`Shm`] frame: 32-bit pixels, blue first in
+/// memory (`wl_shm`'s and a little-endian X server's `ZPixmap` order).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+	/// Premultiplied ARGB.
+	Argb8888,
+	/// RGB, the fourth byte unused (opaque).
+	Xrgb8888,
+}
+
+/// Pixels in memory: rows of premultiplied ARGB or opaque RGB ([`Format`]).
 pub struct Shm<'a> {
 	/// Width in device px.
 	pub width:  u32,
@@ -45,8 +53,8 @@ pub struct Shm<'a> {
 	pub height: u32,
 	/// Bytes per row.
 	pub stride: u32,
-	/// `Argb8888` or `Xrgb8888` (opaque).
-	pub format: wl_shm::Format,
+	/// Their format.
+	pub format: Format,
 	/// `stride * height` bytes.
 	pub data:   &'a [u8],
 }
@@ -175,16 +183,35 @@ pub enum TouchPhase {
 	Up,
 }
 
+/// The display server the host is a client of: what EGL opens on (for
+/// WPE WebKit's GPU buffers and reading them back) and which backend GDK
+/// uses (WebKitGTK).
+#[derive(Clone, Copy, Debug)]
+pub enum Display {
+	/// The connection's `wl_display`.
+	Wayland(*mut c_void),
+	/// The connection's `xcb_connection_t` and its screen.
+	X11 {
+		/// The `xcb_connection_t`.
+		connection: *mut c_void,
+		/// The screen windows open on.
+		screen:     i32,
+	},
+}
+
 /// What the host offers the engines.
 #[derive(Clone, Copy, Debug)]
 pub struct Caps {
-	/// The connection's `wl_display` (for an EGL display on it).
-	pub display: *mut c_void,
-	/// The compositor imports GPU buffers (`zwp_linux_dmabuf_v1`).
+	/// The display server's connection.
+	pub display: Display,
+	/// The presenter takes GPU buffers: the compositor imports them
+	/// (`zwp_linux_dmabuf_v1`, Wayland), or the presenter reads them back
+	/// (X11).
 	pub dmabuf:  bool,
 }
 
 /// The process's web engine.
+#[expect(clippy::large_enum_variant, reason = "one per process, in a static")]
 pub enum Engine {
 	/// WPE WebKit.
 	Wpe(wpe::Engine),
@@ -233,7 +260,7 @@ impl Engine {
 	fn load(caps: Caps) -> Result<Self, String> {
 		let choice = std::env::var("STENCIL_WEBKIT").unwrap_or_default();
 		let wpe = || wpe::Engine::load(caps).map(Self::Wpe);
-		let gtk = || gtk::Engine::load().map(Self::Gtk);
+		let gtk = || gtk::Engine::load(caps.display).map(Self::Gtk);
 		let engine = match choice.as_str() {
 			"wpe" => wpe().map_err(|e| format!("WPE WebKit is unavailable ({e})")),
 			"gtk" => gtk().map_err(|e| format!("WebKitGTK is unavailable ({e})")),

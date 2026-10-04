@@ -41,9 +41,9 @@ use crate::{
 /// (`STENCIL_PERF`), the `freeze-anims` timeline and, with a control
 /// endpoint, the live control channel ([`crate::control`]).
 ///
-/// On Linux, where Wayland has no native menus, it draws the document's
-/// context menus in the document (`crate::drawn_menu`) and keeps them modal
-/// as the native ones are elsewhere.
+/// On Linux, where neither Wayland nor X11 has native menus, it draws the
+/// document's context menus in the document (`crate::drawn_menu`) and keeps
+/// them modal as the native ones are elsewhere.
 ///
 /// While an assistive technology reads the window, every frame that changed
 /// the document sends the host its AccessKit tree (complete on activation;
@@ -148,7 +148,7 @@ pub struct DocWindow<D: Doc> {
 	opens:                  Vec<SystemEvent>,
 	/// Spell checking of the document's text fields.
 	spelling:               crate::spelling::WindowSpelling,
-	/// The context menu drawn in the document (Wayland has no native ones).
+	/// The context menu drawn in the document (Linux has no native ones).
 	#[cfg(target_os = "linux")]
 	drawn:                  DrawnMenu,
 }
@@ -802,11 +802,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// SAFETY: the host's window outlives this app, which owns the surface.
 		let surface = unsafe { Surface::from_hwnd(&self.gpu, host.hwnd()) };
 		#[cfg(target_os = "linux")]
-		// SAFETY: the connection lives for the process, and the window's
-		// surface until it closes, which ends this app and drops the GPU
-		// surface first.
-		let surface = unsafe {
-			Surface::from_wayland(&self.gpu, host.wayland_display(), host.wayland_surface())
+		let surface = match host.gpu_surface() {
+			// SAFETY: the connection lives for the process, and the window's
+			// surface until it closes, which ends this app and drops the GPU
+			// surface first.
+			stencil_platform::GpuSurface::Wayland { display, surface } => unsafe {
+				Surface::from_wayland(&self.gpu, display, surface)
+			},
+			// SAFETY: as above, for the X window.
+			stencil_platform::GpuSurface::Xcb { connection, screen, window } => unsafe {
+				Surface::from_xcb(&self.gpu, connection, screen, window)
+			},
 		};
 		#[cfg(target_arch = "wasm32")]
 		let surface = Surface::from_canvas(&self.gpu, host.canvas());

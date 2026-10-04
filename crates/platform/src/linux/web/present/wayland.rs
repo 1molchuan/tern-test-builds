@@ -1,4 +1,4 @@
-//! How a page shows: its frames on subsurfaces of the window, cut to the
+//! Pages on Wayland: their frames on subsurfaces of the window, cut to the
 //! web view's look.
 //!
 //! Wayland surfaces are rectangles, so the visible part of a page (its
@@ -20,6 +20,7 @@ use std::{
 	collections::HashMap,
 	fs::File,
 	os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd},
+	rc::Rc,
 	sync::OnceLock,
 };
 
@@ -32,13 +33,17 @@ use wayland_protocols::wp::{
 	viewporter::client::wp_viewport::WpViewport,
 };
 
-use super::{
-	egl,
-	engine::{Dmabuf, Frame, Shm},
-};
+use super::{Effects, region, slot_failed, still};
 use crate::{
-	Rect, WebViewHole, WebViewId, WebViewLook, WebViewSnapshot,
-	linux::{now, shared::Shared},
+	Rect, WebViewId, WebViewLook, WebViewSnapshot,
+	linux::{
+		now,
+		wayland::Conn,
+		web::{
+			egl,
+			engine::{Dmabuf, Format, Frame, Shm},
+		},
+	},
 };
 
 /// Most surfaces a page is split into; a look needing more shows with
@@ -169,19 +174,10 @@ enum Shown {
 	Dmabuf(usize),
 }
 
-/// What the presenter asks of the page after a call.
-#[derive(Debug, Default)]
-pub struct Effects {
-	/// GPU buffers to hand back to the engine.
-	pub release:    Vec<usize>,
-	/// The page may draw its next frame.
-	pub frame_done: bool,
-	/// The frame [`Presenter::grab`] waited for.
-	pub grabbed:    Option<WebViewSnapshot>,
-}
-
 /// A web view's surfaces and frames.
 pub struct Presenter {
+	/// The compositor connection.
+	wl:         Rc<Conn>,
 	/// The window.
 	window:     u64,
 	/// The web view.
@@ -222,16 +218,17 @@ pub struct Presenter {
 impl Presenter {
 	/// A hidden presenter for web view `view` of `window`, whose surface is
 	/// `parent`. `None` without subsurfaces or the viewporter.
-	pub fn new(shared: &Shared, parent: &WlSurface, window: u64, view: WebViewId) -> Option<Self> {
-		if shared.globals.subcompositor.is_none() || shared.globals.viewporter.is_none() {
+	pub fn new(wl: &Rc<Conn>, parent: &WlSurface, window: u64, view: WebViewId) -> Option<Self> {
+		if wl.globals.subcompositor.is_none() || wl.globals.viewporter.is_none() {
 			tracing::warn!(
-				subcompositor = shared.globals.subcompositor.is_some(),
-				viewporter = shared.globals.viewporter.is_some(),
+				subcompositor = wl.globals.subcompositor.is_some(),
+				viewporter = wl.globals.viewporter.is_some(),
 				"the compositor lacks what web views need"
 			);
 			return None;
 		}
 		let mut presenter = Self {
+			wl: Rc::clone(wl),
 			window,
 			view,
 			strips: Vec::new(),
@@ -250,16 +247,16 @@ impl Presenter {
 			read_back: false,
 			grab: None,
 		};
-		let container = presenter.strip(shared, parent, 0);
+		let container = presenter.strip(wl, parent, 0);
 		container.subsurface.set_desync();
 		presenter.strips.push(container);
 		Some(presenter)
 	}
 
 	/// A new strip `index` under `parent`.
-	fn strip(&self, shared: &Shared, parent: &WlSurface, index: usize) -> Strip {
-		let qh = &shared.qh;
-		let globals = &shared.globals;
+	fn strip(&self, wl: &Conn, parent: &WlSurface, index: usize) -> Strip {
+		let qh = &wl.qh;
+		let globals = &wl.globals;
 		let data = WebSurface { window: self.window, view: self.view, strip: index };
 		let surface = globals.compositor.create_surface(qh, data);
 		let subcompositor = globals.subcompositor.as_ref().expect("checked in `new`");
@@ -301,6 +298,17 @@ impl Presenter {
 			.map(|r| (f64::from(r[0]), f64::from(r[1])))
 	}
 
+	/// Whether the page shows at `pos` (window points).
+	pub fn shows_at(&self, pos: crate::Point) -> bool {
+		self.showing()
+			&& self.rects.iter().any(|r| {
+				pos.x >= f64::from(r[0])
+					&& pos.x < f64::from(r[2])
+					&& pos.y >= f64::from(r[1])
+					&& pos.y < f64::from(r[3])
+			})
+	}
+
 	/// The size in device px of the frame shown, if any.
 	pub fn frame_size(&self) -> Option<(u32, u32)> {
 		match self.shown {
@@ -315,15 +323,16 @@ impl Presenter {
 
 	/// Moves the page to `page` (window points) with `look` (and shows or
 	/// hides it); goes out with the window's next commit.
-	pub fn place(&mut self, shared: &Shared, page: Rect, look: Option<&WebViewLook>, visible: bool) {
+	pub fn place(&mut self, page: Rect, look: Option<&WebViewLook>, visible: bool) {
 		self.page = page;
 		if let Some(look) = look {
 			self.look.clone_from(look);
 		}
 		self.visible = visible;
 		self.sync();
-		self.layout(shared);
-		self.commit(shared, false);
+		let wl = Rc::clone(&self.wl);
+		self.layout(&wl);
+		self.commit(&wl, false);
 	}
 
 	/// Holds the container's changes for the window's next commit.
@@ -354,7 +363,7 @@ impl Presenter {
 	}
 
 	/// Recomputes the rectangles and makes or drops strips to match.
-	fn layout(&mut self, shared: &Shared) {
+	fn layout(&mut self, wl: &Conn) {
 		let mut rects = region(self.page, &self.look, true);
 		if rects.len() > MAX_STRIPS {
 			rects = region(self.page, &self.look, false);
@@ -369,14 +378,14 @@ impl Presenter {
 		}
 		let container = self.strips[0].surface.clone();
 		while self.strips.len() < wanted {
-			let strip = self.strip(shared, &container, self.strips.len());
+			let strip = self.strip(wl, &container, self.strips.len());
 			self.strips.push(strip);
 		}
 	}
 
 	/// Commits every strip: the frame's crops when `fresh` (a new frame,
 	/// with a frame callback), else only geometry; the container last.
-	fn commit(&mut self, shared: &Shared, fresh: bool) {
+	fn commit(&mut self, wl: &Conn, fresh: bool) {
 		let showing = self.showing();
 		let buffer = self.buffer();
 		let (bw, bh) = self.frame_size().unwrap_or((1, 1));
@@ -418,7 +427,7 @@ impl Presenter {
 					if input {
 						surface.set_input_region(None);
 					} else {
-						let region: WlRegion = shared.globals.compositor.create_region(&shared.qh, ());
+						let region: WlRegion = wl.globals.compositor.create_region(&wl.qh, ());
 						surface.set_input_region(Some(&region));
 						region.destroy();
 					}
@@ -430,7 +439,7 @@ impl Presenter {
 				_ => surface.attach(None, 0, 0),
 			}
 			if i == 0 && fresh && showing {
-				surface.frame(&shared.qh, WebFrame { window: self.window, view: self.view });
+				surface.frame(&wl.qh, WebFrame { window: self.window, view: self.view });
 				self.callback = Some(now());
 			} else if i == 0 && fresh {
 				// A hidden page that still runs (a driven one) draws on at
@@ -480,32 +489,12 @@ impl Presenter {
 	/// has the aspect waited for.
 	fn grabbed(&mut self, frame: &Frame<'_>, aspect: f64) -> Effects {
 		let mut effects = Effects { frame_done: true, ..Effects::default() };
-		let fits =
-			|width: u32, height: u32| (f64::from(width) - aspect * f64::from(height)).abs() <= 2.0;
-		let still = match frame {
-			Frame::Shm(shm) => fits(shm.width, shm.height).then(|| {
-				let mut rgba = Vec::with_capacity(shm.width as usize * shm.height as usize * 4);
-				let opaque = shm.format == wl_shm::Format::Xrgb8888;
-				for row in shm
-					.data
-					.chunks(shm.stride as usize)
-					.take(shm.height as usize)
-				{
-					for px in row[..shm.width as usize * 4].as_chunks::<4>().0 {
-						rgba.extend_from_slice(&[px[2], px[1], px[0], if opaque { 255 } else { px[3] }]);
-					}
-				}
-				WebViewSnapshot { width: shm.width, height: shm.height, rgba }
-			}),
-			Frame::Dmabuf(dmabuf) => {
-				if !self.dmabufs.contains_key(&dmabuf.key) || self.shown != Shown::Dmabuf(dmabuf.key) {
-					effects.release.push(dmabuf.key);
-				}
-				fits(dmabuf.width, dmabuf.height)
-					.then(|| egl::read_back(dmabuf))
-					.flatten()
-			},
-		};
+		if let Frame::Dmabuf(dmabuf) = frame
+			&& (!self.dmabufs.contains_key(&dmabuf.key) || self.shown != Shown::Dmabuf(dmabuf.key))
+		{
+			effects.release.push(dmabuf.key);
+		}
+		let still = still(frame, aspect);
 		if still.is_some() {
 			self.grab = None;
 			effects.grabbed = still;
@@ -514,27 +503,28 @@ impl Presenter {
 	}
 
 	/// Shows a new frame of the page.
-	pub fn frame(&mut self, shared: &Shared, frame: Frame<'_>) -> Effects {
-		let _span = tracing::trace_span!("web_present").entered();
+	pub fn frame(&mut self, frame: Frame<'_>) -> Effects {
+		let wl = Rc::clone(&self.wl);
+		let wl = &*wl;
 		if let Some(aspect) = self.grab {
 			return self.grabbed(&frame, aspect);
 		}
 		let mut effects = Effects::default();
 		match frame {
 			Frame::Shm(shm) => {
-				if !self.copy(shared, &shm) {
+				if !self.copy(wl, &shm) {
 					effects.frame_done = true;
 					return effects;
 				}
 			},
 			Frame::Dmabuf(dmabuf) => {
 				let key = dmabuf.key;
-				let fallback = self.read_back || shared.globals.dmabuf.is_none();
+				let fallback = self.read_back || wl.globals.dmabuf.is_none();
 				if fallback {
 					let pixels = egl::read_back(&dmabuf);
 					effects.release.push(key);
 					match pixels {
-						Some(shm) if self.copy_rgba(shared, &shm) => {},
+						Some(shm) if self.copy_rgba(wl, &shm) => {},
 						_ => {
 							effects.frame_done = true;
 							return effects;
@@ -549,7 +539,7 @@ impl Presenter {
 						},
 						Some(host) => host.frame = dmabuf,
 						None => {
-							self.import(shared, dmabuf);
+							self.import(wl, dmabuf);
 						},
 					}
 					if self.dmabufs.get(&key).is_some_and(|d| d.buffer.is_none()) {
@@ -563,7 +553,7 @@ impl Presenter {
 			},
 		}
 		self.desync();
-		self.commit(shared, true);
+		self.commit(wl, true);
 		effects
 	}
 
@@ -584,8 +574,8 @@ impl Presenter {
 	}
 
 	/// Asks the compositor for a buffer of `dmabuf`.
-	fn import(&mut self, shared: &Shared, dmabuf: Dmabuf) {
-		let Some(manager) = &shared.globals.dmabuf else {
+	fn import(&mut self, wl: &Conn, dmabuf: Dmabuf) {
+		let Some(manager) = &wl.globals.dmabuf else {
 			return;
 		};
 		let data: BufferData = OnceLock::new();
@@ -594,7 +584,7 @@ impl Presenter {
 			view:   self.view,
 			slot:   Slot::Dmabuf(dmabuf.key),
 		});
-		let params = manager.create_params(&shared.qh, data);
+		let params = manager.create_params(&wl.qh, data);
 		for (i, plane) in dmabuf.planes.iter().enumerate() {
 			// SAFETY: the engine keeps the plane's descriptor open while its
 			// buffer lives; the request duplicates it as it is sent.
@@ -625,8 +615,10 @@ impl Presenter {
 
 	/// The compositor created (`Some`) or refused GPU buffer `key`'s
 	/// buffer; a frame waiting for it shows now (refused: read back).
-	pub fn imported(&mut self, shared: &Shared, key: usize, buffer: Option<WlBuffer>) -> Effects {
+	pub fn imported(&mut self, key: usize, buffer: Option<WlBuffer>) -> Effects {
 		let mut effects = Effects::default();
+		let wl = Rc::clone(&self.wl);
+		let wl = &*wl;
 		let Some(host) = self.dmabufs.get_mut(&key) else {
 			if let Some(buffer) = buffer {
 				buffer.destroy();
@@ -649,7 +641,7 @@ impl Presenter {
 					.and_then(|d| egl::read_back(&d.frame));
 				effects.release.push(key);
 				match pixels {
-					Some(shm) if self.copy_rgba(shared, &shm) => {},
+					Some(shm) if self.copy_rgba(wl, &shm) => {},
 					_ => {
 						effects.frame_done = true;
 						return effects;
@@ -659,7 +651,7 @@ impl Presenter {
 				self.show_dmabuf(key, &mut effects);
 			}
 			self.desync();
-			self.commit(shared, true);
+			self.commit(wl, true);
 		}
 		effects
 	}
@@ -723,7 +715,7 @@ impl Presenter {
 	}
 
 	/// A free shared-memory slot of `width` × `height`, made if needed.
-	fn slot(&mut self, shared: &Shared, width: u32, height: u32) -> Option<usize> {
+	fn slot(&mut self, wl: &Conn, width: u32, height: u32) -> Option<usize> {
 		if self
 			.shm
 			.iter()
@@ -750,13 +742,13 @@ impl Presenter {
 			return Some(free);
 		}
 		let empty = (0..SHM_SLOTS).find(|&i| self.shm[i].is_none())?;
-		self.shm[empty] = Some(self.make_slot(shared, empty, width, height)?);
+		self.shm[empty] = Some(self.make_slot(wl, empty, width, height)?);
 		Some(empty)
 	}
 
 	/// A shared-memory buffer of `width` × `height` for slot `index`.
-	fn make_slot(&self, shared: &Shared, index: usize, width: u32, height: u32) -> Option<ShmSlot> {
-		let Some(shm) = shared.globals.shm.as_ref() else {
+	fn make_slot(&self, wl: &Conn, index: usize, width: u32, height: u32) -> Option<ShmSlot> {
+		let Some(shm) = wl.globals.shm.as_ref() else {
 			slot_failed("the compositor has no wl_shm", "");
 			return None;
 		};
@@ -793,7 +785,7 @@ impl Presenter {
 			slot_failed("mmap failed", std::io::Error::last_os_error());
 			return None;
 		}
-		let pool = shm.create_pool(file.as_fd(), len as i32, &shared.qh, ());
+		let pool = shm.create_pool(file.as_fd(), len as i32, &wl.qh, ());
 		let data: BufferData = OnceLock::new();
 		let _ = data.set(WebBuffer {
 			window: self.window,
@@ -806,7 +798,7 @@ impl Presenter {
 			height as i32,
 			stride as i32,
 			wl_shm::Format::Argb8888,
-			&shared.qh,
+			&wl.qh,
 			data,
 		);
 		pool.destroy();
@@ -815,13 +807,13 @@ impl Presenter {
 
 	/// Copies `frame` into a free slot and makes it the one shown; `false`
 	/// when no slot is free.
-	fn copy(&mut self, shared: &Shared, frame: &Shm<'_>) -> bool {
-		let Some(index) = self.slot(shared, frame.width, frame.height) else {
+	fn copy(&mut self, wl: &Conn, frame: &Shm<'_>) -> bool {
+		let Some(index) = self.slot(wl, frame.width, frame.height) else {
 			return false;
 		};
 		let slot = self.shm[index].as_mut().expect("just found");
 		let row = frame.width as usize * 4;
-		let opaque = frame.format == wl_shm::Format::Xrgb8888;
+		let opaque = frame.format == Format::Xrgb8888;
 		for y in 0..frame.height as usize {
 			let from = &frame.data[y * frame.stride as usize..][..row];
 			// SAFETY: the slot holds `height` rows of `row` bytes.
@@ -840,8 +832,8 @@ impl Presenter {
 
 	/// Copies premultiplied RGBA (a GPU frame read back) into a free slot
 	/// and makes it the one shown.
-	fn copy_rgba(&mut self, shared: &Shared, frame: &WebViewSnapshot) -> bool {
-		let Some(index) = self.slot(shared, frame.width, frame.height) else {
+	fn copy_rgba(&mut self, wl: &Conn, frame: &WebViewSnapshot) -> bool {
+		let Some(index) = self.slot(wl, frame.width, frame.height) else {
 			return false;
 		};
 		let slot = self.shm[index].as_mut().expect("just found");
@@ -896,175 +888,5 @@ impl Presenter {
 			release.push(key);
 		}
 		release
-	}
-}
-
-/// Logs the first failure to make a frame buffer (they repeat per frame
-/// while the cause lasts).
-fn slot_failed(what: &'static str, error: impl std::fmt::Display) {
-	static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-	if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-		tracing::warn!(%error, "{what} (further failures are not logged)");
-	}
-}
-
-/// The visible part of a page at `page` (window points) with `look`, as
-/// rectangles `[x0, y0, x1, y1]` in whole window points (the page rounded
-/// to them): within the clip, less the rounded corners and holes (`round`:
-/// their radii cut as point steps, else square), largest first.
-pub fn region(page: Rect, look: &WebViewLook, round: bool) -> Vec<[i32; 4]> {
-	let whole = |r: Rect| -> [i32; 4] {
-		[
-			r.x.round() as i32,
-			r.y.round() as i32,
-			(r.x + r.width.max(0.0)).round() as i32,
-			(r.y + r.height.max(0.0)).round() as i32,
-		]
-	};
-	let mut bounds = whole(page);
-	if let Some(clip) = look.clip {
-		let c = whole(clip);
-		bounds = [bounds[0].max(c[0]), bounds[1].max(c[1]), bounds[2].min(c[2]), bounds[3].min(c[3])];
-	}
-	if bounds[2] <= bounds[0] || bounds[3] <= bounds[1] {
-		return Vec::new();
-	}
-	let zoom = if look.zoom > 0.0 { look.zoom } else { 1.0 };
-	let radius = if round {
-		look.radius.map(|r| r * zoom)
-	} else {
-		[0.0; 4]
-	};
-	let mut rects: Vec<[i32; 4]> = rounded(whole(page), radius)
-		.into_iter()
-		.filter_map(|r| intersect(r, bounds))
-		.collect();
-	for hole in &look.holes {
-		let WebViewHole { rect, radius } = *hole;
-		let cut = rounded(whole(rect), if round { radius } else { [0.0; 4] });
-		for c in cut {
-			rects = rects.into_iter().flat_map(|r| subtract(r, c)).collect();
-		}
-	}
-	rects.sort_by_key(|r| std::cmp::Reverse(i64::from(r[2] - r[0]) * i64::from(r[3] - r[1])));
-	rects
-}
-
-/// `r` with corner radii `radius` (top-left, top-right, bottom-right,
-/// bottom-left, points) as horizontal bands, each row of a corner inset by
-/// where the arc crosses its middle.
-fn rounded(r: [i32; 4], radius: [f64; 4]) -> Vec<[i32; 4]> {
-	let (w, h) = (r[2] - r[0], r[3] - r[1]);
-	if w <= 0 || h <= 0 {
-		return Vec::new();
-	}
-	let fit = f64::from(w.min(h)) / 2.0;
-	let [tl, tr, br, bl] = radius.map(|v| v.clamp(0.0, fit));
-	let inset = |radius: f64, from_edge: f64| -> i32 {
-		if from_edge >= radius {
-			return 0;
-		}
-		let d = radius - from_edge;
-		(radius - (radius * radius - d * d).max(0.0).sqrt()).round() as i32
-	};
-	let mut bands: Vec<[i32; 4]> = Vec::new();
-	for y in r[1]..r[3] {
-		let top = f64::from(y - r[1]) + 0.5;
-		let bottom = f64::from(r[3] - y) - 0.5;
-		let left = inset(tl, top).max(inset(bl, bottom));
-		let right = inset(tr, top).max(inset(br, bottom));
-		let band = [r[0] + left, y, r[2] - right, y + 1];
-		match bands.last_mut() {
-			Some(last) if last[0] == band[0] && last[2] == band[2] && last[3] == y => last[3] = y + 1,
-			_ => bands.push(band),
-		}
-	}
-	bands.retain(|b| b[2] > b[0]);
-	bands
-}
-
-/// The overlap of `a` and `b`, if any.
-fn intersect(a: [i32; 4], b: [i32; 4]) -> Option<[i32; 4]> {
-	let r = [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
-	(r[2] > r[0] && r[3] > r[1]).then_some(r)
-}
-
-/// `a` less `b`: up to four rectangles (above, below, left, right).
-fn subtract(a: [i32; 4], b: [i32; 4]) -> Vec<[i32; 4]> {
-	let Some(i) = intersect(a, b) else {
-		return vec![a];
-	};
-	let mut out = Vec::with_capacity(4);
-	if i[1] > a[1] {
-		out.push([a[0], a[1], a[2], i[1]]);
-	}
-	if i[3] < a[3] {
-		out.push([a[0], i[3], a[2], a[3]]);
-	}
-	if i[0] > a[0] {
-		out.push([a[0], i[1], i[0], i[3]]);
-	}
-	if i[2] < a[2] {
-		out.push([i[2], i[1], a[2], i[3]]);
-	}
-	out
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	/// The area `rects` cover (they never overlap).
-	fn area(rects: &[[i32; 4]]) -> i64 {
-		rects
-			.iter()
-			.map(|r| i64::from(r[2] - r[0]) * i64::from(r[3] - r[1]))
-			.sum()
-	}
-
-	/// Whether point `(x, y)` (a pixel's top-left) is covered.
-	fn covers(rects: &[[i32; 4]], x: i32, y: i32) -> bool {
-		rects
-			.iter()
-			.any(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])
-	}
-
-	#[test]
-	fn a_clipped_page_with_a_hole_shows_only_what_is_left() {
-		let page = Rect { x: 10.0, y: 20.0, width: 100.0, height: 50.0 };
-		let look = WebViewLook {
-			clip: Some(Rect { x: 0.0, y: 30.0, width: 500.0, height: 500.0 }),
-			holes: vec![WebViewHole {
-				rect:   Rect { x: 50.0, y: 40.0, width: 20.0, height: 10.0 },
-				radius: [0.0; 4],
-			}],
-			..WebViewLook::default()
-		};
-		let rects = region(page, &look, true);
-		assert_eq!(area(&rects), 100 * 40 - 20 * 10);
-		assert!(!covers(&rects, 10, 25), "above the clip");
-		assert!(!covers(&rects, 55, 45), "inside the hole");
-		assert!(covers(&rects, 49, 45) && covers(&rects, 70, 45));
-	}
-
-	#[test]
-	fn rounded_corners_cut_only_the_corners() {
-		let page = Rect { x: 0.0, y: 0.0, width: 40.0, height: 40.0 };
-		let look = WebViewLook { radius: [8.0, 0.0, 0.0, 8.0], ..WebViewLook::default() };
-		let rects = region(page, &look, true);
-		assert!(!covers(&rects, 0, 0) && !covers(&rects, 0, 39), "rounded corners");
-		assert!(covers(&rects, 39, 0) && covers(&rects, 39, 39), "square corners");
-		assert!(covers(&rects, 0, 20) && covers(&rects, 8, 0), "edges past the arcs");
-		assert!(rects.len() < 20);
-	}
-
-	#[test]
-	fn a_page_clipped_away_shows_nothing() {
-		let page = Rect { x: 0.0, y: 0.0, width: 40.0, height: 40.0 };
-		let look = WebViewLook {
-			clip: Some(Rect { x: 100.0, y: 0.0, width: 10.0, height: 10.0 }),
-			..WebViewLook::default()
-		};
-		assert!(region(page, &look, true).is_empty());
 	}
 }

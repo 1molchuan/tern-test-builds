@@ -1,14 +1,17 @@
 //! WebKitGTK 4.1 (GTK 3), for systems without WPE WebKit: each page is a
-//! `WebKitWebView` in a `GtkOffscreenWindow`, which GTK paints into an
-//! image surface instead of a window. The window's `damage-event` says the
-//! page drew; the surface's pixels go to the presenter as shared-memory
-//! frames, one per acknowledged frame. Input is synthesized as `GdkEvent`s
-//! and dispatched through `gtk_main_do_event`, as if GDK had read them.
+//! `WebKitWebView` in a `GtkOffscreenWindow`, which GTK paints into a
+//! surface instead of a window. The window's `damage-event` says the page
+//! drew; the surface's pixels go to the presenter as shared-memory frames,
+//! one per acknowledged frame. Input is synthesized as `GdkEvent`s and
+//! dispatched through `gtk_main_do_event`, as if GDK had read them.
 //!
-//! GDK opens its own Wayland connection (restricted to Wayland: the host is
-//! a Wayland client, and only there is the offscreen surface known to be an
-//! image surface); its source runs in the default main context the host's
-//! loop drives, and the offscreen windows never map a surface on it.
+//! GDK opens its own connection to the host's display server (restricted
+//! to its backend: Wayland or X11); its source runs in the default main
+//! context the host's loop drives, and the offscreen windows never map a
+//! surface on it. On Wayland the offscreen surface is an image surface,
+//! read in place; on X11 it is a pixmap on the server (an Xlib surface),
+//! painted into an image surface of the page's own (one read of the
+//! pixmap per frame).
 //! Accelerated compositing is off: an offscreen window has no GL context,
 //! and WebKit's DMA-BUF renderer aborts the process when it cannot make one
 //! (NVIDIA on Wayland), so pages paint with cairo and WebGL is unavailable.
@@ -25,11 +28,9 @@ use std::{
 	path::Path,
 };
 
-use wayland_client::protocol::wl_shm;
-
 use super::{
 	dl::{Library, api},
-	engine::{Buttons, Frame, Input, Shm, Sink, TouchPhase, profile_dirs},
+	engine::{Buttons, Display, Format, Frame, Input, Shm, Sink, TouchPhase, profile_dirs},
 	glib::{self, AsyncReady, GError, Glib},
 	webkit::{self, Report, View},
 };
@@ -67,6 +68,15 @@ api! {
 		fn cairo_image_surface_get_width(*mut c_void) -> c_int;
 		fn cairo_image_surface_get_height(*mut c_void) -> c_int;
 		fn cairo_image_surface_get_stride(*mut c_void) -> c_int;
+		fn cairo_image_surface_create(c_int, c_int, c_int) -> *mut c_void;
+		fn cairo_surface_get_device_scale(*mut c_void, *mut f64, *mut f64);
+		fn cairo_surface_set_device_scale(*mut c_void, f64, f64);
+		fn cairo_create(*mut c_void) -> *mut c_void;
+		fn cairo_destroy(*mut c_void);
+		fn cairo_clip_extents(*mut c_void, *mut f64, *mut f64, *mut f64, *mut f64);
+		fn cairo_set_source_surface(*mut c_void, *mut c_void, f64, f64);
+		fn cairo_set_operator(*mut c_void, c_int);
+		fn cairo_paint(*mut c_void);
 		fn webkit_website_data_manager_get_type() -> usize;
 		fn webkit_web_context_new_with_website_data_manager(*mut c_void) -> *mut c_void;
 		fn webkit_web_view_new_with_context(*mut c_void) -> *mut c_void;
@@ -168,6 +178,8 @@ const SURFACE_IMAGE: c_int = 0;
 const FORMAT_ARGB32: c_int = 0;
 /// `CAIRO_FORMAT_RGB24`.
 const FORMAT_RGB24: c_int = 1;
+/// `CAIRO_OPERATOR_SOURCE`.
+const OPERATOR_SOURCE: c_int = 1;
 
 /// `GdkEventMotion` (`gdk_event_new` zeroes what is not set).
 #[repr(C)]
@@ -342,9 +354,10 @@ pub struct Engine {
 }
 
 impl Engine {
-	/// Loads WebKitGTK 4.1 and starts GTK on GDK's own Wayland connection;
-	/// fails when the library is missing or the display does not open.
-	pub fn load() -> Result<Self, String> {
+	/// Loads WebKitGTK 4.1 and starts GTK on GDK's own connection to
+	/// `display`'s server; fails when the library is missing or the display
+	/// does not open.
+	pub fn load(display: Display) -> Result<Self, String> {
 		let lib =
 			Library::open(&[c"libwebkit2gtk-4.1.so.0"]).ok_or("libwebkit2gtk-4.1.so.0 not found")?;
 		let gtk = Gtk::load(lib)?;
@@ -362,16 +375,20 @@ impl Engine {
 			)
 		};
 		let glib = Glib::load(lib)?;
+		let (backend, server) = match display {
+			Display::Wayland(_) => (c"wayland", "Wayland"),
+			Display::X11 { .. } => (c"x11", "X"),
+		};
 		// SAFETY: once per process on the main thread, before anything else
 		// of GTK; the host's C locale stays as it is; null arguments are
 		// allowed.
 		let started = unsafe {
-			(gtk.gdk_set_allowed_backends)(c"wayland".as_ptr());
+			(gtk.gdk_set_allowed_backends)(backend.as_ptr());
 			(gtk.gtk_disable_setlocale)();
 			(gtk.gtk_init_check)(std::ptr::null_mut(), std::ptr::null_mut()) != 0
 		};
 		if !started {
-			return Err(String::from("GTK cannot open the Wayland display"));
+			return Err(format!("GTK cannot open the {server} display"));
 		}
 		tracing::debug!("WebKitGTK loaded");
 		Ok(Self {
@@ -613,6 +630,7 @@ impl Engine {
 			visible: Cell::new(true),
 			dirty: Cell::new(false),
 			ready: Cell::new(true),
+			image: Cell::new(std::ptr::null_mut()),
 		});
 		let window = Window { engine: self, raw: window, state: (&raw const *state).cast_mut() };
 		// SAFETY: a live window; the handler matches `damage-event` and
@@ -660,9 +678,70 @@ struct State {
 	dirty:   Cell<bool>,
 	/// The presenter showed the last frame delivered (or none was).
 	ready:   Cell<bool>,
+	/// The image surface a surface that is no image is painted into (X11),
+	/// once there was one.
+	image:   Cell<*mut c_void>,
+}
+
+impl Drop for State {
+	fn drop(&mut self) {
+		let image = self.image.replace(std::ptr::null_mut());
+		if !image.is_null() {
+			// SAFETY: the image surface `readable` made, destroyed once.
+			unsafe { (self.gtk.cairo_surface_destroy)(image) };
+		}
+	}
 }
 
 impl State {
+	/// `surface` itself when it is an image surface (Wayland), else (an
+	/// Xlib pixmap, X11) the page's image surface with its pixels painted
+	/// in, made or remade at its size; `None` when it has none.
+	///
+	/// # Safety
+	/// `surface` is a live cairo surface.
+	unsafe fn readable(&self, surface: *mut c_void) -> Option<*mut c_void> {
+		let gtk = self.gtk;
+		// SAFETY: per the caller; the contexts made here are destroyed here,
+		// the image surface is the state's own.
+		unsafe {
+			if (gtk.cairo_surface_get_type)(surface) == SURFACE_IMAGE {
+				return Some(surface);
+			}
+			let (mut sx, mut sy) = (1.0, 1.0);
+			(gtk.cairo_surface_get_device_scale)(surface, &raw mut sx, &raw mut sy);
+			let (mut x0, mut y0, mut x1, mut y1) = (0.0, 0.0, 0.0, 0.0);
+			let cr = (gtk.cairo_create)(surface);
+			(gtk.cairo_clip_extents)(cr, &raw mut x0, &raw mut y0, &raw mut x1, &raw mut y1);
+			(gtk.cairo_destroy)(cr);
+			#[allow(clippy::cast_possible_truncation, reason = "whole device px of a surface")]
+			let (width, height) = (((x1 - x0) * sx).round() as c_int, ((y1 - y0) * sy).round() as c_int);
+			if width <= 0 || height <= 0 {
+				return None;
+			}
+			let mut image = self.image.get();
+			if !image.is_null()
+				&& ((gtk.cairo_image_surface_get_width)(image) != width
+					|| (gtk.cairo_image_surface_get_height)(image) != height)
+			{
+				(gtk.cairo_surface_destroy)(image);
+				image = std::ptr::null_mut();
+				self.image.set(image);
+			}
+			if image.is_null() {
+				image = (gtk.cairo_image_surface_create)(FORMAT_ARGB32, width, height);
+				self.image.set(image);
+			}
+			(gtk.cairo_surface_set_device_scale)(image, sx, sy);
+			let cr = (gtk.cairo_create)(image);
+			(gtk.cairo_set_source_surface)(cr, surface, -x0, -y0);
+			(gtk.cairo_set_operator)(cr, OPERATOR_SOURCE);
+			(gtk.cairo_paint)(cr);
+			(gtk.cairo_destroy)(cr);
+			Some(image)
+		}
+	}
+
 	/// The page drew: delivers it now if the presenter is ready.
 	fn damaged(&self) {
 		self.dirty.set(true);
@@ -682,12 +761,15 @@ impl State {
 		// is flushed before its pixels are read, all on this thread.
 		unsafe {
 			let surface = (gtk.gtk_offscreen_window_get_surface)(self.window);
-			if surface.is_null() || (gtk.cairo_surface_get_type)(surface) != SURFACE_IMAGE {
+			if surface.is_null() {
 				return;
 			}
+			let Some(surface) = self.readable(surface) else {
+				return;
+			};
 			let format = match (gtk.cairo_image_surface_get_format)(surface) {
-				FORMAT_ARGB32 => wl_shm::Format::Argb8888,
-				FORMAT_RGB24 => wl_shm::Format::Xrgb8888,
+				FORMAT_ARGB32 => Format::Argb8888,
+				FORMAT_RGB24 => Format::Xrgb8888,
 				_ => return,
 			};
 			(gtk.cairo_surface_flush)(surface);

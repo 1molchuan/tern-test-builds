@@ -1,8 +1,14 @@
-//! Web views ([`crate::WebViewId`]) on Wayland: pages of an engine loaded
+//! Web views ([`crate::WebViewId`]): pages of an engine loaded
 //! at run time ([`engine`]: WPE WebKit, else WebKitGTK 4.1), drawn on
-//! subsurfaces of the window ([`present`]), placed, cut and stacked as the
-//! app asks, taking input from the seat while the pointer is over them or
-//! they have focus.
+//! subsurfaces of the window (Wayland) or a child window of it (X11)
+//! ([`present`]), placed, cut and stacked as the app asks, taking input
+//! from the seat while the pointer is over them or they have focus.
+//!
+//! On Wayland the compositor says which surface the pointer or a finger is
+//! on (a page's or the app's). On X11 the pages' windows take no input:
+//! the window gets every event and routes it by where the pages show
+//! ([`WebViews::pointer_at`], [`WebViews::touch_down_at`]), crossing between
+//! the app and a page as the compositor's enters and leaves would.
 //!
 //! Focus works as on the other hosts: a click into a page, or
 //! [`Host::focus_webview`](crate::Host::focus_webview), gives it the
@@ -40,14 +46,17 @@ use std::{
 	rc::{Rc, Weak},
 };
 
-use engine::{Buttons, Caps, Engine, Input, Page, Sink, TouchPhase};
+use engine::{Buttons, Caps, Display, Engine, Input, Page, Sink, TouchPhase};
 use present::Presenter;
 pub use present::{BufferData, Slot, WebFrame, WebSurface};
 use wayland_client::{Proxy, protocol::wl_buffer::WlBuffer};
 
-use super::{shared::Shared, window::Win};
+use super::{
+	shared::{Shared, Touch},
+	window::Win,
+};
 use crate::{
-	Event, MouseButton, Point, Rect, WebAnswer, WebCall, WebNav, WebViewEvent, WebViewId,
+	Cursor, Event, MouseButton, Point, Rect, WebAnswer, WebCall, WebNav, WebViewEvent, WebViewId,
 	WebViewLook, WebViewSnapshot,
 	conventions::{Held, MultiClick, Press},
 	linux::now,
@@ -188,10 +197,37 @@ impl WebViews {
 	pub fn create(&self, win: &Win, url: &str, rect: Rect, profile: Option<&str>) -> WebViewId {
 		let id = WebViewId::next();
 		let shared = &win.shared;
-		let Some(presenter) = Presenter::new(shared, &win.surface, win.id, id) else {
-			let why = "the compositor lacks subsurfaces or wp_viewporter";
-			self.report(id, WebViewEvent::Failed(String::from(why)));
-			return id;
+		let made = match (win.wayland(), win.x11()) {
+			(Some(toplevel), _) => {
+				let wl = &toplevel.wl;
+				let caps = Caps {
+					display: Display::Wayland(wl.connection.backend().display_ptr().cast()),
+					dmabuf:  wl.globals.dmabuf.is_some(),
+				};
+				Presenter::wayland(wl, &toplevel.surface, win.id, id)
+					.map(|presenter| (presenter, caps))
+					.ok_or_else(|| String::from("the compositor lacks subsurfaces or wp_viewporter"))
+			},
+			(None, Some(toplevel)) => {
+				let x = &toplevel.x;
+				let caps = Caps {
+					display: Display::X11 {
+						connection: x11rb::xcb_ffi::XCBConnection::get_raw_xcb_connection(x.xcb),
+						screen:     i32::try_from(x.screen).unwrap_or(0),
+					},
+					dmabuf:  true,
+				};
+				Presenter::x11(x, toplevel.window, id).map(|presenter| (presenter, caps))
+			},
+			(None, None) => Err(String::from("the window has no display server")),
+		};
+		let (presenter, caps) = match made {
+			Ok(made) => made,
+			Err(why) => {
+				tracing::warn!(error = %why, "cannot show a web view");
+				self.report(id, WebViewEvent::Failed(why));
+				return id;
+			},
 		};
 		let web = Rc::new(Web {
 			id,
@@ -204,10 +240,6 @@ impl WebViews {
 			grabbing: RefCell::new(None),
 		});
 		self.views.borrow_mut().push(Rc::clone(&web));
-		let caps = Caps {
-			display: shared.conn.backend().display_ptr().cast(),
-			dmabuf:  shared.globals.dmabuf.is_some(),
-		};
 		let engine = match Engine::get(caps) {
 			Ok(engine) => engine,
 			Err(why) => {
@@ -219,7 +251,7 @@ impl WebViews {
 		shared.glib.set(Some(engine.glib()));
 		let events = Rc::clone(&self.events);
 		let report = Box::new(move |event| events.borrow_mut().push((id, event)));
-		let page = match engine.page(profile, report, sink(&web, shared)) {
+		let page = match engine.page(profile, report, sink(&web)) {
 			Ok(page) => page,
 			Err(why) => {
 				tracing::warn!(error = %why, "cannot create a web page");
@@ -237,23 +269,25 @@ impl WebViews {
 	}
 
 	/// Moves web view `id` to `rect` (points) with `look`; shows with the
-	/// window's next commit.
+	/// window's next commit (Wayland) or at once (X11).
 	pub fn place(&self, win: &Win, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
 		let Some(web) = self.find(id) else {
 			return;
 		};
 		{
 			let mut present = web.present.borrow_mut();
-			present.place(&win.shared, rect, look, web.visible.get());
+			present.place(rect, look, web.visible.get());
 		}
 		relayout(win, &web);
 		win.commit_soon();
 	}
 
-	/// Lays every page out again for a new window scale.
+	/// Lays every page out again for a new window scale (and places the X11
+	/// windows anew: they are in pixels).
 	pub fn rescale(&self, win: &Win) {
 		let views = self.views.borrow().clone();
 		for web in views {
+			web.present.borrow_mut().rescaled();
 			relayout(win, &web);
 		}
 	}
@@ -270,7 +304,7 @@ impl WebViews {
 		{
 			let mut present = web.present.borrow_mut();
 			let (rect, look) = (present.page(), present.look().clone());
-			present.place(&win.shared, rect, Some(&look), visible);
+			present.place(rect, Some(&look), visible);
 		}
 		win.commit_soon();
 		// A driven page runs on hidden (its scripts wait for its animation
@@ -408,7 +442,8 @@ impl WebViews {
 	}
 
 	/// Stacks the views in `order`, back to front, above the ones it leaves
-	/// out; applies with the window's next commit.
+	/// out; applies with the window's next commit (Wayland) or at once
+	/// (X11).
 	pub fn order(&self, win: &Win, order: &[WebViewId]) {
 		win.commit_soon();
 		let mut views = self.views.borrow_mut();
@@ -420,10 +455,7 @@ impl WebViews {
 		let mut below: Option<Rc<Web>> = None;
 		for web in views.iter() {
 			if let Some(below) = &below {
-				let present = web.present.borrow();
-				present
-					.subsurface()
-					.place_above(below.present.borrow().container());
+				web.present.borrow().stack_above(&below.present.borrow());
 			}
 			below = Some(Rc::clone(web));
 		}
@@ -441,7 +473,8 @@ impl WebViews {
 	}
 
 	/// When the window must run the views next: now with reports waiting,
-	/// else when a frame callback counts as lost.
+	/// else when a page may draw again (a frame callback counts as lost on
+	/// Wayland, a refresh passed on X11).
 	pub fn due(&self) -> Option<f64> {
 		if !self.events.borrow().is_empty() {
 			return Some(0.0);
@@ -454,8 +487,9 @@ impl WebViews {
 			.reduce(f64::min)
 	}
 
-	/// Lets pages whose frame callback is lost draw on, then delivers what
-	/// they reported to `win`'s app.
+	/// Lets pages whose frame callback is lost (Wayland) or whose refresh
+	/// passed (X11) draw on, then delivers what they reported to `win`'s
+	/// app.
 	pub fn service(&self, win: &Win, now: f64) {
 		let views = self.views.borrow().clone();
 		for web in views {
@@ -475,37 +509,61 @@ impl WebViews {
 
 	// ------------------------------------------------------------ surfaces
 
-	/// The frame callback of web view `id` arrived.
+	/// The frame callback of web view `id` arrived (Wayland).
 	pub fn frame_done(&self, id: WebViewId) {
-		if let Some(web) = self.find(id)
-			&& web.present.borrow_mut().frame_done()
-		{
+		let Some(web) = self.find(id) else {
+			return;
+		};
+		let done = match &mut *web.present.borrow_mut() {
+			Presenter::Wayland(present) => present.frame_done(),
+			Presenter::X11(_) => false,
+		};
+		if done {
 			web.with_page(Page::frame_done);
 		}
 	}
 
-	/// The compositor let go of a buffer of web view `id`.
+	/// The compositor let go of a buffer of web view `id` (Wayland).
 	pub fn released(&self, id: WebViewId, slot: Slot) {
 		if let Some(web) = self.find(id) {
-			let effects = web.present.borrow_mut().released(slot);
+			let effects = match &mut *web.present.borrow_mut() {
+				Presenter::Wayland(present) => present.released(slot),
+				Presenter::X11(_) => return,
+			};
 			web.apply(effects);
 		}
 	}
 
 	/// The compositor created (`Some`) or refused the buffer of web view
-	/// `id`'s GPU buffer `key`.
-	pub fn imported(&self, shared: &Shared, id: WebViewId, key: usize, buffer: Option<WlBuffer>) {
-		match self.find(id) {
-			Some(web) => {
-				let effects = web.present.borrow_mut().imported(shared, key, buffer);
-				web.apply(effects);
-			},
-			None => {
-				if let Some(buffer) = buffer {
-					buffer.destroy();
-				}
-			},
+	/// `id`'s GPU buffer `key` (Wayland).
+	pub fn imported(&self, id: WebViewId, key: usize, buffer: Option<WlBuffer>) {
+		let web = self.find(id);
+		let effects = if let Some(Presenter::Wayland(present)) = web
+			.as_ref()
+			.map(|web| web.present.borrow_mut())
+			.as_deref_mut()
+		{
+			present.imported(key, buffer)
+		} else {
+			if let Some(buffer) = buffer {
+				buffer.destroy();
+			}
+			return;
+		};
+		if let Some(web) = web {
+			web.apply(effects);
 		}
+	}
+
+	/// The X11 presenter of the page in child window `window`, if one of
+	/// these views has it.
+	fn x11_window(&self, window: u32) -> Option<Rc<Web>> {
+		self
+			.views
+			.borrow()
+			.iter()
+			.find(|web| matches!(&*web.present.borrow(), Presenter::X11(p) if p.window() == window))
+			.cloned()
 	}
 
 	// ------------------------------------------------------------ input
@@ -513,6 +571,117 @@ impl WebViews {
 	/// Whether the pointer is over a page (its events are the views').
 	pub const fn pointing(&self) -> bool {
 		self.over.get().is_some()
+	}
+
+	/// Whether a mouse button pressed into a page is held (the press's
+	/// implicit grab keeps the pointer's events coming).
+	pub const fn pressed(&self) -> bool {
+		self.buttons.get() != 0
+	}
+
+	// ------------------------------------------- input by position (X11)
+
+	/// The frontmost web view taking the pointer at `pos` (window points):
+	/// showing there, interactive or taking the wheel.
+	fn view_at(&self, pos: Point) -> Option<WebViewId> {
+		self
+			.views
+			.borrow()
+			.iter()
+			.rev()
+			.find(|web| web.present.borrow().takes_input_at(pos))
+			.map(|web| web.id)
+	}
+
+	/// `pos` (window points) relative to web view `view`'s window, while it
+	/// shows.
+	fn local(&self, view: WebViewId, pos: Point) -> Option<Point> {
+		let (x, y) = self.find(view)?.present.borrow().strip_origin(0)?;
+		Some(Point { x: pos.x - x, y: pos.y - y })
+	}
+
+	/// The pointer came into `win` (`entered`) or moved within it to `pos`
+	/// (window points), where the pages' windows take no input (X11): it
+	/// crosses between the app and the frontmost page there as their
+	/// surfaces' enters and leaves would (not while a button is held: what
+	/// it was pressed on keeps it), then moves.
+	pub fn pointer_at(&self, win: &Win, pos: Point, entered: bool) {
+		if self.cross(win, pos, entered) {
+			return;
+		}
+		if let Some(local) = self.over.get().and_then(|over| self.local(over.view, pos)) {
+			self.pointer_motion(win, local);
+		} else {
+			win.pointer_motion(pos);
+		}
+	}
+
+	/// A mouse button (evdev `code`) went down or up at `pos` (window
+	/// points; see [`pointer_at`](Self::pointer_at)): to the page there, else
+	/// the app.
+	pub fn button_at(&self, win: &Win, pos: Point, code: u32, pressed: bool) {
+		self.cross(win, pos, false);
+		if self.pointing() {
+			self.pointer_button(win, code, pressed);
+		} else {
+			win.pointer_button(code, pressed);
+		}
+	}
+
+	/// Moves the pointer from what it is over to what takes it at `pos`
+	/// (from outside the window when `entered`); `true` when it did (the
+	/// enter carried the motion).
+	fn cross(&self, win: &Win, pos: Point, entered: bool) -> bool {
+		let target = self.view_at(pos);
+		let current = self.over.get().map(|over| over.view);
+		let held = self.pressed() || win.shared.seat.buttons.get() != 0;
+		if !entered && (current == target || held) {
+			return false;
+		}
+		if !entered {
+			match current {
+				Some(_) => self.pointer_leave(win),
+				None => win.pointer_leave(),
+			}
+		}
+		if let Some((view, local)) = target.and_then(|view| Some((view, self.local(view, pos)?))) {
+			self.pointer_enter(win, view, 0, local);
+		} else {
+			self.over.set(None);
+			win.pointer_enter(pos, false);
+		}
+		true
+	}
+
+	/// A finger touched down at `pos` (window points) where the pages'
+	/// windows take no input (X11): to the frontmost page taking input
+	/// there, which keeps the touch (`false`: none, the app's).
+	pub fn touch_down_at(&self, win: &Win, id: i32, pos: Point) -> bool {
+		let Some(view) = self.view_at(pos) else {
+			return false;
+		};
+		win.shared.seat.touches.borrow_mut().push(Touch {
+			id,
+			window: win.id,
+			pos,
+			primary: false,
+			web: Some((view, 0)),
+		});
+		self.touch_at(win, view, id, TouchPhase::Down, pos);
+		true
+	}
+
+	/// A finger of web view `view` touched down, moved or lifted at `pos`
+	/// (window points; see [`touch_down_at`](Self::touch_down_at)).
+	pub fn touch_at(&self, win: &Win, view: WebViewId, id: i32, phase: TouchPhase, pos: Point) {
+		let Some(web) = self.find(view) else {
+			return;
+		};
+		if phase == TouchPhase::Down {
+			self.focus_page(win, view);
+		}
+		let (x, y) = web.to_page(pos);
+		web.with_page(|page| page.input(&Input::Touch { id, phase, x, y }));
 	}
 
 	/// The web view of `over`, if it takes clicks, with the pointer's
@@ -540,10 +709,10 @@ impl WebViews {
 		self.over.set(Some(over));
 		match self.interactive(over) {
 			Some(_) => {
-				win.shared.cursors.apply(&win.shared, crate::Cursor::Arrow);
+				win.apply_cursor(Cursor::Arrow);
 				self.pointer_motion(win, local);
 			},
-			None => win.pointer_enter(pos, None),
+			None => win.pointer_enter(pos, false),
 		}
 	}
 
@@ -586,23 +755,20 @@ impl WebViews {
 
 	/// A mouse button (evdev `code`) went down or up over a page: a press
 	/// into it focuses it.
-	pub fn pointer_button(&self, win: &Win, serial: u32, code: u32, pressed: bool) {
+	pub fn pointer_button(&self, win: &Win, code: u32, pressed: bool) {
 		let Some(over) = self.over.get() else {
 			return;
 		};
 		let Some((web, (x, y))) = self.interactive(over) else {
-			win.pointer_button(serial, code, pressed);
+			win.pointer_button(code, pressed);
 			return;
 		};
 		let Some(&(_, button, bit)) = BUTTONS.iter().find(|(c, ..)| *c == code) else {
 			return;
 		};
-		let seat = &win.shared.seat;
-		let held = seat.held.get();
+		let held = win.shared.seat.held.get();
 		let mut clicks = 1;
 		if pressed {
-			seat.serial.set(serial);
-			seat.press_serial.set(serial);
 			self.buttons.set(self.buttons.get() | bit);
 			let press = Press::next(self.last_press.get(), now(), over.pos, button, MULTI_CLICK);
 			self.last_press.set(Some(press));
@@ -680,15 +846,14 @@ impl WebViews {
 
 /// Where `web`'s frames go: its presenter, then its page for what the
 /// presenter asks back.
-fn sink(web: &Rc<Web>, shared: &Rc<Shared>) -> Sink {
+fn sink(web: &Rc<Web>) -> Sink {
 	let (frames, gone): (Weak<Web>, Weak<Web>) = (Rc::downgrade(web), Rc::downgrade(web));
-	let shared: Weak<Shared> = Rc::downgrade(shared);
 	Sink {
 		frame: Box::new(move |frame| {
-			let (Some(web), Some(shared)) = (frames.upgrade(), shared.upgrade()) else {
+			let Some(web) = frames.upgrade() else {
 				return;
 			};
-			let effects = web.present.borrow_mut().frame(&shared, frame);
+			let effects = web.present.borrow_mut().frame(frame);
 			web.apply(effects);
 		}),
 		gone:  Box::new(move |key| {
@@ -732,6 +897,32 @@ fn close(web: &Web) {
 		}
 	});
 	drop(web.page.take());
+}
+
+/// X11: the server exposed child window `window` of a page: its frame goes
+/// in again.
+pub fn exposed(shared: &Shared, window: u32) {
+	for win in shared.all_windows() {
+		if let Some(web) = win.webviews.x11_window(window) {
+			if let Presenter::X11(present) = &mut *web.present.borrow_mut() {
+				present.exposed();
+			}
+			return;
+		}
+	}
+}
+
+/// X11: the server finished reading shared-memory segment `seg` put into
+/// child window `window` of a page.
+pub fn put_done(shared: &Shared, window: u32, seg: u32) {
+	for win in shared.all_windows() {
+		if let Some(web) = win.webviews.x11_window(window) {
+			if let Presenter::X11(present) = &mut *web.present.borrow_mut() {
+				present.completed(seg);
+			}
+			return;
+		}
+	}
 }
 
 /// The web surface `surface` belongs to, if it is one.

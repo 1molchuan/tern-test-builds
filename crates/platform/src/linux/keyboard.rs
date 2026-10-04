@@ -1,20 +1,22 @@
-//! The seat's keyboard through xkbcommon: the compositor's keymap, the
-//! modifier and layout state it reports, compose (dead key) sequences from
-//! the locale's table, and the translation of evdev key codes into
-//! [`Key`], `NSEvent.characters` and typed text.
+//! The seat's keyboard through xkbcommon: the keymap the compositor sends
+//! (Wayland) or the X server's XKB keyboard (through libxkbcommon-x11), the
+//! modifier and layout state the server reports, compose (dead key)
+//! sequences from the locale's table, and the translation of evdev key
+//! codes into [`Key`], `NSEvent.characters` and typed text.
 
 use std::{
-	ffi::{CStr, CString, c_char},
+	ffi::{CStr, CString, c_char, c_void},
 	fs::File,
 	os::{fd::OwnedFd, unix::fs::FileExt},
 	ptr::{self, NonNull},
 };
 
 use xkbcommon_dl::{
-	XkbCommon, XkbCommonCompose, keysyms, xkb_compose_compile_flags, xkb_compose_feed_result,
-	xkb_compose_state, xkb_compose_state_flags, xkb_compose_status, xkb_compose_table, xkb_context,
-	xkb_context_flags, xkb_keymap, xkb_keymap_compile_flags, xkb_keymap_format, xkb_keysym_t,
-	xkb_state, xkb_state_component, xkbcommon_compose_option, xkbcommon_option,
+	XkbCommon, XkbCommonCompose, keysyms, x11::xkbcommon_x11_option, xkb_compose_compile_flags,
+	xkb_compose_feed_result, xkb_compose_state, xkb_compose_state_flags, xkb_compose_status,
+	xkb_compose_table, xkb_context, xkb_context_flags, xkb_keymap, xkb_keymap_compile_flags,
+	xkb_keymap_format, xkb_keysym_t, xkb_state, xkb_state_component, xkbcommon_compose_option,
+	xkbcommon_option,
 };
 
 use crate::{Key, conventions, conventions::Held, input::vk, keycodes};
@@ -86,23 +88,13 @@ impl Keyboard {
 	/// NUL included). `None` without libxkbcommon or for a keymap it
 	/// rejects.
 	pub fn from_keymap(fd: OwnedFd, size: u32) -> Option<Self> {
-		let Some(lib) = xkbcommon_option() else {
-			tracing::warn!("cannot load libxkbcommon, the keyboard is unavailable");
-			return None;
-		};
 		let mut text = vec![0; size.checked_sub(1)? as usize];
 		if let Err(err) = File::from(fd).read_exact_at(&mut text, 0) {
 			tracing::warn!(error = %err, size, "cannot read the keymap");
 			return None;
 		}
 		let text = CString::new(text).ok()?;
-		// SAFETY: plain constructor.
-		let context =
-			NonNull::new(unsafe { (lib.xkb_context_new)(xkb_context_flags::XKB_CONTEXT_NO_FLAGS) });
-		let Some(context) = context else {
-			tracing::warn!("cannot create the xkb context");
-			return None;
-		};
+		let (lib, context) = context()?;
 		// SAFETY: `context` is live and `text` NUL-terminated.
 		let keymap = NonNull::new(unsafe {
 			(lib.xkb_keymap_new_from_string)(
@@ -119,8 +111,74 @@ impl Keyboard {
 			return None;
 		};
 		// SAFETY: `keymap` is live.
-		let Some(state) = NonNull::new(unsafe { (lib.xkb_state_new)(keymap.as_ptr()) }) else {
+		let state = unsafe { (lib.xkb_state_new)(keymap.as_ptr()) };
+		Self::assemble(lib, context, keymap, state)
+	}
+
+	/// The X server's keyboard `device` (XKB's core keyboard: its keymap and
+	/// current state) on the `xcb_connection_t` `connection`, whose XKB
+	/// extension this sets up. `None` without libxkbcommon(-x11) or XKB.
+	pub fn from_x11(connection: NonNull<c_void>) -> Option<Self> {
+		let Some(x11) = xkbcommon_x11_option() else {
+			tracing::warn!("cannot load libxkbcommon-x11, the keyboard is unavailable");
+			return None;
+		};
+		let conn = connection.as_ptr();
+		let (mut major, mut minor, mut event, mut error) = (0, 0, 0, 0);
+		// SAFETY: `conn` is a live connection; the outputs are writable.
+		let set_up = unsafe {
+			(x11.xkb_x11_setup_xkb_extension)(
+				conn,
+				xkbcommon_dl::x11::XKB_X11_MIN_MAJOR_XKB_VERSION,
+				xkbcommon_dl::x11::XKB_X11_MIN_MINOR_XKB_VERSION,
+				xkbcommon_dl::x11::xkb_x11_setup_xkb_extension_flags::XKB_X11_SETUP_XKB_EXTENSION_NO_FLAGS,
+				&mut major,
+				&mut minor,
+				&mut event,
+				&mut error,
+			)
+		};
+		if set_up == 0 {
+			tracing::warn!("the X server has no usable XKB extension");
+			return None;
+		}
+		// SAFETY: `conn` is live with XKB set up.
+		let device = unsafe { (x11.xkb_x11_get_core_keyboard_device_id)(conn) };
+		if device < 0 {
+			tracing::warn!("the X server has no core keyboard");
+			return None;
+		}
+		let (lib, context) = context()?;
+		// SAFETY: `context` and `conn` are live, `device` the core keyboard.
+		let keymap = NonNull::new(unsafe {
+			(x11.xkb_x11_keymap_new_from_device)(
+				context.as_ptr(),
+				conn,
+				device,
+				xkb_keymap_compile_flags::XKB_KEYMAP_COMPILE_NO_FLAGS,
+			)
+		});
+		let Some(keymap) = keymap else {
+			tracing::warn!(device, "cannot read the X server's keymap");
 			// SAFETY: created above, released once.
+			unsafe { (lib.xkb_context_unref)(context.as_ptr()) };
+			return None;
+		};
+		// SAFETY: `keymap` and `conn` are live.
+		let state = unsafe { (x11.xkb_x11_state_new_from_device)(keymap.as_ptr(), conn, device) };
+		Self::assemble(lib, context, keymap, state)
+	}
+
+	/// A keyboard of `keymap` in `state` (`None` when it is null, which
+	/// releases the rest).
+	fn assemble(
+		lib: &'static XkbCommon,
+		context: NonNull<xkb_context>,
+		keymap: NonNull<xkb_keymap>,
+		state: *mut xkb_state,
+	) -> Option<Self> {
+		let Some(state) = NonNull::new(state) else {
+			// SAFETY: created by the caller, released once.
 			unsafe {
 				(lib.xkb_keymap_unref)(keymap.as_ptr());
 				(lib.xkb_context_unref)(context.as_ptr());
@@ -131,8 +189,11 @@ impl Keyboard {
 		Some(Self { lib, context, keymap, state, compose })
 	}
 
-	/// Applies the compositor's modifier and layout state.
-	pub fn set_modifiers(&self, depressed: u32, latched: u32, locked: u32, group: u32) {
+	/// Applies the server's modifier state (depressed, latched and locked
+	/// modifiers) and layout state (depressed, latched and locked layouts).
+	pub fn set_modifiers(&self, mods: [u32; 3], layouts: [u32; 3]) {
+		let [depressed, latched, locked] = mods;
+		let [base, latched_layout, locked_layout] = layouts;
 		// SAFETY: `state` is live.
 		unsafe {
 			(self.lib.xkb_state_update_mask)(
@@ -140,9 +201,9 @@ impl Keyboard {
 				depressed,
 				latched,
 				locked,
-				0,
-				0,
-				group,
+				base,
+				latched_layout,
+				locked_layout,
 			);
 		}
 	}
@@ -340,6 +401,21 @@ impl Keyboard {
 		};
 		Some(spacing)
 	}
+}
+
+/// The xkbcommon library and a fresh context; `None` (logged) without them.
+fn context() -> Option<(&'static XkbCommon, NonNull<xkb_context>)> {
+	let Some(lib) = xkbcommon_option() else {
+		tracing::warn!("cannot load libxkbcommon, the keyboard is unavailable");
+		return None;
+	};
+	// SAFETY: plain constructor.
+	let context =
+		NonNull::new(unsafe { (lib.xkb_context_new)(xkb_context_flags::XKB_CONTEXT_NO_FLAGS) });
+	if context.is_none() {
+		tracing::warn!("cannot create the xkb context");
+	}
+	Some((lib, context?))
 }
 
 /// The locale's compose table and a fresh sequence state, if both load.

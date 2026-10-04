@@ -1,16 +1,14 @@
-//! [`Host`]: the app's handle to its Wayland window and host services;
-//! [`Window`] and [`Proxy`] handles.
+//! [`Host`]: the app's handle to its window (on a Wayland compositor or an
+//! X server) and host services; [`Window`] and [`Proxy`] handles.
 
-use std::{ffi::c_void, path::Path, ptr::NonNull, rc::Rc, sync::Arc};
-
-use wayland_client::Proxy as _;
+use std::{path::Path, rc::Rc, sync::Arc};
 
 use super::{
-	desktop,
+	GpuSurface, desktop,
 	dialog::{self, Kind},
 	now,
 	shared::{Message, Waker},
-	window::{self, Win},
+	window::Win,
 };
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
@@ -24,10 +22,12 @@ use crate::{
 ///
 /// Frame scheduling, cursors, text input, the clipboard, drag and drop,
 /// full screen, moving and resizing, keeping the screen awake and asking
-/// for attention map to Wayland protocols; dialogs, notifications and shell
-/// services go through the desktop's tools (see [`super`]). Services
-/// Wayland and the freedesktop specifications have no equivalent for are
-/// documented no-ops or [`HostError::Unsupported`]. Main-thread only.
+/// for attention map to Wayland protocols, or on X11 to the core protocol,
+/// its extensions and the EWMH and ICCCM conventions window managers
+/// follow; dialogs, notifications and shell services go through the
+/// desktop's tools (see [`super`]). Services neither server nor the
+/// freedesktop specifications have an equivalent for are documented no-ops
+/// or [`HostError::Unsupported`]. Main-thread only.
 pub struct Host {
 	/// This callback's window.
 	win: Rc<Win>,
@@ -39,25 +39,14 @@ impl Host {
 		Self { win }
 	}
 
-	/// The connection's `wl_display`, for `Surface::from_wayland`.
-	pub fn wayland_display(&self) -> NonNull<c_void> {
-		NonNull::new(
-			self
-				.win
-				.shared
-				.conn
-				.backend()
-				.display_ptr()
-				.cast::<c_void>(),
-		)
-		.expect("the host's connection has a display")
-	}
-
-	/// The window's `wl_surface`, for `Surface::from_wayland`. Valid until
+	/// What the GPU presents the window's frames to: its `wl_surface` on the
+	/// compositor's connection, or its X window on the server's. Valid until
 	/// the window closes, which drops the app (and its GPU surface) first.
-	pub fn wayland_surface(&self) -> NonNull<c_void> {
-		NonNull::new(self.win.surface.id().as_ptr().cast::<c_void>())
-			.expect("an open window's surface is alive")
+	pub fn gpu_surface(&self) -> GpuSurface {
+		match &self.win.native {
+			super::window::Native::Wayland(toplevel) => toplevel.gpu_surface(),
+			super::window::Native::X11(toplevel) => toplevel.gpu_surface(),
+		}
 	}
 
 	/// Current content size in points.
@@ -65,8 +54,10 @@ impl Host {
 		self.win.size.get()
 	}
 
-	/// Device pixels per point: the compositor's fractional scale, else the
-	/// integer scale of the outputs the window is on.
+	/// Device pixels per point: on Wayland the compositor's fractional
+	/// scale, else the integer scale of the outputs the window is on; on
+	/// X11 the `Xft.dpi` resource over 96 (1 without it), the same on every
+	/// monitor.
 	pub fn scale(&self) -> f64 {
 		self.win.scale()
 	}
@@ -77,7 +68,8 @@ impl Host {
 	}
 
 	/// Requests a [`frame`](crate::App::frame) on the compositor's next frame
-	/// callback (none arrive while the window is hidden).
+	/// callback (Wayland) or the next refresh of the monitor the window is
+	/// on (X11); none run while the window is hidden.
 	pub fn request_frame(&mut self) {
 		self.win.request_frame();
 	}
@@ -95,13 +87,14 @@ impl Host {
 
 	/// Asks for a content size of `size` points; applied (through
 	/// [`App::resized`](crate::App::resized) after the current callback)
-	/// unless the compositor dictates the size (maximized, full screen,
-	/// tiled).
+	/// unless the server dictates the size (maximized, full screen, tiled).
 	pub fn set_content_size(&mut self, size: Size) {
 		self.win.set_content_size(size);
 	}
 
-	/// Whether the user is resizing the window interactively.
+	/// Whether the user is resizing the window interactively (the
+	/// compositor's `resizing` state; X servers do not say: always `false`
+	/// there).
 	pub fn live_resizing(&self) -> bool {
 		self.win.states.get().resizing
 	}
@@ -128,21 +121,24 @@ impl Host {
 	/// nothing for `Blur(0)`, which leaves the desktop sharp. The blur
 	/// covers the window, less its rounded corners, and follows its size;
 	/// it applies with the window's next frame. Needs the compositor's
-	/// `ext_background_effect_v1` with its blur capability (KDE Plasma);
-	/// elsewhere (GNOME, Weston) and for windows without a material this is
-	/// a no-op and the desktop shows through unblurred.
+	/// `ext_background_effect_v1` with its blur capability (KDE Plasma) on
+	/// Wayland, `KWin`'s `_KDE_NET_WM_BLUR_BEHIND_REGION` on X11; elsewhere
+	/// (GNOME, Weston, other X window managers) and for windows without a
+	/// material this is a no-op and the desktop shows through unblurred.
 	pub fn set_backdrop(&mut self, backdrop: Backdrop) {
 		self.win.set_backdrop(backdrop);
 	}
 
-	/// The radius of the window's rounded corners in points: libadwaita's
-	/// 15 while the window shows its client-side frame (decorations are the
-	/// client's, the chrome is not [`Chrome::None`](crate::Chrome::None), and
-	/// the window is neither maximized, full screen nor tiled), else 0 for
-	/// square corners. The host draws the frame's shadow and resize handles
-	/// outside the window to match; the app clips its content to the
-	/// rounded rect and leaves the corners transparent (which needs a
-	/// translucent swapchain). Changes arrive with a resize or a frame.
+	/// The radius of the window's rounded corners in points: on Wayland
+	/// libadwaita's 15 while the window shows its client-side frame
+	/// (decorations are the client's, the chrome is not
+	/// [`Chrome::None`](crate::Chrome::None), and the window is neither
+	/// maximized, full screen nor tiled), else 0 for square corners. The
+	/// host draws the frame's shadow and resize handles outside the window
+	/// to match; the app clips its content to the rounded rect and leaves
+	/// the corners transparent (which needs a translucent swapchain).
+	/// Changes arrive with a resize or a frame. Always 0 on X11, whose
+	/// client-decorated windows have no host-drawn frame.
 	pub fn window_radius(&self) -> f64 {
 		self.win.radius()
 	}
@@ -153,9 +149,9 @@ impl Host {
 	}
 
 	/// Moves the window with the pointer, like dragging a title bar
-	/// (`xdg_toplevel.move`). Only effective while handling a
-	/// [`Event::PointerDown`](crate::Event::PointerDown); the compositor
-	/// takes the pointer, so no `PointerUp` follows.
+	/// (`xdg_toplevel.move`, X11's `_NET_WM_MOVERESIZE`). Only effective
+	/// while handling a [`Event::PointerDown`](crate::Event::PointerDown);
+	/// the server takes the pointer, so no `PointerUp` follows.
 	pub fn begin_window_drag(&mut self) {
 		self.win.begin_move();
 	}
@@ -165,17 +161,19 @@ impl Host {
 		self.win.toggle_maximized();
 	}
 
-	/// Who draws the window's decorations (`zxdg_decoration_manager_v1`):
-	/// [`Decorations::Server`] once the compositor chose server-side ones,
+	/// Who draws the window's decorations: [`Decorations::Server`] once the
+	/// compositor chose server-side ones (`zxdg_decoration_manager_v1`),
 	/// which [`Chrome::Integrated`](crate::Chrome::Integrated) asks for (and
 	/// a compositor may impose on `Chrome::Client` windows: sway's tiled
 	/// ones); else [`Decorations::Client`]: the client-side ones
 	/// [`Chrome::Client`](crate::Chrome::Client) asks for, every window of
 	/// compositors without the protocol (GNOME, Weston), and frameless
-	/// [`Chrome::None`](crate::Chrome::None) windows. Client-side windows
-	/// other than frameless ones get a GTK-like frame from the host (see
-	/// [`window_radius`](Self::window_radius)); the app draws the title bar
-	/// and window controls.
+	/// [`Chrome::None`](crate::Chrome::None) windows. Wayland's client-side
+	/// windows other than frameless ones get a GTK-like frame from the host
+	/// (see [`window_radius`](Self::window_radius)); the app draws the title
+	/// bar and window controls. On X11 the window manager frames windows
+	/// unless their `_MOTIF_WM_HINTS` ask it not to, which client-side and
+	/// frameless windows do.
 	pub fn decorations(&self) -> Decorations {
 		if self.win.decorated() {
 			Decorations::Server
@@ -184,31 +182,36 @@ impl Host {
 		}
 	}
 
-	/// Asks the compositor for `decorations` in place of the ones the
-	/// window's chrome asked for at open: server-side ones (a system title
-	/// bar) or client-side ones (the app's). The compositor decides;
+	/// Asks the server for `decorations` in place of the ones the window's
+	/// chrome asked for at open: server-side ones (a system title bar) or
+	/// client-side ones (the app's). A Wayland compositor decides;
 	/// [`decorations`](Self::decorations) reports its choice once its
-	/// configure arrives. Frameless [`Chrome::None`](crate::Chrome::None)
-	/// windows and compositors without `xdg-decoration` (always client-side)
-	/// ignore it, as every window does a repeat of the last request.
+	/// configure arrives. On X11 the window's `_MOTIF_WM_HINTS` change at
+	/// once. Frameless [`Chrome::None`](crate::Chrome::None) windows and
+	/// compositors without `xdg-decoration` (always client-side) ignore it,
+	/// as every window does a repeat of the last request.
 	pub fn request_decorations(&mut self, decorations: Decorations) {
 		self.win.request_decorations(decorations);
 	}
 
-	/// Minimizes the window (the compositor may ignore it).
+	/// Minimizes the window (the server may ignore it).
 	pub fn minimize(&mut self) {
-		self.win.toplevel.set_minimized();
+		self.win.minimize();
 	}
 
-	/// Opens the compositor's window menu (move, resize, always on top, …)
-	/// at `at` (view points), as a right-click on a title bar does. Only
-	/// effective while handling a pointer press.
+	/// Opens the server's window menu (move, resize, always on top, …) at
+	/// `at` (view points), as a right-click on a title bar does (on X11
+	/// through `_GTK_SHOW_WINDOW_MENU`, which GNOME's, KDE's and Xfce's
+	/// window managers answer). Only effective while handling a pointer
+	/// press.
 	pub fn show_window_menu(&mut self, at: Point) {
 		self.win.show_window_menu(at);
 	}
 
 	/// Focuses (`Some`, caret rect in view points) or blurs (`None`) text
-	/// input. While focused, the input method (`zwp_text_input_v3`) is
+	/// input. While focused, the input method (`zwp_text_input_v3` on
+	/// Wayland; on X11 the XIM server `XMODIFIERS` names, which sees the
+	/// window's keys first and places its candidates under the caret) is
 	/// enabled with the caret rect; its preedit and commits arrive as
 	/// [`Event::Preedit`](crate::Event::Preedit) and
 	/// [`Event::Text`](crate::Event::Text), unconsumed key-downs as typed
@@ -218,28 +221,32 @@ impl Host {
 		self.win.set_text_input(caret);
 	}
 
-	/// Plain text of the clipboard (the seat's selection).
+	/// Plain text of the clipboard (the seat's selection, X11's `CLIPBOARD`).
 	pub fn clipboard_text(&self) -> Option<String> {
-		self.win.shared.data.clipboard_text(&self.win.shared)
+		let shared = &self.win.shared;
+		shared.server.clipboard_text(shared)
 	}
 
 	/// Replaces the clipboard's contents with plain text.
 	pub fn set_clipboard_text(&mut self, text: &str) {
 		let data = ClipboardData { text: Some(text.to_owned()), ..ClipboardData::default() };
-		self.win.shared.data.set_clipboard(&self.win.shared, &data);
+		let shared = &self.win.shared;
+		shared.server.set_clipboard(shared, &data);
 	}
 
 	/// Every flavor on the clipboard: text, HTML, a PNG image and files
 	/// (`text/uri-list`).
 	pub fn clipboard(&self) -> ClipboardData {
-		self.win.shared.data.clipboard(&self.win.shared)
+		let shared = &self.win.shared;
+		shared.server.clipboard(shared)
 	}
 
 	/// Replaces the clipboard with `data`'s flavors (empty data clears it);
 	/// files also go out as `x-special/gnome-copied-files` for file
 	/// managers.
 	pub fn set_clipboard(&mut self, data: &ClipboardData) {
-		self.win.shared.data.set_clipboard(&self.win.shared, data);
+		let shared = &self.win.shared;
+		shared.server.set_clipboard(shared, data);
 	}
 
 	/// Shows an open-file (or folder) dialog (`zenity`, else `kdialog`);
@@ -303,12 +310,10 @@ impl Host {
 		Err(HostError::Unsupported)
 	}
 
-	/// Rings the system bell (`xdg_system_bell_v1`); silent on compositors
-	/// without it.
+	/// Rings the system bell (`xdg_system_bell_v1`, X11's `Bell`); silent on
+	/// compositors without it.
 	pub fn beep(&mut self) {
-		if let Some(bell) = &self.win.shared.globals.bell {
-			bell.ring(Some(&self.win.surface));
-		}
+		self.win.beep();
 	}
 
 	/// Posts a notification (`notify-send`): title (with the subtitle after
@@ -361,7 +366,7 @@ impl Host {
 	/// No-op: see [`accessibility_active`](Self::accessibility_active).
 	pub fn update_accessibility(&mut self, _update: accesskit::TreeUpdate) {}
 
-	/// This window's menu: Wayland shows no menu bar, so only the
+	/// This window's menu: Linux windows show no menu bar, so only the
 	/// accelerators of `menu`'s enabled items apply (`None` removes them). A
 	/// key-down the app does not consume and that matches one performs the
 	/// item (its [`Event::Menu`](crate::Event::Menu), an Edit role's
@@ -371,8 +376,9 @@ impl Host {
 		self.win.set_menu(menu);
 	}
 
-	/// Wayland has no native menus (toolkits draw their own): the menu is
-	/// not shown and [`Event::MenuClosed`](crate::Event::MenuClosed) follows
+	/// Neither Wayland nor X11 has native menus (toolkits draw their own):
+	/// the menu is not shown and
+	/// [`Event::MenuClosed`](crate::Event::MenuClosed) follows
 	/// after the current callback, as if dismissed. Apps draw context menus
 	/// in the document (`stencil-window` does, from the rows
 	/// [`menu::resolve`] gives for [`menu::Target::Linux`]) and end them with
@@ -400,8 +406,8 @@ impl Host {
 	/// No-op: Linux has no Dock.
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
 
-	/// No-op: Wayland has no tray (status notifier items are D-Bus
-	/// services the host does not run).
+	/// No-op: the host runs no tray icon (neither a status notifier item,
+	/// the D-Bus service docks show, nor an `XEmbed` one).
 	pub const fn set_tray(&mut self, _tray: Option<&Tray>) {}
 
 	/// Answers the [`Event::DragEnter`](crate::Event::DragEnter) /
@@ -409,26 +415,24 @@ impl Host {
 	/// operation a drop here would perform, or `None` to reject (the answer
 	/// for any event the app leaves unanswered). An operation outside the
 	/// event's `allowed` set rejects. No-op outside those events. Wayland has
-	/// no link action: links are accepted as copies.
+	/// no link action: links are accepted as copies there.
 	pub fn set_drop_operation(&mut self, op: Option<DropOp>) {
-		self.win.shared.data.set_answer(op);
+		self.win.shared.drop.set(op);
 	}
 
 	/// Drags `data` out of the window, starting from the pointer press or
 	/// pressed move being handled (otherwise
 	/// [`Event::DragEnded`](crate::Event::DragEnded)`(None)` follows at
 	/// once): `image` follows the pointer, held at its point; `allowed` is
-	/// what targets may do. Starts after the callback returns; the
-	/// compositor takes the pointer, so the button's release arrives as
+	/// what targets may do. Starts after the callback returns; the drag
+	/// takes the pointer (the compositor's on Wayland, an XDND grab on
+	/// X11), so the button's release arrives as
 	/// [`Event::PointerUp`](crate::Event::PointerUp) right before
 	/// `DragEnded`. Files and URLs travel as `text/uri-list`, the text (else
 	/// the URLs) as text.
 	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
-		self
-			.win
-			.shared
-			.data
-			.request_drag(&self.win, data, image, allowed);
+		let shared = &self.win.shared;
+		shared.server.request_drag(&self.win, data, image, allowed);
 	}
 
 	/// Closes every window and ends [`run`](crate::run) after the current
@@ -447,9 +451,9 @@ impl Host {
 	/// desktop's dock the host does not reach.
 	pub const fn set_badge(&mut self, _text: Option<&str>) {}
 
-	/// Asks the compositor for attention (`xdg_activation`: compositors
-	/// that do not raise the window mark it as demanding attention);
-	/// `critical` makes no difference.
+	/// Asks the server for attention (`xdg_activation`, X11's
+	/// `_NET_ACTIVE_WINDOW`: servers that do not raise the window mark it as
+	/// demanding attention); `critical` makes no difference.
 	pub fn request_attention(&mut self, _critical: bool) {
 		self.win.activate();
 	}
@@ -457,17 +461,17 @@ impl Host {
 	/// No-op: see [`set_badge`](Self::set_badge).
 	pub const fn set_progress(&mut self, _progress: Progress) {}
 
-	/// Sets the window title (the compositor's title bar, task switcher).
-	/// Role labels keep the app name from
+	/// Sets the window title (the server's title bar, task switcher). Role
+	/// labels keep the app name from
 	/// [`WindowOptions::title`](crate::WindowOptions::title).
 	pub fn set_title(&mut self, title: &str) {
-		self.win.toplevel.set_title(title.to_owned());
+		self.win.set_title(title);
 	}
 
-	/// No-op: Wayland windows have no proxy icon.
+	/// No-op: Linux windows have no proxy icon.
 	pub const fn set_represented_path(&mut self, _path: Option<&Path>) {}
 
-	/// No-op: Wayland windows have no unsaved-changes indicator.
+	/// No-op: Linux windows have no unsaved-changes indicator.
 	pub const fn set_edited(&mut self, _edited: bool) {}
 
 	/// No-op: recent documents are the file choosers' own list.
@@ -477,7 +481,7 @@ impl Host {
 	pub const fn clear_recent_documents(&mut self) {}
 
 	/// [`HostError::Unsupported`]: Wayland gives clients no global
-	/// shortcuts.
+	/// shortcuts, and the host grabs no keys on X11.
 	pub const fn register_global_shortcut(
 		&mut self,
 		_accelerator: Accelerator,
@@ -489,9 +493,11 @@ impl Host {
 	/// [`register_global_shortcut`](Self::register_global_shortcut).
 	pub const fn unregister_global_shortcut(&mut self, _accelerator: Accelerator) {}
 
-	/// `None`: Wayland does not report idle time to clients.
-	pub const fn idle_seconds(&self) -> Option<f64> {
-		None
+	/// Seconds since the user's last input: the X server's
+	/// (`MIT-SCREEN-SAVER`); `None` on Wayland, which does not report it to
+	/// clients.
+	pub fn idle_seconds(&self) -> Option<f64> {
+		self.win.shared.server.idle_seconds()
 	}
 
 	/// The desktop's accent color (the settings portal's `accent-color`);
@@ -500,37 +506,25 @@ impl Host {
 		self.win.shared.appearance.get().accent
 	}
 
-	/// The connected outputs in the compositor's space (points: pixels
-	/// divided by each output's scale), the first announced as primary;
-	/// work areas are the whole outputs (Wayland does not report panels).
+	/// The connected monitors in points. On Wayland the outputs in the
+	/// compositor's space (pixels divided by each output's scale), the
+	/// first announced as primary, their work areas the whole outputs
+	/// (Wayland does not report panels); on X11 the `RandR` monitors (pixels
+	/// divided by the scale), the one `RandR` marks primary as primary, their
+	/// work areas cut to the window manager's `_NET_WORKAREA`.
 	pub fn displays(&self) -> Vec<Display> {
-		self
-			.win
-			.shared
-			.outputs
-			.borrow()
-			.iter()
-			.enumerate()
-			.map(|(i, output)| {
-				let scale = f64::from(output.scale.max(1));
-				let frame = Rect {
-					x:      f64::from(output.origin.0),
-					y:      f64::from(output.origin.1),
-					width:  f64::from(output.size.0) / scale,
-					height: f64::from(output.size.1) / scale,
-				};
-				Display { frame, work_area: frame, scale, primary: i == 0 }
-			})
-			.collect()
+		self.win.shared.server.displays()
 	}
 
-	/// `None`: Wayland hides the pointer's position outside the window.
-	pub const fn cursor_position(&self) -> Option<Point> {
-		None
+	/// The pointer's position on the screen in points: the X server's;
+	/// `None` on Wayland, which hides it outside the window.
+	pub fn cursor_position(&self) -> Option<Point> {
+		self.win.shared.server.cursor_position()
 	}
 
 	/// Keeps the screen from blanking and the system from idling while
-	/// `Some` and the window is visible (`zwp_idle_inhibitor_v1`); `None` or
+	/// `Some` and the window is visible (`zwp_idle_inhibitor_v1`; on X11
+	/// while `Some`, through `MIT-SCREEN-SAVER`'s suspend); `None` or
 	/// closing the window releases it.
 	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
 		self.win.prevent_sleep(keep);
@@ -544,11 +538,12 @@ impl Host {
 	/// Opens another top-level window driven by its own `app`: `app`
 	/// receives [`attached`](crate::App::attached) before this returns, its
 	/// first [`resized`](crate::App::resized) + [`frame`](crate::App::frame)
-	/// when the compositor configures the window, then its own frames,
-	/// events and wakes. Where it appears is the compositor's choice
-	/// (`position` does not apply).
+	/// when the server configures the window, then its own frames, events
+	/// and wakes. Where it appears is the compositor's or window manager's
+	/// choice (`position` does not apply).
 	pub fn open_window(&mut self, options: WindowOptions, app: impl App) -> Window {
-		Window { win: window::open(&self.win.shared, &options, Box::new(app)) }
+		let shared = &self.win.shared;
+		Window { win: shared.server.open(shared, &options, Box::new(app)) }
 	}
 
 	/// Embeds a web view loading `url` (nothing while empty) at `rect`
@@ -556,8 +551,11 @@ impl Host {
 	/// cookies and storage kept under the app's state directory in the
 	/// store named `profile` (`WebKit/<profile>`, `default` without one).
 	/// The page is WPE WebKit's, else WebKitGTK 4.1's (see the `web`
-	/// module), loaded on the first web view; when neither is installed (or
-	/// the compositor lacks subsurfaces or `wp_viewporter`)
+	/// module), loaded on the first web view, its frames shown on
+	/// subsurfaces (Wayland) or put as pixels into a child window (X11:
+	/// `MIT-SHM`, else `PutImage`; GPU frames read back first); when
+	/// neither engine is installed (or the compositor lacks subsurfaces or
+	/// `wp_viewporter`, or the X server a 24- or 32-bit `TrueColor` visual)
 	/// [`WebViewEvent::Failed`](crate::WebViewEvent::Failed) follows, naming
 	/// the packages to install. The page runs in the engine's web process:
 	/// when that dies (a crash, its memory limit) the view reports
@@ -588,8 +586,8 @@ impl Host {
 		self.win.webviews.call(&self.win, id, call, op)
 	}
 
-	/// Shows or hides web view `id` with the window's next commit; hiding
-	/// the focused one hands the keyboard back (a
+	/// Shows or hides web view `id` with the window's next commit (Wayland)
+	/// or at once (X11); hiding the focused one hands the keyboard back (a
 	/// [`WebViewEvent::Focus`](crate::WebViewEvent::Focus) of `false`). A
 	/// hidden page stops rendering, unless it is driven
 	/// ([`webview_call`](Self::webview_call)): that one runs on unseen.
@@ -624,20 +622,23 @@ impl Host {
 
 	/// Moves web view `id` to `rect` (points) and, with `look`, shapes it:
 	/// the part within the clip, less rounded corners and holes, shows in
-	/// whole points (aliased corners); opacity needs the compositor's
-	/// `wp_alpha_modifier_v1`, else a translucent page hides
+	/// whole points on Wayland (subsurfaces) and whole pixels on X11 (the
+	/// child window's SHAPE), corners aliased; opacity needs the
+	/// compositor's `wp_alpha_modifier_v1` (never on X11, whose child
+	/// windows are opaque), else a translucent page hides
 	/// ([`webview_alpha`](Self::webview_alpha)); a transformed page hides
 	/// ([`webview_transforms`](Self::webview_transforms)); a non-interactive
 	/// page passes clicks and moves to the app (and the wheel too unless
 	/// `look.wheel`). `look.zoom` draws the page at that scale (its layout
 	/// stays at `look.size`). `look.scrollbars` is not applied. Goes out
-	/// with the window's next commit.
+	/// with the window's next commit on Wayland, at once on X11
+	/// ([`webviews_in_step`](Self::webviews_in_step)).
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
 		self.win.webviews.place(&self.win, id, rect, look);
 	}
 
 	/// Stacks web views in `order`, back to front, above the ones it leaves
-	/// out (with the window's next commit).
+	/// out (with the window's next commit on Wayland, at once on X11).
 	pub fn order_webviews(&mut self, order: &[WebViewId]) {
 		self.win.webviews.order(&self.win, order);
 	}
@@ -651,26 +652,29 @@ impl Host {
 	}
 
 	/// Whether web views move in the same displayed frame as what the app
-	/// presents: yes, their subsurfaces' changes wait for the window's next
-	/// commit.
-	pub const fn webviews_in_step(&self) -> bool {
-		true
+	/// presents: on Wayland, whose subsurfaces' changes wait for the
+	/// window's next commit; not on X11, where a page's child window moves,
+	/// reshapes and restacks as soon as it is placed, ahead of the frame the
+	/// app presents with it.
+	pub fn webviews_in_step(&self) -> bool {
+		self.win.webviews_in_step()
 	}
 
-	/// Whether a web view can show transformed: no (a subsurface is an
-	/// axis-aligned rectangle).
+	/// Whether a web view can show transformed: no (a subsurface or child
+	/// window is an axis-aligned rectangle).
 	pub const fn webview_transforms(&self) -> bool {
 		false
 	}
 
 	/// Whether a web view can show translucent: where the compositor has
-	/// `wp_alpha_modifier_v1`.
+	/// `wp_alpha_modifier_v1`; never on X11, whose pages are opaque child
+	/// windows (a page's own transparent parts show black there).
 	pub fn webview_alpha(&self) -> bool {
-		self.win.shared.globals.alpha_modifier.is_some()
+		self.win.webview_alpha()
 	}
 
 	/// Host time ([`now`](Self::now)'s clock) of the scroll being
-	/// dispatched, from the compositor's timestamp; `None` for other input,
+	/// dispatched, from the server's timestamp; `None` for other input,
 	/// which carries the document clock.
 	pub fn event_time(&self) -> Option<f64> {
 		self.win.shared.seat.event_time.get()
@@ -687,24 +691,25 @@ pub struct Window {
 }
 
 impl Window {
-	/// Shows the window: `activate` asks the compositor to raise and focus
-	/// it (`xdg_activation`); otherwise a no-op, as mapped windows are
-	/// always shown.
+	/// Shows the window (X11 maps a hidden one; Wayland's are always
+	/// shown): `activate` also asks the server to raise and focus it
+	/// (`xdg_activation`, `_NET_ACTIVE_WINDOW`).
 	pub fn show(&self, activate: bool) {
-		if activate && self.is_open() {
-			self.win.activate();
+		if self.is_open() {
+			self.win.show(activate);
 		}
 	}
 
-	/// Minimizes the window: Wayland clients cannot hide their windows.
+	/// Hides the window: X11 unmaps it; Wayland clients cannot hide their
+	/// windows, so it minimizes there.
 	pub fn hide(&self) {
 		if self.is_open() {
-			self.win.toplevel.set_minimized();
+			self.win.hide();
 		}
 	}
 
 	/// Whether the window is open and not hidden from view (the
-	/// compositor's `suspended` state).
+	/// compositor's `suspended` state; unmapped or minimized on X11).
 	pub fn is_visible(&self) -> bool {
 		self.is_open() && !self.win.states.get().suspended
 	}
@@ -714,10 +719,10 @@ impl Window {
 		self.win.is_open()
 	}
 
-	/// The content area at the origin: Wayland hides where windows are.
+	/// The content area in screen points: where the X server has it, at the
+	/// origin on Wayland, which hides where windows are.
 	pub fn frame(&self) -> Rect {
-		let size = self.win.size.get();
-		Rect { x: 0.0, y: 0.0, width: size.width, height: size.height }
+		self.win.frame()
 	}
 
 	/// Schedules a [`frame`](crate::App::frame) of this window's app.

@@ -1,6 +1,6 @@
 //! [`DrawnMenu`]: the context menu a window draws in its document where the
-//! host has no native ones (Wayland): the document's
-//! [`Menus::popup`](crate::Menus::popup) request as a kit popover
+//! host has no native ones (Linux: neither Wayland nor X11 has them): the
+//! document's [`Menus::popup`](crate::Menus::popup) request as a kit popover
 //! ([`Popover`], the `.pop` every app styles) of the rows [`menu::resolve`]
 //! gives for Linux, with their check marks, shortcuts (`Ctrl+Shift+N`),
 //! icons, section titles, separators and submenus. Sublabels and hover help

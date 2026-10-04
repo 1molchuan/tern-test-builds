@@ -1,9 +1,18 @@
-//! EGL on the host's own Wayland connection, for WPE WebKit's GPU path:
-//! WPEBackend-fdo needs the display to offer the web process GPU buffers
-//! (`linux-dmabuf`), and a GPU frame the compositor cannot import, or a
-//! still of one, is read back through a GLES context of its own
-//! (surfaceless, made current only for the read, the previous context
+//! EGL on the host's display server, for WPE WebKit's GPU path:
+//! WPEBackend-fdo needs an EGL display importing `linux-dmabuf` to offer
+//! the web process GPU buffers, and a GPU frame the compositor cannot
+//! import (Wayland), every GPU frame (X11, where child windows take only
+//! pixels), or a still of one, is read back through a GLES context of its
+//! own (surfaceless, made current only for the read, the previous context
 //! restored).
+//!
+//! On Wayland the display is on the host's own `wl_display`. On X11 it is
+//! on the host's `xcb_connection_t` (`EGL_EXT_platform_xcb`: the X server's
+//! GPU through DRI3), else, where that one imports no GPU buffers (no DRI3:
+//! Xvfb, a remote server, or EGL without the XCB platform), Mesa's
+//! surfaceless platform on a render node (`EGL_MESA_platform_surfaceless`).
+//! Neither imports GPU buffers on a software-only system, and WPE WebKit
+//! then draws into shared memory.
 
 use std::{
 	cell::OnceCell,
@@ -12,7 +21,7 @@ use std::{
 
 use super::{
 	dl::{Library, api},
-	engine::Dmabuf,
+	engine::{Display, Dmabuf},
 };
 use crate::WebViewSnapshot;
 
@@ -24,6 +33,7 @@ api! {
 	struct Egl {
 		fn eglGetProcAddress(*const c_char) -> *mut c_void;
 		fn eglInitialize(*mut c_void, *mut Int, *mut Int) -> u32;
+		fn eglTerminate(*mut c_void) -> u32;
 		fn eglQueryString(*mut c_void, Int) -> *const c_char;
 		fn eglBindAPI(u32) -> u32;
 		fn eglCreateContext(*mut c_void, *mut c_void, *mut c_void, *const Int) -> *mut c_void;
@@ -52,7 +62,7 @@ api! {
 }
 
 /// `eglGetPlatformDisplayEXT`.
-type GetPlatformDisplay = unsafe extern "C" fn(u32, *mut c_void, *const isize) -> *mut c_void;
+type GetPlatformDisplay = unsafe extern "C" fn(u32, *mut c_void, *const Int) -> *mut c_void;
 /// `eglCreateImageKHR`.
 type CreateImage =
 	unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void, *const Int) -> *mut c_void;
@@ -63,6 +73,12 @@ type ImageTarget = unsafe extern "C" fn(u32, *mut c_void);
 
 /// `EGL_PLATFORM_WAYLAND_KHR`.
 const PLATFORM_WAYLAND: u32 = 0x31d8;
+/// `EGL_PLATFORM_XCB_EXT`.
+const PLATFORM_XCB: u32 = 0x31dc;
+/// `EGL_PLATFORM_XCB_SCREEN_EXT`.
+const PLATFORM_XCB_SCREEN: Int = 0x31de;
+/// `EGL_PLATFORM_SURFACELESS_MESA`.
+const PLATFORM_SURFACELESS: u32 = 0x31dd;
 /// `EGL_EXTENSIONS`.
 const EXTENSIONS: Int = 0x3055;
 /// `EGL_OPENGL_ES_API`.
@@ -108,7 +124,7 @@ const UNSIGNED_BYTE: u32 = 0x1401;
 /// `GL_PACK_ALIGNMENT`.
 const PACK_ALIGNMENT: u32 = 0x0d05;
 
-/// EGL on the host's connection.
+/// EGL on the host's display server.
 struct State {
 	/// EGL.
 	egl:     Egl,
@@ -134,23 +150,24 @@ struct Reader {
 }
 
 thread_local! {
-	/// EGL, once opened on the host's connection (main thread).
+	/// EGL, once opened on the host's display server (main thread).
 	static STATE: OnceCell<Option<State>> = const { OnceCell::new() };
 }
 
-/// An EGL display on `wl_display` that imports GPU buffers with modifiers
-/// (what WPEBackend-fdo needs to offer them), or `None`.
-pub fn display(wl_display: *mut c_void) -> Option<*mut c_void> {
+/// An EGL display on the host's display server (see the module) that
+/// imports GPU buffers with modifiers (what WPEBackend-fdo needs to offer
+/// them), or `None`.
+pub fn display(display: Display) -> Option<*mut c_void> {
 	STATE.with(|cell| {
 		cell
-			.get_or_init(|| open(wl_display))
+			.get_or_init(|| open(display))
 			.as_ref()
 			.map(|s| s.display)
 	})
 }
 
-/// Opens EGL on `wl_display`.
-fn open(wl_display: *mut c_void) -> Option<State> {
+/// Opens EGL on `display`'s server.
+fn open(display: Display) -> Option<State> {
 	let Some(lib) = Library::open(&[c"libEGL.so.1", c"libEGL.so"]) else {
 		tracing::warn!("libEGL is not installed, GPU frames are not available");
 		return None;
@@ -173,19 +190,65 @@ fn open(wl_display: *mut c_void) -> Option<State> {
 	};
 	// SAFETY: the function `eglGetProcAddress` returned for this name.
 	let get_display: GetPlatformDisplay = unsafe { std::mem::transmute(get_display) };
-	// SAFETY: a live `wl_display`; no attributes.
-	let display = unsafe { get_display(PLATFORM_WAYLAND, wl_display, std::ptr::null()) };
+	let opened = match display {
+		Display::Wayland(wl_display) => {
+			// SAFETY: a live `wl_display`; no attributes.
+			let display = unsafe { get_display(PLATFORM_WAYLAND, wl_display, std::ptr::null()) };
+			importing(&egl, display, "Wayland")
+		},
+		Display::X11 { connection, screen } => {
+			// SAFETY: `EGL_NO_DISPLAY` queries the client extensions; the
+			// string, when there is one, is NUL-terminated.
+			let client = unsafe {
+				let list = (egl.eglQueryString)(std::ptr::null_mut(), EXTENSIONS);
+				if list.is_null() {
+					String::new()
+				} else {
+					CStr::from_ptr(list).to_string_lossy().into_owned()
+				}
+			};
+			let has = |name: &str| client.split(' ').any(|e| e == name);
+			let xcb = || {
+				let attributes = [PLATFORM_XCB_SCREEN, screen, NONE];
+				// SAFETY: the host's live `xcb_connection_t` (EGL makes its own
+				// requests on it, as the GPU's presentation does); attributes
+				// end with `EGL_NONE`.
+				let display = unsafe { get_display(PLATFORM_XCB, connection, attributes.as_ptr()) };
+				importing(&egl, display, "X11")
+			};
+			let surfaceless = || {
+				// SAFETY: the surfaceless platform takes `EGL_DEFAULT_DISPLAY`;
+				// no attributes.
+				let display =
+					unsafe { get_display(PLATFORM_SURFACELESS, std::ptr::null_mut(), std::ptr::null()) };
+				importing(&egl, display, "surfaceless")
+			};
+			has("EGL_EXT_platform_xcb").then(xcb).flatten().or_else(|| {
+				has("EGL_MESA_platform_surfaceless")
+					.then(surfaceless)
+					.flatten()
+			})
+		},
+	};
+	let display = opened?;
+	Some(State { egl, display, reader: OnceCell::new() })
+}
+
+/// `display` (from `eglGetPlatformDisplayEXT` on the `platform` named),
+/// initialized, if it imports GPU buffers with modifiers; terminated when
+/// it does not.
+fn importing(egl: &Egl, display: *mut c_void, platform: &str) -> Option<*mut c_void> {
 	if display.is_null() {
 		// SAFETY: `eglGetError` takes no arguments.
 		let code = unsafe { (egl.eglGetError)() };
-		tracing::error!(code = %format_args!("{code:#x}"), "cannot get an EGL display on Wayland");
+		tracing::warn!(code = %format_args!("{code:#x}"), platform, "cannot get an EGL display");
 		return None;
 	}
 	// SAFETY: a display EGL returned.
 	if unsafe { (egl.eglInitialize)(display, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
 		// SAFETY: as above.
 		let code = unsafe { (egl.eglGetError)() };
-		tracing::error!(code = %format_args!("{code:#x}"), "cannot initialize EGL");
+		tracing::warn!(code = %format_args!("{code:#x}"), platform, "cannot initialize EGL");
 		return None;
 	}
 	// SAFETY: an initialized display; the string is NUL-terminated.
@@ -194,11 +257,13 @@ fn open(wl_display: *mut c_void) -> Option<State> {
 		.into_owned();
 	let has = |name: &str| extensions.split(' ').any(|e| e == name);
 	if !has("EGL_EXT_image_dma_buf_import") || !has("EGL_EXT_image_dma_buf_import_modifiers") {
-		tracing::warn!("EGL cannot import GPU buffers with modifiers, no GPU frames");
+		tracing::warn!(platform, "EGL cannot import GPU buffers with modifiers");
+		// SAFETY: the display initialized above, unused from here on.
+		unsafe { (egl.eglTerminate)(display) };
 		return None;
 	}
-	tracing::debug!("EGL opened on the Wayland display");
-	Some(State { egl, display, reader: OnceCell::new() })
+	tracing::debug!(platform, "EGL opened");
+	Some(display)
 }
 
 /// Makes the read-back context.

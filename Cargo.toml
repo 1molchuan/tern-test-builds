@@ -501,10 +501,29 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 # stencil-screen (Linux): X11 screen sharing (SHM capture, damage, cursors,
 # monitors, XTEST input) over the pure-Rust connection: no libxcb to link.
-x11rb = { version = "0.14.0", features = ["damage", "randr", "resource_manager", "shm", "xfixes", "xtest"] }
+# stencil-platform (Linux): the X11 host on libxcb loaded at run time
+# (`dl-libxcb`: the GPU and libxkbcommon-x11 share its `xcb_connection_t`),
+# with XInput 2 pointers, touch and gestures, XKB keyboards, theme cursors,
+# SYNC resize counters, screen saver suspension and shaped child windows.
+x11rb = { version = "0.14.0", features = [
+	"allow-unsafe-code",
+	"cursor",
+	"damage",
+	"dl-libxcb",
+	"randr",
+	"resource_manager",
+	"screensaver",
+	"shape",
+	"shm",
+	"sync",
+	"xfixes",
+	"xinput",
+	"xkb",
+	"xtest",
+] }
 # stencil-platform (Linux): keymaps, key symbols and compose sequences from the
-# system libxkbcommon, loaded at run time.
-xkbcommon-dl = "0.4.2"
+# system libxkbcommon, loaded at run time (and libxkbcommon-x11 for X keymaps).
+xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
 # stencil-term: XXH3 hashes (strong block hash and file checksum) for the
 # rsync delta mode of the kitty file transfer protocol.
 xxhash-rust = { version = "0.8.18", features = ["xxh3"] }

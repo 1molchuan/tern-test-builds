@@ -1,7 +1,7 @@
 //! The event queue's state and the handlers of every protocol object the
 //! host creates (the data device's are in [`super::data`]): each routes to
 //! the window the object belongs to (its user data is the window id) or to
-//! the shared seat and output state.
+//! the seat and output state.
 
 use std::rc::Rc;
 
@@ -85,19 +85,23 @@ use wayland_protocols::{
 	},
 };
 
-use super::{
-	frame::StripOf,
-	keyboard::Keyboard,
-	shared::{Axes, Shared, Touch},
-	web::{self, BufferData, WebFrame, WebSurface, engine::TouchPhase},
-	window::Win,
+use super::{Conn, frame::StripOf};
+use crate::{
+	Point, ScrollPhase,
+	linux::{
+		keyboard::Keyboard,
+		shared::{Axes, Shared, Touch},
+		web::{self, BufferData, WebFrame, WebSurface, engine::TouchPhase},
+		window::Win,
+	},
 };
-use crate::{Point, ScrollPhase};
 
 /// What the event queue dispatches to.
 pub struct State {
 	/// Everything the windows share.
 	pub shared: Rc<Shared>,
+	/// The compositor connection.
+	pub wl:     Rc<Conn>,
 }
 
 impl State {
@@ -212,7 +216,7 @@ impl Dispatch<ZwpLinuxBufferParamsV1, BufferData> for State {
 		};
 		params.destroy();
 		match state.window(made.window) {
-			Some(win) => win.webviews.imported(&state.shared, made.view, key, buffer),
+			Some(win) => win.webviews.imported(made.view, key, buffer),
 			None => {
 				if let Some(buffer) = buffer {
 					buffer.destroy();
@@ -250,10 +254,10 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
 	) {
 		match event {
 			wl_registry::Event::Global { name, interface, version } if interface == "wl_output" => {
-				state.shared.add_output(registry, name, version);
+				state.wl.add_output(registry, name, version);
 			},
 			wl_registry::Event::GlobalRemove { name } => {
-				let mut outputs = state.shared.outputs.borrow_mut();
+				let mut outputs = state.wl.outputs.borrow_mut();
 				if let Some(at) = outputs.iter().position(|o| o.name == name) {
 					let output = outputs.remove(at);
 					tracing::debug!(remaining = outputs.len(), "display removed");
@@ -292,7 +296,7 @@ impl Dispatch<WlOutput, u32> for State {
 		_: &QueueHandle<Self>,
 	) {
 		{
-			let mut outputs = state.shared.outputs.borrow_mut();
+			let mut outputs = state.wl.outputs.borrow_mut();
 			let Some(entry) = outputs.iter_mut().find(|o| &o.proxy == output) else {
 				return;
 			};
@@ -315,8 +319,9 @@ impl Dispatch<WlOutput, u32> for State {
 				_ => return,
 			}
 		}
+		// An output changed its scale: the windows re-evaluate theirs.
 		for win in state.shared.all_windows() {
-			win.outputs_changed();
+			win.notify_resize();
 		}
 	}
 }
@@ -333,10 +338,15 @@ impl Dispatch<WlSurface, u64> for State {
 		let Some(win) = state.window(id) else {
 			return;
 		};
+		let Some(toplevel) = win.wayland() else {
+			return;
+		};
 		match event {
-			wl_surface::Event::Enter { output } => win.output(&output, true),
-			wl_surface::Event::Leave { output } => win.output(&output, false),
-			wl_surface::Event::PreferredBufferScale { factor } => win.set_preferred_scale(factor),
+			wl_surface::Event::Enter { output } => toplevel.output(&win, &output, true),
+			wl_surface::Event::Leave { output } => toplevel.output(&win, &output, false),
+			wl_surface::Event::PreferredBufferScale { factor } => {
+				toplevel.set_preferred_scale(&win, factor);
+			},
 			_ => {},
 		}
 	}
@@ -368,9 +378,14 @@ impl Dispatch<ExtBackgroundEffectManagerV1, ()> for State {
 				flags,
 				WEnum::Value(flags) if flags.contains(ext_background_effect_manager_v1::Capability::Blur)
 			);
-			if state.shared.blur.replace(blur) != blur {
+			if state.wl.blur.replace(blur) != blur {
 				for win in state.shared.all_windows() {
-					win.blur_changed();
+					if win
+						.wayland()
+						.is_some_and(|toplevel| toplevel.blur_changed(&win))
+					{
+						win.request_frame();
+					}
 				}
 			}
 		}
@@ -388,8 +403,9 @@ impl Dispatch<WlCallback, u64> for State {
 	) {
 		if let wl_callback::Event::Done { .. } = event
 			&& let Some(win) = state.window(id)
+			&& let Some(toplevel) = win.wayland()
 		{
-			win.frame_done();
+			toplevel.frame_done();
 		}
 	}
 }
@@ -405,8 +421,9 @@ impl Dispatch<XdgSurface, u64> for State {
 	) {
 		if let xdg_surface::Event::Configure { serial } = event
 			&& let Some(win) = state.window(id)
+			&& let Some(toplevel) = win.wayland()
 		{
-			win.surface_configure(serial);
+			toplevel.surface_configure(serial);
 		}
 	}
 }
@@ -425,7 +442,9 @@ impl Dispatch<XdgToplevel, u64> for State {
 		};
 		match event {
 			xdg_toplevel::Event::Configure { width, height, states } => {
-				win.toplevel_configure(width, height, &states);
+				if let Some(toplevel) = win.wayland() {
+					toplevel.toplevel_configure(width, height, &states);
+				}
 			},
 			xdg_toplevel::Event::Close => win.request_close(),
 			_ => {},
@@ -444,8 +463,9 @@ impl Dispatch<ZxdgToplevelDecorationV1, u64> for State {
 	) {
 		if let zxdg_toplevel_decoration_v1::Event::Configure { mode: WEnum::Value(mode) } = event
 			&& let Some(win) = state.window(id)
+			&& let Some(toplevel) = win.wayland()
 		{
-			win.set_decorated(mode);
+			toplevel.set_decorated(&win, mode);
 		}
 	}
 }
@@ -461,8 +481,9 @@ impl Dispatch<WpFractionalScaleV1, u64> for State {
 	) {
 		if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
 			&& let Some(win) = state.window(id)
+			&& let Some(toplevel) = win.wayland()
 		{
-			win.set_fraction(f64::from(scale) / 120.0);
+			toplevel.set_fraction(&win, f64::from(scale) / 120.0);
 		}
 	}
 }
@@ -477,9 +498,10 @@ impl Dispatch<XdgActivationTokenV1, u64> for State {
 		_: &QueueHandle<Self>,
 	) {
 		if let xdg_activation_token_v1::Event::Done { token: text } = event {
-			if let (Some(win), Some(activation)) = (state.window(id), &state.shared.globals.activation)
+			if let (Some(win), Some(activation)) = (state.window(id), &state.wl.globals.activation)
+				&& let Some(toplevel) = win.wayland()
 			{
-				activation.activate(text, &win.surface);
+				activation.activate(text, &toplevel.surface);
 			}
 			token.destroy();
 		}
@@ -498,9 +520,8 @@ impl Dispatch<WlSeat, ()> for State {
 		let wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = event else {
 			return;
 		};
-		let shared = &state.shared;
-		let seat = &shared.seat;
-		let globals = &shared.globals;
+		let seat = &state.wl.seat;
+		let globals = &state.wl.globals;
 		let has_pointer = caps.contains(wl_seat::Capability::Pointer);
 		if has_pointer != seat.pointer.borrow().is_some() {
 			if has_pointer {
@@ -527,7 +548,7 @@ impl Dispatch<WlSeat, ()> for State {
 				if let Some(pointer) = seat.pointer.borrow_mut().take() {
 					pointer.release();
 				}
-				seat.pointer_focus.set(None);
+				state.shared.seat.pointer_focus.set(None);
 			}
 		}
 		let has_keyboard = caps.contains(wl_seat::Capability::Keyboard);
@@ -548,8 +569,8 @@ impl Dispatch<WlSeat, ()> for State {
 				if let Some(keyboard) = seat.keyboard.borrow_mut().take() {
 					keyboard.release();
 				}
-				seat.keyboard_focus.set(None);
-				seat.repeat.set(None);
+				state.shared.seat.keyboard_focus.set(None);
+				state.shared.seat.repeat.set(None);
 			}
 		}
 		let has_touch = caps.contains(wl_seat::Capability::Touch);
@@ -558,7 +579,7 @@ impl Dispatch<WlSeat, ()> for State {
 				*seat.touch.borrow_mut() = Some(wl_seat.get_touch(qh, ()));
 			} else if let Some(touch) = seat.touch.borrow_mut().take() {
 				touch.release();
-				seat.touches.borrow_mut().clear();
+				state.shared.seat.touches.borrow_mut().clear();
 			}
 		}
 	}
@@ -574,13 +595,14 @@ impl Dispatch<WlPointer, ()> for State {
 		_: &QueueHandle<Self>,
 	) {
 		let seat = &state.shared.seat;
+		let wl_seat = &state.wl.seat;
 		match event {
 			wl_pointer::Event::Enter { serial, surface, surface_x, surface_y } => {
 				if let Some(at) = web::surface_of(&surface) {
 					let Some(win) = state.window(at.window) else {
 						return;
 					};
-					seat.enter_serial.set(serial);
+					wl_seat.enter_serial.set(serial);
 					seat.pointer_focus.set(Some(win.id));
 					let local = Point { x: surface_x, y: surface_y };
 					win.webviews.pointer_enter(&win, at.view, at.strip, local);
@@ -593,12 +615,17 @@ impl Dispatch<WlPointer, ()> for State {
 				let Some(win) = win else {
 					return;
 				};
-				seat.enter_serial.set(serial);
+				let Some(toplevel) = win.wayland() else {
+					return;
+				};
+				wl_seat.enter_serial.set(serial);
 				seat.pointer_focus.set(Some(win.id));
-				win.pointer_enter(Point { x: surface_x, y: surface_y }, strip);
+				toplevel.set_strip(strip);
+				let pos = toplevel.content_pos(Point { x: surface_x, y: surface_y });
+				win.pointer_enter(pos, strip.is_some());
 			},
 			wl_pointer::Event::Leave { .. } => {
-				seat.axes.set(Axes::default());
+				wl_seat.axes.set(Axes::default());
 				seat.buttons.set(0);
 				if let Some(win) = state.pointer_window() {
 					seat.pointer_focus.set(None);
@@ -607,6 +634,9 @@ impl Dispatch<WlPointer, ()> for State {
 					} else {
 						win.pointer_leave();
 					}
+					if let Some(toplevel) = win.wayland() {
+						toplevel.set_strip(None);
+					}
 				}
 			},
 			wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
@@ -614,23 +644,27 @@ impl Dispatch<WlPointer, ()> for State {
 					let pos = Point { x: surface_x, y: surface_y };
 					if win.webviews.pointing() {
 						win.webviews.pointer_motion(&win, pos);
-					} else {
-						win.pointer_motion(pos);
+					} else if let Some(toplevel) = win.wayland() {
+						win.pointer_motion(toplevel.content_pos(pos));
 					}
 				}
 			},
 			wl_pointer::Event::Button { serial, button, state: pressed, .. } => {
 				if let Some(win) = state.pointer_window() {
 					let pressed = pressed == WEnum::Value(wl_pointer::ButtonState::Pressed);
+					if pressed {
+						wl_seat.serial.set(serial);
+						wl_seat.press_serial.set(serial);
+					}
 					if win.webviews.pointing() {
-						win.webviews.pointer_button(&win, serial, button, pressed);
+						win.webviews.pointer_button(&win, button, pressed);
 					} else {
-						win.pointer_button(serial, button, pressed);
+						win.pointer_button(button, pressed);
 					}
 				}
 			},
 			wl_pointer::Event::Axis { time, axis: WEnum::Value(axis), value } => {
-				let mut axes = seat.axes.get();
+				let mut axes = wl_seat.axes.get();
 				match axis {
 					wl_pointer::Axis::HorizontalScroll => axes.dx += value,
 					wl_pointer::Axis::VerticalScroll => axes.dy += value,
@@ -638,35 +672,35 @@ impl Dispatch<WlPointer, ()> for State {
 				}
 				axes.any = true;
 				axes.time = Some(time);
-				seat.axes.set(axes);
+				wl_seat.axes.set(axes);
 			},
 			wl_pointer::Event::AxisValue120 { axis: WEnum::Value(axis), value120 } => {
-				let mut axes = seat.axes.get();
+				let mut axes = wl_seat.axes.get();
 				match axis {
 					wl_pointer::Axis::HorizontalScroll => axes.steps.0 += value120,
 					wl_pointer::Axis::VerticalScroll => axes.steps.1 += value120,
 					_ => {},
 				}
 				axes.any = true;
-				seat.axes.set(axes);
+				wl_seat.axes.set(axes);
 			},
 			wl_pointer::Event::AxisSource { axis_source: WEnum::Value(source) } => {
-				let mut axes = seat.axes.get();
+				let mut axes = wl_seat.axes.get();
 				axes.wheel =
 					matches!(source, wl_pointer::AxisSource::Wheel | wl_pointer::AxisSource::WheelTilt);
 				axes.finger = source == wl_pointer::AxisSource::Finger;
-				seat.axes.set(axes);
+				wl_seat.axes.set(axes);
 			},
 			wl_pointer::Event::AxisStop { time, .. } => {
-				let mut axes = seat.axes.get();
+				let mut axes = wl_seat.axes.get();
 				axes.stopped = true;
 				axes.time = Some(time);
 				axes.any = true;
 				axes.finger = true;
-				seat.axes.set(axes);
+				wl_seat.axes.set(axes);
 			},
 			wl_pointer::Event::Frame => {
-				let axes = seat.axes.take();
+				let axes = wl_seat.axes.take();
 				if axes.any
 					&& let Some(win) = state.pointer_window()
 				{
@@ -702,7 +736,7 @@ impl Dispatch<WlKeyboard, ()> for State {
 				let Some(win) = state.window_of(&surface) else {
 					return;
 				};
-				seat.serial.set(serial);
+				state.wl.seat.serial.set(serial);
 				seat.keyboard_focus.set(Some(win.id));
 				win.keyboard_focus(true);
 			},
@@ -721,7 +755,7 @@ impl Dispatch<WlKeyboard, ()> for State {
 				};
 				let down = key_state == WEnum::Value(wl_keyboard::KeyState::Pressed);
 				if down {
-					seat.serial.set(serial);
+					state.wl.seat.serial.set(serial);
 				}
 				win.key(key, down, false);
 			},
@@ -729,7 +763,7 @@ impl Dispatch<WlKeyboard, ()> for State {
 				mods_depressed, mods_latched, mods_locked, group, ..
 			} => {
 				let held = seat.xkb.borrow().as_ref().map(|xkb| {
-					xkb.set_modifiers(mods_depressed, mods_latched, mods_locked, group);
+					xkb.set_modifiers([mods_depressed, mods_latched, mods_locked], [0, 0, group]);
 					xkb.held()
 				});
 				if let Some(held) = held {
@@ -758,7 +792,7 @@ impl Dispatch<WlTouch, ()> for State {
 					let Some(win) = state.window(at.window) else {
 						return;
 					};
-					seat.serial.set(serial);
+					state.wl.seat.serial.set(serial);
 					let pos = Point { x, y };
 					let web = Some((at.view, at.strip));
 					seat.touches.borrow_mut().push(Touch {
@@ -773,7 +807,8 @@ impl Dispatch<WlTouch, ()> for State {
 					return;
 				}
 				if let Some(win) = state.window_of(&surface) {
-					win.touch_down(serial, id, Point { x, y });
+					state.wl.seat.serial.set(serial);
+					win.touch_down(id, Point { x, y });
 				}
 			},
 			wl_touch::Event::Motion { id, x, y, .. } => {
@@ -851,13 +886,14 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 			},
 			zwp_text_input_v3::Event::Leave { .. } => seat.text_focus.set(None),
 			zwp_text_input_v3::Event::PreeditString { text, cursor_begin, cursor_end } => {
-				seat.ime.borrow_mut().preedit = text.map(|text| (text, cursor_begin, cursor_end));
+				state.wl.seat.ime.borrow_mut().preedit =
+					text.map(|text| (text, cursor_begin, cursor_end));
 			},
 			zwp_text_input_v3::Event::CommitString { text } => {
-				seat.ime.borrow_mut().commit = text;
+				state.wl.seat.ime.borrow_mut().commit = text;
 			},
 			zwp_text_input_v3::Event::Done { .. } => {
-				let ime = std::mem::take(&mut *seat.ime.borrow_mut());
+				let ime = std::mem::take(&mut *state.wl.seat.ime.borrow_mut());
 				if let Some(win) = seat.text_focus.get().and_then(|id| state.window(id)) {
 					win.ime_done(ime.preedit, ime.commit);
 				}

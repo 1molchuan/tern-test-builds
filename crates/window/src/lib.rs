@@ -23,10 +23,10 @@
 //! - [`Menus`] are a document's native menus (Electron's application and window
 //!   menus, context menus, Dock menu and tray): the app keeps them in its
 //!   document and changes them from any handler; [`DocWindow`] installs them in
-//!   the window (on Linux, where Wayland has no native menus, it draws context
-//!   menus in the document as kit popovers, modal like native ones), and chosen
-//!   items arrive at [`Doc::menu_action`] on every driver (headless through the
-//!   scenario `menu` command).
+//!   the window (on Linux, where neither Wayland nor X11 has native menus, it
+//!   draws context menus in the document as kit popovers, modal like native
+//!   ones), and chosen items arrive at [`Doc::menu_action`] on every driver
+//!   (headless through the scenario `menu` command).
 //! - Tooltips are in-app: the document decides when the hovered element's
 //!   `title` shows ([`InputState::tooltip`]), and every driver draws it with a
 //!   [`stencil_kit::TooltipLayer`] per document after each update (a glass

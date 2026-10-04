@@ -1,6 +1,9 @@
-//! One `xdg_toplevel` window and the app driving it: configures, scales,
-//! frame pacing on the compositor's frame callbacks, and the translation of
-//! the seat's input into [`Event`]s for the app.
+//! One window and the app driving it, whichever server shows it: the app's
+//! callbacks and the work queued while one runs, sizes and states, frame
+//! scheduling, the window menu's accelerators, and the translation of the
+//! seat's input into [`Event`]s. What the display server does for the
+//! window (configures, scales, frame pacing, moves, decorations, cursors)
+//! is its [`Native`] part's.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -8,35 +11,18 @@ use std::{
 	rc::Rc,
 };
 
-use wayland_client::protocol::{wl_output::WlOutput, wl_surface::WlSurface};
-use wayland_protocols::{
-	ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
-	wp::{
-		fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
-		idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
-		viewporter::client::wp_viewport::WpViewport,
-	},
-	xdg::{
-		decoration::zv1::client::zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
-		shell::client::{
-			xdg_surface::XdgSurface,
-			xdg_toplevel::{ResizeEdge, XdgToplevel},
-		},
-	},
-};
-
 use super::{
 	event_time,
-	frame::{self, Frame, Look},
 	host::Host,
 	now,
 	shared::{Axes, Shared, Touch},
+	wayland,
 	web::WebViews,
+	x11,
 };
 use crate::{
-	App, Backdrop, Chrome, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Menu,
+	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Menu,
 	MouseButton, Point, Pointer, PointerKind, Rect, Role, ScrollPhase, Size, WindowOptions,
-	app_identity,
 	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
 	input::vk,
 	menu::{Command, Entry, Target, find_accelerator, resolve},
@@ -46,12 +32,12 @@ use crate::{
 const MULTI_CLICK: MultiClick = MultiClick { interval: 0.4, slop: 5.0 };
 /// Points one wheel notch scrolls (Chromium's Linux wheel step).
 const NOTCH: f64 = 53.0;
-/// Width of the resize band inside the edges of a window without a
-/// client-side frame (frameless, tiled), in points.
+/// Width of the resize band inside the edges of a window that resizes from
+/// within (frameless, tiled, or without a host-drawn frame), in points.
 const RESIZE_BAND: f64 = 6.0;
 /// Evdev codes of the mouse buttons (`BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE`,
 /// `BTN_SIDE`, `BTN_EXTRA`) and their held bits (DOM `buttons`).
-const BUTTONS: [(u32, MouseButton, u8); 5] = [
+pub const BUTTONS: [(u32, MouseButton, u8); 5] = [
 	(0x110, MouseButton::Left, 1),
 	(0x111, MouseButton::Right, 2),
 	(0x112, MouseButton::Middle, 4),
@@ -60,10 +46,6 @@ const BUTTONS: [(u32, MouseButton, u8); 5] = [
 ];
 /// Pointer ids of touch points start above the mouse's (1).
 const TOUCH_IDS: u32 = 2;
-/// How long a frame callback may stay outstanding before it counts as lost
-/// (a frame that presented nothing on an unmapped surface): hidden windows
-/// that want frames get one this often.
-const CALLBACK_TIMEOUT: f64 = 1.0;
 
 /// The app together with the host handle it is called with.
 struct Client {
@@ -87,7 +69,7 @@ enum Queued {
 	Menu(Option<Command>),
 }
 
-/// `xdg_toplevel` states of the last configure.
+/// The window's state as the server reports it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct States {
 	/// Maximized.
@@ -96,241 +78,189 @@ pub struct States {
 	pub fullscreen: bool,
 	/// Being resized interactively.
 	pub resizing:   bool,
-	/// Active (focused): its frame casts the stronger shadow.
+	/// Active (focused).
 	pub activated:  bool,
-	/// Tiled against some edge (size is the compositor's).
+	/// Tiled against some edge (size is the server's).
 	pub tiled:      bool,
-	/// Hidden from view (suspended).
+	/// Hidden from view (Wayland's suspended, X11's minimized or unmapped).
 	pub suspended:  bool,
 }
 
 impl States {
-	/// Decodes the `states` array of `xdg_toplevel.configure`.
-	fn parse(raw: &[u8]) -> Self {
-		let mut states = Self::default();
-		for chunk in raw.chunks_exact(4) {
-			match u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) {
-				1 => states.maximized = true,
-				2 => states.fullscreen = true,
-				3 => states.resizing = true,
-				4 => states.activated = true,
-				5..=8 => states.tiled = true,
-				9 => states.suspended = true,
-				_ => {},
-			}
-		}
-		states
-	}
-
-	/// The compositor dictates the size.
-	const fn constrained(self) -> bool {
+	/// The server dictates the size.
+	pub const fn constrained(self) -> bool {
 		self.maximized || self.fullscreen || self.tiled
 	}
+}
+
+/// An edge or corner the window resizes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+	/// The top edge.
+	Top,
+	/// The bottom edge.
+	Bottom,
+	/// The left edge.
+	Left,
+	/// The right edge.
+	Right,
+	/// The top-left corner.
+	TopLeft,
+	/// The top-right corner.
+	TopRight,
+	/// The bottom-left corner.
+	BottomLeft,
+	/// The bottom-right corner.
+	BottomRight,
+}
+
+impl Edge {
+	/// The edge at `pos` within [`RESIZE_BAND`] of the edges of a window of
+	/// `size`, if any.
+	pub fn within(pos: Point, size: Size) -> Option<Self> {
+		let (left, right) = (pos.x < RESIZE_BAND, pos.x > size.width - RESIZE_BAND);
+		let (top, bottom) = (pos.y < RESIZE_BAND, pos.y > size.height - RESIZE_BAND);
+		Some(match (left, right, top, bottom) {
+			(true, _, true, _) => Self::TopLeft,
+			(_, true, true, _) => Self::TopRight,
+			(true, _, _, true) => Self::BottomLeft,
+			(_, true, _, true) => Self::BottomRight,
+			(true, ..) => Self::Left,
+			(_, true, ..) => Self::Right,
+			(_, _, true, _) => Self::Top,
+			(_, _, _, true) => Self::Bottom,
+			_ => return None,
+		})
+	}
+
+	/// The resize arrow shown over it.
+	const fn cursor(self) -> Cursor {
+		match self {
+			Self::Top | Self::Bottom => Cursor::NsResize,
+			Self::Left | Self::Right => Cursor::EwResize,
+			Self::TopLeft | Self::BottomRight => Cursor::NwseResize,
+			Self::TopRight | Self::BottomLeft => Cursor::NeswResize,
+		}
+	}
+}
+
+/// What the display server does for one window: Wayland's toplevel
+/// ([`wayland::Toplevel`]) or X11's ([`x11::Toplevel`]).
+#[expect(clippy::large_enum_variant, reason = "one per window, inside its `Rc`")]
+pub enum Native {
+	/// An `xdg_toplevel` on a Wayland compositor.
+	Wayland(wayland::Toplevel),
+	/// A top-level X window.
+	X11(x11::Toplevel),
+}
+
+/// Calls the same method on whichever server's part `$native` is.
+macro_rules! native {
+	($native:expr, $part:ident => $call:expr) => {
+		match $native {
+			Native::Wayland($part) => $call,
+			Native::X11($part) => $call,
+		}
+	};
 }
 
 /// A window and its app.
 pub struct Win {
 	/// Process-unique id (the user data of its protocol objects).
-	pub id:       u64,
+	pub id:        u64,
 	/// What all windows share.
-	pub shared:   Rc<Shared>,
-	/// The surface the GPU presents to.
-	pub surface:  WlSurface,
-	/// Its `xdg_surface` role.
-	xdg:          XdgSurface,
-	/// Its toplevel.
-	pub toplevel: XdgToplevel,
-	/// Decoration negotiation (`None` for [`Chrome::None`] windows and
-	/// compositors without `xdg-decoration`).
-	decoration:   Option<ZxdgToplevelDecorationV1>,
-	/// The decorations last asked of the compositor.
-	asked:        Cell<Decorations>,
-	/// The shadow and outer resize handles while decorations are the
-	/// client's (`None` for [`Chrome::None`] windows and without
-	/// subsurfaces or shared memory).
-	frame:        Option<Frame>,
-	/// Background blur behind a window with a material.
-	effect:       Option<ExtBackgroundEffectSurfaceV1>,
-	/// What the window shows behind its content.
-	backdrop:     Cell<Backdrop>,
-	/// The blur region last sent (`None`: none).
-	blurred:      RefCell<Option<Vec<[i32; 4]>>>,
-	/// The window geometry last set.
-	geometry:     Cell<Option<(i32, i32)>>,
+	pub shared:    Rc<Shared>,
+	/// The server's part of the window.
+	pub native:    Native,
 	/// The user may resize the window.
-	resizable:    bool,
-	/// Fractional scale notifications.
-	fractional:   Option<WpFractionalScaleV1>,
-	/// Buffer-to-surface scaling (with `fractional`).
-	viewport:     Option<WpViewport>,
+	pub resizable: bool,
 	/// The app; `None` before attach and while a callback runs.
-	client:       RefCell<Option<Client>>,
+	client:        RefCell<Option<Client>>,
 	/// The app is attached and the window not closed.
-	attached:     Cell<bool>,
+	attached:      Cell<bool>,
 	/// Work that arrived during a callback.
-	queued:       RefCell<Vec<Queued>>,
+	queued:        RefCell<Vec<Queued>>,
 	/// Content size in points.
-	pub size:     Cell<Size>,
-	/// The size asked for until the compositor dictates one.
-	wanted:       Cell<Size>,
+	pub size:      Cell<Size>,
+	/// The size asked for until the server dictates one.
+	wanted:        Cell<Size>,
 	/// Minimum content size.
-	min_size:     Size,
-	/// The toplevel configure waiting for its `xdg_surface.configure`.
-	pending:      Cell<(i32, i32, States)>,
-	/// The serial of the latest `xdg_surface.configure`, acknowledged and
-	/// applied once the events read with it are dispatched.
-	unacked:      Cell<Option<u32>>,
-	/// The first configure arrived: buffers may be attached.
-	configured:   Cell<bool>,
+	pub min_size:  Size,
+	/// The first configure arrived: frames may be presented.
+	configured:    Cell<bool>,
 	/// States in effect.
-	pub states:   Cell<States>,
-	/// The compositor draws the title bar and borders.
-	decorated:    Cell<bool>,
+	pub states:    Cell<States>,
 	/// Size and scale last delivered to [`App::resized`].
-	delivered:    Cell<Option<(Size, f64)>>,
-	/// The compositor's fractional scale.
-	fraction:     Cell<Option<f64>>,
-	/// The compositor's preferred integer scale (`wl_surface` v6).
-	preferred:    Cell<Option<i32>>,
-	/// Outputs the surface is on.
-	outputs:      RefCell<Vec<WlOutput>>,
+	delivered:     Cell<Option<(Size, f64)>>,
 	/// The app asked for a frame.
-	frame_wanted: Cell<bool>,
-	/// Frame callbacks in flight; no frame runs until they arrive.
-	callbacks:    Cell<u32>,
-	/// When the latest frame callback was requested.
-	requested:    Cell<f64>,
+	frame_wanted:  Cell<bool>,
 	/// When a `request_frame_after` timer is due.
-	deadline:     Cell<Option<f64>>,
-	/// Caret rect of the focused text field; `Some` enables text input.
-	pub caret:    Cell<Option<Rect>>,
-	/// An input method or compose preedit is shown.
-	composing:    Cell<bool>,
-	/// The cursor the app asked for.
-	pub cursor:   Cell<Cursor>,
-	/// The resize edge under the pointer.
-	edge:         Cell<Option<ResizeEdge>>,
-	/// The frame strip the pointer is over (`None`: the content).
-	on_frame:     Cell<Option<usize>>,
-	/// Previous press, for click counting.
-	last_press:   Cell<Option<Press>>,
-	/// Previous tap, for tap counting.
-	last_tap:     Cell<Option<Press>>,
-	/// A pointer press is being dispatched (drags and moves may start).
-	pub pressing: Cell<bool>,
-	/// The resolved window menu, for its accelerators.
-	menu:         RefCell<Vec<Entry>>,
-	/// The app's name (the first title) for role labels.
-	app_name:     String,
-	/// Keeps the screen awake.
-	inhibitor:    RefCell<Option<ZwpIdleInhibitorV1>>,
-	/// Its web views.
-	pub webviews: WebViews,
+	deadline:      Cell<Option<f64>>,
 	/// The app's frame is running (its commit follows).
-	framing:      Cell<bool>,
+	framing:       Cell<bool>,
+	/// Caret rect of the focused text field; `Some` enables text input.
+	pub caret:     Cell<Option<Rect>>,
+	/// An input method or compose preedit is shown.
+	composing:     Cell<bool>,
+	/// The cursor the app asked for.
+	pub cursor:    Cell<Cursor>,
+	/// The resize edge under the pointer.
+	edge:          Cell<Option<Edge>>,
+	/// The pointer is over the frame the host draws around the content
+	/// (Wayland's client-side shadow), which the app does not hear about.
+	on_frame:      Cell<bool>,
+	/// Previous press, for click counting.
+	last_press:    Cell<Option<Press>>,
+	/// Previous tap, for tap counting.
+	last_tap:      Cell<Option<Press>>,
+	/// A pointer press is being dispatched (drags and moves may start).
+	pub pressing:  Cell<bool>,
+	/// The resolved window menu, for its accelerators.
+	menu:          RefCell<Vec<Entry>>,
+	/// The app's name (the first title) for role labels.
+	app_name:      String,
+	/// Its web views.
+	pub webviews:  WebViews,
 }
 
-/// Opens a window with `options` driven by `app`: its `attached` runs
-/// before this returns, its first `resized` and `frame` with the
-/// compositor's first configure.
-pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> Rc<Win> {
-	let id = shared.next_id();
-	let qh = &shared.qh;
-	let globals = &shared.globals;
-	let surface = globals.compositor.create_surface(qh, id);
-	let xdg = globals.wm_base.get_xdg_surface(&surface, qh, id);
-	let toplevel = xdg.get_toplevel(qh, id);
-	toplevel.set_title(options.title.clone());
-	toplevel.set_app_id(app_identity().id.clone());
-	if let (Some(manager), Some(icon)) = (&globals.icons, shared.toplevel_icon()) {
-		manager.set_icon(&toplevel, Some(icon));
-	}
-	let points = |v: f64| v.round().max(0.0) as i32;
-	toplevel.set_min_size(points(options.min_size.width), points(options.min_size.height));
-	if !options.resizable {
-		toplevel.set_min_size(points(options.size.width), points(options.size.height));
-		toplevel.set_max_size(points(options.size.width), points(options.size.height));
-	}
-	// Integrated chrome asks for server-side decorations, client chrome for
-	// client-side ones (`Host::request_decorations` changes it later); the
-	// compositor decides (sway keeps tiled windows server-side).
-	let asked = if options.chrome == Chrome::Integrated {
-		Decorations::Server
-	} else {
-		Decorations::Client
-	};
-	let decoration = globals
-		.decorations
-		.as_ref()
-		.filter(|_| options.chrome != Chrome::None)
-		.map(|manager| {
-			let decoration = manager.get_toplevel_decoration(&toplevel, qh, id);
-			decoration.set_mode(mode_of(asked));
-			decoration
-		});
-	let frame = (options.chrome != Chrome::None)
-		.then(|| Frame::new(shared, &surface, id))
-		.flatten();
-	let effect = options
-		.material
-		.and(globals.background_effect.as_ref())
-		.map(|manager| manager.get_background_effect(&surface, qh, ()));
-	let (fractional, viewport) = match (&globals.fractional, &globals.viewporter) {
-		(Some(fractional), Some(viewporter)) => (
-			Some(fractional.get_fractional_scale(&surface, qh, id)),
-			Some(viewporter.get_viewport(&surface, qh, ())),
-		),
-		_ => (None, None),
-	};
-	surface.commit();
+/// Opens window `id` with `options`, shown by `native` and driven by
+/// `app`: its `attached` runs before this returns, its first `resized` and
+/// `frame` once the server first configures it ([`Win::configure`]).
+pub fn open(
+	shared: &Rc<Shared>,
+	id: u64,
+	native: Native,
+	options: &WindowOptions,
+	app: Box<dyn App>,
+) -> Rc<Win> {
 	let win = Rc::new(Win {
 		id,
 		shared: Rc::clone(shared),
-		surface,
-		xdg,
-		toplevel,
-		decoration,
-		asked: Cell::new(asked),
-		frame,
-		effect,
-		backdrop: Cell::new(Backdrop::Material),
-		blurred: RefCell::new(None),
-		geometry: Cell::new(None),
+		native,
 		resizable: options.resizable,
-		fractional,
-		viewport,
 		client: RefCell::new(None),
 		attached: Cell::new(false),
 		queued: RefCell::new(Vec::new()),
 		size: Cell::new(options.size),
 		wanted: Cell::new(options.size),
 		min_size: options.min_size,
-		pending: Cell::new((0, 0, States::default())),
-		unacked: Cell::new(None),
 		configured: Cell::new(false),
 		states: Cell::new(States::default()),
-		decorated: Cell::new(false),
 		delivered: Cell::new(None),
-		fraction: Cell::new(None),
-		preferred: Cell::new(None),
-		outputs: RefCell::new(Vec::new()),
 		frame_wanted: Cell::new(false),
-		callbacks: Cell::new(0),
-		requested: Cell::new(0.0),
 		deadline: Cell::new(None),
+		framing: Cell::new(false),
 		caret: Cell::new(None),
 		composing: Cell::new(false),
 		cursor: Cell::new(Cursor::Arrow),
 		edge: Cell::new(None),
-		on_frame: Cell::new(None),
+		on_frame: Cell::new(false),
 		last_press: Cell::new(None),
 		last_tap: Cell::new(None),
 		pressing: Cell::new(false),
 		menu: RefCell::new(Vec::new()),
 		app_name: options.title.clone(),
-		inhibitor: RefCell::new(None),
 		webviews: WebViews::default(),
-		framing: Cell::new(false),
 	});
 	shared.windows.borrow_mut().push(Rc::clone(&win));
 	let host = Host::new(Rc::clone(&win));
@@ -347,20 +277,29 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 	win
 }
 
-/// The `xdg-decoration` mode that asks for `decorations`.
-const fn mode_of(decorations: Decorations) -> zxdg_toplevel_decoration_v1::Mode {
-	match decorations {
-		Decorations::Server => zxdg_toplevel_decoration_v1::Mode::ServerSide,
-		Decorations::Client => zxdg_toplevel_decoration_v1::Mode::ClientSide,
-	}
-}
-
 impl Win {
+	/// The Wayland part, on a Wayland compositor.
+	pub const fn wayland(&self) -> Option<&wayland::Toplevel> {
+		match &self.native {
+			Native::Wayland(toplevel) => Some(toplevel),
+			Native::X11(_) => None,
+		}
+	}
+
+	/// The X11 part, on an X server.
+	pub const fn x11(&self) -> Option<&x11::Toplevel> {
+		match &self.native {
+			Native::X11(toplevel) => Some(toplevel),
+			Native::Wayland(_) => None,
+		}
+	}
+
 	// ------------------------------------------------------------ callbacks
 
 	/// Delivers an event to the app (queued when a callback is running);
-	/// returns whether it was consumed. A drag out the app requested while
-	/// handling it starts afterwards.
+	/// returns whether it was consumed. The answer to a drag event goes to
+	/// the drag's source, and a drag out the app requested while handling
+	/// it starts afterwards.
 	pub fn dispatch(&self, event: Event) -> bool {
 		if !self.attached.get() {
 			return false;
@@ -370,11 +309,14 @@ impl Win {
 			self.queued.borrow_mut().push(Queued::Event(event));
 			return false;
 		};
-		self.shared.data.answering(&event);
+		let server = &self.shared.server;
+		let drag = self.shared.drop.begin(&event);
 		let consumed = client.app.event(&mut client.host, event);
-		self.shared.data.answered(self);
+		if drag {
+			server.drop_answered(self, self.shared.drop.end());
+		}
 		self.restore_client(client);
-		self.shared.data.start_pending_drag(self);
+		server.start_pending_drag(self);
 		consumed
 	}
 
@@ -419,8 +361,13 @@ impl Win {
 	}
 
 	/// Whether the window is open (its app attached).
-	pub fn is_open(&self) -> bool {
+	pub const fn is_open(&self) -> bool {
 		self.attached.get()
+	}
+
+	/// Whether the app is attached and the server configured the window.
+	pub const fn is_configured(&self) -> bool {
+		self.configured.get() && self.attached.get()
 	}
 
 	/// Delivers a [`Proxy::wake`](crate::Proxy::wake).
@@ -449,7 +396,7 @@ impl Win {
 		}
 	}
 
-	/// Drops the app (and with it the GPU surface), then the protocol
+	/// Drops the app (and with it the GPU surface), then the server's
 	/// objects, and forgets the window.
 	pub fn destroy(&self) {
 		if !self.attached.replace(false) {
@@ -457,29 +404,8 @@ impl Win {
 		}
 		drop(self.client.borrow_mut().take());
 		self.queued.borrow_mut().clear();
-		self.unacked.set(None);
 		self.webviews.close_all();
-		if let Some(inhibitor) = self.inhibitor.borrow_mut().take() {
-			inhibitor.destroy();
-		}
-		if let Some(viewport) = &self.viewport {
-			viewport.destroy();
-		}
-		if let Some(fractional) = &self.fractional {
-			fractional.destroy();
-		}
-		if let Some(effect) = &self.effect {
-			effect.destroy();
-		}
-		if let Some(frame) = &self.frame {
-			frame.destroy();
-		}
-		if let Some(decoration) = &self.decoration {
-			decoration.destroy();
-		}
-		self.toplevel.destroy();
-		self.xdg.destroy();
-		self.surface.destroy();
+		native!(&self.native, part => part.destroy());
 		let seat = &self.shared.seat;
 		for focus in [&seat.pointer_focus, &seat.keyboard_focus, &seat.text_focus] {
 			if focus.get() == Some(self.id) {
@@ -496,46 +422,18 @@ impl Win {
 
 	// --------------------------------------------------------- configure
 
-	/// `xdg_toplevel.configure`: remembered until the surface's configure.
-	pub fn toplevel_configure(&self, width: i32, height: i32, states: &[u8]) {
-		self.pending.set((width, height, States::parse(states)));
-	}
-
-	/// `xdg_surface.configure`: waits for [`Self::apply_configure`].
-	pub fn surface_configure(&self, serial: u32) {
-		self.unacked.set(Some(serial));
-	}
-
-	/// Acknowledges and applies the latest configure, if one arrived since
-	/// the last call. The loop calls it once the events read together are
-	/// dispatched: of the configures an interactive resize streams in
-	/// meanwhile, only the latest is rendered (xdg-shell lets a client skip
-	/// to it), so the window keeps up with the pointer instead of rendering
-	/// each intermediate size in turn.
-	pub fn apply_configure(&self) {
-		if let Some(serial) = self.unacked.take() {
-			self.xdg.ack_configure(serial);
-			self.configure();
-		}
-	}
-
-	/// Applies the acknowledged configure's size and states, delivering
-	/// resizes and full-screen changes.
-	fn configure(&self) {
-		let (width, height, states) = self.pending.get();
+	/// The server configured the window: `size` in points (`None`: the
+	/// window's own choice) and `states`. Delivers resizes and full-screen
+	/// changes; the first configure starts frames.
+	pub fn configure(&self, size: Option<Size>, states: States) {
 		let was = self.states.replace(states);
-		let size = if width > 0 && height > 0 {
-			let size = Size { width: f64::from(width), height: f64::from(height) };
-			if states.constrained() {
-				size
-			} else {
-				Size {
-					width:  size.width.max(self.min_size.width),
-					height: size.height.max(self.min_size.height),
-				}
-			}
-		} else {
-			self.wanted.get()
+		let size = match size {
+			Some(size) if states.constrained() => size,
+			Some(size) => Size {
+				width:  size.width.max(self.min_size.width),
+				height: size.height.max(self.min_size.height),
+			},
+			None => self.wanted.get(),
 		};
 		if !states.constrained() {
 			self.wanted.set(size);
@@ -548,214 +446,59 @@ impl Win {
 		if first || was.suspended != states.suspended {
 			self.frame_wanted.set(true);
 		}
-		if self.sync_frame() {
+		if self.sync() {
 			self.frame_wanted.set(true);
 		}
 		self.notify_resize();
 	}
 
-	/// Whether the window shows its client-side frame: decorations are the
-	/// client's, the chrome is not [`Chrome::None`], and the window floats
-	/// (not maximized, full screen or tiled).
-	const fn framed(&self) -> bool {
-		let states = self.states.get();
-		self.frame.is_some()
-			&& !self.decorated.get()
-			&& !states.maximized
-			&& !states.fullscreen
-			&& !states.tiled
+	/// Brings what the server shows around the content in line with the
+	/// size, scale and states; returns whether anything changed (a frame
+	/// carries it).
+	fn sync(&self) -> bool {
+		native!(&self.native, part => part.sync(self))
 	}
 
-	/// The corner radius of the window in points: [`frame::RADIUS`] while
-	/// [`framed`](Self::framed), else 0 (square).
-	pub fn radius(&self) -> f64 {
-		if self.framed() { frame::RADIUS } else { 0.0 }
+	/// The corner radius of the window in points.
+	pub const fn radius(&self) -> f64 {
+		native!(&self.native, part => part.radius(self))
 	}
 
-	/// Brings the window geometry (the content, without the shadow), the
-	/// client-side frame and the blur region in line with the size, scale
-	/// and states. Returns whether anything changed; the changes apply with
-	/// the surface's next commit.
-	fn sync_frame(&self) -> bool {
-		let size = self.size.get();
-		let (width, height) = (size.width.round() as i32, size.height.round() as i32);
-		if width <= 0 || height <= 0 {
-			return false;
-		}
-		let resized = self.geometry.replace(Some((width, height))) != Some((width, height));
-		if resized {
-			self.xdg.set_window_geometry(0, 0, width, height);
-		}
-		let mut changed = resized;
-		if let Some(frame) = &self.frame {
-			let look = self.framed().then(|| Look {
-				size:      (width, height),
-				scale:     self.scale(),
-				active:    self.states.get().activated,
-				resizable: self.resizable,
-			});
-			changed |= frame.sync(&self.shared, look);
-		}
-		self.sync_blur() || changed
-	}
-
-	/// Sends the blur region the backdrop asks for when it changed: the
-	/// window (its rounded corners carved out) unless the backdrop is
-	/// `Blur(0)`. Nothing without the background-effect object or the
-	/// compositor's blur capability. Returns whether a request went out.
-	fn sync_blur(&self) -> bool {
-		let Some(effect) = &self.effect else {
-			return false;
-		};
-		if !self.shared.blur.get() || !self.configured.get() {
-			return false;
-		}
-		let size = self.size.get();
-		let slices = (self.backdrop.get() != Backdrop::Blur(0)).then(|| {
-			frame::rounded_slices(
-				size.width.round() as i32,
-				size.height.round() as i32,
-				self.radius().round() as i32,
-			)
-		});
-		let mut blurred = self.blurred.borrow_mut();
-		if *blurred == slices {
-			return false;
-		}
-		match &slices {
-			Some(slices) => {
-				let region = self
-					.shared
-					.globals
-					.compositor
-					.create_region(&self.shared.qh, ());
-				for &[x, y, width, height] in slices {
-					region.add(x, y, width, height);
-				}
-				effect.set_blur_region(Some(&region));
-				region.destroy();
-			},
-			None => effect.set_blur_region(None),
-		}
-		*blurred = slices;
-		true
-	}
-
-	/// Sets what the window shows behind its content: blur for
-	/// [`Backdrop::Material`] and `Blur(r > 0)`, none for `Blur(0)`.
+	/// Sets what the window shows behind its content.
 	pub fn set_backdrop(&self, backdrop: Backdrop) {
-		self.backdrop.set(backdrop);
-		if self.sync_blur() {
+		if native!(&self.native, part => part.set_backdrop(self, backdrop)) {
 			self.frame_wanted.set(true);
 		}
 	}
 
-	/// The compositor's blur capability came or went: the region is sent
-	/// afresh (the compositor forgets it while it cannot blur).
-	pub fn blur_changed(&self) {
-		self.blurred.replace(None);
-		if self.sync_blur() {
-			self.frame_wanted.set(true);
-		}
-	}
-
-	/// Asks the compositor for `decorations` unless they were the last
-	/// asked for; its choice arrives as a decoration configure
-	/// ([`Self::set_decorated`]).
+	/// Asks the server for `decorations`.
 	pub fn request_decorations(&self, decorations: Decorations) {
-		if let Some(decoration) = &self.decoration
-			&& self.asked.replace(decorations) != decorations
-		{
-			tracing::debug!(id = self.id, ?decorations, "decorations requested");
-			decoration.set_mode(mode_of(decorations));
-		}
+		native!(&self.native, part => part.request_decorations(self, decorations));
 	}
 
-	/// The compositor chose server-side (`true`) or client-side decorations.
-	pub fn set_decorated(&self, mode: zxdg_toplevel_decoration_v1::Mode) {
-		let server_side = mode == zxdg_toplevel_decoration_v1::Mode::ServerSide;
-		if self.decorated.get() != server_side {
-			tracing::debug!(id = self.id, server_side, "decoration mode changed");
-		}
-		self.decorated.set(server_side);
-	}
-
-	/// The compositor's fractional scale (`wp_fractional_scale_v1`).
-	pub fn set_fraction(&self, scale: f64) {
-		if self.fraction.replace(Some(scale)) != Some(scale) {
-			tracing::debug!(id = self.id, scale, "scale changed");
-			self.notify_resize();
-		}
-	}
-
-	/// The compositor's preferred integer scale (`wl_surface` v6).
-	pub fn set_preferred_scale(&self, scale: i32) {
-		if self.preferred.replace(Some(scale)) != Some(scale) {
-			tracing::debug!(id = self.id, scale, "scale changed");
-			self.notify_resize();
-		}
-	}
-
-	/// The surface entered (`true`) or left an output.
-	pub fn output(&self, output: &WlOutput, entered: bool) {
-		{
-			let mut outputs = self.outputs.borrow_mut();
-			outputs.retain(|o| o != output);
-			if entered {
-				outputs.push(output.clone());
-			}
-		}
-		self.notify_resize();
-	}
-
-	/// An output changed its scale: re-evaluates the integer scale.
-	pub fn outputs_changed(&self) {
-		self.notify_resize();
-	}
-
-	/// The integer buffer scale: the compositor's preference, else the
-	/// largest of the outputs the surface is on.
-	fn integer_scale(&self) -> i32 {
-		self.preferred.get().unwrap_or_else(|| {
-			let outputs = self.outputs.borrow();
-			self
-				.shared
-				.outputs
-				.borrow()
-				.iter()
-				.filter(|o| outputs.contains(&o.proxy))
-				.map(|o| o.scale)
-				.max()
-				.unwrap_or(1)
-		})
+	/// Whether the server draws the title bar and borders.
+	pub const fn decorated(&self) -> bool {
+		native!(&self.native, part => part.decorated())
 	}
 
 	/// Device pixels per point.
 	pub fn scale(&self) -> f64 {
-		match (self.fraction.get(), &self.viewport) {
-			(Some(fraction), Some(_)) => fraction,
-			_ => f64::from(self.integer_scale().max(1)),
-		}
+		native!(&self.native, part => part.scale(self))
 	}
 
 	/// Tells the app the new size and scale (once configured, when they
-	/// changed), then renders synchronously so the configure is answered
-	/// with a matching buffer.
-	fn notify_resize(&self) {
+	/// changed), then renders synchronously so the server's configure is
+	/// answered with a matching frame.
+	pub fn notify_resize(&self) {
 		if !self.configured.get() || !self.attached.get() {
 			return;
 		}
-		self.sync_frame();
+		self.sync();
 		let (size, scale) = (self.size.get(), self.scale());
 		if self.delivered.get() == Some((size, scale)) {
 			return;
 		}
-		match &self.viewport {
-			Some(viewport) => {
-				viewport.set_destination(size.width.round() as i32, size.height.round() as i32);
-			},
-			None => self.surface.set_buffer_scale(scale as i32),
-		}
+		native!(&self.native, part => part.resized(self, size, scale));
 		if self
 			.with_client(|app, host| app.resized(host, size, scale))
 			.is_none()
@@ -770,7 +513,7 @@ impl Win {
 
 	// ------------------------------------------------------------ frames
 
-	/// Requests a frame on the next frame callback.
+	/// Requests a frame when the server is ready for one.
 	pub fn request_frame(&self) {
 		self.frame_wanted.set(true);
 	}
@@ -802,52 +545,39 @@ impl Win {
 		if !self.configured.get() || self.states.get().suspended {
 			return self.deadline.get();
 		}
-		let frame = self.frame_wanted.get().then(|| {
-			if self.callbacks.get() == 0 {
-				0.0
-			} else {
-				self.requested.get() + CALLBACK_TIMEOUT
-			}
-		});
+		let frame = self
+			.frame_wanted
+			.get()
+			.then(|| native!(&self.native, part => part.frame_due()));
 		match (frame, self.deadline.get()) {
 			(Some(a), Some(b)) => Some(a.min(b)),
 			(a, b) => a.or(b),
 		}
 	}
 
-	/// Starts a due frame: the deadline passed, or a frame is wanted and no
-	/// frame callback is outstanding.
+	/// Starts a due frame: the deadline passed, or a frame is wanted and the
+	/// server is ready for one.
 	pub fn service(&self, now: f64) {
 		if self.deadline.get().is_some_and(|due| due <= now) {
 			self.deadline.set(None);
 			self.frame_wanted.set(true);
 		}
-		if self.callbacks.get() > 0 && now - self.requested.get() > CALLBACK_TIMEOUT {
-			self.callbacks.set(0);
-		}
-		if self.frame_wanted.get() && self.callbacks.get() == 0 {
+		if self.frame_wanted.get() && native!(&self.native, part => part.frame_ready(now)) {
 			self.run_frame();
 		}
 		self.webviews.service(self, now);
 	}
 
-	/// A frame callback arrived: the compositor is ready for the next frame.
-	pub fn frame_done(&self) {
-		self.callbacks.set(self.callbacks.get().saturating_sub(1));
-	}
-
-	/// Runs the app's frame under a new frame callback, then commits so the
-	/// callback is armed even when the app presented nothing.
+	/// Runs the app's frame, paced by the server: the server's part arms its
+	/// pacing before and presents (commits) after, even when the app drew
+	/// nothing.
 	fn run_frame(&self) {
 		if !self.configured.get() || !self.attached.get() || self.states.get().suspended {
 			return;
 		}
 		self.frame_wanted.set(false);
-		let _ = self.surface.frame(&self.shared.qh, self.id);
-		self.callbacks.set(self.callbacks.get() + 1);
 		let start = now();
-		self.requested.set(start);
-		let period = self.shared.refresh_period(&self.outputs.borrow());
+		let period = native!(&self.native, part => part.begin_frame(self, start));
 		let time = FrameTime { now: start, target: start + period };
 		self.framing.set(true);
 		if self
@@ -857,7 +587,7 @@ impl Win {
 			self.frame_wanted.set(true);
 		}
 		self.framing.set(false);
-		self.surface.commit();
+		native!(&self.native, part => part.end_frame());
 	}
 
 	/// Changes that wait for the window's next commit (web view geometry)
@@ -872,7 +602,7 @@ impl Win {
 	// ------------------------------------------------------------ window
 
 	/// Asks for a content size (points); applied right away unless the
-	/// compositor dictates the size (maximized, full screen, tiled).
+	/// server dictates the size (maximized, full screen, tiled).
 	pub fn set_content_size(&self, size: Size) {
 		let size = Size {
 			width:  size.width.max(self.min_size.width),
@@ -881,6 +611,7 @@ impl Win {
 		self.wanted.set(size);
 		if !self.states.get().constrained() {
 			self.size.set(size);
+			native!(&self.native, part => part.request_size(self, size));
 			if self.client.borrow().is_none() {
 				self.queued.borrow_mut().push(Queued::Resize);
 			} else {
@@ -891,11 +622,8 @@ impl Win {
 
 	/// Enters or leaves full screen.
 	pub fn toggle_fullscreen(&self) {
-		if self.states.get().fullscreen {
-			self.toplevel.unset_fullscreen();
-		} else {
-			self.toplevel.set_fullscreen(None);
-		}
+		let on = !self.states.get().fullscreen;
+		native!(&self.native, part => part.set_fullscreen(on));
 	}
 
 	/// Maximizes or restores.
@@ -904,83 +632,80 @@ impl Win {
 		if states.fullscreen {
 			return;
 		}
-		if states.maximized {
-			self.toplevel.unset_maximized();
-		} else {
-			self.toplevel.set_maximized();
-		}
+		native!(&self.native, part => part.set_maximized(!states.maximized));
 	}
 
-	/// Asks the compositor to raise and focus the window (`xdg_activation`,
-	/// vouched for by the latest input in the focused window). Compositors
-	/// that refuse to move focus mark the window as wanting attention.
+	/// Minimizes the window (the server may ignore it).
+	pub fn minimize(&self) {
+		native!(&self.native, part => part.minimize());
+	}
+
+	/// Sets the window title.
+	pub fn set_title(&self, title: &str) {
+		native!(&self.native, part => part.set_title(title));
+	}
+
+	/// Asks the server to raise and focus the window; servers that refuse
+	/// to move focus mark it as wanting attention.
 	pub fn activate(&self) {
-		let shared = &self.shared;
-		let Some(activation) = &shared.globals.activation else {
-			return;
-		};
-		let token = activation.get_activation_token(&shared.qh, self.id);
-		if let (Some(seat), Some(focused)) = (&shared.globals.seat, shared.key_window()) {
-			token.set_serial(shared.seat.serial.get(), seat);
-			token.set_surface(&focused.surface);
-		}
-		token.set_app_id(app_identity().id.clone());
-		token.commit();
+		native!(&self.native, part => part.activate(self));
 	}
 
-	/// The compositor draws the title bar and borders.
-	pub fn decorated(&self) -> bool {
-		self.decorated.get()
-	}
-
-	/// Opens the compositor's window menu at `at` for the press being
-	/// handled (`xdg_toplevel.show_window_menu`).
+	/// Opens the server's window menu at `at` for the press being handled.
 	pub fn show_window_menu(&self, at: Point) {
-		if !self.pressing.get() {
-			return;
-		}
-		if let Some(wl_seat) = &self.shared.globals.seat {
-			self.toplevel.show_window_menu(
-				wl_seat,
-				self.shared.seat.press_serial.get(),
-				at.x.round() as i32,
-				at.y.round() as i32,
-			);
+		if self.pressing.get() {
+			native!(&self.native, part => part.show_window_menu(self, at));
 		}
 	}
 
-	/// Moves the window with the pointer from the press being handled.
+	/// Moves the window with the pointer from the press being handled; the
+	/// server takes the pointer, so the buttons count as released.
 	pub fn begin_move(&self) {
-		let seat = &self.shared.seat;
 		if !self.pressing.get() || self.states.get().fullscreen {
 			return;
 		}
-		if let Some(wl_seat) = &self.shared.globals.seat {
-			self.toplevel._move(wl_seat, seat.press_serial.get());
-			seat.buttons.set(0);
+		if native!(&self.native, part => part.begin_move(self)) {
+			self.shared.seat.buttons.set(0);
 		}
 	}
 
-	/// Keeps the screen awake while `keep` (Wayland inhibits idleness only
-	/// while the surface is visible; both kinds do the same).
+	/// Keeps the screen awake while `keep`.
 	pub fn prevent_sleep(&self, keep: Option<KeepAwake>) {
-		let mut inhibitor = self.inhibitor.borrow_mut();
-		match (keep, inhibitor.is_some()) {
-			(Some(_), false) => {
-				if let Some(manager) = &self.shared.globals.idle_inhibit {
-					*inhibitor = Some(manager.create_inhibitor(&self.surface, &self.shared.qh, ()));
-				}
-			},
-			(None, true) => {
-				if let Some(inhibitor) = inhibitor.take() {
-					inhibitor.destroy();
-				}
-			},
-			_ => {},
-		}
+		native!(&self.native, part => part.prevent_sleep(keep));
 	}
 
-	/// Installs `menu`'s accelerators (Wayland shows no menu bar).
+	/// Rings the system bell.
+	pub fn beep(&self) {
+		native!(&self.native, part => part.beep());
+	}
+
+	/// Shows the window, raising and focusing it when `activate`.
+	pub fn show(&self, activate: bool) {
+		native!(&self.native, part => part.show(self, activate));
+	}
+
+	/// Hides the window as far as the server lets clients.
+	pub fn hide(&self) {
+		native!(&self.native, part => part.hide());
+	}
+
+	/// The content area in screen points (at the origin where the server
+	/// hides it).
+	pub fn frame(&self) -> Rect {
+		native!(&self.native, part => part.frame(self))
+	}
+
+	/// Whether web view changes show with the app's next presented frame.
+	pub const fn webviews_in_step(&self) -> bool {
+		native!(&self.native, part => part.webviews_in_step())
+	}
+
+	/// Whether web views can show translucent.
+	pub fn webview_alpha(&self) -> bool {
+		native!(&self.native, part => part.webview_alpha())
+	}
+
+	/// Installs `menu`'s accelerators (Linux shows no menu bar).
 	pub fn set_menu(&self, menu: Option<&Menu>) {
 		*self.menu.borrow_mut() =
 			menu.map_or_else(Vec::new, |menu| resolve(menu, Target::Linux, &self.app_name));
@@ -1021,7 +746,7 @@ impl Win {
 			Role::Paste => EditCommand::Paste,
 			Role::SelectAll => EditCommand::SelectAll,
 			Role::Minimize => {
-				self.toplevel.set_minimized();
+				self.minimize();
 				return;
 			},
 			Role::Close => {
@@ -1059,10 +784,11 @@ impl Win {
 		self.dispatch(Event::WindowFocus(focused));
 	}
 
-	/// A key transition of evdev key `code` (`repeat`: synthesized by the
-	/// client-side repeat): [`Event::Key`] first, then (unconsumed key-downs)
-	/// the menu's accelerators, the Edit-menu and clipboard equivalents, the
-	/// text field's key bindings, F11 full screen, and typed text.
+	/// A key transition of evdev key `code` (`repeat`: a repeat of the key
+	/// held, the client's or the server's): [`Event::Key`] first, then
+	/// (unconsumed key-downs) the menu's accelerators, the Edit-menu and
+	/// clipboard equivalents, the text field's key bindings, F11 full
+	/// screen, and typed text.
 	pub fn key(&self, code: u32, down: bool, repeat: bool) {
 		let seat = &self.shared.seat;
 		let held = seat.held.get();
@@ -1224,8 +950,8 @@ impl Win {
 
 	// ------------------------------------------------------------ text input
 
-	/// Focuses (`Some`) or blurs text input: enables the input method on
-	/// this surface with the caret rect, or disables it.
+	/// Focuses (`Some`) or blurs text input: enables the input method with
+	/// the caret rect, or disables it.
 	pub fn set_text_input(&self, caret: Option<Rect>) {
 		self.caret.set(caret);
 		if caret.is_none() {
@@ -1236,30 +962,11 @@ impl Win {
 
 	/// Tells the input method whether a field is focused here, and where.
 	pub fn sync_text_input(&self) {
-		let seat = &self.shared.seat;
-		let text = seat.text.borrow();
-		let Some(text) = text.as_ref() else {
-			return;
-		};
-		if seat.text_focus.get() != Some(self.id) {
-			return;
-		}
-		match self.caret.get() {
-			Some(caret) => {
-				text.enable();
-				text.set_cursor_rectangle(
-					caret.x.round() as i32,
-					caret.y.round() as i32,
-					caret.width.round().max(1.0) as i32,
-					caret.height.round().max(1.0) as i32,
-				);
-			},
-			None => text.disable(),
-		}
-		text.commit();
+		native!(&self.native, part => part.sync_text_input(self));
 	}
 
-	/// The input method's `done`: its commit, then its new preedit.
+	/// The input method's commit, then its new preedit (byte offsets of its
+	/// cursor; negative: hidden).
 	pub fn ime_done(&self, preedit: Option<(String, i32, i32)>, commit: Option<String>) {
 		if let Some(text) = commit.filter(|t| !t.is_empty()) {
 			self.end_composition();
@@ -1278,19 +985,19 @@ impl Win {
 
 	// ------------------------------------------------------------ pointer
 
-	/// The pointer entered the content, or frame strip `strip`, at `pos`
-	/// (surface-local).
-	pub fn pointer_enter(&self, pos: Point, strip: Option<usize>) {
-		self.on_frame.set(strip);
-		self.shared.cursors.apply(&self.shared, self.shown_cursor());
+	/// The pointer entered the content, or the host's frame around it
+	/// (`on_frame`), at `pos` (relative to the content).
+	pub fn pointer_enter(&self, pos: Point, on_frame: bool) {
+		self.on_frame.set(on_frame);
+		self.apply_cursor(self.shown_cursor());
 		self.pointer_motion(pos);
 	}
 
-	/// The pointer left the content or a frame strip (the app hears only
-	/// the former).
+	/// The pointer left the content or the frame (the app hears only the
+	/// former).
 	pub fn pointer_leave(&self) {
 		self.edge.set(None);
-		if self.on_frame.take().is_none() {
+		if !self.on_frame.replace(false) {
 			self.dispatch(Event::PointerLeave);
 		}
 	}
@@ -1298,31 +1005,32 @@ impl Win {
 	/// The cursor to show: a resize arrow over a resize handle, else the
 	/// app's.
 	fn shown_cursor(&self) -> Cursor {
-		match self.edge.get() {
-			Some(ResizeEdge::Top | ResizeEdge::Bottom) => Cursor::NsResize,
-			Some(ResizeEdge::Left | ResizeEdge::Right) => Cursor::EwResize,
-			Some(ResizeEdge::TopLeft | ResizeEdge::BottomRight) => Cursor::NwseResize,
-			Some(ResizeEdge::TopRight | ResizeEdge::BottomLeft) => Cursor::NeswResize,
-			_ => self.cursor.get(),
-		}
+		self
+			.edge
+			.get()
+			.map_or_else(|| self.cursor.get(), Edge::cursor)
+	}
+
+	/// Shows `cursor` while the pointer is over the window.
+	pub fn apply_cursor(&self, cursor: Cursor) {
+		native!(&self.native, part => part.apply_cursor(self, cursor));
 	}
 
 	/// Shows `cursor` over the window.
 	pub fn set_cursor(&self, cursor: Cursor) {
 		self.cursor.set(cursor);
 		if self.shared.seat.pointer_focus.get() == Some(self.id) {
-			self.shared.cursors.apply(&self.shared, self.shown_cursor());
+			self.apply_cursor(self.shown_cursor());
 		}
 	}
 
 	/// The resize edge at `pos` (relative to the content) when the window
-	/// resizes from its own edges (client-side decorations, resizable,
-	/// neither maximized nor full screen, no button held): the handles
-	/// outside a framed window's edges and in its cut-off corners, else a
-	/// band inside the edges.
-	fn edge_at(&self, pos: Point) -> Option<ResizeEdge> {
+	/// resizes from its own edges (the server draws no decorations, the
+	/// window is resizable, neither maximized nor full screen, and no
+	/// button is held): where the server's part says.
+	fn edge_at(&self, pos: Point) -> Option<Edge> {
 		let states = self.states.get();
-		if self.decorated.get()
+		if self.decorated()
 			|| !self.resizable
 			|| states.maximized
 			|| states.fullscreen
@@ -1330,43 +1038,19 @@ impl Win {
 		{
 			return None;
 		}
-		let size = self.size.get();
-		if self.framed() {
-			return frame::edge(pos, size);
-		}
-		if self.on_frame.get().is_some() {
-			return None;
-		}
-		let (left, right) = (pos.x < RESIZE_BAND, pos.x > size.width - RESIZE_BAND);
-		let (top, bottom) = (pos.y < RESIZE_BAND, pos.y > size.height - RESIZE_BAND);
-		Some(match (left, right, top, bottom) {
-			(true, _, true, _) => ResizeEdge::TopLeft,
-			(_, true, true, _) => ResizeEdge::TopRight,
-			(true, _, _, true) => ResizeEdge::BottomLeft,
-			(_, true, _, true) => ResizeEdge::BottomRight,
-			(true, ..) => ResizeEdge::Left,
-			(_, true, ..) => ResizeEdge::Right,
-			(_, _, true, _) => ResizeEdge::Top,
-			(_, _, _, true) => ResizeEdge::Bottom,
-			_ => return None,
-		})
+		native!(&self.native, part => part.edge_at(self, pos, self.on_frame.get()))
 	}
 
-	/// Pointer motion to `pos` on the surface it entered (the content, or a
-	/// frame strip, which the app does not hear about).
+	/// Pointer motion to `pos` (relative to the content, outside it over
+	/// the host's frame, which the app does not hear about).
 	pub fn pointer_motion(&self, pos: Point) {
 		let seat = &self.shared.seat;
-		let strip = self.on_frame.get();
-		let pos = match strip.and_then(|strip| self.frame.as_ref()?.origin(strip)) {
-			Some(origin) => Point { x: pos.x + origin.x, y: pos.y + origin.y },
-			None => pos,
-		};
 		seat.pointer_pos.set(pos);
 		let edge = self.edge_at(pos);
 		if self.edge.replace(edge) != edge {
-			self.shared.cursors.apply(&self.shared, self.shown_cursor());
+			self.apply_cursor(self.shown_cursor());
 		}
-		if edge.is_some() || strip.is_some() {
+		if edge.is_some() || self.on_frame.get() {
 			return;
 		}
 		let mods = seat.held.get().modifiers(Keymap::Pc);
@@ -1379,7 +1063,7 @@ impl Win {
 	}
 
 	/// A mouse button (evdev `code`) was pressed or released.
-	pub fn pointer_button(&self, serial: u32, code: u32, pressed: bool) {
+	pub fn pointer_button(&self, code: u32, pressed: bool) {
 		let seat = &self.shared.seat;
 		let Some(&(_, button, bit)) = BUTTONS.iter().find(|(c, ..)| *c == code) else {
 			return;
@@ -1387,15 +1071,13 @@ impl Win {
 		let pos = seat.pointer_pos.get();
 		let mods = seat.held.get().modifiers(Keymap::Pc);
 		if pressed {
-			seat.serial.set(serial);
-			seat.press_serial.set(serial);
-			if let (Some(edge), Some(wl_seat)) = (self.edge.get(), &self.shared.globals.seat)
+			if let Some(edge) = self.edge.get()
 				&& button == MouseButton::Left
 			{
-				self.toplevel.resize(wl_seat, serial, edge);
+				native!(&self.native, part => part.begin_resize(self, edge));
 				return;
 			}
-			if self.on_frame.get().is_some() {
+			if self.on_frame.get() {
 				return;
 			}
 			self.webviews.blur();
@@ -1425,13 +1107,6 @@ impl Win {
 	/// the wheel, else the app.
 	pub fn web_pointer_frame(&self, axes: Axes) {
 		let (dx, dy) = if axes.wheel {
-			let notches = |steps: i32, value: f64| {
-				if steps == 0 {
-					value / 10.0
-				} else {
-					f64::from(steps) / 120.0
-				}
-			};
 			(notches(axes.steps.0, axes.dx) * NOTCH, notches(axes.steps.1, axes.dy) * NOTCH)
 		} else {
 			(axes.dx, axes.dy)
@@ -1442,7 +1117,7 @@ impl Win {
 	}
 
 	/// The end of a pointer frame: the scroll it carried, stamped with the
-	/// compositor's time of its axis events ([`Host::event_time`]), which a
+	/// server's time of its axis events ([`Host::event_time`]), which a
 	/// client's kinetic scrolling measures the fingers' velocity by.
 	pub fn pointer_frame(&self, axes: Axes) {
 		let seat = &self.shared.seat;
@@ -1454,7 +1129,7 @@ impl Win {
 	/// Dispatches the scroll of a pointer frame (none over the frame); Shift
 	/// turns a vertical wheel horizontal, as on Windows.
 	fn scroll_frame(&self, axes: Axes) {
-		if self.on_frame.get().is_some() {
+		if self.on_frame.get() {
 			return;
 		}
 		let seat = &self.shared.seat;
@@ -1462,13 +1137,6 @@ impl Win {
 		let held = seat.held.get();
 		let mods = held.modifiers(Keymap::Pc);
 		if axes.wheel {
-			let notches = |steps: i32, value: f64| {
-				if steps == 0 {
-					value / 10.0
-				} else {
-					f64::from(steps) / 120.0
-				}
-			};
 			let (mut dx, mut dy) =
 				(notches(axes.steps.0, axes.dx) * NOTCH, notches(axes.steps.1, axes.dy) * NOTCH);
 			if held.ctrl && !held.alt && dx == 0.0 && dy != 0.0 {
@@ -1544,9 +1212,8 @@ impl Win {
 	// ------------------------------------------------------------ touch
 
 	/// A finger touched down.
-	pub fn touch_down(&self, serial: u32, id: i32, pos: Point) {
+	pub fn touch_down(&self, id: i32, pos: Point) {
 		let seat = &self.shared.seat;
-		seat.serial.set(serial);
 		let primary = seat.touches.borrow().is_empty();
 		seat
 			.touches
@@ -1592,9 +1259,37 @@ impl Win {
 		});
 	}
 
-	/// The compositor took touch `id` away.
+	/// The server took touch `id` away.
 	pub fn touch_cancel(&self, id: i32) {
 		self.dispatch(Event::PointerCancel { id: TOUCH_IDS + id.unsigned_abs() });
+	}
+
+	// ------------------------------------------------------------ drags
+
+	/// The drag out of this window ended with `op`: the button release the
+	/// drag took (`buttons` held as it started) arrives first, then
+	/// [`Event::DragEnded`].
+	pub fn drag_ended(&self, buttons: u8, op: Option<crate::DropOp>) {
+		let seat = &self.shared.seat;
+		seat.buttons.set(0);
+		let pos = seat.pointer_pos.get();
+		let mods = seat.held.get().modifiers(Keymap::Pc);
+		for &(_, button, bit) in &BUTTONS {
+			if buttons & bit != 0 {
+				self.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
+			}
+		}
+		self.dispatch(Event::DragEnded(op));
+	}
+}
+
+/// Wheel notches of a scroll axis: its high-resolution steps (120 per
+/// notch), else its value in the server's units (10 per notch).
+fn notches(steps: i32, value: f64) -> f64 {
+	if steps == 0 {
+		value / 10.0
+	} else {
+		f64::from(steps) / 120.0
 	}
 }
 
@@ -1632,15 +1327,6 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn configure_states_decode_in_native_order() {
-		let raw: Vec<u8> = [1u32, 4, 9].iter().flat_map(|s| s.to_ne_bytes()).collect();
-		let states = States::parse(&raw);
-		assert!(states.maximized && states.suspended);
-		assert!(!states.fullscreen && !states.tiled);
-		assert!(states.constrained(), "a maximized window takes the compositor's size");
-	}
-
-	#[test]
 	fn insert_and_delete_keys_reach_the_clipboard() {
 		let ctrl = Held { ctrl: true, ..Held::default() };
 		let shift = Held { shift: true, ..Held::default() };
@@ -1649,5 +1335,14 @@ mod tests {
 		assert_eq!(clipboard_command(Key::Delete, shift), Some(EditCommand::Cut));
 		assert_eq!(clipboard_command(Key::Char('c'), shift), None, "Shift+C types a C");
 		assert_eq!(clipboard_command(Key::Char('v'), Held { alt: true, ..ctrl }), None);
+	}
+
+	#[test]
+	fn the_resize_band_puts_corners_before_edges() {
+		let size = Size { width: 100.0, height: 50.0 };
+		assert_eq!(Edge::within(Point { x: 1.0, y: 1.0 }, size), Some(Edge::TopLeft));
+		assert_eq!(Edge::within(Point { x: 99.0, y: 49.0 }, size), Some(Edge::BottomRight));
+		assert_eq!(Edge::within(Point { x: 50.0, y: 49.0 }, size), Some(Edge::Bottom));
+		assert_eq!(Edge::within(Point { x: 50.0, y: 25.0 }, size), None);
 	}
 }

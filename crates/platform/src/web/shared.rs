@@ -651,44 +651,7 @@ impl Shared {
 		if self.cursor.replace(cursor) == cursor {
 			return;
 		}
-		let css = match cursor {
-			Cursor::Arrow => "default",
-			Cursor::Hidden => "none",
-			Cursor::ContextMenu => "context-menu",
-			Cursor::Help => "help",
-			Cursor::Pointer => "pointer",
-			Cursor::Progress => "progress",
-			Cursor::Wait => "wait",
-			Cursor::Cell => "cell",
-			Cursor::Crosshair => "crosshair",
-			Cursor::Text => "text",
-			Cursor::VerticalText => "vertical-text",
-			Cursor::Alias => "alias",
-			Cursor::Copy => "copy",
-			Cursor::Move => "move",
-			Cursor::NoDrop => "no-drop",
-			Cursor::NotAllowed => "not-allowed",
-			Cursor::Grab => "grab",
-			Cursor::Grabbing => "grabbing",
-			Cursor::AllScroll => "all-scroll",
-			Cursor::ColResize => "col-resize",
-			Cursor::RowResize => "row-resize",
-			Cursor::NResize => "n-resize",
-			Cursor::EResize => "e-resize",
-			Cursor::SResize => "s-resize",
-			Cursor::WResize => "w-resize",
-			Cursor::NeResize => "ne-resize",
-			Cursor::NwResize => "nw-resize",
-			Cursor::SeResize => "se-resize",
-			Cursor::SwResize => "sw-resize",
-			Cursor::EwResize => "ew-resize",
-			Cursor::NsResize => "ns-resize",
-			Cursor::NeswResize => "nesw-resize",
-			Cursor::NwseResize => "nwse-resize",
-			Cursor::ZoomIn => "zoom-in",
-			Cursor::ZoomOut => "zoom-out",
-		};
-		let _ = self.canvas.style().set_property("cursor", css);
+		let _ = self.canvas.style().set_property("cursor", cursor.keyword());
 	}
 
 	/// Enables (`Some`, caret rect in view points) or disables text input.

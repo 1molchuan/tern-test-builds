@@ -1,11 +1,13 @@
 //! Window presentation target: a `CAMetalLayer` on macOS and iOS, a Win32
 //! window (a DXGI flip-model swapchain on a `DirectComposition` visual over
 //! its client area, below its child windows; the window itself on the
-//! Vulkan and OpenGL fallbacks) on Windows, a Wayland surface on Linux, an
-//! HTML canvas on wasm32.
+//! Vulkan and OpenGL fallbacks) on Windows, a Wayland surface or an X window
+//! on Linux, an HTML canvas on wasm32.
 
 #[cfg(windows)]
 use std::num::NonZeroIsize;
+#[cfg(target_os = "linux")]
+use std::num::NonZeroU32;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
 use std::{ffi::c_void, ptr::NonNull};
 
@@ -37,7 +39,7 @@ pub enum Acquired {
 }
 
 /// A presentable swapchain on a `CAMetalLayer`, a Win32 window, a Wayland
-/// surface or an HTML canvas.
+/// surface, an X window or an HTML canvas.
 pub struct Surface {
 	pub(crate) inner:      wgpu::Surface<'static>,
 	pub(crate) config:     wgpu::SurfaceConfiguration,
@@ -139,6 +141,38 @@ impl Surface {
 						display,
 					))),
 					raw_window_handle:  RawWindowHandle::Wayland(WaylandWindowHandle::new(surface)),
+				})
+		}?;
+		let (config, caps) = configuration(gpu, &surface)?;
+		Ok(Self::new(surface, config, caps))
+	}
+
+	/// Wraps the X window `window` on `screen` of the connection
+	/// `connection` (its `xcb_connection_t`, the one the device was opened
+	/// on: [`Gpu::new_on_xcb`]). A window of a 32-bit visual gets a
+	/// translucent swapchain where the driver offers premultiplied alpha.
+	///
+	/// # Safety
+	///
+	/// `connection` and `window` must be live and outlive the returned
+	/// surface.
+	#[cfg(target_os = "linux")]
+	pub unsafe fn from_xcb(
+		gpu: &Gpu,
+		connection: NonNull<c_void>,
+		screen: i32,
+		window: NonZeroU32,
+	) -> Result<Self, Error> {
+		use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, XcbDisplayHandle, XcbWindowHandle};
+		// SAFETY: the caller guarantees both are live and outlive the surface.
+		let surface = unsafe {
+			gpu.instance
+				.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+					raw_display_handle: Some(RawDisplayHandle::Xcb(XcbDisplayHandle::new(
+						Some(connection),
+						screen,
+					))),
+					raw_window_handle:  RawWindowHandle::Xcb(XcbWindowHandle::new(window)),
 				})
 		}?;
 		let (config, caps) = configuration(gpu, &surface)?;
@@ -332,25 +366,38 @@ impl Surface {
 	}
 }
 
-/// A Wayland connection's `wl_display`, handed to the instance for EGL
-/// ([`Gpu::new_on_wayland`]).
+/// A display server connection handed to the instance for EGL: a Wayland
+/// `wl_display` ([`Gpu::new_on_wayland`]) or an `xcb_connection_t` and its
+/// screen ([`Gpu::new_on_xcb`]).
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
-pub(crate) struct WaylandDisplay(pub(crate) NonNull<c_void>);
+pub enum LinuxDisplay {
+	/// A Wayland connection.
+	Wayland(NonNull<c_void>),
+	/// An X server connection and screen.
+	Xcb(NonNull<c_void>, i32),
+}
 
-// SAFETY: a `wl_display` is thread-safe (libwayland locks it), and
-// `Gpu::new_on_wayland`'s contract keeps it alive for the device.
+// SAFETY: a `wl_display` and an `xcb_connection_t` are thread-safe
+// (libwayland and libxcb lock them), and the constructors' contracts keep
+// them alive for the device.
 #[cfg(target_os = "linux")]
-unsafe impl Send for WaylandDisplay {}
+unsafe impl Send for LinuxDisplay {}
 // SAFETY: as for `Send`.
 #[cfg(target_os = "linux")]
-unsafe impl Sync for WaylandDisplay {}
+unsafe impl Sync for LinuxDisplay {}
 
 #[cfg(target_os = "linux")]
-impl wgpu::rwh::HasDisplayHandle for WaylandDisplay {
+impl wgpu::rwh::HasDisplayHandle for LinuxDisplay {
 	fn display_handle(&self) -> Result<wgpu::rwh::DisplayHandle<'_>, wgpu::rwh::HandleError> {
-		let raw = wgpu::rwh::RawDisplayHandle::Wayland(wgpu::rwh::WaylandDisplayHandle::new(self.0));
-		// SAFETY: the display outlives the device (see `Gpu::new_on_wayland`).
+		use wgpu::rwh::{RawDisplayHandle, WaylandDisplayHandle, XcbDisplayHandle};
+		let raw = match *self {
+			Self::Wayland(display) => RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display)),
+			Self::Xcb(connection, screen) => {
+				RawDisplayHandle::Xcb(XcbDisplayHandle::new(Some(connection), screen))
+			},
+		};
+		// SAFETY: the display outlives the device (see the constructors).
 		Ok(unsafe { wgpu::rwh::DisplayHandle::borrow_raw(raw) })
 	}
 }
@@ -358,10 +405,11 @@ impl wgpu::rwh::HasDisplayHandle for WaylandDisplay {
 /// The present mode for `vsync` among the surface's `modes`.
 ///
 /// With vsync: FIFO, or Mailbox on Linux and Windows where offered. Their
-/// hosts already pace frames on the display (Wayland's frame callbacks,
-/// `DwmFlush`), and FIFO blocks the presenting (UI) thread: Mesa's while the
-/// window is hidden, DXGI's for up to a refresh per frame once frames queue,
-/// which holds back the input waiting behind it. Mailbox still never tears:
+/// hosts already pace frames on the display (Wayland's frame callbacks, the
+/// X11 host's refresh-rate timer, `DwmFlush`), and FIFO blocks the
+/// presenting (UI) thread: Mesa's while the window is hidden, DXGI's for up
+/// to a refresh per frame once frames queue, which holds back the input
+/// waiting behind it. Mailbox still never tears:
 /// the compositor shows the newest whole frame at each refresh.
 /// Without: Immediate (may tear), else Mailbox, else FIFO (always offered).
 fn present_mode(modes: &[wgpu::PresentMode], vsync: bool) -> wgpu::PresentMode {

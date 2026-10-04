@@ -72,39 +72,49 @@
 //!   represented file or edited dot, and files and URLs the system opens the
 //!   app with arrive on the command line (with [`single_instance`], as
 //!   `Event::SecondInstance`), not as `Event::OpenFiles`/`Event::OpenUrl`.
-//! - Linux: [`run`] connects to the Wayland compositor through the system
-//!   libwayland (loaded at run time; [`wayland_display`] hands its `wl_display`
-//!   to the GPU), opens `xdg_toplevel` windows (the first, and more through
-//!   `Host::open_window`, each driven by its own [`App`] and reachable through
-//!   a `Window` handle) and runs until the last closes. Frames follow the
-//!   compositor's frame callbacks; scales its fractional scale (with the
-//!   viewporter) or integer buffer scale. Windows ask for server-side
-//!   decorations when their chrome is integrated and client-side ones when it
-//!   is `Chrome::Client` (`Host::request_decorations` switches at run time);
-//!   the compositor decides, client-side without `xdg-decoration`
-//!   (`Host::decorations` reports its choice). Client-decorated windows other
-//!   than frameless ones get a GTK-like frame while they float: libadwaita's
-//!   shadow outside the window on subsurfaces, resize handles in a band outside
-//!   the edges, and rounded corners (`Host::window_radius`) the app clips its
-//!   content to; maximized, tiled and full-screen windows are square without a
-//!   shadow. Frameless and tiled windows resize from a band inside their edges.
-//!   Windows with a material are translucent (the desktop shows through
-//!   unblurred), blurred behind by compositors with `ext_background_effect_v1`
-//!   (`Host::set_backdrop`). The compositor's close button arrives as
-//!   `Event::CloseRequested` first. Input is the pointer (wheel notches,
-//!   touchpad scrolls with phases, pinch, rotate and three-finger swipe
-//!   gestures), touch points and the keyboard through xkbcommon (compose
-//!   sequences, client-side repeat); text input goes through the input method
-//!   (`zwp_text_input_v3`), cursors through the cursor-shape protocol or the
-//!   cursor theme. There is no menu bar (its accelerators apply), no native
-//!   context menu (`Host::popup_menu` closes at once; apps draw them and end
-//!   them with `Host::end_drawn_menu`), no Dock, tray, badge or global
-//!   shortcuts, and no accessibility adapter. The clipboard and drag and drop
-//!   are the data device's (text, HTML, PNG images, files as URI lists);
-//!   dialogs, notifications, opening and revealing files, secrets and the
-//!   desktop's appearance go through the freedesktop tools (`zenity` or
-//!   `kdialog`, `notify-send`, `xdg-open`, `gdbus`, `secret-tool`); the trash
-//!   is the freedesktop.org trash specification's, implemented directly.
+//! - Linux: [`run`] connects to the Wayland compositor (`$WAYLAND_DISPLAY`) or,
+//!   without one, the X server (`$DISPLAY`; `STENCIL_DISPLAY_SERVER` picks
+//!   either), through the system libwayland or libxcb loaded at run time
+//!   ([`gpu_display`] hands the connection to the GPU), opens top-level windows
+//!   (the first, and more through `Host::open_window`, each driven by its own
+//!   [`App`] and reachable through a `Window` handle) and runs until the last
+//!   closes. On Wayland they are `xdg_toplevel`s whose frames follow the
+//!   compositor's frame callbacks and whose scale is its fractional scale (with
+//!   the viewporter) or integer buffer scale; on X11 they are X windows the
+//!   window manager frames through the EWMH and ICCCM conventions, whose frames
+//!   run at the refresh rate of their monitor (`RandR`) and whose scale is the
+//!   `Xft.dpi` resource over 96. Windows ask for server-side decorations when
+//!   their chrome is integrated and client-side ones when it is
+//!   `Chrome::Client` (`Host::request_decorations` switches at run time); a
+//!   Wayland compositor decides, client-side without `xdg-decoration`
+//!   (`Host::decorations` reports its choice), and an X window manager follows
+//!   `_MOTIF_WM_HINTS`. Wayland's client-decorated windows other than frameless
+//!   ones get a GTK-like frame while they float: libadwaita's shadow outside
+//!   the window on subsurfaces, resize handles in a band outside the edges, and
+//!   rounded corners (`Host::window_radius`) the app clips its content to;
+//!   maximized, tiled and full-screen windows are square without a shadow.
+//!   Frameless, tiled and X11's client-decorated windows resize from a band
+//!   inside their edges and are square. Windows with a material are translucent
+//!   (the desktop shows through unblurred; on X11 only where a compositing
+//!   manager runs), blurred behind by compositors with
+//!   `ext_background_effect_v1` or `KWin` on X11 (`Host::set_backdrop`). The
+//!   server's close button arrives as `Event::CloseRequested` first. Input is
+//!   the pointer (wheel notches, touchpad scrolls, pinch, rotate and
+//!   three-finger swipe gestures; touchpad scrolls carry phases on Wayland
+//!   only), touch points and the keyboard through xkbcommon (compose sequences;
+//!   client-side repeat on Wayland, the server's on X11, where input is
+//!   `XInput` 2); text input goes through the input method
+//!   (`zwp_text_input_v3`, XIM on X11), cursors through the cursor-shape
+//!   protocol or the cursor theme. There is no menu bar (its accelerators
+//!   apply), no native context menu (`Host::popup_menu` closes at once; apps
+//!   draw them and end them with `Host::end_drawn_menu`), no Dock, tray, badge
+//!   or global shortcuts, and no accessibility adapter. The clipboard and drag
+//!   and drop are the data device's on Wayland, the `CLIPBOARD` selection and
+//!   XDND on X11 (text, HTML, PNG images, files as URI lists); dialogs,
+//!   notifications, opening and revealing files, secrets and the desktop's
+//!   appearance go through the freedesktop tools (`zenity` or `kdialog`,
+//!   `notify-send`, `xdg-open`, `gdbus`, `secret-tool`); the trash is the
+//!   freedesktop.org trash specification's, implemented directly.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
 //!   browser's event loop drives the [`App`] until it is unmounted. The window
 //!   menu has no visible bar (its accelerators apply), context menus are an
@@ -132,7 +142,8 @@
 //! Web views (`Host::create_webview`) embed the system's browser engine over
 //! the app's surface at a rectangle the app keeps in step with its layout: a
 //! `WKWebView` on macOS, `WebView2` on Windows, WPE WebKit (else WebKitGTK
-//! 4.1, both optional and loaded at run time) on subsurfaces on Linux, an
+//! 4.1, both optional and loaded at run time) on subsurfaces (Wayland) or
+//! child windows (X11) on Linux, an
 //! `<iframe>` on the web; what they do arrives as [`Event::WebView`]
 //! ([`WebViewEvent`]). Apps do not
 //! call them directly: `stencil-window` keeps them in step with the
@@ -156,7 +167,7 @@
 	target_os = "linux",
 	target_arch = "wasm32"
 )))]
-compile_error!("stencil-platform supports macOS, iOS, Windows, Linux (Wayland) and wasm32 only");
+compile_error!("stencil-platform supports macOS, iOS, Windows, Linux and wasm32 only");
 
 mod accelerator;
 mod associations;
@@ -249,7 +260,7 @@ pub use instance::single_instance;
 #[cfg(target_os = "ios")]
 pub use ios::{Host, Proxy, RowKey};
 #[cfg(target_os = "linux")]
-pub use linux::{Host, Proxy, Window, wayland_display};
+pub use linux::{GpuDisplay, GpuSurface, Host, Proxy, Window, gpu_display};
 pub use locale::{NumberFormat, number_format};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};
@@ -312,8 +323,10 @@ pub struct Rect {
 /// Windows `titlebar_height`, `traffic_lights_x`, `resizable`, `level`,
 /// `visible` and `position` do not apply, and `background` only fills
 /// windows without a `material` until the first frame. On Linux the
-/// compositor places windows, so `background`, `titlebar_height`,
-/// `traffic_lights_x`, `level`, `visible` and `position` do not apply.
+/// compositor or window manager places windows, so `titlebar_height`,
+/// `traffic_lights_x`, `level`, `visible` and `position` do not apply, and
+/// `background` only fills an X11 window without a `material` until the
+/// first frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowOptions {
 	/// Window title (hidden in the titlebar, shown in Mission Control and the
@@ -343,7 +356,9 @@ pub struct WindowOptions {
 	/// surface over the DWM system backdrop (Windows 11 22H2 and later;
 	/// the Acrylic accent before). Linux: a translucent surface the
 	/// compositor blurs behind where it offers `ext-background-effect-v1`
-	/// (sharp elsewhere). `Host::set_backdrop` trades it for a plain blur.
+	/// (sharp elsewhere); on X11 a 32-bit window where a compositing manager
+	/// runs (opaque elsewhere), blurred behind by `KWin`.
+	/// `Host::set_backdrop` trades it for a plain blur.
 	pub material:         Option<Material>,
 	/// Stacking level (macOS).
 	pub level:            Level,
@@ -360,8 +375,8 @@ pub struct WindowOptions {
 /// Linux and Windows).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decorations {
-	/// The system: the compositor's server-side decorations (Linux), or
-	/// the native caption (Windows).
+	/// The system: the Wayland compositor's server-side decorations or the
+	/// X window manager's frame (Linux), or the native caption (Windows).
 	Server,
 	/// The app: its `app-region: drag` areas move the window and it draws
 	/// its own window controls (minimize, maximize, close); the host
@@ -374,8 +389,9 @@ pub enum Decorations {
 pub enum Chrome {
 	/// The native traffic lights sit inside the app's topbar
 	/// (`titlebar_height`, `traffic_lights_x`); the app draws everything
-	/// else. Linux asks the compositor for server-side decorations, and
-	/// Windows keeps its native caption, above the app's topbar.
+	/// else. Linux asks the compositor (or X window manager) for server-side
+	/// decorations, and Windows keeps its native caption, above the app's
+	/// topbar.
 	#[default]
 	Integrated,
 	/// The app's topbar is the title bar on every platform: macOS as
@@ -383,9 +399,10 @@ pub enum Chrome {
 	/// and the app draws its own minimize, maximize and close controls
 	/// while `Host::decorations` is [`Decorations::Client`] (Linux asks
 	/// the compositor for client-side decorations, which sway refuses tiled
-	/// windows). `Host::request_decorations` switches Linux and Windows
-	/// windows between this and [`Chrome::Integrated`]'s system title bar
-	/// at run time.
+	/// windows, or the X window manager for no frame through
+	/// `_MOTIF_WM_HINTS`). `Host::request_decorations` switches Linux and
+	/// Windows windows between this and [`Chrome::Integrated`]'s system
+	/// title bar at run time.
 	Client,
 	/// No traffic lights (Electron `frame: false`): still a titled,
 	/// rounded-corner, shadowed window that can become key, whose whole
@@ -400,7 +417,8 @@ pub enum Chrome {
 /// macOS vibrancy (`NSVisualEffectView`, blending behind the window, always
 /// active), Windows' DWM system backdrop (the Acrylic accent before Windows
 /// 11 22H2, whatever the material). Linux has no material of its own:
-/// the compositor's blur stands in for either.
+/// the compositor's blur stands in for either (on X11 `KWin`'s, where a
+/// compositing manager makes 32-bit windows translucent at all).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Material {
 	/// `NSVisualEffectMaterialSidebar`; Mica (`DWMSBT_MAINWINDOW`).
@@ -548,11 +566,13 @@ pub fn run(options: WindowOptions, app: impl App) -> ! {
 	win::run(options, Box::new(app))
 }
 
-/// Connects to the Wayland compositor (`$WAYLAND_DISPLAY`), opens the first
-/// window with `options` driven by `app` and runs the event loop until the
-/// last window closes or the app quits. `Host::open_window` opens further
-/// windows. Must be called on the main thread; never returns (exits with
-/// status 1 when no compositor is reachable).
+/// Opens the first window with `options` driven by `app` and runs the event
+/// loop until the last window closes or the app quits.
+///
+/// The display server is the Wayland compositor at `$WAYLAND_DISPLAY`, else
+/// the X server at `$DISPLAY` (see [`gpu_display`]). `Host::open_window`
+/// opens further windows. Must be called on the main thread; never returns
+/// (exits with status 1 when no display server is reachable).
 #[cfg(target_os = "linux")]
 pub fn run(options: WindowOptions, app: impl App) -> ! {
 	linux::run(&options, Box::new(app))

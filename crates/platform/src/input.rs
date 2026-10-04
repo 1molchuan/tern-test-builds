@@ -90,6 +90,50 @@ pub enum Cursor {
 	ZoomOut,
 }
 
+impl Cursor {
+	/// The CSS `cursor` keyword, which the web host sets as is and Linux
+	/// cursor themes (Adwaita, Breeze, …) name their cursors after.
+	pub const fn keyword(self) -> &'static str {
+		match self {
+			Self::Arrow => "default",
+			Self::Hidden => "none",
+			Self::ContextMenu => "context-menu",
+			Self::Help => "help",
+			Self::Pointer => "pointer",
+			Self::Progress => "progress",
+			Self::Wait => "wait",
+			Self::Cell => "cell",
+			Self::Crosshair => "crosshair",
+			Self::Text => "text",
+			Self::VerticalText => "vertical-text",
+			Self::Alias => "alias",
+			Self::Copy => "copy",
+			Self::Move => "move",
+			Self::NoDrop => "no-drop",
+			Self::NotAllowed => "not-allowed",
+			Self::Grab => "grab",
+			Self::Grabbing => "grabbing",
+			Self::AllScroll => "all-scroll",
+			Self::ColResize => "col-resize",
+			Self::RowResize => "row-resize",
+			Self::NResize => "n-resize",
+			Self::EResize => "e-resize",
+			Self::SResize => "s-resize",
+			Self::WResize => "w-resize",
+			Self::NeResize => "ne-resize",
+			Self::NwResize => "nw-resize",
+			Self::SeResize => "se-resize",
+			Self::SwResize => "sw-resize",
+			Self::EwResize => "ew-resize",
+			Self::NsResize => "ns-resize",
+			Self::NeswResize => "nesw-resize",
+			Self::NwseResize => "nwse-resize",
+			Self::ZoomIn => "zoom-in",
+			Self::ZoomOut => "zoom-out",
+		}
+	}
+}
+
 /// Mouse button that triggered a pointer press or release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MouseButton {

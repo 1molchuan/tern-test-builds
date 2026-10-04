@@ -11,7 +11,7 @@ use wayland_client::{
 use wayland_cursor::CursorTheme;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
-use super::shared::Shared;
+use super::Conn;
 use crate::Cursor;
 
 /// Theme cursors' size in points when `$XCURSOR_SIZE` is unset.
@@ -40,9 +40,10 @@ impl Cursors {
 		}
 	}
 
-	/// Shows `cursor` over the window under the pointer.
-	pub fn apply(&self, shared: &Shared, cursor: Cursor) {
-		let seat = &shared.seat;
+	/// Shows `cursor` over the window under the pointer, drawn for its
+	/// `scale` when it comes from the theme.
+	pub fn apply(&self, wl: &Conn, scale: f64, cursor: Cursor) {
+		let seat = &wl.seat;
 		let pointer = seat.pointer.borrow();
 		let Some(pointer) = pointer.as_ref() else {
 			return;
@@ -56,12 +57,7 @@ impl Cursors {
 			device.set_shape(serial, shape(cursor));
 			return;
 		}
-		let scale = seat
-			.pointer_focus
-			.get()
-			.and_then(|id| shared.window(id))
-			.map_or(1, |win| win.scale().ceil() as u32)
-			.max(1);
+		let scale = (scale.ceil() as u32).max(1);
 		let size = std::env::var("XCURSOR_SIZE")
 			.ok()
 			.and_then(|size| size.parse().ok())
@@ -80,7 +76,7 @@ impl Cursors {
 		let Some((_, theme)) = themes.iter_mut().find(|(s, _)| *s == size) else {
 			return;
 		};
-		let name = name(cursor);
+		let name = cursor.keyword();
 		let found = if theme.get_cursor(name).is_some() {
 			name
 		} else if theme.get_cursor("default").is_some() {
@@ -94,8 +90,7 @@ impl Cursors {
 		let (width, height) = image.dimensions();
 		let (x, y) = image.hotspot();
 		let mut surface = self.surface.borrow_mut();
-		let surface =
-			surface.get_or_insert_with(|| shared.globals.compositor.create_surface(&shared.qh, 0));
+		let surface = surface.get_or_insert_with(|| wl.globals.compositor.create_surface(&wl.qh, 0));
 		surface.set_buffer_scale(scale as i32);
 		surface.attach(Some(&**image), 0, 0);
 		surface.damage_buffer(0, 0, width as i32, height as i32);
@@ -141,45 +136,5 @@ const fn shape(cursor: Cursor) -> Shape {
 		Cursor::NwseResize => Shape::NwseResize,
 		Cursor::ZoomIn => Shape::ZoomIn,
 		Cursor::ZoomOut => Shape::ZoomOut,
-	}
-}
-
-/// The CSS name cursor themes (Adwaita, Breeze, …) file `cursor` under.
-const fn name(cursor: Cursor) -> &'static str {
-	match cursor {
-		Cursor::Arrow | Cursor::Hidden => "default",
-		Cursor::ContextMenu => "context-menu",
-		Cursor::Help => "help",
-		Cursor::Pointer => "pointer",
-		Cursor::Progress => "progress",
-		Cursor::Wait => "wait",
-		Cursor::Cell => "cell",
-		Cursor::Crosshair => "crosshair",
-		Cursor::Text => "text",
-		Cursor::VerticalText => "vertical-text",
-		Cursor::Alias => "alias",
-		Cursor::Copy => "copy",
-		Cursor::Move => "move",
-		Cursor::NoDrop => "no-drop",
-		Cursor::NotAllowed => "not-allowed",
-		Cursor::Grab => "grab",
-		Cursor::Grabbing => "grabbing",
-		Cursor::AllScroll => "all-scroll",
-		Cursor::ColResize => "col-resize",
-		Cursor::RowResize => "row-resize",
-		Cursor::NResize => "n-resize",
-		Cursor::EResize => "e-resize",
-		Cursor::SResize => "s-resize",
-		Cursor::WResize => "w-resize",
-		Cursor::NeResize => "ne-resize",
-		Cursor::NwResize => "nw-resize",
-		Cursor::SeResize => "se-resize",
-		Cursor::SwResize => "sw-resize",
-		Cursor::EwResize => "ew-resize",
-		Cursor::NsResize => "ns-resize",
-		Cursor::NeswResize => "nesw-resize",
-		Cursor::NwseResize => "nwse-resize",
-		Cursor::ZoomIn => "zoom-in",
-		Cursor::ZoomOut => "zoom-out",
 	}
 }
