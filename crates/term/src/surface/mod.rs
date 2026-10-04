@@ -1,5 +1,5 @@
 //! Tern Surface Protocol (TSP) surfaces: program-owned documents shown in a
-//! pane (`crates/tern/SURFACE_PROTOCOL.md`).
+//! pane (`docs/sdk/src/protocol/`).
 //!
 //! A program describes its UI as a tree of semantic components over in-band
 //! APC (`ESC _ tsp;… ESC \`); the screen parses the messages
@@ -333,13 +333,13 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 		})
 }
 
-/// Largest blob (spec §16).
+/// Largest blob (`docs/sdk/src/protocol/operations.md`, limits).
 pub(crate) const MAX_BLOB: usize = 16 << 20;
 /// Most blob bytes a screen keeps; unreferenced ones are evicted oldest
-/// first beyond it (spec §16).
+/// first beyond it (`docs/sdk/src/protocol/operations.md`, limits).
 pub(crate) const MAX_BLOBS: usize = 256 << 20;
 
-/// A surface's program palette (`t` verb, spec §10).
+/// A surface's program palette (`t` verb, `docs/sdk/src/protocol/theme.md`).
 ///
 /// The program's whole resolved theme as color strings (`#rrggbb`) keyed by
 /// its token names, one map per appearance. Each `t` replaces it wholesale.
@@ -372,20 +372,22 @@ pub struct ProgramSheet {
 /// Most CSS bytes one surface's stylesheets hold together.
 pub(crate) const MAX_SHEETS: usize = 256 << 10;
 
-/// What a program's `hello` listed in `features` (§3): the events beyond
+/// What a program's `hello` listed in `features`
+/// (`docs/sdk/src/protocol/handshake.md`): the events beyond
 /// the core set it applies. Hosts read it through [`Surfaces::features`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ProgramFeatures {
-	/// `edit`: it applies `edit` events (§8.5). A host keeps a native
+	/// `edit`: it applies `edit` events (native editing,
+	/// `docs/sdk/src/protocol/input.md`). A host keeps a native
 	/// selection in its editors only then, since keys that act on it reach
 	/// the program as nothing but that event.
 	pub edit: bool,
-	/// `undo`: it applies `undo` events (§8.5). A host takes the undo key
+	/// `undo`: it applies `undo` events. A host takes the undo key
 	/// from it in its editors only then.
 	pub undo: bool,
 	/// `send`: it atomically submits supplied text through the addressed
 	/// editable composer's ordinary submission path when that node reports
-	/// `sendable:true` (§11.3).
+	/// `sendable:true`.
 	pub send: bool,
 }
 

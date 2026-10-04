@@ -7,9 +7,9 @@
 //! hands every OSC string to the program raw
 //! (`InputStateMachineEngine::ActionOscDispatch` returns false, so the
 //! string is flushed through `WriteStringRaw`). A TSP message on the input
-//! side (`ESC _ tsp;<rest> ESC \`, `SURFACE_PROTOCOL.md` §2) therefore
-//! travels as `ESC ] 877 ; tsp;<rest> ESC \`, which omp reads as the same
-//! message. The parser also takes C1 controls in the string, and U+009C
+//! side (`ESC _ tsp;<rest> ESC \`, `docs/sdk/src/protocol/transport.md`)
+//! therefore travels as `ESC ] 877 ; tsp;<rest> ESC \`, which omp reads as the
+//! same message. The parser also takes C1 controls in the string, and U+009C
 //! (ST) would end it, so U+0080–U+009F in the payload (only ever inside a
 //! JSON string there) become their JSON escapes `\u0080`…`\u009f`.
 
