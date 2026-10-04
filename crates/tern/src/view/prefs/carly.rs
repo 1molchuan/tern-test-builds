@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use stencil_carly::schedule::TaskId;
-use stencil_kit::prefs::{Steps, actions, section, stepper, text};
+use stencil_kit::prefs::{Steps, actions, section, stepper, switch, text};
 use stencil_ui::{Event, NodeId, ui};
 
 use super::{
@@ -74,6 +74,15 @@ pub fn build(app: &mut Tern) {
 		"omp's voice",
 		|s| s.carly.voice.clone(),
 		|s, v| v.trim().clone_into(&mut s.carly.voice),
+	);
+	switch(
+		app,
+		sec,
+		"Start with voice",
+		"Opening Carly turns the microphone on, so you can talk right away. Either way, the \
+		 microphone or ↵ in an empty field turns it on and off.",
+		|s| s.carly.voice_on_open,
+		|s, v| s.carly.voice_on_open = v,
 	);
 
 	let sec = section(app, "Scheduled");

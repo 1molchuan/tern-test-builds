@@ -15,7 +15,8 @@
 //! request carries the block the user was looking at when they opened her
 //! ([`tools::context`]); the pill's placeholder names it. The microphone
 //! starts omp's realtime voice, which talks and hands the work to the same
-//! agent. Her memory is a folder of Markdown (Settings › Carly › Open
+//! agent; with Settings › Carly › Start with voice, opening her does too. Her
+//! memory is a folder of Markdown (Settings › Carly › Open
 //! memory); the first window runs her heartbeat, whose alerts open the card
 //! without taking the keys (and post a notification while the window is in
 //! the background).
@@ -23,9 +24,9 @@
 //! Esc anywhere in her, the corner's ×, or ⌘ twice again closes her (the
 //! voice stops; a turn under way goes on and its answer comes back as a
 //! toast); a press outside closes her when she is idle. A press on her card
-//! keeps the keys with her. ↵ asks (the field empties), ↑/↓ walk the
-//! questions asked, `/new` starts a new conversation, a click on the glyph
-//! stops her mid-turn.
+//! keeps the keys with her. ↵ asks (the field empties), ↵ on an empty field
+//! is a click on the microphone, ↑/↓ walk the questions asked, `/new` starts
+//! a new conversation, a click on the glyph stops her mid-turn.
 //!
 //! Headless windows never start omp: the `carly …` world commands play her
 //! states ([`world`]).
@@ -401,7 +402,18 @@ pub fn toggle(app: &mut Tern) {
 	if app.carly.open && held {
 		close(app);
 	} else {
-		open(app);
+		summon(app);
+	}
+}
+
+/// Opens Carly with the keys at the user's call (⌘ twice, the palette): when
+/// that shows her (she was closed or only peeking), Settings › Carly › Start
+/// with voice turns the microphone on.
+pub fn summon(app: &mut Tern) {
+	let shows = !app.carly.open || app.carly.peek;
+	open(app);
+	if shows && app.session.settings.carly.voice_on_open && !app.carly.voice.on {
+		toggle_voice(app);
 	}
 }
 
@@ -481,11 +493,13 @@ pub fn ask(app: &mut Tern, text: &str) {
 
 /// Asks what her field holds about what the user is looking at and empties
 /// the field, so the next opening starts blank (↑ recalls the question);
-/// `/new` starts a new conversation instead.
+/// `/new` starts a new conversation instead, and an empty field is a click on
+/// the microphone.
 fn submit(app: &mut Tern) {
 	let input = app.carly.nodes.input;
 	let text = app.ui.input_value(input).trim().to_owned();
 	if text.is_empty() {
+		toggle_voice(app);
 		return;
 	}
 	if text == "/new" {

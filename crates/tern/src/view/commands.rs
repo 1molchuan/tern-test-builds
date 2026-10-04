@@ -1212,7 +1212,7 @@ impl Command {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::CarlyNewConversation => {
 				super::carly::new_conversation(app);
-				super::carly::open(app);
+				super::carly::summon(app);
 				return;
 			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

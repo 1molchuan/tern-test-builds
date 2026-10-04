@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added syntax highlighting for WGSL, HLSL and Metal shaders: `.wgsl`, `.hlsl`, `.hlsli`, `.fx`, `.fxh`, `.usf`, `.ush` and `.metal` files, and `wgsl`, `hlsl` and `metal` (or `msl`) code blocks in Markdown
 - Added an edge glow around a block while an agent works in it (omp, or another coding agent that reports its progress to the terminal): a ring of slowly turning color that fades once the agent finishes its turn
 - Added a ripple when a terminal rings its bell, spreading from the cursor, and a smaller one where files land when you drop them onto a terminal
+- Added Start with voice to Settings › Carly: opening Carly turns her microphone on, so you can talk to her right away
 
 ### Changed
 
@@ -23,6 +24,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Changed the find bar, picture-in-picture chips and Carly's pill to clear glass that bends the text behind its edges
 - Changed counts to roll only their changed digits, up or down: find matches, completions, the inbox, git changes and upstream distance, and CPU and GPU use in task-manager blocks. In the status line, a finished command's line turns into its result (`✓ 412ms`) instead of switching
 - Changed the Restart to update and kick-off pills to arrive with a wash of color as their words come into focus
+- Changed ↵ in Carly's empty pill to turn her microphone on or off, as a click on it does
 
 ### Fixed
 

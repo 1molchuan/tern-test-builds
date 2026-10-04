@@ -1,5 +1,6 @@
 //! Carly's preferences (Settings › Carly): the model she thinks with, her
-//! voice and the interval of the scheduler's built-in heartbeat task (id 0).
+//! voice, whether opening her starts it, and the interval of the scheduler's
+//! built-in heartbeat task (id 0).
 
 use serde::{Deserialize, Serialize};
 
@@ -18,22 +19,26 @@ pub const MAX_HEARTBEAT_MINUTES: u32 = 24 * 60;
 pub struct CarlySettings {
 	/// The omp model selector her agent runs on (`@smol`, `@default`, a
 	/// model name); empty: [`DEFAULT_MODEL`].
-	pub model:     String,
+	pub model:         String,
 	/// Minutes between runs of built-in scheduled task 0 (0: off; otherwise at
 	/// least 5, at most [`MAX_HEARTBEAT_MINUTES`]). The heartbeat runs only
 	/// while `HEARTBEAT.md` holds a task; its interval remains a setting, not a
 	/// custom task spec.
-	pub heartbeat: u32,
+	pub heartbeat:     u32,
 	/// The realtime voice (`sol`, `maple`, …); empty: omp's `live.voice`.
-	pub voice:     String,
+	pub voice:         String,
+	/// Opening Carly (⌘ twice, the palette) turns her microphone on, as a
+	/// click on it does (default off).
+	pub voice_on_open: bool,
 }
 
 impl Default for CarlySettings {
 	fn default() -> Self {
 		Self {
-			model:     String::from(DEFAULT_MODEL),
-			heartbeat: DEFAULT_HEARTBEAT_MINUTES,
-			voice:     String::new(),
+			model:         String::from(DEFAULT_MODEL),
+			heartbeat:     DEFAULT_HEARTBEAT_MINUTES,
+			voice:         String::new(),
+			voice_on_open: false,
 		}
 	}
 }
