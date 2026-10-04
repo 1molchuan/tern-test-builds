@@ -37,67 +37,6 @@
 		pointer-events: none;
 	}
 }
-/* seams (stage.rs open_seams): where panes are cards with a gap between
-   them, a split's new card rides out of the old one as one body, the gap
-   filled with the card's color and their facing corners square, then the
-   join pinches apart as the corners round; a closed pane's card fuses into
-   its neighbor's moving edge the same way until it runs out. A split's
-   bridge animates -stencil-shape (the cards' facing edges in a smooth
-   union); its corners hold for the seam's hold (SEAM_HOLD_MS) and round
-   over its pinch. Every part a card is drawn from takes them: the body,
-   the islands' header, studio islands' ::before. */
-.tn-seam {
-	position: absolute;
-	pointer-events: none;
-	background: var(--panel);
-}
-.tn-pane {
-	&.seam-l::before,
-	&.seam-l > :is(.tn-head, .tn-body) {
-		animation: tnSeamL 0.3s var(--out) 0.09s backwards;
-	}
-	&.seam-r::before,
-	&.seam-r > :is(.tn-head, .tn-body) {
-		animation: tnSeamR 0.3s var(--out) 0.09s backwards;
-	}
-	&.seam-t::before,
-	&.seam-t > :is(.tn-head, .tn-body) {
-		animation: tnSeamT 0.3s var(--out) 0.09s backwards;
-	}
-	&.seam-b::before,
-	&.seam-b > :is(.tn-head, .tn-body) {
-		animation: tnSeamB 0.3s var(--out) 0.09s backwards;
-	}
-	/* a closed pane's ghost fused to its neighbor keeps its facing corners square until it is gone */
-	&.leaving:is(.seam-l, .seam-r, .seam-t, .seam-b)::before,
-	&.leaving:is(.seam-l, .seam-r, .seam-t, .seam-b) > :is(.tn-head, .tn-body) {
-		animation-delay: 10s;
-	}
-}
-@keyframes tnSeamL {
-	from {
-		border-top-left-radius: 0;
-		border-bottom-left-radius: 0;
-	}
-}
-@keyframes tnSeamR {
-	from {
-		border-top-right-radius: 0;
-		border-bottom-right-radius: 0;
-	}
-}
-@keyframes tnSeamT {
-	from {
-		border-top-left-radius: 0;
-		border-top-right-radius: 0;
-	}
-}
-@keyframes tnSeamB {
-	from {
-		border-bottom-left-radius: 0;
-		border-bottom-right-radius: 0;
-	}
-}
 .tn-head {
 	position: relative;
 	display: none;

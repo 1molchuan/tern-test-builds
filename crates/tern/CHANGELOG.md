@@ -8,6 +8,12 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
+## Unreleased
+
+### Removed
+
+- Removed complex pane seam animation and associated CSS/test artifacts
+
 ## 0.4.2
 
 ### Added

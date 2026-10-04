@@ -25,24 +25,22 @@
 //! frame as it gives way, as under a divider drag; a new pane rides in
 //! pinned to its moving edge; a closed pane's last frame slides out toward
 //! the edge its neighbor takes over. The dividers travel with the panes
-//! after them. Where panes are cards with a gap between them, a split's
-//! two cards ride as one body and then pinch apart, and a closed pane's
-//! card fuses into the neighbor taking its place ([`Seam`]). When the
-//! Files pane hides, the panes grow into its room as into a closed
-//! neighbor's ([`grow_from`]). Reduced motion rearranges at once.
+//! after them. When the Files pane hides, the panes grow into its room as
+//! into a closed neighbor's ([`grow_from`]). Reduced motion rearranges at
+//! once.
 
 use stencil_editor::FileView;
 use stencil_kit::{
 	DotState, Kbds, StatusDot,
 	browser::{BrowserView, Page},
-	motion::{Frame, OUT, Pin, Spring, flip, frames, px, ramp, reveal, timing},
+	motion::{Frame, OUT, Pin, flip, frames, reveal, timing},
 };
 use stencil_term::ProgressState;
 use stencil_termview::{Grid, GridMenu, Options};
 use stencil_ui::{
 	Component, Event, EventKind, HiddenStyles, InlineStyle, NodeId, TimerId, WebEvent,
-	anim::{AnimId, Fill, KeyframeSpec, Timing},
-	css::{Length, Property, TimingFunction},
+	anim::{AnimId, Fill, Timing},
+	css::{Length, Property},
 	gfx, ui,
 };
 
@@ -70,14 +68,6 @@ const HANDOFF: [&str; 4] = ["was", "go-l", "go-r", "go-c"];
 
 /// How long a split or a closed pane takes to settle (ms).
 pub const SPLIT_MS: f64 = 180.0;
-/// How long a split's [`Seam`] holds the two cards as one before it
-/// pinches (ms): the new pane is most of the way in by then.
-const SEAM_HOLD_MS: f64 = 90.0;
-/// The seam's pinch spring (stiffness, damping): critically damped, in
-/// about 0.3 s.
-const SEAM_SPRING: (f64, f64) = (400.0, 40.0);
-/// How deep each card's facing edge reaches into the seam's shape (px).
-const SEAM_DEPTH: f64 = 24.0;
 /// How long moved, swapped or dropped panes take to reach their new slots
 /// (ms).
 pub const MOVE_MS: f64 = 250.0;
@@ -122,34 +112,6 @@ struct Motion {
 
 /// Panes with their [`Path`]s.
 type Paths = Vec<(u64, Path)>;
-
-/// Two cards meeting across a gap as a pane splits or closes
-/// ([`open_seams`]): a new pane's card rides out of the one it split as one
-/// body and pinches off it; a closed pane's card fuses into its neighbor's
-/// as that one takes its place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Seam {
-	/// The pane that stays: the pane split, or the closed pane's neighbor.
-	kept:  u64,
-	/// The new pane, or the closed one.
-	moved: u64,
-	/// The moved pane closes: the cards fuse rather than part.
-	fuses: bool,
-}
-
-/// Seams under way, outlasting the [`Motion`] that opened them.
-#[derive(Debug)]
-struct Seams {
-	/// The `.tn-seam` bridges.
-	nodes:   Vec<NodeId>,
-	/// Their travel and pinch.
-	anims:   Vec<AnimId>,
-	/// The panes whose facing corners round as they part, and the side's
-	/// class (`seam-l`/`-r`/`-t`/`-b`, stage.css).
-	corners: Vec<(NodeId, &'static str)>,
-	/// Their end.
-	timer:   TimerId,
-}
 
 /// How one pane moves: from which rectangle to which, and how its box
 /// gets there.
@@ -510,8 +472,6 @@ pub struct Stage {
 	laid:     Option<Laid>,
 	/// A rearrangement under way.
 	motion:   Option<Motion>,
-	/// Split seams pinching apart.
-	seams:    Option<Seams>,
 	/// The Font setting `--tv-font` was last set from ([`sync_face`]).
 	face:     Option<String>,
 	/// The tab and pane focused at the last sync ([`hand_off_focus`]).
@@ -1209,11 +1169,9 @@ pub fn sync(app: &mut Tern) {
 	// animates when it rearranges the same tab.
 	let mut paths: Vec<(u64, Path)> = Vec::new();
 	let mut exits: Vec<(u64, Path)> = Vec::new();
-	let mut seams: Vec<Seam> = Vec::new();
 	let mut ms = MOVE_MS;
 	if laid != app.stage.laid {
 		end_motion(app);
-		end_seams(app);
 		let before = app.stage.laid.take();
 		if let (Some(old), Some(new)) = (&before, &laid)
 			&& old.tab == new.tab
@@ -1232,9 +1190,8 @@ pub fn sync(app: &mut Tern) {
 						.map(|&(_, r)| (r, new.zoomed))
 				})
 				.flatten();
-			(paths, exits, seams) = plan(&old.panes, &new.panes, &alive, zoom);
+			(paths, exits) = plan(&old.panes, &new.panes, &alive, zoom);
 			paths.retain(|(id, _)| !docked.contains(id));
-			seams.retain(|s| !docked.contains(&s.kept) && !docked.contains(&s.moved));
 			ms = if old.zoomed != new.zoomed {
 				ZOOM_MS
 			} else if old.panes.len() != new.panes.len() {
@@ -1420,7 +1377,7 @@ pub fn sync(app: &mut Tern) {
 		super::pip::unfloat(app, root, id);
 	}
 	if !paths.is_empty() || !ghosts.is_empty() {
-		start_motion(app, &paths, &exits, &ghosts, &seams, ms);
+		start_motion(app, &paths, &exits, &ghosts, ms);
 	}
 	super::pip::sync(app, (!paths.is_empty()).then_some(ms));
 	focus_grid(app);
@@ -1483,8 +1440,7 @@ fn hand_off_focus(app: &mut Tern, now: Option<(u64, u64)>, rects: &[(u64, Rect)]
 /// the pane taking their space over. `zoom`: the zoomed pane's place in
 /// the split and whether it zooms in; its siblings are pushed off the
 /// edges as it grows (drawn from where they are, at their own size) and
-/// come back the same way. The [`Seam`]s pair each new pane with the pane
-/// it split, and each closed pane with the neighbor taking its place.
+/// come back the same way.
 ///
 /// A pane's content keeps to its moving top-left corner (terminal text
 /// is anchored there). One that only grows or moves is laid out at its new
@@ -1496,7 +1452,7 @@ fn plan(
 	new: &[(u64, Rect)],
 	alive: &[u64],
 	zoom: Option<(Rect, bool)>,
-) -> (Paths, Paths, Vec<Seam>) {
+) -> (Paths, Paths) {
 	let near = |a: f32, b: f32| (a - b).abs() < EDGE_EPS;
 	let same =
 		|a: Rect, b: Rect| near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
@@ -1529,7 +1485,6 @@ fn plan(
 		None
 	};
 	let mut paths = Vec::new();
-	let mut seams = Vec::new();
 	// Zoom: the siblings, where they'd be with the zoomed pane's place
 	// stretched over the whole tab, kept flush against it (pinned to the
 	// edge that faces it).
@@ -1562,14 +1517,12 @@ fn plan(
 			// A new pane rides in from the edge of the pane it split.
 			let source = old
 				.iter()
-				.filter(|&&(_, r)| inside(to, r))
-				.find_map(|&(split, r)| edge(to, r).map(|e| (split, e)));
-			let Some((split, (from, pin))) = source else {
+				.map(|&(_, r)| r)
+				.filter(|&r| inside(to, r))
+				.find_map(|r| edge(to, r));
+			let Some((from, pin)) = source else {
 				continue;
 			};
-			if new.iter().any(|&(n, _)| n == split) {
-				seams.push(Seam { kept: split, moved: id, fuses: false });
-			}
 			Path { from, to, how: How::Reveal { layout: to, pin } }
 		};
 		paths.push((id, path));
@@ -1583,26 +1536,24 @@ fn plan(
 		// edge the closed pane leaves by.
 		let exit = new
 			.iter()
-			.filter(|&&(_, r)| inside(from, r))
-			.find_map(|&(kept, r)| edge(from, r).map(|e| (kept, e)));
-		if let Some((kept, (to, pin))) = exit {
+			.map(|&(_, r)| r)
+			.filter(|&r| inside(from, r))
+			.find_map(|r| edge(from, r));
+		if let Some((to, pin)) = exit {
 			exits.push((id, Path { from, to, how: How::Reveal { layout: from, pin } }));
-			seams.push(Seam { kept, moved: id, fuses: true });
 		}
 	}
-	(paths, exits, seams)
+	(paths, exits)
 }
 
 /// Starts a rearrangement taking `ms`: every pane on its [`Path`], the
-/// closed panes' `ghosts` sliding out, the dividers traveling with the
-/// panes after them and the split `seams` pinching apart; [`end_motion`]
-/// when it ends.
+/// closed panes' `ghosts` sliding out and the dividers traveling with the
+/// panes after them; [`end_motion`] when it ends.
 fn start_motion(
 	app: &mut Tern,
 	paths: &[(u64, Path)],
 	exits: &[(u64, Path)],
 	ghosts: &[(u64, NodeId)],
-	seams: &[Seam],
 	ms: f64,
 ) {
 	let [w, h] = {
@@ -1613,10 +1564,8 @@ fn start_motion(
 		end_motion(app);
 		return;
 	}
-	let t = timing(ms, OUT, Fill::Forwards);
-	// Measured while every pane (and ghost) still sits where it is laid out.
-	open_seams(app, seams, paths, exits, ghosts, [w, h], t);
 	let px = |r: Rect| gfx::Rect::new(r.x * w, r.y * h, r.w * w, r.h * h);
+	let t = timing(ms, OUT, Fill::Forwards);
 	let go = |ui: &mut stencil_ui::Ui<Tern>, root: NodeId, p: &Path| match p.how {
 		How::Live => travel(ui, root, p.from, p.to, t),
 		How::Reveal { layout, pin } => {
@@ -1681,7 +1630,6 @@ fn start_motion(
 /// lands this one.
 pub fn grow_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
 	end_motion(app);
-	end_seams(app);
 	let now = app.ui.rect(app.stage.root);
 	let Some(laid) = &app.stage.laid else {
 		return;
@@ -1701,287 +1649,7 @@ pub fn grow_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
 			(id, Path { from: before(to), to, how })
 		})
 		.collect();
-	start_motion(app, &paths, &[], &[], &[], ms);
-}
-
-/// Where two cards face each other across a gap, in stage px.
-#[derive(Clone, Copy, Debug)]
-struct Gap {
-	/// The cards sit side by side (the gap runs down), else stacked.
-	across: bool,
-	/// Where the gap starts along the axis it crosses.
-	at:     f32,
-	/// How wide it is.
-	width:  f32,
-	/// Where the cards start facing each other along the gap.
-	from:   f32,
-	/// How long they face each other.
-	len:    f32,
-}
-
-/// The side classes of a card facing a seam (stage.css), by whether the
-/// cards sit side by side and whether the card comes first.
-const fn seam_side(across: bool, first: bool) -> &'static str {
-	match (across, first) {
-		(true, true) => "seam-r",
-		(true, false) => "seam-l",
-		(false, true) => "seam-b",
-		(false, false) => "seam-t",
-	}
-}
-
-impl Gap {
-	/// The gap between cards `a` and `b`; `None` when they touch (a
-	/// flush layout) or don't face each other.
-	fn between(a: gfx::Rect, b: gfx::Rect) -> Option<Self> {
-		let across = a.y < b.y + b.h && b.y < a.y + a.h;
-		let (pos, size, cross, extent) = if across {
-			((a.x, b.x), (a.w, b.w), (a.y, b.y), (a.h, b.h))
-		} else {
-			((a.y, b.y), (a.h, b.h), (a.x, b.x), (a.w, b.w))
-		};
-		let at = if pos.0 < pos.1 {
-			pos.0 + size.0
-		} else {
-			pos.1 + size.1
-		};
-		let gap = pos.0.max(pos.1) - at;
-		let from = cross.0.max(cross.1);
-		let len = (cross.0 + extent.0).min(cross.1 + extent.1) - from;
-		(gap >= 1.0 && len > 0.0).then_some(Self { across, at, width: gap, from, len })
-	}
-}
-
-/// The card of the pane at `root` (its body `body`) in viewport px: the
-/// body, with the header over it where the islands density draws them as
-/// one card (style.css).
-fn card(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, body: NodeId, islands: bool) -> gfx::Rect {
-	let body = ui.rect(body);
-	if !islands {
-		return body;
-	}
-	let pane = ui.rect(root);
-	let top = pane.y + (body.x - pane.x);
-	gfx::Rect::new(body.x, top, body.w, body.y + body.h - top)
-}
-
-/// `r`'s leading or trailing edge along the axis a gap crosses (`across`:
-/// x, else y).
-fn edge_of(r: Rect, across: bool, leading: bool) -> f32 {
-	let (at, size) = if across { (r.x, r.w) } else { (r.y, r.h) };
-	if leading { at } else { at + size }
-}
-
-/// A seam ready to open ([`open_seams`]).
-struct Cut {
-	/// Where its bridge is laid out.
-	gap:   Gap,
-	/// Where the bridge rides along the axis the gap crosses: from, to
-	/// (stage px), on the panes' timing.
-	ride:  (f32, f32),
-	/// The panes and sides whose facing corners it squares (`seam-*`).
-	sides: Vec<(NodeId, &'static str)>,
-	/// The bridge's own keyframes and their duration (ms).
-	keys:  (Vec<KeyframeSpec>, f64),
-}
-
-/// Opens `seams`' `.tn-seam` bridges ([`Seam`]), each filling the gap
-/// between its two cards where they face and riding the moving edge on
-/// `t` (over the stage's `[w, h]`; the panes' `paths`, the closed panes'
-/// `exits` and their `ghosts`). A split's cards ride out with their facing
-/// corners square and pinch apart as they round ([`pinch_frames`]); a
-/// closed pane's ghost squares its facing corners against its neighbor's
-/// moving edge (already a straight cut) and the bridge fades as the ghost
-/// runs out. Cards that touch get none.
-fn open_seams(
-	app: &mut Tern,
-	seams: &[Seam],
-	paths: &[(u64, Path)],
-	exits: &[(u64, Path)],
-	ghosts: &[(u64, NodeId)],
-	[w, h]: [f32; 2],
-	t: Timing,
-) {
-	let Tern { ui, stage, .. } = app;
-	let islands = ui.has_class(ui.root(), "dense-islands");
-	let origin = ui.rect(stage.root);
-	let local = |r: gfx::Rect| gfx::Rect::new(r.x - origin.x, r.y - origin.y, r.w, r.h);
-	let scale = |across: bool| if across { w } else { h };
-	let path = |of: &[(u64, Path)], id: u64| of.iter().find(|(p, _)| *p == id).map(|&(_, p)| p);
-	// A split: the cards at their new places, the bridge riding in with
-	// the new pane's facing edge.
-	let part = |ui: &mut stencil_ui::Ui<Tern>, seam: &Seam| -> Option<Cut> {
-		let view = |id: u64| stage.panes.iter().find(|v| v.id == id);
-		let (kept, new) = (view(seam.kept)?, view(seam.moved)?);
-		let a = local(card(ui, kept.root, kept.inner, islands));
-		let b = local(card(ui, new.root, new.inner, islands));
-		let gap = Gap::between(a, b)?;
-		let p = path(paths, seam.moved)?;
-		let after = if gap.across { b.x > a.x } else { b.y > a.y };
-		let moved = edge_of(p.to, gap.across, after) - edge_of(p.from, gap.across, after);
-		let shift = moved * scale(gap.across);
-		Some(Cut {
-			gap,
-			ride: (gap.at - shift, gap.at),
-			sides: vec![
-				(kept.root, seam_side(gap.across, after)),
-				(new.root, seam_side(gap.across, !after)),
-			],
-			keys: pinch_frames(f64::from(gap.width), f64::from(gap.len), gap.across),
-		})
-	};
-	// A close: the ghost where it was; the gap is its own padding between
-	// its card and its neighbor's edge, which rides out with its own.
-	let fuse = |ui: &mut stencil_ui::Ui<Tern>, seam: &Seam| -> Option<Cut> {
-		let root = ghosts.iter().find(|(id, _)| *id == seam.moved)?.1;
-		let body = ui
-			.children(root)
-			.iter()
-			.copied()
-			.find(|&c| ui.has_class(c, "tn-body"))?;
-		let pane = local(ui.rect(root));
-		let c = local(card(ui, root, body, islands));
-		let p = path(exits, seam.moved)?;
-		let across = p.to.w < EDGE_EPS;
-		// It runs out toward its far edge, its neighbor coming from the near one.
-		let after = if across {
-			p.to.x > p.from.x + EDGE_EPS
-		} else {
-			p.to.y > p.from.y + EDGE_EPS
-		};
-		let (at, width, from, len) = match (across, after) {
-			(true, true) => (pane.x, c.x - pane.x, c.y, c.h),
-			(true, false) => (c.x + c.w, pane.x + pane.w - c.x - c.w, c.y, c.h),
-			(false, true) => (pane.y, c.y - pane.y, c.x, c.w),
-			(false, false) => (c.y + c.h, pane.y + pane.h - c.y - c.h, c.x, c.w),
-		};
-		if width < 1.0 || len <= 0.0 {
-			return None;
-		}
-		let shift = (edge_of(p.to, across, after) - edge_of(p.from, across, after)) * scale(across);
-		let fade = frames([
-			Frame::new().set(Property::Opacity, "1"),
-			Frame::new().at(0.6).set(Property::Opacity, "1"),
-			Frame::new().set(Property::Opacity, "0"),
-		]);
-		Some(Cut {
-			gap:   Gap { across, at, width, from, len },
-			ride:  (at, at + shift),
-			sides: vec![(root, seam_side(across, !after))],
-			keys:  (fade, t.duration),
-		})
-	};
-	let mut nodes = Vec::new();
-	let mut anims = Vec::new();
-	let mut corners = Vec::new();
-	let mut end = 0.0_f64;
-	for seam in seams {
-		let cut = if seam.fuses {
-			fuse(ui, seam)
-		} else {
-			part(ui, seam)
-		};
-		let Some(Cut { gap: g, ride, sides, keys: (keys, ms) }) = cut else {
-			continue;
-		};
-		for (root, side) in sides {
-			ui.add_class(root, side);
-			corners.push((root, side));
-		}
-		let node = ui!(ui, stage.root => <div class="tn-seam" aria-hidden="true"/>).root;
-		let (x, y, bw, bh, along) = if g.across {
-			(g.at, g.from, g.width, g.len, Property::Left)
-		} else {
-			(g.from, g.at, g.len, g.width, Property::Top)
-		};
-		ui.set_style(
-			node,
-			InlineStyle::new()
-				.with(Property::Left, x)
-				.with(Property::Top, y)
-				.with(Property::Width, bw)
-				.with(Property::Height, bh),
-		);
-		let ride = frames([
-			Frame::new().set(along, px(f64::from(ride.0))),
-			Frame::new().set(along, px(f64::from(ride.1))),
-		]);
-		anims.push(ui.animate(node, ride, t));
-		anims.push(ui.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::Forwards)));
-		nodes.push(node);
-		end = end.max(ms);
-	}
-	if nodes.is_empty() {
-		return;
-	}
-	let timer = ui.after(end, end_seams);
-	stage.seams = Some(Seams { nodes, anims, corners, timer });
-}
-
-/// A seam's 60 Hz keyframes and their duration (ms) for cards `gap` apart
-/// facing each other over `len` (px; `across`: side by side): held as one
-/// body for [`SEAM_HOLD_MS`], then drawn apart on [`SEAM_SPRING`] until
-/// it lets go ([`seam_frame`]).
-fn pinch_frames(gap: f64, len: f64, across: bool) -> (Vec<KeyframeSpec>, f64) {
-	const DT: f64 = 1.0 / 60.0;
-	let mut pinch = Spring::default();
-	let mut keys = Vec::new();
-	let mut t = 0.0_f64;
-	loop {
-		let settled = (pinch.x - 1.0).abs() < 0.002 && pinch.v.abs() < 0.02;
-		if settled || t > 1.2 {
-			keys.push(seam_frame(gap, len, across, 1.0).into());
-			break;
-		}
-		keys.push(seam_frame(gap, len, across, pinch.x).into());
-		let held = (t + DT - SEAM_HOLD_MS / 1000.0).clamp(0.0, DT);
-		pinch.step(1.0, SEAM_SPRING.0, SEAM_SPRING.1, held);
-		t += DT;
-	}
-	(keys, t * 1000.0)
-}
-
-/// The seam `p` of the way apart, as a `-stencil-shape` in its box's px:
-/// the two cards' facing edges as [`SEAM_DEPTH`]-deep strips just outside
-/// the box, in a smooth union strong enough to fill the gap between them.
-/// The strips shorten toward the middle and the union lets go at the end,
-/// so the join narrows to a waist and snaps; at 1 nothing is left.
-fn seam_frame(gap: f64, len: f64, across: bool, p: f64) -> Frame {
-	let span = len * (1.0 - p);
-	let smooth = (4.0 * gap).max(20.0) * (1.0 - ramp(p, 0.6, 1.0));
-	let at = (len - span) / 2.0;
-	let radius = (span / 2.0).min(6.0);
-	let strip = |off: f64| {
-		let [x, y, w, h] = if across {
-			[off, at, SEAM_DEPTH, span]
-		} else {
-			[at, off, span, SEAM_DEPTH]
-		};
-		format!("round-rect({} {} {} {} / {})", px(x), px(y), px(w), px(h), px(radius))
-	};
-	Frame::new().set(
-		Property::StencilShape,
-		format!("shape-union({}, {}, {})", px(smooth), strip(-SEAM_DEPTH), strip(gap)),
-	)
-}
-
-/// Takes the split seams away: pinched apart, or a new arrangement came.
-fn end_seams(app: &mut Tern) {
-	let Some(seams) = app.stage.seams.take() else {
-		return;
-	};
-	app.ui.cancel_timer(seams.timer);
-	for anim in seams.anims {
-		app.ui.anim_cancel(anim);
-	}
-	for node in seams.nodes {
-		app.ui.remove(node);
-	}
-	for (root, side) in seams.corners {
-		if app.ui.contains(root) {
-			app.ui.remove_class(root, side);
-		}
-	}
+	start_motion(app, &paths, &[], &[], ms);
 }
 
 /// Moves `node`'s box itself from `from` to `to` (fractions of the stage,
