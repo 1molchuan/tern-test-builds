@@ -7003,6 +7003,7 @@ dependencies = [
  "parking_lot",
  "resvg",
  "rustc-hash 2.1.3",
+ "serde",
  "serde_json",
  "stencil-color",
  "stencil-diagram",
