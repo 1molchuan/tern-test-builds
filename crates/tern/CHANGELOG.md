@@ -8,18 +8,18 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
-## Unreleased
+## 0.4.3
 
-### Removed
+### Changed
 
-- Removed complex pane seam animation and associated CSS/test artifacts
+- Splitting and closing panes in card layouts uses a simpler animation
 
 ### Fixed
 
-- Tern on Windows no longer crashes when an omp chat or Markdown file nests deeply (a stack overflow while styling the window)
-- Resizing a window by dragging its edge or corner on Linux keeps up with the pointer instead of lagging behind it
-- The built-in browser identifies itself as current Safari on macOS, so Confluence and other Atlassian Cloud pages no longer say the browser is unsupported
-- Scrolling through a long session no longer jumps to the top or bottom: a scrolled-up transcript or scrollback keeps its place when you come back from another tab or session, and output arriving below it no longer throws the view off
+- Tern on Windows no longer crashes on a deeply nested omp chat or Markdown file
+- Long sessions no longer jump to the top or bottom while you scroll: a scrolled-up chat or scrollback keeps its place when you come back from another tab or session, and as output arrives below it
+- Confluence and other Atlassian Cloud pages open in the macOS browser instead of calling it unsupported
+- Resizing a window from its edge or corner on Linux keeps up with the pointer
 
 ## 0.4.2
 
