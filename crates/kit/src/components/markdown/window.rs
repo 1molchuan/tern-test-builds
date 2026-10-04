@@ -8,6 +8,12 @@ pub(super) const CODE_HEAD: f32 = 48.0;
 pub(super) const TABLE_HEAD: f32 = 38.0;
 const OVERSCAN: f32 = 240.0;
 const LIST_LINE: f32 = 31.66;
+/// Source lines up to which a prose chunk (anything but a fence or a
+/// windowed list or table) builds whole once any of it is in the window:
+/// its blocks stand in by estimates until laid out, so a chunk built in
+/// part would change height as the window cut it elsewhere, and at a
+/// followed tail, where the window follows the height, never settle.
+const WHOLE_LINES: usize = 400;
 const TABLE_LINE: f32 = 39.25;
 
 /// A finite empty range mounts no body, including overscan.
@@ -80,6 +86,13 @@ struct Section {
 	/// no estimate inside, and the width it was laid out at: from then on
 	/// what stands in for it, never an estimate.
 	measured: Option<(f32, f32)>,
+	/// A prose chunk's extent as last laid out with estimates inside (not
+	/// [`Self::whole`]), and its width: what stands in for it unmounted
+	/// until a whole build measures it. An estimate instead would change
+	/// its height as it leaves the window, moving what follows it; at a
+	/// followed tail that moved the window back over it, which mounted it
+	/// again, every frame.
+	seen:     Option<(f32, f32)>,
 	/// Where the last build put it among the root's children; `None`: a
 	/// spacer stood in for it.
 	span:     Option<Range<usize>>,
@@ -127,7 +140,10 @@ impl Section {
 
 	fn total(&self) -> f32 {
 		if matches!(self.shape, Shape::Other) {
-			self.measured.map_or(self.height, |(extent, _)| extent)
+			self
+				.measured
+				.or(self.seen)
+				.map_or(self.height, |(extent, _)| extent)
 		} else {
 			self.head()
 				+ (0..self.rows.len())
@@ -164,6 +180,7 @@ impl Section {
 		if same(&old.source, &self.source) {
 			self.height = old.height;
 			self.measured = old.measured;
+			self.seen = old.seen;
 		}
 	}
 
@@ -172,14 +189,22 @@ impl Section {
 		rows.all(|row| self.heights.contains_key(&row))
 	}
 
+	/// Whether it builds whole once any of it is in the window
+	/// ([`WHOLE_LINES`]).
+	const fn builds_whole(&self) -> bool {
+		matches!(self.shape, Shape::Other) && !self.code && self.rows.len() <= WHOLE_LINES
+	}
+
 	/// What a build for content interval `range` mounts of this section,
 	/// starting at `y`.
 	fn pick(&self, range: &Range<f32>, y: f32) -> Pick {
 		if matches!(self.shape, Shape::Other) {
-			return if intersects(Some(range), y, self.total()) {
-				Pick::Bytes(source_window(self, range, y))
-			} else {
+			return if !intersects(Some(range), y, self.total()) {
 				Pick::Skip
+			} else if self.builds_whole() {
+				Pick::Bytes(self.source.clone())
+			} else {
+				Pick::Bytes(source_window(self, range, y))
 			};
 		}
 		let mut top = y + self.head();
@@ -370,7 +395,14 @@ impl Prepared {
 	/// no longer hold ([`Self::holds`]). A chunk built with no estimate
 	/// inside takes its extent as laid out, once per width: what stands in
 	/// for it unmounted is then what it took mounted, so its extent never
-	/// depends on which of its rows or neighbors are mounted.
+	/// depends on which of its rows or neighbors are mounted. A prose chunk
+	/// built with estimates inside keeps its latest extent as laid out
+	/// ([`Section::seen`]).
+	///
+	/// Every node a build mounts is new, so one with a box was laid out
+	/// since that build, whatever else the document has pending: chunks
+	/// are measured then, not only once the whole document is laid out
+	/// (a pane moving its blocks between two fits never left it so).
 	pub(super) fn measure<A: HasUi>(&mut self, ui: &Ui<A>, root: NodeId) -> bool {
 		let mut changed = false;
 		let mut rescaled = false;
@@ -394,7 +426,11 @@ impl Prepared {
 		}
 		let kids = ui.children(root);
 		for section in &mut self.sections {
-			let Some(span) = section.span.clone().filter(|_| current && section.whole) else {
+			let Some(span) = section
+				.span
+				.clone()
+				.filter(|_| section.whole || (!section.code && matches!(section.shape, Shape::Other)))
+			else {
 				continue;
 			};
 			let Some(&first) = kids
@@ -417,8 +453,17 @@ impl Prepared {
 				.get(span.end)
 				.map_or(ui.box_size(root)[1], |&next| ui.offset_in(next, root)[1]);
 			let extent = (end - top) / zoom;
-			if extent > 0.0 {
+			if extent <= 0.0 {
+				continue;
+			}
+			if section.whole {
 				section.measured = Some((extent, width));
+				changed = true;
+			} else if section
+				.seen
+				.is_none_or(|(was, at)| (was - extent).abs() > 0.5 || (at - width).abs() > 0.5)
+			{
+				section.seen = Some((extent, width));
 				changed = true;
 			}
 		}
@@ -547,18 +592,23 @@ impl Prepared {
 					y += section.total();
 					continue;
 				};
-				// Fences are cheap borrowed slices. Builder bounds their lines
-				// (and nested rich rows in unusual complex chunks).
+				// Prose up to WHOLE_LINES builds whole. Fences are cheap
+				// borrowed slices: the builder bounds their lines (and the
+				// blocks of longer prose).
 				//
-				// The rows picked stand at the section's average row height,
-				// while the builder mounts by each block's own estimate
-				// ([`block_height`], [`item_height`]): a paragraph ahead of a
-				// list puts every item lower for the builder. Leaves are
-				// prepared a window's length past either end, so none the
-				// builder mounts is left empty (an item filling in on the next
-				// build would move everything below it).
-				let reach = range.end - range.start;
-				let leaves = source_window(section, &(range.start - reach..range.end + reach), y);
+				// For those the rows picked stand at the section's average
+				// row height, while the builder mounts by each block's own
+				// estimate ([`block_height`], [`item_height`]): a paragraph
+				// ahead of a list puts every item lower for the builder.
+				// Leaves are prepared a window's length past either end, so
+				// none the builder mounts is left empty (an item filling in on
+				// the next build would move everything below it).
+				let leaves = if section.builds_whole() {
+					bytes.clone()
+				} else {
+					let reach = range.end - range.start;
+					source_window(section, &(range.start - reach..range.end + reach), y)
+				};
 				let doc = stencil_markdown::parse_visible(
 					part,
 					&opts,
@@ -574,8 +624,10 @@ impl Prepared {
 				let mut fills = vec![retained.next().unwrap_or_default()];
 				let mut builder = Builder::new(ui, hooks, &mut fills)
 					.streaming(streaming)
-					.window(range.start - y..range.end - y)
 					.code_line(self.code_line);
+				if !section.builds_whole() {
+					builder = builder.window(range.start - y..range.end - y);
+				}
 				builder.backing = Some(Arc::clone(source));
 				if hooks.on_task.is_some() {
 					builder.task = task_count(&source[..section.source.start]);
@@ -832,6 +884,7 @@ fn section(source: &str, range: Range<usize>) -> Section {
 		width:    0.0,
 		line:     CODE_LINE,
 		measured: None,
+		seen:     None,
 		span:     None,
 		whole:    false,
 	};
@@ -1072,9 +1125,71 @@ mod tests {
 		assert_eq!(after.iter().find(|(text, _)| *text == shown.0), Some(&shown));
 	}
 
+	/// The extent of the view's first chunk: its first child to its second.
+	fn first_chunk(app: &App, handle: &MarkdownHandle<App>) -> f32 {
+		let kids = app.ui.children(handle.root);
+		app.ui.offset_in(kids[1], handle.root)[1] - app.ui.offset_in(kids[0], handle.root)[1]
+	}
+
+	/// Moves `handle`'s window to `window` with layout pending elsewhere in
+	/// the document (as a pane moves its blocks between two fits), then lays
+	/// it out.
+	fn move_window(app: &mut App, handle: &mut MarkdownHandle<App>, window: Range<f32>) {
+		let elsewhere = app.ui.create(Tag::Div);
+		let body = app.ui.body();
+		app.ui.append(body, elsewhere);
+		app.ui.set_style(elsewhere, "height:1px");
+		handle.set_window(&mut app.ui, Some(window));
+		app.ui.flush();
+	}
+
+	#[test]
+	fn a_chunk_is_as_tall_wherever_the_window_cuts_it() {
+		use std::fmt::Write;
+		// Cells wrapping in a narrow column: the table lays out far taller
+		// than its rows' estimates.
+		let mut source = String::from("| Question | Decision | Why |\n|---|---|---|\n");
+		for i in 0..60 {
+			let _ = writeln!(
+				source,
+				"| question {i} asks something long | decision {i} says a lot too | because it wraps |"
+			);
+		}
+		source.push_str("\nAfter the table.\n");
+		let mut app = App { ui: Ui::new() };
+		let mut handle = windowed(&mut app, &source, 0.0..600.0, 160.0);
+		let top = first_chunk(&app, &handle);
+		for window in [1500.0..2100.0, 9000.0..9600.0] {
+			move_window(&mut app, &mut handle, window.clone());
+			let at = first_chunk(&app, &handle);
+			assert!((at - top).abs() < 1.0, "window {window:?}: {at}, {top} at the top");
+		}
+	}
+
+	#[test]
+	fn a_long_chunk_built_in_part_keeps_its_height_out_of_the_window() {
+		// Items of two source lines each: past WHOLE_LINES, built in part.
+		let source: String = (0..300)
+			.map(|i| format!("- item {i}\n  goes on\n"))
+			.collect::<Vec<_>>()
+			.concat();
+		let source = format!("{source}\nAfter the list.\n");
+		let mut app = App { ui: Ui::new() };
+		let mut handle = windowed(&mut app, &source, 0.0..600.0, 720.0);
+		let mounted = first_chunk(&app, &handle);
+		move_window(&mut app, &mut handle, 90_000.0..90_600.0);
+		assert!(
+			app.ui
+				.has_class(app.ui.children(handle.root)[0], "md-window-space")
+		);
+		let left = first_chunk(&app, &handle);
+		assert!((left - mounted).abs() < 1.0, "{mounted} mounted, {left} left");
+	}
+
 	#[test]
 	fn items_a_paragraph_pushes_down_mount_with_their_text() {
-		let source = format!("Intro.\n{}", list(68, ""));
+		// Past WHOLE_LINES: the builder windows the items.
+		let source = format!("Intro.\n{}", list(450, ""));
 		// The paragraph's estimate places each item ~10 px lower for the
 		// builder than the rows' average height does: a window starting in
 		// that band reaches an item the byte selection alone would skip.
