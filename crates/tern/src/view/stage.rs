@@ -60,6 +60,10 @@ const BELL_MS: f64 = 1100.0;
 /// `tnRipDrop`).
 const DROP_MS: f64 = 700.0;
 
+/// How long an agent's finished turn lights its pane's edge (ms, stage.css
+/// `tnDone`): the ring closing, holding and breathing out ([`finish`]).
+const FINISH_MS: f64 = 1500.0;
+
 /// How long the focus stripe takes to pass from one pane to another (ms;
 /// the `tnFocus*` animations in stage.css run as long).
 const HANDOFF_MS: f64 = 260.0;
@@ -232,6 +236,10 @@ struct PaneView {
 	bells:    u32,
 	/// Ends the ripple (and bell flash) under way.
 	ripple:   Option<TimerId>,
+	/// Agent turns already marked ([`finish`]).
+	turns:    u32,
+	/// Ends the finished turn's ring under way.
+	finish:   Option<TimerId>,
 	/// The header last shown.
 	head:     Option<Head>,
 	/// The card last shown.
@@ -1026,6 +1034,8 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		surfaces: super::surface::Views::default(),
 		bells: 0,
 		ripple: None,
+		turns: app.session.pane(id).map_or(0, |p| p.turns),
+		finish: None,
 		head: None,
 		shown: None,
 		prog: None,
@@ -1279,6 +1289,7 @@ pub fn sync(app: &mut Tern) {
 	let shown = super::surface::Cx::of(app, true);
 	let mut unfloated = Vec::new();
 	let Tern { ui, session, stage, pip, .. } = app;
+	let window_focused = session.window_focused;
 	for view in &mut stage.panes {
 		// A pane on its way out of sight (zooming in) shows until the
 		// motion ends.
@@ -1294,8 +1305,13 @@ pub fn sync(app: &mut Tern) {
 		};
 		ui.toggle_class(view.root, "off", rect.is_none());
 		let Some(r) = rect else {
-			if let Some(term) = session.pane_mut(view.id).and_then(|p| p.term.as_mut()) {
-				super::surface::hide(&mut view.surfaces, term);
+			if let Some(pane) = session.pane_mut(view.id) {
+				// A turn that ends out of sight marks the tab, not the
+				// pane's edge once its tab shows.
+				view.turns = pane.turns;
+				if let Some(term) = pane.term.as_mut() {
+					super::surface::hide(&mut view.surfaces, term);
+				}
 			}
 			continue;
 		};
@@ -1353,6 +1369,17 @@ pub fn sync(app: &mut Tern) {
 			.as_ref()
 			.is_some_and(|t| view.surfaces.live(t).is_some());
 		sync_progress(ui, view, pane.progress.filter(|_| !own));
+		// An agent's turn that ended under the glow, or where the user
+		// wasn't looking (not the focused pane of the focused window),
+		// closes its edge ring; a new turn under the glow ends it.
+		if pane.turns != view.turns {
+			view.turns = pane.turns;
+			if ui.has_class(view.root, "working") || !(on && window_focused) {
+				finish(ui, view);
+			}
+		} else if pane.carly_working() {
+			end_finish(ui, view);
+		}
 		ui.toggle_class(view.root, "working", pane.carly_working());
 		if pane.bells > view.bells {
 			view.bells = pane.bells;
@@ -1735,6 +1762,33 @@ fn ripple(
 	}));
 }
 
+/// Closes `view`'s edge ring: its agent finished a turn (stage.css
+/// `.tn-pane.finished`), restarting one under way; a timer takes it away.
+fn finish(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView) {
+	if view.finish.is_some() {
+		end_finish(ui, view);
+		// The class comes back on a fresh style, so its run restarts.
+		ui.flush();
+	}
+	ui.add_class(view.root, "finished");
+	let id = view.id;
+	view.finish = Some(ui.after(FINISH_MS, move |app: &mut Tern| {
+		let Tern { ui, stage, .. } = app;
+		if let Some(view) = stage.panes.iter_mut().find(|v| v.id == id) {
+			view.finish = None;
+			ui.remove_class(view.root, "finished");
+		}
+	}));
+}
+
+/// Takes `view`'s finished turn's ring away early.
+fn end_finish(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView) {
+	if let Some(timer) = view.finish.take() {
+		ui.cancel_timer(timer);
+		ui.remove_class(view.root, "finished");
+	}
+}
+
 /// Takes `view`'s ripple and bell flash away.
 fn end_ripple(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView) {
 	ui.remove_class(view.root, "bell");
@@ -1964,7 +2018,7 @@ fn sync_head(
 		zoomed,
 		float,
 		lone,
-		agent: pane.command.is_some(),
+		agent: pane.is_agent(),
 		git: git.filter(|_| pane.body.is_program()),
 		file,
 	};

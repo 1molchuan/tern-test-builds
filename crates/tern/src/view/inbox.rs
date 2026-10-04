@@ -332,6 +332,7 @@ fn phrase(alert: Alert) -> String {
 		Alert::Done(status) => format!("Failed with {status}"),
 		Alert::Exited(status) => format!("Exited with {status}"),
 		Alert::Waiting => String::from("Waiting for you"),
+		Alert::AgentDone => String::from("Finished its turn"),
 	}
 }
 
@@ -343,6 +344,7 @@ const fn look(alert: Alert) -> (Icon, &'static str) {
 		Alert::Done(_) => (Icon::Warn, "failed"),
 		Alert::Exited(_) => (Icon::Stop, "failed"),
 		Alert::Waiting => (Icon::Message, "waiting"),
+		Alert::AgentDone => (Icon::Check, "done"),
 	}
 }
 
@@ -640,7 +642,7 @@ impl Seed {
 	/// Parses the arguments after `alert`.
 	pub fn parse(args: &[&str]) -> Result<Self, String> {
 		const USAGE: &str = "alert takes bell [\"<detail>\"], done <status> \"<command>\" \
-		                     [<seconds>], exited <status> or waiting \"<message>\"";
+		                     [<seconds>], exited <status>, waiting \"<message>\" or agent-done";
 		let status = |i: usize| -> Result<i32, String> {
 			args
 				.get(i)
@@ -666,6 +668,9 @@ impl Seed {
 			Some("waiting") if args.len() == 2 => {
 				Self { alert: Alert::Waiting, text: text(1).unwrap_or_default(), secs: None }
 			},
+			Some("agent-done") if args.len() == 1 => {
+				Self { alert: Alert::AgentDone, text: String::new(), secs: None }
+			},
 			_ => return Err(String::from(USAGE)),
 		};
 		Ok(seed)
@@ -678,6 +683,7 @@ impl Seed {
 			.ok_or_else(|| String::from("no pane has focus"))?;
 		let detail = match self.alert {
 			Alert::Bell if self.text.is_empty() => pane.label(),
+			Alert::AgentDone => pane.label(),
 			Alert::Bell | Alert::Waiting => self.text.clone(),
 			Alert::Done(status) => done_detail(&self.text, status, self.secs.map(Duration::from_secs)),
 			Alert::Exited(status) => exited_detail(status, &display_path(&pane.cwd)),
@@ -700,6 +706,7 @@ impl fmt::Display for Seed {
 			},
 			Alert::Exited(status) => write!(f, "exited {status}"),
 			Alert::Waiting => write!(f, "waiting {:?}", self.text),
+			Alert::AgentDone => write!(f, "agent-done"),
 		}
 	}
 }
@@ -777,6 +784,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				Alert::Done(status) => ("done", Some(status)),
 				Alert::Exited(status) => ("exited", Some(status)),
 				Alert::Waiting => ("waiting", None),
+				Alert::AgentDone => ("agent-done", None),
 			};
 			serde_json::json!({
 				"seq": e.seq,

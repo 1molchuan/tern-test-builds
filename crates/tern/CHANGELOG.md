@@ -12,6 +12,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **Agent turn completion tracking**: when an agent (e.g., `omp`) finishes a task while in the background, its tab now displays a finished status check, and the pane briefly glows to signal task completion
 - Published comprehensive Surface Protocol (TSP) documentation, detailing architecture, lifecycle management, input event handling, and styling constraints
 - Added Sidebar command to toggle tab column visibility
 - **`tern` on your PATH on macOS**: when your shell can't find `tern`, Tern links it into the first of `~/.local/bin`, `~/bin`, `/usr/local/bin` and `/opt/homebrew/bin` that your shell searches and Tern can write to, so `tern remote serve` and the other commands work without typing the path inside `Tern.app`

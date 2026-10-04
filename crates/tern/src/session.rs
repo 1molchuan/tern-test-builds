@@ -104,6 +104,9 @@ pub enum Alert {
 	Exited(i32),
 	/// A program asked for input (its OSC 9/777 notification).
 	Waiting,
+	/// An agent ([`Pane::is_agent`]) finished its turn: its progress
+	/// (OSC 9;4) cleared after work.
+	AgentDone,
 }
 
 /// What a block shows: its own program, a web page, a file, the machine's
@@ -201,6 +204,9 @@ pub struct Pane {
 	pub alert:               Option<Alert>,
 	/// Bells rung so far (the view flashes when it grows).
 	pub bells:               u32,
+	/// Turns its agent finished so far (the view closes the edge ring when
+	/// it grows).
+	pub turns:               u32,
 	/// Progress the program reported (OSC 9;4): state and percent.
 	pub progress:            Option<(ProgressState, u8)>,
 	/// The running command reported progress at least once, so its
@@ -258,6 +264,7 @@ impl Pane {
 			error: None,
 			alert: None,
 			bells: 0,
+			turns: 0,
 			progress: None,
 			reports: false,
 			ended: None,
@@ -292,6 +299,40 @@ impl Pane {
 	/// (OSC 9;4). The view gives it the edge glow (stage.css `.tn-glow`).
 	pub const fn carly_working(&self) -> bool {
 		self.carly_turn && self.agent_prompt.is_none() && self.progress.is_some()
+	}
+
+	/// Whether it is an agent, however it started: an agent block (it runs
+	/// [`Pane::command`]), or a shell running omp now, typed at its prompt
+	/// by the user or Carly. omp is known by its surface `hello` or the
+	/// running command line, never by a title that may outlive it. Agents
+	/// wear the Agent chip, and Carly prompts them through `cx.agents`.
+	pub fn is_agent(&self) -> bool {
+		if !self.body.is_program() || self.plugin.is_some() {
+			return false;
+		}
+		if self.command.is_some() {
+			return true;
+		}
+		let hello = self
+			.term
+			.as_ref()
+			.and_then(|t| t.screen().surfaces().app())
+			.is_some_and(|app| program::Program::named(&app.to_lowercase()) == program::Program::Omp);
+		hello
+			|| self
+				.running
+				.as_ref()
+				.is_some_and(|r| program::Program::of_line(&r.line) == program::Program::Omp)
+	}
+
+	/// Carly typed a prompt into it and submitted it (`send_input`,
+	/// `cx:run`): on an agent the turn is hers, as through `cx.agents:ask`,
+	/// so it glows while it works on it ([`Pane::carly_working`]).
+	pub fn carly_prompted(&mut self) {
+		if self.is_agent() {
+			self.agent_pending = true;
+			self.carly_turn = true;
+		}
 	}
 
 	/// Whether closing it ends more than an idle shell: its program is alive
@@ -1110,9 +1151,27 @@ impl Session {
 
 	/// The first unseen alert among tab `tab`'s panes.
 	pub fn tab_alert(&self, tab: &Tab) -> Option<Alert> {
+		self.tab_alerting(tab).and_then(|p| p.alert)
+	}
+
+	/// The inbox entry number of tab `tab`'s alert ([`Session::tab_alert`]):
+	/// the view lets a mark it has not shown yet arrive with motion.
+	pub fn tab_alert_seq(&self, tab: &Tab) -> Option<u64> {
+		let id = self.tab_alerting(tab)?.id;
+		self
+			.inbox
+			.entries()
+			.iter()
+			.find(|e| e.pane == id)
+			.map(|e| e.seq)
+	}
+
+	/// The pane carrying tab `tab`'s first unseen alert.
+	fn tab_alerting(&self, tab: &Tab) -> Option<&Pane> {
 		tab.blocks()
 			.iter()
-			.find_map(|&id| self.pane(id).and_then(|p| p.alert))
+			.filter_map(|&id| self.pane(id))
+			.find(|p| p.alert.is_some())
 	}
 
 	/// Whether any of tab `tab`'s panes is [busy](Pane::busy).
@@ -2838,6 +2897,12 @@ impl Session {
 		let mut clipboard = None;
 		// Inbox entries: pane, alert, detail (`None`: the pane's label).
 		let mut alerts: Vec<(u64, Alert, Option<String>)> = Vec::new();
+		// Turns that ended (progress cleared after work), with whether the
+		// pane was in sight, and completion notifications sent out of sight
+		// (with their detail): sorted out after the loop, where
+		// [`Pane::is_agent`] can look at the whole pane.
+		let mut turned: Vec<(u64, bool)> = Vec::new();
+		let mut completions: Vec<(u64, String)> = Vec::new();
 		let held = self.held_hosts();
 		let clipboard_policy = self.settings.clipboard_policy();
 		let hyperlinks = self.settings.hyperlinks != Permission::Deny;
@@ -2981,11 +3046,16 @@ impl Session {
 							} else {
 								format!("{text}: {sub}")
 							};
-							alerts.push((pane.id, Alert::Waiting, Some(detail)));
+							if n.types.iter().any(|t| t == "completion") {
+								completions.push((pane.id, detail));
+							} else {
+								alerts.push((pane.id, Alert::Waiting, Some(detail)));
+							}
 						}
 						toasts.push(Toast { level: ToastLevel::Info, text, sub, pane: Some(pane.id) });
 					},
 					Event::Progress { state, percent } => {
+						let worked = pane.progress.is_some();
 						pane.progress = (state != ProgressState::Unset).then_some((state, percent));
 						pane.reports = true;
 						if state != ProgressState::Unset && pane.agent_prompt.is_none() {
@@ -2995,6 +3065,9 @@ impl Session {
 						// agent took her prompt.
 						if pane.progress.is_none() && !pane.agent_pending {
 							pane.carly_turn = false;
+							if worked {
+								turned.push((pane.id, seen));
+							}
 						}
 					},
 					Event::ClipboardWrite { target: ClipboardTarget::Clipboard, data } => {
@@ -3040,6 +3113,23 @@ impl Session {
 				pane.progress = None;
 				exits.push((pane.id, status));
 				changed = true;
+			}
+		}
+		// An agent's finished turn marks its tab while out of sight; its
+		// completion notification says the same, so only other programs'
+		// count as waiting.
+		for (id, seen) in turned {
+			let Some(pane) = self.pane_mut(id).filter(|p| p.is_agent()) else {
+				continue;
+			};
+			pane.turns += 1;
+			if !seen {
+				alerts.push((id, Alert::AgentDone, None));
+			}
+		}
+		for (id, detail) in completions {
+			if !self.pane(id).is_some_and(Pane::is_agent) {
+				alerts.push((id, Alert::Waiting, Some(detail)));
 			}
 		}
 		changed |= crate::plugins::cx::agents::poll(self);
@@ -3520,6 +3610,63 @@ mod tests {
 		// Splitting with nothing open opens a tab instead.
 		s.split(Axis::Row);
 		assert_eq!(s.tabs.len(), 1);
+	}
+
+	#[test]
+	fn an_agents_finished_turn_marks_it_out_of_sight_in_place_of_its_completion_notice() {
+		/// omp's completion notification (OSC 99, its type `completion`
+		/// base64-encoded as kitty's protocol has it).
+		const COMPLETE: &str = "\x1b]99;t=Y29tcGxldGlvbg==;Complete\x1b\\";
+		let mut s = session();
+		let agent = s.focus_id().expect("a pane");
+		s.split(Axis::Row);
+		let shell = s.focus_id().expect("a pane");
+		let mut feeds = Vec::new();
+		for id in [agent, shell] {
+			let feed = stencil_term::Inbox::new();
+			let screen = stencil_term::Screen::new(80, 24);
+			s.pane_mut(id).expect("the pane").term =
+				Some(Terminal::remote(screen, Box::new(Played), &feed));
+			feeds.push(feed);
+		}
+		let play = |s: &mut Session, pane: usize, output: &str| {
+			feeds[pane].push(output.as_bytes());
+			s.poll();
+		};
+		// omp typed at the left shell's prompt: an agent; the right one runs
+		// a build that reports progress too.
+		play(&mut s, 0, "\x1b]133;A\x07$ \x1b]133;C;cmdline=omp\x07");
+		play(&mut s, 1, "\x1b]133;A\x07$ \x1b]133;C;cmdline=make\x07");
+		s.focus(agent);
+		let turns = |s: &Session| s.pane(agent).map_or(0, |p| p.turns);
+		// A report that clears nothing ends no turn.
+		play(&mut s, 0, "\x1b]9;4;0\x07");
+		assert_eq!(turns(&s), 0);
+		// In sight a turn ends unmarked.
+		play(&mut s, 0, "\x1b]9;4;3\x07");
+		play(&mut s, 0, &format!("\x1b]9;4;0\x07{COMPLETE}"));
+		assert_eq!((turns(&s), s.inbox.len()), (1, 0));
+		// Out of sight (the window in the background) it marks the agent
+		// once, its completion notice adding no Waiting.
+		s.set_window_focused(false);
+		play(&mut s, 0, "\x1b]9;4;3\x07");
+		play(&mut s, 0, &format!("\x1b]9;4;0\x07{COMPLETE}"));
+		assert_eq!(turns(&s), 2);
+		assert_eq!(s.tabs.first().and_then(|t| s.tab_alert(t)), Some(Alert::AgentDone));
+		let kinds = |s: &Session| {
+			s.inbox
+				.entries()
+				.iter()
+				.map(|e| e.alert)
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(kinds(&s), [Alert::AgentDone]);
+		// A program that isn't an agent finishing work is no agent's turn,
+		// and its completion notice still waits.
+		play(&mut s, 1, "\x1b]9;4;3\x07");
+		play(&mut s, 1, &format!("\x1b]9;4;0\x07{COMPLETE}"));
+		assert_eq!(s.pane(shell).map(|p| p.turns), Some(0));
+		assert_eq!(kinds(&s), [Alert::Waiting, Alert::AgentDone]);
 	}
 
 	#[test]

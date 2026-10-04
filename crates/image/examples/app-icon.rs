@@ -10,7 +10,8 @@
 //! icons) and `web/favicon.svg`, and writes
 //!
 //! - `png/STEM-{16…1024}.png` (Linux hicolor, window icons),
-//! - `STEM.icns` (macOS; PNG payloads) and `STEM.ico` (Windows; PNG payloads),
+//! - `STEM.icns` (macOS; PNG payloads but the 16 and 32 px `ARGB` ones) and
+//!   `STEM.ico` (Windows; PNG payloads),
 //! - `web/favicon-32.png`, `web/apple-touch-icon.png`, `web/icon-{192,512}.png`
 //!   and `web/icon-maskable-512.png`,
 //! - `ios/AppIcon-1024.png` (RGB, no alpha channel).
@@ -19,6 +20,7 @@
 //! same bytes.
 
 use std::{
+	borrow::Cow,
 	collections::{BTreeMap, btree_map::Entry},
 	fs,
 	path::Path,
@@ -34,19 +36,29 @@ const PNG_SIZES: [u32; 8] = [16, 32, 48, 64, 128, 256, 512, 1024];
 /// The largest size rendered from the simplified small art.
 const SMALL_MAX: u32 = 32;
 
-/// The `.icns` entries: `OSType` and pixel size (Retina entries carry the
-/// doubled size).
-const ICNS: [(&[u8; 4], u32); 10] = [
-	(b"ic04", 16),
-	(b"ic05", 32),
-	(b"ic07", 128),
-	(b"ic08", 256),
-	(b"ic09", 512),
-	(b"ic10", 1024),
-	(b"ic11", 32),
-	(b"ic12", 64),
-	(b"ic13", 512),
-	(b"ic14", 1024),
+/// How an `.icns` entry stores its image.
+#[derive(Clone, Copy, PartialEq)]
+enum Payload {
+	/// A PNG file.
+	Png,
+	/// [`argb`]: the only encoding macOS reads from `ic04` and `ic05`; a PNG
+	/// there decodes as noise.
+	Argb,
+}
+
+/// The `.icns` entries, as `iconutil` writes them: `OSType`, pixel size
+/// (Retina entries carry the doubled size) and payload.
+const ICNS: [(&[u8; 4], u32, Payload); 10] = [
+	(b"ic04", 16, Payload::Argb),
+	(b"ic05", 32, Payload::Argb),
+	(b"ic07", 128, Payload::Png),
+	(b"ic08", 256, Payload::Png),
+	(b"ic09", 512, Payload::Png),
+	(b"ic10", 1024, Payload::Png),
+	(b"ic11", 32, Payload::Png),
+	(b"ic12", 64, Payload::Png),
+	(b"ic13", 256, Payload::Png),
+	(b"ic14", 512, Payload::Png),
 ];
 
 /// The `.ico` image sizes.
@@ -106,11 +118,11 @@ fn run(dir: &Path, stem: &str) -> Result<(), String> {
 
 	// Each grid size renders once and is shared by the PNGs, icns and ico.
 	let mut grid = BTreeMap::new();
-	for px in PNG_SIZES
+	let icns_png = ICNS
 		.into_iter()
-		.chain(ICO)
-		.chain(ICNS.map(|(_, px)| px))
-	{
+		.filter(|&(_, _, payload)| payload == Payload::Png)
+		.map(|(_, px, _)| px);
+	for px in PNG_SIZES.into_iter().chain(ICO).chain(icns_png) {
 		if let Entry::Vacant(slot) = grid.entry(px) {
 			slot.insert(png(&render(art.grid(px), px)?, px)?);
 		}
@@ -119,10 +131,15 @@ fn run(dir: &Path, stem: &str) -> Result<(), String> {
 	for px in PNG_SIZES {
 		write(&dir.join(format!("png/{stem}-{px}.png")), &grid[&px])?;
 	}
-	write(
-		&dir.join(format!("{stem}.icns")),
-		&icns(ICNS.map(|(ty, px)| (ty, grid[&px].as_slice()))),
-	)?;
+	let mut entries = Vec::with_capacity(ICNS.len());
+	for (ty, px, payload) in ICNS {
+		let data = match payload {
+			Payload::Png => Cow::Borrowed(grid[&px].as_slice()),
+			Payload::Argb => Cow::Owned(argb(&render(art.grid(px), px)?)),
+		};
+		entries.push((ty, data));
+	}
+	write(&dir.join(format!("{stem}.icns")), &icns(&entries))?;
 	write(&dir.join(format!("{stem}.ico")), &ico(&ICO.map(|px| (px, grid[&px].as_slice())))?)?;
 
 	let web = dir.join("web");
@@ -200,18 +217,62 @@ fn png_opaque(pixels: &[Rgba8], px: u32) -> Result<Vec<u8>, String> {
 }
 
 /// An Apple icon family: the big-endian `icns` header, then one
-/// `OSType` + length + PNG entry per image.
-fn icns<const N: usize>(entries: [(&[u8; 4], &[u8]); N]) -> Vec<u8> {
-	let len = 8 + entries.iter().map(|(_, png)| 8 + png.len()).sum::<usize>();
+/// `OSType` + length + payload entry per image.
+fn icns(entries: &[(&[u8; 4], Cow<[u8]>)]) -> Vec<u8> {
+	let len = 8
+		+ entries
+			.iter()
+			.map(|(_, data)| 8 + data.len())
+			.sum::<usize>();
 	let mut out = Vec::with_capacity(len);
 	out.extend_from_slice(b"icns");
 	out.extend_from_slice(&(len as u32).to_be_bytes());
-	for (ty, png) in entries {
-		out.extend_from_slice(ty);
-		out.extend_from_slice(&((8 + png.len()) as u32).to_be_bytes());
-		out.extend_from_slice(png);
+	for (ty, data) in entries {
+		out.extend_from_slice(*ty);
+		out.extend_from_slice(&((8 + data.len()) as u32).to_be_bytes());
+		out.extend_from_slice(data);
 	}
 	out
+}
+
+/// An `ic04`/`ic05` image: `ARGB`, then the alpha, red, green and blue
+/// planes (straight alpha), each in [`rle`].
+fn argb(pixels: &[Rgba8]) -> Vec<u8> {
+	let mut out = b"ARGB".to_vec();
+	let mut plane = Vec::with_capacity(pixels.len());
+	for channel in [3, 0, 1, 2] {
+		plane.clear();
+		plane.extend(pixels.iter().map(|p| p.0[channel]));
+		rle(&plane, &mut out);
+	}
+	out
+}
+
+/// Appends `bytes` in the icns run-length encoding: a control byte below
+/// 0x80 copies the next `control + 1` bytes (1 to 128), one at or above it
+/// repeats the next byte `control - 125` times (3 to 130).
+fn rle(bytes: &[u8], out: &mut Vec<u8>) {
+	let mut at = 0;
+	while let Some(&byte) = bytes.get(at) {
+		let run = bytes[at..]
+			.iter()
+			.take(130)
+			.take_while(|&&b| b == byte)
+			.count();
+		if run >= 3 {
+			out.extend_from_slice(&[(run + 125) as u8, byte]);
+			at += run;
+			continue;
+		}
+		// A literal stops at 128 bytes or where a run of three begins.
+		let start = at;
+		at += 1;
+		while at < bytes.len() && at - start < 128 && !bytes[at..].starts_with(&[bytes[at]; 3]) {
+			at += 1;
+		}
+		out.push((at - start - 1) as u8);
+		out.extend_from_slice(&bytes[start..at]);
+	}
 }
 
 /// A Windows icon: the little-endian `ICONDIR`, one 16-byte
