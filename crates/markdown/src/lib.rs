@@ -16,6 +16,11 @@
 //! prefixes, the `mailto:` of a bare email); those borrow whenever they can.
 //! Adjacent [`Inline::Text`] nodes are not merged.
 //!
+//! Nesting is bounded on any input: inside 32 open containers a `>` or list
+//! marker stays text, and inside 32 open inline elements emphasis adds no
+//! element, so the recursive consumers of the tree (renderers, retained
+//! DOMs, drops) stay within their stack.
+//!
 //! Math is only delimited here ([`Inline::Math`], [`Block::Math`]); the TeX
 //! is typeset by `stencil-math`. Fenced code keeps its text verbatim
 //! ([`Block::Code`]); views highlight it (`stencil_kit::highlight`).
@@ -51,6 +56,11 @@ pub use self::{
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, Pos, Run, RunKind, SourceMap},
 };
+
+/// Open containers ([`Block::Quote`], lists, their items) inside which a
+/// `>` or list marker stays text, and open inline elements inside which
+/// emphasis adds no element.
+const MAX_DEPTH: usize = 32;
 
 /// Parse options.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

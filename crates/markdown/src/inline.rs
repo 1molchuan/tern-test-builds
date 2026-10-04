@@ -16,7 +16,7 @@ use std::{borrow::Cow, cell::OnceCell, ops::Range};
 use stencil_color::Rgba8;
 
 use crate::{
-	Inline,
+	Inline, MAX_DEPTH,
 	content::{Content, TextRuns},
 	entity, is_artifact_path,
 	link::{self, Refs, Target},
@@ -1409,12 +1409,17 @@ impl<'a> Tree<'a> {
 	}
 
 	/// Closes the innermost element into its parent. A link whose scheme is
-	/// not allowed leaves its content in place.
+	/// not allowed leaves its content in place, as does emphasis past
+	/// [`MAX_DEPTH`] open elements (so the tree nests no deeper).
 	fn close(&mut self) {
 		let Some((frame, children)) = self.stack.pop() else {
 			return;
 		};
 		let node = match frame {
+			Frame::Emph(_) if self.stack.len() >= MAX_DEPTH => {
+				self.top().extend(children);
+				return;
+			},
 			Frame::Emph(Emph::Em) => Inline::Em(children),
 			Frame::Emph(Emph::Strong) => Inline::Strong(children),
 			Frame::Emph(Emph::Del) => Inline::Del(children),

@@ -18,7 +18,7 @@
 use std::borrow::Cow;
 
 use crate::{
-	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, Severity,
+	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, MAX_DEPTH, Severity,
 	content::{self, Content, Line, Origin, TextRuns, Tiler},
 	inline,
 	link::{self, Refs},
@@ -915,7 +915,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			let paragraph = matches!(self.kind(container), Kind::Paragraph(_));
 			let para_like = paragraph || matches!(self.kind(container), Kind::Table { .. });
 			let interrupting = para_like || (!all_matched && tip_paragraph);
-			if !indented && rest.starts_with('>') {
+			if !indented && rest.starts_with('>') && self.nests(container) {
 				self.cur.advance_bytes(cur.nonspace + 1 - cur.offset);
 				if matches!(self.cur.byte(self.cur.offset), Some(b' ' | b'\t')) {
 					self.cur.advance_columns(1);
@@ -992,6 +992,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				break;
 			}
 			if !indented
+				&& self.nests(container)
 				&& let Some(marker) = list_marker(rest)
 				&& (!para_like
 					|| (marker.start.is_none_or(|n| n == 1)
@@ -1144,6 +1145,13 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			},
 			Kind::Env { .. } => Continues::Yes,
 		}
+	}
+
+	/// Whether a `>` or list marker opens a container under the open block
+	/// at `depth`: from [`MAX_DEPTH`] on they stay text, so the tree nests
+	/// no deeper. An open list still takes sibling items.
+	fn nests(&self, depth: usize) -> bool {
+		depth < MAX_DEPTH || matches!(self.kind(depth), Kind::List { .. })
 	}
 
 	/// Adds a block of `kind` under the open block at `depth` (closing the

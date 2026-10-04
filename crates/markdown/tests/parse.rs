@@ -294,6 +294,83 @@ fn lazy_continuation_extends_paragraphs_only() {
 	assert!(matches!(&blocks("> [!NOTE] text")[..], [Block::Quote(_)]));
 }
 
+/// The deepest container nesting in `blocks` (quotes, callouts, lists and
+/// items each count) and the plain text of its innermost paragraph.
+fn deepest(blocks: &[Block<'_>]) -> (usize, String) {
+	blocks
+		.iter()
+		.map(|block| match block {
+			Block::Quote(inner) | Block::Callout { blocks: inner, .. } => {
+				let (depth, text) = deepest(inner);
+				(depth + 1, text)
+			},
+			Block::List { items, .. } => items
+				.iter()
+				.map(|item| {
+					let (depth, text) = deepest(&item.blocks);
+					(depth + 2, text)
+				})
+				.max_by_key(|(depth, _)| *depth)
+				.unwrap_or((1, String::new())),
+			Block::Paragraph(content) => (0, flat(content)),
+			_ => (0, String::new()),
+		})
+		.max_by_key(|(depth, _)| *depth)
+		.unwrap_or_default()
+}
+
+/// The deepest inline element nesting in `nodes`.
+fn inline_depth(nodes: &[Inline<'_>]) -> usize {
+	nodes
+		.iter()
+		.map(|n| match n {
+			Inline::Em(c) | Inline::Strong(c) | Inline::Del(c) | Inline::Link { content: c, .. } => {
+				inline_depth(c) + 1
+			},
+			_ => 0,
+		})
+		.max()
+		.unwrap_or(0)
+}
+
+#[test]
+fn containers_past_the_depth_limit_stay_text() {
+	let quotes = format!("{}x", "> ".repeat(100));
+	let (depth, text) = deepest(&blocks(&quotes));
+	assert_eq!(depth, 32);
+	assert_eq!(text, format!("{}x", "> ".repeat(68)), "the markers past the limit stay text");
+	let lists = format!("{}x", "- ".repeat(100));
+	let (depth, text) = deepest(&blocks(&lists));
+	assert_eq!(depth, 32);
+	assert_eq!(text, format!("{}x", "- ".repeat(84)));
+	// A list opened at the limit still takes its sibling items.
+	let at_limit = "> ".repeat(31);
+	match deepest_list(&blocks(&format!("{at_limit}- a\n{at_limit}- b"))) {
+		Some(items) => assert_eq!(items, 2),
+		None => panic!("no list at the limit"),
+	}
+}
+
+/// The item count of the innermost list in `blocks`, through quotes.
+fn deepest_list(blocks: &[Block<'_>]) -> Option<usize> {
+	blocks.iter().find_map(|block| match block {
+		Block::Quote(inner) => deepest_list(inner),
+		Block::List { items, .. } => Some(items.len()),
+		_ => None,
+	})
+}
+
+#[test]
+fn emphasis_past_the_depth_limit_adds_no_element() {
+	let stars = "*".repeat(200);
+	let src = format!("{stars}x{stars}");
+	let content = inlines(&src);
+	assert_eq!(inline_depth(&content), 32);
+	assert!(flat(&content).contains('x'));
+	let src = format!("[{stars}x{stars}](https://a.b)");
+	assert_eq!(inline_depth(&inlines(&src)), 32, "a link counts toward the limit");
+}
+
 #[test]
 fn table_needs_matching_delimiter_row() {
 	assert!(matches!(&blocks("| a | b |\n| --- |")[..], [Block::Paragraph(_)]));
