@@ -845,9 +845,9 @@ impl Schedule {
 	}
 
 	/// Returns due time tasks and completes expired watches and one-shots older
-	/// than twelve hours.
+	/// than twelve hours. Like every read it sees the files as last
+	/// [`reload`](Self::reload)ed.
 	pub fn due(&mut self, window: &str, now: Timestamp) -> Vec<TaskId> {
-		self.reload();
 		self.initialize(now);
 		let mut missed = Vec::new();
 		let mut due = Vec::new();

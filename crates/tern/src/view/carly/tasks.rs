@@ -1,7 +1,7 @@
 //! Persistent window-owned Carly tasks and isolated synchronous Lua checks.
 
 use std::{
-	cell::{RefCell, RefMut},
+	cell::{Cell, RefCell, RefMut},
 	collections::{HashMap, HashSet},
 	hash::{Hash, Hasher},
 	path::Path,
@@ -26,11 +26,16 @@ use crate::plugins::{
 const MAX_NAP: Duration = Duration::from_mins(5);
 const RETRY: Duration = Duration::from_mins(1);
 const CHECK_LIMIT: Duration = Duration::from_millis(50);
+/// How long reads trust the schedule files' last check: edits from other
+/// windows show within this, and the reads of one poll stat them once.
+const RECHECK: Duration = Duration::from_secs(1);
 
 /// Window-local compiled checks and the shared persistent schedule.
 #[derive(Default)]
 pub struct State {
 	store:   RefCell<Option<Schedule>>,
+	/// When `store` last checked its files ([`RECHECK`]).
+	checked: Cell<Option<Instant>>,
 	checks:  HashMap<TaskId, Check>,
 	pending: HashMap<TaskId, String>,
 	retries: HashMap<TaskId, Instant>,
@@ -88,25 +93,40 @@ pub struct TaskEdit {
 	pub check:  Option<String>,
 }
 
+/// The window's schedule: loaded on first use, then re-read when its files
+/// changed, checked at most every [`RECHECK`] (a poll reads it several times).
 fn store(app: &Tern) -> RefMut<'_, Schedule> {
-	let mut slot = app.carly.tasks.store.borrow_mut();
-	if slot.is_none() {
-		let defs = super::workspace().map(|p| p.join("schedule.json"));
-		let runs = stencil_platform::user::Env::current()
-			.cache_dir("Tern")
-			.map(|p| p.join("carly/runs.json"));
-		*slot = Some(if app.session.ephemeral() {
-			Schedule::load(Path::new(""), Path::new(""))
-		} else {
-			Schedule::load(
-				defs.as_deref().unwrap_or(Path::new("")),
-				runs.as_deref().unwrap_or(Path::new("")),
-			)
-		});
+	let tasks = &app.carly.tasks;
+	let now = Instant::now();
+	let stale = tasks
+		.checked
+		.get()
+		.is_none_or(|at| now.duration_since(at) >= RECHECK);
+	let mut slot = tasks.store.borrow_mut();
+	match slot.as_mut() {
+		Some(store) if stale => {
+			store.reload();
+		},
+		Some(_) => {},
+		None => {
+			let defs = super::workspace().map(|p| p.join("schedule.json"));
+			let runs = stencil_platform::user::Env::current()
+				.cache_dir("Tern")
+				.map(|p| p.join("carly/runs.json"));
+			*slot = Some(if app.session.ephemeral() {
+				Schedule::load(Path::new(""), Path::new(""))
+			} else {
+				Schedule::load(
+					defs.as_deref().unwrap_or(Path::new("")),
+					runs.as_deref().unwrap_or(Path::new("")),
+				)
+			});
+		},
 	}
-	let mut store = RefMut::map(slot, |slot| slot.as_mut().expect("initialized schedule"));
-	store.reload();
-	store
+	if stale {
+		tasks.checked.set(Some(now));
+	}
+	RefMut::map(slot, |slot| slot.as_mut().expect("initialized schedule"))
 }
 
 fn creator(by: &By) -> String {
@@ -923,6 +943,7 @@ mod tests {
 
 /// Delivers the same drained window events plugins receive to task watches.
 pub fn events(app: &mut Tern, events: &[Event]) {
+	let mut fired = false;
 	for event in events {
 		let mut payload = match event {
 			Event::Focus { pane, tab } => json!({"pane":cx::lua_id(*pane),"tab":cx::lua_id(*tab)}),
@@ -950,9 +971,12 @@ pub fn events(app: &mut Tern, events: &[Event]) {
 			})
 			.map(|t| t.id)
 			.collect();
+		fired |= !tasks.is_empty();
 		for id in tasks {
 			fire(app, id, payload.clone());
 		}
 	}
-	super::schedule(app);
+	if fired {
+		super::schedule(app);
+	}
 }
