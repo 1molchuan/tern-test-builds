@@ -8,36 +8,37 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
-## Unreleased
+## 0.4.2
 
 ### Added
 
-- Added syntax highlighting for WGSL, HLSL and Metal shaders: `.wgsl`, `.hlsl`, `.hlsli`, `.fx`, `.fxh`, `.usf`, `.ush` and `.metal` files, and `wgsl`, `hlsl` and `metal` (or `msl`) code blocks in Markdown
-- Added an edge glow around an agent block while it works on a prompt from Carly (omp, or another coding agent that reports its progress to the terminal): a ring of slowly turning color that fades once the agent finishes Carly's turn. Turns you prompt yourself stay plain
-- Added a ripple when a terminal rings its bell, spreading from the cursor, and a smaller one where files land when you drop them onto a terminal
-- Added Start with voice to Settings › Carly: opening Carly turns her microphone on, so you can talk to her right away
+- **Double-tap shortcuts**: tap ⌘ twice (Ctrl twice on Windows and Linux) to open Carly, in place of ⇧⌘Space. Settings › Keyboard can record a modifier double tap for any command
+- **Start with voice** (Settings › Carly): Carly's microphone turns on as soon as she opens. Pressing ↵ in her empty pill also turns it on or off
+- **Shader highlighting** for WGSL, HLSL and Metal files, and for code blocks in those languages in Markdown
+- **Agent glow**: while a coding agent works on a task from Carly, a slowly turning ring of color glows around its block. Prompts you send yourself stay plain
+- **Ripples**: a terminal bell ripples out from the cursor, and files dropped onto a terminal ripple where they land
+- **`tern --version`** (or `-V`) prints the version and commit you're running
 
 ### Changed
 
-- Changed how panes read what programs print: each pane reads it on a thread of its own, in batches, while the last batch is drawn, so fast output (a long `cat`, a build log) streams faster with less CPU, and a program flooding a pane is held back instead of growing Tern's memory
-- Changed fast output to stream faster with less CPU: plain text, colors and tab stops are read faster, window titles, notifications and shell-integration marks are handled without copying their text around, and a pane redraws once per frame however much output arrives in between
-- Changed switching tabs to move the highlight like a drop of liquid: it stretches toward the new tab and its tail catches up, in the tiles, float and studio layouts
-- Changed splitting and closing panes where panes are separate cards (the tiles layout, or Islands): a new card comes out of the old one as one piece, then the two pull apart from the ends toward the middle as their corners round; a closed card melts into the neighbor that takes its place instead of sliding away beside it
-- Changed the find bar, picture-in-picture chips and Carly's pill to clear glass that bends the text behind its edges
-- Changed counts to roll only their changed digits, up or down: find matches, completions, the inbox, git changes and upstream distance, and CPU and GPU use in task-manager blocks. In the status line, a finished command's line turns into its result (`✓ 412ms`) instead of switching
-- Changed the Restart to update and kick-off pills to arrive with a wash of color as their words come into focus
-- Changed ↵ in Carly's empty pill to turn her microphone on or off, as a click on it does
-- Changed the `Thought for …` line above an omp thought to italic, and left it out of text selection so copying a thought takes only its text
+- **Faster output**: a big `cat` or a build log streams much faster with less CPU, each pane redraws at most once per frame, and a program flooding a pane can no longer balloon Tern's memory
+- **Liquid tabs**: switching tabs stretches the highlight toward the new tab like a drop of liquid, then its tail catches up (tiles, float and studio layouts)
+- **Splitting and closing panes** where panes are separate cards (the tiles layout, or Islands): a new card buds out of the old one and the two pull apart; a closed card melts into the neighbor that takes its place
+- **Clear glass**: the find bar, picture-in-picture chips and Carly's pill bend the text behind their edges
+- **Rolling numbers**: counts roll just the digits that change, in find, completions, the inbox, git status and task-manager blocks. When a command finishes, its status line turns into the result (`✓ 412ms`)
+- The Restart to update pill arrives with a wash of color as its words come into focus
+- The `Thought for …` line above an omp thought is italic now, and copying a thought leaves it out
 
 ### Fixed
 
-- Fixed an omp chat jumping between two scroll positions while a reply with a table or a long list streams in: the wheel no longer fights you when you scroll up, and no large blank gap opens after the last block at the live end
-- Fixed scrolling down through an omp chat kicking you back up while an open task card above updates as its agents work: the view no longer jumps back by the height of the task's description at every update
-- Fixed copy buttons in omp's sheets
-- Fixed backspace in programs that read a whole line at a time (`read`, `cat > file`) erasing only part of an accented or other non-ASCII character
-- Fixed blurry traffic lights on macOS at font sizes other than the default, most visibly on non-Retina displays
-- Fixed Carly and the git AI help failing with `env: bun: No such file or directory` when omp is installed with bun and only `.zshrc` puts `~/.bun/bin` on `PATH`
-- Fixed commands Tern runs for you (`tern new -- COMMAND`, a workspace's pane commands, agent panes, kick-offs, notebook kernels) missing what `.zshrc` and the like add to `PATH`, such as bun's `~/.bun/bin`: they now get the `PATH` your prompt has. Tern asks your shell again until it answers instead of keeping a failed or timed-out answer
+- omp chats no longer jump between two scroll positions while a reply with a table or long list streams in: the wheel stops fighting you, and no blank gap opens at the end
+- Scrolling down an omp chat no longer kicks you back up while a task card above it updates
+- Tern no longer freezes for several seconds after a program floods a pane with output
+- Commands Tern runs for you see the same `PATH` as your prompt, including what `.zshrc` adds: `tern new -- COMMAND`, workspace pane commands, agent panes, notebook kernels, Carly and git's AI help. This fixes `env: bun: No such file or directory` with a bun-installed omp
+- Backspace in programs that read a whole line (`read`, `cat > file`) erases all of an accented or other non-ASCII character, not just part of it
+- Closing the Files pane no longer snaps the panes beside it: they grow into its space as it slides away
+- Copy buttons in omp's sheets, such as `/session`, respond to clicks
+- macOS traffic lights stay sharp at every font size; they blurred at non-default sizes, most visibly on non-Retina displays
 
 ## 0.4.1
 
