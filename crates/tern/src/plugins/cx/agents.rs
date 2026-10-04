@@ -221,8 +221,14 @@ fn last_message(pane: &Pane) -> Option<String> {
 	(!value.is_empty()).then_some(value)
 }
 
+/// Whether the agent's program is gone: [`state`]'s `exited`, without its
+/// walk of the chat for open prompts.
+fn exited(pane: &Pane) -> bool {
+	pane.exited.is_some() || pane.error.is_some() || pane.ended.is_some()
+}
+
 fn state(pane: &Pane) -> &'static str {
-	if pane.exited.is_some() || pane.error.is_some() || pane.ended.is_some() {
+	if exited(pane) {
 		return "exited";
 	}
 	if pane.agent_error.is_some()
@@ -344,7 +350,7 @@ fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 pub(crate) fn poll(session: &mut Session) -> bool {
 	let mut changed = false;
 	for pane in &mut session.panes {
-		if state(pane) == "exited" {
+		if exited(pane) {
 			changed |= pane.agent_prompt.is_some() || pane.agent_pending || pane.agent_error.is_some();
 			pane.agent_prompt = None;
 			pane.agent_pending = false;
@@ -381,7 +387,7 @@ fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
 		return Err(String::from("agent prompt must not be blank"));
 	}
 	let pane = app.session.pane_mut(id).ok_or("agent is gone")?;
-	if state(pane) == "exited" {
+	if exited(pane) {
 		return Err(String::from("agent has exited"));
 	}
 	if let Some(error) = &pane.agent_error {
