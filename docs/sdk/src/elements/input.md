@@ -1,4 +1,4 @@
-# Text Input
+# Inputs
 
 Two kinds draw a text field whose text your program owns: `editor` for
 multi-line text (a composer, a message box, a code draft) and `input` for one
@@ -39,8 +39,9 @@ end.
 ## Focus and the caret
 
 The caret is one 2 px beam (`span.sf-caret`) that takes no room. It shows on
-every field, dimmed (`opacity: 0.3`), and blinks at full strength only on the
-field that has the surface's **focus**. Focus is the TSP `focus` frame op
+every field, dimmed (`opacity: 0.3`), except a `readonly` one, and blinks at
+full strength only on the field that has the surface's **focus** (a focused
+`readonly` field shows it too). Focus is the TSP `focus` frame op
 (`["focus", id]` or `["focus", null]`); it names the node that owns the caret
 and the IME. The view diff never sends it, so a block sets it with a raw op:
 
@@ -82,7 +83,8 @@ take ⌃Z as an `undo` event (`{ev = "undo", id}`). The spell checker's
 context menu over a `typo` decoration also answers with an `edit` event.
 
 Tern turns this on only for a program whose `hello` lists the `edit` feature
-(and `undo` for ⌃Z), and only on a field without `mode` and not `readonly`.
+(and `undo` for ⌃Z), only on a field without `mode` and not `readonly`, and
+only while the user's Settings › Terminal › Native composer editing is on.
 **Plugin blocks advertise no features** (their hello sends `features: []`),
 so in a block:
 
@@ -112,7 +114,8 @@ with its text; with `maxLines = N` it grows to N lines and then scrolls inside
 itself, keeping the caret in view after each frame. With `lang`, the text is
 code: Tern's highlighter colors it in the background (an edited line keeps its
 old colors until the new ones land, so typing never flashes plain) and the
-field adds `.code`.
+field adds `.code`. Every surface already draws in the mono face, so `lang`
+changes the colors, not the font.
 
 **Build it:** `tern.ui.node("editor", { text = …, cursor = … })`.
 
@@ -125,10 +128,10 @@ field adds `.code`.
 | `ghost` | string | `""` | Inline completion suffix drawn dim right after the caret |
 | `placeholder` | string | `""` | Dim text shown while `text` is empty (and no `ghost`); also `aria-placeholder` |
 | `prompt` | spans | none | Spans before the first line (`> `, a shell prompt) |
-| `mode` | string | none | A vim mode label: shows a mode chip and sets `data-mode` (lowercased) on the field; turns native editing off |
-| `lang` | string | none | The text is code in this language: highlighted, mono face, `.code` |
-| `readonly` | boolean | `false` | Not editable: hides the caret unless focused, default cursor, `aria-readonly`, no `focus` event on click |
-| `sendable` | boolean | `false` | The owner accepts an atomic `send` into this field ([Sending](../protocol/input.md#native-editing), with the `send` hello feature). Plugin blocks don't advertise `send`, so it has no effect from a block |
+| `mode` | string | none | A vim mode label: shows it in a mode chip (`title` `Mode: <label>`) and sets `data-mode` (lowercased) on the field and the chip; turns native editing off. Tern's sheets hide the `insert` chip, tint `normal` accent and `visual` warning, and draw a block caret in `normal` and `visual` (an `editor` only) |
+| `lang` | string | none | The text is code in this language: highlighted, `.code` |
+| `readonly` | boolean | `false` | Not editable: hides the caret unless focused, default cursor, `aria-readonly`, no `focus` event on click, no native editing, no `send` |
+| `sendable` | boolean | `false` | The owner accepts an atomic `send` into this field ([Sending](../protocol/input.md#native-editing), with the `send` hello feature). Tern drops a `send` to a field that isn't `sendable: true` or is `readonly`, `disabled` or `hidden`. Plugin blocks don't advertise `send`, so it has no effect from a block |
 | `maxLines` | number | none | Cap the height at N lines (`calc(N * var(--sf-lh))`) and scroll inside; adds `.capped`. `0` or absent: no cap |
 | `aria` | string | `"Message"` | Accessible name (common prop) |
 
@@ -190,9 +193,11 @@ the region's `[data-surface]`; the inner classes above are Tern's structure.
 
 Look: padding `6px 10px`, `--r-ctl` corners, a `--l1` hairline top, an accent
 ring while focused. Text color `var(--tv-fg, var(--t1))`; the caret is
-`var(--tv-cur, var(--accent))`; selection is the accent at 20 % (light) /
-34 % (dark); prompt `--t3`; ghost and placeholder `--t4`. Line height is
-`--sf-lh` (see [Variables](../styles/variables.md)).
+`var(--tv-cur, var(--accent))`: in a pane, the terminal theme's cursor color,
+not the accent; selection is the accent at 20 % (light) / 34 % (dark); prompt
+`--t3`; ghost and placeholder `--t4`. Line height is `--sf-lh` (see
+[Variables](../styles/variables.md)). A `.code` field also picks up the kit's
+`.code` block rule: a `--code-bg` fill and a `4px 0 22px` margin.
 
 omp's composer (an editor inside an `omp.editor*` role) draws its Markdown
 inline (`.markdown` with `md-*` spans); that look applies only there, never in
@@ -237,6 +242,14 @@ local function key(state, k, cx)
 end
 ```
 
+Before the first key the field shows its prompt, the dimmed caret and the
+placeholder:
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-input-placeholder.light.png" srcset="../figures/elements-input-placeholder.light.png 2x" alt="An empty editor: a dim › prompt, a dimmed caret and the placeholder Write a note, Enter to save in faint text">
+<img class="tn-dark" src="../figures/elements-input-placeholder.dark.png" srcset="../figures/elements-input-placeholder.dark.png 2x" alt="An empty editor: a dim › prompt, a dimmed caret and the placeholder Write a note, Enter to save in faint text">
+</figure>
+
 This example treats offsets as bytes, which is right for ASCII text only.
 Focus the field from any handler that has `cx` once the field has been drawn,
 for example when a `focus` event arrives:
@@ -248,6 +261,28 @@ event = function(state, ev, cx)
 	end
 end
 ```
+
+Focused, with text, a decoration and a completion suggested at the caret:
+
+```lua
+ui.node("editor", {
+	key = "draft",
+	text = "Ship the notes after @review",
+	cursor = 28,
+	ghost = " signs off",
+	decor = { { from = 21, to = 28, s = "accent" } },
+	placeholder = "Write a note, Enter to save",
+	prompt = { ui.span("› ", "muted") },
+	maxLines = 6,
+})
+-- and once: cx:frame({ { "focus", "dock.draft" } })
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-input-editor.light.png" srcset="../figures/elements-input-editor.light.png 2x" alt="A focused editor with an accent ring: the text Ship the notes after @review with @review in the accent color, a solid caret after it and the ghost suffix signs off in faint text">
+<img class="tn-dark" src="../figures/elements-input-editor.dark.png" srcset="../figures/elements-input-editor.dark.png 2x" alt="A focused editor with an accent ring: the text Ship the notes after @review with @review in the accent color, a solid caret after it and the ghost suffix signs off in faint text">
+<figcaption>The focus ring and full-strength caret come from the focus op, not from a prop.</figcaption>
+</figure>
 
 ## `input`
 
@@ -269,6 +304,32 @@ DOM as `editor`, with these differences:
 | --- | --- | --- | --- |
 | `text`, `cursor`, `anchor`, `decor`, `ghost`, `placeholder`, `prompt`, `mode`, `lang`, `readonly`, `sendable` | as [`editor`](#editor) | | |
 | `aria` | string | `placeholder` or `"Search"` | Accessible name |
+
+An idle field next to the focused one, with a selection drawn from `anchor`:
+
+```lua
+ui.col({
+	ui.node("input", {
+		key = "filter",
+		placeholder = "Filter",
+		prompt = { ui.span("/", "muted") },
+	}),
+	ui.node("input", {
+		key = "query",
+		text = "deploy logs",
+		cursor = 6,
+		anchor = 0,
+		placeholder = "Filter",
+		prompt = { ui.span("/", "muted") },
+	}),
+})
+-- focused with cx:frame({ { "focus", "main.query" } })
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-input-input.light.png" srcset="../figures/elements-input-input.light.png 2x" alt="Two input fields: an idle one in a tinted well showing a / prompt and the placeholder Filter, and a focused one with an accent ring, the word deploy selected and the caret after it">
+<img class="tn-dark" src="../figures/elements-input-input.dark.png" srcset="../figures/elements-input-input.dark.png 2x" alt="Two input fields: an idle one in a tinted well showing a / prompt and the placeholder Filter, and a focused one with an accent ring, the word deploy selected and the caret after it">
+</figure>
 
 **Children:** none (ignored).
 
@@ -321,10 +382,22 @@ Restyle the field from your sheet:
 	box-shadow: inset 0 -1px 0 var(--l2);
 	border-radius: 0;
 }
+[data-surface^='plugin.notes.'] .sf-input.focused {
+	box-shadow: inset 0 -2px 0 var(--accent);
+}
 [data-surface^='plugin.notes.'] .sf-input .sf-caret {
 	background: var(--accent);
 }
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-input-restyle.light.png" srcset="../figures/elements-input-restyle.light.png 2x" alt="The two filter fields restyled as bare underlined lines: the idle one with a hairline under it, the focused one with a 2 px accent underline and an accent caret">
+<img class="tn-dark" src="../figures/elements-input-restyle.dark.png" srcset="../figures/elements-input-restyle.dark.png 2x" alt="The two filter fields restyled as bare underlined lines: the idle one with a hairline under it, the focused one with a 2 px accent underline and an accent caret">
+</figure>
+
+The first rule outranks Tern's `.sf-input.focused` (same specificity, later
+sheet), so it also drops the focus ring; the `.focused` rule puts a focus
+cue back.
 
 See [Styling Views](../styles/index.md) for how sheets are scoped and
 [Supported CSS](../styles/css.md) for what a rule may use.

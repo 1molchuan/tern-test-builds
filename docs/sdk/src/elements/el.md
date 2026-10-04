@@ -1,4 +1,4 @@
-# Elements: `el`
+# HTML Elements
 
 `el` draws plain HTML elements from a fixed list of tags, styled by your own
 CSS. Reach for it when no other kind describes what you want: a form with
@@ -42,14 +42,14 @@ Every [common prop](index.md) applies too. On an `el` they matter like this:
 | Common prop | Effect on the element |
 | --- | --- |
 | `role` | `data-role="…"` for your selectors (not the ARIA role; for that use `attrs.role`) |
-| `tone` | `data-tone="…"` |
+| `tone` | `data-tone="…"` for a known tone (`neutral`, `accent`, `info`, `success`, `warning`, `error`, `pending`, `muted`, `user`); others set nothing |
 | `mark` | `data-mark="…"` |
 | `href` | `data-href="…"`: ⌘-click opens it, as an `href` span does |
 | `title` | `title="…"`: the hover tooltip |
 | `aria` | `aria-label="…"`: the element's accessible name |
 | `hidden` | adds `.sf-hidden` (`display: none`) |
 | `key` | the identity that keeps local state; a control's flips are kept under it |
-| `actions` | makes the element a click target (see [Actions](#actions-on-any-el)) |
+| `actions` | makes the element a click target, with `.sf-act` while it has a `click` or `dblclick` (see [Actions](#actions-on-any-el)) |
 | `grow`, `shrink`, `basis`, `min`, `max` | inline flex and size styles, as on any node |
 
 **Children:** any kinds, drawn in order after `text`. `input` and `hr` draw
@@ -65,8 +65,11 @@ event](#the-change-event)); `action`, `select` and `activate` from
 The element Tern creates for each tag, its user-agent defaults and the role
 assistive technology reads. Defaults come from Tern's user-agent sheet, a
 subset of Chrome's; text inherits the region's font (the terminal mono face
-at `--sf-fs`, 12px by default, line height `--sf-lh`), so `em` sizes are
-relative to that. Kit's base sheet resets `button` (see the note).
+at `--sf-fs`, line height `--sf-lh`), so `em` sizes are relative to that.
+`--sf-fs` is 13 CSS px: the region is zoomed by the terminal's font size
+over 13, so 13px draws at the terminal's size and every other length scales
+with it. Kit's base sheet, which Tern's windows load, resets `button` (see
+the note) and makes every box `box-sizing: border-box`.
 
 | Tag | Draws as | Display | UA margins, padding, font | Role |
 | --- | --- | --- | --- | --- |
@@ -117,9 +120,9 @@ Notes:
   controls inside it (not inside a nested `form`) are its radio groups and
   its [`values`](#form-values).
 - **`input`** is never a text field: `type = "checkbox"` or `"radio"` draws
-  a `span` control. Any other type, or none, draws a `div` and reports
-  `unknown el tag input type <type>`. For text entry use the
-  [`input` kind](input.md).
+  a `span` control. Any other type draws an empty `div` and reports
+  `unknown el tag input type <type>` (`unknown el tag input` when `type` is
+  missing). For text entry use the [`input` kind](input.md).
 - **`button`** is a real `button` element (button role, named by its
   content), but it does nothing until you give it `actions`. Kit's base
   sheet, which Tern's windows load, resets the UA look: no background, no
@@ -134,14 +137,30 @@ Notes:
 - There is no `a`, `img`, `textarea` or `select`. Links: an `href` common
   prop or `href` spans in a [`text` node](text.md); images: the
   [`image` kind](data.md#image).
+- **At the top level of a region** an `el` is a flex item: `main` is a flex
+  column with a 16px gap between its nodes, and a `ui.col` is a flex column
+  too. Inline tags there stretch to the full width (a top-level `mark`
+  paints the whole row), margins don't collapse, and `hr`'s `auto` side
+  margins shrink it to nothing. Put your elements inside one container `el`
+  (a `div` or `form`), as the recipes do, to get normal block flow.
+
+The text tags with only these defaults, inside one `div`:
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-el-text-tags.light.png" srcset="../figures/elements-el-text-tags.light.png 2x" alt="Headings h1 to h4 in decreasing sizes, a paragraph with strong, b, em, i, del, mark, code and kbd runs, a nested bulleted list with disc, circle and square markers, a numbered list, a description list with an indented definition, an indented blockquote, a pre line keeping its spaces, and a gray horizontal rule">
+<img class="tn-dark" src="../figures/elements-el-text-tags.dark.png" srcset="../figures/elements-el-text-tags.dark.png 2x" alt="Headings h1 to h4 in decreasing sizes, a paragraph with strong, b, em, i, del, mark, code and kbd runs, a nested bulleted list with disc, circle and square markers, a numbered list, a description list with an indented definition, an indented blockquote, a pre line keeping its spaces, and a gray horizontal rule">
+<figcaption>User-agent defaults in the terminal font. <code>mark</code> stays yellow on black in both themes; <code>code</code>, <code>kbd</code> and <code>pre</code> change nothing until your sheet sets another font.</figcaption>
+</figure>
 
 ### Unknown tags
 
-A tag outside the list, or `input` of another type, draws as a `div` (its
-classes, attributes, `text` and children as usual) and Tern sends
+A tag outside the list draws as a `div` (its classes, attributes, `text` and
+children as usual); an `input` of another type, or with no `type`, draws as
+an empty `div` (classes and attributes, no `text`, no children). Tern sends
 `{ev = "error", id, msg = "unknown el tag <tag>"}` (`"unknown el tag input
-type <type>"` for inputs), once per node version: a redraw sends nothing, a
-change to the node sends it again. Plugin block handlers do not receive
+type <type>"` for a typed input, `"unknown el tag input"` for an untyped
+one), once per node version: a redraw sends nothing, a change to the node
+sends it again. Plugin block handlers do not receive
 `error` events; check the tag list instead, or watch the surface traffic with
 the tools in [Debugging](../guides/debugging.md).
 
@@ -218,8 +237,9 @@ set `checked` yourself.
 **Clicks.**
 
 - A click on a checkbox toggles it.
-- A click on a radio checks it and unchecks the other radios of its group. A
-  checked radio stays checked when clicked again (no event).
+- A click on a radio checks it; the other radios of its group uncheck on
+  the next sync, as its `change` is sent. A checked radio stays checked
+  when clicked again (no event).
 - A click anywhere else in a `label` flips the first control drawn inside
   it. A click on a control inside a label is that control's alone, so a
   label with two controls flips only the one clicked (or the first, when the
@@ -329,11 +349,12 @@ user clicks `l` and `b`, Go sends `values = {size = "l", notify = true, tags =
 
 `actions` work on every `el`, not only `button`: a `div` row, an `li`, a
 `td`. `{click = "open"}` sends `{ev = "action", id, act = "open"}`, with
-`mods` when modifier keys were held and `values` inside a form. The triggers
-are `click`, `dblclick` and `menu`; see
-[Views](../guides/views.md) and the [common props](index.md). A
-`button` is the natural choice: it reads as a button to assistive
-technology.
+`mods` when modifier keys were held and `values` inside a form. The
+triggers are `click` and `dblclick` (one action id each) and `menu` (a list
+of action ids for the right-click menu, which gets a Copy item unless it
+lists `copy`); see [Views](../guides/views.md) and the [common
+props](index.md). A `button` is the natural choice: it reads as a button to
+assistive technology.
 
 ```lua
 ui.el("li", { class = "file", text = path, actions = { click = "open", dblclick = "edit" } })
@@ -364,23 +385,40 @@ What Tern draws before your styles:
   wash in dark) with a 1px `--l4` inset ring that turns `--t4` on hover.
   Checked: `--accent-fill` background with a white check, which scales in.
 - Radio: the same, round, with a white dot when checked.
-- Disabled: `opacity: 0.45`.
+- Disabled: `opacity: 0.45` on the control only; its label text stays as
+  drawn.
 - No focus ring: controls never take focus.
 
 Other tags have only their user-agent defaults.
 
+Each control in its own `label` inside a `form` laid out as a two-column
+grid; one cell is:
+
+```lua
+ui.el("label", {}, {
+	ui.el("input", { type = "checkbox", name = "b", checked = true }),
+	ui.el("span", { text = "Checked" }),
+})
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-el-controls.light.png" srcset="../figures/elements-el-controls.light.png 2x" alt="A checkbox column and a radio column: unchecked, checked with an accent fill and white check or dot, disabled and faded, and checked and disabled, faded">
+<img class="tn-dark" src="../figures/elements-el-controls.dark.png" srcset="../figures/elements-el-controls.dark.png 2x" alt="A checkbox column and a radio column: unchecked, checked with an accent fill and white check or dot, disabled and faded, and checked and disabled, faded">
+<figcaption>Checkboxes and radios with no stylesheet of yours: unchecked, checked, disabled, checked and disabled.</figcaption>
+</figure>
+
 ### Styling
 
 ```html
-<div class="sf-main" data-surface="plugin.shop.order">
+<div class="sf-region sf-main" data-scope="…" data-surface="plugin.shop.order">
 	<div class="sf sf-el order" data-id="f">            <!-- tag "form" -->
 		<p class="sf sf-el" data-id="q">Pick a size</p>
 		<label class="sf sf-el opt" data-id="s" id="…-s">
 			<span class="sf sf-el" data-id="s.r" role="radio" aria-checked="true"
-				aria-disabled="false" checked aria-labelledby="…-s"></span>
+				checked aria-disabled="false" aria-labelledby="…-s"></span>
 			<span class="sf sf-el" data-id="s.t">Small</span>
 		</label>
-		<button class="sf sf-el go" data-id="go" data-role="shop.submit">Order</button>
+		<button class="sf sf-el sf-act go" data-id="go" data-role="shop.submit">Order</button>
 	</div>
 </div>
 ```
@@ -397,7 +435,7 @@ Other tags have only their user-agent defaults.
 | Checked | `:checked` (same as `[checked]`) or `[aria-checked='true']` |
 | Disabled | `:disabled` (same as `[disabled]`) |
 | Hidden | `.sf-hidden` |
-| Tone | `[data-tone='warn']` |
+| Tone | `[data-tone='warning']` |
 | Your block only | prefix with `[data-surface='plugin.<plugin>.<block>']` |
 
 These are all stable hooks: `.sf-el`, the tag, your classes and attributes,
@@ -416,6 +454,11 @@ styled from the manifest.
 `plugin.toml`:
 
 ```toml
+schema = 1
+id = "deploy"
+name = "Deploy"
+version = "0.1.0"
+host = "host.luau"
 styles = ["deploy.css"]
 
 [[blocks]]
@@ -451,7 +494,7 @@ tern.block.define("ask", {
 			ui.el("form", { class = "deploy" }, {
 				ui.el("h3", { text = "Deploy" }),
 				ui.el("p", { class = "hint", text = "Pick where the build goes." }),
-				ui.el("div", { class = "group", attrs = { role = "radiogroup", ["aria-label"] = "Environment" } }, {
+				ui.el("div", { class = "group", aria = "Environment", attrs = { role = "radiogroup" } }, {
 					radio(state, "staging", "Staging"),
 					radio(state, "production", "Production"),
 				}),
@@ -549,7 +592,15 @@ A disabled checkbox is left out of `values`, so
 
 The `[data-surface='plugin.<plugin>.<block>']` prefix keeps the rules on this
 block's regions; without it they would reach every surface with the same
-classes.
+classes. The group's name goes in the `aria` common prop: `aria-label` is
+Tern's, so `attrs` can't set it.
+
+On first open (staging picked, migrations on, notify disabled):
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-el-form.light.png" srcset="../figures/elements-el-form.light.png 2x" alt="A card titled Deploy with the hint Pick where the build goes, radios Staging (checked, accent text) and Production, a checked Run migrations checkbox in accent text, a faded disabled Notify the channel checkbox, and an accent Deploy button beside an outlined Cancel button">
+<img class="tn-dark" src="../figures/elements-el-form.dark.png" srcset="../figures/elements-el-form.dark.png 2x" alt="A card titled Deploy with the hint Pick where the build goes, radios Staging (checked, accent text) and Production, a checked Run migrations checkbox in accent text, a faded disabled Notify the channel checkbox, and an accent Deploy button beside an outlined Cancel button">
+</figure>
 
 ## Recipe: a segmented control
 
@@ -568,7 +619,7 @@ local function segmented(name, current, options)
 			ui.el("span", { text = o.label }),
 		})
 	end
-	return ui.el("div", { class = "segs", attrs = { role = "radiogroup", ["aria-label"] = name } }, segs)
+	return ui.el("div", { class = "segs", aria = name, attrs = { role = "radiogroup" } }, segs)
 end
 
 -- in view:
@@ -590,6 +641,7 @@ control in its own `ui.el("form", …)` if another `view` group exists.
 ```css
 [data-surface='plugin.files.browse'] .segs {
 	display: inline-flex;
+	align-self: flex-start;
 	padding: 2px;
 	gap: 2px;
 	border-radius: 7px;
@@ -620,6 +672,16 @@ control in its own `ui.el("form", …)` if another `view` group exists.
 	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 ```
+
+`align-self: flex-start` keeps the control its own width when it sits in a
+flex column (`main`, a `ui.col`), which would otherwise stretch it.
+
+With `state.view = "grid"`:
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-el-segmented.light.png" srcset="../figures/elements-el-segmented.light.png 2x" alt="A segmented control on a gray track with List, Grid and Tree; Grid is a raised white segment">
+<img class="tn-dark" src="../figures/elements-el-segmented.dark.png" srcset="../figures/elements-el-segmented.dark.png 2x" alt="A segmented control on a gray track with List, Grid and Tree; Grid is a raised white segment">
+</figure>
 
 ## Recipe: a key/value grid
 
@@ -662,6 +724,11 @@ grid({
 	color: var(--bad);
 }
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-el-grid.light.png" srcset="../figures/elements-el-grid.light.png 2x" alt="Two columns: dim keys Branch, Commit and Status; values main, 4f2a9c1 and failing in red">
+<img class="tn-dark" src="../figures/elements-el-grid.dark.png" srcset="../figures/elements-el-grid.dark.png 2x" alt="Two columns: dim keys Branch, Commit and Status; values main, 4f2a9c1 and failing in red">
+</figure>
 
 For a plain key/value list with Tern's look and copy, the
 [`kv` kind](data.md#kv) is shorter.

@@ -313,7 +313,10 @@ fn every_typed_space_moves_the_caret() {
 			now += 16.0;
 			let ed = app.ed.as_mut().expect("mounted");
 			assert_eq!(ed.sel.head, at + k, "the caret is after the typed spaces");
-			let moved = ed.caret_rect(&mut app.ui, ed.sel.head).expect("a caret rect").x;
+			let moved = ed
+				.caret_rect(&mut app.ui, ed.sel.head)
+				.expect("a caret rect")
+				.x;
 			assert!(moved > x + 1.0, "space {k} at {at} moves the caret right: {x} then {moved}");
 			x = moved;
 		}
@@ -459,7 +462,9 @@ fn enter_above_a_tall_block_keeps_the_caret_on_the_new_line() {
 		let root = ed.root();
 		let at = text.find(end).expect("the block") + end.len();
 		ed.sel = Selection::caret(at);
-		let line = ed.caret_rect(&mut app.ui, at).expect("a caret at the line's end");
+		let line = ed
+			.caret_rect(&mut app.ui, at)
+			.expect("a caret at the line's end");
 		let scroll = app.ui.node(root).scroll[1];
 		let did = ed.edit(&mut app.ui, &mut app.doc, super::ops::block::split);
 		assert!(matches!(did, Did::Edited(_)), "{end:?}: ⏎ edits");

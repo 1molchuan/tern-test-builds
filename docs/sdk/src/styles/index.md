@@ -28,15 +28,19 @@ Every selector you write must scope itself, usually with your block's
 
 | Source | Sheet name | Reaches |
 | --- | --- | --- |
-| Manifest `styles` | `plugin:local:<id>:styles` | Every window on this machine. Installed at load, before the window entry runs, and kept when the window entry fails. |
-| `tern.css(name, source)` from a window half | `plugin:local:<id>:<name>` | Every window on this machine. Calling it again with the same name replaces the sheet in place; an empty source leaves an empty sheet. |
-| An attached remote host's plugin, manifest `styles` | `plugin:<slot>:<id>:styles` | Your windows attached to that host. Only manifest styles travel; `tern.css` runs in window halves, which don't run for remote hosts. |
+| Manifest `styles` | `plugin:local:<id>:styles` | Every window on this machine. Installed at load, before the window entry runs, and kept when the window entry fails. Empty styles install no sheet. |
+| `tern.css(name, source)` from a window half | `plugin:local:<id>:<name>` | Every window on this machine. `name` is letters, digits, `_` and `-`, not `styles`; any other name raises. Calling it again with the same name replaces the sheet in place; an empty source leaves an empty sheet. |
+| An attached remote host's Ready plugin, manifest `styles` | `plugin:<slot>:<id>:styles` | Your windows attached to that host. Only manifest styles travel; `tern.css` runs in window halves, which don't run for remote hosts. |
 | The web tab | `plugin:0:<id>:styles` | The web tab runs no Lua, so it installs the manifest `styles` of the Ready plugins of the daemon that served it. `tern.css` sheets never reach it. |
 
 Names, limits and reload order are in
 [Chrome and Styling](../guides/chrome.md#global-css). Parse errors don't
 raise: Tern logs `plugin style sheet has errors` with the sheet's name, drops
 the bad rules and declarations, and applies the rest.
+
+`@keyframes` names in plugin sheets are global too: a sheet that defines a
+name already defined replaces those keyframes for everyone. Prefix yours
+with your plugin id (`todo-pulse`).
 
 ### Program sheets (TSP `s`)
 
@@ -52,16 +56,29 @@ These sheets are **confined to the surface**. Each view has a scope token
 `sf<N>`, set as `data-scope` on its three regions. Tern installs the sheet as
 `tsp:<token>:<name>` and gives every selector a leading
 `[data-scope="sf<N>"]` ancestor, which adds no specificity. So `.ask label`
-matches only inside that surface's `main`, `dock` and `layer`. Confinement
-also drops `url()` and `position: fixed` declarations, and the sheet's own
-`@keyframes` are private to it. A parse error comes back to the program once
-per sheet version as `{"ev":"error","sf","sheet":name,"msg":"<line>:<col>: …"}`.
+matches only inside that surface's `main`, `dock` and `layer`. The rules
+match strict descendants of a region, never the region element itself: a
+program sheet can't restyle `.sf-main`.
+
+Confinement also drops every declaration that could reach outside the
+surface: any value holding `url()` (backgrounds, masks, `filter: url(#…)`,
+custom properties), `position: fixed`, and `position: var(…)`. The sheet's
+own `@keyframes` are private to it: its `animation-name`s find them, other
+sheets don't, and a name it doesn't define resolves globally.
+
+Parse errors and dropped declarations come back to the program once per
+sheet version, joined with `; ` in one event:
+
+```text
+{"ev":"error","sf":"s1","sheet":"main","msg":"3:1: position: fixed dropped: position outside the surface; 3:1: url() dropped: background-image outside the surface"}
+```
 
 | | Plugin sheets | Program sheets (`s`) |
 | --- | --- | --- |
-| Scope | The whole window | One surface's regions |
+| Scope | The whole window | Inside one surface's regions |
 | Who scopes selectors | You, with `[data-surface]` / `[data-role]` | Tern, with `[data-scope]` |
 | `url()`, `position: fixed` | Allowed | Dropped |
+| `@keyframes` | Global | Private to the sheet |
 | Errors | Logged by Tern | `error` event to the program |
 | Lifetime | Until the plugin reloads or is removed | With the surface, replayed into scrollback and snapshots |
 
@@ -161,11 +178,11 @@ Target these. They are part of the protocol
 | `[data-tone='<tone>']` | Node element | The node's `tone` prop |
 | `[data-mark='<mark>']` | Node element | The node's `mark` prop |
 | `[data-href='<target>']` | Node element | The node's `href` prop; `[data-href^='http']` tells URLs from paths |
-| `[title]` | Node element | The node's `title` prop (also the tooltip) |
+| `[title]` | Node element | The node's `title` prop (also the tooltip). A few kinds read `title` as content instead (`tool`'s verb, `picker`'s heading); see their pages |
 | `[aria-label]` | Node element | The node's `aria` prop |
 | `el` tags and classes | `el` nodes | The `el` node's `tag` and `class` props ([el](../elements/el.md)) |
 | `.sf-t-<token>` | Spans | A span's `s` tokens ([below](#span-token-classes)) |
-| `.sf-block[data-role]`, `[data-state]`, `.failed` | Lens blocks | The lens id, the command's state and exit ([Lens blocks](#lens-blocks)) |
+| `.sf-block[data-role]`, `[data-state]`, `[data-view]`, `.failed` | Lens blocks | The lens id, the command's state, the shown view and the exit ([Lens blocks](#lens-blocks)) |
 
 `data-role` and `data-surface` differ: the block's kind is on the regions as
 `data-surface`; `data-role` belongs to nodes and carries their `role` props.
@@ -181,7 +198,7 @@ Sheets can read them; don't set them.
 | --- | --- |
 | `.sf-region` | Any of the three regions. Sets the terminal font, size and line height and a neutral `--tc`. |
 | `.sf-main` / `.sf-dock` / `.sf-layer` | Which region. |
-| `.sf-chat-reader` / `.sf-chat-spine` / `.sf-chat-console` | Tern's Chat style setting. Screen surfaces only (plugin blocks included); command and flow output take none. See [Chat skins](#chat-skins). |
+| `.sf-chat-reader` / `.sf-chat-spine` / `.sf-chat-console` | Tern's Chat style setting. Inline and screen surfaces (omp sessions, plugin blocks); flow output and lens blocks take none. See [Chat skins](#chat-skins). |
 | `.sf-still` | Reduce Motion is on: loops stop, shimmers go plain, indeterminate bars hold still. |
 | `.sf-paused` | The pane is hidden: loops pause and resume where they were. |
 | `.sf-unfocused` | The pane isn't the one being typed in. omp's composer folds to one row. |
@@ -194,7 +211,8 @@ Sheets can read them; don't set them.
 
 The view also sets inline variables on each region: `--sf-fs`, `--sf-lh`,
 `--sf-cw` (the terminal font size, line height and cell width), `--sf-zoom`
-and the CSS `zoom` that scales a 13px design to the terminal font. See
+and the CSS `zoom` that scales a 13px design to the terminal font, plus the
+program palette's variables while `.sf-pal` is on. See
 [CSS Variables](variables.md).
 
 ### On node elements
@@ -212,13 +230,15 @@ and the CSS `zoom` that scales a 13px design to the terminal font. See
 
 ### Decorations
 
-Tern adds a few elements that are not nodes. They all carry `.sf-deco`, so
-`:not(.sf-deco)` skips them.
+Tern adds a few elements that are not nodes. All but the spacers carry
+`.sf-deco`, so `:not(.sf-deco):not(.sf-pad)` skips them.
 
 | Element | What |
 | --- | --- |
-| `div.sf-pad[aria-hidden]` | Spacers in a virtualized `main`, standing in for blocks above and below the window. |
+| `div.sf-pad[aria-hidden]` | Spacers in a virtualized `main`, standing in for blocks above and below the window. No `.sf-deco`. |
 | `div.sf-deco.sf-find > div.sf-find-mark` | Find's highlight boxes over the current match. |
+| `div.sf-deco.sf-work-head` | The head of a folded run of work in `main` (Tern's fold-work setting). |
+| `span.sf-deco.sf-thought-sum` | The summary on the first head of a chain of thoughts in omp's transcript. |
 | `.sf-deco.sf-caption` (`.sf-drafted`, `.sf-caption-name`, `.sf-caption-draft`) | The folded composer's caption in an unfocused omp pane. |
 | `div.sf-deco.sf-brand` | omp's app mark. |
 
@@ -241,7 +261,8 @@ follows whatever tone the node has.
 | `user` | `var(--sf-user)` (Tern's `--ink-pen`) |
 
 Any other `tone` value is dropped (no `data-tone`). With no tone, a node
-inherits `--tc` from its parent, and the region sets it to `--sf-neutral`.
+inherits `--tc` from its parent, and the region sets it to `--sf-neutral`;
+a `card` without a tone resets it to `--sf-neutral` instead of inheriting.
 Kinds tint with it as `rgb(from var(--tc) r g b/10%)`; a `card` also takes a
 program palette fill `--sf-tint-<tone>` when one is set. The values of
 `--sf-ok`, `--sf-info` and the rest are on [CSS Variables](variables.md).
@@ -263,17 +284,17 @@ Unknown tokens are dropped.
 | `warning` | `.sf-t-warning` | `color: var(--sf-c-warning)` |
 | `error` | `.sf-t-error` | `color: var(--sf-c-error)` |
 | `info` | `.sf-t-info` | `color: var(--sf-c-info)` |
-| `code` | `.sf-t-code` | `color: var(--sf-c-code)`, code face |
-| `mono` | `.sf-t-mono` | Monospaced face |
+| `code` | `.sf-t-code` | `color: var(--sf-c-code)` (the text color), on a chip background with a hairline ring |
+| `mono` | `.sf-t-mono` | Tabular figures (views already use the terminal's monospace face) |
 | `path` | `.sf-t-path` | `color: var(--sf-c-path)`; a `.dir` part inside is muted |
 | `key` | `.sf-t-key` | `color: var(--sf-c-key)`, keycap look |
 | `link` | `.sf-t-link` | `color: var(--sf-c-link)` |
-| `num` | `.sf-t-num` | `color: var(--sf-c-num)`, monospaced |
-| `ins` | `.sf-t-ins` | `color: var(--sf-c-ins)`, added text |
-| `del` | `.sf-t-del` | `color: var(--sf-c-del)`, removed text |
+| `num` | `.sf-t-num` | `color: var(--sf-c-num)`, tabular figures |
+| `ins` | `.sf-t-ins` | `color: var(--sf-c-ins)` |
+| `del` | `.sf-t-del` | `color: var(--sf-c-del)`, struck through |
 | `mark` | `.sf-t-mark` | Highlighted, as a search match |
 | `typo` | `.sf-t-typo` | Marked as a misspelling |
-| `icon` | `.sf-t-icon` | An icon glyph (`.sf-t-icon.gap` adds a space after it) |
+| `icon` | `.sf-t-icon` | An icon glyph, `aria-hidden`. `.gap` is added when the next text doesn't start with a space, and sets a margin after it |
 | `hide` | `.sf-t-hide` | Hidden |
 
 omp's theme tokens (`toolTitle`, `statusLineModel`, `syntaxString`, …) also
@@ -285,31 +306,35 @@ in [Text](../elements/text.md), which also covers spans.
 
 Tern's Chat style setting (Reader, the default; Spine; Console) puts
 `.sf-chat-reader`, `.sf-chat-spine` or `.sf-chat-console` on the regions of
-every **screen** surface in the pane, plugin blocks included. The
-`omp-chat-*.css` sheets draw each skin. Most of their rules target omp roles
-(`[data-role^='omp.']`), but a few shape `main` itself and reach your block:
+every inline and screen surface in the pane, plugin blocks included. Flow
+output and lens blocks take none. The `omp-chat-*.css` sheets draw each
+skin. Most of their rules target omp roles (`[data-role^='omp.']`); a few
+shape `main` itself:
 
-| Skin | What it does to `main` |
+| Skin | What it does to an inline surface's `main` (omp's transcript) |
 | --- | --- |
 | Reader | Centers `main`'s children on a 720px measure, 20px apart, with `24px 16px 0` padding. |
-| Spine | One column at most 920px wide, centered, with a rail drawn as `main`'s background. |
-| Console | One mono column at most 1040px wide, centered, with a 3-cell left gutter. |
+| Spine | One column at most 920px wide, centered, with a rail drawn by `main::before`. |
+| Console | One column at most 1040px wide, centered, with a 3-cell left gutter, children 0.75 lines apart. |
 
-Lens blocks and other command output take no skin.
+A plugin block is a **screen** surface: its regions mount in the pane's
+cover (`.tv-cover`), and every skin turns its measure off there, so `main`
+spans the pane edge to edge with no rail or gutter. What still reaches it:
 
-If your block should span the pane in every skin, reset the measure on your
-own region. Your selector has at least the specificity of the skin's and
-comes later, so it wins:
+| Skin | What reaches a plugin block's `main` |
+| --- | --- |
+| Reader, Spine | `padding: 6px 0` and `gap: var(--sf-block-gap)`, as with no skin |
+| Console | `gap` of 0.75 lines between `main`'s children, tabular figures |
+
+Those cover rules are four classes and attributes deep
+(`.tv-cover .sf-chat-reader.sf-main:not([data-surface='omp.rewind'])`), so
+`.sf-main[data-surface='…']` loses to them on `padding` and `gap`. Set the
+spacing of your own `main` with `!important`:
 
 ```css
 .sf-main[data-surface='plugin.todo.list'] {
-	max-width: none;
-	margin: 0;
-	padding: 8px 12px;
-	background: none;
-}
-.sf-main[data-surface='plugin.todo.list'] > * {
-	max-width: none;
+	gap: 10px !important;
+	padding: 8px 12px !important;
 }
 ```
 
@@ -362,16 +387,19 @@ A lens view sits in the command block:
 
 ```html
 <div class="sf sf-block failed" data-id="…"
-	data-role="lens.plugin.disk.du" data-state="done">
+	data-role="lens.plugin.disk.du" data-state="done" data-view="native">
 	<div class="sf-block-bar">
 		<span class="sf-block-lens"><span class="sf-block-ic"></span><span class="lbl">du</span></span>
 		<div class="sf-block-seg"><button class="sf-block-opt on">Native</button><button class="sf-block-opt">Raw</button></div>
 		<button class="sf-block-copy">Copy</button>
 	</div>
 	<div class="sf-block-body"><!-- your lens view's node --></div>
-	<div class="sf-block-foot"><span class="sf sf-badge">…</span><span class="sf-block-took">…</span></div>
+	<div class="sf-block-foot"><span class="sf-badge" data-tone="error">exit 1</span><span class="sf-block-took">2.3s</span></div>
 </div>
 ```
+
+The toolbar shows on hover or keyboard focus. The foot shows only for a
+non-zero exit or a run longer than a second.
 
 | Target | Selector |
 | --- | --- |
@@ -379,6 +407,7 @@ A lens view sits in the command block:
 | While the command runs | `[data-state='running']` |
 | After it finishes | `[data-state='done']` |
 | After a non-zero exit | `.failed` |
+| Showing your view, or the raw output | `[data-view='native']`, `[data-view='raw']` |
 | The left edge | `::before` |
 | Toolbar, body, foot | `.sf-block-bar`, `.sf-block-body`, `.sf-block-foot` (inner, may change) |
 
@@ -424,6 +453,12 @@ local card = ui.node("card", { head = "Today", role = "todo.day" }, {
 }
 ```
 
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-index-card.light.png" srcset="../figures/styles-index-card.light.png 2x" alt="Two cards side by side: Tern's default card on the left, and the todo.day card on the right with rounder corners, a faint fill and a hairline ring">
+<img class="tn-dark" src="../figures/styles-index-card.dark.png" srcset="../figures/styles-index-card.dark.png 2x" alt="Two cards side by side: Tern's default card on the left, and the todo.day card on the right with rounder corners, a faint fill and a hairline ring">
+<figcaption>Left, a card without the role; right, the <code>todo.day</code> card.</figcaption>
+</figure>
+
 ### Compact tables
 
 ```css
@@ -441,24 +476,35 @@ local card = ui.node("card", { head = "Today", role = "todo.day" }, {
 }
 ```
 
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-index-table.light.png" srcset="../figures/styles-index-table.light.png 2x" alt="Two lens blocks with the same table: the default rows on the left, tighter header and rows in the disk.du block on the right">
+<img class="tn-dark" src="../figures/styles-index-table.dark.png" srcset="../figures/styles-index-table.dark.png 2x" alt="Two lens blocks with the same table: the default rows on the left, tighter header and rows in the disk.du block on the right">
+<figcaption>Left, another lens's table; right, the <code>disk.du</code> lens's.</figcaption>
+</figure>
+
 ### Change a tone's color in your views
 
-`--tc` is set by `[data-tone]` on the same element, so override it there:
+`--tc` is set by `[data-tone]` on the same element, so override it there,
+on your own nodes:
 
 ```css
-.sf-main[data-surface='plugin.ci.runs'] [data-tone='pending'] {
-	--tc: light-dark(#7a5af5, #a996ff);
+.sf-main[data-surface='plugin.ci.runs'] [data-role^='ci.'][data-tone='pending'] {
+	--tc: light-dark(#0f8a8a, #3fd0c9);
 }
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-index-tone.light.png" srcset="../figures/styles-index-tone.light.png 2x" alt="A pending badge and progress bar in Tern's purple on the left, and the same pair in teal on the right">
+<img class="tn-dark" src="../figures/styles-index-tone.dark.png" srcset="../figures/styles-index-tone.dark.png 2x" alt="A pending badge and progress bar in Tern's purple on the left, and the same pair in teal on the right">
+<figcaption>Left, <code>pending</code> nodes without a <code>ci.</code> role; right, with one.</figcaption>
+</figure>
 
 ### A custom badge look
 
 ```lua
 local ui = tern.ui
 
-local badge = ui.badge("beta", "accent")
-badge.p = badge.p or {}
-badge.p.role = "todo.flag"
+local badge = ui.node("badge", { text = "beta", tone = "accent", role = "todo.flag" })
 ```
 
 ```css
@@ -473,6 +519,12 @@ badge.p.role = "todo.flag"
 	box-shadow: none;
 }
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-index-badge.light.png" srcset="../figures/styles-index-badge.light.png 2x" alt="An accent badge reading beta, and the todo.flag badge: a square, filled blue tag reading BETA in white">
+<img class="tn-dark" src="../figures/styles-index-badge.dark.png" srcset="../figures/styles-index-badge.dark.png 2x" alt="An accent badge reading beta, and the todo.flag badge: a square, filled blue tag reading BETA in white">
+<figcaption>Left, <code>ui.badge("beta", "accent")</code>; right, the <code>todo.flag</code> badge.</figcaption>
+</figure>
 
 ### Dim finished checklist items
 
@@ -494,6 +546,12 @@ and target `[data-mark='done']`, which is stable.
 }
 ```
 
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-index-done.light.png" srcset="../figures/styles-index-done.light.png 2x" alt="Two checklists and two struck list items: on the right, the done items of the todo.steps checklist and the marked item are faded">
+<img class="tn-dark" src="../figures/styles-index-done.dark.png" srcset="../figures/styles-index-done.dark.png 2x" alt="Two checklists and two struck list items: on the right, the done items of the todo.steps checklist and the marked item are faded">
+<figcaption>Left, Tern's defaults; right, the <code>todo.steps</code> checklist and an item with <code>mark = "done"</code>.</figcaption>
+</figure>
+
 ### Style a lens block by state
 
 ```css
@@ -506,7 +564,16 @@ and target `[data-mark='done']`, which is stable.
 }
 ```
 
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-index-lens.light.png" srcset="../figures/styles-index-lens.light.png 2x" alt="Two make blocks: a running one with an accent left edge, and a failed one whose output sits on a faint red fill above an exit 2 badge">
+<img class="tn-dark" src="../figures/styles-index-lens.dark.png" srcset="../figures/styles-index-lens.dark.png 2x" alt="Two make blocks: a running one with an accent left edge, and a failed one whose output sits on a faint red fill above an exit 2 badge">
+<figcaption>A running block, then one that exited 2 after 4.2 s.</figcaption>
+</figure>
+
 ### Toggle a sheet at run time
+
+An `item` row is at least a line plus 6px tall (`min-height`), with no
+vertical padding; the compact sheet drops the extra 6px.
 
 ```lua
 local compact = false
@@ -517,7 +584,7 @@ tern.command({
 	run = function(_cx)
 		compact = not compact
 		tern.css("density", if compact
-			then ".sf-main[data-surface='plugin.todo.list'] .sf-item { padding-top: 0; padding-bottom: 0; }"
+			then ".sf-main[data-surface='plugin.todo.list'] .sf-item { min-height: var(--sf-lh); }"
 			else "")
 	end,
 })

@@ -1012,7 +1012,11 @@ mod tests {
 	/// reports them, typing the capital with ⇧.
 	fn letter(c: char, mods: Modifiers) -> KeyPress {
 		let (code, unshifted) = stencil_platform::us_physical(stencil_platform::Key::Char(c));
-		let key = Key::Char(if mods.shift { c.to_ascii_uppercase() } else { c });
+		let key = Key::Char(if mods.shift {
+			c.to_ascii_uppercase()
+		} else {
+			c
+		});
 		KeyPress { key, mods, physical: stencil_ui::Physical { code, unshifted } }
 	}
 
@@ -1028,7 +1032,11 @@ mod tests {
 		{
 			Ui::handle_input(app, |app: &mut Tern| &mut app.ui, InputEvent::Text(c.to_string()));
 		}
-		Ui::handle_input(app, |app: &mut Tern| &mut app.ui, InputEvent::KeyUp { key, mods, physical });
+		Ui::handle_input(app, |app: &mut Tern| &mut app.ui, InputEvent::KeyUp {
+			key,
+			mods,
+			physical,
+		});
 		app.render();
 	}
 
@@ -1057,7 +1065,12 @@ mod tests {
 		apply(&mut app);
 		let file = FileRef::local(dunce::canonicalize(&path).expect("the file"));
 		let block = file::open(&mut app, Open::new(file, Where::Default)).expect("a file block");
-		let mode = |app: &Tern| app.session.pane(block).and_then(|p| p.file()).map(|b| b.mode);
+		let mode = |app: &Tern| {
+			app.session
+				.pane(block)
+				.and_then(|p| p.file())
+				.map(|b| b.mode)
+		};
 		let start = std::time::Instant::now();
 		while file::load(&app, block) != Some(stencil_editor::Load::Ready)
 			|| app.stage.file(block).is_none()
@@ -1076,7 +1089,11 @@ mod tests {
 		assert_eq!(resolve(&app, &capital), None);
 		type_key(&mut app, &capital);
 		assert_eq!(mode(&app), Some(Mode::Rendered));
-		assert!(file::text(&app, block).is_some_and(|t| t.contains('V')), "{:?}", file::text(&app, block));
+		assert!(
+			file::text(&app, block).is_some_and(|t| t.contains('V')),
+			"{:?}",
+			file::text(&app, block)
+		);
 
 		let paste = letter('v', ctrl(shift));
 		assert_eq!(resolve(&app, &paste), Some(Resolved::Run(Action::Edit(EditCommand::Paste))));

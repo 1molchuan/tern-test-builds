@@ -73,6 +73,29 @@ one text stream); see [UI Builders](../reference/ui.md#layout). Or `tern.ui.node
 An unknown `gap` still adds `gap-<value>`, which no rule matches, so the gap is 0. Sheets can define their own:
 `.sf-col.gap-huge { gap: 40px }` with `gap = "huge"`.
 
+```lua
+local ui = tern.ui
+
+local rows = {}
+for _, gap in { "none", "xs", "sm", "md", "lg" } do
+	table.insert(rows, ui.node("row", { gap = "md" }, {
+		ui.node("text", { spans = { ui.span(gap, "muted") }, min = { w = "6ch" } }),
+		ui.node("row", { gap = gap }, {
+			ui.badge("build", "info"),
+			ui.badge("test", "info"),
+			ui.badge("deploy", "info"),
+		}),
+	}))
+end
+return { main = ui.col(rows) }
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-layout-gaps.light.png" srcset="../figures/elements-layout-gaps.light.png 2x" alt="Five rows of three badges, spaced 0, 2, 6, 10 and 16 pixels apart">
+<img class="tn-dark" src="../figures/elements-layout-gaps.dark.png" srcset="../figures/elements-layout-gaps.dark.png 2x" alt="Five rows of three badges, spaced 0, 2, 6, 10 and 16 pixels apart">
+<figcaption>The five gaps, on rows; a column spaces its children the same way.</figcaption>
+</figure>
+
 **Children:** drawn in order, directly inside the element.
 
 **Events:** none of its own; `actions` work as on any node.
@@ -129,6 +152,27 @@ and no children stays as a spacer, which is the usual way to push the following 
 | `justify` | `"between"` \| `"end"` | none (start) | `justify-content: space-between` / `flex-end` (`js-<value>`) |
 | `wrap` | boolean | `false` | `flex-wrap: wrap` (class `wrap`): children flow onto more lines when they don't fit |
 
+A two-line column next to a label and a badge, under four `align` values:
+
+```lua
+local ui = tern.ui
+
+local rows = {}
+for _, align in { "start", "center", "end", "baseline" } do
+	table.insert(rows, ui.node("row", { gap = "md", align = align }, {
+		ui.node("text", { spans = { ui.span(align, "muted") }, min = { w = "8ch" } }),
+		ui.node("col", {}, { ui.text("main.rs"), ui.text("lib.rs") }),
+		ui.badge("2 files", "info"),
+	}))
+end
+return { main = ui.node("col", { gap = "lg" }, rows) }
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-layout-align.light.png" srcset="../figures/elements-layout-align.light.png 2x" alt="Four rows: the label and badge sit at the top, middle, bottom and first-line baseline of a two-line column">
+<img class="tn-dark" src="../figures/elements-layout-align.dark.png" srcset="../figures/elements-layout-align.dark.png 2x" alt="Four rows: the label and badge sit at the top, middle, bottom and first-line baseline of a two-line column">
+</figure>
+
 **Children:** drawn in order, directly inside the element. Size them with the [common flex props](#common-props-on-layout-nodes).
 
 **Events:** none of its own; `actions` work as on any node.
@@ -159,6 +203,11 @@ return ui.node("row", { gap = "md", align = "baseline" }, {
 })
 ```
 
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-layout-row.light.png" srcset="../figures/elements-layout-row.light.png 2x" alt="A row with the bold name api at the left and a green healthy badge pushed to the right edge">
+<img class="tn-dark" src="../figures/elements-layout-row.dark.png" srcset="../figures/elements-layout-row.dark.png 2x" alt="A row with the bold name api at the left and a green healthy badge pushed to the right edge">
+</figure>
+
 ## `card`
 
 A rounded box with a hairline ring tinted by `tone`, a head row and a body. The head shows, left to right: an icon
@@ -169,19 +218,49 @@ other children in a column with `--sf-inner-gap` (8px) between them, indented to
 **Head.** `head` is either a span list (`TspText`: a string or spans) drawn into `div.sf-head`, or the id of one of
 the card's own children, which is then drawn in the head instead of the body. A string that is not a child id is
 plain text. In a block, child ids are `<parent id>.<key>` (or `<parent id>.<index>` without a key), so a child with
-`key = "title"` under a card with id `main.build` is named `"main.build.title"`.
+`key = "title"` under a card with id `main.build` is named `"main.build.title"`. `tern.ui.card(head, …)` always
+sends `head` as spans; to name a child, set `p.head` to its id or build the card with `tern.ui.node`.
+
+**Body.** The body keeps its bottom padding when it has no children, so a card with a head and an empty body
+draws 10px of space under the head row.
 
 **No head.** When the card has no head content, no status and is not `collapsible`, the head row is hidden (class
 `nohead`) and the body takes even padding (`10px 12px`). A role icon alone does not make a head.
 
 **Role icon.** `role` picks an icon: `lens.<family>…` roles map by family (`lens.git.log` → branch, unknown families
-→ terminal), `omp.tool.<tool>` by tool (unknown tools → plug), other `<x>.<name>` roles by `name` (`omp.user` →
-user) when it is a known name. Most plugin roles (`plugin.…`) have no icon, so the icon holder stays hidden. The
+→ terminal), `omp.tool.<tool>…` by tool (unknown tools → plug), and any other role by its second dot-separated
+segment when Tern has an icon for that name (`omp.user` → user, `plugin.search.results` → search,
+`plugin.bash` → terminal). Known names include `bash`, `shell`, `edit`, `read`, `search`, `web`, `todo`, `task`,
+`user` and `error`. Most plugin roles name none (`plugin.ci.job` reads `ci`), so the icon holder stays hidden. The
 icon takes the tone color (`--t3` for neutral or untoned cards).
 
 **Status chip.** `status` is one of `pending` (clock, "Pending"), `running` (a pulsing dot, "Running"), `done`
 (check, "Done"), `error` (cross, "Failed") or `cancelled` (stop, "Canceled"). Other values show no chip. The card
 draws no timer of its own: put an [`elapsed`](motion.md#elapsed) node in the head for one.
+
+Every tone, with a status on some:
+
+```lua
+local ui = tern.ui
+
+local cards = {}
+for _, t in {
+	{ "untoned", nil, "running" }, { "neutral", "neutral" }, { "accent", "accent" }, { "info", "info" },
+	{ "success", "success", "done" }, { "warning", "warning" }, { "error", "error", "error" },
+	{ "pending", "pending", "pending" }, { "muted", "muted", "cancelled" }, { "user", "user" },
+} do
+	table.insert(cards, ui.node("card", { head = t[1], tone = t[2], status = t[3], basis = 0.48, grow = 1 }, {
+		ui.text("Body"),
+	}))
+end
+return { main = ui.node("row", { gap = "sm", wrap = true }, cards) }
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-layout-card-tones.light.png" srcset="../figures/elements-layout-card-tones.light.png 2x" alt="Ten cards in two columns, one per tone, each ring tinted by its tone; five carry Running, Done, Failed, Pending and Canceled chips">
+<img class="tn-dark" src="../figures/elements-layout-card-tones.dark.png" srcset="../figures/elements-layout-card-tones.dark.png 2x" alt="Ten cards in two columns, one per tone, each ring tinted by its tone; five carry Running, Done, Failed, Pending and Canceled chips">
+<figcaption>Without a program palette the fill stays <code>--sf-card-bg</code>; the tone shows in the ring.</figcaption>
+</figure>
 
 **Folding.** With `collapsible = true` the head becomes a button (`role="button"`, `tabindex="0"`,
 `aria-expanded`): a click, Enter or Space flips it. ⌘-click on the head does not flip it, so links in the head still
@@ -196,6 +275,31 @@ open. Collapsed:
   is re-measured when the card resizes.
 
 `collapsed` without `collapsible` does nothing: the card draws open.
+
+```lua
+local ui = tern.ui
+
+local log = "step 1: ok\nstep 2: ok\nstep 3: ok\nstep 4: ok\nstep 5: ok"
+local function build(head, p)
+	p.head, p.role, p.collapsible = head, "lens.build", true
+	return ui.node("card", p, { ui.ansi(log) })
+end
+return {
+	main = ui.col({
+		build("Open", { status = "done" }),
+		build("Collapsed", { status = "done", collapsed = true }),
+		build("Collapsed, preview 2 lines", {
+			status = "error", tone = "error", collapsed = true, preview = { lines = 2 },
+		}),
+	}),
+}
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-layout-card-fold.light.png" srcset="../figures/elements-layout-card-fold.light.png 2x" alt="Three collapsible cards: open with five log lines, collapsed to its head row, and collapsed to two faded lines over a 3 more lines button">
+<img class="tn-dark" src="../figures/elements-layout-card-fold.dark.png" srcset="../figures/elements-layout-card-fold.dark.png 2x" alt="Three collapsible cards: open with five log lines, collapsed to its head row, and collapsed to two faded lines over a 3 more lines button">
+<figcaption>The chevron points down when open and right when collapsed; <code>lens.build</code> implies the hammer icon.</figcaption>
+</figure>
 
 **Collapse state is local.** A flip by the user takes effect at once, without a round trip, and is remembered under
 the node's `key` (its id without one), so it survives rebuilds that give the card a new id. The `collapsed` prop sets
@@ -217,11 +321,31 @@ or `tern.ui.node("card", { head = …, status = "running", collapsible = true },
 | `tone` | tone name | none | `data-tone`: ring color and fill tint (below) |
 | `collapsible` | boolean | `false` | The head flips the fold; adds `collapsible` and shows the chevron |
 | `collapsed` | boolean | `false` | Starting fold state (needs `collapsible`); adds `collapsed` |
-| `preview` | `"auto"` or `{ lines = n }` | none | Lines shown while collapsed. `"auto"` is 10; `lines` must be a positive integer (0 or invalid means no preview) |
+| `preview` | `"auto"` or `{ lines = n }` | none | Lines shown while collapsed. `"auto"` is 10; a fractional `lines` is truncated, and anything below 1 or of another shape means no preview |
 | `key` | string | none | Identity, and the key local collapse is kept under |
 | `selected` | boolean | `false` | Class `selected`: an accent ring and a soft 3px accent halo |
 | `inset` | boolean | `false` | Class `inset`: the body has no padding (`0 0 1px`) and its children get the card's bottom corners, so a `code`, `diff` or `table` fills the card edge to edge |
 | `variant` | `"bare"` | none | Class `bare`: no ring, fill or rounding; the head is a plain line-height row with no padding and the body indents by 24px. Keeps head, status, fold and preview. For grouped and compact presentations, such as a group of rows or one file inside a larger card |
+
+```lua
+local ui = tern.ui
+
+return {
+	main = ui.node("col", { gap = "md" }, {
+		ui.node("card", { head = "selected", selected = true }, { ui.text("An accent ring and halo.") }),
+		ui.node("card", { head = "inset", inset = true }, { ui.code('[build]\ntarget = "release"', "toml") }),
+		ui.node("card", { head = "variant = bare", variant = "bare", status = "done", collapsible = true }, {
+			ui.text("A plain head row over an indented body."),
+		}),
+		ui.node("card", {}, { ui.text("No head: the head row hides.") }),
+	}),
+}
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-layout-card-variants.light.png" srcset="../figures/elements-layout-card-variants.light.png 2x" alt="A selected card with a blue ring and halo, an inset card whose code block fills it edge to edge, a bare card with no frame, and a card with no head row">
+<img class="tn-dark" src="../figures/elements-layout-card-variants.dark.png" srcset="../figures/elements-layout-card-variants.dark.png 2x" alt="A selected card with a blue ring and halo, an inset card whose code block fills it edge to edge, a bare card with no frame, and a card with no head row">
+</figure>
 
 **Children:** the `head` child (if `head` names one) goes into `div.sf-head`; every other child goes into
 `div.sf-card-body`, in order.
@@ -309,7 +433,8 @@ past a 1px rule on its left (`box-shadow: inset 1px 0 0 var(--l2)`). Body childr
 `head`, `collapsible`, `collapsed` and `key` work exactly as on [`card`](#card): the head as spans or a child's id,
 the head as a button with Enter/Space and `aria-expanded` when collapsible, local collapse state kept by `key`, and
 the `toggle` event. Collapsed, the body is hidden. A section has no role icon, status chip, preview clamp, "more"
-button, `selected`, `inset` or `variant`; those props are ignored. The chevron is always in the DOM.
+button, `selected`, `inset` or `variant`; those props are ignored. The chevron always shows, pointing down while
+open, even on a section that is not collapsible.
 
 **Build it:** `tern.ui.section(head, children)` (see [UI Builders](../reference/ui.md#layout)), or
 `tern.ui.node("section", { head = "Details", collapsible = true }, children)`.
@@ -318,7 +443,7 @@ button, `selected`, `inset` or `variant`; those props are ignored. The chevron i
 | --- | --- | --- | --- |
 | `head` | spans, string, or a child's id | none | Head content |
 | `collapsible` | boolean | `false` | The head flips the fold; adds `collapsible` |
-| `collapsed` | boolean | `false` | Starting fold state (needs `collapsible`); adds `collapsed` (and `nopreview`) |
+| `collapsed` | boolean | `false` | Starting fold state (needs `collapsible`); adds `collapsed`, and `nopreview` unless a `preview` prop is set (the body hides either way) |
 | `key` | string | none | Identity, and the key local collapse is kept under |
 
 **Children:** the `head` child into `div.sf-head`, the rest into `div.sf-section-body`.
@@ -346,20 +471,31 @@ button, `selected`, `inset` or `variant`; those props are ignored. The chevron i
 | Body | `.sf-section-body` (inner, may change) |
 | Folding | `.sf-section.collapsible`, `.sf-section.collapsed` |
 
-The head text is `--t2`, `--t1` on hover with a `--l1` shade when collapsible.
+The head text is `--t2`. A collapsible head turns `--t1` with an `--l1` shade on hover. The body's rule sits 7px in,
+under the chevron.
 
 ```lua
 local ui = tern.ui
 
-local env = ui.section({ ui.span("Environment"), ui.span(" 12", "muted") }, {
-	ui.kv({ { "PATH", "/usr/bin" }, { "HOME", "/Users/me" } }),
-})
-local p: { [string]: any } = env.p or {}
-p.key = "env"
-p.collapsible = true
-p.collapsed = true
-env.p = p
+local function env(key: string, collapsed: boolean)
+	local s = ui.section({ ui.span("Environment"), ui.span(" 2", "muted") }, {
+		ui.kv({ { "PATH", "/usr/bin" }, { "HOME", "/Users/me" } }),
+	})
+	local p: { [string]: any } = s.p or {}
+	p.key = key
+	p.collapsible = true
+	p.collapsed = collapsed
+	s.p = p
+	return s
+end
+
+return { main = ui.col({ env("env", false), env("env2", true) }) }
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-layout-section.light.png" srcset="../figures/elements-layout-section.light.png 2x" alt="An open section, chevron down, over PATH and HOME indented past a hairline; below it the same section collapsed to its head, chevron right">
+<img class="tn-dark" src="../figures/elements-layout-section.dark.png" srcset="../figures/elements-layout-section.dark.png 2x" alt="An open section, chevron down, over PATH and HOME indented past a hairline; below it the same section collapsed to its head, chevron right">
+</figure>
 
 ## `rule`
 
@@ -396,8 +532,15 @@ gets class `bare`.
 ```lua
 local ui = tern.ui
 
-return { main = ui.col({ ui.text("today"), ui.rule("Yesterday"), ui.text("yesterday") }) }
+return {
+	main = ui.col({ ui.text("today"), ui.rule("Yesterday"), ui.text("yesterday"), ui.rule(), ui.text("older") }),
+}
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-layout-rule.light.png" srcset="../figures/elements-layout-rule.light.png 2x" alt="A labeled rule with Yesterday centered between two hairlines, and below it an unlabeled full-width hairline">
+<img class="tn-dark" src="../figures/elements-layout-rule.dark.png" srcset="../figures/elements-layout-rule.dark.png 2x" alt="A labeled rule with Yesterday centered between two hairlines, and below it an unlabeled full-width hairline">
+</figure>
 
 ## `spacer`
 
@@ -431,6 +574,27 @@ local ui = tern.ui
 
 return { main = ui.col({ ui.text("header"), ui.node("spacer", { size = "lg" }), ui.text("body") }) }
 ```
+
+Each size between two badges:
+
+```lua
+local ui = tern.ui
+
+local cols = {}
+for _, size in { "none", "xs", "sm", "md", "lg" } do
+	table.insert(cols, ui.node("col", {}, {
+		ui.badge(size, "accent"),
+		ui.node("spacer", { size = size }),
+		ui.badge(size, "accent"),
+	}))
+end
+return { main = ui.node("row", { gap = "lg", align = "start" }, cols) }
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-layout-spacer.light.png" srcset="../figures/elements-layout-spacer.light.png 2x" alt="Five pairs of stacked badges, none, xs, sm, md and lg, the gap inside each pair growing from 0 to 20 pixels">
+<img class="tn-dark" src="../figures/elements-layout-spacer.dark.png" srcset="../figures/elements-layout-spacer.dark.png 2x" alt="Five pairs of stacked badges, none, xs, sm, md and lg, the gap inside each pair growing from 0 to 20 pixels">
+</figure>
 
 ## Stable hooks
 

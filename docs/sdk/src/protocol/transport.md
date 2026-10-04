@@ -10,15 +10,32 @@ session daemon keep and replay surfaces with no second channel.
 ESC _ tsp ; <verb> [; <key>=<value>]* ; <body> ESC \
 ```
 
-- `verb` is one letter (below). `key=value` parameters are ASCII and never
-  contain `;`.
+- `verb` is one letter (below), case-sensitive.
+- A segment after the verb is a parameter only when it has the form
+  `key=value` (key `[A-Za-z0-9_-]+`, value printable ASCII other than `;`,
+  no spaces) *and* another `;` follows it. The first segment that isn't one
+  starts the body, so a JSON body with `;` or `=` inside stays whole, and a
+  message with no parameters is just `tsp;<verb>;<body>`.
 - `body` is UTF-8 JSON, or base64 for `b`. JSON escapes every control
   character, so a body never contains ESC or BEL; Tern treats an 8-bit
   `0x9C` inside the string as payload, not a terminator, so raw UTF-8 is safe.
-- Only the 7-bit `ESC \` ends a message. Never send BEL-terminated TSP.
-- Unknown verbs and unknown JSON fields are ignored in both directions. New
-  fields are optional forever; an incompatible change bumps the protocol
-  version (see [Handshake](handshake.md)).
+  A body that isn't valid JSON gets an `error` event,
+  `{"ev":"error","msg":"malformed f body: …"}`.
+- End every message with the 7-bit ST `ESC \`. Tern's parser also ends any
+  string at BEL, as kitty does, but TSP defines only ST: never send
+  BEL-terminated TSP.
+- Unknown verbs and unknown JSON fields are ignored in both directions (an
+  unknown verb gets no `error`). New fields are optional forever; an
+  incompatible change bumps the protocol version (see
+  [Handshake](handshake.md)).
+
+The parameters Tern reads:
+
+| Parameter | On | Meaning |
+| --- | --- | --- |
+| `c`, `m` | any verb | [Chunking](#chunking) |
+| `id`, `mime` | `b` | The blob's SHA-256 and MIME type ([Blobs](#blobs)) |
+| `key`, `buf`, `seeded` | `o` | Reserved: Tern writes them into the snapshots its session daemon replays. Never send them. |
 
 | Verb | Direction | Meaning |
 | --- | --- | --- |
@@ -33,10 +50,11 @@ ESC _ tsp ; <verb> [; <key>=<value>]* ; <body> ESC \
 | `e` | terminal → program | An event ([Input and Events](input.md)) |
 
 Terminal → program messages travel on the pty's *input* side, like the
-replies to DA or OSC 11. Read your input with an escape-sequence buffer that
-takes whole APC strings (they can be large: up to the 24 MiB a joined message
-may reach) and routes `ESC _ tsp;` strings to your TSP code before key
-handling. Never echo or print them.
+replies to DA or OSC 11, each as one `ESC _ tsp;<verb>;<json> ESC \` string
+with no parameters: Tern never chunks them. Read your input with an
+escape-sequence buffer that takes whole APC strings of any length (an event
+carrying form values can be long) and routes `ESC _ tsp;` strings to your
+TSP code before key handling. Never echo or print them.
 
 A frame that appends streamed Markdown and marks a card done:
 
@@ -49,17 +67,34 @@ ESC _ tsp;f;{"sf":"s1","s":812,"ops":[["text","a41","append"," and then the pars
 A body larger than the negotiated `apc` limit (65 536 bytes unless the hello
 reply says otherwise) is split across messages with the same verb, each
 carrying `c=<chunk-id>` (a token you choose) and, on every chunk except the
-last, `m=1`. Tern joins the bodies byte by byte before parsing:
+last, `m=1`. Tern joins the bodies byte by byte before parsing, so a split
+may fall anywhere, even inside a UTF-8 character. The joined message keeps
+the first chunk's other parameters (a blob's `id` and `mime`); later chunks'
+are ignored:
 
 ```text
 ESC _ tsp;f;c=k7;m=1;{"sf":"s1","s":9,"ops":[["text","log","append","…first 65 000 bytes… ESC \
 ESC _ tsp;f;c=k7;…the rest…"]]} ESC \
 ```
 
-A sequence is dropped, and you receive an `error` event, when another TSP
-message with the same `c` interrupts it, on RIS, or after 1 s without a
-chunk. Tern never parses a single string over 262 144 bytes, so keep chunks
-under the limit; a joined message may reach 24 MiB.
+Tern joins one sequence at a time, so send a message's chunks back to back.
+A sequence is dropped with an `error` event
+(`{"ev":"error","msg":"chunked f message c=k7 dropped: interrupted"}`) when
+any TSP message other than its next chunk arrives (no `c`, another `c`, or
+another verb), after 1 s without a chunk (`timed out`), or once the joined
+body would pass 24 MiB (`over 25165824 bytes`). RIS drops it silently. A
+message that interrupts a sequence is still handled on its own.
+
+Every chunk is parsed for parameters like any message, so a chunk's body
+must not itself start with a parameter-shaped segment: a JSON chunk that
+begins `x=1;y…` loses `x=1` as a parameter, silently. When a split point
+would leave such a prefix, move it. Base64 has no `;`, so blob chunks are
+safe.
+
+Tern's parser abandons an APC string longer than 262 144 bytes (everything
+after `ESC _`, parameters included) without an `error`, and the rest of the
+string then shows on the screen as text. Tern accepts a single string up to
+that size, but keep each chunk within `apc`.
 
 ## Blobs
 
@@ -69,10 +104,13 @@ under the limit; a joined message may reach 24 MiB.
 ESC _ tsp;b;id=<sha256 hex>;mime=image/png;<base64> ESC \
 ```
 
+- The body is standard base64 (`+/`, `=` padding, no line breaks).
 - `id` is the hex SHA-256 of the decoded bytes (64 digits; nodes name the
-  blob by its lowercase form). Tern rejects a blob whose bytes don't match
-  it. `mime` is optional.
-- A blob is at most 16 MiB decoded, and chunks like any message.
+  blob by its lowercase form). Tern rejects, with an `error` event, a blob
+  without a valid `id`, with bad base64, or whose bytes don't match `id`.
+  `mime` is optional.
+- A blob is at most 16 MiB decoded, and chunks like any message (`id` and
+  `mime` on the first chunk).
 - Blobs are content-addressed, shared by the pane's surfaces, and kept on
   disk by Tern, so a restored screen shows its images without a resend. Ask
   which you still need to send with the `blobs` query

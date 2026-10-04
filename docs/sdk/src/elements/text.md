@@ -77,6 +77,25 @@ When fitting runs:
   (`Edited …/src/routes/users.ts`), then cuts the middle of the whole text if that was not enough.
 - A cut that falls inside a span keeps that span's style, ellipsis included.
 
+```lua
+local s = "Indexing the workspace for symbols and references"
+ui.node("text", { truncate = "end", spans = { ui.span("end    ", "dim"), s } })
+ui.node("text", { truncate = "start", spans = { ui.span("start  ", "dim"), s } })
+ui.node("text", { truncate = "middle", spans = { ui.span("middle ", "dim"), s } })
+ui.node("text", { truncate = "middle", spans = {
+	ui.span("path   ", "dim"), ui.span("Edited ", "muted"),
+	ui.span("app/server/src/routes/users.ts", "path"), ui.span(" +12", "ins num"),
+} })
+ui.node("text", { lines = 2, spans = { ui.span("lines=2 ", "dim"),
+	s .. ", and then warming the type cache for every open file." } })
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-text-fit.light.png" srcset="../figures/elements-text-fit.light.png 2x" alt="The same sentence cut at the end, at the start and in the middle; a path line shortened to …/routes/users.ts; and a paragraph clamped to two lines ending in an ellipsis">
+<img class="tn-dark" src="../figures/elements-text-fit.dark.png" srcset="../figures/elements-text-fit.dark.png 2x" alt="The same sentence cut at the end, at the start and in the middle; a path line shortened to …/routes/users.ts; and a paragraph clamped to two lines ending in an ellipsis">
+<figcaption>The five nodes at 288px: <code>start</code> cuts the label too, since the whole text is cut; the path line drops directories before anything else.</figcaption>
+</figure>
+
 ### Spans
 
 A span is a table; a plain string in a span list is an unstyled span.
@@ -121,6 +140,13 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 | `hide` | Not drawn (`display: none`), still in the text |
 
 You can combine tokens: `"strong error"`, `"muted path"`. A token appears once even if two tokens map to it.
+A `key` span whose text has spaces or is not a `+`-joined id (`Esc to cancel`) draws its text as is.
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-text-tokens.light.png" srcset="../figures/elements-text-tokens.light.png 2x" alt="Five lines of text nodes, each word styled by the span token it names: muted, dim, strong, em, accent, link, success, warning, error, info, ins, del, num, mono, code, a ctrl+r key cap, a path with a dim directory, mark, typo, an icon and strong error">
+<img class="tn-dark" src="../figures/elements-text-tokens.dark.png" srcset="../figures/elements-text-tokens.dark.png 2x" alt="Five lines of text nodes, each word styled by the span token it names: muted, dim, strong, em, accent, link, success, warning, error, info, ins, del, num, mono, code, a ctrl+r key cap, a path with a dim directory, mark, typo, an icon and strong error">
+<figcaption>Each word is a span styled by the token it names: <code>{t = "ctrl+r", s = "key"}</code>, <code>{t = "src/routes/users.ts", s = "path"}</code>, a folder glyph with <code>s = "icon"</code>.</figcaption>
+</figure>
 
 **Icons in any text.** A Private Use Area codepoint (U+E000–U+F8FF, planes 15 and 16: Nerd Font icons) in a span
 without `icon` is split out into its own span with the span's style plus `icon`. The same happens in `md` prose
@@ -129,19 +155,22 @@ and editors, so a Nerd glyph never overlaps the text after it.
 ### Program (theme) tokens
 
 The omp theme token names also work as span tokens. Each maps to a semantic token so Tern's theme colors it,
-and the span also gets an inline `color: var(--sf-p-<token>, <Tern's color>)`: when the user turns on "Use
-program colors" and the program sent a palette, the palette's color wins. A plugin sends no palette, so in a
-plugin view these tokens read as their mapped semantic token.
+and the span also gets an inline `color: var(--sf-p-<token>, <fallback>)`, where the fallback is the mapped
+token's `--sf-c-<token>` when it names a color and `inherit` otherwise (`toolTitle` keeps the `strong` weight
+and inherits its color). When the user turns on "Use program colors" and the program sent a palette, the
+palette's color wins. A plugin sends no palette, so in a plugin view these tokens read as their mapped
+semantic token. omp's `accent`, `dim`, `muted`, `error`, `success` and `warning` are semantic tokens already
+and get no inline color.
 
 | Tokens | Map to |
 | --- | --- |
 | `text`, `customMessageText`, `syntaxVariable`, `toolOutput`, `userMessageText` | plain (no class) |
-| `accent`, `borderAccent`, `customMessageLabel`, `mdListBullet`, `statusLineModel`, `syntaxFunction`, `thinkingMedium` | `accent` |
-| `dim`, `borderMuted`, `statusLineSep`, `thinkingOff` | `dim` |
-| `muted`, `border`, `mdCodeBlockBorder`, `mdHr`, `mdLinkUrl`, `mdQuote`, `mdQuoteBorder`, `statusLineOutput`, `statusLineSpend`, `statusLineUntracked`, `syntaxComment`, `syntaxOperator`, `syntaxPunctuation`, `thinkingText`, `thinkingMinimal`, `toolDiffContext` | `muted` |
-| `error`, `thinkingXhigh`, `thinkingMax`, `toolDiffRemoved` | `error` |
-| `success`, `statusLineCost`, `statusLineGitClean`, `statusLineStaged`, `syntaxString` | `success` |
-| `warning`, `bashMode`, `statusLineDirty`, `statusLineGitDirty`, `thinkingHigh` | `warning` |
+| `borderAccent`, `customMessageLabel`, `mdListBullet`, `statusLineModel`, `syntaxFunction`, `thinkingMedium` | `accent` |
+| `borderMuted`, `statusLineSep`, `thinkingOff` | `dim` |
+| `border`, `mdCodeBlockBorder`, `mdHr`, `mdLinkUrl`, `mdQuote`, `mdQuoteBorder`, `statusLineOutput`, `statusLineSpend`, `statusLineUntracked`, `syntaxComment`, `syntaxOperator`, `syntaxPunctuation`, `thinkingText`, `thinkingMinimal`, `toolDiffContext` | `muted` |
+| `thinkingXhigh`, `thinkingMax`, `toolDiffRemoved` | `error` |
+| `statusLineCost`, `statusLineGitClean`, `statusLineStaged`, `syntaxString` | `success` |
+| `bashMode`, `statusLineDirty`, `statusLineGitDirty`, `thinkingHigh` | `warning` |
 | `pythonMode`, `statusLineContext`, `statusLineSubagents`, `syntaxKeyword`, `syntaxType`, `thinkingLow` | `info` |
 | `mdCode` | `code` |
 | `mdCodeBlock` | `mono` |
@@ -253,7 +282,7 @@ rows inside a big block mount the same way. Find and copy still see the whole so
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `text` | string | `""` | The Markdown source |
-| `stream` | bool | `false` | The source is still arriving: the last block is provisional (`.streaming`), it may be an unclosed fence or list. A mermaid fence left open shows as code until it closes or `stream` turns off, so a half-written diagram is never laid out |
+| `stream` | bool | `false` | The source is still arriving: the last block is provisional (`.streaming`), it may be an unclosed fence or list. Its last element draws at 86% opacity, and a trailing paragraph, heading or list item ends in a pulsing accent caret. A mermaid fence left open shows as code until it closes or `stream` turns off, so a half-written diagram is never laid out |
 | `marks` | `Spans` | none | Spans drawn in place of their literal text wherever it occurs in prose. At each point the earliest match wins, the longest on a tie. omp uses it for chips, skills and mentions in a sent prompt |
 
 ### Dialect
@@ -265,11 +294,11 @@ rows inside a big block mount the same way. Find and copy still see the whole so
 | Hard breaks | two spaces or `\` at line end | `span.br` |
 | GFM tables | pipes, `:---:` alignment | `div.tbl > table > thead + tbody`; alignment as inline `text-align` |
 | Severity pills | a table cell that is exactly `high`, `medium` or `low` (any case) | `span.sev.<level> > i + text` |
-| Task lists | `- [ ]`, `- [x]` | `ul.tasks`, read-only boxes `span.cb` (`.on` when checked) |
+| Task lists | `- [ ]`, `- [x]` | `ul.tasks > li.task` (`.done` when checked, its text struck through), read-only boxes `span.cb[role=checkbox]` (`.on` when checked) |
 | Strikethrough, autolinks | `~~x~~`, bare URLs and emails | `del`, links |
 | Callouts | a quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` (any case) | `div.callout.<kind> > .co-ic + div.co-body`; warning and caution tint with `--warn` and a warning icon, the rest with `--accent` and an info icon |
 | Math | `$…$`, `\(…\)` inline; `$$…$$`, `\[…\]`, a `\begin{env}…\end{env}` block display | `span.math` (`.display`) or `div.math-display` around a typeset `svg` in `currentColor`; a formula that fails shows `code.math-err` titled with the error. The wrapper holds the TeX in `data-tex`, and a text selection copies it as `$tex$` / `$$tex$$` |
-| Code fences | ```` ```lang ```` | `div.code > div.code-head (language + Copy) + pre > code`, one span per line, highlighted with `.tk-*` classes (see [`code`](#code)). The label is the lowercased fence language, `text` without one |
+| Code fences | ```` ```lang ```` | `div.code > div.code-head (language + Copy) + pre > code` on `--code-bg`, one span per line, highlighted with `.tk-*` classes (see [`code`](#code)). The head shows only on hover or focus, at the block's top right. The label is the lowercased fence language, `text` without one |
 | Mermaid | ```` ```mermaid ```` | `figure.mfig[data-m] > div.mfig-head (icon, "mermaid · <kind>", Open) + div.mfig-body` with the diagram at natural size; wide diagrams scroll sideways |
 | Color swatches | a hex color in a code span | a `span.chip` color chip before it |
 | Nerd icons | Private Use Area codepoints | `icon` spans (see [Span style tokens](#span-style-tokens)) |
@@ -281,7 +310,7 @@ body size, weight 600, in the `mdHeading` color, after a quiet `#`…`######` ma
 Annotated adds `.sf-h-annotated` to the regions. Sized: `h1`–`h3` are 20/17/15px sans titles. "Open links with"
 decides whether a plain click opens a link, as for spans.
 
-**Copy.** A code block's Copy button (`.code-copy`, shown on hover or focus at the block's top right) puts the
+**Copy.** A code block's Copy button (`.code-copy`, in the head shown on hover or focus) puts the
 code on the clipboard. A mermaid figure's Open button (`.mfig-open`) shows the diagram large. A text selection
 copies as Markdown-backed text, with math as its TeX.
 
@@ -300,7 +329,7 @@ copies as Markdown-backed text, with math as its TeX.
 	<div class="md streaming">
 		<div class="callout warning"><svg class="co-ic">…</svg><div class="co-body"><p>…</p></div></div>
 		<div class="code">
-			<div class="code-head"><span>rust</span><button class="code-copy">Copy</button></div>
+			<div class="code-head"><span>rust</span><button class="btn sm quiet code-copy">Copy</button></div>
 			<pre><code><span><span class="tk-keyword">fn</span> main() {}</span></code></pre>
 		</div>
 	</div>
@@ -316,7 +345,7 @@ copies as Markdown-backed text, with math as its TeX.
 | Virtualization spacers | `.sf-pad`, `.md-window-space` (inner) |
 | Headings | `.sf-md .md :is(h1, h2, h3, h4)`, `h4.h5`, `h4.h6` |
 | Annotated headings | `.sf-h-annotated .sf-md .md h2` |
-| Lists, tasks | `ul`, `ol`, `li > .li-t`, `ul.tasks`, `.cb`, `.cb.on` |
+| Lists, tasks | `ul`, `ol`, `li > .li-t`, `ul.tasks`, `li.task`, `li.task.done`, `.cb`, `.cb.on` |
 | Tables | `.tbl`, `table`, `th`, `td`, `.sev.high`/`.medium`/`.low` |
 | Callouts | `.callout`, `.callout.note`/`.tip`/`.important`/`.warning`/`.caution`, `.co-ic`, `.co-body` |
 | Code fences | `.code`, `.code-head`, `.code-copy`, `pre code`, `.tk-*` |
@@ -329,23 +358,49 @@ All the inner selectors are kit's Markdown DOM (inner, may change). Blocks sit `
 `.sf-md`). Variables: `--code-bg`, `--chip-bg`, `--t1`…`--t4`, `--accent`, `--warn`, `--sf-p-mdHeading`, the
 `--tk-*` colors.
 
-```lua
+````lua
 local ui = tern.ui
 
 local doc = ui.node("md", {
-	text = "## Release\n\n> [!WARNING]\n> Tag only from `main`.\n\n- [x] changelog\n- [ ] tag\n",
+	text = [[
+## Release
+
+> [!WARNING]
+> Tag only from `main`.
+
+- [x] changelog, see [notes](https://example.com)
+- [ ] tag `v1.4.0`
+
+| Check | Risk |
+| --- | :---: |
+| Migrations | high |
+| Docs | low |
+
+Energy: $E = mc^2$, accent `#7c5cff`.
+
+```rust
+fn main() { println!("ship"); }
+```
+]],
 	stream = state.generating,
 })
 return { main = ui.col({ doc }) }
-```
+````
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-text-md.light.png" srcset="../figures/elements-text-md.light.png 2x" alt="An annotated ## Release heading, a warning callout, a task list with one checked item struck through, a table with high and low severity pills, inline math with a color swatch chip, and a highlighted Rust fence">
+<img class="tn-dark" src="../figures/elements-text-md.dark.png" srcset="../figures/elements-text-md.dark.png 2x" alt="An annotated ## Release heading, a warning callout, a task list with one checked item struck through, a table with high and low severity pills, inline math with a color swatch chip, and a highlighted Rust fence">
+<figcaption>With <code>stream</code> off. The fence's language label and Copy button appear on hover.</figcaption>
+</figure>
 
 ## `code`
 
 Draws a code block with Tern's highlighter, optional line numbers and marked lines. Highlighting runs in the
 background over the whole text, so multi-line strings and comments color right; lines show plain until their
 colors land. Unwrapped lines scroll sideways inside the block. Past 400 lines (or whenever the block knows its
-visible part), the block virtualizes: rows are one line tall and only the lines in view plus 40 on each side are
-mounted, between two spacers.
+visible part), the block virtualizes: only the rows near the viewport are mounted, between two spacers. Without
+`wrap` the rows are one line tall and the window is the lines in view plus 40 on each side; with `wrap` the rows
+keep their wrapped heights.
 
 **Build it:** `tern.ui.code(text, lang, start)` (see [UI Builders](../reference/ui.md#text-and-code)); with
 `start` it also sets `numbers = true`. Or `tern.ui.node("code", { text = src, path = "src/main.rs", wrap = true })`.
@@ -423,11 +478,17 @@ local ui = tern.ui
 local block = ui.code(state.source, nil, 40) -- numbers from 40
 block.p.path = "src/server.lua"
 block.p.marks = {
-	{ line = 42, tone = "error", ranges = { { 6, 11 } } },
-	{ line = 47, tone = "warning" },
+	{ line = 42, tone = "error", ranges = { { 16, 21 } } }, -- `sockt`
+	{ line = 45, tone = "warning" },
 }
 return { main = ui.col({ block }) }
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-text-code.light.png" srcset="../figures/elements-text-code.light.png 2x" alt="A Lua code block headed by a file icon and src/server.lua, numbered 40 to 46; line 42 has a red bar and tint with the word sockt tinted stronger, line 45 a yellow bar and tint">
+<img class="tn-dark" src="../figures/elements-text-code.dark.png" srcset="../figures/elements-text-code.dark.png 2x" alt="A Lua code block headed by a file icon and src/server.lua, numbered 40 to 46; line 42 has a red bar and tint with the word sockt tinted stronger, line 45 a yellow bar and tint">
+<figcaption>The example with a seven-line <code>state.source</code>. The grammar comes from <code>path</code>, since <code>lang</code> is nil.</figcaption>
+</figure>
 
 ## `diff`
 
@@ -441,18 +502,21 @@ diff with no changes shows "No changes".
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `text` | string | none | A unified diff: `@@ -a,b +c,d @@` hunks. `diff --git`, `---`/`+++` and `index` headers are tolerated and name the file. Text with no hunk header at all reads as one hunk of `+`/`-`/` ` lines |
-| `hunks` | list of `{oldStart?, newStart?, lines}` | none | Hunks given directly; wins over `text` when it is a list. `oldStart`/`newStart` default to `1`; `lines` are strings starting with `+`, `-` or a space. Lines starting with `\` (`\ No newline at end of file`) are skipped |
+| `hunks` | list of `{oldStart?, newStart?, lines}` | none | Hunks given directly; wins over `text` when it is a list. `oldStart`/`newStart` default to `1`; `lines` are strings starting with `+`, `-` or a space (any other line, and an empty one, reads as context, whole). Lines starting with `\` (`\ No newline at end of file`) are skipped |
 | `path` | string | the file the headers name | Picks the grammar when `lang` is absent. Not drawn |
 | `lang` | string | none | The grammar by language name; wins over `path` |
-| `mode` | `"unified"` \| `"split"` \| `"auto"` | `"auto"` | `unified`: one column, old and new numbers. `split`: old \| new side by side, the missing side of an unpaired line left blank. Absent or `auto`: the user's setting |
+| `mode` | `"unified"` \| `"split"` \| `"auto"` | `"auto"` | `unified`: one column, old and new numbers. `split`: old \| new side by side, each side wrapping inside its half, the missing side of an unpaired line left blank. Absent, `auto` or any other value: the user's setting |
 
-**The Edits setting.** For `mode` absent or `auto`, Tern's "Edits" setting decides: Inline (the default) draws
+**The Edits setting.** For any `mode` but `unified` and `split`, Tern's "Edits" setting decides: Inline (the default) draws
 unified; Split draws side by side when the block is wider than 112 cells and unified otherwise, re-deciding as
 the width changes. An explicit `mode` wins over the setting.
 
 Paired lines (the i-th `-` and the i-th `+` of one change) get word-level emphasis (`.sf-em`) on the words that
 changed, unless either line is over 1000 bytes or both sides are mostly rewritten. Between hunks a fold row says
-`⋯ N unchanged lines` and the enclosing function from the `@@` header.
+`⋯ N unchanged lines` (`⋯` alone when the gap is unknown) and the enclosing function from the next hunk's `@@`
+header; the first hunk's header text is not drawn. On added and removed lines indented by 2 or more cells,
+faint guides mark each indent unit (4 cells with tabs or a multiple of 4, else 2; a tab counts 4) through the
+leading whitespace.
 
 **Children:** none (ignored).
 
@@ -485,9 +549,11 @@ changed, unless either line is over 1000 bytes or both sides are mostly rewritte
 | Split row and halves | `.sf-dr`, `.sf-dl.half`, `.nil` on the blank side (inner) |
 | Number, marker, text | `.sf-dg`, `.sf-dm`, `.sf-dt` (inner) |
 | Changed words | `.sf-dl.add .sf-em`, `.sf-dl.del .sf-em` |
+| Indent guides | `.sf-dt.ind` (inner) |
 | Tokens | `.tk-*` |
 
-Variables: `--sf-gw`, `--ok` (added), `--bad` (removed), `--code-bg`, `--l1`, `--t4`, `--sf-cw`, `--tk-*`.
+Variables: `--sf-gw`, `--ok` (added), `--bad` (removed), `--code-bg`, `--l1`, `--l2` (indent guides), `--t4`,
+`--sf-cw`, `--sf-shade` (the blank side), `--ind`/`--ind-unit` (set inline on `.sf-dt.ind`), `--tk-*`.
 
 ```lua
 local ui = tern.ui
@@ -495,6 +561,31 @@ local ui = tern.ui
 local change = ui.diff(state.patch, "src/app.lua")
 return ui.card({ ui.path("src/app.lua", state.cwd) }, { change })
 ```
+
+The same patch drawn both ways, outside a card:
+
+```lua
+local patch = [[
+@@ -3,4 +3,4 @@ function start(cfg)
+ local port = cfg.port
+local host = cfg.host
+ log("on " .. port)
+return serve(host, tls)
+@@ -20,2 +20,3 @@ return {
+ start = start,
+stop = stop,
+ }]]
+return ui.col({
+	ui.node("diff", { text = patch, path = "src/app.lua", mode = "unified" }),
+	ui.node("diff", { text = patch, path = "src/app.lua", mode = "split" }),
+})
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-text-diff.light.png" srcset="../figures/elements-text-diff.light.png 2x" alt="The same two-hunk Lua diff unified, with old and new line numbers and changed words tinted, and split into old and new columns with a blank side for the added line; a fold row between hunks reads 13 unchanged lines, return {">
+<img class="tn-dark" src="../figures/elements-text-diff.dark.png" srcset="../figures/elements-text-diff.dark.png 2x" alt="The same two-hunk Lua diff unified, with old and new line numbers and changed words tinted, and split into old and new columns with a blank side for the added line; a fold row between hunks reads 13 unchanged lines, return {">
+<figcaption><code>mode = "unified"</code> (top) and <code>mode = "split"</code> (bottom). Paired lines tint only the words that changed.</figcaption>
+</figure>
 
 ## `ansi`
 
@@ -554,6 +645,30 @@ log.p.max = { h = "12lines" }
 return { main = ui.col({ ui.text("Build output"), log }) }
 ```
 
+A preview of a failed build: eight lines of SGR-colored output, one OSC 8 link, clamped to seven.
+
+```lua
+local E = "\27"
+local out = table.concat({
+	E .. "[1;32m   Compiling" .. E .. "[0m tern-core v0.9.2",
+	E .. "[1;32m   Compiling" .. E .. "[0m tern-ui v0.9.2",
+	E .. "[1;33mwarning" .. E .. "[0m" .. E .. "[1m: unused variable: `port`" .. E .. "[0m",
+	"  " .. E .. "[34m-->" .. E .. "[0m src/server.rs:42:9",
+	E .. "[1;31merror[E0308]" .. E .. "[0m" .. E .. "[1m: mismatched types" .. E .. "[0m",
+	"  " .. E .. "[34m-->" .. E .. "[0m src/app.rs:17:5",
+	E .. "[2mFor more information, see" .. E .. "[0m "
+		.. E .. "]8;;https://doc.rust-lang.org/error_codes/E0308.html" .. E .. "\\E0308" .. E .. "]8;;" .. E .. "\\",
+	E .. "[1;31merror" .. E .. "[0m: could not compile `tern-ui`",
+}, "\n")
+return ui.node("ansi", { text = out, preview = { lines = 7 } })
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-text-ansi.light.png" srcset="../figures/elements-text-ansi.light.png 2x" alt="Cargo output in terminal colors: green Compiling lines, a yellow warning, a red error, blue arrows; the seventh line fades out above a 1 more line button">
+<img class="tn-dark" src="../figures/elements-text-ansi.dark.png" srcset="../figures/elements-text-ansi.dark.png 2x" alt="Cargo output in terminal colors: green Compiling lines, a yellow warning, a red error, blue arrows; the seventh line fades out above a 1 more line button">
+<figcaption>Colors come from the terminal theme. Without <code>follow</code>, the preview keeps the first lines and fades at the bottom.</figcaption>
+</figure>
+
 ## `rows`
 
 The migration fallback: rows a program already rendered for a terminal, shown at exactly `cols` columns with no
@@ -599,7 +714,7 @@ Typesets one TeX formula with the same engine as `md` math: inline by default, o
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `text` | string | `""` | The TeX, without delimiters |
-| `display` | bool | `false` | Display style, as a block. Display math drops blank lines (they would end the block); inline math is one line (newlines read as spaces) |
+| `display` | bool | `false` | Display style, as a block centered in the node's width. Display math drops blank lines (they would end the block); inline math is one line (newlines read as spaces) and sits at the node's start |
 
 A formula that does not typeset shows its source as `code.math-err`, titled with the error.
 
@@ -624,7 +739,9 @@ A formula that does not typeset shows its source as `code.math-err`, titled with
 | The formula | `.sf-math .math`, `.sf-math .math-display` (inner, may change) |
 | A failed formula | `.sf-math code.math-err` (inner) |
 
-The svg paints in `currentColor` (default `--t1`), so `color` on `.sf-math` recolors it.
+The svg paints in `currentColor`, which the inner elements set to `--t1` (`.md` and, for display math,
+`.math-display`), so a `color` on `.sf-math` itself does not reach it. Recolor the formula with
+`.sf-math :is(.math, .math-display) { color: … }`.
 
 ```lua
 local ui = tern.ui
@@ -632,5 +749,12 @@ local ui = tern.ui
 return ui.col({
 	ui.text("The identity:"),
 	ui.node("math", { text = "e^{i\\pi} + 1 = 0", display = true }),
+	ui.node("math", { text = "\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}" }),
 })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-text-math.light.png" srcset="../figures/elements-text-math.light.png 2x" alt="The text The identity:, then e to the i pi plus 1 equals 0 centered as display math, then an inline sum formula at the left edge">
+<img class="tn-dark" src="../figures/elements-text-math.dark.png" srcset="../figures/elements-text-math.dark.png 2x" alt="The text The identity:, then e to the i pi plus 1 equals 0 centered as display math, then an inline sum formula at the left edge">
+<figcaption>A display formula (centered) and an inline one (text style: limits beside the sum, a small fraction).</figcaption>
+</figure>

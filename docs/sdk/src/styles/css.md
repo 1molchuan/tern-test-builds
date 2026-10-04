@@ -34,7 +34,12 @@ The parser never fails a whole sheet. It drops what it cannot use and keeps the 
 
 For a plugin sheet, Tern logs the errors as a warning `plugin style sheet has errors`, with the sheet name and each
 error as `file:line:column: message`. Look for it in Tern's log. For a TSP surface sheet, the errors come back to the
-program as an `error` event with the sheet name.
+program as one `error` event per sheet: `sheet` holds the sheet name and `msg` every error as
+``line:column: message in `snippet` ``, joined with `; `:
+
+```text
+{"ev":"error","sheet":"main","msg":"2:6: unsupported length unit `rem` in `width: 2rem;`; 3:1: unsupported pseudo-class `:enabled` in `.t:enabled {`","sf":"s1"}
+```
 
 These properties are accepted and dropped with no error, for compatibility with web stylesheets:
 `-moz-osx-font-smoothing`, `text-rendering`, `-webkit-tap-highlight-color`, `-webkit-box-orient`.
@@ -144,10 +149,10 @@ are rejected.
 | Named colors (`red`, `rebeccapurple`, …) | All CSS named colors |
 | `transparent`, `currentColor` | `currentColor` stays live and follows the element's `color` |
 | `rgb()` / `rgba()` | Legacy comma syntax and modern space syntax with `/ alpha` |
-| `hsl()` / `hsla()` | Hue as a number or `deg` |
-| `oklab()`, `oklch()` | Modern syntax, `none` components allowed |
+| `hsl()` / `hsla()` | Hue as a number or `deg`; saturation and lightness as percentages. Comma or space syntax. |
+| `oklab()`, `oklch()` | Modern syntax, `none` components allowed (`rgb()` and `hsl()` take no `none`) |
 | Relative colors: `rgb(from <color> r g b / a)` | Also `hsl(from …)` (`h s l`), `oklab(from …)` (`l a b`), `oklch(from …)` (`l c h`), with `alpha` and math on channels. The origin cannot be `currentColor`. |
-| `color-mix(in <space> [<hue-method> hue], <color> [<p>%], <color> [<p>%])` | Spaces: `srgb` `srgb-linear` `hsl` `hwb` `lab` `lch` `oklab` `oklch` `xyz` `xyz-d50` `xyz-d65`. Hue methods: `shorter` `longer` `increasing` `decreasing`. Operands cannot be `currentColor`. |
+| `color-mix(in <space> [<hue-method> hue], <color> [<p>%], <color> [<p>%])` | Spaces: `srgb` `srgb-linear` `hsl` `hwb` `lab` `lch` `oklab` `oklch` `xyz` `xyz-d50` `xyz-d65`. Hue methods: `shorter` `longer` `increasing` `decreasing`. Percentages 0–100%, not both zero. Operands cannot be `currentColor`. |
 | `light-dark(<light>, <dark>)` | Picks a branch per element, from its computed `color-scheme`: `dark` when it lists `dark` and not `light`, else light. Works in any value and inside custom properties. |
 
 `hwb()`, `lab()`, `lch()` and `color()` are not color functions here (they only name `color-mix()` spaces); they are
@@ -161,6 +166,12 @@ levels deep, fails like a missing variable. A value with `var()` or `light-dark(
 substitution, so a shorthand containing `var()` expands only then. `@property` is not supported: custom properties are
 untyped and do not animate.
 
+### Positions
+
+A `<position>` (`background-position`, `mask-position`, `transform-origin`, a radial gradient's `at`) takes one,
+two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`. Keywords are `left`, `right`,
+`top`, `bottom` and `center`. Three-value positions (`left 10px top`) are rejected.
+
 ### Images
 
 `background-image`, `mask-image` and `list-style-image` accept `none`, `url()`, `linear-gradient()`,
@@ -168,33 +179,143 @@ untyped and do not animate.
 
 - Linear direction: `<angle>` or `to <side or corner>` (default: to bottom).
 - Radial: `circle` / `ellipse`, `closest-side` / `closest-corner` / `farthest-side` / `farthest-corner` or explicit
-  sizes, `at <position>`.
-- Color stops take one or two positions; a gradient needs at least two stops.
+  sizes, `at <position>` (default: ellipse, farthest-corner, at center).
+- Color stops take one or two positions; a gradient needs at least two stops. A stop color cannot be
+  `currentColor`.
+- `repeating-radial-gradient()` parses but currently paints a single cycle, like `radial-gradient()`.
+  `repeating-linear-gradient()` repeats.
 
-`conic-gradient()`, `image-set()` and `cross-fade()` are rejected. Stencil also has three native image functions:
-`color-field(anchor(<color>, <x> <y>, <radius> [, <amplitude x y>, <frequency x y>, <phase x y>])#)`,
-`mesh-gradient(vertices(vertex(<color>, <x> <y>)#), triangles(triangle(<i> <j> <k>)#))` and
-`perimeter-gradient(<radius>, <phase>, <color-stops>)`.
+```css
+.linear  { background: linear-gradient(135deg, var(--a1), var(--a2)); }
+.stripes { background: repeating-linear-gradient(45deg, var(--accent) 0 6px, transparent 6px 12px); }
+.radial  { background: radial-gradient(circle closest-side, #fff, var(--accent) 70%, transparent 72%); }
+.layers  {
+	background:
+		radial-gradient(circle at 25% 30%, rgb(255 255 255 / 60%), transparent 40%),
+		linear-gradient(to right, var(--ok), var(--accent));
+}
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-css-gradients.light.png" srcset="../figures/styles-css-gradients.light.png 2x" alt="Four tiles: a diagonal blue linear gradient, blue diagonal stripes, a white-to-blue radial disc, and a green-to-blue gradient with a white highlight layered on top">
+<img class="tn-dark" src="../figures/styles-css-gradients.dark.png" srcset="../figures/styles-css-gradients.dark.png 2x" alt="Four tiles: a diagonal blue linear gradient, blue diagonal stripes, a white-to-blue radial disc, and a green-to-blue gradient with a white highlight layered on top">
+<figcaption>The four rules above, one tile each.</figcaption>
+</figure>
+
+`conic-gradient()`, `image-set()` and `cross-fade()` are rejected with `unsupported image function`. Stencil adds
+three native image functions. Coordinates are relative to the box's top-left corner; percentages are of its width
+or height, and radius percentages of its shorter side:
+
+| Function | Paints |
+| --- | --- |
+| `color-field(anchor(<color>, <x> <y>, <radius> [, <ax> <ay>, <fx> <fy>, <px> <py>])#)` | Soft color blobs, each fading out at its radius. The optional triple makes an anchor drift: amplitude (lengths), frequency (radians per second) and phase per axis, sampled at `-stencil-time`. |
+| `mesh-gradient(vertices(vertex(<color>, <x> <y>)#), triangles(triangle(<i> <j> <k>)#))` | Triangles with colors interpolated between their vertices. Needs at least three vertices; indices are 0-based and distinct. |
+| `perimeter-gradient(<radius>, <phase>, <color-stops>)` | Color stops laid clockwise around a rounded rectangle of corner radius `<radius>`; `<phase>` (turns) rotates the start. |
+
+```css
+.field {
+	border-radius: 10px;
+	background: color-field(
+		anchor(var(--a1), 20% 30%, 90%),
+		anchor(var(--a2), 80% 70%, 90%),
+		anchor(var(--ok), 75% 0, 50%));
+}
+.mesh {
+	border-radius: 10px;
+	background: mesh-gradient(
+		vertices(vertex(var(--a1), 0 0), vertex(var(--a2), 100% 0),
+			vertex(var(--ok), 100% 100%), vertex(var(--warn), 0 100%)),
+		triangles(triangle(0 1 2), triangle(0 2 3)));
+}
+.edge {
+	border-radius: 10px;
+	background: perimeter-gradient(10px, 0, var(--a1), var(--a2), var(--ok), var(--a1));
+}
+.blob {
+	background: var(--accent);
+	-stencil-shape: shape-union(12px,
+		round-rect(0 0 60% 60% / 12px),
+		round-rect(40% 40% 60% 60% / 12px));
+}
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-css-native.light.png" srcset="../figures/styles-css-native.light.png 2x" alt="Four tiles: soft overlapping color blobs, a four-corner mesh gradient, a perimeter gradient whose colors run around the edge, and two rounded rectangles merged into one smooth shape">
+<img class="tn-dark" src="../figures/styles-css-native.dark.png" srcset="../figures/styles-css-native.dark.png 2x" alt="Four tiles: soft overlapping color blobs, a four-corner mesh gradient, a perimeter gradient whose colors run around the edge, and two rounded rectangles merged into one smooth shape">
+<figcaption>The native image functions, and <code>-stencil-shape</code> (see <a href="#stencil-extensions">Stencil extensions</a>).</figcaption>
+</figure>
 
 ### Transforms
 
 `transform` takes `translate()`, `translateX()`, `translateY()`, `translateZ()`, `translate3d()`, `scale()`,
 `scaleX()`, `scaleY()`, `scaleZ()`, `scale3d()`, `rotate()`, `rotateX()`, `rotateY()`, `rotateZ()`, `rotate3d()`,
-`skew()`, `skewX()`, `skewY()`, `matrix()`, `matrix3d()` and `perspective()`. The individual `translate`, `rotate` and
-`scale` properties work too.
+`skew()`, `skewX()`, `skewY()`, `matrix()`, `matrix3d()` and `perspective()` (a length or `none`). The individual
+`translate`, `rotate` and `scale` properties work too. A 3D rotation shows depth when an ancestor sets
+`perspective`:
+
+```css
+.slot   { perspective: 200px; }
+.rotate { transform: rotate(-12deg); }
+.skew   { transform: skewX(-15deg); }
+.scale  { transform: scale(.7) translateX(12px); }
+.flip   { transform: rotateY(50deg); transform-origin: left center; }
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-css-transforms.light.png" srcset="../figures/styles-css-transforms.light.png 2x" alt="Four dashed slots, each holding a gradient box: rotated, skewed, scaled down and shifted, and turned around its left edge in perspective">
+<img class="tn-dark" src="../figures/styles-css-transforms.dark.png" srcset="../figures/styles-css-transforms.dark.png 2x" alt="Four dashed slots, each holding a gradient box: rotated, skewed, scaled down and shifted, and turned around its left edge in perspective">
+<figcaption>Each box against its untransformed slot (dashed).</figcaption>
+</figure>
 
 ### Filters
 
 `filter` and `backdrop-filter` take `blur()`, `brightness()`, `contrast()`, `grayscale()`, `invert()`, `opacity()`,
 `saturate()`, `sepia()`, `hue-rotate()`, `drop-shadow()` and `url()`. Amounts are numbers or percentages (no
-negatives); an empty function takes its default. Stencil adds `analytic-lens()`, `ripple()`, `color-matrix()` (20
-numbers), `variable-blur(<sigma>, <image>)`, `snapshot-warp()` and `dissolve()`.
+negatives); an empty function takes its default (`1` for amounts, `0` for `blur()` and `hue-rotate()`).
+`drop-shadow()` takes `x y [blur]` and a color, without `inset` or spread.
+
+```css
+.box  {
+	height: 56px;
+	border-radius: 8px;
+	background: light-dark(#fff, #2c2e36);
+	--shade: light-dark(rgb(0 0 0 / 35%), rgb(0 0 0 / 90%));
+}
+.gray, .blur, .hue, .dim { background: linear-gradient(135deg, var(--a1), var(--a2)); }
+.glow { background: var(--accent); }
+.soft { box-shadow: 0 6px 16px -4px var(--shade); }
+.ring { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px rgb(from var(--accent) r g b / 25%); }
+.inset { box-shadow: inset 0 2px 6px var(--shade); }
+.glow { filter: drop-shadow(0 0 8px var(--accent)); }
+.gray { filter: grayscale(1); }
+.blur { filter: blur(4px); }
+.hue  { filter: hue-rotate(120deg) saturate(1.5); }
+.dim  { filter: brightness(.6) contrast(1.4); }
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-css-shadows.light.png" srcset="../figures/styles-css-shadows.light.png 2x" alt="Top row: boxes with a soft drop shadow, a two-ring focus outline, an inset shadow and a glowing drop-shadow filter. Bottom row: a gradient box grayscaled, blurred, hue-rotated and darkened">
+<img class="tn-dark" src="../figures/styles-css-shadows.dark.png" srcset="../figures/styles-css-shadows.dark.png 2x" alt="Top row: boxes with a soft drop shadow, a two-ring focus outline, an inset shadow and a glowing drop-shadow filter. Bottom row: a gradient box grayscaled, blurred, hue-rotated and darkened">
+<figcaption>Top: <code>box-shadow</code> and <code>drop-shadow()</code>. Bottom: the same gradient through four filters.</figcaption>
+</figure>
+
+Stencil adds native filter functions:
+
+| Function | Effect |
+| --- | --- |
+| `analytic-lens(<band>, <r> <g> <b> [, <pre-blur>])` | Refraction along the element's shape (its `-stencil-shape` when set) over an edge band `<band>` wide; `<r> <g> <b>` are signed per-channel displacement lengths, `<pre-blur>` a blur applied first. |
+| `ripple(<x> <y>, <amplitude>, <frequency>, <decay>, <speed>)` | A ripple from `<x> <y>`, driven by `-stencil-time` (none at 0): displacement length, angular frequency, exponential decay, wavefront speed in px/s. Off under reduced motion. |
+| `color-matrix(<20 numbers>)` | Four rows of five: an affine RGBA color matrix. |
+| `variable-blur(<sigma>, <image>)` | Blur up to `<sigma>`, scaled by the alpha of a gradient (or `url()`) mask over the box. |
+| `snapshot-warp(<progress>, <x> <y> <w> <h> [, <curvature>])` | Warps the element toward the target rectangle as `<progress>` goes 0→1 (curvature default 0.35). |
+| `dissolve(<progress> [, <seed>])` | Seeded dissolve of the element's coverage as `<progress>` rises from 0 (intact). |
 
 ### Easing functions
 
 `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `cubic-bezier(x1, y1, x2, y2)` (x in
-0–1), `steps(n [, jump-start | jump-end | jump-none | jump-both | start | end])` and the Stencil extension
-`spring(<duration>, <bounce>)` (bounce in −1…1, exclusive). The `linear(…)` function with stops is not supported.
+0–1), `steps(n [, jump-start | jump-end | jump-none | jump-both | start | end])` (n ≥ 1, ≥ 2 with `jump-none`) and
+the Stencil extension `spring(<duration>, <bounce>)` (duration > 0, bounce in −1…1, exclusive). The `linear(…)`
+function with stops is not supported.
 
 ## Properties
 
@@ -515,6 +636,25 @@ tables, list items and absolute, fixed and sticky positioning.
 The root, flex and grid items, and absolutely or fixed positioned boxes are blockified (`inline` → `block`,
 `inline-flex` → `flex`, …). `position: sticky` applies its insets at paint time.
 
+Grid places items with `grid-template-columns` / `-rows` and `grid-column` / `grid-row` line numbers and spans;
+unplaced items flow into the next free cell, row by row:
+
+```css
+.board {
+	display: grid;
+	grid-template-columns: 120px repeat(2, minmax(0, 1fr));
+	gap: 6px;
+}
+.board > div { padding: 8px; border-radius: 6px; background: rgb(from var(--accent) r g b / 14%); }
+.board .tall { grid-row: span 2; }
+.board .wide { grid-column: 2 / span 2; }
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/styles-css-grid.light.png" srcset="../figures/styles-css-grid.light.png 2x" alt="A three-column grid: a fixed 120 px column holding a cell two rows tall, two equal 1fr cells beside it, and a cell spanning both fr columns below them">
+<img class="tn-dark" src="../figures/styles-css-grid.dark.png" srcset="../figures/styles-css-grid.dark.png 2x" alt="A three-column grid: a fixed 120 px column holding a cell two rows tall, two equal 1fr cells beside it, and a cell spanning both fr columns below them">
+</figure>
+
 ## Selectors
 
 | Selector | Supported |
@@ -632,12 +772,17 @@ scoped sheet:
 - No `@import`, `@layer`, `@supports`, `@container`, `@property`, `@scope` or `@starting-style`. `@font-face` is ignored.
 - No `revert`/`revert-layer`; `all` takes only `inherit`, `initial`, `unset`.
 - Missing properties include `text-shadow`, `text-indent`, `word-spacing`, `aspect-ratio`, `object-fit`,
-  `object-position`, `border-spacing`, `grid-template-areas`, `grid-auto-*`, `grid-area`, `float`, `clear`,
-  `font-variant` (except `font-variant-numeric`), `font-feature-settings`, `text-underline-offset`, `resize`,
-  `accent-color`, `appearance`, `counter-*`, `quotes`, `transition-behavior` and `animation-composition`. Using them
-  logs `unknown property`.
+  `object-position`, `border-spacing`, `grid-template-areas`, `grid-auto-*`, `grid-area`, `grid-column-start` and
+  the other line longhands, `place-self`, `float`, `clear`, `background-attachment` (the `background` shorthand
+  drops its keywords), `font-variant` (except `font-variant-numeric`), `font-feature-settings`,
+  `text-underline-offset`, `resize`, `accent-color`, `appearance`, `counter-*`, `quotes`, `transition-behavior`,
+  `animation-composition`, and every logical property (`margin-inline`, `padding-block`, `inset-inline-start`, …).
+  Using them logs `unknown property`.
+- No `fit-content` sizing keyword, no `repeat(auto-fill | auto-fit, …)`, no named grid lines, no three-value
+  positions, no `linear()` easing, no math beyond `calc()`, `min()`, `max()` and `clamp()`.
 - Colors: no `hwb()`, `lab()`, `lch()` or `color()` functions, no system colors. `color-mix()` and relative colors
   work.
-- No `conic-gradient()`; `cursor` takes no `url()`; `clip-path` takes only `inset()`.
+- No `conic-gradient()`, and `repeating-radial-gradient()` paints only one cycle; `cursor` takes no `url()`;
+  `clip-path` takes only `inset()`.
 - `::-webkit-scrollbar` only hides the scrollbar; `::selection` only takes colors.
 - Transitions and animations don't skip themselves under reduced motion; add the media query.

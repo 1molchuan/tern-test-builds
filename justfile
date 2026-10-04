@@ -238,6 +238,23 @@ tern-window-bench scenario *args:
 tern-sdk-docs:
     mdbook serve docs/sdk
 
+# Render TSP views written as HTML + CSS, or `.tsp` transcripts, exactly as Tern draws them, to
+# light and dark PNGs (`just tern-render --help` for the input language).
+[group('tern')]
+tern-render *args:
+    cargo run -p stencil-surface --example surface-render --locked -- {{ args }}
+
+# Re-render the SDK book's figures, docs/sdk/figures/*.{html,tsp} → docs/sdk/src/figures/*.png
+# (all of them, or the given sources).
+[group('tern')]
+tern-sdk-figures *files:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob
+    files=({{ files }})
+    [ ${#files[@]} -gt 0 ] || files=(docs/sdk/figures/*.html docs/sdk/figures/*.tsp)
+    cargo run -p stencil-surface --example surface-render --locked -- --out docs/sdk/src/figures "${files[@]}"
+
 # Build the published Tern plugin SDK site (docs.stencil.so/tern/, deployed by can.ac's
 # `publish.py docs`) into `out`: the docs/sdk mdBook, each page's Markdown beside its HTML
 # (`<page>.md`, for agents), and `tern-sdk.tar.gz`, which unpacks to `tern-sdk/` holding the

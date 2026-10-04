@@ -98,16 +98,25 @@ line.p.layout = "inline"
 return line
 ```
 
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-data-kv.light.png" srcset="../figures/elements-data-kv.light.png 2x" alt="A kv grid with keys context, namespace and pods aligned in a muted column, above an inline kv line reading branch main · ahead 2 · dirty yes">
+<img class="tn-dark" src="../figures/elements-data-kv.dark.png" srcset="../figures/elements-data-kv.dark.png 2x" alt="A kv grid with keys context, namespace and pods aligned in a muted column, above an inline kv line reading branch main · ahead 2 · dirty yes">
+<figcaption>The grid layout (top) and the inline layout (bottom).</figcaption>
+</figure>
+
 ## `table`
 
 A grid of rows under named columns, with a small sans header and hairlines between rows. Rows are keyed by `id`,
 so a row whose cells change patches in place and the others stay mounted.
 
-**Column sizing.** Tern measures each column's natural width: its widest cell (in terminal cells; a meter cell
-counts as 8) or its header, whichever is wider. When the columns do not fit the table's width, columns hide, lowest
-`priority` first (a missing priority is `0`; ties hide the rightmost first), until the rest fit or one column is
-left. Spare width goes to the columns with a `grow` share, in proportion to it; without any `grow` column the table
-keeps its natural width. Sizing reruns when the table resizes.
+**Column sizing.** Tern measures each column's natural width: its widest cell (in characters of the cell font; a
+meter cell counts as 8) plus the 14px cell padding, or its header as drawn, whichever is wider. When the columns do
+not fit the table's width, columns hide, lowest `priority` first (a missing priority is `0`; ties hide the rightmost
+first), until the rest fit or one column is left. For this test a `grow` column counts as at most 24 characters wide:
+a long `grow` column cuts its cells rather than pushing other columns out. Spare width goes to the `grow` columns, in
+proportion to their shares; without any `grow` column the table keeps its natural width. When the shown columns
+still overflow, the `grow` columns give up width first (each down to 24 characters), then every column shrinks in
+proportion. Sizing reruns when the table resizes.
 
 **Truncation.** A cell never wraps. When it is wider than its column it is cut with an ellipsis per its column's
 `truncate`: `end` keeps the start (`abcd…`, by CSS `text-overflow`), `start` keeps the end (`…wxyz`), `middle` keeps
@@ -218,6 +227,11 @@ header too: target `[data-key]` or `.last` instead.
 ```lua
 local ui = tern.ui
 
+local pods = {
+	{ name = "api-7d9f8c6b5-x2kqp", cpu = 120, mem = 0.42 },
+	{ name = "worker-5c8d7f9b4-m7lzt", cpu = 860, mem = 0.76 },
+	{ name = "scheduler-6b9c4d8f7-qq8rn", cpu = 35, mem = 0.93 },
+}
 local rows = {}
 for i, pod in pods do
 	rows[i] = {
@@ -225,7 +239,11 @@ for i, pod in pods do
 		cells = {
 			name = pod.name,
 			cpu = string.format("%dm", pod.cpu),
-			mem = { meter = { value = pod.mem, thresholds = { warn = 0.7, bad = 0.9 }, title = pod.mem_label } },
+			mem = { meter = {
+				value = pod.mem,
+				thresholds = { warn = 0.7, bad = 0.9 },
+				title = string.format("%d%% of 2Gi", math.floor(pod.mem * 100)),
+			} },
 		},
 	}
 end
@@ -238,6 +256,12 @@ return ui.node("table", {
 	rows = rows,
 })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-data-table.light.png" srcset="../figures/elements-data-table.light.png 2x" alt="The pod table twice: at full width with Pod, CPU and Memory columns and meter bars in blue, amber and red; at 300px wide the CPU column is hidden">
+<img class="tn-dark" src="../figures/elements-data-table.dark.png" srcset="../figures/elements-data-table.dark.png 2x" alt="The pod table twice: at full width with Pod, CPU and Memory columns and meter bars in blue, amber and red; at 300px wide the CPU column is hidden">
+<figcaption>The same table at 560px and at 300px: CPU (priority 1) hides first. The bars cross the <code>warn</code> and <code>bad</code> thresholds.</figcaption>
+</figure>
 
 ## `tree`
 
@@ -270,7 +294,7 @@ key) when the tree changes while the user is browsing it.
 | --- | --- | --- | --- |
 | `id` | string | required | Item identity, unique in the tree. An item without an id, or with an id already used, is skipped with its children |
 | `label` | Spans | empty | The row's text; cut with an ellipsis |
-| `icon` | string | none | An [icon name](#icon-names) shown before the label |
+| `icon` | string | none | An [icon name](#icon-names) shown before the label; an unknown name leaves an empty 14px slot |
 | `open` | boolean | `false` | Whether the children show (see above) |
 | `children` | `{ TreeNode }` | none | Nested items; an item is a parent only when it has at least one valid child |
 
@@ -332,11 +356,20 @@ return ui.node("tree", {
 		{ id = "src", label = "src", icon = "folder", open = state.open["src"] ~= false, children = {
 			{ id = "src/main.rs", label = "main.rs", icon = "file-code" },
 			{ id = "src/lib.rs", label = ui.span("lib.rs", "muted"), icon = "file-code" },
+			{ id = "src/kinds", label = "kinds", icon = "folder", open = state.open["src/kinds"], children = {
+				{ id = "src/kinds/data.rs", label = "data.rs", icon = "file-code" },
+			} },
 		} },
 		{ id = "Cargo.toml", label = "Cargo.toml", icon = "file" },
 	},
 })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-data-tree.light.png" srcset="../figures/elements-data-tree.light.png 2x" alt="A tree: an open src folder with a guide line under it holding main.rs, a muted lib.rs and a closed kinds folder, then Cargo.toml at the top level">
+<img class="tn-dark" src="../figures/elements-data-tree.dark.png" srcset="../figures/elements-data-tree.dark.png 2x" alt="A tree: an open src folder with a guide line under it holding main.rs, a muted lib.rs and a closed kinds folder, then Cargo.toml at the top level">
+<figcaption>The tree above, with <code>src/kinds</code> (one child, no <code>open</code>) shown closed.</figcaption>
+</figure>
 
 ```lua
 -- in the block definition
@@ -385,6 +418,22 @@ local ui = tern.ui
 return ui.row({ ui.text("deploy"), ui.badge(ok and "passed" or "failed", ok and "success" or "error") })
 ```
 
+Every tone, after a badge with none:
+
+```lua
+local tones = { "neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user" }
+local badges = { ui.node("badge", { text = "untoned" }) }
+for _, tone in tones do
+	table.insert(badges, ui.badge(tone, tone))
+end
+return ui.node("row", { gap = "sm", wrap = true }, badges)
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-data-badges.light.png" srcset="../figures/elements-data-badges.light.png 2x" alt="Ten badges: untoned and neutral in gray, then accent, info, success, warning, error, pending, muted and user each tinted in its tone color">
+<img class="tn-dark" src="../figures/elements-data-badges.dark.png" srcset="../figures/elements-data-badges.dark.png 2x" alt="Ten badges: untoned and neutral in gray, then accent, info, success, warning, error, pending, muted and user each tinted in its tone color">
+</figure>
+
 ## `kbd`
 
 A key combination as keycaps, one `.kbd` per key, 3px apart. Modifier and named keys take macOS glyphs; single
@@ -417,7 +466,7 @@ Rows without a spoken name are read as their keycap. The glyphs are the same on 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `keys` | `{ string }` | `{}` | Key names, in order; non-string entries are skipped |
-| `aria` | any | none | Common prop. When present, Tern does not set `role="img"` and the spoken `aria-label` |
+| `aria` | string | none | Common prop: the `aria-label`. When set, Tern sets neither `role="img"` nor the spoken label |
 
 **Children:** none (ignored).
 
@@ -443,23 +492,29 @@ A keycap is 18px tall and at least 18px wide, `500 10.5px` mono in `--t2` on `--
 ```lua
 local ui = tern.ui
 
-return ui.row({ ui.node("kbd", { keys = { "cmd", "shift", "p" } }), ui.text("command palette", "muted") })
+return ui.row({ ui.node("kbd", { keys = { "cmd", "shift", "p" } }), ui.text(ui.span("command palette", "muted")) })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-data-kbd.light.png" srcset="../figures/elements-data-kbd.light.png 2x" alt="Keycaps ⌘ ⇧ P beside muted text command palette; below, keycaps for ctrl o, alt enter, esc, tab, backspace, space, up, pagedown, f5 and fn /">
+<img class="tn-dark" src="../figures/elements-data-kbd.dark.png" srcset="../figures/elements-data-kbd.dark.png 2x" alt="Keycaps ⌘ ⇧ P beside muted text command palette; below, keycaps for ctrl o, alt enter, esc, tab, backspace, space, up, pagedown, f5 and fn /">
+<figcaption>The example, then <code>ctrl o</code>, <code>alt enter</code>, <code>esc</code>, <code>tab</code>, <code>backspace</code>, <code>space</code>, <code>up</code>, <code>pagedown</code>, <code>f5</code> and <code>fn /</code>.</figcaption>
+</figure>
 
 ## `icon`
 
-One icon from Tern's set: a 16×16 box holding a 14px stroke icon in the current text color, or the tone color with
-a `tone`. An unknown name draws an empty box. Icons are decorative: Tern sets `aria-hidden="true"` unless you pass
-`aria`.
+One icon from Tern's set: a 16×16 box holding a 14px icon in the current text color, or the tone color with a
+`tone`. Most icons are stroked; `logo`, `app-omp` and `slash` are filled. An unknown name draws an empty box. Icons
+are decorative: Tern sets `aria-hidden="true"` unless you pass `aria`.
 
 **Build it:** `tern.ui.node("icon", { name = "folder" })`. There is no dedicated builder. The same names work in a
 `tree` item's `icon`, a list `item`'s `icon` and other kinds' `icon` props.
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | string | none | An icon name or alias (below). Anything up to the last `.` is dropped, so `icon.folder` and `status.error` work |
+| `name` | string | none | An icon name or alias (below), case-sensitive. Anything up to the last `.` is dropped, so `icon.folder` and `status.error` work |
 | `tone` | tone | none | Common prop; colors the icon |
-| `aria` | any | none | Common prop. When present, Tern does not hide the icon from screen readers |
+| `aria` | string | none | Common prop: the `aria-label`. When set, Tern does not hide the icon from screen readers |
 
 **Children:** none (ignored).
 
@@ -489,7 +544,7 @@ return ui.row({ ui.node("icon", { name = "branch", tone = "accent" }), ui.text("
 
 ### Icon names
 
-Tern ships these icons:
+Tern ships these 207 icons:
 
 | Group | Names |
 | --- | --- |
@@ -504,9 +559,30 @@ Tern ships these icons:
 | Development and system | `terminal`, `code`, `braces`, `binary`, `bug`, `cpu`, `database`, `server`, `laptop`, `monitor`, `gauge`, `activity`, `chart`, `plug`, `puzzle`, `wrench`, `gear`, `sliders`, `stethoscope`, `hash`, `tag`, `link`, `globe`, `broadcast`, `search`, `funnel`, `funnel-x`, `sort-x`, `swap`, `list`, `list-checks`, `pin`, `keyboard` |
 | People and misc | `user`, `users`, `message`, `brain`, `sparkle`, `lightbulb`, `bolt`, `flame`, `rocket`, `moon`, `sun`, `cart`, `footprints`, `scale`, `log-in`, `log-out` |
 
-Aliases (omp's symbol names and common words) resolve to an icon when no icon has that name:
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-data-icons.light.png" srcset="../figures/elements-data-icons.light.png 2x" alt="All 207 icons in a four-column grid, each labeled with its name, in alphabetical order">
+<img class="tn-dark" src="../figures/elements-data-icons.dark.png" srcset="../figures/elements-data-icons.dark.png 2x" alt="All 207 icons in a four-column grid, each labeled with its name, in alphabetical order">
+<figcaption>Every icon, as <code>icon</code> nodes in the current text color.</figcaption>
+</figure>
 
-`success` → `check`, `done` → `check`, `error` → `x`, `failed` → `x`, `warning` → `warn`, `pending` → `clock`, `running` → `activity`, `aborted` → `stop`, `cancelled` → `stop`, `disabled` → `minus`, `model` → `sparkle`, `plan` → `list`, `goal` → `pin`, `loop` → `redo`, `git` → `branch`, `pr` → `merge`, `tokens` → `hash`, `speculation` → `selection`, `compaction` → `wand`, `context` → `layers`, `cost` → `hash`, `time` → `clock`, `omp` → `app-omp`, `agents` → `user`, `agent` → `user`, `job` → `run`, `cache` → `database`, `input` → `download`, `output` → `send`, `host` → `laptop`, `session` → `history`, `worktree` → `tree`, `bash` → `terminal`, `shell` → `terminal`, `python` → `app-python`, `edit` → `pen`, `write` → `pen`, `read` → `doc`, `web` → `globe`, `url` → `link`, `todo` → `list`, `task` → `layers`, `thinking` → `sparkle`, `settings` → `sliders`, `appearance` → `ink`, `interaction` → `keyboard`, `memory` → `brain`, `tools` → `wand`, `tasks` → `list`, `providers` → `server`, `plugins` → `box`, `advisor` → `sparkle`, `git-branch` → `branch`, `sparkles` → `sparkle`, `action` → `terminal`, `extension` → `puzzle`, `computer` → `monitor`, `stats` → `chart`, `news` → `newspaper`, `export` → `open`, `restart` → `revert`, `compress` → `shrink`, `handoff` → `forward`, `question` → `help`, `pencil` → `pen`, `folderMove` → `folder-go`, `folderPlus` → `folder-plus`, `folderMinus` → `folder-minus`, `hammer` → `app-hammer`, `prewalk` → `footprints`, `jobs` → `run`, `signIn` → `log-in`, `signOut` → `log-out`, `package` → `box`, `fast` → `bolt`, `voice` → `mic`, `rule` → `scale`, `skill` → `lightbulb`, `mcp` → `plug`, `path` → `folder`, `token_total` → `hash`, `time_spent` → `clock`.
+Aliases (omp's symbol names and common words) resolve to an icon when no icon has that name; an icon name always
+wins over an alias:
+
+`success` → `check`, `done` → `check`, `error` → `x`, `failed` → `x`, `warning` → `warn`, `pending` → `clock`,
+`running` → `activity`, `aborted` → `stop`, `cancelled` → `stop`, `disabled` → `minus`, `model` → `sparkle`, `plan` →
+`list`, `goal` → `pin`, `loop` → `redo`, `git` → `branch`, `pr` → `merge`, `tokens` → `hash`, `speculation` →
+`selection`, `compaction` → `wand`, `context` → `layers`, `cost` → `hash`, `time` → `clock`, `omp` → `app-omp`,
+`agents` → `user`, `agent` → `user`, `job` → `run`, `cache` → `database`, `input` → `download`, `output` → `send`,
+`host` → `laptop`, `session` → `history`, `worktree` → `tree`, `bash` → `terminal`, `shell` → `terminal`, `python` →
+`app-python`, `edit` → `pen`, `write` → `pen`, `read` → `doc`, `web` → `globe`, `url` → `link`, `todo` → `list`,
+`task` → `layers`, `thinking` → `sparkle`, `settings` → `sliders`, `appearance` → `ink`, `interaction` → `keyboard`,
+`memory` → `brain`, `tools` → `wand`, `tasks` → `list`, `providers` → `server`, `plugins` → `box`, `advisor` →
+`sparkle`, `git-branch` → `branch`, `sparkles` → `sparkle`, `action` → `terminal`, `extension` → `puzzle`, `computer`
+→ `monitor`, `stats` → `chart`, `news` → `newspaper`, `export` → `open`, `restart` → `revert`, `compress` → `shrink`,
+`handoff` → `forward`, `question` → `help`, `pencil` → `pen`, `folderMove` → `folder-go`, `folderPlus` →
+`folder-plus`, `folderMinus` → `folder-minus`, `hammer` → `app-hammer`, `prewalk` → `footprints`, `jobs` → `run`,
+`signIn` → `log-in`, `signOut` → `log-out`, `package` → `box`, `fast` → `bolt`, `voice` → `mic`, `rule` → `scale`,
+`skill` → `lightbulb`, `mcp` → `plug`, `path` → `folder`, `token_total` → `hash`, `time_spent` → `clock`.
 
 ## `image`
 
@@ -521,8 +597,9 @@ through the common props.
 
 **While missing.** Until the blob arrives, while it decodes, or when it is not an image Tern can decode, the node
 shows a dashed placeholder card with an image icon and `alt` (or "Image loading" / "Image unavailable"), with a
-tooltip saying why. A blob that arrives after the image drew shows on the node's next change, so send the blob
-before (or with) the view that uses it.
+tooltip saying why: "The image data has not arrived", "The image is loading" or "Not an image format Tern can show"
+(also an SVG over 256 KiB or without a size). A blob that arrives after the image drew shows on the node's next
+change, so send the blob before (or with) the view that uses it.
 
 **Zoom.** A click on a drawn blob image opens it in Tern's image viewer, with a zoom-in cursor on hover. When the
 image's parent holds other blob images (a message's attachments), the viewer steps through all of them, starting at
@@ -550,7 +627,8 @@ views only.
 | `alt` | string | `"Image"` for screen readers | Accessible name, placeholder text and viewer title |
 | `w`, `h` | number | decoded size | Natural width and height in px; zero or negative is ignored |
 | `max` | `{ w?, h? }` | none | Common prop; `h` bounds the image height in `"Nlines"` or `"Nch"` |
-| `title`, `href`, `path` | string | none | Read by the zoom viewer: `title` names the image when there is no `alt`; `href`/`path` link it |
+| `title` | string | none | Common prop: the tooltip. The zoom viewer also uses it as the name when there is no `alt` |
+| `href`, `path` | string | none | Read by the zoom viewer, which may offer to open that file or page (`href` first) |
 
 **Children:** none (ignored).
 
@@ -599,13 +677,21 @@ tern.block.define("graph", {
 	view = function(state, cx)
 		return {
 			main = ui.col({
-				ui.text("Build graph", "strong"),
-				ui.node("image", { blob = state.chart, alt = "Build graph", w = 640, h = 360, max = { h = "20lines" } }),
+				ui.text(ui.span("Build graph", "strong")),
+				ui.node("image", { blob = state.chart, alt = "Build graph", w = 480, h = 240, max = { h = "10lines" } }),
+				-- state.coverage: a blob id whose bytes were not sent yet
+				ui.node("image", { blob = state.coverage, alt = "Coverage chart" }),
 			}),
 		}
 	end,
 })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-data-image.light.png" srcset="../figures/elements-data-image.light.png 2x" alt="A bar chart PNG with rounded corners and a faint ring, its height capped at ten lines, above a dashed placeholder card with an image icon reading Coverage chart">
+<img class="tn-dark" src="../figures/elements-data-image.dark.png" srcset="../figures/elements-data-image.dark.png 2x" alt="A bar chart PNG with rounded corners and a faint ring, its height capped at ten lines, above a dashed placeholder card with an image icon reading Coverage chart">
+<figcaption>A 480×240 PNG under <code>max.h = "10lines"</code> keeps its ratio as it shrinks; <code>state.coverage</code> names a blob that never arrived, so its node shows the placeholder.</figcaption>
+</figure>
 
 ## Related pages
 

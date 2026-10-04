@@ -1,0 +1,15 @@
+<meta name="width" content="460">
+<sf-col gap="md">
+<sf-card tone="success" :head='[{"t":"Deploy "},{"t":"api","s":"accent"},{"t":" · "},{"t":"3 files","s":"muted"}]'>
+<sf-text :spans='[{"t":"src/server.rs","s":"path"},{"t":"  "},{"t":"+42","s":"ins"},{"t":" "},{"t":"-7","s":"del"},{"t":"  "},{"t":"claude-opus","s":"statusLineModel"}]'></sf-text>
+<sf-code lang="rust">
+fn main() {
+    let port = 8080; // listen here
+    serve("0.0.0.0", port);
+}
+</sf-code>
+</sf-card>
+<sf-card tone="error" :head='[{"t":"Check failed","s":"error"}]'>
+<sf-text :spans='[{"t":"warning:","s":"warning"},{"t":" unused import "},{"t":"std::io","s":"code"}]'></sf-text>
+</sf-card>
+</sf-col>

@@ -23,20 +23,29 @@ field has a `mode` (a Vim mode) or is `readonly`. The user can turn it off
 every key stays the program's, since a key acting on Tern's selection would
 reach it as an event it drops.
 
-- ⇧ with the arrows, ⌥ or ⌘ for words and lines, ⇧Home/End, or a drag
-  select; ⌘A selects all; ⌘C copies locally. On PC keyboards Ctrl stands for
-  ⌘ as their text fields have it (Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+⇧←/→,
-  Ctrl+⇧Home/End, Ctrl+Backspace/Delete); Alt chords stay yours.
+- ⇧ with the arrows (⇧⌥ or ⇧⌃ ←/→ for words, ⇧⌘ ←/→ or ⇧Home/End for the
+  line, ⇧⌘ ↑/↓ for the text), or a drag, double or triple click select; ⌘A
+  selects all. On PC keyboards Ctrl stands for ⌘ as their text fields have
+  it (Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+⇧←/→, Ctrl+⇧Home/End); Alt and
+  Windows/Super chords stay yours and the app's.
 - Tern draws its selection instead of your `cursor` and `anchor` until the
-  text changes. With a selection, typing, pasting, ⌫, ⌦ and ⌘X replace it, and
-  a plain arrow collapses it. A click places the caret.
+  text changes. With a selection, typing, pasting, IME commits, ⌫, ⌦ (with
+  their word and line variants) and ⌘X or ⌃X replace it, ⌘C copies it
+  locally, and a plain arrow collapses it. Without one, only the selecting
+  keys and the drawn-line moves below are Tern's: ⌘C, ⌘X, ⌃X and deletes
+  stay yours. An empty field has nothing to select, so every key there stays
+  yours (undo aside).
+- A click in the focused field places the caret: an `edit` event with
+  `from == to`, sent only when the caret moved. A click in a field without
+  the focus sends `focus` instead ([Events](#events)).
 - Only Tern knows where text soft-wraps, so a plain ↑ or ↓ moves the caret to
   the drawn line above or below (at the x a run of them started from), and
   ⌘← or ⌘→ (Home, End) to the drawn line's start or end. Each of these goes to
   you as one `edit` event, never as keys.
 - Otherwise every key is yours as before: ↑ on the first drawn line and ↓ on
-  the last (your history), ↑ and ↓ while an `overlay` hangs off the caret (its
-  list).
+  the last (your history), ↑ and ↓ while an `overlay` anchored at the caret
+  is open (its list). On PC keyboards, without a selection, Ctrl+Home/End
+  (the text's start or end) and Ctrl+Backspace/Delete stay yours too.
 - Over a misspelling decorated `typo`, the context menu leads with the
   platform spell checker's guesses; a pick sends an `edit`.
 
@@ -49,56 +58,87 @@ native editing off, or without `undo`, ⌃Z stays your key.
 **Sending.** With the `send` feature, Tern can submit a prompt into your
 composer atomically (an initial prompt for an agent, Carly asking it): a
 `send` event, not a paste followed by Enter. A field accepts it only while it
-reports `sendable:true`, meaning its owner, its submission handler and what
-that depends on are ready. Writable text and focus are separate: a focused,
+reports `sendable:true` (and is not `readonly`, `disabled` or `hidden`),
+meaning its owner, its submission handler and what that depends on are
+ready. Writable text and focus are separate: a focused,
 editable field can still be `sendable:false` while the program starts. Send a
 frame setting `sendable:true` when ready, even if nothing else changed; Tern
 holds its prompts until then.
 
 ## Pointer actions
 
-The common `actions` prop says what a pointer does on a node:
+The common `actions` prop says what a pointer does on a node. It is an
+object with an action per gesture, `{"click": act, "dblclick": act, "menu":
+[act…]}`, every key optional:
+
+```json
+{"id": "row", "k": "text", "p": {"text": "build.log",
+  "actions": {"click": "open-log", "dblclick": "copy", "menu": ["rerun", "sort=name"]}}}
+```
 
 | Action | Where it runs | Event |
 | --- | --- | --- |
-| `toggle` | Tern folds or unfolds the node at once | `{"ev":"toggle","id","key","collapsed"}` |
-| `copy` | Tern copies the node's text (Markdown source for `md`, raw text for `code` and `ansi`, the `href` when it has one), flashes the node and shows Copied | none |
+| `toggle` | Tern folds or unfolds the node (a collapsible `card`, `section`, `tool`, `agent`, `checklist`) at once | `{"ev":"toggle","id","collapsed","key?"}` |
+| `copy` | Tern copies the node's text (Markdown source for `md`, raw text for `code`, `ansi` and `text`, a `block`'s raw output, the `href` when it has one), flashes the node and shows Copied | none |
 | `open` | Tern opens the node's `href` or `path` | none |
-| `zoom` | Tern shows the `image` large in its viewer | none |
-| `select` | The program | `{"ev":"select","id","item"}` |
-| `activate` | The program (double-click) | `{"ev":"activate","id","item"}` |
-| any other name | The program | `{"ev":"action","id","act","value?","mods?"}` |
+| `zoom` | Tern shows the `image` large in its viewer, stepping through the images beside it | none |
+| `select` | The program | `{"ev":"select","id","item","values?"}` |
+| `activate` | The program | `{"ev":"activate","id","item","values?"}` |
+| any other name | The program | `{"ev":"action","id","act","value?","mods?","values?"}` |
 
-`{"click": act, "dblclick": act, "menu": [act…]}` takes an action per
-gesture; `menu` adds context-menu entries above Tern's Copy. For `select` and
-`activate` on an `item` of a `list`, `id` is the list and `item` the item. A
-custom name with `=` splits into `act` and `value` (`"sort=name"`), and `mods`
-lists the modifiers held. Hover, scrolling, text selection, tooltips and the
-context menu are Tern's own. Kinds such as `list`, `tabs`, `picker`, `prefs`
-and `el` controls send events of their own; each is described on its
-[element page](../elements/index.md).
+- `click` and `dblclick` give the node `.sf-act`. A click that opens a link
+  (⌘-click, or a plain click on an inline link when Settings › General ›
+  Links opens them on a plain click) opens it instead of running `click`.
+- `menu` lists context-menu entries, labeled from the action name
+  (`open-file` reads Open file), with Tern's Copy appended unless the list
+  names `copy`. A pick runs the action as a click does, without `mods`.
+- `toggle`'s `key` is the node's `key` prop, when it has one: Tern keeps the
+  local fold state under it, so it survives the node being rebuilt.
+- For `select` and `activate` on an `item` of a `list`, `id` is the list and
+  `item` the item; on any other node both are the node's id.
+- A custom name with `=` splits into `act` and `value` (`"sort=name"`).
+  `mods` lists the modifiers held, in the order `shift`, `ctrl`, `alt`,
+  `meta` (⌘ is `meta`), and is absent when none is.
+- `values` is there when the node sits in an `el` `form`
+  ([Form values](#form-values)).
+
+Hover, scrolling, text selection, tooltips and the context menu are Tern's
+own. Some kinds send events of their own without an `actions` prop:
+
+| Kind | Events |
+| --- | --- |
+| `list` items | `select` on click, `activate` on double click, `id` the list ([Lists](../elements/lists.md#item)); an item's own `click` or `dblclick` action replaces the matching one |
+| `tabs` | `select` with `item` the tab's id ([Tabs](../elements/lists.md#tabs)) |
+| `tree` | `toggle` with `key` the item ([Data](../elements/data.md#tree)) |
+| `picker` | `select`, `activate` and `action` ([Picker events](../elements/lists.md#events)) |
+| `prefs` | `select`, `activate`, `action`, `focus`, and `change` with `item` and `value` ([prefs](../elements/work.md#prefs)) |
+| `checklist` (hud) | `activate` with `item` `"hud"` when its pill opens or closes ([checklist](../elements/work.md#checklist)) |
+| `el` checkbox, radio | `change` ([HTML Elements](../elements/el.md#the-change-event)) |
+| `editor`, `input` | `focus`, `edit`, `undo` (above) |
 
 ## Events
 
 Every terminal → program message is an `e` event, `ESC _ tsp;e;{…} ESC \`
 (OSC 877 through a Windows ConPTY, see [Transport](transport.md#windows)). An
-event about one surface carries its id as `sf`.
+event about one surface carries its id as `sf`: every event below but
+`theme`, `motion`, and a `gone` answering an `adopt`; an `error` has it when
+the rejected message named a surface.
 
 | Event | Payload | When |
 | --- | --- | --- |
 | `ack` | `s` | The highest frame applied *and drawn*; at most one per displayed frame ([Flow control](operations.md#flow-control)). |
-| `resize` | `cols`, `cell`, `visible` | The surface's width changed. Only needed for `rows` and ANSI-width decisions. |
+| `resize` | `cols`, `cell` (`{"w","h"}`), `visible` | The pane's live surface was first drawn, or the pane's width in columns or its cell size changed. Only needed for `rows` and ANSI-width decisions. |
 | `theme` | `dark` | The appearance switched. |
 | `motion` | `reduce` | Reduce Motion was toggled. |
-| `visible` | `visible` | The pane was hidden or shown: pause expensive work. |
+| `visible` | `visible` | The pane was hidden (another tab) or shown again: pause expensive work. |
 | `toggle`, `select`, `activate`, `action` | above | A user action. |
-| `change` | `id`, `name`, `value`, `checked`, `values` | The user flipped an `el` checkbox or radio ([HTML Elements](../elements/el.md#the-change-event)). |
+| `change` | `id`, `value`, `checked`, `name?`, `values?`; from `prefs`: `id`, `item`, `value` | The user flipped an `el` checkbox or radio ([HTML Elements](../elements/el.md#the-change-event)), or changed a `prefs` row's value. |
 | `focus` | `id` | A click asked for the keys: in an `editor` or `input` (not `readonly`) that isn't the focus, or in a `prefs` node while the focus is in a field outside it. Move your focus there (and answer with a `focus` op), or ignore it: a modal overlay keeps the keys. |
 | `edit` | `id`, `from`, `to`, `text`, `cursor`, `len` | Native editing: replace UTF-16 `[from, to)` of field `id`'s text with `text` (one undo step), then put the caret at `cursor`. `from == to` with empty `text` only moves the caret. `len` is the length of the text Tern saw: ignore the event when your text has changed since (keys in flight). Only with the `edit` feature. |
 | `undo` | `id` | Undo the last change to field `id` through your own history; nothing when there is none. Written in order with the keys around it. Only with the `undo` feature. |
 | `send` | `id`, `text` | Submit `text` through composer `id`'s normal submission path, keeping multi-line text, commands and attachments. Only to a live, editable field reporting `sendable:true` of a program with the `send` feature; anything else is dropped. |
-| `error` | `s`, `op`, `msg`; or `sheet`, `msg`; or `id`, `msg` | A rejected op or message, a dropped chunk; from the window, a stylesheet's parse errors (`sheet`) or an `el` with an unknown tag (`id`). |
-| `gone` | `ids` | Tern dropped these nodes or surfaces under its retention budget, or an `adopt` found nothing. Stop referencing them. |
+| `error` | `s`, `op`, `msg`; or `msg` (with `s` when known); or `sheet`, `msg`; or `id`, `msg` | A rejected op in frame `s` (`op` its index); a rejected message or a dropped chunk; from the view, a stylesheet's parse errors (`sheet`, the messages joined with `; `) or an `el` with an unknown tag (`id`). |
+| `gone` | `ids` | Tern dropped these nodes under its retention budget; dropped a surface whose anchor line left (scrolled out of the scrollback, the scrollback cleared, the alternate screen left), `ids` its own id; or an `adopt` found nothing. Stop referencing them. |
 
 ## Form values
 

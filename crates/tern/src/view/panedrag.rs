@@ -539,10 +539,15 @@ mod tests {
 		app.ui.update(1000.0);
 		let leaves = |app: &Tern| app.session.tab().expect("a tab").root.leaves();
 		let before = leaves(&app);
-		let other = *before.iter().find(|&&p| p != block).expect("the pane beside");
+		let other = *before
+			.iter()
+			.find(|&&p| p != block)
+			.expect("the pane beside");
 
 		begin(&mut app, other);
-		let r = app.ui.rect(app.stage.pane_root(block).expect("the block's view"));
+		let r = app
+			.ui
+			.rect(app.stage.pane_root(block).expect("the block's view"));
 		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
 		let mods = Modifiers::default();
 		let kinds = DragKinds { text: true, ..DragKinds::default() };

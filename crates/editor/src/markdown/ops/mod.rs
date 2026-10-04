@@ -535,14 +535,14 @@ pub fn hollow_at(ctx: &Ctx, at: usize) -> Option<u32> {
 ///
 /// No block draws such a line, and [`is_gap`] and [`is_hollow`] see only
 /// the top level and blocks holding nothing:
-/// - a list item's marker line above the blocks it holds (`- ` over a
-///   nested list: what ⏎ at the end of an item with children leaves, or
-///   deleting such an item's text);
-/// - an empty line of a quote, callout or list item between empty lines
-///   or at its edge (an empty paragraph, which ⏎ at the end of a quoted or
-///   continued paragraph leaves); one empty line alone separates blocks.
-///   A list item's own span ends at its last block, so its empty lines
-///   after that are its list's, indented to the item's content.
+/// - a list item's marker line above the blocks it holds (`- ` over a nested
+///   list: what ⏎ at the end of an item with children leaves, or deleting such
+///   an item's text);
+/// - an empty line of a quote, callout or list item between empty lines or at
+///   its edge (an empty paragraph, which ⏎ at the end of a quoted or continued
+///   paragraph leaves); one empty line alone separates blocks. A list item's
+///   own span ends at its last block, so its empty lines after that are its
+///   list's, indented to the item's content.
 ///
 /// The stop is the line's end, after its prefix (`> `, the indent, the
 /// marker and task box).

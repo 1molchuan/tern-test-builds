@@ -1,4 +1,4 @@
-# Motion and measures
+# Progress and Motion
 
 These kinds show work in progress and quantities. Tern runs every animation itself, so your plugin never sends
 frames: it sends a `spinner`, a `shimmer` or an `elapsed` once, and Tern keeps it moving until the node changes or
@@ -43,8 +43,8 @@ Tern puts state classes on each region (`.sf-main`, `.sf-dock`, `.sf-layer`):
 
 | Class | When | Effect on motion kinds |
 | --- | --- | --- |
-| `.sf-paused` | The surface isn't visible | Spinner, shimmer and effort keyframes stop (`animation: none`); the Spindle mark holds its rest frame |
-| `.sf-still` | Tern's Reduce Motion setting is on | As `.sf-paused`, and more: see the table below |
+| `.sf-paused` | The surface isn't visible | Spinner, shimmer and effort keyframes stop (`animation: none`; shimmer text holds its low color); the Spindle mark holds its rest frame |
+| `.sf-still` | Tern's Reduce Motion setting is on (it follows the system's by default; you can force it on or off) | As `.sf-paused`, and more: see the table below |
 | `@media (prefers-reduced-motion: reduce)` | The system setting is on | The same as `.sf-still` (Tern's base sheet also zeroes every animation and transition duration) |
 
 Some things are not CSS, so Tern also reads Reduce Motion while it renders. A `meter` or `effort` then draws its
@@ -58,8 +58,8 @@ What each kind shows under reduced motion:
 | `shimmer` | Plain text in the inherited color (`color: inherit`), no sweep |
 | `elapsed` | Keeps ticking (it is text, not motion) |
 | `rate` | Keeps updating, and still eases: the ease runs on the view's tick, not in CSS |
-| `progress` | Determinate: the fill moves at once (the system setting zeroes the transition). Indeterminate: a full-width fill at 35% opacity |
-| `meter` | No first-show grow; later values jump instead of easing (`transition: none`) |
+| `progress` | Determinate: the fill moves at once under the system setting (it zeroes the transition); under `.sf-still` alone it still eases over 0.3 s. Indeterminate: a full-width fill at 35% opacity |
+| `meter` | No first-show grow; later bar and ring values jump instead of easing (`transition: none`). Block cells still fade over 0.3 s unless the system setting is on |
 | `chart` | Heatmap columns and bars appear at once (no `omp-cell`/`omp-bar` arrival) |
 | `effort` | No sweep or cross-fade; at `max` the fire shows but doesn't flicker |
 
@@ -135,10 +135,22 @@ frame.
 ```lua
 local ui = tern.ui
 
-return ui.row({
+return ui.col({
+	ui.node("row", { gap = "lg" }, {
+		ui.node("spinner", { label = "braille" }),
+		ui.node("spinner", { style = "starburst", label = "starburst" }),
+		ui.node("spinner", { style = "dots", label = "dots" }),
+		ui.node("spinner", { style = "orbit", label = "orbit" }),
+	}),
 	ui.node("spinner", { style = "dots", tone = "info", label = { ui.span("Syncing ", ""), ui.span("3 repos", "muted") } }),
 })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-motion-spinner.light.png" srcset="../figures/elements-motion-spinner.light.png 2x" alt="The four spinner styles, braille, starburst, dots and orbit, each with its name as label, in the accent color; below, an info-toned dots spinner labeled Syncing 3 repos">
+<img class="tn-dark" src="../figures/elements-motion-spinner.dark.png" srcset="../figures/elements-motion-spinner.dark.png 2x" alt="The four spinner styles, braille, starburst, dots and orbit, each with its name as label, in the accent color; below, an info-toned dots spinner labeled Syncing 3 repos">
+<figcaption>Every style, caught at one instant of its loop, and a toned spinner with a styled label.</figcaption>
+</figure>
 
 ## `shimmer`
 
@@ -156,7 +168,7 @@ The same effect is available on any span as `fx = "shimmer"` (see [Text](text.md
 | `spans` | span list | none | Styled text. Takes precedence over `text` when it is an array |
 | `text` | string | none | Plain text, used when `spans` isn't an array |
 | `mode` | `"classic"` \| `"kitt"` | `"classic"` | `classic` sweeps left to right and restarts. `kitt` bounces back and forth (`animation-direction: alternate`, class `.kitt`) |
-| `palette` | `{ low?, mid?, high? }` of span tokens | theme text colors | The three sweep colors. Each value's first span token sets `--sh-lo` / `--sh-mid` / `--sh-hi` to `var(--sf-c-<token>)`. A missing or unknown key falls back to the default |
+| `palette` | `{ low?, mid?, high? }` of span tokens | theme text colors | The three sweep colors. Each value's first span token sets `--sh-lo` / `--sh-mid` / `--sh-hi` to `var(--sf-c-<token>)`. Use a color token (`muted`, `dim`, `accent`, `info`, `success`, …); omp theme tokens map to theirs (`toolDiffAdded` → `ins`). A missing key, an unknown token or a token that names no color (`strong`) falls back to the default |
 
 Each span's style tokens become `sf-t-<token>` classes on a wrapper around that span's characters. The sweep sets
 `color` on each character, so a color token on a span is overridden while the sweep runs. Other tokens, such as
@@ -203,6 +215,12 @@ return ui.node("shimmer", {
 })
 ```
 
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-motion-shimmer.light.png" srcset="../figures/elements-motion-shimmer.light.png 2x" alt="The text Deploying to staging… in muted gray, with the info and accent colors of the sweep passing over its last word">
+<img class="tn-dark" src="../figures/elements-motion-shimmer.dark.png" srcset="../figures/elements-motion-shimmer.dark.png 2x" alt="The text Deploying to staging… in muted gray, with the info and accent colors of the sweep passing over its last word">
+<figcaption>One instant of the sweep: characters ahead of and behind the highlight sit at the low color.</figcaption>
+</figure>
+
 ## `elapsed`
 
 A live timer that counts up from an age, or down to zero. The text uses tabular figures, doesn't wrap, and is drawn
@@ -226,11 +244,13 @@ Formats (negative values show as zero):
 
 How ages work:
 
-- A positive `age` counts from the moment Tern first received this version of the node, plus `age`. Tern doesn't
-  restart the timer when you send the same node again unchanged. If you change any prop, Tern sees a new version
-  and counts from your new `age`. So compute `age` from your own start time each time you rebuild
+- A positive `age` shows `age` plus the time since that `age` value arrived. Each `age` that arrives (in a new node
+  or in a `set` that includes it) re-anchors the count, even when the number is unchanged. A `set` of other props
+  leaves the count running. So compute `age` from your own start time whenever you send it
   (`(os.clock() - started) * 1000`, or the equivalent from your plugin's time source).
-- A negative `age` counts down from `-age` ms and stops at `0:00` / `0.0s`.
+- A negative `age` counts down from `-age` ms and stops at `0:00` / `0.0s`. The countdown starts when Tern draws
+  the node's props, and it starts over from `-age` whenever any of the node's props change. Send a fresh
+  negative `age` with every update to a running countdown.
 - `stopped` shows a fixed duration, for example the final time of a finished job.
 
 **Children:** none (ignored).
@@ -252,13 +272,19 @@ It has no keyframes. Reduced motion doesn't stop it.
 ```lua
 local ui = tern.ui
 
--- a running job and a finished one
+-- a running job, a finished one and a countdown
 return ui.col({
-	ui.row({ ui.text("build"), ui.node("elapsed", { age = state.build_ms }) }),
+	ui.row({ ui.text("build"), ui.node("elapsed", { age = 12345 }) }),
 	ui.row({ ui.text("tests"), ui.node("elapsed", { stopped = 18400 }) }),
 	ui.row({ ui.text("retry in"), ui.node("elapsed", { age = -30000, format = "clock" }) }),
 })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-motion-elapsed.light.png" srcset="../figures/elements-motion-elapsed.light.png 2x" alt="Three rows: build 13.8s, tests 18.4s, retry in 0:28">
+<img class="tn-dark" src="../figures/elements-motion-elapsed.dark.png" srcset="../figures/elements-motion-elapsed.dark.png 2x" alt="Three rows: build 13.8s, tests 18.4s, retry in 0:28">
+<figcaption>Drawn about 1.5 s after the frame arrived: the running timer and the countdown have moved on from their ages; the stopped one hasn't.</figcaption>
+</figure>
 
 ## `rate`
 
@@ -342,9 +368,18 @@ full-width fill at 35% opacity.
 ```lua
 local ui = tern.ui
 
-local done = state.total > 0 and state.sent / state.total or nil
-return ui.progress(done, done and string.format("%d%%", done * 100) or "Preparing…")
+return ui.col({
+	ui.progress(0.4, "40%"),
+	ui.node("progress", { value = 0.85, tone = "success", label = "85%" }),
+	ui.progress(nil, "Preparing…"), -- indeterminate
+})
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-motion-progress.light.png" srcset="../figures/elements-motion-progress.light.png 2x" alt="Three progress bars: an accent fill at 40%, a green success fill at 85%, and an indeterminate bar whose short fill sits near the start of the track, labeled Preparing…">
+<img class="tn-dark" src="../figures/elements-motion-progress.dark.png" srcset="../figures/elements-motion-progress.dark.png 2x" alt="Three progress bars: an accent fill at 40%, a green success fill at 85%, and an indeterminate bar whose short fill sits near the start of the track, labeled Preparing…">
+<figcaption>Determinate, toned and indeterminate. Each track takes the width its label leaves.</figcaption>
+</figure>
 
 ## `meter`
 
@@ -360,9 +395,9 @@ The shape comes from `style`. Tern never picks it from the value:
 | `ring` | A 16-unit SVG ring filling clockwise from 12 o'clock | 12 / 16 / 24 px |
 | `blocks` | A grid of 8 px squares, 10 columns. With `steps`, one row of that many slim bars instead | 2 / 5 / 10 rows (20 / 50 / 100 cells) |
 
-On first show the fill grows from zero over 0.6 s (`meter-fill`, a Web Animation, not a CSS keyframe). Later
-values ease over 0.4 s (CSS transitions on `width`/`left`, or `stroke-dasharray` for rings). Block cells change
-color over 0.3 s. Under reduced motion it draws the value at once.
+On first show a bar or ring fill grows from zero over 0.6 s (`meter-fill`, a Web Animation, not a CSS keyframe).
+Later values ease over 0.4 s (CSS transitions on `width`/`left`, or `stroke-dasharray` for rings). Block cells
+don't grow; they change color over 0.3 s. Under reduced motion it draws the value at once.
 
 **Build it:** `tern.ui.meter(value, label)` (see [UI Builders](../reference/ui.md#meter)), or
 `tern.ui.node("meter", { … })` for the props below. `tern.ui.test_summary(…)` builds a row with a stacked meter
@@ -396,7 +431,7 @@ color over 0.3 s. Under reduced motion it draws the value at once.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `at` | number 0–1 | Position on the track. A mark without `at` is dropped |
+| `at` | number 0–1 | Position on the track, clamped to 0–1. A mark without `at` is dropped |
 | `tone` | Tone | Tick color (`data-tone` on the tick) |
 | `title` | string | Tooltip (bar ticks only) |
 | `icon` | icon name | Bar only. Draws the icon on the track and breaks the track and fills around it, `--sf-mt-gap` wide (default 14 px). See [`icon` in Data](data.md) for icon names |
@@ -454,23 +489,33 @@ local ui = tern.ui
 
 return ui.col({
 	ui.node("meter", {
-		value = state.disk,
+		value = 0.84,
 		thresholds = { warn = 0.8, bad = 0.95 },
-		label = string.format("%d%%", state.disk * 100),
+		label = "84%",
 		total = "512G",
 		marks = { { at = 0.9, tone = "warning", title = "quota" } },
 	}),
-	ui.node("meter", {
-		style = "ring",
-		size = "md",
-		parts = {
-			{ value = 0.42, token = "info", label = "used" },
-			{ value = 0.08, token = "muted", label = "cache", hatch = true },
-		},
+	ui.node("row", { gap = "lg" }, {
+		ui.node("meter", {
+			style = "ring",
+			size = "md",
+			parts = {
+				{ value = 0.42, token = "info", label = "used" },
+				{ value = 0.08, token = "muted", label = "cache", hatch = true },
+			},
+			label = "50%",
+		}),
+		ui.node("meter", { style = "blocks", value = 0.6, label = "60%" }),
+		ui.node("meter", { style = "blocks", steps = 5, value = 0.6 }),
 	}),
-	ui.node("meter", { style = "blocks", steps = 5, value = 0.6 }),
 })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-motion-meter.light.png" srcset="../figures/elements-motion-meter.light.png 2x" alt="A bar meter at 84% drawn in the warning color with a warning tick at 90%, labeled 84% 512G; below, a small ring split into a blue used part and a gray hatched cache part labeled 50%, a 20-cell block grid with 12 cells lit labeled 60%, and a row of five slim stepped bars with three lit">
+<img class="tn-dark" src="../figures/elements-motion-meter.dark.png" srcset="../figures/elements-motion-meter.dark.png 2x" alt="A bar meter at 84% drawn in the warning color with a warning tick at 90%, labeled 84% 512G; below, a small ring split into a blue used part and a gray hatched cache part labeled 50%, a 20-cell block grid with 12 cells lit labeled 60%, and a row of five slim stepped bars with three lit">
+<figcaption>A bar past its <code>warn</code> threshold with a mark, a ring of two parts, a <code>sm</code> block grid (20 cells) and <code>steps = 5</code>.</figcaption>
+</figure>
 
 ## `chart`
 
@@ -486,14 +531,14 @@ under the chart.
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `kind` | `"heatmap"` \| `"bars"` \| `"spark"` | `"heatmap"` | Which chart. Any other value draws a heatmap |
-| `size` | `"sm"` \| `"md"` \| `"lg"` | `"md"` | Heatmap cells 8 / 11 / 13 px. Bars 2 / 4 / 8 lines tall. A spark is always one line tall |
+| `size` | `"sm"` \| `"md"` \| `"lg"` | `"md"` | Heatmap cells 8 / 11 / 13 px. Bars 2 / 4 / 8 lines tall. A spark is always one line tall. Any other value draws as `md` |
 | `token` | span or palette token | `accent` | Fill color, set as `--chart-c` (`accent` uses the program palette's accent if it has one) |
 | `summary` | Spans | none | A line under the chart and its accessible name |
-| `series` | `{ { value, label?, title? } }` | none | `bars`/`spark`: one bar per entry, in order. Heights are relative to the largest value; negative values draw as empty. Tooltip is `title`, else `label` |
+| `series` | `{ { value, label?, title? } }` | none | `bars`/`spark`: one bar per entry, in order. Heights are relative to the largest value; a zero, negative or missing value draws a 1 px stub. Bars are at most 24 px wide (spark: 4 px) and share the row's width. Tooltip is `title`, else `label` |
 | `cells` | `{ { number? } }` (rows of columns) | none | `heatmap`: rows of intensity values 0–1. The widest row sets the column count |
 | `tips` | `{ { string? } }` | none | `heatmap`: a tooltip per cell, indexed like `cells` |
 | `rows` | `{ string }` | none | `heatmap`: a label per row (`"Mon"`, `""`, `"Wed"`, …) |
-| `cols` | `{ { at, label } }` | none | `heatmap`: column labels (months) placed above column `at` (0-based). Entries missing either field are skipped |
+| `cols` | `{ { at, label } }` | none | `heatmap`: column labels (months) placed above column `at` (a 0-based whole number). Entries missing either field are skipped |
 
 A heatmap cell's value maps to a level (`data-l`): `≤ 0` → `0` (the empty swatch), `≤ 0.25` → `1`, `≤ 0.5` → `2`,
 `≤ 0.75` → `3`, above that → `4`. A non-number or a missing cell is `n`, drawn transparent. The four levels fill
@@ -501,6 +546,35 @@ with `--chart-c` at 20%, 40%, 65% and 100%.
 
 Note that the builders send `series` entries as `{ value, label }` objects. A Luau table you pass to `tern.ui.node`
 must use those field names too: positional `{ label, value }` pairs only work through `tern.ui.bars`/`spark`.
+
+```lua
+local ui = tern.ui
+
+local latency = { 2, 4, 3, 6, 5, 8, 7, 9, 6, 4, 7, 10, 8, 6, 9 }
+local series = {}
+for i, v in latency do
+	series[i] = { value = v }
+end
+
+return ui.col({
+	ui.node("chart", {
+		kind = "bars",
+		size = "sm",
+		series = {
+			{ value = 3, label = "Mon" }, { value = 7, label = "Tue" }, { value = 5, label = "Wed" },
+			{ value = 9, label = "Thu" }, { value = 4, label = "Fri" }, { value = 1, label = "Sat" },
+			{ value = 2, label = "Sun" },
+		},
+	}),
+	ui.node("chart", { kind = "spark", token = "success", series = series, summary = "p95 latency, last 15 min" }),
+})
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-motion-chart.light.png" srcset="../figures/elements-motion-chart.light.png 2x" alt="A small bar chart of seven accent-colored bars of varying height; below, a green sparkline of fifteen thin bars with the summary p95 latency, last 15 min">
+<img class="tn-dark" src="../figures/elements-motion-chart.dark.png" srcset="../figures/elements-motion-chart.dark.png 2x" alt="A small bar chart of seven accent-colored bars of varying height; below, a green sparkline of fifteen thin bars with the summary p95 latency, last 15 min">
+<figcaption>A <code>sm</code> bar chart and a spark with a <code>token</code> and a <code>summary</code>.</figcaption>
+</figure>
 
 **Children:** none (ignored).
 
@@ -545,15 +619,23 @@ local ui = tern.ui
 
 return ui.node("chart", {
 	kind = "heatmap",
-	size = "sm",
 	token = "success",
 	rows = { "Mon", "", "Wed", "", "Fri", "", "" },
-	cols = { { at = 0, label = "Sep" }, { at = 4, label = "Oct" } },
+	cols = {
+		{ at = 0, label = "Sep" }, { at = 4, label = "Oct" }, { at = 9, label = "Nov" },
+		{ at = 13, label = "Dec" }, { at = 17, label = "Jan" },
+	},
 	cells = state.cells, -- 7 rows × N weeks of 0–1
 	tips = state.tips,
 	summary = string.format("%d deploys", state.count),
 })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-motion-heatmap.light.png" srcset="../figures/elements-motion-heatmap.light.png 2x" alt="A heatmap of 7 rows by 20 columns in four shades of green over empty gray cells, with month labels Sep to Jan above, row labels Mon, Wed and Fri at the left, and the summary 412 deploys below; the last two cells of the final column are missing">
+<img class="tn-dark" src="../figures/elements-motion-heatmap.dark.png" srcset="../figures/elements-motion-heatmap.dark.png 2x" alt="A heatmap of 7 rows by 20 columns in four shades of green over empty gray cells, with month labels Sep to Jan above, row labels Mon, Wed and Fri at the left, and the summary 412 deploys below; the last two cells of the final column are missing">
+<figcaption>Twenty weeks at the default <code>md</code> size. A <code>null</code> cell (<code>data-l="n"</code>) draws nothing, as in the last column.</figcaption>
+</figure>
 
 ## `effort`
 
@@ -573,19 +655,20 @@ Under reduced motion there is also no sweep.
 | `level` | `"off"` \| `"minimal"` \| `"low"` \| `"medium"` \| `"high"` \| `"xhigh"` \| `"max"` | none | The rung: 0/6 through 6/6. Anything else is unresolved |
 | `aria` | string | `"Thinking effort"` | Accessible name |
 
-| Level | Fill | Arc color |
-| --- | --- | --- |
-| `off` | empty | `thinkingOff` |
-| `minimal` | 1/6 | `thinkingMinimal` |
-| `low` | 2/6 | `thinkingLow` |
-| `medium` | 3/6 | `thinkingMedium` |
-| `high` | 4/6 | `thinkingHigh` |
-| `xhigh` | 5/6 | `thinkingXhigh` |
-| `max` | full, on fire | `thinkingMax` |
+| Level | Fill | Arc color | Without a program palette |
+| --- | --- | --- | --- |
+| `off` | empty | `thinkingOff` | (no arc) |
+| `minimal` | 1/6 | `thinkingMinimal` | `muted` |
+| `low` | 2/6 | `thinkingLow` | `info` |
+| `medium` | 3/6 | `thinkingMedium` | `accent` |
+| `high` | 4/6 | `thinkingHigh` | `warning` |
+| `xhigh` | 5/6 | `thinkingXhigh` | `error` |
+| `max` | full, on fire | `thinkingMax` | `error` (mixed into the fire) |
 
-The colors are program palette tokens (`--sf-p-thinking<Level>`), falling back to Tern's mapping for each omp
-token. The node has `role="meter"`, `aria-valuemin` 0, `aria-valuemax` 6, `aria-valuenow` the rung and
-`aria-valuetext` the level.
+The colors are program palette tokens (`var(--sf-p-thinking<Level>, …)`), falling back to the span token color
+in the last column (`--sf-c-<token>`). At `max` the track and arc fade out and a ring stroked with the fire
+gradient takes their place. The node has `role="meter"`, `aria-valuemin` 0, `aria-valuemax` 6, `aria-valuenow`
+the rung (0 when unresolved) and `aria-valuetext` the level.
 
 **Children:** none (ignored).
 
@@ -623,8 +706,22 @@ stop, `#ffc24a`). The track is `--l3`. Keyframes: `sf-flame` (the crown, 1.4 s, 
 ```lua
 local ui = tern.ui
 
-return ui.row({ ui.node("effort", { level = state.effort }), ui.text(state.effort) })
+local levels = { "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto" }
+local cells = {}
+for i, level in levels do
+	cells[i] = ui.node("col", { gap = "xs", align = "center" }, {
+		ui.node("effort", { level = level }),
+		ui.text({ ui.span(level, "dim") }),
+	})
+end
+return ui.node("row", { gap = "lg" }, cells)
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-motion-effort.light.png" srcset="../figures/elements-motion-effort.light.png 2x" alt="Eight 14 px effort glyphs, each over its level name: off is an empty ring; minimal through xhigh fill one to five sixths in gray, teal, blue, amber and red; max is an orange ring with flames rising off it and an ember inside; auto is a dashed empty ring">
+<img class="tn-dark" src="../figures/elements-motion-effort.dark.png" srcset="../figures/elements-motion-effort.dark.png 2x" alt="Eight 14 px effort glyphs, each over its level name: off is an empty ring; minimal through xhigh fill one to five sixths in gray, teal, blue, amber and red; max is an orange ring with flames rising off it and an ember inside; auto is a dashed empty ring">
+<figcaption>Every rung, and <code>auto</code> as an unresolved level.</figcaption>
+</figure>
 
 ## Related pages
 

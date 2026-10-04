@@ -10,10 +10,10 @@
 
 use std::ops::Range;
 
+use stencil_icons::Icon;
 use stencil_kit::{MenuHandle, MenuItem, fuzzy::fuzzy};
 use stencil_markdown::{AtomKind, CalloutKind, RunKind};
 use stencil_textbuf::Selection;
-use stencil_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, css::Property as P, gfx,
 };
@@ -70,8 +70,22 @@ fn entries() -> Vec<Entry> {
 		e("Text", "Heading 2", "h2", Icon::Heading2, "##", Insert::Block(Turn::Heading(2))),
 		e("Text", "Heading 3", "h3", Icon::Heading3, "###", Insert::Block(Turn::Heading(3))),
 		e("Lists", "Bulleted list", "ul bullet", Icon::List, "-", Insert::Block(Turn::Bullet)),
-		e("Lists", "Numbered list", "ol ordered", Icon::ListOrdered, "1.", Insert::Block(Turn::Numbered)),
-		e("Lists", "To-do list", "task checkbox todo", Icon::ListChecks, "[ ]", Insert::Block(Turn::Todo)),
+		e(
+			"Lists",
+			"Numbered list",
+			"ol ordered",
+			Icon::ListOrdered,
+			"1.",
+			Insert::Block(Turn::Numbered),
+		),
+		e(
+			"Lists",
+			"To-do list",
+			"task checkbox todo",
+			Icon::ListChecks,
+			"[ ]",
+			Insert::Block(Turn::Todo),
+		),
 		e("Blocks", "Quote", "blockquote", Icon::TextQuote, ">", Insert::Block(Turn::Quote)),
 		e("Blocks", "Code", "snippet fence", Icon::Code, "```", Insert::Block(Turn::Code(""))),
 		e("Blocks", "Math block", "equation tex latex", Icon::Sigma, "$$", Insert::Block(Turn::Math)),

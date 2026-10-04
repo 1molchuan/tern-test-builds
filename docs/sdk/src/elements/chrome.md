@@ -1,4 +1,4 @@
-# Chrome
+# Bars, Toasts and Overlays
 
 Chrome kinds frame a view rather than hold its content: a `status` strip of
 `seg`ments along an edge, a transient `toast` notice, and `overlay` glass
@@ -22,7 +22,8 @@ unless `transparent`. It owns its children: every child goes into the left
 group, except a `seg` with `side = "right"`, which goes into the right group
 (pushed to the right edge). Children keep their order within a group.
 
-**Fitting.** After every resize Tern measures the strip. While the
+**Fitting.** Tern measures the strip when it is drawn, when it or its
+segments change, and whenever its region's width changes. While the
 segments' widths exceed the row, it hides (`.sf-drop`) the `seg` with the
 lowest `priority`. On a tie it drops the segment farthest from its edge first
 (the two sides interleave from their edges inwards: left 1st, right 1st, left
@@ -37,7 +38,7 @@ The last segment standing always stays and truncates. Children that are not
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `transparent` | boolean | `false` | No fill: the strip shows what is behind it (`.transparent`) |
-| `aria` | string | `"Status"` | Accessible name of the group |
+| `aria` | string | `"Status"` | Accessible name of the group (`aria-label`) |
 
 Common props work as on any node (see [Elements](index.md)).
 
@@ -150,17 +151,25 @@ return { dock = ui.col({ bar(state) }) }
 When the pane narrows, `clock` goes first, then `branch`; `path` truncates to
 12 cells before `errors` would drop.
 
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-chrome-status.light.png" srcset="../figures/elements-chrome-status.light.png 2x" alt="Two status strips in the dock: the full bar with branch, path, a red warning count and a clock; below it a narrower copy where the clock is gone and the path ends in an ellipsis">
+<img class="tn-dark" src="../figures/elements-chrome-status.dark.png" srcset="../figures/elements-chrome-status.dark.png 2x" alt="Two status strips in the dock: the full bar with branch, path, a red warning count and a clock; below it a narrower copy where the clock is gone and the path ends in an ellipsis">
+<figcaption>The bar with <code>errors = 2</code>, and below it the same bar capped at 45% of the dock (<code>max = { w = 0.45 }</code>): <code>clock</code> dropped, <code>path</code> truncated.</figcaption>
+</figure>
+
 ## `toast`
 
 A transient notice. The node's own element is empty and hidden
 (`.sf-toast { display: none }`, `aria-hidden`); Tern shows the notice through
-kit's toast layer: a glass pill fixed at the bottom center of the window
-(28 px from the bottom, at most 560 px wide), under `<body>` rather than in
-your surface. It shows when the node is first drawn and again whenever any of
-its props change; one toast shows at a time, so a new one replaces the one up.
-It fades out after 2.2 s (success) or 5.2 s (info, error); `ttl` takes it
-down earlier (fading over 200 ms, at once under reduced motion). Removing the
-node removes a toast still showing.
+kit's toast layer: a glass notice with 12 px corners fixed at the bottom
+center of the window (28 px from the bottom), sized to its text and wrapping
+past 560 px (or the window width less 32 px), under `<body>` rather than in
+your surface. It shows when the node is first drawn and again whenever its
+`text`, `sub`, `tone` or `ttl` changes; other prop changes don't re-show it.
+One toast shows at a time in the whole window, so a new one (yours or
+Tern's) replaces the one up. It stays 2.2 s (success) or 5.2 s (info, error),
+then fades over 260 ms; `ttl` takes it down earlier (fading over 200 ms, at
+once under reduced motion). Removing the node removes a toast still showing.
 
 To show a notice from a handler without keeping a node, use `cx:toast` (see
 [Host API](../reference/api-host.md)).
@@ -172,7 +181,7 @@ To show a notice from a handler without keeping a node, use `cx:toast` (see
 | `text` | string | `""` | The message |
 | `sub` | string | `""` | A mono detail after it: first line only, at most 120 characters, hidden when empty |
 | `tone` | string | success | `error` → error toast (warn icon, `--bad` ring, `role="alert"`); `info` or `accent` → info toast (info icon, accent); anything else → success (check icon) |
-| `ttl` | number (ms) | none | Take it down after this many ms. It can only shorten the stay; past 2.2 s / 5.2 s the toast is already gone |
+| `ttl` | number (ms) | none | Take it down after this many ms (truncated; negative is ignored). It can only shorten the stay; past 2.2 s / 5.2 s the toast is already gone |
 
 **Children:** none (ignored).
 
@@ -182,7 +191,7 @@ To show a notice from a handler without keeping a node, use `cx:toast` (see
 
 ```html
 <!-- the node, in your surface -->
-<div class="sf sf-toast" data-id="main.saved" aria-hidden="true"></div>
+<div class="sf sf-toast" data-id="main.saved" data-tone="error" aria-hidden="true"></div>
 <!-- what shows, under <body> -->
 <div class="toast err" role="alert" aria-live="assertive">
 	<svg class="ico" aria-hidden="true">…</svg><span>Save failed</span><span class="mono">disk full</span>
@@ -200,11 +209,12 @@ Tern's.
 
 ```lua
 local ui = tern.ui
--- show a toast while state.notice is set; bump state.notice_n to re-show the same text
+-- show a toast while state.notice is set; bump state.notice_n to re-show the
+-- same text (a new key is a new node, which shows on its first draw)
 local main = { ui.text(state.body) }
 if state.notice then
 	table.insert(main, ui.node("toast", {
-		key = "notice",
+		key = "notice" .. state.notice_n,
 		text = state.notice,
 		sub = state.detail,
 		tone = state.failed and "error" or "success",
@@ -213,6 +223,15 @@ if state.notice then
 end
 return { main = ui.col(main) }
 ```
+
+With `state.notice = "Save failed"`, `state.failed = true` and
+`state.detail = "disk full: /Users/me/notes"`, the notice shows at the bottom
+of the window:
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-chrome-toast.light.png" srcset="../figures/elements-chrome-toast.light.png 2x" alt="An error toast at the bottom center of the window: a warning icon, Save failed, and a mono detail disk full: /Users/me/notes, in a glass notice with a red ring">
+<img class="tn-dark" src="../figures/elements-chrome-toast.dark.png" srcset="../figures/elements-chrome-toast.dark.png 2x" alt="An error toast at the bottom center of the window: a warning icon, Save failed, and a mono detail disk full: /Users/me/notes, in a glass notice with a red ring">
+</figure>
 
 ## `overlay`
 
@@ -239,12 +258,13 @@ return { main = …, layer = ui.col({ ui.node("overlay", { … }, { … }) }) }
 | `{ node = id, side = "below" \| "above" }` | `.at-node` | Beside node `id`'s element, left-aligned with it, 4 px away, on `side` (default below) |
 | `{ caret = id }` | `.at-caret` | Below the caret of editor/input `id`, 10 px left of it so row text lines up with the typed text |
 
-Node and caret anchors are placed after every frame (the anchor may move): the
+Node and caret anchors are placed after every update (the anchor may move): the
 card goes on the preferred side when it fits there or that side has at least
 as much room, else flips (`.above` when it ends up above), is clamped 8 px
 inside the layer, and gets a `max-height` (its body scrolls) when short of
-room. While the anchor isn't drawn, the card hides (`.lost`). `id` is the full
-node id (`main.draft`).
+room. While the anchor isn't drawn, the card hides (`.lost`); a caret anchor
+naming a node that is not an `editor` or `input` counts as not drawn. `id` is
+the full node id (`main.draft`).
 
 **Size (`size`).** `sm` 320 px, `md` 480 px, `lg` 720 px wide (never wider
 than the layer), or `full`: a sheet filling the layer with 8 px inset and
@@ -269,8 +289,8 @@ from a button inside it.
 | `anchor` | `"center"`, `"top"`, `"bottom"`, `{node, side?}`, `{caret}` | `"center"` | Placement, see above |
 | `size` | `"sm"`, `"md"`, `"lg"`, `"full"` | `sm` anchored, else `md` | Card width or full sheet |
 | `modal` | boolean | `false` | Dim backdrop (`--dim`) taking the pointer; `aria-modal="true"`; covers `main`/`dock` |
-| `head` | spans | none | Title row; empty or blank spans mean no title row (`.nohead`) |
-| `aria` | string | `head` text | The card's accessible name (set on the card, not the node) |
+| `head` | text (string or spans) | none | Title row; empty or blank text means no title row (`.nohead`) |
+| `aria` | string | `head` text | The card's accessible name (`aria-label` on the card; as a common prop it also labels the node) |
 
 A `role` of `omp.overlay.<name>` adds a head icon for omp's panel sheets;
 other roles show none.
@@ -285,7 +305,7 @@ popup row look.
 **Styling:**
 
 ```html
-<div class="sf sf-overlay at-center sz-md modal" data-id="layer.confirm">
+<div class="sf sf-overlay sz-sm at-center modal" data-id="layer.confirm" data-role="notes.confirm">
 	<div class="sf-ov-dim" aria-hidden="true"></div>
 	<div class="sf-ov-card" role="dialog" aria-modal="true" aria-label="Delete 3 notes?">
 		<div class="sf-ov-head">
@@ -312,12 +332,14 @@ popup row look.
 | Body | `.sf-ov-body` (inner, may change) |
 | Regions under a sheet | `.sf-main.sf-covered`, `.sf-dock.sf-covered` |
 
-The card uses the glass recipe: `--pop-bg` with `backdrop-filter: blur(32px)
-saturate(190%)`, a `--l2` ring, a `--glass-hi` top highlight, a rim-light
-`::after` and a deeper shadow under `[data-theme='dark']`. The backdrop is
-`--dim`. See [Variables](../styles/variables.md).
+The card uses the glass recipe: 12 px corners, `--pop-bg` with
+`backdrop-filter: blur(32px) saturate(190%)`, a `--l2` ring, a `--glass-hi`
+top highlight, a rim-light `::after` and a deeper shadow under
+`[data-theme='dark']`. The backdrop is `--dim`. See
+[Variables](../styles/variables.md).
 
-A confirm dialog driven by keys:
+A confirm dialog driven by keys. Kit's base sheet resets `button` (see
+[El](el.md)), so the block's sheet gives the two buttons a look:
 
 ```lua
 local ui = tern.ui
@@ -328,14 +350,15 @@ local function view(state)
 		layer = ui.col({
 			ui.node("overlay", {
 				key = "confirm",
+				role = "notes.confirm",
 				head = { ui.span("Delete " .. #state.marked .. " notes?") },
 				size = "sm",
 				modal = true,
 			}, {
 				ui.text({ ui.span("This can't be undone.", "muted") }),
 				ui.row({
-					ui.node("el", { tag = "button", text = "Cancel", actions = { click = "cancel" } }),
-					ui.node("el", { tag = "button", text = "Delete", tone = "error", actions = { click = "delete" } }),
+					ui.el("button", { text = "Cancel", actions = { click = "cancel" } }),
+					ui.el("button", { class = "danger", text = "Delete", actions = { click = "delete" } }),
 				}),
 			}),
 		})
@@ -348,18 +371,48 @@ local function key(state, k)
 	if k.name == "escape" then state.confirm = false
 	elseif k.name == "enter" then delete_marked(state); state.confirm = false
 	else return false end
+	return true
 end
 ```
 
-A completion popup at an editor's caret:
+```css
+[data-role='notes.confirm'] button.sf-el {
+	padding: 3px 12px;
+	border-radius: 6px;
+	background: var(--l1);
+}
+[data-role='notes.confirm'] button.danger {
+	color: var(--bad);
+}
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-chrome-overlay-modal.light.png" srcset="../figures/elements-chrome-overlay-modal.light.png 2x" alt="A small glass dialog titled Delete 3 notes? centered over a dimmed view, with the line This can't be undone and Cancel and Delete buttons">
+<img class="tn-dark" src="../figures/elements-chrome-overlay-modal.dark.png" srcset="../figures/elements-chrome-overlay-modal.dark.png 2x" alt="A small glass dialog titled Delete 3 notes? centered over a dimmed view, with the line This can't be undone and Cancel and Delete buttons">
+<figcaption>A <code>modal</code>, <code>sm</code> overlay with a <code>head</code>: the backdrop dims the view under it.</figcaption>
+</figure>
+
+A completion popup at the caret of the editor keyed `draft` in the dock
+(`dock.draft`). No `size` means `sm`; there is no `head`, so the card is just
+the list:
 
 ```lua
 layer = ui.col({
 	ui.node("overlay", { key = "complete", anchor = { caret = "dock.draft" } }, {
-		ui.node("list", { key = "items", selected = state.pick }, state.completions),
+		ui.node("list", { key = "items", selected = "layer.complete.items.review" }, {
+			ui.node("item", { key = "review", label = "/review", detail = "review the working tree" }),
+			ui.node("item", { key = "revert", label = "/revert", detail = "undo the last edit" }),
+			ui.node("item", { key = "rename", label = "/rename", detail = "rename the session" }),
+		}),
 	}),
 })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-chrome-overlay-caret.light.png" srcset="../figures/elements-chrome-overlay-caret.light.png 2x" alt="A glass completion list of /review, /revert and /rename floating just above the caret of a one-line editor at the bottom of the view">
+<img class="tn-dark" src="../figures/elements-chrome-overlay-caret.dark.png" srcset="../figures/elements-chrome-overlay-caret.dark.png 2x" alt="A glass completion list of /review, /revert and /rename floating just above the caret of a one-line editor at the bottom of the view">
+<figcaption>There is more room above the dock's editor than below it, so the card flips above the caret (<code>.above</code>).</figcaption>
+</figure>
 
 See [Lists](lists.md) for `list` and `item`, [Text Input](input.md) for the
 editor, and [Styling Views](../styles/index.md) for scoping sheets to your

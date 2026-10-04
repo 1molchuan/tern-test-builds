@@ -1,4 +1,4 @@
-# Lists and Pickers
+# Lists, Tabs and Pickers
 
 Rows the user points at and your code selects. Use `list` with `item`
 children for a selectable column of rows, `tabs` for a strip of tabs that
@@ -126,11 +126,19 @@ Tern's structure.
 ```lua
 local ui = tern.ui
 
--- view: rows filtered by your own state.query, selection in state.sel
+-- view: state.visible holds the branches matching state.query ("log"),
+-- state.sel the selected branch name ("fix-login")
 local rows = {}
 for _, b in state.visible do
-	local row = ui.list({ { label = b.name, detail = b.upstream, icon = "git-branch" } }).c[1]
+	local row = ui.list({ {
+		label = b.name,
+		detail = b.upstream or "no upstream",
+		value = b.drift, -- "↑2", "↓5" or nil
+		icon = "git-branch",
+		tone = b.behind and "warning" or nil,
+	} }).c[1]
 	row.p.key = b.name
+	row.p.disabled = b.upstream == nil
 	table.insert(rows, row)
 end
 return {
@@ -145,6 +153,12 @@ return {
 	}),
 }
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-lists-list.light.png" srcset="../figures/elements-lists-list.light.png 2x" alt="A list of four branch rows filtered by log: the selected fix-login row has an accent tint and a leading bar, each label marks log, a warning row has an amber icon and the branch without upstream is dimmed">
+<img class="tn-dark" src="../figures/elements-lists-list.dark.png" srcset="../figures/elements-lists-list.dark.png 2x" alt="A list of four branch rows filtered by log: the selected fix-login row has an accent tint and a leading bar, each label marks log, a warning row has an amber icon and the branch without upstream is dimmed">
+<figcaption>Selection, <code>filter</code> marks, a <code>warning</code> tone and a disabled row.</figcaption>
+</figure>
 
 ## `item`
 
@@ -281,12 +295,19 @@ ui.node("tabs", {
 	items = {
 		{ id = "files", label = "Files" },
 		{ id = "commits", label = { ui.span("Commits "), ui.span("12", "muted") } },
+		{ id = "checks", label = "Checks" },
 	},
 })
 
 -- event(state, ev, cx)
 -- if ev.ev == "select" and ev.id == "main.tabs" then state.tab = ev.item end
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-lists-tabs.light.png" srcset="../figures/elements-lists-tabs.light.png 2x" alt="A tab strip with Files active, underlined in the accent, and Commits 12 and Checks dimmed over a hairline">
+<img class="tn-dark" src="../figures/elements-lists-tabs.dark.png" srcset="../figures/elements-lists-tabs.dark.png 2x" alt="A tab strip with Files active, underlined in the accent, and Commits 12 and Checks dimmed over a hairline">
+<figcaption>The strip with <code>active = "files"</code>.</figcaption>
+</figure>
 
 ## `picker`
 
@@ -314,21 +335,28 @@ selectable list in your own layout use [`list`](#list).
   680px wide and 540px tall, 72px from the top. `"screen"` fills the
   surface with no backdrop, radius or shadow.
 - **Narrow sheets.** Under 760px wide the scope column folds into a head
-  button (`.narrow`) whose menu sends the same `scope` action. A side
-  preview moves below the list under 980px (`.pv-below-auto`); under 640px
-  the preview hides and so does the count (`.pv-hide`).
+  button (`.narrow`) whose menu sends the same `scope` action, and the
+  subtitle hides. A side preview moves below the list under 980px
+  (`.pv-below-auto`); under 640px the preview hides and so does the count
+  (`.pv-hide`). An `md` sheet shows its subtitle only without a `query`:
+  the head is then the title with the subtitle on a line under it.
 - **Rows** are virtualized with fixed heights per layout: `rows` 36px,
   `cards` 54px, `timeline` 26px (34px for `node = "user"`), `tree` 24px; group
   headers 32px. One selection bar (`.pk-selbar`) slides between rows. The
-  group of the first visible row sticks to the top (`.pk-sticky`).
+  group of the first visible row sticks to the top (`.pk-sticky`). Match
+  `hits` draw bold in the label, without the tint `list` uses.
 - **Keeping the selection in view.** The list scrolls to the selection when
   it opens, when the layout changes, when `selected` changes, and when rows
   change while the selection was visible. A list the reader scrolled away
   from stays put through updates.
 - **Fact columns** hide lowest `priority` first until the label keeps 260px.
+- **Head `esc`.** The head's `esc` keycap shows only when no action has
+  `"esc"` or `"escape"` in its `keys`; that action's bar button stands in
+  for it.
 - **Action bar folding.** When the bar's buttons overflow, the action bound
-  to Escape moves into the head's `esc` button (`.fold-esc`), then secondary
-  buttons drop their keycaps (`.fold-keys`); it unfolds when the width is back.
+  to Escape (unless it is `primary`) moves into the head's `esc` button
+  (`.fold-esc`), then secondary buttons drop their keycaps (`.fold-keys`);
+  it unfolds when the width is back.
 - **Motion.** The sheet animates in, changed rows stagger in (up to 8 rows,
   24ms apart), bar facts grow from zero on first show. Under `.sf-still` or
   `prefers-reduced-motion` these are off.
@@ -343,14 +371,14 @@ builder.
 | `size` | `"md"` \| `"lg"` \| `"screen"` | `"lg"` | Sheet size (above). Other values fall back to `"lg"` |
 | `layout` | `"rows"` \| `"cards"` \| `"timeline"` \| `"tree"` | `"rows"` | Row template. `cards` puts `detail` on its own line; `timeline` draws a node per row; `tree` draws depth guides and a disclosure chevron |
 | `preview` | `"side"` \| `"below"` \| `"none"` | `"side"`, `"none"` for `md` | Where the preview pane sits |
-| `title` | Spans | none | Heading. Without it the head is the icon and the search only (`.no-title`); the sheet's accessible name is then `placeholder`, else `noun` |
+| `title` | Spans | none | Heading (not the common tooltip). Without it the head is the icon and the search only (`.no-title`); the sheet's accessible name is then `placeholder`, else `noun` |
 | `subtitle` | Spans | none | Second part of the heading |
 | `icon` | `string` | a list icon | Head icon name |
 | `query` | `string` | none | The search text. Unset hides the search (`.no-query`); `""` shows the placeholder |
 | `cursor` | `number` | end of `query` | Caret position in `query`, in UTF-16 units |
 | `placeholder` | `string` | `"Search <noun>…"` | Search placeholder |
 | `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts |
-| `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet` (the caret shows only for `list`) |
+| `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet`. The caret shows only for `list`; the others ring the active scope, the active tab, the `selected` strip chip or the preview pane |
 | `state` | `"ready"` \| `"loading"` \| `"error"` | `"ready"` | `loading` shows 8 skeleton rows and `…` as the count; `error` shows `message` in an alert card. Sets `.st-loading` / `.st-error` |
 | `message` | Spans | none | Error card text for `state = "error"` |
 | `empty` | Spans | `"No <noun> yet"` | Text when there are no rows and `query` is empty |
@@ -366,7 +394,7 @@ builder.
 | `order` | `{ string \| {group, label, count?} }` | `items` order | What to show, in order: item ids (unknown ids are skipped) and group headers. A header is any table with a `group` field; it shows `label` and an optional `count` (thousands-separated) |
 | `selected` | `string` | none | Selected item id: the selection bar, `aria-activedescendant` |
 | `current` | `{ string }` | `{}` | Item ids marked current with a check (`.cur`); while any is current every row keeps the check slot (`.has-cur`) |
-| `hits` | `{ [id]: { {from, to} } }` | none | Match ranges per item id, UTF-16 `[from, to)` offsets in the label's plain text; overrides the item's own `hits` |
+| `hits` | `{ [id]: { {from, to} } }` | none | Match ranges per item id: positional `{from, to}` pairs (JSON `[[0, 2]]`), UTF-16 `[from, to)` offsets in the label's plain text; overrides the item's own `hits` |
 | `columns` | `{ Column }` | `{}` | Fact columns, at most 8 |
 | `confirm` | `{text, act?, label?}` | none | A confirm strip over the selected row: a trash icon, `text`, a danger button `label` (default `"Delete"`) sending `act` (default `"confirm"`), and `Keep` sending `cancel` |
 
@@ -380,14 +408,14 @@ builder.
 | `icon` | `string` | Lead icon name |
 | `role` | `string` | Picks the lead icon from a role name when `icon` is unset |
 | `mark` | `{text, seed?}` | An initials avatar (first two non-space chars of `text`) on a gradient from `seed` (default `text`); wins over `icon` |
-| `dot` | tone name | A status dot as the lead when there is no mark or icon, else a corner dot (not in `tree`). In `tree`, `"accent"` lights the depth guides |
+| `dot` | tone name | A status dot as the lead when there is no mark or icon, else a corner dot (not in `tree`). Not drawn in `timeline`. In `tree`, `"accent"` lights the depth guides |
 | `mono` | `boolean` | Monospace label |
 | `facts` | `{ [column id]: number \| Spans }` | Column values. Numbers show compact (`272k`, `1.6M`); in a `bar` column a number 0–1 is a meter |
 | `badges` | `{ {text, tone?, title?} }` | Up to 3 badges after the label, then a `+N` badge whose tooltip lists the rest |
 | `chips` | `{ {text, on?, auto?, dot?} }` | Role chips after the badges; `dot` is a palette name drawn with `--sf-p-<dot>` |
 | `tone` | tone name | `data-tone` on the row |
 | `disabled` | `true` \| `string` | Dims the row (`.off`); a string is its tooltip reason. A disabled row still selects but never activates |
-| `hits` | `{ {from, to} }` | Match ranges in the label (UTF-16), marked with `mark.sf-mark` |
+| `hits` | `{ {from, to} }` | Match ranges in the label: positional pairs (JSON `[[0, 2]]`), UTF-16 `[from, to)` offsets, marked with `mark.sf-mark` |
 | `node` | `string` | `timeline`: node style `n-<node>` (`user`, `tool` with its icon, default `assistant`); also `data-node` |
 | `depth` | `number` | `tree`: indent guides |
 | `open` | `boolean` | `tree`: chevron, rotated when `true`; unset is a leaf |
@@ -399,7 +427,7 @@ builder.
 | --- | --- | --- | --- |
 | `id` | `string` | required | The `facts` key |
 | `head` | `string` | `""` | Head label. With any head, heads ride on the first group header and the sticky header, or on their own `.pk-colhead` row when the list does not start with a group |
-| `format` | `"text"` \| `"num"` \| `"price"` \| `"bar"` \| `"time"` \| `"elapsed"` \| `"dim"` | `"text"` | Class `f-<format>` and default width: text 96, num 52, price 76, bar 44, time 44, elapsed 52, dim 64 px |
+| `format` | `"text"` \| `"num"` \| `"price"` \| `"bar"` \| `"time"` \| `"elapsed"` \| `"dim"` | `"text"` | Class `f-<format>` and default width: text 96, num 52, price 76, bar 44, time 44, elapsed 52, dim 64 px. It styles the column but does not format values: outside `bar` a number shows compact (`3`, not `$3`), so send prices and times as text |
 | `priority` | `number` | `100` | Lower hides first when the list is narrow |
 | `min` | `number` | none | Minimum width in characters |
 
@@ -412,7 +440,7 @@ builder.
 | `tabs` | `{ {id, label, count?} }` | A tab row over the list: a segmented control up to 4 tabs, chips beyond |
 | `tab` | `string` | Active tab id |
 | `strip` | `{label?, items = { {id, label, on?, dot?} }, selected?}` | A row of switch chips above the action bar; `on` checks a chip, `selected` outlines one |
-| `actions` | `{ {id, label?, keys?, primary?, end?, danger?, on?, disabled?} }` | The action bar. Secondary actions sit left, `end` ones right, the `primary` one last in the corner. `keys` draws keycaps; an action with `"escape"`/`"esc"` in `keys` is what the backdrop and head `esc` send. `on` makes a pressed toggle. `disabled` (true or a reason) dims it (`.off`, reason as tooltip) and its clicks send nothing |
+| `actions` | `{ {id, label?, keys?, primary?, end?, danger?, on?, disabled?} }` | The action bar; `label` defaults to `id`. Secondary actions sit left, `end` ones right, the `primary` one last in the corner. `keys` draws keycaps; an action with `"escape"`/`"esc"` in `keys` is what the backdrop and head `esc` send. `on` makes a pressed toggle. `disabled` (true or a reason) dims it (`.off`, reason as tooltip) and its clicks send nothing |
 
 In the empty state with no query, the first action whose `keys` include
 `"tab"` is offered as a button; in the error state, the action with
@@ -519,15 +547,26 @@ theme's `--pop-bg`, `--glass-hi`, `--dim`, `--l1`–`--l3`, `--t1`–`--t4`,
 ```lua
 local ui = tern.ui
 
--- in a block view; state.query / state.sel are driven by your key handler
+-- in a block view; state.query ("cl") and state.sel ("sonnet") are driven
+-- by your key handler, state.current ("opus") is the model in use
 local items, order = {}, {}
-for _, m in state.models do
-	table.insert(items, { id = m.id, label = m.name, mono = true, icon = "model",
-		facts = { ctx = m.context, price = m.price } })
-	table.insert(order, m.id)
+for _, g in state.groups do -- the models matching state.query, by provider
+	table.insert(order, { group = g.id, label = g.name, count = #g.models })
+	for _, m in g.models do
+		table.insert(items, {
+			id = m.id,
+			label = m.path, -- "anthropic/claude-opus": dim dir, bold hits
+			mono = true,
+			icon = "model",
+			hits = { { m.hit, m.hit + #state.query } }, -- UTF-16 offsets
+			facts = { ctx = m.context, price = m.price }, -- 200000, "$15"
+			disabled = m.offline and (m.runtime .. " is not running") or nil,
+		})
+		table.insert(order, m.id)
+	end
 end
 return {
-	main = ui.col({ ui.text("…") }),
+	main = ui.col({ ui.text("Choose the model for this session.") }),
 	layer = ui.col({
 		ui.node("picker", {
 			key = "models",
@@ -556,6 +595,12 @@ return {
 -- ev.ev == "activate" -> use ev.item
 -- ev.ev == "action" and ev.act == "close" -> hide the picker
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-lists-picker.light.png" srcset="../figures/elements-lists-picker.light.png 2x" alt="An md picker sheet over a dimmed, blurred block: head with the Model title and the query cl, an Anthropic group header carrying the Context and $/M column heads, three model rows with the sonnet row selected and opus checked as current, a Local group with a dimmed disabled row, and a Cancel esc and primary Use action bar">
+<img class="tn-dark" src="../figures/elements-lists-picker.dark.png" srcset="../figures/elements-lists-picker.dark.png 2x" alt="An md picker sheet over a dimmed, blurred block: head with the Model title and the query cl, an Anthropic group header carrying the Context and $/M column heads, three model rows with the sonnet row selected and opus checked as current, a Local group with a dimmed disabled row, and a Cancel esc and primary Use action bar">
+<figcaption>An <code>md</code> sheet in the <code>layer</code> region. At this width (under 640px) the count is hidden.</figcaption>
+</figure>
 
 ## Related pages
 

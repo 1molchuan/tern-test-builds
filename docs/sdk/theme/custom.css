@@ -782,6 +782,35 @@ mark {
 	border-radius: 12px;
 }
 
+/* Figures: Tern's own renders of a view (`just tern-sdk-figures`, sources in
+   `docs/sdk/figures`), one 2x PNG per theme; the page's theme shows its own:
+   <figure class="tn-figure">
+   <img class="tn-light" src="../figures/x.light.png" srcset="../figures/x.light.png 2x" alt="…">
+   <img class="tn-dark" src="../figures/x.dark.png" srcset="../figures/x.dark.png 2x" alt="…">
+   <figcaption>…</figcaption>
+   </figure> */
+.tn-figure {
+	margin: 1.5em 0;
+}
+
+.tn-figure img {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	box-shadow: 0 0 0 1px var(--tn-line-2);
+}
+
+html:not(.light, .rust) .tn-figure .tn-light,
+html:is(.light, .rust) .tn-figure .tn-dark {
+	display: none;
+}
+
+.tn-figure figcaption {
+	margin-top: 0.7em;
+	color: var(--tn-ink-3);
+	font-size: 0.88em;
+}
+
 hr {
 	height: 1px;
 	margin: 3em 0;

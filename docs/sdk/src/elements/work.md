@@ -1,4 +1,4 @@
-# Work: tool, agent, checklist, block, prefs
+# Tool, Agent and Task Kinds
 
 These five kinds draw work in progress and settings as live data. They were
 designed for two programs: omp (the coding agent) draws its tool calls, subagents,
@@ -43,12 +43,16 @@ verb, the `target`, `meta` facts, badges, a flexible gap, a `note`, an `exit N` 
 a timer, a status glyph, a chevron and hover action buttons. The body holds the
 children in order. Whenever a visible child's kind differs from the visible child
 before it (code, then output, then a table), the child gets `.sf-tool-hr` and the
-sheet draws a hairline above it. Nested `card` and `tool` children lose their ring
-and draw as borderless sections, so a step never shows a frame inside a frame.
+sheet draws a hairline above it. Nothing in the body draws a second frame: nested
+`card` and `tool` children lose their ring and tint and draw as borderless
+sections (a nested card also hides its head chips), and `code` and `diff` children
+lose their background and frame (a code block also hides its head), so a step
+never shows a frame inside a frame.
 
 **Frame.** `frame: "card"` (the default) draws one ring with a faint tint while
-`running`/`pending` and a red tint on `error`. `frame: "inline"` drops the ring:
-a head line plus the body.
+`running`/`pending` and a red tint on `error`. `frame: "inline"` drops the ring,
+the tint and the status bar: a head line plus the body, indented behind a
+hairline.
 
 **Status.** `status` is one of `pending`, `running`, `done`, `error`,
 `cancelled`; anything else reads as `pending`. `running` shows a spinning ring as the
@@ -56,9 +60,37 @@ glyph and a steady left bar; `error` shows an x-circle and a red bar; `cancelled
 slashed circle; `done` and `pending` no glyph.
 
 **Timer.** While `running` or `pending`, `age` (ms already elapsed when sent)
-starts a live timer that counts up from the node's own clock. Otherwise the timer
+starts a live timer: it counts up from `age` plus the time since `age` last
+arrived, so a patch that leaves `age` alone does not reset it. Otherwise the timer
 shows `took`, else `age`, frozen. A frozen time under one second gets `.fast`
-(quiet; it shows on head hover). No `age`/`took`: no timer.
+(hidden until the head is hovered). No `age`/`took`: no timer.
+
+```lua
+local ui = tern.ui
+
+ui.node("col", { gap = "sm" }, {
+	ui.node("tool", { name = "bash", title = "Deploy", status = "pending",
+		target = "kubectl apply -f k8s/web.yaml", targetKind = "command",
+		badges = { { text = "prod", tone = "info" } } }),
+	ui.node("tool", { name = "bash", title = "Build", status = "running", age = 4200,
+		target = "cargo build --release 2>&1 | tee build.log", targetKind = "command" }, {
+		ui.node("ansi", { text = "Compiling stencil-css v0.1.0\n…" }),
+	}),
+	ui.node("tool", { name = "edit", title = "Edit", status = "done", took = 640,
+		target = "src/deploy/plan.rs:13-36", targetKind = "path", meta = { "+8 −1" } }),
+	ui.node("tool", { name = "bash", title = "Test", status = "error", took = 3100,
+		exit = 101, note = "2 failed",
+		target = "cargo test -p deploy", targetKind = "command" }, {
+		ui.node("ansi", { text = "test plan::rollback ... \27[31mFAILED\27[0m\n…" }),
+	}),
+})
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-work-tool.light.png" srcset="../figures/elements-work-tool.light.png 2x" alt="Four tool steps: a pending Deploy with a prod badge, a running Build with a spinner, a live timer and its output, a done Edit of a path with a +8 −1 diff stat, and a failed Test with a red tint and bar, a 2 failed note, an exit 101 chip and an x-circle">
+<img class="tn-dark" src="../figures/elements-work-tool.dark.png" srcset="../figures/elements-work-tool.dark.png 2x" alt="Four tool steps: a pending Deploy with a prod badge, a running Build with a spinner, a live timer and its output, a done Edit of a path with a +8 −1 diff stat, and a failed Test with a red tint and bar, a 2 failed note, an exit 101 chip and an x-circle">
+<figcaption>Pending, running, done and error. The Edit's 640 ms is under a second, so its timer waits for a hover.</figcaption>
+</figure>
 
 **Target.** `targetKind` decides how a string `target` is drawn:
 
@@ -87,9 +119,36 @@ prop later resets the remembered state to it. While collapsed:
   fade, with "`K earlier lines · Show all ⌃O`" (the tail wins when both are given);
 - with no preview the body hides.
 
-The clamp only applies when the body is taller than the preview. The Show all
-button flips the tool open. The `⌃O` keycap is a label only: keys reach your block's
-`key` handler, not the tool.
+Lines are drawn lines (a wrapped line counts as many), measured from the body's
+height. The clamp only applies when the body is taller than the preview. The
+Show all button sits below the clamped body for `lines` and between the head and
+the body for `tail`; it flips the tool open. The `⌃O` keycap is a label only: keys
+reach your block's `key` handler, not the tool.
+
+```lua
+ui.node("tool", {
+	name = "bash", title = "Deploy", status = "done", took = 12400,
+	target = "kubectl rollout status deploy/web", targetKind = "command",
+	collapsible = true, collapsed = true, preview = { tail = 3 },
+	tools = { { id = "copy", label = "Copy" }, { id = "rerun", label = "Rerun" } },
+}, {
+	ui.node("ansi", { text = rollout_log }), -- six lines
+})
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-work-tool-preview.light.png" srcset="../figures/elements-work-tool-preview.light.png 2x" alt="A collapsed tool with a tail preview: the head, a '3 earlier lines · Show all ⌃O' button, then the last three output lines under a top fade">
+<img class="tn-dark" src="../figures/elements-work-tool-preview.dark.png" srcset="../figures/elements-work-tool-preview.dark.png 2x" alt="A collapsed tool with a tail preview: the head, a '3 earlier lines · Show all ⌃O' button, then the last three output lines under a top fade">
+<figcaption>Collapsed with <code>preview = { tail = 3 }</code>. The chevron and the Copy and Rerun buttons show on hover.</figcaption>
+</figure>
+
+**Fold.** With Tern's *Fold tool calls* setting on (off by default), two or more
+consecutive work blocks among `main`'s children (`tool` nodes, and omp's tool cards
+and thinking-only messages) go under one `div.sf-work-head` disclosure reading
+"Worked for 12.3s · Deploy ×2 · Test": the summed `took`, then each `title` (else
+`name`) with its count. A run that another block follows starts folded; a run
+still growing at the end of `main` starts open. The blocks of a run get `.sf-work`,
+folded ones `.sf-folded`. Nested tools never fold.
 
 **Actions.** `tools` lists buttons shown in the head on hover or keyboard focus:
 `{ id, label, keys? }`, where `keys` is a list of key names drawn as keycaps inside
@@ -232,8 +291,11 @@ pool: CI runners, crawlers, sync workers.
 | `stats.done` | `.done`: a small ring and `N%` (0–1, rounded), only while `running` |
 | `stats.context` | `.sf-agent-meter`: a bar of the fraction (0–1, or a percent above 1), `.warn` at 75%, `.bad` at 90%; tooltip and label `contextLabel` or `N% context` |
 | `stats.tokens` | `.tok`: compact count (`12K`, `1.2M`), only when `context` is absent |
-| `stats.cost` | `.cost`: `$0.42`, or `<$0.01` |
+| `stats.cost` | `.cost`: `$0.42`, or `<$0.01` (when above 0) |
 | `stats.age` / `stats.took` | `.time`: live timer from `age` while `running`/`pending`; otherwise frozen `took` (else `age`) |
+
+Unlike a `tool`'s `age`, `stats.age`, `tool.age` and `retry.age` restart from the
+value sent each time the node's props change: send them fresh with every update.
 
 **Line 2.** With `retry` set it shows `↻ retry A/M in <countdown>` (counting down
 `delay - age` ms), with `error` as tooltip. Otherwise, while `running` with `tool`
@@ -247,6 +309,30 @@ Enter, Space; ⌘-click doesn't flip), the state is local and keyed by `key` or 
 
 **Depth.** `depth` (0–6) sets `--sf-depth` on the node; the sheet indents the row
 by `depth × 22px`, for a tree of workers drawn as siblings.
+
+```lua
+ui.node("col", { gap = "xs" }, {
+	ui.node("agent", { name = "runner-3", agent = "linux", task = "Build and test main",
+		status = "running", model = "anthropic/opus", thinking = "thinkingHigh",
+		stats = { tools = 14, done = 0.4, context = 0.78, cost = 0.42, age = 72000 },
+		tool = { name = "bash", intent = "Running the test suite", age = 8000 } }),
+	ui.node("agent", { name = "runner-4", agent = "linux", task = "Lint the workspace",
+		status = "done", stats = { tools = 6, tokens = 19400, cost = 0.08, took = 41000 } }),
+	ui.node("agent", { name = "runner-5", agent = "macos", task = "Sign the app bundle",
+		status = "failed", badges = { { text = "flaky", tone = "warning" } },
+		stats = { tools = 3, took = 12000 } }),
+	ui.node("agent", { name = "crawler-1", task = "Fetch the changelog", status = "running",
+		depth = 1, stats = { requests = 2, age = 5000 },
+		retry = { attempt = 2, max = 5, delay = 30000, age = 12000, error = "429 Too Many Requests" } }),
+	ui.node("agent", { name = "runner-6", task = "Waiting for a slot", status = "idle" }),
+})
+```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-work-agent.light.png" srcset="../figures/elements-work-agent.light.png 2x" alt="Five agent rows: a running runner with a pulse, model chip, tool count, 40% ring, an amber context meter, cost and timer over a line naming the bash step it runs; a done runner with a check, tokens and cost; a failed runner with an x and a flaky badge; an indented crawler counting down a retry; an idle runner with a hollow ring">
+<img class="tn-dark" src="../figures/elements-work-agent.dark.png" srcset="../figures/elements-work-agent.dark.png 2x" alt="Five agent rows: a running runner with a pulse, model chip, tool count, 40% ring, an amber context meter, cost and timer over a line naming the bash step it runs; a done runner with a check, tokens and cost; a failed runner with an x and a flaky badge; an indented crawler counting down a retry; an idle runner with a hollow ring">
+<figcaption>The context meter turns amber at 75%. The model dot is gray here: this palette defines no <code>thinkingHigh</code>.</figcaption>
+</figure>
 
 **Build it:** `tern.ui.node("agent", { … }, { …content })`.
 
@@ -343,21 +429,22 @@ for its todo tool (`full`), the pill above its composer (`hud`) and an end-of-tu
 notice (`reminder`). In a plugin it fits a release checklist, a migration plan, any
 phased progress.
 
-**Items.** Each item has a `status`: `pending` (empty glyph), `active` (a pulsing
-dot, text emphasized), `done` (a check, text struck), `dropped` (a dash, struck,
-dim) or `blocked` (a warning triangle; its note in the warning color). Unknown
-statuses draw as `pending`. A phase's progress counts `done` and `dropped` items.
+**Items.** Each item has a `status`: `pending` (a hollow ring), `active` (a
+pulsing dot in a ring, text emphasized), `done` (a check, text struck), `dropped`
+(a dash, struck, dim) or `blocked` (a warning triangle; its note in the warning
+color). Unknown statuses draw as `pending`. A phase's progress counts `done` and
+`dropped` items.
 
 **`full`** (default). Each phase is a row with a progress ring, its title and
 `done/total`, then its items. A single phase without a title drops its row. A
 completed phase folds to its row; `collapsed` on the phase overrides that. A click
 (or Enter/Space) on a phase row folds or unfolds it locally, remembered per phase
-id while the node lives.
+id while the node lives. Phases without an `id` share one fold.
 
-**`hud`.** A pill button: the overall ring, the text of the first `active` item
-(else the first `pending`; else "All done" or "Todos") and `done/total`. A click
-opens or closes a popover (`.sf-ck-pop`) holding the `full` list, and sends
-`activate { id, item = "hud" }`.
+**`hud`.** A pill button at the right edge: the overall ring, the text of the
+first `active` item (else the first `pending`; else "All done" or "Todos") and
+`done/total`. A click opens or closes a popover (`.sf-ck-pop`) above the pill
+holding the `full` list, and sends `activate { id, item = "hud" }`.
 
 **`reminder`.** A header button: a warning icon, "`N todos still open`" (open
 means `pending`, `active` or `blocked`), the `note` and a chevron. A click discloses
@@ -436,20 +523,32 @@ active-dot motion stop under reduced motion and in still views.
 ```lua
 local ui = tern.ui
 
-ui.node("checklist", {
-	mode = "full",
-	phases = {
-		{ id = "build", title = "Build", items = {
-			{ id = "b1", text = "Compile", status = "done" },
-			{ id = "b2", text = "Test", status = "active" },
-		} },
-		{ id = "ship", title = "Ship", items = {
-			{ id = "s1", text = "Tag", status = "pending" },
-			{ id = "s2", text = "Publish", status = "blocked", note = "waiting on approval" },
-		} },
-	},
+local phases = {
+	{ id = "build", title = "Build", items = {
+		{ id = "b1", text = "Compile", status = "done" },
+		{ id = "b2", text = "Test", status = "done" },
+	} },
+	{ id = "ship", title = "Ship", items = {
+		{ id = "s1", text = "Write the changelog", status = "done" },
+		{ id = "s2", text = "Tag the release", status = "active" },
+		{ id = "s3", text = "Publish", status = "blocked", note = "waiting on approval" },
+		{ id = "s4", text = "Announce", status = "pending" },
+		{ id = "s5", text = "Update the old docs", status = "dropped" },
+	} },
+}
+
+ui.node("col", { gap = "md" }, {
+	ui.node("checklist", { mode = "full", phases = phases }),
+	ui.node("checklist", { mode = "hud", phases = phases }),
+	ui.node("checklist", { mode = "reminder", note = "reminder 1/3", phases = phases }),
 })
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-work-checklist.light.png" srcset="../figures/elements-work-checklist.light.png 2x" alt="The same todo list three ways: a full list with a folded, complete Build phase and an open Ship phase showing done, active, blocked, pending and dropped items; a HUD pill reading Tag the release 4/7; and a reminder line reading 3 todos still open, reminder 1/3">
+<img class="tn-dark" src="../figures/elements-work-checklist.dark.png" srcset="../figures/elements-work-checklist.dark.png 2x" alt="The same todo list three ways: a full list with a folded, complete Build phase and an open Ship phase showing done, active, blocked, pending and dropped items; a HUD pill reading Tag the release 4/7; and a reminder line reading 3 todos still open, reminder 1/3">
+<figcaption><code>full</code>, <code>hud</code> and <code>reminder</code> of the same phases. Build is complete, so it folds to its row.</figcaption>
+</figure>
 
 ## `block`
 
@@ -581,7 +680,7 @@ of rows. Each row has a `control` whose `k` is one of seven kinds.
 | `page` | string | `""` | Current page id: highlighted in the nav; the header shows `NN · Label` and the label. |
 | `lead` | string | none | A paragraph under the page title. |
 | `sections` | array of sections | `[]` | The document's sections (see below). |
-| `query` | string | `""` | Search text. Non-empty (trimmed): the document shows results, grouped by each section's `page` under a page heading, with the matching words of labels and hints in `<mark>`. |
+| `query` | string | `""` | Search text. Non-empty (trimmed): the document shows results, grouped by each section's `page` under a page heading, with the matching words of labels and hints in `<mark>`. Tern does not filter: you send only the matching sections, each with its `page`. |
 | `cursor` | integer | none | UTF-16 caret position in the search field; set while your search field has the keys. Without it the field shows the trimmed query, or "Search settings". |
 | `focus` | string | none | A row id or section id with the focus ring (`.focus`); the page scrolls it into view (sections to the top, rows to the nearest edge). |
 | `editing` | `{ row, option?, draft?, cursor? }` | none | The row you are editing with the keyboard (see Editing). |
@@ -599,7 +698,7 @@ A row:
 | `hint` | string | A line under the label. |
 | `warning` | string | A warning icon before the label and the text under it (`.warn`). |
 | `disabled` | string | A reason: shown under the label and as tooltip; the row dims (`.off`) and its controls do nothing. |
-| `changed` | boolean | An accent dot left of the label (tooltip "Changed from default: `defaultLabel`") and a Reset button before the control (not for `action` and `keys` rows, nor disabled ones). |
+| `changed` | boolean | An accent dot left of the label (tooltip "Changed from default: `defaultLabel`", or just "Changed from default") and a Reset button before the control (not for `action` and `keys` rows, nor disabled ones). |
 | `defaultLabel` | string | The default, named in the dot's tooltip. |
 | `control` | object | The control, by `k` (next table). |
 
@@ -636,7 +735,7 @@ submenu). Anything else goes after the sections in `.pf-extra`.
 
 | User does | Event |
 | --- | --- |
-| Clicks a nav row or a search result page heading | `action { act = "page", value = <page id> }` (not for a disabled page) |
+| Clicks a nav row or a search result page heading | `action { act = "page", value = <page id> }` (a disabled nav row sends nothing) |
 | Clicks Close (or the sheet's x) | `action { act = "close" }` |
 | Flips a switch, a segment, a menu option, a stepper, a chip, reorders, or presses Reset | `change { item = <row>, value }`: switch `bool`, choice `string`, number `number`, multi `string[]` in order, Reset `null` |
 | Clicks a popup button or a text field | `activate { item = <row> }` |
@@ -646,9 +745,9 @@ submenu). Anything else goes after the sections in `.pf-extra`.
 | Clicks a row off its control | `select { item = <row> }` |
 | Clicks the page while focus is in a field outside it | `focus` first, then the event above |
 
-The module doc also lists `esc` → `action { act = "close" }`; that comes from your
-own key handling: Escape reaches your `key` handler, not the page. All of these
-events reach a plugin block's `event`.
+The page has no Escape handling of its own: Escape reaches your `key` handler,
+where you close the page (or the open editor). All of these events reach a
+plugin block's `event`.
 
 **Styling:**
 
@@ -690,7 +789,7 @@ events reach a plugin block's `event`.
 | Page, rail, sheet | `.pf`, `.pf.rail`, `.pf.sheet` (kit classes, inner, may change) |
 | Nav | `.pf-nav`, `.pf-brand`, `.pf-close`, `.pf-search .q` (`.ph`, `.pf-caret`), `.pf-groups`, `.nav-group`, `.nav-head`, `.nav-row` (`.on`, `.off`), `.pf-changed` (inner, may change) |
 | Document | `.pf-scroll`, `.pf-doc` (`.arrive`), `.pf-head` (`.pf-found` for search), `.pf-eyebrow`, `.pf-title`, `.pf-lead`, `.pf-part`, `.pf-part-h`, `.pf-part-b`, `.pf-none` (inner, may change) |
-| Sections | `.pf-sec[data-sec='<id>']`, `.pf-sec-t`, `.pf-rows`, `.pf-preview`, `.pf-extra`, `.pf-editor.on` (inner, may change) |
+| Sections | `.pf-sec[data-sec='<id>']` (`.focus`), `.pf-sec-t`, `.pf-rows`, `.pf-preview`, `.pf-extra`, `.pf-editor.on` (inner, may change) |
 | Rows | `.pf-row[data-row='<id>']` with `.changed`, `.warn`, `.off`, `.editing`, `.stack` (multi), `.focus`, `.pf-key` (keys); `.pf-dot`, `.pf-lbl .t`, `.pf-lbl .h`, `.pf-warn`, `.pf-why`, `.pf-ctl`, `.pf-reset`, `mark` (inner, may change) |
 | Controls | `.pf-sw` (`.on`, `.sm`, `.knob`); `.pf-seg > button.on`; `.pf-pop`, `.pf-pick`, `.pf-menu` (`.still`), `.mi` (`.cur`, `.sel`, `.two`), `.pf-check`, `.pf-ml .t`, `.pf-ml .d`; `.pf-step`, `.pf-step .v`; `.pf-in` (`.mono`, `.editing`, `.v`, `.ph`, `.secret`); `.pf-chord .kbd`; `.pf-chips`, `.pf-chip` (`.on`, `.sel`); `.pf-order`, `.pf-oi` (`.on`, `.sel`, `.drag`), `.pf-grip`, `.pf-oi .n` (inner, may change) |
 
@@ -705,21 +804,34 @@ local ui = tern.ui
 local function settings(state)
 	return ui.node("prefs", {
 		title = "Deploy settings",
+		lead = "How and where your pushes deploy.",
 		pages = {
 			{ id = "general", label = "General", icon = "sliders" },
 			{ id = "targets", label = "Targets", icon = "server", changed = state.changed },
+			{ id = "keys", label = "Shortcuts", icon = "keyboard" },
 		},
 		page = state.page,
 		focus = state.focus,
 		editing = state.editing,
 		sections = {
 			{ id = "run", title = "Runs", rows = {
-				{ id = "auto", label = "Deploy on push", control = { k = "switch", on = state.auto } },
-				{ id = "env", label = "Environment", control = { k = "choice", value = state.env,
-					options = { { value = "dev", label = "Dev" }, { value = "prod", label = "Prod" } } } },
+				{ id = "auto", label = "Deploy on push", hint = "Every push to main starts a deploy.",
+					control = { k = "switch", on = state.auto } },
+				{ id = "env", label = "Environment", changed = state.env ~= "dev", defaultLabel = "Dev",
+					control = { k = "choice", value = state.env, options = {
+						{ value = "dev", label = "Dev" },
+						{ value = "staging", label = "Staging" },
+						{ value = "prod", label = "Prod" },
+					} } },
 				{ id = "jobs", label = "Parallel jobs", control = { k = "number", value = state.jobs, min = 1, max = 8 } },
 				{ id = "token", label = "API token", control = { k = "text", value = state.token, secret = true } },
-				{ id = "logs", label = "Clear logs", control = { k = "action", act = "clear-logs", label = "Clear" } },
+				{ id = "notify", label = "Notify", control = { k = "multi", values = state.notify, options = {
+					{ value = "slack", label = "Slack" },
+					{ value = "email", label = "Email" },
+					{ value = "pager", label = "Pager" },
+				} } },
+				{ id = "logs", label = "Clear logs", hint = "Deletes the logs of finished runs.",
+					control = { k = "action", act = "clear-logs", label = "Clear" } },
 			} },
 		},
 	})
@@ -730,6 +842,12 @@ end
 -- ev.ev == "action" and ev.act == "page"  -> state.page = ev.value
 -- ev.ev == "activate" and ev.item == "token" -> state.editing = { row = "token", draft = state.token, cursor = #state.token }
 ```
+
+<figure class="tn-figure">
+<img class="tn-light" src="../figures/elements-work-prefs.light.png" srcset="../figures/elements-work-prefs.light.png 2x" alt="A settings page 560 pixels wide: an icon rail with the brand mark and three page icons, the General page header with its lead, and a Runs card with a switch, a focused Environment row showing a changed dot, Reset and Dev/Staging/Prod segments, a stepper at 4, a hidden token field, Slack and Email chips on and Pager off, and a Clear button">
+<img class="tn-dark" src="../figures/elements-work-prefs.dark.png" srcset="../figures/elements-work-prefs.dark.png 2x" alt="A settings page 560 pixels wide: an icon rail with the brand mark and three page icons, the General page header with its lead, and a Runs card with a switch, a focused Environment row showing a changed dot, Reset and Dev/Staging/Prod segments, a stepper at 4, a hidden token field, Slack and Email chips on and Pager off, and a Clear button">
+<figcaption>With <code>page = "general"</code>, <code>focus = "env"</code>, <code>env = "prod"</code>, <code>changed = 2</code>. At 560px the nav is an icon rail; the figure caps the page's height, which otherwise fills its host.</figcaption>
+</figure>
 
 Text editing then happens in your `key` handler: update `editing.draft` and
 `editing.cursor` per key, commit on Enter, clear `editing` on Escape.

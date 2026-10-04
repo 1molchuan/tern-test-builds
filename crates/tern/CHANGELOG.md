@@ -18,7 +18,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added categorized slash menu with syntax labels and updated iconography
 - **Open in Tern for folders**: right-click a folder and pick Open in Tern for a tab there: in Finder's Services (Quick Actions) menu on macOS, in Explorer's context menu on a folder or inside one on Windows (Windows 11 keeps it under Show more options), and in your file manager's Open With list on Linux. Folders dropped on Tern's Dock icon open the same way. Your file manager stays the app that opens folders
 - An agent finishing its turn in the pane you're focused on no longer flashes the green ring; its glow just fades. The ring still closes around agents that finish while you look elsewhere
-- **Open Terminal Here on Linux**: Tern can now be your terminal in KDE's and Cinnamon's default-terminal settings, XFCE's preferred applications and `xdg-terminal-exec`, so Dolphin, Nemo and Thunar open it in the folder you right-clicked. `tern ~/project`, a file manager's folder and "Open in Tern" now always show that folder in a tab, also when Tern brings back your previous sessions, and a folder opened at launch no longer adds a second tab at home. `tern -e COMMAND` runs a command in a new tab, as desktops start a terminal for one
+- **Open Terminal Here on Linux**: pick Tern as your terminal in KDE's or Cinnamon's default applications, XFCE's preferred applications or `xdg-terminal-exec`, and Dolphin, Nemo and Thunar open it in the folder you right-clicked
+- `tern -e COMMAND` opens a tab running the command, as desktops start a terminal for one
 
 ### Changed
 
@@ -27,7 +28,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - Prevented unintended text injection into markdown blocks during drag-and-drop operations
+- ⏎ at the end of a list item with nested items under it, or of a paragraph in a quote or callout, no longer scrolls a rendered Markdown file far down with no caret; the caret lands on the new line
+- On Windows, Linux and Macs with Ctrl and ⌘ swapped, Ctrl+Shift+V pastes in file editors as it does in terminals, instead of switching a Markdown file to its source
 - omp's esc-esc rewind page on a long session opens at the turn it picks again, instead of at the top of the transcript
+- `tern ~/project`, Open in Tern and a file manager's folder now open a tab in that folder even when Tern brings back your previous sessions, and a folder opened as Tern starts no longer adds a second tab at home
 
 ## 0.4.4
 
