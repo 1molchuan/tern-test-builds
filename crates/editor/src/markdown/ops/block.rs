@@ -13,9 +13,8 @@ use stencil_markdown::{BlockKind, BlockSpan, CalloutKind, RunKind};
 use stencil_textbuf::{EditKind, Selection, Transaction};
 
 use super::{
-	Ctx, LocalEdit, Pending, blank_line, empty_lines, gap_after, gap_before, hollow_at,
-	hollow_stop, inline::Kind, is_gap, is_hollow, ix, line_end, line_start, next_line, replace,
-	trimmed,
+	Ctx, LocalEdit, Pending, blank_line, empty_lines, gap_after, gap_before, hollow_at, hollow_stop,
+	inline::Kind, is_gap, is_hollow, ix, line_end, line_start, next_line, replace, trimmed,
 };
 
 /// What a block can be turned into (block menu, slash menu).
@@ -407,22 +406,95 @@ fn empty_item(ctx: &Ctx, sel: Selection, item: u32) -> Option<Transaction> {
 /// item's marker line above the items it holds, or an empty line of a
 /// quote, callout or list item.
 fn empty_line_at(ctx: &Ctx, at: usize) -> Option<u32> {
-	empty_lines(ctx).into_iter().find_map(|(stop, owner)| (stop == at).then_some(owner))
+	empty_lines(ctx)
+		.into_iter()
+		.find_map(|(stop, owner)| (stop == at).then_some(owner))
 }
 
 /// Whether an empty line's stop ([`empty_lines`]) lies strictly between
 /// local `a` and `b`.
 fn empty_between(ctx: &Ctx, a: usize, b: usize) -> bool {
-	empty_lines(ctx).into_iter().any(|(stop, _)| a < stop && stop < b)
+	empty_lines(ctx)
+		.into_iter()
+		.any(|(stop, _)| a < stop && stop < b)
 }
 
-/// ⏎ on an empty line inside a list item or quote ([`empty_lines`]): its
-/// marker or prefix goes, ending the container there; the text after stays
-/// (a nested list under its item, or a quote again after a blank line).
+/// Whether `line` holds nothing but container syntax (`>` and whitespace).
+fn container_only(line: &str) -> bool {
+	line
+		.trim_matches(|c: char| c == '>' || c == ' ' || c == '\t')
+		.is_empty()
+}
+
+/// The end (before its line ending) of the last line before local `at`
+/// holding content, if any.
+fn prev_content_end(ctx: &Ctx, at: usize) -> Option<usize> {
+	let mut ls = line_start(ctx.src, at);
+	while ls > 0 {
+		let prev = line_start(ctx.src, ls - 1);
+		let le = line_end(ctx.src, prev);
+		if !container_only(&ctx.src[prev..le]) {
+			return Some(le);
+		}
+		ls = prev;
+	}
+	None
+}
+
+/// The start of the first line at or after local `at` holding content, if
+/// any.
+fn next_content_start(ctx: &Ctx, at: usize) -> Option<usize> {
+	let mut ls = at;
+	while ls < ctx.src.len() {
+		let le = line_end(ctx.src, ls);
+		if !container_only(&ctx.src[ls..le]) {
+			return Some(ls);
+		}
+		let next = next_line(ctx.src, ls);
+		if next <= ls {
+			break;
+		}
+		ls = next;
+	}
+	None
+}
+
+/// ⏎ on an empty line inside a list item, quote or callout
+/// ([`empty_lines`]): the line outdents out of `owner` into the enclosing
+/// container.
+///
+/// The run of container-only lines around it (from the previous content
+/// line to the next) becomes blank lines around an empty line at the
+/// enclosing level — a top-level gap ([`super::is_gap`]) outside, or an
+/// `empty_lines` stop of the enclosing item or quote. A list item's marker
+/// line outdents into the previous sibling item (its children go back under
+/// it, the empty line indented to that item's content).
 fn empty_line_split(ctx: &Ctx, sel: Selection, at: usize) -> Option<Transaction> {
-	empty_line_at(ctx, at)?;
+	let owner = empty_line_at(ctx, at)?;
 	let ls = line_start(ctx.src, at);
-	Some(tx(ctx, vec![(ls..at, String::new())], sel, ls, EditKind::Delete))
+	let eol = ctx.style.eol;
+	let prefix = empty_line_outdent(ctx, owner);
+	let prev = prev_content_end(ctx, ls).unwrap_or(ls);
+	let next = next_content_start(ctx, next_line(ctx.src, at)).unwrap_or(ctx.src.len());
+	let text = format!("{eol}{eol}{prefix}{eol}{eol}");
+	let caret = prev + 2 * eol.len() + prefix.len();
+	Some(tx(ctx, vec![(prev..next, text)], sel, caret, EditKind::Insert))
+}
+
+/// The prefix the empty line takes when it outdents out of `owner`: blank
+/// at the top level, the enclosing container's prefix inside one, or the
+/// content indent of a list item's marker line (which outdents into the
+/// previous sibling item).
+fn empty_line_outdent(ctx: &Ctx, owner: u32) -> String {
+	match ctx.block(owner).kind {
+		BlockKind::Quote | BlockKind::Callout => ctx.cont_prefix(owner),
+		BlockKind::ListItem { .. } => {
+			let first = (owner + 1..u32::try_from(ctx.map.blocks.len()).expect("blocks fit u32"))
+				.find(|&k| ctx.block(k).parent == owner);
+			first.map_or_else(String::new, |k| ctx.cont_prefix(k))
+		},
+		_ => String::new(),
+	}
 }
 
 /// ⌫ on an empty line inside a list item or quote ([`empty_lines`]): the
@@ -435,11 +507,15 @@ fn empty_line_backspace(ctx: &Ctx, sel: Selection, at: usize) -> Option<Transact
 }
 
 /// ⌦ on an empty line inside a list item or quote ([`empty_lines`]): the
-/// line goes, pulling the next line up.
+/// line goes, pulling the next line up; the caret lands on the next
+/// block's first stop, not inside the prefix it takes.
 fn empty_line_delete(ctx: &Ctx, sel: Selection, at: usize) -> Option<Transaction> {
 	empty_line_at(ctx, at)?;
 	let ls = line_start(ctx.src, at);
-	Some(tx(ctx, vec![(ls..next_line(ctx.src, ls), String::new())], sel, ls, EditKind::Delete))
+	let end = next_line(ctx.src, ls);
+	let to = super::nav::right(ctx, at, Unit::Char)?;
+	let caret = to.checked_sub(end - ls)?;
+	Some(tx(ctx, vec![(ls..end, String::new())], sel, caret, EditKind::Delete))
 }
 
 /// Whether a hollow block's stop lies strictly between local `a` and `b`.
@@ -635,7 +711,11 @@ pub fn delete_forward(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transacti
 	}
 	// An empty line between: it goes, never the text after it (which stays
 	// under its item or in its quote).
-	if let Some(stop) = empty_lines(ctx).into_iter().map(|(s, _)| s).find(|&s| a < s && s < to) {
+	if let Some(stop) = empty_lines(ctx)
+		.into_iter()
+		.map(|(s, _)| s)
+		.find(|&s| a < s && s < to)
+	{
 		return Some(tx(ctx, vec![(a..stop, String::new())], sel, a, EditKind::Delete));
 	}
 	let (edits, caret) = replace(ctx, sel.head..ctx.base + to, "", Pending::default(), false)?;

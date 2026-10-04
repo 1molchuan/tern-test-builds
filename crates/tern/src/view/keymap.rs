@@ -2161,10 +2161,10 @@ mod tests {
 		]);
 		// Ctrl+Shift+C copies where text is edited too, ahead of the SQLite
 		// and hex cell chords it also reaches.
-		assert!(get("ctrl+shift+c").starts_with(&[
-			Action::Run(Command::Copy),
-			Action::Edit(EditCommand::Copy)
-		]));
+		assert!(
+			get("ctrl+shift+c")
+				.starts_with(&[Action::Run(Command::Copy), Action::Edit(EditCommand::Copy)])
+		);
 		assert_eq!(get("ctrl+e"), [
 			Action::Run(Command::ToggleSource),
 			Action::Code(CodeChord::UseSelection),
@@ -2398,10 +2398,10 @@ mod tests {
 		let copy = [Action::Run(Command::Copy), Action::Edit(EditCommand::Copy)];
 		for keyboard in [Keyboard::Apple, Keyboard::Windows, Keyboard::Linux] {
 			let kitty = Keymap::on(keyboard, &preset(KeymapPreset::Kitty, DEFAULT_PREFIX), &[]).0;
-			let ghostty =
-				Keymap::on(keyboard, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX), &[]).0;
+			let ghostty = Keymap::on(keyboard, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX), &[]).0;
 			let get = |map: &Keymap, spelled: &str| {
-				map.get(&keybind_keys(keyboard, spelled).expect(spelled)).to_vec()
+				map.get(&keybind_keys(keyboard, spelled).expect(spelled))
+					.to_vec()
 			};
 			// kitty's `kitty_mod` (Ctrl+Shift) keys bind on every keyboard;
 			// the terminal's action runs first, the editor's where text is.

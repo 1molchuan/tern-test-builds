@@ -724,37 +724,39 @@ fn empty_lines_in_lists_and_quotes_take_their_keys() {
 	let del = |ctx: &Ctx, sel| block::delete_forward(ctx, sel, Unit::Char);
 	let split = block::split;
 	// ⏎ at the end of an item with children leaves an empty item taking
-	// them. On that empty line ⌫ undoes the split, ⏎ ends the item (a blank
-	// line; the children stay under the parent) and ⌦ pulls the next line
-	// up. None may eat the children.
+	// them. On that empty line ⌫ undoes the split, ⏎ outdents the line into
+	// the previous item (its children go back under it, the empty line a
+	// caret stop between its text and them) and ⌦ pulls the next line up
+	// with the caret on its first stop. None may eat the children.
 	assert_eq!(
 		run("- Parent item\n- ‸\n  - child 0\n  - child 1\n", bs),
 		"- Parent item‸\n  - child 0\n  - child 1\n"
 	);
 	assert_eq!(
 		run("- Parent item\n- ‸\n  - child 0\n  - child 1\n", split),
-		"- Parent item\n‸\n  - child 0\n  - child 1\n"
+		"- Parent item\n\n  ‸\n\n  - child 0\n  - child 1\n"
 	);
 	assert_eq!(
 		run("- Parent item\n- ‸\n  - child 0\n  - child 1\n", del),
-		"- Parent item\n‸  - child 0\n  - child 1\n"
+		"- Parent item\n  - ‸child 0\n  - child 1\n"
 	);
 	// ⌦ at the end of the line above goes through the empty line, not the
 	// children.
 	assert_eq!(run("- Parent item‸\n- \n  - child 0\n", del), "- Parent item‸\n  - child 0\n");
-	// A quote's empty line: ⌫ undoes the split, ⏎ ends the quote there (the
-	// text after stays a quote below), ⌦ pulls the next quote line up.
+	// A quote's empty line: ⌫ undoes the split, ⏎ ends the quote there (a
+	// top-level gap, the text after stays a quote below), ⌦ pulls the next
+	// quote line up.
 	assert_eq!(
 		run("> Quoted paragraph\n>\n> ‸\n>\n> quoted line 0\n", bs),
 		"> Quoted paragraph‸\n>\n> quoted line 0\n"
 	);
 	assert_eq!(
 		run("> Quoted paragraph\n>\n> ‸\n>\n> quoted line 0\n", split),
-		"> Quoted paragraph\n>\n‸\n>\n> quoted line 0\n"
+		"> Quoted paragraph\n\n‸\n\n> quoted line 0\n"
 	);
 	assert_eq!(
 		run("> Quoted paragraph\n>\n> ‸\n>\n> quoted line 0\n", del),
-		"> Quoted paragraph\n>\n‸>\n> quoted line 0\n"
+		"> Quoted paragraph\n>\n>\n> ‸quoted line 0\n"
 	);
 	assert_eq!(
 		run("> Quoted paragraph‸\n>\n> \n>\n> quoted line 0\n", del),
@@ -782,4 +784,6 @@ fn splitting_before_a_space_starts_at_the_text() {
 		s.lines().all(|l| !l.starts_with([' ', '\t'])) && !s.contains("    "),
 		"no leading spaces or code block: {s:?}"
 	);
+	// The empty line a quote ends with becomes a gap after it.
+	assert_eq!(run("> para\n>\n> ‸\n", split), "> para\n\n‸\n\n");
 }

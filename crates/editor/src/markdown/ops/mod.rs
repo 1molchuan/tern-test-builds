@@ -824,6 +824,25 @@ pub fn replace(
 		// A bare marker (`-`, `>`): its content starts after a space.
 		return Some((vec![(a..a, format!(" {text}"))], a + 1 + text.len()));
 	}
+	if a == b && is_gap(ctx, a) && !text.is_empty() {
+		// A gap becoming a paragraph needs a separator beside each
+		// neighbouring gap, otherwise that row disappears from the view.
+		let eol = ctx.style.eol;
+		let before = a
+			.checked_sub(eol.len())
+			.is_some_and(|p| is_gap(ctx, line_start(ctx.src, p)));
+		let after = is_gap(ctx, next_line(ctx.src, a));
+		let mut new = String::with_capacity(text.len() + 2 * eol.len());
+		if before {
+			new.push_str(eol);
+		}
+		new.push_str(&text);
+		let caret = a + new.len();
+		if after {
+			new.push_str(eol);
+		}
+		return Some((vec![(a..a, new)], caret));
+	}
 	if a == b && (l1.is_none() || (pending.is_empty() && !edge_space && in_text(ctx, a))) {
 		return Some((vec![(a..a, text.to_string())], a + text.len()));
 	}
@@ -858,6 +877,42 @@ pub fn replace(
 		m.pieces.drain(cut.clone());
 		let at = splice(ctx, &mut m, cut.start, &text, pending, typed);
 		let (edit, carets) = ctx.rewrite(&m, &[at]);
+		if text.is_empty()
+			&& m.pieces.is_empty()
+			&& ctx.block(l1).kind == BlockKind::Paragraph
+			&& ctx.block(l1).parent == BlockSpan::ROOT
+			&& line_start(ctx.src, a) == line_start(ctx.src, b)
+		{
+			// Removing the last text turns this paragraph into one gap.
+			// Its two separators must not turn into extra editable rows.
+			let start = line_start(ctx.src, a);
+			let end = line_end(ctx.src, a);
+			let prev = start
+				.checked_sub(ctx.style.eol.len())
+				.map(|p| line_start(ctx.src, p));
+			let next = next_line(ctx.src, end);
+			let before = prev.filter(|&p| {
+				blank_line(ctx.src, p)
+					&& (p == 0
+						|| p
+							.checked_sub(ctx.style.eol.len())
+							.is_some_and(|previous| blank_line(ctx.src, line_start(ctx.src, previous))))
+			});
+			let after = next < ctx.src.len()
+				&& blank_line(ctx.src, next)
+				&& blank_line(ctx.src, next_line(ctx.src, next));
+			let lo = before.unwrap_or(start);
+			let hi = if after { next_line(ctx.src, next) } else { end };
+			let new = if after {
+				ctx.style.eol.to_owned()
+			} else {
+				String::new()
+			};
+			let caret = ctx
+				.prev_leaf(l1)
+				.map_or(lo, |previous| ctx.last_stop(previous));
+			return Some((vec![(lo..hi, new)], caret));
+		}
 		if text.is_empty() && !keeps_drawing(ctx, l1, &edit, &m, false) {
 			// Deleting text made literal syntax live (`[a](b c)` losing ` c`
 			// becomes a link): escape it next to the cut.

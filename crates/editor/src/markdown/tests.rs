@@ -663,3 +663,146 @@ fn a_tall_list_at_the_viewport_top_holds_the_view_across_edits() {
 	}
 	assert!((y - y0).abs() < 1.0, "no accumulation over 5 edits");
 }
+
+#[test]
+fn a_second_key_on_a_split_empty_line_lands_on_a_stop() {
+	use super::ops::block::{Unit, backspace, delete_forward, split};
+	// The second key on the empty line a ⏎ left inside a list item or quote
+	// must keep the caret on a real stop (snapped, drawn and painted): ⏎
+	// outdents the line into the enclosing level (a blank separator between
+	// the parent item's text and its children, or a top-level gap between two
+	// quotes), ⌫ undoes the split and ⌦ pulls the next line up.
+	let cases = [
+		("Intro\n\n- Parent item\n  - child 0\n  - child 1\n\nOutro\n", "- Parent item", [
+			(
+				"enter",
+				"Intro\n\n- Parent item\n\n  \n\n  - child 0\n  - child 1\n\nOutro\n",
+				"Intro\n\n- Parent item\n\n  x\n\n  - child 0\n  - child 1\n\nOutro\n",
+			),
+			("backspace", "Intro\n\n- Parent item\n  - child 0\n  - child 1\n\nOutro\n", ""),
+			("delete", "Intro\n\n- Parent item\n  - child 0\n  - child 1\n\nOutro\n", ""),
+		]),
+		("Intro\n\n> Quoted paragraph\n>\n> quoted line 0\n\nOutro\n", "> Quoted paragraph", [
+			(
+				"enter",
+				"Intro\n\n> Quoted paragraph\n\n\n\n> quoted line 0\n\nOutro\n",
+				"Intro\n\n> Quoted paragraph\n\nx\n\n> quoted line 0\n\nOutro\n",
+			),
+			("backspace", "Intro\n\n> Quoted paragraph\n>\n> quoted line 0\n\nOutro\n", ""),
+			("delete", "Intro\n\n> Quoted paragraph\n>\n>\n> quoted line 0\n\nOutro\n", ""),
+		]),
+	];
+	for (text, end, keys) in cases {
+		for (key, want, typed) in keys {
+			let mut app = app(text);
+			frame(&mut app, 0.0);
+			let ed = app.ed.as_mut().expect("mounted");
+			let at = text.find(end).expect("the block") + end.len();
+			ed.sel = Selection::caret(at);
+			assert!(
+				matches!(ed.edit(&mut app.ui, &mut app.doc, split), Did::Edited(_)),
+				"{end:?}: the first ⏎ edits"
+			);
+			frame(&mut app, 16.0);
+			let ed = app.ed.as_mut().expect("mounted");
+			let did = match key {
+				"enter" => ed.edit(&mut app.ui, &mut app.doc, split),
+				"backspace" => ed.edit(&mut app.ui, &mut app.doc, |c, s| backspace(c, s, Unit::Char)),
+				_ => ed.edit(&mut app.ui, &mut app.doc, |c, s| delete_forward(c, s, Unit::Char)),
+			};
+			assert!(matches!(did, Did::Edited(_)), "{end:?} then {key}: edits");
+			frame(&mut app, 32.0);
+			let ed = app.ed.as_mut().expect("mounted");
+			let now = app.doc.text.text(0..app.doc.text.len()).into_owned();
+			assert_eq!(now, want, "{end:?} then {key}: source");
+			let head = ed.sel.head;
+			assert_eq!(ed.snap(head), head, "{end:?} then {key}: the caret is on a stop");
+			assert!(
+				ed.caret_rect(&mut app.ui, head).is_some(),
+				"{end:?} then {key}: the caret is drawn"
+			);
+			let col = app.ui.rect(ed.col);
+			assert!(
+				ed.overlay
+					.borrow()
+					.caret
+					.is_some_and(|c| c.y + col.y >= 0.0),
+				"{end:?} then {key}: the caret is painted"
+			);
+			if typed.is_empty() {
+				continue;
+			}
+			// Typing goes on that line.
+			let did = ed.type_text(&mut app.ui, &mut app.doc, "x");
+			assert!(matches!(did, Did::Edited(_)), "{end:?} then {key}: typing edits");
+			frame(&mut app, 48.0);
+			let ed = app.ed.as_mut().expect("mounted");
+			let now = app.doc.text.text(0..app.doc.text.len()).into_owned();
+			assert_eq!(now, typed, "{end:?} then {key}: the typed text is on the new line");
+			let head = ed.sel.head;
+			assert_eq!(ed.snap(head), head, "{end:?} then {key}: the typed caret is on a stop");
+		}
+	}
+}
+
+#[test]
+fn deleting_a_paragraph_and_typing_in_gaps_keeps_their_visual_order() {
+	use super::ops::block::{Unit, backspace};
+
+	let text = "## Todo\n\n- [ ] Need some onboarding\n- [ ] why is md block giving me native \
+	            menu\n\n\nh\n\n\n\n## Done\n";
+	let mut app = app(text);
+	frame(&mut app, 0.0);
+	let ed = app.ed.as_mut().expect("mounted");
+	let h = text.find("\nh\n").expect("h") + 1;
+	let original = ed.caret_rect(&mut app.ui, h).expect("paragraph");
+	ed.sel = Selection::caret(h + 1);
+	let did = ed.edit(&mut app.ui, &mut app.doc, |c, s| backspace(c, s, Unit::Char));
+	assert!(matches!(did, Did::Edited(_)));
+	frame(&mut app, 16.0);
+
+	let ed = app.ed.as_mut().expect("mounted");
+	let src = app.doc.text.text(0..app.doc.text.len()).to_string();
+	let preceding_end = src.find("native menu").expect("preceding block") + "native menu".len();
+	assert_eq!(ed.sel.head, preceding_end, "deleting the last character returns to the block above");
+	let previous = ed
+		.caret_rect(&mut app.ui, ed.sel.head)
+		.expect("preceding block caret");
+	assert!(previous.y < original.y);
+	let start = src.find("\n\n\n").expect("gap run") + 2;
+	let stop_offsets: Vec<_> = (start..src.find("## Done").expect("heading"))
+		.filter(|&at| ed.snap(at) == at)
+		.collect();
+	assert_eq!(stop_offsets.len(), 2, "the empty paragraph and the gap below survive");
+	let col = app.ui.rect(ed.col);
+	let mut last_y = f32::NEG_INFINITY;
+	for at in stop_offsets {
+		let rect = ed.caret_rect(&mut app.ui, at).expect("gap rect");
+		assert!(rect.y > last_y, "source order matches visual order");
+		assert_eq!(
+			ed.offset_at(&mut app.ui, col.x + 60.0, rect.y + rect.h / 2.0),
+			Some(at),
+			"each empty row can be clicked"
+		);
+		last_y = rect.y;
+	}
+	ed.sel = Selection::caret(start);
+	let did = ed.type_text(&mut app.ui, &mut app.doc, "h");
+	assert!(matches!(did, Did::Edited(_)));
+	frame(&mut app, 32.0);
+	let ed = app.ed.as_mut().expect("mounted");
+	let typed = ed
+		.caret_rect(&mut app.ui, ed.sel.head)
+		.expect("typed paragraph");
+	assert!((typed.y - original.y).abs() < 2.0, "typing does not collapse the gap above");
+	let src = app.doc.text.text(0..app.doc.text.len()).to_string();
+	assert!(src.starts_with(text.split("\n\n\nh").next().expect("preceding blocks")));
+	assert!(src.ends_with("## Done\n"));
+	let gap = src
+		.find("h\n\n\n\n")
+		.expect("the following empty row remains")
+		+ 3;
+	assert_eq!(ed.snap(gap), gap);
+	let below = ed.caret_rect(&mut app.ui, gap).expect("following row");
+	assert!(below.y > typed.y);
+}

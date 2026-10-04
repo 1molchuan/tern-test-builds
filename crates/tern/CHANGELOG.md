@@ -27,6 +27,11 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Empty lines inside Markdown lists and quotes now accept Enter, Backspace and Delete, with the caret staying on an editable line; splitting before spaces no longer builds hidden indentation
+- Editing a tall Markdown list no longer shifts the view by a line per keystroke
+- Markdown blank rows stay in source order and can each be clicked; deleting a paragraph's last character returns to the preceding block instead of jumping toward the next heading
+- Editor mode tooltips show the current keyboard binding, including Ctrl+E on PC layouts and custom rebindings
+- Ghostty and kitty keymaps now copy and paste in text editors with their terminal copy/paste shortcuts
 - Prevented unintended text injection into markdown blocks during drag-and-drop operations
 - ⏎ at the end of a list item with nested items under it, or of a paragraph in a quote or callout, no longer scrolls a rendered Markdown file far down with no caret; the caret lands on the new line
 - On Windows, Linux and Macs with Ctrl and ⌘ swapped, Ctrl+Shift+V pastes in file editors as it does in terminals, instead of switching a Markdown file to its source

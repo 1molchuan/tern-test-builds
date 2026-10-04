@@ -369,24 +369,16 @@ impl MarkdownEditor {
 					ui.append_text(hint, "Type / for blocks");
 					ui.append(el, hint);
 				}
-				// After the last top-level block ending before it.
-				let after = blocks
+				// Before the first top-level block starting after it, so a
+				// run of gaps keeps its source order; else at the end.
+				let next = blocks
 					.iter()
 					.filter(|(_, b)| {
-						map.blocks[*b as usize].parent == BlockSpan::ROOT
-							&& (map.blocks[*b as usize].span.end as usize) < g
+						let s = &map.blocks[*b as usize];
+						s.parent == BlockSpan::ROOT && s.span.start as usize > g
 					})
-					.map(|(el, _)| *el)
-					.next_back();
-				let next = after
-					.and_then(|a| next_sibling(ui, section, a))
-					.or_else(|| {
-						if after.is_none() {
-							ui.children(section).first().copied()
-						} else {
-							None
-						}
-					});
+					.min_by_key(|(_, b)| map.blocks[*b as usize].span.start)
+					.and_then(|&(el, _)| child_under(ui, section, el));
 				ui.insert_before(section, el, next);
 				gaps.push((g, el));
 			}
@@ -656,9 +648,8 @@ impl MarkdownEditor {
 		if let Some((key, px)) = self.anchor
 			&& let Some(dom) = self.doms.get(&key)
 		{
-			let want_scroll = (f64::from(ui.offset_in(dom.section, self.root)[1])
-				+ px * self.zoom(ui))
-			.max(0.0) as f32;
+			let want_scroll = (f64::from(ui.offset_in(dom.section, self.root)[1]) + px * self.zoom(ui))
+				.max(0.0) as f32;
 			let now = ui.node(self.root).scroll;
 			if (now[1] - want_scroll).abs() > 0.5 {
 				ui.set_scroll(self.root, now[0], want_scroll);
@@ -1282,6 +1273,18 @@ fn next_sibling<A: 'static>(ui: &Ui<A>, parent: NodeId, node: NodeId) -> Option<
 	let kids = ui.children(parent);
 	let k = kids.iter().position(|&n| n == node)?;
 	kids.get(k + 1).copied()
+}
+
+/// The child of `parent` that is `node` or holds it.
+fn child_under<A: 'static>(ui: &Ui<A>, parent: NodeId, node: NodeId) -> Option<NodeId> {
+	let mut at = node;
+	loop {
+		let up = ui.parent(at)?;
+		if up == parent {
+			return Some(at);
+		}
+		at = up;
+	}
 }
 
 /// The line height of `el` (px).

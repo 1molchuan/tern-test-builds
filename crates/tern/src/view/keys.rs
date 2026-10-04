@@ -1145,8 +1145,7 @@ mod tests {
 				std::sync::Arc::new(|| {}),
 			);
 			let seg = find_class(&app.ui, view.root(), "mode-seg").expect("the mode control");
-			app
-				.ui
+			app.ui
 				.attr(seg, "title")
 				.and_then(|v| v.text())
 				.map(std::borrow::Cow::into_owned)
