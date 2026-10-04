@@ -19,7 +19,8 @@ Use the higher-level object tools when they fit:
 - `configure` reads every setting as flat dotted keys plus the theme catalog, or applies a whole typed settings patch; use `inspect object="settings"` first for names and current values.
 - `actions` searches and runs built-in and plugin palette actions by id or exact label.
 - `processes` lists this machine's live process snapshot or signals a PID (`terminate`, `kill`, `interrupt`, `hangup`, `stop`, `continue`). The first list can take a few seconds while the background sampler starts.
-- Start a task-manager, screen, board, agent or other block through `actions` (for example `new_task_manager_block`, `new_screen_block`, `new_board_block`, `new_agent_block`), then inspect it with `object="block"`.
+- Start a task-manager, screen, board or other block through `actions` (for example `new_task_manager_block`, `new_screen_block`, `new_board_block`), then inspect it with `object="block"`.
+- Start a coding agent (omp) with a task through Lua `cx.agents:start({prompt=…, cwd=…, how='split'})`, never by typing `omp` into a shell; prompt a running agent (the outline's `agent terminal`, an agent block or a shell running omp) with `cx.agents:ask(pane, text)`. Prompts you hand an agent make its block glow while it works on them.
 
 Examples:
 

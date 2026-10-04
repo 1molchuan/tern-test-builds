@@ -177,8 +177,11 @@ pub fn build(app: &mut Tern) {
 		app,
 		sec,
 		"Hide side tabs",
-		"Side tabs tuck into a strip at the window's edge and slide out while the pointer rests \
-		 there.",
+		&format!(
+			"Side tabs tuck into a strip at the window's edge and slide out while the pointer rests \
+			 there ({} hides or shows them).",
+			keymap::command_label(Command::Sidebar, "cmd+b")
+		),
 		|s| s.tabs_autohide,
 		|s, v| s.tabs_autohide = v,
 	);
@@ -300,12 +303,20 @@ fn cursor(app: &mut Tern) {
 		app,
 		sec,
 		"Shape",
-		"A shape picked here always shows. Auto keeps each place's own, a block in terminals and \
-		 a bar in editors, and lets programs change it: shells ask for a bar at the prompt, Vim \
-		 switches with its modes.",
+		"Auto keeps each place's own, a block in terminals and a bar in editors, and lets programs \
+		 change it: shells ask for a bar at the prompt, Vim switches with its modes.",
 		&shapes,
 		|s| s.cursor.shape,
 		|s, v| s.cursor.shape = v,
+	);
+	switch(
+		app,
+		sec,
+		"Programs change it",
+		"Shells and programs like Vim can switch the shape picked above too, and it comes back when \
+		 they let go. Off, it always shows.",
+		|s| s.cursor.programs,
+		|s, v| s.cursor.programs = v,
 	);
 	switch(
 		app,
@@ -350,7 +361,7 @@ fn cursor(app: &mut Tern) {
 		sec,
 		"Pulse",
 		"What the cursor sets off when a program changes its shape, from block to bar as Vim \
-		 switches modes (with Shape on Auto).",
+		 switches modes (with Shape on Auto, or programs allowed to change it).",
 		&pulses,
 		|s| s.cursor.pulse,
 		|s, v| s.cursor.pulse = v,

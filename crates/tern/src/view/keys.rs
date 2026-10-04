@@ -81,6 +81,7 @@
 //! | ⇧⌘I | needs-attention inbox (↑↓ select, ↵ go to the pane, ⌫ dismiss, ⌘⌫ clear all, Esc close) |
 //! | ⌃⌥↓ / ⌃⌥↑ | tab peek / Mission Control, or back (open: ←→↑↓ select, ↵ open, Esc close) |
 //! | ⇧⌘S | horizontal ↔ vertical tabs |
+//! | ⌘B (PCs: Ctrl+Alt+Shift+\\) | hide the vertical tab column to a strip at the window's edge, or show it again (`sidebar`; ⌘B is a new branch in a git block, bold in a Markdown view or a SQLite sheet) |
 //! | ⌃⇧⇥ | show the previous tab (the last one shown; again: back) |
 //! | ⇧⌘G | go to directory (a new tab there; ⌘↵ a split), or the newer find match while the find bar is open (in a code or hex view, its previous match) |
 //! | ⌥⌘P | insert a path at the cursor |
@@ -461,6 +462,8 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		// focused view's (the editor's undo).
 		Action::Run(Command::ReopenNote) => super::file::note_undo_pending(app),
 		Action::Run(Command::FocusAddress) => browser || file.is_some(),
+		// With tabs along the top ⌘B reaches the view or the program.
+		Action::Run(Command::Sidebar) => super::vtabs::vertical(app),
 		Action::Run(Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine) => {
 			file.is_some_and(Mode::is_text)
 		},

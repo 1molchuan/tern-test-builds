@@ -667,10 +667,10 @@ pub fn describe(app: &Tern, pane: &Pane) -> String {
 }
 
 /// What kind of block `pane` is, in words.
-const fn kind(pane: &Pane) -> &'static str {
+fn kind(pane: &Pane) -> &'static str {
 	match &pane.body {
 		Body::Program if pane.plugin.is_some() => "plugin block",
-		Body::Program if pane.command.is_some() => "agent terminal",
+		Body::Program if pane.is_agent() => "agent terminal",
 		Body::Program => "terminal",
 		Body::Browser(_) => "browser",
 		Body::File(_) => "file",
@@ -1007,6 +1007,12 @@ fn send_input(app: &mut Tern, args: &Value) -> Outcome {
 	}
 	if submit {
 		term.write(b"\r");
+	}
+	if submit
+		&& !text.trim().is_empty()
+		&& let Some(pane) = app.session.pane_mut(id)
+	{
+		pane.carly_prompted();
 	}
 	if wait.is_zero() {
 		return Answer::ok(format!("Typed into {label}.")).into();

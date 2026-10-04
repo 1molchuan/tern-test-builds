@@ -118,6 +118,9 @@ pub struct TabRow {
 	pub busy:  bool,
 	/// An unseen alert.
 	pub alert: Option<Alert>,
+	/// The alert's inbox entry number ([`Session::tab_alert_seq`]): a newer
+	/// one mounts the mark again, arriving ([`arrive`]).
+	pub seq:   Option<u64>,
 	/// Its Deck icon.
 	pub deck:  Deck,
 	/// How often another client changed it (each change flashes it).
@@ -216,6 +219,9 @@ pub struct Tabbar {
 	over:   bool,
 	/// The tabs show their numbers ([`show_numbers`]).
 	nums:   bool,
+	/// Inbox entries numbered below it have had their tab marks shown;
+	/// newer ones arrive with motion ([`arrive`], [`marks_shown`]).
+	marked: u64,
 }
 
 /// The current space's tabs' rows, in tab order; a plugin's
@@ -254,6 +260,7 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 				on: i == s.active,
 				busy: s.tab_busy(t),
 				alert: s.tab_alert(t),
+				seq: s.tab_alert_seq(t),
 				deck: Deck::of(s, t),
 				peer: s.peer_changes(t.id),
 			}
@@ -325,6 +332,30 @@ pub const fn bar(app: &Tern) -> NodeId {
 	app.tabbar.bar
 }
 
+/// The inbox entry number below which the tab lists have shown every
+/// alert's mark ([`arrive`]).
+pub const fn marked(app: &Tern) -> u64 {
+	app.tabbar.marked
+}
+
+/// Notes every alert so far as shown in the tab lists, once a render has
+/// mounted their marks: later renders show them at rest.
+pub fn marks_shown(app: &mut Tern) {
+	app.tabbar.marked = app.session.inbox.next();
+}
+
+/// Lets the alert mark [`meta`] put in `host` arrive with motion
+/// (`.arrive`, shell.css) when its inbox entry `seq` is newer than the
+/// marks the tab lists showed before ([`marked`]): once, so a list that
+/// mounts its rows again later shows it at rest.
+pub fn arrive(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, seq: Option<u64>, marked: u64) {
+	if seq.is_some_and(|seq| seq >= marked)
+		&& let Some(&mark) = ui.children(host).first()
+	{
+		ui.add_class(mark, "arrive");
+	}
+}
+
 /// Fills a tab's trailing meta: its alert, a live dot, else `hint`.
 pub fn meta(
 	ui: &mut stencil_ui::Ui<Tern>,
@@ -351,6 +382,9 @@ pub fn meta(
 		},
 		Some(Alert::Waiting) => {
 			ui!(ui, host => <span class="tn-alert waiting" title="Waiting for you"/>);
+		},
+		Some(Alert::AgentDone) => {
+			ui!(ui, host => <span class="tn-alert agent-done" title="Agent finished"><i:check/></span>);
 		},
 		None if busy => {
 			StatusDot::new(DotState::Live)
@@ -526,6 +560,8 @@ pub fn mount(app: &mut Tern) {
 		lines: s.lines,
 		size: s.size,
 		plugin: s.plugin,
+		// Alerts already there when the window opens show at rest.
+		marked: app.session.inbox.next(),
 		..Tabbar::default()
 	};
 	super::inbox::badge(app, r.inner, None);
@@ -767,7 +803,7 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 		if row != old {
 			let post = i > 0 && rows[i - 1].on;
 			let mut item = app.tabbar.items[i];
-			fill(&mut app.ui, &mut item, row, i, post, Some(old), false);
+			fill(&mut app.ui, &mut item, row, i, post, Some(old), false, app.tabbar.marked);
 			app.tabbar.items[i] = item;
 		}
 	}
@@ -838,6 +874,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 			None => app.ui.remove(node),
 		}
 	}
+	let marked = app.tabbar.marked;
 	let ui = &mut app.ui;
 	app.tabbar.items.clear();
 	for (i, row) in rows.iter().enumerate() {
@@ -863,7 +900,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		});
 		let mut item = Item { root: r.root, nm: r.nm, sub: r.sub, mk: r.mk, dk: None };
 		let old = before.and_then(|b| b.iter().find(|p| p.id == row.id));
-		fill(ui, &mut item, row, i, i > 0 && rows[i - 1].on, old, true);
+		fill(ui, &mut item, row, i, i > 0 && rows[i - 1].on, old, true, marked);
 		app.tabbar.items.push(item);
 	}
 	stencil_kit::focus::rove(&mut app.ui, host);
@@ -875,7 +912,8 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 /// Fills tab button `item` (the `i`th) with `row`; `post`: it follows the
 /// active tab; `old`: what the same tab showed before (its deck animates
 /// from that one's); `fresh`: the button was just mounted (else parts that
-/// match `old` stay as they are).
+/// match `old` stay as they are); `marked`: [`marked`], what lets a new
+/// alert's mark arrive.
 fn fill(
 	ui: &mut stencil_ui::Ui<Tern>,
 	item: &mut Item,
@@ -884,6 +922,7 @@ fn fill(
 	post: bool,
 	old: Option<&TabRow>,
 	fresh: bool,
+	marked: u64,
 ) {
 	let keys = hint(i);
 	let root = item.root;
@@ -919,8 +958,9 @@ fn fill(
 		ui.insert_before(root, dk, first);
 		item.dk = Some(dk);
 	}
-	if fresh || old.is_none_or(|o| o.alert != row.alert || o.busy != row.busy) {
+	if fresh || old.is_none_or(|o| o.alert != row.alert || o.seq != row.seq || o.busy != row.busy) {
 		meta(ui, item.mk, row.alert, row.busy, &keys);
+		arrive(ui, item.mk, row.seq, marked);
 	}
 }
 

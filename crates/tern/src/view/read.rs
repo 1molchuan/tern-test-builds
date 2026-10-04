@@ -79,11 +79,12 @@ pub fn info(app: &Tern, pane: &Pane) -> Value {
 	crate::plugins::PaneInput::of(&app.session, pane).info()
 }
 
-/// A block's stable read kind.
+/// A block's stable read kind: `agent` for every [`Pane::is_agent`], an
+/// agent block or a shell running omp.
 pub fn kind(pane: &Pane) -> &'static str {
 	match &pane.body {
 		Body::Program if pane.plugin.is_some() => "plugin",
-		Body::Program if pane.command.is_some() => "agent",
+		Body::Program if pane.is_agent() => "agent",
 		Body::Program => "terminal",
 		Body::Browser(_) => "browser",
 		Body::File(_) => "file",

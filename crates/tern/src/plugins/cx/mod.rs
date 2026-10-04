@@ -72,6 +72,19 @@ pub enum Caller {
 	},
 }
 
+impl Caller {
+	/// Whether it is Carly, whose prompts light an agent's edge glow
+	/// ([`Pane::carly_working`](crate::session::Pane::carly_working)); a
+	/// plugin's do not.
+	pub(crate) const fn is_carly(&self) -> bool {
+		match self {
+			Self::Plugin(_) => false,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Carly { .. } => true,
+		}
+	}
+}
+
 /// The session context passed to domain method registration.
 pub(super) struct SessionCx<'a> {
 	/// The scoped window.
@@ -267,14 +280,19 @@ impl UserData for Cx<'_> {
 		});
 		methods.add_method("run", |_, cx, (pane, text): (i64, String)| {
 			let mut app = borrow(&cx.app)?;
-			let pane = app_id(pane);
-
-			let term = app
+			let pane = app
 				.session
-				.pane_mut(pane)
-				.and_then(|p| p.term.as_mut())
+				.pane_mut(app_id(pane))
+				.ok_or_else(|| mlua::Error::runtime("no program runs in that pane"))?;
+			let term = pane
+				.term
+				.as_mut()
 				.ok_or_else(|| mlua::Error::runtime("no program runs in that pane"))?;
 			term.write(text.as_bytes());
+			// A line Carly submits to an agent is her prompt.
+			if cx.caller.is_carly() && text.ends_with('\r') && !text.trim().is_empty() {
+				pane.carly_prompted();
+			}
 			Ok(())
 		});
 		methods.add_method(

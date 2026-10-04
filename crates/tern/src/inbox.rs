@@ -3,13 +3,14 @@
 //!
 //! [`Session`](crate::session::Session) records an [`Entry`] whenever a
 //! pane out of sight rings the bell, finishes a long command, exits with a
-//! failure or asks for input (a program's OSC 9/777 notification: what
-//! agents send when they wait on you), and drops a pane's entries once the
-//! pane is seen or closed. Repeats coalesce: a pane has at most one entry
-//! per kind, moved to the top with a count, so a chatty program never
-//! floods the list. Order comes from a sequence number, never the clock, so
-//! headless runs are deterministic; the wall time is kept only to show
-//! "2m" beside live entries.
+//! failure, asks for input (a program's OSC 9/777 notification: what
+//! agents send when they wait on you) or is an agent that finished its
+//! turn, and drops a pane's entries once the pane is seen or closed.
+//! Repeats coalesce: a pane has at most one entry per kind, moved to the
+//! top with a count, so a chatty program never floods the list. Order comes
+//! from a sequence number, never the clock, so headless runs are
+//! deterministic; the wall time is kept only to show "2m" beside live
+//! entries.
 
 use std::time::Duration;
 
@@ -49,6 +50,8 @@ pub enum Kind {
 	Exited,
 	/// A program asked for input.
 	Waiting,
+	/// An agent finished its turn.
+	AgentDone,
 }
 
 impl Kind {
@@ -59,6 +62,7 @@ impl Kind {
 			Alert::Done(_) => Self::Done,
 			Alert::Exited(_) => Self::Exited,
 			Alert::Waiting => Self::Waiting,
+			Alert::AgentDone => Self::AgentDone,
 		}
 	}
 }
@@ -111,6 +115,12 @@ impl Inbox {
 	/// Whether nothing waits.
 	pub const fn is_empty(&self) -> bool {
 		self.entries.is_empty()
+	}
+
+	/// The number the next entry gets: every entry so far is numbered below
+	/// it.
+	pub const fn next(&self) -> u64 {
+		self.next
 	}
 
 	/// Records `alert` in pane `pane`: a repeat of the same kind there

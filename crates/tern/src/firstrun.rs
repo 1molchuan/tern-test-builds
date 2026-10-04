@@ -9,7 +9,11 @@
 //! `/Applications` (`~/Applications` when that isn't writable), puts an
 //! older Tern already there in the Trash (never anything else) and
 //! renames the copy into place as [`BUNDLE`]; a bundle that was in
-//! Downloads goes to the Trash after. [`open`] starts the moved copy.
+//! Downloads goes to the Trash after. [`open`] starts the moved copy. A
+//! packaged bundle that stays where it runs [`integrate`]s at each launch,
+//! off the UI thread: unless `tern` is on the login shell's `PATH`, it links
+//! itself as `tern` in the first of `~/.local/bin`, `~/bin`, `/usr/local/bin`
+//! and `/opt/homebrew/bin` on that `PATH` that takes the link.
 //!
 //! Linux: a packaged Tern (a baked commit) runs from wherever its tarball
 //! was extracted and [`integrate`]s itself at each launch, off the UI
@@ -29,10 +33,9 @@ use std::path::Path;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::path::PathBuf;
 #[cfg(target_os = "macos")]
-use std::{
-	fs, io,
-	process::{Command, Stdio},
-};
+use std::process::{Command, Stdio};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use std::{fs, io, os::unix::fs::symlink};
 
 /// The bundle's name in Applications.
 #[cfg(target_os = "macos")]
@@ -280,6 +283,101 @@ fn writable(dir: &Path) -> bool {
 	unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
+/// Links a packaged Tern (a baked commit) as `tern` on the login shell's
+/// `PATH` ([`command_line`]) on a worker thread, unless it runs from where
+/// [`Relocation::current`] would move it; failures are logged.
+#[cfg(target_os = "macos")]
+pub fn integrate() {
+	if crate::commit().is_none() {
+		return;
+	}
+	let Some(home) = stencil_platform::user::home() else {
+		return;
+	};
+	let Ok(exe) = std::env::current_exe().and_then(fs::canonicalize) else {
+		return;
+	};
+	if bundle_of(&exe).is_none_or(|bundle| origin(&bundle, &home, writable).is_some()) {
+		return;
+	}
+	let spawned = std::thread::Builder::new()
+		.name(String::from("tern-integrate"))
+		.spawn(move || {
+			let _span = tracing::debug_span!("shell_integration").entered();
+			command_line(&exe, &home);
+			tracing::info!("shell integration ended");
+		});
+	if let Err(error) = spawned {
+		tracing::warn!(error = %error, "cannot start shell integration");
+	}
+}
+
+/// The folders the command-line link may go in on macOS, in order of
+/// preference: the user's own, then the shared ones (Homebrew's on Intel,
+/// then on Apple silicon).
+#[cfg(target_os = "macos")]
+fn bin_dirs(home: &Path) -> [PathBuf; 4] {
+	[
+		home.join(".local/bin"),
+		home.join("bin"),
+		PathBuf::from("/usr/local/bin"),
+		PathBuf::from("/opt/homebrew/bin"),
+	]
+}
+
+/// Links `tern` to `exe` in the first of [`bin_dirs`] that takes it, as
+/// [`link_dirs`] orders them for the login shell's `PATH`
+/// ([`crate::login_env::shell_path`]); nothing when `tern` is on it already
+/// or the login shell doesn't answer.
+#[cfg(target_os = "macos")]
+fn command_line(exe: &Path, home: &Path) {
+	let dirs = bin_dirs(home);
+	// The link an earlier launch made: no login shell to ask.
+	if dirs
+		.iter()
+		.any(|dir| fs::read_link(dir.join("tern")).is_ok_and(|to| to == exe))
+	{
+		return;
+	}
+	let Some(dirs) = crate::login_env::shell_path().and_then(|path| link_dirs(path, &dirs)) else {
+		return;
+	};
+	for dir in &dirs {
+		let at = dir.join("tern");
+		match link(exe, &at) {
+			Ok(true) => {
+				tracing::info!(path = %at.display(), "command line linked");
+				return;
+			},
+			Ok(false) => {},
+			Err(error) => {
+				tracing::debug!(path = %at.display(), error = %error, "cannot link command line");
+			},
+		}
+	}
+	tracing::info!(candidates = dirs.len(), "no folder on PATH takes the command line");
+}
+
+/// The folders of `dirs` on `path` (a `PATH`) to link `tern` in: one with
+/// a dead link first (the link is replaced), the others in order. `None`
+/// when `tern` is on `path` already.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn link_dirs<'a>(path: &str, dirs: &'a [PathBuf]) -> Option<Vec<&'a Path>> {
+	let path: Vec<PathBuf> = std::env::split_paths(path)
+		.filter(|dir| dir.is_absolute())
+		.collect();
+	if path.iter().any(|dir| dir.join("tern").is_file()) {
+		return None;
+	}
+	let mut on: Vec<&Path> = dirs
+		.iter()
+		.filter(|dir| path.contains(dir))
+		.map(PathBuf::as_path)
+		.collect();
+	on.sort_by_key(|dir| link_action(&dir.join("tern")) != Link::Replace);
+	Some(on)
+}
+
 /// Integrates a packaged Tern (a baked commit) with the desktop on a worker
 /// thread; failures are logged.
 #[cfg(target_os = "linux")]
@@ -287,7 +385,7 @@ pub fn integrate() {
 	if crate::commit().is_none() {
 		return;
 	}
-	let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) else {
+	let Ok(exe) = std::env::current_exe().and_then(fs::canonicalize) else {
 		return;
 	};
 	let spawned = std::thread::Builder::new()
@@ -295,7 +393,12 @@ pub fn integrate() {
 		.spawn(move || {
 			let _span = tracing::debug_span!("desktop_integration").entered();
 			register(&exe);
-			link(&exe);
+			if let Some(home) = stencil_platform::user::home() {
+				let at = home.join(".local/bin/tern");
+				if let Err(error) = link(&exe, &at) {
+					tracing::warn!(path = %at.display(), error = %error, "cannot link desktop executable");
+				}
+			}
 			tracing::info!("desktop integration ended");
 		});
 	if let Err(error) = spawned {
@@ -339,7 +442,7 @@ fn register(exe: &Path) {
 	let entry = data
 		.join("applications")
 		.join(format!("{}.desktop", app.id));
-	let current = std::fs::read_to_string(&entry)
+	let current = fs::read_to_string(&entry)
 		.ok()
 		.and_then(|text| entry_exe(&text));
 	if current.as_deref() == Some(exe) {
@@ -351,33 +454,35 @@ fn register(exe: &Path) {
 	}
 }
 
-/// Links `~/.local/bin/tern` to `exe` as [`link_action`] says.
-#[cfg(target_os = "linux")]
-fn link(exe: &Path) {
-	let Some(home) = stencil_platform::user::home() else {
-		return;
+/// Links `at` to `exe` as [`link_action`] says, creating its folder;
+/// whether it made the link.
+///
+/// # Errors
+/// The folder can't be created or the link can't be made there.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn link(exe: &Path, at: &Path) -> io::Result<bool> {
+	let Some(bin) = at.parent() else {
+		return Ok(false);
 	};
-	let bin = home.join(".local/bin");
-	let link = bin.join("tern");
-	let result = match link_action(&link) {
-		Link::Keep => Ok(()),
+	match link_action(at) {
+		Link::Keep => return Ok(false),
 		Link::Create => {
-			std::fs::create_dir_all(&bin).and_then(|()| std::os::unix::fs::symlink(exe, &link))
+			fs::create_dir_all(bin)?;
+			symlink(exe, at)?;
 		},
 		Link::Replace => {
 			// A new link renamed over the dead one: never a moment without.
 			let staged = bin.join(format!(".tern.link-{}", std::process::id()));
-			let _ = std::fs::remove_file(&staged);
-			std::os::unix::fs::symlink(exe, &staged).and_then(|()| std::fs::rename(&staged, &link))
+			let _ = fs::remove_file(&staged);
+			symlink(exe, &staged)?;
+			fs::rename(&staged, at)?;
 		},
-	};
-	if let Err(error) = result {
-		tracing::warn!(path = %link.display(), error = %error, "cannot link desktop executable");
 	}
+	Ok(true)
 }
 
 /// What to do with the command-line link to the executable.
-#[cfg(any(target_os = "linux", all(test, unix)))]
+#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Link {
 	/// Nothing is there: link it.
@@ -389,7 +494,7 @@ enum Link {
 }
 
 /// What to do at `link`, where the command-line link goes.
-#[cfg(any(target_os = "linux", all(test, unix)))]
+#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
 fn link_action(link: &Path) -> Link {
 	match link.symlink_metadata() {
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Link::Create,
@@ -529,6 +634,40 @@ mod tests {
 		std::fs::remove_file(&link).expect("rm");
 		std::fs::write(&link, "a real file").expect("file");
 		assert_eq!(link_action(&link), Link::Keep);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn the_command_line_links_only_on_a_path_without_tern() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let dir = |name: &str| {
+			let dir = tmp.path().join(name);
+			std::fs::create_dir_all(&dir).expect("dir");
+			dir
+		};
+		let (local, off, brew, other) = (dir("local"), dir("off"), dir("brew"), dir("other"));
+		let dirs = [local.clone(), off.clone(), brew.clone()];
+		let path = format!("{}:{}:.", brew.display(), local.display());
+		let order = |path: &str| link_dirs(path, &dirs);
+		assert_eq!(
+			order(&path),
+			Some(vec![local.as_path(), brew.as_path()]),
+			"preference, not PATH, order"
+		);
+		std::os::unix::fs::symlink(tmp.path().join("gone/tern"), brew.join("tern")).expect("dead");
+		assert_eq!(
+			order(&path),
+			Some(vec![brew.as_path(), local.as_path()]),
+			"a dead link goes first"
+		);
+		std::fs::write(off.join("tern"), "tern").expect("off PATH");
+		assert_eq!(
+			order(&path),
+			Some(vec![brew.as_path(), local.as_path()]),
+			"off PATH runs nothing"
+		);
+		std::fs::write(other.join("tern"), "another tern").expect("on PATH");
+		assert_eq!(order(&format!("{path}:{}", other.display())), None, "tern runs already");
 	}
 
 	#[test]

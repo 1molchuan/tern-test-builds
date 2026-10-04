@@ -16,8 +16,8 @@
 //! the current session's tabs: horizontal keeps it, vertical swaps it for
 //! the grouped list in the same place and keeps the bar as the column's
 //! head, one row under the traffic lights (host, account, session button,
-//! `+`, Files, bell). The column can auto-hide to a strip at the edge
-//! (`super::sidebar`).
+//! `+`, Files, bell). The column can auto-hide to a strip at the edge, which
+//! ⌘B turns on and off (`super::sidebar`).
 //!
 //! The filter fuzzy-matches titles (kit `fuzzy`) and marks the hits with a
 //! tint, never a heavier weight, so matched text keeps its width. Groups
@@ -103,6 +103,8 @@ struct Row {
 	busy:  bool,
 	/// Unseen alert.
 	alert: Option<Alert>,
+	/// The alert's inbox entry number (`tabbar::arrive`).
+	seq:   Option<u64>,
 	/// Its deck.
 	deck:  Deck,
 	/// Its place among the current session's tabs (what its shortcut and
@@ -286,6 +288,7 @@ fn groups(s: &Session, query: &str) -> Vec<Group> {
 						on: current && i == s.active,
 						busy: s.tab_busy(tab),
 						alert: s.tab_alert(tab),
+						seq: s.tab_alert_seq(tab),
 						deck: Deck::of(s, tab),
 						nth: current.then_some(nth),
 					})
@@ -438,6 +441,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 				.map(|r| r.deck.clone())
 		})
 	};
+	let marked = tabbar::marked(app);
 	let ui = &mut app.ui;
 	ui.clear_children(list);
 	app.vtabs.rows.clear();
@@ -502,6 +506,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			mark_hits(ui, r.label, &row.title, &row.hits);
 			let keys = row.nth.map(hint).unwrap_or_default();
 			meta(ui, r.meta, row.alert, row.busy, &keys);
+			tabbar::arrive(ui, r.meta, row.seq, marked);
 			if let Some(nth) = row.nth {
 				number(ui, r.root, Some(r.meta), nth);
 			}

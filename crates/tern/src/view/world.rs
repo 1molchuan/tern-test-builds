@@ -942,7 +942,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		),
 		("layout rail|float|tiles|studio", "switch the window layout"),
 		(
-			"alert bell|done|exited|waiting ...",
+			"alert bell|done|exited|waiting|agent-done ...",
 			"a needs-attention entry on the focused pane (`alert` alone: its arguments)",
 		),
 		("inbox [go|clear|close]", "open the inbox, go to its selected entry, clear it or close it"),
@@ -1222,9 +1222,10 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if !headless {
 		session.attach_daemon();
 	}
-	// A packaged Linux Tern runs wherever its tarball was extracted; a
-	// packaged Windows Tern's updates skip the installer's registration.
-	#[cfg(any(target_os = "linux", windows))]
+	// A packaged macOS Tern links itself onto the shell's PATH; a packaged
+	// Linux Tern runs wherever its tarball was extracted; a packaged
+	// Windows Tern's updates skip the installer's registration.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if !headless {
 		crate::firstrun::integrate();
 	}
@@ -1338,6 +1339,7 @@ impl Tern {
 			Some(Alert::Done(status)) => json!({ "done": status }),
 			Some(Alert::Exited(status)) => json!({ "exited": status }),
 			Some(Alert::Waiting) => json!("waiting"),
+			Some(Alert::AgentDone) => json!("agent-done"),
 		};
 		let tabs: Vec<Value> = s
 			.tabs

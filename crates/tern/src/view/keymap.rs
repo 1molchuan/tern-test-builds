@@ -698,6 +698,17 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("cmd+s", "save"),
 	("apple:shift+cmd+s", "toggle_tab_orientation"),
 	("pc:ctrl+shift+\\", "toggle_tab_orientation"),
+	// ⌘B is a new branch in a git block and bold in a Markdown view or a
+	// SQLite sheet; elsewhere it hides or shows the vertical tab column
+	// (cmux's and VS Code's sidebar key). PCs leave Ctrl+B to the program
+	// and Ctrl+Shift+B opens a browser block: the column takes Ctrl+Alt+Shift
+	// beside its orientation's Ctrl+Shift+\.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("apple:cmd+b", "git.new_branch"),
+	("apple:cmd+b", "markdown.bold"),
+	("apple:cmd+b", "sqlite.browse.bold"),
+	("apple:cmd+b", "toggle_sidebar"),
+	("pc:ctrl+alt+shift+\\", "toggle_sidebar"),
 	("alt+shift+cmd+s", "save_as"),
 	("apple:cmd+e", "toggle_source"),
 	("pc:ctrl+shift+v", "toggle_source"),
@@ -708,9 +719,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	// Git keys, in a git block or the Files pane's Changes and Refs tabs.
 	// Undo, redo, back and forward take the PC's own keys there (Ctrl
 	// chords reach no program in a git block); back and forward are VS
-	// Code's, as ⌘[ ⌘] step through panes.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	("apple:cmd+b", "git.new_branch"),
+	// Code's, as ⌘[ ⌘] step through panes. ⌘B is above, with the sidebar.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("pc:ctrl+b", "git.new_branch"),
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -1827,6 +1836,15 @@ mod tests {
 			Action::Run(Command::Find),
 			Action::Code(CodeChord::Find(false)),
 			Action::Sqlite(SqliteChord::Browse(sqlite::browse::Key::Find)),
+		]);
+		// The views' own ⌘B first: the sidebar's applies wherever tabs are
+		// vertical.
+		assert_eq!(map.get(&keys("cmd+b")), [
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Action::Git(GitKey::NewBranch),
+			Action::Markdown(MarkdownChord::Bold),
+			Action::Sqlite(SqliteChord::Browse(sqlite::browse::Key::Bold)),
+			Action::Run(Command::Sidebar),
 		]);
 		assert_eq!(map.get(&keys("ctrl+a")), []);
 	}

@@ -92,6 +92,10 @@ const PATH_MARK: &str = "__tern_login_path__";
 #[cfg(unix)]
 static LOGIN: LazyLock<Vec<(String, String)>> = LazyLock::new(local);
 
+/// [`LOGIN`] with the `PATH` the login shell answered with ([`direct`]).
+#[cfg(unix)]
+static CAPTURED: OnceLock<Vec<(String, String)>> = OnceLock::new();
+
 /// A local user, from the password database.
 #[cfg(unix)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,6 +202,19 @@ pub fn pane(program: &str, args: &[&str]) -> Option<&'static [(String, String)]>
 	Some(if prompt { LOGIN.as_slice() } else { direct() })
 }
 
+/// The `PATH` an interactive login shell builds ([`login_path`]): where a
+/// pane's prompt finds programs. `None` while the login shell has not
+/// answered; asks and waits as [`direct`] does.
+#[cfg(unix)]
+pub fn shell_path() -> Option<&'static str> {
+	direct();
+	CAPTURED
+		.get()?
+		.iter()
+		.find(|(key, _)| key == "PATH")
+		.map(|(_, path)| path.as_str())
+}
+
 /// Has the login shell asked for its `PATH` ([`direct`]) in the background,
 /// so the first pane running a command need not wait for it. The daemon calls
 /// it as it starts.
@@ -225,8 +242,6 @@ pub fn warm() {
 /// `PATH` is kept for the life of the process.
 #[cfg(unix)]
 fn direct() -> &'static [(String, String)] {
-	/// [`LOGIN`] with the `PATH` the login shell answered with.
-	static CAPTURED: OnceLock<Vec<(String, String)>> = OnceLock::new();
 	/// Set once the first ask has been made, which the asks during it wait for.
 	static FIRST: OnceLock<()> = OnceLock::new();
 	/// Whether the login shell is being asked again in the background.

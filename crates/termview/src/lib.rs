@@ -341,8 +341,8 @@ pub struct Options {
 	/// Scrolls by pixels and eases discrete wheel steps, unless motion is
 	/// reduced. Precise trackpad and touch input follows the pointer.
 	pub smooth_scroll:  bool,
-	/// The cursor's shape (a set one whatever the program asks; else the
-	/// program's, else a block), blink, glide and effects.
+	/// The cursor's shape ([`CursorStyle::shape_for`] over the program's
+	/// request and a block), blink, glide and effects.
 	pub cursor:         CursorStyle,
 	/// The same for the composer's caret, a focused surface editor in the
 	/// dock ([`Grid::set_caret`]).
@@ -878,20 +878,10 @@ impl Grid {
 			self.metrics = None;
 		}
 		ui.toggle_class(self.root, "smooth-blink", options.cursor.smooth_blink);
-		self.restyled |= (options.cursor.shape, options.cursor.blink)
-			!= (self.options.cursor.shape, self.options.cursor.blink);
-		let shape = options.composer.shape;
-		for (class, on) in [
-			("caret-block", shape.is_some_and(CaretShape::covers)),
-			("caret-soft", shape == Some(CaretShape::Soft)),
-			("caret-bar", shape == Some(CaretShape::Bar)),
-			("caret-underline", shape == Some(CaretShape::Underline)),
-			("caret-steady", !options.composer.blink),
-			("caret-fade", options.composer.blink && options.composer.smooth_blink),
-		] {
-			ui.toggle_class(self.dock, class, on);
-		}
+		let (old, new) = (self.options.cursor, options.cursor);
+		self.restyled |= (old.shape, old.programs, old.blink) != (new.shape, new.programs, new.blink);
 		self.options = options;
+		self.style_composer(ui);
 		self.font_style(ui);
 	}
 
@@ -1168,6 +1158,7 @@ impl Grid {
 			ui.remove_class(old, "tv-gliding");
 		}
 		self.composer_at = caret;
+		self.style_composer(ui);
 		let style = self.options.composer;
 		let at = caret
 			.filter(|_| style.glide_ms > 0 || style.effects())
@@ -1190,6 +1181,32 @@ impl Grid {
 				}
 			},
 			_ => self.composer_fx.hide(),
+		}
+	}
+
+	/// Puts the composer caret's shape and blink classes on the dock
+	/// (`termview.css`): the picked shape, unless programs may switch it and
+	/// Vim's normal or visual mode has (the editor's `data-mode`), whose own
+	/// caret then shows.
+	fn style_composer<A: 'static>(&self, ui: &mut Ui<A>) {
+		let style = self.options.composer;
+		let moded = style.programs
+			&& self
+				.composer_at
+				.filter(|&c| ui.contains(c))
+				.and_then(|c| ui.closest(c, ".sf-editor"))
+				.and_then(|e| ui.attr(e, "data-mode")?.text().map(|m| m.into_owned()))
+				.is_some_and(|m| m == "normal" || m == "visual");
+		let shape = style.shape.filter(|_| !moded);
+		for (class, on) in [
+			("caret-block", shape.is_some_and(CaretShape::covers)),
+			("caret-soft", shape == Some(CaretShape::Soft)),
+			("caret-bar", shape == Some(CaretShape::Bar)),
+			("caret-underline", shape == Some(CaretShape::Underline)),
+			("caret-steady", !style.blink),
+			("caret-fade", style.blink && style.smooth_blink),
+		] {
+			ui.toggle_class(self.dock, class, on);
 		}
 	}
 
@@ -1585,17 +1602,16 @@ impl Grid {
 		self
 			.bars
 			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
-		// The host's shape when it sets one (shells' integration asks for a
-		// bar at every prompt), else the program's, else a block.
-		let shape = match self.options.cursor.shape {
-			Some(shape) => shape,
-			None if screen.cursor_shape_set() => match screen.cursor_shape() {
+		// What the program asks for (shells' integration: a bar at every
+		// prompt) against the host's pick.
+		let program = screen
+			.cursor_shape_set()
+			.then(|| match screen.cursor_shape() {
 				CursorShape::Block => CaretShape::Block,
 				CursorShape::Beam => CaretShape::Bar,
 				CursorShape::Underline => CaretShape::Underline,
-			},
-			None => CaretShape::Block,
-		};
+			});
+		let shape = self.options.cursor.shape_for(program, CaretShape::Block);
 		let caret = Caret { at, ch, cols: cols.max(1), shape, y: y.to_bits(), field };
 		let moved = self.caret.as_ref() != Some(&caret);
 		if moved {

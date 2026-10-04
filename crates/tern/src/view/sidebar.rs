@@ -15,6 +15,10 @@
 //! column's head, keep a slim drag band at the top (`#tn-band`) for the
 //! window's traffic lights while it hides. The slide is CSS (`tabs.css`), so
 //! reduced motion makes it instant.
+//!
+//! **Hide and show** ([`toggle`]: ⌘B, the palette's and the View menu's
+//! Hide/Show Sidebar): hiding turns auto-hide on and showing turns it off,
+//! so a hidden column still slides out from its strip, as Arc's does.
 
 use stencil_ui::{Event, EventKind, TimerId};
 
@@ -45,6 +49,9 @@ pub struct Sidebar {
 	/// The pending change of [`Self::peek`]: its timer and the value it
 	/// sets.
 	timer: Option<(TimerId, bool)>,
+	/// What the View menu's Hide/Show Sidebar item shows ([`hidden`]); the
+	/// menu bar rebuilds when it changes.
+	menu:  Option<bool>,
 }
 
 /// Mounts the tab list and the filter into `#sidebar`, and follows the
@@ -74,17 +81,43 @@ fn autohide(app: &Tern) -> bool {
 	vtabs::vertical(app) && app.session.settings.tabs_autohide
 }
 
-/// Whether the column comes out whatever the pointer does: focus is in it
-/// (or in rail's and studio's head), or ⌥'s tab numbers show.
-fn needed(app: &Tern) -> bool {
+/// Whether the column is hidden ([`toggle`]); `None` without one (tabs
+/// along the top: the View menu's Hide Sidebar is disabled).
+pub fn hidden(app: &Tern) -> Option<bool> {
+	vtabs::vertical(app).then_some(app.session.settings.tabs_autohide)
+}
+
+/// Hides the column to its strip, or shows it again, and saves it
+/// ([`Settings::tabs_autohide`](crate::settings::Settings)); nothing with
+/// tabs along the top. Hiding hands the keys from the column back to the
+/// focused block, as focus in it would hold it out ([`needed`]).
+pub fn toggle(app: &mut Tern) {
+	let Some(hidden) = hidden(app) else {
+		return;
+	};
+	app.session.settings.tabs_autohide = !hidden;
+	app.session.save_settings();
+	if !hidden && focus_in(app) {
+		super::stage::focus_grid(app);
+	}
+	sync(app);
+}
+
+/// Whether focus is in the column (or in rail's and studio's head).
+fn focus_in(app: &Tern) -> bool {
 	let head = matches!(app.session.settings.layout, Layout::Rail | Layout::Studio)
 		.then(|| super::tabbar::bar(app));
-	let focus_in = app.ui.focused().is_some_and(|node| {
+	app.ui.focused().is_some_and(|node| {
 		app.ui
 			.inclusive_ancestors(node)
 			.any(|n| n == app.regions.sidebar || Some(n) == head)
-	});
-	focus_in || super::tabbar::numbers(app)
+	})
+}
+
+/// Whether the column comes out whatever the pointer does: focus is in it
+/// ([`focus_in`]), or ⌥'s tab numbers show.
+fn needed(app: &Tern) -> bool {
+	focus_in(app) || super::tabbar::numbers(app)
 }
 
 /// Whether the column, once out, stays out when the pointer leaves: it is
@@ -132,8 +165,13 @@ fn settle(app: &mut Tern) {
 
 /// Applies auto-hide: `html.tabs-auto` while the column auto-hides, and
 /// `html.tn-vt-out` while it is out (the pointer brought it, or it is
-/// needed).
+/// needed); rebuilds the menu bar when its Sidebar item changes.
 pub fn sync(app: &mut Tern) {
+	let menu = hidden(app);
+	if app.sidebar.menu != menu {
+		app.sidebar.menu = menu;
+		app.bar.set_bar(super::window::menu_bar(app));
+	}
 	let auto = autohide(app);
 	if !auto {
 		app.sidebar.peek = false;

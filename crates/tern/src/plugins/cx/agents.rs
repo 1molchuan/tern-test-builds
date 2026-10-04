@@ -28,16 +28,6 @@ pub(super) struct AgentsCx<'a> {
 	pub(super) caller: Rc<Caller>,
 }
 
-/// Whether `caller` is Carly, whose prompts light the agent's edge glow
-/// ([`Pane::carly_working`]); a plugin's do not.
-const fn by_carly(caller: &Caller) -> bool {
-	match caller {
-		Caller::Plugin(_) => false,
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		Caller::Carly { .. } => true,
-	}
-}
-
 /// Which sessions an agent inspection includes.
 #[derive(Clone, Copy)]
 pub(crate) struct AgentScope {
@@ -290,7 +280,7 @@ fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
 		.pane(id)
 		.is_none_or(|pane| crate::view::read::kind(pane) != "agent")
 	{
-		return Err(mlua::Error::runtime("pane is not an agent block"));
+		return Err(mlua::Error::runtime("pane runs no agent"));
 	}
 	Ok(id)
 }
@@ -485,7 +475,7 @@ impl UserData for AgentsCx<'_> {
 			let mut app = borrow(&cx.app)?;
 			let id = resolve(&app, spec)?;
 			submit(&mut app, id, &text).map_err(mlua::Error::runtime)?;
-			if by_carly(&cx.caller) {
+			if cx.caller.is_carly() {
 				app.session.pane_mut(id).expect("resolved agent").carly_turn = true;
 			}
 			Ok(())
@@ -544,7 +534,7 @@ fn start_method<'a, M: UserDataMethods<AgentsCx<'a>>>(methods: &mut M) {
 		let pane = app.session.pane_mut(id).expect("new agent");
 		pane.agent_prompt = Some(prompt);
 		pane.agent_pending = true;
-		pane.carly_turn = by_carly(&cx.caller);
+		pane.carly_turn = cx.caller.is_carly();
 		poll(&mut app.session);
 		Ok(lua_id(id))
 	});
@@ -1149,5 +1139,48 @@ mod tests {
 		assert!(report(&mut app, b"\x1b]9;4;3\x07"), "Carly's prompt glows while it works");
 		assert!(!report(&mut app, b"\x1b]9;4;0\x07"));
 		assert!(!report(&mut app, b"\x1b]9;4;3\x07"), "the user's next turn stays plain");
+	}
+
+	#[test]
+	fn agents_take_in_omp_typed_into_a_shell_block_and_its_carly_prompts_glow() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.session.new_block(crate::settings::BlockKind::Shell);
+		let id = app.session.focus_id().expect("shell");
+		let shell = app.session.pane_mut(id).expect("shell");
+		assert!(shell.command.is_none());
+		// A title outlives the program that set it: it names no agent.
+		shell.title = String::from("omp");
+		shell.carly_prompted();
+		assert!(!shell.carly_turn, "typing into a shell is no agent's turn");
+		assert_eq!(crate::view::read::kind(shell), "terminal");
+		// omp started at the prompt says hello over the surface protocol.
+		fixture(&mut app.session, id);
+		assert_eq!(crate::view::read::kind(app.session.pane(id).expect("omp")), "agent");
+		let listed = inspect(&app, &Caps::default(), AgentScope { all_sessions: true });
+		assert!(
+			listed["rows"]
+				.as_array()
+				.expect("rows")
+				.iter()
+				.any(|row| row["pane"] == id)
+		);
+		let lua = mlua::Lua::new();
+		let carly = Caller::Carly { origin: stencil_carly::Origin::User, turn: 1 };
+		super::super::scoped(&lua, &mut app, &carly, |cx| {
+			lua.globals().set("cx", cx)?;
+			lua.globals().set("agent", lua_id(id))?;
+			lua.load("cx.agents:ask(agent, 'go')").exec()
+		})
+		.expect("Carly asks the shell's omp");
+		feed(&mut app.session, id, b"\x1b]9;4;3\x07");
+		app.session.poll();
+		assert!(app.session.pane(id).expect("omp").carly_working(), "it glows while it works");
+		feed(&mut app.session, id, b"\x1b]9;4;0\x07");
+		app.session.poll();
+		// Carly typing her next prompt (`send_input`, `cx:run`) is her turn too.
+		app.session.pane_mut(id).expect("omp").carly_prompted();
+		feed(&mut app.session, id, b"\x1b]9;4;3\x07");
+		app.session.poll();
+		assert!(app.session.pane(id).expect("omp").carly_working());
 	}
 }

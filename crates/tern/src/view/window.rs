@@ -28,6 +28,8 @@ use crate::{session::attach::MIN_WINDOW, settings};
 const SETTINGS_ITEM: &str = "settings";
 /// The app menu's Check for Updates… / Restart to Update item.
 const UPDATE_ITEM: &str = "update";
+/// The View menu's Hide/Show Sidebar item (⌘B).
+const SIDEBAR_ITEM: &str = "view.sidebar";
 /// The View menu's Files item (⌃⌘E).
 const FILES_ITEM: &str = "view.files";
 /// The View menu's Reveal Active File item.
@@ -106,10 +108,13 @@ fn backdrop(s: &settings::Settings) -> Backdrop {
 ///
 /// The platform's standard one with Check for Updates… (Restart to Update
 /// while a build is pending) and Settings… in the app menu. Items show
-/// their command's chord in the keymap. The View menu's Files item reads
-/// Hide Files, checked, while the pane shows; Ask Carly… follows it.
+/// their command's chord in the keymap. The View menu's Sidebar item reads
+/// Show Sidebar while the vertical tab column hides, and is disabled with
+/// tabs along the top; its Files item reads Hide Files, checked, while the
+/// pane shows; Ask Carly… follows them.
 pub fn menu_bar(app: &Tern) -> Option<Menu> {
 	let files = super::files::is_open(app);
+	let sidebar = super::sidebar::hidden(app);
 	cfg!(target_os = "macos").then(|| {
 		let settings =
 			with_keys(Action::new(SETTINGS_ITEM, Command::Preferences.label()), Command::Preferences);
@@ -137,6 +142,20 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 			.submenu(
 				"&View",
 				Menu::new()
+					.item(
+						with_keys(
+							Action::new(
+								SIDEBAR_ITEM,
+								if sidebar == Some(true) {
+									"Show Sidebar"
+								} else {
+									"Hide Sidebar"
+								},
+							),
+							Command::Sidebar,
+						)
+						.enabled(sidebar.is_some()),
+					)
 					.item(
 						with_keys(
 							Action::new(FILES_ITEM, super::files::toggle_label(files)),
@@ -326,6 +345,8 @@ impl Doc for Tern {
 			} else {
 				Command::CheckForUpdates.run(self);
 			}
+		} else if id == SIDEBAR_ITEM {
+			Command::Sidebar.run(self);
 		} else if id == FILES_ITEM {
 			Command::Files.run(self);
 		} else if id == REVEAL_ITEM {

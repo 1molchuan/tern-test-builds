@@ -202,10 +202,13 @@ impl Pulse {
 /// ([`CursorStyle::still`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CursorStyle {
-	/// Its shape, whatever programs ask for; `None` keeps the host's own (a
-	/// terminal's block, an editor's bar), which programs may change
-	/// (DECSCUSR, Vim modes).
+	/// Its shape; `None` keeps the host's own (a terminal's block, an
+	/// editor's bar). Which wins over what programs ask for:
+	/// [`CursorStyle::shape_for`].
 	pub shape:        Option<CaretShape>,
+	/// Programs may switch a picked [`Self::shape`] (DECSCUSR, Vim modes);
+	/// off, it always shows. The host's own shape they always may.
+	pub programs:     bool,
 	/// It blinks (in terminals, as programs ask); off, it holds steady.
 	pub blink:        bool,
 	/// The blink fades out and in instead of switching.
@@ -223,6 +226,7 @@ impl CursorStyle {
 	/// effects.
 	pub const PLAIN: Self = Self {
 		shape:        None,
+		programs:     true,
 		blink:        true,
 		smooth_blink: false,
 		glide_ms:     0,
@@ -239,6 +243,17 @@ impl CursorStyle {
 	/// Whether any effect draws.
 	pub const fn effects(self) -> bool {
 		!matches!((self.trail, self.pulse), (Trail::Off, Pulse::Off))
+	}
+
+	/// The shape to show where a program asks for `program` (`None`: it has
+	/// not, or took its request back) and the host's own is `own`: the
+	/// picked one unless programs may switch it, else the program's, else
+	/// the host's.
+	pub fn shape_for(self, program: Option<CaretShape>, own: CaretShape) -> CaretShape {
+		match self.shape {
+			Some(picked) if !self.programs => picked,
+			picked => program.or(picked).unwrap_or(own),
+		}
 	}
 }
 
@@ -938,6 +953,21 @@ mod tests {
 				.all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1),
 			"{ghosts:?}"
 		);
+	}
+
+	#[test]
+	fn a_picked_shape_yields_to_programs_only_when_allowed() {
+		let bar = Some(CaretShape::Bar);
+		let picked =
+			|programs| CursorStyle { shape: Some(CaretShape::Soft), programs, ..CursorStyle::PLAIN };
+		assert_eq!(picked(false).shape_for(bar, CaretShape::Block), CaretShape::Soft);
+		assert_eq!(picked(true).shape_for(bar, CaretShape::Block), CaretShape::Bar);
+		// A program taking its request back (DECSCUSR 0) returns to the pick.
+		assert_eq!(picked(true).shape_for(None, CaretShape::Block), CaretShape::Soft);
+		// Unpicked, programs always decide over the host's own.
+		let auto = CursorStyle { programs: false, ..CursorStyle::PLAIN };
+		assert_eq!(auto.shape_for(bar, CaretShape::Block), CaretShape::Bar);
+		assert_eq!(auto.shape_for(None, CaretShape::Block), CaretShape::Block);
 	}
 
 	#[test]

@@ -83,11 +83,13 @@ pub const MAX_CURSOR_GLIDE: u16 = 240;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CursorSettings {
-	/// Its shape, whatever programs ask for; `None` keeps each place's own
-	/// (terminals a block, editors a bar), which programs change: shells'
-	/// integration asks for a bar at the prompt (DECSCUSR), Vim's modes the
-	/// composer's.
+	/// Its shape; `None` keeps each place's own (terminals a block, editors
+	/// a bar), which programs always change: shells' integration asks for
+	/// a bar at the prompt (DECSCUSR), Vim's modes switch the composer's.
 	pub shape:        Option<CaretShape>,
+	/// Programs may switch a picked [`Self::shape`] too (back to it once
+	/// they let go); off, the default, it always shows.
+	pub programs:     bool,
 	/// It blinks (in terminals, as programs ask); off, it holds steady.
 	pub blink:        bool,
 	/// The blink fades out and back in instead of switching.
@@ -99,8 +101,8 @@ pub struct CursorSettings {
 	/// it has focus.
 	pub trail:        Trail,
 	/// What a change of its shape sets off (block ↔ bar, as Vim switches
-	/// modes; only programs change it, so with [`Self::shape`] unset), where
-	/// it has focus.
+	/// modes; only programs change it, so with [`Self::shape`] unset or
+	/// [`Self::programs`] on), where it has focus.
 	pub pulse:        Pulse,
 	/// The settings apply in terminal panes.
 	pub terminals:    bool,
@@ -114,6 +116,7 @@ impl Default for CursorSettings {
 	fn default() -> Self {
 		Self {
 			shape:        None,
+			programs:     false,
 			blink:        true,
 			smooth_blink: false,
 			glide:        0,
@@ -135,6 +138,7 @@ impl CursorSettings {
 		}
 		CursorStyle {
 			shape:        self.shape,
+			programs:     self.programs,
 			blink:        self.blink,
 			smooth_blink: self.smooth_blink,
 			glide_ms:     self.glide,

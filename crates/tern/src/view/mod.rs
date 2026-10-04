@@ -556,6 +556,8 @@ impl Tern {
 		find::sync(self);
 		palette::sync(self);
 		inbox::sync(self);
+		// The tab lists mounted new alerts' marks arriving: from here they rest.
+		tabbar::marks_shown(self);
 		complete::sync(self);
 		gate::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
