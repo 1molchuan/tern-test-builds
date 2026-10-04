@@ -1,6 +1,6 @@
-//! `md` (spec §8.2): markdown in omp's dialect through kit's
-//! [`MarkdownView`], set in the terminal's mono face (prose stays mono:
-//! spec §19).
+//! `md` (`docs/sdk/src/elements/text.md`): markdown in omp's dialect through
+//! kit's [`MarkdownView`], set in the terminal's mono face unless a chat style
+//! sets prose in its own.
 //!
 //! Streaming: the source is split into top-level block chunks
 //! ([`stencil_markdown::chunks`]) and each chunk is its own [`MarkdownView`],

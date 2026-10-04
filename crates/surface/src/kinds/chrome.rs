@@ -1,5 +1,5 @@
-//! Chrome kinds (spec §8.6): the `status` strip with its `seg`ments, and
-//! `toast` notices.
+//! Chrome kinds (`docs/sdk/src/elements/chrome.md`): the `status` strip with
+//! its `seg`ments, and `toast` notices.
 //!
 //! **Status.** A 24px strip (kit status bar look: `--t3` labels, mono
 //! values, a hairline top and the page fill unless `transparent`). It owns

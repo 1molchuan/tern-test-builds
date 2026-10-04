@@ -1,4 +1,5 @@
-//! Text (spec §7): styled spans, their DOM and the fitting rules.
+//! Text (`docs/sdk/src/elements/text.md`): styled spans, their DOM and the
+//! fitting rules.
 //!
 //! The terminal owns truncation at the end, start or middle (path-aware:
 //! whole directory components go first) and clamping to a number of lines.
@@ -41,7 +42,7 @@ pub struct Span {
 	pub href: Option<String>,
 }
 
-/// How a text that does not fit is cut (§7 `truncate`).
+/// How a text that does not fit is cut (`truncate`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Truncate {
 	/// Keep the start: `abcd…`.
@@ -360,7 +361,7 @@ fn cut(spans: &[Span], max: usize, mode: Truncate) -> Vec<Span> {
 	out
 }
 
-/// How lines wrap (§7 `wrap`).
+/// How lines wrap (`wrap`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Wrap {
 	/// Break between words, words longer than a line by character.
@@ -421,8 +422,8 @@ pub fn fits_in_lines(text: &str, cols: usize, lines: usize, wrap: Wrap) -> Optio
 	None
 }
 
-/// `spans` clamped to `lines` lines of `cols` cells (§7 `lines`), ending in
-/// an ellipsis when cut; unchanged when they fit.
+/// `spans` clamped to `lines` lines of `cols` cells (the `lines` prop), ending
+/// in an ellipsis when cut; unchanged when they fit.
 pub fn clamp_lines(spans: &[Span], cols: usize, lines: usize, wrap: Wrap) -> Vec<Span> {
 	let text = plain(spans);
 	let Some(keep) = fits_in_lines(&text, cols, lines, wrap) else {

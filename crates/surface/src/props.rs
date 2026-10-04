@@ -1,8 +1,9 @@
-//! Typed reads of a node's JSON props (spec §6, §8).
+//! Typed reads of a node's JSON props (`docs/sdk/src/elements/`).
 //!
 //! Every read is lenient:
 //! a missing or mistyped prop reads as absent, never as an error, because
-//! unknown and malformed fields are ignored by the protocol (§2.1).
+//! unknown and malformed fields are ignored by the protocol
+//! (`docs/sdk/src/protocol/transport.md`).
 
 use serde_json::{Map, Value};
 use stencil_ui::css::Length;
@@ -88,7 +89,8 @@ impl<'a> Props<'a> {
 	}
 }
 
-/// A size bound (§6 `min`/`max`): `"40ch"`, `"10lines"` or a fraction.
+/// A size bound (the common `min`/`max` props): `"40ch"`, `"10lines"` or a
+/// fraction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Extent {
 	/// Character cells.

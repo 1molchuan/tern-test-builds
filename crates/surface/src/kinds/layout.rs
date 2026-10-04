@@ -1,5 +1,5 @@
-//! Layout kinds (spec §8.1): `col`, `row`, `card`, `section`, `rule`,
-//! `spacer`.
+//! Layout kinds (`docs/sdk/src/elements/layout.md`): `col`, `row`, `card`,
+//! `section`, `rule`, `spacer`.
 //!
 //! DOM:
 //! - `col`/`row`: the element is the slot, with `gap-*`, `al-*`, `js-*` and
@@ -19,8 +19,8 @@
 //! - `rule`: a hairline with an optional centered label; `spacer`: vertical
 //!   space.
 //!
-//! Collapse is view state the user owns locally (`toggle`, §11.2): a click on
-//! the head (or "N more lines") flips it at once, remembered by the node's
+//! Collapse is view state the user owns locally (the `toggle` action): a click
+//! on the head (or "N more lines") flips it at once, remembered by the node's
 //! `key` so it survives rebuilds with new ids, and the program hears a
 //! `toggle` event. A later `collapsed` prop from the program wins again.
 

@@ -1,5 +1,5 @@
-//! Motion kinds (spec §8.3, §9), clocked by the terminal: `spinner`,
-//! `shimmer`, `elapsed`, `progress` and `rate`.
+//! Motion kinds (`docs/sdk/src/elements/motion.md`), clocked by the terminal:
+//! `spinner`, `shimmer`, `elapsed`, `progress` and `rate`.
 //!
 //! Spinners and shimmer are CSS keyframes on the document clock (the Spindle
 //! mark a painter on it); they stop under `.sf-still`, `.sf-paused` and

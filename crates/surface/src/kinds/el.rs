@@ -1,8 +1,9 @@
-//! Generic elements (spec §8.9): a fixed subset of HTML the program styles.
+//! Generic elements (`docs/sdk/src/elements/el.md`): a fixed subset of HTML the
+//! program styles.
 //!
 //! The program's own stylesheets (the view's program sheets) style an `el`,
 //! and its `input`s are pointer-only checkbox and radio controls whose state
-//! the view keeps locally until the program sets it (§11.3).
+//! the view keeps locally until the program sets it.
 //!
 //! DOM: `<tag>.sf.sf-el` with the program's classes and allowed attributes,
 //! its `text` as a text node before the children's elements (`place` leaves
@@ -95,7 +96,7 @@ pub enum Check {
 	Radio,
 }
 
-/// A control node's props (§8.9 **Controls**).
+/// A control node's props.
 pub struct Control<'a> {
 	/// Checkbox or radio.
 	pub check:    Check,
@@ -197,7 +198,7 @@ fn label_ref(scope: &str, id: &str) -> String {
 	format!("{scope}-{id}")
 }
 
-/// Whether `attrs` may set attribute `name` (§8.9 `attrs`); a control's
+/// Whether the `attrs` prop may set attribute `name`; a control's
 /// `role` is the view's.
 fn allowed(name: &str, control: bool) -> bool {
 	if OWNED.contains(&name) {
@@ -439,7 +440,8 @@ fn group<'d>(doc: &'d Document, node: &Node, c: &Control<'_>) -> Vec<&'d Node> {
 		.collect()
 }
 
-/// The `values` of the form `node` sits in (§11.3 **Form values**), with
+/// The `values` of the form `node` sits in (form values,
+/// `docs/sdk/src/protocol/input.md`), with
 /// the user's flips ([`State::checks`]): each enabled, named control's group
 /// by name in document order. `None` outside every form.
 pub fn values(doc: &Document, node: &Node, st: &State) -> Option<Value> {

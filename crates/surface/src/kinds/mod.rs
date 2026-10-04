@@ -1,4 +1,4 @@
-//! One module per family of kinds (spec §8).
+//! One module per family of kinds (`docs/sdk/src/elements/`).
 //!
 //! Each module has
 //! `render(cx, node, m, pass)` for its kinds; the ones listed below also

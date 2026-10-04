@@ -1,6 +1,6 @@
-//! Native editing of a program-owned `editor`/`input` (spec §8.5, "Native
-//! editing"): the selection a GUI text field has, kept by the terminal over
-//! text the program owns.
+//! Native editing of a program-owned `editor`/`input` (native editing,
+//! `docs/sdk/src/protocol/input.md`): the selection a GUI text field has, kept
+//! by the terminal over text the program owns.
 //!
 //! The program keeps the text and its caret; keys still reach it as pty
 //! input. The terminal adds what a terminal program cannot see: a selection

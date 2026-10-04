@@ -1,4 +1,5 @@
-//! Media kinds (spec §8.2): `math` and `image`.
+//! Media kinds (`docs/sdk/src/elements/text.md`, `data.md`): `math` and
+//! `image`.
 //!
 //! - `math`: TeX in `text`, typeset by kit's markdown path (`stencil-math` SVG
 //!   in `currentColor`): `display:true` as a centered display block, else
@@ -20,7 +21,7 @@
 //!   to a `ui.after(0)` callback. A blob arriving after its image drew shows on
 //!   the node's next change. `builtin` names an image Tern ships
 //!   ([`BUILTIN_IMAGES`]), drawn instead of any blob. A click on a drawn blob
-//!   image (`.sf-zoom`, a zoom-in cursor) zooms it (§11.2 `zoom`:
+//!   image (`.sf-zoom`, a zoom-in cursor) zooms it (the `zoom` action:
 //!   [`crate::Output::Zoom`]) unless the node has a click action of its own.
 
 use std::{

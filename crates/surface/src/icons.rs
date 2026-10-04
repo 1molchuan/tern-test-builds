@@ -1,4 +1,5 @@
-//! The shared icon table (spec §13): icon names and roles to Tern's icons.
+//! The shared icon table (`docs/sdk/src/elements/data.md`): icon names and
+//! roles to Tern's icons.
 //!
 //! Names and roles resolve to `crates/icons/svg`. Icon glyphs inside text
 //! arrive as Nerd Font codepoints in `icon` spans and render in the

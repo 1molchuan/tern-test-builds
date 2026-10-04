@@ -1,6 +1,6 @@
-//! Small inline kinds (spec §8.2): `badge` (a tone-tinted pill), `kbd`
-//! (keycaps with platform glyphs, `⌃O`) and `icon` (a named icon from
-//! Tern's set), plus the icon and keycap helpers other kinds share.
+//! Small inline kinds (`docs/sdk/src/elements/data.md`): `badge` (a tone-tinted
+//! pill), `kbd` (keycaps with platform glyphs, `⌃O`) and `icon` (a named icon
+//! from Tern's set), plus the icon and keycap helpers other kinds share.
 //!
 //! DOM: `span.sf-badge[data-tone]` with its text; `span.sf-kbd(role=img,
 //! aria-label="Control O") > span.kbd…`; `span.sf-icon > svg.ico`.

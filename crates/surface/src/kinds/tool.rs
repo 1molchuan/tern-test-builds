@@ -16,7 +16,7 @@
 //! span.sf-chev, span.sf-tool-acts > button…], div.sf-tool-body,
 //! button.sf-tool-more]`.
 //!
-//! Collapse is the same local, key-remembered state as cards (§11.2):
+//! Collapse is the same local, key-remembered state as cards:
 //! collapsed with `preview:{lines}` the body is clamped to its first lines
 //! under a bottom fade ("N more lines"); with `preview:{tail}` to its last
 //! lines under a top fade ("N earlier lines · Show all ⌃O"); with none it

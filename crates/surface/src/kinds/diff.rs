@@ -1,5 +1,5 @@
-//! `diff` (spec §8.2): a native diff with word-level emphasis and syntax
-//! highlighting.
+//! `diff` (`docs/sdk/src/elements/text.md`): a native diff with word-level
+//! emphasis and syntax highlighting.
 //!
 //! Input is a unified diff in `text` (`@@ -a,b +c,d @@` hunks; `diff
 //! --git`, `---`/`+++` and `index` headers are tolerated and name the file;

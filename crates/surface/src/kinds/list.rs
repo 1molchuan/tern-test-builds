@@ -1,4 +1,5 @@
-//! Lists and selection (spec §8.4): `list`, `item` and `tabs`.
+//! Lists and selection (`docs/sdk/src/elements/lists.md`): `list`, `item` and
+//! `tabs`.
 //!
 //! A `list` owns its `item` children. It draws the program's selection
 //! (accent tint + a 2px leading bar), a hover tint, the `empty` line when it
@@ -9,7 +10,7 @@
 //! `virtual:true`) the items are not mounted as nodes: rows have a fixed
 //! height and a pool of absolutely positioned rows is refilled from the
 //! scroll offset ([`window`]) with item data cached in the list's state.
-//! Clicks send `select`, double clicks `activate` (§11.2), except a ⌘-click
+//! Clicks send `select`, double clicks `activate`, except a ⌘-click
 //! on a link in the item, which opens it; the program owns the selection and
 //! answers with `selected`, which the list keeps in view.
 //!

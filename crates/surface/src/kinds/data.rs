@@ -1,4 +1,4 @@
-//! Data kinds (spec §8.2): `kv`, `table` and `tree`.
+//! Data kinds (`docs/sdk/src/elements/data.md`): `kv`, `table` and `tree`.
 //!
 //! - `kv`: `items [{k, v}]` as an aligned two-column grid (`layout:grid`, the
 //!   default: keys in `--t3`, values as spans) or one wrapping `k v · k v` line

@@ -1,4 +1,4 @@
-/* omp's roles (spec §6 `role`, §17): how omp's transcript, tools and
+/* omp's roles (the common `role` prop): how omp's transcript, tools and
    chrome read in Tern. Everything here refines the generic kinds through
    [data-role]; unknown roles fall back to the kinds' own look. */
 

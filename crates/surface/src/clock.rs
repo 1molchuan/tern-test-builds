@@ -1,4 +1,5 @@
-//! Terminal-clocked numbers (spec §9): `elapsed` timers and easing `rate`s.
+//! Terminal-clocked numbers (`docs/sdk/src/elements/motion.md`): `elapsed`
+//! timers and easing `rate`s.
 //!
 //! Spinners and shimmer are CSS keyframes on the
 //! document clock; these two change text, so [`crate::View::tick`] drives

@@ -1,5 +1,5 @@
-//! Terminal output kinds: `ansi` (spec §8.2) and the `rows` migration
-//! fallback (§8.8), both drawn by a [`Mini`] terminal.
+//! Terminal output kinds (`docs/sdk/src/elements/text.md`): `ansi` and the
+//! `rows` migration fallback, both drawn by a [`Mini`] terminal.
 //!
 //! - `ansi`: raw program output (SGR, OSC 8, `\r`, `\b`) parsed by a
 //!   `stencil-term` screen that wraps at the block's width and reflows when it
@@ -268,7 +268,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		return;
 	}
 	// The preview: which lines show and whether the note offers more.
-	// Inside a disclosure the user opened, the preview gives way (§17).
+	// Inside a disclosure the user opened, the preview gives way: a preview
+	// applies while folded.
 	let clamp = t.preview.filter(|&n| lines > n && !opened);
 	let (offset, shown) = match clamp {
 		Some(n) if !t.expanded => (if t.follow { lines - n } else { 0 }, n),

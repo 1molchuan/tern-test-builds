@@ -1,4 +1,5 @@
-//! Text input kinds (spec §8.5): `editor` (multi-line) and `input` (one line).
+//! Text input kinds (`docs/sdk/src/elements/input.md`): `editor` (multi-line)
+//! and `input` (one line).
 //!
 //! The program owns the text model; Tern only draws it: the text
 //! with decorations, the selection, a native caret, inline ghost text, the
@@ -752,7 +753,8 @@ pub fn replace(m: &Mounted, typo: &Misspelling, with: &str) -> Option<Value> {
 	})
 }
 
-/// The `edit` event (§11.2): replace `from..to` of `text` with `with` and put
+/// The `edit` event (`docs/sdk/src/protocol/input.md`): replace `from..to` of
+/// `text` with `with` and put
 /// the caret at `cursor`; `len` lets the program drop it when its text has
 /// moved on since.
 fn edit_event(
@@ -774,7 +776,7 @@ fn edit_event(
 }
 
 /// A primary press ending in editor `id`: on a field without the focus it
-/// asks the program for it (`focus`, §11.3); on the focused one, text
+/// asks the program for it (the `focus` event); on the focused one, text
 /// selected by dragging (or a double or triple click) inside it becomes its
 /// native selection and a plain click places the program's caret.
 fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) {

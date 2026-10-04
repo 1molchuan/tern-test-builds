@@ -1,5 +1,5 @@
-//! Tones, span tokens and omp theme tokens (spec §7, §10) resolved to the
-//! surface's CSS classes.
+//! Tones, span tokens and omp theme tokens (`docs/sdk/src/elements/text.md`)
+//! resolved to the surface's CSS classes.
 //!
 //! Semantic tokens (`muted`, `path`, `ins`, …) become `sf-t-<token>`
 //! classes. omp theme tokens (`toolTitle`, `statusLineModel`, …) map to the
@@ -7,11 +7,11 @@
 //! colors" on, the program palette's variable for the token wins
 //! ([`program_color`], [`crate::palette`]).
 
-/// The tones a node's chrome can take (§6 `tone`).
+/// The tones a node's chrome can take (the common `tone` prop).
 pub const TONES: &[&str] =
 	&["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"];
 
-/// Semantic span tokens (§7), each styled by `.sf-t-<token>`.
+/// Semantic span tokens, each styled by `.sf-t-<token>`.
 pub const TOKENS: &[&str] = &[
 	"muted", "dim", "strong", "em", "accent", "success", "warning", "error", "info", "code", "mono",
 	"path", "key", "link", "num", "ins", "del", "mark", "typo", "icon", "hide",

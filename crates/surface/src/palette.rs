@@ -1,4 +1,5 @@
-//! The program palette (spec §10) as CSS custom properties.
+//! The program palette (`docs/sdk/src/protocol/theme.md`) as CSS custom
+//! properties.
 //!
 //! With "Use program colors" on (the default), the program's resolved theme
 //! (the `t` message, one variant per appearance) colors its surface. The

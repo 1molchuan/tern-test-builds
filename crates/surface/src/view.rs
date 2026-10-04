@@ -10,8 +10,8 @@
 //!
 //! - a new node gets its element (`.sf.sf-<kind>`, `data-id`, `data-role`) and
 //!   its kind builds its insides ([`kinds::render`] with `first`);
-//! - a node whose version moved gets its common props (§6) re-applied and its
-//!   kind patches what changed (`props`);
+//! - a node whose version moved gets its common props re-applied and its kind
+//!   patches what changed (`props`);
 //! - container kinds get their children reconciled into their slot (new ones
 //!   mounted, gone ones dropped, moved ones re-inserted), and kinds that own
 //!   their children (`list`, `status`) place them themselves through
@@ -180,7 +180,7 @@ pub struct Env<'a> {
 	/// no shimmer; timers still tick.
 	pub reduce_motion:     bool,
 	/// "Use program colors" (on by default): the surface's program palette
-	/// colors its text, tones and tints (§10, [`crate::palette`]).
+	/// colors its text, tones and tints ([`crate::palette`]).
 	pub program_colors:    bool,
 	/// The terminal's font size (px).
 	pub font:              f32,
@@ -319,7 +319,7 @@ impl Chat {
 pub enum Output {
 	/// A TSP event for the program (`Screen::surface_event`), `sf` set.
 	Event(Value),
-	/// Put `text` on the clipboard (§11.2 `copy`).
+	/// Put `text` on the clipboard (the `copy` action).
 	Copy {
 		/// What to copy.
 		text: String,
@@ -328,7 +328,7 @@ pub enum Output {
 		/// itself (a code block's Copy button reads "Copied").
 		node: Option<String>,
 	},
-	/// Open this URL or path (§11.2 `open`, ⌘-click). `mods` are the keys
+	/// Open this URL or path (the `open` action, ⌘-click). `mods` are the keys
 	/// the click held, for hosts that open elsewhere by them (Tern: a
 	/// `file://` URL in a file block, ⌥ beside).
 	Open {
@@ -356,7 +356,7 @@ pub enum Output {
 		/// Where it should land.
 		at: RevealAt,
 	},
-	/// Show an image large (§11.2 `zoom`, a click on an `image`): `images`
+	/// Show an image large (the `zoom` action, a click on an `image`): `images`
 	/// are it and the images beside it (an attachment row), in order, the
 	/// host stepping through them from `at`.
 	Zoom {
@@ -510,7 +510,7 @@ enum Do {
 	Flip,
 }
 
-/// A node's `actions` prop (§6).
+/// A node's `actions` prop.
 #[derive(Clone, Debug, Default)]
 struct Actions {
 	/// Primary click.
@@ -1202,7 +1202,7 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	}
 
 	/// Whether `node` sits inside a collapsible card or section that is
-	/// open: its own previews give way then (§17: `preview` applies while
+	/// open: its own previews give way then (a `preview` applies while
 	/// collapsed).
 	pub fn opened(&self, node: &Node) -> bool {
 		let doc = self.doc();
@@ -1321,7 +1321,7 @@ impl View {
 		}));
 		for el in [main, dock, layer] {
 			let rc = Rc::clone(&st);
-			// A click on a link opens it (§7; [`State::link_click`]).
+			// A click on a link opens it ([`State::link_click`]).
 			ui.on(el, EventKind::Click, move |app: &mut A, ev| {
 				let Ok(mut st) = rc.try_borrow_mut() else {
 					return;
@@ -3267,7 +3267,7 @@ fn set_attr_opt<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, value: Optio
 	}
 }
 
-/// Applies the common props (§6) to `m.el`.
+/// Applies the common props to `m.el`.
 fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let el = m.el;
