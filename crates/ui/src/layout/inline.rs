@@ -408,7 +408,9 @@ impl Tree<'_> {
 	}
 }
 
-/// Measures (and on full layout, places) anonymous box `k`.
+/// Measures (and on full layout, places) anonymous box `k` (out of line:
+/// see `Tree::leaf`).
+#[inline(never)]
 pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> LayoutOutput {
 	let mut a = std::mem::take(&mut tree.doc.layout.anon[k]);
 	if !a.built {

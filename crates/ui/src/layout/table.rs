@@ -78,7 +78,8 @@ fn distribute(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
 	vec![each; max.len()]
 }
 
-/// Lays out table `table`.
+/// Lays out table `table` (out of line: see `Tree::leaf`).
+#[inline(never)]
 pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -> LayoutOutput {
 	let cs = computed(tree.doc, table);
 	let basis = inputs.parent_size.width.unwrap_or(0.0);

@@ -347,6 +347,11 @@ impl Tree<'_> {
 	}
 
 	/// Leaf layout: replaced content, text fields and empty containers.
+	///
+	/// Out of line, like [`table::compute`] and [`inline::measure`]: inlined
+	/// into [`Self::dispatch`], their locals would sit in its frame on every
+	/// level of the layout recursion.
+	#[inline(never)]
 	fn leaf(&mut self, n: NodeId, kind: Kind, inputs: LayoutInput) -> LayoutOutput {
 		if kind == Kind::Leaf
 			&& let Some(output) = self.replaced(n, inputs)
