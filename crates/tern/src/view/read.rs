@@ -237,6 +237,7 @@ pub fn surface(app: &Tern, id: u64, root: Option<&str>, caps: &Caps) -> Option<V
 	let mode = match surface.mode() {
 		SurfaceMode::Inline => "inline",
 		SurfaceMode::Screen => "screen",
+		SurfaceMode::Flow => "flow",
 		SurfaceMode::Block => "block",
 	};
 	let mut value = json!({ "surface": { "id": surface.id(), "title": surface.title(),

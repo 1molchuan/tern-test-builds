@@ -636,10 +636,12 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 			"program-palette",
 			"reduce-motion",
 			"aside",
-			"scroll"
+			"scroll",
+			"styles",
+			"flow"
 		])
 	);
-	assert_eq!(reply["kinds"].as_array().map(Vec::len), Some(43));
+	assert_eq!(reply["kinds"].as_array().map(Vec::len), Some(44));
 }
 
 #[test]
@@ -1165,4 +1167,261 @@ fn ris_and_disabling_forget_surfaces() {
 	s.set_surface_env(SurfaceEnv { enabled: false, ..s.surface_env() });
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	assert!(s.surfaces().is_empty(), "ignored while disabled");
+}
+
+/// The state of the newest surface with program id `id`.
+fn state_of(s: &Screen, id: &str) -> Option<SurfaceState> {
+	s.surfaces()
+		.iter()
+		.rev()
+		.find(|x| x.id() == id)
+		.map(crate::Surface::state)
+}
+
+#[test]
+fn a_flow_surface_never_owns_the_pane_and_outlives_the_prompt() {
+	let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	s.feed(b"$ tool\r\n");
+	s.feed(&msg("o", &json!({"id": "s1", "mode": "flow"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "t", "k": "text", "p": {"text": "widget"}},
+			]}],
+		]}),
+	));
+	let key = key_of(&s);
+	assert_eq!(s.surfaces().get(key).map(crate::Surface::mode), Some(crate::SurfaceMode::Flow));
+	assert_eq!(s.anchors(), vec![(1, key)]);
+	assert_eq!(s.cursor_cell(), Some((2, 0)));
+	assert_eq!(s.owning_anchor(), None, "the shell rows around it stay visible");
+	s.feed(b"done\r\n");
+	assert_eq!(rows_of(&s)[..3], ["$ tool", "", "done"]);
+	// Back at the prompt the open surface is closed and kept, its anchor
+	// and the cursor where the output left them.
+	s.feed(b"\x1b]133;A\x07$ ");
+	assert_eq!(s.surfaces().get(key).map(crate::Surface::state), Some(SurfaceState::Closed));
+	assert_eq!(s.anchors(), vec![(1, key)]);
+	assert_eq!(rows_of(&s)[..4], ["$ tool", "", "done", "$"]);
+	s.select((0, 0), (3, 19));
+	assert_eq!(s.selection_text().as_deref(), Some("$ tool\nwidget\ndone\n$ "));
+	// A closed one stays through the next prompt too.
+	s.feed(b"\r\n\x1b]133;A\x07$ ");
+	assert_eq!(s.surfaces().get(key).map(crate::Surface::state), Some(SurfaceState::Closed));
+	assert_eq!(s.anchors(), vec![(1, key)]);
+}
+
+#[test]
+fn flow_surfaces_replace_only_each_other_and_need_the_main_screen() {
+	let mut s = screen(20, 12, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	let session = key_of(&s);
+	s.feed(&msg("o", &json!({"id": "f1", "mode": "flow"})));
+	assert_eq!(state_of(&s, "s1"), Some(SurfaceState::Live), "an inline session stays open");
+	assert_eq!(s.surfaces().live_id(), Some(session), "and on top");
+	assert_eq!(s.owning_anchor().map(|(_, key)| key), Some(session));
+	s.feed(&msg("o", &json!({"id": "f2", "mode": "flow"})));
+	assert_eq!(state_of(&s, "f1"), Some(SurfaceState::Closed), "the previous flow is kept");
+	assert_eq!(state_of(&s, "f2"), Some(SurfaceState::Live));
+	assert_eq!(state_of(&s, "s1"), Some(SurfaceState::Live));
+	// Inline and screen opens leave the flow surface alone.
+	s.feed(&msg("o", &json!({"id": "s2"})));
+	assert_eq!(state_of(&s, "s1"), Some(SurfaceState::Closed));
+	s.feed(&msg("o", &json!({"id": "s3", "mode": "screen"})));
+	s.feed(&msg("x", &json!({"id": "s3"})));
+	assert_eq!(state_of(&s, "f2"), Some(SurfaceState::Live));
+	s.feed(&msg("x", &json!({"id": "f2", "keep": false})));
+	assert_eq!(state_of(&s, "f2"), None, "keep:false removes it");
+	s.feed(&msg("o", &json!({"id": "f3", "mode": "flow"})));
+	s.feed(&msg("x", &json!({"id": "f3", "keep": true})));
+	assert_eq!(state_of(&s, "f3"), Some(SurfaceState::Closed));
+	assert!(s.take_replies().is_empty());
+	s.feed(b"\x1b[?1049h");
+	s.feed(&msg("o", &json!({"id": "f4", "mode": "flow"})));
+	assert_eq!(messages(&s.take_replies()), vec![(
+		"e".into(),
+		json!({"ev": "error", "sf": "f4", "msg": "flow surfaces need the main screen"})
+	)]);
+	assert_eq!(state_of(&s, "f4"), None);
+}
+
+#[test]
+fn a_surface_that_does_not_listen_is_sent_nothing() {
+	let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("q", &json!({"q": "hello", "v": [1]})));
+	s.take_replies();
+	s.feed(&msg("o", &json!({"id": "s1", "mode": "flow", "listen": false})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		]}),
+	));
+	let key = key_of(&s);
+	let quiet = s.surfaces().get(key).expect("s1");
+	assert!(quiet.is_open() && !quiet.listens());
+	assert!(!s.surfaces().listening());
+	s.surface_rendered(key, 1);
+	s.surface_event(&json!({"ev": "action", "sf": "s1", "id": "main"}));
+	s.surface_event(&json!({"ev": "theme", "dark": false}));
+	assert!(s.take_surface_input().is_empty(), "no acks or events");
+	let unknown = |sf: &str| {
+		(
+			String::from("e"),
+			json!({"ev": "error", "sf": sf, "s": 1, "msg": format!("unknown surface {sf}")}),
+		)
+	};
+	s.feed(&msg("f", &json!({"sf": "s9", "s": 1, "ops": []})));
+	assert!(s.take_replies().is_empty(), "no answers to its frames");
+	// Something asking reads the answers again; the surface stays quiet.
+	s.feed(&msg("q", &json!({"q": "hello", "v": [1]})));
+	assert_eq!(messages(&s.take_replies())[0].1["r"], "hello");
+	s.feed(&msg("f", &json!({"sf": "s9", "s": 1, "ops": []})));
+	assert_eq!(messages(&s.take_replies()), vec![unknown("s9")]);
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 2, "ops": []})));
+	s.surface_rendered(key, 2);
+	assert!(s.take_surface_input().is_empty(), "still no acks");
+	// A listening surface next to it hears only its own events.
+	s.feed(&msg("o", &json!({"id": "s2"})));
+	s.surface_event(&json!({"ev": "action", "sf": "s1", "id": "main"}));
+	s.surface_event(&json!({"ev": "action", "sf": "s2", "id": "main"}));
+	let input = messages(&s.take_surface_input());
+	assert_eq!(input, vec![("e".into(), json!({"ev": "action", "sf": "s2", "id": "main"}))]);
+	// Snapshots keep it quiet.
+	let copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+	let copied = copy.surfaces().get(key).expect("s1");
+	assert!(copied.is_open() && !copied.listens());
+	assert_eq!(copied.mode(), crate::SurfaceMode::Flow);
+}
+
+#[test]
+fn stylesheets_are_set_replaced_and_removed_by_name_under_a_cap() {
+	let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	let sheet = |name: &str, css: Value| msg("s", &json!({"sf": "s1", "name": name, "css": css}));
+	let error = |msg: String| (String::from("e"), json!({"ev": "error", "sf": "s1", "msg": msg}));
+	s.feed(&sheet("main", json!(".a{}")));
+	assert_eq!(messages(&s.take_replies()), vec![error("unknown surface s1".into())]);
+	s.feed(&msg("o", &json!({"id": "s1", "mode": "flow"})));
+	let key = key_of(&s);
+	let sheets = |s: &Screen| -> Vec<(String, String)> {
+		s.surfaces()
+			.get(key)
+			.expect("s1")
+			.sheets()
+			.iter()
+			.map(|x| (x.name.clone(), x.css.clone()))
+			.collect()
+	};
+	let version = |s: &Screen| {
+		s.surfaces()
+			.get(key)
+			.map_or(0, crate::Surface::sheets_version)
+	};
+	assert_eq!(version(&s), 0, "never had any");
+	let mut last = 0;
+	let mut accepted = |s: &mut Screen, bytes: &[u8]| {
+		s.take_events();
+		s.feed(bytes);
+		assert!(s.take_replies().is_empty());
+		assert!(s.take_events().contains(&crate::Event::SurfaceChanged(key)));
+		assert!(version(s) > last, "every accepted sheet changes the version");
+		last = version(s);
+	};
+	accepted(&mut s, &sheet("main", json!(".a{color:red}")));
+	accepted(&mut s, &sheet("extra", json!(".b{}")));
+	accepted(&mut s, &sheet("main", json!(".a{color:blue}")));
+	// Without `sf`: the live surface.
+	accepted(&mut s, &msg("s", &json!({"name": "third_3-x", "css": ".c{}"})));
+	let want = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+		list
+			.iter()
+			.map(|&(n, c)| (n.to_owned(), c.to_owned()))
+			.collect()
+	};
+	assert_eq!(
+		sheets(&s),
+		want(&[("main", ".a{color:blue}"), ("extra", ".b{}"), ("third_3-x", ".c{}")]),
+		"a replaced sheet keeps its place"
+	);
+	let over = format!("stylesheets of s1 over {} bytes", super::MAX_SHEETS);
+	let big = |name: &str, len: usize| {
+		let body = json!({"sf": "s1", "name": name, "css": "x".repeat(len)});
+		chunks("s", name, body.to_string().as_bytes(), 60_000)
+	};
+	let rejected = [
+		(sheet("bad name", json!("x")), "bad sheet name".to_owned()),
+		(sheet("", json!("x")), "bad sheet name".to_owned()),
+		(sheet(&"a".repeat(65), json!("x")), "bad sheet name".to_owned()),
+		(msg("s", &json!({"sf": "s1", "css": "x"})), "bad sheet name".to_owned()),
+		(big("huge", super::MAX_SHEETS), over.clone()),
+	];
+	for (bytes, msg) in rejected {
+		let before = (sheets(&s), version(&s));
+		s.feed(&bytes);
+		assert_eq!(messages(&s.take_replies()), vec![error(msg.clone())], "{msg}");
+		assert_eq!((sheets(&s), version(&s)), before, "{msg}: nothing changes");
+	}
+	// `css` null, absent or empty removes.
+	accepted(&mut s, &sheet("third_3-x", Value::Null));
+	accepted(&mut s, &msg("s", &json!({"sf": "s1", "name": "extra"})));
+	accepted(&mut s, &sheet("main", json!("")));
+	assert!(sheets(&s).is_empty());
+	// The cap counts every sheet but the one being replaced.
+	accepted(&mut s, &big("whole", super::MAX_SHEETS));
+	accepted(&mut s, &big("whole", super::MAX_SHEETS));
+	s.feed(&sheet("one", json!("y")));
+	assert_eq!(messages(&s.take_replies()), vec![error(over)]);
+	assert_eq!(sheets(&s).len(), 1);
+}
+
+#[test]
+fn stylesheets_survive_close_snapshots_and_history_seeding() {
+	let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "s1", "mode": "flow"})));
+	s.feed(&msg("t", &json!({"sf": "s1", "dark": {"accent": "#7aa2f7"}})));
+	s.feed(&msg("s", &json!({"sf": "s1", "name": "main", "css": ".a{color:red}"})));
+	s.feed(&msg("s", &json!({"sf": "s1", "name": "more", "css": ".b{}"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		]}),
+	));
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	let key = key_of(&s);
+	let original = s.surfaces().get(key).expect("kept").sheets().to_vec();
+	assert_eq!(original.len(), 2, "closing keeps the sheets");
+	let saved = s.save();
+	let copy = Screen::restore(&saved, Config::default()).expect("restores");
+	let copied = copy.surfaces().get(key).expect("s1");
+	assert_eq!(copied.mode(), crate::SurfaceMode::Flow);
+	assert_eq!(copied.state(), SurfaceState::Closed);
+	assert_eq!(copied.sheets(), original.as_slice());
+	assert!(copied.sheets_version() > 0);
+	assert_eq!(copy.save(), saved);
+	let (next, bytes) = s.history_surfaces();
+	let mut seeded = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	seeded.seed_surfaces(next, &bytes);
+	let seed = seeded.surfaces().get(key).expect("seeded");
+	assert_eq!(seed.mode(), crate::SurfaceMode::Flow);
+	assert_eq!(seed.sheets(), original.as_slice());
+}
+
+#[test]
+fn el_nodes_carry_primary_text() {
+	let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "s1", "mode": "flow"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "e", "k": "el", "p": {"tag": "button", "text": "Run"}},
+			]}],
+			["text", "e", "append", " now"],
+		]}),
+	));
+	assert!(s.take_replies().is_empty());
+	assert_eq!(doc_of(&s).node_text("e"), Some("Run now"));
+	assert_eq!(doc_of(&s).text(), "Run now\n");
 }

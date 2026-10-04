@@ -80,6 +80,13 @@ impl Screen {
 		self.cursor_shape
 	}
 
+	/// Whether the program chose [`Self::cursor_shape`] (DECSCUSR 1–6);
+	/// otherwise hosts show their own default, as DECSCUSR 0 and resets ask.
+	#[must_use]
+	pub const fn cursor_shape_set(&self) -> bool {
+		self.cursor_shape_set
+	}
+
 	/// Whether the cursor blinks (DECSCUSR, ?12).
 	#[must_use]
 	pub const fn cursor_blink(&self) -> bool {

@@ -80,8 +80,8 @@ pub use self::{
 		MAX_MARK_GROUP, Marker, Run, Screen, SelectionMode,
 	},
 	surface::{
-		Blob, Document, Kind, Node, ProgramFeatures, ProgramPalette, Reveal, RevealAt, ScrollBy,
-		ScrollRequest, Surface, SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState, Surfaces,
+		Blob, Document, Kind, Node, ProgramFeatures, ProgramPalette, ProgramSheet, Reveal, RevealAt,
+		ScrollBy, ScrollRequest, Surface, SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState, Surfaces,
 		TermProgram, blob_cache::prune as prune_blob_cache,
 	},
 	terminfo::QueryInfo,

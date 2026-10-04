@@ -94,9 +94,14 @@ impl Pane {
 			.feed(&apc("f", &json!({"sf": "s1", "s": self.seq, "ops": ops})));
 	}
 
-	/// Syncs with `viewport` over main; returns whether the DOM changed.
+	/// Syncs the live surface (else the newest, closed) with `viewport` over
+	/// main; returns whether the DOM changed.
 	fn sync(&mut self, viewport: Option<(f32, f32)>) -> bool {
-		let surface = self.screen.surfaces().live().expect("live surface");
+		let surfaces = self.screen.surfaces();
+		let surface = surfaces
+			.live()
+			.or_else(|| surfaces.iter().next_back())
+			.expect("a surface");
 		let env = Env {
 			surfaces:          self.screen.surfaces(),
 			dark:              false,
@@ -2754,4 +2759,360 @@ mod find {
 		let rect = pane.view.hit_rect(&mut pane.app.ui).expect("measured");
 		assert!((rect.y - marks[0].y).abs() < 0.5, "{rect:?} vs {marks:?}");
 	}
+}
+
+/// `el` node `id` with `props` and `children`.
+fn el(id: &str, props: Value, children: &[Value]) -> Value {
+	json!({"id": id, "k": "el", "p": props, "c": children})
+}
+
+/// A control (`input`) node.
+fn input(id: &str, ty: &str, props: Value) -> Value {
+	let mut p = json!({"tag": "input", "type": ty});
+	for (k, v) in props.as_object().expect("props") {
+		p[k] = v.clone();
+	}
+	el(id, p, &[])
+}
+
+impl Pane {
+	/// Puts `nodes` in `main`.
+	fn main(&mut self, nodes: &[Value]) {
+		self.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": nodes}]]));
+		self.sync(None);
+	}
+
+	/// The events queued since the last take.
+	fn events(&mut self) -> Vec<Value> {
+		self
+			.view
+			.take()
+			.into_iter()
+			.filter_map(|out| match out {
+				Output::Event(ev) => Some(ev),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// Attribute `name` of node `id`'s element, as text.
+	fn attr(&self, id: &str, name: &str) -> Option<String> {
+		let el = self.el(id).expect("drawn");
+		self
+			.app
+			.ui
+			.attr(el, name)
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+	}
+
+	/// Whether control `id` is drawn checked.
+	fn checked(&self, id: &str) -> bool {
+		let on = self.attr(id, "checked").is_some();
+		assert_eq!(self.attr(id, "aria-checked").as_deref(), Some(if on { "true" } else { "false" }));
+		on
+	}
+
+	/// Clicks node `id`'s element and syncs.
+	fn click_id(&mut self, id: &str) {
+		let el = self.el(id).expect("drawn");
+		self.click(el);
+		self.sync(None);
+	}
+
+	/// Sends program stylesheet `name` (`css` null removes it).
+	fn sheet(&mut self, name: &str, css: Option<&str>) {
+		self
+			.screen
+			.feed(&apc("s", &json!({"sf": "s1", "name": name, "css": css})));
+	}
+}
+
+#[test]
+fn an_el_draws_its_tag_classes_allowed_attrs_and_text_before_its_children() {
+	let mut pane = Pane::new();
+	pane.main(&[el(
+		"p",
+		json!({"tag": "p", "class": "lead sf-card wide", "text": "Hello ", "attrs": {
+			"data-k": 1, "aria-hidden": true, "role": "note", "colspan": 2,
+			"data-id": "x", "data-role": "x", "aria-label": "x", "onclick": "x", "style": "x",
+		}}),
+		&[el("k", json!({"tag": "em", "text": "world"}), &[])],
+	)]);
+	let ui = &pane.app.ui;
+	let p = pane.el("p").expect("drawn");
+	assert_eq!(ui.node(p).tag(), Some(Tag::P));
+	assert!(ui.has_class(p, "sf-el") && ui.has_class(p, "lead") && ui.has_class(p, "wide"));
+	assert!(!ui.has_class(p, "sf-card"), "the view's classes are not the program's");
+	for (name, value) in [
+		("data-k", Some("1")),
+		("aria-hidden", Some("true")),
+		("role", Some("note")),
+		("colspan", Some("2")),
+	] {
+		assert_eq!(pane.attr("p", name).as_deref(), value, "{name}");
+	}
+	assert_eq!(pane.attr("p", "data-id").as_deref(), Some("p"), "the view's attributes stay");
+	for name in ["data-role", "aria-label", "onclick", "style"] {
+		assert_eq!(pane.attr("p", name), None, "{name}");
+	}
+	let kid = pane.el("k").expect("child drawn");
+	assert_eq!(ui.node(kid).tag(), Some(Tag::Em));
+	assert_eq!(ui.children(p).len(), 2);
+	assert_eq!(ui.children(p)[1], kid, "the text comes first");
+	assert_eq!(ui.text_content(p), "Hello world");
+	// New props patch the element: dropped classes and attributes go.
+	pane.frame(json!([["set", "p", {"class": "wide", "attrs": {"role": "note"}, "text": "Hi "}]]));
+	pane.sync(None);
+	let ui = &pane.app.ui;
+	assert_eq!(pane.el("p"), Some(p));
+	assert!(!ui.has_class(p, "lead") && ui.has_class(p, "wide") && ui.has_class(p, "sf-el"));
+	assert_eq!(pane.attr("p", "data-k"), None);
+	assert_eq!(ui.text_content(p), "Hi world");
+	// Another tag is another element.
+	pane.frame(json!([["set", "p", {"tag": "section"}]]));
+	pane.sync(None);
+	let section = pane.el("p").expect("redrawn");
+	assert_ne!(section, p);
+	assert_eq!(pane.app.ui.node(section).tag(), Some(Tag::Section));
+	assert_eq!(pane.app.ui.text_content(section), "Hi world");
+}
+
+#[test]
+fn an_unknown_el_tag_draws_a_div_reported_once_per_version() {
+	let mut pane = Pane::new();
+	pane.main(&[el("s", json!({"tag": "script", "text": "x"}), &[]), input("t", "text", json!({}))]);
+	assert_eq!(pane.app.ui.node(pane.el("s").expect("drawn")).tag(), Some(Tag::Div));
+	assert_eq!(pane.app.ui.node(pane.el("t").expect("drawn")).tag(), Some(Tag::Div));
+	assert_eq!(pane.events(), [
+		json!({"ev": "error", "id": "s", "msg": "unknown el tag script", "sf": "s1"}),
+		json!({"ev": "error", "id": "t", "msg": "unknown el tag input type text", "sf": "s1"}),
+	]);
+	pane.cell = (7.5, 18.0);
+	pane.sync(None);
+	assert_eq!(pane.events(), [] as [Value; 0], "a redraw of the same version reports nothing");
+	pane.frame(json!([["set", "s", {"class": "x"}]]));
+	pane.sync(None);
+	assert_eq!(pane.events(), [
+		json!({"ev": "error", "id": "s", "msg": "unknown el tag script", "sf": "s1"})
+	]);
+}
+
+#[test]
+fn a_checkbox_click_flips_it_and_reports_a_change() {
+	let mut pane = Pane::new();
+	pane.main(&[el("f", json!({"tag": "form"}), &[input(
+		"c",
+		"checkbox",
+		json!({"name": "notify", "value": "yes"}),
+	)])]);
+	let c = pane.el("c").expect("drawn");
+	assert_eq!(pane.app.ui.node(c).tag(), Some(Tag::Span), "never a focusable field");
+	assert_eq!(pane.attr("c", "role").as_deref(), Some("checkbox"));
+	assert!(!pane.checked("c"));
+	pane.click(c);
+	assert!(pane.checked("c"), "flipped at once");
+	pane.sync(None);
+	assert_eq!(pane.events(), [json!({"ev": "change", "id": "c", "name": "notify", "value": "yes",
+		"checked": true, "values": {"notify": true}, "sf": "s1"})]);
+	pane.click_id("c");
+	assert!(!pane.checked("c"));
+	assert_eq!(pane.events(), [json!({"ev": "change", "id": "c", "name": "notify", "value": "yes",
+		"checked": false, "values": {"notify": false}, "sf": "s1"})]);
+}
+
+#[test]
+fn a_radio_click_unchecks_its_group_in_its_own_form() {
+	let mut pane = Pane::new();
+	pane.main(&[
+		el("f1", json!({"tag": "form"}), &[
+			input("r1", "radio", json!({"name": "size", "value": "s", "checked": true})),
+			input("r2", "radio", json!({"name": "size", "value": "l"})),
+		]),
+		el("f2", json!({"tag": "form"}), &[input(
+			"r3",
+			"radio",
+			json!({"name": "size", "value": "x", "checked": true}),
+		)]),
+	]);
+	assert!(pane.checked("r1") && !pane.checked("r2") && pane.checked("r3"));
+	pane.click_id("r2");
+	assert!(!pane.checked("r1") && pane.checked("r2"));
+	assert!(pane.checked("r3"), "another form's radios are another group");
+	assert_eq!(pane.events(), [json!({"ev": "change", "id": "r2", "name": "size", "value": "l",
+		"checked": true, "values": {"size": "l"}, "sf": "s1"})]);
+	pane.click_id("r2");
+	assert!(pane.checked("r2"), "a checked radio stays checked");
+	assert_eq!(pane.events(), [] as [Value; 0]);
+}
+
+#[test]
+fn a_label_click_flips_its_first_control() {
+	let mut pane = Pane::new();
+	pane.main(&[el("l", json!({"tag": "label", "text": "Large"}), &[
+		input("a", "checkbox", json!({})),
+		input("b", "checkbox", json!({"aria": "Other"})),
+	])]);
+	let label_id = pane.attr("l", "id").expect("the label has an id");
+	assert_eq!(pane.attr("a", "aria-labelledby"), Some(label_id), "named by its label");
+	assert_eq!(pane.attr("b", "aria-labelledby"), None, "named by its aria");
+	assert_eq!(pane.attr("b", "aria-label").as_deref(), Some("Other"));
+	pane.click_id("l");
+	assert!(pane.checked("a") && !pane.checked("b"));
+	assert_eq!(pane.events(), [
+		json!({"ev": "change", "id": "a", "value": "on", "checked": true, "sf": "s1"})
+	]);
+	// A click on the second control is that control's alone.
+	pane.click_id("b");
+	assert!(pane.checked("a") && pane.checked("b"));
+}
+
+#[test]
+fn a_change_of_checked_replaces_the_local_state() {
+	let mut pane = Pane::new();
+	pane.main(&[
+		input("c", "checkbox", json!({"key": "notify"})),
+		input("r1", "radio", json!({"name": "size", "value": "s", "checked": true})),
+		input("r2", "radio", json!({"name": "size", "value": "m"})),
+		input("r3", "radio", json!({"name": "size", "value": "l"})),
+	]);
+	pane.click_id("c");
+	pane.frame(json!([["set", "c", {"class": "focused"}]]));
+	pane.sync(None);
+	assert!(pane.checked("c"), "other props leave the user's flip");
+	// The program mirrors the change, then resets it.
+	pane.frame(json!([["set", "c", {"checked": true}]]));
+	pane.sync(None);
+	pane.frame(json!([["set", "c", {"checked": false}]]));
+	pane.sync(None);
+	assert!(!pane.checked("c"), "the program's state wins once it changes");
+	pane.click_id("r3");
+	assert!(!pane.checked("r1") && !pane.checked("r2") && pane.checked("r3"));
+	// The program picks another radio without mirroring the click first.
+	pane.frame(json!([["set", "r1", {"checked": false}], ["set", "r2", {"checked": true}]]));
+	pane.sync(None);
+	assert!(
+		!pane.checked("r1") && pane.checked("r2") && !pane.checked("r3"),
+		"a radio set to true resets its group"
+	);
+}
+
+#[test]
+fn a_click_inside_a_form_carries_its_values() {
+	let mut pane = Pane::new();
+	let click = json!({"click": "submit"});
+	pane.main(&[
+		el("f", json!({"tag": "form"}), &[
+			input("s", "radio", json!({"name": "size", "value": "s"})),
+			input("l", "radio", json!({"name": "size", "value": "l"})),
+			input("n", "checkbox", json!({"name": "notify", "checked": true})),
+			input("ta", "checkbox", json!({"name": "tags", "value": "a", "checked": true})),
+			input("tb", "checkbox", json!({"name": "tags", "value": "b"})),
+			input("tc", "checkbox", json!({"name": "tags", "value": "c", "checked": true})),
+			input("off", "checkbox", json!({"name": "off", "checked": true, "disabled": true})),
+			input("anon", "checkbox", json!({"checked": true})),
+			el("go", json!({"tag": "button", "text": "Go", "actions": click}), &[]),
+		]),
+		el("out", json!({"tag": "button", "text": "Out", "actions": click}), &[]),
+	]);
+	assert!(pane.attr("off", "disabled").is_some());
+	pane.click_id("go");
+	assert_eq!(pane.events(), [json!({"ev": "action", "id": "go", "act": "submit",
+		"values": {"size": null, "notify": true, "tags": ["a", "c"]}, "sf": "s1"})]);
+	pane.click_id("off");
+	assert!(pane.checked("off"), "a disabled control does not flip");
+	pane.click_id("l");
+	pane.click_id("tb");
+	pane.events();
+	pane.click_id("go");
+	assert_eq!(pane.events(), [json!({"ev": "action", "id": "go", "act": "submit",
+		"values": {"size": "l", "notify": true, "tags": ["a", "b", "c"]}, "sf": "s1"})]);
+	pane.click_id("out");
+	assert_eq!(pane.events(), [json!({"ev": "action", "id": "out", "act": "submit", "sf": "s1"})]);
+}
+
+#[test]
+fn controls_of_a_closed_or_quiet_surface_do_not_flip() {
+	let mut pane = Pane::new();
+	pane.main(&[input("c", "checkbox", json!({}))]);
+	pane
+		.screen
+		.feed(&apc("x", &json!({"id": "s1", "keep": true})));
+	assert!(pane.screen.surfaces().live().is_none(), "closed");
+	pane.sync(None);
+	pane.click_id("c");
+	assert!(!pane.checked("c"));
+	assert_eq!(pane.events(), [] as [Value; 0]);
+
+	let mut pane = Pane::new();
+	pane
+		.screen
+		.feed(&apc("o", &json!({"id": "q", "mode": "inline", "listen": false})));
+	pane.screen.feed(&apc(
+		"f",
+		&json!({"sf": "q", "s": 1, "ops": [
+			["add", "main", "q", null, {"id": "main", "k": "col", "c": [input("c", "checkbox", json!({}))]}],
+		]}),
+	));
+	pane.sync(None);
+	pane.click_id("c");
+	assert!(!pane.checked("c"));
+	assert_eq!(pane.events(), [] as [Value; 0]);
+}
+
+#[test]
+fn a_program_sheet_styles_its_surface_alone_until_removed() {
+	let mut pane = Pane::new();
+	pane.main(&[el("b", json!({"tag": "div", "class": "box", "text": "in"}), &[])]);
+	let body = pane.app.ui.body();
+	let outside = pane.app.ui.create(Tag::Div);
+	pane.app.ui.add_class(outside, "box");
+	pane.app.ui.append(body, outside);
+	let hidden = |pane: &Pane, el: NodeId| {
+		pane
+			.app
+			.ui
+			.node(el)
+			.style
+			.computed
+			.is(Property::Display, Keyword::None)
+	};
+	pane.sheet("main", Some(".box { display: none }"));
+	assert!(pane.sync(None), "a sheet alone redraws");
+	let inside = pane.el("b").expect("drawn");
+	assert!(hidden(&pane, inside));
+	assert!(!hidden(&pane, outside), "outside the surface");
+	assert_eq!(pane.events(), [] as [Value; 0]);
+	pane.sheet("main", None);
+	pane.sync(None);
+	assert!(!hidden(&pane, inside), "removed");
+	pane.sheet("main", Some(".box { display: none }"));
+	pane.sync(None);
+	assert!(hidden(&pane, inside));
+	let tsp = |ui: &Ui<App>| {
+		ui.sheets()
+			.iter()
+			.filter(|(n, _)| n.starts_with("tsp:"))
+			.count()
+	};
+	assert_eq!(tsp(&pane.app.ui), 1);
+	let Pane { mut app, view, .. } = pane;
+	view.unmount(&mut app.ui);
+	assert_eq!(tsp(&app.ui), 0, "unmounted");
+}
+
+#[test]
+fn a_program_sheet_error_is_reported_once() {
+	let mut pane = Pane::new();
+	pane.main(&[]);
+	pane.sheet("bad", Some(".a { background: url(x.png) }"));
+	pane.sync(None);
+	let events = pane.events();
+	assert_eq!(events.len(), 1, "{events:?}");
+	assert_eq!(events[0]["ev"], "error");
+	assert_eq!(events[0]["sheet"], "bad");
+	assert!(events[0]["msg"].as_str().is_some_and(|m| m.contains("url")), "{events:?}");
+	pane.sheet("ok", Some(".a { color: red }"));
+	pane.sync(None);
+	assert_eq!(pane.events(), [] as [Value; 0], "an unchanged sheet is not parsed again");
 }

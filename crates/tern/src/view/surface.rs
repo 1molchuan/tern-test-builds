@@ -36,11 +36,12 @@
 //! "<file.jsonl>" [from <frame>] [until <frame>] [paced [<times>]]` feeds a
 //! recording of a program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
 //! `{"t","dir","verb","params","body"}` per message; the `out`
-//! `o`/`t`/`f`/`x`/`b` messages are replayed, and a hand-written `osc`
+//! `o`/`t`/`s`/`f`/`x`/`b` messages are replayed, a hand-written `osc`
 //! line, `{"dir":"out","verb":"osc","body":"2;Title"}`, is played as the
 //! plain `ESC ] <body> BEL` omp prints around its frames, such as its
-//! session title) into the focused pane, as if the
-//! program had printed it after `omp` was typed at the prompt. `until`
+//! session title, and a hand-written `pty` line's body is printed as it is:
+//! cursor moves, shapes and text at their times) into the focused pane, as
+//! if the program had printed it after `omp` was typed at the prompt. `until`
 //! stops after a frame (`<seq>`, or `<sf>#<seq>` for one surface's), `from`
 //! starts after it (a second `surface-play` continuing the first). The pane
 //! answers a recording like a live program (acks, events, errors), so the
@@ -1209,8 +1210,10 @@ fn pump(app: &mut Tern) {
 	}
 	if fed {
 		// Fed bytes raise events (titles, surface changes) that only a poll
-		// applies, and the silent stand-in never wakes one.
+		// applies, and the silent stand-in never wakes one; text and cursor
+		// moves (`pty` lines) change only the screens, which no poll sees.
 		app.poll();
+		app.render_screens();
 	}
 }
 
@@ -1332,8 +1335,9 @@ impl fmt::Display for Play {
 /// messages after frame `from` and through frame `until`, one entry per
 /// message with its recorded time `t` (ms; a line without one keeps the
 /// previous line's): each as `ESC _ tsp;<verb>[;<params>];<body> ESC \`,
-/// chunked past [`CHUNK`], and its `osc` lines as `ESC ] <body> BEL`. A blob
-/// recorded as its size only (`<N base64 chars>`) is left out.
+/// chunked past [`CHUNK`], its `osc` lines as `ESC ] <body> BEL` and its
+/// `pty` lines as their bodies. A blob recorded as its size only (`<N base64
+/// chars>`) is left out.
 ///
 /// # Errors
 /// A line that is not JSON.
@@ -1360,7 +1364,7 @@ fn messages(
 			.and_then(Value::as_str)
 			.unwrap_or_default();
 		if message.get("dir").and_then(Value::as_str) != Some("out")
-			|| !matches!(verb, "q" | "o" | "t" | "f" | "x" | "b" | "osc")
+			|| !matches!(verb, "q" | "o" | "t" | "s" | "f" | "x" | "b" | "osc" | "pty")
 		{
 			continue;
 		}
@@ -1371,11 +1375,15 @@ fn messages(
 			continue;
 		}
 		let mut out = Vec::new();
-		if verb == "osc" {
-			if let Some(osc) = body.as_str() {
-				out.extend_from_slice(b"\x1b]");
-				out.extend_from_slice(osc.as_bytes());
-				out.push(0x07);
+		if verb == "osc" || verb == "pty" {
+			if let Some(text) = body.as_str() {
+				if verb == "osc" {
+					out.extend_from_slice(b"\x1b]");
+					out.extend_from_slice(text.as_bytes());
+					out.push(0x07);
+				} else {
+					out.extend_from_slice(text.as_bytes());
+				}
 				played.push((t, out));
 			}
 			continue;
@@ -1514,6 +1522,9 @@ mod tests {
 		let osc = r#"{"t":7,"dir":"out","verb":"osc","body":"2;omp"}
 {"dir":"out","verb":"f","body":{"sf":"s:1","s":3,"ops":[]}}"#;
 		assert_eq!(times(osc), [7.0, 7.0]);
+		// A `pty` line prints its body as it is, at its time.
+		let pty = r#"{"t":9,"dir":"out","verb":"pty","body":"\u001b[6 q"}"#;
+		assert_eq!(messages(pty, None, None), Ok(vec![(9.0, b"\x1b[6 q".to_vec())]));
 	}
 
 	#[test]

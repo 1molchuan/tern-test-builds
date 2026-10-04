@@ -1,8 +1,8 @@
 //! Headless gallery of every TSP kind: one surface document, fed to a
-//! `stencil-term` screen as real protocol bytes (open, program palette, blob,
-//! frame), drawn twice side by side — Tern's theme on the left, omp's
-//! default palette (`omp-palette.json`, "Use program colors") on the right —
-//! and rendered offscreen in the light and then the dark theme →
+//! `stencil-term` screen as real protocol bytes (open, program palette,
+//! stylesheet, blob, frame), drawn twice side by side — Tern's theme on the
+//! left, omp's default palette (`omp-palette.json`, "Use program colors") on
+//! the right — and rendered offscreen in the light and then the dark theme →
 //! `target/surface-gallery-light.png` and `target/surface-gallery-dark.png`.
 //!
 //! `cargo run -p stencil-surface --example surface-gallery`.
@@ -16,7 +16,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::Digest as _;
 use stencil_kit::Theme;
-use stencil_surface::{Chat, Env, Hosts, View, Viewport};
+use stencil_surface::{Chat, Env, Hosts, Output, View, Viewport};
 use stencil_term::{Config, Screen};
 use stencil_ui::{HasUi, Tag, Ui, color::Rgba8, gfx};
 
@@ -128,6 +128,13 @@ fn main() {
 				view.sync(&mut app.ui, surface, &env);
 				view.fit(&mut app.ui, surface, &env);
 			}
+			// Every node and the program's stylesheet drew without complaint.
+			let errors: Vec<Output> = view
+				.take()
+				.into_iter()
+				.filter(|out| matches!(out, Output::Event(ev) if ev["ev"] == "error"))
+				.collect();
+			assert!(errors.is_empty(), "{errors:?}");
 			view.tick(&mut app.ui, now + 1_500.0);
 			height = height.max(view.height(&mut app.ui));
 		}
@@ -211,6 +218,7 @@ fn feed(screen: &mut Screen) {
 		&json!({"id": "s1", "mode": "inline", "role": "omp.session"}).to_string(),
 	));
 	screen.feed(&apc("t", "", include_str!("omp-palette.json")));
+	screen.feed(&apc("s", "", &json!({"sf": "s1", "name": "ask", "css": ASK_CSS}).to_string()));
 	let png = picture();
 	let id = sha2::Sha256::digest(&png)
 		.iter()
@@ -276,6 +284,54 @@ fn n(id: &str, k: &str, p: &Value, c: &[Value]) -> Value {
 /// A span.
 fn s(t: &str, style: &str) -> Value {
 	json!({"t": t, "s": style})
+}
+
+/// The program stylesheet of the `el` form ([`ask`]), confined to the surface.
+const ASK_CSS: &str = "
+.ask { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 10px;
+	background: var(--sf-shade); box-shadow: inset 0 0 0 1px var(--l2); font-family: var(--sans) }
+.ask .q { margin: 0; font-weight: 600; color: var(--t1) }
+.ask .opts { display: flex; gap: 16px }
+.ask .opt { color: var(--t2) }
+.ask .go { align-self: flex-start; padding: 4px 12px; border-radius: 7px; color: #fff;
+	background: var(--accent-fill) }
+";
+
+/// An `el` form: a radio group in labels, a checkbox and a submit button,
+/// styled by [`ASK_CSS`].
+fn ask() -> Value {
+	let el = |id: &str, p: &Value, c: &[Value]| n(id, "el", p, c);
+	let radio = |id: &str, value: &str, label: &str, checked: bool| {
+		el(&format!("{id}.l"), &json!({"tag": "label", "class": "opt"}), &[
+			el(
+				id,
+				&json!({"tag": "input", "type": "radio", "name": "size", "value": value, "checked": checked}),
+				&[],
+			),
+			el(&format!("{id}.t"), &json!({"tag": "span", "text": label}), &[]),
+		])
+	};
+	el("ask", &json!({"tag": "form", "class": "ask"}), &[
+		el("ask.q", &json!({"tag": "p", "class": "q", "text": "Pick a size"}), &[]),
+		el("ask.opts", &json!({"tag": "div", "class": "opts"}), &[
+			radio("ask.s", "s", "Small", false),
+			radio("ask.m", "m", "Medium", true),
+			radio("ask.l", "l", "Large", false),
+		]),
+		el("ask.n", &json!({"tag": "label", "class": "opt"}), &[
+			el(
+				"ask.nc",
+				&json!({"tag": "input", "type": "checkbox", "name": "notify", "checked": true}),
+				&[],
+			),
+			el("ask.nt", &json!({"tag": "span", "text": "Notify me"}), &[]),
+		]),
+		el(
+			"ask.go",
+			&json!({"tag": "button", "class": "go", "text": "Continue", "actions": {"click": "submit"}}),
+			&[],
+		),
+	])
 }
 
 /// `main`: the transcript, one block per family of kinds.
@@ -515,6 +571,7 @@ fn transcript(blob: &str) -> Value {
 				),
 			]),
 		]),
+		ask(),
 		n("misc", "col", &json!({"gap": "sm"}), &[
 			n("rl", "rule", &json!({"label": "Earlier"}), &[]),
 			n(

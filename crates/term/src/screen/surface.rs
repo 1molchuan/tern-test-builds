@@ -1,15 +1,22 @@
-//! The Tern Surface Protocol on the screen: routing `tsp;` APC messages,
-//! the handshake, opening, closing and adopting surfaces, anchor rows,
-//! crash-close, retention, events to the program and snapshots.
+//! The Tern Surface Protocol on the screen: routing `tsp;` APC messages
+//! (`q` queries, `o` open, `f` frames, `t` palettes, `s` stylesheets, `x`
+//! close, `b` blobs), the handshake, opening, closing and adopting surfaces,
+//! anchor rows, crash-close, retention, events to the program and snapshots.
+//!
+//! An inline surface is a program's session and owns the pane while live; a
+//! flow surface is a widget among a command's output that never does, and
+//! the next prompt closes it and keeps it where a program's inline surfaces
+//! are discarded. An `o` with `listen:false` opens a surface whose program
+//! doesn't read its input: nothing is sent for it.
 //!
 //! The documents themselves live in [`crate::surface`]. Here is everything
-//! that needs the grid: an inline surface is anchored by one row carrying its
-//! [`SurfaceId`] (`Line::surface`), and the surface lives exactly as long as
-//! that row does. Rows in the scrollback are packed, so the scrollback's
-//! anchors are indexed on the side (`surface_anchors`, absolute line numbers
-//! oldest first) and kept in step by every path that moves lines in or out
-//! of it; anchors in the grid are found by scanning its rows. A row lost any
-//! other way (an erase, a region scroll) is noticed by
+//! that needs the grid: an inline or flow surface is anchored by one row
+//! carrying its [`SurfaceId`] (`Line::surface`), and the surface lives exactly
+//! as long as that row does. Rows in the scrollback are packed, so the
+//! scrollback's anchors are indexed on the side (`surface_anchors`, absolute
+//! line numbers oldest first) and kept in step by every path that moves lines
+//! in or out of it; anchors in the grid are found by scanning its rows. A row
+//! lost any other way (an erase, a region scroll) is noticed by
 //! [`Screen::sweep_surface_anchors`] after each feed.
 //!
 //! Answers to what the program sent (`hello`, op errors, `gone`) go to the
@@ -26,8 +33,8 @@ use crate::{
 	cell::Line,
 	events::Event,
 	surface::{
-		Buffer, Kind, MAX_BLOB, ProgramFeatures, ProgramPalette, Surface, SurfaceEnv, SurfaceId,
-		SurfaceMode, SurfaceState, Surfaces,
+		Buffer, Kind, MAX_BLOB, MAX_SHEETS, ProgramFeatures, ProgramPalette, ProgramSheet, Surface,
+		SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState, Surfaces,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
 };
@@ -37,8 +44,18 @@ const VERSION: u64 = 1;
 /// Unacknowledged frames a sender may have in flight.
 const CREDITS: u64 = 2;
 /// Features the `hello` reply lists.
-const FEATURES: [&str; 8] =
-	["blobs", "settle", "adopt", "dock", "program-palette", "reduce-motion", "aside", "scroll"];
+const FEATURES: [&str; 10] = [
+	"blobs",
+	"settle",
+	"adopt",
+	"dock",
+	"program-palette",
+	"reduce-motion",
+	"aside",
+	"scroll",
+	"styles",
+	"flow",
+];
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;
 
@@ -115,7 +132,8 @@ impl Screen {
 	/// [`Screen::anchors`] reports it: a program in surface mode is shown
 	/// like one on the alternate screen, with no shell rows or scrollback
 	/// around its document. `None` while the surface is suspended (the grid
-	/// is handed back), closed, covered by a screen surface, or absent.
+	/// is handed back), closed, covered by a screen surface, or absent, and
+	/// for flow surfaces, which never own the pane.
 	#[must_use]
 	pub fn owning_anchor(&self) -> Option<(i64, SurfaceId)> {
 		let live = self.surfaces.live()?;
@@ -152,7 +170,8 @@ impl Screen {
 	/// program input. It travels on its own buffer, which a terminal
 	/// mirroring a remote program forwards too. Dropped unless a program
 	/// listens ([`Surfaces::listening`]): an event naming a surface (`sf`)
-	/// needs that surface open, any other some surface. `send` additionally
+	/// needs that surface open and listening ([`Surface::listens`]), any
+	/// other some listening surface. `send` additionally
 	/// requires the advertised capability, string text and a live editable
 	/// target whose owner explicitly reports `sendable:true`.
 	pub fn surface_event(&mut self, event: &Value) {
@@ -183,7 +202,11 @@ impl Screen {
 			}
 		}
 		let listens = match event.get("sf").and_then(Value::as_str) {
-			Some(sf) => self.surfaces.open_by_id(sf).is_some(),
+			Some(sf) => self
+				.surfaces
+				.open_by_id(sf)
+				.and_then(|key| self.surfaces.get(key))
+				.is_some_and(Surface::listens),
 			None => self.surfaces.listening(),
 		};
 		if !listens {
@@ -196,13 +219,13 @@ impl Screen {
 
 	/// The host drew frame `seq` of `surface`: an `ack` is queued, coalesced
 	/// with any not yet sent to the highest sequence number. Ignored for
-	/// closed surfaces and sequences already acknowledged.
+	/// closed or non-listening surfaces and sequences already acknowledged.
 	pub fn surface_rendered(&mut self, surface: SurfaceId, seq: u64) {
 		let Some(s) = self.surfaces.get(surface) else {
 			return;
 		};
 		let seq = seq.min(s.seq);
-		if !s.is_open() || seq <= s.acked {
+		if !s.listens() || seq <= s.acked {
 			return;
 		}
 		match self
@@ -216,7 +239,8 @@ impl Screen {
 	}
 
 	/// The pane's program exited: every open surface closes as if with
-	/// `keep:true` (full-screen ones are discarded), so the dead pane still
+	/// `keep:true` (full-screen ones are discarded, inline and flow ones
+	/// kept), so the dead pane still
 	/// shows the transcript, and nothing answers the program any more until
 	/// something asks or opens a surface.
 	pub fn close_live_surfaces(&mut self) {
@@ -240,10 +264,11 @@ impl Screen {
 	/// shell has the pane back: every program surface is discarded, the ones
 	/// the program already closed with `keep:true` included, the way leaving
 	/// the alternate screen takes the program's screen with it. Lens blocks
-	/// are command output and stay, as do seeded surfaces
-	/// ([`Screen::seed_surfaces`]), which are no program's. Nothing answers
-	/// the program any more until something asks or opens a surface (an
-	/// `adopt` after `fg` hears `gone` and starts over).
+	/// and flow surfaces are command output and stay (an open flow surface
+	/// closes, kept), as do seeded surfaces ([`Screen::seed_surfaces`]),
+	/// which are no program's. Nothing answers the program any more until
+	/// something asks or opens a surface (an `adopt` after `fg` hears `gone`
+	/// and starts over).
 	pub(super) fn discard_surfaces(&mut self) {
 		self.surfaces.gone = true;
 		self.surfaces.app = None;
@@ -253,11 +278,21 @@ impl Screen {
 			.surfaces
 			.list
 			.iter()
-			.filter(|s| s.mode != SurfaceMode::Block && !s.seeded)
+			.filter(|s| !matches!(s.mode, SurfaceMode::Block | SurfaceMode::Flow) && !s.seeded)
 			.map(Surface::key)
 			.collect();
 		for key in all {
 			self.remove_surface(key);
+		}
+		let flows: Vec<SurfaceId> = self
+			.surfaces
+			.list
+			.iter()
+			.filter(|s| s.mode == SurfaceMode::Flow && s.is_open())
+			.map(Surface::key)
+			.collect();
+		for key in flows {
+			self.close_surface(key, true);
 		}
 	}
 
@@ -274,7 +309,7 @@ impl Screen {
 			let Some(surface) = self.surfaces.get_mut(key) else {
 				continue;
 			};
-			if !surface.is_open() || seq <= surface.acked {
+			if !surface.listens() || seq <= surface.acked {
 				continue;
 			}
 			surface.acked = seq;
@@ -312,7 +347,7 @@ impl Screen {
 			self.surface_blob(message);
 			return;
 		}
-		if !matches!(verb, "q" | "o" | "f" | "t" | "x") {
+		if !matches!(verb, "q" | "o" | "f" | "t" | "s" | "x") {
 			return;
 		}
 		// A program that asks or opens a surface reads the answers: a new
@@ -328,11 +363,16 @@ impl Screen {
 				return;
 			},
 		};
+		// A program that doesn't listen gets no answers, not even to this `o`.
+		if verb == "o" && body.get("listen").and_then(Value::as_bool) == Some(false) {
+			self.surfaces.gone = true;
+		}
 		match verb {
 			"q" => self.surface_query(&body),
 			"o" => self.surface_open(message, &body),
 			"f" => self.surface_frame(&body),
 			"t" => self.surface_palette(&body),
+			"s" => self.surface_sheet(&body),
 			_ => self.surface_close(&body),
 		}
 		self.enforce_surface_budget();
@@ -414,6 +454,7 @@ impl Screen {
 		let mode = match body.get("mode").and_then(Value::as_str) {
 			None | Some("inline") => SurfaceMode::Inline,
 			Some("screen") => SurfaceMode::Screen,
+			Some("flow") => SurfaceMode::Flow,
 			Some("block") if self.surfaces_restoring => SurfaceMode::Block,
 			Some(other) => {
 				self.surface_error(Some(id), None, format!("unknown mode {other}"));
@@ -422,8 +463,9 @@ impl Screen {
 		};
 		let title = body.get("title").and_then(Value::as_str).map(str::to_owned);
 		let role = body.get("role").and_then(Value::as_str).map(str::to_owned);
+		let quiet = body.get("listen").and_then(Value::as_bool) == Some(false);
 		if body.get("adopt").and_then(Value::as_bool) == Some(true) {
-			self.surface_adopt(id, title, role);
+			self.surface_adopt(id, title, role, quiet);
 			return;
 		}
 		let restored = message.param("key").and_then(|k| k.parse::<u32>().ok());
@@ -442,11 +484,16 @@ impl Screen {
 			(key, buffer)
 		} else {
 			let buffer = match mode {
-				SurfaceMode::Inline if self.alt_screen() => {
-					self.surface_error(Some(id), None, "inline surfaces need the main screen".into());
+				SurfaceMode::Inline | SurfaceMode::Flow if self.alt_screen() => {
+					let what = if mode == SurfaceMode::Flow {
+						"flow"
+					} else {
+						"inline"
+					};
+					self.surface_error(Some(id), None, format!("{what} surfaces need the main screen"));
 					return;
 				},
-				SurfaceMode::Inline | SurfaceMode::Block => Buffer::Main,
+				SurfaceMode::Inline | SurfaceMode::Flow | SurfaceMode::Block => Buffer::Main,
 				SurfaceMode::Screen => self.surfaces.active(),
 			};
 			(self.surfaces.allocate(), buffer)
@@ -454,22 +501,28 @@ impl Screen {
 		if mode != SurfaceMode::Block {
 			self.crash_close(buffer, mode);
 		}
-		if restored.is_none() && mode == SurfaceMode::Inline {
+		if restored.is_none() && matches!(mode, SurfaceMode::Inline | SurfaceMode::Flow) {
 			let anchored = self.anchor_inline(key);
-			self.inline_undo = Some((key, anchored));
+			// Only a program's session gives the shell its cursor back: a
+			// flow surface is output that stays.
+			if mode == SurfaceMode::Inline {
+				self.inline_undo = Some((key, anchored));
+			}
 		}
 		let mut surface = Surface::new(key, id, mode, buffer);
 		surface.closed = mode == SurfaceMode::Block;
 		surface.title = title;
 		surface.role = role;
+		surface.quiet = quiet;
 		surface.seeded = self.surfaces_restoring && message.param("seeded").is_some();
 		self.surfaces.insert(surface);
 		self.surface_changed(key);
 	}
 
 	/// `o` with `adopt`: reopen the newest closed inline surface with this
-	/// id, or tell the program it is gone.
-	fn surface_adopt(&mut self, id: &str, title: Option<String>, role: Option<String>) {
+	/// id (`quiet` with `listen:false`), or tell the program it is gone
+	/// unless it doesn't listen.
+	fn surface_adopt(&mut self, id: &str, title: Option<String>, role: Option<String>, quiet: bool) {
 		let open = self.surfaces.open_in(Buffer::Main, SurfaceMode::Inline);
 		if let Some(key) = open
 			&& self.surfaces.get(key).is_some_and(|s| s.id == id)
@@ -484,12 +537,15 @@ impl Screen {
 			.find(|s| s.closed && !s.seeded && s.mode == SurfaceMode::Inline && s.id == id)
 			.map(Surface::key);
 		let Some(key) = found else {
-			self.surface_reply("e", &json!({"ev": "gone", "ids": [id]}));
+			if !quiet {
+				self.surface_reply("e", &json!({"ev": "gone", "ids": [id]}));
+			}
 			return;
 		};
 		self.crash_close(Buffer::Main, SurfaceMode::Inline);
 		let surface = self.surfaces.get_mut(key).expect("found above");
 		surface.closed = false;
+		surface.quiet = quiet;
 		if title.is_some() {
 			surface.title = title;
 		}
@@ -619,6 +675,76 @@ impl Screen {
 		self.surface_changed(key);
 	}
 
+	/// `s`: one stylesheet of the open surface `sf` names (the active
+	/// buffer's live surface when it names none): a non-empty `css` sets it
+	/// (in place when the name exists, last otherwise), none removes it.
+	/// Rejected whole when the name is malformed or the surface's sheets
+	/// would exceed [`MAX_SHEETS`].
+	fn surface_sheet(&mut self, body: &Value) {
+		let sf = body.get("sf").and_then(Value::as_str);
+		let target = match sf {
+			Some(sf) => self.surfaces.open_by_id(sf),
+			None => self.surfaces.live_id(),
+		};
+		let Some(key) = target else {
+			let msg = sf.map_or_else(
+				|| "stylesheet without an open surface".into(),
+				|sf| format!("unknown surface {sf}"),
+			);
+			self.surface_error(sf, None, msg);
+			return;
+		};
+		let surface = self.surfaces.get(key).expect("open surface");
+		let id = surface.id.clone();
+		let Some(name) = body.get("name").and_then(Value::as_str).filter(|name| {
+			(1..=64).contains(&name.len())
+				&& name
+					.bytes()
+					.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+		}) else {
+			self.surface_error(Some(&id), None, "bad sheet name".into());
+			return;
+		};
+		let css = match body.get("css") {
+			None | Some(Value::Null) => "",
+			Some(Value::String(css)) => css.as_str(),
+			Some(_) => {
+				self.surface_error(Some(&id), None, format!("sheet {name} css must be a string"));
+				return;
+			},
+		};
+		let at = surface.sheets.iter().position(|s| s.name == name);
+		let others: usize = surface
+			.sheets
+			.iter()
+			.filter(|s| s.name != name)
+			.map(|s| s.css.len())
+			.sum();
+		if others + css.len() > MAX_SHEETS {
+			self.surface_error(
+				Some(&id),
+				None,
+				format!("stylesheets of {id} over {MAX_SHEETS} bytes"),
+			);
+			return;
+		}
+		self.surfaces.sheets += 1;
+		let version = self.surfaces.sheets;
+		let surface = self.surfaces.get_mut(key).expect("open surface");
+		match (at, css.is_empty()) {
+			(Some(at), true) => {
+				surface.sheets.remove(at);
+			},
+			(Some(at), false) => css.clone_into(&mut surface.sheets[at].css),
+			(None, false) => surface
+				.sheets
+				.push(ProgramSheet { name: name.to_owned(), css: css.to_owned() }),
+			(None, true) => {},
+		}
+		surface.sheets_version = version;
+		self.surface_changed(key);
+	}
+
 	/// `x`: closes an open surface, keeping `main` in scrollback or not.
 	fn surface_close(&mut self, body: &Value) {
 		let Some(id) = body.get("id").and_then(Value::as_str) else {
@@ -633,13 +759,13 @@ impl Screen {
 		self.close_surface(key, keep);
 	}
 
-	/// Closes `key`: kept surfaces drop their live-only regions, full-screen
-	/// or unkept ones are removed.
+	/// Closes `key`: kept surfaces (inline and flow) drop their live-only
+	/// regions, full-screen or unkept ones are removed.
 	fn close_surface(&mut self, key: SurfaceId, keep: bool) {
 		let Some(surface) = self.surfaces.get_mut(key) else {
 			return;
 		};
-		if keep && surface.mode == SurfaceMode::Inline {
+		if keep && matches!(surface.mode, SurfaceMode::Inline | SurfaceMode::Flow) {
 			surface.closed = true;
 			surface.doc.close();
 			self.surface_changed(key);
@@ -652,7 +778,8 @@ impl Screen {
 	/// screen surface replaces the buffer's screen surface and only covers
 	/// its inline one, which stays live beneath. An inline surface (a
 	/// program starting its session) replaces the inline surface and
-	/// discards any screen surface still covering it.
+	/// discards any screen surface still covering it. A flow surface only
+	/// replaces the flow surface, which the others leave alone.
 	fn crash_close(&mut self, buffer: Buffer, mode: SurfaceMode) {
 		if mode == SurfaceMode::Inline
 			&& let Some(key) = self.surfaces.open_in(buffer, SurfaceMode::Screen)
@@ -691,12 +818,12 @@ impl Screen {
 	}
 
 	/// Drops a surface whose anchor row is gone; an open one tells its
-	/// program.
+	/// program, if it listens.
 	fn lose_surface(&mut self, key: SurfaceId) {
 		let Some(surface) = self.surfaces.get(key) else {
 			return;
 		};
-		if surface.is_open() {
+		if surface.listens() {
 			let gone = json!({"ev": "gone", "sf": surface.id, "ids": [surface.id]});
 			self.surface_reply("e", &gone);
 		}
@@ -795,7 +922,7 @@ impl Screen {
 		}
 	}
 
-	/// After a feed: drops anchored surfaces (inline ones and blocks) whose
+	/// After a feed: drops anchored surfaces (inline, flow and blocks) whose
 	/// anchor row was erased or scrolled away inside the grid.
 	pub(super) fn sweep_surface_anchors(&mut self) {
 		if self.surfaces_restoring {
@@ -910,7 +1037,7 @@ impl Screen {
 	/// Evicts under the retention budget: closed surfaces whole (lens blocks
 	/// included, bar the one capturing), oldest first, then the oldest
 	/// settled `main` children of open ones (which their programs hear about
-	/// with `gone`).
+	/// with `gone`, when they listen).
 	pub(super) fn enforce_surface_budget(&mut self) {
 		let budget = self.surfaces.budget;
 		let capturing = self.lens.as_ref().map(|c| c.key());
@@ -944,12 +1071,10 @@ impl Screen {
 				return;
 			}
 			for (key, ids) in gone {
-				let sf = self
-					.surfaces
-					.get(key)
-					.map(|s| s.id.clone())
-					.unwrap_or_default();
-				self.surface_reply("e", &json!({"ev": "gone", "sf": sf, "ids": ids}));
+				if let Some(surface) = self.surfaces.get(key).filter(|s| s.listens()) {
+					let gone = json!({"ev": "gone", "sf": surface.id, "ids": ids});
+					self.surface_reply("e", &gone);
+				}
 				self.surface_changed(key);
 			}
 		}
@@ -1002,9 +1127,10 @@ impl Screen {
 	}
 
 	/// Every surface as TSP messages that rebuild it through the parser: a
-	/// synthetic `o` binding its anchor row (`key=`), one `f` adding the
-	/// document with its settle hints, focus and suspension, and `x` for
-	/// closed ones. Closed surfaces come first so the open ones end up open.
+	/// synthetic `o` binding its anchor row (`key=`), its palette (`t`) and
+	/// stylesheets (`s`), one `f` adding the document with its settle hints,
+	/// focus and suspension, and `x` for closed ones. Closed surfaces come
+	/// first so the open ones end up open.
 	/// `elapsed` ages are advanced to the current clock. A listening
 	/// program's `hello` goes first, so the restored screen knows its name
 	/// and features ([`Surfaces::app`], [`Surfaces::features`]; the restore
@@ -1045,7 +1171,7 @@ impl Screen {
 		out
 	}
 
-	/// The main screen's inline surfaces and lens blocks as
+	/// The main screen's inline and flow surfaces and lens blocks as
 	/// [`Screen::seed_surfaces`] replays them (the next surface handle, then
 	/// the TSP messages), every one closed and kept (a block still running
 	/// is restored done): a screen whose program is gone (a pane restored after
@@ -1091,9 +1217,13 @@ impl Screen {
 			let mode = match surface.mode {
 				SurfaceMode::Inline => "inline",
 				SurfaceMode::Screen => "screen",
+				SurfaceMode::Flow => "flow",
 				SurfaceMode::Block => "block",
 			};
 			open.insert("mode".into(), mode.into());
+			if surface.quiet {
+				open.insert("listen".into(), false.into());
+			}
 			if let Some(title) = &surface.title {
 				open.insert("title".into(), title.clone().into());
 			}
@@ -1129,6 +1259,10 @@ impl Screen {
 					&format!("c=pal{n}"),
 					Value::Object(body).to_string().as_bytes(),
 				);
+			}
+			for (i, sheet) in surface.sheets.iter().enumerate() {
+				let body = json!({"sf": surface.id, "name": sheet.name, "css": sheet.css});
+				chunked(&mut out, "s", &format!("c=css{n}-{i}"), body.to_string().as_bytes());
 			}
 			let doc = &surface.doc;
 			let root = doc.root();

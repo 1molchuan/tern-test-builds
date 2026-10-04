@@ -53,9 +53,19 @@
 //! # Events
 //!
 //! Handlers need nothing from the host but [`HasUi`]: they share the view's
-//! state through an `Rc`, record local view changes (a card collapsing) and
-//! queue [`Output`]s. Actions that need the document (copy, open, select)
-//! are resolved on the next [`View::sync`].
+//! state through an `Rc`, record local view changes (a card collapsing, a
+//! checkbox flipping) and queue [`Output`]s. Actions that need the document
+//! (copy, open, select, a flip's `change` with its form's values) are
+//! resolved on the next [`View::sync`].
+//!
+//! # Program stylesheets
+//!
+//! Each view has its own scope token (`sf<N>`), set as `data-scope`
+//! ([`stencil_ui::SCOPE_ATTR`]) on its regions at mount. The surface's
+//! stylesheets (TSP `s`) are installed as `tsp:<token>:<name>` confined to
+//! the regions' content whenever [`Surface::sheets_version`] moves, a parse
+//! error reported once per sheet version as an `error` event, and removed by
+//! [`View::unmount`].
 
 use std::{
 	any::Any,
@@ -63,7 +73,10 @@ use std::{
 	fmt::Write as _,
 	hash::{Hash, Hasher},
 	rc::Rc,
-	sync::Arc,
+	sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
@@ -75,8 +88,8 @@ use stencil_term::{
 };
 use stencil_termview::{BarEnd, Child, Mark, Ruler, Spot};
 use stencil_ui::{
-	EditCommand, Event, EventKind, HasUi, InlineStyle, Modifiers, NodeId, PointerButton,
-	ScrollBehavior, ScrollBlock, Tag, Ui,
+	EditCommand, Event, EventKind, HasUi, InlineStyle, Modifiers, NodeId, NodeKind, PointerButton,
+	SCOPE_ATTR, ScrollBehavior, ScrollBlock, Tag, Ui,
 	anim::{AnimId, Fill},
 	color::Rgb8,
 	css::{Keyword, Length, Property, TimingFunction},
@@ -119,6 +132,9 @@ const WINDOW_ROUNDS: usize = 4;
 const ESTIMATE_COLS: usize = 20;
 /// Most characters of a prompt's text a scroll mark's label keeps.
 const LABEL_CHARS: usize = 140;
+
+/// Numbers the views' scope tokens ([`State::scope`]), process-wide.
+static SCOPES: AtomicU64 = AtomicU64::new(0);
 
 /// The host elements the regions mount into (see the crate docs).
 #[derive(Clone, Copy, Debug)]
@@ -428,27 +444,32 @@ pub struct Pass {
 /// The view's record of one drawn node.
 pub struct Mounted {
 	/// Its kind when drawn.
-	pub kind:    Kind,
+	pub kind:     Kind,
+	/// Its element's tag ([`kinds::tag`]): another one remounts the node.
+	pub tag:      Tag,
+	/// How it draws its children ([`kinds::children`]): another way remounts
+	/// the node.
+	pub children: Children,
 	/// The node's element.
-	pub el:      NodeId,
+	pub el:       NodeId,
 	/// Where container kinds put their children (default: `el`).
-	pub slot:    Option<NodeId>,
+	pub slot:     Option<NodeId>,
 	/// The `version` drawn.
-	pub version: u64,
+	pub version:  u64,
 	/// The `subtree` stamp drawn.
-	pub subtree: u64,
+	pub subtree:  u64,
 	/// Children drawn, in order.
-	pub kids:    Vec<String>,
+	pub kids:     Vec<String>,
 	/// When the kind's fit runs (see [`FitWhen`]); `None`: never.
-	pub fit:     Option<FitWhen>,
+	pub fit:      Option<FitWhen>,
 	/// Editors: the caret element (IME placement, `{caret}` anchors).
-	pub caret:   Option<NodeId>,
+	pub caret:    Option<NodeId>,
 	/// Whether the pointer handlers of `actions` are attached.
-	handlers:    bool,
+	handlers:     bool,
 	/// The [`State::pass`] that last drew it.
-	drawn:       u64,
+	drawn:        u64,
 	/// Kind-specific state.
-	pub state:   Option<Box<dyn Any>>,
+	pub state:    Option<Box<dyn Any>>,
 }
 
 impl Mounted {
@@ -475,10 +496,18 @@ impl Mounted {
 struct Act {
 	/// The node.
 	id:   String,
-	/// The action (`copy`, `open`, `select`, `activate` or custom).
-	name: String,
+	/// What it does.
+	what: Do,
 	/// The modifiers held.
 	mods: Modifiers,
+}
+
+/// What an [`Act`] does.
+enum Do {
+	/// Runs this action (`copy`, `open`, `select`, `activate` or custom).
+	Action(String),
+	/// Reports a control the user flipped ([`kinds::el::changed`]).
+	Flip,
 }
 
 /// A node's `actions` prop (§6).
@@ -505,145 +534,158 @@ struct Caption {
 /// Everything the view keeps between syncs, shared with its handlers.
 pub struct State {
 	/// The surface's wire id (`sf` of events).
-	pub sf:            String,
+	pub sf:             String,
 	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
-	pub regions:       [NodeId; 3],
+	pub regions:        [NodeId; 3],
 	/// The folded composer's caption deco, while it is drawn.
-	caption:           Option<Caption>,
+	caption:            Option<Caption>,
 	/// omp's mark leading the composer bar ([`sync_brand`]), while drawn.
-	brand:             Option<NodeId>,
+	brand:              Option<NodeId>,
 	/// The composer is folded ([`Env::focused`] was false last sync).
-	folded:            bool,
+	folded:             bool,
 	/// The composer's text rows' heights when last measured open (px), to
 	/// unfold back to.
-	fold_h:            FxHashMap<NodeId, f32>,
+	fold_h:             FxHashMap<NodeId, f32>,
 	/// Height motions, canceled when focus changes again before they land.
-	fold_anims:        FxHashMap<NodeId, AnimId>,
+	fold_anims:         FxHashMap<NodeId, AnimId>,
 	/// New unfocused rows measured at the frame's first layout, then folded.
-	fold_due:          Vec<NodeId>,
+	fold_due:           Vec<NodeId>,
 	/// When the unfold under way lands (document ms): its caps come off at
 	/// the first sync or timer after it.
-	unfold_end:        Option<f64>,
+	unfold_end:         Option<f64>,
 	/// Drawn nodes by id.
-	pub nodes:         FxHashMap<String, Mounted>,
+	pub nodes:          FxHashMap<String, Mounted>,
 	/// Drawn nodes whose parent let go of them while the document still
 	/// holds them elsewhere ([`release`]): kept, element and all, for the
 	/// parent they moved to; dropped when the sync ends undrawn.
-	orphans:           FxHashMap<String, Mounted>,
+	orphans:            FxHashMap<String, Mounted>,
 	/// Counts the syncs that walked the document ([`Mounted::drawn`]).
-	pass:              u64,
+	pass:               u64,
 	/// Shared raster uploads, retained briefly while blocks are virtualized.
-	pub(crate) images: kinds::media::ImageCache,
+	pub(crate) images:  kinds::media::ImageCache,
 	/// The chunk extents of `md` nodes a window unmounted, by node id: a
 	/// remount starts from what they measured, not from estimates.
-	pub(crate) kept:   FxHashMap<String, kinds::md::Extents>,
+	pub(crate) kept:    FxHashMap<String, kinds::md::Extents>,
 	/// Queued output.
-	pub out:           Vec<Output>,
+	pub out:            Vec<Output>,
 	/// DOM changed outside a sync (local toggles); the next sync reports it.
-	pub dirty:         bool,
+	pub dirty:          bool,
 	/// Local collapse state by `key` (or id): survives rebuilds with new ids.
-	pub collapsed:     FxHashMap<String, bool>,
+	pub collapsed:      FxHashMap<String, bool>,
 	/// Local Native/Raw choice of `block`s by `key` (or id): true shows the
 	/// raw output.
-	pub raw:           FxHashMap<String, bool>,
+	pub raw:            FxHashMap<String, bool>,
+	/// Local checked state of `el` controls the user flipped, by `key` (or
+	/// id), until the program changes the control ([`kinds::el`]).
+	pub checks:         FxHashMap<String, bool>,
+	/// [`Surface::listens`] at the last sync: controls flip only then.
+	pub(crate) listens: bool,
+	/// The regions' scope token ([`SCOPE_ATTR`]), which the program's
+	/// stylesheets are confined below.
+	pub(crate) scope:   String,
+	/// [`Surface::sheets_version`] installed.
+	sheets_version:     u64,
+	/// The program stylesheets installed, in cascade order: each name and a
+	/// hash of its CSS.
+	sheets:             Vec<(String, u64)>,
 	/// Mounted `elapsed` timers: element and clock.
-	pub timers:        FxHashMap<String, (NodeId, Timer)>,
+	pub timers:         FxHashMap<String, (NodeId, Timer)>,
 	/// Mounted `rate` values: element, easing and unit.
-	pub rates:         FxHashMap<String, (NodeId, Rate, String)>,
+	pub rates:          FxHashMap<String, (NodeId, Rate, String)>,
 	/// Nodes whose fit must run next sync (local changes).
-	pub refit:         Vec<String>,
+	pub refit:          Vec<String>,
 	/// Pointer actions waiting for the document.
-	acts:              Vec<Act>,
+	acts:               Vec<Act>,
 	/// `actions` of nodes that have them.
-	actions:           FxHashMap<String, Actions>,
+	actions:            FxHashMap<String, Actions>,
 	/// Fits due in this pass, children before parents.
-	fits:              Vec<String>,
+	fits:               Vec<String>,
 	/// Nodes whose fit follows width, viewport or every pass.
-	fitters:           FxHashMap<String, FitWhen>,
+	fitters:            FxHashMap<String, FitWhen>,
 	/// Region widths at the last fit.
-	widths:            [f32; 3],
+	widths:             [f32; 3],
 	/// `main`'s width its extents were last taken at ([`respace`]).
-	flow:              f32,
+	flow:               f32,
 	/// The host viewport at the last fit.
-	viewport:          Viewport,
+	viewport:           Viewport,
 	/// The host viewport this sync or fit took ([`State::sight`]).
-	sight:             Option<Sight>,
+	sight:              Option<Sight>,
 	/// `main`: spacers above and below the mounted window.
-	pads:              [NodeId; 2],
+	pads:               [NodeId; 2],
 	/// `main`: measured block extents, including margins and the following
 	/// gap, and the [`State::layout`] they were measured in.
-	heights:           FxHashMap<String, Child>,
+	heights:            FxHashMap<String, Child>,
 	/// Compact ruler identities, retaining the document's shared child IDs.
 	/// Pruned on structural edits; serials are never reassigned.
-	ruler_ids:         FxHashMap<Arc<str>, u64>,
-	ruler_serial:      u64,
+	ruler_ids:          FxHashMap<Arc<str>, u64>,
+	ruler_serial:       u64,
 	/// `main`: counts its reflows (its width or look changed), from 1: an
 	/// extent measured in an earlier one is an estimate until measured again.
-	layout:            u32,
+	layout:             u32,
 	/// `main`: content rows of blocks not yet measured ([`content_rows`]),
 	/// with the `subtree` stamp and wrap columns they were counted at.
 	/// Width-only changes retain estimates to keep the scroll anchor stable.
-	guesses:           FxHashMap<String, (u64, usize, f32)>,
+	guesses:            FxHashMap<String, (u64, usize, f32)>,
 	/// `main`: resolved row gap and content top, in px.
-	spacing:           (f32, f32),
+	spacing:            (f32, f32),
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
-	pub folds:         FxHashMap<String, fold::Head>,
+	pub folds:          FxHashMap<String, fold::Head>,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
-	pub thoughts:      FxHashMap<String, thoughts::Chain>,
+	pub thoughts:       FxHashMap<String, thoughts::Chain>,
 	/// Last `reveal` serial handled.
-	reveal:            u64,
+	reveal:             u64,
 	/// Last `scroll` serial handled; `None` until the first sync, which
 	/// takes a request made before this view existed as handled.
-	scroll:            Option<u64>,
+	scroll:             Option<u64>,
 	/// A screen surface's last `reveal`, kept in view while blocks above
 	/// it settle to their heights (see [`repin`]): the node, where it
 	/// lands, and `main`'s scroll after the last pin (`None`: not yet).
-	pin:               Option<(String, ScrollBlock, Option<[f32; 2]>)>,
+	pin:                Option<(String, ScrollBlock, Option<[f32; 2]>)>,
 	/// Focused node drawn.
-	pub focus:         Option<String>,
+	pub focus:          Option<String>,
 	/// [`Env::native_editing`] at the last sync, for a program that applies
 	/// `edit` events.
-	pub native_edit:   bool,
+	pub native_edit:    bool,
 	/// The events the program applies beyond the core set.
-	features:          ProgramFeatures,
+	features:           ProgramFeatures,
 	/// [`Env::plain_links`] at the last sync.
-	plain_links:       bool,
+	plain_links:        bool,
 	/// The host find's current match ([`View::set_hit`]).
-	pub(crate) hit:    Option<find::Found>,
+	pub(crate) hit:     Option<find::Found>,
 	/// Font and cell (1/100 px) the DOM was drawn with.
-	look:              (u32, u32, u32),
+	look:               (u32, u32, u32),
 	/// Program palette applied to the regions: on, palette version, dark
 	/// variant (`None`: not applied).
-	palette:           Option<(u64, bool)>,
+	palette:            Option<(u64, bool)>,
 	/// Whether the next pass re-renders every node (look changed).
-	force:             bool,
+	force:              bool,
 	/// [`Env::split_diffs`] the DOM was drawn with.
-	split_diffs:       bool,
+	split_diffs:        bool,
 	/// [`Env::fold_work`] the DOM was drawn with.
-	fold_work:         bool,
+	fold_work:          bool,
 	/// [`Env::markdown_composer`] the DOM was drawn with.
-	markdown:          bool,
+	markdown:           bool,
 	/// [`Env::chat`] the DOM was drawn with.
-	chat:              Chat,
+	chat:               Chat,
 	/// The line height (px) for estimates.
-	pub line:          f32,
+	pub line:           f32,
 	/// The regions' zoom ([`Env::zoom`]). Measured lengths are window px; a
 	/// length written into a region's styles is divided by it ([`Self::css`]),
 	/// and the sheets' px constants mirrored in code are multiplied by it.
-	pub zoom:          f32,
+	pub zoom:           f32,
 	/// The prompts [`View::marks`] last reported.
-	prompts:           Vec<Prompt>,
+	prompts:            Vec<Prompt>,
 	/// What the last full sync drew from (`None` before the first): while
 	/// it holds and nothing local is pending, a sync is idle
 	/// ([`State::idle`]).
-	drawn:             Option<Drawn>,
+	drawn:              Option<Drawn>,
 	/// `main`'s window, kept in step with the document ([`Window`]).
-	window:            Window,
+	window:             Window,
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
 	/// that drew `layer`.
-	aside:             bool,
+	aside:              bool,
 }
 
 /// What a full [`View::sync`] drew from besides the inputs [`State`] diffs
@@ -652,8 +694,8 @@ struct Drawn {
 	/// The document's version ([`Document::version`]): any node, the focus
 	/// and the `reveal` and `scroll` requests.
 	doc:      u64,
-	/// A command block (no chat skin).
-	block:    bool,
+	/// Command output (no chat skin, [`is_output`]).
+	output:   bool,
 	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`] and
 	/// [`Env::sized_headings`].
 	flags:    [bool; 4],
@@ -672,7 +714,7 @@ impl Drawn {
 	/// Whether `surface` and `env` are what was drawn.
 	fn holds(&self, surface: &Surface, env: &Env<'_>) -> bool {
 		self.doc == surface.doc().version()
-			&& self.block == (surface.mode() == SurfaceMode::Block)
+			&& self.output == is_output(surface)
 			&& self.flags == Self::flags(env)
 			&& self.caption == env.caption
 			&& self.viewport == env.viewport
@@ -682,19 +724,26 @@ impl Drawn {
 	fn record(slot: &mut Option<Self>, surface: &Surface, env: &Env<'_>) {
 		let d = slot.get_or_insert_with(|| Self {
 			doc:      0,
-			block:    false,
+			output:   false,
 			flags:    [false; 4],
 			caption:  String::new(),
 			viewport: Viewport::All,
 		});
 		d.doc = surface.doc().version();
-		d.block = surface.mode() == SurfaceMode::Block;
+		d.output = is_output(surface);
 		d.flags = Self::flags(env);
 		d.viewport = env.viewport;
 		if d.caption != env.caption {
 			env.caption.clone_into(&mut d.caption);
 		}
 	}
+}
+
+/// Whether `surface` is command output, not a transcript (a command block, a
+/// flow surface): no chat skin, whose measure would center and narrow it; it
+/// spans the pane.
+fn is_output(surface: &Surface) -> bool {
+	matches!(surface.mode(), SurfaceMode::Block | SurfaceMode::Flow)
 }
 
 /// `main`'s windowing, kept in step with the document between syncs: a
@@ -897,6 +946,7 @@ impl State {
 			&& self.markdown == env.markdown_composer
 			&& self.chat == env.chat
 			&& self.sf == surface.id()
+			&& self.sheets_version == surface.sheets_version()
 			&& self.drawn.as_ref().is_some_and(|d| d.holds(surface, env))
 	}
 
@@ -934,6 +984,15 @@ impl State {
 	/// which a kind's default click gives way to.
 	pub fn has_click(&self, id: &str) -> bool {
 		self.actions.get(id).is_some_and(|a| a.click.is_some())
+	}
+
+	/// Queues the `change` of control `id`, which the user just flipped, for
+	/// the next sync ([`kinds::el::changed`]).
+	pub(crate) fn flipped(&mut self, id: &str) {
+		self
+			.acts
+			.push(Act { id: id.to_owned(), what: Do::Flip, mods: Modifiers::default() });
+		self.dirty = true;
 	}
 
 	/// Queues TSP event `value` with this surface's `sf`.
@@ -1172,12 +1231,15 @@ impl<'a, A: HasUi> Cx<'a, A> {
 }
 
 impl View {
-	/// Mounts the three region elements into `hosts`.
+	/// Mounts the three region elements into `hosts`, under a scope token of
+	/// their own for the program's stylesheets.
 	pub fn mount<A: HasUi>(ui: &mut Ui<A>, hosts: Hosts) -> Self {
+		let scope = format!("sf{}", SCOPES.fetch_add(1, Ordering::Relaxed) + 1);
 		let region = |ui: &mut Ui<A>, host: NodeId, class: &str| {
 			let el = ui.create(Tag::Div);
 			ui.add_class(el, "sf-region");
 			ui.add_class(el, class);
+			ui.set_attr(el, SCOPE_ATTR, scope.clone());
 			ui.append(host, el);
 			el
 		};
@@ -1210,6 +1272,11 @@ impl View {
 			dirty: false,
 			collapsed: FxHashMap::default(),
 			raw: FxHashMap::default(),
+			checks: FxHashMap::default(),
+			listens: false,
+			scope,
+			sheets_version: 0,
+			sheets: Vec::new(),
 			timers: FxHashMap::default(),
 			rates: FxHashMap::default(),
 			refit: Vec::new(),
@@ -1283,6 +1350,7 @@ impl View {
 		st.features = env.surfaces.features();
 		st.native_edit = env.native_editing && st.features.edit;
 		st.plain_links = env.plain_links;
+		st.listens = surface.listens();
 		// A new font or cell redraws every node; colors are CSS variables.
 		#[expect(
 			clippy::cast_possible_truncation,
@@ -1299,6 +1367,8 @@ impl View {
 			return false;
 		}
 		let mut changed = std::mem::take(&mut st.dirty);
+		// The program's stylesheets restyle the regions.
+		changed |= sync_sheets(ui, st, surface);
 		if st.sf != surface.id() {
 			surface.id().clone_into(&mut st.sf);
 			// The `o` role names the page (`omp.rewind`): sheets style a
@@ -1359,16 +1429,14 @@ impl View {
 			st.force = true;
 			changed = true;
 		}
-		// A command block is terminal output, not a transcript: no chat skin,
-		// whose measure would center and narrow it; it spans the pane.
-		let block = surface.mode() == SurfaceMode::Block;
+		let output = is_output(surface);
 		for &el in &st.regions {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
 			ui.toggle_class(el, "sf-unfocused", !env.focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			for chat in Chat::ALL {
-				ui.toggle_class(el, chat.class(), !block && chat == env.chat);
+				ui.toggle_class(el, chat.class(), !output && chat == env.chat);
 			}
 		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface, origin: None };
@@ -1584,7 +1652,7 @@ impl View {
 	pub fn menu_chosen(&mut self, node: &str, act: &str) {
 		self.st.borrow_mut().acts.push(Act {
 			id:   node.to_owned(),
-			name: act.to_owned(),
+			what: Do::Action(act.to_owned()),
 			mods: Modifiers::default(),
 		});
 	}
@@ -1608,7 +1676,7 @@ impl View {
 			return false;
 		};
 		st.acts
-			.push(Act { id, name: act, mods: Modifiers::default() });
+			.push(Act { id, what: Do::Action(act), mods: Modifiers::default() });
 		st.dirty = true;
 		true
 	}
@@ -1839,10 +1907,13 @@ impl View {
 		find::rect(ui, &self.st.borrow())
 	}
 
-	/// Removes the regions and their handlers.
+	/// Removes the regions, their handlers and the program's stylesheets.
 	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) {
 		let mut st = self.st.borrow_mut();
 		st.images.clear(ui);
+		for (name, _) in &st.sheets {
+			ui.remove_sheet(&sheet_name(&st.scope, name));
+		}
 		for &el in &st.regions {
 			ui.remove(el);
 		}
@@ -1852,6 +1923,65 @@ impl View {
 			}
 		}
 	}
+}
+
+/// The document-wide name of program stylesheet `name` of the view with
+/// scope token `scope`.
+fn sheet_name(scope: &str, name: &str) -> String {
+	format!("tsp:{scope}:{name}")
+}
+
+/// Installs `surface`'s stylesheets confined to the view's regions (see the
+/// module docs): a sheet whose CSS changed is replaced in its place (its
+/// parse errors reported), a new one added last, a vanished one removed.
+/// Sheets that changed their order are all installed again. False when
+/// [`Surface::sheets_version`] is as installed.
+fn sync_sheets<A: 'static>(ui: &mut Ui<A>, st: &mut State, surface: &Surface) -> bool {
+	if st.sheets_version == surface.sheets_version() {
+		return false;
+	}
+	st.sheets_version = surface.sheets_version();
+	let sheets = surface.sheets();
+	let mut installed = std::mem::take(&mut st.sheets);
+	// The sheets both lists hold, in each one's order.
+	let old = installed
+		.iter()
+		.map(|(n, _)| n.as_str())
+		.filter(|n| sheets.iter().any(|s| s.name == *n));
+	let new = sheets
+		.iter()
+		.map(|s| s.name.as_str())
+		.filter(|n| installed.iter().any(|(m, _)| m == n));
+	if !old.eq(new) {
+		for (name, _) in std::mem::take(&mut installed) {
+			ui.remove_sheet(&sheet_name(&st.scope, &name));
+		}
+	}
+	let mut next = Vec::with_capacity(sheets.len());
+	for sheet in sheets {
+		let mut hasher = FxHasher::default();
+		sheet.css.hash(&mut hasher);
+		let hash = hasher.finish();
+		if !installed.contains(&(sheet.name.clone(), hash)) {
+			let errors =
+				ui.replace_scoped_sheet(&sheet_name(&st.scope, &sheet.name), &sheet.css, &st.scope);
+			if !errors.is_empty() {
+				let msg: Vec<String> = errors
+					.iter()
+					.map(|e| format!("{}:{}: {}", e.line, e.column, e.message))
+					.collect();
+				st.event(json!({ "ev": "error", "sheet": sheet.name, "msg": msg.join("; ") }));
+			}
+		}
+		next.push((sheet.name.clone(), hash));
+	}
+	for (name, _) in &installed {
+		if !next.iter().any(|(n, _)| n == name) {
+			ui.remove_sheet(&sheet_name(&st.scope, name));
+		}
+	}
+	st.sheets = next;
+	true
 }
 
 /// A prompt's text for its scroll mark: its first Markdown's, on one line
@@ -1915,9 +2045,16 @@ fn program_vars<A: 'static>(
 
 /// Resolves queued pointer actions against the document.
 fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
-	for Act { id, name: act, mods } in std::mem::take(&mut cx.st.acts) {
+	for Act { id, what, mods } in std::mem::take(&mut cx.st.acts) {
 		let Some(node) = cx.doc().get(&id) else {
 			continue;
+		};
+		let act = match what {
+			Do::Flip => {
+				kinds::el::changed(cx, node);
+				continue;
+			},
+			Do::Action(act) => act,
 		};
 		match act.as_str() {
 			"toggle" => cx.st.toggle(cx.ui, &id),
@@ -1978,8 +2115,11 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 				let list = node
 					.parent()
 					.filter(|p| cx.doc().get(p).is_some_and(|n| n.kind() == Kind::List));
-				cx.st
-					.event(json!({ "ev": act, "id": list.unwrap_or(&id), "item": id }));
+				let mut ev = json!({ "ev": act, "id": list.unwrap_or(&id), "item": id });
+				if let Some(values) = kinds::el::values(cx.doc(), node, cx.st) {
+					ev["values"] = values;
+				}
+				cx.st.event(ev);
 			},
 			_ => {
 				// `act=value` (a picker's scope menu) sends the value apart.
@@ -1997,6 +2137,9 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 				if !names.is_empty() {
 					ev["mods"] = json!(names);
 				}
+				if let Some(values) = kinds::el::values(cx.doc(), node, cx.st) {
+					ev["values"] = values;
+				}
 				cx.st.event(ev);
 			},
 		}
@@ -2004,9 +2147,10 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 }
 
 /// The text `copy` puts on the clipboard: markdown source for `md`, raw
-/// text for `code`/`ansi`/`text`, else the subtree's leaf text.
+/// text for `code`/`ansi`/`text`, else the subtree's leaf text (an `el`'s
+/// own text first).
 fn copy_text(doc: &Document, node: &Node) -> String {
-	if !node.text().is_empty() {
+	if !node.text().is_empty() && node.kind() != Kind::El {
 		return node.text().to_owned();
 	}
 	let p = Props(node.props());
@@ -2401,7 +2545,7 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 		.st
 		.nodes
 		.remove(id)
-		.unwrap_or_else(|| Mounted::new(node.kind(), el));
+		.unwrap_or_else(|| Mounted::new(node, el));
 	let stale = cx.st.force || m.subtree != node.subtree();
 	if m.version != node.version() || cx.st.force {
 		let p = Props(node.props());
@@ -2859,8 +3003,9 @@ fn sync_window<A: HasUi>(
 }
 
 /// Puts `els` under `slot` in order, moving only what is out of place;
-/// anything else in `slot` is detached, except generated pseudo-elements and
-/// the view's own `.sf-deco` elements (the work fold's heads, placed after).
+/// anything else in `slot` is detached, except generated pseudo-elements,
+/// text nodes (an `el`'s text, before its children) and the view's own
+/// `.sf-deco` elements (the work fold's heads, placed after).
 /// Elements move as by [`stencil_ui::Document::lift`]: one placed again by
 /// the next update, here or under another slot, keeps its motion.
 pub(crate) fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
@@ -2868,7 +3013,12 @@ pub(crate) fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 		.children(slot)
 		.iter()
 		.copied()
-		.filter(|&c| ui.node(c).pseudo.is_none() && !ui.has_class(c, "sf-deco"))
+		.filter(|&c| {
+			let node = ui.node(c);
+			node.pseudo.is_none()
+				&& !matches!(node.kind, NodeKind::Text(_))
+				&& !ui.has_class(c, "sf-deco")
+		})
 		.collect();
 	if cur == els {
 		return;
@@ -2927,10 +3077,12 @@ fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: N
 }
 
 impl Mounted {
-	/// A fresh record for element `el`.
-	fn new(kind: Kind, el: NodeId) -> Self {
+	/// A fresh record for `node`'s element `el`.
+	fn new(node: &Node, el: NodeId) -> Self {
 		Self {
-			kind,
+			kind: node.kind(),
+			tag: kinds::tag(node),
+			children: kinds::children(node),
 			el,
 			slot: None,
 			version: u64::MAX,
@@ -2969,19 +3121,21 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 		return Some(m.el);
 	}
 	let existing = cx.st.nodes.remove(id);
+	let (tag, children) = (kinds::tag(node), kinds::children(node));
 	let (mut m, first) = match existing {
-		Some(m) if m.kind == kind => (m, false),
+		Some(m) if m.kind == kind && m.tag == tag && m.children == children => (m, false),
 		old => {
 			if let Some(old) = old {
-				// The kind changed under the same id: start over.
+				// The kind or the element (an `el`'s `tag`) changed under the
+				// same id: start over.
 				cx.st.nodes.insert(id.to_owned(), old);
 				drop_node(cx.ui, cx.st, cx.surface.doc(), id);
 			}
-			let el = cx.ui.create(kinds::tag(kind));
+			let el = cx.ui.create(tag);
 			cx.ui.add_class(el, "sf");
 			cx.ui.add_class(el, &format!("sf-{}", kind.as_str()));
 			cx.ui.set_attr(el, "data-id", id.to_owned());
-			(Mounted::new(kind, el), true)
+			(Mounted::new(node, el), true)
 		},
 	};
 	let props = first || m.version != node.version() || cx.st.force;
@@ -2989,7 +3143,7 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 		common(cx, node, &mut m);
 	}
 	let pass = Pass { first, props };
-	match kinds::children(kind) {
+	match children {
 		Children::Slot => {
 			if props {
 				kinds::render(cx, node, &mut m, pass);
@@ -3028,7 +3182,7 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 	}
 	if let Some(when) = m.fit {
 		cx.st.fitter(id, when);
-		if props || kinds::children(kind) != Children::None {
+		if props || children != Children::None {
 			cx.st.fits.push(id.to_owned());
 		}
 	} else {
@@ -3244,7 +3398,7 @@ pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &st
 		return;
 	}
 	st.acts
-		.push(Act { id: id.to_owned(), name: act.to_owned(), mods: ev.mods });
+		.push(Act { id: id.to_owned(), what: Do::Action(act.to_owned()), mods: ev.mods });
 	st.dirty = true;
 }
 
