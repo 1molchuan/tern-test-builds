@@ -22,6 +22,8 @@
 //!   over `WebSockets` (`stencil_tern::daemon::web`).
 //! - `tern kickoff apply DIR` rebuilds a checkout a window kicked off to this
 //!   machine (`stencil_tern::kickoff`).
+//! - `tern --version` (`-V`) prints this build's version and commit
+//!   (`stencil_tern::view::update::this_build`).
 //! - `tern whoami [--json]` prints the identity chain of the pane it runs in.
 //! - `tern plugin list|reload|dir|install|remove|link|unlink|types …` manages
 //!   the plugins in the plugins directory (`stencil_tern::plugins::cli`).
@@ -91,6 +93,11 @@ fn main() -> ExitCode {
 		Some("remote") => stencil_tern::daemon::remote::main(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Some("web") => stencil_tern::daemon::web::main(),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Some("--version" | "-V") => {
+			println!("tern {}", stencil_tern::view::update::this_build());
+			ExitCode::SUCCESS
+		},
 		#[cfg(not(target_arch = "wasm32"))]
 		Some("whoami") => stencil_tern::daemon::whoami(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -172,14 +179,15 @@ fn hand_off() -> bool {
 }
 
 /// Whether `tern COMMAND …` runs on the command line rather than opening a
-/// window: [`stencil_tern::daemon`]'s commands and the runtime's own
-/// (`stencil_window::cli::run`: `shot`, `serve`, `ctl`, `register`,
+/// window: `--version`, [`stencil_tern::daemon`]'s commands and the runtime's
+/// own (`stencil_window::cli::run`: `shot`, `serve`, `ctl`, `register`,
 /// `unregister`, `bundle`, `help`).
 #[cfg(windows)]
 fn is_command_line(command: &str) -> bool {
 	matches!(
 		command,
-		"daemon"
+		"--version"
+			| "-V" | "daemon"
 			| "remote"
 			| "web"
 			| "whoami"

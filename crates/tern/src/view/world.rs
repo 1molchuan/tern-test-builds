@@ -871,6 +871,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			 running or inside a Tern pane (`tern COMMAND --help` shows a command's arguments)",
 		),
 		("tern whoami [--json]", "the identity chain of the pane it runs in"),
+		("tern --version", "this build's version and commit (also -V)"),
 		(
 			"tern plugin list|reload|dir|install|remove|link|unlink|types ...",
 			"manage the plugins in the plugins directory (`tern plugin --help`)",
