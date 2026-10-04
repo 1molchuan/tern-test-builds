@@ -1,6 +1,7 @@
-//! The segmented layout of a pane (spec §4.2 of Tern's
-//! `SURFACE_PROTOCOL.md`): grid rows at a fixed height interleaved with
-//! surface blocks at their natural height and with gaps inserted above rows.
+//! The segmented layout of a pane (anchoring in the grid,
+//! `docs/sdk/src/protocol/surfaces.md`): grid rows at a fixed height
+//! interleaved with surface blocks at their natural height and with gaps
+//! inserted above rows.
 //!
 //! A surface occupies one grid row, its anchor; the pane draws the block in
 //! that row's place. A gap is drawn *above* a row and adds its whole height
