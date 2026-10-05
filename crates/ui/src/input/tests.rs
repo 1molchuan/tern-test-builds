@@ -2446,6 +2446,41 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 }
 
 #[test]
+fn a_claimed_swipe_whose_element_is_removed_goes_on_to_its_claimant() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let fingers = |dx, dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx, dy, phase };
+	let (mut app, s, item) = swipe_app(true);
+	send(&mut app, fingers(0.0, 0.0, Began), Some(item));
+	send(&mut app, fingers(-40.0, 0.0, Changed), Some(item));
+	app.ui.remove(item);
+	for (dx, phase) in [(-100.0, Changed), (0.0, Ended)] {
+		send(&mut app, fingers(dx, 0.0, phase), Some(s));
+	}
+	assert_eq!(app.log, [
+		"Fingers Left Began 0.00",
+		"Fingers Left Changed 0.16",
+		"Fingers Left Changed 0.55",
+		"Fingers Left Ended 0.55",
+	]);
+
+	// A two-finger swipe whose element is removed, then lifted short:
+	// springs back at the claimant.
+	let (mut app, _, item) = swipe_app(true);
+	for (dx, phase) in [(-6.0, Began), (-30.0, Changed)] {
+		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
+	}
+	app.ui.remove(item);
+	for (dx, phase) in [(-2.0, Changed), (0.0, Ended)] {
+		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), None);
+	}
+	assert_eq!(app.log[2..], [
+		"Scroll Right Began 0.00",
+		"Scroll Right Changed 0.15",
+		"Scroll Right Canceled 0.15",
+	]);
+}
+
+#[test]
 fn unclaimed_prevented_or_vertical_scrolls_stay_scrolls() {
 	use ScrollPhase::{Began, Changed, Ended};
 	let gesture = |app: &mut App, item: NodeId, steps: &[(f32, f32, ScrollPhase)]| {

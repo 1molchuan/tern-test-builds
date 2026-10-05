@@ -26,6 +26,11 @@
 //! AppKit may send after a claimed three-finger swipe, which is swallowed.
 //! Scroll-made swipes are [`SwipeKind::Scroll`], the others
 //! [`SwipeKind::Fingers`].
+//!
+//! A claimed swipe's later phases go to the element it was offered at; once a
+//! handler removed or detached that element mid-gesture they go to the
+//! element whose handler claimed it, so the claimant still sees every step
+//! and the end.
 
 use super::{
 	Event, EventKind, ScrollPhase, SwipeDirection, SwipeKind, UiOf, dispatch::dispatch,
@@ -63,8 +68,10 @@ pub(super) enum Track {
 	},
 	/// A claimed swipe.
 	Claimed {
-		/// The element that claimed it.
+		/// The element it was offered at.
 		target:    NodeId,
+		/// The element whose handler claimed it.
+		claimant:  NodeId,
 		/// The way the fingers move.
 		direction: SwipeDirection,
 		/// Horizontal travel since the gesture began (delta convention).
@@ -90,8 +97,10 @@ pub(super) enum Fingers {
 	},
 	/// A claimed swipe.
 	Claimed {
-		/// The element that claimed it.
+		/// The element it was offered at.
 		target:    NodeId,
+		/// The element whose handler claimed it.
+		claimant:  NodeId,
 		/// The way the fingers move.
 		direction: SwipeDirection,
 		/// Travel along `direction` since the gesture began.
@@ -120,6 +129,28 @@ const fn event(
 	event.phase = phase;
 	event.progress = progress;
 	event
+}
+
+/// Where a step of a swipe offered at `target` and claimed by `claimant`
+/// goes: `target` while it is attached, else the claimant (a handler
+/// removed or detached the element under the fingers mid-gesture); `None`
+/// once the claimant is gone too.
+fn route(doc: &Document, target: NodeId, claimant: NodeId) -> Option<NodeId> {
+	if doc.is_attached(target) {
+		Some(target)
+	} else {
+		doc.contains(claimant).then_some(claimant)
+	}
+}
+
+/// Dispatches `swipe` along [`route`]; whether a handler ran.
+fn deliver<A: 'static>(app: &mut A, ui_of: UiOf<A>, claimant: NodeId, mut swipe: Event) -> bool {
+	let Some(target) = route(ui_of(app), swipe.target, claimant) else {
+		return false;
+	};
+	swipe.target = target;
+	swipe.current = target;
+	dispatch(app, ui_of, &mut swipe)
 }
 
 /// How far `travel` (delta convention) went in `direction`, as progress.
@@ -164,12 +195,12 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 	if wheel.phase == ScrollPhase::Began {
 		// A new gesture; one that began without ending the claimed swipe
 		// cancels it.
-		if let Track::Claimed { target, direction, travel, .. } = doc.input.swipe {
+		if let Track::Claimed { target, claimant, direction, travel, .. } = doc.input.swipe {
 			let now = progress(direction, travel);
-			let mut end =
+			let end =
 				event(SwipeKind::Scroll, target, wheel.pos, direction, ScrollPhase::Canceled, now);
 			doc.input.swipe = Track::Watching { travel: [0.0; 2], taken: false };
-			dispatch(app, ui_of, &mut end);
+			deliver(app, ui_of, claimant, end);
 		} else {
 			doc.input.swipe = Track::Watching { travel: [0.0; 2], taken: false };
 		}
@@ -182,7 +213,9 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 			}
 			true
 		},
-		Track::Claimed { target, direction, travel, last } if wheel.phase != ScrollPhase::None => {
+		Track::Claimed { target, claimant, direction, travel, last }
+			if wheel.phase != ScrollPhase::None =>
+		{
 			let dx = wheel.delta[0];
 			let travel = travel + dx;
 			let last = if dx == 0.0 { last } else { dx };
@@ -205,7 +238,7 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 				_ => ScrollPhase::Changed,
 			};
 			doc.input.swipe = if phase == ScrollPhase::Changed {
-				Track::Claimed { target, direction, travel, last }
+				Track::Claimed { target, claimant, direction, travel, last }
 			} else {
 				// Scrolling before the claim may await its end to snap.
 				if let Some(latch) = doc.input.latch.filter(|&n| doc.contains(n)) {
@@ -213,8 +246,8 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 				}
 				Track::Coasting
 			};
-			let mut step = event(SwipeKind::Scroll, target, wheel.pos, direction, phase, now);
-			dispatch(app, ui_of, &mut step);
+			let step = event(SwipeKind::Scroll, target, wheel.pos, direction, phase, now);
+			deliver(app, ui_of, claimant, step);
 			true
 		},
 		Track::Coasting | Track::Claimed { .. } => {
@@ -276,8 +309,9 @@ pub(super) fn offer<A: 'static>(
 	let mut began = event(SwipeKind::Scroll, target, wheel.pos, direction, ScrollPhase::Began, 0.0);
 	let ran = dispatch(app, ui_of, &mut began);
 	if began.is_prevented() {
+		let claimant = began.prevented_by.unwrap_or(target);
 		ui_of(app).input.swipe =
-			Track::Claimed { target, direction, travel: travel[0], last: wheel.delta[0] };
+			Track::Claimed { target, claimant, direction, travel: travel[0], last: wheel.delta[0] };
 	}
 	ran
 }
@@ -323,11 +357,11 @@ pub(super) fn fingers<A: 'static>(
 		(ScrollPhase::Began, _) => {
 			doc.input.fingers = Fingers::Watching { travel: [0.0; 2] };
 			// Fingers landing again cancel a swipe that never saw its end.
-			let Fingers::Claimed { target, direction, travel, .. } = state else {
+			let Fingers::Claimed { target, claimant, direction, travel, .. } = state else {
 				return false;
 			};
 			let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
-			dispatch(app, ui_of, &mut swipe(target, direction, ScrollPhase::Canceled, progress))
+			deliver(app, ui_of, claimant, swipe(target, direction, ScrollPhase::Canceled, progress))
 		},
 		(ScrollPhase::Changed, Fingers::Watching { travel }) => {
 			let travel = [travel[0] + delta[0], travel[1] + delta[1]];
@@ -350,22 +384,23 @@ pub(super) fn fingers<A: 'static>(
 			}
 			let travel = along(direction, travel);
 			let last = along(direction, delta);
-			ui_of(app).input.fingers = Fingers::Claimed { target, direction, travel, last };
+			let claimant = began.prevented_by.unwrap_or(target);
+			ui_of(app).input.fingers = Fingers::Claimed { target, claimant, direction, travel, last };
 			let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
-			dispatch(app, ui_of, &mut swipe(target, direction, ScrollPhase::Changed, progress));
+			deliver(app, ui_of, claimant, swipe(target, direction, ScrollPhase::Changed, progress));
 			true
 		},
-		(ScrollPhase::Changed, Fingers::Claimed { target, direction, travel, last }) => {
+		(ScrollPhase::Changed, Fingers::Claimed { target, claimant, direction, travel, last }) => {
 			let step = along(direction, delta);
 			let travel = travel + step;
 			let last = if step == 0.0 { last } else { step };
-			doc.input.fingers = Fingers::Claimed { target, direction, travel, last };
+			doc.input.fingers = Fingers::Claimed { target, claimant, direction, travel, last };
 			let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
-			dispatch(app, ui_of, &mut swipe(target, direction, ScrollPhase::Changed, progress))
+			deliver(app, ui_of, claimant, swipe(target, direction, ScrollPhase::Changed, progress))
 		},
 		(
 			ScrollPhase::Ended | ScrollPhase::Canceled,
-			Fingers::Claimed { target, direction, travel, last },
+			Fingers::Claimed { target, claimant, direction, travel, last },
 		) => {
 			doc.input.fingers = Fingers::Ended;
 			let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
@@ -374,7 +409,7 @@ pub(super) fn fingers<A: 'static>(
 			} else {
 				ScrollPhase::Canceled
 			};
-			dispatch(app, ui_of, &mut swipe(target, direction, end, progress))
+			deliver(app, ui_of, claimant, swipe(target, direction, end, progress))
 		},
 		(ScrollPhase::Ended | ScrollPhase::Canceled, _) => {
 			doc.input.fingers = Fingers::Idle;

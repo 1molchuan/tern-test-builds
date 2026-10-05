@@ -175,7 +175,9 @@ pub enum EventKind {
 	/// `Wheel` handler prevented) offers a `Began`; a handler that prevents it
 	/// claims the gesture, which then reports `Changed` with the progress
 	/// `0..=1` toward navigating and ends `Ended` (navigate) or `Canceled`
-	/// (spring back) when the fingers lift. Unclaimed, the gesture stays a
+	/// (spring back) when the fingers lift; once a handler removed the
+	/// element the gesture was offered at, its rest goes to the element
+	/// whose handler claimed it. Unclaimed, the gesture stays a
 	/// scroll. Three fingers moving together on the trackpad
 	/// ([`InputEvent::FingerSwipe`]) are offered the same way, vertically
 	/// too, whether or not anything scrolls under them (they never scroll).
@@ -675,6 +677,9 @@ pub struct Event {
 	pub time:         f64,
 	stopped:          bool,
 	prevented:        bool,
+	/// The node whose handler first called [`Event::prevent`] (the claimant
+	/// of a `Swipe` `Began`).
+	prevented_by:     Option<NodeId>,
 	/// [`Event::keep_focus`] was called.
 	focus_kept:       bool,
 	/// The drop operation: the answer (`DragOver`), the accepted operation
@@ -722,6 +727,7 @@ impl Event {
 			time: 0.0,
 			stopped: false,
 			prevented: false,
+			prevented_by: None,
 			focus_kept: false,
 			drop_op: None,
 			answered: None,
@@ -764,6 +770,9 @@ impl Event {
 	/// Suppresses the default action (DOM `preventDefault`).
 	pub const fn prevent(&mut self) {
 		self.prevented = true;
+		if self.prevented_by.is_none() {
+			self.prevented_by = Some(self.current);
+		}
 	}
 
 	/// Keeps focus where it is through a primary `PointerDown`'s default
