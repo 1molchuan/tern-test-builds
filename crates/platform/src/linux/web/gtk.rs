@@ -61,6 +61,9 @@ api! {
 		fn gdk_display_get_default_seat(*mut c_void) -> *mut c_void;
 		fn gdk_seat_get_pointer(*mut c_void) -> *mut c_void;
 		fn gdk_seat_get_keyboard(*mut c_void) -> *mut c_void;
+		fn gdk_device_get_source(*mut c_void) -> c_int;
+		fn webkit_get_major_version() -> c_uint;
+		fn webkit_get_minor_version() -> c_uint;
 		fn cairo_surface_flush(*mut c_void);
 		fn cairo_surface_get_type(*mut c_void) -> c_int;
 		fn cairo_image_surface_get_format(*mut c_void) -> c_int;
@@ -170,6 +173,11 @@ mod mask {
 
 /// `GDK_SCROLL_SMOOTH`.
 const SCROLL_SMOOTH: c_int = 4;
+/// `GDK_SOURCE_MOUSE`.
+const SOURCE_MOUSE: c_int = 0;
+/// WebKit's line step (`Scrollbar::pixelsPerLineStep`): view px of one
+/// wheel tick.
+const LINE_STEP: f64 = 40.0;
 /// `GDK_NOTIFY_NONLINEAR`.
 const NOTIFY_NONLINEAR: c_int = 3;
 /// `CAIRO_SURFACE_TYPE_IMAGE`.
@@ -351,6 +359,9 @@ pub struct Engine {
 	contexts: RefCell<HashMap<String, usize>>,
 	/// GTK's dark preference before pages were given an appearance.
 	dark:     Cell<Option<c_int>>,
+	/// WebKitGTK steps a mouse's wheel tick by the view's size, not
+	/// [`LINE_STEP`] (2.42 and later): see [`wheel_ticks`].
+	steps:    bool,
 }
 
 impl Engine {
@@ -390,7 +401,9 @@ impl Engine {
 		if !started {
 			return Err(format!("GTK cannot open the {server} display"));
 		}
-		tracing::debug!("WebKitGTK loaded");
+		// SAFETY: plain reads of the library's version.
+		let version = unsafe { ((gtk.webkit_get_major_version)(), (gtk.webkit_get_minor_version)()) };
+		tracing::debug!(major = version.0, minor = version.1, "WebKitGTK loaded");
 		Ok(Self {
 			glib,
 			webkit,
@@ -400,6 +413,7 @@ impl Engine {
 			set,
 			contexts: RefCell::default(),
 			dark: Cell::new(None),
+			steps: version >= (2, 42),
 		})
 	}
 
@@ -1080,12 +1094,14 @@ impl Page {
 				}
 			},
 			Input::Scroll { x, y, dx, dy, held } => {
-				// WebKitGTK takes a smooth scroll's delta in the same device
-				// px a `wl_pointer` axis carries, as WPE WebKit does.
+				// WebKitGTK takes a smooth scroll's deltas as wheel ticks,
+				// not the view px `dx` and `dy` are (WPE WebKit's unit).
 				let Some(event) = self.event(kind::SCROLL, self.view.raw(), true) else {
 					return;
 				};
-				// SAFETY: a scroll event.
+				let (width, height) = self.size.get();
+				// SAFETY: a scroll event; its device, when set, is the
+				// seat's live pointer.
 				unsafe {
 					let scroll = &mut *event.cast::<ScrollEvent>();
 					scroll.time = self.clock();
@@ -1093,8 +1109,12 @@ impl Page {
 					(scroll.x_root, scroll.y_root) = (x, y);
 					scroll.state = state(held, 0);
 					scroll.direction = SCROLL_SMOOTH;
-					scroll.delta_x = dx;
-					scroll.delta_y = dy;
+					// What WebKitGTK reads as `hasPreciseScrollingDeltas`.
+					let mouse = scroll.device.is_null()
+						|| (self.engine.gtk.gdk_device_get_source)(scroll.device) == SOURCE_MOUSE;
+					let view_steps = self.engine.steps && mouse;
+					scroll.delta_x = wheel_ticks(dx, width, view_steps);
+					scroll.delta_y = wheel_ticks(dy, height, view_steps);
 				}
 				self.send(event);
 			},
@@ -1333,6 +1353,19 @@ fn state(held: Held, buttons: Buttons) -> c_uint {
 		.fold(0, |state, (_, bit)| state | bit)
 }
 
+/// The smooth-scroll delta (wheel ticks) that WebKitGTK turns into `px`
+/// view px of travel along an axis `view` px long: it scales each tick by
+/// a line step, [`LINE_STEP`] before 2.42 and for precise devices, since
+/// then a mouse's `view^(2/3)` in whole px (`view_steps`).
+fn wheel_ticks(px: f64, view: f64, view_steps: bool) -> f64 {
+	let step = if view_steps && view >= 1.0 {
+		view.trunc().powf(2.0 / 3.0).trunc()
+	} else {
+		LINE_STEP
+	};
+	px / step
+}
+
 /// The window's `damage-event`: the page drew into the offscreen surface.
 unsafe extern "C" fn on_damage(
 	_window: *mut c_void,
@@ -1381,4 +1414,20 @@ const unsafe extern "C" fn on_query_tooltip(
 	_data: *mut c_void,
 ) -> c_int {
 	0
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_wheel_notch_scrolls_a_page_by_its_own_travel() {
+		// One 53 px notch over an 800 px tall page, which WebKitGTK steps
+		// by 86 px a tick (800^(2/3) = 86.2), and by 40 px before 2.42.
+		assert!((wheel_ticks(53.0, 800.0, true) * 86.0 - 53.0).abs() < 1e-9);
+		assert!((wheel_ticks(53.0, 800.0, false) * LINE_STEP - 53.0).abs() < 1e-9);
+		assert!((wheel_ticks(-15.0, 1080.0, true) * 105.0 + 15.0).abs() < 1e-9);
+		// A view not laid out yet has no size to step by.
+		assert!((wheel_ticks(53.0, 0.0, true) * LINE_STEP - 53.0).abs() < 1e-9);
+	}
 }

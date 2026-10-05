@@ -30,6 +30,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - **The Shell setting works with any shell on Windows**: Git Bash, nu, cmd, WSL and others start as set instead of failing on PowerShell's `-NoLogo` flag, and agent blocks run through cmd with `/c`. Every shell gets only the flags it takes, on every platform
 - The side tab list no longer heads your sessions with this machine's name while they all run here, even when a saved remote host is connecting or failed
+- One mouse wheel notch scrolls a browser block a few lines, not a page or more, on Linux systems without WPE WebKit
 
 ## 0.4.5
 
