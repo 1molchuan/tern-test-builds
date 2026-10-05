@@ -176,8 +176,9 @@ dir`). list shows the \
 		 running daemon's plugins, else the directory's.
 install copies a package there: SRC is an https://, \
 		 http://, git@ or
-ssh:// URL or github.com/OWNER/REPO (cloned with git), else a directory
-(a leading ~ is the home directory); --force replaces an installed copy,
+ssh:// URL or github.com/OWNER/REPO[/PATH] (cloned with git; the package
+is directory PATH of the clone), else a directory (a leading ~ is the home
+directory); --force replaces an installed copy,
 never a linked one. link uses a package where it is (a <id>.path file
 names it). Each change reloads the daemon's plugins; reload does so alone
 and exits 1 when a plugin fails or the directory has problems. --window

@@ -193,18 +193,20 @@ fn first_line(text: &str) -> &str {
 
 /// Installs the package at `source` as `<plugins>/<id>`.
 ///
-/// A git URL (`https://`, `http://`, `git@`, `ssh://`, `github.com/…`) is
-/// cloned first, anything else is a local directory. `force` replaces an
-/// installed copy of the same id.
+/// A git source (an `https://`, `http://`, `git@` or `ssh://` URL, or
+/// `github.com/OWNER/REPO[/PATH]`, whose package is the clone's directory
+/// PATH) is cloned first, anything else is a local directory. `force`
+/// replaces an installed copy of the same id.
 ///
 /// # Errors
-/// When `source` is not a valid package, git fails, the id is already
-/// installed (always when linked), or copying fails.
+/// When `source` is not a valid package, git fails, PATH is not a directory
+/// inside the clone, the id is already installed (always when linked), or
+/// copying fails.
 pub fn install(source: &str, force: bool) -> io::Result<Added> {
 	let plugins = plugins_dir()?;
-	let cloned = remote(source).map(|url| clone(&url)).transpose()?;
-	let from = match &cloned {
-		Some(scratch) => scratch.0.clone(),
+	let fetched = remote(source).map(|git| git.fetch()).transpose()?;
+	let from = match &fetched {
+		Some((_, dir)) => dir.clone(),
 		None => local_dir(source)?,
 	};
 	let manifest = validate(&from)?;
@@ -369,17 +371,60 @@ fn link_to(plugins: &Path, dir: &Path) -> io::Result<Option<PathBuf>> {
 	Ok(None)
 }
 
-/// The URL to clone for git source `source`; `None` for a local path.
-fn remote(source: &str) -> Option<String> {
+/// A git source of [`install`]: the repository and the package's directory
+/// in it.
+#[derive(Debug, PartialEq, Eq)]
+struct Git {
+	url: String,
+	/// The package's directory in the clone; its root when `None`.
+	dir: Option<String>,
+}
+
+impl Git {
+	/// A shallow clone of the repository, and the package's directory in it.
+	///
+	/// # Errors
+	/// When git fails, or `dir` is missing, a file or outside the clone.
+	fn fetch(&self) -> io::Result<(Scratch, PathBuf)> {
+		let scratch = clone(&self.url)?;
+		let dir = match &self.dir {
+			Some(dir) => inside(&scratch.0, dir, &self.url)?,
+			None => scratch.0.clone(),
+		};
+		Ok((scratch, dir))
+	}
+}
+
+/// The git source `source` names; `None` for a local path. A URL is cloned
+/// as written; `github.com/OWNER/REPO/PATH` clones the repository and takes
+/// the package from PATH.
+fn remote(source: &str) -> Option<Git> {
 	if ["https://", "http://", "git@", "ssh://"]
 		.iter()
 		.any(|scheme| source.starts_with(scheme))
 	{
-		Some(source.to_owned())
+		return Some(Git { url: source.to_owned(), dir: None });
+	}
+	let path = source.strip_prefix("github.com/")?;
+	let (repo, dir) = match path.match_indices('/').nth(1) {
+		Some((at, _)) => (&path[..at], path[at + 1..].trim_matches('/')),
+		None => (path, ""),
+	};
+	Some(Git {
+		url: format!("https://github.com/{repo}"),
+		dir: (!dir.is_empty()).then(|| dir.to_owned()),
+	})
+}
+
+/// Directory `dir` of the clone at `root`, which may not lead out of it
+/// (through `..` or a symbolic link); `url` names the clone in errors.
+fn inside(root: &Path, dir: &str, url: &str) -> io::Result<PathBuf> {
+	let found = dunce::canonicalize(root.join(dir))
+		.map_err(|e| io::Error::new(e.kind(), format!("no directory {dir} in {url}")))?;
+	if found.is_dir() && found.starts_with(dunce::canonicalize(root)?) {
+		Ok(found)
 	} else {
-		source
-			.starts_with("github.com/")
-			.then(|| format!("https://{source}"))
+		Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{dir} is not a directory in {url}")))
 	}
 }
 
@@ -539,12 +584,41 @@ mod tests {
 
 	#[test]
 	fn git_sources_are_urls_and_github_paths() {
+		let git = |url: &str, dir: Option<&str>| {
+			Some(Git { url: url.to_owned(), dir: dir.map(str::to_owned) })
+		};
 		for url in ["https://example.com/p.git", "http://h/p", "git@github.com:o/p.git", "ssh://h/p"]
 		{
-			assert_eq!(remote(url).as_deref(), Some(url));
+			assert_eq!(remote(url), git(url, None));
 		}
-		assert_eq!(remote("github.com/o/p").as_deref(), Some("https://github.com/o/p"));
+		assert_eq!(remote("github.com/o/p"), git("https://github.com/o/p", None));
+		assert_eq!(remote("github.com/o/p/"), git("https://github.com/o/p", None));
+		assert_eq!(
+			remote("github.com/o/p/plugins/examples/x/"),
+			git("https://github.com/o/p", Some("plugins/examples/x"))
+		);
 		assert_eq!(remote("plugins/github.com/o"), None);
 		assert_eq!(remote("./hello"), None);
+	}
+
+	#[test]
+	fn a_package_directory_stays_inside_its_clone() {
+		let tmp = tempfile::tempdir().unwrap();
+		let root = tmp.path().join("clone");
+		fs::create_dir_all(root.join("plugins/x")).unwrap();
+		fs::create_dir_all(tmp.path().join("outside")).unwrap();
+		fs::write(root.join("file"), "").unwrap();
+		assert_eq!(
+			inside(&root, "plugins/x", "u").unwrap(),
+			dunce::canonicalize(root.join("plugins/x")).unwrap()
+		);
+		for dir in ["missing", "file", "../outside"] {
+			assert!(inside(&root, dir, "u").is_err(), "{dir}");
+		}
+		#[cfg(unix)]
+		{
+			std::os::unix::fs::symlink(tmp.path().join("outside"), root.join("link")).unwrap();
+			assert!(inside(&root, "link", "u").is_err());
+		}
 	}
 }
