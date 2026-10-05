@@ -979,9 +979,9 @@ pub struct Settings {
 	/// The interface's font families as typed (Settings › Appearance › UI
 	/// font, `--sans`); empty uses the built-in face.
 	pub ui_font:                 String,
-	/// The monospace text outside the grid (blocks, editors, chrome:
-	/// `--mono`) as typed (Settings › Appearance › Code font); empty uses the
-	/// built-in face.
+	/// The monospace text outside the grid (blocks and chrome: `--mono`;
+	/// editors: `--code-font`) as typed (Settings › Appearance › Code
+	/// font); empty uses the built-in face, and editors follow the Font.
 	pub code_font:               String,
 	/// What an agent block runs, through the login shell (`omp`).
 	pub agent_command:           String,

@@ -217,7 +217,7 @@
 	}
 }
 .sq-x-eds .ed-code {
-	font-family: var(--sq-ed-font, var(--tv-font, var(--mono)));
+	font-family: var(--sq-ed-font, var(--code-font, var(--tv-font, var(--mono))));
 }
 
 /* ---------- results: head (count · Save results ▾), the grid or its empty state */
@@ -352,7 +352,7 @@
 	min-height: 0;
 	display: flex;
 	.ed-code {
-		font-family: var(--sq-ed-font, var(--tv-font, var(--mono)));
+		font-family: var(--sq-ed-font, var(--code-font, var(--tv-font, var(--mono))));
 	}
 }
 .sq-log-none {

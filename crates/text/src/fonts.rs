@@ -112,6 +112,12 @@ pub struct TextStyle {
 	pub weight:         f32,
 	/// `font-style: italic`.
 	pub italic:         bool,
+	/// How many of the leading `families` never synthesize italic: an
+	/// italic run takes such a family's italic face when it has one, else
+	/// its upright face as it is, never slanted. The families after them
+	/// (and the system's fallback faces) slant their upright face as CSS
+	/// does. Each glyph decides by the family its face came from.
+	pub unsynthesized:  usize,
 	/// `letter-spacing` in CSS px, added after every grapheme cluster.
 	pub letter_spacing: f32,
 	/// `font-variant-numeric: tabular-nums`.
@@ -129,6 +135,7 @@ impl Default for TextStyle {
 			size:           16.0,
 			weight:         400.0,
 			italic:         false,
+			unsynthesized:  0,
 			letter_spacing: 0.0,
 			tabular_nums:   false,
 			line_height:    LineHeight::Normal,
@@ -590,27 +597,13 @@ impl FontSystem {
 	/// to, its CSS primary font; `None` when none resolves (its text would
 	/// fall back to the system UI font).
 	pub fn resolved_family(&mut self, style: &TextStyle) -> Option<String> {
-		let (face, _) = style
-			.families
-			.iter()
-			.find_map(|family| self.resolve(family, style.weight, style.italic))?;
+		let (face, _) = (0..style.families.len()).find_map(|at| self.resolve_at(style, at))?;
 		let face = &self.faces[face as usize];
 		let font = skrifa::FontRef::from_index(&face.data, face.index).ok()?;
 		[StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
 			.into_iter()
 			.find_map(|id| font.localized_strings(id).english_or_first())
 			.map(|name| name.to_string())
-	}
-
-	/// Whether the first resolvable family of `style` has no face in its
-	/// style, so its italic would be synthesized (the upright face
-	/// slanted); `None` when no family resolves.
-	pub fn synthetic_italic(&mut self, style: &TextStyle) -> Option<bool> {
-		style
-			.families
-			.iter()
-			.find_map(|family| self.resolve(family, style.weight, style.italic))
-			.map(|(_, synthetic)| synthetic)
 	}
 
 	/// Metrics of font instance `font` at `size` CSS px.
@@ -661,8 +654,8 @@ impl FontSystem {
 	/// First resolvable face of `style`, then the system UI font, then the
 	/// first registered face.
 	fn chain_primary(&mut self, style: &TextStyle) -> (FaceId, bool) {
-		for family in &style.families {
-			if let Some(found) = self.resolve(family, style.weight, style.italic) {
+		for at in 0..style.families.len() {
+			if let Some(found) = self.resolve_at(style, at) {
 				return found;
 			}
 		}
@@ -679,8 +672,8 @@ impl FontSystem {
 	/// skipped); never empty.
 	pub(crate) fn resolve_chain(&mut self, style: &TextStyle, chain: &mut Vec<(FaceId, bool)>) {
 		chain.clear();
-		for family in &style.families {
-			if let Some(found) = self.resolve(family, style.weight, style.italic)
+		for at in 0..style.families.len() {
+			if let Some(found) = self.resolve_at(style, at)
 				&& !chain.contains(&found)
 			{
 				chain.push(found);
@@ -775,6 +768,15 @@ impl FontSystem {
 		let found = backend::fallback(self, primary, ch, presentation);
 		self.fallbacks.insert(key, found);
 		found
+	}
+
+	/// [`Self::resolve`] for family `at` of `style`, at its weight and
+	/// style; a family among the [`TextStyle::unsynthesized`] never
+	/// synthesizes italic (its upright face draws as it is).
+	fn resolve_at(&mut self, style: &TextStyle, at: usize) -> Option<(FaceId, bool)> {
+		let family = style.families.get(at)?;
+		let (face, synthetic) = self.resolve(family, style.weight, style.italic)?;
+		Some((face, synthetic && at >= style.unsynthesized))
 	}
 
 	/// Resolves one family entry to a face and whether italic must be
@@ -1022,7 +1024,8 @@ pub fn weight_distance((lo, hi): (f32, f32), desired: f32) -> (u8, f32) {
 
 #[cfg(test)]
 mod tests {
-	use super::family_key;
+	use super::{Family, FontSystem, TextStyle, family_key};
+	use crate::{InlineItem, ParagraphStyle};
 
 	#[test]
 	fn family_key_ignores_case_spacing_and_separators() {
@@ -1032,5 +1035,50 @@ mod tests {
 		assert_eq!(family_key("JetBrainsMonoNerdFont"), key);
 		assert_ne!(family_key("JetBrains Mono NL Nerd Font"), key);
 		assert_eq!(family_key("ÉCOLE Mono"), family_key("école mono"));
+	}
+
+	#[test]
+	fn unsynthesized_families_decide_italic_per_glyph() {
+		let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts"));
+		let mut fonts = FontSystem::new();
+		// Face 0 upright only; face 1 Geist standing in for a real italic
+		// face; face 2 the grid's upright-only family.
+		for (family, file, weight, italic) in [
+			("Excalifont", "Excalifont-Regular.ttf", (400.0, 400.0), false),
+			("Slanted", "GeistVariable.ttf", (100.0, 900.0), true),
+			("Berkeley Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0), false),
+		] {
+			fonts
+				.add_face(family, &dir.join(file), weight, italic)
+				.unwrap();
+		}
+		// `a` in Excalifont, `§` only in Slanted, the powerline arrow only
+		// in Berkeley Mono.
+		let mut drawn = |unsynthesized: usize| {
+			let style = TextStyle {
+				families: ["Excalifont", "Slanted", "Berkeley Mono"]
+					.map(|name| Family::Named(name.to_owned()))
+					.to_vec(),
+				italic: true,
+				unsynthesized,
+				..TextStyle::default()
+			};
+			let item = InlineItem::Text { text: "a§\u{e0b0}".to_owned(), style, span: 0 };
+			let para = crate::layout(&mut fonts, &[item], None, &ParagraphStyle::default());
+			para.lines[0]
+				.runs
+				.iter()
+				.map(|run| {
+					let font = &fonts.fonts[run.font as usize];
+					(font.face, font.synthetic_italic)
+				})
+				.collect::<Vec<_>>()
+		};
+		// The two leading families draw their own faces unslanted (the
+		// later one its real italic); the grid's family after them slants
+		// its fallback glyph.
+		assert_eq!(drawn(2), [(0, false), (1, false), (2, true)]);
+		// Every family synthesizing: the upright-only one slants too.
+		assert_eq!(drawn(0), [(0, true), (1, false), (2, true)]);
 	}
 }

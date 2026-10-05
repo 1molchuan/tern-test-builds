@@ -406,7 +406,7 @@ fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSet
 	}
 	if want.font.is_empty() {
 		ui.style(x.eds)
-			.var("--sq-ed-font", "var(--tv-font, var(--mono))");
+			.var("--sq-ed-font", "var(--code-font, var(--tv-font, var(--mono)))");
 	} else {
 		ui.style(x.eds)
 			.var("--sq-ed-font", &format!("\"{}\", var(--mono)", want.font));

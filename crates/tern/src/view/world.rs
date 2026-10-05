@@ -338,6 +338,11 @@ impl scenario::World for World {
 	fn parse(a: &Args<'_>) -> Option<Result<Self, String>> {
 		let text = || a.text();
 		let word = || a.text().map(|t| t.trim().to_owned());
+		// A font setting's families: empty (the built-in face) without one.
+		let font_list = || match a.args {
+			[] => Ok(String::new()),
+			_ => a.text(),
+		};
 		let parsed = match a.head {
 			"ready" => Ok(Self::Ready),
 			"git-read" => Ok(Self::GitRead),
@@ -401,15 +406,16 @@ impl scenario::World for World {
 					.filter(|&s| s != FontStyle::Regular)
 					.map(|s| Self::FontFamily(s, families.text.clone()))
 					.ok_or_else(|| String::from("font-family takes bold, italic or bold-italic")),
-				_ => Ok(Self::FontFamily(FontStyle::Regular, String::new())),
+				[] => Ok(Self::FontFamily(FontStyle::Regular, String::new())),
+				_ => Err(String::from("font-family takes [bold|italic|bold-italic] \"<families>\"")),
 			},
 			"font-weight" => word().and_then(|w| {
 				w.parse()
 					.map(Self::FontWeight)
 					.map_err(|_| String::from("font-weight takes a weight (100–900)"))
 			}),
-			"ui-font" => Ok(Self::UiFont(a.text().unwrap_or_default())),
-			"code-font" => Ok(Self::CodeFont(a.text().unwrap_or_default())),
+			"ui-font" => font_list().map(Self::UiFont),
+			"code-font" => font_list().map(Self::CodeFont),
 			"layout" => word().and_then(|w| {
 				Layout::ALL
 					.into_iter()
@@ -1618,6 +1624,26 @@ mod tests {
 		assert_eq!(exec_argv(strings(&["-e", "less", "a b"])), ["--exec=less 'a b'"]);
 		for untouched in [&["-e"][..], &["~/src", "-e", "ls"], &["shot", "-e"]] {
 			assert_eq!(exec_argv(strings(untouched)), strings(untouched));
+		}
+	}
+
+	#[test]
+	fn font_commands_reject_extra_arguments_rather_than_reset_the_font() {
+		let parsed = |line: &str| match scenario::parse_line::<World>(line) {
+			Ok(Some(scenario::Command::World(world))) => Ok(world),
+			other => Err(format!("{other:?}")),
+		};
+		let regular = |families: &str| -> Result<World, String> {
+			Ok(World::FontFamily(FontStyle::Regular, families.into()))
+		};
+		assert_eq!(parsed("font-family"), regular(""));
+		assert_eq!(parsed("font-family \"A, B\""), regular("A, B"));
+		assert_eq!(parsed("font-family bold X"), Ok(World::FontFamily(FontStyle::Bold, "X".into())));
+		assert_eq!(parsed("code-font"), Ok(World::CodeFont(String::new())));
+		assert_eq!(parsed("ui-font Georgia"), Ok(World::UiFont("Georgia".into())));
+		let extra = ["font-family bold X extra", "font-family A B C", "ui-font A B", "code-font A B"];
+		for line in extra {
+			assert!(parsed(line).is_err(), "{line} is a syntax error");
 		}
 	}
 

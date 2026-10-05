@@ -8,10 +8,12 @@
 //! advances, and a wide character's are centered in its two cells when
 //! narrower than them, so a fallback face never drifts off the grid.
 //!
-//! Shaping is cached per row and dropped when the row's runs or the cell
-//! metrics change; the theme's colors are synced from the element's custom
-//! properties on each paint ([`Inks::sync`], re-parsing only what changed)
-//! so theme switches need no redraw from the grid.
+//! Shaping is cached per row and dropped when the row's runs, the cell
+//! metrics or the face ([`Face`]: the computed family and weight, which
+//! `--tv-font` and `--tv-weight` set) change; the theme's colors are synced
+//! from the element's custom properties on each paint ([`Inks::sync`],
+//! re-parsing only what changed) so theme switches need no redraw from the
+//! grid.
 //! Bold, italic and bold-italic runs shape with the families the host names
 //! in `--tv-font-bold`, `--tv-font-italic` and `--tv-font-bold-italic`
 //! ([`Faces`]), else with the grid's own family; a change drops the shaping.
@@ -29,11 +31,11 @@ use stencil_term::{Attrs, PLACEHOLDER_CHAR, Palette, Run, Underline};
 use stencil_ui::{
 	ComputedStyle, PaintCx, Painter,
 	color::{Rgb8, Rgba},
+	css::{Property as P, Value},
 	gfx,
 	style::{font_families, font_smoothing, text_snap, text_style},
 	text::{
-		self, FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextStyle,
-		WhiteSpace,
+		self, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextStyle, WhiteSpace,
 	},
 };
 
@@ -88,12 +90,41 @@ pub struct Frame {
 	pub composed:    Option<usize>,
 }
 
+/// The face a grid's cells are measured and shaped in besides the size: the
+/// computed `font-family` (`--tv-font`) and `font-weight` (`--tv-weight`).
+/// A cell measured or a row shaped in another face is stale.
+pub struct Face {
+	/// The computed `font-family`.
+	family: Value,
+	/// The computed `font-weight`.
+	weight: f32,
+}
+
+impl Face {
+	/// The face `style` computes.
+	pub fn of(style: &ComputedStyle) -> Self {
+		Self { family: style.get(P::FontFamily).clone(), weight: font_weight(style) }
+	}
+
+	/// Whether `style` computes this face, compared without allocating.
+	pub fn is(&self, style: &ComputedStyle) -> bool {
+		self.weight.to_bits() == font_weight(style).to_bits()
+			&& self.family == *style.get(P::FontFamily)
+	}
+}
+
+/// The computed `font-weight` of `style`, as [`text_style`] reads it.
+fn font_weight(style: &ComputedStyle) -> f32 {
+	style.number(P::FontWeight).unwrap_or(400.0)
+}
+
 /// The custom properties naming the families bold, italic and bold-italic
 /// runs shape with (CSS family lists), in [`Faces`] slot order.
 const FACE_VARS: [&str; 3] = ["--tv-font-bold", "--tv-font-italic", "--tv-font-bold-italic"];
 
-/// The families bold, italic and bold-italic runs shape with, read from
-/// the grid element's [`FACE_VARS`] at paint time.
+/// The face and the families bold, italic and bold-italic runs shape with,
+/// read from the grid element's computed style and [`FACE_VARS`] at paint
+/// time.
 ///
 /// A style whose property is unset or empty draws in the grid's own family
 /// (`--tv-font`): bold at [`bold`] weight, italic in the family's italic
@@ -101,11 +132,16 @@ const FACE_VARS: [&str; 3] = ["--tv-font-bold", "--tv-font-italic", "--tv-font-b
 /// families go first with the grid's after them as the fallback, matched at
 /// the same weight and style; the text stack picks the nearest face a
 /// family has and never synthesizes bold, so a family whose one face is
-/// SemiBold or Bold draws that face as it is, never heavier. An italic
-/// family without an italic face draws its upright one as it is, not
-/// slanted: the face named is the one the text gets.
+/// semibold or bold draws that face as it is, never heavier. Italic is
+/// decided per glyph by the family its face comes from: a named family
+/// without an italic face draws its upright one as it is, not slanted (the
+/// face named is the one the text gets), one with an italic face draws
+/// that, and a glyph falling back to the grid's families slants as it
+/// would with nothing named ([`TextStyle::unsynthesized`]).
 #[derive(Default)]
 struct Faces {
+	/// The face rows were last shaped in (`None`: none yet).
+	face:     Option<Face>,
 	/// Each property's text as last read (`None`: unset or empty).
 	read:     [Option<String>; 3],
 	/// The families parsed from it (empty: none named).
@@ -113,10 +149,15 @@ struct Faces {
 }
 
 impl Faces {
-	/// Brings the families up to date with the properties `style` inherits;
-	/// true when one changed, so shaped rows are stale.
+	/// Brings the face and the families up to date with `style` and the
+	/// properties it inherits; true when one changed, so shaped rows are
+	/// stale.
 	fn sync(&mut self, style: &ComputedStyle) -> bool {
 		let mut changed = false;
+		if !self.face.as_ref().is_some_and(|face| face.is(style)) {
+			self.face = Some(Face::of(style));
+			changed = true;
+		}
 		for ((read, families), name) in self.read.iter_mut().zip(&mut self.families).zip(FACE_VARS) {
 			let now = style.var(name).map(str::trim).filter(|v| !v.is_empty());
 			if read.as_deref() == now {
@@ -144,7 +185,7 @@ impl Faces {
 	}
 
 	/// The text style runs with `attrs` shape in over the grid's `base`.
-	fn style(&self, base: &TextStyle, attrs: Attrs, fonts: &mut FontSystem) -> TextStyle {
+	fn style(&self, base: &TextStyle, attrs: Attrs) -> TextStyle {
 		let mut style = base.clone();
 		if attrs.contains(Attrs::BOLD) {
 			style.weight = bold(style.weight);
@@ -154,9 +195,7 @@ impl Faces {
 			return style;
 		};
 		style.families = named.to_vec();
-		if style.italic && fonts.synthetic_italic(&style) == Some(true) {
-			style.italic = false;
-		}
+		style.unsynthesized = named.len();
 		style
 			.families
 			.extend(base.families.iter().filter(|f| !named.contains(f)).cloned());
@@ -246,6 +285,17 @@ impl Row {
 }
 
 impl Frame {
+	/// Brings the faces up to date with `style`, the painted element's,
+	/// dropping every row's shaping when one changed: a mini terminal never
+	/// fits, so its rows learn of a new family or weight only here.
+	fn sync_faces(&mut self, style: &ComputedStyle) {
+		if self.faces.sync(style) {
+			for row in &mut self.rows {
+				row.shaped = None;
+			}
+		}
+	}
+
 	/// Forgets every row's runs and shaping (new metrics or colors).
 	pub fn invalidate(&mut self) {
 		for row in &mut self.rows {
@@ -295,11 +345,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		return;
 	};
 	frame.inks.sync(cx.style);
-	if frame.faces.sync(cx.style) {
-		for row in &mut frame.rows {
-			row.shaped = None;
-		}
-	}
+	frame.sync_faces(cx.style);
 	let style = cx.style;
 	// The cell font's text style, built only when a row is shaped or a run
 	// underlined.
@@ -405,7 +451,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				.iter()
 				.zip(&*looks)
 				.map(|(run, look)| {
-					let style = faces.style(base(), look.attrs, cx.fonts);
+					let style = faces.style(base(), look.attrs);
 					let item = InlineItem::Text { text: run.text.clone(), style, span: 0 };
 					text::layout(cx.fonts, &[item], None, &para)
 				})
@@ -519,7 +565,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			}
 			// The face the glyphs use; a style without families of its own
 			// keeps the upright face's metrics.
-			let mut style = faces.style(base(), look.attrs, cx.fonts);
+			let mut style = faces.style(base(), look.attrs);
 			if faces.named(look.attrs).is_none() {
 				style.italic = false;
 			}
@@ -740,7 +786,7 @@ fn underline(
 #[cfg(test)]
 mod tests {
 	use stencil_term::Pen;
-	use stencil_ui::text::{GlyphRun, Line, PlacedGlyph};
+	use stencil_ui::text::{FontSystem, GlyphRun, Line, PlacedGlyph};
 
 	use super::*;
 
@@ -880,7 +926,7 @@ mod tests {
 		let mut bold_italic = Attrs::BOLD;
 		bold_italic.insert(Attrs::ITALIC);
 		let look = |faces: &Faces, fonts: &mut FontSystem, attrs: Attrs| {
-			let style = faces.style(&base, attrs, fonts);
+			let style = faces.style(&base, attrs);
 			(fonts.resolved_family(&style), style.weight, style.italic)
 		};
 		let grid = fonts.resolved_family(&base);
@@ -888,30 +934,77 @@ mod tests {
 		let mut faces = Faces::default();
 		assert_eq!(look(&faces, &mut fonts, Attrs::BOLD), (grid.clone(), 700.0, false));
 		assert_eq!(look(&faces, &mut fonts, Attrs::ITALIC), (grid.clone(), 400.0, true));
-		assert_eq!(faces.style(&base, Attrs::BOLD, &mut fonts).families, base.families);
+		assert_eq!(faces.style(&base, Attrs::BOLD).families, base.families);
 		// Bold and italic named: their runs shape in that family first, the
 		// grid's after it as the fallback.
 		faces.families[0] = font_families("Excalifont");
 		faces.families[1] = font_families("'Excalifont', monospace");
-		let bold = faces.style(&base, Attrs::BOLD, &mut fonts);
+		let bold = faces.style(&base, Attrs::BOLD);
 		assert_eq!(fonts.resolved_family(&bold).as_deref(), Some("Excalifont"));
 		assert_eq!(bold.families.last(), base.families.last());
 		assert_eq!(bold.weight, 700.0);
-		// Excalifont has no italic face: its upright one, not slanted.
+		// Excalifont has no italic face: its upright one, never slanted (the
+		// named families are the unsynthesized ones), the grid's after it
+		// slanting what falls back to them.
 		assert_eq!(
 			look(&faces, &mut fonts, Attrs::ITALIC),
-			(Some("Excalifont".to_owned()), 400.0, false)
+			(Some("Excalifont".to_owned()), 400.0, true)
 		);
+		let italic = faces.style(&base, Attrs::ITALIC);
+		assert_eq!(italic.unsynthesized, 2);
+		assert_eq!(italic.families.len(), 3);
 		// Bold italic not named: the grid's family, as before.
 		assert_eq!(look(&faces, &mut fonts, bold_italic), (grid, 700.0, true));
 		assert!(faces.named(bold_italic).is_none());
 		// A named family that isn't installed leaves the grid's to draw.
 		faces.families[0] = font_families("\"No Such Mono\"");
-		let bold = faces.style(&base, Attrs::BOLD, &mut fonts);
+		let bold = faces.style(&base, Attrs::BOLD);
 		assert_eq!(
 			fonts.resolved_family(&bold),
 			fonts.resolved_family(&TextStyle { weight: 700.0, ..base.clone() })
 		);
+	}
+
+	#[test]
+	fn a_new_weight_or_family_drops_the_shaping() {
+		use stencil_ui::{Tag, Ui};
+		let mut ui = Ui::<()>::new();
+		let (name, css) = crate::SHEET;
+		assert!(ui.add_sheet(name, css).is_empty());
+		let body = ui.body();
+		let mini = ui.create(Tag::Div);
+		ui.add_class(mini, "tv-mini");
+		ui.append(body, mini);
+		let rows = ui.create(Tag::Div);
+		ui.add_class(rows, "tv-mini-rows");
+		ui.append(mini, rows);
+		let mut frame = Frame::default();
+		frame.rows.resize_with(3, Row::default);
+		let shape = |frame: &mut Frame| {
+			for row in &mut frame.rows {
+				row.shaped = Some(Vec::new());
+			}
+		};
+		let shaped = |frame: &Frame| frame.rows.iter().filter(|row| row.shaped.is_some()).count();
+		ui.flush();
+		frame.sync_faces(&ui.node(rows).style.computed);
+		shape(&mut frame);
+		// Painted again unchanged: the rows keep their shaping.
+		frame.sync_faces(&ui.node(rows).style.computed);
+		assert_eq!(shaped(&frame), 3);
+		// The host's Font weight on an ancestor (Tern's stage) after rows
+		// were painted: they shape again in it.
+		ui.style(body).var("--tv-weight", 600u32);
+		ui.flush();
+		assert_eq!(ui.node(rows).style.computed.number(P::FontWeight), Some(600.0));
+		frame.sync_faces(&ui.node(rows).style.computed);
+		assert_eq!(shaped(&frame), 0);
+		// So does a new family.
+		shape(&mut frame);
+		ui.style(body).var("--tv-font", "monospace");
+		ui.flush();
+		frame.sync_faces(&ui.node(rows).style.computed);
+		assert_eq!(shaped(&frame), 0);
 	}
 
 	#[test]

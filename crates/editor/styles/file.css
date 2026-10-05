@@ -683,7 +683,7 @@ button.ed-chip.git:hover {
 	flex: 1 1 50%;
 	min-width: 0;
 	overflow-x: auto;
-	font: 12px/1.55 var(--tv-font, var(--mono));
+	font: 12px/1.55 var(--code-font, var(--tv-font, var(--mono)));
 	padding: 4px 0;
 	&.mine {
 		box-shadow: inset 1px 0 0 var(--l2);

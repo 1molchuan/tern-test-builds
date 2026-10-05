@@ -361,10 +361,10 @@
 		opacity: 1;
 	}
 }
-/* The inline code view pins glyphs to cells measured in the terminal face. */
+/* The inline code view pins glyphs to cells measured in the editors' face. */
 .mde-code {
 	letter-spacing: normal;
-	font-family: var(--tv-font, var(--mono));
+	font-family: var(--code-font, var(--tv-font, var(--mono)));
 }
 .mde-chip {
 	&:hover {

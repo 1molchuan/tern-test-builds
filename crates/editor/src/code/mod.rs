@@ -1810,8 +1810,8 @@ impl CodeView {
 	}
 
 	/// Measures the cell at the font size and face (the computed
-	/// `font-family`, the host's `--tv-font`) and follows the box size;
-	/// true when the layout must be redone.
+	/// `font-family`: the host's `--code-font`, else its `--tv-font`) and
+	/// follows the box size; true when the layout must be redone.
 	fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) -> bool {
 		let mut changed = false;
 		self.zoom = ui.current_zoom(self.root);

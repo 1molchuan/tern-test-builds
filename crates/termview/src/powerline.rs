@@ -9,9 +9,12 @@
 //! backgrounds beside it. Each separator is rasterized to exactly its
 //! cell's device pixels and drawn as a coverage mask: the sides on the
 //! cell's edges are flush with the neighbouring backgrounds and only the
-//! slanted or curved edges are anti-aliased.
+//! slanted or curved edges are anti-aliased. A covering cursor on one
+//! draws the same sprite in its ink ([`cursor_painter`]).
 
-use stencil_ui::{PaintCx, gfx};
+use std::{cell::Cell, rc::Rc};
+
+use stencil_ui::{PaintCx, Painter, css::Property, gfx};
 use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Stroke, Transform};
 
 /// Tags the separators' masks in the shared mask cache.
@@ -92,6 +95,31 @@ pub fn draw(cx: &mut PaintCx<'_>, shape: Shape, rect: gfx::Rect, scale: f32, pai
 	if let Some(mask) = cx.vector_mask(KEY ^ u64::from(shape.code), size, &draw) {
 		cx.scene.mask(rect, mask, paint);
 	}
+}
+
+/// The sprite of a cell reading `text` when it is one separator alone (no
+/// combining marks), as the cursor's cell text is; else `None`.
+pub fn alone(text: &str) -> Option<Shape> {
+	let mut chars = text.chars();
+	match (chars.next(), chars.next()) {
+		(Some(c), None) => shape(c),
+		_ => None,
+	}
+}
+
+/// The painter of a covering cursor's element: the separator `sprite`
+/// holds (the one under the cursor, [`alone`]) over the element's content
+/// box, as the cells draw it but in the cursor's ink (the element's
+/// `color`), where the element's text would draw the font's glyph.
+pub fn cursor_painter(sprite: Rc<Cell<Option<Shape>>>) -> Painter {
+	Rc::new(move |cx: &mut PaintCx<'_>| {
+		let Some(shape) = sprite.get() else {
+			return;
+		};
+		let ink = gfx::Paint::Solid(cx.style.color(Property::Color));
+		let (rect, scale) = (cx.content, cx.scale);
+		draw(cx, shape, rect, scale, &ink);
+	})
 }
 
 /// Draws `outline` as coverage over the whole of `pix`, the cell's pixels.

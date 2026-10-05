@@ -153,7 +153,7 @@ use stencil_term::{
 use stencil_ui::{
 	Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton, PointerType,
 	TimerId, Ui,
-	css::{Length, Property as P, TransformFn, Value},
+	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::Preedit,
 	paint::client_rect,
@@ -166,7 +166,7 @@ use self::{
 	compose::Composition,
 	keys::{Press, press, send_key, term_mods},
 	look::cell_text,
-	paint::{Frame, Row, Source, painter},
+	paint::{Face, Frame, Row, Source, painter},
 	segments::{Layout, Pos, Span},
 };
 pub use self::{
@@ -451,6 +451,10 @@ pub struct Grid {
 	rows_el:       NodeId,
 	/// The cursor.
 	cursor:        NodeId,
+	/// The powerline separator under a covering cursor, which its element
+	/// paints as the cells do rather than as its text
+	/// ([`powerline::cursor_painter`]).
+	cursor_sprite: Rc<std::cell::Cell<Option<powerline::Shape>>>,
 	/// `.tv-fx`: the cursor's trails and pulses, under the cursor.
 	fx:            NodeId,
 	/// What `.tv-fx` draws this frame.
@@ -490,8 +494,8 @@ pub struct Grid {
 	font:          u16,
 	/// The measured cell.
 	metrics:       Option<Metrics>,
-	/// The computed `font-family` the cell was measured in.
-	face:          Option<Value>,
+	/// The face (computed family and weight) the cell was measured in.
+	face:          Option<Face>,
 	/// What the cursor element shows.
 	caret:         Option<Caret>,
 	/// The program wants a blinking cursor.
@@ -844,12 +848,15 @@ impl Grid {
 		ui.set_painter(r.fx, Some(caret::painter(Rc::clone(&fx_shapes))));
 		let top_shapes = Rc::new(RefCell::new(Vec::new()));
 		ui.set_painter(r.fx_top, Some(caret::painter(Rc::clone(&top_shapes))));
+		let cursor_sprite = Rc::new(std::cell::Cell::new(None));
+		ui.set_painter(r.cursor, Some(powerline::cursor_painter(Rc::clone(&cursor_sprite))));
 		let mut grid = Self {
 			id,
 			frame,
 			root: r.root,
 			rows_el: r.rows,
 			cursor: r.cursor,
+			cursor_sprite,
 			fx: r.fx,
 			fx_shapes,
 			fx_top: r.fx_top,
@@ -1412,11 +1419,12 @@ impl Grid {
 		ui.remove_class(self.bar, "has");
 	}
 
-	/// Measures the cell when the font size or face (the computed
-	/// `font-family`, `--tv-font`) changed and resizes `term` to
-	/// the columns and rows that fit the element (telling the program the
-	/// cell's pixel size); true when it must draw again: the grid size
-	/// changed, the element's or the dock's height while surface blocks
+	/// Measures the cell when the font size or face ([`Face`]: the computed
+	/// `font-family` and `font-weight`, `--tv-font` and `--tv-weight`)
+	/// changed and resizes `term` to the columns and rows that fit the
+	/// element (telling the program the cell's pixel size); true when it
+	/// must draw again: the grid size changed, the element's or the dock's
+	/// height while surface blocks
 	/// show (the content ends above the dock on its bottom edge, so it
 	/// follows a dock growing or shrinking frame by frame, a composer
 	/// folding), or the element's height under a shown scrollbar (its
@@ -1440,8 +1448,8 @@ impl Grid {
 		let font = self.font;
 		ui.resolve_styles(self.probe);
 		ui.flush();
-		let face = ui.node(self.probe).style.computed.get(P::FontFamily);
-		let refaced = self.face.as_ref() != Some(face);
+		let probe = &ui.node(self.probe).style.computed;
+		let refaced = !self.face.as_ref().is_some_and(|face| face.is(probe));
 		let resized = self.metrics.is_none_or(|m| m.font != font);
 		if refaced || resized {
 			let h = line_height(font, self.options.line_height);
@@ -1450,8 +1458,7 @@ impl Grid {
 			if w <= 0.0 {
 				return false;
 			}
-			let face = ui.node(self.probe).style.computed.get(P::FontFamily);
-			self.face = Some(face.clone());
+			self.face = Some(Face::of(&ui.node(self.probe).style.computed));
 			self.metrics = Some(Metrics { font, w, h });
 			let mut frame = self.frame.borrow_mut();
 			frame.metrics = self.metrics;
@@ -1713,11 +1720,14 @@ impl Grid {
 				ui.toggle_class(self.cursor, "thin", !caret.shape.covers());
 				ui.toggle_class(self.cursor, "soft", caret.shape == CaretShape::Soft);
 				self.place_cursor(ui);
-				let ch = if caret.shape.covers() {
-					caret.ch.as_str()
-				} else {
-					""
-				};
+				// A covering cursor shows the character under it in its ink; a
+				// powerline separator as the cells draw it, not as text.
+				let covered = caret.shape.covers().then_some(caret.ch.as_str());
+				let sprite = covered.and_then(powerline::alone);
+				if self.cursor_sprite.replace(sprite) != sprite {
+					ui.mark_paint(self.cursor);
+				}
+				let ch = covered.filter(|_| sprite.is_none()).unwrap_or("");
 				ui.set_text(self.cursor, ch);
 			} else {
 				self.travel.hide();

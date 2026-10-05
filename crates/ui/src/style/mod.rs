@@ -2494,6 +2494,7 @@ pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
 			style.keyword(Property::FontStyle),
 			Some(Keyword::Italic | Keyword::Oblique)
 		),
+		unsynthesized: 0,
 		letter_spacing: style.px_opt(Property::LetterSpacing, 0.0).unwrap_or(0.0),
 		tabular_nums,
 		line_height,

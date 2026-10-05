@@ -50,6 +50,7 @@ use crate::{
 	layout::{Axis, Floor, Rect},
 	profile::{self, FontStyle},
 	session::{Pane, display_path},
+	settings::Settings,
 };
 
 /// How long a bell marks a pane (ms): its terminal's ripple (stage.css
@@ -827,7 +828,6 @@ pub fn mount(app: &mut Tern) {
 /// The font settings [`sync_face`] applies: Font and its bold, italic and
 /// bold italic variants (in [`FontStyle::ALL`] order), Font weight, UI
 /// font and Code font.
-#[derive(Clone, PartialEq, Eq)]
 struct Faces {
 	grid:   [String; 4],
 	weight: u16,
@@ -835,25 +835,46 @@ struct Faces {
 	code:   String,
 }
 
+impl Faces {
+	/// The font settings of `s`.
+	fn of(s: &Settings) -> Self {
+		Self {
+			grid:   FontStyle::ALL.map(|style| style.typed(s).to_owned()),
+			weight: s.font_weight,
+			ui:     s.ui_font.clone(),
+			code:   s.code_font.clone(),
+		}
+	}
+
+	/// Whether these are the font settings of `s`, compared without
+	/// allocating (every output render asks).
+	fn is(&self, s: &Settings) -> bool {
+		self.weight == s.font_weight
+			&& self.ui == s.ui_font
+			&& self.code == s.code_font
+			&& FontStyle::ALL
+				.into_iter()
+				.zip(&self.grid)
+				.all(|(style, grid)| grid == style.typed(s))
+	}
+}
+
 /// Sets the grid face (`--tv-font`: the Font setting's families, then the
 /// built-in ones), the bold, italic and bold italic fonts' families
 /// (`--tv-font-bold` and so on, which the grid tries ahead of `--tv-font`;
 /// unset while empty) and weight (`--tv-weight`) on the stage and the tab
 /// overview, and the interface's faces (`--sans`, the UI font; `--mono`,
-/// the Code font, else the built-in face) on the document,
+/// the Code font, else the built-in face) on the document, with
+/// `--code-font` (the Code font, unset while empty) ahead of `--tv-font` in
+/// editors so they follow the Font setting until a Code font is named,
 /// when a setting changed; grids and file views measure their cells again
 /// at their next fit.
 fn sync_face(app: &mut Tern) {
 	let s = &app.session.settings;
-	let faces = Faces {
-		grid:   FontStyle::ALL.map(|style| style.typed(s).to_owned()),
-		weight: s.font_weight,
-		ui:     s.ui_font.clone(),
-		code:   s.code_font.clone(),
-	};
-	if app.stage.face.as_ref() == Some(&faces) {
+	if app.stage.face.as_ref().is_some_and(|face| face.is(s)) {
 		return;
 	}
+	let faces = Faces::of(s);
 	let css = FontStyle::ALL.map(|face| match face {
 		FontStyle::Regular => profile::font_family(face.typed(s)),
 		_ => profile::quoted_families(face.typed(s)),
@@ -871,8 +892,15 @@ fn sync_face(app: &mut Tern) {
 		}
 		style.var("--tv-weight", u32::from(faces.weight));
 	}
+	let named = !profile::quoted_families(&faces.code).is_empty();
 	let html = app.ui.root();
-	app.ui.style(html).var("--sans", &sans).var("--mono", &mono);
+	let mut style = app.ui.style(html);
+	style.var("--sans", &sans).var("--mono", &mono);
+	if named {
+		style.var("--code-font", &mono);
+	} else {
+		style.clear_var("--code-font");
+	}
 	app.stage.face = Some(faces);
 }
 
