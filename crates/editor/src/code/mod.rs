@@ -416,8 +416,8 @@ pub struct CodeView {
 	word_find:       Option<(Selections, bool)>,
 	/// The find bar.
 	pub(crate) find: FindBar,
-	/// Rubber-band overscroll (px).
-	over:            f32,
+	/// Rubber-band overscroll (`over` px).
+	band:            stencil_kit::scroll::Band,
 	/// The spring-back timer.
 	settle:          Option<TimerId>,
 	/// Wheel travel not yet scrolled (px, for notches).
@@ -552,7 +552,7 @@ impl CodeView {
 			drag: None,
 			word_find: None,
 			find,
-			over: 0.0,
+			band: stencil_kit::scroll::Band::default(),
 			settle: None,
 			wheel: 0.0,
 			bar_until: 0.0,
@@ -682,7 +682,7 @@ impl CodeView {
 		let (_, first, col) = self.map.point(&doc.text, start);
 		let (_, last, _) = self.map.point(&doc.text, end);
 		let row_h = f64::from(m.h);
-		let (offset, over) = (self.offset(), f64::from(self.over));
+		let (offset, over) = (self.offset(), f64::from(self.band.over));
 		let row_top = |row: u64| (row as f64).mul_add(row_h, -offset) + over;
 		let size = ui.rect(node);
 		// Not laid out yet: assume two rows.

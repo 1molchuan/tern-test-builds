@@ -618,8 +618,11 @@ pub struct Event {
 	/// The pointer behind a pointer, click or force-click event (the mouse
 	/// for others).
 	pub pointer:      Pointer,
-	/// Gesture phase (`Magnify`, `Rotate`, `Swipe`).
+	/// Gesture phase (`Magnify`, `Rotate`, `Swipe`, a trackpad's `Wheel`).
 	pub phase:        ScrollPhase,
+	/// Momentum phase of a `Wheel` after the fingers lifted (the platform's
+	/// or the engine's coast).
+	pub momentum:     ScrollPhase,
 	/// Zoom factor of this `Magnify` step (1 otherwise).
 	pub scale:        f32,
 	/// Rotation of this `Rotate` step in degrees, positive clockwise.
@@ -678,6 +681,7 @@ impl Event {
 			button: PointerButton::Primary,
 			pointer: Pointer::MOUSE,
 			phase: ScrollPhase::None,
+			momentum: ScrollPhase::None,
 			scale: 1.0,
 			rotation: 0.0,
 			swipe: None,

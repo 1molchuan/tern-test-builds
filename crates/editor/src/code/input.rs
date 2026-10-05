@@ -10,7 +10,7 @@
 //! host (`edited`, `selection_changed`, `refused`, `open`, `menu`).
 
 use stencil_kit::{
-	scroll::{self, AUTO_MS, SETTLE_MS},
+	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
 	scrollbar,
 };
 use stencil_textbuf::{Selection, Selections, Transaction};
@@ -201,7 +201,7 @@ impl CodeView {
 		let (_, row, start) = self.map.point(&doc.text, range.start);
 		let (_, end_row, end) = self.map.point(&doc.text, range.end);
 		let end = if end_row == row { end } else { start + 1 };
-		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.over;
+		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.band.over;
 		let x = (f64::from(start) * f64::from(m.w) - self.scroll_x) as f32;
 		Some((
 			target,
@@ -225,7 +225,7 @@ impl CodeView {
 		let origin = ui.rect(self.text_el);
 		let gutter = self.gutter_cols(doc) as f32 * m.w;
 		let (_, row, col) = self.map.point(&doc.text, self.sels.primary().head);
-		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.over;
+		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.band.over;
 		let x = (f64::from(col) * f64::from(m.w) - self.scroll_x) as f32;
 		Some(stencil_ui::gfx::Rect::new(origin.x + gutter + x, origin.y + y, 2.0, m.h))
 	}
@@ -264,7 +264,7 @@ impl CodeView {
 	/// before the cell is measured.
 	fn row_at<A: 'static>(&self, ui: &mut Ui<A>, y: f32) -> Option<u64> {
 		let m = self.metrics?;
-		let dy = f64::from(y - ui.rect(self.text_el).y) + self.offset() - f64::from(self.over);
+		let dy = f64::from(y - ui.rect(self.text_el).y) + self.offset() - f64::from(self.band.over);
 		Some(
 			(dy / f64::from(m.h))
 				.floor()
@@ -1212,17 +1212,40 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		dy = notches * NOTCH_ROWS * view.row_h();
 	}
 	let hit_end = view.scroll_px(ui, &doc, dx, dy);
-	if hit_end && ev.precise && scroll::bounces(ui) {
-		overscroll(ui, view, id, slot, dy as f32);
+	if ev.precise && scroll::bounces(ui) {
+		overscroll(ui, view, (id, slot), ev, dy as f32, hit_end);
 	}
 }
 
-/// Pulls the text `delta` px past an end and schedules the spring back.
-fn overscroll<A: EditorHost>(ui: &mut Ui<A>, view: &mut CodeView, id: u64, slot: u32, delta: f32) {
-	view.over = scroll::rubber(view.over, delta);
+/// Follows a trackpad scroll step of `delta` px on the text's rubber band
+/// ([`scroll::Band`]); `past` when it hit an end. Stretches the band and
+/// schedules the spring back, or springs it back when the fingers lift.
+fn overscroll<A: EditorHost>(
+	ui: &mut Ui<A>,
+	view: &mut CodeView,
+	(id, slot): (u64, u32),
+	ev: &Event,
+	delta: f32,
+	past: bool,
+) {
+	let restart = match view.band.pull(delta, past, ev.phase, ev.momentum) {
+		Pull::Keep => return,
+		Pull::Release => {
+			if let Some(t) = view.settle.take() {
+				ui.cancel_timer(t);
+			}
+			spring_back(ui, view);
+			return;
+		},
+		Pull::Stretch => true,
+		Pull::Coast => view.settle.is_none(),
+	};
 	ui.remove_class(view.text_el, "settle");
 	ui.style(view.text_el)
-		.set(P::Transform, TransformFn::translate_y(view.over));
+		.set(P::Transform, TransformFn::translate_y(view.band.over));
+	if !restart {
+		return;
+	}
 	if let Some(t) = view.settle.take() {
 		ui.cancel_timer(t);
 	}
@@ -1231,11 +1254,16 @@ fn overscroll<A: EditorHost>(ui: &mut Ui<A>, view: &mut CodeView, id: u64, slot:
 			return;
 		};
 		view.settle = None;
-		view.over = 0.0;
-		ui.add_class(view.text_el, "settle");
-		ui.style(view.text_el)
-			.set(P::Transform, TransformFn::translate_y(0.0));
+		view.band.release();
+		spring_back(ui, view);
 	}));
+}
+
+/// Eases the text back to rest (the band was just released).
+fn spring_back<A: 'static>(ui: &mut Ui<A>, view: &CodeView) {
+	ui.add_class(view.text_el, "settle");
+	ui.style(view.text_el)
+		.set(P::Transform, TransformFn::translate_y(0.0));
 }
 
 /// Pinch: the shared font size, through the host (the line under the

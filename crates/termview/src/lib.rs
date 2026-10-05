@@ -141,7 +141,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use stencil_kit::{
 	caret::{self, CaretShape, CursorStyle},
-	scroll::{self, AUTO_MS, SETTLE_MS},
+	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
 	scrollbar,
 };
 use stencil_term::{
@@ -531,8 +531,8 @@ pub struct Grid {
 	/// The (offset, lines pushed into the scrollback) last drawn, to tell
 	/// scrolling from output ([`stencil_term::Screen::lines_pushed`]).
 	scrolled:      Option<(usize, u64)>,
-	/// Rubber-band travel past an end (px, positive: pulled down).
-	over:          f32,
+	/// Rubber band past an end (`over` px, positive: pulled down).
+	band:          scroll::Band,
 	/// The spring-back after the overscroll.
 	settle:        Option<TimerId>,
 	/// `.tv-flashes`, the copy flash rectangles' host.
@@ -3460,13 +3460,36 @@ fn bar_up<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	grid.show_bar(ui);
 }
 
-/// Pulls the cells `delta` px (web convention) past an end of the
-/// scrollback under a trackpad and schedules the spring back.
-fn overscroll<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, id: u64, delta: f32) {
-	grid.over = scroll::rubber(grid.over, delta);
+/// Follows a trackpad or finger scroll step of `delta` px (web convention)
+/// on the cells' rubber band ([`scroll::Band`]); `past` when the scrollback
+/// had nothing left that way. Stretches the band and schedules the spring
+/// back, or springs it back when the fingers lift.
+fn overscroll<A: TermHost>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	id: u64,
+	ev: &Event,
+	delta: f32,
+	past: bool,
+) {
+	let restart = match grid.band.pull(delta, past, ev.phase, ev.momentum) {
+		Pull::Keep => return,
+		Pull::Release => {
+			if let Some(timer) = grid.settle.take() {
+				ui.cancel_timer(timer);
+			}
+			spring_back(ui, grid);
+			return;
+		},
+		Pull::Stretch => true,
+		Pull::Coast => grid.settle.is_none(),
+	};
 	ui.remove_class(grid.body, "settle");
 	ui.style(grid.body)
-		.set(P::Transform, TransformFn::translate_y(grid.over));
+		.set(P::Transform, TransformFn::translate_y(grid.band.over));
+	if !restart {
+		return;
+	}
 	if let Some(timer) = grid.settle.take() {
 		ui.cancel_timer(timer);
 	}
@@ -3475,11 +3498,16 @@ fn overscroll<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, id: u64, delta: f32)
 			return;
 		};
 		grid.settle = None;
-		grid.over = 0.0;
-		ui.add_class(grid.body, "settle");
-		ui.style(grid.body)
-			.set(P::Transform, TransformFn::translate_y(0.0));
+		grid.band.release();
+		spring_back(ui, grid);
 	}));
+}
+
+/// Eases the cells back to rest (the band was just released).
+fn spring_back<A: 'static>(ui: &mut Ui<A>, grid: &Grid) {
+	ui.add_class(grid.body, "settle");
+	ui.style(grid.body)
+		.set(P::Transform, TransformFn::translate_y(0.0));
 }
 
 /// Wheel: reported to a program tracking the mouse, else scrolls the
@@ -3621,12 +3649,12 @@ fn wheel_scrollback<A: TermHost>(
 	} else {
 		(dy < 0.0 && offset >= history) || (dy > 0.0 && offset == 0)
 	};
+	if precise && scroll::bounces(ui) {
+		overscroll(ui, grid, id, ev, dy, past);
+	}
 	if past {
 		// Nothing to scroll that way: travel goes to the rubber band.
 		grid.wheel = 0.0;
-		if precise && scroll::bounces(ui) && dy != 0.0 {
-			overscroll(ui, grid, id, dy);
-		}
 		if max > 0.0 {
 			grid.show_bar(ui);
 		}

@@ -29,6 +29,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - **The Shell setting works with any shell on Windows**: Git Bash, nu, cmd, WSL and others start as set instead of failing on PowerShell's `-NoLogo` flag, and agent blocks run through cmd with `/c`. Every shell gets only the flags it takes, on every platform
+- Elastic overscroll on macOS trackpads springs back when your fingers lift instead of being pulled again by the momentum that follows
 - The side tab list no longer heads your sessions with this machine's name while they all run here, even when a saved remote host is connecting or failed
 - One mouse wheel notch scrolls a browser block a few lines, not a page or more, on Linux systems without WPE WebKit
 - Screen sharing on niri and other desktops whose portal can't offer remote control shares the screen view-only instead of stopping right away

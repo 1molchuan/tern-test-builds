@@ -591,6 +591,8 @@ pub(super) fn wheel<A: 'static>(
 	event.y = wheel.pos[1];
 	event.delta = wheel.delta;
 	event.precise = wheel.precise;
+	event.phase = wheel.phase;
+	event.momentum = wheel.momentum;
 	event.mods = wheel.mods;
 	ran |= dispatch(app, ui_of, &mut event);
 	if event.is_prevented() {

@@ -2289,6 +2289,26 @@ fn a_trackpad_gestures_wheels_stay_with_the_element_it_began_on() {
 	);
 }
 
+#[test]
+fn wheel_handlers_see_the_gesture_and_momentum_phases() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let mut app = app();
+	let body = app.ui.body();
+	app.ui
+		.on(body, EventKind::Wheel, |app: &mut App, e: &mut Event| {
+			app.log.push(format!("{:?} {:?}", e.phase, e.momentum));
+		});
+	for (phase, momentum) in [
+		(Began, ScrollPhase::None),
+		(Ended, ScrollPhase::None),
+		(ScrollPhase::None, Changed),
+		(ScrollPhase::None, ScrollPhase::None),
+	] {
+		send(&mut app, pad(0.0, 1.0, phase, momentum), Some(body));
+	}
+	assert_eq!(app.log, ["Began None", "Ended None", "None Changed", "None None"]);
+}
+
 /// A trackpad scroll step.
 fn pad(dx: f32, dy: f32, phase: ScrollPhase, momentum: ScrollPhase) -> InputEvent {
 	InputEvent::Wheel {
