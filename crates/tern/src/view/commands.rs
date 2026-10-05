@@ -352,6 +352,9 @@ pub enum Command {
 	/// Ask the build service for a newer Tern now (desktop windows that
 	/// update: `super::update`).
 	CheckForUpdates,
+	/// Open the release notes of every version up to this one, newest first,
+	/// as a note (the What's new an update opens once, in full).
+	ReleaseNotes,
 	/// Install the downloaded build and start it (offered while one is
 	/// pending).
 	RestartToUpdate,
@@ -362,7 +365,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 170] = [
+	pub const ALL: [Self; 171] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -531,6 +534,7 @@ impl Command {
 		Self::CopyFilePath,
 		Self::SignOut,
 		Self::CheckForUpdates,
+		Self::ReleaseNotes,
 		Self::RestartToUpdate,
 		Self::RestartSessionDaemon,
 	];
@@ -706,6 +710,7 @@ impl Command {
 			Self::CopyFilePath => "Copy file path",
 			Self::SignOut => "Sign out of Stencil",
 			Self::CheckForUpdates => "Check for updates",
+			Self::ReleaseNotes => "What's new: release notes",
 			Self::RestartToUpdate => "Restart to update",
 			Self::RestartSessionDaemon => "Restart session daemon",
 		}
@@ -882,6 +887,7 @@ impl Command {
 			Self::CopyFilePath => "copy_file_path",
 			Self::SignOut => "sign_out",
 			Self::CheckForUpdates => "check_for_updates",
+			Self::ReleaseNotes => "release_notes",
 			Self::RestartToUpdate => "restart_to_update",
 			Self::RestartSessionDaemon => "restart_session_daemon",
 		}
@@ -1075,6 +1081,7 @@ impl Command {
 			Self::CopyFilePath => Icon::Copy,
 			Self::SignOut => Icon::LogOut,
 			Self::CheckForUpdates => Icon::Fetch,
+			Self::ReleaseNotes => Icon::History,
 			Self::RestartToUpdate => Icon::Download,
 			Self::RestartSessionDaemon => Icon::Server,
 		}
@@ -1695,6 +1702,15 @@ impl Command {
 			Self::NewNote => {
 				palette::close(app);
 				super::file::new_note(app);
+				return;
+			},
+			Self::ReleaseNotes => {
+				palette::close(app);
+				if let Some(notes) =
+					crate::changelog::releases(crate::changelog::CHANGELOG, crate::VERSION)
+				{
+					let _ = super::file::seeded_note(app, notes);
+				}
 				return;
 			},
 			Self::SessionNote => {

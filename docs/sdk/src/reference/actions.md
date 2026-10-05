@@ -22,7 +22,7 @@ from every loaded plugin.
 
 ## Commands
 
-Tern has 167 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
+Tern has 168 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
 
 ```lua
 tern.override("split_right", function(cx)
@@ -254,6 +254,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `show_commands` | Show all commands |  |
 | `sign_out` | Sign out of Stencil |  |
 | `check_for_updates` | Check for updates |  |
+| `release_notes` | What's new: release notes |  |
 | `restart_to_update` | Restart to update |  |
 | `restart_session_daemon` | Restart session daemon |  |
 

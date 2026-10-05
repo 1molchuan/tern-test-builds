@@ -5,7 +5,8 @@
 //! `### <kind>` headings. [`launched`] records the version each launch runs
 //! (`last-version` in the state directory) and hands back the one before;
 //! [`since`] turns the sections after it, up to this build's, into one
-//! Markdown note, which `view::window` opens once the window is up.
+//! Markdown note, which `view::window` opens once the window is up. The
+//! palette's What's new ([`releases`]) opens every release's notes again.
 //!
 //! ```ignore
 //! if let Some(seen) = changelog::launched(VERSION) {
@@ -104,6 +105,36 @@ pub fn since(changelog: &str, seen: &str, current: &str) -> Option<String> {
 	Some(note)
 }
 
+/// The notes of every release in `changelog` up to `current`, newest first.
+///
+/// One Markdown note, as the changelog lists them: a `# Tern release notes`
+/// title, then each release's `## <version>` section with its `### <kind>`
+/// groups. Unreleased notes and releases above `current` stay out. `None`
+/// when no release is at or below `current`.
+pub fn releases(changelog: &str, current: &str) -> Option<String> {
+	let _span = tracing::debug_span!("changelog_releases", bytes = changelog.len()).entered();
+	let to = Version::parse(current)?;
+	let mut note = String::from("# Tern release notes\n");
+	let mut any = false;
+	let mut take = false;
+	for line in changelog.lines() {
+		if let Some(heading) = line.strip_prefix("## ") {
+			take = Version::parse(heading.trim()).is_some_and(|v| v <= to);
+			if take {
+				any = true;
+				let end = note.trim_end().len();
+				note.truncate(end);
+				note.push_str("\n\n");
+			}
+		}
+		if take {
+			note.push_str(line);
+			note.push('\n');
+		}
+	}
+	any.then(|| format!("{}\n", note.trim_end()))
+}
+
 /// A release version, `MAJOR.MINOR.PATCH[-PRE][+BUILD]`, ordered as
 /// semantic versioning orders them (the build suffix ignored).
 #[derive(Debug, PartialEq, Eq)]
@@ -177,7 +208,7 @@ fn pre_cmp(a: &str, b: &str) -> Ordering {
 
 #[cfg(test)]
 mod tests {
-	use super::since;
+	use super::{releases, since};
 
 	const LOG: &str = "# Tern changelog\n\nIntro.\n\n## 0.3.0\n\n### Features\n\n- C \
 	                   feature.\n\n### Fixes\n\n- C fix.\n\n## 0.3.0-rc.1\n\n- RC note.\n\n## \
@@ -200,6 +231,19 @@ mod tests {
 		assert!(!note.contains("RC note") && note.contains("C fix"), "{note}");
 		let note = since(LOG, "0.2.1", "0.3.0-rc.1").expect("the rc is above 0.2.1");
 		assert!(note.contains("RC note") && !note.contains("C fix"), "{note}");
+	}
+
+	#[test]
+	fn release_notes_list_every_release_up_to_current_newest_first() {
+		let log = format!("# Tern changelog\n\nIntro.\n\n## Unreleased\n\n- Next.\n\n{LOG}");
+		let older =
+			"# Tern release notes\n\n## 0.2.1\n\n- B note\n  continued.\n\n## 0.2.0\n\n- A note.\n";
+		assert_eq!(releases(&log, "0.2.1").as_deref(), Some(older));
+		let all = releases(&log, "0.3.0").expect("every release");
+		assert!(all.starts_with("# Tern release notes\n\n## 0.3.0\n\n### Features\n"), "{all}");
+		assert!(!all.contains("Next.") && !all.contains("Intro."), "{all}");
+		assert_eq!(releases(&log, "0.1.0"), None, "older than every release");
+		assert_eq!(releases(&log, "dev"), None, "an unparsable version");
 	}
 
 	#[test]
