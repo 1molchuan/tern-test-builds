@@ -762,8 +762,7 @@ owned canvas after reload and a keyed status update handler. Install it
 with:
 
 ```sh
-git clone https://github.com/stencil-hq/tern-sdk
-tern plugin install tern-sdk/plugins/examples/canvas
+tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/canvas
 ```
 
 For headless inspection, `carly last` displays the last tool result or

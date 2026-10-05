@@ -35,17 +35,17 @@ source.
 ## Trying one
 
 Each example is a plugin folder with a `plugin.toml`, its Luau files and a
-`README.md`. Clone [the SDK](../index.md#the-sdk) and install a copy:
+`README.md`. Install a copy straight from [the SDK](../index.md#the-sdk):
+
+```sh
+tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/jsonx
+```
+
+or clone the SDK and link the folder, so Tern reloads the plugin every time
+you save a file in it:
 
 ```sh
 git clone https://github.com/stencil-hq/tern-sdk
-tern plugin install tern-sdk/plugins/examples/jsonx
-```
-
-or link the folder so Tern reloads the plugin every time you save a file
-in it:
-
-```sh
 tern plugin link tern-sdk/plugins/examples/jsonx
 ```
 
