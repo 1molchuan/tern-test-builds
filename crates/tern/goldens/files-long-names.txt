@@ -1,0 +1,15 @@
+# Long file names cut short in the middle: the stem ends in the ellipsis and the extension stays in sight
+# ("quarterly-fin….pdf"); a folder's name is cut at its end; a filter's hits keep the same cut.
+ready
+files fixture small
+ready
+files width 180
+files touch docs/quarterly-financial-report-final-version-2.pdf
+files touch docs/screenshot-2026-10-04-at-10.37.12-retina.png
+files touch docs/a-very-long-folder-name-without-dots/inner.txt
+files expand docs
+files wait
+shot files-long-names
+files filter quarterly
+files wait
+shot files-long-names-filter

@@ -460,6 +460,24 @@
 		color: var(--accent-ink);
 		font-weight: inherit;
 	}
+	/* a file's name cut short in the middle (rows.rs ext_at): the stem gives way and ends in the ellipsis, the
+	   extension keeps its width (any shrink would cut it too), up to 60% of the label: a longer one is cut as well */
+	&.split {
+		display: flex;
+		.stem,
+		.ext {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.stem {
+			flex: 0 1 auto;
+		}
+		.ext {
+			flex: none;
+			max-width: 60%;
+		}
+	}
 }
 .ft-meta,
 .ft-row .ft-meta {

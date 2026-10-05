@@ -8,7 +8,9 @@
 //! div.tree-row.ft-row[role=treeitem][aria-level][aria-selected][aria-expanded]
 //!   svg.ico.tw          chevron (hidden for files)
 //!   span.ft-ic > svg    the entry's icon (+ .ln symlink badge)
-//!   span.lbl            name (compact chains: span.seg / span.sep; filter hits: mark)
+//!   span.lbl            name (compact chains: span.seg / span.sep; filter hits: mark);
+//!                       a file's with an extension is .split: span.stem + span.ext,
+//!                       the stem cut short with an ellipsis so the extension shows
 //!   span.ft-meta        huge-folder count, "Empty", "No permission", errors
 //!   span.ft-here > svg  you-are-here marker (the focused block's directory)
 //!   span.ft-st          git letter (files) or dot (folders)
@@ -227,8 +229,10 @@ pub struct Slot {
 	tw:         NodeId,
 	/// The label.
 	lbl:        NodeId,
-	/// The label's text node (plain labels).
+	/// The label's text node (plain labels; the stem's in a split one).
 	text:       Option<NodeId>,
+	/// A split plain label's extension text node ([`ext_at`]).
+	ext:        Option<NodeId>,
 	/// Meta text.
 	meta:       NodeId,
 	/// Git letter or dot.
@@ -329,6 +333,7 @@ impl RowView<Tern> for Fill<'_> {
 			tw: chev,
 			lbl,
 			text: None,
+			ext: None,
 			meta,
 			st,
 			node: NodeIx::NONE,
@@ -535,7 +540,8 @@ impl Fill<'_> {
 		slot.bits = bits;
 	}
 
-	/// The label: a text node; a compact chain's segments; filter hits.
+	/// The label: a text node (a file's stem and extension: [`ext_at`]); a
+	/// compact chain's segments; filter hits.
 	fn label(&mut self, ui: &mut Ui<Tern>, slot: &mut Slot, r: Row) {
 		let tree = self.tree;
 		let rich = r.span > 0
@@ -543,14 +549,30 @@ impl Fill<'_> {
 				.filter
 				.as_ref()
 				.is_some_and(|(m, _)| m.contains(&r.tail));
+		let file = !tree.kind(r.tail).is_dir();
 		if !rich {
 			let name = tree.name_str(r.node);
-			if slot.text.is_none() || slot.label != name {
-				if slot.text.is_none() {
-					ui.clear_children(slot.lbl);
-					slot.text = Some(ui.append_text(slot.lbl, &name));
-				} else if let Some(t) = slot.text {
-					ui.set_text(t, &name);
+			let cut = file.then(|| ext_at(&name)).flatten();
+			let (stem, ext) = cut.map_or((&*name, None), |at| (&name[..at], Some(&name[at..])));
+			if slot.text.is_none() || slot.label != name || slot.ext.is_some() != ext.is_some() {
+				match (slot.text, slot.ext, ext) {
+					(Some(t), None, None) => ui.set_text(t, stem),
+					(Some(t), Some(e), Some(x)) => {
+						ui.set_text(t, stem);
+						ui.set_text(e, x);
+					},
+					_ => {
+						ui.clear_children(slot.lbl);
+						ui.toggle_class(slot.lbl, "split", ext.is_some());
+						if let Some(x) = ext {
+							let [s, e] = split_hosts(ui, slot.lbl);
+							slot.text = Some(ui.append_text(s, stem));
+							slot.ext = Some(ui.append_text(e, x));
+						} else {
+							slot.text = Some(ui.append_text(slot.lbl, stem));
+							slot.ext = None;
+						}
+					},
 				}
 				slot.label.clear();
 				slot.label.push_str(&name);
@@ -560,12 +582,15 @@ impl Fill<'_> {
 		// A hit label showing hits already keeps its text runs and marks
 		// when the new one has the same shape (typing on: new names and
 		// positions, the same runs): rebuilding restyled each mark and the
-		// label with it.
+		// label with it. `\u{2}` marks a hit label, `\u{3}` a split one.
 		let hits_shown = slot.text.is_none() && slot.label == "\u{2}";
+		let split_shown = slot.text.is_none() && slot.label == "\u{3}";
 		slot.text = None;
+		slot.ext = None;
 		slot.label.clear();
 		if r.span > 0 {
 			ui.clear_children(slot.lbl);
+			ui.remove_class(slot.lbl, "split");
 			// Compact chain: head / … / tail, each segment its own target.
 			let mut chain = Vec::with_capacity(usize::from(r.span) + 1);
 			let mut at = r.tail;
@@ -630,35 +655,97 @@ impl Fill<'_> {
 		if at < name.len() {
 			runs.push((at, name.len(), false));
 		}
-		slot.label.push('\u{2}');
-		let kids = ui.children(slot.lbl);
-		let same = hits_shown
-			&& kids.len() == runs.len()
-			&& kids.iter().zip(runs.iter()).all(|(&c, &(_, _, mark))| {
-				if mark {
-					ui.node(c).tag() == Some(Tag::Mark)
-				} else {
-					ui.node(c).is_text()
+		// A file's runs part at its extension: the stem's go in `.stem`, the
+		// rest in `.ext`.
+		let cut = file.then(|| ext_at(&name)).flatten();
+		if let Some(c) = cut {
+			let mut i = 0;
+			while i < runs.len() {
+				let (s, e, mark) = runs[i];
+				if s < c && c < e {
+					runs[i] = (s, c, mark);
+					runs.insert(i + 1, (c, e, mark));
+					i += 1;
 				}
+				i += 1;
+			}
+		}
+		let stem_runs = cut.map_or(runs.len(), |c| runs.iter().take_while(|r| r.0 < c).count());
+		slot
+			.label
+			.push(if cut.is_some() { '\u{3}' } else { '\u{2}' });
+		let hosts = if cut.is_some() && split_shown {
+			ui.children(slot.lbl).to_vec()
+		} else {
+			vec![slot.lbl]
+		};
+		let parts = if cut.is_some() {
+			vec![&runs[..stem_runs], &runs[stem_runs..]]
+		} else {
+			vec![&runs[..]]
+		};
+		let same = (if cut.is_some() {
+			split_shown
+		} else {
+			hits_shown
+		}) && hosts.len() == parts.len()
+			&& hosts.iter().zip(&parts).all(|(&host, part)| {
+				let kids = ui.children(host);
+				kids.len() == part.len()
+					&& kids.iter().zip(part.iter()).all(|(&c, &(_, _, mark))| {
+						if mark {
+							ui.node(c).tag() == Some(Tag::Mark)
+						} else {
+							ui.node(c).is_text()
+						}
+					})
 			});
 		if same {
-			for (i, &(s, e, _)) in runs.iter().enumerate() {
-				let c = ui.children(slot.lbl)[i];
-				ui.set_text(c, &name[s..e]);
+			for (&host, part) in hosts.iter().zip(&parts) {
+				for (i, &(s, e, _)) in part.iter().enumerate() {
+					let c = ui.children(host)[i];
+					ui.set_text(c, &name[s..e]);
+				}
 			}
 			return;
 		}
 		ui.clear_children(slot.lbl);
-		for &(s, e, mark) in runs.iter() {
-			if mark {
-				let mark = ui.create(Tag::Mark);
-				ui.append_text(mark, &name[s..e]);
-				ui.append(slot.lbl, mark);
-			} else {
-				ui.append_text(slot.lbl, &name[s..e]);
+		ui.toggle_class(slot.lbl, "split", cut.is_some());
+		let hosts = if cut.is_some() {
+			split_hosts(ui, slot.lbl).to_vec()
+		} else {
+			vec![slot.lbl]
+		};
+		for (&host, part) in hosts.iter().zip(&parts) {
+			for &(s, e, mark) in *part {
+				if mark {
+					let mark = ui.create(Tag::Mark);
+					ui.append_text(mark, &name[s..e]);
+					ui.append(host, mark);
+				} else {
+					ui.append_text(host, &name[s..e]);
+				}
 			}
 		}
 	}
+}
+
+/// Where file name `name`'s extension starts (its last `.`), which a label
+/// keeps in sight when the name is cut short: none without one, for a
+/// dotfile's leading dot, or a trailing dot.
+fn ext_at(name: &str) -> Option<usize> {
+	let at = name.rfind('.')?;
+	(at > 0 && at + 1 < name.len()).then_some(at)
+}
+
+/// Mounts a split label's `span.stem` and `span.ext` into (empty) `lbl`.
+fn split_hosts(ui: &mut Ui<Tern>, lbl: NodeId) -> [NodeId; 2] {
+	["stem", "ext"].map(|class| {
+		let s = ui.create(Tag::Span);
+		ui.add_class(s, class);
+		ui.append(lbl, s);
+		s
+	})
 }
 
 /// A UTF-8 lead byte's sequence length.
@@ -1012,7 +1099,21 @@ pub fn ancestors(flat: &Flat, first: usize) -> Vec<usize> {
 mod tests {
 	use stencil_files::model::Splice;
 
-	use super::{Came, Motion};
+	use super::{Came, Motion, ext_at};
+
+	#[test]
+	fn a_cut_name_keeps_its_last_extension_in_sight() {
+		fn split(name: &str) -> Option<(&str, &str)> {
+			ext_at(name).map(|at| name.split_at(at))
+		}
+		assert_eq!(split("quarterly-report.pdf"), Some(("quarterly-report", ".pdf")));
+		assert_eq!(split("archive.tar.gz"), Some(("archive.tar", ".gz")));
+		assert_eq!(split(".env.local"), Some((".env", ".local")));
+		// A dotfile's leading dot, a trailing dot or none: nothing to keep.
+		assert_eq!(split(".gitignore"), None);
+		assert_eq!(split("notes."), None);
+		assert_eq!(split("Dockerfile"), None);
+	}
 
 	#[test]
 	fn rows_trace_back_through_splices_newest_first() {
