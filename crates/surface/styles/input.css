@@ -81,9 +81,15 @@
 }
 .sf-ed-prompt,
 .sf-ed-ghost,
-.sf-ed-ph {
+.sf-ed-ph,
+.sf-ed-preedit {
 	user-select: none;
 	-webkit-user-select: none;
+}
+/* IME composition at the caret: underlined until committed */
+.sf-ed-preedit {
+	text-decoration: underline;
+	text-decoration-color: var(--accent);
 }
 .sf-ed-sel {
 	border-radius: 2px;

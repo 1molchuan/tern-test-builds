@@ -615,7 +615,8 @@ pub struct Grid {
 	/// composer): a plain Return in it sends, so it re-locks the tail.
 	composer:      bool,
 	/// The IME composition as last drawn: inline at the terminal cursor
-	/// ([`compose`]), or by the IME field itself at a surface caret.
+	/// ([`compose`]); at a surface caret the host draws it in the editor
+	/// ([`Grid::composition`]).
 	preedit:       Option<Preedit>,
 	/// Predictive local echo for a far-away program ([`predict`]).
 	predict:       predict::Predictor,
@@ -1139,6 +1140,13 @@ impl Grid {
 			.is_none_or(|y| (y - hold.at).abs() < 0.5)
 	}
 
+	/// The IME composition under way in the field (`None`: none). At a
+	/// surface caret ([`Grid::set_caret`]) the cells leave it to the host,
+	/// which draws it in the editor (`stencil_surface::View::compose`).
+	pub fn composition<'a, A: 'static>(&self, ui: &'a Ui<A>) -> Option<&'a Preedit> {
+		ui.node(self.input).input.preedit.as_ref()
+	}
+
 	/// Puts the IME field at a focused surface editor's caret element, or
 	/// back at the terminal cursor with `None`. A caret inside the dock
 	/// marks that editor as the composer: sending from it (a plain Return)
@@ -1226,20 +1234,13 @@ impl Grid {
 		}
 	}
 
-	/// Moves the IME field to the surface caret (as wide as the composition
-	/// it shows there), else the terminal cursor's cell or the caret of the
-	/// composition drawn inline.
+	/// Moves the IME field to the surface caret (after the composition the
+	/// editor draws there), else the terminal cursor's cell or the caret of
+	/// the composition drawn inline: the system anchors its candidate window
+	/// at the field.
 	fn place_input<A: 'static>(&self, ui: &mut Ui<A>) {
 		if let Some([x, y]) = self.caret_at {
-			let width = self.preedit.as_ref().zip(self.metrics).and_then(|(p, m)| {
-				let cells = Composition::lay_out(p, (0, 0), u16::MAX)?.end;
-				Some(f32::from(cells).mul_add(m.w, THIN).ceil())
-			});
-			let mut style = InlineStyle::new().with(P::Left, x).with(P::Top, y);
-			if let Some(width) = width {
-				style = style.with(P::Width, width);
-			}
-			ui.set_style(self.input, style);
+			ui.set_style(self.input, InlineStyle::new().with(P::Left, x).with(P::Top, y));
 			return;
 		}
 		let (Some(m), Some((r, c))) = (self.metrics, self.caret.as_ref().and_then(|c| c.field))
@@ -2532,8 +2533,6 @@ impl Grid {
 				self.place_input(ui);
 			}
 		}
-		let at_surface = self.preedit.is_some() && self.caret_at.is_some();
-		ui.toggle_class(self.input, "ime", at_surface);
 		let now = ui.now;
 		if self.bar_until > 0.0 && now >= self.bar_until && self.grab.is_none() {
 			self.bar_until = 0.0;

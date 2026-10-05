@@ -29,6 +29,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - **The Shell setting works with any shell on Windows**: Git Bash, nu, cmd, WSL and others start as set instead of failing on PowerShell's `-NoLogo` flag, and agent blocks run through cmd with `/c`. Every shell gets only the flags it takes, on every platform
+- IME composition (Korean, Japanese, Chinese) shows underlined at the caret in omp's composer while you type, instead of only once committed
 - ⌘C and ⌘X work in omp's composer while typing with Korean and other non-Latin input sources (Ctrl+C/X on Windows and Linux too), and ⌘Z undoes there as ⌃Z already did
 - Elastic overscroll on macOS trackpads springs back when your fingers lift instead of being pulled again by the momentum that follows
 - The side tab list no longer heads your sessions with this machine's name while they all run here, even when a saved remote host is connecting or failed

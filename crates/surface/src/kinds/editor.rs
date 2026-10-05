@@ -17,7 +17,8 @@
 //!
 //! DOM: `div.sf-editor|sf-input(role=textbox)[.focused.readonly.empty.code] >
 //! div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-prompt, runs…,
-//! span.sf-caret, span.sf-ed-ghost | span.sf-ed-ph, runs…]` +
+//! [span.sf-ed-preedit, span.sf-caret, span.sf-ed-preedit] | [span.sf-caret,
+//! span.sf-ed-ghost | span.sf-ed-ph], runs…]` +
 //! `span.sf-ed-mode[data-mode]`. A run is bare text or a token span
 //! ([`crate::text::append`]), inside a `span.tk-*` where the highlighter
 //! colored it; selected runs sit in `span.sf-ed-sel`. The caret
@@ -35,6 +36,12 @@
 //! without the focus (and not `readonly`) it asks the program for the keys
 //! with a `focus` event instead. Undo goes to the program as an `undo`
 //! event: the text's history is the program's.
+//!
+//! An IME composition under way in the focused field ([`compose`]: the
+//! host's input field holds it, keys and the commit still go to the
+//! program) draws at the caret as `span.sf-ed-preedit` (underlined), the
+//! caret at the IME's caret inside it, in place of the ghost or
+//! placeholder: the text after the caret makes room for it.
 //!
 //! A context menu over a `typo` decoration offers the window spell
 //! checker's guesses for it ([`misspelling_at`]); a pick goes to the
@@ -57,7 +64,7 @@ use stencil_ui::{
 	Event, EventKind, HasUi, InlineStyle, NodeId, NodeKind, PointerButton, Tag, TextPos, Ui,
 	css::{Property as P, TransformFn},
 	gfx,
-	input::selection_range,
+	input::{Preedit, selection_range},
 	paint::client_rect,
 };
 
@@ -267,6 +274,8 @@ struct Drawn {
 	syntax:      Vec<(Range<usize>, Token)>,
 	/// Markdown looks (byte ranges of `text`), when it draws its Markdown.
 	md:          Vec<(Range<usize>, Look)>,
+	/// IME composition at the caret.
+	preedit:     Option<Preedit>,
 }
 
 /// One line of an editor's code text.
@@ -322,6 +331,8 @@ struct Ed {
 	/// How far the caret is drawn from where it is laid out (px,
 	/// [`place_caret`]).
 	nudge:   [f32; 2],
+	/// The IME composition drawn at the caret ([`compose`]).
+	preedit: Option<Preedit>,
 }
 
 /// One text node drawing part of the editor's text.
@@ -569,6 +580,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		prompt:      p.text("prompt"),
 		syntax:      ed.syntax(),
 		md:          ed.md(text),
+		preedit:     ed.preedit.clone(),
 	};
 	let lines = if multi {
 		p.count("maxLines").filter(|&n| n > 0)
@@ -613,6 +625,23 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if let Some(epoch) = started {
 		poll::<A, Ed>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
 	}
+}
+
+/// Draws IME composition `preedit` at editor `m`'s caret (`None` or empty
+/// text: none); true when what it draws changed.
+pub fn compose<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, preedit: Option<&Preedit>) -> bool {
+	let preedit = preedit.filter(|p| !p.text.is_empty());
+	let ed = m.state::<Ed>();
+	if ed.preedit.as_ref() == preedit {
+		return false;
+	}
+	ed.preedit = preedit.cloned();
+	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) else {
+		return true;
+	};
+	d.preedit.clone_from(&ed.preedit);
+	draw(ui, flow, caret, d);
+	true
 }
 
 /// Whether `node` is in omp's composer (an `omp.editor*` column), the one
@@ -848,7 +877,8 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 /// placeholder), in order; `None` when they do not add up to the text's
 /// `len` bytes (a run drawn as other characters).
 fn runs<A: 'static>(ui: &Ui<A>, flow: NodeId, len: usize) -> Option<Vec<Run>> {
-	const APART: [&str; 4] = ["sf-ed-prompt", "sf-ed-ghost", "sf-ed-ph", "sf-caret"];
+	const APART: [&str; 5] =
+		["sf-ed-prompt", "sf-ed-ghost", "sf-ed-ph", "sf-ed-preedit", "sf-caret"];
 	let mut out = Vec::new();
 	let mut at = 0;
 	let mut stack: Vec<NodeId> = ui.children(flow).iter().rev().copied().collect();
@@ -1021,6 +1051,23 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 	for piece in &d.pieces {
 		match piece {
 			Piece::Caret => {
+				if let Some(p) = &d.preedit {
+					// The caret at the IME's (its selection's end), else after
+					// the composition.
+					let at = segment::floor_char(&p.text, p.cursor.map_or(p.text.len(), |c| c.1));
+					for (i, part) in [&p.text[..at], &p.text[at..]].into_iter().enumerate() {
+						if i == 1 {
+							ui.append(flow, caret);
+						}
+						if !part.is_empty() {
+							let marked = ui.create(Tag::Span);
+							ui.add_class(marked, "sf-ed-preedit");
+							ui.append_text(marked, part);
+							ui.append(flow, marked);
+						}
+					}
+					continue;
+				}
 				ui.append(flow, caret);
 				if !d.ghost.is_empty() {
 					let ghost = ui.create(Tag::Span);

@@ -1547,6 +1547,70 @@ fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 }
 
 #[test]
+fn an_ime_composition_draws_at_the_focused_editors_caret() {
+	use stencil_ui::input::Preedit;
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0, "placeholder": "Ask"}},
+			{"id": "other", "k": "editor", "p": {"text": "x", "cursor": 1}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync(None);
+	// The editor's drawn text, the composition bracketed and the caret `|`.
+	let drawn = |pane: &Pane, id: &str| {
+		let ui = &pane.app.ui;
+		let mut out = String::new();
+		let mut stack = vec![pane.el(id).expect("editor drawn")];
+		while let Some(n) = stack.pop() {
+			if ui.has_class(n, "sf-caret") {
+				out.push('|');
+			} else if ui.has_class(n, "sf-ed-preedit") {
+				out.push('[');
+				out.push_str(&ui.text_content(n));
+				out.push(']');
+			} else if ui.children(n).is_empty() {
+				out.push_str(&ui.text_content(n));
+			} else if !ui.has_class(n, "sf-ed-mode") {
+				stack.extend(ui.children(n).iter().rev());
+			}
+		}
+		out
+	};
+	assert_eq!(drawn(&pane, "ed"), "|Ask");
+	let ui = &mut pane.app.ui;
+	// Composing in an empty draft: the marked text in place of the
+	// placeholder, the caret after it, no other editor touched.
+	let hangul = Preedit { text: "가".into(), cursor: None };
+	pane.view.compose(ui, Some(&hangul));
+	assert_eq!(drawn(&pane, "ed"), "[가]|");
+	assert_eq!(drawn(&pane, "other"), "x|");
+	// The program echoes the committed syllable while the next composes:
+	// the composition follows the new caret.
+	pane.frame(json!([["set", "ed", {"text": "가", "cursor": 1}]]));
+	pane.sync(None);
+	assert_eq!(drawn(&pane, "ed"), "가[가]|");
+	// An IME caret inside the marked text splits it.
+	let ui = &mut pane.app.ui;
+	let kana = Preedit { text: "にほん".into(), cursor: Some((3, 3)) };
+	pane.view.compose(ui, Some(&kana));
+	assert_eq!(drawn(&pane, "ed"), "가[に]|[ほん]");
+	// Native edits still read the program's text alone.
+	let end = EditOp::Command(EditCommand::MoveLineStart { extend: false });
+	let edited = pane
+		.view
+		.edit(&mut pane.app.ui, end)
+		.expect("a drawn-line move");
+	assert_eq!(edited.event.map(|e| e["cursor"].clone()), Some(json!(0)));
+	// The composition ends (committed or cancelled).
+	let ui = &mut pane.app.ui;
+	pane.view.compose(ui, None);
+	pane.sync(None);
+	assert!(!drawn(&pane, "ed").contains('['));
+}
+
+#[test]
 fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	let mut pane = Pane::new();
 	pane.frame(json!([

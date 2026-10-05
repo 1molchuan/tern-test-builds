@@ -400,6 +400,14 @@ impl Views {
 			}
 		}
 		grid.set_floor(floor);
+		// The IME composition in the grid's field draws in the live view's
+		// focused editor, at the caret the field sits at ([`Self::place_caret`]).
+		let live = surfaces.live_id();
+		let preedit = grid.composition(ui).cloned();
+		for m in &mut self.mounted {
+			m.view
+				.compose(ui, preedit.as_ref().filter(|_| Some(m.key) == live));
+		}
 		changed
 	}
 

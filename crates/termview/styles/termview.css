@@ -319,15 +319,9 @@
 		outline: none;
 		box-shadow: none;
 	}
-	/* IME composition: at the terminal cursor the cells draw the marked text inline (underlined, cell-aligned) and
-     the hidden field sits at its caret, where the system anchors its candidate window; at a surface editor's
-     caret (Grid::set_caret) the field shows it itself, as wide as the text (set inline), underlined by the field */
-	&.ime {
-		opacity: 1;
-		white-space: pre;
-		color: var(--tv-fg);
-		background: var(--tv-bg);
-	}
+	/* IME composition: the cells draw the marked text inline at the terminal cursor (underlined, cell-aligned), a
+     surface editor at its caret (Grid::set_caret, .sf-ed-preedit); the hidden field sits at the composition's
+     caret, where the system anchors its candidate window */
 }
 
 /* ---------- back to live: a faint round arrow button that unfolds into a

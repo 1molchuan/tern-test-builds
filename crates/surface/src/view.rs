@@ -95,6 +95,7 @@ use stencil_ui::{
 	color::Rgb8,
 	css::{Keyword, Length, Property, TimingFunction},
 	gfx,
+	input::Preedit,
 	paint::client_rect,
 };
 
@@ -718,6 +719,8 @@ pub struct State {
 	pin:                Option<(String, ScrollBlock, Option<[f32; 2]>)>,
 	/// Focused node drawn.
 	pub focus:          Option<String>,
+	/// The editor drawing the host's IME composition ([`View::compose`]).
+	composing:          Option<String>,
 	/// [`Env::native_editing`] at the last sync, for a program that applies
 	/// `edit` events.
 	pub native_edit:    bool,
@@ -1393,6 +1396,7 @@ impl View {
 			scroll: None,
 			pin: None,
 			focus: None,
+			composing: None,
 			native_edit: false,
 			features: ProgramFeatures::default(),
 			plain_links: false,
@@ -1825,6 +1829,36 @@ impl View {
 		st.refit.push(id);
 		st.dirty = true;
 		Some(edited)
+	}
+
+	/// Draws the host's IME composition `preedit` at the focused editor's
+	/// caret, and none in any other (`None`: no composition). Keys and the
+	/// commit still go to the program, whose next frame shows the text.
+	pub fn compose<A: 'static>(&mut self, ui: &mut Ui<A>, preedit: Option<&Preedit>) {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let preedit = preedit.filter(|p| !p.text.is_empty());
+		let target = preedit.and_then(|_| st.focus.clone()).filter(|id| {
+			st.nodes
+				.get(id)
+				.is_some_and(|m| matches!(m.kind, Kind::Editor | Kind::Input))
+		});
+		if st.composing != target
+			&& let Some(old) = st.composing.take()
+			&& let Some(m) = st.nodes.get_mut(&old)
+			&& kinds::editor::compose(ui, m, None)
+		{
+			st.refit.push(old);
+			st.dirty = true;
+		}
+		st.composing.clone_from(&target);
+		if let Some(id) = target
+			&& let Some(m) = st.nodes.get_mut(&id)
+			&& kinds::editor::compose(ui, m, preedit)
+		{
+			st.refit.push(id);
+			st.dirty = true;
+		}
 	}
 
 	/// The misspelled word drawn under viewport point `at` in an editor, with

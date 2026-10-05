@@ -165,7 +165,9 @@ work as on any node.
 ```
 
 `span.sf-ed-ph` replaces the ghost when the text is empty and there is no
-ghost.
+ghost. While an IME composes in the focused field, its marked text draws at
+the caret in `span.sf-ed-preedit` (underlined) in place of both, the caret at
+the input method's caret inside it; the commit reaches you as typed text.
 
 | Target | Selector |
 | --- | --- |
@@ -186,6 +188,7 @@ ghost.
 | Caret | `.sf-caret` (inner, may change) |
 | Ghost suffix | `.sf-ed-ghost` (inner, may change) |
 | Placeholder | `.sf-ed-ph` (inner, may change) |
+| IME composition | `.sf-ed-preedit` (inner, may change) |
 | Mode chip | `.sf-ed-mode.on`, `.sf-ed-mode[data-mode='insert']` (inner, may change) |
 
 Stable hooks are `.sf-editor`, `[data-id]`, `[data-role]`, `[data-tone]` and
@@ -352,7 +355,7 @@ ui.col({
 | --- | --- |
 | The node | `.sf-input` |
 | States | `.sf-input.focused`, `.readonly`, `.empty`, `.code`, `.selecting`, `[data-mode]` |
-| Parts | `.sf-ed-scroll`, `.sf-ed-text`, `.sf-ed-prompt`, `.sf-ed-sel`, `.sf-caret`, `.sf-ed-ghost`, `.sf-ed-ph`, `.sf-ed-mode` (inner, may change) |
+| Parts | `.sf-ed-scroll`, `.sf-ed-text`, `.sf-ed-prompt`, `.sf-ed-sel`, `.sf-caret`, `.sf-ed-ghost`, `.sf-ed-ph`, `.sf-ed-preedit`, `.sf-ed-mode` (inner, may change) |
 
 A filter field above a list, with the query's matches marked in the list:
 
