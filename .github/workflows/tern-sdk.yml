@@ -113,7 +113,8 @@ jobs:
          - name: Install Rust
            run: rustup toolchain install
 
-         - uses: astral-sh/setup-uv@v10
+         # setup-uv publishes no floating major tag.
+         - uses: astral-sh/setup-uv@v10.2.0
            if: steps.version.outputs.release == 'true'
 
          - uses: actions/setup-go@v7
