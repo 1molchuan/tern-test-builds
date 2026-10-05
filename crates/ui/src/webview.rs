@@ -30,8 +30,12 @@
 //! the page instead: [`Document::web_snapshot`] asks for one, which arrives
 //! as [`WebEvent::Snapshot`] (an image registered with the document), and
 //! [`Document::set_web_frozen`] hides the native view while the document
-//! draws the still. Hosts that cannot take one (the web, Linux, headless)
-//! never answer; the element's own content shows meanwhile.
+//! draws the still. Hosts that cannot take one (the web, headless) never
+//! answer, nor does a page before its first frame (Linux) or a failed
+//! capture; the element's own content shows meanwhile. The native page never
+//! shows in a capture of the document (a subtree snapshot): one meant to
+//! show the page waits for a still and draws it in the element, as for a
+//! frozen view.
 
 use std::ops::Range;
 

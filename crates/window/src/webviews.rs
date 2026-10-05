@@ -234,15 +234,18 @@ impl WebViews {
 					for nav in requests.navs {
 						host.webview_go(live.id, convert::host_web_nav(nav));
 					}
+					// Asked for as the app hides the page (an overlay that
+					// shows the page's still opening over it): taken while
+					// the page still shows.
+					if requests.snapshot {
+						host.webview_snapshot(live.id);
+					}
 					if slot.hidden && live.shown && !host.webviews_in_step() {
 						host.set_webview_visible(live.id, false);
 						live.shown = false;
 					}
 					if let Some(focus) = requests.focus {
 						host.focus_webview(live.id, focus);
-					}
-					if requests.snapshot {
-						host.webview_snapshot(live.id);
 					}
 				},
 				// Until it has an address the element shows what the

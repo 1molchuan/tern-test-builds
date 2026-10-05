@@ -23,6 +23,9 @@
 //! the page rather than the card. Hosts that take no stills (the web,
 //! headless) keep the card. A still the window stands in with (a
 //! transformed page where web views cannot transform) draws the same way.
+//! The app hears each still arrive ([`BrowserHost::page_still`]): a capture
+//! of the view (a thumbnail) waits for it, since the native page never
+//! shows in one.
 //!
 //! The address field loads what it holds on ↵ ([`target`]: an address, else
 //! a web search; the same address reloads), Esc puts the page's address
@@ -266,6 +269,13 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	fn new_window(&mut self, id: u64, url: &str) {
 		self.navigate(id, url);
 	}
+
+	/// A still of view `id`'s page arrived ([`stencil_ui::WebSlot::still`],
+	/// asked for by [`BrowserView::prepare`] or [`BrowserView::freeze`]); a
+	/// frozen view's page area draws it from its next paint. Nothing by
+	/// default; a host capturing the view (a thumbnail of it) captures it
+	/// now.
+	fn page_still(&mut self, _id: u64) {}
 }
 
 /// A browser view borrowed from its [`BrowserHost`] with the document.
@@ -640,6 +650,7 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 			if let Some(BrowserMut { ui, view }) = app.browser(id) {
 				ui.mark_paint(view.snap);
 			}
+			app.page_still(id);
 		},
 		other => app.page_event(id, other),
 	}

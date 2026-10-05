@@ -35,6 +35,12 @@
 //! body, one local GPU capture (`Still`) per pane at the thumbnails'
 //! scale, taken as its card mounts (a tab out of sight lays the pane out
 //! transparently for that one frame) and released when the overlay closes.
+//! A browser block's page is a native view, which no capture sees: the
+//! overlay freezes the view (its page area, on the stage too, draws a still
+//! of the page in its place) and asks it for a fresh still, and the capture
+//! waits for that still ([`PAGE_STILL_MS`] at most; a host that takes none,
+//! the web's or a headless one, shows the page's card). The live page comes
+//! back as the overlay closes.
 //! Splits are drawn as the tab lays them out, with the tab's Deck icon,
 //! title and alert or busy state under each thumbnail.
 
@@ -78,6 +84,18 @@ const GAP: f32 = 12.0;
 /// Label row under a thumbnail (px at the default font size: the row
 /// follows the font size, `peek.css`).
 const LABEL: f32 = 30.0;
+/// How long a browser block's thumbnails wait for a still of its page
+/// before its pane is captured anyway, with the page's card (ms).
+///
+/// Hosts
+/// answer within a few frames (Windows' PNG round trip within a few more);
+/// one that does not (a page before its first frame, a failed capture, a
+/// headless host) costs this.
+pub const PAGE_STILL_MS: f64 = 300.0;
+/// Whether the host takes stills of web pages
+/// ([`stencil_ui::Document::web_snapshot`]): every native one; the web's
+/// never answers, so its browser thumbnails show the page's card at once.
+const PAGE_STILLS: bool = !cfg!(target_arch = "wasm32");
 /// Narrowest and widest strip thumbnails (px).
 const STRIP_W: (f32, f32) = (150.0, 232.0);
 /// Mission Control thumbnails: the narrowest a column gets and the widest
@@ -328,8 +346,9 @@ struct Still {
 	pane: u64,
 	/// Its place in its tab when captured (fractions of the stage).
 	rect: Rect,
-	/// The capture, shared by every thumbnail of the pane.
-	shot: Snapshot,
+	/// The capture, shared by every thumbnail of the pane; `None` while
+	/// the pane waits for its page's still ([`Peek::waiting`]).
+	shot: Option<Snapshot>,
 }
 
 /// Geometry of the open levels, from the panel's size.
@@ -380,6 +399,12 @@ pub struct Peek {
 	pending:  bool,
 	/// Stills of the native panes the thumbnails show.
 	stills:   Vec<Still>,
+	/// Browser blocks whose web views the overlay froze for their
+	/// thumbnails (`page`), thawed as it closes.
+	frozen:   Vec<u64>,
+	/// Browser blocks whose thumbnails wait for a still of the page, with
+	/// the document time it was asked for (ms).
+	waiting:  Vec<(u64, f64)>,
 }
 
 impl Peek {
@@ -1046,8 +1071,11 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 				let mirror = grid.mirror(&mut app.ui, pane.body);
 				card.mirrors.push((id, mirror));
 				super::surface::mirror(app, id, mirror);
-			} else if let Some(shot) = still(app, id, r, zoom) {
-				app.ui.set_painter(pane.body, Some(still_painter(shot)));
+			} else if app.stage.native_body(id).is_some() {
+				// Waiting for its page, it draws once taken (`page_still`).
+				if let Some(shot) = still(app, id, r, zoom) {
+					app.ui.set_painter(pane.body, Some(still_painter(shot)));
+				}
 				card.natives.push((id, pane.body));
 			}
 		}
@@ -1066,28 +1094,46 @@ fn still_zoom(g: &Geometry) -> f32 {
 }
 
 /// The still of native pane `id` at `rect` (fractions of the stage), taken
-/// on first use and shared by its thumbnails; `None` for a pane with a
-/// terminal grid. A pane of a tab out of sight is laid out for the capture,
-/// transparent at its place in the stage (`.shot`, stage.css), until it is
-/// taken; then it draws in its thumbnails until the overlay closes.
+/// on first use and shared by its thumbnails; `None` while a browser block
+/// waits for a still of its page ([`page`]: its thumbnails draw the capture
+/// once [`page_still`] takes it) or for a pane without a native body.
 fn still(app: &mut Tern, id: u64, rect: Rect, zoom: f32) -> Option<Snapshot> {
-	let (root, body) = app.stage.native_body(id)?;
 	let live = |s: &Still| {
 		s.pane == id
 			&& s.rect == rect
-			&& matches!(s.shot.status(), SnapshotStatus::Pending | SnapshotStatus::Ready)
+			&& s.shot.as_ref().is_none_or(|shot| {
+				matches!(shot.status(), SnapshotStatus::Pending | SnapshotStatus::Ready)
+			})
 	};
 	if let Some(s) = app.peek.stills.iter().find(|s| live(s)) {
-		return Some(s.shot.clone());
+		return s.shot.clone();
 	}
 	// A still of the pane at another place (its tab rearranged) is stale.
 	app.peek.stills.retain(|s| {
 		let keep = s.pane != id;
-		if !keep {
-			s.shot.release();
+		if !keep && let Some(shot) = &s.shot {
+			shot.release();
 		}
 		keep
 	});
+	if page(app, id) {
+		app.peek.stills.push(Still { pane: id, rect, shot: None });
+		return None;
+	}
+	let shot = take(app, id, rect, zoom)?;
+	app.peek
+		.stills
+		.push(Still { pane: id, rect, shot: Some(shot.clone()) });
+	Some(shot)
+}
+
+/// Captures native pane `id`'s body at `rect` (fractions of the stage) at
+/// `zoom` (its raster scale) on the next paint; `None` without a native
+/// body. A pane of a tab out of sight is laid out for the capture,
+/// transparent at its place in the stage (`.shot`, stage.css), until it is
+/// taken; then it draws in its thumbnails until the overlay closes.
+fn take(app: &mut Tern, id: u64, rect: Rect, zoom: f32) -> Option<Snapshot> {
+	let (root, body) = app.stage.native_body(id)?;
 	let ui = &mut app.ui;
 	ui.remove_class(root, "shot");
 	if ui.has_class(root, "off") {
@@ -1118,10 +1164,83 @@ fn still(app: &mut Tern, id: u64, rect: Rect, zoom: f32) -> Option<Snapshot> {
 			}
 		}
 	});
-	app.peek
-		.stills
-		.push(Still { pane: id, rect, shot: shot.clone() });
 	Some(shot)
+}
+
+/// Whether browser block `id`'s thumbnails wait for a still of its page
+/// before its pane is captured. Its page is a native view no capture sees,
+/// and its page area draws the page's still only while the view is frozen:
+/// the first time the overlay shows the block, its view is frozen (until
+/// the overlay closes, [`thaw_pages`]) and asked for a fresh still, and the
+/// capture waits for it ([`page_still`]), or [`PAGE_STILL_MS`] when none
+/// comes. A view frozen already (a `PiP` morphing) draws the still it has;
+/// a blank page has none to take.
+fn page(app: &mut Tern, id: u64) -> bool {
+	if !PAGE_STILLS {
+		return false;
+	}
+	if app.peek.waiting.iter().any(|&(pane, _)| pane == id) {
+		return true;
+	}
+	if app.peek.frozen.contains(&id) {
+		return false;
+	}
+	let Tern { ui, stage, peek, .. } = app;
+	let Some(view) = stage.web_mut(id) else {
+		return false;
+	};
+	if view.frozen() || ui.web_slot(view.page()).is_none_or(|s| s.url.is_empty()) {
+		return false;
+	}
+	view.prepare(ui);
+	view.freeze(ui);
+	peek.frozen.push(id);
+	let asked = ui.now;
+	peek.waiting.push((id, asked));
+	ui.after(PAGE_STILL_MS, move |app: &mut Tern| {
+		if app.peek.waiting.contains(&(id, asked)) {
+			tracing::debug!(id, "no still of the page came: its thumbnail shows the card");
+			page_still(app, id);
+		}
+	});
+	true
+}
+
+/// A still of browser block `id`'s page arrived
+/// ([`stencil_kit::browser::BrowserHost::page_still`]), or none came in
+/// [`PAGE_STILL_MS`].
+///
+/// Thumbnails waiting on it capture its pane now, its
+/// page area drawing the still (the page's card without one).
+pub fn page_still(app: &mut Tern, id: u64) {
+	let waited = app.peek.waiting.len();
+	app.peek.waiting.retain(|&(pane, _)| pane != id);
+	if app.peek.waiting.len() == waited {
+		return;
+	}
+	let Some(at) = app
+		.peek
+		.stills
+		.iter()
+		.position(|s| s.pane == id && s.shot.is_none())
+	else {
+		return;
+	};
+	let rect = app.peek.stills[at].rect;
+	let zoom = still_zoom(&app.peek.geometry);
+	let Some(shot) = take(app, id, rect, zoom) else {
+		app.peek.stills.remove(at);
+		return;
+	};
+	app.peek.stills[at].shot = Some(shot.clone());
+	let Tern { ui, peek, .. } = app;
+	for card in peek.cards.iter().chain(&peek.grid) {
+		for &(pane, node) in &card.natives {
+			if pane == id && ui.contains(node) {
+				ui.set_painter(node, Some(still_painter(shot.clone())));
+			}
+		}
+	}
 }
 
 /// Draws `shot` (a pane body's still) at the top left of the box, at the
@@ -1139,7 +1258,9 @@ fn still_painter(shot: Snapshot) -> Painter {
 /// Releases the stills (the overlay closed, or the stage resized).
 fn drop_stills(app: &mut Tern) {
 	for s in std::mem::take(&mut app.peek.stills) {
-		s.shot.release();
+		if let Some(shot) = &s.shot {
+			shot.release();
+		}
 		if let Some((root, _)) = app.stage.native_body(s.pane) {
 			app.ui.remove_class(root, "shot");
 		}
@@ -1174,6 +1295,19 @@ fn clear_cards(app: &mut Tern) {
 	}
 	clear_grid(app);
 	drop_stills(app);
+	thaw_pages(app);
+}
+
+/// Shows the live pages of the browser blocks the overlay froze for their
+/// thumbnails again ([`page`]); nothing waits for their stills any more.
+fn thaw_pages(app: &mut Tern) {
+	app.peek.waiting.clear();
+	let Tern { ui, stage, peek, .. } = app;
+	for id in peek.frozen.drain(..) {
+		if let Some(view) = stage.web_mut(id) {
+			view.thaw(ui);
+		}
+	}
 }
 
 /// Marks the selected card of the open level.

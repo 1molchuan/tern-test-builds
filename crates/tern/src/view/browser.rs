@@ -5,10 +5,11 @@
 //! shows the same page, and it persists as the block's address), so what a
 //! web view reports lands there and every window shows it again. The page
 //! hides while one of Tern's overlays covers the stage (a web view draws
-//! above everything Tern draws); the focused block's page has keyboard focus
-//! unless its address field holds it; clicking the page focuses the block;
-//! ⌘L focuses the address field; a page asking for a new window gets a
-//! browser block beside.
+//! above everything Tern draws; tab thumbnails freeze a block's view and
+//! draw a still of its page, `peek`); the focused block's page has keyboard
+//! focus unless its address field holds it; clicking the page focuses the
+//! block; ⌘L focuses the address field; a page asking for a new window gets
+//! a browser block beside.
 //!
 //! The `browser` world commands open blocks and focus the address field;
 //! what a web view would report is the scenario's `webview` (`webview
@@ -96,6 +97,11 @@ impl BrowserHost for Tern {
 		self.session.focus(beside);
 		self.session.new_browser(url);
 		self.render();
+	}
+
+	/// The block's tab thumbnails may be waiting for it.
+	fn page_still(&mut self, id: u64) {
+		super::peek::page_still(self, id);
 	}
 }
 
