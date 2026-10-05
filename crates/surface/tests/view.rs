@@ -1611,6 +1611,65 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 }
 
 #[test]
+fn line_ends_reach_past_an_image_chip() {
+	// omp's attachment tokens start with a Nerd icon, drawn as an inline
+	// block of its own: Home and End still reach the drawn line's ends,
+	// whichever side of the chip the caret starts.
+	let text = "\u{f03e} #1 compare these \u{f15c} #2 against the render";
+	let len = text.encode_utf16().count();
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": text, "cursor": 0,
+				"decor": [{"from": 0, "to": 4, "s": "accent strong"}]}},
+		]}],
+		["focus", "ed"],
+	]));
+	let press = |pane: &mut Pane, from: usize, op: EditOp<'_>| {
+		pane.frame(json!([["set", "ed", {"cursor": from}]]));
+		pane.sync(None);
+		pane
+			.view
+			.edit(&mut pane.app.ui, op)
+			.and_then(|e| e.event)
+			.map(|e| e["cursor"].as_u64().expect("a caret") as usize)
+	};
+	let start = EditOp::Command(EditCommand::MoveLineStart { extend: false });
+	let end = EditOp::Command(EditCommand::MoveLineEnd { extend: false });
+	let shift_end = EditOp::Command(EditCommand::MoveLineEnd { extend: true });
+	// UTF-16 offsets: each icon is one unit.
+	let at = |s: &str| {
+		text[..text.find(s).expect("in the text")]
+			.encode_utf16()
+			.count()
+	};
+	assert_eq!(press(&mut pane, 0, end), Some(len), "End from before the chip");
+	assert_eq!(press(&mut pane, 1, end), Some(len), "End from right of the icon");
+	assert_eq!(press(&mut pane, at("these"), end), Some(len), "End between the chips");
+	assert_eq!(press(&mut pane, at(" #2"), end), Some(len), "End right of the second icon");
+	assert_eq!(press(&mut pane, len, start), Some(0), "Home from the end");
+	// ⇧End selects to the end too (a local selection, no event).
+	pane.frame(json!([["set", "ed", {"cursor": 1}]]));
+	pane.sync(None);
+	pane
+		.view
+		.edit(&mut pane.app.ui, shift_end)
+		.expect("selecting applies");
+	let ed = pane.el("ed").expect("editor drawn");
+	let ui = &pane.app.ui;
+	let mut sel = String::new();
+	let mut stack = vec![ed];
+	while let Some(n) = stack.pop() {
+		if ui.has_class(n, "sf-ed-sel") {
+			sel.push_str(&ui.text_content(n));
+		} else {
+			stack.extend(ui.children(n).iter().rev());
+		}
+	}
+	assert_eq!(sel, text["\u{f03e}".len()..]);
+}
+
+#[test]
 fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	let mut pane = Pane::new();
 	pane.frame(json!([

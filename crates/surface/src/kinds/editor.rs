@@ -952,16 +952,15 @@ fn line_edge<A: 'static>(
 	end: bool,
 ) -> Option<usize> {
 	let r = line_of(ui, runs, text, utf16_to_byte(text, at))?;
-	// The text's highlight is one rect per drawn line: this line's spans it.
-	let line = ui
+	// The text's highlight has a rect per drawn line and per inline block on
+	// it (an `icon` span, such as an image chip's): this line spans them all.
+	let (left, right) = ui
 		.text_rects(pos_of(runs, 0)?, pos_of(runs, text.len())?)
 		.into_iter()
-		.find(|l| (l.y + l.h / 2.0 - (r.y + r.h / 2.0)).abs() < r.h * 0.5)?;
-	let x = if end {
-		line.x + line.w - 0.5
-	} else {
-		line.x + 0.5
-	};
+		.filter(|l| (l.y + l.h / 2.0 - (r.y + r.h / 2.0)).abs() < r.h * 0.5)
+		.map(|l| (l.x, l.x + l.w))
+		.reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))?;
+	let x = if end { right - 0.5 } else { left + 0.5 };
 	let mut b = byte_at(runs, ui.text_position_at([x, r.y + r.h / 2.0])?)?;
 	if end && line_of(ui, runs, text, b).is_some_and(|l| (l.y - r.y).abs() >= r.h * 0.5) {
 		b = segment::prev_grapheme(text, b);
