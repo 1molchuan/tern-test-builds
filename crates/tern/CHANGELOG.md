@@ -28,6 +28,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **omp's context line** shows its share and window size faintly at all times; hovering brings them to full ink
 - Remote hosts reached by endpoint ID use your router's port mapping (NAT-PMP, PCP, UPnP) to connect directly, and a custom `--relay` also finds your public address
 - The Files pane shortens long names in the middle so the extension stays in sight (`quarterly-rep… .pdf`)
+- Tab shortcuts in the side tab list and the rail show only when they fit beside the tab's title instead of squeezing it
 - While Carly thinks, her field says Thinking… and her spinner is a stop button; while her voice works on what she heard, the spinner shows beside the microphone
 
 ### Fixed

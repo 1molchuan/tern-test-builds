@@ -357,6 +357,10 @@ pub fn arrive(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, seq: Option<u64>, mar
 }
 
 /// Fills a tab's trailing meta: its alert, a live dot, else `hint`.
+///
+/// `host` shows the hint as `.keys`: the side lists (`tabs.css`,
+/// `layouts.css` rail) show it only while it fits beside the title, which
+/// never gives way to it.
 pub fn meta(
 	ui: &mut stencil_ui::Ui<Tern>,
 	host: NodeId,
@@ -365,6 +369,7 @@ pub fn meta(
 	hint: &str,
 ) {
 	ui.clear_children(host);
+	ui.toggle_class(host, "keys", alert.is_none() && !busy && !hint.is_empty());
 	match alert {
 		Some(Alert::Bell) => {
 			ui!(ui, host => <span class="tn-alert bell" title="Rang the bell"/>);

@@ -60,6 +60,26 @@ html.tabs-h .tn-vt-ghosts {
 		.tn-dk {
 			--dk: 18px;
 		}
+		/* the title gives way last (tabbar.rs meta, .keys): from its own width, the shortcut beside it takes the
+		   whole shrink (a weight that leaves the title under a 1/128 px share, short of an ellipsis) until it is
+		   gone, and once its room can't hold the whole shortcut that wraps past the one-line height, out of sight,
+		   rather than show cut or cut the title */
+		.lbl {
+			flex: 1 1 auto;
+		}
+		.meta.keys {
+			flex: 0 10000000 auto;
+			min-width: 0;
+			height: 16px;
+			flex-wrap: wrap;
+			align-content: flex-start;
+			gap: 0;
+			overflow: hidden;
+			&::before {
+				content: '';
+				height: 100%;
+			}
+		}
 		/* hits are tinted, never heavier, so matched text keeps its width */
 		.lbl mark {
 			background: rgb(from var(--accent) r g b/16%);

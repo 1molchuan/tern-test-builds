@@ -383,9 +383,22 @@ html.lay-rail {
 			display: inline-block;
 			--dk: 20px;
 		}
+		/* the title and path give way last: see the side list's .keys (tabs.css) */
 		.tx {
-			flex: 1;
+			flex: 1 1 auto;
 			gap: 1px;
+		}
+		.mk.keys {
+			flex: 0 10000000 auto;
+			min-width: 0;
+			height: 16px;
+			flex-wrap: wrap;
+			align-content: flex-start;
+			overflow: hidden;
+			&::before {
+				content: '';
+				height: 100%;
+			}
 		}
 		.nm {
 			max-width: none;
