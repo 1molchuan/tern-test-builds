@@ -71,15 +71,19 @@ else
 		_ksi_sourceable "$_ksi_rcfile" && builtin source "$_ksi_rcfile"
 	fi
 fi
-builtin unset -f _ksi_sourceable
-builtin unset _ksi_file _ksi_rcfile _ksi_posix_env
 
 # bash expands aliases as it reads, and the startup files just read may have
 # defined some (`alias local=…`, `alias return=…`): the rest of this file, and
 # what it reads, is read with them off. They come back at the end as they were.
+# Until they are off, `builtin` is quoted, which keeps `alias builtin=…` out.
+# What bash reads again each time it runs it (`$(…)` in a function, the prompt
+# command, the trap) is read with the user's aliases on, so its command words
+# are quoted too.
 _ksi_aliases=-u
-builtin shopt -q expand_aliases && _ksi_aliases=-s
-builtin shopt -u expand_aliases
+\builtin shopt -q expand_aliases && _ksi_aliases=-s
+\builtin shopt -u expand_aliases
+builtin unset -f _ksi_sourceable
+builtin unset _ksi_file _ksi_rcfile _ksi_posix_env
 
 _ksi_marks=1
 _ksi_cwd=1
@@ -139,7 +143,7 @@ _ksi_pwd=''
 _ksi_report_cwd() {
 	_ksi_pwd=$PWD
 	(( _ksi_cwd )) || return 0
-	_ksi_osc "7;file://${HOSTNAME:-localhost}$(_ksi_url "$PWD")"
+	_ksi_osc "7;file://${HOSTNAME:-localhost}$(\_ksi_url "$PWD")"
 }
 
 # Pager and progress variables exported for the command that is running, each
@@ -203,7 +207,7 @@ _ksi_hint() {
 		name=${_ksi_reply[i]}
 		if [[ -z ${!name+x} ]]; then
 			_ksi_hinted+=("$name" u '')
-		elif [[ $(builtin declare -p "$name" 2>/dev/null) == 'declare -'*x* ]]; then
+		elif [[ $(\builtin declare -p "$name" 2>/dev/null) == 'declare -'*x* ]]; then
 			_ksi_hinted+=("$name" x "${!name}")
 		else
 			_ksi_hinted+=("$name" s "${!name}")
@@ -246,7 +250,7 @@ _ksi_prompt_command() {
 # history entry, since the trap sees only one command of the line at a time.
 _ksi_last_command() {
 	builtin local line
-	line=$(builtin history 1)
+	line=$(\builtin history 1)
 	# `history 1` is the number, then whitespace, then the line; an empty
 	# answer means history is off, and the command itself is the best we have.
 	line=${line#*[[:digit:]]*[[:space:]]}
@@ -254,17 +258,76 @@ _ksi_last_command() {
 	builtin printf '%s' "${line:-${BASH_COMMAND-}}"
 }
 
-# Command line `$1` with the alias its first word names expanded, in
-# `_ksi_expanded`, or empty when that word is no alias: what the command
-# actually runs, which `gst` alone does not tell the terminal. `alias` prints
-# the value quoted for the shell to read back, which `eval` undoes.
+# Command line `$1` with its aliases expanded the way bash expands them, in
+# `_ksi_expanded`, or empty when it starts with no alias or aliases are off:
+# what the command actually runs, which `gst` alone does not tell the
+# terminal. As in bash, the first word of an alias's value is expanded again
+# (`alias gd='g diff'` with `alias g=git` runs `git diff`), the word after an
+# alias whose value ends in a blank is expanded too (`alias sudo='sudo '`), and
+# an alias is not expanded again while its own value is being read
+# (`alias ls='ls -F'`). Only the first command of the line is expanded.
 _ksi_expand_alias() {
 	_ksi_expanded=
-	builtin local first=${1%%[[:space:]]*} value
-	[[ -n $first && $first != *[=\'\"\\\$]* ]] || return 0
-	value=$(builtin alias -- "$first" 2>/dev/null) || return 0
-	builtin eval "value=${value#*=}"
-	_ksi_expanded=$value${1#"$first"}
+	builtin shopt -q expand_aliases || return 0
+	# `out` is what is settled, `rest` what is still to be read. The values
+	# being read form a stack: each alias's name, where its value ends (as the
+	# length `rest` has left then) and whether its value ended in a blank.
+	builtin local out='' rest="$1" word value lead i in_use
+	builtin local -i check=1 expanded=0 steps=0
+	builtin local -a names ends blanks
+	while (( steps++ < 64 )); do
+		lead=${rest%%[![:space:]]*}
+		[[ -z $out ]] || out+=$lead
+		rest=${rest#"$lead"}
+		# The values read to their end are done with, and any that ended in a
+		# blank has the word after it expanded.
+		while (( ${#names[@]} )) && (( ${#rest} <= ends[${#ends[@]} - 1] )); do
+			i=$(( ${#names[@]} - 1 ))
+			(( blanks[i] )) && check=1
+			builtin unset 'names[i]' 'ends[i]' 'blanks[i]'
+		done
+		(( check )) || break
+		word=${rest%%[[:space:]\;\&\|\(\)\<\>]*}
+		# A quoted word is never an alias, and none has these in its name.
+		[[ -n $word && $word != *[\'\"\\\$\`]* ]] || break
+		# The command's word comes after its assignments.
+		if [[ $word == [[:alpha:]_]*=* && ${word%%=*} != *[![:alnum:]_]* ]]; then
+			out+=$word
+			rest=${rest#"$word"}
+			[[ $rest == [[:space:]]* ]] || break
+			continue
+		fi
+		[[ $word != *=* ]] || break
+		in_use=0
+		for i in "${names[@]}"; do
+			[[ $i == "$word" ]] && in_use=1
+		done
+		# `alias` prints the value quoted for the shell to read back, which
+		# `eval` undoes.
+		if (( ! in_use )) && value=$(\builtin alias -- "$word" 2>/dev/null); then
+			builtin eval "value=${value#*=}"
+			rest=${rest#"$word"}
+			names+=("$word")
+			ends+=("${#rest}")
+			if [[ $value == *[[:blank:]] ]]; then
+				blanks+=(1)
+				value=${value%"${value##*[![:blank:]]}"}
+			else
+				blanks+=(0)
+			fi
+			rest=$value$rest
+			expanded=1
+			# The value's first word stands where the alias did: it is
+			# expanded too.
+			continue
+		fi
+		out+=$word
+		rest=${rest#"$word"}
+		check=0
+		[[ $rest == [[:space:]]* ]] || break
+	done
+	(( expanded )) && _ksi_expanded=$out$rest
+	return 0
 }
 
 # Reports the start of a command's output, with the command line, shell-quoted
@@ -295,7 +358,7 @@ _ksi_preexec() {
 		builtin eval "$_ksi_prev_debug"
 	fi
 	builtin local line _ksi_expanded
-	line=$(_ksi_last_command)
+	line=$(\_ksi_last_command)
 	_ksi_expand_alias "$line"
 	(( _ksi_marks )) && _ksi_command_start "$line" "$_ksi_expanded"
 	_ksi_hint "${_ksi_expanded:-$line}"
@@ -325,14 +388,16 @@ if [[ -n $_ksi_existing ]]; then
 	builtin eval "_ksi_prev_debug=$_ksi_existing"
 fi
 builtin unset _ksi_existing
-builtin trap '_ksi_preexec' DEBUG
+builtin trap '\_ksi_preexec' DEBUG
 
 # Run before the user's own prompt commands, so that the status reported is the
 # status of the command that ran rather than of their prompting. `_ksi_status`
 # has to be saved by the very first command of the prompt command, before the
 # guard or any user code has a chance to replace `$?`.
 _ksi_status=$?
-_ksi_pc='_ksi_status=$?; builtin declare -F _ksi_prompt_command > /dev/null 2> /dev/null && _ksi_prompt_command'
+# bash reads it again at every prompt, with the user's aliases on: the quoted
+# words are never aliases.
+_ksi_pc='_ksi_status=$?; \builtin declare -F _ksi_prompt_command > /dev/null 2> /dev/null && \_ksi_prompt_command'
 # The next command starts only once every prompt command has run, since the
 # trap fires for those too.
 _ksi_armed='_ksi_state=0'
@@ -349,4 +414,5 @@ builtin unset _ksi_pc _ksi_armed
 [[ ${TERN_COMPLETE-} != 1 || ! -r ${BASH_SOURCE[0]%/*}/tern-complete.bash ]] ||
 	builtin source "${BASH_SOURCE[0]%/*}/tern-complete.bash"
 builtin shopt "$_ksi_aliases" expand_aliases
-builtin unset _ksi_aliases
+# Read with the user's aliases on again.
+\builtin unset _ksi_aliases

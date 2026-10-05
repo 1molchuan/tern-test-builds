@@ -910,7 +910,6 @@ mod tests {
 	#[test]
 	fn zsh_reports_its_prompts_and_commands() {
 		if !Path::new("/bin/zsh").exists() {
-			eprintln!("skipping: no /bin/zsh");
 			return;
 		}
 		let integration = scratch("zsh-run");
@@ -937,7 +936,6 @@ mod tests {
 		// With no ZDOTDIR of its own, zsh reads `~/.zshenv`; the shim has to
 		// find it there too, and its aliases have to reach the prompt.
 		if !Path::new("/bin/zsh").exists() {
-			eprintln!("skipping: no /bin/zsh");
 			return;
 		}
 		let integration = scratch("zshenv-run");
@@ -964,7 +962,6 @@ mod tests {
 	#[test]
 	fn bash_reports_its_prompts_and_commands() {
 		if !Path::new("/bin/bash").exists() {
-			eprintln!("skipping: no /bin/bash");
 			return;
 		}
 		let integration = scratch("bash-run");
@@ -1017,7 +1014,6 @@ mod tests {
 	fn zsh_reports_one_word_aliases_expanded() {
 		// A one-word line is where `${${(z)1}[1]}` took the first character.
 		if !Path::new("/bin/zsh").exists() {
-			eprintln!("skipping: no /bin/zsh");
 			return;
 		}
 		let integration = scratch("zsh-alias");
@@ -1033,7 +1029,6 @@ mod tests {
 	#[test]
 	fn bash_reports_aliases_expanded() {
 		if !Path::new("/bin/bash").exists() {
-			eprintln!("skipping: no /bin/bash");
 			return;
 		}
 		let integration = scratch("bash-alias");
@@ -1075,7 +1070,6 @@ mod tests {
 		// to every command. (The system's own zshrc would break on them: it
 		// is skipped.)
 		if !Path::new("/bin/zsh").exists() {
-			eprintln!("skipping: no /bin/zsh");
 			return;
 		}
 		let integration = scratch("zsh-hostile");
@@ -1100,16 +1094,17 @@ mod tests {
 	#[test]
 	fn bash_reads_its_integration_whatever_aliases_the_bashrc_defines() {
 		// The integration reads `~/.bashrc` itself, and then the rest of its
-		// own code: with the user's aliases on, `alias if=…` breaks it.
+		// own code: with the user's aliases on, `alias if=…` breaks it, and
+		// `alias builtin=…` breaks turning them off, the prompt command and
+		// every `$(builtin …)`, which bash reads again each time it runs one.
 		if !Path::new("/bin/bash").exists() {
-			eprintln!("skipping: no /bin/bash");
 			return;
 		}
 		let integration = scratch("bash-hostile");
 		install(&integration).expect("install");
 		let hostile = concat!(
 			"for c in if then fi for do done case esac while return local declare printf read ",
-			"history cd unset export trap eval; do alias $c=\"echo HOSTILE-$c\"; done",
+			"history cd unset export trap eval builtin; do alias $c=\"echo HOSTILE-$c\"; done",
 		);
 		let home = hostile_alias_home("bash-hostile-home", ".bashrc", hostile);
 		let input = "gst\ngsta list\nfalse\nexit\n";
@@ -1120,9 +1115,62 @@ mod tests {
 	}
 
 	#[test]
+	fn bash_reports_chained_aliases_expanded_and_hints_their_pager() {
+		// `gd` is `g diff` and `g` is `git`: bash expands an alias that an
+		// alias's value starts with, and the word after an alias whose value
+		// ends in a blank (`t`), but not an alias inside its own value (`git`).
+		// The hints come from what runs: `git diff` is kept from paging.
+		if !Path::new("/bin/bash").exists() {
+			return;
+		}
+		let integration = scratch("bash-chain");
+		install(&integration).expect("install");
+		let home = scratch("bash-chain-home");
+		fs::create_dir_all(&home).expect("create home");
+		let rc = concat!(
+			"TERN_LENSES=1\n",
+			"git() { echo \"PAGER=[${GIT_PAGER-unset}]\"; }\n",
+			"alias g=git gd='g diff' t='time ' git='git --no-pager'\n",
+		);
+		fs::write(home.join(".bashrc"), rc).expect("write rc");
+		let input = "gd\nt gd\nexit\n";
+		let output = run_shell("/bin/bash", &[], &home, &home, &integration, input, "enabled");
+		for mark in [
+			"\x1b]133;C;cmdline=gd;cmdline_expanded=git\\ --no-pager\\ diff\x07",
+			"\x1b]133;C;cmdline=t\\ gd;cmdline_expanded=time\\ git\\ --no-pager\\ diff\x07",
+		] {
+			assert!(output.contains(mark), "bash did not report {mark:?}:\n{output:?}");
+		}
+		assert_eq!(output.matches("PAGER=[cat]").count(), 2, "{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn bash_reports_no_expansion_with_its_aliases_off() {
+		// With `expand_aliases` off, `gst` runs no alias even though one is
+		// defined, and the terminal must not be told it does.
+		if !Path::new("/bin/bash").exists() {
+			return;
+		}
+		let integration = scratch("bash-aliases-off");
+		install(&integration).expect("install");
+		let home = alias_home("bash-aliases-off-home", ".bashrc");
+		let mut rc = fs::read_to_string(home.join(".bashrc")).expect("read rc");
+		rc.push_str("shopt -u expand_aliases\n");
+		fs::write(home.join(".bashrc"), rc).expect("write rc");
+		let output =
+			run_shell("/bin/bash", &[], &home, &home, &integration, "gst\nexit\n", "enabled");
+		assert!(output.contains("\x1b]133;C;cmdline=gst\x07"), "{output:?}");
+		assert!(!output.contains("cmdline_expanded"), "{output:?}");
+		assert!(!output.contains("GST_RAN"), "the alias ran:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
 	fn fish_reports_its_prompts_and_commands() {
 		let Some(fish) = which_fish() else {
-			eprintln!("skipping: fish is not installed");
 			return;
 		};
 		let integration = scratch("fish-run");
@@ -1149,7 +1197,6 @@ mod tests {
 	#[test]
 	fn powershell_reports_its_prompts_and_commands() {
 		let Some(pwsh) = which("pwsh") else {
-			eprintln!("skipping: pwsh is not installed");
 			return;
 		};
 		let integration = scratch("pwsh-run");
@@ -1236,7 +1283,6 @@ mod tests {
 	fn the_scripts_honor_the_feature_flags() {
 		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
 			if !Path::new(shell).exists() {
-				eprintln!("skipping {shell}: not installed");
 				continue;
 			}
 			let integration = scratch("flags-run");
@@ -1289,7 +1335,6 @@ mod tests {
 			.find(|path| Path::new(path).exists() && bash_is_new_enough(path))
 			.copied()
 		else {
-			eprintln!("skipping: no bash 4.4 or newer");
 			return;
 		};
 		let integration = scratch("bash-login-run");

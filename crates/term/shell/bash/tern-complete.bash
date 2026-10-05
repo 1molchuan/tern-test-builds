@@ -136,7 +136,7 @@ __tern_cmp_candidates() {
 	if (( ${#words[@]} == 1 )) && [[ $cur != */* ]]; then
 		local kind
 		for kind in alias:a builtin:b function:A\ function command:c; do
-			builtin mapfile -t reply < <(builtin compgen -${kind#*:} -- "$cur" 2>/dev/null)
+			builtin mapfile -t reply < <(\builtin compgen -${kind#*:} -- "$cur" 2>/dev/null)
 			for w in "${reply[@]}"; do
 				__tern_cmp_words+=("$w")
 				__tern_cmp_kinds+=("${kind%%:*}")
@@ -145,9 +145,9 @@ __tern_cmp_candidates() {
 	else
 		local cmd=${words[0]} spec='' func='' fallback=''
 		local -a args=() compgen_args=()
-		spec=$(builtin complete -p -- "$cmd" 2>/dev/null) ||
-			spec=$(builtin complete -p -- "${cmd##*/}" 2>/dev/null) ||
-			spec=$(builtin complete -p -D 2>/dev/null)
+		spec=$(\builtin complete -p -- "$cmd" 2>/dev/null) ||
+			spec=$(\builtin complete -p -- "${cmd##*/}" 2>/dev/null) ||
+			spec=$(\builtin complete -p -D 2>/dev/null)
 		if [[ -n $spec ]]; then
 			builtin eval "args=(${spec#complete })"
 			builtin unset 'args[${#args[@]}-1]'
@@ -176,7 +176,7 @@ __tern_cmp_candidates() {
 			local -i COMP_CWORD=$(( ${#words[@]} - 1 ))
 			"$func" "$cmd" "$cur" "${words[${#words[@]}-2]}" 2>/dev/null
 			# A loader that has just defined the real completion.
-			if (( $? == 124 )) && spec=$(builtin complete -p -- "$cmd" 2>/dev/null) &&
+			if (( $? == 124 )) && spec=$(\builtin complete -p -- "$cmd" 2>/dev/null) &&
 				[[ $spec =~ -F\ ([^ ]+) ]] && [[ ${BASH_REMATCH[1]} != "$func" ]]; then
 				COMPREPLY=()
 				"${BASH_REMATCH[1]}" "$cmd" "$cur" "${words[${#words[@]}-2]}" 2>/dev/null
@@ -184,10 +184,10 @@ __tern_cmp_candidates() {
 		fi
 		reply=("${COMPREPLY[@]}")
 		if (( ${#compgen_args[@]} )); then
-			builtin mapfile -t -O "${#reply[@]}" reply < <(builtin compgen "${compgen_args[@]}" -- "$cur" 2>/dev/null)
+			builtin mapfile -t -O "${#reply[@]}" reply < <(\builtin compgen "${compgen_args[@]}" -- "$cur" 2>/dev/null)
 		fi
 		if (( ! ${#reply[@]} )) && [[ -n $fallback ]]; then
-			builtin mapfile -t reply < <(builtin compgen -$fallback -- "$cur" 2>/dev/null)
+			builtin mapfile -t reply < <(\builtin compgen -$fallback -- "$cur" 2>/dev/null)
 		fi
 		local path
 		for w in "${reply[@]}"; do
@@ -327,7 +327,7 @@ __tern_complete() {
 	jline=$REPLY
 	local left=${READLINE_LINE:0:READLINE_POINT}
 	local -i cursor
-	cursor=$(LC_ALL=C; builtin printf '%s' "${#left}")
+	cursor=$(LC_ALL=C; \builtin printf '%s' "${#left}")
 	request="{\"v\":1,\"id\":$__tern_cmp_id,\"prefix\":$jprefix,\"line\":$jline,\"cursor\":$cursor,\"groups\":[],\"items\":[${items[*]}],\"more\":$more}"
 	IFS=$' \t\n'
 	builtin printf '\e_cmp;q;%s\e\\' "$request" >/dev/tty 2>/dev/null || return 0

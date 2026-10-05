@@ -1243,11 +1243,13 @@ _npp_takeover() {
 	if (( ${__p9k_enabled:-0} && $+functions[prompt_powerlevel9k_teardown] )); then
 		# zsh runs the precmd hooks from a snapshot: p10k's own would still
 		# run once after the teardown and set its SIGINT trap. Make that run
-		# restore it and do nothing else.
+		# restore it and do nothing else. That run is outside this function, with
+		# the user's aliases on: it turns them off first, so that the saved body
+		# is read back as it was rather than rewritten by them.
 		if (( ${precmd_functions[(I)_p9k_precmd]} > ${precmd_functions[(I)_npp_precmd]} )) &&
 		   (( $+functions[_p9k_precmd] )); then
 			typeset -g _npp_p9k_precmd=$functions[_p9k_precmd]
-			functions[_p9k_precmd]='functions[_p9k_precmd]=$_npp_p9k_precmd; unset _npp_p9k_precmd'
+			functions[_p9k_precmd]="'builtin' 'setopt' 'local_options' 'no_aliases'; "'functions[_p9k_precmd]=$_npp_p9k_precmd; unset _npp_p9k_precmd'
 		fi
 		# A trap p10k set at an earlier prompt goes with it.
 		if (( $+__p9k_trapint )); then

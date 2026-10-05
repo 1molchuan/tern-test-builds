@@ -962,6 +962,39 @@ fn the_native_prompt_takes_over_whatever_aliases_the_zshrc_defines() {
 }
 
 #[test]
+fn p10k_hooks_come_back_unchanged_by_the_aliases_the_zshrc_defines() {
+	// The takeover leaves p10k's precmd hook a one-shot body that puts the
+	// saved hook back at the next prompt, outside the integration: zsh
+	// reparses the saved text there, and read with the user's aliases on
+	// `typeset` became `echo HOSTILE-typeset`.
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = p10k_fixture("hostile-hooks", "");
+	let stub_path = fixture.join("p10k/p10k.zsh");
+	let stub = std::fs::read_to_string(&stub_path).unwrap().replace(
+		"_p9k_precmd() { PROMPT='STUB-P10K> ' }",
+		"_p9k_precmd() { typeset -g P9K_RAN=1; setopt no_local_traps; trap : INT; \
+		 PROMPT='STUB-P10K> ' }",
+	);
+	std::fs::write(&stub_path, stub).unwrap();
+	let mut zshrc = std::fs::read_to_string(fixture.join(".zshrc")).unwrap();
+	zshrc.push_str("for c in typeset trap setopt; do alias $c=\"echo HOSTILE-$c\"; done\n");
+	std::fs::write(fixture.join(".zshrc"), zshrc).unwrap();
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Imported, 100);
+	settle(&mut term, |_| true).unwrap();
+	// Run twice: the first run is the one-shot when no prompt has run it yet.
+	term.write(b"_p9k_precmd; _p9k_precmd; builtin print -r -- P9K-RAN=$P9K_RAN\n");
+	assert!(
+		wait_for_text(&mut term, "P9K-RAN=1", Duration::from_secs(10)),
+		"{}",
+		screen_text(&term)
+	);
+	assert!(!screen_text(&term).contains("HOSTILE"), "{}", screen_text(&term));
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[test]
 fn shell_integration_can_be_declined() {
 	let dir = std::env::temp_dir();
 	let mut term = Terminal::spawn_with(
