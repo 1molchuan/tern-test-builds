@@ -22,6 +22,11 @@
 //! may then come twice); omp, for one, keeps its data under
 //! `$XDG_DATA_HOME/omp` when that is set. It is asked for once, and again
 //! until it answers ([`direct`]).
+//!
+//! On macOS a packaged Tern's panes have its bundle's `Contents/MacOS` at
+//! the end of `PATH` ([`own_bin`]), so `tern` runs in them even when no
+//! folder on the login shell's `PATH` took the command-line link
+//! (`crate::firstrun`); the login shell asked for its `PATH` never sees it.
 
 #[cfg(unix)]
 use std::{
@@ -213,7 +218,60 @@ pub fn pane(program: &str, args: &[&str]) -> Option<&'static [(String, String)]>
 			.first()
 			.is_some_and(|flag| matches!(*flag, "-l" | "--login"))
 		&& !args.contains(&"-c");
-	Some(if prompt { LOGIN.as_slice() } else { direct() })
+	let env = if prompt { LOGIN.as_slice() } else { direct() };
+	#[cfg(target_os = "macos")]
+	let env = with_own_bin(env);
+	Some(env)
+}
+
+/// `env` ([`LOGIN`] or [`CAPTURED`]) with [`own_bin`] at the end of its
+/// `PATH`.
+#[cfg(target_os = "macos")]
+fn with_own_bin(env: &'static [(String, String)]) -> &'static [(String, String)] {
+	/// [`LOGIN`] with it.
+	static LOGIN_OWN: LazyLock<Vec<(String, String)>> =
+		LazyLock::new(|| own_bin().map_or_else(|| LOGIN.clone(), |dir| path_ending(&LOGIN, dir)));
+	/// [`CAPTURED`] with it, once the login shell has answered.
+	static CAPTURED_OWN: OnceLock<Vec<(String, String)>> = OnceLock::new();
+	let Some(dir) = own_bin() else {
+		return env;
+	};
+	if std::ptr::eq(env, LOGIN.as_slice()) {
+		return LOGIN_OWN.as_slice();
+	}
+	CAPTURED_OWN.get_or_init(|| path_ending(env, dir))
+}
+
+/// The folder of a packaged macOS Tern's executable (`…/Tern.app/Contents/
+/// MacOS`); `None` for a development build or outside a bundle.
+#[cfg(target_os = "macos")]
+fn own_bin() -> Option<&'static str> {
+	static DIR: LazyLock<Option<String>> = LazyLock::new(|| {
+		crate::commit()?;
+		let exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
+		let dir = exe.parent().filter(|dir| dir.ends_with("Contents/MacOS"))?;
+		dir.to_str().map(str::to_owned)
+	});
+	DIR.as_deref()
+}
+
+/// `env` with `dir` at the end of its `PATH`, unless it is on it already.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn path_ending(env: &[(String, String)], dir: &str) -> Vec<(String, String)> {
+	let mut env = env.to_vec();
+	let path = env
+		.iter()
+		.find(|(key, _)| key == "PATH")
+		.map_or("", |(_, path)| path.as_str());
+	if !path.split(':').any(|entry| entry == dir) {
+		let path = if path.is_empty() {
+			dir.to_owned()
+		} else {
+			format!("{path}:{dir}")
+		};
+		set(&mut env, "PATH", path);
+	}
+	env
 }
 
 /// The `PATH` an interactive login shell builds ([`login_vars`]): where a
@@ -507,6 +565,21 @@ mod tests {
 		assert!(!path.contains(char::is_whitespace), "{path}");
 		// omp keeps its data under `$XDG_DATA_HOME/omp` when the shell sets it.
 		assert_eq!(vars[1..], [("XDG_DATA_HOME", format!("{}/data", home.display()))]);
+	}
+
+	#[test]
+	fn the_own_bin_ends_the_path_once() {
+		let dir = "/Applications/Tern.app/Contents/MacOS";
+		let env = vec![
+			(String::from("HOME"), String::from("/Users/me")),
+			(String::from("PATH"), String::from(DEFAULT_PATH)),
+		];
+		let own = path_ending(&env, dir);
+		assert_eq!(own[0], env[0]);
+		assert_eq!(own[1].1, format!("{DEFAULT_PATH}:{dir}"));
+		assert_eq!(path_ending(&own, dir), own, "on it already");
+		let bare = path_ending(&env[..1], dir);
+		assert_eq!(bare[1], (String::from("PATH"), dir.to_owned()));
 	}
 
 	#[test]
