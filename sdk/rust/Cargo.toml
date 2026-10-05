@@ -1,9 +1,10 @@
 [package]
 name = "tern-sdk"
 description = "Talk to Tern over the Tern Surface Protocol: typed node builders, diffing with derived ids, flow control, event routing, print/ask helpers and a plain-text fallback."
-version.workspace = true
+# Released on its own (crates.io), not with the workspace.
+version = "0.1.0"
 edition.workspace = true
-publish.workspace = true
+publish = true
 authors.workspace = true
 license = "MIT"
 repository = "https://github.com/stencil-hq/tern-sdk"
