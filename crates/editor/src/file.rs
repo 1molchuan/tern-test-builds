@@ -2213,7 +2213,10 @@ pub fn split_position(text: &str) -> (&str, Option<u32>, Option<u32>) {
 
 /// Whether `target` starts with a URL scheme (RFC 3986: a letter, then
 /// letters, digits, `+`, `-` or `.`, then `:`). A single letter is a
-/// Windows drive (`C:\x`, `C:/x`), so a path.
+/// Windows drive (`C:\x`, `C:/x`), so a path; so is a file name with an
+/// extension and only a position after the colon (`notes.md:3`,
+/// `a.rs:10:5`, `a.rs:10-20`, see [`split_position`]): it reads like a
+/// scheme, but no URL is a dotted scheme followed by nothing but numbers.
 pub fn has_scheme(target: &str) -> bool {
 	target.split_once(':').is_some_and(|(scheme, _)| {
 		scheme.len() > 1
@@ -2221,7 +2224,16 @@ pub fn has_scheme(target: &str) -> bool {
 			&& scheme
 				.chars()
 				.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+			&& !(scheme.contains('.') && file_position(target, scheme))
 	})
+}
+
+/// Whether `target` is the file name `name` then only a `:line[:col]` or
+/// `:start-end` position (and maybe a `#fragment`).
+fn file_position(target: &str, name: &str) -> bool {
+	let target = target.split_once('#').map_or(target, |(t, _)| t);
+	let (path, line, _) = split_position(target);
+	line.is_some() && path == name
 }
 
 /// The path, line and column a link `href` without a scheme names: the path
@@ -2520,6 +2532,15 @@ mod tests {
 		assert!(!has_scheme("docs/x.md:12"));
 		assert!(!has_scheme("~/x"));
 		assert!(!has_scheme("a.md#L3"));
+		// A file name with a position is a path, not a `notes.md:` scheme.
+		assert!(!has_scheme("notes.md:3"));
+		assert!(!has_scheme("a.rs:10:5"));
+		assert!(!has_scheme("a.rs:10-20"));
+		assert!(!has_scheme("a.rs:7#L9"));
+		// Schemes with numbers or a dotted name with more than a position stay.
+		assert!(has_scheme("tel:5551234"));
+		assert!(has_scheme("com.example.app:open"));
+		assert!(has_scheme("x.y:1/2"));
 	}
 
 	#[test]
