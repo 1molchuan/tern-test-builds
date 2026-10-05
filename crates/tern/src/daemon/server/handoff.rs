@@ -199,6 +199,7 @@ impl Daemon {
 				plugin: None,
 				inbox: None,
 				running: None,
+				moved_to: None,
 			});
 		}
 		// A descriptor no saved pane names (none should) closes.

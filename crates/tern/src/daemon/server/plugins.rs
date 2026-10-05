@@ -198,6 +198,7 @@ impl Daemon {
 				plugin: Some(launch.clone()),
 				inbox: Some(inbox),
 				running: None,
+				moved_to: None,
 			});
 			self.sync_panes();
 			Ok(())
@@ -279,13 +280,7 @@ impl Daemon {
 				let screen = p.term.screen();
 				PaneInfo {
 					pane,
-					cwd: Some(
-						screen
-							.cwd()
-							.unwrap_or(p.cwd.as_path())
-							.to_string_lossy()
-							.into_owned(),
-					),
+					cwd: Some(p.dir().to_string_lossy().into_owned()),
 					program: p.program.clone(),
 					title: screen.title().to_owned(),
 					busy: p.running.is_some(),

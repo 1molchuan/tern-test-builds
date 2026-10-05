@@ -174,13 +174,14 @@ pub struct Pane {
 	/// could not start.
 	pub term:                Option<Terminal>,
 	/// The working directory: where it started, then what the shell reports
-	/// (OSC 7).
+	/// (OSC 7), or, with no shell reporting it (an agent), where its daemon
+	/// sees its program work.
 	pub cwd:                 PathBuf,
 	/// The host that reported `cwd` when it isn't this machine (`ssh` in the
 	/// pane, or a remote host's shell): `cwd` names a directory there.
 	pub cwd_host:            Option<String>,
 	/// The shell reported its directory (OSC 7) at least once; otherwise
-	/// `cwd` is still where it started.
+	/// `cwd` is where it started or where its program moved.
 	pub cwd_reported:        bool,
 	/// The title the program set (OSC 0/2), empty when none. The running
 	/// command's first surface clears it: until then it is the shell's.

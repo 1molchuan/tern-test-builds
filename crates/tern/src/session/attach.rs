@@ -54,8 +54,8 @@ use crate::daemon::{
 	wire,
 };
 use crate::daemon::{
-	client::{Client, EventFeed, Update, Welcome},
-	wire::{ClientInfo, Event, Events},
+	client::{Client, EventFeed, LinkState, Update, Welcome},
+	wire::{ClientInfo, Event, Events, Inspect},
 };
 
 /// The smallest content size (points) the structure keeps for the window to
@@ -101,17 +101,24 @@ pub(super) struct Attached {
 #[derive(Default)]
 struct Presence {
 	/// Its client events (`None`: staged peers only).
-	feed:   Option<EventFeed>,
-	/// The clients attached when this window came, from a worker.
-	listed: Option<Receiver<Vec<ClientInfo>>>,
+	feed:     Option<EventFeed>,
+	/// What the daemon held when this window came (the clients attached,
+	/// where its panes are), from a worker.
+	listed:   Option<Receiver<Inspect>>,
+	/// The daemon asked again after its link came back, for where its
+	/// panes are (moves it announced meanwhile were lost).
+	relisted: Option<Receiver<Inspect>>,
 	/// Connections the feed announced (came or left) before the list.
-	seen:   Vec<u64>,
+	seen:     Vec<u64>,
+	/// Panes the feed told moved ([`Event::CwdChanged`]) while an
+	/// inspection was on its way: the feed knows better than its answer.
+	moved:    Vec<u64>,
 	/// The others attached, in the order they came.
-	peers:  Vec<ClientInfo>,
+	peers:    Vec<ClientInfo>,
 	/// The connection that last changed the structure.
-	editor: Option<u64>,
+	editor:   Option<u64>,
 	/// This window's connection there (its welcome's `conn`).
-	me:     u64,
+	me:       u64,
 }
 
 /// What a daemon keeps for the next window, in its own ids (scripts edit
@@ -1184,7 +1191,13 @@ impl Session {
 						seed(p);
 					}
 				},
-				Update::Link(link) => self.link_changed(host, link),
+				Update::Link(link) => {
+					let back = link == LinkState::Connected;
+					self.link_changed(host, link);
+					if back {
+						self.relist(host);
+					}
+				},
 				Update::Lost => self.lose_host(host),
 				Update::BrowserCall { call, json, conn } => {
 					self.queue_browser_call(host, &daemon, (call, conn), json);
@@ -1292,7 +1305,9 @@ impl Session {
 	}
 
 	/// Starts following who else is attached to host `host`: its client
-	/// events, and (from a worker) the clients already there.
+	/// events, and (from a worker) the clients already there; and where its
+	/// panes are (from the same worker: the structure may name where they
+	/// were) and their programs move to ([`Session::hear_moved`]).
 	fn watch(&mut self, host: HostId) {
 		let Some(client) = self.host(host).and_then(|h| h.client.clone()) else {
 			return;
@@ -1300,17 +1315,30 @@ impl Session {
 		let feed = client.subscribe(
 			Events::CLIENT_CONNECTED
 				.with(Events::CLIENT_LEFT)
-				.with(Events::LAYOUT_CHANGED),
+				.with(Events::LAYOUT_CHANGED)
+				.with(Events::CWD_CHANGED),
 		);
 		let me = client.conn_id();
+		let listed = self.inspect_later(host, client);
+		self.attached.presence.insert(host, Presence {
+			feed: Some(feed),
+			listed,
+			me,
+			..Presence::default()
+		});
+	}
+
+	/// Asks host `host`'s daemon (`client`) what it holds, on a worker:
+	/// the answer arrives on the receiver, which closes when there is none.
+	fn inspect_later(&self, host: HostId, client: Client) -> Option<Receiver<Inspect>> {
 		let (tx, rx) = kanal::unbounded();
 		let wake = self.wake.clone();
 		let spawned = thread::Builder::new()
 			.name(String::from("tern-presence"))
 			.spawn(move || {
 				if let Ok(inspect) = client.inspect().inspect_err(|error| {
-					tracing::warn!(host, error = %error, "cannot inspect daemon clients");
-				}) && tx.send(inspect.clients).is_ok()
+					tracing::warn!(host, error = %error, "cannot inspect daemon");
+				}) && tx.send(inspect).is_ok()
 					&& let Some(wake) = wake
 				{
 					wake();
@@ -1319,23 +1347,42 @@ impl Session {
 		if let Err(error) = &spawned {
 			tracing::warn!(host, error = %error, "cannot start daemon presence worker");
 		}
-		self.attached.presence.insert(host, Presence {
-			feed: Some(feed),
-			listed: spawned.is_ok().then_some(rx),
-			me,
-			..Presence::default()
-		});
+		spawned.is_ok().then_some(rx)
 	}
 
-	/// Applies host `host`'s client events and the list of clients once it
-	/// arrived; true when who is attached changed.
+	/// Asks host `host`'s daemon again where its panes are: its link came
+	/// back, and the moves it announced meanwhile were lost.
+	fn relist(&mut self, host: HostId) {
+		let Some(client) = self.host(host).and_then(|h| h.client.clone()) else {
+			return;
+		};
+		if !self.attached.presence.contains_key(&host) {
+			return;
+		}
+		let relisted = self.inspect_later(host, client);
+		if let Some(p) = self.attached.presence.get_mut(&host) {
+			p.relisted = relisted;
+		}
+	}
+
+	/// Applies host `host`'s client events, the list of clients once it
+	/// arrived and the directories its panes moved to; true when who is
+	/// attached or a pane's directory changed.
 	fn hear_host(&mut self, host: HostId) -> bool {
 		let Some(p) = self.attached.presence.get_mut(&host) else {
 			return false;
 		};
 		let mut changed = false;
+		let mut moved = Vec::new();
+		let asking = p.listed.is_some() || p.relisted.is_some();
 		for event in p.feed.as_ref().map(EventFeed::drain).unwrap_or_default() {
 			match event {
+				Event::CwdChanged { pane, cwd } => {
+					if asking {
+						p.moved.push(pane);
+					}
+					moved.push((tagged(host, pane), cwd));
+				},
 				Event::ClientConnected(info) => {
 					p.seen.push(info.conn);
 					p.peers.push(info);
@@ -1356,22 +1403,60 @@ impl Session {
 				_ => {},
 			}
 		}
-		if let Some(list) = p
-			.listed
-			.as_ref()
-			.and_then(|rx| rx.try_recv().ok().flatten())
-		{
-			p.listed = None;
+		let listed = answer(&mut p.listed).map(|inspect| {
 			let before: Vec<ClientInfo> = std::mem::take(&mut p.peers);
-			p.peers = list
+			p.peers = inspect
+				.clients
 				.into_iter()
 				.filter(|c| c.conn != p.me && !p.seen.contains(&c.conn))
 				.chain(before)
 				.collect();
 			p.seen.clear();
 			changed = true;
+			inspect.panes
+		});
+		// A re-inspection after the link came back is the newer answer.
+		let relisted = answer(&mut p.relisted).map(|inspect| inspect.panes);
+		let mut dirs = relisted.or(listed).unwrap_or_default();
+		// A pane the feed told moved since the question was asked is where
+		// the feed said: the daemon only tells moves, so its last one is at
+		// least as new as the answer.
+		dirs.retain(|d| !p.moved.contains(&d.pane));
+		if p.listed.is_none() && p.relisted.is_none() {
+			p.moved.clear();
+		}
+		let dirs = dirs.into_iter().map(|d| (tagged(host, d.pane), d.cwd));
+		for (pane, cwd) in dirs.chain(moved) {
+			changed |= self.hear_moved(pane, cwd);
 		}
 		changed
+	}
+
+	/// Pane `id`'s directory as its daemon tells it ([`Event::CwdChanged`],
+	/// or an inspection's [`crate::daemon::wire::PaneInfo`] on attaching and
+	/// after the link came back): how a pane whose shell reports none (an
+	/// agent) follows where its program works, e.g. an omp that resumed a
+	/// session in another project. A pane whose shell reported its own
+	/// (OSC 7, read here with its host) keeps that; true when the directory
+	/// changed.
+	fn hear_moved(&mut self, id: u64, cwd: String) -> bool {
+		if cwd.is_empty() {
+			return false;
+		}
+		let Some(pane) = self.pane_mut(id).filter(|p| !p.cwd_reported) else {
+			return false;
+		};
+		let path = PathBuf::from(&cwd);
+		if pane.cwd == path {
+			return false;
+		}
+		tracing::debug!(id, path = %cwd, "pane directory followed its program");
+		pane.cwd = path;
+		pane.cwd_host = None;
+		self
+			.plugin_events
+			.push(crate::plugins::Event::Cwd { pane: id, path: cwd });
+		true
 	}
 
 	/// Counts the tabs of host `host` that another client's structure `s`
@@ -1475,6 +1560,23 @@ impl Session {
 /// [`MIN_WINDOW`] either way.
 const fn fits((width, height): (u32, u32)) -> bool {
 	width >= MIN_WINDOW.0 && height >= MIN_WINDOW.1
+}
+
+/// What the inspection on its way on `rx` answered, if it has; `rx` is
+/// done (`None`) once it answered or its worker gave up.
+fn answer(rx: &mut Option<Receiver<Inspect>>) -> Option<Inspect> {
+	let answered = rx.as_ref()?.try_recv();
+	match answered {
+		Ok(None) => None,
+		Ok(Some(inspect)) => {
+			*rx = None;
+			Some(inspect)
+		},
+		Err(_) => {
+			*rx = None;
+			None
+		},
+	}
 }
 
 /// Seeds pane `pane`'s caption and directory from the screen it took from

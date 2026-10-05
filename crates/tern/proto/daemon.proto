@@ -572,7 +572,9 @@ message Event {
     uint64 pane = 1;
     string title = 2;
   }
-  // A pane's shell reported its directory (empty: cleared).
+  // A pane's shell reported its directory (empty: cleared), or the program
+  // of a pane running a command, whose shell reports none (an agent), moved
+  // to another.
   message CwdChanged {
     uint64 pane = 1;
     string cwd = 2;

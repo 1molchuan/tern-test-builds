@@ -89,7 +89,7 @@ const TYPED_RESUME: &str = "omp --resume '";
 /// a relaunch of its `-c COMMAND` passes it the session file, and how a
 /// [`typed_resume`] quotes it.
 #[derive(Clone, Copy)]
-enum Flavor {
+pub(super) enum Flavor {
 	/// A POSIX shell (`zsh`, `bash`, `sh`): the file is its first positional
 	/// parameter.
 	Posix,
@@ -103,7 +103,7 @@ impl Flavor {
 	/// The flavor of `program` (a pane's program; empty: this host's
 	/// [`crate::profile::shell`]), by its file name; `None` for a shell Tern
 	/// can't pass the file to (nu, xonsh, …).
-	fn of(program: &str) -> Option<Self> {
+	pub(super) fn of(program: &str) -> Option<Self> {
 		let program = if program.is_empty() {
 			crate::profile::shell()
 		} else {

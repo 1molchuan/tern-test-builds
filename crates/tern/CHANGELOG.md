@@ -14,8 +14,6 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- Added Tern Surface Protocol SDKs for Rust, Python, Go, and TypeScript
-- Added language-neutral conformance test suite for protocol implementations
 - **X11 on Linux**: Tern runs on X11 desktops (the Xorg sessions of GNOME, KDE, Xfce, Cinnamon, i3 and others), not only on Wayland. It uses Wayland when it's there and X11 otherwise; set `STENCIL_DISPLAY_SERVER=x11` or `=wayland` to pick one. On X11 the window manager draws the title bar when Preferences › Appearance › System title bar is on, otherwise Tern's own controls do and its top bar moves the window; windows resize from their edges, follow your `Xft.dpi` scaling and cursor theme, and the clipboard, drag and drop, input methods, touchpad scrolling and pinch gestures, and browser blocks all work
 - **Git blocks on remote hosts**: a git block in a pane on a remote host opens that host's repository instead of saying it isn't one (the host needs this Tern too). AI staging, external editors and Reveal in Finder still work only for this machine's repositories
 - **UI font, Code font and Font weight** (Settings › Appearance): pick the faces Tern's labels and the monospace text of blocks and editors draw in (empty keeps the built-in ones), and how heavy terminal text is; bold draws 300 heavier, at least 700
@@ -49,6 +47,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Tab peek and Mission Control thumbnails show git and other native blocks, omp's transcript and command output instead of blank panes
 - Shell aliases such as `gst` and `gd` open the same native views as the commands they stand for, in zsh and bash
 - New zsh, bash, fish and PowerShell tabs load your startup files again after macOS or a cleaner empties Tern's cache folder: the shell integration files are written again when missing
+- Agent blocks follow their agent's working directory: an omp resuming a session in another project moves the block's folder, tab title, git and Files there
 - Git blocks use the first git that runs, so a `/usr/bin/git` waiting on the Xcode license no longer hides Homebrew's or nix's; when none runs, the block says why
 - Files opened on a Linux host from Windows show their content instead of an empty new file, and on Windows `ls` links open existing files instead of a "new file", Japanese names included
 - Turning on Wrap Lines in a large file no longer freezes Tern, and files with very long lines get the right scroll height once wrapped

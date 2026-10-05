@@ -70,7 +70,10 @@ The command line ended (OSC 133;D). It fires only after a
 
 The pane's shell reported a new working directory (OSC 7). Repeated reports
 of the same directory don't fire it; a report with no usable path doesn't
-either.
+either. A pane running a command whose shell reports none (an agent block)
+follows its program instead: Tern reads where the program works every couple
+of seconds and when it sets its title, and fires `cwd` when that moved
+(macOS and Linux).
 
 | Field | Meaning |
 | --- | --- |

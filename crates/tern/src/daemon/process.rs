@@ -14,6 +14,26 @@ pub(super) fn describe(pid: u32) -> Option<Proc> {
 	Some(Proc { pid, name, argv: argv(pid).unwrap_or_default(), cwd: cwd(pid) })
 }
 
+/// The process doing the work in front of a terminal whose foreground
+/// group `leader` leads: down from it to its newest child (the highest id)
+/// while the process is a shell waiting on one — a `$SHELL -c 'omp; …'`
+/// that did not `exec` its command stays the leader, in the directory it
+/// started in — else `leader` itself.
+pub(super) fn worker(leader: u32) -> u32 {
+	let mut pid = leader;
+	// Bounded: a reused id could make a cycle.
+	for _ in 0..8 {
+		if name(pid).is_none_or(|n| super::state::Flavor::of(&n).is_none()) {
+			break;
+		}
+		let Some(child) = children(pid).into_iter().max() else {
+			break;
+		};
+		pid = child;
+	}
+	pid
+}
+
 /// Its executable's name (`proc_name`).
 #[cfg(target_os = "macos")]
 fn name(pid: u32) -> Option<String> {
@@ -82,7 +102,7 @@ fn argv(pid: u32) -> Option<Vec<String>> {
 
 /// Its working directory (`PROC_PIDVNODEPATHINFO`).
 #[cfg(target_os = "macos")]
-fn cwd(pid: u32) -> Option<String> {
+pub(super) fn cwd(pid: u32) -> Option<String> {
 	let pid = libc::c_int::try_from(pid).ok()?;
 	// SAFETY: the struct is plain data, valid all zeroes.
 	let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
@@ -102,6 +122,25 @@ fn cwd(pid: u32) -> Option<String> {
 	};
 	let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
 	(end > 0).then(|| String::from_utf8_lossy(&bytes[..end]).into_owned())
+}
+
+/// Its children (`proc_listpids` with `PROC_PPID_ONLY`).
+#[cfg(target_os = "macos")]
+fn children(pid: u32) -> Vec<u32> {
+	/// `PROC_PPID_ONLY` (`sys/proc_info.h`), which libc does not name.
+	const PPID_ONLY: u32 = 6;
+	let mut pids = [0 as libc::pid_t; 64];
+	let Ok(size) = libc::c_int::try_from(std::mem::size_of_val(&pids)) else {
+		return Vec::new();
+	};
+	// SAFETY: `pids` is valid for writes of `size` bytes.
+	let written = unsafe { libc::proc_listpids(PPID_ONLY, pid, pids.as_mut_ptr().cast(), size) };
+	let count = usize::try_from(written).unwrap_or(0) / std::mem::size_of::<libc::pid_t>();
+	pids[..count.min(pids.len())]
+		.iter()
+		.filter_map(|&p| u32::try_from(p).ok())
+		.filter(|&p| p > 0)
+		.collect()
 }
 
 /// Its name (`/proc/PID/comm`).
@@ -129,9 +168,41 @@ fn argv(pid: u32) -> Option<Vec<String>> {
 
 /// Its working directory (`/proc/PID/cwd`).
 #[cfg(target_os = "linux")]
-fn cwd(pid: u32) -> Option<String> {
+pub(super) fn cwd(pid: u32) -> Option<String> {
 	let dir = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
 	Some(dir.to_string_lossy().into_owned())
+}
+
+/// Its children (`/proc/PID/task/PID/children`; without
+/// `CONFIG_PROC_CHILDREN`, the processes whose `/proc/N/stat` names it
+/// their parent).
+#[cfg(target_os = "linux")]
+fn children(pid: u32) -> Vec<u32> {
+	if let Ok(list) = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")) {
+		return list
+			.split_whitespace()
+			.filter_map(|p| p.parse().ok())
+			.collect();
+	}
+	let Ok(entries) = std::fs::read_dir("/proc") else {
+		return Vec::new();
+	};
+	entries
+		.flatten()
+		.filter_map(|entry| {
+			let child: u32 = entry.file_name().to_str()?.parse().ok()?;
+			let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+			// `PID (COMM) STATE PPID …`: the name may hold spaces and `)`.
+			let parent: u32 = stat
+				.rsplit_once(')')?
+				.1
+				.split_whitespace()
+				.nth(1)?
+				.parse()
+				.ok()?;
+			(parent == pid).then_some(child)
+		})
+		.collect()
 }
 
 /// Its executable's file name (`QueryFullProcessImageNameW`).
@@ -185,8 +256,14 @@ fn argv(_pid: u32) -> Option<Vec<String>> {
 
 /// Elsewhere the working directory is not read.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn cwd(_pid: u32) -> Option<String> {
+pub(super) const fn cwd(_pid: u32) -> Option<String> {
 	None
+}
+
+/// Elsewhere children are not listed.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+const fn children(_pid: u32) -> Vec<u32> {
+	Vec::new()
 }
 
 // Arguments and directories are only read on macOS and Linux.

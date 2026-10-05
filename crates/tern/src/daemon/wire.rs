@@ -574,7 +574,9 @@ pub enum Event {
 		/// The title.
 		title: String,
 	},
-	/// Pane `pane`'s shell reported its directory (empty: cleared).
+	/// Pane `pane`'s shell reported its directory (empty: cleared), or the
+	/// program of a pane running a command, whose shell reports none (an
+	/// agent), moved to another.
 	CwdChanged {
 		/// The pane.
 		pane: u64,

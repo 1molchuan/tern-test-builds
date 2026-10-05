@@ -886,6 +886,36 @@ fn process_names_the_job_in_front_of_the_shell() {
 }
 
 #[test]
+fn a_pane_running_a_command_follows_its_program_into_another_directory() {
+	let d = daemon("follow");
+	let (script, welcome) = connect_cli(&d.socket);
+	let moved = std::env::temp_dir().join(format!("tern-follow-{}", std::process::id()));
+	std::fs::create_dir_all(&moved).expect("a directory to move to");
+	let moved = moved.canonicalize().expect("its real path");
+	let feed = script.subscribe(Events::CWD_CHANGED);
+	// An answer on the same connection: the subscription is in place.
+	script.inspect().expect("inspect");
+	let id = welcome.ids + 1;
+	// No shell reports where an agent works (OSC 7): it moves on its own,
+	// as an omp resuming a session of another project does, while the
+	// shell that runs it (a command follows: no `exec`) stays the group
+	// leader where the pane started.
+	let agent = format!("sleep 1; cd '{}' && exec sleep 30", moved.display());
+	let line = format!("/bin/sh -c \"{agent}\"; echo done");
+	script.start(pane(id, "/bin/sh", &["-c", &line]));
+	let heard = feed
+		.recv_timeout(Duration::from_secs(10))
+		.expect("the move is heard");
+	let cwd = moved.to_string_lossy().into_owned();
+	assert_eq!(heard, Event::CwdChanged { pane: id, cwd: cwd.clone() }, "not where it started");
+	// What a window attaching later reads its panes' directories from.
+	let (late, _) = connect_cli(&d.socket);
+	let inspect = late.inspect().expect("inspect");
+	assert_eq!(inspect.panes[0].cwd, cwd, "inspect tells where it works");
+	let _ = std::fs::remove_dir(&moved);
+}
+
+#[test]
 fn capture_reads_the_daemons_screen_as_text_html_and_ansi() {
 	let d = daemon("capture");
 	let (script, welcome) = connect_cli(&d.socket);

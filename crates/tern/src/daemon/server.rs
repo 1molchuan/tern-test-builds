@@ -111,6 +111,9 @@ use put::PutJob;
 const IDLE_EXIT: Duration = Duration::from_secs(10);
 /// How often the daemon checks that its socket is still its own.
 const CLAIM_CHECK: Duration = Duration::from_secs(1);
+/// How often panes running a command read where their programs work
+/// ([`Daemon::follow_dirs`]).
+const FOLLOW_EVERY: Duration = Duration::from_secs(2);
 /// The id block each window gets (see [`Reply::Welcome`]).
 const ID_BLOCK: u64 = 1 << 32;
 /// Most Files tree sessions one client may keep open.
@@ -300,9 +303,35 @@ struct Pane {
 	/// The shell command it runs and when that began (hooks hear how long
 	/// it took).
 	running:   Option<(String, Instant)>,
+	/// Where its program works, as the system last said
+	/// ([`Daemon::follow_dir`]; `None` until read): a pane running a
+	/// command, whose shell reports no directory, follows its program
+	/// (an agent resuming a session elsewhere moves there).
+	moved_to:  Option<PathBuf>,
 }
 
 impl Pane {
+	/// Its directory: as its shell last reported it (OSC 7), else where its
+	/// program works ([`Pane::moved_to`]), else where it started.
+	fn dir(&self) -> &Path {
+		self
+			.term
+			.screen()
+			.cwd()
+			.or(self.moved_to.as_deref())
+			.unwrap_or(self.cwd.as_path())
+	}
+
+	/// Whether it follows where its program works ([`Pane::moved_to`]): it
+	/// runs a command (`-c`: an agent), which still runs, and no shell
+	/// reported a directory (OSC 7), which would say better.
+	fn follows_dir(&self) -> bool {
+		self.plugin.is_none()
+			&& self.exited.is_none()
+			&& self.args.iter().any(|a| a == "-c")
+			&& self.term.screen().cwd().is_none()
+	}
+
 	/// Resizes its pseudoterminal to `cols`×`rows` over a `width`×`height`
 	/// pixel grid (0: unknown); true when its columns or rows changed.
 	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) -> bool {
@@ -327,11 +356,7 @@ impl Pane {
 			pane,
 			program: self.program.clone(),
 			args: self.args.clone(),
-			cwd: screen
-				.cwd()
-				.unwrap_or(self.cwd.as_path())
-				.to_string_lossy()
-				.into_owned(),
+			cwd: self.dir().to_string_lossy().into_owned(),
 			cols: screen.cols(),
 			rows: screen.rows(),
 			width: self.pixels.0,
@@ -961,6 +986,7 @@ impl Daemon {
 		stencil_platform::thread::user_initiated();
 		let mut idle_since = Some(Instant::now());
 		let mut checked = Instant::now();
+		let mut followed = Instant::now();
 		loop {
 			// Closed pseudoterminals whose program has not been reaped yet
 			// are checked again shortly, as is a structure waiting to be
@@ -995,6 +1021,10 @@ impl Daemon {
 				checked = Instant::now();
 			}
 			self.reap();
+			if followed.elapsed() >= FOLLOW_EVERY {
+				self.follow_dirs();
+				followed = Instant::now();
+			}
 			self.answer_waits();
 			self.autosave();
 			// A pane kept open outlives its program until it is killed.
@@ -1147,11 +1177,7 @@ impl Daemon {
 					program: p.program.clone(),
 					args: p.args.clone(),
 					omp_session_file: p.omp.clone(),
-					cwd: screen
-						.cwd()
-						.unwrap_or(p.cwd.as_path())
-						.to_string_lossy()
-						.into_owned(),
+					cwd: p.dir().to_string_lossy().into_owned(),
 					width: p.pixels.0,
 					height: p.pixels.1,
 					identity: p.identity.clone(),
@@ -1338,12 +1364,68 @@ impl Daemon {
 		let relist = hooks
 			.iter()
 			.any(|hook| matches!(hook, Hook::Cwd(_) | Hook::Title(_)));
+		// An agent retitles itself as it moves to another project.
+		let titled = hooks.iter().any(|hook| matches!(hook, Hook::Title(_)));
 		for hook in hooks {
 			self.hook(id, hook);
+		}
+		if titled {
+			self.follow_dir(id);
 		}
 		if relist {
 			self.sync_panes();
 		}
+	}
+
+	/// Follows where the programs of the panes running a command work
+	/// ([`Daemon::follow_dir`]).
+	fn follow_dirs(&mut self) {
+		let ids: Vec<u64> = self
+			.panes
+			.iter()
+			.filter(|(_, p)| p.follows_dir())
+			.map(|(&id, _)| id)
+			.collect();
+		for id in ids {
+			self.follow_dir(id);
+		}
+	}
+
+	/// Reads where pane `id`'s program works when the pane follows it
+	/// ([`Pane::follows_dir`]: no shell reports its directory) and, when it
+	/// moved, tells subscribers ([`Event::CwdChanged`]), the plugins' hooks
+	/// and their pane list. The first read only counts as a move when it
+	/// is not where the pane started.
+	fn follow_dir(&mut self, id: u64) {
+		let Some(pane) = self.panes.get_mut(&id).filter(|p| p.follows_dir()) else {
+			return;
+		};
+		// The job in front (the program itself, unless it handed the
+		// terminal to another), or the command a shell leading it waits on.
+		let pid = pane
+			.term
+			.foreground_pgid()
+			.and_then(|g| u32::try_from(g).ok())
+			.or_else(|| pane.term.child_pid());
+		let Some(dir) = pid.map(process::worker).and_then(process::cwd) else {
+			return;
+		};
+		if pane.moved_to.as_deref() == Some(Path::new(&dir)) {
+			return;
+		}
+		let first = pane.moved_to.replace(PathBuf::from(&dir)).is_none();
+		let started_here = || {
+			pane.cwd == Path::new(&dir)
+				|| std::fs::canonicalize(&pane.cwd).is_ok_and(|start| start == Path::new(&dir))
+		};
+		if first && started_here() {
+			return;
+		}
+		tracing::debug!(id, dir = %dir, "pane program changed directory");
+		self.dirty = true;
+		self.emit(&Event::CwdChanged { pane: id, cwd: dir.clone() });
+		self.hook(id, Hook::Cwd(dir));
+		self.sync_panes();
 	}
 
 	/// Notices programs that exited and tells every window.
@@ -2253,6 +2335,7 @@ impl Daemon {
 			plugin: None,
 			inbox: None,
 			running: None,
+			moved_to: None,
 		});
 		self.sync_panes();
 		Ok(())
