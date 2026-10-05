@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **X11 on Linux**: Tern runs on X11 desktops (the Xorg sessions of GNOME, KDE, Xfce, Cinnamon, i3 and others), not only on Wayland. It uses Wayland when it's there and X11 otherwise; set `STENCIL_DISPLAY_SERVER=x11` or `=wayland` to pick one. On X11 the window manager draws the title bar when Preferences › Appearance › System title bar is on, otherwise Tern's own controls do and its top bar moves the window; windows resize from their edges, follow your `Xft.dpi` scaling and cursor theme, and the clipboard, drag and drop, input methods, touchpad scrolling and pinch gestures, and browser blocks all work
 - **Arrow pointer over terminals** (Settings › Appearance › Cursor › Pointer): pick the arrow instead of the I-beam; links a click opens still show the hand
 - **Bold, italic and bold italic fonts** (Settings › Appearance): name a family for each style, e.g. Berkeley Mono's Bold or SemiBold variants, and bold or italic text draws in that face as it is instead of a heavier or slanted regular one. Empty keeps today's look
+- **Turn off remote hosts** (Settings › Hosts › Remote hosts): off, Tern connects to no other machine, hides adding, switching and disconnecting hosts and Kick off to cloud, and `tern remote serve --user` refuses to share your sessions. Saved hosts and trusted keys stay for when you turn it back on; the system service (`tern remote install`) is not affected
 
 ### Changed
 

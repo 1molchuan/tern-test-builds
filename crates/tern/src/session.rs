@@ -769,6 +769,10 @@ pub struct Session {
 	/// Remote hosts to reconnect to once the wake exists (a relaunch).
 	#[cfg(not(target_arch = "wasm32"))]
 	restore:            Option<hosts::Restore>,
+	/// Whether remote hosts are on, as last applied
+	/// ([`Self::apply_remote_hosts`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	remote:             bool,
 	/// Wakes the window when a terminal has output.
 	wake:               Option<Wake>,
 	/// Where tabs start when no pane has a directory to inherit.
@@ -927,6 +931,8 @@ impl Session {
 			attempts: hosts::Attempts::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			restore: None,
+			#[cfg(not(target_arch = "wasm32"))]
+			remote: false,
 			wake: None,
 			home: dir,
 			fresh: None,
@@ -974,6 +980,10 @@ impl Session {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			plugins: None,
 		};
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			session.remote = session.remote_enabled();
+		}
 		session.new_tab();
 		session.fresh = session.focus_id();
 		session
@@ -2862,6 +2872,8 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.repos.configure(&self.settings.git);
 		self.apply_scrollback();
+		#[cfg(not(target_arch = "wasm32"))]
+		self.apply_remote_hosts();
 		self.touch();
 	}
 
@@ -2906,6 +2918,8 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.repos.configure(&self.settings.git);
 		self.apply_scrollback();
+		#[cfg(not(target_arch = "wasm32"))]
+		self.apply_remote_hosts();
 		if self.ephemeral {
 			return;
 		}

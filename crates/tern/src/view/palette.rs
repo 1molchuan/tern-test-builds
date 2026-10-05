@@ -24,7 +24,7 @@
 //!
 //! The Hosts scope (⌃⌘H) lists the machines sessions run on for the pick
 //! [`super::hosts`] asked for (switch, new session, disconnect), plus Add
-//! remote host….
+//! remote host…; its tab hides while remote hosts are off.
 //!
 //! A query that names a file (`/…`, `~/…`, `./…`, or a path relative to the
 //! focused pane's directory that exists there) lists "Open …" and "Open …
@@ -138,18 +138,22 @@ impl Scope {
 	}
 
 	/// Whether the scope's tab shows (`repo`: the focused pane is in a git
-	/// repository, where the git scopes show).
-	const fn shown(self, repo: bool) -> bool {
-		repo || !self.git()
+	/// repository, where the git scopes show; `remote`: remote hosts are on,
+	/// where Hosts shows).
+	const fn shown(self, repo: bool, remote: bool) -> bool {
+		match self {
+			Self::Hosts => remote,
+			_ => repo || !self.git(),
+		}
 	}
 
 	/// The shown scope `step` places along, wrapping.
-	fn cycle(self, step: isize, repo: bool) -> Self {
+	fn cycle(self, step: isize, repo: bool, remote: bool) -> Self {
 		let n = Self::ALL.len();
 		let mut at = Self::ALL.iter().position(|&s| s == self).unwrap_or(0);
 		for _ in 0..n {
 			at = (at + n).saturating_add_signed(step) % n;
-			if Self::ALL[at].shown(repo) {
+			if Self::ALL[at].shown(repo, remote) {
 				break;
 			}
 		}
@@ -341,11 +345,11 @@ pub fn set_scope(app: &mut Tern, scope: Scope) {
 	app.palette.back = None;
 	let input = app.palette.input;
 	app.ui.set_attr(input, "placeholder", scope.placeholder());
-	let repo = in_repo(app);
+	let (repo, remote) = (in_repo(app), app.session.remote_enabled());
 	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::ALL) {
 		app.ui
 			.set_attr(tab, "aria-selected", if s == scope { "true" } else { "false" });
-		app.ui.set_attr(tab, "hidden", !s.shown(repo));
+		app.ui.set_attr(tab, "hidden", !s.shown(repo, remote));
 	}
 	set_hint(app, scope);
 	relist(app);
@@ -1451,7 +1455,10 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	}
 	let plain = !ev.mods.meta && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
 	let turn = |app: &mut Tern, d: isize| {
-		let scope = app.palette.scope.cycle(d, in_repo(app));
+		let scope = app
+			.palette
+			.scope
+			.cycle(d, in_repo(app), app.session.remote_enabled());
 		set_scope(app, scope);
 	};
 	let n = app.palette.rows.len();
@@ -1496,14 +1503,20 @@ mod tests {
 
 	#[test]
 	fn tab_skips_the_git_scopes_outside_a_repository() {
-		assert_eq!(Scope::Files.cycle(1, false), Scope::Sessions);
-		assert_eq!(Scope::Sessions.cycle(-1, false), Scope::Files);
-		assert_eq!(Scope::All.cycle(-1, false), Scope::Hosts);
-		assert_eq!(Scope::Hosts.cycle(1, false), Scope::All);
+		assert_eq!(Scope::Files.cycle(1, false, true), Scope::Sessions);
+		assert_eq!(Scope::Sessions.cycle(-1, false, true), Scope::Files);
+		assert_eq!(Scope::All.cycle(-1, false, true), Scope::Hosts);
+		assert_eq!(Scope::Hosts.cycle(1, false, true), Scope::All);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		{
-			assert_eq!(Scope::Files.cycle(1, true), Scope::Branches);
-			assert_eq!(Scope::Sessions.cycle(-1, true), Scope::Commits);
+			assert_eq!(Scope::Files.cycle(1, true, true), Scope::Branches);
+			assert_eq!(Scope::Sessions.cycle(-1, true, true), Scope::Commits);
 		}
+	}
+
+	#[test]
+	fn tab_skips_hosts_while_remote_hosts_are_off() {
+		assert_eq!(Scope::Sessions.cycle(1, false, false), Scope::All);
+		assert_eq!(Scope::All.cycle(-1, false, false), Scope::Sessions);
 	}
 }

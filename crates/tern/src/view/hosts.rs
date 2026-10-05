@@ -25,6 +25,11 @@
 //! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H), New session
 //!   on host, Disconnect from host.
 //!
+//! With remote hosts off
+//! ([`Session::remote_enabled`](crate::session::Session::remote_enabled))
+//! the dialog and the Hosts scope do not open, and the popover offers no
+//! other host.
+//!
 //! Connection states read calmly: a steady `--accent` dot while connected,
 //! a slow shimmer while reconnecting (a still tint and the attempt count
 //! under reduced motion), a `--bad` dot with Retry once it gave up.
@@ -138,6 +143,8 @@ struct Card {
 	current:  bool,
 	/// The signed-in Stencil account.
 	me:       Option<String>,
+	/// Remote hosts are on (Switch host… shows).
+	remote:   bool,
 	/// The account picture shown.
 	pictured: Option<ImageKey>,
 	/// The others attached there.
@@ -260,6 +267,13 @@ pub fn sync(app: &mut Tern) {
 		render_popover(app);
 	} else if app.hosts.popover.is_some() {
 		close_popover(app);
+	}
+	// Remote hosts turned off (a hand-edited settings.json) close the dialog.
+	if dialog_open(app) && !app.session.remote_enabled() {
+		close_dialog(app);
+		let prev = app.hosts.dialog.prev.take();
+		super::stage::return_focus(app, prev);
+		return;
 	}
 	sync_dialog(app);
 }
@@ -634,6 +648,7 @@ fn render_popover(app: &mut Tern) {
 		local:    host.is_local(),
 		current:  app.session.current_host() == id,
 		me:       gate::signed_in_as(app).map(str::to_owned),
+		remote:   app.session.remote_enabled(),
 		pictured: app.picture.shown(),
 		here:     others(app, id),
 	};
@@ -650,7 +665,7 @@ fn render_popover(app: &mut Tern) {
 		app.ui.set_text(*text, &line);
 		return;
 	}
-	let Card { name, state, chain, local, current, me, here, .. } = next.clone();
+	let Card { name, state, chain, local, current, me, remote, here, .. } = next.clone();
 	let ui = &mut app.ui;
 	ui.clear_children(card);
 	ui.set_attr(card, "aria-label", format!("Host {name}"));
@@ -724,10 +739,12 @@ fn render_popover(app: &mut Tern) {
 			app.render();
 		});
 	}
-	action(ui, acts, Icon::Server, "Switch host…", &Command::SwitchHost.keys(), |app| {
-		close_popover(app);
-		Command::SwitchHost.run(app);
-	});
+	if remote {
+		action(ui, acts, Icon::Server, "Switch host…", &Command::SwitchHost.keys(), |app| {
+			close_popover(app);
+			Command::SwitchHost.run(app);
+		});
+	}
 	if !local {
 		let r = action(ui, acts, Icon::X, "Disconnect", &[], move |app| {
 			close_popover(app);
@@ -802,8 +819,12 @@ pub fn disconnect(app: &mut Tern, id: HostId) {
 
 // ------------------------------------------------------------ the palette
 
-/// Opens the palette's Hosts scope to `pick` a host.
+/// Opens the palette's Hosts scope to `pick` a host (not while remote hosts
+/// are off).
 pub fn open_pick(app: &mut Tern, pick: Pick) {
+	if !app.session.remote_enabled() {
+		return;
+	}
 	palette::open(app);
 	app.hosts.pick = pick;
 	palette::set_scope(app, palette::Scope::Hosts);
@@ -914,8 +935,11 @@ fn mount_dialog(app: &mut Tern) {
 }
 
 /// Opens Add remote host with `address` filled in (and, in a window, looks
-/// for peers on the tailnet).
+/// for peers on the tailnet); not while remote hosts are off.
 pub fn open_dialog(app: &mut Tern, address: &str) {
+	if !app.session.remote_enabled() {
+		return;
+	}
 	palette::close(app);
 	close_popover(app);
 	let prev = app.ui.focused();
@@ -1136,6 +1160,14 @@ fn trust(app: &mut Tern) {
 
 /// Cancel: a host still waiting on its key is dropped.
 fn cancel_dialog(app: &mut Tern) {
+	close_dialog(app);
+	app.render();
+	let prev = app.hosts.dialog.prev.take();
+	super::stage::return_focus(app, prev);
+}
+
+/// Hides the dialog, dropping a host still waiting on its key.
+fn close_dialog(app: &mut Tern) {
 	let d = &mut app.hosts.dialog;
 	let root = d.root;
 	d.open = false;
@@ -1153,9 +1185,6 @@ fn cancel_dialog(app: &mut Tern) {
 	}
 	app.ui.set_attr(root, "hidden", true);
 	app.ui.blur();
-	app.render();
-	let prev = app.hosts.dialog.prev.take();
-	super::stage::return_focus(app, prev);
 }
 
 /// The dialog's keys: ↵ connects (or trusts) from a field, Esc cancels;
@@ -1330,5 +1359,46 @@ mod tests {
 			"SHA256:AbCd…defg me@laptop → can@box"
 		);
 		assert_eq!(short_prints("SHA256:short"), "SHA256:short");
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn turning_remote_hosts_off_disconnects_and_hides_the_host_commands() {
+		use std::path::PathBuf;
+
+		use crate::{session::Session, settings::Settings};
+
+		const HOST_COMMANDS: [Command; 4] = [
+			Command::SwitchHost,
+			Command::AddRemoteHost,
+			Command::NewSessionOnHost,
+			Command::DisconnectHost,
+		];
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let host = app.session.stage_host("me@devbox").expect("a host");
+		app.session.set_host_state(host, HostState::Connected);
+		app.session.new_space_on(host, Some(String::from("remote")));
+		assert!(HOST_COMMANDS.iter().all(|c| c.available(&app)));
+
+		app.session.settings.remote_hosts = false;
+		app.session.save_settings();
+		assert_eq!(app.session.hosts().len(), 1, "the remote host left the window");
+		assert!(!app.session.spans_hosts(), "its sessions too");
+		assert_eq!(app.session.current_host(), hosts::LOCAL);
+		assert!(HOST_COMMANDS.iter().all(|c| !c.available(&app)), "the palette lists none");
+		assert!(app.session.stage_host("me@devbox").is_err(), "nothing adds a host");
+		Command::AddRemoteHost.run(&mut app);
+		assert!(!dialog_open(&app), "Add remote host does not open");
+		Command::SwitchHost.run(&mut app);
+		assert!(!palette::is_open(&app), "nor does the Hosts scope");
+
+		app.session.settings.remote_hosts = true;
+		app.session.save_settings();
+		assert!(HOST_COMMANDS.iter().all(|c| c.available(&app)), "back on, they return");
+		app.session
+			.stage_host("me@devbox")
+			.expect("hosts join again");
+		Command::AddRemoteHost.run(&mut app);
+		assert!(dialog_open(&app));
 	}
 }

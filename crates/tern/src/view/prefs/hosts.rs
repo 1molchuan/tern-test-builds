@@ -1,8 +1,10 @@
-//! Hosts: this Mac and the remote hosts whose sessions join the window
-//! (connection, who acts there, rename / trust / retry / disconnect), saved
-//! hosts not connected now (rename / connect), the host keys Tern pinned
-//! (trust on first use, `daemon::remote::KnownHosts`), each forgettable,
-//! and Kick off to cloud's preferences ([`crate::settings::cloud`]).
+//! Hosts: the Remote hosts switch ([`crate::settings::Settings::remote_hosts`];
+//! off, the page shows only it and this Mac), this Mac and the remote hosts
+//! whose sessions join the window (connection, who acts there, rename /
+//! trust / retry / disconnect), saved hosts not connected now (rename /
+//! connect), the host keys Tern pinned (trust on first use,
+//! `daemon::remote::KnownHosts`), each forgettable, and Kick off to cloud's
+//! preferences ([`crate::settings::cloud`]).
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
@@ -43,7 +45,29 @@ struct Row {
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
-	let sec = section(app, "Connected");
+	// A browser tab has no remote hosts; iOS has nothing but.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	{
+		let sec = section(app, "Remote access");
+		switch(
+			app,
+			sec,
+			"Remote hosts",
+			"Connect to other machines' sessions, and let tern remote serve --user share this one's. \
+			 Off hides it all and connects nowhere; saved hosts and pinned keys stay.",
+			|s| s.remote_hosts,
+			|s, v| s.remote_hosts = v,
+		);
+	}
+	let remote = app.session.remote_enabled();
+	let sec = section(
+		app,
+		if remote {
+			"Connected"
+		} else {
+			crate::session::hosts::THIS_MACHINE_LABEL
+		},
+	);
 	let ui = &mut app.ui;
 	let list = ui!(ui, sec => <div class="pf-list tn-ph-list"/>).root;
 	let rows: Vec<Row> = app
@@ -62,6 +86,9 @@ pub fn build(app: &mut Tern) {
 		.collect();
 	for row in &rows {
 		host(app, list, row);
+	}
+	if !remote {
+		return;
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	saved(app, list);

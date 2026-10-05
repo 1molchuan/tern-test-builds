@@ -95,7 +95,9 @@ const STOP_GRACE: Duration = Duration::from_secs(1);
 
 /// Whom the service serves.
 enum Mode {
-	/// `--user`: only the invoking user, no login switching.
+	/// `--user`: only the invoking user, no login switching; refused at
+	/// startup while their Remote hosts setting is off
+	/// ([`crate::settings::Settings::remote_hosts`]).
 	User {
 		/// The user.
 		account:    Account,
@@ -238,6 +240,14 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	// SAFETY: geteuid has no preconditions.
 	let root = unsafe { libc::geteuid() } == 0;
 	let (mode, key_dir) = if args.user {
+		// The user's Tern settings have the last word on sharing their
+		// sessions (the system service answers to its access policy alone).
+		if !crate::settings::Settings::load().remote_hosts {
+			return fail(
+				"remote hosts are off in your Tern settings (Settings › Hosts › Remote hosts); turn \
+				 them on to share your sessions",
+			);
+		}
 		let Some(account) = Account::current() else {
 			return fail("this user has no password database entry");
 		};
