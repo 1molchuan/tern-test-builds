@@ -381,6 +381,7 @@ export interface HelloReply {
    readonly cell: CellSize;
    readonly dark: boolean;
    readonly reduceMotion: boolean;
+   readonly hour12: boolean;
    readonly raw: JsonObject;
 }
 
@@ -787,6 +788,7 @@ export function decodeReply(raw: JsonObject): Reply {
             cell: cell(raw) ?? { w: 8, h: 16 },
             dark: bool(raw, 'dark') ?? true,
             reduceMotion: bool(raw, 'reduceMotion') ?? false,
+            hour12: bool(raw, 'hour12') ?? false,
             raw,
          };
       case 'blobs':

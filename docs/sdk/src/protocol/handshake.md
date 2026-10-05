@@ -106,7 +106,7 @@ Waiting for the reply delays the first paint by a round trip. When the
 environment names Tern (`TERM_PROGRAM=tern`) and you aren't inside a
 multiplexer, you may send `o` and your first `f` at once, on assumed v1
 capabilities: every kind, `apc` 65536 and `credits` 2, `cols` from the
-terminal size, `reduceMotion` false. Switch the tty to raw input before the
+terminal size, `reduceMotion` and `hour12` false. Switch the tty to raw input before the
 query goes out, so Tern's events aren't echoed by a cooked tty. The reply
 still decides when it arrives: its `kinds`, `apc`, `credits` and appearance
 replace the assumptions. If DA1 answers without a reply, or none arrives

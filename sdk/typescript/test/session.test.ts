@@ -337,6 +337,15 @@ describe('surfaces', () => {
       expect(session.caps.reduceMotion).toBe(true);
       await session.close();
    });
+
+   test('hour12 follows the hello reply and defaults to 24-hour', async () => {
+      const twelve = await connected({}, { ...HELLO, hour12: true });
+      expect(twelve.session.caps.hour12).toBe(true);
+      await twelve.session.close();
+      const older = await connected();
+      expect(older.session.caps.hour12).toBe(false);
+      await older.session.close();
+   });
 });
 
 describe('input', () => {

@@ -176,6 +176,9 @@ pub struct Capabilities {
 	pub dark:          bool,
 	/// Whether Reduce Motion is on.
 	pub reduce_motion: bool,
+	/// Whether the user's system reads a 12-hour clock (`3:05 PM`); false
+	/// (24-hour) on terminals that don't say.
+	pub hour12:        bool,
 }
 
 impl Capabilities {
@@ -527,6 +530,7 @@ impl<M> Session<M> {
 							cell:          hello.cell,
 							dark:          hello.dark,
 							reduce_motion: hello.reduce_motion,
+							hour12:        hello.hour12,
 						};
 						self.out.enc.set_limit(self.caps.apc);
 						accepted = true;

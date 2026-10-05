@@ -190,6 +190,23 @@ func connect(t *testing.T, ft *fakeTerm, opts Options) *Session {
 	return r.s
 }
 
+func TestHelloHour12(t *testing.T) {
+	var r HelloReply
+	if err := json.Unmarshal([]byte(`{"r":"hello","v":1,"hour12":true}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	if !capsOf(&r).Hour12 {
+		t.Fatal("hour12 dropped")
+	}
+	var older HelloReply
+	if err := json.Unmarshal([]byte(`{"r":"hello","v":1}`), &older); err != nil {
+		t.Fatal(err)
+	}
+	if capsOf(&older).Hour12 {
+		t.Fatal("older terminals read as 12-hour")
+	}
+}
+
 func TestConnectHandshake(t *testing.T) {
 	ft, opts := newTerm(t)
 	opts.Features = []string{FeatureEdit, FeatureSend}
@@ -212,7 +229,7 @@ func TestConnectHandshake(t *testing.T) {
 	ft.send(helloReply)
 	s := <-done
 	caps := s.Caps()
-	if caps.Cols != 120 || !caps.Dark || caps.Credits != 2 || !caps.HasFeature("flow") || !caps.HasKind("el") {
+	if caps.Cols != 120 || !caps.Dark || caps.Credits != 2 || !caps.HasFeature("flow") || !caps.HasKind("el") || caps.Hour12 {
 		t.Fatalf("caps %+v", caps)
 	}
 	if err := s.Close(); err != nil {

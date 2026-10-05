@@ -11,6 +11,7 @@ from conftest import Term
 
 from tern_sdk import session as session_mod
 from tern_sdk import ui
+from tern_sdk import wire
 from tern_sdk.keys import Key
 from tern_sdk.reconcile import ReconcileError
 from tern_sdk.session import Session
@@ -193,6 +194,16 @@ def test_capability_events_update_and_still_arrive(connected: Session, term: Ter
     assert isinstance(items[0], ResizeEvent) and isinstance(items[1], ThemeEvent)
     assert (connected.caps.cols, connected.caps.dark, connected.caps.reduce_motion) == (80, False, True)
     assert connected.caps.cell is not None and connected.caps.cell.w == 9
+
+
+def test_hour12_follows_the_hello_and_defaults_to_24_hour(term: Term) -> None:
+    term.reply(hour12=True)
+    s = session_mod.start(term.in_r, term.out_w, timeout=1.0)
+    assert s is not None and s.caps.hour12 is True
+    s.close()
+    reply = wire.decode_reply({"r": "hello"})
+    assert isinstance(reply, wire.HelloReply)
+    assert session_mod.Capabilities.from_reply(reply).hour12 is False
 
 
 def test_gone_closes_the_surface(connected: Session, term: Term) -> None:

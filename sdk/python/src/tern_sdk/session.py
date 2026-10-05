@@ -78,6 +78,8 @@ class Capabilities:
     cell: Cell | None = None
     dark: bool | None = None
     reduce_motion: bool = False
+    hour12: bool = False
+    """The user's system reads a 12-hour clock (`3:05 PM`); False (24-hour) on terminals that don't say."""
 
     @classmethod
     def from_reply(cls, reply: HelloReply) -> Capabilities:
@@ -94,6 +96,7 @@ class Capabilities:
             cell=reply.cell,
             dark=reply.dark,
             reduce_motion=bool(reply.reduce_motion),
+            hour12=bool(reply.hour12),
         )
 
     def has(self, feature: str) -> bool:

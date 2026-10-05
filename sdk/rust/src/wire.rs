@@ -834,6 +834,10 @@ pub struct Hello {
 	/// Whether Reduce Motion is on.
 	#[serde(default)]
 	pub reduce_motion: bool,
+	/// Whether the user's system reads a 12-hour clock (`3:05 PM`); false
+	/// (24-hour) on terminals that don't say.
+	#[serde(default)]
+	pub hour12:        bool,
 	/// The reply as received.
 	#[serde(skip)]
 	pub raw:           Map<String, Value>,

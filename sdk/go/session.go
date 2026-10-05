@@ -95,6 +95,7 @@ type Caps struct {
 	Cell         Cell
 	Dark         bool
 	ReduceMotion bool
+	Hour12       bool // the user's system reads a 12-hour clock (3:05 PM); false (24-hour) when unsaid
 }
 
 // HasKind reports whether the terminal draws kind.
@@ -268,7 +269,8 @@ func Connect(ctx context.Context, opts Options) (*Session, error) {
 // leaves out.
 func capsOf(r *HelloReply) Caps {
 	c := Caps{Term: r.Term, Ver: r.Ver, Kinds: r.Kinds, Features: r.Features, APC: r.APC,
-		Credits: r.Credits, Cols: r.Cols, Cell: r.Cell, Dark: r.Dark, ReduceMotion: r.ReduceMotion}
+		Credits: r.Credits, Cols: r.Cols, Cell: r.Cell, Dark: r.Dark, ReduceMotion: r.ReduceMotion,
+		Hour12: r.Hour12}
 	if c.APC <= 0 {
 		c.APC = DefaultAPC
 	}

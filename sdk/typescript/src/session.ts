@@ -81,6 +81,8 @@ export interface Capabilities {
    readonly cell: CellSize;
    readonly dark: boolean;
    readonly reduceMotion: boolean;
+   /** The user's system reads a 12-hour clock (`3:05 PM`); false (24-hour) on terminals that don't say. */
+   readonly hour12: boolean;
 }
 
 /** One thing read from the session: a key, or an event no handler took. */
@@ -156,6 +158,7 @@ export class Session implements AsyncIterable<SessionInput>, AsyncDisposable {
          cell: { w: 8, h: 16 },
          dark: true,
          reduceMotion: false,
+         hour12: false,
       };
    }
 
@@ -514,6 +517,7 @@ export class Session implements AsyncIterable<SessionInput>, AsyncDisposable {
          cell: reply.cell,
          dark: reply.dark,
          reduceMotion: reply.reduceMotion,
+         hour12: reply.hour12,
       };
       this.#handshake?.(true);
       this.#handshake = undefined;

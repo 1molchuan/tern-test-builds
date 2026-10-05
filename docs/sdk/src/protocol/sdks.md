@@ -47,7 +47,7 @@ await print(
 | Protocol part | The SDK |
 | --- | --- |
 | [Transport](transport.md) | Frames every message, chunks bodies at the `apc` limit where Tern's parser reads every piece back whole, and encodes blobs by SHA-256. Its input parser splits `tsp;r` and `tsp;e` (APC or OSC 877) out of the pty input and passes keys through; text inside a bracketed paste is never read as TSP. |
-| [Handshake](handshake.md) | Puts the tty in raw mode, sends `hello` with DA1, and reports no TSP on `TERN_TSP=0`, without a tty, inside tmux, screen or zellij, when DA1 answers first or after a second. Keeps `cols`, `dark` and `reduceMotion` current. |
+| [Handshake](handshake.md) | Puts the tty in raw mode, sends `hello` with DA1, and reports no TSP on `TERN_TSP=0`, without a tty, inside tmux, screen or zellij, when DA1 answers first or after a second. Keeps `cols`, `dark` and `reduceMotion` current, and exposes `hour12` (false from terminals that don't send it). |
 | [Surfaces](surfaces.md) | Opens, styles and closes surfaces; closing sends the last pending frame, then `x`, undoes its terminal modes and drains input so no reply reaches the shell. |
 | [Documents and Frames](documents.md) | Renders whole views and sends only the difference, with ids derived from keys exactly as Tern's [plugin worker](../guides/blocks.md#regions-node-ids-and-keys) derives them: `main.<key or index>…`. Text that grows by a suffix goes out as an `append`. |
 | [Input and Events](input.md) | Decodes keys (legacy xterm, kitty `CSI u`, paste) and routes each event by its surface and node id to the handler on that node; the rest reach your loop. |

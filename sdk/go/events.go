@@ -36,6 +36,7 @@ type HelloReply struct {
 	Cell         Cell     `json:"cell"`
 	Dark         bool     `json:"dark"`
 	ReduceMotion bool     `json:"reduceMotion"`
+	Hour12       bool     `json:"hour12"` // a 12-hour clock (3:05 PM); false (24-hour) when unsaid
 }
 
 // BlobsReply lists the blobs Tern holds, in the order asked.

@@ -174,8 +174,9 @@ Cases: [`conformance/reconcile.json`](conformance/reconcile.json).
   writing `hello` + `ESC [ c`, and restores it when it fails. `app`
   defaults to the executable's name.
 - **Capabilities** from the reply (`kinds`, `features`, `apc`, `credits`,
-  `cols`, `cell`, `dark`, `reduceMotion`), kept current by `resize`,
-  `theme` and `motion` events.
+  `cols`, `cell`, `dark`, `reduceMotion`, `hour12`), kept current by
+  `resize`, `theme` and `motion` events. `hour12` (the user's 12-hour
+  clock preference) is false on terminals that don't send it.
 - **Modes.** Once connected the session enables bracketed paste
   (`ESC [?2004h`) and pushes the kitty keyboard flag 1 (`ESC [>1u`), and
   undoes both on close; each can be turned off.

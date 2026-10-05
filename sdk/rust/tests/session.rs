@@ -172,6 +172,19 @@ fn handshake_reads_the_reply_and_enables_modes() {
 }
 
 #[test]
+fn hour12_follows_the_hello_and_defaults_to_24_hour() {
+	let older: Session<()> = connected::<()>(1).0;
+	assert!(!older.caps().hour12);
+	let body = json!({"r": "hello", "v": 1, "term": "tern", "kinds": ["col"], "hour12": true});
+	let reply = format!("\x1b_tsp;r;{body}\x1b\\").into_bytes();
+	let (term, _pipes) = terminal(vec![reply, DA1.to_vec()]);
+	let session: Session = Session::with_terminal(term, Options::new().record(None))
+		.expect("handshake runs")
+		.expect("TSP answers");
+	assert!(session.caps().hour12);
+}
+
+#[test]
 fn da1_first_means_no_tsp_and_restores_the_tty() {
 	let (term, pipes) = terminal(vec![DA1.to_vec(), hello(2)]);
 	let session = Session::<()>::with_terminal(term, Options::new().record(None)).expect("runs");

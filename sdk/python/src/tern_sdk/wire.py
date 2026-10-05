@@ -462,6 +462,7 @@ class HelloReply(Reply):
     cell: Cell | None
     dark: bool | None
     reduce_motion: bool | None
+    hour12: bool | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -494,6 +495,7 @@ def decode_reply(raw: dict[str, Json]) -> Reply:
             cell=_cell(raw),
             dark=_bool(raw, "dark"),
             reduce_motion=_bool(raw, "reduceMotion"),
+            hour12=_bool(raw, "hour12"),
         )
     if r == "blobs":
         return BlobsReply(raw=raw, r=r, have=_strs(raw, "have"))
