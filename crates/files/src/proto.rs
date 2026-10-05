@@ -795,7 +795,8 @@ impl TryFrom<pb::Event> for Event {
 
 /// A path's raw bytes (lossless on unix). On Windows a path without a drive
 /// or UNC prefix is a remote host's POSIX path: its separators go out as
-/// `/` ([`windows_wire`]), whatever `PathBuf` joined onto it.
+/// `/` ([`wire`]), whatever `PathBuf` joined onto it. Elsewhere (a browser
+/// tab) a `\` is part of a name.
 pub fn path_bytes(p: &std::path::Path) -> std::borrow::Cow<'_, [u8]> {
 	#[cfg(unix)]
 	{
@@ -805,12 +806,12 @@ pub fn path_bytes(p: &std::path::Path) -> std::borrow::Cow<'_, [u8]> {
 	#[cfg(not(unix))]
 	{
 		match p.to_string_lossy() {
-			std::borrow::Cow::Borrowed(s) => match windows_wire(s) {
+			std::borrow::Cow::Borrowed(s) => match wire(s, cfg!(windows)) {
 				std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(s.as_bytes()),
 				std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.into_bytes()),
 			},
 			std::borrow::Cow::Owned(s) => {
-				std::borrow::Cow::Owned(windows_wire(&s).into_owned().into_bytes())
+				std::borrow::Cow::Owned(wire(&s, cfg!(windows)).into_owned().into_bytes())
 			},
 		}
 	}
@@ -835,23 +836,25 @@ fn windows_prefixed(path: &str) -> bool {
 	(b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic()) || path.starts_with(r"\\")
 }
 
-/// `path` as a Windows client sends it: a remote host's POSIX path (no
-/// drive or UNC prefix) with the `\` that `PathBuf` joins with on Windows
-/// turned back into `/`; a Windows path as it is.
-#[cfg_attr(unix, allow(dead_code, reason = "Windows clients only; tested everywhere"))]
-fn windows_wire(path: &str) -> std::borrow::Cow<'_, str> {
-	if windows_prefixed(path) || !path.contains('\\') {
+/// `path` as a client sends it. A Windows client (`windows`) sends a remote
+/// host's POSIX path (no drive or UNC prefix) with the `\` that `PathBuf`
+/// joins with on Windows turned back into `/`, and a Windows path as it is;
+/// any other client (a browser tab) sends it as it is, `\` and all.
+#[cfg_attr(unix, allow(dead_code, reason = "non-unix clients only; tested everywhere"))]
+fn wire(path: &str, windows: bool) -> std::borrow::Cow<'_, str> {
+	if !windows || windows_prefixed(path) || !path.contains('\\') {
 		std::borrow::Cow::Borrowed(path)
 	} else {
 		std::borrow::Cow::Owned(path.replace('\\', "/"))
 	}
 }
 
-/// [`join`] on Windows: a Windows root joins with `\` (a verbatim root
-/// disables `/` normalization), a remote host's POSIX root with `/`.
-#[cfg_attr(unix, allow(dead_code, reason = "Windows clients only; tested everywhere"))]
-fn windows_join(root: &str, rel: &str) -> String {
-	let (sep, rel) = if windows_prefixed(root) {
+/// [`join`] off unix: on Windows (`windows`) a Windows root joins with `\`
+/// (a verbatim root disables `/` normalization); a remote host's POSIX root,
+/// and any root elsewhere (a browser tab), with `/`.
+#[cfg_attr(unix, allow(dead_code, reason = "non-unix clients only; tested everywhere"))]
+fn join_text(root: &str, rel: &str, windows: bool) -> String {
+	let (sep, rel) = if windows && windows_prefixed(root) {
 		('\\', std::borrow::Cow::Owned(rel.replace('/', "\\")))
 	} else {
 		('/', std::borrow::Cow::Borrowed(rel))
@@ -898,7 +901,8 @@ pub fn join(root: &std::path::Path, rel: &[u8]) -> PathBuf {
 	}
 	#[cfg(not(unix))]
 	{
-		PathBuf::from(windows_join(&root.to_string_lossy(), &String::from_utf8_lossy(rel)))
+		let (root, rel) = (root.to_string_lossy(), String::from_utf8_lossy(rel));
+		PathBuf::from(join_text(&root, &rel, cfg!(windows)))
 	}
 }
 
@@ -1157,17 +1161,27 @@ mod tests {
 	/// the host opens the file rather than a new, empty one.
 	#[test]
 	fn windows_clients_keep_remote_paths_posix() {
-		assert_eq!(windows_join("/home/me/proj", "src/main.rs"), "/home/me/proj/src/main.rs");
-		assert_eq!(windows_join("/", "etc/hosts"), "/etc/hosts");
-		assert_eq!(windows_join("~", "notes.md"), "~/notes.md");
-		assert_eq!(windows_join(r"C:\work", "src/main.rs"), r"C:\work\src\main.rs");
-		assert_eq!(windows_join(r"\\?\C:\work\", "a/b"), r"\\?\C:\work\a\b");
-		assert_eq!(windows_join(r"\\box\share", "a"), r"\\box\share\a");
+		let join = |root, rel| join_text(root, rel, true);
+		assert_eq!(join("/home/me/proj", "src/main.rs"), "/home/me/proj/src/main.rs");
+		assert_eq!(join("/", "etc/hosts"), "/etc/hosts");
+		assert_eq!(join("~", "notes.md"), "~/notes.md");
+		assert_eq!(join(r"C:\work", "src/main.rs"), r"C:\work\src\main.rs");
+		assert_eq!(join(r"\\?\C:\work\", "a/b"), r"\\?\C:\work\a\b");
+		assert_eq!(join(r"\\box\share", "a"), r"\\box\share\a");
 
-		assert_eq!(windows_wire(r"/home/me/proj\src\main.rs"), "/home/me/proj/src/main.rs");
-		assert_eq!(windows_wire(r"\home\me\x.rs"), "/home/me/x.rs");
-		assert_eq!(windows_wire("/home/me/x.rs"), "/home/me/x.rs");
-		assert_eq!(windows_wire(r"C:\work\x.rs"), r"C:\work\x.rs");
-		assert_eq!(windows_wire(r"\\?\C:\work\x.rs"), r"\\?\C:\work\x.rs");
+		assert_eq!(wire(r"/home/me/proj\src\main.rs", true), "/home/me/proj/src/main.rs");
+		assert_eq!(wire(r"\home\me\x.rs", true), "/home/me/x.rs");
+		assert_eq!(wire("/home/me/x.rs", true), "/home/me/x.rs");
+		assert_eq!(wire(r"C:\work\x.rs", true), r"C:\work\x.rs");
+		assert_eq!(wire(r"\\?\C:\work\x.rs", true), r"\\?\C:\work\x.rs");
+	}
+
+	/// A browser tab (neither unix nor Windows) sends a POSIX host's path as
+	/// it is: a `\` is part of the file's name, not a separator.
+	#[test]
+	fn browser_clients_keep_backslashes_in_names() {
+		assert_eq!(wire(r"/tmp/a\b.txt", false), r"/tmp/a\b.txt");
+		assert_eq!(join_text("/tmp", r"a\b.txt", false), r"/tmp/a\b.txt");
+		assert_eq!(join_text(r"C:\odd", "x", false), r"C:\odd/x");
 	}
 }
