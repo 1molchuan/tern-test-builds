@@ -2938,13 +2938,20 @@ pub fn link_path(app: &Tern, id: u64, url: &str) -> Option<(PathBuf, Option<u32>
 
 /// `file`'s path as the session identifies it: absolute (relative paths
 /// resolve against the focused pane's directory) and, on this machine,
-/// canonical when it exists (symlinks and `..` resolved).
+/// canonical when it exists (symlinks and `..` resolved). A remote host's
+/// path keeps its `~` (the host's hub expands it) and counts as absolute
+/// when rooted: `/home/me` is not absolute to a Windows client.
 pub(crate) fn resolve(app: &Tern, file: &FileRef) -> PathBuf {
 	if file.is_note() {
 		return file.path.clone();
 	}
-	let path = expand_home(&file.path);
-	let path = if path.is_absolute() {
+	let remote = file.host != crate::session::hosts::LOCAL;
+	let path = if remote {
+		file.path.clone()
+	} else {
+		expand_home(&file.path)
+	};
+	let path = if path.is_absolute() || remote && (path.has_root() || path.starts_with("~")) {
 		path
 	} else {
 		let base = app
@@ -2971,9 +2978,15 @@ fn expand_home(path: &Path) -> PathBuf {
 }
 
 /// `path` with `.` and `..` components folded (lexically: for files that
-/// don't exist yet, or live on another host).
+/// don't exist yet, or live on another host). On Windows a path without a
+/// drive or UNC prefix is a remote host's POSIX path and keeps `/`
+/// ([`fold_posix`]).
 fn normalize(path: &Path) -> PathBuf {
 	use std::path::Component;
+	#[cfg(windows)]
+	if !matches!(path.components().next(), Some(Component::Prefix(_))) {
+		return PathBuf::from(fold_posix(&path.to_string_lossy()));
+	}
 	let mut out = PathBuf::new();
 	for part in path.components() {
 		match part {
@@ -2985,6 +2998,27 @@ fn normalize(path: &Path) -> PathBuf {
 		}
 	}
 	out
+}
+
+/// A remote host's POSIX path as a Windows client holds it, `.` and `..`
+/// folded and spelled with `/`: `\` separates too (Windows' `PathBuf` joins
+/// with it), a leading `/` and `~` stay.
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows clients only; tested everywhere"))]
+fn fold_posix(path: &str) -> String {
+	let rooted = path.starts_with(['/', '\\']);
+	let mut parts: Vec<&str> = Vec::new();
+	for part in path.split(['/', '\\']) {
+		match part {
+			"" | "." => {},
+			".." if parts.last().is_some_and(|p| *p != "..") => {
+				parts.pop();
+			},
+			".." if rooted => {},
+			part => parts.push(part),
+		}
+	}
+	let joined = parts.join("/");
+	if rooted { format!("/{joined}") } else { joined }
 }
 
 impl EditorHost for Tern {
@@ -3548,5 +3582,15 @@ mod tests {
 			thread::sleep(Duration::from_millis(10));
 		};
 		assert_eq!(text, "kept by the daemon\n");
+	}
+
+	/// A Linux host's path a Windows client folded keeps `/`, so the host
+	/// opens that file rather than a new, empty one named with `\`.
+	#[test]
+	fn remote_paths_fold_with_slashes() {
+		assert_eq!(fold_posix(r"/home/me/proj\src\main.rs"), "/home/me/proj/src/main.rs");
+		assert_eq!(fold_posix(r"\home\me\proj\..\notes.md"), "/home/me/notes.md");
+		assert_eq!(fold_posix("/home/me/./a/../../.."), "/");
+		assert_eq!(fold_posix("~/src/../notes.md"), "~/notes.md");
 	}
 }

@@ -1366,7 +1366,7 @@ impl Session {
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
-				cwd: cwd.to_string_lossy().into_owned(),
+				cwd: stencil_files::proto::path_string(&cwd),
 				program,
 				args,
 				cols: 80,

@@ -793,7 +793,9 @@ impl TryFrom<pb::Event> for Event {
 	}
 }
 
-/// A path's raw bytes (lossless on unix).
+/// A path's raw bytes (lossless on unix). On Windows a path without a drive
+/// or UNC prefix is a remote host's POSIX path: its separators go out as
+/// `/` ([`windows_wire`]), whatever `PathBuf` joined onto it.
 pub fn path_bytes(p: &std::path::Path) -> std::borrow::Cow<'_, [u8]> {
 	#[cfg(unix)]
 	{
@@ -803,10 +805,64 @@ pub fn path_bytes(p: &std::path::Path) -> std::borrow::Cow<'_, [u8]> {
 	#[cfg(not(unix))]
 	{
 		match p.to_string_lossy() {
-			std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(s.as_bytes()),
-			std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.into_bytes()),
+			std::borrow::Cow::Borrowed(s) => match windows_wire(s) {
+				std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(s.as_bytes()),
+				std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.into_bytes()),
+			},
+			std::borrow::Cow::Owned(s) => {
+				std::borrow::Cow::Owned(windows_wire(&s).into_owned().into_bytes())
+			},
 		}
 	}
+}
+
+/// `p` as a host's file requests carry it: [`path_bytes`], as text.
+pub fn path_string(p: &std::path::Path) -> String {
+	match path_bytes(p) {
+		std::borrow::Cow::Borrowed(b) => String::from_utf8_lossy(b).into_owned(),
+		std::borrow::Cow::Owned(b) => {
+			String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+		},
+	}
+}
+
+/// Whether `path`, as Windows spells paths, starts with a drive (`C:`) or a
+/// UNC or verbatim prefix (`\\server\share`, `\\?\C:\`): a Windows path.
+/// One without (`/home/me`, `~/src`) is a POSIX path of a remote host.
+#[cfg_attr(unix, allow(dead_code, reason = "Windows clients only; tested everywhere"))]
+fn windows_prefixed(path: &str) -> bool {
+	let b = path.as_bytes();
+	(b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic()) || path.starts_with(r"\\")
+}
+
+/// `path` as a Windows client sends it: a remote host's POSIX path (no
+/// drive or UNC prefix) with the `\` that `PathBuf` joins with on Windows
+/// turned back into `/`; a Windows path as it is.
+#[cfg_attr(unix, allow(dead_code, reason = "Windows clients only; tested everywhere"))]
+fn windows_wire(path: &str) -> std::borrow::Cow<'_, str> {
+	if windows_prefixed(path) || !path.contains('\\') {
+		std::borrow::Cow::Borrowed(path)
+	} else {
+		std::borrow::Cow::Owned(path.replace('\\', "/"))
+	}
+}
+
+/// [`join`] on Windows: a Windows root joins with `\` (a verbatim root
+/// disables `/` normalization), a remote host's POSIX root with `/`.
+#[cfg_attr(unix, allow(dead_code, reason = "Windows clients only; tested everywhere"))]
+fn windows_join(root: &str, rel: &str) -> String {
+	let (sep, rel) = if windows_prefixed(root) {
+		('\\', std::borrow::Cow::Owned(rel.replace('/', "\\")))
+	} else {
+		('/', std::borrow::Cow::Borrowed(rel))
+	};
+	let mut out = String::with_capacity(root.len() + 1 + rel.len());
+	out.push_str(root);
+	if !out.is_empty() && !out.ends_with(['/', '\\']) {
+		out.push(sep);
+	}
+	out.push_str(&rel);
+	out
 }
 
 /// The path of raw bytes (the inverse of [`path_bytes`]).
@@ -842,7 +898,7 @@ pub fn join(root: &std::path::Path, rel: &[u8]) -> PathBuf {
 	}
 	#[cfg(not(unix))]
 	{
-		root.join(String::from_utf8_lossy(rel).replace('/', "\\"))
+		PathBuf::from(windows_join(&root.to_string_lossy(), &String::from_utf8_lossy(rel)))
 	}
 }
 
@@ -1094,5 +1150,24 @@ mod tests {
 		}
 		.encode_to_vec();
 		assert_eq!(Event::decode(&no_outcome), Err(DecodeError::Malformed));
+	}
+
+	/// A Windows client browsing a Linux host: rows under a POSIX root join
+	/// with `/`, and a path `PathBuf` spelled with `\` goes out with `/`, so
+	/// the host opens the file rather than a new, empty one.
+	#[test]
+	fn windows_clients_keep_remote_paths_posix() {
+		assert_eq!(windows_join("/home/me/proj", "src/main.rs"), "/home/me/proj/src/main.rs");
+		assert_eq!(windows_join("/", "etc/hosts"), "/etc/hosts");
+		assert_eq!(windows_join("~", "notes.md"), "~/notes.md");
+		assert_eq!(windows_join(r"C:\work", "src/main.rs"), r"C:\work\src\main.rs");
+		assert_eq!(windows_join(r"\\?\C:\work\", "a/b"), r"\\?\C:\work\a\b");
+		assert_eq!(windows_join(r"\\box\share", "a"), r"\\box\share\a");
+
+		assert_eq!(windows_wire(r"/home/me/proj\src\main.rs"), "/home/me/proj/src/main.rs");
+		assert_eq!(windows_wire(r"\home\me\x.rs"), "/home/me/x.rs");
+		assert_eq!(windows_wire("/home/me/x.rs"), "/home/me/x.rs");
+		assert_eq!(windows_wire(r"C:\work\x.rs"), r"C:\work\x.rs");
+		assert_eq!(windows_wire(r"\\?\C:\work\x.rs"), r"\\?\C:\work\x.rs");
 	}
 }

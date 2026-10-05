@@ -25,6 +25,7 @@
 use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 
 use parking_lot::Mutex;
+use stencil_files::proto::path_string;
 use stencil_textbuf::{ChangeSet, ot};
 use stencil_window::Wake;
 
@@ -440,7 +441,7 @@ impl Files {
 	/// [`FileEvent::Meta`] and `Chunk`s follow, or [`FileEvent::Failed`].
 	pub fn open(&mut self, file: &FileRef, create: bool) -> u64 {
 		let doc = self.ticket();
-		let path = file.path.to_string_lossy().into_owned();
+		let path = path_string(&file.path);
 		self.docs.insert(doc, Doc {
 			host: file.host,
 			path: path.clone(),
@@ -464,7 +465,7 @@ impl Files {
 	pub fn bytes(&mut self, file: &FileRef, range: Range<u64>) -> u64 {
 		let ticket = self.ticket();
 		self.tickets.insert(ticket, Ticket::Bytes);
-		let path = file.path.to_string_lossy().into_owned();
+		let path = path_string(&file.path);
 		let len = range.end.saturating_sub(range.start);
 		self.ask(file.host, ticket, Request::Bytes { id: ticket, path, offset: range.start, len });
 		ticket
@@ -474,7 +475,7 @@ impl Files {
 	pub fn stat(&mut self, file: &FileRef) -> u64 {
 		let ticket = self.ticket();
 		self.tickets.insert(ticket, Ticket::Stat);
-		let path = file.path.to_string_lossy().into_owned();
+		let path = path_string(&file.path);
 		self.ask(file.host, ticket, Request::Stat { id: ticket, path });
 		ticket
 	}
@@ -520,21 +521,13 @@ impl Files {
 	/// acknowledged; `over` is the disk content hash the user chose to
 	/// overwrite after a [`SaveFailure::Changed`].
 	pub fn save(&mut self, doc: u64, to: Option<PathBuf>, over: Option<u64>) {
-		self.hold(doc, Held::Save {
-			to: to.map(|p| p.to_string_lossy().into_owned()),
-			over,
-			create_dirs: false,
-		});
+		self.hold(doc, Held::Save { to: to.map(|p| path_string(&p)), over, create_dirs: false });
 	}
 
 	/// [`Files::save`] that also creates missing parent directories (after
 	/// [`Error::MissingParent`], the user chose "Create folders").
 	pub fn save_creating(&mut self, doc: u64, to: Option<PathBuf>, over: Option<u64>) {
-		self.hold(doc, Held::Save {
-			to: to.map(|p| p.to_string_lossy().into_owned()),
-			over,
-			create_dirs: true,
-		});
+		self.hold(doc, Held::Save { to: to.map(|p| path_string(&p)), over, create_dirs: true });
 	}
 
 	/// Drops `doc`'s unsaved changes: its text becomes the disk's (as an
@@ -597,7 +590,7 @@ impl Files {
 	/// and its file. While the host's link is down the deletion waits and
 	/// goes when it is back.
 	pub fn delete_note(&mut self, file: &FileRef) {
-		let path = file.path.to_string_lossy().into_owned();
+		let path = path_string(&file.path);
 		// Changes still on their way to it (a close waiting for them) go
 		// with it.
 		let gone: Vec<u64> = self
