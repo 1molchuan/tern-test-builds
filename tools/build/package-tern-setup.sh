@@ -6,7 +6,8 @@
 #   tools/build/package-tern-setup.sh dist/Tern-0.1.0-windows-arm64.zip 0.1.0 arm64 dist
 #
 # ARCH is x86_64 or arm64. Unpacks ZIP (package-tern.sh's tern/ folder:
-# tern.exe, tern.com, conpty.dll, OpenConsole.exe),
+# tern.exe, tern.com, conpty.dll, OpenConsole.exe and the web client,
+# tern-web/),
 # compiles tools/build/tern-setup.iss around it and writes
 # OUT_DIR/Tern-VERSION-windows-ARCH-setup.exe, printing its path last. Runs on
 # Linux with Docker: Inno Setup's compiler runs under Wine in the
@@ -36,7 +37,7 @@ esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 unzip -q "$zip" -d "$stage"
-for file in tern.exe tern.com conpty.dll OpenConsole.exe; do
+for file in tern.exe tern.com conpty.dll OpenConsole.exe tern-web/index.html; do
 	if [[ ! -f $stage/tern/$file ]]; then
 		echo "$0: $zip holds no tern/$file" >&2
 		exit 1

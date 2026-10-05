@@ -47,6 +47,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Screen sharing on niri and other desktops whose portal can't offer remote control shares the screen view-only instead of stopping right away
 - Carly no longer thinks forever when a request fails before omp starts on it; the error shows in her card, a stop omp ignores ends within seconds, and a turn omp stops answering for 3 minutes ends with an error
 - Carly and git's AI help use omp's credentials and models under `$XDG_DATA_HOME/omp` when your session or shell sets the XDG folders
+- `tern web serve` works from an installed Tern: the macOS app, the Windows installer and the Linux tarball include the web client
 - `tern` runs in Tern's own terminals on macOS even when no folder on your PATH could take its link
 
 ## 0.4.5

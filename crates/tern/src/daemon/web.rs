@@ -3,9 +3,10 @@
 //! otherwise).
 //!
 //! - `GET /` and the files under it: the web client, served from `--assets
-//!   DIR`, by default `tern-web/` beside the directory holding this executable
-//!   — `target/tern-web/`, where `just tern-web` builds it, for a `tern` built
-//!   in the workspace. Nothing there is secret.
+//!   DIR`, by default the one every package ships ([`client_dir`]: beside the
+//!   executable, in the macOS bundle's resources) or, for a `tern` built in the
+//!   workspace, `target/tern-web/`, where `just tern-web` builds it. Nothing
+//!   there is secret.
 //! - `GET /wire`: a WebSocket carrying the daemon's [`wire`] protocol verbatim
 //!   to the user's daemon (started when none runs, as a window does): each
 //!   binary message is exactly one frame, length prefix included, as on the
@@ -242,13 +243,40 @@ fn serve_main(args: &[String]) -> ExitCode {
 	ExitCode::SUCCESS
 }
 
-/// Where the web client is by default: `tern-web/` beside this
-/// executable's directory (`target/tern-web/` for `target/*/tern`).
+/// The web client's folder, in a package and in the workspace's `target/`.
+const CLIENT_DIR: &str = "tern-web";
+
+/// Where the web client is by default: [`client_dir`] of this executable,
+/// its links resolved (`tern` on `PATH` is a link into the app bundle on
+/// macOS).
 fn default_assets() -> PathBuf {
 	std::env::current_exe()
-		.ok()
-		.and_then(|exe| Some(exe.parent()?.parent()?.join("tern-web")))
-		.unwrap_or_else(|| PathBuf::from("tern-web"))
+		.and_then(dunce::canonicalize)
+		.or_else(|_| std::env::current_exe())
+		.map_or_else(|_| PathBuf::from(CLIENT_DIR), |exe| client_dir(&exe))
+}
+
+/// The web client of the executable `exe`: the first of these holding an
+/// `index.html`, else the first:
+/// - `tern-web/` beside the executable: a Linux or Windows package's, which
+///   updates replace with it (`crate::update`);
+/// - `Contents/Resources/tern-web/` of the macOS app bundle the executable is
+///   in;
+/// - `tern-web/` beside the executable's folder: `target/tern-web/`, where
+///   `just tern-web` builds it, for `target/<profile>/tern`.
+///
+/// `tools/build/package-tern.sh` puts it in every package.
+fn client_dir(exe: &Path) -> PathBuf {
+	let Some(dir) = exe.parent() else {
+		return PathBuf::from(CLIENT_DIR);
+	};
+	let mut dirs = vec![dir.join(CLIENT_DIR)];
+	if dir.ends_with("Contents/MacOS") {
+		dirs.push(dir.with_file_name("Resources").join(CLIENT_DIR));
+	}
+	dirs.extend(dir.parent().map(|up| up.join(CLIENT_DIR)));
+	let found = dirs.iter().position(|d| d.join("index.html").is_file());
+	dirs.swap_remove(found.unwrap_or(0))
 }
 
 /// Logs `message` about the connection from `peer`: the operator's line on
@@ -804,6 +832,27 @@ mod tests {
 		assert!(read_head(&mut huge.as_bytes()).is_err());
 		assert!(read_head(&mut b"GET / SPDY/3\r\n\r\n".as_slice()).is_err());
 		assert!(read_head(&mut b"GET / HTTP/1.1\r\nno colon\r\n\r\n".as_slice()).is_err());
+	}
+
+	#[test]
+	fn the_web_client_is_found_in_every_package_and_the_workspace() {
+		let tmp = tempfile::tempdir().expect("a directory");
+		let client = |dir: &str| {
+			let dir = tmp.path().join(dir);
+			fs::create_dir_all(&dir).expect("client");
+			fs::write(dir.join("index.html"), "<!doctype html>").expect("page");
+			dir
+		};
+		let exe = |path: &str| tmp.path().join(path);
+		let linux = exe("linux/tern/tern");
+		assert_eq!(client_dir(&linux), exe("linux/tern/tern-web"), "none: beside the executable");
+		assert_eq!(client_dir(&linux), client("linux/tern/tern-web"));
+		let windows = client("Programs/Tern/tern-web");
+		assert_eq!(client_dir(&exe("Programs/Tern/tern.exe")), windows);
+		let resources = client("Tern.app/Contents/Resources/tern-web");
+		assert_eq!(client_dir(&exe("Tern.app/Contents/MacOS/tern")), resources);
+		let target = client("target/tern-web");
+		assert_eq!(client_dir(&exe("target/debug/tern")), target);
 	}
 
 	#[test]
