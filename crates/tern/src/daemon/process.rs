@@ -15,23 +15,50 @@ pub(super) fn describe(pid: u32) -> Option<Proc> {
 }
 
 /// The process doing the work in front of a terminal whose foreground
-/// group `leader` leads: down from it to its newest child (the highest id)
-/// while the process is a shell waiting on one — a `$SHELL -c 'omp; …'`
-/// that did not `exec` its command stays the leader, in the directory it
-/// started in — else `leader` itself.
-pub(super) fn worker(leader: u32) -> u32 {
+/// group `leader` leads: down from it while the process is a shell waiting
+/// on a command — a `$SHELL -c 'omp; …'` that did not `exec` its command
+/// stays the leader, in the directory it started in — to its one child in
+/// that group (a job it put in the background with job control left it),
+/// else the shell itself. `None` when a shell has several children there:
+/// which one it waits on (`omp & a=$!; (cd x && exec sleep 60) & wait $a`,
+/// without job control) cannot be told, and a helper's directory must not
+/// pass for the command's.
+pub(super) fn worker(leader: u32) -> Option<u32> {
+	let group = pgid(leader);
 	let mut pid = leader;
 	// Bounded: a reused id could make a cycle.
 	for _ in 0..8 {
 		if name(pid).is_none_or(|n| super::state::Flavor::of(&n).is_none()) {
 			break;
 		}
-		let Some(child) = children(pid).into_iter().max() else {
+		let mut front = children(pid)
+			.into_iter()
+			.filter(|&child| group.is_some() && pgid(child) == group);
+		let Some(child) = front.next() else {
 			break;
 		};
+		if front.next().is_some() {
+			return None;
+		}
 		pid = child;
 	}
-	pid
+	Some(pid)
+}
+
+/// Its process group (`getpgid`).
+#[cfg(unix)]
+fn pgid(pid: u32) -> Option<u32> {
+	let pid = libc::pid_t::try_from(pid).ok()?;
+	// SAFETY: `getpgid` only reads the process table; -1 when there is no
+	// such process.
+	let group = unsafe { libc::getpgid(pid) };
+	u32::try_from(group).ok()
+}
+
+/// Elsewhere process groups are not read (nor children listed).
+#[cfg(not(unix))]
+const fn pgid(_pid: u32) -> Option<u32> {
+	None
 }
 
 /// Its executable's name (`proc_name`).
@@ -355,6 +382,64 @@ mod tests {
 		let exe = exe(std::process::id()).expect("readable");
 		let me = std::env::current_exe().expect("current exe");
 		assert_eq!(exe.canonicalize().ok(), me.canonicalize().ok());
+	}
+
+	/// `sh -c script dir` in a group of its own, killed with it on drop.
+	struct Shell(std::process::Child);
+
+	impl Shell {
+		fn run(script: &str, dir: &std::path::Path) -> Self {
+			use std::os::unix::process::CommandExt as _;
+
+			let child = std::process::Command::new("/bin/sh")
+				.args(["-c", script, "sh"])
+				.arg(dir)
+				.process_group(0)
+				.spawn()
+				.expect("sh");
+			Self(child)
+		}
+
+		fn pid(&self) -> u32 {
+			self.0.id()
+		}
+
+		/// Waits until `ready` holds of it, at most five seconds.
+		fn until(&self, ready: impl Fn(u32) -> bool) {
+			let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+			while !ready(self.pid()) {
+				assert!(std::time::Instant::now() < deadline, "the script never got there");
+				std::thread::sleep(std::time::Duration::from_millis(10));
+			}
+		}
+	}
+
+	impl Drop for Shell {
+		fn drop(&mut self) {
+			if let Ok(group) = libc::pid_t::try_from(self.pid()) {
+				// SAFETY: signals only the group this test started.
+				unsafe { libc::kill(-group, libc::SIGKILL) };
+			}
+			let _ = self.0.wait();
+		}
+	}
+
+	#[test]
+	fn a_shell_waiting_on_its_command_leads_to_it() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let sh = Shell::run("cd \"$1\" && sleep 30; :", dir.path());
+		sh.until(|pid| worker(pid).and_then(name).as_deref() == Some("sleep"));
+		let there = worker(sh.pid()).and_then(cwd).expect("readable");
+		let there = std::path::PathBuf::from(there).canonicalize().ok();
+		assert_eq!(there, dir.path().canonicalize().ok());
+	}
+
+	#[test]
+	fn a_shell_waiting_beside_a_newer_helper_names_no_worker() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let sh = Shell::run("sleep 30 & a=$!; (cd \"$1\" && exec sleep 30) & wait $a", dir.path());
+		sh.until(|pid| children(pid).len() == 2);
+		assert_eq!(worker(sh.pid()), None, "which child it waits on cannot be told");
 	}
 
 	#[test]

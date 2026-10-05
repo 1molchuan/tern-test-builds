@@ -1433,7 +1433,7 @@ impl Daemon {
 			.term
 			.foreground_pgid()
 			.and_then(|g| u32::try_from(g).ok())
-			.map(process::worker)
+			.and_then(process::worker)
 			.and_then(tmux::client);
 		let Some(client) = client else {
 			if pane.tmux.dir.take().is_some() {
@@ -1505,7 +1505,7 @@ impl Daemon {
 			.foreground_pgid()
 			.and_then(|g| u32::try_from(g).ok())
 			.or_else(|| pane.term.child_pid());
-		let Some(dir) = pid.map(process::worker).and_then(process::cwd) else {
+		let Some(dir) = pid.and_then(process::worker).and_then(process::cwd) else {
 			return;
 		};
 		if pane.moved_to.as_deref() == Some(Path::new(&dir)) {
