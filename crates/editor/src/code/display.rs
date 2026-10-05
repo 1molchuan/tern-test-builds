@@ -11,7 +11,9 @@
 //! [`limits::COLUMN_INDEX_BYTES`] never get copied whole on a query: a
 //! [`ColumnIndex`] (built on first need, kept for a handful of lines)
 //! starts every walk at a checkpoint and only the window from it is read,
-//! and their wrap rows are measured on a worker and kept the same way.
+//! and their wrap rows are measured on a worker and kept the same way (for
+//! at least every long line shown); until they are in, stand-in rows split
+//! the line's columns evenly over its counted rows.
 //!
 //! An inline view (a code block inside rendered Markdown) maps only the
 //! document lines of its range; line numbers stay document lines.
@@ -37,7 +39,7 @@ use super::{
 };
 use crate::limits;
 
-/// Long lines whose column index or wrap rows are kept.
+/// Long lines whose column index or wrap rows are kept (at least).
 const KEEP: usize = 16;
 
 /// A few per-line values for long lines, most recently used last.
@@ -45,11 +47,13 @@ const KEEP: usize = 16;
 struct Keep<T> {
 	/// (document line, value).
 	items: Vec<(usize, T)>,
+	/// Most values kept (never below [`KEEP`]).
+	cap:   usize,
 }
 
 impl<T> Default for Keep<T> {
 	fn default() -> Self {
-		Self { items: Vec::new() }
+		Self { items: Vec::new(), cap: KEEP }
 	}
 }
 
@@ -59,13 +63,29 @@ impl<T> Keep<T> {
 		self.items.iter().find(|(l, _)| *l == line).map(|(_, v)| v)
 	}
 
-	/// Stores `value` for `line`, dropping the least recently stored past
-	/// [`KEEP`].
+	/// Whether a value for `line` is kept, making it the most recently used.
+	fn touch(&mut self, line: usize) -> bool {
+		let Some(i) = self.items.iter().position(|(l, _)| *l == line) else {
+			return false;
+		};
+		self.items[i..].rotate_left(1);
+		true
+	}
+
+	/// Keeps at least `n` values (never fewer than [`KEEP`]), dropping the
+	/// least recently used past it.
+	fn set_cap(&mut self, n: usize) {
+		self.cap = n.max(KEEP);
+		let over = self.items.len().saturating_sub(self.cap);
+		self.items.drain(..over);
+	}
+
+	/// Stores `value` for `line`, dropping the least recently used past the
+	/// cap.
 	fn put(&mut self, line: usize, value: T) {
 		self.items.retain(|(l, _)| *l != line);
-		if self.items.len() == KEEP {
-			self.items.remove(0);
-		}
+		let over = (self.items.len() + 1).saturating_sub(self.cap);
+		self.items.drain(..over);
 		self.items.push((line, value));
 	}
 
@@ -486,17 +506,28 @@ impl DisplayMap {
 		self.set_count(line, n)
 	}
 
-	/// Whether long line `line`'s row starts are kept ([`Self::set_rows`]).
-	pub fn has_rows(&self, line: usize) -> bool {
-		self.starts.get(line).is_some()
+	/// Keeps the row starts and column indexes of at least `lines` long
+	/// lines (never fewer than a handful): every long line shown at once
+	/// stays measured, so none is evicted only to be measured again.
+	pub fn keep_rows(&mut self, lines: usize) {
+		self.starts.set_cap(lines);
+		self.columns.set_cap(lines);
 	}
 
-	/// Records long line `line`'s row starts measured on a worker; returns
-	/// the change in total rows.
-	pub fn set_rows(&mut self, line: usize, starts: Vec<RowStart>) -> i64 {
+	/// Whether long line `line`'s row starts are kept ([`Self::set_rows`]),
+	/// making them the last to be evicted.
+	pub fn touch_rows(&mut self, line: usize) -> bool {
+		self.starts.touch(line)
+	}
+
+	/// Records long line `line`'s row starts measured on a worker; true when
+	/// its rows changed (they replace stand-ins, or other row starts).
+	pub fn set_rows(&mut self, line: usize, starts: Vec<RowStart>) -> bool {
 		let n = starts.len() as u32;
+		let same = self.starts.get(line) == Some(&starts);
 		self.starts.put(line, starts);
-		self.set_count(line, n)
+		let moved = self.set_count(line, n) != 0;
+		!same || moved
 	}
 
 	/// Records a measured row count (a worker's batch, or a sync measure).
@@ -529,16 +560,14 @@ impl DisplayMap {
 				return row_in(starts, sub, len);
 			}
 			// Counted but its row starts not in yet (a worker is on them):
-			// rows of `width` bytes (cut at char boundaries) stand in, so no
-			// row holds the whole line. A row's column is the logical column
-			// of its first byte (through the line's column index), not the
-			// byte: positions on it subtract it.
-			let w = self.width.max(1) as usize;
-			let at =
-				|k: usize| floor_char(text, range.start + k.saturating_mul(w).min(len)) - range.start;
-			let (a, b) = (at(sub as usize), at(sub as usize + 1));
-			let col = self.col(text, line, a);
-			return (RowStart { byte: a as u32, col, indent: 0 }, b);
+			// stand-in rows ([`Self::stand_in`]) share the line's columns
+			// evenly, so no row holds the whole line and the rows counted
+			// cover all of it.
+			let rows = self.line_rows(line);
+			let sub = sub.min(rows - 1);
+			let start = self.stand_in(text, line, sub, rows);
+			let next = self.stand_in(text, line, sub + 1, rows).byte as usize;
+			return (start, next);
 		}
 		if self.cached != Some(line) {
 			self.scratch.clear();
@@ -568,18 +597,17 @@ impl DisplayMap {
 					.partition_point(|r| r.byte as usize <= byte)
 					.saturating_sub(1)
 			} else {
-				// The stand-in rows of `width` bytes ([`Self::row`]): row
-				// `k + 1` starts at the char boundary at or before `(k + 1) *
-				// width`, which `byte` may already be past.
-				let w = self.width.max(1) as usize;
-				let k = byte / w;
-				let range = text.line_range(line);
-				let next = (k + 1).saturating_mul(w).min(range.len());
-				if byte >= floor_char(text, range.start + next) - range.start {
-					k + 1
-				} else {
-					k
+				// The stand-in rows ([`Self::stand_in`]): the last whose column
+				// is left of the byte's starts before it; the ones after it may
+				// start at the byte's own cluster.
+				let col = u64::from(self.col(text, line, byte));
+				let cols = u64::from(self.index(text, line).map_or(0, ColumnIndex::cols)).max(1);
+				let n = u64::from(rows);
+				let mut k = ((col * n).saturating_sub(1) / cols).min(n - 1) as u32;
+				while k + 1 < rows && self.stand_in(text, line, k + 1, rows).byte as usize <= byte {
+					k += 1;
 				}
+				k as usize
 			}
 		} else {
 			self.row(text, line, 0);
@@ -589,6 +617,28 @@ impl DisplayMap {
 				.saturating_sub(1)
 		};
 		sub.min(rows as usize - 1) as u32
+	}
+
+	/// Where stand-in row `sub` of the `rows` rows of long line `line`
+	/// starts: row `k` at the cluster covering column `k × cols / rows` (the
+	/// line's end from row `rows` on). The rows split the line's columns
+	/// evenly — the counted rows cover the whole line, each about as wide
+	/// as a measured row — and a row's column is its first cluster's logical
+	/// column, which positions on it subtract.
+	fn stand_in(&mut self, text: &Rope, line: usize, sub: u32, rows: u32) -> RowStart {
+		let range = text.line_range(line);
+		let Some(ix) = self.index(text, line) else {
+			return RowStart { byte: 0, col: 0, indent: 0 };
+		};
+		let cols = ix.cols();
+		if sub >= rows {
+			return RowStart { byte: range.len() as u32, col: cols, indent: 0 };
+		}
+		let col = (u64::from(sub) * u64::from(cols) / u64::from(rows.max(1))) as u32;
+		let (from, end) = ix.around_col(col);
+		let s = text.text(range.start + from.0..range.start + end.unwrap_or_else(|| range.len()));
+		let (b, c) = cells::cluster_at(&s, (0, from.1), col, self.tab);
+		RowStart { byte: (from.0 + b) as u32, col: c, indent: 0 }
 	}
 
 	/// The logical column of byte `byte` (in the line) of line `line`.
@@ -811,15 +861,18 @@ mod tests {
 		map.set_wrap(Some(80), WrapMode::Whitespace);
 		let n = wrap::rows(&line, 80, 4, false, WrapMode::Whitespace, |_| {});
 		map.set_count(0, n);
-		assert!(!map.has_rows(0));
+		assert!(!map.touch_rows(0));
 		for sub in [0, 1, n / 2, n - 1] {
 			let (start, next) = map.row(&text, 0, sub);
 			assert!(next - start.byte as usize <= 80, "row {sub}: {start:?}..{next}");
 		}
-		// The worker's row starts replace the stand-ins.
+		// The worker's row starts replace the stand-ins (the count held, the
+		// rows moved); the same ones again change nothing.
 		let mut starts = Vec::new();
 		wrap::rows(&line, 80, 4, false, WrapMode::Whitespace, |r| starts.push(r));
-		map.set_rows(0, starts.clone());
+		assert!(map.set_rows(0, starts.clone()));
+		assert!(!map.set_rows(0, starts.clone()));
+		assert!(map.touch_rows(0));
 		assert_eq!(map.row(&text, 0, 1).0, starts[1]);
 		let last = starts[n as usize - 1].byte as usize;
 		assert_eq!(map.sub_of(&text, 0, last), n - 1);
@@ -827,7 +880,7 @@ mod tests {
 	}
 
 	#[test]
-	fn stand_in_rows_of_a_wide_long_line_keep_columns_and_carets_on_them() {
+	fn stand_in_rows_of_a_wide_long_line_cover_it_and_keep_carets_on_them() {
 		// 中 is 3 bytes and 2 columns: byte offsets and columns part ways.
 		let line = "中".repeat(100_000);
 		assert!(line.len() > limits::WRAP_SYNC_BYTES);
@@ -836,20 +889,36 @@ mod tests {
 		map.set_wrap(Some(80), WrapMode::Character);
 		let n = wrap::rows(&line, 80, 4, false, WrapMode::Character, |_| {});
 		map.set_count(0, n);
-		assert!(!map.has_rows(0));
-		// Row 1 starts at byte 78 (the char boundary before 80), column 52.
-		let (start, next) = map.row(&text, 0, 1);
-		assert_eq!((start.byte, start.col, next), (78, 52, 159));
-		// Every char of the first rows: the caret's row holds its byte, its
-		// display column fits the row, and hitting it there comes back.
-		for byte in (0..600).step_by(3) {
+		assert!(!map.touch_rows(0));
+		// The counted rows cover the whole line: the first starts at its
+		// start, the last ends at its end, and each starts at a char, with
+		// that char's column, no wider than a measured row.
+		assert_eq!(map.row(&text, 0, 0).0.byte, 0);
+		assert_eq!(map.row(&text, 0, n - 1).1, line.len(), "the last row ends the line");
+		for sub in (0..20).chain(n / 2..n / 2 + 20).chain(n - 20..n) {
+			let (start, next) = map.row(&text, 0, sub);
+			let byte = start.byte as usize;
+			assert!(next > byte && line.is_char_boundary(byte), "row {sub}: {byte}..{next}");
+			assert_eq!(start.col as usize, byte / 3 * 2, "row {sub}");
+			assert!((next - byte) / 3 * 2 <= 80, "row {sub}: {byte}..{next}");
+		}
+		// Every char of the first and the last rows, and the line's end: the
+		// caret's row holds its byte, its display column fits the row, and
+		// hitting it there comes back.
+		let tail = line.len() - 600..line.len() + 1;
+		for byte in (0..600).step_by(3).chain(tail.step_by(3)) {
 			let (l, row, x) = map.point(&text, byte);
 			let (start, next) = map.row(&text, 0, row as u32);
 			assert_eq!(l, 0);
-			assert!((start.byte as usize..next).contains(&byte), "byte {byte} on row {row}");
+			let last = row == u64::from(n) - 1;
+			assert!(
+				start.byte as usize <= byte && (byte < next || (last && byte == next)),
+				"byte {byte} on row {row}: {start:?}..{next}"
+			);
 			assert!(x <= 80, "byte {byte}: column {x}");
 			assert_eq!(map.hit(&text, row, f64::from(x)), byte, "byte {byte}");
 		}
+		assert_eq!(map.point(&text, line.len()).1, u64::from(n) - 1, "the end is on the last row");
 	}
 
 	#[test]

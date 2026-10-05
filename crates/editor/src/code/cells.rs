@@ -185,6 +185,15 @@ impl ColumnIndex {
 		(b as usize, c)
 	}
 
+	/// The last checkpoint at or before column `col` and the byte of the one
+	/// after it (`None`: none follows): the cluster covering `col` lies
+	/// between them.
+	pub fn around_col(&self, col: u32) -> ((usize, u32), Option<usize>) {
+		let i = self.points.partition_point(|&(_, c)| c <= col);
+		let (b, c) = self.points[i.saturating_sub(1)];
+		((b as usize, c), self.points.get(i).map(|&(b, _)| b as usize))
+	}
+
 	/// The last checkpoint at or before column `col`.
 	pub fn before_col(&self, col: f64) -> (usize, u32) {
 		let i = self.points.partition_point(|&(_, c)| f64::from(c) <= col);

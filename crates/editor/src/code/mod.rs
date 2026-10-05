@@ -65,6 +65,8 @@ pub mod git;
 mod input;
 pub(crate) mod paint;
 pub mod select;
+#[cfg(test)]
+mod tests;
 mod wrap;
 
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
@@ -1764,9 +1766,43 @@ impl CodeView {
 		self.measured_at = doc.version;
 	}
 
+	/// The document lines the frame's rows hold (in visual order, so by
+	/// line).
+	fn shown_lines(&self) -> Range<usize> {
+		let frame = self.frame.borrow();
+		let mut lines = frame
+			.rows
+			.iter()
+			.map(|r| r.line)
+			.filter(|&l| l != usize::MAX);
+		let first = lines.next();
+		first.map_or(0..0, |a| a..lines.next_back().unwrap_or(a) + 1)
+	}
+
+	/// Lines `lines` break into rows elsewhere now: their rows in the frame
+	/// fill again (a reused row would keep the old breaks: its text, first
+	/// column and indent).
+	fn unfill(&self, lines: &[usize]) {
+		if lines.is_empty() {
+			return;
+		}
+		for row in &mut self.frame.borrow_mut().rows {
+			if row.ghost.is_none() && lines.contains(&row.line) {
+				row.line = usize::MAX;
+			}
+		}
+	}
+
 	/// Applies finished background measurements; true when rows changed.
+	/// The frame's rows of a line whose rows moved fill again: they were cut
+	/// where its rows broke before (stand-ins, or a guessed count).
 	fn pull_measure(&mut self, doc: &Document) -> bool {
+		if self.measuring.is_none() && self.long_rows.is_empty() {
+			return false;
+		}
 		let mut changed = false;
+		let shown = self.shown_lines();
+		let mut reshaped: SmallVec<[usize; 4]> = SmallVec::new();
 		if let Some(handle) = &self.measuring {
 			// Results for an older version are dropped (lines moved).
 			let current = self.measured_at == doc.version;
@@ -1777,8 +1813,11 @@ impl CodeView {
 				}
 				for (i, n) in counts.iter().enumerate() {
 					let line = first + i;
-					if map.needs_measure(line) {
-						changed |= map.set_count(line, *n) != 0;
+					if map.needs_measure(line) && map.set_count(line, *n) != 0 {
+						changed = true;
+						if shown.contains(&line) {
+							reshaped.push(line);
+						}
 					}
 				}
 			});
@@ -1794,8 +1833,12 @@ impl CodeView {
 			let map = &mut self.map;
 			let done = self.long_rows[i].handle.drain(|(line, starts)| {
 				// New row starts reshape the line even when its count held.
-				map.set_rows(line, starts);
-				changed = true;
+				if map.set_rows(line, starts) {
+					changed = true;
+					if shown.contains(&line) {
+						reshaped.push(line);
+					}
+				}
 			});
 			if done {
 				self.long_rows.swap_remove(i);
@@ -1803,6 +1846,7 @@ impl CodeView {
 				i += 1;
 			}
 		}
+		self.unfill(&reshaped);
 		if changed {
 			self.stale = true;
 		}
@@ -1890,13 +1934,18 @@ impl CodeView {
 		let _span = tracing::trace_span!("code_layout", rows = self.map.rows()).entered();
 		self.stale = false;
 		let h = f64::from(m.h);
+		// Lines measured here whose rows the frame holds (filled while their
+		// count was a guess).
+		let held = self.shown_lines();
+		let mut reshaped: SmallVec<[usize; 4]> = SmallVec::new();
 		if self.layout == Layout::Inline {
 			// As tall as its rows; never scrolls vertically. Every line is
 			// measured first: the height counts wrapped rows.
 			if self.map.wraps() {
 				for line in self.map.lines() {
-					self.map.measure(&doc.text, line);
-					self.long_line_rows(doc, line);
+					if self.map.measure(&doc.text, line) != 0 && held.contains(&line) {
+						reshaped.push(line);
+					}
 				}
 			}
 			self.anchor = Anchor { line: self.map.lines().start, sub: 0, px: 0.0 };
@@ -1913,11 +1962,13 @@ impl CodeView {
 			let end = row + view_rows + limits::OVERSCAN as u64;
 			while row < end.min(self.map.rows()) {
 				let (line, _) = self.map.line_of(row);
-				self.map.measure(&doc.text, line);
-				self.long_line_rows(doc, line);
+				if self.map.measure(&doc.text, line) != 0 && held.contains(&line) {
+					reshaped.push(line);
+				}
 				row = self.map.row_of(line) + u64::from(self.map.line_rows(line));
 			}
 		}
+		self.unfill(&reshaped);
 		let offset = self.offset().min(self.max_offset());
 		self.set_offset(offset);
 		self.scroll_x = self.scroll_x.clamp(0.0, self.max_x(doc));
@@ -1928,6 +1979,7 @@ impl CodeView {
 		};
 		let first = shown.start.saturating_sub(limits::OVERSCAN as u64);
 		let last = (shown.end + limits::OVERSCAN as u64).min(self.map.rows());
+		self.want_long_rows(doc, first..last);
 		self.fill_rows(doc, first, last);
 		self.filled = first..last;
 		let gutter = self.gutter_cols(doc);
@@ -2022,12 +2074,35 @@ impl CodeView {
 			|| (self.filled.end < self.map.rows() && band.end + margin > self.filled.end)
 	}
 
-	/// Starts measuring a long wrapped line's row starts on a worker, unless
-	/// they are kept or already being measured for this version.
+	/// Wants the row starts of the long lines in visual rows `rows` (the
+	/// rows the frame fills), keeping every one of them. Lines elsewhere
+	/// only need their counts (an inline view counts its whole range) and
+	/// keep stand-in rows, so a view of many long lines never evicts row
+	/// starts it shows only to measure them again.
+	fn want_long_rows(&mut self, doc: &Document, rows: Range<u64>) {
+		if !self.map.wraps() {
+			return;
+		}
+		let mut long: SmallVec<[usize; 8]> = SmallVec::new();
+		let mut row = rows.start;
+		while row < rows.end {
+			let (line, _) = self.map.line_of(row);
+			if doc.text.line_range(line).len() > limits::WRAP_SYNC_BYTES {
+				long.push(line);
+			}
+			row = self.map.row_of(line) + u64::from(self.map.line_rows(line));
+		}
+		self.map.keep_rows(long.len());
+		for line in long {
+			self.long_line_rows(doc, line);
+		}
+	}
+
+	/// Starts measuring long wrapped line `line`'s row starts on a worker,
+	/// unless they are kept (they become the last evicted) or already being
+	/// measured for this version.
 	fn long_line_rows(&mut self, doc: &Document, line: usize) {
-		if !self.map.wraps()
-			|| doc.text.line_range(line).len() <= limits::WRAP_SYNC_BYTES
-			|| self.map.has_rows(line)
+		if self.map.touch_rows(line)
 			|| self
 				.long_rows
 				.iter()
