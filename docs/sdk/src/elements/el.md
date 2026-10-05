@@ -353,16 +353,18 @@ user clicks `l` and `b`, Go sends `values = {size = "l", notify = true, tags =
 ### Actions on any `el`
 
 `actions` work on every `el`, not only `button`: a `div` row, an `li`, a
-`td`. `{click = "open"}` sends `{ev = "action", id, act = "open"}`, with
+`td`. `{click = "show"}` sends `{ev = "action", id, act = "show"}`, with
 `mods` when modifier keys were held and `values` inside a form. The
 triggers are `click` and `dblclick` (one action id each) and `menu` (a list
 of action ids for the right-click menu, which gets a Copy item unless it
 lists `copy`); see [Views](../guides/views.md) and the [common
-props](index.md). A `button` is the natural choice: it reads as a button to
+props](index.md). Tern keeps `toggle`, `copy`, `open` and `zoom` for itself
+and sends `select` and `activate` as their own events; pick another name for
+an action of yours. A `button` is the natural choice: it reads as a button to
 assistive technology.
 
 ```lua
-ui.el("li", { class = "file", text = path, actions = { click = "open", dblclick = "edit" } })
+ui.el("li", { class = "file", text = path, actions = { click = "show", dblclick = "edit" } })
 ```
 
 ### Accessibility

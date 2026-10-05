@@ -53,6 +53,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - `tern web serve` works from an installed Tern: the macOS app, the Windows installer and the Linux tarball include the web client
 - Check for Updates no longer asks you to move a Tern that's already in Applications: it says why it can't update there, and a copy macOS runs from quarantine says how to fix that
 - `tern` runs in Tern's own terminals on macOS even when no folder on your PATH could take its link
+- A plugin's `cx.session:event` on a canvas reaches the canvas's `canvas_action` handlers as a click does, and events a canvas can't take raise an error instead of vanishing
 
 ## 0.4.5
 

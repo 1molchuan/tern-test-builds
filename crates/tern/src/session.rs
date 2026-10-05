@@ -860,6 +860,10 @@ pub struct Session {
 	pending_views:      Vec<plugin::PendingView>,
 	/// Canvas envelopes waiting for their pane's terminal transport.
 	pending_canvas:     Vec<(u64, Vec<u8>)>,
+	/// Canvas actions window Lua sent with `cx.session:event`, delivered
+	/// like clicks once the call returns ([`crate::plugins::poll`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	canvas_actions:     Vec<(u64, serde_json::Value)>,
 	/// What host plugins asked of the window (toasts, opens, copies), with
 	/// the pane they came from when known, oldest first
 	/// ([`Self::take_plugin_effects`]).
@@ -978,6 +982,8 @@ impl Session {
 			plugin_version: 0,
 			pending_views: Vec::new(),
 			pending_canvas: Vec::new(),
+			#[cfg(not(target_arch = "wasm32"))]
+			canvas_actions: Vec::new(),
 			plugin_effects: Vec::new(),
 			window_reload: false,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

@@ -314,6 +314,84 @@ mod tests {
 		.expect("Carly canvases");
 	}
 
+	/// Runs Carly's `lua` tool with `code` to its answer.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn carly_lua(app: &mut crate::view::Tern, code: &str) {
+		use crate::view::carly::{lua, tools::Outcome};
+
+		let call = stencil_carly::Call {
+			id:     String::from("canvas-event"),
+			name:   String::from("lua"),
+			origin: stencil_carly::Origin::User,
+			args:   json!({ "code": code }),
+		};
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+		let mut outcome = lua::run(app, &call);
+		let answer = loop {
+			assert!(std::time::Instant::now() < deadline, "the Lua call settles");
+			match outcome {
+				Outcome::Now(answer) => break answer,
+				Outcome::Wait(mut pending) => {
+					app.poll();
+					if let Some(answer) = pending.step(app, std::time::Instant::now()) {
+						break answer;
+					}
+					outcome = Outcome::Wait(pending);
+					std::thread::sleep(std::time::Duration::from_millis(1));
+				},
+			}
+		};
+		assert!(!answer.error, "{}", answer.text);
+	}
+
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[test]
+	fn session_events_reach_canvas_handlers_as_clicks() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = crate::view::Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(std::sync::Arc::new(|| {}));
+		carly_lua(
+			&mut app,
+			r"
+			tern.carly.on_canvas(function(ev, cx)
+				local heard = ev.act .. ' from ' .. ev.node
+				local status = tern.ui.node('text', {key = 'status', text = heard})
+				cx.canvas:set(ev.pane, {set = {status = status}})
+				return true
+			end)
+			local pane = assert(cx.canvas:open {
+				title = 'CI',
+				view = tern.ui.col({
+					tern.ui.node('text', {key = 'status', text = 'failing'}),
+					tern.ui.node('badge', {key = 'retry', text = 'Retry',
+						actions = {click = 'retry'}}),
+				}),
+			})
+			-- Sent before the canvas has even reached the pane.
+			cx.session:event(pane, {ev = 'action', id = 'retry', act = 'retry'})
+			assert(not pcall(function() cx.session:event(pane, {ev = 'toggle', id = 'retry'}) end))
+			",
+		);
+		let pane = app
+			.session
+			.panes
+			.iter()
+			.find(|p| p.plugin.as_ref().is_some_and(|p| p.kind == canvas::KIND))
+			.expect("Lua opened a canvas")
+			.id;
+		let status = |app: &crate::view::Tern| {
+			get(&app.session, pane)
+				.and_then(|c| c.view)
+				.map(|v| v["c"][0]["p"]["text"].clone())
+		};
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+		while status(&app) != Some(json!("retry from retry")) {
+			assert!(std::time::Instant::now() < deadline, "the canvas handler hears the action");
+			app.poll();
+			std::thread::sleep(std::time::Duration::from_millis(1));
+		}
+	}
+
 	#[test]
 	fn ordinary_panes_are_not_canvases() {
 		let s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);

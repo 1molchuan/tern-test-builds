@@ -2,7 +2,7 @@
 
 use mlua::{Lua, Table, UserDataMethods, Value};
 use serde_json::Value as Json;
-use stencil_plugins::api::json;
+use stencil_plugins::{api::json, block::canvas::KIND};
 
 use super::{SessionCx, app_id, borrow, lua_id};
 use crate::view::{
@@ -83,6 +83,24 @@ pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
 		let event = json::to_json(&Value::Table(event))?;
 		let mut app = borrow(&cx.app)?;
 		let id = resolve(&app, spec)?.ok_or_else(|| mlua::Error::runtime("pane not found"))?;
+		// A canvas has no program: its actions go to the owner's handlers,
+		// as a click's do, once this call has returned.
+		if app
+			.session
+			.pane(id)
+			.and_then(|p| p.plugin.as_ref())
+			.is_some_and(|p| p.kind == KIND)
+		{
+			if event.get("ev").and_then(Json::as_str) != Some("action")
+				|| !event.get("act").is_some_and(Json::is_string)
+			{
+				return Err(mlua::Error::runtime(
+					"a canvas takes only action events ({ev = \"action\", act = …})",
+				));
+			}
+			app.session.queue_canvas_action(id, event);
+			return Ok(());
+		}
 		let term = app
 			.session
 			.pane_mut(id)

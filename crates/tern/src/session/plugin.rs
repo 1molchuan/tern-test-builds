@@ -182,6 +182,38 @@ impl Session {
 		}
 	}
 
+	/// Queues action `event` for canvas `pane`, delivered as its click would
+	/// be after the Lua call that sent it returns.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn queue_canvas_action(&mut self, pane: u64, event: serde_json::Value) {
+		self.canvas_actions.push((pane, event));
+		if let Some(wake) = &self.wake {
+			wake();
+		}
+	}
+
+	/// Takes the queued canvas actions whose canvas this window can read,
+	/// oldest first. The rest wait for their canvas to arrive (one opened in
+	/// the same call), and go with their pane.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn take_canvas_actions(&mut self) -> Vec<(u64, serde_json::Value)> {
+		use crate::plugins::cx::canvas;
+
+		let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.canvas_actions)
+			.into_iter()
+			.partition(|(pane, _)| canvas::metadata(self, *pane).is_some());
+		self.canvas_actions = waiting
+			.into_iter()
+			.filter(|(pane, _)| {
+				self
+					.pane(*pane)
+					.and_then(|p| p.plugin.as_ref())
+					.is_some_and(|p| p.kind == stencil_plugins::block::canvas::KIND)
+			})
+			.collect();
+		ready
+	}
+
 	/// Canvas envelopes not yet flushed, in input order.
 	pub(crate) fn queued_canvas(&self, pane: u64) -> impl Iterator<Item = &[u8]> {
 		self

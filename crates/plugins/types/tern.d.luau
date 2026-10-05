@@ -1304,7 +1304,8 @@ declare extern type SessionCx with
 	function surface(self, pane: number | string, opts: SurfaceOpts?): (SurfaceTree | string)?
 	--- Tern's block UI accessibility subtree; nil when hidden or not mounted.
 	function view(self, pane: number | string, opts: SurfaceOpts?): (ViewNode | string)?
-	--- Sends a TSP event such as {ev = "action", id = "main.button", act = "click"}.
+	--- Sends a TSP event such as {ev = "action", id = "main.button", act = "click"}; a canvas takes
+	--- only action events and delivers them to its owner as clicks once the caller returns.
 	function event(self, pane: number | string, ev: { [string]: any }): ()
 	--- Every pane.
 	function panes(self): { PaneInfo }
