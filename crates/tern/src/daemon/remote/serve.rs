@@ -49,6 +49,7 @@ use tokio::{
 use super::{
 	DEFAULT_PORT, auth,
 	conn::Conn,
+	install,
 	limit::{Limiter, Source},
 	login,
 	overlay::{self, Infra},
@@ -180,48 +181,134 @@ pub(super) fn state_dir(user: bool, flag: Option<&Path>) -> Option<PathBuf> {
 		})
 }
 
-/// Refuses `path` (the system service's state directory or policy, which
-/// decide who may log in as whom, root included) unless root alone can
-/// change it: it and every directory above it owned by root and writable
-/// by nobody else (a directory above may be world-writable with the sticky
-/// bit, as `/tmp` is: then nobody else can replace what root put there).
-/// Where `path` does not exist yet the check starts at its nearest
-/// existing directory, the rest being made by root.
+/// Resolves `path` (the system service's state directory or policy, which
+/// decide who may log in as whom, root included) to the path to use from
+/// then on — the same file, by a way without symbolic links — refusing it
+/// unless root alone can change what it names. Each step of the way as
+/// spelled, and as each symbolic link on it leads, is checked: every
+/// symbolic link owned by root, every directory and the file itself owned
+/// by root and writable by nobody else (a directory on the way may be
+/// world-writable with the sticky bit, as `/tmp` is: then nobody else can
+/// replace what root put there). Where `path` does not exist yet, the
+/// directory it would be made in must be root's alone, the rest being made
+/// by root.
+///
+/// Using the resolved path afterwards (not `path` again) keeps a check that
+/// passed true: nothing on it can be swapped by anyone but root.
 ///
 /// # Errors
-/// What is wrong with which directory or file, to print.
-pub(super) fn root_only(path: &Path) -> Result<(), String> {
-	let mut existing = path;
-	while !existing.exists() {
-		existing = existing
-			.parent()
-			.ok_or_else(|| format!("{}: no existing directory above it", path.display()))?;
-	}
-	let real = existing
-		.canonicalize()
-		.map_err(|e| format!("{}: {e}", existing.display()))?;
-	for at in real.ancestors() {
-		let meta = std::fs::metadata(at).map_err(|e| format!("{}: {e}", at.display()))?;
-		let mode = meta.mode();
-		let sticky = meta.is_dir() && mode & 0o1000 != 0 && at != real;
-		let why = if meta.uid() != 0 {
-			Some(format!("is owned by uid {}", meta.uid()))
-		} else if mode & 0o022 != 0 && !sticky {
-			Some(String::from("is writable by group or others"))
-		} else {
-			None
-		};
-		if let Some(why) = why {
-			return Err(format!(
-				"{}: {} {why}; the system service's policy and host key must be changeable by root \
-				 alone (use a root-owned directory on persistent storage, such as /etc/tern or \
-				 /home/.tern-remote, or serve only yourself with --user)",
-				path.display(),
-				at.display()
-			));
+/// What is wrong with which directory, link or file, to print.
+pub(super) fn root_only(path: &Path) -> Result<PathBuf, String> {
+	use std::{collections::VecDeque, ffi::OsString, path::Component};
+	/// Symbolic links followed at most (Linux's `MAXSYMLINKS`).
+	const MAX_LINKS: usize = 40;
+	/// Queues `path`'s components (after any root) in front of `todo`.
+	fn queue(todo: &mut VecDeque<OsString>, path: &Path) {
+		for component in path.components().rev() {
+			match component {
+				Component::Normal(name) => todo.push_front(name.to_owned()),
+				Component::ParentDir => todo.push_front(OsString::from("..")),
+				Component::RootDir | Component::Prefix(_) | Component::CurDir => {},
+			}
 		}
 	}
-	Ok(())
+	let refuse = |at: &Path, why: &str| {
+		format!(
+			"{}: {} {why}; the system service's policy and host key must be changeable by root alone \
+			 (use a root-owned directory on persistent storage, such as /etc/tern or \
+			 /home/.tern-remote, or serve only yourself with --user)",
+			path.display(),
+			at.display()
+		)
+	};
+	// Why `meta` (of `at`) is not root's alone; `Ok(true)` when it passes
+	// only as a sticky directory (fine to pass through, not to make in).
+	let check = |at: &Path, meta: &std::fs::Metadata, last: bool| {
+		let mode = meta.mode();
+		let sticky = meta.is_dir() && mode & 0o1000 != 0 && !last;
+		if meta.uid() != 0 {
+			Err(refuse(at, &format!("is owned by uid {}", meta.uid())))
+		} else if mode & 0o022 == 0 {
+			Ok(false)
+		} else if sticky {
+			Ok(true)
+		} else {
+			Err(refuse(at, "is writable by group or others"))
+		}
+	};
+	let absolute = if path.is_absolute() {
+		path.to_path_buf()
+	} else {
+		std::env::current_dir()
+			.map_err(|e| format!("{}: {e}", path.display()))?
+			.join(path)
+	};
+	let mut real = PathBuf::from("/");
+	let root = std::fs::symlink_metadata(&real).map_err(|e| format!("/: {e}"))?;
+	if check(&real, &root, false)? {
+		return Err(refuse(&real, "is writable by group or others"));
+	}
+	let mut todo = VecDeque::new();
+	queue(&mut todo, &absolute);
+	// Per component of `real`, whether it passed only as a sticky
+	// directory; whether `real` does not exist (made by root later, as is
+	// everything below it).
+	let mut lenient: Vec<bool> = Vec::new();
+	let mut missing = false;
+	let mut links = 0;
+	while let Some(name) = todo.pop_front() {
+		if name == ".." {
+			if missing {
+				return Err(format!(
+					"{}: `..` below {}, which does not exist",
+					path.display(),
+					real.display()
+				));
+			}
+			// `real` holds no symbolic links: its parent is the one it was
+			// reached from (and checked) or `/`.
+			real.pop();
+			lenient.pop();
+			continue;
+		}
+		let next = real.join(&name);
+		if missing {
+			real = next;
+			continue;
+		}
+		let meta = match std::fs::symlink_metadata(&next) {
+			Ok(meta) => meta,
+			Err(error) if error.kind() == io::ErrorKind::NotFound => {
+				if lenient.last() == Some(&true) {
+					return Err(refuse(&real, "is writable by group or others"));
+				}
+				missing = true;
+				real = next;
+				continue;
+			},
+			Err(error) => return Err(format!("{}: {}: {error}", path.display(), next.display())),
+		};
+		if meta.file_type().is_symlink() {
+			if meta.uid() != 0 {
+				return Err(refuse(&next, &format!("is a symbolic link owned by uid {}", meta.uid())));
+			}
+			links += 1;
+			if links > MAX_LINKS {
+				return Err(format!("{}: too many levels of symbolic links", path.display()));
+			}
+			let target = std::fs::read_link(&next)
+				.map_err(|e| format!("{}: {}: {e}", path.display(), next.display()))?;
+			if target.is_absolute() {
+				real = PathBuf::from("/");
+				lenient.clear();
+			}
+			queue(&mut todo, &target);
+			continue;
+		}
+		lenient.push(check(&next, &meta, todo.is_empty())?);
+		real = next;
+	}
+	Ok(real)
 }
 
 /// Parses the arguments.
@@ -255,7 +342,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			"--authorized-keys" => out.authorized_keys = Some(PathBuf::from(value()?)),
 			"--state-dir" => out.state_dir = Some(PathBuf::from(value()?)),
 			"--relay" => {
-				// A stock iroh-relay: it serves QUIC address discovery.
+				// A relay of one's own may serve QUIC address discovery (an
+				// iroh-relay with `enable_quic_addr_discovery` and TLS, UDP
+				// 7842 open; off by default): probe it there, which one
+				// without it does not answer.
 				infra.relay = url(arg, value()?)?;
 				infra.qad = true;
 			},
@@ -273,14 +363,14 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	Ok(out)
 }
 
-/// `tern remote host-key [--state-dir DIR]`: the `--user` service's (or,
-/// given its state directory, any service's) iroh endpoint id and
-/// fingerprint as one JSON line, making the host key first if there is
-/// none (what a cloud machine's bootstrap reports back).
+/// `tern remote host-key [--state-dir DIR]`: the service's iroh endpoint id
+/// and fingerprint as one JSON line, making the host key first if there is
+/// none (what a cloud machine's bootstrap reports back). The service is the
+/// one in `DIR`, else the installed one ([`key_service`]).
 pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 	let flag = match args {
 		[] => None,
-		[flag, dir] if flag == "--state-dir" => Some(Path::new(dir)),
+		[flag, dir] if flag == "--state-dir" => Some(PathBuf::from(dir)),
 		_ => {
 			eprintln!("usage: tern remote host-key [--state-dir DIR]");
 			return ExitCode::from(2);
@@ -290,8 +380,26 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 		eprintln!("tern remote host-key: {message}");
 		ExitCode::FAILURE
 	};
-	let Some(dir) = state_dir(true, flag) else {
+	// SAFETY: geteuid has no preconditions.
+	let root = unsafe { libc::geteuid() } == 0;
+	let (user, flag) = match flag {
+		Some(dir) => (true, Some(dir)),
+		None => match key_service(root, install::installed) {
+			Ok(service) => service,
+			Err(why) => return fail(why),
+		},
+	};
+	let Some(dir) = state_dir(user, flag.as_deref()) else {
 		return fail("no config directory for the host key; pass --state-dir DIR");
+	};
+	// The system service's directory as the service takes it, or not at all.
+	let dir = if user {
+		dir
+	} else {
+		match root_only(&dir) {
+			Ok(dir) => dir,
+			Err(why) => return fail(&why),
+		}
 	};
 	let key = match tls::HostKey::load_or_create(&dir) {
 		Ok(key) => key,
@@ -305,6 +413,41 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 		})
 	);
 	ExitCode::SUCCESS
+}
+
+/// Whose host key `tern remote host-key` shows without `--state-dir`:
+/// whether it is a `--user` service's and the `--state-dir` it was
+/// installed with. Someone other than `root` (`installed(true)`, else
+/// `installed(false)`: as [`install::installed`]) gets their own user
+/// service, else the system's file when it runs a `--user` service (a cloud
+/// machine's), else their own default; root gets the system service. A host
+/// key the caller cannot have is an error saying who can.
+///
+/// # Errors
+/// The system service's key asked for without root, and a `--user` service
+/// in the system's file (run as some user) asked for by root.
+fn key_service(
+	root: bool,
+	installed: impl Fn(bool) -> Option<install::Installed>,
+) -> Result<(bool, Option<PathBuf>), &'static str> {
+	if root {
+		return match installed(false) {
+			Some(service) if service.user => Err(
+				"the installed service is a --user one: run `tern remote host-key` as the user it \
+				 runs as",
+			),
+			Some(service) => Ok((false, service.state_dir)),
+			None => Ok((false, None)),
+		};
+	}
+	match installed(true).or_else(|| installed(false)) {
+		Some(service) if service.user => Ok((true, service.state_dir)),
+		Some(_) => Err(
+			"the system service's host key is root's: run `sudo tern remote host-key` (or pass \
+			 --state-dir DIR for a `tern remote serve --user` of yours)",
+		),
+		None => Ok((true, None)),
+	}
 }
 
 /// `tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR]
@@ -358,9 +501,12 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			.access
 			.clone()
 			.unwrap_or_else(|| dir.join(policy::FILE_NAME));
-		if let Err(error) = root_only(&dir).and_then(|()| root_only(&access)) {
-			return fail(&error);
-		}
+		// From here on the resolved paths, which nobody but root can swap.
+		let resolved = root_only(&dir).and_then(|dir| Ok((dir, root_only(&access)?)));
+		let (dir, access) = match resolved {
+			Ok(resolved) => resolved,
+			Err(error) => return fail(&error),
+		};
 		if let Err(error) = Policy::load(&access) {
 			return fail(&error);
 		}
@@ -1883,7 +2029,7 @@ mod tests {
 	#[test]
 	fn the_system_state_must_be_roots_alone_and_a_given_directory_wins() {
 		// /etc/tern, made by root below root's /etc, qualifies.
-		assert_eq!(root_only(&Path::new(SYSTEM_STATE_DIR).join("not-yet/made")), Ok(()));
+		root_only(&Path::new(SYSTEM_STATE_DIR).join("not-yet/made")).expect("root's /etc");
 		// SAFETY: geteuid has no preconditions.
 		if unsafe { libc::geteuid() } != 0 {
 			let mine = tempfile::tempdir().expect("tmp");
@@ -1896,6 +2042,54 @@ mod tests {
 		let args = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
 		let parsed = parse(&args(&["--state-dir", "/home/me/tern"])).expect("parses");
 		assert_eq!(parsed.state_dir.as_deref(), Some(dir));
+	}
+
+	#[test]
+	fn the_system_state_is_used_by_the_way_checked_never_through_a_users_link() {
+		// Root's own links (macOS's /etc → private/etc) are followed, and the
+		// service goes on with the path they lead to.
+		let etc = Path::new("/etc");
+		assert_eq!(root_only(etc), etc.canonicalize().map_err(|e| e.to_string()));
+		// SAFETY: geteuid has no preconditions.
+		if unsafe { libc::geteuid() } == 0 {
+			return;
+		}
+		// A link of this user's into root's tree: it could be pointed
+		// elsewhere once the service checked where it led.
+		let mine = tempfile::tempdir().expect("tmp");
+		let link = mine.path().join("state");
+		std::os::unix::fs::symlink(etc, &link).expect("symlink");
+		let why = root_only(&link).expect_err("a user's link");
+		assert!(why.contains("owned by uid"), "{why}");
+		assert!(root_only(&link.join("tern/access.toml")).is_err(), "nor anything below it");
+		// Nor a way through a user's directory and back out of it.
+		assert!(root_only(&mine.path().join("../etc")).is_err(), "through a user's directory");
+	}
+
+	#[test]
+	fn host_key_shows_the_installed_services_key_or_says_who_can() {
+		use install::Installed;
+		fn system(state_dir: Option<&'static str>) -> impl Fn(bool) -> Option<Installed> {
+			move |user| {
+				(!user).then(|| Installed { user: false, state_dir: state_dir.map(PathBuf::from) })
+			}
+		}
+		// Root: the system service, where it was installed (or the default).
+		let moved = Some(PathBuf::from("/home/.tern"));
+		assert_eq!(key_service(true, system(Some("/home/.tern"))), Ok((false, moved)));
+		assert_eq!(key_service(true, |_| None), Ok((false, None)));
+		// Anyone else is not shown a key of their own in its place.
+		assert!(key_service(false, system(None)).is_err_and(|why| why.contains("sudo")));
+		// Their own user service, or a system unit running a --user service
+		// (a cloud machine's), or nothing installed: theirs.
+		let mine = |user: bool| {
+			user.then(|| Installed { user: true, state_dir: Some(PathBuf::from("/srv/me")) })
+		};
+		assert_eq!(key_service(false, mine), Ok((true, Some(PathBuf::from("/srv/me")))));
+		let cloud = |user: bool| (!user).then_some(Installed { user: true, state_dir: None });
+		assert_eq!(key_service(false, cloud), Ok((true, None)));
+		assert!(key_service(true, cloud).is_err(), "root is not the user it runs as");
+		assert_eq!(key_service(false, |_| None), Ok((true, None)));
 	}
 
 	/// An account for [`resolved`] and [`admit_resolved`].

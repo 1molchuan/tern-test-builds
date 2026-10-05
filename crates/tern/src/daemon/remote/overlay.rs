@@ -42,9 +42,11 @@ pub(super) const PKARR: &str = "https://iroh.stencil.so/pkarr";
 pub(super) struct Infra {
 	/// The relay (`None`: direct paths only).
 	pub relay: Option<RelayUrl>,
-	/// Whether the relay answers QUIC address discovery on its default port
-	/// (`7842`), where an endpoint learns its public address for hole
-	/// punching. A stock `iroh-relay` does; Stencil's does not.
+	/// Whether to probe the relay for QUIC address discovery on its default
+	/// port (UDP `7842`), where an endpoint learns its public address for
+	/// hole punching. An `iroh-relay` serves it only when configured to
+	/// (`enable_quic_addr_discovery`, off by default, which needs TLS) and
+	/// UDP 7842 reaches it; Stencil's does not.
 	pub qad:   bool,
 	/// The pkarr server (`None`: publish and resolve nowhere).
 	pub pkarr: Option<RelayUrl>,

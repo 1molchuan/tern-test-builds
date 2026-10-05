@@ -43,8 +43,8 @@
 #
 # Clients reach this host on UDP 8376 or, where that is not reachable (no
 # inbound UDP, a NAT, a firewall), by its endpoint id over iroh's relay
-# (`tern remote host-key`, or the id `tern remote install` printed): the
-# same rules apply either way.
+# (`sudo tern remote host-key` prints it, as does `tern remote install`):
+# the same rules apply either way.
 #
 # Switches go above the first [[allow]]:
 #

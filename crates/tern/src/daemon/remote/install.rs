@@ -129,10 +129,20 @@ pub(super) fn user_service_path(home: &Path) -> PathBuf {
 	}
 }
 
-/// The `--state-dir` the installed service (the user's own when `user`)
-/// was installed with; `None` without one (or without a service), when it
-/// uses [`serve::state_dir`]'s default.
-pub(super) fn installed_state_dir(user: bool) -> Option<PathBuf> {
+/// An installed service, as its unit or property list says.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Installed {
+	/// Whether it runs `tern remote serve --user` (wherever its file is: a
+	/// cloud machine's system unit runs one as its user).
+	pub(super) user:      bool,
+	/// The `--state-dir` it was installed with; `None` when it uses
+	/// [`serve::state_dir`]'s default.
+	pub(super) state_dir: Option<PathBuf>,
+}
+
+/// The installed service: the invoking user's own when `user`, else the
+/// system's (`None`: not installed, or unreadable).
+pub(super) fn installed(user: bool) -> Option<Installed> {
 	let path = if user {
 		user_service_path(&Account::current()?.home)
 	} else if cfg!(target_os = "macos") {
@@ -140,23 +150,35 @@ pub(super) fn installed_state_dir(user: bool) -> Option<PathBuf> {
 	} else {
 		Path::new("/").join(SYSTEMD_UNIT_PATH)
 	};
-	state_dir_in(&std::fs::read_to_string(path).ok()?)
+	Some(installed_in(&std::fs::read_to_string(path).ok()?))
 }
 
-/// The `--state-dir` in a unit's `ExecStart=` or a plist's
-/// `ProgramArguments` as [`files`] writes them.
-fn state_dir_in(text: &str) -> Option<PathBuf> {
+/// The service a unit or property list (`text`, as [`files`] writes them)
+/// runs.
+fn installed_in(text: &str) -> Installed {
+	let words = service_words(text);
+	let state_dir = words
+		.iter()
+		.position(|w| w == "--state-dir")
+		.and_then(|at| words.get(at + 1))
+		.map(PathBuf::from);
+	Installed { user: words.iter().any(|w| w == "--user"), state_dir }
+}
+
+/// The words of a unit's `ExecStart=`, else a plist's strings (its
+/// `ProgramArguments` among them).
+fn service_words(text: &str) -> Vec<String> {
 	if let Some(exec) = text.lines().find_map(|l| l.strip_prefix("ExecStart=")) {
-		let words = systemd_words(exec);
-		let at = words.iter().position(|w| w == "--state-dir")?;
-		return words.get(at + 1).map(PathBuf::from);
+		return systemd_words(exec);
 	}
-	let mut strings = text.split("<string>").skip(1).filter_map(|s| {
-		s.split_once("</string>")
-			.map(|(value, _)| xml_unescape(value))
-	});
-	strings.find(|s| s == "--state-dir")?;
-	strings.next().map(PathBuf::from)
+	text
+		.split("<string>")
+		.skip(1)
+		.filter_map(|s| {
+			s.split_once("</string>")
+				.map(|(value, _)| xml_unescape(value))
+		})
+		.collect()
 }
 
 /// The files for `service` on this system; `host` is the root of the
@@ -474,7 +496,7 @@ fn nobody_warning(access: &Path, example: &str) -> String {
 	format!(
 		"\nWARNING: {} allows nobody: every login will be refused, even with the client's key in \
 		 the user's ~/.ssh/authorized_keys. To let {example}'s keys log in as {example}, \
-		 add\n\n{}\nto it (or rerun with --allow {example}). It is read afresh for each login.\n",
+		 add\n\n{}\nto it. It is read afresh for each login.\n",
 		access.display(),
 		indent(&rule(example, false))
 	)
@@ -769,7 +791,7 @@ mod tests {
 			prefix.join(SYSTEMD_UNIT_PATH)
 		};
 		let text = std::fs::read_to_string(unit).expect("the service");
-		assert_eq!(state_dir_in(&text), Some(state));
+		assert_eq!(installed_in(&text), Installed { user: false, state_dir: Some(state) });
 		assert!(parse(&args(&["--state-dir", "relative"])).is_err(), "the unit needs a full path");
 		assert!(parse(&args(&["--user", "--allow", "alice"])).is_err(), "user mode serves only you");
 	}
@@ -780,6 +802,8 @@ mod tests {
 		assert!(policy.is_empty(), "never allow-all by default");
 		let warning = nobody_warning(Path::new("/etc/tern/access.toml"), "carol");
 		assert!(warning.contains("allows nobody"), "{warning}");
+		// Rerunning would keep the policy as it is: the only fix is the edit.
+		assert!(!warning.contains("--allow"), "{warning}");
 		// The rule it prints is one the loader accepts and that lets carol in.
 		let printed = warning
 			.lines()
@@ -813,7 +837,10 @@ mod tests {
 		assert!(file.path.starts_with(home));
 		assert_eq!(file.mode, 0o600, "proxy credentials stay private");
 		assert!(filled(&file.text));
-		assert_eq!(state_dir_in(&file.text), Some(PathBuf::from("/home/alice/.config/tern")));
+		assert_eq!(installed_in(&file.text), Installed {
+			user:      true,
+			state_dir: Some(PathBuf::from("/home/alice/.config/tern")),
+		});
 		if cfg!(target_os = "macos") {
 			assert!(file.text.contains("<string>--user</string>"));
 			assert!(file.text.contains("<key>HTTPS_PROXY</key>"));
@@ -850,10 +877,11 @@ mod tests {
 		for dir in ["/home/me/tern state", "/srv/100%/$HOME/\"x\"", "/a&b<c>"] {
 			let service = Service { state: Path::new(dir), pass: true, ..system(&[], &[]) };
 			let files = files(&service, Path::new("/"));
-			assert_eq!(state_dir_in(&service_file(&files).text), Some(PathBuf::from(dir)));
+			let installed = installed_in(&service_file(&files).text);
+			assert_eq!(installed.state_dir, Some(PathBuf::from(dir)));
 			// The systemd unit too, whatever this OS installs.
 			let text = unit(UNIT, &service, &[String::from("--state-dir"), String::from(dir)]);
-			assert_eq!(state_dir_in(&text), Some(PathBuf::from(dir)), "{text}");
+			assert_eq!(installed_in(&text).state_dir, Some(PathBuf::from(dir)), "{text}");
 		}
 	}
 

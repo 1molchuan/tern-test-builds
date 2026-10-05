@@ -201,7 +201,7 @@ fn client_main(target: &str) -> ExitCode {
 			return ExitCode::FAILURE;
 		},
 	};
-	identities(&spec, &mut report);
+	identities(&spec, addr, &mut report);
 	let known = KnownHosts::at(Options::default().known_hosts);
 	let over_iroh = spec.endpoint_id();
 	// What the host presents: over iroh the endpoint id is the key.
@@ -293,12 +293,13 @@ fn unresolved(spec: &HostSpec, why: &str) -> Check {
 	Check::fail("spec", format!("cannot resolve {}: {why}", spec.host)).fix(
 		"Tern looks names up in DNS, not in ~/.ssh/config (HostName, ProxyCommand); use the \
 		 address, or reach a host behind a jump host by its endpoint id (`tern remote host-key` on \
-		 it prints it)",
+		 it prints it, with sudo for the system service)",
 	)
 }
 
-/// The keys this machine offers `spec`'s host, as connecting gathers them.
-fn identities(spec: &HostSpec, report: &mut Report) {
+/// The keys this machine offers `spec`'s host (at `addr` when reached
+/// directly), as connecting gathers them.
+fn identities(spec: &HostSpec, addr: Option<SocketAddr>, report: &mut Report) {
 	let ssh = ssh_config::lookup(&spec.host, spec.user.as_deref());
 	let socket = agent::socket(&ssh);
 	report.add(match &socket {
@@ -337,11 +338,26 @@ fn identities(spec: &HostSpec, report: &mut Report) {
 		);
 	}
 	if credentials.is_empty() {
-		report.add(Check::fail("keys", "nothing to log in with").fix(
-			"`ssh-add` your key, or name it with IdentityFile in ~/.ssh/config (Tern reads \
-			 unencrypted key files only; encrypted ones go in the agent)",
-		));
+		report.add(no_keys(addr));
 	}
+}
+
+/// The line for having no SSH key to offer the host at `addr` (`None`:
+/// reached by endpoint id, or unresolved): in the way unless the host is on
+/// the tailnet, where connecting offers this machine's Tailscale identity
+/// instead (the authentication check says whether the host takes it).
+fn no_keys(addr: Option<SocketAddr>) -> Check {
+	let fix = "`ssh-add` your key, or name it with IdentityFile in ~/.ssh/config (Tern reads \
+	           unencrypted key files only; encrypted ones go in the agent)";
+	if addr.is_some_and(|addr| super::tailscale::is_tailnet(addr.ip())) {
+		return Check::warn(
+			"keys",
+			"no SSH keys: the host is on the tailnet, so this machine's Tailscale identity is \
+			 offered instead",
+		)
+		.fix(format!("if the host's policy takes SSH keys only: {fix}"));
+	}
+	Check::fail("keys", "nothing to log in with").fix(fix)
 }
 
 /// Asks `addr` for a QUIC handshake: the key it presents (its fingerprint)
@@ -393,7 +409,8 @@ fn udp_check(
 				.map_or_else(String::new, |u| format!("{u}@"))
 		),
 		None => String::from(
-			"reach it by endpoint id over iroh instead (`tern remote host-key` on the host prints it)",
+			"reach it by endpoint id over iroh instead (`tern remote host-key` on the host prints \
+			 it, with sudo for the system service)",
 		),
 	};
 	match answer {
@@ -424,8 +441,9 @@ fn known_id(known: &KnownHosts, spec: &HostSpec, seen: Option<&str>) -> Option<S
 	})
 }
 
-/// The relay, and the pkarr record of endpoint id `id` (when known).
-/// Failures fail the run when the host is reached over iroh (`needed`).
+/// The relay, and the pkarr record of endpoint id `id` (when known). The
+/// relay failing fails the run when the host is reached over iroh
+/// (`needed`); the pkarr record never does ([`pkarr_check`]).
 fn iroh_checks(
 	runtime: &tokio::runtime::Runtime,
 	id: Option<&str>,
@@ -453,15 +471,30 @@ fn iroh_checks(
 		));
 		return;
 	};
-	report.add(match runtime.block_on(resolve_id(&infra, id)) {
+	report.add(pkarr_check(id, runtime.block_on(resolve_id(&infra, id))));
+}
+
+/// The line for what the pkarr server said of endpoint id `id`. A host on
+/// the client's relay is dialed through it without the record, so neither
+/// a missing record nor an unreachable server fails the run: when the dial
+/// did need it, the authentication check fails, saying so.
+fn pkarr_check(id: &str, found: Result<Option<String>, String>) -> Check {
+	match found {
 		Ok(Some(at)) => Check::ok("pkarr", format!("endpoint id {id} is published: {at}")),
-		Ok(None) => bad("pkarr", format!("no record for endpoint id {id}")).fix(
+		Ok(None) => Check::warn(
+			"pkarr",
+			format!(
+				"no record for endpoint id {id}: only a host on {} is reached (through it)",
+				overlay::RELAY
+			),
+		)
+		.fix(
 			"the host's service is not running with iroh, or its publishing fails (its log says \
 			 \"cannot publish this host to pkarr\"): run `tern remote doctor --host` there",
 		),
-		Err(why) => bad("pkarr", format!("{}: {why}", overlay::PKARR))
+		Err(why) => Check::warn("pkarr", format!("{}: {why}", overlay::PKARR))
 			.fix("let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY)"),
-	});
+	}
 }
 
 /// Where the pkarr server of `infra` says endpoint id `id` is: its relay,
@@ -504,8 +537,8 @@ fn host_key_check(spec: &HostSpec, known: &KnownHosts, seen: Option<&str>) -> Ch
 				Check::ok("host key", format!("{seen}, vouched for by pinned endpoint id {id}"))
 			},
 			None => Check::warn("host key", format!("{seen} is not pinned yet")).fix(format!(
-				"compare it with `tern remote host-key` on the host, then: tern remote trust \
-				 {authority} {seen}"
+				"compare it with the fingerprint `tern remote host-key` prints on the host (with sudo \
+				 for the system service), then: tern remote trust {authority} {seen}"
 			)),
 		},
 	}
@@ -551,7 +584,7 @@ fn auth_check(spec: &HostSpec) -> Check {
 		ConnectError::NoCredentials(_) => {
 			Check::fail("auth", error.to_string()).fix("`ssh-add` a key the host authorizes")
 		},
-		_ => Check::fail("auth", error.to_string()).fix("see the failing checks above"),
+		_ => Check::fail("auth", error.to_string()).fix("see the failing and warning checks above"),
 	}
 }
 
@@ -665,7 +698,7 @@ mod host {
 		let state = args
 			.state_dir
 			.clone()
-			.or_else(|| install::installed_state_dir(user));
+			.or_else(|| install::installed(user).and_then(|s| s.state_dir));
 		let authorized = args
 			.authorized_keys
 			.clone()
@@ -736,11 +769,11 @@ mod host {
 	/// Whether the system service accepts its state directory `dir` and
 	/// policy `access`: root alone may change them.
 	fn state_check(dir: &Path, access: &Path) -> Check {
-		match serve::root_only(dir).and_then(|()| serve::root_only(access)) {
-			Ok(()) => Check::ok("state", format!("{} (only root can change it)", dir.display())),
+		match serve::root_only(dir).and_then(|_| serve::root_only(access)) {
+			Ok(_) => Check::ok("state", format!("{} (only root can change it)", dir.display())),
 			Err(why) => Check::fail("state", format!("the service refuses to start: {why}")).fix(
-				"chown root and chmod go-w it and every directory above it (or pick another \
-				 --state-dir)",
+				"chown root and chmod go-w it and every directory above it, and name it by a way \
+				 through root's symbolic links only (or pick another --state-dir)",
 			),
 		}
 	}
@@ -1210,16 +1243,30 @@ mod host {
 			report.add(Check::skip("pkarr", "no host key, no endpoint id"));
 			return;
 		};
-		report.add(match runtime.block_on(super::resolve_id(&infra, id)) {
+		report.add(host_pkarr_check(id, runtime.block_on(super::resolve_id(&infra, id))));
+	}
+
+	/// The line for what the pkarr server said of this host's endpoint id
+	/// `id`. Clients dial an endpoint id through Stencil's relay without
+	/// the record (the relay check above is the one they need), so its
+	/// trouble does not fail the run.
+	fn host_pkarr_check(id: &str, found: Result<Option<String>, String>) -> Check {
+		match found {
 			Ok(Some(at)) => Check::ok("pkarr", format!("this host is published: {at}")),
-			Ok(None) => Check::fail("pkarr", format!("no record for this host's endpoint id {id}"))
-				.fix(
-					"the service publishes on start: is it running, with iroh (no --no-iroh)? Its log \
-					 says why publishing fails (\"cannot publish this host to pkarr\")",
+			Ok(None) => Check::warn(
+				"pkarr",
+				format!(
+					"no record for this host's endpoint id {id}: clients reach it through {} only",
+					overlay::RELAY
 				),
-			Err(why) => Check::fail("pkarr", format!("{}: {why}", overlay::PKARR))
+			)
+			.fix(
+				"the service publishes on start: is it running, with iroh (no --no-iroh)? Its log \
+				 says why publishing fails (\"cannot publish this host to pkarr\")",
+			),
+			Err(why) => Check::warn("pkarr", format!("{}: {why}", overlay::PKARR))
 				.fix("let outbound HTTPS to iroh.stencil.so through"),
-		});
+		}
 	}
 
 	#[cfg(test)]
@@ -1281,6 +1328,17 @@ mod host {
 			let elsewhere = key_check(&policy, &layout, Some(FINGERPRINT), Some("bob"));
 			assert_eq!(elsewhere.status, super::super::Status::Fail, "the user service serves alice");
 		}
+
+		#[test]
+		fn this_hosts_missing_pkarr_record_warns_since_clients_dial_through_the_relay() {
+			let id = "b".repeat(64);
+			for found in [Ok(None), Err(String::from("timeout"))] {
+				let check = host_pkarr_check(&id, found);
+				assert_eq!(check.status, super::super::Status::Warn, "{check}");
+			}
+			let ok = host_pkarr_check(&id, Ok(Some(String::from("https://iroh.stencil.so/"))));
+			assert_eq!(ok.status, super::super::Status::Ok);
+		}
 	}
 }
 
@@ -1299,6 +1357,31 @@ mod tests {
 		report.add(Check::fail("auth", "refused").fix("add the key"));
 		assert!(!report.passed());
 		assert_eq!(report.exit(), ExitCode::FAILURE);
+	}
+
+	#[test]
+	fn no_ssh_keys_fail_only_where_keys_are_the_way_in() {
+		// A tailnet host takes this machine's Tailscale identity.
+		let tailnet = SocketAddr::from(([100, 101, 102, 103], DEFAULT_PORT));
+		assert_eq!(no_keys(Some(tailnet)).status, Status::Warn);
+		// Elsewhere, and over iroh, SSH keys are all there is.
+		let lan = SocketAddr::from(([10, 0, 0, 5], DEFAULT_PORT));
+		assert_eq!(no_keys(Some(lan)).status, Status::Fail);
+		assert_eq!(no_keys(None).status, Status::Fail);
+	}
+
+	#[test]
+	fn a_missing_or_unreachable_pkarr_record_does_not_fail_the_run() {
+		let id = "a".repeat(64);
+		let published = pkarr_check(&id, Ok(Some(String::from("https://iroh.stencil.so/"))));
+		assert_eq!(published.status, Status::Ok);
+		// The dial goes through the relay without the record: the auth check
+		// fails when it did need it.
+		for found in [Ok(None), Err(String::from("timeout"))] {
+			let check = pkarr_check(&id, found);
+			assert_eq!(check.status, Status::Warn, "{check}");
+			assert!(check.fix.is_some(), "{check}");
+		}
 	}
 
 	#[test]
