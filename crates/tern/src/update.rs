@@ -17,10 +17,9 @@
 //!
 //! What is installed where ([`Install`]): on macOS the `.app` bundle the
 //! executable runs from; elsewhere the entries of the package's `tern/`
-//! folder (the executable, the web client's `tern-web/`, on Windows also
-//! `tern.com`, `conpty.dll` and `OpenConsole.exe`) in the executable's
-//! folder. Each old entry is renamed aside to `.<name>.old-<stamp>` first
-//! (running programs, the session
+//! folder (the executable, on Windows also `tern.com`, `conpty.dll` and
+//! `OpenConsole.exe`) in the executable's folder. Each old entry is renamed
+//! aside to `.<name>.old-<stamp>` first (running programs, the session
 //! daemon and its `OpenConsole.exe`s among them, keep their open files), the
 //! new one renamed into place (copied across volumes), and a failure renames
 //! everything back. The next updater start deletes what was set aside.
@@ -332,11 +331,6 @@ const SIDECARS: &[&str] = if cfg!(windows) {
 	&[]
 };
 
-/// The web client's folder in a package's `tern/` folder (`tern web
-/// serve`'s, `tools/build/package-tern.sh`): an install replaces it with the
-/// executable.
-const WEB_CLIENT: &str = "tern-web";
-
 impl Install {
 	/// Where the running executable is installed; the reason when it
 	/// cannot update itself (on macOS not in an app bundle, or its folder is
@@ -475,7 +469,6 @@ impl Install {
 			.unwrap_or_default();
 		std::iter::once(exe)
 			.chain(SIDECARS.iter().map(|&n| n.to_owned()))
-			.chain([WEB_CLIENT.to_owned()])
 			.collect()
 	}
 

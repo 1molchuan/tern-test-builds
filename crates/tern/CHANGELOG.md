@@ -62,7 +62,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - A wheel notch scrolls Linux browser blocks a few lines, not a page
 - Screen sharing on niri and other desktops without remote control falls back to view-only
 - Carly no longer thinks forever when a request fails, and she and git's AI help find omp under `$XDG_DATA_HOME`
-- `tern web serve` works from installed packages, and `tern` runs in Tern's macOS terminals without a PATH link
+- `tern` runs in Tern's macOS terminals without a PATH link
 - Check for Updates says why it can't update a Tern in Applications instead of asking to move it
 - The side tab list and account popover stop naming this machine when every session runs here
 - Plugin canvases receive `cx.session:event` like clicks

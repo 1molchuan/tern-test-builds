@@ -2,8 +2,7 @@
 ; User Setup (no administrator rights). Built by tools/build/package-tern-setup.sh
 ; from a portable package's tern\ folder (tern.exe, the GUI-subsystem app;
 ; tern.com, the console launcher a typed `tern` runs; conpty.dll and
-; OpenConsole.exe, the ConPTY Tern's panes run on; tern-web\, the web client
-; `tern web serve` serves):
+; OpenConsole.exe, the ConPTY Tern's panes run on):
 ;
 ;   iscc /DAppVersion=0.1.0 /DArch=x64|arm64 /DSource=<dir with tern.exe>
 ;        /DOutputDir=<dir> /DOutputName=<file name without .exe> tern-setup.iss
@@ -70,11 +69,6 @@ CloseApplications=no
 [Tasks]
 Name: "addtopath"; Description: "Add the tern command to PATH (new terminals)"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-
-[InstallDelete]
-; The web client of the Tern installed over, whole: none of its files
-; outlives the version it came with.
-Type: filesandordirs; Name: "{app}\tern-web"
 
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

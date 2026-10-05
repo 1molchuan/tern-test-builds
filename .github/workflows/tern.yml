@@ -14,9 +14,7 @@ name: Tern
 # Linux: macOS and Windows builds are cross-compiled, signed, notarized and
 # packaged there. The binaries ship stripped; each target's debug symbols
 # (.dSYM, .debug, .pdb) are a -symbols archive beside its packages, kept as
-# a run artifact and, when publishing, on build.stencil.so for admins. Every
-# package carries the web client `tern web serve` serves, built once
-# (`just tern-web`) for all of them.
+# a run artifact and, when publishing, on build.stencil.so for admins.
 on:
    push:
       tags: ["tern-v*"]
@@ -58,64 +56,9 @@ jobs:
               fi
               echo "version=$version" >>"$GITHUB_OUTPUT"
 
-   # Tern's web client (stencil-tern-web: WebAssembly, its page and icons),
-   # the same for every target: package-tern.sh copies it into each package.
-   web-client:
-      name: Build the web client
-      runs-on: blacksmith-8vcpu-ubuntu-2404
-      steps:
-         - uses: useblacksmith/checkout@v1
-
-         # The fonts the client compiles in, and its icons.
-         - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**"
-
-         # rust-toolchain.toml's nightly with its wasm32-unknown-unknown target.
-         - name: Install Rust
-           run: rustup toolchain install
-
-         - name: Install wasm-pack and just
-           uses: taiki-e/install-action@v2
-           with:
-              tool: wasm-pack,just
-
-         # As the build legs' cache, under a key of its own.
-         - name: Restore the build cache
-           uses: actions/cache/restore@v4
-           with:
-              path: |
-                 target
-                 ~/.cargo/registry/index
-                 ~/.cargo/registry/cache
-                 ~/.cargo/git/db
-              key: tern-ci-web-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
-              restore-keys: |
-                 tern-ci-web-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
-                 tern-ci-web-
-
-         - name: Build
-           run: rm -rf target/tern-web && just tern-web
-
-         - name: Save the build cache
-           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json') != ''
-           uses: actions/cache/save@v4
-           with:
-              path: |
-                 target
-                 ~/.cargo/registry/index
-                 ~/.cargo/registry/cache
-                 ~/.cargo/git/db
-              key: tern-ci-web-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-         - uses: actions/upload-artifact@v4
-           with:
-              name: web-client
-              path: target/tern-web
-              if-no-files-found: error
-
    build:
       name: Build ${{ matrix.target }}
-      needs: [version, web-client]
+      needs: version
       strategy:
          fail-fast: false
          matrix:
@@ -188,16 +131,6 @@ jobs:
               restore-keys: |
                  tern-ci-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
                  tern-ci-${{ matrix.target }}-
-
-         # The web client every package carries, in place of any the cache
-         # restored.
-         - name: Remove a cached web client
-           run: rm -rf target/tern-web
-
-         - uses: actions/download-artifact@v4
-           with:
-              name: web-client
-              path: target/tern-web
 
          # The Developer ID identity (PKCS #12) and the App Store Connect API
          # key as files; package-tern.sh signs, notarizes and staples with

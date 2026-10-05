@@ -344,8 +344,7 @@ web-serve port="8080": web
 
 # Build Tern's web client (`stencil-tern-web`), its page, web manifest and icons
 # (crates/tern/assets/icon/web) into target/tern-web, which
-# `tern web serve` serves (open the address it prints; needs a WebGPU browser)
-# and tools/build/package-tern.sh puts in every package.
+# `tern web serve` serves (open the address it prints; needs a WebGPU browser).
 [group('web')]
 tern-web:
     wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg

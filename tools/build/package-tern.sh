@@ -33,19 +33,13 @@
 # or in llvm-config's bindir), and for macOS targets cmake, zlib and bzip2
 # headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
 # libbz2-dev hfsprogs zip unzip); Linux legs use their container's objcopy.
-# Every package carries Tern's web client, which `tern web serve` serves
-# (crates/tern/src/daemon/web.rs): target/tern-web, built beforehand with
-# `just tern-web` (CI's web-client job), copied in as tern/tern-web/ (macOS:
-# Tern.app/Contents/Resources/tern-web/), where updates replace it with the
-# executable.
 # It writes into OUT_DIR, printing each file's path on a line of its own:
 #   macOS    Tern-VERSION-TARGET.zip: Tern.app, signed (below), zipped, what
 #            installed Terns update from; Tern-VERSION-TARGET.dmg: the disk
 #            image people install from (Tern.app beside an Applications link
 #            to drag it onto); Tern-VERSION-TARGET-symbols.zip: tern.dSYM
-#   Linux    Tern-VERSION-TARGET.tar.gz: tern/tern and tern/tern-web/,
-#            tarred. Browser blocks need a web engine the binary loads at
-#            run time when installed
+#   Linux    Tern-VERSION-TARGET.tar.gz: tern/tern, tarred. Browser blocks
+#            need a web engine the binary loads at run time when installed
 #            (optional; it starts without): WPE WebKit 2.0 with
 #            WPEBackend-fdo (Debian/Ubuntu libwpewebkit-2.0-1
 #            libwpebackend-fdo-1.0-1, Arch/Fedora wpewebkit
@@ -54,9 +48,8 @@
 #            Tern-VERSION-TARGET-symbols.tar.gz: tern/tern.debug
 #   Windows  Tern-VERSION-TARGET.zip: tern/tern.exe (GUI subsystem: no
 #            console window), tern/tern.com (stencil-tern-console, the
-#            console launcher a typed `tern` runs), tern/conpty.dll and
-#            tern/OpenConsole.exe (the pinned NuGet ConPTY, below) and
-#            tern/tern-web/, zipped
+#            console launcher a typed `tern` runs), and tern/conpty.dll and
+#            tern/OpenConsole.exe (the pinned NuGet ConPTY, below), zipped
 #            (its installer is package-tern-setup.sh's);
 #            Tern-VERSION-TARGET-symbols.zip: tern/tern.pdb and
 #            tern/tern_console.pdb (tern.com's)
@@ -134,11 +127,6 @@ windows-arm64) triple=aarch64-pc-windows-msvc ;;
 	;;
 esac
 name=Tern-$version-$target
-web=$root/target/tern-web
-if [[ ! -f $web/index.html || ! -f $web/pkg/stencil_tern_web_bg.wasm ]]; then
-	echo "$0: no web client in $web: build it first with \`just tern-web\`" >&2
-	exit 1
-fi
 export TERN_BUILD_COMMIT=${TERN_BUILD_COMMIT:-${GITHUB_SHA:-}}
 export TERN_VERSION=$version
 # No incremental state: CI restores its target directory from a cache rather
@@ -195,12 +183,6 @@ fetch() {
 		echo "$0: $1 has SHA-256 $sum, not $3" >&2
 		exit 1
 	fi
-}
-
-# Copies the web client to $1, a new folder in the package.
-web_client() {
-	cp -R "$web" "$1"
-	rm -f "$1/pkg/.gitignore"
 }
 
 # Unpacks the musl build of a pinned tool for the host's arch into $tools/$1
@@ -356,7 +338,6 @@ macos-*)
 	"$target_dir/ci/tern" bundle --exe "$bin" --icns crates/tern/assets/icon/tern.icns \
 		--out "$stage/bundle" --version "$version" >&2
 	app=$stage/bundle/Tern.app
-	web_client "$app/Contents/Resources/tern-web"
 	archive=$out/$name.zip
 	image=$out/$name.dmg
 	symbols=$out/$name-symbols.zip
@@ -392,7 +373,6 @@ linux-*)
 	mkdir -p "$stage/tern" "$stage/symbols/tern"
 	objcopy --only-keep-debug "$bin" "$stage/symbols/tern/tern.debug"
 	objcopy --strip-all --add-gnu-debuglink="$stage/symbols/tern/tern.debug" "$bin" "$stage/tern/tern"
-	web_client "$stage/tern/tern-web"
 	artifact=$out/$name.tar.gz
 	symbols=$out/$name-symbols.tar.gz
 	tar -C "$stage" -czf "$artifact" tern
@@ -415,7 +395,6 @@ windows-*)
 	cp "$bin.exe" "$stage/tern/tern.exe"
 	cp "$(dirname "$bin")/tern-console.exe" "$stage/tern/tern.com"
 	cp "$stage/conpty/$dll" "$stage/conpty/$console" "$stage/tern/"
-	web_client "$stage/tern/tern-web"
 	cp "$(dirname "$bin")"/{tern,tern_console}.pdb "$stage/symbols/tern/"
 	artifact=$out/$name.zip
 	symbols=$out/$name-symbols.zip
