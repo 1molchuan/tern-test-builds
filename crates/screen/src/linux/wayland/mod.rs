@@ -10,8 +10,9 @@
 //! stream's frames then arrive over `PipeWire` ([`pipewire`], loaded at run
 //! time) on its own thread, and input goes back as the `RemoteDesktop`
 //! session's `Notify*` calls. A portal without `RemoteDesktop` (wlroots
-//! compositors) gives a view-only session; one without `ScreenCast` cannot
-//! share.
+//! compositors), or whose `RemoteDesktop` cannot create a session (GNOME's
+//! backend under niri), gives a view-only `ScreenCast` session; one without
+//! `ScreenCast` cannot share.
 
 mod chores;
 mod pipewire;
@@ -225,7 +226,7 @@ impl Handshake {
 			chores,
 			session: session.path,
 			node,
-			devices: session.devices.unwrap_or(0),
+			devices: session.devices,
 			logical: session.stream.size,
 			clipboard: session.clipboard,
 		})
@@ -242,8 +243,9 @@ struct Live {
 	session:   OwnedObjectPath,
 	/// The stream's `PipeWire` node (input names it).
 	node:      u32,
-	/// `RemoteDesktop` devices the host granted.
-	devices:   u32,
+	/// `RemoteDesktop` devices the host granted; `None` for a view-only
+	/// `ScreenCast` session.
+	devices:   Option<u32>,
 	/// The stream's size in the compositor's logical coordinates.
 	logical:   Option<(u32, u32)>,
 	/// The portal shares the host's clipboard with the session.
@@ -361,17 +363,23 @@ impl Wayland {
 		device: u32,
 		inject: impl FnOnce(&Live) -> Result<(), Failure>,
 	) -> Result<(), Failure> {
-		if !self.remote {
-			return Err(Failure::new(
+		let view_only = || {
+			Failure::new(
 				FailureKind::InputPermission,
 				"This host's desktop portal offers no remote input: the session is view only",
-			));
+			)
+		};
+		if !self.remote {
+			return Err(view_only());
 		}
 		let live = self.live.lock();
 		let Some(live) = live.as_ref() else {
 			return Ok(());
 		};
-		if live.devices & device == 0 {
+		let Some(devices) = live.devices else {
+			return Err(view_only());
+		};
+		if devices & device == 0 {
 			let what = if device == DEVICE_POINTER {
 				"pointer"
 			} else {

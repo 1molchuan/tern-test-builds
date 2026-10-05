@@ -235,9 +235,26 @@ impl Portal {
 
 	/// Creates a session, selects keyboard, pointer and one monitor (and the
 	/// clipboard) and starts it: the host's dialog shows unless a remembered
-	/// choice restores it.
+	/// choice restores it. When the portal lists `RemoteDesktop` but cannot
+	/// create its session (the frontend offers it while the backend serving
+	/// the desktop lacks it: GNOME's under niri), the screen is shared alone
+	/// through a `ScreenCast` session, view only.
 	pub fn start(&self, plan: &Plan) -> Result<Session, Failure> {
-		let Plan { screen_cast, remote, clipboard, cursor_mode } = *plan;
+		let Plan { screen_cast, clipboard, cursor_mode, .. } = *plan;
+		let (remote, path) = match plan.remote {
+			Some(version) => match self.create_session(REMOTE_DESKTOP) {
+				Ok(path) => (Some(version), path),
+				Err(failure) if view_only_instead(&failure) => {
+					tracing::info!(
+						error = %failure,
+						"the desktop portal has no remote desktop session; sharing view only"
+					);
+					(None, self.create_session(SCREEN_CAST)?)
+				},
+				Err(failure) => return Err(failure),
+			},
+			None => (None, self.create_session(SCREEN_CAST)?),
+		};
 		let main = if remote.is_some() {
 			REMOTE_DESKTOP
 		} else {
@@ -245,18 +262,7 @@ impl Portal {
 		};
 		let persist = remote.map_or(screen_cast >= 4, |version| version >= 2);
 		let restore = persist.then(load_token).flatten();
-		tracing::debug!(restoring = restore.is_some(), "portal session starting");
-
-		let (token, session_token) = (new_token(), new_token());
-		let options = HashMap::from([
-			("handle_token", Value::from(token.as_str())),
-			("session_handle_token", Value::from(session_token.as_str())),
-		]);
-		let created = self.request(main, "CreateSession", &token, &(options,))?;
-		let path = session_handle(&created).ok_or_else(|| {
-			Failure::new(FailureKind::Other, "The desktop portal created no session")
-		})?;
-		let _ = self.session.set(path.clone());
+		tracing::debug!(remote = remote.is_some(), restoring = restore.is_some(), "portal session");
 
 		if let Some(version) = remote {
 			let available = self
@@ -288,6 +294,7 @@ impl Portal {
 		self.request(SCREEN_CAST, "SelectSources", &token, &(&path, options))?;
 
 		let clipboard = clipboard
+			&& remote.is_some()
 			&& self
 				.call(PATH, CLIPBOARD, "RequestClipboard", &(&path, super::options()))
 				.inspect_err(|e| tracing::debug!(error = %e, "no clipboard for the session"))
@@ -310,6 +317,22 @@ impl Portal {
 			devices: remote.map(|_| started.devices),
 			clipboard: clipboard && started.clipboard,
 		})
+	}
+
+	/// Creates a session of `iface` (`RemoteDesktop` or `ScreenCast`) and
+	/// watches for its end.
+	fn create_session(&self, iface: &str) -> Result<OwnedObjectPath, Failure> {
+		let (token, session_token) = (new_token(), new_token());
+		let options = HashMap::from([
+			("handle_token", Value::from(token.as_str())),
+			("session_handle_token", Value::from(session_token.as_str())),
+		]);
+		let created = self.request(iface, "CreateSession", &token, &(options,))?;
+		let path = session_handle(&created).ok_or_else(|| {
+			Failure::new(FailureKind::Other, "The desktop portal created no session")
+		})?;
+		let _ = self.session.set(path.clone());
+		Ok(path)
 	}
 
 	/// The `PipeWire` remote that streams the session's frames.
@@ -490,7 +513,7 @@ where
 /// The signal thread: routes what the portal emits until the connection
 /// closes.
 fn route(
-	iter: MessageIterator,
+	mut iter: MessageIterator,
 	responses: &kanal::Sender<Response>,
 	session: &OnceLock<OwnedObjectPath>,
 	status: &Status,
@@ -501,7 +524,7 @@ fn route(
 			.get()
 			.is_some_and(|session| session.as_str() == path)
 	};
-	for message in iter {
+	for message in iter.by_ref() {
 		let Ok(message) = message else { break };
 		let header = message.header();
 		let (Some(interface), Some(member), Some(path)) =
@@ -546,6 +569,10 @@ fn route(
 			_ => {},
 		}
 	}
+	// The messages end once the connection closed, which took its match
+	// rule with it: the iterator's own drop would ask the bus to remove the
+	// rule over that closed connection and log the broken pipe as a warning.
+	drop(iter.into_inner());
 	tracing::debug!("portal signals ended");
 }
 
@@ -595,6 +622,14 @@ fn answer(method: &str, code: u32, results: Results) -> Result<Results, Failure>
 			format!("The desktop portal ended the screen sharing request ({method})"),
 		)),
 	}
+}
+
+/// Whether a `RemoteDesktop` session that could not be created leaves a
+/// `ScreenCast` session to try: the portal failed the call or ended the
+/// request itself (code 2, as when no backend implements the interface);
+/// not when the host declined, never answered or the session closed.
+fn view_only_instead(failure: &Failure) -> bool {
+	failure.kind == FailureKind::Other
 }
 
 /// A portal call's error, for people.
@@ -815,6 +850,21 @@ mod tests {
 		assert_eq!(declined.kind, FailureKind::CapturePermission);
 		let ended = answer("Start", 2, Results::new()).expect_err("ended");
 		assert_eq!(ended.kind, FailureKind::Other);
+	}
+
+	#[test]
+	fn a_portal_failing_remote_desktop_shares_view_only() {
+		// xdg-desktop-portal ends `CreateSession` with code 2 when its
+		// backend lacks `org.freedesktop.impl.portal.RemoteDesktop`.
+		let ended = answer("CreateSession", 2, Results::new()).expect_err("ended");
+		assert!(view_only_instead(&ended));
+		let failed = portal_error("CreateSession failed", &"No such interface");
+		assert!(view_only_instead(&failed));
+		// The host's own answers stand.
+		let declined = answer("CreateSession", 1, Results::new()).expect_err("declined");
+		assert!(!view_only_instead(&declined));
+		let gone = Failure::new(FailureKind::DisplayGone, "Screen sharing ended on the host");
+		assert!(!view_only_instead(&gone));
 	}
 
 	#[test]
