@@ -25,10 +25,10 @@ by a background process, and for a window command that opens a block.
 
 The block runs `gh` on the machine that runs your panes (the daemon's
 host), so install the [GitHub CLI](https://cli.github.com) there and sign
-in with `gh auth login`. Then, from where you cloned
-[the SDK](../index.md#the-sdk):
+in with `gh auth login`. Then:
 
 ```sh
+git clone https://github.com/stencil-hq/tern-sdk
 tern plugin install tern-sdk/plugins/examples/review-queue
 ```
 

@@ -24,9 +24,8 @@ The plugin is host-only: the manifest names no window entry.
 
 ## Install
 
-From where you cloned [the SDK](../index.md#the-sdk):
-
 ```sh
+git clone https://github.com/stencil-hq/tern-sdk
 tern plugin install tern-sdk/plugins/examples/dirvars
 ```
 

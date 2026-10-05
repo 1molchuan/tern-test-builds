@@ -1,7 +1,7 @@
 # Example Plugins
 
 Seven complete plugins ship in [the SDK](../index.md#the-sdk) under
-`tern-sdk/plugins/examples/`.
+[`plugins/examples/`](https://github.com/stencil-hq/tern-sdk/tree/main/plugins/examples).
 Each one solves a real problem end to end and is written against the
 current API, so it doubles as a reference for how the pieces fit together.
 Every page explains the design decisions and then includes the full
@@ -35,10 +35,10 @@ source.
 ## Trying one
 
 Each example is a plugin folder with a `plugin.toml`, its Luau files and a
-`README.md`. From where you cloned [the SDK](../index.md#the-sdk), install
-a copy:
+`README.md`. Clone [the SDK](../index.md#the-sdk) and install a copy:
 
 ```sh
+git clone https://github.com/stencil-hq/tern-sdk
 tern plugin install tern-sdk/plugins/examples/jsonx
 ```
 

@@ -23,9 +23,8 @@ that uses both halves for one feature, with a module they share.
 
 ## Install
 
-From where you cloned [the SDK](../index.md#the-sdk):
-
 ```sh
+git clone https://github.com/stencil-hq/tern-sdk
 tern plugin install tern-sdk/plugins/examples/longrun
 ```
 

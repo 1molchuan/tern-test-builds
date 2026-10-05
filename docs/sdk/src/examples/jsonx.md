@@ -23,9 +23,8 @@ file-backed block and for `tern.route.open`.
 
 ## Install
 
-From where you cloned [the SDK](../index.md#the-sdk):
-
 ```sh
+git clone https://github.com/stencil-hq/tern-sdk
 tern plugin install tern-sdk/plugins/examples/jsonx
 ```
 
