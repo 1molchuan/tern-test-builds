@@ -213,7 +213,9 @@ _ksi_command_start() {
 	'builtin' 'local' fmt=$'\e]133;C;cmdline=%q\a'
 	'builtin' 'local' -a args
 	args=("$1")
-	'builtin' 'local' first=${${(z)1}[1]}
+	# `(A)` keeps a one-word line an array: without it `[1]` takes the first
+	# character, and a lone `gst` would never be found among the aliases.
+	'builtin' 'local' first=${${(Az)1}[1]}
 	if [[ -n $2 && $2 != "$1" ]] && (( ${+aliases[$first]} )); then
 		fmt=$'\e]133;C;cmdline=%q;cmdline_expanded=%q\a'
 		args+=("$2")

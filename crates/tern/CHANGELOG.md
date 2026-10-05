@@ -36,6 +36,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp's /copy picker scrolls its preview to the block you move to with → and ↑/↓
 - omp's MCP and other status toasts update in place above the composer instead of stacking over it
 - Long omp sessions no longer stall typing every few seconds while Tern saves them
+- Shell aliases such as `gst` and `gd` open the same native views as the commands they stand for, in zsh and bash
 - Elastic overscroll on macOS trackpads springs back when your fingers lift instead of being pulled again by the momentum that follows
 - The side tab list no longer heads your sessions with this machine's name while they all run here, even when a saved remote host is connecting or failed
 - One mouse wheel notch scrolls a browser block a few lines, not a page or more, on Linux systems without WPE WebKit

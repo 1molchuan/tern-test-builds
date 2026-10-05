@@ -986,6 +986,59 @@ mod tests {
 		let _ = fs::remove_dir_all(&integration);
 	}
 
+	/// Asserts `output` reports the aliased lines `gst` and `gsta list` with
+	/// the aliases [`alias_home`] defines expanded.
+	fn assert_aliases_expanded(shell: &str, output: &str) {
+		for mark in [
+			"\x1b]133;C;cmdline=gst;cmdline_expanded=echo\\ GST_RAN\x07",
+			"\x1b]133;C;cmdline=gsta\\ list;cmdline_expanded=echo\\ GSTA_RAN\\ list\x07",
+		] {
+			assert!(output.contains(mark), "{shell} did not report {mark:?}:\n{output:?}");
+		}
+	}
+
+	/// A home whose startup file `rc` defines the aliases `gst` and `gsta`.
+	fn alias_home(tag: &str, rc: &str) -> PathBuf {
+		let home = scratch(tag);
+		fs::create_dir_all(&home).expect("create home");
+		fs::write(home.join(rc), "alias gst='echo GST_RAN'\nalias gsta='echo GSTA_RAN'\n")
+			.expect("write rc");
+		home
+	}
+
+	#[test]
+	fn zsh_reports_one_word_aliases_expanded() {
+		// A one-word line is where `${${(z)1}[1]}` took the first character.
+		if !Path::new("/bin/zsh").exists() {
+			eprintln!("skipping: no /bin/zsh");
+			return;
+		}
+		let integration = scratch("zsh-alias");
+		install(&integration).expect("install");
+		let home = alias_home("zsh-alias-home", ".zshrc");
+		let input = "gst\ngsta list\nexit\n";
+		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, input, "enabled");
+		assert_aliases_expanded("zsh", &output);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn bash_reports_aliases_expanded() {
+		if !Path::new("/bin/bash").exists() {
+			eprintln!("skipping: no /bin/bash");
+			return;
+		}
+		let integration = scratch("bash-alias");
+		install(&integration).expect("install");
+		let home = alias_home("bash-alias-home", ".bashrc");
+		let input = "gst\ngsta list\nexit\n";
+		let output = run_shell("/bin/bash", &[], &home, &home, &integration, input, "enabled");
+		assert_aliases_expanded("bash", &output);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
 	#[test]
 	fn fish_reports_its_prompts_and_commands() {
 		let Some(fish) = which_fish() else {

@@ -247,11 +247,32 @@ _ksi_last_command() {
 	builtin printf '%s' "${line:-${BASH_COMMAND-}}"
 }
 
+# Command line `$1` with the alias its first word names expanded, in
+# `_ksi_expanded`, or empty when that word is no alias: what the command
+# actually runs, which `gst` alone does not tell the terminal. `alias` prints
+# the value quoted for the shell to read back, which `eval` undoes.
+_ksi_expand_alias() {
+	_ksi_expanded=
+	builtin local first=${1%%[[:space:]]*} value
+	[[ -n $first && $first != *[=\'\"\\\$]* ]] || return 0
+	value=$(builtin alias -- "$first" 2>/dev/null) || return 0
+	builtin eval "value=${value#*=}"
+	_ksi_expanded=$value${1#"$first"}
+}
+
 # Reports the start of a command's output, with the command line, shell-quoted
-# so that the terminal can show it and run it again.
+# so that the terminal can show it and run it again, and the line with its
+# alias expanded (`$2`) when there is one.
 _ksi_command_start() {
-	builtin printf '\e]133;C;cmdline=%q\a' "$1" > /dev/tty 2>/dev/null ||
-		builtin printf '\e]133;C;cmdline=%q\a' "$1"
+	builtin local fmt=$'\e]133;C;cmdline=%q\a'
+	builtin local -a args
+	args=("$1")
+	if [[ -n ${2-} && $2 != "$1" ]]; then
+		fmt=$'\e]133;C;cmdline=%q;cmdline_expanded=%q\a'
+		args+=("$2")
+	fi
+	builtin printf "$fmt" "${args[@]}" > /dev/tty 2>/dev/null ||
+		builtin printf "$fmt" "${args[@]}"
 }
 
 # Runs before each command of the command line, which is the only hook bash has
@@ -266,10 +287,11 @@ _ksi_preexec() {
 	if [[ -n $_ksi_prev_debug ]]; then
 		builtin eval "$_ksi_prev_debug"
 	fi
-	builtin local line
+	builtin local line _ksi_expanded
 	line=$(_ksi_last_command)
-	(( _ksi_marks )) && _ksi_command_start "$line"
-	_ksi_hint "$line"
+	_ksi_expand_alias "$line"
+	(( _ksi_marks )) && _ksi_command_start "$line" "$_ksi_expanded"
+	_ksi_hint "${_ksi_expanded:-$line}"
 	_ksi_set_title "${BASH_COMMAND-}"
 	(( _ksi_cursor )) && _ksi_emit "$_ksi_block"
 	return 0
