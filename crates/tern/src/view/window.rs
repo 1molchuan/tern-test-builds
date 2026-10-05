@@ -786,7 +786,12 @@ mod tests {
 		app.render();
 		super::super::stage::focus_grid(&mut app);
 		assert_eq!(super::super::composer::focused_grid(&app), Some(pane), "the grid has focus");
-		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+		// The Control key as this host reports it (a PC's is `meta`).
+		let ctrl = app
+			.session
+			.settings
+			.keyboard()
+			.physical(Modifiers { ctrl: true, ..Modifiers::default() });
 		for c in ['a', 'e', 'k', 'u', 'w', 'b'] {
 			let (code, unshifted) = stencil_platform::us_physical(stencil_platform::Key::Char(c));
 			let down = InputEvent::KeyDown {
