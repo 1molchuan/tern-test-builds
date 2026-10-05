@@ -33,6 +33,9 @@ pub enum GitRequest {
 		config: GitConfig,
 		/// The ticket of its `Job::Open`.
 		ticket: u64,
+		/// Commits its snapshots read until a `Job::Snapshot` says
+		/// otherwise (a reopened engine keeps the history paged in).
+		limit:  usize,
 	},
 	/// Run `job` as `ticket`.
 	Job {
@@ -73,6 +76,7 @@ mod tests {
 				root:   String::from("/srv/x"),
 				config: GitConfig::default(),
 				ticket: 1,
+				limit:  800,
 			},
 			GitRequest::Job { ticket: 2, job: Job::Refresh },
 			GitRequest::Close,

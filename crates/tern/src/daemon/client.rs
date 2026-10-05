@@ -292,6 +292,16 @@ pub enum LinkState {
 pub(super) trait Transport: Send + Sync {
 	/// Sends a request; a broken connection shows up as an [`Update`].
 	fn send(&self, request: &Request);
+	/// Sends git `request` ([`Request::Git`]), made while the link was in
+	/// git epoch `_epoch` ([`Shared::git_current`]). A link that queues
+	/// requests across an outage drops the ones it has not written once
+	/// the epoch moves on: their engines and finds ended with the
+	/// connection, and [`Shared::reopen_gits`] asks again what still
+	/// matters.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn send_git(&self, request: &Request, _epoch: u64) {
+		self.send(request);
+	}
 	/// Ends the connection; the daemon keeps every program running.
 	fn close(&self);
 	/// The smoothed round-trip time to the daemon, over a network.
@@ -379,13 +389,17 @@ struct GitTrack {
 	root:   String,
 	/// Its call settings (the last `Job::Configure` since the open).
 	config: Mutex<stencil_git::GitConfig>,
+	/// Commits its snapshots read (the last `Job::Snapshot`'s limit): a
+	/// reopened engine starts there, so history paged in stays.
+	limit:  Mutex<usize>,
 	/// The ticket of its `Job::Open` once submitted (re-sent after a
 	/// reconnect).
 	opened: Mutex<Option<u64>>,
 	/// Mutations in flight by ticket.
 	ops:    Mutex<HashMap<u64, stencil_git::ops::Op>>,
 	/// Reads in flight by ticket (answered once their last event came),
-	/// asked again after a reconnect.
+	/// asked again after a reconnect but snapshots and refreshes (the
+	/// reopen reads a snapshot).
 	reads:  Mutex<std::collections::BTreeMap<u64, stencil_git::worker::Job>>,
 }
 
@@ -398,6 +412,7 @@ impl GitTrack {
 			root: self.root.clone(),
 			config: self.config.lock().clone(),
 			ticket,
+			limit: *self.limit.lock(),
 		})
 	}
 
@@ -412,16 +427,35 @@ impl GitTrack {
 	}
 
 	/// Notes read `job` in flight under `ticket`; a newer diff, detail or
-	/// file read replaces the older one (the engine drops it unanswered).
+	/// file read replaces the older one (the engine drops it unanswered),
+	/// and a newer refresh the older ones (the engine answers only the
+	/// newest of those queued together, and the newest reads what an
+	/// older one would).
 	fn read(&self, ticket: u64, job: &stencil_git::worker::Job) {
 		use stencil_git::worker::Job;
-		let superseding = |j: &Job| matches!(j, Job::Diff(_) | Job::Detail { .. } | Job::File(_));
 		let mut reads = self.reads.lock();
-		if superseding(job) {
-			let kind = std::mem::discriminant(job);
-			reads.retain(|_, queued| std::mem::discriminant(queued) != kind);
+		match job {
+			Job::Diff(_) | Job::Detail { .. } | Job::File(_) | Job::Refresh => {
+				let kind = std::mem::discriminant(job);
+				reads.retain(|_, queued| std::mem::discriminant(queued) != kind);
+			},
+			Job::Snapshot { limit } => *self.limit.lock() = (*limit).max(1),
+			_ => {},
 		}
 		reads.insert(ticket, job.clone());
+	}
+
+	/// The reads to ask again of its reopened engine, oldest first: the
+	/// reopen reads a whole snapshot at the history limit, which answers
+	/// every snapshot and refresh in flight, so those are retired.
+	fn replay(&self) -> Vec<(u64, stencil_git::worker::Job)> {
+		use stencil_git::worker::Job;
+		let mut reads = self.reads.lock();
+		reads.retain(|_, job| !matches!(job, Job::Snapshot { .. } | Job::Refresh));
+		reads
+			.iter()
+			.map(|(&ticket, job)| (ticket, job.clone()))
+			.collect()
 	}
 }
 
@@ -472,6 +506,11 @@ pub(super) struct Shared {
 	/// (held while sending, so none overtakes a reopen).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	git_down:     Mutex<bool>,
+	/// How many times the link dropped: git requests carry it, so a link
+	/// that queues across an outage drops the ones from before
+	/// ([`Transport::send_git`]).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	git_epoch:    AtomicU64,
 	/// The daemon's protocol level as its last welcome said.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	git_level:    std::sync::atomic::AtomicU32,
@@ -522,6 +561,8 @@ impl Shared {
 			finds: Mutex::new(HashMap::new()),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			git_down: Mutex::new(false),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			git_epoch: AtomicU64::new(0),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			git_level: std::sync::atomic::AtomicU32::new(0),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -749,12 +790,18 @@ impl Shared {
 		}
 	}
 
-	/// The connection dropped: git requests wait for the reopen, and every
+	/// The connection dropped: git requests wait for the reopen, those
+	/// still queued on the link are dropped (a new epoch), and every
 	/// operation in flight gets a failed `Event::Done` (whether it ran is
-	/// unknown). Finds and reads are asked again after the reconnect.
+	/// unknown; it never runs on the next connection). Finds and reads are
+	/// asked again after the reconnect.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn end_gits(&self) {
-		*self.git_down.lock() = true;
+		{
+			let mut down = self.git_down.lock();
+			*down = true;
+			self.git_epoch.fetch_add(1, Ordering::Relaxed);
+		}
 		let tracks: Vec<_> = self.gits.lock().values().cloned().collect();
 		for track in tracks {
 			track.end_ops();
@@ -771,13 +818,24 @@ impl Shared {
 		}
 	}
 
-	/// Sends git session `id` `request`.
+	/// Sends git session `id` `request` in the current epoch (callers hold
+	/// `git_down`, so none is sent across [`Shared::end_gits`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn send_git(&self, id: u64, request: &super::git::GitRequest) {
 		match serde_json::to_string(request) {
-			Ok(json) => self.send(&Request::Git { id, json }),
+			Ok(json) => {
+				let epoch = self.git_epoch.load(Ordering::Relaxed);
+				self.transport.send_git(&Request::Git { id, json }, epoch);
+			},
 			Err(error) => tracing::warn!(id, %error, "cannot encode a git request"),
 		}
+	}
+
+	/// Whether a git request sent in `epoch` may still go out: the link has
+	/// not dropped since.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub(super) fn git_current(&self, epoch: u64) -> bool {
+		self.git_epoch.load(Ordering::Relaxed) == epoch
 	}
 
 	/// Notes the daemon's protocol level from its (re)welcome: below
@@ -794,11 +852,13 @@ impl Shared {
 	}
 
 	/// Opens every git session again (a reconnected link reaches a daemon
-	/// connection without their engines): each re-sends its open, then the
-	/// reads still unanswered; finds in flight are asked again. Requests
-	/// queued on the link while it was down never include git ones, so none
-	/// reaches an engine before its open. A daemon that runs no git (an
-	/// older build now) gets nothing: the session drops its link.
+	/// connection without their engines): each re-sends its open at its
+	/// history limit, then the reads still unanswered but snapshots and
+	/// refreshes (the open's snapshot answers them); finds in flight are
+	/// asked again. Git requests queued on the link before it dropped are
+	/// dropped there (an older epoch) and none is queued while it is down,
+	/// so none reaches an engine before its open. A daemon that runs no
+	/// git (an older build now) gets nothing: the session drops its link.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(super) fn reopen_gits(&self) {
 		let mut down = self.git_down.lock();
@@ -816,13 +876,7 @@ impl Shared {
 				continue;
 			};
 			self.send_git(id, &open);
-			let reads: Vec<_> = track
-				.reads
-				.lock()
-				.iter()
-				.map(|(&ticket, job)| (ticket, job.clone()))
-				.collect();
-			for (ticket, job) in reads {
+			for (ticket, job) in track.replay() {
 				self.send_git(id, &super::git::GitRequest::Job { ticket, job });
 			}
 		}
@@ -1940,6 +1994,7 @@ impl stencil_git::repos::Link for GitLink {
 			events: Mutex::new(VecDeque::new()),
 			root:   stencil_files::proto::path_string(root),
 			config: Mutex::new(config),
+			limit:  Mutex::new(stencil_git::worker::DEFAULT_LIMIT),
 			opened: Mutex::new(None),
 			ops:    Mutex::new(HashMap::new()),
 			reads:  Mutex::new(std::collections::BTreeMap::new()),
@@ -2019,10 +2074,15 @@ impl stencil_git::worker::Engine for GitSession {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 impl Drop for GitSession {
 	fn drop(&mut self) {
+		let down = self.shared.git_down.lock();
 		self.shared.gits.lock().remove(&self.id);
-		self
-			.shared
-			.send_git(self.id, &super::git::GitRequest::Close);
+		// While the link is down its engine is gone already, and the
+		// reopen no longer knows it.
+		if !*down {
+			self
+				.shared
+				.send_git(self.id, &super::git::GitRequest::Close);
+		}
 	}
 }
 
@@ -2449,6 +2509,47 @@ mod tests {
 		assert_eq!(*found.lock(), Some(Err(String::from(GIT_LOST))), "gone for good");
 		drop(engine);
 		assert!(shared.gits.lock().is_empty());
+	}
+
+	/// Refreshes the engine coalesces leave no ticket behind, and a
+	/// reconnect reopens the engine at the history its view paged in (an
+	/// answered `Job::Snapshot`'s limit), asking again neither snapshots
+	/// nor refreshes (the reopen reads a snapshot).
+	#[test]
+	fn a_reconnect_keeps_the_paged_history_and_reads_one_snapshot() {
+		use super::super::git::{GitReply, GitRequest};
+
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		shared.git_level(super::super::wire::GIT_LEVEL);
+		let link = GitLink { shared: Arc::clone(&shared) };
+		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
+		let open = engine.submit(Job::Open);
+		let id = *shared.gits.lock().keys().next().expect("a session");
+		let track = Arc::clone(&shared.gits.lock()[&id]);
+		assert!(matches!(
+			track.open(),
+			Some(GitRequest::Open { limit: stencil_git::worker::DEFAULT_LIMIT, .. })
+		));
+
+		let paged = engine.submit(Job::Snapshot { limit: 800 });
+		let answer = Event::Failed { what: "snapshot".into(), error: String::new() };
+		let reply = GitReply::Event { ticket: paged, event: answer };
+		shared.git_reply(id, &serde_json::to_string(&reply).expect("json"));
+		let refreshes: Vec<u64> = (0..3).map(|_| engine.submit(Job::Refresh)).collect();
+		let pending: Vec<u64> = track.reads.lock().keys().copied().collect();
+		assert_eq!(pending, refreshes[2..], "only the newest refresh waits");
+
+		sent.lock().clear();
+		shared.end_pending("gone");
+		shared.reopen_gits();
+		let again = git_sent(&sent);
+		assert_eq!(again.len(), 1, "{again:?}");
+		assert!(
+			matches!(again[0], GitRequest::Open { ticket, limit: 800, .. } if ticket == open),
+			"{again:?}"
+		);
+		assert!(track.reads.lock().is_empty());
 	}
 
 	/// A daemon reached again that runs no git (an older build) gets no

@@ -2073,7 +2073,7 @@ impl Daemon {
 					send_git(&client.tx, id, &reply);
 				}
 			},
-			GitRequest::Open { root, config, ticket } => {
+			GitRequest::Open { root, config, ticket, limit } => {
 				if !client.gits.contains_key(&id) && client.gits.len() >= MAX_GITS {
 					let event = GitEvent::Failed {
 						what:  "repository".into(),
@@ -2092,7 +2092,7 @@ impl Daemon {
 					.cache_dir("Tern")
 					.map(|dir| dir.join("git"));
 				let repo = Repo { root: PathBuf::from(root), config };
-				let worker = GitWorker::spawn(repo, cache, wake);
+				let worker = GitWorker::spawn(repo, cache, limit, wake);
 				worker.submit_with(ticket, Job::Open);
 				retire(client.gits.insert(id, worker).into_iter().collect());
 			},
@@ -3193,6 +3193,7 @@ mod tests {
 		std::fs::write(tmp.path().join("a.txt"), "a").expect("write");
 		git(&["add", "a.txt"]);
 		git(&["commit", "-qm", "first"]);
+		git(&["commit", "-q", "--allow-empty", "-m", "second"]);
 		let root = std::fs::canonicalize(tmp.path()).expect("canonical");
 
 		let (wakeup, notes) = channel().expect("channel");
@@ -3215,7 +3216,8 @@ mod tests {
 		let dir = stencil_files::proto::path_string(tmp.path());
 		send(&mut daemon, 1, &GitRequest::Find { dir, config: config.clone() });
 		let root_string = stencil_files::proto::path_string(&root);
-		let open = GitRequest::Open { root: root_string.clone(), config, ticket: 7 };
+		// A reopened engine keeps the history its view paged in.
+		let open = GitRequest::Open { root: root_string.clone(), config, ticket: 7, limit: 1 };
 		send(&mut daemon, 2, &open);
 		assert_eq!(daemon.clients[&1].gits.len(), 1);
 
@@ -3231,9 +3233,13 @@ mod tests {
 				};
 				match serde_json::from_str::<GitReply>(&json).expect("decode") {
 					GitReply::Found(root) => found = Some((id, root)),
-					GitReply::Event { ticket: 7, event: GitEvent::Snapshot(_) } => {
+					GitReply::Event { ticket: 7, event: GitEvent::Snapshot(snap) } => {
 						assert_eq!(id, 2);
-						snapshot = true;
+						if !snap.provisional {
+							assert_eq!(snap.commits.len(), 1, "the open reads `limit` commits");
+							assert!(snap.has_more);
+							snapshot = true;
+						}
 					},
 					_ => {},
 				}

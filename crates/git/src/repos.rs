@@ -913,7 +913,8 @@ mod tests {
 
 		fn open(&self, root: &Path, config: GitConfig) -> Box<dyn Engine> {
 			let repo = crate::Repo { root: root.to_path_buf(), config };
-			Box::new(crate::worker::Worker::spawn(repo, None, || {}))
+			let limit = crate::worker::DEFAULT_LIMIT;
+			Box::new(crate::worker::Worker::spawn(repo, None, limit, || {}))
 		}
 	}
 

@@ -188,6 +188,9 @@ impl Lines {
 pub struct Sides {
 	/// The diff job they belong to.
 	pub ticket:   u64,
+	/// Which run of that job streamed them: a job asked again (a remote
+	/// engine reopened after a reconnect) streams from the start.
+	pub run:      u32,
 	/// Old side lines so far.
 	pub old:      Lines,
 	/// New side lines so far.
@@ -199,12 +202,27 @@ pub struct Sides {
 }
 
 impl Sides {
-	/// Applies job `ticket`'s `update` (a new job's first update starts
-	/// over).
+	/// The job and run the lines came from: what was built from them
+	/// starts over when it changes.
+	pub const fn key(&self) -> (u64, u32) {
+		(self.ticket, self.run)
+	}
+
+	/// Applies job `ticket`'s `update`: a new job's first update starts
+	/// over, and so does one that does not continue the lines so far (the
+	/// job streams again from the start, as after a reconnect).
 	fn apply(this: &mut Option<Self>, ticket: u64, update: Update) {
-		if this.as_ref().is_none_or(|sides| sides.ticket != ticket) {
+		let run = match this {
+			Some(sides) if sides.ticket == ticket => {
+				let behind = update.old_offset < sides.old.len() || update.new_offset < sides.new.len();
+				behind.then(|| sides.run.wrapping_add(1))
+			},
+			_ => Some(0),
+		};
+		if let Some(run) = run {
 			*this = Some(Self {
 				ticket,
+				run,
 				old: Lines::default(),
 				new: Lines::default(),
 				progress: Progress::default(),
@@ -501,7 +519,7 @@ impl RepoSession {
 		waker: &Waker,
 	) -> Self {
 		let repo = Repo { root: root.clone(), config };
-		let worker = Worker::spawn(repo, cache_dir, waker.callback());
+		let worker = Worker::spawn(repo, cache_dir, FIRST_PAGE, waker.callback());
 		Self::with_engine(RepoPlace::local(root), Box::new(worker))
 	}
 
@@ -2666,5 +2684,39 @@ mod tests {
 		assert_eq!(diff_hits(Some(&doc), "beta"), [1, 2]);
 		assert!(diff_hits(Some(&doc), "").is_empty());
 		assert!(diff_hits(None, "beta").is_empty());
+	}
+
+	/// A diff job asked again after a reconnect streams from the start
+	/// under the same ticket: its lines replace those that came, under a
+	/// new run, instead of appending to them.
+	#[test]
+	fn a_diff_streamed_again_starts_its_sides_over() {
+		use super::Sides;
+		use crate::stream::Update;
+
+		let update = |old: &[&str], old_offset, new: &[&str], new_offset| Update {
+			old_offset,
+			old_lines: old.iter().map(|l| (*l).to_owned()).collect(),
+			new_offset,
+			new_lines: new.iter().map(|l| (*l).to_owned()).collect(),
+			progress: Default::default(),
+		};
+		let shape = |sides: &Option<Sides>| {
+			let s = sides.as_ref().expect("sides");
+			(s.key(), s.old.len(), s.new.len())
+		};
+		let mut sides = None;
+		Sides::apply(&mut sides, 7, update(&["a"], 0, &["a", "b"], 0));
+		Sides::apply(&mut sides, 7, update(&["c"], 1, &[], 2));
+		assert_eq!(shape(&sides), ((7, 0), 2, 2));
+
+		Sides::apply(&mut sides, 7, update(&["a"], 0, &["A"], 0));
+		assert_eq!(shape(&sides), ((7, 1), 1, 1), "the lost run's lines are gone");
+		assert_eq!(sides.as_ref().and_then(|s| s.new.get(0)), Some("A"));
+		Sides::apply(&mut sides, 7, update(&[], 1, &["B"], 1));
+		assert_eq!(shape(&sides), ((7, 1), 1, 2), "the new run continues");
+
+		Sides::apply(&mut sides, 8, update(&["x"], 0, &[], 0));
+		assert_eq!(shape(&sides), ((8, 0), 1, 0), "a new job starts over");
 	}
 }

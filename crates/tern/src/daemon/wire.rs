@@ -47,14 +47,14 @@ use crate::{
 /// [`Reply::Welcome`]'s `plugins`, [`Request::PluginReload`],
 /// [`Request::BlockEvent`], the open relay and their replies). 15:
 /// [`Request::Put`], [`Reply::Put`]. 16: [`Request::Hello`]'s `fresh`,
-/// [`Reply::Welcome`]'s `window`, [`Request::CloseWindow`], git sessions
-/// ([`Request::Git`], [`Reply::Git`]).
+/// [`Reply::Welcome`]'s `window`, [`Request::CloseWindow`]. 17: git
+/// sessions ([`Request::Git`], [`Reply::Git`]).
 ///
 /// Bumped when a message, a field or a value is added, never a gate: peers
 /// of different levels serve each other, skipping what they do not know
 /// (the compatibility notes in `proto/daemon.proto`), and a window compares
 /// the daemon's to tell the user it is behind.
-pub const VERSION: u32 = 16;
+pub const VERSION: u32 = 17;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -66,7 +66,7 @@ pub const HANDOFF: u32 = 13;
 pub const PUT: u32 = 15;
 
 /// The first level whose daemons run git sessions ([`Request::Git`]).
-pub const GIT_LEVEL: u32 = 16;
+pub const GIT_LEVEL: u32 = 17;
 
 /// How many bytes one [`Request::Put`] carries at most.
 pub const PUT_CHUNK: usize = 1 << 20;
@@ -318,7 +318,7 @@ pub enum Request {
 		/// What the engine is asked.
 		request: stencil_files::proto::Request,
 	},
-	/// A message for git session `id` of this client (level 16): a
+	/// A message for git session `id` of this client (level 17): a
 	/// `daemon::git::GitRequest` as JSON.
 	Git {
 		/// The session (the client allocates it).

@@ -464,8 +464,38 @@ fn remember(spec: &HostSpec, known: &KnownHosts, pinned: Option<&str>, seen: Opt
 enum Outgoing {
 	/// An encoded daemon request.
 	Frame(Vec<u8>),
+	/// An encoded git request ([`Request::Git`]) and the git epoch it was
+	/// made in ([`Shared::git_current`]): once the link dropped since, it
+	/// is dropped instead of reaching the next connection.
+	#[cfg(not(target_os = "ios"))]
+	Git {
+		/// The request.
+		frame: Vec<u8>,
+		/// Its epoch.
+		epoch: u64,
+	},
 	/// Disconnect for good.
 	Close,
+}
+
+impl Outgoing {
+	/// The frame to write on the link's current connection: `None` for
+	/// [`Outgoing::Close`], and for a git request from before the link last
+	/// dropped (its engine or find ended with that connection; the reopen
+	/// asks again what still matters, and a mutation's failure was
+	/// reported).
+	#[cfg_attr(target_os = "ios", expect(unused_variables, reason = "iOS runs no git"))]
+	fn current(self, shared: &Weak<Shared>) -> Option<Vec<u8>> {
+		match self {
+			Self::Frame(frame) => Some(frame),
+			#[cfg(not(target_os = "ios"))]
+			Self::Git { frame, epoch } => shared
+				.upgrade()
+				.is_some_and(|state| state.git_current(epoch))
+				.then_some(frame),
+			Self::Close => None,
+		}
+	}
 }
 
 /// The [`Transport`] of a remote client: requests queue for the link's
@@ -480,6 +510,13 @@ struct Remote {
 impl Transport for Remote {
 	fn send(&self, request: &Request) {
 		let _ = self.tx.send(Outgoing::Frame(request.encode()));
+	}
+
+	#[cfg(not(target_os = "ios"))]
+	fn send_git(&self, request: &Request, epoch: u64) {
+		let _ = self
+			.tx
+			.send(Outgoing::Git { frame: request.encode(), epoch });
 	}
 
 	fn close(&self) {
@@ -700,12 +737,14 @@ impl Link {
 					state.wake();
 				},
 				outgoing = requests.recv() => match outgoing {
-					Some(Outgoing::Frame(frame)) => {
-						if let Err(error) = proto::write_frame(&mut session.control, &frame).await {
+					Some(Outgoing::Close) | None => return Pumped::Done,
+					Some(outgoing) => {
+						if let Some(frame) = outgoing.current(shared)
+							&& let Err(error) = proto::write_frame(&mut session.control, &frame).await
+						{
 							return Pumped::Lost(error.to_string());
 						}
 					},
-					Some(Outgoing::Close) | None => return Pumped::Done,
 				},
 				_ = tick.tick() => {
 					if shared.strong_count() == 0 {
@@ -1174,4 +1213,69 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 		shared.upgrade().ok_or_else(closed)?.apply(reply);
 	}
 	Ok(welcome)
+}
+
+#[cfg(all(test, not(target_os = "ios")))]
+mod tests {
+	use std::path::Path;
+
+	use stencil_git::{
+		GitConfig,
+		ops::Op,
+		repos::Link as _,
+		worker::{Event, Job},
+	};
+
+	use super::*;
+	use crate::daemon::git::GitRequest;
+
+	/// The git requests the link writes from what its queue holds, in
+	/// order, as its pump would on the current connection.
+	fn written(rx: &mut mpsc::UnboundedReceiver<Outgoing>, shared: &Arc<Shared>) -> Vec<GitRequest> {
+		let weak = Arc::downgrade(shared);
+		let mut sent = Vec::new();
+		while let Ok(outgoing) = rx.try_recv() {
+			let Some(frame) = outgoing.current(&weak) else {
+				continue;
+			};
+			if let Ok(Request::Git { json, .. }) = Request::decode(Bytes::from(frame)) {
+				sent.push(serde_json::from_str(&json).expect("git request JSON"));
+			}
+		}
+		sent
+	}
+
+	/// Git requests still queued on the link when it drops never reach the
+	/// next connection: the mutation reported failed does not run there,
+	/// and the reopen's open comes before any job of its engine.
+	#[test]
+	fn git_requests_queued_before_a_drop_never_reach_the_next_connection() {
+		let (tx, mut rx) = mpsc::unbounded_channel();
+		let rtt = Arc::new(AtomicU64::new(0));
+		let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt })));
+		shared.git_level(wire::GIT_LEVEL);
+		let client = Client::from_shared(Arc::clone(&shared));
+		let engine = client
+			.git_link()
+			.open(Path::new("/srv/x"), GitConfig::default());
+		let open = engine.submit(Job::Open);
+		let op = engine.submit(Job::Op(Op::StageAll));
+		let read = engine.submit(Job::HeadMessage);
+
+		// The link drops with all three still queued, then comes back.
+		shared.end_pending("the connection dropped");
+		let drained = engine.drain();
+		assert!(
+			matches!(drained[..], [(t, Event::Done { result: Err(_), .. })] if t == op),
+			"{drained:?}"
+		);
+		shared.reopen_gits();
+		let sent = written(&mut rx, &shared);
+		assert_eq!(sent.len(), 2, "{sent:?}");
+		assert!(matches!(sent[0], GitRequest::Open { ticket, .. } if ticket == open), "{sent:?}");
+		assert!(
+			matches!(sent[1], GitRequest::Job { ticket, job: Job::HeadMessage } if ticket == read),
+			"{sent:?}"
+		);
+	}
 }

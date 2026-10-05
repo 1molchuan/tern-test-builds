@@ -59,9 +59,9 @@ enum Show {
 	Diff(Rc<DiffDoc>),
 	/// A whole file.
 	File(Rc<FileDoc>),
-	/// The new side of the diff streaming in under this job ticket
-	/// (provisional whole-file view).
-	Stream(u64),
+	/// The new side of the diff streaming in under this job ticket and run
+	/// ([`stencil_git::repo::Sides::key`]; provisional whole-file view).
+	Stream((u64, u32)),
 	/// A media or binary change: its sides as previews and cards.
 	Assets(Rc<DiffDoc>),
 }
@@ -76,7 +76,7 @@ impl Show {
 			Self::Empty(t, _) => ShowKey::Empty(t),
 			Self::Diff(d) => ShowKey::Diff(Rc::as_ptr(d) as usize),
 			Self::File(f) => ShowKey::File(Rc::as_ptr(f) as usize),
-			Self::Stream(ticket) => ShowKey::Stream(*ticket),
+			Self::Stream(stream) => ShowKey::Stream(*stream),
 			Self::Assets(d) => ShowKey::Assets(Rc::as_ptr(d) as usize),
 		}
 	}
@@ -97,8 +97,8 @@ enum ShowKey {
 	Diff(usize),
 	/// This file.
 	File(usize),
-	/// This streaming diff.
-	Stream(u64),
+	/// This streaming diff (job ticket and run).
+	Stream((u64, u32)),
 	/// This media diff.
 	Assets(usize),
 }
@@ -213,9 +213,9 @@ impl Body {
 /// What a highlight job was fed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HlSource {
-	/// Both whole sides of the diff streamed under this ticket (stream 0
-	/// old, 1 new, by line number).
-	Sides(u64),
+	/// Both whole sides of the diff streamed under this ticket and run
+	/// (stream 0 old, 1 new, by line number).
+	Sides((u64, u32)),
 	/// The hunks of this diff (by pointer), each side restarting at every
 	/// hunk.
 	Hunks(usize),
@@ -384,7 +384,7 @@ fn show(app: &Tern, id: u64) -> Option<Show> {
 const fn streaming(open: &Open) -> Show {
 	match &open.sides {
 		Some(s) if !s.doc && !s.progress.binary && !s.progress.too_large && !s.new.is_empty() => {
-			Show::Stream(s.ticket)
+			Show::Stream(s.key())
 		},
 		_ => Show::Loading,
 	}
@@ -528,13 +528,13 @@ fn highlight(app: &mut Tern, id: u64, show: &Show, content_changed: bool) {
 	let sides = open
 		.sides
 		.as_ref()
-		.map(|s| (s.ticket, s.doc, s.old.clone(), s.new.clone()));
+		.map(|s| (s.key(), s.doc, s.old.clone(), s.new.clone()));
 	let current = surface(app, id).and_then(|d| d.body.hl.as_ref().map(|h| h.source));
 	let want = if content_changed || current.is_none() {
 		match show {
-			Show::Stream(ticket) => Some(HlSource::Sides(*ticket)),
+			Show::Stream(stream) => Some(HlSource::Sides(*stream)),
 			Show::Diff(doc) => Some(match &sides {
-				Some((ticket, true, ..)) => HlSource::Sides(*ticket),
+				Some((stream, true, ..)) => HlSource::Sides(*stream),
 				_ => HlSource::Hunks(Rc::as_ptr(doc) as usize),
 			}),
 			_ => None,
@@ -557,8 +557,8 @@ fn highlight(app: &mut Tern, id: u64, show: &Show, content_changed: bool) {
 			diff.body.hl = Some(hl);
 		}
 	}
-	if let HlSource::Sides(ticket) = want
-		&& let Some((_, _, old, new)) = sides.filter(|s| s.0 == ticket)
+	if let HlSource::Sides(stream) = want
+		&& let Some((_, _, old, new)) = sides.filter(|s| s.0 == stream)
 		&& let Some(hl) = surface_mut(app, id).and_then(|d| d.body.hl.as_mut())
 	{
 		hl.feed_sides(&old, &new);

@@ -219,11 +219,15 @@ pub struct Worker {
 }
 
 impl Worker {
-	/// Spawns the thread for `repo`; `wake` runs on the worker thread after
+	/// Spawns the thread for `repo`, its snapshots reading `limit` commits
+	/// until a [`Job::Snapshot`] says otherwise ([`DEFAULT_LIMIT`] for a
+	/// new view; a remote engine reopened after a reconnect keeps the
+	/// history its view paged in); `wake` runs on the worker thread after
 	/// each queued event.
 	pub fn spawn(
 		repo: Repo,
 		cache_dir: Option<PathBuf>,
+		limit: usize,
 		wake: impl Fn() + Send + Sync + 'static,
 	) -> Self {
 		let queue = Arc::new(Queue::default());
@@ -232,7 +236,7 @@ impl Worker {
 			repo,
 			queue: Arc::clone(&queue),
 			cache_dir,
-			limit: DEFAULT_LIMIT,
+			limit: limit.max(1),
 			refs_sig: None,
 			inbox: Arc::clone(&inbox),
 			wake: Box::new(wake),
@@ -540,7 +544,7 @@ mod tests {
 		t.write("b.txt", "b\n");
 		let wakes = Arc::new(AtomicUsize::new(0));
 		let counter = Arc::clone(&wakes);
-		let worker = Worker::spawn(t.repo.clone(), None, move || {
+		let worker = Worker::spawn(t.repo.clone(), None, DEFAULT_LIMIT, move || {
 			counter.fetch_add(1, Ordering::SeqCst);
 		});
 		let open = worker.submit(Job::Open);
@@ -577,7 +581,7 @@ mod tests {
 	#[test]
 	fn failed_op_and_read_are_reported() {
 		let t = TempRepo::with_commit();
-		let worker = Worker::spawn(t.repo.clone(), None, || {});
+		let worker = Worker::spawn(t.repo.clone(), None, DEFAULT_LIMIT, || {});
 		let op = worker.submit(Job::Op(Op::DeleteBranches(vec![String::from("main")])));
 		let detail = worker.submit(Job::Detail { id: String::from("0000000"), tree: false });
 		let events = drain_until(&worker, |events| events.iter().any(|(t, _)| *t == detail));
@@ -597,7 +601,7 @@ mod tests {
 	fn open_paints_the_cache_first() {
 		let t = TempRepo::with_commit();
 		let cache_dir = t.dir.join("cache");
-		let first = Worker::spawn(t.repo.clone(), Some(cache_dir.clone()), || {});
+		let first = Worker::spawn(t.repo.clone(), Some(cache_dir.clone()), DEFAULT_LIMIT, || {});
 		let open = first.submit(Job::Open);
 		// The cache is written after the snapshot event; a later job's event
 		// proves the store finished.
@@ -608,7 +612,7 @@ mod tests {
 		);
 		drop(first);
 
-		let second = Worker::spawn(t.repo.clone(), Some(cache_dir), || {});
+		let second = Worker::spawn(t.repo.clone(), Some(cache_dir), DEFAULT_LIMIT, || {});
 		second.submit(Job::Open);
 		let events = drain_until(&second, |events| {
 			events
