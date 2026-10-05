@@ -124,20 +124,27 @@ pub(crate) fn pin_index_mtime(repo: &GitRepo) {
 }
 /// Discover repository metadata for `dir` without opening gitoxide.
 ///
-/// The walk goes up `dir` as spelled, then (finding nothing) up its real
-/// path: a shell reports the directory it reached through a symbolic link
-/// (`$PWD`), whose parents as spelled may lie outside the checkout the link
-/// leads into, while git walks up the real one.
+/// The walk goes up `dir`'s real path, as git does: a shell reports the
+/// directory it reached through a symbolic link (`$PWD`), whose parents as
+/// spelled may lie outside the checkout the link leads into, or in another
+/// one. The repository found comes back as spelled only when the spelled
+/// walk reaches the same checkout root.
 pub fn discover_info(dir: &Path) -> Result<Option<GitRepoInfo>> {
 	let _span = tracing::trace_span!("discover_git", dir = %dir.display()).entered();
 	let spelled = std::path::absolute(dir)?;
-	if let Some(info) = walk_up(spelled.clone())? {
-		return Ok(Some(info));
+	let real = match std::fs::canonicalize(&spelled) {
+		Ok(real) if real != spelled => real,
+		_ => return walk_up(spelled),
+	};
+	let Some(found) = walk_up(real)? else {
+		return Ok(None);
+	};
+	if let Ok(Some(as_spelled)) = walk_up(spelled)
+		&& std::fs::canonicalize(&as_spelled.repo_root).is_ok_and(|root| root == found.repo_root)
+	{
+		return Ok(Some(as_spelled));
 	}
-	match std::fs::canonicalize(&spelled) {
-		Ok(real) if real != spelled => walk_up(real),
-		_ => Ok(None),
-	}
+	Ok(Some(found))
 }
 
 /// The repository holding `current` (an absolute path), up its parents as
@@ -432,6 +439,33 @@ mod tests {
 			.unwrap()
 			.expect("the checkout the link leads into");
 		assert_eq!(info.repo_root, fs::canonicalize(&repo).unwrap());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn discovery_through_a_symlink_into_another_checkout_finds_that_checkout() {
+		let temp = tempfile::tempdir().unwrap();
+		let a = temp.path().join("repos/A");
+		let b = temp.path().join("repos/B");
+		fs::create_dir_all(&a).unwrap();
+		fs::create_dir_all(b.join("subdir")).unwrap();
+		run_git(&a, &["init", "-q", "-b", "main"]);
+		run_git(&b, &["init", "-q", "-b", "main"]);
+		// `cd /repos/A/link` through `link -> /repos/B/subdir`: the spelled
+		// parents reach A, but the pane works in B, as git sees it.
+		let link = a.join("link");
+		std::os::unix::fs::symlink(b.join("subdir"), &link).unwrap();
+
+		let info = discover_info(&link)
+			.unwrap()
+			.expect("the checkout the link leads into");
+		assert_eq!(info.repo_root, fs::canonicalize(&b).unwrap());
+		let info = discover_info(&a).unwrap().expect("checkout A");
+		assert_eq!(
+			info.repo_root,
+			std::path::absolute(&a).unwrap(),
+			"spelled when it is the same checkout"
+		);
 	}
 
 	#[test]

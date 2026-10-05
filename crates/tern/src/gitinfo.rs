@@ -123,9 +123,10 @@ impl Reads {
 /// ancestor with a `.git` entry: a directory, or a worktree's file);
 /// `None` outside one, and in a browser tab.
 ///
-/// Ancestors as spelled come first, then those of the real path, as git
-/// walks: a shell's `$PWD` reached through a symbolic link into a
-/// checkout's subdirectory has no `.git` above it as spelled.
+/// The checkout is the one above the real path, as git walks: a shell's
+/// `$PWD` reached through a symbolic link keeps the link, whose parents as
+/// spelled may hold no `.git` or another checkout's. The root comes back as
+/// spelled only when it is the same directory as the one found.
 pub fn root_of(path: &Path) -> Option<PathBuf> {
 	if cfg!(target_arch = "wasm32") {
 		return None;
@@ -137,12 +138,14 @@ pub fn root_of(path: &Path) -> Option<PathBuf> {
 			.find(|dir| dir.join(".git").exists())
 			.map(Path::to_path_buf)
 	};
-	up(path).or_else(|| {
-		let real = std::fs::canonicalize(path)
-			.ok()
-			.filter(|real| real != path)?;
-		up(&real)
-	})
+	let real = match std::fs::canonicalize(path) {
+		Ok(real) if real != path => real,
+		_ => return up(path),
+	};
+	let found = up(&real)?;
+	up(path)
+		.filter(|spelled| std::fs::canonicalize(spelled).is_ok_and(|spelled| spelled == found))
+		.or(Some(found))
 }
 
 /// A request to the worker: the directories on screen (those new to it are
@@ -477,5 +480,21 @@ mod tests {
 		assert_eq!(root_of(&link), Some(real));
 		assert_eq!(root_of(&repo.join("projects")), Some(repo), "spelled as given when it is there");
 		assert_eq!(root_of(home.path()), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_symlink_into_another_checkout_finds_the_one_it_leads_into() {
+		let home = tempfile::tempdir().expect("a directory");
+		let a = home.path().join("repos/A");
+		let b = home.path().join("repos/B");
+		std::fs::create_dir_all(a.join(".git")).expect("checkout A");
+		std::fs::create_dir_all(b.join(".git")).expect("checkout B");
+		std::fs::create_dir(b.join("subdir")).expect("a subdirectory of B");
+		let link = a.join("link");
+		std::os::unix::fs::symlink(b.join("subdir"), &link).expect("a link from A into B");
+		let real_b = std::fs::canonicalize(&b).expect("B's real path");
+		assert_eq!(root_of(&link), Some(real_b), "the pane works in B, not A");
+		assert_eq!(root_of(&a), Some(a));
 	}
 }
