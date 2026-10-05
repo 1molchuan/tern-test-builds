@@ -10,7 +10,7 @@
 
 use std::{
 	io::Read as _,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	process::{Command, Stdio},
 	time::{Duration, Instant},
 };
@@ -28,7 +28,8 @@ pub(super) struct Client {
 	/// The executable it runs (its server speaks that version).
 	pub exe:     PathBuf,
 	/// The socket it talks to, as its arguments or `$TMUX` name it
-	/// (`-S path` or `-L name`; none: the default).
+	/// (`-S path` or `-L name`; none: the default), a relative `-S` path
+	/// taken from the client's directory.
 	pub socket:  Option<[String; 2]>,
 	/// Its `TMUX_TMPDIR`, where named sockets live.
 	pub tmp_dir: Option<String>,
@@ -50,12 +51,23 @@ pub(super) fn client(pid: u32) -> Option<Client> {
 			.filter(|v| !v.is_empty())
 			.map(str::to_owned)
 	};
-	Some(Client {
-		pid,
-		exe,
-		socket: socket(&argv, var("TMUX").as_deref()),
-		tmp_dir: var("TMUX_TMPDIR"),
-	})
+	let socket = match socket(&argv, var("TMUX").as_deref()) {
+		Some(socket) => Some(anchor(socket, || process::cwd(pid))?),
+		None => None,
+	};
+	Some(Client { pid, exe, socket, tmp_dir: var("TMUX_TMPDIR") })
+}
+
+/// `socket` with a relative `-S` path joined onto the directory the client
+/// works in (`cwd`), where tmux took it from, not the daemon's; `None` when
+/// that directory cannot be read.
+fn anchor(socket: [String; 2], cwd: impl FnOnce() -> Option<String>) -> Option<[String; 2]> {
+	let [flag, path] = socket;
+	if flag != "-S" || Path::new(&path).is_absolute() {
+		return Some([flag, path]);
+	}
+	let full = Path::new(&cwd()?).join(&path);
+	Some([flag, full.into_os_string().into_string().ok()?])
 }
 
 /// The socket a tmux started with `argv` talks to: `-S` over `-L`, as tmux
@@ -175,6 +187,23 @@ mod tests {
 		);
 		assert_eq!(socket(&argv(&["tmux"]), Some("/tmp/tmux-1/outer,42,0")), s("/tmp/tmux-1/outer"));
 		assert_eq!(socket(&argv(&["tmux", "-Lin"]), Some("/tmp/tmux-1/outer,42,0")), l("in"));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_relative_socket_is_found_from_the_clients_directory() {
+		let s = |path: &str| [String::from("-S"), path.to_owned()];
+		let l = |name: &str| [String::from("-L"), name.to_owned()];
+		let client_cwd = || Some(String::from("/home/me/proj"));
+		assert_eq!(
+			anchor(s("./work.sock"), client_cwd),
+			Some(s("/home/me/proj/./work.sock")),
+			"not the daemon's directory"
+		);
+		assert_eq!(anchor(s("work.sock"), client_cwd), Some(s("/home/me/proj/work.sock")));
+		assert_eq!(anchor(s("/tmp/s"), || None), Some(s("/tmp/s")), "absolute as given");
+		assert_eq!(anchor(l("work"), || None), Some(l("work")), "a name lives in the tmp dir");
+		assert_eq!(anchor(s("work.sock"), || None), None, "no directory to take it from");
 	}
 
 	#[test]
