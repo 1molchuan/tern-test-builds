@@ -503,7 +503,8 @@ impl Install {
 
 /// Why a Tern can't update itself in `dir`, the folder holding its macOS
 /// app bundle (`bundle`) or its executable, which refused a new entry with
-/// `error`. Only a bundle on a disk image (`/Volumes`) or in App
+/// `error`. Only a bundle on a read-only volume under `/Volumes` (a disk
+/// image, confirmed by the read-only-filesystem error) or in App
 /// Translocation's read-only mirror of a quarantined app is told to move;
 /// one in Applications or anywhere else the user put it isn't: the folder is
 /// one this account can't change (`/Applications` for a standard user).
@@ -515,7 +516,7 @@ fn unwritable(dir: &Path, bundle: bool, error: &io::Error) -> String {
 			 com.apple.quarantine` on Tern.app and open it again.",
 		);
 	}
-	if bundle && dir.starts_with("/Volumes") {
+	if bundle && dir.starts_with("/Volumes") && error.kind() == io::ErrorKind::ReadOnlyFilesystem {
 		return String::from("Move Tern to the Applications folder to keep it up to date.");
 	}
 	let mut message = format!("Tern can't update itself in {}: {error}.", dir.display());
@@ -1813,12 +1814,16 @@ mod tests {
 	#[test]
 	fn only_a_disk_image_or_translocated_bundle_is_told_to_move() {
 		let denied = io::Error::from(io::ErrorKind::PermissionDenied);
-		let read_only = io::Error::other("Read-only file system");
+		let read_only = io::Error::from(io::ErrorKind::ReadOnlyFilesystem);
 		let moves = |message: &str| message.contains("Move Tern to the Applications folder");
 		let applications = unwritable(Path::new("/Applications"), true, &denied);
 		assert!(!moves(&applications), "{applications}");
 		assert!(applications.contains("/Applications") && applications.contains("administrator"));
 		assert!(moves(&unwritable(Path::new("/Volumes/Tern"), true, &read_only)));
+		let work = unwritable(Path::new("/Volumes/Work/Applications"), true, &denied);
+		assert!(!moves(&work), "{work}");
+		assert!(work.starts_with("Tern can't update itself in /Volumes/Work/Applications"));
+		assert!(work.contains("administrator"), "{work}");
 		let translocated = Path::new("/private/var/folders/x/T/AppTranslocation/0A1B/d");
 		let translocated = unwritable(translocated, true, &read_only);
 		assert!(translocated.contains("quarantine"), "{translocated}");
