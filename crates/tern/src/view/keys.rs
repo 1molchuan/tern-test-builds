@@ -465,6 +465,13 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::FocusAddress) => browser || file.is_some(),
 		// With tabs along the top ⌘B reaches the view or the program.
 		Action::Run(Command::Sidebar) => super::vtabs::vertical(app),
+		// With remote hosts off their keys reach the view or the program.
+		Action::Run(
+			Command::SwitchHost
+			| Command::AddRemoteHost
+			| Command::NewSessionOnHost
+			| Command::DisconnectHost,
+		) => app.session.remote_enabled(),
 		Action::Run(Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine) => {
 			file.is_some_and(Mode::is_text)
 		},
@@ -686,7 +693,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 				true
 			},
 			resolved => {
-				super::composer::key(app, &key, m)
+				super::composer::key(app, &press)
 					|| match resolved {
 						Some(Resolved::Run(action)) if is_tern(&action) => {
 							run(app, action);

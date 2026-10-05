@@ -819,7 +819,7 @@ impl TermHost for Tern {
 	}
 
 	fn grid_keeps(&self, press: &stencil_ui::KeyPress) -> bool {
-		composer::takes(self, &press.key, press.mods) || keys::kept(self, press)
+		composer::takes(self, press) || keys::kept(self, press)
 	}
 
 	fn grid_text(&mut self, _id: u64, text: &str) -> bool {

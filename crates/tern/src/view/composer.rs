@@ -54,7 +54,7 @@
 
 use stencil_surface::EditOp;
 use stencil_termview::Keyboard;
-use stencil_ui::{EditCommand, Key, Modifiers};
+use stencil_ui::{EditCommand, Key, KeyPress, Modifiers};
 
 use super::Tern;
 
@@ -158,9 +158,16 @@ pub(super) fn focused_grid(app: &Tern) -> Option<u64> {
 		.flatten()
 }
 
-/// Whether the focused composer takes `key` from the program now.
-pub fn takes(app: &Tern, key: &Key, mods: Modifiers) -> bool {
-	command(app.session.settings.keyboard(), key, mods)
+/// The text-field command `press` is on `keyboard`, its letter read as its
+/// US key on a non-Latin layout or input source ([`KeyPress::latin_key`]:
+/// ⌘C typing Hangul `ㅊ` or Cyrillic `с` still copies).
+fn press_command(keyboard: Keyboard, press: &KeyPress) -> Option<EditCommand> {
+	command(keyboard, &press.latin_key(), press.mods)
+}
+
+/// Whether the focused composer takes `press` from the program now.
+pub fn takes(app: &Tern, press: &KeyPress) -> bool {
+	press_command(app.session.settings.keyboard(), press)
 		.is_some_and(|c| accepts(app, EditOp::Command(c)))
 }
 
@@ -178,10 +185,10 @@ pub fn accepts(app: &Tern, op: EditOp<'_>) -> bool {
 		.is_some_and(|v| v.accepts(&app.ui, op))
 }
 
-/// Runs `key` in the focused composer; false when it is not the
+/// Runs `press` in the focused composer; false when it is not the
 /// composer's.
-pub fn key(app: &mut Tern, key: &Key, mods: Modifiers) -> bool {
-	command(app.session.settings.keyboard(), key, mods).is_some_and(|c| run(app, c))
+pub fn key(app: &mut Tern, press: &KeyPress) -> bool {
+	press_command(app.session.settings.keyboard(), press).is_some_and(|c| run(app, c))
 }
 
 /// Runs text-editing command `command` in the focused composer (a key or
@@ -268,6 +275,30 @@ mod tests {
 			assert_eq!(on(keyboard, Key::Char('x'), ctrl), None);
 			assert_eq!(on(keyboard, Key::Char('z'), ctrl), None);
 		}
+	}
+
+	#[test]
+	fn clipboard_chords_read_non_latin_letters_as_their_us_keys() {
+		use stencil_ui::Physical;
+		// Korean 2-Set types ㅊ and ㅌ on the C and X keys (kVK_ANSI_C,
+		// kVK_ANSI_X), a Russian layout с and ч.
+		let press = |c: char, code: u16, mods| KeyPress {
+			key: Key::Char(c),
+			mods,
+			physical: Physical { code: Some(code), unshifted: Some(c) },
+		};
+		let cmd = mods(false, false, true);
+		let apple = |p: &KeyPress| press_command(Keyboard::Apple, p);
+		assert_eq!(apple(&press('ㅊ', 0x08, cmd)), Some(EditCommand::Copy));
+		assert_eq!(apple(&press('ㅌ', 0x07, cmd)), Some(EditCommand::Cut));
+		assert_eq!(apple(&press('с', 0x08, cmd)), Some(EditCommand::Copy));
+		assert_eq!(apple(&press('ㅁ', 0x00, cmd)), Some(EditCommand::SelectAll));
+		// Hosts of PC keyboards report Ctrl as `meta`.
+		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
+			assert_eq!(press_command(keyboard, &press('ч', 0x07, cmd)), Some(EditCommand::Cut));
+		}
+		// A Latin layout keeps its own letters: AZERTY's `a` on the US Q key.
+		assert_eq!(apple(&press('a', 0x0c, cmd)), Some(EditCommand::SelectAll));
 	}
 
 	#[test]
