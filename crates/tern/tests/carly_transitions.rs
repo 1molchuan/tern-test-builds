@@ -132,3 +132,34 @@ fn carly_focus_and_task_request_transitions() {
 			.contains("fresh-answer")
 	);
 }
+
+#[test]
+fn a_question_failing_before_omp_starts_it_stops_her_thinking() {
+	let mut session = hermetic::session("carly-unstarted-failure");
+	session
+		.open(
+			"carly-unstarted-failure",
+			std::env::temp_dir().join("stencil-carly-unstarted-failure"),
+			Viewport { width: 1200.0, height: 800.0, scale: 1.0 },
+			false,
+			"",
+		)
+		.expect("tern boots");
+	for line in ["window-focus on", "ready", "carly open", "carly queue Q"] {
+		run(&mut session, line);
+	}
+	let state = run(&mut session, "state").unwrap();
+	assert_eq!(state["carly"]["phase"], "thinking");
+	assert_eq!(state["carly"]["turns"][0]["started"], false);
+	// omp refused the prompt (no credentials, say) before any agent run.
+	run(&mut session, "carly fail No API key");
+	let state = run(&mut session, "state").unwrap();
+	assert_eq!(state["carly"]["phase"], "idle", "{state}");
+	assert_eq!(state["carly"]["turns"][0]["done"], true);
+	assert!(
+		card(&mut session)["text"]
+			.as_str()
+			.unwrap()
+			.contains("No API key")
+	);
+}

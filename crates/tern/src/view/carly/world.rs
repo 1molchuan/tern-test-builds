@@ -4,10 +4,12 @@
 //! - `carly open|close|new`: show her with the keys, close her, start a new
 //!   conversation.
 //! - `carly ask "<text>"`: a question as typed, under way.
+//! - `carly queue "<text>"`: a question as typed that omp has not started.
 //! - `carly stream "<markdown>"`, `carly reply "<markdown>"`: the turn under
 //!   way's answer so far, or its last answer (the turn ends).
 //! - `carly chip run|ok|bad "<label>"`: a tool chip on the turn under way.
-//! - `carly fail "<message>"`: the turn under way fails.
+//! - `carly fail "<message>"`: the turn under way, else the question waiting,
+//!   fails.
 //! - `carly tool <name> [<json>]`: runs one of her Tern tools in this window
 //!   (`state.carly.last_tool` holds the answer; pending calls settle before the
 //!   command does).
@@ -42,6 +44,8 @@ pub enum Script {
 	New,
 	/// `carly ask "<text>"`.
 	Ask(String),
+	/// `carly queue "<text>"`.
+	Queue(String),
 	/// `carly stream "<markdown>"`.
 	Stream(String),
 	/// `carly reply "<markdown>"`.
@@ -130,6 +134,7 @@ impl Script {
 			Some("close") => Self::Close,
 			Some("new") => Self::New,
 			Some("ask") => Self::Ask(rest()?),
+			Some("queue") => Self::Queue(rest()?),
 			Some("stream") => Self::Stream(rest()?),
 			Some("reply") => Self::Reply(rest()?),
 			Some("fail") => Self::Fail(rest()?),
@@ -183,8 +188,8 @@ impl Script {
 			Some("ok") => Self::Ok,
 			_ => {
 				return Err(String::from(
-					"carly takes open, close, new, ask, stream, reply, chip, fail, tool, voice, heard, \
-					 said, task, lua, last, ok or context",
+					"carly takes open, close, new, ask, queue, stream, reply, chip, fail, tool, voice, \
+					 heard, said, task, lua, last, ok or context",
 				));
 			},
 		})
@@ -238,6 +243,10 @@ impl Script {
 				if !app.carly.turns.iter().any(|t| t.started && !t.done) {
 					super::apply(app, Event::Started(Origin::User));
 				}
+			},
+			Self::Queue(text) => {
+				app.ui.set_input_value(app.carly.nodes.input, text);
+				super::submit(app);
 			},
 			Self::Stream(text) => super::apply(app, Event::Reply(text.clone())),
 			Self::Reply(text) => {
@@ -413,6 +422,7 @@ impl fmt::Display for Script {
 			Self::Close => write!(f, "carly close"),
 			Self::New => write!(f, "carly new"),
 			Self::Ask(text) => write!(f, "carly ask {text:?}"),
+			Self::Queue(text) => write!(f, "carly queue {text:?}"),
 			Self::Stream(text) => write!(f, "carly stream {text:?}"),
 			Self::Reply(text) => write!(f, "carly reply {text:?}"),
 			Self::Fail(text) => write!(f, "carly fail {text:?}"),

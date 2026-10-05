@@ -41,6 +41,13 @@ pub const IDLE: Duration = Duration::from_mins(10);
 /// The longest an escalated scheduled task may run.
 const TASK_LIMIT: Duration = Duration::from_mins(3);
 
+/// How long work in flight may go without a word from omp (no host call
+/// pending) before it fails.
+const SILENCE: Duration = Duration::from_mins(3);
+
+/// How long omp gets to settle a stopped turn before its child is retired.
+const ABORT_GRACE: Duration = Duration::from_secs(5);
+
 /// The events Carly's child streams (the rest are filtered out by omp).
 const EVENTS: &[&str] = &[
 	"agent_start",
@@ -220,6 +227,8 @@ struct Child {
 	stopping: Option<String>,
 	/// The running task's ceiling, measured from sending its prompt.
 	deadline: Option<Instant>,
+	/// When a stopped turn must have settled ([`ABORT_GRACE`]).
+	aborted:  Option<Instant>,
 }
 
 /// One agent run, from `agent_start` to its settling.
@@ -424,16 +433,22 @@ impl Agent {
 		self.pump();
 	}
 
-	/// Stops the running turn and discards waiting user prompts, keeping
-	/// scheduled jobs.
+	/// Stops the running turn and discards waiting user prompts (their turns
+	/// end, stopped), keeping scheduled jobs. A child that has not settled
+	/// the turn [`ABORT_GRACE`] later is retired.
 	pub fn abort(&mut self) {
-		self
-			.queue
-			.retain(|job| !matches!(job, Job::Prompt(_, Origin::User | Origin::Action)));
-		if let Some(child) = &self.child
+		let (dropped, kept): (VecDeque<Job>, VecDeque<Job>) = std::mem::take(&mut self.queue)
+			.into_iter()
+			.partition(|job| matches!(job, Job::Prompt(_, Origin::User | Origin::Action)));
+		self.queue = kept;
+		self.discard(dropped, "Stopped");
+		if let Some(child) = &mut self.child
 			&& (child.job.is_some() || child.turn.is_some())
 		{
 			child.process.send(&json!({ "type": "abort" }));
+			child
+				.aborted
+				.get_or_insert_with(|| Instant::now() + ABORT_GRACE);
 		}
 	}
 
@@ -484,7 +499,8 @@ impl Agent {
 		}
 	}
 
-	/// Applies child frames, enforces task deadlines and stops an idle child.
+	/// Applies child frames, enforces task deadlines, fails work omp stopped
+	/// answering or did not stop, and stops an idle child.
 	pub fn poll(&mut self, now: Instant) -> Vec<Event> {
 		if self
 			.child
@@ -492,7 +508,7 @@ impl Agent {
 			.and_then(|child| child.deadline)
 			.is_some_and(|at| now >= at)
 		{
-			self.timeout_task();
+			self.retire("Task took too long");
 		}
 		if let Some(child) = &self.child {
 			let taken = child.process.take();
@@ -505,6 +521,18 @@ impl Agent {
 			if let Some(why) = taken.ended {
 				self.ended(why);
 			}
+		}
+		if let Some(child) = &mut self.child
+			&& child.job.is_none()
+			&& child.turn.is_none()
+		{
+			// The stopped turn settled.
+			child.aborted = None;
+		}
+		if let Some((at, why)) = self.overdue()
+			&& now >= at
+		{
+			self.retire(why);
 		}
 		if let Some(turn) = self.child.as_mut().and_then(|c| c.turn.as_mut())
 			&& turn.dirty
@@ -523,14 +551,30 @@ impl Agent {
 		std::mem::take(&mut self.events)
 	}
 
-	/// When polling is next needed for an idle stop or task deadline.
+	/// When polling is next needed for an idle stop, a task deadline or work
+	/// that is [overdue](Self::overdue).
 	pub fn due(&self) -> Option<Instant> {
 		let idle = self.idle().then(|| self.active + self.config.idle);
 		let deadline = self.child.as_ref().and_then(|child| child.deadline);
-		match (idle, deadline) {
-			(Some(a), Some(b)) => Some(a.min(b)),
-			(a, b) => a.or(b),
+		let overdue = self.overdue().map(|(at, _)| at);
+		[idle, deadline, overdue].into_iter().flatten().min()
+	}
+
+	/// When the work in flight fails unless omp settles it first, and why: a
+	/// stopped turn after [`ABORT_GRACE`], else [`SILENCE`] after omp last
+	/// said anything while no host call waits on the window.
+	fn overdue(&self) -> Option<(Instant, &'static str)> {
+		let child = self.child.as_ref()?;
+		if child.job.is_none() && child.turn.is_none() {
+			return None;
 		}
+		if let Some(at) = child.aborted {
+			return Some((at, "Stopped"));
+		}
+		self
+			.calls
+			.is_empty()
+			.then(|| (self.active + SILENCE, "omp stopped answering"))
 	}
 
 	/// Stops the child (the window closes).
@@ -628,6 +672,7 @@ impl Agent {
 		self.active = Instant::now();
 		child.deadline =
 			matches!(&job, Job::Prompt(_, Origin::Task(_))).then(|| self.active + TASK_LIMIT);
+		child.aborted = None;
 		child.process.send(&frame);
 		child.job = Some((id, job));
 	}
@@ -647,20 +692,34 @@ impl Agent {
 		}
 	}
 
-	/// Failed launches still settle accepted tasks so their runner can record
-	/// the failure.
+	/// A failed launch fails what waited for it: every queued prompt's turn
+	/// (so task runners record it too) and the voice.
 	fn start_failed(&mut self, why: String) {
-		let mut task = false;
-		for job in std::mem::take(&mut self.queue) {
-			if let Job::Prompt(_, origin @ Origin::Task(_)) = job {
-				self.settle(origin, None, Some(why.clone()));
-				task = true;
-			}
-		}
-		self.voice = false;
-		if !task {
+		let jobs = std::mem::take(&mut self.queue);
+		let said = self.discard(jobs, &why);
+		if std::mem::take(&mut self.voice) {
+			self.voice_resume = None;
+			self.events.push(Event::Voice(Voice::Ended(Some(why))));
+		} else if !said {
 			self.events.push(Event::Failed(why));
 		}
+	}
+
+	/// Settles `jobs`, which will never run: each shown prompt's turn ends
+	/// with `why` (not counting toward the day); the memory flush and resets
+	/// are dropped. Whether the window heard of one.
+	fn discard(&mut self, jobs: impl IntoIterator<Item = Job>, why: &str) -> bool {
+		let before = self.events.len();
+		for job in jobs {
+			if let Job::Prompt(_, origin) = job
+				&& origin.shown()
+			{
+				self
+					.events
+					.push(Event::Done(origin, String::new(), Some(why.to_owned())));
+			}
+		}
+		self.events.len() != before
 	}
 
 	/// Writes the system prompt and starts omp.
@@ -726,6 +785,7 @@ impl Agent {
 			model: self.config.model.clone(),
 			stopping: None,
 			deadline: None,
+			aborted: None,
 		})
 	}
 
@@ -1136,11 +1196,14 @@ impl Agent {
 		}
 	}
 
-	/// Retires a timed-out child so late frames cannot settle the task again.
-	fn timeout_task(&mut self) {
+	/// Retires the child, failing its work in flight with `why` (a task past
+	/// its deadline, a turn omp did not stop or stopped answering), so late
+	/// frames cannot settle it again.
+	fn retire(&mut self, why: &str) {
 		let Some(child) = self.child.take() else {
 			return;
 		};
+		tracing::debug!(reason = why, "retiring carly's omp");
 		child.process.send(&json!({ "type": "abort" }));
 		for id in std::mem::take(&mut self.calls) {
 			self
@@ -1150,14 +1213,17 @@ impl Agent {
 		}
 		self.voice_resume = None;
 		self.refresh = false;
-		if let Some((_, Job::Prompt(_, origin @ Origin::Task(_)))) = child.job {
-			self.settle(origin, child.turn, Some(String::from("Task took too long")));
+		if let Some((_, Job::Prompt(_, origin))) = child.job {
+			self.settle(origin, child.turn, Some(why.to_owned()));
+		} else if let Some(turn) = child.turn {
+			let origin = turn.origin.unwrap_or(Origin::Voice);
+			self.settle(origin, Some(turn), Some(why.to_owned()));
 		}
 		if self.voice {
 			self.voice = false;
 			self
 				.events
-				.push(Event::Voice(Voice::Ended(Some(String::from("Task took too long")))));
+				.push(Event::Voice(Voice::Ended(Some(why.to_owned()))));
 		}
 		// Dropping the process closes stdin and kills a child that ignores abort.
 		// Unlike a process crash, a deadline never discards waiting jobs.
@@ -1194,8 +1260,8 @@ impl Agent {
 			said = true;
 		}
 		if !self.queue.is_empty() {
-			self.queue.clear();
-			if !said {
+			let jobs = std::mem::take(&mut self.queue);
+			if !self.discard(jobs, &why) && !said {
 				self.events.push(Event::Failed(why));
 			}
 		}
@@ -1419,6 +1485,7 @@ while IFS= read -r line; do
 		*remember*) call memory_write '{"file":"daily","text":"likes tea"}'; reply "$id" "Saved" ;;
 		*"[memory flush]"*) call memory_write '{"file":"USER.md","text":"FRESH-PREFERENCE","mode":"replace"}'; reply "$id" "Saved" ;;
 		*alert-me*) reply "$id" "Build failed" ;;
+		*go-quiet*) ;;
 		*heartbeat*) reply "$id" "HEARTBEAT_OK" ;;
 		*) reply "$id" "Hello" " there" ;;
 		esac ;;
@@ -1753,6 +1820,10 @@ done
 			String::from("Checking"),
 			Some(String::from("Stopped")),
 		)));
+		// The discarded question and action end too, never sent.
+		let stopped = Some(String::from("Stopped"));
+		assert!(events.contains(&Event::Done(Origin::User, String::new(), stopped.clone())));
+		assert!(events.contains(&Event::Done(Origin::Action, String::new(), stopped)));
 		assert!(events.contains(&Event::Done(
 			Origin::Task(TaskId(2)),
 			String::from("Hello there"),
@@ -1761,6 +1832,106 @@ done
 		let log = fake.log();
 		assert!(!log.contains("discard this question"), "{log}");
 		assert!(!log.contains("discard this action"), "{log}");
+	}
+
+	#[test]
+	fn a_failed_start_ends_every_waiting_turn_and_the_voice() {
+		let mut fake = Fake::new();
+		fake.carly.wake = None;
+		fake.carly.ask("hi", "");
+		fake.carly.act("click", "");
+		fake.carly.voice_start("");
+		let why = Some(String::from("Carly is not ready yet"));
+		assert_eq!(fake.carly.poll(Instant::now()), vec![
+			Event::Done(Origin::User, String::new(), why.clone()),
+			Event::Done(Origin::Action, String::new(), why.clone()),
+			Event::Voice(Voice::Ended(why)),
+		]);
+		assert!(!fake.carly.busy());
+		assert!(!fake.carly.voice());
+		assert_eq!(fake.carly.load_day().turns, 0);
+	}
+
+	#[test]
+	fn a_crash_ends_the_questions_waiting_behind_the_turn() {
+		let mut fake = Fake::new();
+		fake.carly.ask("crash", "");
+		fake.carly.ask("then this", "");
+		let events = fake.until(|agent, _| !agent.busy());
+		let why = Some(String::from("omp stopped: boom"));
+		let done: Vec<_> = events
+			.iter()
+			.filter(|e| matches!(e, Event::Done(..) | Event::Failed(_)))
+			.collect();
+		assert_eq!(done, [
+			&Event::Done(Origin::User, String::new(), why.clone()),
+			&Event::Done(Origin::User, String::new(), why),
+		]);
+		assert!(!fake.log().contains("then this"));
+	}
+
+	#[test]
+	fn a_turn_omp_stops_answering_fails_after_the_silence_limit() {
+		let mut fake = Fake::new();
+		fake.carly.ask("go-quiet", "");
+		let due = fake.carly.due().expect("a silence deadline");
+		assert!(due <= Instant::now() + SILENCE, "{due:?}");
+		assert!(
+			!fake
+				.carly
+				.poll(Instant::now())
+				.iter()
+				.any(|e| matches!(e, Event::Done(..)))
+		);
+		// Each frame (ready, the prompt's acceptance) restarts the silence.
+		let mut at = Instant::now();
+		let events = loop {
+			at += SILENCE;
+			let events = fake.carly.poll(at);
+			if !events.is_empty() || !fake.carly.busy() {
+				break events;
+			}
+			assert!(at < Instant::now() + SILENCE * 10, "never failed");
+			thread::sleep(Duration::from_millis(20));
+		};
+		assert_eq!(events, [Event::Done(
+			Origin::User,
+			String::new(),
+			Some(String::from("omp stopped answering")),
+		)]);
+		assert!(!fake.carly.busy());
+		assert!(!fake.carly.running());
+		// The next question gets a fresh child.
+		fake.carly.ask("hi", "");
+		let events = fake.settled();
+		assert_eq!(
+			events.last(),
+			Some(&Event::Done(Origin::User, String::from("Hello there"), None))
+		);
+	}
+
+	#[test]
+	fn a_stop_omp_ignores_retires_the_child_after_the_grace() {
+		let mut fake = Fake::new();
+		fake.carly.ask("go-quiet", "");
+		fake.carly.abort();
+		assert!(fake.carly.busy());
+		let due = fake.carly.due().expect("the grace's end");
+		assert!(due <= Instant::now() + ABORT_GRACE, "{due:?}");
+		assert!(
+			!fake
+				.carly
+				.poll(Instant::now())
+				.iter()
+				.any(|e| matches!(e, Event::Done(..)))
+		);
+		assert_eq!(fake.carly.poll(Instant::now() + ABORT_GRACE), vec![Event::Done(
+			Origin::User,
+			String::new(),
+			Some(String::from("Stopped")),
+		)]);
+		assert!(!fake.carly.busy());
+		assert!(!fake.carly.running());
 	}
 
 	#[test]

@@ -25,6 +25,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - **omp's context line** shows its share and window size faintly at all times; hovering brings them to full ink
 - Remote hosts reached by endpoint ID use your router's port mapping (NAT-PMP, PCP, UPnP) to connect directly, and a custom `--relay` also finds your public address
+- While Carly thinks, her field says Thinking… and her spinner is a stop button; while her voice works on what she heard, the spinner shows beside the microphone
 
 ### Fixed
 
@@ -43,6 +44,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - The side tab list no longer heads your sessions with this machine's name while they all run here, even when a saved remote host is connecting or failed
 - One mouse wheel notch scrolls a browser block a few lines, not a page or more, on Linux systems without WPE WebKit
 - Screen sharing on niri and other desktops whose portal can't offer remote control shares the screen view-only instead of stopping right away
+- Carly no longer thinks forever when a request fails before omp starts on it; the error shows in her card, a stop omp ignores ends within seconds, and a turn omp stops answering for 3 minutes ends with an error
 
 ## 0.4.5
 

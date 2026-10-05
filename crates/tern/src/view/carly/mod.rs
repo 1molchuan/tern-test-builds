@@ -1,8 +1,9 @@
 //! Carly, the personal assistant (⌘ tapped twice, palette Ask Carly…).
 //!
 //! A liquid glass pill at the window's top right in Siri's shape (her small
-//! glyph, "Ask Carly…", the microphone, which turns into a spinner while
-//! she thinks; a close button on the corner while the pointer is over her)
+//! glyph, "Ask Carly…", the microphone, which turns into a spinner around a
+//! stop button while she thinks and the field says so; a close button on the
+//! corner while the pointer is over her)
 //! over a card holding her last answer, no thread: each question replaces
 //! it, while omp keeps the conversation. She stays
 //! above web pages: the pill, the card and the × cut holes in the native
@@ -26,7 +27,8 @@
 //! toast); a press outside closes her when she is idle. A press on her card
 //! keeps the keys with her. ↵ asks (the field empties), ↵ on an empty field
 //! is a click on the microphone, ↑/↓ walk the questions asked, `/new` starts
-//! a new conversation, a click on the glyph stops her mid-turn.
+//! a new conversation, a click on the glyph or the spinner's stop stops her
+//! mid-turn (as omp does when it stops answering for a while).
 //!
 //! Headless windows never start omp: the `carly …` world commands play her
 //! states ([`world`]).
@@ -264,7 +266,10 @@ pub fn mount(app: &mut Tern) {
 					on:click={|app: &mut Tern, _| toggle_voice(app)}>
 					<i:mic/>
 				</button>
-				<span ref=spin class="cy-spin" aria-hidden="true"></span>
+				<button ref=spin class="cy-spin" title="Stop" aria-label="Stop Carly"
+					on:click={|app: &mut Tern, _| stop(app)}>
+					<i:stop/>
+				</button>
 			</div>
 			<button ref=close class="cy-close" title="Close  Esc" aria-label="Close Carly"
 				on:pointerenter={|app: &mut Tern, _| hover(app, true)}
@@ -440,7 +445,10 @@ fn show(app: &mut Tern) {
 		|p| format!("Ask Carly about “{}”", clip(&p.label(), 32)),
 	);
 	let (root, input) = (c.nodes.root, c.nodes.input);
-	app.ui.set_attr(input, "placeholder", placeholder.clone());
+	// While she thinks the field says so ([`sync`]).
+	if app.ui.attr(input, "disabled").is_none() {
+		app.ui.set_attr(input, "placeholder", placeholder.clone());
+	}
 	c.placeholder = placeholder;
 	app.ui.remove_attr(root, "hidden");
 	sync(app);
@@ -685,7 +693,8 @@ fn apply(app: &mut Tern, event: Event) {
 				return;
 			}
 			let shown = app.carly.open;
-			if let Some(turn) = current(app) {
+			let asked = matches!(origin, Origin::User | Origin::Action);
+			if let Some(turn) = settling(app, asked) {
 				if !text.is_empty() {
 					turn.reply = text;
 				}
@@ -707,7 +716,7 @@ fn apply(app: &mut Tern, event: Event) {
 		},
 		Event::Voice(voice) => apply_voice(app, voice),
 		Event::Failed(why) => {
-			if let Some(turn) = current(app) {
+			if let Some(turn) = settling(app, true) {
 				turn.error = Some(why.clone());
 				turn.done = true;
 				turn.dirty = true;
@@ -928,6 +937,22 @@ fn current(app: &mut Tern) -> Option<&mut Turn> {
 	app.carly.turns.iter_mut().find(|t| t.started && !t.done)
 }
 
+/// The turn an end settles: for a question or action (`asked`), the running
+/// one, else the oldest still waiting, as a request can fail before omp
+/// starts it; otherwise the running turn ([`current`]).
+fn settling(app: &mut Tern, asked: bool) -> Option<&mut Turn> {
+	if !asked {
+		return current(app);
+	}
+	let turns = &mut app.carly.turns;
+	let waiting = |t: &Turn| t.kind == Kind::Asked && !t.done;
+	let at = turns
+		.iter()
+		.position(|t| waiting(t) && t.started)
+		.or_else(|| turns.iter().position(waiting))?;
+	turns.get_mut(at)
+}
+
 /// Whether Carly works: a turn under way, the voice on, or a wait.
 fn working(app: &Tern) -> bool {
 	app.carly.voice.on
@@ -942,10 +967,20 @@ fn working(app: &Tern) -> bool {
 
 /// The orb: stops a turn under way, else gives the field the keys.
 fn orb(app: &mut Tern) {
-	match &mut app.carly.agent {
-		Some(agent) if agent.busy() => agent.abort(),
-		_ => app.ui.focus(app.carly.nodes.input),
+	if app.carly.agent.as_ref().is_some_and(Agent::busy) {
+		stop(app);
+	} else {
+		app.ui.focus(app.carly.nodes.input);
 	}
+}
+
+/// Stops the turn under way and the questions waiting behind it.
+fn stop(app: &mut Tern) {
+	if let Some(agent) = &mut app.carly.agent {
+		agent.abort();
+	}
+	// The waiting questions end now; a turn omp does not stop is timed.
+	poll(app);
 }
 
 /// The microphone: starts or stops the realtime voice.
@@ -1017,6 +1052,13 @@ pub fn sync(app: &mut Tern) {
 				.is_some_and(|(p, _)| p == "thinking")
 		{
 			hold_field(app, busy);
+			// The dimmed field tells thinking from waiting for a question.
+			let placeholder = if busy {
+				String::from("Thinking…")
+			} else {
+				app.carly.placeholder.clone()
+			};
+			app.ui.set_attr(n.input, "placeholder", placeholder);
 		}
 		app.ui.set_attr(n.root, "data-phase", phase);
 		app.ui

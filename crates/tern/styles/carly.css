@@ -2,7 +2,8 @@
    Siri's shape. A liquid glass pill (an analytic lens at the edge, a rim
    that catches light, Siri's colors glowing inside) holds her small glyph,
    the field (the question stays there, bold) and the microphone, which
-   turns into a spinner while she thinks; a × sits on the pill's corner
+   turns into a spinner around a stop button while she thinks (or works for
+   the voice); a × sits on the pill's corner
    while the pointer is over her; a frosted card under the pill holds her
    last answer only, once there is something to show.
    `#carly[data-phase]` is idle, thinking, or the voice's connecting,
@@ -242,15 +243,33 @@
 	}
 
 	/* Thinking: the microphone gives way to a ring of Siri-colored ticks
-	   (each turned to its place inline) fading one after the other. */
+	   (each turned to its place inline) fading one after the other around
+	   the button's stop square. */
 	.cy-spin {
 		display: none;
 		position: relative;
 		z-index: 2;
 		flex: none;
+		place-items: center;
 		width: 20px;
 		height: 20px;
 		margin: 0 5px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: none;
+		color: var(--t3);
+		transition: color 0.15s var(--ease);
+
+		.ico {
+			width: 9px;
+			height: 9px;
+			stroke-width: 2.4;
+		}
+
+		&:hover {
+			color: var(--t1);
+		}
 
 		.cy-tick {
 			position: absolute;
@@ -529,7 +548,7 @@
 		}
 
 		.cy-spin {
-			display: block;
+			display: grid;
 		}
 	}
 
@@ -554,8 +573,16 @@
 		animation-duration: 3s;
 	}
 
-	&[data-phase='working'] .cy-blob {
-		animation-duration: 1.6s;
+	/* Working on what she heard: the spinner too, beside the microphone,
+	   unlike listening for the next question. */
+	&[data-phase='working'] {
+		.cy-blob {
+			animation-duration: 1.6s;
+		}
+
+		.cy-spin {
+			display: grid;
+		}
 	}
 
 	&[data-phase='error'] .cy-orb {
