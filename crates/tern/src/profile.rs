@@ -63,23 +63,24 @@ pub fn shell() -> &'static str {
 /// `-zsh` and `C:\Program Files\Git\bin\zsh.exe` are all `zsh`).
 pub fn shell_name(program: &str) -> &str {
 	let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-	name.strip_suffix(".exe")
+	name
+		.strip_suffix(".exe")
 		.unwrap_or(name)
 		.trim_start_matches('-')
 }
 
-/// The arguments that start shell `program` (the default [`shell`] or the
-/// Shell setting) as an interactive login shell, by its [`shell_name`]: `-l`
-/// in the shells that take it, `-NoLogo` in PowerShell on Windows (no banner:
-/// it has no login mode there), nothing in any other (cmd, wsl, elvish…),
-/// which may refuse a flag it doesn't know. Nothing for an empty program,
-/// which the daemon resolves and gives its own.
+/// The arguments that start shell `program` as an interactive login shell.
+///
+/// By its [`shell_name`]: `-l` in the shells that take it, `-NoLogo` in
+/// PowerShell on Windows (no banner: it has no login mode there), nothing in
+/// any other (cmd, wsl, elvish…), which may refuse a flag it doesn't know.
+/// Nothing for an empty program, which the daemon resolves and gives its own.
 pub fn login_args(program: &str) -> Vec<String> {
 	let args: &[&str] = match shell_name(program) {
 		"pwsh" if cfg!(unix) => &["-l"],
 		"pwsh" | "powershell" => &["-NoLogo"],
-		"sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" | "yash" | "fish" | "nu" | "xonsh"
-		| "csh" | "tcsh" => &["-l"],
+		"sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" | "yash" | "fish" | "nu"
+		| "xonsh" | "csh" | "tcsh" => &["-l"],
 		_ => &[],
 	};
 	args.iter().map(|a| (*a).to_owned()).collect()
@@ -88,7 +89,11 @@ pub fn login_args(program: &str) -> Vec<String> {
 /// The flag before the command string shell `program` runs instead of a
 /// prompt (an agent block's command): cmd's `/c`, every other shell's `-c`.
 pub fn command_flag(program: &str) -> &'static str {
-	if shell_name(program) == "cmd" { "/c" } else { "-c" }
+	if shell_name(program) == "cmd" {
+		"/c"
+	} else {
+		"-c"
+	}
 }
 
 /// The user's login shell: `$SHELL` when it names an executable, else the

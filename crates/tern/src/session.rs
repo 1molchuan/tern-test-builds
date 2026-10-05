@@ -494,7 +494,7 @@ impl Pane {
 			.command
 			.as_deref()
 			.and_then(|c| c.split_whitespace().next())
-			.unwrap_or_else(profile::shell);
+			.unwrap_or_else(|| profile::shell());
 		if program.is_empty() {
 			return dir;
 		}
