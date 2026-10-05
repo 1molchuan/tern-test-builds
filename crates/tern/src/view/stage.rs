@@ -1281,6 +1281,7 @@ pub fn sync(app: &mut Tern) {
 		keyboard: settings.keyboard(),
 		cursor: settings.cursor.style(settings.cursor.terminals),
 		composer: settings.cursor.style(settings.cursor.composer),
+		pointer: settings.pointer_shape.pointer(),
 		..profile::GRID
 	};
 	let studio = app.session.settings.layout == crate::settings::Layout::Studio;

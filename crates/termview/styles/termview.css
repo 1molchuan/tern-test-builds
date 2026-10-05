@@ -47,7 +47,11 @@
 	font-family: var(--tv-font);
 	font-size: var(--tv-fs, 12px);
 	line-height: var(--tv-lh, 17px);
-	/* the pointer on a URL a click opens (termview `url_hover`) */
+	/* the arrow instead of the I-beam (termview `Options::pointer`) */
+	&.arrow {
+		cursor: default;
+	}
+	/* the pointer on a URL a click opens (termview `url_hover`), after .arrow to win */
 	&.url {
 		cursor: pointer;
 	}

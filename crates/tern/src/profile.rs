@@ -29,7 +29,7 @@ use std::{
 use stencil_kit::caret::CursorStyle;
 use stencil_platform::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme};
-use stencil_termview::{Keyboard, Options};
+use stencil_termview::{Keyboard, Options, Pointer};
 use stencil_ui::text::{Family, FontSystem, TextStyle};
 
 use crate::themes::Variant;
@@ -252,6 +252,7 @@ pub const GRID: Options = Options {
 	smooth_scroll:  false,
 	cursor:         CursorStyle::PLAIN,
 	composer:       CursorStyle::PLAIN,
+	pointer:        Pointer::Text,
 };
 
 /// Scrollback kept per pane by default, the `scrollback_lines` setting's

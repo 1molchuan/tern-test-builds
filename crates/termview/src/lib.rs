@@ -347,6 +347,20 @@ pub struct Options {
 	/// The same for the composer's caret, a focused surface editor in the
 	/// dock ([`Grid::set_caret`]).
 	pub composer:       CursorStyle,
+	/// The mouse pointer over the cells; a link a click opens shows the
+	/// hand either way.
+	pub pointer:        Pointer,
+}
+
+/// The mouse pointer over a grid's cells ([`Options::pointer`]), kitty's
+/// `default_pointer_shape`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pointer {
+	/// The I-beam, for selecting text.
+	#[default]
+	Text,
+	/// The arrow (`.tv.arrow`).
+	Arrow,
 }
 
 impl Default for Options {
@@ -360,6 +374,7 @@ impl Default for Options {
 			smooth_scroll:  false,
 			cursor:         CursorStyle::PLAIN,
 			composer:       CursorStyle::PLAIN,
+			pointer:        Pointer::Text,
 		}
 	}
 }
@@ -878,6 +893,7 @@ impl Grid {
 			self.metrics = None;
 		}
 		ui.toggle_class(self.root, "smooth-blink", options.cursor.smooth_blink);
+		ui.toggle_class(self.root, "arrow", options.pointer == Pointer::Arrow);
 		let (old, new) = (self.options.cursor, options.cursor);
 		self.restyled |= (old.shape, old.programs, old.blink) != (new.shape, new.programs, new.blink);
 		self.options = options;
@@ -3737,6 +3753,32 @@ mod tests {
 			assert_eq!(grid.ticks.len(), 1);
 			assert!(grid.bar_geo.is_some());
 		}
+	}
+
+	#[test]
+	fn pointer_option_picks_the_cells_cursor_and_links_keep_the_hand() {
+		use stencil_ui::css::Keyword;
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_sheet(SHEET.0, SHEET.1);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		let cursor = |ui: &mut Ui<BarApp>, grid: &Grid| {
+			ui.flush();
+			let of = |n: NodeId| ui.node(n).style.computed.keyword(P::Cursor);
+			let (root, rows) = (of(grid.root), of(grid.rows_el));
+			assert_eq!(root, rows, "the cells take the grid's pointer");
+			root
+		};
+		assert_eq!(cursor(&mut ui, &grid), Some(Keyword::Text), "the I-beam by default");
+		let arrow = Options { pointer: Pointer::Arrow, ..Options::default() };
+		grid.set_options(&mut ui, arrow);
+		assert_eq!(cursor(&mut ui, &grid), Some(Keyword::Default), "the arrow on a mounted grid");
+		ui.toggle_class(grid.root, "url", true);
+		assert_eq!(cursor(&mut ui, &grid), Some(Keyword::Pointer), "a link shows the hand");
+		ui.toggle_class(grid.root, "url", false);
+		grid.set_options(&mut ui, Options::default());
+		assert_eq!(cursor(&mut ui, &grid), Some(Keyword::Text), "back to the I-beam");
 	}
 
 	#[test]

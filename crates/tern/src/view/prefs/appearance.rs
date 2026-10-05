@@ -29,7 +29,8 @@ use crate::{
 	profile::Face,
 	settings::{
 		ComposerText, Contrast, DEFAULT_BLUR, Density, DiffLayout, FIXED_BLUR, Headings, Layout,
-		MAX_BLUR, MAX_CURSOR_GLIDE, Material, PaneHeaders, ReduceMotion, TabOrientation, ThemePref,
+		MAX_BLUR, MAX_CURSOR_GLIDE, Material, PaneHeaders, PointerShape, ReduceMotion,
+		TabOrientation, ThemePref,
 	},
 	view::{commands::Command, keymap},
 };
@@ -293,7 +294,8 @@ pub fn build(app: &mut Tern) {
 
 /// The Cursor section: the caret's shape and blink, its glide, the trails
 /// and pulses it draws where it has focus (stilled under reduced motion),
-/// and where all of it applies: terminals, the chat composer, editors.
+/// and where all of it applies: terminals, the chat composer, editors; then
+/// the mouse pointer over terminals.
 fn cursor(app: &mut Tern) {
 	let sec = section(app, "Cursor");
 	let shapes: Vec<(Option<CaretShape>, &str)> = std::iter::once((None, "Auto"))
@@ -390,6 +392,15 @@ fn cursor(app: &mut Tern) {
 		"File blocks take it while editing code, text and Markdown.",
 		|s| s.cursor.editors,
 		|s, v| s.cursor.editors = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Pointer",
+		"The mouse pointer over terminals. Links a click opens still show the hand.",
+		&[(PointerShape::Text, "I-beam"), (PointerShape::Arrow, "Arrow")],
+		|s| s.pointer_shape,
+		|s, v| s.pointer_shape = v,
 	);
 }
 

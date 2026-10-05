@@ -19,7 +19,7 @@ use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
 use stencil_platform::user::Env;
 use stencil_surface::Chat;
 use stencil_term::{ClipboardPolicy, PromptStyle};
-use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt};
+use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt, Pointer};
 use stencil_window::{RenderOptions, Wake};
 
 /// The settings file name inside [`config_dir`].
@@ -743,6 +743,28 @@ pub enum LinkTarget {
 	Browser,
 }
 
+/// The mouse pointer over terminals ([`Settings::pointer_shape`]), kitty's
+/// `default_pointer_shape`; links a click opens show the hand either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerShape {
+	/// The I-beam, for selecting text.
+	#[default]
+	Text,
+	/// The arrow.
+	Arrow,
+}
+
+impl PointerShape {
+	/// The grid's pointer.
+	pub const fn pointer(self) -> Pointer {
+		match self {
+			Self::Text => Pointer::Text,
+			Self::Arrow => Pointer::Arrow,
+		}
+	}
+}
+
 /// Whether programs in panes may use a capability, kitty's `yes`/`ask`/`no`
 /// option values.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -891,6 +913,8 @@ pub struct Settings {
 	/// The text cursor: its shape, blink, glide and effects, and where they
 	/// apply.
 	pub cursor:               CursorSettings,
+	/// The mouse pointer over terminals: the I-beam or the arrow.
+	pub pointer_shape:        PointerShape,
 	/// Whether motion is reduced: following the system, always, or never.
 	pub reduce_motion:        ReduceMotion,
 	/// Which click opens a link.
@@ -1229,6 +1253,7 @@ impl Default for Settings {
 			smooth_scroll: true,
 			overscroll: true,
 			cursor: CursorSettings::default(),
+			pointer_shape: PointerShape::default(),
 			reduce_motion: ReduceMotion::System,
 			link_click: LinkClick::default(),
 			link_target: LinkTarget::default(),
@@ -1514,6 +1539,7 @@ mod tests {
 			keymap_prefix: String::from("ctrl+a"),
 			agent_placement: AgentPlacement::ReplaceIfAlone,
 			reduce_motion: ReduceMotion::On,
+			pointer_shape: PointerShape::Arrow,
 			..Settings::default()
 		};
 		write(&dir, &serde_json::to_vec_pretty(&settings).expect("json")).expect("save");
@@ -1524,6 +1550,7 @@ mod tests {
 		assert!(saved.contains(r#""keymap": "tmux""#), "{saved}");
 		assert!(saved.contains(r#""agent_placement": "replace_if_alone""#), "{saved}");
 		assert!(saved.contains(r#""reduce_motion": "on""#), "{saved}");
+		assert!(saved.contains(r#""pointer_shape": "arrow""#), "{saved}");
 		assert_eq!(settings.prompt(), None);
 		assert_eq!(settings.render_options().msaa, 4);
 		std::fs::write(

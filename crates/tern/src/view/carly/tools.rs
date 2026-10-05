@@ -75,6 +75,43 @@ fn arg<'a>(call: &'a Call, key: &str) -> &'a str {
 /// What Carly is told about Tern.
 pub const GUIDE: &str = include_str!("prompt.md");
 
+/// The configure tool's typed settings (`settings.properties`), built as
+/// two `json!` objects: one is past the macro's recursion limit.
+fn settings_properties() -> Value {
+	let mut properties = json!({
+		"appearance": { "type": "string", "enum": ["System","Light","Dark"] },
+		"theme_dark": { "type": "string", "description": "A name from themes." },
+		"theme_light": { "type": "string", "description": "A name from themes." },
+		"follow_omp_themes": { "type": "boolean" },
+		"layout": { "type": "string", "enum": ["Rail","Float","Tiles","Studio"] },
+		"font_size": { "type": "integer", "minimum": stencil_termview::FONT_RANGE.0, "maximum": stencil_termview::FONT_RANGE.1 },
+		"font_family": { "type": "string" }
+	});
+	let rest = json!({
+		"tabs": { "type": "string", "enum": ["Horizontal","Vertical"] },
+		"tabs_autohide": { "type": "boolean" },
+		"status_bar": { "type": "boolean" },
+		"pane_headers": { "type": "string", "enum": ["Never","Split","Always"] },
+		"confirm_close": { "type": "string", "enum": ["never","running_programs","always"] },
+		"material": { "type": "string", "enum": ["Glass","Clear","Solid"] },
+		"density": { "type": "string", "enum": ["Compact","Islands"] },
+		"opacity": { "type": "integer", "minimum": 0, "maximum": 100 },
+		"blur": { "type": "integer", "minimum": 0, "maximum": crate::settings::MAX_BLUR },
+		"scrollback_lines": { "type": "integer", "minimum": 0 },
+		"shell": { "type": "string" },
+		"agent_command": { "type": "string" },
+		"new_tabs": { "type": "string", "enum": ["Focused","Home"] },
+		"new_blocks": { "type": "string", "enum": ["Shell","Agent"] },
+		"agent_placement": { "type": "string", "enum": ["split","replace_if_alone","new_tab"] },
+		"copy_on_select": { "type": "boolean" },
+		"pointer_shape": { "type": "string", "enum": ["text","arrow"] }
+	});
+	if let (Value::Object(properties), Value::Object(rest)) = (&mut properties, rest) {
+		properties.extend(rest);
+	}
+	properties
+}
+
 /// The tools omp's agent sees.
 fn build_registry() -> Vec<Builtin> {
 	let block = json!({
@@ -136,31 +173,7 @@ fn build_registry() -> Vec<Builtin> {
 						"type": "object",
 						"description": "Any leaf setting listed by inspect object=settings. Dotted paths and nested objects are accepted. Unknown names or invalid typed values reject the whole patch.",
 						"additionalProperties": true,
-						"properties": {
-							"appearance": { "type": "string", "enum": ["System","Light","Dark"] },
-							"theme_dark": { "type": "string", "description": "A name from themes." },
-							"theme_light": { "type": "string", "description": "A name from themes." },
-							"follow_omp_themes": { "type": "boolean" },
-							"layout": { "type": "string", "enum": ["Rail","Float","Tiles","Studio"] },
-							"font_size": { "type": "integer", "minimum": stencil_termview::FONT_RANGE.0, "maximum": stencil_termview::FONT_RANGE.1 },
-							"font_family": { "type": "string" },
-							"tabs": { "type": "string", "enum": ["Horizontal","Vertical"] },
-							"tabs_autohide": { "type": "boolean" },
-							"status_bar": { "type": "boolean" },
-							"pane_headers": { "type": "string", "enum": ["Never","Split","Always"] },
-							"confirm_close": { "type": "string", "enum": ["never","running_programs","always"] },
-							"material": { "type": "string", "enum": ["Glass","Clear","Solid"] },
-							"density": { "type": "string", "enum": ["Compact","Islands"] },
-							"opacity": { "type": "integer", "minimum": 0, "maximum": 100 },
-							"blur": { "type": "integer", "minimum": 0, "maximum": crate::settings::MAX_BLUR },
-							"scrollback_lines": { "type": "integer", "minimum": 0 },
-							"shell": { "type": "string" },
-							"agent_command": { "type": "string" },
-							"new_tabs": { "type": "string", "enum": ["Focused","Home"] },
-							"new_blocks": { "type": "string", "enum": ["Shell","Agent"] },
-							"agent_placement": { "type": "string", "enum": ["split","replace_if_alone","new_tab"] },
-							"copy_on_select": { "type": "boolean" }
-						}
+						"properties": settings_properties()
 					} }
 				}),
 			},
