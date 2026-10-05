@@ -1,26 +1,58 @@
-//! `tern remote install [--prefix DIR]`: sets a machine up for the system
-//! service — the launchd daemon (macOS) or systemd unit (Linux) running
-//! `tern remote serve` as root, `/etc/pam.d/tern`, a deny-all
-//! `/etc/tern/access.toml` and the host key — and prints how to start it
-//! and the fingerprint clients will be asked to trust, with the iroh
-//! endpoint id clients can reach it by from anywhere.
+//! `tern remote install [--user] [--prefix DIR] [--state-dir DIR] [--allow
+//! USER]…`: sets a machine up for `tern remote serve` and prints how to
+//! start it, the fingerprint clients will be asked to trust and the iroh
+//! endpoint id clients can reach it by from anywhere (no inbound UDP
+//! needed: over iroh's relay).
 //!
-//! Existing files are left alone (a policy is never overwritten). With
-//! `--prefix` everything goes under that directory instead of `/`, to
-//! stage a package or look before installing; which PAM profile it gets
-//! still follows this host's PAM stacks (in `/etc/pam.d`), not the prefix's.
+//! Two kinds of service:
+//! - **System** (the default, as root): the launchd daemon (macOS) or systemd
+//!   unit (Linux) running `tern remote serve` as root, `/etc/pam.d/tern`, and
+//!   in its state directory (`/etc/tern`, or `--state-dir`: somewhere that
+//!   survives reboots on hosts that keep only `/home`, owned and writable by
+//!   root alone) the access policy `access.toml` and the host key. A login
+//!   needs the client's key in the user's `authorized_keys` *and* a policy
+//!   rule, so the policy gets an active rule per `--allow USER` (that user's
+//!   own authorized keys log in as them). Without `--allow`, run through `sudo`
+//!   on a terminal, it asks whether to allow the invoking user; otherwise the
+//!   policy allows nobody and it says so loudly, with the rule to add. It never
+//!   allows everyone by default.
+//! - **User** (`--user`, without root): a systemd user unit
+//!   (`~/.config/systemd/user`, started with the user's manager: at boot with
+//!   `loginctl enable-linger`) or a launch agent (`~/Library/LaunchAgents`)
+//!   running `tern remote serve --user`, its host key in Tern's config
+//!   directory (or `--state-dir`). It serves only this user, to the keys in
+//!   their own `authorized_keys`.
+//!
+//! The service carries the proxy variables (`HTTPS_PROXY`, `NO_PROXY`, …)
+//! set when it is installed, which iroh's relay may need: a service manager
+//! does not pass the installing shell's environment on (`sudo` drops them
+//! too unless told to keep them).
+//!
+//! Existing files are left alone (a policy is never overwritten; `--allow`
+//! then only says what the kept policy lacks). With `--prefix` everything
+//! goes under that directory instead of `/`, to stage a package or look
+//! before installing; which PAM profile it gets still follows this host's
+//! PAM stacks (in `/etc/pam.d`), not the prefix's.
 
 use std::{
-	io,
+	fmt::Write as _,
+	io::{self, IsTerminal as _},
 	path::{Path, PathBuf},
 	process::ExitCode,
 };
 
-use super::tls::HostKey;
+use super::{
+	policy::{self, Policy},
+	serve,
+	tls::HostKey,
+};
+use crate::{daemon::identity::Method, login_env::Account};
 
-/// The systemd unit.
+/// The system's systemd unit.
 const UNIT: &str = include_str!("../../../dist/tern-remote.service");
-/// The launchd daemon.
+/// The user's systemd unit.
+const USER_UNIT: &str = include_str!("../../../dist/tern-remote-user.service");
+/// The launchd daemon or agent.
 const PLIST: &str = include_str!("../../../dist/so.stencil.tern.remote.plist");
 /// `/etc/pam.d/tern` for macOS.
 const PAM_MACOS: &str = include_str!("../../../dist/pam.d/tern-macos");
@@ -28,45 +60,302 @@ const PAM_MACOS: &str = include_str!("../../../dist/pam.d/tern-macos");
 const PAM_DEBIAN: &str = include_str!("../../../dist/pam.d/tern-debian");
 /// `/etc/pam.d/tern` for Red Hat-style Linux (`password-auth`).
 const PAM_REDHAT: &str = include_str!("../../../dist/pam.d/tern-redhat");
-/// The deny-all policy with commented examples.
+/// The policy's explanation and commented examples (allowing nobody).
 const ACCESS: &str = include_str!("../../../dist/access.toml");
-/// The systemd unit's name (`tern remote update` restarts it).
+/// The systemd unit's name, system or user (`tern remote update` restarts
+/// it).
 pub(super) const SYSTEMD_UNIT: &str = "tern-remote.service";
-/// The launchd daemon's label (`tern remote update` restarts it).
+/// The launchd job's label, daemon or agent (`tern remote update` restarts
+/// it).
 pub(super) const LAUNCHD_LABEL: &str = "so.stencil.tern.remote";
+/// The PAM profile, relative to `/`.
+pub(super) const PAM_PATH: &str = "etc/pam.d/tern";
+/// The system's systemd unit, relative to `/`.
+pub(super) const SYSTEMD_UNIT_PATH: &str = "etc/systemd/system/tern-remote.service";
+/// The launchd daemon, relative to `/`.
+pub(super) const LAUNCHD_PLIST_PATH: &str = "Library/LaunchDaemons/so.stencil.tern.remote.plist";
+/// The proxy variables the service gets as they were at install time.
+const PROXY_VARS: [&str; 8] = [
+	"HTTPS_PROXY",
+	"https_proxy",
+	"HTTP_PROXY",
+	"http_proxy",
+	"ALL_PROXY",
+	"all_proxy",
+	"NO_PROXY",
+	"no_proxy",
+];
+/// The usage line.
+const USAGE: &str =
+	"usage: tern remote install [--user] [--prefix DIR] [--state-dir DIR] [--allow USER]...";
 
 /// One file to install.
 struct File {
-	/// Where, below the prefix.
-	path: &'static str,
+	/// Where (absolute; below the prefix when there is one).
+	path: PathBuf,
 	/// What.
 	text: String,
 	/// Its mode.
 	mode: u32,
 }
 
-/// The files for this system, with `exe` as the service's program; `host`
-/// is the root of the system whose PAM stacks the profile uses (`/`).
-fn files(exe: &Path, host: &Path) -> Vec<File> {
-	let exe = exe.to_string_lossy();
-	let mut out =
-		vec![File { path: "etc/tern/access.toml", text: String::from(ACCESS), mode: 0o644 }];
+/// The service being installed.
+struct Service<'a> {
+	/// The program it runs.
+	exe:   &'a Path,
+	/// Its state directory (the policy, the host key).
+	state: &'a Path,
+	/// Whether the service is told `--state-dir` (it would not find `state`
+	/// by itself).
+	pass:  bool,
+	/// The users whose own keys the policy lets in.
+	allow: &'a [String],
+	/// The variables it runs with.
+	env:   &'a [(String, String)],
+	/// The user's home, for a user service.
+	home:  Option<&'a Path>,
+}
+
+/// Where a user's service is installed: [`SYSTEMD_UNIT`] in
+/// `~/.config/systemd/user`, on macOS [`LAUNCHD_LABEL`] (`.plist`) in
+/// `~/Library/LaunchAgents`.
+pub(super) fn user_service_path(home: &Path) -> PathBuf {
 	if cfg!(target_os = "macos") {
-		out.push(File { path: "etc/pam.d/tern", text: String::from(PAM_MACOS), mode: 0o644 });
-		out.push(File {
-			path: "Library/LaunchDaemons/so.stencil.tern.remote.plist",
-			text: PLIST.replace("@TERN@", &exe),
-			mode: 0o644,
-		});
+		home
+			.join("Library/LaunchAgents")
+			.join(format!("{LAUNCHD_LABEL}.plist"))
 	} else {
-		out.push(File { path: "etc/pam.d/tern", text: String::from(linux_pam(host)), mode: 0o644 });
+		home.join(".config/systemd/user").join(SYSTEMD_UNIT)
+	}
+}
+
+/// The `--state-dir` the installed service (the user's own when `user`)
+/// was installed with; `None` without one (or without a service), when it
+/// uses [`serve::state_dir`]'s default.
+pub(super) fn installed_state_dir(user: bool) -> Option<PathBuf> {
+	let path = if user {
+		user_service_path(&Account::current()?.home)
+	} else if cfg!(target_os = "macos") {
+		Path::new("/").join(LAUNCHD_PLIST_PATH)
+	} else {
+		Path::new("/").join(SYSTEMD_UNIT_PATH)
+	};
+	state_dir_in(&std::fs::read_to_string(path).ok()?)
+}
+
+/// The `--state-dir` in a unit's `ExecStart=` or a plist's
+/// `ProgramArguments` as [`files`] writes them.
+fn state_dir_in(text: &str) -> Option<PathBuf> {
+	if let Some(exec) = text.lines().find_map(|l| l.strip_prefix("ExecStart=")) {
+		let words = systemd_words(exec);
+		let at = words.iter().position(|w| w == "--state-dir")?;
+		return words.get(at + 1).map(PathBuf::from);
+	}
+	let mut strings = text.split("<string>").skip(1).filter_map(|s| {
+		s.split_once("</string>")
+			.map(|(value, _)| xml_unescape(value))
+	});
+	strings.find(|s| s == "--state-dir")?;
+	strings.next().map(PathBuf::from)
+}
+
+/// The files for `service` on this system; `host` is the root of the
+/// system whose PAM stacks the profile uses (`/`).
+fn files(service: &Service<'_>, host: &Path) -> Vec<File> {
+	let mut args = Vec::new();
+	if service.pass {
+		args.push(String::from("--state-dir"));
+		args.push(service.state.to_string_lossy().into_owned());
+	}
+	let restricted = !service.env.is_empty();
+	// Proxy URLs may carry credentials.
+	let mode = if restricted { 0o600 } else { 0o644 };
+	let mut out = Vec::new();
+	if service.home.is_none() {
 		out.push(File {
-			path: "etc/systemd/system/tern-remote.service",
-			text: UNIT.replace("@TERN@", &exe),
+			path: service.state.join(policy::FILE_NAME),
+			text: policy_text(service.allow),
 			mode: 0o644,
 		});
+		let pam = if cfg!(target_os = "macos") {
+			PAM_MACOS
+		} else {
+			linux_pam(host)
+		};
+		out.push(File { path: Path::new("/").join(PAM_PATH), text: String::from(pam), mode: 0o644 });
+	}
+	if cfg!(target_os = "macos") {
+		let (path, log) = match service.home {
+			Some(home) => (user_service_path(home), home.join("Library/Logs/tern-remote.log")),
+			None => {
+				(Path::new("/").join(LAUNCHD_PLIST_PATH), PathBuf::from("/var/log/tern-remote.log"))
+			},
+		};
+		if service.home.is_some() {
+			args.insert(0, String::from("--user"));
+		}
+		out.push(File { path, text: plist(service, &args, &log), mode });
+	} else {
+		let (path, template) = match service.home {
+			Some(home) => (user_service_path(home), USER_UNIT),
+			None => (Path::new("/").join(SYSTEMD_UNIT_PATH), UNIT),
+		};
+		out.push(File { path, text: unit(template, service, &args), mode });
 	}
 	out
+}
+
+/// `template` (a systemd unit) for `service`, run with `args`.
+fn unit(template: &str, service: &Service<'_>, args: &[String]) -> String {
+	let args = args.iter().fold(String::new(), |mut out, a| {
+		let _ = write!(out, " {}", systemd_quote(a, true));
+		out
+	});
+	let env = service.env.iter().fold(String::new(), |mut out, (k, v)| {
+		let _ = writeln!(out, "Environment={}", systemd_quote(&format!("{k}={v}"), false));
+		out
+	});
+	template
+		.replace("@TERN@", &systemd_quote(&service.exe.to_string_lossy(), true))
+		.replace("@ARGS@", &args)
+		.replace("@ENV@\n", &env)
+}
+
+/// The launchd plist for `service`, run with `args`, logging to `log`.
+fn plist(service: &Service<'_>, args: &[String], log: &Path) -> String {
+	let string = |s: &str| format!("<string>{}</string>", xml_escape(s));
+	let args = args.iter().fold(String::new(), |mut out, a| {
+		let _ = writeln!(out, "\t\t{}", string(a));
+		out
+	});
+	let env = if service.env.is_empty() {
+		String::new()
+	} else {
+		let vars = service.env.iter().fold(String::new(), |mut out, (k, v)| {
+			let _ = writeln!(out, "\t\t<key>{}</key>\n\t\t{}", xml_escape(k), string(v));
+			out
+		});
+		format!("\t<key>EnvironmentVariables</key>\n\t<dict>\n{vars}\t</dict>\n")
+	};
+	PLIST
+		.replace("@TERN@", &xml_escape(&service.exe.to_string_lossy()))
+		.replace("@ARGS@\n", &args)
+		.replace("@ENV@\n", &env)
+		.replace("@LOG@", &xml_escape(&log.to_string_lossy()))
+}
+
+/// The policy to install: [`ACCESS`] and an active rule per user in
+/// `allow`.
+fn policy_text(allow: &[String]) -> String {
+	let mut text = String::from(ACCESS);
+	for user in allow {
+		text.push('\n');
+		text.push_str(&rule(user, true));
+	}
+	text
+}
+
+/// The rule letting the keys in `user`'s own `authorized_keys` log in as
+/// them; `ours` says `tern remote install` wrote it.
+fn rule(user: &str, ours: bool) -> String {
+	let what = if user == "*" {
+		String::from("Keys in a user's own ~/.ssh/authorized_keys log in as that user (not root).")
+	} else {
+		format!("Keys in {user}'s ~/.ssh/authorized_keys log in as {user}.")
+	};
+	let by = if ours {
+		format!(" (tern remote install --allow {user})")
+	} else {
+		String::new()
+	};
+	format!(
+		"# {what}{by}\n[[allow]]\nmethod = \"ssh-key\"\nidentity = \"*\"\nusers = [{}]\n",
+		toml_string(user)
+	)
+}
+
+/// `s` as a TOML basic string.
+fn toml_string(s: &str) -> String {
+	let mut out = String::from("\"");
+	for c in s.chars() {
+		if matches!(c, '"' | '\\') {
+			out.push('\\');
+		}
+		out.push(c);
+	}
+	out.push('"');
+	out
+}
+
+/// `s` as one word of a systemd command line (`exec`) or an `Environment=`
+/// assignment: quoted when it has to be, with `%` doubled (no specifiers)
+/// and on a command line `$` (no variables).
+fn systemd_quote(s: &str, exec: bool) -> String {
+	let escaped = s
+		.replace('\\', "\\\\")
+		.replace('"', "\\\"")
+		.replace('%', "%%");
+	// Only command lines expand variables.
+	let escaped = if exec {
+		escaped.replace('$', "$$")
+	} else {
+		escaped
+	};
+	if s.is_empty()
+		|| s
+			.chars()
+			.any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | ';'))
+	{
+		format!("\"{escaped}\"")
+	} else {
+		escaped
+	}
+}
+
+/// The words of a command line [`systemd_quote`] wrote.
+fn systemd_words(line: &str) -> Vec<String> {
+	let mut words = Vec::new();
+	let mut chars = line.chars().peekable();
+	loop {
+		while chars.next_if(|c| c.is_whitespace()).is_some() {}
+		let Some(&first) = chars.peek() else {
+			return words;
+		};
+		let quoted = first == '"';
+		if quoted {
+			chars.next();
+		}
+		let mut word = String::new();
+		while let Some(c) = chars.next() {
+			match c {
+				'"' if quoted => break,
+				c if c.is_whitespace() && !quoted => break,
+				'\\' => word.extend(chars.next()),
+				'%' | '$' if chars.peek() == Some(&c) => {
+					chars.next();
+					word.push(c);
+				},
+				c => word.push(c),
+			}
+		}
+		words.push(word);
+	}
+}
+
+/// `s` escaped for XML text.
+fn xml_escape(s: &str) -> String {
+	s.replace('&', "&amp;")
+		.replace('<', "&lt;")
+		.replace('>', "&gt;")
+		.replace('"', "&quot;")
+}
+
+/// [`xml_escape`] undone.
+fn xml_unescape(s: &str) -> String {
+	s.replace("&quot;", "\"")
+		.replace("&gt;", ">")
+		.replace("&lt;", "<")
+		.replace("&amp;", "&")
 }
 
 /// The Linux PAM profile for the system rooted at `host`: Debian's
@@ -79,10 +368,15 @@ fn linux_pam(host: &Path) -> &'static str {
 	}
 }
 
+/// `path` below `prefix`.
+fn under(prefix: &Path, path: &Path) -> PathBuf {
+	prefix.join(path.strip_prefix("/").unwrap_or(path))
+}
+
 /// Writes `file` under `prefix` unless it exists; whether it wrote it.
 fn install(prefix: &Path, file: &File) -> io::Result<bool> {
 	use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
-	let path = prefix.join(file.path);
+	let path = under(prefix, &file.path);
 	if let Some(dir) = path.parent() {
 		std::fs::create_dir_all(dir)?;
 	}
@@ -98,80 +392,339 @@ fn install(prefix: &Path, file: &File) -> io::Result<bool> {
 	}
 }
 
-/// `tern remote install [--prefix DIR]`.
+/// Parsed `tern remote install` arguments.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Args {
+	/// `--user`.
+	user:   bool,
+	/// `--prefix`.
+	prefix: Option<PathBuf>,
+	/// `--state-dir`.
+	state:  Option<PathBuf>,
+	/// `--allow`, in order.
+	allow:  Vec<String>,
+}
+
+/// Parses the arguments.
+fn parse(args: &[String]) -> Result<Args, String> {
+	let mut out = Args::default();
+	let mut it = args.iter();
+	while let Some(arg) = it.next() {
+		let mut value = || it.next().ok_or_else(|| format!("{arg} needs a value"));
+		match arg.as_str() {
+			"--user" => out.user = true,
+			"--prefix" => out.prefix = Some(PathBuf::from(value()?)),
+			"--state-dir" => {
+				let dir = PathBuf::from(value()?);
+				if !dir.is_absolute() {
+					return Err(format!("--state-dir {}: give an absolute path", dir.display()));
+				}
+				out.state = Some(dir);
+			},
+			"--allow" => {
+				let user = value()?;
+				if user.is_empty() || user.chars().any(char::is_control) {
+					return Err(format!("--allow {user:?}: not a user name"));
+				}
+				out.allow.push(user.clone());
+			},
+			other => return Err(format!("unknown argument {other}")),
+		}
+	}
+	if out.user && !out.allow.is_empty() {
+		return Err(String::from(
+			"--allow is for the system service; --user serves only you, to the keys in your own \
+			 ~/.ssh/authorized_keys",
+		));
+	}
+	Ok(out)
+}
+
+/// The user who ran `sudo`, unless it was root.
+fn sudo_user() -> Option<String> {
+	std::env::var("SUDO_USER")
+		.ok()
+		.filter(|u| !u.is_empty() && u != "root")
+}
+
+/// Asks on the terminal whether `user`'s own keys may log in as them
+/// (the answer defaults to yes).
+fn ask(user: &str) -> bool {
+	eprint!(
+		"Tern logins need a rule in access.toml as well as the key in authorized_keys.\nLet the \
+		 keys in {user}'s ~/.ssh/authorized_keys log in as {user}? [Y/n] "
+	);
+	let mut answer = String::new();
+	if std::io::stdin().read_line(&mut answer).is_err() {
+		return false;
+	}
+	matches!(answer.trim().to_ascii_lowercase().as_str(), "" | "y" | "yes")
+}
+
+/// Whether `policy` lets some key act as `user` (any key in their
+/// `authorized_keys`, as `--allow` means).
+fn admits(policy: &Policy, user: &str) -> bool {
+	let uid = Account::lookup(user).map_or_else(|| libc::uid_t::from(user != "root"), |a| a.uid);
+	policy.allows(Method::SshKey, "SHA256:tern-install", user, uid)
+}
+
+/// The loud note that `access` lets nobody in, with the rule letting
+/// `example`'s keys in.
+fn nobody_warning(access: &Path, example: &str) -> String {
+	format!(
+		"\nWARNING: {} allows nobody: every login will be refused, even with the client's key in \
+		 the user's ~/.ssh/authorized_keys. To let {example}'s keys log in as {example}, \
+		 add\n\n{}\nto it (or rerun with --allow {example}). It is read afresh for each login.\n",
+		access.display(),
+		indent(&rule(example, false))
+	)
+}
+
+/// `text` indented two spaces.
+fn indent(text: &str) -> String {
+	text.lines().fold(String::new(), |mut out, l| {
+		let _ = writeln!(out, "  {l}");
+		out
+	})
+}
+
+/// The proxy variables set here.
+fn proxy_env() -> Vec<(String, String)> {
+	PROXY_VARS
+		.iter()
+		.filter_map(|&k| {
+			let v = std::env::var(k).ok().filter(|v| !v.is_empty())?;
+			Some((k.to_owned(), v))
+		})
+		.collect()
+}
+
+/// `tern remote install [--user] [--prefix DIR] [--state-dir DIR] [--allow
+/// USER]…`.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let _span = tracing::debug_span!("remote_install").entered();
-	let prefix = match args {
-		[] => PathBuf::from("/"),
-		[flag, dir] if flag == "--prefix" => PathBuf::from(dir),
-		_ => {
-			eprintln!("usage: tern remote install [--prefix DIR]");
+	let fail = |message: &str| {
+		eprintln!("tern remote install: {message}");
+		ExitCode::FAILURE
+	};
+	let args = match parse(args) {
+		Ok(args) => args,
+		Err(error) => {
+			eprintln!("tern remote install: {error}\n{USAGE}");
 			return ExitCode::from(2);
 		},
 	};
+	let prefix = args.prefix.clone().unwrap_or_else(|| PathBuf::from("/"));
+	let staging = args.prefix.is_some();
 	let exe = match std::env::current_exe().and_then(|e| e.canonicalize()) {
 		Ok(exe) => exe,
-		Err(error) => {
-			eprintln!("tern remote install: {error}");
-			return ExitCode::FAILURE;
-		},
+		Err(error) => return fail(&error.to_string()),
 	};
-	for file in files(&exe, Path::new("/")) {
+	// SAFETY: geteuid has no preconditions.
+	let root = unsafe { libc::geteuid() } == 0;
+	let account = if args.user {
+		if root && !staging {
+			return fail(
+				"--user installs a service for you, not root: run it as yourself (the system service \
+				 is `sudo tern remote install`)",
+			);
+		}
+		match Account::current() {
+			Some(account) => Some(account),
+			None => return fail("this user has no password database entry"),
+		}
+	} else {
+		None
+	};
+	let Some(state) = serve::state_dir(args.user, args.state.as_deref()) else {
+		return fail("no config directory for the host key; pass --state-dir DIR");
+	};
+	if !state.is_absolute() {
+		return fail(&format!("state directory {}: give an absolute path", state.display()));
+	}
+	if !args.user
+		&& !staging
+		&& root
+		&& let Err(why) = serve::root_only(&state)
+	{
+		return fail(&why);
+	}
+	let access = state.join(policy::FILE_NAME);
+	let existing = under(&prefix, &access).exists();
+	let mut allow = args.allow.clone();
+	if !args.user
+		&& allow.is_empty()
+		&& !existing
+		&& let Some(user) = sudo_user()
+		&& std::io::stdin().is_terminal()
+		&& std::io::stderr().is_terminal()
+		&& ask(&user)
+	{
+		allow.push(user);
+	}
+	let env = proxy_env();
+	let service = Service {
+		exe:   &exe,
+		state: &state,
+		pass:  args.user || state != Path::new(serve::SYSTEM_STATE_DIR),
+		allow: &allow,
+		env:   &env,
+		home:  account.as_ref().map(|a| a.home.as_path()),
+	};
+	for file in files(&service, Path::new("/")) {
+		let path = under(&prefix, &file.path);
 		match install(&prefix, &file) {
-			Ok(true) => println!("wrote {}", prefix.join(file.path).display()),
-			Ok(false) => println!("kept  {}", prefix.join(file.path).display()),
-			Err(error) => {
-				eprintln!("tern remote install: {}: {error}", prefix.join(file.path).display());
-				return ExitCode::FAILURE;
-			},
+			Ok(true) => println!("wrote {}", path.display()),
+			Ok(false) => println!("kept  {}", path.display()),
+			Err(error) => return fail(&format!("{}: {error}", path.display())),
 		}
 	}
-	let keys = prefix.join("etc/tern");
+	let keys = under(&prefix, &state);
 	match HostKey::load_or_create(&keys) {
 		Ok(host) => {
 			println!("host key {} ({})", host.fingerprint(), keys.join("host_key").display());
 			println!(
-				"endpoint id {} (connect to [user@]<endpoint id> over iroh)",
+				"endpoint id {} (clients reach [user@]<endpoint id> over iroh from anywhere, no \
+				 inbound UDP needed)",
 				host.secret_key().public()
 			);
 		},
-		Err(error) => {
-			eprintln!("tern remote install: host key: {error}");
-			return ExitCode::FAILURE;
-		},
+		Err(error) => return fail(&format!("host key: {error}")),
 	}
-	println!(
-		"\nNext: allow identities in {}, then start the service:",
-		prefix.join("etc/tern/access.toml").display()
-	);
+	if !env.is_empty() {
+		let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+		println!("The service gets this shell's {} (for iroh's relay).", names.join(", "));
+	}
+	if let Some(account) = &account {
+		user_next(account);
+	} else {
+		system_next(&under(&prefix, &access), existing, &allow);
+	}
+	ExitCode::SUCCESS
+}
+
+/// What to do after installing the system service: who may log in, and
+/// how to start it.
+fn system_next(access: &Path, existing: bool, allow: &[String]) {
+	let policy = Policy::load(access);
+	if existing {
+		match &policy {
+			Ok(policy) => {
+				for user in allow.iter().filter(|u| !admits(policy, u)) {
+					eprintln!(
+						"\nNOTE: kept your {}; it does not let {user}'s keys in. Add\n\n{}",
+						access.display(),
+						indent(&rule(user, false))
+					);
+				}
+			},
+			Err(error) => eprintln!("\nWARNING: the kept policy does not load: {error}"),
+		}
+	}
+	for user in allow.iter().filter(|u| *u != "*") {
+		if Account::lookup(user).is_none() {
+			eprintln!("note: there is no user {user} on this host (the rule names them anyway)");
+		}
+	}
+	let nobody = matches!(&policy, Ok(p) if p.is_empty());
+	if nobody {
+		let example = sudo_user()
+			.or_else(|| {
+				std::env::var("USER")
+					.ok()
+					.filter(|u| !u.is_empty() && u != "root")
+			})
+			.unwrap_or_else(|| String::from("alice"));
+		eprintln!("{}", nobody_warning(access, &example));
+	} else {
+		println!(
+			"\nWho may log in: {} (a login needs the client's key in the user's \
+			 ~/.ssh/authorized_keys and a rule there).",
+			access.display()
+		);
+	}
+	println!("Start the service:");
 	if cfg!(target_os = "macos") {
-		println!("  sudo launchctl bootstrap system /Library/LaunchDaemons/{LAUNCHD_LABEL}.plist");
+		println!("  sudo launchctl bootstrap system /{LAUNCHD_PLIST_PATH}");
 	} else {
 		println!("  sudo systemctl daemon-reload && sudo systemctl enable --now {SYSTEMD_UNIT}");
 	}
 	println!("Later, `sudo tern remote update` brings it to the newest build.");
-	ExitCode::SUCCESS
+}
+
+/// What to do after installing `account`'s user service.
+fn user_next(account: &Account) {
+	if let Err(why) = super::ensure_sharing_on() {
+		eprintln!("\nWARNING: the service will refuse to start: {why}.");
+	}
+	println!(
+		"\nWho may log in: the keys in {} (as {} only).",
+		account.home.join(".ssh/authorized_keys").display(),
+		account.name
+	);
+	println!("Start it:");
+	if cfg!(target_os = "macos") {
+		println!(
+			"  launchctl bootstrap gui/{} {}",
+			account.uid,
+			user_service_path(&account.home).display()
+		);
+	} else {
+		println!("  systemctl --user daemon-reload && systemctl --user enable --now {SYSTEMD_UNIT}");
+		println!(
+			"and to have it start at boot, without logging in:\n  loginctl enable-linger {}",
+			account.name
+		);
+	}
+	println!("Later, `tern remote update` brings it to the newest build.");
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
 
+	/// A system service for `/usr/local/bin/tern` in `/etc/tern`.
+	fn system<'a>(allow: &'a [String], env: &'a [(String, String)]) -> Service<'a> {
+		Service {
+			exe: Path::new("/usr/local/bin/tern"),
+			state: Path::new(serve::SYSTEM_STATE_DIR),
+			pass: false,
+			allow,
+			env,
+			home: None,
+		}
+	}
+
+	/// Whether `text` has no placeholder left.
+	fn filled(text: &str) -> bool {
+		!["@TERN@", "@ARGS@", "@ENV@", "@LOG@"]
+			.iter()
+			.any(|p| text.contains(p))
+	}
+
+	/// The service file among `files`.
+	fn service_file(files: &[File]) -> &File {
+		files
+			.iter()
+			.find(|f| {
+				let p = f.path.to_string_lossy();
+				p.contains("Launch") || p.contains("systemd")
+			})
+			.expect("a service")
+	}
+
 	#[test]
 	fn install_writes_each_file_once_and_keeps_existing_ones() {
 		let dir = tempfile::tempdir().expect("tmp");
-		let exe = Path::new("/usr/local/bin/tern");
-		let files = files(exe, Path::new("/"));
-		let service = files
-			.iter()
-			.find(|f| f.path.contains("LaunchDaemons") || f.path.contains("systemd"))
-			.expect("a service");
-		assert!(service.text.contains("/usr/local/bin/tern") && !service.text.contains("@TERN@"));
+		let files = files(&system(&[], &[]), Path::new("/"));
+		let service = service_file(&files);
+		assert!(service.text.contains("/usr/local/bin/tern") && filled(&service.text));
+		assert!(!service.text.contains("--state-dir"), "the default needs no flag");
 		std::fs::create_dir_all(dir.path().join("etc/tern")).expect("mkdir");
 		std::fs::write(dir.path().join("etc/tern/access.toml"), "# mine\n").expect("policy");
 		for file in &files {
 			let wrote = install(dir.path(), file).expect("installs");
-			assert_eq!(wrote, file.path != "etc/tern/access.toml", "{}", file.path);
+			assert_eq!(wrote, !file.path.ends_with("access.toml"), "{}", file.path.display());
 		}
 		assert_eq!(
 			std::fs::read_to_string(dir.path().join("etc/tern/access.toml")).expect("read"),
@@ -184,9 +737,124 @@ mod tests {
 				.all(|f| !install(dir.path(), f).expect("again")),
 			"a second run changes nothing"
 		);
-		// The shipped policy allows nobody.
-		let policy = super::super::policy::Policy::parse(ACCESS).expect("parses");
-		assert_eq!(policy, super::super::policy::Policy::default());
+		// Without --allow the policy allows nobody.
+		let policy = Policy::parse(&policy_text(&[])).expect("parses");
+		assert!(policy.is_empty());
+	}
+
+	#[test]
+	fn allow_writes_a_rule_letting_that_users_keys_act_as_them_only() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let prefix = dir.path().join("root");
+		let state = dir.path().join("state");
+		let args = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		let parsed = parse(&args(&["--state-dir", &state.to_string_lossy(), "--allow", "alice"]))
+			.expect("parses");
+		assert_eq!(parsed.allow, ["alice"]);
+		let service = Service { state: &state, pass: true, ..system(&parsed.allow, &[]) };
+		for file in files(&service, Path::new("/")) {
+			assert!(install(&prefix, &file).expect("installs"));
+		}
+		let access = under(&prefix, &state.join(policy::FILE_NAME));
+		let policy = Policy::load(&access).expect("the loader accepts it");
+		assert!(policy.allows(Method::SshKey, "SHA256:alices-key", "alice", 1001));
+		assert!(!policy.allows(Method::SshKey, "SHA256:alices-key", "bob", 1002), "only alice");
+		assert!(!policy.allows(Method::Tailscale, "alice@github", "alice", 1001), "only keys");
+		assert!(!policy.allows(Method::SshKey, "SHA256:alices-key", "root", 0));
+		assert_eq!(policy.default_user(Method::SshKey, "SHA256:alices-key"), Some("alice"));
+		// The service is told where its state is.
+		let unit = if cfg!(target_os = "macos") {
+			prefix.join(LAUNCHD_PLIST_PATH)
+		} else {
+			prefix.join(SYSTEMD_UNIT_PATH)
+		};
+		let text = std::fs::read_to_string(unit).expect("the service");
+		assert_eq!(state_dir_in(&text), Some(state));
+		assert!(parse(&args(&["--state-dir", "relative"])).is_err(), "the unit needs a full path");
+		assert!(parse(&args(&["--user", "--allow", "alice"])).is_err(), "user mode serves only you");
+	}
+
+	#[test]
+	fn without_a_choice_the_policy_allows_nobody_and_the_warning_says_how_to_fix_it() {
+		let policy = Policy::parse(&policy_text(&[])).expect("parses");
+		assert!(policy.is_empty(), "never allow-all by default");
+		let warning = nobody_warning(Path::new("/etc/tern/access.toml"), "carol");
+		assert!(warning.contains("allows nobody"), "{warning}");
+		// The rule it prints is one the loader accepts and that lets carol in.
+		let printed = warning
+			.lines()
+			.skip_while(|l| !l.contains("Keys in carol's"))
+			.take_while(|l| !l.trim().is_empty())
+			.map(str::trim)
+			.collect::<Vec<_>>()
+			.join("\n");
+		let fixed = Policy::parse(&printed).expect("a valid rule");
+		assert!(fixed.allows(Method::SshKey, "SHA256:k", "carol", 1003), "{printed}");
+		assert!(!fixed.allows(Method::SshKey, "SHA256:k", "dave", 1004), "{printed}");
+		assert!(!admits(&policy, "carol") && admits(&fixed, "carol"));
+	}
+
+	#[test]
+	fn a_user_service_starts_with_the_users_manager_without_sudo() {
+		let home = Path::new("/home/alice");
+		let env = [(String::from("HTTPS_PROXY"), String::from("http://u:p@proxy:3128"))];
+		let service = Service {
+			exe:   Path::new("/home/alice/.local/bin/tern"),
+			state: Path::new("/home/alice/.config/tern"),
+			pass:  true,
+			allow: &[],
+			env:   &env,
+			home:  Some(home),
+		};
+		let files = files(&service, Path::new("/"));
+		assert_eq!(files.len(), 1, "only the service: no PAM profile or system policy");
+		let file = &files[0];
+		assert_eq!(file.path, user_service_path(home));
+		assert!(file.path.starts_with(home));
+		assert_eq!(file.mode, 0o600, "proxy credentials stay private");
+		assert!(filled(&file.text));
+		assert_eq!(state_dir_in(&file.text), Some(PathBuf::from("/home/alice/.config/tern")));
+		if cfg!(target_os = "macos") {
+			assert!(file.text.contains("<string>--user</string>"));
+			assert!(file.text.contains("<key>HTTPS_PROXY</key>"));
+		}
+		// The systemd user unit (what Linux installs), whatever this OS.
+		let text = unit(USER_UNIT, &service, &[
+			String::from("--state-dir"),
+			String::from("/home/alice/.config/tern"),
+		]);
+		assert!(filled(&text));
+		let exec = text
+			.lines()
+			.find_map(|l| l.strip_prefix("ExecStart="))
+			.expect("ExecStart");
+		assert_eq!(systemd_words(exec), [
+			"/home/alice/.local/bin/tern",
+			"remote",
+			"serve",
+			"--user",
+			"--state-dir",
+			"/home/alice/.config/tern"
+		]);
+		let wanted: Vec<&str> = text
+			.lines()
+			.filter(|l| l.starts_with("WantedBy="))
+			.collect();
+		assert_eq!(wanted, ["WantedBy=default.target"], "user managers never start multi-user");
+		assert!(text.contains("\nKillMode=process\n"), "the session daemon outlives a stop");
+		assert!(text.contains("\nEnvironment=HTTPS_PROXY=http://u:p@proxy:3128\n"));
+	}
+
+	#[test]
+	fn state_directories_with_awkward_names_survive_the_service_file() {
+		for dir in ["/home/me/tern state", "/srv/100%/$HOME/\"x\"", "/a&b<c>"] {
+			let service = Service { state: Path::new(dir), pass: true, ..system(&[], &[]) };
+			let files = files(&service, Path::new("/"));
+			assert_eq!(state_dir_in(&service_file(&files).text), Some(PathBuf::from(dir)));
+			// The systemd unit too, whatever this OS installs.
+			let text = unit(UNIT, &service, &[String::from("--state-dir"), String::from(dir)]);
+			assert_eq!(state_dir_in(&text), Some(PathBuf::from(dir)), "{text}");
+		}
 	}
 
 	#[test]
@@ -200,10 +868,10 @@ mod tests {
 		// Staging into an empty prefix on a Debian host still stages the
 		// Debian profile.
 		if !cfg!(target_os = "macos") {
-			let staged = files(Path::new("/usr/bin/tern"), debian.path());
+			let staged = files(&system(&[], &[]), debian.path());
 			let pam = staged
 				.iter()
-				.find(|f| f.path == "etc/pam.d/tern")
+				.find(|f| f.path == Path::new("/").join(PAM_PATH))
 				.expect("a PAM profile");
 			assert_eq!(pam.text, PAM_DEBIAN);
 		}

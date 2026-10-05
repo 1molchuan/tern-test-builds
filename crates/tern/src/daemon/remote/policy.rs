@@ -1,7 +1,8 @@
 //! The access policy: which authenticated identity may act as which local
 //! user. Denies by default.
 //!
-//! System mode reads `/etc/tern/access.toml`; each `[[allow]]` names an
+//! System mode reads `access.toml` in its state directory (`/etc/tern`, or
+//! `tern remote serve --state-dir`); each `[[allow]]` names an
 //! identity, optionally the method that must have verified it, and the
 //! users it may act as:
 //!
@@ -49,14 +50,15 @@
 //! pam = "optional"
 //! ```
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use crate::daemon::identity::Method;
 
-/// Where system mode reads the policy.
-pub(super) const SYSTEM_PATH: &str = "/etc/tern/access.toml";
+/// The policy's file name in the service's state directory
+/// ([`super::serve::state_dir`]).
+pub(super) const FILE_NAME: &str = "access.toml";
 
 /// The policy file.
 #[derive(Debug, Default, Deserialize)]
@@ -127,6 +129,21 @@ impl Rule {
 	}
 }
 
+/// Where a [`Policy`] came from (for the log: an operator reading why a
+/// login was refused needs to know which file to fix).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum Origin {
+	/// Text handed to [`Policy::parse`].
+	#[default]
+	Inline,
+	/// This file.
+	File(PathBuf),
+	/// This file, which does not exist (deny-all).
+	Missing(PathBuf),
+	/// User mode's built-in policy ([`Policy::own_keys`]).
+	OwnKeys,
+}
+
 /// Who may act as whom.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Policy {
@@ -136,6 +153,8 @@ pub(super) struct Policy {
 	tailscale: bool,
 	/// Whether logins need PAM.
 	pam:       Pam,
+	/// Where it came from.
+	origin:    Origin,
 }
 
 impl Policy {
@@ -146,7 +165,12 @@ impl Policy {
 	/// must not silently drop a restriction).
 	pub(super) fn parse(text: &str) -> Result<Self, String> {
 		let file: File = toml::from_str(text).map_err(|e| e.to_string())?;
-		Ok(Self { rules: file.allow, tailscale: file.tailscale, pam: file.pam })
+		Ok(Self {
+			rules:     file.allow,
+			tailscale: file.tailscale,
+			pam:       file.pam,
+			origin:    Origin::Inline,
+		})
 	}
 
 	/// The policy at `path`; an empty (deny-all) one when the file does
@@ -157,8 +181,12 @@ impl Policy {
 	pub(super) fn load(path: &Path) -> Result<Self, String> {
 		let _span = tracing::debug_span!("remote_policy_load", path = %path.display()).entered();
 		match std::fs::read_to_string(path) {
-			Ok(text) => Self::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
-			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+			Ok(text) => Self::parse(&text)
+				.map(|policy| Self { origin: Origin::File(path.to_owned()), ..policy })
+				.map_err(|e| format!("{}: {e}", path.display())),
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+				Ok(Self { origin: Origin::Missing(path.to_owned()), ..Self::default() })
+			},
 			Err(error) => Err(format!("{}: {error}", path.display())),
 		}
 	}
@@ -174,7 +202,42 @@ impl Policy {
 		};
 		Self {
 			rules: vec![Rule { method: Some(MethodName::SshKey), identity: String::from("*"), users }],
+			origin: Origin::OwnKeys,
 			..Self::default()
+		}
+	}
+
+	/// Whether it has no active rule (or none naming a user): every login
+	/// is refused.
+	pub(super) fn is_empty(&self) -> bool {
+		self.rules.iter().all(|r| r.users.is_empty())
+	}
+
+	/// Where it came from.
+	pub(super) const fn origin(&self) -> &Origin {
+		&self.origin
+	}
+
+	/// Where it came from and how many rules it has, for the log, e.g.
+	/// `/etc/tern/access.toml (no [[allow]] rules: every login is refused)`.
+	pub(super) fn describe(&self) -> String {
+		let rules = match self.rules.len() {
+			_ if self.is_empty() => String::from("no [[allow]] rules: every login is refused"),
+			1 => String::from("1 [[allow]] rule"),
+			n => format!("{n} [[allow]] rules"),
+		};
+		match &self.origin {
+			Origin::Inline => format!("the access policy ({rules})"),
+			Origin::File(path) => format!("{} ({rules})", path.display()),
+			Origin::Missing(path) => {
+				format!("{} (missing: every login is refused)", path.display())
+			},
+			Origin::OwnKeys if self.is_empty() => String::from(
+				"the built-in user-mode policy (root needs --access with a rule naming it)",
+			),
+			Origin::OwnKeys => {
+				String::from("the built-in user-mode policy (any key in your own authorized_keys)")
+			},
 		}
 	}
 
@@ -280,6 +343,16 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let none = Policy::load(&dir.path().join("access.toml")).expect("missing is fine");
 		assert!(!none.allows(Method::SshKey, "SHA256:x", "can", 502));
+		assert!(none.is_empty(), "a missing file admits nobody");
+		let commented = format!("# {}", EXAMPLE.replace('\n', "\n# "));
+		assert!(Policy::parse(&commented).expect("parses").is_empty(), "only comments: nobody");
+		assert!(
+			Policy::parse("[[allow]]\nidentity = \"*\"\nusers = []\n")
+				.expect("parses")
+				.is_empty(),
+			"a rule naming no user admits nobody"
+		);
+		assert!(!Policy::parse(EXAMPLE).expect("parses").is_empty());
 		assert!(
 			Policy::parse("[[allow]]\nidentity = \"*\"\nuser = [\"can\"]\n").is_err(),
 			"`user` is not `users`"

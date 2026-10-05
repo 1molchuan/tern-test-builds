@@ -22,6 +22,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **What's new: release notes** in the palette shows every release's notes
 - **`"desktop_integration": false`** stops Tern writing its `tern` link and desktop entries, as Nix and Guix store builds now never do
 - **Swipe between tabs**: three fingers swiping left or right on the trackpad show the next or previous tab, naming it as you swipe
+- **`tern remote doctor`** tests each layer of a remote connection (name, your SSH keys, UDP 8376, the iroh relay and pkarr, the host key, a real login) and prints one line with its fix for each; on the host, `sudo tern remote doctor --host [--key SHA256:… --user NAME]` checks the access policy, `authorized_keys`, the host key, the service and which process holds UDP 8376
+- **`tern remote install --user`** sets up a per-user service without root: a systemd user unit started by `default.target`, or a launch agent; `--state-dir DIR` (or `TERN_REMOTE_DIR`) keeps the policy and host key where they survive reboots
 
 ### Changed
 
@@ -60,6 +62,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Check for Updates says why it can't update a Tern in Applications instead of asking to move it
 - The side tab list and the account popover stop naming this machine when every session runs here
 - Plugin canvases receive `cx.session:event` like clicks
+- **ECDSA keys log in to remote hosts** instead of failing with "signature does not verify"; RSA key files and some P-521 key files sign too, and keys a host can't check (certificates, DSA, RSA under 2048 bits) are skipped with the reason
+- **Refused remote logins say why**: the error names the user, every key offered with its fingerprint, the stage the host refused at and what to run on the host; the host logs what each key lacked (an `authorized_keys` entry, an `[[allow]]` rule, a valid signature) and warns at startup when its policy lets nobody in
+- **`tern remote install` no longer refuses every login silently**: `--allow USER` writes an active rule, under `sudo` on a terminal it offers to allow you, and otherwise it prints the exact rule to add
+- **Hosts reached by endpoint id work behind corporate proxies and without pkarr**: the relay and pkarr follow `HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`, clients dial through Stencil's relay at once, failed publishes back off with one warning, and a failed dial says whether the relay, pkarr or the path failed
 - **Shell aliases no longer break Tern's shell integration**: a zsh global alias such as `alias -g G=' | rg -i '` stopped the native prompt with `parse error near '|'`; Tern's zsh and bash scripts now read and run with aliases off and hand yours back unchanged
 - **Git blocks open the repository you are in**: in a pane running tmux they follow the tmux pane's directory, symlinked checkouts open, an exported `GIT_DIR` no longer breaks them, and a failure names the directory and git's reason instead of "Not a git repository"
 - **Holding Backspace on a remote pane no longer erases the prompt** until it reappears a second later: predicted erasing stops where the command line starts

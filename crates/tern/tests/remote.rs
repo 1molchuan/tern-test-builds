@@ -3,12 +3,16 @@
 //! types into one, lists directories, asks `tern whoami` inside a pane,
 //! loses the connection (the service is killed) and gets it back with the
 //! program still running; wrong keys, users the policy denies and a changed
-//! host key are turned away. Two people on two connections share one
-//! session live; a window's shells there are the account's login shell,
-//! and every split of the window rides its one connection. A Files tree
-//! runs on the host: it lists, follows changes, renames and opens again
-//! after the link comes back, and so does a screen session sharing the
-//! host's (synthetic) display.
+//! host key are turned away (a refusal naming the user asked for and the
+//! keys offered, the service's log what each key lacked). Two people on
+//! two connections share one session live; a window's shells there are
+//! the account's login shell, and every split of the window rides its one
+//! connection. A Files tree runs on the host: it lists, follows changes,
+//! renames and opens again after the link comes back, and so does a
+//! screen session sharing the host's (synthetic) display. A state
+//! directory `tern remote install --allow` set up keeps its host key
+//! across runs, and its policy lets the allowed user's keys in and nobody
+//! else's.
 //!
 //! Over iroh (no relay or pkarr server: the client is told the service's
 //! address), a host named by its endpoint id logs in without a trust
@@ -48,7 +52,10 @@ use stencil_tern::{
 	daemon::{
 		client::{Client, Depth, FsSession, LinkState, ScreenSession, Update},
 		identity::Method,
-		remote::{Auth, ConnectError, HostSpec, KnownHosts, Options, connect_with, iroh_hint},
+		remote::{
+			Auth, ConnectError, Denial, DenialStage, HostSpec, KnownHosts, Options, Route,
+			Unreachable, connect_with, iroh_hint, iroh_use_infra,
+		},
 		wire::Spawn,
 	},
 	layout::Axis,
@@ -76,6 +83,8 @@ struct Server {
 	iroh:        Option<std::net::SocketAddr>,
 	/// Connections it logged in so far (its log says so for each).
 	logins:      Arc<AtomicUsize>,
+	/// Every line of its log so far.
+	log:         Arc<parking_lot::Mutex<Vec<String>>>,
 }
 
 impl Server {
@@ -88,6 +97,18 @@ impl Server {
 			if n >= at_least || Instant::now() >= deadline {
 				return n;
 			}
+			thread::sleep(Duration::from_millis(20));
+		}
+	}
+
+	/// The first line of its log that `wanted` accepts, once there is one.
+	fn logged(&self, what: &str, wanted: impl Fn(&str) -> bool) -> String {
+		let deadline = Instant::now() + Duration::from_secs(5);
+		loop {
+			if let Some(line) = self.log.lock().iter().find(|l| wanted(l)) {
+				return line.clone();
+			}
+			assert!(Instant::now() < deadline, "the service never logged {what}");
 			thread::sleep(Duration::from_millis(20));
 		}
 	}
@@ -110,14 +131,16 @@ fn launch(command: &mut Command) -> Server {
 		.spawn()
 		.expect("the service starts");
 	let logins = Arc::new(AtomicUsize::new(0));
+	let log = Arc::new(parking_lot::Mutex::new(Vec::new()));
 	let stderr = child.stderr.take().expect("stderr");
-	let counted = Arc::clone(&logins);
+	let (counted, kept) = (Arc::clone(&logins), Arc::clone(&log));
 	thread::spawn(move || {
 		for line in BufReader::new(stderr).lines().map_while(Result::ok) {
 			if line.ends_with(" logged in") {
 				counted.fetch_add(1, Ordering::SeqCst);
 			}
 			eprintln!("{line}");
+			kept.lock().push(line);
 		}
 	});
 	let mut line = String::new();
@@ -151,6 +174,7 @@ fn launch(command: &mut Command) -> Server {
 			.to_owned(),
 		iroh,
 		logins,
+		log,
 	}
 }
 
@@ -163,10 +187,16 @@ fn serve(dir: &Path, port: u16) -> Server {
 /// Starts the user service for `dir`'s keys and daemon on `port` (0: any)
 /// with the `extra` arguments.
 fn serve_with(dir: &Path, port: u16, extra: &[&str]) -> Server {
+	serve_env(dir, port, extra, &[])
+}
+
+/// [`serve_with`], the service's environment having `env` too.
+fn serve_env(dir: &Path, port: u16, extra: &[&str], env: &[(&str, &str)]) -> Server {
 	launch(
 		Command::new(env!("CARGO_BIN_EXE_tern"))
 			.args(["remote", "serve", "--user", "--listen", &format!("127.0.0.1:{port}")])
 			.args(extra)
+			.envs(env.iter().copied())
 			.arg("--authorized-keys")
 			.arg(dir.join("authorized_keys"))
 			.env("TERN_CONFIG_DIR", dir.join("server"))
@@ -467,6 +497,258 @@ fn a_host_reached_by_endpoint_id_logs_in_over_iroh_and_hears_a_restart_at_once()
 	assert!(updates.contains(&Update::Resync { pane }), "{updates:?}");
 	assert_eq!(server.logged_in(1), 1, "one attempt was enough");
 	client.detach();
+}
+
+/// An iroh relay on loopback (plain HTTP, no QUIC), stopped when dropped.
+struct Relay {
+	/// Its URL (`http://127.0.0.1:PORT`).
+	url:      String,
+	/// Its port.
+	port:     u16,
+	/// The server.
+	_server:  iroh_relay::server::Server,
+	/// The runtime it runs on.
+	_runtime: tokio::runtime::Runtime,
+}
+
+/// Starts a [`Relay`].
+fn relay() -> Relay {
+	let runtime = tokio::runtime::Runtime::new().expect("runtime");
+	let server = runtime
+		.block_on(async {
+			let mut config = iroh_relay::server::ServerConfig::default();
+			config.relay =
+				Some(iroh_relay::server::RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0)));
+			iroh_relay::server::Server::spawn(config).await
+		})
+		.expect("the relay starts");
+	let addr = server.http_addr().expect("an HTTP address");
+	Relay {
+		url:      format!("http://{addr}"),
+		port:     addr.port(),
+		_server:  server,
+		_runtime: runtime,
+	}
+}
+
+/// A pkarr server on loopback that has no records and takes none: every
+/// lookup is answered `404`, every publish `503`.
+struct EmptyPkarr {
+	/// Its URL (`http://127.0.0.1:PORT/pkarr`).
+	url:       String,
+	/// Publishes tried so far.
+	publishes: Arc<AtomicUsize>,
+}
+
+/// Starts an [`EmptyPkarr`].
+fn empty_pkarr() -> EmptyPkarr {
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("pkarr");
+	let url = format!("http://{}/pkarr", listener.local_addr().expect("address"));
+	let publishes = Arc::new(AtomicUsize::new(0));
+	let counted = Arc::clone(&publishes);
+	thread::spawn(move || {
+		for stream in listener.incoming().map_while(Result::ok) {
+			let counted = Arc::clone(&counted);
+			thread::spawn(move || {
+				let _ = answer_pkarr(stream, &counted);
+			});
+		}
+	});
+	EmptyPkarr { url, publishes }
+}
+
+/// Answers the requests on `stream` as an [`EmptyPkarr`].
+fn answer_pkarr(stream: std::net::TcpStream, publishes: &AtomicUsize) -> std::io::Result<()> {
+	use std::io::{Read as _, Write as _};
+	let mut reader = BufReader::new(stream.try_clone()?);
+	let mut out = stream;
+	loop {
+		let mut request = String::new();
+		if reader.read_line(&mut request)? == 0 {
+			return Ok(());
+		}
+		let mut length = 0;
+		loop {
+			let mut line = String::new();
+			if reader.read_line(&mut line)? == 0 {
+				return Ok(());
+			}
+			if line == "\r\n" {
+				break;
+			}
+			if let Some((name, value)) = line.split_once(':')
+				&& name.eq_ignore_ascii_case("content-length")
+			{
+				length = value.trim().parse().unwrap_or(0);
+			}
+		}
+		std::io::copy(&mut (&mut reader).take(length), &mut std::io::sink())?;
+		let status = if request.starts_with("PUT") {
+			publishes.fetch_add(1, Ordering::SeqCst);
+			"503 Service Unavailable"
+		} else {
+			"404 Not Found"
+		};
+		write!(out, "HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n")?;
+	}
+}
+
+/// An HTTP proxy on loopback: `CONNECT` tunnels and requests in absolute
+/// form, each connection's first request line kept.
+struct Proxy {
+	/// Its URL.
+	url:  String,
+	/// The request lines so far.
+	seen: Arc<parking_lot::Mutex<Vec<String>>>,
+}
+
+impl Proxy {
+	/// Waits until a request line starting with `what` came through.
+	fn saw(&self, what: &str) {
+		let deadline = Instant::now() + Duration::from_secs(20);
+		while !self.seen.lock().iter().any(|l| l.starts_with(what)) {
+			assert!(
+				Instant::now() < deadline,
+				"no {what:?} through the proxy: {:?}",
+				self.seen.lock()
+			);
+			thread::sleep(Duration::from_millis(20));
+		}
+	}
+}
+
+/// Starts a [`Proxy`].
+fn proxy() -> Proxy {
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("proxy");
+	let url = format!("http://{}", listener.local_addr().expect("address"));
+	let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+	let kept = Arc::clone(&seen);
+	thread::spawn(move || {
+		for client in listener.incoming().map_while(Result::ok) {
+			let kept = Arc::clone(&kept);
+			thread::spawn(move || {
+				let _ = tunnel(client, &kept);
+			});
+		}
+	});
+	Proxy { url, seen }
+}
+
+/// Serves one proxy client: reads its request's head, connects where it
+/// asks, then carries bytes both ways.
+fn tunnel(
+	client: std::net::TcpStream,
+	seen: &parking_lot::Mutex<Vec<String>>,
+) -> std::io::Result<()> {
+	use std::io::Write as _;
+	let mut reader = BufReader::new(client.try_clone()?);
+	let mut head = Vec::new();
+	loop {
+		let mut line = String::new();
+		if reader.read_line(&mut line)? == 0 {
+			return Ok(());
+		}
+		if line == "\r\n" {
+			break;
+		}
+		head.push(line);
+	}
+	let request = head.first().cloned().unwrap_or_default();
+	seen.lock().push(request.trim_end().to_owned());
+	let mut parts = request.split_whitespace();
+	let (method, target) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+	let mut back = client;
+	let mut upstream = if method == "CONNECT" {
+		let upstream = std::net::TcpStream::connect(target)?;
+		back.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")?;
+		upstream
+	} else {
+		let rest = target.strip_prefix("http://").unwrap_or(target);
+		let (authority, path) = rest
+			.split_once('/')
+			.map_or_else(|| (rest, String::from("/")), |(a, p)| (a, format!("/{p}")));
+		let mut upstream = std::net::TcpStream::connect(authority)?;
+		let version = parts.next().unwrap_or("HTTP/1.1");
+		write!(upstream, "{method} {path} {version}\r\n")?;
+		for line in head.iter().skip(1) {
+			upstream.write_all(line.as_bytes())?;
+		}
+		upstream.write_all(b"\r\n")?;
+		upstream
+	};
+	let mut down = upstream.try_clone()?;
+	let answers = thread::spawn(move || std::io::copy(&mut down, &mut back));
+	std::io::copy(&mut reader, &mut upstream)?;
+	let _ = upstream.shutdown(std::net::Shutdown::Write);
+	let _ = answers.join();
+	Ok(())
+}
+
+#[test]
+fn a_host_on_a_known_relay_is_reached_by_endpoint_id_without_pkarr_through_its_proxy() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let relay = relay();
+	let pkarr = empty_pkarr();
+	let proxy = proxy();
+	// The service has the relay and the pkarr server only through its
+	// proxy, as on a corporate network.
+	let server = serve_env(&dir, 0, &["--relay", &relay.url, "--pkarr", &pkarr.url], &[
+		("HTTP_PROXY", &proxy.url),
+		("NO_PROXY", ""),
+	]);
+	proxy.saw(&format!("CONNECT 127.0.0.1:{}", relay.port));
+	proxy.saw(&format!("PUT {}/", pkarr.url));
+
+	// The pkarr server takes no record: said once, however often the
+	// service tries again.
+	server.logged("the publish failing", |l| l.contains("cannot publish this host to pkarr"));
+	let deadline = Instant::now() + Duration::from_secs(15);
+	while pkarr.publishes.load(Ordering::SeqCst) < 3 {
+		assert!(Instant::now() < deadline, "the service gave up publishing");
+		thread::sleep(Duration::from_millis(50));
+	}
+	let warned = server
+		.log
+		.lock()
+		.iter()
+		.filter(|l| l.contains("cannot publish this host to pkarr"))
+		.count();
+	assert_eq!(warned, 1, "one warning for a run of failures");
+
+	// A client that knows the relay reaches the host by its endpoint id
+	// though the pkarr server has no record of it.
+	iroh_use_infra(&relay.url, &pkarr.url).expect("infra");
+	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
+	let mut opts = options(&dir, &dir.join("id_me"));
+	opts.timeout = Duration::from_secs(10);
+	let (client, welcome) = connect_with(&spec, &opts).expect("logs in through the relay");
+	assert_eq!(welcome.identity.acting().method, Method::SshKey);
+	client.detach();
+
+	// An endpoint id nothing answers for: the error says the pkarr server
+	// has no record and the relay got no answer.
+	let nobody = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
+	let nobody = nobody
+		.public_key()
+		.key_data()
+		.ed25519()
+		.expect("ed25519")
+		.0
+		.iter()
+		.fold(String::new(), |hex, b| hex + &format!("{b:02x}"));
+	let spec: HostSpec = nobody.parse().expect("an endpoint id");
+	opts.timeout = Duration::from_secs(5);
+	let error = connect_with(&spec, &opts)
+		.map(|_| ())
+		.expect_err("nobody answers")
+		.to_string();
+	assert!(
+		error.contains(&format!("not found at pkarr {}", pkarr.url))
+			&& error.contains(&format!("no answer through relay {}", relay.url)),
+		"{error}"
+	);
 }
 
 /// What a shell prints for `echo "[$0] $(shopt -q login_shell && echo
@@ -914,21 +1196,42 @@ fn a_remote_screen_session_mirrors_the_host_takes_input_and_reopens_after_a_reco
 fn wrong_keys_denied_users_and_changed_host_keys_are_refused() {
 	let (_tmp, dir) = scratch();
 	let me = key(&dir.join("id_me"));
-	key(&dir.join("id_stranger"));
+	let stranger = key(&dir.join("id_stranger"));
 	authorize(&dir, &[&me]);
 	let server = serve(&dir, 0);
 	let spec = pinned(&dir, &server, None);
+	let fingerprint = |key: &PrivateKey| key.public_key().fingerprint(HashAlg::Sha256).to_string();
+	let (mine, theirs) = (fingerprint(&me), fingerprint(&stranger));
+	// Whom a refusal says the client asked for, which keys it offered, and
+	// when the refusal came.
+	let asked = |denial: &Denial| {
+		let keys = denial.keys.iter().map(|k| k.fingerprint.clone());
+		(denial.user.clone(), keys.collect::<Vec<_>>(), denial.stage.clone())
+	};
 
+	// The client says whom it asked for and which keys it offered; the
+	// service's log says what each key lacked (here: the authorized_keys
+	// line).
 	match connect_with(&spec, &options(&dir, &dir.join("id_stranger"))) {
-		Err(ConnectError::Denied(_)) => {},
+		Err(ConnectError::Denied(denial)) => {
+			assert_eq!(asked(&denial), (None, vec![theirs.clone()], DenialStage::Hello));
+		},
 		other => panic!("a key nobody authorized got {other:?}"),
 	}
+	let authorized = dir.join("authorized_keys").display().to_string();
+	server.logged("the unlisted key and its file", |line| {
+		line.contains(&theirs) && line.contains(&format!("not in {authorized}"))
+	});
 	// User mode serves only its own user; root never without a policy.
 	let root = HostSpec { user: Some(String::from("root")), ..spec.clone() };
 	match connect_with(&root, &options(&dir, &dir.join("id_me"))) {
-		Err(ConnectError::Denied(_)) => {},
+		Err(ConnectError::Denied(denial)) => assert_eq!(
+			asked(&denial),
+			(Some(String::from("root")), vec![mine.clone()], DenialStage::Hello)
+		),
 		other => panic!("acting as root got {other:?}"),
 	}
+	server.logged("the key refused root", |line| line.contains(&mine) && line.contains("root"));
 	// A pinned key that differs is a hard error naming both keys.
 	let forged = dir.join("forged_hosts");
 	KnownHosts::at(&forged)
@@ -947,6 +1250,87 @@ fn wrong_keys_denied_users_and_changed_host_keys_are_refused() {
 	// The right key still gets in.
 	let (client, _) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
 	client.detach();
+}
+
+/// `tern remote install --prefix ROOT --state-dir STATE --allow USER`: the
+/// state directory as installed under the prefix, and the host key's
+/// fingerprint install printed.
+fn install(root: &Path, state: &Path, allow: &str) -> (PathBuf, String) {
+	let out = Command::new(env!("CARGO_BIN_EXE_tern"))
+		.args(["remote", "install", "--prefix"])
+		.arg(root)
+		.arg("--state-dir")
+		.arg(state)
+		.args(["--allow", allow])
+		.stdin(Stdio::null())
+		.output()
+		.expect("install runs");
+	let stdout = String::from_utf8_lossy(&out.stdout);
+	assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+	let fingerprint = stdout
+		.lines()
+		.find_map(|l| l.strip_prefix("host key "))
+		.and_then(|l| l.split_whitespace().next())
+		.unwrap_or_else(|| panic!("install names the host key: {stdout}"))
+		.to_owned();
+	(root.join(state.strip_prefix("/").expect("absolute")), fingerprint)
+}
+
+#[test]
+fn an_installed_state_directory_keeps_the_host_key_and_its_policy_lets_the_allowed_user_in() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let whoami = Command::new("id").arg("-un").output().expect("id");
+	let user = String::from_utf8_lossy(&whoami.stdout).trim().to_owned();
+	let (state, installed) = install(&dir.join("root"), &dir.join("state"), &user);
+	let access = state.join("access.toml");
+	let with_state = |access: &Path| {
+		let (state, access) = (state.to_string_lossy(), access.to_string_lossy());
+		serve_with(&dir, 0, &["--no-iroh", "--state-dir", &state, "--access", &access])
+	};
+
+	// The service uses the key install made, run after run.
+	let server = with_state(&access);
+	assert_eq!(server.fingerprint, installed, "the installed host key");
+	let spec = pinned(&dir, &server, None);
+	let (client, welcome) =
+		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("--allow lets me in");
+	assert_eq!(welcome.identity.acting().user, user);
+	client.detach();
+	drop(server);
+	let again = with_state(&access);
+	assert_eq!(again.fingerprint, installed, "a restart keeps the host key");
+	drop(again);
+
+	// A policy allowing someone else lets my key in as nobody.
+	let (elsewhere, _) = install(&dir.join("other"), &dir.join("state"), "tern-nobody");
+	let server = with_state(&elsewhere.join("access.toml"));
+	let spec = pinned(&dir, &server, None);
+	match connect_with(&spec, &options(&dir, &dir.join("id_me"))) {
+		Err(ConnectError::Denied { .. }) => {},
+		other => panic!("a key the policy does not allow got {other:?}"),
+	}
+}
+
+#[test]
+fn a_host_whose_udp_never_answers_is_unreachable_naming_the_way_tried_and_the_wait() {
+	let (_tmp, dir) = scratch();
+	key(&dir.join("id_me"));
+	// A socket that swallows every packet, like a network that drops UDP.
+	let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+	let addr = silent.local_addr().expect("addr");
+	let spec = HostSpec { host: String::from("127.0.0.1"), port: addr.port(), user: None };
+	let opts = Options { timeout: Duration::from_secs(1), ..options(&dir, &dir.join("id_me")) };
+	match connect_with(&spec, &opts) {
+		Err(ConnectError::Unreachable(Unreachable {
+			route: Some(Route::Udp(tried)),
+			timeout: Some(waited),
+			..
+		})) => assert_eq!((tried, waited), (addr, opts.timeout)),
+		other => panic!("a silent host got {other:?}"),
+	}
+	drop(silent);
 }
 
 #[test]
@@ -978,8 +1362,6 @@ mod system {
 		ffi::{CStr, CString},
 		os::unix::fs::{OpenOptionsExt as _, chown},
 	};
-
-	use ssh_key::HashAlg;
 
 	use super::*;
 
@@ -1140,22 +1522,6 @@ mod system {
 		});
 	}
 
-	/// The system service's host key directory, removed again when the
-	/// service created it.
-	fn host_keys(undo: &mut Undo) {
-		let existed = Path::new("/etc/tern").exists();
-		if Path::new("/etc/tern/host_key").exists() {
-			return;
-		}
-		undo.push(move || {
-			let _ = std::fs::remove_file("/etc/tern/host_key");
-			let _ = std::fs::remove_file("/etc/tern/host_cert.der");
-			if !existed {
-				let _ = std::fs::remove_dir("/etc/tern");
-			}
-		});
-	}
-
 	/// Waits until `records` (read afresh each time) satisfy `done`.
 	fn wait_records(what: &str, done: impl Fn(&[Record]) -> bool) -> Vec<Record> {
 		let deadline = Instant::now() + Duration::from_secs(10);
@@ -1169,18 +1535,19 @@ mod system {
 		}
 	}
 
-	/// `tern remote install` into a temporary prefix, `tern remote serve`
-	/// in system mode on loopback with the installed policy (plus a rule
-	/// for a throwaway key), and a login as the user who ran sudo: the
+	/// `tern remote install --allow USER` into a temporary prefix and state
+	/// directory, `tern remote serve` in system mode on loopback with that
+	/// state directory (its policy and host key), and a login with a
+	/// throwaway key as the user who ran sudo: the
 	/// login shows in `utmpx` while it lasts and is marked dead after, the
 	/// user's daemon runs as the user, and a pane with no program runs the
 	/// account's login shell.
 	///
 	/// It changes the machine for its duration, and puts everything back:
 	/// the key goes into the user's own `~/.ssh/authorized_keys` (the
-	/// system service reads only that), the installed PAM profile into
-	/// `/etc/pam.d/tern` and the host key into `/etc/tern` when they are
-	/// missing. It attaches to the user's session daemon, starting it if it
+	/// system service reads only that) and the installed PAM profile into
+	/// `/etc/pam.d/tern` when it is missing. It attaches to the user's
+	/// session daemon, starting it if it
 	/// is not running (a running one keeps its sessions; the test's panes
 	/// are killed at the end).
 	#[test]
@@ -1205,39 +1572,23 @@ mod system {
 		};
 		let account = account(&user);
 		let tern = env!("CARGO_BIN_EXE_tern");
-		let (_tmp, dir) = scratch();
+		// Under /tmp (root's, sticky), not the invoking user's TMPDIR: the
+		// system service takes its policy and host key only from where root
+		// alone can change them.
+		let tmp = tempfile::tempdir_in("/tmp").expect("tmp");
+		let dir = tmp.path().canonicalize().expect("real path");
 		let mut undo = Undo::default();
 
-		// Install into a prefix: the policy and the PAM profile to use.
-		let prefix = dir.join("root");
-		let installed = Command::new(tern)
-			.args(["remote", "install", "--prefix"])
-			.arg(&prefix)
-			.output()
-			.expect("install runs");
-		assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
-		let access = prefix.join("etc/tern/access.toml");
-		let profile = prefix.join("etc/pam.d/tern");
-		assert!(access.is_file() && profile.is_file(), "the policy and the PAM profile");
+		// Install into a prefix: the PAM profile, the state directory with
+		// the policy letting the user's own keys in, and the host key.
+		let (state, _) = install(&dir.join("root"), &dir.join("state"), &user);
+		let profile = dir.join("root/etc/pam.d/tern");
+		assert!(state.join("access.toml").is_file() && profile.is_file(), "policy and PAM profile");
 		place(&profile, Path::new("/etc/pam.d/tern"), &mut undo);
-		host_keys(&mut undo);
 
-		// A throwaway key the policy lets act as the user, in their
-		// authorized_keys.
+		// A throwaway key in the user's authorized_keys.
 		let me = key(&dir.join("id_me"));
 		let public = me.public_key();
-		let fingerprint = public.fingerprint(HashAlg::Sha256).to_string();
-		let mut policy = std::fs::read_to_string(&access).expect("the installed policy");
-		{
-			use std::fmt::Write as _;
-			write!(
-				policy,
-				"\n[[allow]]\nmethod = \"ssh-key\"\nidentity = \"{fingerprint}\"\nusers = \
-				 [\"{user}\"]\n"
-			)
-			.ok();
-		}
-		std::fs::write(&access, policy).expect("policy");
 		let line = format!("{} tern-system-test\n", public.to_openssh().expect("openssh"));
 		authorize_for_real(&account, &line, &mut undo);
 
@@ -1252,9 +1603,9 @@ mod system {
 					"none",
 					"--pkarr",
 					"none",
-					"--access",
+					"--state-dir",
 				])
-				.arg(&access),
+				.arg(&state),
 		);
 		let spec = pinned(&dir, &server, Some(user.as_str()));
 		let before = tern_records();

@@ -47,6 +47,13 @@ use crate::{
 pub(super) const VERSION: u32 = 2;
 /// The largest frame accepted before authentication completes.
 pub(super) const MAX_AUTH_FRAME: usize = 64 << 10;
+/// [`ServerMsg::Denied`]'s reason for every refused authentication,
+/// whatever the cause (the server's log says which): no key or identity
+/// may log in, or the proof failed.
+pub(super) const DENIED: &str = "permission denied";
+/// [`ServerMsg::Denied`]'s reason when the client authenticated but its
+/// session could not start (the login, PAM, the user's daemon).
+pub(super) const NO_SESSION: &str = "the session could not start";
 
 /// What a client says before it is authenticated.
 #[derive(Clone, Debug, PartialEq, Eq)]

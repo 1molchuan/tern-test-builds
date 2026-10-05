@@ -126,6 +126,9 @@ image-webp = "0.2.4"
 # public address an endpoint learns behind Stencil's relay, which has no QUIC
 # address discovery). No metrics or platform verifier.
 iroh = { version = "1.3.0", default-features = false, features = ["portmapper", "tls-ring"] }
+# Tern remoting tests: a relay on loopback (plain HTTP), so a host is reached
+# by endpoint id through a relay without the internet.
+iroh-relay = { version = "1.3.0", default-features = false, features = ["server", "tls-ring"] }
 # `js`: `Timestamp::now` and the system time zone through the JS runtime on
 # wasm32-unknown-unknown (inert on other targets).
 jiff = { version = "0.2.37", features = ["js"] }
@@ -151,6 +154,9 @@ mlua = { version = "0.12", default-features = false, features = ["luau", "serde"
 # stencil-term: zlib payloads of the kitty graphics and file transfer
 # protocols; stencil-image: Deflate-compressed TIFF strips.
 miniz_oxide = "0.9.1"
+# Tern remoting: telling a pkarr server's "not found" from its being out of
+# reach (iroh's errors box it; already in the tree through iroh).
+n0-error = "1.0.1"
 # stencil-gfx's tests: its shaders translated as wgpu's GL backend does (wgpu's
 # own naga).
 naga = { version = "30.0.1", default-features = false, features = ["glsl-out", "wgsl-in"] }
@@ -256,6 +262,9 @@ quick-xml = "0.42.0"
 noq = { version = "1.3.0", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 # Tern remoting: self-signed host certificates from the pinned host key.
 rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
+# Tern remoting: RSA signatures for key files (ssh-key 0.6.7 hands this crate
+# the first prime twice); the version ssh-key already builds.
+rsa = { version = "0.9.10", default-features = false, features = ["std", "sha2"] }
 regex = "1.13.1"
 resvg = "0.48.1"
 # stencil-platform: Rust symbol names in process profiles (legacy and v0
@@ -298,7 +307,8 @@ skrifa = "0.47.0"
 # components, disks, networks or user lists.
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 # Tern remoting: SSH keys (authorized_keys, SSHSIG challenges, key files).
-ssh-key = { version = "0.6.7", features = ["std", "ed25519", "ecdsa", "rsa", "getrandom"] }
+# `ecdsa` only parses ECDSA keys; signing and verifying take the curves.
+ssh-key = { version = "0.6.7", features = ["std", "ed25519", "ecdsa", "p256", "p384", "p521", "rsa", "getrandom"] }
 slotmap = "1.1.1"
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 syn = { version = "2", features = ["full"] }
@@ -346,6 +356,9 @@ yaml-rust = "0.4.5"
 # `RootCerts::PlatformVerifier`); no compression. The `rustls` feature is what
 # selects the ring provider in 3.4 (its bundled webpki roots stay unused).
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "platform-verifier"] }
+# Tern remoting: the HTTP(S) proxy iroh reaches its relay through (already in
+# the tree through iroh).
+url = "2.5.8"
 usvg = "0.48.1"
 # `just web` builds through wasm-pack, which fetches the bindgen CLI matching
 # the locked version.

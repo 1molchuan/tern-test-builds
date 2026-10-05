@@ -3,7 +3,10 @@
 //! sides share, and the exporter the SSH proof binds to.
 //!
 //! The host key is Ed25519, generated on first run next to its certificate
-//! (`host_key`, PKCS#8, mode 0600; `host_cert.der`). Clients pin the SHA-256
+//! (`host_key`, PKCS#8, mode 0600; `host_cert.der`) in the service's state
+//! directory (`serve::state_dir`: `/etc/tern`, Tern's config directory for
+//! `--user`, or `--state-dir`, which must survive reboots: a new key is a
+//! new host to every client). Clients pin the SHA-256
 //! of the certificate's `SubjectPublicKeyInfo`, shown as `SHA256:<base64>`,
 //! so a regenerated certificate over the same key keeps the pin.
 //!

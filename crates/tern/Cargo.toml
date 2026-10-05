@@ -61,7 +61,10 @@ libc.workspace = true
 mlua.workspace = true
 # The file hub: hot-exit journals (deflate) and content identity (FxHash).
 miniz_oxide.workspace = true
+n0-error.workspace = true
 noq.workspace = true
+# RSA key files' proofs (ssh-key 0.6.7 cannot sign with them).
+rsa.workspace = true
 rustc-hash.workspace = true
 rustls.workspace = true
 sha1.workspace = true
@@ -72,6 +75,7 @@ stencil-sqlite.workspace = true
 encoding_rs.workspace = true
 regex.workspace = true
 tokio.workspace = true
+url.workspace = true
 
 # The remote service's host key and access policy: it serves from a Unix
 # host; iOS and Windows are only clients.
@@ -116,6 +120,10 @@ protox.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+# A relay on loopback for the remoting tests.
+[target.'cfg(unix)'.dev-dependencies]
+iroh-relay.workspace = true
 
 [lints]
 workspace = true

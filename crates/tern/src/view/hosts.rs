@@ -896,12 +896,12 @@ fn mount_dialog(app: &mut Tern) {
 						<span class="tn-hd-ic" aria-hidden="true"><i:server/></span>
 						<div>
 							<div class="tn-hd-t">"Add remote host"</div>
-							<div class="tn-hd-s">"Run " <code>"tern remote serve"</code> " on that machine. It listens on UDP 8376, which must be reachable from here (a tailnet works; SSH and TCP tunnels don't carry it)."</div>
+							<div class="tn-hd-s">"Set that machine up with " <code>"tern remote install --allow you"</code> " (or " <code>"--user"</code> " without root): your key must be in its authorized_keys and allowed by its access.toml. Add it by name over UDP 8376 (a tailnet works; SSH tunnels don't carry it) or, with no inbound UDP, by the endpoint id it prints."</div>
 						</div>
 					</div>
 					<label class="tn-hd-f">
 						<span class="tn-hd-l">"Host"</span>
-						<input ref=host class="tn-hd-in" spellcheck="false" autocomplete="off" placeholder="hostname, IP or tailnet name, optionally :port" aria-label="Host address"/>
+						<input ref=host class="tn-hd-in" spellcheck="false" autocomplete="off" placeholder="hostname, IP or tailnet name[:port], or endpoint id" aria-label="Host address"/>
 					</label>
 					<label class="tn-hd-f">
 						<span class="tn-hd-l">"Act as"</span>

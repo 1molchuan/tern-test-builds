@@ -52,7 +52,7 @@ use super::{
 	limit::{Limiter, Source},
 	login,
 	overlay::{self, Infra},
-	policy::{self, Pam, Policy},
+	policy::{self, Origin, Pam, Policy},
 	proto::{self, ClientMsg, ServerMsg},
 	tailscale, tls,
 };
@@ -145,8 +145,83 @@ struct Args {
 	access:          Option<PathBuf>,
 	/// `--authorized-keys` (user mode).
 	authorized_keys: Option<PathBuf>,
+	/// `--state-dir`.
+	state_dir:       Option<PathBuf>,
 	/// `--relay`, `--pkarr`; `None` with `--no-iroh`.
 	iroh:            Option<Infra>,
+}
+
+/// The variable naming the service's state directory when `--state-dir`
+/// does not.
+pub(super) const STATE_DIR_ENV: &str = "TERN_REMOTE_DIR";
+/// The system service's state directory by default.
+pub(super) const SYSTEM_STATE_DIR: &str = "/etc/tern";
+
+/// Where the service keeps its state: the host key (`host_key`,
+/// `host_cert.der`) and, in system mode, the policy
+/// ([`policy::FILE_NAME`]). `flag` (`--state-dir`), else
+/// `$TERN_REMOTE_DIR`, else [`SYSTEM_STATE_DIR`] for the system service
+/// and Tern's config directory for a `user`'s; `None` when the user has
+/// none.
+pub(super) fn state_dir(user: bool, flag: Option<&Path>) -> Option<PathBuf> {
+	flag
+		.map(Path::to_path_buf)
+		.or_else(|| {
+			std::env::var_os(STATE_DIR_ENV)
+				.filter(|v| !v.is_empty())
+				.map(PathBuf::from)
+		})
+		.or_else(|| {
+			if user {
+				crate::settings::config_dir()
+			} else {
+				Some(PathBuf::from(SYSTEM_STATE_DIR))
+			}
+		})
+}
+
+/// Refuses `path` (the system service's state directory or policy, which
+/// decide who may log in as whom, root included) unless root alone can
+/// change it: it and every directory above it owned by root and writable
+/// by nobody else (a directory above may be world-writable with the sticky
+/// bit, as `/tmp` is: then nobody else can replace what root put there).
+/// Where `path` does not exist yet the check starts at its nearest
+/// existing directory, the rest being made by root.
+///
+/// # Errors
+/// What is wrong with which directory or file, to print.
+pub(super) fn root_only(path: &Path) -> Result<(), String> {
+	let mut existing = path;
+	while !existing.exists() {
+		existing = existing
+			.parent()
+			.ok_or_else(|| format!("{}: no existing directory above it", path.display()))?;
+	}
+	let real = existing
+		.canonicalize()
+		.map_err(|e| format!("{}: {e}", existing.display()))?;
+	for at in real.ancestors() {
+		let meta = std::fs::metadata(at).map_err(|e| format!("{}: {e}", at.display()))?;
+		let mode = meta.mode();
+		let sticky = meta.is_dir() && mode & 0o1000 != 0 && at != real;
+		let why = if meta.uid() != 0 {
+			Some(format!("is owned by uid {}", meta.uid()))
+		} else if mode & 0o022 != 0 && !sticky {
+			Some(String::from("is writable by group or others"))
+		} else {
+			None
+		};
+		if let Some(why) = why {
+			return Err(format!(
+				"{}: {} {why}; the system service's policy and host key must be changeable by root \
+				 alone (use a root-owned directory on persistent storage, such as /etc/tern or \
+				 /home/.tern-remote, or serve only yourself with --user)",
+				path.display(),
+				at.display()
+			));
+		}
+	}
+	Ok(())
 }
 
 /// Parses the arguments.
@@ -156,6 +231,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
 		listen:          None,
 		access:          None,
 		authorized_keys: None,
+		state_dir:       None,
 		iroh:            None,
 	};
 	let mut infra = Infra::stencil();
@@ -177,6 +253,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			"--listen" => out.listen = Some(value()?.parse().map_err(|e| format!("--listen: {e}"))?),
 			"--access" => out.access = Some(PathBuf::from(value()?)),
 			"--authorized-keys" => out.authorized_keys = Some(PathBuf::from(value()?)),
+			"--state-dir" => out.state_dir = Some(PathBuf::from(value()?)),
 			"--relay" => {
 				// A stock iroh-relay: it serves QUIC address discovery.
 				infra.relay = url(arg, value()?)?;
@@ -196,20 +273,25 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	Ok(out)
 }
 
-/// `tern remote host-key`: the `--user` service's iroh endpoint id and
+/// `tern remote host-key [--state-dir DIR]`: the `--user` service's (or,
+/// given its state directory, any service's) iroh endpoint id and
 /// fingerprint as one JSON line, making the host key first if there is
 /// none (what a cloud machine's bootstrap reports back).
 pub(super) fn host_key_main(args: &[String]) -> ExitCode {
-	if !args.is_empty() {
-		eprintln!("usage: tern remote host-key");
-		return ExitCode::from(2);
-	}
+	let flag = match args {
+		[] => None,
+		[flag, dir] if flag == "--state-dir" => Some(Path::new(dir)),
+		_ => {
+			eprintln!("usage: tern remote host-key [--state-dir DIR]");
+			return ExitCode::from(2);
+		},
+	};
 	let fail = |message: &str| {
 		eprintln!("tern remote host-key: {message}");
 		ExitCode::FAILURE
 	};
-	let Some(dir) = crate::settings::config_dir() else {
-		return fail("no config directory for the host key");
+	let Some(dir) = state_dir(true, flag) else {
+		return fail("no config directory for the host key; pass --state-dir DIR");
 	};
 	let key = match tls::HostKey::load_or_create(&dir) {
 		Ok(key) => key,
@@ -225,9 +307,9 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 	ExitCode::SUCCESS
 }
 
-/// `tern remote serve [--user] [--listen ADDR:PORT] [--access FILE]
-/// [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none]
-/// [--no-iroh]`.
+/// `tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR]
+/// [--access FILE] [--authorized-keys FILE] [--relay URL|none] [--pkarr
+/// URL|none] [--no-iroh]`.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		tracing::error!(error = message, "remote server startup failed");
@@ -261,22 +343,28 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			.authorized_keys
 			.clone()
 			.unwrap_or_else(|| account.home.join(".ssh/authorized_keys"));
-		let Some(dir) = crate::settings::config_dir() else {
-			return fail("no config directory for the host key");
+		let Some(dir) = state_dir(true, args.state_dir.as_deref()) else {
+			return fail("no config directory for the host key; pass --state-dir DIR");
 		};
 		(Mode::User { account, policy, authorized }, dir)
 	} else {
 		if !root {
 			return fail("the system service runs as root; pass --user to serve only yourself");
 		}
+		let Some(dir) = state_dir(false, args.state_dir.as_deref()) else {
+			return fail("no state directory; pass --state-dir DIR");
+		};
 		let access = args
 			.access
 			.clone()
-			.unwrap_or_else(|| PathBuf::from(policy::SYSTEM_PATH));
+			.unwrap_or_else(|| dir.join(policy::FILE_NAME));
+		if let Err(error) = root_only(&dir).and_then(|()| root_only(&access)) {
+			return fail(&error);
+		}
 		if let Err(error) = Policy::load(&access) {
 			return fail(&error);
 		}
-		(Mode::System { access }, PathBuf::from("/etc/tern"))
+		(Mode::System { access }, dir)
 	};
 	let host = match tls::HostKey::load_or_create(&key_dir) {
 		Ok(host) => host,
@@ -299,6 +387,22 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		live: Mutex::new(HashMap::new()),
 		next: AtomicU64::new(0),
 	});
+	// A policy that admits nobody is the install's default: say so before
+	// the first login is refused (warnings reach standard error too).
+	if let Ok(policy) = server.policy()
+		&& policy.is_empty()
+	{
+		let fix = match policy.origin() {
+			Origin::File(path) | Origin::Missing(path) => {
+				format!("add an [[allow]] rule to {}", path.display())
+			},
+			Origin::OwnKeys => {
+				String::from("serving root takes --access FILE with a rule naming root")
+			},
+			Origin::Inline => String::from("add an [[allow]] rule"),
+		};
+		tracing::warn!(policy = %policy.describe(), "every login will be refused: {fix}");
+	}
 	runtime.block_on(async move {
 		use tokio::signal::unix::{SignalKind, signal};
 		let (mut term, mut int) =
@@ -357,10 +461,22 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			"tern remote serve: listening on {local}, host key {}, endpoint id {id} ({via})",
 			host.fingerprint()
 		);
-		eprintln!(
-			"tern remote serve: clients need UDP {port} reachable here (e.g. over a tailnet); SSH \
-			 and TCP tunnels don't carry it"
-		);
+		if args
+			.iroh
+			.as_ref()
+			.is_some_and(|infra| infra.relay.is_some())
+		{
+			eprintln!(
+				"tern remote serve: clients connect to UDP {port} here (the LAN, a public address, a \
+				 tailnet; SSH and TCP tunnels don't carry it) or, with no inbound UDP, to endpoint id \
+				 {id} over the relay"
+			);
+		} else {
+			eprintln!(
+				"tern remote serve: clients need UDP {port} reachable here (e.g. over a tailnet); SSH \
+				 and TCP tunnels don't carry it"
+			);
+		}
 		tracing::info!(address = %local, "remote server started");
 		let direct = tokio::spawn(tracing::Instrument::instrument(
 			accept_loop(Arc::clone(&server), endpoint.clone()),
@@ -500,6 +616,14 @@ enum Peer {
 }
 
 impl Peer {
+	/// How it reached this host, for the log.
+	const fn transport(&self) -> &'static str {
+		match self {
+			Self::Ip { .. } => "UDP",
+			Self::Iroh(_) | Self::Arriving(_) => "iroh",
+		}
+	}
+
 	/// What its failures count against (`None`: nothing known yet).
 	fn source(&self) -> Option<Source> {
 		match self {
@@ -583,9 +707,16 @@ fn bind(config: noq::ServerConfig, listen: Option<SocketAddr>) -> io::Result<End
 }
 
 /// A log line about `peer`: the operator's on standard error, as the
-/// server always printed it, and the same in the log file.
+/// server always printed it, and the same in the log file. Whatever a
+/// client supplied is [`sanitize`]d where it goes into `message`; here
+/// only control characters are replaced, so a long decision is never cut
+/// short.
 fn log(peer: &Peer, message: &str) {
-	let (peer, message) = (sanitize(&peer.to_string()), sanitize(message));
+	let peer = sanitize(&peer.to_string());
+	let message: String = message
+		.chars()
+		.map(|c| if c.is_control() { '?' } else { c })
+		.collect();
 	tracing::info!(peer, "{message}");
 	eprintln!("tern remote serve: {peer}: {message}");
 }
@@ -601,8 +732,8 @@ async fn handle(server: Arc<Server>, arriving: Arriving) {
 	let admitted = tokio::time::timeout(server.preauth, preauth(&server, arriving, &mut held)).await;
 	drop(permit);
 	let Admitted { conn, peer, mut send, recv, authed } = match admitted {
-		Ok(Some(admitted)) => admitted,
-		Ok(None) => return,
+		Ok(Ok(admitted)) => admitted,
+		Ok(Err(_)) => return,
 		Err(_) => {
 			let peer = held.as_ref().map_or(first, |(_, peer)| peer.clone());
 			server.failed(&peer);
@@ -621,8 +752,14 @@ async fn handle(server: Arc<Server>, arriving: Arriving) {
 	let (daemon, login) = match attach(&server, &authed, &peer).await {
 		Ok(attached) => attached,
 		Err(error) => {
-			log(&peer, &format!("no session daemon for {}: {error}", authed.account.name));
-			let denied = ServerMsg::Denied { reason: String::from("the session could not start") };
+			log(
+				&peer,
+				&format!(
+					"denied after authentication: the session for {} could not start: {error}",
+					authed.account.name
+				),
+			);
+			let denied = ServerMsg::Denied { reason: String::from(proto::NO_SESSION) };
 			let _ = proto::write_msg(&mut send, &denied).await;
 			conn.close(2, b"no session");
 			return;
@@ -674,14 +811,16 @@ struct Admitted {
 
 /// The pre-authentication part of [`handle`], which bounds it as a whole:
 /// the handshake, the control stream, [`authenticate`], and on failure the
-/// delayed denial. `held` gets the connection as soon as there is one, so
-/// the caller can close it when the deadline cuts this short.
+/// logged decision and the delayed denial (`Err` with the decision, or
+/// `None` when the connection closed before there was one). `held` gets
+/// the connection as soon as there is one, so the caller can close it
+/// when the deadline cuts this short.
 #[tracing::instrument(level = "debug", skip_all, name = "remote_preauth")]
 async fn preauth(
 	server: &Server,
 	arriving: Arriving,
 	held: &mut Option<(Conn, Peer)>,
-) -> Option<Admitted> {
+) -> Result<Admitted, Option<Box<Denial>>> {
 	let first = arriving.peer();
 	let handshake = match arriving {
 		Arriving::Direct(incoming) => incoming
@@ -697,7 +836,7 @@ async fn preauth(
 		Ok(connected) => connected,
 		Err(error) => {
 			log(&first, &format!("handshake failed: {error}"));
-			return None;
+			return Err(None);
 		},
 	};
 	tracing::debug!(peer = %sanitize(&peer.to_string()), "remote connection accepted");
@@ -707,28 +846,34 @@ async fn preauth(
 		&& server.limiter.lock().blocked(source, Instant::now())
 	{
 		conn.close(1, b"denied");
-		return None;
+		return Err(None);
 	}
 	let Ok((mut send, mut recv)) = conn.accept_bi().await else {
 		conn.close(0, b"no control stream");
-		return None;
+		return Err(None);
 	};
-	let outcome =
-		tokio::time::timeout(HANDSHAKE, authenticate(server, &conn, &peer, &mut send, &mut recv))
-			.await
-			.unwrap_or_else(|_| Err(String::from("handshake timed out")));
+	let mut attempt = Attempt::default();
+	let outcome = tokio::time::timeout(
+		HANDSHAKE,
+		authenticate(server, &conn, &peer, &mut send, &mut recv, &mut attempt),
+	)
+	.await
+	.unwrap_or_else(|_| Err(Cause::Handshake(String::from("handshake timed out"))));
 	match outcome {
-		Ok(authed) => Some(Admitted { conn, peer, send, recv, authed }),
-		Err(why) => {
+		Ok(authed) => Ok(Admitted { conn, peer, send, recv, authed }),
+		Err(cause) => {
 			server.failed(&peer);
-			log(&peer, &format!("denied: {why}"));
+			let denial = Denial { transport: peer.transport(), attempt, cause };
+			log(&peer, &denial.to_string());
+			// Whatever the cause, the peer hears the same words after the
+			// same delay.
 			tokio::time::sleep(DENY_DELAY).await;
-			let denied = ServerMsg::Denied { reason: String::from("permission denied") };
+			let denied = ServerMsg::Denied { reason: String::from(proto::DENIED) };
 			let _ = proto::write_msg(&mut send, &denied).await;
 			let _ = send.finish();
 			let _ = tokio::time::timeout(Duration::from_secs(1), send.stopped()).await;
 			conn.close(1, b"denied");
-			None
+			Err(Some(Box::new(denial)))
 		},
 	}
 }
@@ -741,8 +886,8 @@ struct Authed {
 	account:  Account,
 }
 
-/// Runs the handshake on the control stream; `Err` says why (for the
-/// log only).
+/// Runs the handshake on the control stream, noting in `attempt` what it
+/// learns; `Err` says why it failed (for the log only).
 #[tracing::instrument(level = "debug", skip_all, name = "remote_authenticate")]
 async fn authenticate(
 	server: &Server,
@@ -750,13 +895,16 @@ async fn authenticate(
 	peer: &Peer,
 	send: &mut SendStream,
 	recv: &mut RecvStream,
-) -> Result<Authed, String> {
-	let io = |e: io::Error| e.to_string();
+	attempt: &mut Attempt,
+) -> Result<Authed, Cause> {
+	let io = |e: io::Error| Cause::Handshake(e.to_string());
 	let ClientMsg::Hello { version, user, tailscale, keys, prior } =
 		proto::read_client(recv).await.map_err(io)?
 	else {
-		return Err(String::from("did not start with hello"));
+		return Err(Cause::Handshake(String::from("did not start with hello")));
 	};
+	attempt.hello = true;
+	attempt.user.clone_from(&user);
 	if version != proto::VERSION {
 		tracing::info!(
 			client = version,
@@ -764,7 +912,9 @@ async fn authenticate(
 			"a client of another handshake version; serving what both know"
 		);
 	}
-	let policy = server.policy()?;
+	let policy = server.policy().map_err(Cause::Policy)?;
+	attempt.policy = Some(policy.describe());
+	let accounts = server.accounts();
 	let from = peer.origin();
 	// Tailscale only when the policy turns it on and the connection came in
 	// directly over the Tailscale interface (a tailnet source address alone
@@ -786,7 +936,7 @@ async fn authenticate(
 		None
 	};
 	if tailnet.is_some() && lookup.is_none() {
-		log(peer, "tailscale whois: too many lookups in progress");
+		attempt.tailscale = Some(String::from("whois: too many lookups in progress"));
 	}
 	if let (Some(permit), Some(remote)) = (lookup, tailnet) {
 		let whois = tokio::task::spawn_blocking(move || {
@@ -794,65 +944,69 @@ async fn authenticate(
 			tailscale::whois(remote)
 		})
 		.await
-		.map_err(|e| e.to_string())?;
+		.map_err(|e| Cause::Handshake(e.to_string()))?;
 		match whois {
 			Ok(who) => {
 				let target = user
 					.clone()
-					.or_else(|| server.default_user(&policy, Method::Tailscale, &who.principal));
-				if let Some(account) = target
-					.as_deref()
-					.and_then(|u| server.admit(&policy, Method::Tailscale, &who.principal, u))
+					.or_else(|| accounts.default_user(&policy, Method::Tailscale, &who.principal));
+				let principal = sanitize(&who.principal);
+				match target
+					.map(|u| (accounts.admit(&policy, Method::Tailscale, &who.principal, &u), u))
 				{
-					let node = who.node.split('.').next().unwrap_or_default();
-					let from = if node.is_empty() {
-						from
-					} else {
-						format!("{node} ({from})")
-					};
-					let hop =
-						Hop::new(&who.principal, Method::Tailscale, &from, &server.host, &account.name);
-					return Ok(Authed { identity: Identity::chain(prior, hop), account });
+					Some((Ok(account), _)) => {
+						let node = who.node.split('.').next().unwrap_or_default();
+						let from = if node.is_empty() {
+							from
+						} else {
+							format!("{node} ({from})")
+						};
+						let hop = Hop::new(
+							&who.principal,
+							Method::Tailscale,
+							&from,
+							&server.host,
+							&account.name,
+						);
+						return Ok(Authed { identity: Identity::chain(prior, hop), account });
+					},
+					Some((Err(refusal), target)) => {
+						attempt.tailscale =
+							Some(format!("{principal} cannot act as {}: {refusal}", sanitize(&target)));
+					},
+					None => {
+						attempt.tailscale =
+							Some(format!("{principal}: no user named, and no [[allow]] rule names one"));
+					},
 				}
-				log(
-					peer,
-					&format!(
-						"tailscale identity {} may not act as {}",
-						who.principal,
-						target.unwrap_or_default()
-					),
-				);
 			},
-			Err(error) => log(peer, &format!("tailscale whois: {error}")),
+			Err(error) => attempt.tailscale = Some(format!("whois: {error}")),
 		}
 	}
 	// SSH keys: the first offered key that may act as the user and that
-	// the user's authorized_keys lists gets the challenge.
-	let mut offered = keys
-		.iter()
-		.take(MAX_KEYS)
-		.enumerate()
-		.filter_map(|(i, k)| Some((i, PublicKey::from_openssh(k).ok()?)));
-	let chosen = offered.find_map(|(i, key)| {
-		let fingerprint = auth::fingerprint(&key);
-		let target = user
-			.clone()
-			.or_else(|| server.default_user(&policy, Method::SshKey, &fingerprint))?;
-		let account = server.admit(&policy, Method::SshKey, &fingerprint, &target)?;
-		let authorized = server.authorized_keys(&account);
-		authorized
-			.iter()
-			.any(|a| a.key_data() == key.key_data())
-			.then_some((i, key, account, authorized))
-	});
+	// the user's authorized_keys lists gets the challenge; each one looked
+	// at until then is noted with what it lacked.
+	attempt.ignored = keys.len().saturating_sub(MAX_KEYS);
+	let mut checker = Checker::new(accounts, &policy, user.as_deref());
+	let mut chosen = None;
+	for (index, text) in keys.iter().take(MAX_KEYS).enumerate() {
+		let Ok(key) = PublicKey::from_openssh(text) else {
+			attempt.keys.push(KeyCheck::unreadable());
+			continue;
+		};
+		let (check, passed) =
+			checker.check(&auth::fingerprint(&key), Some(key.algorithm().as_str().to_owned()));
+		attempt.keys.push(check);
+		if let Some((account, authorized)) = passed {
+			chosen = Some((index, key, account, authorized));
+			break;
+		}
+	}
 	let Some((index, key, account, authorized)) = chosen else {
-		return Err(format!(
-			"no offered key may act as {}",
-			user.as_deref().unwrap_or("the default user")
-		));
+		return Err(Cause::NoKey);
 	};
 	let mut nonce = [0; 32];
-	getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
+	getrandom::fill(&mut nonce).map_err(|e| Cause::Handshake(e.to_string()))?;
 	let challenge = ServerMsg::Challenge {
 		nonce,
 		key: u32::try_from(index).unwrap_or(u32::MAX),
@@ -860,14 +1014,371 @@ async fn authenticate(
 	};
 	proto::write_msg(send, &challenge).await.map_err(io)?;
 	let ClientMsg::Proof { signature } = proto::read_client(recv).await.map_err(io)? else {
-		return Err(String::from("answered the challenge with something else"));
+		return Err(Cause::Handshake(String::from("answered the challenge with something else")));
 	};
 	let exporter = tls::exporter(conn).map_err(io)?;
 	let message = auth::transcript(&exporter, &nonce, &account.name, &keys[index]);
-	auth::verify(&key, &authorized, &signature, &message)
-		.map_err(|why| format!("{why} ({})", auth::fingerprint(&key)))?;
+	auth::verify(&key, &authorized, &signature, &message).map_err(|why| Cause::Proof {
+		fingerprint: auth::fingerprint(&key),
+		why:         why.to_string(),
+	})?;
 	let hop = Hop::new(&auth::principal(&key), Method::SshKey, &from, &server.host, &account.name);
 	Ok(Authed { identity: Identity::chain(prior, hop), account })
+}
+
+/// What the service learned of one authentication attempt: the operator's
+/// account of a refusal. The peer hears one undifferentiated "permission
+/// denied" whatever it holds.
+#[derive(Debug, Default)]
+struct Attempt {
+	/// Whether the hello arrived.
+	hello:     bool,
+	/// Whom the hello asked to act as (`None`: each key's default).
+	user:      Option<String>,
+	/// The policy in force ([`Policy::describe`]).
+	policy:    Option<String>,
+	/// Why the peer's Tailscale identity did not count, when it was tried.
+	tailscale: Option<String>,
+	/// What became of each offered key looked at, in order.
+	keys:      Vec<KeyCheck>,
+	/// Keys offered past [`MAX_KEYS`], never looked at.
+	ignored:   usize,
+}
+
+/// Why an attempt failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Cause {
+	/// It broke off before a decision: the stream, a message out of turn,
+	/// the clock.
+	Handshake(String),
+	/// The access policy could not be read.
+	Policy(String),
+	/// No offered key (nor Tailscale identity) may act as the user: the
+	/// keys' [`KeyCheck`]s say what each lacked.
+	NoKey,
+	/// The challenged key, listed and allowed, did not prove itself.
+	Proof {
+		/// Its `SHA256:` fingerprint.
+		fingerprint: String,
+		/// What was wrong with the proof.
+		why:         String,
+	},
+}
+
+/// A refused attempt, as the operator's log tells it: one line with the
+/// transport, the user asked for, the policy read and every key looked at.
+#[derive(Debug)]
+struct Denial {
+	/// How the peer came (`UDP`, `iroh`).
+	transport: &'static str,
+	/// What the attempt said and what became of it.
+	attempt:   Attempt,
+	/// Why it failed.
+	cause:     Cause,
+}
+
+impl fmt::Display for Denial {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let Attempt { hello, user, policy, tailscale, keys, ignored } = &self.attempt;
+		write!(f, "denied over {}: ", self.transport)?;
+		match &self.cause {
+			Cause::Handshake(why) => f.write_str(why)?,
+			Cause::Policy(why) => write!(f, "the access policy cannot be read: {why}")?,
+			Cause::NoKey if keys.is_empty() && *ignored == 0 => f.write_str("no SSH key offered")?,
+			Cause::NoKey => f.write_str("no offered key may log in")?,
+			Cause::Proof { fingerprint, why } => {
+				write!(f, "{fingerprint} is listed and allowed, but its proof failed: {why}")?;
+			},
+		}
+		if *hello {
+			match user {
+				Some(user) => write!(f, "; as {}", sanitize(user))?,
+				None => f.write_str("; as the default user")?,
+			}
+		}
+		if let Some(policy) = policy {
+			write!(f, "; policy {policy}")?;
+		}
+		if let Some(tailscale) = tailscale {
+			write!(f, "; tailscale: {tailscale}")?;
+		}
+		for key in keys {
+			write!(f, "; key {key}")?;
+		}
+		if *ignored > 0 {
+			write!(f, "; {ignored} more keys ignored (at most {MAX_KEYS} count)")?;
+		}
+		Ok(())
+	}
+}
+
+/// What the service makes of one offered key: whether the user's
+/// `authorized_keys` lists it and an `[[allow]]` rule lets it act as them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct KeyCheck {
+	/// Its algorithm (`ssh-ed25519`, …), when known.
+	pub algorithm:   Option<String>,
+	/// Its `SHA256:` fingerprint (empty when unreadable).
+	pub fingerprint: String,
+	/// The decision.
+	pub verdict:     Verdict,
+}
+
+impl KeyCheck {
+	/// A key that is not an OpenSSH public key.
+	const fn unreadable() -> Self {
+		Self { algorithm: None, fingerprint: String::new(), verdict: Verdict::Unreadable }
+	}
+}
+
+impl fmt::Display for KeyCheck {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		if let Some(algorithm) = &self.algorithm {
+			write!(f, "{algorithm} ")?;
+		}
+		write!(f, "{}: {}", self.fingerprint, self.verdict)
+	}
+}
+
+/// What became of an offered key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Verdict {
+	/// Not an OpenSSH public key.
+	Unreadable,
+	/// The client named no user, and no rule names one for this key.
+	NoUser,
+	/// The user cannot be acted as at all.
+	Refused {
+		/// The user asked for.
+		user:    String,
+		/// Why not.
+		refusal: Refusal,
+	},
+	/// One check or both failed.
+	Failed {
+		/// The user asked for.
+		user:       String,
+		/// What the user's `authorized_keys` says.
+		authorized: Authorized,
+		/// Whether an `[[allow]]` rule lets the key act as the user.
+		rule:       bool,
+	},
+	/// Both passed: the key may log in as `user` once it proves itself.
+	Passed {
+		/// The user.
+		user: String,
+	},
+}
+
+impl fmt::Display for Verdict {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Unreadable => f.write_str("not an OpenSSH public key"),
+			Self::NoUser => f.write_str("no user named, and no [[allow]] rule names one for this key"),
+			Self::Refused { user, refusal } => {
+				write!(f, "cannot act as {}: {refusal}", sanitize(user))
+			},
+			Self::Failed { user, authorized, rule } => {
+				let user = sanitize(user);
+				match (authorized, rule) {
+					(Authorized::Listed, _) => {
+						write!(
+							f,
+							"listed in authorized_keys, but no [[allow]] rule lets it act as {user}"
+						)
+					},
+					(_, true) => {
+						write!(f, "{authorized}, though the policy lets it act as {user}")
+					},
+					(_, false) => write!(f, "{authorized}, and no [[allow]] rule lets it act as {user}"),
+				}
+			},
+			Self::Passed { user } => write!(f, "may act as {}", sanitize(user)),
+		}
+	}
+}
+
+/// What a user's `authorized_keys` says of a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Authorized {
+	/// It lists the key.
+	Listed,
+	/// The file (this one) does not list it, or only with options Tern
+	/// cannot honor.
+	Unlisted(PathBuf),
+	/// The file does not count: missing, unreadable, or writable by
+	/// others (why).
+	Unreadable(String),
+}
+
+impl fmt::Display for Authorized {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Listed => f.write_str("listed in authorized_keys"),
+			Self::Unlisted(path) => write!(
+				f,
+				"not in {} (lines with options Tern cannot honor, like command= or from=, do not \
+				 count)",
+				path.display()
+			),
+			Self::Unreadable(why) => write!(f, "authorized_keys does not count ({why})"),
+		}
+	}
+}
+
+/// Why an identity may not act as a user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Refusal {
+	/// No account has the name.
+	NoAccount,
+	/// The name is another spelling of this account's (rules see the
+	/// canonical name, so it admits nobody).
+	Alias(String),
+	/// User mode serves only this account.
+	NotServed(String),
+	/// No `[[allow]]` rule lets the identity act as the user.
+	NoRule,
+}
+
+impl fmt::Display for Refusal {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::NoAccount => f.write_str("no such user"),
+			Self::Alias(name) => {
+				write!(f, "the name stands for the account {name}; use that spelling")
+			},
+			Self::NotServed(name) => write!(f, "this service serves only {name}"),
+			Self::NoRule => f.write_str("no [[allow]] rule allows it"),
+		}
+	}
+}
+
+/// What system mode makes of each of `keys` (OpenSSH public keys or
+/// `SHA256:` fingerprints) wanting to act as `user` (`None`: each key's
+/// default) under `policy`: the decision a login would get, without
+/// logging in (`tern remote doctor` on the host).
+pub(super) fn check_keys(policy: &Policy, user: Option<&str>, keys: &[String]) -> Vec<KeyCheck> {
+	let mut checker = Checker::new(Accounts::System, policy, user);
+	keys
+		.iter()
+		.map(|text| {
+			if text.starts_with("SHA256:") {
+				return checker.check(text, None).0;
+			}
+			match PublicKey::from_openssh(text) {
+				Ok(key) => {
+					checker
+						.check(&auth::fingerprint(&key), Some(key.algorithm().as_str().to_owned()))
+						.0
+				},
+				Err(_) => KeyCheck::unreadable(),
+			}
+		})
+		.collect()
+}
+
+/// Checks offered keys against the policy and their user's
+/// `authorized_keys`, looking each user up and reading their file once.
+struct Checker<'a> {
+	/// Where accounts and their keys come from.
+	accounts: Accounts<'a>,
+	/// The policy in force.
+	policy:   &'a Policy,
+	/// The user the client asked for (`None`: each key's default).
+	user:     Option<&'a str>,
+	/// The users looked up so far.
+	targets:  Vec<Target>,
+}
+
+/// A user keys were checked against.
+struct Target {
+	/// The name asked for.
+	user:  String,
+	/// What it stands for, or why it cannot be acted as.
+	found: Result<Found, Refusal>,
+}
+
+/// An account and its `authorized_keys`.
+struct Found {
+	/// The account.
+	account: Account,
+	/// Where its `authorized_keys` is.
+	path:    PathBuf,
+	/// The keys it lists with their fingerprints, or why it does not count.
+	keys:    Result<Vec<(String, PublicKey)>, String>,
+}
+
+impl<'a> Checker<'a> {
+	/// A checker for keys wanting to act as `user` under `policy`.
+	const fn new(accounts: Accounts<'a>, policy: &'a Policy, user: Option<&'a str>) -> Self {
+		Self { accounts, policy, user, targets: Vec::new() }
+	}
+
+	/// What the key with `fingerprint` (and `algorithm`, when known; else
+	/// the `authorized_keys` line listing it says) may do; when it may log
+	/// in, the account and every key its `authorized_keys` lists.
+	fn check(
+		&mut self,
+		fingerprint: &str,
+		algorithm: Option<String>,
+	) -> (KeyCheck, Option<(Account, Vec<PublicKey>)>) {
+		let policy = self.policy;
+		let named = self.user.map(str::to_owned).or_else(|| {
+			self
+				.accounts
+				.default_user(policy, Method::SshKey, fingerprint)
+		});
+		let checked =
+			|algorithm, verdict| KeyCheck { algorithm, fingerprint: fingerprint.to_owned(), verdict };
+		let Some(user) = named else {
+			return (checked(algorithm, Verdict::NoUser), None);
+		};
+		let found = match &self.target(&user).found {
+			Ok(found) => found,
+			Err(refusal) => {
+				return (checked(algorithm, Verdict::Refused { user, refusal: refusal.clone() }), None);
+			},
+		};
+		let rule = admit_resolved(policy, Method::SshKey, fingerprint, &found.account).is_ok();
+		let (authorized, listed) = match &found.keys {
+			Err(why) => (Authorized::Unreadable(why.clone()), None),
+			Ok(keys) => match keys.iter().find(|(f, _)| f == fingerprint) {
+				Some((_, key)) => (Authorized::Listed, Some(key.algorithm().as_str().to_owned())),
+				None => (Authorized::Unlisted(found.path.clone()), None),
+			},
+		};
+		let algorithm = algorithm.or(listed);
+		if rule && authorized == Authorized::Listed {
+			let keys = found
+				.keys
+				.as_ref()
+				.map(|keys| keys.iter().map(|(_, k)| k.clone()).collect())
+				.unwrap_or_default();
+			let passed = (found.account.clone(), keys);
+			return (checked(algorithm, Verdict::Passed { user }), Some(passed));
+		}
+		(checked(algorithm, Verdict::Failed { user, authorized, rule }), None)
+	}
+
+	/// `user`, looked up (and their `authorized_keys` read) the first time.
+	fn target(&mut self, user: &str) -> &Target {
+		if let Some(index) = self.targets.iter().position(|t| t.user == user) {
+			return &self.targets[index];
+		}
+		let accounts = self.accounts;
+		let found = accounts.resolve(user).map(|account| Found {
+			path: accounts.authorized_path(&account),
+			keys: accounts.authorized_keys(&account).map(|keys| {
+				keys
+					.into_iter()
+					.map(|k| (auth::fingerprint(&k), k))
+					.collect()
+			}),
+			account,
+		});
+		self.targets.push(Target { user: user.to_owned(), found });
+		&self.targets[self.targets.len() - 1]
+	}
 }
 
 impl Server {
@@ -879,57 +1390,107 @@ impl Server {
 		}
 	}
 
-	/// Who `principal` acts as when it names nobody: the served user in
-	/// user mode, else the policy's default.
-	fn default_user(&self, policy: &Policy, method: Method, principal: &str) -> Option<String> {
+	/// Where the accounts a login may act as, and their keys, come from.
+	fn accounts(&self) -> Accounts<'_> {
 		match &self.mode {
-			Mode::User { account, .. } => Some(account.name.clone()),
-			Mode::System { .. } => policy.default_user(method, principal).map(str::to_owned),
-		}
-	}
-
-	/// The account `principal` may act as if the policy allows `user`
-	/// (user mode: only the served user).
-	fn admit(
-		&self,
-		policy: &Policy,
-		method: Method,
-		principal: &str,
-		user: &str,
-	) -> Option<Account> {
-		let account = match &self.mode {
-			Mode::User { account, .. } => Some(account.clone()),
-			Mode::System { .. } => Account::lookup(user),
-		};
-		admit_resolved(policy, method, principal, user, account)
-	}
-
-	/// The keys that may log in as `account`: its `authorized_keys` (the
-	/// system service, like sshd's `StrictModes`, ignores one others could
-	/// have written, and reads the very file it checked).
-	fn authorized_keys(&self, account: &Account) -> Vec<PublicKey> {
-		match &self.mode {
-			Mode::User { authorized, .. } => auth::authorized_keys(authorized),
-			Mode::System { .. } => owned_authorized_keys(&account.home, account.uid)
-				.map_or_else(Vec::new, |text| auth::parse_authorized_keys(&text)),
+			Mode::User { account, authorized, .. } => Accounts::Served { account, authorized },
+			Mode::System { .. } => Accounts::System,
 		}
 	}
 }
 
-/// `account` — what the name `user` resolved to — if the policy lets
-/// `principal` act as it: the rules see its canonical name and uid, so a
-/// uid-0 alias is root to `*`, and a name the password database answers
-/// under another spelling admits nobody.
+/// Whose accounts and `authorized_keys` a login is checked against.
+#[derive(Clone, Copy)]
+enum Accounts<'a> {
+	/// User mode: only the served account, and the file it names.
+	Served {
+		/// The account.
+		account:    &'a Account,
+		/// Its `authorized_keys`.
+		authorized: &'a Path,
+	},
+	/// System mode: the password database, and each user's own
+	/// `authorized_keys` (ignored, like sshd's `StrictModes`, when others
+	/// could have written it; the very file checked is read).
+	System,
+}
+
+impl Accounts<'_> {
+	/// Who `principal` acts as when it names nobody: the served user in
+	/// user mode, else the policy's default.
+	fn default_user(self, policy: &Policy, method: Method, principal: &str) -> Option<String> {
+		match self {
+			Self::Served { account, .. } => Some(account.name.clone()),
+			Self::System => policy.default_user(method, principal).map(str::to_owned),
+		}
+	}
+
+	/// The account the name `user` stands for (user mode: only the served
+	/// one).
+	fn resolve(self, user: &str) -> Result<Account, Refusal> {
+		match self {
+			Self::Served { account, .. } if account.name == user => Ok(account.clone()),
+			Self::Served { account, .. } => Err(Refusal::NotServed(account.name.clone())),
+			Self::System => resolved(user, Account::lookup(user)),
+		}
+	}
+
+	/// The account `principal`, verified by `method`, may act as if the
+	/// policy lets it act as `user`.
+	fn admit(
+		self,
+		policy: &Policy,
+		method: Method,
+		principal: &str,
+		user: &str,
+	) -> Result<Account, Refusal> {
+		let account = self.resolve(user)?;
+		admit_resolved(policy, method, principal, &account)?;
+		Ok(account)
+	}
+
+	/// Where `account`'s `authorized_keys` is.
+	fn authorized_path(self, account: &Account) -> PathBuf {
+		match self {
+			Self::Served { authorized, .. } => authorized.to_owned(),
+			Self::System => account.home.join(".ssh/authorized_keys"),
+		}
+	}
+
+	/// The keys that may log in as `account`, or why its `authorized_keys`
+	/// does not count.
+	fn authorized_keys(self, account: &Account) -> Result<Vec<PublicKey>, String> {
+		match self {
+			Self::Served { authorized, .. } => Ok(auth::authorized_keys(authorized)),
+			Self::System => owned_authorized_keys(&account.home, account.uid)
+				.map(|text| auth::parse_authorized_keys(&text)),
+		}
+	}
+}
+
+/// The account `user` stands for, given what the password database
+/// answered for it: none, or one under another spelling, admits nobody.
+fn resolved(user: &str, account: Option<Account>) -> Result<Account, Refusal> {
+	match account {
+		None => Err(Refusal::NoAccount),
+		Some(account) if account.name != user => Err(Refusal::Alias(account.name)),
+		Some(account) => Ok(account),
+	}
+}
+
+/// Whether the policy lets `principal` act as `account` (the resolved
+/// account: its canonical name and uid, so a uid-0 alias is root to `*`).
 fn admit_resolved(
 	policy: &Policy,
 	method: Method,
 	principal: &str,
-	user: &str,
-	account: Option<Account>,
-) -> Option<Account> {
-	let account = account?;
-	(account.name == user && policy.allows(method, principal, &account.name, account.uid))
-		.then_some(account)
+	account: &Account,
+) -> Result<(), Refusal> {
+	if policy.allows(method, principal, &account.name, account.uid) {
+		Ok(())
+	} else {
+		Err(Refusal::NoRule)
+	}
 }
 
 /// Opens `name` (relative to `dir` when given) with `flags` and checks the
@@ -955,8 +1516,14 @@ fn open_owned(
 	// SAFETY: a fresh descriptor this function owns.
 	let file = unsafe { File::from_raw_fd(fd) };
 	let meta = file.metadata()?;
-	if (meta.uid() != uid && meta.uid() != 0) || meta.mode() & 0o022 != 0 {
-		return Err(io::Error::new(io::ErrorKind::PermissionDenied, "writable by others"));
+	if meta.uid() != uid && meta.uid() != 0 {
+		return Err(io::Error::new(
+			io::ErrorKind::PermissionDenied,
+			format!("owned by uid {}, neither the user nor root", meta.uid()),
+		));
+	}
+	if meta.mode() & 0o022 != 0 {
+		return Err(io::Error::new(io::ErrorKind::PermissionDenied, "writable by group or others"));
 	}
 	Ok(file)
 }
@@ -965,28 +1532,34 @@ fn open_owned(
 /// have written it, `.ssh` or `home`: each is checked as opened, and each
 /// next one opened relative to the checked directory (no symlinks below
 /// `home`), so nothing can be swapped in between the check and the read.
-fn owned_authorized_keys(home: &Path, uid: libc::uid_t) -> Option<String> {
-	let home = std::ffi::CString::new(home.as_os_str().as_bytes()).ok()?;
-	let home = open_owned(None, &home, libc::O_RDONLY | libc::O_DIRECTORY, uid).ok()?;
+///
+/// # Errors
+/// Which of the three is missing or does not count, and why (for the log).
+fn owned_authorized_keys(home: &Path, uid: libc::uid_t) -> Result<String, String> {
+	let (ssh_path, file_path) = (home.join(".ssh"), home.join(".ssh/authorized_keys"));
+	let at = |path: &Path, error: &dyn fmt::Display| format!("{}: {error}", path.display());
+	let name = std::ffi::CString::new(home.as_os_str().as_bytes()).map_err(|e| at(home, &e))?;
+	let dir =
+		open_owned(None, &name, libc::O_RDONLY | libc::O_DIRECTORY, uid).map_err(|e| at(home, &e))?;
 	let ssh =
-		open_owned(Some(&home), c".ssh", libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW, uid)
-			.ok()?;
+		open_owned(Some(&dir), c".ssh", libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW, uid)
+			.map_err(|e| at(&ssh_path, &e))?;
 	let file = open_owned(
 		Some(&ssh),
 		c"authorized_keys",
 		libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
 		uid,
 	)
-	.ok()?;
-	if !file.metadata().ok()?.is_file() {
-		return None;
+	.map_err(|e| at(&file_path, &e))?;
+	if !file.metadata().map_err(|e| at(&file_path, &e))?.is_file() {
+		return Err(at(&file_path, &"not a regular file"));
 	}
 	let mut text = String::new();
 	file
 		.take(MAX_AUTHORIZED_KEYS)
 		.read_to_string(&mut text)
-		.ok()?;
-	Some(text)
+		.map_err(|e| at(&file_path, &e))?;
+	Ok(text)
 }
 
 /// The authenticated client's session daemon: found or started (user
@@ -1280,16 +1853,16 @@ mod tests {
 		chmod(&file, 0o600);
 		// SAFETY: getuid has no preconditions.
 		let me = unsafe { libc::getuid() };
-		assert_eq!(owned_authorized_keys(&home, me).as_deref(), Some("keys\n"));
-		assert_eq!(owned_authorized_keys(&home, me + 1), None, "someone else's file");
+		assert_eq!(owned_authorized_keys(&home, me).as_deref(), Ok("keys\n"));
+		assert!(owned_authorized_keys(&home, me + 1).is_err(), "someone else's file");
 		chmod(&file, 0o666);
-		assert_eq!(owned_authorized_keys(&home, me), None, "a world-writable file");
+		assert!(owned_authorized_keys(&home, me).is_err(), "a world-writable file");
 		chmod(&file, 0o600);
 		chmod(&ssh, 0o770);
-		assert_eq!(owned_authorized_keys(&home, me), None, "a group-writable .ssh");
+		assert!(owned_authorized_keys(&home, me).is_err(), "a group-writable .ssh");
 		chmod(&ssh, 0o700);
 		chmod(&home, 0o775);
-		assert_eq!(owned_authorized_keys(&home, me), None, "a group-writable home");
+		assert!(owned_authorized_keys(&home, me).is_err(), "a group-writable home");
 		chmod(&home, 0o755);
 		// A symlinked .ssh or authorized_keys is never followed, whoever
 		// owns the target.
@@ -1300,14 +1873,32 @@ mod tests {
 		chmod(&elsewhere.join("authorized_keys"), 0o600);
 		std::fs::remove_file(&file).expect("rm");
 		std::os::unix::fs::symlink(elsewhere.join("authorized_keys"), &file).expect("symlink");
-		assert_eq!(owned_authorized_keys(&home, me), None, "a symlinked file");
+		assert!(owned_authorized_keys(&home, me).is_err(), "a symlinked file");
 		std::fs::remove_file(&file).expect("rm");
 		std::fs::remove_dir(&ssh).expect("rmdir");
 		std::os::unix::fs::symlink(&elsewhere, &ssh).expect("symlink");
-		assert_eq!(owned_authorized_keys(&home, me), None, "a symlinked .ssh");
+		assert!(owned_authorized_keys(&home, me).is_err(), "a symlinked .ssh");
 	}
 
-	/// An account for [`admit_resolved`].
+	#[test]
+	fn the_system_state_must_be_roots_alone_and_a_given_directory_wins() {
+		// /etc/tern, made by root below root's /etc, qualifies.
+		assert_eq!(root_only(&Path::new(SYSTEM_STATE_DIR).join("not-yet/made")), Ok(()));
+		// SAFETY: geteuid has no preconditions.
+		if unsafe { libc::geteuid() } != 0 {
+			let mine = tempfile::tempdir().expect("tmp");
+			let why = root_only(&mine.path().join("state")).expect_err("a user's directory");
+			assert!(why.contains("owned by uid"), "{why}");
+		}
+		let dir = Path::new("/home/me/tern");
+		assert_eq!(state_dir(false, Some(dir)).as_deref(), Some(dir));
+		assert_eq!(state_dir(true, Some(dir)).as_deref(), Some(dir));
+		let args = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		let parsed = parse(&args(&["--state-dir", "/home/me/tern"])).expect("parses");
+		assert_eq!(parsed.state_dir.as_deref(), Some(dir));
+	}
+
+	/// An account for [`resolved`] and [`admit_resolved`].
 	fn account(name: &str, uid: libc::uid_t) -> Account {
 		Account {
 			name: name.to_owned(),
@@ -1322,24 +1913,26 @@ mod tests {
 	fn root_rules_apply_to_the_resolved_uid_not_the_spelling() {
 		let wildcard =
 			Policy::parse("[[allow]]\nidentity = \"*\"\nusers = [\"*\"]\n").expect("parses");
-		let key = |user: &str, resolved: Option<Account>| {
-			admit_resolved(&wildcard, Method::SshKey, "SHA256:k", user, resolved)
+		let key = |policy: &Policy, user: &str, answered: Option<Account>| {
+			let account = resolved(user, answered)?;
+			admit_resolved(policy, Method::SshKey, "SHA256:k", &account).map(|()| account)
 		};
-		assert_eq!(key("can", Some(account("can", 501))), Some(account("can", 501)));
-		assert_eq!(key("toor", Some(account("toor", 0))), None, "a uid-0 alias is root to `*`");
-		assert_eq!(key("root", Some(account("root", 0))), None);
+		assert_eq!(key(&wildcard, "can", Some(account("can", 501))), Ok(account("can", 501)));
 		assert_eq!(
-			key("Can", Some(account("can", 501))),
-			None,
+			key(&wildcard, "toor", Some(account("toor", 0))),
+			Err(Refusal::NoRule),
+			"a uid-0 alias is root to `*`"
+		);
+		assert_eq!(key(&wildcard, "root", Some(account("root", 0))), Err(Refusal::NoRule));
+		assert_eq!(
+			key(&wildcard, "Can", Some(account("can", 501))),
+			Err(Refusal::Alias(String::from("can"))),
 			"the password database answered another name"
 		);
-		assert_eq!(key("nobody-here", None), None);
+		assert_eq!(key(&wildcard, "nobody-here", None), Err(Refusal::NoAccount));
 		let explicit =
 			Policy::parse("[[allow]]\nidentity = \"SHA256:k\"\nusers = [\"toor\"]\n").expect("parses");
-		assert_eq!(
-			admit_resolved(&explicit, Method::SshKey, "SHA256:k", "toor", Some(account("toor", 0))),
-			Some(account("toor", 0))
-		);
+		assert_eq!(key(&explicit, "toor", Some(account("toor", 0))), Ok(account("toor", 0)));
 	}
 
 	#[test]
@@ -1472,5 +2065,131 @@ mod tests {
 				"the stalled one was closed"
 			);
 		});
+	}
+
+	#[test]
+	fn each_refusal_is_logged_with_its_cause_and_key_but_sounds_the_same_to_the_peer() {
+		use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, rand_core::OsRng};
+		let dir = tempfile::tempdir().expect("tmp");
+		let host = tls::HostKey::load_or_create(dir.path()).expect("host key");
+		let pinned = host.fingerprint().to_owned();
+		let fresh = || PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
+		let (listed, stranger) = (fresh(), fresh());
+		let openssh = |key: &PrivateKey| key.public_key().to_openssh().expect("openssh");
+		let fingerprint = |key: &PrivateKey| auth::fingerprint(key.public_key());
+		let authorized = dir.path().join("authorized_keys");
+		std::fs::write(&authorized, openssh(&listed) + "\n").expect("authorized_keys");
+		let me = Account::current().expect("an account");
+		let rule = |identity: &str| {
+			Policy::parse(&format!(
+				"[[allow]]\nidentity = \"{identity}\"\nusers = [\"{}\"]\n",
+				me.name
+			))
+			.expect("parses")
+		};
+		// A signature by the listed key, but over another transcript.
+		let forged = listed
+			.sign(auth::NAMESPACE, HashAlg::Sha512, b"another connection")
+			.expect("signs")
+			.to_pem(LineEnding::LF)
+			.expect("pem");
+		let cases = [
+			// Not in authorized_keys, though a rule would let it in.
+			(&stranger, rule("*")),
+			// In authorized_keys, but no rule lets it in.
+			(&listed, rule("SHA256:another-key")),
+			// Listed and allowed, but its proof does not verify.
+			(&listed, rule("*")),
+		];
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+			.expect("runtime");
+		let outcomes = runtime.block_on(async {
+			let endpoint = Endpoint::server(
+				tls::server_config(&host, IDLE).expect("config"),
+				SocketAddr::from(([127, 0, 0, 1], 0)),
+			)
+			.expect("bind");
+			let addr = endpoint.local_addr().expect("addr");
+			let client = Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).expect("client");
+			let mut outcomes = Vec::new();
+			for (key, policy) in cases {
+				let server = Server {
+					mode:    Mode::User { account: me.clone(), policy, authorized: authorized.clone() },
+					host:    String::from("test"),
+					limiter: Mutex::new(Limiter::default()),
+					pending: Semaphore::new(1),
+					whois:   Arc::new(Semaphore::new(1)),
+					preauth: PRE_AUTH,
+					live:    Mutex::new(HashMap::new()),
+					next:    AtomicU64::new(0),
+				};
+				let hello = ClientMsg::Hello {
+					version:   proto::VERSION,
+					user:      Some(me.name.clone()),
+					tailscale: false,
+					keys:      vec![openssh(key)],
+					prior:     Vec::new(),
+				};
+				let config = tls::client_config(vec![pinned.clone()], Arc::default(), IDLE)
+					.expect("client config");
+				let serve = async {
+					let incoming = endpoint.accept().await.expect("a connection");
+					preauth(&server, Arriving::Direct(incoming), &mut None).await
+				};
+				let ask = async {
+					let conn = client
+						.connect_with(config, addr, "tern")
+						.expect("connect")
+						.await
+						.expect("handshake");
+					let (mut send, mut recv) = conn.open_bi().await.expect("stream");
+					proto::write_msg(&mut send, &hello).await.expect("hello");
+					let mut challenged = false;
+					loop {
+						match proto::read_server(&mut recv).await.expect("an answer") {
+							ServerMsg::Challenge { .. } => {
+								challenged = true;
+								let proof = ClientMsg::Proof { signature: forged.clone() };
+								proto::write_msg(&mut send, &proof).await.expect("proof");
+							},
+							answer => return (challenged, answer),
+						}
+					}
+				};
+				let (served, heard) = tokio::join!(serve, ask);
+				let Err(Some(denial)) = served else {
+					panic!("not refused with a decision");
+				};
+				outcomes.push((denial, heard));
+			}
+			outcomes
+		});
+		let [(unlisted, first), (unruled, second), (unproven, third)] =
+			<[_; 3]>::try_from(outcomes).expect("three attempts");
+		// The peer hears the same words whatever the cause (only the
+		// challenge, by design, told the last one its key was accepted).
+		let denied = ServerMsg::Denied { reason: String::from(proto::DENIED) };
+		assert_eq!([&first.1, &second.1, &third.1], [&denied, &denied, &denied]);
+		assert_eq!([first.0, second.0, third.0], [false, false, true]);
+		// The log names the key and the check it failed.
+		let check = |key: &PrivateKey, authorized: Authorized, rule: bool| KeyCheck {
+			algorithm:   Some(String::from("ssh-ed25519")),
+			fingerprint: fingerprint(key),
+			verdict:     Verdict::Failed { user: me.name.clone(), authorized, rule },
+		};
+		assert_eq!(unlisted.cause, Cause::NoKey);
+		assert_eq!(unlisted.attempt.keys, [check(&stranger, Authorized::Unlisted(authorized), true)]);
+		assert_eq!(unruled.cause, Cause::NoKey);
+		assert_eq!(unruled.attempt.keys, [check(&listed, Authorized::Listed, false)]);
+		assert!(
+			matches!(&unproven.cause, Cause::Proof { fingerprint: f, .. } if *f == fingerprint(&listed)),
+			"{:?}",
+			unproven.cause
+		);
+		for (denial, key) in [(&unlisted, &stranger), (&unruled, &listed), (&unproven, &listed)] {
+			assert!(denial.to_string().contains(&fingerprint(key)), "{denial}");
+		}
 	}
 }

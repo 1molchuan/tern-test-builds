@@ -22,7 +22,8 @@ const IDENTITIES_ANSWER: u8 = 12;
 const SIGN_REQUEST: u8 = 13;
 /// `SSH2_AGENT_SIGN_RESPONSE`.
 const SIGN_RESPONSE: u8 = 14;
-/// Sign-request flag: RSA keys sign with SHA-512 (what SSHSIG requires).
+/// Sign-request flag (`SSH_AGENT_RSA_SHA2_512`): RSA keys sign with
+/// `rsa-sha2-512` rather than SHA-1 `ssh-rsa`, which SSHSIG does not allow.
 pub(super) const RSA_SHA2_512: u32 = 4;
 /// The largest agent message accepted.
 const MAX_MESSAGE: usize = 256 << 10;
@@ -129,31 +130,19 @@ impl Agent {
 	}
 }
 
-/// Splits an SSH signature blob into its algorithm name and signature
-/// bytes.
-///
-/// # Errors
-/// When the blob is not two SSH strings.
-pub(super) fn split_signature(blob: &[u8]) -> io::Result<(String, Vec<u8>)> {
-	let mut r = Cursor::new(blob);
-	let algorithm = String::from_utf8(r.string()?.to_vec()).map_err(|_| garbage())?;
-	let signature = r.string()?.to_vec();
-	Ok((algorithm, signature))
-}
-
 /// A malformed agent message.
 fn garbage() -> io::Error {
 	io::Error::new(io::ErrorKind::InvalidData, "malformed ssh-agent message")
 }
 
 /// Appends an SSH string (big-endian `u32` length, then the bytes).
-fn put_string(out: &mut Vec<u8>, bytes: &[u8]) {
+pub(super) fn put_string(out: &mut Vec<u8>, bytes: &[u8]) {
 	out.extend_from_slice(&u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_be_bytes());
 	out.extend_from_slice(bytes);
 }
 
-/// Reads SSH-encoded values.
-struct Cursor<'a> {
+/// Reads SSH-encoded values (agent messages, key and signature blobs).
+pub(super) struct Cursor<'a> {
 	/// The message.
 	buf: &'a [u8],
 	/// Read position.
@@ -162,12 +151,12 @@ struct Cursor<'a> {
 
 impl<'a> Cursor<'a> {
 	/// Reads from the start of `buf`.
-	const fn new(buf: &'a [u8]) -> Self {
+	pub(super) const fn new(buf: &'a [u8]) -> Self {
 		Self { buf, at: 0 }
 	}
 
 	/// The next `n` bytes.
-	fn take(&mut self, n: usize) -> io::Result<&'a [u8]> {
+	pub(super) fn take(&mut self, n: usize) -> io::Result<&'a [u8]> {
 		let end = self
 			.at
 			.checked_add(n)
@@ -184,30 +173,13 @@ impl<'a> Cursor<'a> {
 	}
 
 	/// A big-endian `u32`.
-	fn u32(&mut self) -> io::Result<u32> {
+	pub(super) fn u32(&mut self) -> io::Result<u32> {
 		Ok(u32::from_be_bytes(self.take(4)?.try_into().map_err(|_| garbage())?))
 	}
 
 	/// An SSH string.
-	fn string(&mut self) -> io::Result<&'a [u8]> {
+	pub(super) fn string(&mut self) -> io::Result<&'a [u8]> {
 		let len = self.u32()? as usize;
 		self.take(len)
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn signature_blobs_split_into_algorithm_and_bytes() {
-		let mut blob = Vec::new();
-		put_string(&mut blob, b"ssh-ed25519");
-		put_string(&mut blob, &[1, 2, 3]);
-		assert_eq!(
-			split_signature(&blob).expect("splits"),
-			(String::from("ssh-ed25519"), vec![1, 2, 3])
-		);
-		assert!(split_signature(&blob[..blob.len() - 1]).is_err(), "truncated");
 	}
 }

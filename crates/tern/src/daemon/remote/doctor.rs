@@ -1,0 +1,1317 @@
+//! `tern remote doctor`: tests each layer between a client and a host on its
+//! own and prints one line per check — `ok`, `warn`, `FAIL` with the fix, or
+//! `skip` — so "it does not connect" becomes the one layer that fails.
+//!
+//! - `tern remote doctor [user@]HOST` (the client): the host spec and its
+//!   address; the keys this machine would offer (the agent, each key's
+//!   algorithm and fingerprint, unsupported and skipped ones flagged); UDP to
+//!   the host's port; the iroh relay and the host's pkarr record; the host key
+//!   against `known_hosts`; then a real authentication
+//!   ([`client::probe`](super::client::probe)), which names the stage the host
+//!   refused at and the keys offered. A host whose key is not pinned yet gets
+//!   no hello (it would learn the offered keys): pin it first, as on first
+//!   contact.
+//! - `tern remote doctor --host` (on the host; as root for the system service's
+//!   files): the policy the service reads, one key's way through it and
+//!   `authorized_keys` (`--key SHA256:… --user NAME`), the host key and
+//!   endpoint id, the service unit, who holds the UDP port (a stale process by
+//!   pid), the PAM profile, the relay and this host's own pkarr record.
+//!
+//! The checks run one after another with short timeouts; the exit status is
+//! nonzero when any fails.
+
+use std::{
+	fmt,
+	net::{SocketAddr, ToSocketAddrs as _},
+	process::ExitCode,
+	sync::Arc,
+	time::Duration,
+};
+
+use parking_lot::Mutex;
+
+use super::{
+	ConnectError, DenialStage, HostSpec, Options, agent,
+	auth::{self, KeySource},
+	client,
+	known::KnownHosts,
+	overlay::{self, Infra},
+	spec, ssh_config, tls,
+};
+
+/// How long UDP gets to answer.
+const UDP_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the relay and pkarr server each get.
+const IROH_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the authentication probe gets.
+const AUTH_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// How a check came out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+	/// Fine.
+	Ok,
+	/// Worth knowing, not in the way.
+	Warn,
+	/// In the way: the exit status says so.
+	Fail,
+	/// Not run (nothing to check, or an earlier failure decides it).
+	Skip,
+}
+
+/// One check's outcome: one line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Check {
+	/// How it came out.
+	status: Status,
+	/// What was checked.
+	name:   &'static str,
+	/// What was found.
+	detail: String,
+	/// What to do about it.
+	fix:    Option<String>,
+}
+
+impl Check {
+	/// A check that passed.
+	fn ok(name: &'static str, detail: impl Into<String>) -> Self {
+		Self { status: Status::Ok, name, detail: detail.into(), fix: None }
+	}
+
+	/// A finding that does not fail the run.
+	fn warn(name: &'static str, detail: impl Into<String>) -> Self {
+		Self { status: Status::Warn, name, detail: detail.into(), fix: None }
+	}
+
+	/// A check that failed.
+	fn fail(name: &'static str, detail: impl Into<String>) -> Self {
+		Self { status: Status::Fail, name, detail: detail.into(), fix: None }
+	}
+
+	/// A check not run.
+	fn skip(name: &'static str, detail: impl Into<String>) -> Self {
+		Self { status: Status::Skip, name, detail: detail.into(), fix: None }
+	}
+
+	/// With what to do about it.
+	fn fix(mut self, fix: impl Into<String>) -> Self {
+		self.fix = Some(fix.into());
+		self
+	}
+}
+
+impl fmt::Display for Check {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let status = match self.status {
+			Status::Ok => "ok  ",
+			Status::Warn => "warn",
+			Status::Fail => "FAIL",
+			Status::Skip => "skip",
+		};
+		write!(f, "{status} {:<12} {}", self.name, self.detail)?;
+		match &self.fix {
+			Some(fix) => write!(f, " — fix: {fix}"),
+			None => Ok(()),
+		}
+	}
+}
+
+/// The checks so far, each printed as it comes (some wait on timeouts).
+#[derive(Default)]
+struct Report {
+	/// Every check, in order.
+	checks: Vec<Check>,
+	/// Whether to print each one.
+	echo:   bool,
+}
+
+impl Report {
+	/// A report printing to standard output.
+	const fn printing() -> Self {
+		Self { checks: Vec::new(), echo: true }
+	}
+
+	/// Records (and prints) `check`; its status.
+	fn add(&mut self, check: Check) -> Status {
+		if self.echo {
+			println!("{check}");
+		}
+		let status = check.status;
+		self.checks.push(check);
+		status
+	}
+
+	/// Whether no check failed.
+	fn passed(&self) -> bool {
+		self.checks.iter().all(|c| c.status != Status::Fail)
+	}
+
+	/// The exit status: failure when any check failed.
+	fn exit(&self) -> ExitCode {
+		if self.passed() {
+			ExitCode::SUCCESS
+		} else {
+			ExitCode::FAILURE
+		}
+	}
+}
+
+/// The usage line.
+const USAGE: &str = "usage: tern remote doctor [user@]HOST\n       tern remote doctor --host \
+                     [--mode system|user] [--state-dir DIR] [--access FILE] [--authorized-keys \
+                     FILE] [--port PORT] [--key SHA256:…] [--user NAME]";
+
+/// `tern remote doctor …`.
+pub(super) fn main(args: &[String]) -> ExitCode {
+	let _span = tracing::debug_span!("remote_doctor").entered();
+	match args {
+		[flag, rest @ ..] if flag == "--host" => {
+			#[cfg(unix)]
+			{
+				host::main(rest)
+			}
+			#[cfg(not(unix))]
+			{
+				let _ = rest;
+				eprintln!("tern remote doctor: the service runs on macOS and Linux only");
+				ExitCode::from(2)
+			}
+		},
+		[target] if !target.starts_with('-') => client_main(target),
+		_ => {
+			eprintln!("{USAGE}");
+			ExitCode::from(2)
+		},
+	}
+}
+
+/// `tern remote doctor [user@]HOST`.
+fn client_main(target: &str) -> ExitCode {
+	let mut report = Report::printing();
+	let Some((spec, addr)) = resolve(target, &mut report) else {
+		return report.exit();
+	};
+	let runtime = match tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()
+	{
+		Ok(runtime) => runtime,
+		Err(error) => {
+			eprintln!("tern remote doctor: {error}");
+			return ExitCode::FAILURE;
+		},
+	};
+	identities(&spec, &mut report);
+	let known = KnownHosts::at(Options::default().known_hosts);
+	let over_iroh = spec.endpoint_id();
+	// What the host presents: over iroh the endpoint id is the key.
+	let seen = match (over_iroh, addr) {
+		(Some(id), _) => {
+			report.add(Check::skip("udp", "reached by endpoint id: over iroh, not UDP"));
+			Some(tls::endpoint_fingerprint(&id))
+		},
+		(None, Some(addr)) => {
+			let trusted = known
+				.pinned(&spec.authority())
+				.into_iter()
+				.chain(
+					known
+						.entries()
+						.iter()
+						.filter_map(|(authority, _)| spec::endpoint_id(authority))
+						.map(|id| tls::endpoint_fingerprint(&id)),
+				)
+				.collect();
+			let answer = runtime.block_on(udp(addr, trusted));
+			let id = known_id(&known, &spec, answer.as_ref().ok().map(String::as_str));
+			report.add(udp_check(&spec, addr, &answer, id.as_deref()));
+			answer.ok()
+		},
+		(None, None) => {
+			report.add(Check::skip("udp", "no address to try"));
+			None
+		},
+	};
+	let id = match over_iroh {
+		Some(_) => Some(spec.host.clone()),
+		None => known_id(&known, &spec, seen.as_deref()),
+	};
+	iroh_checks(&runtime, id.as_deref(), over_iroh.is_some(), &mut report);
+	let trusted = report.add(host_key_check(&spec, &known, seen.as_deref())) == Status::Ok;
+	report.add(if trusted {
+		auth_check(&spec)
+	} else {
+		Check::skip("auth", "not tried: the host key must be pinned (or vouched for) first")
+	});
+	report.exit()
+}
+
+/// The host spec `target` names — a saved host's display name, else
+/// `[user@]host[:port]` or `[user@]<endpoint id>` — and, reached directly,
+/// its first address.
+fn resolve(target: &str, report: &mut Report) -> Option<(HostSpec, Option<SocketAddr>)> {
+	let saved = spec::hosts().into_iter().find(|h| {
+		h.name
+			.as_deref()
+			.is_some_and(|n| n.eq_ignore_ascii_case(target))
+	});
+	let (spec, via) = match saved {
+		Some(saved) => (saved.spec, format!(" (saved host {target:?})")),
+		None => match target.parse::<HostSpec>() {
+			Ok(spec) => (spec, String::new()),
+			Err(error) => {
+				report.add(
+					Check::fail("spec", format!("{target:?}: {error}"))
+						.fix("name it [user@]host[:port] or [user@]<endpoint id>"),
+				);
+				return None;
+			},
+		},
+	};
+	if spec.endpoint_id().is_some() {
+		report.add(Check::ok("spec", format!("{spec}{via}: endpoint id, reached over iroh")));
+		return Some((spec, None));
+	}
+	let first = (spec.host.as_str(), spec.port)
+		.to_socket_addrs()
+		.map_err(|e| e.to_string())
+		.and_then(|mut addrs| addrs.next().ok_or_else(|| String::from("no address")));
+	match first {
+		Ok(addr) => {
+			report.add(Check::ok("spec", format!("{spec}{via} is {addr}, reached over UDP")));
+			Some((spec, Some(addr)))
+		},
+		Err(why) => {
+			report.add(unresolved(&spec, &why));
+			Some((spec, None))
+		},
+	}
+}
+
+/// A host name that resolves to nothing.
+fn unresolved(spec: &HostSpec, why: &str) -> Check {
+	Check::fail("spec", format!("cannot resolve {}: {why}", spec.host)).fix(
+		"Tern looks names up in DNS, not in ~/.ssh/config (HostName, ProxyCommand); use the \
+		 address, or reach a host behind a jump host by its endpoint id (`tern remote host-key` on \
+		 it prints it)",
+	)
+}
+
+/// The keys this machine offers `spec`'s host, as connecting gathers them.
+fn identities(spec: &HostSpec, report: &mut Report) {
+	let ssh = ssh_config::lookup(&spec.host, spec.user.as_deref());
+	let socket = agent::socket(&ssh);
+	report.add(match &socket {
+		None => Check::warn("agent", "no ssh-agent (SSH_AUTH_SOCK unset, or IdentityAgent none)"),
+		Some(path) => match agent::Agent::connect(path).and_then(|mut a| a.identities()) {
+			Ok(keys) => Check::ok("agent", format!("{} answers, {} keys", path.display(), keys.len())),
+			Err(error) => Check::warn("agent", format!("{}: {error}", path.display())).fix(
+				"the socket is stale (in tmux after reattaching: `eval \"$(tmux show-environment -s \
+				 SSH_AUTH_SOCK)\"`) or the agent is not running",
+			),
+		},
+	});
+	let (credentials, skipped) =
+		match auth::inventory(&KeySource::Auto, socket.as_deref(), &ssh.identity_files) {
+			Ok(found) => found,
+			Err(error) => {
+				report.add(Check::fail("keys", error.to_string()));
+				return;
+			},
+		};
+	for credential in &credentials {
+		let key = credential.public();
+		let comment = match key.comment() {
+			"" => String::new(),
+			comment => format!(" {comment}"),
+		};
+		report
+			.add(Check::ok("key", format!("{} {}{comment}", key.algorithm(), auth::fingerprint(key))));
+	}
+	// The agent itself, unreachable, has its line above.
+	for skipped in skipped.iter().filter(|s| s.key != "ssh-agent") {
+		report.add(
+			Check::warn("key", format!("{} not offered: {}", skipped.key, skipped.reason)).fix(
+				"use an ed25519, ecdsa or rsa (2048 bits or more) key; encrypted ones via ssh-agent",
+			),
+		);
+	}
+	if credentials.is_empty() {
+		report.add(Check::fail("keys", "nothing to log in with").fix(
+			"`ssh-add` your key, or name it with IdentityFile in ~/.ssh/config (Tern reads \
+			 unencrypted key files only; encrypted ones go in the agent)",
+		));
+	}
+}
+
+/// Asks `addr` for a QUIC handshake: the key it presents (its fingerprint)
+/// proves UDP gets there and back. Nothing past the TLS handshake is sent;
+/// a key in `trusted` (pinned, or vouched for) completes it, so the
+/// connection closes as any other does, and any other key aborts it.
+async fn udp(addr: SocketAddr, trusted: Vec<String>) -> Result<String, String> {
+	let local = if addr.is_ipv6() {
+		SocketAddr::from(([0u16; 8], 0))
+	} else {
+		SocketAddr::from(([0u8; 4], 0))
+	};
+	let endpoint = noq::Endpoint::client(local).map_err(|e| e.to_string())?;
+	let seen = Arc::new(Mutex::new(None));
+	let config =
+		tls::client_config(trusted, Arc::clone(&seen), UDP_TIMEOUT).map_err(|e| e.to_string())?;
+	let connecting = endpoint
+		.connect_with(config, addr, "tern")
+		.map_err(|e| e.to_string())?;
+	let outcome = tokio::time::timeout(UDP_TIMEOUT, connecting).await;
+	if let Ok(Ok(conn)) = &outcome {
+		conn.close(0u32.into(), b"doctor");
+	}
+	let _ = tokio::time::timeout(Duration::from_secs(1), endpoint.wait_idle()).await;
+	let presented = seen.lock().take();
+	match (presented, outcome) {
+		(Some(fingerprint), _) => Ok(fingerprint),
+		(None, Err(_)) => Err(String::from("timeout")),
+		(None, Ok(Err(error))) => Err(error.to_string()),
+		(None, Ok(Ok(_))) => Err(String::from("the host presented no key")),
+	}
+}
+
+/// The UDP check's line: `answer` is [`udp`]'s; `id` the host's endpoint
+/// id if known.
+fn udp_check(
+	spec: &HostSpec,
+	addr: SocketAddr,
+	answer: &Result<String, String>,
+	id: Option<&str>,
+) -> Check {
+	let port = addr.port();
+	let instead = match id {
+		Some(id) => format!(
+			"reach it by endpoint id over iroh instead: tern remote doctor {}{id}",
+			spec
+				.user
+				.as_deref()
+				.map_or_else(String::new, |u| format!("{u}@"))
+		),
+		None => String::from(
+			"reach it by endpoint id over iroh instead (`tern remote host-key` on the host prints it)",
+		),
+	};
+	match answer {
+		Ok(_) => Check::ok("udp", format!("{addr} answers over UDP {port} (QUIC)")),
+		Err(why) if why == "timeout" => Check::fail(
+			"udp",
+			format!(
+				"no answer over UDP {port} from {addr} in {}s: firewall/NAT, or the service is not \
+				 running",
+				UDP_TIMEOUT.as_secs()
+			),
+		)
+		.fix(format!("{instead}, or let UDP {port} through to it")),
+		Err(why) => Check::fail("udp", format!("UDP {port} to {addr}: {why}")).fix(instead),
+	}
+}
+
+/// The endpoint id `known_hosts` vouches for `spec`'s host with: the
+/// pinned endpoint id whose key is the one pinned for (or, unpinned,
+/// presented by) the host.
+fn known_id(known: &KnownHosts, spec: &HostSpec, seen: Option<&str>) -> Option<String> {
+	let key = known
+		.pinned(&spec.authority())
+		.or_else(|| seen.map(str::to_owned))?;
+	known.entries().into_iter().find_map(|(authority, _)| {
+		let id = spec::endpoint_id(&authority)?;
+		(tls::endpoint_fingerprint(&id) == key).then_some(authority)
+	})
+}
+
+/// The relay, and the pkarr record of endpoint id `id` (when known).
+/// Failures fail the run when the host is reached over iroh (`needed`).
+fn iroh_checks(
+	runtime: &tokio::runtime::Runtime,
+	id: Option<&str>,
+	needed: bool,
+	report: &mut Report,
+) {
+	let infra = Infra::stencil();
+	let bad = |name, detail: String| {
+		if needed {
+			Check::fail(name, detail)
+		} else {
+			Check::warn(name, detail)
+		}
+	};
+	let relay = runtime.block_on(overlay::probe_relay(&infra, IROH_TIMEOUT));
+	report.add(match relay {
+		Ok(()) => Check::ok("relay", format!("{} reachable over HTTPS", overlay::RELAY)),
+		Err(why) => bad("relay", format!("{}: {why}", overlay::RELAY))
+			.fix("let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY to the proxy that does)"),
+	});
+	let Some(id) = id else {
+		report.add(Check::skip(
+			"pkarr",
+			"no endpoint id known for this host (connect once by endpoint id to pin it)",
+		));
+		return;
+	};
+	report.add(match runtime.block_on(resolve_id(&infra, id)) {
+		Ok(Some(at)) => Check::ok("pkarr", format!("endpoint id {id} is published: {at}")),
+		Ok(None) => bad("pkarr", format!("no record for endpoint id {id}")).fix(
+			"the host's service is not running with iroh, or its publishing fails (its log says \
+			 \"cannot publish this host to pkarr\"): run `tern remote doctor --host` there",
+		),
+		Err(why) => bad("pkarr", format!("{}: {why}", overlay::PKARR))
+			.fix("let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY)"),
+	});
+}
+
+/// Where the pkarr server of `infra` says endpoint id `id` is: its relay,
+/// else its direct addresses (`None`: no record).
+async fn resolve_id(infra: &Infra, id: &str) -> Result<Option<String>, String> {
+	let id: iroh::EndpointId = id.parse().map_err(|e| format!("{e}"))?;
+	let pkarr = infra
+		.pkarr
+		.as_ref()
+		.ok_or_else(|| String::from("no pkarr server"))?;
+	tokio::time::timeout(IROH_TIMEOUT, overlay::resolve(pkarr, id))
+		.await
+		.map_err(|_| String::from("timeout"))?
+}
+
+/// The host key check: what the host presented (`seen`) against the pin.
+/// [`Status::Ok`] when connecting would trust it without asking.
+fn host_key_check(spec: &HostSpec, known: &KnownHosts, seen: Option<&str>) -> Check {
+	let authority = spec.authority();
+	let Some(seen) = seen else {
+		return Check::skip("host key", "the host did not answer");
+	};
+	match known.pinned(&authority) {
+		Some(pinned) if pinned == seen => {
+			Check::ok("host key", format!("{seen} is the one pinned in {}", known.path().display()))
+		},
+		Some(pinned) => Check::fail(
+			"host key",
+			format!("the host presented {seen}, but {pinned} is pinned: someone may be in between"),
+		)
+		.fix(format!(
+			"if the host's key was replaced on purpose (rebuilt, or its state did not survive a \
+			 reboot), pin the new one: tern remote trust {authority} {seen}"
+		)),
+		None if spec.endpoint_id().is_some() => {
+			Check::ok("host key", format!("{seen}: the endpoint id is the key"))
+		},
+		None => match known_id(known, spec, Some(seen)) {
+			Some(id) => {
+				Check::ok("host key", format!("{seen}, vouched for by pinned endpoint id {id}"))
+			},
+			None => Check::warn("host key", format!("{seen} is not pinned yet")).fix(format!(
+				"compare it with `tern remote host-key` on the host, then: tern remote trust \
+				 {authority} {seen}"
+			)),
+		},
+	}
+}
+
+/// Authenticates for real and says how it went.
+fn auth_check(spec: &HostSpec) -> Check {
+	let options = Options { timeout: AUTH_TIMEOUT, ..Options::default() };
+	let error = match client::probe(spec, &options) {
+		Ok(identity) => return Check::ok("auth", format!("accepted: {}", identity.acting())),
+		Err(error) => error,
+	};
+	match &error {
+		// The denial says what to do (the host command to run, its log).
+		ConnectError::Denied(denial) => {
+			let (stage, fix) = match &denial.stage {
+				DenialStage::Hello => {
+					("refused at hello (no offered key both listed and allowed)", None)
+				},
+				DenialStage::Proof { .. } => (
+					"refused the proof",
+					Some(String::from(
+						"an agent that declined to sign (a confirmation, a hardware key) shows here too",
+					)),
+				),
+				DenialStage::Session { user } => (
+					"refused at login",
+					Some(format!(
+						"on the host, `sudo tern remote doctor --host{}` checks the PAM profile and the \
+						 service",
+						user
+							.as_deref()
+							.map_or_else(String::new, |u| format!(" --user {u}"))
+					)),
+				),
+			};
+			let check = Check::fail("auth", format!("{stage}: {denial}"));
+			match fix {
+				Some(fix) => check.fix(fix),
+				None => check,
+			}
+		},
+		ConnectError::NoCredentials(_) => {
+			Check::fail("auth", error.to_string()).fix("`ssh-add` a key the host authorizes")
+		},
+		_ => Check::fail("auth", error.to_string()).fix("see the failing checks above"),
+	}
+}
+
+/// `tern remote doctor --host`: the service's side.
+#[cfg(unix)]
+mod host {
+	use std::{
+		path::{Path, PathBuf},
+		process::{Command, ExitCode, Stdio},
+	};
+
+	use super::{Check, IROH_TIMEOUT, Infra, Report, overlay};
+	use crate::{
+		daemon::{
+			identity::Method,
+			remote::{
+				DEFAULT_PORT, auth,
+				install::{self, LAUNCHD_LABEL, SYSTEMD_UNIT},
+				policy::{self, Policy},
+				serve::{self, Authorized, Refusal, Verdict},
+				tls,
+			},
+		},
+		login_env::Account,
+	};
+
+	/// Parsed `--host` arguments.
+	#[derive(Debug, Default)]
+	struct Args {
+		/// `--mode user` (`Some(true)`) or `--mode system`; else guessed.
+		user:            Option<bool>,
+		/// `--state-dir`.
+		state_dir:       Option<PathBuf>,
+		/// `--access`.
+		access:          Option<PathBuf>,
+		/// `--key`: a fingerprint or public key.
+		key:             Option<String>,
+		/// `--user`: the account to act as.
+		target:          Option<String>,
+		/// `--authorized-keys` (the user service's, as it was given).
+		authorized_keys: Option<PathBuf>,
+		/// `--port`: the service's UDP port.
+		port:            Option<u16>,
+	}
+
+	/// Parses the arguments.
+	fn parse(args: &[String]) -> Result<Args, String> {
+		let mut out = Args::default();
+		let mut it = args.iter();
+		while let Some(arg) = it.next() {
+			let mut value = || {
+				it.next()
+					.cloned()
+					.ok_or_else(|| format!("{arg} needs a value"))
+			};
+			match arg.as_str() {
+				"--mode" => {
+					out.user = Some(match value()?.as_str() {
+						"user" => true,
+						"system" => false,
+						other => return Err(format!("--mode: {other:?} is neither system nor user")),
+					});
+				},
+				"--state-dir" => out.state_dir = Some(PathBuf::from(value()?)),
+				"--access" => out.access = Some(PathBuf::from(value()?)),
+				"--key" => out.key = Some(value()?),
+				"--user" => out.target = Some(value()?),
+				"--authorized-keys" => out.authorized_keys = Some(PathBuf::from(value()?)),
+				"--port" => out.port = Some(value()?.parse().map_err(|e| format!("--port: {e}"))?),
+				other => return Err(format!("unknown argument {other}")),
+			}
+		}
+		if out.authorized_keys.is_some() && out.user == Some(false) {
+			return Err(String::from(
+				"--authorized-keys is for the user service; the system service reads each user's own",
+			));
+		}
+		Ok(out)
+	}
+
+	/// Where the service's files are, by mode.
+	struct Layout {
+		/// The `--user` service (else the system one).
+		user:       bool,
+		/// The user running this.
+		me:         Account,
+		/// The host key's directory.
+		state:      Option<PathBuf>,
+		/// The user service's `authorized_keys`.
+		authorized: PathBuf,
+	}
+
+	/// `tern remote doctor --host …`.
+	pub(super) fn main(args: &[String]) -> ExitCode {
+		let args = match parse(args) {
+			Ok(args) => args,
+			Err(error) => {
+				eprintln!("tern remote doctor: {error}\n{}", super::USAGE);
+				return ExitCode::from(2);
+			},
+		};
+		let Some(me) = Account::current() else {
+			eprintln!("tern remote doctor: this user has no password database entry");
+			return ExitCode::FAILURE;
+		};
+		// SAFETY: geteuid has no preconditions.
+		let root = unsafe { libc::geteuid() } == 0;
+		let user = args.user.unwrap_or_else(|| {
+			args.authorized_keys.is_some() || (!root && !unit_path(false, &me.home).exists())
+		});
+		let state = args
+			.state_dir
+			.clone()
+			.or_else(|| install::installed_state_dir(user));
+		let authorized = args
+			.authorized_keys
+			.clone()
+			.unwrap_or_else(|| me.home.join(".ssh/authorized_keys"));
+		let layout = Layout { user, state: serve::state_dir(user, state.as_deref()), me, authorized };
+		let mut report = Report::printing();
+		report.add(mode_check(&layout, root));
+		let access = if user {
+			args.access.clone()
+		} else {
+			Some(args.access.clone().unwrap_or_else(|| {
+				layout
+					.state
+					.clone()
+					.unwrap_or_default()
+					.join(policy::FILE_NAME)
+			}))
+		};
+		if let (false, Some(state), Some(access)) = (user, &layout.state, &access) {
+			report.add(state_check(state, access));
+		}
+		let (check, policy) = policy_check(access.as_deref(), &layout.me.name);
+		report.add(check);
+		if let Some(policy) = &policy {
+			report.add(key_check(policy, &layout, args.key.as_deref(), args.target.as_deref()));
+		}
+		let id = if let Some(dir) = &layout.state {
+			let (check, id) = host_key_check(dir);
+			report.add(check);
+			id
+		} else {
+			report.add(Check::fail("host key", "no state directory (no config directory)"));
+			None
+		};
+		let service = service_state(user, &layout.me);
+		report.add(service_check(&service, user));
+		report.add(port_check(args.port.unwrap_or(DEFAULT_PORT), &service, user));
+		if !user {
+			report.add(pam_check());
+		}
+		host_iroh(id.as_deref(), &mut report);
+		report.exit()
+	}
+
+	/// Which service is checked.
+	fn mode_check(layout: &Layout, root: bool) -> Check {
+		if layout.user {
+			let check = Check::ok(
+				"mode",
+				format!("the user service (`tern remote serve --user`) of {}", layout.me.name),
+			);
+			return match crate::daemon::remote::ensure_sharing_on() {
+				Ok(()) => check,
+				Err(why) => {
+					Check::fail("mode", format!("the user service of {}: {why}", layout.me.name))
+						.fix("turn on Settings › Hosts › Share sessions")
+				},
+			};
+		}
+		if root {
+			Check::ok("mode", "the system service (logins through PAM)")
+		} else {
+			Check::warn("mode", "the system service, checked without root: some files are unreadable")
+				.fix("run it as root: sudo tern remote doctor --host")
+		}
+	}
+
+	/// Whether the system service accepts its state directory `dir` and
+	/// policy `access`: root alone may change them.
+	fn state_check(dir: &Path, access: &Path) -> Check {
+		match serve::root_only(dir).and_then(|()| serve::root_only(access)) {
+			Ok(()) => Check::ok("state", format!("{} (only root can change it)", dir.display())),
+			Err(why) => Check::fail("state", format!("the service refuses to start: {why}")).fix(
+				"chown root and chmod go-w it and every directory above it (or pick another \
+				 --state-dir)",
+			),
+		}
+	}
+
+	/// The policy the service reads (`path`; none: user mode's own-keys
+	/// policy for `me`), and whether it lets anyone in.
+	fn policy_check(path: Option<&Path>, me: &str) -> (Check, Option<Policy>) {
+		let Some(path) = path else {
+			let policy = Policy::own_keys(me);
+			let check = if policy.is_empty() {
+				Check::fail("policy", policy.describe())
+					.fix("serve root with an access policy naming it (--access FILE)")
+			} else {
+				Check::ok("policy", policy.describe())
+			};
+			return (check, Some(policy));
+		};
+		let policy = match Policy::load(path) {
+			Ok(policy) => policy,
+			Err(error) => {
+				let fix = if error.contains("ermission denied") {
+					"run it as root: sudo tern remote doctor --host"
+				} else {
+					"fix the file: the service will not start (or denies everyone) while it does not \
+					 parse"
+				};
+				return (Check::fail("policy", error).fix(fix), None);
+			},
+		};
+		let check = if policy.is_empty() {
+			Check::fail("policy", policy.describe()).fix(format!(
+				"add an [[allow]] rule to {}, e.g. method = \"ssh-key\", identity = \"*\", users = \
+				 [\"{me}\"] (any key in that user's authorized_keys), or identity = \"SHA256:…\" for \
+				 one key",
+				path.display()
+			))
+		} else {
+			Check::ok("policy", policy.describe())
+		};
+		(check, Some(policy))
+	}
+
+	/// Whether `key` (a fingerprint or public key) may act as `target` (the
+	/// policy's default for it when `None`).
+	fn key_check(
+		policy: &Policy,
+		layout: &Layout,
+		key: Option<&str>,
+		target: Option<&str>,
+	) -> Check {
+		let Some(key) = key else {
+			return Check::skip("key", "pass --key SHA256:… [--user NAME] to follow one key through");
+		};
+		if layout.user {
+			return user_key_check(policy, &layout.me, &layout.authorized, key, target);
+		}
+		let Some(check) = serve::check_keys(policy, target, &[key.to_owned()])
+			.into_iter()
+			.next()
+		else {
+			return Check::fail("key", format!("{key}: not a key or fingerprint"));
+		};
+		let line = check.to_string();
+		let rule = |user: &str| {
+			format!(
+				"add an [[allow]] rule with identity = \"{}\" (or \"*\" for any listed key, never \
+				 root) and users = [\"{user}\"]",
+				check.fingerprint
+			)
+		};
+		match &check.verdict {
+			Verdict::Passed { .. } => Check::ok("key", line),
+			Verdict::Refused { user, refusal: Refusal::NoRule } => {
+				Check::fail("key", line).fix(rule(user))
+			},
+			Verdict::Refused { .. } => {
+				Check::fail("key", line).fix("name an existing account, spelled as the system does")
+			},
+			Verdict::Failed { user, authorized, rule: allowed } => {
+				let listing = match authorized {
+					Authorized::Listed => None,
+					Authorized::Unlisted(path) => {
+						Some(format!("append the key's public half to {}", path.display()))
+					},
+					Authorized::Unreadable(_) => Some(format!(
+						"make ~{user}, ~{user}/.ssh and authorized_keys owned by {user} (or root) and \
+						 writable by nobody else (chmod go-w)"
+					)),
+				};
+				let fix = match (listing, allowed) {
+					(Some(listing), true) => listing,
+					(Some(listing), false) => format!("{listing}, and {}", rule(user)),
+					(None, _) => rule(user),
+				};
+				Check::fail("key", line).fix(fix)
+			},
+			Verdict::NoUser => Check::fail("key", line)
+				.fix("name the user with --user, or name one in the key's [[allow]] rule"),
+			Verdict::Unreadable => {
+				Check::fail("key", line).fix("pass a SHA256:… fingerprint or an OpenSSH public key")
+			},
+		}
+	}
+
+	/// [`key_check`] for the user service: it serves `me` only.
+	fn user_key_check(
+		policy: &Policy,
+		me: &Account,
+		authorized: &Path,
+		key: &str,
+		target: Option<&str>,
+	) -> Check {
+		if target.is_some_and(|t| t != me.name) {
+			return Check::fail("key", format!("the user service serves {} only", me.name))
+				.fix("connect as that user, or use the system service");
+		}
+		let fingerprint = ssh_key::PublicKey::from_openssh(key)
+			.map_or_else(|_| key.to_owned(), |k| auth::fingerprint(&k));
+		let listed = auth::authorized_keys(authorized)
+			.iter()
+			.any(|k| auth::fingerprint(k) == fingerprint);
+		if !policy.allows(Method::SshKey, &fingerprint, &me.name, me.uid) {
+			return Check::fail("key", format!("no rule lets {fingerprint} act as {}", me.name))
+				.fix(format!("an [[allow]] rule for {fingerprint} and user {}", me.name));
+		}
+		if listed {
+			Check::ok("key", format!("{fingerprint} may act as {}", me.name))
+		} else {
+			Check::fail("key", format!("{fingerprint} is not in {}", authorized.display()))
+				.fix(format!("append its public key to {}", authorized.display()))
+		}
+	}
+
+	/// The host key in `dir`, without making one; its endpoint id.
+	fn host_key_check(dir: &Path) -> (Check, Option<String>) {
+		let key = dir.join("host_key");
+		let cert = dir.join("host_cert.der");
+		match (std::fs::File::open(&key), cert.exists()) {
+			(Ok(_), true) => {},
+			(Ok(_), false) => {
+				return (
+					Check::fail("host key", format!("{} is missing", cert.display()))
+						.fix("restart the service: it rewrites the certificate over the same key"),
+					None,
+				);
+			},
+			(Err(error), _) if error.kind() == std::io::ErrorKind::NotFound => {
+				return (
+					Check::fail("host key", format!("no host key in {}", dir.display())).fix(
+						"start the service once to make one; if there was one, this directory did not \
+						 survive (keep it on a disk that does, --state-dir) and clients will see a \
+						 changed key",
+					),
+					None,
+				);
+			},
+			(Err(error), _) => {
+				return (
+					Check::fail("host key", format!("{}: {error}", key.display()))
+						.fix("run it as root: sudo tern remote doctor --host"),
+					None,
+				);
+			},
+		}
+		match tls::HostKey::load_or_create(dir) {
+			Ok(host) => {
+				let id = host.secret_key().public().to_string();
+				(
+					Check::ok(
+						"host key",
+						format!("{}, endpoint id {id} (in {})", host.fingerprint(), dir.display()),
+					),
+					Some(id),
+				)
+			},
+			Err(error) => (Check::fail("host key", format!("{}: {error}", dir.display())), None),
+		}
+	}
+
+	/// The installed service's unit (systemd) or property list (launchd).
+	fn unit_path(user: bool, home: &Path) -> PathBuf {
+		if user {
+			install::user_service_path(home)
+		} else if cfg!(target_os = "macos") {
+			Path::new("/").join(install::LAUNCHD_PLIST_PATH)
+		} else {
+			Path::new("/").join(install::SYSTEMD_UNIT_PATH)
+		}
+	}
+
+	/// What the service manager says about the service.
+	#[derive(Debug, Default)]
+	struct Service {
+		/// Its unit or property list, if installed.
+		unit:   Option<PathBuf>,
+		/// Its state as the manager names it (`active`, `running`, …).
+		state:  Option<String>,
+		/// Whether it runs.
+		active: bool,
+		/// Its main process.
+		pid:    Option<u32>,
+	}
+
+	/// Asks the service manager about the service.
+	fn service_state(user: bool, me: &Account) -> Service {
+		let unit = unit_path(user, &me.home);
+		let mut service = Service { unit: unit.exists().then_some(unit), ..Service::default() };
+		if service.unit.is_none() {
+			return service;
+		}
+		let (mut command, state_key, pid_key, separator) = if cfg!(target_os = "macos") {
+			let domain = if user {
+				format!("gui/{}", me.uid)
+			} else {
+				String::from("system")
+			};
+			let mut command = Command::new("/bin/launchctl");
+			command
+				.arg("print")
+				.arg(format!("{domain}/{LAUNCHD_LABEL}"));
+			(command, "state", "pid", " = ")
+		} else {
+			let mut command = Command::new("systemctl");
+			if user {
+				command.arg("--user");
+			}
+			command
+				.args(["show", "-p", "ActiveState", "-p", "MainPID"])
+				.arg(SYSTEMD_UNIT);
+			(command, "ActiveState", "MainPID", "=")
+		};
+		let Ok(output) = command.stdin(Stdio::null()).stderr(Stdio::null()).output() else {
+			return service;
+		};
+		for line in String::from_utf8_lossy(&output.stdout).lines() {
+			let Some((key, value)) = line.trim().split_once(separator) else {
+				continue;
+			};
+			if key == state_key && service.state.is_none() {
+				service.active = matches!(value, "active" | "running");
+				service.state = Some(value.to_owned());
+			} else if key == pid_key && service.pid.is_none() {
+				service.pid = value.parse().ok().filter(|&pid| pid != 0);
+			}
+		}
+		service
+	}
+
+	/// Whether the service is installed and running.
+	fn service_check(service: &Service, user: bool) -> Check {
+		let Some(unit) = &service.unit else {
+			return if user {
+				Check::skip(
+					"service",
+					"no user service installed (fine when you run `tern remote serve --user` yourself)",
+				)
+			} else {
+				Check::fail("service", "not installed").fix("sudo tern remote install")
+			};
+		};
+		if service.active {
+			let pid = service
+				.pid
+				.map_or_else(String::new, |pid| format!(", pid {pid}"));
+			return Check::ok("service", format!("running ({}{pid})", unit.display()));
+		}
+		let state = service
+			.state
+			.as_deref()
+			.unwrap_or("unknown to the service manager");
+		let fix = match (cfg!(target_os = "macos"), user) {
+			(true, false) => format!(
+				"sudo launchctl bootstrap system {}; its log: /var/log/tern-remote.log or `log show \
+				 --predicate 'process == \"tern\"' --last 10m`",
+				unit.display()
+			),
+			(true, true) => format!("launchctl bootstrap gui/$(id -u) {}", unit.display()),
+			(false, false) => format!(
+				"sudo systemctl enable --now {SYSTEMD_UNIT}; why it stopped: sudo journalctl -u \
+				 {SYSTEMD_UNIT} -n 50"
+			),
+			(false, true) => format!(
+				"systemctl --user enable --now {SYSTEMD_UNIT}; why it stopped: journalctl --user -u \
+				 {SYSTEMD_UNIT} -n 50"
+			),
+		};
+		Check::fail("service", format!("installed ({}) but {state}", unit.display())).fix(fix)
+	}
+
+	/// Who holds UDP `port`, against what the service manager says.
+	fn port_check(port: u16, service: &Service, user: bool) -> Check {
+		let in_use = [
+			std::net::SocketAddr::from(([0u16; 8], port)),
+			std::net::SocketAddr::from(([0u8; 4], port)),
+		]
+		.into_iter()
+		.any(|addr| {
+			std::net::UdpSocket::bind(addr).is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+		});
+		if !in_use {
+			let check = Check::fail("udp", format!("nothing listens on UDP {port}"));
+			return if service.active {
+				check.fix("the service runs but did not bind it: see its log (--listen elsewhere?)")
+			} else {
+				check.fix("start the service (see above)")
+			};
+		}
+		let holders = holders(port);
+		let named = |holders: &[(u32, String)]| {
+			holders
+				.iter()
+				.map(|(pid, command)| format!("pid {pid} ({command})"))
+				.collect::<Vec<_>>()
+				.join(", ")
+		};
+		match (service.active, service.pid) {
+			(true, Some(main)) if !holders.is_empty() && !holders.iter().any(|(p, _)| *p == main) => {
+				let pids = holders
+					.iter()
+					.map(|(p, _)| p.to_string())
+					.collect::<Vec<_>>();
+				Check::fail(
+					"udp",
+					format!(
+						"UDP {port} is held by {}, not by the service (pid {main})",
+						named(&holders)
+					),
+				)
+				.fix(format!("a stale server: kill {}, then restart the service", pids.join(" ")))
+			},
+			(false, _) if !user && !holders.is_empty() => {
+				let pids = holders
+					.iter()
+					.map(|(p, _)| p.to_string())
+					.collect::<Vec<_>>();
+				Check::fail(
+					"udp",
+					format!(
+						"UDP {port} is held by {} while the service is not running",
+						named(&holders)
+					),
+				)
+				.fix(format!(
+					"the service cannot bind it: kill {}, then start the service",
+					pids.join(" ")
+				))
+			},
+			_ if holders.is_empty() => Check::ok(
+				"udp",
+				format!("UDP {port} is in use (by whom is hidden from this user; root sees it)"),
+			),
+			_ => Check::ok("udp", format!("UDP {port} is held by {}", named(&holders))),
+		}
+	}
+
+	/// The processes holding UDP `port` this user can see: pid and command.
+	fn holders(port: u16) -> Vec<(u32, String)> {
+		if cfg!(target_os = "linux") {
+			return proc_holders(port);
+		}
+		let Ok(output) = Command::new("lsof")
+			.args(["-nP", &format!("-iUDP:{port}"), "-Fpc"])
+			.stdin(Stdio::null())
+			.stderr(Stdio::null())
+			.output()
+		else {
+			return Vec::new();
+		};
+		let mut out: Vec<(u32, String)> = Vec::new();
+		for line in String::from_utf8_lossy(&output.stdout).lines() {
+			if let Some(pid) = line.strip_prefix('p').and_then(|p| p.parse().ok()) {
+				out.push((pid, String::new()));
+			} else if let (Some(command), Some(last)) = (line.strip_prefix('c'), out.last_mut()) {
+				command.clone_into(&mut last.1);
+			}
+		}
+		out
+	}
+
+	/// [`holders`] from `/proc`: the sockets bound to `port`, then the
+	/// processes with a descriptor on one.
+	fn proc_holders(port: u16) -> Vec<(u32, String)> {
+		let mut inodes = Vec::new();
+		for table in ["/proc/net/udp", "/proc/net/udp6"] {
+			let Ok(text) = std::fs::read_to_string(table) else {
+				continue;
+			};
+			for line in text.lines().skip(1) {
+				let fields: Vec<&str> = line.split_whitespace().collect();
+				let bound = fields
+					.get(1)
+					.and_then(|local| local.rsplit_once(':'))
+					.and_then(|(_, p)| u16::from_str_radix(p, 16).ok());
+				if bound == Some(port)
+					&& let Some(inode) = fields.get(9)
+				{
+					inodes.push(format!("socket:[{inode}]"));
+				}
+			}
+		}
+		let Ok(procs) = std::fs::read_dir("/proc") else {
+			return Vec::new();
+		};
+		let mut out = Vec::new();
+		for entry in procs.flatten() {
+			let Some(pid) = entry
+				.file_name()
+				.to_str()
+				.and_then(|p| p.parse::<u32>().ok())
+			else {
+				continue;
+			};
+			let Ok(fds) = std::fs::read_dir(entry.path().join("fd")) else {
+				continue;
+			};
+			let holds = fds.flatten().any(|fd| {
+				std::fs::read_link(fd.path())
+					.is_ok_and(|target| inodes.iter().any(|i| target.as_os_str() == i.as_str()))
+			});
+			if holds {
+				let command = std::fs::read(entry.path().join("cmdline"))
+					.map(|raw| {
+						String::from_utf8_lossy(&raw)
+							.split('\0')
+							.filter(|s| !s.is_empty())
+							.collect::<Vec<_>>()
+							.join(" ")
+					})
+					.unwrap_or_default();
+				out.push((pid, command));
+			}
+		}
+		out
+	}
+
+	/// The PAM profile the system service opens sessions with.
+	fn pam_check() -> Check {
+		let path = Path::new("/").join(install::PAM_PATH);
+		if path.exists() {
+			Check::ok("pam", format!("{} present", path.display()))
+		} else {
+			Check::fail(
+				"pam",
+				format!("{} is missing: logins fail at the session stage", path.display()),
+			)
+			.fix("sudo tern remote install (it keeps the files that exist)")
+		}
+	}
+
+	/// The relay, and this host's own pkarr record (endpoint `id`).
+	fn host_iroh(id: Option<&str>, report: &mut Report) {
+		let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+		else {
+			report.add(Check::fail("relay", "cannot start a runtime"));
+			return;
+		};
+		let infra = Infra::stencil();
+		report.add(match runtime.block_on(overlay::probe_relay(&infra, IROH_TIMEOUT)) {
+			Ok(()) => Check::ok("relay", format!("{} reachable over HTTPS", overlay::RELAY)),
+			Err(why) => Check::fail("relay", format!("{}: {why}", overlay::RELAY)).fix(
+				"let outbound HTTPS to iroh.stencil.so through (or set HTTPS_PROXY for the service)",
+			),
+		});
+		let Some(id) = id else {
+			report.add(Check::skip("pkarr", "no host key, no endpoint id"));
+			return;
+		};
+		report.add(match runtime.block_on(super::resolve_id(&infra, id)) {
+			Ok(Some(at)) => Check::ok("pkarr", format!("this host is published: {at}")),
+			Ok(None) => Check::fail("pkarr", format!("no record for this host's endpoint id {id}"))
+				.fix(
+					"the service publishes on start: is it running, with iroh (no --no-iroh)? Its log \
+					 says why publishing fails (\"cannot publish this host to pkarr\")",
+				),
+			Err(why) => Check::fail("pkarr", format!("{}: {why}", overlay::PKARR))
+				.fix("let outbound HTTPS to iroh.stencil.so through"),
+		});
+	}
+
+	#[cfg(test)]
+	mod tests {
+		use super::*;
+
+		#[test]
+		fn a_policy_without_rules_fails_with_the_rule_to_add() {
+			let dir = tempfile::tempdir().expect("tmp");
+			let path = dir.path().join("access.toml");
+			std::fs::write(&path, "# deny-all, as installed\n").expect("policy");
+			let (check, policy) = policy_check(Some(&path), "alice");
+			assert_eq!(check.status, super::super::Status::Fail, "{check}");
+			let fix = check.fix.expect("a fix");
+			assert!(fix.contains("[[allow]]") && fix.contains("\"alice\""), "{fix}");
+			assert!(policy.is_some_and(|p| p.is_empty()));
+			let (missing, _) = policy_check(Some(&dir.path().join("none.toml")), "alice");
+			assert_eq!(missing.status, super::super::Status::Fail, "a missing policy denies all");
+		}
+
+		#[test]
+		fn a_listed_key_a_rule_lets_in_passes_and_others_fail() {
+			const KEY: &str = "ssh-ed25519 \
+			                   AAAAC3NzaC1lZDI1NTE5AAAAICcZtpyVahl/EBPxdVwPFxaO/HWf/TT624WtcahU7mq3 \
+			                   doctor";
+			const FINGERPRINT: &str = "SHA256:PgeIPWbDFYSMXhQP8lsW1ONM0XOH6KtMU0jnMv/tCdg";
+			let home = tempfile::tempdir().expect("tmp");
+			std::fs::create_dir(home.path().join(".ssh")).expect("mkdir");
+			std::fs::write(home.path().join(".ssh/authorized_keys"), format!("{KEY}\n"))
+				.expect("keys");
+			let me = Account {
+				name:  String::from("alice"),
+				uid:   501,
+				gid:   20,
+				home:  home.path().to_path_buf(),
+				shell: PathBuf::from("/bin/sh"),
+			};
+			let path = home.path().join("access.toml");
+			std::fs::write(
+				&path,
+				format!(
+					"[[allow]]\nmethod = \"ssh-key\"\nidentity = \"{FINGERPRINT}\"\nusers = \
+					 [\"alice\"]\n"
+				),
+			)
+			.expect("policy");
+			let (check, policy) = policy_check(Some(&path), "alice");
+			assert_eq!(check.status, super::super::Status::Ok, "{check}");
+			let policy = policy.expect("parsed");
+			let authorized = home.path().join(".ssh/authorized_keys");
+			let layout = Layout { user: true, me, state: None, authorized };
+			for key in [FINGERPRINT, KEY] {
+				let check = key_check(&policy, &layout, Some(key), None);
+				assert_eq!(check.status, super::super::Status::Ok, "{check}");
+			}
+			let other = key_check(&policy, &layout, Some("SHA256:other"), None);
+			assert_eq!(other.status, super::super::Status::Fail, "{other}");
+			assert!(other.fix.is_some_and(|f| f.contains("[[allow]]")));
+			let elsewhere = key_check(&policy, &layout, Some(FINGERPRINT), Some("bob"));
+			assert_eq!(elsewhere.status, super::super::Status::Fail, "the user service serves alice");
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{super::DEFAULT_PORT, *};
+
+	#[test]
+	fn any_failed_check_fails_the_run_and_warnings_do_not() {
+		let mut report = Report::default();
+		report.add(Check::ok("spec", "fine"));
+		report.add(Check::warn("agent", "no agent"));
+		report.add(Check::skip("udp", "over iroh"));
+		assert!(report.passed());
+		assert_eq!(report.exit(), ExitCode::SUCCESS);
+		report.add(Check::fail("auth", "refused").fix("add the key"));
+		assert!(!report.passed());
+		assert_eq!(report.exit(), ExitCode::FAILURE);
+	}
+
+	#[test]
+	fn a_silent_udp_port_says_firewall_and_points_at_iroh() {
+		let spec: HostSpec = "me@arca".parse().expect("spec");
+		let addr = SocketAddr::from(([10, 0, 0, 5], DEFAULT_PORT));
+		let id = "a".repeat(64);
+		let check = udp_check(&spec, addr, &Err(String::from("timeout")), Some(&id));
+		assert_eq!(check.status, Status::Fail);
+		assert!(
+			check.detail.contains("no answer over UDP 8376") && check.detail.contains("firewall/NAT")
+		);
+		let fix = check.fix.expect("a fix");
+		assert!(fix.contains(&format!("tern remote doctor me@{id}")), "{fix}");
+	}
+}

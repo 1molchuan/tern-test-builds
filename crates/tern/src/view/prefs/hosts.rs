@@ -89,8 +89,9 @@ pub fn build(app: &mut Tern) {
 		app,
 		sec,
 		"Add a host",
-		"Run tern remote serve there, then add it by hostname, IP[:port] or tailnet name. Needs UDP \
-		 8376 reachable: a tailnet works, SSH tunnels don't.",
+		"Set it up with tern remote install --allow you (your key in its authorized_keys and a rule \
+		 in its access.toml), then add it by hostname, IP[:port] or tailnet name over UDP 8376, or \
+		 from anywhere by the endpoint id it prints: no inbound UDP needed.",
 	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>

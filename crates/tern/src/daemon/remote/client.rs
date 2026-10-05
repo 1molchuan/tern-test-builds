@@ -96,15 +96,95 @@ pub enum ConnectError {
 		got:      String,
 	},
 	/// The host refused: no key or identity the policy lets act as the
-	/// user, or the session could not start.
-	Denied(String),
+	/// user, a proof it did not accept, or a session that could not start.
+	Denied(Box<Denial>),
 	/// Nothing to authenticate with (no agent keys, no key files, not on
 	/// the tailnet; hosts reached by endpoint id take only SSH keys).
 	NoCredentials(String),
 	/// The host did not answer (name, network, timeout).
-	Unreachable(String),
+	Unreachable(Unreachable),
 	/// The host answered with something unexpected.
 	Protocol(String),
+}
+
+/// A refusal, with everything the client knows of it.
+///
+/// The host answers every failed authentication with the same words after
+/// the same delay (an unauthenticated peer learns nothing of its users,
+/// keys or policy), so which check failed is in the host's log, not here;
+/// what is here is what to look up there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Denial {
+	/// The user the client asked to act as (`None`: the host's default).
+	pub user:      Option<String>,
+	/// The SSH keys offered, in order.
+	pub keys:      Vec<OfferedKey>,
+	/// Whether the client offered its Tailscale identity too.
+	pub tailscale: bool,
+	/// When in the handshake the refusal came.
+	pub stage:     DenialStage,
+	/// The host's words.
+	pub reason:    String,
+}
+
+/// An SSH key a client offered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfferedKey {
+	/// Its algorithm (`ssh-ed25519`, `ecdsa-sha2-nistp256`, …).
+	pub algorithm:   String,
+	/// Its `SHA256:` fingerprint, as `ssh-keygen -l` shows it.
+	pub fingerprint: String,
+}
+
+/// When in the handshake a refusal came: the protocol shows the client
+/// this much by design (a challenge names the key the host accepted).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DenialStage {
+	/// Right after the hello: the host challenged no key, so none offered
+	/// is both in the user's `authorized_keys` and allowed by an `[[allow]]`
+	/// rule of the host's access policy to act as the user (and the
+	/// Tailscale identity, if offered, did not count either).
+	Hello,
+	/// After the proof: the host challenged `key` (listed and allowed for
+	/// `user`) and did not accept its signature.
+	Proof {
+		/// The key challenged.
+		key:  OfferedKey,
+		/// The user the proof was for.
+		user: String,
+	},
+	/// After authenticating: the login (PAM, the account) or the user's
+	/// session daemon failed.
+	Session {
+		/// The user, when the host said (by challenging a key for them).
+		user: Option<String>,
+	},
+}
+
+/// A connection attempt that got no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreachable {
+	/// Which way it went (`None`: it failed before dialing).
+	pub route:   Option<Route>,
+	/// How long it waited, when it ran out of time.
+	pub timeout: Option<Duration>,
+	/// What went wrong.
+	pub why:     String,
+}
+
+/// Which way a connection attempt went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+	/// QUIC over UDP straight to this address.
+	Udp(SocketAddr),
+	/// QUIC over iroh to this endpoint id.
+	Iroh {
+		/// The host's endpoint id.
+		id:    String,
+		/// The relay this client's endpoint uses (`None`: direct paths
+		/// only).
+		relay: Option<String>,
+	},
 }
 
 impl fmt::Display for ConnectError {
@@ -119,17 +199,147 @@ impl fmt::Display for ConnectError {
 				 intercepting the connection. If the host's key was replaced on purpose, pin the new \
 				 one with `tern remote trust`"
 			),
-			Self::Denied(reason) => write!(f, "The host refused: {reason}"),
+			Self::Denied(denial) => write!(f, "The host refused: {denial}"),
 			Self::NoCredentials(why) => write!(f, "Nothing to log in with: {why}"),
-			Self::Unreachable(why) => write!(f, "The host did not answer: {why}"),
+			Self::Unreachable(unreachable) => write!(f, "The host did not answer: {unreachable}"),
 			Self::Protocol(why) => write!(f, "The host answered unexpectedly: {why}"),
 		}
+	}
+}
+
+impl fmt::Display for Denial {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let who = self.user.as_deref().unwrap_or("its default user");
+		let keys = self
+			.keys
+			.iter()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>()
+			.join(", ");
+		let log = "its log (`journalctl -u tern-remote` there, or the output of `tern remote serve`)";
+		match &self.stage {
+			DenialStage::Hello => {
+				write!(f, "{} as {who}", self.reason)?;
+				match (keys.is_empty(), self.tailscale) {
+					(true, _) => f.write_str(" (only the Tailscale identity was offered)")?,
+					(false, true) => write!(f, " (offered the Tailscale identity and {keys})")?,
+					(false, false) => write!(f, " (offered {keys})")?,
+				}
+				let Some(first) = self.keys.first() else {
+					return write!(
+						f,
+						". The host's access.toml needs `tailscale = true` and an [[allow]] rule for \
+						 your Tailscale login; {log} says why"
+					);
+				};
+				let home = self
+					.user
+					.as_deref()
+					.map_or_else(|| String::from("the user's ~"), |user| format!("~{user}"));
+				let user = self
+					.user
+					.as_deref()
+					.map(|user| format!(" --user {user}"))
+					.unwrap_or_default();
+				write!(
+					f,
+					". To log in, a key must be in {home}/.ssh/authorized_keys on the host and an \
+					 [[allow]] rule in its access.toml must let that key act as {who}. To see which is \
+					 missing, run on the host `sudo tern remote doctor --host --key {}{user}`, or read \
+					 {log}",
+					first.fingerprint
+				)
+			},
+			DenialStage::Proof { key, user } => write!(
+				f,
+				"{} as {user}: it accepted the key {key} but not its signature; {log} says why",
+				self.reason
+			),
+			DenialStage::Session { user } => write!(
+				f,
+				"{} as {}: it authenticated you, but the login failed (PAM, the account or the \
+				 session daemon); {log} says why",
+				self.reason,
+				user.as_deref().unwrap_or(who)
+			),
+		}
+	}
+}
+
+impl fmt::Display for OfferedKey {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{} {}", self.algorithm, self.fingerprint)
+	}
+}
+
+impl OfferedKey {
+	/// The key `credential` signs with.
+	fn of(credential: &Credential) -> Option<Self> {
+		let key = ssh_key::PublicKey::from_openssh(&credential.openssh()).ok()?;
+		Some(Self {
+			algorithm:   key.algorithm().as_str().to_owned(),
+			fingerprint: key.fingerprint(ssh_key::HashAlg::Sha256).to_string(),
+		})
+	}
+}
+
+impl fmt::Display for Unreachable {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self.timeout {
+			Some(timeout) => write!(f, "no answer within {} s", timeout.as_secs_f32())?,
+			None => f.write_str(&self.why)?,
+		}
+		match &self.route {
+			Some(Route::Udp(addr)) => {
+				write!(f, " over UDP to {addr}")?;
+				if self.timeout.is_some() {
+					write!(
+						f,
+						" (UDP port {} must reach the host and its replies come back; SSH and TCP \
+						 tunnels don't carry it. A host that only SSH reaches can be reached by its \
+						 endpoint id over iroh instead)",
+						addr.port()
+					)?;
+				}
+				Ok(())
+			},
+			Some(Route::Iroh { id, relay: Some(relay) }) => {
+				write!(f, " over iroh to endpoint {id} via relay {relay}")
+			},
+			Some(Route::Iroh { id, relay: None }) => {
+				write!(f, " over iroh to endpoint {id} (no relay: direct paths only)")
+			},
+			None => Ok(()),
+		}
+	}
+}
+
+impl Unreachable {
+	/// No answer, for `why`, before the route is known.
+	fn new(why: impl fmt::Display) -> Self {
+		Self { route: None, timeout: None, why: why.to_string() }
 	}
 }
 
 impl std::error::Error for ConnectError {}
 
 impl ConnectError {
+	/// [`Self::Unreachable`] for `why`.
+	fn unreachable(why: impl fmt::Display) -> Self {
+		Self::Unreachable(Unreachable::new(why))
+	}
+
+	/// The same error, saying it went by `route` when it is
+	/// [`Self::Unreachable`] and says nothing of its way.
+	fn via(self, route: Option<&Route>) -> Self {
+		match self {
+			Self::Unreachable(Unreachable { route: None, timeout, why }) => {
+				Self::Unreachable(Unreachable { route: route.cloned(), timeout, why })
+			},
+			other => other,
+		}
+	}
+
 	/// Whether retrying cannot help (the user must act). A host closing
 	/// the connection — a service restarting, say — is not such a case.
 	pub const fn fatal(&self) -> bool {
@@ -172,31 +382,10 @@ pub fn connect(spec: &HostSpec) -> Result<(Client, Welcome), ConnectError> {
 /// See [`ConnectError`].
 pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welcome), ConnectError> {
 	let known = KnownHosts::at(&options.known_hosts);
-	let pinned = known.pinned(&spec.authority());
-	// A host reached by name whose key is an endpoint id already known
-	// (the id is the key) needs no confirmation.
-	let vouched: Vec<String> = if pinned.is_none() && spec.endpoint_id().is_none() {
-		known
-			.entries()
-			.iter()
-			.filter_map(|(authority, _)| spec::endpoint_id(authority))
-			.map(|id| tls::endpoint_fingerprint(&id))
-			.collect()
-	} else {
-		Vec::new()
-	};
+	let link = Link::new(spec, options, &known);
+	let (pinned, seen) = (link.pinned.clone(), Arc::clone(&link.seen));
 	let (tx, rx) = mpsc::unbounded_channel();
-	let rtt = Arc::new(AtomicU64::new(0));
-	let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt: Arc::clone(&rtt) })));
-	let seen = Arc::new(Mutex::new(None));
-	let link = Link {
-		spec: spec.clone(),
-		options: options.clone(),
-		pinned: pinned.clone(),
-		vouched,
-		seen: Arc::clone(&seen),
-		rtt,
-	};
+	let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt: Arc::clone(&link.rtt) })));
 	let (first_tx, first_rx) = kanal::bounded(1);
 	let weak = Arc::downgrade(&shared);
 	std::thread::Builder::new()
@@ -208,21 +397,50 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 			{
 				Ok(runtime) => runtime,
 				Err(error) => {
-					let _ = first_tx.send(Err(ConnectError::Unreachable(error.to_string())));
+					let _ = first_tx.send(Err(ConnectError::unreachable(error)));
 					return;
 				},
 			};
 			runtime.block_on(link.run(weak, rx, first_tx));
 		})
-		.map_err(|e| ConnectError::Unreachable(e.to_string()))?;
+		.map_err(ConnectError::unreachable)?;
 	match first_rx.recv() {
 		Ok(Ok(welcome)) => {
 			remember(spec, &known, pinned.as_deref(), seen.lock().clone());
 			Ok((Client::from_shared(shared), welcome))
 		},
 		Ok(Err(error)) => Err(error),
-		Err(_) => Err(ConnectError::Unreachable(String::from("the connection thread stopped"))),
+		Err(_) => Err(ConnectError::unreachable("the connection thread stopped")),
 	}
+}
+
+/// Dials `spec`, checks its pinned key and authenticates, then hangs up
+/// before the daemon's hello: whether a login would work — the identity
+/// chain the host verified — and why not (`tern remote doctor`). Pins
+/// nothing; a host whose key is not pinned (nor vouched for) is
+/// [`ConnectError::UnknownHost`] before any key is offered. Blocks. The
+/// host does log the client in (and starts its session daemon) before
+/// accepting it.
+///
+/// # Errors
+/// See [`ConnectError`].
+pub(super) fn probe(spec: &HostSpec, options: &Options) -> Result<Identity, ConnectError> {
+	let link = Link::new(spec, options, &KnownHosts::at(&options.known_hosts));
+	let runtime = tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()
+		.map_err(ConnectError::unreachable)?;
+	runtime.block_on(async {
+		let dialer = link.dialer().await?;
+		let mut route = None;
+		let outcome = tokio::time::timeout(options.timeout, link.login(&dialer, &mut route)).await;
+		let login = link.settle(outcome, route.as_ref())?;
+		login.conn.close(0, b"bye");
+		if let Dialer::Direct { endpoint, .. } = &dialer {
+			let _ = tokio::time::timeout(options.timeout, endpoint.wait_idle()).await;
+		}
+		Ok(login.identity)
+	})
 }
 
 /// Pins what a first connection to `spec` proved, unless `pinned` already
@@ -334,7 +552,45 @@ fn backoff(attempt: u32) -> Duration {
 	base.saturating_sub(base / 5 * u32::from(jitter[0]) / 255)
 }
 
+/// A connection authenticated by [`Link::login`], its control stream
+/// ready for the daemon's hello.
+struct Login {
+	/// The QUIC connection.
+	conn:     Conn,
+	/// The control stream's sending half.
+	send:     SendStream,
+	/// Its receiving half.
+	recv:     RecvStream,
+	/// The identity chain the host verified.
+	identity: Identity,
+}
+
 impl Link {
+	/// A link to `spec` checking the host's key against `known`.
+	fn new(spec: &HostSpec, options: &Options, known: &KnownHosts) -> Self {
+		let pinned = known.pinned(&spec.authority());
+		// A host reached by name whose key is an endpoint id already known
+		// (the id is the key) needs no confirmation.
+		let vouched = if pinned.is_none() && spec.endpoint_id().is_none() {
+			known
+				.entries()
+				.iter()
+				.filter_map(|(authority, _)| spec::endpoint_id(authority))
+				.map(|id| tls::endpoint_fingerprint(&id))
+				.collect()
+		} else {
+			Vec::new()
+		};
+		Self {
+			spec: spec.clone(),
+			options: options.clone(),
+			pinned,
+			vouched,
+			seen: Arc::new(Mutex::new(None)),
+			rtt: Arc::new(AtomicU64::new(0)),
+		}
+	}
+
 	/// Connects, reports the first handshake on `first`, then pumps and
 	/// reconnects until the client is gone, detaches or the host refuses.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_client")]
@@ -400,8 +656,8 @@ impl Link {
 				.map_err(|e| ConnectError::Protocol(format!("{}: {e}", self.spec.host)))?;
 			let client = tokio::task::spawn_blocking(overlay::client)
 				.await
-				.map_err(|e| ConnectError::Unreachable(e.to_string()))?
-				.map_err(|e| ConnectError::Unreachable(format!("iroh: {e}")))?;
+				.map_err(ConnectError::unreachable)?
+				.map_err(|e| ConnectError::unreachable(format!("iroh: {e}")))?;
 			return Ok(Dialer::Iroh { client, id });
 		}
 		tracing::debug!(kind = "quic", "remote dialer selected");
@@ -411,7 +667,7 @@ impl Link {
 		} else {
 			SocketAddr::from(([0u8; 4], 0))
 		})
-		.map_err(|e| ConnectError::Unreachable(e.to_string()))?;
+		.map_err(ConnectError::unreachable)?;
 		let trusted = self.pinned.iter().chain(&self.vouched).cloned().collect();
 		let config = tls::client_config(trusted, Arc::clone(&self.seen), self.options.timeout)
 			.map_err(|e| ConnectError::Protocol(e.to_string()))?;
@@ -539,42 +795,9 @@ impl Link {
 		dialer: &Dialer,
 		shared: &Weak<Shared>,
 	) -> Result<(Session, Welcome), ConnectError> {
+		let mut route = None;
 		let attempt = async {
-			let addr = match dialer {
-				Dialer::Direct { .. } => Some(
-					tokio::net::lookup_host(self.spec.authority())
-						.await
-						.map_err(|e| ConnectError::Unreachable(format!("{}: {e}", self.spec.host)))?
-						.next()
-						.ok_or_else(|| {
-							ConnectError::Unreachable(format!("{}: no address", self.spec.host))
-						})?,
-				),
-				// Tailscale identities never reach a host over iroh.
-				Dialer::Iroh { .. } if self.options.auth == Auth::Tailscale => {
-					return Err(ConnectError::NoCredentials(String::from(
-						"a host reached by endpoint id takes SSH keys, not Tailscale identities",
-					)));
-				},
-				Dialer::Iroh { .. } => None,
-			};
-			let tailscale = matches!(self.options.auth, Auth::Auto | Auth::Tailscale)
-				&& addr.is_some_and(|addr| tailscale::is_tailnet(addr.ip()));
-			let credentials = self.credentials().await?;
-			if credentials.is_empty() && !tailscale {
-				return Err(ConnectError::NoCredentials(String::from(if addr.is_some() {
-					"no SSH keys in ssh-agent or ~/.ssh, and the host is not on the tailnet"
-				} else {
-					"no SSH keys in ssh-agent or ~/.ssh (a host reached by endpoint id takes SSH keys \
-					 only)"
-				})));
-			}
-			*self.seen.lock() = None;
-			let (conn, mut send, mut recv) = self
-				.handshake(dialer, addr, tailscale, &credentials)
-				.await
-				.map_err(|e| self.host_error(e))?;
-			authenticate(&conn, &mut send, &mut recv, &credentials).await?;
+			let Login { conn, mut send, recv, .. } = self.login(dialer, &mut route).await?;
 			let hello = Request::Hello {
 				version:  wire::VERSION,
 				identity: None,
@@ -584,15 +807,87 @@ impl Link {
 			};
 			proto::write_frame(&mut send, &hello.encode())
 				.await
-				.map_err(|e| ConnectError::Unreachable(e.to_string()))?;
+				.map_err(ConnectError::unreachable)?;
 			let replies = receive(&conn, recv);
 			let mut session = Session { conn, control: send, replies };
 			let welcome = welcome(&mut session, shared).await?;
 			Ok((session, welcome))
 		};
-		tokio::time::timeout(self.options.timeout, attempt)
+		let outcome = tokio::time::timeout(self.options.timeout, attempt).await;
+		self.settle(outcome, route.as_ref())
+	}
+
+	/// An attempt's outcome as the user should see it: out of time after
+	/// [`Options::timeout`], and an unanswered one naming the way it went
+	/// (`route`, once known).
+	fn settle<T>(
+		&self,
+		outcome: Result<Result<T, ConnectError>, tokio::time::error::Elapsed>,
+		route: Option<&Route>,
+	) -> Result<T, ConnectError> {
+		outcome
+			.unwrap_or_else(|_| {
+				Err(ConnectError::Unreachable(Unreachable {
+					route:   None,
+					timeout: Some(self.options.timeout),
+					why:     String::from("timed out"),
+				}))
+			})
+			.map_err(|error| error.via(route))
+	}
+
+	/// Resolves the host, dials it (noting the way in `route`), checks its
+	/// key and authenticates.
+	async fn login(
+		&self,
+		dialer: &Dialer,
+		route: &mut Option<Route>,
+	) -> Result<Login, ConnectError> {
+		let addr = match dialer {
+			Dialer::Direct { .. } => Some(
+				tokio::net::lookup_host(self.spec.authority())
+					.await
+					.map_err(|e| ConnectError::unreachable(format!("{}: {e}", self.spec.host)))?
+					.next()
+					.ok_or_else(|| {
+						ConnectError::unreachable(format!("{}: no address", self.spec.host))
+					})?,
+			),
+			// Tailscale identities never reach a host over iroh.
+			Dialer::Iroh { .. } if self.options.auth == Auth::Tailscale => {
+				return Err(ConnectError::NoCredentials(String::from(
+					"a host reached by endpoint id takes SSH keys, not Tailscale identities",
+				)));
+			},
+			Dialer::Iroh { .. } => None,
+		};
+		let way = match (dialer, addr) {
+			(Dialer::Iroh { client, .. }, _) => Route::Iroh {
+				id:    self.spec.host.clone(),
+				relay: client.relay().map(|u| u.to_string()),
+			},
+			(Dialer::Direct { .. }, Some(addr)) => Route::Udp(addr),
+			(Dialer::Direct { .. }, None) => return Err(ConnectError::unreachable("no address")),
+		};
+		*route = Some(way);
+		let tailscale = matches!(self.options.auth, Auth::Auto | Auth::Tailscale)
+			&& addr.is_some_and(|addr| tailscale::is_tailnet(addr.ip()));
+		let credentials = self.credentials().await?;
+		if credentials.is_empty() && !tailscale {
+			return Err(ConnectError::NoCredentials(String::from(if addr.is_some() {
+				"no SSH keys in ssh-agent or ~/.ssh, and the host is not on the tailnet"
+			} else {
+				"no SSH keys in ssh-agent or ~/.ssh (a host reached by endpoint id takes SSH keys only)"
+			})));
+		}
+		*self.seen.lock() = None;
+		let (conn, mut send, mut recv) = self
+			.handshake(dialer, addr, tailscale, &credentials)
 			.await
-			.unwrap_or_else(|_| Err(ConnectError::Unreachable(String::from("timed out"))))
+			.map_err(|e| self.host_error(e))?;
+		let asked = Asked { user: self.spec.user.as_deref(), tailscale, credentials: &credentials };
+		let identity = authenticate(&conn, &mut send, &mut recv, &asked).await?;
+		Ok(Login { conn, send, recv, identity })
 	}
 
 	/// The keys to offer.
@@ -626,7 +921,7 @@ impl Link {
 		tailscale: bool,
 		credentials: &[Credential],
 	) -> Result<(Conn, SendStream, RecvStream), ConnectError> {
-		let unreachable = |e: &dyn fmt::Display| ConnectError::Unreachable(e.to_string());
+		let unreachable = |e: &dyn fmt::Display| ConnectError::unreachable(e);
 		let hello = ClientMsg::Hello {
 			version: proto::VERSION,
 			user: self.spec.user.clone(),
@@ -643,7 +938,17 @@ impl Link {
 				match connecting.into_0rtt() {
 					Ok((conn, accepted)) => (Conn::Direct(conn), Some(accepted)),
 					Err(connecting) => {
-						(Conn::Direct(connecting.await.map_err(|e| unreachable(&e))?), None)
+						// Silence until the idle timeout (the options' timeout) is
+						// the usual sign of UDP that does not get through.
+						let conn = connecting.await.map_err(|e| match e {
+							noq::ConnectionError::TimedOut => ConnectError::Unreachable(Unreachable {
+								route:   None,
+								timeout: Some(self.options.timeout),
+								why:     e.to_string(),
+							}),
+							e => unreachable(&e),
+						})?;
+						(Conn::Direct(conn), None)
 					},
 				}
 			},
@@ -702,15 +1007,29 @@ enum Pumped {
 	Done,
 }
 
-/// Answers the server's challenge until it accepts (the identity chain it
-/// sends comes again, as the daemon records it, in the welcome).
+/// What a hello asked for.
+struct Asked<'a> {
+	/// The user to act as (`None`: the host's default).
+	user:        Option<&'a str>,
+	/// Whether the Tailscale identity was offered.
+	tailscale:   bool,
+	/// The keys offered, in order.
+	credentials: &'a [Credential],
+}
+
+/// Answers the server's challenge until it accepts, returning the identity
+/// chain it verified (it comes again, as the daemon records it, in the
+/// welcome). A refusal says what was asked and offered, and when it came.
 async fn authenticate(
 	conn: &Conn,
 	send: &mut SendStream,
 	recv: &mut RecvStream,
-	credentials: &[Credential],
-) -> Result<(), ConnectError> {
-	let broken = |e: io::Error| ConnectError::Unreachable(e.to_string());
+	asked: &Asked<'_>,
+) -> Result<Identity, ConnectError> {
+	let broken = |e: io::Error| ConnectError::unreachable(e);
+	let credentials = asked.credentials;
+	// The key challenged and the user it was for.
+	let mut challenged: Option<(&Credential, String)> = None;
 	loop {
 		match proto::read_server(recv).await.map_err(broken)? {
 			ServerMsg::Challenge { nonce, key, user } => {
@@ -720,6 +1039,7 @@ async fn authenticate(
 					.ok_or_else(|| {
 						ConnectError::Protocol(String::from("challenged for a key never offered"))
 					})?;
+				challenged = Some((credential, user.clone()));
 				let exporter = tls::exporter(conn).map_err(broken)?;
 				let message = auth::transcript(&exporter, &nonce, &user, &credential.openssh());
 				// Signing may wait on the agent (a confirmation, a hardware
@@ -733,8 +1053,28 @@ async fn authenticate(
 					.await
 					.map_err(broken)?;
 			},
-			ServerMsg::Accepted { .. } => return Ok(()),
-			ServerMsg::Denied { reason } => return Err(ConnectError::Denied(reason)),
+			ServerMsg::Accepted { identity } => return Ok(identity),
+			ServerMsg::Denied { reason } => {
+				let stage = match challenged {
+					_ if reason == proto::NO_SESSION => DenialStage::Session {
+						user: challenged
+							.map(|(_, user)| user)
+							.or_else(|| asked.user.map(str::to_owned)),
+					},
+					None => DenialStage::Hello,
+					Some((credential, user)) => match OfferedKey::of(credential) {
+						Some(key) => DenialStage::Proof { key, user },
+						None => DenialStage::Hello,
+					},
+				};
+				return Err(ConnectError::Denied(Box::new(Denial {
+					user: asked.user.map(str::to_owned),
+					keys: credentials.iter().filter_map(OfferedKey::of).collect(),
+					tailscale: asked.tailscale,
+					stage,
+					reason,
+				})));
+			},
 		}
 	}
 }
@@ -808,7 +1148,7 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 /// whatever else arrives meanwhile). Pane streams are not ordered with the
 /// control stream, so a snapshot may come before the welcome.
 async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome, ConnectError> {
-	let closed = || ConnectError::Unreachable(String::from("the host closed the connection"));
+	let closed = || ConnectError::unreachable("the host closed the connection");
 	let mut snapshots = 0;
 	let (welcome, panes) = loop {
 		match session.replies.recv().await.ok_or_else(closed)? {

@@ -11,17 +11,26 @@
 //! windows (on several machines) live in one session.
 //!
 //! Two modes:
-//! - **System** (root, from launchd or systemd; `tern remote install` writes
-//!   the unit, `/etc/pam.d/tern` and a deny-all `/etc/tern/access.toml`, and
-//!   `tern remote update` ([`update`]) later installs the newest build and
+//! - **System** (root, from launchd or systemd; `tern remote install`
+//!   ([`install`]) writes the unit, `/etc/pam.d/tern` and, in the state
+//!   directory (`/etc/tern` or `--state-dir`, root's alone), the host key and
+//!   the policy `access.toml` with a rule per `--allow USER` (nobody otherwise:
+//!   a login needs both the key in the user's `authorized_keys` and a rule),
+//!   and `tern remote update` ([`update`]) later installs the newest build and
 //!   restarts it, each user's daemon following in place): every connection is a
 //!   real login ([`login`]) — PAM account and session, the user's groups, uid
 //!   and gid, a `utmpx` entry so it shows in `who`, the login environment and
 //!   PAM's per-user limits — before the user's daemon is found or started as
 //!   that user.
-//! - **User** (`tern remote serve --user`): serves only the invoking user's own
-//!   daemon; no login switching. Its default policy lets the keys in
-//!   `~/.ssh/authorized_keys` in (and nothing else; never for root).
+//! - **User** (`tern remote serve --user`; `tern remote install --user` writes
+//!   a systemd user unit or launch agent for it): serves only the invoking
+//!   user's own daemon; no login switching, no root. Its default policy lets
+//!   the keys in `~/.ssh/authorized_keys` in (and nothing else; never for
+//!   root); its host key lives in Tern's config directory (or `--state-dir`).
+//!
+//! When a connection fails, `tern remote doctor [user@]HOST` on the client
+//! and `tern remote doctor --host` on the host ([`doctor`]) test each layer
+//! below on its own and say which one fails and how to fix it.
 //!
 //! # Transport
 //!
@@ -36,7 +45,11 @@
 //!   otherwise relays through `https://iroh.stencil.so`; the service
 //!   publishes, signed with its key, which relay it sits behind to the pkarr
 //!   server at `https://iroh.stencil.so/pkarr`, where clients look it up.
-//!   One client endpoint (a throwaway key) serves every link of a process.
+//!   A client dials through Stencil's relay at once while it looks, so a
+//!   host there is reached even without a pkarr record. Both sides reach the
+//!   relay and the pkarr server through the proxy `HTTPS_PROXY`/`ALL_PROXY`
+//!   name (minus `NO_PROXY`). One client endpoint (a throwaway key) serves
+//!   every link of a process.
 //!
 //! Over both the ALPN is `tern` and everything below is the same. The
 //! client opens one bidirectional **control stream**: the authentication
@@ -101,8 +114,12 @@
 //!   Tailscale lookups are few at once and each killed after 3 s. Failed
 //!   attempts are rate-limited per IPv4 address and per IPv6 `/64` (over iroh
 //!   per endpoint id), and in total ([`limit`]), and answered after a delay
-//!   with one undifferentiated "permission denied". iroh connections share the
-//!   same handshake slots and deadline.
+//!   with one undifferentiated "permission denied" (the client can tell only
+//!   what the protocol shows it: whether a key was challenged). Which check
+//!   failed — every offered key's fingerprint, whether the user's
+//!   `authorized_keys` lists it, whether an `[[allow]]` rule of which policy
+//!   file lets it act as the user, or the proof — goes to the service's log
+//!   alone. iroh connections share the same handshake slots and deadline.
 //! - **The relay and the pkarr server**: the relay forwards QUIC packets it
 //!   cannot read (TLS 1.3 end to end, the host's key checked by the client) and
 //!   learns only which endpoint ids talk, when and how much; pkarr records are
@@ -185,6 +202,10 @@ mod client;
 mod conn;
 #[cfg(not(target_arch = "wasm32"))]
 mod discover;
+// The service's side of the doctor is Unix-only like the service; an iOS
+// app has no command line.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod doctor;
 // The service side (logins, PAM, utmpx, the access policy) serves from a
 // Unix host; an iOS app or a Windows machine is only ever a client.
 #[cfg(all(unix, not(target_os = "ios")))]
@@ -220,14 +241,17 @@ mod utmp;
 use std::process::ExitCode;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use client::{Auth, ConnectError, Options, connect, connect_with, trust};
+pub use client::{
+	Auth, ConnectError, Denial, DenialStage, OfferedKey, Options, Route, Unreachable, connect,
+	connect_with, trust,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use discover::{Peer, PeerSource, discover};
 #[cfg(not(target_arch = "wasm32"))]
 pub use known::{Check, KnownHosts};
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
-pub use overlay::hint as iroh_hint;
+pub use overlay::{hint as iroh_hint, use_infra as iroh_use_infra};
 
 /// `tern remote SUBCOMMAND …`: the network service and its tools (on iOS
 /// and Windows only the tools).
@@ -249,6 +273,8 @@ pub fn main() -> ExitCode {
 		#[cfg(all(unix, not(target_os = "ios")))]
 		"login" => login::main(rest),
 		"trust" => trust_main(rest),
+		#[cfg(not(target_os = "ios"))]
+		"doctor" => doctor::main(rest),
 		"hosts" => {
 			for SavedHost { spec, name } in hosts() {
 				match name {
@@ -266,11 +292,13 @@ pub fn main() -> ExitCode {
 		},
 		_ => {
 			eprintln!(
-				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--access FILE] \
-				 [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
-				 tern remote host-key\n       tern remote install [--prefix DIR]\n       tern remote \
-				 update\n       tern remote trust HOST FINGERPRINT\n       tern remote hosts | \
-				 discover"
+				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
+				 FILE] [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
+				 tern remote host-key [--state-dir DIR]\n       tern remote install [--user] \
+				 [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote update\n       \
+				 tern remote trust HOST FINGERPRINT\n       tern remote doctor [user@]HOST | --host \
+				 [--mode system|user] [--state-dir DIR] [--access FILE] [--authorized-keys FILE] \
+				 [--port PORT] [--key SHA256:…] [--user NAME]\n       tern remote hosts | discover"
 			);
 			ExitCode::from(2)
 		},
