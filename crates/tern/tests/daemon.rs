@@ -907,12 +907,82 @@ fn a_pane_running_a_command_follows_its_program_into_another_directory() {
 		.recv_timeout(Duration::from_secs(10))
 		.expect("the move is heard");
 	let cwd = moved.to_string_lossy().into_owned();
-	assert_eq!(heard, Event::CwdChanged { pane: id, cwd: cwd.clone() }, "not where it started");
+	assert_eq!(
+		heard,
+		Event::CwdChanged { pane: id, cwd: cwd.clone(), followed: false },
+		"not where it started"
+	);
 	// What a window attaching later reads its panes' directories from.
 	let (late, _) = connect_cli(&d.socket);
 	let inspect = late.inspect().expect("inspect");
 	assert_eq!(inspect.panes[0].cwd, cwd, "inspect tells where it works");
 	let _ = std::fs::remove_dir(&moved);
+}
+
+/// A shell reports where it is (OSC 7) and starts tmux, which keeps its own
+/// shells' reports to itself: the pane follows the tmux pane the client
+/// shows instead, and goes back to the shell's directory once tmux left.
+#[test]
+fn a_pane_running_tmux_follows_the_tmux_panes_directory() {
+	if Command::new("tmux").arg("-V").output().is_err() {
+		eprintln!("no tmux on PATH: nothing to follow");
+		return;
+	}
+	let d = daemon("tmux");
+	let (script, welcome) = connect_cli(&d.socket);
+	let made = |name: &str| {
+		let dir = std::env::temp_dir().join(format!("tern-tmux-{name}-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("a directory");
+		dir.canonicalize().expect("its real path")
+	};
+	let (shell, inner, deeper) = (made("shell"), made("inner"), made("deeper"));
+	let socket = std::env::temp_dir().join(format!("tt-{}", std::process::id()));
+	let tmux = |args: &[&str]| {
+		Command::new("tmux")
+			.arg("-S")
+			.arg(&socket)
+			.args(args)
+			.env_remove("TMUX")
+			.output()
+	};
+	let feed = script.subscribe(Events::CWD_CHANGED);
+	script.inspect().expect("inspect");
+	let id = welcome.ids + 1;
+	let line = format!(
+		"printf '\\033]7;file://{shell}\\007'; TERM=xterm-256color tmux -S '{socket}' -f /dev/null \
+		 new-session -c '{inner}' sh; sleep 30",
+		shell = shell.display(),
+		socket = socket.display(),
+		inner = inner.display(),
+	);
+	script.start(pane(id, "/bin/sh", &["-c", &line]));
+	let followed = |want: &Path| {
+		let want = want.to_string_lossy().into_owned();
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			let left = deadline.saturating_duration_since(Instant::now());
+			match feed.recv_timeout(left).expect("the move is heard") {
+				Event::CwdChanged { pane, cwd, followed: true } if pane == id && cwd == want => break,
+				_ => {},
+			}
+		}
+	};
+	followed(&inner);
+	// The tmux pane's shell moves.
+	script.input(id, format!("cd '{}'\r", deeper.display()).as_bytes());
+	followed(&deeper);
+	// What a window attaching later reads its panes' directories from.
+	let (late, _) = connect_cli(&d.socket);
+	let listed = late.inspect().expect("inspect").panes.remove(0);
+	assert_eq!((listed.cwd.as_str(), listed.followed), (deeper.to_str().expect("UTF-8"), true));
+	// tmux leaves: the shell's own report stands again.
+	let _ = tmux(&["kill-server"]);
+	followed(&shell);
+	let listed = late.inspect().expect("inspect").panes.remove(0);
+	assert_eq!((listed.cwd.as_str(), listed.followed), (shell.to_str().expect("UTF-8"), false));
+	for dir in [&shell, &inner, &deeper] {
+		let _ = std::fs::remove_dir(dir);
+	}
 }
 
 #[test]

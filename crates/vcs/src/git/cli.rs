@@ -73,18 +73,7 @@ fn hardened_args(args: &[String]) -> Vec<String> {
 /// `GIT_ICASE_PATHSPECS=1` would match case variants the caller did not ask
 /// for. Explicit magic is only explicit once they are gone.
 fn apply_env(cmd: &mut Command) {
-	for stripped in [
-		"GIT_DIR",
-		"GIT_COMMON_DIR",
-		"GIT_WORK_TREE",
-		"GIT_INDEX_FILE",
-		"GIT_OBJECT_DIRECTORY",
-		"GIT_ALTERNATE_OBJECT_DIRECTORIES",
-		"GIT_LITERAL_PATHSPECS",
-		"GIT_GLOB_PATHSPECS",
-		"GIT_NOGLOB_PATHSPECS",
-		"GIT_ICASE_PATHSPECS",
-	] {
+	for stripped in super::AMBIENT_OVERRIDES {
 		cmd.env_remove(stripped);
 	}
 	if let Some(lc_all) = std::env::var_os("LC_ALL") {

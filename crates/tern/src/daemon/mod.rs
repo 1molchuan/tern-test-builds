@@ -253,6 +253,8 @@ mod server;
 #[cfg(not(target_arch = "wasm32"))]
 mod state;
 #[cfg(not(target_arch = "wasm32"))]
+mod tmux;
+#[cfg(not(target_arch = "wasm32"))]
 mod transport;
 // The browser bridge serves from a desktop host; an iOS app is only a client.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

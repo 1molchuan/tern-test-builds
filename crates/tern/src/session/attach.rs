@@ -1387,11 +1387,11 @@ impl Session {
 		let asking = p.listed.is_some() || p.relisted.is_some();
 		for event in p.feed.as_ref().map(EventFeed::drain).unwrap_or_default() {
 			match event {
-				Event::CwdChanged { pane, cwd } => {
+				Event::CwdChanged { pane, cwd, followed } => {
 					if asking {
 						p.moved.push(pane);
 					}
-					moved.push((tagged(host, pane), cwd));
+					moved.push((tagged(host, pane), cwd, followed));
 				},
 				Event::ClientConnected(info) => {
 					p.seen.push(info.conn);
@@ -1435,9 +1435,11 @@ impl Session {
 		if p.listed.is_none() && p.relisted.is_none() {
 			p.moved.clear();
 		}
-		let dirs = dirs.into_iter().map(|d| (tagged(host, d.pane), d.cwd));
-		for (pane, cwd) in dirs.chain(moved) {
-			changed |= self.hear_moved(pane, cwd);
+		let dirs = dirs
+			.into_iter()
+			.map(|d| (tagged(host, d.pane), d.cwd, d.followed));
+		for (pane, cwd, followed) in dirs.chain(moved) {
+			changed |= self.hear_moved(pane, cwd, followed);
 		}
 		changed
 	}
@@ -1446,23 +1448,36 @@ impl Session {
 	/// or an inspection's [`crate::daemon::wire::PaneInfo`] on attaching and
 	/// after the link came back): how a pane whose shell reports none (an
 	/// agent) follows where its program works, e.g. an omp that resumed a
-	/// session in another project. A pane whose shell reported its own
-	/// (OSC 7, read here with its host) keeps that; true when the directory
-	/// changed.
-	fn hear_moved(&mut self, id: u64, cwd: String) -> bool {
+	/// session in another project, and a pane running tmux where the tmux
+	/// pane it shows works (`followed`: tmux keeps its shells' reports to
+	/// itself). Otherwise a pane whose shell reported its own (OSC 7, read
+	/// here with its host) keeps that, coming back to it from a tmux
+	/// directory once the daemon says the pane is there again; true when the
+	/// directory changed.
+	fn hear_moved(&mut self, id: u64, cwd: String, followed: bool) -> bool {
 		if cwd.is_empty() {
 			return false;
 		}
-		let Some(pane) = self.pane_mut(id).filter(|p| !p.cwd_reported) else {
+		let path = PathBuf::from(&cwd);
+		let Some(pane) = self.pane(id) else {
 			return false;
 		};
-		let path = PathBuf::from(&cwd);
-		if pane.cwd == path {
+		let own = pane.term.as_ref().map(stencil_term::Terminal::screen);
+		let own_host = own
+			.filter(|s| s.cwd() == Some(path.as_path()))
+			.and_then(|s| s.cwd_host())
+			.filter(|h| !hosts::names_machine_of(&self.hosts, hosts::host_of(id), h))
+			.map(str::to_owned);
+		let back_to_own = own.and_then(|s| s.cwd()) == Some(path.as_path());
+		if pane.cwd == path || (pane.cwd_reported && !followed && !back_to_own) {
 			return false;
 		}
-		tracing::debug!(id, path = %cwd, "pane directory followed its program");
+		let Some(pane) = self.pane_mut(id) else {
+			return false;
+		};
+		tracing::debug!(id, path = %cwd, followed, "pane directory followed its program");
 		pane.cwd = path;
-		pane.cwd_host = None;
+		pane.cwd_host = own_host;
 		self
 			.plugin_events
 			.push(crate::plugins::Event::Cwd { pane: id, path: cwd });
@@ -1678,6 +1693,17 @@ mod tests {
 			!json
 				.contains(&format!(r#""id":{},"cwd":"/tmp","command":null,"browser""#, native(shell)))
 		);
+	}
+
+	#[test]
+	fn a_shells_own_directory_gives_way_only_to_a_followed_tmux_one() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let id = s.focus_id().expect("the first tab has a pane");
+		s.pane_mut(id).expect("the pane").cwd_reported = true;
+		assert!(!s.hear_moved(id, String::from("/srv"), false), "the shell's report stands");
+		assert!(s.hear_moved(id, String::from("/home/me/repo"), true), "tmux's pane is followed");
+		assert_eq!(s.pane(id).expect("the pane").cwd, PathBuf::from("/home/me/repo"));
+		assert!(!s.hear_moved(id, String::from("/home/me/repo"), true), "unchanged");
 	}
 
 	#[test]

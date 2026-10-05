@@ -78,8 +78,28 @@ pub enum GitError {
 		message: String,
 	},
 	/// The path is not inside a worktree.
-	#[error("not a git repository: {}", .0.display())]
-	NotRepo(PathBuf),
+	#[error(
+		"{} is not inside a git repository{}",
+		.path.display(),
+		.detail.as_ref().map(|d| format!(": {d}")).unwrap_or_default()
+	)]
+	NotRepo {
+		/// The directory looked up from.
+		path:   PathBuf,
+		/// What git added to its "not a git repository" (why it stopped
+		/// looking).
+		detail: Option<String>,
+	},
+	/// git found the repository holding the path but refuses to open it (an
+	/// owner it does not trust, a repository extension it does not know, a
+	/// directory it cannot enter).
+	#[error("git cannot open the repository at {}: {why}", .path.display())]
+	Refused {
+		/// The directory looked up from.
+		path: PathBuf,
+		/// git's reason, on one line.
+		why:  String,
+	},
 	/// A filesystem error outside git.
 	#[error("{0}")]
 	Io(#[from] std::io::Error),
@@ -218,16 +238,27 @@ impl Repo {
 			return Err(GitError::PureJj(dir.to_path_buf()));
 		}
 		let probe = Self { root: dir.to_path_buf(), config };
-		let top = probe.git(&["rev-parse", "--show-toplevel"]).map_err(|_| {
-			// No git runs: say so rather than "not a repository".
-			(probe.config.program == "git")
-				.then(stencil_vcs::git::program::broken)
-				.flatten()
-				.map_or_else(|| GitError::NotRepo(dir.to_path_buf()), GitError::NoGit)
-		})?;
+		let top = probe
+			.git(&["rev-parse", "--show-toplevel"])
+			.map_err(|error| {
+				// No git runs: say so rather than "not a repository".
+				if let Some(why) = (probe.config.program == "git")
+					.then(stencil_vcs::git::program::broken)
+					.flatten()
+				{
+					return GitError::NoGit(why);
+				}
+				match error {
+					GitError::Failed { message, .. } => refusal(dir, &message),
+					other => other,
+				}
+			})?;
 		let top = top.trim();
 		if top.is_empty() {
-			return Err(GitError::NotRepo(dir.to_path_buf()));
+			return Err(GitError::NotRepo {
+				path:   dir.to_path_buf(),
+				detail: Some(String::from("a bare repository or a git directory has no worktree")),
+			});
 		}
 		Ok(Self { root: PathBuf::from(top), ..probe })
 	}
@@ -282,14 +313,20 @@ impl Repo {
 }
 
 /// `git` with the environment of `config`, not yet bound to a directory
-/// (`clone`, `init`). Plain `git` is the first on `PATH` that runs
-/// ([`stencil_vcs::git::program`]).
+/// (`clone`, `init`).
+///
+/// Plain `git` is the first on `PATH` that runs
+/// ([`stencil_vcs::git::program`]); inherited variables that would point it
+/// at another repository are gone ([`stencil_vcs::git::AMBIENT_OVERRIDES`]).
 pub fn base_command(config: &GitConfig) -> Command {
 	let mut command = if config.program == "git" {
 		Command::new(stencil_vcs::git::program::program())
 	} else {
 		Command::new(&config.program)
 	};
+	for inherited in stencil_vcs::git::AMBIENT_OVERRIDES {
+		command.env_remove(inherited);
+	}
 	windowless(&mut command)
 		.env("LC_ALL", "C")
 		.env("GIT_TERMINAL_PROMPT", "0")
@@ -448,12 +485,125 @@ pub(crate) fn redact(text: &str) -> String {
 	out
 }
 
-/// The worktree containing `dir`; outside any repository, or when no git
-/// runs, why.
+/// The worktree containing `dir`; outside any repository, when git refuses
+/// it, or when no git runs, why (naming `dir`).
 pub fn discover(dir: &Path, config: &GitConfig) -> Result<PathBuf, String> {
-	match Repo::open(dir, config.clone()) {
-		Ok(repo) => Ok(repo.root),
-		Err(GitError::NoGit(why)) => Err(why),
-		Err(_) => Err(format!("{} is not inside a git repository", dir.display())),
+	Repo::open(dir, config.clone())
+		.map(|repo| repo.root)
+		.map_err(|error| error.to_string())
+}
+
+/// Why `git rev-parse` in `dir` failed with `message` (git's stderr): not
+/// in a repository (with what git added to that, such as the filesystem
+/// boundary it stopped at), or a repository git refuses.
+fn refusal(dir: &Path, message: &str) -> GitError {
+	let lines: Vec<&str> = message
+		.lines()
+		.map(|line| {
+			let line = line.trim();
+			line.strip_prefix("fatal: ").unwrap_or(line)
+		})
+		.filter(|line| !line.is_empty())
+		.collect();
+	let path = dir.to_path_buf();
+	match lines.split_first() {
+		Some((first, rest)) if first.starts_with("not a git repository") => {
+			GitError::NotRepo { path, detail: (!rest.is_empty()).then(|| rest.join(" ")) }
+		},
+		_ if lines.is_empty() => GitError::NotRepo { path, detail: None },
+		_ => GitError::Refused { path, why: lines.join(" ") },
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::process::Command;
+
+	use super::*;
+
+	/// A fresh directory under the temp dir, gone when dropped.
+	struct Scratch(PathBuf);
+
+	impl Scratch {
+		fn new(name: &str) -> Self {
+			let dir = std::env::temp_dir().join(format!("git-open-{name}-{}", std::process::id()));
+			let _ = std::fs::remove_dir_all(&dir);
+			std::fs::create_dir_all(&dir).expect("temp dir");
+			Self(dir)
+		}
+
+		fn git(&self, args: &[&str]) {
+			let out = Command::new("git")
+				.arg("-C")
+				.arg(&self.0)
+				.args(args)
+				.output()
+				.expect("git");
+			assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+		}
+	}
+
+	impl Drop for Scratch {
+		fn drop(&mut self) {
+			let _ = std::fs::remove_dir_all(&self.0);
+		}
+	}
+
+	#[test]
+	fn outside_a_repository_names_the_directory_looked_from() {
+		let dir = Scratch::new("outside");
+		let error = discover(&dir.0, &GitConfig::default()).expect_err("no repository");
+		assert!(error.starts_with(&dir.0.display().to_string()), "{error}");
+	}
+
+	#[test]
+	fn a_repository_git_refuses_says_why_rather_than_not_a_repository() {
+		let dir = Scratch::new("refused");
+		dir.git(&["init", "-q", "-b", "main"]);
+		// What an older git says of a repository using a newer extension
+		// (reftable refs, say).
+		dir.git(&["config", "core.repositoryformatversion", "1"]);
+		dir.git(&["config", "extensions.tomorrow", "true"]);
+		let error = discover(&dir.0, &GitConfig::default()).expect_err("refused");
+		assert!(error.contains(&dir.0.display().to_string()), "{error}");
+		assert!(error.contains("tomorrow"), "git's reason: {error}");
+		assert!(!error.contains("not inside a git repository"), "{error}");
+	}
+
+	#[test]
+	fn a_refusal_keeps_gits_reason_on_one_line() {
+		let dir = Path::new("/home/me/src/repo");
+		let plain = "fatal: not a git repository (or any of the parent directories): .git\n";
+		assert!(matches!(refusal(dir, plain), GitError::NotRepo { detail: None, .. }));
+		let boundary = "fatal: not a git repository (or any parent up to mount point \
+		                /home)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM \
+		                not set).\n";
+		let GitError::NotRepo { path, detail: Some(detail) } = refusal(dir, boundary) else {
+			panic!("not a repository, with where git stopped");
+		};
+		assert_eq!(path, dir);
+		assert!(detail.contains("GIT_DISCOVERY_ACROSS_FILESYSTEM"), "{detail}");
+		let owner = "fatal: detected dubious ownership in repository at '/home/me/src/repo'\nTo add \
+		             an exception for this directory, call:\n\n\tgit config --global --add \
+		             safe.directory /home/me/src/repo\n";
+		let GitError::Refused { path, why } = refusal(dir, owner) else {
+			panic!("a repository git refuses is no missing one");
+		};
+		assert_eq!(path, dir);
+		assert!(why.contains("safe.directory /home/me/src/repo"), "the fix git names: {why}");
+		assert!(!why.contains('\n') && !why.contains("fatal:"), "{why}");
+	}
+
+	#[test]
+	fn commands_drop_inherited_variables_that_point_git_elsewhere() {
+		let command = base_command(&GitConfig::default());
+		let removed: Vec<_> = command
+			.get_envs()
+			.filter(|(_, value)| value.is_none())
+			.map(|(key, _)| key.to_string_lossy().into_owned())
+			.collect();
+		for inherited in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] {
+			assert!(removed.iter().any(|k| k == inherited), "{inherited} kept: {removed:?}");
+		}
 	}
 }

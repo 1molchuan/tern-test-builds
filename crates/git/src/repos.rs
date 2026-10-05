@@ -346,6 +346,16 @@ impl Repos {
 		}
 	}
 
+	/// Forgets that finding the repository holding `dir` failed, so the next
+	/// [`Self::open`] looks again: the user asked again, and may have made
+	/// the checkout or settled what git refused since.
+	pub fn retry(&mut self, dir: &Place) {
+		if matches!(self.found.get(dir), Some(Err(_))) {
+			tracing::debug!(host = dir.host, dir = %dir.root.display(), "finding the repository again");
+			self.found.remove(dir);
+		}
+	}
+
 	/// The open repository holding `dir`, as [`Self::open`] found it.
 	pub fn holding(&self, dir: &Place) -> Option<&RepoSession> {
 		match self.found.get(dir) {
@@ -915,6 +925,26 @@ mod tests {
 			repos.poll();
 			std::thread::sleep(Duration::from_millis(5));
 		}
+	}
+
+	#[test]
+	fn a_directory_that_failed_is_found_again_when_asked_again() {
+		let checkouts = Checkouts::new();
+		let dir = Place::local(checkouts.0.join("later"));
+		std::fs::create_dir_all(&dir.root).unwrap();
+		let mut repos = repos();
+		assert_eq!(repos.open(&dir), Opening::Finding);
+		poll_until(&mut repos, |r| r.found.contains_key(&dir));
+		let Opening::Failed(why) = repos.open(&dir) else {
+			panic!("not a repository yet");
+		};
+		assert!(why.starts_with(&dir.root.display().to_string()), "names the directory: {why}");
+		checkouts.add("later");
+		assert!(matches!(repos.open(&dir), Opening::Failed(_)), "the answer is kept");
+		repos.retry(&dir);
+		assert_eq!(repos.open(&dir), Opening::Finding);
+		poll_until(&mut repos, |r| r.found.get(&dir).is_some_and(Result::is_ok));
+		assert!(matches!(repos.open(&dir), Opening::Open(_)));
 	}
 
 	/// A remote host's repository is found and run through its link, kept

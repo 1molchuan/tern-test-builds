@@ -523,6 +523,9 @@ message PaneInfo {
   bool keep_open = 11;
   // The title its program set.
   string title = 12;
+  // `cwd` is where the tmux pane a tmux client in front of it shows works,
+  // which its shell cannot report: windows take it over the shell's.
+  bool followed = 13;
 }
 
 // One process of a pane.
@@ -578,6 +581,10 @@ message Event {
   message CwdChanged {
     uint64 pane = 1;
     string cwd = 2;
+    // The daemon followed a tmux client in front of the shell into the
+    // directory of the tmux pane it shows, or back to the shell's own
+    // once it left: windows take it over the shell's report.
+    bool followed = 3;
   }
   message Bell {
     uint64 pane = 1;

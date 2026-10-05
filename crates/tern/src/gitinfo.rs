@@ -122,15 +122,27 @@ impl Reads {
 /// The root of the checkout holding `path` on this machine (the nearest
 /// ancestor with a `.git` entry: a directory, or a worktree's file);
 /// `None` outside one, and in a browser tab.
+///
+/// Ancestors as spelled come first, then those of the real path, as git
+/// walks: a shell's `$PWD` reached through a symbolic link into a
+/// checkout's subdirectory has no `.git` above it as spelled.
 pub fn root_of(path: &Path) -> Option<PathBuf> {
 	if cfg!(target_arch = "wasm32") {
 		return None;
 	}
-	path
-		.ancestors()
-		.skip(usize::from(path.is_file()))
-		.find(|dir| dir.join(".git").exists())
-		.map(Path::to_path_buf)
+	let up = |path: &Path| {
+		path
+			.ancestors()
+			.skip(usize::from(path.is_file()))
+			.find(|dir| dir.join(".git").exists())
+			.map(Path::to_path_buf)
+	};
+	up(path).or_else(|| {
+		let real = std::fs::canonicalize(path)
+			.ok()
+			.filter(|real| real != path)?;
+		up(&real)
+	})
 }
 
 /// A request to the worker: the directories on screen (those new to it are
@@ -450,5 +462,20 @@ mod tests {
 		let s = info.get(repo.path()).expect("a checkout");
 		assert_eq!((s.branch.as_deref(), s.untracked), (Some("main"), 1));
 		assert!(info.get(plain.path()).is_none());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_symlink_into_a_checkouts_subdirectory_finds_the_checkout() {
+		let home = tempfile::tempdir().expect("a directory");
+		let repo = home.path().join("monorepo");
+		std::fs::create_dir_all(repo.join("projects/app")).expect("directories");
+		std::fs::create_dir(repo.join(".git")).expect("a .git");
+		let link = home.path().join("app");
+		std::os::unix::fs::symlink(repo.join("projects/app"), &link).expect("a link");
+		let real = std::fs::canonicalize(&repo).expect("its real path");
+		assert_eq!(root_of(&link), Some(real));
+		assert_eq!(root_of(&repo.join("projects")), Some(repo), "spelled as given when it is there");
+		assert_eq!(root_of(home.path()), None);
 	}
 }

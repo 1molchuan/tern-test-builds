@@ -69,6 +69,7 @@ use super::{
 	json, process,
 	relay::Relay,
 	state::{self, Store},
+	tmux,
 	transport::{self, Claim, Listener},
 	wire::{
 		self, ClientInfo, ClientKind, DecodeError, Depth, Event, Events, Inspect, PaneInfo,
@@ -111,7 +112,8 @@ use put::PutJob;
 const IDLE_EXIT: Duration = Duration::from_secs(10);
 /// How often the daemon checks that its socket is still its own.
 const CLAIM_CHECK: Duration = Duration::from_secs(1);
-/// How often panes running a command read where their programs work
+/// How often panes running a command read where their programs work, and
+/// panes with a tmux client in front ask its server where its pane works
 /// ([`Daemon::follow_dirs`]).
 const FOLLOW_EVERY: Duration = Duration::from_secs(2);
 /// The id block each window gets (see [`Reply::Welcome`]).
@@ -195,6 +197,14 @@ enum Note {
 	Pane(u64),
 	/// The plugins have outputs waiting, or their directory changed.
 	Plugins,
+	/// The server of the tmux client in front of a pane said where the tmux
+	/// pane it shows works (`None`: it did not answer).
+	Tmux {
+		/// The pane.
+		pane: u64,
+		/// The directory.
+		dir:  Option<String>,
+	},
 }
 
 /// How other threads reach the loop: the note channel, and on Unix the
@@ -308,16 +318,32 @@ struct Pane {
 	/// command, whose shell reports no directory, follows its program
 	/// (an agent resuming a session elsewhere moves there).
 	moved_to:  Option<PathBuf>,
+	/// The tmux client in front of its shell ([`Daemon::follow_tmux`]).
+	tmux:      FollowedTmux,
+}
+
+/// What the daemon knows of a tmux client in front of a pane's shell,
+/// which keeps the directories its own shells report (OSC 7) to itself.
+#[derive(Debug, Default)]
+struct FollowedTmux {
+	/// Where the tmux pane it shows works, as its server last said; `None`
+	/// while no tmux client is in front, or before its server answered.
+	dir:    Option<PathBuf>,
+	/// A question to its server is on its way ([`Note::Tmux`]).
+	asking: bool,
 }
 
 impl Pane {
-	/// Its directory: as its shell last reported it (OSC 7), else where its
-	/// program works ([`Pane::moved_to`]), else where it started.
+	/// Its directory: where the tmux pane a tmux client in front of its
+	/// shell shows works ([`Pane::tmux`]), else as its shell last reported
+	/// it (OSC 7), else where its program works ([`Pane::moved_to`]), else
+	/// where it started.
 	fn dir(&self) -> &Path {
 		self
-			.term
-			.screen()
-			.cwd()
+			.tmux
+			.dir
+			.as_deref()
+			.or_else(|| self.term.screen().cwd())
 			.or(self.moved_to.as_deref())
 			.unwrap_or(self.cwd.as_path())
 	}
@@ -365,6 +391,7 @@ impl Pane {
 			identity: self.identity.clone(),
 			keep_open: self.keep_open,
 			title: screen.title().to_owned(),
+			followed: self.tmux.dir.is_some(),
 		}
 	}
 
@@ -1377,18 +1404,89 @@ impl Daemon {
 		}
 	}
 
-	/// Follows where the programs of the panes running a command work
-	/// ([`Daemon::follow_dir`]).
+	/// Follows tmux clients in front of the panes' shells
+	/// ([`Daemon::follow_tmux`]), and where the programs of the panes
+	/// running a command work ([`Daemon::follow_dir`]).
 	fn follow_dirs(&mut self) {
 		let ids: Vec<u64> = self
 			.panes
 			.iter()
-			.filter(|(_, p)| p.follows_dir())
+			.filter(|(_, p)| p.plugin.is_none() && p.exited.is_none())
 			.map(|(&id, _)| id)
 			.collect();
 		for id in ids {
-			self.follow_dir(id);
+			if !self.follow_tmux(id) {
+				self.follow_dir(id);
+			}
 		}
+	}
+
+	/// Follows a tmux client in front of pane `id`'s shell into the
+	/// directory of the tmux pane it shows, asking its server on a thread of
+	/// its own ([`Note::Tmux`], [`Daemon::tmux_answered`]); once it left,
+	/// tells the shell's own directory again. True while one is in front.
+	fn follow_tmux(&mut self, id: u64) -> bool {
+		let Some(pane) = self.panes.get_mut(&id) else {
+			return false;
+		};
+		let client = pane
+			.term
+			.foreground_pgid()
+			.and_then(|g| u32::try_from(g).ok())
+			.map(process::worker)
+			.and_then(tmux::client);
+		let Some(client) = client else {
+			if pane.tmux.dir.take().is_some() {
+				let dir = pane.dir().to_string_lossy().into_owned();
+				tracing::debug!(id, dir = %dir, "tmux left the pane; back to its shell's directory");
+				self.moved(id, dir, true);
+			}
+			return false;
+		};
+		if !pane.tmux.asking {
+			pane.tmux.asking = true;
+			let notes = Arc::clone(&self.notes);
+			let asked = thread::Builder::new()
+				.name("tern-daemon-tmux".into())
+				.spawn(move || {
+					let dir = tmux::ask(&client);
+					notes.send(Note::Tmux { pane: id, dir });
+				});
+			if let Err(error) = asked {
+				tracing::warn!(id, error = %error, "cannot ask tmux where its pane works");
+				pane.tmux.asking = false;
+			}
+		}
+		true
+	}
+
+	/// Pane `id`'s tmux server said where the tmux pane its client shows
+	/// works: when that moved, tells subscribers ([`Event::CwdChanged`],
+	/// `followed`), the plugins' hooks and their pane list.
+	fn tmux_answered(&mut self, id: u64, dir: Option<String>) {
+		let Some(pane) = self.panes.get_mut(&id) else {
+			return;
+		};
+		pane.tmux.asking = false;
+		let Some(dir) = dir else {
+			return;
+		};
+		if pane.tmux.dir.as_deref() == Some(Path::new(&dir)) {
+			return;
+		}
+		pane.tmux.dir = Some(PathBuf::from(&dir));
+		tracing::debug!(id, dir = %dir, "pane followed tmux into another directory");
+		self.moved(id, dir, true);
+	}
+
+	/// Tells subscribers ([`Event::CwdChanged`]), the plugins' hooks and
+	/// their pane list that pane `id` works in `dir` now; `followed` when
+	/// windows take it over what its shell reported.
+	fn moved(&mut self, id: u64, dir: String, followed: bool) {
+		self.dirty = true;
+		self.emit(&Event::CwdChanged { pane: id, cwd: dir.clone(), followed });
+		self.hook(id, Hook::Cwd(dir));
+		self.sync_panes();
 	}
 
 	/// Reads where pane `id`'s program works when the pane follows it
@@ -1422,10 +1520,7 @@ impl Daemon {
 			return;
 		}
 		tracing::debug!(id, dir = %dir, "pane program changed directory");
-		self.dirty = true;
-		self.emit(&Event::CwdChanged { pane: id, cwd: dir.clone() });
-		self.hook(id, Hook::Cwd(dir));
-		self.sync_panes();
+		self.moved(id, dir, false);
 	}
 
 	/// Notices programs that exited and tells every window.
@@ -1532,6 +1627,7 @@ impl Daemon {
 			Note::Screen { client, id } => self.screen_events(client, id),
 			Note::Pane(id) => self.pane_wrote(id),
 			Note::Plugins => self.plugins_ready(),
+			Note::Tmux { pane, dir } => self.tmux_answered(pane, dir),
 		}
 	}
 
@@ -2336,6 +2432,7 @@ impl Daemon {
 			inbox: None,
 			running: None,
 			moved_to: None,
+			tmux: FollowedTmux::default(),
 		});
 		self.sync_panes();
 		Ok(())
@@ -2584,7 +2681,7 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>) {
 				if !cwd.is_empty() {
 					hooks.push(Hook::Cwd(cwd.clone()));
 				}
-				heard.push(Event::CwdChanged { pane: id, cwd });
+				heard.push(Event::CwdChanged { pane: id, cwd, followed: false });
 			},
 			Term::Bell => heard.push(Event::Bell { pane: id }),
 			_ => {},

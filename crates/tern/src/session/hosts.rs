@@ -634,11 +634,15 @@ impl Session {
 		if id == LOCAL {
 			return;
 		}
+		let name = self.host(id).map_or("the host", |h| h.name.as_str());
 		let link: Result<Box<dyn stencil_git::repos::Link>, String> =
 			match self.host(id).and_then(|h| h.client.as_ref()) {
 				Some(c) if c.runs_git() => Ok(Box::new(c.git_link())),
-				Some(_) => Err(String::from("Update Tern on the host to open its repositories")),
-				None => Err(String::from("the host is not connected")),
+				Some(_) => Err(format!(
+					"{name} runs a Tern too old to read its repositories: update Tern on {name} (`tern \
+					 remote update` there) to open git blocks on it"
+				)),
+				None => Err(format!("{name} is not connected")),
 			};
 		self.repos.set_link(id, link);
 	}

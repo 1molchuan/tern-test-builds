@@ -574,14 +574,19 @@ pub enum Event {
 		/// The title.
 		title: String,
 	},
-	/// Pane `pane`'s shell reported its directory (empty: cleared), or the
+	/// Pane `pane`'s shell reported its directory (empty: cleared), the
 	/// program of a pane running a command, whose shell reports none (an
-	/// agent), moved to another.
+	/// agent), moved to another, or a tmux client in front of its shell
+	/// shows a tmux pane working in another (`followed`).
 	CwdChanged {
 		/// The pane.
-		pane: u64,
+		pane:     u64,
 		/// The directory.
-		cwd:  String,
+		cwd:      String,
+		/// The daemon followed a tmux client in front of the shell into
+		/// the directory of the tmux pane it shows, or back to the shell's
+		/// own once it left: windows take it over the shell's report.
+		followed: bool,
 	},
 	/// Pane `pane`'s program rang the bell.
 	Bell {
@@ -648,6 +653,9 @@ pub struct PaneInfo {
 	pub keep_open: bool,
 	/// The title its program set.
 	pub title:     String,
+	/// `cwd` is where the tmux pane a tmux client in front of its shell
+	/// shows works ([`Event::CwdChanged`]'s `followed`).
+	pub followed:  bool,
 }
 
 /// One client in an [`Inspect`] or a client [`Event`].
@@ -1638,6 +1646,7 @@ impl From<&PaneInfo> for pb::PaneInfo {
 			identity:  Some(pb::Identity::from(&pane.identity)),
 			keep_open: pane.keep_open,
 			title:     pane.title.clone(),
+			followed:  pane.followed,
 		}
 	}
 }
@@ -1659,6 +1668,7 @@ impl TryFrom<pb::PaneInfo> for PaneInfo {
 			identity:  identity_of(pb.identity)?,
 			keep_open: pb.keep_open,
 			title:     pb.title,
+			followed:  pb.followed,
 		})
 	}
 }
@@ -1770,9 +1780,11 @@ impl From<&Event> for pb::Event {
 			Event::TitleChanged { pane, title } => {
 				Kind::TitleChanged(event::TitleChanged { pane: *pane, title: title.clone() })
 			},
-			Event::CwdChanged { pane, cwd } => {
-				Kind::CwdChanged(event::CwdChanged { pane: *pane, cwd: cwd.clone() })
-			},
+			Event::CwdChanged { pane, cwd, followed } => Kind::CwdChanged(event::CwdChanged {
+				pane:     *pane,
+				cwd:      cwd.clone(),
+				followed: *followed,
+			}),
 			&Event::Bell { pane } => Kind::Bell(event::Bell { pane }),
 		};
 		Self { kind: Some(kind) }
@@ -1797,7 +1809,9 @@ impl TryFrom<pb::Event> for Event {
 			Kind::PaneExited(e) => Self::PaneExited { pane: e.pane, status: e.status },
 			Kind::LayoutChanged(e) => Self::LayoutChanged { by: e.by },
 			Kind::TitleChanged(e) => Self::TitleChanged { pane: e.pane, title: e.title },
-			Kind::CwdChanged(e) => Self::CwdChanged { pane: e.pane, cwd: e.cwd },
+			Kind::CwdChanged(e) => {
+				Self::CwdChanged { pane: e.pane, cwd: e.cwd, followed: e.followed }
+			},
 			Kind::Bell(e) => Self::Bell { pane: e.pane },
 		})
 	}
@@ -2728,6 +2742,7 @@ mod tests {
 						identity:  chain.clone(),
 						keep_open: true,
 						title:     String::from("vim ü"),
+						followed:  true,
 					}],
 					clients: vec![
 						ClientInfo {
@@ -2800,7 +2815,12 @@ mod tests {
 			Reply::Event(Event::PaneExited { pane: 2, status: 1 }),
 			Reply::Event(Event::LayoutChanged { by: 3 }),
 			Reply::Event(Event::TitleChanged { pane: 2, title: String::from("ü") }),
-			Reply::Event(Event::CwdChanged { pane: 2, cwd: String::new() }),
+			Reply::Event(Event::CwdChanged { pane: 2, cwd: String::new(), followed: false }),
+			Reply::Event(Event::CwdChanged {
+				pane:     2,
+				cwd:      String::from("/srv"),
+				followed: true,
+			}),
 			Reply::Event(Event::Bell { pane: 2 }),
 			Reply::Browser { id: 9, json: String::from("{\"ok\":{}}") },
 			Reply::BrowserCall { call: 1, json: String::new() },

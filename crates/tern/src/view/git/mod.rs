@@ -487,33 +487,43 @@ pub fn block_root(app: &mut Tern, dir: &Place) -> Result<Place, String> {
 }
 
 /// Opens block `id`'s repository in the session's repositories unless it
-/// is open (or failed to open before); a block opened on a directory
-/// inside a worktree, or spelled through a symlink, moves to the
-/// worktree's root once it is found.
+/// is open; a block opened on a directory inside a worktree, or spelled
+/// through a symlink, moves to the worktree's root once it is found. A
+/// failure stays on the block's card until the repositories look again
+/// (its host's link came back or changed, the user asked again).
 fn open_repo(app: &mut Tern, id: u64) {
 	let Some(view) = view(app, id) else {
 		return;
 	};
-	if view.failed.is_some() || app.session.repos.get(&view.root).is_some() {
+	if app.session.repos.get(&view.root).is_some() {
 		return;
 	}
 	let root = view.root.clone();
-	match app.session.repos.open(&root) {
-		Opening::Open(found) if found != root => {
-			app.session.resolve_git(id, found.root);
+	let failed = view.failed.clone();
+	let opening = app.session.repos.open(&root);
+	match &opening {
+		Opening::Open(found) if *found != root => {
+			app.session.resolve_git(id, found.root.clone());
 			retarget(app, id);
 		},
 		Opening::Open(_) => {
 			tracing::debug!(id, path = %root.root.display(), "repository attached to the git block");
 		},
 		Opening::Finding => {},
-		Opening::Failed(error) => {
+		Opening::Failed(error) if failed.as_ref() != Some(error) => {
 			let path = root.root.display();
 			tracing::warn!(id, path = %path, error = %error, "cannot attach the repository");
-			if let Some(view) = view_mut(app, id) {
-				view.failed = Some(error);
-			}
 		},
+		Opening::Failed(_) => {},
+	}
+	let error = match opening {
+		Opening::Failed(error) => Some(error),
+		Opening::Open(_) | Opening::Finding => None,
+	};
+	if failed != error
+		&& let Some(view) = view_mut(app, id)
+	{
+		view.failed = error;
 	}
 }
 
@@ -534,7 +544,7 @@ fn sync_layout(app: &mut Tern, id: u64) {
 	ui.toggle_class(root, "surface-open", surface);
 	ui.style(root).var("--insp", Length::Px(width));
 	let card = match (&view.failed, repo) {
-		(Some(error), _) => Some(("Not a git repository", error.clone())),
+		(Some(error), _) => Some((CANNOT_OPEN, error.clone())),
 		(None, Some(r)) if !r.ready => {
 			Some(("Reading the repository…", view.root.root.display().to_string()))
 		},
@@ -677,39 +687,86 @@ fn grip_end(app: &mut Tern, id: u64, ev: &Event) {
 }
 
 /// Shows a git block on the focused pane's checkout (New git block): the
-/// tab's block on it, else a new one beside; outside a checkout, a toast
-/// says so. On a remote host the checkout is found there: the block opens
-/// on the pane's directory and moves to its worktree's root once found.
+/// tab's block on it, else a new one beside.
+///
+/// Outside a checkout, or when it cannot open, a toast says why, naming the
+/// directory looked in. On a remote host (the pane's, or the attached host
+/// its shell reported its directory on) the checkout is found there: the
+/// block opens on the pane's directory and moves to its worktree's root
+/// once found. Asking again looks again where an earlier answer failed.
 pub fn open(app: &mut Tern) {
 	let Some(pane) = app.session.focused() else {
 		return;
 	};
-	let cwd = pane.cwd.clone();
-	let host = crate::session::hosts::host_of(pane.id);
+	let is_block = pane.git().is_some();
+	let dir = if is_block {
+		root(app, pane.id).ok_or_else(|| String::from("the git block shows no repository"))
+	} else {
+		pane_dir(app)
+	};
 	// A fresh lookup: a checkout made outside Tern a moment ago is not
 	// reported missing.
 	app.git.root.take();
-	let dir = if pane.git().is_none() && host != crate::session::hosts::LOCAL {
-		Some(Place::new(host, cwd.clone()))
-	} else {
-		focused_root(app)
-	};
-	let found = dir
-		.ok_or_else(|| format!("{} is not inside a git repository", cwd.display()))
-		.and_then(|dir| block_root(app, &dir));
+	let found = dir.and_then(|dir| {
+		let dir = if dir.is_local() && !is_block {
+			focused_root(app)
+				.ok_or_else(|| format!("{} is not inside a git repository", dir.root.display()))?
+		} else {
+			dir
+		};
+		app.session.repos.retry(&dir);
+		block_root(app, &dir)
+	});
 	match found {
 		Ok(root) => {
 			let id = block_for(app, &root).unwrap_or_else(|| app.session.open_git(root));
 			app.session.focus(id);
 		},
-		Err(error) => app.session.toasts.push(Toast {
-			level: ToastLevel::Info,
-			text:  String::from("Not a git repository"),
-			sub:   error,
-			pane:  None,
-		}),
+		Err(error) => {
+			tracing::info!(error = %error, "no git block for the focused pane");
+			app.session.toasts.push(Toast {
+				level: ToastLevel::Info,
+				text:  String::from(CANNOT_OPEN),
+				sub:   error,
+				pane:  None,
+			});
+		},
 	}
 	app.render();
+}
+
+/// The title of a git block, toast or tab that could not open its
+/// repository (the reason says which directory, and why).
+pub const CANNOT_OPEN: &str = "Cannot open the repository";
+
+/// Where the focused pane's directory is: on the pane's host, or, when its
+/// shell reported a directory on another machine (OSC 7 over ssh), on the
+/// attached host that machine is.
+///
+/// # Errors
+/// That machine is not attached to Tern, or no pane has focus.
+pub fn pane_dir(app: &Tern) -> Result<Place, String> {
+	use crate::session::hosts;
+
+	let pane = app
+		.session
+		.focused()
+		.ok_or_else(|| String::from("no pane has focus"))?;
+	let Some(name) = pane.cwd_host.as_deref() else {
+		return Ok(Place::new(hosts::host_of(pane.id), pane.cwd.clone()));
+	};
+	let attached = app.session.hosts();
+	attached
+		.iter()
+		.find(|host| hosts::names_machine_of(attached, host.id, name))
+		.map(|host| Place::new(host.id, pane.cwd.clone()))
+		.ok_or_else(|| {
+			format!(
+				"{} is on {name}, which is not attached to Tern: attach it as a host to open its \
+				 repositories",
+				pane.cwd.display()
+			)
+		})
 }
 
 /// Git block `id`'s view.
@@ -761,25 +818,21 @@ pub fn focused_root(app: &Tern) -> Option<Place> {
 	if pane.git().is_some() {
 		return root(app, pane.id);
 	}
-	let host = crate::session::hosts::host_of(pane.id);
-	if host != crate::session::hosts::LOCAL {
-		return app
-			.session
-			.repos
-			.holding(&Place::new(host, pane.cwd.clone()))
-			.map(RepoSession::location);
+	let dir = pane_dir(app).ok()?;
+	if !dir.is_local() {
+		return app.session.repos.holding(&dir).map(RepoSession::location);
 	}
 	let epoch = app.session.checkout_epoch();
-	let fresh = |l: &&RootLookup| l.epoch == epoch && l.cwd == pane.cwd && l.at.elapsed() < ROOT_TTL;
+	let fresh = |l: &&RootLookup| l.epoch == epoch && l.cwd == dir.root && l.at.elapsed() < ROOT_TTL;
 	if let Some(hit) = app.git.root.borrow().as_ref().filter(fresh) {
 		return hit.root.clone().map(Place::local);
 	}
 	// Spelled as the repositories resolve roots (symlinks followed), so it
 	// matches the blocks' roots.
 	let root =
-		crate::gitinfo::root_of(&pane.cwd).map(|root| dunce::canonicalize(&root).unwrap_or(root));
+		crate::gitinfo::root_of(&dir.root).map(|root| dunce::canonicalize(&root).unwrap_or(root));
 	*app.git.root.borrow_mut() =
-		Some(RootLookup { cwd: pane.cwd.clone(), epoch, at: Instant::now(), root: root.clone() });
+		Some(RootLookup { cwd: dir.root, epoch, at: Instant::now(), root: root.clone() });
 	root.map(Place::local)
 }
 
@@ -813,4 +866,60 @@ pub fn parts(app: &mut Tern, id: u64) -> Option<Parts<'_>> {
 	let settings = &session.settings.git;
 	let (repo, notes) = session.repos.split(&view.root);
 	Some(Parts { ui, view, repo, notes, settings, git, theme: *theme })
+}
+
+#[cfg(test)]
+mod tests {
+	use std::process::Command;
+
+	use super::*;
+
+	/// A session whose first pane works in `cwd`, and its window.
+	fn app_in(cwd: PathBuf) -> Tern {
+		Tern::new(crate::session::Session::new(crate::settings::Settings::default(), cwd, true))
+	}
+
+	/// `git init` in `dir`.
+	fn init(dir: &std::path::Path) {
+		let status = Command::new("git")
+			.args(["init", "-q"])
+			.current_dir(dir)
+			.status()
+			.expect("git runs");
+		assert!(status.success());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_pane_in_a_symlink_into_a_checkout_opens_its_repository() {
+		let home = tempfile::tempdir().expect("a directory");
+		let repo = home.path().join("monorepo");
+		std::fs::create_dir_all(repo.join("projects/app")).expect("directories");
+		init(&repo);
+		// `cd ~/app` through `~/app -> ~/monorepo/projects/app`: the shell
+		// reports the link, whose parents hold no `.git`.
+		let link = home.path().join("app");
+		std::os::unix::fs::symlink(repo.join("projects/app"), &link).expect("a link");
+		let mut app = app_in(link);
+		open(&mut app);
+		let root = Place::local(dunce::canonicalize(&repo).expect("its real path"));
+		assert!(block_for(&app, &root).is_some(), "no block; toasts: {:?}", app.session.toasts);
+	}
+
+	#[test]
+	fn a_directory_on_a_machine_not_attached_is_never_looked_up_here() {
+		let dir = tempfile::tempdir().expect("a directory");
+		init(dir.path());
+		let mut app = app_in(dir.path().to_path_buf());
+		let pane = app.session.focus_id().expect("a pane");
+		// The shell reported it over ssh, from a machine Tern is not
+		// attached to: the same path here is another directory.
+		app.session.pane_mut(pane).expect("the pane").cwd_host = Some(String::from("devbox.invalid"));
+		let why = pane_dir(&app).expect_err("not a directory here");
+		assert!(why.contains("devbox.invalid"), "names the machine: {why}");
+		assert_eq!(focused_root(&app), None, "the Files tabs do not follow it here either");
+		open(&mut app);
+		let here = Place::local(dunce::canonicalize(dir.path()).expect("its real path"));
+		assert!(block_for(&app, &here).is_none(), "opened this machine's checkout");
+	}
 }

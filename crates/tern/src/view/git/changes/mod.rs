@@ -167,7 +167,7 @@ fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 		Some((root, View::Opening)) => {
 			card(app, "Reading the repository…", &root.root.display().to_string());
 		},
-		Some((_, View::Failed(error))) => card(app, "Not a git repository", error),
+		Some((_, View::Failed(error))) => card(app, git::CANNOT_OPEN, error),
 		Some((_, View::Wip(w))) => wip::mount(app, w),
 	}
 	// The control focus was on (a list, a button) takes it again.

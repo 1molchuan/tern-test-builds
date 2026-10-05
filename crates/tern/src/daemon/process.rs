@@ -1,8 +1,8 @@
 //! What the system says about a pane's processes ([`super::wire::Proc`]):
-//! name, arguments and working directory by process id, read from
-//! `libproc` and `sysctl` on macOS and from `/proc` on Linux. On Windows
-//! only the executable's name is read: another process's arguments and
-//! directory live in its own memory.
+//! name, arguments, environment, executable and working directory by
+//! process id, read from `libproc` and `sysctl` on macOS and from `/proc`
+//! on Linux. On Windows only the executable's name is read: another
+//! process's arguments and directory live in its own memory.
 
 use super::wire::Proc;
 
@@ -36,7 +36,7 @@ pub(super) fn worker(leader: u32) -> u32 {
 
 /// Its executable's name (`proc_name`).
 #[cfg(target_os = "macos")]
-fn name(pid: u32) -> Option<String> {
+pub(super) fn name(pid: u32) -> Option<String> {
 	let pid = libc::c_int::try_from(pid).ok()?;
 	let mut buf = [0u8; 256];
 	// SAFETY: `buf` is valid for writes of its length, which is passed.
@@ -45,10 +45,34 @@ fn name(pid: u32) -> Option<String> {
 	Some(String::from_utf8_lossy(&buf[..len]).into_owned())
 }
 
-/// Its arguments from `KERN_PROCARGS2`: the argument count, the executable
-/// path, padding, then the arguments, each NUL-terminated.
+/// Its arguments ([`procargs`]).
 #[cfg(target_os = "macos")]
-fn argv(pid: u32) -> Option<Vec<String>> {
+pub(super) fn argv(pid: u32) -> Option<Vec<String>> {
+	procargs(pid).map(|(argv, _)| argv)
+}
+
+/// Its environment, `NAME=value` each ([`procargs`]; empty when
+/// unreadable: another user's process).
+#[cfg(target_os = "macos")]
+pub(super) fn environ(pid: u32) -> Vec<String> {
+	procargs(pid).map(|(_, env)| env).unwrap_or_default()
+}
+
+/// Its executable's path (`proc_pidpath`).
+#[cfg(target_os = "macos")]
+pub(super) fn exe(pid: u32) -> Option<std::path::PathBuf> {
+	let pid = libc::c_int::try_from(pid).ok()?;
+	let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+	// SAFETY: `buf` is valid for writes of its length, which is passed.
+	let len = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+	let len = usize::try_from(len).ok().filter(|&n| n > 0)?;
+	buf.truncate(len);
+	Some(std::path::PathBuf::from(String::from_utf8_lossy(&buf).into_owned()))
+}
+
+/// Its arguments and environment from `KERN_PROCARGS2` ([`split_procargs`]).
+#[cfg(target_os = "macos")]
+fn procargs(pid: u32) -> Option<(Vec<String>, Vec<String>)> {
 	let pid = libc::c_int::try_from(pid).ok()?;
 	let mut max: libc::c_int = 0;
 	let mut len = std::mem::size_of::<libc::c_int>();
@@ -83,21 +107,28 @@ fn argv(pid: u32) -> Option<Vec<String>> {
 			0,
 		)
 	};
-	if rc != 0 || len < 4 {
+	if rc != 0 {
 		return None;
 	}
-	let argc = usize::try_from(i32::from_ne_bytes(buf[..4].try_into().ok()?)).ok()?;
-	let rest = &buf[4..len];
+	split_procargs(&buf[..len.min(buf.len())])
+}
+
+/// A `KERN_PROCARGS2` answer's arguments and environment: the argument
+/// count, the executable path, the NULs padding it, the arguments, then
+/// the environment up to an empty string, each NUL-terminated.
+#[cfg(any(target_os = "macos", test))]
+fn split_procargs(buf: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
+	let argc = usize::try_from(i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?)).ok()?;
+	let rest = &buf[4..];
 	// Skip the executable path and the NULs padding it.
 	let path_end = rest.iter().position(|&b| b == 0)?;
 	let start = rest[path_end..].iter().position(|&b| b != 0)? + path_end;
-	Some(
-		rest[start..]
-			.split(|&b| b == 0)
-			.take(argc)
-			.map(|arg| String::from_utf8_lossy(arg).into_owned())
-			.collect(),
-	)
+	let mut strings = rest[start..]
+		.split(|&b| b == 0)
+		.map(|s| String::from_utf8_lossy(s).into_owned());
+	let argv = strings.by_ref().take(argc).collect();
+	let env = strings.take_while(|s| !s.is_empty()).collect();
+	Some((argv, env))
 }
 
 /// Its working directory (`PROC_PIDVNODEPATHINFO`).
@@ -145,14 +176,14 @@ fn children(pid: u32) -> Vec<u32> {
 
 /// Its name (`/proc/PID/comm`).
 #[cfg(target_os = "linux")]
-fn name(pid: u32) -> Option<String> {
+pub(super) fn name(pid: u32) -> Option<String> {
 	let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
 	Some(comm.trim_end_matches('\n').to_owned())
 }
 
 /// Its arguments (`/proc/PID/cmdline`, NUL-separated).
 #[cfg(target_os = "linux")]
-fn argv(pid: u32) -> Option<Vec<String>> {
+pub(super) fn argv(pid: u32) -> Option<Vec<String>> {
 	let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
 	let cmdline = cmdline.strip_suffix(&[0]).unwrap_or(&cmdline);
 	if cmdline.is_empty() {
@@ -164,6 +195,28 @@ fn argv(pid: u32) -> Option<Vec<String>> {
 			.map(|arg| String::from_utf8_lossy(arg).into_owned())
 			.collect(),
 	)
+}
+
+/// Its environment, `NAME=value` each (`/proc/PID/environ`; empty when
+/// unreadable: another user's process).
+#[cfg(target_os = "linux")]
+pub(super) fn environ(pid: u32) -> Vec<String> {
+	let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
+		return Vec::new();
+	};
+	environ
+		.split(|&b| b == 0)
+		.filter(|s| !s.is_empty())
+		.map(|s| String::from_utf8_lossy(s).into_owned())
+		.collect()
+}
+
+/// Its executable (`/proc/PID/exe`, which runs even when the file it
+/// started from was replaced since).
+#[cfg(target_os = "linux")]
+pub(super) fn exe(pid: u32) -> Option<std::path::PathBuf> {
+	let link = std::path::PathBuf::from(format!("/proc/{pid}/exe"));
+	std::fs::read_link(&link).ok().map(|_| link)
 }
 
 /// Its working directory (`/proc/PID/cwd`).
@@ -207,7 +260,7 @@ fn children(pid: u32) -> Vec<u32> {
 
 /// Its executable's file name (`QueryFullProcessImageNameW`).
 #[cfg(windows)]
-fn name(pid: u32) -> Option<String> {
+pub(super) fn name(pid: u32) -> Option<String> {
 	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 
 	use windows_sys::Win32::System::Threading::{
@@ -242,7 +295,7 @@ fn name(pid: u32) -> Option<String> {
 
 /// Elsewhere only whether it exists is known.
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
-fn name(pid: u32) -> Option<String> {
+pub(super) fn name(pid: u32) -> Option<String> {
 	let pid = libc::pid_t::try_from(pid).ok()?;
 	// SAFETY: signal 0 only checks that the process exists.
 	(unsafe { libc::kill(pid, 0) } == 0).then(String::new)
@@ -250,7 +303,19 @@ fn name(pid: u32) -> Option<String> {
 
 /// Elsewhere the arguments are not read.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn argv(_pid: u32) -> Option<Vec<String>> {
+pub(super) fn argv(_pid: u32) -> Option<Vec<String>> {
+	None
+}
+
+/// Elsewhere the environment is not read.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(super) const fn environ(_pid: u32) -> Vec<String> {
+	Vec::new()
+}
+
+/// Elsewhere the executable is not read.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(super) const fn exe(_pid: u32) -> Option<std::path::PathBuf> {
 	None
 }
 
@@ -280,5 +345,24 @@ mod tests {
 		let cwd = std::path::PathBuf::from(me.cwd.expect("readable"));
 		assert_eq!(cwd.canonicalize().ok(), here.canonicalize().ok());
 		assert!(describe(u32::MAX - 1).is_none(), "no such process");
+	}
+
+	#[test]
+	fn this_process_names_its_environment_and_executable() {
+		let env = environ(std::process::id());
+		let path = std::env::var("PATH").expect("PATH is set");
+		assert!(env.contains(&format!("PATH={path}")), "{env:?}");
+		let exe = exe(std::process::id()).expect("readable");
+		let me = std::env::current_exe().expect("current exe");
+		assert_eq!(exe.canonicalize().ok(), me.canonicalize().ok());
+	}
+
+	#[test]
+	fn procargs_split_arguments_from_the_environment() {
+		let mut buf = 2i32.to_ne_bytes().to_vec();
+		buf.extend_from_slice(b"/usr/bin/tmux\0\0\0tmux\0-Lwork\0TMUX_TMPDIR=/run/t\0A=b\0\0junk\0");
+		let (argv, env) = split_procargs(&buf).expect("well formed");
+		assert_eq!(argv, ["tmux", "-Lwork"]);
+		assert_eq!(env, ["TMUX_TMPDIR=/run/t", "A=b"]);
 	}
 }

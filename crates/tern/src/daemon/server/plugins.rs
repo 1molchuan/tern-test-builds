@@ -199,6 +199,7 @@ impl Daemon {
 				inbox: Some(inbox),
 				running: None,
 				moved_to: None,
+				tmux: super::FollowedTmux::default(),
 			});
 			self.sync_panes();
 			Ok(())
