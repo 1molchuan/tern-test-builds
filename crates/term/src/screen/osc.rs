@@ -394,7 +394,17 @@ impl Screen {
 				self.prompt_input = self
 					.prompt_row()
 					.filter(|_| !self.alt_screen() && !self.command_running)
-					.map(|first| (self.cursor.row - first, self.cursor.col));
+					.map(|first| {
+						// A prompt filling its row exactly leaves the wrap
+						// pending: input starts at the next row's first cell,
+						// not on the prompt's last one.
+						let below = self.cursor.row - first;
+						if self.cursor.wrap_pending {
+							(below + 1, 0)
+						} else {
+							(below, self.cursor.col)
+						}
+					});
 			},
 			b'C' => {
 				self.prompt_input = None;
@@ -926,6 +936,21 @@ mod tests {
 		assert_eq!(screen.input_start(), Some((0, 2)), "it scrolls with the prompt, cursor hidden");
 		osc(&mut screen, "\x1b]133;C\x07");
 		assert_eq!(screen.input_start(), None, "a command runs");
+	}
+
+	#[test]
+	fn a_prompt_filling_its_row_starts_the_input_on_the_next() {
+		let mut screen = Screen::new(10, 3);
+		screen.feed(b"\x1b]133;A\x07$ 1234567>\x1b]133;B\x07");
+		assert_eq!(screen.input_start(), Some((1, 0)));
+	}
+
+	#[test]
+	fn the_input_start_survives_a_snapshot() {
+		let mut screen = Screen::new(20, 3);
+		screen.feed(b"out\r\n\x1b]133;A\x07$ \x1b]133;B\x07ls");
+		let copy = Screen::restore(&screen.save(), crate::Config::default()).expect("restores");
+		assert_eq!(copy.input_start(), Some((1, 2)));
 	}
 
 	#[test]

@@ -217,6 +217,10 @@ impl Screen {
 		s.active_link = m.active_link;
 		s.links = HyperlinkPool::from_keys(m.link_keys);
 		s.cleared = m.cleared;
+		s.prompt_input = m
+			.prompt_input
+			.map(|p| Ok::<_, Corrupt>((size_of(p.below)?, size_of(p.col)?)))
+			.transpose()?;
 		s.restore_surfaces(m.surfaces_next, &m.surfaces, true);
 		Ok(s)
 	}
@@ -259,6 +263,9 @@ impl From<&Screen> for pb::Screen {
 			surfaces_next:    s.surfaces.next,
 			surfaces:         s.surfaces_snapshot(),
 			cleared:          s.cleared,
+			prompt_input:     s
+				.prompt_input
+				.map(|(below, col)| pb::PromptInput { below: size_code(below), col: size_code(col) }),
 		}
 	}
 }

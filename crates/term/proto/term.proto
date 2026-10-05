@@ -195,6 +195,15 @@ message Screen {
   bytes surfaces = 27;
   // The main screen was cleared since it last scrolled.
   bool cleared = 28;
+  // Where the shell's input starts (`OSC 133;B`); absent without one.
+  PromptInput prompt_input = 29;
+}
+
+// Where the shell's input line starts: rows below the prompt's first row
+// and a column.
+message PromptInput {
+  uint32 below = 1;
+  uint32 col = 2;
 }
 
 // A scrollback (`Screen::save_history`): the cold pages as they are stored

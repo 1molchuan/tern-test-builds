@@ -511,6 +511,9 @@ impl Predictor {
 			if self.pending() {
 				self.reset();
 			}
+			// The learned floor is in the old size's coordinates; the
+			// shell redraws its prompt after a resize.
+			self.floor = None;
 		}
 		if !self.armed(screen) && self.pending() {
 			self.reset();
@@ -1092,6 +1095,36 @@ mod tests {
 		p.cull(&screen, now);
 		assert!(!p.pending(), "every guess came true");
 		assert_eq!(shown(&p, &screen, 0), "$");
+	}
+
+	#[test]
+	fn held_backspace_stops_after_a_prompt_filling_its_row_exactly() {
+		let mut screen = Screen::new(10, 4);
+		screen.feed(b"\x1b]133;A\x07$ 1234567>\x1b]133;B\x07");
+		let mut p = far(100.0);
+		let now = confirm(&mut p, &mut screen);
+		let now = type_text(&mut p, &screen, "ab", now);
+		screen.feed(b"ab");
+		p.cull(&screen, now);
+		hold_backspace(&mut p, &screen, 6, now);
+		assert_eq!(shown(&p, &screen, 0), "$ 1234567>", "the prompt's last cell stays");
+		assert_eq!(p.cursor(), Some((1, 0)), "the input starts on the next row");
+	}
+
+	#[test]
+	fn a_resize_forgets_the_learned_input_start() {
+		let mut screen = prompt();
+		let mut p = far(100.0);
+		let now = confirm(&mut p, &mut screen);
+		screen.resize(30, 4);
+		// The shell redraws a wider prompt for the new size.
+		screen.feed(b"\r\x1b[K$$$ $ ");
+		let now = type_text(&mut p, &screen, "a", now);
+		screen.feed(b"a");
+		p.cull(&screen, now);
+		hold_backspace(&mut p, &screen, 6, now);
+		assert_eq!(shown(&p, &screen, 0), "$$$ $", "the redrawn prompt stays");
+		assert_eq!(p.cursor(), Some((0, 6)));
 	}
 
 	#[test]
