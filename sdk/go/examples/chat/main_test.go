@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/stencil-hq/tern"
+	tern "github.com/stencil-hq/tern-sdk/go"
 )
 
 func TestDraftEditsCodePoints(t *testing.T) {

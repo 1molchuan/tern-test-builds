@@ -10,9 +10,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/stencil-hq/tern"
-	"github.com/stencil-hq/tern/el"
-	"github.com/stencil-hq/tern/ui"
+	tern "github.com/stencil-hq/tern-sdk/go"
+	"github.com/stencil-hq/tern-sdk/go/el"
+	"github.com/stencil-hq/tern-sdk/go/ui"
 )
 
 // css is the form's stylesheet from the protocol book.

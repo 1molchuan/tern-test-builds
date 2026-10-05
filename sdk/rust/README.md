@@ -3,19 +3,16 @@
 Talk to Tern over the Tern Surface Protocol from any Rust program running in
 a terminal pane: describe the UI as a tree of nodes, and Tern lays it out,
 draws and animates it natively. Outside Tern the same program prints plain
-text. This crate implements the contract all four Tern SDKs share, in
-[`../README.md`](../README.md).
+text.
 
 Synchronous, no async runtime: `serde`, `serde_json`, `sha2`, `base64`,
 `thiserror`, `tracing`, and `libc` / `windows-sys` for the tty.
 
 ## Install
 
-In this workspace:
-
 ```toml
 [dependencies]
-tern-sdk = { path = "sdk/rust" }
+tern-sdk = { git = "https://github.com/stencil-hq/tern-sdk" }
 ```
 
 The library is `tern_sdk`.
@@ -26,8 +23,7 @@ tty detection, `Session::connect`, `print` and `ask`) is available only on
 Unix and Windows; these APIs are target-gated rather than stubbed on wasm.
 `term::Terminal` and the session's custom-transport API remain available.
 
-Tern's plugin worker uses `tern_sdk::reconcile` directly. The shared
-conformance corpus pins its diff operations.
+Tern's plugin worker uses `tern_sdk::reconcile` directly.
 
 ## Quick start
 
@@ -214,9 +210,7 @@ cargo run -p tern-sdk --example chat      # an inline surface with a composer
 ## Tests
 
 ```sh
-just test-pkg tern-sdk
+cargo test
 ```
 
-The suite runs the shared corpus in [`../conformance`](../conformance)
-(`framing`, `input`, `keys`, `reconcile`) and drives sessions over a scripted
-in-memory terminal.
+The suite drives sessions over a scripted in-memory terminal.

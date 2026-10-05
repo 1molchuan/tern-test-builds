@@ -5,7 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/stencil-hq/tern"
+	tern "github.com/stencil-hq/tern-sdk/go"
 )
 
 func TestDirectoryViewSeparatesHeaderAndFileKeys(t *testing.T) {

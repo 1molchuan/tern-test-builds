@@ -17,16 +17,16 @@ prompt that the native view would hide.
 
 ## Install
 
-From where you unpacked the SDK:
+From where you cloned the SDK (`git clone https://github.com/stencil-hq/tern-sdk`):
 
 ```sh
-tern plugin install tern-sdk/examples/terraform
+tern plugin install tern-sdk/plugins/examples/terraform
 ```
 
 or, to load it in place and reload on every save:
 
 ```sh
-tern plugin link tern-sdk/examples/terraform
+tern plugin link tern-sdk/plugins/examples/terraform
 ```
 
 Command lenses must be on (the `command_lenses` setting, on by default), and

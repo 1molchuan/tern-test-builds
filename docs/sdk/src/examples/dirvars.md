@@ -24,16 +24,16 @@ The plugin is host-only: the manifest names no window entry.
 
 ## Install
 
-From where you unpacked [the SDK](../index.md#the-sdk):
+From where you cloned [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install tern-sdk/examples/dirvars
+tern plugin install tern-sdk/plugins/examples/dirvars
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link tern-sdk/examples/dirvars
+tern plugin link tern-sdk/plugins/examples/dirvars
 ```
 
 Copy `sample.tern-env` to a project as `.tern-env`. Open **Directory
@@ -63,7 +63,7 @@ No variable denylist is a substitute for this explicit approval step.
 ## The file format
 
 ```sh
-{{#include ../../examples/dirvars/sample.tern-env}}
+{{#include ../../../../sdk/plugins/examples/dirvars/sample.tern-env}}
 ```
 
 | Form | Meaning |
@@ -196,17 +196,17 @@ missing, not ones you still have. `pane_exited` drops the pane's records.
 `plugin.toml`:
 
 ```toml
-{{#include ../../examples/dirvars/plugin.toml}}
+{{#include ../../../../sdk/plugins/examples/dirvars/plugin.toml}}
 ```
 
 `envfile.luau`:
 
 ```lua
-{{#include ../../examples/dirvars/envfile.luau}}
+{{#include ../../../../sdk/plugins/examples/dirvars/envfile.luau}}
 ```
 
 `host.luau`:
 
 ```lua
-{{#include ../../examples/dirvars/host.luau}}
+{{#include ../../../../sdk/plugins/examples/dirvars/host.luau}}
 ```

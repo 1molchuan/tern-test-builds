@@ -1,11 +1,9 @@
 # tern-sdk (Python)
 
-The Python SDK for the [Tern Surface Protocol](../../docs/sdk/src/protocol/index.md):
+The Python SDK for the [Tern Surface Protocol](https://docs.stencil.so/tern/protocol/index.html):
 a program running in a terminal pane describes its UI as a tree of nodes and
 Tern draws it natively. Outside Tern the same program falls back to plain
-text. This package implements the contract shared by every Tern SDK
-([`../README.md`](../README.md)) and passes its
-[conformance corpus](../conformance).
+text.
 
 Python 3.11 or newer, standard library only.
 
@@ -13,7 +11,7 @@ Python 3.11 or newer, standard library only.
 
 ```sh
 uv add tern-sdk            # from an index
-uv add ../path/to/sdk/python   # from a checkout
+uv add "tern-sdk @ git+https://github.com/stencil-hq/tern-sdk#subdirectory=python"
 ```
 
 The distribution is `tern-sdk`; the import is `tern_sdk`.
@@ -201,7 +199,7 @@ uv run examples/chat.py       # transcript + editor; Enter sends, Escape quits
 ## Development
 
 ```sh
-uv run pytest                 # conformance corpus, session, helpers
+uv run pytest                 # wire, UI, session, helpers
 uvx mypy --strict src examples
 uvx ruff check src tests examples
 uvx ruff format --check src tests examples

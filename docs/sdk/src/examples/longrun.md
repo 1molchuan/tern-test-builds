@@ -23,16 +23,16 @@ that uses both halves for one feature, with a module they share.
 
 ## Install
 
-From where you unpacked [the SDK](../index.md#the-sdk):
+From where you cloned [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install tern-sdk/examples/longrun
+tern plugin install tern-sdk/plugins/examples/longrun
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link tern-sdk/examples/longrun
+tern plugin link tern-sdk/plugins/examples/longrun
 ```
 
 The timings come from shell integration's prompt marks, so panes need it on
@@ -194,23 +194,23 @@ commands don't flash a segment, and writes whole seconds under a minute
 `plugin.toml`:
 
 ```toml
-{{#include ../../examples/longrun/plugin.toml}}
+{{#include ../../../../sdk/plugins/examples/longrun/plugin.toml}}
 ```
 
 `common.luau`, required by both halves:
 
 ```lua
-{{#include ../../examples/longrun/common.luau}}
+{{#include ../../../../sdk/plugins/examples/longrun/common.luau}}
 ```
 
 `host.luau`:
 
 ```lua
-{{#include ../../examples/longrun/host.luau}}
+{{#include ../../../../sdk/plugins/examples/longrun/host.luau}}
 ```
 
 `window.luau`:
 
 ```lua
-{{#include ../../examples/longrun/window.luau}}
+{{#include ../../../../sdk/plugins/examples/longrun/window.luau}}
 ```

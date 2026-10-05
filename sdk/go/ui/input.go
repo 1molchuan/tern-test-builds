@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/stencil-hq/tern"
+import tern "github.com/stencil-hq/tern-sdk/go"
 
 // Field holds the props editor and input share. The program owns the
 // text: answer keys with new Text and Cursor.

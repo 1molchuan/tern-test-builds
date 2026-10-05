@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/stencil-hq/tern"
-	"github.com/stencil-hq/tern/ui"
+	tern "github.com/stencil-hq/tern-sdk/go"
+	"github.com/stencil-hq/tern-sdk/go/ui"
 )
 
 // message is one transcript entry.

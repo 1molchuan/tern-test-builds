@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/stencil-hq/tern"
+import tern "github.com/stencil-hq/tern-sdk/go"
 
 // Spinner is an activity indicator (kind spinner).
 type Spinner struct {

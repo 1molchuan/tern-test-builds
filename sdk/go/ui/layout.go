@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/stencil-hq/tern"
+import tern "github.com/stencil-hq/tern-sdk/go"
 
 // Col is a vertical stack (kind col).
 type Col struct {

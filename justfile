@@ -271,25 +271,20 @@ tern-sdk-figures *files:
     cargo run -p stencil-surface --example surface-render --locked -- --out docs/sdk/src/figures "${files[@]}"
 
 # Build the published Tern plugin SDK site (docs.stencil.so/tern/, deployed by can.ac's
-# `publish.py docs`) into `out`: the docs/sdk mdBook, each page's Markdown beside its HTML
-# (`<page>.md`, for agents), and `tern-sdk.tar.gz`, which unpacks to `tern-sdk/` holding the
-# example plugins and the `tern.d.luau` definitions.
+# `publish.py docs`) into `out`: the docs/sdk mdBook with each page's Markdown beside its HTML
+# (`<page>.md`, for agents). The example plugins and `tern.d.luau` it points to ship in
+# github.com/stencil-hq/tern-sdk (.github/workflows/tern-sdk.yml).
 [group('tern')]
 tern-sdk-site out="target/tern-sdk-site":
     #!/usr/bin/env bash
     set -euo pipefail
     out={{ quote(absolute_path(out)) }}
     book=$(mktemp -d)
-    stage=$(mktemp -d)
-    trap 'rm -rf "$book" "$stage"' EXIT
+    trap 'rm -rf "$book"' EXIT
     mdbook build docs/sdk --dest-dir "$book"
     rm -rf "$out"
     mkdir -p "$out"
     cp -R "$book/html/." "$book/markdown/." "$out/"
-    mkdir "$stage/tern-sdk"
-    cp -R docs/sdk/examples "$stage/tern-sdk/examples"
-    cp crates/plugins/types/tern.d.luau "$stage/tern-sdk/tern.d.luau"
-    COPYFILE_DISABLE=1 tar -czf "$out/tern-sdk.tar.gz" --exclude .DS_Store -C "$stage" tern-sdk
 
 # Re-vendor omp's built-in themes into crates/tern/themes/omp.json from the pi checkout
 # (`OMP_SRC`, default /work/pi).

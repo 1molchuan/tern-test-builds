@@ -23,16 +23,16 @@ concern.
 
 ## Install
 
-From where you unpacked [the SDK](../index.md#the-sdk):
+From where you cloned [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install tern-sdk/examples/terraform
+tern plugin install tern-sdk/plugins/examples/terraform
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link tern-sdk/examples/terraform
+tern plugin link tern-sdk/plugins/examples/terraform
 ```
 
 Lenses need shell integration (it reports each command line) and the
@@ -195,17 +195,17 @@ is listed under `styles` in the manifest and installed as the global sheet
 `plugin.toml`:
 
 ```toml
-{{#include ../../examples/terraform/plugin.toml}}
+{{#include ../../../../sdk/plugins/examples/terraform/plugin.toml}}
 ```
 
 `host.luau`:
 
 ```lua
-{{#include ../../examples/terraform/host.luau}}
+{{#include ../../../../sdk/plugins/examples/terraform/host.luau}}
 ```
 
 `terraform.css`:
 
 ```css
-{{#include ../../examples/terraform/terraform.css}}
+{{#include ../../../../sdk/plugins/examples/terraform/terraform.css}}
 ```

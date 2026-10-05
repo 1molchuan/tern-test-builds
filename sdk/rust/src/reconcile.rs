@@ -1,6 +1,5 @@
 //! Layer 4: reconcile. A view diffed into frame ops with derived ids.
-//! Tern's plugin worker uses this reconciler directly; the shared SDK
-//! conformance corpus pins its operations.
+//! Tern's plugin worker uses this reconciler directly.
 //!
 //! A region root's id is its region's name; a child's is `<parent>.<key>`,
 //! where `key` is its `key` prop (a string, or an integer in decimal), else

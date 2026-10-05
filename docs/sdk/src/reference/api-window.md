@@ -758,8 +758,9 @@ end)
 
 The complete window-only Canvas Dashboard package in
 [the SDK](../index.md#the-sdk) has a palette command that finds an existing
-owned canvas after reload and a keyed status update handler. Install it
-with `tern plugin install tern-sdk/examples/canvas`.
+owned canvas after reload and a keyed status update handler. From where you
+cloned the SDK, install it with
+`tern plugin install tern-sdk/plugins/examples/canvas`.
 
 For headless inspection, `carly last` displays the last tool result or
 queued canvas Action prompt; `carly last "<contains>"` also asserts that

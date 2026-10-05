@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/stencil-hq/tern"
-	"github.com/stencil-hq/tern/ui"
+	tern "github.com/stencil-hq/tern-sdk/go"
+	"github.com/stencil-hq/tern-sdk/go/ui"
 )
 
 // steps are the work the example pretends to do.

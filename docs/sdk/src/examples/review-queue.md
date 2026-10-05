@@ -25,17 +25,17 @@ by a background process, and for a window command that opens a block.
 
 The block runs `gh` on the machine that runs your panes (the daemon's
 host), so install the [GitHub CLI](https://cli.github.com) there and sign
-in with `gh auth login`. Then, from where you unpacked
+in with `gh auth login`. Then, from where you cloned
 [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install tern-sdk/examples/review-queue
+tern plugin install tern-sdk/plugins/examples/review-queue
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link tern-sdk/examples/review-queue
+tern plugin link tern-sdk/plugins/examples/review-queue
 ```
 
 Press `alt+shift+cmd+r`, or run **Open review queue** from the palette.
@@ -196,17 +196,17 @@ preset already uses is left out with a warning in the log; see
 `plugin.toml`:
 
 ```toml
-{{#include ../../examples/review-queue/plugin.toml}}
+{{#include ../../../../sdk/plugins/examples/review-queue/plugin.toml}}
 ```
 
 `host.luau`:
 
 ```lua
-{{#include ../../examples/review-queue/host.luau}}
+{{#include ../../../../sdk/plugins/examples/review-queue/host.luau}}
 ```
 
 `window.luau`:
 
 ```lua
-{{#include ../../examples/review-queue/window.luau}}
+{{#include ../../../../sdk/plugins/examples/review-queue/window.luau}}
 ```

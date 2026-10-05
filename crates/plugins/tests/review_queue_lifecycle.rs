@@ -80,7 +80,7 @@ fn scenario(code: &str) {
 	)
 	.exec()
 	.unwrap();
-	lua.load(include_str!("../../../docs/sdk/examples/review-queue/host.luau"))
+	lua.load(include_str!("../../../sdk/plugins/examples/review-queue/host.luau"))
 		.set_name("review-queue/host.luau")
 		.exec()
 		.unwrap();

@@ -50,7 +50,7 @@ fn shared_history_and_threshold_refresh_every_idle_block() {
 	let store = data.join("longrun/kv.json");
 	fs::create_dir_all(&installed).unwrap();
 	fs::create_dir_all(store.parent().unwrap()).unwrap();
-	let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/sdk/examples/longrun");
+	let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/plugins/examples/longrun");
 	for name in ["plugin.toml", "host.luau", "window.luau", "common.luau"] {
 		fs::copy(example.join(name), installed.join(name)).unwrap();
 	}

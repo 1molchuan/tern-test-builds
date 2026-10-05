@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/stencil-hq/tern"
+import tern "github.com/stencil-hq/tern-sdk/go"
 
 // KV is an aligned key/value list (kind kv).
 type KV struct {

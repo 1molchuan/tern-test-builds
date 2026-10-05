@@ -23,16 +23,16 @@ file-backed block and for `tern.route.open`.
 
 ## Install
 
-From where you unpacked [the SDK](../index.md#the-sdk):
+From where you cloned [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install tern-sdk/examples/jsonx
+tern plugin install tern-sdk/plugins/examples/jsonx
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link tern-sdk/examples/jsonx
+tern plugin link tern-sdk/plugins/examples/jsonx
 ```
 
 Open a `.json` file from the Files pane or the palette, or choose
@@ -214,17 +214,17 @@ applies in every other at once.
 `plugin.toml`:
 
 ```toml
-{{#include ../../examples/jsonx/plugin.toml}}
+{{#include ../../../../sdk/plugins/examples/jsonx/plugin.toml}}
 ```
 
 `host.luau`:
 
 ```lua
-{{#include ../../examples/jsonx/host.luau}}
+{{#include ../../../../sdk/plugins/examples/jsonx/host.luau}}
 ```
 
 `window.luau`:
 
 ```lua
-{{#include ../../examples/jsonx/window.luau}}
+{{#include ../../../../sdk/plugins/examples/jsonx/window.luau}}
 ```

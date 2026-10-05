@@ -1,15 +1,15 @@
 # Tern SDK for Go
 
-`github.com/stencil-hq/tern` lets a Go program running in a terminal pane
-talk to Tern over the [Tern Surface Protocol](../../docs/sdk/src/protocol/index.md):
+`github.com/stencil-hq/tern-sdk/go` (package `tern`) lets a Go program running
+in a terminal pane talk to Tern over the
+[Tern Surface Protocol](https://docs.stencil.so/tern/protocol/index.html):
 it describes its UI as a tree of nodes, and Tern draws it natively. Outside
-Tern the same program falls back to plain text. The contract all four SDKs
-share is [`../README.md`](../README.md).
+Tern the same program falls back to plain text.
 
 ## Install
 
 ```sh
-go get github.com/stencil-hq/tern
+go get github.com/stencil-hq/tern-sdk/go
 ```
 
 Go 1.26 or later. The only dependencies are `golang.org/x/term` and
@@ -23,8 +23,8 @@ package main
 import (
 	"context"
 
-	"github.com/stencil-hq/tern"
-	"github.com/stencil-hq/tern/ui"
+	tern "github.com/stencil-hq/tern-sdk/go"
+	"github.com/stencil-hq/tern-sdk/go/ui"
 )
 
 func main() {
@@ -204,8 +204,6 @@ parentheses.
 ## Testing
 
 ```sh
-cd sdk/go && go test ./... && go test -race ./... && go vet ./... && gofmt -l .
+go test ./... && go test -race ./... && go vet ./... && gofmt -l .
 GOOS=windows go vet ./...
 ```
-
-The tests load and pass every case of [`../conformance`](../conformance).

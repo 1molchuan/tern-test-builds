@@ -1,0 +1,111 @@
+name: Tern SDK
+
+# Publishes the Tern SDK to github.com/stencil-hq/tern-sdk, a one-way mirror
+# of sdk/: each push to main that changes what it holds becomes one commit
+# there, the whole tree tools/build/tern-sdk.sh assembles (sdk/ with
+# standalone manifests, plus the plugin API's tern.d.luau). The mirror is
+# never edited by hand: a sync replaces its tree, so a change made there is
+# undone by the next one. Each sync names its monorepo commit in a
+# `Source-Commit` trailer, and a run whose commit is older than the one the
+# mirror holds (a re-run of an old run) pushes nothing. Run by hand on a
+# branch it prints what would change without pushing.
+#
+# Pushes over SSH with a deploy key: TERN_SDK_DEPLOY_KEY is the private half
+# of a key added to stencil-hq/tern-sdk with write access.
+on:
+   push:
+      branches: [main]
+      paths:
+         - sdk/**
+         - "!sdk/CONTRACT.md"
+         - "!sdk/conformance/**"
+         - crates/plugins/types/tern.d.luau
+         # The workspace and catalog versions written into the manifests.
+         - Cargo.toml
+         - package.json
+         - tools/build/tern-sdk.sh
+         - .github/workflows/tern-sdk.yml
+   workflow_dispatch:
+
+permissions:
+   contents: read
+
+# One sync at a time: a run queued behind another replaces any older queued
+# one, whose changes its own tree holds.
+concurrency:
+   group: tern-sdk
+   cancel-in-progress: false
+
+defaults:
+   run:
+      shell: bash
+
+jobs:
+   mirror:
+      runs-on: blacksmith-2vcpu-ubuntu-2404
+      steps:
+         - uses: useblacksmith/checkout@v1
+
+         # Binary files under sdk/, should any arrive, go out as their bytes
+         # rather than LFS pointers.
+         - name: Fetch LFS files
+           run: git lfs pull --include "sdk/**"
+
+         # The pinned nightly of rust-toolchain.toml, which .cargo/config.toml
+         # needs; `cargo package` writes the mirror's rust/Cargo.toml.
+         - name: Install Rust
+           run: rustup toolchain install
+
+         - name: Assemble
+           run: tools/build/tern-sdk.sh "$RUNNER_TEMP/tern-sdk"
+
+         # The assembled tree becomes a commit on top of the mirror's main
+         # (the first commit when the mirror is empty).
+         - name: Sync
+           working-directory: ${{ runner.temp }}/tern-sdk
+           env:
+              DEPLOY_KEY: ${{ secrets.TERN_SDK_DEPLOY_KEY }}
+              GH_TOKEN: ${{ github.token }}
+           run: |
+              : "${DEPLOY_KEY:?the TERN_SDK_DEPLOY_KEY secret is not set}"
+              (umask 077 && printf '%s\n' "$DEPLOY_KEY" >"$RUNNER_TEMP/deploy-key")
+              # GitHub's published host key (api.github.com/meta).
+              echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' \
+                 >"$RUNNER_TEMP/known_hosts"
+              export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deploy-key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+
+              git init --quiet --initial-branch=main
+              git remote add origin git@github.com:stencil-hq/tern-sdk.git
+              found=0
+              git ls-remote --exit-code --heads origin main >/dev/null || found=$?
+              case $found in
+              0)
+                 git fetch --quiet --depth=1 origin main
+                 git reset --quiet --soft FETCH_HEAD
+                 synced=$(git log -1 --format='%(trailers:key=Source-Commit,valueonly)' HEAD)
+                 if [[ -n $synced && $synced != "$GITHUB_SHA" ]]; then
+                    order=$(gh api "repos/$GITHUB_REPOSITORY/compare/$synced...$GITHUB_SHA" --jq .status)
+                    if [[ $order == behind ]]; then
+                       echo "::notice::stencil-hq/tern-sdk already holds $synced, newer than $GITHUB_SHA"
+                       exit 0
+                    fi
+                 fi
+                 ;;
+              2) echo "::notice::stencil-hq/tern-sdk is empty; this is its first commit" ;;
+              *) exit "$found" ;;
+              esac
+
+              git add --all
+              if git diff --cached --quiet; then
+                 echo "::notice::stencil-hq/tern-sdk already matches $GITHUB_SHA"
+                 exit 0
+              fi
+              git diff --cached --stat
+              git -c user.name='github-actions[bot]' \
+                 -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                 commit --quiet -m "chore: synced the sdk" -m "Source-Commit: $GITHUB_SHA"
+              if [[ $GITHUB_REF == refs/heads/main ]]; then
+                 git push --quiet origin HEAD:main
+              else
+                 echo "::notice::$GITHUB_REF is not main: not pushed"
+              fi

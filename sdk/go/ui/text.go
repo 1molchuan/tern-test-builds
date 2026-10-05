@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/stencil-hq/tern"
+import tern "github.com/stencil-hq/tern-sdk/go"
 
 // Text is styled spans, wrapped or truncated (kind text).
 type Text struct {

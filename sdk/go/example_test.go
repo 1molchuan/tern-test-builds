@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/stencil-hq/tern"
-	"github.com/stencil-hq/tern/el"
-	"github.com/stencil-hq/tern/ui"
+	tern "github.com/stencil-hq/tern-sdk/go"
+	"github.com/stencil-hq/tern-sdk/go/el"
+	"github.com/stencil-hq/tern-sdk/go/ui"
 )
 
 // Print shows a view in Tern, or its plain text elsewhere (here: a test's

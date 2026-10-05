@@ -1,16 +1,15 @@
 # SDKs
 
 Four libraries speak TSP for you, in Rust, Python, Go and TypeScript. They
-live in the Stencil repository under `sdk/`, share one contract
-(`sdk/README.md`) and pass one conformance corpus (`sdk/conformance/`), so
-they agree byte for byte on the wire.
+live in the [stencil-hq/tern-sdk](https://github.com/stencil-hq/tern-sdk)
+repository and agree byte for byte on the wire.
 
 | Language | Package | Builders |
 | --- | --- | --- |
-| Rust | crate `tern-sdk` (`sdk/rust`) | `ui::card().head("…").child(…)`, handlers as your message type |
-| Python | `tern-sdk`, `import tern_sdk` (`sdk/python`) | `ui.card(…, head="…")`, handlers as callables |
-| Go | `github.com/stencil-hq/tern` (`sdk/go`) | `ui.Card{Head: ui.T("…")}`, handlers as funcs |
-| TypeScript | `@stencil-hq/tern` (`sdk/typescript`) | TSX: `<card head="…">`, handlers as props |
+| Rust | crate `tern-sdk` ([`rust/`](https://github.com/stencil-hq/tern-sdk/tree/main/rust)) | `ui::card().head("…").child(…)`, handlers as your message type |
+| Python | `tern-sdk`, `import tern_sdk` ([`python/`](https://github.com/stencil-hq/tern-sdk/tree/main/python)) | `ui.card(…, head="…")`, handlers as callables |
+| Go | `github.com/stencil-hq/tern-sdk/go` ([`go/`](https://github.com/stencil-hq/tern-sdk/tree/main/go)) | `ui.Card{Head: ui.T("…")}`, handlers as funcs |
+| TypeScript | `@stencil-hq/tern` ([`typescript/`](https://github.com/stencil-hq/tern-sdk/tree/main/typescript)) | TSX: `<card head="…">`, handlers as props |
 
 The same card, kept in the scrollback in Tern and printed as plain text
 anywhere else:

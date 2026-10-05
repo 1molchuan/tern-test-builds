@@ -18,7 +18,6 @@
 //! 6. [`print`], [`ask`] and [`plain`]: one-call helpers and the plain-text
 //!    fallback.
 //!
-//! The shared contract of the four Tern SDKs is `sdk/README.md`.
 //! Process-tty APIs (`term::Tty`, `Session::connect`, `print` and `ask`)
 //! require Unix or Windows. The wire, input, node and reconcile layers
 //! also build on `wasm32-unknown-unknown`.

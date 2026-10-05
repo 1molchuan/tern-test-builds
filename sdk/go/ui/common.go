@@ -16,7 +16,7 @@ import (
 	"encoding/json"
 	"strconv"
 
-	"github.com/stencil-hq/tern"
+	tern "github.com/stencil-hq/tern-sdk/go"
 )
 
 // Nodes lists elements, as children or as a view region (a col).

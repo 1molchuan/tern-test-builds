@@ -3,8 +3,7 @@
 TypeScript SDK for the Tern Surface Protocol (TSP): a program running in a
 terminal pane describes its UI as a tree of nodes, and Tern lays it out,
 draws and animates it natively. Outside Tern the same program falls back to
-plain text. The shared contract all four SDKs follow is in
-[`../README.md`](../README.md).
+plain text.
 
 ESM, zero runtime dependencies. Runs from source under Bun, and from `dist/`
 under Node 22 or newer.
@@ -184,7 +183,7 @@ bun examples/chat.tsx       # an inline surface with an editor in the dock
 ## Development
 
 ```sh
-bun test                    # unit, session and conformance tests
+bun test                    # unit and session tests
 bun run typecheck
 bun run build               # dist/ for Node
 ```

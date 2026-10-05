@@ -1,4 +1,4 @@
-module github.com/stencil-hq/tern
+module github.com/stencil-hq/tern-sdk/go
 
 go 1.26.0
 

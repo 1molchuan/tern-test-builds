@@ -23,16 +23,16 @@ plugin changes.
 
 ## Install
 
-From where you unpacked [the SDK](../index.md#the-sdk):
+From where you cloned [the SDK](../index.md#the-sdk):
 
 ```sh
-tern plugin install tern-sdk/examples/workspaces
+tern plugin install tern-sdk/plugins/examples/workspaces
 ```
 
 While you change it, link it instead so Tern reloads it on every save:
 
 ```sh
-tern plugin link tern-sdk/examples/workspaces
+tern plugin link tern-sdk/plugins/examples/workspaces
 ```
 
 Then open a shell inside a project that has `.tern/workspace.json` (the
@@ -48,7 +48,7 @@ TERN_WORKSPACE=~/src/webapp tern
 ## The workspace file
 
 ```json
-{{#include ../../examples/workspaces/.tern/workspace.json}}
+{{#include ../../../../sdk/plugins/examples/workspaces/.tern/workspace.json}}
 ```
 
 | Field | Where | Meaning |
@@ -188,23 +188,23 @@ plugin's segments. See [Chrome and Styling](../guides/chrome.md).
 `plugin.toml`:
 
 ```toml
-{{#include ../../examples/workspaces/plugin.toml}}
+{{#include ../../../../sdk/plugins/examples/workspaces/plugin.toml}}
 ```
 
 `workspace.luau`:
 
 ```lua
-{{#include ../../examples/workspaces/workspace.luau}}
+{{#include ../../../../sdk/plugins/examples/workspaces/workspace.luau}}
 ```
 
 `window.luau`:
 
 ```lua
-{{#include ../../examples/workspaces/window.luau}}
+{{#include ../../../../sdk/plugins/examples/workspaces/window.luau}}
 ```
 
 `workspaces.css`:
 
 ```css
-{{#include ../../examples/workspaces/workspaces.css}}
+{{#include ../../../../sdk/plugins/examples/workspaces/workspaces.css}}
 ```

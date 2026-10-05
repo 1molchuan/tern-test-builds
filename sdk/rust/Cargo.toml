@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
+license = "MIT"
+repository = "https://github.com/stencil-hq/tern-sdk"
+# Reads ../conformance, which isn't part of the package (or the public SDK repository).
+exclude = ["tests/conformance.rs"]
 
 [lib]
 name = "tern_sdk"

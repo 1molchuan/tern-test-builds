@@ -11,8 +11,8 @@
 package el
 
 import (
-	"github.com/stencil-hq/tern"
-	"github.com/stencil-hq/tern/ui"
+	tern "github.com/stencil-hq/tern-sdk/go"
+	"github.com/stencil-hq/tern-sdk/go/ui"
 )
 
 // Props are the props of every tag but input and hr.

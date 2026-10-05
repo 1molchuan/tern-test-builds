@@ -22,16 +22,16 @@ marks.
 
 ## Install
 
-From where you unpacked the SDK:
+From where you cloned the SDK (`git clone https://github.com/stencil-hq/tern-sdk`):
 
 ```sh
-tern plugin install tern-sdk/examples/longrun
+tern plugin install tern-sdk/plugins/examples/longrun
 ```
 
 or, to load it in place and reload on every save:
 
 ```sh
-tern plugin link tern-sdk/examples/longrun
+tern plugin link tern-sdk/plugins/examples/longrun
 ```
 
 The threshold is stored in the plugin's `kv.json` as `threshold_ms`; the

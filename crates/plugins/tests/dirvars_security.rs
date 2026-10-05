@@ -25,7 +25,8 @@ impl Project {
 		let plugins = tmp.path().join("plugins");
 		let installed = plugins.join("dirvars");
 		fs::create_dir_all(&installed).unwrap();
-		let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/sdk/examples/dirvars");
+		let example =
+			Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/plugins/examples/dirvars");
 		for name in ["plugin.toml", "host.luau", "envfile.luau"] {
 			fs::copy(example.join(name), installed.join(name)).unwrap();
 		}
