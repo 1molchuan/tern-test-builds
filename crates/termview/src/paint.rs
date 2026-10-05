@@ -42,6 +42,7 @@ use crate::{
 	contrast::{Corrector, selection_tint},
 	images::Picture,
 	look::{Back, Inks, Look, cell_starts, char_cols, look},
+	powerline,
 };
 
 /// Opacity of dim (SGR 2) text.
@@ -441,13 +442,18 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				let cols = char_cols(run);
 				let pitch = cols.map(|w| f32::from(w) * m.w);
 				cell_starts(run, starts);
-				// Box-drawing characters are stroked on the cell grid, not
-				// shaped: a face's glyphs overshoot the cell and bead into a
-				// dashed line (see [`boxdraw`]). Only one shaped as a cluster
-				// of its own: one a ligature or a combining mark fused with
-				// its neighbours stays with the font, which draws them all.
+				// Box-drawing characters and powerline separators are drawn
+				// on the cell grid, not shaped: a face's glyphs overshoot the
+				// cell and bead into a dashed line (see [`boxdraw`]) or fall
+				// short of the row (see [`powerline`]). Only one shaped as a
+				// cluster of its own: one a ligature or a combining mark
+				// fused with its neighbours stays with the font, which draws
+				// them all.
 				let mut stroked: Vec<usize> = Vec::new();
-				let boxes = run.text.chars().any(|c| boxdraw::shape(c).is_some());
+				let boxes = run
+					.text
+					.chars()
+					.any(|c| boxdraw::shape(c).is_some() || powerline::shape(c).is_some());
 				if let Some(p) = pitch.filter(|_| boxes) {
 					let mut clusters: Vec<usize> = line
 						.runs
@@ -466,12 +472,19 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 						let Some(c) = run.text[byte..].chars().next() else {
 							continue;
 						};
-						if let Some(shape) = boxdraw::shape(c).filter(|_| alone(byte, c.len_utf8())) {
-							#[expect(clippy::cast_precision_loss, reason = "column in a visible row")]
-							let x = left + i as f32 * p;
-							boxdraw::draw(cx, shape, gfx::Rect::new(x, top, p, m.h), scale, &paint);
-							stroked.push(byte);
+						if !alone(byte, c.len_utf8()) {
+							continue;
 						}
+						#[expect(clippy::cast_precision_loss, reason = "column in a visible row")]
+						let rect = gfx::Rect::new(left + i as f32 * p, top, p, m.h);
+						if let Some(shape) = boxdraw::shape(c) {
+							boxdraw::draw(cx, shape, rect, scale, &paint);
+						} else if let Some(shape) = powerline::shape(c) {
+							powerline::draw(cx, shape, rect, scale, &paint);
+						} else {
+							continue;
+						}
+						stroked.push(byte);
 					}
 				}
 				match pitch {

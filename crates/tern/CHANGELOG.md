@@ -32,6 +32,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - **The Shell setting works with any shell on Windows**: Git Bash, nu, cmd, WSL and others start as set instead of failing on PowerShell's `-NoLogo` flag, and agent blocks run through cmd with `/c`. Every shell gets only the flags it takes, on every platform
+- Powerline prompts draw cleanly: separator arrows, half circles and slants fill their cells and meet the segment colors beside them without seams or notches, at any font size
 - IME composition (Korean, Japanese, Chinese) shows underlined at the caret in omp's composer while you type, instead of only once committed
 - ⌘C and ⌘X work in omp's composer while typing with Korean and other non-Latin input sources (Ctrl+C/X on Windows and Linux too), and ⌘Z undoes there as ⌃Z already did
 - End, ⇧End and ⌘→ in omp's composer reach the end of a line that holds an image or file chip

@@ -131,6 +131,7 @@ mod keys;
 mod look;
 pub mod mini;
 mod paint;
+mod powerline;
 pub mod predict;
 mod prompt;
 mod ruler;
