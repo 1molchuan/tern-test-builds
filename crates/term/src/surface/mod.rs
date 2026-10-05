@@ -130,6 +130,25 @@ pub struct Surface {
 	/// ([`crate::Screen::seed_surfaces`]): no program owns it, so a shell
 	/// prompt leaves it and no program adopts it.
 	pub(crate) seeded:         bool,
+	/// What the last snapshot serialized of the document.
+	pub(crate) wire:           WireCache,
+}
+
+/// A surface's [`doc::WireMemo`], locked as snapshots read the screen
+/// shared. A copy of the surface starts without one.
+#[derive(Default)]
+pub(crate) struct WireCache(pub(crate) parking_lot::Mutex<doc::WireMemo>);
+
+impl Clone for WireCache {
+	fn clone(&self) -> Self {
+		Self::default()
+	}
+}
+
+impl std::fmt::Debug for WireCache {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("WireCache")
+	}
 }
 
 impl Surface {
@@ -151,6 +170,7 @@ impl Surface {
 			sheets_version: 0,
 			quiet: false,
 			seeded: false,
+			wire: WireCache::default(),
 		}
 	}
 

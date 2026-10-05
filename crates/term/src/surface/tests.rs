@@ -1485,6 +1485,57 @@ fn snapshots_carry_every_clocked_age_and_countdowns_stay_countdowns() {
 	assert_eq!(doc.get("a").and_then(|n| n.nested_age_at("stats", 6000)), Some(10_000));
 }
 
+#[test]
+fn every_snapshot_carries_the_changes_since_the_one_before() {
+	// Each snapshot copies the blocks an earlier one wrote while their
+	// stamps hold still: none may come back as it was before a change.
+	for seed in 1..20_u64 {
+		let mut rng = Rng(seed.wrapping_mul(0x2f8b_3c4d_a1e5_9077));
+		let mut s = screen(24, 5, 200, crate::SURFACE_BUDGET);
+		s.feed(&msg("o", &json!({"id": "s1"})));
+		s.feed(&msg("f", &regions()));
+		for seq in 1..40 {
+			s.feed(&msg("f", &random_frame(&mut rng, seq)));
+			let copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+			assert_eq!(doc_of(&copy).to_wire(), doc_of(&s).to_wire(), "seed {seed}, frame {seq}");
+			assert_eq!(settled(doc_of(&copy)), settled(doc_of(&s)), "seed {seed}, frame {seq}");
+			assert_eq!(doc_of(&copy).focus(), doc_of(&s).focus(), "seed {seed}, frame {seq}");
+		}
+	}
+}
+
+#[test]
+fn a_snapshot_advances_the_ages_in_blocks_an_earlier_one_wrote() {
+	let mut s = screen(40, 8, 100, crate::SURFACE_BUDGET);
+	s.set_surface_clock(1000);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "turn", "k": "card", "c": [
+					{"id": "up", "k": "elapsed", "p": {"age": 2000, "format": "short"}},
+					{"id": "a", "k": "agent", "p": {"status": "running",
+						"stats": {"age": 5000, "tools": 1}}},
+				]},
+				{"id": "t", "k": "tool", "p": {"name": "bash", "status": "running", "age": 500}},
+			]}],
+		]}),
+	));
+	s.set_surface_clock(2000);
+	let early = s.save();
+	// Nothing changes but the clock.
+	s.set_surface_clock(4000);
+	let late = s.save();
+	assert_ne!(early, late);
+	let copy = Screen::restore(&late, Config::default()).expect("restores");
+	let doc = doc_of(&copy);
+	let props = |id: &str| doc.get(id).expect("restored").props().clone();
+	assert_eq!(props("up")["age"], 5000);
+	assert_eq!(props("a")["stats"], json!({"age": 8000, "tools": 1}));
+	assert_eq!(props("t")["age"], 3500);
+}
+
 /// The bodies of the `f` messages in `bytes`, in order.
 fn frame_pieces(bytes: &[u8]) -> Vec<Vec<u8>> {
 	let text = std::str::from_utf8(bytes).expect("utf-8");

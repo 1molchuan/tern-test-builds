@@ -1269,69 +1269,42 @@ impl Screen {
 				let body = json!({"sf": surface.id, "name": sheet.name, "css": sheet.css});
 				chunked(&mut out, "s", &format!("c=css{n}-{i}"), body.to_string().as_bytes());
 			}
+			// The frame's JSON is written as it goes, each region's blocks
+			// copied from the surface's memo when unchanged since the last
+			// snapshot (`Document::write_wire`).
 			let doc = &surface.doc;
 			let root = doc.root();
-			let mut ops: Vec<Value> = Vec::new();
+			let (sf, root_id) = (json!(surface.id), json!(root.id()));
+			let mut frame = format!("{{\"sf\":{sf},\"s\":{},\"ops\":[", surface.seq).into_bytes();
 			if !root.props().is_empty() {
-				ops.push(json!(["set", root.id(), root.props()]));
+				push_op(&mut frame, &json!(["set", root_id, root.props()]));
 			}
+			let mut memo = surface.wire.0.lock();
 			for child in doc.children(root) {
-				let mut wire = doc.subtree_wire(child.id()).unwrap_or(Value::Null);
-				self.advance_ages(doc, &mut wire);
-				ops.push(json!(["add", child.id(), root.id(), null, wire]));
+				next_op(&mut frame);
+				let head = format!("[\"add\",{},{root_id},null,", json!(child.id()));
+				frame.extend_from_slice(head.as_bytes());
+				doc.write_wire(child, self.surfaces.clock, &mut memo, &mut frame);
+				frame.push(b']');
 			}
-			ops.extend(
-				doc.settled_ids()
-					.into_iter()
-					.map(|id| json!(["settle", &*id])),
-			);
+			memo.finish();
+			drop(memo);
+			for id in doc.settled_ids() {
+				push_op(&mut frame, &json!(["settle", &*id]));
+			}
 			if let Some(focus) = doc.focus() {
-				ops.push(json!(["focus", focus]));
+				push_op(&mut frame, &json!(["focus", focus]));
 			}
 			if doc.suspended() {
-				ops.push(json!(["suspend"]));
+				push_op(&mut frame, &json!(["suspend"]));
 			}
-			let frame = json!({"sf": surface.id, "s": surface.seq, "ops": ops});
-			chunked(&mut out, "f", &format!("c=snap{n}"), frame.to_string().as_bytes());
+			frame.extend_from_slice(b"]}");
+			chunked(&mut out, "f", &format!("c=snap{n}"), &frame);
 			if (surface.closed || close) && surface.mode != SurfaceMode::Block {
 				out.extend_from_slice(&wire::encode("x", &json!({"id": surface.id, "keep": true})));
 			}
 		}
 		out
-	}
-
-	/// Rewrites every age Tern clocks in `wire` to the current clock: the
-	/// `age` of `elapsed`, `tool` and running lens `block` nodes, and an
-	/// `agent`'s `stats.age`, `tool.age` and `retry.age`.
-	fn advance_ages(&self, doc: &crate::surface::Document, wire: &mut Value) {
-		let Some(object) = wire.as_object_mut() else {
-			return;
-		};
-		let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
-		let clock = self.surfaces.clock;
-		if let Some(node) = doc.get(id)
-			&& let Some(Value::Object(props)) = object.get_mut("p")
-		{
-			match node.kind() {
-				Kind::Elapsed | Kind::Tool | Kind::Block => {
-					rewrite_age(props, node.age_at(clock));
-				},
-				Kind::Agent => {
-					for key in ["stats", "tool", "retry"] {
-						let age = node.nested_age_at(key, clock);
-						if let Some(Value::Object(inner)) = props.get_mut(key) {
-							rewrite_age(inner, age);
-						}
-					}
-				},
-				_ => {},
-			}
-		}
-		if let Some(Value::Array(children)) = object.get_mut("c") {
-			for child in children {
-				self.advance_ages(doc, child);
-			}
-		}
 	}
 
 	/// Replays [`Screen::surfaces_snapshot`] bytes into a freshly restored
@@ -1393,15 +1366,17 @@ pub(super) struct Anchored {
 	pub(super) size:          (usize, usize),
 }
 
-/// Sets `props`' `age` to `age`, its value now. A countdown (a negative age
-/// as sent) stays one once it has ended: at `-1` it shows zero, where `0` or
-/// more would count up.
-fn rewrite_age(props: &mut Map<String, Value>, age: Option<i64>) {
-	let (Some(age), Some(sent)) = (age, props.get("age").and_then(Value::as_f64)) else {
-		return;
-	};
-	let age = if sent < 0.0 { age.min(-1) } else { age };
-	props.insert("age".into(), age.into());
+/// Starts the next op of the snapshot frame `frame` (`…"ops":[…` so far).
+fn next_op(frame: &mut Vec<u8>) {
+	if frame.last() != Some(&b'[') {
+		frame.push(b',');
+	}
+}
+
+/// Appends `op` to the snapshot frame `frame` (`…"ops":[…` so far).
+fn push_op(frame: &mut Vec<u8>, op: &Value) {
+	next_op(frame);
+	frame.extend_from_slice(op.to_string().as_bytes());
 }
 
 /// Appends `body` as `verb` messages of about [`SNAPSHOT_CHUNK`] bytes

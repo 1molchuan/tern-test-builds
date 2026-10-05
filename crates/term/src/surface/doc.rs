@@ -124,7 +124,18 @@ impl Kind {
 				| Self::El
 		)
 	}
+
+	/// Whether the surface clock advances this kind's own `age` prop
+	/// ([`Node::age_at`]): an `elapsed`, a `tool` and a lens `block`. An
+	/// `agent` clocks the ages nested in [`AGENT_AGES`] instead.
+	const fn clocks_age(self) -> bool {
+		matches!(self, Self::Elapsed | Self::Tool | Self::Block)
+	}
 }
+
+/// The object props of an `agent` whose nested `age` the surface clock
+/// advances ([`Node::nested_age_at`]).
+const AGENT_AGES: [&str; 3] = ["stats", "tool", "retry"];
 
 /// One node of a surface document.
 #[derive(Clone, Debug)]
@@ -246,6 +257,18 @@ impl Node {
 			.find(|(k, _)| k == key)
 			.map_or(now_ms, |(_, at)| *at);
 		Some(advance(age, received, now_ms))
+	}
+
+	/// A clocked age as a snapshot carries it at surface clock `now`: the
+	/// node's own `age` (`key` `None`) or the one in object prop `key`,
+	/// advanced, a countdown that ended staying one (at most -1) instead of
+	/// replaying as a count-up. `None` without a numeric age there.
+	fn snapshot_age(&self, key: Option<&str>, now: u64) -> Option<i64> {
+		let (sent, age) = match key {
+			None => (self.props.get("age")?.as_f64()?, self.age_at(now)?),
+			Some(key) => (self.props.get(key)?.get("age")?.as_f64()?, self.nested_age_at(key, now)?),
+		};
+		Some(if sent < 0.0 { age.min(-1) } else { age })
 	}
 
 	/// Records that prop `key` was just set (`old` its previous value) or
@@ -525,6 +548,71 @@ impl Document {
 			);
 		}
 		Value::Object(out)
+	}
+
+	/// Writes `node`'s subtree in wire form (what [`Document::subtree_wire`]
+	/// gives, serialized) to `out` for a snapshot, its clocked ages
+	/// advanced to surface clock `now` ([`Node::snapshot_age`]). Each
+	/// child's subtree is copied from `memo` when its stamp has not moved
+	/// since `memo` took it there: a snapshot of a long transcript
+	/// serializes only the blocks that changed since the last one.
+	pub(crate) fn write_wire(&self, node: &Node, now: u64, memo: &mut WireMemo, out: &mut Vec<u8>) {
+		let mut head = Written::new(node);
+		write_head(node, &mut head);
+		self.emit(&head, now, out);
+		if !node.children.is_empty() {
+			out.extend_from_slice(b",\"c\":[");
+			for (i, child) in self.children(node).enumerate() {
+				if i > 0 {
+					out.push(b',');
+				}
+				let written = match memo.last.remove(&*child.id) {
+					Some(written) if written.subtree == child.subtree => written,
+					_ => {
+						let mut written = Written::new(child);
+						self.write_subtree(child, &mut written);
+						written
+					},
+				};
+				self.emit(&written, now, out);
+				memo.fresh.insert(Arc::clone(&child.id), written);
+			}
+			out.push(b']');
+		}
+		out.push(b'}');
+	}
+
+	/// Serializes `node` and its subtree into `w`.
+	fn write_subtree(&self, node: &Node, w: &mut Written) {
+		write_head(node, w);
+		if !node.children.is_empty() {
+			w.text.extend_from_slice(b",\"c\":[");
+			for (i, child) in self.children(node).enumerate() {
+				if i > 0 {
+					w.text.push(b',');
+				}
+				self.write_subtree(child, w);
+			}
+			w.text.push(b']');
+		}
+		w.text.push(b'}');
+	}
+
+	/// Appends `w`'s text to `out` with its clocked ages filled in at
+	/// surface clock `now`.
+	fn emit(&self, w: &Written, now: u64, out: &mut Vec<u8>) {
+		let mut from = 0;
+		for hole in &w.ages {
+			out.extend_from_slice(&w.text[from..hole.at]);
+			let age = self
+				.nodes
+				.get(&hole.node)
+				.and_then(|node| node.snapshot_age(hole.key, now));
+			debug_assert!(age.is_some(), "a written subtree keeps its clocked ages");
+			out.extend_from_slice(age.unwrap_or_default().to_string().as_bytes());
+			from = hole.at;
+		}
+		out.extend_from_slice(&w.text[from..]);
 	}
 
 	/// Ids of settled nodes in document order (for snapshots).
@@ -1134,6 +1222,117 @@ impl Document {
 		self.weight = self.weight - node.weight + weight;
 		node.weight = weight;
 	}
+}
+
+/// What the last snapshot serialized of a document's blocks (the children
+/// of its root's children: `main`'s transcript blocks, the dock's rows) by
+/// id, for the next one to copy those whose stamps have not moved
+/// ([`Document::write_wire`]). Holds about as many bytes as their JSON.
+#[derive(Default)]
+pub(crate) struct WireMemo {
+	/// Written by the snapshot in progress.
+	fresh: HashMap<Arc<str>, Written>,
+	/// Written by the last one: what the one in progress does not take
+	/// again is gone from the document.
+	last:  HashMap<Arc<str>, Written>,
+}
+
+impl WireMemo {
+	/// Ends a snapshot: the blocks it did not write are dropped.
+	pub(crate) fn finish(&mut self) {
+		self.last = std::mem::take(&mut self.fresh);
+	}
+}
+
+/// A subtree serialized for a snapshot: its wire JSON without the values of
+/// its clocked ages, which depend on when the snapshot is taken.
+struct Written {
+	/// The subtree's stamp when serialized.
+	subtree: u64,
+	/// The JSON, each age's value left out.
+	text:    Vec<u8>,
+	/// The ages left out, in text order.
+	ages:    Vec<Hole>,
+}
+
+impl Written {
+	/// Nothing written yet of `node`'s subtree.
+	const fn new(node: &Node) -> Self {
+		Self { subtree: node.subtree, text: Vec::new(), ages: Vec::new() }
+	}
+}
+
+/// A clocked age a [`Written`] subtree leaves out.
+struct Hole {
+	/// Where its value goes in the text.
+	at:   usize,
+	/// The node holding it.
+	node: Arc<str>,
+	/// The object prop holding it ([`AGENT_AGES`]); `None`: the node's own
+	/// `age`.
+	key:  Option<&'static str>,
+}
+
+/// Writes `node`'s wire object up to its children into `w`:
+/// `{"id":…,"k":…,"p":{…}` (props left out when empty), its clocked ages as
+/// holes.
+fn write_head(node: &Node, w: &mut Written) {
+	w.text.extend_from_slice(b"{\"id\":");
+	write_str(&mut w.text, &node.id);
+	w.text.extend_from_slice(b",\"k\":");
+	write_str(&mut w.text, node.kind.as_str());
+	if node.props.is_empty() {
+		return;
+	}
+	w.text.extend_from_slice(b",\"p\":{");
+	for (i, (key, value)) in node.props.iter().enumerate() {
+		if i > 0 {
+			w.text.push(b',');
+		}
+		write_str(&mut w.text, key);
+		w.text.push(b':');
+		let nested = (node.kind == Kind::Agent)
+			.then(|| AGENT_AGES.into_iter().find(|k| *k == key.as_str()))
+			.flatten()
+			.zip(value.as_object())
+			.filter(|(_, inner)| inner.get("age").is_some_and(Value::is_number));
+		if key == "age" && node.kind.clocks_age() && value.is_number() {
+			w.ages
+				.push(Hole { at: w.text.len(), node: Arc::clone(&node.id), key: None });
+		} else if let Some((key, inner)) = nested {
+			w.text.push(b'{');
+			for (j, (k, v)) in inner.iter().enumerate() {
+				if j > 0 {
+					w.text.push(b',');
+				}
+				write_str(&mut w.text, k);
+				w.text.push(b':');
+				if k == "age" {
+					w.ages.push(Hole {
+						at:   w.text.len(),
+						node: Arc::clone(&node.id),
+						key:  Some(key),
+					});
+				} else {
+					write_json(&mut w.text, v);
+				}
+			}
+			w.text.push(b'}');
+		} else {
+			write_json(&mut w.text, value);
+		}
+	}
+	w.text.push(b'}');
+}
+
+/// Appends `value` as JSON.
+fn write_json(out: &mut Vec<u8>, value: &Value) {
+	serde_json::to_writer(out, value).expect("JSON values serialize into memory");
+}
+
+/// Appends `s` as a JSON string.
+fn write_str(out: &mut Vec<u8>, s: &str) {
+	serde_json::to_writer(out, s).expect("strings serialize into memory");
 }
 
 /// The retention weight of a node's own state.
