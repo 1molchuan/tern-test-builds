@@ -45,6 +45,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - One mouse wheel notch scrolls a browser block a few lines, not a page or more, on Linux systems without WPE WebKit
 - Screen sharing on niri and other desktops whose portal can't offer remote control shares the screen view-only instead of stopping right away
 - Carly no longer thinks forever when a request fails before omp starts on it; the error shows in her card, a stop omp ignores ends within seconds, and a turn omp stops answering for 3 minutes ends with an error
+- Carly and git's AI help use omp's credentials and models under `$XDG_DATA_HOME/omp` when your session or shell sets the XDG folders
 
 ## 0.4.5
 

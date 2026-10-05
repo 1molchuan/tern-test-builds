@@ -2,7 +2,8 @@
 //!
 //! Carly (`omp --mode rpc`) and the git AI help (`omp auth-gateway stdio`)
 //! both start it from [`command`], in the environment a pane running `omp`
-//! starts from ([`login_env::pane`]: an interactive login shell's `PATH`).
+//! starts from ([`login_env::pane`]: an interactive login shell's `PATH`, and
+//! its XDG base directories, where omp may keep its credentials and models).
 //!
 //! That `PATH` can still lack omp (a profile that never added its directory,
 //! or a login shell that has not answered yet), so omp is also looked for

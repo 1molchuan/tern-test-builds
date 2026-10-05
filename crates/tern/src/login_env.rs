@@ -12,14 +12,16 @@
 //!
 //! `PATH` is [`DEFAULT_PATH`] for an interactive login shell, which builds
 //! its own from the system's and the user's startup files (a longer one would
-//! come back with their entries twice). Anything else gets the `PATH` an
-//! interactive login shell builds ([`login_path`]), the one a pane's prompt
+//! come back with their entries twice). Anything else gets the `PATH` and the
+//! XDG base directories ([`CAPTURED_VARS`]) an interactive login shell builds
+//! ([`login_vars`]), the ones a pane's prompt
 //! has: a program run directly, a shell named without a path, and a login
 //! shell running a command (`tern new -- COMMAND` is `$SHELL -l -c
 //! COMMAND`), which reads the profile but not `.zshrc` and the like, where
 //! installers such as bun's put their directories (entries the profile adds
-//! may then come twice). It is asked for once, and again until it answers
-//! ([`direct`]).
+//! may then come twice); omp, for one, keeps its data under
+//! `$XDG_DATA_HOME/omp` when that is set. It is asked for once, and again
+//! until it answers ([`direct`]).
 
 #[cfg(unix)]
 use std::{
@@ -45,10 +47,11 @@ pub const DEFAULT_PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 /// time zone, the per-user temporary directory, the SSH agent, the macOS
 /// session (`__CF_USER_TEXT_ENCODING`, `COMMAND_MODE`), what shell
 /// integration reads (`ZDOTDIR`, `XDG_DATA_DIRS`, `TERMINFO_DIRS`), the
-/// desktop session (X11, Wayland, D-Bus) and the relocations Tern itself
-/// honors (its settings directory and daemon socket).
+/// user's XDG base directories, the desktop session (X11, Wayland, D-Bus) and
+/// the relocations Tern itself honors (its settings directory and daemon
+/// socket).
 #[cfg(unix)]
-const KEPT: [&str; 17] = [
+const KEPT: [&str; 21] = [
 	"LANG",
 	"TZ",
 	"TMPDIR",
@@ -57,6 +60,10 @@ const KEPT: [&str; 17] = [
 	"COMMAND_MODE",
 	"ZDOTDIR",
 	"XDG_DATA_DIRS",
+	"XDG_CONFIG_HOME",
+	"XDG_DATA_HOME",
+	"XDG_STATE_HOME",
+	"XDG_CACHE_HOME",
 	"TERMINFO_DIRS",
 	"DISPLAY",
 	"WAYLAND_DISPLAY",
@@ -83,10 +90,17 @@ const FIRST_CAPTURE_TIMEOUT: Duration = Duration::from_secs(3);
 #[cfg(unix)]
 const RETRY_CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Brackets the `PATH` the login shell prints ([`login_path`]), apart from
-/// whatever its startup files print.
+/// What a pane running anything but an interactive login shell takes from
+/// one ([`direct`]): `PATH` first, then the XDG base directories its startup
+/// files may set.
 #[cfg(unix)]
-const PATH_MARK: &str = "__tern_login_path__";
+const CAPTURED_VARS: [&str; 5] =
+	["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
+
+/// Brackets each of [`CAPTURED_VARS`] the login shell prints ([`login_vars`]),
+/// apart from whatever its startup files print.
+#[cfg(unix)]
+const MARK: &str = "__tern_login_path__";
 
 /// A login shell pane's environment ([`local`]).
 #[cfg(unix)]
@@ -191,7 +205,7 @@ pub(crate) fn basics(account: &Account) -> Vec<(String, String)> {
 ///
 /// See the [module docs](self); `None` inherits this process's (Windows).
 /// The first program that is not an interactive login shell named by path
-/// waits for [`login_path`] ([`direct`]) unless [`warm`] has had it asked.
+/// waits for [`login_vars`] ([`direct`]) unless [`warm`] has had it asked.
 #[cfg(unix)]
 pub fn pane(program: &str, args: &[&str]) -> Option<&'static [(String, String)]> {
 	let prompt = Path::new(program).is_absolute()
@@ -202,7 +216,7 @@ pub fn pane(program: &str, args: &[&str]) -> Option<&'static [(String, String)]>
 	Some(if prompt { LOGIN.as_slice() } else { direct() })
 }
 
-/// The `PATH` an interactive login shell builds ([`login_path`]): where a
+/// The `PATH` an interactive login shell builds ([`login_vars`]): where a
 /// pane's prompt finds programs. `None` while the login shell has not
 /// answered; asks and waits as [`direct`] does.
 #[cfg(unix)]
@@ -231,9 +245,8 @@ pub fn warm() {
 }
 
 /// The environment of a pane running anything but an interactive login
-/// shell: a login shell's ([`LOGIN`]) with the `PATH` an interactive login
-/// builds
-/// ([`login_path`]).
+/// shell: a login shell's ([`LOGIN`]) with the `PATH` and XDG base
+/// directories an interactive login builds ([`login_vars`]).
 ///
 /// The first ask waits for the login shell, up to [`FIRST_CAPTURE_TIMEOUT`];
 /// so do asks made meanwhile. Until one answers, every later ask gets
@@ -247,11 +260,13 @@ fn direct() -> &'static [(String, String)] {
 	/// Whether the login shell is being asked again in the background.
 	static RETRYING: AtomicBool = AtomicBool::new(false);
 
-	/// Asks the login shell for `PATH`, keeping its answer.
+	/// Asks the login shell for [`CAPTURED_VARS`], keeping its answer.
 	fn capture(timeout: Duration) {
 		let mut env = LOGIN.clone();
-		if let Some(path) = login_path(crate::profile::shell(), &env, timeout) {
-			set(&mut env, "PATH", path);
+		if let Some(vars) = login_vars(crate::profile::shell(), &env, timeout) {
+			for (key, value) in vars {
+				set(&mut env, key, value);
+			}
 			let _ = CAPTURED.set(env);
 		}
 	}
@@ -309,17 +324,22 @@ fn local() -> Vec<(String, String)> {
 	env
 }
 
-/// The `PATH` `shell` builds as an interactive login shell started with
-/// `env`: what `printenv PATH` prints between two [`PATH_MARK`] lines
-/// through `-l -i -c`, so what its startup files print is left out. `None`
-/// when it fails, prints no `PATH` or takes longer than `timeout`.
+/// The [`CAPTURED_VARS`] `shell` sets as an interactive login shell started
+/// with `env`, those it has: what `printenv` prints for each between
+/// [`MARK`] lines through `-l -i -c`, so what its startup files print is
+/// left out. `None` when it fails, prints no `PATH` or takes longer than
+/// `timeout`.
 ///
 /// The shell runs in a session of its own, without a terminal to take over
 /// when Tern has one. Once it has answered or run out of time, it goes with
 /// everything left in its session: its logout files, and what its startup
 /// files left running, which could hold the output open.
 #[cfg(unix)]
-fn login_path(shell: &str, env: &[(String, String)], timeout: Duration) -> Option<String> {
+fn login_vars(
+	shell: &str,
+	env: &[(String, String)],
+	timeout: Duration,
+) -> Option<Vec<(&'static str, String)>> {
 	let _span = tracing::debug_span!("login_environment").entered();
 	let started = Instant::now();
 	let home = env
@@ -328,9 +348,17 @@ fn login_path(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 		.map(|(_, home)| home.as_str())
 		.filter(|home| Path::new(home).is_dir())
 		.unwrap_or("/");
+	let mut script = String::new();
+	for key in CAPTURED_VARS {
+		for part in ["echo ", MARK, "; printenv ", key, "; "] {
+			script.push_str(part);
+		}
+	}
+	script.push_str("echo ");
+	script.push_str(MARK);
 	let mut command = Command::new(shell);
 	command
-		.args(["-l", "-i", "-c", &format!("echo {PATH_MARK}; printenv PATH; echo {PATH_MARK}")])
+		.args(["-l", "-i", "-c", &script])
 		.env_clear()
 		.envs(env.iter().map(|(key, value)| (key, value)))
 		.current_dir(home)
@@ -360,13 +388,13 @@ fn login_path(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 			.spawn(move || {
 				let mut out = Vec::new();
 				let mut chunk = [0; 4096];
-				let path = loop {
+				let vars = loop {
 					match stdout.read(&mut chunk) {
 						Ok(0) => break None,
 						Ok(read) => {
 							out.extend_from_slice(&chunk[..read]);
-							if let Some(path) = marked(&out) {
-								break Some(path);
+							if let Some(vars) = marked(&out) {
+								break Some(vars);
 							}
 						},
 						Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
@@ -376,10 +404,10 @@ fn login_path(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 						},
 					}
 				};
-				let _ = tx.send(path);
+				let _ = tx.send(vars);
 			})
 	});
-	let path = match reader {
+	let vars = match reader {
 		Some(Ok(_)) => rx.recv_timeout(timeout).ok().flatten(),
 		Some(Err(error)) => {
 			tracing::warn!(error = %error, "cannot start login environment reader");
@@ -395,24 +423,35 @@ fn login_path(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 	let _ = child.wait();
 	tracing::debug!(
 		elapsed = ?started.elapsed(),
-		success = path.is_some(),
+		success = vars.is_some(),
 		"login environment capture ended"
 	);
-	if path.is_none() {
+	if vars.is_none() {
 		tracing::warn!("login environment capture failed or timed out");
 	}
-	path
+	vars
 }
 
-/// The `PATH` between the first two [`PATH_MARK`]s in `out`, once both are
-/// there.
+/// The [`CAPTURED_VARS`] between the [`MARK`]s in `out`, each the text
+/// between its mark and the next, once every mark is there and `PATH` (the
+/// first) is not empty; the empty others are left out.
 #[cfg(unix)]
-fn marked(out: &[u8]) -> Option<String> {
+fn marked(out: &[u8]) -> Option<Vec<(&'static str, String)>> {
 	let out = String::from_utf8_lossy(out);
-	let mut parts = out.split(PATH_MARK).skip(1);
-	let path = parts.next()?.trim();
-	parts.next()?;
-	(!path.is_empty()).then(|| path.to_owned())
+	let parts: Vec<&str> = out.split(MARK).skip(1).collect();
+	// The last var's value is followed by a closing mark.
+	if parts.len() <= CAPTURED_VARS.len() || parts[0].trim().is_empty() {
+		return None;
+	}
+	Some(
+		CAPTURED_VARS
+			.into_iter()
+			.zip(parts)
+			.map(|(key, value)| (key, value.trim()))
+			.filter(|(_, value)| !value.is_empty())
+			.map(|(key, value)| (key, value.to_owned()))
+			.collect(),
+	)
 }
 
 /// Sets `key` in `env`, replacing an earlier entry with the same key.
@@ -447,19 +486,27 @@ mod tests {
 	}
 
 	#[test]
-	fn the_path_comes_from_zshrc_too_without_what_startup_files_print() {
+	fn the_path_and_xdg_dirs_come_from_zshrc_too_without_what_startup_files_print() {
 		let Some((home, env)) = zsh_home("zshrc", &[
 			(".zprofile", "echo profile says hi\n"),
-			(".zshrc", "echo zshrc banner\nexport PATH=\"$HOME/rc-bin:$PATH\"\n"),
+			(
+				".zshrc",
+				"echo zshrc banner\nexport PATH=\"$HOME/rc-bin:$PATH\"\nexport \
+				 XDG_DATA_HOME=\"$HOME/data\"\n",
+			),
 			(".zlogout", "echo bye\n"),
 		]) else {
 			return;
 		};
-		let path = login_path("/bin/zsh", &env, Duration::from_secs(10));
+		let vars = login_vars("/bin/zsh", &env, Duration::from_secs(10));
 		std::fs::remove_dir_all(&home).unwrap();
-		let path = path.expect("the shell answers");
+		let vars = vars.expect("the shell answers");
+		let path = &vars[0].1;
+		assert_eq!(vars[0].0, "PATH");
 		assert!(path.starts_with(&format!("{}/rc-bin:", home.display())), "{path}");
 		assert!(!path.contains(char::is_whitespace), "{path}");
+		// omp keeps its data under `$XDG_DATA_HOME/omp` when the shell sets it.
+		assert_eq!(vars[1..], [("XDG_DATA_HOME", format!("{}/data", home.display()))]);
 	}
 
 	#[test]
@@ -468,7 +515,7 @@ mod tests {
 			return;
 		};
 		let started = Instant::now();
-		let path = login_path("/bin/zsh", &env, Duration::from_secs(10));
+		let path = login_vars("/bin/zsh", &env, Duration::from_secs(10));
 		let took = started.elapsed();
 		std::fs::remove_dir_all(&home).unwrap();
 		assert!(path.is_some());
@@ -476,11 +523,14 @@ mod tests {
 	}
 
 	#[test]
-	fn a_path_counts_once_both_marks_are_in() {
-		let mark = |text: &str| marked(text.replace('M', PATH_MARK).as_bytes());
-		assert_eq!(mark("motd\nM\n/a:/b\nM\nbye\n"), Some(String::from("/a:/b")));
-		assert_eq!(mark("motd\nM\n/a:/b"), None, "the end may still come");
-		assert_eq!(mark("M\n\nM\n"), None, "no PATH");
+	fn the_vars_count_once_every_mark_is_in() {
+		let mark = |text: &str| marked(text.replace('M', MARK).as_bytes());
+		assert_eq!(
+			mark("motd\nM\n/a:/b\nM\nM\n/d\nM\nM\nM\nbye\n"),
+			Some(vec![("PATH", String::from("/a:/b")), ("XDG_DATA_HOME", String::from("/d"))])
+		);
+		assert_eq!(mark("motd\nM\n/a:/b\nM\nM\n/d\nM\nM\n"), None, "the end may still come");
+		assert_eq!(mark("M\n\nM\nM\nM\nM\nM\n"), None, "no PATH");
 		assert_eq!(mark("no marks at all\n"), None);
 	}
 }
