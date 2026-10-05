@@ -129,7 +129,7 @@ impl Credential {
 			Signer::File(key) => {
 				let KeypairData::Rsa(rsa) = key.key_data() else {
 					let sig = key.sign(NAMESPACE, HashAlg::Sha512, message).map_err(bad)?;
-					return sig.to_pem(LineEnding::LF).map_err(bad);
+					return sshsig_pem(&sig).map_err(bad);
 				};
 				rsa_signature(rsa, &data)?
 			},
@@ -139,22 +139,89 @@ impl Credential {
 				} else {
 					0
 				};
-				let reply = Agent::connect(socket)?.sign(blob, &data, flags)?;
-				// The whole blob: a security key's signature carries its flags
-				// and counter after the signature proper.
-				Signature::try_from(reply.as_slice()).map_err(|e| {
-					let name = agent::Cursor::new(&reply)
-						.string()
-						.map(|name| String::from_utf8_lossy(name).into_owned())
-						.unwrap_or_default();
-					io::Error::other(format!("ssh-agent answered an unusable {name} signature: {e}"))
-				})?
+				agent_signature(&Agent::connect(socket)?.sign(blob, &data, flags)?)?
 			},
 		};
-		SshSig::new(self.public.key_data().clone(), NAMESPACE, HashAlg::Sha512, signature)
-			.and_then(|sig| sig.to_pem(LineEnding::LF))
-			.map_err(bad)
+		proof(&self.public, signature)
 	}
+}
+
+/// The signature in an agent's answer (`reply`, OpenSSH's encoding).
+///
+/// # Errors
+/// When it is not one ssh-key reads.
+fn agent_signature(reply: &[u8]) -> io::Result<Signature> {
+	// The whole blob: a security key's signature carries its flags and
+	// counter after the signature proper.
+	Signature::try_from(reply).map_err(|e| {
+		let name = agent::Cursor::new(reply)
+			.string()
+			.map(|name| String::from_utf8_lossy(name).into_owned())
+			.unwrap_or_default();
+		io::Error::other(format!("ssh-agent answered an unusable {name} signature: {e}"))
+	})
+}
+
+/// The SSHSIG proof (PEM) carrying `signature` (over the SSHSIG data in
+/// [`NAMESPACE`], SHA-512) by `public`.
+///
+/// # Errors
+/// When it cannot be encoded.
+fn proof(public: &PublicKey, signature: Signature) -> io::Result<String> {
+	SshSig::new(public.key_data().clone(), NAMESPACE, HashAlg::Sha512, signature)
+		.and_then(|sig| sshsig_pem(&sig))
+		.map_err(|e| io::Error::other(e.to_string()))
+}
+
+/// The flags byte and counter a security key's signature ends with.
+const SK_TRAILER: usize = 5;
+
+/// `sig` in PEM, as `ssh-keygen -Y sign` writes it. ssh-key 0.6.7 writes a
+/// security key's flags and counter after the signature string (where
+/// OpenSSH, and its own reader on the host, look for them) only for
+/// `sk-ssh-ed25519`; an `sk-ecdsa-sha2-nistp256` signature it writes with
+/// them inside that string, which no reader takes. That one is written
+/// here.
+fn sshsig_pem(sig: &SshSig) -> ssh_key::Result<String> {
+	/// Appends `bytes` as an SSH `string`.
+	fn put(out: &mut Vec<u8>, bytes: &[u8]) -> ssh_key::Result<()> {
+		let len = u32::try_from(bytes.len()).map_err(|_| ssh_key::Error::FormatEncoding)?;
+		out.extend_from_slice(&len.to_be_bytes());
+		out.extend_from_slice(bytes);
+		Ok(())
+	}
+	let signature = sig.signature();
+	if signature.algorithm() != Algorithm::SkEcdsaSha2NistP256 {
+		return sig.to_pem(LineEnding::LF);
+	}
+	let raw = signature.as_bytes();
+	let split = raw
+		.len()
+		.checked_sub(SK_TRAILER)
+		.ok_or(ssh_key::Error::FormatEncoding)?;
+	let (ecdsa, trailer) = raw.split_at(split);
+	let mut wire = Vec::new();
+	put(&mut wire, signature.algorithm().as_str().as_bytes())?;
+	put(&mut wire, ecdsa)?;
+	wire.extend_from_slice(trailer);
+	let mut blob = b"SSHSIG".to_vec();
+	blob.extend_from_slice(&sig.version().to_be_bytes());
+	put(&mut blob, &PublicKey::from(sig.public_key().clone()).to_bytes()?)?;
+	put(&mut blob, sig.namespace().as_bytes())?;
+	put(&mut blob, sig.reserved())?;
+	put(&mut blob, sig.hash_alg().as_str().as_bytes())?;
+	put(&mut blob, &wire)?;
+	// Wrapped at 70 columns, as ssh-key (and OpenSSH) wrap it.
+	let body = base64::engine::general_purpose::STANDARD.encode(&blob);
+	let mut pem = String::from("-----BEGIN SSH SIGNATURE-----\n");
+	for (i, c) in body.chars().enumerate() {
+		if i > 0 && i.is_multiple_of(70) {
+			pem.push('\n');
+		}
+		pem.push(c);
+	}
+	pem.push_str("\n-----END SSH SIGNATURE-----\n");
+	Ok(pem)
 }
 
 /// An `rsa-sha2-512` signature over `data` by `key`. ssh-key 0.6.7 cannot
@@ -573,6 +640,63 @@ mod tests {
 			.expect("pem");
 		assert_eq!(verify(me.public_key(), &authorized, &git, &message), Err(Reject::BadSignature));
 		assert_eq!(verify(me.public_key(), &authorized, "junk", &message), Err(Reject::Malformed));
+	}
+
+	#[test]
+	fn a_security_key_ecdsa_proof_from_the_agent_verifies_with_its_flags_and_counter() {
+		use rsa::signature::Signer as _;
+		use ssh_key::{
+			EcdsaCurve,
+			public::{EcdsaPublicKey, SkEcdsaSha2NistP256},
+			sha2::{Digest as _, Sha256},
+		};
+		const APPLICATION: &str = "ssh:";
+		// A P-256 key stands in for the security key's.
+		let ec = PrivateKey::random(&mut OsRng, Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 })
+			.expect("key");
+		let KeyData::Ecdsa(EcdsaPublicKey::NistP256(point)) = ec.public_key().key_data() else {
+			panic!("a P-256 key");
+		};
+		let sk = PublicKey::from(KeyData::SkEcdsaSha2NistP256(SkEcdsaSha2NistP256::new(
+			*point,
+			APPLICATION,
+		)));
+		assert_eq!(unsupported(&sk), None, "offered");
+		let message = transcript(&[1; 32], &[2; 32], "me", &sk.to_openssh().expect("openssh"));
+		let data = SshSig::signed_data(NAMESPACE, HashAlg::Sha512, &message).expect("data");
+		// What the agent answers: the key's signature over the application's
+		// and the data's hashes around its flags (user present) and counter,
+		// both also after the signature string.
+		let reply = |flags: u8, counter: u32| {
+			let mut signed = Sha256::digest(APPLICATION).to_vec();
+			signed.push(flags);
+			signed.extend_from_slice(&counter.to_be_bytes());
+			signed.extend_from_slice(&Sha256::digest(&data));
+			let ecdsa: Signature = ec.try_sign(&signed).expect("signs");
+			let mut out = Vec::new();
+			for field in [Algorithm::SkEcdsaSha2NistP256.as_str().as_bytes(), ecdsa.as_bytes()] {
+				out.extend_from_slice(&u32::try_from(field.len()).expect("len").to_be_bytes());
+				out.extend_from_slice(field);
+			}
+			out.push(flags);
+			out.extend_from_slice(&counter.to_be_bytes());
+			out
+		};
+		let signed = proof(&sk, agent_signature(&reply(0x01, 7)).expect("decodes")).expect("pem");
+		assert_eq!(verify(&sk, std::slice::from_ref(&sk), &signed, &message), Ok(()));
+		// The counter is signed: a proof claiming another one fails.
+		let mut forged = agent_signature(&reply(0x01, 7))
+			.expect("decodes")
+			.as_bytes()
+			.to_vec();
+		let last = forged.len() - 1;
+		forged[last] ^= 1;
+		let forged = Signature::new(Algorithm::SkEcdsaSha2NistP256, forged).expect("signature");
+		let forged = proof(&sk, forged).expect("pem");
+		assert_eq!(
+			verify(&sk, std::slice::from_ref(&sk), &forged, &message),
+			Err(Reject::BadSignature)
+		);
 	}
 
 	#[test]
