@@ -692,31 +692,29 @@ fn apply(app: &mut Tern, event: Event) {
 				finish_arrangement(app, origin);
 				return;
 			}
-			let shown = app.carly.open;
 			let asked = matches!(origin, Origin::User | Origin::Action);
-			if let Some(turn) = settling(app, asked) {
-				if !text.is_empty() {
-					turn.reply = text;
-				}
-				turn.error = error;
-				turn.done = true;
-				turn.dirty = true;
-				if !shown && matches!(origin, Origin::User | Origin::Action) {
-					let (text, sub) = (String::from("Carly"), summary(turn));
-					stencil_kit::toast_click(
-						&mut app.ui,
-						ToastLevel::Info,
-						&text,
-						&sub,
-						|app: &mut Tern| open(app),
-					);
-				}
+			if let Some(at) = settling(app, asked) {
+				end(app, at, asked, text, error);
 			}
 			finish_arrangement(app, origin);
 		},
+		// Never sent, so it captured no arrangement.
+		Event::Dropped(Origin::Task(id), why) => settle_task(app, id, "", Some(why)),
+		Event::Dropped(_, why) => {
+			// Dropped prompts come newest first: each is the newest question
+			// still waiting, never the one under way.
+			if let Some(at) = app
+				.carly
+				.turns
+				.iter()
+				.rposition(|t| t.kind == Kind::Asked && !t.started && !t.done)
+			{
+				end(app, at, true, String::new(), Some(why));
+			}
+		},
 		Event::Voice(voice) => apply_voice(app, voice),
 		Event::Failed(why) => {
-			if let Some(turn) = settling(app, true) {
+			if let Some(turn) = settling(app, true).and_then(|at| app.carly.turns.get_mut(at)) {
 				turn.error = Some(why.clone());
 				turn.done = true;
 				turn.dirty = true;
@@ -937,20 +935,41 @@ fn current(app: &mut Tern) -> Option<&mut Turn> {
 	app.carly.turns.iter_mut().find(|t| t.started && !t.done)
 }
 
-/// The turn an end settles: for a question or action (`asked`), the running
-/// one, else the oldest still waiting, as a request can fail before omp
-/// starts it; otherwise the running turn ([`current`]).
-fn settling(app: &mut Tern, asked: bool) -> Option<&mut Turn> {
+/// Where the turn an end settles is: for a question or action (`asked`),
+/// the running one, else the oldest still waiting, as omp can refuse a
+/// request before starting it; otherwise the running turn ([`current`]).
+/// Questions dropped before omp got them end apart ([`Event::Dropped`]).
+fn settling(app: &Tern, asked: bool) -> Option<usize> {
+	let turns = &app.carly.turns;
 	if !asked {
-		return current(app);
+		return turns.iter().position(|t| t.started && !t.done);
 	}
-	let turns = &mut app.carly.turns;
 	let waiting = |t: &Turn| t.kind == Kind::Asked && !t.done;
-	let at = turns
+	turns
 		.iter()
 		.position(|t| waiting(t) && t.started)
-		.or_else(|| turns.iter().position(waiting))?;
-	turns.get_mut(at)
+		.or_else(|| turns.iter().position(waiting))
+}
+
+/// Ends turn `at` with `text` (kept when empty) and `error`; a question or
+/// action (`asked`) that ends while Carly is closed says so in a toast.
+fn end(app: &mut Tern, at: usize, asked: bool, text: String, error: Option<String>) {
+	let shown = app.carly.open;
+	let Some(turn) = app.carly.turns.get_mut(at) else {
+		return;
+	};
+	if !text.is_empty() {
+		turn.reply = text;
+	}
+	turn.error = error;
+	turn.done = true;
+	turn.dirty = true;
+	if !shown && asked {
+		let sub = summary(turn);
+		stencil_kit::toast_click(&mut app.ui, ToastLevel::Info, "Carly", &sub, |app: &mut Tern| {
+			open(app);
+		});
+	}
 }
 
 /// Whether Carly works: a turn under way, the voice on, or a wait.
@@ -1266,4 +1285,96 @@ pub fn state(app: &Tern) -> Value {
 		})).collect::<Vec<_>>(),
 		"last_tool": c.last.as_ref().map(|a| json!({ "text": a.text, "error": a.error })),
 	})
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use std::sync::Arc;
+
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// An omp that starts each prompt, says "Partial" and settles the turn
+	/// only when stopped.
+	const SLOW_OMP: &str = r#"
+echo '{"type":"ready"}'
+while IFS= read -r line; do
+	id=$(printf '%s' "$line" | sed -n 's/^{"id":"\([^"]*\)".*/\1/p')
+	case $line in
+	*'"type":"prompt"'*)
+		running=$id
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"prompt\",\"success\":true}"
+		echo '{"type":"agent_start"}'
+		echo '{"type":"message_update","messageId":"m","assistantMessageEvent":{"type":"text_delta","delta":"Partial"}}' ;;
+	*'"type":"abort"'*)
+		echo '{"type":"agent_end"}'
+		echo "{\"type\":\"prompt_result\",\"id\":\"$running\",\"status\":\"aborted\"}" ;;
+	esac
+done
+"#;
+
+	/// Polls Carly until `done` holds.
+	fn until(app: &mut Tern, what: &str, done: impl Fn(&Tern) -> bool) {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while !done(&*app) {
+			assert!(Instant::now() < deadline, "timed out waiting for {what}");
+			std::thread::sleep(Duration::from_millis(10));
+			poll(app);
+		}
+	}
+
+	#[test]
+	fn a_stop_ends_the_waiting_action_and_the_running_question_each_in_its_own_turn() {
+		let dir = tempfile::tempdir().expect("a temporary directory");
+		let script = dir.path().join("omp.sh");
+		std::fs::write(&script, SLOW_OMP).unwrap();
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_owned(), true));
+		let mut agent = Agent::new(stencil_carly::Config {
+			launcher:  Arc::new(move || {
+				let mut command = std::process::Command::new("/bin/sh");
+				command.arg(&script);
+				Ok(command)
+			}),
+			model:     String::from("@smol"),
+			workspace: dir.path().join("workspace"),
+			state:     dir.path().join("state"),
+			host:      stencil_carly::prompt::Host {
+				name:  String::from("Tern"),
+				guide: String::new(),
+			},
+			tools:     Vec::new(),
+			idle:      stencil_carly::IDLE,
+		});
+		agent.set_wake(Arc::new(|| {}));
+		app.carly.agent = Some(agent);
+
+		app.ui
+			.set_input_value(app.carly.nodes.input, "What failed?");
+		submit(&mut app);
+		until(&mut app, "the question to start", |app| {
+			app.carly.turns[0].started && app.carly.turns[0].reply == "Partial"
+		});
+		let pane = app.session.focus_id().expect("a focused block");
+		act(&mut app, pane, r#"{"act":"retry"}"#);
+		assert_eq!(app.carly.turns.len(), 2);
+		assert!(!app.carly.turns[1].started, "the action waits behind the question");
+
+		stop(&mut app);
+		// The action, never sent, ends at once.
+		let action = &app.carly.turns[1];
+		assert!(action.done);
+		assert_eq!(action.error.as_deref(), Some("Stopped"));
+
+		until(&mut app, "the question to settle", |app| app.carly.turns[0].done);
+		let (question, action) = (&app.carly.turns[0], &app.carly.turns[1]);
+		assert_eq!(
+			(question.reply.as_str(), question.error.as_deref()),
+			("Partial", Some("Stopped"))
+		);
+		assert_eq!(
+			(action.reply.as_str(), action.error.as_deref()),
+			("", Some("Stopped")),
+			"the question's reply reached the action"
+		);
+	}
 }

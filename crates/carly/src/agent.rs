@@ -187,6 +187,11 @@ pub enum Event {
 	Cancel(String),
 	/// A shown turn ended: its reply, and the error when it failed.
 	Done(Origin, String, Option<String>),
+	/// A shown prompt ended before omp got it (stopped, or omp failed to
+	/// start or died first), with why. Each [`Agent::poll`] gives its drops
+	/// newest first, so a dropped question or action is the newest one still
+	/// waiting; the turn under way ends with its own [`Event::Done`].
+	Dropped(Origin, String),
 	/// The realtime voice.
 	Voice(Voice),
 	/// omp could not start or stopped with work in flight.
@@ -705,21 +710,31 @@ impl Agent {
 		}
 	}
 
-	/// Settles `jobs`, which will never run: each shown prompt's turn ends
-	/// with `why` (not counting toward the day); the memory flush and resets
-	/// are dropped. Whether the window heard of one.
-	fn discard(&mut self, jobs: impl IntoIterator<Item = Job>, why: &str) -> bool {
-		let before = self.events.len();
-		for job in jobs {
-			if let Job::Prompt(_, origin) = job
-				&& origin.shown()
-			{
-				self
-					.events
-					.push(Event::Done(origin, String::new(), Some(why.to_owned())));
-			}
-		}
-		self.events.len() != before
+	/// Settles waiting `jobs`, which will never run: each shown prompt's turn
+	/// ends with `why` ([`Event::Dropped`]; not counting toward the day); the
+	/// memory flush and resets are dropped. Whether the window heard of one.
+	fn discard(&mut self, jobs: VecDeque<Job>, why: &str) -> bool {
+		let dropped: Vec<Event> = jobs
+			.into_iter()
+			.rev()
+			.filter_map(|job| match job {
+				Job::Prompt(_, origin) if origin.shown() => {
+					Some(Event::Dropped(origin, why.to_owned()))
+				},
+				_ => None,
+			})
+			.collect();
+		let said = !dropped.is_empty();
+		// Drops the window has yet to hear are of older prompts (each failed
+		// start drops the one just queued): these go ahead of them, keeping
+		// every drop newest first.
+		let at = self
+			.events
+			.iter()
+			.position(|event| matches!(event, Event::Dropped(..)))
+			.unwrap_or(self.events.len());
+		self.events.splice(at..at, dropped);
+		said
 	}
 
 	/// Writes the system prompt and starts omp.
@@ -1699,10 +1714,9 @@ done
 		let mut fake = Fake::new();
 		fake.carly.wake = None;
 		assert!(fake.carly.run_task(TaskId(3), "Reminder", "hi", ""));
-		assert_eq!(fake.carly.poll(Instant::now()), vec![Event::Done(
+		assert_eq!(fake.carly.poll(Instant::now()), vec![Event::Dropped(
 			Origin::Task(TaskId(3)),
-			String::new(),
-			Some(String::from("Carly is not ready yet")),
+			String::from("Carly is not ready yet"),
 		)]);
 		assert!(!fake.carly.busy());
 		assert_eq!(fake.carly.load_day().turns, 0);
@@ -1815,15 +1829,20 @@ done
 			VecDeque::from([Job::Prompt(String::from("queued task"), Origin::Task(TaskId(2)))])
 		);
 		let events = fake.until(|agent, _| !agent.busy());
-		assert!(events.contains(&Event::Done(
-			Origin::User,
-			String::from("Checking"),
-			Some(String::from("Stopped")),
-		)));
-		// The discarded question and action end too, never sent.
-		let stopped = Some(String::from("Stopped"));
-		assert!(events.contains(&Event::Done(Origin::User, String::new(), stopped.clone())));
-		assert!(events.contains(&Event::Done(Origin::Action, String::new(), stopped)));
+		// The discarded action and question end at once, newest first and
+		// never sent; the stopped turn then ends as its own, with its reply.
+		let stopped = String::from("Stopped");
+		let ends: Vec<_> = events
+			.iter()
+			.filter(|e| {
+				matches!(e, Event::Done(Origin::User | Origin::Action, ..) | Event::Dropped(..))
+			})
+			.collect();
+		assert_eq!(ends, [
+			&Event::Dropped(Origin::Action, stopped.clone()),
+			&Event::Dropped(Origin::User, stopped.clone()),
+			&Event::Done(Origin::User, String::from("Checking"), Some(stopped)),
+		]);
 		assert!(events.contains(&Event::Done(
 			Origin::Task(TaskId(2)),
 			String::from("Hello there"),
@@ -1841,11 +1860,11 @@ done
 		fake.carly.ask("hi", "");
 		fake.carly.act("click", "");
 		fake.carly.voice_start("");
-		let why = Some(String::from("Carly is not ready yet"));
+		let why = String::from("Carly is not ready yet");
 		assert_eq!(fake.carly.poll(Instant::now()), vec![
-			Event::Done(Origin::User, String::new(), why.clone()),
-			Event::Done(Origin::Action, String::new(), why.clone()),
-			Event::Voice(Voice::Ended(why)),
+			Event::Dropped(Origin::Action, why.clone()),
+			Event::Dropped(Origin::User, why.clone()),
+			Event::Voice(Voice::Ended(Some(why))),
 		]);
 		assert!(!fake.carly.busy());
 		assert!(!fake.carly.voice());
@@ -1858,14 +1877,14 @@ done
 		fake.carly.ask("crash", "");
 		fake.carly.ask("then this", "");
 		let events = fake.until(|agent, _| !agent.busy());
-		let why = Some(String::from("omp stopped: boom"));
+		let why = String::from("omp stopped: boom");
 		let done: Vec<_> = events
 			.iter()
-			.filter(|e| matches!(e, Event::Done(..) | Event::Failed(_)))
+			.filter(|e| matches!(e, Event::Done(..) | Event::Dropped(..) | Event::Failed(_)))
 			.collect();
 		assert_eq!(done, [
-			&Event::Done(Origin::User, String::new(), why.clone()),
-			&Event::Done(Origin::User, String::new(), why),
+			&Event::Done(Origin::User, String::new(), Some(why.clone())),
+			&Event::Dropped(Origin::User, why),
 		]);
 		assert!(!fake.log().contains("then this"));
 	}
