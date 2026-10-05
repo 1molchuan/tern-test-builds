@@ -674,22 +674,32 @@ impl Fill<'_> {
 		slot
 			.label
 			.push(if cut.is_some() { '\u{3}' } else { '\u{2}' });
-		let hosts = if cut.is_some() && split_shown {
-			ui.children(slot.lbl).to_vec()
+		// At most two hosts (`span.stem`, `span.ext`) and parts: fixed arrays
+		// trimmed to `n`, no allocation per fill.
+		let n = if cut.is_some() { 2 } else { 1 };
+		let parts: [&[(usize, usize, bool)]; 2] = if cut.is_some() {
+			[&runs[..stem_runs], &runs[stem_runs..]]
 		} else {
-			vec![slot.lbl]
+			[&runs[..], &[]]
 		};
-		let parts = if cut.is_some() {
-			vec![&runs[..stem_runs], &runs[stem_runs..]]
+		let parts = &parts[..n];
+		let mut shown = [slot.lbl; 2];
+		let shown_n = if cut.is_some() && split_shown {
+			let kids = ui.children(slot.lbl);
+			for (d, &k) in shown.iter_mut().zip(kids) {
+				*d = k;
+			}
+			kids.len()
 		} else {
-			vec![&runs[..]]
+			1
 		};
+		let hosts = &shown[..shown_n.min(2)];
 		let same = (if cut.is_some() {
 			split_shown
 		} else {
 			hits_shown
-		}) && hosts.len() == parts.len()
-			&& hosts.iter().zip(&parts).all(|(&host, part)| {
+		}) && shown_n == parts.len()
+			&& hosts.iter().zip(parts).all(|(&host, part)| {
 				let kids = ui.children(host);
 				kids.len() == part.len()
 					&& kids.iter().zip(part.iter()).all(|(&c, &(_, _, mark))| {
@@ -701,7 +711,7 @@ impl Fill<'_> {
 					})
 			});
 		if same {
-			for (&host, part) in hosts.iter().zip(&parts) {
+			for (&host, part) in hosts.iter().zip(parts) {
 				for (i, &(s, e, _)) in part.iter().enumerate() {
 					let c = ui.children(host)[i];
 					ui.set_text(c, &name[s..e]);
@@ -712,11 +722,11 @@ impl Fill<'_> {
 		ui.clear_children(slot.lbl);
 		ui.toggle_class(slot.lbl, "split", cut.is_some());
 		let hosts = if cut.is_some() {
-			split_hosts(ui, slot.lbl).to_vec()
+			split_hosts(ui, slot.lbl)
 		} else {
-			vec![slot.lbl]
+			[slot.lbl; 2]
 		};
-		for (&host, part) in hosts.iter().zip(&parts) {
+		for (&host, part) in hosts.iter().zip(parts) {
 			for &(s, e, mark) in *part {
 				if mark {
 					let mark = ui.create(Tag::Mark);
