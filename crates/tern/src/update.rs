@@ -368,13 +368,7 @@ impl Install {
 		let probe = self
 			.dir
 			.join(format!(".tern-update-probe-{}", std::process::id()));
-		File::create(&probe).map_err(|e| {
-			if self.bundle.is_some() {
-				String::from("Move Tern to the Applications folder to keep it up to date.")
-			} else {
-				format!("Tern can't update itself in {}: {e}", self.dir.display())
-			}
-		})?;
+		File::create(&probe).map_err(|e| unwritable(&self.dir, self.bundle.is_some(), &e))?;
 		let _ = fs::remove_file(&probe);
 		Ok(())
 	}
@@ -488,6 +482,33 @@ impl Install {
 			}
 		}
 	}
+}
+
+/// Why a Tern can't update itself in `dir`, the folder holding its macOS
+/// app bundle (`bundle`) or its executable, which refused a new entry with
+/// `error`. Only a bundle on a disk image (`/Volumes`) or in App
+/// Translocation's read-only mirror of a quarantined app is told to move;
+/// one in Applications or anywhere else the user put it isn't: the folder is
+/// one this account can't change (`/Applications` for a standard user).
+fn unwritable(dir: &Path, bundle: bool, error: &io::Error) -> String {
+	if bundle && dir.to_string_lossy().contains("/AppTranslocation/") {
+		return String::from(
+			"macOS runs this Tern from a read-only copy because it still carries the quarantine of \
+			 its download. Choose Move to Applications when Tern offers it, or run `xattr -dr \
+			 com.apple.quarantine` on Tern.app and open it again.",
+		);
+	}
+	if bundle && dir.starts_with("/Volumes") {
+		return String::from("Move Tern to the Applications folder to keep it up to date.");
+	}
+	let mut message = format!("Tern can't update itself in {}: {error}.", dir.display());
+	if error.kind() == io::ErrorKind::PermissionDenied {
+		message.push_str(
+			" Your account can't change that folder: update Tern as its owner or an administrator, \
+			 or keep it in a folder you own.",
+		);
+	}
+	message
 }
 
 /// The app bundle a macOS update unpacked in `root` (`Tern.app`; builds
@@ -1688,6 +1709,23 @@ mod tests {
 		assert!(replaced(Path::new("/Applications/.Tern.app.old-17/Contents/MacOS/tern")));
 		assert!(!replaced(Path::new("/opt/tern/tern")));
 		assert!(!replaced(Path::new("/home/me/.local/tern/tern")));
+	}
+
+	#[test]
+	fn only_a_disk_image_or_translocated_bundle_is_told_to_move() {
+		let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+		let read_only = io::Error::other("Read-only file system");
+		let moves = |message: &str| message.contains("Move Tern to the Applications folder");
+		let applications = unwritable(Path::new("/Applications"), true, &denied);
+		assert!(!moves(&applications), "{applications}");
+		assert!(applications.contains("/Applications") && applications.contains("administrator"));
+		assert!(moves(&unwritable(Path::new("/Volumes/Tern"), true, &read_only)));
+		let translocated = Path::new("/private/var/folders/x/T/AppTranslocation/0A1B/d");
+		let translocated = unwritable(translocated, true, &read_only);
+		assert!(translocated.contains("quarantine"), "{translocated}");
+		let opt = unwritable(Path::new("/opt/tern"), false, &read_only);
+		assert!(opt.starts_with("Tern can't update itself in /opt/tern"), "{opt}");
+		assert!(!opt.contains("administrator"), "{opt}");
 	}
 
 	#[test]

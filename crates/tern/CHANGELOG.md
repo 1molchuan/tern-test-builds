@@ -48,6 +48,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Carly no longer thinks forever when a request fails before omp starts on it; the error shows in her card, a stop omp ignores ends within seconds, and a turn omp stops answering for 3 minutes ends with an error
 - Carly and git's AI help use omp's credentials and models under `$XDG_DATA_HOME/omp` when your session or shell sets the XDG folders
 - `tern web serve` works from an installed Tern: the macOS app, the Windows installer and the Linux tarball include the web client
+- Check for Updates no longer asks you to move a Tern that's already in Applications: it says why it can't update there, and a copy macOS runs from quarantine says how to fix that
 - `tern` runs in Tern's own terminals on macOS even when no folder on your PATH could take its link
 
 ## 0.4.5
