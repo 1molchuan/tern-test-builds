@@ -23,6 +23,12 @@
 //! `~/.local/bin/tern` to itself when nothing is there or only a link to a
 //! path that is gone.
 //!
+//! Neither macOS nor Linux integrates a Tern run from a package manager's
+//! store ([`in_store`]: Nix, Guix): its path changes with every version and
+//! its package installs the launchers, so what this one wrote would keep
+//! starting it after the next upgrade. The `desktop_integration` setting
+//! turns integration off everywhere (`view::world` asks it).
+//!
 //! Windows: the installer registers Tern's file types (`tern register`),
 //! but updates replace the files in place without it, so a packaged Tern
 //! [`integrate`]s at each launch, off the UI thread: registering again
@@ -298,6 +304,10 @@ pub fn integrate() {
 	let Ok(exe) = std::env::current_exe().and_then(fs::canonicalize) else {
 		return;
 	};
+	if in_store(&exe) {
+		tracing::info!(path = %exe.display(), "shell integration left to the package store");
+		return;
+	}
 	if bundle_of(&exe).is_none_or(|bundle| origin(&bundle, &home, writable).is_some()) {
 		return;
 	}
@@ -389,6 +399,10 @@ pub fn integrate() {
 	let Ok(exe) = std::env::current_exe().and_then(fs::canonicalize) else {
 		return;
 	};
+	if in_store(&exe) {
+		tracing::info!(path = %exe.display(), "desktop integration left to the package store");
+		return;
+	}
 	let spawned = std::thread::Builder::new()
 		.name(String::from("tern-integrate"))
 		.spawn(move || {
@@ -471,6 +485,18 @@ fn link(exe: &Path, at: &Path) -> io::Result<bool> {
 		},
 	}
 	Ok(true)
+}
+
+/// Package managers' stores, whose paths change with every version of a
+/// package ([`in_store`]).
+#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+const STORES: [&str; 2] = ["/nix/store", "/gnu/store"];
+
+/// Whether `exe` (canonical) runs from a package manager's store
+/// ([`STORES`]).
+#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+fn in_store(exe: &Path) -> bool {
+	STORES.iter().any(|store| exe.starts_with(store))
 }
 
 /// What to do with the command-line link to the executable.
@@ -632,5 +658,18 @@ mod tests {
 		);
 		std::fs::write(other.join("tern"), "another tern").expect("on PATH");
 		assert_eq!(order(&format!("{path}:{}", other.display())), None, "tern runs already");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn package_stores_are_left_to_their_packages() {
+		assert!(in_store(Path::new("/nix/store/0abc-tern-0.4.2/bin/.tern-wrapped")));
+		assert!(in_store(Path::new(
+			"/nix/store/0abc-tern-0.4.2/Applications/Tern.app/Contents/MacOS/tern"
+		)));
+		assert!(in_store(Path::new("/gnu/store/0abc-tern-0.4.2/bin/tern")));
+		assert!(!in_store(Path::new("/home/me/opt/tern/tern")));
+		assert!(!in_store(Path::new("/nix/storefront/tern")), "a store, not a prefix of its name");
+		assert!(!in_store(Path::new("/Applications/Tern.app/Contents/MacOS/tern")));
 	}
 }

@@ -1243,6 +1243,8 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if headless {
 		stencil_screen::source::force_synthetic();
 	}
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	let integrate = !headless && settings.desktop_integration;
 	let mut session = Session::new(settings, dir.clone(), headless);
 	// Before the daemon's kept sessions replace the fresh tab.
 	if asked || command.is_some() {
@@ -1264,9 +1266,10 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	}
 	// A packaged macOS Tern links itself onto the shell's PATH; a packaged
 	// Linux Tern runs wherever its tarball was extracted; a packaged
-	// Windows Tern's updates skip the installer's registration.
+	// Windows Tern's updates skip the installer's registration. The
+	// `desktop_integration` setting turns all of it off.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	if !headless {
+	if integrate {
 		crate::firstrun::integrate();
 	}
 	#[cfg(target_os = "ios")]
