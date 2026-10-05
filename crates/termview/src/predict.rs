@@ -46,8 +46,17 @@
 //! (right on a keystroke, left on backspace), Tern leaves it to the program,
 //! because shells draw their own text after the cursor — suggestions from
 //! history, a right prompt — that no guess can foresee and that must never
-//! count as a misprediction. A typed character is drawn over whatever its
-//! cell shows until the echo arrives; an erased cell the program redraws
+//! count as a misprediction. Nor do guesses ever reach into the prompt: ⌫
+//! and ← stop at the start of the input, which the shell reports with
+//! `OSC 133;B` ([`Screen::input_start`]); without that mark, at the
+//! leftmost cell the real cursor sat at when a key was typed on this line
+//! (a shell's cursor never leaves its input). A shell ignores ⌫ there, so
+//! a guessed erasure past it would show the prompt gone until the echo
+//! proved it wrong. ⌫ at the start of a row whose input began on an
+//! earlier one erases the previous row's last cell, as line editors do.
+//!
+//! A typed character is drawn over whatever its cell shows until the echo
+//! arrives; an erased cell the program redraws
 //! with the line's rest is taken as it comes. Mosh judges a guess once the
 //! server acknowledged the keystroke's frame; Tern's link has no such
 //! acknowledgement, so a guess that came true is taken as soon as the
@@ -194,6 +203,10 @@ pub struct Predictor {
 	repaired:  f64,
 	/// The screen's size when last seen.
 	size:      (u16, u16),
+	/// The leftmost cell (row, column) the real cursor sat at when a key was
+	/// typed since the line started: the input reaches at least that far
+	/// left (the bound of ⌫ and ← without an `OSC 133;B` mark).
+	floor:     Option<(u16, u16)>,
 }
 
 impl Default for Predictor {
@@ -209,6 +222,7 @@ impl Default for Predictor {
 			glitch:    0,
 			repaired:  f64::NEG_INFINITY,
 			size:      (0, 0),
+			floor:     None,
 		}
 	}
 }
@@ -244,6 +258,40 @@ impl Predictor {
 		self.cells.clear();
 		self.cursors.clear();
 		self.epoch += 1;
+		self.floor = None;
+	}
+
+	/// The leftmost cell of the input on `screen`, and whether the shell
+	/// reported it (`OSC 133;B`) rather than the predictor learning it
+	/// (see [`Self::floor`]).
+	fn input_start(&self, screen: &Screen) -> (Option<(u16, u16)>, bool) {
+		match screen.input_start() {
+			Some(at) => (Some(at), true),
+			None => (self.floor, false),
+		}
+	}
+
+	/// The cell before the guessed cursor at (`row`, `col`) on a `cols` wide
+	/// screen when it still holds input: on the same row, or the previous
+	/// row's last when the input began on an earlier row. `None` (and, when
+	/// the bound was only learned, later guesses wait for an echo) at the
+	/// start of the input.
+	fn step_back(&mut self, screen: &Screen, row: u16, col: u16) -> Option<(u16, u16)> {
+		let (start, reported) = self.input_start(screen);
+		match start {
+			Some(start) if start < (row, col) => Some(if col > 0 {
+				(row, col - 1)
+			} else {
+				(row - 1, screen.cols() - 1)
+			}),
+			_ => {
+				if !reported {
+					// The input may reach further left than learned.
+					self.tentative();
+				}
+				None
+			},
+		}
 	}
 
 	/// Guesses made from now on start tentative (mosh `become_tentative`).
@@ -270,31 +318,50 @@ impl Predictor {
 			if self.pending() {
 				self.reset();
 			}
+			self.floor = None;
 			return;
 		}
 		self.cull(screen, now);
+		if let Some(at) = screen.cursor() {
+			self.floor = Some(self.floor.map_or(at, |floor| floor.min(at)));
+		}
 		match stroke {
 			Stroke::Char(ch) if ch.is_ascii_graphic() || ch == ' ' => self.insert(ch, screen, now),
 			Stroke::Backspace => self.backspace(screen, now),
-			Stroke::Left | Stroke::Right => {
+			Stroke::Left => {
+				let Some(at) = self.cursor_guess(screen, now) else {
+					return;
+				};
+				let CursorGuess { row, col, .. } = self.cursors[at];
+				if col > 0
+					&& let Some((row, col)) = self.step_back(screen, row, col)
+				{
+					let cursor = &mut self.cursors[at];
+					(cursor.row, cursor.col, cursor.sent) = (row, col, now);
+				}
+			},
+			Stroke::Right => {
 				let cols = screen.cols();
 				let Some(at) = self.cursor_guess(screen, now) else {
 					return;
 				};
 				let cursor = &mut self.cursors[at];
-				if stroke == Stroke::Left && cursor.col > 0 {
-					cursor.col -= 1;
-					cursor.sent = now;
-				} else if stroke == Stroke::Right && cursor.col + 1 < cols {
+				if cursor.col + 1 < cols {
 					cursor.col += 1;
 					cursor.sent = now;
 				}
 			},
 			Stroke::Enter => {
 				self.tentative();
+				self.floor = None;
 				self.newline(screen, now);
 			},
-			Stroke::Char(_) | Stroke::Other => self.tentative(),
+			Stroke::Char(_) => self.tentative(),
+			// Anything (↑, ^U, ^L, ^C) may redraw the line or start a new one.
+			Stroke::Other => {
+				self.tentative();
+				self.floor = None;
+			},
 		}
 	}
 
@@ -387,19 +454,18 @@ impl Predictor {
 	}
 
 	/// ⌫ at the cursor: the cursor steps back and the character there is
-	/// guessed gone (a blank drawn over it). What follows it on the line is
-	/// the program's to redraw.
+	/// guessed gone (a blank drawn over it), never past the start of the
+	/// input. What follows it on the line is the program's to redraw.
 	fn backspace(&mut self, screen: &Screen, now: f64) {
 		let Some(at) = self.cursor_guess(screen, now) else {
 			return;
 		};
-		let cursor = &mut self.cursors[at];
-		if cursor.col == 0 {
+		let CursorGuess { row, col, .. } = self.cursors[at];
+		let Some((row, col)) = self.step_back(screen, row, col) else {
 			return;
-		}
-		cursor.col -= 1;
-		cursor.sent = now;
-		let (row, col) = (cursor.row, cursor.col);
+		};
+		let cursor = &mut self.cursors[at];
+		(cursor.row, cursor.col, cursor.sent) = (row, col, now);
 		if row >= screen.rows() {
 			return;
 		}
@@ -943,20 +1009,89 @@ mod tests {
 		let mut screen = prompt();
 		let mut p = far(100.0);
 		let now = confirm(&mut p, &mut screen);
-		screen.feed(b"abc\x1b[3D");
+		screen.feed(b"abc\x1b[2D");
 		p.cull(&screen, now);
 		p.key(Stroke::Right, &screen, now);
-		assert_eq!(p.cursor(), Some((0, 3)));
+		assert_eq!(p.cursor(), Some((0, 4)));
 		p.key(Stroke::Backspace, &screen, now + 1.0);
-		assert_eq!(p.cursor(), Some((0, 2)));
-		assert_eq!(shown(&p, &screen, 0), "$  bc", "the rest of the line is the program's to move");
+		assert_eq!(p.cursor(), Some((0, 3)));
+		assert_eq!(shown(&p, &screen, 0), "$ a c", "the rest of the line is the program's to move");
 		p.key(Stroke::Left, &screen, now + 2.0);
-		assert_eq!(p.cursor(), Some((0, 1)));
-		screen.feed(b"\x1b[C\x08bc \x08\x08\x08\x08");
+		assert_eq!(p.cursor(), Some((0, 2)));
+		screen.feed(b"\x1b[C\x08c \x08\x08\x08");
 		p.cull(&screen, now + 3.0);
 		assert_eq!(p.cursor(), None, "the echo confirmed the cursor");
 		assert!(!p.pending(), "the erased cell took what the line moved into it");
-		assert_eq!(shown(&p, &screen, 0), "$ bc");
+		assert_eq!(shown(&p, &screen, 0), "$ ac");
+	}
+
+	/// Sends `count` ⌫ from `now` (1 ms apart); returns the time after.
+	fn hold_backspace(p: &mut Predictor, screen: &Screen, count: u32, mut now: f64) -> f64 {
+		for _ in 0..count {
+			p.key(Stroke::Backspace, screen, now);
+			now += 1.0;
+		}
+		now
+	}
+
+	#[test]
+	fn held_backspace_erases_the_typed_command_and_never_the_prompt() {
+		let mut screen = prompt();
+		let mut p = far(300.0);
+		let now = confirm(&mut p, &mut screen);
+		let now = type_text(&mut p, &screen, "ls", now);
+		screen.feed(b"ls");
+		p.cull(&screen, now);
+		let now = hold_backspace(&mut p, &screen, 6, now);
+		assert_eq!(shown(&p, &screen, 0), "$", "`ls` is guessed gone, the prompt stays");
+		assert_eq!(p.cursor(), Some((0, 2)), "the cursor stops where the input starts");
+		// The shell erases `ls` and rings the bell for the rest.
+		screen.feed(b"\x08 \x08\x08 \x08\x07\x07\x07\x07");
+		let now = settle(&mut p, &screen, now);
+		assert!(!p.pending(), "every guess came true");
+		assert_eq!(shown(&p, &screen, 0), "$");
+		assert_eq!(p.cursor(), None);
+		let now = type_text(&mut p, &screen, "pwd", now);
+		screen.feed(b"p");
+		p.cull(&screen, now);
+		assert_eq!(shown(&p, &screen, 0), "$ pwd", "the echo confirms typing again");
+	}
+
+	#[test]
+	fn the_shells_input_mark_bounds_erasing_text_it_drew() {
+		let mut screen = Screen::new(20, 4);
+		screen.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+		let mut p = far(100.0);
+		let now = confirm(&mut p, &mut screen);
+		// ↑ recalled a command: the shell drew it, nothing typed it.
+		p.key(Stroke::Other, &screen, now);
+		screen.feed(b"ls -la");
+		p.cull(&screen, now + 1.0);
+		let now = type_text(&mut p, &screen, "h", now + 1.0);
+		screen.feed(b"h");
+		p.cull(&screen, now);
+		hold_backspace(&mut p, &screen, 10, now);
+		assert_eq!(shown(&p, &screen, 0), "$", "the whole recalled command is guessed gone");
+		assert_eq!(p.cursor(), Some((0, 2)), "and no further than the mark");
+	}
+
+	#[test]
+	fn held_backspace_follows_wrapped_input_back_to_its_start_only() {
+		let mut screen = Screen::new(10, 4);
+		screen.feed(b"$ ");
+		let mut p = far(100.0);
+		let now = confirm(&mut p, &mut screen);
+		screen.feed(b"abcdefghijk");
+		p.cull(&screen, now);
+		let now = hold_backspace(&mut p, &screen, 20, now);
+		assert_eq!(shown(&p, &screen, 1), "", "the wrapped row is guessed gone");
+		assert_eq!(shown(&p, &screen, 0), "$", "and the first row back to the prompt");
+		assert_eq!(p.cursor(), Some((0, 2)));
+		// The shell erases the line and puts the cursor after the prompt.
+		screen.feed(b"\x1b[A\r\x1b[2C\x1b[J");
+		p.cull(&screen, now);
+		assert!(!p.pending(), "every guess came true");
+		assert_eq!(shown(&p, &screen, 0), "$");
 	}
 
 	#[test]

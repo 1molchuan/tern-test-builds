@@ -486,8 +486,9 @@ pub struct Screen {
 	user_vars:           Vec<(String, String)>,
 	/// OSC 133 prompt options.
 	prompt_settings:     PromptSettings,
-	/// An OSC 133;B completed the current shell prompt.
-	prompt_ready:        bool,
+	/// An OSC 133;B completed the current shell prompt: where its input
+	/// starts, as rows below the prompt's first row and a column.
+	prompt_input:        Option<(usize, usize)>,
 	/// Exit status of the last `OSC 133 D` (0 when it reported none).
 	last_exit_status:    i32,
 	/// Whether an `OSC 133;C` started a command that has not ended yet.
@@ -618,7 +619,7 @@ impl Screen {
 			cwd_host: None,
 			user_vars: Vec::new(),
 			prompt_settings: PromptSettings::default(),
-			prompt_ready: false,
+			prompt_input: None,
 			last_exit_status: 0,
 			command_running: false,
 			notifications: Notifications::new(),
@@ -1131,7 +1132,23 @@ impl Screen {
 	/// not ready for automatic command submission.
 	#[must_use]
 	pub fn shell_prompt_ready(&self) -> bool {
-		self.prompt_ready && self.at_prompt() && !self.command_running
+		self.prompt_input.is_some() && self.at_prompt() && !self.command_running
+	}
+
+	/// Where the shell's input line starts in the viewport (row, column):
+	/// the cursor's position at the `OSC 133;B` that completed the prompt
+	/// the cursor is on, moved with that prompt's rows. `None` without one,
+	/// while a command runs, in the alternate screen and when it lies
+	/// outside the viewport. Unlike [`Screen::shell_prompt_ready`] a hidden
+	/// cursor (a shell redrawing its line) still counts.
+	#[must_use]
+	pub fn input_start(&self) -> Option<(u16, u16)> {
+		let (below, col) = self.prompt_input?;
+		if self.alt_screen() || self.command_running || col >= self.cols {
+			return None;
+		}
+		let row = self.prompt_row()? + below + self.offset;
+		(row < self.rows).then_some((row as u16, col as u16))
 	}
 
 	/// Takes the pending answers to terminal queries, TSP replies and errors

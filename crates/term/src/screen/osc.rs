@@ -371,7 +371,7 @@ impl Screen {
 		let params = rest.strip_prefix(b";");
 		match mark {
 			b'A' => {
-				self.prompt_ready = false;
+				self.prompt_input = None;
 				// The shell starts (or continues) a prompt; the options of the
 				// previous prompt are forgotten.
 				self.prompt_settings = PROMPT_REDRAWS_DEFAULT;
@@ -391,11 +391,13 @@ impl Screen {
 				self.grid[self.cursor.row].prompt = kind;
 			},
 			b'B' => {
-				self.prompt_ready =
-					!self.alt_screen() && self.prompt_row().is_some() && !self.command_running;
+				self.prompt_input = self
+					.prompt_row()
+					.filter(|_| !self.alt_screen() && !self.command_running)
+					.map(|first| (self.cursor.row - first, self.cursor.col));
 			},
 			b'C' => {
-				self.prompt_ready = false;
+				self.prompt_input = None;
 				// The prompt is over before the command's output arrives.
 				self.end_live_bar();
 				self.grid[self.cursor.row].prompt = Prompt::Output;
@@ -411,7 +413,7 @@ impl Screen {
 				self.events.push(Event::CommandStarted { cmdline });
 			},
 			b'D' => {
-				self.prompt_ready = false;
+				self.prompt_input = None;
 				let status = params
 					.and_then(|params| std::str::from_utf8(params).ok())
 					.and_then(|params| params.parse::<i32>().ok())
@@ -913,6 +915,17 @@ mod tests {
 		assert!(screen.shell_prompt_ready());
 		screen.feed(b"\x1bc");
 		assert!(!screen.shell_prompt_ready(), "reset discards prompt readiness");
+	}
+
+	#[test]
+	fn the_input_start_is_where_the_prompt_ended_and_moves_with_it() {
+		let mut screen = Screen::new(20, 3);
+		screen.feed(b"out\r\n\x1b]133;A\x07$ \x1b]133;B\x07ls");
+		assert_eq!(screen.input_start(), Some((1, 2)));
+		screen.feed(b"\x1b[?25l\r\n\r\n");
+		assert_eq!(screen.input_start(), Some((0, 2)), "it scrolls with the prompt, cursor hidden");
+		osc(&mut screen, "\x1b]133;C\x07");
+		assert_eq!(screen.input_start(), None, "a command runs");
 	}
 
 	#[test]

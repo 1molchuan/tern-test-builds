@@ -345,7 +345,7 @@ impl Screen {
 		self.cwd = None;
 		self.cwd_host = None;
 		self.prompt_settings = super::osc::PromptSettings::default();
-		self.prompt_ready = false;
+		self.prompt_input = None;
 		self.last_exit_status = 0;
 		self.command_running = false;
 		if hard {
