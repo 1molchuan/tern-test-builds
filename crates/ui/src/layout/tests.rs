@@ -1232,3 +1232,28 @@ fn flex_column_sizes_items_at_their_max_width() {
 	assert_eq!(rect(&d, item)[2..], [200.0, 40.0]);
 	assert_eq!(rect(&d, col)[3], 50.0);
 }
+
+#[test]
+fn a_wrapping_row_as_wide_as_its_items_keeps_them_on_one_line() {
+	// A row as wide as its items (fit-content in a centered column, as an
+	// error card's buttons are) keeps them on one line whatever fractions
+	// their widths have (zoomed text): summed in another order they could
+	// come out a hair over the row's own width, wrapping the last item below
+	// the one line the row was measured at.
+	for i in 0..400u16 {
+		let first = 40.0 + f32::from(i) * 0.137;
+		let mut d = doc(&format!(
+			".col{{display:flex;flex-direction:column;align-items:center;width:400px}}.row{{display:\
+			 flex;flex-wrap:wrap;gap:6.15px}}.a{{width:{first}px;height:20px;flex:none}}.b{{width:\
+			 102.97px;height:20px;flex:none}}"
+		));
+		let body = d.body();
+		let col = el(&mut d, body, Tag::Div, "col");
+		let row = el(&mut d, col, Tag::Div, "row");
+		el(&mut d, row, Tag::Div, "a");
+		let last = el(&mut d, row, Tag::Div, "b");
+		d.flush();
+		assert_eq!(rect(&d, row)[3], 20.0, "first item {first}px");
+		assert_eq!(rect(&d, last)[1], rect(&d, row)[1], "first item {first}px");
+	}
+}

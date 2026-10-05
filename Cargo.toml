@@ -762,7 +762,8 @@ strip = "none"
 # taffy 0.14.0 with `// stencil patch:` fixes to the flex container's intrinsic
 # main size: its margins kept next to its flex basis (upstream #1164, unreleased)
 # and an item's cross size clamped by its min/max (branch
-# can1357/taffy:fix/intrinsic-column-cross-clamp). Drop once upstream ships them.
+# can1357/taffy:fix/intrinsic-column-cross-clamp), and flex lines that break
+# only past a sub-pixel overshoot. Drop once upstream ships them.
 # kanal 0.1.1 with the blocked send_option_timeout ownership fix (a
 # successfully transferred payload must not also be dropped by its sender) and
 # blocked sync waits, timed ones included, that park after a short spin instead
