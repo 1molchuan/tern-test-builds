@@ -49,6 +49,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Powerline separators fill their cells seamlessly at any font size
 - omp's composer: IME text shows at the caret, ⌘Z undoes, ⌘C and ⌘X work with non-Latin input, and End reaches past chips
 - omp: times follow your 12/24-hour clock, /copy's preview follows the selection, toasts stop covering the composer, and long sessions stop stalling typing
+- omp: scrolling up through tool results with code no longer snaps back toward the end at each code preview
 - Tab peek and Mission Control show native blocks, not blank panes
 - Aliases such as `gst` open the same native views as their commands
 - Shells load your startup files again after Tern's cache is emptied

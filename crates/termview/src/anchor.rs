@@ -14,6 +14,9 @@ use stencil_ui::{
 /// Elements an [`Anchor`] keeps: the one at the viewport's top and its
 /// nearest ancestors.
 const DEPTH: usize = 8;
+/// The class of the spacers `stencil-surface`'s windows (the transcript, a
+/// code block, Markdown, a column) stand in for unmounted content with.
+const SPACER: &str = "sf-pad";
 
 /// The element at a viewport's top and its nearest ancestors inside the
 /// block, each with how far below that top its own top sat (px; negative
@@ -31,11 +34,14 @@ impl Anchor {
 	/// The anchor of a viewport whose top is `y` px into block element
 	/// `block`: the first element in document order that starts at or
 	/// below `y`, else the deepest one straddling it; elements out of flow
-	/// are passed over. A spacer standing in for unmounted content anchors
-	/// like content: content mounting in its place then grows below the
-	/// viewport's top, while anchored on what follows the spacer, that
-	/// content would push the viewport back by its height at every step.
-	/// Reads the layout as last flushed.
+	/// are passed over. Where that is a [`SPACER`] standing in for unmounted
+	/// content, the window holding it is the anchor: the window lays out
+	/// what the spacer stands for at the same offset from its top once it
+	/// mounts it, while the spacer's own top drops by every row mounted
+	/// before it (a trailing spacer, or the whole of a window scrolled out
+	/// of view, as the viewport comes back up into it). Nor is what follows
+	/// the spacer: content mounting in its place would push that, and the
+	/// viewport, by its height. Reads the layout as last flushed.
 	pub fn find<A: 'static>(ui: &Ui<A>, block: NodeId, y: f64) -> Option<Self> {
 		let mut anchor = Self { chain: [(NodeId::default(), 0.0); DEPTH], len: 0 };
 		let mut at = block;
@@ -55,6 +61,9 @@ impl Anchor {
 				let top = f64::from(ui.offset_in(el, block)[1]);
 				if top + h <= y {
 					continue;
+				}
+				if ui.has_class(el, SPACER) {
+					break 'down;
 				}
 				anchor.push(el, top - y);
 				if top >= y {
