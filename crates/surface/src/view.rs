@@ -639,9 +639,12 @@ pub struct State {
 	/// The chunk extents of `md` nodes a window unmounted, by node id: a
 	/// remount starts from what they measured, not from estimates.
 	pub(crate) kept:    FxHashMap<String, kinds::md::Extents>,
-	/// What the `toast` nodes a window unmounted last showed, by node id: a
-	/// remount shows them again only when they changed meanwhile.
-	pub(crate) toasts:  FxHashMap<String, kinds::chrome::Shown>,
+	/// The toasts shown, by node id, whether a window has their node
+	/// mounted or not: what each showed (a remount shows it again only when
+	/// it changed meanwhile) and its notice still up, kept over the dock
+	/// ([`kinds::chrome::lift`]) and taken down with its node
+	/// ([`kinds::chrome::prune`]).
+	pub(crate) toasts:  FxHashMap<String, kinds::chrome::Toasted>,
 	/// A copy of a view shown elsewhere ([`View::mount_copy`]): it shows no
 	/// toasts, which the view it copies shows once.
 	pub(crate) copy:    bool,
@@ -1061,12 +1064,6 @@ impl State {
 				self.fitters.insert(id.to_owned(), when);
 			},
 		}
-	}
-
-	/// Drops node `id`'s registered fit: a kind done fitting during a fit
-	/// (its [`Mounted::fit`] is `None` too).
-	pub(crate) fn unfit(&mut self, id: &str) {
-		self.fitters.remove(id);
 	}
 }
 
@@ -1628,6 +1625,7 @@ impl View {
 		sync_fold(&mut cx);
 		changed |= refocus(&mut cx);
 		sweep_orphans(&mut cx);
+		kinds::chrome::prune(cx.ui, cx.st, doc);
 		Drawn::record(&mut cx.st.drawn, surface, env);
 		changed
 	}
@@ -1696,6 +1694,7 @@ impl View {
 			changed |= fit_pass(&mut cx, false);
 		}
 		sweep_orphans(&mut cx);
+		changed |= kinds::chrome::lift(&mut cx);
 		scroll(&mut cx);
 		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(cx.ui, cx.st);

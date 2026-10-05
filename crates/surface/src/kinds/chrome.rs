@@ -13,13 +13,15 @@
 //!
 //! **Toast.** Shown through kit's toast layer ([`stencil_kit::toast_level`]:
 //! `error` → error, `info`/`accent` → info, else success) when first drawn
-//! and whenever its props change; `ttl` (ms) takes it down early. A window
-//! letting go of the node keeps what it showed (`State::toasts`), so
-//! mounting it again shows it only when it changed meanwhile. While the
-//! surface's dock holds something (a composer), the toast rises above it
-//! ([`lift`]) instead of covering it at the window's bottom. The node's own
-//! element stays empty and hidden; removing the node removes a toast still
-//! up.
+//! and whenever its props change; `ttl` (ms) takes it down early. What a
+//! toast showed and the notice still up belong to the view
+//! (`State::toasts`), not to the node's element: a window letting go of the
+//! node leaves its notice up, still above the dock, and mounting it again
+//! shows it only when it changed meanwhile. While the surface's dock holds
+//! something (a composer), the notices up rise above it ([`lift`]) instead
+//! of covering it at the window's bottom. The node's own element stays
+//! empty and hidden. A node gone from the document at a sync ([`prune`])
+//! takes down its notice still up, and its id used again names a new toast.
 //!
 //! DOM: `div.sf-status[.transparent](role=group) > div.sf-st-row >
 //! [div.sf-st-l, div.sf-st-r][.shrinks]` holding
@@ -29,7 +31,7 @@
 
 use stencil_icons::Icon;
 use stencil_kit::ToastLevel;
-use stencil_term::{Kind, Node};
+use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
 	HasUi, InlineStyle, NodeId, Tag, Ui,
 	anim::{Fill, KeyframeSpec, Timing},
@@ -120,11 +122,12 @@ struct Seg {
 }
 
 /// What a toast showed: text, sub, tone, ttl.
-pub(crate) type Shown = (String, String, String, Option<usize>);
+type Shown = (String, String, String, Option<usize>);
 
-/// A shown toast.
+/// A shown toast, kept by node id in [`State::toasts`] whether or not a
+/// window has its node mounted.
 #[derive(Default)]
-struct Toasted {
+pub(crate) struct Toasted {
 	/// What was shown.
 	shown:  Option<Shown>,
 	/// Kit's toast element.
@@ -147,7 +150,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 		},
 		Kind::Toast if pass.props => {
-			toast(cx, node, m, pass.first);
+			toast(cx, node, m);
 		},
 		_ => {},
 	}
@@ -247,12 +250,11 @@ fn seg<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// A toast: shows kit's toast when its props change (`first`: the node was
-/// just mounted, maybe again after a window let go of it).
-fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
+/// A toast: shows kit's toast when its props differ from what the node's
+/// record in [`State::toasts`] showed (none: a new toast).
+fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	let p = Props(node.props());
-	let el = m.el;
-	cx.ui.set_attr(el, "aria-hidden", "true");
+	cx.ui.set_attr(m.el, "aria-hidden", "true");
 	if cx.st.copy {
 		return;
 	}
@@ -261,15 +263,7 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	let tone = p.tone().unwrap_or_default().to_owned();
 	let ttl = p.count("ttl");
 	let next = (text, sub, tone, ttl);
-	let kept = if first {
-		cx.st.toasts.remove(node.id())
-	} else {
-		None
-	};
-	let t = m.state::<Toasted>();
-	if kept.is_some() {
-		t.shown = kept;
-	}
+	let t = cx.st.toasts.entry(node.id().to_owned()).or_default();
 	if t.shown.as_ref() == Some(&next) {
 		return;
 	}
@@ -296,45 +290,65 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	t.el = shown;
 	t.lifted = None;
 	t.shown = Some(next);
-	// Placed over the dock once the frame is laid out, and kept there
-	// while it is up ([`lift`]).
-	m.fit = shown.map(|_| FitWhen { always: true, ..FitWhen::default() });
 }
 
-/// Keeps toast `node`'s notice over the surface's dock while it is up.
+/// Keeps the view's toast notices still up over the surface's dock, their
+/// nodes mounted or not; returns whether it moved one.
 ///
-/// It sits [`TOAST_GAP`] above the dock region when that holds something
+/// Each sits [`TOAST_GAP`] above the dock region when that holds something
 /// on screen (the program's composer stays in sight under it), else at
-/// kit's place at the window's bottom; once it is gone, the node stops
-/// fitting.
-pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
-	let dock = cx.st.regions[1];
+/// kit's place at the window's bottom. A notice gone (its stay ended, or a
+/// newer one replaced it) is let go of.
+pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let ui = &mut *cx.ui;
-	let Some(t) = m.state.as_mut().and_then(|s| s.downcast_mut::<Toasted>()) else {
-		return;
-	};
-	let Some(el) = t
-		.el
-		.filter(|&el| ui.contains(el) && ui.has_class(el, "toast"))
-	else {
-		t.el = None;
-		m.fit = None;
-		cx.st.unfit(node.id());
-		return;
-	};
-	let r = ui.rect(dock);
-	let height = ui.viewport[1];
-	let bottom = (r.w > 0.0 && r.h > 0.0 && r.y > 0.0 && r.y < height).then(|| {
-		// The toast's zoom multiplies the px written into its style.
-		let zoom = ui.current_zoom(el).max(f32::EPSILON);
-		(height - r.y + TOAST_GAP) / zoom
-	});
-	if t.lifted != bottom {
-		t.lifted = bottom;
-		let style =
-			bottom.map_or_else(InlineStyle::new, |b| InlineStyle::new().with(Property::Bottom, b));
-		ui.set_style(el, style);
+	let st = &mut *cx.st;
+	let mut up = false;
+	for t in st.toasts.values_mut() {
+		t.el = t
+			.el
+			.filter(|&el| ui.contains(el) && ui.has_class(el, "toast"));
+		up |= t.el.is_some();
 	}
+	if !up {
+		return false;
+	}
+	let r = ui.rect(st.regions[1]);
+	let height = ui.viewport[1];
+	let docked = r.w > 0.0 && r.h > 0.0 && r.y > 0.0 && r.y < height;
+	let mut moved = false;
+	for t in st.toasts.values_mut() {
+		let Some(el) = t.el else { continue };
+		let bottom = docked.then(|| {
+			// The toast's zoom multiplies the px written into its style.
+			let zoom = ui.current_zoom(el).max(f32::EPSILON);
+			(height - r.y + TOAST_GAP) / zoom
+		});
+		if t.lifted != bottom {
+			t.lifted = bottom;
+			let style =
+				bottom.map_or_else(InlineStyle::new, |b| InlineStyle::new().with(Property::Bottom, b));
+			ui.set_style(el, style);
+			moved = true;
+		}
+	}
+	moved
+}
+
+/// Forgets the toasts whose node is gone from `doc` (or no longer a
+/// toast), taking down a notice still up: an id used again names a new
+/// toast, shown even with the same props.
+pub fn prune<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document) {
+	st.toasts.retain(|id, t| {
+		let live = doc.get(id).is_some_and(|n| n.kind() == Kind::Toast);
+		if !live
+			&& let Some(el) = t.el
+			&& ui.contains(el)
+			&& ui.has_class(el, "toast")
+		{
+			ui.remove(el);
+		}
+		live
+	});
 }
 
 /// Fades toast `el` out and removes it (at once with `still`).
@@ -467,29 +481,6 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		if let Some(side) = side {
 			ui.toggle_class(side, "shrinks", shrinks);
 		}
-	}
-}
-
-/// Lets go of toast `m`, drawn for node `id` (`None`: gone from the
-/// document).
-///
-/// A window letting go of a node still in the document keeps what it
-/// showed for its next mount and leaves its toast to its stay; a node gone
-/// from the document takes down a toast still showing.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: &Mounted) {
-	let Some(t) = m.get::<Toasted>() else {
-		return;
-	};
-	if let Some(id) = id {
-		if let Some(shown) = &t.shown {
-			st.toasts.insert(id.to_owned(), shown.clone());
-		}
-		return;
-	}
-	if let Some(el) = t.el
-		&& ui.contains(el)
-	{
-		ui.remove(el);
 	}
 }
 

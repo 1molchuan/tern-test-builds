@@ -174,7 +174,9 @@ a time in the whole window, so a new one (yours or Tern's) replaces the one
 up, in place: a toast updated in quick succession changes its text without
 animating in again. It stays 2.2 s (success) or 5.2 s (info, error),
 then fades over 260 ms; `ttl` takes it down earlier (fading over 200 ms, at
-once under reduced motion). Removing the node removes a toast still showing.
+once under reduced motion). Removing the node removes a toast still showing,
+scrolled out of the transcript or not, and a node added later under the same
+id is a new toast: it shows even with the same props.
 
 To show a notice from a handler without keeping a node, use `cx:toast` (see
 [Host API](../reference/api-host.md)).

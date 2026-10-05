@@ -1611,6 +1611,34 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 }
 
 #[test]
+fn a_caret_after_a_wrapping_composition_draws_at_its_end() {
+	use stencil_ui::input::Preedit;
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(350.0, 600.0, 1.0);
+	let draft = "a draft before it";
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": draft, "cursor": draft.len()}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync(None);
+	let caret = pane.view.caret(&pane.app.ui).expect("caret drawn");
+	let line = pane.app.ui.rect(caret);
+	// A composition running past the line's end: the caret after it, on the
+	// line it ends (where the IME's candidates open), not back at the
+	// draft's end on the line above.
+	let marked = Preedit { text: "한국어 입력 중입니다 ".repeat(4), cursor: None };
+	pane.view.compose(&mut pane.app.ui, Some(&marked));
+	pane.sync(None);
+	let caret = pane.app.ui.rect(caret);
+	assert!(
+		caret.y >= line.y + line.h * 0.5,
+		"the caret ({caret:?}) draws below the draft's line ({line:?})"
+	);
+}
+
+#[test]
 fn line_ends_reach_past_an_image_chip() {
 	// omp's attachment tokens start with a Nerd icon, drawn as an inline
 	// block of its own: Home and End still reach the drawn line's ends,
@@ -2896,6 +2924,47 @@ fn a_picker_preview_follows_the_focused_section() {
 	assert!(shown(&pane, "b3"), "↓ follows the focus");
 }
 
+#[test]
+fn a_section_focused_while_the_preview_is_hidden_shows_once_it_widens() {
+	let mut pane = Pane::new();
+	// Too narrow a sheet hides the preview (`pv-hide`).
+	pane.app.ui.set_viewport(500.0, 600.0, 1.0);
+	let prose = "A line of the answer, long enough to wrap in the preview.\n\n".repeat(30);
+	let section = |id: String, text: String| json!({"id": id, "k": "md", "p": {"role": "omp.picker.block", "text": text}});
+	let mut sections = vec![section("whole".to_owned(), prose)];
+	sections.extend((0..4).map(|i| section(format!("b{i}"), format!("block {i}"))));
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Copy", "size": "lg", "layout": "timeline", "preview": "side",
+		"items": [{"id": "t", "label": "Turn"}], "selected": "t", "focus": "list",
+	}, "c": sections}]]));
+	pane.sync(None);
+	let pv = {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|id| ui.is_attached(*id) && ui.has_class(*id, "pk-pv"))
+			.expect("the preview is drawn")
+	};
+	assert!(!pane.app.ui.node(pv).layout.has_box, "the narrow sheet hides its preview");
+	pane.frame(json!([["set", "pk", {"focus": "preview"}],
+		["set", "b0", {"role": "omp.picker.block.focused"}]]));
+	pane.sync(None);
+	// Widened, the preview shows the section focused meanwhile.
+	pane.app.ui.set_viewport(800.0, 600.0, 1.0);
+	pane.sync(None);
+	let ui = &pane.app.ui;
+	let view_h = ui.client_size(pv)[1];
+	assert!(view_h > 0.0, "the wide sheet shows its preview");
+	let el = pane.el("b0").expect("the block is drawn");
+	let top = ui.offset_in(el, pv)[1] - ui.node(pv).scroll[1];
+	assert!(
+		top >= 0.0 && top + ui.box_size(el)[1] <= view_h + 0.5,
+		"the focused block ({top}) is in the preview's view ({view_h})"
+	);
+}
+
 /// The host find's current match in a view (`stencil_surface::find`).
 mod find {
 	use stencil_surface::find::{Hit, Query};
@@ -3908,4 +3977,97 @@ fn toasts_rise_above_the_dock_and_update_in_place() {
 	assert_eq!(up.len(), 1, "one toast at a time");
 	assert!(pane.app.ui.has_class(up[0], "swap"), "an update does not animate in again");
 	assert!(pane.app.ui.text_content(up[0]).contains("2 servers"));
+}
+
+/// Toast `n` heading a long transcript (`t0`…`t299`) beside a composer
+/// (`ed`) docked at the window's bottom, as Tern lays out a pane; synced
+/// with the window at the top.
+fn toast_over_a_long_transcript(pane: &mut Pane) {
+	let dock = pane.app.ui.children(pane.app.ui.body())[1];
+	pane
+		.app
+		.ui
+		.set_style(dock, "position:absolute;left:0;right:0;bottom:0");
+	let mut blocks =
+		vec![json!({"id": "n", "k": "toast", "p": {"text": "MCP: 3 servers connected"}})];
+	blocks
+		.extend((0..300).map(
+			|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}),
+		));
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "text", "p": {"text": "the composer"}},
+		]}],
+	]));
+	pane.sync(Some((0.0, 300.0)));
+}
+
+/// Asserts kit notice `toast` sits above node `top`, the dock's first row.
+fn assert_clears(pane: &mut Pane, toast: NodeId, top: &str) {
+	let top = pane.el(top).expect("dock row drawn");
+	let toast = pane.app.ui.rect(toast);
+	let row = pane.app.ui.rect(top);
+	assert!(toast.y + toast.h <= row.y, "the toast ({toast:?}) clears the dock ({row:?})");
+}
+
+#[test]
+fn a_toast_up_while_its_node_scrolls_away_follows_the_dock_and_goes_with_its_node() {
+	let mut pane = Pane::new();
+	toast_over_a_long_transcript(&mut pane);
+	let up = toasts(&pane);
+	assert_eq!(up.len(), 1, "a new toast shows");
+	let notice = up[0];
+	assert_clears(&mut pane, notice, "ed");
+	// The window leaves the toast's node behind while its notice is up.
+	let height = pane.view.height(&mut pane.app.ui);
+	let bottom = Some((height - 300.0, height));
+	pane.sync(bottom);
+	pane.sync(bottom);
+	assert!(pane.el("t0").is_none(), "the window left the toast behind");
+	assert_eq!(toasts(&pane), vec![notice], "the notice stays up");
+	// The composer grows meanwhile: the notice rises with it.
+	let before = pane.app.ui.rect(notice);
+	let rows: Vec<Value> = (0..6)
+		.map(
+			|i| json!({"id": format!("r{i}"), "k": "text", "p": {"text": format!("draft line {i}")}}),
+		)
+		.collect();
+	pane.frame(json!([["add", "draft", "dock", "ed", {"id": "draft", "k": "col", "c": rows}]]));
+	pane.sync(bottom);
+	let after = pane.app.ui.rect(notice);
+	assert!(after.y < before.y, "the notice ({after:?}) rose from {before:?}");
+	assert_clears(&mut pane, notice, "r0");
+	// Back in the window, the node neither shows it again nor lets go of it.
+	pane.sync(Some((0.0, 300.0)));
+	pane.sync(Some((0.0, 300.0)));
+	assert!(pane.el("t0").is_some(), "the window is back at the top");
+	assert_eq!(toasts(&pane), vec![notice], "a remounted toast keeps its notice");
+	// Removed from the document, the node takes its notice down.
+	pane.frame(json!([["del", "n"]]));
+	pane.sync(Some((0.0, 300.0)));
+	assert!(toasts(&pane).is_empty(), "a removed toast takes its notice down");
+}
+
+#[test]
+fn a_toast_removed_out_of_the_window_goes_and_its_id_names_a_new_toast() {
+	let mut pane = Pane::new();
+	toast_over_a_long_transcript(&mut pane);
+	assert_eq!(toasts(&pane).len(), 1, "a new toast shows");
+	let height = pane.view.height(&mut pane.app.ui);
+	let bottom = Some((height - 300.0, height));
+	pane.sync(bottom);
+	pane.sync(bottom);
+	assert!(pane.el("t0").is_none(), "the window left the toast behind");
+	pane.frame(json!([["del", "n"]]));
+	pane.sync(bottom);
+	assert!(toasts(&pane).is_empty(), "a toast removed out of the window takes its notice down");
+	// The same id and props again: a new toast, shown once drawn.
+	pane.frame(json!([["add", "n", "main", "t0",
+		{"id": "n", "k": "toast", "p": {"text": "MCP: 3 servers connected"}}]]));
+	pane.sync(bottom);
+	pane.sync(Some((0.0, 300.0)));
+	pane.sync(Some((0.0, 300.0)));
+	assert!(pane.el("t0").is_some(), "the window is back at the top");
+	assert_eq!(toasts(&pane).len(), 1, "a new toast under a used id shows");
 }

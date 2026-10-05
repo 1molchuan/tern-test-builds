@@ -1051,9 +1051,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 		match piece {
 			Piece::Caret => {
 				if let Some(p) = &d.preedit {
-					// The caret at the IME's (its selection's end), else after
-					// the composition.
-					let at = segment::floor_char(&p.text, p.cursor.map_or(p.text.len(), |c| c.1));
+					let at = preedit_caret(p);
 					for (i, part) in [&p.text[..at], &p.text[at..]].into_iter().enumerate() {
 						if i == 1 {
 							ui.append(flow, caret);
@@ -1125,6 +1123,43 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 	}
 }
 
+/// The byte of composition `p` the caret draws at: the IME's caret (its
+/// selection's end), else after the composition.
+fn preedit_caret(p: &Preedit) -> usize {
+	segment::floor_char(&p.text, p.cursor.map_or(p.text.len(), |c| c.1))
+}
+
+/// Where the character after the caret is drawn (as [`line_of`]) while
+/// composition `p` draws at it: the first of the composition's part after
+/// the IME caret, else the committed text's at UTF-16 offset `at`. `None`
+/// when nothing follows the caret on its line (the text's end, a hard
+/// break): it stays where it is laid out, after the composition.
+fn composed_next<A: 'static>(
+	ui: &Ui<A>,
+	flow: NodeId,
+	caret: NodeId,
+	p: &Preedit,
+	text: &str,
+	at: usize,
+) -> Option<gfx::Rect> {
+	let after = &p.text[preedit_caret(p)..];
+	if !after.is_empty() {
+		let kids = ui.children(flow);
+		let marked = *kids.get(kids.iter().position(|&n| n == caret)? + 1)?;
+		let run = *ui.children(marked).first()?;
+		let next = segment::next_grapheme(after, 0);
+		let glyph = *ui
+			.text_rects(TextPos::new(run, 0), TextPos::new(run, next))
+			.first()?;
+		return Some(gfx::Rect::new(glyph.x, glyph.y, 0.0, glyph.h));
+	}
+	let b = utf16_to_byte(text, at);
+	if b == text.len() || text[b..].starts_with('\n') {
+		return None;
+	}
+	line_of(ui, &runs(ui, flow, text.len())?, text, b)
+}
+
 /// Nudges a soft-wrapped editor caret before the level's shared layout.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if node.kind() == Kind::Editor {
@@ -1164,8 +1199,10 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// Draws a caret laid out at a soft wrap (after the trailing space of the
 /// line above, where the break put it) at the start of the line below,
-/// where the character after it is and where ↑/↓ read it. Anywhere else it
-/// draws where it is laid out. `zoom` is the region's ([`State::zoom`]).
+/// where the character after it is and where ↑/↓ read it; during an IME
+/// composition, the character after it is the composition's or the text's
+/// after it ([`composed_next`]). Anywhere else it draws where it is laid
+/// out. `zoom` is the region's ([`State::zoom`]).
 ///
 /// [`State::zoom`]: crate::view::State::zoom
 fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
@@ -1177,9 +1214,13 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 	}
 	let drawn = client_rect(ui, caret);
 	let laid = [drawn.x - ed.nudge[0], drawn.y - ed.nudge[1]];
-	let b = utf16_to_byte(&d.text, ed.selection().0);
-	let nudge = runs(ui, flow, d.text.len())
-		.and_then(|runs| line_of(ui, &runs, &d.text, b))
+	let at = ed.selection().0;
+	let to = match &d.preedit {
+		Some(p) => composed_next(ui, flow, caret, p, &d.text, at),
+		None => runs(ui, flow, d.text.len())
+			.and_then(|runs| line_of(ui, &runs, &d.text, utf16_to_byte(&d.text, at))),
+	};
+	let nudge = to
 		.filter(|to| (to.y - laid[1]).abs() >= drawn.h * 0.5)
 		.map_or([0.0; 2], |to| [to.x - laid[0], to.y - laid[1]]);
 	if nudge != ed.nudge {

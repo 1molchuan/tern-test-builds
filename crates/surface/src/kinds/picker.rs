@@ -2005,6 +2005,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 /// While the keys drive the preview, scrolls the pane to the section they
 /// moved to, once per move: a section below the fold (a long whole message
 /// first) is otherwise focused out of sight. Wheel scrolling stays free.
+/// A preview hidden (`pv-hide`, too narrow a sheet) has nothing to scroll:
+/// its section is revealed once the preview shows again.
 fn reveal_preview_focus<A: 'static>(ui: &mut Ui<A>, dom: Dom, ps: &mut PickerState) {
 	let focused = if ui.has_class(dom.sheet, "f-preview") {
 		ui.children(dom.pv_slot).iter().copied().find(|&kid| {
@@ -2016,6 +2018,10 @@ fn reveal_preview_focus<A: 'static>(ui: &mut Ui<A>, dom: Dom, ps: &mut PickerSta
 		None
 	};
 	if focused == ps.pv_focus {
+		return;
+	}
+	// `display: none` keeps the sizes last laid out: only a box tells.
+	if focused.is_some() && !ui.node(dom.pv).layout.has_box {
 		return;
 	}
 	ps.pv_focus = focused;
