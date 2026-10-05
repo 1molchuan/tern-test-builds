@@ -639,6 +639,12 @@ pub struct State {
 	/// The chunk extents of `md` nodes a window unmounted, by node id: a
 	/// remount starts from what they measured, not from estimates.
 	pub(crate) kept:    FxHashMap<String, kinds::md::Extents>,
+	/// What the `toast` nodes a window unmounted last showed, by node id: a
+	/// remount shows them again only when they changed meanwhile.
+	pub(crate) toasts:  FxHashMap<String, kinds::chrome::Shown>,
+	/// A copy of a view shown elsewhere ([`View::mount_copy`]): it shows no
+	/// toasts, which the view it copies shows once.
+	pub(crate) copy:    bool,
 	/// Queued output.
 	pub out:            Vec<Output>,
 	/// DOM changed outside a sync (local toggles); the next sync reports it.
@@ -1056,6 +1062,12 @@ impl State {
 			},
 		}
 	}
+
+	/// Drops node `id`'s registered fit: a kind done fitting during a fit
+	/// (its [`Mounted::fit`] is `None` too).
+	pub(crate) fn unfit(&mut self, id: &str) {
+		self.fitters.remove(id);
+	}
 }
 
 /// The host's viewport over `main` as one sync or fit took it.
@@ -1363,6 +1375,8 @@ impl View {
 			pass: 0,
 			images: kinds::media::ImageCache::default(),
 			kept: FxHashMap::default(),
+			toasts: FxHashMap::default(),
+			copy: false,
 			out: Vec::new(),
 			dirty: false,
 			collapsed: LocalState::default(),
@@ -1429,6 +1443,15 @@ impl View {
 			});
 		}
 		Self { st }
+	}
+
+	/// [`View::mount`] for a copy of a view shown elsewhere (a thumbnail):
+	/// it draws the same document but shows none of its `toast`s, which the
+	/// view it copies shows.
+	pub fn mount_copy<A: HasUi>(ui: &mut Ui<A>, hosts: Hosts) -> Self {
+		let view = Self::mount(ui, hosts);
+		view.st.borrow_mut().copy = true;
+		view
 	}
 
 	/// Diffs `surface` into the DOM (see the module docs): the frame's

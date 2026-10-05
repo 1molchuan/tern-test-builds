@@ -39,11 +39,13 @@ pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
 
 /// Shows a toast under `<body>`, replacing any previous one.
 ///
-/// DOM: `<div class="toast [info|err]" role="status|alert" aria-live="polite|
-/// assertive"><svg class="ico" aria-hidden="true"/><span>text</span>
+/// DOM: `<div class="toast [info|err] [swap]" role="status|alert" aria-live=
+/// "polite|assertive"><svg class="ico" aria-hidden="true"/><span>text</span>
 /// <span class="mono">sub</span></div>`; `sub` keeps its first line (at most
 /// 120 characters). Errors are alerts, the others polite status messages. It
-/// fades after 2.2 s (successes) or 5.2 s and is then removed.
+/// fades after 2.2 s (successes) or 5.2 s and is then removed. Replacing a
+/// toast still up swaps it in place (`.swap`: no second entrance), so a
+/// notice updated in quick succession reads as one toast changing its text.
 pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub: &str) {
 	show(ui, level, text, sub, None);
 }
@@ -119,6 +121,7 @@ fn show<A: HasUi>(
 		.copied()
 		.filter(|&n| ui.has_class(n, "toast"))
 		.collect();
+	let swap = !old.is_empty();
 	for n in old {
 		ui.remove(n);
 	}
@@ -134,6 +137,7 @@ fn show<A: HasUi>(
 	let stay = stay.unwrap_or(stay_default);
 	let root = ui.create(Tag::Div);
 	ui.add_class(root, "toast");
+	ui.toggle_class(root, "swap", swap);
 	if let Some(class) = class {
 		ui.add_class(root, class);
 	}

@@ -13,8 +13,13 @@
 //!
 //! **Toast.** Shown through kit's toast layer ([`stencil_kit::toast_level`]:
 //! `error` → error, `info`/`accent` → info, else success) when first drawn
-//! and whenever its props change; `ttl` (ms) takes it down early. The node's
-//! own element stays empty and hidden; unmounting removes a toast still up.
+//! and whenever its props change; `ttl` (ms) takes it down early. A window
+//! letting go of the node keeps what it showed (`State::toasts`), so
+//! mounting it again shows it only when it changed meanwhile. While the
+//! surface's dock holds something (a composer), the toast rises above it
+//! ([`lift`]) instead of covering it at the window's bottom. The node's own
+//! element stays empty and hidden; removing the node removes a toast still
+//! up.
 //!
 //! DOM: `div.sf-status[.transparent](role=group) > div.sf-st-row >
 //! [div.sf-st-l, div.sf-st-r][.shrinks]` holding
@@ -26,7 +31,7 @@ use stencil_icons::Icon;
 use stencil_kit::ToastLevel;
 use stencil_term::{Kind, Node};
 use stencil_ui::{
-	HasUi, NodeId, Tag, Ui,
+	HasUi, InlineStyle, NodeId, Tag, Ui,
 	anim::{Fill, KeyframeSpec, Timing},
 	css::Property,
 };
@@ -36,11 +41,13 @@ use crate::{
 	kinds::chips,
 	props::{Extent, Props},
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Pass},
+	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// Fade of a toast taken down by `ttl`, in ms.
 const TOAST_FADE_MS: f64 = 200.0;
+/// Room between a toast and the dock it rises above, in window px.
+const TOAST_GAP: f32 = 12.0;
 
 /// Which status segments stay when the strip is `available` px wide.
 ///
@@ -112,13 +119,18 @@ struct Seg {
 	spans: Option<Vec<Span>>,
 }
 
+/// What a toast showed: text, sub, tone, ttl.
+pub(crate) type Shown = (String, String, String, Option<usize>);
+
 /// A shown toast.
 #[derive(Default)]
 struct Toasted {
-	/// What was shown: text, sub, tone, ttl.
-	shown: Option<(String, String, String, Option<usize>)>,
+	/// What was shown.
+	shown:  Option<Shown>,
 	/// Kit's toast element.
-	el:    Option<NodeId>,
+	el:     Option<NodeId>,
+	/// Its `bottom` while raised over the dock ([`lift`]), in its px.
+	lifted: Option<f32>,
 }
 
 /// Builds or patches a chrome kind.
@@ -135,7 +147,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 		},
 		Kind::Toast if pass.props => {
-			toast(cx, node, m);
+			toast(cx, node, m, pass.first);
 		},
 		_ => {},
 	}
@@ -235,17 +247,29 @@ fn seg<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// A toast: shows kit's toast when its props change.
-fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+/// A toast: shows kit's toast when its props change (`first`: the node was
+/// just mounted, maybe again after a window let go of it).
+fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
 	let p = Props(node.props());
 	let el = m.el;
 	cx.ui.set_attr(el, "aria-hidden", "true");
+	if cx.st.copy {
+		return;
+	}
 	let text = p.str("text").unwrap_or_default().to_owned();
 	let sub = p.str("sub").unwrap_or_default().to_owned();
 	let tone = p.tone().unwrap_or_default().to_owned();
 	let ttl = p.count("ttl");
 	let next = (text, sub, tone, ttl);
+	let kept = if first {
+		cx.st.toasts.remove(node.id())
+	} else {
+		None
+	};
 	let t = m.state::<Toasted>();
+	if kept.is_some() {
+		t.shown = kept;
+	}
 	if t.shown.as_ref() == Some(&next) {
 		return;
 	}
@@ -270,7 +294,47 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ui.after(ms, move |app: &mut A| take_down(app.ui(), shown, still));
 	}
 	t.el = shown;
+	t.lifted = None;
 	t.shown = Some(next);
+	// Placed over the dock once the frame is laid out, and kept there
+	// while it is up ([`lift`]).
+	m.fit = shown.map(|_| FitWhen { always: true, ..FitWhen::default() });
+}
+
+/// Keeps toast `node`'s notice over the surface's dock while it is up.
+///
+/// It sits [`TOAST_GAP`] above the dock region when that holds something
+/// on screen (the program's composer stays in sight under it), else at
+/// kit's place at the window's bottom; once it is gone, the node stops
+/// fitting.
+pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let dock = cx.st.regions[1];
+	let ui = &mut *cx.ui;
+	let Some(t) = m.state.as_mut().and_then(|s| s.downcast_mut::<Toasted>()) else {
+		return;
+	};
+	let Some(el) = t
+		.el
+		.filter(|&el| ui.contains(el) && ui.has_class(el, "toast"))
+	else {
+		t.el = None;
+		m.fit = None;
+		cx.st.unfit(node.id());
+		return;
+	};
+	let r = ui.rect(dock);
+	let height = ui.viewport[1];
+	let bottom = (r.w > 0.0 && r.h > 0.0 && r.y > 0.0 && r.y < height).then(|| {
+		// The toast's zoom multiplies the px written into its style.
+		let zoom = ui.current_zoom(el).max(f32::EPSILON);
+		(height - r.y + TOAST_GAP) / zoom
+	});
+	if t.lifted != bottom {
+		t.lifted = bottom;
+		let style =
+			bottom.map_or_else(InlineStyle::new, |b| InlineStyle::new().with(Property::Bottom, b));
+		ui.set_style(el, style);
+	}
 }
 
 /// Fades toast `el` out and removes it (at once with `still`).
@@ -406,9 +470,23 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// Takes down a toast still showing.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, m: &Mounted) {
-	if let Some(el) = m.get::<Toasted>().and_then(|t| t.el)
+/// Lets go of toast `m`, drawn for node `id` (`None`: gone from the
+/// document).
+///
+/// A window letting go of a node still in the document keeps what it
+/// showed for its next mount and leaves its toast to its stay; a node gone
+/// from the document takes down a toast still showing.
+pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: &Mounted) {
+	let Some(t) = m.get::<Toasted>() else {
+		return;
+	};
+	if let Some(id) = id {
+		if let Some(shown) = &t.shown {
+			st.toasts.insert(id.to_owned(), shown.clone());
+		}
+		return;
+	}
+	if let Some(el) = t.el
 		&& ui.contains(el)
 	{
 		ui.remove(el);

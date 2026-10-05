@@ -36,6 +36,10 @@
 			display: none;
 		}
 	}
+	/* replacing a toast still up (toast.rs show): it changes in place */
+	&.swap {
+		animation: none;
+	}
 	/* toast_click: the whole toast is the target */
 	&.click {
 		&:hover {

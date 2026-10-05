@@ -160,6 +160,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Md => md::fit(cx, node, m),
 		Kind::Editor | Kind::Input => editor::fit(cx, node, m),
 		Kind::Status | Kind::Seg => chrome::fit(cx, node, m),
+		Kind::Toast => chrome::lift(cx, node, m),
 		Kind::Overlay => overlay::fit(cx, node, m),
 		Kind::Picker => picker::fit(cx, node, m),
 		Kind::Prefs => prefs::fit(cx, node, m),
@@ -193,7 +194,7 @@ pub fn unmount<A: 'static>(
 		Kind::Col => crate::flow::unmount(ui, m),
 		Kind::Md => md::unmount(ui, st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
-		Kind::Toast => chrome::unmount(ui, m),
+		Kind::Toast => chrome::unmount(ui, st, id, m),
 		_ => {},
 	}
 }

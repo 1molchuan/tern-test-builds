@@ -3829,3 +3829,83 @@ fn timers_and_countdowns_keep_counting_through_unrelated_prop_patches() {
 	pane.sync(None);
 	assert_eq!(pane.app.ui.text_content(pane.el("down").expect("down")), "0.0s");
 }
+
+/// Kit toasts up under `<body>`.
+fn toasts(pane: &Pane) -> Vec<NodeId> {
+	let ui = &pane.app.ui;
+	ui.children(ui.body())
+		.iter()
+		.copied()
+		.filter(|&n| ui.has_class(n, "toast"))
+		.collect()
+}
+
+#[test]
+fn a_toast_scrolled_back_into_the_window_does_not_show_again() {
+	let mut pane = Pane::new();
+	let mut blocks =
+		vec![json!({"id": "n", "k": "toast", "p": {"text": "MCP: 3 servers connected"}})];
+	blocks
+		.extend((0..300).map(
+			|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}),
+		));
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.sync(Some((0.0, 300.0)));
+	let first = toasts(&pane);
+	assert_eq!(first.len(), 1, "a new toast shows");
+	// It goes (its stay ended), then the window leaves it and comes back.
+	pane.app.ui.remove(first[0]);
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync(Some((height - 300.0, height)));
+	pane.sync(Some((height - 300.0, height)));
+	assert!(pane.el("t0").is_none(), "the window left the toast behind");
+	pane.sync(Some((0.0, 300.0)));
+	pane.sync(Some((0.0, 300.0)));
+	assert!(pane.el("t0").is_some(), "the window is back at the top");
+	assert!(toasts(&pane).is_empty(), "a remounted toast stays quiet");
+	// Changed while out of the window, it shows again when remounted.
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync(Some((height - 300.0, height)));
+	pane.sync(Some((height - 300.0, height)));
+	pane.frame(json!([["set", "n", {"text": "MCP: 4 servers connected"}]]));
+	pane.sync(Some((0.0, 300.0)));
+	pane.sync(Some((0.0, 300.0)));
+	let shown = toasts(&pane);
+	assert_eq!(shown.len(), 1);
+	assert!(pane.app.ui.text_content(shown[0]).contains("4 servers"));
+}
+
+#[test]
+fn toasts_rise_above_the_dock_and_update_in_place() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "a", "k": "text", "p": {"text": "hello"}},
+		]}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "text", "p": {"text": "the composer"}},
+		]}],
+	]));
+	pane.sync(None);
+	pane.frame(
+		json!([["add", "n", "main", null, {"id": "n", "k": "toast", "p": {"text": "MCP: connecting"}}]]),
+	);
+	pane.sync(None);
+	let ed = pane.el("ed").expect("composer drawn");
+	let up = toasts(&pane);
+	assert_eq!(up.len(), 1);
+	let toast = pane.app.ui.rect(up[0]);
+	let composer = pane.app.ui.rect(ed);
+	assert!(
+		toast.y + toast.h <= composer.y,
+		"the toast ({toast:?}) clears the composer ({composer:?})"
+	);
+	assert!(!pane.app.ui.has_class(up[0], "swap"), "a first toast animates in");
+	// An update while it is up replaces it in place.
+	pane.frame(json!([["set", "n", {"text": "MCP: 2 servers connected"}]]));
+	pane.sync(None);
+	let up = toasts(&pane);
+	assert_eq!(up.len(), 1, "one toast at a time");
+	assert!(pane.app.ui.has_class(up[0], "swap"), "an update does not animate in again");
+	assert!(pane.app.ui.text_content(up[0]).contains("2 servers"));
+}

@@ -165,10 +165,14 @@ A transient notice. The node's own element is empty and hidden
 kit's toast layer: a glass notice with 12 px corners fixed at the bottom
 center of the window (28 px from the bottom), sized to its text and wrapping
 past 560 px (or the window width less 32 px), under `<body>` rather than in
-your surface. It shows when the node is first drawn and again whenever its
-`text`, `sub`, `tone` or `ttl` changes; other prop changes don't re-show it.
-One toast shows at a time in the whole window, so a new one (yours or
-Tern's) replaces the one up. It stays 2.2 s (success) or 5.2 s (info, error),
+your surface. While your dock holds something on screen (a composer), the
+toast rises to 12 px above it instead, so it never covers your input. It
+shows when the node is first drawn and again whenever its `text`, `sub`,
+`tone` or `ttl` changes; other prop changes don't re-show it, and neither
+does the node scrolling out of a long transcript and back. One toast shows at
+a time in the whole window, so a new one (yours or Tern's) replaces the one
+up, in place: a toast updated in quick succession changes its text without
+animating in again. It stays 2.2 s (success) or 5.2 s (info, error),
 then fades over 260 ms; `ttl` takes it down earlier (fading over 200 ms, at
 once under reduced motion). Removing the node removes a toast still showing.
 
