@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.5.0
+
 ### Added
 
 - **X11 on Linux**: Tern runs on Xorg as well as Wayland; `STENCIL_DISPLAY_SERVER=x11` or `=wayland` picks one
