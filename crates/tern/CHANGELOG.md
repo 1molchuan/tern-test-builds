@@ -24,6 +24,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - **omp's context line** shows its share and window size faintly at all times; hovering brings them to full ink
+- Remote hosts reached by endpoint ID use your router's port mapping (NAT-PMP, PCP, UPnP) to connect directly, and a custom `--relay` also finds your public address
 
 ### Fixed
 

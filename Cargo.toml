@@ -121,9 +121,11 @@ harfrust = "0.13.3"
 # stencil-image: WebP decoding (already in the tree through resvg).
 image-webp = "0.2.4"
 # Tern remoting: reaching hosts without Tailscale (hole punching, a relay and
-# pkarr discovery, self-hosted at iroh.stencil.so). No metrics, port mapping
-# or platform verifier.
-iroh = { version = "1.3.0", default-features = false, features = ["tls-ring"] }
+# pkarr discovery, self-hosted at iroh.stencil.so). `portmapper`: routers'
+# NAT-PMP/PCP/UPnP mappings are advertised as direct addresses (the only
+# public address an endpoint learns behind Stencil's relay, which has no QUIC
+# address discovery). No metrics or platform verifier.
+iroh = { version = "1.3.0", default-features = false, features = ["portmapper", "tls-ring"] }
 # `js`: `Timestamp::now` and the system time zone through the JS runtime on
 # wasm32-unknown-unknown (inert on other targets).
 jiff = { version = "0.2.37", features = ["js"] }

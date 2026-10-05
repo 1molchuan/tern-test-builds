@@ -29,21 +29,32 @@ pub(super) const PKARR: &str = "https://iroh.stencil.so/pkarr";
 pub(super) struct Infra {
 	/// The relay (`None`: direct paths only).
 	pub relay: Option<RelayUrl>,
+	/// Whether the relay answers QUIC address discovery on its default port
+	/// (`7842`), where an endpoint learns its public address for hole
+	/// punching. A stock `iroh-relay` does; Stencil's does not.
+	pub qad:   bool,
 	/// The pkarr server (`None`: publish and resolve nowhere).
 	pub pkarr: Option<RelayUrl>,
 }
 
 impl Infra {
-	/// Stencil's relay and pkarr server.
+	/// Stencil's relay and pkarr server. The relay has no QUIC address
+	/// discovery: it sits behind an HTTP proxy that carries no UDP.
 	pub(super) fn stencil() -> Self {
-		Self { relay: RELAY.parse().ok(), pkarr: PKARR.parse().ok() }
+		Self { relay: RELAY.parse().ok(), qad: false, pkarr: PKARR.parse().ok() }
 	}
 
-	/// An endpoint builder using them: the relay without QUIC address
-	/// discovery (it sits behind an HTTP proxy that carries no UDP).
+	/// An endpoint builder using them, probing the relay for the public
+	/// address when it serves [`Self::qad`].
 	fn builder(&self) -> iroh::endpoint::Builder {
 		let relay = self.relay.clone().map_or(RelayMode::Disabled, |url| {
-			RelayMode::Custom(RelayMap::from(RelayConfig::new(url, None)))
+			// From a bare URL: QUIC address discovery on the default port.
+			let config = if self.qad {
+				RelayConfig::from(url)
+			} else {
+				RelayConfig::new(url, None)
+			};
+			RelayMode::Custom(RelayMap::from(config))
 		});
 		Endpoint::builder(presets::Minimal)
 			.relay_mode(relay)
@@ -149,7 +160,7 @@ pub(super) fn client() -> Result<Client, String> {
 			};
 			runtime.block_on(async move {
 				let builder = if let Some(lookup) = offline {
-					Infra { relay: None, pkarr: None }
+					Infra { relay: None, qad: false, pkarr: None }
 						.builder()
 						.address_lookup(lookup)
 				} else {

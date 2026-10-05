@@ -177,7 +177,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			"--listen" => out.listen = Some(value()?.parse().map_err(|e| format!("--listen: {e}"))?),
 			"--access" => out.access = Some(PathBuf::from(value()?)),
 			"--authorized-keys" => out.authorized_keys = Some(PathBuf::from(value()?)),
-			"--relay" => infra.relay = url(arg, value()?)?,
+			"--relay" => {
+				// A stock iroh-relay: it serves QUIC address discovery.
+				infra.relay = url(arg, value()?)?;
+				infra.qad = true;
+			},
 			"--pkarr" => infra.pkarr = url(arg, value()?)?,
 			"--no-iroh" => no_iroh = true,
 			other => return Err(format!("unknown argument {other}")),
@@ -1251,6 +1255,11 @@ mod tests {
 		// iroh is on with Stencil's infrastructure unless told otherwise.
 		let infra = parsed.iroh.expect("iroh on");
 		assert_eq!(infra.relay.map(|u| u.to_string()).as_deref(), Some("https://iroh.stencil.so/"));
+		// Stencil's relay (behind an HTTP proxy) is not probed for the public
+		// address; a relay of one's own is.
+		assert!(!infra.qad);
+		let own = parse(&args(&["--relay", "https://relay.example/"])).expect("parses");
+		assert!(own.iroh.expect("iroh on").qad);
 		let direct = parse(&args(&["--relay", "none", "--pkarr", "none"])).expect("parses");
 		let infra = direct.iroh.expect("iroh on");
 		assert!(infra.relay.is_none() && infra.pkarr.is_none());
