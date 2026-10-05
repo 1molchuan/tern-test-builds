@@ -1,0 +1,488 @@
+//! File paths written in text: the grammar that finds a path and the
+//! position written with it, in a terminal row ([`at`]), a code span
+//! ([`whole`]) or prose ([`files`]).
+//!
+//! The grammar works on characters. A path is a run of characters up to
+//! whitespace, quotes, the brackets paths seldom hold (`()`, `{}`, `<>`),
+//! the separators tool output puts around paths (`|`, `,`, `;`, `=`), box
+//! drawing and icon glyphs. Trailing sentence punctuation and unbalanced
+//! `[`/`]` are not part of it. A position may follow: `:line`,
+//! `:line:col` (the first such group, so grep's `path:line:text` works),
+//! a range `:start-end`, a GitHub-style fragment `#Lline`, `#LlineCcol`,
+//! `#Lstart-Lend` or `#Lstart-end`, `(line)` / `(line,col)` (`MSBuild`,
+//! `tsc`) or Python's `", line N"`. Numbers (`12:30:45`), flags (`-v`) and
+//! URLs are not paths.
+//!
+//! What a path names is the caller's to check: a terminal asks the disk;
+//! text drawn without asking it ([`files`], [`whole`] with [`names_file`])
+//! keeps to paths that look like files: a separator or a position, and an
+//! extension.
+
+use std::ops::Range;
+
+/// A path found in text: character ranges into it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+	/// What the link covers: the path and a position written with it.
+	pub span: Range<usize>,
+	/// The path itself.
+	pub path: Range<usize>,
+	/// The line it names (1-based); a range's first.
+	pub line: Option<u32>,
+	/// The column on that line (1-based).
+	pub col:  Option<u32>,
+	/// A range's last line (1-based, not before [`Found::line`]).
+	pub end:  Option<u32>,
+}
+
+/// Where a position written after a path puts the path's end and the
+/// link's, and what it names.
+#[derive(Clone, Copy, Debug, Default)]
+struct Written {
+	/// Where the path ends.
+	path_end: usize,
+	/// Where the link ends.
+	span_end: usize,
+	/// The line.
+	line:     Option<u32>,
+	/// The column.
+	col:      Option<u32>,
+	/// A range's last line.
+	end:      Option<u32>,
+}
+
+/// Longest path considered, in characters.
+const MAX_PATH: usize = 4096;
+/// How far left of the pointer a `(line,col)` suffix is looked through.
+const SUFFIX_REACH: usize = 16;
+/// Longest file extension [`names_file`] takes (`.webmanifest`).
+const MAX_EXT: usize = 12;
+
+/// Whether `c` ends a path.
+fn breaks(c: char) -> bool {
+	c.is_whitespace()
+		|| c.is_control()
+		|| matches!(c, '"' | '\'' | '`' | '(' | ')' | '{' | '}' | '<' | '>' | '|' | ',' | ';' | '=')
+		// Box drawing and block elements (tables, tree views, gutters).
+		|| ('\u{2500}'..='\u{259F}').contains(&c)
+		// Private use: icon font glyphs (`eza --icons`, prompts).
+		|| ('\u{E000}'..='\u{F8FF}').contains(&c)
+}
+
+/// The path under character `i` of `text` (a row), when there is one.
+pub fn at(text: &[char], i: usize) -> Option<Found> {
+	let &c = text.get(i)?;
+	if !breaks(c)
+		&& let Some(found) = link(text, token(text, i))
+		&& found.span.contains(&i)
+	{
+		return Some(found);
+	}
+	// On a `(line,col)` suffix: the path before its `(`.
+	let floor = i.saturating_sub(SUFFIX_REACH);
+	let mut p = i;
+	while p > floor && text[p] != '(' && matches!(text[p], '0'..='9' | ',' | ' ' | ')') {
+		p -= 1;
+	}
+	if text[p] != '(' || p == 0 || breaks(text[p - 1]) {
+		return None;
+	}
+	link(text, token(text, p - 1)).filter(|found| found.span.contains(&i))
+}
+
+/// The path `text` is as a whole (a code span: `src/a.rs:12`), brackets and
+/// parentheses included (`app/(auth)/page.tsx`); `None` when it holds
+/// whitespace or more than a path.
+pub fn whole(text: &[char]) -> Option<Found> {
+	if text.iter().any(|c| c.is_whitespace() || c.is_control()) {
+		return None;
+	}
+	link(text, 0..text.len()).filter(|found| found.span == (0..text.len()))
+}
+
+/// The paths in `text` (prose) that [`names_file`], in order.
+pub fn files(text: &[char]) -> Vec<Found> {
+	let mut out = Vec::new();
+	let mut i = 0;
+	while i < text.len() {
+		if breaks(text[i]) {
+			i += 1;
+			continue;
+		}
+		let t = token(text, i);
+		i = t.end;
+		if let Some(found) = link(text, t).filter(|found| names_file(text, found)) {
+			i = i.max(found.span.end);
+			out.push(found);
+		}
+	}
+	out
+}
+
+/// Whether `found` (in `text`) reads as a file without asking the disk.
+///
+/// Its path has a directory separator or a position follows it, its name
+/// has an extension (`.rs`, `.json`, not `.on` or `ui.now` alone), and it
+/// holds no glob or shell characters (`*`, `?`, `$`).
+pub fn names_file(text: &[char], found: &Found) -> bool {
+	let path = &text[found.path.clone()];
+	let sep = |c: &char| matches!(c, '/' | '\\');
+	if path.iter().any(|c| matches!(c, '*' | '?' | '$'))
+		|| !(found.line.is_some() || path.iter().any(sep))
+	{
+		return false;
+	}
+	let name = &path[path.iter().rposition(sep).map_or(0, |i| i + 1)..];
+	let Some(dot) = name.iter().rposition(|&c| c == '.') else {
+		return false;
+	};
+	let (stem, ext) = (&name[..dot], &name[dot + 1..]);
+	stem.iter().any(|&c| c != '.')
+		&& (1..=MAX_EXT).contains(&ext.len())
+		&& ext.iter().all(char::is_ascii_alphanumeric)
+		&& ext.iter().any(char::is_ascii_alphabetic)
+}
+
+/// The run of path characters around `i`.
+fn token(text: &[char], i: usize) -> Range<usize> {
+	let start = text[..i]
+		.iter()
+		.rposition(|&c| breaks(c))
+		.map_or(0, |b| b + 1);
+	let end = text[i..]
+		.iter()
+		.position(|&c| breaks(c))
+		.map_or(text.len(), |b| i + b);
+	start..end
+}
+
+/// The path token `t` of `text` holds, with its position.
+fn link(text: &[char], t: Range<usize>) -> Option<Found> {
+	let (s, e) = trim(text, t.start, t.end)?;
+	let w = fragment(text, s, e)
+		.or_else(|| colon_position(text, s, e))
+		.unwrap_or_else(|| {
+			after(text, e).unwrap_or_else(|| Written {
+				path_end: e,
+				span_end: e,
+				..Written::default()
+			})
+		});
+	let path = &text[s..w.path_end];
+	let plausible = path.len() <= MAX_PATH
+		&& path.first() != Some(&'-')
+		&& path.iter().any(|c| c.is_alphanumeric())
+		&& path
+			.iter()
+			.any(|c| !matches!(c, '0'..='9' | '.' | ':' | '-' | '+' | '%'))
+		&& !path.windows(3).any(|w| w == [':', '/', '/']);
+	plausible.then_some(Found {
+		span: s..w.span_end,
+		path: s..w.path_end,
+		line: w.line,
+		col:  w.col,
+		end:  w.end,
+	})
+}
+
+/// `s..e` without trailing punctuation or unbalanced brackets; `None` when
+/// nothing is left.
+fn trim(text: &[char], mut s: usize, mut e: usize) -> Option<(usize, usize)> {
+	loop {
+		if s >= e {
+			return None;
+		}
+		let t = &text[s..e];
+		let opens = t.iter().filter(|&&c| c == '[').count();
+		let closes = t.iter().filter(|&&c| c == ']').count();
+		match (text[s], text[e - 1]) {
+			(_, '.' | ',' | ':' | ';' | '!' | '?') => e -= 1,
+			// `[path:4]`: a note's brackets around the path.
+			('[', ']') if e - s > 2 => {
+				s += 1;
+				e -= 1;
+			},
+			(_, ']') if closes > opens => e -= 1,
+			('[', _) if opens > closes => s += 1,
+			_ => return Some((s, e)),
+		}
+	}
+}
+
+/// A GitHub-style `#L…` fragment ending the token `s..e`: `#L12`,
+/// `#L12C4`, `#L10-L20` or `#L10-20`.
+fn fragment(text: &[char], s: usize, e: usize) -> Option<Written> {
+	let hash = (s + 1..e).rev().find(|&j| text[j] == '#')?;
+	if hash + 1 >= e || text[hash + 1] != 'L' {
+		return None;
+	}
+	let from = hash + 2;
+	let k = digits(text, from, e);
+	let line = number(&text[from..k])?;
+	let mut w = Written { path_end: hash, span_end: e, line: Some(line), ..Written::default() };
+	match text.get(k) {
+		_ if k == e => {},
+		Some('C') => {
+			let m = digits(text, k + 1, e);
+			w.col = Some(number(&text[k + 1..m])?);
+			if m != e {
+				return None;
+			}
+		},
+		Some('-') => {
+			let from = k + 1 + usize::from(k + 1 < e && text[k + 1] == 'L');
+			let m = digits(text, from, e);
+			let end = number(&text[from..m])?;
+			if m != e {
+				return None;
+			}
+			w.end = (end >= line).then_some(end);
+		},
+		_ => return None,
+	}
+	Some(w)
+}
+
+/// The first `:line[:col]` or `:start-end` group in `s..e` that ends the
+/// token or is followed by `:` (grep's `path:line:text`).
+fn colon_position(text: &[char], s: usize, e: usize) -> Option<Written> {
+	let ends = |k: usize| k == e || text[k] == ':';
+	(s + 1..e).filter(|&j| text[j] == ':').find_map(|j| {
+		let k = digits(text, j + 1, e);
+		if k == j + 1 {
+			return None;
+		}
+		let line = number(&text[j + 1..k])?;
+		if k < e && text[k] == '-' {
+			let m = digits(text, k + 1, e);
+			if m == k + 1 || !ends(m) {
+				return None;
+			}
+			let end = number(&text[k + 1..m])?;
+			return Some(Written {
+				path_end: j,
+				span_end: m,
+				line:     Some(line),
+				col:      None,
+				end:      (end >= line).then_some(end),
+			});
+		}
+		if !ends(k) {
+			return None;
+		}
+		let m = if k < e { digits(text, k + 1, e) } else { k };
+		let col = (m > k + 1 && ends(m))
+			.then(|| number(&text[k + 1..m]))
+			.flatten();
+		Some(Written {
+			path_end: j,
+			span_end: if col.is_some() { m } else { k },
+			line: Some(line),
+			col,
+			end: None,
+		})
+	})
+}
+
+/// A position written right after a path ending at `e`: `(line)`,
+/// `(line,col)`, `(line, col)` or Python's `", line N"`.
+fn after(text: &[char], e: usize) -> Option<Written> {
+	let at = |line, col, span_end| Written { path_end: e, span_end, line, col, end: None };
+	match text.get(e)? {
+		'(' => {
+			let k = digits(text, e + 1, text.len());
+			let line = number(&text[e + 1..k])?;
+			match text.get(k)? {
+				')' => Some(at(Some(line), None, k + 1)),
+				',' => {
+					let from = k + 1 + usize::from(text.get(k + 1) == Some(&' '));
+					let m = digits(text, from, text.len());
+					let col = number(&text[from..m])?;
+					(text.get(m) == Some(&')')).then(|| at(Some(line), Some(col), m + 1))
+				},
+				_ => None,
+			}
+		},
+		'"' => {
+			const LINE: &[char] = &[',', ' ', 'l', 'i', 'n', 'e', ' '];
+			let from = e + 1 + LINE.len();
+			if text.get(e + 1..from)? != LINE {
+				return None;
+			}
+			let k = digits(text, from, text.len());
+			Some(at(Some(number(&text[from..k])?), None, e))
+		},
+		_ => None,
+	}
+}
+
+/// Where the ASCII digits from `from` (before `end`) stop.
+fn digits(text: &[char], from: usize, end: usize) -> usize {
+	text[from..end]
+		.iter()
+		.position(|c| !c.is_ascii_digit())
+		.map_or(end, |n| from + n)
+}
+
+/// `digits` as a number; `None` when empty, zero-led beyond one digit
+/// (`007`: not a line) or too big.
+fn number(digits: &[char]) -> Option<u32> {
+	if digits.is_empty() || (digits.len() > 1 && digits[0] == '0') {
+		return None;
+	}
+	digits
+		.iter()
+		.try_fold(0u32, |n, c| n.checked_mul(10)?.checked_add(c.to_digit(10)?))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// `found` in `text` as `span | path | line:col[-end]` (`-` for no
+	/// position).
+	fn show(text: &[char], found: Option<Found>) -> String {
+		let Some(found) = found else {
+			return String::from("none");
+		};
+		let s = |r: Range<usize>| text[r].iter().collect::<String>();
+		let n = |v: Option<u32>| v.map_or_else(|| String::from("-"), |v| v.to_string());
+		let end = found.end.map_or_else(String::new, |e| format!("-{e}"));
+		format!("{} | {} | {}:{}{end}", s(found.span), s(found.path), n(found.line), n(found.col))
+	}
+
+	/// The link under the first character of `marker` in `line`.
+	fn find(line: &str, marker: &str) -> String {
+		let text: Vec<char> = line.chars().collect();
+		let byte = line.find(marker).expect("the marker is in the line");
+		show(&text, at(&text, line[..byte].chars().count()))
+	}
+
+	/// The code span `code` as a path.
+	fn code(code: &str) -> String {
+		let text: Vec<char> = code.chars().collect();
+		show(&text, whole(&text))
+	}
+
+	/// The file links in prose `prose`, as written.
+	fn prose(prose: &str) -> Vec<String> {
+		let text: Vec<char> = prose.chars().collect();
+		files(&text)
+			.into_iter()
+			.map(|f| show(&text, Some(f)))
+			.collect()
+	}
+
+	#[test]
+	fn compiler_and_grep_positions_are_parsed() {
+		assert_eq!(find("  --> src/main.rs:10:5", "main"), "src/main.rs:10:5 | src/main.rs | 10:5");
+		assert_eq!(
+			find("src/lib.rs:42:7: error: nope", "lib"),
+			"src/lib.rs:42:7 | src/lib.rs | 42:7"
+		);
+		// grep -n: the text after the line is not part of the link.
+		assert_eq!(find("src/lib.rs:42:fn main() {", "42"), "src/lib.rs:42 | src/lib.rs | 42:-");
+		assert_eq!(find("src/lib.rs:42:fn main() {", "fn"), "none");
+		assert_eq!(find("see a.rs:3", "a.rs"), "a.rs:3 | a.rs | 3:-");
+	}
+
+	#[test]
+	fn line_ranges_and_fragments_are_parsed() {
+		assert_eq!(
+			find("see crates/x/y.rs:10-20 now", "y.rs"),
+			"crates/x/y.rs:10-20 | crates/x/y.rs | 10:--20"
+		);
+		assert_eq!(find("src/a.rs#L10", "a.rs"), "src/a.rs#L10 | src/a.rs | 10:-");
+		assert_eq!(find("src/a.rs#L10-L20.", "a.rs"), "src/a.rs#L10-L20 | src/a.rs | 10:--20");
+		assert_eq!(find("src/a.rs#L10-20", "a.rs"), "src/a.rs#L10-20 | src/a.rs | 10:--20");
+		assert_eq!(find("src/a.rs#L7C3", "a.rs"), "src/a.rs#L7C3 | src/a.rs | 7:3");
+		// A backwards range keeps its first line only.
+		assert_eq!(find("a.rs:20-10", "a.rs"), "a.rs:20-10 | a.rs | 20:-");
+		// Not a position: a fragment that is not `#L<line>`, a range with no end.
+		assert_eq!(find("docs/a.md#usage", "a.md"), "docs/a.md#usage | docs/a.md#usage | -:-");
+		assert_eq!(find("a.rs:10-", "a.rs"), "a.rs:10- | a.rs:10- | -:-");
+	}
+
+	#[test]
+	fn parenthesised_and_python_positions_are_parsed() {
+		assert_eq!(find("src/a.ts(12,5): error TS2322", "a.ts"), "src/a.ts(12,5) | src/a.ts | 12:5");
+		// The pointer on the suffix still finds the path.
+		assert_eq!(find("src/a.ts(12, 5): error", "5)"), "src/a.ts(12, 5) | src/a.ts | 12:5");
+		assert_eq!(find("x/b.cs(7): warning", "b.cs"), "x/b.cs(7) | x/b.cs | 7:-");
+		assert_eq!(
+			find(r#"  File "/tmp/x.py", line 7, in <module>"#, "x.py"),
+			"/tmp/x.py | /tmp/x.py | 7:-"
+		);
+		// Not a position: the path alone.
+		assert_eq!(find("call(a.rs)", "a.rs"), "a.rs | a.rs | -:-");
+	}
+
+	#[test]
+	fn boundaries_and_trailing_punctuation_are_not_the_path() {
+		assert_eq!(find("see ./docs/a.md.", "docs"), "./docs/a.md | ./docs/a.md | -:-");
+		assert_eq!(find("at f (../x/y.js:3:9)", "y.js"), "../x/y.js:3:9 | ../x/y.js | 3:9");
+		assert_eq!(find(r#"open "~/notes.txt","#, "notes"), "~/notes.txt | ~/notes.txt | -:-");
+		assert_eq!(find("│src/x.rs│", "src"), "src/x.rs | src/x.rs | -:-");
+		assert_eq!(find("wrote src/x.rs: 3 lines", "x.rs"), "src/x.rs | src/x.rs | -:-");
+		assert_eq!(find("[src/x.rs:4]", "x.rs"), "src/x.rs:4 | src/x.rs | 4:-");
+		// Brackets inside a path stay (route folders).
+		assert_eq!(
+			find("app/[slug]/page.tsx", "page"),
+			"app/[slug]/page.tsx | app/[slug]/page.tsx | -:-"
+		);
+		assert_eq!(find("--path=conf/a.toml", "conf"), "conf/a.toml | conf/a.toml | -:-");
+		assert_eq!(find("a b", " "), "none");
+	}
+
+	#[test]
+	fn numbers_flags_and_urls_are_not_paths() {
+		assert_eq!(find("at 12:30:45 done", "12"), "none");
+		assert_eq!(find("v 1.2.3", "1.2"), "none");
+		assert_eq!(find("ls -la", "-la"), "none");
+		assert_eq!(find("see https://example.com/a.rs", "example"), "none");
+		// A zero-led or oversized number is no line: the path takes it.
+		assert_eq!(find("a.rs:007", "a.rs"), "a.rs:007 | a.rs:007 | -:-");
+		assert_eq!(find("a.rs:99999999999", "a.rs"), "a.rs:99999999999 | a.rs:99999999999 | -:-");
+	}
+
+	#[test]
+	fn a_code_span_is_a_path_only_as_a_whole() {
+		assert_eq!(code("crates/x/y.rs:10-20"), "crates/x/y.rs:10-20 | crates/x/y.rs | 10:--20");
+		assert_eq!(code("src/a.rs#L3"), "src/a.rs#L3 | src/a.rs | 3:-");
+		// Parentheses and brackets in a path (route groups) stay.
+		assert_eq!(
+			code("app/(auth)/[id]/page.tsx:4"),
+			"app/(auth)/[id]/page.tsx:4 | app/(auth)/[id]/page.tsx | 4:-"
+		);
+		// More than a path, or none.
+		for not in
+			["cargo test -p x", "src/a.rs, src/b.rs", "[a.rs]", "a.rs.", "", "https://x.io/a.rs"]
+		{
+			assert_eq!(code(not), "none", "{not:?}");
+		}
+	}
+
+	#[test]
+	fn prose_links_only_what_reads_as_a_file() {
+		assert_eq!(prose("See crates/x/y.rs:10-20, then (src/a.ts#L4) and ./b.md."), [
+			"crates/x/y.rs:10-20 | crates/x/y.rs | 10:--20",
+			"src/a.ts#L4 | src/a.ts | 4:-",
+			"./b.md | ./b.md | -:-",
+		]);
+		assert_eq!(prose("keys.rs:12 is the place"), ["keys.rs:12 | keys.rs | 12:-"]);
+		// No separator and no position, no extension, globs, versions, words
+		// with slashes, member access and URLs: not files.
+		for not in [
+			"edit keys.rs now",
+			"crates/app is a dir",
+			"styles/*.css all",
+			"and/or TCP/IP",
+			"v1.2/3.4",
+			"call ui.now or .on",
+			"https://example.com/a.html",
+			"$HOME/x.rs",
+		] {
+			assert_eq!(prose(not), Vec::<String>::new(), "{not:?}");
+		}
+	}
+}

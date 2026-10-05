@@ -122,6 +122,16 @@
 	padding: 0;
 	border-radius: 0;
 }
+/* a file path in prose or a whole code span (md.rs): the tool head's file badge — directory and
+   position quiet, name strong — opening the file at its line like any link */
+.sf-md .md .sf-t-path.sf-link {
+	color: var(--t1);
+	font-weight: 550;
+}
+.sf-md .md .sf-t-path.sf-link :is(.dir, .ln) {
+	color: var(--t3);
+	font-weight: 400;
+}
 .sf-md .md ul,
 .sf-md .md ol {
 	margin: 0 0 calc(0.5 * var(--sf-lh));

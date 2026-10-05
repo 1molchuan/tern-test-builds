@@ -1,6 +1,9 @@
 //! ⌘-click on file paths in terminal output (Ctrl elsewhere), as iTerm and
-//! VS Code's terminal do: `path`, `path:line`, `path:line:col` and the other
-//! forms [`crate::pathlink`] reads.
+//! VS Code's terminal do.
+//!
+//! `path`, `path:line`, `path:line:col`, `path:10-20`, `path#L10` and the
+//! other forms [`stencil_termview::pathlink`] reads link (a range opens at
+//! its first line).
 //!
 //! While the link modifier is held over a pane's cells, the path under the
 //! pointer is underlined in the accent color with the native arrow once
@@ -10,12 +13,14 @@
 //! ⌘-click opens a file in a file block at the line and column (⌘⌥: in a
 //! split beside), a directory in the Files pane. URLs are the grid's own.
 //!
-//! Paths resolve against the pane's directory (OSC 7) and `~`; a pane
-//! whose directory is on another machine (ssh, a remote host's shell)
-//! links nothing, since nothing here can tell whether its paths exist.
-//! Existence is asked of [`crate::pathlink::Exists`]' worker: until it
-//! answers there is no underline, and a click made meanwhile opens when
-//! the answer comes (within [`ARM_MS`]).
+//! Paths resolve against the pane's directory (OSC 7) and `~` on the
+//! pane's host: a remote host's pane links that host's files, asking its
+//! file hub whether they exist and opening them there. A pane whose shell
+//! reports a directory on yet another machine (ssh from the pane) links
+//! nothing, since nothing here can reach its files. Existence is asked of
+//! [`crate::pathlink::Exists`] (this machine's worker, else the host's
+//! hub): until it answers there is no underline, and a click made
+//! meanwhile opens when the answer comes (within [`ARM_MS`]).
 //!
 //! A pointer move with the modifier held reuses the row it read (the row's
 //! characters and columns, read again only when the row, the scroll or the
@@ -24,7 +29,10 @@
 //! as one line (at most [`MAX_ROWS`] of them), so a path wrapped across
 //! rows links whole and is underlined on each row it covers.
 
-use std::{ops::Range, path::PathBuf};
+use std::{
+	ops::Range,
+	path::{Path, PathBuf},
+};
 
 use serde_json::{Value, json};
 use stencil_term::Screen;
@@ -38,8 +46,9 @@ use super::{
 	file::{self, FileRef, Open, Where},
 };
 use crate::{
+	files::wire::EntryKind,
 	pathlink::{self, Kind},
-	session::hosts,
+	session::hosts::{self, HostId},
 };
 
 /// How long a click on a path whose existence is still being checked waits
@@ -73,7 +82,7 @@ pub struct TermLinks {
 	armed:   Option<(f64, bool)>,
 	/// Existence answers and the worker.
 	exists:  pathlink::Exists,
-	/// The home directory (`~`), once needed.
+	/// This machine's home directory (`~`), once needed.
 	home:    Option<PathBuf>,
 	/// Scratch: the path as written.
 	written: String,
@@ -140,6 +149,8 @@ struct Target {
 	start: u32,
 	/// Cell after the last.
 	end:   u32,
+	/// The machine it is on (its pane's host).
+	host:  HostId,
 	/// Where it points.
 	path:  PathBuf,
 	/// Line (1-based).
@@ -249,12 +260,34 @@ pub fn sync(app: &mut Tern) {
 /// The worker answered: the underline shows (or not), and a click that
 /// waited opens.
 pub fn poll(app: &mut Tern) {
-	if !app.links.exists.poll() {
-		return;
+	if app.links.exists.poll() {
+		answered(app);
 	}
+}
+
+/// Another machine's file hub answered stat request `ticket` (`kind`:
+/// what the path is, `None` when there is nothing readable): as
+/// [`poll`]. False when the request was not a link's.
+pub fn answer(app: &mut Tern, ticket: u64, kind: Option<EntryKind>) -> bool {
+	let kind = match kind {
+		Some(EntryKind::Dir) => Kind::Dir,
+		Some(EntryKind::File | EntryKind::Other) => Kind::File,
+		None => Kind::Missing,
+	};
+	if !app.links.exists.answer(ticket, kind) {
+		return false;
+	}
+	answered(app);
+	true
+}
+
+/// An existence answer arrived: a click that waited opens, and the
+/// underline follows.
+fn answered(app: &mut Tern) {
+	let t = &app.links.target;
 	if let Some((until, alt)) = app.links.armed
-		&& app.links.target.on
-		&& let Some(kind) = app.links.exists.get(&app.links.target.path)
+		&& t.on
+		&& let Some(kind) = app.links.exists.get(t.host, &t.path)
 	{
 		app.links.armed = None;
 		if app.ui.now <= until {
@@ -277,10 +310,11 @@ fn press(app: &mut Tern, over: Over, ev: &Event) {
 		set_held(app, true);
 	}
 	let links = &app.links;
-	if !links.target.on || links.target.key.is_none_or(|k| k.pane != over.pane) {
+	let t = &links.target;
+	if !t.on || t.key.is_none_or(|k| k.pane != over.pane) {
 		return;
 	}
-	match links.exists.get(&links.target.path) {
+	match links.exists.get(t.host, &t.path) {
 		Some(kind) => open(app, kind, ev.mods.alt),
 		None => app.links.armed = Some((app.ui.now + ARM_MS, ev.mods.alt)),
 	}
@@ -293,7 +327,8 @@ fn open(app: &mut Tern, kind: Kind, beside: bool) {
 	let Some(pane) = t.key.map(|k| k.pane) else {
 		return;
 	};
-	let (path, line, col) = (t.path.clone(), t.line, t.col);
+	let file = FileRef { host: t.host, path: t.path.clone() };
+	let (line, col) = (t.line, t.col);
 	match kind {
 		Kind::File => {
 			app.session.focus(pane);
@@ -302,10 +337,10 @@ fn open(app: &mut Tern, kind: Kind, beside: bool) {
 			} else {
 				Where::Default
 			};
-			let open = Open { file: FileRef::local(path), line, col, how };
+			let open = Open { file, line, col, how };
 			file::open_from(app, open, crate::plugins::Origin::Link);
 		},
-		Kind::Dir => super::files::open_dir(app, &FileRef::local(path)),
+		Kind::Dir => super::files::open_dir(app, &file),
 		Kind::Missing => {},
 	}
 }
@@ -314,8 +349,8 @@ fn open(app: &mut Tern, kind: Kind, beside: bool) {
 /// exists (asking the worker when unknown); hides it otherwise.
 fn update(app: &mut Tern) {
 	let shown = find(app).and_then(|over| {
-		let Tern { ui, stage, links, session, .. } = app;
-		match links.exists.get(&links.target.path) {
+		let Tern { ui, stage, links, session, files, .. } = app;
+		match links.exists.get(links.target.host, &links.target.path) {
 			Some(Kind::File | Kind::Dir) => {
 				let grid = stage.grid(over.pane)?;
 				let t = &links.target;
@@ -355,7 +390,10 @@ fn update(app: &mut Tern) {
 					links.exists.start(wake);
 				}
 				let _ = session;
-				links.exists.ask(&links.target.path);
+				let host = links.target.host;
+				links.exists.ask(host, &links.target.path, |path| {
+					files.stat(&FileRef { host, path: path.to_path_buf() })
+				});
 				None
 			},
 		}
@@ -415,10 +453,12 @@ fn find(app: &mut Tern) -> Option<Over> {
 	let found = (|| {
 		let grid = stage.grid(over.pane)?;
 		let pane = session.pane(over.pane)?;
-		// Paths on another machine: nothing here can check them.
-		if !hosts::on_this_machine(hosts::host_of(pane.id)) || pane.cwd_host.is_some() {
+		// A directory on yet another machine (ssh from the pane): nothing
+		// here can reach its files.
+		if pane.cwd_host.is_some() {
 			return None;
 		}
+		let host = hosts::host_of(pane.id);
 		let screen = pane.term.as_ref().or(pane.ended.as_ref())?.screen();
 		let (row, col) = cell_at(ui, grid, screen, over.x, over.y)?;
 		let (first, rows) = wrapped_span(screen, row);
@@ -440,25 +480,34 @@ fn find(app: &mut Tern) -> Option<Over> {
 			return Some(());
 		}
 		t.on = false;
-		let link = pathlink::at(&links.row.chars, i)?;
+		let link = stencil_termview::pathlink::at(&links.row.chars, i)?;
 		// A URL (plain or OSC 8) is the grid's to open.
 		if screen.url_at(row, col).is_some() {
 			return None;
 		}
 		links.written.clear();
 		links.written.extend(&links.row.chars[link.path.clone()]);
-		let home = links.home.get_or_insert_with(crate::session::home_dir);
+		// Another machine's `~` stays as written: its hub expands it.
+		let home = if hosts::on_this_machine(host) {
+			links
+				.home
+				.get_or_insert_with(crate::session::home_dir)
+				.as_path()
+		} else {
+			Path::new("~")
+		};
 		pathlink::resolve(&mut t.path, &links.written, &pane.cwd, home);
 		let cells = &links.row.cells;
 		*t = Target {
-			on:    true,
-			key:   Some(key),
+			on: true,
+			key: Some(key),
 			start: cells[link.span.start],
-			end:   cells[link.span.end],
-			span:  link.span,
-			path:  std::mem::take(&mut t.path),
-			line:  link.line,
-			col:   link.col,
+			end: cells[link.span.end],
+			span: link.span,
+			host,
+			path: std::mem::take(&mut t.path),
+			line: link.line,
+			col: link.col,
 		};
 		Some(())
 	})();
@@ -594,7 +643,8 @@ const fn zero_width(c: char) -> bool {
 /// wait for the answer).
 pub fn pending(app: &Tern) -> bool {
 	let links = &app.links;
-	links.held && links.target.on && links.exists.get(&links.target.path).is_none()
+	let t = &links.target;
+	links.held && t.on && links.exists.get(t.host, &t.path).is_none()
 }
 
 /// The link under the pointer for the `state` JSON: its pane, path,
@@ -615,7 +665,8 @@ pub fn state(app: &Tern) -> Value {
 		"path": t.path.to_string_lossy(),
 		"line": t.line,
 		"col": t.col,
-		"kind": links.exists.get(&t.path).map(|k| format!("{k:?}").to_lowercase()),
+		"host": t.host,
+		"kind": links.exists.get(t.host, &t.path).map(|k| format!("{k:?}").to_lowercase()),
 		"underlined": links.shown.is_some(),
 	})
 }

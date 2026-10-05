@@ -2191,17 +2191,19 @@ pub fn location_target(text: &str) -> Option<OpenTarget> {
 	Some(OpenTarget::Path { path: path.to_owned(), line, col })
 }
 
-/// Splits `path[:line[:col]]` (a bare `:line[:col]` has an empty path).
+/// Splits `path[:line[:col]]` or `path:start-end` (a range names its first
+/// line; a bare `:line[:col]` has an empty path).
 pub fn split_position(text: &str) -> (&str, Option<u32>, Option<u32>) {
 	let mut parts = text.rsplitn(3, ':');
 	let last = parts.next().unwrap_or_default();
 	let mid = parts.next();
 	let first = parts.next();
-	match (first, mid, last.parse::<u32>().ok()) {
+	let number = last.parse::<u32>().ok();
+	match (first, mid, number) {
 		(Some(path), Some(line), Some(col)) if line.parse::<u32>().is_ok() => {
 			(path, line.parse().ok(), Some(col))
 		},
-		(Some(_) | None, Some(_), Some(line)) => {
+		(_, Some(_), _) if let Some(line) = number.or_else(|| range_start(last)) => {
 			let cut = text.len() - last.len() - 1;
 			(&text[..cut], Some(line), None)
 		},
@@ -2238,10 +2240,19 @@ pub fn path_link(href: &str) -> (String, Option<u32>, Option<u32>) {
 	(path.to_owned(), line, col)
 }
 
-/// The line and column a URL fragment names (`L12`, `L12C4`, `12`, `L12:4`);
-/// none for any other fragment.
+/// The first line of a `start-end` range (`10-20`).
+fn range_start(range: &str) -> Option<u32> {
+	let (start, end) = range.split_once('-')?;
+	end.parse::<u32>().ok()?;
+	start.parse().ok()
+}
+
+/// The line and column a URL fragment names (`L12`, `L12C4`, `12`, `L12:4`;
+/// a range `L10-L20` or `L10-20` names its first line); none for any other
+/// fragment.
 pub fn fragment_position(fragment: &str) -> (Option<u32>, Option<u32>) {
 	let f = fragment.trim_start_matches(['L', 'l']);
+	let f = f.split_once('-').map_or(f, |(start, _)| start);
 	let (line, col) = f
 		.split_once(['C', 'c', ':'])
 		.map_or((f, None), |(l, c)| (l, Some(c)));
@@ -2493,6 +2504,9 @@ mod tests {
 		assert_eq!(split_position(":120:8"), ("", Some(120), Some(8)));
 		// A Windows drive or a URL-ish colon stays in the path.
 		assert_eq!(split_position("C:/x"), ("C:/x", None, None));
+		// A range names its first line; a half range is no position.
+		assert_eq!(split_position("src/a.rs:10-20"), ("src/a.rs", Some(10), None));
+		assert_eq!(split_position("src/a.rs:10-"), ("src/a.rs:10-", None, None));
 	}
 
 	#[test]
@@ -2523,6 +2537,10 @@ mod tests {
 		assert_eq!(link("a.md#install"), ("a.md".into(), None, None));
 		// The suffix wins over the fragment.
 		assert_eq!(link("a.md:2#L9"), ("a.md".into(), Some(2), None));
+		// Ranges open at their first line.
+		assert_eq!(link("a.rs#L10-L20"), ("a.rs".into(), Some(10), None));
+		assert_eq!(link("a.rs#L10-20"), ("a.rs".into(), Some(10), None));
+		assert_eq!(link("a.rs:10-20"), ("a.rs".into(), Some(10), None));
 	}
 
 	#[test]

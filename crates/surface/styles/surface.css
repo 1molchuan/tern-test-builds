@@ -214,7 +214,8 @@
 .sf-t-path {
 	color: var(--sf-c-path);
 }
-.sf-t-path .dir {
+.sf-t-path .dir,
+.sf-t-path .ln {
 	color: var(--sf-c-muted);
 }
 .sf-t-key {

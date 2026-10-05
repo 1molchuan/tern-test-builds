@@ -197,7 +197,7 @@ plain click opens it too, unless ⇧ is held or the click ended a text selection
 | --- | --- |
 | A URL with a scheme (`https://…`, `mailto:…`) | Through the window's link handling, `tern.route.link` first (see [Routing](../guides/routing.md)) |
 | `file://…` | The file, in a file block, through Tern's system integration |
-| No scheme: a path (`./README.md`, `docs/a.md:12`, `../b.md#L3`, `~/x`, `C:\x`) | `%XX`-decoded; a relative one resolves against the pane's working directory; it opens in a file block like a `file://` link. A path that does not exist shows a toast naming the resolved path |
+| No scheme: a path (`./README.md`, `docs/a.md:12`, `../b.md#L3`, `src/a.rs:10-20`, `src/a.rs#L10-L20`, `~/x`, `C:\x`) | `%XX`-decoded; a relative one resolves against the pane's working directory, on the pane's host; it opens in a file block like a `file://` link, at the line (a range at its first line). A path that does not exist on this machine shows a toast naming the resolved path |
 
 `tern.ui.path(p, cwd)` builds a `path` span linked to the absolute `file://` URL.
 
@@ -239,7 +239,7 @@ An unstyled span with no `href` and no effect is a bare text node, not a `span`.
 | Prose measure | `.sf-text.prose` |
 | A styled span | `.sf-t-<token>` |
 | A link span | `.sf-link`, `[data-href]`, `[data-href^="http"]` |
-| A path's directory | `.sf-t-path .dir` (inner, may change) |
+| A path's directory, its position (`:12`, `#L3`) | `.sf-t-path .dir`, `.sf-t-path .ln` (inner, may change) |
 | An icon followed by text | `.sf-t-icon.gap` |
 | Effects | `.sf-fx-shimmer`, `.sf-fx-pulse`, `.sf-sh` (one per shimmering character, inner) |
 
@@ -302,6 +302,7 @@ rows inside a big block mount the same way. Find and copy still see the whole so
 | Code fences | ```` ```lang ```` | `div.code > div.code-head (language + Copy) + pre > code` on `--code-bg`, one span per line, highlighted with `.tk-*` classes (see [`code`](#code)). The head shows only on hover or focus, at the block's top right. The label is the lowercased fence language, `text` without one |
 | Mermaid | ```` ```mermaid ```` | `figure.mfig[data-m] > div.mfig-head (icon, "mermaid · <kind>", Open) + div.mfig-body` with the diagram at natural size; wide diagrams scroll sideways |
 | Color swatches | a hex color in a code span | a `span.chip` color chip before it |
+| File paths | a path in prose or as a whole code span, with an optional position: `` `crates/x/y.rs:10-20` ``, `src/a.ts#L4`, `./b.md:3:7` | A linked `path` span, `span.sf-t-path.sf-link[data-href]` (directory `.dir` and position `.ln` quiet, the name strong), opening the file at the line like a path `href`. Only what reads as a file links: a separator or a position, and an extension (`src/a.rs`, `keys.rs:12`; not `ui.now`, `and/or`, `styles/*.css`). Text inside a Markdown link keeps to that link |
 | Nerd icons | Private Use Area codepoints | `icon` spans (see [Span style tokens](#span-style-tokens)) |
 
 Prose (the text inside paragraphs, headings, list items, cells) is drawn through the same span path as `text`.

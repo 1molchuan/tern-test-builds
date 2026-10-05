@@ -993,7 +993,9 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			}
 			true
 		},
-		FileEvent::Stat { .. } => false,
+		FileEvent::Stat { ticket, stat, .. } => {
+			super::termlinks::answer(app, ticket, stat.ok().map(|s| s.kind))
+		},
 		FileEvent::Edited { doc, changes, origin, ack } => {
 			let Some(d) = app.files.doc_mut(doc) else {
 				return false;
@@ -1161,6 +1163,9 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			true
 		},
 		FileEvent::Failed { ticket, error } => {
+			if super::termlinks::answer(app, ticket, None) {
+				return true;
+			}
 			if let Some(at) = app.files.fetches.iter().position(|f| f.ticket == ticket) {
 				tracing::warn!(id = ticket, error = %error, "cannot fetch file bytes");
 				let fetch = app.files.fetches.remove(at);
@@ -1638,6 +1643,12 @@ impl Files {
 	/// Files opened lately, newest first.
 	pub fn recent(&self) -> &[FileRef] {
 		&self.recent
+	}
+
+	/// Asks `file`'s hub what it is; the answer goes to
+	/// [`super::termlinks::answer`] by the returned ticket.
+	pub fn stat(&mut self, file: &FileRef) -> u64 {
+		self.client.stat(file)
 	}
 
 	/// Notes `file` as just opened.
@@ -2923,10 +2934,15 @@ fn file_url_text(url: &str, windows: bool) -> Option<(String, Option<u32>, Optio
 /// is a path rather than a URL (see [`crate::pathlink::linked`]).
 ///
 /// `~` is home, a relative path is under the pane's directory (the home folder
-/// before the shell reports one).
+/// before the shell reports one). On another machine `~` stays as written:
+/// the host's hub expands it.
 pub fn link_path(app: &Tern, id: u64, url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 	let (written, line, col) = crate::pathlink::linked(url)?;
-	let home = crate::session::home_dir();
+	let home = if crate::session::hosts::on_this_machine(crate::session::hosts::host_of(id)) {
+		crate::session::home_dir()
+	} else {
+		PathBuf::from("~")
+	};
 	let cwd = app
 		.session
 		.pane(id)

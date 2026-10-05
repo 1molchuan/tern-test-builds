@@ -19,6 +19,17 @@
 //! skill and mention tokens in a sent prompt) is drawn as that span wherever
 //! it occurs in prose ([`marked`]).
 //!
+//! File paths written in prose or as a whole code span (`src/a.rs:12`,
+//! `crates/x/y.rs:10-20`, `src/a.rs#L4`, the forms
+//! [`stencil_termview::pathlink`] reads) are drawn as linked `path` spans
+//! ([`with_files`], [`code_file`]): the same file badge a `path` span with an
+//! `href` is (`span.sf-t-path.sf-link[data-href]`, directory dim, position
+//! quiet), opening the file at its line as any surface link does
+//! ([`Output::Open`]; the host resolves a relative path against the pane's
+//! directory). Without the disk to ask, only what reads as a file is linked
+//! ([`stencil_termview::pathlink::names_file`]); text inside a markdown link
+//! keeps to that link.
+//!
 //! DOM: `div.sf-md > div.md[.streaming]…` (kit's markdown DOM per chunk).
 //! A code block's Copy button puts its code on the clipboard through the
 //! host ([`Output::Copy`]); a mermaid figure's Open shows it large
@@ -27,6 +38,7 @@
 use std::{
 	borrow::Cow,
 	cell::RefCell,
+	fmt::Write as _,
 	hash::BuildHasher,
 	ops::Range,
 	rc::{Rc, Weak},
@@ -36,6 +48,7 @@ use rustc_hash::FxBuildHasher;
 use stencil_kit::{MarkdownHandle, MarkdownView};
 use stencil_markdown::{Block, Definitions, Options};
 use stencil_term::Node;
+use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, css::Property};
 
 use crate::{
@@ -153,7 +166,20 @@ pub(crate) fn mount_view<A: HasUi>(
 		.source(source)
 		.streaming(streaming)
 		.definitions(definitions)
-		.on_prose(move |ui, el, prose| text::append(ui, el, &marked(prose, &marks.borrow())))
+		.on_prose(move |ui, el, prose| {
+			let spans = marked(prose, &marks.borrow());
+			if ui.closest(el, "a,.ilink").is_some() {
+				text::append(ui, el, &spans);
+			} else {
+				text::append(ui, el, &with_files(spans));
+			}
+		})
+		.on_code_span(|ui, el, code| match code_file(code) {
+			Some(file) if ui.closest(el, "a,.ilink").is_none() => text::append(ui, el, &[file]),
+			_ => {
+				ui.append_text(el, code);
+			},
+		})
 		.on_copy({
 			let st = st.clone();
 			move |_app: &mut A, text: &str| {
@@ -606,9 +632,128 @@ pub fn marked(prose: &str, marks: &[Span]) -> Vec<Span> {
 	out
 }
 
+/// Whether `text` may hold a path [`pathlink::names_file`] takes: one has an
+/// extension and a separator or a position. Spares reading the characters
+/// of prose that has neither.
+fn may_name_file(text: &str) -> bool {
+	text.contains('.') && text.contains(['/', '\\', ':', '#', '(', '"'])
+}
+
+/// `spans` (prose) with the file paths in their plain runs
+/// ([`pathlink::files`]) drawn as `path` spans linked to them.
+fn with_files(spans: Vec<Span>) -> Vec<Span> {
+	let plain = |s: &Span| s.s.is_empty() && s.fx.is_empty() && s.href.is_none();
+	if !spans.iter().any(|s| plain(s) && may_name_file(&s.t)) {
+		return spans;
+	}
+	let mut out = Vec::with_capacity(spans.len() + 2);
+	for span in spans {
+		if !plain(&span) || !may_name_file(&span.t) {
+			out.push(span);
+			continue;
+		}
+		let chars: Vec<char> = span.t.chars().collect();
+		let files = pathlink::files(&chars);
+		if files.is_empty() {
+			out.push(span);
+			continue;
+		}
+		let mut at = 0;
+		for found in files {
+			if found.span.start > at {
+				out.push(Span { t: chars[at..found.span.start].iter().collect(), ..Span::default() });
+			}
+			at = found.span.end;
+			out.push(file_span(&chars, &found));
+		}
+		if at < chars.len() {
+			out.push(Span { t: chars[at..].iter().collect(), ..Span::default() });
+		}
+	}
+	out
+}
+
+/// The `path` span a code span is when it is a file path as a whole.
+fn code_file(code: &str) -> Option<Span> {
+	if !may_name_file(code) {
+		return None;
+	}
+	let chars: Vec<char> = code.chars().collect();
+	let found = pathlink::whole(&chars).filter(|found| pathlink::names_file(&chars, found))?;
+	Some(file_span(&chars, &found))
+}
+
+/// The path `found` in `chars` as written, a `path` span linked to it.
+///
+/// The link is the path (`%` and `#` escaped, as a link target's path is
+/// `%XX`-decoded) and its position as a fragment: `#L12`, `#L12C4` or
+/// `#L10-L20`, which the host opens at that line.
+fn file_span(chars: &[char], found: &Found) -> Span {
+	let mut href = String::with_capacity(found.path.len() + 12);
+	for &c in &chars[found.path.clone()] {
+		match c {
+			'%' => href.push_str("%25"),
+			'#' => href.push_str("%23"),
+			c => href.push(c),
+		}
+	}
+	if let Some(line) = found.line {
+		let _ = write!(href, "#L{line}");
+		if let Some(col) = found.col {
+			let _ = write!(href, "C{col}");
+		} else if let Some(end) = found.end {
+			let _ = write!(href, "-L{end}");
+		}
+	}
+	Span {
+		t:    chars[found.span.clone()].iter().collect(),
+		s:    String::from("path"),
+		fx:   String::new(),
+		href: Some(href),
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// What prose draws as: plain text as written, a file as `[text →
+	/// href]`.
+	fn drawn(prose: &str) -> String {
+		with_files(vec![Span::plain(prose)])
+			.iter()
+			.map(|s| match &s.href {
+				Some(href) => format!("[{} → {href}]", s.t),
+				None => s.t.clone(),
+			})
+			.collect()
+	}
+
+	#[test]
+	fn prose_paths_link_to_their_file_and_line() {
+		assert_eq!(
+			drawn("See crates/x/y.rs:10-20, src/a.ts#L4 and ./b.md:3:7."),
+			"See [crates/x/y.rs:10-20 → crates/x/y.rs#L10-L20], [src/a.ts#L4 → src/a.ts#L4] and \
+			 [./b.md:3:7 → ./b.md#L3C7]."
+		);
+		// `%` and `#` in a path are escaped in the link, not read as a position.
+		assert_eq!(drawn("open a/100%.md now"), "open [a/100%.md → a/100%25.md] now");
+		// Words that are not files stay as written.
+		for not in ["call ui.now or app.render", "and/or TCP/IP", "https://x.io/a.html", "v1.2/3"] {
+			assert_eq!(drawn(not), not);
+		}
+	}
+
+	#[test]
+	fn a_code_span_links_only_when_it_is_a_file_path() {
+		let href = |code: &str| code_file(code).and_then(|s| s.href);
+		assert_eq!(href("src/lib.rs:30-34").as_deref(), Some("src/lib.rs#L30-L34"));
+		assert_eq!(href("app/(auth)/page.tsx:4").as_deref(), Some("app/(auth)/page.tsx#L4"));
+		assert_eq!(href("a#b/c.rs").as_deref(), Some("a%23b/c.rs"));
+		for not in ["cargo test", "ui.now", "Vec::new", "src/*.rs", "crates/app"] {
+			assert_eq!(href(not), None, "{not:?}");
+		}
+	}
 
 	#[test]
 	fn marks_take_the_earliest_then_longest_match() {

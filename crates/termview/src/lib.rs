@@ -131,6 +131,7 @@ mod keys;
 mod look;
 pub mod mini;
 mod paint;
+pub mod pathlink;
 mod powerline;
 pub mod predict;
 mod prompt;
@@ -312,12 +313,14 @@ pub struct GridMenu {
 /// The link `node` is part of in surface content.
 ///
 /// The nearest inclusive ancestor's `data-href` (surface spans and nodes
-/// with an `href`) or `a[href]` (markdown links). Surfaces open it on
-/// ⌘-click; the context menu offers it ([`GridMenu::link`]).
+/// with an `href`), `a[href]` (markdown links) or `.ilink[data-go]` (a
+/// markdown link to a workspace document, `docs/a.md`: a path). Surfaces
+/// open it on ⌘-click; the context menu offers it ([`GridMenu::link`]).
 pub fn link_at<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<String> {
-	let el = ui.closest(node, "[data-href],a[href]")?;
+	let el = ui.closest(node, "[data-href],a[href],.ilink[data-go]")?;
 	ui.attr(el, "data-href")
-		.or_else(|| ui.attr(el, "href"))?
+		.or_else(|| ui.attr(el, "href"))
+		.or_else(|| ui.attr(el, "data-go"))?
 		.text()
 		.map(|v| v.into_owned())
 }

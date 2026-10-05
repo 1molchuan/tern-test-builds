@@ -3557,9 +3557,10 @@ impl State {
 	///
 	/// ⌘-click opens any link ([`stencil_termview::link_at`]: a node's
 	/// `href` included). Under [`Env::plain_links`] a plain click opens an
-	/// inline one (a markdown `a[href]`, an `href` span) unless ⇧ is held or
-	/// the click ended a text selection; a node's `href` (a tool card's)
-	/// keeps to ⌘, since a plain click there folds or runs its action.
+	/// inline one (a markdown `a[href]` or `.ilink`, an `href` span, a file
+	/// path in markdown) unless ⇧ is held or the click ended a text
+	/// selection; a node's `href` (a tool card's) keeps to ⌘, since a plain
+	/// click there folds or runs its action.
 	pub fn link_click<A: 'static>(&self, ui: &Ui<A>, ev: &Event) -> Option<String> {
 		if ev.mods.meta {
 			return stencil_termview::link_at(ui, ev.target);
@@ -3567,7 +3568,7 @@ impl State {
 		if !self.plain_links || ev.mods.shift || !stencil_ui::input::selection_text(ui).is_empty() {
 			return None;
 		}
-		let inline = ui.closest(ev.target, "a[href],.sf-link")?;
+		let inline = ui.closest(ev.target, "a[href],.ilink,.sf-link")?;
 		stencil_termview::link_at(ui, inline)
 	}
 

@@ -63,6 +63,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Shell aliases no longer break Tern's shell integration**: a zsh global alias such as `alias -g G=' | rg -i '` stopped the native prompt with `parse error near '|'`; Tern's zsh and bash scripts now read and run with aliases off and hand yours back unchanged
 - **Git blocks open the repository you are in**: in a pane running tmux they follow the tmux pane's directory, symlinked checkouts open, an exported `GIT_DIR` no longer breaks them, and a failure names the directory and git's reason instead of "Not a git repository"
 - **Holding Backspace on a remote pane no longer erases the prompt** until it reappears a second later: predicted erasing stops where the command line starts
+- **File paths in omp replies open the file**: a path in prose, a code span (`` `crates/x/y.rs:10-20` ``, `src/a.rs#L12`) or a Markdown link shows as a clickable file badge like those on tool calls and opens at its line; ⌘-click on paths in terminal output understands `:start-end` and `#L…` too and works in remote hosts' panes
 
 ## 0.4.5
 

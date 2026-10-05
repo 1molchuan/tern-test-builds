@@ -26,7 +26,8 @@
 //!   colors survive streaming updates and remounts while new spans arrive;
 //!   wasm32 stays plain. [`Hooks::on_code`] may mount its own view instead.
 //! - Code spans: newlines shown as spaces; `code.ref[data-go]` for artifact
-//!   paths; a `span.chip` color chip before a hex color.
+//!   paths; a `span.chip` color chip before a hex color. Their text is a text
+//!   node unless [`MarkdownView::on_code_span`] draws it.
 //! - Swatches: `span.swatch > span.chip + text`.
 //! - Links carry their `title`.
 //! - Images: `span.md-img[role=img]` named by the alt text and titled with the
@@ -91,6 +92,9 @@ pub type OnOpen<A> = Rc<dyn Fn(&mut A, usize, &str, NodeId)>;
 
 /// Prose callback: appends a run of prose text to its parent element.
 pub type OnProse<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
+
+/// Code span callback: appends a code span's text to its `code` element.
+pub type OnCodeSpan<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
 
 /// Image callback: what the host has for an image source (as written in the
 /// markdown). It resolves relative paths and decodes off the UI thread,
@@ -159,29 +163,33 @@ pub struct CodeBlock<'b> {
 /// The host's callbacks for a render.
 pub struct Hooks<A: 'static> {
 	/// Copy button clicked (receives the code).
-	pub on_copy:  Option<OnCopy<A>>,
+	pub on_copy:      Option<OnCopy<A>>,
 	/// Mermaid figure's Open button clicked (no button without it).
-	pub on_open:  Option<OnOpen<A>>,
+	pub on_open:      Option<OnOpen<A>>,
 	/// Draws prose text in place of a plain text node (ignored with a
 	/// [`Sink`], whose runs map to plain text nodes).
-	pub on_prose: Option<OnProse<A>>,
+	pub on_prose:     Option<OnProse<A>>,
+	/// Draws a code span's text in place of a plain text node (ignored
+	/// with a [`Sink`], as [`Hooks::on_prose`]).
+	pub on_code_span: Option<OnCodeSpan<A>>,
 	/// Resolves images (without it every image shows its chip).
-	pub on_image: Option<OnImage<A>>,
+	pub on_image:     Option<OnImage<A>>,
 	/// Task box toggled (with it the boxes are toggles).
-	pub on_task:  Option<OnTask<A>>,
+	pub on_task:      Option<OnTask<A>>,
 	/// Mounts a code block's view instead of the static one.
-	pub on_code:  Option<OnCode<A>>,
+	pub on_code:      Option<OnCode<A>>,
 }
 
 impl<A: 'static> Default for Hooks<A> {
 	fn default() -> Self {
 		Self {
-			on_copy:  None,
-			on_open:  None,
-			on_prose: None,
-			on_image: None,
-			on_task:  None,
-			on_code:  None,
+			on_copy:      None,
+			on_open:      None,
+			on_prose:     None,
+			on_code_span: None,
+			on_image:     None,
+			on_task:      None,
+			on_code:      None,
 		}
 	}
 }
@@ -189,12 +197,13 @@ impl<A: 'static> Default for Hooks<A> {
 impl<A: 'static> Clone for Hooks<A> {
 	fn clone(&self) -> Self {
 		Self {
-			on_copy:  self.on_copy.clone(),
-			on_open:  self.on_open.clone(),
-			on_prose: self.on_prose.clone(),
-			on_image: self.on_image.clone(),
-			on_task:  self.on_task.clone(),
-			on_code:  self.on_code.clone(),
+			on_copy:      self.on_copy.clone(),
+			on_open:      self.on_open.clone(),
+			on_prose:     self.on_prose.clone(),
+			on_code_span: self.on_code_span.clone(),
+			on_image:     self.on_image.clone(),
+			on_task:      self.on_task.clone(),
+			on_code:      self.on_code.clone(),
 		}
 	}
 }
@@ -422,6 +431,15 @@ impl<A: 'static> MarkdownView<A> {
 	#[must_use]
 	pub fn on_prose(mut self, f: impl Fn(&mut Ui<A>, NodeId, &str) + 'static) -> Self {
 		self.hooks.on_prose = Some(Rc::new(f));
+		self
+	}
+
+	/// Draws code span text through `f`, which appends it to the span's
+	/// `code` element (after a color chip): stencil-surface turns file
+	/// paths into links this way.
+	#[must_use]
+	pub fn on_code_span(mut self, f: impl Fn(&mut Ui<A>, NodeId, &str) + 'static) -> Self {
+		self.hooks.on_code_span = Some(Rc::new(f));
 		self
 	}
 
@@ -1601,7 +1619,11 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					if let Some(color) = swatch {
 						self.chip(code, *color);
 					}
-					self.source_text(code, &text.replace('\n', " "));
+					let text = text.replace('\n', " ");
+					match &self.hooks.on_code_span {
+						Some(f) if !text.is_empty() && self.sink.is_none() => f(self.ui, code, &text),
+						_ => self.source_text(code, &text),
+					}
 				},
 				Inline::Swatch { color, text } => {
 					let swatch = self.el(parent, Tag::Span, &["swatch"]);

@@ -233,20 +233,57 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 			let cap: String = span.t.split('+').map(crate::kinds::chips::keycap).collect();
 			ui.set_attr(el, "title", span.t.clone());
 			ui.append_text(el, &cap);
-		} else if classes.contains(&"path")
-			&& let Some(slash) = span.t.rfind('/')
-		{
-			// Dim directory, strong file name.
-			let dir = ui.create(Tag::Span);
-			ui.add_class(dir, "dir");
-			ui.append_text(dir, &span.t[..=slash]);
-			ui.append(el, dir);
-			ui.append_text(el, &span.t[slash + 1..]);
+		} else if classes.contains(&"path") {
+			// Dim directory, strong file name, quiet position.
+			let (file, position) = split_line_suffix(&span.t);
+			let cut = file.rfind('/').map_or(0, |i| i + 1);
+			if cut > 0 {
+				let dir = ui.create(Tag::Span);
+				ui.add_class(dir, "dir");
+				ui.append_text(dir, &file[..cut]);
+				ui.append(el, dir);
+			}
+			ui.append_text(el, &file[cut..]);
+			if !position.is_empty() {
+				let ln = ui.create(Tag::Span);
+				ui.add_class(ln, "ln");
+				ui.append_text(ln, position);
+				ui.append(el, ln);
+			}
 		} else {
 			ui.append_text(el, &span.t);
 		}
 		ui.append(parent, el);
 	}
+}
+
+/// A path and the position written after it: `src/a.ts:13-36` →
+/// (`src/a.ts`, `:13-36`), `a.rs:7:2` → (`a.rs`, `:7:2`), `a.rs#L3-L9` →
+/// (`a.rs`, `#L3-L9`); no position, (`raw`, "").
+pub fn split_line_suffix(raw: &str) -> (&str, &str) {
+	if let Some(at) = raw.rfind("#L")
+		&& raw[at + 2..].starts_with(|c: char| c.is_ascii_digit())
+		&& raw[at + 2..]
+			.bytes()
+			.all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'L' | b'C'))
+	{
+		return raw.split_at(at);
+	}
+	let numbers = |tail: &str| {
+		!tail.is_empty()
+			&& tail
+				.bytes()
+				.all(|b| b.is_ascii_digit() || b == b'-' || b == b',')
+	};
+	let mut cut = raw.len();
+	// At most `:line:col`; a drive (`C:x`) is no position.
+	for _ in 0..2 {
+		match raw[..cut].rfind(':') {
+			Some(at) if numbers(&raw[at + 1..cut]) => cut = at,
+			_ => break,
+		}
+	}
+	raw.split_at(cut)
 }
 
 /// Whether `text` is a key id in omp's syntax: `+`-joined names without
@@ -454,6 +491,16 @@ pub fn clamp_lines(spans: &[Span], cols: usize, lines: usize, wrap: Wrap) -> Vec
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn positions_split_off_paths() {
+		assert_eq!(split_line_suffix("src/a.ts:13-36"), ("src/a.ts", ":13-36"));
+		assert_eq!(split_line_suffix("src/a.ts:7:2"), ("src/a.ts", ":7:2"));
+		assert_eq!(split_line_suffix("src/a.ts#L3-L9"), ("src/a.ts", "#L3-L9"));
+		assert_eq!(split_line_suffix("src/a.ts"), ("src/a.ts", ""));
+		assert_eq!(split_line_suffix("docs/a.md#Lists"), ("docs/a.md#Lists", ""));
+		assert_eq!(split_line_suffix("C:x"), ("C:x", ""));
+	}
 
 	fn span(t: &str, s: &str) -> Span {
 		Span { t: t.into(), s: s.into(), ..Span::default() }

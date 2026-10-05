@@ -522,7 +522,7 @@ pub fn shell_tokens(cmd: &str) -> Vec<(&'static str, &str)> {
 
 /// A path: the directory dim, the name strong, a `:line` suffix quiet.
 fn path<A: 'static>(ui: &mut Ui<A>, parent: NodeId, raw: &str) {
-	let (file, suffix) = split_line_suffix(raw);
+	let (file, suffix) = text::split_line_suffix(raw);
 	let cut = file.rfind('/').map_or(0, |i| i + 1);
 	if cut > 0 {
 		let d = el(ui, parent, Tag::Span, "dir");
@@ -534,21 +534,6 @@ fn path<A: 'static>(ui: &mut Ui<A>, parent: NodeId, raw: &str) {
 		let l = el(ui, parent, Tag::Span, "ln");
 		ui.append_text(l, suffix);
 	}
-}
-
-/// `src/a.ts:13-36` → (`src/a.ts`, `:13-36`).
-pub fn split_line_suffix(raw: &str) -> (&str, &str) {
-	if let Some(at) = raw.rfind(':') {
-		let tail = &raw[at + 1..];
-		if !tail.is_empty()
-			&& tail
-				.bytes()
-				.all(|b| b.is_ascii_digit() || b == b'-' || b == b',')
-		{
-			return (&raw[..at], &raw[at..]);
-		}
-	}
-	(raw, "")
 }
 
 /// A meta string: `+N` in the added tone, `−N`/`-N` in the removed tone.
@@ -682,7 +667,7 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) -> f32 {
 
 #[cfg(test)]
 mod tests {
-	use super::{shell_tokens, split_line_suffix};
+	use super::shell_tokens;
 
 	#[test]
 	fn shell_words_split_into_program_flags_strings_and_operators() {
@@ -716,12 +701,5 @@ mod tests {
 			.collect();
 		assert_eq!(classed[0], ("cmd", "make"));
 		assert!(classed.iter().all(|(c, t)| *c != "cmd" || *t == "make"));
-	}
-
-	#[test]
-	fn line_suffixes_split_off_paths() {
-		assert_eq!(split_line_suffix("src/a.ts:13-36"), ("src/a.ts", ":13-36"));
-		assert_eq!(split_line_suffix("src/a.ts"), ("src/a.ts", ""));
-		assert_eq!(split_line_suffix("C:x"), ("C:x", ""));
 	}
 }
