@@ -88,7 +88,10 @@ fn settings_properties() -> Value {
 		"font_family": { "type": "string" },
 		"font_family_bold": { "type": "string" },
 		"font_family_italic": { "type": "string" },
-		"font_family_bold_italic": { "type": "string" }
+		"font_family_bold_italic": { "type": "string" },
+		"font_weight": { "type": "integer", "minimum": crate::settings::WEIGHT_RANGE.0, "maximum": crate::settings::WEIGHT_RANGE.1 },
+		"ui_font": { "type": "string" },
+		"code_font": { "type": "string" }
 	});
 	let rest = json!({
 		"tabs": { "type": "string", "enum": ["Horizontal","Vertical"] },

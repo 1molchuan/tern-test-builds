@@ -47,6 +47,7 @@
 	user-select: none;
 	color: var(--tv-fg);
 	font-family: var(--tv-font);
+	font-weight: var(--tv-weight, 400);
 	font-size: var(--tv-fs, 12px);
 	line-height: var(--tv-lh, 17px);
 	/* the arrow instead of the I-beam (termview `Options::pointer`) */
@@ -87,6 +88,7 @@
 	pointer-events: none;
 	color: var(--tv-fg);
 	font-family: var(--tv-font);
+	font-weight: var(--tv-weight, 400);
 	/* covered (Grid::set_covered): only its copy of the cover (Grid::mirror_cover) shows */
 	&.covered {
 		visibility: hidden;
@@ -103,6 +105,7 @@
 	overflow: hidden;
 	color: var(--tv-fg);
 	font-family: var(--tv-font);
+	font-weight: var(--tv-weight, 400);
 	font-size: var(--tv-fs, 12px);
 	line-height: var(--tv-lh, 17px);
 }

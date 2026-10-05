@@ -190,11 +190,25 @@ fn families(list: &str) -> impl Iterator<Item = (&str, Option<&'static str>)> {
 /// then the built-in [`FONT_FAMILY`], so a face that isn't installed falls
 /// back to the default one.
 pub fn font_family(typed: &str) -> String {
+	font_list(typed, FONT_FAMILY)
+}
+
+/// The kit's built-in interface face (`--sans`, `stencil-kit`'s
+/// `theme.css`): the UI Font setting's fallback.
+pub const SANS_FAMILY: &str = "\"Geist\", -apple-system, \"SF Pro Text\", system-ui, sans-serif";
+
+/// The kit's built-in monospace face (`--mono`, `theme.css`): the Code font
+/// setting's fallback.
+pub const MONO_FAMILY: &str =
+	"\"Berkeley Mono\", ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, monospace";
+
+/// The families `typed` names quoted (generics bare), then `built_in`.
+pub fn font_list(typed: &str, built_in: &str) -> String {
 	let mut css = quoted_families(typed);
 	if !css.is_empty() {
 		css.push_str(", ");
 	}
-	css.push_str(FONT_FAMILY);
+	css.push_str(built_in);
 	css
 }
 

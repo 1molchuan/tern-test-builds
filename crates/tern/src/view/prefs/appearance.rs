@@ -28,9 +28,9 @@ use super::Tern;
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
-		ComposerText, Contrast, DEFAULT_BLUR, Density, DiffLayout, FIXED_BLUR, Headings, Layout,
-		MAX_BLUR, MAX_CURSOR_GLIDE, Material, PaneHeaders, PointerShape, ReduceMotion,
-		TabOrientation, ThemePref,
+		ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_WEIGHT, Density, DiffLayout, FIXED_BLUR,
+		Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, Material, PaneHeaders, PointerShape,
+		ReduceMotion, TabOrientation, ThemePref, WEIGHT_RANGE,
 	},
 	view::{commands::Command, keymap},
 };
@@ -55,6 +55,40 @@ pub fn build(app: &mut Tern) {
 		|s, v| s.theme = v,
 	);
 	font(app, sec);
+	stepper(
+		app,
+		sec,
+		"Font weight",
+		"The terminal grid's text weight; bold draws 300 heavier, at least 700.",
+		|s| i64::from(s.font_weight),
+		|s, v| s.font_weight = u16::try_from(v).unwrap_or(DEFAULT_WEIGHT),
+		Steps {
+			min:  i64::from(WEIGHT_RANGE.0),
+			max:  i64::from(WEIGHT_RANGE.1),
+			step: 100,
+			unit: "",
+			zero: None,
+		},
+	);
+	text(
+		app,
+		sec,
+		"Code font",
+		"Monospace text outside the grid: blocks, editors and labels; empty uses the built-in \
+		 Berkeley Mono.",
+		"Berkeley Mono",
+		|s| s.code_font.clone(),
+		|s, v| s.code_font = v,
+	);
+	text(
+		app,
+		sec,
+		"UI font",
+		"The interface's family, or several, most wanted first; empty uses the built-in Geist.",
+		"Geist",
+		|s| s.ui_font.clone(),
+		|s, v| s.ui_font = v,
+	);
 	stepper(
 		app,
 		sec,

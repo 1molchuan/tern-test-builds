@@ -47,6 +47,12 @@ pub fn pane_vars(lenses: bool, complete: bool) -> [(String, String); 2] {
 /// The default grid font size (px).
 pub const DEFAULT_FONT: u16 = 13;
 
+/// The default grid text weight.
+pub const DEFAULT_WEIGHT: u16 = 400;
+
+/// The grid text weights the Font weight setting offers.
+pub const WEIGHT_RANGE: (u16, u16) = (100, 900);
+
 /// What agent blocks run by default.
 pub const DEFAULT_AGENT: &str = "omp";
 
@@ -967,6 +973,16 @@ pub struct Settings {
 	/// [`Settings::font_family_italic`] are; empty draws the Font
 	/// families' bold italic (not the bold or italic font's).
 	pub font_family_bold_italic: String,
+	/// The grid's text weight (within [`WEIGHT_RANGE`]); bold draws
+	/// heavier ([`stencil_termview`] derives it).
+	pub font_weight:             u16,
+	/// The interface's font families as typed (Settings › Appearance › UI
+	/// font, `--sans`); empty uses the built-in face.
+	pub ui_font:                 String,
+	/// The monospace text outside the grid (blocks, editors, chrome:
+	/// `--mono`) as typed (Settings › Appearance › Code font); empty uses the
+	/// built-in face.
+	pub code_font:               String,
 	/// What an agent block runs, through the login shell (`omp`).
 	pub agent_command:           String,
 	/// Where the tab list sits.
@@ -1307,6 +1323,9 @@ impl Default for Settings {
 			font_family_bold: String::new(),
 			font_family_italic: String::new(),
 			font_family_bold_italic: String::new(),
+			font_weight: DEFAULT_WEIGHT,
+			ui_font: String::new(),
+			code_font: String::new(),
 			agent_command: String::from(DEFAULT_AGENT),
 			tabs: TabOrientation::default(),
 			tabs_autohide: false,
@@ -1465,6 +1484,7 @@ impl Settings {
 	pub fn clamp(&mut self) {
 		let settings = self;
 		settings.font_size = settings.font_size.clamp(FONT_RANGE.0, FONT_RANGE.1);
+		settings.font_weight = settings.font_weight.clamp(WEIGHT_RANGE.0, WEIGHT_RANGE.1);
 		settings.cursor.glide = settings.cursor.glide.min(MAX_CURSOR_GLIDE);
 		settings.opacity = settings.opacity.min(100);
 		settings.blur = settings.blur.min(MAX_BLUR);
@@ -1636,5 +1656,19 @@ mod tests {
 			serde_json::from_str(r#"{"layout":"Studio","status_bar":true}"#).expect("parse");
 		assert_eq!(loaded.layout, Layout::Studio);
 		assert!(loaded.status_bar);
+	}
+
+	#[test]
+	fn font_settings_round_trip_and_the_weight_clamps() {
+		let settings = Settings {
+			font_weight: 500,
+			ui_font: String::from("Inter"),
+			code_font: String::from("JetBrains Mono"),
+			..Settings::default()
+		};
+		let json = serde_json::to_vec(&settings).expect("serialize");
+		assert_eq!(Settings::parse(&json), settings);
+		assert_eq!(Settings::parse(br#"{"font_weight": 2000}"#).font_weight, WEIGHT_RANGE.1);
+		assert_eq!(Settings::parse(b"{}").font_weight, DEFAULT_WEIGHT);
 	}
 }

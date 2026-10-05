@@ -825,21 +825,32 @@ pub fn mount(app: &mut Tern) {
 }
 
 /// The font settings [`sync_face`] applies: Font and its bold, italic and
-/// bold italic variants (in [`FontStyle::ALL`] order).
+/// bold italic variants (in [`FontStyle::ALL`] order), Font weight, UI
+/// font and Code font.
 #[derive(Clone, PartialEq, Eq)]
 struct Faces {
-	grid: [String; 4],
+	grid:   [String; 4],
+	weight: u16,
+	ui:     String,
+	code:   String,
 }
 
 /// Sets the grid face (`--tv-font`: the Font setting's families, then the
-/// built-in ones) and the bold, italic and bold italic fonts' families
+/// built-in ones), the bold, italic and bold italic fonts' families
 /// (`--tv-font-bold` and so on, which the grid tries ahead of `--tv-font`;
-/// unset while empty) on the stage and the tab overview when a setting
-/// changed; grids and file views measure their cells again at their next
-/// fit.
+/// unset while empty) and weight (`--tv-weight`) on the stage and the tab
+/// overview, and the interface's faces (`--sans`, the UI font; `--mono`,
+/// the Code font, else the built-in face) on the document,
+/// when a setting changed; grids and file views measure their cells again
+/// at their next fit.
 fn sync_face(app: &mut Tern) {
 	let s = &app.session.settings;
-	let faces = Faces { grid: FontStyle::ALL.map(|style| style.typed(s).to_owned()) };
+	let faces = Faces {
+		grid:   FontStyle::ALL.map(|style| style.typed(s).to_owned()),
+		weight: s.font_weight,
+		ui:     s.ui_font.clone(),
+		code:   s.code_font.clone(),
+	};
 	if app.stage.face.as_ref() == Some(&faces) {
 		return;
 	}
@@ -847,6 +858,8 @@ fn sync_face(app: &mut Tern) {
 		FontStyle::Regular => profile::font_family(face.typed(s)),
 		_ => profile::quoted_families(face.typed(s)),
 	});
+	let mono = profile::font_list(&faces.code, profile::MONO_FAMILY);
+	let sans = profile::font_list(&faces.ui, profile::SANS_FAMILY);
 	for root in [app.stage.root, app.peek.root()] {
 		let mut style = app.ui.style(root);
 		for (face, css) in FontStyle::ALL.into_iter().zip(&css) {
@@ -856,7 +869,10 @@ fn sync_face(app: &mut Tern) {
 				style.var(face.var(), css);
 			}
 		}
+		style.var("--tv-weight", u32::from(faces.weight));
 	}
+	let html = app.ui.root();
+	app.ui.style(html).var("--sans", &sans).var("--mono", &mono);
 	app.stage.face = Some(faces);
 }
 

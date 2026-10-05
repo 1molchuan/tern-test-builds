@@ -24,6 +24,7 @@
 //! - `tab new|next|prev|close|<n>`, `rename "<name>"`.
 //! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane or
 //!   tab popover menu), `font <px>`, `font-family [bold|italic|bold-italic]
+//!   "<families>"`, `font-weight <n>`, `ui-font "<families>"`, `code-font
 //!   "<families>"`.
 //! - `layout rail|float|tiles|studio`.
 //! - `decorations client|server`: show or hide the window controls Tern draws
@@ -188,6 +189,13 @@ pub enum World {
 	/// setting (empty: the built-in faces), or the style's font setting
 	/// (empty: Font's families in that style).
 	FontFamily(FontStyle, String),
+	/// `font-weight <n>`: the Font weight setting.
+	FontWeight(u16),
+	/// `ui-font "<families>"`: the UI font setting (empty: the built-in face).
+	UiFont(String),
+	/// `code-font "<families>"`: the Code font setting (empty: the built-in
+	/// face).
+	CodeFont(String),
 	/// `decorations client|server`: the window controls Tern draws in place
 	/// of a system title bar, shown or hidden ([`super::csd`]).
 	Decorations(bool),
@@ -395,6 +403,13 @@ impl scenario::World for World {
 					.ok_or_else(|| String::from("font-family takes bold, italic or bold-italic")),
 				_ => Ok(Self::FontFamily(FontStyle::Regular, String::new())),
 			},
+			"font-weight" => word().and_then(|w| {
+				w.parse()
+					.map(Self::FontWeight)
+					.map_err(|_| String::from("font-weight takes a weight (100–900)"))
+			}),
+			"ui-font" => Ok(Self::UiFont(a.text().unwrap_or_default())),
+			"code-font" => Ok(Self::CodeFont(a.text().unwrap_or_default())),
 			"layout" => word().and_then(|w| {
 				Layout::ALL
 					.into_iter()
@@ -569,6 +584,19 @@ impl scenario::World for World {
 				style.typed_mut(&mut s.settings).clone_from(families);
 				s.save_settings();
 			},
+			Self::FontWeight(weight) => {
+				s.settings.font_weight = *weight;
+				s.settings.clamp();
+				s.save_settings();
+			},
+			Self::UiFont(families) => {
+				s.settings.ui_font.clone_from(families);
+				s.save_settings();
+			},
+			Self::CodeFont(families) => {
+				s.settings.code_font.clone_from(families);
+				s.save_settings();
+			},
 			Self::Layout(layout) => {
 				tracing::debug!(kind = ?layout, "layout switching");
 				s.set_layout(*layout);
@@ -738,6 +766,9 @@ impl fmt::Display for World {
 			Self::FontFamily(style, families) => {
 				write!(f, "font-family {} {families:?}", style.word())
 			},
+			Self::FontWeight(weight) => write!(f, "font-weight {weight}"),
+			Self::UiFont(families) => write!(f, "ui-font {families:?}"),
+			Self::CodeFont(families) => write!(f, "code-font {families:?}"),
 			Self::Layout(layout) => write!(f, "layout {}", layout.label().to_lowercase()),
 			Self::Alert(seed) => write!(f, "alert {seed}"),
 			Self::Inbox(op) => write!(f, "{op}"),
@@ -959,6 +990,9 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"font-family bold|italic|bold-italic \"<families>\"",
 			"set the Bold, Italic or Bold italic font setting (empty: Font's families)",
 		),
+		("font-weight <n>", "set the grid's Font weight (100–900)"),
+		("ui-font \"<families>\"", "set the UI font (empty: the built-in face)"),
+		("code-font \"<families>\"", "set the Code font (empty: the built-in face)"),
 		(
 			"decorations client|server",
 			"show or hide the window controls Tern draws in place of a system title bar",

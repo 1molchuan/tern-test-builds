@@ -96,7 +96,7 @@ const FACE_VARS: [&str; 3] = ["--tv-font-bold", "--tv-font-italic", "--tv-font-b
 /// the grid element's [`FACE_VARS`] at paint time.
 ///
 /// A style whose property is unset or empty draws in the grid's own family
-/// (`--tv-font`): bold at weight 700, italic in the family's italic
+/// (`--tv-font`): bold at [`bold`] weight, italic in the family's italic
 /// face, slanted when it has none, as before any were named. A style's own
 /// families go first with the grid's after them as the fallback, matched at
 /// the same weight and style; the text stack picks the nearest face a
@@ -147,7 +147,7 @@ impl Faces {
 	fn style(&self, base: &TextStyle, attrs: Attrs, fonts: &mut FontSystem) -> TextStyle {
 		let mut style = base.clone();
 		if attrs.contains(Attrs::BOLD) {
-			style.weight = 700.0;
+			style.weight = bold(style.weight);
 		}
 		style.italic = attrs.contains(Attrs::ITALIC);
 		let Some(named) = self.named(attrs) else {
@@ -586,6 +586,12 @@ fn pin(line: &text::Line, starts: &[usize], pitch: f32, center: bool, shifts: &m
 		let end = line.runs.last().map_or(done.1, |grun| grun.x + grun.width);
 		settle(shifts, done, end);
 	}
+}
+
+/// The weight bold (SGR 1) text draws in over the grid's `regular` weight
+/// (`--tv-weight`): 300 heavier, at least 700, at most 900.
+fn bold(regular: f32) -> f32 {
+	(regular + 300.0).clamp(700.0, 900.0)
 }
 
 /// Draws `pictures` with the cells' origin at `(ox, oy)`.
