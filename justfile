@@ -90,7 +90,7 @@ test-pkg pkg: && (doctest "-p" pkg)
 [group('test')]
 sdk-test: (test-pkg "tern-sdk")
     cd sdk/python && uv run pytest -q
-    cd sdk/go && go test ./...
+    cd sdk/go/tern && go test ./...
     cd sdk/typescript && bun test
 
 # Doctests, which nextest skips. cargo rejects `--doc` for a selection without

@@ -38,7 +38,7 @@ mkdir -p "$out"
 private=(
 	CONTRACT.md
 	conformance
-	go/conformance_test.go
+	go/tern/conformance_test.go
 	python/tests/test_conformance.py
 	rust/tests/conformance.rs
 	typescript/test/conformance.test.ts

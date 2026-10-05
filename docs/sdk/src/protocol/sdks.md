@@ -8,7 +8,7 @@ repository and agree byte for byte on the wire.
 | --- | --- | --- |
 | Rust | crate `tern-sdk` ([`rust/`](https://github.com/stencil-hq/tern-sdk/tree/main/rust)) | `ui::card().head("…").child(…)`, handlers as your message type |
 | Python | `tern-sdk`, `import tern_sdk` ([`python/`](https://github.com/stencil-hq/tern-sdk/tree/main/python)) | `ui.card(…, head="…")`, handlers as callables |
-| Go | `github.com/stencil-hq/tern-sdk/go` ([`go/`](https://github.com/stencil-hq/tern-sdk/tree/main/go)) | `ui.Card{Head: ui.T("…")}`, handlers as funcs |
+| Go | `github.com/stencil-hq/tern-sdk/go/tern` ([`go/tern/`](https://github.com/stencil-hq/tern-sdk/tree/main/go/tern)) | `ui.Card{Head: ui.T("…")}`, handlers as funcs |
 | TypeScript | `@stencil-hq/tern` ([`typescript/`](https://github.com/stencil-hq/tern-sdk/tree/main/typescript)) | TSX: `<card head="…">`, handlers as props |
 
 The same card, kept in the scrollback in Tern and printed as plain text
