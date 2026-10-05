@@ -46,7 +46,8 @@ import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { join, resolve } from 'node:path';
 import { $ } from 'bun';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { buildGhosttyTools, CORPORA, corpusPath, GEN, generate, quote, ROOT, sha256 } from './corpora';
+import { ghosttyFlags, ternSettings } from './apps';
+import { CORPORA, corpus, corpusPath, quote, ROOT, sha256 } from './corpora';
 import { Model, ompHome, paneEnv, type Reply, trim } from './omp-rig';
 
 const OUT = join(ROOT, 'target', 'window-bench');
@@ -411,17 +412,7 @@ function frameOf(pid: number) {
    return { frame, display };
 }
 
-/** Tern's settings.json: defaults, opaque, with --scrollback rows, and nothing outside the window. */
-const TERN_SETTINGS = {
-   opacity: 100,
-   blur: 0,
-   scrollback_lines: scrollback,
-   clipboard_write: 'deny',
-   notifications: false,
-   auto_update: false,
-   ask_to_move: false,
-   reconnect_hosts: false,
-};
+const TERN_SETTINGS = ternSettings(scrollback);
 
 /** The pane's grid once it has held still for a moment (and is `want`, if given). */
 function gridOf(driver: Driver, app: App, want?: string) {
@@ -508,36 +499,11 @@ async function openTern(dir: string): Promise<Terminal> {
 /** Ghostty on Tern's grid with its window where Tern's was, running window-bench.sh in `dir`. */
 async function openGhostty(dir: string, tern: Placement): Promise<Terminal> {
    const driver = new Driver(join(dir, 'driver'));
-   const [rows, cols] = tern.grid.split(' ');
    const config = [
-      '--config-default-files=false',
-      '--window-save-state=never',
-      '--confirm-close-surface=false',
-      '--quit-after-last-window-closed=true',
-      '--auto-update=off',
-      '--resize-overlay=never',
-      '--font-family=SF Mono',
-      '--font-size=13',
-      '--font-feature=+calt',
-      '--font-feature=+liga',
-      '--window-padding-x=10',
-      '--window-padding-y=10',
-      '--cursor-style=block',
-      '--cursor-style-blink=true',
-      '--bold-color=bright',
-      `--window-width=${cols}`,
-      `--window-height=${rows}`,
+      ...ghosttyFlags(scrollback, tern.grid),
       // From the top left of the main display's visible area.
       `--window-position-x=${tern.frame.x - tern.display.left}`,
       `--window-position-y=${tern.frame.y - tern.display.top}`,
-      `--scrollback-limit-lines=${scrollback}`,
-      '--scrollback-limit-bytes=unlimited',
-      '--clipboard-read=deny',
-      '--clipboard-write=deny',
-      '--desktop-notifications=false',
-      // A tty that looks like a password prompt would take the system's secure input and draw
-      // an animated lock, which Tern has no counterpart of.
-      '--macos-auto-secure-input=false',
       // Names this instance's process; harmless otherwise.
       `--working-directory=${dir}`,
       '-e',
@@ -646,15 +612,6 @@ function write(name: string, result: unknown) {
 
 /** OSC numbers whose effects stay in the window: titles, cwd, hyperlinks, pointer shapes, shell marks. */
 const WINDOW_OSC: Record<string, true> = { 0: true, 1: true, 2: true, 7: true, 8: true, 22: true, 133: true };
-
-/** Corpus `name` at `mib` MiB, generated when missing. */
-async function corpus(name: string, mib: number) {
-   const path = corpusPath(name, mib);
-   if (existsSync(path)) return path;
-   if (!existsSync(GEN)) await buildGhosttyTools();
-   await generate(name, path, mib);
-   return path;
-}
 
 /**
  * The `osc` corpus as a window can take it: OSCs that reach past the window (notifications,

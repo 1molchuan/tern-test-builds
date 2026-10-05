@@ -3,7 +3,7 @@
 // generators (`ghostty-gen`, built in GHOSTTY_SRC, default /work/ghostty) and this repository's
 // colored `git log -p`, each cut to its size and cached in target/vt-bench/corpus.
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { $ } from 'bun';
 
@@ -42,6 +42,15 @@ export async function generate(name: string, path: string, mib: number) {
    console.error(`generating ${name} (${mib} MiB)…`);
    mkdirSync(CORPUS_DIR, { recursive: true });
    await $`sh -c ${`${CORPORA[name]} | head -c ${mib * 2 ** 20} > ${quote(path)}`}`;
+}
+
+/** Corpus `name` at `mib` MiB, generated (and `ghostty-gen` built) when missing. */
+export async function corpus(name: string, mib: number) {
+   const path = corpusPath(name, mib);
+   if (existsSync(path)) return path;
+   if (!existsSync(GEN)) await buildGhosttyTools();
+   await generate(name, path, mib);
+   return path;
 }
 
 /** `path`'s SHA-256, hex. */

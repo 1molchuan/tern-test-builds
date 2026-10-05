@@ -241,6 +241,13 @@ tern-window-bench scenario *args:
     cargo build --release --locked -p stencil-tern
     bun tools/tern/window-bench.ts {{ scenario }} {{ args }}
 
+# Film Tern and Ghostty side by side running `time cat` on the same `mixed` corpus at once, on the
+# second display (tools/tern/race-video.ts), e.g. `just tern-race-video --size 64`.
+[group('tern')]
+tern-race-video *args:
+    cargo build --release --locked -p stencil-tern
+    bun tools/tern/race-video.ts {{ args }}
+
 # Serve the Tern plugin SDK docs (docs/sdk, an mdBook) with live reload.
 [group('tern')]
 tern-sdk-docs:
