@@ -15,7 +15,9 @@
 //! palette's Restart session daemon runs [`restart`]
 //! ([`Session::restart_daemon`]): from protocol 13 on Unix the daemon
 //! becomes this build in place and every program keeps running, an older
-//! one stops and this build's restores what it saved. New Window stays
+//! one stops and this build's restores what it saved, as does on macOS one
+//! a Tern spawned itself, which Tern's launch agent replaces (else the app
+//! stays "Running in Background" in the Dock after it quits). New Window stays
 //! shut beside it ([`refuse_window`] offers the restart instead).
 //!
 //! [`Session::stale_daemon`]: crate::session::Session::stale_daemon
@@ -94,7 +96,7 @@ pub fn offer(app: &mut Tern) {
 	if std::mem::replace(&mut app.daemon_offered, outdated) || !outdated {
 		return;
 	}
-	let sub = if app.session.daemon_upgrades_in_place() {
+	let sub = if app.session.daemon_restart_keeps_programs() {
 		"Restart it to finish updating: everything keeps running"
 	} else {
 		"Restart it to finish updating: omp sessions resume, other programs end"

@@ -253,9 +253,16 @@ pub fn quitting(app: &Tern) {
 	if let Err(message) = update::install() {
 		tracing::error!(error = %message, "cannot install update");
 	}
-	if let Some(why) = app.update.relaunch
-		&& let Err(message) = update::relaunch(why)
-	{
+	let Some(why) = app.update.relaunch else {
+		return;
+	};
+	// The windows the new Tern shows: every window of this process still
+	// open as it quits, or this one alone when none could be woken.
+	let mut windows = super::windows::open_keys();
+	if windows.is_empty() {
+		windows.push(app.session.window_key().to_owned());
+	}
+	if let Err(message) = update::relaunch(why, &windows) {
 		tracing::error!(error = %message, "cannot relaunch application");
 	}
 }

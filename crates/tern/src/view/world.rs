@@ -1281,6 +1281,11 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	let integrate = !headless && settings.desktop_integration;
 	let mut session = Session::new(settings, dir.clone(), headless);
+	// A restart's replacement shows the windows that quit, as they were.
+	#[cfg(not(target_os = "ios"))]
+	if !headless && let Some(windows) = crate::update::restored_windows() {
+		session.restore_windows(windows);
+	}
 	// Before the daemon's kept sessions replace the fresh tab.
 	if asked || command.is_some() {
 		session.launch_in(dir, command);

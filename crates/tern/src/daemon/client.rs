@@ -491,6 +491,11 @@ pub(super) struct Shared {
 	kept:         Mutex<HashSet<u64>>,
 	/// The connection's id at the daemon, from the last welcome.
 	conn:         AtomicU64,
+	/// The daemon's process, as the local socket's peer said at the
+	/// handshake (unset over a network link), for
+	/// [`Client::moves_to_agent`].
+	#[cfg(target_os = "macos")]
+	daemon_pid:   std::sync::OnceLock<u32>,
 	/// Files tree sessions by id.
 	trees:        Mutex<HashMap<u64, Arc<Tree>>>,
 	/// The next Files tree session id.
@@ -553,6 +558,8 @@ impl Shared {
 			feed: Mutex::new(None),
 			kept: Mutex::new(HashSet::new()),
 			conn: AtomicU64::new(0),
+			#[cfg(target_os = "macos")]
+			daemon_pid: std::sync::OnceLock::new(),
 			trees: Mutex::new(HashMap::new()),
 			next_tree: AtomicU64::new(1),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -1022,21 +1029,25 @@ impl Client {
 	}
 
 	/// Connects window key `window` to a daemon [`Client::launch`] started,
-	/// giving it a moment to open its socket.
+	/// giving it a moment to open its socket, taking the key as `attach`
+	/// says: two launches that each started one while none ran share it,
+	/// and a fresh one ([`Attach::Fresh`]) gets a key of its own when the
+	/// other shows `window` already.
 	///
 	/// # Errors
 	/// When it never answers.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn connect_launched(window: &str) -> Result<(Self, Welcome), String> {
+	pub fn connect_launched(window: &str, attach: Attach) -> Result<(Self, Welcome), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
-		Self::await_daemon(&path, window, STARTUP)
+		Self::await_daemon(&path, window, STARTUP, attach)
 	}
 
 	/// Stops the stale daemon `stale` names and starts `exe`'s daemon on
 	/// `socket` in its place ([`start_daemon`]), then attaches as a window of
-	/// key `window`. The old daemon's programs end; the new one restores what
-	/// it saved: agent panes resume their omp sessions, the rest come back as
-	/// shells under their scrollback. On Unix the old daemon saves once more
+	/// key `window`, taking it as `attach` says. The old daemon's programs
+	/// end; the new one restores what it saved: agent panes resume their omp
+	/// sessions, the rest come back as shells under their scrollback. On
+	/// Unix the old daemon saves once more
 	/// as SIGTERM stops it; on Windows `TerminateProcess` leaves its last
 	/// periodic save.
 	///
@@ -1050,12 +1061,13 @@ impl Client {
 		socket: &Path,
 		stale: &Stale,
 		window: &str,
+		attach: Attach,
 	) -> Result<(Self, Welcome), String> {
 		let pid = stale
 			.pid
 			.ok_or("the old session daemon's process is unknown")?;
 		stop(pid, socket)?;
-		Self::succeed(exe, socket, window)
+		Self::succeed(exe, socket, window, attach)
 	}
 
 	/// Restarts this machine's daemon, the one this client is attached to
@@ -1064,10 +1076,13 @@ impl Client {
 	///
 	/// A daemon that [`upgrades_in_place`] becomes this executable
 	/// ([`Request::Upgrade`]) and keeps every program running
-	/// ([`Restart::HandedOver`]). Else, or when that fails, it is
-	/// asked to stop ([`Request::Stop`]: its programs end and it saves its
-	/// state), and once its socket closed this executable's daemon starts
-	/// and restores what it saved ([`Restart::Restored`]).
+	/// ([`Restart::HandedOver`]), unless the restart moves it under Tern's
+	/// launch agent (macOS: `Client::moves_to_agent`). Else, or when that
+	/// fails, it is asked to stop ([`Request::Stop`]: its programs end and
+	/// it saves its state), and once its socket closed this executable's
+	/// daemon starts ([`start_daemon`]: the launch agent's where it can)
+	/// and restores what it saved ([`Restart::Restored`]). The window keeps
+	/// its key ([`Attach::Restore`]).
 	///
 	/// # Errors
 	/// When the executable or the socket's directory is unknown, the old
@@ -1081,10 +1096,16 @@ impl Client {
 	) -> Result<(Self, Welcome, Restart), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-		if upgrades_in_place(version) {
+		#[cfg(target_os = "macos")]
+		let to_agent = self.moves_to_agent();
+		#[cfg(not(target_os = "macos"))]
+		let to_agent = false;
+		if to_agent {
+			tracing::info!("moving the session daemon under its launch agent");
+		} else if upgrades_in_place(version) {
 			match self.upgrade(&exe) {
 				Ok(()) => {
-					let (client, welcome) = Self::await_daemon(&path, window, UPGRADE)?;
+					let (client, welcome) = Self::await_daemon(&path, window, UPGRADE, Attach::Restore)?;
 					return Ok((client, welcome, Restart::HandedOver));
 				},
 				Err(error) => tracing::warn!(error = %error, "session daemon did not upgrade in place"),
@@ -1096,8 +1117,31 @@ impl Client {
 		if !gone_within(&path, STOP) {
 			return Err(String::from("the session daemon did not stop"));
 		}
-		let (client, welcome) = Self::succeed(&exe, &path, window)?;
+		let (client, welcome) = Self::succeed(&exe, &path, window, Attach::Restore)?;
 		Ok((client, welcome, Restart::Restored))
+	}
+
+	/// Whether [`Client::restart_local`] moves this client's daemon, on this
+	/// machine's socket, under Tern's launch agent: a Tern spawned it
+	/// itself (an older build, or the agent was off then), and now the agent
+	/// serves that socket as this executable ([`agent_serves`]) and may run.
+	/// An upgrade in place would keep that process, which makes the app
+	/// that started it, and the programs it started, stay "Running in
+	/// Background" in the Dock after the app quits; it stops instead, and
+	/// the agent's daemon restores what it saved. False when the daemon's
+	/// process is unknown.
+	///
+	/// Blocks briefly: it asks launchd ([`stencil_platform::agent_process`]).
+	#[cfg(target_os = "macos")]
+	pub fn moves_to_agent(&self) -> bool {
+		let Some(&pid) = self.shared.daemon_pid.get() else {
+			return false;
+		};
+		let (Some(socket), Ok(exe)) = (super::socket_path(), std::env::current_exe()) else {
+			return false;
+		};
+		agent_serves(&exe, &socket)
+			&& stencil_platform::agent_process(&super::AGENT).is_ok_and(|running| running != Some(pid))
 	}
 
 	/// Has the daemon become `exe` in place ([`Request::Upgrade`]; this
@@ -1117,14 +1161,20 @@ impl Client {
 	}
 
 	/// Starts `exe`'s daemon on `socket`, whose old daemon is gone, and
-	/// attaches to it as a window of key `window`.
+	/// attaches to it as a window of key `window`, taking it as `attach`
+	/// says.
 	///
 	/// # Errors
 	/// When the daemon cannot start or never answers.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn succeed(exe: &Path, socket: &Path, window: &str) -> Result<(Self, Welcome), String> {
+	fn succeed(
+		exe: &Path,
+		socket: &Path,
+		window: &str,
+		attach: Attach,
+	) -> Result<(Self, Welcome), String> {
 		start_daemon(exe, socket).map_err(|e| format!("could not start the daemon: {e}"))?;
-		Self::await_daemon(socket, window, STARTUP)
+		Self::await_daemon(socket, window, STARTUP, attach)
 	}
 
 	/// [`Client::replace`] with this executable and this machine's socket
@@ -1134,14 +1184,18 @@ impl Client {
 	/// As [`Client::replace`], and when the executable or the socket's
 	/// directory is unknown.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn replace_local(stale: &Stale, window: &str) -> Result<(Self, Welcome), String> {
+	pub fn replace_local(
+		stale: &Stale,
+		window: &str,
+		attach: Attach,
+	) -> Result<(Self, Welcome), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-		Self::replace(&exe, &path, stale, window)
+		Self::replace(&exe, &path, stale, window, attach)
 	}
 
 	/// Connects window key `window` to a daemon just started on `socket`,
-	/// giving it `within` to answer.
+	/// giving it `within` to answer, taking the key as `attach` says.
 	///
 	/// # Errors
 	/// When it never answers.
@@ -1150,10 +1204,11 @@ impl Client {
 		socket: &Path,
 		window: &str,
 		within: Duration,
+		attach: Attach,
 	) -> Result<(Self, Welcome), String> {
 		let deadline = Instant::now() + within;
 		loop {
-			match Self::connect_as(socket, ClientKind::Window, window) {
+			match Self::connect_window(socket, window, attach) {
 				Ok(attached) => return Ok(attached),
 				Err(error) if Instant::now() >= deadline => return Err(error.to_string()),
 				Err(_) => thread::sleep(Duration::from_millis(5)),
@@ -1256,6 +1311,10 @@ impl Client {
 		};
 		let shared = Arc::new(Shared::new(Box::new(Socket(Mutex::new(stream.try_clone()?)))));
 		shared.welcomed(conn);
+		#[cfg(target_os = "macos")]
+		if let Some(pid) = peer {
+			let _ = shared.daemon_pid.set(pid);
+		}
 		#[cfg(not(target_os = "ios"))]
 		shared.git_level(version);
 		tracing::debug!(id = conn, kind = ?kind, "daemon connection welcomed");
@@ -2412,6 +2471,28 @@ mod tests {
 	};
 
 	use super::*;
+
+	/// Two launches that each found no daemon and started one open windows
+	/// of their own once it listens, not one window twice.
+	#[test]
+	fn launches_racing_the_daemons_start_open_windows_of_their_own() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = super::super::private_socket(dir.path());
+		let launches = [(); 2].map(|()| {
+			let socket = socket.clone();
+			thread::spawn(move || {
+				Client::await_daemon(&socket, "", Duration::from_secs(10), Attach::Fresh)
+			})
+		});
+		thread::spawn(move || super::super::serve(&socket));
+		let attached: Vec<(Client, Welcome)> = launches
+			.into_iter()
+			.map(|launch| launch.join().expect("launch").expect("attached"))
+			.collect();
+		let mut keys: Vec<Option<&str>> = attached.iter().map(|(_, w)| w.window.as_deref()).collect();
+		keys.sort_unstable();
+		assert_eq!(keys, [Some(""), Some("2")]);
+	}
 
 	/// Keeps what is sent.
 	struct Recorder(Arc<Mutex<Vec<Request>>>);

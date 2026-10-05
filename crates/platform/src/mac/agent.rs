@@ -9,13 +9,18 @@ use std::{
 	process::{Command, Stdio},
 };
 
+use objc2::rc::Retained;
 use objc2_foundation::{NSBundle, NSString};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use crate::{Agent, AgentError};
 
-/// See [`crate::start_agent`].
-pub fn start(agent: &Agent) -> Result<(), AgentError> {
+/// `agent`'s launchd label and its `SMAppService` in the main bundle.
+///
+/// # Errors
+/// [`AgentError::Unavailable`] when the process runs from no bundle, or
+/// from one that does not carry the agent.
+fn service(agent: &Agent) -> Result<(String, Retained<SMAppService>), AgentError> {
 	let bundle = NSBundle::mainBundle();
 	let Some(id) = bundle.bundleIdentifier() else {
 		return Err(AgentError::Unavailable);
@@ -32,6 +37,24 @@ pub fn start(agent: &Agent) -> Result<(), AgentError> {
 	}
 	// SAFETY: a class method taking the plist's file name in the main bundle.
 	let service = unsafe { SMAppService::agentServiceWithPlistName(&NSString::from_str(&plist)) };
+	Ok((label, service))
+}
+
+/// See [`crate::agent_process`].
+pub fn process(agent: &Agent) -> Result<Option<u32>, AgentError> {
+	let (label, service) = service(agent)?;
+	// SAFETY: a property read on a live service.
+	match unsafe { service.status() } {
+		SMAppServiceStatus::Enabled => Ok(running_pid(&label)),
+		SMAppServiceStatus::RequiresApproval => Err(AgentError::Disabled),
+		// Not registered yet: [`start`] registers it.
+		_ => Ok(None),
+	}
+}
+
+/// See [`crate::start_agent`].
+pub fn start(agent: &Agent) -> Result<(), AgentError> {
+	let (label, service) = service(agent)?;
 	// An agent never registered reads as not found too (macOS 27), not only
 	// as not registered; the bundle carries it, so either way it registers.
 	// SAFETY: a property read on a live service.
@@ -62,6 +85,34 @@ pub fn start(agent: &Agent) -> Result<(), AgentError> {
 	}
 }
 
+/// The process launchd runs for job `label` of this user's login session;
+/// `None` when it runs none, or `launchctl` does not say.
+fn running_pid(label: &str) -> Option<u32> {
+	// SAFETY: getuid has no preconditions.
+	let uid = unsafe { libc::getuid() };
+	let output = Command::new("/bin/launchctl")
+		.arg("print")
+		.arg(format!("gui/{uid}/{label}"))
+		.stdin(Stdio::null())
+		.stderr(Stdio::null())
+		.output()
+		.inspect_err(|error| tracing::debug!(label, error = %error, "cannot run launchctl"))
+		.ok()?;
+	if !output.status.success() {
+		return None;
+	}
+	job_pid(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The `pid = N` line of a `launchctl print` job description: present while
+/// the job runs.
+fn job_pid(description: &str) -> Option<u32> {
+	description
+		.lines()
+		.find_map(|line| line.trim().strip_prefix("pid = "))
+		.and_then(|pid| pid.trim().parse().ok())
+}
+
 /// Has launchd start job `label` of this user's login session, unless it
 /// runs already.
 fn kickstart(label: &str) -> Result<(), AgentError> {
@@ -81,4 +132,22 @@ fn kickstart(label: &str) -> Result<(), AgentError> {
 		"launchctl kickstart {label}: {}",
 		String::from_utf8_lossy(&output.stderr).trim()
 	)))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::job_pid;
+
+	#[test]
+	fn a_running_jobs_pid_is_read_and_a_stopped_one_has_none() {
+		let running = "gui/501/so.stencil.tern.daemon = {\n\tactive count = 1\n\tpath = \
+		               /Applications/Tern.app/Contents/Library/LaunchAgents/so.stencil.tern.daemon.\
+		               plist\n\tstate = running\n\n\tprogram = \
+		               /Applications/Tern.app/Contents/MacOS/tern\n\tpid = 4242\n\timmediate reason \
+		               = speculative\n}\n";
+		assert_eq!(job_pid(running), Some(4242));
+		let stopped = "gui/501/so.stencil.tern.daemon = {\n\tactive count = 0\n\tstate = not \
+		               running\n\tlast exit code = 0\n}\n";
+		assert_eq!(job_pid(stopped), None);
+	}
 }

@@ -49,7 +49,9 @@
 //! have started it twice, the second to boot finds the first's claim and
 //! exits ([`superseded`]). The Tern it starts opens once the one that quit
 //! has exited ([`await_predecessor`]), as a launch from the Dock after a
-//! quit would.
+//! quit would, and shows the windows that quit: their keys come along
+//! ([`restored_windows`]), and it takes them as they are at the session
+//! daemon, whether or not the daemon has seen the old windows leave.
 
 use std::{
 	fmt::Write as _,
@@ -83,6 +85,11 @@ const RESTARTED_ENV: &str = "TERN_RESTARTED_TO_UPDATE";
 /// quit to start it, for [`superseded`].
 const RESTART_FROM_ENV: &str = "TERN_RESTARTED_FROM";
 
+/// Set on the Tern [`relaunch`] starts: the window keys of the windows that
+/// quit to start it, the first window's first, comma-separated (keys are
+/// numbers, the first window's empty), for [`restored_windows`].
+const RESTART_WINDOWS_ENV: &str = "TERN_RESTARTED_WINDOWS";
+
 /// Restart to Update started this process and nothing took that yet
 /// ([`restarted`]).
 static RESTARTED: AtomicBool = AtomicBool::new(false);
@@ -90,6 +97,10 @@ static RESTARTED: AtomicBool = AtomicBool::new(false);
 /// The window that restarted into this process: its process id, or none
 /// for a Tern an older build started (which names no one).
 static RESTARTED_FROM: OnceLock<Option<u32>> = OnceLock::new();
+
+/// The window keys of the windows that restarted into this process
+/// ([`RESTART_WINDOWS_ENV`]); unset for a Tern an older build started.
+static RESTARTED_WINDOWS: OnceLock<Vec<String>> = OnceLock::new();
 
 /// This process has started Tern again ([`relaunch`]).
 static RELAUNCHED: AtomicBool = AtomicBool::new(false);
@@ -1298,10 +1309,11 @@ pub enum Relaunch {
 
 /// Starts Tern again, detached from this process (which then quits).
 ///
-/// Once this process has exited ([`await_predecessor`]), its window
-/// attaches to the session daemon and shows what it keeps. A
-/// packaged Tern starts from where it is installed (the path an update
-/// takes), a development build from its own executable.
+/// Once this process has exited ([`await_predecessor`]), its windows
+/// attach to the session daemon as `windows` (this process's window keys,
+/// the first window's first: [`restored_windows`]) and show what it keeps
+/// for them. A packaged Tern starts from where it is installed (the path
+/// an update takes), a development build from its own executable.
 ///
 /// A process starts Tern again once, however often it is asked: a window
 /// that quits is replaced by one window. The new Tern is the only one that
@@ -1311,7 +1323,7 @@ pub enum Relaunch {
 /// # Errors
 /// An update relaunch of a Tern that doesn't update itself, or the process
 /// could not start.
-pub fn relaunch(why: Relaunch) -> Result<(), String> {
+pub fn relaunch(why: Relaunch, windows: &[String]) -> Result<(), String> {
 	if RELAUNCHED.load(Ordering::Relaxed) {
 		return Ok(());
 	}
@@ -1325,6 +1337,9 @@ pub fn relaunch(why: Relaunch) -> Result<(), String> {
 	let mut command = Command::new(exe);
 	if why == Relaunch::Update {
 		command.env(RESTARTED_ENV, "1");
+	}
+	if !windows.is_empty() {
+		command.env(RESTART_WINDOWS_ENV, windows.join(","));
 	}
 	// Home, where launchers start Tern: on Linux any other directory is a
 	// file manager's folder, which would get a tab beside the sessions the
@@ -1350,13 +1365,17 @@ pub fn relaunch(why: Relaunch) -> Result<(), String> {
 /// Remembers whether, and from which window, a restart started this
 /// process.
 ///
-/// Takes [`RESTARTED_ENV`] and [`RESTART_FROM_ENV`] out of its environment,
-/// so the daemon, windows and shells it starts don't inherit them. `main`
-/// calls it first, before any other thread runs.
+/// Takes [`RESTARTED_ENV`], [`RESTART_FROM_ENV`] and
+/// [`RESTART_WINDOWS_ENV`] out of its environment, so the daemon, windows
+/// and shells it starts don't inherit them. `main` calls it first, before
+/// any other thread runs.
 pub fn take_restart_marker() {
 	let from = std::env::var(RESTART_FROM_ENV)
 		.ok()
 		.and_then(|pid| pid.parse::<u32>().ok());
+	if let Ok(windows) = std::env::var(RESTART_WINDOWS_ENV) {
+		let _ = RESTARTED_WINDOWS.set(windows.split(',').map(str::to_owned).collect());
+	}
 	let restarted = std::env::var_os(RESTARTED_ENV).is_some();
 	if restarted {
 		RESTARTED.store(true, Ordering::Relaxed);
@@ -1368,7 +1387,19 @@ pub fn take_restart_marker() {
 	unsafe {
 		std::env::remove_var(RESTARTED_ENV);
 		std::env::remove_var(RESTART_FROM_ENV);
+		std::env::remove_var(RESTART_WINDOWS_ENV);
 	}
+}
+
+/// The window keys of the windows whose restart started this process, the
+/// first window's first ([`relaunch`]).
+///
+/// Its windows show them, taking each
+/// as it is at the session daemon
+/// ([`Session::restore_windows`](crate::session::Session::restore_windows)).
+/// `None` for a Tern nobody restarted, or one an older build started.
+pub fn restored_windows() -> Option<Vec<String>> {
+	RESTARTED_WINDOWS.get().cloned()
 }
 
 /// Whether another Tern already took over for the window this process
@@ -1394,16 +1425,17 @@ pub fn superseded() -> bool {
 }
 
 /// Waits, up to [`PREDECESSOR_EXIT`], for the Tern that restarted into this
-/// process to exit, so its windows have left the session daemon before this
-/// one attaches.
+/// process to exit, so it is done with its windows (their unsaved text
+/// journaled, their connections to the session daemon closing) before this
+/// one shows them.
 ///
-/// That Tern starts this one as it quits, while its windows still show
-/// their keys in the daemon: a launch asking for a key another window shows
-/// gets a key of its own, so this window would open an empty session, and
-/// the sessions it was meant to show would come back beside it as an extra
-/// window at the next launch. A Tern nobody restarted, or one an older
-/// build started (which names no process), opens at once; one whose
-/// predecessor outlives the wait opens anyway.
+/// The key each window takes does not hang on it: that Tern names its
+/// windows' keys ([`restored_windows`]), which this one's windows take as
+/// they are even while the daemon has yet to see the old connections end
+/// (a launch asking afresh for a key another window shows would get a key
+/// of its own). A Tern nobody restarted, or one an older build started
+/// (which names no process), opens at once; one whose predecessor outlives
+/// the wait opens anyway.
 pub fn await_predecessor() {
 	let Some(&Some(pid)) = RESTARTED_FROM.get() else {
 		return;

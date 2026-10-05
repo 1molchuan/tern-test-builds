@@ -21,8 +21,6 @@
 //! }
 //! ```
 
-use std::fmt;
-
 /// A helper process the system runs for the app from its bundle.
 ///
 /// The app's executable with [`Agent::args`], as launch agent
@@ -51,29 +49,20 @@ impl Agent {
 }
 
 /// Why [`start_agent`] did not start an agent.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AgentError {
 	/// The system has no agents, or this process runs from no bundle that
 	/// carries this one (a development build, an older bundle).
+	#[error("no launch agent in this app's bundle")]
 	Unavailable,
 	/// The user turned the app's background items off (System Settings ›
 	/// General › Login Items & Extensions).
+	#[error("the app's background items are turned off in Login Items")]
 	Disabled,
 	/// The system refused to register or start it; its message.
+	#[error("{0}")]
 	Failed(String),
 }
-
-impl fmt::Display for AgentError {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Unavailable => f.write_str("no launch agent in this app's bundle"),
-			Self::Disabled => f.write_str("the app's background items are turned off in Login Items"),
-			Self::Failed(message) => f.write_str(message),
-		}
-	}
-}
-
-impl std::error::Error for AgentError {}
 
 /// Has the system start the app's `agent`, registering it the first time.
 ///
@@ -94,6 +83,33 @@ pub fn start_agent(agent: &Agent) -> Result<(), AgentError> {
 	#[cfg(target_os = "macos")]
 	{
 		crate::mac::agent::start(agent)
+	}
+	#[cfg(not(target_os = "macos"))]
+	{
+		let _ = agent;
+		Err(AgentError::Unavailable)
+	}
+}
+
+/// The process the system runs for the app's `agent` now: `None` when it
+/// runs none (or was never registered, which [`start_agent`] does). Tells a
+/// helper the system runs from one the app started itself.
+///
+/// Blocks briefly: on macOS it asks `SMAppService`, then runs
+/// `launchctl print`.
+///
+/// # Errors
+/// As [`start_agent`]: [`AgentError::Unavailable`] off macOS and outside a
+/// bundle carrying the agent, [`AgentError::Disabled`] when the user turned
+/// it off.
+#[cfg_attr(
+	not(target_os = "macos"),
+	expect(clippy::missing_const_for_fn, reason = "the macOS body asks the system")
+)]
+pub fn agent_process(agent: &Agent) -> Result<Option<u32>, AgentError> {
+	#[cfg(target_os = "macos")]
+	{
+		crate::mac::agent::process(agent)
 	}
 	#[cfg(not(target_os = "macos"))]
 	{

@@ -143,6 +143,12 @@ pub fn is_open_key(key: &str) -> bool {
 	REGISTRY.with_borrow(|r| r.open_keys.values().any(|open| open == key))
 }
 
+/// The window keys of the process's open windows, in the order they opened
+/// (a restart's replacement shows them: [`crate::update::relaunch`]).
+pub fn open_keys() -> Vec<String> {
+	REGISTRY.with_borrow(|r| r.open_keys.values().cloned().collect())
+}
+
 /// Whether closing window `app` now ends its sessions: another of the
 /// process's windows stays open and no quit is under way. Closing the last
 /// window quits the app, which keeps them for the next launch.

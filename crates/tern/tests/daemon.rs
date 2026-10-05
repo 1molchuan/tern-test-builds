@@ -1416,7 +1416,7 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	assert_eq!(stale.pid, Some(stand_in.0.id()), "the socket's peer is the stand-in");
 
 	let (client, welcome) =
-		Client::replace(Path::new(env!("CARGO_BIN_EXE_tern")), &socket, &stale, "")
+		Client::replace(Path::new(env!("CARGO_BIN_EXE_tern")), &socket, &stale, "", Attach::Fresh)
 			.expect("replaced");
 	let status = stand_in.0.wait().expect("the stand-in's status");
 	assert_eq!(status.signal(), Some(libc::SIGTERM), "stopped politely: {status:?}");
@@ -1470,8 +1470,9 @@ fn replacer_in_a_stale_pane() {
 		},
 		Ok(_) => panic!("the stand-in welcomed a window"),
 	});
-	let (client, _) = Client::replace(Path::new(env!("CARGO_BIN_EXE_tern")), &socket, &stale, "")
-		.expect("replaced");
+	let (client, _) =
+		Client::replace(Path::new(env!("CARGO_BIN_EXE_tern")), &socket, &stale, "", Attach::Fresh)
+			.expect("replaced");
 	// Long enough for the hang-up to arrive.
 	thread::sleep(Duration::from_secs(2));
 	client.detach();

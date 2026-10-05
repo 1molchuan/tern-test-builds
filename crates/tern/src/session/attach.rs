@@ -29,10 +29,12 @@
 //! changed are counted ([`Session::peer_changes`]) for the tab bar to flash.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::{cmp::Ordering, time::Duration};
+use std::{cmp::Ordering, sync::Arc, time::Duration};
 use std::{collections::HashMap, thread};
 
 use kanal::Receiver;
+#[cfg(not(target_arch = "wasm32"))]
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
 #[cfg(not(target_arch = "wasm32"))]
@@ -78,7 +80,7 @@ const REDIAL_MOST: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub(super) struct Attached {
 	/// A worker redialling this machine's daemon, which went away.
-	redial:   Option<Receiver<(Client, Welcome)>>,
+	redial:   Option<Redial>,
 	/// The window's content size in points, as the structure keeps it.
 	size:     Option<(u32, u32)>,
 	/// The size the saved structure opens the window at, until the view
@@ -95,6 +97,25 @@ pub(super) struct Attached {
 	/// The window closed for good ([`Session::close_window`]): it publishes
 	/// nothing more.
 	closed:   bool,
+	/// The window takes its key as it is at launch ([`Attach::Restore`]):
+	/// a restart's replacement showing its predecessor's window
+	/// ([`Session::restore_windows`]), not a launch opening afresh.
+	#[cfg(not(target_arch = "wasm32"))]
+	restore:  bool,
+}
+
+/// A worker redialling this machine's daemon, which went away, and the
+/// window's side of it.
+pub(super) struct Redial {
+	/// The connection it reached and the welcome, once it did.
+	rx:     Receiver<(Client, Welcome)>,
+	/// Set as the window closes for good meanwhile
+	/// ([`Session::close_window`]): the worker then closes it at the daemon
+	/// it reaches instead of handing the connection over. The worker holds
+	/// it while it hands one over, so a connection it reached is either on
+	/// `rx` before the window looks or closed by the worker.
+	#[cfg(not(target_arch = "wasm32"))]
+	closed: Arc<Mutex<bool>>,
 }
 
 /// Who else is attached to one host's daemon.
@@ -287,8 +308,9 @@ impl Session {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
 		self.restore.get_or_insert_with(Restore::default);
 		// A launch while another window shows this key opens a window of
-		// its own, as New Window does.
-		match Client::connect_running(&self.window_key, Attach::Fresh) {
+		// its own, as New Window does; a restart's replacement takes its
+		// predecessor's.
+		match Client::connect_running(&self.window_key, self.boot_attach()) {
 			Ok((client, welcome)) => self.attach(client, welcome),
 			// An older daemon that hung up is offered for replacement, given
 			// a process to replace.
@@ -390,7 +412,7 @@ impl Session {
 		if !std::mem::take(&mut self.daemon_starting) {
 			return;
 		}
-		match Client::connect_launched(&self.window_key) {
+		match Client::connect_launched(&self.window_key, self.boot_attach()) {
 			Ok((client, welcome)) => self.attach(client, welcome),
 			Err(error) => self.no_daemon(&error),
 		}
@@ -406,12 +428,12 @@ impl Session {
 		if self.stale_daemon.take().is_none() {
 			return;
 		}
-		let window = self.window_key.as_str();
-		let attached = match Client::connect_running(window, Attach::Fresh) {
+		let (window, attach) = (self.window_key.as_str(), self.boot_attach());
+		let attached = match Client::connect_running(window, attach) {
 			Ok(attached) => Ok(attached),
-			Err(ConnectError::Stale(stale)) => Client::replace_local(&stale, window),
+			Err(ConnectError::Stale(stale)) => Client::replace_local(&stale, window, attach),
 			Err(ConnectError::Failed(_)) => {
-				Client::launch().and_then(|()| Client::connect_launched(window))
+				Client::launch().and_then(|()| Client::connect_launched(window, attach))
 			},
 		};
 		match attached {
@@ -438,11 +460,29 @@ impl Session {
 		older && self.host(LOCAL).is_some_and(|h| h.client.is_some())
 	}
 
-	/// Whether restarting this machine's attached daemon keeps its programs
-	/// running ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)).
+	/// Whether restarting this machine's attached daemon
+	/// ([`Session::restart_daemon`]) keeps its programs running: it upgrades
+	/// in place ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)),
+	/// and on macOS the restart does not move it under Tern's launch agent
+	/// (`Client::moves_to_agent`, which asks launchd).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub const fn daemon_upgrades_in_place(&self) -> bool {
-		crate::daemon::client::upgrades_in_place(self.daemon_version)
+	#[cfg_attr(
+		not(target_os = "macos"),
+		expect(clippy::missing_const_for_fn, reason = "macOS asks launchd")
+	)]
+	pub fn daemon_restart_keeps_programs(&self) -> bool {
+		if !crate::daemon::client::upgrades_in_place(self.daemon_version) {
+			return false;
+		}
+		#[cfg(target_os = "macos")]
+		if self
+			.host(LOCAL)
+			.and_then(|h| h.client.as_ref())
+			.is_some_and(Client::moves_to_agent)
+		{
+			return false;
+		}
+		true
 	}
 
 	/// Restarts this machine's attached daemon as this build's
@@ -584,12 +624,17 @@ impl Session {
 				.ok()
 		});
 		// The other windows to open again come with the first window's
-		// structure, or alone when it kept none.
+		// structure, or alone when it kept none, beside those a restart's
+		// replacement restores ([`Session::restore_windows`]).
 		if host == LOCAL
 			&& !rejoin
 			&& let Some(structure) = &mut saved
 		{
-			self.attached.reopen = std::mem::take(&mut structure.windows);
+			for key in std::mem::take(&mut structure.windows) {
+				if key != self.window_key && !self.attached.reopen.contains(&key) {
+					self.attached.reopen.push(key);
+				}
+			}
 		}
 		let saved = saved.filter(|s| !s.spaces.is_empty());
 		let mode = match show {
@@ -691,9 +736,46 @@ impl Session {
 		&self.window_key
 	}
 
+	/// Makes this the first window of a Tern a restart started, before
+	/// [`Session::attach_daemon`]: it shows the restarting Tern's windows,
+	/// whose keys are `keys` (the first window's first). It takes the
+	/// first key as it is ([`Attach::Restore`]), even while the restarting
+	/// Tern's connection still shows it at this machine's daemon, and the
+	/// others open beside it ([`Session::take_reopen`]). Without keys (a
+	/// restart by an older build, which names none) the window opens as a
+	/// launch does.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn restore_windows(&mut self, mut keys: Vec<String>) {
+		// The first window's key first: that window carries the gate and
+		// the updater.
+		if let Some(at) = keys.iter().position(String::is_empty) {
+			keys[..=at].rotate_right(1);
+		}
+		let mut keys = keys.into_iter();
+		let Some(first) = keys.next() else {
+			return;
+		};
+		self.window_key = first;
+		self.attached.restore = true;
+		self.attached.reopen = keys.filter(|k| *k != self.window_key).collect();
+	}
+
+	/// How this window takes its key as it attaches at launch: as it is for
+	/// a restart's replacement ([`Session::restore_windows`]), else afresh
+	/// (another window may show it).
+	#[cfg(not(target_arch = "wasm32"))]
+	const fn boot_attach(&self) -> Attach {
+		if self.attached.restore {
+			Attach::Restore
+		} else {
+			Attach::Fresh
+		}
+	}
+
 	/// The keys of the other windows whose sessions this machine's daemon
 	/// keeps but no window shows, as the first window learned them at
-	/// launch: once, for the view to open each.
+	/// launch, and those of the windows a restart restores
+	/// ([`Session::restore_windows`]): once, for the view to open each.
 	pub fn take_reopen(&mut self) -> Vec<String> {
 		std::mem::take(&mut self.attached.reopen)
 	}
@@ -704,11 +786,26 @@ impl Session {
 	/// hears it, then the window's connection there ends (its reader would
 	/// hold it open until the process exits, the window still listed as
 	/// attached); a remote host, which may be out of reach now, through a
-	/// worker that outlives the window ([`Session::close_remote`]). The
-	/// window publishes nothing more.
+	/// worker that outlives the window ([`Session::close_remote`]). While
+	/// this machine's daemon is being redialled, the redial's worker says
+	/// it there once it reaches one ([`Redial::closed`]). The window
+	/// publishes nothing more.
 	pub fn close_window(&mut self) {
 		#[cfg(not(target_arch = "wasm32"))]
 		let key = self.window_key.clone();
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(redial) = self.attached.redial.take() {
+			*redial.closed.lock() = true;
+			// Reached before the close: the window says it itself.
+			if let Ok(Some((client, _))) = redial.rx.try_recv() {
+				client.close_window();
+				client.detach();
+			}
+		}
+		#[cfg(target_arch = "wasm32")]
+		{
+			self.attached.redial = None;
+		}
 		for host in &mut self.hosts {
 			#[cfg(not(target_arch = "wasm32"))]
 			if let Some(spec) = host.spec.clone() {
@@ -1242,7 +1339,7 @@ impl Session {
 		if local {
 			// A browser tab always attaches as the first window.
 			#[cfg(target_arch = "wasm32")]
-			let redial = redial(self.wake.clone());
+			let redial = Redial { rx: redial(self.wake.clone()) };
 			#[cfg(not(target_arch = "wasm32"))]
 			let redial = redial(self.wake.clone(), self.window_key.clone());
 			self.attached.redial = Some(redial);
@@ -1296,10 +1393,10 @@ impl Session {
 	/// its structure and screens (restored ones after a crash) replace what
 	/// the lost daemon ran, in place; true when it did.
 	fn poll_redial(&mut self) -> bool {
-		let Some(rx) = &self.attached.redial else {
+		let Some(redial) = &self.attached.redial else {
 			return false;
 		};
-		let Ok(Some((client, welcome))) = rx.try_recv() else {
+		let Ok(Some((client, welcome))) = redial.rx.try_recv() else {
 			return false;
 		};
 		self.attached.redial = None;
@@ -1618,29 +1715,62 @@ fn seed(pane: &mut Pane) {
 /// Redials this machine's daemon on a worker, from [`REDIAL_FIRST`] apart
 /// doubling to [`REDIAL_MOST`], until one answers; after the first miss it
 /// starts one (which restores the state the lost one saved). The client
-/// (window key `window`) and welcome arrive on the receiver, with `wake`.
+/// (window key `window`, taken as it is) and welcome arrive on the
+/// receiver, with `wake`.
 #[cfg(not(target_arch = "wasm32"))]
-fn redial(wake: Option<Wake>, window: String) -> Receiver<(Client, Welcome)> {
+fn redial(wake: Option<Wake>, window: String) -> Redial {
+	redial_with(
+		wake,
+		move || Client::connect_running(&window, Attach::Restore),
+		|| {
+			if let Err(error) = Client::launch() {
+				tracing::warn!(error = %error, "cannot relaunch session daemon");
+			}
+		},
+	)
+}
+
+/// [`redial`] through `dial`, starting the daemon with `launch` after the
+/// first miss. A window closed for good meanwhile ([`Redial::closed`])
+/// says so at the daemon reached and leaves it, and the worker ends.
+#[cfg(not(target_arch = "wasm32"))]
+fn redial_with(
+	wake: Option<Wake>,
+	mut dial: impl FnMut() -> Result<(Client, Welcome), ConnectError> + Send + 'static,
+	launch: impl FnOnce() + Send + 'static,
+) -> Redial {
 	let (tx, rx) = kanal::unbounded();
+	let closed = Arc::new(Mutex::new(false));
+	let closing = Arc::clone(&closed);
 	let spawned = thread::Builder::new()
 		.name(String::from("tern-daemon-redial"))
 		.spawn(move || {
 			let mut delay = REDIAL_FIRST;
-			let mut launched = false;
+			let mut launch = Some(launch);
 			loop {
 				thread::sleep(delay);
 				let span = tracing::debug_span!("daemon_redial_handshake").entered();
-				let result = Client::connect_running(&window, Attach::Restore);
+				let result = dial();
 				drop(span);
 				match result {
-					Ok(attached) => {
-						let mut unsent = Some(attached);
+					Ok((client, welcome)) => {
+						let window_closed = closing.lock();
+						if *window_closed {
+							tracing::info!("window closed for good while its daemon was away");
+							client.close_window();
+							client.detach();
+							return;
+						}
+						let mut unsent = Some((client, welcome));
 						match tx.try_send_option(&mut unsent) {
 							Ok(_) => {
+								drop(window_closed);
 								if let Some(wake) = wake {
 									wake();
 								}
 							},
+							// The window is gone (it quit, keeping its
+							// sessions).
 							Err(_) => {
 								if let Some((client, _)) = unsent {
 									client.detach();
@@ -1649,13 +1779,11 @@ fn redial(wake: Option<Wake>, window: String) -> Receiver<(Client, Welcome)> {
 						}
 						return;
 					},
-					Err(_) if !launched => {
-						launched = true;
-						if let Err(error) = Client::launch() {
-							tracing::warn!(error = %error, "cannot relaunch session daemon");
+					Err(_) => {
+						if let Some(launch) = launch.take() {
+							launch();
 						}
 					},
-					Err(_) => {},
 				}
 				tracing::debug!(elapsed = ?delay, "daemon reconnect retry scheduled");
 				delay = (delay * 2).min(REDIAL_MOST);
@@ -1664,7 +1792,7 @@ fn redial(wake: Option<Wake>, window: String) -> Receiver<(Client, Welcome)> {
 	if let Err(error) = spawned {
 		tracing::warn!(error = %error, "cannot start daemon reconnect worker");
 	}
-	rx
+	Redial { rx, closed }
 }
 
 #[cfg(test)]
@@ -1932,6 +2060,136 @@ mod tests {
 			assert!(Instant::now() < deadline, "the closed window is still attached");
 			thread::sleep(Duration::from_millis(10));
 		}
+	}
+
+	/// A window closed for good while this machine's daemon is being
+	/// redialled (between its loss and the redial's answer) is closed there
+	/// once the redial reaches it, so no launch reopens its sessions; the
+	/// other window stays.
+	#[test]
+	fn a_window_closed_while_its_daemon_is_redialled_is_closed_there() {
+		use std::time::{Duration, Instant};
+
+		use crate::daemon::wire::ClientKind;
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		let served = socket.clone();
+		thread::spawn(move || crate::daemon::serve(&served));
+		let connect = |kind, key: &str| {
+			let deadline = Instant::now() + Duration::from_secs(5);
+			loop {
+				match Client::connect_as(&socket, kind, key) {
+					Ok(attached) => break attached,
+					Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+				}
+				thread::sleep(Duration::from_millis(5));
+			}
+		};
+		let eventually = |what: &str, done: &dyn Fn() -> bool| {
+			let deadline = Instant::now() + Duration::from_secs(5);
+			while !done() {
+				assert!(Instant::now() < deadline, "{what}");
+				thread::sleep(Duration::from_millis(10));
+			}
+		};
+		let (other, _) = connect(ClientKind::Window, "");
+		let (client, welcome) = connect(ClientKind::Window, "2");
+		let lost_conn = client.conn_id();
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			..crate::settings::Settings::default()
+		};
+		let mut s = Session::new(settings, dir.path().to_path_buf(), true);
+		s.set_window_key(String::from("2"));
+		s.attach(client, welcome);
+		s.publish();
+		let (script, _) = connect(ClientKind::Cli, "");
+		let attached = |conn: u64| {
+			let inspect = script.inspect().expect("inspect");
+			inspect.clients.iter().any(|c| c.conn == conn)
+		};
+		// What the daemon keeps for window 2: a launch would reopen it.
+		let kept = || {
+			let (probe, welcome) = connect(ClientKind::Cli, "2");
+			probe.detach();
+			welcome.layout.is_some()
+		};
+		eventually("window 2's structure kept", &kept);
+		// The daemon went away: the window redials it.
+		let lost = s
+			.host_mut(LOCAL)
+			.and_then(|h| h.client.take())
+			.expect("attached");
+		lost.detach();
+		eventually("the lost connection gone", &|| !attached(lost_conn));
+		let dial = socket.clone();
+		s.attached.redial = Some(redial_with(
+			None,
+			move || Client::connect_window(&dial, "2", Attach::Restore).map_err(ConnectError::from),
+			|| {},
+		));
+		s.close_window();
+		eventually("window 2 closed for good", &|| !kept());
+		assert!(attached(other.conn_id()), "the other window stays");
+	}
+
+	/// A restart's replacement shows the windows that quit, the first
+	/// window's first, taking each key as it is: while the Tern that quit
+	/// still shows it at the daemon (its leaving not seen yet), the
+	/// replacement gets that window's sessions, where a launch would get a
+	/// window of its own.
+	#[test]
+	fn a_restart_takes_the_windows_that_quit_even_before_they_left() {
+		use std::time::{Duration, Instant};
+
+		use crate::daemon::wire::ClientKind;
+
+		let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let launch = new();
+		assert_eq!(launch.boot_attach(), Attach::Fresh, "a launch opens afresh");
+		let mut s = new();
+		s.restore_windows(vec![String::from("2"), String::new(), String::from("4")]);
+		assert_eq!(s.window_key(), "", "the first window's key first");
+		assert_eq!(s.boot_attach(), Attach::Restore);
+		assert_eq!(s.take_reopen(), ["2", "4"]);
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		let served = socket.clone();
+		thread::spawn(move || crate::daemon::serve(&served));
+		let deadline = Instant::now() + Duration::from_secs(5);
+		let (quitting, welcome) = loop {
+			match Client::connect_window(&socket, "2", Attach::Fresh) {
+				Ok(attached) => break attached,
+				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+			}
+			thread::sleep(Duration::from_millis(5));
+		};
+		let id = welcome.ids + 1;
+		quitting.publish(format!(r#"{{"panes":[{{"id":{id}}}]}}"#));
+		let kept = || {
+			let (probe, welcome) = Client::connect_as(&socket, ClientKind::Cli, "2").expect("probe");
+			probe.detach();
+			welcome.layout.is_some()
+		};
+		while !kept() {
+			assert!(Instant::now() < deadline, "window 2's structure kept");
+			thread::sleep(Duration::from_millis(10));
+		}
+		// The Tern that quit still shows window 2.
+		let (_, fresh) =
+			Client::connect_window(&socket, "2", launch.boot_attach()).expect("a launch attaches");
+		assert_ne!(fresh.window.as_deref(), Some("2"), "a launch opens a window of its own");
+		let mut s = new();
+		s.restore_windows(vec![String::from("2")]);
+		let (client, welcome) =
+			Client::connect_window(&socket, s.window_key(), s.boot_attach()).expect("attaches");
+		assert_eq!(welcome.window.as_deref(), Some("2"));
+		assert!(welcome.layout.is_some(), "with the sessions it kept");
+		s.attach(client, welcome);
+		assert_eq!(s.window_key(), "2");
+		drop(quitting);
 	}
 
 	#[test]

@@ -8,9 +8,11 @@
 //! detached when nothing answers ([`client::Client::launch`]); on macOS
 //! launchd does, as Tern's launch agent ([`AGENT`]), when Tern runs from its
 //! bundle: a process a window spawned would keep Tern in the Dock as
-//! "Running in Background" once Tern quit. It exits once no window is
-//! attached and no program is left running, and works from the home
-//! directory however it started.
+//! "Running in Background" once Tern quit (one a window spawned, by an
+//! older build or while the agent was off, moves under the agent when the
+//! window restarts it: [`client::Client::restart_local`]). It exits once
+//! no window is attached and no program is left running, and works from
+//! the home directory however it started.
 //!
 //! The daemon keeps one authoritative `stencil_term` screen per pane (its
 //! scrollback compressed in memory), parsed on a single loop. Each pane's

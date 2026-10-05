@@ -7427,6 +7427,7 @@ dependencies = [
  "stencil-color",
  "stencil-gfx",
  "stencil-image",
+ "thiserror 2.0.21",
  "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
