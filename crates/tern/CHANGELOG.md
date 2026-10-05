@@ -14,71 +14,61 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- Files now ignore stale events from a replaced daemon link, preventing old messages from affecting the current session
-- Added incremental parsing budget for remote terminals to keep UI responsive
-- **X11 on Linux**: Tern runs on Xorg desktops, not only Wayland; `STENCIL_DISPLAY_SERVER=x11` or `=wayland` picks one
-- **Git blocks on remote hosts** open that host's repository (the host needs this Tern too)
-- **Font settings** (Settings › Appearance): UI and Code fonts, font weight, and real Bold, Italic and Bold Italic faces
-- **Line height** (Settings › Appearance, `"adjust_cell_height"`): whole px (`2`, `-1`) or a percentage (`20%`) added to each terminal row
+- **X11 on Linux**: Tern runs on Xorg as well as Wayland; `STENCIL_DISPLAY_SERVER=x11` or `=wayland` picks one
+- **Swipe between tabs** with three fingers on the trackpad
+- **Font settings** (Settings › Appearance): UI and Code fonts, font weight, real Bold and Italic faces, and line height (`"adjust_cell_height"`)
 - **Arrow pointer** over terminals (Settings › Appearance › Cursor › Pointer)
-- **Turn off sharing your sessions** (Settings › Hosts › Share sessions): `tern remote serve --user` and `tern web serve` refuse to start, while connecting to other machines keeps working; a `tern remote install` service still runs
-- **What's new: release notes** in the palette shows every release's notes
-- **`"desktop_integration": false`** stops Tern writing its `tern` link and desktop entries, as Nix and Guix store builds now never do
-- **Swipe between tabs**: three fingers swiping left or right on the trackpad show the next or previous tab, naming it as you swipe
-- **`tern remote doctor`** tests each layer of a remote connection (name, your SSH keys, UDP 8376, the iroh relay and pkarr, the host key, a real login) and prints one line with its fix for each; on the host, `sudo tern remote doctor --host [--key SHA256:… --user NAME]` checks the access policy, `authorized_keys`, the host key, the service and which process holds UDP 8376
-- **`tern remote install --user`** sets up a per-user service without root: a systemd user unit started by `default.target`, or a launch agent; `--state-dir DIR` (or `TERN_REMOTE_DIR`) keeps the policy and host key where they survive reboots
+- **File paths in omp replies** open the file at their line; ⌘-click on paths in terminal output understands `:start-end` and `#L…` and works on remote hosts
+- **Git blocks on remote hosts** open that host's repository (the host needs this Tern too)
+- **`tern remote doctor`** checks each layer of a remote connection and prints the fix for whatever fails; `--host` checks the host's side
+- **`tern remote install --user`** sets up a per-user service without root (a systemd user unit or a launch agent)
+- **Turn off sharing your sessions** (Settings › Hosts › Share sessions); connecting to other machines keeps working
+- **Release notes** of every version in the palette
+- `"desktop_integration": false` stops Tern writing its `tern` link and desktop entries, as Nix and Guix builds never do
 
 ### Changed
 
-- ⌘W (and ⌥⌘W) with no tab open closes the window, quitting Tern when it is the last
-- Closing one of several windows ends its programs for good; quitting or closing the last window still keeps sessions
-- Running `tern` from a shell opens a window with its own sessions, as New Window does
+- ⌘W with no tab open closes the window; closing one of several windows ends its programs, while quitting keeps sessions
+- `tern` run from a shell opens a window with its own sessions, as New Window does
 - Remote hosts connect directly through router port mapping (NAT-PMP, PCP, UPnP)
+- Remote panes stay responsive under heavy output
 - omp's context line always shows its share and window size faintly
 - The Files pane shortens long names in the middle, keeping extensions
-- Side tab shortcuts show only when they fit beside the title
+- Side tab shortcuts show only when they fit
 - While Carly thinks, her spinner becomes a stop button
 - Three-finger swipes over a git block switch tabs; two-finger swipes still go back and forward
 
 ### Fixed
 
-- **Any shell on Windows**: Git Bash, nu, cmd and WSL start as set instead of failing on PowerShell's flags
-- Restart Tern and Restart to Update reopen your sessions instead of an empty window, which also no longer comes back hidden behind yours at the next launch
-- A window closed for good no longer lingers as attached in the account menu and `tern inspect`
-- On macOS 27, Tern no longer stays in the Dock as "Running in Background" after you quit: the session daemon now runs as Tern's background item (System Settings › General › Login Items & Extensions), which macOS adds on first launch
-- Powerline separators fill their cells seamlessly at any font size
+- Restart Tern and Restart to Update reopen your sessions, in front of your other windows
+- Closing a window saves open files and settings and drops closed notes as quitting does, and no longer lingers as attached in the account menu and `tern inspect`
+- Files ignore stale messages after the session daemon reconnects
+- On macOS 27, Tern no longer lingers in the Dock as "Running in Background" after you quit (the session daemon is now its Login Items background item)
+- On Windows, any shell (Git Bash, nu, cmd, WSL) starts as set, and files and `ls` links from a Linux host open
 - omp's composer: IME text shows at the caret, ⌘Z undoes, ⌘C and ⌘X work with non-Latin input, and End reaches past chips
 - omp: times follow your 12/24-hour clock, /copy's preview follows the selection, toasts stop covering the composer, and long sessions stop stalling typing
 - omp: scrolling up through code previews, or a turn ending while you read back, no longer snaps the transcript toward the end
 - Tab peek and Mission Control show native blocks, not blank panes
+- Powerline separators fill their cells at any font size
+- Shell aliases no longer break the shell integration (a zsh global alias such as `alias -g G=' | rg -i '` did)
 - Aliases such as `gst` open the same native views as their commands
 - Shells load your startup files again after Tern's cache is emptied
 - Agent blocks follow their agent's working directory
-- Git blocks skip a git that can't run, like `/usr/bin/git` awaiting the Xcode license
-- On Windows, files from a Linux host show their content and `ls` links open existing files
+- Git blocks open the repository you are in (tmux panes, symlinked checkouts, an exported `GIT_DIR`), skip a git that can't run, and say why when they fail
 - Wrap Lines no longer freezes Tern on large files
-- macOS elastic overscroll springs back when your fingers lift
+- Elastic overscroll springs back when your fingers lift, and a trackpad swipe no longer sticks halfway
 - A wheel notch scrolls Linux browser blocks a few lines, not a page
 - Screen sharing on niri and other desktops without remote control falls back to view-only
-- Carly no longer thinks forever when a request fails or omp stops answering
-- Carly and git's AI help find omp under `$XDG_DATA_HOME`
+- Carly no longer thinks forever when a request fails, and she and git's AI help find omp under `$XDG_DATA_HOME`
 - `tern web serve` works from installed packages, and `tern` runs in Tern's macOS terminals without a PATH link
 - Check for Updates says why it can't update a Tern in Applications instead of asking to move it
-- The side tab list and the account popover stop naming this machine when every session runs here
+- The side tab list and account popover stop naming this machine when every session runs here
 - Plugin canvases receive `cx.session:event` like clicks
-- Closing a window deletes notes closed within their Undo and writes open files and settings first, as quitting does
-- Links such as `notes.md:3` in Markdown open the file at that line instead of going to the system as a URL
-- `~/…` links in a remote host's files open in that host's home, not this machine's
-- Images, previews and copies from a host whose connection drops fail instead of loading forever
-- A trackpad swipe no longer sticks halfway when what is under your fingers is redrawn
-- **ECDSA keys log in to remote hosts** instead of failing with "signature does not verify"; RSA key files and some P-521 key files sign too, and keys a host can't check (certificates, DSA, RSA under 2048 bits) are skipped with the reason
-- **Refused remote logins say why**: the error names the user, every key offered with its fingerprint, the stage the host refused at and what to run on the host; the host logs what each key lacked (an `authorized_keys` entry, an `[[allow]]` rule, a valid signature) and warns at startup when its policy lets nobody in
-- **`tern remote install` no longer refuses every login silently**: `--allow USER` writes an active rule, under `sudo` on a terminal it offers to allow you, and otherwise it prints the exact rule to add
-- **Hosts reached by endpoint id work behind corporate proxies and without pkarr**: the relay and pkarr follow `HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`, clients dial through Stencil's relay at once, failed publishes back off with one warning, and a failed dial says whether the relay, pkarr or the path failed
-- **Shell aliases no longer break Tern's shell integration**: a zsh global alias such as `alias -g G=' | rg -i '` stopped the native prompt with `parse error near '|'`; Tern's zsh and bash scripts now read and run with aliases off and hand yours back unchanged
-- **Git blocks open the repository you are in**: in a pane running tmux they follow the tmux pane's directory, symlinked checkouts open, an exported `GIT_DIR` no longer breaks them, and a failure names the directory and git's reason instead of "Not a git repository"
-- **Holding Backspace on a remote pane no longer erases the prompt** until it reappears a second later: predicted erasing stops where the command line starts
-- **File paths in omp replies open the file**: a path in prose, a code span (`` `crates/x/y.rs:10-20` ``, `src/a.rs#L12`) or a Markdown link shows as a clickable file badge like those on tool calls and opens at its line; ⌘-click on paths in terminal output understands `:start-end` and `#L…` too and works in remote hosts' panes
+- Links such as `notes.md:3` in Markdown open the file at that line
+- Remote logins work with ECDSA, RSA key files and P-521 keys, skip keys a host can't check, and say why when refused
+- `tern remote install` no longer refuses every login silently: `--allow USER` adds a rule, and under `sudo` it offers to allow you
+- Hosts reached by endpoint id work behind proxies (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and without pkarr, and a failed dial says which part failed
+- Remote panes: holding Backspace no longer erases the prompt, `~/…` links open in the host's home, and images fail instead of loading forever when the connection drops
 
 ## 0.4.5
 
