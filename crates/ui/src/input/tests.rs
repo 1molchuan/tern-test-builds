@@ -2334,8 +2334,9 @@ fn swipe_app(claim: bool) -> (App, NodeId, NodeId) {
 				e.prevent();
 			}
 			let direction = e.swipe.expect("a swipe has a direction");
+			let kind = e.swipe_kind;
 			app.log
-				.push(format!("swipe {direction:?} {:?} {:.2}", e.phase, e.progress));
+				.push(format!("{kind:?} {direction:?} {:?} {:.2}", e.phase, e.progress));
 		});
 	log(&mut app, body, EventKind::Wheel, "wheel");
 	(app, s, items[0])
@@ -2357,10 +2358,10 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 	assert_eq!(app.log, [
 		"wheel",
 		"wheel",
-		"swipe Right Began 0.00",
-		"swipe Right Changed 0.53",
-		"swipe Right Changed 0.69",
-		"swipe Right Ended 0.69",
+		"Scroll Right Began 0.00",
+		"Scroll Right Changed 0.53",
+		"Scroll Right Changed 0.69",
+		"Scroll Right Ended 0.69",
 	]);
 	app.log.clear();
 	for (dx, momentum) in [(-20.0, Began), (-5.0, Changed), (0.0, Ended)] {
@@ -2376,7 +2377,7 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 	{
 		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
 	}
-	assert_eq!(app.log.last().map(String::as_str), Some("swipe Right Canceled 0.19"));
+	assert_eq!(app.log.last().map(String::as_str), Some("Scroll Right Canceled 0.19"));
 
 	// Far, then a flick back: springs back too.
 	let (mut app, _, item) = swipe_app(true);
@@ -2386,10 +2387,10 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
 	}
 	assert_eq!(app.log[2..], [
-		"swipe Left Began 0.00",
-		"swipe Left Changed 0.73",
-		"swipe Left Changed 0.65",
-		"swipe Left Canceled 0.65"
+		"Scroll Left Began 0.00",
+		"Scroll Left Changed 0.73",
+		"Scroll Left Changed 0.65",
+		"Scroll Left Canceled 0.65"
 	]);
 
 	// A new gesture before the end cancels the claimed one.
@@ -2397,7 +2398,7 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 	for (dx, phase) in [(-6.0, Began), (-30.0, Changed), (-6.0, Began)] {
 		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
 	}
-	assert_eq!(app.log[2..], ["swipe Right Began 0.00", "swipe Right Canceled 0.14", "wheel"]);
+	assert_eq!(app.log[2..], ["Scroll Right Began 0.00", "Scroll Right Canceled 0.14", "wheel"]);
 }
 
 #[test]
@@ -2410,10 +2411,10 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 		send(&mut app, fingers(0.0, dy, phase), Some(item));
 	}
 	assert_eq!(app.log, [
-		"swipe Down Began 0.00",
-		"swipe Down Changed 0.25",
-		"swipe Down Changed 0.56",
-		"swipe Down Ended 0.56",
+		"Fingers Down Began 0.00",
+		"Fingers Down Changed 0.25",
+		"Fingers Down Changed 0.56",
+		"Fingers Down Ended 0.56",
 	]);
 	assert_eq!(scroll_top(&app, s), 0.0, "three fingers never scroll");
 	app.log.clear();
@@ -2422,26 +2423,26 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 	assert!(send(&mut app, discrete.clone(), Some(item)));
 	assert!(app.log.is_empty(), "AppKit's repeat of the claimed swipe is swallowed: {:?}", app.log);
 	send(&mut app, discrete, Some(item));
-	assert_eq!(app.log, ["swipe Down Ended 1.00"]);
+	assert_eq!(app.log, ["Fingers Down Ended 1.00"]);
 
 	// Short, then lifted: springs back; a fourth finger cancels.
 	let (mut app, _, item) = swipe_app(true);
 	for (dy, phase) in [(0.0, Began), (-20.0, Changed), (-5.0, Changed), (0.0, Ended)] {
 		send(&mut app, fingers(0.0, dy, phase), Some(item));
 	}
-	assert_eq!(app.log.last().map(String::as_str), Some("swipe Up Canceled 0.10"));
+	assert_eq!(app.log.last().map(String::as_str), Some("Fingers Up Canceled 0.10"));
 	let (mut app, _, item) = swipe_app(true);
 	for (dy, phase) in [(0.0, Began), (200.0, Changed), (0.0, Canceled)] {
 		send(&mut app, fingers(0.0, dy, phase), Some(item));
 	}
-	assert_eq!(app.log.last().map(String::as_str), Some("swipe Down Canceled 0.78"));
+	assert_eq!(app.log.last().map(String::as_str), Some("Fingers Down Canceled 0.78"));
 
 	// Unclaimed: offered once, then ignored.
 	let (mut app, _, item) = swipe_app(false);
 	for (dx, phase) in [(0.0, Began), (-30.0, Changed), (-30.0, Changed), (0.0, Ended)] {
 		send(&mut app, fingers(dx, 0.0, phase), Some(item));
 	}
-	assert_eq!(app.log, ["swipe Left Began 0.00"]);
+	assert_eq!(app.log, ["Fingers Left Began 0.00"]);
 }
 
 #[test]
@@ -2461,7 +2462,7 @@ fn unclaimed_prevented_or_vertical_scrolls_stay_scrolls() {
 	]);
 	assert_eq!(
 		app.log,
-		["wheel", "wheel", "swipe Right Began 0.00", "wheel", "wheel"],
+		["wheel", "wheel", "Scroll Right Began 0.00", "wheel", "wheel"],
 		"offered once"
 	);
 
@@ -2481,7 +2482,7 @@ fn unclaimed_prevented_or_vertical_scrolls_stay_scrolls() {
 	let discrete =
 		InputEvent::Swipe { x: 1.0, y: 1.0, direction: SwipeDirection::Up };
 	send(&mut app, discrete, Some(item));
-	assert_eq!(app.log, ["swipe Up Ended 1.00"], "a discrete swipe is a lone end");
+	assert_eq!(app.log, ["Fingers Up Ended 1.00"], "a discrete swipe is a lone end");
 }
 
 #[test]

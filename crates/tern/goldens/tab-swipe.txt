@@ -1,0 +1,34 @@
+# Tab swipe: three fingers swiping left or right cycle the session's tabs. Held,
+# the stage follows the fingers and a glass chip at the edge names the tab
+# coming in; past the threshold it firms up; released, that tab shows.
+ready
+run "ls -G"
+tab new
+rename "logs"
+run "git log --oneline -12 --color=always"
+tab new
+rename "build"
+run "printf 'compiling stencil-tern\\n   Finished release in 41.2s\\n'"
+tab 2
+# Fingers left, held short of the threshold: the next tab is named.
+swipe left 640 400 fingers to 0.3 hold
+shot tab-swipe-held
+# Held past it: lifting now switches.
+swipe left 640 400 fingers to 0.7 hold
+wait 250
+shot tab-swipe-ready
+# Released: "build" slides in from the right.
+swipe left 640 400 fingers to 0.7
+wait 700
+shot tab-swipe-next
+# From the last tab, fingers left wrap to the first.
+swipe left 640 400 fingers to 0.7
+wait 700
+shot tab-swipe-wrap
+# Fingers right, held: the previous tab comes in from the left.
+swipe right 640 400 fingers to 0.3 hold
+shot tab-swipe-prev-held
+# Short and slow: springs back, the tab stays.
+swipe right 640 400 fingers to 0.2
+wait 400
+shot tab-swipe-cancel

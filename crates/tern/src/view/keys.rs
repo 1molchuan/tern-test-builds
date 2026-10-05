@@ -57,7 +57,7 @@
 //! | ⌘] ⌘[ | next / previous pane |
 //! | ⌥⌘←↑→↓ | focus the pane in that direction |
 //! | ⌃⌘←↑→↓ / ⌃⌘= | move the nearest divider / even out splits |
-//! | ⇧⌘] ⇧⌘[ | next / previous tab |
+//! | ⇧⌘] ⇧⌘[ | next / previous tab (also three fingers swiping left / right) |
 //! | ⌘1…9, ⌥1…9 | the current session's tab by number |
 //! | ⇧⌘R | rename tab |
 //! | ⌘C / ⌘V | copy / paste (the grid's and text fields' own keys) |

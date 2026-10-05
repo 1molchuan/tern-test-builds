@@ -21,6 +21,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Turn off remote hosts** (Settings › Hosts): Tern stops connecting to or sharing with other machines; a `tern remote install` service still runs
 - **What's new: release notes** in the palette shows every release's notes
 - **`"desktop_integration": false`** stops Tern writing its `tern` link and desktop entries, as Nix and Guix store builds now never do
+- **Swipe between tabs**: three fingers swiping left or right on the trackpad show the next or previous tab, naming it as you swipe
 
 ### Changed
 
@@ -31,6 +32,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - The Files pane shortens long names in the middle, keeping extensions
 - Side tab shortcuts show only when they fit beside the title
 - While Carly thinks, her spinner becomes a stop button
+- Three-finger swipes over a git block switch tabs; two-finger swipes still go back and forward
 
 ### Fixed
 

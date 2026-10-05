@@ -32,11 +32,12 @@
 //!     document turns it into a navigation swipe when nothing scrolls;
 //!     `discrete` (also `swipe up|down [X Y] discrete`) sends one three-finger
 //!     `swipeWithEvent:` instead.
-//!   - `swipe up|down [X Y] [to P] [hold]`: three fingers moving together on
-//!     the trackpad (`FingerSwipe` `Began`, `Changed` steps, `Ended`) over `(X,
-//!     Y)` or the current pointer, traveling `P` (default 1) of `stencil_ui`'s
-//!     `SWIPE_DISTANCE`, so the document's swipe reaches progress `P`; `hold`
-//!     keeps the fingers down (no `Ended`) for a shot of the held gesture.
+//!   - `swipe up|down [X Y] [to P] [hold]`, `swipe left|right [X Y] fingers [to
+//!     P] [hold]`: three fingers moving together on the trackpad (`FingerSwipe`
+//!     `Began`, `Changed` steps, `Ended`) over `(X, Y)` or the current pointer,
+//!     traveling `P` (default 1) of `stencil_ui`'s `SWIPE_DISTANCE`, so the
+//!     document's swipe reaches progress `P`; `hold` keeps the fingers down (no
+//!     `Ended`) for a shot of the held gesture.
 //!   - `force-click X Y | force-click SELECTOR`: move there, press, Force Touch
 //!     pressure stage 1, stage 2 (pressure .5), stage 1, release.
 //!   - `touch down|up ID X Y`, `touch move ID X Y [steps N]`, `touch cancel
@@ -345,9 +346,10 @@ pub enum Op {
 		/// A discrete three-finger swipe instead of a scroll gesture.
 		discrete:  bool,
 	},
-	/// `swipe up|down [X Y] [to P] [hold]`: three fingers moving together
-	/// on the trackpad `direction`, over `(X, Y)` or the current pointer,
-	/// until the swipe's progress reaches `to`; `hold` leaves them down.
+	/// `swipe up|down [X Y] [to P] [hold]`, `swipe left|right [X Y] fingers
+	/// [to P] [hold]`: three fingers moving together on the trackpad
+	/// `direction`, over `(X, Y)` or the current pointer, until the swipe's
+	/// progress reaches `to`; `hold` leaves them down.
 	FingerSwipe {
 		/// The way the fingers move.
 		direction: SwipeDirection,
@@ -861,6 +863,9 @@ impl fmt::Display for Op {
 				if let Some([x, y]) = at {
 					write!(f, " {x} {y}")?;
 				}
+				if matches!(direction, SwipeDirection::Left | SwipeDirection::Right) {
+					f.write_str(" fingers")?;
+				}
 				if (*to - 1.0).abs() > f32::EPSILON {
 					write!(f, " to {to}")?;
 				}
@@ -1088,10 +1093,11 @@ fn opt_steps(a: &Args<'_>, fixed: usize, default: u32, usage: &str) -> Result<u3
 }
 
 /// Parses `swipe left|right [X Y] [discrete]` / `swipe up|down [X Y]
-/// [to P] [hold]` / `swipe up|down [X Y] discrete`.
+/// [to P] [hold]` / `swipe left|right [X Y] fingers [to P] [hold]` /
+/// `swipe up|down [X Y] discrete`.
 fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str =
-		"swipe: expected left|right [X Y] [discrete] or up|down [X Y] [to P] [hold|discrete]";
+	const USAGE: &str = "swipe: expected left|right [X Y] [discrete], left|right [X Y] fingers [to \
+	                     P] [hold] or up|down [X Y] [to P] [hold|discrete]";
 	let Some((word, rest)) = a.args.split_first() else {
 		return Err(USAGE.to_owned());
 	};
@@ -1118,13 +1124,20 @@ fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
 		},
 		_ => (rest, None),
 	};
+	let (rest, fingers) = match rest {
+		[head @ .., last] if last.text == "fingers" && !last.quoted => (head, true),
+		_ => (rest, false),
+	};
 	let at = match rest {
 		[] => None,
 		[_, _] => Some(Args { head: a.head, args: rest }.point(0)?),
 		_ => return Err(USAGE.to_owned()),
 	};
 	let vertical = matches!(direction, SwipeDirection::Up | SwipeDirection::Down);
-	if vertical && !discrete {
+	if fingers && discrete {
+		return Err(USAGE.to_owned());
+	}
+	if (vertical || fingers) && !discrete {
 		#[expect(clippy::cast_possible_truncation, reason = "a progress in (0, 1]")]
 		let to = to.unwrap_or(1.0) as f32;
 		return Ok(Op::FingerSwipe { direction, at, to, hold });
@@ -2005,9 +2018,10 @@ mod tests {
 	fn gestures_parse_and_print_back() {
 		let src = "pinch 100 200 1.5\npinch 10 20 0.5 steps 3\nrotate 5 6 -30\nrotate 5 6 90 steps \
 		           2\nsmart-magnify 7 8\nswipe right\nswipe left 300 40\nswipe up discrete\nswipe \
-		           right 1 2 discrete\nswipe down\nswipe up 10 20 to 0.5 hold\nforce-click 3 \
-		           4\nforce-click \".card .title\"\ntouch down 1 10 20\ntouch move 1 30 40 steps \
-		           5\ntouch move 2 1 2\ntouch up 1 30 40\ntouch cancel 2\n";
+		           right 1 2 discrete\nswipe down\nswipe up 10 20 to 0.5 hold\nswipe left 5 6 \
+		           fingers to 0.4 hold\nswipe right fingers\nforce-click 3 4\nforce-click \".card \
+		           .title\"\ntouch down 1 10 20\ntouch move 1 30 40 steps 5\ntouch move 2 1 \
+		           2\ntouch up 1 30 40\ntouch cancel 2\n";
 		let cmds: Vec<_> = parse::<Run>(src, "g.txt")
 			.unwrap()
 			.into_iter()
@@ -2038,6 +2052,18 @@ mod tests {
 				to:        0.5,
 				hold:      true,
 			}),
+			op(Op::FingerSwipe {
+				direction: SwipeDirection::Left,
+				at:        Some([5.0, 6.0]),
+				to:        0.4,
+				hold:      true,
+			}),
+			op(Op::FingerSwipe {
+				direction: SwipeDirection::Right,
+				at:        None,
+				to:        1.0,
+				hold:      false,
+			}),
 			op(Op::ForceClick(ClickTarget::At([3.0, 4.0]))),
 			op(Op::ForceClick(ClickTarget::Selector(".card .title".to_owned()))),
 			touch(1, TouchAction::Down([10.0, 20.0])),
@@ -2058,14 +2084,9 @@ mod tests {
 		assert_eq!(line("smart-magnify 1"), "smart-magnify: expected 2 argument(s), got 1");
 		assert_eq!(line("swipe down to 0"), "swipe: to must be in (0, 1], got 0");
 		assert_eq!(line("swipe back"), "swipe: expected left|right|up|down, got \"back\"");
-		assert_eq!(
-			line("swipe left 1"),
-			"swipe: expected left|right [X Y] [discrete] or up|down [X Y] [to P] [hold|discrete]"
-		);
-		assert_eq!(
-			line("swipe left hold"),
-			"swipe: expected left|right [X Y] [discrete] or up|down [X Y] [to P] [hold|discrete]"
-		);
+		for bad in ["swipe left 1", "swipe left hold", "swipe left fingers discrete"] {
+			assert!(parse_line::<Run>(bad).is_err(), "`{bad}` parsed");
+		}
 		assert_eq!(line("force-click"), "force-click: missing argument");
 		assert_eq!(line("touch down 1 2"), "touch: expected down ID X Y");
 		assert_eq!(line("touch cancel"), "touch: expected cancel ID");

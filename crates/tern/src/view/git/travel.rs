@@ -10,11 +10,12 @@
 //! with the progress. `Ended` slides the surface out, travels and lets the
 //! new state arrive from the other side; `Canceled` springs back. With
 //! reduced motion nothing follows: only the chevron shows and the step is
-//! instant. A discrete swipe (a lone `Ended`) travels directly.
+//! instant. Three fingers (and discrete swipes) cycle tabs instead
+//! (`view::tabswipe`).
 
 use stencil_git::repo::{Selection, Travel};
 use stencil_ui::{
-	Event, EventKind, NodeId, ScrollPhase, SwipeDirection,
+	Event, EventKind, NodeId, ScrollPhase, SwipeDirection, SwipeKind,
 	css::{Property as P, TransformFn},
 	ui,
 };
@@ -96,7 +97,7 @@ pub fn can(app: &Tern, id: u64, way: Travel) -> bool {
 		&& super::repo(app, id).is_some_and(|r| r.can_travel(way))
 }
 
-/// Steps git block `id` `way` (⌘[ / ⌘], the palette, a discrete swipe)
+/// Steps git block `id` `way` (⌘[ / ⌘], the palette, a committed swipe)
 /// with the arrival animation; false when there is nowhere to go.
 pub fn go(app: &mut Tern, id: u64, way: Travel) -> bool {
 	let _span = tracing::trace_span!("git_travel", id).entered();
@@ -111,8 +112,11 @@ pub fn go(app: &mut Tern, id: u64, way: Travel) -> bool {
 	moved
 }
 
-/// Git block `id`'s swipe listener.
+/// Git block `id`'s two-finger swipe listener.
 fn swipe(app: &mut Tern, id: u64, ev: &mut Event) {
+	if ev.swipe_kind != SwipeKind::Scroll {
+		return;
+	}
 	let _span = tracing::trace_span!("git_swipe", id).entered();
 	let claimed = state(app, id).swipe.is_some();
 	match ev.phase {
@@ -138,16 +142,6 @@ fn swipe(app: &mut Tern, id: u64, ev: &mut Event) {
 			if claimed {
 				ev.prevent();
 				commit(app, id);
-				return;
-			}
-			// A discrete swipe: a lone `Ended` with the full progress.
-			let way = match ev.swipe {
-				Some(SwipeDirection::Right) => Travel::Back,
-				Some(SwipeDirection::Left) => Travel::Forward,
-				_ => return,
-			};
-			if ev.progress >= 1.0 && go(app, id, way) {
-				ev.prevent();
 			}
 		},
 		ScrollPhase::Canceled => {

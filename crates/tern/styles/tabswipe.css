@@ -1,0 +1,125 @@
+/* Tab swipe (view/tabswipe.rs): three fingers swiping left or right cycle the
+   session's tabs. While the stage follows the fingers, a glass chip at the
+   edge the tab comes in from names it (Deck icon, title); it firms up once
+   lifting would switch (.ready). On release the stage slides out and the tab
+   arrives from the other side, or the stage springs back.
+
+   `.tsw` is laid over the stage in window px (inline, measured as the swipe
+   begins); the chip follows the font size (view/zoom.rs). */
+
+.tsw {
+	position: absolute;
+	z-index: 29;
+	display: none;
+	align-items: center;
+	padding: 0 12px;
+	pointer-events: none;
+	&.on,
+	&.done {
+		display: flex;
+	}
+	&.next {
+		justify-content: flex-end;
+	}
+	.tsw-chip {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		height: 34px;
+		max-width: 280px;
+		padding: 0 12px 0 10px;
+		border-radius: 999px;
+		font-size: 12.5px;
+		font-weight: 500;
+		letter-spacing: -0.003em;
+		color: var(--t2);
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 12px 30px -10px rgba(0, 0, 0, 0.3),
+			inset 0 1px 0 var(--glass-hi);
+		opacity: 0;
+		zoom: var(--tn-zoom, 1);
+		transition:
+			opacity 0.2s var(--ease),
+			color 0.15s var(--ease),
+			box-shadow 0.2s var(--ease);
+	}
+	&.next .tsw-chip {
+		padding: 0 10px 0 12px;
+	}
+	&.ready .tsw-chip {
+		color: var(--t1);
+		box-shadow:
+			0 0 0 1px rgb(from var(--accent) r g b/40%),
+			0 12px 30px -10px rgb(from var(--accent) r g b/40%),
+			inset 0 1px 0 var(--glass-hi);
+	}
+	.tsw-b,
+	.tsw-f {
+		display: inline-flex;
+		flex: none;
+		color: var(--t3);
+		transition: color 0.15s var(--ease);
+		.ico {
+			width: 14px;
+			height: 14px;
+			stroke-width: 1.8;
+		}
+	}
+	&.ready :is(.tsw-b, .tsw-f) {
+		color: var(--accent-ink);
+	}
+	.tsw-f,
+	&.next .tsw-b {
+		display: none;
+	}
+	&.next .tsw-f {
+		display: inline-flex;
+	}
+	.tsw-dk {
+		display: inline-flex;
+		flex: none;
+		.tn-dk {
+			--dk: 16px;
+		}
+	}
+	.tsw-t {
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+}
+
+/* the stage settling and the tab arriving */
+.tn-stage {
+	&.tsw-go {
+		transition:
+			transform 0.2s var(--out),
+			opacity 0.2s var(--ease);
+	}
+	&.tsw-back {
+		transition: transform 0.2s var(--out);
+	}
+	&.tsw-in-next {
+		animation: tswInNext 0.38s var(--out);
+	}
+	&.tsw-in-prev {
+		animation: tswInPrev 0.38s var(--out);
+	}
+}
+@keyframes tswInNext {
+	from {
+		opacity: 0;
+		transform: translateX(24px);
+	}
+}
+@keyframes tswInPrev {
+	from {
+		opacity: 0;
+		transform: translateX(-24px);
+	}
+}

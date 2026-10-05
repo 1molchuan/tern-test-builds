@@ -578,8 +578,10 @@ fn activate(app: &mut Tern, index: usize, thumb: NodeId) {
 	apply(app);
 }
 
-/// Makes the overlay's views current before it shows.
+/// Makes the overlay's views current before it shows; a tab swipe under
+/// way gives the stage up first.
 fn open_views(app: &mut Tern) {
+	super::tabswipe::settle(app);
 	app.peek.drawn = f64::NEG_INFINITY;
 	sync_views(app);
 }

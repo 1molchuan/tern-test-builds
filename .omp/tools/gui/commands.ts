@@ -347,14 +347,15 @@ export function commands(z: Zod): Command[] {
          name: 'swipe',
          tier: 'write',
          description:
-            'Trackpad swipe. left/right: a two-finger scroll gesture (the document may turn it into a navigation swipe); `discrete` sends one three-finger swipe instead. up/down: three fingers moving together until swipe progress `to` (0-1, default 1); `hold` leaves them down for a shot of the held gesture. At x,y or the current pointer.',
+            'Trackpad swipe. left/right: a two-finger scroll gesture (the document may turn it into a navigation swipe); `discrete` sends one three-finger swipe instead, `fingers` three fingers moving together as up/down do. up/down: three fingers moving together until swipe progress `to` (0-1, default 1); `hold` leaves them down for a shot of the held gesture. At x,y or the current pointer.',
          params: params({
             direction: z.enum(['left', 'right', 'up', 'down']),
             x: optX,
             y: optY,
             discrete: z.boolean().optional(),
-            to: z.number().positive().max(1).optional().describe('up/down: target progress in (0, 1]'),
-            hold: z.boolean().optional().describe('up/down: keep fingers down'),
+            fingers: z.boolean().optional().describe('left/right: three fingers moving together'),
+            to: z.number().positive().max(1).optional().describe('up/down or fingers: target progress in (0, 1]'),
+            hold: z.boolean().optional().describe('up/down or fingers: keep fingers down'),
          }),
          line: p =>
             words(
@@ -362,6 +363,7 @@ export function commands(z: Zod): Command[] {
                p.direction,
                optionalPoint('swipe', p.x, p.y),
                p.discrete === true && 'discrete',
+               p.fingers === true && 'fingers',
                p.to !== undefined && `to ${p.to}`,
                p.hold === true && 'hold'
             ),

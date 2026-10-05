@@ -17,7 +17,8 @@
 //! dragged to new places in either list ([`tabdrag`]); panes
 //! are dragged onto each other or onto tabs ([`panedrag`]); the status line
 //! shows in every layout on request ([`tabbar::sync_line`]); tab peek and
-//! Mission Control float over the panel ([`peek`]). Settings… (⌘,) docks the
+//! Mission Control float over the panel ([`peek`]); three fingers swiping
+//! sideways cycle the tabs ([`tabswipe`]). Settings… (⌘,) docks the
 //! preferences as a sheet at the stage's right edge, the panes live beside it
 //! ([`prefs`], the kit's scaffold). Over everything, a desktop window's
 //! closed-beta gate ([`gate`]): signed out, waiting for the browser,
@@ -115,6 +116,7 @@ pub mod stage;
 pub mod surface;
 pub mod tabbar;
 pub mod tabdrag;
+pub mod tabswipe;
 pub mod termlinks;
 pub mod theme_picker;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -153,6 +155,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("themes.css", include_str!("../../styles/themes.css")),
 	("inbox.css", include_str!("../../styles/inbox.css")),
 	("peek.css", include_str!("../../styles/peek.css")),
+	("tabswipe.css", include_str!("../../styles/tabswipe.css")),
 	("deck.css", include_str!("../../styles/deck.css")),
 	("tabs.css", include_str!("../../styles/tabs.css")),
 	("picker.css", include_str!("../../styles/picker.css")),
@@ -279,6 +282,8 @@ pub struct Tern {
 	pub inbox:          inbox::Inbox,
 	/// Tab peek and Mission Control.
 	pub peek:           peek::Peek,
+	/// Three fingers swiping between tabs.
+	pub tabswipe:       tabswipe::TabSwipe,
 	/// The window's wake until the first frame is up (then the session's
 	/// shells start; see [`window`]).
 	pub launch:         window::Launch,
@@ -429,6 +434,7 @@ impl Tern {
 			tint: None,
 			inbox: inbox::Inbox::default(),
 			peek: peek::Peek::default(),
+			tabswipe: tabswipe::TabSwipe::default(),
 			launch: window::Launch::default(),
 			sync_wake: None,
 			screens_stale: false,
@@ -494,6 +500,7 @@ impl Tern {
 		fps::mount(&mut app);
 		inbox::mount(&mut app);
 		peek::mount(&mut app);
+		tabswipe::mount(&mut app);
 		zoom::mount(&mut app);
 		pip::mount(&mut app);
 		sessions::mount(&mut app);

@@ -2100,15 +2100,22 @@ impl Session {
 		(tabs, at)
 	}
 
-	/// Activates the current space's tab `step` places along, wrapping.
-	pub fn cycle_tab(&mut self, step: isize) {
+	/// The index of the current space's tab `step` places along from the
+	/// active one, wrapping: what [`Self::cycle_tab`] activates (the tab swipe
+	/// names it before it does).
+	pub fn cycled_tab(&self, step: isize) -> Option<usize> {
 		let (tabs, at) = self.space_position();
-		let Some(n) = isize::try_from(tabs.len()).ok().filter(|&n| n > 0) else {
-			return;
-		};
+		let n = isize::try_from(tabs.len()).ok().filter(|&n| n > 0)?;
 		let from = at.and_then(|a| isize::try_from(a).ok()).unwrap_or(0);
 		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
-		self.select_tab(tabs[to]);
+		tabs.get(to).copied()
+	}
+
+	/// Activates the current space's tab `step` places along, wrapping.
+	pub fn cycle_tab(&mut self, step: isize) {
+		if let Some(index) = self.cycled_tab(step) {
+			self.select_tab(index);
+		}
 	}
 
 	/// Moves the active tab `step` places along its space's tabs, wrapping.

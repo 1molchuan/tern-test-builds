@@ -1,0 +1,386 @@
+//! Three fingers swiping left or right cycle the current session's tabs:
+//! fingers left show the next tab (⇧⌘]), fingers right the previous one
+//! (⇧⌘[), wrapping like the keys.
+//!
+//! A [`SwipeKind::Fingers`] swipe (three fingers on a trackpad, two on a
+//! touch screen) anywhere over the window claims its `Began` when the
+//! session has another tab and no palette, picker or tab peek is up. While
+//! the fingers move, the stage follows them, rubber-banded, and a glass
+//! chip at the edge the tab comes in from names it (Deck icon and title),
+//! firming up once lifting would switch ([`SWIPE_COMMIT`]). `Ended` slides
+//! the stage out, switches through the keys' command and lets the tab
+//! arrive from the side the fingers pulled it in from; `Canceled` springs
+//! back. A swipe begun while the last one still slides out lands that one
+//! first, so quick swipes step a tab each. With reduced motion nothing
+//! follows: only the chip shows and the switch is instant. A discrete
+//! three-finger swipe (a lone `Ended`) switches directly. Two fingers stay
+//! a git block's back / forward.
+
+use stencil_ui::{
+	Event, EventKind, InlineStyle, NodeId, ScrollPhase, SwipeDirection, SwipeKind,
+	css::{Property as P, TransformFn},
+	input::SWIPE_COMMIT,
+	ui,
+};
+
+use super::{Tern, commands::Command, deck, palette, peek, picker};
+
+/// How far the stage follows the fingers at full progress (px, before the
+/// rubber band).
+const FOLLOW_PX: f32 = 140.0;
+/// How far the chip slides in from its edge (px).
+const CHIP_PX: f32 = 18.0;
+/// The slide out when a swipe commits and the spring back when it does not
+/// (ms; matches `.tsw-go` / `.tsw-back` in `tabswipe.css`).
+const SETTLE_MS: f64 = 200.0;
+/// The arrival (ms; matches `.tsw-in-*` in `tabswipe.css`).
+const ARRIVE_MS: f64 = 380.0;
+/// The stage's classes while a swipe settles or its tab arrives.
+const STAGE_CLASSES: [&str; 4] = ["tsw-go", "tsw-back", "tsw-in-next", "tsw-in-prev"];
+
+/// The destination chip and the swipe under way.
+#[derive(Debug, Default)]
+pub struct TabSwipe {
+	/// `.tsw`: the chip's box, laid over the stage.
+	root:    NodeId,
+	/// `.tsw-chip`.
+	chip:    NodeId,
+	/// `.tsw-dk`, the destination's Deck icon host.
+	deck:    NodeId,
+	/// `.tsw-t`, the destination's title.
+	title:   NodeId,
+	/// The claimed swipe.
+	swipe:   Option<Swipe>,
+	/// A committed swipe whose stage slides out before its tab shows.
+	leaving: Option<Swipe>,
+	/// Bumped per claim and arrival, so a late timer leaves a newer swipe
+	/// alone.
+	seq:     u32,
+}
+
+/// Which way a swipe cycles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+	/// Fingers left: the next tab, coming in from the right.
+	Next,
+	/// Fingers right: the previous tab, coming in from the left.
+	Prev,
+}
+
+impl Way {
+	/// The way fingers moving `direction` cycle, if horizontal.
+	const fn of(direction: SwipeDirection) -> Option<Self> {
+		match direction {
+			SwipeDirection::Left => Some(Self::Next),
+			SwipeDirection::Right => Some(Self::Prev),
+			SwipeDirection::Up | SwipeDirection::Down => None,
+		}
+	}
+
+	/// Tabs along ([`crate::session::Session::cycled_tab`]).
+	const fn step(self) -> isize {
+		match self {
+			Self::Next => 1,
+			Self::Prev => -1,
+		}
+	}
+
+	/// The way the stage moves with the fingers.
+	const fn sign(self) -> f32 {
+		match self {
+			Self::Next => -1.0,
+			Self::Prev => 1.0,
+		}
+	}
+
+	/// The keys' command.
+	const fn command(self) -> Command {
+		match self {
+			Self::Next => Command::NextTab,
+			Self::Prev => Command::PrevTab,
+		}
+	}
+
+	/// The stage's arrival class.
+	const fn arrival(self) -> &'static str {
+		match self {
+			Self::Next => "tsw-in-next",
+			Self::Prev => "tsw-in-prev",
+		}
+	}
+}
+
+/// A claimed or committed swipe.
+#[derive(Clone, Copy, Debug)]
+struct Swipe {
+	/// Where it goes.
+	way:    Way,
+	/// The tab it began on: once another shows, the swipe switches nothing.
+	from:   u64,
+	/// The stage follows the fingers (not under reduced motion).
+	follow: bool,
+}
+
+/// Mounts the chip into the panel and listens for swipes over the window.
+pub fn mount(app: &mut Tern) {
+	let panel = app.regions.panel;
+	let ui = &mut app.ui;
+	let r = ui!(ui, panel =>
+		<div class="tsw" aria-hidden="true">
+			<div ref=chip class="tsw-chip">
+				<span class="tsw-b"><i:back/></span>
+				<span ref=deck class="tsw-dk"/>
+				<span ref=title class="tsw-t"/>
+				<span class="tsw-f"><i:chev-r/></span>
+			</div>
+		</div>
+	);
+	let body = ui.body();
+	ui.on(body, EventKind::Swipe, swipe);
+	app.tabswipe.root = r.root;
+	app.tabswipe.chip = r.chip;
+	app.tabswipe.deck = r.deck;
+	app.tabswipe.title = r.title;
+}
+
+/// Lands a sliding switch at once and drops a claimed swipe and the
+/// stage's swipe styles: the tab peek is about to move the stage (a stage
+/// the peek already moves is left alone).
+pub fn settle(app: &mut Tern) {
+	let stage = app.stage.root();
+	let styled = STAGE_CLASSES.iter().any(|c| app.ui.has_class(stage, c));
+	if !styled && app.tabswipe.swipe.is_none() && app.tabswipe.leaving.is_none() {
+		return;
+	}
+	app.tabswipe.seq = app.tabswipe.seq.wrapping_add(1);
+	if app.tabswipe.swipe.take().is_some() {
+		hide_chip(app);
+	}
+	if let Some(s) = app.tabswipe.leaving.take() {
+		switch(app, s);
+	}
+	clear_stage(app);
+}
+
+/// The window's swipe listener: three fingers moving left or right.
+fn swipe(app: &mut Tern, ev: &mut Event) {
+	if ev.swipe_kind != SwipeKind::Fingers {
+		return;
+	}
+	let Some(way) = ev.swipe.and_then(Way::of) else {
+		return;
+	};
+	let _span = tracing::trace_span!("tab_swipe").entered();
+	let claimed = app.tabswipe.swipe.is_some();
+	match ev.phase {
+		ScrollPhase::Began => {
+			if can(app, way) {
+				ev.prevent();
+				begin(app, way);
+			}
+		},
+		ScrollPhase::Changed if claimed => follow(app, ev.progress),
+		ScrollPhase::Ended if claimed => commit(app),
+		// A discrete swipe: a lone `Ended` with the full progress.
+		ScrollPhase::Ended => {
+			land(app);
+			if ev.progress >= 1.0 && can(app, way) {
+				ev.prevent();
+				let from = app.session.tab().map_or(0, |t| t.id);
+				if switch(app, Swipe { way, from, follow: false }) {
+					arrive(app, way);
+				}
+			}
+		},
+		ScrollPhase::Canceled if claimed => cancel(app),
+		_ => {},
+	}
+}
+
+/// Whether a swipe `way` has somewhere to go now: another tab in the
+/// session, nothing modal up, the stage not moved by the peek.
+fn can(app: &Tern, way: Way) -> bool {
+	!palette::is_open(app)
+		&& !picker::is_open(app)
+		&& !peek::is_open(app)
+		&& !peek::zooming(app)
+		&& destination(app, way).is_some()
+}
+
+/// The index of the tab a swipe `way` shows, unless it is the active one.
+fn destination(app: &Tern, way: Way) -> Option<usize> {
+	let s = &app.session;
+	s.cycled_tab(way.step()).filter(|&i| i != s.active)
+}
+
+/// Claims a swipe `way`: lands the last one, names the destination and
+/// lays the chip over the stage at the edge it comes in from.
+fn begin(app: &mut Tern, way: Way) {
+	land(app);
+	let s = &app.session;
+	let Some((tab, from)) = destination(app, way)
+		.and_then(|i| s.tabs.get(i))
+		.zip(s.tab().map(|t| t.id))
+	else {
+		return;
+	};
+	let title = s.tab_title(tab);
+	let icon = deck::Deck::of(s, tab);
+	app.tabswipe.seq = app.tabswipe.seq.wrapping_add(1);
+	let follow = !app.ui.reduced_motion;
+	let stage = app.stage.root();
+	clear_stage(app);
+	let (area, panel) = (app.ui.rect(stage), app.ui.rect(app.regions.panel));
+	let TabSwipe { root, chip, deck: host, title: label, .. } = app.tabswipe;
+	let ui = &mut app.ui;
+	ui.set_style(
+		root,
+		InlineStyle::new()
+			.with(P::Left, area.x - panel.x)
+			.with(P::Top, area.y - panel.y)
+			.with(P::Width, area.w)
+			.with(P::Height, area.h),
+	);
+	ui.set_text(label, &title);
+	ui.clear_children(host);
+	deck::mount(ui, host, &icon, None);
+	ui.remove_class(root, "done");
+	ui.remove_class(root, "ready");
+	ui.toggle_class(root, "next", way == Way::Next);
+	ui.add_class(root, "on");
+	ui.style(chip).set(P::Opacity, 0.0);
+	app.tabswipe.swipe = Some(Swipe { way, from, follow });
+}
+
+/// Moves the stage and the chip to `progress` (`0..=1`).
+fn follow(app: &mut Tern, progress: f32) {
+	let Some(s) = app.tabswipe.swipe else {
+		return;
+	};
+	let p = progress.clamp(0.0, 1.0);
+	let sign = s.way.sign();
+	// The chip slides in from its edge and is all there once lifting
+	// switches.
+	let shown = (p / SWIPE_COMMIT).min(1.0);
+	let TabSwipe { root, chip, .. } = app.tabswipe;
+	let stage = app.stage.root();
+	let ui = &mut app.ui;
+	ui.style(chip)
+		.set(P::Opacity, shown)
+		.set(P::Transform, TransformFn::translate_x(-sign * CHIP_PX * (1.0 - shown)));
+	ui.toggle_class(root, "ready", p >= SWIPE_COMMIT);
+	if s.follow {
+		// Rubber-banded: the stage lags the fingers more as it goes.
+		let x = sign * FOLLOW_PX * p.mul_add(-0.35, 1.0) * p;
+		ui.style(stage)
+			.set(P::Transform, TransformFn::translate_x(x));
+	}
+}
+
+/// The fingers lifted past the threshold: slides the stage out, then
+/// switches ([`land`]).
+fn commit(app: &mut Tern) {
+	let Some(s) = app.tabswipe.swipe.take() else {
+		return;
+	};
+	hide_chip(app);
+	if !s.follow {
+		switch(app, s);
+		return;
+	}
+	let stage = app.stage.root();
+	let w = app.ui.rect(stage).w.max(FOLLOW_PX);
+	let ui = &mut app.ui;
+	ui.add_class(stage, "tsw-go");
+	ui.style(stage)
+		.set(P::Transform, TransformFn::translate_x(s.way.sign() * w * 0.5))
+		.set(P::Opacity, 0.0);
+	app.tabswipe.leaving = Some(s);
+	let seq = app.tabswipe.seq;
+	app.ui.after(SETTLE_MS, move |app: &mut Tern| {
+		if app.tabswipe.seq == seq {
+			land(app);
+		}
+	});
+}
+
+/// Lands a committed swipe whose stage slides out: the stage comes back
+/// and its tab shows, arriving.
+fn land(app: &mut Tern) {
+	let Some(s) = app.tabswipe.leaving.take() else {
+		return;
+	};
+	clear_stage(app);
+	if switch(app, s) {
+		arrive(app, s.way);
+	}
+}
+
+/// Runs swipe `s`'s command unless another tab than the one it began on
+/// shows by now; returns whether it ran.
+fn switch(app: &mut Tern, s: Swipe) -> bool {
+	if app.session.tab().map(|t| t.id) != Some(s.from) {
+		return false;
+	}
+	s.way.command().run(app);
+	true
+}
+
+/// Lets the tab just shown arrive from the side `way` brings it in from
+/// (nothing with reduced motion).
+fn arrive(app: &mut Tern, way: Way) {
+	if app.ui.reduced_motion {
+		return;
+	}
+	app.tabswipe.seq = app.tabswipe.seq.wrapping_add(1);
+	let seq = app.tabswipe.seq;
+	let stage = app.stage.root();
+	let class = way.arrival();
+	clear_stage(app);
+	app.ui.add_class(stage, class);
+	app.ui.after(ARRIVE_MS, move |app: &mut Tern| {
+		if app.tabswipe.seq == seq {
+			app.ui.remove_class(stage, class);
+		}
+	});
+}
+
+/// The fingers lifted short of the threshold: springs the stage back.
+fn cancel(app: &mut Tern) {
+	let Some(s) = app.tabswipe.swipe.take() else {
+		return;
+	};
+	hide_chip(app);
+	if !s.follow {
+		return;
+	}
+	let stage = app.stage.root();
+	app.ui.add_class(stage, "tsw-back");
+	app.ui.style(stage).clear(P::Transform);
+	let seq = app.tabswipe.seq;
+	app.ui.after(SETTLE_MS, move |app: &mut Tern| {
+		if app.tabswipe.seq == seq {
+			app.ui.remove_class(stage, "tsw-back");
+		}
+	});
+}
+
+/// Fades the chip out.
+fn hide_chip(app: &mut Tern) {
+	let TabSwipe { root, chip, .. } = app.tabswipe;
+	let ui = &mut app.ui;
+	ui.add_class(root, "done");
+	ui.remove_class(root, "on");
+	ui.remove_class(root, "ready");
+	ui.style(chip).clear(P::Opacity).clear(P::Transform);
+}
+
+/// Puts the stage back where it rests, with none of the swipe's classes.
+fn clear_stage(app: &mut Tern) {
+	let stage = app.stage.root();
+	let ui = &mut app.ui;
+	for class in STAGE_CLASSES {
+		ui.remove_class(stage, class);
+	}
+	ui.style(stage).clear(P::Transform).clear(P::Opacity);
+}

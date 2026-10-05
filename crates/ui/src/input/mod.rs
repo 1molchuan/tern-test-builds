@@ -31,7 +31,8 @@
 //! its `Began` (Safari's back/forward swipe; see [`SWIPE_DISTANCE`] and
 //! [`SWIPE_COMMIT`]); three fingers moving together on the trackpad
 //! ([`InputEvent::FingerSwipe`]) are offered the same way in any direction,
-//! and discrete three-finger swipes arrive as a lone `Ended`. Force
+//! and discrete three-finger swipes arrive as a lone `Ended`
+//! ([`Event::swipe_kind`] tells the two apart). Force
 //! Touch pressure reaching stage 2 during a press fires
 //! [`EventKind::ForceClick`]. Touch contacts get the defaults of a touch
 //! screen: no hover or tooltip, a tap clicks, a drag past [`TOUCH_SLOP`]
@@ -179,7 +180,7 @@ pub enum EventKind {
 	/// ([`InputEvent::FingerSwipe`]) are offered the same way, vertically
 	/// too, whether or not anything scrolls under them (they never scroll).
 	/// Discrete swipes (three-finger `swipeWithEvent:`) arrive as a lone
-	/// `Ended` with progress 1.
+	/// `Ended` with progress 1. [`Event::swipe_kind`] says which fingers.
 	Swipe,
 	/// Force click (Force Touch trackpad pressure reached stage 2 while the
 	/// primary button is down; DOM `webkitmouseforcedown`). Preventing it
@@ -455,6 +456,18 @@ pub enum SwipeDirection {
 	Down,
 }
 
+/// What made a [`EventKind::Swipe`] ([`Event::swipe_kind`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SwipeKind {
+	/// A two-finger trackpad scroll gesture nothing scrolled: Safari's back /
+	/// forward swipe.
+	Scroll,
+	/// Fingers moving together that never scroll: three on a trackpad (two on
+	/// a touch screen, [`InputEvent::FingerSwipe`]), or a discrete
+	/// three-finger `swipeWithEvent:` ([`InputEvent::Swipe`]).
+	Fingers,
+}
+
 /// Gesture phase of a scroll, magnify or rotate (trackpads report phases;
 /// wheels and Ctrl+wheel pinches do not).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -629,6 +642,8 @@ pub struct Event {
 	pub rotation:     f32,
 	/// The way the fingers moved (`Swipe`).
 	pub swipe:        Option<SwipeDirection>,
+	/// What made a `Swipe`.
+	pub swipe_kind:   SwipeKind,
 	/// A `Swipe`'s progress toward navigating, `0..=1`.
 	pub progress:     f32,
 	/// Click count (1, 2, …) for pointer down / click / dblclick.
@@ -685,6 +700,7 @@ impl Event {
 			scale: 1.0,
 			rotation: 0.0,
 			swipe: None,
+			swipe_kind: SwipeKind::Scroll,
 			progress: 0.0,
 			clicks: 0,
 			delta: [0.0, 0.0],

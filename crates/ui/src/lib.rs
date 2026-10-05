@@ -87,7 +87,7 @@ pub use input::{
 	AccessibleText, BeforeInput, CaretAnimation, Cursor, DragData, DragOps, DropOp, EditCommand,
 	EditContext, Event, EventKind, InputEvent, Key, KeyPress, Modifiers, Physical, Pointer,
 	PointerButton, PointerType, ScrollBehavior, ScrollBlock, ScrollPhase, Shortcut, ShortcutError,
-	SwipeDirection, TextPos,
+	SwipeDirection, SwipeKind, TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use paint::{PaintCx, Painter, WindowCorners};

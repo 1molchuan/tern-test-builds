@@ -1,0 +1,16 @@
+# Tab swipe with Reduce Motion: the stage does not follow the fingers, only the
+# chip names the tab coming in; released, the tab shows at once.
+reduce-motion on
+ready
+run "ls -G"
+tab new
+rename "build"
+run "printf 'compiling stencil-tern\\n   Finished release in 41.2s\\n'"
+tab 1
+freeze-anims
+swipe left 640 400 fingers to 0.7 hold
+motion-at 1
+shot tab-swipe-reduce-held
+swipe left 640 400 fingers to 0.7
+motion-at 1
+shot tab-swipe-reduce-next
