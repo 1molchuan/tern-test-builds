@@ -1358,37 +1358,89 @@ fn cache_dir() -> Option<PathBuf> {
 	stencil_platform::user::Env::current().cache_dir("stencil-term")
 }
 
-/// The directory the compiled terminfo entry was installed into, created and
-/// filled on first use; `None` when it could not be written, in which case the
-/// child runs without `TERMINFO`.
+/// Files the terminal keeps in its cache directory for the programs it starts.
+///
+/// They are written by the first spawn, which also replaces what an older
+/// version left behind, and again by any spawn that finds one missing: macOS
+/// and cache cleaners purge caches while the terminal runs, and a program
+/// pointed at a deleted directory loses what it was to read there (a zsh whose
+/// `ZDOTDIR` is gone skips the user's startup files).
 #[cfg(not(target_arch = "wasm32"))]
-fn terminfo_dir() -> Option<&'static Path> {
-	static DIR: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
-		let dir = cache_dir()?.join("terminfo");
-		terminfo::install(&dir)
-			.inspect_err(|e| {
-				tracing::warn!(path = %dir.display(), error = %e, "cannot install terminfo");
-			})
-			.ok()?;
-		Some(dir)
-	});
-	DIR.as_deref()
+struct CacheFiles {
+	/// What the files are, for the log.
+	what:      &'static str,
+	/// Where they go; `None` when there is no cache directory.
+	dir:       Option<PathBuf>,
+	/// Whether every file is in `dir`.
+	present:   fn(&Path) -> bool,
+	/// Writes the files into `dir`.
+	install:   fn(&Path) -> std::io::Result<()>,
+	/// Whether this process has written them; held while they are written, so
+	/// that two spawns never write the same temporary files at once.
+	installed: Mutex<bool>,
 }
 
-/// The directory the shell-integration scripts were installed into, created
-/// and filled on first use; `None` when they could not be written.
+#[cfg(not(target_arch = "wasm32"))]
+impl CacheFiles {
+	/// Files to keep in `dir`.
+	fn new(
+		what: &'static str,
+		dir: Option<PathBuf>,
+		present: fn(&Path) -> bool,
+		install: fn(&Path) -> std::io::Result<()>,
+	) -> Self {
+		Self { what, dir, present, install, installed: Mutex::new(false) }
+	}
+
+	/// The directory, its files written first when this process has not yet
+	/// written them or one is gone; `None` when they cannot be written, in
+	/// which case the program starts without them.
+	fn dir(&self) -> Option<&Path> {
+		let dir = self.dir.as_deref()?;
+		let mut installed = self.installed.lock();
+		if !*installed || !(self.present)(dir) {
+			(self.install)(dir)
+				.inspect_err(|e| {
+					let path = dir.display();
+					tracing::warn!(what = self.what, %path, error = %e, "cannot install");
+				})
+				.ok()?;
+			*installed = true;
+		}
+		Some(dir)
+	}
+}
+
+/// The directory holding the compiled terminfo entry (see [`CacheFiles`]);
+/// `None` when it could not be written, in which case the child runs without
+/// `TERMINFO`.
+#[cfg(not(target_arch = "wasm32"))]
+fn terminfo_dir() -> Option<&'static Path> {
+	static FILES: std::sync::LazyLock<CacheFiles> = std::sync::LazyLock::new(|| {
+		CacheFiles::new(
+			"terminfo",
+			cache_dir().map(|dir| dir.join("terminfo")),
+			terminfo::installed,
+			|dir| terminfo::install(dir).map(drop),
+		)
+	});
+	FILES.dir()
+}
+
+/// The directory holding the shell-integration scripts (see [`CacheFiles`]);
+/// `None` when they could not be written, in which case the shell starts
+/// without integration, from its usual startup files.
 #[cfg(not(target_arch = "wasm32"))]
 fn shell_dir() -> Option<&'static Path> {
-	static DIR: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
-		let dir = cache_dir()?.join("shell-integration");
-		shell::install(&dir)
-			.inspect_err(|e| {
-				tracing::warn!(path = %dir.display(), error = %e, "cannot install shell integration");
-			})
-			.ok()?;
-		Some(dir)
+	static FILES: std::sync::LazyLock<CacheFiles> = std::sync::LazyLock::new(|| {
+		CacheFiles::new(
+			"shell integration",
+			cache_dir().map(|dir| dir.join("shell-integration")),
+			shell::installed,
+			shell::install,
+		)
 	});
-	DIR.as_deref()
+	FILES.dir()
 }
 
 /// A fresh one-time password for a paste event, as the OSC 5522 protocol

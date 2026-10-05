@@ -120,6 +120,13 @@ pub(crate) fn install(dir: &Path) -> io::Result<()> {
 	Ok(())
 }
 
+/// Whether every script [`install`] writes is in `dir`.
+pub(crate) fn installed(dir: &Path) -> bool {
+	SCRIPTS
+		.iter()
+		.all(|(relative, _)| dir.join(relative).is_file())
+}
+
 /// Rewrites the spawn of `program` so that it reads the integration scripts in
 /// `dir`, and reports whether integration applies.
 ///

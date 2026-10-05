@@ -394,6 +394,36 @@ fn the_hello_reply_reaches_the_program_without_further_input() {
 }
 
 #[test]
+fn purged_shell_integration_is_written_again() {
+	// macOS purges ~/Library/Caches while the terminal runs: the next spawn
+	// must find the scripts again, or zsh reads a `ZDOTDIR` that is gone.
+	let dir = std::env::temp_dir().join(format!("stencil-pty-purged-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let scripts = |dir: &Path| {
+		CacheFiles::new(
+			"shell integration",
+			Some(dir.to_path_buf()),
+			shell::installed,
+			shell::install,
+		)
+	};
+	let files = scripts(&dir);
+	assert_eq!(files.dir(), Some(dir.as_path()));
+	assert!(shell::installed(&dir));
+	std::fs::remove_dir_all(dir.join("zsh")).expect("purge one shell");
+	assert_eq!(files.dir(), Some(dir.as_path()));
+	assert!(shell::installed(&dir), "a missing script was not written again");
+	std::fs::remove_dir_all(&dir).expect("purge everything");
+	assert_eq!(files.dir(), Some(dir.as_path()));
+	assert!(shell::installed(&dir), "the purged directory was not written again");
+	// Where nothing can be written there is no directory, and so no integration.
+	let blocked = dir.join("file");
+	std::fs::write(&blocked, "").expect("write file");
+	assert_eq!(scripts(&blocked.join("sub")).dir(), None);
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn terminfo_entry_resolves_with_infocmp() {
 	let dir = terminfo_dir().expect("the terminfo entry is installed");
 	assert!(dir.join("x").join("xterm-kitty").is_file());

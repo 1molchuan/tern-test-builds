@@ -705,6 +705,15 @@ pub(crate) fn install(dir: &Path) -> io::Result<PathBuf> {
 	Ok(hashed)
 }
 
+/// Whether both entries [`install`] writes are in `dir`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn installed(dir: &Path) -> bool {
+	let entry = term_name();
+	["x", "78"]
+		.iter()
+		.all(|layout| dir.join(layout).join(entry).is_file())
+}
+
 /// Writes `data` to `path` through a temporary file in the same directory.
 #[cfg(not(target_arch = "wasm32"))]
 fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
