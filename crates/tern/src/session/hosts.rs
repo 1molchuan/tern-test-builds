@@ -566,6 +566,10 @@ impl Session {
 	/// machine when it was there.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn drop_host_state(&mut self, id: HostId) {
+		#[cfg(not(target_os = "ios"))]
+		self
+			.repos
+			.set_link(id, Err(String::from("the host is not connected")));
 		let current = self.current_host() == id;
 		let shown = self.tab().map(|t| t.id);
 		self.spaces.retain(|s| host_of(s.id) != id);
@@ -610,12 +614,42 @@ impl Session {
 		let Some(host) = self.host_mut(id) else {
 			return;
 		};
+		let connected = link == LinkState::Connected;
 		host.state = match link {
 			LinkState::Connected => HostState::Connected,
 			LinkState::Reconnecting { attempt, error } => HostState::Reconnecting { attempt, error },
 			LinkState::Failed(error) => HostState::Failed(error),
 		};
+		// The daemon reached again may be another build: git follows it.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if connected
+			&& self
+				.host(id)
+				.and_then(|h| h.client.as_ref())
+				.map(Client::runs_git)
+				!= Some(self.repos.linked(id))
+		{
+			self.link_git(id);
+		}
 		self.touch();
+	}
+
+	/// Runs remote host `id`'s repositories through its connection when its
+	/// daemon runs git sessions, else says why not ([`Repos::set_link`]).
+	///
+	/// [`Repos::set_link`]: stencil_git::repos::Repos::set_link
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub(super) fn link_git(&mut self, id: HostId) {
+		if id == LOCAL {
+			return;
+		}
+		let link: Result<Box<dyn stencil_git::repos::Link>, String> =
+			match self.host(id).and_then(|h| h.client.as_ref()) {
+				Some(c) if c.runs_git() => Ok(Box::new(c.git_link())),
+				Some(_) => Err(String::from("Update Tern on the host to open its repositories")),
+				None => Err(String::from("the host is not connected")),
+			};
+		self.repos.set_link(id, link);
 	}
 }
 

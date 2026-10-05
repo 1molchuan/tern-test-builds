@@ -47,7 +47,8 @@ use crate::{
 /// [`Reply::Welcome`]'s `plugins`, [`Request::PluginReload`],
 /// [`Request::BlockEvent`], the open relay and their replies). 15:
 /// [`Request::Put`], [`Reply::Put`]. 16: [`Request::Hello`]'s `fresh`,
-/// [`Reply::Welcome`]'s `window`, [`Request::CloseWindow`].
+/// [`Reply::Welcome`]'s `window`, [`Request::CloseWindow`], git sessions
+/// ([`Request::Git`], [`Reply::Git`]).
 ///
 /// Bumped when a message, a field or a value is added, never a gate: peers
 /// of different levels serve each other, skipping what they do not know
@@ -63,6 +64,9 @@ pub const HANDOFF: u32 = 13;
 /// The first level whose daemons take [`Request::Put`]: kick off checks a
 /// cloud machine's.
 pub const PUT: u32 = 15;
+
+/// The first level whose daemons run git sessions ([`Request::Git`]).
+pub const GIT_LEVEL: u32 = 16;
 
 /// How many bytes one [`Request::Put`] carries at most.
 pub const PUT_CHUNK: usize = 1 << 20;
@@ -313,6 +317,14 @@ pub enum Request {
 		id:      u64,
 		/// What the engine is asked.
 		request: stencil_files::proto::Request,
+	},
+	/// A message for git session `id` of this client (level 16): a
+	/// `daemon::git::GitRequest` as JSON.
+	Git {
+		/// The session (the client allocates it).
+		id:   u64,
+		/// The request (JSON).
+		json: String,
 	},
 	/// A file message for the daemon's file hub.
 	File(crate::files::wire::Request),
@@ -1004,6 +1016,14 @@ pub enum Reply {
 		id:    u64,
 		/// The engine's event.
 		event: stencil_files::proto::Event,
+	},
+	/// What git session `id` ([`Request::Git`]) reports: a
+	/// `daemon::git::GitReply` as JSON.
+	Git {
+		/// The session.
+		id:   u64,
+		/// The reply (JSON).
+		json: String,
 	},
 	/// A file message from the daemon's file hub.
 	File(crate::files::wire::Reply),
@@ -1887,6 +1907,9 @@ impl From<&Request> for pb::Request {
 			Request::Fs { id, request } => {
 				Kind::Fs(request::Fs { id: *id, request: nested(|out| request.encode(out)) })
 			},
+			Request::Git { id, json } => {
+				Kind::Git(request::Git { id: *id, request: json.clone() })
+			},
 			Request::File(request) => Kind::File(crate::pb::files::Request::from(request)),
 			Request::Browser { id, json } => {
 				Kind::Browser(request::Browser { id: *id, json: json.clone() })
@@ -2020,6 +2043,7 @@ impl TryFrom<pb::Request> for Request {
 				id:      m.id,
 				request: stencil_files::proto::Request::decode(&m.request).map_err(files_error)?,
 			},
+			Kind::Git(m) => Self::Git { id: m.id, json: m.request },
 			Kind::File(m) => Self::File(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
 			Kind::BrowserAnswer(m) => Self::BrowserAnswer { call: m.call, json: m.json },
@@ -2135,6 +2159,7 @@ impl From<&Reply> for pb::Reply {
 			Reply::Fs { id, event } => {
 				Kind::Fs(reply::Fs { id: *id, event: nested(|out| event.encode(out)) })
 			},
+			Reply::Git { id, json } => Kind::Git(reply::Git { id: *id, reply: json.clone() }),
 			Reply::File(reply) => Kind::File(crate::pb::files::Reply::from(reply)),
 			Reply::Browser { id, json } => {
 				Kind::Browser(reply::Browser { id: *id, json: json.clone() })
@@ -2219,6 +2244,7 @@ impl TryFrom<pb::Reply> for Reply {
 				id:    m.id,
 				event: stencil_files::proto::Event::decode(&m.event).map_err(files_error)?,
 			},
+			Kind::Git(m) => Self::Git { id: m.id, json: m.reply },
 			Kind::File(m) => Self::File(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
 			Kind::BrowserCall(m) => Self::BrowserCall { call: m.call, json: m.json },
@@ -2891,6 +2917,18 @@ mod tests {
 			kind: Some(reply::Kind::Fs(reply::Fs { id: 1, event: Bytes::from_static(&[0xff]) })),
 		};
 		assert_eq!(Reply::decode(spoiled.encode_to_vec().into()), Err(DecodeError::Malformed));
+	}
+
+	#[test]
+	fn git_messages_round_trip_as_control_traffic() {
+		let jsons = [String::new(), String::from("{\"Close\":null,\"ü\":1}")];
+		for (id, json) in [0, u64::MAX].into_iter().zip(jsons) {
+			let message = Request::Git { id, json: json.clone() };
+			assert_eq!(Request::decode(Bytes::from(message.encode())), Ok(message));
+			let message = Reply::Git { id, json };
+			assert_eq!(message.route(), None);
+			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
+		}
 	}
 
 	#[test]

@@ -24,15 +24,13 @@
 //! goes back to that row. Each section rebuilds only when its content
 //! changes, focus staying on the row it was on.
 
-use std::{
-	cmp::Ordering,
-	path::{Path, PathBuf},
-};
+use std::{cmp::Ordering, path::PathBuf};
 
 use rustc_hash::FxHashSet;
 use stencil_git::{
 	model::{Branch, Head, Oid, OperationKind, SubmoduleState, short},
 	ops::Op,
+	repos::Place,
 };
 use stencil_icons::Icon;
 use stencil_kit::{DotState, NavGroup, NavGroupHandle, StatusDot};
@@ -122,7 +120,7 @@ pub struct Refs {
 	/// The mounted digest ([`mount`]).
 	nodes: Option<Nodes>,
 	/// The repository the tab last showed.
-	pub(in crate::view::git) root: Option<PathBuf>,
+	pub(in crate::view::git) root: Option<Place>,
 	/// Collapsed folder keys (`b:feature`, `b:feature/ui`) and remotes
 	/// (`r:origin`).
 	closed: FxHashSet<String>,
@@ -670,7 +668,7 @@ fn section(app: &Tern, kind: Kind) -> Section {
 		.git
 		.refs
 		.root
-		.as_deref()
+		.as_ref()
 		.and_then(|root| app.session.repos.get(root))
 	else {
 		return empty;
@@ -994,7 +992,7 @@ fn chrome(app: &Tern) -> Chrome {
 		.git
 		.refs
 		.root
-		.as_deref()
+		.as_ref()
 		.and_then(|root| app.session.repos.get(root))
 	else {
 		return Chrome { commits: (0, false), card: None, op: None, present: [false; 6] };
@@ -1322,19 +1320,22 @@ fn click(app: &mut Tern, item: &Item) {
 				.with(&root, |repo, _| repo.inspect(target));
 			app.render();
 		},
-		Item::Worktree { path } => go(app, &root, path),
-		Item::Submodule { path } => go(app, &root, &root.join(path)),
+		Item::Worktree { path } => go(app, &root, root.at(path.clone())),
+		Item::Submodule { path } => {
+			let to = stencil_files::proto::join(&root.root, path.as_bytes());
+			go(app, &root, root.at(to));
+		},
 	}
 }
 
-/// Shows the repository at `to` (a worktree or submodule of `from`'s): the
-/// tab's git block on `from` goes there in place (its Back returns), else
-/// a block on it opens.
-fn go(app: &mut Tern, from: &Path, to: &Path) {
+/// Shows the repository at `to` (a worktree or submodule of `from`'s, on
+/// its host): the tab's git block on `from` goes there in place (its Back
+/// returns), else a block on it opens.
+fn go(app: &mut Tern, from: &Place, to: Place) {
 	if let Some(id) = super::block_for(app, from) {
-		super::navigate(app, id, to);
+		super::navigate(app, id, &to);
 	} else {
-		super::reveal(app, to);
+		super::reveal(app, &to);
 		app.render();
 	}
 }

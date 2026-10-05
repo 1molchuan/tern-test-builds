@@ -20,7 +20,6 @@
 
 use std::{
 	collections::{BTreeMap, HashSet},
-	path::PathBuf,
 	rc::Rc,
 };
 
@@ -29,6 +28,7 @@ use stencil_git::{
 	model::{Change, DiffRequest, FileChange, Oid, Scope, WorkingFile},
 	ops::Op,
 	repo::{OpenMode, RepoSession},
+	repos::Place,
 };
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, NodeId, PointerButton, css::Property as P, ui,
@@ -63,7 +63,7 @@ pub enum Sheet {
 
 impl Sheet {
 	/// The repository the sheet shows.
-	fn root(self, app: &Tern) -> Option<PathBuf> {
+	fn root(self, app: &Tern) -> Option<Place> {
 		match self {
 			Self::Block(id) => git::root(app, id),
 			Self::Changes => app.git.changes.root.clone(),
@@ -904,10 +904,23 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 		return;
 	};
 	if sheet == Sheet::Changes {
-		let path = root.join(&request.path);
+		let path = stencil_files::proto::join(&root.root, request.path.as_bytes());
 		let block = git::block_for(app, &root);
-		if block.is_none() && path.is_file() {
-			let file = crate::session::file::FileRef::local(path);
+		// A remote host's disk is not here to ask: its working tree says
+		// whether the file is gone.
+		let on_disk = if root.is_local() {
+			path.is_file()
+		} else {
+			app.session.repos.get(&root).is_some_and(|repo| {
+				!repo.snap.working.files.iter().any(|f| {
+					f.path == request.path
+						&& (f.unstaged == Some(Change::Deleted)
+							|| f.unstaged.is_none() && f.staged == Some(Change::Deleted))
+				})
+			})
+		};
+		if block.is_none() && on_disk {
+			let file = crate::session::file::FileRef { host: root.host, path };
 			crate::view::file::open(app, crate::view::file::Open {
 				file,
 				line: None,

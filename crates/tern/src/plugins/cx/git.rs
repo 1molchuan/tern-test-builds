@@ -13,7 +13,7 @@ use stencil_git::{
 	model::{Scope, Snapshot, Working, WorkingFile},
 	ops::Op,
 	read,
-	repos::Opening,
+	repos::{Opening, Place},
 };
 
 use super::{Shared, app_id, borrow, lua_id};
@@ -89,7 +89,7 @@ impl UserData for GitCx<'_> {
 		});
 		methods.add_method("open", |lua, cx, (repo, opts): (Value, Option<Table>)| {
 			let mut app = borrow(&cx.app)?;
-			let dir = directory(&app, repo)?;
+			let dir = Place::local(directory(&app, repo)?);
 			let how = option::<String>(&opts, "how")?.unwrap_or_else(|| String::from("default"));
 			let how = crate::plugins::how(&how, app.session.focus_id())
 				.ok_or_else(|| mlua::Error::runtime("unknown git block placement"))?;
@@ -469,7 +469,7 @@ mod tests {
 /// git blocks.
 fn mutate(lua: &Lua, cx: &GitCx<'_>, target: Value, op: Op) -> mlua::Result<AnyUserData> {
 	let mut app = borrow(&cx.app)?;
-	let dir = directory(&app, target)?;
+	let dir = Place::local(directory(&app, target)?);
 	let mut op = Some(op);
 	let mut receiver = None;
 	let starting = Instant::now();

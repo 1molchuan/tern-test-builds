@@ -2,7 +2,8 @@
 //! views select, open and edit in it.
 //!
 //! Handlers call methods here; the git work runs on the repository's
-//! [`Worker`] and comes back through [`RepoSession::apply`]. Every
+//! [`Engine`] (its [`Worker`] here, or a remote host's) and comes back
+//! through [`RepoSession::apply`]. Every
 //! background result carries its job's ticket, and results for anything but
 //! the latest request of their kind are dropped, so a slow answer never
 //! overwrites a newer one.
@@ -20,9 +21,10 @@ use crate::{
 	notes::{Level, Notes},
 	ops::{Op, Outcome},
 	read::RepoPrefs,
+	repos::{LOCAL, Place as RepoPlace},
 	stream::{Progress, Update},
 	undo::Record,
-	worker::{Event, Job, Worker},
+	worker::{Engine, Event, Job, Worker},
 };
 
 /// Back / forward entries kept per repository ([`RepoSession::travel`]).
@@ -397,10 +399,12 @@ struct Tickets {
 
 /// One open repository.
 pub struct RepoSession {
-	/// Worktree root.
+	/// Worktree root (on [`Self::host`]).
 	pub root:            PathBuf,
-	/// The git worker.
-	worker:              Worker,
+	/// The host it is on ([`LOCAL`]: this machine).
+	pub host:            u8,
+	/// Where its jobs run.
+	worker:              Box<dyn Engine>,
 	/// The latest snapshot (provisional until `ready`). Replace it with
 	/// [`Self::set_snapshot`]; status updates change `working` and
 	/// `operation` in place.
@@ -498,6 +502,13 @@ impl RepoSession {
 	) -> Self {
 		let repo = Repo { root: root.clone(), config };
 		let worker = Worker::spawn(repo, cache_dir, waker.callback());
+		Self::with_engine(RepoPlace::local(root), Box::new(worker))
+	}
+
+	/// The repository at `place` (a worktree root there), whose jobs run on
+	/// `worker` ([`Job::Open`] is submitted here).
+	pub fn with_engine(place: RepoPlace, worker: Box<dyn Engine>) -> Self {
+		let RepoPlace { host, root } = place;
 		let snapshot = worker.submit(Job::Open);
 		let name = root
 			.file_name()
@@ -505,6 +516,7 @@ impl RepoSession {
 		let snap = Snapshot { path: root.clone(), name, ..Snapshot::default() };
 		Self {
 			root,
+			host,
 			worker,
 			snap: Rc::new(snap),
 			history: 0,
@@ -533,6 +545,11 @@ impl RepoSession {
 			nav: Nav::default(),
 			tickets: Tickets { snapshot, ..Tickets::default() },
 		}
+	}
+
+	/// Where it is: its host and root.
+	pub fn location(&self) -> RepoPlace {
+		RepoPlace::new(self.host, self.root.clone())
 	}
 
 	/// Sends new call settings to the worker.
@@ -674,7 +691,7 @@ impl RepoSession {
 			},
 			Event::Done { op, result } => self.done(ticket, op, result, notes, quiet),
 			Event::Failed { what, error } => {
-				self.failed(ticket, what, &error, notes);
+				self.failed(ticket, &what, &error, notes);
 			},
 		}
 		self.touch();
@@ -1720,6 +1737,15 @@ impl RepoSession {
 	) {
 		let instruction = instruction.trim();
 		if instruction.is_empty() || self.staging.as_ref().is_some_and(AiStaging::running) {
+			return;
+		}
+		// The run reads and stages files through git on this machine.
+		if self.host != LOCAL {
+			notes.push(
+				Level::Info,
+				"AI staging works in this machine's repositories",
+				"Stage the changes of a repository on a remote host by hand",
+			);
 			return;
 		}
 		let (mut tracked, mut untracked) = (Vec::new(), Vec::new());

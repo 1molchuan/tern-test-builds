@@ -592,7 +592,10 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 		move |app| reveal_file(app, &o, &p)
 	}));
 	items.push(item("Copy file path", Icon::Copy, {
-		let abs = absolute(origin, Some(&p)).display().to_string();
+		// The path on its host (a remote host's is copied as text all the same).
+		let abs = stencil_files::proto::join(&origin.root.root, p.as_bytes())
+			.display()
+			.to_string();
 		move |app| copy(app, &abs)
 	}));
 	if scope != FileScope::Committed {
@@ -751,9 +754,21 @@ pub fn copy(app: &mut Tern, text: &str) {
 }
 
 /// The absolute path of repository-relative `path` in `origin`'s
-/// repository (the repository root when `None`).
-fn absolute(origin: &Origin, path: Option<&str>) -> PathBuf {
-	path.map_or_else(|| origin.root.clone(), |p| origin.root.join(p))
+/// repository (the repository root when `None`) on this machine; `None`,
+/// said in a note, for a remote host's repository, whose files other apps
+/// here cannot open.
+fn absolute(app: &mut Tern, origin: &Origin, path: Option<&str>) -> Option<PathBuf> {
+	if !origin.root.is_local() {
+		app.session.repos.notes.push(
+			Level::Info,
+			"The repository is on a remote host",
+			"Apps on this machine can't open its files",
+		);
+		app.render();
+		return None;
+	}
+	let root = &origin.root.root;
+	Some(path.map_or_else(|| root.clone(), |p| root.join(p)))
 }
 
 /// Runs a user-configured command line (`code --wait`) with `arg`.
@@ -789,7 +804,9 @@ fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 /// Opens `path` (or the repository) of `origin`'s repository in the
 /// external editor.
 pub fn external_editor(app: &mut Tern, origin: &Origin, path: Option<&str>) {
-	let target = absolute(origin, path);
+	let Some(target) = absolute(app, origin, path) else {
+		return;
+	};
 	let line = app.session.settings.git.external_editor.clone();
 	spawn_line(app, &line, &target, "editor");
 }
@@ -797,19 +814,23 @@ pub fn external_editor(app: &mut Tern, origin: &Origin, path: Option<&str>) {
 /// Opens a shell block in `origin`'s repository beside the focused pane
 /// (Open terminal here).
 pub fn external_terminal(app: &mut Tern, origin: &Origin) {
-	app.session.split_in(Axis::Row, origin.root.clone());
+	app.session.split_in(Axis::Row, origin.root.root.clone());
 	app.render();
 }
 
 /// Opens `path` of `origin`'s repository with the system's default
 /// application.
 pub fn open_default(app: &mut Tern, origin: &Origin, path: &str) {
-	app.system.open_path(absolute(origin, Some(path)));
+	if let Some(target) = absolute(app, origin, Some(path)) {
+		app.system.open_path(target);
+	}
 }
 
 /// Shows `path` of `origin`'s repository in Finder / Explorer.
 pub fn reveal_file(app: &mut Tern, origin: &Origin, path: &str) {
-	app.system.reveal_path(absolute(origin, Some(path)));
+	if let Some(target) = absolute(app, origin, Some(path)) {
+		app.system.reveal_path(target);
+	}
 }
 
 /// Opens remote `name`'s web page in a browser block (nothing without

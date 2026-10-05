@@ -476,7 +476,7 @@ pub struct FileChange {
 }
 
 /// A commit's full metadata and changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommitDetail {
 	/// Full id.
 	pub id:              Oid,
@@ -508,7 +508,7 @@ pub struct CommitDetail {
 
 /// The combined change of an inclusive commit selection: `oldest^` (the
 /// empty tree for a root) against `newest`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RangeDetail {
 	/// The oldest selected commit.
 	pub oldest: Oid,
@@ -519,7 +519,7 @@ pub struct RangeDetail {
 }
 
 /// Which two trees a diff compares.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Scope {
 	/// A commit against its first parent.
 	Commit(Oid),
@@ -537,7 +537,7 @@ pub enum Scope {
 }
 
 /// A request for one file's diff.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DiffRequest {
 	/// The path (new side).
 	pub path:       String,
@@ -600,7 +600,7 @@ impl Whitespace {
 }
 
 /// One file's diff, aligned for side-by-side display.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffDoc {
 	/// What was asked for.
 	pub request:   DiffRequest,
@@ -627,7 +627,7 @@ pub struct DiffDoc {
 }
 
 /// One aligned row of a [`DiffDoc`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffRow {
 	/// What the row shows.
 	pub kind: RowKind,
@@ -639,7 +639,7 @@ pub struct DiffRow {
 }
 
 /// The kind of a [`DiffRow`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RowKind {
 	/// Unchanged on both sides.
 	Context,
@@ -654,7 +654,7 @@ pub enum RowKind {
 }
 
 /// One side's line in a [`DiffRow`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
 	/// 1-based line number on its side.
 	pub no:   u32,
@@ -665,7 +665,7 @@ pub struct Line {
 }
 
 /// A hunk of a [`DiffDoc`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hunk {
 	/// Index of its `RowKind::Hunk` row.
 	pub row:       usize,
@@ -683,7 +683,7 @@ pub struct Hunk {
 
 /// A changed row picked for line staging: the old and new line numbers
 /// travel together so a replacement is never split.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LineSel {
 	/// The removed line, if any.
 	pub old: Option<u32>,
@@ -692,7 +692,7 @@ pub struct LineSel {
 }
 
 /// A revision of a file for the file view.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Rev {
 	/// The worktree file.
 	Worktree,
@@ -703,15 +703,17 @@ pub enum Rev {
 }
 
 /// A whole file at one revision, decoded for the code view.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileDoc {
 	/// Path.
 	pub path:   String,
 	/// Revision.
 	pub rev:    Rev,
 	/// The text (empty when binary).
+	#[serde(with = "crate::wire::rope")]
 	pub text:   stencil_textbuf::Rope,
 	/// How it is stored: encoding, byte order mark, line endings.
+	#[serde(with = "crate::wire::meta")]
 	pub stored: stencil_textbuf::encoding::Meta,
 	/// The decode replaced invalid bytes with U+FFFD.
 	pub lossy:  bool,
@@ -730,11 +732,13 @@ pub struct FileDoc {
 /// an index or commit revision gets its diff's old side as both (the
 /// parent's version, or `HEAD`'s for the index); a version that does not
 /// exist there is empty (every line added).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileBases {
 	/// Compared first (`None`: nothing to compare with).
+	#[serde(with = "crate::wire::rope_opt")]
 	pub index: Option<stencil_textbuf::Rope>,
 	/// Compared when the text equals `index`.
+	#[serde(with = "crate::wire::rope_opt")]
 	pub head:  Option<stencil_textbuf::Rope>,
 }
 

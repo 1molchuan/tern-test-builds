@@ -56,7 +56,7 @@ pub enum Side {
 }
 
 /// Observable ingestion state of a [`DiffStream`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Progress {
 	/// Complete old-side lines.
 	pub old_lines:           usize,
@@ -83,7 +83,7 @@ impl Progress {
 
 /// Lines that completed since the last update, as display text (decoded,
 /// CR dropped, tabs expanded — the text of the final [`DiffDoc`]'s lines).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Update {
 	/// Index of the first old line in `old_lines`.
 	pub old_offset: usize,

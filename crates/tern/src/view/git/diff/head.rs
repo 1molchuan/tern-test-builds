@@ -114,7 +114,7 @@ fn key(app: &Tern, id: u64) -> Option<HeadKey> {
 		(open.hunk, doc.map_or(0, |d| d.hunks.len()))
 	};
 	let settings = &app.session.settings.git;
-	let origin = Origin::repo(repo.root.clone());
+	let origin = Origin::repo(repo.location());
 	Some(HeadKey {
 		path: req.path.clone(),
 		from: req.old_path.clone().filter(|o| *o != req.path),

@@ -367,18 +367,21 @@ fn head_label(app: &Tern) -> String {
 /// The folder new paths start in: the parent of the repository root the
 /// form acts on, else the folder it names when that is no repository root
 /// (Clone and Create repository from a pane's directory), else the home
-/// directory (tilde form, trailing `/`).
+/// directory (tilde form, trailing `/`). New repositories are made on this
+/// machine: a remote host's repository starts at home.
 fn start_dir(app: &Tern) -> String {
 	let home = stencil_platform::user::home();
 	app.git
 		.dialog
 		.origin
 		.as_ref()
+		.filter(|o| o.root.is_local())
 		.and_then(|o| {
-			if pathpick::is_repo(&o.root) {
-				o.root.parent()
+			let root = &o.root.root;
+			if pathpick::is_repo(root) {
+				root.parent()
 			} else {
-				o.root.is_dir().then_some(o.root.as_path())
+				root.is_dir().then_some(root.as_path())
 			}
 		})
 		.map(|dir| pathpick::tilde(dir, home.as_deref()))

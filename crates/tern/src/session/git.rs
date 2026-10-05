@@ -11,15 +11,13 @@
 //! tab or iOS window keeps the blocks other windows opened but runs no
 //! git.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use std::path::Path;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use stencil_git::{
 	notes::Level,
-	repos::{Polled, Repos},
+	repos::{Place, Polled, Repos},
 	settings::GitSettings,
 };
 
@@ -91,16 +89,17 @@ pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
 impl super::Session {
 	/// Opens a git block on the repository at `root` beside the focused pane
 	/// (no tab open: a tab of its own); it takes focus. Returns its id.
-	pub fn open_git(&mut self, root: PathBuf) -> u64 {
+	pub fn open_git(&mut self, root: Place) -> u64 {
 		self.new_git(root, super::file::Where::Beside)
 	}
 
-	/// Opens a local git block using the native block placement vocabulary.
-	pub fn new_git(&mut self, root: PathBuf, how: super::file::Where) -> u64 {
+	/// Opens a git block on `root`'s host using the native block placement
+	/// vocabulary.
+	pub fn new_git(&mut self, root: Place, how: super::file::Where) -> u64 {
 		use super::{Axis, file::Where, hosts};
 
-		if self.current_host() != hosts::LOCAL {
-			self.switch_host(hosts::LOCAL);
+		if self.current_host() != root.host {
+			self.switch_host(root.host);
 		}
 		if how == Where::Default
 			&& let Some(id) = self.git_blocks(&root).first().copied()
@@ -109,18 +108,19 @@ impl super::Session {
 			return id;
 		}
 		if let Where::Replace(id) = how
+			&& hosts::host_of(id) == root.host
 			&& self.pane(id).and_then(Pane::git).is_some()
 		{
-			self.navigate_git(id, root);
+			self.navigate_git(id, root.root);
 			self.focus(id);
 			return id;
 		}
 		let focus = self.focus_id();
-		let id = self.id();
-		tracing::debug!(id, path = %root.display(), "git block opened");
+		let id = self.id_on(root.host);
+		tracing::debug!(id, host = root.host, path = %root.root.display(), "git block opened");
 		self
 			.panes
-			.push(Pane::git_block(id, GitBlock { root, back: Vec::new() }));
+			.push(Pane::git_block(id, GitBlock { root: root.root, back: Vec::new() }));
 		match how {
 			Where::Tab => self.open_beside(None, id),
 			Where::Below => self.open_split(focus, id, Axis::Column),
@@ -195,7 +195,7 @@ impl super::Session {
 
 	/// The git blocks of the active tab (in its splits or floating, zoomed
 	/// away or not) showing the repository at `root`, the focused one first.
-	pub fn git_blocks(&self, root: &Path) -> Vec<u64> {
+	pub fn git_blocks(&self, root: &Place) -> Vec<u64> {
 		let Some(tab) = self.tab() else {
 			return Vec::new();
 		};
@@ -203,10 +203,11 @@ impl super::Session {
 			.blocks()
 			.into_iter()
 			.filter(|&id| {
-				self
-					.pane(id)
-					.and_then(Pane::git)
-					.is_some_and(|g| g.root == root)
+				super::hosts::host_of(id) == root.host
+					&& self
+						.pane(id)
+						.and_then(Pane::git)
+						.is_some_and(|g| g.root == root.root)
 			})
 			.collect();
 		ids.sort_by_key(|&id| id != tab.focus);
@@ -225,7 +226,7 @@ impl super::Session {
 			self.checkout_epoch += 1;
 		}
 		for root in created {
-			self.open_git(root);
+			self.open_git(Place::local(root));
 		}
 		changed || noted || opened
 	}
@@ -262,11 +263,14 @@ impl super::Session {
 	/// Keeps repositories needed by git blocks or visible repository views
 	/// (Files git tabs and Git preferences), with a bounded grace period for
 	/// repositories no view needs any more.
-	pub fn retain_repos(&mut self, keep: &[PathBuf]) {
-		let shown: Vec<PathBuf> = self
+	pub fn retain_repos(&mut self, keep: &[Place]) {
+		let shown: Vec<Place> = self
 			.panes
 			.iter()
-			.filter_map(|p| p.git().map(|g| g.root.clone()))
+			.filter_map(|p| {
+				let block = p.git()?;
+				Some(Place::new(super::hosts::host_of(p.id), block.root.clone()))
+			})
 			.collect();
 		self
 			.repos

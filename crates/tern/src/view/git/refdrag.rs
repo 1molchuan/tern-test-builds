@@ -69,11 +69,16 @@ pub fn install(app: &mut Tern) {
 		});
 }
 
+/// `origin`'s repository as a ref node's `data-repo`: its host and root.
+fn repo_key(origin: &Origin) -> String {
+	format!("{}:{}", origin.root.host, origin.root.root.display())
+}
+
 /// Makes `node` a draggable ref of `origin`'s repository and a drop target.
 pub fn attach(app: &mut Tern, origin: &Origin, node: NodeId, target: &RefTarget) {
 	let ui = &mut app.ui;
 	ui.set_attr(node, "data-ref", target.name.clone());
-	ui.set_attr(node, "data-repo", origin.root.to_string_lossy().into_owned());
+	ui.set_attr(node, "data-repo", repo_key(origin));
 	if target.tag {
 		ui.set_attr(node, "data-tag", true);
 	}
@@ -231,7 +236,7 @@ fn target_at(app: &mut Tern, origin: &Origin, x: f32, y: f32) -> Option<(NodeId,
 		.ui
 		.inclusive_ancestors(hit)
 		.find(|&n| app.ui.attr(n, "data-ref").is_some())?;
-	if app.ui.attr(node, "data-repo")?.text()? != origin.root.to_string_lossy() {
+	if app.ui.attr(node, "data-repo")?.text()? != repo_key(origin) {
 		return None;
 	}
 	let name = app.ui.attr(node, "data-ref")?.text()?.into_owned();

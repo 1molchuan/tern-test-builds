@@ -573,7 +573,10 @@ pub fn can_edit(app: &Tern, origin: &Origin, path: &str) -> bool {
 				.filter(|o| o.request.path == path)
 				.and_then(|o| o.doc.as_deref())
 				.is_none_or(|d| !d.binary && d.assets.is_none())
-			&& r.root.join(path).symlink_metadata().is_ok_and(|m| m.is_file())
+			// A remote host's disk is not here to ask: its working tree
+			// said the file is there.
+			&& (r.host != stencil_git::repos::LOCAL
+				|| r.root.join(path).symlink_metadata().is_ok_and(|m| m.is_file()))
 	})
 }
 
@@ -592,7 +595,8 @@ pub fn start(app: &mut Tern, origin: &Origin, path: &str) {
 			.filter(|_| editor.shows && editor.file.as_ref().is_some_and(|(f, _)| f.path == path))?;
 		u32::try_from(marks.line + 1).ok()
 	});
-	let file = FileRef::local(origin.root.join(path));
+	let path = stencil_files::proto::join(&origin.root.root, path.as_bytes());
+	let file = FileRef { host: origin.root.host, path };
 	crate::view::file::open(app, Open { file, line, col: None, how: Where::Default });
 	app.render();
 }

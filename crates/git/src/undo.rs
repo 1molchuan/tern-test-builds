@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// One undoable change.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Record {
 	/// `HEAD` (and its branch) moved.
 	Head {

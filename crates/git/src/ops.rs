@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// One repository mutation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Op {
 	/// `git add` these paths (deletions and untracked files included).
 	Stage(Vec<String>),
@@ -251,7 +251,7 @@ impl Default for Gitflow {
 }
 
 /// What a successful [`Op`] reports.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Outcome {
 	/// Toast text (`Checked out main`).
 	pub message: String,

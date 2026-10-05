@@ -40,7 +40,7 @@ const FILE_HISTORY_LIMIT: usize = 2_000;
 const PATCH_BYTES: usize = 120_000;
 
 /// Work for the git thread.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Job {
 	/// The cached snapshot (provisional) when there is one, then a real
 	/// snapshot at the current limit.
@@ -94,7 +94,7 @@ pub enum Job {
 }
 
 /// A result from the git thread.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Event {
 	/// A full snapshot (provisional when painted from the cache).
 	Snapshot(Box<Snapshot>),
@@ -149,7 +149,7 @@ pub enum Event {
 	/// A read failed.
 	Failed {
 		/// What was being read (`diff`, `snapshot`, …).
-		what:  &'static str,
+		what:  std::borrow::Cow<'static, str>,
 		/// The error message.
 		error: String,
 	},
@@ -255,14 +255,42 @@ impl Worker {
 	/// their job's ticket.
 	pub fn submit(&self, job: Job) -> u64 {
 		let ticket = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+		self.submit_with(ticket, job);
+		ticket
+	}
+
+	/// Queues `job` under `ticket`, which its events carry: the tickets of a
+	/// remote host's engine ([`Engine`]) are numbered where it is used.
+	pub fn submit_with(&self, ticket: u64, job: Job) {
 		self.queue.pending.lock().push(ticket, job);
 		self.queue.ready.notify_one();
-		ticket
 	}
 
 	/// Takes every queued event, oldest first.
 	pub fn drain(&self) -> Vec<(u64, Event)> {
 		self.inbox.lock().drain(..).collect()
+	}
+}
+
+/// Where a repository's jobs run: its [`Worker`] on this machine, or a
+/// remote host's worker through that host's link
+/// ([`crate::repos::Link`]).
+pub trait Engine {
+	/// Queues `job`; returns its ticket (monotonic, per engine). Events
+	/// carry their job's ticket.
+	fn submit(&self, job: Job) -> u64;
+
+	/// Takes every event that arrived, oldest first.
+	fn drain(&self) -> Vec<(u64, Event)>;
+}
+
+impl Engine for Worker {
+	fn submit(&self, job: Job) -> u64 {
+		Self::submit(self, job)
+	}
+
+	fn drain(&self) -> Vec<(u64, Event)> {
+		Self::drain(self)
 	}
 }
 
@@ -396,8 +424,10 @@ impl Runner {
 				.map(Event::RepoPrefs)
 				.map_err(|error| ("repository preferences", error)),
 		};
-		let event =
-			event.unwrap_or_else(|(what, error)| Event::Failed { what, error: error.to_string() });
+		let event = event.unwrap_or_else(|(what, error)| Event::Failed {
+			what:  what.into(),
+			error: error.to_string(),
+		});
 		self.emit(ticket, event);
 	}
 
@@ -407,7 +437,7 @@ impl Runner {
 			Ok(snapshot) => snapshot,
 			Err(error) => {
 				let error = error.to_string();
-				return self.emit(ticket, Event::Failed { what: "snapshot", error });
+				return self.emit(ticket, Event::Failed { what: "snapshot".into(), error });
 			},
 		};
 		self.refs_sig = Some(snapshot.refs_sig);
@@ -429,13 +459,13 @@ impl Runner {
 			Ok(sig) if self.refs_sig == Some(sig) => {
 				let event = match read::status(&self.repo) {
 					Ok((working, operation)) => Event::Status { working, operation },
-					Err(error) => Event::Failed { what: "status", error: error.to_string() },
+					Err(error) => Event::Failed { what: "status".into(), error: error.to_string() },
 				};
 				self.emit(ticket, event);
 			},
 			Ok(_) => self.snapshot(ticket),
 			Err(error) => {
-				self.emit(ticket, Event::Failed { what: "refresh", error: error.to_string() });
+				self.emit(ticket, Event::Failed { what: "refresh".into(), error: error.to_string() });
 			},
 		}
 	}
@@ -456,7 +486,7 @@ impl Runner {
 		let event = match stream::diff(&self.repo, request, &superseded, &mut progress) {
 			Ok(Some(doc)) => Event::Diff(Box::new(doc)),
 			Ok(None) => return,
-			Err(error) => Event::Failed { what: "diff", error: error.to_string() },
+			Err(error) => Event::Failed { what: "diff".into(), error: error.to_string() },
 		};
 		self.emit(ticket, event);
 	}
@@ -465,7 +495,7 @@ impl Runner {
 	fn emit(&self, ticket: u64, event: Event) {
 		match &event {
 			Event::Failed { what, error } => {
-				tracing::warn!(what, ticket, error = %redact(error), "git read failed");
+				tracing::warn!(what = %what, ticket, error = %redact(error), "git read failed");
 			},
 			Event::Done { op, result: Err(error) } => {
 				tracing::warn!(
@@ -557,9 +587,9 @@ mod tests {
 				.any(|(t, e)| *t == op && matches!(e, Event::Done { result: Err(_), .. }))
 		);
 		assert!(
-			events
-				.iter()
-				.any(|(t, e)| *t == detail && matches!(e, Event::Failed { what: "detail", .. }))
+			events.iter().any(
+				|(t, e)| *t == detail && matches!(e, Event::Failed { what, .. } if what == "detail")
+			)
 		);
 	}
 

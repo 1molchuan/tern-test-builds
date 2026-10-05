@@ -556,6 +556,10 @@ impl Session {
 		if let Some(old) = h.client.replace(client) {
 			old.detach();
 		}
+		// Its repositories run there, through this connection, when its
+		// daemon runs git sessions.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.link_git(host);
 		// Before the screens restore: they open the lenses its plugins claim.
 		self.hear_catalog(host, welcome.plugins.as_deref());
 		if reattach {

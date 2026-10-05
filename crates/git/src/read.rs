@@ -84,7 +84,7 @@ const STASH_FORMAT: &str = "--format=%H%x00%P%x00%ct%x00%gs";
 const STASH_FIELDS: usize = 4;
 
 /// Repository preferences the settings pages show.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepoPrefs {
 	/// Patterns `.gitattributes` routes through `filter=lfs`.
 	pub lfs_patterns:  Vec<String>,

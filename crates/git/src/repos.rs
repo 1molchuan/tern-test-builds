@@ -1,5 +1,6 @@
-//! Every open repository of a window, keyed by its root, with the
-//! notifications, the AI assistant and clone/init jobs they share.
+//! Every open repository of a window, keyed by its [`Place`] (host and
+//! root), with the notifications, the AI assistant and clone/init jobs they
+//! share.
 //!
 //! Views never mutate state from background results: workers, the AI thread
 //! and clone/init threads only queue results and wake the window;
@@ -10,6 +11,10 @@
 //! Nothing here runs git on the UI thread: [`Repos::open`] finds a
 //! directory's worktree on a thread of its own and remembers the answer,
 //! so a directory asked about again resolves at once.
+//!
+//! A remote host's repositories are found and run on that host, through
+//! the [`Link`] the window registered for it ([`Repos::set_link`]); their
+//! jobs and events are the same.
 
 use std::{
 	collections::{BTreeMap, BTreeSet},
@@ -21,7 +26,7 @@ use std::{
 use parking_lot::Mutex;
 
 use crate::{
-	Waker,
+	GitConfig, Waker,
 	ai::{Ai, AiEvent, AiReply, AiTask},
 	model::{PullMode, Scope, Whitespace},
 	notes::{Level, Notes},
@@ -29,6 +34,7 @@ use crate::{
 	ops::Op,
 	repo::{AiAsk, AiState, Quiet, RepoSession},
 	settings::GitSettings,
+	worker::Engine,
 };
 
 /// Warm repositories do no periodic work and expire even if no view renders.
@@ -58,11 +64,62 @@ enum Created {
 	Err(String),
 }
 
+/// This machine's host slot in a [`Place`].
+pub const LOCAL: u8 = 0;
+
+/// Where a repository is: the host it is on ([`LOCAL`], or a remote host's
+/// slot) and its worktree root (or a directory in it, while being found)
+/// there.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Place {
+	/// The host's slot.
+	pub host: u8,
+	/// The path on that host.
+	pub root: PathBuf,
+}
+
+impl Place {
+	/// `root` on host `host`.
+	pub const fn new(host: u8, root: PathBuf) -> Self {
+		Self { host, root }
+	}
+
+	/// `root` on this machine.
+	pub const fn local(root: PathBuf) -> Self {
+		Self { host: LOCAL, root }
+	}
+
+	/// Whether it is on this machine.
+	pub const fn is_local(&self) -> bool {
+		self.host == LOCAL
+	}
+
+	/// `root` on the same host.
+	#[must_use]
+	pub const fn at(&self, root: PathBuf) -> Self {
+		Self { host: self.host, root }
+	}
+}
+
+/// A remote host's git: finds worktrees and runs repositories' jobs on that
+/// host (its daemon's machine). Its engines' events arrive in the
+/// background and wake the window themselves.
+pub trait Link {
+	/// Finds the worktree holding `dir` there with `config`; `done` gets
+	/// its root there, or why not, on any thread (never when the host is
+	/// gone).
+	fn find(&self, dir: &Path, config: &GitConfig, done: Box<dyn FnOnce(Found) + Send>);
+
+	/// An engine running the jobs of the repository at worktree root
+	/// `root` there, configured with `config` (`Job::Open` is the first).
+	fn open(&self, root: &Path, config: GitConfig) -> Box<dyn Engine>;
+}
+
 /// Where the repository holding a directory stands ([`Repos::open`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opening {
-	/// Open at this root (its worktree's toplevel).
-	Open(PathBuf),
+	/// Open at this root (its worktree's toplevel, on the host asked).
+	Open(Place),
 	/// Its worktree is being found off the UI thread; [`Repos::poll`] opens
 	/// it and reports the change.
 	Finding,
@@ -72,7 +129,7 @@ pub enum Opening {
 
 impl Opening {
 	/// The root, once open.
-	pub fn root(self) -> Option<PathBuf> {
+	pub fn root(self) -> Option<Place> {
 		match self {
 			Self::Open(root) => Some(root),
 			Self::Finding | Self::Failed(_) => None,
@@ -80,8 +137,21 @@ impl Opening {
 	}
 }
 
-/// What finding a directory's worktree gave: its root, or why not.
-type Found = Result<PathBuf, String>;
+/// What finding a directory's worktree gave: its root (on the directory's
+/// host), or why not.
+pub type Found = Result<PathBuf, String>;
+
+/// A remote host's [`Link`], and which one it is.
+struct Linked {
+	/// Bumped each time the host's link is replaced: a find the old one
+	/// answers late is dropped.
+	generation: u64,
+	/// The link (`None`: the host is not attached, or its daemon runs no
+	/// git).
+	link:       Option<Box<dyn Link>>,
+	/// Why there is no link.
+	missing:    String,
+}
 
 /// What [`Repos::poll`] applied.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -100,21 +170,24 @@ pub struct Repos {
 	pub creating: Option<String>,
 	/// Bumped on every change the views render.
 	pub version:  u64,
-	/// Open repositories by root.
-	entries:      BTreeMap<PathBuf, Entry>,
+	/// Open repositories by place.
+	entries:      BTreeMap<Place, Entry>,
 	/// The AI assistant.
 	ai:           Ai,
-	/// AI tickets in flight: (ticket, repository root).
-	ai_tickets:   Vec<(u64, PathBuf)>,
+	/// AI tickets in flight: (ticket, repository).
+	ai_tickets:   Vec<(u64, Place)>,
 	/// Finished clones and inits.
 	created:      Arc<Mutex<Vec<Created>>>,
 	/// What finding each directory's worktree gave ([`Self::open`]);
 	/// failures are forgotten when the settings change.
-	found:        BTreeMap<PathBuf, Found>,
+	found:        BTreeMap<Place, Found>,
 	/// Directories whose worktree is being found.
-	finding:      BTreeSet<PathBuf>,
-	/// Finished finds, queued by their threads.
-	finds:        Arc<Mutex<Vec<(PathBuf, Found)>>>,
+	finding:      BTreeSet<Place>,
+	/// Finished finds, queued by their threads, with their host's link
+	/// generation.
+	finds:        Arc<Mutex<Vec<(Place, u64, Found)>>>,
+	/// Remote hosts' links by host slot.
+	links:        BTreeMap<u8, Linked>,
 	/// Wakes the window.
 	waker:        Waker,
 	/// Where snapshot caches live; `None` caches nothing.
@@ -145,6 +218,7 @@ impl Repos {
 			found: BTreeMap::new(),
 			finding: BTreeSet::new(),
 			finds: Arc::new(Mutex::new(Vec::new())),
+			links: BTreeMap::new(),
 			waker,
 			cache,
 			settings: settings.clone(),
@@ -173,8 +247,12 @@ impl Repos {
 			custom_git = settings.use_git_executable,
 			"git settings applied"
 		);
-		for entry in self.entries.values_mut() {
-			entry.repo.configure(config.clone());
+		for (place, entry) in &mut self.entries {
+			entry.repo.configure(if place.is_local() {
+				config.clone()
+			} else {
+				config.for_remote()
+			});
 			entry.repo.limit = entry.repo.limit.max(settings.commit_limit());
 			entry.repo.set_whitespace(settings.diff_whitespace);
 		}
@@ -189,74 +267,147 @@ impl Repos {
 		self.version += 1;
 	}
 
+	/// Finds and runs host `host`'s repositories through `link` from now on
+	/// (`Err`: the host went away, or its daemon runs no git: why). Its
+	/// repositories open through the old link close, and what was found
+	/// there is forgotten: the views open them again through the new one.
+	pub fn set_link(&mut self, host: u8, link: Result<Box<dyn Link>, String>) {
+		if host == LOCAL {
+			return;
+		}
+		let generation = self.links.get(&host).map_or(0, |l| l.generation + 1);
+		let (link, missing) = match link {
+			Ok(link) => (Some(link), String::new()),
+			Err(why) => (None, why),
+		};
+		tracing::debug!(host, linked = link.is_some(), "remote git link set");
+		self
+			.links
+			.insert(host, Linked { generation, link, missing });
+		let before = self.entries.len();
+		self.entries.retain(|place, _| place.host != host);
+		self.found.retain(|place, _| place.host != host);
+		self.finding.retain(|place| place.host != host);
+		self.ai_tickets.retain(|(_, place)| place.host != host);
+		if self.entries.len() != before {
+			tracing::info!(host, closed = before - self.entries.len(), "remote repositories closed");
+		}
+		self.touch();
+	}
+
+	/// Whether host `host`'s repositories run through a link now.
+	pub fn linked(&self, host: u8) -> bool {
+		self.links.get(&host).is_some_and(|l| l.link.is_some())
+	}
+
+	/// Host `host`'s link generation (0 for this machine and hosts never
+	/// linked).
+	fn generation(&self, host: u8) -> u64 {
+		self.links.get(&host).map_or(0, |l| l.generation)
+	}
+
+	/// Host `host`'s link, or why there is none.
+	fn link(&self, host: u8) -> Result<&dyn Link, String> {
+		match self.links.get(&host) {
+			Some(Linked { link: Some(link), .. }) => Ok(link.as_ref()),
+			Some(Linked { missing, .. }) if !missing.is_empty() => Err(missing.clone()),
+			_ => Err(String::from("the host is not connected")),
+		}
+	}
+
 	/// Opens the repository holding `dir` (once; later calls reuse it)
 	/// without running git on the calling thread: the first call for a
 	/// directory finds its worktree on a thread of its own and says
 	/// [`Opening::Finding`]; once [`Self::poll`] took the answer, the
 	/// repository is open (reopened if it was closed since) or the failure
 	/// is kept.
-	pub fn open(&mut self, dir: &Path) -> Opening {
+	pub fn open(&mut self, dir: &Place) -> Opening {
 		if self.entries.contains_key(dir) {
 			self.activate(dir);
-			return Opening::Open(dir.to_path_buf());
+			return Opening::Open(dir.clone());
 		}
 		match self.found.get(dir) {
 			Some(Ok(root)) => {
-				let root = root.clone();
-				self.start(&root);
-				Opening::Open(root)
+				let root = dir.at(root.clone());
+				match self.start(&root) {
+					Ok(()) => Opening::Open(root),
+					Err(error) => Opening::Failed(error),
+				}
 			},
 			Some(Err(error)) => Opening::Failed(error.clone()),
 			None => {
 				self.find(dir);
-				Opening::Finding
+				// A host without a link fails at once.
+				match self.found.get(dir) {
+					Some(Err(error)) => Opening::Failed(error.clone()),
+					_ => Opening::Finding,
+				}
 			},
 		}
 	}
 
 	/// The open repository holding `dir`, as [`Self::open`] found it.
-	pub fn holding(&self, dir: &Path) -> Option<&RepoSession> {
-		let root = match self.found.get(dir) {
-			Some(Ok(root)) => root,
-			_ => dir,
-		};
-		self.get(root)
+	pub fn holding(&self, dir: &Place) -> Option<&RepoSession> {
+		match self.found.get(dir) {
+			Some(Ok(root)) => self.get(&dir.at(root.clone())),
+			_ => self.get(dir),
+		}
 	}
 
-	/// Finds the worktree holding `dir` on a thread of its own (once at a
-	/// time per directory); [`Self::poll`] takes the answer.
-	fn find(&mut self, dir: &Path) {
-		if !self.finding.insert(dir.to_path_buf()) {
+	/// Finds the worktree holding `dir` (once at a time per directory): on
+	/// a thread of its own here, through its host's link there;
+	/// [`Self::poll`] takes the answer.
+	fn find(&mut self, dir: &Place) {
+		if !self.finding.insert(dir.clone()) {
 			return;
 		}
-		tracing::debug!(dir = %dir.display(), "finding the repository");
+		tracing::debug!(host = dir.host, dir = %dir.root.display(), "finding the repository");
 		let (finds, wake) = (Arc::clone(&self.finds), self.waker.callback());
-		let (owned, config) = (dir.to_path_buf(), self.settings.git_config());
+		let generation = self.generation(dir.host);
+		let config = self.settings.git_config();
+		let owned = dir.clone();
+		let done = move |found: Found| {
+			finds.lock().push((owned, generation, found));
+			wake();
+		};
+		if !dir.is_local() {
+			match self.link(dir.host) {
+				Ok(link) => link.find(&dir.root, &config.for_remote(), Box::new(done)),
+				Err(error) => {
+					self.finding.remove(dir);
+					self.found.insert(dir.clone(), Err(error));
+				},
+			}
+			return;
+		}
+		let path = dir.root.clone();
 		let spawned = std::thread::Builder::new()
 			.name(String::from("git-find"))
-			.spawn(move || {
-				let found = crate::discover(&owned, &config);
-				finds.lock().push((owned, found));
-				wake();
-			});
+			.spawn(move || done(crate::discover(&path, &config)));
 		if let Err(error) = spawned {
 			tracing::error!(error = %error, "cannot start the repository finder");
 			self.finding.remove(dir);
-			self.found.insert(dir.to_path_buf(), Err(error.to_string()));
+			self.found.insert(dir.clone(), Err(error.to_string()));
 		}
 	}
 
-	/// Opens the repository at worktree root `root` unless it is open.
-	fn start(&mut self, root: &Path) {
+	/// Opens the repository at worktree root `root` unless it is open: its
+	/// worker here, or through its host's link there (`Err`: none).
+	fn start(&mut self, root: &Place) -> Result<(), String> {
 		if self.entries.contains_key(root) {
 			self.activate(root);
-			return;
+			return Ok(());
 		}
 		let config = self.settings.git_config();
-		let mut repo = RepoSession::open(root.to_path_buf(), config, self.cache.clone(), &self.waker);
+		let mut repo = if root.is_local() {
+			RepoSession::open(root.root.clone(), config, self.cache.clone(), &self.waker)
+		} else {
+			let engine = self.link(root.host)?.open(&root.root, config.for_remote());
+			RepoSession::with_engine(root.clone(), engine)
+		};
 		repo.limit = self.settings.commit_limit();
 		repo.whitespace = self.settings.diff_whitespace;
-		self.entries.insert(root.to_path_buf(), Entry {
+		self.entries.insert(root.clone(), Entry {
 			repo,
 			auto_fetch: Instant::now(),
 			idle_since: None,
@@ -264,16 +415,18 @@ impl Repos {
 			refreshed: Instant::now(),
 		});
 		tracing::info!(
-			root = %root.display(),
+			host = root.host,
+			root = %root.root.display(),
 			repositories = self.entries.len(),
 			"repository opened"
 		);
 		self.touch();
+		Ok(())
 	}
 
 	/// Reuses a warm repository, refreshing only after it has been hidden
 	/// long enough to miss the normal visible polling interval.
-	fn activate(&mut self, root: &Path) {
+	fn activate(&mut self, root: &Place) {
 		if let Some(entry) = self.entries.get_mut(root)
 			&& let Some(at) = entry.idle_since.take()
 			&& at.elapsed() >= REACTIVATE_STALE
@@ -285,11 +438,11 @@ impl Repos {
 
 	/// Names the repositories visible now. A recent reactivation needs no
 	/// status job; older state refreshes once. Only these auto-fetch.
-	pub fn set_active(&mut self, roots: &[PathBuf]) {
+	pub fn set_active(&mut self, roots: &[Place]) {
 		self.set_active_at(roots, Instant::now());
 	}
 
-	fn set_active_at(&mut self, roots: &[PathBuf], now: Instant) {
+	fn set_active_at(&mut self, roots: &[Place], now: Instant) {
 		for (root, entry) in &mut self.entries {
 			let active = roots.contains(root);
 			if active && !entry.active && now >= entry.refreshed + REACTIVATE_STALE {
@@ -301,42 +454,42 @@ impl Repos {
 	}
 
 	/// The repository at `root`, when open.
-	pub fn get(&self, root: &Path) -> Option<&RepoSession> {
+	pub fn get(&self, root: &Place) -> Option<&RepoSession> {
 		self.entries.get(root).map(|e| &e.repo)
 	}
 
 	/// The repository at `root`, mutably, when open.
-	pub fn get_mut(&mut self, root: &Path) -> Option<&mut RepoSession> {
+	pub fn get_mut(&mut self, root: &Place) -> Option<&mut RepoSession> {
 		self.entries.get_mut(root).map(|e| &mut e.repo)
 	}
 
 	/// The repository at `root` (if open) and the notifications, borrowed
 	/// together.
-	pub fn split(&mut self, root: &Path) -> (Option<&mut RepoSession>, &mut Notes) {
+	pub fn split(&mut self, root: &Place) -> (Option<&mut RepoSession>, &mut Notes) {
 		(self.entries.get_mut(root).map(|e| &mut e.repo), &mut self.notes)
 	}
 
 	/// Runs `f` on the repository at `root` (when open) and the
 	/// notifications.
-	pub fn with(&mut self, root: &Path, f: impl FnOnce(&mut RepoSession, &mut Notes)) {
+	pub fn with(&mut self, root: &Place, f: impl FnOnce(&mut RepoSession, &mut Notes)) {
 		if let (Some(repo), notes) = self.split(root) {
 			f(repo, notes);
 		}
 	}
 
-	/// The open repositories' roots, sorted.
-	pub fn roots(&self) -> impl Iterator<Item = &Path> {
-		self.entries.keys().map(PathBuf::as_path)
+	/// The open repositories' places, sorted.
+	pub fn roots(&self) -> impl Iterator<Item = &Place> {
+		self.entries.keys()
 	}
 
 	/// Keeps used repositories and a bounded, short-lived warm set.
 	/// Hidden repositories are not auto-fetched; polling evicts them even
 	/// when no view renders again.
-	pub fn retain(&mut self, keep: impl Fn(&Path) -> bool) {
+	pub fn retain(&mut self, keep: impl Fn(&Place) -> bool) {
 		self.retain_at(keep, Instant::now());
 	}
 
-	fn retain_at(&mut self, keep: impl Fn(&Path) -> bool, now: Instant) {
+	fn retain_at(&mut self, keep: impl Fn(&Place) -> bool, now: Instant) {
 		for (root, entry) in &mut self.entries {
 			if keep(root) {
 				entry.idle_since = None;
@@ -352,7 +505,7 @@ impl Repos {
 		self.entries.retain(|root, entry| {
 			let kept = entry.idle_since.is_none_or(|at| now < at + WARM_GRACE);
 			if !kept {
-				tracing::info!(root = %root.display(), "repository closed");
+				tracing::info!(host = root.host, root = %root.root.display(), "repository closed");
 			}
 			kept
 		});
@@ -370,7 +523,7 @@ impl Repos {
 				.map(|(_, root)| root.clone())
 				.expect("an excess warm repository");
 			self.entries.remove(&root);
-			tracing::info!(root = %root.display(), "repository closed");
+			tracing::info!(host = root.host, root = %root.root.display(), "repository closed");
 		}
 		if self.entries.len() != before {
 			let entries = &self.entries;
@@ -443,24 +596,24 @@ impl Repos {
 	// ------------------------------------------------------------- git ops
 
 	/// Runs `op` in the repository at `root`.
-	pub fn run(&mut self, root: &Path, op: Op) {
+	pub fn run(&mut self, root: &Place, op: Op) {
 		self.with(root, |repo, notes| repo.run(op, notes));
 	}
 
 	/// Fetches every remote of `root` (pruning per the settings).
-	pub fn fetch(&mut self, root: &Path) {
+	pub fn fetch(&mut self, root: &Place) {
 		let prune = self.settings.auto_prune;
 		self.run(root, Op::Fetch { prune });
 	}
 
 	/// Pulls `root` with `mode`, or the preferred mode.
-	pub fn pull(&mut self, root: &Path, mode: Option<PullMode>) {
+	pub fn pull(&mut self, root: &Place, mode: Option<PullMode>) {
 		let mode = mode.unwrap_or(self.settings.pull_mode);
 		self.run(root, Op::Pull(mode));
 	}
 
 	/// Re-reads the repository at `root` (window focus, periodic poll).
-	pub fn refresh(&mut self, root: &Path) {
+	pub fn refresh(&mut self, root: &Place) {
 		if let Some(entry) = self.entries.get_mut(root) {
 			entry.repo.refresh();
 			entry.refreshed = Instant::now();
@@ -502,20 +655,20 @@ impl Repos {
 	// ------------------------------------------------------------------ ai
 
 	/// Asks the AI about the selected commit of `root`.
-	pub fn ask_ai_commit(&mut self, root: &Path) {
+	pub fn ask_ai_commit(&mut self, root: &Place) {
 		if let Some(repo) = self.get_mut(root) {
 			repo.ask_ai_commit();
 		}
 	}
 
 	/// Asks the AI for a message for the staged changes of `root`.
-	pub fn ask_ai_compose(&mut self, root: &Path) {
+	pub fn ask_ai_compose(&mut self, root: &Place) {
 		self.with(root, |repo, notes| repo.ask_ai_compose(notes));
 	}
 
 	/// Starts AI-assisted staging of `root`'s unstaged changes against
 	/// `instruction` ([`crate::ai_stage`]).
-	pub fn ai_stage(&mut self, root: &Path, instruction: &str) {
+	pub fn ai_stage(&mut self, root: &Place, instruction: &str) {
 		let (ai, git, wake) =
 			(self.ai.config().clone(), self.settings.git_config(), self.waker.callback());
 		self.with(root, |repo, notes| repo.ai_stage(instruction, ai, git, wake, notes));
@@ -563,14 +716,25 @@ impl Repos {
 				polled.changed = true;
 			}
 		}
-		let finds: Vec<(PathBuf, Found)> = std::mem::take(&mut *self.finds.lock());
-		for (dir, found) in finds {
+		let finds: Vec<(Place, u64, Found)> = std::mem::take(&mut *self.finds.lock());
+		for (dir, generation, mut found) in finds {
+			// Asked through a link replaced since: the new one is asked again.
+			if generation != self.generation(dir.host) {
+				continue;
+			}
 			self.finding.remove(&dir);
-			match &found {
-				Ok(root) => self.start(root),
-				Err(error) => {
-					tracing::debug!(dir = %dir.display(), error = %error, "no repository here");
-				},
+			if let Ok(root) = &found
+				&& let Err(error) = self.start(&dir.at(root.clone()))
+			{
+				found = Err(error);
+			}
+			if let Err(error) = &found {
+				tracing::debug!(
+					host = dir.host,
+					dir = %dir.root.display(),
+					error = %error,
+					"no repository here"
+				);
 			}
 			self.found.insert(dir, found);
 			polled.changed = true;
@@ -580,8 +744,11 @@ impl Repos {
 			self.creating = None;
 			match result {
 				Created::Ok(root) => {
-					self.start(&root);
-					self.found.insert(root.clone(), Ok(root.clone()));
+					let place = Place::local(root.clone());
+					if let Err(error) = self.start(&place) {
+						tracing::warn!(error = %error, "cannot open the created repository");
+					}
+					self.found.insert(place, Ok(root.clone()));
 					polled.created.push(root);
 				},
 				Created::Err(error) => {
@@ -623,7 +790,7 @@ mod tests {
 			Self(path)
 		}
 
-		fn add(&self, name: &str) -> PathBuf {
+		fn add(&self, name: &str) -> Place {
 			let path = self.0.join(name);
 			std::fs::create_dir_all(&path).unwrap();
 			assert!(
@@ -634,7 +801,7 @@ mod tests {
 					.unwrap()
 					.success()
 			);
-			path
+			Place::local(path)
 		}
 	}
 
@@ -653,8 +820,8 @@ mod tests {
 		let checkouts = Checkouts::new();
 		let root = checkouts.add("a");
 		let mut repos = repos();
-		repos.start(&root);
-		repos.found.insert(root.clone(), Ok(root.clone()));
+		repos.start(&root).unwrap();
+		repos.found.insert(root.clone(), Ok(root.root.clone()));
 		repos.get_mut(&root).unwrap().limit = 12345;
 		let now = Instant::now();
 		repos.retain_at(|_| false, now);
@@ -673,20 +840,20 @@ mod tests {
 		let a = checkouts.add("a");
 		let b = checkouts.add("b");
 		let mut repos = repos();
-		repos.start(&a);
-		repos.start(&b);
+		repos.start(&a).unwrap();
+		repos.start(&b).unwrap();
 		repos.get_mut(&a).unwrap().limit = 12345;
 		let now = Instant::now();
-		repos.retain_at(|root| root == a, now);
+		repos.retain_at(|root| *root == a, now);
 		repos.evict(now + WARM_GRACE);
 		assert_eq!(repos.get(&a).unwrap().limit, 12345);
 		assert!(repos.get(&b).is_none());
 		assert!(!repos.entries[&a].active, "preferences must not enable auto-fetch");
 
 		// Focus moves while the page is visible: only the new checkout stays.
-		repos.start(&b);
+		repos.start(&b).unwrap();
 		let moved = now + WARM_GRACE;
-		repos.retain_at(|root| root == b, moved);
+		repos.retain_at(|root| *root == b, moved);
 		repos.evict(moved + WARM_GRACE);
 		assert!(repos.get(&a).is_none(), "old focus is not pinned");
 		assert!(repos.get(&b).is_some());
@@ -707,7 +874,7 @@ mod tests {
 		let mut repos = repos();
 		let now = Instant::now();
 		for (i, root) in roots.iter().enumerate() {
-			repos.start(root);
+			repos.start(root).unwrap();
 			repos.retain_at(|_| false, now + Duration::from_millis(i as u64));
 		}
 		assert_eq!(repos.entries.len(), WARM_KEEP);
@@ -723,6 +890,65 @@ mod tests {
 		assert_eq!(repos.entries[root].refreshed, stale, "stale reactivation must request status");
 		repos.set_active_at(std::slice::from_ref(root), stale + Duration::from_millis(1));
 		assert_eq!(repos.entries[root].refreshed, stale, "unchanged visibility must not refresh");
+	}
+
+	/// A host whose "remote" git is this machine's: finds answer at once,
+	/// engines are local workers.
+	struct Loopback;
+
+	impl Link for Loopback {
+		fn find(&self, dir: &Path, config: &GitConfig, done: Box<dyn FnOnce(Found) + Send>) {
+			done(crate::discover(dir, config));
+		}
+
+		fn open(&self, root: &Path, config: GitConfig) -> Box<dyn Engine> {
+			let repo = crate::Repo { root: root.to_path_buf(), config };
+			Box::new(crate::worker::Worker::spawn(repo, None, || {}))
+		}
+	}
+
+	/// Polls until `f` holds (a worker answers on its own thread).
+	fn poll_until(repos: &mut Repos, f: impl Fn(&Repos) -> bool) {
+		let deadline = Instant::now() + Duration::from_secs(20);
+		while !f(repos) {
+			assert!(Instant::now() < deadline, "timed out");
+			repos.poll();
+			std::thread::sleep(Duration::from_millis(5));
+		}
+	}
+
+	/// A remote host's repository is found and run through its link, kept
+	/// apart from this machine's repository at the same path, and closed
+	/// when the host's link goes.
+	#[test]
+	fn remote_repositories_run_through_their_hosts_link() {
+		let checkouts = Checkouts::new();
+		let here = checkouts.add("r");
+		std::fs::create_dir_all(here.root.join("sub")).unwrap();
+		let there = Place::new(3, here.root.join("sub"));
+		let mut repos = repos();
+		assert_eq!(
+			repos.open(&there),
+			Opening::Failed(String::from("the host is not connected")),
+			"no link yet"
+		);
+		repos.set_link(3, Ok(Box::new(Loopback)));
+		assert_eq!(repos.open(&there), Opening::Finding);
+		repos.poll();
+		let resolved = std::fs::canonicalize(&here.root).unwrap();
+		let opened = repos.open(&there);
+		let Opening::Open(found) = opened else {
+			panic!("not found: {opened:?}");
+		};
+		assert_eq!(found.host, 3);
+		assert_eq!(std::fs::canonicalize(&found.root).unwrap(), resolved);
+		poll_until(&mut repos, |r| r.get(&found).is_some_and(|repo| repo.ready));
+		assert_eq!(repos.get(&found).unwrap().host, 3);
+		assert!(repos.get(&Place::local(found.root.clone())).is_none(), "hosts stay apart");
+
+		repos.set_link(3, Err(String::from("the host's Tern is too old")));
+		assert!(repos.get(&found).is_none(), "the link's repositories close with it");
+		assert_eq!(repos.open(&there), Opening::Failed(String::from("the host's Tern is too old")));
 	}
 }
 

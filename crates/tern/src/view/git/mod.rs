@@ -50,7 +50,7 @@ pub mod travel;
 
 use std::{
 	cell::RefCell,
-	path::{Path, PathBuf},
+	path::PathBuf,
 	time::{Duration, Instant},
 };
 
@@ -58,7 +58,7 @@ use stencil_git::{
 	notes::Notes,
 	ops::Op,
 	repo::{RepoSession, Selection},
-	repos::Opening,
+	repos::{Opening, Place},
 	settings::GitSettings,
 };
 use stencil_kit::{Theme, ToastLevel};
@@ -163,8 +163,8 @@ pub struct Grip {
 pub struct GitView {
 	/// The block (pane) id.
 	pub id:        u64,
-	/// The repository root it shows.
-	pub root:      PathBuf,
+	/// The repository it shows (its host and root).
+	pub root:      Place,
 	/// Mount points.
 	pub regions:   Regions,
 	/// The pane header's toolbar.
@@ -201,8 +201,8 @@ impl GitView {
 /// repository; only some need a block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
-	/// The repository root.
-	pub root:  PathBuf,
+	/// The repository (its host and root).
+	pub root:  Place,
 	/// The git block it came from.
 	pub block: Option<u64>,
 }
@@ -214,7 +214,7 @@ impl Origin {
 	}
 
 	/// The repository at `root`, from no block.
-	pub const fn repo(root: PathBuf) -> Self {
+	pub const fn repo(root: Place) -> Self {
 		Self { root, block: None }
 	}
 }
@@ -239,7 +239,7 @@ pub struct Parts<'a> {
 
 /// Mounts git block `id`'s skeleton into its pane `body`; the parts mount
 /// at the next [`sync`].
-pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: PathBuf) -> GitView {
+pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: Place) -> GitView {
 	let _span = tracing::trace_span!("git_mount", id).entered();
 	let r = ui!(ui, body =>
 		<div class="gb">
@@ -423,7 +423,7 @@ pub fn sync(app: &mut Tern) {
 /// The repositories the Files pane's Changes and Refs tabs opened (roots as
 /// the repositories resolved them, which may differ from the followed
 /// directory's spelling through symlinks).
-fn tab_roots(app: &Tern) -> Vec<PathBuf> {
+fn tab_roots(app: &Tern) -> Vec<Place> {
 	[&app.git.changes.root, &app.git.refs.root]
 		.into_iter()
 		.flatten()
@@ -456,11 +456,11 @@ fn retarget(app: &mut Tern, id: u64) {
 
 /// Takes git block `id` to the repository at `root` (a linked worktree),
 /// in place; its toolbar's Back returns.
-pub fn navigate(app: &mut Tern, id: u64, root: &Path) {
+pub fn navigate(app: &mut Tern, id: u64, root: &Place) {
 	let Ok(root) = block_root(app, root) else {
 		return;
 	};
-	app.session.navigate_git(id, root);
+	app.session.navigate_git(id, root.root);
 	app.session.focus(id);
 	app.render();
 }
@@ -478,10 +478,10 @@ pub fn back(app: &mut Tern, id: u64) {
 ///
 /// # Errors
 /// `dir` is known not to be in a repository: why.
-pub fn block_root(app: &mut Tern, dir: &Path) -> Result<PathBuf, String> {
+pub fn block_root(app: &mut Tern, dir: &Place) -> Result<Place, String> {
 	match app.session.repos.open(dir) {
 		Opening::Open(root) => Ok(root),
-		Opening::Finding => Ok(dir.to_path_buf()),
+		Opening::Finding => Ok(dir.clone()),
 		Opening::Failed(error) => Err(error),
 	}
 }
@@ -500,15 +500,16 @@ fn open_repo(app: &mut Tern, id: u64) {
 	let root = view.root.clone();
 	match app.session.repos.open(&root) {
 		Opening::Open(found) if found != root => {
-			app.session.resolve_git(id, found);
+			app.session.resolve_git(id, found.root);
 			retarget(app, id);
 		},
 		Opening::Open(_) => {
-			tracing::debug!(id, path = %root.display(), "repository attached to the git block");
+			tracing::debug!(id, path = %root.root.display(), "repository attached to the git block");
 		},
 		Opening::Finding => {},
 		Opening::Failed(error) => {
-			tracing::warn!(id, path = %root.display(), error = %error, "cannot attach the repository");
+			let path = root.root.display();
+			tracing::warn!(id, path = %path, error = %error, "cannot attach the repository");
 			if let Some(view) = view_mut(app, id) {
 				view.failed = Some(error);
 			}
@@ -535,9 +536,9 @@ fn sync_layout(app: &mut Tern, id: u64) {
 	let card = match (&view.failed, repo) {
 		(Some(error), _) => Some(("Not a git repository", error.clone())),
 		(None, Some(r)) if !r.ready => {
-			Some(("Reading the repository…", view.root.display().to_string()))
+			Some(("Reading the repository…", view.root.root.display().to_string()))
 		},
-		(None, None) => Some(("Opening the repository…", view.root.display().to_string())),
+		(None, None) => Some(("Opening the repository…", view.root.root.display().to_string())),
 		_ => None,
 	};
 	ui.toggle_class(root, "stated", card.is_some());
@@ -606,7 +607,7 @@ pub fn window_focus(app: &mut Tern, focused: bool) {
 
 /// Re-reads the repositories the blocks and the Files tabs show.
 fn refresh_shown(app: &mut Tern) {
-	let mut roots: Vec<PathBuf> = blocks(app)
+	let mut roots: Vec<Place> = blocks(app)
 		.into_iter()
 		.filter_map(|id| root(app, id))
 		.collect();
@@ -677,16 +678,23 @@ fn grip_end(app: &mut Tern, id: u64, ev: &Event) {
 
 /// Shows a git block on the focused pane's checkout (New git block): the
 /// tab's block on it, else a new one beside; outside a checkout, a toast
-/// says so.
+/// says so. On a remote host the checkout is found there: the block opens
+/// on the pane's directory and moves to its worktree's root once found.
 pub fn open(app: &mut Tern) {
 	let Some(pane) = app.session.focused() else {
 		return;
 	};
 	let cwd = pane.cwd.clone();
+	let host = crate::session::hosts::host_of(pane.id);
 	// A fresh lookup: a checkout made outside Tern a moment ago is not
 	// reported missing.
 	app.git.root.take();
-	let found = focused_root(app)
+	let dir = if pane.git().is_none() && host != crate::session::hosts::LOCAL {
+		Some(Place::new(host, cwd.clone()))
+	} else {
+		focused_root(app)
+	};
+	let found = dir
 		.ok_or_else(|| format!("{} is not inside a git repository", cwd.display()))
 		.and_then(|dir| block_root(app, &dir));
 	match found {
@@ -714,15 +722,15 @@ pub fn view_mut(app: &mut Tern, id: u64) -> Option<&mut GitView> {
 	app.stage.git_mut(id)
 }
 
-/// The repository root git block `id` shows.
-pub fn root(app: &Tern, id: u64) -> Option<PathBuf> {
-	app.session.pane(id)?.git().map(|g| g.root.clone())
+/// The repository git block `id` shows: its root on the block's host.
+pub fn root(app: &Tern, id: u64) -> Option<Place> {
+	let block = app.session.pane(id)?.git()?;
+	Some(Place::new(crate::session::hosts::host_of(id), block.root.clone()))
 }
 
 /// The repository git block `id` shows, once open.
 pub fn repo(app: &Tern, id: u64) -> Option<&RepoSession> {
-	let pane = app.session.pane(id)?;
-	app.session.repos.get(&pane.git()?.root)
+	app.session.repos.get(&root(app, id)?)
 }
 
 /// The repository git block `id` shows, mutably.
@@ -745,21 +753,26 @@ pub fn run(app: &mut Tern, origin: &Origin, op: Op) {
 
 /// The repository the Files pane's Changes and Refs tabs follow: the
 /// focused git block's, else the checkout holding the focused pane's
-/// directory on this machine. The checkout lookup is reused for the same
-/// directory for [`ROOT_TTL`], until Tern runs a command or creates a
-/// repository.
-pub fn focused_root(app: &Tern) -> Option<PathBuf> {
+/// directory (on a remote host, once a git block found it there). The
+/// checkout lookup is reused for the same directory for [`ROOT_TTL`], until
+/// Tern runs a command or creates a repository.
+pub fn focused_root(app: &Tern) -> Option<Place> {
 	let pane = app.session.focused()?;
-	if let Some(block) = pane.git() {
-		return Some(block.root.clone());
+	if pane.git().is_some() {
+		return root(app, pane.id);
 	}
-	if crate::session::hosts::host_of(pane.id) != crate::session::hosts::LOCAL {
-		return None;
+	let host = crate::session::hosts::host_of(pane.id);
+	if host != crate::session::hosts::LOCAL {
+		return app
+			.session
+			.repos
+			.holding(&Place::new(host, pane.cwd.clone()))
+			.map(RepoSession::location);
 	}
 	let epoch = app.session.checkout_epoch();
 	let fresh = |l: &&RootLookup| l.epoch == epoch && l.cwd == pane.cwd && l.at.elapsed() < ROOT_TTL;
 	if let Some(hit) = app.git.root.borrow().as_ref().filter(fresh) {
-		return hit.root.clone();
+		return hit.root.clone().map(Place::local);
 	}
 	// Spelled as the repositories resolve roots (symlinks followed), so it
 	// matches the blocks' roots.
@@ -767,18 +780,18 @@ pub fn focused_root(app: &Tern) -> Option<PathBuf> {
 		crate::gitinfo::root_of(&pane.cwd).map(|root| dunce::canonicalize(&root).unwrap_or(root));
 	*app.git.root.borrow_mut() =
 		Some(RootLookup { cwd: pane.cwd.clone(), epoch, at: Instant::now(), root: root.clone() });
-	root
+	root.map(Place::local)
 }
 
 /// A git block on `root` in the active tab, the focused one first.
-pub fn block_for(app: &Tern, root: &Path) -> Option<u64> {
+pub fn block_for(app: &Tern, root: &Place) -> Option<u64> {
 	app.session.git_blocks(root).first().copied()
 }
 
 /// A git block on `root` to show something in: the active tab's, else a
 /// new one beside the focused pane. `None` when `root` is known not to be a
 /// repository.
-pub fn reveal(app: &mut Tern, root: &Path) -> Option<u64> {
+pub fn reveal(app: &mut Tern, root: &Place) -> Option<u64> {
 	let root = block_root(app, root).ok()?;
 	if let Some(id) = block_for(app, &root) {
 		return Some(id);

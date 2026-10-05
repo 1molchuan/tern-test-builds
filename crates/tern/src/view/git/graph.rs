@@ -1538,7 +1538,8 @@ fn worktree_path(app: &Tern, id: u64, name: &str) -> Option<PathBuf> {
 /// Takes git block `id` to the linked worktree at `path`, in place (its
 /// toolbar's Back returns).
 fn open_worktree(app: &mut Tern, id: u64, path: &Path) {
-	super::navigate(app, id, path);
+	let to = stencil_git::repos::Place::new(crate::session::hosts::host_of(id), path.to_path_buf());
+	super::navigate(app, id, &to);
 }
 
 /// Right-click on a chip in git block `id`: the ref's menu.

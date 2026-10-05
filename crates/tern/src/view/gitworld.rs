@@ -632,6 +632,7 @@ fn open(app: &mut Tern, repo: &Repo) -> Result<Settle<Tern>, CommandError> {
 		Repo::Dir { path, .. } => Ok(path.clone()),
 	}
 	.map_err(CommandError::Failed)?;
+	let dir = stencil_git::repos::Place::local(dir);
 	let root = git::block_root(app, &dir).map_err(CommandError::Failed)?;
 	match git::block_for(app, &root) {
 		Some(id) => app.session.focus(id),
@@ -970,7 +971,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> Value {
 	let Some(view) = app.stage.git(id) else {
 		return json!({ "ready": false });
 	};
-	let mut value = json!({ "root": view.root, "ready": false });
+	let mut value = json!({ "root": view.root.root, "ready": false });
 	let Some(repo) = app.session.repos.get(&view.root) else {
 		return value;
 	};

@@ -62,7 +62,8 @@ impl ImageKind {
 
 /// An image whose headers (or SVG document) read: its encoded bytes, for the
 /// diff surface's image view to decode at whatever zoom it shows.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(into = "crate::wire::PictureWire", try_from = "crate::wire::PictureWire")]
 pub struct Picture {
 	/// Source format.
 	pub kind:   ImageKind,
@@ -86,7 +87,7 @@ impl std::fmt::Debug for Picture {
 
 /// One side of a change that is not plain diffable text (or is, beside a
 /// side that is not).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Side {
 	/// The file does not exist on this side.
 	Empty,
@@ -150,7 +151,7 @@ impl Side {
 }
 
 /// Both sides of a media or binary change.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Assets {
 	/// The old side.
 	pub old: Side,

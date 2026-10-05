@@ -3083,8 +3083,18 @@ impl Session {
 								// It may also have made or removed a checkout.
 								self.checkout_epoch += 1;
 								if let Some(root) = crate::gitinfo::root_of(&pane.cwd) {
-									self.repos.refresh(&root);
+									self.repos.refresh(&stencil_git::repos::Place::local(root));
 								}
+							}
+						}
+						// On a remote host: the repository a git block found
+						// holding the directory there.
+						#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+						if !local {
+							use stencil_git::{repo::RepoSession, repos::Place};
+							let dir = Place::new(hosts::host_of(pane.id), pane.cwd.clone());
+							if let Some(root) = self.repos.holding(&dir).map(RepoSession::location) {
+								self.repos.refresh(&root);
 							}
 						}
 						let took = run.started.elapsed();

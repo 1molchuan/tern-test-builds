@@ -117,6 +117,17 @@ const ID_BLOCK: u64 = 1 << 32;
 const MAX_TREES: usize = 8;
 /// Most screen sharing sessions one client may keep open.
 const MAX_SCREENS: usize = 4;
+/// Most git sessions (repository engines) one client may keep open.
+const MAX_GITS: usize = 32;
+
+/// A git session's engine (one repository's git thread).
+#[cfg(not(target_os = "ios"))]
+type GitWorker = stencil_git::worker::Worker;
+
+/// A git session's engine: never one where the git client core is not
+/// built.
+#[cfg(target_os = "ios")]
+enum GitWorker {}
 
 /// A screen sharing session the daemon hosts.
 #[cfg(not(target_os = "ios"))]
@@ -157,6 +168,13 @@ enum Note {
 	Gone(u64),
 	/// A client's Files tree session has events ready.
 	Fs {
+		/// The client.
+		client: u64,
+		/// The session.
+		id:     u64,
+	},
+	/// A client's git session has events ready.
+	Git {
 		/// The client.
 		client: u64,
 		/// The session.
@@ -362,6 +380,11 @@ struct Client {
 	fs:       HashMap<u64, Worker>,
 	/// Its screen sharing sessions by session id.
 	screens:  HashMap<u64, Screen>,
+	/// Its git sessions' engines by session id.
+	gits:     HashMap<u64, GitWorker>,
+	/// Its repository finds running ([`MAX_GIT_FINDS`] at most).
+	#[cfg(not(target_os = "ios"))]
+	finds:    Arc<GitFinds>,
 	/// A local window that runs browser ops ([`Request::Browsers`]).
 	browsers: bool,
 	/// A window that takes relayed opens ([`Request::Opens`]).
@@ -1367,6 +1390,9 @@ impl Daemon {
 					events: Events::NONE,
 					fs: HashMap::new(),
 					screens: HashMap::new(),
+					gits: HashMap::new(),
+					#[cfg(not(target_os = "ios"))]
+					finds: Arc::default(),
 					browsers: false,
 					opens: false,
 					window: String::new(),
@@ -1382,6 +1408,10 @@ impl Daemon {
 					tracing::info!(id, kind = ?client.kind, "daemon client detached");
 					retire(client.fs.drain().map(|(_, worker)| worker).collect());
 					retire(client.screens.drain().map(|(_, screen)| screen).collect());
+					retire(client.gits.drain().map(|(_, worker)| worker).collect());
+					// Finds still running answer nobody.
+					#[cfg(not(target_os = "ios"))]
+					client.finds.gone.store(true, Ordering::Relaxed);
 					if client.ready {
 						self.emit(&Event::ClientLeft(client.info(id)));
 					}
@@ -1416,6 +1446,7 @@ impl Daemon {
 				self.request(id, hello);
 			},
 			Note::Fs { client, id } => self.fs_events(client, id),
+			Note::Git { client, id } => self.git_events(client, id),
 			Note::Screen { client, id } => self.screen_events(client, id),
 			Note::Pane(id) => self.pane_wrote(id),
 			Note::Plugins => self.plugins_ready(),
@@ -1680,6 +1711,7 @@ impl Daemon {
 				}
 			},
 			Request::Fs { id, request } => self.fs_request(from, id, request),
+			Request::Git { id, json } => self.git_request(from, id, &json),
 			Request::Screen { id, request } => self.screen_request(from, id, request),
 			Request::File(request) => self.file(from, request),
 			// Scripts drive browsers; windows and remote clients do not.
@@ -1810,6 +1842,115 @@ impl Daemon {
 			let _ = c.tx.send(Arc::from(Reply::Fs { id, event }.encode()));
 		}
 	}
+
+	/// Hands client `from`'s git session `id` a request
+	/// ([`super::git::GitRequest`] JSON): `Find` answers from a thread of
+	/// its own, `Open` starts (or replaces) the session's engine (at most
+	/// [`MAX_GITS`] per client: more fail under the open's ticket), `Job`
+	/// goes to the engine and `Close` ends it.
+	#[cfg(not(target_os = "ios"))]
+	fn git_request(&mut self, from: u64, id: u64, json: &str) {
+		use stencil_files::proto::path_string;
+		use stencil_git::{
+			Repo,
+			worker::{Event as GitEvent, Job},
+		};
+
+		use super::git::{GitReply, GitRequest};
+
+		let request = match serde_json::from_str::<GitRequest>(json) {
+			Ok(request) => request,
+			Err(error) => {
+				tracing::warn!(from, id, %error, "malformed git request");
+				return;
+			},
+		};
+		let Some(client) = self.clients.get_mut(&from) else {
+			return;
+		};
+		match request {
+			GitRequest::Find { dir, config } => {
+				let finds = Arc::clone(&client.finds);
+				if finds.running.fetch_add(1, Ordering::AcqRel) >= MAX_GIT_FINDS {
+					finds.running.fetch_sub(1, Ordering::AcqRel);
+					let reply =
+						GitReply::Found(Err(String::from("Too many repository lookups at once")));
+					send_git(&client.tx, id, &reply);
+					return;
+				}
+				let tx = client.tx.clone();
+				let found = thread::Builder::new()
+					.name("tern-daemon-git-find".into())
+					.spawn(move || {
+						let found =
+							stencil_git::discover(Path::new(&dir), &config).map(|root| path_string(&root));
+						finds.running.fetch_sub(1, Ordering::AcqRel);
+						if !finds.gone.load(Ordering::Relaxed) {
+							send_git(&tx, id, &GitReply::Found(found));
+						}
+					});
+				if let Err(error) = found {
+					client.finds.running.fetch_sub(1, Ordering::AcqRel);
+					let reply = GitReply::Found(Err(error.to_string()));
+					send_git(&client.tx, id, &reply);
+				}
+			},
+			GitRequest::Open { root, config, ticket } => {
+				if !client.gits.contains_key(&id) && client.gits.len() >= MAX_GITS {
+					let event = GitEvent::Failed {
+						what:  "repository".into(),
+						error: String::from("Too many repositories open"),
+					};
+					send_git(&client.tx, id, &GitReply::Event { ticket, event });
+					return;
+				}
+				// The engine's thread only nudges the loop, which forwards
+				// what it queued ([`Daemon::git_events`]).
+				let notes = Arc::clone(&self.notes);
+				let wake = move || {
+					let _ = notes.send(Note::Git { client: from, id });
+				};
+				let cache = stencil_platform::user::Env::current()
+					.cache_dir("Tern")
+					.map(|dir| dir.join("git"));
+				let repo = Repo { root: PathBuf::from(root), config };
+				let worker = GitWorker::spawn(repo, cache, wake);
+				worker.submit_with(ticket, Job::Open);
+				retire(client.gits.insert(id, worker).into_iter().collect());
+			},
+			GitRequest::Job { ticket, job } => {
+				if let Some(worker) = client.gits.get(&id) {
+					worker.submit_with(ticket, job);
+				}
+			},
+			GitRequest::Close => retire(client.gits.remove(&id).into_iter().collect()),
+		}
+	}
+
+	/// Drops git requests: this build has no git client core.
+	#[cfg(target_os = "ios")]
+	fn git_request(&mut self, from: u64, id: u64, _: &str) {
+		tracing::warn!(from, id, "git request on a daemon without git");
+	}
+
+	/// Sends client `client` what its git session `id` queued.
+	#[cfg(not(target_os = "ios"))]
+	fn git_events(&self, client: u64, id: u64) {
+		let Some(c) = self.clients.get(&client) else {
+			return;
+		};
+		let Some(worker) = c.gits.get(&id) else {
+			return;
+		};
+		for (ticket, event) in worker.drain() {
+			send_git(&c.tx, id, &super::git::GitReply::Event { ticket, event });
+		}
+	}
+
+	/// Never called: there is no git session.
+	#[cfg(target_os = "ios")]
+	#[allow(clippy::unused_self, reason = "the desktop build's signature")]
+	const fn git_events(&self, _: u64, _: u64) {}
 
 	/// Hands client `from`'s screen sharing session `id` a request:
 	/// [`screen::Request::Open`] starts the session where this machine can
@@ -2147,6 +2288,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Subscribe { .. } => "subscribe",
 		Request::Wait { .. } => "wait",
 		Request::Fs { .. } => "fs",
+		Request::Git { .. } => "git",
 		Request::Screen { .. } => "screen",
 		Request::File(_) => "file",
 		Request::Browser { .. } => "browser",
@@ -2432,6 +2574,65 @@ fn list(
 		},
 	}
 }
+
+/// Sends git session `id`'s `reply` on a client's frame queue (from the
+/// loop or a thread of its own).
+#[cfg(not(target_os = "ios"))]
+fn send_git(tx: &Sender<Arc<[u8]>>, id: u64, reply: &super::git::GitReply) {
+	if let Some(json) = git_json(id, reply, GIT_REPLY_MAX) {
+		let _ = tx.send(Arc::from(Reply::Git { id, json }.encode()));
+	}
+}
+
+/// The most JSON one git reply carries: well inside a frame
+/// ([`wire::MAX_FRAME`]), which a remote link refuses to pass whole.
+#[cfg(not(target_os = "ios"))]
+const GIT_REPLY_MAX: usize = wire::MAX_FRAME / 4;
+
+/// `reply` as JSON of at most `max` bytes: a larger event is answered in
+/// its place with a failure under its ticket (`Event::Done` failing for an
+/// operation), so its asker stops waiting and the link stays up.
+#[cfg(not(target_os = "ios"))]
+fn git_json(id: u64, reply: &super::git::GitReply, max: usize) -> Option<String> {
+	use stencil_git::worker::Event;
+
+	use super::git::GitReply;
+
+	let json = serde_json::to_string(reply)
+		.inspect_err(|error| tracing::warn!(id, %error, "cannot encode a git reply"))
+		.ok()?;
+	if json.len() <= max {
+		return Some(json);
+	}
+	let GitReply::Event { ticket, event } = reply else {
+		tracing::warn!(id, bytes = json.len(), "git reply too large to send");
+		return None;
+	};
+	tracing::warn!(id, ticket, bytes = json.len(), "git result too large to send");
+	let error = String::from("The result is too large to send from the host");
+	let event = match event {
+		Event::Done { op, .. } => Event::Done { op: op.clone(), result: Err(error) },
+		Event::Diff(_) | Event::DiffStream(_) => Event::Failed { what: "diff".into(), error },
+		Event::File(_) => Event::Failed { what: "file".into(), error },
+		Event::Snapshot(_) => Event::Failed { what: "snapshot".into(), error },
+		_ => Event::Failed { what: "result".into(), error },
+	};
+	serde_json::to_string(&GitReply::Event { ticket: *ticket, event }).ok()
+}
+
+/// A client's repository finds ([`Daemon::git_request`]).
+#[cfg(not(target_os = "ios"))]
+#[derive(Debug, Default)]
+struct GitFinds {
+	/// Finds running.
+	running: std::sync::atomic::AtomicUsize,
+	/// The client went: finds still running answer nobody.
+	gone:    AtomicBool,
+}
+
+/// Most repository finds one client may have running at once.
+#[cfg(not(target_os = "ios"))]
+const MAX_GIT_FINDS: usize = 8;
 
 /// Drops session engines (Files tree workers, screen sharing sessions) on
 /// a thread of their own: each joins its threads, and a folder read or a
@@ -2756,6 +2957,113 @@ mod tests {
 		assert!(daemon.clients[&1].fs.contains_key(&9), "a closed tree frees its place");
 		daemon.note(Note::Gone(1));
 		assert!(daemon.clients.is_empty());
+	}
+
+	#[test]
+	fn a_git_result_too_large_for_a_frame_fails_under_its_ticket() {
+		use stencil_git::{ops::Op, worker::Event as GitEvent};
+
+		use super::super::git::GitReply;
+
+		let decode = |json: &str| match serde_json::from_str::<GitReply>(json) {
+			Ok(GitReply::Event { ticket, event }) => (ticket, event),
+			other => panic!("{other:?}"),
+		};
+		let patch = |text: &str| GitReply::Event {
+			ticket: 7,
+			event:  GitEvent::Patch { scope: stencil_git::model::Scope::Staged, text: text.into() },
+		};
+		let small = git_json(1, &patch("x"), 1024).expect("sent");
+		assert!(matches!(decode(&small), (7, GitEvent::Patch { .. })));
+		let big = "x".repeat(4096);
+		let (ticket, event) = decode(&git_json(1, &patch(&big), 1024).expect("sent"));
+		assert_eq!(ticket, 7, "the failure answers the same ask");
+		assert!(matches!(event, GitEvent::Failed { .. }), "{event:?}");
+		// An operation's answer stays a `Done`, so its spinner stops.
+		let done = GitReply::Event {
+			ticket: 8,
+			event:  GitEvent::Done { op: Op::StageAll, result: Err(big) },
+		};
+		let (ticket, event) = decode(&git_json(1, &done, 1024).expect("sent"));
+		assert_eq!(ticket, 8);
+		assert!(
+			matches!(&event, GitEvent::Done { op: Op::StageAll, result: Err(e) } if e.len() < 100),
+			"{event:?}"
+		);
+	}
+
+	#[test]
+	fn a_git_session_finds_and_opens_a_repository_on_the_daemons_machine() {
+		use stencil_git::{GitConfig, worker::Event as GitEvent};
+
+		use super::super::git::{GitReply, GitRequest};
+
+		let tmp = tempfile::tempdir().expect("tmp");
+		let git = |args: &[&str]| {
+			let out = std::process::Command::new("git")
+				.args(args)
+				.current_dir(tmp.path())
+				.output()
+				.expect("git runs");
+			assert!(out.status.success(), "git {args:?}");
+		};
+		git(&["init", "-q"]);
+		git(&["config", "user.email", "t@example.com"]);
+		git(&["config", "user.name", "T"]);
+		std::fs::write(tmp.path().join("a.txt"), "a").expect("write");
+		git(&["add", "a.txt"]);
+		git(&["commit", "-qm", "first"]);
+		let root = std::fs::canonicalize(tmp.path()).expect("canonical");
+
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let rx = join(&mut daemon, 1);
+		let hello = Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		};
+		daemon.note(Note::Request(1, hello));
+		heard(&rx);
+		let send = |daemon: &mut Daemon, id, request: &GitRequest| {
+			let json = serde_json::to_string(request).expect("encode");
+			daemon.note(Note::Request(1, Request::Git { id, json }));
+		};
+		let config = GitConfig::default();
+		let dir = stencil_files::proto::path_string(tmp.path());
+		send(&mut daemon, 1, &GitRequest::Find { dir, config: config.clone() });
+		let root_string = stencil_files::proto::path_string(&root);
+		let open = GitRequest::Open { root: root_string.clone(), config, ticket: 7 };
+		send(&mut daemon, 2, &open);
+		assert_eq!(daemon.clients[&1].gits.len(), 1);
+
+		let (mut found, mut snapshot) = (None, false);
+		let deadline = Instant::now() + Duration::from_secs(20);
+		while (found.is_none() || !snapshot) && Instant::now() < deadline {
+			if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+				daemon.note(note);
+			}
+			for reply in heard(&rx) {
+				let Reply::Git { id, json } = reply else {
+					continue;
+				};
+				match serde_json::from_str::<GitReply>(&json).expect("decode") {
+					GitReply::Found(root) => found = Some((id, root)),
+					GitReply::Event { ticket: 7, event: GitEvent::Snapshot(_) } => {
+						assert_eq!(id, 2);
+						snapshot = true;
+					},
+					_ => {},
+				}
+			}
+		}
+		assert_eq!(found, Some((1, Ok(root_string))), "find answers with the root");
+		assert!(snapshot, "the open ticket gets a snapshot");
+		send(&mut daemon, 2, &GitRequest::Close);
+		assert!(daemon.clients[&1].gits.is_empty(), "closing ends the engine");
+		daemon.note(Note::Gone(1));
 	}
 
 	#[test]

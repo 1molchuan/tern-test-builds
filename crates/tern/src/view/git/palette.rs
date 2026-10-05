@@ -26,6 +26,7 @@ use stencil_git::{
 	notes::{Level, Notes},
 	ops::Op,
 	repo::{OpenMode, RepoSession, RowAction, Selection, Travel},
+	repos::Place,
 };
 use stencil_icons::Icon;
 use stencil_kit::fuzzy::fuzzy;
@@ -1131,7 +1132,7 @@ pub fn origin(app: &Tern) -> Option<Origin> {
 	let focused = app
 		.session
 		.focused()
-		.filter(|p| p.git().is_some_and(|g| g.root == root))
+		.filter(|p| super::root(app, p.id).as_ref() == Some(&root))
 		.map(|p| p.id);
 	let block = focused.or_else(|| super::block_for(app, &root));
 	Some(Origin { root, block })
@@ -1388,15 +1389,22 @@ fn show_wip(app: &mut Tern, origin: &Origin) {
 pub fn choose(app: &mut Tern, action: Action) {
 	match action {
 		Action::CloneRepo | Action::InitRepo => {
+			// Repositories are made on this machine.
+			let local = crate::session::hosts::LOCAL;
 			let dir = super::focused_root(app)
-				.or_else(|| app.session.focused().map(|p| p.cwd.clone()))
+				.filter(Place::is_local)
+				.map(|p| p.root)
+				.or_else(|| {
+					let pane = app.session.focused()?;
+					(crate::session::hosts::host_of(pane.id) == local).then(|| pane.cwd.clone())
+				})
 				.unwrap_or_else(crate::session::home_dir);
 			let form = if action == Action::CloneRepo {
 				Form::Clone
 			} else {
 				Form::InitRepo
 			};
-			dialog::open(app, &Origin::repo(dir), form);
+			dialog::open(app, &Origin::repo(Place::local(dir)), form);
 		},
 		Action::Scope(scope) => crate::view::palette::open_scope(app, scope),
 		action => {

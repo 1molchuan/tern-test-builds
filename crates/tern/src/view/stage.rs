@@ -1097,7 +1097,8 @@ fn mount_git(
 	id: u64,
 	block: crate::session::GitBlock,
 ) -> BodyView {
-	BodyView::Git(Box::new(super::git::mount_block(ui, body, id, block.root)))
+	let root = stencil_git::repos::Place::new(crate::session::hosts::host_of(id), block.root);
+	BodyView::Git(Box::new(super::git::mount_block(ui, body, id, root)))
 }
 
 /// A git block where no git runs (a browser tab, iOS): a card naming the

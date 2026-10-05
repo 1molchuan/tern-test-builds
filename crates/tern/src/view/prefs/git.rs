@@ -7,7 +7,7 @@
 //! Path rows (keys, the GPG program, the git executable) are text fields
 //! with the path picker's drop-down ([`pathpick`]).
 
-use std::{path::PathBuf, rc::Rc};
+use std::rc::Rc;
 
 use stencil_git::{
 	Encoding, Identity,
@@ -42,7 +42,7 @@ type Set<T> = kit::Set<Tern, T>;
 /// until the repository opens, then `Some(None)` until that is read), and
 /// the profiles with the selected one.
 pub(super) type Key =
-	(Option<(PathBuf, Option<Option<RepoPrefs>>)>, (Vec<Profile>, Option<String>));
+	(Option<(stencil_git::repos::Place, Option<Option<RepoPrefs>>)>, (Vec<Profile>, Option<String>));
 
 /// The page's own state.
 #[derive(Default)]
@@ -64,7 +64,7 @@ pub(super) fn key(app: &Tern) -> Key {
 /// The checkout currently displayed by the visible page (including search,
 /// which builds all pages). Recomputed from focus so a hidden page or a
 /// previously focused checkout never keeps an unrelated repository alive.
-pub(crate) fn retained_root(app: &Tern) -> Option<PathBuf> {
+pub(crate) fn retained_root(app: &Tern) -> Option<stencil_git::repos::Place> {
 	let kit = &app.prefs.kit;
 	if !kit.is_open() || (kit.page() != Some(super::Page::Git) && kit.query().is_empty()) {
 		return None;
@@ -75,6 +75,7 @@ pub(crate) fn retained_root(app: &Tern) -> Option<PathBuf> {
 #[cfg(test)]
 mod retention_tests {
 	use std::{
+		path::PathBuf,
 		process::Command,
 		sync::atomic::{AtomicU64, Ordering},
 	};
@@ -127,13 +128,14 @@ mod retention_tests {
 		let pane = app.session.focus_id().unwrap();
 		assert_eq!(retained_root(&app), None, "closed preferences retain nothing");
 		super::super::open(&mut app, Some(super::super::Page::Git));
-		assert_eq!(retained_root(&app), Some(a));
+		let root = |app: &Tern| retained_root(app).map(|p| p.root);
+		assert_eq!(root(&app), Some(a));
 		app.session.pane_mut(pane).unwrap().cwd = b.clone();
-		assert_eq!(retained_root(&app), Some(b.clone()), "do not pin stale focus");
+		assert_eq!(root(&app), Some(b.clone()), "do not pin stale focus");
 		super::super::open(&mut app, Some(super::super::Page::General));
 		assert_eq!(retained_root(&app), None, "leaving Git releases the checkout");
 		kit::set_query(&mut app, "lfs");
-		assert_eq!(retained_root(&app), Some(b), "search builds the Git controls too");
+		assert_eq!(root(&app), Some(b), "search builds the Git controls too");
 		kit::set_query(&mut app, "");
 		assert_eq!(retained_root(&app), None);
 		super::super::open(&mut app, Some(super::super::Page::Git));
@@ -707,8 +709,11 @@ fn repo_state(app: &mut Tern) -> Option<(String, Option<RepoPrefs>)> {
 	let root = match app.session.repos.open(&dir) {
 		Opening::Open(root) => root,
 		Opening::Finding => {
-			let name = dir.file_name().map(|n| n.to_string_lossy().into_owned());
-			return Some((name.unwrap_or_else(|| dir.display().to_string()), None));
+			let name = dir
+				.root
+				.file_name()
+				.map(|n| n.to_string_lossy().into_owned());
+			return Some((name.unwrap_or_else(|| dir.root.display().to_string()), None));
 		},
 		Opening::Failed(_) => return None,
 	};

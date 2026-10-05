@@ -42,6 +42,7 @@ pub mod settings;
 pub mod stream;
 pub mod undo;
 mod waker;
+mod wire;
 pub mod worker;
 
 use std::{
@@ -164,6 +165,25 @@ pub struct GitConfig {
 	pub gpg_key:      String,
 	/// Blob text encoding.
 	pub encoding:     Encoding,
+}
+
+impl GitConfig {
+	/// These settings as another machine runs git with them: the identity,
+	/// signing choices and encoding carry over; the executable, SSH key and
+	/// GPG program are this machine's paths, so that host's own (`git` from
+	/// its `PATH`, its SSH agent, `gpg`) run there.
+	#[must_use]
+	pub fn for_remote(&self) -> Self {
+		let local = Self::default();
+		Self {
+			identity: self.identity.clone(),
+			sign_commits: self.sign_commits,
+			sign_tags: self.sign_tags,
+			gpg_key: self.gpg_key.clone(),
+			encoding: self.encoding,
+			..local
+		}
+	}
 }
 
 impl Default for GitConfig {

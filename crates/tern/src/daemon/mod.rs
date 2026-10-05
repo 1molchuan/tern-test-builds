@@ -229,6 +229,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 pub mod client;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod git;
 pub mod identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod json;

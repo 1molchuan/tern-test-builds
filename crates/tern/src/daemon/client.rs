@@ -359,6 +359,70 @@ struct Shown {
 	open:   Mutex<Option<screen::Open>>,
 }
 
+/// Why a git session's operation or find ended without an answer.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+const GIT_LOST: &str = "lost the connection to the host";
+
+/// What a git find ([`GitLink`]'s `find`) calls with the root or why not.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+type GitFound = Box<dyn FnOnce(Result<std::path::PathBuf, String>) + Send>;
+
+/// What a [`GitSession`] shares with the reader.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[derive(Debug)]
+struct GitTrack {
+	/// Events not taken yet, with their tickets.
+	events: Mutex<VecDeque<(u64, stencil_git::worker::Event)>>,
+	/// The worktree root on the host.
+	root:   String,
+	/// Its call settings (the last `Job::Configure` since the open).
+	config: Mutex<stencil_git::GitConfig>,
+	/// The ticket of its `Job::Open` once submitted (re-sent after a
+	/// reconnect).
+	opened: Mutex<Option<u64>>,
+	/// Mutations in flight by ticket.
+	ops:    Mutex<HashMap<u64, stencil_git::ops::Op>>,
+	/// Reads in flight by ticket (answered once their last event came),
+	/// asked again after a reconnect.
+	reads:  Mutex<std::collections::BTreeMap<u64, stencil_git::worker::Job>>,
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+impl GitTrack {
+	/// The request that (re)starts its engine, once opened.
+	fn open(&self) -> Option<super::git::GitRequest> {
+		let ticket = (*self.opened.lock())?;
+		Some(super::git::GitRequest::Open {
+			root: self.root.clone(),
+			config: self.config.lock().clone(),
+			ticket,
+		})
+	}
+
+	/// Fails every mutation in flight (their answers are lost).
+	fn end_ops(&self) {
+		let ops: Vec<_> = self.ops.lock().drain().collect();
+		let mut events = self.events.lock();
+		for (ticket, op) in ops {
+			let result = Err(GIT_LOST.to_owned());
+			events.push_back((ticket, stencil_git::worker::Event::Done { op, result }));
+		}
+	}
+
+	/// Notes read `job` in flight under `ticket`; a newer diff, detail or
+	/// file read replaces the older one (the engine drops it unanswered).
+	fn read(&self, ticket: u64, job: &stencil_git::worker::Job) {
+		use stencil_git::worker::Job;
+		let superseding = |j: &Job| matches!(j, Job::Diff(_) | Job::Detail { .. } | Job::File(_));
+		let mut reads = self.reads.lock();
+		if superseding(job) {
+			let kind = std::mem::discriminant(job);
+			reads.retain(|_, queued| std::mem::discriminant(queued) != kind);
+		}
+		reads.insert(ticket, job.clone());
+	}
+}
+
 /// State shared by the client, its reader and every link.
 pub(super) struct Shared {
 	/// Where requests go.
@@ -395,6 +459,23 @@ pub(super) struct Shared {
 	trees:        Mutex<HashMap<u64, Arc<Tree>>>,
 	/// The next Files tree session id.
 	next_tree:    AtomicU64,
+	/// Git sessions by id.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	gits:         Mutex<HashMap<u64, Arc<GitTrack>>>,
+	/// Git finds in flight by git id: the request (asked again after a
+	/// reconnect) and who waits for it.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	finds:        Mutex<HashMap<u64, (super::git::GitRequest, GitFound)>>,
+	/// The link is down: git requests wait for [`Shared::reopen_gits`]
+	/// (held while sending, so none overtakes a reopen).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	git_down:     Mutex<bool>,
+	/// The daemon's protocol level as its last welcome said.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	git_level:    std::sync::atomic::AtomicU32,
+	/// The next git id (sessions and finds).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	next_git:     AtomicU64,
 	/// Screen sharing sessions by id.
 	screens:      Mutex<HashMap<u64, Arc<Shown>>>,
 	/// The next screen sharing session id.
@@ -433,6 +514,16 @@ impl Shared {
 			conn: AtomicU64::new(0),
 			trees: Mutex::new(HashMap::new()),
 			next_tree: AtomicU64::new(1),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			gits: Mutex::new(HashMap::new()),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			finds: Mutex::new(HashMap::new()),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			git_down: Mutex::new(false),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			git_level: std::sync::atomic::AtomicU32::new(0),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			next_git: AtomicU64::new(1),
 			screens: Mutex::new(HashMap::new()),
 			next_screen: AtomicU64::new(1),
 			files: Mutex::new(None),
@@ -578,6 +669,10 @@ impl Shared {
 					tree.events.lock().push_back(event);
 				}
 			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Reply::Git { id, json } => self.git_reply(id, &json),
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Reply::Git { .. } => {},
 			Reply::Screen { id, event } => {
 				let shown = self.screens.lock().get(&id).cloned();
 				if let Some(shown) = shown
@@ -620,11 +715,132 @@ impl Shared {
 		self.answers.lock().clear();
 		// Edits queue until the link is back.
 		self.file(crate::files::client::Inbound::Down);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.end_gits();
+	}
+
+	/// Files git session `id`'s reply ([`super::git::GitReply`] JSON).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn git_reply(&self, id: u64, json: &str) {
+		use super::git::GitReply;
+		match serde_json::from_str::<GitReply>(json) {
+			Ok(GitReply::Found(found)) => {
+				let done = self.finds.lock().remove(&id);
+				if let Some((_, done)) = done {
+					done(found.map(std::path::PathBuf::from));
+				}
+			},
+			Ok(GitReply::Event { ticket, event }) => {
+				use stencil_git::worker::Event;
+				let track = self.gits.lock().get(&id).cloned();
+				if let Some(track) = track {
+					match event {
+						Event::Done { .. } => drop(track.ops.lock().remove(&ticket)),
+						// More of the diff follows.
+						Event::DiffStream(_) => {},
+						_ => drop(track.reads.lock().remove(&ticket)),
+					}
+					track.events.lock().push_back((ticket, event));
+				}
+			},
+			Err(error) => tracing::warn!(id, %error, "malformed git reply"),
+		}
+	}
+
+	/// The connection dropped: git requests wait for the reopen, and every
+	/// operation in flight gets a failed `Event::Done` (whether it ran is
+	/// unknown). Finds and reads are asked again after the reconnect.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn end_gits(&self) {
+		*self.git_down.lock() = true;
+		let tracks: Vec<_> = self.gits.lock().values().cloned().collect();
+		for track in tracks {
+			track.end_ops();
+		}
+	}
+
+	/// The connection is gone for good: finds fail, operations too.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn lose_gits(&self) {
+		self.end_gits();
+		let finds: Vec<_> = self.finds.lock().drain().collect();
+		for (_, (_, done)) in finds {
+			done(Err(GIT_LOST.to_owned()));
+		}
+	}
+
+	/// Sends git session `id` `request`.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn send_git(&self, id: u64, request: &super::git::GitRequest) {
+		match serde_json::to_string(request) {
+			Ok(json) => self.send(&Request::Git { id, json }),
+			Err(error) => tracing::warn!(id, %error, "cannot encode a git request"),
+		}
+	}
+
+	/// Notes the daemon's protocol level from its (re)welcome: below
+	/// [`super::wire::GIT_LEVEL`] it runs no git.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub(super) fn git_level(&self, version: u32) {
+		self.git_level.store(version, Ordering::Relaxed);
+	}
+
+	/// Whether the daemon runs git sessions.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub(super) fn runs_git(&self) -> bool {
+		self.git_level.load(Ordering::Relaxed) >= super::wire::GIT_LEVEL
+	}
+
+	/// Opens every git session again (a reconnected link reaches a daemon
+	/// connection without their engines): each re-sends its open, then the
+	/// reads still unanswered; finds in flight are asked again. Requests
+	/// queued on the link while it was down never include git ones, so none
+	/// reaches an engine before its open. A daemon that runs no git (an
+	/// older build now) gets nothing: the session drops its link.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub(super) fn reopen_gits(&self) {
+		let mut down = self.git_down.lock();
+		if !self.runs_git() {
+			return;
+		}
+		let tracks: Vec<_> = self
+			.gits
+			.lock()
+			.iter()
+			.map(|(&id, track)| (id, Arc::clone(track)))
+			.collect();
+		for (id, track) in tracks {
+			let Some(open) = track.open() else {
+				continue;
+			};
+			self.send_git(id, &open);
+			let reads: Vec<_> = track
+				.reads
+				.lock()
+				.iter()
+				.map(|(&ticket, job)| (ticket, job.clone()))
+				.collect();
+			for (ticket, job) in reads {
+				self.send_git(id, &super::git::GitRequest::Job { ticket, job });
+			}
+		}
+		let finds: Vec<_> = self
+			.finds
+			.lock()
+			.iter()
+			.map(|(&id, (request, _))| (id, request.clone()))
+			.collect();
+		for (id, request) in finds {
+			self.send_git(id, &request);
+		}
+		*down = false;
 	}
 
 	/// Ends the event feed (the connection is gone for good).
 	pub(super) fn end_feed(&self) {
 		*self.feed.lock() = None;
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.lose_gits();
 	}
 
 	/// Subscribes again to the events subscribed to before (a reconnected
@@ -984,6 +1200,8 @@ impl Client {
 		};
 		let shared = Arc::new(Shared::new(Box::new(Socket(Mutex::new(stream.try_clone()?)))));
 		shared.welcomed(conn);
+		#[cfg(not(target_os = "ios"))]
+		shared.git_level(version);
 		tracing::debug!(id = conn, kind = ?kind, "daemon connection welcomed");
 		for _ in 0..panes {
 			let reply =
@@ -1477,6 +1695,13 @@ impl Client {
 		FsSession { id, tree, shared: Arc::clone(&self.shared) }
 	}
 
+	/// The daemon's machine as a git host: its finds and repository engines
+	/// run there (a daemon of level [`super::wire::GIT_LEVEL`] or later).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn git_link(&self) -> GitLink {
+		GitLink { shared: Arc::clone(&self.shared) }
+	}
+
 	/// A screen sharing session with the daemon's machine: it shares
 	/// nothing until [`ScreenSession::send`] sends
 	/// [`screen::Request::Open`]; frames decode into its
@@ -1487,6 +1712,13 @@ impl Client {
 		let shown = Arc::new(Shown::default());
 		self.shared.screens.lock().insert(id, Arc::clone(&shown));
 		ScreenSession { id, shown, shared: Arc::clone(&self.shared) }
+	}
+
+	/// Whether the daemon (as its last welcome said) runs git sessions
+	/// ([`Client::git_link`]).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn runs_git(&self) -> bool {
+		self.shared.runs_git()
 	}
 
 	/// Routes the daemon's file hub replies, and news of the link dropping,
@@ -1669,6 +1901,124 @@ impl FsSession {
 		if let Some(request) = open {
 			self.shared.send(&Request::Fs { id: self.id, request });
 		}
+	}
+}
+
+/// A daemon's machine as a git host ([`Client::git_link`]).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[derive(Clone, Debug)]
+pub struct GitLink {
+	/// The connection.
+	shared: Arc<Shared>,
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+impl stencil_git::repos::Link for GitLink {
+	fn find(&self, dir: &Path, config: &stencil_git::GitConfig, done: GitFound) {
+		let id = self.shared.next_git.fetch_add(1, Ordering::Relaxed);
+		let dir = stencil_files::proto::path_string(dir);
+		let request = super::git::GitRequest::Find { dir, config: config.clone() };
+		let down = self.shared.git_down.lock();
+		self.shared.finds.lock().insert(id, (request.clone(), done));
+		// While the link is down the reopen asks.
+		if !*down {
+			self.shared.send_git(id, &request);
+		}
+	}
+
+	fn open(
+		&self,
+		root: &Path,
+		config: stencil_git::GitConfig,
+	) -> Box<dyn stencil_git::worker::Engine> {
+		let id = self.shared.next_git.fetch_add(1, Ordering::Relaxed);
+		let track = Arc::new(GitTrack {
+			events: Mutex::new(VecDeque::new()),
+			root:   stencil_files::proto::path_string(root),
+			config: Mutex::new(config),
+			opened: Mutex::new(None),
+			ops:    Mutex::new(HashMap::new()),
+			reads:  Mutex::new(std::collections::BTreeMap::new()),
+		});
+		self.shared.gits.lock().insert(id, Arc::clone(&track));
+		Box::new(GitSession { id, track, next: AtomicU64::new(0), shared: Arc::clone(&self.shared) })
+	}
+}
+
+/// A repository's engine on a daemon's machine ([`GitLink`]'s `open`).
+///
+/// Its `Job::Open` starts the engine there; later jobs go to it under
+/// tickets numbered here. A reconnect re-sends the open; a dropped
+/// connection fails every mutation in flight (`Event::Done` with an error).
+/// Dropping it ends the engine.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[derive(Debug)]
+pub struct GitSession {
+	/// Its id on the connection.
+	id:     u64,
+	/// Its events, open and mutations in flight.
+	track:  Arc<GitTrack>,
+	/// The last ticket handed out.
+	next:   AtomicU64,
+	/// The connection.
+	shared: Arc<Shared>,
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+impl stencil_git::worker::Engine for GitSession {
+	fn submit(&self, job: stencil_git::worker::Job) -> u64 {
+		use stencil_git::worker::Job;
+
+		use super::git::GitRequest;
+
+		let ticket = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+		// Held while sending: no request overtakes a reopen.
+		let down = self.shared.git_down.lock();
+		let request = match job {
+			Job::Open => {
+				*self.track.opened.lock() = Some(ticket);
+				match self.track.open() {
+					Some(open) => open,
+					None => return ticket,
+				}
+			},
+			job => {
+				match &job {
+					// Its answer could never come while the link is down.
+					Job::Op(op) if *down => {
+						let (op, result) = (op.clone(), Err(GIT_LOST.to_owned()));
+						let done = stencil_git::worker::Event::Done { op, result };
+						self.track.events.lock().push_back((ticket, done));
+						return ticket;
+					},
+					Job::Op(op) => {
+						self.track.ops.lock().insert(ticket, op.clone());
+					},
+					Job::Configure(config) => *self.track.config.lock() = config.clone(),
+					read => self.track.read(ticket, read),
+				}
+				GitRequest::Job { ticket, job }
+			},
+		};
+		// The reopen sends the open, the configuration and the reads.
+		if !*down {
+			self.shared.send_git(self.id, &request);
+		}
+		ticket
+	}
+
+	fn drain(&self) -> Vec<(u64, stencil_git::worker::Event)> {
+		self.track.events.lock().drain(..).collect()
+	}
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+impl Drop for GitSession {
+	fn drop(&mut self) {
+		self.shared.gits.lock().remove(&self.id);
+		self
+			.shared
+			.send_git(self.id, &super::git::GitRequest::Close);
 	}
 }
 
@@ -1950,5 +2300,133 @@ impl Link for PaneLink {
 
 	fn clear(&mut self) {
 		self.shared.send(&Request::Clear { pane: self.pane });
+	}
+}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+mod tests {
+	use stencil_git::{
+		GitConfig,
+		ops::Op,
+		repos::Link as _,
+		worker::{Event, Job},
+	};
+
+	use super::*;
+
+	/// Keeps what is sent.
+	struct Recorder(Arc<Mutex<Vec<Request>>>);
+
+	impl Transport for Recorder {
+		fn send(&self, request: &Request) {
+			self.0.lock().push(request.clone());
+		}
+
+		fn close(&self) {}
+
+		fn rtt(&self) -> Option<Duration> {
+			None
+		}
+	}
+
+	/// The git requests sent, decoded.
+	fn git_sent(sent: &Mutex<Vec<Request>>) -> Vec<super::super::git::GitRequest> {
+		sent
+			.lock()
+			.iter()
+			.filter_map(|r| match r {
+				Request::Git { json, .. } => serde_json::from_str(json).ok(),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// A dropped link fails the operations in flight and any asked while
+	/// it is down (their answers could never come), sends nothing until the
+	/// reconnect, then reopens each engine before anything else reaches it
+	/// and asks again the reads and finds that were unanswered; only a link
+	/// gone for good fails finds.
+	#[test]
+	fn a_reconnect_reopens_git_engines_before_their_reads_and_finds() {
+		use super::super::git::GitRequest;
+
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		shared.git_level(super::super::wire::GIT_LEVEL);
+		let link = GitLink { shared: Arc::clone(&shared) };
+		let found = Arc::new(Mutex::new(None));
+		let into = Arc::clone(&found);
+		let done = Box::new(move |root| *into.lock() = Some(root));
+		link.find(Path::new("/srv/x"), &GitConfig::default(), done);
+		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
+		let open = engine.submit(Job::Open);
+		let op = engine.submit(Job::Op(Op::StageAll));
+		let detail = engine.submit(Job::RepoPrefs);
+		assert!(open < op && op < detail);
+		assert_eq!(git_sent(&sent).len(), 4, "find, open, op, read");
+		sent.lock().clear();
+
+		shared.end_pending("gone");
+		assert_eq!(*found.lock(), None, "a find waits for the reconnect");
+		let lost = |op| Event::Done { op, result: Err(String::from(GIT_LOST)) };
+		assert_eq!(engine.drain(), vec![(op, lost(Op::StageAll))]);
+		// Asked while down: an operation fails at once, a read waits.
+		let late_op = engine.submit(Job::Op(Op::StageAll));
+		let late_read = engine.submit(Job::HeadMessage);
+		assert_eq!(engine.drain(), vec![(late_op, lost(Op::StageAll))]);
+		assert!(git_sent(&sent).is_empty(), "nothing goes out while the link is down");
+
+		shared.reopen_gits();
+		let again = git_sent(&sent);
+		assert!(matches!(again[0], GitRequest::Open { ticket, .. } if ticket == open), "{again:?}");
+		let jobs: Vec<u64> = again
+			.iter()
+			.filter_map(|r| match r {
+				GitRequest::Job { ticket, .. } => Some(*ticket),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(jobs, vec![detail, late_read], "unanswered reads, after the open");
+		assert!(matches!(again.last(), Some(GitRequest::Find { .. })), "{again:?}");
+
+		// An answered read is not asked again.
+		let prefs = Event::Failed { what: "repository preferences".into(), error: String::new() };
+		let reply = super::super::git::GitReply::Event { ticket: detail, event: prefs };
+		let id = *shared.gits.lock().keys().next().expect("a session");
+		shared.git_reply(id, &serde_json::to_string(&reply).expect("json"));
+		sent.lock().clear();
+		shared.end_pending("gone");
+		shared.reopen_gits();
+		let tickets: Vec<u64> = git_sent(&sent)
+			.iter()
+			.filter_map(|r| match r {
+				GitRequest::Job { ticket, .. } => Some(*ticket),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(tickets, vec![late_read]);
+
+		shared.end_feed();
+		assert_eq!(*found.lock(), Some(Err(String::from(GIT_LOST))), "gone for good");
+		drop(engine);
+		assert!(shared.gits.lock().is_empty());
+	}
+
+	/// A daemon reached again that runs no git (an older build) gets no
+	/// git requests.
+	#[test]
+	fn a_reconnect_to_a_daemon_without_git_sends_it_none() {
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		shared.git_level(super::super::wire::GIT_LEVEL);
+		let link = GitLink { shared: Arc::clone(&shared) };
+		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
+		engine.submit(Job::Open);
+		shared.end_pending("gone");
+		sent.lock().clear();
+		shared.git_level(super::super::wire::GIT_LEVEL - 1);
+		shared.reopen_gits();
+		assert!(!shared.runs_git());
+		assert!(git_sent(&sent).is_empty());
 	}
 }

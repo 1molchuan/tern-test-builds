@@ -27,9 +27,11 @@ mod composer;
 pub mod files;
 mod wip;
 
-use std::path::PathBuf;
-
-use stencil_git::{ops::Op, repo::Selection, repos::Opening};
+use stencil_git::{
+	ops::Op,
+	repo::Selection,
+	repos::{Opening, Place},
+};
 use stencil_ui::{NodeId, ScrollBehavior, ui};
 
 use super::{Origin, dialog::Form, fmt};
@@ -44,7 +46,7 @@ pub struct Changes {
 	/// Mounted (the Files pane mounted its body).
 	mounted: bool,
 	/// The repository shown: the followed checkout's, once open.
-	pub(in crate::view::git) root: Option<PathBuf>,
+	pub(in crate::view::git) root: Option<Place>,
 	/// `.ki-head`: eyebrow and actions.
 	head: NodeId,
 	/// `.ki-foot`: the composer host.
@@ -52,7 +54,7 @@ pub struct Changes {
 	/// The file lists (and the `.ki-scroll` they are in).
 	pub(in crate::view::git) lists: files::Lists,
 	/// What the frame last showed, for which repository.
-	shown: Option<(PathBuf, View)>,
+	shown: Option<(Place, View)>,
 	/// The mounted composer.
 	composer: Option<composer::Refs>,
 	/// The AI staging banner's progress line, while it runs.
@@ -124,7 +126,7 @@ pub fn sync(app: &mut Tern) {
 		Opening::Failed(error) => (dir, View::Failed(error)),
 	});
 	if next != app.git.changes.shown {
-		let subject = |s: &Option<(PathBuf, View)>| {
+		let subject = |s: &Option<(Place, View)>| {
 			s.as_ref()
 				.map(|(root, view)| (root.clone(), std::mem::discriminant(view)))
 		};
@@ -139,7 +141,7 @@ pub fn sync(app: &mut Tern) {
 
 /// Rebuilds the header and body for `next`; `moved` (another repository)
 /// scrolls to the top, animates the body in and remounts the composer.
-fn rebuild(app: &mut Tern, next: Option<&(PathBuf, View)>, moved: bool) {
+fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 	let _span = tracing::trace_span!("git_changes_rebuild").entered();
 	let host = tab_body(app, FilesTab::Changes);
 	let kept = if moved {
@@ -163,7 +165,7 @@ fn rebuild(app: &mut Tern, next: Option<&(PathBuf, View)>, moved: bool) {
 	match next {
 		None => {},
 		Some((root, View::Opening)) => {
-			card(app, "Reading the repository…", &root.display().to_string());
+			card(app, "Reading the repository…", &root.root.display().to_string());
 		},
 		Some((_, View::Failed(error))) => card(app, "Not a git repository", error),
 		Some((_, View::Wip(w))) => wip::mount(app, w),
@@ -193,7 +195,7 @@ fn origin(app: &Tern) -> Option<Origin> {
 /// The tab follows the focused block or checkout, so another repository's
 /// block (the origin's, else one drawn in the tab) takes focus first.
 pub fn show(app: &mut Tern, origin: &Origin) {
-	if git::focused_root(app).as_deref() != Some(origin.root.as_path())
+	if git::focused_root(app).as_ref() != Some(&origin.root)
 		&& let Some(id) = origin.block.or_else(|| git::block_for(app, &origin.root))
 	{
 		app.session.focus(id);
@@ -248,7 +250,7 @@ pub fn confirm_discard(app: &mut Tern, origin: &Origin, paths: &[String]) {
 #[cfg(test)]
 mod tests {
 	use std::{
-		path::Path,
+		path::{Path, PathBuf},
 		process::Command,
 		sync::Arc,
 		time::{Duration, Instant},
