@@ -5,7 +5,11 @@
 //! backgrounds are absent. Ancestor transforms, clips, opacity and filters
 //! remain; backdrop filters sample only content in this isolated capture, never
 //! a viewport copy. The texture is cropped in viewport axes, with its
-//! source-local bounds and transform recorded separately. Existing captures
+//! source-local bounds and transform recorded separately. A local capture
+//! (`Document::capture_subtree_local`) instead renders the subtree alone in
+//! its own space, without ancestor transforms, clips or effects, at a chosen
+//! fraction of the device scale: a laid-out subtree out of sight still
+//! captures whole. Existing captures
 //! keep their size and scale through source removal, viewport resize and
 //! device-scale changes.
 //!
@@ -428,10 +432,22 @@ impl Playing {
 	}
 }
 
+/// How a queued capture renders its subtree.
+#[derive(Clone, Copy, Debug)]
+enum Request {
+	/// As painted in the viewport, ancestor effects and clips included.
+	Viewport,
+	/// As [`Request::Viewport`], then its CSS snapshot transition plays.
+	Transition,
+	/// Alone, in the node's own space at this multiple of the device scale
+	/// ([`Document::capture_subtree_local`]).
+	Local(f32),
+}
+
 /// Snapshot queues owned by the document's effect state.
 #[derive(Debug, Default)]
 pub(crate) struct SnapshotState {
-	pending: Vec<(NodeId, Weak<RefCell<Capture>>, bool)>,
+	pending: Vec<(NodeId, Weak<RefCell<Capture>>, Request)>,
 	playing: Vec<Playing>,
 }
 
@@ -492,7 +508,20 @@ impl Document {
 	/// until status is Ready; `Ui::capture_subtree_then` sequences its removal.
 	/// Every request is independent, including requests for the same node.
 	pub fn capture_subtree(&mut self, node: NodeId) -> Snapshot {
-		self.request_subtree(node, false)
+		self.request_subtree(node, Request::Viewport)
+	}
+
+	/// Captures a laid-out subtree alone on the next scene build: in the
+	/// node's own coordinate space, without its ancestors' clips, opacity,
+	/// filters or transforms, rasterized at `zoom` times the device scale
+	/// (a thumbnail asks for less than 1). The node only needs a box in the
+	/// paint plan: scrolled, clipped or moved out of sight, or under a
+	/// transparent ancestor, it still captures. [`SnapshotInfo::local_bounds`]
+	/// are the image's pixel-aligned bounds in the node's CSS px;
+	/// `viewport_bounds` and `to_viewport` describe where it was when
+	/// captured.
+	pub fn capture_subtree_local(&mut self, node: NodeId, zoom: f32) -> Snapshot {
+		self.request_subtree(node, Request::Local(zoom))
 	}
 
 	/// Captures `node` and plays the transition described by its computed
@@ -502,10 +531,10 @@ impl Document {
 	/// Keep the source unchanged until ready, then mutate/remove it. The Ui
 	/// callback form sequences that boundary without visual Rust parameters.
 	pub fn transition_subtree(&mut self, node: NodeId) -> Snapshot {
-		self.request_subtree(node, true)
+		self.request_subtree(node, Request::Transition)
 	}
 
-	fn request_subtree(&mut self, node: NodeId, transition: bool) -> Snapshot {
+	fn request_subtree(&mut self, node: NodeId, request: Request) -> Snapshot {
 		let status = if self.contains(node) {
 			SnapshotStatus::Pending
 		} else {
@@ -522,7 +551,7 @@ impl Document {
 				.effect
 				.snapshots
 				.pending
-				.push((node, Rc::downgrade(&snapshot.0), transition));
+				.push((node, Rc::downgrade(&snapshot.0), request));
 			self.paint.dirty = true;
 		}
 		snapshot
@@ -616,15 +645,22 @@ fn css_transition(doc: &Document, node: NodeId) -> Option<(SnapshotTransition, f
 /// Called after the regular paint but before viewport effects/screenshots.
 pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
 	let pending = std::mem::take(&mut doc.effect.snapshots.pending);
-	for (node, weak, transition) in pending {
+	for (node, weak, request) in pending {
 		let Some(capture) = weak.upgrade() else {
 			continue;
 		};
 		if capture.borrow().status != SnapshotStatus::Pending {
 			continue;
 		}
-		let configured = transition.then(|| css_transition(doc, node)).flatten();
-		let result = paint::capture_subtree(doc, node, gpu, renderer);
+		let configured = matches!(request, Request::Transition)
+			.then(|| css_transition(doc, node))
+			.flatten();
+		let result = match request {
+			Request::Local(zoom) => paint::capture_subtree_local(doc, node, zoom, gpu, renderer),
+			Request::Viewport | Request::Transition => {
+				paint::capture_subtree(doc, node, gpu, renderer)
+			},
+		};
 		let shared = capture;
 		let mut capture = shared.borrow_mut();
 		// A custom painter can release a handle while its capture is being
@@ -704,6 +740,23 @@ impl<A: 'static> Ui<A> {
 		then: impl FnOnce(&mut A, Snapshot) + 'static,
 	) -> Snapshot {
 		let snapshot = self.doc.capture_subtree(node);
+		self
+			.snapshot_callbacks
+			.pending
+			.push((snapshot.clone(), Box::new(then)));
+		snapshot
+	}
+
+	/// [`Document::capture_subtree_local`], running `then` once after the
+	/// next paint completes it (including failure). Releasing the returned
+	/// handle cancels the callback.
+	pub fn capture_subtree_local_then(
+		&mut self,
+		node: NodeId,
+		zoom: f32,
+		then: impl FnOnce(&mut A, Snapshot) + 'static,
+	) -> Snapshot {
+		let snapshot = self.doc.capture_subtree_local(node, zoom);
 		self
 			.snapshot_callbacks
 			.pending

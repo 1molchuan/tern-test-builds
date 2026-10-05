@@ -1,8 +1,9 @@
 /* Tab peek and Mission Control (view/peek.rs): an overlay over the stage in
    the panel. The stage, the strip and the grid move by transforms the view
    sets per frame; this sheet lays out the cards: a live thumbnail (the
-   stage's panes as scaled termview mirrors, split like the tab) over a
-   label row (Deck icon, title, alert or live dot).
+   stage's panes as scaled termview mirrors, a native block's pane as a still
+   of its body, split like the tab) over a label row (Deck icon, title, alert
+   or live dot).
 
    The cards' chrome follows the font size (view/zoom.rs): the label rows
    and the group headings carry `zoom:var(--tn-zoom)` (peek.rs counts the

@@ -25,16 +25,27 @@
 //! `stencil_termview` mirror (`Grid::mirror`) of the pane's own grid, a
 //! second paint of the rows the grid already parsed and shaped (no copy of
 //! the screen, no second terminal, no offscreen render), laid out at the
-//! stage's real size and scaled down with one `transform` per card. Grids
-//! of tabs out of sight are redrawn from their terminals at most every
-//! [`THUMB_MS`] while a level is open; the active tab's grids draw as
-//! always. Splits are drawn as the tab lays them out, with the tab's Deck
-//! icon, title and alert or busy state under each thumbnail.
+//! stage's real size and scaled down with one `transform` per card. A
+//! program's surfaces show in it as copies of their views: inline ones in
+//! the mirror's copies of their blocks, a screen-mode one (an app covering
+//! the pane) in its copy of the cover. Grids of tabs out of sight are
+//! redrawn from their terminals at most every [`THUMB_MS`] while a level is
+//! open; the active tab's grids draw as always. A native block (git, file,
+//! browser, …) has no grid to mirror: its thumbnails draw a still of its
+//! body, one local GPU capture (`Still`) per pane at the thumbnails'
+//! scale, taken as its card mounts (a tab out of sight lays the pane out
+//! transparently for that one frame) and released when the overlay closes.
+//! Splits are drawn as the tab lays them out, with the tab's Deck icon,
+//! title and alert or busy state under each thumbnail.
+
+use std::rc::Rc;
 
 use stencil_kit::motion::Spring;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, NodeId, ScrollPhase, SwipeDirection,
+	Event, EventKind, InlineStyle, Key, NodeId, PaintCx, Painter, ScrollPhase, SwipeDirection,
 	css::{Length, Position, Property as P, TimingFunction, TransformFn, Value},
+	gfx,
+	snapshot::{Snapshot, SnapshotStatus},
 	ui,
 };
 
@@ -303,8 +314,22 @@ struct Card {
 	meta:    NodeId,
 	/// Mirrors in the scene: (pane id, mirror).
 	mirrors: Vec<(u64, NodeId)>,
+	/// Native panes' bodies in the scene, drawing their stills: (pane id,
+	/// `.tp-body`).
+	natives: Vec<(u64, NodeId)>,
 	/// What it shows.
 	key:     Option<CardKey>,
+}
+
+/// A still of a native pane's body ([`stage::Stage::native_body`]) that
+/// its thumbnails draw.
+struct Still {
+	/// The pane.
+	pane: u64,
+	/// Its place in its tab when captured (fractions of the stage).
+	rect: Rect,
+	/// The capture, shared by every thumbnail of the pane.
+	shot: Snapshot,
 }
 
 /// Geometry of the open levels, from the panel's size.
@@ -353,6 +378,8 @@ pub struct Peek {
 	drawn:    f64,
 	/// A catch-up redraw of the thumbnails is scheduled.
 	pending:  bool,
+	/// Stills of the native panes the thumbnails show.
+	stills:   Vec<Still>,
 }
 
 impl Peek {
@@ -750,10 +777,12 @@ fn sync_geometry(app: &mut Tern) {
 		.var("--tp-strip-w", Length::Px(strip))
 		.var("--tp-grid-w", Length::Px(grid))
 		.var("--tp-grid-max", Length::Px(grid * colsf + GAP * (colsf - 1.0)));
-	// Every scene re-scales.
+	// Every scene re-scales, and the native panes are taken again at the
+	// stage's new size.
 	for card in app.peek.cards.iter_mut().chain(app.peek.grid.iter_mut()) {
 		card.key = None;
 	}
+	drop_stills(app);
 }
 
 /// Rebuilds the strip's cards when the current session's tabs changed and
@@ -875,6 +904,7 @@ fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
 		deck: r.deck,
 		meta: r.meta,
 		mirrors: Vec::new(),
+		natives: Vec::new(),
 		key: None,
 	}
 }
@@ -982,7 +1012,9 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 				grid.unmirror(&mut app.ui, mirror);
 			}
 		}
+		card.natives.clear();
 		app.ui.clear_children(card.scene);
+		let zoom = still_zoom(&app.peek.geometry);
 		let cell = app
 			.session
 			.focus_id()
@@ -1012,10 +1044,104 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 				let mirror = grid.mirror(&mut app.ui, pane.body);
 				card.mirrors.push((id, mirror));
 				super::surface::mirror(app, id, mirror);
+			} else if let Some(shot) = still(app, id, r, zoom) {
+				app.ui.set_painter(pane.body, Some(still_painter(shot)));
+				card.natives.push((id, pane.body));
 			}
 		}
 	}
 	card.key = Some(key);
+}
+
+/// Thumbnails' raster scale for stills, relative to the device scale: the
+/// widest thumbnail's share of the stage's width.
+fn still_zoom(g: &Geometry) -> f32 {
+	if g.stage[0] > 0.0 {
+		(g.strip.max(g.grid) / g.stage[0]).clamp(0.05, 1.0)
+	} else {
+		1.0
+	}
+}
+
+/// The still of native pane `id` at `rect` (fractions of the stage), taken
+/// on first use and shared by its thumbnails; `None` for a pane with a
+/// terminal grid. A pane of a tab out of sight is laid out for the capture,
+/// transparent at its place in the stage (`.shot`, stage.css), until it is
+/// taken; then it draws in its thumbnails until the overlay closes.
+fn still(app: &mut Tern, id: u64, rect: Rect, zoom: f32) -> Option<Snapshot> {
+	let (root, body) = app.stage.native_body(id)?;
+	let live = |s: &Still| {
+		s.pane == id
+			&& s.rect == rect
+			&& matches!(s.shot.status(), SnapshotStatus::Pending | SnapshotStatus::Ready)
+	};
+	if let Some(s) = app.peek.stills.iter().find(|s| live(s)) {
+		return Some(s.shot.clone());
+	}
+	// A still of the pane at another place (its tab rearranged) is stale.
+	app.peek.stills.retain(|s| {
+		let keep = s.pane != id;
+		if !keep {
+			s.shot.release();
+		}
+		keep
+	});
+	let ui = &mut app.ui;
+	ui.remove_class(root, "shot");
+	if ui.has_class(root, "off") {
+		let (x, y, w, h) = (rect.x * 100.0, rect.y * 100.0, rect.w * 100.0, rect.h * 100.0);
+		ui.set_style(
+			root,
+			InlineStyle::new()
+				.with(P::Left, Length::Percent(x))
+				.with(P::Top, Length::Percent(y))
+				.with(P::Width, Length::Percent(w))
+				.with(P::Height, Length::Percent(h)),
+		);
+		ui.add_class(root, "shot");
+	}
+	let shot = ui.capture_subtree_local_then(body, zoom, move |app: &mut Tern, shot| {
+		if app.ui.contains(root) {
+			app.ui.remove_class(root, "shot");
+		}
+		if shot.status() != SnapshotStatus::Ready {
+			tracing::debug!(id, status = ?shot.status(), "pane still not taken");
+		}
+		let Tern { ui, peek, .. } = app;
+		for card in peek.cards.iter().chain(&peek.grid) {
+			for &(pane, node) in &card.natives {
+				if pane == id && ui.contains(node) {
+					ui.mark_paint(node);
+				}
+			}
+		}
+	});
+	app.peek
+		.stills
+		.push(Still { pane: id, rect, shot: shot.clone() });
+	Some(shot)
+}
+
+/// Draws `shot` (a pane body's still) at the top left of the box, at the
+/// size it was taken (the scene is the stage's size; the pane clips it).
+fn still_painter(shot: Snapshot) -> Painter {
+	Rc::new(move |cx: &mut PaintCx<'_>| {
+		if let Some(info) = shot.info() {
+			let b = info.local_bounds;
+			let rect = gfx::Rect::new(cx.origin[0] + b.x, cx.origin[1] + b.y, b.w, b.h);
+			shot.draw(cx.scene, rect, 1.0);
+		}
+	})
+}
+
+/// Releases the stills (the overlay closed, or the stage resized).
+fn drop_stills(app: &mut Tern) {
+	for s in std::mem::take(&mut app.peek.stills) {
+		s.shot.release();
+		if let Some((root, _)) = app.stage.native_body(s.pane) {
+			app.ui.remove_class(root, "shot");
+		}
+	}
 }
 
 /// Removes a card and its mirrors.
@@ -1045,6 +1171,7 @@ fn clear_cards(app: &mut Tern) {
 		drop_card(app, card);
 	}
 	clear_grid(app);
+	drop_stills(app);
 }
 
 /// Marks the selected card of the open level.

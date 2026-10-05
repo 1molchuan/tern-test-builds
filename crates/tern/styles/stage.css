@@ -33,6 +33,13 @@
 	&.off {
 		display: none;
 	}
+	/* A pane of a tab out of sight laid out for its thumbnail's still
+	   (view/peek.rs), transparent until it is taken. */
+	&.off.shot {
+		display: flex;
+		opacity: 0;
+		pointer-events: none;
+	}
 	&.leaving {
 		pointer-events: none;
 	}

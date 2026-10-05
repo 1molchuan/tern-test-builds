@@ -369,7 +369,7 @@ impl Views {
 					(grid.block(ui, key), grid.dock(), grid.layer())
 				};
 				let view = View::mount(ui, Hosts { main, dock, layer });
-				self.mounted.push(Mounted {
+				let mut m = Mounted {
 					key,
 					view,
 					cover,
@@ -378,7 +378,14 @@ impl Views {
 					copies: Vec::new(),
 					fitted: None,
 					remark: false,
-				});
+				};
+				// Thumbnails already showing the pane (a level open while
+				// the program opens a surface) copy it too: a screen one
+				// covers them along with the pane.
+				for mirror in grid.mirrors().to_vec() {
+					copy(ui, grid, &mut m, mirror);
+				}
+				self.mounted.push(m);
 			}
 			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 				continue;
@@ -890,15 +897,56 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 	}
 }
 
-/// Mounts views of pane `pane`'s inline surfaces into its grid's mirror
-/// `mirror` (a thumbnail), with the dock and overlays in the mirror too.
+/// Mounts views of pane `pane`'s surfaces into its grid's mirror `mirror` (a
+/// thumbnail).
+///
+/// Inline ones go into the mirror's copies of their blocks, with the dock
+/// and overlays in the mirror too; screen-mode ones into the mirror's copy
+/// of the cover ([`Grid::mirror_cover`]), which shows instead of the
+/// mirrored cells while the pane is covered.
 pub fn mirror(app: &mut Tern, pane: u64, mirror: NodeId) {
 	let Tern { ui, stage, .. } = app;
 	let Some((grid, views)) = stage.surfaces_mut(pane) else {
 		return;
 	};
-	if views.mounted.iter().all(|m| m.cover) {
-		return;
+	for m in &mut views.mounted {
+		copy(ui, grid, m, mirror);
+	}
+}
+
+/// Mounts a copy of `m`'s view into `grid`'s mirror `mirror`: a screen
+/// surface's into the mirror's cover, an inline one's into the mirror's
+/// copy of its block, with the mirror's dock and layer ([`mirror_regions`]).
+fn copy<A: stencil_ui::HasUi>(ui: &mut Ui<A>, grid: &mut Grid, m: &mut Mounted, mirror: NodeId) {
+	let hosts = if m.cover {
+		let Some(cover) = grid.mirror_cover(ui, mirror) else {
+			return;
+		};
+		Hosts { main: cover, dock: cover, layer: cover }
+	} else {
+		let Some(main) = grid.mirror_block(ui, mirror, m.key) else {
+			return;
+		};
+		let (dock, layer) = mirror_regions(ui, mirror);
+		Hosts { main, dock, layer }
+	};
+	m.copies.push((mirror, View::mount_copy(ui, hosts)));
+}
+
+/// Mirror `mirror`'s `.tv-dock` and `.tv-layer`, which its inline surfaces'
+/// copies share; created on first use.
+fn mirror_regions<A: 'static>(ui: &mut Ui<A>, mirror: NodeId) -> (NodeId, NodeId) {
+	let found = ui.children(mirror).iter().find_map(|&wrap| {
+		let kids = ui.children(wrap);
+		match *kids {
+			[dock, layer] if ui.has_class(dock, "tv-dock") && ui.has_class(layer, "tv-layer") => {
+				Some((dock, layer))
+			},
+			_ => None,
+		}
+	});
+	if let Some(regions) = found {
+		return regions;
 	}
 	let r = ui!(ui, mirror =>
 		<div>
@@ -906,13 +954,7 @@ pub fn mirror(app: &mut Tern, pane: u64, mirror: NodeId) {
 			<div ref=layer class="tv-layer"/>
 		</div>
 	);
-	for m in views.mounted.iter_mut().filter(|m| !m.cover) {
-		let Some(main) = grid.mirror_block(ui, mirror, m.key) else {
-			continue;
-		};
-		let view = View::mount(ui, Hosts { main, dock: r.dock, layer: r.layer });
-		m.copies.push((mirror, view));
-	}
+	(r.dock, r.layer)
 }
 
 /// Unmounts the views mounted into mirror `mirror` of pane `pane` (before

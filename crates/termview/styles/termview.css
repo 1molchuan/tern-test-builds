@@ -87,6 +87,15 @@
 	pointer-events: none;
 	color: var(--tv-fg);
 	font-family: var(--tv-font);
+	/* covered (Grid::set_covered): only its copy of the cover (Grid::mirror_cover) shows */
+	&.covered {
+		visibility: hidden;
+		> .tv-cover {
+			display: flex;
+			flex-direction: column;
+			visibility: visible;
+		}
+	}
 }
 /* a mini terminal (mini::Mini): output inline in other content, as tall as its lines; only the shown window paints */
 .tv-mini {

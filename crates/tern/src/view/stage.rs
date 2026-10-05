@@ -792,6 +792,17 @@ impl Stage {
 	pub fn pane_root(&self, id: u64) -> Option<NodeId> {
 		self.panes.iter().find(|v| v.id == id).map(|v| v.root)
 	}
+
+	/// Pane `id`'s `.tn-pane` and `.tn-body` when its body draws no
+	/// terminal grid (a native block: git, file, browser, …): thumbnails
+	/// show a still of that body.
+	pub fn native_body(&self, id: u64) -> Option<(NodeId, NodeId)> {
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id && v.body.grid().is_none())
+			.map(|v| (v.root, v.inner))
+	}
 }
 
 /// Mounts the stage and its empty state into the panel.

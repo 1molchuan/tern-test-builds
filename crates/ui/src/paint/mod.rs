@@ -664,7 +664,23 @@ pub(crate) fn capture_subtree(
 	gpu: &gfx::Gpu,
 	renderer: &mut gfx::Renderer,
 ) -> Result<(gfx::ImageLease, crate::snapshot::SnapshotInfo), crate::snapshot::SnapshotError> {
-	capture_in(doc, node, None, gpu, renderer).map(|capture| (capture.image, capture.info))
+	capture_in(doc, node, None, None, gpu, renderer).map(|capture| (capture.image, capture.info))
+}
+
+/// Renders just the selected subtree alone, in its own space (no ancestor
+/// clips or effects), at `zoom` times the device scale; the info's
+/// `local_bounds` are the image's bounds in that space.
+pub(crate) fn capture_subtree_local(
+	doc: &mut Document,
+	node: NodeId,
+	zoom: f32,
+	gpu: &gfx::Gpu,
+	renderer: &mut gfx::Renderer,
+) -> Result<(gfx::ImageLease, crate::snapshot::SnapshotInfo), crate::snapshot::SnapshotError> {
+	capture_in(doc, node, Some(node), Some(zoom), gpu, renderer).map(|capture| {
+		let info = crate::snapshot::SnapshotInfo { local_bounds: capture.bounds, ..capture.info };
+		(capture.image, info)
+	})
 }
 
 struct SubtreeRaster {
@@ -674,11 +690,14 @@ struct SubtreeRaster {
 	dependencies: Vec<(gfx::ImageId, Option<u64>)>,
 }
 
-/// Optional destination-local capture space for CSS background extensions.
+/// Optional destination-local capture space for CSS background extensions
+/// and local captures; `zoom` rasterizes a local capture at that multiple of
+/// the device scale instead of the space's scale on screen.
 fn capture_in(
 	doc: &mut Document,
 	node: NodeId,
 	space: Option<NodeId>,
+	zoom: Option<f32>,
 	gpu: &gfx::Gpu,
 	renderer: &mut gfx::Renderer,
 ) -> Result<SubtreeRaster, crate::snapshot::SnapshotError> {
@@ -803,10 +822,12 @@ fn capture_in(
 		let inverse = transform.inverse();
 		let node = doc.node(space);
 		let scale = doc.scale
-			* gfx::transform_scale(
-				&transform,
-				&gfx::Rect::new(0.0, 0.0, node.layout.width, node.layout.height),
-			);
+			* zoom.unwrap_or_else(|| {
+				gfx::transform_scale(
+					&transform,
+					&gfx::Rect::new(0.0, 0.0, node.layout.width, node.layout.height),
+				)
+			});
 		let bounds = geometry::map_rect(&(inverse * to_viewport), &local_bounds);
 		(inverse, scale, align(bounds, scale))
 	} else {

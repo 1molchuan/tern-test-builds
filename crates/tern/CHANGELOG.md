@@ -42,6 +42,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp's /copy picker scrolls its preview to the block you move to with → and ↑/↓
 - omp's MCP and other status toasts update in place above the composer instead of stacking over it
 - Long omp sessions no longer stall typing every few seconds while Tern saves them
+- Tab peek and Mission Control thumbnails show git and other native blocks, omp's transcript and command output instead of blank panes
 - Shell aliases such as `gst` and `gd` open the same native views as the commands they stand for, in zsh and bash
 - New zsh, bash, fish and PowerShell tabs load your startup files again after macOS or a cleaner empties Tern's cache folder: the shell integration files are written again when missing
 - On Windows, `ls` links open existing files instead of a "new file", Japanese names included

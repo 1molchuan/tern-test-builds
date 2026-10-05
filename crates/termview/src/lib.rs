@@ -916,11 +916,15 @@ impl Grid {
 	/// Mounts a mirror of the grid's cells into `parent`: an `aria-hidden`
 	/// `.tv-mirror` painting what the grid shows (not its cursor), inset by
 	/// the grid's padding, at the grid's cell size; scale it with a
-	/// transform. It repaints with the grid until [`Grid::unmirror`].
+	/// transform. It repaints with the grid until [`Grid::unmirror`]. While
+	/// the grid is covered ([`Grid::set_covered`]) it shows only its copy of
+	/// the cover ([`Grid::mirror_cover`]).
 	pub fn mirror<A: 'static>(&mut self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
 		let (x, y) = self.options.padding;
 		let node = ui!(ui, parent => <div class="tv-mirror" aria-hidden="true"/>).root;
 		ui.set_style(node, InlineStyle::new().with(P::Left, x).with(P::Top, y));
+		let covered = ui.has_class(self.root, "covered");
+		ui.toggle_class(node, "covered", covered);
 		ui.set_painter(node, Some(painter(Rc::clone(&self.frame))));
 		self.mirrors.push(node);
 		node
@@ -1000,9 +1004,43 @@ impl Grid {
 		if let Some(&(_, el)) = block.copies.iter().find(|(m, _)| *m == mirror) {
 			return Some(el);
 		}
+		// Placed where the block was last drawn: the next draw moves it
+		// only when the block moves.
 		let el = ui!(ui, mirror => <div class="tv-block gone"/>).root;
+		if let Some((top, _)) = block.shown {
+			ui.remove_class(el, "gone");
+			ui.set_style(el, InlineStyle::new().with(P::Top, top));
+		}
 		block.copies.push((mirror, el));
-		self.layout_blocks(ui);
+		Some(el)
+	}
+
+	/// Mirror `mirror`'s copy of the cover ([`Grid::cover`]: a thumbnail's
+	/// views of screen-mode surfaces mount here), created on first use and
+	/// shown while the grid is covered; `None` when `mirror` is not one of
+	/// this grid's mirrors.
+	pub fn mirror_cover<A: 'static>(&mut self, ui: &mut Ui<A>, mirror: NodeId) -> Option<NodeId> {
+		if !self.mirrors.contains(&mirror) {
+			return None;
+		}
+		if let Some(&el) = ui
+			.children(mirror)
+			.iter()
+			.find(|&&node| ui.has_class(node, "tv-cover"))
+		{
+			return Some(el);
+		}
+		// Inset like the cover: the mirror already starts past the padding.
+		let (x, y) = self.options.padding;
+		let el = ui!(ui, mirror => <div class="tv-cover"/>).root;
+		ui.set_style(
+			el,
+			InlineStyle::new()
+				.with(P::Left, 0.0)
+				.with(P::Top, 0.0)
+				.with(P::Right, x)
+				.with(P::Bottom, y),
+		);
 		Some(el)
 	}
 
@@ -1046,9 +1084,20 @@ impl Grid {
 		self.cover
 	}
 
+	/// The grid's mirrors ([`Grid::mirror`]), which hosts copy the views
+	/// of surfaces mounted later into.
+	pub fn mirrors(&self) -> &[NodeId] {
+		&self.mirrors
+	}
+
 	/// Shows the cover (a screen-mode surface) over the grid, or the grid.
 	pub fn set_covered<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
 		ui.toggle_class(self.root, "covered", on);
+		for &mirror in &self.mirrors {
+			if ui.contains(mirror) {
+				ui.toggle_class(mirror, "covered", on);
+			}
+		}
 	}
 
 	/// Reserves `width` px of the pane's right edge for a sheet docked in

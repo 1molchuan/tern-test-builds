@@ -133,7 +133,7 @@ pub(super) fn prepare(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Re
 		if mirror.key != Some(key) || images_changed {
 			mirror.snapshot = None;
 			mirror.dependencies.clear();
-			if let Ok(capture) = super::capture_in(doc, source, Some(host), gpu, renderer) {
+			if let Ok(capture) = super::capture_in(doc, source, Some(host), None, gpu, renderer) {
 				mirror.snapshot = Some(Snapshot::captured(capture.image, capture.info));
 				mirror.bounds = capture.bounds;
 				mirror.dependencies = capture.dependencies;
