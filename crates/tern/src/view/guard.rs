@@ -239,20 +239,51 @@ mod tests {
 		view::commands::Command,
 	};
 
+	/// A window closing without asking ([`ConfirmClose::Never`]).
+	fn app() -> Tern {
+		let settings = Settings {
+			shell: String::from("/bin/sh"),
+			confirm_close: ConfirmClose::Never,
+			..Default::default()
+		};
+		Tern::new(Session::new(settings, std::env::temp_dir(), true))
+	}
+
 	#[test]
 	fn closing_with_no_tab_open_closes_the_window() {
+		// The web client and iOS have no window to close.
+		let window = cfg!(any(target_os = "macos", target_os = "linux", windows));
 		for command in [Command::ClosePane, Command::CloseTab] {
-			let settings = Settings {
-				shell: String::from("/bin/sh"),
-				confirm_close: ConfirmClose::Never,
-				..Default::default()
-			};
-			let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+			let mut app = app();
 			command.run(&mut app);
 			assert!(app.session.tabs.is_empty(), "{}", command.id());
 			assert!(!app.close_window, "{}: the last tab leaves the empty state", command.id());
 			command.run(&mut app);
-			assert!(app.close_window, "{}: with no tab open, the window closes", command.id());
+			assert_eq!(
+				app.close_window,
+				window,
+				"{}: with no tab open, the window closes",
+				command.id()
+			);
+		}
+	}
+
+	/// A closed note's Undo never runs out in a window that closed: ⌘W with
+	/// no tab open and the close button delete it as quitting does.
+	#[test]
+	fn closing_the_window_deletes_a_note_closed_within_its_undo() {
+		let shuts: [fn(&mut Tern); 2] = [
+			|app| perform(app, Target::Window),
+			|app| assert!(!window_requested(app), "the close button closes it"),
+		];
+		for shut in shuts {
+			let mut app = app();
+			let note = super::super::file::seeded_note(&mut app, String::from("groceries"))
+				.expect("this machine is attached");
+			assert_eq!(close(&mut app, Target::Pane(note)), Closing::Closed);
+			assert!(super::super::file::note_undo_pending(&app), "the note waits out its Undo");
+			shut(&mut app);
+			assert!(!super::super::file::note_undo_pending(&app), "the note went with the window");
 		}
 	}
 }

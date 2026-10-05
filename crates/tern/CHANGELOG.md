@@ -63,6 +63,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Check for Updates says why it can't update a Tern in Applications instead of asking to move it
 - The side tab list and the account popover stop naming this machine when every session runs here
 - Plugin canvases receive `cx.session:event` like clicks
+- Closing a window deletes notes closed within their Undo and writes open files and settings first, as quitting does
 - Links such as `notes.md:3` in Markdown open the file at that line instead of going to the system as a URL
 - `~/…` links in a remote host's files open in that host's home, not this machine's
 - Images, previews and copies from a host whose connection drops fail instead of loading forever

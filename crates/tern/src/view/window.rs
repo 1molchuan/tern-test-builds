@@ -250,10 +250,11 @@ fn double_tap(flag: Modifiers) -> Option<Accelerator> {
 	})
 }
 
-/// Window `app`'s side of quitting: closed notes go, open files, the Files
-/// pane's state and queued settings saves are kept; `last` (the app quits
-/// after it) also installs a downloaded build and relaunches when asked.
-fn quit(app: &mut Tern, last: bool) {
+/// Window `app`'s side of quitting or closing ([`super::windows::close`]):
+/// closed notes go, open files, the Files pane's state and queued settings
+/// saves are kept; `last` (the app quits after it) also installs a
+/// downloaded build and relaunches when asked.
+pub(super) fn quit(app: &mut Tern, last: bool) {
 	super::file::quit(app);
 	crate::filetree::save_state(&mut app.session);
 	#[cfg(not(target_arch = "wasm32"))]

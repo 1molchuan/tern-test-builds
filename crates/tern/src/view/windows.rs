@@ -159,15 +159,31 @@ pub fn close_ends_sessions(app: &Tern) -> bool {
 	REGISTRY.with_borrow(|r| r.quitting.is_none() && r.open.iter().any(|(slot, _)| *slot != id))
 }
 
-/// Window `app` closes now: for good ([`Session::close_window`]: its
-/// sessions end and no launch reopens it) when [`close_ends_sessions`],
-/// else as the app quits with it, keeping them.
+/// Window `app` closes now, running its side of quitting first.
+///
+/// Closed notes within their Undo go, unsaved text and queued settings
+/// saves are written, as for ⌘Q. It closes for good
+/// ([`Session::close_window`]: its sessions end and no launch reopens it)
+/// when [`close_ends_sessions`], else keeping them. The last open window
+/// quits the app with it, so it also installs a downloaded build.
 ///
 /// [`Session::close_window`]: crate::session::Session::close_window
 pub fn close(app: &mut Tern) {
-	if close_ends_sessions(app) {
+	let ends = close_ends_sessions(app);
+	let last = alone(app);
+	super::window::quit(app, last);
+	if ends {
 		app.session.close_window();
 	}
+}
+
+/// Whether window `app` is the process's only open window (one that can't
+/// be woken is on its own).
+fn alone(app: &Tern) -> bool {
+	let Some(id) = app.windows.slot.as_ref().map(|slot| slot.0) else {
+		return true;
+	};
+	REGISTRY.with_borrow(|r| r.open.iter().all(|(slot, _)| *slot == id))
 }
 
 /// Whether window `app` can open another.
