@@ -131,16 +131,16 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 			};
 			Target::File(file, *line, *col)
 		},
-		OpenTarget::Url(url) => match file::file_url(url) {
-			Some((path, line, col)) => {
-				let host = app
-					.session
-					.pane(owner)
-					.and_then(|p| p.file())
-					.map_or(crate::session::hosts::LOCAL, |b| b.file.host);
-				Target::File(FileRef { host, path }, line, col)
-			},
-			None => Target::Url(url.clone()),
+		OpenTarget::Url(url) => {
+			let host = app
+				.session
+				.pane(owner)
+				.and_then(|p| p.file())
+				.map_or(crate::session::hosts::LOCAL, |b| b.file.host);
+			match file::file_url(url, host) {
+				Some((path, line, col)) => Target::File(FileRef { host, path }, line, col),
+				None => Target::Url(url.clone()),
+			}
 		},
 		OpenTarget::Path { .. } | OpenTarget::Anchor(_) => return false,
 	};

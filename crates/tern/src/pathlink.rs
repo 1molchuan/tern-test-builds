@@ -26,7 +26,7 @@ use crate::session::hosts::{self, HostId};
 
 /// Writes where `path` (as written) points into `into`: `~` is `home`, a
 /// relative path is under `cwd`; `.` and `..` are folded lexically (as
-/// editors and terminals do).
+/// editors and terminals do, see [`up`]).
 pub fn resolve(into: &mut PathBuf, path: &str, cwd: &Path, home: &Path) {
 	into.as_mut_os_string().clear();
 	let rest = if path == "~" {
@@ -44,11 +44,24 @@ pub fn resolve(into: &mut PathBuf, path: &str, cwd: &Path, home: &Path) {
 	for part in Path::new(rest).components() {
 		match part {
 			Component::CurDir => {},
-			Component::ParentDir => {
-				into.pop();
-			},
+			Component::ParentDir => up(into),
 			other => into.push(other),
 		}
+	}
+}
+
+/// Folds a `..` onto `into`, lexically: drops its last name.
+///
+/// A root stays put; an unresolved home (`~`, another machine's, which its hub
+/// expands) or a relative path keeps the `..` (`~/..`), for whoever resolves it
+/// to go above.
+pub fn up(into: &mut PathBuf) {
+	match into.components().next_back() {
+		Some(Component::Normal(_)) if into.as_os_str() != "~" => {
+			into.pop();
+		},
+		Some(Component::RootDir | Component::Prefix(_)) => {},
+		_ => into.push(".."),
 	}
 }
 
@@ -257,9 +270,20 @@ mod tests {
 		assert_eq!(out, Path::new("/etc/hosts"));
 		resolve(&mut out, "../../../x", cwd, home);
 		assert_eq!(out, Path::new("/x"));
-		// Another machine's home stays `~`: its hub expands it.
-		resolve(&mut out, "~/x.rs", cwd, Path::new("~"));
+		// Another machine's home stays `~`: its hub expands it, so a `..`
+		// above it stays too.
+		let remote = Path::new("~");
+		resolve(&mut out, "~/x.rs", cwd, remote);
 		assert_eq!(out, Path::new("~/x.rs"));
+		resolve(&mut out, "~/../file", cwd, remote);
+		assert_eq!(out, Path::new("~/../file"));
+		resolve(&mut out, "~/a/../../file", cwd, remote);
+		assert_eq!(out, Path::new("~/../file"));
+		resolve(&mut out, "../../x", Path::new("~/proj"), remote);
+		assert_eq!(out, Path::new("~/../x"));
+		// This machine's home is a real directory.
+		resolve(&mut out, "~/../file", cwd, home);
+		assert_eq!(out, Path::new("/home/file"));
 	}
 
 	#[test]
@@ -283,6 +307,23 @@ mod tests {
 	}
 
 	#[test]
+	fn a_question_the_link_dropped_is_asked_again_on_the_next_hover() {
+		let mut exists = Exists::default();
+		let (host, path) = (3, Path::new("~/src/a.rs"));
+		exists.ask(host, path, |_| 7);
+		// The link dropped: the file service failed the ticket, which
+		// answers nothing readable.
+		assert!(exists.answer(7, Kind::Missing));
+		exists.forget();
+		let mut asked = false;
+		exists.ask(host, path, |_| {
+			asked = true;
+			8
+		});
+		assert!(asked, "a fresh hover asks again");
+	}
+
+	#[test]
 	fn link_targets_without_a_scheme_are_paths() {
 		let (cwd, home) = (Path::new("/w/proj"), Path::new("/home/me"));
 		let at = |target: &str| {
@@ -301,6 +342,10 @@ mod tests {
 		assert_eq!(at("src/a.rs:10-20"), Some(("/w/proj/src/a.rs".into(), Some(10), None)));
 		assert_eq!(at("src/a.rs#L10-L20"), Some(("/w/proj/src/a.rs".into(), Some(10), None)));
 		assert_eq!(at("a.rs#L7C3"), Some(("/w/proj/a.rs".into(), Some(7), Some(3))));
+		// A bare file name with a position is no `notes.md:` URL scheme.
+		assert_eq!(at("notes.md:3"), Some(("/w/proj/notes.md".into(), Some(3), None)));
+		assert_eq!(at("a.rs:10-20"), Some(("/w/proj/a.rs".into(), Some(10), None)));
+		assert_eq!(at("a.rs:10:5"), Some(("/w/proj/a.rs".into(), Some(10), Some(5))));
 		// Parentheses and an encoded `#` stay in the path.
 		assert_eq!(
 			at("app/(auth)/a%23b.tsx#L4"),

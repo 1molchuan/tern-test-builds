@@ -241,8 +241,9 @@ impl Drop for Link {
 }
 
 impl Link {
-	/// Sends `request` (dropped while the link is down: it is replayed or
-	/// resumed when it is back).
+	/// Sends `request` (dropped while the link is down: opens and documents
+	/// are replayed or resumed when it is back, reads fail instead:
+	/// [`Files::fail_reads`]).
 	fn send(&self, request: Request) {
 		match self {
 			Self::Daemon { client, up: true } => client.file(request),
@@ -268,10 +269,21 @@ enum Ticket {
 	Open,
 	/// Resuming document `doc`.
 	Resume(u64),
-	/// Bytes.
-	Bytes,
-	/// A stat.
-	Stat,
+	/// Bytes of a file on a host.
+	Bytes(HostId),
+	/// A stat of a path on a host.
+	Stat(HostId),
+}
+
+impl Ticket {
+	/// The host of a one-off read (bytes or a stat): not sent again when its
+	/// link comes back, so failed when it drops.
+	const fn read_on(&self) -> Option<HostId> {
+		match self {
+			Self::Bytes(host) | Self::Stat(host) => Some(*host),
+			Self::Open | Self::Resume(_) => None,
+		}
+	}
 }
 
 /// A request held until the window's own changes are acknowledged.
@@ -427,6 +439,22 @@ impl Files {
 		if let Some(Link::Daemon { client, .. }) = &self.links.remove(&host) {
 			client.set_files(None);
 		}
+		self.fail_reads(host, "the host is not connected");
+	}
+
+	/// Fails `host`'s reads in flight (bytes, stats) with `why`: its link
+	/// dropped them, and unlike opens they are not sent again, so their
+	/// askers would wait forever.
+	fn fail_reads(&mut self, host: HostId, why: &str) {
+		let lost: Vec<u64> = self
+			.tickets
+			.iter()
+			.filter(|(_, t)| t.read_on() == Some(host))
+			.map(|(&id, _)| id)
+			.collect();
+		for ticket in lost {
+			self.fail(ticket, Error::Io(why.to_owned()));
+		}
 	}
 
 	/// A new ticket.
@@ -464,7 +492,7 @@ impl Files {
 	/// comes as [`FileEvent::Bytes`] pieces of at most 1 MiB.
 	pub fn bytes(&mut self, file: &FileRef, range: Range<u64>) -> u64 {
 		let ticket = self.ticket();
-		self.tickets.insert(ticket, Ticket::Bytes);
+		self.tickets.insert(ticket, Ticket::Bytes(file.host));
 		let path = path_string(&file.path);
 		let len = range.end.saturating_sub(range.start);
 		self.ask(file.host, ticket, Request::Bytes { id: ticket, path, offset: range.start, len });
@@ -474,17 +502,23 @@ impl Files {
 	/// What `file` is: [`FileEvent::Stat`].
 	pub fn stat(&mut self, file: &FileRef) -> u64 {
 		let ticket = self.ticket();
-		self.tickets.insert(ticket, Ticket::Stat);
+		self.tickets.insert(ticket, Ticket::Stat(file.host));
 		let path = path_string(&file.path);
 		self.ask(file.host, ticket, Request::Stat { id: ticket, path });
 		ticket
 	}
 
 	/// Sends `request` (answered by `ticket`) to `host`'s hub, or fails
-	/// the ticket when the host has no link.
+	/// the ticket when the host has no link, or when it is a read and the
+	/// link is down (a read is not sent again when it is back).
 	fn ask(&mut self, host: HostId, ticket: u64, request: Request) {
+		let read = self
+			.tickets
+			.get(&ticket)
+			.is_some_and(|t| t.read_on().is_some());
 		match self.links.get(&host) {
-			Some(link) => link.send(request),
+			Some(link) if link.up() || !read => link.send(request),
+			Some(_) => self.fail(ticket, Error::Io(String::from("the host's link is down"))),
 			None => self.fail(ticket, Error::Io(String::from("the host is not connected"))),
 		}
 	}
@@ -709,6 +743,7 @@ impl Files {
 					if let Some(Link::Daemon { up, .. }) = self.links.get_mut(&host) {
 						*up = false;
 					}
+					self.fail_reads(host, "the host's link is down");
 				},
 				Inbound::Up => {
 					if let Some(Link::Daemon { up, .. }) = self.links.get_mut(&host) {
@@ -817,7 +852,7 @@ impl Files {
 				}
 			},
 			Reply::Bytes { id, offset, bytes, size, last } => {
-				if !matches!(self.tickets.get(&id), Some(Ticket::Bytes)) {
+				if !matches!(self.tickets.get(&id), Some(Ticket::Bytes(_))) {
 					return;
 				}
 				if last {
@@ -828,7 +863,7 @@ impl Files {
 					.push(FileEvent::Bytes { ticket: id, offset, bytes, size, last });
 			},
 			Reply::Stat { id, path, stat } => {
-				if matches!(self.tickets.remove(&id), Some(Ticket::Stat)) {
+				if matches!(self.tickets.remove(&id), Some(Ticket::Stat(_))) {
 					self.events.push(FileEvent::Stat { ticket: id, path, stat });
 				}
 			},

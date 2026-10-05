@@ -364,14 +364,14 @@ fn open(app: &mut Tern, target: &str, how: Option<&str>) -> mlua::Result<()> {
 	if let Some(name) = how {
 		let how = super::how(name, focus)
 			.ok_or_else(|| mlua::Error::runtime(format!("unknown how `{name}`")))?;
-		let path = file::file_url(target).or_else(|| match focus {
+		let host = focus.map_or(hosts::LOCAL, hosts::host_of);
+		let path = file::file_url(target, host).or_else(|| match focus {
 			Some(id) => file::link_path(app, id, target),
 			None => std::path::Path::new(target)
 				.is_absolute()
 				.then(|| (PathBuf::from(target), None, None)),
 		});
 		if let Some((path, line, col)) = path {
-			let host = focus.map_or(hosts::LOCAL, hosts::host_of);
 			file::open(app, file::Open { file: file::FileRef { host, path }, line, col, how });
 			return Ok(());
 		}

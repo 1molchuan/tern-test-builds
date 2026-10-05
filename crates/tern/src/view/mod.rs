@@ -951,12 +951,12 @@ pub(crate) fn follow_link(
 	mods: stencil_ui::Modifiers,
 	routes: bool,
 ) {
-	let (target, written) = match file::file_url(url) {
+	let host = crate::session::hosts::host_of(id);
+	let (target, written) = match file::file_url(url, host) {
 		Some(target) => (Some(target), false),
 		None => (file::link_path(app, id, url), true),
 	};
 	if let Some((path, line, col)) = target {
-		let host = crate::session::hosts::host_of(id);
 		if written && crate::session::hosts::on_this_machine(host) && !path.exists() {
 			app.session.toasts.push(crate::session::Toast {
 				level: stencil_kit::ToastLevel::Error,

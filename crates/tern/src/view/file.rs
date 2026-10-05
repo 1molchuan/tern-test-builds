@@ -2180,18 +2180,17 @@ pub fn load(app: &Tern, id: u64) -> Option<Load> {
 	app.files.doc_of_block(id).map(|d| d.load.clone())
 }
 
-/// The file a path in block `id` names (a link ⌘-clicked or force-clicked):
-/// `~` expanded, a relative path against the block's folder, on the block's
-/// host.
+/// The file a path in block `id` names (a link ⌘-clicked or force-clicked),
+/// on the block's host: [`linked_path`] from the block's folder.
 pub(super) fn linked_file(app: &Tern, id: u64, path: &str) -> Option<FileRef> {
-	let block = app.session.pane(id).and_then(Pane::file)?;
-	let path = expand_home(Path::new(path));
-	let path = if path.is_absolute() {
-		path
-	} else {
-		block.file.dir().join(path)
-	};
-	Some(FileRef { host: block.file.host, path: normalize(&path) })
+	let file = &app.session.pane(id).and_then(Pane::file)?.file;
+	Some(FileRef { host: file.host, path: linked_path(file.host, &file.dir(), path) })
+}
+
+/// Where `path`, linked from a document in folder `dir` on `host`, points:
+/// [`anchored`] against `dir`, `.` and `..` folded.
+fn linked_path(host: crate::session::hosts::HostId, dir: &Path, path: &str) -> PathBuf {
+	normalize(&anchored(host, Path::new(path), || dir.to_path_buf()))
 }
 
 /// The text of `file` as this window has it open (unsaved edits
@@ -2891,13 +2890,22 @@ fn note_file_name(title: &str) -> String {
 	format!("{}.md", if name.is_empty() { "Note" } else { name })
 }
 
-/// The path (percent-decoded) and line/column a `file://host/path` URL names
-/// (`#L12`, `#L12C4` or `#12` fragments give the line); `None` for other URLs.
+/// The path (percent-decoded) and line/column a `file://host/path` URL
+/// clicked in a pane on `host` names (`#L12`, `#L12C4` or `#12` fragments
+/// give the line); `None` for other URLs.
 ///
-/// The host part is ignored: the link resolves on the host of the pane that
-/// printed it.
-pub fn file_url(url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
-	let (path, line, col) = file_url_text(url, cfg!(windows))?;
+/// The link resolves on `host`, the host of the pane that printed it, so the
+/// URL's host part (`ls --hyperlink` writes its machine's name) is dropped,
+/// except in a Windows client's own panes, where another machine's name is
+/// a UNC server: `file://server/share/a.txt` is `\\server\share\a.txt`.
+pub fn file_url(
+	url: &str,
+	host: crate::session::hosts::HostId,
+) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
+	let shares = cfg!(windows) && crate::session::hosts::on_this_machine(host);
+	let (path, line, col) = file_url_text(url, cfg!(windows), |server| {
+		shares && !crate::session::hosts::names_this_machine(server)
+	})?;
 	Some((PathBuf::from(path), line, col))
 }
 
@@ -2906,7 +2914,16 @@ pub fn file_url(url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 /// drive where the host goes (`file://C:/x`; eza's `file://C:\x`), with `\`
 /// and `/` alike. Taken for a host, that drive would be dropped and the rest
 /// opened as a new file on the current drive.
-fn file_url_text(url: &str, windows: bool) -> Option<(String, Option<u32>, Option<u32>)> {
+///
+/// Any other authority (`file://server/share/a.txt`) is a UNC path's server
+/// (`\\server\share\a.txt`, RFC 8089's UNC form) when `windows` and
+/// `server(authority)` say so; otherwise, like `localhost`, it names the
+/// machine the path is on and is dropped.
+fn file_url_text(
+	url: &str,
+	windows: bool,
+	server: impl FnOnce(&str) -> bool,
+) -> Option<(String, Option<u32>, Option<u32>)> {
 	let rest = url.strip_prefix("file://")?;
 	let (rest, fragment) = rest
 		.split_once('#')
@@ -2917,14 +2934,19 @@ fn file_url_text(url: &str, windows: bool) -> Option<(String, Option<u32>, Optio
 		&& bytes[0].is_ascii_alphabetic()
 		&& bytes[1] == b':'
 		&& bytes.get(2).is_none_or(|&b| b == b'/' || b == b'\\');
-	let path = if drive {
-		rest
+	let (authority, path) = if drive {
+		("", rest)
 	} else {
-		&rest[rest.find('/')?..]
+		rest.split_at(rest.find('/')?)
 	};
 	let mut path = stencil_editor::file::percent_decode(path)?;
 	if windows && stencil_editor::file::drive_path(&path).len() < path.len() {
 		path.remove(0);
+	} else if windows && !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost") {
+		let authority = stencil_editor::file::percent_decode(authority)?;
+		if server(&authority) {
+			path = format!(r"\\{authority}{}", path.replace('/', "\\"));
+		}
 	}
 	let (line, col) = fragment.map_or((None, None), stencil_editor::file::fragment_position);
 	Some((path, line, col))
@@ -2961,21 +2983,11 @@ pub(crate) fn resolve(app: &Tern, file: &FileRef) -> PathBuf {
 	if file.is_note() {
 		return file.path.clone();
 	}
-	let remote = file.host != crate::session::hosts::LOCAL;
-	let path = if remote {
-		file.path.clone()
-	} else {
-		expand_home(&file.path)
-	};
-	let path = if path.is_absolute() || remote && (path.has_root() || path.starts_with("~")) {
-		path
-	} else {
-		let base = app
-			.session
+	let path = anchored(file.host, &file.path, || {
+		app.session
 			.focused()
-			.map_or_else(crate::session::home_dir, |p| p.cwd.clone());
-		base.join(path)
-	};
+			.map_or_else(crate::session::home_dir, |p| p.cwd.clone())
+	});
 	if crate::session::hosts::on_this_machine(file.host) {
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Ok(canonical) = dunce::canonicalize(&path) {
@@ -2983,6 +2995,28 @@ pub(crate) fn resolve(app: &Tern, file: &FileRef) -> PathBuf {
 		}
 	}
 	normalize(&path)
+}
+
+/// `path` on `host` made absolute (not folded): on this machine `~` is its
+/// home; another machine's path keeps its `~` (the host's hub expands it)
+/// and counts as absolute when rooted (`/home/me` is not absolute to a
+/// Windows client); any other relative path is under `base`.
+fn anchored(
+	host: crate::session::hosts::HostId,
+	path: &Path,
+	base: impl FnOnce() -> PathBuf,
+) -> PathBuf {
+	let remote = !crate::session::hosts::on_this_machine(host);
+	let path = if remote {
+		path.to_path_buf()
+	} else {
+		expand_home(path)
+	};
+	if path.is_absolute() || remote && (path.has_root() || path.starts_with("~")) {
+		path
+	} else {
+		base().join(path)
+	}
 }
 
 /// `~` and `~/…` expanded to this machine's home.
@@ -2994,9 +3028,10 @@ fn expand_home(path: &Path) -> PathBuf {
 }
 
 /// `path` with `.` and `..` components folded (lexically: for files that
-/// don't exist yet, or live on another host). On Windows a path without a
-/// drive or UNC prefix is a remote host's POSIX path and keeps `/`
-/// ([`fold_posix`]).
+/// don't exist yet, or live on another host; a `..` above another host's
+/// `~` stays for its hub, see [`crate::pathlink::up`]). On Windows a path
+/// without a drive or UNC prefix is a remote host's POSIX path and keeps
+/// `/` ([`fold_posix`]).
 fn normalize(path: &Path) -> PathBuf {
 	use std::path::Component;
 	#[cfg(windows)]
@@ -3007,9 +3042,7 @@ fn normalize(path: &Path) -> PathBuf {
 	for part in path.components() {
 		match part {
 			Component::CurDir => {},
-			Component::ParentDir => {
-				out.pop();
-			},
+			Component::ParentDir => crate::pathlink::up(&mut out),
 			other => out.push(other),
 		}
 	}
@@ -3018,7 +3051,8 @@ fn normalize(path: &Path) -> PathBuf {
 
 /// A remote host's POSIX path as a Windows client holds it, `.` and `..`
 /// folded and spelled with `/`: `\` separates too (Windows' `PathBuf` joins
-/// with it), a leading `/` and `~` stay.
+/// with it), a leading `/` and `~` stay, and so does a `..` above the `~`
+/// (the host's hub expands it: `~/..` is its home's parent).
 #[cfg_attr(not(windows), allow(dead_code, reason = "Windows clients only; tested everywhere"))]
 fn fold_posix(path: &str) -> String {
 	let rooted = path.starts_with(['/', '\\']);
@@ -3026,7 +3060,11 @@ fn fold_posix(path: &str) -> String {
 	for part in path.split(['/', '\\']) {
 		match part {
 			"" | "." => {},
-			".." if parts.last().is_some_and(|p| *p != "..") => {
+			".."
+				if parts
+					.last()
+					.is_some_and(|p| *p != ".." && (rooted || parts.len() > 1 || *p != "~")) =>
+			{
 				parts.pop();
 			},
 			".." if rooted => {},
@@ -3529,7 +3567,7 @@ mod tests {
 	/// path on the current drive that does not exist.
 	#[test]
 	fn windows_file_urls_keep_their_drive() {
-		let text = |url: &str| file_url_text(url, true).map(|(path, ..)| path);
+		let text = |url: &str| file_url_text(url, true, |_| true).map(|(path, ..)| path);
 		let memo = "C:/Users/山田/メモ.txt";
 		for url in [
 			"file:///C:/Users/%E5%B1%B1%E7%94%B0/%E3%83%A1%E3%83%A2.txt",
@@ -3541,11 +3579,53 @@ mod tests {
 		let eza = r"file://C:\Users\山田\メモ.txt";
 		assert_eq!(text(eza).as_deref(), Some(r"C:\Users\山田\メモ.txt"));
 		assert_eq!(text(r"file://host/C:\x").as_deref(), Some(r"C:\x"));
-		let at = file_url_text("file:///C:/a.rs#L3C9", true);
+		let at = file_url_text("file:///C:/a.rs#L3C9", true, |_| true);
 		assert_eq!(at, Some((String::from("C:/a.rs"), Some(3), Some(9))));
 		// Elsewhere the first segment is the host.
-		let unix = file_url_text("file://C:/x", false);
+		let unix = file_url_text("file://C:/x", false, |_| true);
 		assert_eq!(unix.map(|(path, ..)| path).as_deref(), Some("/x"));
+	}
+
+	/// The links Lens writes for Windows paths open those paths: a drive
+	/// path, and a UNC share on its server rather than `\share\…` on the
+	/// current drive, escapes and all.
+	#[test]
+	fn windows_file_urls_round_trip_from_lens() {
+		// `me` is this machine; any other name is a server.
+		let open = |url: &str| file_url_text(url, true, |server| server != "me");
+		let path = |p: &str| {
+			let url = stencil_lens::build::url_of(p.as_bytes(), true);
+			open(&url).map(|(path, ..)| path)
+		};
+		let memo = "C:/Users/山田/メモ #1.txt";
+		assert_eq!(path(memo).as_deref(), Some(memo));
+		let share = path("//server/share/山田/メモ.txt");
+		assert_eq!(share.as_deref(), Some(r"\\server\share\山田\メモ.txt"));
+		assert_eq!(path("//サーバ/共有/a.txt").as_deref(), Some(r"\\サーバ\共有\a.txt"));
+		let at = open("file://server/share/a.rs#L3");
+		assert_eq!(at, Some((String::from(r"\\server\share\a.rs"), Some(3), None)));
+		// This machine's own name, `localhost` or none: a path here.
+		for url in ["file://me/Users/x", "file://localhost/Users/x", "file:///Users/x"] {
+			assert_eq!(open(url).map(|(path, ..)| path).as_deref(), Some("/Users/x"), "{url}");
+		}
+		// A remote host's pane on a Windows client: the name is that host.
+		let remote = file_url_text("file://box/home/me/x", true, |_| false);
+		assert_eq!(remote.map(|(path, ..)| path).as_deref(), Some("/home/me/x"));
+	}
+
+	/// A remote document's `~` link is the remote home, not this machine's,
+	/// and a `..` above it stays for the host's hub to resolve.
+	#[test]
+	fn remote_document_links_keep_the_hosts_home() {
+		let (host, dir) = (3, Path::new("/home/me/docs"));
+		assert_eq!(linked_path(host, dir, "~/notes.md"), Path::new("~/notes.md"));
+		assert_eq!(linked_path(host, dir, "~/../file"), Path::new("~/../file"));
+		assert_eq!(linked_path(host, dir, "~/a/../../file"), Path::new("~/../file"));
+		assert_eq!(linked_path(host, dir, "../a.md"), Path::new("/home/me/a.md"));
+		assert_eq!(linked_path(host, dir, "/etc/hosts"), Path::new("/etc/hosts"));
+		// On this machine `~` is its home.
+		let home = crate::session::home_dir();
+		assert_eq!(linked_path(LOCAL, dir, "~/notes.md"), home.join("notes.md"));
 	}
 
 	/// A window whose daemon attaches after its first frames (one boot
@@ -3608,5 +3688,9 @@ mod tests {
 		assert_eq!(fold_posix(r"\home\me\proj\..\notes.md"), "/home/me/notes.md");
 		assert_eq!(fold_posix("/home/me/./a/../../.."), "/");
 		assert_eq!(fold_posix("~/src/../notes.md"), "~/notes.md");
+		// Above the host's home: its hub expands `~` first.
+		assert_eq!(fold_posix("~/../file"), "~/../file");
+		assert_eq!(fold_posix(r"~\a\..\..\file"), "~/../file");
+		assert_eq!(fold_posix("/~/../file"), "/file");
 	}
 }

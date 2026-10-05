@@ -307,7 +307,7 @@ fn correct(app: &mut Tern, id: u64, typo: &Misspelling, guess: &str) {
 /// path) copies. A `hyperlink` (OSC 8) opens through [`ask::hyperlink`].
 fn link_items(id: u64, url: String, hyperlink: bool, target: LinkTarget) -> Vec<MenuItem<Tern>> {
 	let mut items = Vec::new();
-	let path = file::file_url(&url)
+	let path = file::file_url(&url, crate::session::hosts::host_of(id))
 		.map(|(path, ..)| path.display().to_string())
 		.or_else(|| crate::pathlink::linked(&url).map(|(path, ..)| path));
 	let copy = if let Some(path) = path {

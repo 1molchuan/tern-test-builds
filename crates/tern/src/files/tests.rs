@@ -221,6 +221,36 @@ fn a_window_that_was_away_catches_up_and_resends_what_it_typed() {
 	assert!(!a.heard(|e| matches!(e, FileEvent::Reopened { .. })));
 }
 
+/// A stat the link dropped fails rather than staying asked forever (a
+/// terminal link hovered during an outage would never be checked again); once
+/// the link is back, asking again is answered.
+#[test]
+fn a_stat_the_link_dropped_fails_and_is_answered_once_back() {
+	let (_dir, path) = fixture("s.txt", "x\n");
+	let hub = hub();
+	let mut w = Window::open(&hub, &path);
+	let file = FileRef::local(&path);
+	let failed = |ticket: u64| {
+		move |w: &Window| {
+			w.heard(|e| matches!(e, FileEvent::Failed { ticket: t, .. } if *t == ticket))
+		}
+	};
+	let dropped = w.files.stat(&file);
+	w.files.disconnect(LOCAL);
+	w.until(failed(dropped));
+	let away = w.files.stat(&file);
+	w.until(failed(away));
+	w.files.in_process(LOCAL, &hub);
+	let back = w.files.stat(&file);
+	w.until(|w| {
+		w.heard(|e| matches!(e, FileEvent::Stat { ticket, stat: Ok(_), .. } if *ticket == back))
+	});
+	assert!(
+		!w.heard(|e| matches!(e, FileEvent::Stat { ticket, .. } if *ticket == dropped)),
+		"a failed stat is not answered as well"
+	);
+}
+
 #[test]
 fn unsaved_text_survives_a_crash_through_its_journal() {
 	let (dir, path) = fixture("j.txt", "saved\n");

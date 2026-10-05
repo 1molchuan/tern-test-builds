@@ -63,6 +63,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Check for Updates says why it can't update a Tern in Applications instead of asking to move it
 - The side tab list and the account popover stop naming this machine when every session runs here
 - Plugin canvases receive `cx.session:event` like clicks
+- Links such as `notes.md:3` in Markdown open the file at that line instead of going to the system as a URL
+- `~/…` links in a remote host's files open in that host's home, not this machine's
+- Images, previews and copies from a host whose connection drops fail instead of loading forever
 - **ECDSA keys log in to remote hosts** instead of failing with "signature does not verify"; RSA key files and some P-521 key files sign too, and keys a host can't check (certificates, DSA, RSA under 2048 bits) are skipped with the reason
 - **Refused remote logins say why**: the error names the user, every key offered with its fingerprint, the stage the host refused at and what to run on the host; the host logs what each key lacked (an `authorized_keys` entry, an `[[allow]]` rule, a valid signature) and warns at startup when its policy lets nobody in
 - **`tern remote install` no longer refuses every login silently**: `--allow USER` writes an active rule, under `sudo` on a terminal it offers to allow you, and otherwise it prints the exact rule to add

@@ -111,7 +111,7 @@ fn file_url(path: &Path, line: Option<u32>, col: Option<u32>) -> String {
 /// RFC 8089's forms: the drive path `C:/x` is `file:///C:/x` and the UNC path
 /// `//server/share` is `file://server/share`; an encoded `C%3A%5Cx` would name
 /// no path the link's opener can find.
-fn url_of(bytes: &[u8], windows: bool) -> String {
+pub fn url_of(bytes: &[u8], windows: bool) -> String {
 	let mut url = String::from("file://");
 	let rest = if windows && bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
 		url.push('/');
