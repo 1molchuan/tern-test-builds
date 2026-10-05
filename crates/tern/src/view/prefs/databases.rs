@@ -22,13 +22,12 @@ use stencil_kit::{
 	toast_action,
 };
 use stencil_ui::{Event, EventKind, InlineStyle, NodeId, css::Property as P, ui};
-use stencil_window::{DialogId, DialogResult, FileFilter, OpenDialog, Pick, SaveDialog};
+use stencil_window::{DialogId, DialogResult, FileFilter, OpenDialog, Pick};
 
 use super::Tern;
 use crate::{
 	settings::sqlite::{
 		CellColors, FileType, IdentQuotes, KeywordCase, Location, MAX_RECENT, SqliteSettings, Wrap,
-		ini,
 	},
 	view::{
 		keymap::{self, sqlite::tools::Key as ToolsKey},
@@ -52,10 +51,6 @@ pub enum Picking {
 	Folder,
 	/// Extension libraries to add.
 	Extensions,
-	/// A DB4S settings file to import.
-	Import,
-	/// Where to export the page as a DB4S settings file.
-	Export,
 }
 
 /// Builds the page.
@@ -759,42 +754,9 @@ fn extensions(app: &mut Tern) {
 	);
 }
 
-/// Restore defaults: the page back to DB4S's defaults, with an Undo; and
-/// DB4S's Export/Import Settings (its INI files, the keys this page
-/// keeps).
+/// Restore defaults: the page back to DB4S's defaults, with an Undo.
 fn defaults(app: &mut Tern) {
 	let sec = section(app, "Defaults");
-	let ctl = actions(
-		app,
-		sec,
-		"DB Browser for SQLite settings",
-		"Import the settings of a file DB Browser for SQLite exported, or export this page as one.",
-	);
-	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			let id = app.system.open_dialog(OpenDialog {
-				title: Some(String::from("Import settings")),
-				button: Some(String::from("Import")),
-				pick: Pick::Files,
-				filters: ini_filters(),
-				..OpenDialog::default()
-			});
-			app.prefs.dialog = Some((id, Picking::Import));
-		}}><i:download/>"Import…"</button>
-	);
-	ui!(ui, ctl =>
-		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			let id = app.system.save_dialog(SaveDialog {
-				title: Some(String::from("Export settings")),
-				button: Some(String::from("Export")),
-				name: Some(String::from("sqlitebrowser.ini")),
-				filters: ini_filters(),
-				..SaveDialog::default()
-			});
-			app.prefs.dialog = Some((id, Picking::Export));
-		}}><i:share/>"Export…"</button>
-	);
 	let ctl = actions(
 		app,
 		sec,
@@ -838,113 +800,11 @@ fn restore(app: &mut Tern, sqlite: SqliteSettings) {
 	kit::save(app);
 }
 
-/// The file types the settings dialogs offer.
-fn ini_filters() -> Vec<FileFilter> {
-	vec![
-		FileFilter {
-			name:       String::from("Initialization files (*.ini)"),
-			extensions: vec![String::from("ini")],
-		},
-		FileFilter { name: String::from("All files (*)"), extensions: vec![String::from("*")] },
-	]
-}
-
-/// Import settings: reads DB4S settings file `path` into the page, saved,
-/// with an Undo; failures toast why.
-fn import_ini(app: &mut Tern, path: &std::path::Path) {
-	let text = match std::fs::read_to_string(path) {
-		Ok(text) => text,
-		Err(e) => {
-			tracing::warn!(path = %path.display(), error = %e, "couldn't read the settings file");
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Error,
-				"Couldn't import the settings",
-				&e.to_string(),
-			);
-			return;
-		},
-	};
-	let before = app.session.settings.sqlite.clone();
-	let mut next = before.clone();
-	match ini::import(&mut next, &text) {
-		Ok(took) => {
-			tracing::debug!(path = %path.display(), keys = took, "imported database settings");
-			restore(app, next);
-			toast_action(
-				&mut app.ui,
-				ToastLevel::Success,
-				"Imported the database settings",
-				&format!("{took} settings from {}", crate::session::display_path(path)),
-				"Undo",
-				"",
-				move |app: &mut Tern| {
-					let now = &app.session.settings.sqlite;
-					let undone = SqliteSettings {
-						recent: now.recent.clone(),
-						last_dir: now.last_dir.clone(),
-						..before.clone()
-					};
-					restore(app, undone);
-				},
-			);
-		},
-		Err(e) => {
-			tracing::warn!(path = %path.display(), "not a DB4S settings file");
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Error,
-				"Couldn't import the settings",
-				&e,
-			);
-		},
-	}
-}
-
-/// Export settings: writes the page to `path` as a DB4S settings file.
-fn export_ini(app: &mut Tern, path: &std::path::Path) {
-	let text = ini::export(&app.session.settings.sqlite);
-	match std::fs::write(path, text) {
-		Ok(()) => {
-			tracing::debug!(path = %path.display(), "exported database settings");
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Success,
-				"Exported the database settings",
-				&crate::session::display_path(path),
-			);
-		},
-		Err(e) => {
-			tracing::warn!(path = %path.display(), error = %e, "couldn't write the settings file");
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Error,
-				"Couldn't export the settings",
-				&e.to_string(),
-			);
-		},
-	}
-}
-
 /// An open dialog answered; whether the page opened it.
 pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	let Some((_, picking)) = app.prefs.dialog.take_if(|(d, _)| *d == id) else {
 		return false;
 	};
-	match (picking, result) {
-		(Picking::Export, DialogResult::Save(Some(path))) => {
-			export_ini(app, path);
-			return true;
-		},
-		(Picking::Import, DialogResult::Open { files, .. }) => {
-			if let Some(path) = files.first() {
-				import_ini(app, path);
-			}
-			return true;
-		},
-		(Picking::Import | Picking::Export, _) => return true,
-		(Picking::Folder | Picking::Extensions, _) => {},
-	}
 	let DialogResult::Open { files, .. } = result else {
 		return true;
 	};
@@ -966,7 +826,6 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 				}
 			}
 		},
-		Picking::Import | Picking::Export => {},
 	}
 	kit::refresh(app);
 	kit::save(app);

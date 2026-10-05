@@ -8,8 +8,6 @@
 //! styles, language, application style, `SQLCipher`, proxy, update checks)
 //! has no field here.
 
-pub mod ini;
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
