@@ -1,0 +1,12 @@
+# Control chords on letters go to the program as their control bytes (none is a menu key equivalent): `cat -v` on a raw tty shows ⌃A (tmux's prefix), ⌃E, ⌃K, ⌃U, ⌃W and ⌃B as ^A^E^K^U^W^B.
+ready
+run "stty raw -echo; echo re''ady; exec /bin/cat -v"
+expect "ready"
+key Control+a
+key Control+e
+key Control+k
+key Control+u
+key Control+w
+key Control+b
+expect "^A^E^K^U^W^B"
+shot ctrl-letters

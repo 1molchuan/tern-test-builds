@@ -896,6 +896,26 @@ mod tests {
 		assert_eq!(find(Key::Char('a'), cmd), Some(Command::Role(Role::SelectAll)));
 	}
 
+	/// A terminal's ⌃A (tmux's prefix), ⌃E, ⌃K, ⌃U, ⌃W, … must reach the
+	/// program: no standard macOS menu item takes a Control chord on a
+	/// letter, with or without ⇧ or ⌥ (Select All is ⌘A, never ⌃A).
+	#[test]
+	fn mac_standard_menu_leaves_control_letters_to_the_app() {
+		let entries = resolve(&Menu::standard(), Target::Mac, "App");
+		for c in 'a'..='z' {
+			for (shift, alt) in [(false, false), (true, false), (false, true), (true, true)] {
+				let mods = Modifiers { ctrl: true, shift, alt, ..Modifiers::default() };
+				let key = Key::Char(if shift { c.to_ascii_uppercase() } else { c });
+				assert_eq!(find_accelerator(&entries, key, mods, Keymap::Apple), None, "{mods:?} {c}");
+			}
+		}
+		let cmd = Modifiers { cmd: true, ..Modifiers::default() };
+		assert_eq!(
+			find_accelerator(&entries, Key::Char('a'), cmd, Keymap::Apple),
+			Some(&Command::Role(Role::SelectAll))
+		);
+	}
+
 	#[test]
 	fn actions_are_found_only_where_a_user_could_choose_them() {
 		let menu = Menu::new()

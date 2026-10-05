@@ -711,6 +711,90 @@ mod tests {
 		}
 	}
 
+	/// The menu bar, under every keymap preset (tmux's with its prefix on
+	/// ⌃A too) and with Ctrl and ⌘ swapped or not, has no item AppKit would
+	/// match on a Control chord of a letter: ⌃A, ⌃E, ⌃K, ⌃U, ⌃W stay the
+	/// program's.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn no_menu_item_takes_a_control_letter() {
+		use stencil_platform::menu::{Entry, Target, resolve};
+
+		/// The labels of `entries`' items whose key equivalent is a bare
+		/// Control chord (⇧ or ⌥ besides it, no ⌘) on a letter.
+		fn control_letters(entries: &[Entry], out: &mut Vec<String>) {
+			for entry in entries {
+				match entry {
+					Entry::Item(item) => {
+						let Some(accel) = item.accelerator else {
+							continue;
+						};
+						let m = accel.mods;
+						let letter =
+							matches!(accel.key, stencil_platform::Key::Char(c) if c.is_alphabetic());
+						if letter && m.ctrl && !m.shortcut && !m.meta {
+							out.push(format!("{} ({accel})", item.label));
+						}
+					},
+					Entry::Branch(branch) => control_letters(&branch.entries, out),
+					_ => {},
+				}
+			}
+		}
+
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		for preset in crate::settings::KeymapPreset::ALL {
+			for (swap, prefix) in [(false, "ctrl+b"), (true, "ctrl+b"), (false, "ctrl+a")] {
+				let s = &mut app.session.settings;
+				(s.keymap, s.swap_ctrl_cmd, s.keymap_prefix) = (preset, swap, prefix.to_owned());
+				super::super::keys::apply(&mut app);
+				let bar = menu_bar(&app).expect("macOS has a menu bar");
+				let mut taken = Vec::new();
+				control_letters(&resolve(&bar, Target::Mac, "Tern"), &mut taken);
+				assert!(taken.is_empty(), "{preset:?} swap={swap} prefix={prefix}: {taken:?}");
+			}
+		}
+	}
+
+	/// Control chords on letters typed into a focused pane are consumed (so
+	/// no menu key equivalent sees them) and reach the program as their
+	/// control bytes: ⌃A (tmux's prefix) as 0x01, ⌃E, ⌃K, ⌃U, ⌃W, ⌃B.
+	#[test]
+	fn control_letters_reach_the_program() {
+		use stencil_ui::{Key, Physical};
+
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(Arc::new(|| {}));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		super::super::keys::apply(&mut app);
+		until(&mut app, "the shell started", |_| true);
+		let pane = app.session.focus_id().expect("the first tab's pane");
+		let term = app.session.pane_mut(pane).and_then(|p| p.term.as_mut());
+		term
+			.expect("the shell's terminal")
+			.write(b"stty raw -echo; echo re''ady; exec cat -v\r");
+		until(&mut app, "cat running", |t| t.screen().scrollback_text().contains("ready"));
+		app.render();
+		super::super::stage::focus_grid(&mut app);
+		assert_eq!(super::super::composer::focused_grid(&app), Some(pane), "the grid has focus");
+		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+		for c in ['a', 'e', 'k', 'u', 'w', 'b'] {
+			let (code, unshifted) = stencil_platform::us_physical(stencil_platform::Key::Char(c));
+			let down = InputEvent::KeyDown {
+				key:      Key::Char(c),
+				mods:     ctrl,
+				repeat:   false,
+				physical: Physical { code, unshifted },
+			};
+			assert!(Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, down), "⌃{c} consumed");
+		}
+		until(&mut app, "the control bytes", |t| {
+			t.screen().scrollback_text().contains("^A^E^K^U^W^B")
+		});
+	}
+
 	#[test]
 	fn a_clipboard_without_text_still_pastes_into_the_pane() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
