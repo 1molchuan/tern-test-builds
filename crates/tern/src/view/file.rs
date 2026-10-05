@@ -40,6 +40,7 @@ use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog
 use super::Tern;
 pub use crate::session::file::{FileRef, Open, Where};
 use crate::{
+	daemon::client::Client,
 	files::{
 		client::{self, FileEvent, Origin},
 		wire,
@@ -59,8 +60,9 @@ const UPDATED_MS: f64 = 2_000.0;
 pub struct Files {
 	/// The file service client (one link per host).
 	client:      client::Files,
-	/// Hosts linked so far.
-	linked:      Vec<HostId>,
+	/// Hosts linked so far, with the daemon connection each goes through
+	/// (`None`: this machine's in-process hub).
+	linked:      Vec<(HostId, Option<Client>)>,
 	/// This machine runs its hub in-process (no daemon).
 	local:       bool,
 	/// Every open document.
@@ -1523,35 +1525,39 @@ fn jiff_like(secs: i64) -> String {
 	format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}")
 }
 
-/// Links every attached host's hub (and this machine's in-process hub once
-/// it settled without a daemon: [`Session::files_in_process`]; a link is
-/// never moved to another hub, so linking it before a daemon attaches would
-/// hide the daemon's notes and buffers for the window's lifetime).
+/// Links every attached host's hub through its daemon connection, again
+/// when another connection replaced the one linked (Restart session
+/// daemon, a reattach: the old one is gone), and this machine's in-process
+/// hub once it settled without a daemon ([`Session::files_in_process`]; that
+/// link is never moved to another hub, so linking it before a daemon
+/// attaches would hide the daemon's notes and buffers for the window's
+/// lifetime).
 ///
 /// [`Session::files_in_process`]: crate::session::Session::files_in_process
 fn link_hosts(app: &mut Tern) {
 	let Tern { session, files, .. } = app;
 	let links = session.file_links();
 	for (host, client) in &links {
-		if !files.linked.contains(host) {
-			files.client.connect(*host, client);
-			files.linked.push(*host);
+		let linked = files.linked.iter().find(|(h, _)| h == host);
+		// The same connection, or this machine's in-process hub, stays.
+		if linked.is_some_and(|(_, c)| c.as_ref().is_none_or(|c| c.same(client))) {
+			continue;
 		}
+		files.client.connect(*host, client);
+		files.linked.retain(|(h, _)| h != host);
+		files.linked.push((*host, Some(client.clone())));
 	}
 	#[cfg(not(target_arch = "wasm32"))]
-	if !files.linked.contains(&crate::session::hosts::LOCAL)
-		&& !files.local
-		&& session.files_in_process()
-	{
+	if !files.is_linked(crate::session::hosts::LOCAL) && !files.local && session.files_in_process() {
 		files.local = true;
 		if let Some(hub) = local_hub(session.is_ephemeral()) {
 			files.client.in_process(crate::session::hosts::LOCAL, &hub);
-			files.linked.push(crate::session::hosts::LOCAL);
+			files.linked.push((crate::session::hosts::LOCAL, None));
 		}
 	}
 	// Hosts that went away drop their link (their blocks go too).
 	let alive: Vec<HostId> = links.iter().map(|(h, _)| *h).collect();
-	files.linked.retain(|h| {
+	files.linked.retain(|(h, _)| {
 		let keep = alive.contains(h) || (*h == crate::session::hosts::LOCAL && files.local);
 		if !keep {
 			files.client.disconnect(*h);
@@ -1606,7 +1612,7 @@ fn bind_blocks(app: &mut Tern) {
 		.retain(|s| blocks.iter().any(|(id, ..)| *id == s.id));
 	for (id, epoch, file, kind) in blocks {
 		let bound = files.blocks.iter().find(|s| s.id == id).copied();
-		if bound.is_some_and(|s| s.epoch == epoch) || !files.linked.contains(&file.host) {
+		if bound.is_some_and(|s| s.epoch == epoch) || !files.is_linked(file.host) {
 			continue;
 		}
 		let doc = if let Some(d) = files.docs.iter().find(|d| d.file == file) {
@@ -1640,6 +1646,12 @@ fn bind_blocks(app: &mut Tern) {
 }
 
 impl Files {
+	/// Whether host `host`'s hub is linked ([`link_hosts`]): its blocks
+	/// open their files.
+	fn is_linked(&self, host: HostId) -> bool {
+		self.linked.iter().any(|(h, _)| *h == host)
+	}
+
 	/// Files opened lately, newest first.
 	pub fn recent(&self) -> &[FileRef] {
 		&self.recent
@@ -3558,7 +3570,7 @@ mod tests {
 
 	use super::*;
 	use crate::{
-		daemon::client::Client,
+		daemon::client::Update,
 		session::{Session, hosts::LOCAL},
 		settings::Settings,
 	};
@@ -3678,6 +3690,62 @@ mod tests {
 			thread::sleep(Duration::from_millis(10));
 		};
 		assert_eq!(text, "kept by the daemon\n");
+	}
+
+	/// A window whose daemon connection was replaced (Restart session
+	/// daemon, a reattach) opens files through the new one, though the old
+	/// connection's loss reaches the file link only after.
+	#[test]
+	fn files_open_through_a_replaced_daemon_connection() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		let served = socket.clone();
+		thread::spawn(move || crate::daemon::serve(&served));
+		let path = dir.path().join("CHANGELOG.md");
+		std::fs::write(&path, "# Changelog\n").expect("file");
+		let connect = || {
+			let deadline = Instant::now() + Duration::from_secs(5);
+			loop {
+				match Client::connect_to(&socket) {
+					Ok(attached) => break attached,
+					Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+				}
+				thread::sleep(Duration::from_millis(5));
+			}
+		};
+
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let (old, welcome) = connect();
+		app.session.attach(old.clone(), welcome);
+		app.session.set_wake(Arc::new(|| {}));
+		app.render();
+		// The new connection takes over and the old one closes; its loss is
+		// queued for the file link (it hears before the session does).
+		let (new, welcome) = connect();
+		app.session.attach(new, welcome);
+		let deadline = Instant::now() + Duration::from_secs(5);
+		while !old.updates().contains(&Update::Lost) {
+			assert!(Instant::now() < deadline, "the old connection never closed");
+			thread::sleep(Duration::from_millis(5));
+		}
+		app.render();
+		poll(&mut app);
+
+		let block =
+			open(&mut app, Open::new(FileRef::local(&path), Where::Default)).expect("the block");
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			poll(&mut app);
+			app.render();
+			match app.files.doc_of_block(block).map(|d| &d.load) {
+				Some(Load::Ready) => break,
+				Some(Load::Failed(failure)) => panic!("the file did not open: {failure:?}"),
+				_ => assert!(Instant::now() < deadline, "the file never loaded"),
+			}
+			thread::sleep(Duration::from_millis(10));
+		}
 	}
 
 	/// A Linux host's path a Windows client folded keeps `/`, so the host

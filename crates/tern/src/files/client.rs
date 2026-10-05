@@ -13,7 +13,9 @@
 //!
 //! A link that drops keeps editing: changes queue. When it is back, each
 //! file resumes from the version the window last saw ([`Request::Resume`])
-//! and re-sends what was not acknowledged. A hub that lost the buffer (it
+//! and re-sends what was not acknowledged; a link replaced by another (its
+//! daemon restarted, a reattach) resumes the same way, and what the old one
+//! still says is not heard. A hub that lost the buffer (it
 //! restarted without a journal) opens the file afresh:
 //! [`FileEvent::Reopened`] tells the app to keep its replica's text and diff
 //! it against the fresh one ([`super::diff::line_changes`]) into a conflict;
@@ -216,6 +218,9 @@ pub enum FileEvent {
 enum Link {
 	/// Its daemon.
 	Daemon {
+		/// What its news carries ([`Files::poll`] hears only the host's
+		/// current link).
+		id:     u64,
 		/// The daemon connection.
 		client: Client,
 		/// Connected now.
@@ -224,6 +229,8 @@ enum Link {
 	/// A hub in this process (shared by its windows).
 	#[cfg(not(target_arch = "wasm32"))]
 	Hub {
+		/// What its news carries, as a daemon link's.
+		id:   u64,
 		/// The hub.
 		hub:  Arc<Hub>,
 		/// This window's connection to it.
@@ -234,7 +241,7 @@ enum Link {
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for Link {
 	fn drop(&mut self) {
-		if let Self::Hub { hub, conn } = self {
+		if let Self::Hub { hub, conn, .. } = self {
 			hub.leave(*conn);
 		}
 	}
@@ -246,10 +253,19 @@ impl Link {
 	/// [`Files::fail_reads`]).
 	fn send(&self, request: Request) {
 		match self {
-			Self::Daemon { client, up: true } => client.file(request),
+			Self::Daemon { client, up: true, .. } => client.file(request),
 			Self::Daemon { up: false, .. } => {},
 			#[cfg(not(target_arch = "wasm32"))]
-			Self::Hub { hub, conn } => hub.request(*conn, request),
+			Self::Hub { hub, conn, .. } => hub.request(*conn, request),
+		}
+	}
+
+	/// What its news carries.
+	const fn id(&self) -> u64 {
+		match self {
+			Self::Daemon { id, .. } => *id,
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::Hub { id, .. } => *id,
 		}
 	}
 
@@ -335,8 +351,8 @@ struct Doc {
 pub struct Files {
 	/// Links by host.
 	links:     HashMap<HostId, Link>,
-	/// What the links heard, by host.
-	inbox:     Arc<Mutex<Vec<(HostId, Inbound)>>>,
+	/// What the links heard: the host, the link's id, the news.
+	inbox:     Arc<Mutex<Vec<(HostId, u64, Inbound)>>>,
 	/// Wakes the window when an in-process hub answers.
 	wake:      Arc<Mutex<Option<Wake>>>,
 	/// Documents by id.
@@ -389,27 +405,30 @@ impl Files {
 		*self.wake.lock() = Some(wake);
 	}
 
-	/// Host `host`'s files go through its daemon `client`; documents already
-	/// open there resume.
+	/// Host `host`'s files go through its daemon `client`, in place of any
+	/// link it had (ended as [`Self::disconnect`] ends one); documents
+	/// already open there resume.
 	pub fn connect(&mut self, host: HostId, client: &Client) {
-		let inbox = Arc::clone(&self.inbox);
-		client.set_files(Some(Arc::new(move |inbound| inbox.lock().push((host, inbound)))));
+		self.disconnect(host);
+		let (id, inbox) = (self.ticket(), Arc::clone(&self.inbox));
+		client.set_files(Some(Arc::new(move |inbound| inbox.lock().push((host, id, inbound)))));
 		self
 			.links
-			.insert(host, Link::Daemon { client: client.clone(), up: true });
+			.insert(host, Link::Daemon { id, client: client.clone(), up: true });
 		self.resume(host);
 	}
 
 	/// Host `host`'s files go through `hub`, a hub in this process (one per
-	/// process, shared by its windows: [`Hub::start`]); documents already
-	/// open there resume.
+	/// process, shared by its windows: [`Hub::start`]), in place of any link
+	/// it had; documents already open there resume.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn in_process(&mut self, host: HostId, hub: &Arc<Hub>) {
-		let (inbox, wake) = (Arc::clone(&self.inbox), Arc::clone(&self.wake));
+		self.disconnect(host);
+		let (id, inbox, wake) = (self.ticket(), Arc::clone(&self.inbox), Arc::clone(&self.wake));
 		let conn = hub.attach(
 			Access::Edit,
 			Sink::Values(Arc::new(move |reply| {
-				inbox.lock().push((host, Inbound::Reply(reply)));
+				inbox.lock().push((host, id, Inbound::Reply(reply)));
 				if let Some(wake) = wake.lock().as_ref() {
 					wake();
 				}
@@ -417,7 +436,7 @@ impl Files {
 		);
 		self
 			.links
-			.insert(host, Link::Hub { hub: Arc::clone(hub), conn });
+			.insert(host, Link::Hub { id, hub: Arc::clone(hub), conn });
 		self.resume(host);
 	}
 
@@ -434,7 +453,8 @@ impl Files {
 	}
 
 	/// Host `host` is gone (removed, or its daemon lost): its documents
-	/// stay, their changes queued, until it connects again.
+	/// stay, their changes queued, until it connects again; what its link
+	/// still says is not heard.
 	pub fn disconnect(&mut self, host: HostId) {
 		if let Some(Link::Daemon { client, .. }) = &self.links.remove(&host) {
 			client.set_files(None);
@@ -736,7 +756,12 @@ impl Files {
 	pub fn poll(&mut self) -> impl Iterator<Item = FileEvent> + '_ {
 		let _span = tracing::trace_span!("file_client_poll").entered();
 		let inbound = std::mem::take(&mut *self.inbox.lock());
-		for (host, inbound) in inbound {
+		for (host, link, inbound) in inbound {
+			// A link since replaced or dropped: its news is stale (a lost
+			// daemon connection's `Lost` would end the new link).
+			if self.links.get(&host).is_none_or(|l| l.id() != link) {
+				continue;
+			}
 			match inbound {
 				Inbound::Reply(reply) => self.reply(host, reply),
 				Inbound::Down => {
