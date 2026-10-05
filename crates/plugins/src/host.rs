@@ -768,7 +768,7 @@ impl Runtime {
 		cols: u16,
 		rows: u16,
 	) -> Result<Box<dyn stencil_term::Link>, String> {
-		if launch.kind == crate::block::canvas::KIND {
+		if launch.kind == crate::catalog::CANVAS {
 			return crate::block::canvas::CanvasLink::new(
 				pane,
 				launch.state.as_deref(),

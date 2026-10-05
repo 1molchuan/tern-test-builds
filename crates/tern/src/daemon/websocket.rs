@@ -264,7 +264,6 @@ pub async fn connect(url: &str) -> Result<(Client, Welcome), String> {
 	let _ = JsFuture::from(settled).await;
 	conn
 		.outcome
-		.borrow_mut()
 		.take()
 		.unwrap_or_else(|| Err(String::from("the handshake never finished")))
 }

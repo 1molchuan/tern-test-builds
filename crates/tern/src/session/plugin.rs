@@ -112,7 +112,7 @@ impl Session {
 	/// What a pane running block type `kind` with `args` on host `host`
 	/// shows; `None` when no Ready plugin there defines it.
 	pub fn plugin_pane(&self, host: HostId, kind: &str, args: Vec<String>) -> Option<PluginPane> {
-		if kind == stencil_plugins::block::canvas::KIND {
+		if kind == stencil_plugins::catalog::CANVAS {
 			let machine = self.host(host)?;
 			if (host != hosts::LOCAL || machine.client.is_some()) && !machine.catalog.canvas {
 				return None;
@@ -208,7 +208,7 @@ impl Session {
 				self
 					.pane(*pane)
 					.and_then(|p| p.plugin.as_ref())
-					.is_some_and(|p| p.kind == stencil_plugins::block::canvas::KIND)
+					.is_some_and(|p| p.kind == stencil_plugins::catalog::CANVAS)
 			})
 			.collect();
 		ready
@@ -563,7 +563,7 @@ impl Session {
 	pub(super) fn start_block_here(&mut self, id: u64, plugin: &PluginPane, cwd: &Path) {
 		let (colors, scrollback, surfaces) = (self.colors, self.scrollback, self.surface_env);
 		let panes = self.pane_infos_here(Some(id));
-		if plugin.kind == stencil_plugins::block::canvas::KIND
+		if plugin.kind == stencil_plugins::catalog::CANVAS
 			&& self.local_plugins().is_none()
 			&& let Some(wake) = self.wake.clone()
 		{

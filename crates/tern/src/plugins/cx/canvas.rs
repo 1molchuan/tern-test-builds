@@ -4,9 +4,12 @@ use std::rc::Rc;
 
 use mlua::{Lua, LuaSerdeExt, Table, UserData, UserDataMethods};
 use serde_json::{Value, json};
-use stencil_plugins::block::{
-	canvas::{self, Canvas, Change},
-	input::{Decoder, Input},
+use stencil_plugins::{
+	block::{
+		canvas::{self, Canvas, Change},
+		input::{Decoder, Input},
+	},
+	catalog::CANVAS,
 };
 
 use super::{Caller, SessionCx, Shared, app_id, borrow, lua_id};
@@ -57,7 +60,7 @@ impl UserData for CanvasCx<'_> {
 
 			let Some(pane) = app
 				.session
-				.new_plugin_block(host, canvas::KIND, Vec::new(), None, how)
+				.new_plugin_block(host, CANVAS, Vec::new(), None, how)
 			else {
 				return Ok((None, Some(String::from("this host's Tern has no canvas blocks"))));
 			};
@@ -138,7 +141,7 @@ pub(crate) fn metadata(session: &Session, pane: u64) -> Option<Canvas> {
 
 fn read(session: &Session, pane: u64, content: Content) -> Option<Canvas> {
 	let p = session.pane(pane)?;
-	if p.plugin.as_ref()?.kind != canvas::KIND {
+	if p.plugin.as_ref()?.kind != CANVAS {
 		return None;
 	}
 	let mut state = p.term.as_ref().and_then(|term| {
@@ -233,7 +236,7 @@ mod tests {
 		let pane = s
 			.new_plugin_block(
 				crate::session::hosts::LOCAL,
-				canvas::KIND,
+				CANVAS,
 				Vec::new(),
 				None,
 				Where::Beside,
@@ -268,7 +271,7 @@ mod tests {
 			.session
 			.new_plugin_block(
 				crate::session::hosts::LOCAL,
-				canvas::KIND,
+				CANVAS,
 				Vec::new(),
 				None,
 				Where::Beside,
@@ -376,7 +379,7 @@ mod tests {
 			.session
 			.panes
 			.iter()
-			.find(|p| p.plugin.as_ref().is_some_and(|p| p.kind == canvas::KIND))
+			.find(|p| p.plugin.as_ref().is_some_and(|p| p.kind == CANVAS))
 			.expect("Lua opened a canvas")
 			.id;
 		let status = |app: &crate::view::Tern| {
@@ -407,11 +410,11 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 		let host_id = app.session.current_host();
 		if app
 			.session
-			.plugin_pane(host_id, canvas::KIND, Vec::new())
+			.plugin_pane(host_id, CANVAS, Vec::new())
 			.is_some()
 		{
 			out.push(lua.to_value(&json!({
-				"kind": canvas::KIND, "title": "Canvas", "icon": "sparkle", "palette": false,
+				"kind": CANVAS, "title": "Canvas", "icon": "sparkle", "palette": false,
 			}))?)?;
 		}
 		if let Some(host) = app.session.host(app.session.current_host()) {

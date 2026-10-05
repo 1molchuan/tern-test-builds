@@ -2938,7 +2938,7 @@ impl Session {
 	/// When the first held synchronized update among the panes times out
 	/// ([`Terminal::sync_deadline`]); None when no pane holds one. Panes of
 	/// held-back hosts are left out: [`Self::poll`] does not pump them.
-	pub fn sync_deadline(&self) -> Option<std::time::Instant> {
+	pub fn sync_deadline(&self) -> Option<Instant> {
 		let held = self.held_hosts();
 		self
 			.panes
@@ -3213,7 +3213,10 @@ impl Session {
 				alerts.push((id, Alert::Waiting, Some(detail)));
 			}
 		}
-		changed |= crate::plugins::cx::agents::poll(self);
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			changed |= crate::plugins::cx::agents::poll(self);
+		}
 		self.hook_here(heard, &exits);
 		screens |= self.retry_lens_views(Instant::now());
 		for (id, status) in exits {

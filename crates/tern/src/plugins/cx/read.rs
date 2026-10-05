@@ -2,7 +2,7 @@
 
 use mlua::{Lua, Table, UserDataMethods, Value};
 use serde_json::Value as Json;
-use stencil_plugins::{api::json, block::canvas::KIND};
+use stencil_plugins::{api::json, catalog::CANVAS};
 
 use super::{SessionCx, app_id, borrow, lua_id};
 use crate::view::{
@@ -89,7 +89,7 @@ pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
 			.session
 			.pane(id)
 			.and_then(|p| p.plugin.as_ref())
-			.is_some_and(|p| p.kind == KIND)
+			.is_some_and(|p| p.kind == CANVAS)
 		{
 			if event.get("ev").and_then(Json::as_str) != Some("action")
 				|| !event.get("act").is_some_and(Json::is_string)

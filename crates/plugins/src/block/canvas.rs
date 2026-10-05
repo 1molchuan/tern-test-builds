@@ -13,8 +13,6 @@ use super::{
 };
 use crate::host::{Out, Shared};
 
-/// The built-in block kind, independent of the plugin catalog.
-pub const KIND: &str = "tern.canvas";
 /// Largest encoded update body, in bytes.
 pub const CHANGE_MAX: usize = 256 << 10;
 /// Most supplied nodes across the view and dock.
@@ -540,6 +538,7 @@ mod tests {
 
 	use super::*;
 	use crate::{
+		catalog::CANVAS,
 		host::{BlockLaunch, Runtime},
 		manifest::{Paths, Switches},
 	};
@@ -697,7 +696,7 @@ mod tests {
 		assert!(rt.catalog().canvas);
 		assert!(rt.catalog().plugins.is_empty());
 		let mut link = rt
-			.start_block(31, &BlockLaunch { kind: KIND.into(), ..BlockLaunch::default() }, 80, 24)
+			.start_block(31, &BlockLaunch { kind: CANVAS.into(), ..BlockLaunch::default() }, 80, 24)
 			.unwrap();
 		rt.drain();
 		link.write(&envelope(&change(json!({"md": "native canvas"}))));
@@ -719,7 +718,7 @@ mod tests {
 		let tmp = tempfile::tempdir().unwrap();
 		let mut rt = runtime(&tmp);
 		assert!(rt.catalog().plugins.is_empty());
-		let launch = BlockLaunch { kind: KIND.into(), ..BlockLaunch::default() };
+		let launch = BlockLaunch { kind: CANVAS.into(), ..BlockLaunch::default() };
 		let mut link = rt.start_block(19, &launch, 80, 24).unwrap();
 		let start = bytes(&rt.drain());
 		let initial = Canvas::default();
@@ -782,7 +781,7 @@ mod tests {
 			rt.start_block(
 				20,
 				&BlockLaunch {
-					kind: KIND.into(),
+					kind: CANVAS.into(),
 					state: Some("{\"v\":2}".into()),
 					..BlockLaunch::default()
 				},

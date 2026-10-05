@@ -2290,11 +2290,15 @@ pub fn focus_grid(app: &mut Tern) {
 		|| super::glass::is_open(app)
 		|| super::prefs::has_focus(app)
 		|| super::files::has_focus(app)
-		|| (super::carly::is_open(app)
-			&& app
-				.ui
-				.focused()
-				.is_some_and(|f| app.ui.closest(f, "#carly").is_some()))
+	{
+		return;
+	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if super::carly::is_open(app)
+		&& app
+			.ui
+			.focused()
+			.is_some_and(|f| app.ui.closest(f, "#carly").is_some())
 	{
 		return;
 	}
@@ -2542,7 +2546,7 @@ mod tests {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	#[test]
 	fn canvas_actions_are_delivered_without_a_layout_pass() {
-		use stencil_plugins::block::canvas::KIND;
+		use stencil_plugins::catalog::CANVAS;
 
 		use crate::view::carly::{lua, tools::Outcome};
 
@@ -2589,7 +2593,7 @@ mod tests {
 			.session
 			.panes
 			.iter()
-			.find(|p| p.plugin.as_ref().is_some_and(|p| p.kind == KIND))
+			.find(|p| p.plugin.as_ref().is_some_and(|p| p.kind == CANVAS))
 			.expect("Lua opened a native canvas")
 			.id;
 		app.poll();

@@ -555,7 +555,7 @@ pub struct PaneInput {
 	/// Whether the terminal is listening or showing a prompt.
 	pub at_prompt: bool,
 	/// The current command and its start time.
-	pub running:   Option<(String, std::time::Instant)>,
+	pub running:   Option<(String, web_time::Instant)>,
 	/// The last command, status and duration in milliseconds.
 	pub last:      Option<(String, i32, u128)>,
 	/// The exited program's status.
@@ -759,7 +759,7 @@ pub fn set_wake(_: &mut Tern, _: stencil_window::Wake) {}
 
 /// Drops the session's events (no handler hears them here); no timer runs.
 #[cfg(target_arch = "wasm32")]
-pub fn poll(app: &mut Tern) -> Option<std::time::Instant> {
+pub fn poll(app: &mut Tern) -> Option<web_time::Instant> {
 	app.session.plugin_events.clear();
 	None
 }

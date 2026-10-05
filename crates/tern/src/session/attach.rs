@@ -1240,7 +1240,12 @@ impl Session {
 		self.melt |= local;
 		self.attached.presence.remove(&host);
 		if local {
-			self.attached.redial = Some(redial(self.wake.clone(), self.window_key.clone()));
+			// A browser tab always attaches as the first window.
+			#[cfg(target_arch = "wasm32")]
+			let redial = redial(self.wake.clone());
+			#[cfg(not(target_arch = "wasm32"))]
+			let redial = redial(self.wake.clone(), self.window_key.clone());
+			self.attached.redial = Some(redial);
 		}
 		let error = if local {
 			String::from("The session daemon stopped")

@@ -9,6 +9,10 @@ use stencil_lens::command::Command;
 
 use crate::glob;
 
+/// The built-in canvas block's kind, which no plugin defines: hosts with
+/// [`Catalog::canvas`] run it natively.
+pub const CANVAS: &str = "tern.canvas";
+
 /// Every plugin a host found, with the problems that kept others out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Catalog {
@@ -18,7 +22,7 @@ pub struct Catalog {
 	pub problems: Vec<Problem>,
 	/// Whether the host runs Luau with native code generation.
 	pub jit:      bool,
-	/// Whether this host supports the built-in `tern.canvas` block.
+	/// Whether this host supports the built-in [`CANVAS`] block.
 	/// Missing on older hosts, which windows must not send canvas launches to.
 	#[serde(default)]
 	pub canvas:   bool,

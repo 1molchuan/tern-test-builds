@@ -262,6 +262,7 @@ pub fn surface(app: &Tern, id: u64, root: Option<&str>, caps: &Caps) -> Option<V
 }
 
 /// The visible block's accessibility subtree, without ids or bounds.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn view(app: &mut Tern, id: u64, caps: &Caps) -> Option<Value> {
 	let root = stencil_ui::a11y::node_id(app.stage.pane_root(id)?);
 	let mut value = stencil_window::control::a11y_subtree_json(&mut app.ui, root)?;

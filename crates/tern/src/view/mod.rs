@@ -136,6 +136,7 @@ use stencil_ui::{
 	HasUi, NodeId, Ui,
 	css::{Keyword, Property},
 };
+use web_time::Instant;
 
 use crate::{
 	session::{Polled, Session},
@@ -289,7 +290,7 @@ pub struct Tern {
 	pub launch:         window::Launch,
 	/// When the timer re-polling for a held synchronized update fires, so one
 	/// timer covers every pane's hold ([`Self::wake_for_sync`]).
-	pub sync_wake:      Option<std::time::Instant>,
+	pub sync_wake:      Option<Instant>,
 	/// Output a window wake parsed has yet to reach the views that show
 	/// screens: they re-render once in the next frame's tick, however many
 	/// wakes delivered output before it ([`Self::poll_deferred`]).
@@ -378,7 +379,7 @@ pub struct Tern {
 	pub plugins:        crate::plugins::Window,
 	/// When the timer re-polling for the plugins' next timer fires
 	/// ([`Self::wake_for_plugins`]).
-	pub plugin_wake:    Option<std::time::Instant>,
+	pub plugin_wake:    Option<Instant>,
 	/// The remote hosts' plugin style sheets ([`plugins::sync_css`]).
 	pub plugin_sheets:  plugins::Sheets,
 }
@@ -689,8 +690,8 @@ impl Tern {
 
 	/// Schedules a poll for when the plugins' earliest timer is due (one
 	/// timer at a time, moved earlier when a sooner one appears).
-	fn wake_for_plugins(&mut self, due: std::time::Instant) {
-		let now = std::time::Instant::now();
+	fn wake_for_plugins(&mut self, due: Instant) {
+		let now = Instant::now();
 		if self.plugin_wake.is_some_and(|w| w > now && w <= due) {
 			return;
 		}
@@ -706,7 +707,7 @@ impl Tern {
 		let Some(due) = self.session.sync_deadline() else {
 			return;
 		};
-		let now = std::time::Instant::now();
+		let now = Instant::now();
 		if self.sync_wake.is_some_and(|w| w > now && w <= due) {
 			return;
 		}
