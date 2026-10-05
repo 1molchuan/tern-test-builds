@@ -341,10 +341,12 @@ impl Session {
 	/// redialled. Until then this machine's file blocks wait for a hub, so
 	/// a daemon attaching after the first frame (one boot started, a stale
 	/// one replaced, a lost one redialled) serves its own notes and unsaved
-	/// buffers instead of an empty in-process hub.
+	/// buffers instead of an empty in-process hub. A window closed for good
+	/// ([`Session::close_window`]), its daemon link gone with it, takes none.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn files_in_process(&self) -> bool {
-		self.local_settled()
+		!self.attached.closed
+			&& self.local_settled()
 			&& self.attached.redial.is_none()
 			&& self.host(LOCAL).is_none_or(|h| h.client.is_none())
 	}
@@ -699,9 +701,11 @@ impl Session {
 	/// Closes this window for good, not as the app quits: each host's
 	/// daemon ends its sessions there (unless another window mirrors them)
 	/// and forgets them, so no launch reopens them. This machine's daemon
-	/// hears it before the window's connection ends; a remote host, which
-	/// may be out of reach now, through a worker that outlives the window
-	/// ([`Session::close_remote`]). The window publishes nothing more.
+	/// hears it, then the window's connection there ends (its reader would
+	/// hold it open until the process exits, the window still listed as
+	/// attached); a remote host, which may be out of reach now, through a
+	/// worker that outlives the window ([`Session::close_remote`]). The
+	/// window publishes nothing more.
 	pub fn close_window(&mut self) {
 		#[cfg(not(target_arch = "wasm32"))]
 		let key = self.window_key.clone();
@@ -711,8 +715,9 @@ impl Session {
 				Self::close_remote(spec, key.clone(), host.client.take());
 				continue;
 			}
-			if let Some(client) = &host.client {
+			if let Some(client) = host.client.take() {
 				client.close_window();
+				client.detach();
 			}
 		}
 		self.attached.closed = true;
@@ -1853,6 +1858,49 @@ mod tests {
 		let old: SavedSpace =
 			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
 		assert!(!old.locked);
+	}
+
+	/// A window closed for good leaves this machine's daemon at once, so the
+	/// other windows' presence (and `tern inspect`) stop listing it.
+	#[test]
+	fn a_window_closed_for_good_leaves_its_daemon() {
+		use std::time::{Duration, Instant};
+
+		use crate::daemon::wire::ClientKind;
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		let served = socket.clone();
+		thread::spawn(move || crate::daemon::serve(&served));
+		let deadline = Instant::now() + Duration::from_secs(5);
+		let connect = |kind, key: &str| loop {
+			match Client::connect_as(&socket, kind, key) {
+				Ok(attached) => break attached,
+				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+			}
+			thread::sleep(Duration::from_millis(5));
+		};
+		let (client, welcome) = connect(ClientKind::Window, "2");
+		let conn = client.conn_id();
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			..crate::settings::Settings::default()
+		};
+		let mut s = Session::new(settings, dir.path().to_path_buf(), true);
+		s.set_window_key(String::from("2"));
+		s.attach(client, welcome);
+		let (script, _) = connect(ClientKind::Cli, "");
+		let attached = || {
+			let inspect = script.inspect().expect("inspect");
+			inspect.clients.iter().any(|c| c.conn == conn)
+		};
+		assert!(attached());
+		s.close_window();
+		let deadline = Instant::now() + Duration::from_secs(5);
+		while attached() {
+			assert!(Instant::now() < deadline, "the closed window is still attached");
+			thread::sleep(Duration::from_millis(10));
+		}
 	}
 
 	#[test]

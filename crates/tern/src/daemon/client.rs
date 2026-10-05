@@ -1732,8 +1732,10 @@ impl Client {
 		self.shared.send(&Request::File(request));
 	}
 
-	/// Disconnects; the daemon keeps every program running (a window
-	/// quitting does the same by dropping its connection).
+	/// Disconnects; the daemon keeps every program running (a window's
+	/// connections also end as its process exits). Over this machine's
+	/// socket, dropping every clone does not disconnect: its reader thread
+	/// holds the connection open.
 	pub fn detach(self) {
 		self.shared.transport.close();
 	}

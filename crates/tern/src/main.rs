@@ -113,10 +113,14 @@ fn main() -> ExitCode {
 		Some(command) if stencil_tern::daemon::cli::handles(command) => stencil_tern::daemon::cli::main(),
 		_ => {
 			// A restart's duplicate (the window that quit started Tern more
-			// than once) leaves the window to the first.
+			// than once) leaves the window to the first, which opens once
+			// the Tern that quit is gone.
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			if stencil_tern::update::superseded() {
-				return ExitCode::SUCCESS;
+			{
+				if stencil_tern::update::superseded() {
+					return ExitCode::SUCCESS;
+				}
+				stencil_tern::update::await_predecessor();
 			}
 			stencil_tern::view::world::main()
 		},

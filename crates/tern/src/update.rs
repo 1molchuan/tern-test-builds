@@ -47,7 +47,9 @@
 //! is what opens it: the session daemon keeps panes and structure, never
 //! windows. A window starts Tern once ([`relaunch`]); should an older build
 //! have started it twice, the second to boot finds the first's claim and
-//! exits ([`superseded`]).
+//! exits ([`superseded`]). The Tern it starts opens once the one that quit
+//! has exited ([`await_predecessor`]), as a launch from the Dock after a
+//! quit would.
 
 use std::{
 	fmt::Write as _,
@@ -95,6 +97,10 @@ static RELAUNCHED: AtomicBool = AtomicBool::new(false);
 /// How long a restart's claim holds ([`claim_restart`]): the duplicates a
 /// window starts do so within moments of each other.
 const CLAIM_FOR: Duration = Duration::from_secs(10);
+
+/// How long a restarted Tern waits for the one that started it to exit
+/// ([`await_predecessor`]); that one quits within moments.
+const PREDECESSOR_EXIT: Duration = Duration::from_secs(5);
 
 /// The build service when [`BUILD_URL_ENV`] is unset.
 pub const DEFAULT_BUILD_URL: &str = "https://build.stencil.so";
@@ -1292,8 +1298,8 @@ pub enum Relaunch {
 
 /// Starts Tern again, detached from this process (which then quits).
 ///
-/// Its
-/// window attaches to the session daemon and shows what it keeps. A
+/// Once this process has exited ([`await_predecessor`]), its window
+/// attaches to the session daemon and shows what it keeps. A
 /// packaged Tern starts from where it is installed (the path an update
 /// takes), a development build from its own executable.
 ///
@@ -1385,6 +1391,67 @@ pub fn superseded() -> bool {
 	// claim.
 	let key = from.map_or_else(|| String::from("legacy"), |pid| pid.to_string());
 	!claim_restart(&store.dir, &key, SystemTime::now()).unwrap_or(true)
+}
+
+/// Waits, up to [`PREDECESSOR_EXIT`], for the Tern that restarted into this
+/// process to exit, so its windows have left the session daemon before this
+/// one attaches.
+///
+/// That Tern starts this one as it quits, while its windows still show
+/// their keys in the daemon: a launch asking for a key another window shows
+/// gets a key of its own, so this window would open an empty session, and
+/// the sessions it was meant to show would come back beside it as an extra
+/// window at the next launch. A Tern nobody restarted, or one an older
+/// build started (which names no process), opens at once; one whose
+/// predecessor outlives the wait opens anyway.
+pub fn await_predecessor() {
+	let Some(&Some(pid)) = RESTARTED_FROM.get() else {
+		return;
+	};
+	let _span = tracing::debug_span!("update_await_predecessor", pid).entered();
+	if !exited_within(pid, PREDECESSOR_EXIT) {
+		tracing::warn!(pid, "the Tern this restart replaces is still running");
+	}
+}
+
+/// Whether process `pid` is gone within `wait` (a process this one may not
+/// signal counts as gone: the pid was reused).
+#[cfg(unix)]
+fn exited_within(pid: u32, wait: Duration) -> bool {
+	let Ok(pid) = libc::pid_t::try_from(pid) else {
+		return true;
+	};
+	let deadline = Instant::now() + wait;
+	// SAFETY: signal 0 only checks that the process exists.
+	while unsafe { libc::kill(pid, 0) } == 0 {
+		if Instant::now() >= deadline {
+			return false;
+		}
+		std::thread::sleep(Duration::from_millis(10));
+	}
+	true
+}
+
+/// Whether process `pid` is gone within `wait` (one that cannot be opened
+/// counts as gone).
+#[cfg(windows)]
+fn exited_within(pid: u32, wait: Duration) -> bool {
+	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+
+	use windows_sys::Win32::{
+		Foundation::WAIT_TIMEOUT,
+		System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+	};
+	// SAFETY: opens a wait-only handle; checked below.
+	let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+	if process.is_null() {
+		return true;
+	}
+	// SAFETY: a fresh handle nothing else owns.
+	let process = unsafe { OwnedHandle::from_raw_handle(process) };
+	let ms = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX - 1);
+	// SAFETY: a live process handle with synchronize access.
+	unsafe { WaitForSingleObject(process.as_raw_handle(), ms) != WAIT_TIMEOUT }
 }
 
 /// Claims the restart `key` names in `dir` at `now`: true for the first

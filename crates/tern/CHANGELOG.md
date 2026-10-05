@@ -14,53 +14,48 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- **X11 on Linux**: Tern runs on X11 desktops (the Xorg sessions of GNOME, KDE, Xfce, Cinnamon, i3 and others), not only on Wayland. It uses Wayland when it's there and X11 otherwise; set `STENCIL_DISPLAY_SERVER=x11` or `=wayland` to pick one. On X11 the window manager draws the title bar when Preferences › Appearance › System title bar is on, otherwise Tern's own controls do and its top bar moves the window; windows resize from their edges, follow your `Xft.dpi` scaling and cursor theme, and the clipboard, drag and drop, input methods, touchpad scrolling and pinch gestures, and browser blocks all work
-- **Git blocks on remote hosts**: a git block in a pane on a remote host opens that host's repository instead of saying it isn't one (the host needs this Tern too). AI staging, external editors and Reveal in Finder still work only for this machine's repositories
-- **UI font, Code font and Font weight** (Settings › Appearance): pick the faces Tern's labels and the monospace text of blocks and editors draw in (empty keeps the built-in ones), and how heavy terminal text is; bold draws 300 heavier, at least 700
-- **Release notes in the palette**: What's new: release notes opens the notes of every Tern release again, newest first
-- **Turn off desktop integration**: `"desktop_integration": false` in settings.json stops Tern writing its `tern` link and desktop entries (`~/.local/bin/tern` and `.desktop` files on Linux, file types on Windows). A Tern run from the Nix or Guix store never writes them, so they no longer keep starting an old version after an upgrade
-- **Arrow pointer over terminals** (Settings › Appearance › Cursor › Pointer): pick the arrow instead of the I-beam; links a click opens still show the hand
-- **Bold, italic and bold italic fonts** (Settings › Appearance): name a family for each style, e.g. Berkeley Mono's Bold or SemiBold variants, and bold or italic text draws in that face as it is instead of a heavier or slanted regular one. Empty keeps today's look
-- **Turn off remote hosts** (Settings › Hosts › Remote hosts): off, Tern connects to no other machine, hides adding, switching and disconnecting hosts and Kick off to cloud, and `tern remote serve --user` refuses to share your sessions. Saved hosts and trusted keys stay for when you turn it back on; the system service (`tern remote install`) is not affected
+- **X11 on Linux**: Tern runs on Xorg desktops, not only Wayland; `STENCIL_DISPLAY_SERVER=x11` or `=wayland` picks one
+- **Git blocks on remote hosts** open that host's repository (the host needs this Tern too)
+- **Font settings** (Settings › Appearance): UI and Code fonts, font weight, and real Bold, Italic and Bold Italic faces
+- **Arrow pointer** over terminals (Settings › Appearance › Cursor › Pointer)
+- **Turn off remote hosts** (Settings › Hosts): Tern stops connecting to or sharing with other machines; a `tern remote install` service still runs
+- **What's new: release notes** in the palette shows every release's notes
+- **`"desktop_integration": false`** stops Tern writing its `tern` link and desktop entries, as Nix and Guix store builds now never do
 
 ### Changed
 
-- **omp's context line** shows its share and window size faintly at all times; hovering brings them to full ink
-- Closing a window while other Tern windows stay open closes it for good: its programs end and it doesn't come back at the next launch. Quitting, or closing the last window, still keeps every window's sessions for next time
-- Running `tern` from a shell while Tern is open opens a window with sessions of its own, as New Window does, instead of a copy of the first window
-- Remote hosts reached by endpoint ID use your router's port mapping (NAT-PMP, PCP, UPnP) to connect directly, and a custom `--relay` also finds your public address
-- The Files pane shortens long names in the middle so the extension stays in sight (`quarterly-rep… .pdf`)
-- Tab shortcuts in the side tab list and the rail show only when they fit beside the tab's title instead of squeezing it
-- While Carly thinks, her field says Thinking… and her spinner is a stop button; while her voice works on what she heard, the spinner shows beside the microphone
+- Closing one of several windows ends its programs for good; quitting or closing the last window still keeps sessions
+- Running `tern` from a shell opens a window with its own sessions, as New Window does
+- Remote hosts connect directly through router port mapping (NAT-PMP, PCP, UPnP)
+- omp's context line always shows its share and window size faintly
+- The Files pane shortens long names in the middle, keeping extensions
+- Side tab shortcuts show only when they fit beside the title
+- While Carly thinks, her spinner becomes a stop button
 
 ### Fixed
 
-- **The Shell setting works with any shell on Windows**: Git Bash, nu, cmd, WSL and others start as set instead of failing on PowerShell's `-NoLogo` flag, and agent blocks run through cmd with `/c`. Every shell gets only the flags it takes, on every platform
-- Powerline prompts draw cleanly: separator arrows, half circles and slants fill their cells and meet the segment colors beside them without seams or notches, at any font size
-- IME composition (Korean, Japanese, Chinese) shows underlined at the caret in omp's composer while you type, instead of only once committed
-- ⌘C and ⌘X work in omp's composer while typing with Korean and other non-Latin input sources (Ctrl+C/X on Windows and Linux too), and ⌘Z undoes there as ⌃Z already did
-- End, ⇧End and ⌘→ in omp's composer reach the end of a line that holds an image or file chip
-- omp's message times follow your system's 12- or 24-hour clock (with an omp that reads it)
-- omp's /copy picker scrolls its preview to the block you move to with → and ↑/↓
-- omp's MCP and other status toasts update in place above the composer instead of stacking over it
-- Long omp sessions no longer stall typing every few seconds while Tern saves them
-- Tab peek and Mission Control thumbnails show git and other native blocks, omp's transcript and command output instead of blank panes
-- Shell aliases such as `gst` and `gd` open the same native views as the commands they stand for, in zsh and bash
-- New zsh, bash, fish and PowerShell tabs load your startup files again after macOS or a cleaner empties Tern's cache folder: the shell integration files are written again when missing
-- Agent blocks follow their agent's working directory: an omp resuming a session in another project moves the block's folder, tab title, git and Files there
-- Git blocks use the first git that runs, so a `/usr/bin/git` waiting on the Xcode license no longer hides Homebrew's or nix's; when none runs, the block says why
-- Files opened on a Linux host from Windows show their content instead of an empty new file, and on Windows `ls` links open existing files instead of a "new file", Japanese names included
-- Turning on Wrap Lines in a large file no longer freezes Tern, and files with very long lines get the right scroll height once wrapped
-- Elastic overscroll on macOS trackpads springs back when your fingers lift instead of being pulled again by the momentum that follows
-- The side tab list no longer heads your sessions with this machine's name while they all run here, even when a saved remote host is connecting or failed
-- One mouse wheel notch scrolls a browser block a few lines, not a page or more, on Linux systems without WPE WebKit
-- Screen sharing on niri and other desktops whose portal can't offer remote control shares the screen view-only instead of stopping right away
-- Carly no longer thinks forever when a request fails before omp starts on it; the error shows in her card, a stop omp ignores ends within seconds, and a turn omp stops answering for 3 minutes ends with an error
-- Carly and git's AI help use omp's credentials and models under `$XDG_DATA_HOME/omp` when your session or shell sets the XDG folders
-- `tern web serve` works from an installed Tern: the macOS app, the Windows installer and the Linux tarball include the web client
-- Check for Updates no longer asks you to move a Tern that's already in Applications: it says why it can't update there, and a copy macOS runs from quarantine says how to fix that
-- `tern` runs in Tern's own terminals on macOS even when no folder on your PATH could take its link
-- A plugin's `cx.session:event` on a canvas reaches the canvas's `canvas_action` handlers as a click does, and events a canvas can't take raise an error instead of vanishing
+- **Any shell on Windows**: Git Bash, nu, cmd and WSL start as set instead of failing on PowerShell's flags
+- Restart Tern and Restart to Update reopen your sessions instead of an empty window, which also no longer comes back hidden behind yours at the next launch
+- A window closed for good no longer lingers as attached in the account menu and `tern inspect`
+- Powerline separators fill their cells seamlessly at any font size
+- omp's composer: IME text shows at the caret, ⌘Z undoes, ⌘C and ⌘X work with non-Latin input, and End reaches past chips
+- omp: times follow your 12/24-hour clock, /copy's preview follows the selection, toasts stop covering the composer, and long sessions stop stalling typing
+- Tab peek and Mission Control show native blocks, not blank panes
+- Aliases such as `gst` open the same native views as their commands
+- Shells load your startup files again after Tern's cache is emptied
+- Agent blocks follow their agent's working directory
+- Git blocks skip a git that can't run, like `/usr/bin/git` awaiting the Xcode license
+- On Windows, files from a Linux host show their content and `ls` links open existing files
+- Wrap Lines no longer freezes Tern on large files
+- macOS elastic overscroll springs back when your fingers lift
+- A wheel notch scrolls Linux browser blocks a few lines, not a page
+- Screen sharing on niri and other desktops without remote control falls back to view-only
+- Carly no longer thinks forever when a request fails or omp stops answering
+- Carly and git's AI help find omp under `$XDG_DATA_HOME`
+- `tern web serve` works from installed packages, and `tern` runs in Tern's macOS terminals without a PATH link
+- Check for Updates says why it can't update a Tern in Applications instead of asking to move it
+- The side tab list stops naming this machine when every session runs here
+- Plugin canvases receive `cx.session:event` like clicks
 
 ## 0.4.5
 
