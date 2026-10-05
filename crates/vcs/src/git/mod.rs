@@ -15,6 +15,7 @@ mod diff;
 mod excludes;
 mod open;
 mod patch;
+pub mod program;
 mod read;
 mod status;
 

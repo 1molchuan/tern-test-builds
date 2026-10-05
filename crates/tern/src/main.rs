@@ -66,6 +66,11 @@ fn main() -> ExitCode {
 	trace(command.as_deref());
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	stencil_tern::update::take_restart_marker();
+	// Git blocks and pane headers run the first `git` that works, the login
+	// shell's first: an app started from the Dock has only the system's
+	// `PATH`, where `/usr/bin/git` is the Xcode shim.
+	#[cfg(all(unix, not(target_os = "ios")))]
+	stencil_vcs::git::program::set_login_path(stencil_tern::login_env::shell_path);
 	#[cfg(windows)]
 	{
 		let launched = std::env::var_os(LAUNCHER_ENV).is_some();

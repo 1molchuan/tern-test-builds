@@ -88,6 +88,9 @@ pub enum GitError {
 	/// A Jujutsu workspace with no colocated git checkout.
 	#[error("{} is a Jujutsu workspace without a colocated git checkout", .0.display())]
 	PureJj(PathBuf),
+	/// No git on `PATH` runs (each one tried, and why).
+	#[error("{0}")]
+	NoGit(String),
 	/// An in-process (gitoxide) read or patch application failed.
 	#[error("{0}")]
 	Vcs(#[from] stencil_vcs::Error),
@@ -195,9 +198,13 @@ impl Repo {
 			return Err(GitError::PureJj(dir.to_path_buf()));
 		}
 		let probe = Self { root: dir.to_path_buf(), config };
-		let top = probe
-			.git(&["rev-parse", "--show-toplevel"])
-			.map_err(|_| GitError::NotRepo(dir.to_path_buf()))?;
+		let top = probe.git(&["rev-parse", "--show-toplevel"]).map_err(|_| {
+			// No git runs: say so rather than "not a repository".
+			(probe.config.program == "git")
+				.then(stencil_vcs::git::program::broken)
+				.flatten()
+				.map_or_else(|| GitError::NotRepo(dir.to_path_buf()), GitError::NoGit)
+		})?;
 		let top = top.trim();
 		if top.is_empty() {
 			return Err(GitError::NotRepo(dir.to_path_buf()));
@@ -255,9 +262,14 @@ impl Repo {
 }
 
 /// `git` with the environment of `config`, not yet bound to a directory
-/// (`clone`, `init`).
+/// (`clone`, `init`). Plain `git` is the first on `PATH` that runs
+/// ([`stencil_vcs::git::program`]).
 pub fn base_command(config: &GitConfig) -> Command {
-	let mut command = Command::new(&config.program);
+	let mut command = if config.program == "git" {
+		Command::new(stencil_vcs::git::program::program())
+	} else {
+		Command::new(&config.program)
+	};
 	windowless(&mut command)
 		.env("LC_ALL", "C")
 		.env("GIT_TERMINAL_PROMPT", "0")
@@ -416,7 +428,12 @@ pub(crate) fn redact(text: &str) -> String {
 	out
 }
 
-/// The worktree containing `dir`, or `None` outside any repository.
-pub fn discover(dir: &Path, config: &GitConfig) -> Option<PathBuf> {
-	Repo::open(dir, config.clone()).ok().map(|repo| repo.root)
+/// The worktree containing `dir`; outside any repository, or when no git
+/// runs, why.
+pub fn discover(dir: &Path, config: &GitConfig) -> Result<PathBuf, String> {
+	match Repo::open(dir, config.clone()) {
+		Ok(repo) => Ok(repo.root),
+		Err(GitError::NoGit(why)) => Err(why),
+		Err(_) => Err(format!("{} is not inside a git repository", dir.display())),
+	}
 }

@@ -235,7 +235,7 @@ impl Repos {
 		let spawned = std::thread::Builder::new()
 			.name(String::from("git-find"))
 			.spawn(move || {
-				let found = crate::discover(&owned, &config).ok_or_else(|| not_repo(&owned));
+				let found = crate::discover(&owned, &config);
 				finds.lock().push((owned, found));
 				wake();
 			});
@@ -415,7 +415,7 @@ impl Repos {
 				let span = tracing::debug_span!("clone_or_init").entered();
 				let found = job()
 					.map_err(|error| error.to_string())
-					.and_then(|dir| crate::discover(&dir, &config).ok_or_else(|| not_repo(&dir)));
+					.and_then(|dir| crate::discover(&dir, &config));
 				let result = match found {
 					Ok(root) => Created::Ok(root),
 					Err(error) => {
@@ -724,11 +724,6 @@ mod tests {
 		repos.set_active_at(std::slice::from_ref(root), stale + Duration::from_millis(1));
 		assert_eq!(repos.entries[root].refreshed, stale, "unchanged visibility must not refresh");
 	}
-}
-
-/// Why `dir` has no repository.
-fn not_repo(dir: &Path) -> String {
-	format!("{} is not inside a git repository", dir.display())
 }
 
 /// The AI request for a patch the repository asked for: the selected
