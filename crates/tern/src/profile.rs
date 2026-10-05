@@ -6,7 +6,7 @@
 //! | `font-family-bold`, `font-family-italic`, `font-family-bold-italic` (unset) | the Bold, Italic and Bold italic font settings ([`FontStyle`]), empty by default |
 //! | `font-feature = +calt, +liga` | on by default in the text stack |
 //! | `window-padding-x/y = 10` | [`GRID`] padding |
-//! | `adjust-cell-height = 0` | [`GRID`] line height (SF Mono's own ≈ 1.2) |
+//! | `adjust-cell-height = 0` | [`GRID`] line height (SF Mono's own ≈ 1.2), adjusted by the Line height setting ([`crate::settings::Settings::adjust_cell_height`], `0` by default) |
 //! | `bold-color = bright` | [`GRID`] `bold_is_bright` |
 //! | `command = /bin/zsh` | [`shell`]: the user's own login shell (zsh for the owner), run as a login shell |
 //! | `scrollback-limit = 500000000` | [`SCROLLBACK_LINES`], the `scrollback_lines` setting's default |

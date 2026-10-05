@@ -375,7 +375,10 @@ pub fn terminal(app: &mut Tern) {
 	let faces = profile::FONT_FAMILY.replace('"', "");
 	let facts = [
 		("Fonts after yours", faces),
-		("Line height", format!("{} × the font size", profile::GRID.line_height)),
+		(
+			"Row height",
+			format!("{} × the font size, then Appearance › Line height", profile::GRID.line_height),
+		),
 		("Padding", format!("{x} × {y} px")),
 		(
 			"Bold text",

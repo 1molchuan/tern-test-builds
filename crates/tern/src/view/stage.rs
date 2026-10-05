@@ -1352,6 +1352,7 @@ pub fn sync(app: &mut Tern) {
 	let font = app.session.settings.font_size;
 	let settings = &app.session.settings;
 	let grid_options = Options {
+		line_height: settings.line_height(font),
 		smooth_scroll: settings.smooth_scroll,
 		option_as_alt: settings.option_as_alt.alt(),
 		keyboard: settings.keyboard(),

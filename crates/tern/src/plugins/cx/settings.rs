@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use mlua::{Table, UserData, UserDataMethods, Value as LuaValue};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use stencil_plugins::api::json as lua_json;
 
@@ -249,6 +250,11 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 	if !value["status_bar"].is_boolean() {
 		return Err(String::from("status_bar must be a boolean"));
 	}
+	if crate::settings::CellAdjust::deserialize(&value["adjust_cell_height"]).is_err() {
+		return Err(String::from(
+			"adjust_cell_height takes whole px (2, -1) or a percentage (\"20%\").",
+		));
+	}
 	if !value["prompt_style"]
 		.as_str()
 		.is_some_and(|name| stencil_term::PromptStyle::parse(name).is_some())
@@ -453,6 +459,7 @@ mod tests {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			json!({"cloud.size": "Typo"}),
 			json!({"prompt_style": "Typo"}),
+			json!({"adjust_cell_height": "tall"}),
 			json!({"carly.model": false}),
 			json!({"keybinds": {"cmd+shift+h": "not_a_real_action"}}),
 		] {
@@ -496,6 +503,7 @@ mod tests {
 			&json!({"settings": {
 				"appearance": "Light",
 				"font_size": 16,
+				"adjust_cell_height": "20%",
 				"carly.model": "@default",
 				"notebook": {"start_on_open": true}
 			}}),
@@ -503,6 +511,10 @@ mod tests {
 		.expect("full settings update");
 		assert_eq!(app.session.settings.theme, ThemePref::Light);
 		assert_eq!(app.session.settings.font_size, 16);
+		assert_eq!(
+			app.session.settings.adjust_cell_height,
+			crate::settings::CellAdjust::Percent(20.0)
+		);
 		assert_eq!(app.session.settings.carly.model, "@default");
 		assert!(app.session.settings.notebook.start_on_open);
 	}

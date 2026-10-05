@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **X11 on Linux**: Tern runs on Xorg desktops, not only Wayland; `STENCIL_DISPLAY_SERVER=x11` or `=wayland` picks one
 - **Git blocks on remote hosts** open that host's repository (the host needs this Tern too)
 - **Font settings** (Settings › Appearance): UI and Code fonts, font weight, and real Bold, Italic and Bold Italic faces
+- **Line height** (Settings › Appearance, `"adjust_cell_height"`): whole px (`2`, `-1`) or a percentage (`20%`) added to each terminal row
 - **Arrow pointer** over terminals (Settings › Appearance › Cursor › Pointer)
 - **Turn off sharing your sessions** (Settings › Hosts › Share sessions): `tern remote serve --user` and `tern web serve` refuse to start, while connecting to other machines keeps working; a `tern remote install` service still runs
 - **What's new: release notes** in the palette shows every release's notes

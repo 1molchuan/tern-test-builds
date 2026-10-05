@@ -28,15 +28,19 @@ use super::Tern;
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
-		ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_WEIGHT, Density, DiffLayout, FIXED_BLUR,
-		Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, Material, PaneHeaders, PointerShape,
-		ReduceMotion, TabOrientation, ThemePref, WEIGHT_RANGE,
+		CellAdjust, ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_WEIGHT, Density, DiffLayout,
+		FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, Material, PaneHeaders,
+		PointerShape, ReduceMotion, TabOrientation, ThemePref, WEIGHT_RANGE,
 	},
 	view::{commands::Command, keymap},
 };
 
 /// Tiles per gallery row (`prefs.css`), for ↑↓.
 const COLUMNS: usize = 3;
+
+/// The Line height row's hint while its value reads.
+const LINE_HEIGHT_HINT: &str = "Added to each terminal row: whole px (2, -1) or a percentage \
+                                (20%).";
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
@@ -108,6 +112,7 @@ pub fn build(app: &mut Tern) {
 			zero: None,
 		},
 	);
+	line_height(app, sec);
 	segmented(
 		app,
 		sec,
@@ -436,6 +441,51 @@ fn cursor(app: &mut Tern) {
 		|s| s.pointer_shape,
 		|s, v| s.pointer_shape = v,
 	);
+}
+
+/// The Line height row: the adjustment as typed (empty: no
+/// change), applied whenever it reads; its hint says when it does not.
+fn line_height(app: &mut Tern, sec: NodeId) {
+	let ctl = text(
+		app,
+		sec,
+		"Line height",
+		LINE_HEIGHT_HINT,
+		"0",
+		|s| {
+			let adjust = s.adjust_cell_height;
+			if adjust == CellAdjust::default() {
+				String::new()
+			} else {
+				adjust.to_string()
+			}
+		},
+		|s, v| {
+			if let Some(adjust) = CellAdjust::parse(&v) {
+				s.adjust_cell_height = adjust;
+			}
+		},
+	);
+	let Some(&input) = app.ui.children(ctl).first() else {
+		return;
+	};
+	app.ui
+		.on(input, EventKind::Input, |app: &mut Tern, ev: &mut Event| {
+			let typed = app.ui.input_value(ev.current).trim().to_owned();
+			let hint = match CellAdjust::parse(&typed) {
+				Some(_) => String::from(LINE_HEIGHT_HINT),
+				None => format!(
+					"{typed} isn't whole px or a percentage; rows keep their height. Try 2, -1 or 20%."
+				),
+			};
+			if let Some(h) = app
+				.ui
+				.closest(ev.current, ".pf-row")
+				.and_then(|row| find(&app.ui, row, "h"))
+			{
+				app.ui.set_text(h, &hint);
+			}
+		});
 }
 
 /// The Font row and under it the Bold, Italic and Bold italic font rows

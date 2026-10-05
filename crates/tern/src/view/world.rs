@@ -24,8 +24,8 @@
 //! - `tab new|next|prev|close|<n>`, `rename "<name>"`.
 //! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane or
 //!   tab popover menu), `font <px>`, `font-family [bold|italic|bold-italic]
-//!   "<families>"`, `font-weight <n>`, `ui-font "<families>"`, `code-font
-//!   "<families>"`.
+//!   "<families>"`, `font-weight <n>`, `adjust-cell-height <px>|<n>%`, `ui-font
+//!   "<families>"`, `code-font "<families>"`.
 //! - `layout rail|float|tiles|studio`.
 //! - `decorations client|server`: show or hide the window controls Tern draws
 //!   on Linux and Windows in place of a system title bar (see [`super::csd`]).
@@ -138,7 +138,7 @@ use crate::{
 	layout::{Axis, Dir},
 	profile::FontStyle,
 	session::{Alert, Session, TabColor, display_path},
-	settings::{Layout, Settings, ThemePref},
+	settings::{CellAdjust, Layout, Settings, ThemePref},
 };
 
 /// Settle time after a command (ms): animations, then the theme.
@@ -191,6 +191,8 @@ pub enum World {
 	FontFamily(FontStyle, String),
 	/// `font-weight <n>`: the Font weight setting.
 	FontWeight(u16),
+	/// `adjust-cell-height <px>|<n>%`: the Line height setting.
+	CellHeight(CellAdjust),
 	/// `ui-font "<families>"`: the UI font setting (empty: the built-in face).
 	UiFont(String),
 	/// `code-font "<families>"`: the Code font setting (empty: the built-in
@@ -414,6 +416,11 @@ impl scenario::World for World {
 					.map(Self::FontWeight)
 					.map_err(|_| String::from("font-weight takes a weight (100–900)"))
 			}),
+			"adjust-cell-height" => word().and_then(|w| {
+				CellAdjust::parse(&w).map(Self::CellHeight).ok_or_else(|| {
+					String::from("adjust-cell-height takes whole px (2, -1) or a percentage (20%)")
+				})
+			}),
 			"ui-font" => font_list().map(Self::UiFont),
 			"code-font" => font_list().map(Self::CodeFont),
 			"layout" => word().and_then(|w| {
@@ -595,6 +602,10 @@ impl scenario::World for World {
 				s.settings.clamp();
 				s.save_settings();
 			},
+			Self::CellHeight(adjust) => {
+				s.settings.adjust_cell_height = *adjust;
+				s.save_settings();
+			},
 			Self::UiFont(families) => {
 				s.settings.ui_font.clone_from(families);
 				s.save_settings();
@@ -773,6 +784,7 @@ impl fmt::Display for World {
 				write!(f, "font-family {} {families:?}", style.word())
 			},
 			Self::FontWeight(weight) => write!(f, "font-weight {weight}"),
+			Self::CellHeight(adjust) => write!(f, "adjust-cell-height {adjust}"),
 			Self::UiFont(families) => write!(f, "ui-font {families:?}"),
 			Self::CodeFont(families) => write!(f, "code-font {families:?}"),
 			Self::Layout(layout) => write!(f, "layout {}", layout.label().to_lowercase()),
@@ -997,6 +1009,10 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"set the Bold, Italic or Bold italic font setting (empty: Font's families)",
 		),
 		("font-weight <n>", "set the grid's Font weight (100–900)"),
+		(
+			"adjust-cell-height <px>|<n>%",
+			"set Line height: whole px or a percentage added to each grid row",
+		),
 		("ui-font \"<families>\"", "set the UI font (empty: the built-in face)"),
 		("code-font \"<families>\"", "set the Code font (empty: the built-in face)"),
 		(

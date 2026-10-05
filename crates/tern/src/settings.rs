@@ -10,11 +10,11 @@
 
 use std::{
 	collections::BTreeMap,
-	io,
+	fmt, io,
 	path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
 use stencil_platform::user::Env;
 use stencil_surface::Chat;
@@ -671,6 +671,98 @@ mod prompt_style_serde {
 	}
 }
 
+/// A metric modifier (`adjust-cell-height = 2`, `= 20%`), the type
+/// of [`Settings::adjust_cell_height`].
+///
+/// Whole px added to a size, or a percentage of it added. Stored as an
+/// integer (px) or a `"20%"` string; `"2"` reads too, and `""` is no change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CellAdjust {
+	/// Whole px added (negative: taken away).
+	Px(i16),
+	/// Percent of the size added (negative: taken away).
+	Percent(f32),
+}
+
+impl Default for CellAdjust {
+	fn default() -> Self {
+		Self::Px(0)
+	}
+}
+
+impl CellAdjust {
+	/// Reads the modifier syntax: `2`, `-1`, `+3` (px), `20%`, `-12.5%`; blank
+	/// is no change. `None` for anything else.
+	pub fn parse(text: &str) -> Option<Self> {
+		let text = text.trim();
+		if text.is_empty() {
+			return Some(Self::default());
+		}
+		match text.strip_suffix('%') {
+			Some(percent) => percent
+				.parse()
+				.ok()
+				.filter(|p: &f32| p.is_finite())
+				.map(Self::Percent),
+			None => text.parse().ok().map(Self::Px),
+		}
+	}
+
+	/// `size` (whole px) adjusted, rounded to whole px and kept within half
+	/// to three times `size`, so no value leaves the rows unreadable.
+	pub fn apply(self, size: f32) -> f32 {
+		let adjusted = match self {
+			Self::Px(px) => size + f32::from(px),
+			Self::Percent(p) => size * (1.0 + p / 100.0),
+		};
+		adjusted.round().clamp((size / 2.0).ceil(), size * 3.0)
+	}
+}
+
+impl fmt::Display for CellAdjust {
+	/// The modifier syntax, as [`CellAdjust::parse`] reads it.
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Px(px) => write!(f, "{px}"),
+			Self::Percent(p) => write!(f, "{p}%"),
+		}
+	}
+}
+
+impl Serialize for CellAdjust {
+	fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+		match self {
+			Self::Px(px) => s.serialize_i16(*px),
+			Self::Percent(_) => s.collect_str(self),
+		}
+	}
+}
+
+impl<'de> Deserialize<'de> for CellAdjust {
+	/// An integer (px) or a string [`CellAdjust::parse`] reads; anything else
+	/// fails.
+	fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+		let value = serde_json::Value::deserialize(d)?;
+		let adjust = match &value {
+			serde_json::Value::Number(n) => {
+				n.as_i64().and_then(|n| i16::try_from(n).ok()).map(Self::Px)
+			},
+			serde_json::Value::String(s) => Self::parse(s),
+			_ => None,
+		};
+		adjust.ok_or_else(|| {
+			de::Error::custom(format!("expected px (2, -1) or a percentage (\"20%\"), got {value}"))
+		})
+	}
+}
+
+/// [`Settings::adjust_cell_height`]: a value [`CellAdjust`] cannot read
+/// loads no adjustment rather than failing the whole settings file.
+fn cell_adjust_lenient<'de, D: Deserializer<'de>>(d: D) -> Result<CellAdjust, D::Error> {
+	let value = serde_json::Value::deserialize(d)?;
+	Ok(CellAdjust::deserialize(value).unwrap_or_default())
+}
+
 /// Multisample anti-aliasing ([`Settings::msaa`]); stored as `"off"`,
 /// `"2x"`, `"4x"` or `"8x"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -976,6 +1068,12 @@ pub struct Settings {
 	/// The grid's text weight (within [`WEIGHT_RANGE`]); bold draws
 	/// heavier ([`stencil_termview`] derives it).
 	pub font_weight:             u16,
+	/// Added to the grid's row height (Settings › Appearance › Line height):
+	/// whole px (`2`, `-1`) or a percentage
+	/// (`"20%"`) of the font's own row, 1.2 × the font size
+	/// ([`Settings::line_height`]). Text stays centered in the row.
+	#[serde(deserialize_with = "cell_adjust_lenient")]
+	pub adjust_cell_height:      CellAdjust,
 	/// The interface's font families as typed (Settings › Appearance › UI
 	/// font, `--sans`); empty uses the built-in face.
 	pub ui_font:                 String,
@@ -1320,6 +1418,7 @@ impl Default for Settings {
 			font_family_italic: String::new(),
 			font_family_bold_italic: String::new(),
 			font_weight: DEFAULT_WEIGHT,
+			adjust_cell_height: CellAdjust::default(),
 			ui_font: String::new(),
 			code_font: String::new(),
 			agent_command: String::from(DEFAULT_AGENT),
@@ -1386,6 +1485,15 @@ impl Settings {
 	/// [`Keyboard::Swapped`] with [`Settings::swap_ctrl_cmd`] on macOS.
 	pub const fn keyboard(&self) -> Keyboard {
 		Keyboard::HOST.swapped(self.swap_ctrl_cmd)
+	}
+
+	/// The grid's row height as a multiple of `font` (px): the built-in
+	/// line height ([`crate::profile::GRID`]) in whole px, adjusted by
+	/// [`Settings::adjust_cell_height`].
+	pub fn line_height(&self, font: u16) -> f32 {
+		let font = f32::from(font);
+		let natural = (font * crate::profile::GRID.line_height).round();
+		self.adjust_cell_height.apply(natural) / font
 	}
 
 	/// The heading style in effect: the user's pick, else the chat style's.
@@ -1666,5 +1774,65 @@ mod tests {
 		assert_eq!(Settings::parse(&json), settings);
 		assert_eq!(Settings::parse(br#"{"font_weight": 2000}"#).font_weight, WEIGHT_RANGE.1);
 		assert_eq!(Settings::parse(b"{}").font_weight, DEFAULT_WEIGHT);
+	}
+
+	#[test]
+	fn cell_height_reads_the_modifier_syntax() {
+		for (text, adjust) in [
+			("2", Some(CellAdjust::Px(2))),
+			(" -1 ", Some(CellAdjust::Px(-1))),
+			("+3", Some(CellAdjust::Px(3))),
+			("20%", Some(CellAdjust::Percent(20.0))),
+			("-12.5%", Some(CellAdjust::Percent(-12.5))),
+			("", Some(CellAdjust::Px(0))),
+			("1.5", None),
+			("2px", None),
+			("%", None),
+			("NaN%", None),
+			("inf%", None),
+			("tall", None),
+		] {
+			assert_eq!(CellAdjust::parse(text), adjust, "{text:?}");
+		}
+	}
+
+	#[test]
+	fn cell_height_adjusts_whole_px_rows_within_bounds() {
+		assert_eq!(CellAdjust::Px(2).apply(16.0), 18.0);
+		assert_eq!(CellAdjust::Px(-3).apply(16.0), 13.0);
+		assert_eq!(CellAdjust::Percent(20.0).apply(16.0), 19.0);
+		assert_eq!(CellAdjust::Percent(-10.0).apply(16.0), 14.0);
+		assert_eq!(CellAdjust::Px(-100).apply(15.0), 8.0);
+		assert_eq!(CellAdjust::Percent(-100.0).apply(16.0), 8.0);
+		assert_eq!(CellAdjust::Px(i16::MAX).apply(16.0), 48.0);
+		assert_eq!(CellAdjust::Percent(1e30).apply(16.0), 48.0);
+		// The grid rounds font × line height: every font size lands on the
+		// adjusted whole-px row.
+		let settings = Settings { adjust_cell_height: CellAdjust::Px(2), ..Settings::default() };
+		for font in FONT_RANGE.0..=FONT_RANGE.1 {
+			let natural = (f32::from(font) * crate::profile::GRID.line_height).round();
+			let row = (f32::from(font) * settings.line_height(font)).round();
+			assert_eq!(row, natural + 2.0, "{font} px");
+		}
+	}
+
+	#[test]
+	fn cell_height_round_trips_and_loads_leniently() {
+		for (adjust, json) in [(CellAdjust::Px(-2), "-2"), (CellAdjust::Percent(12.5), r#""12.5%""#)]
+		{
+			let settings = Settings { adjust_cell_height: adjust, ..Settings::default() };
+			let saved = serde_json::to_string(&settings).expect("serialize");
+			assert!(saved.contains(&format!(r#""adjust_cell_height":{json}"#)), "{saved}");
+			assert_eq!(Settings::parse(saved.as_bytes()), settings);
+		}
+		let loaded = Settings::parse(br#"{"adjust_cell_height": "3", "font_size": 15}"#);
+		assert_eq!(loaded.adjust_cell_height, CellAdjust::Px(3));
+		for bad in [r#""tall""#, "2.5", "40000", "null"] {
+			let loaded = Settings::parse(
+				format!(r#"{{"adjust_cell_height": {bad}, "font_size": 15}}"#).as_bytes(),
+			);
+			assert_eq!(loaded.adjust_cell_height, CellAdjust::default(), "{bad}");
+			assert_eq!(loaded.font_size, 15, "{bad}");
+		}
 	}
 }

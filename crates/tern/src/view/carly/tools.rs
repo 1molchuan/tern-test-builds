@@ -90,6 +90,7 @@ fn settings_properties() -> Value {
 		"font_family_italic": { "type": "string" },
 		"font_family_bold_italic": { "type": "string" },
 		"font_weight": { "type": "integer", "minimum": crate::settings::WEIGHT_RANGE.0, "maximum": crate::settings::WEIGHT_RANGE.1 },
+		"adjust_cell_height": { "type": "string", "description": "Line height: whole px added to each terminal row (\"2\", \"-1\") or a percentage (\"20%\"); \"0\" is none." },
 		"ui_font": { "type": "string" },
 		"code_font": { "type": "string" }
 	});
