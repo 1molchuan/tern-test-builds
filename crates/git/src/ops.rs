@@ -436,7 +436,7 @@ pub fn init(config: &GitConfig, dir: &Path, default_branch: &str) -> Result<Path
 		args.extend(["-b", branch]);
 	}
 	args.extend(["--", &dir_arg]);
-	let mut command = base_command(config);
+	let mut command = base_command(config)?;
 	command.args(&args);
 	run(command, &config.program, &args, None)?;
 	Ok(Repo::open(dir, config.clone())?.root)
@@ -447,7 +447,7 @@ pub fn clone(config: &GitConfig, url: &str, dest: &Path) -> Result<PathBuf, GitE
 	let url = required(url, "clone URL")?;
 	let dest_arg = dest.to_string_lossy();
 	let args = ["clone", "--", url, &dest_arg];
-	let mut command = base_command(config);
+	let mut command = base_command(config)?;
 	command.args(args);
 	run(command, &config.program, &args, None)?;
 	Ok(Repo::open(dest, config.clone())?.root)
@@ -520,7 +520,7 @@ pub(crate) fn git_input(
 	args: &[&str],
 	input: Option<&[u8]>,
 ) -> Result<String, GitError> {
-	let mut command = repo.command(args);
+	let mut command = repo.command(args)?;
 	command.env("GIT_EDITOR", "true");
 	let out = run(command, &repo.config.program, args, input)?;
 	Ok(String::from_utf8_lossy(&out).into_owned())
@@ -1312,7 +1312,7 @@ pub(crate) mod tests {
 		pub fn with_origin(&self) -> PathBuf {
 			let bare = self.dir.join("origin.git");
 			let bare_arg = bare.to_string_lossy().into_owned();
-			let mut command = base_command(&self.repo.config);
+			let mut command = base_command(&self.repo.config).unwrap();
 			command.args(["init", "-q", "--bare", "-b", "main", &bare_arg]);
 			run(command, "git", &[], None).unwrap();
 			self.git(&["remote", "add", "origin", &bare_arg]);

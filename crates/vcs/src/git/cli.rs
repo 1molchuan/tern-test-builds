@@ -141,7 +141,7 @@ pub fn run_sync_bytes(
 	let _span = tracing::debug_span!("git", cmd = subcommand(args)).entered();
 	let started = std::time::Instant::now();
 	let argv = hardened_args(args);
-	let mut cmd = Command::new(super::program::program());
+	let mut cmd = Command::new(super::program::program().map_err(Error::NoGit)?);
 	cmd.args(&argv)
 		.current_dir(cwd)
 		.stdin(Stdio::null())

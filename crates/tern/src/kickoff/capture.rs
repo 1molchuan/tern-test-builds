@@ -70,7 +70,7 @@ impl Capture {
 		let path = self.dir.join(BUNDLE);
 		git(&self.repo, &["update-ref", REF, &self.manifest.worktree], None)?;
 		let args = ["bundle", "create"];
-		let mut command = self.repo.command(&args);
+		let mut command = self.repo.command(&args).map_err(|e| message(&args, e))?;
 		command.arg(&path).arg(REF);
 		if let (false, Some(remote)) = (full, &self.manifest.remote) {
 			command
@@ -176,8 +176,8 @@ fn worktree_tree(repo: &Repo, dir: &Path, include: &[String]) -> Result<String, 
 		},
 		Err(error) => return Err(format!("cannot copy the index to {}: {error}", index.display())),
 	}
-	let staged = |args: &[&str], input: Option<&[u8]>| {
-		let mut command = repo.command(args);
+	let staged = |args: &[&str], input: Option<&[u8]>| -> Result<Vec<u8>, String> {
+		let mut command = repo.command(args).map_err(|e| message(args, e))?;
 		command.env("GIT_INDEX_FILE", &index);
 		run(repo, command, args, input)
 	};
@@ -239,14 +239,17 @@ fn upstream(repo: &Repo, branch: Option<&str>) -> Result<(Option<Remote>, Option
 
 /// `git <args>` in `repo`: its trimmed output.
 fn git(repo: &Repo, args: &[&str], input: Option<&[u8]>) -> Result<String, String> {
-	run(repo, repo.command(args), args, input)
-		.map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+	let command = repo.command(args).map_err(|e| message(args, e))?;
+	run(repo, command, args, input).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
 }
 
 /// `git <args>` in `repo` where exit 1 means "there is none" (a missing
 /// ref or setting): its trimmed output, or `None`.
 fn optional(repo: &Repo, args: &[&str]) -> Result<Option<String>, String> {
-	match stencil_git::run(repo.command(args), &repo.config.program, args, None) {
+	match repo
+		.command(args)
+		.and_then(|command| stencil_git::run(command, &repo.config.program, args, None))
+	{
 		Ok(out) => {
 			Ok(Some(String::from_utf8_lossy(&out).trim().to_owned()).filter(|s| !s.is_empty()))
 		},

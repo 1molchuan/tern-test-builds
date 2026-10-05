@@ -765,7 +765,9 @@ fn canonical(path: &Path) -> PathBuf {
 /// Changed paths in the worktree at `path` (0 when git cannot read it).
 fn changes_in(repo: &Repo, path: &Path) -> usize {
 	let args = ["status", "--porcelain"];
-	let mut command = crate::base_command(&repo.config);
+	let Ok(mut command) = crate::base_command(&repo.config) else {
+		return 0;
+	};
 	command.arg("-C").arg(path).args(args);
 	crate::run(command, &repo.config.program, &args, None).map_or(0, |out| {
 		out.split(|&b| b == b'\n')

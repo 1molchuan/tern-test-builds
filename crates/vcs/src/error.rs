@@ -37,6 +37,11 @@ pub enum Error {
 		command: String,
 	},
 
+	/// No git on the search path runs, so nothing ran: why (each one tried
+	/// and how it failed, or none found).
+	#[error("{0}")]
+	NoGit(String),
+
 	/// Filesystem error outside any more specific failure mode.
 	#[error(transparent)]
 	Io(#[from] std::io::Error),

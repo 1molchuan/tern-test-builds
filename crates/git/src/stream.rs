@@ -344,6 +344,7 @@ pub fn read_blob(
 	let started = Instant::now();
 	let mut child = repo
 		.command(&["cat-file", "blob", spec])
+		.map_err(std::io::Error::other)?
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null())

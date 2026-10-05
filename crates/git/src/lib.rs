@@ -231,7 +231,8 @@ pub struct Repo {
 }
 
 impl Repo {
-	/// The worktree containing `dir` (its toplevel).
+	/// The worktree containing `dir` (its toplevel); [`GitError::NoGit`],
+	/// running nothing, when no git runs.
 	pub fn open(dir: &Path, config: GitConfig) -> Result<Self, GitError> {
 		let _span = tracing::debug_span!("open_repo", dir = %dir.display()).entered();
 		if matches!(stencil_vcs::detect(dir), Ok(Some(stencil_vcs::Repo::Jj(_)))) {
@@ -240,18 +241,9 @@ impl Repo {
 		let probe = Self { root: dir.to_path_buf(), config };
 		let top = probe
 			.git(&["rev-parse", "--show-toplevel"])
-			.map_err(|error| {
-				// No git runs: say so rather than "not a repository".
-				if let Some(why) = (probe.config.program == "git")
-					.then(stencil_vcs::git::program::broken)
-					.flatten()
-				{
-					return GitError::NoGit(why);
-				}
-				match error {
-					GitError::Failed { message, .. } => refusal(dir, &message),
-					other => other,
-				}
+			.map_err(|error| match error {
+				GitError::Failed { message, .. } => refusal(dir, &message),
+				other => other,
 			})?;
 		let top = top.trim();
 		if top.is_empty() {
@@ -272,14 +264,15 @@ impl Repo {
 
 	/// Runs `git <args>` with `input` on stdin and returns stdout.
 	pub fn git_bytes(&self, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, GitError> {
-		run(self.command(args), &self.config.program, args, input)
+		run(self.command(args)?, &self.config.program, args, input)
 	}
 
-	/// `git <args>` in this worktree with the call settings applied.
-	pub fn command(&self, args: &[&str]) -> Command {
-		let mut command = base_command(&self.config);
+	/// `git <args>` in this worktree with the call settings applied
+	/// ([`GitError::NoGit`] as [`base_command`]).
+	pub fn command(&self, args: &[&str]) -> Result<Command, GitError> {
+		let mut command = base_command(&self.config)?;
 		command.arg("-C").arg(&self.root).args(args);
-		command
+		Ok(command)
 	}
 
 	/// Whether a Jujutsu workspace shares this worktree's root.
@@ -316,11 +309,13 @@ impl Repo {
 /// (`clone`, `init`).
 ///
 /// Plain `git` is the first on `PATH` that runs
-/// ([`stencil_vcs::git::program`]); inherited variables that would point it
-/// at another repository are gone ([`stencil_vcs::git::AMBIENT_OVERRIDES`]).
-pub fn base_command(config: &GitConfig) -> Command {
+/// ([`stencil_vcs::git::program`]), and [`GitError::NoGit`] when none does:
+/// a git that does not run may hang rather than fail. Inherited variables
+/// that would point it at another repository are gone
+/// ([`stencil_vcs::git::AMBIENT_OVERRIDES`]).
+pub fn base_command(config: &GitConfig) -> Result<Command, GitError> {
 	let mut command = if config.program == "git" {
-		Command::new(stencil_vcs::git::program::program())
+		Command::new(stencil_vcs::git::program::program().map_err(GitError::NoGit)?)
 	} else {
 		Command::new(&config.program)
 	};
@@ -349,7 +344,7 @@ pub fn base_command(config: &GitConfig) -> Command {
 	if !config.gpg_key.trim().is_empty() {
 		command.args(["-c", &format!("user.signingkey={}", config.gpg_key.trim())]);
 	}
-	command
+	Ok(command)
 }
 
 /// Sets `command` to start without a console window: `CREATE_NO_WINDOW` on
@@ -521,6 +516,11 @@ mod tests {
 
 	use super::*;
 
+	/// Set on the re-executed child of
+	/// [`with_no_git_that_runs_nothing_runs`]: the directory to look up from.
+	#[cfg(unix)]
+	const ENV_NO_GIT_DIR: &str = "STENCIL_GIT_TEST_NO_GIT_DIR";
+
 	/// A fresh directory under the temp dir, gone when dropped.
 	struct Scratch(PathBuf);
 
@@ -594,9 +594,81 @@ mod tests {
 		assert!(!why.contains('\n') && !why.contains("fatal:"), "{why}");
 	}
 
+	/// The only git on `PATH` fails `git --version` (the Xcode shim before
+	/// its license is accepted) and hangs on anything else: discovery and
+	/// `init` say no git runs, and run nothing. Which git runs is settled
+	/// once per process, so this runs in a re-executed copy of the test
+	/// binary with that `PATH`.
+	#[cfg(unix)]
+	#[test]
+	fn with_no_git_that_runs_nothing_runs() {
+		use std::{
+			os::unix::fs::PermissionsExt as _,
+			time::{Duration, Instant},
+		};
+		if let Some(dir) = std::env::var_os(ENV_NO_GIT_DIR) {
+			let dir = PathBuf::from(dir);
+			let error = discover(&dir, &GitConfig::default()).expect_err("no git runs");
+			assert!(error.contains("license"), "why no git runs: {error}");
+			let init = ops::init(&GitConfig::default(), &dir.join("fresh"), "main");
+			assert!(matches!(init, Err(GitError::NoGit(_))), "{init:?}");
+			return;
+		}
+		let dir = Scratch::new("no-git");
+		let bin = dir.0.join("bin");
+		std::fs::create_dir_all(&bin).expect("bin");
+		let sleep = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+			.map(|path| path.join("sleep"))
+			.find(|path| path.is_file())
+			.unwrap_or_else(|| PathBuf::from("/bin/sleep"));
+		let shim = format!(
+			"#!/bin/sh\nif [ \"$1\" = --version ]; then\n\techo 'You have not agreed to the Xcode \
+			 license agreements.' >&2\n\texit 69\nfi\nexec '{}' 600\n",
+			sleep.display()
+		);
+		let git = bin.join("git");
+		std::fs::write(&git, shim).expect("shim");
+		std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+		let name = format!(
+			"{}::with_no_git_that_runs_nothing_runs",
+			module_path!()
+				.split_once("::")
+				.expect("crate-qualified module path")
+				.1
+		);
+		let mut child = Command::new(std::env::current_exe().expect("test binary"))
+			.args(["--exact", &name, "--nocapture", "--test-threads=1"])
+			.env(ENV_NO_GIT_DIR, &dir.0)
+			.env("PATH", &bin)
+			.stdin(Stdio::null())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()
+			.expect("re-exec test binary");
+		let deadline = Instant::now() + Duration::from_secs(60);
+		while child.try_wait().expect("wait").is_none() {
+			if Instant::now() >= deadline {
+				let _ = child.kill();
+				let _ = child.wait();
+				panic!("hung running a git that does not run");
+			}
+			std::thread::sleep(Duration::from_millis(20));
+		}
+		let output = child.wait_with_output().expect("child output");
+		assert!(
+			output.status.success(),
+			"{}{}",
+			String::from_utf8_lossy(&output.stdout),
+			String::from_utf8_lossy(&output.stderr)
+		);
+	}
+
 	#[test]
 	fn commands_drop_inherited_variables_that_point_git_elsewhere() {
-		let command = base_command(&GitConfig::default());
+		// A configured program: no `PATH` search, so this holds without git.
+		let config =
+			GitConfig { program: String::from("/usr/local/bin/git"), ..GitConfig::default() };
+		let command = base_command(&config).expect("a configured program needs no search");
 		let removed: Vec<_> = command
 			.get_envs()
 			.filter(|(_, value)| value.is_none())

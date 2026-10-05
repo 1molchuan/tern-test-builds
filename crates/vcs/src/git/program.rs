@@ -8,22 +8,29 @@
 //! on the login shell's `PATH` ([`set_login_path`]) and then this process's
 //! with `git --version`, and runs the first that answers. The answer is
 //! kept for the life of the process, except "none works" while the login
-//! `PATH` is not known yet: that is probed again on the next call.
+//! `PATH` is not known yet: that is probed again on the next call. When none
+//! works, [`program`] says why and nothing runs: a broken git can hang.
 
 use std::{
 	borrow::Cow,
 	ffi::OsStr,
-	io::Read as _,
+	io::Read,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
-	sync::OnceLock,
+	sync::{Arc, OnceLock},
+	thread::JoinHandle,
 	time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
 
-/// How long `git --version` may take before that git counts as broken.
+/// How long `git --version` may take, output included, before that git
+/// counts as broken.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How much of each `git --version` stream is kept (its first line is what
+/// counts).
+const PROBE_KEEP: usize = 4096;
 
 /// The executable's file name.
 const EXE: &str = if cfg!(windows) { "git.exe" } else { "git" };
@@ -54,23 +61,15 @@ pub fn set_login_path(path: fn() -> Option<&'static str>) {
 	let _ = LOGIN_PATH.set(path);
 }
 
-/// The git to run: the first on the search path that runs, else plain
-/// `git` (whose failure then says why).
-pub fn program() -> Cow<'static, OsStr> {
+/// The git to run, an absolute path: the first on the search path that
+/// runs. When none does, why (each one tried and how it failed), for the
+/// caller to report instead of running anything.
+pub fn program() -> Result<Cow<'static, OsStr>, String> {
 	match resolved() {
-		Cow::Borrowed(Resolved::Found(path)) => Cow::Borrowed(path.as_os_str()),
-		Cow::Owned(Resolved::Found(path)) => Cow::Owned(path.into_os_string()),
-		Cow::Borrowed(Resolved::Broken(_)) | Cow::Owned(Resolved::Broken(_)) => {
-			Cow::Borrowed(OsStr::new("git"))
-		},
-	}
-}
-
-/// Why no git runs, when none does.
-pub fn broken() -> Option<String> {
-	match &*resolved() {
-		Resolved::Found(_) => None,
-		Resolved::Broken(why) => Some(why.clone()),
+		Cow::Borrowed(Resolved::Found(path)) => Ok(Cow::Borrowed(path.as_os_str())),
+		Cow::Owned(Resolved::Found(path)) => Ok(Cow::Owned(path.into_os_string())),
+		Cow::Borrowed(Resolved::Broken(why)) => Err(why.clone()),
+		Cow::Owned(Resolved::Broken(why)) => Err(why),
 	}
 }
 
@@ -85,7 +84,8 @@ fn resolved() -> Cow<'static, Resolved> {
 	}
 	let login = LOGIN_PATH.get().and_then(|path| path());
 	let process = std::env::var_os("PATH");
-	let found = resolve(login.map(OsStr::new), process.as_deref(), probe);
+	let cwd = std::env::current_dir().ok();
+	let found = resolve(login.map(OsStr::new), process.as_deref(), cwd.as_deref(), probe);
 	match &found {
 		Resolved::Found(path) => tracing::debug!(git = %path.display(), "git resolved"),
 		Resolved::Broken(why) => tracing::warn!(why = %why, "no git runs"),
@@ -98,10 +98,14 @@ fn resolved() -> Cow<'static, Resolved> {
 }
 
 /// The first `git` in `login` then `process` (`PATH` lists) that `runs`;
-/// else why none did.
+/// else why none did. Relative entries are anchored at `cwd` (skipped
+/// without one) and empty ones skipped, so the answer is an absolute path:
+/// git later runs from each repository's directory, where a relative one
+/// names another file.
 fn resolve(
 	login: Option<&OsStr>,
 	process: Option<&OsStr>,
+	cwd: Option<&Path>,
 	runs: impl Fn(&Path) -> Result<(), String>,
 ) -> Resolved {
 	let mut tried: Vec<PathBuf> = Vec::new();
@@ -111,6 +115,18 @@ fn resolve(
 		.flatten()
 		.flat_map(std::env::split_paths);
 	for dir in dirs {
+		// An empty entry means whatever directory the process happens to be
+		// in: never a git to trust.
+		if dir.as_os_str().is_empty() {
+			continue;
+		}
+		let dir = if dir.is_absolute() {
+			dir
+		} else if let Some(cwd) = cwd {
+			cwd.join(dir)
+		} else {
+			continue;
+		};
 		let candidate = dir.join(EXE);
 		if !candidate.is_file() {
 			continue;
@@ -137,6 +153,12 @@ fn resolve(
 
 /// Whether `git --version` runs at `path`: why not.
 fn probe(path: &Path) -> Result<(), String> {
+	probe_within(path, PROBE_TIMEOUT)
+}
+
+/// [`probe`] bounded by `timeout` as a whole: the run and its output, which
+/// a process the program leaves behind may hold open long after it exits.
+fn probe_within(path: &Path, timeout: Duration) -> Result<(), String> {
 	let mut command = Command::new(path);
 	command
 		.arg("--version")
@@ -152,27 +174,35 @@ fn probe(path: &Path) -> Result<(), String> {
 		command.creation_flags(CREATE_NO_WINDOW);
 	}
 	let mut child = command.spawn().map_err(|e| e.to_string())?;
-	let deadline = Instant::now() + PROBE_TIMEOUT;
-	let status = loop {
-		match child.try_wait().map_err(|e| e.to_string())? {
-			Some(status) => break status,
-			None if Instant::now() >= deadline => {
-				let _ = child.kill();
-				let _ = child.wait();
-				return Err(String::from("timed out"));
-			},
-			None => std::thread::sleep(Duration::from_millis(5)),
+	let deadline = Instant::now() + timeout;
+	let (stdout, stderr) = (Drain::spawn(child.stdout.take()), Drain::spawn(child.stderr.take()));
+	let mut status = None;
+	loop {
+		if status.is_none() {
+			match child.try_wait() {
+				Ok(exited) => status = exited,
+				Err(error) => {
+					let _ = child.kill();
+					let _ = child.wait();
+					return Err(error.to_string());
+				},
+			}
 		}
+		if (status.is_some() && stdout.done() && stderr.done()) || Instant::now() >= deadline {
+			break;
+		}
+		std::thread::sleep(Duration::from_millis(5));
+	}
+	let Some(status) = status else {
+		let _ = child.kill();
+		let _ = child.wait();
+		return Err(String::from("timed out"));
 	};
-	// `--version` and the shim's complaint fit in the pipes: read after exit.
-	let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-	if let Some(mut pipe) = child.stdout.take() {
-		let _ = pipe.read_to_end(&mut stdout);
+	if !(stdout.done() && stderr.done()) {
+		// Its readers stay behind until whatever holds the pipes lets go.
+		tracing::debug!(git = %path.display(), "git exited with its output still held open");
 	}
-	if let Some(mut pipe) = child.stderr.take() {
-		let _ = pipe.read_to_end(&mut stderr);
-	}
-	let (stdout, stderr) = (String::from_utf8_lossy(&stdout), String::from_utf8_lossy(&stderr));
+	let (stdout, stderr) = (stdout.text(), stderr.text());
 	if status.success() && stdout.starts_with("git version") {
 		return Ok(());
 	}
@@ -183,6 +213,56 @@ fn probe(path: &Path) -> Result<(), String> {
 		.find(|line| !line.is_empty())
 		.map(str::to_owned);
 	Err(said.unwrap_or_else(|| format!("exited with {status}")))
+}
+
+/// One output stream of a probe, read on its own thread: a full pipe never
+/// stalls git, and a pipe held open never stalls the probe.
+struct Drain {
+	/// What was read so far, up to [`PROBE_KEEP`] bytes.
+	kept:   Arc<Mutex<Vec<u8>>>,
+	/// The reader; `None` without a stream or a thread to read it.
+	reader: Option<JoinHandle<()>>,
+}
+
+impl Drain {
+	/// Starts reading `stream` (dropped, closing the pipe, when no thread
+	/// starts).
+	fn spawn(stream: Option<impl Read + Send + 'static>) -> Self {
+		let kept = Arc::new(Mutex::new(Vec::new()));
+		let reader = stream.and_then(|mut stream| {
+			let kept = Arc::clone(&kept);
+			std::thread::Builder::new()
+				.name(String::from("git-probe-output"))
+				.spawn(move || {
+					let mut buf = [0u8; 1024];
+					loop {
+						match stream.read(&mut buf) {
+							Ok(0) => break,
+							Ok(n) => {
+								let mut kept = kept.lock();
+								let room = PROBE_KEEP.saturating_sub(kept.len());
+								kept.extend_from_slice(&buf[..n.min(room)]);
+							},
+							Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {},
+							Err(_) => break,
+						}
+					}
+				})
+				.inspect_err(|error| tracing::warn!(%error, "cannot read the output of git --version"))
+				.ok()
+		});
+		Self { kept, reader }
+	}
+
+	/// Whether the stream has ended.
+	fn done(&self) -> bool {
+		self.reader.as_ref().is_none_or(JoinHandle::is_finished)
+	}
+
+	/// What was read so far.
+	fn text(&self) -> String {
+		String::from_utf8_lossy(&self.kept.lock()).into_owned()
+	}
 }
 
 #[cfg(test)]
@@ -220,12 +300,12 @@ mod tests {
 		let process = path_of(&[&shim]);
 		let login = path_of(&[&shim, &nix]);
 		assert_eq!(
-			resolve(Some(&login), Some(&process), runs),
+			resolve(Some(&login), Some(&process), None, runs),
 			Resolved::Found(nix.join(EXE)),
 			"the login PATH's next git"
 		);
 		assert_eq!(
-			resolve(None, Some(&path_of(&[&shim, &nix])), runs),
+			resolve(None, Some(&path_of(&[&shim, &nix])), None, runs),
 			Resolved::Found(nix.join(EXE))
 		);
 	}
@@ -235,8 +315,36 @@ mod tests {
 	fn the_login_path_comes_first() {
 		let root = tempfile::tempdir().expect("tmp");
 		let (system, brew) = (bin(root.path(), "usr-bin"), bin(root.path(), "brew-bin"));
-		let found = resolve(Some(&path_of(&[&brew])), Some(&path_of(&[&system])), |_: &Path| Ok(()));
+		let found =
+			resolve(Some(&path_of(&[&brew])), Some(&path_of(&[&system])), None, |_: &Path| Ok(()));
 		assert_eq!(found, Resolved::Found(brew.join(EXE)));
+	}
+
+	/// A relative `PATH` entry is the git under the directory resolution ran
+	/// in, kept as an absolute path (git later runs from each repository's
+	/// directory); an empty entry (that directory itself) is never searched.
+	#[test]
+	fn relative_entries_are_anchored_and_empty_ones_skipped() {
+		let root = tempfile::tempdir().expect("tmp");
+		let tools = bin(root.path(), "tools");
+		// What an empty entry would find.
+		std::fs::write(root.path().join(EXE), "").expect("git in the directory itself");
+		let tried = Mutex::new(Vec::new());
+		let runs = |path: &Path| {
+			tried.lock().push(path.to_path_buf());
+			Ok(())
+		};
+		let path = path_of(&[Path::new(""), Path::new("tools")]);
+		assert_eq!(
+			resolve(None, Some(&path), Some(root.path()), runs),
+			Resolved::Found(tools.join(EXE))
+		);
+		assert_eq!(*tried.lock(), [tools.join(EXE)], "only the anchored entry is probed");
+		assert_eq!(
+			resolve(None, Some(&path), None, runs),
+			Resolved::Broken(String::from("git is not installed (no git on PATH)")),
+			"no directory to anchor at"
+		);
 	}
 
 	/// No git runs: the error names each one and why, once.
@@ -247,14 +355,14 @@ mod tests {
 		let empty = root.path().join("empty");
 		let path = path_of(&[&shim, &empty, &shim]);
 		let Resolved::Broken(why) =
-			resolve(Some(&path), Some(&path), |_: &Path| Err(String::from("license")))
+			resolve(Some(&path), Some(&path), None, |_: &Path| Err(String::from("license")))
 		else {
 			panic!("nothing runs");
 		};
 		assert_eq!(why.matches("license").count(), 1, "{why}");
 		assert!(why.contains(&shim.join(EXE).display().to_string()), "{why}");
 		assert_eq!(
-			resolve(Some(&path_of(&[&empty])), None, |_: &Path| Ok(())),
+			resolve(Some(&path_of(&[&empty])), None, None, |_: &Path| Ok(())),
 			Resolved::Broken(String::from("git is not installed (no git on PATH)"))
 		);
 	}
@@ -264,10 +372,38 @@ mod tests {
 	#[cfg(unix)]
 	#[test]
 	fn the_probe_runs_git_version() {
-		let Resolved::Found(git) = resolve(None, std::env::var_os("PATH").as_deref(), probe) else {
+		let cwd = std::env::current_dir().ok();
+		let Resolved::Found(git) =
+			resolve(None, std::env::var_os("PATH").as_deref(), cwd.as_deref(), probe)
+		else {
 			return;
 		};
 		assert_eq!(probe(&git), Ok(()));
 		assert!(probe(Path::new("/bin/false")).is_err());
+	}
+
+	/// A wrapper that leaves a process holding its output open: the probe
+	/// still ends by its deadline, taking what the wrapper printed.
+	#[cfg(unix)]
+	#[test]
+	fn a_wrapper_leaving_its_output_open_does_not_hold_the_probe() {
+		use std::os::unix::fs::PermissionsExt as _;
+		let root = tempfile::tempdir().expect("tmp");
+		let pid = root.path().join("pid");
+		let git = root.path().join(EXE);
+		let script = format!(
+			"#!/bin/sh\nsleep 60 &\necho $! > '{}'\necho 'git version 2.99.0'\n",
+			pid.display()
+		);
+		std::fs::write(&git, script).expect("wrapper");
+		std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+		let started = Instant::now();
+		let probed = probe_within(&git, Duration::from_secs(1));
+		let took = started.elapsed();
+		if let Ok(pid) = std::fs::read_to_string(&pid) {
+			let _ = Command::new("kill").arg(pid.trim()).status();
+		}
+		assert_eq!(probed, Ok(()));
+		assert!(took < Duration::from_secs(30), "waited for the leftover process: {took:?}");
 	}
 }

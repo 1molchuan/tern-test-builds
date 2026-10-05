@@ -510,7 +510,7 @@ pub(crate) fn unstaged_patch(
 		"/dev/null",
 		path,
 	];
-	no_index(repo.command(&args), &repo.config.program, &args)
+	no_index(repo.command(&args)?, &repo.config.program, &args)
 }
 
 /// Runs a `git diff --no-index`, which exits 1 when the files differ.
