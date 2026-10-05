@@ -106,9 +106,9 @@ pub enum Command {
 	SplitRight,
 	/// Split the focused pane stacked.
 	SplitDown,
-	/// Close the focused pane.
+	/// Close the focused pane, or the window when no tab is open.
 	ClosePane,
-	/// Close the active tab.
+	/// Close the active tab, or the window when no tab is open.
 	CloseTab,
 	/// Zoom the focused pane or restore it.
 	Zoom,
@@ -1361,15 +1361,13 @@ impl Command {
 			Self::SplitRight => s.split(Axis::Row),
 			Self::SplitDown => s.split(Axis::Column),
 			Self::ClosePane => {
-				if let Some(id) = s.focus_id() {
-					super::guard::close(app, super::guard::Target::Pane(id));
-				}
+				let pane = s.focus_id().map(super::guard::Target::Pane);
+				super::guard::close_or_window(app, pane);
 				return;
 			},
 			Self::CloseTab => {
-				if let Some(id) = s.tab().map(|t| t.id) {
-					super::guard::close(app, super::guard::Target::Tab(id));
-				}
+				let tab = s.tab().map(|t| super::guard::Target::Tab(t.id));
+				super::guard::close_or_window(app, tab);
 				return;
 			},
 			Self::Zoom => {

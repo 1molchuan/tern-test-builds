@@ -1,6 +1,8 @@
 //! Guards on closing: what ⌘W, ⌥⌘W, Close session, a middle-click on a tab
 //! and the window's close button go through before they end programs.
 //!
+//! ⌘W and ⌥⌘W with no tab open close the window ([`close_or_window`]).
+//!
 //! A locked session ([`crate::session::Space::locked`], Lock session in the
 //! palette and the session menus) refuses to close it, its tabs or its
 //! blocks, with a toast. Otherwise
@@ -89,6 +91,15 @@ pub fn close(app: &mut Tern, target: Target) -> Closing {
 	} else {
 		perform(app, target);
 		Closing::Closed
+	}
+}
+
+/// Closes `target`, else the window (the last one quits the app): ⌘W and
+/// ⌥⌘W with no tab open. The web client and iOS have no window to close.
+pub fn close_or_window(app: &mut Tern, target: Option<Target>) {
+	let window = cfg!(any(target_os = "macos", target_os = "linux", windows));
+	if let Some(target) = target.or_else(|| window.then_some(Target::Window)) {
+		close(app, target);
 	}
 }
 
@@ -217,4 +228,31 @@ fn running(app: &Tern, target: Target) -> Vec<String> {
 		.filter(|p| p.runs_program())
 		.map(Pane::label)
 		.collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{
+		session::Session,
+		settings::{ConfirmClose, Settings},
+		view::commands::Command,
+	};
+
+	#[test]
+	fn closing_with_no_tab_open_closes_the_window() {
+		for command in [Command::ClosePane, Command::CloseTab] {
+			let settings = Settings {
+				shell: String::from("/bin/sh"),
+				confirm_close: ConfirmClose::Never,
+				..Default::default()
+			};
+			let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+			command.run(&mut app);
+			assert!(app.session.tabs.is_empty(), "{}", command.id());
+			assert!(!app.close_window, "{}: the last tab leaves the empty state", command.id());
+			command.run(&mut app);
+			assert!(app.close_window, "{}: with no tab open, the window closes", command.id());
+		}
+	}
 }

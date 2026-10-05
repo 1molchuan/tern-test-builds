@@ -25,6 +25,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- ⌘W (and ⌥⌘W) with no tab open closes the window, quitting Tern when it is the last
 - Closing one of several windows ends its programs for good; quitting or closing the last window still keeps sessions
 - Running `tern` from a shell opens a window with its own sessions, as New Window does
 - Remote hosts connect directly through router port mapping (NAT-PMP, PCP, UPnP)
