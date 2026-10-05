@@ -20,11 +20,6 @@
 //! ([`Session::restore_hosts`]). A connected client reconnects by itself;
 //! its [`LinkState`] shows as [`HostState::Reconnecting`] and, when it gives
 //! up, [`HostState::Failed`] with a retry.
-//!
-//! **Off.** Remote hosts can be turned off ([`Session::remote_enabled`]):
-//! no host is added or reconnected then, and turning them off takes the
-//! connected ones out of the window, still saved
-//! ([`Session::apply_remote_hosts`]).
 
 use std::{sync::Arc, time::Duration};
 
@@ -389,20 +384,16 @@ impl Session {
 		self.ephemeral
 	}
 
-	/// Whether remote hosts are on ([`Settings::remote_hosts`]): off, no
-	/// remote host joins the window and every way to add, reach or pick one
-	/// hides. iOS, whose sessions all run on remote hosts, keeps them on.
-	///
-	/// [`Settings::remote_hosts`]: crate::settings::Settings::remote_hosts
-	pub const fn remote_enabled(&self) -> bool {
-		cfg!(target_os = "ios") || self.settings.remote_hosts
-	}
-
-	/// Whether sessions run on a host other than this machine: only then do
-	/// the views name this machine beside them (the tab list's head, the
-	/// palette).
+	/// Whether sessions run on a host other than this machine.
 	pub fn spans_hosts(&self) -> bool {
 		self.spaces.iter().any(|s| host_of(s.id) != LOCAL)
+	}
+
+	/// Whether the views name `host` (the tab list's heads, the palette, the
+	/// host popover): a remote host always, this machine only while
+	/// sessions run on another host too ([`Self::spans_hosts`]).
+	pub fn named(&self, host: &Host) -> bool {
+		!host.is_local() || self.spans_hosts()
 	}
 
 	/// The host the current space runs on.
@@ -756,17 +747,13 @@ impl Session {
 
 	/// Adds remote host `spec` in the first free slot, not connected yet,
 	/// called `name` when the user named it; `show`: what to show once it
-	/// attaches. Refused while remote hosts are off
-	/// ([`Self::remote_enabled`]).
+	/// attaches.
 	fn register_host(
 		&mut self,
 		spec: HostSpec,
 		name: Option<String>,
 		show: Option<Show>,
 	) -> Result<HostId, String> {
-		if !self.remote_enabled() {
-			return Err(String::from("remote hosts are off (Settings › Hosts)"));
-		}
 		let id = (1..=HostId::MAX)
 			.find(|slot| self.host(*slot).is_none())
 			.ok_or_else(|| String::from("too many hosts"))?;
@@ -941,9 +928,17 @@ impl Session {
 	/// the window (their programs keep running there) and the next launch
 	/// no longer reconnects.
 	pub fn disconnect_host(&mut self, id: HostId) {
-		let Some(host) = self.remove_host(id) else {
+		if id == LOCAL {
+			return;
+		}
+		let Some(at) = self.hosts.iter().position(|h| h.id == id) else {
 			return;
 		};
+		let host = self.hosts.remove(at);
+		tracing::info!(host = id, "remote daemon detached");
+		if let Some(client) = host.client {
+			client.detach();
+		}
 		if let Some(spec) = &host.spec
 			&& !self.ephemeral
 			&& let Err(error) = remote::remove_host(spec)
@@ -956,61 +951,14 @@ impl Session {
 				pane:  None,
 			});
 		}
-	}
-
-	/// Takes remote host `id` out of the window, still saved: its client
-	/// detaches and its sessions leave the window (their programs keep
-	/// running there). Returns it.
-	fn remove_host(&mut self, id: HostId) -> Option<Host> {
-		if id == LOCAL {
-			return None;
-		}
-		let at = self.hosts.iter().position(|h| h.id == id)?;
-		let mut host = self.hosts.remove(at);
-		tracing::info!(host = id, "remote daemon detached");
-		if let Some(client) = host.client.take() {
-			client.detach();
-		}
 		self.drop_host_state(id);
-		Some(host)
-	}
-
-	/// Applies a changed [`Settings::remote_hosts`]: turned off, every
-	/// remote host leaves the window (still saved, its key still pinned);
-	/// turned back on, the saved hosts reconnect when
-	/// [`Settings::reconnect_hosts`] says so.
-	///
-	/// [`Settings::remote_hosts`]: crate::settings::Settings::remote_hosts
-	/// [`Settings::reconnect_hosts`]: crate::settings::Settings::reconnect_hosts
-	pub(super) fn apply_remote_hosts(&mut self) {
-		let on = self.remote_enabled();
-		if on == self.remote {
-			return;
-		}
-		self.remote = on;
-		tracing::info!(on, "remote hosts switched");
-		if on {
-			if self.settings.reconnect_hosts {
-				self.restore_hosts(Restore::default());
-			}
-			return;
-		}
-		let remote: Vec<HostId> = self
-			.hosts
-			.iter()
-			.filter(|h| !h.is_local())
-			.map(|h| h.id)
-			.collect();
-		for id in remote {
-			self.remove_host(id);
-		}
 	}
 
 	/// Reconnects to every host the last session remembered (a relaunch):
 	/// they attach in the background; the one the window showed shows
-	/// again. Nothing while remote hosts are off.
+	/// again.
 	pub(super) fn restore_hosts(&mut self, restore: Restore) {
-		if self.ephemeral || !self.remote_enabled() {
+		if self.ephemeral {
 			return;
 		}
 		for (i, remote::SavedHost { spec, name }) in remote::hosts().into_iter().enumerate() {

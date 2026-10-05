@@ -398,13 +398,6 @@ impl PrefsApp for Tern {
 			.seen
 			.as_ref()
 			.is_some_and(|seen| switches(seen) != switches(&self.session.settings));
-		// Remote hosts turned on or off show or hide most of Hosts (and
-		// Sessions' reconnect row).
-		let remote = self
-			.prefs
-			.seen
-			.as_ref()
-			.is_some_and(|seen| seen.remote_hosts != self.session.settings.remote_hosts);
 		seen(self);
 		self.session.save_settings();
 		if keys {
@@ -414,7 +407,7 @@ impl PrefsApp for Tern {
 			self.session.reload_plugins();
 			crate::plugins::reload(self);
 		}
-		if rows || keys || plugins || remote {
+		if rows || keys || plugins {
 			kit::refresh(self);
 		}
 	}

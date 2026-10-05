@@ -277,6 +277,27 @@ pub fn main() -> ExitCode {
 	}
 }
 
+/// Whether this user's sessions may be served beyond their own windows
+/// (`tern remote serve --user`, `tern web serve`): their
+/// [`Settings::share_sessions`] has the last word. The system service
+/// answers to its access policy alone.
+///
+/// # Errors
+/// What to print when the setting is off.
+///
+/// [`Settings::share_sessions`]: crate::settings::Settings::share_sessions
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub(super) fn ensure_sharing_on() -> Result<(), &'static str> {
+	if crate::settings::Settings::load().share_sessions {
+		Ok(())
+	} else {
+		Err(
+			"sharing your sessions is off in your Tern settings (Settings › Hosts › Share sessions); \
+			 turn it on to serve them",
+		)
+	}
+}
+
 /// The identity chain of the peer at `peer` whose connection reached this
 /// host's `local` address over Tailscale, when the access policy at
 /// `access` turns Tailscale on and lets the peer's login act as this

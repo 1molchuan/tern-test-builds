@@ -37,7 +37,8 @@
 //! what they did; `bundle` writes `<DIR>/<DISPLAY_NAME>.app` (default
 //! `target/bundle`) with this executable, an `Info.plist` declaring the
 //! identity and associations at version `V` (default: the workspace
-//! version), the app icon and the document icons. Off macOS it packages a
+//! version), the app's launch agents ([`App::AGENTS`]), the app icon and the
+//! document icons. Off macOS it packages a
 //! macOS build of the app instead (`--exe PATH`, required there), whose icon
 //! it reads from `--icns FILE`: only macOS builds embed the `.icns`.
 

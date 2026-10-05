@@ -32,6 +32,7 @@
 //! screens: `PointerKind::Touch` and `PointerCancel` never arrive.
 
 mod a11y;
+pub mod agent;
 mod app_events;
 pub mod associations;
 mod clipboard;

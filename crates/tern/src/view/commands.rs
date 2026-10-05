@@ -1126,10 +1126,6 @@ impl Command {
 			Self::RestartSessionDaemon => super::daemon::outdated(app),
 			#[cfg(target_arch = "wasm32")]
 			Self::RestartSessionDaemon => false,
-			// Remote hosts on (Settings › Hosts).
-			Self::SwitchHost | Self::AddRemoteHost | Self::NewSessionOnHost | Self::DisconnectHost => {
-				app.session.remote_enabled()
-			},
 			// A signed-in window, from this machine's pane in a git checkout.
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::KickOff => super::kickoff::available(app),

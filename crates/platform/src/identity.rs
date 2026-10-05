@@ -6,21 +6,27 @@
 
 use std::{fmt, sync::OnceLock};
 
+use crate::Agent;
+
 /// Who the app is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppIdentity {
 	/// Reverse-DNS id (`so.stencil.example`): ASCII letters, digits, `.` and
 	/// `-`.
-	pub id:    String,
+	pub id:     String,
 	/// Name shown to people (`Example`).
-	pub name:  String,
+	pub name:   String,
 	/// The app's icon (`None`: the system's generic one).
-	pub icon:  Option<&'static AppIcon>,
+	pub icon:   Option<&'static AppIcon>,
 	/// Privacy usage descriptions as `(Info.plist key, reason)` pairs
 	/// (`("NSMicrophoneUsageDescription", "…")`): written into generated
 	/// macOS bundles so the system can ask for the protected resource for
 	/// the app and the processes it spawns.
-	pub usage: &'static [(&'static str, &'static str)],
+	pub usage:  &'static [(&'static str, &'static str)],
+	/// Helpers the system runs for the app from its bundle
+	/// ([`start_agent`](crate::start_agent)): generated macOS bundles carry
+	/// their launch agents.
+	pub agents: &'static [Agent],
 }
 
 /// An app's icon in every encoding a platform asks for. `#[app(icon)]`
@@ -96,7 +102,13 @@ pub fn app_identity() -> &'static AppIdentity {
 				}
 			})
 			.collect();
-		AppIdentity { id: format!("so.stencil.{id}"), name: exe, icon: None, usage: &[] }
+		AppIdentity {
+			id:     format!("so.stencil.{id}"),
+			name:   exe,
+			icon:   None,
+			usage:  &[],
+			agents: &[],
+		}
 	})
 }
 

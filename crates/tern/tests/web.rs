@@ -111,6 +111,7 @@ fn web(socket: &Path) -> Web {
 		.arg(&token)
 		.arg("--assets")
 		.arg(&assets)
+		.env("TERN_CONFIG_DIR", files.path().join("config"))
 		.env("TERN_DAEMON_SOCKET", socket)
 		.env_remove("TERN_PANE_SOCKET")
 		.env_remove("TERN_WINDOW_KEY")
@@ -130,6 +131,41 @@ fn web(socket: &Path) -> Web {
 		"{said}"
 	);
 	Web { child, addr, _files: files }
+}
+
+#[test]
+fn serve_refuses_to_start_while_sharing_is_off() {
+	let config = tempfile::tempdir().expect("a directory");
+	std::fs::write(config.path().join("settings.json"), r#"{"share_sessions": false}"#)
+		.expect("the settings");
+	let mut child = Command::new(env!("CARGO_BIN_EXE_tern"))
+		.args(["web", "serve", "--listen", "127.0.0.1:0"])
+		.env("TERN_CONFIG_DIR", config.path())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::null())
+		.spawn()
+		.expect("tern web serve runs");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let status = loop {
+		if let Some(status) = child.try_wait().expect("its status") {
+			break status;
+		}
+		if Instant::now() >= deadline {
+			let _ = child.kill();
+			let _ = child.wait();
+			panic!("tern web serve kept serving with sharing off");
+		}
+		thread::sleep(Duration::from_millis(20));
+	};
+	assert!(!status.success(), "it fails");
+	let mut said = String::new();
+	child
+		.stdout
+		.take()
+		.expect("its output")
+		.read_to_string(&mut said)
+		.expect("its output reads");
+	assert!(said.is_empty(), "it never listened: {said}");
 }
 
 /// A plain request to `addr`: the whole response.

@@ -241,10 +241,9 @@ pub fn vertical(app: &Tern) -> bool {
 /// failed still shows its state and Retry), and this machine's only while
 /// another host has sessions; sessions all on this machine go unnamed.
 fn heads(s: &Session) -> Vec<Head> {
-	let local = s.spans_hosts();
 	s.hosts()
 		.iter()
-		.filter(|h| local || !h.is_local())
+		.filter(|h| s.named(h))
 		.map(|h| Head {
 			host:  h.id,
 			name:  h.name.clone(),

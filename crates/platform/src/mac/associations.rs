@@ -684,10 +684,11 @@ mod tests {
 
 	fn app() -> AppIdentity {
 		AppIdentity {
-			id:    String::from("so.stencil.example"),
-			name:  String::from("Example"),
-			icon:  None,
-			usage: &[],
+			id:     String::from("so.stencil.example"),
+			name:   String::from("Example"),
+			icon:   None,
+			usage:  &[],
+			agents: &[],
 		}
 	}
 
@@ -715,10 +716,11 @@ mod tests {
 	fn names_that_are_not_file_names_still_make_one_bundle() {
 		let home = Path::new("/h");
 		let named = |name: &str| AppIdentity {
-			id:    String::from("so.stencil.x"),
-			name:  name.to_owned(),
-			icon:  None,
-			usage: &[],
+			id:     String::from("so.stencil.x"),
+			name:   name.to_owned(),
+			icon:   None,
+			usage:  &[],
+			agents: &[],
 		};
 		let bundle = |name: &str| {
 			launcher_path(home, &named(name))

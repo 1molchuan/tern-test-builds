@@ -1,10 +1,10 @@
-//! `Info.plist` generation for macOS bundles
-//! ([`info_plist`](crate::info_plist)), on every host so any machine can
-//! package the app.
+//! `Info.plist` and launch agent plist generation for macOS bundles
+//! ([`info_plist`](crate::info_plist), [`agent_plist`]), on every host so any
+//! machine can package the app.
 
 use std::fmt::Write;
 
-use crate::{AppIdentity, Associations, FileRole, associations::folder_action};
+use crate::{Agent, AppIdentity, Associations, FileRole, associations::folder_action};
 
 /// The folder type a bundle opens for [`Associations::folders`]: plain
 /// folders and volumes, not packages such as apps.
@@ -163,6 +163,34 @@ pub fn info_plist(
 	out
 }
 
+/// The plist of `app`'s launch agent `agent` ([`Agent`]), at
+/// `Contents/Library/LaunchAgents/<label>.plist` in the bundle whose
+/// executable is `executable`.
+///
+/// launchd runs it on demand only (nothing runs it at load or keeps it
+/// alive): `Contents/MacOS/<executable>` with the agent's arguments, with an
+/// app's resource limits (`Interactive`: it serves the app's windows) and
+/// leaving what it started running when it exits, as a process the app
+/// spawned would. System Settings lists it under the app.
+pub fn agent_plist(app: &AppIdentity, agent: &Agent, executable: &str) -> String {
+	let mut out = String::from(concat!(
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+		"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ",
+		"\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+		"<plist version=\"1.0\">\n<dict>\n",
+	));
+	entry(&mut out, 1, "Label", &agent.label(&app.id));
+	entry(&mut out, 1, "BundleProgram", &format!("Contents/MacOS/{executable}"));
+	let args = std::iter::once(executable).chain(agent.args.iter().copied());
+	strings(&mut out, 1, "ProgramArguments", args);
+	strings(&mut out, 1, "AssociatedBundleIdentifiers", [app.id.as_str()]);
+	entry(&mut out, 1, "ProcessType", "Interactive");
+	line(&mut out, 1, "<key>AbandonProcessGroup</key>");
+	line(&mut out, 1, "<true/>");
+	out.push_str("</dict>\n</plist>\n");
+	out
+}
+
 /// Appends `text` at `depth` tabs.
 fn line(out: &mut String, depth: usize, text: &str) {
 	for _ in 0..depth {
@@ -221,11 +249,33 @@ mod tests {
 
 	fn app() -> AppIdentity {
 		AppIdentity {
-			id:    String::from("so.stencil.example"),
-			name:  String::from("Example & Co"),
-			icon:  None,
-			usage: &[],
+			id:     String::from("so.stencil.example"),
+			name:   String::from("Example & Co"),
+			icon:   None,
+			usage:  &[],
+			agents: &[],
 		}
+	}
+
+	#[test]
+	fn an_agent_runs_the_bundled_executable_on_demand_under_the_app() {
+		let agent = Agent::new("daemon", &["daemon", "--quiet"]);
+		let plist = agent_plist(&app(), &agent, "example");
+		assert!(plist.contains("<key>Label</key>\n\t<string>so.stencil.example.daemon</string>"));
+		assert!(
+			plist.contains("<key>BundleProgram</key>\n\t<string>Contents/MacOS/example</string>")
+		);
+		assert!(plist.contains(concat!(
+			"<key>ProgramArguments</key>\n\t<array>\n\t\t<string>example</string>\n",
+			"\t\t<string>daemon</string>\n\t\t<string>--quiet</string>\n\t</array>"
+		)));
+		assert!(plist.contains(
+			"<key>AssociatedBundleIdentifiers</key>\n\t<array>\n\t\t<string>so.stencil.example</\
+			 string>"
+		));
+		// Started on demand only: launchd neither runs it at login nor
+		// restarts it after it idles out.
+		assert!(!plist.contains("RunAtLoad") && !plist.contains("KeepAlive"));
 	}
 
 	#[test]

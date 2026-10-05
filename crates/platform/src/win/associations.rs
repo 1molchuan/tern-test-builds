@@ -868,10 +868,11 @@ mod tests {
 
 	fn app() -> AppIdentity {
 		AppIdentity {
-			id:    "so.stencil.example".to_owned(),
-			name:  "Example".to_owned(),
-			icon:  None,
-			usage: &[],
+			id:     "so.stencil.example".to_owned(),
+			name:   "Example".to_owned(),
+			icon:   None,
+			usage:  &[],
+			agents: &[],
 		}
 	}
 

@@ -32,6 +32,8 @@ use bytes::Bytes;
 use kanal::{ReceiveErrorTimeout, Receiver, Sender};
 use parking_lot::Mutex;
 use stencil_files::proto as fs;
+#[cfg(target_os = "macos")]
+use stencil_platform::{AgentError, user::Env};
 use stencil_screen::{Mirror, proto as screen};
 use stencil_term::{
 	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, Screen, Terminal,
@@ -952,8 +954,8 @@ impl Client {
 		Self::handshake(transport::connect(socket)?, ClientKind::Window, window, attach)
 	}
 
-	/// Starts the user's daemon detached (it outlives this window); connect
-	/// with [`Client::connect_launched`].
+	/// Starts the user's daemon so that it outlives this window
+	/// ([`start_daemon`]); connect with [`Client::connect_launched`].
 	///
 	/// # Errors
 	/// When the executable or the socket's directory is unknown, or the
@@ -977,12 +979,12 @@ impl Client {
 	}
 
 	/// Stops the stale daemon `stale` names and starts `exe`'s daemon on
-	/// `socket` in its place, then attaches as a window of key `window`. The
-	/// old daemon's programs end; the new one restores what it saved: agent
-	/// panes resume
-	/// their omp sessions, the rest come back as shells under their
-	/// scrollback. On Unix the old daemon saves once more as SIGTERM stops
-	/// it; on Windows `TerminateProcess` leaves its last periodic save.
+	/// `socket` in its place ([`start_daemon`]), then attaches as a window of
+	/// key `window`. The old daemon's programs end; the new one restores what
+	/// it saved: agent panes resume their omp sessions, the rest come back as
+	/// shells under their scrollback. On Unix the old daemon saves once more
+	/// as SIGTERM stops it; on Windows `TerminateProcess` leaves its last
+	/// periodic save.
 	///
 	/// # Errors
 	/// When `stale` has no pid, it still accepts connections after being
@@ -2223,11 +2225,34 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 	})
 }
 
-/// Starts `tern daemon` on `socket` detached from this process (its own
-/// process group, no stdio; on Windows no console either), so it outlives
-/// the window.
+/// Starts `exe`'s `tern daemon` on `socket` so that it outlives this
+/// process.
+///
+/// On macOS launchd starts it as Tern's launch agent ([`super::AGENT`])
+/// when `exe` is this process's executable, Tern runs from its bundle and
+/// the agent serves `socket` ([`agent_serves`]): no window is then its
+/// parent, and macOS keeps an app that quit while a process it started runs
+/// on in the Dock as "Running in Background". Else, or when the agent does
+/// not start (the user turned Tern's background items off), this process
+/// spawns it detached: its own process group, no stdio, on Windows no
+/// console either.
+///
+/// # Errors
+/// When the process cannot start.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
+	#[cfg(target_os = "macos")]
+	if agent_serves(exe, socket) {
+		match stencil_platform::start_agent(&super::AGENT) {
+			Ok(()) => return Ok(()),
+			Err(error @ AgentError::Unavailable) => {
+				tracing::debug!(error = %error, "no daemon launch agent; spawning the daemon");
+			},
+			Err(error) => {
+				tracing::warn!(error = %error, "daemon launch agent did not start; spawning the daemon");
+			},
+		}
+	}
 	let mut command = std::process::Command::new(exe);
 	command
 		.arg("daemon")
@@ -2235,8 +2260,7 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 		.arg(socket)
 		.stdin(std::process::Stdio::null())
 		.stdout(std::process::Stdio::null())
-		.stderr(std::process::Stdio::null())
-		.current_dir(crate::session::home_dir());
+		.stderr(std::process::Stdio::null());
 	#[cfg(unix)]
 	{
 		use std::os::unix::process::CommandExt as _;
@@ -2259,6 +2283,19 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 		.inspect_err(|error| {
 			tracing::error!(error = %error, "cannot spawn daemon process");
 		})
+}
+
+/// Whether Tern's launch agent is `exe`'s daemon on `socket`: it runs this
+/// process's bundle's executable in launchd's environment, which sets none
+/// of the variables that move the socket ([`super::SOCKET_ENV`],
+/// `TERN_CONFIG_DIR`, `XDG_RUNTIME_DIR`), so it serves the user's default
+/// socket.
+#[cfg(target_os = "macos")]
+fn agent_serves(exe: &Path, socket: &Path) -> bool {
+	let home = std::env::var_os("HOME");
+	let launchd = move |key: &str| if key == "HOME" { home.clone() } else { None };
+	std::env::current_exe().is_ok_and(|own| own == exe)
+		&& super::socket_path_in(Env::new(&launchd)).as_deref() == Some(socket)
 }
 
 /// A remote pane's link: input and sizes go to the daemon, the exit status

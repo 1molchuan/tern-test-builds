@@ -532,22 +532,19 @@ pub fn sessions(app: &mut Tern) {
 		|s, v| s.cross_session_click = v,
 	);
 
-	// Off, remote hosts (Settings › Hosts) reconnect nowhere.
-	if app.session.remote_enabled() {
-		let sec = section(app, "At launch");
-		switch(
-			app,
-			sec,
-			"Reconnect to remote hosts",
-			&format!(
-				"Hosts the last window used attach again in the background. Sessions on {} always \
-				 come back: the daemon keeps them.",
-				hosts::THIS_MACHINE
-			),
-			|s| s.reconnect_hosts,
-			|s, v| s.reconnect_hosts = v,
-		);
-	}
+	let sec = section(app, "At launch");
+	switch(
+		app,
+		sec,
+		"Reconnect to remote hosts",
+		&format!(
+			"Hosts the last window used attach again in the background. Sessions on {} always come \
+			 back: the daemon keeps them.",
+			hosts::THIS_MACHINE
+		),
+		|s| s.reconnect_hosts,
+		|s, v| s.reconnect_hosts = v,
+	);
 
 	let sec = section(app, "Closing");
 	segmented(

@@ -234,7 +234,7 @@ pub use spelling::{text_field_action, text_field_menu};
 pub use stencil_macros::app;
 use stencil_platform::{self as platform, Event, Host};
 pub use stencil_platform::{
-	AccelMods, Accelerator, Action, AppIcon, AppIdentity, Associations, Check, ClipboardData,
+	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, Check, ClipboardData,
 	Contents, DialogId, DialogResult, Display, FileFilter, FileRole, FileType, HapticCapability,
 	HapticFeedback, HapticOutcome, HostError, Image, KeepAwake, Menu, MenuItem, MessageBox,
 	MessageKind, Notification, OpenDialog, Pick, PowerEvent, Progress, Rect, Role, RoleItem,

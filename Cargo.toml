@@ -209,6 +209,14 @@ objc2-security = { version = "0.3.2", default-features = false, features = [
 	"SecItem",
 	"SecRandom",
 ] }
+# stencil-platform (macOS): registering the app's bundled launch agents
+# (`SMAppService`).
+objc2-service-management = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"SMAppService",
+	"objc2",
+	"objc2-foundation",
+] }
 # stencil-platform (macOS): the Bonjour local host name, standing in for a
 # kernel host name that is not a valid DNS name.
 objc2-system-configuration = { version = "0.3.2", default-features = false, features = [

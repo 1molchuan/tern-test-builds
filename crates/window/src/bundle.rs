@@ -45,9 +45,11 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> BundleError + '_ {
 
 /// Writes `<out>/<name>.app` for `app` (replacing an earlier bundle there):
 /// `Contents/MacOS/<exe>` copied from `exe`, `Contents/Info.plist`
-/// declaring `associations` at `version`, `Contents/PkgInfo`, and the app
-/// icon (`<exe>.icns` holding `icns`, when given) and the file types'
-/// document icons in `Contents/Resources`. Returns the bundle's path.
+/// declaring `associations` at `version`, `Contents/PkgInfo`, the app's
+/// launch agents in `Contents/Library/LaunchAgents`
+/// ([`stencil_platform::agent_plist`]), and the app icon (`<exe>.icns`
+/// holding `icns`, when given) and the file types' document icons in
+/// `Contents/Resources`. Returns the bundle's path.
 ///
 /// # Errors
 /// See [`BundleError`].
@@ -82,6 +84,15 @@ pub fn write(
 	fs::write(&plist, text).map_err(at(&plist))?;
 	let pkg_info = contents.join("PkgInfo");
 	fs::write(&pkg_info, "APPL????").map_err(at(&pkg_info))?;
+	if !app.agents.is_empty() {
+		let agents = contents.join("Library/LaunchAgents");
+		fs::create_dir_all(&agents).map_err(at(&agents))?;
+		for agent in app.agents {
+			let path = agents.join(format!("{}.plist", agent.label(&app.id)));
+			let text = stencil_platform::agent_plist(app, agent, &exe_name);
+			fs::write(&path, text).map_err(at(&path))?;
+		}
+	}
 	let icons: Vec<&PathBuf> = associations
 		.file_types
 		.iter()

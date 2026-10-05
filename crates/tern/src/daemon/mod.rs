@@ -5,8 +5,12 @@
 //! pipe (`\\.\pipe\tern-<user>`), that only its user may reach
 //! ([`socket_path`]; one daemon per user, guarded by a lock file beside the
 //! socket or by the pipe's first instance). The first window starts it
-//! detached when nothing answers ([`client::Client::launch`]); it exits
-//! once no window is attached and no program is left running.
+//! detached when nothing answers ([`client::Client::launch`]); on macOS
+//! launchd does, as Tern's launch agent ([`AGENT`]), when Tern runs from its
+//! bundle: a process a window spawned would keep Tern in the Dock as
+//! "Running in Background" once Tern quit. It exits once no window is
+//! attached and no program is left running, and works from the home
+//! directory however it started.
 //!
 //! The daemon keeps one authoritative `stencil_term` screen per pane (its
 //! scrollback compressed in memory), parsed on a single loop. Each pane's
@@ -270,13 +274,20 @@ use std::process::ExitCode;
 pub use server::serve;
 #[cfg(not(target_arch = "wasm32"))]
 pub use state::{state_dir, window_journals};
-use stencil_platform::user::Env;
+use stencil_platform::{Agent, user::Env};
 #[cfg(not(target_arch = "wasm32"))]
 pub use whoami::main as whoami;
 
 /// Environment variable naming the daemon's socket (tests, several
 /// daemons side by side).
 pub const SOCKET_ENV: &str = "TERN_DAEMON_SOCKET";
+
+/// The daemon as Tern's launch agent (`so.stencil.tern.daemon`).
+///
+/// `tern daemon` on the default socket, which launchd starts on macOS when
+/// a window or command finds none running
+/// ([`stencil_platform::start_agent`]). The `#[app]` declaration bundles it.
+pub const AGENT: Agent = Agent::new("daemon", &["daemon"]);
 
 /// Where the daemon listens: `$TERN_DAEMON_SOCKET`, else `daemon.sock` in
 /// `$XDG_RUNTIME_DIR/tern` when set, else in the settings directory; on
@@ -359,6 +370,11 @@ pub fn main() -> ExitCode {
 		eprintln!("tern daemon: no directory for the socket");
 		return ExitCode::FAILURE;
 	};
+	// launchd starts the launch agent in `/`; whatever started it, the
+	// daemon's helpers inherit the home directory.
+	if let Err(error) = std::env::set_current_dir(crate::session::home_dir()) {
+		tracing::warn!(error = %error, "cannot work from the home directory");
+	}
 	match server::serve_process(&socket, handoff.as_deref()) {
 		Ok(None) => ExitCode::SUCCESS,
 		Ok(Some(signal)) => ExitCode::from(u8::try_from(128 + signal).unwrap_or(u8::MAX)),

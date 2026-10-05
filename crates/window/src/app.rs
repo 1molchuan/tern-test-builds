@@ -4,7 +4,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use stencil_platform::{AppIcon, AppIdentity, Associations, WindowOptions};
+use stencil_platform::{Agent, AppIcon, AppIdentity, Associations, WindowOptions};
 
 use crate::{Doc, Help, Pane, scenario::World};
 
@@ -93,6 +93,10 @@ pub trait App: Doc + Sized {
 	/// pairs `<app> bundle` writes so macOS can prompt for the resource on
 	/// behalf of the app and its child processes. None by default.
 	const USAGE: &'static [(&'static str, &'static str)] = &[];
+	/// Helpers the system runs for the app from its bundle (`#[app(agents =
+	/// [DAEMON])]`): `<app> bundle` writes their macOS launch agents, and
+	/// [`stencil_platform::start_agent`] starts one. None by default.
+	const AGENTS: &'static [Agent] = &[];
 	/// The URL schemes and file types the app handles: registered by
 	/// `<app> register` and
 	/// [`System::register_associations`](crate::System::register_associations),
@@ -140,8 +144,9 @@ pub trait App: Doc + Sized {
 
 	/// The app's identity: [`App::ID`] (else `so.stencil.<NAME>` with
 	/// characters other than ASCII letters, digits and `-` as `-`) and
-	/// [`App::DISPLAY_NAME`], [`App::ICON`] and [`App::USAGE`]. The command line
-	/// sets it ([`stencil_platform::set_app_identity`]) before anything else.
+	/// [`App::DISPLAY_NAME`], [`App::ICON`], [`App::USAGE`] and [`App::AGENTS`].
+	/// The command line sets it ([`stencil_platform::set_app_identity`])
+	/// before anything else.
 	fn identity() -> AppIdentity {
 		let id = Self::ID.map_or_else(
 			|| {
@@ -159,7 +164,13 @@ pub trait App: Doc + Sized {
 			},
 			str::to_owned,
 		);
-		AppIdentity { id, name: Self::DISPLAY_NAME.to_owned(), icon: Self::ICON, usage: Self::USAGE }
+		AppIdentity {
+			id,
+			name: Self::DISPLAY_NAME.to_owned(),
+			icon: Self::ICON,
+			usage: Self::USAGE,
+			agents: Self::AGENTS,
+		}
 	}
 
 	/// Where scenario names resolve (`<dir>/<name>.txt`).

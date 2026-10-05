@@ -67,7 +67,9 @@ mod ui;
 /// only what it reads: `assets/icon/tern.icns` on macOS,
 /// `assets/icon/tern.ico` on Windows and
 /// `assets/icon/png/tern-{16,32,48,64,128,256,512,1024}.png` off Apple
-/// platforms. The bare
+/// platforms. `agents = [DAEMON]` (`stencil_window::Agent` values) are
+/// helpers the system runs for the app from its bundle (`App::AGENTS`:
+/// `bundle` writes their macOS launch agents). The bare
 /// `single_instance` flag makes the
 /// window mode single-instance under the app id (`App::SINGLE_INSTANCE`): a
 /// launch while another instance runs hands its arguments to that one (its

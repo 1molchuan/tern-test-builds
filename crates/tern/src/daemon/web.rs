@@ -38,6 +38,10 @@
 //!
 //! Each connection runs on a thread of its own; at most 64 are before
 //! authentication at once, each given 10 s to send its request.
+//!
+//! `serve` refuses to start while the user turned sharing off
+//! ([`crate::settings::Settings::share_sessions`]); one already serving
+//! keeps serving until it stops.
 
 mod api;
 mod ws;
@@ -177,6 +181,9 @@ fn serve_main(args: &[String]) -> ExitCode {
 			return ExitCode::from(2);
 		},
 	};
+	if let Err(error) = super::remote::ensure_sharing_on() {
+		return fail(error);
+	}
 	let Some(socket) = super::socket_path() else {
 		return fail("no directory for the daemon's socket");
 	};

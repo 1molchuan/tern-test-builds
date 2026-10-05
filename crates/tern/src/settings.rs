@@ -1085,16 +1085,12 @@ pub struct Settings {
 	pub agent_placement:         AgentPlacement,
 	/// What a press on another session's tab does.
 	pub cross_session_click:     CrossSessionClick,
-	/// Remote hosts: this window connects to other machines' sessions
-	/// (`tern remote serve` there), and `tern remote serve --user` shares
-	/// this user's sessions. Off, no window connects anywhere (connected
-	/// hosts disconnect, saved ones stay saved but are not reconnected, the
-	/// tailnet is not searched, every host command and dialog hides) and
-	/// `tern remote serve --user` refuses to start; one already serving keeps
-	/// serving until it stops. The system service (`tern remote serve` as
-	/// root, `/etc/tern/access.toml`) does not read it. iOS, which runs
-	/// sessions only on remote hosts, ignores it.
-	pub remote_hosts:            bool,
+	/// This user's sessions may be served to other machines and browsers:
+	/// off, `tern remote serve --user` and `tern web serve` refuse to start
+	/// (one already serving keeps serving until it stops). Connecting to
+	/// other machines' sessions does not read it, nor does the system
+	/// service (`tern remote serve` as root, `/etc/tern/access.toml`).
+	pub share_sessions:          bool,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
 	pub reconnect_hosts:         bool,
 	/// Tern checks for new builds on its own and downloads them in the
@@ -1356,7 +1352,7 @@ impl Default for Settings {
 			new_blocks: BlockKind::default(),
 			agent_placement: AgentPlacement::default(),
 			cross_session_click: CrossSessionClick::default(),
-			remote_hosts: true,
+			share_sessions: true,
 			reconnect_hosts: true,
 			auto_update: true,
 			ask_to_move: true,

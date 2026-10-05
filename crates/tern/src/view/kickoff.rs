@@ -125,14 +125,11 @@ fn start_keeper(app: &mut Tern) {
 	}
 }
 
-/// Whether Kick off to cloud can run.
-///
-/// The feature is on ([`crate::kickoff::enabled`]) and so are remote hosts
-/// (the machine is one), someone is signed in, no kick off runs, and the
-/// focused pane is this machine's, inside a git checkout.
+/// Whether Kick off to cloud can run: the feature is on
+/// ([`crate::kickoff::enabled`]), someone is signed in, no kick off runs,
+/// and the focused pane is this machine's, inside a git checkout.
 pub fn available(app: &Tern) -> bool {
 	crate::kickoff::enabled()
-		&& app.session.remote_enabled()
 		&& gate::signed_in(app)
 		&& app.kickoff.job.is_none()
 		&& root(app).is_some()
@@ -150,7 +147,7 @@ fn root(app: &Tern) -> Option<PathBuf> {
 /// and says why not when it can't.
 pub fn start(app: &mut Tern) {
 	let _span = tracing::debug_span!("kickoff_start").entered();
-	if !crate::kickoff::enabled() || !app.session.remote_enabled() || app.kickoff.job.is_some() {
+	if !crate::kickoff::enabled() || app.kickoff.job.is_some() {
 		return;
 	}
 	let Some(access) = gate::access(app).filter(|_| gate::signed_in(app)) else {

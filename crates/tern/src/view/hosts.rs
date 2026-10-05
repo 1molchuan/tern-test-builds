@@ -8,7 +8,9 @@
 //!   you proved it, from where, acting as which user), and the host's actions
 //!   with their keycaps: new session there, switch host, disconnect; and who
 //!   else is attached there (presence): each other window, script or remote
-//!   client with its identity chain, its kind and since when.
+//!   client with its identity chain, its kind and since when. This machine's
+//!   popover leaves out its name, who acts there and New session while every
+//!   session runs here ([`Session::named`](crate::session::Session::named)).
 //! - **The peer stack** beside the host button: the signed-in Stencil account's
 //!   picture or initial first ([`gate::signed_in_as`], [`super::picture`]),
 //!   then the initials of the other windows and remote clients attached to the
@@ -24,11 +26,6 @@
 //!   attached the dialog closes on the host's sessions.
 //! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H), New session
 //!   on host, Disconnect from host.
-//!
-//! With remote hosts off
-//! ([`Session::remote_enabled`](crate::session::Session::remote_enabled))
-//! the dialog and the Hosts scope do not open, and the popover offers no
-//! other host.
 //!
 //! Connection states read calmly: a steady `--accent` dot while connected,
 //! a slow shimmer while reconnecting (a still tint and the attempt count
@@ -139,12 +136,15 @@ struct Card {
 	chain:    Option<Identity>,
 	/// It is this machine.
 	local:    bool,
+	/// The views name it ([`Session::named`]): off, the popover leaves out
+	/// its head, who acts there and New session.
+	///
+	/// [`Session::named`]: crate::session::Session::named
+	named:    bool,
 	/// It is the current session's host.
 	current:  bool,
 	/// The signed-in Stencil account.
 	me:       Option<String>,
-	/// Remote hosts are on (Switch host… shows).
-	remote:   bool,
 	/// The account picture shown.
 	pictured: Option<ImageKey>,
 	/// The others attached there.
@@ -177,8 +177,9 @@ pub struct Hosts {
 	/// What held focus when the popover opened (it gets it back on close).
 	prev:      Option<NodeId>,
 	/// What the open popover shows and its state line's text node (updated
-	/// in place as the round trip changes).
-	card:      Option<(Card, NodeId)>,
+	/// in place as the round trip changes; none while the host goes
+	/// unnamed).
+	card:      Option<(Card, Option<NodeId>)>,
 	/// The dialog.
 	dialog:    Dialog,
 	/// What the palette's Hosts scope does.
@@ -267,13 +268,6 @@ pub fn sync(app: &mut Tern) {
 		render_popover(app);
 	} else if app.hosts.popover.is_some() {
 		close_popover(app);
-	}
-	// Remote hosts turned off (a hand-edited settings.json) close the dialog.
-	if dialog_open(app) && !app.session.remote_enabled() {
-		close_dialog(app);
-		let prev = app.hosts.dialog.prev.take();
-		super::stage::return_focus(app, prev);
-		return;
 	}
 	sync_dialog(app);
 }
@@ -628,8 +622,9 @@ fn popover_key(app: &mut Tern, ev: &mut Event) {
 	ev.stop();
 }
 
-/// Fills the popover for its host: head, identity chain, actions. Rebuilds
-/// only when its [`Card`] changed; otherwise just refreshes the state line.
+/// Fills the popover for its host: the account, head and identity chain
+/// (while the host is named), the others attached, actions. Rebuilds only
+/// when its [`Card`] changed; otherwise just refreshes the state line.
 fn render_popover(app: &mut Tern) {
 	let Some((back, id)) = app.hosts.popover else {
 		return;
@@ -646,48 +641,112 @@ fn render_popover(app: &mut Tern) {
 		address:  host.address().to_owned(),
 		chain:    host.identity.clone(),
 		local:    host.is_local(),
+		named:    app.session.named(host),
 		current:  app.session.current_host() == id,
 		me:       gate::signed_in_as(app).map(str::to_owned),
-		remote:   app.session.remote_enabled(),
 		pictured: app.picture.shown(),
 		here:     others(app, id),
 	};
-	let mut line = next.state.describe();
-	if let Some(ms) = host_rtt(app, id).filter(|_| next.state == HostState::Connected) {
-		line = format!("{line} · {ms} ms");
-	}
-	if !next.address.is_empty() {
-		line = format!("{line} · {}", next.address);
-	}
+	let line = next.named.then(|| {
+		let mut line = next.state.describe();
+		if let Some(ms) = host_rtt(app, id).filter(|_| next.state == HostState::Connected) {
+			line = format!("{line} · {ms} ms");
+		}
+		if !next.address.is_empty() {
+			line = format!("{line} · {}", next.address);
+		}
+		line
+	});
 	if let Some((shown, text)) = &app.hosts.card
 		&& *shown == next
 	{
-		app.ui.set_text(*text, &line);
+		if let (Some(text), Some(line)) = (*text, &line) {
+			app.ui.set_text(text, line);
+		}
 		return;
 	}
-	let Card { name, state, chain, local, current, me, remote, here, .. } = next.clone();
+	let Card { name, state, local, named, current, me, here, .. } = next.clone();
 	let ui = &mut app.ui;
 	ui.clear_children(card);
-	ui.set_attr(card, "aria-label", format!("Host {name}"));
+	let label = if named {
+		format!("Host {name}")
+	} else {
+		String::from(hosts::THIS_MACHINE_LABEL)
+	};
+	ui.set_attr(card, "aria-label", label);
 	if let Some(me) = &me {
 		render_account(ui, &app.picture, card, me);
 	}
+	let text = line.map(|line| render_host(ui, card, &next, &line));
+	app.hosts.card = Some((next, text));
+	render_others(ui, card, here);
+	let acts = ui!(ui, card => <div class="tn-hp-acts"/>).root;
+	if let HostState::Failed(error) = &state {
+		if !error.is_empty() {
+			ui!(ui, card => <div class="tn-hp-err">{error.clone()}</div>);
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		action(ui, acts, Icon::Rewind, "Retry", &[], move |app| {
+			app.session.retry_host(id);
+			app.render();
+		});
+	}
+	if named {
+		let new = format!("New session on {name}");
+		action(ui, acts, Icon::Plus, &new, &[], move |app| {
+			close_popover(app);
+			app.session.new_space_on(id, None);
+			app.render();
+		});
+	}
+	if !current {
+		let show = format!("Show {name}");
+		action(ui, acts, Icon::Layers, &show, &[], move |app| {
+			close_popover(app);
+			app.session.switch_host(id);
+			app.render();
+		});
+	}
+	action(ui, acts, Icon::Server, "Switch host…", &Command::SwitchHost.keys(), |app| {
+		close_popover(app);
+		Command::SwitchHost.run(app);
+	});
+	if !local {
+		let r = action(ui, acts, Icon::X, "Disconnect", &[], move |app| {
+			close_popover(app);
+			disconnect(app, id);
+		});
+		ui.add_class(r, "danger");
+	}
+}
+
+/// The popover's host section: its head (icon, name, connection dot and
+/// state line `line`), then who acts there. Returns the state line's text
+/// node.
+fn render_host(ui: &mut stencil_ui::Ui<Tern>, card: NodeId, host: &Card, line: &str) -> NodeId {
 	let head = ui!(ui, card =>
 		<div class="tn-hp-head">
 			<span class="tn-hp-ic" aria-hidden="true"/>
 			<div class="tn-hp-id">
-				<div class="tn-hp-name">{name.clone()}</div>
+				<div class="tn-hp-name">{host.name.clone()}</div>
 				<div ref=line class="tn-hp-state"><span ref=dot aria-hidden="true"/></div>
 			</div>
 		</div>
 	);
-	set_dot(ui, head.dot, &state);
+	set_dot(ui, head.dot, &host.state);
 	let ic = ui.children(head.root).first().copied().unwrap_or(head.root);
-	Component::<Tern>::mount(if local { Icon::Laptop } else { Icon::Server }, ui, ic);
-	let text = ui.append_text(head.line, &line);
-	app.hosts.card = Some((next, text));
+	Component::<Tern>::mount(
+		if host.local {
+			Icon::Laptop
+		} else {
+			Icon::Server
+		},
+		ui,
+		ic,
+	);
+	let text = ui.append_text(head.line, line);
 	ui!(ui, card => <div class="tn-hp-sec">"Signed in as"</div>);
-	match &chain {
+	match &host.chain {
 		Some(chain) => {
 			let list = ui!(ui, card => <ol class="tn-hp-chain" aria-label="Identity chain"/>).root;
 			for hop in &chain.hops {
@@ -713,45 +772,7 @@ fn render_popover(app: &mut Tern) {
 			ui!(ui, card => <div class="tn-hp-none">"Known once connected"</div>);
 		},
 	}
-	render_others(ui, card, here);
-	let acts = ui!(ui, card => <div class="tn-hp-acts"/>).root;
-	if let HostState::Failed(error) = &state {
-		if !error.is_empty() {
-			ui!(ui, card => <div class="tn-hp-err">{error.clone()}</div>);
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		action(ui, acts, Icon::Rewind, "Retry", &[], move |app| {
-			app.session.retry_host(id);
-			app.render();
-		});
-	}
-	let new = format!("New session on {name}");
-	action(ui, acts, Icon::Plus, &new, &[], move |app| {
-		close_popover(app);
-		app.session.new_space_on(id, None);
-		app.render();
-	});
-	if !current {
-		let show = format!("Show {name}");
-		action(ui, acts, Icon::Layers, &show, &[], move |app| {
-			close_popover(app);
-			app.session.switch_host(id);
-			app.render();
-		});
-	}
-	if remote {
-		action(ui, acts, Icon::Server, "Switch host…", &Command::SwitchHost.keys(), |app| {
-			close_popover(app);
-			Command::SwitchHost.run(app);
-		});
-	}
-	if !local {
-		let r = action(ui, acts, Icon::X, "Disconnect", &[], move |app| {
-			close_popover(app);
-			disconnect(app, id);
-		});
-		ui.add_class(r, "danger");
-	}
+	text
 }
 
 /// One popover action row: icon, label, keycaps; returns the row.
@@ -819,12 +840,8 @@ pub fn disconnect(app: &mut Tern, id: HostId) {
 
 // ------------------------------------------------------------ the palette
 
-/// Opens the palette's Hosts scope to `pick` a host (not while remote hosts
-/// are off).
+/// Opens the palette's Hosts scope to `pick` a host.
 pub fn open_pick(app: &mut Tern, pick: Pick) {
-	if !app.session.remote_enabled() {
-		return;
-	}
 	palette::open(app);
 	app.hosts.pick = pick;
 	palette::set_scope(app, palette::Scope::Hosts);
@@ -935,11 +952,8 @@ fn mount_dialog(app: &mut Tern) {
 }
 
 /// Opens Add remote host with `address` filled in (and, in a window, looks
-/// for peers on the tailnet); not while remote hosts are off.
+/// for peers on the tailnet).
 pub fn open_dialog(app: &mut Tern, address: &str) {
-	if !app.session.remote_enabled() {
-		return;
-	}
 	palette::close(app);
 	close_popover(app);
 	let prev = app.ui.focused();
@@ -1160,14 +1174,6 @@ fn trust(app: &mut Tern) {
 
 /// Cancel: a host still waiting on its key is dropped.
 fn cancel_dialog(app: &mut Tern) {
-	close_dialog(app);
-	app.render();
-	let prev = app.hosts.dialog.prev.take();
-	super::stage::return_focus(app, prev);
-}
-
-/// Hides the dialog, dropping a host still waiting on its key.
-fn close_dialog(app: &mut Tern) {
 	let d = &mut app.hosts.dialog;
 	let root = d.root;
 	d.open = false;
@@ -1185,6 +1191,9 @@ fn close_dialog(app: &mut Tern) {
 	}
 	app.ui.set_attr(root, "hidden", true);
 	app.ui.blur();
+	app.render();
+	let prev = app.hosts.dialog.prev.take();
+	super::stage::return_focus(app, prev);
 }
 
 /// The dialog's keys: ↵ connects (or trusts) from a field, Esc cancels;
@@ -1363,42 +1372,37 @@ mod tests {
 
 	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
-	fn turning_remote_hosts_off_disconnects_and_hides_the_host_commands() {
+	fn this_machines_popover_names_it_only_while_sessions_run_elsewhere_too() {
 		use std::path::PathBuf;
 
 		use crate::{session::Session, settings::Settings};
 
-		const HOST_COMMANDS: [Command; 4] = [
-			Command::SwitchHost,
-			Command::AddRemoteHost,
-			Command::NewSessionOnHost,
-			Command::DisconnectHost,
-		];
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		let host = app.session.stage_host("me@devbox").expect("a host");
 		app.session.set_host_state(host, HostState::Connected);
-		app.session.new_space_on(host, Some(String::from("remote")));
-		assert!(HOST_COMMANDS.iter().all(|c| c.available(&app)));
+		app.render();
+		let local = app
+			.session
+			.host(hosts::LOCAL)
+			.expect("this machine")
+			.name
+			.clone();
+		let shown = |app: &Tern| {
+			let card = app.ui.query_all(".tn-hp").expect("parses");
+			app.ui.text_content(card[0])
+		};
 
-		app.session.settings.remote_hosts = false;
-		app.session.save_settings();
-		assert_eq!(app.session.hosts().len(), 1, "the remote host left the window");
-		assert!(!app.session.spans_hosts(), "its sessions too");
-		assert_eq!(app.session.current_host(), hosts::LOCAL);
-		assert!(HOST_COMMANDS.iter().all(|c| !c.available(&app)), "the palette lists none");
-		assert!(app.session.stage_host("me@devbox").is_err(), "nothing adds a host");
-		Command::AddRemoteHost.run(&mut app);
-		assert!(!dialog_open(&app), "Add remote host does not open");
-		Command::SwitchHost.run(&mut app);
-		assert!(!palette::is_open(&app), "nor does the Hosts scope");
+		open_popover(&mut app, hosts::LOCAL, 0.0, 0.0);
+		let text = shown(&app);
+		assert!(!text.contains(&local), "every session runs here: {text}");
+		assert!(text.contains("Switch host"), "the other hosts stay a press away: {text}");
 
-		app.session.settings.remote_hosts = true;
-		app.session.save_settings();
-		assert!(HOST_COMMANDS.iter().all(|c| c.available(&app)), "back on, they return");
-		app.session
-			.stage_host("me@devbox")
-			.expect("hosts join again");
-		Command::AddRemoteHost.run(&mut app);
-		assert!(dialog_open(&app));
+		app.session.new_space_on(host, None);
+		app.render();
+		let text = shown(&app);
+		assert!(
+			text.contains(&format!("New session on {local}")),
+			"named once sessions span: {text}"
+		);
 	}
 }

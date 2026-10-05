@@ -18,7 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Git blocks on remote hosts** open that host's repository (the host needs this Tern too)
 - **Font settings** (Settings › Appearance): UI and Code fonts, font weight, and real Bold, Italic and Bold Italic faces
 - **Arrow pointer** over terminals (Settings › Appearance › Cursor › Pointer)
-- **Turn off remote hosts** (Settings › Hosts): Tern stops connecting to or sharing with other machines; a `tern remote install` service still runs
+- **Turn off sharing your sessions** (Settings › Hosts › Share sessions): `tern remote serve --user` and `tern web serve` refuse to start, while connecting to other machines keeps working; a `tern remote install` service still runs
 - **What's new: release notes** in the palette shows every release's notes
 - **`"desktop_integration": false`** stops Tern writing its `tern` link and desktop entries, as Nix and Guix store builds now never do
 - **Swipe between tabs**: three fingers swiping left or right on the trackpad show the next or previous tab, naming it as you swipe
@@ -39,6 +39,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Any shell on Windows**: Git Bash, nu, cmd and WSL start as set instead of failing on PowerShell's flags
 - Restart Tern and Restart to Update reopen your sessions instead of an empty window, which also no longer comes back hidden behind yours at the next launch
 - A window closed for good no longer lingers as attached in the account menu and `tern inspect`
+- On macOS 27, Tern no longer stays in the Dock as "Running in Background" after you quit: the session daemon now runs as Tern's background item (System Settings › General › Login Items & Extensions), which macOS adds on first launch
 - Powerline separators fill their cells seamlessly at any font size
 - omp's composer: IME text shows at the caret, ⌘Z undoes, ⌘C and ⌘X work with non-Latin input, and End reaches past chips
 - omp: times follow your 12/24-hour clock, /copy's preview follows the selection, toasts stop covering the composer, and long sessions stop stalling typing
@@ -56,7 +57,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Carly and git's AI help find omp under `$XDG_DATA_HOME`
 - `tern web serve` works from installed packages, and `tern` runs in Tern's macOS terminals without a PATH link
 - Check for Updates says why it can't update a Tern in Applications instead of asking to move it
-- The side tab list stops naming this machine when every session runs here
+- The side tab list and the account popover stop naming this machine when every session runs here
 - Plugin canvases receive `cx.session:event` like clicks
 
 ## 0.4.5

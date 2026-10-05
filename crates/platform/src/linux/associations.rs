@@ -442,10 +442,11 @@ mod tests {
 	fn entries_name_the_themed_icon_and_window_class() {
 		static ICON: crate::AppIcon = crate::AppIcon { png: &[], icns: &[], ico: &[] };
 		let mut app = AppIdentity {
-			id:    String::from("so.stencil.tern"),
-			name:  String::from("Tern"),
-			icon:  Some(&ICON),
-			usage: &[],
+			id:     String::from("so.stencil.tern"),
+			name:   String::from("Tern"),
+			icon:   Some(&ICON),
+			usage:  &[],
+			agents: &[],
 		};
 		assert_eq!(
 			desktop_entry(&app, "\"/bin/tern\" --open-url %u", "x-scheme-handler/tern;", true),
@@ -466,10 +467,11 @@ mod tests {
 	#[test]
 	fn a_terminal_launches_bare_and_opens_files_from_a_hidden_entry() {
 		let app = AppIdentity {
-			id:    String::from("so.stencil.tern"),
-			name:  String::from("Tern"),
-			icon:  None,
-			usage: &[],
+			id:     String::from("so.stencil.tern"),
+			name:   String::from("Tern"),
+			icon:   None,
+			usage:  &[],
+			agents: &[],
 		};
 		let mut associations = Associations {
 			file_types: vec![crate::FileType {

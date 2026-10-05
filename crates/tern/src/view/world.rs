@@ -1151,6 +1151,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	goldens = "goldens",
 	state = Tern::state,
 	associations = super::file::associations,
+	agents = [crate::daemon::AGENT],
 	// Every program in a pane asks macOS as Tern (its responsible process), so
 	// each protected resource needs a reason here or the request fails without
 	// a prompt.

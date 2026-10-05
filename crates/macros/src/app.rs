@@ -46,6 +46,8 @@ struct Args {
 	icon:          Option<LitStr>,
 	/// `usage = [("NSMicrophoneUsageDescription", "…")]`.
 	usage:         Option<Expr>,
+	/// `agents = [DAEMON]` (`stencil_window::Agent` values).
+	agents:        Option<Expr>,
 	/// The bare `single_instance` flag.
 	single:        bool,
 }
@@ -152,6 +154,7 @@ impl Args {
 				"display_name" => args.display_name = Some(string(value)?),
 				"associations" => args.associations = Some(path(value)?),
 				"usage" => args.usage = Some(value),
+				"agents" => args.agents = Some(value),
 				"icon" => {
 					let icon = string(value)?;
 					if IconFiles::new(&icon.value()).is_none() {
@@ -168,7 +171,7 @@ impl Args {
 						nv.path.span(),
 						"unknown key; expected name, id, display_name, icon, world, window, help, \
 						 value_flags, default_shots, appearances, timeout, goldens, argv, companions, \
-						 state, associations, usage or single_instance",
+						 state, associations, usage, agents or single_instance",
 					));
 				},
 			}
@@ -240,6 +243,9 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let usage = args
 		.usage
 		.map(|v| quote!(const USAGE: &'static [(&'static str, &'static str)] = &#v;));
+	let agents = args
+		.agents
+		.map(|v| quote!(const AGENTS: &'static [#rt::Agent] = &#v;));
 	let icon = args.icon.and_then(|prefix| {
 		let files = IconFiles::new(&prefix.value())?;
 		let include = |file: &str| {
@@ -314,6 +320,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			#display_name
 			#icon
 			#usage
+			#agents
 			#associations
 			#help
 			#value_flags

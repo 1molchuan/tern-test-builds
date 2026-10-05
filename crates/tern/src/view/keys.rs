@@ -465,13 +465,6 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::FocusAddress) => browser || file.is_some(),
 		// With tabs along the top ⌘B reaches the view or the program.
 		Action::Run(Command::Sidebar) => super::vtabs::vertical(app),
-		// With remote hosts off their keys reach the view or the program.
-		Action::Run(
-			Command::SwitchHost
-			| Command::AddRemoteHost
-			| Command::NewSessionOnHost
-			| Command::DisconnectHost,
-		) => app.session.remote_enabled(),
 		Action::Run(Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine) => {
 			file.is_some_and(Mode::is_text)
 		},

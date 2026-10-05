@@ -170,6 +170,7 @@
 compile_error!("stencil-platform supports macOS, iOS, Windows, Linux and wasm32 only");
 
 mod accelerator;
+mod agent;
 mod associations;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod console;
@@ -238,6 +239,7 @@ pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
 /// The accessibility tree vocabulary of [`Host::update_accessibility`] and
 /// [`Event::AccessibilityAction`].
 pub use accesskit;
+pub use agent::{Agent, AgentError, start_agent};
 #[cfg(target_os = "linux")]
 pub use associations::is_current as associations_current;
 pub use associations::{
@@ -265,6 +267,7 @@ pub use locale::{NumberFormat, hour12, number_format};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};
 pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind, Tray};
+pub use plist::agent_plist;
 pub use share::{ShareData, ShareMenu};
 pub use system::{
 	ClipboardData, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
