@@ -1246,8 +1246,8 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 			}
 		});
 	}
-	for (pane, event) in app.session.take_canvas_actions() {
-		super::canvas_action(app, pane, event);
+	for (pane, event, canvas) in app.session.take_canvas_actions() {
+		super::deliver_canvas_action(app, pane, &canvas, &event);
 	}
 	if !failures.is_empty() {
 		app.session.toasts.extend(failures);

@@ -263,8 +263,10 @@ owner's handlers run, in registration order, and the first truthy return
 consumes the click; with none, the window toasts `Nothing handles “<act>”
 here`. `cx.session:event(pane, {ev = "action", id = node, act = name})`
 delivers the same action without a pointer, after the calling handler
-returns. Toggle, selection and Tern's own actions (`copy`, `open`, `zoom`)
-never arrive.
+returns; `id` is the node's id as a click reports it, and `text`, `title`
+and `about` are read from the canvas as the call left it, updates made just
+before included. Toggle, selection and Tern's own actions (`copy`, `open`,
+`zoom`) never arrive.
 
 | Field | Meaning |
 | --- | --- |

@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Value, json};
 use stencil_term::surface::Kind;
-use tern_sdk::reconcile::Doc;
+use tern_sdk::reconcile::{Doc, Tree};
 
 use super::{
 	SURFACE,
@@ -236,6 +236,31 @@ impl Canvas {
 			tree["dock"] = json!({"k": "col", "c": [dock]});
 		}
 		tree
+	}
+
+	/// The primary text (`p.text`) of the node that surface events name by
+	/// wire id `id` (`main.1.retry`) in the [tree](Self::tree) this canvas
+	/// draws; `None` without such a node or text.
+	#[must_use]
+	pub fn node_text(&self, id: &str) -> Option<String> {
+		// A child's id is its parent's, a dot and its key or index.
+		fn find<'a>(node: &'a Tree, id: &str) -> Option<&'a Tree> {
+			let rest = id.strip_prefix(node.id())?;
+			if rest.is_empty() {
+				return Some(node);
+			}
+			rest
+				.starts_with('.')
+				.then(|| node.children().iter().find_map(|child| find(child, id)))
+				.flatten()
+		}
+		let doc = Doc::from_json(&self.tree()).ok()?;
+		let node = doc
+			.regions()
+			.iter()
+			.flatten()
+			.find_map(|root| find(root, id))?;
+		node.props().get("text")?.as_str().map(str::to_owned)
 	}
 
 	fn validate(&self) -> Result<Doc, String> {
@@ -622,6 +647,27 @@ mod tests {
 			.apply(change(json!({"view": null, "dock": null})))
 			.unwrap();
 		assert!(canvas.view.is_none() && canvas.dock.is_none());
+	}
+
+	#[test]
+	fn node_text_reads_the_node_a_surface_event_names() {
+		let mut canvas = Canvas::default();
+		canvas
+			.apply(change(json!({
+				"view": {"k": "col", "c": [
+					text("status", "failing"),
+					{"k": "badge", "p": {"key": "retry", "text": "Retry"}},
+					{"k": "text", "p": {"text": "unkeyed"}},
+				]},
+				"dock": text("bar", "Actions"),
+			})))
+			.unwrap();
+		assert_eq!(canvas.node_text("main.1.retry").as_deref(), Some("Retry"));
+		assert_eq!(canvas.node_text("main.1.2").as_deref(), Some("unkeyed"));
+		assert_eq!(canvas.node_text("dock.bar").as_deref(), Some("Actions"));
+		assert_eq!(canvas.node_text("main.1"), None, "a column has no text");
+		assert_eq!(canvas.node_text("main.10"), None);
+		assert_eq!(canvas.node_text("retry"), None);
 	}
 
 	#[test]

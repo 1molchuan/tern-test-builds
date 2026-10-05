@@ -148,31 +148,32 @@ pub fn carly_context(app: &mut crate::view::Tern) -> String {
 /// fallback.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn canvas_action(app: &mut crate::view::Tern, pane: u64, event: serde_json::Value) {
-	use serde_json::{Value, json};
-
-	if event.get("ev").and_then(Value::as_str) != Some("action") {
+	if event.get("ev").and_then(serde_json::Value::as_str) != Some("action") {
 		return;
 	}
-	let Some(canvas) = cx::canvas::metadata(&app.session, pane) else {
-		return;
-	};
+	// The canvas as its latest update left it, updates still queued here
+	// included.
+	if let Some(canvas) = cx::canvas::get(&app.session, pane) {
+		deliver_canvas_action(app, pane, &canvas, &event);
+	}
+}
+
+/// Delivers action `event` on pane `pane`'s `canvas` (the node's text read
+/// from it) to the canvas's owner in this window, or its durable fallback.
+#[cfg(not(target_arch = "wasm32"))]
+fn deliver_canvas_action(
+	app: &mut crate::view::Tern,
+	pane: u64,
+	canvas: &stencil_plugins::block::canvas::Canvas,
+	event: &serde_json::Value,
+) {
+	use serde_json::{Value, json};
+
 	let Some(act) = event.get("act").and_then(Value::as_str) else {
 		return;
 	};
 	let node = event.get("id").and_then(Value::as_str).unwrap_or_default();
-	let text = app
-		.session
-		.pane(pane)
-		.and_then(|p| p.term.as_ref())
-		.and_then(|term| {
-			term
-				.screen()
-				.surfaces()
-				.iter()
-				.find(|surface| surface.role() == Some("plugin.tern.canvas"))
-		})
-		.and_then(|surface| surface.doc().get(node))
-		.map_or("", stencil_term::surface::Node::text);
+	let text = canvas.node_text(node).unwrap_or_default();
 	let payload = json!({
 		"pane": pane, "owner": canvas.owner, "act": act, "node": node,
 		"value": event.get("value"), "mods": event.get("mods"),

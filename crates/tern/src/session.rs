@@ -858,9 +858,10 @@ pub struct Session {
 	/// Canvas envelopes waiting for their pane's terminal transport.
 	pending_canvas:     Vec<(u64, Vec<u8>)>,
 	/// Canvas actions window Lua sent with `cx.session:event`, delivered
-	/// like clicks once the call returns ([`crate::plugins::poll`]).
+	/// like clicks once the call returns ([`crate::plugins::poll`]), with
+	/// the canvas as the sender left it (`None`: nothing readable yet).
 	#[cfg(not(target_arch = "wasm32"))]
-	canvas_actions:     Vec<(u64, serde_json::Value)>,
+	canvas_actions: Vec<(u64, serde_json::Value, Option<stencil_plugins::block::canvas::Canvas>)>,
 	/// What host plugins asked of the window (toasts, opens, copies), with
 	/// the pane they came from when known, oldest first
 	/// ([`Self::take_plugin_effects`]).

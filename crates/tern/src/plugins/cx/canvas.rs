@@ -234,13 +234,7 @@ mod tests {
 	fn queued_canvas_is_readable_before_its_transport_starts() {
 		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
 		let pane = s
-			.new_plugin_block(
-				crate::session::hosts::LOCAL,
-				CANVAS,
-				Vec::new(),
-				None,
-				Where::Beside,
-			)
+			.new_plugin_block(crate::session::hosts::LOCAL, CANVAS, Vec::new(), None, Where::Beside)
 			.unwrap();
 		let change = Change::from_value(&json!({
 			"owner": "hello", "title": "CI", "about": "Retry checks the build",
@@ -269,13 +263,7 @@ mod tests {
 		let lua = Lua::new();
 		let existing = app
 			.session
-			.new_plugin_block(
-				crate::session::hosts::LOCAL,
-				CANVAS,
-				Vec::new(),
-				None,
-				Where::Beside,
-			)
+			.new_plugin_block(crate::session::hosts::LOCAL, CANVAS, Vec::new(), None, Where::Beside)
 			.unwrap();
 		app.session.write_canvas(
 			existing,
@@ -357,7 +345,7 @@ mod tests {
 			&mut app,
 			r"
 			tern.carly.on_canvas(function(ev, cx)
-				local heard = ev.act .. ' from ' .. ev.node
+				local heard = ev.act .. ' from ' .. ev.node .. ': ' .. ev.text
 				local status = tern.ui.node('text', {key = 'status', text = heard})
 				cx.canvas:set(ev.pane, {set = {status = status}})
 				return true
@@ -370,8 +358,9 @@ mod tests {
 						actions = {click = 'retry'}}),
 				}),
 			})
-			-- Sent before the canvas has even reached the pane.
-			cx.session:event(pane, {ev = 'action', id = 'retry', act = 'retry'})
+			-- Sent before the canvas has even reached the pane, naming the
+			-- badge by the id its click would carry.
+			cx.session:event(pane, {ev = 'action', id = 'main.1.retry', act = 'retry'})
 			assert(not pcall(function() cx.session:event(pane, {ev = 'toggle', id = 'retry'}) end))
 			",
 		);
@@ -387,12 +376,33 @@ mod tests {
 				.and_then(|c| c.view)
 				.map(|v| v["c"][0]["p"]["text"].clone())
 		};
-		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-		while status(&app) != Some(json!("retry from retry")) {
-			assert!(std::time::Instant::now() < deadline, "the canvas handler hears the action");
-			app.poll();
-			std::thread::sleep(std::time::Duration::from_millis(1));
-		}
+		let heard = |app: &mut crate::view::Tern, want: &str| {
+			let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+			while status(&*app) != Some(json!(want)) {
+				assert!(
+					std::time::Instant::now() < deadline,
+					"the canvas handler hears {want:?}, not {:?}",
+					status(&*app),
+				);
+				app.poll();
+				std::thread::sleep(std::time::Duration::from_millis(1));
+			}
+		};
+		heard(&mut app, "retry from main.1.retry: Retry");
+		// An action sent right after an update reads the updated node.
+		carly_lua(
+			&mut app,
+			r"
+			local pane
+			for _, canvas in cx.canvas:list() do
+				if canvas.title == 'CI' then pane = canvas.pane end
+			end
+			cx.canvas:set(pane, {set = {retry = tern.ui.node('badge', {key = 'retry',
+				text = 'Retry now', actions = {click = 'retry'}})}})
+			cx.session:event(pane, {ev = 'action', id = 'main.1.retry', act = 'retry'})
+			",
+		);
+		heard(&mut app, "retry from main.1.retry: Retry now");
 	}
 
 	#[test]

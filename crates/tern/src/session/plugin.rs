@@ -183,34 +183,44 @@ impl Session {
 	}
 
 	/// Queues action `event` for canvas `pane`, delivered as its click would
-	/// be after the Lua call that sent it returns.
+	/// be after the Lua call that sent it returns, on the canvas as the
+	/// sender left it: its updates still queued here are flushed to the pane
+	/// before the pane shows them.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn queue_canvas_action(&mut self, pane: u64, event: serde_json::Value) {
-		self.canvas_actions.push((pane, event));
+		let canvas = crate::plugins::cx::canvas::get(self, pane);
+		self.canvas_actions.push((pane, event, canvas));
 		if let Some(wake) = &self.wake {
 			wake();
 		}
 	}
 
-	/// Takes the queued canvas actions whose canvas this window can read,
-	/// oldest first. The rest wait for their canvas to arrive (one opened in
-	/// the same call), and go with their pane.
+	/// Takes the queued canvas actions whose canvas this window can read
+	/// (so their handlers can update it), oldest first, each with the canvas
+	/// as its sender left it. The rest wait for their canvas to arrive (one
+	/// opened in the same call), and go with their pane.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn take_canvas_actions(&mut self) -> Vec<(u64, serde_json::Value)> {
+	pub(crate) fn take_canvas_actions(
+		&mut self,
+	) -> Vec<(u64, serde_json::Value, stencil_plugins::block::canvas::Canvas)> {
 		use crate::plugins::cx::canvas;
 
-		let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.canvas_actions)
-			.into_iter()
-			.partition(|(pane, _)| canvas::metadata(self, *pane).is_some());
-		self.canvas_actions = waiting
-			.into_iter()
-			.filter(|(pane, _)| {
-				self
-					.pane(*pane)
-					.and_then(|p| p.plugin.as_ref())
-					.is_some_and(|p| p.kind == stencil_plugins::catalog::CANVAS)
-			})
-			.collect();
+		let mut ready = Vec::new();
+		for (pane, event, known) in std::mem::take(&mut self.canvas_actions) {
+			if self
+				.pane(pane)
+				.and_then(|p| p.plugin.as_ref())
+				.is_none_or(|p| p.kind != stencil_plugins::catalog::CANVAS)
+			{
+				continue;
+			}
+			// Between flushing an update and showing it, the pane may read as
+			// no canvas at all.
+			match canvas::get(self, pane) {
+				Some(now) => ready.push((pane, event, known.unwrap_or(now))),
+				None => self.canvas_actions.push((pane, event, known)),
+			}
+		}
 		ready
 	}
 
