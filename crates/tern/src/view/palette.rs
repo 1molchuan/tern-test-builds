@@ -787,8 +787,10 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				.map(|i| s.tab_title(&s.tabs[i]))
 				.unwrap_or_default(),
 			Command::StatusBar => String::from(if s.status_bar() { "On" } else { "Off" }),
+			// This machine goes unnamed while every session runs on it.
 			Command::SwitchHost => s
 				.host(s.current_host())
+				.filter(|h| !h.is_local() || s.spans_hosts())
 				.map(|h| h.name.clone())
 				.unwrap_or_default(),
 			Command::Tabs(tabs) if tabs == s.settings.tabs => String::from("Current"),

@@ -4,12 +4,14 @@
 //! layout's own tab bar: `#tabbar` (`tabbar`). Vertical puts every
 //! session's tabs down the left edge, grouped by session (the current one
 //! first), each row a Deck icon, the title and the alert or live dot, with
-//! a filter at the foot. With sessions on remote hosts the list spans
-//! hosts: each host heads its sessions (this Mac first) with its name and
+//! a filter at the foot. With remote hosts in the window the list spans
+//! hosts: each remote host heads its sessions with its name and
 //! connection — a steady dot while live, a shimmer while reconnecting, a
 //! red dot and Retry once it gave up — and a press on the head opens the
-//! host popover ([`super::hosts`]). Float, tiles and studio get a vertical
-//! tab column of the list: `#sidebar` shown at the window's
+//! host popover ([`super::hosts`]). This Mac's sessions come first, headed
+//! by its name only while another host has sessions too (one still
+//! connecting or failed leaves them unnamed). Float, tiles and studio get a
+//! vertical tab column of the list: `#sidebar` shown at the window's
 //! left edge with only the list and the filter, the tab bar keeping its
 //! tools (and the traffic lights) but not its tabs; studio adds a
 //! Preferences gear before the filter. Rail's bar is already a column of
@@ -112,7 +114,7 @@ struct Row {
 	nth:   Option<usize>,
 }
 
-/// One host's head (shown once sessions span hosts).
+/// One host's head ([`heads`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Head {
 	/// The host.
@@ -143,7 +145,7 @@ struct Group {
 /// What the list shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Shown {
-	/// Host heads in order; empty while every session is on this machine.
+	/// Host heads in order; empty without remote hosts.
 	heads:     Vec<Head>,
 	/// Groups in order (by host, then the current session first).
 	groups:    Vec<Group>,
@@ -235,13 +237,14 @@ pub fn vertical(app: &Tern) -> bool {
 	app.session.settings.tabs == TabOrientation::Vertical
 }
 
-/// The host heads: every host once more than one is known.
+/// The host heads, in host order: every remote host's (one connecting or
+/// failed still shows its state and Retry), and this machine's only while
+/// another host has sessions; sessions all on this machine go unnamed.
 fn heads(s: &Session) -> Vec<Head> {
-	if s.hosts().len() < 2 {
-		return Vec::new();
-	}
+	let local = s.spans_hosts();
 	s.hosts()
 		.iter()
+		.filter(|h| local || !h.is_local())
 		.map(|h| Head {
 			host:  h.id,
 			name:  h.name.clone(),
@@ -447,21 +450,17 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 	app.vtabs.rows.clear();
 	app.vtabs.heads.clear();
 	let mut headed: Option<HostId> = None;
-	for (at, group) in shown.groups.iter().enumerate() {
+	// The heads mounted so far: the ones before this host's are of hosts
+	// listing no sessions (connecting, failed) and come first.
+	let mut next_head = 0;
+	for group in &shown.groups {
 		let host = host_of(group.space);
 		if headed != Some(host) {
-			// Heads of hosts listed before this one that have no sessions
-			// (connecting, failed) come first.
-			let before = shown.heads.iter().take_while(|h| h.host != host);
-			for head in before.filter(|h| {
-				!shown.groups[..at]
-					.iter()
-					.any(|g| host_of(g.space) == h.host)
-			}) {
-				mount_head(ui, list, head);
-			}
-			if let Some(head) = shown.heads.iter().find(|h| h.host == host) {
-				mount_head(ui, list, head);
+			if let Some(at) = shown.heads.iter().position(|h| h.host == host) {
+				for head in shown.heads.get(next_head..=at).unwrap_or_default() {
+					mount_head(ui, list, head);
+				}
+				next_head = next_head.max(at + 1);
 			}
 			headed = Some(host);
 		}
@@ -538,11 +537,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			app.vtabs.rows.push((row.tab, r.root));
 		}
 	}
-	for head in shown
-		.heads
-		.iter()
-		.filter(|h| !shown.groups.iter().any(|g| host_of(g.space) == h.host))
-	{
+	for head in shown.heads.get(next_head..).unwrap_or_default() {
 		mount_head(ui, list, head);
 	}
 	if shown.groups.is_empty() {
@@ -791,5 +786,65 @@ pub fn toggle(app: &mut Tern) {
 		t.delay = delay;
 		app.ui.animate(node, keys, t);
 		delay += STAGGER_MS;
+	}
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+	use crate::settings::Settings;
+
+	/// A window with tabs down the side and a remote host that failed to
+	/// connect, with no sessions there.
+	fn app() -> (Tern, HostId) {
+		let settings = Settings { tabs: TabOrientation::Vertical, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		let host = app.session.stage_host("me@devbox").expect("a host");
+		app.session
+			.set_host_state(host, HostState::Failed(String::from("timed out")));
+		app.render();
+		(app, host)
+	}
+
+	/// The host heads the list shows, by their names' labels.
+	fn shown_heads(app: &Tern) -> Vec<String> {
+		app.ui
+			.query_all(".tn-vt-host-name")
+			.expect("parses")
+			.into_iter()
+			.filter_map(|n| app.ui.attr(n, "aria-label")?.text().map(|t| t.into_owned()))
+			.collect()
+	}
+
+	/// The Retry buttons the heads show.
+	fn retries(app: &Tern) -> usize {
+		app.ui.query_all(".tn-vt-host-retry").expect("parses").len()
+	}
+
+	#[test]
+	fn a_failed_host_without_sessions_leaves_this_machine_unnamed() {
+		let (app, host) = app();
+		let remote = app.session.host(host).expect("the host").name.clone();
+		assert_eq!(shown_heads(&app), [format!("Host {remote}")], "only the remote host's head");
+		assert_eq!(retries(&app), 1, "its head offers Retry");
+	}
+
+	#[test]
+	fn sessions_on_another_host_name_this_machine_first() {
+		let (mut app, host) = app();
+		app.session.set_host_state(host, HostState::Connected);
+		app.session.new_space_on(host, Some(String::from("remote")));
+		app.render();
+		let local = app
+			.session
+			.host(hosts::LOCAL)
+			.expect("this machine")
+			.name
+			.clone();
+		let remote = app.session.host(host).expect("the host").name.clone();
+		assert_eq!(shown_heads(&app), [format!("Host {local}"), format!("Host {remote}")]);
+		assert_eq!(retries(&app), 0);
 	}
 }

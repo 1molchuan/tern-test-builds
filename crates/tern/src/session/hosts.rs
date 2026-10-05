@@ -377,6 +377,13 @@ impl Session {
 		self.ephemeral
 	}
 
+	/// Whether sessions run on a host other than this machine: only then do
+	/// the views name this machine beside them (the tab list's head, the
+	/// palette).
+	pub fn spans_hosts(&self) -> bool {
+		self.spaces.iter().any(|s| host_of(s.id) != LOCAL)
+	}
+
 	/// The host the current space runs on.
 	pub fn current_host(&self) -> HostId {
 		host_of(self.space)
