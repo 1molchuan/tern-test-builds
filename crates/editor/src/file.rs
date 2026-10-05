@@ -2269,15 +2269,15 @@ pub fn percent_decode(s: &str) -> Option<String> {
 	String::from_utf8(out).ok()
 }
 
-/// A `file://` URL's path as a local path: on Windows `/C:/x` names the
-/// drive's `C:/x`.
+/// A `file://` URL's path as a local path: on Windows `/C:/x` (or `/C:\x`)
+/// names the drive's `C:/x`.
 pub fn drive_path(path: &str) -> &str {
 	let bytes = path.as_bytes();
 	if bytes.len() >= 3
 		&& bytes[0] == b'/'
 		&& bytes[1].is_ascii_alphabetic()
 		&& bytes[2] == b':'
-		&& bytes.get(3).is_none_or(|&b| b == b'/')
+		&& bytes.get(3).is_none_or(|&b| b == b'/' || b == b'\\')
 	{
 		&path[1..]
 	} else {
@@ -2531,6 +2531,7 @@ mod tests {
 		assert_eq!(drive_path("/c:"), "c:");
 		assert_eq!(drive_path("/usr/bin"), "/usr/bin");
 		assert_eq!(drive_path("/C:foo"), "/C:foo");
+		assert_eq!(drive_path(r"/C:\Users\me"), r"C:\Users\me");
 	}
 
 	#[test]

@@ -2886,19 +2886,37 @@ fn note_file_name(title: &str) -> String {
 /// The host part is ignored: the link resolves on the host of the pane that
 /// printed it.
 pub fn file_url(url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
+	let (path, line, col) = file_url_text(url, cfg!(windows))?;
+	Some((PathBuf::from(path), line, col))
+}
+
+/// [`file_url`]'s path as text, as a Windows client reads it when `windows`:
+/// a drive path is RFC 8089's `file:///C:/x` or, as tools also write it, a
+/// drive where the host goes (`file://C:/x`; eza's `file://C:\x`), with `\`
+/// and `/` alike. Taken for a host, that drive would be dropped and the rest
+/// opened as a new file on the current drive.
+fn file_url_text(url: &str, windows: bool) -> Option<(String, Option<u32>, Option<u32>)> {
 	let rest = url.strip_prefix("file://")?;
 	let (rest, fragment) = rest
 		.split_once('#')
 		.map_or((rest, None), |(r, f)| (r, Some(f)));
-	let path = &rest[rest.find('/')?..];
-	let path = stencil_editor::file::percent_decode(path)?;
-	let path = if cfg!(windows) {
-		stencil_editor::file::drive_path(&path)
+	let bytes = rest.as_bytes();
+	let drive = windows
+		&& bytes.len() >= 2
+		&& bytes[0].is_ascii_alphabetic()
+		&& bytes[1] == b':'
+		&& bytes.get(2).is_none_or(|&b| b == b'/' || b == b'\\');
+	let path = if drive {
+		rest
 	} else {
-		&path
+		&rest[rest.find('/')?..]
 	};
+	let mut path = stencil_editor::file::percent_decode(path)?;
+	if windows && stencil_editor::file::drive_path(&path).len() < path.len() {
+		path.remove(0);
+	}
 	let (line, col) = fragment.map_or((None, None), stencil_editor::file::fragment_position);
-	Some((PathBuf::from(path), line, col))
+	Some((path, line, col))
 }
 
 /// The path, line and column the link `url` clicked in pane `id` names when it
@@ -3456,6 +3474,29 @@ mod tests {
 		session::{Session, hosts::LOCAL},
 		settings::Settings,
 	};
+
+	/// A Windows client opens the drive path every way tools write it, not a
+	/// path on the current drive that does not exist.
+	#[test]
+	fn windows_file_urls_keep_their_drive() {
+		let text = |url: &str| file_url_text(url, true).map(|(path, ..)| path);
+		let memo = "C:/Users/山田/メモ.txt";
+		for url in [
+			"file:///C:/Users/%E5%B1%B1%E7%94%B0/%E3%83%A1%E3%83%A2.txt",
+			"file://host/C:/Users/山田/メモ.txt",
+			"file://C:/Users/山田/メモ.txt",
+		] {
+			assert_eq!(text(url).as_deref(), Some(memo), "{url}");
+		}
+		let eza = r"file://C:\Users\山田\メモ.txt";
+		assert_eq!(text(eza).as_deref(), Some(r"C:\Users\山田\メモ.txt"));
+		assert_eq!(text(r"file://host/C:\x").as_deref(), Some(r"C:\x"));
+		let at = file_url_text("file:///C:/a.rs#L3C9", true);
+		assert_eq!(at, Some((String::from("C:/a.rs"), Some(3), Some(9))));
+		// Elsewhere the first segment is the host.
+		let unix = file_url_text("file://C:/x", false);
+		assert_eq!(unix.map(|(path, ..)| path).as_deref(), Some("/x"));
+	}
 
 	/// A window whose daemon attaches after its first frames (one boot
 	/// started, a stale one replaced) shows the daemon's notes, not empty

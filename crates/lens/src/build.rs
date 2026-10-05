@@ -93,18 +93,41 @@ fn absolute(p: &str, cwd: Option<&Path>) -> Option<PathBuf> {
 /// `path` as a percent-encoded `file://` URL, with a `#L12C4` fragment when
 /// `line` is given.
 fn file_url(path: &Path, line: Option<u32>, col: Option<u32>) -> String {
-	let mut url = String::from("file://");
-	for &b in path.as_os_str().as_encoded_bytes() {
-		if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
-			url.push(char::from(b));
-		} else {
-			let _ = write!(url, "%{b:02X}");
-		}
-	}
+	#[cfg(windows)]
+	let mut url = url_of(path.to_string_lossy().replace('\\', "/").as_bytes(), true);
+	#[cfg(not(windows))]
+	let mut url = url_of(path.as_os_str().as_encoded_bytes(), false);
 	if let Some(line) = line {
 		let _ = write!(url, "#L{line}");
 		if let Some(col) = col {
 			let _ = write!(url, "C{col}");
+		}
+	}
+	url
+}
+
+/// The `file://` URL of the `/`-separated absolute path `bytes`, every byte
+/// outside the path-safe set percent-encoded. Windows paths (`windows`) take
+/// RFC 8089's forms: the drive path `C:/x` is `file:///C:/x` and the UNC path
+/// `//server/share` is `file://server/share`; an encoded `C%3A%5Cx` would name
+/// no path the link's opener can find.
+fn url_of(bytes: &[u8], windows: bool) -> String {
+	let mut url = String::from("file://");
+	let rest = if windows && bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+		url.push('/');
+		url.push(char::from(bytes[0]));
+		url.push(':');
+		&bytes[2..]
+	} else if let Some(unc) = bytes.strip_prefix(b"//").filter(|_| windows) {
+		unc
+	} else {
+		bytes
+	};
+	for &b in rest {
+		if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+			url.push(char::from(b));
+		} else {
+			let _ = write!(url, "%{b:02X}");
 		}
 	}
 	url
@@ -746,6 +769,20 @@ mod tests {
 		assert!(path("src/a.rs", None).get("href").is_none());
 		assert!(path("~/notes", Some(cwd)).get("href").is_none());
 		assert_eq!(path("x", None)["s"], "path");
+	}
+
+	#[test]
+	fn windows_paths_link_to_rfc_8089_file_urls() {
+		// `C:\Users\…` as the Windows client hands it over, separators turned.
+		let drive = "C:/Users/山田/メモ #1.txt".as_bytes();
+		assert_eq!(
+			url_of(drive, true),
+			"file:///C:/Users/%E5%B1%B1%E7%94%B0/%E3%83%A1%E3%83%A2%20%231.txt"
+		);
+		assert_eq!(url_of(b"//server/share/a.txt", true), "file://server/share/a.txt");
+		// Elsewhere a `C:` is an ordinary name and `//` the root.
+		assert_eq!(url_of(b"/C:/x", false), "file:///C%3A/x");
+		assert_eq!(url_of(b"//x", false), "file:////x");
 	}
 
 	#[test]
