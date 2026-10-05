@@ -48,7 +48,7 @@ use super::{Tern, commands::Command, find, menus, palette};
 use crate::{
 	gitinfo::Summary,
 	layout::{Axis, Floor, Rect},
-	profile,
+	profile::{self, FontStyle},
 	session::{Pane, display_path},
 };
 
@@ -480,8 +480,8 @@ pub struct Stage {
 	laid:     Option<Laid>,
 	/// A rearrangement under way.
 	motion:   Option<Motion>,
-	/// The Font setting `--tv-font` was last set from ([`sync_face`]).
-	face:     Option<String>,
+	/// The font settings the faces were last set from ([`sync_face`]).
+	face:     Option<Faces>,
 	/// The tab and pane focused at the last sync ([`hand_off_focus`]).
 	focus:    Option<(u64, u64)>,
 	/// Counts focus handoffs, so a finished one leaves a newer one's classes.
@@ -813,20 +813,40 @@ pub fn mount(app: &mut Tern) {
 	app.stage.root = r.root;
 }
 
+/// The font settings [`sync_face`] applies: Font and its bold, italic and
+/// bold italic variants (in [`FontStyle::ALL`] order).
+#[derive(Clone, PartialEq, Eq)]
+struct Faces {
+	grid: [String; 4],
+}
+
 /// Sets the grid face (`--tv-font`: the Font setting's families, then the
-/// built-in ones) on the stage and the tab overview when the setting
+/// built-in ones) and the bold, italic and bold italic fonts' families
+/// (`--tv-font-bold` and so on, which the grid tries ahead of `--tv-font`;
+/// unset while empty) on the stage and the tab overview when a setting
 /// changed; grids and file views measure their cells again at their next
 /// fit.
 fn sync_face(app: &mut Tern) {
-	let typed = &app.session.settings.font_family;
-	if app.stage.face.as_ref() == Some(typed) {
+	let s = &app.session.settings;
+	let faces = Faces { grid: FontStyle::ALL.map(|style| style.typed(s).to_owned()) };
+	if app.stage.face.as_ref() == Some(&faces) {
 		return;
 	}
-	let css = profile::font_family(typed);
-	app.stage.face = Some(typed.clone());
+	let css = FontStyle::ALL.map(|face| match face {
+		FontStyle::Regular => profile::font_family(face.typed(s)),
+		_ => profile::quoted_families(face.typed(s)),
+	});
 	for root in [app.stage.root, app.peek.root()] {
-		app.ui.style(root).var("--tv-font", &css);
+		let mut style = app.ui.style(root);
+		for (face, css) in FontStyle::ALL.into_iter().zip(&css) {
+			if css.is_empty() {
+				style.clear_var(face.var());
+			} else {
+				style.var(face.var(), css);
+			}
+		}
 	}
+	app.stage.face = Some(faces);
 }
 
 /// Mounts pane `id`'s view: a terminal grid, a browser block's toolbar

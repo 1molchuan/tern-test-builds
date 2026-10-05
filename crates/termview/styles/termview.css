@@ -4,7 +4,9 @@
    (--ansi0…15); 256-color and truecolor runs are exact. Search marks use
    --tv-m1…3. Hosts restyle the surface through --tv-bg / --tv-fg / --tv-cur /
    --tv-sel and pick the face with --tv-font (the next fit measures the cell
-   again when the font size or the face changes). */
+   again when the font size or the face changes); --tv-font-bold,
+   --tv-font-italic and --tv-font-bold-italic, when set, name the families
+   those runs shape with ahead of --tv-font. */
 
 :root {
 	--tv-font: var(--mono);

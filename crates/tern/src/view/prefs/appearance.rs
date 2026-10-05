@@ -16,7 +16,7 @@ use stencil_color::Rgba;
 use stencil_kit::{
 	caret::{CaretShape, Pulse, Trail},
 	focus,
-	prefs::{Steps, actions, section, segmented, stack, stepper, switch, text},
+	prefs::{Get, Set, Steps, actions, section, segmented, stack, stepper, switch, text},
 };
 use stencil_surface::Chat;
 use stencil_termview::FONT_RANGE;
@@ -26,7 +26,7 @@ use stencil_ui::{
 
 use super::Tern;
 use crate::{
-	profile::Face,
+	profile::{Face, FontStyle},
 	settings::{
 		ComposerText, Contrast, DEFAULT_BLUR, Density, DiffLayout, FIXED_BLUR, Headings, Layout,
 		MAX_BLUR, MAX_CURSOR_GLIDE, Material, PaneHeaders, PointerShape, ReduceMotion,
@@ -404,54 +404,94 @@ fn cursor(app: &mut Tern) {
 	);
 }
 
-/// The Font row: the grid's families as typed (the built-in face as the
-/// placeholder), applied once typing rests; its hint says which face the
-/// grid draws in, or that it falls back when none typed is installed.
+/// The Font row and under it the Bold, Italic and Bold italic font rows
+/// ([`font_row`]).
 fn font(app: &mut Tern, sec: NodeId) {
-	let face = Face::resolve(&mut app.ui.fonts, &app.session.settings.font_family);
-	let hint = font_hint(&app.session.settings.font_family, &face);
-	let placeholder = face.fallback.unwrap_or_default();
-	let ctl = text(
-		app,
-		sec,
-		"Font",
-		&hint,
-		&placeholder,
-		|s| s.font_family.clone(),
-		|s, v| s.font_family = v,
-	);
-	if let Some(&input) = app.ui.children(ctl).first() {
-		app.ui.on(input, EventKind::Input, font_typed);
+	for style in FontStyle::ALL {
+		font_row(app, sec, style);
 	}
 }
 
-/// Says what the Font field's families resolve to as they are typed.
-fn font_typed(app: &mut Tern, ev: &mut Event) {
-	let typed = app.ui.input_value(ev.current).to_owned();
-	let face = Face::resolve(&mut app.ui.fonts, &typed);
+/// The font row of `style`: its families as typed (the face that draws
+/// the style while it is empty as the placeholder: the built-in face for
+/// Font, Font's face for the others), applied once typing rests; its hint
+/// says which face draws the style, or that it falls back when none typed
+/// is installed.
+fn font_row(app: &mut Tern, sec: NodeId, style: FontStyle) {
+	let typed = style.typed(&app.session.settings).to_owned();
+	let face = resolve_face(app, style, &typed);
+	let hint = font_hint(style, &typed, &face);
+	let placeholder = face.fallback.unwrap_or_default();
+	let (get, set): (Get<Tern, String>, Set<Tern, String>) = match style {
+		FontStyle::Regular => (|s| s.font_family.clone(), |s, v| s.font_family = v),
+		FontStyle::Bold => (|s| s.font_family_bold.clone(), |s, v| s.font_family_bold = v),
+		FontStyle::Italic => (|s| s.font_family_italic.clone(), |s, v| s.font_family_italic = v),
+		FontStyle::BoldItalic => {
+			(|s| s.font_family_bold_italic.clone(), |s, v| s.font_family_bold_italic = v)
+		},
+	};
+	let ctl = text(app, sec, font_words(style).0, &hint, &placeholder, get, set);
+	if let Some(&input) = app.ui.children(ctl).first() {
+		app.ui
+			.on(input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
+				font_typed(app, ev.current, style);
+			});
+	}
+}
+
+/// What `typed`, `style`'s families, resolve to: for Font against the
+/// built-in faces, for the others against the face Font draws in.
+fn resolve_face(app: &mut Tern, style: FontStyle, typed: &str) -> Face {
+	let fonts = &mut app.ui.fonts;
+	if style == FontStyle::Regular {
+		return Face::resolve(fonts, typed);
+	}
+	let grid = Face::resolve(fonts, &app.session.settings.font_family);
+	Face::styled(fonts, style, typed, &grid)
+}
+
+/// Says what a font field's families resolve to as they are typed.
+fn font_typed(app: &mut Tern, input: NodeId, style: FontStyle) {
+	let typed = app.ui.input_value(input).to_owned();
+	let face = resolve_face(app, style, &typed);
 	if let Some(hint) = app
 		.ui
-		.closest(ev.current, ".pf-row")
+		.closest(input, ".pf-row")
 		.and_then(|row| find(&app.ui, row, "h"))
 	{
-		app.ui.set_text(hint, &font_hint(&typed, &face));
+		app.ui.set_text(hint, &font_hint(style, &typed, &face));
 	}
 }
 
-/// The Font row's hint for `typed`, resolved to `face`.
-fn font_hint(typed: &str, face: &Face) -> String {
+/// A font row's label and what its style's text is called, at a
+/// sentence's start and within one.
+const fn font_words(style: FontStyle) -> (&'static str, &'static str, &'static str) {
+	match style {
+		FontStyle::Regular => ("Font", "The terminal grid", "the grid"),
+		FontStyle::Bold => ("Bold font", "Bold text", "bold text"),
+		FontStyle::Italic => ("Italic font", "Italic text", "italic text"),
+		FontStyle::BoldItalic => ("Bold italic font", "Bold italic text", "bold italic text"),
+	}
+}
+
+/// `style`'s font row's hint for `typed`, resolved to `face`.
+fn font_hint(style: FontStyle, typed: &str, face: &Face) -> String {
 	let fallback = face.fallback.as_deref().unwrap_or("the system font");
+	let (_, subject, within) = font_words(style);
 	match &face.chosen {
-		Some(chosen) => format!("The terminal grid draws in {chosen}."),
-		None if typed.trim().trim_matches(',').trim().is_empty() => {
-			format!(
+		Some(chosen) => format!("{subject} draws in {chosen}."),
+		None if typed.trim().trim_matches(',').trim().is_empty() => match style {
+			FontStyle::Regular => format!(
 				"The terminal grid's family, or several, most wanted first; empty uses {fallback}."
-			)
+			),
+			_ => format!(
+				"{subject}'s family, or several, most wanted first; empty uses Font's {fallback}."
+			),
 		},
 		None if typed.contains(',') => {
-			format!("None of these is installed: the grid falls back to {fallback}.")
+			format!("None of these is installed: {within} falls back to {fallback}.")
 		},
-		None => format!("{} isn't installed: the grid falls back to {fallback}.", typed.trim()),
+		None => format!("{} isn't installed: {within} falls back to {fallback}.", typed.trim()),
 	}
 }
 

@@ -85,7 +85,10 @@ fn settings_properties() -> Value {
 		"follow_omp_themes": { "type": "boolean" },
 		"layout": { "type": "string", "enum": ["Rail","Float","Tiles","Studio"] },
 		"font_size": { "type": "integer", "minimum": stencil_termview::FONT_RANGE.0, "maximum": stencil_termview::FONT_RANGE.1 },
-		"font_family": { "type": "string" }
+		"font_family": { "type": "string" },
+		"font_family_bold": { "type": "string" },
+		"font_family_italic": { "type": "string" },
+		"font_family_bold_italic": { "type": "string" }
 	});
 	let rest = json!({
 		"tabs": { "type": "string", "enum": ["Horizontal","Vertical"] },

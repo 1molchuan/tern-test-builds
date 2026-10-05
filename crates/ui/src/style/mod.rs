@@ -2469,18 +2469,10 @@ fn renumber_marker(doc: &mut Document, item: NodeId, ordinal: usize) {
 /// The text style for runs styled by `style` (font family list, size, weight,
 /// italic, letter-spacing, tabular nums, line-height, text-transform).
 pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
-	let mut families: Vec<text::Family> = Vec::new();
-	if let Value::FontFamilies(list) = style.get(Property::FontFamily) {
-		for family in list.iter() {
-			let mapped = match family {
-				FontFamily::Named(name) => named_family(name),
-				FontFamily::Generic(generic) => generic_family(*generic),
-			};
-			if !families.contains(&mapped) {
-				families.push(mapped);
-			}
-		}
-	}
+	let mut families = match style.get(Property::FontFamily) {
+		Value::FontFamilies(list) => text_families(list),
+		_ => Vec::new(),
+	};
 	if families.is_empty() {
 		families.push(text::Family::SystemUi);
 	}
@@ -2512,6 +2504,31 @@ pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
 			_ => text::TextTransform::None,
 		},
 	}
+}
+
+/// The text families of `src`, a CSS `font-family` list such as a custom
+/// property holds, mapped as [`text_style`] maps the computed
+/// `font-family`; empty when it does not parse.
+pub fn font_families(src: &str) -> Vec<text::Family> {
+	match css::parse_value(Property::FontFamily, src) {
+		Ok(Value::FontFamilies(list)) => text_families(&list),
+		_ => Vec::new(),
+	}
+}
+
+/// The text families of a `font-family` list, duplicates dropped.
+fn text_families(list: &[FontFamily]) -> Vec<text::Family> {
+	let mut families: Vec<text::Family> = Vec::new();
+	for family in list {
+		let mapped = match family {
+			FontFamily::Named(name) => named_family(name),
+			FontFamily::Generic(generic) => generic_family(*generic),
+		};
+		if !families.contains(&mapped) {
+			families.push(mapped);
+		}
+	}
+	families
 }
 
 /// The computed `-webkit-font-smoothing` (`subpixel-antialiased` is `auto`

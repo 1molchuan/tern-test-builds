@@ -895,134 +895,152 @@ pub enum CrossSessionClick {
 pub struct Settings {
 	/// Appearance: follow the system, or always light or dark; it picks
 	/// [`Settings::theme_dark`] or [`Settings::theme_light`].
-	pub theme:                ThemePref,
+	pub theme:                   ThemePref,
 	/// The omp theme ([`crate::themes`]) for the dark appearance; `None`
 	/// follows omp's own `theme.dark`.
-	pub theme_dark:           Option<String>,
+	pub theme_dark:              Option<String>,
 	/// The omp theme for the light appearance; `None` follows omp's
 	/// `theme.light`.
-	pub theme_light:          Option<String>,
+	pub theme_light:             Option<String>,
 	/// Finishing a selection copies it.
-	pub copy_on_select:       bool,
+	pub copy_on_select:          bool,
 	/// Pixel scrolling with eased mouse-wheel steps; reduced motion keeps
 	/// immediate, whole-row scrolling.
-	pub smooth_scroll:        bool,
+	pub smooth_scroll:           bool,
 	/// Scrolling rubber-bands past the ends (terminal grids, file blocks,
 	/// editors, lists); off, it stops dead there.
-	pub overscroll:           bool,
+	pub overscroll:              bool,
 	/// The text cursor: its shape, blink, glide and effects, and where they
 	/// apply.
-	pub cursor:               CursorSettings,
+	pub cursor:                  CursorSettings,
 	/// The mouse pointer over terminals: the I-beam or the arrow.
-	pub pointer_shape:        PointerShape,
+	pub pointer_shape:           PointerShape,
 	/// Whether motion is reduced: following the system, always, or never.
-	pub reduce_motion:        ReduceMotion,
+	pub reduce_motion:           ReduceMotion,
 	/// Which click opens a link.
-	pub link_click:           LinkClick,
+	pub link_click:              LinkClick,
 	/// Where web links open.
-	pub link_target:          LinkTarget,
+	pub link_target:             LinkTarget,
 	/// Programs writing the clipboard and the primary selection (OSC 52,
 	/// OSC 5522), kitty's `clipboard_control` `write-clipboard
 	/// write-primary`. Programs never read them.
-	pub clipboard_write:      Permission,
+	pub clipboard_write:         Permission,
 	/// Programs' OSC 8 hyperlinks, kitty's `allow_hyperlinks`: denied, the
 	/// escape codes are ignored; asked, opening one confirms its URL.
-	pub hyperlinks:           Permission,
+	pub hyperlinks:              Permission,
 	/// Programs' desktop notifications (OSC 9, 99, 777) show as toasts and
 	/// inbox entries.
-	pub notifications:        bool,
+	pub notifications:           bool,
 	/// ([`stencil_term::NotificationFilter`]): a notification any rule
 	/// matches is dropped; `all` drops every one.
-	pub notification_filters: Vec<String>,
+	pub notification_filters:    Vec<String>,
 	/// What happens to pasted text.
-	pub paste:                PasteSettings,
+	pub paste:                   PasteSettings,
 	/// When closing asks first.
-	pub confirm_close:        ConfirmClose,
+	pub confirm_close:           ConfirmClose,
 	/// When low-contrast text colors are corrected.
-	pub contrast:             Contrast,
+	pub contrast:                Contrast,
 	/// Window chrome.
-	pub layout:               Layout,
+	pub layout:                  Layout,
 	/// Grid font size (px, within [`FONT_RANGE`]).
-	pub font_size:            u16,
+	pub font_size:               u16,
 	/// The grid's font families as typed (Settings › Appearance › Font):
 	/// one name or a comma list, quotes optional; empty uses the built-in
 	/// faces, which always follow as the fallback
 	/// ([`crate::profile::font_family`]).
-	pub font_family:          String,
+	pub font_family:             String,
+	/// The families bold text draws in, typed like
+	/// [`Settings::font_family`] (Settings › Appearance › Bold font), with
+	/// that setting's families and the built-in faces after them; empty
+	/// draws the Font families at bold weight. Matched at bold weight:
+	/// a family's nearest face draws as it is (a family whose one face is
+	/// semibold or bold never gets heavier: bold is never synthesized).
+	pub font_family_bold:        String,
+	/// The families italic text draws in, typed like
+	/// [`Settings::font_family`] (Settings › Appearance › Italic font);
+	/// empty draws the Font families' italic. A family without an italic
+	/// face draws its upright one as it is, not slanted.
+	pub font_family_italic:      String,
+	/// The families bold italic text draws in, typed like
+	/// [`Settings::font_family`] (Settings › Appearance › Bold italic
+	/// font), matched as [`Settings::font_family_bold`] and
+	/// [`Settings::font_family_italic`] are; empty draws the Font
+	/// families' bold italic (not the bold or italic font's).
+	pub font_family_bold_italic: String,
 	/// What an agent block runs, through the login shell (`omp`).
-	pub agent_command:        String,
+	pub agent_command:           String,
 	/// Where the tab list sits.
-	pub tabs:                 TabOrientation,
+	pub tabs:                    TabOrientation,
 	/// The vertical tab column hides to a strip at the window's left edge
 	/// and slides out while the pointer rests there (or the filter, ⌥'s tab
 	/// numbers or one of its menus needs it): `view::sidebar`.
-	pub tabs_autohide:        bool,
+	pub tabs_autohide:           bool,
 	/// Linux and Windows: the system draws the title bar and window
 	/// controls above the tab bar (the compositor's server-side decorations
 	/// where it offers them, Windows' caption); off, the default, the tab
 	/// bar is the title bar with Tern's own controls (`view::csd`).
-	pub system_title_bar:     bool,
+	pub system_title_bar:        bool,
 	/// When panes wear their headers.
-	pub pane_headers:         PaneHeaders,
+	pub pane_headers:            PaneHeaders,
 	/// The status line under the panes shows: the focused pane's
 	/// directory and branch, last run, scrollback and size. While it does,
 	/// the pane headers drop the directory and branch.
 	#[serde(deserialize_with = "status_bar_lenient")]
-	pub status_bar:           bool,
+	pub status_bar:              bool,
 	/// Glass, clear or solid surfaces.
-	pub material:             Material,
+	pub material:                Material,
 	/// How much of the terminal's background covers the desktop through
 	/// glass, 0–100 %: the dark panel's alpha, the light panel's halfway
 	/// to opaque, the page's in step
 	/// (`view::picker::glass_alpha`).
-	pub opacity:              u8,
+	pub opacity:                 u8,
 	/// The blur radius behind [`Material::Clear`] (pt, 0–[`MAX_BLUR`], 0:
 	/// sharp).
-	pub blur:                 u8,
+	pub blur:                    u8,
 	/// Pane cards or flush panes.
-	pub density:              Density,
+	pub density:                 Density,
 	/// Programs that speak the Tern Surface Protocol (omp) draw native
 	/// surfaces; off, Tern never answers their `hello` and they paint cells.
-	pub native_surfaces:      bool,
+	pub native_surfaces:         bool,
 	/// Recognized commands (git, ls, cargo, docker…) show their output as
 	/// native blocks, the raw output one toggle away; off, they print cells.
-	pub command_lenses:       bool,
+	pub command_lenses:          bool,
 	/// Plugins under `<config>/plugins` (`crates/tern/PLUGINS.md`) load on
 	/// this machine; off, none does.
-	pub plugins:              bool,
+	pub plugins:                 bool,
 	/// Plugin ids that stay unloaded while [`Self::plugins`] is on.
-	pub plugins_disabled:     Vec<String>,
+	pub plugins_disabled:        Vec<String>,
 	/// The shell's Tab completions show in a native popover at the cursor
 	/// (the shell still decides what completes); off, the shell lists them.
-	pub native_completion:    bool,
+	pub native_completion:       bool,
 	/// Program composers (omp's) edit like text fields: ⇧ with the arrows
 	/// or a drag selects, ⌘A/⌘C/⌘X, typing replaces the selection
 	/// (`view::composer`); off, and while the program edits in Vim mode,
 	/// every key is the program's.
-	pub native_editing:       bool,
+	pub native_editing:          bool,
 	/// Surfaces use the palette the program sends with its surface (omp's
 	/// theme: text tokens, tones and card tints); off, Tern's theme colors
 	/// them.
-	pub program_colors:       bool,
+	pub program_colors:          bool,
 	/// Markdown headings on surfaces: annotated at body size, or sized;
 	/// `None` follows the chat style ([`Headings::of`]).
-	pub surface_headings:     Option<Headings>,
+	pub surface_headings:        Option<Headings>,
 	/// Edits on surfaces: inline or split (a program's explicit diff `mode`
 	/// wins).
-	pub surface_diffs:        DiffLayout,
+	pub surface_diffs:           DiffLayout,
 	/// Runs of tool calls and thoughts in chat transcripts on surfaces fold
 	/// under one "Worked · …" head, in every chat style.
-	pub surface_fold:         bool,
+	pub surface_fold:            bool,
 	/// How omp's composer shows its draft: plain text or rendered Markdown.
-	pub composer_text:        ComposerText,
+	pub composer_text:           ComposerText,
 	/// How chat transcripts on surfaces (omp's) read: Reader, Spine or
 	/// Console.
-	pub surface_chat:         Chat,
+	pub surface_chat:            Chat,
 	/// The shell local blocks run as a login shell (`fish`,
 	/// `/opt/homebrew/bin/nu`), with the flags it takes
 	/// ([`crate::profile::login_args`]); empty: the baked one
 	/// ([`crate::profile::shell`]).
-	pub shell:                String,
+	pub shell:                   String,
 	/// Lines of scrollback each terminal pane keeps (default
 	/// [`crate::profile::SCROLLBACK_LINES`]); older lines are dropped as new
 	/// ones arrive. Changing it applies to running panes too: lowering it
@@ -1035,89 +1053,89 @@ pub struct Settings {
 	/// compressed scrollback (64 MiB in all, the biggest trimmed first) to
 	/// restore after a crash. Clear (⇧⌘K) and a program's `ESC [3J` drop the
 	/// scrollback and its pages in the daemon and every window.
-	pub scrollback_lines:     usize,
+	pub scrollback_lines:        usize,
 	/// Shells whose zsh runs powerlevel10k draw its prompt as a native bar
 	/// (p10k is turned off in them); applies to shells started afterwards.
-	pub native_prompt:        bool,
+	pub native_prompt:           bool,
 	/// The native prompt's style: the user's p10k config or a preset.
 	#[serde(with = "prompt_style_serde")]
-	pub prompt_style:         PromptStyle,
+	pub prompt_style:            PromptStyle,
 	/// Where new tabs start.
-	pub new_tabs:             TabDir,
+	pub new_tabs:                TabDir,
 	/// What new tabs and splits run (⌘T, ⌘D, ⇧⌘D…): a shell or the
 	/// agent command.
-	pub new_blocks:           BlockKind,
+	pub new_blocks:              BlockKind,
 	/// Where New agent block opens the agent.
-	pub agent_placement:      AgentPlacement,
+	pub agent_placement:         AgentPlacement,
 	/// What a press on another session's tab does.
-	pub cross_session_click:  CrossSessionClick,
+	pub cross_session_click:     CrossSessionClick,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
-	pub reconnect_hosts:      bool,
+	pub reconnect_hosts:         bool,
 	/// Tern checks for new builds on its own and downloads them in the
 	/// background (`crate::update`); off, only Check for Updates asks.
-	pub auto_update:          bool,
+	pub auto_update:             bool,
 	/// macOS: a Tern started from a disk image, App Translocation or
 	/// Downloads offers to move itself to Applications (`view::relocate`);
 	/// its "Don't ask again" turns this off.
-	pub ask_to_move:          bool,
+	pub ask_to_move:             bool,
 	/// The settings sheet's width (px, at least [`MIN_PREFS_WIDTH`]; the
 	/// view also keeps it within the panel), set by dragging its edge. A
 	/// program's settings sheet (omp's `/settings`) docks as wide, within
 	/// its pane.
-	pub prefs_width:          u16,
+	pub prefs_width:             u16,
 	/// Shape edges are anti-aliased; off draws them hard (MSAA still
 	/// smooths them).
-	pub antialias:            bool,
+	pub antialias:               bool,
 	/// Every glyph lands on a whole device pixel, as in most terminals
 	/// (`-stencil-text-snap: pixel` on the root, set by
 	/// `view::Tern::render`); off, glyphs keep quarter-pixel positions.
-	pub snap_text:            bool,
+	pub snap_text:               bool,
 	/// Multisample anti-aliasing: shapes shaded per sample.
-	pub msaa:                 Msaa,
+	pub msaa:                    Msaa,
 	/// Frames present on the display's refresh (vsync), the default; off
 	/// presents at once (may tear).
-	pub sync_to_display:      bool,
+	pub sync_to_display:         bool,
 	/// Frames the GPU may queue ahead of the display (1–
 	/// [`MAX_FRAME_LATENCY`]).
-	pub frame_latency:        u8,
+	pub frame_latency:           u8,
 	/// File blocks: how Markdown opens, wrapping, line numbers, tabs,
 	/// auto-save.
-	pub files:                FileSettings,
+	pub files:                   FileSettings,
 	/// The Files pane (the file tree): shown, width, what it lists.
-	pub file_tree:            FileTreeSettings,
+	pub file_tree:               FileTreeSettings,
 	/// Git blocks: identity, signing, fetching, the AI, the graph and diff
 	/// views (Settings › Git).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub git:                  stencil_git::settings::GitSettings,
+	pub git:                     stencil_git::settings::GitSettings,
 	/// Kick off to cloud: the machine size, the GitHub sign-in, which
 	/// ignored files travel (Settings › Hosts › Cloud).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub cloud:                cloud::CloudSettings,
+	pub cloud:                   cloud::CloudSettings,
 	/// SQLite blocks: DB Browser for SQLite's preferences and the recent
 	/// databases (Settings › Databases).
-	pub sqlite:               sqlite::SqliteSettings,
+	pub sqlite:                  sqlite::SqliteSettings,
 	/// Notebook blocks: the kernel, running, editing, outputs and saving
 	/// (Settings › Notebooks).
-	pub notebook:             notebook::NotebookSettings,
+	pub notebook:                notebook::NotebookSettings,
 	/// Carly, the assistant: her model, voice and heartbeat (Settings ›
 	/// Carly).
-	pub carly:                carly::CarlySettings,
+	pub carly:                   carly::CarlySettings,
 	/// Keys bound over the defaults, by shortcut (`ctrl+a`): each replaces
 	/// every default binding of its keys (`view::keymap` names the
 	/// actions). Edited in `settings.json` or on the Keyboard page.
-	pub keybinds:             BTreeMap<String, Binding>,
+	pub keybinds:                BTreeMap<String, Binding>,
 	/// The preset the defaults come from, under [`Settings::keybinds`].
-	pub keymap:               KeymapPreset,
+	pub keymap:                  KeymapPreset,
 	/// The key [`KeymapPreset::Tmux`]'s bindings follow, spelled like a
 	/// `keybinds` key (`ctrl+a`), as tmux's `prefix` option.
-	pub keymap_prefix:        String,
+	pub keymap_prefix:           String,
 	/// macOS: Ctrl and ⌘ are swapped system-wide (Karabiner, Modifier
 	/// Keys), so Tern reads them back as on PCs ([`Keyboard::Swapped`]):
 	/// Ctrl chords reach programs, Ctrl+Shift chords are Tern's and
 	/// `keybinds` name the physical keys. Off by default.
-	pub swap_ctrl_cmd:        bool,
+	pub swap_ctrl_cmd:           bool,
 	/// Which Option keys send Alt on macOS.
-	pub option_as_alt:        OptionKey,
+	pub option_as_alt:           OptionKey,
 }
 
 /// What a [`Settings::keybinds`] entry binds its keys to.
@@ -1267,6 +1285,9 @@ impl Default for Settings {
 			layout: Layout::default(),
 			font_size: DEFAULT_FONT,
 			font_family: String::new(),
+			font_family_bold: String::new(),
+			font_family_italic: String::new(),
+			font_family_bold_italic: String::new(),
 			agent_command: String::from(DEFAULT_AGENT),
 			tabs: TabOrientation::default(),
 			tabs_autohide: false,

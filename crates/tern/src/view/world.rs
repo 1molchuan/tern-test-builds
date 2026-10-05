@@ -23,7 +23,8 @@
 //!   left|right|up|down|next|prev`, `resize left|right|up|down`.
 //! - `tab new|next|prev|close|<n>`, `rename "<name>"`.
 //! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane or
-//!   tab popover menu), `font <px>`, `font-family "<families>"`.
+//!   tab popover menu), `font <px>`, `font-family [bold|italic|bold-italic]
+//!   "<families>"`.
 //! - `layout rail|float|tiles|studio`.
 //! - `decorations client|server`: show or hide the window controls Tern draws
 //!   on Linux and Windows in place of a system title bar (see [`super::csd`]).
@@ -134,6 +135,7 @@ use stencil_window::{
 use super::{Tern, find, menus, palette, stage};
 use crate::{
 	layout::{Axis, Dir},
+	profile::FontStyle,
 	session::{Alert, Session, TabColor, display_path},
 	settings::{Layout, Settings, ThemePref},
 };
@@ -182,9 +184,10 @@ pub enum World {
 	Context(bool),
 	/// `font <px>`.
 	Font(u16),
-	/// `font-family "<families>"`: the Font setting (empty: the built-in
-	/// faces).
-	FontFamily(String),
+	/// `font-family [bold|italic|bold-italic] "<families>"`: the Font
+	/// setting (empty: the built-in faces), or the style's font setting
+	/// (empty: Font's families in that style).
+	FontFamily(FontStyle, String),
 	/// `decorations client|server`: the window controls Tern draws in place
 	/// of a system title bar, shown or hidden ([`super::csd`]).
 	Decorations(bool),
@@ -384,7 +387,14 @@ impl scenario::World for World {
 					.map(Self::Font)
 					.map_err(|_| String::from("font takes a size in px"))
 			}),
-			"font-family" => Ok(Self::FontFamily(a.text().unwrap_or_default())),
+			"font-family" => match a.args {
+				[families] => Ok(Self::FontFamily(FontStyle::Regular, families.text.clone())),
+				[style, families] => FontStyle::from_word(&style.text)
+					.filter(|&s| s != FontStyle::Regular)
+					.map(|s| Self::FontFamily(s, families.text.clone()))
+					.ok_or_else(|| String::from("font-family takes bold, italic or bold-italic")),
+				_ => Ok(Self::FontFamily(FontStyle::Regular, String::new())),
+			},
 			"layout" => word().and_then(|w| {
 				Layout::ALL
 					.into_iter()
@@ -555,8 +565,8 @@ impl scenario::World for World {
 			},
 			Self::Decorations(client) => super::csd::force(app, *client),
 			Self::Font(px) => s.set_font(*px),
-			Self::FontFamily(families) => {
-				s.settings.font_family.clone_from(families);
+			Self::FontFamily(style, families) => {
+				style.typed_mut(&mut s.settings).clone_from(families);
 				s.save_settings();
 			},
 			Self::Layout(layout) => {
@@ -724,7 +734,10 @@ impl fmt::Display for World {
 				write!(f, "decorations {}", if *client { "client" } else { "server" })
 			},
 			Self::Font(px) => write!(f, "font {px}"),
-			Self::FontFamily(families) => write!(f, "font-family {families:?}"),
+			Self::FontFamily(FontStyle::Regular, families) => write!(f, "font-family {families:?}"),
+			Self::FontFamily(style, families) => {
+				write!(f, "font-family {} {families:?}", style.word())
+			},
 			Self::Layout(layout) => write!(f, "layout {}", layout.label().to_lowercase()),
 			Self::Alert(seed) => write!(f, "alert {seed}"),
 			Self::Inbox(op) => write!(f, "{op}"),
@@ -942,6 +955,10 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		("context pane|tab", "open the pane or tab popover menu"),
 		("font <px>", "set the font size"),
 		("font-family \"<families>\"", "set the Font setting (empty: the built-in faces)"),
+		(
+			"font-family bold|italic|bold-italic \"<families>\"",
+			"set the Bold, Italic or Bold italic font setting (empty: Font's families)",
+		),
 		(
 			"decorations client|server",
 			"show or hide the window controls Tern draws in place of a system title bar",
@@ -1519,6 +1536,16 @@ impl Tern {
 		state["profile_blocks"] = super::profiler::state(self);
 		state["font_family"] = json!(self.session.settings.font_family);
 		state["face"] = json!(face.used());
+		let mut faces = serde_json::Map::new();
+		for style in FontStyle::ALL.into_iter().skip(1) {
+			let typed = style.typed(&self.session.settings);
+			let styled = crate::profile::Face::styled(&mut self.ui.fonts, style, typed, &face);
+			faces.insert(
+				style.word().to_owned(),
+				json!({ "font_family": typed, "face": styled.used() }),
+			);
+		}
+		state["faces"] = Value::Object(faces);
 		state["tabs_out"] = json!(super::sidebar::out(self));
 		#[cfg(not(target_os = "ios"))]
 		{

@@ -1,13 +1,14 @@
 //! Tern's baked-in profile: the owner's terminal setup, compiled in as Tern's defaults.
 //!
-//! | Config | Tern |
+//! | Profile | Tern |
 //! |---|---|
 //! | `font-family = "SF Mono"`, `font-size = 13` | [`FONT_FAMILY`] after the Font setting ([`font_family`]), [`crate::settings::DEFAULT_FONT`] |
+//! | `font-family-bold`, `font-family-italic`, `font-family-bold-italic` (unset) | the Bold, Italic and Bold italic font settings ([`FontStyle`]), empty by default |
 //! | `font-feature = +calt, +liga` | on by default in the text stack |
 //! | `window-padding-x/y = 10` | [`GRID`] padding |
 //! | `adjust-cell-height = 0` | [`GRID`] line height (SF Mono's own ≈ 1.2) |
 //! | `bold-color = bright` | [`GRID`] `bold_is_bright` |
-//! | `command = /bin/zsh` | [`shell`]: the user's own login shell (zsh for the owner), run as a login shell on macOS |
+//! | `command = /bin/zsh` | [`shell`]: the user's own login shell (zsh for the owner), run as a login shell |
 //! | `scrollback-limit = 500000000` | [`SCROLLBACK_LINES`], the `scrollback_lines` setting's default |
 //! | `cursor-style = block`, `cursor-style-blink = true` | the grid's default cursor |
 //! | `unfocused-split-opacity = 0.8` | the `.tn-veil` over unfocused panes (`stage.css`) |
@@ -32,7 +33,7 @@ use stencil_term::{Config, Lenses, TermProgram, Theme};
 use stencil_termview::{Keyboard, Options, Pointer};
 use stencil_ui::text::{Family, FontSystem, TextStyle};
 
-use crate::themes::Variant;
+use crate::{settings::Settings, themes::Variant};
 
 /// The shell every pane runs by default, started with its [`login_args`]:
 /// the user's login shell ([`login_shell`], resolved once).
@@ -189,8 +190,22 @@ fn families(list: &str) -> impl Iterator<Item = (&str, Option<&'static str>)> {
 /// then the built-in [`FONT_FAMILY`], so a face that isn't installed falls
 /// back to the default one.
 pub fn font_family(typed: &str) -> String {
+	let mut css = quoted_families(typed);
+	if !css.is_empty() {
+		css.push_str(", ");
+	}
+	css.push_str(FONT_FAMILY);
+	css
+}
+
+/// The families `typed` names as a CSS family list, quoted (generics
+/// bare); empty when it names none.
+pub fn quoted_families(typed: &str) -> String {
 	let mut css = String::new();
 	for (name, generic) in families(typed) {
+		if !css.is_empty() {
+			css.push_str(", ");
+		}
 		if let Some(generic) = generic {
 			css.push_str(generic);
 		} else {
@@ -202,10 +217,86 @@ pub fn font_family(typed: &str) -> String {
 			);
 			css.push('"');
 		}
-		css.push_str(", ");
 	}
-	css.push_str(FONT_FAMILY);
 	css
+}
+
+/// A grid text style with a font setting of its own: the Font setting's
+/// regular text, or bold, italic or bold italic text with its own families.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontStyle {
+	/// Plain text: the Font setting ([`Settings::font_family`]).
+	Regular,
+	/// Bold text ([`Settings::font_family_bold`]).
+	Bold,
+	/// Italic text ([`Settings::font_family_italic`]).
+	Italic,
+	/// Bold italic text ([`Settings::font_family_bold_italic`]).
+	BoldItalic,
+}
+
+impl FontStyle {
+	/// Every style, regular first.
+	pub const ALL: [Self; 4] = [Self::Regular, Self::Bold, Self::Italic, Self::BoldItalic];
+
+	/// The custom property the grid reads the style's families from:
+	/// `--tv-font`, or `stencil_termview`'s `--tv-font-bold`,
+	/// `--tv-font-italic` and `--tv-font-bold-italic`.
+	pub const fn var(self) -> &'static str {
+		match self {
+			Self::Regular => "--tv-font",
+			Self::Bold => "--tv-font-bold",
+			Self::Italic => "--tv-font-italic",
+			Self::BoldItalic => "--tv-font-bold-italic",
+		}
+	}
+
+	/// The word naming it in automation (`font-family bold "…"`, the
+	/// state's `faces`).
+	pub const fn word(self) -> &'static str {
+		match self {
+			Self::Regular => "regular",
+			Self::Bold => "bold",
+			Self::Italic => "italic",
+			Self::BoldItalic => "bold-italic",
+		}
+	}
+
+	/// The style its word names.
+	pub fn from_word(word: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|s| s.word() == word)
+	}
+
+	/// Its setting: the families as typed.
+	pub fn typed(self, s: &Settings) -> &str {
+		match self {
+			Self::Regular => &s.font_family,
+			Self::Bold => &s.font_family_bold,
+			Self::Italic => &s.font_family_italic,
+			Self::BoldItalic => &s.font_family_bold_italic,
+		}
+	}
+
+	/// Its setting, to change.
+	pub const fn typed_mut(self, s: &mut Settings) -> &mut String {
+		match self {
+			Self::Regular => &mut s.font_family,
+			Self::Bold => &mut s.font_family_bold,
+			Self::Italic => &mut s.font_family_italic,
+			Self::BoldItalic => &mut s.font_family_bold_italic,
+		}
+	}
+
+	/// The CSS weight and italic its faces are matched at, over the
+	/// regular weight 400 (the grid draws bold 300 heavier, at least 700).
+	const fn matched(self) -> (f32, bool) {
+		match self {
+			Self::Regular => (400.0, false),
+			Self::Bold => (700.0, false),
+			Self::Italic => (400.0, true),
+			Self::BoldItalic => (700.0, true),
+		}
+	}
 }
 
 /// What the grid's families resolve to among the fonts there are.
@@ -224,22 +315,35 @@ impl Face {
 	/// `fonts`, as the grid's text resolves its family list.
 	pub fn resolve(fonts: &mut FontSystem, typed: &str) -> Self {
 		let _span = tracing::debug_span!("grid_font_resolve").entered();
-		let mut resolve = |list: &str| {
-			let families: Vec<Family> = families(list)
-				.map(|(name, generic)| Family::Named(generic.unwrap_or(name).to_owned()))
-				.collect();
-			if families.is_empty() {
-				return None;
-			}
-			fonts.resolved_family(&TextStyle { families, ..TextStyle::default() })
-		};
-		Self { chosen: resolve(typed), fallback: resolve(FONT_FAMILY) }
+		let style = FontStyle::Regular;
+		Self { chosen: resolve(fonts, typed, style), fallback: resolve(fonts, FONT_FAMILY, style) }
+	}
+
+	/// Resolves `typed`, the families of `style`'s own setting, in `fonts`
+	/// at that style's weight and slant; without one installed the style
+	/// draws in the grid's regular face, `grid` ([`Face::resolve`]).
+	pub fn styled(fonts: &mut FontSystem, style: FontStyle, typed: &str, grid: &Self) -> Self {
+		let _span = tracing::debug_span!("grid_font_resolve", style = style.word()).entered();
+		Self { chosen: resolve(fonts, typed, style), fallback: grid.used().map(str::to_owned) }
 	}
 
 	/// The family the grid draws in.
 	pub fn used(&self) -> Option<&str> {
 		self.chosen.as_deref().or(self.fallback.as_deref())
 	}
+}
+
+/// The family the first family `list` names that is installed resolves to
+/// in `fonts`, matched in `style`; `None` when none is.
+fn resolve(fonts: &mut FontSystem, list: &str, style: FontStyle) -> Option<String> {
+	let families: Vec<Family> = families(list)
+		.map(|(name, generic)| Family::Named(generic.unwrap_or(name).to_owned()))
+		.collect();
+	if families.is_empty() {
+		return None;
+	}
+	let (weight, italic) = style.matched();
+	fonts.resolved_family(&TextStyle { families, weight, italic, ..TextStyle::default() })
 }
 
 /// Grid drawing and key options.
@@ -353,6 +457,10 @@ mod tests {
 		);
 		// What would end the CSS string goes.
 		assert_eq!(css("Fira\"Code\\"), format!("\"FiraCode\", {FONT_FAMILY}"));
+		// A bold or italic font's families alone: the grid falls back to
+		// its own after them.
+		assert_eq!(quoted_families(" , "), "");
+		assert_eq!(quoted_families("Iosevka Bold, ui-monospace"), "\"Iosevka Bold\", ui-monospace");
 	}
 
 	#[test]

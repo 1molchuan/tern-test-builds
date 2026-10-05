@@ -602,6 +602,17 @@ impl FontSystem {
 			.map(|name| name.to_string())
 	}
 
+	/// Whether the first resolvable family of `style` has no face in its
+	/// style, so its italic would be synthesized (the upright face
+	/// slanted); `None` when no family resolves.
+	pub fn synthetic_italic(&mut self, style: &TextStyle) -> Option<bool> {
+		style
+			.families
+			.iter()
+			.find_map(|family| self.resolve(family, style.weight, style.italic))
+			.map(|(_, synthetic)| synthetic)
+	}
+
 	/// Metrics of font instance `font` at `size` CSS px.
 	pub(crate) fn font_metrics(&mut self, font: u32, size: f32) -> FontMetrics {
 		let key = (font, size.to_bits());

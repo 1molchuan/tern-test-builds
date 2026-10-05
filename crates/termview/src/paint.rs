@@ -12,6 +12,9 @@
 //! metrics change; the theme's colors are synced from the element's custom
 //! properties on each paint ([`Inks::sync`], re-parsing only what changed)
 //! so theme switches need no redraw from the grid.
+//! Bold, italic and bold-italic runs shape with the families the host names
+//! in `--tv-font-bold`, `--tv-font-italic` and `--tv-font-bold-italic`
+//! ([`Faces`]), else with the grid's own family; a change drops the shaping.
 //! With `--tv-contrast` set, text colors too faint for their cell's
 //! background are corrected ([`crate::contrast`], cached per pair); with
 //! `--tv-sel-a`/`--tv-sel-b` the selection takes the wash's color at its
@@ -24,11 +27,14 @@ use std::{
 
 use stencil_term::{Attrs, PLACEHOLDER_CHAR, Palette, Run, Underline};
 use stencil_ui::{
-	PaintCx, Painter,
+	ComputedStyle, PaintCx, Painter,
 	color::{Rgb8, Rgba},
 	gfx,
-	style::{font_smoothing, text_snap, text_style},
-	text::{self, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, WhiteSpace},
+	style::{font_families, font_smoothing, text_snap, text_style},
+	text::{
+		self, FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextStyle,
+		WhiteSpace,
+	},
 };
 
 use crate::{
@@ -67,6 +73,8 @@ pub struct Frame {
 	pub corrector:   Corrector,
 	/// The theme's colors as last painted.
 	inks:            Inks,
+	/// The bold, italic and bold-italic families as last painted.
+	faces:           Faces,
 	/// Buffers a paint fills, kept so steady paints allocate nothing.
 	scratch:         Scratch,
 	/// The emphasized search hit on screen: (row, column, columns).
@@ -77,6 +85,82 @@ pub struct Frame {
 	/// row ([`crate::compose`]): the cells it covers are cleared to the
 	/// background first, the rest of the row showing around it.
 	pub composed:    Option<usize>,
+}
+
+/// The custom properties naming the families bold, italic and bold-italic
+/// runs shape with (CSS family lists), in [`Faces`] slot order.
+const FACE_VARS: [&str; 3] = ["--tv-font-bold", "--tv-font-italic", "--tv-font-bold-italic"];
+
+/// The families bold, italic and bold-italic runs shape with, read from
+/// the grid element's [`FACE_VARS`] at paint time.
+///
+/// A style whose property is unset or empty draws in the grid's own family
+/// (`--tv-font`): bold at weight 700, italic in the family's italic
+/// face, slanted when it has none, as before any were named. A style's own
+/// families go first with the grid's after them as the fallback, matched at
+/// the same weight and style; the text stack picks the nearest face a
+/// family has and never synthesizes bold, so a family whose one face is
+/// SemiBold or Bold draws that face as it is, never heavier. An italic
+/// family without an italic face draws its upright one as it is, not
+/// slanted: the face named is the one the text gets.
+#[derive(Default)]
+struct Faces {
+	/// Each property's text as last read (`None`: unset or empty).
+	read:     [Option<String>; 3],
+	/// The families parsed from it (empty: none named).
+	families: [Vec<text::Family>; 3],
+}
+
+impl Faces {
+	/// Brings the families up to date with the properties `style` inherits;
+	/// true when one changed, so shaped rows are stale.
+	fn sync(&mut self, style: &ComputedStyle) -> bool {
+		let mut changed = false;
+		for ((read, families), name) in self.read.iter_mut().zip(&mut self.families).zip(FACE_VARS) {
+			let now = style.var(name).map(str::trim).filter(|v| !v.is_empty());
+			if read.as_deref() == now {
+				continue;
+			}
+			*read = now.map(str::to_owned);
+			*families = now.map(font_families).unwrap_or_default();
+			changed = true;
+		}
+		changed
+	}
+
+	/// The families named for runs with `attrs` (bold, italic or both),
+	/// `None` when the style has none of its own.
+	fn named(&self, attrs: Attrs) -> Option<&[text::Family]> {
+		let slot = match (attrs.contains(Attrs::BOLD), attrs.contains(Attrs::ITALIC)) {
+			(false, false) => return None,
+			(true, false) => 0,
+			(false, true) => 1,
+			(true, true) => 2,
+		};
+		Some(&self.families[slot])
+			.filter(|f| !f.is_empty())
+			.map(Vec::as_slice)
+	}
+
+	/// The text style runs with `attrs` shape in over the grid's `base`.
+	fn style(&self, base: &TextStyle, attrs: Attrs, fonts: &mut FontSystem) -> TextStyle {
+		let mut style = base.clone();
+		if attrs.contains(Attrs::BOLD) {
+			style.weight = 700.0;
+		}
+		style.italic = attrs.contains(Attrs::ITALIC);
+		let Some(named) = self.named(attrs) else {
+			return style;
+		};
+		style.families = named.to_vec();
+		if style.italic && fonts.synthetic_italic(&style) == Some(true) {
+			style.italic = false;
+		}
+		style
+			.families
+			.extend(base.families.iter().filter(|f| !named.contains(f)).cloned());
+		style
+	}
 }
 
 /// Per-paint buffers of a [`Frame`], kept across paints for their storage.
@@ -210,6 +294,11 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		return;
 	};
 	frame.inks.sync(cx.style);
+	if frame.faces.sync(cx.style) {
+		for row in &mut frame.rows {
+			row.shaped = None;
+		}
+	}
 	let style = cx.style;
 	// The cell font's text style, built only when a row is shaped or a run
 	// underlined.
@@ -246,6 +335,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		blink_off,
 		corrector,
 		inks,
+		faces,
 		scratch: Scratch { looks, glyphs, starts, shifts },
 		hit,
 		pictures,
@@ -314,11 +404,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				.iter()
 				.zip(&*looks)
 				.map(|(run, look)| {
-					let mut style = base().clone();
-					if look.attrs.contains(Attrs::BOLD) {
-						style.weight = 700.0;
-					}
-					style.italic = look.attrs.contains(Attrs::ITALIC);
+					let style = faces.style(base(), look.attrs, cx.fonts);
 					let item = InlineItem::Text { text: run.text.clone(), style, span: 0 };
 					text::layout(cx.fonts, &[item], None, &para)
 				})
@@ -418,9 +504,11 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			if look.underline == Underline::None && !strike {
 				continue;
 			}
-			let mut style = base().clone();
-			if look.attrs.contains(Attrs::BOLD) {
-				style.weight = 700.0;
+			// The face the glyphs use; a style without families of its own
+			// keeps the upright face's metrics.
+			let mut style = faces.style(base(), look.attrs, cx.fonts);
+			if faces.named(look.attrs).is_none() {
+				style.italic = false;
 			}
 			let metrics = cx.fonts.metrics(&style);
 			let t = snap(metrics.underline_thickness.max(1.0 / scale)).max(1.0 / scale);
@@ -747,6 +835,64 @@ mod tests {
 		assert!(frame.align(7, 2));
 		assert_eq!(frame.rows[0].runs.as_deref().map(|r| r[0].text.as_str()), Some("2"));
 		assert_eq!(frame.rows[1].runs.as_deref().map(|r| r[0].text.as_str()), Some("-1"));
+	}
+
+	/// A font system with the repository's Berkeley Mono (Regular and
+	/// Medium) and Excalifont (one upright face).
+	fn fonts() -> FontSystem {
+		let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts"));
+		let mut fonts = FontSystem::new();
+		for (family, file, weight) in [
+			("Berkeley Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0)),
+			("Berkeley Mono", "BerkeleyMonoNerdFont-Medium.ttf", (500.0, 600.0)),
+			("Excalifont", "Excalifont-Regular.ttf", (400.0, 400.0)),
+		] {
+			fonts
+				.add_face(family, &dir.join(file), weight, false)
+				.unwrap();
+		}
+		fonts
+	}
+
+	#[test]
+	fn named_families_shape_their_styles_in_their_own_faces() {
+		let mut fonts = fonts();
+		let base = TextStyle { families: font_families("\"Berkeley Mono\""), ..TextStyle::default() };
+		let mut bold_italic = Attrs::BOLD;
+		bold_italic.insert(Attrs::ITALIC);
+		let look = |faces: &Faces, fonts: &mut FontSystem, attrs: Attrs| {
+			let style = faces.style(&base, attrs, fonts);
+			(fonts.resolved_family(&style), style.weight, style.italic)
+		};
+		let grid = fonts.resolved_family(&base);
+		// Nothing named: the grid's family, bold heavier, italic slanted.
+		let mut faces = Faces::default();
+		assert_eq!(look(&faces, &mut fonts, Attrs::BOLD), (grid.clone(), 700.0, false));
+		assert_eq!(look(&faces, &mut fonts, Attrs::ITALIC), (grid.clone(), 400.0, true));
+		assert_eq!(faces.style(&base, Attrs::BOLD, &mut fonts).families, base.families);
+		// Bold and italic named: their runs shape in that family first, the
+		// grid's after it as the fallback.
+		faces.families[0] = font_families("Excalifont");
+		faces.families[1] = font_families("'Excalifont', monospace");
+		let bold = faces.style(&base, Attrs::BOLD, &mut fonts);
+		assert_eq!(fonts.resolved_family(&bold).as_deref(), Some("Excalifont"));
+		assert_eq!(bold.families.last(), base.families.last());
+		assert_eq!(bold.weight, 700.0);
+		// Excalifont has no italic face: its upright one, not slanted.
+		assert_eq!(
+			look(&faces, &mut fonts, Attrs::ITALIC),
+			(Some("Excalifont".to_owned()), 400.0, false)
+		);
+		// Bold italic not named: the grid's family, as before.
+		assert_eq!(look(&faces, &mut fonts, bold_italic), (grid, 700.0, true));
+		assert!(faces.named(bold_italic).is_none());
+		// A named family that isn't installed leaves the grid's to draw.
+		faces.families[0] = font_families("\"No Such Mono\"");
+		let bold = faces.style(&base, Attrs::BOLD, &mut fonts);
+		assert_eq!(
+			fonts.resolved_family(&bold),
+			fonts.resolved_family(&TextStyle { weight: 700.0, ..base.clone() })
+		);
 	}
 
 	#[test]
