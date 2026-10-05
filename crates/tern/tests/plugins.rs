@@ -33,6 +33,7 @@ const SURFACES: SurfaceEnv = SurfaceEnv {
 	enabled:       true,
 	dark:          true,
 	reduce_motion: false,
+	hour12:        false,
 	lenses:        true,
 	complete:      false,
 };

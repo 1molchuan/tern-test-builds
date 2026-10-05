@@ -179,7 +179,7 @@ pub enum Request {
 	},
 	/// What the daemon's screens tell programs in the surface `hello`
 	/// (the daemon's screen answers it): the "Native program surfaces"
-	/// setting and the window's appearance.
+	/// setting, the window's appearance and its system's clock.
 	Surfaces {
 		/// Answer `hello` and model surfaces.
 		enabled:       bool,
@@ -192,6 +192,8 @@ pub enum Request {
 		/// The window shows native completion: shells start with
 		/// `TERN_COMPLETE=1`.
 		complete:      bool,
+		/// The window's system reads a 12-hour clock.
+		hour12:        bool,
 	},
 	/// Keep pane `pane` after its program exits (its screen and exit status
 	/// stay until it is killed), or let it go as usual.
@@ -1497,15 +1499,15 @@ impl TryFrom<pb::Theme> for Theme {
 
 impl From<SurfaceEnv> for pb::SurfaceEnv {
 	fn from(env: SurfaceEnv) -> Self {
-		let SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = env;
-		Self { enabled, dark, reduce_motion, lenses, complete }
+		let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete } = env;
+		Self { enabled, dark, reduce_motion, lenses, complete, hour12 }
 	}
 }
 
 impl From<pb::SurfaceEnv> for SurfaceEnv {
 	fn from(pb: pb::SurfaceEnv) -> Self {
-		let pb::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = pb;
-		Self { enabled, dark, reduce_motion, lenses, complete }
+		let pb::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete, hour12 } = pb;
+		Self { enabled, dark, reduce_motion, hour12, lenses, complete }
 	}
 }
 
@@ -1806,8 +1808,15 @@ impl From<&Request> for pb::Request {
 			},
 			&Request::CancelList { id } => Kind::CancelList(request::CancelList { id }),
 			&Request::Whoami { pane } => Kind::Whoami(request::Whoami { pane }),
-			&Request::Surfaces { enabled, dark, reduce_motion, lenses, complete } => {
-				Kind::Surfaces(pb::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete })
+			&Request::Surfaces { enabled, dark, reduce_motion, lenses, complete, hour12 } => {
+				Kind::Surfaces(pb::SurfaceEnv {
+					enabled,
+					dark,
+					reduce_motion,
+					lenses,
+					complete,
+					hour12,
+				})
 			},
 			&Request::SetKeepOpen { pane, on } => Kind::SetKeepOpen(request::SetKeepOpen { pane, on }),
 			&Request::Inspect { id } => Kind::Inspect(request::Inspect { id }),
@@ -1937,8 +1946,8 @@ impl TryFrom<pb::Request> for Request {
 			Kind::CancelList(m) => Self::CancelList { id: m.id },
 			Kind::Whoami(m) => Self::Whoami { pane: m.pane },
 			Kind::Surfaces(m) => {
-				let SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = m.into();
-				Self::Surfaces { enabled, dark, reduce_motion, lenses, complete }
+				let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete } = m.into();
+				Self::Surfaces { enabled, dark, reduce_motion, lenses, complete, hour12 }
 			},
 			Kind::SetKeepOpen(m) => Self::SetKeepOpen { pane: m.pane, on: m.on },
 			Kind::Inspect(m) => Self::Inspect { id: m.id },
@@ -2480,6 +2489,7 @@ mod tests {
 				reduce_motion: true,
 				lenses:        false,
 				complete:      true,
+				hour12:        false,
 			},
 			Request::Surfaces {
 				enabled:       false,
@@ -2487,6 +2497,7 @@ mod tests {
 				reduce_motion: false,
 				lenses:        true,
 				complete:      false,
+				hour12:        true,
 			},
 			Request::SetKeepOpen { pane: 7, on: true },
 			Request::SetKeepOpen { pane: 7, on: false },

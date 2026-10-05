@@ -85,12 +85,13 @@ use crate::{
 
 /// What panes learn before a window says ([`Request::Surfaces`]):
 /// `settings`' native surfaces, command lenses and native completion, in
-/// the dark.
+/// the dark, on a 24-hour clock.
 const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 	SurfaceEnv {
 		enabled:       settings.native_surfaces,
 		dark:          true,
 		reduce_motion: false,
+		hour12:        false,
 		lenses:        settings.command_lenses,
 		complete:      settings.native_completion,
 	}
@@ -1113,16 +1114,16 @@ impl Daemon {
 				.then(|| state::typed_resume(&pane.program, &pane.args, file))
 				.flatten();
 			let spawn = Spawn {
-				pane:      pane.pane,
-				cwd:       pane.cwd,
-				program:   pane.program,
+				pane: pane.pane,
+				cwd: pane.cwd,
+				program: pane.program,
 				args,
-				cols:      pane.cols,
-				rows:      pane.rows,
-				theme:     None,
+				cols: pane.cols,
+				rows: pane.rows,
+				theme: None,
 				keep_open: pane.keep_open,
-				prompt:    pane.prompt,
-				plugin:    None,
+				prompt: pane.prompt,
+				plugin: None,
 			};
 			if let Err(error) = self.start(&spawn, pane.identity, window) {
 				tracing::warn!(id = spawn.pane, error = %error, "cannot restore daemon pane");
@@ -1428,8 +1429,8 @@ impl Daemon {
 					pane.term.screen_mut().set_scrollback_lines(self.scrollback);
 				}
 			},
-			Request::Surfaces { enabled, dark, reduce_motion, lenses, complete } => {
-				let surfaces = SurfaceEnv { enabled, dark, reduce_motion, lenses, complete };
+			Request::Surfaces { enabled, dark, reduce_motion, lenses, complete, hour12 } => {
+				let surfaces = SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete };
 				self.dirty |= !self.told || surfaces != self.surfaces;
 				self.surfaces = surfaces;
 				self.told = true;

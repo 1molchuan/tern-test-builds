@@ -256,6 +256,7 @@ impl<'a> Reader<'a> {
 			enabled:       bits & 1 != 0,
 			dark:          bits & 2 != 0,
 			reduce_motion: bits & 4 != 0,
+			hour12:        false,
 			lenses:        bits & 8 != 0,
 			complete:      bits & 16 != 0,
 		})

@@ -261,7 +261,7 @@ pub use instance::single_instance;
 pub use ios::{Host, Proxy, RowKey};
 #[cfg(target_os = "linux")]
 pub use linux::{GpuDisplay, GpuSurface, Host, Proxy, Window, gpu_display};
-pub use locale::{NumberFormat, number_format};
+pub use locale::{NumberFormat, hour12, number_format};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};
 pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind, Tray};

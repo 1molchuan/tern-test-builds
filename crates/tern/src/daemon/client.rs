@@ -1361,10 +1361,15 @@ impl Client {
 	/// [`Client::take_terminal`]) follow the same settings.
 	pub fn surfaces(&self, env: stencil_term::SurfaceEnv) {
 		*self.shared.surfaces.lock() = env;
-		let stencil_term::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = env;
-		self
-			.shared
-			.send(&Request::Surfaces { enabled, dark, reduce_motion, lenses, complete });
+		let stencil_term::SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete } = env;
+		self.shared.send(&Request::Surfaces {
+			enabled,
+			dark,
+			reduce_motion,
+			lenses,
+			complete,
+			hour12,
+		});
 	}
 
 	/// Has every pane of the daemon keep at most `lines` lines of

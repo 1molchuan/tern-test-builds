@@ -610,7 +610,8 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	};
 	let mut s = Screen::with_config(120, 40, config);
 	s.set_cell_size(crate::CellSize { width: 8, height: 17 });
-	s.set_surface_env(SurfaceEnv { enabled: true, dark: true, ..SurfaceEnv::default() });
+	let env = SurfaceEnv { enabled: true, dark: true, hour12: true, ..SurfaceEnv::default() };
+	s.set_surface_env(env);
 	s.feed(&msg("q", &json!({"q": "hello", "v": [2], "app": "omp"})));
 	assert!(s.take_replies().is_empty(), "no common version");
 	s.feed(&hello);
@@ -624,6 +625,7 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	assert_eq!(reply["cell"], json!({"w": 8, "h": 17}));
 	assert_eq!(reply["dark"], true);
 	assert_eq!(reply["reduceMotion"], false);
+	assert_eq!(reply["hour12"], true);
 	assert_eq!(reply["apc"], 65_536);
 	assert_eq!(reply["credits"], 2);
 	assert_eq!(

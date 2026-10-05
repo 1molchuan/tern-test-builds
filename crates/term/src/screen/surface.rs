@@ -416,6 +416,7 @@ impl Screen {
 					"cell": {"w": self.cell_px.width, "h": self.cell_px.height},
 					"dark": self.surfaces.env.dark,
 					"reduceMotion": self.surfaces.env.reduce_motion,
+					"hour12": self.surfaces.env.hour12,
 				});
 				self.surface_reply("r", &reply);
 			},

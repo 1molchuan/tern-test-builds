@@ -426,6 +426,9 @@ pub struct SurfaceEnv {
 	pub dark:          bool,
 	/// Reduce Motion is on.
 	pub reduce_motion: bool,
+	/// The user's clock is 12-hour (the window's system's; `false`:
+	/// 24-hour), for the times programs write.
+	pub hour12:        bool,
 	/// Divert recognized shell commands' output into lens blocks (with
 	/// `Config::lenses` installed).
 	pub lenses:        bool,

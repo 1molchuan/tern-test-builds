@@ -103,6 +103,9 @@ message SurfaceEnv {
   // The window shows native completion: shells start with
   // `TERN_COMPLETE=1`.
   bool complete = 5;
+  // The window's system reads a 12-hour clock (`hour12` in the `hello`
+  // reply); unset (an older window): 24-hour.
+  bool hour12 = 6;
 }
 
 // A plugin block type a pane runs in place of a program (protocol 14).

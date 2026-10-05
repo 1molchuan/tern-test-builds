@@ -958,6 +958,9 @@ impl Session {
 				enabled:       native_surfaces,
 				dark:          true,
 				reduce_motion: false,
+				// The system's clock, read once; headless runs keep 24-hour so
+				// they stay deterministic.
+				hour12:        !ephemeral && stencil_platform::hour12().unwrap_or(false),
 				lenses:        command_lenses,
 				complete:      native_completion,
 			},
@@ -2663,6 +2666,7 @@ impl Session {
 			enabled: self.settings.native_surfaces,
 			dark,
 			reduce_motion,
+			hour12: self.surface_env.hour12,
 			lenses: self.settings.command_lenses,
 			complete: self.settings.native_completion,
 		};

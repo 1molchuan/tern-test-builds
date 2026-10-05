@@ -32,6 +32,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - IME composition (Korean, Japanese, Chinese) shows underlined at the caret in omp's composer while you type, instead of only once committed
 - ⌘C and ⌘X work in omp's composer while typing with Korean and other non-Latin input sources (Ctrl+C/X on Windows and Linux too), and ⌘Z undoes there as ⌃Z already did
 - End, ⇧End and ⌘→ in omp's composer reach the end of a line that holds an image or file chip
+- omp's message times follow your system's 12- or 24-hour clock (with an omp that reads it)
 - Elastic overscroll on macOS trackpads springs back when your fingers lift instead of being pulled again by the momentum that follows
 - The side tab list no longer heads your sessions with this machine's name while they all run here, even when a saved remote host is connecting or failed
 - One mouse wheel notch scrolls a browser block a few lines, not a page or more, on Linux systems without WPE WebKit
