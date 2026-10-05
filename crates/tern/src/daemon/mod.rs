@@ -26,12 +26,21 @@
 //! process's other windows are numbered from 2), and each key has a
 //! structure and panes of its own: a pane belongs to the key of the client
 //! that started it (else of the structure naming it), and its screens,
-//! output and exits reach only that key's windows. Two windows of one key
-//! (two processes, a browser tab) mirror each other as before. The first
-//! window's welcome lists the keys whose structures no window shows
-//! (`"windows"` in its structure) for it to open again at launch; a key
-//! whose structure lost its last pane is forgotten. Panes learn their key
-//! (`TERN_WINDOW_KEY`), so scripts run in them work on their window.
+//! output and exits reach only that key's windows. A window opening afresh
+//! (a launch, New Window: the hello's `fresh`) gets sessions of its own:
+//! when another window already shows the key it asked for, the daemon gives
+//! it the lowest numbered key no window shows nor structure holds, and its
+//! welcome names the key. So a second Tern started from a shell opens a
+//! window of its own, as New Window does. Windows reconnecting, browser
+//! tabs and other machines keep the key they ask for, and two windows of
+//! one key mirror each other. The first window's welcome lists the keys
+//! whose structures no window shows (`"windows"` in its structure) for it
+//! to open again at launch; a key whose structure lost its last pane is
+//! forgotten, as is one whose window closed for good
+//! ([`Request::CloseWindow`](wire::Request::CloseWindow): a window closed
+//! while the app keeps others open, unless another window mirrors it),
+//! whose programs end. Quitting keeps every window's. Panes learn their
+//! key (`TERN_WINDOW_KEY`), so scripts run in them work on their window.
 //!
 //! # Crash recovery
 //!
@@ -90,7 +99,8 @@
 //!
 //! Windows send input ([`Request::Input`](wire::Request::Input)), start and
 //! end programs (`Spawn`, `Kill`: closing a tab or session kills its
-//! programs; closing a window only disconnects), clear a pane (`Clear`: the
+//! programs; closing a window while others stay open kills its key's,
+//! `CloseWindow`; quitting only disconnects), clear a pane (`Clear`: the
 //! daemon's screen and every window's, through the pane's output), publish
 //! the structure (`Layout`, relayed to the other windows of its key so they
 //! stay live) and the theme.

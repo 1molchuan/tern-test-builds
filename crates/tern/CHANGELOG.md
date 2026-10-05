@@ -27,6 +27,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - **omp's context line** shows its share and window size faintly at all times; hovering brings them to full ink
+- Closing a window while other Tern windows stay open closes it for good: its programs end and it doesn't come back at the next launch. Quitting, or closing the last window, still keeps every window's sessions for next time
+- Running `tern` from a shell while Tern is open opens a window with sessions of its own, as New Window does, instead of a copy of the first window
 - Remote hosts reached by endpoint ID use your router's port mapping (NAT-PMP, PCP, UPnP) to connect directly, and a custom `--relay` also finds your public address
 - The Files pane shortens long names in the middle so the extension stays in sight (`quarterly-rep… .pdf`)
 - Tab shortcuts in the side tab list and the rail show only when they fit beside the tab's title instead of squeezing it

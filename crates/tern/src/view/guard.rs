@@ -6,9 +6,12 @@
 //! blocks, with a toast. Otherwise
 //! [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
 //! says whether a message box ([`super::ask::close`]) asks first: never,
-//! when a program other than an idle shell would end, or always. Closing the
-//! window only disconnects (its programs keep running in the daemon), so the
-//! lock leaves it alone; the confirmation still applies. SQLite blocks with
+//! when a program other than an idle shell would end, or always. Closing a
+//! window while others stay open ends its programs and it does not come
+//! back ([`super::windows::close`]), so a locked session refuses it too;
+//! closing the last window quits the app, whose programs keep running in
+//! the daemon for the next launch, so the lock leaves it alone. The
+//! confirmation applies either way. SQLite blocks with
 //! unwritten changes (or in-memory data) ask Write / Discard / Cancel before
 //! any of these, the window and quitting included
 //! (`super::sqlite::guard_close`); notebooks with unsaved changes ask Save
@@ -59,18 +62,7 @@ impl Closing {
 /// says.
 pub fn close(app: &mut Tern, target: Target) -> Closing {
 	if let Some(space) = locked(app, target) {
-		let name = app
-			.session
-			.space_of(space)
-			.map(|s| s.name.clone())
-			.unwrap_or_default();
-		stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Info,
-			&format!("“{name}” is locked"),
-			"Unlock the session to close it, its tabs or its blocks.",
-		);
-		app.render();
+		refuse_locked(app, space);
 		return Closing::Refused;
 	}
 	// Databases with unwritten changes (or in-memory data) ask Write /
@@ -103,6 +95,10 @@ pub fn close(app: &mut Tern, target: Target) -> Closing {
 /// The window's close button was pressed: whether to keep it open, asking
 /// first as [`close`] does (the answer closes it on the next sync).
 pub fn window_requested(app: &mut Tern) -> bool {
+	if let Some(space) = locked(app, Target::Window) {
+		refuse_locked(app, space);
+		return true;
+	}
 	// Closing the window closes its database connections.
 	#[cfg(not(target_arch = "wasm32"))]
 	if super::sqlite::guard_close(app, Target::Window) {
@@ -115,10 +111,27 @@ pub fn window_requested(app: &mut Tern) -> bool {
 	}
 	let running = running(app, Target::Window);
 	if !asks(app.session.settings.confirm_close, running.len()) {
+		super::windows::close(app);
 		return false;
 	}
 	super::ask::close(app, Target::Window, &running);
 	true
+}
+
+/// Says that locked session `space` refuses to close.
+fn refuse_locked(app: &mut Tern, space: u64) {
+	let name = app
+		.session
+		.space_of(space)
+		.map(|s| s.name.clone())
+		.unwrap_or_default();
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Info,
+		&format!("“{name}” is locked"),
+		"Unlock the session to close it, its tabs or its blocks.",
+	);
+	app.render();
 }
 
 /// Closes `target` without asking.
@@ -135,7 +148,10 @@ pub fn perform(app: &mut Tern, target: Target) {
 			}
 		},
 		Target::Space(id) => s.close_space(id),
-		Target::Window => app.close_window = true,
+		Target::Window => {
+			super::windows::close(app);
+			app.close_window = true;
+		},
 	}
 	app.render();
 }
@@ -158,20 +174,25 @@ const fn asks(policy: ConfirmClose, running: usize) -> bool {
 	}
 }
 
-/// The locked session `target` belongs to, if it does.
+/// The locked session `target` belongs to, if it does: for the window, a
+/// locked session of its own when closing it ends its sessions
+/// ([`super::windows::close_ends_sessions`]).
 fn locked(app: &Tern, target: Target) -> Option<u64> {
 	let s = &app.session;
 	let space = match target {
 		Target::Pane(id) => s.pane_space(id)?,
 		Target::Tab(id) => s.tabs.iter().find(|t| t.id == id)?.space,
 		Target::Space(id) => id,
+		Target::Window if super::windows::close_ends_sessions(app) => {
+			return s.spaces.iter().map(|sp| sp.id).find(|&id| s.is_locked(id));
+		},
 		Target::Window => return None,
 	};
 	s.is_locked(space).then_some(space)
 }
 
 /// The labels of the busy programs ([`Pane::runs_program`]) closing
-/// `target` would end (for the window: that it would leave running).
+/// `target` would end (for the last window: that it would leave running).
 fn running(app: &Tern, target: Target) -> Vec<String> {
 	let s = &app.session;
 	let blocks: Vec<u64> = match target {

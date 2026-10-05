@@ -144,6 +144,8 @@ impl Daemon {
 		}
 		self.scrollback = usize::try_from(scrollback).unwrap_or(usize::MAX);
 		self.layouts = state.layouts;
+		// The image before saved its state file too.
+		self.stored = true;
 		let mut held: HashMap<u64, HandoffPane> = panes.into_iter().map(|p| (p.pane, p)).collect();
 		// A block goes back to the window key whose structure names it.
 		let owners: HashMap<u64, String> = self

@@ -40,6 +40,8 @@ use web_time::Instant;
 use super::{DEFAULT_SPACE, Toast};
 use super::{PathBuf, Session, Space};
 #[cfg(not(target_arch = "wasm32"))]
+use crate::daemon::client::Update;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::daemon::{
 	client::Welcome,
 	remote::{self, ConnectError, HostSpec},
@@ -48,6 +50,11 @@ use crate::daemon::{
 	client::{Client, LinkState},
 	identity::Identity,
 };
+
+/// The longest wait between two tries to close a window on a remote host
+/// ([`Session::close_remote`]).
+#[cfg(not(target_arch = "wasm32"))]
+const CLOSE_RETRY_MOST: Duration = Duration::from_secs(30);
 
 /// A host's slot in the session (the top byte of its tagged ids).
 pub type HostId = u8;
@@ -838,6 +845,62 @@ impl Session {
 			host_failed(self, id, error.to_string());
 		}
 		self.touch();
+	}
+
+	/// Carries the close of window `key` for good to remote host `spec` on a
+	/// worker that outlives the window: over `client` (the window's link,
+	/// which may be reconnecting), else a link of its own as that window.
+	/// The close is said again, after outages over a link dialled afresh,
+	/// until the daemon answers a question asked after it (answers come in
+	/// order); it is given up only when the host refuses this machine for
+	/// good. One still undelivered when Tern quits is lost: that window's
+	/// sessions keep running there, as after a quit.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn close_remote(spec: HostSpec, key: String, client: Option<Client>) {
+		let spawned = std::thread::Builder::new()
+			.name(String::from("tern-close-window"))
+			.spawn(move || {
+				let _span = tracing::debug_span!("remote_close_window", host = %spec.name()).entered();
+				let mut link = client;
+				let mut wait = Duration::from_secs(1);
+				loop {
+					let client = if let Some(client) = link.take() {
+						client
+					} else {
+						let options = remote::Options { window: key.clone(), ..Default::default() };
+						match remote::connect_with(&spec, &options) {
+							Ok((client, _)) => client,
+							Err(error) if error.fatal() => {
+								tracing::warn!(error = %error, "cannot close a window on its host");
+								return;
+							},
+							Err(error) => {
+								tracing::debug!(error = %error, "window close waits for its host");
+								std::thread::sleep(wait);
+								wait = (wait * 2).min(CLOSE_RETRY_MOST);
+								continue;
+							},
+						}
+					};
+					client.close_window();
+					if client.inspect().is_ok() {
+						tracing::info!("window closed on its host");
+						client.detach();
+						return;
+					}
+					// A link the host refused for good is dialled afresh;
+					// another waits out its outage.
+					let lost = client.updates().iter().any(|u| matches!(u, Update::Lost));
+					if !lost {
+						link = Some(client);
+					}
+					std::thread::sleep(wait);
+					wait = (wait * 2).min(CLOSE_RETRY_MOST);
+				}
+			});
+		if let Err(error) = spawned {
+			tracing::error!(error = %error, "cannot start closing a window on its host");
+		}
 	}
 
 	/// Disconnects from remote host `id` and forgets it: its sessions leave

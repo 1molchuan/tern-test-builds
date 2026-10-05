@@ -159,6 +159,11 @@ message Request {
     // The window whose structure and panes it shows or scripts (empty:
     // the first window).
     string window = 4;
+    // A window opening afresh (a launch, New Window), not reconnecting:
+    // when another window already shows `window` (or, for a numbered key,
+    // its structure waits to reopen) it gets a key of its own, which the
+    // welcome names (level 16).
+    bool fresh = 5;
   }
   // Input for a pane's program.
   message Input {
@@ -191,6 +196,10 @@ message Request {
   }
   // The window gained focus: sizes follow it from now on.
   message Focus {}
+  // The window closes for good, not as the app quits (level 16): unless
+  // another window shows its key, the key's programs end and its structure
+  // goes, so no launch reopens it.
+  message CloseWindow {}
   // How much of a directory a listing wants.
   enum Depth {
     DEPTH_UNSPECIFIED = 0;
@@ -467,6 +476,8 @@ message Request {
     Opens opens = 38;
     // Level 15.
     Put put = 39;
+    // Level 16.
+    CloseWindow close_window = 40;
   }
   reserved 23, 29;
 }
@@ -601,6 +612,9 @@ message Reply {
     uint32 version = 7;
     // The plugin catalog (JSON); unset from a daemon before level 14.
     optional string plugins = 8;
+    // The window key the window attached as (`Hello.fresh` may give another
+    // than it asked for); unset from a daemon before level 16.
+    optional string window = 9;
   }
   // A pane's screen for a fresh `cols`×`rows` screen.
   message Snapshot {

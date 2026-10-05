@@ -226,7 +226,9 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 		[one] => format!("Close this {what}? “{one}” is running."),
 		many => format!("Close this {what}? {} programs are running.", many.len()),
 	};
-	let detail = if target == guard::Target::Window {
+	// Closing the last window quits the app, which keeps its programs; any
+	// other window ends them ([`super::windows::close`]).
+	let detail = if target == guard::Target::Window && !super::windows::close_ends_sessions(app) {
 		"Its programs keep running in the background; reopening Tern brings them back."
 	} else if running.is_empty() {
 		"Its shells end."

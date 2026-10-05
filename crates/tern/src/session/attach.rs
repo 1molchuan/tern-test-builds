@@ -48,14 +48,14 @@ use super::{
 // A browser tab redials the address it came from (it cannot start a daemon).
 #[cfg(target_arch = "wasm32")]
 use crate::daemon::websocket::redial;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::daemon::{
+	client::{Attach, ConnectError, Restart},
+	wire,
+};
 use crate::daemon::{
 	client::{Client, EventFeed, Update, Welcome},
 	wire::{ClientInfo, Event, Events},
-};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::daemon::{
-	client::{ConnectError, Restart},
-	wire,
 };
 
 /// The smallest content size (points) the structure keeps for the window to
@@ -92,6 +92,9 @@ pub(super) struct Attached {
 	/// for that no window shows, for the view to open (the first window,
 	/// as it attaches at launch).
 	reopen:   Vec<String>,
+	/// The window closed for good ([`Session::close_window`]): it publishes
+	/// nothing more.
+	closed:   bool,
 }
 
 /// Who else is attached to one host's daemon.
@@ -112,8 +115,11 @@ struct Presence {
 }
 
 /// What a daemon keeps for the next window, in its own ids (scripts edit
-/// it too: [`crate::daemon::script`]).
+/// it too: [`crate::daemon::script`]). What it lacks reads as empty: the
+/// first window's welcome may carry only `windows` (it was closed for good
+/// while others stayed open).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Structure {
 	/// Sessions in switcher order.
 	pub(crate) spaces: Vec<SavedSpace>,
@@ -273,7 +279,9 @@ impl Session {
 	pub fn attach_daemon(&mut self) {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
 		self.restore.get_or_insert_with(Restore::default);
-		match Client::connect_running(&self.window_key) {
+		// A launch while another window shows this key opens a window of
+		// its own, as New Window does.
+		match Client::connect_running(&self.window_key, Attach::Fresh) {
 			Ok((client, welcome)) => self.attach(client, welcome),
 			// An older daemon that hung up is offered for replacement, given
 			// a process to replace.
@@ -295,18 +303,19 @@ impl Session {
 		stencil_window::perf::launch_mark("daemon");
 	}
 
-	/// Attaches a window that opens beside the first (New Window, or one
-	/// whose sessions the daemon kept) to this machine's running daemon.
-	/// Unlike [`Session::attach_daemon`] it never starts, replaces or does
-	/// without one: the first window settled that, and this one opens only
-	/// attached.
+	/// Attaches a window that opens beside the first (New Window,
+	/// [`Attach::Fresh`]: the daemon may give it another key no window
+	/// takes; or one whose sessions the daemon kept, [`Attach::Restore`])
+	/// to this machine's running daemon. Unlike [`Session::attach_daemon`]
+	/// it never starts, replaces or does without one: the first window
+	/// settled that, and this one opens only attached.
 	///
 	/// # Errors
 	/// As [`Client::connect_running`].
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn join_daemon(&mut self) -> Result<(), ConnectError> {
+	pub fn join_daemon(&mut self, attach: Attach) -> Result<(), ConnectError> {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
-		let (client, welcome) = Client::connect_running(&self.window_key)?;
+		let (client, welcome) = Client::connect_running(&self.window_key, attach)?;
 		self.restore.get_or_insert_with(Restore::default);
 		self.attach(client, welcome);
 		Ok(())
@@ -389,7 +398,7 @@ impl Session {
 			return;
 		}
 		let window = self.window_key.as_str();
-		let attached = match Client::connect_running(window) {
+		let attached = match Client::connect_running(window, Attach::Fresh) {
 			Ok(attached) => Ok(attached),
 			Err(ConnectError::Stale(stale)) => Client::replace_local(&stale, window),
 			Err(ConnectError::Failed(_)) => {
@@ -528,6 +537,13 @@ impl Session {
 			self.daemon_build = welcome.build;
 			self.daemon_version = welcome.version;
 		}
+		// The key this machine's daemon took the window for: a fresh window
+		// whose key another window shows gets one of its own.
+		if host == LOCAL
+			&& let Some(key) = welcome.window
+		{
+			self.window_key = key;
+		}
 		let reattach = rejoin || self.host(host).is_some_and(|h| h.client.is_some());
 		let Some(h) = self.host_mut(host) else {
 			client.detach();
@@ -547,17 +563,22 @@ impl Session {
 		} else {
 			tracing::info!(host, "daemon attached");
 		}
-		let saved = welcome
-			.layout
-			.as_deref()
-			.and_then(|json| {
-				serde_json::from_str::<Structure>(json)
-					.inspect_err(|error| {
-						tracing::warn!(host, error = %error, "cannot restore daemon layout");
-					})
-					.ok()
-			})
-			.filter(|s| !s.spaces.is_empty());
+		let mut saved = welcome.layout.as_deref().and_then(|json| {
+			serde_json::from_str::<Structure>(json)
+				.inspect_err(|error| {
+					tracing::warn!(host, error = %error, "cannot restore daemon layout");
+				})
+				.ok()
+		});
+		// The other windows to open again come with the first window's
+		// structure, or alone when it kept none.
+		if host == LOCAL
+			&& !rejoin
+			&& let Some(structure) = &mut saved
+		{
+			self.attached.reopen = std::mem::take(&mut structure.windows);
+		}
+		let saved = saved.filter(|s| !s.spaces.is_empty());
 		let mode = match show {
 			_ if rejoin => Adopt::Update,
 			_ if host == LOCAL => Adopt::Show(Show::Saved),
@@ -578,7 +599,6 @@ impl Session {
 							.map(|_| Restore { shown: structure.shown.take() });
 					}
 					self.attached.open_at = structure.window;
-					self.attached.reopen = std::mem::take(&mut structure.windows);
 				}
 				self.adopt(host, structure, mode);
 				if let Some(h) = self.host_mut(host) {
@@ -663,6 +683,28 @@ impl Session {
 	/// launch: once, for the view to open each.
 	pub fn take_reopen(&mut self) -> Vec<String> {
 		std::mem::take(&mut self.attached.reopen)
+	}
+
+	/// Closes this window for good, not as the app quits: each host's
+	/// daemon ends its sessions there (unless another window mirrors them)
+	/// and forgets them, so no launch reopens them. This machine's daemon
+	/// hears it before the window's connection ends; a remote host, which
+	/// may be out of reach now, through a worker that outlives the window
+	/// ([`Session::close_remote`]). The window publishes nothing more.
+	pub fn close_window(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		let key = self.window_key.clone();
+		for host in &mut self.hosts {
+			#[cfg(not(target_arch = "wasm32"))]
+			if let Some(spec) = host.spec.clone() {
+				Self::close_remote(spec, key.clone(), host.client.take());
+				continue;
+			}
+			if let Some(client) = &host.client {
+				client.close_window();
+			}
+		}
+		self.attached.closed = true;
 	}
 
 	/// Whether this machine's programs run in its daemon.
@@ -784,6 +826,9 @@ impl Session {
 	/// time.
 	pub fn publish(&mut self) {
 		let _span = tracing::trace_span!("session_publish").entered();
+		if self.attached.closed {
+			return;
+		}
 		let ids: Vec<HostId> = self
 			.hosts
 			.iter()
@@ -1454,7 +1499,7 @@ fn redial(wake: Option<Wake>, window: String) -> Receiver<(Client, Welcome)> {
 			loop {
 				thread::sleep(delay);
 				let span = tracing::debug_span!("daemon_redial_handshake").entered();
-				let result = Client::connect_running(&window);
+				let result = Client::connect_running(&window, Attach::Restore);
 				drop(span);
 				match result {
 					Ok(attached) => {

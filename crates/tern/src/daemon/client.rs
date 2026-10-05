@@ -127,6 +127,23 @@ pub struct Welcome {
 	pub version:  u32,
 	/// The daemon's plugin catalog (JSON); `None` before protocol 14.
 	pub plugins:  Option<String>,
+	/// The window key the daemon attached this window as ([`Attach::Fresh`]
+	/// may get another than it asked for);
+	/// `None` before protocol 16.
+	pub window:   Option<String>,
+}
+
+/// How a window takes its window key at the daemon
+/// ([`Client::connect_running`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attach {
+	/// Opening afresh (a launch, New Window): when another window already
+	/// shows the key asked for, the daemon gives this one a key of its own
+	/// ([`Welcome::window`]).
+	Fresh,
+	/// Taking the key asked for as it is: a window reconnecting, or
+	/// reopening the sessions the daemon kept for it.
+	Restore,
 }
 
 /// An older build's daemon holds the socket: it hung up on the hello
@@ -689,17 +706,34 @@ impl Client {
 	}
 
 	/// Connects window key `window` to the user's daemon
-	/// ([`super::socket_path`]) if one runs.
+	/// ([`super::socket_path`]) if one runs, taking the key as `attach`
+	/// says.
 	///
 	/// # Errors
 	/// [`ConnectError::Stale`] when an older build's daemon hangs up on
 	/// the hello (one from before protocol 12 reads it as malformed);
 	/// [`ConnectError::Failed`] when none answers or the handshake breaks.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn connect_running(window: &str) -> Result<(Self, Welcome), ConnectError> {
+	pub fn connect_running(window: &str, attach: Attach) -> Result<(Self, Welcome), ConnectError> {
 		let path = super::socket_path()
 			.ok_or_else(|| ConnectError::Failed("no directory for the daemon's socket".into()))?;
-		Self::connect_as(&path, ClientKind::Window, window).map_err(ConnectError::from)
+		Self::connect_window(&path, window, attach).map_err(ConnectError::from)
+	}
+
+	/// Connects a window of key `window` to the daemon on `socket`, taking
+	/// the key as `attach` says.
+	///
+	/// # Errors
+	/// As [`Client::connect_as`].
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn connect_window(
+		socket: &Path,
+		window: &str,
+		attach: Attach,
+	) -> io::Result<(Self, Welcome)> {
+		let _span =
+			tracing::debug_span!("daemon_connect", path = %socket.display(), ?attach).entered();
+		Self::handshake(transport::connect(socket)?, ClientKind::Window, window, attach)
 	}
 
 	/// Starts the user's daemon detached (it outlives this window); connect
@@ -895,9 +929,20 @@ impl Client {
 	/// As [`Client::connect_as`], once connected.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(in crate::daemon) fn over(
+		stream: Stream,
+		kind: ClientKind,
+		window: &str,
+	) -> io::Result<(Self, Welcome)> {
+		Self::handshake(stream, kind, window, Attach::Restore)
+	}
+
+	/// [`Client::over`], taking the key as `attach` says.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn handshake(
 		mut stream: Stream,
 		kind: ClientKind,
 		window: &str,
+		attach: Attach,
 	) -> io::Result<(Self, Welcome)> {
 		// Asked now: macOS no longer says once a refusing daemon hangs up.
 		let peer = transport::peer_pid(&stream).ok();
@@ -909,6 +954,7 @@ impl Client {
 				identity: None,
 				kind,
 				window: window.to_owned(),
+				fresh: attach == Attach::Fresh,
 			}
 			.encode(),
 		)?;
@@ -931,7 +977,8 @@ impl Client {
 			Err(error) => return Err(error),
 		};
 		let first = Reply::decode(Bytes::from(first)).map_err(malformed)?;
-		let Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins } = first
+		let Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins, window } =
+			first
 		else {
 			return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
 		};
@@ -969,7 +1016,8 @@ impl Client {
 					reader.wake();
 				}
 			})?;
-		Ok((Self { shared }, Welcome { ids, layout, identity, conn, build, version, plugins }))
+		let welcome = Welcome { ids, layout, identity, conn, build, version, plugins, window };
+		Ok((Self { shared }, welcome))
 	}
 
 	/// This connection's id at the daemon: the `conn` of its entry in
@@ -1017,6 +1065,13 @@ impl Client {
 			Box::new(PaneLink { pane, shared: Arc::clone(&self.shared) }),
 			&inbox,
 		))
+	}
+
+	/// Closes this window for good, not as the app quits: unless another
+	/// window shows its key, the daemon ends that key's programs and forgets
+	/// its structure, so no launch reopens it.
+	pub fn close_window(&self) {
+		self.shared.send(&Request::CloseWindow);
 	}
 
 	/// Ends pane `pane`'s program.

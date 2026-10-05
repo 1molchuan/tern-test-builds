@@ -1150,13 +1150,14 @@ fn stamp(
 	greeted: &mut bool,
 ) -> io::Result<Bytes> {
 	match request {
-		Some(Request::Hello { version, kind, window, .. }) => {
+		Some(Request::Hello { version, kind, window, fresh, .. }) => {
 			*greeted = true;
 			let hello = Request::Hello {
 				version:  *version,
 				identity: Some(identity.clone()),
 				kind:     *kind,
 				window:   window.clone(),
+				fresh:    *fresh,
 			};
 			Ok(Bytes::from(hello.encode()))
 		},
@@ -1365,6 +1366,7 @@ mod tests {
 				identity: Some(Identity::local()),
 				kind:     cli,
 				window:   String::from("2"),
+				fresh:    false,
 			}
 			.encode(),
 		);
@@ -1376,6 +1378,7 @@ mod tests {
 				identity: Some(identity.clone()),
 				kind:     cli,
 				window:   String::from("2"),
+				fresh:    false,
 			})
 		);
 		assert_eq!(stamp(&whoami).expect("after the hello"), whoami);

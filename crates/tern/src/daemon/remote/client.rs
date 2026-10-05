@@ -132,7 +132,7 @@ impl std::error::Error for ConnectError {}
 impl ConnectError {
 	/// Whether retrying cannot help (the user must act). A host closing
 	/// the connection — a service restarting, say — is not such a case.
-	const fn fatal(&self) -> bool {
+	pub const fn fatal(&self) -> bool {
 		matches!(
 			self,
 			Self::UnknownHost { .. }
@@ -578,6 +578,7 @@ impl Link {
 				identity: None,
 				kind:     ClientKind::Window,
 				window:   self.options.window.clone(),
+				fresh:    false,
 			};
 			proto::write_frame(&mut send, &hello.encode())
 				.await
@@ -809,9 +810,11 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 	let mut snapshots = 0;
 	let (welcome, panes) = loop {
 		match session.replies.recv().await.ok_or_else(closed)? {
-			Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins } => {
-				shared.upgrade().ok_or_else(closed)?.welcomed(conn);
-				break (Welcome { ids, layout, identity, conn, build, version, plugins }, panes);
+			Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins, window } => {
+				let state = shared.upgrade().ok_or_else(closed)?;
+				state.welcomed(conn);
+				let welcome = Welcome { ids, layout, identity, conn, build, version, plugins, window };
+				break (welcome, panes);
 			},
 			other => {
 				snapshots += u32::from(matches!(other, Reply::Snapshot { .. }));

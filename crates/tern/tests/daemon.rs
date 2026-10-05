@@ -25,7 +25,7 @@ use stencil_screen::{
 };
 use stencil_term::{CaptureFormat, Config, SurfaceEnv, Terminal};
 use stencil_tern::daemon::{
-	client::{Client, ConnectError, ScreenSession, Update, Welcome},
+	client::{Attach, Client, ConnectError, ScreenSession, Update, Welcome},
 	wire::{self, ClientKind, Event, Events, Spawn, Until},
 };
 
@@ -127,6 +127,21 @@ fn connect_cli(socket: &Path) -> (Client, Welcome) {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
 		match Client::connect_as(socket, ClientKind::Cli, "") {
+			Ok(attached) => return attached,
+			Err(error) if Instant::now() >= deadline => {
+				panic!("no daemon on {}: {error}", socket.display())
+			},
+			Err(_) => thread::sleep(Duration::from_millis(20)),
+		}
+	}
+}
+
+/// Connects a window of key `window`, taking it as `attach` says, waiting
+/// for the daemon to listen.
+fn connect_window(socket: &Path, window: &str, attach: Attach) -> (Client, Welcome) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		match Client::connect_window(socket, window, attach) {
 			Ok(attached) => return attached,
 			Err(error) if Instant::now() >= deadline => {
 				panic!("no daemon on {}: {error}", socket.display())
@@ -705,6 +720,149 @@ fn inspect_lists_every_pane_and_client() {
 }
 
 #[test]
+fn a_window_opening_afresh_gets_sessions_of_its_own_and_a_reconnecting_one_mirrors() {
+	let d = daemon("fresh-window");
+	let (first, welcome) = connect_window(&d.socket, "", Attach::Fresh);
+	assert_eq!(welcome.window.as_deref(), Some(""), "no window shows the first key yet");
+	let id = welcome.ids + 1;
+	let _term = first.spawn(pane(id, "/bin/sh", &["-c", "sleep 30"]), Config::default());
+	first.publish(format!(r#"{{"panes":[{{"id":{id}}}]}}"#));
+	eventually("the first window's pane", || first.inspect().ok().filter(|i| !i.panes.is_empty()));
+	// Tern started again from a shell asks for the first key afresh: a
+	// window of its own, as New Window gives, without the first's sessions.
+	let (second, welcome) = connect_window(&d.socket, "", Attach::Fresh);
+	assert_eq!(welcome.window.as_deref(), Some("2"));
+	assert_eq!(welcome.layout, None);
+	assert!(second.take_terminal(id, Config::default()).is_none());
+	// That process's New Window asks for the key its own first window took.
+	let (_third, welcome) = connect_window(&d.socket, "2", Attach::Fresh);
+	assert_eq!(welcome.window.as_deref(), Some("3"));
+	// A window reconnecting keeps the key it asks for and mirrors it.
+	let (mirror, welcome) = connect_window(&d.socket, "", Attach::Restore);
+	assert_eq!(welcome.window.as_deref(), Some(""));
+	assert!(
+		welcome
+			.layout
+			.is_some_and(|l| l.contains(&format!(r#""id":{id}"#)))
+	);
+	assert!(mirror.take_terminal(id, Config::default()).is_some(), "the first window's pane");
+}
+
+#[test]
+fn a_window_closed_for_good_ends_its_programs_and_only_windows_that_quit_reopen() {
+	let d = daemon("close-window");
+	// The first window and windows 2 and 3, each running a program.
+	let mut windows = Vec::new();
+	for key in ["", "2", "3"] {
+		let (client, welcome) = connect_window(&d.socket, key, Attach::Fresh);
+		assert_eq!(welcome.window.as_deref(), Some(key));
+		let id = welcome.ids + 1;
+		let term = client.spawn(pane(id, "/bin/sh", &["-c", "sleep 30"]), Config::default());
+		client.publish(format!(r#"{{"panes":[{{"id":{id}}}]}}"#));
+		eventually("the window's pane and structure", || {
+			client
+				.inspect()
+				.ok()
+				.filter(|i| !i.panes.is_empty() && i.layout.is_some())
+		});
+		windows.push((client, term));
+	}
+	let (third, _third_term) = windows.pop().expect("window 3");
+	let (second, _second_term) = windows.pop().expect("window 2");
+	let (first, _first_term) = windows.pop().expect("the first window");
+	// While another window mirrors window 2, closing it ends nothing (its
+	// requests are answered in order: the inspection sees the close).
+	let (mirror, _) = connect_window(&d.socket, "2", Attach::Restore);
+	second.close_window();
+	let kept = second.inspect().expect("inspect");
+	assert_eq!(kept.panes.len(), 1, "the mirror still shows it");
+	let gone = second.conn_id();
+	second.detach();
+	eventually("window 2 to leave", || {
+		mirror
+			.inspect()
+			.ok()
+			.filter(|i| i.clients.iter().all(|c| c.conn != gone))
+	});
+	// Closed for good by its last window, its program ends and its
+	// structure goes.
+	mirror.close_window();
+	let closed = mirror.inspect().expect("inspect");
+	assert!(closed.panes.is_empty(), "its program ended: {:?}", closed.panes);
+	assert_eq!(closed.layout, None);
+	mirror.detach();
+	// Window 3 quits with the app: only disconnects.
+	third.detach();
+	// The first window, closed for good too, keeps nothing of its own…
+	first.close_window();
+	let closed = first.inspect().expect("inspect");
+	assert!(closed.panes.is_empty() && closed.layout.is_none(), "{closed:?}");
+	first.detach();
+	// …and the next launch (once the others left) reopens window 3 alone,
+	// which kept its program.
+	let offered = eventually("the launch's welcome naming the windows to reopen", || {
+		let (client, welcome) = connect_window(&d.socket, "", Attach::Fresh);
+		client.detach();
+		welcome.layout.filter(|l| l.contains("windows"))
+	});
+	let offered: serde_json::Value = serde_json::from_str(&offered).expect("JSON");
+	assert_eq!(offered, serde_json::json!({ "windows": ["3"] }), "nothing of its own");
+	let (script, _) = Client::connect_as(&d.socket, ClientKind::Cli, "3").expect("window 3's key");
+	assert_eq!(script.inspect().expect("inspect").panes.len(), 1, "window 3's program runs on");
+}
+
+#[test]
+fn mirrors_closing_together_end_their_window() {
+	let d = daemon("close-mirrors");
+	let (window, welcome) = connect_window(&d.socket, "2", Attach::Fresh);
+	let id = welcome.ids + 1;
+	let _term = window.spawn(pane(id, "/bin/sh", &["-c", "sleep 30"]), Config::default());
+	window.publish(format!(r#"{{"panes":[{{"id":{id}}}]}}"#));
+	let (mirror, _) = connect_window(&d.socket, "2", Attach::Restore);
+	eventually("the mirror's pane and structure", || {
+		mirror
+			.inspect()
+			.ok()
+			.filter(|i| !i.panes.is_empty() && i.layout.is_some())
+	});
+	// Both close before either connection ends (the first close read
+	// before the second: answers come in order): neither keeps the window
+	// for the other.
+	window.close_window();
+	assert_eq!(window.inspect().expect("inspect").panes.len(), 1, "the mirror still shows it");
+	mirror.close_window();
+	let closed = mirror.inspect().expect("inspect");
+	assert!(closed.panes.is_empty() && closed.layout.is_none(), "{closed:?}");
+}
+
+#[test]
+fn a_window_closed_for_good_stays_closed_after_a_crash() {
+	let mut d = daemon("close-crash");
+	let (window, welcome) = connect_window(&d.socket, "", Attach::Fresh);
+	let id = welcome.ids + 1;
+	let _term = window.spawn(pane(id, "/bin/sh", &["-c", "sleep 30"]), Config::default());
+	window.publish(format!(r#"{{"panes":[{{"id":{id}}}]}}"#));
+	let state = d.state();
+	let saved = |what: &str, done: &dyn Fn(&wire::State) -> bool| {
+		eventually(what, || {
+			let bytes = std::fs::read(&state).ok()?;
+			wire::State::decode(&bytes).ok().filter(done)
+		})
+	};
+	saved("the structure saved", &|s| !s.layouts.is_empty() && !s.panes.is_empty());
+	// Its last structure gone, the state file no longer holds it…
+	window.close_window();
+	saved("the empty state saved", &|s| s.layouts.is_empty() && s.panes.is_empty());
+	window.detach();
+	// …so a crash brings back neither its structure nor its program.
+	d.crash_and_restart();
+	let (client, welcome) = connect_window(&d.socket, "", Attach::Fresh);
+	assert_eq!(welcome.layout, None);
+	assert!(client.take_terminal(id, Config::default()).is_none(), "its pane stays closed");
+	assert!(client.inspect().expect("inspect").panes.is_empty());
+}
+
+#[test]
 fn process_names_the_job_in_front_of_the_shell() {
 	let d = daemon("process");
 	let (script, welcome) = connect_cli(&d.socket);
@@ -1002,6 +1160,7 @@ fn a_daemon_upgraded_in_place_keeps_every_line_a_streaming_program_wrote() {
 		identity: None,
 		kind:     ClientKind::Window,
 		window:   String::new(),
+		fresh:    false,
 	};
 	let upgrade = Request::Upgrade { id: 1, exe: env!("CARGO_BIN_EXE_tern").to_owned() };
 	wire::write_frame(&mut window, &hello.encode()).expect("says hello");

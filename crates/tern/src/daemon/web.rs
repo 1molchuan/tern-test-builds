@@ -793,13 +793,14 @@ fn forward(
 			.map(|_| frame.slice(4..))
 			.ok_or_else(|| broken("a message is one length-prefixed frame"))?;
 		match Request::decode(payload) {
-			Ok(Request::Hello { version, kind: ClientKind::Window, window, .. }) => {
+			Ok(Request::Hello { version, kind: ClientKind::Window, window, fresh, .. }) => {
 				greeted = true;
 				let hello = Request::Hello {
 					version,
 					identity: identity.cloned(),
 					kind: ClientKind::Window,
 					window,
+					fresh,
 				};
 				wire::write_frame(daemon, &hello.encode())?;
 			},

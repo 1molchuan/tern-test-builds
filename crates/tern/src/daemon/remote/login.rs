@@ -635,6 +635,7 @@ mod tests {
 			build: build.map(str::to_owned),
 			version,
 			plugins: None,
+			window: None,
 		};
 		assert!(outdated(&welcome(Some("old"), wire::VERSION), "new"));
 		assert!(outdated(&welcome(Some("old"), wire::HANDOFF), "new"), "an older protocol");

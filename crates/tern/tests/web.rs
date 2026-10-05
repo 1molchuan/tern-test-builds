@@ -468,6 +468,7 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 		identity: Some(claimed),
 		kind:     ClientKind::Window,
 		window:   String::new(),
+		fresh:    false,
 	});
 	let Reply::Welcome { ids, panes, identity, .. } = browser.next_reply() else {
 		panic!("the daemon welcomes the browser first");

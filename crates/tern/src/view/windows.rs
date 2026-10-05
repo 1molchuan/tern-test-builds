@@ -8,12 +8,16 @@
 //! their own hangs up on its hello, and a toast offers to restart it.
 //!
 //! The first window has the empty key; the others are numbered from 2,
-//! never reusing a key this process opened or the daemon reported: a
-//! closed window's sessions stay in the daemon (as any window's do) and
-//! come back with it at the next launch, unless all its blocks were closed
-//! first. Only the first window carries the closed-beta gate and the
-//! updater. Each window's title is its session's name, so Mission Control
-//! and the Window menu tell them apart.
+//! never reusing a key this process opened or the daemon reported, and the
+//! daemon gives a fresh window another when one of another Tern process
+//! shows its key (as it does for a launch while Tern runs: every new window
+//! has sessions of its own). Quitting keeps every window's sessions in the
+//! daemon for the next launch, as does closing the last window, which
+//! quits the app. Closing a window while others stay open closes it for
+//! good ([`close`]): its programs end and it does not come back. Only the
+//! first window carries the closed-beta gate and the updater. Each window's
+//! title is its session's name, so Mission Control and the Window menu tell
+//! them apart.
 
 use std::{
 	cell::RefCell,
@@ -26,7 +30,7 @@ use stencil_window::Wake;
 
 use super::Tern;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use crate::daemon::client::ConnectError;
+use crate::daemon::client::{Attach, ConnectError};
 
 /// The control protocol's `target` name of the windows after the first
 /// (`main`): it reaches the earliest of them still open.
@@ -139,6 +143,27 @@ pub fn is_open_key(key: &str) -> bool {
 	REGISTRY.with_borrow(|r| r.open_keys.values().any(|open| open == key))
 }
 
+/// Whether closing window `app` now ends its sessions: another of the
+/// process's windows stays open and no quit is under way. Closing the last
+/// window quits the app, which keeps them for the next launch.
+pub fn close_ends_sessions(app: &Tern) -> bool {
+	let Some(id) = app.windows.slot.as_ref().map(|slot| slot.0) else {
+		return false;
+	};
+	REGISTRY.with_borrow(|r| r.quitting.is_none() && r.open.iter().any(|(slot, _)| *slot != id))
+}
+
+/// Window `app` closes now: for good ([`Session::close_window`]: its
+/// sessions end and no launch reopens it) when [`close_ends_sessions`],
+/// else as the app quits with it, keeping them.
+///
+/// [`Session::close_window`]: crate::session::Session::close_window
+pub fn close(app: &mut Tern) {
+	if close_ends_sessions(app) {
+		app.session.close_window();
+	}
+}
+
 /// Whether window `app` can open another.
 ///
 /// On the desktop, attached to this machine's daemon of this build (it keeps
@@ -204,7 +229,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 			REGISTRY.with_borrow_mut(|r| {
 				r.keys.insert(key.clone());
 			});
-			if let Err(error) = open(host, key, crate::session::home_dir()) {
+			if let Err(error) = open(host, key, crate::session::home_dir(), Attach::Restore) {
 				failed(app, "Couldn't reopen a window", &error);
 			}
 		}
@@ -220,8 +245,8 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				.map(|p| p.cwd.clone())
 				.filter(|dir| dir.is_dir())
 				.unwrap_or_else(crate::session::home_dir);
-			match open(host, key.clone(), dir) {
-				Ok(()) => REGISTRY.with_borrow_mut(|r| {
+			match open(host, key, dir, Attach::Fresh) {
+				Ok(key) => REGISTRY.with_borrow_mut(|r| {
 					r.keys.insert(key);
 				}),
 				Err(error) => failed(app, "Couldn't open a new window", &error),
@@ -262,20 +287,28 @@ fn failed(app: &mut Tern, title: &str, error: &ConnectError) {
 
 /// Opens a window of key `key` whose first tab starts in `dir`, attached
 /// to this machine's daemon: the sessions it keeps for that key, else a
-/// fresh one.
+/// fresh one; [`Attach::Fresh`] (New Window): the daemon gives it another
+/// key when a window of another Tern process shows `key`. Returns the key
+/// it took.
 ///
 /// # Errors
 /// As [`Session::join_daemon`](crate::session::Session::join_daemon): no
 /// window opens.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn open(host: &mut Host, key: String, dir: std::path::PathBuf) -> Result<(), ConnectError> {
+fn open(
+	host: &mut Host,
+	key: String,
+	dir: std::path::PathBuf,
+	attach: Attach,
+) -> Result<String, ConnectError> {
 	let mut session = crate::session::Session::new(crate::settings::Settings::load(), dir, false);
 	session.set_window_key(key);
-	session.join_daemon()?;
+	session.join_daemon(attach)?;
+	let key = session.window_key().to_owned();
 	let mut app = Tern::new(session);
 	stencil_kit::set_glass(&mut app.ui);
 	let _ = stencil_window::open(host, app, &super::window::options(), TARGET);
-	Ok(())
+	Ok(key)
 }
 
 /// What window `app` does about quitting now; `asked`: ⌘Q (or a restart)

@@ -46,13 +46,14 @@ use crate::{
 /// (`remote::proto::VERSION`) is separate. 14: plugins ([`PluginLaunch`],
 /// [`Reply::Welcome`]'s `plugins`, [`Request::PluginReload`],
 /// [`Request::BlockEvent`], the open relay and their replies). 15:
-/// [`Request::Put`], [`Reply::Put`].
+/// [`Request::Put`], [`Reply::Put`]. 16: [`Request::Hello`]'s `fresh`,
+/// [`Reply::Welcome`]'s `window`, [`Request::CloseWindow`].
 ///
 /// Bumped when a message, a field or a value is added, never a gate: peers
 /// of different levels serve each other, skipping what they do not know
 /// (the compatibility notes in `proto/daemon.proto`), and a window compares
 /// the daemon's to tell the user it is behind.
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 16;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -109,6 +110,11 @@ pub enum Request {
 		/// the first window). Each window key has a structure of its own,
 		/// and its panes' screens and output reach only that key's windows.
 		window:   String,
+		/// A window opening afresh (a launch, New Window), not reconnecting:
+		/// when another window already shows `window` (or, for a numbered
+		/// key, its structure waits to reopen), it gets a key of its own,
+		/// which [`Reply::Welcome`]'s `window` names.
+		fresh:    bool,
 	},
 	/// Start a program in a new pane.
 	Spawn(Spawn),
@@ -153,6 +159,10 @@ pub enum Request {
 	Theme(Box<Theme>),
 	/// The window gained focus: sizes follow it from now on.
 	Focus,
+	/// The window closes for good, not as the app quits: unless another
+	/// window shows its key, that key's programs end and its structure goes,
+	/// so no launch reopens it.
+	CloseWindow,
 	/// List a directory on the daemon's machine; answered by
 	/// [`Reply::Dir`] batches carrying the same `id`.
 	ListDir {
@@ -869,6 +879,10 @@ pub enum Reply {
 		version:  u32,
 		/// The plugin catalog (JSON); `None` from a daemon before level 14.
 		plugins:  Option<String>,
+		/// The window key the window attached as ([`Request::Hello`]'s
+		/// `fresh` may give another than it asked for); `None` from a daemon
+		/// before level 16.
+		window:   Option<String>,
 	},
 	/// Pane `pane`'s screen for a fresh `cols`×`rows` screen
 	/// (`stencil_term::Screen::save`).
@@ -1771,11 +1785,12 @@ impl From<&Request> for pb::Request {
 	fn from(request: &Request) -> Self {
 		use request::Kind;
 		let kind = match request {
-			Request::Hello { version, identity, kind, window } => Kind::Hello(request::Hello {
+			Request::Hello { version, identity, kind, window, fresh } => Kind::Hello(request::Hello {
 				version:  *version,
 				identity: identity.as_ref().map(pb::Identity::from),
 				kind:     client_kind_code(*kind),
 				window:   window.clone(),
+				fresh:    *fresh,
 			}),
 			Request::Spawn(spawn) => Kind::Spawn(pb::Spawn::from(spawn)),
 			Request::Input { pane, bytes } => {
@@ -1793,6 +1808,7 @@ impl From<&Request> for pb::Request {
 			Request::Layout(json) => Kind::Layout(request::Layout { json: json.clone() }),
 			Request::Theme(theme) => Kind::Theme(pb::Theme::from(&**theme)),
 			Request::Focus => Kind::Focus(request::Focus {}),
+			Request::CloseWindow => Kind::CloseWindow(request::CloseWindow {}),
 			Request::ListDir { id, path, depth, dirs_only } => {
 				let (depth, hidden) = match *depth {
 					Depth::Tree => (request::Depth::Tree, false),
@@ -1917,6 +1933,7 @@ impl TryFrom<pb::Request> for Request {
 				identity: m.identity.map(Identity::try_from).transpose()?,
 				kind:     client_kind_of(m.kind)?,
 				window:   m.window,
+				fresh:    m.fresh,
 			},
 			Kind::Spawn(m) => Self::Spawn(m.try_into()?),
 			Kind::Input(m) => Self::Input { pane: m.pane, bytes: m.bytes },
@@ -1932,6 +1949,7 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Layout(m) => Self::Layout(m.json),
 			Kind::Theme(m) => Self::Theme(Box::new(m.try_into()?)),
 			Kind::Focus(_) => Self::Focus,
+			Kind::CloseWindow(_) => Self::CloseWindow,
 			Kind::ListDir(m) => Self::ListDir {
 				id:        m.id,
 				path:      m.path,
@@ -2058,7 +2076,7 @@ impl From<&Reply> for pb::Reply {
 	fn from(reply: &Reply) -> Self {
 		use reply::Kind;
 		let kind = match reply {
-			Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins } => {
+			Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins, window } => {
 				Kind::Welcome(reply::Welcome {
 					ids:      *ids,
 					layout:   layout.clone(),
@@ -2068,6 +2086,7 @@ impl From<&Reply> for pb::Reply {
 					build:    build.clone(),
 					version:  *version,
 					plugins:  plugins.clone(),
+					window:   window.clone(),
 				})
 			},
 			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
@@ -2157,6 +2176,7 @@ impl TryFrom<pb::Reply> for Reply {
 				build:    m.build,
 				version:  m.version,
 				plugins:  m.plugins,
+				window:   m.window,
 			},
 			Kind::Snapshot(m) => Self::Snapshot {
 				pane:      m.pane,
@@ -2401,10 +2421,18 @@ mod tests {
 			identity,
 			kind,
 			window: window.to_owned(),
+			fresh: false,
 		};
 		let requests = [
 			hello(None, ClientKind::Window, ""),
 			hello(None, ClientKind::Window, "2"),
+			Request::Hello {
+				version:  VERSION,
+				identity: None,
+				kind:     ClientKind::Window,
+				window:   String::new(),
+				fresh:    true,
+			},
 			hello(Some(chain.clone()), ClientKind::Cli, ""),
 			hello(Some(chain.clone()), ClientKind::Cli, "3"),
 			hello(None, ClientKind::Remote, ""),
@@ -2458,6 +2486,7 @@ mod tests {
 			Request::Theme(Box::new(theme())),
 			Request::Theme(Box::default()),
 			Request::Focus,
+			Request::CloseWindow,
 			Request::Stop,
 			Request::Upgrade {
 				id:  4,
@@ -2601,6 +2630,7 @@ mod tests {
 				build:    Some(String::from("abcdef0123")),
 				version:  VERSION,
 				plugins:  Some(String::from("{\"blocks\":[]}")),
+				window:   Some(String::from("2")),
 			},
 			Reply::Welcome {
 				ids:      1,
@@ -2611,6 +2641,7 @@ mod tests {
 				build:    None,
 				version:  0,
 				plugins:  None,
+				window:   None,
 			},
 			Reply::Snapshot {
 				pane:      2,
@@ -2781,6 +2812,7 @@ mod tests {
 				identity: None,
 				kind:     ClientKind::Cli,
 				window:   String::new(),
+				fresh:    false,
 			})
 		);
 	}
@@ -2976,6 +3008,7 @@ mod tests {
 				identity: None,
 				kind:     99,
 				window:   String::new(),
+				fresh:    false,
 			})),
 		};
 		assert_eq!(Request::decode(newer.encode_to_vec().into()), Err(DecodeError::Unknown));
@@ -3030,6 +3063,7 @@ mod tests {
 				build:    None,
 				version:  VERSION,
 				plugins:  None,
+				window:   None,
 			})),
 		};
 		assert_eq!(Reply::decode(missing.encode_to_vec().into()), Err(DecodeError::Malformed));

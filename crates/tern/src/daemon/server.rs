@@ -24,7 +24,9 @@
 //! started it, else of the structure that names it. A pane's screens,
 //! output and exits reach only its key's windows, a structure only its
 //! key's other windows, and among a key's windows sizes follow the one
-//! focused last.
+//! focused last. A window opening afresh (`fresh`) whose key another window
+//! shows gets a key of its own ([`Daemon::claim`]); one closed for good
+//! ends its key's panes ([`Request::CloseWindow`]).
 //!
 //! The daemon hosts this machine's plugins' host halves ([`plugins`]):
 //! their lenses read its panes' commands, their blocks run as panes, and
@@ -369,6 +371,9 @@ struct Client {
 	/// A JSON script ([`json`]): it says only hello and browser ops, so it
 	/// hears only its welcome and their answers, through [`Self::frame`].
 	json:     bool,
+	/// Its window closed for good ([`Request::CloseWindow`]): it no longer
+	/// shows its key, though its connection has not ended yet.
+	closed:   bool,
 }
 
 impl Client {
@@ -445,6 +450,9 @@ struct Daemon {
 	dirty:      bool,
 	/// A structure arrived since the last save.
 	relaid:     bool,
+	/// The state file may hold a structure (one was saved, restored or
+	/// handed over): [`Daemon::state`] empties it once none is left.
+	stored:     bool,
 	/// When the state was last saved.
 	saved_at:   Option<Instant>,
 	/// A local window asked it to stop ([`Request::Stop`]): the loop ends
@@ -756,6 +764,7 @@ impl Daemon {
 			store,
 			dirty: false,
 			relaid: false,
+			stored: false,
 			saved_at: None,
 			stopping: false,
 			upgrade: None,
@@ -803,25 +812,91 @@ impl Daemon {
 	/// The structure of window key `window` a window of that key is
 	/// welcomed with; the first window's (empty key) for a local window
 	/// also lists the other keys whose structure still holds panes but no
-	/// window shows ([`with_windows`]), for it to open their windows.
+	/// window shows ([`with_windows`]), for it to open their windows, even
+	/// when the first window was closed for good and kept nothing.
 	fn welcome_layout(&self, window: &str, kind: ClientKind) -> Option<String> {
-		let layout = self.layouts.get(window)?;
+		let layout = self.layouts.get(window);
 		if !window.is_empty() || kind != ClientKind::Window {
-			return Some(layout.clone());
+			return layout.cloned();
 		}
-		let shown = |key: &str| {
-			self
-				.clients
-				.values()
-				.any(|c| c.ready && c.kind != ClientKind::Cli && c.window == key)
-		};
 		let detached: Vec<&str> = self
 			.layouts
 			.keys()
 			.map(String::as_str)
-			.filter(|&key| !key.is_empty() && !shown(key))
+			.filter(|&key| !key.is_empty() && !self.shows(key))
 			.collect();
-		Some(with_windows(layout, &detached))
+		match layout {
+			Some(layout) => Some(with_windows(layout, &detached)),
+			None if detached.is_empty() => None,
+			None => Some(with_windows("{}", &detached)),
+		}
+	}
+
+	/// Whether a welcomed window (not a script) shows window key `key`, one
+	/// closed for good aside.
+	fn shows(&self, key: &str) -> bool {
+		self
+			.clients
+			.values()
+			.any(|c| c.ready && c.kind != ClientKind::Cli && !c.closed && c.window == key)
+	}
+
+	/// The window key a window asking for `asked` attaches as: `asked`,
+	/// unless it opens afresh (`fresh`: a launch, New Window) while another
+	/// window shows that key, or (a numbered key) its structure waits for
+	/// its own window to reopen. Then the lowest key from 2 that no window
+	/// shows and no structure holds: a window of its own, as New Window
+	/// gives, whichever way it opened.
+	fn claim(&self, asked: String, fresh: bool) -> String {
+		let taken =
+			|key: &str| self.shows(key) || (!key.is_empty() && self.layouts.contains_key(key));
+		if !fresh || !taken(&asked) {
+			return asked;
+		}
+		// Every taken key is a client's or a structure's, so one of the first
+		// `clients + layouts + 1` numbers is free.
+		let last = 2 + (self.clients.len() + self.layouts.len()) as u64;
+		(2..=last)
+			.map(|n| n.to_string())
+			.find(|key| !taken(key))
+			.unwrap_or(asked)
+	}
+
+	/// Client `from`'s window closed for good, not as the app quit: it no
+	/// longer shows its key, and unless another window does (a mirror: a
+	/// browser tab, another machine), that key's programs end and its
+	/// structure goes, so no launch reopens it. Mirrors closing at once
+	/// each stop showing it, so the last close ends it. Scripts close no
+	/// windows.
+	fn close_window(&mut self, from: u64) {
+		let Some(client) = self.clients.get_mut(&from) else {
+			return;
+		};
+		if client.kind == ClientKind::Cli {
+			return;
+		}
+		client.closed = true;
+		let window = client.window.clone();
+		if self.shows(&window) {
+			return;
+		}
+		let ended: Vec<u64> = self
+			.panes
+			.iter()
+			.filter(|(_, p)| p.window == window)
+			.map(|(&pane, _)| pane)
+			.collect();
+		tracing::info!(window = %window, panes = ended.len(), "window closed for good");
+		for pane in ended {
+			self.panes.remove(&pane);
+			self.emit(&Event::PaneClosed { pane, by: from });
+		}
+		self.layouts.remove(&window);
+		self.sizing.remove(&window);
+		self.dirty = true;
+		self.relaid = true;
+		self.sync_panes();
+		self.emit(&Event::LayoutChanged { by: from });
 	}
 
 	/// Sends `reply` to every welcomed window (not scripts) of window key
@@ -1014,13 +1089,25 @@ impl Daemon {
 		self.relaid = false;
 	}
 
-	/// What the state file keeps now: the structure, every pane's program
-	/// and arguments, directory, sizes, screen and newest scrollback (up to
-	/// [`state::PANE_HISTORY_CAP`] bytes), and the omp session file it
-	/// reported (`None` until a window sent a structure: panes without one
-	/// are nobody's to restore).
-	fn state(&self) -> Option<State> {
-		(!self.layouts.is_empty()).then(|| self.snapshot(state::PANE_HISTORY_CAP))
+	/// What the state file keeps now, for the caller to save: the
+	/// structure, every pane's program and arguments, directory, sizes,
+	/// screen and newest scrollback (up to [`state::PANE_HISTORY_CAP`]
+	/// bytes), and the omp session file it reported (`None` until a window
+	/// sent a structure: panes without one are nobody's to restore). Once
+	/// the last structure is gone (windows closed for good), an empty state
+	/// replaces the one saved before, which would restore them.
+	fn state(&mut self) -> Option<State> {
+		if !self.layouts.is_empty() {
+			self.stored = true;
+			return Some(self.snapshot(state::PANE_HISTORY_CAP));
+		}
+		std::mem::take(&mut self.stored).then(|| State {
+			next_block: self.next_block,
+			layouts:    BTreeMap::new(),
+			theme:      self.theme,
+			surfaces:   self.told.then_some(self.surfaces),
+			panes:      Vec::new(),
+		})
 	}
 
 	/// Everything [`Daemon::state`] keeps, each scrollback's newest
@@ -1078,6 +1165,7 @@ impl Daemon {
 	fn restore(&mut self, saved: State) {
 		let _span = tracing::debug_span!("daemon_restore", count = saved.panes.len()).entered();
 		tracing::info!(count = saved.panes.len(), "restoring daemon panes");
+		self.stored = true;
 		self.next_block = self.next_block.max(saved.next_block);
 		self.theme = saved.theme;
 		// The restored shells get what the last window said.
@@ -1283,6 +1371,7 @@ impl Daemon {
 					opens: false,
 					window: String::new(),
 					json: false,
+					closed: false,
 				});
 			},
 			Note::Gone(id) => {
@@ -1322,6 +1411,7 @@ impl Daemon {
 					identity: None,
 					kind:     ClientKind::Cli,
 					window:   String::new(),
+					fresh:    false,
 				};
 				self.request(id, hello);
 			},
@@ -1360,7 +1450,8 @@ impl Daemon {
 			return;
 		}
 		match request {
-			Request::Hello { version, identity, kind, window } => {
+			Request::Hello { version, identity, kind, window, fresh } => {
+				let window = self.claim(window, fresh);
 				self.hello(from, version, identity, kind, window);
 			},
 			Request::Spawn(spawn) => self.spawn(from, &spawn),
@@ -1438,6 +1529,7 @@ impl Daemon {
 					pane.term.screen_mut().set_surface_env(self.surfaces);
 				}
 			},
+			Request::CloseWindow => self.close_window(from),
 			Request::Focus => {
 				self.focused = Some(from);
 				let window = self.window_of(from);
@@ -1871,6 +1963,7 @@ impl Daemon {
 			build: crate::commit().map(str::to_owned),
 			version: wire::VERSION,
 			plugins: catalog,
+			window: Some(client.window.clone()),
 		}];
 		if screens {
 			for &(pane, p) in &shown {
@@ -2037,6 +2130,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Layout(_) => "layout",
 		Request::Theme(_) => "theme",
 		Request::Focus => "focus",
+		Request::CloseWindow => "close_window",
 		Request::ListDir { .. } => "list_dir",
 		Request::CancelList { .. } => "cancel_list",
 		Request::Whoami { .. } => "whoami",
@@ -2520,6 +2614,7 @@ mod tests {
 			identity,
 			kind,
 			window: String::new(),
+			fresh: false,
 		};
 		// Another protocol level, newer or older, is served; the welcome
 		// says the daemon's own.
@@ -2566,6 +2661,7 @@ mod tests {
 			identity: None,
 			kind:     ClientKind::Window,
 			window:   window.to_owned(),
+			fresh:    false,
 		};
 		let layout_of = |replies: &[Reply]| match replies {
 			[Reply::Welcome { layout, .. }] => layout.clone(),
@@ -2619,6 +2715,7 @@ mod tests {
 			identity: None,
 			kind:     ClientKind::Window,
 			window:   String::new(),
+			fresh:    false,
 		};
 		daemon.note(Note::Request(1, hello));
 		heard(&rx);
@@ -2672,6 +2769,7 @@ mod tests {
 			identity: None,
 			kind:     ClientKind::Window,
 			window:   String::new(),
+			fresh:    false,
 		};
 		daemon.note(Note::Request(1, hello));
 		heard(&rx);
@@ -2793,6 +2891,7 @@ mod tests {
 				identity: None,
 				kind:     ClientKind::Window,
 				window:   String::new(),
+				fresh:    false,
 			}
 			.encode(),
 		)
