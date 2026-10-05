@@ -452,8 +452,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	match clamp_state(natural, clamp, line) {
 		Some(hidden) => {
 			cx.ui.add_class(el, "clamped");
+			// On the body: the card's own inline style is the common
+			// props', which every `set` replaces.
 			cx.ui
-				.style(el)
+				.style(body)
 				.var("--sf-clamp", Length::Px(cx.st.css(clamp)));
 			if s.more_at == Some(hidden) {
 				return;

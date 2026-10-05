@@ -639,8 +639,11 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) -> f32 {
 		return 0.0;
 	};
 	cx.ui.add_class(el_, "clamped");
+	// On the body: the tool's own inline style is the common props', which
+	// every `set` replaces, and the body would lay out unclamped until the
+	// next fit.
 	cx.ui
-		.style(el_)
+		.style(body)
 		.var("--sf-clamp", Length::Px(cx.st.css(clamp)));
 	let lift = if tail { natural - clamp } else { 0.0 };
 	if s.more_at == Some((hidden, tail)) {
