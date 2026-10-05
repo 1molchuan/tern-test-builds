@@ -131,9 +131,13 @@ struct Presence {
 	relisted: Option<Receiver<Inspect>>,
 	/// Connections the feed announced (came or left) before the list.
 	seen:     Vec<u64>,
-	/// Panes the feed told moved ([`Event::CwdChanged`]) while an
-	/// inspection was on its way: the feed knows better than its answer.
+	/// Panes the feed told moved ([`Event::CwdChanged`]) after the latest
+	/// inspection on its way was asked: the feed knows better than its
+	/// answer.
 	moved:    Vec<u64>,
+	/// The daemon was asked again ([`Session::relist`]) since `listed`
+	/// was: that first answer's directories are older than the second's.
+	stale:    bool,
 	/// The others attached, in the order they came.
 	peers:    Vec<ClientInfo>,
 	/// The connection that last changed the structure.
@@ -1463,11 +1467,31 @@ impl Session {
 		let Some(client) = self.host(host).and_then(|h| h.client.clone()) else {
 			return;
 		};
-		if !self.attached.presence.contains_key(&host) {
+		let Some(p) = self.attached.presence.get(&host) else {
 			return;
-		}
-		let relisted = self.inspect_later(host, client);
+		};
+		let sent = p.feed.as_ref().map(EventFeed::drain).unwrap_or_default();
+		self.ask_again(host, sent, |s| s.inspect_later(host, client));
+	}
+
+	/// Applies `sent`, the events host `host`'s feed held before its daemon
+	/// is asked again where its panes are, then asks (`ask`). The feed
+	/// delivers in the daemon's order, and what it held arrived before the
+	/// question left, so the answer is newer than all of it (a move buffered
+	/// before the link dropped must not outweigh where the pane went
+	/// meanwhile); only what the feed tells from now on is newer than the
+	/// answer.
+	fn ask_again(
+		&mut self,
+		host: HostId,
+		sent: Vec<Event>,
+		ask: impl FnOnce(&Self) -> Option<Receiver<Inspect>>,
+	) {
+		self.hear_events(host, sent);
+		let relisted = ask(self);
 		if let Some(p) = self.attached.presence.get_mut(&host) {
+			p.moved.clear();
+			p.stale = true;
 			p.relisted = relisted;
 		}
 	}
@@ -1476,13 +1500,59 @@ impl Session {
 	/// arrived and the directories its panes moved to; true when who is
 	/// attached or a pane's directory changed.
 	fn hear_host(&mut self, host: HostId) -> bool {
+		let Some(p) = self.attached.presence.get(&host) else {
+			return false;
+		};
+		let events = p.feed.as_ref().map(EventFeed::drain).unwrap_or_default();
+		let mut changed = self.hear_events(host, events);
+		let Some(p) = self.attached.presence.get_mut(&host) else {
+			return changed;
+		};
+		let listed = answer(&mut p.listed).map(|inspect| {
+			let before: Vec<ClientInfo> = std::mem::take(&mut p.peers);
+			p.peers = inspect
+				.clients
+				.into_iter()
+				.filter(|c| c.conn != p.me && !p.seen.contains(&c.conn))
+				.chain(before)
+				.collect();
+			p.seen.clear();
+			changed = true;
+			inspect.panes
+		});
+		let listed = listed.filter(|_| !p.stale);
+		// A re-inspection after the link came back is the newer answer.
+		let relisted = answer(&mut p.relisted).map(|inspect| inspect.panes);
+		let mut dirs = relisted.or(listed).unwrap_or_default();
+		// A pane the feed told moved since the question was asked is where
+		// the feed said: the daemon only tells moves, in order, so its last
+		// one is at least as new as the answer.
+		dirs.retain(|d| !p.moved.contains(&d.pane));
+		if p.listed.is_none() && p.relisted.is_none() {
+			p.moved.clear();
+		}
+		let dirs: Vec<_> = dirs
+			.into_iter()
+			.map(|d| (tagged(host, d.pane), d.cwd, d.followed))
+			.collect();
+		for (pane, cwd, followed) in dirs {
+			changed |= self.hear_moved(pane, cwd, followed);
+		}
+		changed
+	}
+
+	/// Applies `events` from host `host`'s feed: who came and left, who
+	/// last changed the structure and where panes moved (noted in
+	/// [`Presence::moved`] while an inspection is on its way); true when
+	/// who is attached or a pane's directory changed.
+	fn hear_events(&mut self, host: HostId, events: Vec<Event>) -> bool {
 		let Some(p) = self.attached.presence.get_mut(&host) else {
 			return false;
 		};
 		let mut changed = false;
 		let mut moved = Vec::new();
 		let asking = p.listed.is_some() || p.relisted.is_some();
-		for event in p.feed.as_ref().map(EventFeed::drain).unwrap_or_default() {
+		for event in events {
 			match event {
 				Event::CwdChanged { pane, cwd, followed } => {
 					if asking {
@@ -1510,32 +1580,7 @@ impl Session {
 				_ => {},
 			}
 		}
-		let listed = answer(&mut p.listed).map(|inspect| {
-			let before: Vec<ClientInfo> = std::mem::take(&mut p.peers);
-			p.peers = inspect
-				.clients
-				.into_iter()
-				.filter(|c| c.conn != p.me && !p.seen.contains(&c.conn))
-				.chain(before)
-				.collect();
-			p.seen.clear();
-			changed = true;
-			inspect.panes
-		});
-		// A re-inspection after the link came back is the newer answer.
-		let relisted = answer(&mut p.relisted).map(|inspect| inspect.panes);
-		let mut dirs = relisted.or(listed).unwrap_or_default();
-		// A pane the feed told moved since the question was asked is where
-		// the feed said: the daemon only tells moves, so its last one is at
-		// least as new as the answer.
-		dirs.retain(|d| !p.moved.contains(&d.pane));
-		if p.listed.is_none() && p.relisted.is_none() {
-			p.moved.clear();
-		}
-		let dirs = dirs
-			.into_iter()
-			.map(|d| (tagged(host, d.pane), d.cwd, d.followed));
-		for (pane, cwd, followed) in dirs.chain(moved) {
+		for (pane, cwd, followed) in moved {
 			changed |= self.hear_moved(pane, cwd, followed);
 		}
 		changed
@@ -1832,6 +1877,65 @@ mod tests {
 		assert!(s.hear_moved(id, String::from("/home/me/repo"), true), "tmux's pane is followed");
 		assert_eq!(s.pane(id).expect("the pane").cwd, PathBuf::from("/home/me/repo"));
 		assert!(!s.hear_moved(id, String::from("/home/me/repo"), true), "unchanged");
+	}
+
+	/// A move the feed held when the link dropped is older than the
+	/// inspection asked once it came back, which says where the pane went
+	/// meanwhile; a move the feed tells after the question is newer than the
+	/// answer; and the first inspection, answering late, is older than both.
+	#[test]
+	fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
+		use crate::daemon::{identity::Identity, wire::PaneInfo};
+
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let id = s.focus_id().expect("the first tab has a pane");
+		let (host, pane) = (hosts::host_of(id), hosts::native(id));
+		let (first, listed) = kanal::unbounded();
+		s.attached
+			.presence
+			.insert(host, Presence { listed: Some(listed), ..Presence::default() });
+		let moved = |cwd: &str| Event::CwdChanged { pane, cwd: String::from(cwd), followed: false };
+		let inspect = |cwd: &str| Inspect {
+			layout:  None,
+			panes:   vec![PaneInfo {
+				pane,
+				program: String::from("/bin/sh"),
+				args: Vec::new(),
+				cwd: String::from(cwd),
+				cols: 80,
+				rows: 24,
+				width: 0,
+				height: 0,
+				exited: None,
+				identity: Identity::local(),
+				keep_open: false,
+				title: String::new(),
+				followed: false,
+			}],
+			clients: Vec::new(),
+		};
+		let cwd = |s: &Session| s.pane(id).expect("the pane").cwd.clone();
+
+		// Moved to /a before the outage, unread; to /b during it.
+		let (second, relisted) = kanal::unbounded();
+		s.ask_again(host, vec![moved("/a")], |_| Some(relisted));
+		assert_eq!(cwd(&s), PathBuf::from("/a"));
+		second.send(inspect("/b")).expect("send");
+		assert!(s.hear_host(host));
+		assert_eq!(cwd(&s), PathBuf::from("/b"), "the inspection after the outage stands");
+
+		// Asked again, then moved to /c: the feed's move beats the answer.
+		let (third, relisted) = kanal::unbounded();
+		s.ask_again(host, Vec::new(), |_| Some(relisted));
+		assert!(s.hear_events(host, vec![moved("/c")]));
+		third.send(inspect("/b")).expect("send");
+		s.hear_host(host);
+		assert_eq!(cwd(&s), PathBuf::from("/c"), "the move after the question stands");
+
+		// The first inspection, answering only now, is the oldest of all.
+		first.send(inspect("/old")).expect("send");
+		s.hear_host(host);
+		assert_eq!(cwd(&s), PathBuf::from("/c"), "the first answer is stale");
 	}
 
 	#[test]
