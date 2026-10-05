@@ -43,6 +43,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Shell aliases such as `gst` and `gd` open the same native views as the commands they stand for, in zsh and bash
 - New zsh, bash, fish and PowerShell tabs load your startup files again after macOS or a cleaner empties Tern's cache folder: the shell integration files are written again when missing
 - On Windows, `ls` links open existing files instead of a "new file", Japanese names included
+- Turning on Wrap Lines in a large file no longer freezes Tern, and files with very long lines get the right scroll height once wrapped
 - Elastic overscroll on macOS trackpads springs back when your fingers lift instead of being pulled again by the momentum that follows
 - The side tab list no longer heads your sessions with this machine's name while they all run here, even when a saved remote host is connecting or failed
 - One mouse wheel notch scrolls a browser block a few lines, not a page or more, on Linux systems without WPE WebKit

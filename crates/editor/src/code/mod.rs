@@ -248,13 +248,10 @@ impl Task for Measure {
 	fn run(&mut self, budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		let mut batch: SmallVec<[u32; 64]> = SmallVec::new();
 		while self.next < self.lines.end {
-			// Long lines are measured with their row starts (`LongRows`).
-			let n = if self.text.line_range(self.next).len() > limits::WRAP_SYNC_BYTES {
-				1
-			} else {
-				let line = self.text.line(self.next);
-				wrap::rows(&line, self.width, self.tab, self.hang, self.mode, |_| {})
-			};
+			// Long lines too: their row starts come from `LongRows` once shown,
+			// but their counts make the height wherever they are.
+			let line = self.text.line(self.next);
+			let n = wrap::rows(&line, self.width, self.tab, self.hang, self.mode, |_| {});
 			batch.push(n);
 			self.next += 1;
 			if batch.len() == 64 {
@@ -298,6 +295,16 @@ impl Task for LongRows {
 		out.push((self.line, starts));
 		true
 	}
+}
+
+/// A [`LongRows`] task in flight.
+struct LongRowsRun {
+	/// The line.
+	line:    usize,
+	/// The document version measured.
+	version: u64,
+	/// Its results.
+	handle:  Handle<(usize, Vec<RowStart>)>,
 }
 
 /// Line text of a document sub-range, for an inline view's own highlighter.
@@ -351,8 +358,6 @@ pub struct CodeView {
 	sources:         Vec<u32>,
 	/// Which old rows a layout reused.
 	used:            Vec<bool>,
-	/// Row starts of the line being filled.
-	starts:          Vec<RowStart>,
 	/// The inline height last set (px).
 	height:          f32,
 	/// The document version shown.
@@ -435,7 +440,7 @@ pub struct CodeView {
 	/// The version measured for.
 	measured_at:     u64,
 	/// Background long-line rows.
-	long_rows:       Vec<Handle<(usize, Vec<RowStart>)>>,
+	long_rows:       Vec<LongRowsRun>,
 	/// When the accessibility window is due (0: not due).
 	a11y_due:        f64,
 	/// An inline view's own highlighter.
@@ -524,7 +529,6 @@ impl CodeView {
 			spare: Vec::new(),
 			sources: Vec::new(),
 			used: Vec::new(),
-			starts: Vec::new(),
 			height: -1.0,
 			seen: None,
 			sels: Selections::caret(0),
@@ -1773,10 +1777,7 @@ impl CodeView {
 				}
 				for (i, n) in counts.iter().enumerate() {
 					let line = first + i;
-					// Long lines keep their worker-measured row starts.
-					if map.needs_measure(line)
-						&& doc.text.line_range(line).len() <= limits::WRAP_SYNC_BYTES
-					{
+					if map.needs_measure(line) {
 						changed |= map.set_count(line, *n) != 0;
 					}
 				}
@@ -1785,10 +1786,13 @@ impl CodeView {
 				self.measuring = None;
 			}
 		}
+		// Row starts for an older version are dropped (the line changed or
+		// moved); dropping the handle cancels the task.
+		self.long_rows.retain(|run| run.version == doc.version);
 		let mut i = 0;
 		while i < self.long_rows.len() {
 			let map = &mut self.map;
-			let done = self.long_rows[i].drain(|(line, starts)| {
+			let done = self.long_rows[i].handle.drain(|(line, starts)| {
 				// New row starts reshape the line even when its count held.
 				map.set_rows(line, starts);
 				changed = true;
@@ -2018,9 +2022,16 @@ impl CodeView {
 			|| (self.filled.end < self.map.rows() && band.end + margin > self.filled.end)
 	}
 
-	/// Starts measuring a long wrapped line's rows on a worker.
+	/// Starts measuring a long wrapped line's row starts on a worker, unless
+	/// they are kept or already being measured for this version.
 	fn long_line_rows(&mut self, doc: &Document, line: usize) {
-		if !self.map.needs_measure(line) || doc.text.line_range(line).len() <= limits::WRAP_SYNC_BYTES
+		if !self.map.wraps()
+			|| doc.text.line_range(line).len() <= limits::WRAP_SYNC_BYTES
+			|| self.map.has_rows(line)
+			|| self
+				.long_rows
+				.iter()
+				.any(|run| run.line == line && run.version == doc.version)
 		{
 			return;
 		}
@@ -2035,7 +2046,11 @@ impl CodeView {
 			hang: self.map.hang(),
 			mode: self.map.mode(),
 		};
-		self.long_rows.push(work::spawn(task, waker));
+		self.long_rows.push(LongRowsRun {
+			line,
+			version: doc.version,
+			handle: work::spawn(task, waker),
+		});
 	}
 
 	/// Puts visual rows `first..last` in the frame, reusing rows that were
@@ -2140,45 +2155,29 @@ impl CodeView {
 		let text = &doc.text;
 		let range = text.line_range(line);
 		let len = range.len();
-		// The row's byte range and first column.
-		let start =
-			if self.map.wraps() && len <= limits::WRAP_SYNC_BYTES && self.map.line_rows(line) > 1 {
-				// Copy the line, find the row in it, keep the row.
-				row.text.extend(text.chunks_in(range.clone()));
-				self.starts.clear();
-				let starts = &mut self.starts;
-				let (width, tab, hang, mode) =
-					(self.map.width(), self.map.tab(), self.map.hang(), self.map.mode());
-				wrap::rows(&row.text, width, tab, hang, mode, |r| {
-					starts.push(r);
-				});
-				let i = (sub as usize).min(self.starts.len() - 1);
-				let start = self.starts[i];
-				let end = self.starts.get(i + 1).map_or(len, |r| r.byte as usize);
-				row.text.truncate(end);
-				row.text.replace_range(..start.byte as usize, "");
-				start
-			} else if self.map.wraps() && self.map.line_rows(line) > 1 {
-				let (s, n) = self.map.row(text, line, sub);
-				row.text
-					.extend(text.chunks_in(range.start + s.byte as usize..range.start + n));
-				s
-			} else if len > limits::COLUMN_INDEX_BYTES {
-				// A window of a long line around the horizontal scroll.
-				let w = f64::from(metrics.map_or(7.0, |m| m.w));
-				let from_col = (self.scroll_x / w).floor() - 256.0;
-				let to_col = from_col + f64::from(self.size[0]) / w + 512.0;
-				let a = self.map.hit(text, self.map.row_of(line), from_col.max(0.0)) - range.start;
-				let b = self.map.hit(text, self.map.row_of(line), to_col) - range.start;
-				let col = self.map.col(text, line, a);
-				row.text
-					.extend(text.chunks_in(range.start + a..range.start + b));
-				row.window = true;
-				RowStart { byte: a as u32, col, indent: col }
-			} else {
-				row.text.extend(text.chunks_in(range.clone()));
-				RowStart { byte: 0, col: 0, indent: 0 }
-			};
+		// The row's byte range and first column. A wrapped line's row starts
+		// come from the map, which wraps a line once for all its rows.
+		let start = if self.map.wraps() && self.map.line_rows(line) > 1 {
+			let (s, n) = self.map.row(text, line, sub);
+			row.text
+				.extend(text.chunks_in(range.start + s.byte as usize..range.start + n));
+			s
+		} else if len > limits::COLUMN_INDEX_BYTES {
+			// A window of a long line around the horizontal scroll.
+			let w = f64::from(metrics.map_or(7.0, |m| m.w));
+			let from_col = (self.scroll_x / w).floor() - 256.0;
+			let to_col = from_col + f64::from(self.size[0]) / w + 512.0;
+			let a = self.map.hit(text, self.map.row_of(line), from_col.max(0.0)) - range.start;
+			let b = self.map.hit(text, self.map.row_of(line), to_col) - range.start;
+			let col = self.map.col(text, line, a);
+			row.text
+				.extend(text.chunks_in(range.start + a..range.start + b));
+			row.window = true;
+			RowStart { byte: a as u32, col, indent: col }
+		} else {
+			row.text.extend(text.chunks_in(range.clone()));
+			RowStart { byte: 0, col: 0, indent: 0 }
+		};
 		row.byte0 = start.byte as usize;
 		row.col0 = start.col;
 		row.x0 = start.indent;

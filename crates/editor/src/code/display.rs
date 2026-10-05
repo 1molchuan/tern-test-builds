@@ -166,6 +166,8 @@ pub struct DisplayMap {
 	starts:   Keep<Vec<RowStart>>,
 	/// Row starts of the last short line asked for.
 	scratch:  Vec<RowStart>,
+	/// That line's text (reused between lines).
+	line_buf: String,
 	/// The line `scratch` holds.
 	cached:   Option<usize>,
 	/// Phantom rows.
@@ -186,6 +188,7 @@ impl DisplayMap {
 			columns: Keep::default(),
 			starts: Keep::default(),
 			scratch: Vec::with_capacity(64),
+			line_buf: String::new(),
 			cached: None,
 			phantoms: Phantoms::default(),
 		}
@@ -483,6 +486,11 @@ impl DisplayMap {
 		self.set_count(line, n)
 	}
 
+	/// Whether long line `line`'s row starts are kept ([`Self::set_rows`]).
+	pub fn has_rows(&self, line: usize) -> bool {
+		self.starts.get(line).is_some()
+	}
+
 	/// Records long line `line`'s row starts measured on a worker; returns
 	/// the change in total rows.
 	pub fn set_rows(&mut self, line: usize, starts: Vec<RowStart>) -> i64 {
@@ -510,22 +518,36 @@ impl DisplayMap {
 	/// Row `sub` of line `line`: where it starts and the byte (in the line)
 	/// where the next row starts (the line's length on its last row).
 	pub fn row(&mut self, text: &Rope, line: usize, sub: u32) -> (RowStart, usize) {
-		let len = text.line_range(line).len();
+		let range = text.line_range(line);
+		let len = range.len();
 		let first = RowStart { byte: 0, col: 0, indent: 0 };
 		if self.wrap.is_none() || self.line_rows(line) <= 1 {
 			return (first, len);
 		}
 		if len > limits::WRAP_SYNC_BYTES {
-			return match self.starts.get(line) {
-				Some(starts) => row_in(starts, sub, len),
-				None => (first, len),
-			};
+			if let Some(starts) = self.starts.get(line) {
+				return row_in(starts, sub, len);
+			}
+			// Counted but its row starts not in yet (a worker is on them):
+			// rows of `width` bytes (cut at char boundaries) stand in, so no
+			// row holds the whole line. A row's column is the logical column
+			// of its first byte (through the line's column index), not the
+			// byte: positions on it subtract it.
+			let w = self.width.max(1) as usize;
+			let at =
+				|k: usize| floor_char(text, range.start + k.saturating_mul(w).min(len)) - range.start;
+			let (a, b) = (at(sub as usize), at(sub as usize + 1));
+			let col = self.col(text, line, a);
+			return (RowStart { byte: a as u32, col, indent: 0 }, b);
 		}
 		if self.cached != Some(line) {
 			self.scratch.clear();
-			let s = text.line(line);
+			self.line_buf.clear();
+			self.line_buf.extend(text.chunks_in(range));
 			let scratch = &mut self.scratch;
-			wrap::rows(&s, self.width, self.tab, self.hang, self.mode, |r| scratch.push(r));
+			wrap::rows(&self.line_buf, self.width, self.tab, self.hang, self.mode, |r| {
+				scratch.push(r);
+			});
 			self.cached = Some(line);
 		}
 		row_in(&self.scratch, sub, len)
@@ -538,16 +560,35 @@ impl DisplayMap {
 		if rows <= 1 {
 			return 0;
 		}
-		// Rows are few; walk them.
-		let mut sub = 0;
-		while sub + 1 < rows {
-			let (_, next) = self.row(text, line, sub);
-			if byte < next {
-				break;
+		// The last row starting at or before `byte` (a long line has
+		// thousands).
+		let sub = if text.line_range(line).len() > limits::WRAP_SYNC_BYTES {
+			if let Some(starts) = self.starts.get(line) {
+				starts
+					.partition_point(|r| r.byte as usize <= byte)
+					.saturating_sub(1)
+			} else {
+				// The stand-in rows of `width` bytes ([`Self::row`]): row
+				// `k + 1` starts at the char boundary at or before `(k + 1) *
+				// width`, which `byte` may already be past.
+				let w = self.width.max(1) as usize;
+				let k = byte / w;
+				let range = text.line_range(line);
+				let next = (k + 1).saturating_mul(w).min(range.len());
+				if byte >= floor_char(text, range.start + next) - range.start {
+					k + 1
+				} else {
+					k
+				}
 			}
-			sub += 1;
-		}
-		sub
+		} else {
+			self.row(text, line, 0);
+			self
+				.scratch
+				.partition_point(|r| r.byte as usize <= byte)
+				.saturating_sub(1)
+		};
+		sub.min(rows as usize - 1) as u32
 	}
 
 	/// The logical column of byte `byte` (in the line) of line `line`.
@@ -758,6 +799,57 @@ mod tests {
 		assert_eq!(map.phantoms_above(2), 2);
 		assert!(map.set_phantoms([]));
 		assert_eq!(map.slot(1), Slot::Text(1, 0));
+	}
+
+	#[test]
+	fn a_counted_long_line_never_puts_the_whole_line_in_one_row() {
+		// Counted by the background pass before its row starts are in (or
+		// after they left the kept few).
+		let line = "word ".repeat(100_000);
+		let text = rope(&format!("{line}\nx\n"));
+		let mut map = DisplayMap::new(0..text.len_lines(), 4);
+		map.set_wrap(Some(80), WrapMode::Whitespace);
+		let n = wrap::rows(&line, 80, 4, false, WrapMode::Whitespace, |_| {});
+		map.set_count(0, n);
+		assert!(!map.has_rows(0));
+		for sub in [0, 1, n / 2, n - 1] {
+			let (start, next) = map.row(&text, 0, sub);
+			assert!(next - start.byte as usize <= 80, "row {sub}: {start:?}..{next}");
+		}
+		// The worker's row starts replace the stand-ins.
+		let mut starts = Vec::new();
+		wrap::rows(&line, 80, 4, false, WrapMode::Whitespace, |r| starts.push(r));
+		map.set_rows(0, starts.clone());
+		assert_eq!(map.row(&text, 0, 1).0, starts[1]);
+		let last = starts[n as usize - 1].byte as usize;
+		assert_eq!(map.sub_of(&text, 0, last), n - 1);
+		assert_eq!(map.sub_of(&text, 0, last - 1), n - 2);
+	}
+
+	#[test]
+	fn stand_in_rows_of_a_wide_long_line_keep_columns_and_carets_on_them() {
+		// 中 is 3 bytes and 2 columns: byte offsets and columns part ways.
+		let line = "中".repeat(100_000);
+		assert!(line.len() > limits::WRAP_SYNC_BYTES);
+		let text = rope(&format!("{line}\nx\n"));
+		let mut map = DisplayMap::new(0..text.len_lines(), 4);
+		map.set_wrap(Some(80), WrapMode::Character);
+		let n = wrap::rows(&line, 80, 4, false, WrapMode::Character, |_| {});
+		map.set_count(0, n);
+		assert!(!map.has_rows(0));
+		// Row 1 starts at byte 78 (the char boundary before 80), column 52.
+		let (start, next) = map.row(&text, 0, 1);
+		assert_eq!((start.byte, start.col, next), (78, 52, 159));
+		// Every char of the first rows: the caret's row holds its byte, its
+		// display column fits the row, and hitting it there comes back.
+		for byte in (0..600).step_by(3) {
+			let (l, row, x) = map.point(&text, byte);
+			let (start, next) = map.row(&text, 0, row as u32);
+			assert_eq!(l, 0);
+			assert!((start.byte as usize..next).contains(&byte), "byte {byte} on row {row}");
+			assert!(x <= 80, "byte {byte}: column {x}");
+			assert_eq!(map.hit(&text, row, f64::from(x)), byte, "byte {byte}");
+		}
 	}
 
 	#[test]
