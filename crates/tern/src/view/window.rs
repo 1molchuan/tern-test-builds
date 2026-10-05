@@ -487,6 +487,12 @@ impl Doc for Tern {
 		if !self.plugins.settled() && self.session.local_settled() {
 			crate::plugins::window_start(self);
 		}
+		// Output past the last poll's parse budget: parse the next share now,
+		// draw it this frame, and ask for another.
+		let backlogged = self.session.backlogged();
+		if backlogged {
+			self.poll_deferred();
+		}
 		self.render_stale_screens();
 		fps::tick(self);
 		tabbar::follow(self);
@@ -498,7 +504,7 @@ impl Doc for Tern {
 		let git = super::git::tick(self, now_ms);
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		let git = false;
-		stage || pip || peek || files || git || launching
+		stage || pip || peek || files || git || launching || backlogged
 	}
 
 	fn fit(&mut self) {

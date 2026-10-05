@@ -2948,6 +2948,13 @@ impl Session {
 			.min()
 	}
 
+	/// Whether a pane's output waits past the last poll's parse budget
+	/// ([`Terminal::backlogged`]): the window polls again each frame until
+	/// it has caught up.
+	pub fn backlogged(&self) -> bool {
+		self.panes.iter().any(|p| p.term.as_ref().is_some_and(Terminal::backlogged))
+	}
+
 	/// Parses queued output of every pane, handles what the programs asked
 	/// for and notices exits; says what changed.
 	pub fn poll(&mut self) -> Polled {

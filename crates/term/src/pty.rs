@@ -54,6 +54,15 @@ use crate::{Config, TermProgram, shell, terminfo};
 /// How long a synchronized update may keep the screen from being drawn before
 pub const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long one [`Terminal::pump`] of a remote terminal may parse before it
+/// leaves the rest for the next ([`Terminal::backlogged`]): about half a
+/// 60 Hz frame, so a window mirroring a program that floods output still
+/// presents every frame instead of parsing the whole flood first.
+const PARSE_BUDGET: Duration = Duration::from_millis(8);
+
+/// The bytes a budgeted parse feeds between clock checks.
+const PARSE_CHUNK: usize = 64 * 1024;
+
 /// Why a terminal could not start.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, thiserror::Error)]
@@ -233,6 +242,10 @@ pub struct Terminal {
 	/// The screen took a size the program has not been told yet
 	/// ([`Terminal::reflow_pixels`]).
 	untold:          bool,
+	/// A remote terminal's output taken from the inbox but past the last
+	/// pump's [`PARSE_BUDGET`]; `backlog[parsed..]` is still to parse.
+	backlog:         Vec<u8>,
+	parsed:          usize,
 }
 
 impl std::fmt::Debug for Terminal {
@@ -474,6 +487,8 @@ impl Terminal {
 			focus: None,
 			sync_started: None,
 			untold: false,
+			backlog: Vec::new(),
+			parsed: 0,
 		})
 	}
 
@@ -520,6 +535,8 @@ impl Terminal {
 			focus: None,
 			sync_started: None,
 			untold: false,
+			backlog: Vec::new(),
+			parsed: 0,
 		})
 	}
 
@@ -541,6 +558,8 @@ impl Terminal {
 			focus: None,
 			sync_started: None,
 			untold: false,
+			backlog: Vec::new(),
+			parsed: 0,
 		}
 	}
 
@@ -567,6 +586,13 @@ impl Terminal {
 		self.pump_inner(None)
 	}
 
+	/// Whether output a [`Terminal::pump`] left past its parse budget is
+	/// waiting: the host should pump again on its next frame.
+	#[must_use]
+	pub fn backlogged(&self) -> bool {
+		self.parsed < self.backlog.len()
+	}
+
 	/// When the held synchronized update times out, so the host can wake and
 	/// call [`Terminal::pump`] then; None when no update is held.
 	#[must_use]
@@ -579,23 +605,52 @@ impl Terminal {
 	/// A batch that ends one block and begins another (ESU then BSU) keeps the
 	/// old start: the completed frame is no longer on the screen to draw, and
 	/// restarting the timer would let back-to-back blocks starve drawing.
-	fn pump_inner(&mut self, tee: Option<&mut Vec<u8>>) -> bool {
-		let bytes = {
-			let mut inbox = self.inbox.lock();
-			match &self.backend {
-				#[cfg(not(target_arch = "wasm32"))]
-				Backend::Pty { reader, .. } => reader.taken(&mut inbox),
-				Backend::Remote(_) => std::mem::take(&mut *inbox),
-			}
+	fn pump_inner(&mut self, mut tee: Option<&mut Vec<u8>>) -> bool {
+		let mut changed = match &self.backend {
+			#[cfg(not(target_arch = "wasm32"))]
+			Backend::Pty { reader, .. } => {
+				let bytes = reader.taken(&mut self.inbox.lock());
+				if !bytes.is_empty() {
+					let _span = tracing::trace_span!("pty_parse", bytes = bytes.len()).entered();
+					self.screen.feed(&bytes);
+					if let Some(tee) = tee {
+						tee.extend_from_slice(&bytes);
+					}
+				}
+				!bytes.is_empty()
+			},
+			Backend::Remote(_) => {
+				{
+					let mut inbox = self.inbox.lock();
+					if self.parsed == self.backlog.len() {
+						self.backlog.clear();
+						self.parsed = 0;
+						std::mem::swap(&mut self.backlog, &mut inbox);
+					} else {
+						self.backlog.drain(..self.parsed);
+						self.parsed = 0;
+						self.backlog.extend_from_slice(&inbox);
+						inbox.clear();
+					}
+				}
+				let start = self.parsed;
+				let deadline = Instant::now() + PARSE_BUDGET;
+				let _span = tracing::trace_span!("pty_parse", bytes = self.backlog.len() - start).entered();
+				while self.parsed < self.backlog.len() {
+					let end = self.backlog.len().min(self.parsed + PARSE_CHUNK);
+					let chunk = &self.backlog[self.parsed..end];
+					self.screen.feed(chunk);
+					if let Some(tee) = tee.as_deref_mut() {
+						tee.extend_from_slice(chunk);
+					}
+					self.parsed = end;
+					if Instant::now() >= deadline {
+						break;
+					}
+				}
+				self.parsed > start
+			},
 		};
-		let mut changed = !bytes.is_empty();
-		if changed {
-			let _span = tracing::trace_span!("pty_parse", bytes = bytes.len()).entered();
-			self.screen.feed(&bytes);
-			if let Some(tee) = tee {
-				tee.extend_from_slice(&bytes);
-			}
-		}
 		self.flush_replies();
 		if self.screen.synchronized() {
 			let now = Instant::now();
