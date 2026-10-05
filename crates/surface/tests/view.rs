@@ -2850,6 +2850,52 @@ fn a_picker_update_does_not_regrow_its_bars() {
 	assert!(!pane.app.ui.has_class(fill(&pane), "grow"), "an update jumps to the value");
 }
 
+#[test]
+fn a_picker_preview_follows_the_focused_section() {
+	// omp's /copy: → focuses the turn's blocks below its whole message in
+	// the preview, ↑/↓ walk them.
+	let mut pane = Pane::new();
+	let prose = "A line of the answer, long enough to wrap in the preview.\n\n".repeat(30);
+	let section = |id: String, text: String| json!({"id": id, "k": "md", "p": {"role": "omp.picker.block", "text": text}});
+	let mut sections = vec![section("whole".to_owned(), prose)];
+	sections.extend((0..4).map(|i| section(format!("b{i}"), format!("block {i}"))));
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Copy", "size": "lg", "layout": "timeline", "preview": "side",
+		"items": [{"id": "t", "label": "Turn"}], "selected": "t", "focus": "list",
+	}, "c": sections}]]));
+	pane.sync(None);
+	let pv = {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|id| ui.is_attached(*id) && ui.has_class(*id, "pk-pv"))
+			.expect("the preview is drawn")
+	};
+	assert!(pane.app.ui.max_scroll(pv)[1] > 0.0, "the whole message overflows the preview");
+	assert_eq!(pane.app.ui.node(pv).scroll[1], 0.0);
+	let shown = |pane: &Pane, id: &str| {
+		let ui = &pane.app.ui;
+		let el = pane.el(id).expect("the block is drawn");
+		let top = ui.offset_in(el, pv)[1] - ui.node(pv).scroll[1];
+		top >= 0.0 && top + ui.box_size(el)[1] <= ui.client_size(pv)[1] + 0.5
+	};
+	assert!(!shown(&pane, "b0"), "the blocks start below the fold");
+	pane.frame(json!([["set", "pk", {"focus": "preview"}],
+		["set", "b0", {"role": "omp.picker.block.focused"}]]));
+	pane.sync(None);
+	assert!(shown(&pane, "b0"), "→ brings the focused block into view");
+	pane.app.ui.scroll_to(pv, 0.0, 0.0, ScrollBehavior::Instant);
+	pane.frame(json!([["set", "pk", {"subtitle": "Pick a block"}]]));
+	pane.sync(None);
+	assert_eq!(pane.app.ui.node(pv).scroll[1], 0.0, "an update keeps a wheel-scrolled preview");
+	pane.frame(json!([["set", "b0", {"role": "omp.picker.block"}],
+		["set", "b3", {"role": "omp.picker.block.focused"}]]));
+	pane.sync(None);
+	assert!(shown(&pane, "b3"), "↓ follows the focus");
+}
+
 /// The host find's current match in a view (`stencil_surface::find`).
 mod find {
 	use stencil_surface::find::{Hit, Query};

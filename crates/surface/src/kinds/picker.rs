@@ -77,6 +77,9 @@ const SCOPES_MIN: f32 = 760.0;
 const LABEL_MIN: f32 = 260.0;
 /// Fact columns with their own CSS width slot (`.c0`–`.c7`).
 const MAX_COLUMNS: usize = 8;
+/// Role of the preview section the program's keys walk while `focus` is
+/// `preview` (omp's /copy block view, ↑/↓ after →).
+const FOCUSED_SECTION: &str = "omp.picker.block.focused";
 
 // ---------------------------------------------------------------- data
 
@@ -417,6 +420,8 @@ struct PickerState {
 	pool:       Vec<PoolRow>,
 	/// Scroll the selection into view on the next fit.
 	reveal:     bool,
+	/// The preview section last scrolled into view as the keys' focus.
+	pv_focus:   Option<NodeId>,
 	/// Scopes for the narrow head menu: `(id, label)`.
 	scopes:     Vec<(String, String)>,
 	/// Hidden fact columns (bit per column index).
@@ -1991,8 +1996,37 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			}
 		}
 	}
+	reveal_preview_focus(ui, dom, ps);
 	if ps.fill(ui, zoom) {
 		cx.st.dirty = true;
+	}
+}
+
+/// While the keys drive the preview, scrolls the pane to the section they
+/// moved to, once per move: a section below the fold (a long whole message
+/// first) is otherwise focused out of sight. Wheel scrolling stays free.
+fn reveal_preview_focus<A: 'static>(ui: &mut Ui<A>, dom: Dom, ps: &mut PickerState) {
+	let focused = if ui.has_class(dom.sheet, "f-preview") {
+		ui.children(dom.pv_slot).iter().copied().find(|&kid| {
+			ui.attr(kid, "data-role")
+				.and_then(|v| v.text())
+				.is_some_and(|role| role == FOCUSED_SECTION)
+		})
+	} else {
+		None
+	};
+	if focused == ps.pv_focus {
+		return;
+	}
+	ps.pv_focus = focused;
+	let Some(section) = focused else { return };
+	let top = ui.offset_in(section, dom.pv)[1] - ui.node(dom.pv).layout.border[0];
+	let h = ui.box_size(section)[1];
+	let [left, current] = ui.node(dom.pv).scroll;
+	let view_h = ui.client_size(dom.pv)[1];
+	let at = list::reveal_offset(top, h, current, view_h, RevealAt::Nearest);
+	if (at - current).abs() > 0.5 {
+		ui.scroll_to(dom.pv, left, at.max(0.0), ScrollBehavior::Instant);
 	}
 }
 
