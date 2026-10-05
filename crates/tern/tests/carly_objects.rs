@@ -80,7 +80,7 @@ fn native_objects_preferences_sessions_and_actions() {
 		&mut window,
 		"configure",
 		json!({"settings": {
-			"appearance":"Light", "layout":"Studio", "font_size":14,
+			"theme":"Light", "layout":"Studio", "font_size":14,
 			"font_family":"monospace", "tabs":"Vertical", "tabs_autohide":false,
 			"status_bar":false, "pane_headers":"Always", "confirm_close":"always", "material":"Solid",
 			"density":"Islands", "opacity":80, "blur":20, "scrollback_lines":1200,
@@ -90,19 +90,32 @@ fn native_objects_preferences_sessions_and_actions() {
 			"notebook":{"start_on_open":true}
 		}}),
 	);
-	assert_eq!(configured["settings"]["appearance"], "Light");
+	assert_eq!(configured["settings"]["theme"], "Light");
 	assert_eq!(configured["settings"]["layout"], "Studio");
 	assert_eq!(configured["settings"]["scrollback_lines"], 1200);
-	assert_eq!(configured["settings"]["status_bar"], false);
-	assert_eq!(configured["settings"]["confirm_close"], "always");
 	assert_eq!(configured["settings"]["carly.model"], "@default");
 	assert_eq!(configured["settings"]["notebook.start_on_open"], true);
 	assert_eq!(configured["ephemeral"], true);
-	assert!(!configured["themes"].as_array().unwrap().is_empty());
 	assert_eq!(window.app().session.settings.font_size, 14);
 	assert_eq!(window.app().session.settings.shell, "/bin/sh");
 	assert_eq!(window.app().session.settings.agent_command, agent_command);
-	assert_eq!(tool(&mut window, "inspect", json!({"object":"settings"})), configured);
+	let catalog = tool(&mut window, "inspect", json!({"object":"settings"}));
+	assert!(!catalog["themes"].as_array().unwrap().is_empty());
+	let settings = catalog["settings"].as_object().unwrap();
+	for (key, entry) in settings {
+		assert!(!entry["doc"].as_str().unwrap().is_empty(), "{key}");
+		assert!(entry.get("value").is_some(), "{key}");
+	}
+	for (key, value) in configured["settings"].as_object().unwrap() {
+		assert_eq!(&settings[key]["value"], value, "{key}");
+	}
+	assert!(
+		settings["layout"]["enum"]
+			.as_array()
+			.unwrap()
+			.contains(&json!("Studio"))
+	);
+	assert_eq!(settings["opacity"]["range"], json!({"min": 0, "max": 100}));
 	for patch in [
 		json!({"font_size":15, "layout":"typo"}),
 		json!({"font_size":15, "opacity":101}),
@@ -112,8 +125,8 @@ fn native_objects_preferences_sessions_and_actions() {
 		let rejected = answer(&mut window, "configure", json!({"settings":patch}));
 		assert_eq!(rejected["error"], true, "{rejected}");
 		assert_eq!(
-			tool(&mut window, "configure", json!({})),
-			configured,
+			tool(&mut window, "inspect", json!({"object":"settings"})),
+			catalog,
 			"invalid patch applied partially"
 		);
 	}

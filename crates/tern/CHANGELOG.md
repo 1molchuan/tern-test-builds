@@ -16,6 +16,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - **`tern plugin install github.com/OWNER/REPO/PATH`** installs the plugin in a folder of a GitHub repository, such as the SDK's examples: `tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/jsonx`
 
+### Changed
+
+- Carly knows what every setting does: she reads each one's description, choices and limits before changing it, and a value out of range is refused rather than quietly clamped
+
 ## 0.5.0
 
 ### Added

@@ -75,50 +75,6 @@ fn arg<'a>(call: &'a Call, key: &str) -> &'a str {
 /// What Carly is told about Tern.
 pub const GUIDE: &str = include_str!("prompt.md");
 
-/// The configure tool's typed settings (`settings.properties`), built as
-/// two `json!` objects: one is past the macro's recursion limit.
-fn settings_properties() -> Value {
-	let mut properties = json!({
-		"appearance": { "type": "string", "enum": ["System","Light","Dark"] },
-		"theme_dark": { "type": "string", "description": "A name from themes." },
-		"theme_light": { "type": "string", "description": "A name from themes." },
-		"follow_omp_themes": { "type": "boolean" },
-		"layout": { "type": "string", "enum": ["Rail","Float","Tiles","Studio"] },
-		"font_size": { "type": "integer", "minimum": stencil_termview::FONT_RANGE.0, "maximum": stencil_termview::FONT_RANGE.1 },
-		"font_family": { "type": "string" },
-		"font_family_bold": { "type": "string" },
-		"font_family_italic": { "type": "string" },
-		"font_family_bold_italic": { "type": "string" },
-		"font_weight": { "type": "integer", "minimum": crate::settings::WEIGHT_RANGE.0, "maximum": crate::settings::WEIGHT_RANGE.1 },
-		"adjust_cell_height": { "type": "string", "description": "Line height: whole px added to each terminal row (\"2\", \"-1\") or a percentage (\"20%\"); \"0\" is none." },
-		"ui_font": { "type": "string" },
-		"code_font": { "type": "string" }
-	});
-	let rest = json!({
-		"tabs": { "type": "string", "enum": ["Horizontal","Vertical"] },
-		"tabs_autohide": { "type": "boolean" },
-		"status_bar": { "type": "boolean" },
-		"pane_headers": { "type": "string", "enum": ["Never","Split","Always"] },
-		"confirm_close": { "type": "string", "enum": ["never","running_programs","always"] },
-		"material": { "type": "string", "enum": ["Glass","Clear","Solid"] },
-		"density": { "type": "string", "enum": ["Compact","Islands"] },
-		"opacity": { "type": "integer", "minimum": 0, "maximum": 100 },
-		"blur": { "type": "integer", "minimum": 0, "maximum": crate::settings::MAX_BLUR },
-		"scrollback_lines": { "type": "integer", "minimum": 0 },
-		"shell": { "type": "string" },
-		"agent_command": { "type": "string" },
-		"new_tabs": { "type": "string", "enum": ["Focused","Home"] },
-		"new_blocks": { "type": "string", "enum": ["Shell","Agent"] },
-		"agent_placement": { "type": "string", "enum": ["split","replace_if_alone","new_tab"] },
-		"copy_on_select": { "type": "boolean" },
-		"pointer_shape": { "type": "string", "enum": ["text","arrow"] }
-	});
-	if let (Value::Object(properties), Value::Object(rest)) = (&mut properties, rest) {
-		properties.extend(rest);
-	}
-	properties
-}
-
 /// The tools omp's agent sees.
 fn build_registry() -> Vec<Builtin> {
 	let block = json!({
@@ -140,7 +96,8 @@ fn build_registry() -> Vec<Builtin> {
 				description: String::from(
 					"Inspect structured Tern objects without moving focus: window/current session or \
 					 all sessions, hosts with identity and connection state, tabs with split layouts, \
-					 panes (including agents, files, boards and screen blocks), preferences or cached \
+					 panes (including agents, files, boards and screen blocks), every setting with its \
+					 value, type, choices, range and description (plus the theme names), or cached \
 					 process samples from this machine (not remote hosts). For a block's contents use \
 					 object=block or read_block. Processes use the existing background sampler, never \
 					 sample synchronously; the first sample waits up to 10 seconds, later calls can \
@@ -167,20 +124,22 @@ fn build_registry() -> Vec<Builtin> {
 				name:        "configure",
 				label:       "Configure preferences",
 				description: String::from(
-					"Read every setting as flat dotted keys and the theme catalog, or update any \
-					 persisted setting in one typed patch. Inspect settings first for names and \
-					 current values; enum spelling matches Tern's persisted preferences. The whole \
-					 patch validates before applying through Tern's normal save path. Shell and \
-					 new-block settings affect future blocks; scrollback updates live terminals.",
+					"Change persisted settings in one patch. Keys and values are the ones inspect \
+					 object=settings lists: dotted keys (nested objects work too), each value of its \
+					 listed type, choices and range, null only where nullable. The whole patch \
+					 validates before applying through Tern's normal save path: an unknown key or \
+					 invalid value rejects all of it. Shell and new-block settings affect future \
+					 blocks; scrollback updates live terminals. Answers with the changed settings' new \
+					 values.",
 				),
 				parameters:  json!({
 					"type": "object",
 					"additionalProperties": false,
+					"required": ["settings"],
 					"properties": { "settings": {
 						"type": "object",
-						"description": "Any leaf setting listed by inspect object=settings. Dotted paths and nested objects are accepted. Unknown names or invalid typed values reject the whole patch.",
-						"additionalProperties": true,
-						"properties": settings_properties()
+						"description": "Setting keys from inspect object=settings to their new values.",
+						"additionalProperties": true
 					} }
 				}),
 			},
@@ -797,16 +756,11 @@ fn json_answer(value: Value) -> Answer {
 	Answer::ok(value.to_string())
 }
 
+/// `inspect object="settings"`: every setting's catalog entry, the theme
+/// names `theme_dark` and `theme_light` take, and whether changes persist.
 fn preferences(app: &Tern) -> Result<Value, String> {
-	let mut settings = crate::plugins::cx::settings::list_all(&app.session.settings)?;
-	let settings = settings
-		.as_object_mut()
-		.ok_or("settings must serialize as an object")?;
-	if let Some(theme) = settings.remove("theme") {
-		settings.insert(String::from("appearance"), theme);
-	}
 	Ok(json!({
-		"settings": settings,
+		"settings": crate::plugins::cx::settings::catalog(&app.session.settings)?,
 		"themes": app.session.themes.iter().map(|theme| theme.name.as_str()).collect::<Vec<_>>(),
 		"ephemeral": app.session.ephemeral(),
 	}))
@@ -814,7 +768,10 @@ fn preferences(app: &Tern) -> Result<Value, String> {
 
 fn configure(app: &mut Tern, args: &Value) -> Answer {
 	match crate::plugins::cx::settings::configure(app, args) {
-		Ok(()) => preferences(app).map_or_else(Answer::err, json_answer),
+		Ok(changed) => json_answer(json!({
+			"settings": changed,
+			"ephemeral": app.session.ephemeral(),
+		})),
 		Err(error) => Answer::err(error),
 	}
 }

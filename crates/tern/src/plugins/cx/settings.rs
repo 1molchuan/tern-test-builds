@@ -146,15 +146,26 @@ fn list(settings: &Settings, prefix: &str) -> Result<Value, String> {
 	serde_json::to_value(values).map_err(|error| error.to_string())
 }
 
-/// Lists every preference as the dotted keys Carly's inspect tool exposes.
-pub(crate) fn list_all(settings: &Settings) -> Result<Value, String> {
-	list(settings, "")
+/// Every preference as a dotted key with its value and [`meta`]: what
+/// Carly's `inspect object="settings"` reads instead of a typed schema.
+pub(crate) fn catalog(settings: &Settings) -> Result<Map<String, Value>, String> {
+	let Value::Object(values) = list(settings, "")? else {
+		return Err(String::from("settings must serialize as an object"));
+	};
+	values
+		.into_iter()
+		.map(|(key, value)| {
+			let mut entry = meta(&key)?;
+			entry.insert(String::from("value"), value);
+			Ok((key, Value::Object(entry)))
+		})
+		.collect()
 }
 
-fn describe(app: &Tern, key: &str) -> Result<Value, String> {
-	let key = canonical(key);
-	let defaults = tree(&Settings::default())?;
-	let default = lookup(&defaults, key)?;
+/// A preference's type, choices, effective range, nullability and Rust
+/// documentation, shared by `describe` and [`catalog`]; absent facts are
+/// left out.
+fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	let shape = settings_schema::shape(key);
 	let variants = match key {
 		"layout" => json!(crate::settings::Layout::ALL.map(|choice| choice.label())),
@@ -162,17 +173,9 @@ fn describe(app: &Tern, key: &str) -> Result<Value, String> {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		"cloud.size" => json!(crate::settings::cloud::MachineSize::ALL.map(|choice| choice.wire())),
 		"prompt_style" => json!(stencil_term::PromptStyle::ALL.map(|style| style.name())),
-		"theme_dark" | "theme_light" => json!(
-			app.session
-				.themes
-				.iter()
-				.map(|theme| theme.name.as_str())
-				.collect::<Vec<_>>()
-		),
 		_ if !shape.variants.is_empty() => json!(shape.variants),
 		_ => Value::Null,
 	};
-	let range = effective_range(key, shape.range)?;
 	let kind = if variants.is_array() {
 		"enum"
 	} else if shape.kind == "object" {
@@ -180,10 +183,38 @@ fn describe(app: &Tern, key: &str) -> Result<Value, String> {
 	} else {
 		shape.kind
 	};
-	Ok(json!({"type": kind,
-		"enum": variants, "range": range, "default": default,
-		"nullable": shape.nullable && key != "status_bar",
-		"doc": settings_schema::doc(shape.owner, key.rsplit('.').next().unwrap_or(key))}))
+	let mut meta = Map::new();
+	meta.insert(String::from("type"), json!(kind));
+	if variants.is_array() {
+		meta.insert(String::from("enum"), variants);
+	}
+	if let Some(range) = effective_range(key, shape.range)? {
+		meta.insert(String::from("range"), range);
+	}
+	if shape.nullable && key != "status_bar" {
+		meta.insert(String::from("nullable"), json!(true));
+	}
+	let field = key.rsplit('.').next().unwrap_or(key);
+	meta.insert(String::from("doc"), json!(settings_schema::doc(shape.owner, field)));
+	Ok(meta)
+}
+
+fn describe(app: &Tern, key: &str) -> Result<Value, String> {
+	let key = canonical(key);
+	let defaults = tree(&Settings::default())?;
+	let mut meta = meta(key)?;
+	meta.insert(String::from("default"), lookup(&defaults, key)?.clone());
+	if matches!(key, "theme_dark" | "theme_light") {
+		let themes: Vec<_> = app
+			.session
+			.themes
+			.iter()
+			.map(|theme| theme.name.as_str())
+			.collect();
+		meta.insert(String::from("type"), json!("enum"));
+		meta.insert(String::from("enum"), json!(themes));
+	}
+	Ok(Value::Object(meta))
 }
 
 fn effective_range(key: &str, range: Option<Value>) -> Result<Option<Value>, String> {
@@ -270,7 +301,10 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 		}
 		if let Some(name) = value[key].as_str() {
 			if !app.session.themes.iter().any(|theme| theme.name == name) {
-				return Err(format!("Unknown theme `{name}`. configure lists themes."));
+				return Err(format!(
+					"Unknown theme `{name}`. inspect object=settings and cx.settings:themes() list \
+					 themes."
+				));
 			}
 		}
 	}
@@ -337,61 +371,47 @@ fn bind(app: &mut Tern, chord: &str, actions: Value) -> Result<(), String> {
 	set_many(app, &Map::from_iter([(String::from("keybinds"), keybinds)]))
 }
 
-/// Applies a whole typed Tern settings patch through the normal settings path.
-pub(crate) fn configure(app: &mut Tern, args: &Value) -> Result<(), String> {
-	if !args.is_object()
-		|| args
-			.as_object()
-			.is_some_and(|args| args.keys().any(|key| key != "settings"))
-	{
-		return Err(String::from("configure takes only an optional settings object."));
-	}
-	let Some(settings) = args.get("settings") else {
-		return Ok(());
-	};
-	let changes = settings
+/// Applies Carly's `configure` patch (`{"settings": {key: value}}`, the keys
+/// [`catalog`] lists, dotted or nested) through [`set_many`] and returns the
+/// patched leaves' new values.
+///
+/// # Errors
+///
+/// Arguments other than one settings object, a number outside its key's
+/// effective range (which [`set_many`] would clamp instead), or anything
+/// [`set_many`] rejects; nothing applies then.
+pub(crate) fn configure(app: &mut Tern, args: &Value) -> Result<Map<String, Value>, String> {
+	let patch = args
 		.as_object()
-		.cloned()
-		.ok_or("settings must be an object")?;
-	let mut changes = changes;
-	if let Some(appearance) = changes.remove("appearance") {
-		if changes.contains_key("theme") {
-			return Err(String::from("Choose appearance or theme, not both."));
+		.filter(|args| args.len() == 1)
+		.and_then(|args| args.get("settings"))
+		.and_then(Value::as_object)
+		.ok_or("configure takes one settings object.")?;
+	let mut leaves = BTreeMap::new();
+	for (key, value) in patch {
+		flatten(value, canonical(key), &mut leaves);
+	}
+	for (key, value) in &leaves {
+		let Some(range) = effective_range(key, settings_schema::shape(key).range)? else {
+			continue;
+		};
+		let outside = value.as_f64().is_some_and(|number| {
+			range["min"].as_f64().is_some_and(|min| number < min)
+				|| range["max"].as_f64().is_some_and(|max| number > max)
+		});
+		if outside {
+			return Err(format!("{key} must be {}–{}.", range["min"], range["max"]));
 		}
-		changes.insert(String::from("theme"), appearance);
 	}
-	let follow = match changes.remove("follow_omp_themes") {
-		None | Some(Value::Bool(false)) => false,
-		Some(Value::Bool(true)) => true,
-		Some(_) => return Err(String::from("follow_omp_themes must be a boolean.")),
-	};
-	if follow && (changes.contains_key("theme_dark") || changes.contains_key("theme_light")) {
-		return Err(String::from("Choose follow_omp_themes or explicit themes, not both."));
-	}
-	if follow {
-		changes.insert(String::from("theme_dark"), Value::Null);
-		changes.insert(String::from("theme_light"), Value::Null);
-	}
-	let (min_font, max_font) = stencil_termview::FONT_RANGE;
-	if changes
-		.get("font_size")
-		.and_then(Value::as_u64)
-		.is_some_and(|px| !(u64::from(min_font)..=u64::from(max_font)).contains(&px))
-		|| changes
-			.get("opacity")
-			.and_then(Value::as_u64)
-			.is_some_and(|opacity| opacity > 100)
-		|| changes
-			.get("blur")
-			.and_then(Value::as_u64)
-			.is_some_and(|blur| blur > u64::from(crate::settings::MAX_BLUR))
-	{
-		return Err(format!(
-			"font_size must be {min_font}–{max_font}, opacity 0–100, blur 0–{}.",
-			crate::settings::MAX_BLUR
-		));
-	}
-	set_many(app, &changes)
+	set_many(app, patch)?;
+	let tree = tree(&app.session.settings)?;
+	leaves
+		.into_keys()
+		.map(|key| {
+			let value = lookup(&tree, &key)?.clone();
+			Ok((key, value))
+		})
+		.collect()
 }
 
 #[cfg(test)]
@@ -491,26 +511,33 @@ mod tests {
 		let before = app.session.settings.clone();
 		for patch in [
 			json!({"opacity": 101}),
+			json!({"font_size": 16, "frame_latency": 4}),
+			json!({"notebook": {"autosave_secs": crate::settings::notebook::MAX_AUTOSAVE_SECS + 1}}),
 			json!({"font_size": 16, "not_a_setting": true}),
 			json!({"layout": "unknown"}),
-			json!({"appearance": "Light", "theme": "Dark"}),
 		] {
 			assert!(configure(&mut app, &json!({"settings": patch})).is_err(), "{patch}");
 			assert_eq!(app.session.settings, before);
 		}
-		configure(
+		assert!(configure(&mut app, &json!({})).is_err());
+		let changed = configure(
 			&mut app,
 			&json!({"settings": {
-				"appearance": "Light",
-				"font_size": 16,
+				"theme": "Light",
+				"terminal.font_size": 16,
+				"frame_latency": 3,
 				"adjust_cell_height": "20%",
 				"carly.model": "@default",
 				"notebook": {"start_on_open": true}
 			}}),
 		)
 		.expect("full settings update");
+		assert_eq!(changed["font_size"], 16);
+		assert_eq!(changed["notebook.start_on_open"], true);
+		assert_eq!(changed.len(), 6, "{changed:?}");
 		assert_eq!(app.session.settings.theme, ThemePref::Light);
 		assert_eq!(app.session.settings.font_size, 16);
+		assert_eq!(app.session.settings.frame_latency, 3);
 		assert_eq!(
 			app.session.settings.adjust_cell_height,
 			crate::settings::CellAdjust::Percent(20.0)

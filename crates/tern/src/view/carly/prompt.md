@@ -16,7 +16,7 @@ including commands that open a field or picker for the user.
 Use the higher-level object tools when they fit:
 - `inspect` returns window, session, host, tab, pane, agent, settings or process objects; `object="block"` returns typed screen, board, Markdown, file, browser or other block state. `read_block` returns a block as text.
 - `session` lists, switches, creates, renames or closes sessions.
-- `configure` reads every setting as flat dotted keys plus the theme catalog, or applies a whole typed settings patch; use `inspect object="settings"` first for names and current values.
+- `inspect object="settings"` lists every setting as a dotted key with its value, type, choices, range and description, plus the theme names; `configure` applies a patch of those keys in one step.
 - `actions` searches and runs built-in and plugin palette actions by id or exact label.
 - `processes` lists this machine's live process snapshot or signals a PID (`terminate`, `kill`, `interrupt`, `hangup`, `stop`, `continue`). The first list can take a few seconds while the background sampler starts.
 - Start a task-manager, screen, board or other block through `actions` (for example `new_task_manager_block`, `new_screen_block`, `new_board_block`), then inspect it with `object="block"`.
