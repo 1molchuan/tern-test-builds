@@ -5,6 +5,12 @@
 # depends only on it), and `_npp_fetch_<element>`, run at every prompt before
 # the segments are drawn (facts that change between prompts, or starting a
 # background fetch with _npp_async).
+#
+# Read after the user's startup files: with their aliases, zsh would rewrite
+# this file as it reads it (`alias -g G='| rg'` turns `B K M G T` into a pipe).
+# Aliases are off until its end, and then as they were.
+'builtin' 'typeset' -g _npp_seg_aliases=${options[aliases]}
+'builtin' 'setopt' no_aliases
 
 # The python version (p10k's _p9k_python_version, without pyenv).
 _npp_python_version() {
@@ -993,7 +999,7 @@ _npp_git_ask() {
 # Runs in the background: git's view of $1, printed as assignments to
 # VCS_STATUS_* at once when complete.
 _npp_git_collect() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	builtin cd -q -- $1 2>/dev/null || { print -r -- 'VCS_STATUS_RESULT=norepo-async'; return }
 	local -a top
 	top=(${(f)"$(command git rev-parse --show-toplevel --absolute-git-dir 2>/dev/null)"})
@@ -1104,7 +1110,7 @@ _npp_git_collect() {
 
 # Reads what _npp_git_collect printed on fd $1.
 _npp_git_read() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	local data=
 	read -r -d '' -u $1 data
 	zle -F $1 2>/dev/null
@@ -1189,7 +1195,7 @@ _npp_vcs_query() {
 # gitstatus's callback for an answer that came after the prompt was drawn:
 # $1 is 1 for a full query, $2 the directory asked about.
 _npp_vcs_resume() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	_npp_vcs_pending=0
 	_npp_vcs_ignore
 	local -F latency=$(( EPOCHREALTIME - _npp_vcs_start ))
@@ -1362,7 +1368,7 @@ _npp_init_load() {
 		if [[ -r /proc/cpuinfo ]]; then
 			typeset -gi _npp_num_cpus=${#${(@M)${(f)"$(</proc/cpuinfo)"}:#processor*}}
 		elif (( $+commands[sysctl] )); then
-			typeset -gi _npp_num_cpus="$(sysctl -n hw.logicalcpu 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)"
+			typeset -gi _npp_num_cpus="$(command sysctl -n hw.logicalcpu 2>/dev/null || command sysctl -n hw.ncpu 2>/dev/null)"
 		fi
 		(( _npp_num_cpus )) || _npp_num_cpus=1
 	fi
@@ -1388,7 +1394,7 @@ _npp_init_context() {
 		P9K_SSH=1
 	elif (( $+commands[who] )); then
 		local w ipv4='([0-9]{1,3}\.){3}[0-9]+' ipv6='(([0-9a-fA-F]+:)|:){2,}[0-9a-fA-F]+'
-		w="$(who -m 2>/dev/null)"
+		w="$(command who -m 2>/dev/null)"
 		[[ $w =~ "\(?($ipv4|$ipv6|([.][^. ]+){2})\)?\$" ]] && P9K_SSH=1
 	fi
 }
@@ -2007,7 +2013,7 @@ _npp_seg_google_app_cred() {
 
 # REPLY = a byte count as p10k writes it (512 → 512B, 1800 → 1.76K).
 _npp_system_bytes() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	local LC_ALL=C
 	local -F n=$1
 	local suf
@@ -2039,8 +2045,8 @@ _npp_fetch_disk_usage() {
 
 # Runs in the background: how full the filesystem of the cwd is.
 _npp_system_disk_collect() {
-	emulate -L zsh -o extended_glob
-	local pct=${${=${(f)"$(df -P $1 2>/dev/null)"}[2]}[5]%%%}
+	emulate -L zsh -o extended_glob -o no_aliases
+	local pct=${${=${(f)"$(command df -P $1 2>/dev/null)"}[2]}[5]%%%}
 	[[ $pct == <0-100> ]] && print -r -- "_npp_system_disk_pct=${(qq)pct}"
 }
 
@@ -2085,24 +2091,24 @@ _npp_fetch_ram() {
 
 # Runs in the background: free memory from vm_stat (macOS) or dmesg.boot (BSD).
 _npp_system_ram_collect() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	local -F free_bytes
 	local stat
 	if [[ $OSTYPE == darwin* ]]; then
-		stat="$(vm_stat 2>/dev/null)" || return
+		stat="$(command vm_stat 2>/dev/null)" || return
 		[[ $stat =~ 'Pages free:[[:space:]]+([0-9]+)' ]] || return
 		(( free_bytes += match[1] ))
 		[[ $stat =~ 'Pages inactive:[[:space:]]+([0-9]+)' ]] || return
 		(( free_bytes += match[1] ))
 		if (( ! _npp_system_ram_pagesize )); then
 			local p
-			(( $+commands[pagesize] )) && p=$(pagesize 2>/dev/null) && [[ $p == <1-> ]] || p=4096
+			(( $+commands[pagesize] )) && p=$(command pagesize 2>/dev/null) && [[ $p == <1-> ]] || p=4096
 			print -r -- "_npp_system_ram_pagesize=$p"
 			local -i _npp_system_ram_pagesize=p
 		fi
 		(( free_bytes *= _npp_system_ram_pagesize ))
 	else
-		stat="$(grep -F 'avail memory' /var/run/dmesg.boot 2>/dev/null)" || return
+		stat="$(command grep -F 'avail memory' /var/run/dmesg.boot 2>/dev/null)" || return
 		free_bytes=${${(A)=stat}[4]}
 	fi
 	_npp_system_bytes $free_bytes
@@ -2147,9 +2153,9 @@ _npp_fetch_swap() {
 
 # Runs in the background: used swap from sysctl vm.swapusage (macOS).
 _npp_system_swap_collect() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	local -F used_bytes
-	[[ "$(sysctl vm.swapusage 2>/dev/null)" =~ "used = ([0-9,.]+)([A-Z]+)" ]] || return
+	[[ "$(command sysctl vm.swapusage 2>/dev/null)" =~ "used = ([0-9,.]+)([A-Z]+)" ]] || return
 	used_bytes=${match[1]//,/.}
 	case $match[2] in
 		K) (( used_bytes *= 1024 ));;
@@ -2186,7 +2192,7 @@ _npp_fetch_wifi() {
 
 # Runs in the background: the Wi-Fi link (p10k's _p9k_prompt_wifi_async).
 _npp_system_wifi_collect() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	local airport=/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport
 	local last_tx_rate ssid link_auth rssi noise bars on out line v state iface
 	{
@@ -2318,10 +2324,10 @@ _npp_fetch_battery() {
 
 # Runs in the background: the battery from pmset (macOS).
 _npp_system_bat_pmset() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	local state remain
 	local -i bat_percent
-	local raw_data=${${(Af)"$(pmset -g batt 2>/dev/null)"}[2]}
+	local raw_data=${${(Af)"$(command pmset -g batt 2>/dev/null)"}[2]}
 	if [[ $raw_data == *InternalBattery* ]]; then
 		remain=${${(s: :)${${(s:; :)raw_data}[3]}}[1]}
 		[[ $remain == *no* ]] && remain="..."
@@ -2351,7 +2357,7 @@ _npp_system_bat_pmset() {
 
 # The battery from /sys/class/power_supply (Linux): plain reads, no fork.
 _npp_system_bat_sysfs() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	_npp_system_bat_state=
 	local -a bats=(/sys/class/power_supply/(CMB*|BAT*|*battery)/(FN))
 	(( $#bats )) || return 0
@@ -2492,7 +2498,7 @@ _npp_system_net_match() {
 # Runs in the background: interfaces and their IPv4 addresses from ip or
 # ifconfig, and the traffic of the one ip shows (p10k's net_iface_async).
 _npp_system_net_collect() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	local iface ip line
 	local -a iface2ip ips ifaces
 	if (( $+commands[ip] )) && [[ $+commands[ifconfig] == 0 || $OSTYPE == linux* ]]; then
@@ -2531,7 +2537,7 @@ _npp_system_net_collect() {
 			fi
 		elif [[ $OSTYPE == (darwin*|*bsd*|dragonfly*) ]] && (( $+commands[netstat] )); then
 			local -a lines
-			if lines=(${(f)"$(netstat -inbI $ifaces[1])"}); then
+			if lines=(${(f)"$(command netstat -inbI $ifaces[1])"}); then
 				local header=($=lines[1])
 				local -i rx_idx=$header[(Ie)Ibytes] tx_idx=$header[(Ie)Obytes]
 				if (( rx_idx && tx_idx )); then
@@ -2633,19 +2639,19 @@ _npp_system_pub_collect() {
 		case $method in
 			dig)
 				if (( $+commands[dig] )); then
-					ip="$(dig +tries=1 +short -4 A myip.opendns.com @resolver1.opendns.com 2>/dev/null)"
+					ip="$(command dig +tries=1 +short -4 A myip.opendns.com @resolver1.opendns.com 2>/dev/null)"
 					[[ $ip == ';'* ]] && ip=
 					if [[ -z $ip ]]; then
-						ip="$(dig +tries=1 +short -6 AAAA myip.opendns.com @resolver1.opendns.com 2>/dev/null)"
+						ip="$(command dig +tries=1 +short -6 AAAA myip.opendns.com @resolver1.opendns.com 2>/dev/null)"
 						[[ $ip == ';'* ]] && ip=
 					fi
 				fi
 				;;
 			curl)
-				(( $+commands[curl] )) && ip="$(curl --max-time 5 -w '\n' "$_npp_system_pub_host" 2>/dev/null)"
+				(( $+commands[curl] )) && ip="$(command curl --max-time 5 -w '\n' "$_npp_system_pub_host" 2>/dev/null)"
 				;;
 			wget)
-				(( $+commands[wget] )) && ip="$(wget -T 5 -qO- "$_npp_system_pub_host" 2>/dev/null)"
+				(( $+commands[wget] )) && ip="$(command wget -T 5 -qO- "$_npp_system_pub_host" 2>/dev/null)"
 				;;
 		esac
 		[[ $ip =~ '^[0-9a-f.:]+$' ]] || ip=''
@@ -3264,3 +3270,6 @@ _npp_seg_asdf() {
 		_npp_segment $upper green "$_npp_color1" $'\1'$REPLY "${version//\%/%%}" '' "$version"
 	done
 }
+
+options[aliases]=$_npp_seg_aliases
+'builtin' 'unset' _npp_seg_aliases

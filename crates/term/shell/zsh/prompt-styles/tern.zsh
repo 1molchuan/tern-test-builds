@@ -10,8 +10,13 @@
 # versions of the project the directory is in, user@host (as root or over
 # SSH), the time.
 
+# Aliases are off while this file is read (see native-prompt), then as they
+# were.
+'builtin' 'typeset' -g _npp_style_aliases=${options[aliases]}
+'builtin' 'setopt' no_aliases
+
 () {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	typeset -g _npp_look=native
 
 	typeset -g POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(
@@ -53,3 +58,6 @@
 	typeset -g POWERLEVEL9K_TIME_FORMAT='%D{%H:%M:%S}'
 	typeset -g POWERLEVEL9K_TIME_UPDATE_ON_COMMAND=false
 }
+
+options[aliases]=$_npp_style_aliases
+'builtin' 'unset' _npp_style_aliases

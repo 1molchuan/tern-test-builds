@@ -74,6 +74,13 @@ fi
 builtin unset -f _ksi_sourceable
 builtin unset _ksi_file _ksi_rcfile _ksi_posix_env
 
+# bash expands aliases as it reads, and the startup files just read may have
+# defined some (`alias local=…`, `alias return=…`): the rest of this file, and
+# what it reads, is read with them off. They come back at the end as they were.
+_ksi_aliases=-u
+builtin shopt -q expand_aliases && _ksi_aliases=-s
+builtin shopt -u expand_aliases
+
 _ksi_marks=1
 _ksi_cwd=1
 _ksi_title=1
@@ -341,3 +348,5 @@ builtin unset _ksi_pc _ksi_armed
 # Tab opens Tern's native completion list: see tern-complete.bash, next to this file.
 [[ ${TERN_COMPLETE-} != 1 || ! -r ${BASH_SOURCE[0]%/*}/tern-complete.bash ]] ||
 	builtin source "${BASH_SOURCE[0]%/*}/tern-complete.bash"
+builtin shopt "$_ksi_aliases" expand_aliases
+builtin unset _ksi_aliases

@@ -59,6 +59,13 @@
 # fetched in the background (`_npp_async`); a prompt forks nothing else, bar
 # the user's own segments.
 #
+# The user's aliases never apply to this code: their startup files run before
+# most of it is read or run (`alias -g G='| rg'` would turn `B K M G T` into a
+# pipe). Each file turns aliases off while it is read and puts them back at its
+# end, and everything zsh calls (hooks, widgets, handlers) runs under
+# `emulate -L zsh … -o no_aliases`, which covers what is parsed as it runs:
+# `$(…)`, `${(e)…}`, `functions[…]=`.
+#
 # Run as a script, it prints one bar's JSON instead: `NPP_SAMPLE=1` with a
 # fixed set of facts (the previews of the styles), `NPP_RENDER=1` from the
 # current directory and environment (for trying segments), the latter with the
@@ -78,6 +85,10 @@
 # Where this script and its companions are.
 'builtin' 'typeset' -g _npp_dir=${${(%):-%x}:A:h}
 [[ $_npp_style == imported || -r $_npp_dir/prompt-styles/$_npp_style.zsh ]] || 'builtin' 'return' 0
+# The rest of this file is read with aliases off (see above); put back at its
+# end. A script (below) never gets there, and needs no aliases back.
+'builtin' 'typeset' -g _npp_aliases=${options[aliases]}
+'builtin' 'setopt' no_aliases
 # The p10k configuration file the fallback verdict is keyed to.
 'builtin' 'typeset' -g _npp_config=${POWERLEVEL9K_CONFIG_FILE:-${ZDOTDIR:-$HOME}/.p10k.zsh}
 'builtin' 'typeset' -g _npp_verdicts=${XDG_CACHE_HOME:-$HOME/.cache}/stencil-term/native-prompt-fallback
@@ -518,8 +529,10 @@ _npp_render_elements() {
 }
 
 # `p10k segment` inside the user's own segment (p10k's custom segment API):
-# the same options, drawn through _npp_segment.
+# the same options, drawn through _npp_segment. The user's segment may have
+# changed the options; `-c` and `-e` are expanded without aliases, as in p10k.
 _npp_p10k_segment() {
+	emulate -L zsh -o extended_glob -o no_aliases
 	local -i OPTIND ref=0 expand=0
 	local OPTARG opt state bg=0 fg icon cond text
 	local -i has_cond=0
@@ -944,7 +957,7 @@ _npp_async() {
 
 # Reads what an _npp_async function printed on fd $1.
 _npp_async_read() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	local data= line key=$_npp_async_key[$1]
 	read -r -d '' -u $1 data
 	zle -F $1 2>/dev/null
@@ -989,7 +1002,8 @@ _npp_precmd() {
 		0)
 			setopt no_local_options prompt_percent prompt_subst prompt_cr prompt_sp no_prompt_bang
 			# Ctrl+C at the prompt collapses it too, as p10k's trap does.
-			trap '_npp_trapint; return 130' INT
+			# Parsed now, with the user's aliases: every word is quoted.
+			trap "'_npp_trapint'; 'builtin' 'return' 130" INT
 			;;
 		2)
 			# Handed back: p10k draws this prompt.
@@ -1003,7 +1017,7 @@ _npp_precmd() {
 # Returns 0 with the native prompt in charge, 1 without, 2 when it just
 # handed the prompt back to p10k.
 _npp_precmd_impl() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	local -i st=$1
 	local -a pst=(${@:2})
 	if (( ${__p9k_enabled:-0} && $+functions[prompt_powerlevel9k_teardown] )); then
@@ -1121,7 +1135,7 @@ _npp_owr() {
 # Redraws for a changed vi mode or SHOW_ON_COMMAND visibility.
 _npp_zle_update() {
 	(( _npp_active )) && [[ -z $_npp_line_finished ]] || return 0
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	_npp_mode_now
 	if [[ $REPLY != $_npp_mode ]] && (( _npp_mode_matters )); then
 		_npp_mode=$REPLY
@@ -1152,7 +1166,7 @@ _npp_w_line_pre_redraw() { _npp_zle_update }
 _npp_w_line_finish() {
 	(( _npp_active )) || return 0
 	[[ -z $_npp_line_finished ]] || return 0
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	typeset -g _npp_line_finished=1
 	local -i eph=0
 	_npp_is_ephemeral && eph=1
@@ -1399,7 +1413,7 @@ _npp_wrap_p10k() {
 # Prints one bar for the style when this file runs as a script (see the top
 # of this file): the payload, plus the input line as zsh prints it (`input`).
 _npp_standalone() {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	[[ -n $NPP_SAMPLE ]] && _npp_sample_world
 	_npp_load_segments
 	if [[ $_npp_style == imported ]]; then
@@ -1500,3 +1514,5 @@ fi
 
 'builtin' 'typeset' -ga precmd_functions
 precmd_functions=(${precmd_functions:#_npp_precmd} _npp_precmd)
+options[aliases]=$_npp_aliases
+'builtin' 'unset' _npp_aliases

@@ -28,6 +28,11 @@
 # IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 # CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+# Read after the user's startup files: aliases are off until the end of this
+# file, so that none of theirs rewrites it, and then as they were.
+'builtin' 'typeset' -g _npp_icons_aliases=${options[aliases]}
+'builtin' 'setopt' no_aliases
+
 typeset -gA _npp_icons
 
 function _npp_init_icons() {
@@ -1222,3 +1227,6 @@ typeset -gA _npp_colors=(
            grey50 244            grey54 245            grey58 246            grey62 247
            grey66 248            grey70 249            grey74 250            grey78 251
            grey82 252            grey85 253            grey89 254            grey93 255)
+
+options[aliases]=$_npp_icons_aliases
+'builtin' 'unset' _npp_icons_aliases

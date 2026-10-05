@@ -922,6 +922,46 @@ fn a_preset_takes_over_a_zsh_without_powerlevel10k() {
 }
 
 #[test]
+fn the_native_prompt_takes_over_whatever_aliases_the_zshrc_defines() {
+	// The segments are read at the first prompt, after `.zshrc`: with
+	// `alias -g G=' | rg -i '`, zsh read `for suf in B K M G T …` as a pipe
+	// and the prompt never took over.
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = std::env::temp_dir().join(format!("stencil-npp-aliases-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&fixture);
+	std::fs::create_dir_all(&fixture).unwrap();
+	let zshrc = [
+		"PROMPT='PLAIN> '",
+		"for c in {A..Z}; do alias -g $c=' | rg -i '; done",
+		"alias -g L='| less' NUL='>/dev/null 2>&1' ...='../..'",
+		"for c in local typeset print printf echo read return cd ls grep cat git sed awk sort head \
+		 tail wc date zle setopt unsetopt emulate autoload zmodload zstyle source eval command test \
+		 true false export trap shift unset exec; do alias $c=\"echo HOSTILE-$c\"; done",
+		"alias -s zsh=cat txt=less",
+		"alias npp_check='builtin print -r -- USER-ALIAS-$((6 * 7))'",
+	];
+	std::fs::write(fixture.join(".zshrc"), zshrc.join("\n") + "\n").unwrap();
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Lean, 100);
+	settle(&mut term, |_| true).unwrap();
+	let text = screen_text(&term);
+	assert!(!text.contains("PLAIN>"), "{text}");
+	assert!(!text.contains("HOSTILE") && !text.contains("parse error"), "{text}");
+	// The user's aliases are still theirs, and the prompt is drawn again after
+	// a command (lean keeps the earlier bar above it).
+	term.write(b"npp_check\n");
+	let drawn_again = wait_until(&mut term, Duration::from_secs(10), |term| {
+		screen_text(term).contains("USER-ALIAS-42")
+			&& bars(term).last().is_some_and(|(_, row_bar)| row_bar.live)
+	});
+	let text = screen_text(&term);
+	assert!(drawn_again, "{text}");
+	assert!(!text.contains("PLAIN>") && !text.contains("HOSTILE"), "{text}");
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[test]
 fn shell_integration_can_be_declined() {
 	let dir = std::env::temp_dir();
 	let mut term = Terminal::spawn_with(

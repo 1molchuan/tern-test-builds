@@ -59,6 +59,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Check for Updates says why it can't update a Tern in Applications instead of asking to move it
 - The side tab list and the account popover stop naming this machine when every session runs here
 - Plugin canvases receive `cx.session:event` like clicks
+- **Shell aliases no longer break Tern's shell integration**: a zsh global alias such as `alias -g G=' | rg -i '` stopped the native prompt with `parse error near '|'`; Tern's zsh and bash scripts now read and run with aliases off and hand yours back unchanged
 
 ## 0.4.5
 

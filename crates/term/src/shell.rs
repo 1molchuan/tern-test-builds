@@ -1046,6 +1046,79 @@ mod tests {
 		let _ = fs::remove_dir_all(&integration);
 	}
 
+	/// A home whose startup file `rc` defines the aliases [`alias_home`] does
+	/// after `hostile`, aliases that would rewrite the integration's own code
+	/// if it were read with them on.
+	fn hostile_alias_home(tag: &str, rc: &str, hostile: &str) -> PathBuf {
+		let home = alias_home(tag, rc);
+		let aliases = fs::read_to_string(home.join(rc)).expect("read rc");
+		fs::write(home.join(rc), format!("{hostile}\n{aliases}")).expect("write rc");
+		home
+	}
+
+	/// Asserts `output` shows the integration working through the aliases
+	/// [`hostile_alias_home`] defines: nothing it read was rewritten, and the
+	/// user's own aliases still work and are reported.
+	fn assert_survives_hostile_aliases(shell: &str, output: &str) {
+		for broken in ["HOSTILE", "parse error", "syntax error"] {
+			assert!(!output.contains(broken), "{shell} printed {broken:?}:\n{output:?}");
+		}
+		assert!(output.contains("\x1b]133;A\x07"), "{shell} marked no prompt:\n{output:?}");
+		assert!(output.contains("\x1b]133;D;1\x07"), "{shell} reported no failure:\n{output:?}");
+		assert_aliases_expanded(shell, output);
+	}
+
+	#[test]
+	fn zsh_reads_its_integration_whatever_aliases_the_zshenv_defines() {
+		// `~/.zshenv` runs before the integration is read; global aliases
+		// apply to any word, and aliases to reserved words and builtins
+		// to every command. (The system's own zshrc would break on them: it
+		// is skipped.)
+		if !Path::new("/bin/zsh").exists() {
+			eprintln!("skipping: no /bin/zsh");
+			return;
+		}
+		let integration = scratch("zsh-hostile");
+		install(&integration).expect("install");
+		let hostile = concat!(
+			"setopt no_global_rcs\n",
+			"for c in {A..Z}; do alias -g $c=' | rg -i '; done\n",
+			"alias -g L='| less' NUL='>/dev/null 2>&1'\n",
+			"for c in for case if while local typeset print printf read return cd ls grep cat git ",
+			"setopt emulate source eval command test unset export trap; do ",
+			"alias $c=\"echo HOSTILE-$c\"; done",
+		);
+		let home = hostile_alias_home("zsh-hostile-home", ".zshenv", hostile);
+		fs::write(home.join(".zshrc"), "").expect("write .zshrc");
+		let input = "gst\ngsta list\nfalse\nexit\n";
+		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, input, "enabled");
+		assert_survives_hostile_aliases("zsh", &output);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn bash_reads_its_integration_whatever_aliases_the_bashrc_defines() {
+		// The integration reads `~/.bashrc` itself, and then the rest of its
+		// own code: with the user's aliases on, `alias if=…` breaks it.
+		if !Path::new("/bin/bash").exists() {
+			eprintln!("skipping: no /bin/bash");
+			return;
+		}
+		let integration = scratch("bash-hostile");
+		install(&integration).expect("install");
+		let hostile = concat!(
+			"for c in if then fi for do done case esac while return local declare printf read ",
+			"history cd unset export trap eval; do alias $c=\"echo HOSTILE-$c\"; done",
+		);
+		let home = hostile_alias_home("bash-hostile-home", ".bashrc", hostile);
+		let input = "gst\ngsta list\nfalse\nexit\n";
+		let output = run_shell("/bin/bash", &[], &home, &home, &integration, input, "enabled");
+		assert_survives_hostile_aliases("bash", &output);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
 	#[test]
 	fn fish_reports_its_prompts_and_commands() {
 		let Some(fish) = which_fish() else {

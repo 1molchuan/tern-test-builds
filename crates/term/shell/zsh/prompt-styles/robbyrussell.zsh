@@ -40,8 +40,13 @@
 # IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 # CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+# Aliases are off while this file is read (see native-prompt), then as they
+# were.
+'builtin' 'typeset' -g _npp_style_aliases=${options[aliases]}
+'builtin' 'setopt' no_aliases
+
 () {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	typeset -g _npp_look=styled
 
 	typeset -g POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(
@@ -79,7 +84,7 @@
 # The theme's git_prompt_info; with no argument (while git status loads) in
 # the segment's color.
 _npp_style_git() {
-	emulate -L zsh
+	emulate -L zsh -o no_aliases
 	if [[ -n $P9K_CONTENT ]]; then
 		typeset -g _npp_style_git_format=$P9K_CONTENT
 	elif [[ -z $VCS_STATUS_LOCAL_BRANCH$VCS_STATUS_COMMIT ]]; then
@@ -96,3 +101,6 @@ _npp_style_git() {
 	fi
 }
 functions -M _npp_style_git 2>/dev/null
+
+options[aliases]=$_npp_style_aliases
+'builtin' 'unset' _npp_style_aliases

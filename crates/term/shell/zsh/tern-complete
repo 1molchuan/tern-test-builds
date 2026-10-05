@@ -22,6 +22,11 @@
 
 [[ -o interactive && ${TERN_COMPLETE-} == 1 && -z ${TMUX-}${STY-}${ZELLIJ-} ]] || 'builtin' 'return' 0
 
+# Aliases are off until the end of this file, so that none of the user's
+# rewrites it as zsh reads it, and then as they were.
+'builtin' 'typeset' -g _tern_cmp_aliases=${options[aliases]}
+'builtin' 'setopt' no_aliases
+
 'builtin' 'typeset' -g _tern_complete_skip='' _tern_cmp_orig=''
 'builtin' 'typeset' -gi _tern_cmp_id=0 _tern_cmp_open=0 _tern_cmp_pick=0
 # One entry per match: the word as zsh would insert it (quoted), the word
@@ -177,6 +182,14 @@ _tern_cmp_zformat() {
 	fi
 }
 
+# Defines function `$1` with body `$2`. The body is parsed again, and this
+# runs with the user's options: with aliases off, none of theirs rewrites it
+# (a body taken from `$functions` has its own already expanded).
+_tern_cmp_define() {
+	'builtin' 'setopt' 'local_options' 'no_aliases'
+	functions[$1]=$2
+}
+
 # The completion widget behind Tab: zsh's completion with the recording
 # `compadd`. With several matches nothing is listed and only their common
 # prefix is inserted; `_tern_cmp_open` tells the caller to ask the terminal.
@@ -192,8 +205,8 @@ _tern_cmp_capture() {
 	'builtin' 'zstyle' -g _tern_cmp_grouped ':completion:*' list-grouped
 	'builtin' 'zstyle' ':completion:*:descriptions' format '%d'
 	'builtin' 'zstyle' ':completion:*' list-grouped false
-	functions[compadd]=$functions[_tern_cmp_compadd]
-	functions[zformat]=$functions[_tern_cmp_zformat]
+	_tern_cmp_define compadd "$functions[_tern_cmp_compadd]"
+	_tern_cmp_define zformat "$functions[_tern_cmp_zformat]"
 	{
 		# fzf-tab keeps zsh's `_main_complete` under another name and puts
 		# its list in its place.
@@ -204,12 +217,12 @@ _tern_cmp_capture() {
 		fi
 	} always {
 		if (( _tern_cmp_had )); then
-			functions[compadd]=$_tern_cmp_old
+			_tern_cmp_define compadd "$_tern_cmp_old"
 		else
 			'builtin' 'unfunction' compadd
 		fi
 		if (( _tern_cmp_zhad )); then
-			functions[zformat]=$_tern_cmp_zold
+			_tern_cmp_define zformat "$_tern_cmp_zold"
 		else
 			'builtin' 'unfunction' zformat
 		fi
@@ -266,7 +279,7 @@ _tern_cmp_json() {
 # The request for the recorded matches, in `REPLY`: at most 2000 items and
 # about 200 000 bytes, with `"more":true` when some were left out.
 _tern_cmp_request() {
-	'builtin' 'emulate' -L zsh -o extended_glob
+	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
 	'builtin' 'local' prefix=$1 LC_ALL=C
 	'builtin' 'local' -a groups items
 	'builtin' 'local' item more=false
@@ -384,7 +397,7 @@ _tern_cmp_field() {
 # Sends the recorded matches to the terminal and waits for its answer. Status
 # 0: insert match `_tern_cmp_pick`; 1: the terminal did not answer; 2: done.
 _tern_cmp_ask() {
-	'builtin' 'emulate' -L zsh -o extended_glob
+	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
 	# The word before the cursor, as it stands on the line.
 	'builtin' 'local' -a words
 	words=(${(z)LBUFFER})
@@ -432,7 +445,7 @@ _tern_complete() {
 
 # Takes over Tab at the first prompt, once the startup files have bound it.
 _tern_cmp_install() {
-	'builtin' 'emulate' -L zsh
+	'builtin' 'emulate' -L zsh -o no_aliases
 	precmd_functions=(${precmd_functions:#_tern_cmp_install})
 	'builtin' 'unfunction' _tern_cmp_install
 	if (( ! $+functions[_main_complete] )); then
@@ -472,3 +485,5 @@ _tern_cmp_install() {
 
 'builtin' 'typeset' -ga precmd_functions
 precmd_functions=(${precmd_functions:#_tern_cmp_install} _tern_cmp_install)
+options[aliases]=$_tern_cmp_aliases
+'builtin' 'unset' _tern_cmp_aliases

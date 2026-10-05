@@ -19,9 +19,18 @@
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
 # no-title and no-cursor. native-prompt=<look> (`native` or `p10k`) has
 # powerlevel10k's prompt drawn by the terminal: see native-prompt.
+#
+# zsh expands aliases as it reads, and the user's .zshenv may have defined
+# some: this file, and the files it reads, are read with aliases off, which
+# come back as they were when it ends; each hook turns them off again
+# (`-o no_aliases`) for what zsh parses as it runs.
 
+'builtin' 'typeset' -g _ksi_aliases=${options[aliases]}
+'builtin' 'setopt' 'no_aliases'
 if [[ ! -o interactive || -z "${KITTY_SHELL_INTEGRATION-}" || -n "${_ksi_loaded-}" ]]; then
 	'builtin' 'unset' 'KITTY_SHELL_INTEGRATION'
+	options[aliases]=$_ksi_aliases
+	'builtin' 'unset' '_ksi_aliases'
 	'builtin' 'return' 0
 fi
 'builtin' 'typeset' -g _ksi_loaded=1
@@ -262,3 +271,6 @@ fi
 # Tab opens Tern's native completion list: see tern-complete, next to this file.
 [[ ${TERN_COMPLETE-} != 1 || ! -r "${${(%):-%x}:A:h}/tern-complete" ]] ||
 	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-complete"
+
+options[aliases]=$_ksi_aliases
+'builtin' 'unset' _ksi_aliases

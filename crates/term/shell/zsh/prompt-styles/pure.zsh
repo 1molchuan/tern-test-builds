@@ -34,8 +34,13 @@
 # IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 # CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+# Aliases are off while this file is read (see native-prompt), then as they
+# were.
+'builtin' 'typeset' -g _npp_style_aliases=${options[aliases]}
+'builtin' 'setopt' no_aliases
+
 () {
-	emulate -L zsh -o extended_glob
+	emulate -L zsh -o extended_glob -o no_aliases
 	typeset -g _npp_look=styled
 
 	local gray=242 red=1 yellow=3 blue=4 magenta=5 cyan=6 white=7
@@ -99,3 +104,6 @@
 
 	typeset -g POWERLEVEL9K_TRANSIENT_PROMPT=off
 }
+
+options[aliases]=$_npp_style_aliases
+'builtin' 'unset' _npp_style_aliases
