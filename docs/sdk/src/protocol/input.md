@@ -49,7 +49,7 @@ reach it as an event it drops.
 - Over a misspelling decorated `typo`, the context menu leads with the
   platform spell checker's guesses; a pick sends an `edit`.
 
-**Undo.** With the `undo` feature too, ⌃Z (Ctrl+Z on PC keyboards) in a
+**Undo.** With the `undo` feature too, ⌘Z or ⌃Z (Ctrl+Z on PC keyboards) in a
 natively edited field goes to you as one `undo` event instead of a key, with
 or without a selection and in an empty field, so a cleared draft can come
 back. The history is yours, each `edit` event one step. In Vim mode, with

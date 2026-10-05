@@ -21,7 +21,7 @@
 //! | ⌘←/⌘→, Home/End | the drawn line's start or end |
 //! | ⌘A | select all |
 //! | ⌘C, ⌘X or ⌃X | copy, cut the selection |
-//! | ⌃Z | undo |
+//! | ⌘Z or ⌃Z | undo |
 //! | ←/→/↑/↓ … , ⌫, ⌦, typing, pasting | collapse, delete or replace the selection |
 //!
 //! On PC keyboards (Windows, Linux), as their text fields have it:
@@ -46,11 +46,13 @@
 //! program's line start; `"ctrl+a": "edit.select_all"` in `keybinds` makes it
 //! select all.
 //!
-//! Undo is the exception: ⌃Z (Ctrl+Z) undoes with or without a selection,
-//! in an empty composer too (a cleared draft comes back), as an `undo`
-//! event that runs the program's own history, instead of reaching the
-//! program as the suspend key. A program whose `hello` lacks `undo`, Vim
-//! mode and the setting off leave it the program's.
+//! Undo is the exception: ⌘Z or ⌃Z (Ctrl+Z) undoes with or without a
+//! selection, in an empty composer too (a cleared draft comes back), as an
+//! `undo` event that runs the program's own history, instead of reaching
+//! the program as the suspend key (⌃Z) or reopening a closed note (⌘Z). A
+//! program whose `hello` lacks `undo`, Vim mode and the setting off leave
+//! ⌃Z the program's. Redo has no event: the program keeps its own keys for
+//! it.
 
 use stencil_surface::EditOp;
 use stencil_termview::Keyboard;
@@ -144,6 +146,7 @@ const fn apple_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 		Key::Char('a' | 'A') if m.meta && !m.shift => E::SelectAll,
 		Key::Char('c' | 'C') if m.meta && !m.shift => E::Copy,
 		Key::Char('x' | 'X') if m.meta && !m.shift => E::Cut,
+		Key::Char('z' | 'Z') if m.meta && !m.shift => E::Undo,
 		_ => return None,
 	})
 }
@@ -268,6 +271,10 @@ mod tests {
 		assert_eq!(on(Keyboard::Apple, Key::Char('x'), ctrl), Some(EditCommand::Cut));
 		assert_eq!(on(Keyboard::Apple, Key::Char('z'), ctrl), Some(EditCommand::Undo));
 		assert_eq!(on(Keyboard::Apple, Key::Char('Z'), ctrl_shift), None, "⌃⇧Z is the program's");
+		// ⌘Z, the Mac's own undo key, undoes too; ⇧⌘Z (redo) stays out.
+		let (cmd, shift_cmd) = (mods(false, false, true), mods(true, false, true));
+		assert_eq!(on(Keyboard::Apple, Key::Char('z'), cmd), Some(EditCommand::Undo));
+		assert_eq!(on(Keyboard::Apple, Key::Char('Z'), shift_cmd), None);
 		assert_eq!(on(Keyboard::Apple, Key::Left, Modifiers { alt: true, ..ctrl }), None);
 		// On a PC `ctrl` is the Windows or Super key.
 		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
