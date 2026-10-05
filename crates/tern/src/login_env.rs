@@ -14,9 +14,9 @@
 //! its own from the system's and the user's startup files (a longer one would
 //! come back with their entries twice). Anything else gets the `PATH` and the
 //! XDG base directories ([`CAPTURED_VARS`]) an interactive login shell builds
-//! ([`login_vars`]), the ones a pane's prompt
-//! has: a program run directly, a shell named without a path, and a login
-//! shell running a command (`tern new -- COMMAND` is `$SHELL -l -c
+//! ([`login_vars`]), and lacks those it unsets or empties: the ones a pane's
+//! prompt has: a program run directly, a shell named without a path, and a
+//! login shell running a command (`tern new -- COMMAND` is `$SHELL -l -c
 //! COMMAND`), which reads the profile but not `.zshrc` and the like, where
 //! installers such as bun's put their directories (entries the profile adds
 //! may then come twice); omp, for one, keeps its data under
@@ -97,7 +97,7 @@ const RETRY_CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What a pane running anything but an interactive login shell takes from
 /// one ([`direct`]): `PATH` first, then the XDG base directories its startup
-/// files may set.
+/// files may set or unset.
 #[cfg(unix)]
 const CAPTURED_VARS: [&str; 5] =
 	["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
@@ -111,7 +111,8 @@ const MARK: &str = "__tern_login_path__";
 #[cfg(unix)]
 static LOGIN: LazyLock<Vec<(String, String)>> = LazyLock::new(local);
 
-/// [`LOGIN`] with the `PATH` the login shell answered with ([`direct`]).
+/// [`LOGIN`] with the [`CAPTURED_VARS`] the login shell answered with
+/// ([`direct`], [`captured`]).
 #[cfg(unix)]
 static CAPTURED: OnceLock<Vec<(String, String)>> = OnceLock::new();
 
@@ -320,12 +321,8 @@ fn direct() -> &'static [(String, String)] {
 
 	/// Asks the login shell for [`CAPTURED_VARS`], keeping its answer.
 	fn capture(timeout: Duration) {
-		let mut env = LOGIN.clone();
-		if let Some(vars) = login_vars(crate::profile::shell(), &env, timeout) {
-			for (key, value) in vars {
-				set(&mut env, key, value);
-			}
-			let _ = CAPTURED.set(env);
+		if let Some(vars) = login_vars(crate::profile::shell(), &LOGIN, timeout) {
+			let _ = CAPTURED.set(captured(LOGIN.clone(), vars));
 		}
 	}
 
@@ -382,11 +379,12 @@ fn local() -> Vec<(String, String)> {
 	env
 }
 
-/// The [`CAPTURED_VARS`] `shell` sets as an interactive login shell started
-/// with `env`, those it has: what `printenv` prints for each between
-/// [`MARK`] lines through `-l -i -c`, so what its startup files print is
-/// left out. `None` when it fails, prints no `PATH` or takes longer than
-/// `timeout`.
+/// The [`CAPTURED_VARS`] `shell` has as an interactive login shell started
+/// with `env`, `None` for those it lacks or has empty: what `printenv` prints
+/// for each between [`MARK`] lines through `-l -i -c`, so what its startup
+/// files print is left out ([`marked`]). A variable it lacks is no error, even
+/// when its startup files turn on `set -e`. `None` when it fails, prints no
+/// `PATH` or takes longer than `timeout`.
 ///
 /// The shell runs in a session of its own, without a terminal to take over
 /// when Tern has one. Once it has answered or run out of time, it goes with
@@ -397,7 +395,7 @@ fn login_vars(
 	shell: &str,
 	env: &[(String, String)],
 	timeout: Duration,
-) -> Option<Vec<(&'static str, String)>> {
+) -> Option<Vec<(&'static str, Option<String>)>> {
 	let _span = tracing::debug_span!("login_environment").entered();
 	let started = Instant::now();
 	let home = env
@@ -408,7 +406,9 @@ fn login_vars(
 		.unwrap_or("/");
 	let mut script = String::new();
 	for key in CAPTURED_VARS {
-		for part in ["echo ", MARK, "; printenv ", key, "; "] {
+		// `|| true`: a variable the shell lacks must not end the script under
+		// `set -e`, which would leave the marks after it out.
+		for part in ["echo ", MARK, "; printenv ", key, " || true; "] {
 			script.push_str(part);
 		}
 	}
@@ -491,25 +491,45 @@ fn login_vars(
 }
 
 /// The [`CAPTURED_VARS`] between the [`MARK`]s in `out`, each the text
-/// between its mark and the next, once every mark is there and `PATH` (the
-/// first) is not empty; the empty others are left out.
+/// between its mark and the next without the newline ending the mark and the
+/// one `printenv` ends the value with, once every mark is there and `PATH`
+/// (the first) is not empty; `None` for the empty others.
 #[cfg(unix)]
-fn marked(out: &[u8]) -> Option<Vec<(&'static str, String)>> {
+fn marked(out: &[u8]) -> Option<Vec<(&'static str, Option<String>)>> {
 	let out = String::from_utf8_lossy(out);
 	let parts: Vec<&str> = out.split(MARK).skip(1).collect();
 	// The last var's value is followed by a closing mark.
-	if parts.len() <= CAPTURED_VARS.len() || parts[0].trim().is_empty() {
+	if parts.len() <= CAPTURED_VARS.len() {
 		return None;
 	}
-	Some(
-		CAPTURED_VARS
-			.into_iter()
-			.zip(parts)
-			.map(|(key, value)| (key, value.trim()))
-			.filter(|(_, value)| !value.is_empty())
-			.map(|(key, value)| (key, value.to_owned()))
-			.collect(),
-	)
+	let vars: Vec<_> = CAPTURED_VARS
+		.into_iter()
+		.zip(parts)
+		.map(|(key, part)| {
+			let line = part.strip_prefix('\n').unwrap_or(part);
+			let value = line.strip_suffix('\n').unwrap_or(line);
+			(key, (!value.is_empty()).then(|| value.to_owned()))
+		})
+		.collect();
+	vars[0].1.as_ref()?;
+	Some(vars)
+}
+
+/// `env` with the [`CAPTURED_VARS`] a login shell answered with
+/// ([`login_vars`]): those it has set, those it lacks removed, so a value
+/// this process passed on does not outlive the shell unsetting it.
+#[cfg(unix)]
+fn captured(
+	mut env: Vec<(String, String)>,
+	vars: Vec<(&'static str, Option<String>)>,
+) -> Vec<(String, String)> {
+	for (key, value) in vars {
+		match value {
+			Some(value) => set(&mut env, key, value),
+			None => env.retain(|(existing, _)| existing != key),
+		}
+	}
+	env
 }
 
 /// Sets `key` in `env`, replacing an earlier entry with the same key.
@@ -543,6 +563,14 @@ mod tests {
 		Some((home, env))
 	}
 
+	/// The captured `key`, `None` when `vars` lacks it.
+	fn var<'a>(vars: &'a [(&str, Option<String>)], key: &str) -> Option<&'a str> {
+		vars
+			.iter()
+			.find(|(name, _)| *name == key)
+			.and_then(|(_, value)| value.as_deref())
+	}
+
 	#[test]
 	fn the_path_and_xdg_dirs_come_from_zshrc_too_without_what_startup_files_print() {
 		let Some((home, env)) = zsh_home("zshrc", &[
@@ -559,12 +587,84 @@ mod tests {
 		let vars = login_vars("/bin/zsh", &env, Duration::from_secs(10));
 		std::fs::remove_dir_all(&home).unwrap();
 		let vars = vars.expect("the shell answers");
-		let path = &vars[0].1;
+		let path = vars[0].1.as_deref().expect("a PATH");
 		assert_eq!(vars[0].0, "PATH");
 		assert!(path.starts_with(&format!("{}/rc-bin:", home.display())), "{path}");
 		assert!(!path.contains(char::is_whitespace), "{path}");
 		// omp keeps its data under `$XDG_DATA_HOME/omp` when the shell sets it.
-		assert_eq!(vars[1..], [("XDG_DATA_HOME", format!("{}/data", home.display()))]);
+		assert_eq!(vars[1..], [
+			("XDG_CONFIG_HOME", None),
+			("XDG_DATA_HOME", Some(format!("{}/data", home.display()))),
+			("XDG_STATE_HOME", None),
+			("XDG_CACHE_HOME", None),
+		]);
+	}
+
+	#[test]
+	fn a_strict_profile_lacking_xdg_dirs_still_answers() {
+		let Some((home, env)) = zsh_home("strict", &[(
+			".zshrc",
+			"set -e\nexport PATH=\"$HOME/rc-bin:$PATH\"\nexport XDG_STATE_HOME=\"$HOME/state\"\n",
+		)]) else {
+			return;
+		};
+		let vars = login_vars("/bin/zsh", &env, Duration::from_secs(10));
+		std::fs::remove_dir_all(&home).unwrap();
+		let vars = vars.expect("the shell answers despite `set -e`");
+		let path = var(&vars, "PATH").expect("a PATH");
+		assert!(path.starts_with(&format!("{}/rc-bin:", home.display())), "{path}");
+		assert_eq!(var(&vars, "XDG_DATA_HOME"), None);
+		assert_eq!(var(&vars, "XDG_CACHE_HOME"), None);
+		assert_eq!(var(&vars, "XDG_STATE_HOME"), Some(format!("{}/state", home.display()).as_str()));
+	}
+
+	#[test]
+	fn what_the_shell_unsets_or_empties_is_gone_and_what_it_sets_wins() {
+		let Some((home, mut env)) = zsh_home("unset", &[(
+			".zshrc",
+			"unset XDG_DATA_HOME\nexport XDG_CONFIG_HOME=\nexport XDG_CACHE_HOME=\"$HOME/cache \"\n",
+		)]) else {
+			return;
+		};
+		for (key, value) in [
+			("XDG_DATA_HOME", "/stale/data"),
+			("XDG_CONFIG_HOME", "/stale/config"),
+			("XDG_STATE_HOME", "/kept/state"),
+			("XDG_CACHE_HOME", "/stale/cache"),
+		] {
+			env.push((key.to_owned(), value.to_owned()));
+		}
+		let vars = login_vars("/bin/zsh", &env, Duration::from_secs(10));
+		std::fs::remove_dir_all(&home).unwrap();
+		let env = captured(env, vars.expect("the shell answers"));
+		let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+		assert_eq!(get("XDG_DATA_HOME"), None, "unset by the shell");
+		assert_eq!(get("XDG_CONFIG_HOME"), None, "emptied by the shell");
+		assert_eq!(get("XDG_STATE_HOME"), Some("/kept/state"), "left alone by the shell");
+		// A directory whose name ends in a space keeps it.
+		assert_eq!(get("XDG_CACHE_HOME"), Some(format!("{}/cache ", home.display()).as_str()));
+		assert_eq!(env.iter().filter(|(k, _)| k == "PATH").count(), 1);
+	}
+
+	#[test]
+	fn the_captured_vars_replace_and_remove_the_inherited_ones() {
+		let env = vec![
+			(String::from("HOME"), String::from("/home/me")),
+			(String::from("PATH"), String::from(DEFAULT_PATH)),
+			(String::from("XDG_DATA_HOME"), String::from("/stale")),
+		];
+		let env = captured(env, vec![
+			("PATH", Some(String::from("/a:/b"))),
+			("XDG_CONFIG_HOME", Some(String::from("/conf"))),
+			("XDG_DATA_HOME", None),
+			("XDG_STATE_HOME", None),
+			("XDG_CACHE_HOME", None),
+		]);
+		assert_eq!(env, [
+			(String::from("HOME"), String::from("/home/me")),
+			(String::from("PATH"), String::from("/a:/b")),
+			(String::from("XDG_CONFIG_HOME"), String::from("/conf")),
+		]);
 	}
 
 	#[test]
@@ -599,11 +699,19 @@ mod tests {
 	fn the_vars_count_once_every_mark_is_in() {
 		let mark = |text: &str| marked(text.replace('M', MARK).as_bytes());
 		assert_eq!(
-			mark("motd\nM\n/a:/b\nM\nM\n/d\nM\nM\nM\nbye\n"),
-			Some(vec![("PATH", String::from("/a:/b")), ("XDG_DATA_HOME", String::from("/d"))])
+			mark("motd\nM\n/a:/b\nM\nM\n/d\nM\nM\n\nM\nbye\n"),
+			Some(vec![
+				("PATH", Some(String::from("/a:/b"))),
+				("XDG_CONFIG_HOME", None),
+				("XDG_DATA_HOME", Some(String::from("/d"))),
+				("XDG_STATE_HOME", None),
+				("XDG_CACHE_HOME", None),
+			])
 		);
 		assert_eq!(mark("motd\nM\n/a:/b\nM\nM\n/d\nM\nM\n"), None, "the end may still come");
 		assert_eq!(mark("M\n\nM\nM\nM\nM\nM\n"), None, "no PATH");
+		let spaced = mark("M\n/a\nM\n /c \nM\nM\nM\nM\n").expect("every mark is in");
+		assert_eq!(spaced[1].1.as_deref(), Some(" /c "), "only the framing goes");
 		assert_eq!(mark("no marks at all\n"), None);
 	}
 }
