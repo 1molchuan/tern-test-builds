@@ -835,6 +835,12 @@ impl Stage {
 			.and_then(|v| Some((v.body.grid_mut()?, &mut v.surfaces)))
 	}
 
+	/// The tab the stage shows and its panes' places (fractions of the
+	/// stage), as last laid out; the thumbnails take its still from them.
+	pub fn laid(&self) -> Option<(u64, &[(u64, Rect)])> {
+		self.laid.as_ref().map(|l| (l.tab, l.panes.as_slice()))
+	}
+
 	/// Pane `id`'s `.tn-pane`.
 	pub fn pane_root(&self, id: u64) -> Option<NodeId> {
 		self.panes.iter().find(|v| v.id == id).map(|v| v.root)
@@ -1296,14 +1302,18 @@ pub(super) fn lag(app: &mut Tern) {
 	if app.ui.reduced_motion || app.stage.lag.is_some() || super::peek::is_open(app) {
 		return;
 	}
-	let (Some(was), Some(now)) = (app.stage.laid.as_ref().map(|l| l.tab), app.session.tab())
-	else {
+	let (Some(was), Some(now)) = (app.stage.laid.as_ref().map(|l| l.tab), app.session.tab()) else {
 		return;
 	};
 	let floats = |t: &Tab| !t.pips.is_empty();
 	if now.id == was
 		|| floats(now)
-		|| app.session.tabs.iter().find(|t| t.id == was).is_none_or(floats)
+		|| app
+			.session
+			.tabs
+			.iter()
+			.find(|t| t.id == was)
+			.is_none_or(floats)
 	{
 		return;
 	}
@@ -1382,6 +1392,13 @@ pub fn sync(app: &mut Tern) {
 	if laid != app.stage.laid {
 		end_motion(app);
 		let before = app.stage.laid.take();
+		// A tab leaving the stage keeps the frame it last showed as its
+		// thumbnail: its panes paint once more, out of sight (`.still`).
+		if let Some(old) = &before
+			&& laid.as_ref().is_none_or(|new| new.tab != old.tab)
+		{
+			super::thumbs::take(app, old.tab, &old.panes);
+		}
 		if let (Some(old), Some(new)) = (&before, &laid)
 			&& old.tab == new.tab
 			&& app.stage.drag.is_none()
@@ -2637,7 +2654,12 @@ pub fn fit(app: &mut Tern) {
 pub fn tick(app: &mut Tern) -> bool {
 	let _span = tracing::trace_span!("stage_tick").entered();
 	// The document clock reads the frame's time already.
-	if app.stage.lag.as_ref().is_some_and(|lag| app.ui.now >= lag.due) {
+	if app
+		.stage
+		.lag
+		.as_ref()
+		.is_some_and(|lag| app.ui.now >= lag.due)
+	{
 		catch_up(app);
 	}
 	// The stage shrank (or the font grew) under panes at their floor: the

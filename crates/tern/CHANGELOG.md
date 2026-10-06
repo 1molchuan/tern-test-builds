@@ -16,6 +16,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Add remote host and `tern remote setup` set up hosts you log in to as root: Tern's service there serves root alone, to the keys in root's `~/.ssh/authorized_keys`
 
+### Fixed
+
+- Mission Control and tab peek no longer show omp chats and other tabs nearly empty: each thumbnail is the tab as you last saw it
+
 ## 0.5.2
 
 ### Added

@@ -25,8 +25,10 @@
 //! match the tab list, with a dot and a tinted thumbnail rim.
 //!
 //! Cards draw one retained GPU frame per tab, shared by the strip and grid.
-//! [`super::thumbs`] owns the bounded cache and one darkroom refresh job:
-//! dirty tabs rotate at 100 ms intervals while the overlay is still. Copies
+//! [`super::thumbs`] owns the bounded cache: a tab's frame is the stage's
+//! still of it as it last showed (taken as it left the stage, or as the
+//! overlay opened over it), else one darkroom refresh job draws it: dirty
+//! tabs rotate at 100 ms intervals while the overlay is still. Copies
 //! and mirrors exist only while that tab settles and captures; warm reopen
 //! shows the previous frames immediately. Native bodies and frozen browser
 //! pages use the same capture path. Closing drops the work scene and thaws
@@ -763,25 +765,37 @@ pub fn candidates(app: &Tern) -> (Option<u64>, Vec<(u64, bool)>) {
 	(selected, cards)
 }
 
-/// Captures at twice the wider thumbnail's physical resolution, capped at
-/// native stage resolution. Whole-pixel capture widths avoid rounding down
-/// before the retained image is filtered into either level's card.
+/// The stage's size as the levels last measured it and the darkroom's
+/// capture zoom for the cards laid out now ([`zoom`]).
 pub fn capture_geometry(app: &Tern) -> ([f32; 2], f32) {
 	let g = app.peek.geometry;
-	let zoom = if g.stage[0] > 0.0 {
-		let scale = app.ui.scale;
-		let pixels = (g.strip.max(g.grid) * scale * 2.0).ceil();
-		(pixels / (g.stage[0] * scale)).clamp(0.05, 1.0)
-	} else {
-		1.0
-	};
-	(g.stage, zoom)
+	(g.stage, zoom(app, g.stage[0], g.strip.max(g.grid)))
+}
+
+/// The capture zoom of a still of a `width` px stage: for the widest card
+/// either level draws, as the levels may lay out other cards by the time
+/// it shows.
+pub fn still_zoom(app: &Tern, width: f32) -> f32 {
+	zoom(app, width, GRID_W.1.max(STRIP_W.1))
+}
+
+/// Captures a `width` px stage at twice a `card` px thumbnail's physical
+/// resolution, capped at native stage resolution. Whole-pixel capture
+/// widths avoid rounding down before the retained image is filtered into
+/// either level's card.
+fn zoom(app: &Tern, width: f32, card: f32) -> f32 {
+	if width <= 0.0 {
+		return 1.0;
+	}
+	let scale = app.ui.scale;
+	let pixels = (card * scale * 2.0).ceil();
+	(pixels / (width * scale)).clamp(0.05, 1.0)
 }
 
 /// Installs the same retained image on both cards, retaining old leases
 /// until every painter that used them has been replaced.
 pub fn paint_tab(app: &mut Tern, tab: u64) {
-	let shot = app.thumbs.snapshot(tab);
+	let painter = app.thumbs.painter(tab);
 	for card in app
 		.peek
 		.cards
@@ -790,35 +804,45 @@ pub fn paint_tab(app: &mut Tern, tab: u64) {
 		.filter(|c| c.tab == tab)
 	{
 		app.ui
-			.set_painter(card.thumb, shot.clone().map(thumbs::painter));
-		app.ui.toggle_class(card.placeholder, "off", shot.is_some());
+			.toggle_class(card.placeholder, "off", painter.is_some());
+		app.ui.set_painter(card.thumb, painter.clone());
 	}
 }
 
 /// Scenario readiness: current-geometry images for visible cards only.
 /// Content arriving during capture does not make readiness wait forever.
 pub fn ready(app: &Tern) -> bool {
-	if !is_open(app) { return true; }
-	if !resting(app) { return false; }
+	if !is_open(app) {
+		return true;
+	}
+	if !resting(app) {
+		return false;
+	}
 	// World evaluates readiness immediately after mounting, before the
 	// first layout. Zero rectangles then mean "not measured", not "all
 	// cards are offscreen": otherwise the empty visible set succeeds and
 	// a cold overlay is photographed while its bounded queue still runs.
 	let shown = app.peek.cards();
-	let host = if app.peek.level == Level::Mission { app.peek.mc } else { app.peek.strip };
+	let host = if app.peek.level == Level::Mission {
+		app.peek.mc
+	} else {
+		app.peek.strip
+	};
 	if !shown.is_empty()
 		&& (!app.ui.node(host).layout.has_box
 			|| shown.iter().any(|card| {
 				!app.ui.node(card.thumb).layout.has_box
 					|| app.ui.box_size(card.thumb).iter().any(|&size| size <= 0.0)
-			}))
-	{
+			})) {
 		return false;
 	}
 	let (selected, mut cards) = candidates(app);
 	cards.retain(|(_, visible)| *visible);
 	cards.sort_by_key(|(id, _)| Some(*id) != selected);
-	cards.into_iter().take(thumbs::MAX_FRAMES).all(|(id, _)| app.thumbs.ready(id))
+	cards
+		.into_iter()
+		.take(thumbs::MAX_FRAMES)
+		.all(|(id, _)| thumbs::ready(app, id))
 }
 
 /// Rebuilds changed card chrome; images and work scenes are independent.
@@ -1109,10 +1133,10 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	{
 		tabbar::meta(ui, card.meta, key.alert, key.busy, "");
 	}
-	let shot = app.thumbs.snapshot(card.tab);
+	let painter = app.thumbs.painter(card.tab);
 	app.ui
-		.set_painter(card.thumb, shot.clone().map(thumbs::painter));
-	app.ui.toggle_class(card.placeholder, "off", shot.is_some());
+		.toggle_class(card.placeholder, "off", painter.is_some());
+	app.ui.set_painter(card.thumb, painter);
 	card.key = Some(key);
 }
 

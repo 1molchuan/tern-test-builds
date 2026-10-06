@@ -1,5 +1,6 @@
-//! Mission Control retains its thumbnails without an idle animation loop, and
-//! activating a scaled card keeps the transcript's prose visible.
+//! Mission Control retains its thumbnails without an idle animation loop,
+//! takes them from the stage as tabs leave it, and activating a scaled card
+//! keeps the transcript's prose visible.
 
 mod hermetic;
 
@@ -37,6 +38,45 @@ fn idle_frames(session: &mut Session<Tern>) -> u64 {
 	run(session, "wait 1000");
 	let perf = run(session, "perf since").expect("frame timings");
 	perf["frames"].as_u64().expect("painted frames")
+}
+
+fn still_panes(session: &mut Session<Tern>) -> u64 {
+	let tree = run(session, "tree .tn-pane.still").expect("tree");
+	tree["count"].as_u64().expect("match count")
+}
+
+#[test]
+fn tabs_leaving_the_stage_keep_their_last_frame() {
+	let mut session = hermetic::session("mission-stills");
+	let out = std::env::temp_dir().join(format!("stencil-mission-stills-{}", std::process::id()));
+	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 2.0 };
+	session
+		.open("mission-stills", out, viewport, false, "")
+		.expect("tern boots");
+	let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/fixtures/omp-tools.jsonl");
+	let play = format!("surface-play {:?} until 39", fixture.display().to_string());
+	let setup =
+		["window-focus on", "ready", "files hide", "wait 500", "run \"ls -G\"", "split right"];
+	for line in setup
+		.into_iter()
+		.chain(["tab new", &play, "tab 1", "wait 100"])
+	{
+		run(&mut session, line);
+	}
+	let left = thumbnails(&mut session);
+	assert_eq!(left["stills"], 2, "each tab left the stage once: {left}");
+	assert_eq!(left["completed"], 0, "stills need no darkroom capture: {left}");
+	assert_eq!(still_panes(&mut session), 0, "a pane stayed painted out of sight");
+
+	// A tab that never left the stage is taken as the overlay covers it.
+	for line in ["tab new", "run \"ls -G\"", "peek mission", "wait 700"] {
+		run(&mut session, line);
+	}
+	let open = thumbnails(&mut session);
+	assert_eq!(open["stills"], 3, "the covered tab's frame: {open}");
+	assert_eq!(open["ready"].as_array().map(Vec::len), Some(3), "{open}");
+	assert_eq!(open["completed"], 0, "fresh stills were redrawn: {open}");
+	assert_eq!(still_panes(&mut session), 0, "a pane stayed painted out of sight");
 }
 
 #[test]

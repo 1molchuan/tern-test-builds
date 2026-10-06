@@ -1,6 +1,16 @@
 //! Retained tab frames shared by Peek and Mission Control.
 //!
-//! Cards contain only chrome and an image painter. At rest, one dirty tab
+//! Cards contain only chrome and an image painter. A tab's image is a still
+//! of the stage whenever one can be had: as a tab leaves the stage, and for
+//! the shown tab as the overlay opens, [`take`] keeps its panes painted one
+//! more frame, out of sight (`.still`), and the next paint captures each
+//! pane as it showed; cards draw them at their places. A still lasts until
+//! the stage's size, the settings, the appearance or the tab's layout
+//! change: output arriving out of sight does not redraw it. A tab with
+//! pictures in picture or a browser page, or without a fresh still, goes to
+//! the darkroom.
+//!
+//! The darkroom draws a tab out of sight. At rest, one dirty tab
 //! starts per 100 ms; a fair round prioritizes the selection, then visible
 //! missing cards, visible dirty cards, and older offscreen frames. A single
 //! darkroom scene owns mirrors/copies and native stills until their actual
@@ -12,8 +22,7 @@
 //! Capture tokens guard every completion and timer. The committed stamp is
 //! taken with the content prepared for that capture, not in its callback;
 //! output arriving in flight therefore remains dirty. No timer runs once
-//! every eligible frame is clean. Cold opens use the same bounded queue,
-//! rather than the plan's unbounded opening-frame capture batch.
+//! every eligible frame is clean. Cold opens use the same bounded queue.
 
 use std::{
 	collections::hash_map::DefaultHasher,
@@ -43,18 +52,82 @@ pub const PAGE_STILL_MS: f64 = 300.0;
 
 /// A retained frame and the source layout it represents.
 struct Frame {
-	tab:      u64,
-	panes:    Vec<(u64, Rect)>,
-	focus:    u64,
-	pips:     Vec<u64>,
-	shape:    u64,
-	native:   u64,
+	tab:             u64,
+	panes:           Vec<(u64, Rect)>,
+	focus:           u64,
+	pips:            Vec<u64>,
+	shape:           u64,
+	native:          u64,
 	native_revision: u64,
-	shot:     Option<Snapshot>,
-	stamp:    u64,
-	geometry: u64,
-	taken:    f64,
-	shown:    f64,
+	image:           Option<Image>,
+	/// What the image shows ([`fresh`]).
+	stamp:           u64,
+	/// The darkroom geometry its image was captured at.
+	geometry:        u64,
+	taken:           f64,
+	shown:           f64,
+}
+
+/// A tab's retained image, shared by its cards' painters.
+#[derive(Clone)]
+enum Image {
+	/// The darkroom's capture of the whole tab.
+	Scene(Snapshot),
+	/// Its panes as the stage last showed them ([`take`]).
+	Still(Rc<Still>),
+}
+
+impl Image {
+	/// Draws it scaled into `rect`, a card's content box.
+	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect) {
+		match self {
+			Self::Scene(shot) => {
+				shot.draw(scene, rect, 1.0);
+			},
+			Self::Still(still) => still.draw(scene, rect),
+		}
+	}
+}
+
+/// A tab's panes captured from the stage.
+struct Still {
+	/// The stage's size (px).
+	size:  [f32; 2],
+	/// Each pane's box on the stage (px) and its capture.
+	panes: Vec<(gfx::Rect, Snapshot)>,
+}
+
+impl Still {
+	/// Draws each pane at its place on the stage scaled into `rect`, its
+	/// ink clipped to its box.
+	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect) {
+		let [kx, ky] = [rect.w / self.size[0], rect.h / self.size[1]];
+		for (place, shot) in &self.panes {
+			let Some(ink) = shot.info().map(|info| info.local_bounds) else {
+				continue;
+			};
+			let (x, y) = (rect.x + place.x * kx, rect.y + place.y * ky);
+			scene.push_clip(gfx::Rect::new(x, y, place.w * kx, place.h * ky), gfx::Radii::ZERO);
+			shot.draw(
+				scene,
+				gfx::Rect::new(x + ink.x * kx, y + ink.y * ky, ink.w * kx, ink.h * ky),
+				1.0,
+			);
+			scene.pop_clip();
+		}
+	}
+}
+
+/// A still the next paint captures ([`take`], [`develop`]).
+struct Take {
+	tab:   u64,
+	token: u64,
+	/// The frame's stamp once developed ([`still_stamp`]).
+	stamp: u64,
+	/// The stage's size (px).
+	size:  [f32; 2],
+	/// Each pane's `.tn-pane`, box on the stage (px) and capture.
+	panes: Vec<(NodeId, gfx::Rect, Snapshot)>,
 }
 
 /// The bounded cache; owned by Tern, not by an overlay card.
@@ -67,6 +140,13 @@ pub struct Thumbs {
 	geometry:   u64,
 	settings:   Option<Settings>,
 	appearance: Option<(bool, bool, u32)>,
+	/// Bumped as the settings or the appearance change: stills taken
+	/// before look stale.
+	look:       u64,
+	/// Stills in flight, at most one per tab.
+	takes:      Vec<Take>,
+	/// The last [`Take::token`].
+	taking:     u64,
 	wake:       Option<(u64, f64)>,
 	last_start: Option<f64>,
 	round:      Round,
@@ -114,8 +194,8 @@ impl Round {
 }
 
 struct Frozen {
-	pane: u64,
-	asked: f64,
+	pane:    u64,
+	asked:   f64,
 	waiting: bool,
 }
 
@@ -129,49 +209,47 @@ struct Native {
 
 /// The sole live work scene. Pending Snapshot handles are canceled on drop.
 struct Job {
-	tab:       u64,
-	token:     u64,
-	scene:     NodeId,
-	mirrors:   Vec<(u64, NodeId)>,
-	natives:   Vec<Native>,
-	hidden:    Vec<(u64, NodeId, Option<Box<InlineStyle>>, bool)>,
-	capture:   Option<Snapshot>,
-	stamp:     u64,
-	geometry:  u64,
-	native:    (u64, u64),
+	tab:          u64,
+	token:        u64,
+	scene:        NodeId,
+	mirrors:      Vec<(u64, NodeId)>,
+	natives:      Vec<Native>,
+	hidden:       Vec<(u64, NodeId, Option<Box<InlineStyle>>, bool)>,
+	capture:      Option<Snapshot>,
+	stamp:        u64,
+	geometry:     u64,
+	native:       (u64, u64),
 	native_stale: bool,
-	sequences: Vec<(u64, Vec<(SurfaceId, u64)>)>,
+	sequences:    Vec<(u64, Vec<(SurfaceId, u64)>)>,
 }
 
 impl Thumbs {
-	/// Last successful image, even while its replacement is pending.
-	pub fn snapshot(&self, tab: u64) -> Option<Snapshot> {
-		self.frames.iter().find(|f| f.tab == tab)?.shot.clone()
+	/// Draws tab `tab`'s last successful image into a card's content box,
+	/// even while its replacement is pending.
+	pub fn painter(&self, tab: u64) -> Option<Painter> {
+		let image = self.frames.iter().find(|f| f.tab == tab)?.image.clone()?;
+		Some(Rc::new(move |cx: &mut PaintCx<'_>| image.draw(cx.scene, cx.content)))
 	}
+}
 
-	/// A frame of the current geometry; dirty content does not block readiness.
-	pub fn ready(&self, tab: u64) -> bool {
-		self.frames.iter().any(|f| {
-			f.tab == tab
-				&& f.geometry == self.geometry
-				&& f
-					.shot
-					.as_ref()
-					.is_some_and(|s| s.status() == SnapshotStatus::Ready)
-		})
-	}
+/// Whether tab `tab`'s image is current: a darkroom image of the current
+/// geometry (dirty content does not block readiness) or a fresh still.
+pub fn ready(app: &Tern, tab: u64) -> bool {
+	app.thumbs.frames.iter().any(|f| {
+		f.tab == tab
+			&& match &f.image {
+				Some(Image::Scene(shot)) => {
+					f.geometry == app.thumbs.geometry && shot.status() == SnapshotStatus::Ready
+				},
+				Some(Image::Still(_)) => fresh(app, f),
+				None => false,
+			}
+	})
 }
 
 /// Registers the undisplayed work host mounted by peek.
-pub fn mount(app: &mut Tern, room: NodeId) {
+pub const fn mount(app: &mut Tern, room: NodeId) {
 	app.thumbs.room = room;
-}
-
-/// Scales a tab frame into a card's content box.
-pub fn painter(shot: Snapshot) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		shot.draw(cx.scene, cx.content, 1.0);
-	})
 }
 
 /// Draws a native body's image at its captured layout size inside the scene.
@@ -213,6 +291,7 @@ pub fn sync(app: &mut Tern) {
 	{
 		app.thumbs.settings = Some(app.session.settings.clone());
 		app.thumbs.appearance = Some(appearance);
+		app.thumbs.look = app.thumbs.look.wrapping_add(1);
 		geometry_changed(app);
 	}
 	if app
@@ -271,7 +350,7 @@ pub fn sync(app: &mut Tern) {
 				shape,
 				native,
 				native_revision: 0,
-				shot: None,
+				image: None,
 				stamp: 0,
 				geometry: 0,
 				taken: f64::NEG_INFINITY,
@@ -279,7 +358,32 @@ pub fn sync(app: &mut Tern) {
 			});
 		}
 	}
-	if cancel_job { cancel(app); }
+	if cancel_job {
+		cancel(app);
+	}
+}
+
+/// Whether `f`'s image shows the tab as it is now: a darkroom image follows
+/// its content, a still only the stage's size, the look and the layout.
+fn fresh(app: &Tern, f: &Frame) -> bool {
+	match &f.image {
+		Some(Image::Scene(_)) => f.stamp == stamp(app, f),
+		Some(Image::Still(_)) => {
+			let (size, _) = peek::capture_geometry(app);
+			f.stamp == still_stamp(app.thumbs.look, size, f.shape)
+		},
+		None => false,
+	}
+}
+
+/// What a still of a `size` px stage taken with look `look` showing layout
+/// `shape` is stamped with.
+fn still_stamp(look: u64, size: [f32; 2], shape: u64) -> u64 {
+	let mut hash = DefaultHasher::new();
+	look.hash(&mut hash);
+	size.map(f32::to_bits).hash(&mut hash);
+	shape.hash(&mut hash);
+	hash.finish()
 }
 
 /// Current source content, without constructing cards or walking transcripts.
@@ -345,9 +449,13 @@ fn dirty(app: &mut Tern) -> (Option<u64>, Vec<Candidate>) {
 		if visible {
 			app.thumbs.frames[at].shown = app.ui.now;
 		}
+		// Its still develops at the next paint.
+		if app.thumbs.takes.iter().any(|t| t.tab == id) {
+			continue;
+		}
 		let f = &app.thumbs.frames[at];
-		if f.shot.is_none() || f.stamp != stamp(app, f) {
-			dirty.push(Candidate { tab: id, visible, missing: f.shot.is_none(), taken: f.taken });
+		if !fresh(app, f) {
+			dirty.push(Candidate { tab: id, visible, missing: f.image.is_none(), taken: f.taken });
 		}
 	}
 	(selected, dirty)
@@ -474,7 +582,12 @@ fn start(app: &mut Tern, tab: u64) {
 				body: pane.body,
 				shot: None,
 				waiting,
-				asked: app.thumbs.frozen.iter().find(|p| p.pane == id).map_or(app.ui.now, |p| p.asked),
+				asked: app
+					.thumbs
+					.frozen
+					.iter()
+					.find(|p| p.pane == id)
+					.map_or(app.ui.now, |p| p.asked),
 			});
 		}
 	}
@@ -484,15 +597,135 @@ fn start(app: &mut Tern, tab: u64) {
 	app.ui.wake_at(now);
 }
 
-/// Freezes only the live tab at opening, so a native page cannot sit above
-/// the moving overlay. Hidden pages are requested with their one-tab job.
+/// Opening: takes the shown tab's still from the frame the overlay covers.
+///
+/// Freezes only the live tab's pages, so a native page cannot sit above the
+/// moving overlay. Hidden pages are requested with their one-tab job.
 pub fn open(app: &mut Tern) {
+	if let Some((tab, panes)) = app.stage.laid().map(|(tab, panes)| (tab, panes.to_vec())) {
+		take(app, tab, &panes);
+	}
 	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
-	for id in visible { freeze_page(app, id); }
+	for id in visible {
+		freeze_page(app, id);
+	}
+}
+
+/// Takes tab `tab`'s still from the stage as it shows now.
+///
+/// `panes` are each pane and its place (fractions of the stage). They paint
+/// once more, out of sight, and the next paint captures each ([`develop`]).
+/// The stage calls it as the tab leaves; [`open`] for the tab the overlay
+/// covers. A tab with pictures in picture or a browser page is left to the
+/// darkroom, which draws those; a newer take of the tab replaces one in
+/// flight.
+pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
+	let Some(shape) = app
+		.thumbs
+		.frames
+		.iter()
+		.find(|f| f.tab == tab)
+		.map(|f| f.shape)
+	else {
+		return;
+	};
+	let plain = app
+		.session
+		.tabs
+		.iter()
+		.any(|t| t.id == tab && t.pips.is_empty());
+	if !plain || panes.is_empty() || panes.iter().any(|&(id, _)| app.stage.web(id).is_some()) {
+		return;
+	}
+	let Some(roots) = panes
+		.iter()
+		.map(|&(id, r)| app.stage.pane_root(id).map(|root| (root, r)))
+		.collect::<Option<Vec<_>>>()
+	else {
+		return;
+	};
+	let size = app.ui.box_size(app.stage.root());
+	if size[0] <= 0.0 || size[1] <= 0.0 {
+		return;
+	}
+	if let Some(at) = app.thumbs.takes.iter().position(|t| t.tab == tab) {
+		let old = app.thumbs.takes.swap_remove(at);
+		for (root, _, shot) in old.panes {
+			if shot.status() == SnapshotStatus::Pending {
+				shot.release();
+			}
+			if app.ui.contains(root) {
+				app.ui.remove_class(root, "still");
+			}
+		}
+	}
+	app.thumbs.taking = app.thumbs.taking.wrapping_add(1);
+	let token = app.thumbs.taking;
+	let zoom = peek::still_zoom(app, size[0]);
+	let last = roots.len() - 1;
+	let mut shots = Vec::with_capacity(roots.len());
+	for (i, (root, r)) in roots.into_iter().enumerate() {
+		app.ui.add_class(root, "still");
+		// One paint completes every capture before any callback runs: the
+		// last one's develops them all.
+		let shot = if i == last {
+			app.ui
+				.capture_subtree_local_then(root, zoom, move |app: &mut Tern, _| {
+					develop(app, tab, token);
+				})
+		} else {
+			app.ui.capture_subtree_local(root, zoom)
+		};
+		let place = gfx::Rect::new(r.x * size[0], r.y * size[1], r.w * size[0], r.h * size[1]);
+		shots.push((root, place, shot));
+	}
+	let stamp = still_stamp(app.thumbs.look, size, shape);
+	app.thumbs
+		.takes
+		.push(Take { tab, token, stamp, size, panes: shots });
+}
+
+/// Installs take `token` of tab `tab` once its paint captured every pane;
+/// any capture failing leaves the tab's image as it was.
+fn develop(app: &mut Tern, tab: u64, token: u64) {
+	let Some(at) = app.thumbs.takes.iter().position(|t| t.token == token) else {
+		return;
+	};
+	let take = app.thumbs.takes.swap_remove(at);
+	for &(root, ..) in &take.panes {
+		if app.ui.contains(root) {
+			app.ui.remove_class(root, "still");
+		}
+	}
+	if take
+		.panes
+		.iter()
+		.any(|(.., shot)| shot.status() != SnapshotStatus::Ready)
+	{
+		tracing::debug!(tab, "stage still failed");
+	} else if let Some(f) = app.thumbs.frames.iter_mut().find(|f| f.tab == tab) {
+		let panes = take
+			.panes
+			.into_iter()
+			.map(|(_, place, shot)| (place, shot))
+			.collect();
+		f.image = Some(Image::Still(Rc::new(Still { size: take.size, panes })));
+		f.stamp = take.stamp;
+		f.taken = app.ui.now;
+		// The darkroom must not replace it with an older drawing.
+		if app.thumbs.job.as_ref().is_some_and(|job| job.tab == tab) {
+			cancel(app);
+		}
+		peek::paint_tab(app, tab);
+		evict(app);
+	}
+	schedule(app);
 }
 
 fn freeze_page(app: &mut Tern, id: u64) -> bool {
-	if cfg!(target_arch = "wasm32") { return false; }
+	if cfg!(target_arch = "wasm32") {
+		return false;
+	}
 	if let Some(page) = app.thumbs.frozen.iter().find(|p| p.pane == id) {
 		return page.waiting;
 	}
@@ -505,14 +738,18 @@ fn freeze_page(app: &mut Tern, id: u64) -> bool {
 	}
 	view.prepare(ui);
 	view.freeze(ui);
-	thumbs.frozen.push(Frozen { pane: id, asked: ui.now, waiting: true });
+	thumbs
+		.frozen
+		.push(Frozen { pane: id, asked: ui.now, waiting: true });
 	true
 }
 
 /// Browser still callback. Only the current job can consume the answer;
 /// a late still also invalidates the retained native frame for the next job.
 pub fn page_still(app: &mut Tern, id: u64) {
-	let Some(page) = app.thumbs.frozen.iter_mut().find(|p| p.pane == id) else { return };
+	let Some(page) = app.thumbs.frozen.iter_mut().find(|p| p.pane == id) else {
+		return;
+	};
 	page.waiting = false;
 	for f in &mut app.thumbs.frames {
 		if f.panes.iter().any(|(pane, _)| *pane == id) {
@@ -603,16 +840,11 @@ pub fn fit(app: &mut Tern) {
 			let shot = app
 				.ui
 				.capture_subtree_local_then(body, zoom, move |app: &mut Tern, shot| {
-					if !app
-						.thumbs
-						.job
-						.as_ref()
-						.is_some_and(|job| job.token == token)
-					{
+					if app.thumbs.job.as_ref().is_none_or(|job| job.token != token) {
 						return;
 					}
 					if shot.status() == SnapshotStatus::Ready && app.ui.contains(node) {
-						app.ui.set_painter(node, Some(native_painter(shot.clone())));
+						app.ui.set_painter(node, Some(native_painter(shot)));
 					} else {
 						tracing::debug!(id, status = ?shot.status(), "native thumbnail capture failed");
 					}
@@ -626,9 +858,11 @@ pub fn fit(app: &mut Tern) {
 			.as_ref()
 			.is_some_and(|s| s.status() == SnapshotStatus::Ready);
 	}
-	if job.natives.iter().any(|n| n.shot.as_ref().is_some_and(|s|
-		!matches!(s.status(), SnapshotStatus::Pending | SnapshotStatus::Ready)))
-	{
+	if job.natives.iter().any(|n| {
+		n.shot
+			.as_ref()
+			.is_some_and(|s| !matches!(s.status(), SnapshotStatus::Pending | SnapshotStatus::Ready))
+	}) {
 		cleanup(app, job);
 		schedule(app);
 		return;
@@ -641,8 +875,15 @@ pub fn fit(app: &mut Tern) {
 			if let Some(pane) = app.session.pane(id)
 				&& let Some(term) = pane.term.as_ref().or(pane.ended.as_ref())
 			{
-				job.sequences.push((id, term.screen().surfaces().iter()
-					.map(|s| (s.key(), s.seq())).collect()));
+				job.sequences.push((
+					id,
+					term
+						.screen()
+						.surfaces()
+						.iter()
+						.map(|s| (s.key(), s.seq()))
+						.collect(),
+				));
 			}
 		}
 		let token = job.token;
@@ -678,7 +919,7 @@ pub fn fit(app: &mut Tern) {
 }
 
 fn complete(app: &mut Tern, token: u64, shot: Snapshot) {
-	if !app.thumbs.job.as_ref().is_some_and(|j| j.token == token) {
+	if app.thumbs.job.as_ref().is_none_or(|j| j.token != token) {
 		return;
 	}
 	let job = app.thumbs.job.take().expect("matched capture job");
@@ -688,7 +929,7 @@ fn complete(app: &mut Tern, token: u64, shot: Snapshot) {
 		&& job.geometry == app.thumbs.geometry
 		&& let Some(f) = app.thumbs.frames.iter_mut().find(|f| f.tab == tab)
 	{
-		f.shot = Some(shot);
+		f.image = Some(Image::Scene(shot));
 		f.stamp = job.stamp;
 		f.geometry = job.geometry;
 		f.taken = app.ui.now;
@@ -713,7 +954,7 @@ fn evict(app: &mut Tern) {
 		.thumbs
 		.frames
 		.iter()
-		.filter(|f| f.shot.is_some())
+		.filter(|f| f.image.is_some())
 		.count()
 		> MAX_FRAMES
 	{
@@ -722,7 +963,7 @@ fn evict(app: &mut Tern) {
 			.frames
 			.iter()
 			.enumerate()
-			.filter(|(_, f)| f.shot.is_some())
+			.filter(|(_, f)| f.image.is_some())
 			.min_by(|(_, a), (_, b)| {
 				a.shown
 					.total_cmp(&b.shown)
@@ -731,7 +972,7 @@ fn evict(app: &mut Tern) {
 			.map(|(at, _)| at);
 		let Some(at) = at else { break };
 		let f = &mut app.thumbs.frames[at];
-		f.shot = None;
+		f.image = None;
 		let tab = f.tab;
 		peek::paint_tab(app, tab);
 	}
@@ -799,11 +1040,18 @@ pub fn close(app: &mut Tern) {
 
 /// Compact deterministic diagnostics for scenarios and bounded-work tests.
 pub fn state(app: &Tern) -> serde_json::Value {
+	let stills = app
+		.thumbs
+		.frames
+		.iter()
+		.filter(|f| matches!(f.image, Some(Image::Still(_))))
+		.count();
 	serde_json::json!({
-		"cached": app.thumbs.frames.iter().filter(|f| f.shot.is_some()).count(),
+		"cached": app.thumbs.frames.iter().filter(|f| f.image.is_some()).count(),
+		"stills": stills,
 		"inFlight": app.thumbs.job.as_ref().map(|job| job.tab),
 		"completed": app.thumbs.completed,
-		"ready": app.thumbs.frames.iter().filter(|f| app.thumbs.ready(f.tab)).map(|f| f.tab).collect::<Vec<_>>(),
+		"ready": app.thumbs.frames.iter().filter(|f| ready(app, f.tab)).map(|f| f.tab).collect::<Vec<_>>(),
 	})
 }
 

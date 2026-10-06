@@ -40,6 +40,15 @@
 		opacity: 0;
 		pointer-events: none;
 	}
+	/* A pane of a tab that just left the stage, painted once more for its
+	   thumbnail's still (view/thumbs.rs). Its own transform moves it out of
+	   the window; the still's local capture undoes it, as it would not an
+	   opacity. */
+	&.off.still {
+		display: flex;
+		transform: translateX(-30000px);
+		pointer-events: none;
+	}
 	&.leaving {
 		pointer-events: none;
 	}
