@@ -264,7 +264,7 @@ pub(crate) struct State {
 	pub(crate) await_ready: RefCell<Vec<(Instant, Ready)>>,
 	/// Sleep awaitables and their deadlines.
 	pub(crate) sleeps: RefCell<Vec<(u64, Instant)>>,
-	/// Assistant processes launched, for owner-side chips.
+	/// Assistant processes launched, for owner-side progress steps.
 	pub(crate) processes: RefCell<Vec<(u64, Vec<String>)>>,
 	/// Finished assistant processes and their success flags.
 	pub(crate) process_outcomes: RefCell<Vec<(u64, bool)>>,
@@ -521,7 +521,7 @@ impl Vm {
 		std::mem::take(&mut *self.state.prints.borrow_mut())
 	}
 
-	/// Takes assistant process starts for owner-side progress chips.
+	/// Takes assistant process starts for owner-side progress steps.
 	pub fn take_processes(&self) -> Vec<(u64, Vec<String>)> {
 		std::mem::take(&mut *self.state.processes.borrow_mut())
 	}

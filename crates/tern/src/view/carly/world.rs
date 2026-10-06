@@ -7,7 +7,8 @@
 //! - `carly queue "<text>"`: a question as typed that omp has not started.
 //! - `carly stream "<markdown>"`, `carly reply "<markdown>"`: the turn under
 //!   way's answer so far, or its last answer (the turn ends).
-//! - `carly chip run|ok|bad "<label>"`: a tool chip on the turn under way.
+//! - `carly step run|ok|bad "<label>"`: a tool call on the turn under way;
+//!   `carly command run|ok|bad "<command line>"`: a command her Lua ran.
 //! - `carly fail "<message>"`: the turn under way, else the question waiting,
 //!   fails.
 //! - `carly tool <name> [<json>]`: runs one of her Tern tools in this window
@@ -50,8 +51,15 @@ pub enum Script {
 	Stream(String),
 	/// `carly reply "<markdown>"`.
 	Reply(String),
-	/// `carly chip run|ok|bad "<label>"`.
-	Chip(ToolState, String),
+	/// `carly step|command run|ok|bad "<label>"`.
+	Step {
+		/// `run`, `ok` or `bad`.
+		state:   ToolState,
+		/// What the step does.
+		label:   String,
+		/// `carly command`: the label is a command line.
+		command: bool,
+	},
 	/// `carly fail "<message>"`.
 	Fail(String),
 	/// `carly tool <name> [<json>]`.
@@ -139,15 +147,15 @@ impl Script {
 			Some("reply") => Self::Reply(rest()?),
 			Some("fail") => Self::Fail(rest()?),
 			Some("lua") => Self::Lua(rest()?),
-			Some("chip") => {
+			Some(verb @ ("step" | "command")) => {
 				let state = match words.get(1).copied() {
 					Some("run") => ToolState::Running,
 					Some("ok") => ToolState::Done,
 					Some("bad") => ToolState::Failed,
-					_ => return Err(String::from("carly chip takes run, ok or bad, then a label")),
+					_ => return Err(format!("carly {verb} takes run, ok or bad, then a label")),
 				};
 				let label = words.get(2..).map(|w| w.join(" ")).unwrap_or_default();
-				Self::Chip(state, label)
+				Self::Step { state, label, command: verb == "command" }
 			},
 			Some("tool") => {
 				let name = words
@@ -188,8 +196,8 @@ impl Script {
 			Some("ok") => Self::Ok,
 			_ => {
 				return Err(String::from(
-					"carly takes open, close, new, ask, queue, stream, reply, chip, fail, tool, voice, \
-					 heard, said, task, lua, last, ok or context",
+					"carly takes open, close, new, ask, queue, stream, reply, step, command, fail, \
+					 tool, voice, heard, said, task, lua, last, ok or context",
 				));
 			},
 		})
@@ -256,10 +264,12 @@ impl Script {
 			Self::Fail(error) => {
 				super::apply(app, Event::Done(Origin::User, String::new(), Some(error.clone())));
 			},
-			Self::Chip(state, label) => {
-				let id = format!("chip-{label}");
-				super::apply(app, Event::Tool(id, label.clone(), *state));
-			},
+			Self::Step { state, label, command } => super::record(app, super::Step {
+				id:      format!("step-{label}"),
+				label:   label.clone(),
+				state:   *state,
+				command: *command,
+			}),
 			Self::Lua(code) => {
 				if app.carly.world.is_none() {
 					super::push(app, super::Turn::new(super::Kind::Asked, code.clone()));
@@ -426,13 +436,14 @@ impl fmt::Display for Script {
 			Self::Stream(text) => write!(f, "carly stream {text:?}"),
 			Self::Reply(text) => write!(f, "carly reply {text:?}"),
 			Self::Fail(text) => write!(f, "carly fail {text:?}"),
-			Self::Chip(state, label) => {
+			Self::Step { state, label, command } => {
+				let verb = if *command { "command" } else { "step" };
 				let state = match state {
 					ToolState::Running => "run",
 					ToolState::Done => "ok",
 					ToolState::Failed => "bad",
 				};
-				write!(f, "carly chip {state} {label:?}")
+				write!(f, "carly {verb} {state} {label:?}")
 			},
 			Self::Tool(name, args) => write!(f, "carly tool {name} {args}"),
 			Self::Lua(code) => write!(f, "carly lua {code:?}"),

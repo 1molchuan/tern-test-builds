@@ -78,19 +78,19 @@ fn carly_focus_and_task_request_transitions() {
 			.contains("background-result")
 	);
 
-	// A queued user turn cannot swallow the task's stream or tool chips.
+	// A queued user turn cannot swallow the task's stream or tool steps.
 	for line in [
 		"carly task fire 1",
 		"carly open",
 		"carly ask Q",
 		"carly stream task-stream",
-		"carly chip ok task-chip",
+		"carly step ok task-step",
 	] {
 		run(&mut session, line);
 	}
 	let state = run(&mut session, "state").unwrap();
 	assert_eq!(state["carly"]["turns"][0]["answer"], "task-stream");
-	assert_eq!(state["carly"]["turns"][0]["chips"][0]["label"], "task-chip");
+	assert_eq!(state["carly"]["turns"][0]["steps"][0]["label"], "task-step");
 	assert_eq!(state["carly"]["turns"][1]["answer"], "");
 	assert_eq!(state["carly"]["turns"][1]["started"], false);
 	run(&mut session, "carly task run 1 task-result");

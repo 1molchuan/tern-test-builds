@@ -5,7 +5,7 @@ carly task fire 1
 carly open
 carly ask "Which failure should I fix?"
 carly stream "The task's build result."
-carly chip ok "Read the release build"
+carly step ok "Read the release build"
 shot carly-task-routing-queued
 carly task run 1 "The build failed in parser::tests."
 shot carly-task-routing-settled

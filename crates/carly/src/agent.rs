@@ -5,7 +5,7 @@
 //! one job at a time (a prompt settles on its `prompt_result`); the child
 //! starts with the first job and stops after [`Config::idle`] with nothing to
 //! do. What omp says comes back from [`Agent::poll`] as [`Event`]s: the visible
-//! turn's reply and tool chips, the host's tool calls to run and answer
+//! turn's reply and tool steps, the host's tool calls to run and answer
 //! ([`Agent::answer`]), scheduled task results and the voice's state. Memory
 //! tools run here, never reaching the host.
 //!
@@ -112,7 +112,7 @@ impl Origin {
 	}
 }
 
-/// What a tool chip shows.
+/// Where a tool call of the shown turn is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolState {
 	/// Running.
@@ -1060,7 +1060,7 @@ impl Agent {
 		turn.dirty = true;
 	}
 
-	/// A tool chip starts or ends.
+	/// A tool call of the shown turn starts or ends.
 	fn tool_event(&mut self, kind: &str, frame: &Value) {
 		let Some(turn) = self.child.as_ref().and_then(|c| c.turn.as_ref()) else {
 			return;

@@ -45,7 +45,7 @@ use stencil_carly::{Agent, Answer, Call, Event, Origin, ToolState, Voice};
 use stencil_icons::Icon;
 use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel};
 use stencil_ui::{
-	Component as _, Event as UiEvent, EventKind, Key, NodeId, Tag,
+	Component as _, Event as UiEvent, EventKind, Key, NodeId, Tag, Ui,
 	css::{Property as P, TransformFn},
 	ui,
 };
@@ -164,29 +164,31 @@ enum Kind {
 /// One exchange in the card.
 struct Turn {
 	/// Where it came from.
-	kind:    Kind,
+	kind:     Kind,
 	/// Its agent has actually started (queued questions cannot take events).
-	started: bool,
+	started:  bool,
 	/// The scheduled task, including heartbeat zero.
-	task:    Option<stencil_carly::schedule::TaskId>,
+	task:     Option<stencil_carly::schedule::TaskId>,
 	/// The question (typed, or what the voice heard).
-	asked:   String,
+	asked:    String,
 	/// The heard transcript is final.
-	heard:   bool,
-	/// Tool chips: call id, label, state.
-	chips:   Vec<(String, String, ToolState)>,
+	heard:    bool,
+	/// Its tool calls, in order.
+	steps:    Vec<Step>,
+	/// The user unfolded its steps.
+	unfolded: bool,
 	/// The agent's reply (Markdown).
-	reply:   String,
+	reply:    String,
 	/// What the voice said.
-	said:    String,
+	said:     String,
 	/// Why it failed.
-	error:   Option<String>,
+	error:    Option<String>,
 	/// It ended.
-	done:    bool,
+	done:     bool,
 	/// Its DOM, once drawn.
-	dom:     Option<TurnDom>,
+	dom:      Option<TurnDom>,
 	/// It changed since it was drawn.
-	dirty:   bool,
+	dirty:    bool,
 }
 
 impl Turn {
@@ -197,7 +199,8 @@ impl Turn {
 			task: None,
 			asked,
 			heard: kind != Kind::Spoken,
-			chips: Vec::new(),
+			steps: Vec::new(),
+			unfolded: false,
 			reply: String::new(),
 			said: String::new(),
 			error: None,
@@ -221,18 +224,47 @@ impl Turn {
 	/// failure (until then the pill's spinner is all she shows).
 	fn shows(&self) -> bool {
 		matches!(self.kind, Kind::Alert | Kind::Task)
-			|| !self.chips.is_empty()
+			|| !self.steps.is_empty()
 			|| !self.answer().is_empty()
 			|| self.error.is_some()
 	}
+}
+
+/// One tool call of a turn: a row in its steps.
+struct Step {
+	/// The call's id.
+	id:      String,
+	/// What it does: omp's intent, the host tool's label or a command line.
+	label:   String,
+	state:   ToolState,
+	/// The label is a command line (mono).
+	command: bool,
+}
+
+/// A turn's steps (`.cy-steps`).
+struct StepsDom {
+	root:   NodeId,
+	/// The head folding two or more.
+	head:   NodeId,
+	/// The head's icon slot, label, step count and failure count.
+	icon:   NodeId,
+	label:  NodeId,
+	count:  NodeId,
+	failed: NodeId,
+	/// The state the head's icon shows.
+	tone:   Option<ToolState>,
+	/// The rows' parent.
+	list:   NodeId,
+	/// The rows drawn, in step order: row, icon slot, the state shown.
+	rows:   Vec<(NodeId, NodeId, ToolState)>,
 }
 
 /// A turn's nodes.
 struct TurnDom {
 	/// `.cy-turn`.
 	root:  NodeId,
-	/// The chips row.
-	chips: NodeId,
+	/// Its steps.
+	steps: StepsDom,
 	/// The answer.
 	reply: MarkdownHandle<Tern>,
 	/// The answer it shows.
@@ -668,15 +700,7 @@ fn apply(app: &mut Tern, event: Event) {
 				turn.dirty = true;
 			}
 		},
-		Event::Tool(id, label, state) => {
-			if let Some(turn) = current(app) {
-				match turn.chips.iter_mut().find(|(c, ..)| *c == id) {
-					Some(chip) => chip.2 = state,
-					None => turn.chips.push((id, label, state)),
-				}
-				turn.dirty = true;
-			}
-		},
+		Event::Tool(id, label, state) => record(app, Step { id, label, state, command: false }),
 		Event::Call(call) => run_call(app, &call),
 		Event::Cancel(id) => {
 			if let Some((_, tools::Pending::Lua(call))) =
@@ -935,6 +959,19 @@ fn current(app: &mut Tern) -> Option<&mut Turn> {
 	app.carly.turns.iter_mut().find(|t| t.started && !t.done)
 }
 
+/// Adds `step` to the running turn, or moves its step with the same id to
+/// `step`'s state.
+fn record(app: &mut Tern, step: Step) {
+	let Some(turn) = current(app) else {
+		return;
+	};
+	match turn.steps.iter_mut().find(|s| s.id == step.id) {
+		Some(known) => known.state = step.state,
+		None => turn.steps.push(step),
+	}
+	turn.dirty = true;
+}
+
 /// Where the turn an end settles is: for a question or action (`asked`),
 /// the running one, else the oldest still waiting, as omp can refuse a
 /// request before starting it; otherwise the running turn ([`current`]).
@@ -1154,7 +1191,17 @@ fn draw(app: &mut Tern, i: usize) {
 				if alert {
 					<div class="cy-head"><span class="cy-ic"><i:bell/></span>{head}</div>
 				}
-				<div ref=chips class="cy-chips" hidden></div>
+				<div ref=steps class="cy-steps" hidden>
+					<button ref=fold_head class="cy-steps-head" aria-expanded="false" hidden
+						on:click={fold}>
+						<span ref=fold_icon class="ic" aria-hidden="true"/>
+						<span ref=fold_label class="lbl"/>
+						<span ref=fold_count class="meta"/>
+						<span ref=fold_failed class="meta failed"/>
+						<span class="chev" aria-hidden="true"><i:chev/></span>
+					</button>
+					<div ref=list class="cy-steps-list"></div>
+				</div>
 				<div ref=body class="cy-reply"></div>
 				<div ref=error class="cy-error" hidden></div>
 			</div>
@@ -1164,7 +1211,17 @@ fn draw(app: &mut Tern, i: usize) {
 			.mount(ui, r.body);
 		app.carly.turns[i].dom = Some(TurnDom {
 			root: r.root,
-			chips: r.chips,
+			steps: StepsDom {
+				root:   r.steps,
+				head:   r.fold_head,
+				icon:   r.fold_icon,
+				label:  r.fold_label,
+				count:  r.fold_count,
+				failed: r.fold_failed,
+				tone:   None,
+				list:   r.list,
+				rows:   Vec::new(),
+			},
 			reply,
 			shown: String::new(),
 			error: r.error,
@@ -1173,35 +1230,121 @@ fn draw(app: &mut Tern, i: usize) {
 	let Tern { ui, carly, .. } = app;
 	let turn = &mut carly.turns[i];
 	turn.dirty = false;
-	let (kind, done) = (turn.kind, turn.done);
-	let answer = turn.answer().to_owned();
-	let chips = turn.chips.clone();
-	let error = turn.error.clone();
-	let Some(dom) = turn.dom.as_mut() else {
+	let Some(mut dom) = turn.dom.take() else {
 		return;
 	};
-	ui.toggle_class(dom.root, "done", done);
-	ui.toggle_class(dom.root, "alert", kind == Kind::Alert);
-	ui.toggle_class(dom.root, "spoken", kind == Kind::Spoken);
-	ui.clear_children(dom.chips);
-	ui.set_attr(dom.chips, "hidden", chips.is_empty());
-	for (_, label, state) in chips {
-		let (tone, icon) = match state {
-			ToolState::Running => ("run", Icon::Sparkle),
-			ToolState::Done => ("ok", Icon::Check),
-			ToolState::Failed => ("bad", Icon::Warn),
-		};
-		ui!(ui, dom.chips => <span class="cy-chip" class={tone} title={label.clone()}>{icon}<span class="lbl">{label}</span></span>);
+	ui.toggle_class(dom.root, "done", turn.done);
+	ui.toggle_class(dom.root, "alert", turn.kind == Kind::Alert);
+	ui.toggle_class(dom.root, "spoken", turn.kind == Kind::Spoken);
+	draw_steps(ui, &mut dom.steps, turn);
+	if dom.shown != turn.answer() {
+		dom.reply.set_streaming(!turn.done);
+		dom.reply.set_source(ui, turn.answer());
+		dom.shown = turn.answer().to_owned();
 	}
-	if dom.shown != answer {
-		dom.reply.set_streaming(!done);
-		dom.reply.set_source(ui, &answer);
-		dom.shown = answer;
-	}
-	ui.set_attr(dom.error, "hidden", error.is_none());
-	if let Some(error) = &error {
+	ui.set_attr(dom.error, "hidden", turn.error.is_none());
+	if let Some(error) = &turn.error {
 		ui.set_text(dom.error, error);
 	}
+	turn.dom = Some(dom);
+}
+
+/// Draws `turn`'s steps: a row arrives once and changes state in place.
+/// Two or more fold under a head naming the step under way while she works
+/// and counting them once she is done; one stands alone.
+fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn) {
+	let steps = &turn.steps;
+	ui.set_attr(dom.root, "hidden", steps.is_empty());
+	for (at, step) in steps.iter().enumerate() {
+		if let Some((row, icon, shown)) = dom.rows.get_mut(at) {
+			if *shown != step.state {
+				*shown = step.state;
+				tone(ui, *row, *icon, step.state);
+			}
+			continue;
+		}
+		let label = step.label.clone();
+		let r = ui!(ui, dom.list =>
+			<div class="cy-step" title={label.clone()}>
+				<span ref=icon class="ic" aria-hidden="true"/>
+				<span class="lbl">{label}</span>
+			</div>
+		);
+		ui.toggle_class(r.root, "cmd", step.command);
+		tone(ui, r.root, r.icon, step.state);
+		dom.rows.push((r.root, r.icon, step.state));
+	}
+	let Some(last) = steps.last() else {
+		return;
+	};
+	let folds = steps.len() > 1;
+	ui.toggle_class(dom.root, "single", !folds);
+	ui.set_attr(dom.head, "hidden", !folds);
+	ui.set_attr(dom.list, "hidden", folds && !turn.unfolded);
+	if !folds {
+		return;
+	}
+	let count = format!("{} steps", steps.len());
+	let (label, state, command) = if turn.done {
+		(count.as_str(), ToolState::Done, false)
+	} else {
+		let live = steps
+			.iter()
+			.rfind(|s| s.state == ToolState::Running)
+			.unwrap_or(last);
+		(live.label.as_str(), live.state, live.command)
+	};
+	ui.set_text(dom.label, label);
+	ui.toggle_class(dom.head, "cmd", command);
+	if dom.tone != Some(state) {
+		dom.tone = Some(state);
+		tone(ui, dom.head, dom.icon, state);
+	}
+	ui.set_attr(dom.count, "hidden", turn.done);
+	ui.set_text(dom.count, &count);
+	let failed = steps
+		.iter()
+		.filter(|s| s.state == ToolState::Failed)
+		.count();
+	ui.set_attr(dom.failed, "hidden", failed == 0);
+	ui.set_text(dom.failed, &format!("{failed} failed"));
+	let (expanded, title) = if turn.unfolded {
+		("true", "Hide the steps")
+	} else {
+		("false", "Show the steps")
+	};
+	ui.set_attr(dom.head, "aria-expanded", expanded);
+	ui.set_attr(dom.head, "title", title);
+}
+
+/// Gives `el` `state`'s tone class and puts its icon in `slot`.
+fn tone(ui: &mut Ui<Tern>, el: NodeId, slot: NodeId, state: ToolState) {
+	let (class, icon) = match state {
+		ToolState::Running => ("run", Icon::Sparkle),
+		ToolState::Done => ("ok", Icon::Check),
+		ToolState::Failed => ("bad", Icon::Warn),
+	};
+	for tone in ["run", "ok", "bad"] {
+		ui.toggle_class(el, tone, tone == class);
+	}
+	ui.clear_children(slot);
+	icon.mount(ui, slot);
+}
+
+/// A click (or ⏎/Space) on a turn's steps head folds or unfolds them.
+fn fold(app: &mut Tern, ev: &mut UiEvent) {
+	let head = ev.current;
+	let Some(i) = app
+		.carly
+		.turns
+		.iter()
+		.position(|t| t.dom.as_ref().is_some_and(|d| d.steps.head == head))
+	else {
+		return;
+	};
+	let turn = &mut app.carly.turns[i];
+	turn.unfolded = !turn.unfolded;
+	draw(app, i);
 }
 
 /// Schedules a poll for when the agent next has something to do on its
@@ -1278,7 +1421,8 @@ pub fn state(app: &Tern) -> Value {
 			"started": t.started,
 			"task": t.task.map(|id| id.0),
 			"asked": t.asked,
-			"chips": t.chips.iter().map(|(_, label, state)| json!({ "label": label, "state": format!("{state:?}").to_lowercase() })).collect::<Vec<_>>(),
+			"steps": t.steps.iter().map(|s| json!({ "label": s.label, "state": format!("{:?}", s.state).to_lowercase() })).collect::<Vec<_>>(),
+			"unfolded": t.unfolded,
 			"answer": t.answer(),
 			"error": t.error,
 			"done": t.done,

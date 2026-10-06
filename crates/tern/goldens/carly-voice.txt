@@ -1,12 +1,12 @@
 # Carly's voice: the microphone is on (the button tinted), her glyph and the
 # glow swell with the sound, what she heard fills the pill like a typed
 # question and her spoken answer fills the card while the work she handed her
-# agent shows as chips.
+# agent folds under one line naming the step under way.
 ready
 carly open
 carly voice listening 0.55
 carly heard "switch to my git tab and tell me what changed"
-carly chip ok "Switch tab"
-carly chip run "Read the git block"
+carly step ok "Switch tab"
+carly step run "Read the git block"
 carly said "On it — you're on the git tab now, reading the changes."
 shot carly-voice

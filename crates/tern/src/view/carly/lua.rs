@@ -135,7 +135,7 @@ pub struct State {
 	next:         u64,
 	root:         Rc<RefCell<Option<Thread>>>,
 	callers:      HashMap<u64, Caller>,
-	chips:        Vec<(u64, String)>,
+	steps:        Vec<(u64, String)>,
 	ready:        VecDeque<stencil_plugins::vm::Ready>,
 	canvas:       Rc<RefCell<Vec<Function>>>,
 }
@@ -285,7 +285,7 @@ fn create(app: &Tern) -> Result<State, String> {
 		next: 0,
 		root,
 		callers: HashMap::new(),
-		chips: Vec::new(),
+		steps: Vec::new(),
 		ready: VecDeque::new(),
 		canvas,
 	})
@@ -376,7 +376,7 @@ pub fn canvas_action(app: &mut Tern, event: &serde_json::Value) -> bool {
 			},
 		}
 	});
-	process_chips(app, &vm, n);
+	process_steps(app, &vm, n);
 	app.render();
 	handled
 }
@@ -475,7 +475,7 @@ pub fn step(app: &mut Tern, call: &mut LuaCall, now: Instant) -> Option<Answer> 
 	}
 	call.prints.push_str(&call.vm.take_prints());
 	call.vm.set_callback_scope(call.n);
-	process_chips(app, &call.vm, call.n);
+	process_steps(app, &call.vm, call.n);
 	let mut args = MultiValue::new();
 	if !call.blocked.is_empty() {
 		for index in 0..call.blocked.len() {
@@ -556,7 +556,7 @@ pub fn step(app: &mut Tern, call: &mut LuaCall, now: Instant) -> Option<Answer> 
 			format!("lua#{} timed out after {} ms (waiting for slice)", call.n, call.timeout),
 		));
 	}
-	process_chips(app, &call.vm, call.n);
+	process_steps(app, &call.vm, call.n);
 	match result {
 		Err(error) => Some(failed(call, error.to_string())),
 		Ok((Step::Failed(error), _)) => Some(failed(call, error)),
@@ -606,28 +606,32 @@ pub fn step(app: &mut Tern, call: &mut LuaCall, now: Instant) -> Option<Answer> 
 	}
 }
 
-fn process_chips(app: &mut Tern, vm: &Vm, n: u64) {
+/// Shows the VM's processes as command steps of the running turn: new ones
+/// running, finished ones done or failed (on whichever turn holds them).
+fn process_steps(app: &mut Tern, vm: &Vm, n: u64) {
 	let mut changed = false;
 	for (id, argv) in vm.take_processes() {
-		let chip = format!("lua#{n}-process-{id}");
-		super::apply(
-			app,
-			stencil_carly::Event::Tool(chip.clone(), argv.join(" "), ToolState::Running),
-		);
+		let step = format!("lua#{n}-process-{id}");
+		super::record(app, super::Step {
+			id:      step.clone(),
+			label:   argv.join(" "),
+			state:   ToolState::Running,
+			command: true,
+		});
 		if let Some(state) = &mut app.carly.lua {
-			state.chips.push((id, chip));
+			state.steps.push((id, step));
 		}
 		changed = true;
 	}
 	for (id, success) in vm.take_process_outcomes() {
-		let chip = app.carly.lua.as_mut().and_then(|state| {
-			let index = state.chips.iter().position(|(process, _)| *process == id)?;
-			Some(state.chips.remove(index).1)
+		let step = app.carly.lua.as_mut().and_then(|state| {
+			let index = state.steps.iter().position(|(process, _)| *process == id)?;
+			Some(state.steps.remove(index).1)
 		});
-		if let Some(chip) = chip {
+		if let Some(step) = step {
 			for turn in &mut app.carly.turns {
-				if let Some((_, _, state)) = turn.chips.iter_mut().find(|(id, ..)| *id == chip) {
-					*state = if success {
+				if let Some(known) = turn.steps.iter_mut().find(|s| s.id == step) {
+					known.state = if success {
 						ToolState::Done
 					} else {
 						ToolState::Failed
@@ -683,7 +687,7 @@ fn callbacks(app: &mut Tern, vm: &Vm) -> Result<Duration, String> {
 	Ok(cpu)
 }
 
-/// Runs detached VM callbacks and updates chips even after their tool returned.
+/// Runs detached VM callbacks and updates steps even after their tool returned.
 pub fn poll(app: &mut Tern) {
 	if app
 		.carly
@@ -715,7 +719,7 @@ pub fn poll(app: &mut Tern) {
 	if let Err(error) = callbacks(app, &vm) {
 		tracing::warn!(%error, "Carly Lua callback failed");
 	}
-	process_chips(app, &vm, n);
+	process_steps(app, &vm, n);
 }
 
 /// The earliest sleep or timer in Carly's scratch VM.

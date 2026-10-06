@@ -1,7 +1,7 @@
 # Heartbeat is built-in task zero and opens without taking terminal keys.
 ready
 carly task fire 0
-carly chip ok "Read the heartbeat checklist"
+carly step ok "Read the heartbeat checklist"
 carly task run 0 "The `cargo test` run finished with 3 failures in `parser::tests`."
 shot carly-alert
 # A queued question cannot receive task tool/reply events.

@@ -5,7 +5,8 @@
    turns into a spinner around a stop button while she thinks (or works for
    the voice); a × sits on the pill's corner
    while the pointer is over her; a frosted card under the pill holds her
-   last answer only, once there is something to show.
+   last answer only, once there is something to show, under the steps of
+   her work folded into one line.
    `#carly[data-phase]` is idle, thinking, or the voice's connecting,
    listening, speaking, working, muted or error; `--cy-level` (0–1) is the
    louder of the microphone and the speaker while the voice is on. The whole
@@ -415,10 +416,12 @@
 		}
 	}
 
-	.cy-chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 5px;
+	/* Her work: one row per tool call (`.cmd`: a command her Lua ran, mono).
+	   Two or more fold under a head like omp's work fold: the step under way
+	   and the count while she works, the count and failures once she is
+	   done; unfolded, the rows hang behind a guide under its icon. One step
+	   alone stands where the head would. */
+	.cy-steps {
 		margin-bottom: 10px;
 
 		&[hidden] {
@@ -426,48 +429,143 @@
 		}
 	}
 
-	.cy-chip {
-		--tc: var(--t3);
-		display: inline-flex;
+	.cy-steps-head,
+	.cy-step {
+		display: flex;
 		align-items: center;
-		gap: 5px;
-		max-width: 100%;
-		height: 21px;
-		padding: 0 8px 0 6px;
-		border-radius: 999px;
-		font: 500 11.5px/1 var(--sans);
-		color: var(--tc);
-		background: rgb(from var(--tc) r g b / 9%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b / 20%);
-		animation: cyRise 0.22s var(--out) both;
+		gap: 7px;
+		height: 22px;
+		font: 12.5px/1 var(--sans);
+		color: var(--t2);
 
-		.ico {
+		&[hidden] {
+			display: none;
+		}
+
+		.ic {
 			flex: none;
-			width: 12px;
-			height: 12px;
+			display: grid;
+			place-items: center;
+			width: 14px;
+			height: 14px;
+			color: var(--t3);
+
+			.ico {
+				width: 12px;
+				height: 12px;
+			}
 		}
 
 		.lbl {
+			min-width: 0;
 			overflow: hidden;
 			white-space: nowrap;
 			text-overflow: ellipsis;
 		}
 
-		&.run {
-			--tc: var(--live);
+		&.cmd .lbl {
+			font: 11.5px/1 var(--mono);
+		}
+
+		&.run .ic {
+			color: var(--live);
 
 			.ico {
 				animation: cyPulse 1.2s var(--ease) infinite;
 			}
 		}
 
-		&.ok {
-			--tc: light-dark(#5b6170, #a1a1aa);
+		&.bad {
+			.ic,
+			.lbl {
+				color: var(--bad);
+			}
+		}
+	}
+
+	.cy-steps-head {
+		max-width: 100%;
+		padding: 0;
+		border: 0;
+		border-radius: 6px;
+		background: none;
+		transition: color 0.15s var(--ease);
+
+		.meta {
+			flex: none;
+			color: var(--t3);
+			font-variant-numeric: tabular-nums;
+
+			&::before {
+				content: '·';
+				margin-right: 7px;
+			}
+
+			&.failed {
+				color: var(--bad);
+			}
+
+			&[hidden] {
+				display: none;
+			}
 		}
 
-		&.bad {
-			--tc: var(--bad);
+		.chev {
+			flex: none;
+			display: grid;
+			place-items: center;
+			width: 14px;
+			height: 14px;
+			margin-left: -3px;
+			color: var(--t3);
+			transform: rotate(-90deg);
+			transition:
+				transform 0.26s var(--out),
+				color 0.15s var(--ease);
+
+			.ico {
+				width: 12px;
+				height: 12px;
+			}
 		}
+
+		&:hover {
+			color: var(--t1);
+
+			.chev {
+				color: var(--t1);
+			}
+		}
+
+		&:focus-visible {
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
+		}
+
+		&[aria-expanded='true'] .chev {
+			transform: none;
+		}
+	}
+
+	.cy-steps-list {
+		margin: 2px 0 0 6px;
+		padding-left: 13px;
+		box-shadow: inset 1px 0 0 var(--l2);
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cy-steps.single .cy-steps-list {
+		margin: 0;
+		padding: 0;
+		box-shadow: none;
+	}
+
+	.cy-step {
+		animation: cyRise 0.22s var(--out) both;
 	}
 
 	.cy-reply {
