@@ -200,8 +200,8 @@ const fn drop_ks(open: bool) -> DropKs {
 	}
 }
 
-/// Samples the droplet stretch from `from` to `to` at [`SAMPLE_HZ`] (`dropFrames`)
-/// and returns the samples and the duration in ms.
+/// Samples the droplet stretch from `from` to `to` at [`SAMPLE_HZ`]
+/// (`dropFrames`) and returns the samples and the duration in ms.
 ///
 /// Per-edge springs (top, bottom, sides) move the edges, the waist pinches
 /// with vertical speed and the corners bulge; `open` picks the opening

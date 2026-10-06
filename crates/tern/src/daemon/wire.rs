@@ -1368,7 +1368,8 @@ impl State {
 				let file = p.omp_session_file.as_ref().map_or(0, String::len);
 				PANE_FRAMING
 					+ p.program.len()
-					+ args + file
+					+ args
+					+ file
 					+ p.cwd.len()
 					+ p.screen.len()
 					+ p.history.len()
@@ -3585,7 +3586,8 @@ mod tests {
 		let bare = State { theme: Theme::default(), surfaces: None, ..state.clone() };
 		let mut v7 = V7::state(&bare);
 		let theme_at = 4
-			+ 8 + 4
+			+ 8
+			+ 4
 			+ bare
 				.layouts
 				.iter()

@@ -38,7 +38,7 @@ incremental = true
 # Store each crate's metadata only in its .rmeta instead of duplicating it into
 # every rlib. The accepted spelling is toolchain-coupled: cargo took
 # `"DoNotEmbed"` before ~2026-08 and a bare boolean after. This matches
-# nightly-2026-09-14; if you bump rust-toolchain.toml backwards, switch to
+# nightly-2026-10-06; if you bump rust-toolchain.toml backwards, switch to
 # `"DoNotEmbed"`.
 embed-metadata = false
 # Enables the `hint-mostly-unused` profile key: a broad API crate (objc2

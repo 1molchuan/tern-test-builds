@@ -1233,9 +1233,9 @@ impl Document {
 	pub fn closest(&self, node: NodeId, selectors: &str) -> Option<NodeId> {
 		let list = css::parse_selectors(selectors).ok()?;
 		let compiled = compile_list(&list);
-		self.inclusive_ancestors(node).find(|&n| {
-			self.nodes[n].tag().is_some() && compiled.iter().any(|s| s.matches(self, n))
-		})
+		self
+			.inclusive_ancestors(node)
+			.find(|&n| self.nodes[n].tag().is_some() && compiled.iter().any(|s| s.matches(self, n)))
 	}
 }
 

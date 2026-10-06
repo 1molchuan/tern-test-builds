@@ -2397,7 +2397,8 @@ impl Script {
 					(
 						n.parse::<usize>()
 							.map_err(|_| fail(format!("bad row {n:?}")))?
-							.max(1) - 1,
+							.max(1)
+							- 1,
 						1,
 						true,
 					)
@@ -2440,7 +2441,8 @@ impl Script {
 					id,
 					n.parse::<usize>()
 						.map_err(|_| fail(format!("bad tab {n:?}")))?
-						.max(1) - 1,
+						.max(1)
+						- 1,
 				),
 			},
 			Self::Goto(n) => goto_row(app, id, n.saturating_sub(1)),

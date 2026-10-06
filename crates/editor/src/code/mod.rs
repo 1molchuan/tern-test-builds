@@ -438,7 +438,8 @@ pub struct CodeView {
 	/// Discrete wheel travel still gliding on each axis.
 	wheel_x:         WheelScroll,
 	wheel_y:         WheelScroll,
-	/// Absolute vertical target, retained across the anchor's f32 subpixel rounding.
+	/// Absolute vertical target, retained across the anchor's f32 subpixel
+	/// rounding.
 	wheel_target_y:  f64,
 	/// When the scrollbar fades.
 	bar_until:       f64,

@@ -62,7 +62,8 @@ fn closer_at(s: &str, closer: &str, from: usize) -> Option<usize> {
 				.iter()
 				.rev()
 				.take_while(|&&c| c == b'\\')
-				.count() % 2
+				.count()
+				% 2
 				== 0
 		})
 }

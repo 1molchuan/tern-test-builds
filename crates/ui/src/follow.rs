@@ -109,7 +109,8 @@ impl FollowStore {
 			return Mat4::IDENTITY;
 		};
 		#[expect(clippy::cast_possible_truncation, reason = "CSS pixels and scale use f32")]
-		let translation = Vec3::new(entry.state.position[0] as f32, entry.state.position[1] as f32, 0.0);
+		let translation =
+			Vec3::new(entry.state.position[0] as f32, entry.state.position[1] as f32, 0.0);
 		#[expect(clippy::cast_possible_truncation, reason = "bounded scale factors")]
 		let scale = Vec3::new(entry.scale[0] as f32, entry.scale[1] as f32, 1.0);
 		let origin = Vec3::new(origin[0], origin[1], 0.0);

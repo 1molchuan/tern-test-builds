@@ -1263,7 +1263,8 @@ impl Session {
 					if let Ok(structure) =
 						serde_json::from_str::<Structure>(&json).inspect_err(|error| {
 							tracing::warn!(host, error = %error, "cannot decode daemon layout");
-						}) && !structure.spaces.is_empty()
+						})
+						&& !structure.spaces.is_empty()
 					{
 						let reveal = structure.reveal;
 						self.note_changed_tabs(host, &structure);

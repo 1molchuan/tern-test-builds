@@ -326,7 +326,8 @@ fn paint_spindle(start: &Cell<Option<f64>>, cx: &mut PaintCx<'_>) {
 		return;
 	};
 	#[expect(clippy::cast_precision_loss, reason = "small pixel sizes")]
-	let rect = gfx::Rect::new((x0 - 1.0) / s, (y0 - 1.0) / s, size[0] as f32 / s, size[1] as f32 / s);
+	let rect =
+		gfx::Rect::new((x0 - 1.0) / s, (y0 - 1.0) / s, size[0] as f32 / s, size[1] as f32 / s);
 	cx.scene
 		.image(rect, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
 }

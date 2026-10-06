@@ -726,11 +726,12 @@ fn source_extent(
 			let hw = if ink && paints(style, Property::Stroke) {
 				let square = style.is(Property::StrokeLinecap, Keyword::Square);
 				stroke_width(style, vp)
-					* k * if square {
-					std::f32::consts::FRAC_1_SQRT_2
-				} else {
-					0.5
-				}
+					* k
+					* if square {
+						std::f32::consts::FRAC_1_SQRT_2
+					} else {
+						0.5
+					}
 			} else {
 				0.0
 			};

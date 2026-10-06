@@ -139,9 +139,10 @@ fn face_names_pick_an_installed_family_s_face() {
 	for name in ["BerkeleyMono Nerd Font Medium", "berkeleymono nerd font MEDIUM"] {
 		assert_eq!(face(name, 400.0).as_deref(), Some("BerkeleyMono Nerd Font Medium"));
 	}
-	assert_eq!(face("BerkeleyMono Nerd Font Black", 400.0).as_deref(), Some(
-		"BerkeleyMono Nerd Font Medium"
-	));
+	assert_eq!(
+		face("BerkeleyMono Nerd Font Black", 400.0).as_deref(),
+		Some("BerkeleyMono Nerd Font Medium")
+	);
 	assert_eq!(face("BerkeleyMono Nerd Font Lite", 400.0), None);
 }
 

@@ -453,7 +453,8 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Board(chord) => super::board::applies(app, *chord),
 		Action::Edit(command) => {
 			(!browser
-				&& !grid && !screen
+				&& !grid
+				&& !screen
 				&& app
 					.ui
 					.focused()
@@ -703,8 +704,10 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 								super::tabdrag::cancel(app)
 									|| super::panedrag::cancel(app)
 									|| menus::close(app)
-									|| git_escape(app) || prefs::escape(app)
-									|| close_find(app) || super::tabbar::escape_chrome(app)
+									|| git_escape(app)
+									|| prefs::escape(app)
+									|| close_find(app)
+									|| super::tabbar::escape_chrome(app)
 							},
 							Key::Enter => !prefs::has_focus(app) && restart_ended(app),
 							_ => false,

@@ -810,7 +810,8 @@ impl WorldCommand for World {
 					"active" => a.running(),
 					"released" => {
 						a.pending_snapshot.is_none()
-							&& !a.mirror && a.ui.background_extension_images() == 0
+							&& !a.mirror
+							&& a.ui.background_extension_images() == 0
 							&& !a.playback.as_ref().is_some_and(SnapshotPlayback::active)
 					},
 					"removed" => a.source.is_none(),

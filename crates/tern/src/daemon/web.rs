@@ -622,7 +622,8 @@ fn upgrade(
 		&& head.header("connection").is_some_and(|v| {
 			v.split(',')
 				.any(|t| t.trim().eq_ignore_ascii_case("upgrade"))
-		}) && head.header("sec-websocket-version") == Some("13");
+		})
+		&& head.header("sec-websocket-version") == Some("13");
 	let Some(key) = head.header("sec-websocket-key").filter(|_| websocket) else {
 		return respond(
 			&mut out,

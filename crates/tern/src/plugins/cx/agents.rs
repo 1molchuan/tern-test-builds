@@ -255,7 +255,8 @@ fn state(pane: &Pane) -> &'static str {
 			&& chat(pane).is_none()
 			&& pane.command.as_deref().is_some_and(|command| {
 				crate::program::Program::of_line(command) != crate::program::Program::Omp
-			}) && pane.busy())
+			})
+			&& pane.busy())
 	{
 		"working"
 	} else {
@@ -595,8 +596,9 @@ fn wait_idle(
 						&& (chat(pane).is_some()
 							|| pane.command.as_deref().is_some_and(|command| {
 								crate::program::Program::of_line(command) == crate::program::Program::Omp
-							})) && (last_reply(pane).map(Node::id) == previous_reply.as_deref()
-						|| message.is_none())
+							}))
+						&& (last_reply(pane).map(Node::id) == previous_reply.as_deref()
+							|| message.is_none())
 					{
 						return None;
 					}

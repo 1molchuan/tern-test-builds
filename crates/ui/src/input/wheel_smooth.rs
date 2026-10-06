@@ -9,8 +9,8 @@ use crate::{Document, NodeId, WheelScroll};
 #[derive(Debug)]
 pub(super) struct Animation {
 	pub(super) node: NodeId,
-	position: [f64; 2],
-	axes: [WheelScroll; 2],
+	position:        [f64; 2],
+	axes:            [WheelScroll; 2],
 }
 
 impl Animation {
@@ -51,7 +51,9 @@ pub(super) fn reverse(doc: &mut Document, path: &[NodeId], delta: [f32; 2]) {
 pub(super) fn cancel_path(doc: &mut Document, target: NodeId) {
 	let mut running = std::mem::take(&mut doc.input.wheels);
 	running.retain(|anim| {
-		let cancel = doc.inclusive_ancestors(target).any(|node| node == anim.node);
+		let cancel = doc
+			.inclusive_ancestors(target)
+			.any(|node| node == anim.node);
 		if cancel {
 			snap::forget(doc, anim.node);
 		}

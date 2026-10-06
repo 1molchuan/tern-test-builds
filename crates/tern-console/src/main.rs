@@ -82,7 +82,8 @@ fn kill_on_close(child: &std::process::Child) -> Option<std::os::windows::io::Ow
 			JobObjectExtendedLimitInformation,
 			(&raw const limits).cast(),
 			size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-		) != 0 && AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) != 0
+		) != 0
+			&& AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) != 0
 	};
 	joined.then_some(job)
 }

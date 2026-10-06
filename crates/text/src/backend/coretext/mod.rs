@@ -233,9 +233,7 @@ fn matching_member(
 ) -> Option<CFRetained<CTFontDescriptor>> {
 	let generation = installed_generation();
 	MEMBERS.with_borrow_mut(|members| {
-		let listed = members
-			.get(key)
-			.is_some_and(|(at, _)| *at == generation);
+		let listed = members.get(key).is_some_and(|(at, _)| *at == generation);
 		if !listed {
 			members.insert(key.to_owned(), (generation, list_members(key, family)));
 		}
@@ -288,7 +286,9 @@ fn list_members(key: &str, family: &str) -> Vec<Member> {
 			(font.table(os2, options), font.table(fvar, options).is_some())
 		};
 		// SAFETY: the table data is immutable while borrowed here.
-		let classes = table.as_deref().map(|data| unsafe { data.as_bytes_unchecked() });
+		let classes = table
+			.as_deref()
+			.map(|data| unsafe { data.as_bytes_unchecked() });
 		let class = |at: usize| {
 			classes
 				.and_then(|bytes| bytes.get(at..at + 2))

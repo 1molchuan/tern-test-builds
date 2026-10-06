@@ -725,7 +725,8 @@ fn finite_fence_source_rows_remain_exact_after_crlf_normalization() {
 		app.ui
 			.query_all("pre > code > span:not(.md-window-space)")
 			.expect("rows")
-			.len() < 100
+			.len()
+			< 100
 	);
 }
 
@@ -992,7 +993,8 @@ fn finite_streaming_fence_keeps_hidden_tail_and_full_copy_source() {
 		app.ui
 			.query_all("pre > code > span:not(.md-window-space)")
 			.expect("rows")
-			.len() < 100
+			.len()
+			< 100
 	);
 }
 
@@ -1037,7 +1039,8 @@ fn finite_code_highlighting_keeps_multiline_context_after_tail_reveal() {
 		app.ui
 			.query_all("pre > code > span:not(.md-window-space)")
 			.expect("rows")
-			.len() < 100
+			.len()
+			< 100
 	);
 }
 

@@ -730,7 +730,8 @@ mod tests {
 					Test::Sql(sql) => {
 						db.query_row(&sql, [], |r| r.get::<_, crate::Value>(0))
 							.unwrap()
-							.text() == "1"
+							.text()
+							== "1"
 					},
 				};
 				assert_eq!(fast, slow, "filter {filter:?} value {value:?}");

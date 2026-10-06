@@ -308,7 +308,12 @@ impl CodeView {
 	}
 
 	/// Applies one frame without canceling the wheel's own remaining travel.
-	pub(super) fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, now: f64) {
+	pub(super) fn step_wheel<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		now: f64,
+	) {
 		let animate = ui.smooth_scroll && !ui.reduced_motion;
 		let dx = self.wheel_x.step(now, animate);
 		let mut dy = self.wheel_y.step(now, animate);
@@ -1245,10 +1250,14 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	}
 	if !ev.precise {
 		if dx != 0.0 {
-			view.wheel_x.push(dx, ui.now, view.scroll_x, view.max_x(&doc));
+			view
+				.wheel_x
+				.push(dx, ui.now, view.scroll_x, view.max_x(&doc));
 		}
 		if dy != 0.0 {
-			view.wheel_y.push(dy, ui.now, view.offset(), view.max_offset());
+			view
+				.wheel_y
+				.push(dy, ui.now, view.offset(), view.max_offset());
 			view.wheel_target_y = view.wheel_y.target(view.offset(), view.max_offset());
 		}
 		view.step_wheel(ui, &doc, ui.now);

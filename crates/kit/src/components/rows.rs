@@ -546,7 +546,8 @@ impl<S> RowPool<S> {
 			}
 			let fill = all || slot.stale || slot.row != row;
 			if fill
-				&& defer && !self.visible.contains(&row)
+				&& defer
+				&& !self.visible.contains(&row)
 				&& pin != Some(row)
 				&& (slot.hidden || slot.row < self.rows)
 			{

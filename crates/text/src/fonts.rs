@@ -1166,8 +1166,7 @@ fn normalize_family(name: &str) -> String {
 /// The first of `ids` in `font`'s `name` table, in English or else its
 /// first language.
 fn font_name(font: &skrifa::FontRef, ids: [StringId; 2]) -> Option<String> {
-	ids
-		.into_iter()
+	ids.into_iter()
 		.find_map(|id| font.localized_strings(id).english_or_first())
 		.map(|name| name.to_string())
 }
@@ -1362,11 +1361,7 @@ mod tests {
 			("Fira Code Semi", Some(700.0), false),
 			("Fira Code", Some(600.0), false)
 		]);
-		assert_eq!(read("JetBrainsMonoNFM-LightItalic"), [(
-			"JetBrainsMonoNFM",
-			Some(300.0),
-			true
-		)]);
+		assert_eq!(read("JetBrainsMonoNFM-LightItalic"), [("JetBrainsMonoNFM", Some(300.0), true)]);
 		// No style words: no face name.
 		assert!(read("JetBrainsMono Nerd Font Mono").is_empty());
 		assert!(read("Light").is_empty());

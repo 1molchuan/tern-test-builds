@@ -696,7 +696,8 @@ impl Schedule {
 				.tasks
 				.iter()
 				.filter(|task| task.id != TaskId(0))
-				.count() >= 50
+				.count()
+				>= 50
 			{
 				return Err(invalid("tasks: at most 50 scheduled tasks"));
 			}

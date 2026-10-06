@@ -13,10 +13,10 @@
 //!   through the common props, its height here). Raster pixels are placed in
 //!   the frame by its `object-fit` (`contain` unless a sheet says otherwise)
 //!   and sampled by `image-rendering`. Animated GIF, APNG and WebP blobs upload
-//!   every frame (see `anim`) and play on the document clock. SVG frames use the
-//!   same intrinsic sizing as rasters. `alt` names it. Children are drawn over
-//!   the picture in `div.sf-img-over` (the slot). A blob that is missing (not
-//!   sent, or evicted) or does not decode shows a calm placeholder card
+//!   every frame (see `anim`) and play on the document clock. SVG frames use
+//!   the same intrinsic sizing as rasters. `alt` names it. Children are drawn
+//!   over the picture in `div.sf-img-over` (the slot). A blob that is missing
+//!   (not sent, or evicted) or does not decode shows a calm placeholder card
 //!   instead: `div.sf-image.missing > div.sf-img-card > (image icon + alt)`.
 //!   DOM when shown: `div.sf-image > img.sf-img-frame + div.sf-img-over`. The
 //!   upload is shared by blob id within the view; [`unmount`] returns it to a

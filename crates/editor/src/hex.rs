@@ -1559,7 +1559,9 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			view.wheel_x.push(dx, ui.now, view.scroll_x, view.max_x());
 		}
 		if dy != 0.0 {
-			view.wheel_y.push(dy, ui.now, view.offset, view.max_offset());
+			view
+				.wheel_y
+				.push(dy, ui.now, view.offset, view.max_offset());
 		}
 		view.step_wheel(ui, ui.now);
 		return;
@@ -1624,7 +1626,7 @@ mod tests {
 	use crate::{EditorMut, FileAction, Mode as FileMode, SaveRequest, Waker};
 
 	struct App {
-		ui: Ui<Self>,
+		ui:   Ui<Self>,
 		view: Option<HexView>,
 	}
 
@@ -1644,12 +1646,17 @@ mod tests {
 		}
 
 		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
+
 		fn save(&mut self, _id: u64, _req: SaveRequest) {}
+
 		fn mode(&mut self, _id: u64, _mode: FileMode) {}
+
 		fn action(&mut self, _id: u64, _action: FileAction) {}
+
 		fn waker(&self) -> Waker {
 			Arc::new(|| {})
 		}
+
 		fn set_font_size(&mut self, _id: u64, _px: u16) {}
 	}
 
@@ -1661,7 +1668,9 @@ mod tests {
 		}
 		ui.set_viewport(320.0, 200.0, 1.0);
 		let body = ui.body();
-		ui.style(body).set(P::Display, K::Flex).set(P::Height, 200.0);
+		ui.style(body)
+			.set(P::Display, K::Flex)
+			.set(P::Height, 200.0);
 		let mut view = HexView::mount(&mut ui, body, 1);
 		view.set_bytes(&mut ui, Arc::from(vec![0u8; ROW * 100]), Arc::new(|| {}));
 		let mut app = App { ui, view: Some(view) };
@@ -1672,7 +1681,10 @@ mod tests {
 
 	fn frame(app: &mut App, now: f64) {
 		app.ui.update(now);
-		app.view.as_mut().expect("mounted").tick(&mut app.ui, now, true);
+		app.view
+			.as_mut()
+			.expect("mounted")
+			.tick(&mut app.ui, now, true);
 		app.ui.update(now);
 	}
 
@@ -1682,7 +1694,9 @@ mod tests {
 		Ui::handle_input(app, |a| &mut a.ui, InputEvent::Wheel {
 			x: rect.x + rect.w * 0.5,
 			y: rect.y + rect.h * 0.5,
-			dx, dy, precise,
+			dx,
+			dy,
+			precise,
 			phase: ScrollPhase::Changed,
 			momentum: ScrollPhase::None,
 			mods: Default::default(),
@@ -1745,16 +1759,26 @@ mod tests {
 		let (top, len) = view.bar.borrow().thumb(rect.h).expect("scrollbar");
 		let (x, y) = (rect.x + rect.w * 0.5, rect.y + top + len * 0.5);
 		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerDown {
-			x, y, button: PointerButton::Primary, clicks: 1,
-			pointer: Pointer::default(), mods: Default::default(),
+			x,
+			y,
+			button: PointerButton::Primary,
+			clicks: 1,
+			pointer: Pointer::default(),
+			mods: Default::default(),
 		});
 		assert!(app.view.as_ref().expect("mounted").grab.is_some());
 		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerMove {
-			x, y: y + 30.0, pointer: Pointer::default(), mods: Default::default(),
+			x,
+			y: y + 30.0,
+			pointer: Pointer::default(),
+			mods: Default::default(),
 		});
 		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerUp {
-			x, y: y + 30.0, button: PointerButton::Primary,
-			pointer: Pointer::default(), mods: Default::default(),
+			x,
+			y: y + 30.0,
+			button: PointerButton::Primary,
+			pointer: Pointer::default(),
+			mods: Default::default(),
 		});
 		let dragged = app.view.as_ref().expect("mounted").offset;
 		assert!(dragged > 0.0, "the thumb drag moves the view");
@@ -1764,7 +1788,9 @@ mod tests {
 		assert_eq!(app.view.as_ref().expect("mounted").offset, dragged);
 		wheel(&mut app, 80.0, 40.0, false);
 		app.view.as_mut().expect("mounted").set_bytes(
-			&mut app.ui, Arc::from(vec![0u8; ROW * 50]), Arc::new(|| {}),
+			&mut app.ui,
+			Arc::from(vec![0u8; ROW * 50]),
+			Arc::new(|| {}),
 		);
 		let view = app.view.as_ref().expect("mounted");
 		assert!(!view.wheel_x.active() && !view.wheel_y.active());

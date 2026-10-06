@@ -1451,14 +1451,15 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		// element (or a universal subject) re-matches its whole subtree.
 		if !rematch_children
 			&& (!styled
-				|| moved || (sig != cache.sig
-				&& !sig.descendant_subjects(
-					&cache.sig,
-					n.tag(),
-					&doc.styles.deps,
-					node,
-					&mut walk.subjects,
-				))) {
+				|| moved
+				|| (sig != cache.sig
+					&& !sig.descendant_subjects(
+						&cache.sig,
+						n.tag(),
+						&doc.styles.deps,
+						node,
+						&mut walk.subjects,
+					))) {
 			rematch_children = true;
 		}
 		// A moved element inherits from a new parent.
@@ -1619,12 +1620,10 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	// `:nth-*` / `:*-of-type` invalidation: any change to the element children
 	// (order, tags, classes, attributes) re-matches all of them.
 	let marked = std::mem::take(&mut doc.nodes[node].style.cache.children_marked);
-	let siblings_changed = doc.styles.uses_siblings
-		&& (style_dirty || replay || marked)
-		&& {
-			let sig = sibling_signature(doc, node);
-			std::mem::replace(&mut doc.nodes[node].style.cache.siblings, sig) != sig
-		};
+	let siblings_changed = doc.styles.uses_siblings && (style_dirty || replay || marked) && {
+		let sig = sibling_signature(doc, node);
+		std::mem::replace(&mut doc.nodes[node].style.cache.siblings, sig) != sig
+	};
 	let plan = ChildPlan {
 		full: pass.full || replay_full,
 		rematch: rematch_children,

@@ -1699,22 +1699,21 @@ fn smooth_wheel_preserves_per_axis_chaining_and_overscroll_containment() {
 	let (mut app, outer, inner, deep) =
 		nested_wheel_app(".s{width:100px}.inner{overflow-x:auto}.deep{width:200px}");
 	let event = InputEvent::Wheel {
-		x: 1.0,
-		y: 1.0,
-		dx: 140.0,
-		dy: 80.0,
-		precise: false,
-		phase: ScrollPhase::None,
+		x:        1.0,
+		y:        1.0,
+		dx:       140.0,
+		dy:       80.0,
+		precise:  false,
+		phase:    ScrollPhase::None,
 		momentum: ScrollPhase::None,
-		mods: Modifiers::default(),
+		mods:     Modifiers::default(),
 	};
 	send(&mut app, event, Some(deep));
 	run_frames(&mut app, 0.0);
 	assert_eq!(app.ui.node(inner).scroll, [100.0, 50.0]);
 	assert_eq!(app.ui.node(outer).scroll, [0.0, 30.0], "only the y remainder reaches the page");
 
-	let (mut app, outer, inner, deep) =
-		nested_wheel_app(".inner{overscroll-behavior:contain}");
+	let (mut app, outer, inner, deep) = nested_wheel_app(".inner{overscroll-behavior:contain}");
 	app.ui.set_scroll(inner, 0.0, 40.0);
 	send(&mut app, wheel(100.0, ScrollPhase::None, ScrollPhase::None), Some(deep));
 	let t = run_frames(&mut app, 0.0);
@@ -1748,7 +1747,8 @@ fn a_prevented_precise_gesture_still_catches_pending_wheel_motion() {
 	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
 	app.ui.update(16.0);
 	let at = scroll_top(&app, s);
-	app.ui.on(s, EventKind::Wheel, |_: &mut App, event| event.prevent());
+	app.ui
+		.on(s, EventKind::Wheel, |_: &mut App, event| event.prevent());
 	send(&mut app, pad(0.0, 7.0, ScrollPhase::Began, ScrollPhase::None), Some(items[0]));
 	assert!(app.ui.input.wheels.is_empty());
 	run_frames(&mut app, 16.0);
@@ -1866,9 +1866,8 @@ fn smooth_wheel_keeps_discrete_snap_selection_and_idle_settling() {
 	run_frames(&mut app, 0.0);
 	assert_eq!(scroll_top(&app, s), 558.0, "one tick still selects one chapter");
 
-	let (mut app, s, items) = scroller_app(
-		".s{scroll-snap-type:y proximity}.i{height:300px;scroll-snap-align:start}",
-	);
+	let (mut app, s, items) =
+		scroller_app(".s{scroll-snap-type:y proximity}.i{height:300px;scroll-snap-align:start}");
 	app.ui.smooth_scroll = true;
 	send(&mut app, wheel(20.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
 	app.ui.update(16.0);

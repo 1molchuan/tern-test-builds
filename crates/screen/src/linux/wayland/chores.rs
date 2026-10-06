@@ -150,7 +150,8 @@ fn run(
 			Chore::Scrolled => scroll_end = Some(Instant::now() + SCROLL_END),
 			Chore::Owner { types, own } => {
 				if let Some(clipboard) = clipboard
-					&& !own && started.elapsed() >= INITIAL_OWNER
+					&& !own
+					&& started.elapsed() >= INITIAL_OWNER
 				{
 					// Another application owns it now: this session's offer is gone.
 					clipboard.outgoing.lock().take();

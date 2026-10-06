@@ -539,8 +539,9 @@ pub fn is_ring_mask(style: &ComputedStyle) -> bool {
 		&& matches!(
 			keyword_at(style, Property::MaskComposite, 0, Keyword::Add),
 			Keyword::Exclude | Keyword::Subtract
-		) && (keyword_at(style, Property::MaskClip, 0, Keyword::BorderBox) == Keyword::ContentBox
-		|| keyword_at(style, Property::MaskOrigin, 0, Keyword::BorderBox) == Keyword::ContentBox)
+		)
+		&& (keyword_at(style, Property::MaskClip, 0, Keyword::BorderBox) == Keyword::ContentBox
+			|| keyword_at(style, Property::MaskOrigin, 0, Keyword::BorderBox) == Keyword::ContentBox)
 }
 
 /// Paints the ring of the gradient-rim idiom: the first background layer (or

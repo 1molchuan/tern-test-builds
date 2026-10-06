@@ -124,7 +124,8 @@ pub fn shaped_cols(bar: &ShapedBar) -> usize {
 	let shape = bar_shape(bar);
 	text_cols(&bar.prefix)
 		+ side_cols(&bar.left, shape)
-		+ 1 + side_cols(&bar.right, shape)
+		+ 1
+		+ side_cols(&bar.right, shape)
 		+ text_cols(&bar.suffix)
 		+ usize::from(bar.indent)
 }

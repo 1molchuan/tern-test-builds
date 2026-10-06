@@ -1216,7 +1216,8 @@ impl Command {
 			Self::MovePaneToSession => app.session.focus_id().is_some_and(|id| {
 				app.session
 					.host_spaces(crate::session::hosts::host_of(id))
-					.len() > 1
+					.len()
+					> 1
 			}),
 			// A gated window with someone signed in.
 			Self::SignOut => super::gate::signed_in(app),

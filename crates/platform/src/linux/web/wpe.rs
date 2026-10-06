@@ -727,7 +727,9 @@ impl Page {
 			(self
 				.engine
 				.fdo
-				.wpe_view_backend_exportable_fdo_dispatch_frame_complete)(self.state.exportable.get());
+				.wpe_view_backend_exportable_fdo_dispatch_frame_complete)(
+				self.state.exportable.get()
+			);
 		}
 	}
 
@@ -848,7 +850,9 @@ unsafe extern "C" fn export_buffer_resource(data: *mut c_void, resource: *mut c_
 	unsafe {
 		(state
 			.fdo
-			.wpe_view_backend_exportable_fdo_dispatch_release_buffer)(state.exportable.get(), resource);
+			.wpe_view_backend_exportable_fdo_dispatch_release_buffer)(
+			state.exportable.get(), resource
+		);
 		(state
 			.fdo
 			.wpe_view_backend_exportable_fdo_dispatch_frame_complete)(state.exportable.get());

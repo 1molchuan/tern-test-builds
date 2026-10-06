@@ -1250,8 +1250,8 @@ pub(crate) fn caret_color(style: &crate::ComputedStyle) -> stencil_color::Rgba {
 
 /// Advances time-based input state (touch momentum and overscroll springs,
 /// discrete wheel glides, scroll-snap settles, smooth scrolls, selection drag
-/// autoscroll, caret blink, overlay scrollbar fade, the tooltip delay). Returns whether
-/// another frame is needed for it (the
+/// autoscroll, caret blink, overlay scrollbar fade, the tooltip delay). Returns
+/// whether another frame is needed for it (the
 /// caret blink, the tooltip delay and the long press are timers instead:
 /// [`caret_due`], [`InputState::tooltip_due`], [`InputState::long_press_due`]).
 pub(crate) fn tick(doc: &mut crate::Document) -> bool {

@@ -582,7 +582,8 @@ mod tests {
 		cwd: &Path,
 		integration: &Path,
 		flags: &str,
-	) -> (Box<dyn portable_pty::Child + Send + Sync>, Box<dyn Read + Send>, Box<dyn Write + Send>) {
+	) -> (Box<dyn portable_pty::Child + Send + Sync>, Box<dyn Read + Send>, Box<dyn Write + Send>)
+	{
 		let mut args: Vec<String> = initial.iter().map(|arg| (*arg).to_owned()).collect();
 		let mut env = base_env(home);
 		env.push((FLAGS.to_owned(), flags.to_owned()));

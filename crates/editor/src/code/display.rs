@@ -687,7 +687,8 @@ impl DisplayMap {
 			next.min(
 				from.0
 					+ (limits::COLUMN_STEP as usize + (target - f64::from(from.1)).max(0.0) as usize)
-						* 4 + 64,
+						* 4
+					+ 64,
 			)
 		} else {
 			next

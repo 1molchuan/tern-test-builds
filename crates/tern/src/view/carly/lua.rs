@@ -929,14 +929,25 @@ fn inspect(value: &Value, depth: usize, path: &mut HashSet<usize>) -> mlua::Resu
 						let keyword = matches!(
 							s.as_str(),
 							"and"
-								| "break" | "do" | "else"
-								| "elseif" | "end"
-								| "false" | "for"
-								| "function" | "if"
-								| "in" | "local" | "nil"
-								| "not" | "or" | "repeat"
-								| "return" | "then"
-								| "true" | "until"
+								| "break"
+								| "do"
+								| "else"
+								| "elseif"
+								| "end"
+								| "false"
+								| "for"
+								| "function"
+								| "if"
+								| "in"
+								| "local"
+								| "nil"
+								| "not"
+								| "or"
+								| "repeat"
+								| "return"
+								| "then"
+								| "true"
+								| "until"
 								| "while"
 						);
 						let ident = !keyword
@@ -976,7 +987,8 @@ fn hidden(field: &str) -> bool {
 			| "route"
 			| "chrome"
 			| "css"
-			| "on" | "block"
+			| "on"
+			| "block"
 			| "lens"
 	)
 }

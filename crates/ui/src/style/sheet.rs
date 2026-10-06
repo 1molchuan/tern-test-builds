@@ -234,7 +234,9 @@ impl RuleIndex {
 		let entry = || Entry { filter: filter.clone(), rule: Rc::clone(rule), selector };
 		match compiled.filing() {
 			Filing::Subject(keys) => keys.into_iter().for_each(|key| self.own.file(key, entry())),
-			Filing::Parent(keys) => keys.into_iter().for_each(|key| self.parent.file(key, entry())),
+			Filing::Parent(keys) => keys
+				.into_iter()
+				.for_each(|key| self.parent.file(key, entry())),
 			Filing::Universal => self.universal.push(entry()),
 		}
 	}

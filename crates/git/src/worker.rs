@@ -618,7 +618,8 @@ mod tests {
 			events
 				.iter()
 				.filter(|(_, e)| matches!(e, Event::Snapshot(_)))
-				.count() == 2
+				.count()
+				== 2
 		});
 		let flags: Vec<bool> = events
 			.iter()

@@ -353,7 +353,9 @@ fn screen_names() -> Vec<(CGDirectDisplayID, String)> {
 				let (description, name): (
 					Retained<NSDictionary<NSString, AnyObject>>,
 					Retained<NSString>,
-				) = unsafe { (msg_send![&screen, deviceDescription], msg_send![&screen, localizedName]) };
+				) = unsafe {
+					(msg_send![&screen, deviceDescription], msg_send![&screen, localizedName])
+				};
 				let number = description.objectForKey(ns_string!("NSScreenNumber"))?;
 				let number = number.downcast::<NSNumber>().ok()?;
 				Some((number.unsignedIntValue(), name.to_string()))

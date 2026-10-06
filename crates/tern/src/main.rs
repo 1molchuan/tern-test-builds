@@ -203,7 +203,8 @@ fn is_command_line(command: &str) -> bool {
 	matches!(
 		command,
 		"--version"
-			| "-V" | "daemon"
+			| "-V"
+			| "daemon"
 			| "remote"
 			| "web"
 			| "whoami"
@@ -215,6 +216,7 @@ fn is_command_line(command: &str) -> bool {
 			| "unregister"
 			| "bundle"
 			| "help"
-			| "-h" | "--help"
+			| "-h"
+			| "--help"
 	) || stencil_tern::daemon::cli::handles(command)
 }

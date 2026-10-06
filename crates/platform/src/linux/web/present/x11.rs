@@ -715,11 +715,12 @@ impl Presenter {
 	fn shared(&self, len: usize) -> Option<Memory> {
 		let xcb = self.x.xcb;
 		let usable = SHM.get().unwrap_or_else(|| {
-			let usable =
-				xcb.extension_information(shm::X11_EXTENSION_NAME)
-					.ok()
-					.flatten()
-					.is_some() && xcb
+			let usable = xcb
+				.extension_information(shm::X11_EXTENSION_NAME)
+				.ok()
+				.flatten()
+				.is_some()
+				&& xcb
 					.shm_query_version()
 					.ok()
 					.and_then(|cookie| cookie.reply().ok())

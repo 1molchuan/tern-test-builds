@@ -280,15 +280,15 @@ pub(super) struct Pending {
 	/// The snap container.
 	pub(super) node: NodeId,
 	/// Offset when the scroll began.
-	start: [f32; 2],
+	start:           [f32; 2],
 	/// How long the scroll must stay idle before it counts as ended (ms);
 	/// `None` while fingers are down or momentum runs.
-	wait:  Option<f64>,
+	wait:            Option<f64>,
 	/// Frame time the idle wait started (set on the first tick after the last
 	/// scroll input, so a stale clock cannot end it early).
-	since: Option<f64>,
+	since:           Option<f64>,
 	/// Momentum followed the gesture: settle with a direction preference.
-	fling: bool,
+	fling:           bool,
 }
 
 /// Records a user scroll of `node` from `old`: starts tracking the scroll

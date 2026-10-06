@@ -74,7 +74,8 @@ pub fn has_script(nodes: &[Node]) -> bool {
 							name.to_ascii_lowercase().as_str(),
 							"href" | "src" | "action" | "formaction" | "xlink:href" | "data"
 						) && javascript_url(value))
-				}) || has_script(children)
+				})
+				|| has_script(children)
 		},
 	})
 }

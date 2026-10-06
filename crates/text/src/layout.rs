@@ -724,7 +724,12 @@ impl Prepared {
 			for cluster in &self.clusters[range.clone()] {
 				let grapheme = &text[cluster.start as usize..cluster.end as usize];
 				let found = fonts.face_for_cluster(&chain, grapheme, style.italic);
-				cluster_fonts.push(fonts.instance(found.face, found.weight, found.synthetic, style.size));
+				cluster_fonts.push(fonts.instance(
+					found.face,
+					found.weight,
+					found.synthetic,
+					style.size,
+				));
 			}
 			let flags = shape_flags(style);
 			let mut k = range.start;

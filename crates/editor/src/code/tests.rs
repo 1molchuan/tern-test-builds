@@ -48,9 +48,9 @@ impl EditorHost for App {
 
 	fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
 		Some(CodeMut {
-			ui: &mut self.ui,
+			ui:   &mut self.ui,
 			view: self.view.as_mut()?,
-			doc: DocMut::Ref(&mut self.doc),
+			doc:  DocMut::Ref(&mut self.doc),
 		})
 	}
 
@@ -177,7 +177,9 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 	assert!((app.view.as_ref().expect("mounted").offset() - direct).abs() < 1e-4);
 	wheel(&mut app, 80.0, 40.0, false);
 	{
-		let App { ui, view: Some(view), doc } = &mut app else { panic!("mounted") };
+		let App { ui, view: Some(view), doc } = &mut app else {
+			panic!("mounted")
+		};
 		view.reveal(ui, doc, 0, false);
 		assert!(!view.wheel_x.active() && !view.wheel_y.active());
 	}
@@ -188,16 +190,26 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 	let (top, len) = view.bar.borrow().thumb(rect.h).expect("scrollbar");
 	let (x, y) = (rect.x + rect.w * 0.5, rect.y + top + len * 0.5);
 	Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerDown {
-		x, y, button: PointerButton::Primary, clicks: 1,
-		pointer: Pointer::default(), mods: Default::default(),
+		x,
+		y,
+		button: PointerButton::Primary,
+		clicks: 1,
+		pointer: Pointer::default(),
+		mods: Default::default(),
 	});
 	assert!(app.view.as_ref().expect("mounted").grab.is_some());
 	Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerMove {
-		x, y: y + 30.0, pointer: Pointer::default(), mods: Default::default(),
+		x,
+		y: y + 30.0,
+		pointer: Pointer::default(),
+		mods: Default::default(),
 	});
 	Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerUp {
-		x, y: y + 30.0, button: PointerButton::Primary,
-		pointer: Pointer::default(), mods: Default::default(),
+		x,
+		y: y + 30.0,
+		button: PointerButton::Primary,
+		pointer: Pointer::default(),
+		mods: Default::default(),
 	});
 	let dragged = app.view.as_ref().expect("mounted").offset();
 	assert!(dragged > 0.0, "the thumb drag moves the view");

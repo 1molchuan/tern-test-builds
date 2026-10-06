@@ -791,9 +791,10 @@ impl Document {
 				let range = match (at, del) {
 					(Some(at), Some(del))
 						if at >= 0
-							&& del >= 0 && at
-							.checked_add(del)
-							.is_some_and(|end| end <= i64::try_from(units).unwrap_or(i64::MAX)) =>
+							&& del >= 0
+							&& at
+								.checked_add(del)
+								.is_some_and(|end| end <= i64::try_from(units).unwrap_or(i64::MAX)) =>
 					{
 						usize::try_from(at).ok().zip(usize::try_from(del).ok())
 					},

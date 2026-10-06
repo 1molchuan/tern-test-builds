@@ -338,7 +338,8 @@ const fn is_line_break(c: char) -> bool {
 	matches!(
 		c,
 		'\n'
-			| '\r' | '\u{b}'
+			| '\r'
+			| '\u{b}'
 			| '\u{c}'
 			| '\u{1c}'
 			| '\u{1d}'

@@ -130,7 +130,8 @@ impl Screen {
 				continue;
 			}
 			if surfaces
-				&& !raw && let Some(surface) = line.surface.and_then(|key| self.surfaces.get(key))
+				&& !raw
+				&& let Some(surface) = line.surface.and_then(|key| self.surfaces.get(key))
 			{
 				if open {
 					lines.push(Captured::Cells(std::mem::take(&mut current)));

@@ -61,7 +61,8 @@ fn recycle(owner: Option<HWND>, paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 					FOF_ALLOWUNDO
 						| FOFX_RECYCLEONDELETE
 						| FOF_NOCONFIRMATION
-						| FOF_SILENT | FOF_NOERRORUI
+						| FOF_SILENT
+						| FOF_NOERRORUI
 						| FOF_WANTNUKEWARNING,
 				)?;
 				if let Some(owner) = owner {

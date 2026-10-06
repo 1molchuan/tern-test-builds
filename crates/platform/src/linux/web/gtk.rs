@@ -737,7 +737,8 @@ impl State {
 			(gtk.cairo_clip_extents)(cr, &raw mut x0, &raw mut y0, &raw mut x1, &raw mut y1);
 			(gtk.cairo_destroy)(cr);
 			#[allow(clippy::cast_possible_truncation, reason = "whole device px of a surface")]
-			let (width, height) = (((x1 - x0) * sx).round() as c_int, ((y1 - y0) * sy).round() as c_int);
+			let (width, height) =
+				(((x1 - x0) * sx).round() as c_int, ((y1 - y0) * sy).round() as c_int);
 			if width <= 0 || height <= 0 {
 				return None;
 			}

@@ -93,22 +93,23 @@ impl Look {
 		// `will-change` of what composites in a layer, and of `filter`.
 		let composites =
 			convert::will_change(style, &["transform", "translate", "rotate", "scale", "opacity"]);
-		let stacking =
-			(positioned && z.is_some())
-				|| fixed || sticky
-				|| translucent
-				|| transform
-				|| !convert::filter_list(style, Property::Filter).is_empty()
-				|| !convert::filter_list(style, Property::BackdropFilter).is_empty()
-				|| mask || shape
-				|| style
-					.keyword(Property::MixBlendMode)
-					.is_some_and(|k| k != Keyword::Normal)
-				|| style.is(Property::Isolation, Keyword::Isolate)
-				|| composites
-				|| convert::will_change(style, &["filter"])
-				|| clip_path
-				|| perspective;
+		let stacking = (positioned && z.is_some())
+			|| fixed
+			|| sticky
+			|| translucent
+			|| transform
+			|| !convert::filter_list(style, Property::Filter).is_empty()
+			|| !convert::filter_list(style, Property::BackdropFilter).is_empty()
+			|| mask
+			|| shape
+			|| style
+				.keyword(Property::MixBlendMode)
+				.is_some_and(|k| k != Keyword::Normal)
+			|| style.is(Property::Isolation, Keyword::Isolate)
+			|| composites
+			|| convert::will_change(style, &["filter"])
+			|| clip_path
+			|| perspective;
 		let layer = shape
 			|| translucent
 			|| convert::has_filters(style, Property::Filter)

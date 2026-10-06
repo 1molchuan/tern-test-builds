@@ -1861,7 +1861,8 @@ fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 		let v = lerp_rect(from, to, x);
 		let ((dx, dy), [top, right, bottom, left]) = reveal_geometry(layout, v, pin);
 		#[expect(clippy::cast_possible_truncation, reason = "degrees")]
-		let t = (t_from.0 + (t_to.0 - t_from.0) * x as f32, t_from.1 + (t_to.1 - t_from.1) * x as f32);
+		let t =
+			(t_from.0 + (t_to.0 - t_from.0) * x as f32, t_from.1 + (t_to.1 - t_from.1) * x as f32);
 		Frame::new()
 			.set(Property::Transform, transform_of((dx, dy), t, None))
 			.set(

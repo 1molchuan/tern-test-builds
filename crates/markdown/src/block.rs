@@ -192,7 +192,8 @@ fn strict_table_delimiter(line: &str, header: &str) -> bool {
 			let d = c.strip_prefix(':').unwrap_or(c);
 			let d = d.strip_suffix(':').unwrap_or(d);
 			d.len() >= 3 && d.bytes().all(|b| b == b'-')
-		}) && cells(header).all(|c| !c.is_empty())
+		})
+		&& cells(header).all(|c| !c.is_empty())
 }
 
 /// Whether the trimmed line before an orphan fence introduces a code sample:
@@ -1034,9 +1035,10 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 					| Kind::Rule
 					| Kind::Fence { .. }
 					| Kind::Math { .. }
-			) && !(matches!(self.nodes[id].kind, Kind::Item { .. })
-			&& self.nodes[id].children.is_empty()
-			&& self.nodes[id].start_line == i);
+			)
+			&& !(matches!(self.nodes[id].kind, Kind::Item { .. })
+				&& self.nodes[id].children.is_empty()
+				&& self.nodes[id].start_line == i);
 		self.nodes[id].last_line_blank = last_line_blank;
 		for &ancestor in &self.open[..container] {
 			self.nodes[ancestor].last_line_blank = false;

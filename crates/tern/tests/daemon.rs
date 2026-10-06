@@ -1132,7 +1132,7 @@ fn panes_start_from_a_login_environment_not_the_daemons_starters() {
 		reason = "shell parameter expansions, not format arguments"
 	)]
 	let print = "echo \"leak[$NO_COLOR$CI$GIT_PAGER$FOO_LEAK] home[${HOME:+y}] user[${USER:+y}] \
-	           shell[${SHELL:+y}] agent[${SSH_AUTH_SOCK:+y}]\"; sleep 30";
+	             shell[${SHELL:+y}] agent[${SSH_AUTH_SOCK:+y}]\"; sleep 30";
 	script.start(pane(id, "/bin/sh", &["-c", print]));
 	let agent = if std::env::var_os("SSH_AUTH_SOCK").is_some_and(|s| !s.is_empty()) {
 		"y"
