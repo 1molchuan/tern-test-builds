@@ -166,7 +166,7 @@ pub(super) fn connect_owned(socket: &Path, uid: libc::uid_t) -> io::Result<UnixS
 /// when it is an [`outdated`] one, every program running on; failures leave
 /// it as it is (logged). A helper whose own executable an install already
 /// replaced leaves it too: the service that started it is the stale one.
-fn upgrade_outdated(daemon: UnixStream) {
+pub(super) fn upgrade_outdated(daemon: UnixStream) {
 	let _span = tracing::debug_span!("remote_login_upgrade").entered();
 	let Some(commit) = crate::commit() else {
 		return;

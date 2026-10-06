@@ -218,9 +218,9 @@ pub(crate) struct Offer {
 	/// The build.
 	pub(crate) release:  Release,
 	/// The archive's file name.
-	name:                String,
+	pub(crate) name:     String,
 	/// Its size in bytes.
-	size:                u64,
+	pub(crate) size:     u64,
 	/// Its SHA-256, lowercase hex.
 	pub(crate) sha256:   String,
 	/// A presigned GET for it.
@@ -272,7 +272,7 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 }
 
 /// Asks `base` for the newest build of `target`; `None` when it has none.
-fn latest(base: &str, token: &str, target: &str) -> Result<Option<Offer>, String> {
+pub(crate) fn latest(base: &str, token: &str, target: &str) -> Result<Option<Offer>, String> {
 	let url = format!("{base}/api/products/{PRODUCT}/latest/{target}");
 	let mut response = account::http_agent(Some(API_TIMEOUT))
 		.get(&url)
@@ -342,6 +342,12 @@ impl Install {
 		let install = Self::of(exe)?;
 		install.probe()?;
 		Ok(install)
+	}
+
+	/// The executable, as launched: where the installed build runs from
+	/// after an install too.
+	pub fn exe(&self) -> &Path {
+		&self.exe
 	}
 
 	/// [`Install::locate`] without the write probe.
@@ -1278,17 +1284,34 @@ pub fn install_newest(
 		return Ok(None);
 	}
 	announce(&offer.release, offer.size);
+	install_offer(&offer, install, &mut |_| {})?;
+	Ok(Some(offer.release))
+}
+
+/// Installs `offer` over `install` at once: downloaded (reporting bytes
+/// received), checked, unpacked and swapped in, staged in a folder beside
+/// the installation (on its volume) and gone after. What is left of
+/// earlier installs is swept first.
+///
+/// # Errors
+/// The download failed its checks, the package isn't signed like this
+/// Tern (macOS), or the swap failed and was rolled back.
+pub(crate) fn install_offer(
+	offer: &Offer,
+	install: &Install,
+	progress: &mut dyn FnMut(u64),
+) -> Result<(), String> {
 	install.sweep();
 	let dir = install
 		.dir
 		.join(format!(".tern-update-{}", std::process::id()));
-	let installed = stage(&offer, install, &dir, &mut |_| {})
+	let installed = stage(offer, install, &dir, progress)
 		.and_then(|()| install.entries(&dir.join("root")))
 		.and_then(|pairs| swap(&pairs, now()));
 	let _ = fs::remove_dir_all(&dir);
 	installed?;
 	tracing::info!("update installed");
-	Ok(Some(offer.release))
+	Ok(())
 }
 
 /// Why a quitting window starts Tern again ([`relaunch`]).
@@ -1532,7 +1555,7 @@ pub fn locate() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use super::*;
 
 	fn release(id: &str, commit: &str) -> Release {
@@ -1615,7 +1638,7 @@ mod tests {
 	/// A package of `exe_text` for this platform: the archive's name and
 	/// bytes, and the installation it updates in `dir` (holding "old").
 	#[cfg(unix)]
-	fn package(tmp: &Path, exe_text: &str) -> (String, Vec<u8>, Install) {
+	pub(crate) fn package(tmp: &Path, exe_text: &str) -> (String, Vec<u8>, Install) {
 		use std::os::unix::fs::PermissionsExt as _;
 		let (pkg, dir) = (tmp.join("pkg"), tmp.join("installed"));
 		let tool = |program: &str, args: &[&str]| {
@@ -1655,7 +1678,7 @@ mod tests {
 	/// Serves `latest` (to `Bearer good` only) and the archive `bytes` at
 	/// `/files/<name>` on the loopback; counts the downloads.
 	#[cfg(unix)]
-	fn serve(
+	pub(crate) fn serve(
 		name: &str,
 		bytes: Vec<u8>,
 		sha256: &str,

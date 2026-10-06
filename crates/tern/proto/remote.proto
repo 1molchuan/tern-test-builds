@@ -1,7 +1,9 @@
 // The network service's authentication handshake: what a remote client
 // says on its control stream before it is authenticated (`ClientMsg`) and
 // what the server answers (`ServerMsg`). From `Accepted` on the stream
-// carries the daemon protocol (`daemon.proto`).
+// carries the daemon protocol (`daemon.proto`), unless the hello asked to
+// update the service: then the client sends `Update` and the server
+// answers `UpdateProgress`es and one `Updated`.
 // `crates/tern/src/daemon/remote/proto.rs` is the Rust side: its enums are
 // the API, this schema the bytes between builds.
 //
@@ -43,6 +45,10 @@ message ClientMsg {
     repeated string keys = 4;
     // The chain the client already carries (claimed).
     repeated tern.daemon.Hop prior = 5;
+    // This connection updates the service (`Update` follows `Accepted`)
+    // rather than reaching a session: the host starts none. Sent only to
+    // a service whose `Accepted.service.updates` said it takes one.
+    bool update = 6;
   }
   // The signature the challenge asked for.
   message Proof {
@@ -50,10 +56,52 @@ message ClientMsg {
     string signature = 1;
   }
 
+  // Install this build and restart (after `Accepted`, on a connection
+  // whose hello said `update`).
+  message Update {
+    Build build = 1;
+  }
+
   oneof kind {
     Hello hello = 1;
     Proof proof = 2;
+    Update update = 3;
   }
+}
+
+// A build on the build service, as the client resolved it for the
+// service's target: what `Update` installs.
+message Build {
+  // The build id (`YYYYMMDD-HHMMSS-<sha7>`).
+  string id = 1;
+  // The workspace version it carries.
+  string version = 2;
+  // The commit it was built from.
+  string commit = 3;
+  // When CI made it (RFC 3339).
+  string created_at = 4;
+  // The archive's file name.
+  string name = 5;
+  // Its size in bytes.
+  uint64 size = 6;
+  // Its SHA-256, lowercase hex.
+  string sha256 = 7;
+  // A short-lived link to it.
+  string download = 8;
+}
+
+// What the network service is: told with every acceptance.
+message Service {
+  // The Tern version it runs (`0.5.2`).
+  string version = 1;
+  // The commit it was built from; empty for a development build.
+  string commit = 2;
+  // Its target on the build service (`linux-x86_64`).
+  string target = 3;
+  // It is the system service (root), not a user's own.
+  bool system = 4;
+  // It takes `Update` over the link.
+  bool updates = 5;
 }
 
 // What the server answers before the client is authenticated.
@@ -71,6 +119,8 @@ message ServerMsg {
   message Accepted {
     // The chain, as the daemon records it.
     tern.daemon.Identity identity = 1;
+    // What the service is; unset from a build before updates over the link.
+    Service service = 2;
   }
   // Not authenticated; the connection closes.
   message Denied {
@@ -78,9 +128,25 @@ message ServerMsg {
     string reason = 1;
   }
 
+  // An update under way: bytes of the build downloaded so far.
+  message UpdateProgress {
+    uint64 downloaded = 1;
+    uint64 size = 2;
+  }
+  // The update's end: the service restarts as the new build once this
+  // went out, unless `error` says why it installed nothing.
+  message Updated {
+    // Why it failed; empty when it did not.
+    string error = 1;
+    // The service runs that build already: nothing was installed.
+    bool current = 2;
+  }
+
   oneof kind {
     Challenge challenge = 1;
     Accepted accepted = 2;
     Denied denied = 3;
+    UpdateProgress update_progress = 4;
+    Updated updated = 5;
   }
 }

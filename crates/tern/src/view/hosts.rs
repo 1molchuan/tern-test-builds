@@ -28,7 +28,8 @@
 //!   plain connect could not reach or log in to, is set up over SSH in place
 //!   (`setup`: Tern installed, its service started, the key pinned).
 //! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H), New session
-//!   on host, Disconnect from host.
+//!   on host, Disconnect from host, Update remote host (those running an older
+//!   Tern: `update`).
 //!
 //! Connection states read calmly: a steady `--accent` dot while connected,
 //! a slow shimmer while reconnecting (a still tint and the attempt count
@@ -48,6 +49,8 @@ use crate::{
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod setup;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod update;
 
 /// Whether this build sets machines up over SSH (not in a browser tab or
 /// on iOS, which have no ssh to run).
@@ -66,6 +69,8 @@ pub enum Pick {
 	NewSession,
 	/// Disconnect from it (remote hosts only).
 	Disconnect,
+	/// Update its Tern (remote hosts running an older one).
+	Update,
 }
 
 impl Pick {
@@ -75,6 +80,22 @@ impl Pick {
 			Self::Switch => "Hosts",
 			Self::NewSession => "New session on",
 			Self::Disconnect => "Disconnect from",
+			Self::Update => "Update",
+		}
+	}
+
+	/// Whether host `host` is one to pick.
+	pub fn lists(self, app: &Tern, host: &Host) -> bool {
+		match self {
+			Self::Switch | Self::NewSession => true,
+			Self::Disconnect => !host.is_local(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Update => update::offered(app, host.id).is_some(),
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::Update => {
+				let _ = app;
+				false
+			},
 		}
 	}
 }
@@ -243,6 +264,9 @@ pub struct Hosts {
 	dialog:    Dialog,
 	/// What the palette's Hosts scope does.
 	pub pick:  Pick,
+	/// Updates of remote hosts under way.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	updates:   update::Updates,
 }
 
 /// Mounts the host button (before the session button) and the hidden
@@ -914,6 +938,13 @@ pub fn pick(app: &mut Tern, id: HostId) {
 			app.session.new_space_on(id, None);
 		},
 		Pick::Disconnect => return disconnect(app, id),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Pick::Update => {
+			app.hosts.pick = Pick::Switch;
+			return update::start(app, id);
+		},
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		Pick::Update => {},
 	}
 	app.hosts.pick = Pick::Switch;
 	app.render();
@@ -1155,7 +1186,10 @@ pub fn poll(app: &mut Tern) {
 		}
 	}
 	#[cfg(not(target_os = "ios"))]
-	setup::poll(app);
+	{
+		setup::poll(app);
+		update::poll(app);
+	}
 }
 
 /// Lists `hosts` (`~/.ssh/config` aliases) in the dialog, but those added
@@ -1611,10 +1645,33 @@ pub fn state(app: &Tern) -> serde_json::Value {
 			"state": h.state.describe(),
 			"sessions": app.session.host_spaces(h.id).len(),
 			"identity": h.identity.as_ref().map(ToString::to_string),
+			"tern": h.service().map(|s| s.version),
+			"update": update_state(app, h.id),
 		})).collect::<Vec<_>>(),
 		"popover": app.hosts.popover.and_then(|(_, id)| app.session.host(id)).map(|h| h.name.clone()),
 		"dialog": dialog,
 	})
+}
+
+/// How host `id` is offered an update, or how its update goes, for
+/// automation.
+fn update_state(app: &Tern, id: HostId) -> serde_json::Value {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	{
+		if let Some(status) = update::status(app, id) {
+			return serde_json::Value::String(update::describe(&status));
+		}
+		match update::offered(app, id) {
+			Some(crate::daemon::remote::Upgrade::Link) => serde_json::json!("link"),
+			Some(upgrade) => serde_json::json!(upgrade.command()),
+			None => serde_json::Value::Null,
+		}
+	}
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	{
+		let _ = (app, id);
+		serde_json::Value::Null
+	}
 }
 
 #[cfg(test)]

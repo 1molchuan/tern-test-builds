@@ -13,6 +13,11 @@
 //!   [<message>]|verify <fingerprint>`: show host `<name>` in that state.
 //! - `remote identity <name> <principal> <method> <from> <user>`: host
 //!   `<name>`'s identity chain (`method`: `local`, `ssh-key`, `tailscale`).
+//! - `remote service <name> <version>|old [system]`: host `<name>`'s Tern
+//!   service runs `<version>` (a packaged build of a user's own service, which
+//!   takes updates over the link; `system`: the system service), or (`old`) is
+//!   one from before services said: Settings › Hosts offers Update when it is
+//!   older than this Tern.
 //! - `remote add [<address>]`: the Add remote host dialog, filled in.
 //! - `remote stage <address> [<fingerprint>]`: a host the dialog waits on,
 //!   connecting or (with a fingerprint) waiting for its key to be trusted.
@@ -49,7 +54,10 @@ use super::{Tern, hosts, world};
 #[cfg(not(target_os = "ios"))]
 use crate::daemon::remote::{SetupEvent, SetupStep};
 use crate::{
-	daemon::identity::{Hop, Identity, Method},
+	daemon::{
+		identity::{Hop, Identity, Method},
+		remote::Service,
+	},
 	session::hosts::{HostId, HostState},
 };
 
@@ -68,6 +76,8 @@ pub enum Remote {
 	State(String, HostState),
 	/// `remote identity <name> <principal> <method> <from> <user>`.
 	Identity(String, [String; 4]),
+	/// `remote service <name> <version>|old [system]` (`None`: old).
+	Service(String, Option<String>, bool),
 	/// `remote add [<address>]`.
 	Add(String),
 	/// `remote stage <address> [<fingerprint>]`.
@@ -142,9 +152,9 @@ fn step_name(step: SetupStep) -> &'static str {
 }
 
 /// The usage line.
-const USAGE: &str = "remote takes loopback, state, identity, add, stage, peers, ssh-hosts, setup, \
-                     setup-step, setup-fail, setup-offer, popover, hosts, switch, disconnect, \
-                     rtt, hold, release, peer-join or peer-leave";
+const USAGE: &str = "remote takes loopback, state, identity, service, add, stage, peers, \
+                     ssh-hosts, setup, setup-step, setup-fail, setup-offer, popover, hosts, \
+                     switch, disconnect, rtt, hold, release, peer-join or peer-leave";
 
 impl Remote {
 	/// Parses `remote` with the rest of the line `text`; `None` when `head`
@@ -186,6 +196,10 @@ impl Remote {
 				(*name).to_owned(),
 				[principal, method, from, user].map(|s| (*s).to_owned()),
 			)),
+			["service", name, version, rest @ ..] if matches!(rest, [] | ["system"]) => {
+				let version = (*version != "old").then(|| (*version).to_owned());
+				Ok(Self::Service((*name).to_owned(), version, !rest.is_empty()))
+			},
 			["add"] => Ok(Self::Add(String::new())),
 			["add", address] => Ok(Self::Add((*address).to_owned())),
 			["stage", address] => Ok(Self::Stage((*address).to_owned(), None)),
@@ -264,6 +278,19 @@ impl Remote {
 				};
 				app.session
 					.set_host_identity(id, Identity { hops: vec![hop] });
+			},
+			Self::Service(name, version, system) => {
+				let id = host(app, name)?;
+				let service = version
+					.as_ref()
+					.map_or_else(Service::default, |version| Service {
+						version: version.clone(),
+						commit:  String::from("0123456789abcdef0123456789abcdef01234567"),
+						target:  String::from("linux-x86_64"),
+						system:  *system,
+						updates: !*system,
+					});
+				app.session.set_host_service(id, service);
 			},
 			Self::Add(address) => {
 				app.render();
@@ -494,6 +521,10 @@ impl fmt::Display for Remote {
 			Self::Identity(name, [principal, method, from, user]) => {
 				write!(f, "remote identity {name} {principal} {method} {from} {user}")
 			},
+			Self::Service(name, version, system) => {
+				let system = if *system { " system" } else { "" };
+				write!(f, "remote service {name} {}{system}", version.as_deref().unwrap_or("old"))
+			},
 			Self::Add(address) if address.is_empty() => write!(f, "remote add"),
 			Self::Add(address) => write!(f, "remote add {address}"),
 			Self::Stage(address, None) => write!(f, "remote stage {address}"),
@@ -566,6 +597,9 @@ mod tests {
 			"remote setup-step install Downloading Tern 0.5.1 on spark…",
 			"remote setup-fail login Permission denied terminal",
 			"remote setup-offer spark",
+			"remote service spark 0.5.1",
+			"remote service spark 0.5.1 system",
+			"remote service spark old",
 		] {
 			let command = parse(line.trim_start_matches("remote ")).expect(line);
 			assert_eq!(command.to_string(), line);

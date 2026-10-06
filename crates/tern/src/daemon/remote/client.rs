@@ -28,7 +28,8 @@ use super::{
 	conn::Conn,
 	known::KnownHosts,
 	overlay,
-	proto::{self, ClientMsg, ServerMsg},
+	proto::{self, Build, ClientMsg, ServerMsg},
+	service::Service,
 	spec, ssh_config, tailscale, tls,
 };
 use crate::daemon::{
@@ -445,6 +446,91 @@ pub(super) fn probe(spec: &HostSpec, options: &Options) -> Result<Identity, Conn
 	})
 }
 
+/// Logs in to `spec`'s service asking to update it, and runs `then` on the
+/// login (on the link's runtime) before hanging up.
+fn update_login<T>(
+	spec: &HostSpec,
+	options: &Options,
+	then: impl AsyncFnOnce(&mut Login) -> Result<T, String>,
+) -> Result<T, String> {
+	let mut link = Link::new(spec, options, &KnownHosts::at(&options.known_hosts));
+	link.update = true;
+	let runtime = tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()
+		.map_err(|e| e.to_string())?;
+	runtime.block_on(async {
+		let dialer = link.dialer().await.map_err(|e| e.to_string())?;
+		let mut route = None;
+		let login = link.login(&dialer, &mut route, None);
+		let outcome = tokio::time::timeout(options.timeout, login).await;
+		let mut login =
+			settle(outcome, route.as_ref(), options.timeout).map_err(|e| e.to_string())?;
+		let result = then(&mut login).await;
+		login.conn.close(0, b"bye");
+		if let Dialer::Direct { endpoint, .. } = &dialer {
+			let _ = tokio::time::timeout(options.timeout, endpoint.wait_idle()).await;
+		}
+		result
+	})
+}
+
+/// What `spec`'s Tern service is ([`Service::default`] from one too old to
+/// say), asked on a login that starts no session there (a service too old
+/// to know such logins starts one all the same). Blocks.
+///
+/// # Errors
+/// What connecting failed with, for people.
+pub(super) fn service_of(spec: &HostSpec, options: &Options) -> Result<Service, String> {
+	update_login(spec, options, async |login: &mut Login| {
+		Ok(login.service.clone().unwrap_or_default())
+	})
+}
+
+/// Has `spec`'s Tern service install `build` (resolved for its target) and
+/// start again as it, reporting the download's progress (bytes, size):
+/// `Ok(true)` once installed (the host's windows reconnect at once),
+/// `Ok(false)` when it runs that build already. Blocks.
+///
+/// # Errors
+/// Connecting failed, the service takes no updates over the link (saying
+/// what to do instead), or it could not install the build (its words).
+pub(super) fn update_service(
+	spec: &HostSpec,
+	options: &Options,
+	build: &Build,
+	progress: &mut dyn FnMut(u64, u64),
+) -> Result<bool, String> {
+	update_login(spec, options, async |login: &mut Login| {
+		let service = login.service.clone().unwrap_or_default();
+		if !service.updates {
+			return Err(if service.silent() {
+				String::from(
+					"The host runs a Tern from before updates over the link: run tern remote update \
+					 there.",
+				)
+			} else if service.system {
+				String::from("The host runs Tern's system service: run sudo tern remote update there.")
+			} else {
+				String::from("The host's Tern can't update itself over the link.")
+			});
+		}
+		let broken = |e: io::Error| format!("The host stopped answering: {e}");
+		proto::write_msg(&mut login.send, &ClientMsg::Update(build.clone()))
+			.await
+			.map_err(broken)?;
+		loop {
+			match proto::read_server(&mut login.recv).await.map_err(broken)? {
+				ServerMsg::UpdateProgress { downloaded, size } => progress(downloaded, size),
+				ServerMsg::Updated(outcome) => return outcome,
+				other => {
+					return Err(format!("The host answered the update unexpectedly: {other:?}"));
+				},
+			}
+		}
+	})
+}
+
 /// Pins what a first connection to `spec` proved, unless `pinned` already
 /// says so: an endpoint id's key (the id is the key, so the host is trusted
 /// when later reached by name too), or the key a host reached by name
@@ -633,6 +719,8 @@ struct Link {
 	seen:    Arc<Mutex<Option<String>>>,
 	/// Where the smoothed RTT goes.
 	rtt:     Arc<AtomicU64>,
+	/// Its logins ask to update the service rather than for a session.
+	update:  bool,
 }
 
 /// How a link reaches its host.
@@ -712,6 +800,9 @@ struct Login {
 	recv:     RecvStream,
 	/// The identity chain the host verified.
 	identity: Identity,
+	/// What the service said it is (`None`: a build before updates over
+	/// the link).
+	service:  Option<Service>,
 	/// Whether nothing is left of the daemon's hello to write: it went out
 	/// right behind the proof, or [`Link::login`] was given none.
 	greeted:  bool,
@@ -740,6 +831,7 @@ impl Link {
 			vouched,
 			seen: Arc::new(Mutex::new(None)),
 			rtt: Arc::new(AtomicU64::new(0)),
+			update: false,
 		}
 	}
 
@@ -1015,9 +1107,14 @@ impl Link {
 				fresh:    false,
 			}
 			.encode();
-			let Login { conn, mut send, recv, greeted, .. } = self
+			let Login { conn, mut send, recv, greeted, service, .. } = self
 				.login(dialer, &mut route, Some(hello.as_slice()))
 				.await?;
+			// Before the welcome reaches the session: what it shows of the
+			// host's Tern is this connection's.
+			if let Some(state) = shared.upgrade() {
+				state.serviced(service.unwrap_or_default());
+			}
 			if !greeted {
 				proto::write_frame(&mut send, &hello)
 					.await
@@ -1086,8 +1183,9 @@ impl Link {
 			.await
 			.map_err(|e| self.host_error(e))?;
 		let asked = Asked { user: self.spec.user.as_deref(), tailscale, credentials: &credentials };
-		let identity = authenticate(&conn, &mut send, &mut recv, &asked, &mut hello).await?;
-		Ok(Login { conn, send, recv, identity, greeted: hello.is_none() })
+		let (identity, service) =
+			authenticate(&conn, &mut send, &mut recv, &asked, &mut hello).await?;
+		Ok(Login { conn, send, recv, identity, service, greeted: hello.is_none() })
 	}
 
 	/// The keys to offer.
@@ -1128,6 +1226,7 @@ impl Link {
 			tailscale,
 			keys: credentials.iter().map(Credential::openssh).collect(),
 			prior: Identity::from_env().map(|i| i.hops).unwrap_or_default(),
+			update: self.update,
 		};
 		let (conn, early) = match dialer {
 			Dialer::Direct { endpoint, config } => {
@@ -1252,7 +1351,7 @@ async fn authenticate(
 	recv: &mut RecvStream,
 	asked: &Asked<'_>,
 	hello: &mut Option<&[u8]>,
-) -> Result<Identity, ConnectError> {
+) -> Result<(Identity, Option<Service>), ConnectError> {
 	let broken = |e: io::Error| ConnectError::unreachable(e);
 	let credentials = asked.credentials;
 	// The key challenged and the user it was for.
@@ -1283,7 +1382,10 @@ async fn authenticate(
 					proto::write_frame(send, frame).await.map_err(broken)?;
 				}
 			},
-			ServerMsg::Accepted { identity } => return Ok(identity),
+			ServerMsg::Accepted { identity, service } => return Ok((identity, service)),
+			ServerMsg::UpdateProgress { .. } | ServerMsg::Updated(_) => {
+				return Err(ConnectError::Protocol(String::from("update news before the acceptance")));
+			},
 			ServerMsg::Denied { reason } => {
 				let stage = match challenged {
 					_ if reason == proto::NO_SESSION => DenialStage::Session {

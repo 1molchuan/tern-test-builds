@@ -1,0 +1,226 @@
+//! Updating a remote host from the window: Settings › Hosts shows Update on
+//! a connected host whose Tern is older than this one
+//! ([`Host::upgrade`](crate::session::hosts::Host::upgrade)), and so does
+//! the palette's Update remote host… ([`super::Pick::Update`]).
+//!
+//! A user's own service updates over its link ([`HostUpdate`]): this
+//! machine resolves the newest build of the host's target with its Stencil
+//! sign-in, the host downloads and installs it and its service starts again
+//! as it. The host's row says how the download goes, a toast how it ended,
+//! and once the link reconnects to the new build the button goes. The
+//! system service, or one from before updates over the link, gets a tab on
+//! the host running `tern remote update` (with `sudo` for the system
+//! service), where it signs in and asks for the password.
+
+use std::collections::HashMap;
+
+use stencil_kit::ToastLevel;
+
+use super::{Tern, gate};
+use crate::{
+	daemon::remote::{HostUpdate, UpdateEvent, Upgrade},
+	session::hosts::{HostId, HostState},
+};
+
+/// What a host's update shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+	/// Under way: what the host is doing.
+	Running(String),
+	/// The host installed Tern `version`; its service is starting again as
+	/// it (until its link says so, the host offers no update).
+	Installed(String),
+	/// Why it failed (Update tries again).
+	Failed(String),
+}
+
+/// An update the window follows.
+struct Run {
+	/// The engine (`None`: staged by a scenario, or ended).
+	engine: Option<HostUpdate>,
+	/// What it shows.
+	status: Status,
+}
+
+/// The updates the window follows, by host.
+#[derive(Default)]
+pub struct Updates(HashMap<HostId, Run>);
+
+/// What host `id`'s update shows, if one is under way or ended in a way
+/// still worth saying (an install, until the host's link says it runs it).
+pub fn status(app: &Tern, id: HostId) -> Option<Status> {
+	let status = &app.hosts.updates.0.get(&id)?.status;
+	if let Status::Installed(version) = status {
+		let host = app.session.host(id)?;
+		host.service()?.older_than(version).then(|| status.clone())
+	} else {
+		Some(status.clone())
+	}
+}
+
+/// How host `id` is updated now: it is connected, runs an older Tern, and
+/// no update of it is under way or waiting on its service to start again.
+pub fn offered(app: &Tern, id: HostId) -> Option<Upgrade> {
+	let host = app
+		.session
+		.host(id)
+		.filter(|h| h.state == HostState::Connected)?;
+	let upgrade = host.upgrade()?;
+	match status(app, id) {
+		Some(Status::Running(_) | Status::Installed(_)) => None,
+		Some(Status::Failed(_)) | None => Some(upgrade),
+	}
+}
+
+/// Whether some host is offered an update (the palette lists Update remote
+/// host… then).
+pub fn any(app: &Tern) -> bool {
+	app.session
+		.hosts()
+		.iter()
+		.any(|h| offered(app, h.id).is_some())
+}
+
+/// Updates host `id` the way its service takes it: over the link, else in
+/// a tab there running `tern remote update`.
+pub fn start(app: &mut Tern, id: HostId) {
+	let Some(host) = app.session.host(id) else {
+		return;
+	};
+	let name = host.name.clone();
+	let (Some(upgrade), Some(service), Some(spec)) =
+		(offered(app, id), host.service(), app.session.host_spec(id))
+	else {
+		return;
+	};
+	if let Some(command) = upgrade.command() {
+		tracing::info!(host = id, command, "remote host update opened in a tab there");
+		super::super::prefs::close(app);
+		app.session.open_on(id, command.to_owned());
+		app.render();
+		super::super::stage::focus_grid(app);
+		return;
+	}
+	let Some(access) = gate::access(app).filter(|_| gate::signed_in(app)) else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&format!("Could not update {name}"),
+			"Sign in to Stencil: Tern downloads the build with your account",
+		);
+		return;
+	};
+	let wake = app.session.waker();
+	let wake: Box<dyn Fn() + Send + Sync> = Box::new(move || {
+		if let Some(wake) = &wake {
+			wake();
+		}
+	});
+	let status = Status::Running(String::from("Finding the newest build…"));
+	let run = match HostUpdate::start(spec, service.target, access, wake) {
+		Ok(engine) => Run { engine: Some(engine), status },
+		Err(error) => {
+			tracing::warn!(error = %error, "cannot start remote host update");
+			Run { engine: None, status: Status::Failed(error.to_string()) }
+		},
+	};
+	app.hosts.updates.0.insert(id, run);
+	app.render();
+}
+
+/// Takes the running updates' news (called on wakes).
+pub fn poll(app: &mut Tern) {
+	let news: Vec<(HostId, Vec<UpdateEvent>)> = app
+		.hosts
+		.updates
+		.0
+		.iter()
+		.filter_map(|(&id, run)| Some((id, run.engine.as_ref()?.poll())))
+		.filter(|(_, events)| !events.is_empty())
+		.collect();
+	for (id, events) in news {
+		apply(app, id, events);
+	}
+}
+
+/// Applies host `id`'s update `events` in order: the download moves its
+/// row on, the end says so in a toast too.
+pub fn apply(app: &mut Tern, id: HostId, events: Vec<UpdateEvent>) {
+	let name = app
+		.session
+		.host(id)
+		.map_or_else(String::new, |h| h.name.clone());
+	for event in events {
+		let status = match event {
+			UpdateEvent::Downloading { build, downloaded, size } => {
+				Some(Status::Running(downloading(&build, downloaded, size)))
+			},
+			UpdateEvent::Installed(build) => {
+				stencil_kit::toast(
+					&mut app.ui,
+					&format!("Updated {name} to Tern {build}"),
+					"Its service starts again as the new build; your sessions there carry on",
+				);
+				let version = build.split(' ').next().unwrap_or_default().to_owned();
+				Some(Status::Installed(version))
+			},
+			UpdateEvent::Current(build) => {
+				stencil_kit::toast(
+					&mut app.ui,
+					&format!("{name} is up to date"),
+					&format!("It runs Tern {build}, the newest build"),
+				);
+				None
+			},
+			UpdateEvent::Failed(why) => {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					&format!("Could not update {name}"),
+					&why,
+				);
+				Some(Status::Failed(why))
+			},
+		};
+		let ended = !matches!(status, Some(Status::Running(_)));
+		match status {
+			Some(status) => {
+				let run = app
+					.hosts
+					.updates
+					.0
+					.entry(id)
+					.or_insert(Run { engine: None, status: status.clone() });
+				run.status = status;
+				if ended {
+					run.engine = None;
+				}
+			},
+			None => {
+				app.hosts.updates.0.remove(&id);
+			},
+		}
+	}
+	app.render();
+}
+
+/// The row's line while the host downloads `build`.
+fn downloading(build: &str, downloaded: u64, size: u64) -> String {
+	if downloaded == 0 || size == 0 {
+		return format!("Downloading Tern {build} there…");
+	}
+	#[expect(clippy::cast_precision_loss, reason = "sizes in MB for people")]
+	let (done, total) = (downloaded as f64 / 1e6, size as f64 / 1e6);
+	format!("Downloading Tern {build} there: {done:.1} of {total:.1} MB")
+}
+
+/// What the row says under the host's name for `status`.
+pub fn describe(status: &Status) -> String {
+	match status {
+		Status::Running(note) => note.clone(),
+		Status::Installed(version) => {
+			format!("Installed Tern {version}; its service is starting again")
+		},
+		Status::Failed(why) => format!("Update failed: {why}"),
+	}
+}

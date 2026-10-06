@@ -45,6 +45,7 @@ use crate::daemon::{
 use crate::daemon::{
 	client::{Client, LinkState},
 	identity::Identity,
+	remote::{Service, Upgrade},
 };
 
 /// The longest wait between two tries to close a window on a remote host
@@ -258,6 +259,9 @@ pub struct Host {
 	/// over SSH may fix (no answer, refused, nothing to log in with): the
 	/// Add remote host dialog offers that.
 	pub settable:         bool,
+	/// What its Tern service is, standing in for what its link heard
+	/// (automation: goldens show a host's version without a network).
+	pub(super) staged:    Option<Service>,
 }
 
 /// What to show once a host attaches.
@@ -300,12 +304,32 @@ impl Host {
 			#[cfg(not(target_arch = "wasm32"))]
 			named: false,
 			settable: false,
+			staged: None,
 		}
 	}
 
 	/// Whether it is this machine.
 	pub const fn is_local(&self) -> bool {
 		self.id == LOCAL
+	}
+
+	/// What its Tern service said it is when its link last logged in
+	/// ([`Client::service`]); `None` for this machine and while not
+	/// attached.
+	pub fn service(&self) -> Option<Service> {
+		if self.is_local() {
+			return None;
+		}
+		self
+			.staged
+			.clone()
+			.or_else(|| self.client.as_ref().and_then(Client::service))
+	}
+
+	/// How to update it, while attached and running a Tern older than this
+	/// one ([`Service::upgrade`]).
+	pub fn upgrade(&self) -> Option<Upgrade> {
+		self.service()?.upgrade(crate::VERSION)
 	}
 
 	/// Its address (`user@host:port`), empty for this machine.
@@ -797,6 +821,7 @@ impl Session {
 			client: None,
 			spec: Some(spec),
 			settable: false,
+			staged: None,
 		});
 		self.touch();
 		Ok(id)
@@ -816,6 +841,15 @@ impl Session {
 	pub fn set_host_identity(&mut self, id: HostId, identity: Identity) {
 		if let Some(host) = self.host_mut(id) {
 			host.identity = Some(identity);
+			self.touch();
+		}
+	}
+
+	/// Has host `id`'s Tern service be `service` as if its link heard it
+	/// (automation: goldens show an outdated host without a network).
+	pub fn set_host_service(&mut self, id: HostId, service: Service) {
+		if let Some(host) = self.host_mut(id).filter(|h| !h.is_local()) {
+			host.staged = Some(service);
 			self.touch();
 		}
 	}
@@ -903,6 +937,21 @@ impl Session {
 		self.switch_host(LOCAL);
 		let home = self.home.clone();
 		self.open_tab_running(self.space, home, Some(command));
+	}
+
+	/// How to reach remote host `id`.
+	pub fn host_spec(&self, id: HostId) -> Option<HostSpec> {
+		self.host(id)?.spec.clone()
+	}
+
+	/// Opens a tab on remote host `id` running shell command line `command`
+	/// in its home directory, showing that host's sessions first.
+	pub fn open_on(&mut self, id: HostId, command: String) {
+		if id == LOCAL || self.host(id).is_none() {
+			return;
+		}
+		self.switch_host(id);
+		self.open_tab_running(self.space, remote_home(), Some(command));
 	}
 
 	/// Starts connecting to remote host `id` on a worker thread.

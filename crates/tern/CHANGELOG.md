@@ -29,6 +29,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Middle-clicking a block's grip or header closes the block, as on tabs
 - Scroll speed setting (Settings › Terminal › Scrolling) speeds up or slows down mouse-wheel and trackpad scrolling in terminals, files and lists
 - **Expand context in diffs**: unchanged lines around a change fold into rows you can open 20 lines up or down, or all at once, as on GitHub. Z shows 20 more lines around the current change and ⇧Z every unchanged line (press again to fold them back). Works in unified, split and hunk view, for working-tree, staged, commit and remote repositories' diffs, with the right line numbers and syntax highlighting
+- **Update remote hosts from Settings**: Settings › Hosts shows Update on a connected host running an older Tern than this one, and so does Update remote host… in the palette. A host set up with `tern remote setup` (your own service there) downloads the newest build for its platform, installs it and restarts its service while its row shows the download; its windows reconnect at once and your sessions there carry on. The system service, and hosts on Tern 0.5.1 or earlier, get a tab there running `tern remote update` (with `sudo` for the system service). `tern remote update HOST` does the same from the command line
 
 ### Changed
 
@@ -74,6 +75,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Task-manager blocks in a remote window list the host's processes, sampled there, and Quit, Force Quit, Stop and Continue act on the host's processes instead of this machine's (the host needs this Tern too)
 - New notebook in a remote window no longer creates the notebook in a local folder named like the remote pane's
 - The Files pane lists a remote host's folders again after the host is reconnected or reattached, instead of staying empty until Tern restarts
+- A user's own remote service (`tern remote serve --user`), once restarted on a new build, turns its session daemon into that build in place too, every program running on
 
 ## 0.5.1
 

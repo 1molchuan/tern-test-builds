@@ -29,7 +29,7 @@ use std::{
 	process::{Child, ExitCode, Stdio},
 	sync::{
 		Arc,
-		atomic::{AtomicU64, Ordering},
+		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
 	time::{Duration, Instant},
 };
@@ -43,7 +43,7 @@ use tokio::{
 		UnixStream,
 		unix::{OwnedReadHalf, OwnedWriteHalf},
 	},
-	sync::{Semaphore, mpsc},
+	sync::{Notify, Semaphore, mpsc},
 };
 
 use super::{
@@ -55,7 +55,8 @@ use super::{
 	overlay::{self, Infra},
 	policy::{self, Origin, Pam, Policy},
 	proto::{self, ClientMsg, ServerMsg},
-	strict, tailscale, tls,
+	service::Service,
+	strict, tailscale, tls, update,
 };
 use crate::{
 	daemon::{
@@ -63,6 +64,7 @@ use crate::{
 		wire::{self, Reply, Request, Route},
 	},
 	login_env::Account,
+	update::Install,
 };
 
 /// How long authentication may take.
@@ -93,6 +95,13 @@ const STARTUP: Duration = Duration::from_secs(5);
 const RESTARTING: u32 = 3;
 /// How long a stopping service waits for its closes to go out.
 const STOP_GRACE: Duration = Duration::from_secs(1);
+/// How long a connection that asked to update may take to say which
+/// build, once accepted.
+const UPDATE_WAIT: Duration = Duration::from_secs(30);
+/// How long the service waits, after saying an update is installed, for
+/// the client to hang up before it starts again (closing first would drop
+/// the news).
+const UPDATE_GOODBYE: Duration = Duration::from_secs(3);
 /// The send priority of a pane's scrollback stream ([`Route::History`]),
 /// below every other stream's (0): megabytes of scrollback go out only
 /// when the panes' output, the screens and control have nothing to send.
@@ -138,6 +147,45 @@ struct Server {
 	live:    Mutex<HashMap<u64, Conn>>,
 	/// The next key in `live`.
 	next:    AtomicU64,
+	/// What an update over the link installs over (`None`: this service
+	/// takes none, [`update::updatable`]).
+	install: Option<Install>,
+	/// An update over the link asking the service to start again.
+	restart: Restart,
+}
+
+/// An update over the link under way, and the service's start as the build
+/// it installed.
+#[derive(Default)]
+struct Restart {
+	/// An update is under way: another is refused meanwhile.
+	busy: AtomicBool,
+	/// The executable to start in this one's stead, once an update
+	/// installed it.
+	exe:  Mutex<Option<PathBuf>>,
+	/// Told once `exe` is set.
+	now:  Notify,
+}
+
+impl Restart {
+	/// Has the service close every connection and start `exe` in its stead.
+	fn request(&self, exe: PathBuf) {
+		*self.exe.lock() = Some(exe);
+		self.now.notify_one();
+	}
+}
+
+impl Server {
+	/// What the service is, as every acceptance says.
+	fn service(&self) -> Service {
+		Service {
+			version: crate::VERSION.to_owned(),
+			commit:  crate::commit().unwrap_or_default().to_owned(),
+			target:  crate::update::target().to_owned(),
+			system:  matches!(self.mode, Mode::System { .. }),
+			updates: self.install.is_some(),
+		}
+	}
 }
 
 /// Parsed `tern remote serve` arguments.
@@ -520,6 +568,20 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(host) => host,
 		Err(error) => return fail(&format!("host key in {}: {error}", key_dir.display())),
 	};
+	// Found before any install renames this executable aside.
+	let install = std::env::current_exe()
+		.and_then(|exe| exe.canonicalize())
+		.ok()
+		.and_then(|exe| update::updatable(args.user, &exe));
+	// After an update restarted the service, the user's daemon of the old
+	// build becomes this one in place, every program running on, before
+	// the windows reconnect (the system service's logins do it per user).
+	if let Mode::User { .. } = mode
+		&& let Some(socket) = crate::daemon::socket_path()
+		&& let Ok(daemon) = std::os::unix::net::UnixStream::connect(&socket)
+	{
+		login::upgrade_outdated(daemon);
+	}
 	let runtime = match tokio::runtime::Builder::new_current_thread()
 		.enable_all()
 		.build()
@@ -536,6 +598,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		preauth: PRE_AUTH,
 		live: Mutex::new(HashMap::new()),
 		next: AtomicU64::new(0),
+		install,
+		restart: Restart::default(),
 	});
 	// A policy that admits nobody is the install's default: say so before
 	// the first login is refused (warnings reach standard error too).
@@ -641,13 +705,34 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		tokio::select! {
 			_ = term.recv() => {},
 			_ = int.recv() => {},
+			() = server.restart.now.notified() => {},
 			_ = direct => return ExitCode::FAILURE,
 		}
 		tracing::info!("remote server stopping");
 		eprintln!("tern remote serve: stopping");
 		stop(&server, &endpoint, overlay.as_ref()).await;
-		ExitCode::SUCCESS
+		let again = server.restart.exe.lock().take();
+		match again {
+			Some(exe) => start_again(&exe),
+			None => ExitCode::SUCCESS,
+		}
 	})
+}
+
+/// Starts `exe`, the build an update over the link installed, in this
+/// process's place with the arguments this one started with: the service
+/// again, under whatever runs it (systemd, launchd, or nothing), the
+/// process id kept.
+fn start_again(exe: &Path) -> ExitCode {
+	use std::os::unix::process::CommandExt as _;
+	tracing::info!(path = %exe.display(), "remote server starting again as the updated build");
+	eprintln!("tern remote serve: starting again as the updated build");
+	let error = std::process::Command::new(exe)
+		.args(std::env::args_os().skip(1))
+		.exec();
+	tracing::error!(error = %error, "cannot start the updated build");
+	eprintln!("tern remote serve: cannot start the updated build: {error}");
+	ExitCode::FAILURE
 }
 
 /// Closes every connection saying [`RESTARTING`] (clients reconnect at
@@ -899,6 +984,28 @@ async fn handle(server: Arc<Server>, arriving: Arriving) {
 	}
 	log(&peer, &format!("{} logged in", authed.identity.acting()));
 	let _live = server.track(&conn);
+	if authed.update {
+		let mut recv = recv;
+		let outcome = update_service(&server, &peer, authed.identity, &mut send, &mut recv).await;
+		match outcome {
+			Ok(Some(exe)) => {
+				// The client hangs up once it has the news.
+				let _ = tokio::time::timeout(
+					UPDATE_GOODBYE,
+					proto::read_frame(&mut recv, proto::MAX_AUTH_FRAME),
+				)
+				.await;
+				conn.close(0, b"bye");
+				server.restart.request(exe);
+			},
+			Ok(None) => conn.close(0, b"bye"),
+			Err(error) => {
+				log(&peer, &format!("left the update: {error}"));
+				conn.close(0, b"bye");
+			},
+		}
+		return;
+	}
 	let (daemon, login) = match attach(&server, &authed, &peer).await {
 		Ok(attached) => attached,
 		Err(error) => {
@@ -915,10 +1022,9 @@ async fn handle(server: Arc<Server>, arriving: Arriving) {
 			return;
 		},
 	};
-	if proto::write_msg(&mut send, &ServerMsg::Accepted { identity: authed.identity.clone() })
-		.await
-		.is_ok()
-	{
+	let accepted =
+		ServerMsg::Accepted { identity: authed.identity.clone(), service: Some(server.service()) };
+	if proto::write_msg(&mut send, &accepted).await.is_ok() {
 		let outcome = proxy(&conn, send, recv, daemon, authed.identity).await;
 		log(
 			&peer,
@@ -943,6 +1049,92 @@ async fn handle(server: Arc<Server>, arriving: Arriving) {
 			Err(error) => tracing::error!(pid, error = %error, "login helper reaper failed"),
 		}
 	}
+}
+
+/// Serves a connection whose hello asked to update the service: accepts
+/// it, saying what the service is (the client may leave there), takes the
+/// build it sends ([`ClientMsg::Update`]) and installs it
+/// ([`update::over_link`]), sending the download's progress and the
+/// outcome. `Some` executable to start in this one's stead once installed.
+///
+/// # Errors
+/// The stream failed, the client sent something else, or sent nothing in
+/// time.
+async fn update_service(
+	server: &Server,
+	peer: &Peer,
+	identity: Identity,
+	send: &mut SendStream,
+	recv: &mut RecvStream,
+) -> io::Result<Option<PathBuf>> {
+	let accepted = ServerMsg::Accepted { identity, service: Some(server.service()) };
+	proto::write_msg(send, &accepted).await?;
+	let build = match tokio::time::timeout(UPDATE_WAIT, proto::read_client(recv)).await {
+		Ok(Ok(ClientMsg::Update(build))) => build,
+		Ok(Ok(_)) => {
+			return Err(io::Error::new(io::ErrorKind::InvalidData, "sent something but an update"));
+		},
+		// It only asked what the service is, and hung up.
+		Ok(Err(_)) => return Ok(None),
+		Err(_) => return Err(io::Error::new(io::ErrorKind::TimedOut, "no update in time")),
+	};
+	let refuse = |why: &str| ServerMsg::Updated(Err(why.to_owned()));
+	let Some(install) = server.install.clone() else {
+		let why = match server.mode {
+			Mode::System { .. } => {
+				"This is the system service: run sudo tern remote update on the host to update it."
+			},
+			Mode::User { .. } => {
+				"This service can't update itself: it isn't a packaged Tern in a folder it may write."
+			},
+		};
+		proto::write_msg(send, &refuse(why)).await?;
+		return Ok(None);
+	};
+	if server.restart.busy.swap(true, Ordering::AcqRel) {
+		proto::write_msg(send, &refuse("Another update of this host is under way.")).await?;
+		return Ok(None);
+	}
+	log(
+		peer,
+		&format!(
+			"asked to update to Tern {} ({})",
+			sanitize(&build.version),
+			sanitize(crate::update::short(&build.commit))
+		),
+	);
+	let (tx, mut progress) = mpsc::unbounded_channel();
+	let installing = install.clone();
+	let worker = tokio::task::spawn_blocking(move || {
+		update::over_link(build, &installing, crate::commit(), &mut |downloaded, size| {
+			let _ = tx.send((downloaded, size));
+		})
+	});
+	// The client gone meanwhile, the update goes on all the same.
+	let mut listening = true;
+	while let Some((downloaded, size)) = progress.recv().await {
+		if listening {
+			let news = ServerMsg::UpdateProgress { downloaded, size };
+			listening = proto::write_msg(send, &news).await.is_ok();
+		}
+	}
+	let outcome = worker
+		.await
+		.unwrap_or_else(|e| Err(format!("The update stopped: {e}")));
+	match &outcome {
+		Ok(true) => log(peer, "update installed; starting again as the new build"),
+		Ok(false) => log(peer, "update not needed: this is that build"),
+		Err(error) => log(peer, &format!("update failed: {error}")),
+	}
+	let installed = outcome == Ok(true);
+	if !installed {
+		server.restart.busy.store(false, Ordering::Release);
+	}
+	// Installed, the service starts again whether or not the news went out.
+	if listening {
+		let _ = proto::write_msg(send, &ServerMsg::Updated(outcome)).await;
+	}
+	Ok(installed.then(|| install.exe().to_path_buf()))
 }
 
 /// An authenticated connection, its control stream and who it is.
@@ -1034,6 +1226,8 @@ struct Authed {
 	identity: Identity,
 	/// The local user it acts as.
 	account:  Account,
+	/// Its hello asked to update the service, not for a session.
+	update:   bool,
 }
 
 /// Runs the handshake on the control stream, noting in `attempt` what it
@@ -1051,7 +1245,7 @@ async fn authenticate(
 	attempt: &mut Attempt,
 ) -> Result<Authed, Cause> {
 	let io = |e: io::Error| Cause::Handshake(e.to_string());
-	let ClientMsg::Hello { version, user, tailscale, keys, prior } =
+	let ClientMsg::Hello { version, user, tailscale, keys, prior, update } =
 		proto::read_client(recv).await.map_err(io)?
 	else {
 		return Err(Cause::Handshake(String::from("did not start with hello")));
@@ -1126,7 +1320,7 @@ async fn authenticate(
 							&server.host,
 							&account.name,
 						);
-						return Ok(Authed { identity: Identity::chain(prior, hop), account });
+						return Ok(Authed { identity: Identity::chain(prior, hop), account, update });
 					},
 					Some((Err(refusal), target)) => {
 						attempt.tailscale =
@@ -1174,7 +1368,7 @@ async fn authenticate(
 		why:         why.to_string(),
 	})?;
 	let hop = Hop::new(&auth::principal(&key), Method::SshKey, &from, &server.host, &account.name);
-	Ok(Authed { identity: Identity::chain(prior, hop), account })
+	Ok(Authed { identity: Identity::chain(prior, hop), account, update })
 }
 
 /// The offered key that gets the challenge, with what it may log in as.
@@ -2275,6 +2469,8 @@ mod tests {
 				preauth: Duration::from_secs(3),
 				live:    Mutex::new(HashMap::new()),
 				next:    AtomicU64::new(0),
+				install: None,
+				restart: Restart::default(),
 			});
 			let endpoint = Endpoint::server(
 				tls::server_config(&host, IDLE).expect("config"),
@@ -2303,6 +2499,7 @@ mod tests {
 				tailscale: false,
 				keys:      Vec::new(),
 				prior:     Vec::new(),
+				update:    false,
 			};
 			// The first client takes the only slot, is denied, and gives
 			// the denial no room to arrive.
@@ -2404,6 +2601,8 @@ mod tests {
 					preauth: PRE_AUTH,
 					live:    Mutex::new(HashMap::new()),
 					next:    AtomicU64::new(0),
+					install: None,
+					restart: Restart::default(),
 				});
 				let hello = ClientMsg::Hello {
 					version:   proto::VERSION,
@@ -2411,6 +2610,7 @@ mod tests {
 					tailscale: false,
 					keys:      vec![openssh(key)],
 					prior:     Vec::new(),
+					update:    false,
 				};
 				let config = tls::client_config(vec![pinned.clone()], Arc::default(), IDLE)
 					.expect("client config");
@@ -2471,5 +2671,109 @@ mod tests {
 		for (denial, key) in [(&unlisted, &stranger), (&unruled, &listed), (&unproven, &listed)] {
 			assert!(denial.to_string().contains(&fingerprint(key)), "{denial}");
 		}
+	}
+
+	/// A window updates a user's own service over its link: it learns the
+	/// service's target from the acceptance, resolves the newest build of it
+	/// on a (fake) build index, and the service downloads, checks and swaps
+	/// it into its installation, reporting the download, then asks to start
+	/// again as it. No session starts on such a login.
+	#[test]
+	fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
+		use sha2::Digest as _;
+		use ssh_key::{Algorithm, LineEnding, PrivateKey, rand_core::OsRng};
+
+		use super::super::{
+			HostSpec, KnownHosts,
+			client::{self, Auth, Options},
+			proto::Build,
+		};
+		use crate::update::{self as updates, tests as index};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		// The build index, and the installation the service runs from.
+		let (name, bytes, install) = index::package(dir.path(), "new");
+		let sha = updates::hex(&sha2::Sha256::digest(&bytes));
+		let (base, downloads) = index::serve(&name, bytes, &sha);
+		// The service: a user's own, letting one key in.
+		let host = tls::HostKey::load_or_create(&dir.path().join("state")).expect("host key");
+		let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key");
+		let key_file = dir.path().join("id_ed25519");
+		std::fs::write(&key_file, key.to_openssh(LineEnding::LF).expect("openssh").as_bytes())
+			.expect("key file");
+		let authorized = dir.path().join("authorized_keys");
+		let public = key.public_key().to_openssh().expect("openssh");
+		std::fs::write(&authorized, public + "\n").expect("authorized_keys");
+		let me = Account::current().expect("an account");
+		let policy =
+			Policy::parse(&format!("[[allow]]\nidentity = \"*\"\nusers = [\"{}\"]\n", me.name))
+				.expect("parses");
+		let server = Arc::new(Server {
+			mode:    Mode::User { account: me.clone(), policy, authorized },
+			host:    String::from("test"),
+			limiter: Mutex::new(Limiter::default()),
+			pending: Semaphore::new(4),
+			whois:   Arc::new(Semaphore::new(1)),
+			preauth: PRE_AUTH,
+			live:    Mutex::new(HashMap::new()),
+			next:    AtomicU64::new(0),
+			install: Some(install.clone()),
+			restart: Restart::default(),
+		});
+		let (bound, addr) = kanal::bounded(1);
+		let served = Arc::clone(&server);
+		let config = tls::server_config(&host, IDLE).expect("config");
+		std::thread::spawn(move || {
+			let runtime = tokio::runtime::Builder::new_current_thread()
+				.enable_all()
+				.build()
+				.expect("runtime");
+			runtime.block_on(async move {
+				let endpoint =
+					Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
+				let _ = bound.send(endpoint.local_addr().expect("addr"));
+				accept_loop(served, endpoint).await;
+			});
+		});
+		let addr = addr.recv().expect("the service listens");
+		let spec: HostSpec = format!("{}@127.0.0.1:{}", me.name, addr.port())
+			.parse()
+			.expect("spec");
+		let known_hosts = dir.path().join("known_hosts");
+		KnownHosts::at(&known_hosts)
+			.trust(&spec.authority(), host.fingerprint())
+			.expect("pin");
+		let options = Options {
+			auth: Auth::KeyFile(key_file),
+			known_hosts,
+			timeout: Duration::from_secs(10),
+			window: String::new(),
+		};
+
+		// The acceptance says what the service is.
+		let service = client::service_of(&spec, &options).expect("the service answers");
+		assert_eq!(service.version, crate::VERSION);
+		assert_eq!(service.target, updates::target());
+		assert!(service.updates && !service.system, "{service:?}");
+		assert!(server.restart.exe.lock().is_none(), "nothing asked of it yet");
+
+		// The window resolves the build for that target and sends it.
+		let offer = updates::latest(&base, "good", &service.target)
+			.expect("the index answers")
+			.expect("a build");
+		let mut seen = Vec::new();
+		let installed = client::update_service(&spec, &options, &Build::from(&offer), &mut |d, s| {
+			seen.push((d, s));
+		});
+		assert_eq!(installed, Ok(true));
+		assert_eq!(std::fs::read_to_string(install.exe()).expect("exe"), "new");
+		assert_eq!(downloads.load(Ordering::SeqCst), 1);
+		assert_eq!(seen.last(), Some(&(offer.size, offer.size)), "the download's end was told");
+		// It starts again as the build it installed once the window hung up.
+		let deadline = Instant::now() + Duration::from_secs(5);
+		while server.restart.exe.lock().is_none() && Instant::now() < deadline {
+			std::thread::sleep(Duration::from_millis(20));
+		}
+		assert_eq!(server.restart.exe.lock().as_deref(), Some(install.exe()));
 	}
 }

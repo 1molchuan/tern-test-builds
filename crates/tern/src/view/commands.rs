@@ -314,6 +314,8 @@ pub enum Command {
 	NewSessionOnHost,
 	/// Pick a remote host to disconnect from.
 	DisconnectHost,
+	/// Pick a remote host running an older Tern to update.
+	UpdateRemoteHost,
 	/// Send the focused pane's checkout to a cloud.stencil.so machine and
 	/// open a session there.
 	KickOff,
@@ -389,7 +391,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 190] = [
+	pub const ALL: [Self; 191] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -404,6 +406,7 @@ impl Command {
 		Self::AddRemoteHost,
 		Self::NewSessionOnHost,
 		Self::DisconnectHost,
+		Self::UpdateRemoteHost,
 		Self::KickOff,
 		Self::NewShellBlock,
 		Self::NewAgentBlock,
@@ -747,6 +750,7 @@ impl Command {
 			Self::AddRemoteHost => "Add remote host…",
 			Self::NewSessionOnHost => "New session on host…",
 			Self::DisconnectHost => "Disconnect from host…",
+			Self::UpdateRemoteHost => "Update remote host…",
 			Self::KickOff => "Kick off to cloud",
 			Self::Fps => "Debug: Show FPS",
 			Self::Screenshot => "Screenshot",
@@ -950,6 +954,7 @@ impl Command {
 			Self::AddRemoteHost => "add_remote_host",
 			Self::NewSessionOnHost => "new_session_on_host",
 			Self::DisconnectHost => "disconnect_host",
+			Self::UpdateRemoteHost => "update_remote_host",
 			Self::KickOff => "kick_off",
 			Self::Preferences => "preferences",
 			Self::SecureKeyboardEntry => "secure_keyboard_entry",
@@ -1161,6 +1166,7 @@ impl Command {
 			Self::SwitchHost => Icon::Server,
 			Self::AddRemoteHost | Self::NewSessionOnHost => Icon::Plus,
 			Self::DisconnectHost => Icon::X,
+			Self::UpdateRemoteHost => Icon::Download,
 			Self::KickOff => Icon::Rocket,
 			Self::Fps => Icon::Gauge,
 			Self::Screenshot => Icon::Image,
@@ -1226,6 +1232,11 @@ impl Command {
 			Self::RestartSessionDaemon => super::daemon::restartable(app),
 			#[cfg(target_arch = "wasm32")]
 			Self::RestartSessionDaemon => false,
+			// A connected host running an older Tern.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::UpdateRemoteHost => hosts::update::any(app),
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::UpdateRemoteHost => false,
 			// A signed-in window, from this machine's pane in a git checkout.
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::KickOff => super::kickoff::available(app),
@@ -1799,6 +1810,10 @@ impl Command {
 			},
 			Self::DisconnectHost => {
 				hosts::open_pick(app, hosts::Pick::Disconnect);
+				return;
+			},
+			Self::UpdateRemoteHost => {
+				hosts::open_pick(app, hosts::Pick::Update);
 				return;
 			},
 			Self::KickOff => {

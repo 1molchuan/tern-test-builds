@@ -15,15 +15,70 @@
 //! service if it runs, which tells connected windows: they reconnect at
 //! once, and each user's session daemon becomes the new build in place as
 //! their first window does ([`super::login`]), every program running on.
+//!
+//! A user's own service also updates over the link ([`over_link`]): a
+//! window that resolved the newest build of the service's target sends it
+//! (`ClientMsg::Update`), the service installs it the same way and starts
+//! itself again as it (`serve`). The window keeps its sign-in; the service
+//! only downloads what the build service's short-lived link names.
 
-use std::process::{Command, ExitCode, Stdio};
+use std::{
+	path::Path,
+	process::{Command, ExitCode, Stdio},
+};
 
-use super::install::{LAUNCHD_LABEL, SYSTEMD_UNIT, user_service_path};
+use super::{
+	install::{LAUNCHD_LABEL, SYSTEMD_UNIT, user_service_path},
+	proto::Build,
+};
 use crate::{
 	account::{self, TokenError},
 	login_env::Account,
-	update,
+	update::{self, Install},
 };
+
+/// The installation a service running `exe` updates over the link: a
+/// user's own service (`user`) of a packaged build in a folder it may
+/// write. The system service installs only as root, at an
+/// administrator's word (`sudo tern remote update`).
+pub(super) fn updatable(user: bool, exe: &Path) -> Option<Install> {
+	if !user {
+		return None;
+	}
+	match update::installation(exe) {
+		Ok(install) => Some(install),
+		Err(why) => {
+			tracing::info!(why = %why, "this service takes no updates over the link");
+			None
+		},
+	}
+}
+
+/// Installs `build`, which a window resolved for this service's target,
+/// over `install`, reporting bytes downloaded and the build's size:
+/// `Ok(true)` once it is in place (the caller starts it in this one's
+/// stead), `Ok(false)` when `running` — the commit this service runs — is
+/// already that build.
+///
+/// # Errors
+/// The download failed its checks, the package isn't signed like this
+/// Tern (macOS), or the swap failed and was rolled back.
+pub(super) fn over_link(
+	build: Build,
+	install: &Install,
+	running: Option<&str>,
+	progress: &mut dyn FnMut(u64, u64),
+) -> Result<bool, String> {
+	let _span = tracing::debug_span!("remote_update_over_link").entered();
+	if running == Some(build.commit.as_str()) {
+		return Ok(false);
+	}
+	let size = build.size;
+	let offer = update::Offer::from(build);
+	tracing::info!(build = %offer.release.label(), bytes = size, "update over the link started");
+	update::install_offer(&offer, install, &mut |downloaded| progress(downloaded, size))?;
+	Ok(true)
+}
 
 /// `tern remote update`.
 pub(super) fn main(args: &[String]) -> ExitCode {

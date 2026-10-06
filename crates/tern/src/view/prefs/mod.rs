@@ -430,13 +430,21 @@ impl PrefsApp for Tern {
 			.hosts()
 			.iter()
 			.map(|h| {
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				let update = (
+					super::hosts::update::status(self, h.id),
+					super::hosts::update::offered(self, h.id),
+				);
+				#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+				let update = ();
 				(
 					h.id,
 					format!(
-						"{} {:?} {:?}",
+						"{} {:?} {:?} {:?} {update:?}",
 						h.address(),
 						h.state,
-						h.identity.as_ref().map(ToString::to_string)
+						h.identity.as_ref().map(ToString::to_string),
+						h.service(),
 					),
 				)
 			})

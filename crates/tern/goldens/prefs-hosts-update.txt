@@ -1,0 +1,16 @@
+# Settings › Hosts with remote hosts running an older Tern: devbox's own service takes the update over
+# the link (Update installs the newest build there), build-01's system service gets Update too (it runs
+# sudo tern remote update in a tab there), and a host already on a newer Tern shows no button.
+ready
+remote loopback can@devbox
+remote identity devbox can@github tailscale laptop can
+remote service devbox 0.4.5
+remote loopback ops@build-01
+remote identity build-01 ops@github ssh-key laptop ops
+remote service build-01 0.4.5 system
+remote loopback me@current
+remote identity current me@github ssh-key laptop me
+remote service current 99.0.0
+prefs known-hosts "goldens/fixtures/known_hosts"
+prefs hosts
+shot prefs-hosts-update

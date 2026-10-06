@@ -1,7 +1,8 @@
 //! Hosts: whether this machine's sessions may be shared
 //! ([`crate::settings::Settings::share_sessions`]), this Mac and the remote
 //! hosts whose sessions join the window (connection, who acts there, rename /
-//! trust / retry / disconnect), saved hosts not connected now (rename /
+//! trust / retry / disconnect, and Update for one running an older Tern:
+//! [`crate::view::hosts::update`]), saved hosts not connected now (rename /
 //! connect), the host keys Tern pinned (trust on first use,
 //! `daemon::remote::KnownHosts`), each forgettable, and Kick off to cloud's
 //! preferences ([`crate::settings::cloud`]).
@@ -41,6 +42,9 @@ struct Row {
 	identity: Option<String>,
 	/// This Mac.
 	local:    bool,
+	/// What its Tern service is, once attached.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	service:  Option<crate::daemon::remote::Service>,
 }
 
 /// Builds the page.
@@ -78,6 +82,8 @@ pub fn build(app: &mut Tern) {
 			state: h.state.clone(),
 			identity: h.identity.as_ref().map(ToString::to_string),
 			local: h.is_local(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			service: h.service(),
 		})
 		.collect();
 	for row in &rows {
@@ -131,8 +137,37 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 		(HostState::Connected, Some(chain)) => chain.clone(),
 		(state, _) => state.describe(),
 	};
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	let (line, upgrade) = {
+		use crate::view::hosts::update;
+		let upgrade = update::offered(app, row.id);
+		match (update::status(app, row.id), &row.service) {
+			(Some(status), _) => (update::describe(&status), upgrade),
+			(None, Some(service)) if upgrade.is_some() => (
+				format!("{line} · runs {}; this Mac runs {}", service.describe(), crate::VERSION),
+				upgrade,
+			),
+			_ => (line, upgrade),
+		}
+	};
+	let ui = &mut app.ui;
 	ui.set_text(r.sub, &line);
 	ui.set_attr(r.sub, "title", line);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if let Some(upgrade) = upgrade {
+		let id = row.id;
+		let title = match upgrade.command() {
+			None => format!(
+				"Install the newest Tern on {name}: its service starts again as it, your sessions \
+				 there carry on"
+			),
+			Some(command) => format!("Run {command} on {name}, in a new tab there"),
+		};
+		ui!(ui, r.acts =>
+			<button class="btn sm" title={title}
+				on:click={move |app: &mut Tern, _| crate::view::hosts::update::start(app, id)}><i:download/>"Update"</button>
+		);
+	}
 	// A browser tab has no remote hosts: its one host is the page's.
 	#[cfg(not(target_arch = "wasm32"))]
 	if !local {

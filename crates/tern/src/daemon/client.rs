@@ -632,6 +632,9 @@ pub(super) struct Shared {
 	/// What the window last told the daemon's screens ([`Client::surfaces`]):
 	/// the screens this connection hands out follow it.
 	surfaces:     Mutex<stencil_term::SurfaceEnv>,
+	/// What the remote host's Tern service said it is at the link's last
+	/// login ([`Client::service`]); unset over a local socket.
+	service:      Mutex<Option<crate::daemon::remote::Service>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -687,7 +690,15 @@ impl Shared {
 			files: Mutex::new(None),
 			stalled: AtomicBool::new(false),
 			surfaces: Mutex::new(stencil_term::SurfaceEnv::default()),
+			service: Mutex::new(None),
 		}
+	}
+
+	/// Notes what the remote host's service said it is at a login (each
+	/// reconnect may reach another build).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn serviced(&self, service: crate::daemon::remote::Service) {
+		*self.service.lock() = Some(service);
 	}
 
 	/// Notes the connection id and the daemon's protocol level a welcome
@@ -1955,6 +1966,14 @@ impl Client {
 	/// Takes what arrived for the UI thread.
 	pub fn updates(&self) -> Vec<Update> {
 		std::mem::take(&mut *self.shared.updates.lock())
+	}
+
+	/// What the remote host's Tern service said it is when the link last
+	/// logged in (a service too old to say reads as
+	/// [`Service::default`](crate::daemon::remote::Service)); `None` for a
+	/// daemon on this machine.
+	pub fn service(&self) -> Option<crate::daemon::remote::Service> {
+		self.shared.service.lock().clone()
 	}
 
 	/// The smoothed round-trip time to a daemon on another machine (for

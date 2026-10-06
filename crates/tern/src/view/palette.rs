@@ -576,15 +576,16 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 	out
 }
 
-/// Every host for the Hosts scope's pick (remote ones only to disconnect),
-/// the current one checked; switching also offers Add remote host….
+/// Every host for the Hosts scope's pick (remote ones only to disconnect,
+/// those running an older Tern to update), the current one checked;
+/// switching also offers Add remote host….
 fn host_items(app: &Tern) -> Vec<Item> {
 	let pick = app.hosts.pick;
 	let s = &app.session;
 	let mut out: Vec<Item> = s
 		.hosts()
 		.iter()
-		.filter(|h| pick != super::hosts::Pick::Disconnect || !h.is_local())
+		.filter(|h| pick.lists(app, h))
 		.map(|h| Item {
 			action: Action::Host(h.id),
 			group:  pick.group().into(),
@@ -596,7 +597,12 @@ fn host_items(app: &Tern) -> Vec<Item> {
 				Icon::Server
 			},
 			label:  h.name.clone(),
-			sub:    super::hosts::describe(app, h),
+			sub:    match (pick, h.service()) {
+				(super::hosts::Pick::Update, Some(service)) => {
+					format!("Runs {}; this Tern is {}", service.describe(), crate::VERSION)
+				},
+				_ => super::hosts::describe(app, h),
+			},
 			keys:   Vec::new(),
 			danger: pick == super::hosts::Pick::Disconnect,
 		})

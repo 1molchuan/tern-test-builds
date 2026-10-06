@@ -29,6 +29,7 @@ use std::io;
 use prost::Message as _;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
+use super::service::Service;
 use crate::{
 	daemon::{
 		identity::{Hop, Identity},
@@ -40,11 +41,12 @@ use crate::{
 	},
 };
 
-/// The handshake's version (1: JSON messages; 2: protobuf messages).
+/// The handshake's version (1: JSON messages; 2: protobuf messages; 3:
+/// the service says what it is, and updates over the link).
 ///
 /// Bumped when a message, a field or a value is added, never a gate: the
 /// server serves a client of any version, skipping what it does not know.
-pub(super) const VERSION: u32 = 2;
+pub(super) const VERSION: u32 = 3;
 /// The largest frame accepted before authentication completes.
 pub(super) const MAX_AUTH_FRAME: usize = 64 << 10;
 /// [`ServerMsg::Denied`]'s reason for every refused authentication,
@@ -70,12 +72,40 @@ pub(super) enum ClientMsg {
 		keys:      Vec<String>,
 		/// The chain the client already carries (claimed).
 		prior:     Vec<Hop>,
+		/// This connection updates the service ([`ClientMsg::Update`]
+		/// follows the acceptance) rather than reaching a session.
+		update:    bool,
 	},
 	/// The signature the challenge asked for.
 	Proof {
 		/// An SSHSIG in PEM.
 		signature: String,
 	},
+	/// Install this build and restart (on a connection whose hello said
+	/// `update`, once accepted).
+	Update(Build),
+}
+
+/// A build on the build service, as the client resolved it for the
+/// service's target ([`Service::target`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Build {
+	/// The build id (`YYYYMMDD-HHMMSS-<sha7>`).
+	pub id:         String,
+	/// The workspace version it carries.
+	pub version:    String,
+	/// The commit it was built from.
+	pub commit:     String,
+	/// When CI made it (RFC 3339).
+	pub created_at: String,
+	/// The archive's file name.
+	pub name:       String,
+	/// Its size in bytes.
+	pub size:       u64,
+	/// Its SHA-256, lowercase hex.
+	pub sha256:     String,
+	/// A short-lived link to it.
+	pub download:   String,
 }
 
 /// What the server answers before the client is authenticated.
@@ -91,16 +121,31 @@ pub(super) enum ServerMsg {
 		/// none).
 		user:  String,
 	},
-	/// Authenticated: the daemon protocol starts.
+	/// Authenticated: the daemon protocol starts (or, on a connection
+	/// whose hello said `update`, the update).
 	Accepted {
 		/// The chain, as the daemon records it.
 		identity: Identity,
+		/// What the service is; `None` from a build before updates over the
+		/// link.
+		service:  Option<Service>,
 	},
 	/// Not authenticated; the connection closes.
 	Denied {
 		/// A reason safe to tell an unauthenticated peer.
 		reason: String,
 	},
+	/// An update under way: bytes of the build downloaded so far.
+	UpdateProgress {
+		/// Downloaded.
+		downloaded: u64,
+		/// The build's size.
+		size:       u64,
+	},
+	/// The update's end: `Ok(true)` installed (the service restarts as the
+	/// new build once this went out), `Ok(false)` it runs that build
+	/// already, `Err` why it installed nothing.
+	Updated(Result<bool, String>),
 }
 
 /// A handshake message: either enum, as the bytes of its frame.
@@ -124,17 +169,21 @@ impl Msg for ServerMsg {
 impl From<&ClientMsg> for pb::ClientMsg {
 	fn from(msg: &ClientMsg) -> Self {
 		let kind = match msg {
-			ClientMsg::Hello { version, user, tailscale, keys, prior } => {
+			ClientMsg::Hello { version, user, tailscale, keys, prior, update } => {
 				client_msg::Kind::Hello(client_msg::Hello {
 					version:   *version,
 					user:      user.clone(),
 					tailscale: *tailscale,
 					keys:      keys.clone(),
 					prior:     prior.iter().map(pbd::Hop::from).collect(),
+					update:    *update,
 				})
 			},
 			ClientMsg::Proof { signature } => {
 				client_msg::Kind::Proof(client_msg::Proof { signature: signature.clone() })
+			},
+			ClientMsg::Update(build) => {
+				client_msg::Kind::Update(client_msg::Update { build: Some(build.into()) })
 			},
 		};
 		Self { kind: Some(kind) }
@@ -156,8 +205,10 @@ impl TryFrom<pb::ClientMsg> for ClientMsg {
 					.into_iter()
 					.map(Hop::try_from)
 					.collect::<Result<_, _>>()?,
+				update:    m.update,
 			},
 			client_msg::Kind::Proof(m) => Self::Proof { signature: m.signature },
+			client_msg::Kind::Update(m) => Self::Update(m.build.ok_or(DecodeError::Malformed)?.into()),
 		})
 	}
 }
@@ -172,12 +223,25 @@ impl From<&ServerMsg> for pb::ServerMsg {
 					user:  user.clone(),
 				})
 			},
-			ServerMsg::Accepted { identity } => {
-				server_msg::Kind::Accepted(server_msg::Accepted { identity: Some(identity.into()) })
+			ServerMsg::Accepted { identity, service } => {
+				server_msg::Kind::Accepted(server_msg::Accepted {
+					identity: Some(identity.into()),
+					service:  service.as_ref().map(pb::Service::from),
+				})
 			},
 			ServerMsg::Denied { reason } => {
 				server_msg::Kind::Denied(server_msg::Denied { reason: reason.clone() })
 			},
+			ServerMsg::UpdateProgress { downloaded, size } => {
+				server_msg::Kind::UpdateProgress(server_msg::UpdateProgress {
+					downloaded: *downloaded,
+					size:       *size,
+				})
+			},
+			ServerMsg::Updated(outcome) => server_msg::Kind::Updated(match outcome {
+				Ok(installed) => server_msg::Updated { error: String::new(), current: !installed },
+				Err(error) => server_msg::Updated { error: error.clone(), current: false },
+			}),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -194,11 +258,105 @@ impl TryFrom<pb::ServerMsg> for ServerMsg {
 				key:   m.key,
 				user:  m.user,
 			},
-			server_msg::Kind::Accepted(m) => {
-				Self::Accepted { identity: m.identity.ok_or(DecodeError::Malformed)?.try_into()? }
+			server_msg::Kind::Accepted(m) => Self::Accepted {
+				identity: m.identity.ok_or(DecodeError::Malformed)?.try_into()?,
+				service:  m.service.map(Service::from),
 			},
 			server_msg::Kind::Denied(m) => Self::Denied { reason: m.reason },
+			server_msg::Kind::UpdateProgress(m) => {
+				Self::UpdateProgress { downloaded: m.downloaded, size: m.size }
+			},
+			server_msg::Kind::Updated(m) if m.error.is_empty() => Self::Updated(Ok(!m.current)),
+			server_msg::Kind::Updated(m) => Self::Updated(Err(m.error)),
 		})
+	}
+}
+
+impl From<&Build> for pb::Build {
+	fn from(b: &Build) -> Self {
+		Self {
+			id:         b.id.clone(),
+			version:    b.version.clone(),
+			commit:     b.commit.clone(),
+			created_at: b.created_at.clone(),
+			name:       b.name.clone(),
+			size:       b.size,
+			sha256:     b.sha256.clone(),
+			download:   b.download.clone(),
+		}
+	}
+}
+
+impl From<pb::Build> for Build {
+	fn from(b: pb::Build) -> Self {
+		Self {
+			id:         b.id,
+			version:    b.version,
+			commit:     b.commit,
+			created_at: b.created_at,
+			name:       b.name,
+			size:       b.size,
+			sha256:     b.sha256,
+			download:   b.download,
+		}
+	}
+}
+
+impl From<&Service> for pb::Service {
+	fn from(s: &Service) -> Self {
+		Self {
+			version: s.version.clone(),
+			commit:  s.commit.clone(),
+			target:  s.target.clone(),
+			system:  s.system,
+			updates: s.updates,
+		}
+	}
+}
+
+impl From<pb::Service> for Service {
+	fn from(s: pb::Service) -> Self {
+		Self {
+			version: s.version,
+			commit:  s.commit,
+			target:  s.target,
+			system:  s.system,
+			updates: s.updates,
+		}
+	}
+}
+
+#[cfg(not(target_os = "ios"))]
+impl From<&crate::update::Offer> for Build {
+	fn from(offer: &crate::update::Offer) -> Self {
+		Self {
+			id:         offer.release.id.clone(),
+			version:    offer.release.version.clone(),
+			commit:     offer.release.commit.clone(),
+			created_at: offer.release.created_at.clone(),
+			name:       offer.name.clone(),
+			size:       offer.size,
+			sha256:     offer.sha256.clone(),
+			download:   offer.download.clone(),
+		}
+	}
+}
+
+#[cfg(not(target_os = "ios"))]
+impl From<Build> for crate::update::Offer {
+	fn from(b: Build) -> Self {
+		Self {
+			release:  crate::update::Release {
+				id:         b.id,
+				version:    b.version,
+				commit:     b.commit,
+				created_at: b.created_at,
+			},
+			name:     b.name,
+			size:     b.size,
+			sha256:   b.sha256,
+			download: b.download,
+		}
 	}
 }
 
@@ -298,8 +456,10 @@ mod tests {
 				tailscale: true,
 				keys:      vec![String::from("ssh-ed25519 AAAA me")],
 				prior:     vec![Hop::new("me", Method::Local, "", "laptop", "me")],
+				update:    true,
 			},
 			ClientMsg::Proof { signature: String::from("-----BEGIN SSH SIGNATURE-----") },
+			ClientMsg::Update(build()),
 		];
 		for message in messages {
 			let mut buf = Vec::new();
@@ -309,8 +469,13 @@ mod tests {
 		}
 		let answers = [
 			ServerMsg::Challenge { nonce: [7; 32], key: 1, user: String::from("me") },
-			ServerMsg::Accepted { identity: Identity::local() },
+			ServerMsg::Accepted { identity: Identity::local(), service: None },
+			ServerMsg::Accepted { identity: Identity::local(), service: Some(service()) },
 			ServerMsg::Denied { reason: String::from("no") },
+			ServerMsg::UpdateProgress { downloaded: 1 << 20, size: 40 << 20 },
+			ServerMsg::Updated(Ok(true)),
+			ServerMsg::Updated(Ok(false)),
+			ServerMsg::Updated(Err(String::from("The downloaded update doesn't match its checksum."))),
 		];
 		for answer in answers {
 			let mut buf = Vec::new();
@@ -323,6 +488,77 @@ mod tests {
 			.await
 			.expect("write");
 		assert!(read_server(&mut huge.as_slice()).await.is_err(), "pre-auth frames are capped");
+	}
+
+	/// A build as the client resolves it.
+	fn build() -> Build {
+		Build {
+			id:         String::from("20261006-103200-abcdef0"),
+			version:    String::from("0.5.2"),
+			commit:     String::from("abcdef0123456789"),
+			created_at: String::from("2026-10-06T10:32:00Z"),
+			name:       String::from("Tern-0.5.2-linux-x86_64.tar.gz"),
+			size:       40 << 20,
+			sha256:     "a".repeat(64),
+			download:   String::from("https://r2.example/tern.tar.gz?sig=x"),
+		}
+	}
+
+	/// A user's own service on Linux that takes updates over the link.
+	fn service() -> Service {
+		Service {
+			version: String::from("0.5.1"),
+			commit:  String::from("0123456789abcdef"),
+			target:  String::from("linux-x86_64"),
+			system:  false,
+			updates: true,
+		}
+	}
+
+	/// What builds from before updates over the link send reads as no
+	/// update asked for and no service said; an update without its build is
+	/// refused.
+	#[tokio::test(flavor = "current_thread")]
+	async fn older_peers_ask_for_no_update_and_say_no_service() {
+		// An older client's hello: no `update` field.
+		let old_hello = pb::ClientMsg {
+			kind: Some(client_msg::Kind::Hello(client_msg::Hello {
+				version: 2,
+				..client_msg::Hello::default()
+			})),
+		};
+		let mut buf = Vec::new();
+		write_frame(&mut buf, &old_hello.encode_to_vec())
+			.await
+			.expect("write");
+		let ClientMsg::Hello { update, .. } = read_client(&mut buf.as_slice()).await.expect("read")
+		else {
+			panic!("not a hello");
+		};
+		assert!(!update, "an older client never asks for an update");
+		// An older service's acceptance: no service.
+		let old_accepted = pb::ServerMsg {
+			kind: Some(server_msg::Kind::Accepted(server_msg::Accepted {
+				identity: Some((&Identity::local()).into()),
+				service:  None,
+			})),
+		};
+		let mut buf = Vec::new();
+		write_frame(&mut buf, &old_accepted.encode_to_vec())
+			.await
+			.expect("write");
+		assert_eq!(read_server(&mut buf.as_slice()).await.expect("read"), ServerMsg::Accepted {
+			identity: Identity::local(),
+			service:  None,
+		});
+		// An update without its build is malformed.
+		let empty =
+			pb::ClientMsg { kind: Some(client_msg::Kind::Update(client_msg::Update { build: None })) };
+		let mut buf = Vec::new();
+		write_frame(&mut buf, &empty.encode_to_vec())
+			.await
+			.expect("write");
+		assert!(read_client(&mut buf.as_slice()).await.is_err());
 	}
 
 	#[tokio::test(flavor = "current_thread")]
@@ -354,7 +590,10 @@ mod tests {
 		assert!(read_server(&mut short.as_slice()).await.is_err());
 		let nobody = framed(
 			&pb::ServerMsg {
-				kind: Some(server_msg::Kind::Accepted(server_msg::Accepted { identity: None })),
+				kind: Some(server_msg::Kind::Accepted(server_msg::Accepted {
+					identity: None,
+					service:  None,
+				})),
 			}
 			.encode_to_vec(),
 		);

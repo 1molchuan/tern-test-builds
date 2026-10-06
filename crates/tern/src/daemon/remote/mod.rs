@@ -33,6 +33,14 @@
 //! the user's home, start the user service (unless the system's runs), let
 //! this device's key in and pin the host key `ssh` brought back.
 //!
+//! Every login hears what the host's service is ([`Service`]: its version and
+//! build target). A window offers to update a host running an older Tern
+//! ([`Service::upgrade`]): a user's own service updates over the link
+//! ([`HostUpdate`], `tern remote update HOST`: this machine resolves the
+//! newest build of the host's target, the service installs it and starts
+//! again as it); the system service and services from before updates over
+//! the link take `tern remote update` on the host.
+//!
 //! When a connection fails, `tern remote doctor [user@]HOST` on the client
 //! and `tern remote doctor --host` on the host ([`doctor`]) test each layer
 //! below on its own and say which one fails and how to fix it.
@@ -216,8 +224,10 @@
 //!   once a flood from many networks spends it, refuses everyone (legitimate
 //!   users too) until its window passes.
 
+mod service;
 mod spec;
 
+pub use service::{Service, Upgrade};
 pub use spec::{
 	DEFAULT_PORT, HostSpec, ParseError, SavedHost, add_host, hosts, remove_host, rename_host,
 	saved_name,
@@ -272,6 +282,9 @@ mod tailscale;
 mod tls;
 #[cfg(all(unix, not(target_os = "ios")))]
 mod update;
+// Updating a host resolves its build with this machine's Stencil sign-in.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod upgrade;
 #[cfg(all(unix, not(target_os = "ios")))]
 mod utmp;
 
@@ -294,6 +307,8 @@ pub use overlay::{hint as iroh_hint, use_infra as iroh_use_infra};
 pub use setup::{Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub use ssh_config::ssh_hosts;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub use upgrade::{HostUpdate, UpdateEvent};
 
 /// `tern remote SUBCOMMAND …`: the network service and its tools (on iOS
 /// and Windows only the tools).
@@ -309,10 +324,16 @@ pub fn main() -> ExitCode {
 	// service's side (`doctor --host`, perhaps under sudo) has no business
 	// there.
 	#[cfg(not(target_os = "ios"))]
-	if command == "setup" || (command == "doctor" && rest.first().is_none_or(|a| a != "--host")) {
+	if command == "setup"
+		|| (command == "update" && !rest.is_empty())
+		|| (command == "doctor" && rest.first().is_none_or(|a| a != "--host"))
+	{
 		use_window_secrets();
 	}
 	match command {
+		// From a client to a host; without one, this machine's own service.
+		#[cfg(not(target_os = "ios"))]
+		"update" if !rest.is_empty() => upgrade::main(rest),
 		#[cfg(all(unix, not(target_os = "ios")))]
 		"serve" => serve::main(rest),
 		#[cfg(all(unix, not(target_os = "ios")))]
@@ -348,8 +369,8 @@ pub fn main() -> ExitCode {
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
 				 FILE] [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
 				 tern remote host-key [--state-dir DIR]\n       tern remote install [--user] \
-				 [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote update\n       \
-				 tern remote trust HOST FINGERPRINT\n       tern remote setup \
+				 [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote update \
+				 [HOST]\n       tern remote trust HOST FINGERPRINT\n       tern remote setup \
 				 [user@]HOST[:SSH-PORT]\n       tern remote doctor [user@]HOST | --host [--mode \
 				 system|user] [--state-dir DIR] [--access FILE] [--authorized-keys FILE] [--port \
 				 PORT] [--key SHA256:…] [--user NAME]\n       tern remote hosts | discover"
