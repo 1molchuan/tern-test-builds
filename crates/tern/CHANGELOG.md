@@ -37,6 +37,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Smoother mouse-wheel scrolling** that feels the same in terminals, omp chats, files, settings and lists; Smooth scrolling and Reduce Motion apply everywhere, and trackpads stay direct
 - **Tab completion works like zsh's menu**: Tab puts the selected candidate in the line and Tab again moves to the next; Esc puts the line back
 - Mission Control and tab peek reopen faster, use less power, and retain higher-resolution thumbnails for sharper text
+- Switching tabs answers at once: the tab's highlight sets off right away, and when showing the tab takes a moment it pauses on its way instead of the window freezing first
 - omp: images in replies and tool output are at most 20 lines tall; click one to see it large
 - ⌘K offers Open in the default browser for addresses, and a git remote's Open on the web follows Settings › General › Links
 - Snap text to pixels moved to Settings › Appearance, beside the font settings
@@ -59,8 +60,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - `git log` shows each commit's full message in git's colors, and `git -p` / `--paginate` use your pager again
 - Git blocks: staging lines no longer shows a sparse checkout's skipped files as deleted, discarding lines works with `core.autocrlf` (the Git for Windows default), both are faster in large repositories, and checkouts in folders ending in `.git` open
 - JSON trees in command output (`jq`, `curl`, `cat` of a `.json` file) open and close when you click their arrows or press Enter
-- omp: scrolling back through tool previews no longer jumps, and returning from a subagent shows the main transcript at its end
 - omp: a turn already under way when Tern restarts or reconnects keeps its tab's working dot, and marks the tab finished when it ends
+- omp: scrolling back through tool previews no longer jumps, and returning from a subagent shows the main transcript at its end
 - omp: buttons in an unfocused pane work on the first click, and selecting text in an open tool block no longer folds it
 - omp: code blocks holding an indented ``` fence stay whole, Edit diffs wrap long lines instead of scrolling sideways, and /model shows full model names
 - omp: text no longer disappears when a Mission Control card zooms into its tab
