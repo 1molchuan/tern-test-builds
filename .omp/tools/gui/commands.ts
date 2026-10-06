@@ -433,9 +433,13 @@ export function commands(z: Zod): Command[] {
       def({
          name: 'commit',
          tier: 'write',
-         description: 'IME-committed text.',
-         params: params({ text: z.string() }),
-         line: p => `commit ${quote(p.text)}`,
+         description:
+            'IME-committed text. With `key`, the IME commits as that key goes down and passes the key on (macOS Hangul input methods on Enter, Tab, Escape, arrows).',
+         params: params({
+            text: z.string(),
+            key: z.string().optional().describe('Combo the IME commits on and passes on, e.g. `Enter`'),
+         }),
+         line: p => words('commit', quote(p.text), p.key !== undefined && quote(p.key)),
       }),
 
       // Window, appearance, time.

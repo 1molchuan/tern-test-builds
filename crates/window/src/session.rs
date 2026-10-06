@@ -620,7 +620,7 @@ impl<A: App> Session<A> {
 			},
 			Op::Key(combo) => {
 				let (key, mods) = synth::combo(combo)?;
-				self.press(key, mods, None);
+				self.press(key, mods, None, None);
 				self.frame();
 			},
 			Op::KeyDown(combo) | Op::KeyUp(combo) => {
@@ -630,7 +630,7 @@ impl<A: App> Session<A> {
 			Op::Type(text) => {
 				for ch in text.chars() {
 					let (key, mods) = synth::typed_key(ch);
-					self.press(key, mods, Some(ch));
+					self.press(key, mods, Some(ch), None);
 				}
 				self.frame();
 			},
@@ -642,8 +642,13 @@ impl<A: App> Session<A> {
 				});
 				self.frame();
 			},
-			Op::Commit(text) => {
+			Op::Commit { text, key: None } => {
 				self.platform(platform::Event::Text(text.clone()));
+				self.frame();
+			},
+			Op::Commit { text, key: Some(combo) } => {
+				let (key, mods) = synth::combo(combo)?;
+				self.press(key, mods, None, Some(text));
 				self.frame();
 			},
 			Op::WindowFocus(on) => {
@@ -1296,10 +1301,17 @@ impl<A: App> Session<A> {
 	}
 
 	/// One key press: key down, then (when the app did not consume it and a
-	/// text field is focused) the text or editing command macOS's key
-	/// bindings would deliver, then key up. `typed` is the character for
-	/// `type`, which takes the harness's per-key delay.
-	fn press(&mut self, key: platform::Key, mods: platform::Modifiers, typed: Option<char>) {
+	/// text field is focused) the IME's `commit`, if it commits on the key,
+	/// and the text or editing command macOS's key bindings would deliver,
+	/// then key up. `typed` is the character for `type`, which takes the
+	/// harness's per-key delay.
+	fn press(
+		&mut self,
+		key: platform::Key,
+		mods: platform::Modifiers,
+		typed: Option<char>,
+		commit: Option<&str>,
+	) {
 		let (ui_key, ui_mods) = (crate::key(key), crate::modifiers(mods));
 		let (code, unshifted) = platform::us_physical(key);
 		let physical = stencil_ui::Physical { code, unshifted };
@@ -1307,6 +1319,9 @@ impl<A: App> Session<A> {
 			InputEvent::KeyDown { key: ui_key.clone(), mods: ui_mods, repeat: false, physical };
 		let handled = self.input(down);
 		if !handled && self.target().doc().input.caret.is_some() {
+			if let Some(text) = commit {
+				self.input(InputEvent::Text(text.to_owned()));
+			}
 			match synth::edit_command(key, mods) {
 				Some(platform::EditCommand::Paste) => {
 					if let Some(text) = self.clipboard.clone() {

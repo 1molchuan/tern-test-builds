@@ -730,7 +730,7 @@ impl<D: crate::Doc> DocWindow<D> {
 			},
 			Op::Key(combo) => match synth::combo(combo) {
 				Ok((key, mods)) => {
-					self.press(host, key, mods, None);
+					self.press(host, key, mods, None, None);
 					done(Ok(Some(json!({ "focused": dump::focused_json(self.doc.ui()) }))))
 				},
 				Err(message) => done(Err(message)),
@@ -747,7 +747,7 @@ impl<D: crate::Doc> DocWindow<D> {
 			Op::Type(text) => {
 				for ch in text.chars() {
 					let (key, mods) = synth::typed_key(ch);
-					self.press(host, key, mods, Some(ch));
+					self.press(host, key, mods, Some(ch), None);
 				}
 				let delay = TYPE_DELAY_MS * text.chars().count() as f64;
 				(
@@ -760,9 +760,16 @@ impl<D: crate::Doc> DocWindow<D> {
 				self.inject(host, Event::Preedit { text: text.clone(), cursor: Some((end, end)) });
 				done(Ok(None))
 			},
-			Op::Commit(text) => {
+			Op::Commit { text, key: None } => {
 				self.inject(host, Event::Text(text.clone()));
 				done(Ok(None))
+			},
+			Op::Commit { text, key: Some(combo) } => match synth::combo(combo) {
+				Ok((key, mods)) => {
+					self.press(host, key, mods, None, Some(text));
+					done(Ok(None))
+				},
+				Err(message) => done(Err(message)),
 			},
 			Op::WindowFocus(on) => {
 				self.inject(host, Event::WindowFocus(*on));
@@ -1002,14 +1009,16 @@ impl<D: crate::Doc> DocWindow<D> {
 	}
 
 	/// One key press as AppKit delivers it: key down; unconsumed, a focused
-	/// field gets the key binding's command or the typed text (and ⌘ menu
-	/// equivalents reach the Edit menu's actions without one); key up.
+	/// field gets the IME's `commit`, if it commits on the key, then the key
+	/// binding's command or the typed text (and ⌘ menu equivalents reach the
+	/// Edit menu's actions without one); key up.
 	fn press(
 		&mut self,
 		host: &mut Host,
 		key: platform::Key,
 		mods: platform::Modifiers,
 		typed: Option<char>,
+		commit: Option<&str>,
 	) {
 		let chars = typed
 			.map(String::from)
@@ -1033,6 +1042,12 @@ impl<D: crate::Doc> DocWindow<D> {
 						| EditCommand::Redo
 				)
 			);
+		if !handled
+			&& field
+			&& let Some(text) = commit
+		{
+			self.inject(host, Event::Text(text.to_owned()));
+		}
 		if !handled && (field || menu) {
 			match command {
 				Some(command) => {

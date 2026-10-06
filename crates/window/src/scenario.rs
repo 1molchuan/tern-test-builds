@@ -16,8 +16,9 @@
 //!   the headless renderer (the harness always captures at 2x).
 //! - Low-level input the live window's control channel needs to replay
 //!   trackpad, keyboard and IME input: `dblclick`, `wheel` options (modifiers,
-//!   trackpad phases, `lines`), `keydown` / `keyup`, `preedit` / `commit` and
-//!   `window-focus`.
+//!   trackpad phases, `lines`), `keydown` / `keyup`, `preedit` / `commit` (and
+//!   `commit "<text>" <combo>`, an IME ending its composition on a key it
+//!   passes on) and `window-focus`.
 //! - Gestures, as the platform hosts deliver them (steps one 120 Hz frame
 //!   apart):
 //!   - `pinch X Y SCALE [steps N]` / `rotate X Y DEGREES [steps N]`: a phased
@@ -383,8 +384,16 @@ pub enum Op {
 	Type(String),
 	/// `preedit "<text>"`: IME composition text (empty ends it).
 	Preedit(String),
-	/// `commit "<text>"`: IME-committed text.
-	Commit(String),
+	/// `commit "<text>" [<combo>]`: IME-committed text; with a key, the IME
+	/// commits as that key goes down and passes the key on, as macOS Hangul
+	/// input methods do with Enter, Tab, Escape and the arrows (`keyDown:`,
+	/// `insertText:`, then the key binding's `doCommandBySelector:`).
+	Commit {
+		/// The committed text.
+		text: String,
+		/// The key the IME commits on and passes on.
+		key:  Option<String>,
+	},
 	/// `window-focus on|off`: the window becomes / stops being key.
 	WindowFocus(bool),
 	/// `appearance light|dark`: the system appearance (`true`: dark).
@@ -513,7 +522,7 @@ impl Op {
 			Self::KeyUp(_) => "keyup",
 			Self::Type(_) => "type",
 			Self::Preedit(_) => "preedit",
-			Self::Commit(_) => "commit",
+			Self::Commit { .. } => "commit",
 			Self::WindowFocus(_) => "window-focus",
 			Self::Appearance(_) => "appearance",
 			Self::ReduceMotion(_) => "reduce-motion",
@@ -567,7 +576,7 @@ impl Op {
 				| Self::KeyUp(_)
 				| Self::Type(_)
 				| Self::Preedit(_)
-				| Self::Commit(_)
+				| Self::Commit { .. }
 				| Self::A11y { .. }
 				| Self::Drop { .. }
 				| Self::DragEnd(_)
@@ -664,7 +673,16 @@ impl Op {
 			"keyup" => Self::KeyUp(a.text()?),
 			"type" => Self::Type(a.text()?),
 			"preedit" => Self::Preedit(a.text()?),
-			"commit" => Self::Commit(a.text()?),
+			"commit" => match a.args {
+				[text] => Self::Commit { text: text.text.clone(), key: None },
+				[text, key] => Self::Commit { text: text.text.clone(), key: Some(key.text.clone()) },
+				_ => {
+					return Err(format!(
+						"commit: expected \"<text>\" [<combo>], got {} argument(s)",
+						a.len()
+					));
+				},
+			},
 			"window-focus" => Self::WindowFocus(a.on_off()?),
 			"appearance" => match a.text()?.as_str() {
 				"light" => Self::Appearance(false),
@@ -891,9 +909,14 @@ impl fmt::Display for Op {
 				TouchAction::Cancel => write!(f, " cancel {id}"),
 			},
 			Self::Key(combo) | Self::KeyDown(combo) | Self::KeyUp(combo) => write!(f, " {combo}"),
-			Self::Type(text) | Self::Preedit(text) | Self::Commit(text) => {
+			Self::Type(text) | Self::Preedit(text) | Self::Commit { text, key: None } => {
 				f.write_str(" ")?;
 				quoted(f, text)
+			},
+			Self::Commit { text, key: Some(key) } => {
+				f.write_str(" ")?;
+				quoted(f, text)?;
+				write!(f, " {key}")
 			},
 			Self::Shot(name) | Self::Target(name) => write!(f, " {name}"),
 			Self::Menu(id) => {

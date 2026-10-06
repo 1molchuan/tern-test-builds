@@ -936,6 +936,10 @@ pub struct InputState {
 	caret_alpha:        f32,
 	/// Caret cycle shared by painting and scheduling.
 	caret_animation:    CaretAnimation,
+	/// The key press an open IME composition kept from handlers
+	/// (`keys::down`), until the next input other than the IME's commit and
+	/// commands: handed to them if the IME passes it back as a command.
+	ime_key:            Option<KeyPress>,
 	/// The host's timestamp of the input being handled (document time ms),
 	/// until [`Ui::handle_input`] returns.
 	time:               Option<f64>,
@@ -1398,6 +1402,11 @@ fn handle<A: 'static>(
 		| InputEvent::DragEnter { .. } => tooltip::dismiss(ui_of(app)),
 		InputEvent::PointerLeave => tooltip::clear(ui_of(app)),
 		_ => {},
+	}
+	// A key the IME kept waits through the IME's answer to it (preedit,
+	// commit, the key passed back as a command), nothing else.
+	if !matches!(event, InputEvent::Preedit { .. } | InputEvent::Text(_) | InputEvent::Command(_)) {
+		ui_of(app).input.ime_key = None;
 	}
 	let handled = match event {
 		InputEvent::PointerMove { x, y, pointer, mods } => {

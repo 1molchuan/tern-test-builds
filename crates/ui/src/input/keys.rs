@@ -29,6 +29,12 @@ fn activate<A: 'static>(app: &mut A, ui_of: UiOf<A>, button: NodeId) {
 	dispatch(app, ui_of, &mut Event::new(EventKind::Click, button));
 }
 
+/// Whether the focused edit context's or field's IME composition is open.
+fn composing(doc: &Document) -> bool {
+	focus::edit_context(doc).is_some_and(|node| edit::composing(doc, node))
+		|| focus::focused_field(doc).is_some_and(|node| doc.node(node).input.preedit.is_some())
+}
+
 /// Key pressed. Consumed when a handler prevented it or a default action ran;
 /// with a text field or an edit context focused, handlers that do not
 /// prevent leave the key to the host's text input (so typing still reaches
@@ -36,7 +42,7 @@ fn activate<A: 'static>(app: &mut A, ui_of: UiOf<A>, button: NodeId) {
 /// it to the page and the menu bar (⌘C copies the page's selection), and no
 /// default action runs. While the focused field's or edit context's IME
 /// composition is open, keys without ⌘ or ⌃ belong to the IME and are not
-/// dispatched.
+/// dispatched: the IME may still pass the key back ([`command`]).
 pub(super) fn down<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
@@ -46,14 +52,21 @@ pub(super) fn down<A: 'static>(
 ) -> bool {
 	let doc: &mut Document = ui_of(app);
 	focus::key_pressed(doc, mods.ctrl, mods.alt, mods.meta);
-	let editing = focus::edit_context(doc);
-	let composing = editing.is_some_and(|node| edit::composing(doc, node))
-		|| focus::focused_field(doc).is_some_and(|node| doc.node(node).input.preedit.is_some());
-	if composing && !mods.meta && !mods.ctrl {
+	let press = KeyPress { key, mods, physical };
+	if composing(doc) && !mods.meta && !mods.ctrl {
+		doc.input.ime_key = Some(press);
 		return false;
 	}
-	let mut event = key_event(doc, EventKind::KeyDown, &key, mods);
-	event.physical = physical;
+	pressed(app, ui_of, press)
+}
+
+/// Dispatches key press `press` and runs its default action ([`down`]).
+fn pressed<A: 'static>(app: &mut A, ui_of: UiOf<A>, press: KeyPress) -> bool {
+	let mods = press.mods;
+	let doc: &mut Document = ui_of(app);
+	let editing = focus::edit_context(doc);
+	let mut event = key_event(doc, EventKind::KeyDown, &press.key, mods);
+	event.physical = press.physical;
 	let ran = dispatch(app, ui_of, &mut event);
 	if event.is_prevented() {
 		return true;
@@ -72,7 +85,7 @@ pub(super) fn down<A: 'static>(
 	let button = focused_button(doc).filter(|_| plain);
 	let textarea = focused.filter(|&n| plain && doc.node(n).tag() == Some(Tag::Textarea));
 	// ⌘C copies on any layout: a non-Latin letter reads as its US key.
-	let default = match (KeyPress { key, mods, physical }).latin_key() {
+	let default = match press.latin_key() {
 		Key::Tab if plain && !tab_is_text => focus::move_focus(doc, !mods.shift),
 		Key::Enter if textarea.is_some() => {
 			textarea.is_some_and(|node| field::command(doc, node, EditCommand::InsertNewline))
@@ -164,7 +177,21 @@ pub(super) fn preedit<A: 'static>(app: &mut A, ui_of: UiOf<A>, preedit: Preedit)
 /// document selection unless its handler prevents it) or field, else Copy
 /// copies the document selection. Paste is the host's to answer with
 /// clipboard text ([`super::InputEvent::Paste`]).
+///
+/// An input method that ends its composition on a key may pass the key on
+/// as its key binding's command (macOS Hangul input methods commit on Enter,
+/// Tab, Escape or an arrow, then send `insertNewline:` …): handlers get
+/// that key press first, now that nothing composes, as if it went down now,
+/// so a terminal sends Return and a form submits. The command applies only
+/// when they leave the key.
 pub(super) fn command<A: 'static>(app: &mut A, ui_of: UiOf<A>, command: EditCommand) -> bool {
+	let doc: &mut Document = ui_of(app);
+	if let Some(press) = doc.input.ime_key.take()
+		&& !composing(doc)
+		&& pressed(app, ui_of, press)
+	{
+		return true;
+	}
 	let doc: &mut Document = ui_of(app);
 	if let Some(node) = focus::edit_context(doc) {
 		if command == EditCommand::Paste {

@@ -994,6 +994,48 @@ fn keys_go_to_the_focused_field_and_are_left_to_the_host_unless_prevented() {
 	assert!(send(&mut app, key(Key::Enter, false), None), "handlers get Enter once it ends");
 }
 
+/// A Hangul input method ends its composition on Enter, then passes the key
+/// on as `insertNewline:`: a terminal's field (it takes Enter itself, so the
+/// program gets Return) sees the key, not a line break typed into it.
+#[test]
+fn a_key_the_ime_passes_back_after_committing_reaches_handlers() {
+	let (mut app, area) = textarea_app("");
+	app.ui
+		.on(area, EventKind::KeyDown, |app: &mut App, event: &mut Event| {
+			if event.key == Some(Key::Enter) {
+				app.log.push("enter".into());
+				event.prevent();
+			}
+		});
+	let enter_up = InputEvent::KeyUp {
+		key:      Key::Enter,
+		mods:     Modifiers::default(),
+		physical: Physical::default(),
+	};
+	send(&mut app, InputEvent::Preedit { text: "녀".into(), cursor: None }, None);
+	assert!(!send(&mut app, key(Key::Enter, false), None), "the IME has it first");
+	send(&mut app, InputEvent::Preedit { text: String::new(), cursor: None }, None);
+	send(&mut app, InputEvent::Text("녀".into()), None);
+	assert!(command(&mut app, EditCommand::InsertNewline), "the handler took it");
+	assert_eq!(app.ui.input_value(area), "녀", "no line break typed");
+	assert_eq!(app.log, ["input", "enter"]);
+	send(&mut app, enter_up.clone(), None);
+
+	app.log.clear();
+	send(&mut app, InputEvent::Preedit { text: "가".into(), cursor: None }, None);
+	send(&mut app, key(Key::Enter, false), None);
+	command(&mut app, EditCommand::InsertNewline);
+	assert!(app.log.is_empty(), "a command while it still composes stays the field's");
+
+	app.log.clear();
+	send(&mut app, InputEvent::Preedit { text: "다".into(), cursor: None }, None);
+	send(&mut app, key(Key::Enter, false), None);
+	send(&mut app, InputEvent::Text("다".into()), None);
+	send(&mut app, enter_up, None);
+	command(&mut app, EditCommand::InsertNewline);
+	assert_eq!(app.log, ["input", "input"], "after its release the key is gone");
+}
+
 /// While a page has the keyboard, the app's handlers see its chords first:
 /// one they prevent stays the app's, any other goes on to the page, ⌘C too
 /// (it copies the page's selection, not one left in the document).
