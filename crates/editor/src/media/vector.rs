@@ -12,7 +12,10 @@
 use std::sync::Arc;
 
 use stencil_color::Rgba8;
-use stencil_image::{Limits, PixelRect, PremulBitmap, svg::Svg};
+use stencil_image::{
+	Limits, PixelRect, PremulBitmap,
+	svg::{Svg, system_fonts, usvg},
+};
 use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{ImageData, ImageFormat},
@@ -37,7 +40,8 @@ const SCALE_EPS: f32 = 0.005;
 /// Raster limits.
 const LIMITS: Limits = Limits { side: 16_384, pixels: SVG_RASTER_PIXELS };
 
-/// Parses SVG source on a worker.
+/// Parses SVG source on a worker, with the installed fonts so its text
+/// draws.
 pub struct Parse {
 	/// The source.
 	pub bytes: Arc<[u8]>,
@@ -48,8 +52,9 @@ impl Task for Parse {
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		let _span = tracing::debug_span!("svg_parse", bytes = self.bytes.len()).entered();
+		let options = usvg::Options { fontdb: system_fonts(), ..usvg::Options::default() };
 		out.push(
-			Svg::parse(&self.bytes)
+			Svg::parse_with(&self.bytes, &options)
 				.map(Arc::new)
 				.map_err(|err| err.to_string()),
 		);

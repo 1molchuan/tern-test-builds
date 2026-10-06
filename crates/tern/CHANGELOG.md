@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - Mission Control and tab peek no longer show omp chats and other tabs nearly empty: each thumbnail is the tab as you last saw it
+- SVG images no longer lose their text when zoomed in the lightbox or opened in a file block
 
 ## 0.5.2
 
