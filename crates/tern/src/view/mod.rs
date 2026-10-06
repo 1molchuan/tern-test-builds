@@ -556,6 +556,8 @@ impl Tern {
 		tabbar::sync(self);
 		stage::sync(self);
 		secure::sync(self);
+		// After the stage's files marked the window edited.
+		csd::sync(self);
 		// The stage fits the grids to their panes: the views naming grid
 		// sizes (the status line, the tabs' details) catch up in this same
 		// render rather than with whatever renders next.

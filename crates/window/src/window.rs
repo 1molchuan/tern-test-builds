@@ -294,8 +294,9 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// Publishes the traffic-light inset as `--tl-inset` on `:root` (0 in
-	/// full screen) for topbars that pad their leading edge by it.
-	fn sync_inset(&mut self, host: &Host) {
+	/// full screen and while the app draws its own) for topbars that pad
+	/// their leading edge by it, and asks for the frame that shows a change.
+	fn sync_inset(&mut self, host: &mut Host) {
 		if !self.integrated {
 			return;
 		}
@@ -305,6 +306,7 @@ impl<D: Doc> DocWindow<D> {
 			let ui = self.doc.ui();
 			let root = ui.root();
 			ui.style(root).var("--tl-inset", Length::from(inset));
+			host.request_frame();
 		}
 	}
 
@@ -380,6 +382,8 @@ impl<D: Doc> DocWindow<D> {
 		}
 		self.synced.push(host, input, cursor);
 		self.doc.sync(host);
+		// The document may have traded the native traffic lights for its own.
+		self.sync_inset(host);
 		if self.webviews.sync(host, self.doc.ui()) {
 			host.request_frame();
 		}

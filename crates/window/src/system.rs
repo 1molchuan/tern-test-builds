@@ -667,6 +667,13 @@ impl System {
 		self.set(|s| &mut s.edited, edited);
 	}
 
+	/// Whether the window is marked as having unsaved changes
+	/// ([`Self::set_edited`]): the dot in macOS's close button, and in the
+	/// one an app draws in its place.
+	pub const fn edited(&self) -> bool {
+		self.want.edited
+	}
+
 	/// Keeps the system (or the display too) awake; `None` lets it sleep.
 	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
 		self.set(|s| &mut s.sleep, keep);

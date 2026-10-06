@@ -235,6 +235,16 @@ pub fn build(app: &mut Tern) {
 		|s| s.system_title_bar,
 		|s, v| s.system_title_bar = v,
 	);
+	#[cfg(target_os = "macos")]
+	switch(
+		app,
+		sec,
+		"System traffic lights",
+		"macOS's own close, minimize and full screen buttons in the tab bar; off, Tern draws its \
+		 own in their place.",
+		|s| s.system_traffic_lights,
+		|s, v| s.system_traffic_lights = v,
+	);
 
 	// What a pane says about itself, the same in every layout: its
 	// directory and branch have one home — the status line while it shows,

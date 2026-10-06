@@ -28,10 +28,10 @@ use super::{
 	window,
 };
 use crate::{
-	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DragData,
-	DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point,
-	Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId, WebViewLook,
-	WindowOptions,
+	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
+	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
+	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
+	WebViewLook, WindowOptions,
 };
 
 /// `CGSConnectionID`: a connection to the window server.
@@ -255,11 +255,50 @@ impl Host {
 		self.view.is_fullscreen()
 	}
 
-	/// Width the topbar must reserve at its leading edge for the traffic
-	/// lights: the configured close-button x plus the native button group
-	/// width plus 12 pt, or 0 in full screen. Stable across resizes.
+	/// Width the topbar must reserve at its leading edge for the native
+	/// traffic lights: the configured close-button x plus the native button
+	/// group width plus 12 pt; 0 in full screen and while the app draws its
+	/// own ([`Decorations::Client`]). Stable across resizes.
 	pub fn traffic_lights_inset(&self) -> f64 {
 		self.view.traffic_lights_inset()
+	}
+
+	/// Who draws the window's controls: [`Decorations::Server`] while the
+	/// native traffic lights show (integrated chrome, or any window in full
+	/// screen, whose titlebar AppKit owns), [`Decorations::Client`] while
+	/// the app draws its own in their place
+	/// ([`Chrome::Client`](crate::Chrome::Client) as opened, or switched to
+	/// it by [`Self::request_decorations`]) and for
+	/// [`Chrome::None`](crate::Chrome::None) windows.
+	pub fn decorations(&self) -> Decorations {
+		self.view.decorations()
+	}
+
+	/// Shows the native traffic lights in the topbar
+	/// ([`Decorations::Server`]) or hides them for the app's own
+	/// ([`Decorations::Client`]), in place of what the window's chrome had
+	/// at open; full screen still shows them.
+	/// [`Chrome::None`](crate::Chrome::None) windows ignore it, as every
+	/// window does a repeat of the current request.
+	pub fn request_decorations(&mut self, decorations: Decorations) {
+		self.view.request_decorations(decorations);
+	}
+
+	/// Minimizes the window into the Dock after the current callback returns.
+	pub fn minimize(&mut self) {
+		self.view.defer(Deferred::Minimize);
+	}
+
+	/// Zooms the window to fill the screen or back (the green traffic light
+	/// ⌥-clicked) after the current callback returns.
+	pub fn toggle_maximized(&mut self) {
+		self.view.defer(Deferred::Zoom);
+	}
+
+	/// Enters or leaves full screen (the green traffic light clicked) after
+	/// the current callback returns.
+	pub fn toggle_fullscreen(&mut self) {
+		self.view.defer(Deferred::ToggleFullScreen);
 	}
 
 	/// Re-centers the traffic lights in a topbar `height` points tall (apps

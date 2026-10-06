@@ -105,7 +105,7 @@ impl Host {
 	/// (no native menu bar, not in full screen). Then it has no caption: the
 	/// app's `app-region: drag` areas move it, the app's own controls
 	/// minimize ([`Self::minimize`]), maximize
-	/// ([`Self::titlebar_double_click`], [`Self::set_maximize_rect`]) and
+	/// ([`Self::toggle_maximized`], [`Self::set_maximize_rect`]) and
 	/// close it ([`Self::close`]), and it resizes from its side and bottom
 	/// borders and a band along its top edge. Otherwise
 	/// [`Decorations::Server`]: the native caption.
@@ -128,6 +128,18 @@ impl Host {
 	/// Minimizes the window after the current callback returns.
 	pub fn minimize(&mut self) {
 		self.shared.defer(Deferred::Minimize);
+	}
+
+	/// Maximizes or restores the window (not in full screen) after the
+	/// current callback returns.
+	pub fn toggle_maximized(&mut self) {
+		self.shared.defer(Deferred::ToggleMaximized);
+	}
+
+	/// Enters or leaves full screen (F11) after the current callback
+	/// returns.
+	pub fn toggle_fullscreen(&mut self) {
+		self.shared.defer(Deferred::ToggleFullScreen);
 	}
 
 	/// Closes the window after the current callback returns, like its
@@ -181,7 +193,7 @@ impl Host {
 	/// Performs the title-bar double-click action (maximize or restore).
 	/// Runs after the callback returns.
 	pub fn titlebar_double_click(&mut self) {
-		self.shared.defer(Deferred::TitlebarDoubleClick);
+		self.shared.defer(Deferred::ToggleMaximized);
 	}
 
 	/// Focuses (`Some`, caret rect in view points) or blurs (`None`) text

@@ -385,9 +385,9 @@ impl Doc for Tern {
 		host.set_key_row(Some(key_row()));
 	}
 
-	// Before the first configure (Linux) and before the window shows
-	// (Windows): it opens with the title bar the settings pick.
-	#[cfg(any(target_os = "linux", windows))]
+	// Before the first configure (Linux) and before the window shows (macOS,
+	// Windows): it opens with the window controls the settings pick.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn attached(&mut self, host: &mut Host) {
 		super::csd::request(self, host);
 	}
@@ -466,8 +466,10 @@ impl Doc for Tern {
 				self.taps = super::keys::Taps::default();
 				super::termlinks::modifiers(self, Modifiers::default());
 				super::file::window_blurred(self);
-				// The lock badge goes with the window's focus.
+				// The lock badge goes with the window's focus, as do the
+				// traffic lights' colors.
 				super::secure::sync(self);
+				super::csd::sync(self);
 			}
 		}
 		false
@@ -594,7 +596,7 @@ impl Doc for Tern {
 		super::browser::sync(self);
 		super::automation::sync(self, host);
 		super::windows::sync(self, host);
-		#[cfg(any(target_os = "linux", windows))]
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		if super::csd::apply(self, host) {
 			return;
 		}

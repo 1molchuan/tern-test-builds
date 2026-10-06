@@ -4,7 +4,9 @@
 //!
 //! - macOS: [`run`] owns the AppKit event loop, opens the first window (by
 //!   default with the native traffic lights integrated into the app's topbar;
-//!   optionally frameless, vibrancy-backed and floating) with a
+//!   with [`Chrome::Client`] the app draws its own in their place until
+//!   `Host::request_decorations` brings the native ones back; optionally
+//!   frameless, vibrancy-backed and floating) with a
 //!   `CAMetalLayer`-backed view, and drives an [`App`] per window until the
 //!   last window closes. `Host::open_window` opens further windows, each driven
 //!   by its own [`App`] and reachable through a `Window` handle. Input is the
@@ -375,15 +377,16 @@ pub struct WindowOptions {
 }
 
 /// Who draws a window's title bar, controls and borders (`Host::decorations`,
-/// Linux and Windows).
+/// macOS, Linux and Windows).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decorations {
-	/// The system: the Wayland compositor's server-side decorations or the
-	/// X window manager's frame (Linux), or the native caption (Windows).
+	/// The system: the native traffic lights (macOS), the Wayland
+	/// compositor's server-side decorations or the X window manager's frame
+	/// (Linux), or the native caption (Windows).
 	Server,
 	/// The app: its `app-region: drag` areas move the window and it draws
-	/// its own window controls (minimize, maximize, close); the host
-	/// resizes from the edges.
+	/// its own window controls (minimize, maximize, close; on macOS in
+	/// place of the hidden traffic lights); the host resizes from the edges.
 	Client,
 }
 
@@ -397,15 +400,16 @@ pub enum Chrome {
 	/// topbar.
 	#[default]
 	Integrated,
-	/// The app's topbar is the title bar on every platform: macOS as
-	/// [`Chrome::Integrated`]; Linux and Windows show no system title bar,
-	/// and the app draws its own minimize, maximize and close controls
-	/// while `Host::decorations` is [`Decorations::Client`] (Linux asks
-	/// the compositor for client-side decorations, which sway refuses tiled
+	/// The app's topbar is the title bar on every platform, and the app
+	/// draws its own minimize, maximize and close controls while
+	/// `Host::decorations` is [`Decorations::Client`]: macOS hides the
+	/// native traffic lights (full screen shows them in AppKit's titlebar);
+	/// Linux and Windows show no system title bar (Linux asks the
+	/// compositor for client-side decorations, which sway refuses tiled
 	/// windows, or the X window manager for no frame through
-	/// `_MOTIF_WM_HINTS`). `Host::request_decorations` switches Linux and
-	/// Windows windows between this and [`Chrome::Integrated`]'s system
-	/// title bar at run time.
+	/// `_MOTIF_WM_HINTS`). `Host::request_decorations` switches windows
+	/// between this and [`Chrome::Integrated`]'s system controls at run
+	/// time.
 	Client,
 	/// No traffic lights (Electron `frame: false`): still a titled,
 	/// rounded-corner, shadowed window that can become key, whose whole

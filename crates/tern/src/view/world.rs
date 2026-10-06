@@ -32,8 +32,9 @@
 //!   "<families>"`, `font-weight <n>`, `adjust-cell-height <px>|<n>%`, `ui-font
 //!   "<families>"`, `code-font "<families>"`.
 //! - `layout rail|float|tiles|studio`.
-//! - `decorations client|server`: show or hide the window controls Tern draws
-//!   on Linux and Windows in place of a system title bar (see [`super::csd`]).
+//! - `decorations system|lights|buttons`: the system's window controls, or the
+//!   ones Tern draws in their place: macOS's traffic lights or Linux's and
+//!   Windows' title bar buttons (see [`super::csd`]).
 //! - `alert bell ["<detail>"]|done <status> "<command>" [<seconds>]|exited
 //!   <status>|waiting "<message>"`: a needs-attention entry on the focused
 //!   pane; `inbox [go|clear|close]`: open the inbox, go to its selected entry,
@@ -138,7 +139,7 @@ use stencil_window::{
 	scenario::{self, Args},
 };
 
-use super::{Tern, find, menus, palette, stage};
+use super::{Tern, csd::Controls, find, menus, palette, stage};
 use crate::{
 	layout::{Axis, Dir},
 	profile::FontStyle,
@@ -203,9 +204,9 @@ pub enum World {
 	/// `code-font "<families>"`: the Code font setting (empty: the built-in
 	/// face).
 	CodeFont(String),
-	/// `decorations client|server`: the window controls Tern draws in place
-	/// of a system title bar, shown or hidden ([`super::csd`]).
-	Decorations(bool),
+	/// `decorations system|lights|buttons`: who draws the window controls
+	/// ([`super::csd`]).
+	Decorations(Controls),
 	/// `layout <name>`.
 	Layout(Layout),
 	/// `alert …`.
@@ -398,9 +399,10 @@ impl scenario::World for World {
 				_ => Err(String::from("context takes pane or tab")),
 			}),
 			"decorations" => word().and_then(|w| match w.as_str() {
-				"client" => Ok(Self::Decorations(true)),
-				"server" => Ok(Self::Decorations(false)),
-				_ => Err(String::from("decorations takes client or server")),
+				"system" => Ok(Self::Decorations(Controls::System)),
+				"lights" => Ok(Self::Decorations(Controls::Lights)),
+				"buttons" => Ok(Self::Decorations(Controls::Buttons)),
+				_ => Err(String::from("decorations takes system, lights or buttons")),
 			}),
 			"font" => word().and_then(|w| {
 				w.parse()
@@ -601,7 +603,7 @@ impl scenario::World for World {
 				open_menu(app, *pane);
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			Self::Decorations(client) => super::csd::force(app, *client),
+			Self::Decorations(controls) => super::csd::force(app, *controls),
 			Self::Font(px) => s.set_font(*px),
 			Self::FontFamily(style, families) => {
 				style.typed_mut(&mut s.settings).clone_from(families);
@@ -786,9 +788,11 @@ impl fmt::Display for World {
 			Self::Palette(q) => write!(f, "palette {q:?}"),
 			Self::Find(q) => write!(f, "find {q:?}"),
 			Self::Context(pane) => write!(f, "context {}", if *pane { "pane" } else { "tab" }),
-			Self::Decorations(client) => {
-				write!(f, "decorations {}", if *client { "client" } else { "server" })
-			},
+			Self::Decorations(controls) => write!(f, "decorations {}", match controls {
+				Controls::System => "system",
+				Controls::Lights => "lights",
+				Controls::Buttons => "buttons",
+			}),
 			Self::Font(px) => write!(f, "font {px}"),
 			Self::FontFamily(FontStyle::Regular, families) => write!(f, "font-family {families:?}"),
 			Self::FontFamily(style, families) => {
@@ -1029,8 +1033,8 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		("ui-font \"<families>\"", "set the UI font (empty: the built-in face)"),
 		("code-font \"<families>\"", "set the Code font (empty: the built-in face)"),
 		(
-			"decorations client|server",
-			"show or hide the window controls Tern draws in place of a system title bar",
+			"decorations system|lights|buttons",
+			"the system's window controls, or Tern's traffic lights or title bar buttons",
 		),
 		("layout rail|float|tiles|studio", "switch the window layout"),
 		(

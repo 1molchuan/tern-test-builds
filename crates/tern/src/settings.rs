@@ -1147,6 +1147,9 @@ pub struct Settings {
 	/// where it offers them, Windows' caption); off, the default, the tab
 	/// bar is the title bar with Tern's own controls (`view::csd`).
 	pub system_title_bar:        bool,
+	/// macOS: the system's traffic lights sit in the tab bar, the default;
+	/// off, Tern draws its own in their place (`view::csd`).
+	pub system_traffic_lights:   bool,
 	/// When panes wear their headers.
 	pub pane_headers:            PaneHeaders,
 	/// The status line under the panes shows: the focused pane's
@@ -1506,6 +1509,7 @@ impl Default for Settings {
 			tabs: TabOrientation::default(),
 			tabs_autohide: false,
 			system_title_bar: false,
+			system_traffic_lights: true,
 			pane_headers: PaneHeaders::default(),
 			status_bar: false,
 			material: Material::default(),

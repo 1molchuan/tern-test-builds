@@ -1,6 +1,7 @@
 //! AppKit host: windows (native traffic lights integrated into the app's
-//! topbar, or frameless, optionally vibrancy-backed and floating), each with
-//! a `CAMetalLayer`-backed view, a display-link frame clock and its own app,
+//! topbar or hidden for the app's own, or frameless, optionally
+//! vibrancy-backed and floating), each with a `CAMetalLayer`-backed view, a
+//! display-link frame clock and its own app,
 //! native menus (per-window menu bar, context menus, Dock menu, status
 //! items), an AccessKit adapter per window exposing the app's
 //! accessibility tree to `VoiceOver` and other `NSAccessibility` clients,

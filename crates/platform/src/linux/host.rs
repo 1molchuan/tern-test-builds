@@ -199,6 +199,16 @@ impl Host {
 		self.win.minimize();
 	}
 
+	/// Maximizes or restores the window (not in full screen).
+	pub fn toggle_maximized(&mut self) {
+		self.win.toggle_maximized();
+	}
+
+	/// Enters or leaves full screen.
+	pub fn toggle_fullscreen(&mut self) {
+		self.win.toggle_fullscreen();
+	}
+
 	/// Opens the server's window menu (move, resize, always on top, …) at
 	/// `at` (view points), as a right-click on a title bar does (on X11
 	/// through `_GTK_SHOW_WINDOW_MENU`, which GNOME's, KDE's and Xfce's

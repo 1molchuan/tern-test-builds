@@ -3,7 +3,7 @@
 # bar's trailing end in every layout, above the bar, which keeps clear of them
 # and still drags the window. Forced here: headless shots have no compositor.
 ready
-decorations client
+decorations buttons
 shot csd
 hover .csd-close
 wait 300

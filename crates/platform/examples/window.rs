@@ -1,16 +1,18 @@
 //! Live smoke test for the native hosts (macOS, Windows): opens the Stencil
 //! window, logs every event, resize and fps, and renders nothing. Checks
-//! traffic-light placement (macOS), resize callbacks, input delivery and
-//! native menus: a menu bar (accelerators, check and radio items that toggle,
-//! a disabled item, a submenu, a header, sublabel, tooltip and icon), a
-//! right-click context menu, a Dock menu (macOS) and a tray icon with a menu.
+//! traffic-light placement (macOS) and View › System Window Controls
+//! trading them (or the title bar) for none drawn, resize callbacks, input
+//! delivery and native menus: a menu bar (accelerators, check and radio
+//! items that toggle, a disabled item, a submenu, a header, sublabel,
+//! tooltip and icon), a right-click context menu, a Dock menu (macOS) and a
+//! tray icon with a menu.
 
 use std::sync::Arc;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_platform::{
-	Action, App, Event, FrameTime, Host, Image, Menu, MouseButton, Role, Size, Submenu, SubmenuKind,
-	Tray, WindowOptions,
+	Action, App, Decorations, Event, FrameTime, Host, Image, Menu, MouseButton, Role, Size, Submenu,
+	SubmenuKind, Tray, WindowOptions,
 };
 
 /// Counts frames, logs everything the host delivers and keeps the menu
@@ -24,6 +26,9 @@ struct Smoke {
 	wrap:         bool,
 	/// The "Large Text" radio item is on (else "Small Text").
 	large:        bool,
+	/// The "System Window Controls" checkbox: the system's decorations
+	/// (else none, as if the app drew its own).
+	system:       bool,
 }
 
 impl Smoke {
@@ -76,6 +81,7 @@ impl Smoke {
 					)
 					.item(Action::new("starred", "S&tarred").icon(star()))
 					.separator()
+					.item(Action::new("decorations", "System &Window Controls").checked(self.system))
 					.role(Role::ToggleFullScreen),
 			)
 			.item(Submenu::window_menu())
@@ -103,6 +109,19 @@ impl Smoke {
 			"wrap" | "ctx-wrap" => self.wrap = !self.wrap,
 			"small" => self.large = false,
 			"large" => self.large = true,
+			"decorations" => {
+				self.system = !self.system;
+				host.request_decorations(if self.system {
+					Decorations::Server
+				} else {
+					Decorations::Client
+				});
+				eprintln!(
+					"decorations: {:?} inset {}",
+					host.decorations(),
+					host.traffic_lights_inset()
+				);
+			},
 			_ => return,
 		}
 		host.set_menu(Some(&self.menu_bar()));
@@ -220,5 +239,6 @@ fn main() {
 		window_start: 0.0,
 		wrap:         true,
 		large:        false,
+		system:       true,
 	});
 }

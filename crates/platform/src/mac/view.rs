@@ -51,8 +51,9 @@ use super::{
 	window,
 };
 use crate::{
-	App, Chrome, Cursor, DragData, DragOps, DropOp, EditCommand, Event, FrameTime, Image, Key, Menu,
-	MouseButton, Point, Pointer, Rect, Size, Tray, drawables::MetalLayer, input::utf16_to_byte,
+	App, Chrome, Cursor, Decorations, DragData, DragOps, DropOp, EditCommand, Event, FrameTime, Image,
+	Key, Menu, MouseButton, Point, Pointer, Rect, Size, Tray, drawables::MetalLayer,
+	input::utf16_to_byte,
 };
 
 /// `NSNotFound` (`NSIntegerMax`) as an `NSUInteger` range location.
@@ -83,7 +84,7 @@ pub struct ViewConfig {
 	pub traffic_lights_x: f64,
 	/// sRGB background shown by the layer before the first frame.
 	pub background:       stencil_color::Rgba,
-	/// Traffic lights in the topbar, or none.
+	/// Native traffic lights in the topbar, the app's own, or none.
 	pub chrome:           Chrome,
 	/// A vibrancy material shows through: the view and its layer are
 	/// non-opaque over a clear background.
@@ -105,6 +106,12 @@ pub enum Deferred {
 	Drag(Retained<NSEvent>),
 	/// Titlebar double-click action (zoom / minimize / nothing).
 	TitlebarDoubleClick,
+	/// `miniaturize:`.
+	Minimize,
+	/// `zoom:`.
+	Zoom,
+	/// `toggleFullScreen:`.
+	ToggleFullScreen,
 	/// Terminate the application.
 	Quit,
 	/// Close the window (`close`, which skips `windowShouldClose:`).
@@ -204,6 +211,9 @@ pub struct ViewIvars {
 	titlebar_relayout: Cell<bool>,
 	/// Native traffic-light spacing and group width, measured once.
 	traffic_light_metrics: Cell<Option<window::TrafficLightMetrics>>,
+	/// The decorations the chrome or the app asked for: the native traffic
+	/// lights ([`Decorations::Server`]) or the app's own in their place.
+	decorations: Cell<Decorations>,
 	/// The window's menu bar, shown while the window is key.
 	menu: RefCell<Option<Built>>,
 	/// The context menu being tracked.
@@ -231,6 +241,11 @@ pub struct ViewIvars {
 impl ViewIvars {
 	/// Fresh state for a view that is not attached yet.
 	fn new(config: ViewConfig) -> Self {
+		let decorations = if config.chrome == Chrome::Integrated {
+			Decorations::Server
+		} else {
+			Decorations::Client
+		};
 		Self {
 			config,
 			client: RefCell::new(None),
@@ -263,6 +278,7 @@ impl ViewIvars {
 			laying_out_titlebar: Cell::new(false),
 			titlebar_relayout: Cell::new(false),
 			traffic_light_metrics: Cell::new(None),
+			decorations: Cell::new(decorations),
 			menu: RefCell::new(None),
 			popup: RefCell::new(None),
 			popup_next: RefCell::new(None),
@@ -1048,23 +1064,27 @@ impl StencilView {
 		}
 	}
 
-	/// Re-positions the traffic lights (no-op in full screen or while a
-	/// layout is already in progress).
+	/// Shows the native traffic lights unless the app draws its own
+	/// ([`Decorations::Client`]; full screen shows them in AppKit's
+	/// titlebar regardless) and re-positions them in the topbar. No-op
+	/// without chrome or while a layout is already in progress.
 	pub(crate) fn layout_traffic_lights(&self) {
 		let iv = self.ivars();
-		if iv.config.chrome == Chrome::None
-			|| iv.fullscreen.get()
-			|| iv.laying_out_titlebar.replace(true)
-		{
+		if iv.config.chrome == Chrome::None || iv.laying_out_titlebar.replace(true) {
 			return;
 		}
 		if let Some(window) = self.window() {
-			window::layout_traffic_lights(
-				&window,
-				iv.config.titlebar_height.get(),
-				iv.config.traffic_lights_x,
-				&iv.traffic_light_metrics,
-			);
+			let fullscreen = iv.fullscreen.get();
+			let native = fullscreen || iv.decorations.get() == Decorations::Server;
+			window::show_traffic_lights(&window, native);
+			if native && !fullscreen {
+				window::layout_traffic_lights(
+					&window,
+					iv.config.titlebar_height.get(),
+					iv.config.traffic_lights_x,
+					&iv.traffic_light_metrics,
+				);
+			}
 		}
 		iv.laying_out_titlebar.set(false);
 	}
@@ -1096,11 +1116,15 @@ impl StencilView {
 		}
 	}
 
-	/// Leading width the topbar reserves for the traffic lights, derived
-	/// from the configured placement (0 in full screen or without chrome).
+	/// Leading width the topbar reserves for the native traffic lights,
+	/// derived from the configured placement (0 in full screen, without
+	/// chrome, or while the app draws its own).
 	pub(crate) fn traffic_lights_inset(&self) -> f64 {
 		let iv = self.ivars();
-		if iv.config.chrome == Chrome::None || iv.fullscreen.get() {
+		if iv.config.chrome == Chrome::None
+			|| iv.fullscreen.get()
+			|| iv.decorations.get() == Decorations::Client
+		{
 			return 0.0;
 		}
 		self
@@ -1109,14 +1133,39 @@ impl StencilView {
 			.map_or(0.0, |metrics| metrics.inset(iv.config.traffic_lights_x))
 	}
 
-	/// Records a full-screen transition and tells the app.
+	/// Who draws the window's controls: AppKit in full screen; otherwise
+	/// the native traffic lights or the app, as asked
+	/// ([`Self::request_decorations`]); always the app without chrome.
+	pub(crate) fn decorations(&self) -> Decorations {
+		let iv = self.ivars();
+		if iv.config.chrome == Chrome::None {
+			Decorations::Client
+		} else if iv.fullscreen.get() {
+			Decorations::Server
+		} else {
+			iv.decorations.get()
+		}
+	}
+
+	/// Shows the native traffic lights ([`Decorations::Server`]) or hides
+	/// them for the app's own; windows without chrome ignore it.
+	pub(crate) fn request_decorations(&self, decorations: Decorations) {
+		let iv = self.ivars();
+		if iv.config.chrome == Chrome::None || iv.decorations.replace(decorations) == decorations {
+			return;
+		}
+		tracing::debug!(?decorations, "decorations requested");
+		self.layout_traffic_lights();
+	}
+
+	/// Records a full-screen transition and tells the app; AppKit's
+	/// full-screen titlebar shows the native traffic lights even where the
+	/// app draws its own.
 	pub(crate) fn set_fullscreen(&self, on: bool) {
 		if self.ivars().fullscreen.replace(on) != on {
 			self.dispatch(Event::Fullscreen(on));
 		}
-		if !on {
-			self.layout_traffic_lights();
-		}
+		self.layout_traffic_lights();
 	}
 
 	/// Entering or in full screen.
@@ -1779,6 +1828,21 @@ impl StencilView {
 			Deferred::TitlebarDoubleClick => {
 				if let Some(window) = self.window() {
 					window::titlebar_double_click(&window);
+				}
+			},
+			Deferred::Minimize => {
+				if let Some(window) = self.window() {
+					window.miniaturize(None);
+				}
+			},
+			Deferred::Zoom => {
+				if let Some(window) = self.window() {
+					window.zoom(None);
+				}
+			},
+			Deferred::ToggleFullScreen => {
+				if let Some(window) = self.window() {
+					window.toggleFullScreen(None);
 				}
 			},
 			Deferred::Quit => NSApplication::sharedApplication(self.mtm()).terminate(None),

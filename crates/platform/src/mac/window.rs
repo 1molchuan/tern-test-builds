@@ -2,7 +2,8 @@
 //! menu and open requests), the standard menu bar, the `NSWindow`s +
 //! delegates (kept in a main-thread registry until they close, which also
 //! routes app-level events), and the traffic-light placement that
-//! integrates the native window buttons into the app's topbar.
+//! integrates the native window buttons into the app's topbar (or hides
+//! them for the app's own).
 
 use std::{
 	cell::{Cell, RefCell},
@@ -399,9 +400,7 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 		window.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)));
 	}
 	if options.chrome == Chrome::None {
-		for button in traffic_lights(&window).into_iter().flatten() {
-			button.setHidden(true);
-		}
+		show_traffic_lights(&window, false);
 	}
 	if options.level == Level::Floating {
 		window.setLevel(NSFloatingWindowLevel);
@@ -529,6 +528,15 @@ fn traffic_lights(window: &NSWindow) -> Option<[Retained<NSButton>; 3]> {
 		window.standardWindowButton(NSWindowButton::MiniaturizeButton)?,
 		window.standardWindowButton(NSWindowButton::ZoomButton)?,
 	])
+}
+
+/// Shows or hides the close, minimize and zoom buttons.
+pub fn show_traffic_lights(window: &NSWindow, shown: bool) {
+	for button in traffic_lights(window).into_iter().flatten() {
+		if button.isHidden() == shown {
+			button.setHidden(!shown);
+		}
+	}
 }
 
 /// The buttons, their `NSTitlebarView` and its `NSTitlebarContainerView`:

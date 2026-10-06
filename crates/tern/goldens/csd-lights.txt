@@ -1,0 +1,20 @@
+# macOS with Tern's own traffic lights (Preferences › Appearance › System traffic
+# lights off): close, minimize and full screen where macOS puts its own, in every
+# layout, the bar keeping clear of them; their glyphs show while the pointer is on
+# any of them. Forced here: headless shots have no window.
+ready
+decorations lights
+shot csd-lights
+hover .tl-min
+wait 300
+shot csd-lights-hover
+move 640 500
+wait 800
+layout tiles
+shot csd-lights-tiles
+layout studio
+shot csd-lights-studio
+layout float
+shot csd-lights-float
+layout rail
+shot csd-lights-rail

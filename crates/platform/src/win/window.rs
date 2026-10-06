@@ -153,7 +153,9 @@ pub enum Deferred {
 	/// Move the window with the pointer (title-bar drag).
 	Drag,
 	/// Maximize or restore.
-	TitlebarDoubleClick,
+	ToggleMaximized,
+	/// Enter or leave full screen.
+	ToggleFullScreen,
 	/// Minimize.
 	Minimize,
 	/// Destroy the window, ending the message loop.
@@ -1302,7 +1304,7 @@ impl Shared {
 					SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, packed);
 				}
 			},
-			Deferred::TitlebarDoubleClick => {
+			Deferred::ToggleMaximized => {
 				if self.is_fullscreen() {
 					return;
 				}
@@ -1316,6 +1318,7 @@ impl Shared {
 					ShowWindow(hwnd, command);
 				}
 			},
+			Deferred::ToggleFullScreen => self.toggle_fullscreen(),
 			// SAFETY: plain show-state change of this window.
 			Deferred::Minimize => unsafe {
 				ShowWindow(hwnd, SW_MINIMIZE);
