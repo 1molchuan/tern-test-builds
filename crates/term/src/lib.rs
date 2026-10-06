@@ -28,6 +28,7 @@ mod dnd;
 mod events;
 mod graphics;
 mod keys;
+mod kitten;
 mod lens;
 mod mods;
 mod mouse;

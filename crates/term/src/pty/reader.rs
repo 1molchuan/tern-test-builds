@@ -214,6 +214,15 @@ impl Reader {
 		bytes
 	}
 
+	/// Queues `bytes` as if the program had written them, waking the
+	/// consumer: what the terminal itself shows in the program's place (a
+	/// question it asks for `kitten ssh`) reaches the screen and its mirrors
+	/// in order with the program's output.
+	#[cfg(unix)]
+	pub(super) fn inject(&self, bytes: &[u8]) {
+		self.shared.push(bytes, &*self.wake);
+	}
+
 	/// The pseudoterminal reached its end (every process holding its
 	/// other side closed it): nothing more will be read. Never on Windows,
 	/// where the pseudoconsole stays open until the terminal drops.

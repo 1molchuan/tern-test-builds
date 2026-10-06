@@ -1018,3 +1018,87 @@ fn shell_integration_can_be_declined() {
 		screen_text(&term)
 	);
 }
+
+/// A shell script that asks the terminal what `kitten ssh`'s askpass asks,
+/// in object `file`, then reads a line and prints it as `GOT[…]`.
+#[cfg(unix)]
+fn askpass_script(file: &str) -> String {
+	format!(
+		"stty -echo; printf '\\033P@kitty-ask|{file}\\033\\\\'; IFS= read -r l; printf 'GOT[%s]\\n' \
+		 \"$l\""
+	)
+}
+
+#[cfg(unix)]
+#[test]
+fn kitten_ssh_data_reaches_the_program_that_asked() {
+	use base64::Engine as _;
+
+	let file = format!("kssh-pty{}", std::process::id());
+	crate::kitten::fixtures::create(&file, 0, br#"{"pw":"pw","tarfile":"VGFy"}"#, 0, 0o600);
+	let request =
+		base64::engine::general_purpose::STANDARD.encode(format!("id=1-1:pwfile={file}:pw=pw"));
+	let script = format!(
+		"stty -echo; printf '\\033P@kitty-ssh|{request}\\033\\\\'; while IFS= read -r l; do [ \
+		 \"$l\" = KITTY_DATA_END ] && break; printf '[%s]' \"$l\"; done; printf '\\nDONE\\n'"
+	);
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, || {})
+			.expect("spawn /bin/sh");
+	assert!(wait_for_text(&mut term, "DONE", Duration::from_secs(10)), "{}", screen_text(&term));
+	assert!(screen_text(&term).contains("[][KITTY_DATA_START][OK][VGFy]"), "{}", screen_text(&term));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kitten_question_takes_the_typed_answer_and_the_program_the_rest() {
+	let file = format!("askpass-pty{}", std::process::id());
+	let question = br#"{"message":"Password:","type":"get_line","is_password":true}"#;
+	crate::kitten::fixtures::create(&file, 1, question, 32, 0o600);
+	let script = askpass_script(&file);
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, || {})
+			.expect("spawn /bin/sh");
+	assert!(
+		wait_for_text(&mut term, "Password:", Duration::from_secs(10)),
+		"{}",
+		screen_text(&term)
+	);
+
+	term.write(b"secret\r");
+	assert_eq!(crate::kitten::fixtures::answer(&file), (1, r#""secret""#.to_owned()));
+	// Answered, the question lets input reach the program again.
+	term.write(b"after\r");
+	assert!(
+		wait_for_text(&mut term, "GOT[after]", Duration::from_secs(10)),
+		"{}",
+		screen_text(&term)
+	);
+	assert!(!screen_text(&term).contains("secret"), "{}", screen_text(&term));
+	crate::kitten::fixtures::remove(&file);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kitten_question_nobody_waits_on_lets_input_through() {
+	let file = format!("askpass-gone{}", std::process::id());
+	let question = br#"{"message":"Password:","type":"get_line","is_password":true}"#;
+	crate::kitten::fixtures::create(&file, 1, question, 32, 0o600);
+	let script = askpass_script(&file);
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, || {})
+			.expect("spawn /bin/sh");
+	assert!(
+		wait_for_text(&mut term, "Password:", Duration::from_secs(10)),
+		"{}",
+		screen_text(&term)
+	);
+	// The askpass ended (killed, say) and took its object with it.
+	crate::kitten::fixtures::remove(&file);
+	term.write(b"typed\r");
+	assert!(
+		wait_for_text(&mut term, "GOT[typed]", Duration::from_secs(10)),
+		"{}",
+		screen_text(&term)
+	);
+}

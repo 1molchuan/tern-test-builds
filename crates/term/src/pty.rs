@@ -246,6 +246,10 @@ pub struct Terminal {
 	/// pump's [`PARSE_BUDGET`]; `backlog[parsed..]` is still to parse.
 	backlog:         Vec<u8>,
 	parsed:          usize,
+	/// The question `kitten ssh`'s askpass waits on, asked on the screen:
+	/// typed input answers it instead of reaching the program.
+	#[cfg(unix)]
+	asking:          Option<crate::kitten::Ask>,
 }
 
 impl std::fmt::Debug for Terminal {
@@ -489,6 +493,8 @@ impl Terminal {
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
+			#[cfg(unix)]
+			asking: None,
 		})
 	}
 
@@ -537,6 +543,7 @@ impl Terminal {
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
+			asking: None,
 		})
 	}
 
@@ -560,6 +567,8 @@ impl Terminal {
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
+			#[cfg(unix)]
+			asking: None,
 		}
 	}
 
@@ -652,6 +661,7 @@ impl Terminal {
 			},
 		};
 		self.flush_replies();
+		self.answer_kittens();
 		if self.screen.synchronized() {
 			let now = Instant::now();
 			match self.sync_started {
@@ -673,9 +683,15 @@ impl Terminal {
 	}
 
 	/// Writes raw input and returns the viewport to the live screen. Writes to
-	/// an exited program are dropped.
+	/// an exited program are dropped. While the terminal asks a question for
+	/// `kitten ssh` (a password, say), input answers it instead of reaching
+	/// the program.
 	pub fn write(&mut self, bytes: &[u8]) {
 		self.screen.scroll_display(i32::MIN);
+		#[cfg(unix)]
+		if self.answer_question(bytes) {
+			return;
+		}
 		self.send(bytes);
 	}
 
@@ -691,6 +707,12 @@ impl Terminal {
 		if let Backend::Remote(link) = &mut self.backend {
 			self.screen.scroll_display(i32::MIN);
 			link.paste(text);
+			return;
+		}
+		// A pasted password answers the question as it was pasted.
+		#[cfg(unix)]
+		if self.asking.is_some() {
+			self.write(text.as_bytes());
 			return;
 		}
 		if self.screen.paste_events() {
@@ -722,7 +744,16 @@ impl Terminal {
 		if bytes.is_empty() {
 			return false;
 		}
-		if bytes.len() == 1 && self.screen.termios_signals() && self.signal_for_key(bytes[0]) {
+		// ^C at a question asked on the screen ends the question first.
+		#[cfg(unix)]
+		let asking = self.asking.is_some();
+		#[cfg(not(unix))]
+		let asking = false;
+		if bytes.len() == 1
+			&& !asking
+			&& self.screen.termios_signals()
+			&& self.signal_for_key(bytes[0])
+		{
 			return true;
 		}
 		self.write(&bytes);
@@ -1129,6 +1160,92 @@ impl Terminal {
 	#[cfg(not(unix))]
 	fn signal_for_key(&self, _byte: u8) -> bool {
 		false
+	}
+
+	/// Answers `kitten ssh`'s requests ([`crate::kitten`]) for a program on
+	/// this terminal's pseudoterminal; a remote terminal's far end answers
+	/// for itself.
+	fn answer_kittens(&mut self) {
+		let requests = self.screen.take_kitten_requests();
+		#[cfg(not(target_arch = "wasm32"))]
+		if !self.is_remote() {
+			use crate::kitten::Request;
+			for request in requests {
+				match request {
+					Request::Ssh(payload) => self.send(&crate::kitten::ssh_data(&payload)),
+					Request::Echo(payload) => {
+						if let Some(digits) = crate::kitten::echo(&payload) {
+							self.send(&digits);
+						}
+					},
+					#[cfg(unix)]
+					Request::Ask(name) => self.ask(&name),
+					#[cfg(not(unix))]
+					Request::Ask(_) => {},
+				}
+			}
+		}
+		#[cfg(target_arch = "wasm32")]
+		drop(requests);
+	}
+
+	/// Asks the askpass question in object `name` on the screen
+	/// ([`crate::kitten::Ask`]). One program asks one question at a time: a
+	/// second while the first waits is answered empty at once.
+	#[cfg(unix)]
+	fn ask(&mut self, name: &[u8]) {
+		match crate::kitten::Ask::open(name, self.screen.at_line_start()) {
+			Ok((ask, text)) => {
+				if self
+					.asking
+					.as_ref()
+					.is_some_and(crate::kitten::Ask::waiting)
+				{
+					ask.finish(crate::kitten::Outcome::Interrupted);
+					return;
+				}
+				self.asking = Some(ask);
+				self.show(&text);
+			},
+			Err(error) => tracing::warn!(%error, "kitten askpass question refused"),
+		}
+	}
+
+	/// Hands typed `bytes` to the question asked on the screen, if one is;
+	/// false when there is none, or nobody waits on it any more (it is
+	/// dropped then), and the bytes are the program's.
+	#[cfg(unix)]
+	fn answer_question(&mut self, bytes: &[u8]) -> bool {
+		let Some(ask) = self.asking.as_mut() else {
+			return false;
+		};
+		if !ask.waiting() {
+			self.asking = None;
+			return false;
+		}
+		let mut show = Vec::new();
+		if let Some(outcome) = ask.input(bytes, &mut show) {
+			if let Some(ask) = self.asking.take() {
+				ask.finish(outcome);
+			}
+			show.extend_from_slice(b"\r\n");
+			if outcome == crate::kitten::Outcome::Interrupted {
+				self.send(b"\x03");
+			}
+		}
+		if !show.is_empty() {
+			self.show(&show);
+		}
+		true
+	}
+
+	/// Shows `bytes` as if the program had written them, for the screen and
+	/// its mirrors.
+	#[cfg(unix)]
+	fn show(&self, bytes: &[u8]) {
+		if let Backend::Pty { reader, .. } = &self.backend {
+			reader.inject(bytes);
+		}
 	}
 
 	/// Writes any answers the screen queued (queries, reports) to the

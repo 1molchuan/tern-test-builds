@@ -506,6 +506,9 @@ pub struct Screen {
 	dnd:                 Dnd,
 	/// OSC 5113 file transfers.
 	transfers:           Transfers,
+	/// `kitten ssh`'s requests, for the terminal that owns the program's
+	/// pseudoterminal to answer ([`crate::kitten`]), oldest first.
+	kittens:             Vec<crate::kitten::Request>,
 	/// Things for the embedder to react to, oldest first.
 	events:              Vec<Event>,
 	graphics_main:       Graphics,
@@ -628,6 +631,7 @@ impl Screen {
 			pointers: [PointerStack::new(), PointerStack::new()],
 			dnd: Dnd::default(),
 			transfers: Transfers::new(),
+			kittens: Vec::new(),
 			events: Vec::new(),
 			graphics_main: Graphics::new(),
 			graphics_alt: Graphics::new(),
@@ -1156,6 +1160,27 @@ impl Screen {
 	/// pty (headless renders) read them here.
 	pub fn take_replies(&mut self) -> Vec<u8> {
 		std::mem::take(&mut self.replies)
+	}
+
+	/// Queues a `kitten ssh` request. A screen nobody answers for (a
+	/// headless render) keeps only the first few.
+	fn kitten_request(&mut self, request: crate::kitten::Request) {
+		/// More than one kitten waiting at once is already unusual.
+		const MAX_PENDING: usize = 16;
+		if self.kittens.len() < MAX_PENDING {
+			self.kittens.push(request);
+		}
+	}
+
+	/// Takes the pending `kitten ssh` requests, oldest first.
+	pub(crate) fn take_kitten_requests(&mut self) -> Vec<crate::kitten::Request> {
+		std::mem::take(&mut self.kittens)
+	}
+
+	/// Whether the cursor is at the start of its line.
+	#[cfg(unix)]
+	pub(crate) const fn at_line_start(&self) -> bool {
+		self.cursor.col == 0
 	}
 
 	const fn blank(&self) -> Cell {

@@ -1,5 +1,5 @@
-//! DCS strings: DECRQSS, XTGETTCAP, synchronized-update BSU/ESU and kitty's
-//! remote-control framing.
+//! DCS strings: DECRQSS, XTGETTCAP, synchronized-update BSU/ESU, kitty's
+//! remote-control framing and `kitten ssh`'s requests.
 
 use super::Screen;
 
@@ -23,7 +23,9 @@ impl Screen {
 				self.modes.synchronized = data[1] == b'1';
 			},
 			_ => {
-				if let Some(command) = data.strip_prefix(b"@kitty-cmd") {
+				if let Some(request) = crate::kitten::Request::parse(data) {
+					self.kitten_request(request);
+				} else if let Some(command) = data.strip_prefix(b"@kitty-cmd") {
 					self.remote_control(command);
 				}
 			},

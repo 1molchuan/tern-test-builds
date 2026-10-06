@@ -22,6 +22,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- `kitten ssh` (kitty's ssh, often aliased to `ssh` for `TERM=xterm-kitty`) no longer hangs on an empty screen: Tern hands it the data it installs on the host, and asks its questions (password, passphrase, unknown host key) right in the pane, a password unseen
 - Colors work over `ssh`. Hosts didn't know Tern's terminal type (`xterm-kitty`), so `tput`, vim, htop, less, tmux and colored prompts there lost their colors or refused to start. The first time you `ssh` to a host from a Tern shell, Tern copies its terminfo entry into `~/.terminfo` there, over the same connection, so you log in once. Where it can't be copied, and in PowerShell on Windows, ssh uses `TERM=xterm-256color`
 - Clicking a row in the palette or session switcher works while a program runs in some pane. Its output re-listed the rows under the click, so a physical trackpad or mouse click usually did nothing and only a light tap got through
 
