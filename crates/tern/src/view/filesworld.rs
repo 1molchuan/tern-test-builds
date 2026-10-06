@@ -1,14 +1,14 @@
 //! World commands for the Files pane (see `world`):
 //!
 //! - `files show|hide|toggle|focus`: the pane.
-//! - `files fixture small|git|wide|denied|synth <n>`: builds a deterministic
-//!   tree in the temp directory and moves the focused block there (the root
-//!   follows it). `small`: mixed kinds, dotfiles, a symlink, a compact chain;
-//!   `git`: a repository with modified, staged, untracked, conflicted and
-//!   ignored files (pinned dates); `wide`: 10 000 files in one folder; `deep`:
-//!   a compact chain over two nested folders (a three-level sticky stack);
-//!   `synth <n>`: an `n`-entry balanced tree (perf); `denied`: a folder without
-//!   permission; `empty`: nothing.
+//! - `files fixture small|git|wide|deep|denied|empty|synth <n>`: builds a
+//!   deterministic tree in the temp directory and moves the focused block there
+//!   (the root follows it). `small`: mixed kinds, dotfiles, a symlink, a
+//!   compact chain; `git`: a repository with modified, staged, untracked,
+//!   conflicted and ignored files (pinned dates); `wide`: 10 000 files in one
+//!   folder; `deep`: a compact chain over two nested folders (a three-level
+//!   sticky stack); `synth <n>`: an `n`-entry balanced tree (perf); `denied`: a
+//!   folder without permission; `empty`: nothing.
 //! - `files root <path>` / `files follow`: pin / unpin.
 //! - `files expand <rel>…` / `collapse <rel>…` / `select <rel>…` / `cursor
 //!   <rel>`: model operations on the shown root.
@@ -19,6 +19,8 @@
 //! - `files poll` / `watch`: poll instead of watching (the "Not live" state) /
 //!   watch again.
 //! - `files width <px>`, `files reveal <rel>`.
+//! - `files model <n>`: `n` synthetic rows merged into the shown root's model,
+//!   every folder open (perf: no disk involved).
 //! - `files wait`: settles once no listing, status, filter or operation is on
 //!   its way.
 
@@ -97,7 +99,10 @@ impl Files {
 	/// Parses `files …`.
 	pub fn parse(words: &[&str]) -> Result<Self, String> {
 		let usage = || {
-			String::from("files takes show|hide|toggle|focus|fixture|root|follow|expand|collapse|select|cursor|filter|touch|rm|storm|hold|release|poll|watch|width|reveal|wait")
+			String::from(
+				"files takes show|hide|toggle|focus|fixture|root|follow|expand|collapse|select|\
+				 cursor|filter|touch|rm|storm|hold|release|poll|watch|width|reveal|model|wait",
+			)
 		};
 		let (head, rest) = words.split_first().ok_or_else(usage)?;
 		let rest: Vec<String> = rest.iter().map(|w| (*w).to_owned()).collect();

@@ -969,7 +969,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), Str
 	done.ok_or_else(|| String::from("Edit Index isn't open"))?
 }
 
-/// What `state.sqlite_blocks[].dialogs.dialog` shows of it.
+/// What `state.sqlite_blocks.blocks[].dialogs.dialog` shows of it.
 pub(super) fn state(d: &EditIndex) -> serde_json::Value {
 	let table = d.table.as_ref().and_then(|t| d.schema.table(t));
 	let order = |o: Option<Order>| o.map(Order::as_str);

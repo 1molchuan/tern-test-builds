@@ -681,7 +681,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), Str
 	Ok(())
 }
 
-/// What `state.sqlite_blocks[].dialogs.dialog` shows of it.
+/// What `state.sqlite_blocks.blocks[].dialogs.dialog` shows of it.
 pub(super) fn state(d: &AddRecord) -> serde_json::Value {
 	let fields: Vec<serde_json::Value> = d
 		.columns

@@ -1019,8 +1019,9 @@ impl Script {
 				.ok_or_else(|| format!("unknown command: sqlite tools {}", words.join(" "))),
 			None => Err(String::from(
 				"sqlite tools takes compact, integrity, quick-check, fk-check, optimize, row-counts, \
-				 save-project, save-all, close-project, pick, alias, ok, cancel, load-extension, \
-				 attach, detach, open-project, save-project-as, save-database-as or drop",
+				 save-project, save-all, close-project, detach-menu, save-project-as-dialog, \
+				 save-database-as-dialog, pick, alias, ok, cancel, load-extension, attach, detach, \
+				 open-project, save-project-as, save-database-as or drop",
 			)),
 		}
 	}

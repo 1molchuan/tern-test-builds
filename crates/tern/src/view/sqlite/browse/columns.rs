@@ -1193,7 +1193,7 @@ pub fn run(app: &mut Tern, id: u64, chord: Chord) {
 	}
 }
 
-/// The column tools' part of `state.sqlite_blocks[].browse`: the shown
+/// The column tools' part of `state.sqlite_blocks.blocks[].browse`: the shown
 /// table's settings as the user set them, plus what the tools show.
 pub fn state(view: &SqliteView, block: &SqliteBlock) -> serde_json::Value {
 	let Some(tab) = super::tab(view) else {

@@ -124,8 +124,8 @@ Encoding labels are `utf-8`, `utf-16le`, `utf-16be`, `windows-1252`,
 `koi8-r`, `windows-1253`, `windows-1254`, `windows-1255`, `windows-1256`,
 `shift_jis`, `euc-jp`, `euc-kr`, `gbk`, `gb18030` and `big5`.
 
-Menu actions depend on the file's state and view. Unknown action names
-currently settle successfully without doing anything. `menu more` fails
+Menu actions depend on the file's state and view. An unknown action name
+fails the script, listing the valid ones. `menu more` fails
 without a file view. Native dialogs or external applications requested by
 an action depend on the platform; the `file` family itself has no
 desktop-only or headless-only restriction.

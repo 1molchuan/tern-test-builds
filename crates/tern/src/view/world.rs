@@ -57,9 +57,10 @@
 //! - `feed "<file>"`: print a file's text into the focused pane as if its
 //!   program wrote it (lines end in CR LF, `\e` is ESC, `\a` BEL), through the
 //!   same stand-in: prompts, bars and output drawn from fixed bytes.
-//! - `remote loopback|state|identity|add|stage|peers|popover|hosts|switch|
-//!   disconnect|rtt|hold|release …`: remote hosts, played by an in-process
-//!   daemon; see [`super::remoteworld`].
+//! - `remote loopback|state|identity|service|add|stage|peers|ssh-hosts|setup|
+//!   setup-step|setup-fail|setup-offer|popover|hosts|switch|disconnect|rtt|
+//!   hold|release|peer-join|peer-leave …`: remote hosts, played by an
+//!   in-process daemon; see [`super::remoteworld`].
 //! - `plugins fixtures`: this process's plugins become
 //!   `crates/plugins/fixtures`, loaded into the window now, host halves
 //!   included (no daemon: one's plugins are its own), under the `plugins` and
@@ -75,8 +76,8 @@
 //!   (see [`super::browser::Script`]); what their pages report is the
 //!   scenario's `webview` (`webview ".tn-pane.on .kit-web-page" title "…"`).
 //! - `file open|mode|goto|select|zoom|find|save|disk|delete-on-disk|
-//!   fixture|scratch|menu|choose|wait …`: file blocks (see
-//!   [`super::fileworld`]); `state.file_blocks[]` describes them.
+//!   fixture|scratch|offset|menu|choose|change|peek|autosave|wait …`: file
+//!   blocks (see [`super::fileworld`]); `state.file_blocks[]` describes them.
 //! - `procs open|sort <column>|tree on|off|filter "<text>"|select
 //!   "<name>"|menu|quit [force]`: task-manager blocks (see
 //!   [`super::procs::Script`]); `state.task_manager_blocks` describes them.
@@ -84,20 +85,21 @@
 //!   NAME|type "<text>"|wait`: screen blocks (see
 //!   [`super::screen::world::Script`]); headless runs share the synthetic test
 //!   pattern, never the real screen; `state.screen_blocks` describes them.
-//! - `git open|select|search|loading|diff|find|pick|set|whitespace|ai|tab|
-//!   refs|dialog|menu|peek|wait …`: git blocks and the Files pane's Changes and
-//!   Refs tabs over a fixture repository or a directory (see
-//!   [`super::gitworld`]; desktop); `state.git_blocks` describes them.
+//! - `git open|select|search|loading|diff|find|pick|context|set|whitespace|ai|
+//!   tab|refs|dialog|menu|peek|wait …`: git blocks and the Files pane's Changes
+//!   and Refs tabs over a fixture repository or a directory (see
+//!   [`super::gitworld`]; desktop); `state.git_blocks.blocks[]` describes them.
 //! - `sqlite fixture NAME [ro]|open PATH [ro]|new PATH|memory|area NAME|sheet
 //!   NAME|off|log on|off|write|revert|undo|exec "<sql>"|close` and `sqlite
 //!   <area> …`: SQLite blocks (see [`super::sqlite::world::Script`]);
-//!   `state.sqlite_blocks` describes them.
+//!   `state.sqlite_blocks.blocks[]` describes them.
 //! - `notebook fixture NAME|new|open PATH|select N|edit|command|type TEXT|run
 //!   [all|N]|insert above|below [KIND]|kind KIND|delete|undo|redo| move
 //!   up|down|merge|split|collapse input|output|clear [all]|interrupt|
-//!   restart|save|wait|sheet NAME|none`: notebook blocks with the real kernel
-//!   (see [`super::notebook::world::Script`]; desktop); `state.notebook_blocks`
-//!   describes them.
+//!   restart|save|wait|sheet NAME|none|find|find-next|find-previous|replace|
+//!   find-close|find-option|complete|accept|inspect|help …`: notebook blocks
+//!   with the real kernel (see [`super::notebook::world::Script`]; desktop);
+//!   `state.notebook_blocks` describes them.
 //! - `board fixture NAME|new|open PATH|view board|list|hide-done on|off|select
 //!   "<text>"|lane N|key CHORD|type "<text>"|commit|filter "<text>"|fold N|
 //!   menu [lane]|drag LANE SLOT [hold] "<card>"|write "<markdown>"|wait`: board
@@ -116,10 +118,10 @@
 //!   "<message>"|signed-in ["<username>"] [picture "<file>"]`: the closed-beta
 //!   gate in that state, as if the window were gated (headless runs never are;
 //!   see [`super::gate::Script`]).
-//! - `carly open|close|new|ask|stream|reply|chip|fail|tool|voice|heard|said|
-//!   alert|context …`: Carly, the assistant, in a state without omp, or one of
-//!   her Tern tools run for real (see [`super::carly::world::Script`];
-//!   desktop); `state.carly` describes her.
+//! - `carly open|close|new|paste|ask|queue|stream|reply|step|command|fail|tool|
+//!   lua|voice|heard|said|task|last|ok|context …`: Carly, the assistant, in a
+//!   state without omp, or one of her Tern tools run for real (see
+//!   [`super::carly::world::Script`]; desktop); `state.carly` describes her.
 //! - `update idle|checking|downloading <percent>|ready|installed|failed
 //!   "<message>"|unsupported "<message>"`: the auto update in that status, as
 //!   if the updater reported it (a fixed release, 0.2.0 (abcdef0); ready
@@ -1053,7 +1055,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		("themes [\"<name>\"]", "open the theme picker, arrowed to the theme"),
 		("scroll <lines>", "scroll the focused pane back (negative: towards the live end)"),
 		("copy", "copy the focused pane's selection"),
-		("tabs horizontal|vertical|toggle", "the tab orientation"),
+		("tabs [horizontal|vertical|toggle]", "the tab orientation (bare: toggle)"),
 		("tabs autohide on|off", "hide the vertical tab column at the window's edge"),
 		("filter \"<query>\"", "type into the vertical tab list's filter"),
 		("status-bar [on|off]", "show the status line (default: toggle)"),
@@ -1065,7 +1067,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		("insert-path [\"<path/query>\"]", "open Insert path"),
 		("running \"<command line>\"", "the focused pane reports that command as running"),
 		(
-			"drag-pane <n> [<m> left|right|up|down|center]",
+			"drag-pane <n> [<m> left|right|up|down|center|tl|tr|bl|br]",
 			"pick up pane n and hover it over pane m's drop zone",
 		),
 		(
@@ -1075,7 +1077,13 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		("tidy", "Tidy tab title"),
 		("previous-tab", "Show previous tab"),
 		("cross-session-click switch|stay", "what a press on another session's tab does"),
-		("session new|switch|rename|close [\"<name>\"]", "create, switch to, rename or close a session"),
+		("session new [\"<name>\"]", "create a session and switch to it"),
+		(
+			"session switch|rename \"<name>\"",
+			"switch to a session, or rename the current one",
+		),
+		("session close|lock", "close the current session, or lock or unlock it"),
+		("confirm-close never|running|always", "the Confirm before closing setting"),
 		("sessions [\"<query>\"]", "open the session switcher"),
 		("block shell|agent", "a shell or agent block beside the focused pane"),
 		("agent-command \"<command>\"", "what agent blocks run"),
@@ -1089,8 +1097,9 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"print a file's text into the focused pane as if its program wrote it (\\e: ESC, \\a: BEL)",
 		),
 		(
-			"remote loopback|state|identity|add|stage|peers|popover|hosts|switch|disconnect|rtt|hold|\
-			 release|peer-join|peer-leave ...",
+			"remote loopback|state|identity|service|add|stage|peers|ssh-hosts|setup|setup-step|\
+			 setup-fail|setup-offer|popover|hosts|switch|disconnect|rtt|hold|release|peer-join|\
+			 peer-leave ...",
 			"remote hosts, played by an in-process daemon",
 		),
 		(
@@ -1108,13 +1117,17 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		),
 		(
 			"files show|hide|toggle|focus|fixture|root|follow|expand|collapse|select|cursor|filter|\
-			 touch|rm|storm|hold|release|poll|watch|width|reveal|wait ...",
+			 touch|rm|storm|hold|release|poll|watch|width|reveal|model <n>|wait ...",
 			"the Files pane",
 		),
 		(
-			"file open|mode|goto|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|menu|\
-			 choose|wait ...",
+			"file open|mode|goto|offset|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|\
+			 menu|choose|change|peek|autosave|wait ...",
 			"file blocks",
+		),
+		(
+			"procs open|sort|tree|filter|select|menu|quit ...",
+			"task-manager blocks: sort, tree, filter, select and quit processes",
 		),
 		(
 			"screen open|display|fit|actual|control|click|key|type|wait ...",
@@ -1122,19 +1135,20 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			 runs share the synthetic test pattern, never the real screen)",
 		),
 		(
-			"git open|select|search|loading|diff|find|pick|set|whitespace|ai|tab|refs|dialog|menu|\
-			 peek|wait ...",
+			"git open|select|search|loading|diff|find|pick|context|set|whitespace|ai|tab|refs|\
+			 dialog|menu|peek|wait ...",
 			"git blocks and the Files pane's Changes and Refs tabs (desktop)",
 		),
 		(
 			"sqlite fixture|open|new|memory|area|sheet|log|write|revert|undo|exec|close ..., sqlite \
-			 structure|browse|execute|pragmas|cell|plot|dialogs ...",
+			 structure|browse|execute|pragmas|cell|plot|dialogs|tools ...",
 			"SQLite blocks: open databases (fixtures from goldens/fixtures/sqlite), drive their \
 			 areas",
 		),
 		(
 			"notebook fixture|new|open|select|edit|command|type|run|insert|kind|delete|undo|redo|\
-			 move|merge|split|collapse|clear|interrupt|restart|save|wait|sheet ...",
+			 move|merge|split|collapse|clear|interrupt|restart|save|wait|sheet|find|find-next|\
+			 find-previous|replace|find-close|find-option|complete|accept|inspect|help ...",
 			"notebook blocks: open notebooks (fixtures from goldens/fixtures/notebook), edit and \
 			 run cells with the real kernel (desktop)",
 		),
@@ -1164,7 +1178,8 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"the Kick off to cloud pill at that step (a stand-in job), or gone",
 		),
 		(
-			"carly open|close|new|ask|stream|reply|chip|fail|tool|voice|heard|said|alert|context ...",
+			"carly open|close|new|paste|ask|queue|stream|reply|step|command|fail|tool|lua|voice|\
+			 heard|said|task|last|ok|context ...",
 			"Carly, the assistant: her states without omp, or one of her Tern tools run for real",
 		),
 		(

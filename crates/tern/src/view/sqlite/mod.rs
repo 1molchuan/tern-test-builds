@@ -3145,7 +3145,7 @@ fn read_query(model: &browse::model::QueryModel, caps: &super::read::Caps) -> se
 	})
 }
 
-/// Every SQLite block's view for `state.sqlite_blocks[]`: what it holds,
+/// Every SQLite block's view for `state.sqlite_blocks.blocks[]`: what it holds,
 /// where its database stands, what it shows and each area's own state.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let blocks: Vec<serde_json::Value> = app

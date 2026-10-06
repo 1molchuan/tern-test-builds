@@ -5,7 +5,9 @@
 //! file), move the selection and the mode, type into the edited cell, run
 //! cells with the real kernel, change cells (insert, type, delete, undo,
 //! redo, move, merge, split, collapse, clear), drive the kernel, save,
-//! wait for the kernel to go idle and show sheets. Every command acts on
+//! wait for the kernel to go idle and show sheets, find and replace (`find`,
+//! `find-next`, `find-previous`, `replace`, `find-close`, `find-option`) and
+//! complete, accept, inspect or open help. Every command acts on
 //! the focused notebook block; `state.notebook_blocks` describes them.
 
 use std::{
@@ -240,8 +242,8 @@ impl Script {
 			_ => Err(String::from(
 				"notebook takes fixture, new, open, select, edit, command, type, run, insert, kind, \
 				 delete, undo, redo, move, merge, split, collapse, clear, interrupt, restart, save, \
-				 wait, sheet, find, find-next, find-previous, find-close, replace, complete, accept, \
-				 inspect, help",
+				 wait, sheet, find, find-next, find-previous, find-close, find-option, replace, \
+				 complete, accept, inspect, help",
 			)),
 		}
 	}

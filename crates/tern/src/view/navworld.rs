@@ -1,8 +1,8 @@
 //! World commands for tabs and navigation (see `world`):
 //!
-//! - `tabs horizontal|vertical|toggle`: the tab orientation, switched as ⇧⌘S
-//!   switches it (the tabs travel); `filter "<query>"`: type into the vertical
-//!   list's filter.
+//! - `tabs [horizontal|vertical|toggle]`: the tab orientation (bare: toggle),
+//!   switched as ⇧⌘S switches it (the tabs travel); `filter "<query>"`: type
+//!   into the vertical list's filter.
 //! - `status-bar [on|off]`: Show status line (default: toggle); `pane-headers
 //!   never|split|always`: when panes wear their headers.
 //! - `style <layout>|glass|clear|solid|islands|compact`: keep that interface
@@ -16,10 +16,10 @@
 //! - `running "<command line>"`: the focused pane reports that command as
 //!   running (as its shell would, OSC 133;C), for decks of programs a headless
 //!   run cannot start.
-//! - `drag-pane <n> [<m> left|right|up|down|center]`: pick up pane `n` of the
-//!   active tab (reading order, 1-based) as a drag of its handle does, and
-//!   hover it over pane `m`'s zone (the drop overlay); the harness's `drop X Y
-//!   text "tern-pane:<id>" move` drops it.
+//! - `drag-pane <n> [<m> left|right|up|down|center|tl|tr|bl|br]`: pick up pane
+//!   `n` of the active tab (reading order, 1-based) as a drag of its handle
+//!   does, and hover it over pane `m`'s zone (the drop overlay; a corner floats
+//!   it there); the harness's `drop X Y text "tern-pane:<id>" move` drops it.
 //! - `move-pane left|right|up|down`: ⇧⌥⌘ arrows; `move-pane tab <n>
 //!   ["<session>"]` (the current session's, or that session's `n`th tab) /
 //!   `move-pane new-tab`: Move pane to tab; `move-pane session "<session>"`:
@@ -44,10 +44,13 @@ const SETTLED_MS: f64 = 450.0;
 /// Settle after an orientation switch: the travel and its stagger (ms).
 const TRAVEL_MS: f64 = 900.0;
 
+/// What `drag-pane` takes.
+const DRAG_PANE_USAGE: &str = "drag-pane takes <n> [<m> left|right|up|down|center|tl|tr|bl|br]";
+
 /// A tabs and navigation world command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Nav {
-	/// `tabs horizontal|vertical|toggle` (`None`: toggle).
+	/// `tabs [horizontal|vertical|toggle]` (`None`: toggle).
 	Tabs(Option<TabOrientation>),
 	/// `tabs autohide on|off`.
 	TabsAutohide(bool),
@@ -180,7 +183,9 @@ impl Nav {
 				"" | "toggle" => Ok(Self::Tabs(None)),
 				"autohide on" => Ok(Self::TabsAutohide(true)),
 				"autohide off" => Ok(Self::TabsAutohide(false)),
-				_ => Err(String::from("tabs takes horizontal, vertical, toggle or autohide on|off")),
+				_ => Err(String::from(
+					"tabs takes nothing (toggle), horizontal, vertical, toggle or autohide on|off",
+				)),
 			},
 			"filter" => Ok(Self::Filter(text.clone())),
 			"status-bar" => match text.as_str() {
@@ -228,9 +233,9 @@ impl Nav {
 					.map_err(|_| String::from("drag-pane takes a pane number")),
 				[n, m, zone] => match (n.parse(), m.parse(), place(zone)) {
 					(Ok(n), Ok(m), Some(p)) => Ok(Self::DragPane(n, Some((m, p)))),
-					_ => Err(String::from("drag-pane takes <n> [<m> left|right|up|down|center]")),
+					_ => Err(String::from(DRAG_PANE_USAGE)),
 				},
-				_ => Err(String::from("drag-pane takes <n> [<m> left|right|up|down|center]")),
+				_ => Err(String::from(DRAG_PANE_USAGE)),
 			},
 			"move-pane" => match words.as_slice() {
 				["tab", n, session @ ..] => n

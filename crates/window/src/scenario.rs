@@ -97,9 +97,10 @@
 //!     message box, a button it lacks, several paths for a single pick). A
 //!     `save` of `save_file` writes the file. Headless only: a live window's
 //!     dialogs are native.
-//!   - `haptic-reply [ID] submitted|unsupported|failed "MESSAGE"`: answers the
-//!     oldest pending haptic request (or `ID`). Headless only, with no physical
-//!     feedback. Submitted acknowledges a request, not hardware delivery.
+//!   - `haptic-reply [ID] submitted|unsupported`, `haptic-reply [ID] failed
+//!     "MESSAGE"`: answers the oldest pending haptic request (or `ID`).
+//!     Headless only, with no physical feedback. Submitted acknowledges a
+//!     request, not hardware delivery.
 //!   - `notification-click ID [ACTION]`: the user clicks the posted
 //!     notification `ID` (or its action button); fails for unknown ones.
 //!   - `global-shortcut ACCEL`: the user presses a registered global shortcut
@@ -463,8 +464,8 @@ pub enum Op {
 		/// The answer.
 		answer: DialogAnswer,
 	},
-	/// `haptic-reply [ID] submitted|unsupported|failed "MESSAGE"`:
-	/// supplies a deterministic headless haptic response.
+	/// `haptic-reply [ID] submitted|unsupported` or `haptic-reply [ID] failed
+	/// "MESSAGE"`: supplies a deterministic headless haptic response.
 	HapticReply {
 		/// The request; `None`: the oldest pending one.
 		id:     Option<u64>,
@@ -1205,7 +1206,8 @@ fn parse_touch(a: &Args<'_>) -> Result<Op, String> {
 
 /// Parses a haptic response using the same optional leading id as dialogs.
 fn parse_haptic_reply(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str = "haptic-reply: expected [ID] submitted|unsupported|failed \"MESSAGE\"";
+	const USAGE: &str =
+		"haptic-reply: expected [ID] submitted|unsupported or [ID] failed \"MESSAGE\"";
 	let mut args = a.args;
 	let id = args
 		.first()
