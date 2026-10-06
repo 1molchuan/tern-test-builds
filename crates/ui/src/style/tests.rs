@@ -1112,6 +1112,37 @@ fn an_is_subject_whose_alternatives_are_keyed_re_matches_only_what_they_accept()
 }
 
 #[test]
+fn is_and_root_subjects_reach_every_element_they_match() {
+	let mut doc = doc_with(
+		":is(.a,[data-b]){margin-left:1px} :is(.k,:first-child){margin-top:2px}
+		 :is(nope,.n){margin-right:3px} :is(:is(.x,.y),p){padding-left:4px}
+		 :root{padding-top:5px}",
+	);
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "a k");
+	let b = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(b, "data-b", "");
+	let both = el(&mut doc, body, Tag::Div, "a");
+	doc.set_attr(both, "data-b", "");
+	let n = el(&mut doc, body, Tag::Div, "n y");
+	let para = el(&mut doc, body, Tag::P, "");
+	let lead = el(&mut doc, a, Tag::Div, "");
+	let left = |doc: &mut Document, node| px(&style(doc, node), Property::MarginLeft);
+	assert_eq!([a, b, both, n].map(|node| left(&mut doc, node)), [1.0, 1.0, 1.0, 0.0]);
+	// An unkeyed alternative keeps the selector universal.
+	assert_eq!(px(&style(&mut doc, lead), Property::MarginTop), 2.0, "`:first-child` alone");
+	assert_eq!(px(&style(&mut doc, a), Property::MarginTop), 2.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginTop), 0.0);
+	assert_eq!(px(&style(&mut doc, n), Property::MarginRight), 3.0, "an unknown tag adds nothing");
+	for node in [n, para] {
+		assert_eq!(px(&style(&mut doc, node), Property::PaddingLeft), 4.0, "nested `:is()`");
+	}
+	let root = doc.root();
+	assert_eq!(px(&style(&mut doc, root), Property::PaddingTop), 5.0);
+	assert_eq!(px(&style(&mut doc, body), Property::PaddingTop), 0.0, "`:root` is the root only");
+}
+
+#[test]
 fn ancestors_around_sibling_steps_re_match_below() {
 	let mut doc = doc_with(".a .b + .c{margin-left:1px} .s + .t .d{margin-top:2px}");
 	let body = doc.body();

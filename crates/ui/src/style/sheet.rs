@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 
 use super::{
 	Styles,
-	matching::{Bloom, BucketKey, CompiledSelector},
+	matching::{AncestorFilter, Bloom, BucketKey, CompiledSelector},
 };
 use crate::{
 	Atom, AttrValue, Document, NodeId, Tag,
@@ -88,6 +88,9 @@ impl PartialEq for Matched {
 /// An index entry: a rule and which of its selectors is filed here.
 #[derive(Debug)]
 struct Entry {
+	/// The selector's ancestor features, kept here so the entries an
+	/// element's ancestors rule out are skipped without reading the rule.
+	filter:   AncestorFilter,
 	/// The rule.
 	rule:     Rc<Rule>,
 	/// Selector index within the rule.
@@ -121,20 +124,27 @@ pub(super) struct RuleIndex {
 	tags:      FxHashMap<Tag, Vec<Entry>>,
 	/// By attribute name.
 	attrs:     FxHashMap<Atom, Vec<Entry>>,
+	/// `:root` subjects, tested on the root element only.
+	root:      Vec<Entry>,
 	/// Everything else.
 	universal: Vec<Entry>,
 }
 
 impl RuleIndex {
-	/// Files one selector of `rule`.
+	/// Files one selector of `rule` in each of its buckets.
 	fn insert(&mut self, rule: &Rc<Rule>, selector: u16) {
-		let entry = Entry { rule: Rc::clone(rule), selector };
-		match rule.selectors[usize::from(selector)].bucket() {
-			BucketKey::Id(id) => self.ids.entry(id).or_default().push(entry),
-			BucketKey::Class(class) => self.classes.entry(class).or_default().push(entry),
-			BucketKey::Tag(tag) => self.tags.entry(tag).or_default().push(entry),
-			BucketKey::Attr(name) => self.attrs.entry(name).or_default().push(entry),
-			BucketKey::Universal => self.universal.push(entry),
+		let compiled = &rule.selectors[usize::from(selector)];
+		let filter = compiled.ancestor_filter();
+		for key in compiled.buckets() {
+			let entry = Entry { filter: filter.clone(), rule: Rc::clone(rule), selector };
+			match key {
+				BucketKey::Root => self.root.push(entry),
+				BucketKey::Id(id) => self.ids.entry(id).or_default().push(entry),
+				BucketKey::Class(class) => self.classes.entry(class).or_default().push(entry),
+				BucketKey::Tag(tag) => self.tags.entry(tag).or_default().push(entry),
+				BucketKey::Attr(name) => self.attrs.entry(name).or_default().push(entry),
+				BucketKey::Universal => self.universal.push(entry),
+			}
 		}
 	}
 
@@ -157,6 +167,7 @@ impl RuleIndex {
 			entries.retain(&mut keep);
 			removed |= entries.len() != before;
 		}
+		self.root.retain(&mut keep);
 		self.universal.retain(&mut keep);
 		if removed {
 			self.ids.retain(|_, v| !v.is_empty());
@@ -455,6 +466,9 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Ma
 	let mut out: Vec<Matched> = Vec::new();
 	let mut consider = |entries: &[Entry]| {
 		for entry in entries {
+			if !entry.filter.admits(bloom) {
+				continue;
+			}
 			let rule = &entry.rule;
 			if let Some(media) = &rule.media
 				&& !media.matches(
@@ -467,7 +481,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Ma
 				continue;
 			}
 			let selector = &rule.selectors[usize::from(entry.selector)];
-			if !selector.matches(doc, node, Some(bloom)) {
+			if !selector.matches(doc, node) {
 				continue;
 			}
 			let pseudo = selector.pseudo_element;
@@ -502,6 +516,9 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Ma
 		{
 			consider(entries);
 		}
+	}
+	if node == doc.root() {
+		consider(&index.root);
 	}
 	consider(&index.universal);
 	out.sort_by_key(Matched::key);

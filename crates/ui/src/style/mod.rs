@@ -1277,7 +1277,6 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		pass.fresh = true;
 	}
 	let flags = n.dirty;
-	let display_before = n.style.computed.keyword(Property::Display);
 	let resume_animation = n.style.cache.resume_animation;
 	if resume_animation {
 		pass.fresh = true;
@@ -1310,7 +1309,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			hasher.finish() | 1
 		});
 		let adjacent = std::mem::replace(&mut doc.nodes[node].style.cache.prev, prev) != prev;
-		doc.styles.deps.sibling_change(doc, node, adjacent)
+		doc.styles
+			.deps
+			.sibling_change(doc, node, adjacent, &walk.bloom)
 	} else {
 		(false, false)
 	};
@@ -1373,7 +1374,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			let deferred = DeferredPlan {
 				full:    false,
 				dirty:   flags.contains(Dirty::DESCENDANT),
-				display: display_before,
+				display: n.style.computed.keyword(Property::Display),
 			};
 			if !defer_children(doc, node, pass.force, subjects, deferred, walk) {
 				return Some(Frame::element(doc, node, ChildPlan::default(), subjects, walk));
@@ -1385,6 +1386,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		return enter_generated(doc, node, pass, animated);
 	}
 
+	let display_before = n.style.computed.keyword(Property::Display);
 	let parent = n.parent;
 	let mut rematch_children = pass.rematch || resibling_below;
 	let rematch = pass.rematch || resibling || subject;
@@ -1568,10 +1570,12 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	}
 	// `:nth-*` / `:*-of-type` invalidation: any change to the element children
 	// (order, tags, classes, attributes) re-matches all of them.
-	let siblings_changed = doc.styles.uses_siblings && {
-		let sig = sibling_signature(doc, node);
-		std::mem::replace(&mut doc.nodes[node].style.cache.siblings, sig) != sig
-	};
+	let siblings_changed = doc.styles.uses_siblings
+		&& (style_dirty || replay || children_marked(doc, node))
+		&& {
+			let sig = sibling_signature(doc, node);
+			std::mem::replace(&mut doc.nodes[node].style.cache.siblings, sig) != sig
+		};
 	let plan = ChildPlan {
 		full: pass.full || replay_full,
 		rematch: rematch_children,
@@ -1706,6 +1710,20 @@ impl Frame {
 		}
 		clear_style_flags(doc, self.node);
 	}
+}
+
+/// Whether an element child of `parent` was inserted or had a tested class or
+/// attribute change since the last restyle (it is unstyled or style-dirty).
+/// Otherwise [`sibling_signature`] is what it was: removals mark the parent
+/// itself ([`children_changed`]), and every other change it hashes marks
+/// the child.
+fn children_marked(doc: &Document, parent: NodeId) -> bool {
+	doc.nodes[parent].children.iter().any(|&c| {
+		let n = &doc.nodes[c];
+		n.pseudo.is_none()
+			&& !n.is_text()
+			&& (n.dirty.contains(Dirty::STYLE) || !n.style.cache.styled)
+	})
 }
 
 /// Hash of `parent`'s element children in order with the features structural
@@ -2734,7 +2752,7 @@ pub(crate) fn viewport_changed(doc: &mut Document, old: [f32; 2]) {
 		// A selector's subject is the host for pseudo-element rules.
 		let flips = flipped
 			.iter()
-			.any(|r| r.selectors.iter().any(|s| s.matches(doc, node, None)));
+			.any(|r| r.selectors.iter().any(|s| s.matches(doc, node)));
 		if flips {
 			doc.mark_style(node);
 			continue;

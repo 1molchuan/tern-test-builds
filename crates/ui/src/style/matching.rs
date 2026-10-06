@@ -24,8 +24,34 @@ pub(super) struct CompiledSelector {
 	pub pseudo_element: Option<PseudoElement>,
 	/// Packed specificity.
 	pub specificity:    u32,
-	/// Bloom hashes every ancestor compound requires (quick reject).
-	ancestor_hashes:    SmallVec<[u32; 4]>,
+}
+
+/// Bloom hashes of the features a selector's ancestor compounds require: an
+/// element whose ancestors lack one cannot match, which [`Self::admits`]
+/// tells from the walk's [`Bloom`] without touching the selector.
+#[derive(Clone, Debug, Default)]
+pub(super) struct AncestorFilter(SmallVec<[u32; 4]>);
+
+impl AncestorFilter {
+	/// The required features of the compounds of `parts` linked to the last
+	/// one by ancestor steps (a `+` sibling and everything before it are not
+	/// ancestors).
+	fn of(parts: &[(Combinator, CompiledCompound)]) -> Self {
+		let mut hashes = SmallVec::new();
+		for i in (0..parts.len().saturating_sub(1)).rev() {
+			if parts[i + 1].0 == Combinator::NextSibling {
+				break;
+			}
+			parts[i].1.required_hashes(&mut hashes);
+		}
+		Self(hashes)
+	}
+
+	/// Whether every required feature may be on an ancestor in `bloom`, which
+	/// must hold every ancestor of the element tested.
+	pub(super) fn admits(&self, bloom: &Bloom) -> bool {
+		self.0.iter().all(|&h| bloom.may_contain(h))
+	}
 }
 
 /// A compound with interned names.
@@ -86,6 +112,8 @@ enum CompiledPseudo {
 /// Where the rule index files a selector (by its subject compound).
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(super) enum BucketKey {
+	/// `:root`, with nothing more selective.
+	Root,
 	/// `#id`.
 	Id(Box<str>),
 	/// `.class`.
@@ -127,9 +155,33 @@ struct Relaxed {
 	attrs:   SmallVec<[Atom; 1]>,
 }
 
+/// A relaxed selector prefix ([`relaxed_prefix`]) with the ancestor features
+/// it requires.
+#[derive(Debug)]
+struct Prefix {
+	/// Compounds left to right, as [`CompiledSelector`]'s.
+	parts:  Box<[(Combinator, CompiledCompound)]>,
+	/// Quick reject on the walk's ancestor bloom.
+	filter: AncestorFilter,
+}
+
+impl Prefix {
+	/// The relaxed `parts`.
+	fn new(parts: &[(Combinator, Compound)]) -> Self {
+		let parts = relaxed_prefix(parts);
+		let filter = AncestorFilter::of(&parts);
+		Self { parts, filter }
+	}
+
+	/// Whether element `node`, whose ancestors `bloom` holds, matches.
+	fn matches(&self, cx: &MatchCx<'_>, node: NodeId, bloom: &Bloom) -> bool {
+		self.filter.admits(bloom) && cx.matches_at(&self.parts, self.parts.len() - 1, node, None)
+	}
+}
+
 /// A relaxed selector prefix with whether its position-testing compound is an
 /// ancestor's.
-type SiblingPrefix = (Box<[(Combinator, CompiledCompound)]>, bool);
+type SiblingPrefix = (Prefix, bool);
 
 impl Relaxed {
 	/// These requirements and `compound`'s (tested on the same element).
@@ -276,7 +328,7 @@ pub(super) struct AncestorDeps {
 	/// Relaxed prefixes up to an ancestor compound that follows a `+` step:
 	/// an element they match whose previous sibling changed re-matches its
 	/// subtree.
-	adjacent_prefixes:   Vec<Box<[(Combinator, CompiledCompound)]>>,
+	adjacent_prefixes:   Vec<Prefix>,
 	/// Classes tested on an element's siblings: on a `+` step's previous
 	/// sibling and in `:nth-child(… of S)` filters. Only these (with
 	/// [`AncestorDeps::sibling_attrs`]) make a change among siblings.
@@ -381,12 +433,13 @@ impl AncestorDeps {
 	/// position, or follows a `+` step while `adjacent`: `node`'s previous
 	/// sibling changed) and whether its descendants may (the same, tested on
 	/// an ancestor), each on a compound that, pseudo-classes aside, matches
-	/// `node`.
+	/// `node`. `bloom` holds `node`'s ancestors.
 	pub(super) fn sibling_change(
 		&self,
 		doc: &Document,
 		node: NodeId,
 		adjacent: bool,
+		bloom: &Bloom,
 	) -> (bool, bool) {
 		let cx = MatchCx { doc };
 		let mut own = adjacent && self.adjacent_subject;
@@ -394,10 +447,10 @@ impl AncestorDeps {
 			&& self
 				.adjacent_prefixes
 				.iter()
-				.any(|parts| cx.matches_at(parts, parts.len() - 1, node, None));
-		for (parts, ancestor) in &self.sibling_prefixes {
+				.any(|prefix| prefix.matches(&cx, node, bloom));
+		for (prefix, ancestor) in &self.sibling_prefixes {
 			let seen = if *ancestor { below } else { own };
-			if seen || !cx.matches_at(parts, parts.len() - 1, node, None) {
+			if seen || !prefix.matches(&cx, node, bloom) {
 				continue;
 			}
 			if *ancestor {
@@ -437,7 +490,6 @@ impl CompiledSelector {
 	/// Compiles `selector`, recording its ancestor features into `deps`.
 	pub(super) fn new(selector: &Selector, deps: &mut AncestorDeps) -> Self {
 		let last = selector.parts.len().saturating_sub(1);
-		let mut ancestor_hashes = SmallVec::new();
 		let parts: Box<[(Combinator, CompiledCompound)]> = selector
 			.parts
 			.iter()
@@ -448,17 +500,6 @@ impl CompiledSelector {
 				(*combinator, compiled)
 			})
 			.collect();
-		// Only compounds linked to the subject by ancestor steps are in its
-		// ancestor bloom: a `+` sibling (and anything before it) is not.
-		let mut ancestor = true;
-		for i in (0..last).rev() {
-			if selector.parts[i + 1].0 == Combinator::NextSibling {
-				ancestor = false;
-			}
-			if ancestor {
-				parts[i].1.required_hashes(&mut ancestor_hashes);
-			}
-		}
 		// Descendant invalidation sets: every compound linked to its successor
 		// by a child or descendant step is an ancestor of the subject (the
 		// successor being the subject, an ancestor of it or a sibling of one).
@@ -494,7 +535,7 @@ impl CompiledSelector {
 			if parts[i].1.uses(&|p| p.is_edge() || p.is_indexed()) {
 				deps
 					.sibling_prefixes
-					.push((relaxed_prefix(&selector.parts[..=i]), i < last));
+					.push((Prefix::new(&selector.parts[..=i]), i < last));
 			}
 			if i > 0 && selector.parts[i].0 == Combinator::NextSibling {
 				if i == last {
@@ -502,16 +543,11 @@ impl CompiledSelector {
 				} else {
 					deps
 						.adjacent_prefixes
-						.push(relaxed_prefix(&selector.parts[..=i]));
+						.push(Prefix::new(&selector.parts[..=i]));
 				}
 			}
 		}
-		Self {
-			parts,
-			pseudo_element: selector.pseudo_element,
-			specificity: selector.specificity,
-			ancestor_hashes,
-		}
+		Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity }
 	}
 
 	/// Whether no element can ever match (unknown type selector somewhere).
@@ -519,22 +555,22 @@ impl CompiledSelector {
 		self.parts.iter().any(|(_, c)| c.never)
 	}
 
-	/// The index bucket of the subject compound.
-	pub(super) fn bucket(&self) -> BucketKey {
-		let Some((_, subject)) = self.parts.last() else {
-			return BucketKey::Universal;
-		};
-		if let Some(id) = &subject.id {
-			BucketKey::Id(id.clone())
-		} else if let Some(&class) = subject.classes.first() {
-			BucketKey::Class(class)
-		} else if let Some(tag) = subject.tag {
-			BucketKey::Tag(tag)
-		} else if let Some((name, _)) = subject.attrs.first() {
-			BucketKey::Attr(*name)
-		} else {
-			BucketKey::Universal
+	/// The index buckets of the subject compound: one an element it matches
+	/// is in, so an element tests only the selectors it may match. A subject
+	/// keyed only through `:is()` (`:is(h1, h2)`, `> :is(.head, .body)`) is
+	/// filed under each alternative's buckets.
+	pub(super) fn buckets(&self) -> SmallVec<[BucketKey; 2]> {
+		let mut out = SmallVec::new();
+		if !self.parts.last().is_some_and(|(_, s)| s.buckets(&mut out)) {
+			out.clear();
+			out.push(BucketKey::Universal);
 		}
+		out
+	}
+
+	/// The bloom hashes the selector's ancestor compounds require.
+	pub(super) fn ancestor_filter(&self) -> AncestorFilter {
+		AncestorFilter::of(&self.parts)
 	}
 
 	/// Whether the selector uses `:first-child` / `:last-child` /
@@ -564,14 +600,8 @@ impl CompiledSelector {
 		})
 	}
 
-	/// Whether element `node` matches. `bloom`, when given, must hold every
-	/// ancestor of `node`.
-	pub(super) fn matches(&self, doc: &Document, node: NodeId, bloom: Option<&Bloom>) -> bool {
-		if let Some(bloom) = bloom
-			&& self.ancestor_hashes.iter().any(|&h| !bloom.may_contain(h))
-		{
-			return false;
-		}
+	/// Whether element `node` matches.
+	pub(super) fn matches(&self, doc: &Document, node: NodeId) -> bool {
 		let cx = MatchCx { doc };
 		match self.parts.len() {
 			0 => false,
@@ -622,6 +652,44 @@ impl CompiledCompound {
 				CompiledPseudo::Is(list) => list.iter().all(Self::keyed),
 				_ => false,
 			})
+	}
+
+	/// Pushes onto `out` (once each) the index buckets of the elements this
+	/// compound matches: its most selective key, `:root`'s, or else the
+	/// buckets of every alternative of an `:is()` they all have (one that can
+	/// match nothing has none). False when it may match any element.
+	fn buckets(&self, out: &mut SmallVec<[BucketKey; 2]>) -> bool {
+		let key = if let Some(id) = &self.id {
+			BucketKey::Id(id.clone())
+		} else if let Some(&class) = self.classes.first() {
+			BucketKey::Class(class)
+		} else if let Some(tag) = self.tag {
+			BucketKey::Tag(tag)
+		} else if let Some((name, _)) = self.attrs.first() {
+			BucketKey::Attr(*name)
+		} else if self.pseudo.contains(&CompiledPseudo::Root) {
+			BucketKey::Root
+		} else {
+			return self.pseudo.iter().any(|p| {
+				let CompiledPseudo::Is(list) = p else {
+					return false;
+				};
+				let start = out.len();
+				let keyed = list
+					.iter()
+					.filter(|alt| !alt.never)
+					.all(|alt| alt.buckets(out));
+				if !keyed || out.len() == start {
+					out.truncate(start);
+					return false;
+				}
+				true
+			});
+		};
+		if !out.contains(&key) {
+			out.push(key);
+		}
+		true
 	}
 
 	/// Adds every attribute name this compound (or a nested compound) tests to
@@ -1113,7 +1181,7 @@ impl Document {
 			return false;
 		};
 		let compiled = compile_list(&list);
-		self.nodes[node].tag().is_some() && compiled.iter().any(|s| s.matches(self, node, None))
+		self.nodes[node].tag().is_some() && compiled.iter().any(|s| s.matches(self, node))
 	}
 
 	/// Every element matching the selector list, in document order (DOM
@@ -1130,7 +1198,7 @@ impl Document {
 			if n.tag().is_none() || n.pseudo.is_some() {
 				continue;
 			}
-			if compiled.iter().any(|s| s.matches(self, node, None)) {
+			if compiled.iter().any(|s| s.matches(self, node)) {
 				found.push(node);
 			}
 			stack.extend(n.children.iter().rev().copied());
@@ -1144,7 +1212,7 @@ impl Document {
 		let list = css::parse_selectors(selectors).ok()?;
 		let compiled = compile_list(&list);
 		self.inclusive_ancestors(node).find(|&n| {
-			self.nodes[n].tag().is_some() && compiled.iter().any(|s| s.matches(self, n, None))
+			self.nodes[n].tag().is_some() && compiled.iter().any(|s| s.matches(self, n))
 		})
 	}
 }
