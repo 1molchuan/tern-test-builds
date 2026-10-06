@@ -165,9 +165,13 @@ pub struct AnimState {
 	/// ([`NodeAnim::pending_css`]), awaiting a reveal to start.
 	pending:      FxHashSet<NodeId>,
 	/// [`hide_deferred`]'s answers per walked node: it or an ancestor hides
-	/// ([`crate::style::hidden_boundary_memo`]); cleared every pass, kept for
-	/// its capacity.
+	/// ([`crate::style::hidden_boundary_memo`]). Kept across passes while
+	/// the boundaries in `hiding` hide; a detached subtree ([`disconnected`],
+	/// [`lifted`]) clears it (its answers move with it), a freed node drops
+	/// its own.
 	below_hidden: FxHashMap<NodeId, bool>,
+	/// The boundaries hiding when `below_hidden` was answered, sorted.
+	hiding:       Vec<NodeId>,
 	/// Reused ancestor path of that walk.
 	path:         Vec<NodeId>,
 }
@@ -339,6 +343,7 @@ fn restyled<'k>(
 /// every node in it starts without a before-change style, and CSS animations
 /// start afresh once the subtree is back in the document.
 pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {
+	doc.anim.below_hidden.clear();
 	let now = doc.now;
 	let mut stack = std::mem::take(&mut doc.anim.stack);
 	stack.push(root);
@@ -366,6 +371,7 @@ pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {
 /// Called when [`Document::lift`] detached `root`: the next tick decides
 /// whether it moved ([`landed`]).
 pub(crate) fn lifted(doc: &mut Document, root: NodeId) {
+	doc.anim.below_hidden.clear();
 	if !doc.anim.lifted.contains(&root) {
 		doc.anim.lifted.push(root);
 	}
@@ -512,6 +518,7 @@ pub(crate) fn start_revealed(doc: &mut Document) -> bool {
 
 /// Drops the sparse effect entries when a node is freed.
 pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
+	state.below_hidden.remove(&node);
 	if anim.indexed {
 		state.effect_nodes.remove(&node);
 	}
@@ -531,14 +538,18 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 /// sampled, or with CSS animations never started), not once per hidden pane,
 /// clean descendant or filling effect: effects parked by an earlier pass are
 /// skipped, and the walk for a hidden boundary above visits each ancestor
-/// once per pass.
+/// once while the same boundaries hide and nothing moves, not once per pass.
 pub(crate) fn hide_deferred(doc: &mut Document) {
 	let mut stack = std::mem::take(&mut doc.anim.stack);
 	stack.extend(doc.anim.running.iter().copied());
 	stack.extend(doc.anim.pending.iter().copied());
 	let mut below = std::mem::take(&mut doc.anim.below_hidden);
 	let mut path = std::mem::take(&mut doc.anim.path);
-	below.clear();
+	let mut hiding = std::mem::take(&mut doc.anim.hiding);
+	if crate::style::hiding_changed(doc, &mut hiding) {
+		below.clear();
+	}
+	doc.anim.hiding = hiding;
 	let mut parked = false;
 	while let Some(node) = stack.pop() {
 		let Some(n) = doc.nodes.get(node) else {

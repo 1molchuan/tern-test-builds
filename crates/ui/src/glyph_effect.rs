@@ -981,7 +981,7 @@ pub(crate) fn css_set_text(doc: &mut Document, node: NodeId, value: &str) -> boo
 	if !has_layout {
 		return false;
 	}
-	if doc.styles.dirty {
+	if doc.styles.dirty && crate::style::may_restyle(doc, node) {
 		doc.resolve_styles(node);
 	}
 	let Some(owner) = css_owner(doc, node) else {

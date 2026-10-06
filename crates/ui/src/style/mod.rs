@@ -940,6 +940,51 @@ pub(crate) fn hides(nodes: &Nodes, node: NodeId) -> bool {
 	n.style.cache.defer_hidden && n.style.computed.is(Property::Display, Keyword::None)
 }
 
+/// Whether the boundaries hiding now ([`hides`]) differ from `last` (sorted),
+/// which then becomes them: the answers of [`hidden_boundary_memo`] hold
+/// across passes until they do (or a subtree moves).
+pub(crate) fn hiding_changed(doc: &Document, last: &mut Vec<NodeId>) -> bool {
+	let nodes = &doc.nodes;
+	let hiding = || {
+		doc.styles
+			.hidden_roots
+			.iter()
+			.copied()
+			.filter(|&id| nodes.contains_key(id) && hides(nodes, id))
+	};
+	let mut count = 0;
+	let same = hiding().all(|id| {
+		count += 1;
+		last.binary_search(&id).is_ok()
+	}) && count == last.len();
+	if !same {
+		last.clear();
+		last.extend(hiding());
+		last.sort_unstable();
+	}
+	!same
+}
+
+/// Whether the pending restyle may change the computed style of `node` or an
+/// ancestor (all a text update's glyph-effect owner and config read): one of
+/// them is marked (classes, attributes, state, inline style, animated or
+/// viewport-read values), had its child list or a sibling-tested feature of a
+/// child change ([`child_marked`]; removals mark the parent), or defers hidden
+/// descendants; or everything restyles. Elsewhere a pending change reaches
+/// none of them.
+pub(crate) fn may_restyle(doc: &Document, node: NodeId) -> bool {
+	doc.styles.full
+		|| doc.inclusive_ancestors(node).any(|id| {
+			let n = &doc.nodes[id];
+			let cache = &n.style.cache;
+			n.dirty
+				.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED)
+				|| cache.children_marked
+				|| cache.deferred
+				|| cache.deferred_move
+		})
+}
+
 /// Whether an opted-in hidden ancestor excludes `node` from rendering.
 pub(crate) fn hidden_boundary(nodes: &Nodes, node: NodeId) -> bool {
 	let mut at = nodes[node].parent;
