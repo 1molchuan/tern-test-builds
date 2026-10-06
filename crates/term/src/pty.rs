@@ -173,6 +173,12 @@ pub trait Link: Send {
 	fn clear(&mut self);
 }
 
+	/// Whether the program waits for a password
+	/// ([`Terminal::password_input`] at the far end); never for a link
+	/// without a pseudoterminal behind it.
+	fn password_input(&self) -> bool {
+		false
+	}
 /// What [`Terminal::clear`] queues as program output: home, ED 2, ED 3.
 #[cfg(not(target_arch = "wasm32"))]
 const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
@@ -484,7 +490,7 @@ impl Terminal {
 		Ok(Self {
 			backend: Backend::Pty { master: pair.master, input, child, reader },
 			inbox,
-			screen: Screen::with_config(cols, rows, config),
+			screen,
 			status: None,
 			last_mouse_cell: None,
 			held_button: None,
@@ -644,7 +650,8 @@ impl Terminal {
 				}
 				let start = self.parsed;
 				let deadline = Instant::now() + PARSE_BUDGET;
-				let _span = tracing::trace_span!("pty_parse", bytes = self.backlog.len() - start).entered();
+				let _span =
+					tracing::trace_span!("pty_parse", bytes = self.backlog.len() - start).entered();
 				while self.parsed < self.backlog.len() {
 					let end = self.backlog.len().min(self.parsed + PARSE_CHUNK);
 					let chunk = &self.backlog[self.parsed..end];
@@ -1008,6 +1015,34 @@ impl Terminal {
 		match &self.backend {
 			Backend::Pty { child, .. } => child.process_id(),
 			Backend::Remote(_) => None,
+	/// Whether the program waits for a password: its pseudoterminal reads
+	/// whole lines without echoing them (`ICANON` on, `ECHO` off, as `sudo`,
+	/// `ssh` and `read -s` leave it), or a `kitten ssh` askpass asks for a
+	/// hidden answer on the screen. A remote terminal asks its far end
+	/// ([`Link::password_input`]).
+	///
+	/// A heuristic, polled (nothing signals a termios change): a program
+	/// reading a password in raw mode looks like any full-screen program and
+	/// goes unnoticed. Never on Windows, whose consoles have no termios.
+	#[must_use]
+	pub fn password_input(&self) -> bool {
+		match &self.backend {
+			#[cfg(unix)]
+			Backend::Pty { .. } => {
+				self
+					.asking
+					.as_ref()
+					.is_some_and(|ask| ask.hidden() && ask.waiting())
+					|| self.termios().is_some_and(|attrs| {
+						attrs.c_lflag & libc::ICANON != 0 && attrs.c_lflag & libc::ECHO == 0
+					})
+			},
+			#[cfg(windows)]
+			Backend::Pty { .. } => false,
+			Backend::Remote(link) => link.password_input(),
+		}
+	}
+
 		}
 	}
 
@@ -1111,18 +1146,13 @@ impl Terminal {
 		}
 	}
 
-	/// Signals the foreground process group when `byte` is the pseudoterminal's
-	/// interrupt, quit or suspend character and the line discipline would
-	/// handle signals; returns whether it did.
+	/// The pseudoterminal's line discipline settings; `None` for a remote
+	/// terminal (its program's pseudoterminal is the far end's) or when they
+	/// cannot be read.
 	#[cfg(unix)]
-	fn signal_for_key(&self, byte: u8) -> bool {
-		// A remote program's pseudoterminal turns the byte into the signal
-		// itself.
+	fn termios(&self) -> Option<libc::termios> {
 		let Backend::Pty { master, .. } = &self.backend else {
-			return false;
-		};
-		let Some(fd) = master.as_raw_fd() else {
-			return false;
+			return None;
 		};
 		let mut attrs = std::mem::MaybeUninit::<libc::termios>::uninit();
 		// SAFETY: `fd` is the master pseudoterminal this terminal owns and
@@ -1131,6 +1161,7 @@ impl Terminal {
 		if unsafe { libc::tcgetattr(fd, attrs.as_mut_ptr()) } != 0 {
 			return false;
 		}
+		let fd = master.as_raw_fd()?;
 		// SAFETY: `tcgetattr` returned 0, so it initialized `attrs`.
 		let attrs = unsafe { attrs.assume_init() };
 		if attrs.c_lflag & libc::ISIG == 0 {

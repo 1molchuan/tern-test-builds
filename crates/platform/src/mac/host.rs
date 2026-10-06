@@ -22,7 +22,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CACurrentMediaTime, CAMetalLayer, CAShapeLayer, CATransaction};
 
 use super::{
-	clipboard, dialog, dock, menu, notify, share, shell, shortcuts, system,
+	clipboard, dialog, dock, menu, notify, secure_input, share, shell, shortcuts, system,
 	view::{Deferred, StencilView},
 	webview::WebViews,
 	window,
@@ -737,6 +737,16 @@ impl Host {
 	/// low battery, or if `IOKit` refuses the assertion.
 	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
 		system::prevent_sleep(&self.view, keep);
+	}
+
+	/// Hides keystrokes from other processes' event taps and global
+	/// monitors while `on` (Secure Keyboard Entry), for this window; `false`
+	/// or closing the window drops its wish.
+	///
+	/// macOS: Carbon `EnableSecureEventInput`, held once app-wide while the
+	/// app is active and any window asks.
+	pub fn set_secure_input(&mut self, on: bool) {
+		secure_input::set(&self.view, on);
 	}
 
 	/// Embeds a web view loading `url` (nothing while empty) at `rect` (view

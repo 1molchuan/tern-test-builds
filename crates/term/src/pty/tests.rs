@@ -585,6 +585,29 @@ fn termios_signal_mode_signals_the_foreground_group() {
 	assert!(!screen_text(&term).contains("^C"), "{}", screen_text(&term));
 }
 
+#[test]
+fn only_a_line_read_without_echo_is_a_password_prompt() {
+	// Each step prints its name once its modes are set, then waits for a line
+	// (raw: a byte) before the next.
+	let script = "printf 'ECHOING\\n'; read l; stty -echo; printf 'HIDDEN\\n'; read l; stty raw; \
+	              printf 'RAW\\n'; head -c 1 >/dev/null; stty sane; printf 'SANE\\n'; read l";
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 8, || {})
+			.unwrap();
+	let step = |term: &mut Terminal, name: &str| {
+		assert!(wait_for_text(term, name, Duration::from_secs(10)), "{}", screen_text(term));
+		term.password_input()
+	};
+	assert!(!step(&mut term, "ECHOING"));
+	term.write(b"\r");
+	assert!(step(&mut term, "HIDDEN"));
+	term.write(b"\r");
+	// A full-screen program reads raw without echo too.
+	assert!(!step(&mut term, "RAW"));
+	term.write(b"x");
+	assert!(!step(&mut term, "SANE"));
+}
+
 /// Whether zsh would read a startup file in `home`, which is what makes
 /// [`crate::shell::inject`] apply to it.
 fn zsh_has_startup_files(home: &Path) -> bool {

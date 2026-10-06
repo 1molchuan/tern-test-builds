@@ -105,6 +105,7 @@ pub mod remoteworld;
 pub mod screen;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod screenshot;
+pub mod secure;
 pub mod sessions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sessworld;
@@ -305,6 +306,8 @@ pub struct Tern {
 	pub tree:           files::TreeView,
 	/// The native menu bar ([`window::menu_bar`]).
 	pub bar:            stencil_window::Menus,
+	/// Secure Keyboard Entry as the window last showed it.
+	pub secure:         secure::Secure,
 	/// The window controls drawn without server-side decorations.
 	pub csd:            csd::Csd,
 	/// Pinching the font size.
@@ -444,6 +447,7 @@ impl Tern {
 			prefs: prefs::Prefs::default(),
 			tree: files::TreeView::default(),
 			bar: stencil_window::Menus::default(),
+			secure: secure::Secure::default(),
 			csd: csd::Csd::default(),
 			zoom: zoom::Zoom::default(),
 			pip: pip::Pips::default(),
@@ -551,6 +555,7 @@ impl Tern {
 		hosts::sync(self);
 		tabbar::sync(self);
 		stage::sync(self);
+		secure::sync(self);
 		// The stage fits the grids to their panes: the views naming grid
 		// sizes (the status line, the tabs' details) catch up in this same
 		// render rather than with whatever renders next.
@@ -675,6 +680,8 @@ impl Tern {
 			Polled::Screens => screens(self),
 			Polled::Nothing => {},
 		}
+		// A password prompt's start or end may be all a wake brings.
+		secure::sync(self);
 		plugins::effects(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		prefs::poll(self);

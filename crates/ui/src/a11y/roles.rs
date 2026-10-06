@@ -5,7 +5,7 @@
 use accesskit::Role;
 
 use super::Names;
-use crate::{AttrValue, Node, Tag};
+use crate::{Atom, AttrValue, Node, Tag};
 
 /// A recognized `role` attribute token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,7 +124,7 @@ pub(super) fn native(
 	let role = match tag {
 		Tag::A if n.attr(names.href).is_some() => Role::Link,
 		Tag::Button => Role::Button,
-		Tag::Input => input_role(n, names),
+		Tag::Input => input_role(n, names.type_),
 		Tag::Textarea => Role::MultilineTextInput,
 		Tag::H1 | Tag::H2 | Tag::H3 | Tag::H4 => Role::Heading,
 		Tag::P => Role::Paragraph,
@@ -169,9 +169,10 @@ pub(super) fn native(
 	Some(role)
 }
 
-/// The role of an `<input>` by its `type`.
-fn input_role(n: &Node, names: &Names) -> Role {
-	match n.attr(names.type_).and_then(AttrValue::text).as_deref() {
+/// The role of an `<input>` by its `type` attribute (`type_`, the atom of
+/// `"type"`).
+pub fn input_role(n: &Node, type_: Atom) -> Role {
+	match n.attr(type_).and_then(AttrValue::text).as_deref() {
 		Some("search") => Role::SearchInput,
 		Some("password") => Role::PasswordInput,
 		Some("email") => Role::EmailInput,

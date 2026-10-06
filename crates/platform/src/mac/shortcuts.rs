@@ -26,7 +26,7 @@ use super::{
 use crate::{Accelerator, Event, HostError, Key, conventions::Keymap, input::vk};
 
 /// `OSStatus`.
-type OsStatus = i32;
+pub(super) type OsStatus = i32;
 /// `EventTargetRef`.
 type EventTargetRef = *mut c_void;
 /// `EventHandlerCallRef`.
@@ -60,7 +60,7 @@ struct EventHotKeyId {
 }
 
 /// `noErr`.
-const NO_ERR: OsStatus = 0;
+pub(super) const NO_ERR: OsStatus = 0;
 /// `eventNotHandledErr`.
 const EVENT_NOT_HANDLED_ERR: OsStatus = -9874;
 /// `eventHotKeyExistsErr`.

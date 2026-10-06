@@ -17,6 +17,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **`tern plugin install github.com/OWNER/REPO/PATH`** installs the plugin in a folder of a GitHub repository, such as the SDK's examples: `tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/jsonx`
 - **`tern remote setup HOST`** sets a machine up for Tern over your own `ssh` (your `~/.ssh/config`, agent and jump hosts apply): it installs Tern there in your home if it's missing, starts Tern's service for you, lets this device in, pins the host's key and adds the host to your list, reached directly (by its name, or its Tailscale or LAN address when ssh goes through a proxy) or over iroh when UDP 8376 doesn't get through
 - **Add a remote host in one click over SSH**: Add remote host (⌃⌘N) lists the hosts in your `~/.ssh/config` and sets the one you pick up for you — logs in with ssh, installs Tern there for your user, starts its service and pins its key — showing each step as it goes; a host a plain Connect could not reach or log in to offers Set up over SSH, and when ssh needs a password, Open in terminal runs the setup in a new tab where it can ask
+- **Secure Keyboard Entry on macOS**: while the focused pane waits for a password (`sudo`, `ssh`, `read -s`), other apps can't read what you type, and a lock in the pane's corner says so. Tern ▸ Secure Keyboard Entry (or Toggle Secure Keyboard Entry in the palette) keeps it on whenever a Tern window is focused, as in Terminal. Settings › Keyboard › Secure Keyboard Entry has both switches and one for the lock (`auto_secure_input`, `secure_keyboard_entry`, `secure_input_indication`)
+- A pane waiting for a password draws its cursor as a lock, on every platform
 
 ### Changed
 

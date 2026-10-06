@@ -104,6 +104,11 @@ impl Host {
 	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
 		prevent_sleep(&self.shared, keep);
 	}
+
+	/// Hides keystrokes from other processes while `on` (macOS Secure
+	/// Keyboard Entry). No-op: the browser owns keyboard input, and other
+	/// pages never see this one's.
+	pub const fn set_secure_input(&mut self, _on: bool) {}
 }
 
 /// The system state the host tracks per mounted canvas.

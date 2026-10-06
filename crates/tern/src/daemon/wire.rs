@@ -51,14 +51,14 @@ use crate::{
 /// sessions ([`Request::Git`], [`Reply::Git`]). 18: a window holds a
 /// pane's [`Reply::History`] until that pane's [`Reply::Snapshot`] came,
 /// so the network service may send it on a stream of its own
-/// ([`HISTORY_LANE`]).
+/// ([`HISTORY_LANE`]). 19: [`Reply::PasswordInput`].
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -891,7 +891,7 @@ pub enum Reply {
 	/// to allocate; `layout` is the last structure a window of its key
 	/// ([`Request::Hello`]'s `window`) sent; a [`Reply::Snapshot`] follows
 	/// for each of `panes` panes (that key's), then their
-	/// [`Reply::History`].
+	/// [`Reply::History`], then their [`Reply::PasswordInput`].
 	Welcome {
 		/// First id of the window's block.
 		ids:      u64,
@@ -997,6 +997,15 @@ pub enum Reply {
 		inspect: Inspect,
 	},
 	/// The answer to [`Request::Process`] `id`.
+	/// Whether pane `pane`'s program now waits for a password
+	/// (`stencil_term::Terminal::password_input` at the daemon), so windows
+	/// protect the keystrokes typed into it.
+	PasswordInput {
+		/// The pane.
+		pane: u64,
+		/// It waits for one.
+		on:   bool,
+	},
 	Process {
 		/// The request.
 		id:      u64,
@@ -2241,6 +2250,9 @@ impl TryFrom<pb::Reply> for Reply {
 				cols:      u16_of(m.cols)?,
 				rows:      u16_of(m.rows)?,
 				exited:    m.exited,
+			&Reply::PasswordInput { pane, on } => {
+				Kind::PasswordInput(reply::PasswordInput { pane, on })
+			},
 				keep_open: m.keep_open,
 				screen:    m.screen,
 			},
@@ -2319,9 +2331,9 @@ impl Reply {
 	/// control traffic.
 	///
 	/// The network service routes each pane's replies (snapshot, output,
-	/// exit, failure, keep-open), each pane's scrollback and each screen
-	/// session's to a stream of their own, so a flood of output, frames or
-	/// scrollback never delays the rest.
+	/// exit, failure, keep-open, password input), each pane's scrollback and
+	/// each screen session's to a stream of their own, so a flood of output,
+	/// frames or scrollback never delays the rest.
 	pub const fn route(&self) -> Option<Route> {
 		match self {
 			Self::History { pane, .. } => Some(Route::History(*pane)),
@@ -2329,6 +2341,7 @@ impl Reply {
 			| Self::Output { pane, .. }
 			| Self::Exited { pane, .. }
 			| Self::Failed { pane, .. }
+			Kind::PasswordInput(m) => Self::PasswordInput { pane: m.pane, on: m.on },
 			| Self::KeepOpen { pane, .. }
 			| Self::LensView { pane, .. } => Some(Route::Pane(*pane)),
 			Self::Screen { id, .. } => Some(Route::Screen(*id)),
@@ -2407,6 +2420,7 @@ impl TryFrom<pb::State> for State {
 			theme:      pb
 				.theme
 				.map_or_else(|| Ok(Theme::default()), Theme::try_from)?,
+			| Self::PasswordInput { pane, .. }
 			surfaces:   pb.surfaces.map(SurfaceEnv::from),
 			panes:      pb
 				.panes
@@ -2821,6 +2835,8 @@ mod tests {
 				since:    9,
 			})),
 			Reply::Event(Event::ClientLeft(ClientInfo {
+			Reply::PasswordInput { pane: 2, on: true },
+			Reply::PasswordInput { pane: 2, on: false },
 				conn:     3,
 				identity: chain,
 				kind:     ClientKind::Cli,
@@ -2936,6 +2952,7 @@ mod tests {
 				id:      3,
 				outcome: Outcome {
 					record:  Some(UndoRecord::Renamed {
+				| Reply::PasswordInput { pane, .. }
 						from: PathBuf::from("/a/x"),
 						to:   PathBuf::from("/a/y"),
 					}),

@@ -234,4 +234,21 @@ impl Document {
 	pub fn focused(&self) -> Option<NodeId> {
 		self.input.focused.filter(|&n| self.contains(n))
 	}
+
+	/// Whether the window is focused (key), per the last
+	/// [`InputEvent::WindowFocus`](crate::InputEvent::WindowFocus).
+	pub const fn window_focused(&self) -> bool {
+		!self.input.window_blurred
+	}
+
+	/// Whether the focused element is an `<input type="password">`, whose
+	/// keystrokes the window keeps from other processes.
+	pub fn password_focused(&self) -> bool {
+		self.focused().is_some_and(|n| {
+			let node = self.node(n);
+			node.tag() == Some(Tag::Input)
+				&& crate::a11y::roles::input_role(node, Atom::new("type"))
+					== accesskit::Role::PasswordInput
+		})
+	}
 }

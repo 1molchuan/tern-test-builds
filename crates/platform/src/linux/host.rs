@@ -530,6 +530,11 @@ impl Host {
 		self.win.prevent_sleep(keep);
 	}
 
+	/// Hides keystrokes from other processes while `on` (macOS Secure
+	/// Keyboard Entry). No-op: Wayland never shows a window's keystrokes to
+	/// other clients, and X11 offers no per-window refusal.
+	pub const fn set_secure_input(&mut self, _on: bool) {}
+
 	/// A handle to this callback's window.
 	pub fn window(&self) -> Window {
 		Window { win: Rc::clone(&self.win) }

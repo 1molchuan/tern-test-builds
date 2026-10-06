@@ -6,7 +6,9 @@
 //! (the 16 ANSI colors from the theme-aware palette in [`SHEET`],
 //! 256-color and truecolor exact), and rows are reshaped only when their
 //! runs change. Over it sit a cursor in the program's shape (block, beam,
-//! underline) that blinks while focused and turns hollow when not, and a
+//! underline; a lock while the program reads a password,
+//! [`Grid::set_password_input`]) that blinks while focused and turns hollow
+//! when not, and a
 //! visually hidden `<textarea>` at the cursor that owns keyboard focus. The
 //! host's [`CursorStyle`] ([`stencil_kit::caret`]) picks the shape a program
 //! has not, can stop or fade the blink, glide the cursor to each new cell and
@@ -147,13 +149,14 @@ use stencil_kit::{
 	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
 	scrollbar,
 };
+use stencil_icons::Icon;
 use stencil_term::{
 	CellSize, CellUrl, CursorShape, Key as TermKey, Mods, MouseAction, MouseButton, MouseEvent,
 	SelectionMode, SurfaceId, Terminal, prompt_bar::BarLook,
 };
 use stencil_ui::{
-	Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton, PointerType,
-	TimerId, Ui,
+	Component, Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton,
+	PointerType, TimerId, Ui,
 	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::Preedit,
@@ -444,6 +447,9 @@ struct Caret {
 pub struct Grid {
 	/// The host's id for this grid.
 	id:            u64,
+	/// It draws as a lock: the program reads a password
+	/// ([`Grid::set_password_input`]).
+	lock:  bool,
 	/// Drawing and key options.
 	options:       Options,
 	/// `.tv`: pointer and wheel target, measured for the grid size.
@@ -487,6 +493,11 @@ pub struct Grid {
 	back:          NodeId,
 	/// `.tv-back`, the back-to-live pill (it floats above the dock).
 	pill:          NodeId,
+	/// The program reads a password: the cursor draws as a lock
+	/// ([`Grid::set_password_input`]).
+	password:      bool,
+	/// The lock icon inside the cursor element while it shows one.
+	lock:          Option<NodeId>,
 	/// `.tv-grid`: the cells' box, moved by the rubber band.
 	body:          NodeId,
 	/// What the cells' painter draws.
@@ -1689,8 +1700,14 @@ impl Grid {
 				CursorShape::Beam => CaretShape::Bar,
 				CursorShape::Underline => CaretShape::Underline,
 			});
-		let shape = self.options.cursor.shape_for(program, CaretShape::Block);
-		let caret = Caret { at, ch, cols: cols.max(1), shape, y: y.to_bits(), field };
+		// A lock fills the cursor's cell, whatever its shape.
+		let lock = self.password;
+		let (shape, cols) = if lock {
+			(CaretShape::Block, 1)
+		} else {
+			(self.options.cursor.shape_for(program, CaretShape::Block), cols.max(1))
+		};
+		let caret = Caret { at, ch, cols, shape, y: y.to_bits(), field, lock };
 		let moved = self.caret.as_ref() != Some(&caret);
 		if moved {
 			self.epoch = ui.now;
@@ -1722,14 +1739,25 @@ impl Grid {
 				ui.toggle_class(self.cursor, "soft", caret.shape == CaretShape::Soft);
 				self.place_cursor(ui);
 				// A covering cursor shows the character under it in its ink; a
-				// powerline separator as the cells draw it, not as text.
-				let covered = caret.shape.covers().then_some(caret.ch.as_str());
+				// powerline separator as the cells draw it, not as text. A lock
+				// shows neither.
+				let covered = caret
+					.shape
+					.covers()
+					.then_some(caret.ch.as_str())
+					.filter(|_| !caret.lock);
 				let sprite = covered.and_then(powerline::alone);
 				if self.cursor_sprite.replace(sprite) != sprite {
 					ui.mark_paint(self.cursor);
 				}
-				let ch = covered.filter(|_| sprite.is_none()).unwrap_or("");
-				ui.set_text(self.cursor, ch);
+				if caret.lock {
+					self.show_lock(ui, m);
+				} else {
+					// The text replaces the lock icon.
+					self.lock = None;
+					let ch = covered.filter(|_| sprite.is_none()).unwrap_or("");
+					ui.set_text(self.cursor, ch);
+				}
 			} else {
 				self.travel.hide();
 				ui.add_class(self.cursor, "gone");
@@ -1746,6 +1774,7 @@ impl Grid {
 			} else {
 				whole_rows(back / f64::from(m.h))
 			}
+				ui.toggle_class(self.cursor, "lock", caret.lock);
 		} else {
 			screen.display_offset()
 		};
@@ -2792,6 +2821,37 @@ impl Grid {
 		ui.toggle_class(self.cursor, "off", off);
 		let blink_off = animate && focused && !phase.is_multiple_of(2) && self.blinking;
 		let mut frame = self.frame.borrow_mut();
+	/// Whether the program reads a password (a line without echo,
+	/// [`Terminal::password_input`]): its cursor draws as a lock in the
+	/// cursor's color, blinking, hollow and hidden as the cursor would.
+	pub fn set_password_input<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+		if self.password != on {
+			self.password = on;
+			self.restyled = true;
+			let now = ui.now;
+			ui.wake_at(now);
+		}
+	}
+
+	/// Shows the lock icon in the cursor element, as tall as the cell
+	/// (`m`) and centered on it.
+	fn show_lock<A: 'static>(&mut self, ui: &mut Ui<A>, m: Metrics) {
+		let cursor = self.cursor;
+		let svg = *self.lock.get_or_insert_with(|| {
+			ui.set_text(cursor, "");
+			let svg = Component::<A>::mount(Icon::Lock, ui, cursor).root;
+			ui.set_attr(svg, "aria-hidden", "true");
+			svg
+		});
+		ui.set_style(
+			svg,
+			InlineStyle::new()
+				.with(P::Left, Length::Px((m.w - m.h) / 2.0))
+				.with(P::Width, Length::Px(m.h))
+				.with(P::Height, Length::Px(m.h)),
+		);
+	}
+
 		if frame.blink_off != blink_off {
 			frame.blink_off = blink_off;
 			ui.mark_paint(self.rows_el);

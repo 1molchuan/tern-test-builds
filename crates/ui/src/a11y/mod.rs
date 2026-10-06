@@ -107,7 +107,7 @@
 
 mod build;
 mod names;
-mod roles;
+pub(crate) mod roles;
 #[cfg(test)]
 mod tests;
 pub(crate) mod text;

@@ -117,6 +117,11 @@ const CLAIM_CHECK: Duration = Duration::from_secs(1);
 /// ([`Daemon::follow_dirs`]).
 const FOLLOW_EVERY: Duration = Duration::from_secs(2);
 /// The id block each window gets (see [`Reply::Welcome`]).
+/// How often, while a window is attached, the panes are checked for a
+/// program waiting for a password ([`Daemon::check_passwords`]): nothing
+/// signals a terminal turning its echo off.
+#[cfg(unix)]
+const PASSWORD_EVERY: Duration = Duration::from_millis(200);
 const ID_BLOCK: u64 = 1 << 32;
 /// Most Files tree sessions one client may keep open.
 const MAX_TREES: usize = 8;
@@ -324,6 +329,9 @@ struct Pane {
 
 /// What the daemon knows of a tmux client in front of a pane's shell,
 /// which keeps the directories its own shells report (OSC 7) to itself.
+	/// Whether its windows were last told its program waits for a password
+	/// ([`Reply::PasswordInput`]); `None` until they were told at all.
+	password:  Option<bool>,
 #[derive(Debug, Default)]
 struct FollowedTmux {
 	/// Where the tmux pane it shows works, as its server last said; `None`
@@ -352,6 +360,11 @@ impl Pane {
 	/// runs a command (`-c`: an agent), which still runs, and no shell
 	/// reported a directory (OSC 7), which would say better.
 	fn follows_dir(&self) -> bool {
+	/// Whether its program, still running, waits for a password.
+	fn password_input(&self) -> bool {
+		self.open && self.exited.is_none() && self.term.password_input()
+	}
+
 		self.plugin.is_none()
 			&& self.exited.is_none()
 			&& self.args.iter().any(|a| a == "-c")
@@ -1020,6 +1033,44 @@ impl Daemon {
 			// saved.
 			let reaping = self.panes.values().any(|p| !p.open && p.exited.is_none());
 			// Idle waits wake it when they may hold.
+	/// Tells pane `id`'s windows whether its program waits for a password
+	/// ([`Reply::PasswordInput`]) when that changed since they were last
+	/// told, so they protect the keystrokes typed into it.
+	fn check_password(&mut self, id: u64) {
+		let Some(pane) = self.panes.get_mut(&id) else {
+			return;
+		};
+		let on = pane.password_input();
+		if pane.password == Some(on) {
+			return;
+		}
+		pane.password = Some(on);
+		self.tell_pane(id, &Reply::PasswordInput { pane: id, on });
+	}
+
+	/// [`Daemon::check_password`] for every pane whose windows' news is old.
+	#[cfg(unix)]
+	fn check_passwords(&mut self) {
+		let changed: Vec<u64> = self
+			.panes
+			.iter()
+			.filter(|(_, p)| p.password != Some(p.password_input()))
+			.map(|(&id, _)| id)
+			.collect();
+		for id in changed {
+			self.check_password(id);
+		}
+	}
+
+	/// A window is attached: someone hears about the panes.
+	#[cfg(unix)]
+	fn watched(&self) -> bool {
+		self
+			.clients
+			.values()
+			.any(|c| c.ready && c.kind != ClientKind::Cli)
+	}
+
 			let timeout = if reaping || self.relaid {
 				50
 			} else {
@@ -1028,6 +1079,8 @@ impl Daemon {
 			if !self.wait(&wakeup, timeout) {
 				return End::Failed;
 			}
+		#[cfg(unix)]
+		let mut asked = Instant::now();
 			#[cfg(unix)]
 			if let Some(signal) = stop::caught() {
 				return End::Stopped(Some(signal));
@@ -1039,6 +1092,14 @@ impl Daemon {
 				// Back only when it failed.
 				let error = self.hand_over(&exe);
 				tracing::warn!(error = %error, "cannot hand the daemon over");
+			// A daemon nobody watches does not poll the panes' terminals.
+			#[cfg(unix)]
+			let timeout = if self.watched() {
+				let left = PASSWORD_EVERY.saturating_sub(asked.elapsed()).as_millis();
+				timeout.min(i32::try_from(left).unwrap_or(i32::MAX))
+			} else {
+				timeout
+			};
 				self.send(from, &Reply::Error { id, error });
 			}
 			if checked.elapsed() >= CLAIM_CHECK {
@@ -1065,6 +1126,11 @@ impl Daemon {
 				(true, None) => idle_since = Some(Instant::now()),
 				(true, Some(since)) if since.elapsed() >= IDLE_EXIT => return End::Idle,
 				(true, Some(_)) => {},
+			}
+			#[cfg(unix)]
+			if asked.elapsed() >= PASSWORD_EVERY && self.watched() {
+				self.check_passwords();
+				asked = Instant::now();
 			}
 		}
 	}
@@ -1422,6 +1488,8 @@ impl Daemon {
 	}
 
 	/// Follows a tmux client in front of pane `id`'s shell into the
+		// A prompt printed right after the echo went off.
+		self.check_password(id);
 	/// directory of the tmux pane it shows, asking its server on a thread of
 	/// its own ([`Note::Tmux`], [`Daemon::tmux_answered`]); once it left,
 	/// tells the shell's own directory again. True while one is in front.
@@ -2328,12 +2396,21 @@ impl Daemon {
 				};
 				let blank = Reply::Snapshot {
 					pane:      spawn.pane,
+			// After every history: the handshake reads only the snapshots.
+			for &(pane, p) in &shown {
+				frames.push(Reply::PasswordInput { pane, on: p.password_input() });
+			}
 					cols:      screen.cols(),
 					rows:      screen.rows(),
 					exited:    None,
 					keep_open: spawn.keep_open,
+		let shown: Vec<u64> = shown.into_iter().map(|(pane, _)| pane).collect();
 					screen:    Bytes::from(screen.save()),
 				};
+		// The key's other windows learn what this one just did.
+		for pane in shown {
+			self.check_password(pane);
+		}
 				let window = self.window_of(from);
 				self.broadcast(&blank, Some(from), &window);
 				self.emit(&Event::PaneSpawned { pane: spawn.pane, by: from });
@@ -2461,6 +2538,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Inspect { .. } => "inspect",
 		Request::Process { .. } => "process",
 		Request::Put { .. } => "put",
+			password: None,
 		Request::Capture { .. } => "capture",
 		Request::Key { .. } => "key",
 		Request::Mouse { .. } => "mouse",

@@ -480,15 +480,19 @@ impl<D: Doc> DocWindow<D> {
 		host.request_frame();
 	}
 
-	/// Pushes the document's [`System`](crate::System) requests, keeps the
+	/// Pushes the document's [`System`](crate::System) requests (secure input
+	/// following window focus and a focused password field), keeps the
 	/// accessibility root's name on its title, and reports failed calls and
 	/// worker-thread results to the document (pushing what it requests in
 	/// answer).
 	fn push_system(&mut self, host: &mut Host) {
 		loop {
+			let ui = self.doc.ui();
+			let (focused, password) = (ui.window_focused(), ui.password_focused());
 			let Some(system) = self.doc.system() else {
 				return;
 			};
+			system.sync_secure_input(focused, password);
 			system.push(host);
 			if let Some(title) = system.title()
 				&& self.title != title

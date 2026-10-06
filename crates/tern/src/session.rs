@@ -2907,6 +2907,13 @@ impl Session {
 		self.ephemeral
 	}
 
+	/// Keeps Secure Keyboard Entry on whenever the window is focused, or
+	/// only at password prompts again, and saves it.
+	pub fn toggle_secure_keyboard_entry(&mut self) {
+		self.settings.secure_keyboard_entry = !self.settings.secure_keyboard_entry;
+		self.save_settings();
+	}
+
 	/// Clamps and applies a validated preference tree through the normal save
 	/// pipeline.
 	pub fn apply_settings(&mut self, mut settings: Settings) {

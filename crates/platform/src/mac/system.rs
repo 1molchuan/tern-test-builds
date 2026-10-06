@@ -1,7 +1,8 @@
 //! System state: power and session changes, the accent color and the
 //! displays (observed app-wide, delivered to every window), idle time, the
 //! cursor position, and sleep prevention through `IOKit` power assertions
-//! (one per window, released when it closes).
+//! (one per window, released when it closes). App activation reaches
+//! secure keyboard entry.
 
 use std::{
 	cell::{Cell, OnceCell, RefCell},
@@ -12,7 +13,9 @@ use std::{
 
 use objc2::{MainThreadOnly, define_class, msg_send, rc::Retained, runtime::AnyObject, sel};
 use objc2_app_kit::{
-	NSApplicationDidChangeScreenParametersNotification, NSColor, NSColorSpace, NSEvent, NSScreen,
+	NSApplication, NSApplicationDidBecomeActiveNotification,
+	NSApplicationDidChangeScreenParametersNotification,
+	NSApplicationDidResignActiveNotification, NSColor, NSColorSpace, NSEvent, NSScreen,
 	NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceDidWakeNotification,
 	NSWorkspaceWillSleepNotification,
 };
@@ -24,7 +27,7 @@ use objc2_foundation::{
 };
 use stencil_color::Rgba;
 
-use super::{view::StencilView, window};
+use super::{secure_input, view::StencilView, window};
 use crate::{Display, Event, KeepAwake, Point, PowerEvent};
 
 /// `IOPMAssertionID`.
@@ -124,6 +127,16 @@ define_class!(
 			tracing::debug!("display changed");
 			broadcast(&Event::DisplaysChanged);
 		}
+
+		#[unsafe(method(stencilDidBecomeActive:))]
+		fn did_become_active(&self, _notification: &NSNotification) {
+			secure_input::app_active(true);
+		}
+
+		#[unsafe(method(stencilDidResignActive:))]
+		fn did_resign_active(&self, _notification: &NSNotification) {
+			secure_input::app_active(false);
+		}
 	}
 );
 
@@ -139,7 +152,7 @@ impl SystemObserver {
 /// Starts observing sleep and wake (`NSWorkspace`), screen lock and unlock
 /// (the `com.apple.screenIsLocked`/`screenIsUnlocked` distributed
 /// notifications, delivered even while the app is inactive), system color
-/// changes and screen configuration changes. Idempotent.
+/// changes, screen configuration changes and app activation. Idempotent.
 pub fn install(mtm: MainThreadMarker) {
 	OBSERVER.with(|cell| {
 		cell.get_or_init(|| {
@@ -191,7 +204,21 @@ pub fn install(mtm: MainThreadMarker) {
 					Some(NSApplicationDidChangeScreenParametersNotification),
 					None,
 				);
+				local.addObserver_selector_name_object(
+					target,
+					sel!(stencilDidBecomeActive:),
+					Some(NSApplicationDidBecomeActiveNotification),
+					None,
+				);
+				local.addObserver_selector_name_object(
+					target,
+					sel!(stencilDidResignActive:),
+					Some(NSApplicationDidResignActiveNotification),
+					None,
+				);
 			}
+			// Activation before the observers existed sends no notification.
+			secure_input::app_active(NSApplication::sharedApplication(mtm).isActive());
 			observer
 		});
 	});

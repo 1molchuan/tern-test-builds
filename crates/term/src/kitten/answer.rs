@@ -254,6 +254,12 @@ mod ask {
 			Ok((ask, text))
 		}
 
+		/// Whether what is typed stays off the screen (a password or
+		/// passphrase).
+		pub(crate) const fn hidden(&self) -> bool {
+			self.hidden
+		}
+
 		/// Whether the askpass still waits: it removes the object as it
 		/// ends, so a question whose object is gone has nobody to answer.
 		pub(crate) fn waiting(&self) -> bool {

@@ -305,6 +305,9 @@ pub enum Command {
 	/// Copy (and save) the window rendered offscreen on a backdrop of the
 	/// theme's colors.
 	Screenshot,
+	/// Keep Secure Keyboard Entry on whenever the window is focused, or
+	/// only at password prompts again (macOS).
+	SecureKeyboardEntry,
 	/// List the commands alone (the palette's Commands scope, VS Code's
 	/// Show All Commands).
 	ShowCommands,
@@ -365,7 +368,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 171] = [
+	pub const ALL: [Self; 172] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -472,6 +475,7 @@ impl Command {
 		Self::Inbox,
 		Self::ClearInbox,
 		Self::ShowPreviousTab,
+		Self::SecureKeyboardEntry,
 		Self::TidyTabTitle,
 		Self::FocusTabs,
 		Self::GotoDirectory,
@@ -648,6 +652,7 @@ impl Command {
 			Self::TidyTabTitle => "Tidy tab title",
 			Self::FocusTabs => "Focus tab list",
 			Self::PaneHeaders(PaneHeaders::Never) => "Pane headers: Never",
+			Self::SecureKeyboardEntry => "Toggle Secure Keyboard Entry",
 			Self::PaneHeaders(PaneHeaders::Split) => "Pane headers: When split",
 			Self::PaneHeaders(PaneHeaders::Always) => "Pane headers: Always",
 			Self::StatusBar => "Show status line",
@@ -890,6 +895,7 @@ impl Command {
 			Self::ReleaseNotes => "release_notes",
 			Self::RestartToUpdate => "restart_to_update",
 			Self::RestartSessionDaemon => "restart_session_daemon",
+			Self::SecureKeyboardEntry => "secure_keyboard_entry",
 		}
 	}
 
@@ -1057,6 +1063,7 @@ impl Command {
 			Self::MovePane(Dir::Right) => Icon::ChevR,
 			Self::MovePane(Dir::Up) => Icon::ChevUp,
 			Self::MovePane(Dir::Down) => Icon::Chev,
+			Self::SecureKeyboardEntry => Icon::Lock,
 			Self::MovePaneToTab => Icon::Split,
 			Self::MovePaneToSession => Icon::Layers,
 			Self::SwitchHost => Icon::Server,
@@ -1180,6 +1187,8 @@ impl Command {
 
 	/// Whether the command is destructive (the palette tints it).
 	pub const fn danger(self) -> bool {
+			// Only macOS keeps other apps from reading the keys.
+			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
 		matches!(self, Self::ClosePane | Self::CloseTab | Self::CloseSession | Self::Quit)
 	}
 
@@ -1196,6 +1205,7 @@ impl Command {
 			Self::NewTab
 				| Self::NewWindow
 				| Self::NewShellBlock
+			Self::SecureKeyboardEntry => s.settings.secure_keyboard_entry,
 				| Self::NewAgentBlock
 				| Self::SplitRight
 				| Self::SplitDown
@@ -1710,6 +1720,7 @@ impl Command {
 			Self::SessionNote => {
 				palette::close(app);
 				if app.session.session_note().is_some() {
+			Self::SecureKeyboardEntry => s.toggle_secure_keyboard_entry(),
 					app.render();
 				}
 				return;

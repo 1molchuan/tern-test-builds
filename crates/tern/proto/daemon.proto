@@ -609,7 +609,8 @@ message Event {
 message Reply {
   // The answer to `Request.Hello`: ids from `ids` on are the window's to
   // allocate; a `Snapshot` follows for each of `panes` panes (the window
-  // key's), then their `History`.
+  // key's), then their `History`, then (since level 19) their
+  // `PasswordInput`.
   message Welcome {
     // First id of the window's block.
     uint64 ids = 1;
@@ -814,6 +815,12 @@ message Reply {
     Layout layout = 6;
     Failed failed = 7;
     Dir dir = 8;
+  // Whether a pane's program now waits for a password (its terminal reads
+  // a line without echoing it), so windows protect the keystrokes.
+  message PasswordInput {
+    uint64 pane = 1;
+    bool on = 2;
+  }
     // The chain `Request.Whoami` asked for.
     Identity identity = 9;
     KeepOpen keep_open = 10;
@@ -866,6 +873,8 @@ message PaneState {
   uint32 cols = 9;
   uint32 rows = 10;
   // Its program's exit status, if it had exited.
+    // Level 19.
+    PasswordInput password_input = 31;
   optional sint32 exited = 11;
   // It stays after its program exits.
   bool keep_open = 12;

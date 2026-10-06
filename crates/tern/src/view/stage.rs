@@ -562,6 +562,14 @@ impl Stage {
 			.and_then(|v| v.body.file_mut())
 	}
 
+	/// Every terminal grid with its pane's id and root (`.tn-pane`).
+	pub fn grids_mut(&mut self) -> impl Iterator<Item = (u64, NodeId, &mut Grid)> {
+		self
+			.panes
+			.iter_mut()
+			.filter_map(|v| Some((v.id, v.root, v.body.grid_mut()?)))
+	}
+
 	/// Every file block's view with its block's id.
 	pub fn files(&self) -> impl Iterator<Item = (u64, &FileView)> {
 		self
@@ -1052,6 +1060,12 @@ fn mount_pane(app: &mut Tern, id: u64) {
 				<div class="tn-glow-bloom"><div class="tn-glow-band"/></div>
 				<div class="tn-glow-ring"/>
 			</div>
+		);
+		// The lock badge while Secure Keyboard Entry is on
+		// (`.tn-pane.secure`, [`super::secure`]).
+		ui!(ui, r.body =>
+			<span class="tn-secure" role="img" title={super::secure::BADGE}
+				aria-label={super::secure::BADGE}><i:lock/></span>
 		);
 		BodyView::Grid(Box::new(grid))
 	};
@@ -2494,12 +2508,21 @@ pub fn tick(app: &mut Tern) -> bool {
 		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
 			continue;
 		};
-		// Remote panes echo predictively while their link is slow.
+		// Remote panes echo predictively while their link is slow, never a
+		// password: its program doesn't echo it.
+		let password = session
+			.pane(view.id)
+			.and_then(|p| p.term.as_ref())
+			.is_some_and(stencil_term::Terminal::password_input);
 		let echo = session
 			.pane_rtt(view.id)
 			.map(|rtt| stencil_termview::predict::Echo { srtt: rtt.as_secs_f64() * 1000.0 });
+			.filter(|_| !password)
 		grid.set_echo(echo);
 		let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
+		// This window's own PTYs (headless runs) say nothing when a prompt
+		// starts; the daemon's panes wake the window ([`super::secure`]).
+		grid.set_password_input(ui, password);
 		frames |= grid.tick(ui, term, window);
 		// A pane that never had a surface, or whose last one is dropped, has
 		// nothing to sync.

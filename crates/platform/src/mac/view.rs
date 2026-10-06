@@ -1013,6 +1013,7 @@ impl StencilView {
 		super::notify::window_closed(self);
 		super::shortcuts::window_closed(self);
 		super::system::window_closed(self);
+		super::secure_input::window_closed(self);
 		self.close_popup_menu();
 		if let Some(link) = iv.link.replace(None) {
 			link.invalidate();

@@ -182,7 +182,7 @@ export function commands(z: Zod): Command[] {
       bare(
          'system',
          'read',
-         'System integration state: pending dialogs (ids), notifications, badge, progress, title, recent documents, global shortcuts, accent, displays and a log of one-shot requests (dialogs, shell calls, clipboard writes).'
+         'System integration state: pending dialogs (ids), notifications, badge, progress, title, recent documents, global shortcuts, secure input, accent, displays and a log of one-shot requests (dialogs, shell calls, clipboard writes).'
       ),
       def({
          name: 'css',

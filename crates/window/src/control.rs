@@ -469,8 +469,10 @@ pub enum Control {
 	/// `system`: the document's system integration
 	/// ([`Doc::system`](crate::Doc::system)): pending `dialogs` (id, kind and
 	/// spec), posted `notifications`, `badge`, `progress`, `title`, `edited`,
-	/// `represented`, `recent` documents, global `shortcuts`, `sleep`, the
-	/// `accent` and `displays` snapshots, and a `log` of the latest one-shot
+	/// `represented`, `recent` documents, global `shortcuts`, `sleep`,
+	/// `secure_input` (keystrokes hidden from other processes: the window is
+	/// focused and the app or a focused password field asks), the `accent`
+	/// and `displays` snapshots, and a `log` of the latest one-shot
 	/// requests (dialogs, shell calls, notifications, clipboard writes, …).
 	System,
 	/// `css [NAME [PATH]]`: restyles a running app without rebuilding. With

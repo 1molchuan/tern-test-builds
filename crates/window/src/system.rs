@@ -303,27 +303,30 @@ impl AssocJob {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct State {
 	/// Dock / taskbar badge.
-	badge:       Option<String>,
+	badge:        Option<String>,
 	/// Dock / taskbar progress.
-	progress:    Progress,
+	progress:     Progress,
 	/// Window title (`None`: the window options' title, never set).
-	title:       Option<String>,
+	title:        Option<String>,
 	/// Unsaved changes (the close button's dot).
-	edited:      bool,
+	edited:       bool,
 	/// The file the window represents (title-bar proxy icon).
-	represented: Option<PathBuf>,
+	represented:  Option<PathBuf>,
 	/// What is kept awake.
-	sleep:       Option<KeepAwake>,
+	sleep:        Option<KeepAwake>,
 	/// Registered global shortcuts, in registration order.
-	shortcuts:   Vec<Accelerator>,
+	shortcuts:    Vec<Accelerator>,
+	/// Keystrokes hidden from other processes (effective: the window is
+	/// focused and the app or a focused password field wants it).
+	secure_input: bool,
 }
 
 /// A document's system integration beyond its window.
 ///
 /// Dialogs, shell calls, notifications, clipboard writes, Dock / taskbar
 /// and window state, recent documents, global shortcuts, sleep prevention,
-/// the system share UI and URL-scheme / file-type registration, plus cached
-/// accent color and display snapshots.
+/// secure keyboard entry, the system share UI and URL-scheme / file-type
+/// registration, plus cached accent color and display snapshots.
 ///
 /// The app owns one (returned by [`Doc::system`](crate::Doc::system)) and
 /// calls it from any handler, without a [`Host`]: drivers push requests to
@@ -352,6 +355,8 @@ pub struct System {
 	pushed:            State,
 	/// `want` changed since the last push.
 	dirty:             bool,
+	/// The app wants secure input while the window is focused.
+	secure_wish:       bool,
 	/// The last dialog id handed out.
 	last_dialog:       u64,
 	/// The last haptic id handed out.
@@ -667,6 +672,20 @@ impl System {
 		self.set(|s| &mut s.sleep, keep);
 	}
 
+	/// The app's wish that keystrokes to this window be hidden from other
+	/// processes (macOS Secure Keyboard Entry) while the window is focused;
+	/// a focused password field asks for it on its own.
+	pub const fn set_secure_input(&mut self, on: bool) {
+		self.secure_wish = on;
+	}
+
+	/// Derives the effective secure-input state from the window's focus, the
+	/// app's wish and whether the focused element is a password field.
+	pub(crate) fn sync_secure_input(&mut self, focused: bool, password: bool) {
+		let on = focused && (self.secure_wish || password);
+		self.set(|s| &mut s.secure_input, on);
+	}
+
 	/// Registers a system-wide shortcut; presses arrive as
 	/// [`SystemEvent::GlobalShortcut`], a refusal as [`SystemEvent::Failed`]
 	/// (and the shortcut is dropped).
@@ -861,6 +880,9 @@ impl System {
 		if want.sleep != pushed.sleep {
 			host.prevent_sleep(want.sleep);
 		}
+		if want.secure_input != pushed.secure_input {
+			host.set_secure_input(want.secure_input);
+		}
 		for &gone in &pushed.shortcuts {
 			if !want.shortcuts.contains(&gone) {
 				host.unregister_global_shortcut(gone);
@@ -1041,9 +1063,9 @@ impl System {
 
 	/// The `system` control command's JSON: pending dialogs, posted
 	/// notifications, window and Dock state, recent documents, global
-	/// shortcuts, sleep prevention, the shown share UI, the associations and
-	/// whether they are registered, snapshots and the latest one-shot
-	/// requests.
+	/// shortcuts, sleep prevention, secure input, the shown share UI, the
+	/// associations and whether they are registered, snapshots and the latest
+	/// one-shot requests.
 	pub(crate) fn json(&self) -> Value {
 		let want = &self.want;
 		let share = self.sharing.as_ref().map(|(data, anchor)| {
@@ -1073,6 +1095,7 @@ impl System {
 				KeepAwake::System => "system",
 				KeepAwake::Display => "display",
 			}),
+			"secure_input": want.secure_input,
 			"accent": self.accent.map(|color| color.to_rgba8().to_string()),
 			"displays": self.displays.iter().map(display_json).collect::<Vec<_>>(),
 			"share": share,

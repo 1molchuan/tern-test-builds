@@ -201,6 +201,7 @@ impl Daemon {
 				running: None,
 				moved_to: None,
 				tmux: super::FollowedTmux::default(),
+				password: None,
 			});
 		}
 		// A descriptor no saved pane names (none should) closes.

@@ -615,6 +615,27 @@ fn a_second_window_sees_the_same_pane_live_and_its_input_reaches_the_program() {
 }
 
 #[test]
+fn windows_know_a_pane_reads_a_password_until_the_line_is_read() {
+	let d = daemon("password");
+	let (first, welcome) = connect(&d.socket);
+	let id = welcome.ids + 1;
+	let script = "stty -echo; printf GO; read l; stty echo; printf DONE; sleep 5";
+	let mut mine = first.spawn(pane(id, "/bin/sh", &["-c", script]), Config::default());
+	wait_for(&mut mine, "the prompt", |t| t.contains("GO"));
+	eventually("the prompt to count", || mine.password_input().then_some(()));
+	// A window attaching meanwhile learns it with the pane.
+	let (second, _) = connect(&d.socket);
+	let theirs = second
+		.take_terminal(id, Config::default())
+		.expect("the pane's screen");
+	eventually("the attaching window to hear", || theirs.password_input().then_some(()));
+	mine.write(b"secret\r");
+	wait_for(&mut mine, "the line read", |t| t.contains("DONE"));
+	eventually("the prompt to end", || (!mine.password_input()).then_some(()));
+	eventually("the other window to hear", || (!theirs.password_input()).then_some(()));
+}
+
+#[test]
 fn a_window_mirrors_the_daemons_display_drives_it_and_opens_at_most_four() {
 	let d = daemon_with("screen", &[("STENCIL_SCREEN_SOURCE", "synthetic")]);
 	let (client, _) = connect(&d.socket);

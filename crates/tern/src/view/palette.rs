@@ -819,6 +819,13 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				"{} · {} · {}",
 				s.settings.layout.label(),
 				s.settings.material.label(),
+			Command::SecureKeyboardEntry => String::from(
+				match (s.settings.secure_keyboard_entry, s.settings.auto_secure_input) {
+					(true, _) => "Always on",
+					(false, true) => "At password prompts",
+					(false, false) => "Off",
+				},
+			),
 				s.settings.density.label()
 			),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

@@ -525,6 +525,8 @@ pub(super) struct Shared {
 	git_epoch:    AtomicU64,
 	/// The daemon's protocol level as its last welcome said.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	/// Panes whose program waits for a password.
+	passwords:    Mutex<HashSet<u64>>,
 	git_level:    std::sync::atomic::AtomicU32,
 	/// The next git id (sessions and finds).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -603,6 +605,7 @@ impl Shared {
 	fn send(&self, request: &Request) {
 		self.transport.send(request);
 	}
+			passwords: Mutex::new(HashSet::new()),
 
 	/// Wakes the window, if it said how.
 	pub(super) fn wake(&self) {
@@ -652,7 +655,7 @@ impl Shared {
 		if let Some(status) = exited {
 			self.exits.lock().insert(pane, status);
 		}
-		self.keep(pane, keep_open);
+		mark(&self.kept, pane, keep_open);
 		let waiting = self
 			.pending
 			.lock()
@@ -699,7 +702,8 @@ impl Shared {
 					self.listings.lock().remove(&id);
 				}
 			},
-			Reply::KeepOpen { pane, on } => self.keep(pane, on),
+			Reply::KeepOpen { pane, on } => mark(&self.kept, pane, on),
+			Reply::PasswordInput { pane, on } => mark(&self.passwords, pane, on),
 			Reply::Plugins { id: 0, catalog } => self.push(Update::Plugins(catalog)),
 			Reply::Inspect { id, .. }
 			| Reply::Process { id, .. }
@@ -761,18 +765,9 @@ impl Shared {
 		}
 	}
 
-	/// Notes whether pane `pane` stays after its program exits.
-	fn keep(&self, pane: u64, on: bool) {
-		let mut kept = self.kept.lock();
-		if on {
-			kept.insert(pane);
-		} else {
-			kept.remove(&pane);
-		}
-	}
-
 	/// Ends every listing and question in flight with `error` (the
-	/// connection dropped; the daemon forgot them).
+	/// connection dropped; the daemon forgot them), and forgets which panes
+	/// waited for a password: that comes again with the next welcome.
 	pub(super) fn end_pending(&self, error: &str) {
 		for (_, listing) in self.listings.lock().drain() {
 			let mut listed = listing.lock();
@@ -821,6 +816,7 @@ impl Shared {
 	/// unknown; it never runs on the next connection). Finds and reads are
 	/// asked again after the reconnect.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.passwords.lock().clear();
 	fn end_gits(&self) {
 		{
 			let mut down = self.git_down.lock();
@@ -1491,6 +1487,7 @@ impl Client {
 		&self,
 		pane: u64,
 		action: MouseAction,
+		self.shared.passwords.lock().remove(&pane);
 		button: Option<MouseButton>,
 		col: u16,
 		row: u16,
@@ -2546,6 +2543,20 @@ mod tests {
 	/// gone for good fails finds.
 	#[test]
 	fn a_reconnect_reopens_git_engines_before_their_reads_and_finds() {
+
+	fn password_input(&self) -> bool {
+		self.shared.passwords.lock().contains(&self.pane)
+	}
+}
+
+/// Puts `pane` in `set` when `on`, else takes it out.
+fn mark(set: &Mutex<HashSet<u64>>, pane: u64, on: bool) {
+	let mut set = set.lock();
+	if on {
+		set.insert(pane);
+	} else {
+		set.remove(&pane);
+	}
 		use super::super::git::GitRequest;
 
 		let sent = Arc::new(Mutex::new(Vec::new()));

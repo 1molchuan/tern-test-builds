@@ -1,0 +1,6 @@
+# A pane waiting for a password (`read -s`: a line read without echo) draws its cursor as a lock in the cursor's
+# color; on macOS Secure Keyboard Entry turns on for the window and the focused pane wears its lock badge.
+ready
+run "printf 'Password: '; read -s x"
+wait 500
+shot secure-input

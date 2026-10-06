@@ -242,6 +242,27 @@
 		transition: opacity 0.25s var(--ease);
 	}
 }
+/* a program reading a password: the cursor is a lock in its color (Grid::set_password_input), blinking and hollow
+   (dimmed) like the cursor; as the last rule it outranks the shape, blink and hollow rules above */
+.tv .tv-cursor.lock {
+	background: transparent;
+	color: var(--tv-cur);
+	box-shadow: none;
+	border-radius: 0;
+	svg {
+		position: absolute;
+		top: 0;
+	}
+	&.off {
+		color: transparent;
+	}
+	&.hollow {
+		opacity: 0.5;
+	}
+}
+.tv.smooth-blink .tv-cursor.lock.off {
+	color: var(--tv-cur);
+}
 /* the cursor's trails and pulses (stencil-kit caret.rs), painted in its color under it; .top: the composer
    caret's, and its stand-in while it glides, over the dock */
 .tv-fx {

@@ -1326,6 +1326,16 @@ pub struct FileTreeSettings {
 impl Default for FileTreeSettings {
 	fn default() -> Self {
 		Self {
+	/// macOS: Secure Keyboard Entry turns on while the focused pane waits
+	/// for a password (its program reads a line without echoing it), so
+	/// other apps can't read the keys typed into it. On by default.
+	pub auto_secure_input:       bool,
+	/// macOS: Secure Keyboard Entry stays on whenever a Tern window is
+	/// focused, as Terminal.app's menu item of that name. Off by default.
+	pub secure_keyboard_entry:   bool,
+	/// A lock badge on the focused pane shows while Secure Keyboard Entry
+	/// is on.
+	pub secure_input_indication: bool,
 			open:           false,
 			width:          DEFAULT_TREE_WIDTH,
 			hidden:         true,
@@ -1539,6 +1549,9 @@ impl Settings {
 	/// The saved settings, or the defaults; waits for this process's queued
 	/// saves first.
 	#[cfg(not(target_arch = "wasm32"))]
+			auto_secure_input: true,
+			secure_keyboard_entry: false,
+			secure_input_indication: true,
 	pub fn load() -> Self {
 		flush();
 		config_dir().map_or_else(Self::default, |dir| Self::load_from(&dir))

@@ -200,6 +200,7 @@ impl Daemon {
 				running: None,
 				moved_to: None,
 				tmux: super::FollowedTmux::default(),
+				password: None,
 			});
 			self.sync_panes();
 			Ok(())

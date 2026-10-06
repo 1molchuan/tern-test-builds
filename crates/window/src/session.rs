@@ -914,9 +914,13 @@ impl<A: App> Session<A> {
 					.web_report(node, WebReport::Answer { call, result });
 				self.wants = true;
 			}
-			let Some(system) = self.pane(i).system() else {
+			let pane = self.pane(i);
+			let doc = pane.doc();
+			let (focused, password) = (doc.window_focused(), doc.password_focused());
+			let Some(system) = pane.system() else {
 				continue;
 			};
+			system.sync_secure_input(focused, password);
 			let copied = system.settle();
 			let title = system.title().map(str::to_owned);
 			let events = system.take_events();
@@ -2329,6 +2333,47 @@ mod tests {
 			},
 			SystemEvent::GlobalShortcut(shortcut),
 		]);
+	}
+
+	#[test]
+	fn secure_input_needs_window_focus_and_a_password_field_or_the_app() {
+		let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("secure", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		let secure = |session: &mut Session<Desk>| {
+			session.control("system").0.expect("system").expect("json")["secure_input"].clone()
+		};
+		assert_eq!(secure(&mut session), json!(false));
+
+		let ui = &mut session.app().ui;
+		let field = ui.create(stencil_ui::Tag::Input);
+		ui.set_attr(field, "type", "password");
+		let body = ui.body();
+		ui.append(body, field);
+		ui.focus(field);
+		assert_eq!(secure(&mut session), json!(true), "focused password field");
+		session
+			.control("window-focus off")
+			.0
+			.expect("blurs the window");
+		assert_eq!(secure(&mut session), json!(false), "window not focused");
+		session
+			.control("window-focus on")
+			.0
+			.expect("focuses the window");
+		assert_eq!(secure(&mut session), json!(true));
+
+		session.app().ui.blur();
+		assert_eq!(secure(&mut session), json!(false), "no password field focused");
+		session.app().system.set_secure_input(true);
+		assert_eq!(secure(&mut session), json!(true), "the app asks");
+		session
+			.control("window-focus off")
+			.0
+			.expect("blurs the window");
+		assert_eq!(secure(&mut session), json!(false), "the app's wish waits for focus");
 	}
 
 	/// A document that shares, registers its associations and keeps a

@@ -1,4 +1,5 @@
-//! Keyboard: on macOS the Option and Ctrl/⌘ keys, then the preset the
+//! Keyboard: on macOS the Option and Ctrl/⌘ keys and Secure Keyboard
+//! Entry, then the preset the
 //! defaults come from (another terminal's keys over Tern's, and tmux's
 //! prefix), then every command and its shortcuts,
 //! read off the keymap (`keymap::current`), by topic. Each row names the
@@ -88,6 +89,7 @@ struct Row {
 pub fn build(app: &mut Tern) {
 	if cfg!(target_os = "macos") {
 		modifiers(app);
+		secure_input(app);
 	}
 	let sec = section(app, "Preset");
 	let presets: Vec<(KeymapPreset, &str)> =
@@ -181,6 +183,40 @@ fn modifiers(app: &mut Tern) {
 		 paste, and kitty's Ctrl+Shift shortcuts apply. · swap_ctrl_cmd",
 		|s| s.swap_ctrl_cmd,
 		|s, v| s.swap_ctrl_cmd = v,
+	);
+}
+
+/// Secure Keyboard Entry (macOS): when other apps are kept from reading
+/// the keys typed into Tern, and whether a badge says so.
+fn secure_input(app: &mut Tern) {
+	let sec = section(app, "Secure Keyboard Entry");
+	switch(
+		app,
+		sec,
+		"At password prompts",
+		"While the focused pane waits for a password, other apps can't read what you type. · \
+		 auto_secure_input",
+		|s| s.auto_secure_input,
+		|s, v| s.auto_secure_input = v,
+	);
+	switch(
+		app,
+		sec,
+		"Always",
+		"Other apps can't read what you type whenever a Tern window is focused, as Terminal's \
+		 Secure Keyboard Entry. Some tools that watch the keyboard stop working meanwhile. · \
+		 secure_keyboard_entry",
+		|s| s.secure_keyboard_entry,
+		|s, v| s.secure_keyboard_entry = v,
+	);
+	switch(
+		app,
+		sec,
+		"Show a lock",
+		"A lock in the focused pane's corner while Secure Keyboard Entry is on. · \
+		 secure_input_indication",
+		|s| s.secure_input_indication,
+		|s, v| s.secure_input_indication = v,
 	);
 }
 

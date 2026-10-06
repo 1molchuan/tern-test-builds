@@ -102,6 +102,11 @@
 //! [`Reply::Output`](wire::Reply::Output), exits as
 //! [`Reply::Exited`](wire::Reply::Exited), and panes other windows start
 //! arrive as a `Snapshot` of their blank screen before their first output.
+//! Whether a pane's program waits for a password (its terminal reads a line
+//! without echoing it) comes as
+//! [`Reply::PasswordInput`](wire::Reply::PasswordInput) after the
+//! histories and whenever it changes, so windows protect the keystrokes
+//! typed into it.
 //!
 //! Windows send input ([`Request::Input`](wire::Request::Input)), start and
 //! end programs (`Spawn`, `Kill`: closing a tab or session kills its

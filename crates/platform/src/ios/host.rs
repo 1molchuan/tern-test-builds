@@ -449,6 +449,11 @@ impl Host {
 		let _: () = unsafe { msg_send![&*uikit::application(), setIdleTimerDisabled: disabled] };
 	}
 
+	/// Hides keystrokes from other processes while `on` (macOS Secure
+	/// Keyboard Entry). No-op: iOS has no system-wide keyboard monitoring to
+	/// guard against.
+	pub const fn set_secure_input(&mut self, _on: bool) {}
+
 	/// Embeds a web view (`WKWebView`) loading `url` (nothing while empty)
 	/// at `rect` (view points) over the app's view; its changes arrive as
 	/// [`Event::WebView`](crate::Event::WebView). iOS keeps every page in the

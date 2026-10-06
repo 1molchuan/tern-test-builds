@@ -28,6 +28,8 @@ use crate::{session::attach::MIN_WINDOW, settings};
 const SETTINGS_ITEM: &str = "settings";
 /// The app menu's Check for Updates… / Restart to Update item.
 const UPDATE_ITEM: &str = "update";
+/// The app menu's Secure Keyboard Entry checkbox.
+const SECURE_ITEM: &str = "secure-keyboard-entry";
 /// The View menu's Hide/Show Sidebar item (⌘B).
 const SIDEBAR_ITEM: &str = "view.sidebar";
 /// The View menu's Files item (⌃⌘E).
@@ -107,7 +109,8 @@ fn backdrop(s: &settings::Settings) -> Backdrop {
 /// The macOS menu bar (elsewhere none: its keys are `keys`'s).
 ///
 /// The platform's standard one with Check for Updates… (Restart to Update
-/// while a build is pending) and Settings… in the app menu. Items show
+/// while a build is pending), Settings… and the Secure Keyboard Entry
+/// checkbox (as Terminal's) in the app menu. Items show
 /// their command's chord in the keymap. The View menu's Sidebar item reads
 /// Show Sidebar while the vertical tab column hides, and is disabled with
 /// tabs along the top; its Files item reads Hide Files, checked, while the
@@ -119,8 +122,10 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 		let settings =
 			with_keys(Action::new(SETTINGS_ITEM, Command::Preferences.label()), Command::Preferences);
 		let app_menu = update_item(app).map_or_else(Menu::new, |update| Menu::new().item(update));
+		let secure = Action::new(SECURE_ITEM, "Secure Keyboard Entry")
+			.checked(app.session.settings.secure_keyboard_entry);
 		Menu::new()
-			.item(Submenu::app_menu(app_menu.item(settings)))
+			.item(Submenu::app_menu(app_menu.item(settings).separator().item(secure)))
 			.submenu(
 				"&File",
 				notebook_items(
@@ -346,6 +351,8 @@ impl Doc for Tern {
 			} else {
 				Command::CheckForUpdates.run(self);
 			}
+		} else if id == SECURE_ITEM {
+			Command::SecureKeyboardEntry.run(self);
 		} else if id == SIDEBAR_ITEM {
 			Command::Sidebar.run(self);
 		} else if id == FILES_ITEM {
@@ -459,6 +466,8 @@ impl Doc for Tern {
 				self.taps = super::keys::Taps::default();
 				super::termlinks::modifiers(self, Modifiers::default());
 				super::file::window_blurred(self);
+				// The lock badge goes with the window's focus.
+				super::secure::sync(self);
 			}
 		}
 		false

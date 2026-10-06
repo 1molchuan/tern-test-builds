@@ -13,7 +13,9 @@
 //! tile carries a badge, attention bounces and a progress bar; global
 //! shortcuts are Carbon hot keys; power, lock, accent-color and display
 //! changes come from `NSWorkspace` and distributed notifications, and
-//! `IOKit` power assertions keep the system awake. Sharing goes through
+//! `IOKit` power assertions keep the system awake. Secure Keyboard Entry
+//! (Carbon `EnableSecureEventInput`) hides keystrokes from other processes
+//! while the app is active and a window asks. Sharing goes through
 //! `NSSharingServicePicker` (popover and standard Share menu row); URL
 //! schemes and file types register with Launch Services, through a
 //! generated launcher bundle for unbundled binaries.
@@ -47,6 +49,7 @@ mod keys;
 mod menu;
 mod notify;
 pub mod secrets;
+mod secure_input;
 mod share;
 mod shell;
 mod shortcuts;

@@ -605,6 +605,11 @@ impl Host {
 		system::prevent_sleep(keep);
 	}
 
+	/// Hides keystrokes from other processes while `on` (macOS Secure
+	/// Keyboard Entry). No-op: Windows cannot refuse other processes'
+	/// low-level keyboard hooks.
+	pub const fn set_secure_input(&mut self, _on: bool) {}
+
 	/// Embeds a web view loading `url` (nothing while empty) at `rect` (view
 	/// points) over the app's surface; what it does arrives as
 	/// [`Event::WebView`](crate::Event::WebView) under the returned id.
