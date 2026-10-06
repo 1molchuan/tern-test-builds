@@ -66,7 +66,9 @@ fn tabs_leaving_the_stage_keep_their_last_frame() {
 	let left = thumbnails(&mut session);
 	assert_eq!(left["stills"], 2, "each tab left the stage once: {left}");
 	assert_eq!(left["completed"], 0, "stills need no darkroom capture: {left}");
-	assert_eq!(still_panes(&mut session), 0, "a pane stayed painted out of sight");
+	// The panes stay laid out until the window draws for another reason.
+	run(&mut session, "run \"true\"");
+	assert_eq!(still_panes(&mut session), 0, "a drawn frame left panes laid out out of sight");
 
 	// A tab that never left the stage is taken as the overlay covers it.
 	for line in ["tab new", "run \"ls -G\"", "peek mission", "wait 700"] {
@@ -76,7 +78,7 @@ fn tabs_leaving_the_stage_keep_their_last_frame() {
 	assert_eq!(open["stills"], 3, "the covered tab's frame: {open}");
 	assert_eq!(open["ready"].as_array().map(Vec::len), Some(3), "{open}");
 	assert_eq!(open["completed"], 0, "fresh stills were redrawn: {open}");
-	assert_eq!(still_panes(&mut session), 0, "a pane stayed painted out of sight");
+	assert_eq!(still_panes(&mut session), 0, "a drawn frame left panes laid out out of sight");
 }
 
 #[test]

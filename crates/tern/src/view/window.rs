@@ -547,6 +547,8 @@ impl Doc for Tern {
 		let _span = tracing::trace_span!("view_fit").entered();
 		stage::fit(self);
 		peek::fit(self);
+		// Last: whether this frame draws anyway is known once the fits wrote.
+		super::thumbs::retire(self);
 	}
 
 	fn sync(&mut self, host: &mut Host) {

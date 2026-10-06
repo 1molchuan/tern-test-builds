@@ -4,11 +4,12 @@
 //! of the stage whenever one can be had: as a tab leaves the stage, and for
 //! the shown tab as the overlay opens, [`take`] keeps its panes painted one
 //! more frame, out of sight (`.still`), and the next paint captures each
-//! pane as it showed; cards draw them at their places. A still lasts until
-//! the stage's size, the settings, the appearance or the tab's layout
-//! change: output arriving out of sight does not redraw it. A tab with
-//! pictures in picture or a browser page, or without a fresh still, goes to
-//! the darkroom.
+//! pane as it showed; cards draw them at their places. The panes stay laid
+//! out until a frame draws anyway ([`retire`]), so a switch still settles
+//! in one drawn frame. A still lasts until the stage's size, the settings,
+//! the appearance or the tab's layout change: output arriving out of sight
+//! does not redraw it. A tab with pictures in picture or a browser page, or
+//! without a fresh still, goes to the darkroom.
 //!
 //! The darkroom draws a tab out of sight. At rest, one dirty tab
 //! starts per 100 ms; a fair round prioritizes the selection, then visible
@@ -145,6 +146,8 @@ pub struct Thumbs {
 	look:       u64,
 	/// Stills in flight, at most one per tab.
 	takes:      Vec<Take>,
+	/// `.tn-pane`s developed stills left laid out ([`retire`]).
+	spent:      Vec<NodeId>,
 	/// The last [`Take::token`].
 	taking:     u64,
 	wake:       Option<(u64, f64)>,
@@ -692,11 +695,9 @@ fn develop(app: &mut Tern, tab: u64, token: u64) {
 		return;
 	};
 	let take = app.thumbs.takes.swap_remove(at);
-	for &(root, ..) in &take.panes {
-		if app.ui.contains(root) {
-			app.ui.remove_class(root, "still");
-		}
-	}
+	app.thumbs
+		.spent
+		.extend(take.panes.iter().map(|&(root, ..)| root));
 	if take
 		.panes
 		.iter()
@@ -720,6 +721,27 @@ fn develop(app: &mut Tern, tab: u64, token: u64) {
 		evict(app);
 	}
 	schedule(app);
+}
+
+/// Hides the panes developed stills left laid out, once a frame draws anyway.
+///
+/// Out of sight they cost nothing while nothing draws; hiding them as the
+/// still develops would draw a frame of its own for no visible change. A
+/// pane a newer take paints again keeps its `.still`.
+pub fn retire(app: &mut Tern) {
+	if app.thumbs.spent.is_empty() || !app.ui.needs_paint() {
+		return;
+	}
+	for root in std::mem::take(&mut app.thumbs.spent) {
+		let taking = app
+			.thumbs
+			.takes
+			.iter()
+			.any(|t| t.panes.iter().any(|&(r, ..)| r == root));
+		if !taking && app.ui.contains(root) {
+			app.ui.remove_class(root, "still");
+		}
+	}
 }
 
 fn freeze_page(app: &mut Tern, id: u64) -> bool {
