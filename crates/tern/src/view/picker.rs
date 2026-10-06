@@ -254,12 +254,16 @@ pub fn mount(app: &mut Tern) {
 ///
 /// `mat-glass`/`mat-clear`/`mat-solid` (solid takes `glass` off, so the kit
 /// paints its opaque surfaces over the window's material),
-/// `dense-compact`/`dense-islands` (`styles/style.css`), and the glass's
-/// alpha for the opacity (`--tn-panel-a`/`--tn-page-a`, `styles/themes.css`).
+/// `dense-compact`/`dense-islands` (`styles/style.css`), `chosen-glass`
+/// while the user chose a see-through window
+/// ([`crate::settings::Settings::translucency_chosen`]), which keeps it
+/// see-through under Reduce Transparency, and the glass's alpha for the
+/// opacity (`--tn-panel-a`/`--tn-page-a`, `styles/themes.css`).
 /// The window's backdrop follows in `Doc::sync` (`view::window`).
 pub fn sync_style(app: &mut Tern) {
 	let s = &app.session.settings;
 	let (material, islands) = (s.material, s.density == Density::Islands);
+	let chosen = s.translucency_chosen();
 	let alpha = (s.opacity, app.theme == Theme::Dark);
 	let html = app.ui.root();
 	let ui = &mut app.ui;
@@ -270,6 +274,7 @@ pub fn sync_style(app: &mut Tern) {
 	ui.toggle_class(html, "mat-glass", material == Material::Glass);
 	ui.toggle_class(html, "mat-clear", material == Material::Clear);
 	ui.toggle_class(html, "mat-solid", material == Material::Solid);
+	ui.toggle_class(html, "chosen-glass", chosen);
 	ui.toggle_class(html, "dense-islands", islands);
 	ui.toggle_class(html, "dense-compact", !islands);
 	if app.picker.alpha != Some(alpha) {

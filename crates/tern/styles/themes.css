@@ -80,6 +80,13 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 @media (prefers-reduced-transparency: reduce) {
 	html.tn-themed {
 		--pop-bg: var(--tn-pop);
+		/* a see-through window the user chose (view/picker.rs) outweighs the
+       kit's opaque page and panel; the floating chrome below stays opaque */
+		&.glass.chosen-glass {
+			--page: rgb(from var(--tn-page) r g b/var(--tn-page-a)) !important;
+			--topbar-bg: transparent !important;
+			--panel: rgb(from var(--tv-bg) r g b/var(--tn-panel-a)) !important;
+		}
 		&.lay-float #tabbar {
 			background: var(--tn-pop);
 			-webkit-backdrop-filter: none;

@@ -101,9 +101,19 @@ fn key_row() -> Vec<stencil_platform::RowKey> {
 /// What the window shows behind its content for the settings: the
 /// vibrancy, or for [`settings::Material::Clear`] the desktop blurred by
 /// [`Settings::blur`](settings::Settings::blur).
-fn backdrop(s: &settings::Settings) -> Backdrop {
+///
+/// Under the system's Reduce Transparency (`reduced`) AppKit paints the
+/// vibrancy as an opaque fill, so a Liquid Glass window the user chose
+/// ([`Settings::translucency_chosen`](settings::Settings::translucency_chosen))
+/// takes Clear's backdrop instead: the desktop still shows through its
+/// translucent page.
+fn backdrop(s: &settings::Settings, reduced: bool) -> Backdrop {
+	let vibrancy_opaque = reduced && cfg!(target_os = "macos");
 	match s.material {
 		settings::Material::Clear => Backdrop::Blur(u32::from(s.blur)),
+		settings::Material::Glass if vibrancy_opaque && s.translucency_chosen() => {
+			Backdrop::Blur(u32::from(s.blur))
+		},
 		settings::Material::Glass | settings::Material::Solid => Backdrop::Material,
 	}
 }
@@ -550,7 +560,7 @@ impl Doc for Tern {
 			self.lights = Some(lights);
 			host.set_titlebar_height(lights);
 		}
-		let backdrop = backdrop(&self.session.settings);
+		let backdrop = backdrop(&self.session.settings, self.ui.reduced_transparency);
 		if self.backdrop != Some(backdrop) {
 			self.backdrop = Some(backdrop);
 			host.set_backdrop(backdrop);
@@ -747,6 +757,35 @@ mod tests {
 			assert!(Instant::now() < deadline, "never: {what}");
 			thread::sleep(Duration::from_millis(20));
 		}
+	}
+
+	/// Under the system's Reduce Transparency, a window left on the default
+	/// look stays opaque, while one the user made see-through (opacity or
+	/// material moved) keeps showing the desktop: its page stays
+	/// translucent, and on macOS Liquid Glass swaps the vibrancy AppKit
+	/// paints opaque for Clear's backdrop.
+	#[test]
+	fn reduce_transparency_keeps_a_chosen_glass() {
+		let page_alpha = |settings: Settings| {
+			let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+			stencil_kit::set_glass(&mut app.ui);
+			app.ui.set_reduced_transparency(true);
+			app.render();
+			app.ui.flush();
+			stencil_ui::paint::canvas_color(app.ui.document()).0[3]
+		};
+		assert!(page_alpha(Settings::default()) >= 1.0, "defaults stay opaque");
+		let dimmed = Settings { opacity: 40, ..Settings::default() };
+		assert!(page_alpha(dimmed) < 1.0, "a chosen opacity shows through");
+		let glass = Settings { material: crate::settings::Material::Glass, ..Settings::default() };
+		let reduced = if cfg!(target_os = "macos") {
+			Backdrop::Blur(u32::from(glass.blur))
+		} else {
+			Backdrop::Material
+		};
+		assert_eq!(backdrop(&glass, true), reduced);
+		assert_eq!(backdrop(&glass, false), Backdrop::Material, "glass keeps its vibrancy");
+		assert!(page_alpha(glass) < 1.0, "a chosen material shows through");
 	}
 
 	/// The menu bar, under every keymap preset (tmux's with its prefix on

@@ -1599,6 +1599,17 @@ impl Settings {
 		ClipboardPolicy { write_clipboard: write, write_primary: write, ..ClipboardPolicy::default() }
 	}
 
+	/// Whether the user chose a see-through window: not Solid, and the
+	/// material or the opacity moved off its default. Only such a choice
+	/// outweighs the system's Reduce Transparency (`view::picker::sync_style`,
+	/// `view::window::backdrop`); untouched defaults stay opaque under it.
+	/// `settings.json` keeps every field once saved, so a value equal to its
+	/// default reads as untouched.
+	pub fn translucency_chosen(&self) -> bool {
+		self.material != Material::Solid
+			&& (self.material != Material::default() || self.opacity != DEFAULT_OPACITY)
+	}
+
 	/// How the window draws and presents (the Rendering settings).
 	pub fn render_options(&self) -> RenderOptions {
 		RenderOptions {
