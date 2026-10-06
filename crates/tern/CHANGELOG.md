@@ -71,6 +71,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Tern Remote installed as a macOS system service admits Tailscale peers: it asks the Tailscale app's LocalAPI directly, and runs the app's CLI as a CLI instead of getting a "GUI failed to start" message
 - A failed Tailscale lookup logs which CLI or LocalAPI was tried and what it answered; warnings printed before the JSON are skipped
 - Tern Remote's iroh relay and pkarr connections trust certificates in the operating system's trust store (macOS keychain, Windows certificate store, Linux system bundle or `SSL_CERT_FILE`), so they work behind TLS-inspecting proxies such as Zscaler
+- Task-manager blocks in a remote window list the host's processes, sampled there, and Quit, Force Quit, Stop and Continue act on the host's processes instead of this machine's (the host needs this Tern too)
+- New notebook in a remote window no longer creates the notebook in a local folder named like the remote pane's
+- The Files pane lists a remote host's folders again after the host is reconnected or reattached, instead of staying empty until Tern restarts
 
 ## 0.5.1
 

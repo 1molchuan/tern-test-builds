@@ -974,6 +974,7 @@ impl Link {
 					#[cfg(not(target_os = "ios"))]
 					state.reopen_gits();
 					state.reopen_screens();
+					state.reopen_procs();
 					tracing::info!("remote client reconnected");
 					state.push(Update::Link(LinkState::Connected));
 					state.wake();
@@ -1384,7 +1385,7 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 		match session.replies.recv().await.ok_or_else(closed)? {
 			Reply::Welcome { ids, layout, panes, identity, conn, build, version, plugins, window } => {
 				let state = shared.upgrade().ok_or_else(closed)?;
-				state.welcomed(conn);
+				state.welcomed(conn, version);
 				// Each welcome (a reconnect may reach another build) says
 				// whether git sessions run there.
 				#[cfg(not(target_os = "ios"))]

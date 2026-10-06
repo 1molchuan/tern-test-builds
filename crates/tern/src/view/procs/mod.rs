@@ -1,9 +1,13 @@
-//! Task-manager blocks: a pane listing the processes of the machine the window
+//! Task-manager blocks: a pane listing the processes of the machine its host
 //! runs on, as Activity Monitor or Task Manager does, among the terminals.
 //!
-//! One sampler per window ([`Procs`], `stencil_procs::Monitor` on its own
-//! thread) runs while a task-manager block shows in the current tab, and every
-//! block draws its latest snapshot: the machine's meters (CPU and GPU with
+//! One sampler per window and machine ([`Procs`]) runs while a task-manager
+//! block of that machine shows in the current tab: on this machine
+//! `stencil_procs::Monitor` on its own thread, on a remote host (or a
+//! browser tab's host) that host's session daemon
+//! ([`crate::daemon::client::ProcsSession`]), which also signals the
+//! processes there. Every block draws its machine's latest snapshot: the
+//! machine's meters (CPU and GPU with
 //! their last minute, memory, load), a list or tree of the
 //! processes sorted by any column (the block's [`ProcsBlock`], which the
 //! session keeps and every window shares), and the selected processes'
@@ -37,7 +41,7 @@ pub(crate) mod table;
 mod units;
 
 use std::{
-	collections::{HashSet, VecDeque},
+	collections::{HashMap, HashSet, VecDeque},
 	fmt::{self, Write as _},
 	sync::Arc,
 	time::Duration,
@@ -56,9 +60,13 @@ use stencil_window::{CommandError, Settle};
 
 use self::table::{Cells, Fill, Row};
 use super::{Tern, menus};
-use crate::session::{
-	Pane,
-	procs::{Column, ProcsBlock},
+use crate::{
+	daemon::{client::ProcsSession, procs::ProcsReply},
+	session::{
+		Pane,
+		hosts::{self, HostId},
+		procs::{Column, ProcsBlock},
+	},
 };
 
 /// Rows kept mounted beyond each edge of the table.
@@ -79,15 +87,13 @@ const NARROW: f32 = 680.0;
 /// and keeps only the CPU meter (`tiny`): a picture in picture.
 const TINY: f32 = 480.0;
 
-/// The window's sampler and what it last sampled, shared by its process
-/// blocks.
+/// The window's samplers and what they last sampled, one per machine whose
+/// processes its blocks show, shared by that machine's blocks.
 pub struct Procs {
-	/// The sampler thread (where processes can be read).
-	live:     live::Live,
-	/// The snapshot the blocks show.
-	snapshot: Option<Arc<Snapshot>>,
-	/// The machine's last [`HISTORY`] CPU, GPU and memory shares (0–1).
-	history:  VecDeque<[f32; 3]>,
+	/// The window's wake (`Doc::waker`), for this machine's sampler.
+	wake:     Option<stencil_window::Wake>,
+	/// Each machine's sampler, by host.
+	feeds:    HashMap<HostId, Feed>,
 	/// The update interval ([`INTERVALS`] index).
 	interval: usize,
 	/// Sampling paused by hand.
@@ -96,45 +102,137 @@ pub struct Procs {
 
 impl Default for Procs {
 	fn default() -> Self {
-		Self {
-			live:     live::Live::default(),
-			snapshot: None,
-			history:  VecDeque::with_capacity(HISTORY),
-			interval: 2,
-			paused:   false,
-		}
+		Self { wake: None, feeds: HashMap::new(), interval: 2, paused: false }
 	}
 }
 
 impl Procs {
-	/// Hands the sampler the window's wake (`Doc::waker`).
+	/// Hands the samplers the window's wake (`Doc::waker`).
 	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
-		self.live.set_wake(wake);
+		for feed in self.feeds.values_mut() {
+			if let Source::Here(live) = &mut feed.source {
+				live.set_wake(wake.clone());
+			}
+		}
+		self.wake = Some(wake);
 	}
 
-	/// Starts or refreshes the shared process sampler without blocking the
+	/// Starts or refreshes this machine's sampler without blocking the
 	/// window thread.
 	pub fn request_snapshot(&mut self) -> bool {
 		if !stencil_procs::SUPPORTED {
 			return false;
 		}
-		self
-			.live
-			.run(true, Duration::from_millis(INTERVALS[self.interval]));
-		self.live.refresh();
+		let every = Duration::from_millis(INTERVALS[self.interval]);
+		let feed = self.here();
+		feed.run(true, every);
+		feed.refresh();
 		true
 	}
 
-	/// The latest process inventory, after adopting any newer background sample.
+	/// This machine's latest process inventory, after adopting any newer
+	/// background sample.
 	pub fn latest_snapshot(&mut self) -> Option<&Snapshot> {
-		self.take();
-		self.snapshot.as_deref()
+		let feed = self.feeds.get_mut(&hosts::LOCAL)?;
+		feed.take();
+		feed.snapshot.as_deref()
 	}
 
-	/// Takes the sampler's newest snapshot when it is newer than the one
+	/// This machine's feed, its sampler thread made on first use.
+	fn here(&mut self) -> &mut Feed {
+		let wake = self.wake.clone();
+		let feed = self.feeds.entry(hosts::LOCAL).or_default();
+		if !matches!(feed.source, Source::Here(_)) {
+			let mut live = live::Live::default();
+			if let Some(wake) = wake {
+				live.set_wake(wake);
+			}
+			feed.switch(Source::Here(live));
+		}
+		feed
+	}
+
+	/// The snapshot block `id`'s machine's feed shows.
+	fn snapshot_of(&self, id: u64) -> Option<Arc<Snapshot>> {
+		self.feeds.get(&hosts::host_of(id))?.snapshot.clone()
+	}
+}
+
+/// One machine's sampler and what it sampled.
+#[derive(Default)]
+struct Feed {
+	/// Where its samples come from.
+	source:   Source,
+	/// The snapshot its blocks show.
+	snapshot: Option<Arc<Snapshot>>,
+	/// The machine's last [`HISTORY`] CPU, GPU and memory shares (0–1).
+	history:  VecDeque<[f32; 3]>,
+	/// Why its blocks show no processes (the host can't sample them, or
+	/// can't be reached), in place of "Reading processes…".
+	note:     Option<String>,
+}
+
+/// Where a feed's samples come from.
+#[derive(Default)]
+enum Source {
+	/// Nowhere (yet): the host is out of reach or cannot sample.
+	#[default]
+	None,
+	/// This machine's sampler thread.
+	Here(live::Live),
+	/// The host's session daemon.
+	Daemon(ProcsSession),
+}
+
+impl Feed {
+	/// Takes samples from `source` from now on: what the last one sampled
+	/// goes (a new source numbers its samples afresh).
+	fn switch(&mut self, source: Source) {
+		self.source = source;
+		self.snapshot = None;
+		self.history.clear();
+	}
+
+	/// Samples every `every` while `on`, else pauses.
+	fn run(&mut self, on: bool, every: Duration) {
+		match &mut self.source {
+			Source::None => {},
+			Source::Here(live) => live.run(on, every),
+			Source::Daemon(session) => session.run(on, every),
+		}
+	}
+
+	/// Samples at once.
+	fn refresh(&self) {
+		match &self.source {
+			Source::None => {},
+			Source::Here(live) => live.refresh(),
+			Source::Daemon(session) => session.refresh(),
+		}
+	}
+
+	/// Whether a sample or (from a host's daemon) news arrived since the
+	/// last [`Self::take`].
+	fn fresh(&self) -> bool {
+		let newer = self
+			.latest()
+			.is_some_and(|l| self.snapshot.as_ref().is_none_or(|s| l.seq > s.seq));
+		newer || matches!(&self.source, Source::Daemon(session) if session.has_news())
+	}
+
+	/// The source's newest sample.
+	fn latest(&self) -> Option<Arc<Snapshot>> {
+		match &self.source {
+			Source::None => None,
+			Source::Here(live) => live.latest(),
+			Source::Daemon(session) => session.latest(),
+		}
+	}
+
+	/// Takes the source's newest snapshot when it is newer than the one
 	/// shown; whether it was.
 	fn take(&mut self) -> bool {
-		let Some(snap) = self.live.latest() else {
+		let Some(snap) = self.latest() else {
 			return false;
 		};
 		if self.snapshot.as_ref().is_some_and(|s| s.seq >= snap.seq) {
@@ -598,20 +696,57 @@ const fn interval(app: &Tern) -> Duration {
 	Duration::from_millis(INTERVALS[app.procs.interval])
 }
 
-/// Runs the sampler while a task-manager block shows in the current tab and
-/// sampling isn't paused, takes what it sampled, and brings every process
-/// block's view up to date.
+/// Runs each machine's sampler while a task-manager block of that machine
+/// shows in the current tab and sampling isn't paused (a remote host's
+/// session ends once no block of it is left), takes what they sampled and
+/// how signals there went, and brings every process block's view up to
+/// date.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("procs_sync").entered();
-	let shown = app.session.tab().is_some_and(|t| {
-		t.visible()
-			.iter()
-			.any(|&id| app.session.pane(id).is_some_and(|p| p.procs().is_some()))
-	});
+	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
 	let every = interval(app);
-	let on = shown && !app.procs.paused;
-	app.procs.live.run(on, every);
-	app.procs.take();
+	let paused = app.procs.paused;
+	// The machines with blocks, and whether one of them shows.
+	let mut machines: HashMap<HostId, bool> = HashMap::new();
+	for view in app.stage.procs_views_ref() {
+		*machines.entry(hosts::host_of(view.id)).or_default() |= visible.contains(&view.id);
+	}
+	// This machine's sampler stays (paused) for plugins and Carly.
+	app.procs
+		.feeds
+		.retain(|host, _| *host == hosts::LOCAL || machines.contains_key(host));
+	if !machines.contains_key(&hosts::LOCAL)
+		&& let Some(feed) = app.procs.feeds.get_mut(&hosts::LOCAL)
+	{
+		feed.run(false, every);
+	}
+	for (&host, &shown) in &machines {
+		connect(app, host);
+		if let Some(feed) = app.procs.feeds.get_mut(&host) {
+			feed.run(shown && !paused, every);
+		}
+	}
+	let mut signaled = Vec::new();
+	for feed in app.procs.feeds.values_mut() {
+		feed.take();
+		let Source::Daemon(session) = &feed.source else {
+			continue;
+		};
+		for news in session.take_news() {
+			match news {
+				ProcsReply::Signaled { signal, results } => signaled.push((signal, results)),
+				ProcsReply::Failed(why) => feed.note = Some(why),
+				ProcsReply::Sample(_) => {},
+			}
+		}
+	}
+	for (sig, results) in signaled {
+		let results: Vec<_> = results
+			.into_iter()
+			.map(|(pid, name, refusal)| (pid, name, refusal.map(std::io::Error::from)))
+			.collect();
+		report(app, sig, &results);
+	}
 	let Tern { ui, session, stage, procs, .. } = app;
 	for view in stage.procs_views() {
 		let block = session
@@ -619,38 +754,91 @@ pub fn sync(app: &mut Tern) {
 			.and_then(Pane::procs)
 			.copied()
 			.unwrap_or_default();
-		sync_view(ui, view, block, procs);
+		let feed = procs.feeds.get(&hosts::host_of(view.id));
+		sync_view(ui, view, block, procs, feed);
 	}
 }
 
-/// Applies a sample that landed since the last sync (the sampler's wake).
+/// Gives host `host`'s feed its source: this machine's sampler thread, else
+/// a session with the host's daemon (carried over to a new connection), or
+/// a note saying why there is none.
+fn connect(app: &mut Tern, host: HostId) {
+	if hosts::on_this_machine(host) {
+		app.procs.here();
+		return;
+	}
+	let Tern { session, procs, .. } = app;
+	let feed = procs.feeds.entry(host).or_default();
+	let name = || session.host(host).map_or("The host", |h| h.name.as_str());
+	match session.screen_client(host) {
+		Some(client) if client.runs_procs() => {
+			if let Source::Daemon(session) = &mut feed.source {
+				session.reattach(client);
+			} else {
+				tracing::debug!(host, "process session opening");
+				feed.switch(Source::Daemon(client.procs_session()));
+				feed.note = None;
+			}
+		},
+		Some(_) => {
+			if !matches!(feed.source, Source::None) {
+				feed.switch(Source::None);
+			}
+			let name = name();
+			feed.note = Some(format!(
+				"{name} runs a Tern too old to list its processes: update Tern on {name} (`tern \
+				 remote update` there) to see them here."
+			));
+		},
+		// Out of reach: a session keeps its last sample until the link is
+		// back.
+		None if matches!(feed.source, Source::None) => {
+			let state = session
+				.host(host)
+				.map_or_else(|| String::from("not connected"), |h| h.state.describe());
+			feed.note = Some(format!("{}: {state}", name()));
+		},
+		None => {},
+	}
+}
+
+/// Applies a sample or a signal's outcome that landed since the last sync
+/// (the sampler's or the connection's wake).
 pub fn poll(app: &mut Tern) {
-	let newer = match (app.procs.live.latest(), &app.procs.snapshot) {
-		(Some(latest), Some(shown)) => latest.seq > shown.seq,
-		(Some(_), None) => true,
-		(None, _) => false,
-	};
-	if newer {
+	if app.procs.feeds.values().any(Feed::fresh) {
 		sync(app);
 	}
 }
 
-/// Brings `view` up to date with `block` and the window's samples.
-fn sync_view(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, procs: &Procs) {
+/// Brings `view` up to date with `block` and its machine's samples
+/// (`feed`).
+fn sync_view(
+	ui: &mut Ui<Tern>,
+	view: &mut ProcsView,
+	block: ProcsBlock,
+	procs: &Procs,
+	feed: Option<&Feed>,
+) {
 	sync_bar(ui, view, block, procs);
-	let Some(snap) = procs.snapshot.as_deref() else {
-		let text = if stencil_procs::SUPPORTED {
-			"Reading processes…"
-		} else {
-			"This window can't see the processes of the machine it shows."
+	let Some((snap, feed)) = feed.and_then(|f| Some((f.snapshot.as_deref()?, f))) else {
+		let text = match feed.and_then(|f| f.note.as_deref()) {
+			Some(note) => note,
+			None if hosts::on_this_machine(hosts::host_of(view.id)) && !stencil_procs::SUPPORTED => {
+				"This window can't see the processes of the machine it shows."
+			},
+			None => "Reading processes…",
 		};
 		ui.set_text(view.note, text);
 		ui.toggle_class(view.root, "noted", true);
+		// The next sample (a new source numbers them afresh) arranges the
+		// rows again.
+		view.shown = None;
+		view.metered = 0;
 		return;
 	};
 	if view.metered != snap.seq {
 		view.metered = snap.seq;
-		sync_meters(ui, view, snap, procs);
+		sync_meters(ui, view, snap, &feed.history);
 	}
 	let key = (snap.seq, block, view.edits);
 	if view.shown == Some(key) {
@@ -677,19 +865,23 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, procs: 
 		.map(|r| snap.procs[r.at].memory)
 		.max()
 		.unwrap_or(0);
+	let own = own(view.id);
 	let ProcsView { pool, rows, selected, cursor, shut, .. } = view;
 	pool.set_len(ui, rows.len());
-	let mut fill = Fill {
-		procs: &snap.procs,
-		rows,
-		selected,
-		cursor: *cursor,
-		shut,
-		memory,
-		own: std::process::id(),
-	};
+	let mut fill = Fill { procs: &snap.procs, rows, selected, cursor: *cursor, shut, memory, own };
 	pool.sync(ui, &mut fill, true);
 	sync_foot(ui, view, snap);
+}
+
+/// Tern's own process among block `id`'s, when they are this machine's.
+fn own(id: u64) -> Option<u32> {
+	hosts::on_this_machine(hosts::host_of(id)).then(std::process::id)
+}
+
+/// Whether block `id`'s processes can be profiled: this machine's, where
+/// processes can be sampled.
+fn profiles(id: u64) -> bool {
+	stencil_platform::profile::SUPPORTED && hosts::on_this_machine(hosts::host_of(id))
 }
 
 /// The bar's controls: the list/tree switch, pause, the interval, the
@@ -745,16 +937,16 @@ fn every_label(ms: u64) -> String {
 
 /// The meters: CPU and GPU with their traces, memory with its bar, the
 /// load and the process count.
-fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, procs: &Procs) {
+fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &VecDeque<[f32; 3]>) {
 	let t = &snap.totals;
 	let [cpu, mem, gpu] = &view.meters;
 	// The `%` is the meter's CSS, so the text rolls up or down as a number.
 	ui.set_text(cpu.value, &format!("{:.0}", t.cpu));
 	ui.set_attr(cpu.root, "title", format!("CPU: {:.1}% of {} cores", t.cpu, t.cores.len()));
-	trace(ui, cpu, procs.history.iter().map(|h| h[0]));
+	trace(ui, cpu, history.iter().map(|h| h[0]));
 	let used = format!("{} of {}", units::size(t.memory_used), units::size(t.memory_total));
 	ui.set_text(mem.value, &used);
-	let share = procs.history.back().map_or(0.0, |h| h[2]);
+	let share = history.back().map_or(0.0, |h| h[2]);
 	ui.style(mem.paint[0])
 		.set(P::Width, Length::Percent(share * 100.0));
 	ui.toggle_class(mem.root, "high", share > 0.9);
@@ -769,7 +961,7 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, procs: &Pro
 			ui.toggle_class(gpu.root, "none", false);
 			ui.set_text(gpu.value, &format!("{g:.0}"));
 			ui.set_attr(gpu.root, "title", format!("GPU: {g:.1}%"));
-			trace(ui, gpu, procs.history.iter().map(|h| h[1]));
+			trace(ui, gpu, history.iter().map(|h| h[1]));
 		},
 		None => ui.toggle_class(gpu.root, "none", true),
 	}
@@ -843,11 +1035,7 @@ fn sync_foot(ui: &mut Ui<Tern>, view: &mut ProcsView, snap: &Snapshot) {
 		},
 	);
 	ui.toggle_class(foot.pause, "none", cfg!(windows));
-	ui.toggle_class(
-		foot.profile,
-		"none",
-		picked.len() != 1 || !stencil_platform::profile::SUPPORTED,
-	);
+	ui.toggle_class(foot.profile, "none", picked.len() != 1 || !profiles(view.id));
 	if let [p] = picked.as_slice() {
 		ui.set_text(foot.name, &p.name);
 		ui.set_text(foot.facts, &facts(p, snap));
@@ -925,7 +1113,7 @@ fn facts(p: &Proc, snap: &Snapshot) -> String {
 
 /// The view of block `id` with the snapshot it shows.
 fn view_of(app: &mut Tern, id: u64) -> Option<(&mut ProcsView, Arc<Snapshot>)> {
-	let snap = app.procs.snapshot.clone()?;
+	let snap = app.procs.snapshot_of(id)?;
 	Some((app.stage.procs_mut(id)?, snap))
 }
 
@@ -939,13 +1127,14 @@ fn resync(app: &mut Tern, id: u64) {
 		.unwrap_or_default();
 	let Tern { ui, stage, procs, .. } = app;
 	if let Some(view) = stage.procs_mut(id) {
-		sync_view(ui, view, block, procs);
+		let feed = procs.feeds.get(&hosts::host_of(id));
+		sync_view(ui, view, block, procs, feed);
 	}
 }
 
 /// Scrolls block `id`'s table so its cursor row shows.
 fn reveal_cursor(app: &mut Tern, id: u64) {
-	let Some(snap) = app.procs.snapshot.clone() else {
+	let Some(snap) = app.procs.snapshot_of(id) else {
 		return;
 	};
 	let Tern { ui, stage, .. } = app;
@@ -961,7 +1150,7 @@ fn reveal_cursor(app: &mut Tern, id: u64) {
 
 /// The process of the row under `ev` in block `id`'s table, and that row.
 fn row_under(app: &mut Tern, id: u64, ev: &Event) -> Option<(u32, Row)> {
-	let snap = app.procs.snapshot.clone()?;
+	let snap = app.procs.snapshot_of(id)?;
 	let Tern { ui, stage, .. } = app;
 	let view = stage.procs_mut(id)?;
 	let row = *view.rows.get(view.pool.row_at(ui, ev.target)?)?;
@@ -970,9 +1159,10 @@ fn row_under(app: &mut Tern, id: u64, ev: &Event) -> Option<(u32, Row)> {
 
 /// The table scrolled: rows coming into view fill.
 fn scrolled(app: &mut Tern, id: u64) {
-	let Some(snap) = app.procs.snapshot.clone() else {
+	let Some(snap) = app.procs.snapshot_of(id) else {
 		return;
 	};
+	let own = own(id);
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.procs_mut(id) else {
 		return;
@@ -984,15 +1174,7 @@ fn scrolled(app: &mut Tern, id: u64) {
 		.max()
 		.unwrap_or(0);
 	let ProcsView { pool, rows, selected, cursor, shut, .. } = view;
-	let mut fill = Fill {
-		procs: &snap.procs,
-		rows,
-		selected,
-		cursor: *cursor,
-		shut,
-		memory,
-		own: std::process::id(),
-	};
+	let mut fill = Fill { procs: &snap.procs, rows, selected, cursor: *cursor, shut, memory, own };
 	pool.sync(ui, &mut fill, false);
 }
 
@@ -1305,12 +1487,12 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 /// The process to profile: the one selected in the focused task-manager
 /// block (id and name), where processes can be sampled.
 pub fn profile_target(app: &Tern) -> Option<(u32, String)> {
-	if !stencil_platform::profile::SUPPORTED {
+	let id = app.session.focus_id().filter(|_| focused(app))?;
+	if !profiles(id) {
 		return None;
 	}
-	let id = app.session.focus_id().filter(|_| focused(app))?;
-	let snap = app.procs.snapshot.as_deref()?;
-	match app.stage.procs(id)?.picked(snap).as_slice() {
+	let snap = app.procs.snapshot_of(id)?;
+	match app.stage.procs(id)?.picked(&snap).as_slice() {
 		[p] => Some((p.pid, p.name.clone())),
 		_ => None,
 	}
@@ -1341,7 +1523,7 @@ fn targets(app: &mut Tern, id: u64) -> Vec<(u32, String)> {
 fn ask_quit(app: &mut Tern, id: u64, force: bool) {
 	let targets = targets(app, id);
 	if !targets.is_empty() {
-		super::ask::quit(app, targets, force);
+		super::ask::quit(app, hosts::host_of(id), targets, force);
 	}
 }
 
@@ -1356,28 +1538,60 @@ fn pause_selected(app: &mut Tern, id: u64) {
 		.iter()
 		.all(|p| p.state == stencil_procs::State::Stopped);
 	let targets: Vec<(u32, String)> = picked.iter().map(|p| (p.pid, p.name.clone())).collect();
-	signal(
-		app,
-		&targets,
-		if stopped {
-			Signal::Continue
-		} else {
-			Signal::Stop
-		},
+	let sig = if stopped {
+		Signal::Continue
+	} else {
+		Signal::Stop
+	};
+	signal(app, hosts::host_of(id), targets, sig);
+}
+
+/// Sends `sig` to each of `targets` (id, name) on host `host`: here at
+/// once, on a remote host through its daemon, which answers how it went
+/// ([`report`]). Its sampler samples again at once.
+pub fn signal(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, sig: Signal) {
+	let _span =
+		tracing::debug_span!("process_signal", host, count = targets.len(), kind = ?sig).entered();
+	if hosts::on_this_machine(host) {
+		let results: Vec<_> = targets
+			.into_iter()
+			.map(|(pid, name)| {
+				let error = live::signal(pid, sig).err();
+				(pid, name, error)
+			})
+			.collect();
+		report(app, sig, &results);
+		if let Some(feed) = app.procs.feeds.get(&host) {
+			feed.refresh();
+		}
+		return;
+	}
+	// The same id here is another process: only the host may signal it.
+	if let Some(Source::Daemon(session)) = app.procs.feeds.get(&host).map(|f| &f.source) {
+		session.signal(sig, targets);
+		return;
+	}
+	let name = app
+		.session
+		.host(host)
+		.map_or_else(|| String::from("the host"), |h| h.name.clone());
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Error,
+		"Couldn't signal the processes",
+		&format!("{name} can't be reached."),
 	);
 }
 
-/// Sends `sig` to each of `targets` (id, name) and says how it went: one
-/// toast for what succeeded, one for each failure kind. The sampler
-/// samples again at once.
-pub fn signal(app: &mut Tern, targets: &[(u32, String)], sig: Signal) {
-	let _span = tracing::debug_span!("process_signal", count = targets.len(), kind = ?sig).entered();
+/// Says how signaling went (`results`: id, name and the error, if any):
+/// one toast for what succeeded, one for each failure.
+fn report(app: &mut Tern, sig: Signal, results: &[(u32, String, Option<std::io::Error>)]) {
 	let mut done = Vec::new();
 	let mut failed = Vec::new();
-	for (pid, name) in targets {
-		match live::signal(*pid, sig) {
-			Ok(()) => done.push(name.as_str()),
-			Err(err) => failed.push((name.as_str(), *pid, err)),
+	for (pid, name, error) in results {
+		match error {
+			None => done.push(name.as_str()),
+			Some(err) => failed.push((name.as_str(), *pid, err)),
 		}
 	}
 	let verb = match sig {
@@ -1419,7 +1633,6 @@ pub fn signal(app: &mut Tern, targets: &[(u32, String)], sig: Signal) {
 			&why,
 		);
 	}
-	app.procs.live.refresh();
 }
 
 /// The row menu over block `id`'s selection at (`x`, `y`).
@@ -1436,11 +1649,15 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		.iter()
 		.all(|p| p.state == stencil_procs::State::Stopped);
 	let name = first.name.clone();
-	let exe = first.exe.clone().filter(|_| one);
+	// A remote host's executable is no path here.
+	let exe = first
+		.exe
+		.clone()
+		.filter(|_| one && hosts::on_this_machine(hosts::host_of(id)));
 	let pid = first.pid;
 	let cmd = first.cmd.join(" ");
 	let mut items = Vec::new();
-	if one && stencil_platform::profile::SUPPORTED {
+	if one && profiles(id) {
 		items.push(
 			MenuItem::new("Profile")
 				.lead(Icon::Flame)
@@ -1548,7 +1765,9 @@ fn speed_menu(app: &mut Tern, ev: &Event) {
 fn toggle_paused(app: &mut Tern) {
 	app.procs.paused = !app.procs.paused;
 	if !app.procs.paused {
-		app.procs.live.refresh();
+		for feed in app.procs.feeds.values() {
+			feed.refresh();
+		}
 	}
 	sync(app);
 }
@@ -1777,14 +1996,15 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 		.unwrap_or_default();
 	let mut selected: Vec<_> = v.selected.iter().copied().collect();
 	selected.sort_unstable();
+	let snapshot = app.procs.snapshot_of(id);
 	let mut value = json!({
-		"sampled": v.shown.is_some() && app.procs.snapshot.is_some(),
+		"sampled": v.shown.is_some() && snapshot.is_some(),
 		"sort": block.sort.code(), "descending": block.descending,
 		"tree": block.tree, "filter": super::read::prefix(&v.query, caps.chars),
 		"selected": selected,
 		"rows": [],
 	});
-	let Some(snap) = &app.procs.snapshot else {
+	let Some(snap) = &snapshot else {
 		return value;
 	};
 	let totals = &snap.totals;
@@ -1844,7 +2064,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"blocks": blocks,
 		"paused": app.procs.paused,
 		"interval_ms": INTERVALS[app.procs.interval],
-		"seq": app.procs.snapshot.as_ref().map(|s| s.seq),
+		"seq": app.procs.feeds.get(&hosts::LOCAL).and_then(|f| f.snapshot.as_ref()).map(|s| s.seq),
 	})
 }
 

@@ -243,8 +243,8 @@ pub struct Fill<'a> {
 	pub shut:     &'a HashSet<u32>,
 	/// The biggest resident memory shown (the memory bars' full length).
 	pub memory:   u64,
-	/// Tern's own process.
-	pub own:      u32,
+	/// Tern's own process, when the rows are this machine's.
+	pub own:      Option<u32>,
 }
 
 impl RowView<Tern> for Fill<'_> {
@@ -300,7 +300,7 @@ impl RowView<Tern> for Fill<'_> {
 			| flag(!r.kids, 4)
 			| flag(r.kids && self.shut.contains(&p.pid), 8)
 			| flag(r.context, 16)
-			| flag(p.pid == self.own, 32);
+			| flag(Some(p.pid) == self.own, 32);
 		if slot.bits != bits {
 			// `u8::MAX`: never filled, every class is written.
 			let changed = if slot.bits == u8::MAX {

@@ -7479,6 +7479,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-io-kit",
  "parking_lot",
+ "serde",
  "sysinfo",
  "tracing",
  "windows-sys 0.61.2",

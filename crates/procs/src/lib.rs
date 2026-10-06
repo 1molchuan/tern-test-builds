@@ -10,8 +10,9 @@
 //! registry on macOS, DRM fdinfo on Linux, PDH GPU counters on Windows. Values
 //! a platform cannot tell are `None`, never zero.
 //!
-//! The data types build on every target; sampling and signals exist only where
-//! [`SUPPORTED`] is true (desktop macOS, Linux and Windows).
+//! The data types build on every target and serialize (serde), so a sample
+//! taken on another machine can cross a wire; sampling and signals exist only
+//! where [`SUPPORTED`] is true (desktop macOS, Linux and Windows).
 //!
 //! ```no_run
 //! # #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -28,6 +29,8 @@
 //! ```
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use serde::{Deserialize, Serialize};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod gpu;
@@ -57,7 +60,7 @@ pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "io
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Scheduling state of a process.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum State {
 	/// On a CPU or ready to run.
 	Running,
@@ -74,7 +77,7 @@ pub enum State {
 }
 
 /// One process in a [`Snapshot`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Proc {
 	/// Process id.
 	pub pid:        u32,
@@ -113,7 +116,7 @@ pub struct Proc {
 }
 
 /// Whole-machine figures in a [`Snapshot`].
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Totals {
 	/// Machine CPU usage, 0..=100.
 	pub cpu:          f32,
@@ -136,7 +139,7 @@ pub struct Totals {
 }
 
 /// One sample of the process table.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
 	/// Sample number, 1, 2, 3… per [`Sampler`] or [`Monitor`].
 	pub seq:    u64,
@@ -149,7 +152,7 @@ pub struct Snapshot {
 }
 
 /// A signal [`signal`] can send.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Signal {
 	/// Ask to exit (`SIGTERM`; `TerminateProcess` on Windows).
 	Terminate,

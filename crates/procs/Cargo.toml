@@ -7,6 +7,8 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+# The data types cross the session daemon's wire: a remote host's processes.
+serde.workspace = true
 
 # Browsers and iOS have no process table to sample: only the data types build
 # there.

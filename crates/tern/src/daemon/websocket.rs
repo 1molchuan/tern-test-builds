@@ -166,7 +166,7 @@ impl Conn {
 				}),
 			) => {
 				let shared = Arc::new(Shared::new(Box::new(Socket(self.socket.clone()))));
-				shared.welcomed(conn);
+				shared.welcomed(conn, version);
 				let welcome = Welcome { ids, layout, identity, conn, build, version, plugins, window };
 				self.screens(panes, shared, welcome);
 			},

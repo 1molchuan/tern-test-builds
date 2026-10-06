@@ -11,8 +11,12 @@
 //! the window rides its one connection. A Files tree runs on the host: it
 //! lists, follows changes, renames and opens again after the link comes
 //! back, and so does a screen session sharing the host's (synthetic)
-//! display. A state directory `tern remote install --allow` set up keeps
-//! its host key across runs, and its policy lets the allowed user's keys
+//! display. A window's blocks on the host work there: its Files pane, open
+//! before the host attached, lists the host's home once the shell there
+//! reports it; a git block reads the host's repository through its daemon;
+//! a task-manager block lists the host's processes, sampled there, and the
+//! host signals them. A state directory `tern remote install --allow` set up
+//! keeps its host key across runs, and its policy lets the allowed user's keys
 //! in and nobody else's.
 //!
 //! Over iroh (no relay or pkarr server: the client is told the service's
@@ -62,8 +66,12 @@ use stencil_tern::{
 	},
 	layout::Axis,
 	profile,
-	session::{Session, Tab, hosts::host_of},
+	session::{
+		Session, Tab,
+		hosts::{HostId, host_of},
+	},
 	settings::Settings,
+	view::{self, Tern},
 };
 
 /// The login shell the served account has (`SHELL` of the service, which
@@ -1234,6 +1242,169 @@ fn a_remote_files_tree_lists_follows_changes_runs_operations_and_reopens_after_a
 	drop(tree);
 	client.detach();
 	drop(server);
+}
+
+/// A service whose account's home is `dir/home` (made here), for a window's
+/// fresh session there to start in.
+fn serve_home(dir: &Path) -> (Server, PathBuf) {
+	let home = dir.join("home");
+	std::fs::create_dir_all(&home).expect("home");
+	let server =
+		serve_env(dir, 0, &["--no-iroh"], &[("HOME", home.to_str().expect("a UTF-8 path"))]);
+	(server, home)
+}
+
+/// A headless window, laid out.
+fn window(dir: &Path) -> Tern {
+	let mut app = Tern::new(Session::new(Settings::default(), dir.to_path_buf(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app
+}
+
+/// Logs `app` in to `server` with `dir`'s `id_me` and attaches the host,
+/// whose fresh session the window shows; returns the host.
+fn attach(app: &mut Tern, dir: &Path, server: &Server) -> HostId {
+	let spec = pinned(dir, server, None);
+	let (client, welcome) = connect_with(&spec, &options(dir, &dir.join("id_me"))).expect("logs in");
+	let host = app
+		.session
+		.attach_client(&spec.to_string(), client, welcome)
+		.expect("the host attaches");
+	app.session.set_wake(Arc::new(|| {}));
+	app.render();
+	assert_eq!(app.session.current_host(), host, "the window shows the host");
+	host
+}
+
+/// Polls and renders `app` until `probe` finds something.
+fn view_until<T>(app: &mut Tern, what: &str, mut probe: impl FnMut(&mut Tern) -> Option<T>) -> T {
+	let deadline = Instant::now() + Duration::from_secs(20);
+	loop {
+		app.poll();
+		app.render();
+		if let Some(found) = probe(app) {
+			return found;
+		}
+		assert!(Instant::now() < deadline, "waited for {what}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+#[test]
+fn a_files_pane_open_before_a_host_attaches_lists_its_folder_once_the_shell_there_reports_one() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let (server, home) = serve_home(&dir);
+	std::fs::write(home.join("notes.txt"), "").expect("write");
+
+	// The pane is open before the host attaches; the host's fresh session
+	// starts at its `~`, a folder only once its shell says where that is.
+	let mut app = window(&dir);
+	view::files::set_open(&mut app, true);
+	app.render();
+	let host = attach(&mut app, &dir, &server);
+	let names = view_until(&mut app, "the host's home in the Files pane", |app| {
+		let root = app
+			.session
+			.files
+			.root()
+			.filter(|r| r.key.host == host && r.loaded())?;
+		let tree = &root.tree;
+		Some(
+			tree
+				.kids(tree.root())
+				.iter()
+				.map(|&k| tree.name_str(k).into_owned())
+				.collect::<Vec<_>>(),
+		)
+	});
+	assert!(names.iter().any(|n| n == "notes.txt"), "the host's home: {names:?}");
+	assert_eq!(app.session.files.root().map(|r| r.key.path.clone()), Some(home));
+	assert!(view::files::shows(&app), "the pane shows");
+}
+
+#[test]
+fn a_git_block_opened_in_a_remote_window_reads_the_hosts_repository_through_its_daemon() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let (server, home) = serve_home(&dir);
+	let repo = home.join("repo");
+	std::fs::create_dir_all(&repo).expect("mkdir");
+	for args in [&["init", "-q"][..], &[
+		"-c",
+		"user.name=t",
+		"-c",
+		"user.email=t@t",
+		"commit",
+		"-q",
+		"--allow-empty",
+		"-m",
+		"first",
+	]] {
+		let status = Command::new("git")
+			.args(args)
+			.current_dir(&repo)
+			.status()
+			.expect("git runs");
+		assert!(status.success(), "git {args:?}");
+	}
+
+	let mut app = window(&dir);
+	let host = attach(&mut app, &dir, &server);
+	let pane = app.session.focus_id().expect("the host's shell");
+	type_into(&mut app.session, pane, "cd repo\r");
+	view_until(&mut app, "the shell in the repository", |app| {
+		app.session.pane(pane).filter(|p| p.cwd == repo).map(|_| ())
+	});
+
+	// New git block, as the palette and its shortcut run it.
+	view::git::open(&mut app);
+	let block = app.session.focus_id().expect("the git block");
+	assert!(app.session.pane(block).and_then(|p| p.git()).is_some(), "a git block has focus");
+	assert_eq!(host_of(block), host, "the block is the host's");
+	let commits = view_until(&mut app, "the host's history in the block", |app| {
+		let root = view::git::root(app, block)?;
+		let repo = view::git::repo(app, block)?;
+		Some((root, repo.snap.commits.len())).filter(|(_, n)| *n > 0)
+	});
+	assert_eq!(commits.0.host, host);
+	assert_eq!(commits.0.root, repo, "its worktree root there");
+	assert_eq!(commits.1, 1, "one commit");
+	assert!(app.session.repos.linked(host), "read through the host's daemon");
+}
+
+#[test]
+fn a_task_manager_block_in_a_remote_window_lists_and_signals_the_hosts_processes() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let (server, _home) = serve_home(&dir);
+
+	let mut app = window(&dir);
+	let host = attach(&mut app, &dir, &server);
+	view::procs::open(&mut app);
+	let block = app.session.focus_id().expect("the task-manager block");
+	assert_eq!(host_of(block), host, "the block is the host's");
+	view_until(&mut app, "the host's processes in the block", |app| {
+		let state = view::procs::state(app);
+		(state["blocks"][0]["sampled"] == true && state["blocks"][0]["rows"].as_u64() > Some(0))
+			.then_some(())
+	});
+	// The host's daemon sampled them: this machine's sampler never ran.
+	assert!(app.procs.latest_snapshot().is_none(), "sampled here");
+
+	// Quit goes to the host, which ends the process there.
+	let mut sleeper = Command::new("sleep")
+		.arg("60")
+		.spawn()
+		.expect("sleep starts");
+	let target = vec![(sleeper.id(), String::from("sleep"))];
+	view::procs::signal(&mut app, host, target, stencil_procs::Signal::Terminate);
+	view_until(&mut app, "the host ending the process", |_| {
+		sleeper.try_wait().expect("waits").map(|_| ())
+	});
 }
 
 #[test]

@@ -1231,8 +1231,12 @@ impl Command {
 			Self::KickOff => super::kickoff::available(app),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::KickOff => false,
-			// Only where this machine's processes can be read.
-			Self::NewTaskManagerBlock => stencil_procs::SUPPORTED,
+			// Where this machine's processes can be read, or the current
+			// session's host's daemon reads its own.
+			Self::NewTaskManagerBlock => {
+				stencil_procs::SUPPORTED
+					|| !crate::session::hosts::on_this_machine(app.session.current_host())
+			},
 			// One process selected in a focused task-manager block.
 			Self::ProfileProcess => super::procs::profile_target(app).is_some(),
 			// The web client and iOS have no git blocks.

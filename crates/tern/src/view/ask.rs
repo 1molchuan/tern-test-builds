@@ -13,11 +13,12 @@
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, guard};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-use crate::session::hosts::HostId;
 use crate::{
 	paste::{self, Paste, Target},
-	session::Pane,
+	session::{
+		Pane,
+		hosts::{self, HostId},
+	},
 	settings::Permission,
 };
 
@@ -57,6 +58,8 @@ enum Ask {
 	/// Ending processes (id, name): button 0 quits them (button 1 force
 	/// quits them where the box offers both).
 	Quit {
+		/// The machine they run on.
+		host:    HostId,
 		/// The processes.
 		targets: Vec<(u32, String)>,
 		/// Button 0 force quits (the box asked about forcing).
@@ -179,16 +182,25 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str) {
 	app.asks.open.push((id, Ask::Paste { pane, choices }));
 }
 
-/// Asks whether to quit `targets` (id, name), or with `force` to force
-/// quit them: Quit (SIGTERM), Force Quit (SIGKILL) or Cancel; a force
-/// question offers only Force Quit and Cancel.
-pub fn quit(app: &mut Tern, targets: Vec<(u32, String)>, force: bool) {
-	let own = std::process::id();
+/// Asks whether to quit `targets` (id, name) on host `host`, or with
+/// `force` to force quit them: Quit (SIGTERM), Force Quit (SIGKILL) or
+/// Cancel; a force question offers only Force Quit and Cancel.
+pub fn quit(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, force: bool) {
+	let verb = if force { "Force quit" } else { "Quit" };
+	// A remote host's processes are named with it: the same id here is
+	// another process.
+	let on = app
+		.session
+		.host(host)
+		.filter(|h| !h.is_local())
+		.map(|h| format!(" on {}", h.name))
+		.unwrap_or_default();
 	let message = match targets.as_slice() {
-		[(pid, name)] => format!("{} “{name}” ({pid})?", if force { "Force quit" } else { "Quit" }),
-		many => format!("{} {} processes?", if force { "Force quit" } else { "Quit" }, many.len()),
+		[(pid, name)] => format!("{verb} “{name}” ({pid}){on}?"),
+		many => format!("{verb} {} processes{on}?", many.len()),
 	};
-	let detail = if targets.iter().any(|(pid, _)| *pid == own) {
+	let own = hosts::on_this_machine(host).then(std::process::id);
+	let detail = if targets.iter().any(|(pid, _)| Some(*pid) == own) {
 		"This is Tern itself: this window closes."
 	} else if force {
 		"They end at once, without saving anything."
@@ -211,7 +223,7 @@ pub fn quit(app: &mut Tern, targets: Vec<(u32, String)>, force: bool) {
 		cancel: Some(cancel),
 		checkbox: None,
 	});
-	app.asks.open.push((id, Ask::Quit { targets, force }));
+	app.asks.open.push((id, Ask::Quit { host, targets, force }));
 }
 
 /// Asks whether to close `target`, whose `running` programs (labels) would
@@ -329,13 +341,13 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		Ask::Paste { pane, mut choices } if button < choices.len() => {
 			app.paste_into(pane, &choices.swap_remove(button));
 		},
-		Ask::Quit { targets, force } => {
+		Ask::Quit { host, targets, force } => {
 			let signal = match (force, button) {
 				(false, 0) => stencil_procs::Signal::Terminate,
 				(false, 1) | (true, 0) => stencil_procs::Signal::Kill,
 				_ => return true,
 			};
-			super::procs::signal(app, &targets, signal);
+			super::procs::signal(app, host, targets, signal);
 		},
 		Ask::Close(target) if button == 0 => guard::perform(app, target),
 		Ask::QuitTern if button == 0 => app.quit = true,

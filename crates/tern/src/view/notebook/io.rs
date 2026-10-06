@@ -577,9 +577,12 @@ fn export(app: &mut Tern, id: u64, what: Export, path: &Path) {
 /// taken) in the focused pane's folder, opened beside it; nothing is
 /// written until it is saved.
 pub fn new_notebook(app: &mut Tern) {
+	// Notebooks run on this machine: a remote pane's directory is no path
+	// here, though one of the same name may exist.
 	let dir = app
 		.session
 		.focused()
+		.filter(|p| crate::session::hosts::on_this_machine(crate::session::hosts::host_of(p.id)))
 		.map(|p| p.cwd.clone())
 		.filter(|d| d.is_dir())
 		.unwrap_or_else(crate::session::home_dir);

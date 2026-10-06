@@ -55,14 +55,15 @@ use crate::{
 /// so the network service may send it on a stream of its own
 /// ([`HISTORY_LANE`]). 19: [`Reply::PasswordInput`]. 20: the prompt engine
 /// ([`Request::PromptConfig`], [`Request::PromptPreview`],
-/// [`Reply::PromptValues`], [`Reply::PromptConfig`]).
+/// [`Reply::PromptValues`], [`Reply::PromptConfig`]). 21: process
+/// sessions ([`Request::Procs`], [`Reply::Procs`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 20;
+pub const VERSION: u32 = 21;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -75,6 +76,10 @@ pub const PUT: u32 = 15;
 
 /// The first level whose daemons run git sessions ([`Request::Git`]).
 pub const GIT_LEVEL: u32 = 17;
+
+/// The first level whose daemons sample their machine's processes for a
+/// window ([`Request::Procs`]).
+pub const PROCS_LEVEL: u32 = 21;
 
 /// The first level whose windows hold a pane's scrollback until its
 /// screen came.
@@ -337,6 +342,14 @@ pub enum Request {
 	/// A message for git session `id` of this client (level 17): a
 	/// `daemon::git::GitRequest` as JSON.
 	Git {
+		/// The session (the client allocates it).
+		id:   u64,
+		/// The request (JSON).
+		json: String,
+	},
+	/// A message for process session `id` of this client (level 21): a
+	/// `daemon::procs::ProcsRequest` as JSON.
+	Procs {
 		/// The session (the client allocates it).
 		id:   u64,
 		/// The request (JSON).
@@ -1080,6 +1093,14 @@ pub enum Reply {
 	/// What git session `id` ([`Request::Git`]) reports: a
 	/// `daemon::git::GitReply` as JSON.
 	Git {
+		/// The session.
+		id:   u64,
+		/// The reply (JSON).
+		json: String,
+	},
+	/// What process session `id` ([`Request::Procs`]) reports: a
+	/// `daemon::procs::ProcsReply` as JSON.
+	Procs {
 		/// The session.
 		id:   u64,
 		/// The reply (JSON).
@@ -1995,6 +2016,9 @@ impl From<&Request> for pb::Request {
 			Request::Git { id, json } => {
 				Kind::Git(request::Git { id: *id, request: json.clone() })
 			},
+			Request::Procs { id, json } => {
+				Kind::Procs(request::Procs { id: *id, request: json.clone() })
+			},
 			Request::PromptConfig(config) => {
 				Kind::PromptConfig(request::PromptConfig { json: json_of(config) })
 			},
@@ -2135,6 +2159,7 @@ impl TryFrom<pb::Request> for Request {
 				request: stencil_files::proto::Request::decode(&m.request).map_err(files_error)?,
 			},
 			Kind::Git(m) => Self::Git { id: m.id, json: m.request },
+			Kind::Procs(m) => Self::Procs { id: m.id, json: m.request },
 			Kind::PromptConfig(m) => Self::PromptConfig(from_json(&m.json)?),
 			Kind::PromptPreview(m) => Self::PromptPreview(match m.json {
 				Some(json) => Some(from_json(&json)?),
@@ -2265,6 +2290,7 @@ impl From<&Reply> for pb::Reply {
 				Kind::Fs(reply::Fs { id: *id, event: nested(|out| event.encode(out)) })
 			},
 			Reply::Git { id, json } => Kind::Git(reply::Git { id: *id, reply: json.clone() }),
+			Reply::Procs { id, json } => Kind::Procs(reply::Procs { id: *id, reply: json.clone() }),
 			Reply::File(reply) => Kind::File(crate::pb::files::Reply::from(reply)),
 			Reply::Browser { id, json } => {
 				Kind::Browser(reply::Browser { id: *id, json: json.clone() })
@@ -2357,6 +2383,7 @@ impl TryFrom<pb::Reply> for Reply {
 				event: stencil_files::proto::Event::decode(&m.event).map_err(files_error)?,
 			},
 			Kind::Git(m) => Self::Git { id: m.id, json: m.reply },
+			Kind::Procs(m) => Self::Procs { id: m.id, json: m.reply },
 			Kind::File(m) => Self::File(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
 			Kind::BrowserCall(m) => Self::BrowserCall { call: m.call, json: m.json },
@@ -3047,12 +3074,17 @@ mod tests {
 	}
 
 	#[test]
-	fn git_messages_round_trip_as_control_traffic() {
+	fn git_and_process_messages_round_trip_as_control_traffic() {
 		let jsons = [String::new(), String::from("{\"Close\":null,\"ü\":1}")];
 		for (id, json) in [0, u64::MAX].into_iter().zip(jsons) {
 			let message = Request::Git { id, json: json.clone() };
 			assert_eq!(Request::decode(Bytes::from(message.encode())), Ok(message));
-			let message = Reply::Git { id, json };
+			let message = Request::Procs { id, json: json.clone() };
+			assert_eq!(Request::decode(Bytes::from(message.encode())), Ok(message));
+			let message = Reply::Git { id, json: json.clone() };
+			assert_eq!(message.route(), None);
+			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
+			let message = Reply::Procs { id, json };
 			assert_eq!(message.route(), None);
 			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 		}

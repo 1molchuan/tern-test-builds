@@ -1,6 +1,6 @@
-//! Task-manager blocks: panes listing the processes of the machine the window
-//! runs on, with their CPU, memory and GPU use (Activity Monitor or Task
-//! Manager as a block among the terminals).
+//! Task-manager blocks: panes listing the processes of the machine their
+//! host is (this one, or a remote host's), with their CPU, memory and GPU
+//! use (Activity Monitor or Task Manager as a block among the terminals).
 //!
 //! The session keeps only how a block arranges its table ([`ProcsBlock`]:
 //! the sort and the tree mode), which every window shows the same and the
@@ -148,7 +148,8 @@ impl Pane {
 
 impl Session {
 	/// Opens a task-manager block beside the focused pane, in its directory (no
-	/// tab open: a tab of its own); it takes focus. Returns its id.
+	/// tab open: a tab of its own), on the current session's host, whose
+	/// processes it lists; it takes focus. Returns its id.
 	pub fn new_procs(&mut self) -> u64 {
 		tracing::debug!(kind = "procs", "task-manager block requested");
 		let cwd = self.start_dir();

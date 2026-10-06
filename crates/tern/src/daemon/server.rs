@@ -130,6 +130,22 @@ const MAX_TREES: usize = 8;
 const MAX_SCREENS: usize = 4;
 /// Most git sessions (repository engines) one client may keep open.
 const MAX_GITS: usize = 32;
+/// Most process sessions (samplers) one client may keep open.
+#[cfg(not(target_os = "ios"))]
+const MAX_PROCS: usize = 4;
+
+/// A client's process session: the sampler, and the last sample sent.
+#[cfg(not(target_os = "ios"))]
+struct ProcsFeed {
+	/// The sampler thread.
+	monitor: stencil_procs::Monitor,
+	/// The number of the last sample the client got.
+	sent:    u64,
+}
+
+/// A client's process session: never one where processes cannot be read.
+#[cfg(target_os = "ios")]
+enum ProcsFeed {}
 
 /// A git session's engine (one repository's git thread).
 #[cfg(not(target_os = "ios"))]
@@ -193,6 +209,13 @@ enum Note {
 	},
 	/// A client's screen sharing session has events ready.
 	Screen {
+		/// The client.
+		client: u64,
+		/// The session.
+		id:     u64,
+	},
+	/// A client's process session sampled.
+	Procs {
 		/// The client.
 		client: u64,
 		/// The session.
@@ -451,6 +474,8 @@ struct Client {
 	screens:  HashMap<u64, Screen>,
 	/// Its git sessions' engines by session id.
 	gits:     HashMap<u64, GitWorker>,
+	/// Its process sessions by session id.
+	procs:    HashMap<u64, ProcsFeed>,
 	/// Its repository finds running ([`MAX_GIT_FINDS`] at most).
 	#[cfg(not(target_os = "ios"))]
 	finds:    Arc<GitFinds>,
@@ -1699,6 +1724,7 @@ impl Daemon {
 					fs: HashMap::new(),
 					screens: HashMap::new(),
 					gits: HashMap::new(),
+					procs: HashMap::new(),
 					#[cfg(not(target_os = "ios"))]
 					finds: Arc::default(),
 					browsers: false,
@@ -1717,6 +1743,7 @@ impl Daemon {
 					retire(client.fs.drain().map(|(_, worker)| worker).collect());
 					retire(client.screens.drain().map(|(_, screen)| screen).collect());
 					retire(client.gits.drain().map(|(_, worker)| worker).collect());
+					retire(client.procs.drain().map(|(_, feed)| feed).collect());
 					// Finds still running answer nobody.
 					#[cfg(not(target_os = "ios"))]
 					client.finds.gone.store(true, Ordering::Relaxed);
@@ -1756,6 +1783,7 @@ impl Daemon {
 			Note::Fs { client, id } => self.fs_events(client, id),
 			Note::Git { client, id } => self.git_events(client, id),
 			Note::Screen { client, id } => self.screen_events(client, id),
+			Note::Procs { client, id } => self.procs_events(client, id),
 			Note::Pane(id) => self.pane_wrote(id),
 			Note::Plugins => self.plugins_ready(),
 			Note::Tmux { pane, dir } => self.tmux_answered(pane, dir),
@@ -2023,6 +2051,7 @@ impl Daemon {
 			},
 			Request::Fs { id, request } => self.fs_request(from, id, request),
 			Request::Git { id, json } => self.git_request(from, id, &json),
+			Request::Procs { id, json } => self.procs_request(from, id, &json),
 			Request::PromptConfig(config) => self.set_prompt_config(config),
 			Request::PromptPreview(preview) => self.set_prompt_preview(preview),
 			Request::Screen { id, request } => self.screen_request(from, id, request),
@@ -2264,6 +2293,109 @@ impl Daemon {
 	#[cfg(target_os = "ios")]
 	#[allow(clippy::unused_self, reason = "the desktop build's signature")]
 	const fn git_events(&self, _: u64, _: u64) {}
+
+	/// Hands client `from`'s process session `id` a request
+	/// ([`super::procs::ProcsRequest`] JSON): the first `Run` that samples
+	/// starts the session's sampler (at most [`MAX_PROCS`] per client: more
+	/// fail), later ones set its interval or pause it, `Refresh` samples at
+	/// once, `Signal` signals processes on this machine and answers how it
+	/// went, and `Close` ends the session.
+	#[cfg(not(target_os = "ios"))]
+	fn procs_request(&mut self, from: u64, id: u64, json: &str) {
+		use super::procs::{ProcsReply, ProcsRequest, Refusal};
+
+		let request = match serde_json::from_str::<ProcsRequest>(json) {
+			Ok(request) => request,
+			Err(error) => {
+				tracing::warn!(from, id, %error, "malformed process request");
+				return;
+			},
+		};
+		let Some(client) = self.clients.get_mut(&from) else {
+			return;
+		};
+		match request {
+			ProcsRequest::Run { on, every_ms } => {
+				let every = Duration::from_millis(every_ms.max(100));
+				if let Some(feed) = client.procs.get(&id) {
+					feed.monitor.set_interval(every);
+					feed.monitor.set_paused(!on);
+					return;
+				}
+				if !on {
+					return;
+				}
+				if client.procs.len() >= MAX_PROCS {
+					let reply = ProcsReply::Failed(String::from("Too many process lists open"));
+					send_procs(&client.tx, id, serde_json::to_string(&reply));
+					return;
+				}
+				// The sampler only nudges the loop, which sends its newest
+				// sample ([`Daemon::procs_events`]).
+				let notes = Arc::clone(&self.notes);
+				let wake: stencil_procs::Wake = Arc::new(move || {
+					let _ = notes.send(Note::Procs { client: from, id });
+				});
+				tracing::debug!(client = from, id, every_ms, "daemon process session opened");
+				let monitor = stencil_procs::Monitor::start(every, wake);
+				client.procs.insert(id, ProcsFeed { monitor, sent: 0 });
+			},
+			ProcsRequest::Refresh => {
+				if let Some(feed) = client.procs.get(&id) {
+					feed.monitor.refresh();
+				}
+			},
+			ProcsRequest::Signal { signal, targets } => {
+				let results = targets
+					.into_iter()
+					.map(|(pid, name)| {
+						let refusal = stencil_procs::signal(pid, signal)
+							.err()
+							.map(|error| Refusal::from(&error));
+						(pid, name, refusal)
+					})
+					.collect();
+				let reply = ProcsReply::Signaled { signal, results };
+				send_procs(&client.tx, id, serde_json::to_string(&reply));
+				if let Some(feed) = client.procs.get(&id) {
+					feed.monitor.refresh();
+				}
+			},
+			ProcsRequest::Close => retire(client.procs.remove(&id).into_iter().collect()),
+		}
+	}
+
+	/// Answers process requests: this machine cannot read its processes.
+	#[cfg(target_os = "ios")]
+	fn procs_request(&mut self, from: u64, id: u64, _: &str) {
+		if let Some(client) = self.clients.get(&from) {
+			let reply =
+				super::procs::ProcsReply::Failed(String::from("This machine can't read its processes"));
+			send_procs(&client.tx, id, serde_json::to_string(&reply));
+		}
+	}
+
+	/// Sends client `client` the newest sample of its process session `id`
+	/// when it has not had it yet.
+	#[cfg(not(target_os = "ios"))]
+	fn procs_events(&mut self, client: u64, id: u64) {
+		let Some(c) = self.clients.get_mut(&client) else {
+			return;
+		};
+		let Some(feed) = c.procs.get_mut(&id) else {
+			return;
+		};
+		let Some(snapshot) = feed.monitor.latest().filter(|s| s.seq > feed.sent) else {
+			return;
+		};
+		feed.sent = snapshot.seq;
+		send_procs(&c.tx, id, super::procs::sample_json(&snapshot));
+	}
+
+	/// Never called: there is no process session.
+	#[cfg(target_os = "ios")]
+	#[allow(clippy::unused_self, reason = "the desktop build's signature")]
+	const fn procs_events(&mut self, _: u64, _: u64) {}
 
 	/// Hands client `from`'s screen sharing session `id` a request:
 	/// [`screen::Request::Open`] starts the session where this machine can
@@ -2627,6 +2759,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Wait { .. } => "wait",
 		Request::Fs { .. } => "fs",
 		Request::Git { .. } => "git",
+		Request::Procs { .. } => "procs",
 		Request::PromptConfig(_) => "prompt_config",
 		Request::PromptPreview(_) => "prompt_preview",
 		Request::Screen { .. } => "screen",
@@ -2925,6 +3058,17 @@ fn list(
 				}
 			}
 		},
+	}
+}
+
+/// Sends process session `id`'s reply (`super::procs::ProcsReply` JSON) on
+/// a client's frame queue.
+fn send_procs(tx: &Sender<Arc<[u8]>>, id: u64, json: serde_json::Result<String>) {
+	match json {
+		Ok(json) => {
+			let _ = tx.send(Arc::from(Reply::Procs { id, json }.encode()));
+		},
+		Err(error) => tracing::warn!(id, %error, "cannot encode a process reply"),
 	}
 }
 

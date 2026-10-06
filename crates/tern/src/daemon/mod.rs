@@ -262,6 +262,7 @@ pub(crate) mod legacy;
 pub mod open;
 #[cfg(not(target_arch = "wasm32"))]
 mod process;
+pub mod procs;
 #[cfg(not(target_arch = "wasm32"))]
 mod relay;
 pub mod remote;

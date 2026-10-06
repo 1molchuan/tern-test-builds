@@ -21,7 +21,7 @@ use std::{
 	io,
 	sync::{
 		Arc,
-		atomic::{AtomicBool, AtomicU64, Ordering},
+		atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 	},
 	time::Duration,
 };
@@ -390,9 +390,23 @@ struct Listed {
 #[derive(Debug, Default)]
 struct Tree {
 	/// Events not taken yet.
-	events: Mutex<VecDeque<fs::Event>>,
+	events:  Mutex<VecDeque<fs::Event>>,
 	/// The last [`fs::Request::Open`] sent, sent again after a reconnect.
-	open:   Mutex<Option<fs::Request>>,
+	open:    Mutex<Option<fs::Request>>,
+	/// The last [`fs::Request::Resolve`] sent, until its
+	/// [`fs::Event::Resolved`] came: sent again after a reconnect, as the
+	/// engine that would have answered it is gone.
+	resolve: Mutex<Option<fs::Request>>,
+}
+
+impl Tree {
+	/// What a new engine for the session is asked again: the last open,
+	/// and a resolution no answer came for.
+	fn replay(&self) -> impl Iterator<Item = fs::Request> + use<> {
+		let open = self.open.lock().clone();
+		let resolve = self.resolve.lock().clone();
+		open.into_iter().chain(resolve)
+	}
 }
 
 /// What a [`ScreenSession`] shares with the reader.
@@ -405,6 +419,36 @@ struct Shown {
 	/// The last [`screen::Request::Open`] sent, its fit updated by every
 	/// [`screen::Request::Fit`] since: sent again after a reconnect.
 	open:   Mutex<Option<screen::Open>>,
+}
+
+/// What a [`ProcsSession`] shares with the reader.
+#[derive(Debug, Default)]
+struct Sampled {
+	/// The newest sample, renumbered by the session ([`Self::received`]).
+	latest:   Mutex<Option<Arc<stencil_procs::Snapshot>>>,
+	/// Samples received so far: the host's numbering starts over with
+	/// every connection, the session's does not.
+	received: AtomicU64,
+	/// Signal outcomes and failures, not taken yet.
+	news:     Mutex<VecDeque<super::procs::ProcsReply>>,
+	/// The last [`super::procs::ProcsRequest::Run`] sent: sent again after
+	/// a reconnect.
+	run:      Mutex<Option<super::procs::ProcsRequest>>,
+}
+
+impl Sampled {
+	/// Files a reply ([`super::procs::ProcsReply`] JSON).
+	fn file(&self, id: u64, json: &str) {
+		use super::procs::ProcsReply;
+		match serde_json::from_str::<ProcsReply>(json) {
+			Ok(ProcsReply::Sample(mut snapshot)) => {
+				snapshot.seq = self.received.fetch_add(1, Ordering::Relaxed) + 1;
+				*self.latest.lock() = Some(Arc::new(snapshot));
+			},
+			Ok(news) => self.news.lock().push_back(news),
+			Err(error) => tracing::warn!(id, %error, "malformed process reply"),
+		}
+	}
 }
 
 /// Why a git session's operation or find ended without an answer.
@@ -573,6 +617,12 @@ pub(super) struct Shared {
 	screens:      Mutex<HashMap<u64, Arc<Shown>>>,
 	/// The next screen sharing session id.
 	next_screen:  AtomicU64,
+	/// Process sessions by id.
+	procs:        Mutex<HashMap<u64, Arc<Sampled>>>,
+	/// The next process session id.
+	next_procs:   AtomicU64,
+	/// The daemon's protocol level as its last welcome said.
+	level:        AtomicU32,
 	/// Where file hub replies and link news go (`crate::files::client`).
 	files:        Mutex<Option<crate::files::client::LinkSink>>,
 	/// The link said [`LinkState::Stalled`] last: its next
@@ -631,16 +681,20 @@ impl Shared {
 			next_git: AtomicU64::new(1),
 			screens: Mutex::new(HashMap::new()),
 			next_screen: AtomicU64::new(1),
+			procs: Mutex::new(HashMap::new()),
+			next_procs: AtomicU64::new(1),
+			level: AtomicU32::new(0),
 			files: Mutex::new(None),
 			stalled: AtomicBool::new(false),
 			surfaces: Mutex::new(stencil_term::SurfaceEnv::default()),
 		}
 	}
 
-	/// Notes the connection id a welcome gave (a reconnected link gets a
-	/// new one).
-	pub(super) fn welcomed(&self, conn: u64) {
+	/// Notes the connection id and the daemon's protocol level a welcome
+	/// gave (a reconnected link gets a new id, and may reach another build).
+	pub(super) fn welcomed(&self, conn: u64, version: u32) {
 		self.conn.store(conn, Ordering::Relaxed);
+		self.level.store(version, Ordering::Relaxed);
 	}
 
 	/// Sends a request.
@@ -789,6 +843,9 @@ impl Shared {
 			},
 			Reply::Fs { id, event } => {
 				if let Some(tree) = self.trees.lock().get(&id) {
+					if matches!(event, fs::Event::Resolved { .. }) {
+						*tree.resolve.lock() = None;
+					}
 					tree.events.lock().push_back(event);
 				}
 			},
@@ -796,6 +853,12 @@ impl Shared {
 			Reply::Git { id, json } => self.git_reply(id, &json),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Reply::Git { .. } => {},
+			Reply::Procs { id, json } => {
+				let sampled = self.procs.lock().get(&id).cloned();
+				if let Some(sampled) = sampled {
+					sampled.file(id, &json);
+				}
+			},
 			Reply::Screen { id, event } => {
 				let shown = self.screens.lock().get(&id).cloned();
 				if let Some(shown) = shown
@@ -986,13 +1049,13 @@ impl Shared {
 	/// [`fs::Request::Open`], answered by [`fs::Event::Opened`].
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn reopen_trees(&self) {
-		let opens: Vec<(u64, fs::Request)> = self
+		let replays: Vec<(u64, fs::Request)> = self
 			.trees
 			.lock()
 			.iter()
-			.filter_map(|(&id, tree)| Some((id, tree.open.lock().clone()?)))
+			.flat_map(|(&id, tree)| tree.replay().map(move |request| (id, request)))
 			.collect();
-		for (id, request) in opens {
+		for (id, request) in replays {
 			self.send(&Request::Fs { id, request });
 		}
 	}
@@ -1011,6 +1074,22 @@ impl Shared {
 			.collect();
 		for (id, open) in opens {
 			self.send(&Request::Screen { id, request: screen::Request::Open(open) });
+		}
+	}
+
+	/// Starts every process session's sampler again (a reconnected link
+	/// reaches a daemon connection without them): each re-sends its last
+	/// [`super::procs::ProcsRequest::Run`].
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn reopen_procs(&self) {
+		let runs: Vec<(u64, super::procs::ProcsRequest)> = self
+			.procs
+			.lock()
+			.iter()
+			.filter_map(|(&id, sampled)| Some((id, sampled.run.lock().clone()?)))
+			.collect();
+		for (id, run) in runs {
+			send_procs(self, id, &run);
 		}
 	}
 
@@ -1375,7 +1454,7 @@ impl Client {
 			return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
 		};
 		let shared = Arc::new(Shared::new(Box::new(Socket(Mutex::new(stream.try_clone()?)))));
-		shared.welcomed(conn);
+		shared.welcomed(conn, version);
 		#[cfg(target_os = "macos")]
 		if let Some(pid) = peer {
 			let _ = shared.daemon_pid.set(pid);
@@ -1927,6 +2006,21 @@ impl Client {
 		ScreenSession { id, shown, shared: Arc::clone(&self.shared) }
 	}
 
+	/// The daemon's machine's processes, sampled there: nothing is sampled
+	/// until [`ProcsSession::run`] says so; dropping it ends the session.
+	pub fn procs_session(&self) -> ProcsSession {
+		let id = self.shared.next_procs.fetch_add(1, Ordering::Relaxed);
+		let sampled = Arc::new(Sampled::default());
+		self.shared.procs.lock().insert(id, Arc::clone(&sampled));
+		ProcsSession { id, sampled, shared: Arc::clone(&self.shared) }
+	}
+
+	/// Whether the daemon (as its last welcome said) samples its machine's
+	/// processes for a window ([`Client::procs_session`]).
+	pub fn runs_procs(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::PROCS_LEVEL
+	}
+
 	/// Whether the daemon (as its last welcome said) runs git sessions
 	/// ([`Client::git_link`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -2085,6 +2179,7 @@ impl FsSession {
 	pub fn send(&self, request: fs::Request) {
 		match request {
 			fs::Request::Open { .. } => *self.tree.open.lock() = Some(request.clone()),
+			fs::Request::Resolve { .. } => *self.tree.resolve.lock() = Some(request.clone()),
 			fs::Request::Close => *self.tree.open.lock() = None,
 			_ => {},
 		}
@@ -2099,10 +2194,11 @@ impl FsSession {
 	/// Moves the session to `client`, a new connection to the same daemon
 	/// (after [`Update::Lost`], a redial reached it again): the last
 	/// [`fs::Request::Open`] goes out again, so [`fs::Event::Opened`]
-	/// arrives as after the first.
-	pub fn reattach(&mut self, client: &Client) {
+	/// arrives as after the first, and so does a [`fs::Request::Resolve`]
+	/// still unanswered. Whether it moved.
+	pub fn reattach(&mut self, client: &Client) -> bool {
 		if Arc::ptr_eq(&self.shared, &client.shared) {
-			return;
+			return false;
 		}
 		self.shared.trees.lock().remove(&self.id);
 		self.id = client.shared.next_tree.fetch_add(1, Ordering::Relaxed);
@@ -2112,10 +2208,10 @@ impl FsSession {
 			.trees
 			.lock()
 			.insert(self.id, Arc::clone(&self.tree));
-		let open = self.tree.open.lock().clone();
-		if let Some(request) = open {
+		for request in self.tree.replay() {
 			self.shared.send(&Request::Fs { id: self.id, request });
 		}
+		true
 	}
 }
 
@@ -2334,6 +2430,103 @@ impl Drop for ScreenSession {
 		self
 			.shared
 			.send(&Request::Screen { id: self.id, request: screen::Request::Close });
+	}
+}
+
+/// Sends process session `id` `request` ([`Request::Procs`]).
+fn send_procs(shared: &Shared, id: u64, request: &super::procs::ProcsRequest) {
+	match serde_json::to_string(request) {
+		Ok(json) => shared.send(&Request::Procs { id, json }),
+		Err(error) => tracing::warn!(id, %error, "cannot encode a process request"),
+	}
+}
+
+/// The daemon's machine's processes ([`Client::procs_session`]): the host
+/// samples them while [`ProcsSession::run`] says so and every sample
+/// arrives in the background ([`ProcsSession::latest`], numbered by the
+/// session so a reconnect never goes back), waking the window; signals go
+/// to processes there ([`ProcsSession::signal`], their outcome in
+/// [`ProcsSession::take_news`]).
+///
+/// A network link that reconnects re-sends the last run, so the host
+/// samples again; [`ProcsSession::reattach`] moves the session to the next
+/// connection. Dropping it stops the host's sampler.
+#[derive(Debug)]
+pub struct ProcsSession {
+	/// Its id on the connection.
+	id:      u64,
+	/// What arrived for it.
+	sampled: Arc<Sampled>,
+	/// The connection.
+	shared:  Arc<Shared>,
+}
+
+impl ProcsSession {
+	/// Samples every `every` while `on`, else pauses (the newest sample
+	/// stays); the first that is `on` samples at once.
+	pub fn run(&self, on: bool, every: Duration) {
+		let every_ms = u64::try_from(every.as_millis()).unwrap_or(u64::MAX);
+		let run = super::procs::ProcsRequest::Run { on, every_ms };
+		let mut last = self.sampled.run.lock();
+		if last.as_ref() == Some(&run) {
+			return;
+		}
+		send_procs(&self.shared, self.id, &run);
+		*last = Some(run);
+	}
+
+	/// Samples at once (also while paused).
+	pub fn refresh(&self) {
+		send_procs(&self.shared, self.id, &super::procs::ProcsRequest::Refresh);
+	}
+
+	/// Sends `signal` to each of `targets` (id, name) on the host; how it
+	/// went comes as a [`super::procs::ProcsReply::Signaled`].
+	pub fn signal(&self, signal: stencil_procs::Signal, targets: Vec<(u32, String)>) {
+		send_procs(&self.shared, self.id, &super::procs::ProcsRequest::Signal { signal, targets });
+	}
+
+	/// The newest sample.
+	pub fn latest(&self) -> Option<Arc<stencil_procs::Snapshot>> {
+		self.sampled.latest.lock().clone()
+	}
+
+	/// Signal outcomes and failures that arrived since the last call.
+	pub fn take_news(&self) -> Vec<super::procs::ProcsReply> {
+		self.sampled.news.lock().drain(..).collect()
+	}
+
+	/// Whether [`Self::take_news`] has anything.
+	pub fn has_news(&self) -> bool {
+		!self.sampled.news.lock().is_empty()
+	}
+
+	/// Moves the session to `client`, a new connection to the same daemon
+	/// (after [`Update::Lost`], a redial reached it again): the last run
+	/// goes out again.
+	pub fn reattach(&mut self, client: &Client) {
+		if Arc::ptr_eq(&self.shared, &client.shared) {
+			return;
+		}
+		self.shared.procs.lock().remove(&self.id);
+		self.id = client.shared.next_procs.fetch_add(1, Ordering::Relaxed);
+		self.shared = Arc::clone(&client.shared);
+		self
+			.shared
+			.procs
+			.lock()
+			.insert(self.id, Arc::clone(&self.sampled));
+		let run = self.sampled.run.lock().clone();
+		if let Some(run) = run {
+			send_procs(&self.shared, self.id, &run);
+		}
+	}
+}
+
+impl Drop for ProcsSession {
+	fn drop(&mut self) {
+		self.shared.procs.lock().remove(&self.id);
+		send_procs(&self.shared, self.id, &super::procs::ProcsRequest::Close);
 	}
 }
 
@@ -2828,5 +3021,43 @@ mod tests {
 		shared.reopen_gits();
 		assert!(!shared.runs_git());
 		assert!(git_sent(&sent).is_empty());
+	}
+
+	/// A link that reconnects asks a Files engine again for what its new
+	/// engine there never heard: its root, and a project resolution whose
+	/// answer was lost with the old one (the pane waited for it and followed
+	/// nothing on that host). An answered resolution is not asked again.
+	#[test]
+	fn a_reconnect_asks_a_files_engine_again_for_its_root_and_an_unanswered_resolution() {
+		use std::path::PathBuf;
+
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let tree = Client::from_shared(Arc::clone(&shared)).fs_session();
+		let sent_fs = || -> Vec<fs::Request> {
+			let mut sent = sent.lock();
+			let taken = sent
+				.iter()
+				.filter_map(|r| match r {
+					Request::Fs { request, .. } => Some(request.clone()),
+					_ => None,
+				})
+				.collect();
+			sent.clear();
+			taken
+		};
+		let open = fs::Request::Open { root: PathBuf::from("/h"), opts: fs::Opts::default() };
+		let resolve = fs::Request::Resolve { dir: PathBuf::from("/h/src") };
+		tree.send(open.clone());
+		tree.send(resolve.clone());
+		sent_fs();
+
+		shared.reopen_trees();
+		assert_eq!(sent_fs(), [open.clone(), resolve]);
+		let resolved =
+			fs::Event::Resolved { dir: PathBuf::from("/h/src"), root: PathBuf::from("/h") };
+		shared.apply(Reply::Fs { id: tree.id, event: resolved });
+		shared.reopen_trees();
+		assert_eq!(sent_fs(), [open], "the answered resolution stays answered");
 	}
 }
