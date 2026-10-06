@@ -726,6 +726,7 @@ const fn topic(command: Command) -> usize {
 		| Command::ScrollBottom
 		| Command::PromptUp
 		| Command::PromptDown
+		| Command::ReplyStart
 		| Command::OpenScrollback
 		| Command::Clear
 		| Command::GotoDirectory

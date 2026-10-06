@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Plugin sheets support `object-fit` (`fill`, `contain`, `cover`, `none`, `scale-down`) on `image` nodes and `image-rendering: pixelated` / `crisp-edges` for hard-edged pixel art, `url()` backgrounds included
 - `image` nodes draw their children over the picture, so a sprite can stand on a background image without absolute positioning
 - **File icon themes**: each Files row and its icon carry `data-name`, `data-ext`, `data-kind` and, on folders, `data-open`, so a plugin's style sheet can give every file and folder its own icon (VS Code–style icon packs in pure CSS)
+- **Jump to start of reply** (⌘↑ in an omp chat, Ctrl+Shift+Z on PCs, or the palette): a long reply read from its end goes back to where it starts, and pressing again steps back reply by reply
 
 ### Changed
 
@@ -37,6 +38,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: a reply's code block stays one block when its lines hold an indented ``` fence (a `/review` diff of a Markdown file), instead of the rest of the diff turning into bullet points
 - omp: an Edit's diff wraps long lines under their own text instead of scrolling sideways, so lines (CJK too) start at their first column and the added/removed tint spans the whole line
 - omp: /model's Model column widens to fit model names when the sheet has room, and shows the full name on hover, instead of cutting them at about 13 characters
+- omp: going back to the main session after scrolling through a subagent's transcript shows the main transcript at its end, not scrolled back as far as you had read the agent's
+- Math in omp replies and Markdown keeps its size while you scroll, instead of shrinking and growing at every step
 
 ## 0.5.1
 

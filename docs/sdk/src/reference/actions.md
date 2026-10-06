@@ -123,6 +123,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `scroll_bottom` | Scroll to bottom |  |
 | `previous_prompt` | Jump to previous prompt |  |
 | `next_prompt` | Jump to next prompt |  |
+| `reply_start` | Jump to start of reply | In a chat (omp's): the start of the reply above the view; ⌘↑ / Ctrl+Shift+Z there |
 | `open_scrollback` | Open scrollback in editor |  |
 | `clear` | Clear screen and scrollback |  |
 | `restart` | Restart shell |  |

@@ -663,7 +663,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("apple:cmd+page_down", "scroll_page_down"),
 	("apple:cmd+home", "scroll_top"),
 	("apple:cmd+end", "scroll_bottom"),
+	// In a chat (omp's) the replies are what a prompt jump goes back to.
+	("pc:ctrl+shift+z", "reply_start"),
 	("pc:ctrl+shift+z", "previous_prompt"),
+	("apple:cmd+up", "reply_start"),
 	("apple:cmd+up", "previous_prompt"),
 	("pc:ctrl+shift+x", "next_prompt"),
 	("apple:cmd+down", "next_prompt"),
@@ -2067,6 +2070,7 @@ mod tests {
 				| Command::ScrollBottom
 				| Command::PromptUp
 				| Command::PromptDown
+				| Command::ReplyStart
 				| Command::OpenScrollback
 				| Command::Clear
 				| Command::Restart,

@@ -574,3 +574,40 @@ fn client_rects_are_transformed_object_bounding_boxes() {
 	let stop = doc.children(doc.children(defs)[0])[0];
 	assert_eq!(doc.rect(stop), gfx::Rect::default());
 }
+
+/// An `svg` a fraction of a px tall draws at its size wherever its box
+/// falls. Boxes snap their edges to whole px, so the snapped box is a px
+/// taller or shorter by where it sits; a `viewBox` stretched over that box
+/// scaled the drawing up and down as it moved (a formula in a transcript
+/// shrinking and growing as it scrolled).
+#[test]
+fn a_fractional_svg_keeps_its_size_as_it_moves() {
+	let Some(gpu) = gpu() else {
+		return;
+	};
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" style="width:20.4px;height:16.4px;overflow:visible" viewBox="0 0 204 164">
+<path d="M0 0H204V164H0Z" fill="#000"/>
+</svg>"##;
+	let (w, h) = (32, 32);
+	let want = 20.4 * 16.4 * f64::from(SCALE * SCALE);
+	for k in 0..8u8 {
+		let top = f32::from(k) * 0.125;
+		let (mut doc, root) = document(svg);
+		let wrap = doc.create(Tag::Div);
+		doc.set_style(wrap, &format!("position:relative;left:4px;top:{}px", top + 4.0));
+		let body = doc.body();
+		doc.append(body, wrap);
+		doc.append(wrap, root);
+		let image = ours(&gpu, &mut doc, w, h, 0.0);
+		// Ink in device px²: black over white.
+		let ink: f64 = image
+			.pixels
+			.iter()
+			.map(|p| f64::from(255 - p.rgb().0[0]) / 255.0)
+			.sum();
+		assert!(
+			(ink / want - 1.0).abs() < 0.01,
+			"at top {top}: {ink:.1} device px² of ink, not {want:.1}"
+		);
+	}
+}

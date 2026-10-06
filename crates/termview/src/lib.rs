@@ -714,6 +714,8 @@ struct Glide {
 	key:   SurfaceId,
 	/// The mark's index in the block's marks.
 	index: usize,
+	/// It heads for the reply after the mark ([`Grid::scroll_to_reply`]).
+	reply: bool,
 	/// Document time it started.
 	start: f64,
 }
@@ -998,11 +1000,26 @@ impl Grid {
 	/// after insertion, deletion or reorder. Hosts set it after every sync
 	/// and fit of the view. Nothing without a block for
 	/// `key`.
+	///
+	/// A view that replaced the child the viewport is held on and every
+	/// one below it shows another document (omp gone back from viewing a
+	/// subagent to the main session, or on to another agent): that starts
+	/// at its end, tail-locked, as a document first shown does, rather than
+	/// as far back as the one it replaced was read.
 	pub fn set_ruler(&mut self, key: SurfaceId, ruler: &Ruler) {
-		if let Some(block) = self.blocks.iter_mut().find(|b| b.key == key)
-			&& block.ruler != *ruler
-		{
-			block.ruler.clone_from(ruler);
+		let Some(block) = self.blocks.iter_mut().find(|b| b.key == key) else {
+			return;
+		};
+		if block.ruler == *ruler {
+			return;
+		}
+		let replaced = !self.pos.follow
+			&& self
+				.spot
+				.is_some_and(|h| h.key == key && block.ruler.replaced_from(ruler, h.spot));
+		block.ruler.clone_from(ruler);
+		if replaced {
+			self.follow();
 		}
 	}
 
@@ -1013,6 +1030,12 @@ impl Grid {
 		if let Some(block) = self.blocks.iter_mut().find(|b| b.key == key) {
 			block.marks = marks;
 		}
+	}
+
+	/// Whether a block has landmarks ([`Grid::set_marks`]): a chat with a
+	/// prompt, whose replies [`Grid::scroll_to_reply`] goes to.
+	pub fn has_marks(&self) -> bool {
+		self.blocks.iter().any(|b| !b.marks.is_empty())
 	}
 
 	/// Mirror `mirror`'s copy of surface `key`'s block host (a thumbnail's
@@ -2297,33 +2320,72 @@ impl Grid {
 		Some(self.layout.y(row))
 	}
 
-	/// Where the view glides to for mark `index` of surface `key`'s block
-	/// (content y, snapped and clamped), while both exist.
-	fn mark_scroll(&self, key: SurfaceId, index: usize) -> Option<f64> {
+	/// Where the view glides to for mark `index` of surface `key`'s block,
+	/// or with `reply` for the reply after it (the child of the block's
+	/// view after the mark's: [`Grid::scroll_to_reply`]); content y,
+	/// snapped and clamped, while they exist.
+	fn mark_scroll(&self, key: SurfaceId, index: usize, reply: bool) -> Option<f64> {
 		let block = self.blocks.iter().find(|b| b.key == key)?;
-		let top = self.block_y(key)? + f64::from(block.marks.get(index)?.top) - MARK_LEAD;
+		let mark = f64::from(block.marks.get(index)?.top);
+		let at = if reply {
+			block.ruler.next_start(mark)?
+		} else {
+			mark
+		};
+		let top = self.block_y(key)? + at - MARK_LEAD;
 		Some(self.layout.snap(top.clamp(0.0, self.tail())).0)
 	}
 
 	/// Glides the view to mark `index` of surface `key`'s block (a tick
-	/// pressed), or jumps there under Reduce Motion.
+	/// pressed), or with `reply` to the reply after it, or jumps there
+	/// under Reduce Motion.
 	fn glide_to<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
 		term: &mut Terminal,
 		key: SurfaceId,
 		index: usize,
+		reply: bool,
 	) {
 		self.motion.clear();
-		let Some(to) = self.mark_scroll(key, index) else {
+		let Some(to) = self.mark_scroll(key, index, reply) else {
 			return;
 		};
 		if ui.reduced_motion || !self.layout.segmented() || (to - self.scroll).abs() < 1.0 {
 			self.scroll_to(ui, term, to);
 			return;
 		}
-		self.glide = Some(Glide { from: self.scroll, key, index, start: ui.now });
+		self.glide = Some(Glide { from: self.scroll, key, index, reply, start: ui.now });
 		self.show_bar(ui);
+	}
+
+	/// Glides the view to the start of the reply above its top: of the
+	/// children of a block's view that follow a mark ([`Grid::set_marks`]:
+	/// a chat's prompts), the nearest starting above the view's top. A long
+	/// reply read from its end goes back to its start, then on to the one
+	/// before (from where a glide under way lands, so presses in a row
+	/// step back reply by reply). False when no reply starts above it.
+	pub fn scroll_to_reply<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
+		let from = self
+			.glide
+			.and_then(|g| self.mark_scroll(g.key, g.index, g.reply))
+			.unwrap_or(self.scroll);
+		let mut found: Option<(f64, SurfaceId, usize)> = None;
+		for block in &self.blocks {
+			for index in 0..block.marks.len() {
+				let Some(to) = self.mark_scroll(block.key, index, true) else {
+					continue;
+				};
+				if to < from - 0.5 && found.is_none_or(|(best, ..)| to > best) {
+					found = Some((to, block.key, index));
+				}
+			}
+		}
+		let Some((_, key, index)) = found else {
+			return false;
+		};
+		self.glide_to(ui, term, key, index, true);
+		true
 	}
 
 	/// One frame of the glide: eases toward its mark (found again, so it
@@ -2336,7 +2398,7 @@ impl Grid {
 		let to = self
 			.layout
 			.segmented()
-			.then(|| self.mark_scroll(glide.key, glide.index))
+			.then(|| self.mark_scroll(glide.key, glide.index, glide.reply))
 			.flatten();
 		let Some(to) = to else {
 			self.glide = None;
@@ -3552,7 +3614,7 @@ fn bar_down<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		.and_then(|el| grid.ticks.iter().position(|&t| t == el))
 		.and_then(|i| grid.tick_at.get(i));
 	if let Some(&Tick { key, index, .. }) = tick {
-		grid.glide_to(ui, term, key, index);
+		grid.glide_to(ui, term, key, index, false);
 		return;
 	}
 	grid.glide = None;

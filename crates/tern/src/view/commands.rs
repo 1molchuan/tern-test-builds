@@ -155,6 +155,9 @@ pub enum Command {
 	PromptUp,
 	/// Scroll to the next prompt.
 	PromptDown,
+	/// Scroll a chat (omp's) to the start of the reply above the view: a
+	/// long one read from its end goes back to its start.
+	ReplyStart,
 	/// Write the focused pane's scrollback to a file and open it.
 	OpenScrollback,
 	/// Clear the focused pane's screen and scrollback.
@@ -378,7 +381,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 186] = [
+	pub const ALL: [Self; 187] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -433,6 +436,7 @@ impl Command {
 		Self::PasteSelection,
 		Self::PromptUp,
 		Self::PromptDown,
+		Self::ReplyStart,
 		Self::LineUp,
 		Self::LineDown,
 		Self::PageUp,
@@ -624,6 +628,7 @@ impl Command {
 			Self::ScrollBottom => "Scroll to bottom",
 			Self::PromptUp => "Jump to previous prompt",
 			Self::PromptDown => "Jump to next prompt",
+			Self::ReplyStart => "Jump to start of reply",
 			Self::OpenScrollback => "Open scrollback in editor",
 			Self::Clear => "Clear screen and scrollback",
 			Self::Restart => "Restart shell",
@@ -816,6 +821,7 @@ impl Command {
 			Self::ScrollBottom => "scroll_bottom",
 			Self::PromptUp => "previous_prompt",
 			Self::PromptDown => "next_prompt",
+			Self::ReplyStart => "reply_start",
 			Self::OpenScrollback => "open_scrollback",
 			Self::Clear => "clear",
 			Self::Restart => "restart",
@@ -1052,9 +1058,12 @@ impl Command {
 			Self::NextPane | Self::NextTab | Self::PromptDown | Self::LineDown | Self::PageDown => {
 				Icon::Chev
 			},
-			Self::PrevPane | Self::PrevTab | Self::PromptUp | Self::LineUp | Self::PageUp => {
-				Icon::ChevUp
-			},
+			Self::PrevPane
+			| Self::PrevTab
+			| Self::PromptUp
+			| Self::ReplyStart
+			| Self::LineUp
+			| Self::PageUp => Icon::ChevUp,
 			Self::MoveTabRight => Icon::ChevR,
 			Self::MoveTabLeft => Icon::Back,
 			Self::ScrollTop => Icon::Push,
@@ -1213,6 +1222,12 @@ impl Command {
 			Self::NewWindow => super::windows::can_open(app),
 			// A column to hide: tabs down the side.
 			Self::Sidebar => vtabs::vertical(app),
+			// The focused pane shows a chat with a prompt.
+			Self::ReplyStart => app
+				.session
+				.focus_id()
+				.and_then(|id| app.stage.grid(id))
+				.is_some_and(stencil_termview::Grid::has_marks),
 			// Only macOS keeps other apps from reading the keys.
 			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
 			// Carly runs omp: desktop windows only.
@@ -1529,6 +1544,10 @@ impl Command {
 			Self::PromptUp | Self::PromptDown => {
 				let delta = if self == Self::PromptUp { -1 } else { 1 };
 				jump_prompt(app, delta);
+				return;
+			},
+			Self::ReplyStart => {
+				jump_reply(app);
 				return;
 			},
 			Self::OpenScrollback => open_scrollback(app),
@@ -1890,6 +1909,20 @@ fn jump_prompt(app: &mut Tern, delta: i32) {
 		term.screen_mut().scroll_to_prompt(delta);
 	}
 	stage::sync(app);
+}
+
+/// Scrolls the focused pane's chat to the start of the reply above its
+/// view ([`stencil_termview::Grid::scroll_to_reply`]).
+fn jump_reply(app: &mut Tern) {
+	let Some(id) = app.session.focus_id() else {
+		return;
+	};
+	let Tern { ui, session, stage, .. } = app;
+	if let (Some(term), Some(grid)) =
+		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.grid_mut(id))
+	{
+		grid.scroll_to_reply(ui, term);
+	}
 }
 
 /// Writes the focused pane's scrollback to a temporary file and opens it in

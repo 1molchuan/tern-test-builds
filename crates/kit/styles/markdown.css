@@ -157,10 +157,13 @@
 		box-shadow: inset 0 0 0 1px var(--l1);
 		overflow-wrap: anywhere;
 	}
+	/* A formula draws at its laid-out size; its box snaps to whole px and
+	   would clip up to a px of ink at its edges as it moves. */
 	.math {
 		svg {
 			display: inline-block;
 			font-size: 1.18em;
+			overflow: visible;
 		}
 		&.display svg {
 			margin-left: 0.15em;
@@ -178,6 +181,7 @@
 			display: block;
 			margin: 0 auto;
 			font-size: 1.18em;
+			overflow: visible;
 		}
 	}
 	code.math-err {

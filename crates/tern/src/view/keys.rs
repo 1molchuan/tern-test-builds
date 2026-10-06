@@ -486,6 +486,10 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::Paste) => {
 			!browser && file.is_none() && !procs && !git && !sqlite && !notebook && !board
 		},
+		// Only in a chat: elsewhere its keys jump to the previous prompt.
+		Action::Run(Command::ReplyStart) => {
+			!browser && file.is_none() && Command::ReplyStart.available(app)
+		},
 		Action::Run(
 			Command::PasteSelection
 			| Command::LineUp

@@ -181,11 +181,27 @@ struct Cx<'c, 'a> {
 	sc:     Scratch,
 }
 
-/// The user space of `svg` element `n` whose content box is `content`: user
-/// → scene transform and the viewport size in user units. `None` when a
-/// zero-size `viewBox` disables rendering. Without a `viewBox` a user unit is
-/// a CSS px at the `svg`'s zoom (its content is never zoomed itself).
-fn viewport(n: &Node, content: gfx::Rect) -> Option<(Affine2, [f32; 2])> {
+/// The user space of `svg` element `n` with box geometry `g`: user → scene
+/// transform and the viewport size in user units. `None` when a zero-size
+/// `viewBox` disables rendering. Without a `viewBox` a user unit is a CSS px
+/// at the `svg`'s zoom (its content is never zoomed itself).
+///
+/// The content starts at the pixel-snapped content box but keeps the size it
+/// was laid out at: the snapped box's size moves by a px with where its
+/// edges fall, and a `viewBox` stretched over it would scale the drawing up
+/// and down as the box moves by fractions of a px (a formula shrinking and
+/// growing as its transcript scrolls).
+fn viewport(n: &Node, g: &geometry::BoxGeom) -> Option<(Affine2, [f32; 2])> {
+	let snapped = g.content_box();
+	let l = &n.layout;
+	let [bt, br, bb, bl] = l.border;
+	let [pt, pr, pb, pl] = l.padding;
+	let content = gfx::Rect::new(
+		snapped.x,
+		snapped.y,
+		(l.width - bl - br - pl - pr).max(0.0),
+		(l.height - bt - bb - pt - pb).max(0.0),
+	);
 	let base = Affine2::from_translation(Vec2::new(content.x, content.y));
 	match attrs::view_box(n) {
 		Some(vb) if vb[2] > 0.0 && vb[3] > 0.0 => {
@@ -216,7 +232,7 @@ pub(super) fn paint(e: &mut Emitter<'_>, node: NodeId, g: &geometry::BoxGeom) {
 		return;
 	}
 	let content = g.content_box();
-	let Some((m, vp)) = viewport(n, content) else {
+	let Some((m, vp)) = viewport(n, g) else {
 		return;
 	};
 	let axes = convert::overflow_clip(&n.style.computed);
@@ -249,7 +265,7 @@ pub(super) fn ink(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
 		return None;
 	}
 	let g = geometry::BoxGeom::of(doc, node, [0.0, 0.0], [0.0, 0.0]);
-	let (m, vp) = viewport(n, g.content_box())?;
+	let (m, vp) = viewport(n, &g)?;
 	let mut sc = Scratch::default();
 	let mut out: Option<[Vec2; 2]> = None;
 	for &c in &n.children {
@@ -288,7 +304,7 @@ pub(super) fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 		return gfx::Rect::default();
 	}
 	let g = geometry::BoxGeom::of(doc, root, [0.0, 0.0], [0.0, 0.0]);
-	let Some((mut m, vp)) = viewport(rn, g.content_box()) else {
+	let Some((mut m, vp)) = viewport(rn, &g) else {
 		return gfx::Rect::default();
 	};
 	for &c in chain.iter().rev() {
@@ -311,7 +327,7 @@ pub(super) fn hit(doc: &Document, node: NodeId, g: &geometry::BoxGeom, p: Vec2) 
 	if !has_content(doc, n) {
 		return None;
 	}
-	let (m, vp) = viewport(n, g.content_box())?;
+	let (m, vp) = viewport(n, g)?;
 	let mut sc = Scratch::default();
 	n.children
 		.iter()

@@ -118,6 +118,44 @@ impl Ruler {
 		};
 		Some(f64::from(self.top) + above + into)
 	}
+
+	/// Block y where the next child taking room after the one at block y
+	/// `y` starts (its top margin); `None` when none follows it or `y` is on
+	/// no child.
+	pub fn next_start(&self, y: f64) -> Option<f64> {
+		let at = self.spot(y)?.index;
+		let mut top = f64::from(self.top);
+		for (index, child) in self.children.iter().enumerate() {
+			if index > at && child.px > 0.0 {
+				return Some(top);
+			}
+			top += f64::from(child.px);
+		}
+		None
+	}
+
+	/// Whether `now` (this ruler's children later) replaced what `spot`
+	/// shows and everything after it with other children: the spot's child
+	/// and every one below it are gone, and new ones came. A view showing
+	/// another document in the block does that (omp viewing another agent's
+	/// transcript), which leaves the spot nothing of its own to hold to.
+	pub fn replaced_from(&self, now: &Self, spot: Spot) -> bool {
+		let has = |r: &Self, id: u64| r.children.iter().any(|c| c.id == id);
+		// The common case, every frame a view streams: the spot's child stays.
+		if now
+			.children
+			.get(spot.index)
+			.is_some_and(|c| c.id == spot.child.id)
+			|| has(now, spot.child.id)
+		{
+			return false;
+		}
+		let Some(at) = self.children.iter().position(|c| c.id == spot.child.id) else {
+			return false;
+		};
+		self.children[at..].iter().all(|c| !has(now, c.id))
+			&& now.children.iter().any(|c| !has(self, c.id))
+	}
 }
 
 #[cfg(test)]
@@ -221,5 +259,33 @@ mod tests {
 		assert_eq!(r.y(spot), Some(110.0));
 		r.children.clear();
 		assert_eq!(r.y(spot), None);
+	}
+
+	#[test]
+	fn only_new_children_in_place_of_the_spots_and_all_below_replace_it() {
+		let r = ruler();
+		let spot = r.spot(60.0).expect("on the first child");
+		let fresh = |id| Child { id, ..measured(50.0, 1) };
+		// Another document: every child from the spot's on, swapped.
+		let swapped = Ruler { children: vec![fresh(7), fresh(8)], ..r.clone() };
+		assert!(r.replaced_from(&swapped, spot));
+		// Children above the spot's stay (a header above a transcript).
+		let below = r.spot(160.0).expect("on the last child");
+		let mut under = r.clone();
+		under.children[2] = fresh(9);
+		assert!(r.replaced_from(&under, below));
+		// The spot's child alone removed, or swapped with the next kept.
+		let mut removed = r.clone();
+		removed.children.remove(0);
+		assert!(!r.replaced_from(&removed, spot));
+		let mut one = r.clone();
+		one.children[0] = fresh(9);
+		assert!(!r.replaced_from(&one, spot), "the children after it stay");
+		// All gone, nothing new: the content ended above it.
+		let mut emptied = r.clone();
+		emptied.children.clear();
+		assert!(!r.replaced_from(&emptied, spot));
+		// The spot's child stays.
+		assert!(!r.replaced_from(&under, spot));
 	}
 }
