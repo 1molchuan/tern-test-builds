@@ -36,6 +36,13 @@
 //! In a browser the log is the console (`localStorage.STENCIL_LOG` sets its
 //! directives) and there is no file or profile.
 //!
+//! CI shipping builds omit automatic tracing file/line/module metadata and
+//! location-derived event names. Default targets become crate names, so use
+//! `stencil_tern=trace`, not `stencil_tern::daemon=trace`, in their filters.
+//! Explicit semantic targets, span names, messages and fields remain intact;
+//! private debug-symbol sidecars still resolve crash addresses. Developer
+//! builds retain module-level targets and source locations.
+//!
 //! # Environment
 //!
 //! - `STENCIL_LOG=DIRECTIVES` replaces the filter of the log file and standard

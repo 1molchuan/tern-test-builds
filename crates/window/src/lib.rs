@@ -218,16 +218,16 @@ mod window;
 use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use app::{App, CommandError, Companion, Mode, Settle};
+pub use app::{App, CommandError, Companion, Mode, Settle, fixture_root};
 pub use convert::{cursor, edit_command, key, modifiers, scroll_phase, translate};
 #[cfg(not(target_arch = "wasm32"))]
 pub use help::Help;
 pub use menus::{Menus, icon_image};
 #[cfg(not(target_arch = "wasm32"))]
 pub use pane::Pane;
-pub use secrets::{Secrets, secrets};
 #[cfg(not(target_arch = "wasm32"))]
 pub use secrets::use_window_store;
+pub use secrets::{Secrets, secrets};
 pub use serde_json::Value as Json;
 #[cfg(not(target_arch = "wasm32"))]
 pub use session::{Session, Viewport};

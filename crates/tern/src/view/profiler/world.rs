@@ -100,7 +100,9 @@ impl Script {
 		const SETTLED_MS: f64 = 400.0;
 		match self {
 			Self::Fixture(name) => {
-				let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES);
+				let dir = stencil_window::fixture_root!()
+					.map_err(|e| CommandError::Failed(e.to_string()))?
+					.join(FIXTURES);
 				let path = ["sample.txt", "folded"]
 					.iter()
 					.map(|ext| dir.join(format!("{name}.{ext}")))

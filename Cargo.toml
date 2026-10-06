@@ -563,6 +563,7 @@ zune-jpeg = "0.5.15"
 # ──────────────────────────────────────────────────────────────────────────────
 mismatched_lifetime_syntaxes = "allow"
 missing_docs = "warn"                  # Every public symbol documented
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(stencil_shipping)"] }
 
 [workspace.lints.clippy]
 # ──────────────────────────────────────────────────────────────────────────────
@@ -731,12 +732,12 @@ strip = "debuginfo"
 [profile.release.package."*"]
 opt-level = 3
 
-# What CI ships (tools/build/package-tern.sh): `release` without the source
-# locations it still embeds despite carrying no DWARF. `-Zlocation-detail=none`
-# drops the file:line:col of panic and `#[track_caller]` locations (panics
-# report `<redacted>`), `trim-paths` rewrites the remaining `file!()` and
-# registry paths so no builder home directory leaks. `cargo build --profile ci`
-# (tools/build/package-tern.sh also turns incremental off).
+# What CI ships (tools/build/package-tern.sh): `release` with panic and
+# #[track_caller] locations redacted by -Zlocation-detail=none. stencil_shipping
+# removes automatic tracing source metadata and checkout-bound fixture roots;
+# named fixtures instead use STENCIL_FIXTURE_ROOT at runtime. trim-paths
+# normalizes compiler-generated paths, not arbitrary application strings.
+# package-tern.sh also turns incremental off.
 #
 # Line tables (function names, inlined frames, file:line) are built for the
 # symbols CI keeps beside each package, never in it: package-tern.sh moves
@@ -747,7 +748,7 @@ inherits = "release"
 debug = "line-tables-only"
 strip = "none"
 trim-paths = "all"
-rustflags = ["-Zlocation-detail=none"]
+rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]
 
 # `release` with symbols kept for `samply`/Instruments.
 # `cargo build --profile release-profiling`.
@@ -768,7 +769,10 @@ strip = "none"
 # successfully transferred payload must not also be dropped by its sender) and
 # blocked sync waits, timed ones included, that park after a short spin instead
 # of yielding (`vendor/kanal/README.md`).
+# tracing-core 0.1.36 removes automatic source metadata only under
+# stencil_shipping; normal builds keep upstream diagnostics. See its CHANGELOG.
 [patch.crates-io]
 kanal = { path = "vendor/kanal" }
 merman-render = { path = "vendor/merman-render" }
 taffy = { path = "vendor/taffy" }
+tracing-core = { path = "vendor/tracing-core" }

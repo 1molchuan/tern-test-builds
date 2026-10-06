@@ -411,7 +411,8 @@ fn type_text(app: &mut Tern, id: u64, text: &str) -> Result<(), CommandError> {
 /// Copies fixture `name` (`goldens/fixtures/notebook/NAME.ipynb`) to a
 /// fresh `NAME.ipynb` under the temp folder (its checkpoints gone).
 fn fixture(name: &str) -> Result<PathBuf, String> {
-	let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+	let source = stencil_window::fixture_root!()
+		.map_err(|e| e.to_string())?
 		.join(FIXTURES)
 		.join(format!("{name}.ipynb"));
 	let dir = std::env::temp_dir().join("tern-fixtures").join("notebook");

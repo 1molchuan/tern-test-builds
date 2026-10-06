@@ -786,7 +786,10 @@ impl Script {
 	///
 	/// # Errors
 	/// An unknown page or subcommand, or a missing argument.
-	pub fn parse(words: &[&str], resolve: impl Fn(&str) -> PathBuf) -> Result<Self, String> {
+	pub fn parse(
+		words: &[&str],
+		resolve: impl Fn(&str) -> Result<PathBuf, String>,
+	) -> Result<Self, String> {
 		let rest = || {
 			words
 				.get(1..)
@@ -800,8 +803,9 @@ impl Script {
 				.map(Self::Preview)
 				.ok_or_else(|| String::from("prefs preview takes a theme")),
 			Some("known-hosts") => rest()
-				.map(|p| Self::KnownHosts(resolve(&p)))
-				.ok_or_else(|| String::from("prefs known-hosts takes a file")),
+				.ok_or_else(|| String::from("prefs known-hosts takes a file"))
+				.and_then(|p| resolve(&p))
+				.map(Self::KnownHosts),
 			Some("close") => Ok(Self::Close),
 			Some(slug) => Page::from_slug(slug)
 				.map(|p| Self::Open(Some(p)))

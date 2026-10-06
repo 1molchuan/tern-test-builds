@@ -56,7 +56,10 @@ mod ui;
 /// `stencil_window::Help`: what `<app> help` says about the app),
 /// `value_flags`, `default_shots`, `appearances`, `timeout` (seconds),
 /// `goldens` (directory under the crate), `argv`, `companions` and `state`
-/// (functions) override the `App` defaults. `id = "so.stencil.example"`
+/// (functions) override the `App` defaults. `goldens` resolves beneath
+/// `STENCIL_FIXTURE_ROOT` (the app crate directory), defaulting to the checkout
+/// only outside `cfg(stencil_shipping)`. Explicit scenario paths need no root.
+/// `id = "so.stencil.example"`
 /// (default `so.stencil.<name>`) and `display_name = "Example"` (default
 /// `name`) are the app's identity (`App::ID`, `App::DISPLAY_NAME`), set
 /// before anything else runs; `associations = crate::associations` (a

@@ -8,6 +8,47 @@ use stencil_platform::{Agent, AppIcon, AppIdentity, Associations, WindowOptions}
 
 use crate::{Doc, Help, Pane, scenario::World};
 
+/// Resolves the app crate directory used by named scenarios and fixtures.
+///
+/// `STENCIL_FIXTURE_ROOT` overrides the developer checkout root and should
+/// contain the app's `goldens` directory. For Tern, point it at `crates/tern`;
+/// plugin fixtures remain at `../plugins/fixtures` relative to that root.
+/// Prefer [`fixture_root!`](crate::fixture_root!) so shipping builds never
+/// embed the caller's checkout directory.
+///
+/// # Errors
+/// Neither a nonempty runtime override nor a developer root is available.
+pub fn fixture_root(developer_root: Option<&str>) -> std::io::Result<PathBuf> {
+	std::env::var_os("STENCIL_FIXTURE_ROOT")
+		.filter(|root| !root.is_empty())
+		.map(PathBuf::from)
+		.or_else(|| developer_root.map(PathBuf::from))
+		.ok_or_else(|| {
+			std::io::Error::new(
+				std::io::ErrorKind::NotFound,
+				"set STENCIL_FIXTURE_ROOT to the app crate directory containing goldens, or supply an \
+				 explicit path",
+			)
+		})
+}
+
+/// Resolves fixtures relative to the calling app's crate directory.
+///
+/// Honors `STENCIL_FIXTURE_ROOT` in every profile. Developer builds default
+/// to the calling crate's manifest directory; `cfg(stencil_shipping)` removes
+/// that directory from the compiled code and requires the runtime override.
+/// Returns [`std::io::Result<std::path::PathBuf>`].
+#[macro_export]
+macro_rules! fixture_root {
+	() => {{
+		#[cfg(not(stencil_shipping))]
+		let developer_root = Some(env!("CARGO_MANIFEST_DIR"));
+		#[cfg(stencil_shipping)]
+		let developer_root = None;
+		$crate::fixture_root(developer_root)
+	}};
+}
+
 /// Which driver an app boots for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -174,8 +215,17 @@ pub trait App: Doc + Sized {
 	}
 
 	/// Where scenario names resolve (`<dir>/<name>.txt`).
-	fn goldens() -> Option<PathBuf> {
-		None
+	///
+	/// Generated implementations use [`fixture_root!`](crate::fixture_root!):
+	/// `STENCIL_FIXTURE_ROOT` names the app crate directory, with the declared
+	/// goldens directory beneath it. Developer builds default to the checkout;
+	/// shipping builds require the override. Explicit scenario file/directory
+	/// arguments bypass this lookup.
+	///
+	/// # Errors
+	/// A declared fixture directory has no runtime root in a shipping build.
+	fn goldens() -> std::io::Result<Option<PathBuf>> {
+		Ok(None)
 	}
 
 	/// Rewrites the command line (without the program name) before parsing:

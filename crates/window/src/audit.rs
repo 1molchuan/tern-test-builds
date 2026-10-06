@@ -175,7 +175,9 @@ pub fn audit_goldens<A: App>(shard: Shard, args: &[String]) -> Result<Vec<String
 	if shard.index >= shard.count {
 		return Err(format!("shard {} of {} does not exist", shard.index, shard.count));
 	}
-	let dir = A::goldens().ok_or("the app has no goldens")?;
+	let dir = A::goldens()
+		.map_err(|e| e.to_string())?
+		.ok_or("the app has no goldens")?;
 	let mut files: Vec<PathBuf> = fs::read_dir(&dir)
 		.map_err(|e| format!("{}: {e}", dir.display()))?
 		.filter_map(|e| e.ok().map(|e| e.path()))

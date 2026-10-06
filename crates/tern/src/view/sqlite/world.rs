@@ -254,7 +254,8 @@ impl Script {
 fn fixture(name: &str) -> Result<PathBuf, String> {
 	use std::sync::Arc;
 
-	let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+	let source = stencil_window::fixture_root!()
+		.map_err(|e| e.to_string())?
 		.join(FIXTURES)
 		.join(format!("{name}.sql"));
 	let sql = std::fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;

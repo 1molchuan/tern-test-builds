@@ -281,10 +281,10 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	});
 	let goldens = args.goldens.map(|dir| {
 		quote! {
-			fn goldens() -> ::std::option::Option<::std::path::PathBuf> {
-				::std::option::Option::Some(
-					::std::path::Path::new(::std::env!("CARGO_MANIFEST_DIR")).join(#dir),
-				)
+			fn goldens() -> ::std::io::Result<::std::option::Option<::std::path::PathBuf>> {
+				::std::result::Result::Ok(::std::option::Option::Some(
+					::stencil_window::fixture_root!()?.join(#dir),
+				))
 			}
 		}
 	});

@@ -282,7 +282,10 @@ const GENERATED: [&str; 9] =
 impl File {
 	/// Parses `file …`; `resolve` finds fixture paths the way other world
 	/// commands do.
-	pub fn parse(words: &[&str], resolve: impl Fn(&str) -> PathBuf) -> Result<Self, String> {
+	pub fn parse(
+		words: &[&str],
+		resolve: impl Fn(&str) -> Result<PathBuf, String>,
+	) -> Result<Self, String> {
 		let usage = || {
 			String::from(
 				"file takes open|scratch|fixture|mode|goto|offset|select|zoom|find|save|disk|delete-on-disk|menu|choose|change|wait",
@@ -322,7 +325,7 @@ impl File {
 						));
 					},
 				};
-				let path = fixture_path(&spec, &resolve);
+				let path = fixture_path(&spec, &resolve)?;
 				Self::Open { spec, path, how, at, wait }
 			},
 			"scratch" => {
@@ -679,15 +682,19 @@ fn zoom_of(word: &str) -> Option<Zoom> {
 
 /// A path as written: absolute as is, else a committed fixture when one
 /// has that name, else resolved like other fixtures.
-fn fixture_path(spec: &str, resolve: impl Fn(&str) -> PathBuf) -> PathBuf {
-	let committed = Path::new(env!("CARGO_MANIFEST_DIR"))
-		.join(FIXTURES)
-		.join(spec);
-	if Path::new(spec).is_absolute() || !committed.exists() {
-		resolve(spec)
-	} else {
-		committed
+fn fixture_path(
+	spec: &str,
+	resolve: impl Fn(&str) -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
+	if !Path::new(spec).is_absolute()
+		&& let Ok(root) = stencil_window::fixture_root!()
+	{
+		let committed = root.join(FIXTURES).join(spec);
+		if committed.exists() {
+			return Ok(committed);
+		}
 	}
+	resolve(spec)
 }
 
 /// Opens `path` per `how` at `at`.
@@ -801,9 +808,7 @@ fn make_writable(dir: &Path) -> std::io::Result<()> {
 /// Copies committed fixture `name` into a fresh directory; returns the
 /// copy.
 fn scratch(name: &str) -> std::io::Result<PathBuf> {
-	let from = Path::new(env!("CARGO_MANIFEST_DIR"))
-		.join(FIXTURES)
-		.join(name);
+	let from = stencil_window::fixture_root!()?.join(FIXTURES).join(name);
 	let to = fresh(name)?.join(name);
 	std::fs::copy(&from, &to)?;
 	Ok(to)
@@ -812,9 +817,8 @@ fn scratch(name: &str) -> std::io::Result<PathBuf> {
 /// Generates fixture `name` (see the module docs); returns the file to
 /// open.
 fn generate(name: &str) -> std::io::Result<PathBuf> {
-	let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
-		.join(FIXTURES)
-		.join("sample.rs");
+	let sample =
+		|| stencil_window::fixture_root!().map(|root| root.join(FIXTURES).join("sample.rs"));
 	match name {
 		"large" => cached("large.rs", large),
 		"longline" => cached("longline.min.js", longline),
@@ -865,14 +869,14 @@ fn generate(name: &str) -> std::io::Result<PathBuf> {
 			}
 			Ok(path)
 		},
-		"git" => committed("git", &sample, |lines| {
+		"git" => committed("git", &sample()?, |lines| {
 			// Changed (line 24), added (after 40) and deleted (45–47) lines.
 			lines[23] = "pub const WORKERS: usize = 8; // changed";
 			lines.drain(44..47);
 			lines.splice(40..40, ["// Added line one.", "// Added line two."]);
 		}),
 		"gitmd" => {
-			let notes = Path::new(env!("CARGO_MANIFEST_DIR"))
+			let notes = stencil_window::fixture_root!()?
 				.join(FIXTURES)
 				.join("notes.md");
 			committed("gitmd", &notes, |lines| {
@@ -901,7 +905,7 @@ fn generate(name: &str) -> std::io::Result<PathBuf> {
 		},
 		"readonly" => {
 			let path = fresh("readonly")?.join("sample.rs");
-			std::fs::copy(&sample, &path)?;
+			std::fs::copy(sample()?, &path)?;
 			let mut perms = std::fs::metadata(&path)?.permissions();
 			perms.set_readonly(true);
 			std::fs::set_permissions(&path, perms)?;

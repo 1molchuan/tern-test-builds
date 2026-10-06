@@ -56,9 +56,12 @@
 # The fonts are compiled into the executable (stencil-kit), so the build needs
 # the LFS-tracked assets/fonts and the packages carry none.
 #
-# Every executable ships stripped: no symbol table, no debug info, no
-# function names. The line tables the ci profile builds (Cargo.toml) go to
-# the -symbols archive, which CI keeps on build.stencil.so for admins
+# Application symbol tables and debug info stay out of the packages;
+# runtime imports/exports and diagnostic strings may still name code.
+# macOS also suppresses all dyld exports at link time and checks the export
+# trie before signing: stripping the ordinary symbol table does not erase it.
+# The line tables the ci profile builds (Cargo.toml) go to the -symbols
+# archive, which CI keeps on build.stencil.so for admins
 # (apps/build/README.md): on macOS rustc runs dsymutil (LLVM's) before it
 # strips, on Linux objcopy moves them to tern.debug, which the stripped
 # binary names in its .gnu_debuglink, on Windows lld-link writes the .pdb the
@@ -223,10 +226,12 @@ macos-*)
 	# requires. The C compiler (ring) and the linker find the SDK through
 	# SDKROOT. RUSTFLAGS replaces .cargo/config.toml's macOS linker flags.
 	# rustc writes the line tables to tern.dSYM with dsymutil (LLVM's),
-	# then strips the executable.
+	# then strips the executable. Suppress dyld exports at link time too:
+	# stripping the symbol table leaves the export trie intact.
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
-	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)")
+	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)"
+		"-Wl,-no_exported_symbols")
 	cross=(env SDKROOT="$stage/MacOSX$sdk_version.sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}"
 		CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)
 	build=(cargo build)
@@ -328,6 +333,12 @@ disk_image() {
 
 case $target in
 macos-*)
+	exports=$(llvm-objdump --macho --exports-trie "$bin")
+	if [[ $exports =~ (^|$'\n')[[:blank:]]*0x[[:xdigit:]]+[[:blank:]] ]]; then
+		printf '%s\n' "$exports" >&2
+		echo "$0: $bin still exports symbols" >&2
+		exit 1
+	fi
 	libdmg_commit=ec239599c1f234a4e01ae3fe51214d0c77e5baa3
 	rcodesign=$(tool rcodesign-0.29.0 \
 		https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-ARCH-unknown-linux-musl.tar.gz \

@@ -175,13 +175,16 @@ fn default_out(name: &str) -> PathBuf {
 /// directory, or `<goldens>/<name>.txt`.
 fn scenario_files<A: App>(arg: &str) -> Result<Vec<PathBuf>, Usage> {
 	let direct = PathBuf::from(arg);
-	let named = A::goldens().map(|dir| dir.join(format!("{arg}.txt")));
 	let path = if direct.exists() {
 		direct
-	} else if let Some(named) = named.filter(|p| p.exists()) {
-		named
 	} else {
-		return Err(Usage(format!("no scenario {arg:?} (not a file, directory or goldens name)")));
+		A::goldens()
+			.map_err(|e| Usage(e.to_string()))?
+			.map(|dir| dir.join(format!("{arg}.txt")))
+			.filter(|p| p.exists())
+			.ok_or_else(|| {
+				Usage(format!("no scenario {arg:?} (not a file, directory or goldens name)"))
+			})?
 	};
 	if !path.is_dir() {
 		return Ok(vec![path]);
@@ -411,7 +414,9 @@ fn shot<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	}
 	if files.is_empty() {
 		if A::DEFAULT_SHOTS.is_empty() {
-			let dir = A::goldens().ok_or_else(|| Usage("shot: which scenarios?".to_owned()))?;
+			let dir = A::goldens()
+				.map_err(|e| Usage(e.to_string()))?
+				.ok_or_else(|| Usage("shot: which scenarios?".to_owned()))?;
 			files = scenario_files::<A>(&dir.to_string_lossy())?;
 		} else {
 			for name in A::DEFAULT_SHOTS {

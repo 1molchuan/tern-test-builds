@@ -299,7 +299,10 @@ impl Git {
 	///
 	/// # Errors
 	/// An unknown subcommand, or missing or bad arguments.
-	pub fn parse(words: &[&str], resolve: impl Fn(&str) -> PathBuf) -> Result<Self, String> {
+	pub fn parse(
+		words: &[&str],
+		resolve: impl Fn(&str) -> Result<PathBuf, String>,
+	) -> Result<Self, String> {
 		let usage = || {
 			String::from(
 				"git takes open, select, search, loading, diff, find, pick, set, whitespace, ai, tab, \
@@ -313,7 +316,7 @@ impl Git {
 			"open" => Self::Open(match text().as_str() {
 				"" | "fixture" => Repo::Fixture,
 				"media" => Repo::Media,
-				spec => Repo::Dir { spec: spec.to_owned(), path: resolve(spec) },
+				spec => Repo::Dir { spec: spec.to_owned(), path: resolve(spec)? },
 			}),
 			"select" => Self::Select(target(&text())?),
 			"search" => Self::Search(text()),
@@ -1189,14 +1192,15 @@ mod tests {
 			"git wait",
 		] {
 			let words: Vec<&str> = text.split(' ').skip(1).collect();
-			let git = Git::parse(&words, |p: &str| PathBuf::from(p)).expect(text);
+			let git = Git::parse(&words, |p: &str| Ok(PathBuf::from(p))).expect(text);
 			assert_eq!(git.to_string(), text);
 		}
 	}
 
 	#[test]
 	fn digits_select_rows_and_other_words_revisions() {
-		let parse = |text: &str| Git::parse(&["select", text], |p: &str| PathBuf::from(p)).unwrap();
+		let parse =
+			|text: &str| Git::parse(&["select", text], |p: &str| Ok(PathBuf::from(p))).unwrap();
 		assert_eq!(parse("12"), Git::Select(super::Target::Row(12)));
 		assert_eq!(parse("1..x"), Git::Select(super::Target::Rev(String::from("1..x"))));
 		assert_eq!(parse("v0.1.0"), Git::Select(super::Target::Rev(String::from("v0.1.0"))));

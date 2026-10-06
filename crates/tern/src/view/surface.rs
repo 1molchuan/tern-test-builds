@@ -1126,11 +1126,14 @@ impl fmt::Display for Mark {
 
 impl Play {
 	/// Parses the arguments after `surface-play`.
-	pub fn parse(words: &[&str], file: impl Fn(&str) -> PathBuf) -> Result<Self, String> {
+	pub fn parse(
+		words: &[&str],
+		file: impl Fn(&str) -> Result<PathBuf, String>,
+	) -> Result<Self, String> {
 		const USAGE: &str = "surface-play takes a recording, then optionally from <frame> and until \
 		                     <frame> (<seq> or <sf>#<seq>), and paced [<times>]";
 		let (path, rest) = words.split_first().ok_or(USAGE)?;
-		let mut play = Self { file: file(path), from: None, until: None, paced: None };
+		let mut play = Self { file: file(path)?, from: None, until: None, paced: None };
 		let mut rest = rest.iter().peekable();
 		while let Some(&word) = rest.next() {
 			if word == "paced" {
@@ -1627,7 +1630,7 @@ mod tests {
 
 	#[test]
 	fn parses_bounds_in_any_order() {
-		let file = |p: &str| PathBuf::from(p);
+		let file = |p: &str| Ok(PathBuf::from(p));
 		let play = Play::parse(&["a.jsonl", "until", "s:2#9", "from", "3"], file).expect("parses");
 		assert_eq!(play.from, Some(Mark { sf: None, seq: 3 }));
 		assert_eq!(play.until, Some(Mark { sf: Some(String::from("s:2")), seq: 9 }));

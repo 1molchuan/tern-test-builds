@@ -697,7 +697,10 @@ impl Script {
 	/// # Errors
 	/// An unknown state, `failed` without a message or `picture` without a
 	/// file.
-	pub fn parse(words: &[&str], resolve: impl Fn(&str) -> PathBuf) -> Result<Self, String> {
+	pub fn parse(
+		words: &[&str],
+		resolve: impl Fn(&str) -> Result<PathBuf, String>,
+	) -> Result<Self, String> {
 		let joined = |w: &[&str]| Some(w.join(" ")).filter(|w| !w.trim().is_empty());
 		let rest = words.get(1..).and_then(joined);
 		match words.first().copied() {
@@ -711,7 +714,7 @@ impl Script {
 				let words = &words[1..];
 				let (name, picture) = match words.iter().position(|&w| w == "picture") {
 					Some(at) => match words.get(at + 1..) {
-						Some([file]) => (&words[..at], Some(resolve(file))),
+						Some([file]) => (&words[..at], Some(resolve(file)?)),
 						_ => return Err(String::from("account signed-in … picture takes a file")),
 					},
 					None => (words, None),

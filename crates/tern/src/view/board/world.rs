@@ -8,10 +8,7 @@
 //! the drag), and write the file as another program would. `state.board_blocks`
 //! describes the blocks.
 
-use std::{
-	fmt,
-	path::{Path, PathBuf},
-};
+use std::{fmt, path::PathBuf};
 
 use stencil_ui::NodeId;
 use stencil_window::{CommandError, Settle};
@@ -289,7 +286,8 @@ fn caught_up(app: &Tern) -> bool {
 /// Copies fixture `name` (`goldens/fixtures/board/NAME.md`) to a fresh
 /// `NAME/TODO.md` under the temp folder.
 fn fixture(name: &str) -> Result<PathBuf, String> {
-	let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+	let source = stencil_window::fixture_root!()
+		.map_err(|e| e.to_string())?
 		.join(FIXTURES)
 		.join(format!("{name}.md"));
 	let dir = std::env::temp_dir()

@@ -12,7 +12,12 @@
 //!   then let it print for a moment (real time). `{fixtures}` in it is the
 //!   committed file fixtures' absolute directory
 //!   (`crates/tern/goldens/fixtures/files`), so scenarios can `cd` there
-//!   wherever the shells start.
+//!   wherever the shells start. Fixture and named-scenario roots honor
+//!   `STENCIL_FIXTURE_ROOT`, which names the app crate directory (for Tern,
+//!   `crates/tern`, containing `goldens`; plugins are in the sibling
+//!   `../plugins/fixtures`). Developer builds default to the checkout. Shipping
+//!   builds require this override only for built-in fixtures; explicit file
+//!   paths and ordinary commands work without it.
 //! - `expect "<text>"`: wait (real time) until the focused pane's grid shows
 //!   `text` on one row: a shell's echo of typed or dropped input, a command's
 //!   output. Fails at the harness timeout.
@@ -446,7 +451,7 @@ impl scenario::World for World {
 			"melt" if a.args.is_empty() => Ok(Self::Melt(super::melt::Progress::END)),
 			"melt" => text().and_then(|w| super::melt::Progress::parse(w.trim()).map(Self::Melt)),
 			"surface-play" => super::surface::Play::parse(&words(a), fixture).map(Self::SurfacePlay),
-			"feed" => text().map(|path| Self::Feed(fixture(&path))),
+			"feed" => text().and_then(|path| fixture(&path)).map(Self::Feed),
 			head @ ("theme" | "themes" | "scroll" | "copy") => {
 				return super::qol::Qol::parse(head, &words(a)).map(|q| q.map(Self::Qol));
 			},
@@ -530,13 +535,18 @@ impl scenario::World for World {
 					.and_then(|id| s.pane_mut(id))
 					.and_then(|p| p.term.as_mut())
 					.ok_or_else(|| CommandError::Failed(String::from("no running shell has focus")))?;
-				let fixtures =
-					std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(super::fileworld::FIXTURES);
 				#[allow(
 					clippy::literal_string_with_formatting_args,
 					reason = "`{fixtures}` is the scenario command's own placeholder"
 				)]
-				let line = line.replace("{fixtures}", &fixtures.to_string_lossy());
+				let line = if line.contains("{fixtures}") {
+					let fixtures = stencil_window::fixture_root!()
+						.map_err(|e| CommandError::Failed(e.to_string()))?
+						.join(super::fileworld::FIXTURES);
+					std::borrow::Cow::Owned(line.replace("{fixtures}", &fixtures.to_string_lossy()))
+				} else {
+					std::borrow::Cow::Borrowed(line.as_str())
+				};
 				term.write(format!("{line}\r").as_bytes());
 				app.script.until = Some(Instant::now() + RUN_OUTPUT);
 				return Ok(Settle::Until { done: deadline, then: 100.0 });
@@ -701,8 +711,9 @@ impl scenario::World for World {
 						"plugins fixtures: a daemon runs this machine's panes, with its own plugins",
 					)));
 				}
-				let fixtures =
-					std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/fixtures");
+				let fixtures = stencil_window::fixture_root!()
+					.map_err(|e| CommandError::Failed(e.to_string()))?
+					.join("../plugins/fixtures");
 				crate::plugins::use_dir(fixtures);
 				// Both halves read their switches from the session's settings,
 				// which a headless session starts at the defaults.
@@ -892,12 +903,14 @@ fn deadline(app: &Tern) -> bool {
 
 /// A fixture path: as given when it exists from the current directory,
 /// else under the crate (goldens run from the repository or the crate).
-fn fixture(path: &str) -> PathBuf {
+fn fixture(path: &str) -> Result<PathBuf, String> {
 	let given = PathBuf::from(path.trim());
 	if given.is_absolute() || given.exists() {
-		given
+		Ok(given)
 	} else {
-		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(given)
+		stencil_window::fixture_root!()
+			.map(|root| root.join(given))
+			.map_err(|e| e.to_string())
 	}
 }
 
