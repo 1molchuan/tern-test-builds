@@ -49,9 +49,15 @@
 //! immediately displays its already-committed final text. Reduced motion
 //! commits the final state without travel, scale or blur.
 
-use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
+use std::{
+	cell::{Ref, RefCell},
+	collections::VecDeque,
+	ops::Range,
+	rc::Rc,
+};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use crate::{
 	ComputedStyle, Document, NodeId,
@@ -170,7 +176,7 @@ pub(crate) struct GlyphEffects {
 	layout_epoch: u64,
 	css_layout:   u64,
 	css_reduced:  bool,
-	/// Paint culling's answers, rebuilt lazily (see [`Reach`]).
+	/// Where owners sit for paint's queries, rebuilt lazily (see [`Reach`]).
 	reach:        RefCell<Reach>,
 }
 
@@ -240,43 +246,83 @@ impl GlyphEffects {
 	}
 }
 
-/// The nodes enabled owners reach, so [`affects_subtree`] is one probe
-/// rather than an ancestor walk per owner for every painted box. Rebuilt on
-/// the first query after owners or the tree change
-/// ([`GlyphEffects::unreach`]); a build visits only enabled owners' subtrees
-/// and ancestor chains.
+/// Where owners sit relative to every node they touch, so paint's
+/// [`affects_subtree`] (per box) and [`capture_bounds`] (per box's ink) are
+/// probes rather than ancestor walks per owner. Rebuilt on the first query
+/// after owners or the tree change ([`GlyphEffects::unreach`]); a build
+/// visits only owners' subtrees and ancestor chains.
 #[derive(Default)]
 struct Reach {
-	/// Whether `nodes` still describes the owners and the tree.
+	/// Whether the rest still describes the owners and the tree.
 	built: bool,
-	/// Nodes inside, above or anchoring an enabled owner.
-	nodes: FxHashSet<NodeId>,
-	/// Retained traversal scratch.
-	stack: Vec<NodeId>,
+	/// Every node at, inside or above an owner, and enabled owners' anchors;
+	/// absent nodes are untouched by effects.
+	marks: FxHashMap<NodeId, Mark>,
+	/// `(node, owner)` for each inclusive ancestor `node` of each owner.
+	above: FxHashSet<(NodeId, NodeId)>,
+	/// Retained traversal scratch: a node and its nearest owner.
+	stack: Vec<(NodeId, NodeId)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Mark {
+	/// The nearest inclusive ancestor owning an entry, enabled or not.
+	inner:    Option<NodeId>,
+	/// At, inside or above an enabled owner, or anchoring one: culling it
+	/// would drop the owner's displaced ink.
+	affected: bool,
 }
 
 impl Reach {
 	fn build(&mut self, doc: &Document) {
-		let state = &doc.glyph_effects;
-		self.nodes.clear();
-		for (&target, entry) in &state.entries {
-			if !entry.enabled() {
-				continue;
+		let entries = &doc.glyph_effects.entries;
+		self.marks.clear();
+		self.above.clear();
+		for (&target, entry) in entries {
+			let enabled = entry.enabled();
+			if enabled {
+				self
+					.marks
+					.entry(entry.snapshot.anchor)
+					.or_default()
+					.affected = true;
 			}
-			self.nodes.insert(entry.snapshot.anchor);
 			if !doc.contains(target) {
 				continue;
 			}
-			// Culling an ancestor would drop the owner's displaced ink too.
-			self.nodes.extend(doc.ancestors(target));
-			self.stack.push(target);
-			while let Some(node) = self.stack.pop() {
-				self.nodes.insert(node);
-				self.stack.extend_from_slice(doc.children(node));
+			for id in doc.inclusive_ancestors(target) {
+				self.above.insert((id, target));
+				self.marks.entry(id).or_default().affected |= enabled;
+			}
+			self.stack.push((target, target));
+			while let Some((node, owner)) = self.stack.pop() {
+				let mark = self.marks.entry(node).or_default();
+				mark.inner = Some(owner);
+				mark.affected |= enabled;
+				for &child in doc.children(node) {
+					let nearest = if entries.contains_key(&child) {
+						child
+					} else {
+						owner
+					};
+					self.stack.push((child, nearest));
+				}
 			}
 		}
 		self.built = true;
 	}
+}
+
+/// The current [`Reach`], rebuilt first when stale; `None` without owners.
+fn reach(doc: &Document) -> Option<Ref<'_, Reach>> {
+	let state = &doc.glyph_effects;
+	if state.entries.is_empty() {
+		return None;
+	}
+	if !state.reach.borrow().built {
+		state.reach.borrow_mut().build(doc);
+	}
+	Some(state.reach.borrow())
 }
 
 /// A text span's glyph-effect owner as last resolved, retained with its
@@ -1235,34 +1281,43 @@ pub(crate) fn has_effects(doc: &Document, node: NodeId) -> bool {
 /// Culling must not discard ink transformed outside ordinary text bounds:
 /// whether `node` is inside, above or anchors an enabled owner.
 pub(crate) fn affects_subtree(doc: &Document, node: NodeId) -> bool {
-	let state = &doc.glyph_effects;
-	if state.entries.is_empty() {
-		return false;
-	}
-	let mut reach = state.reach.borrow_mut();
-	if !reach.built {
-		reach.build(doc);
-	}
-	reach.nodes.contains(&node)
+	reach(doc).is_some_and(|cached| cached.marks.get(&node).is_some_and(|mark| mark.affected))
 }
 
 /// Finite conservative capture ink in `node`'s local coordinates. Ordinary
 /// text bounds alone miss moved/blurred glyphs and old runs after replacement.
 pub(crate) fn capture_bounds(doc: &Document, node: NodeId, base: gfx::Rect) -> gfx::Rect {
-	if doc.glyph_effects.entries.is_empty() {
+	let Some(cached) = reach(doc) else {
 		return base;
+	};
+	let Some(mark) = cached.marks.get(&node) else {
+		return base;
+	};
+	// Owners at or above `node`, nearest first.
+	let mut over: SmallVec<[NodeId; 4]> = SmallVec::new();
+	let mut at = mark.inner;
+	while let Some(owner) = at {
+		over.push(owner);
+		at = doc
+			.parent(owner)
+			.and_then(|parent| cached.marks.get(&parent)?.inner);
 	}
 	let mut bounds = base;
 	let mut margin = 0.0_f32;
 	let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
 	for (&target, entry) in &doc.glyph_effects.entries {
-		let inside = doc.inclusive_ancestors(target).any(|id| id == node);
-		let inherited = doc.inclusive_ancestors(node).any(|id| id == target);
-		if !inside && !inherited {
+		let inside = cached.above.contains(&(node, target));
+		if !inside && !over.contains(&target) {
 			continue;
 		}
 		for (ci, cluster) in entry.snapshot.clusters.iter().enumerate() {
-			if !inside && !doc.inclusive_ancestors(cluster.node).any(|id| id == node) {
+			// Strictly below the owner, only its clusters under `node` count.
+			if !inside
+				&& !doc
+					.inclusive_ancestors(cluster.node)
+					.take_while(|&id| id != target)
+					.any(|id| id == node)
+			{
 				continue;
 			}
 			for (gi, glyph) in cluster.glyphs.iter().enumerate() {
@@ -1814,6 +1869,31 @@ mod tests {
 		doc.style(child).text(Property::StencilProgress, "0");
 		doc.flush();
 		assert!(affects_subtree(&doc, body));
+	}
+
+	#[test]
+	fn capture_bounds_follow_owners_above_and_below() {
+		let (mut doc, parent) = label("");
+		let body = doc.body();
+		let (moved, still, other) =
+			(doc.create(Tag::Span), doc.create(Tag::Span), doc.create(Tag::Div));
+		doc.append(parent, moved);
+		doc.append(parent, still);
+		doc.append(body, other);
+		doc.append_text(moved, "ab");
+		doc.append_text(still, "cd");
+		// Only `moved`'s two clusters travel.
+		let far = gfx::GlyphEffect { offset: [0.0, 40.0], ..Default::default() };
+		doc.set_glyph_effects(parent, &[far, far]);
+		let base = gfx::Rect::new(0.0, 0.0, 10.0, 10.0);
+		let grows = |doc: &Document, node| capture_bounds(doc, node, base) != base;
+		assert!(grows(&doc, body), "an owner below widens its ancestors");
+		assert!(grows(&doc, moved), "an owner above widens text that travels");
+		assert!(!grows(&doc, still), "but not text whose glyphs stay");
+		assert!(!grows(&doc, other));
+		doc.append(other, moved);
+		assert!(!grows(&doc, moved), "text moved out from under its owner");
+		assert!(grows(&doc, body));
 	}
 }
 
