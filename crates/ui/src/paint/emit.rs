@@ -55,8 +55,6 @@ pub struct Emitter<'a> {
 	pub svgs:           &'a mut SvgCache,
 	/// Vector mask cache for painters.
 	pub masks:          &'a mut super::MaskCache,
-	/// Layer ink bounds by node: `(generation, local rect)`.
-	pub ink:            &'a mut FxHashMap<NodeId, (u64, gfx::Rect)>,
 	/// SVG `text` boxes in user space, measured while painting.
 	pub texts:          &'a mut FxHashMap<NodeId, gfx::Rect>,
 	/// Reused glyph buffer.
@@ -138,7 +136,7 @@ impl<'a> Emitter<'a> {
 		frame: u64,
 		timed: &'a mut Vec<NodeId>,
 	) -> Self {
-		let Caches { masks, svgs, ink, texts, raster, glyphs, clips } = caches;
+		let Caches { masks, svgs, texts, raster, glyphs, clips } = caches;
 		#[cfg(test)]
 		let cull = !doc.paint.unculled;
 		#[cfg(not(test))]
@@ -151,7 +149,6 @@ impl<'a> Emitter<'a> {
 			renderer,
 			svgs,
 			masks,
-			ink,
 			texts,
 			glyphs,
 			raster,
@@ -413,7 +410,7 @@ impl<'a> Emitter<'a> {
 		let bounds = if mask.is_some() {
 			border
 		} else {
-			self.ink_bounds(node).translate(local[0], local[1])
+			source_ink(doc, node).translate(local[0], local[1])
 		};
 		let mut layer = gfx::Layer::new(bounds);
 		if let Some(m) = transform {
@@ -561,20 +558,6 @@ impl<'a> Emitter<'a> {
 	/// Vertical counterpart of [`Self::snap_x`].
 	pub fn snap_y(&self, v: f32) -> f32 {
 		((v * self.scale + self.offset[1]).round() - self.offset[1]) / self.scale
-	}
-
-	/// Ink bounds of a layer root in its border-box space, cached per content
-	/// generation.
-	fn ink_bounds(&mut self, node: NodeId) -> gfx::Rect {
-		let generation = self.doc.node(node).paint.generation;
-		if let Some((g, r)) = self.ink.get(&node)
-			&& *g == generation
-		{
-			return *r;
-		}
-		let r = source_ink(self.doc, node);
-		self.ink.insert(node, (generation, r));
-		r
 	}
 
 	/// Paints one box: outer shadows, backgrounds (or the gradient rim),
@@ -1112,10 +1095,31 @@ pub fn ink(doc: &Document, node: NodeId) -> gfx::Rect {
 	bounds
 }
 
-/// Source raster extent before this node's filters. Child filter output is
-/// included; the renderer grows this node's output during filter planning.
+/// Source raster extent before this node's filters, in border-box space.
+/// Child filter output is included; the renderer grows this node's output
+/// during filter planning. Cached per content generation, which every change
+/// in the subtree bumps (scrolling included) and composite-only changes of
+/// the node keep; recomputed while changes wait for a build to bump it and
+/// where glyph effects reach (their ink moves with time).
 fn source_ink(doc: &Document, node: NodeId) -> gfx::Rect {
 	let n = doc.node(node);
+	let generation = n.paint.generation;
+	let current = doc.paint.flagged.is_empty() && !crate::glyph_effect::affects_subtree(doc, node);
+	if current
+		&& let Some((cached, ink)) = n.paint.ink.get()
+		&& cached == generation
+	{
+		return ink;
+	}
+	let ink = measure_ink(doc, node, n);
+	if current {
+		n.paint.ink.set(Some((generation, ink)));
+	}
+	ink
+}
+
+/// Computes [`source_ink`].
+fn measure_ink(doc: &Document, node: NodeId, n: &Node) -> gfx::Rect {
 	let style = &*n.style.computed;
 	let l = &n.layout;
 	let mut r = convert::shadow_extent(style, l.width, l.height);

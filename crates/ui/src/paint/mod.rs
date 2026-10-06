@@ -301,6 +301,9 @@ pub struct NodePaint {
 	/// `(generation, extent)` of the box's subtree culling bounds
 	/// ([`emit::flow_extent`]).
 	flow:              Cell<Option<(u64, Option<[f32; 2]>)>>,
+	/// `(generation, rect)` of the box's subtree ink before its filters
+	/// ([`emit::source_ink`]).
+	ink:               Cell<Option<(u64, gfx::Rect)>>,
 }
 
 /// How a transformed layer was rasterized at the last build (for the
@@ -322,7 +325,6 @@ pub struct Raster {
 pub struct Caches {
 	masks:  MaskCache,
 	svgs:   svg_image::SvgCache,
-	ink:    FxHashMap<NodeId, (u64, gfx::Rect)>,
 	/// SVG `text` boxes (user space) measured at their last paint.
 	texts:  FxHashMap<NodeId, gfx::Rect>,
 	/// Per transformed layer root: its raster at the last build.
@@ -1069,7 +1071,6 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	}
 	caches.svgs.evict(renderer, frame);
 	caches.masks.evict(renderer, frame);
-	caches.ink.retain(|id, _| doc.nodes.contains_key(*id));
 	caches.texts.retain(|id, _| doc.nodes.contains_key(*id));
 	caches.raster.retain(|id, _| doc.nodes.contains_key(*id));
 	doc.paint
