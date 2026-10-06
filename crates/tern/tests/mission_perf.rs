@@ -49,6 +49,9 @@ fn mission_control_preserves_prose_and_sleeps_with_cached_frames() {
 		.expect("tern boots");
 	let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/fixtures/omp-tools.jsonl");
 	let play = format!("surface-play {:?} until 39", fixture.display().to_string());
+	// Ordinary headless scenarios do not paint between updates unless a
+	// capture requests it. Window prefetch must still reach capture readiness.
+	session.set_perf(false);
 	for line in ["window-focus on", "ready", "files hide", "tab new", &play, "wait 500"] {
 		run(&mut session, line);
 	}
@@ -67,6 +70,7 @@ fn mission_control_preserves_prose_and_sleeps_with_cached_frames() {
 
 	// Fifteen tabs, ten with the animated omp fixture. Keeping the copies
 	// alive used to make this otherwise idle overview paint at 120 Hz.
+	session.set_perf(true);
 	for _ in 0..9 {
 		run(&mut session, "tab new");
 		run(&mut session, &play);

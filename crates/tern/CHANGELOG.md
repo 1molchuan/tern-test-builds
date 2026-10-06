@@ -51,6 +51,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Fixed deadlock in headless sessions by discarding stale capture when copies are not ready
 - omp message text no longer disappears when a Mission Control card zooms into its tab; scaled views keep the correct transcript window
 - An imported powerlevel10k prompt with `POWERLEVEL9K_DISABLE_GITSTATUS=true` is now drawn by Tern instead of p10k itself: git shows as p10k shows it without gitstatusd (its vcs_info look and hooks), no gitstatusd daemon is started, and a first line too wide for the window drops right-hand segments one at a time instead of losing all of them along with the frame's corner
 - omp: scrolling back through virtualized tool previews no longer kicks the transcript downward as cards mount and clamp; the scroll anchor stays inside the measured message being read instead of switching to a neighboring card or the transcript container

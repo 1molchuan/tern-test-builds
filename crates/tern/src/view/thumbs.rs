@@ -585,6 +585,7 @@ pub fn fit(app: &mut Tern) {
 		}
 		ready &= surface::sync_copies(ui, grid, views, term, &me, &cx);
 	}
+	let copies_ready = ready;
 	let (_, zoom) = peek::capture_geometry(app);
 	for native in &mut job.natives {
 		if native.waiting && app.ui.now - native.asked >= PAGE_STILL_MS {
@@ -649,6 +650,24 @@ pub fn fit(app: &mut Tern) {
 			job.scene,
 			zoom,
 			move |app: &mut Tern, shot| complete(app, token, shot),
+		));
+	} else if !copies_ready && app.session.files.headless {
+		// Virtual windows prefetch after their first paint. Untimed headless
+		// sessions paint only requested captures, so merely waking another
+		// fit would wait forever. This discarded capture advances that paint
+		// barrier without publishing placeholders or acknowledging a frame.
+		let token = job.token;
+		job.capture = Some(app.ui.capture_subtree_local_then(
+			job.scene,
+			zoom,
+			move |app: &mut Tern, _shot| {
+				let Some(job) = app.thumbs.job.as_mut().filter(|job| job.token == token) else {
+					return;
+				};
+				job.capture = None;
+				let now = app.ui.now;
+				app.ui.wake_at(now);
+			},
 		));
 	}
 	app.thumbs.job = Some(job);
