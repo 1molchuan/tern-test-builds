@@ -543,20 +543,36 @@
 		var(--l2) 0 1px,
 		transparent 1px var(--ind-unit)
 	);
-	background-size: var(--ind) 100%;
+	background-size: var(--ind) var(--sf-lh);
 	background-repeat: no-repeat;
 }
 
 /* ---------- image */
 .sf-image {
+	position: relative;
 	display: block;
 	min-width: 0;
+	/* the frame inherits it: pixels never stretch unless a sheet says so */
+	object-fit: contain;
 }
 .sf-img-frame {
 	display: block;
 	max-width: 100%;
 	border-radius: 6px;
 	box-shadow: 0 0 0 1px var(--l1);
+	object-fit: inherit;
+}
+/* the node's children, drawn over the picture; only they take the pointer */
+.sf-img-over {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	pointer-events: none;
+}
+.sf-img-over > * {
+	pointer-events: auto;
 }
 /* a click zooms it (Output::Zoom): the frame brightens its ring on hover */
 .sf-image.sf-zoom {

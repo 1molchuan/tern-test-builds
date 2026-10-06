@@ -435,7 +435,7 @@ fn paint_layer(
 		if tile.size[0] < 0.5 || tile.size[1] < 0.5 {
 			return;
 		}
-		paint_image_tiles(e, id, &clip, &clip_radii, tile);
+		paint_image_tiles(e, id, &clip, &clip_radii, tile, super::image_sampling(style));
 		return;
 	}
 	let Some(mut tile) = tile_layout(style, i, &area, None) else {
@@ -488,6 +488,7 @@ fn paint_image_tiles(
 	clip: &gfx::Rect,
 	radii: &gfx::Radii,
 	tile: gfx::Tile,
+	sampling: gfx::Sampling,
 ) {
 	const MAX_TILES: usize = 4096;
 	let gfx::Tile { origin: at, size: [tw, th], repeat: rep, spacing } = tile;
@@ -511,8 +512,7 @@ fn paint_image_tiles(
 		while x < x_end && count < MAX_TILES {
 			let r = gfx::Rect::new(x, y, tw, th);
 			if r.intersects(clip) {
-				e.scene
-					.image(r, gfx::Radii::ZERO, id, 1.0, gfx::Sampling::Linear);
+				e.scene.image(r, gfx::Radii::ZERO, id, 1.0, sampling);
 				count += 1;
 			}
 			x += step[0];

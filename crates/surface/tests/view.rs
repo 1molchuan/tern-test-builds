@@ -591,6 +591,45 @@ fn image_previews_scale_both_axes_under_height_and_width_limits() {
 }
 
 #[test]
+fn image_children_draw_over_the_picture_and_survive_its_changes() {
+	let mut pane = Pane::new();
+	let (blob, wire) = image_png(4, 2);
+	pane.frame(json!([["add", "main", "s1", null, {
+		"id": "main", "k": "col", "c": [{
+			"id": "bg", "k": "image", "p": {"blob": blob, "w": 80},
+			"c": [{"id": "sprite", "k": "text", "p": {"text": "over"}}]
+		}]
+	}]]));
+	pane.sync(None);
+	let image = pane.el("bg").expect("placeholder drawn");
+	let sprite = pane
+		.el("sprite")
+		.expect("children draw while the blob is missing");
+	let over = pane.app.ui.parent(sprite).expect("in the layer");
+	assert!(pane.app.ui.has_class(over, "sf-img-over"));
+	assert_eq!(pane.app.ui.parent(over), Some(image));
+
+	pane.screen.feed(&wire);
+	pane.frame(json!([["set", "bg", {"alt": "arrived"}]]));
+	pane.sync(None);
+	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "bg"));
+	pane.app.ui.flush();
+	let kids = pane.app.ui.children(image).to_vec();
+	assert_eq!(kids.len(), 2, "the picture, then the layer");
+	assert!(pane.app.ui.has_class(kids[0], "sf-img-frame"));
+	assert_eq!(
+		(kids[1], pane.el("sprite")),
+		(over, Some(sprite)),
+		"the child outlives the placeholder"
+	);
+	assert_eq!(
+		pane.app.ui.box_size(over),
+		[pane.app.ui.box_size(image)[0], 40.0],
+		"over the picture"
+	);
+}
+
+#[test]
 fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 	let mut pane = Pane::new();
 	let (wide, wide_wire) = image_png(2, 1);

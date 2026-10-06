@@ -239,6 +239,8 @@ properties! {
 		MixBlendMode => "mix-blend-mode", "normal", false, false, Composite;
 		Isolation => "isolation", "auto", false, false, Paint;
 		ClipPath => "clip-path", "none", false, true, Paint;
+		ObjectFit => "object-fit", "fill", false, false, Paint;
+		ImageRendering => "image-rendering", "auto", true, false, Paint;
 		// Computes to the effective zoom (the product down the tree, see
 		// `stencil_ui::style`), so it inherits; never interpolated.
 		Zoom => "zoom", "1", true, false, Layout;
@@ -1106,6 +1108,10 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::TextWrap => kw(input, &[K::Wrap, K::Nowrap, K::Balance, K::Pretty, K::Stable]),
 		P::TextTransform => kw(input, &[K::None, K::Uppercase, K::Lowercase, K::Capitalize]),
 		P::Isolation => kw(input, &[K::Auto, K::Isolate]),
+		P::ObjectFit => kw(input, &[K::Fill, K::Contain, K::Cover, K::None, K::ScaleDown]),
+		P::ImageRendering => {
+			kw(input, &[K::Auto, K::Smooth, K::HighQuality, K::Pixelated, K::CrispEdges])
+		},
 		P::AppRegion => kw(input, &[K::None, K::Drag, K::NoDrag]),
 		P::ScrollBehavior => kw(input, &[K::Auto, K::Smooth]),
 		P::ScrollSnapType => scroll_snap_type(input),

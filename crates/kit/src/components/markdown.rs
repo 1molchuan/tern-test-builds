@@ -348,7 +348,7 @@ fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, picture: Picture) {
 					gfx::Radii::all(IMAGE_RADIUS * cx.style.zoom()),
 					image,
 					1.0,
-					gfx::Sampling::Linear,
+					cx.image_sampling(),
 				);
 			}
 		}) as stencil_ui::Painter),

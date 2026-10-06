@@ -14,8 +14,8 @@ use std::{collections::VecDeque, sync::Weak};
 use parking_lot::Condvar;
 use parking_lot::Mutex;
 
-/// Premultiplied decoded pixels, ready for a UI-thread upload.
-type Raster = (u32, u32, Vec<u8>);
+/// Premultiplied decoded frames, ready for a UI-thread upload.
+type Raster = super::Decoded;
 
 /// Source and result, shared with one worker.
 struct State {

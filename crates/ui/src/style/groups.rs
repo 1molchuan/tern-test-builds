@@ -61,6 +61,7 @@ const GROUPS: [&[Property]; 32] = {
 			P::UserSelect,
 			P::MixBlendMode,
 			P::Isolation,
+			P::ObjectFit,
 		],
 		&[
 			P::BackgroundImage,
@@ -175,7 +176,7 @@ const GROUPS: [&[Property]; 32] = {
 			P::StencilTextSnap,
 		],
 		&[P::Color, P::ColorScheme, P::CaretColor, P::ScrollbarColor, P::StencilCaretAnimation],
-		&[P::Cursor, P::PointerEvents, P::Visibility],
+		&[P::Cursor, P::PointerEvents, P::Visibility, P::ImageRendering],
 		&[
 			P::TextAlign,
 			P::WhiteSpace,

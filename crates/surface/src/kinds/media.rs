@@ -10,24 +10,27 @@
 //!   and painted into a frame with the image's aspect ratio: `w`/`h` (source
 //!   px) give the natural size and ratio (else the decoded size), the frame
 //!   fills the width but never grows past it, and `max` bounds it (its width
-//!   through the common props, its height here). Raster pixels aspect-fit the
-//!   frame even when CSS or sizing props impose a different ratio. SVG frames
-//!   use the same intrinsic sizing as rasters. `alt` names it. A blob that is
-//!   missing (not sent, or evicted) or does not decode shows a calm placeholder
-//!   card instead: `div.sf-image.missing > div.sf-img-card > (image icon +
-//!   alt)`. DOM when shown: `div.sf-image > img.sf-img-frame`. The upload is
-//!   shared by blob id within the view; [`unmount`] returns it to a bounded
-//!   idle cache so scrolling an image away and back does not decode it again.
-//!   Raster misses decode on a bounded native worker pool, showing a loading
-//!   card until a weak-view callback installs the pixels. wasm defers decoding
-//!   to a `ui.after(0)` callback. A blob arriving after its image drew shows on
-//!   the node's next change. `builtin` names an image Tern ships
+//!   through the common props, its height here). Raster pixels are placed in
+//!   the frame by its `object-fit` (`contain` unless a sheet says otherwise)
+//!   and sampled by `image-rendering`. Animated GIF, APNG and WebP blobs upload
+//!   every frame (see `anim`) and play on the document clock. SVG frames use the
+//!   same intrinsic sizing as rasters. `alt` names it. Children are drawn over
+//!   the picture in `div.sf-img-over` (the slot). A blob that is missing (not
+//!   sent, or evicted) or does not decode shows a calm placeholder card
+//!   instead: `div.sf-image.missing > div.sf-img-card > (image icon + alt)`.
+//!   DOM when shown: `div.sf-image > img.sf-img-frame + div.sf-img-over`. The
+//!   upload is shared by blob id within the view; [`unmount`] returns it to a
+//!   bounded idle cache so scrolling an image away and back does not decode it
+//!   again. Raster misses decode on a bounded native worker pool, showing a
+//!   loading card until a weak-view callback installs the pixels. wasm defers
+//!   decoding to a `ui.after(0)` callback. A blob arriving after its image drew
+//!   shows on the node's next change. `builtin` names an image Tern ships
 //!   ([`BUILTIN_IMAGES`]), drawn instead of any blob. A click on a drawn blob
 //!   image (`.sf-zoom`, a zoom-in cursor) zooms it (the `zoom` action:
 //!   [`crate::Output::Zoom`]) unless the node has a click action of its own.
 
 use std::{
-	cell::RefCell,
+	cell::{Cell, RefCell},
 	collections::VecDeque,
 	rc::{Rc, Weak},
 	sync::{
@@ -42,9 +45,9 @@ use stencil_image::{Format, Limits};
 use stencil_kit::MarkdownHandle;
 use stencil_term::{Kind, Node, Surfaces};
 use stencil_ui::{
-	EventKind, HasUi, ImageKey, InlineStyle, NodeId, PaintCx, Tag, Ui,
+	EventKind, HasUi, InlineStyle, NodeId, PaintCx, Tag, Ui,
 	css::{Length, Property as P},
-	gfx::{self, ImageData, ImageFormat, Rect},
+	gfx::{self, ImageData, ImageFormat},
 };
 
 use crate::{
@@ -53,12 +56,21 @@ use crate::{
 	view::{Cx, Mounted, Pass, State},
 };
 
+mod anim;
 mod decode_job;
 
+use anim::FrameSet;
 use decode_job::Job;
 
 /// The longest image side decoded, in px.
 pub const MAX_SIDE: u32 = 4096;
+
+/// Most decoded bytes of one animation's frames; a larger animation (or one
+/// with more than [`MAX_FRAMES`]) shows its first frame, still.
+const ANIMATION_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Most frames of one animation played.
+const MAX_FRAMES: u32 = 1024;
 
 /// Corner radius of a painted image, in CSS px (zoomed with the region).
 const RADIUS: f32 = 6.0;
@@ -73,6 +85,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Image => {
 			if pass.first {
 				zoom_on_click(cx, node, m);
+				let over = cx.ui.create(Tag::Div);
+				cx.ui.add_class(over, "sf-img-over");
+				cx.ui.append(m.el, over);
+				m.slot = Some(over);
+				m.state::<ImageState>().over = Some(over);
 			}
 			image(cx, node, m);
 		},
@@ -80,11 +97,18 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 }
 
-/// A click on the drawn image zooms it (see the module docs).
+/// A click on the drawn image zooms it (see the module docs); one on its
+/// children does not.
 fn zoom_on_click<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	let (id, el) = (node.id().to_owned(), m.el);
 	cx.on(el, EventKind::Click, move |st, ui, ev| {
-		if st.has_click(&id) || !ui.has_class(el, "sf-zoom") {
+		if st.has_click(&id)
+			|| !ui.has_class(el, "sf-zoom")
+			|| std::iter::once(ev.target)
+				.chain(ui.ancestors(ev.target))
+				.take_while(|&at| at != el)
+				.any(|at| ui.has_class(at, "sf-img-over"))
+		{
 			return;
 		}
 		ev.stop();
@@ -171,8 +195,10 @@ struct Shown {
 struct ImageState {
 	/// What is drawn (`None` before the first draw).
 	shown:   Option<Shown>,
-	/// The upload.
-	key:     Option<ImageKey>,
+	/// The upload's frames.
+	frames:  Option<Rc<FrameSet>>,
+	/// The children's overlay (the slot), kept when the picture changes.
+	over:    Option<NodeId>,
 	/// Holds a reference to a raster cache entry, including loading/errors.
 	raster:  bool,
 	/// The pending decode's generation.
@@ -189,11 +215,21 @@ const IDLE_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 const IDLE_IMAGES: usize = 256;
 
 /// One shared raster upload.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Upload {
-	key:    ImageKey,
+	frames: Rc<FrameSet>,
 	pixels: (u32, u32),
 	bytes:  usize,
+}
+
+/// Decoded premultiplied RGBA8 frames of one size, ready for upload.
+struct Decoded {
+	width:  u32,
+	height: u32,
+	/// Each frame's pixels and delay in ms (one frame for a still).
+	frames: Vec<(Vec<u8>, u32)>,
+	/// How many times the animation plays: 0 forever.
+	plays:  u32,
 }
 
 /// An entry may have mounted references before its pixels arrive.
@@ -268,7 +304,7 @@ impl ImageCache {
 			}
 			image.users.insert(node.to_owned());
 			return match &image.data {
-				CachedData::Ready(upload) => Acquired::Ready(*upload),
+				CachedData::Ready(upload) => Acquired::Ready(upload.clone()),
 				CachedData::Loading(_) => Acquired::Loading { epoch: image.epoch, start: false },
 				CachedData::Missing(why) => Acquired::Missing(*why),
 			};
@@ -294,21 +330,28 @@ impl ImageCache {
 			let decoded = job.take()?;
 			self.decoding -= 1;
 			image.data = match decoded {
-				Some((width, height, bytes)) => {
-					let len = bytes.len();
-					let key = ui.add_image(ImageData {
-						width,
-						height,
-						format: ImageFormat::Rgba8Premul,
-						bytes,
-					});
-					CachedData::Ready(Upload { key, pixels: (width, height), bytes: len })
+				Some(Decoded { width, height, frames, plays }) => {
+					let mut bytes = 0;
+					let mut keys = Vec::with_capacity(frames.len());
+					let mut delays = Vec::with_capacity(frames.len());
+					for (pixels, delay) in frames {
+						bytes += pixels.len();
+						delays.push(delay);
+						keys.push(ui.add_image(ImageData {
+							width,
+							height,
+							format: ImageFormat::Rgba8Premul,
+							bytes: pixels,
+						}));
+					}
+					let frames = FrameSet { keys: keys.into(), delays: delays.into(), plays };
+					CachedData::Ready(Upload { frames: Rc::new(frames), pixels: (width, height), bytes })
 				},
 				None => CachedData::Missing(Missing::Undecodable),
 			};
 		}
 		let result = match &image.data {
-			CachedData::Ready(upload) => Ok(*upload),
+			CachedData::Ready(upload) => Ok(upload.clone()),
 			CachedData::Missing(why) => Err(*why),
 			CachedData::Loading(_) => unreachable!("a pending decode returned above"),
 		};
@@ -359,7 +402,7 @@ impl ImageCache {
 			if let Some(image) = self.entries.remove(&id) {
 				self.idle_bytes -= image.bytes();
 				if let CachedData::Ready(upload) = image.data {
-					ui.remove_image(upload.key);
+					upload.frames.remove(ui);
 				}
 			}
 		}
@@ -375,7 +418,7 @@ impl ImageCache {
 			if let Some(image) = self.entries.remove(id) {
 				self.idle_bytes -= image.bytes();
 				if let CachedData::Ready(upload) = image.data {
-					ui.remove_image(upload.key);
+					upload.frames.remove(ui);
 				}
 			}
 			false
@@ -396,7 +439,7 @@ impl ImageCache {
 	pub(crate) fn clear<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		for (_, image) in self.entries.drain() {
 			if let CachedData::Ready(upload) = image.data {
-				ui.remove_image(upload.key);
+				upload.frames.remove(ui);
 			}
 		}
 		self.idle.clear();
@@ -416,14 +459,33 @@ enum Missing {
 	Undecodable,
 }
 
-/// Decodes `bytes` to premultiplied RGBA8: `(width, height, bytes)`.
-fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+/// Decodes `bytes` to premultiplied RGBA8 frames: every frame of an
+/// animation within [`ANIMATION_BYTES`] and [`MAX_FRAMES`], else the first.
+/// A frame that fails to decode ends the animation where it is.
+fn decode(bytes: &[u8]) -> Option<Decoded> {
 	let format = Format::sniff(bytes)?;
 	let limits = Limits { side: MAX_SIDE, pixels: u64::from(MAX_SIDE) * u64::from(MAX_SIDE) };
-	let bitmap = stencil_image::decode(format, bytes, limits)
-		.ok()?
-		.premultiply();
-	Some((bitmap.width, bitmap.height, bytemuck::allocation::cast_vec(bitmap.pixels)))
+	let mut source = stencil_image::decode_frames(format, bytes, limits).ok()?;
+	let count = source.frame_count();
+	let frame_bytes = u64::from(source.width()) * u64::from(source.height()) * 4;
+	let animate = (2..=MAX_FRAMES).contains(&count)
+		&& u64::from(count).saturating_mul(frame_bytes) <= ANIMATION_BYTES;
+	let plays = source.plays();
+	let (mut width, mut height) = (0, 0);
+	let mut frames = Vec::new();
+	for frame in source.by_ref() {
+		let Ok(frame) = frame else { break };
+		let bitmap = frame.bitmap.premultiply();
+		(width, height) = (bitmap.width, bitmap.height);
+		frames.push((bytemuck::allocation::cast_vec(bitmap.pixels), frame.delay_ms));
+		if !animate {
+			break;
+		}
+	}
+	if frames.len() == 1 {
+		frames[0].1 = 0;
+	}
+	(!frames.is_empty()).then_some(Decoded { width, height, frames, plays })
 }
 
 /// The natural CSS size of an image: `w`/`h` when given (one of them
@@ -478,11 +540,11 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		{
 			cx.st.images.release(ui, &old.blob, node.id());
 		}
-		s.key = None;
+		s.frames = None;
 		s.raster = false;
 		s.loading = None;
 		s.vector = false;
-		ui.clear_children(el);
+		clear_picture(ui, el, s.over);
 		let builtin = BUILTIN_IMAGES
 			.iter()
 			.find(|(name, _)| *name == shown.builtin)
@@ -494,7 +556,7 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				.map(stencil_term::Blob::bytes)
 		});
 		let missing = match (svg, blob) {
-			(Some(svg), _) => match mount_svg(ui, el, svg, &format!("sf{}", node.id())) {
+			(Some(svg), _) => match mount_svg(ui, el, s.over, svg, &format!("sf{}", node.id())) {
 				None => Some(Missing::Undecodable),
 				Some(pixels) => {
 					s.vector = true;
@@ -507,7 +569,7 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				s.raster = true;
 				match cx.st.images.acquire(&shown.blob, node.id(), blob.shared()) {
 					Acquired::Ready(upload) => {
-						s.key = Some(upload.key);
+						s.frames = Some(upload.frames);
 						s.pixels = upload.pixels;
 						None
 					},
@@ -522,21 +584,21 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				}
 			},
 		};
-		match (s.key, missing) {
-			(Some(key), _) => frame(ui, el, key, s.pixels),
+		match (&s.frames, missing) {
+			(Some(frames), _) => frame(ui, el, s.over, Rc::clone(frames), s.pixels),
 			(None, None) => {},
-			(None, Some(why)) => placeholder(ui, el, &shown.alt, why),
+			(None, Some(why)) => placeholder(ui, el, s.over, &shown.alt, why),
 		}
-		ui.toggle_class(el, "missing", s.key.is_none() && !s.vector);
-		ui.toggle_class(el, "sf-zoom", builtin.is_none() && (s.key.is_some() || s.vector));
-	} else if s.key.is_none() && !s.vector {
-		ui.clear_children(el);
+		ui.toggle_class(el, "missing", s.frames.is_none() && !s.vector);
+		ui.toggle_class(el, "sf-zoom", builtin.is_none() && (s.frames.is_some() || s.vector));
+	} else if s.frames.is_none() && !s.vector {
+		clear_picture(ui, el, s.over);
 		let why = if s.loading.is_some() {
 			Missing::Loading
 		} else {
 			Missing::Undecodable
 		};
-		placeholder(ui, el, &shown.alt, why);
+		placeholder(ui, el, s.over, &shown.alt, why);
 	}
 	size_image(ui, el, s, &shown);
 	s.shown = Some(shown);
@@ -560,7 +622,7 @@ fn size_image<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState, shown: &Sh
 			shown.alt.as_str()
 		};
 		ui.set_attr(svg, "aria-label", name.to_owned());
-	} else if s.key.is_some()
+	} else if s.frames.is_some()
 		&& let Some(&frame) = ui.children(el).first()
 	{
 		let [w, h] = natural_size(shown.size, s.pixels);
@@ -637,23 +699,24 @@ fn land_images<A: 'static>(
 			continue;
 		}
 		s.loading = None;
-		ui.clear_children(el);
-		match result {
+		clear_picture(ui, el, s.over);
+		match &result {
 			Ok(upload) => {
-				s.key = Some(upload.key);
+				s.frames = Some(Rc::clone(&upload.frames));
 				s.pixels = upload.pixels;
-				frame(ui, el, upload.key, upload.pixels);
+				frame(ui, el, s.over, Rc::clone(&upload.frames), upload.pixels);
 			},
-			Err(why) => {
+			&Err(why) => {
 				if why == Missing::Absent {
 					s.raster = false;
 					st.images.release(ui, id, &node);
 				}
-				placeholder(ui, el, &s.shown.as_ref().expect("a pending image is shown").alt, why);
+				let alt = &s.shown.as_ref().expect("a pending image is shown").alt;
+				placeholder(ui, el, s.over, alt, why);
 			},
 		}
-		ui.toggle_class(el, "missing", s.key.is_none());
-		ui.toggle_class(el, "sf-zoom", s.key.is_some());
+		ui.toggle_class(el, "missing", s.frames.is_none());
+		ui.toggle_class(el, "sf-zoom", s.frames.is_some());
 		size_image(ui, el, s, s.shown.as_ref().expect("a pending image is shown"));
 		// Fits above an image may depend on its now-known natural height.
 		for ancestor in ui.ancestors(el) {
@@ -682,36 +745,79 @@ const fn px(v: f64) -> f32 {
 	v as f32
 }
 
-/// Fits the source ratio inside the preview, including explicitly sized boxes.
-fn image_rect(bounds: Rect, ratio: f32) -> Rect {
-	let w = bounds.w.min(bounds.h * ratio);
-	let h = w / ratio;
-	Rect { x: bounds.x + (bounds.w - w) * 0.5, y: bounds.y + (bounds.h - h) * 0.5, w, h }
+/// Removes the drawn picture (frame, SVG or placeholder) from `el`, keeping
+/// the children's overlay `over`.
+fn clear_picture<A: 'static>(ui: &mut Ui<A>, el: NodeId, over: Option<NodeId>) {
+	for child in ui.children(el).to_vec() {
+		if Some(child) != over && ui.node(child).pseudo.is_none() {
+			ui.remove(child);
+		}
+	}
 }
 
-/// Mounts the painted frame of upload `key` into `el`.
+/// Mounts the painted frame of upload `frames` into `el`, before `over`.
+/// The frame's `object-fit` places the pixels (natural size: the decoded
+/// px), clipped to its content box; `image-rendering` samples them. An
+/// animation starts at its first paint, shows the frame the document clock
+/// is on and asks for a repaint when the next one is due while in view;
+/// seeking the timeline (`motion-at`) moves its start.
 #[expect(clippy::cast_precision_loss, reason = "decoded sides are at most MAX_SIDE px")]
-fn frame<A: 'static>(ui: &mut Ui<A>, el: NodeId, key: ImageKey, pixels: (u32, u32)) {
-	let ratio = pixels.0 as f32 / pixels.1 as f32;
+fn frame<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	over: Option<NodeId>,
+	frames: Rc<FrameSet>,
+	pixels: (u32, u32),
+) {
+	let natural = [pixels.0 as f32, pixels.1 as f32];
 	// An `img` is replaced content: its intrinsic size keeps the ratio as
 	// the width shrinks.
 	let frame = ui.create(Tag::Img);
 	ui.add_class(frame, "sf-img-frame");
+	// When the animation started on the document clock (NaN before its
+	// first paint).
+	let start = Rc::new(Cell::new(f64::NAN));
+	if frames.animated() {
+		let start = Rc::clone(&start);
+		ui.set_painter_timeline(frame, Some(Rc::new(move |now, elapsed| start.set(now - elapsed))));
+	}
 	ui.set_painter(
 		frame,
 		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
-			if let Some(image) = cx.image(key) {
-				cx.scene.image(
-					image_rect(cx.content, ratio),
-					gfx::Radii::all(RADIUS * cx.style.zoom()),
-					image,
-					1.0,
-					gfx::Sampling::Linear,
-				);
+			let (index, next) = if frames.animated() {
+				if start.get().is_nan() {
+					start.set(cx.now);
+				}
+				let (index, next) = anim::frame_at(&frames.delays, frames.plays, cx.now - start.get());
+				(index, next.map(|at| start.get() + at))
+			} else {
+				(0, None)
+			};
+			if let Some(at) = next
+				&& cx.in_view(cx.content)
+			{
+				cx.request_frame_at(at);
+			}
+			let Some(image) = cx.image(frames.keys[index]) else {
+				return;
+			};
+			let rect = cx.object_rect(natural);
+			let shown = rect.intersect(&cx.content);
+			if shown.is_empty() {
+				return;
+			}
+			let radii = gfx::Radii::all(RADIUS * cx.style.zoom());
+			let sampling = cx.image_sampling();
+			if shown == rect {
+				cx.scene.image(rect, radii, image, 1.0, sampling);
+			} else {
+				cx.scene.push_clip(shown, radii);
+				cx.scene.image(rect, gfx::Radii::ZERO, image, 1.0, sampling);
+				cx.scene.pop_clip();
 			}
 		})),
 	);
-	ui.append(el, frame);
+	ui.insert_before(el, frame, over);
 }
 
 /// The MIME type of blobs mounted as inline SVG.
@@ -884,13 +990,14 @@ fn svg_el(tag: Tag, node: usvg::roxmltree::Node<'_, '_>, prefix: &str) -> SvgEl 
 	SvgEl { tag, attrs, children }
 }
 
-/// Mounts SVG `bytes` into `el` as `svg.sf-img-svg[role=img]` DOM, so the
-/// cascade styles and animates it (gradients, strokes, keyframes); ids are
-/// prefixed with `prefix`. Returns the natural size, or `None` when the
+/// Mounts SVG `bytes` into `el` (before `over`) as `svg.sf-img-svg[role=img]`
+/// DOM, so the cascade styles and animates it (gradients, strokes, keyframes);
+/// ids are prefixed with `prefix`. Returns the natural size, or `None` when the
 /// bytes do not sanitize ([`sanitize_svg`]).
 fn mount_svg<A: 'static>(
 	ui: &mut Ui<A>,
 	el: NodeId,
+	over: Option<NodeId>,
 	bytes: &[u8],
 	prefix: &str,
 ) -> Option<(u32, u32)> {
@@ -898,7 +1005,7 @@ fn mount_svg<A: 'static>(
 	let root = build_svg(ui, &svg.root);
 	ui.add_class(root, "sf-img-svg");
 	ui.set_attr(root, "role", "img");
-	ui.append(el, root);
+	ui.insert_before(el, root, over);
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
@@ -933,8 +1040,14 @@ fn build_svg<A: 'static>(ui: &mut Ui<A>, svg: &SvgEl) -> NodeId {
 	el
 }
 
-/// Mounts the placeholder card into `el`.
-fn placeholder<A: 'static>(ui: &mut Ui<A>, el: NodeId, alt: &str, why: Missing) {
+/// Mounts the placeholder card into `el`, before `over`.
+fn placeholder<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	over: Option<NodeId>,
+	alt: &str,
+	why: Missing,
+) {
 	let card = ui.create(Tag::Div);
 	ui.add_class(card, "sf-img-card");
 	ui.set_attr(card, "role", "img");
@@ -974,7 +1087,7 @@ fn placeholder<A: 'static>(ui: &mut Ui<A>, el: NodeId, alt: &str, why: Missing) 
 	};
 	ui.append_text(text, label);
 	ui.append(card, text);
-	ui.append(el, card);
+	ui.insert_before(el, card, over);
 	ui.set_attr(card, "aria-label", format!("{label} ({status})"));
 }
 
@@ -999,22 +1112,31 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
 mod tests {
 	use super::*;
 
-	#[test]
-	fn preview_pixels_keep_their_ratio_in_constrained_boxes() {
-		let bounds = Rect { x: 10.0, y: 20.0, w: 300.0, h: 150.0 };
-		for (ratio, expected) in [
-			(1.0, Rect { x: 85.0, y: 20.0, w: 150.0, h: 150.0 }),
-			(0.5, Rect { x: 122.5, y: 20.0, w: 75.0, h: 150.0 }),
-			(4.0, Rect { x: 10.0, y: 57.5, w: 300.0, h: 75.0 }),
-		] {
-			assert_eq!(image_rect(bounds, ratio), expected);
+	/// A 1×1 two-frame GIF: red for 100 ms, then blue for 200 ms, looping
+	/// forever when `forever` (a NETSCAPE block), else playing once.
+	fn gif(forever: bool) -> Vec<u8> {
+		let mut gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff".to_vec();
+		if forever {
+			gif.extend_from_slice(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00");
 		}
-		assert_eq!(image_rect(Rect { w: 0.0, h: 150.0, ..bounds }, 1.0), Rect {
-			x: 10.0,
-			y: 95.0,
-			w: 0.0,
-			h: 0.0,
-		});
+		for (delay_cs, lzw) in [(10u8, 0x44u8), (20, 0x4c)] {
+			gif.extend_from_slice(&[0x21, 0xf9, 4, 0, delay_cs, 0, 0, 0]);
+			gif.extend_from_slice(&[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
+			gif.extend_from_slice(&[2, 2, lzw, 1, 0]);
+		}
+		gif.push(0x3b);
+		gif
+	}
+
+	#[test]
+	fn animated_gifs_decode_every_frame_with_delays_and_plays() {
+		let decoded = decode(&gif(true)).expect("GIF");
+		assert_eq!((decoded.width, decoded.height, decoded.plays), (1, 1, 0));
+		assert_eq!(decoded.frames, [(vec![255, 0, 0, 255], 100), (vec![0, 0, 255, 255], 200)]);
+		assert_eq!(decode(&gif(false)).expect("GIF").plays, 1);
+		// A still decodes to one frame with no delay.
+		let still = decode(&png(2, 1)).expect("PNG");
+		assert_eq!((still.width, still.frames.len(), still.frames[0].1), (2, 1, 0));
 	}
 
 	/// Real straight-alpha pixels shared by the cache/job regressions.
@@ -1066,7 +1188,7 @@ mod tests {
 		assert_eq!(users.len(), 2);
 		assert_eq!(first.pixels, (1, 1));
 		assert_eq!(
-			ui.images[&first.key]
+			ui.images[&first.frames.keys[0]]
 				.pending
 				.as_ref()
 				.expect("pixels")
@@ -1078,25 +1200,25 @@ mod tests {
 		cache.trim(&mut ui, 0);
 		assert!(matches!(
 			cache.acquire("first", "c", Arc::clone(&png)),
-			Acquired::Ready(upload) if upload.key == first.key
+			Acquired::Ready(upload) if Rc::ptr_eq(&upload.frames, &first.frames)
 		));
 		cache.release(&mut ui, "first", "b");
 		cache.release(&mut ui, "first", "c");
 		assert!(matches!(
 			cache.acquire("first", "d", Arc::clone(&png)),
-			Acquired::Ready(upload) if upload.key == first.key
+			Acquired::Ready(upload) if Rc::ptr_eq(&upload.frames, &first.frames)
 		));
 		cache.release(&mut ui, "first", "d");
 		cache.trim(&mut ui, 0);
-		assert_eq!(ui.images[&first.key].size, [0, 0]);
+		assert_eq!(ui.images[&first.frames.keys[0]].size, [0, 0]);
 		let epoch = queued(&mut cache, "first", "e", png);
 		let next = complete(&mut cache, &mut ui, "first", epoch)
 			.0
 			.expect("new upload");
-		assert_ne!(next.key, first.key);
+		assert_ne!(next.frames.keys[0], first.frames.keys[0]);
 		cache.release(&mut ui, "first", "e");
 		cache.prune(&mut ui, &Surfaces::default());
-		assert_eq!(ui.images[&next.key].size, [0, 0]);
+		assert_eq!(ui.images[&next.frames.keys[0]].size, [0, 0]);
 		cache.clear(&mut ui);
 		assert!(cache.entries.is_empty());
 	}
@@ -1143,7 +1265,7 @@ mod tests {
 			1
 		);
 		cache.clear(&mut ui);
-		assert_eq!(ui.images[&upload.key].size, [0, 0]);
+		assert_eq!(ui.images[&upload.frames.keys[0]].size, [0, 0]);
 		assert!(cache.complete(&mut ui, "same", new).is_none());
 		let pending = queued(&mut cache, "pending", "node", png(1, 1));
 		cache.clear(&mut ui);

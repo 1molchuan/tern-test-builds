@@ -140,6 +140,10 @@ pub struct PaintCx<'a> {
 	masks:       &'a mut MaskCache,
 	frame:       u64,
 	animate:     &'a Cell<bool>,
+	/// The earliest document time this paint asked to repaint at.
+	wake:        &'a Cell<Option<f64>>,
+	/// Bounds of the clips around the node in its space (`None`: unclipped).
+	view:        Option<gfx::Rect>,
 }
 
 impl PaintCx<'_> {
@@ -199,6 +203,77 @@ impl PaintCx<'_> {
 	pub fn request_frame(&self) {
 		self.animate.set(true);
 	}
+
+	/// Asks for a repaint of this node at document time `at_ms`, without a
+	/// frame on every refresh until then: painters whose picture changes at
+	/// known times (animated images). The earliest request of a paint wins;
+	/// it lapses unless the paint it causes asks again.
+	pub fn request_frame_at(&self, at_ms: f64) {
+		self
+			.wake
+			.set(Some(self.wake.get().map_or(at_ms, |at| at.min(at_ms))));
+	}
+
+	/// Whether `rect` (scene coordinates) may show inside the clips around
+	/// this node. A time-based painter stops asking for frames while it is
+	/// scrolled out of view: the repaint that brings it back runs it again.
+	pub fn in_view(&self, rect: gfx::Rect) -> bool {
+		self.view.is_none_or(|v| !emit::outside(&rect, &v))
+	}
+
+	/// How this node's `image-rendering` samples scaled images.
+	pub fn image_sampling(&self) -> gfx::Sampling {
+		image_sampling(self.style)
+	}
+
+	/// Where this node's `object-fit` puts an image of `natural` size (CSS
+	/// px) in its content box: centered (`object-position` is not
+	/// supported). The rect may overflow the box (`cover`, `none`): clip to
+	/// [`Self::content`].
+	pub fn object_rect(&self, natural: [f32; 2]) -> gfx::Rect {
+		object_fit(fit_keyword(self.style), self.content, natural)
+	}
+}
+
+/// How `style`'s `image-rendering` samples scaled images: the nearest texel
+/// for `pixelated` and `crisp-edges` (hard pixel edges), else bilinear.
+pub fn image_sampling(style: &ComputedStyle) -> gfx::Sampling {
+	if style.is(Property::ImageRendering, crate::css::Keyword::Pixelated)
+		|| style.is(Property::ImageRendering, crate::css::Keyword::CrispEdges)
+	{
+		gfx::Sampling::Nearest
+	} else {
+		gfx::Sampling::Linear
+	}
+}
+
+/// `style`'s `object-fit` keyword.
+fn fit_keyword(style: &ComputedStyle) -> crate::css::Keyword {
+	use crate::css::Keyword as K;
+	[K::Contain, K::Cover, K::None, K::ScaleDown]
+		.into_iter()
+		.find(|&k| style.is(Property::ObjectFit, k))
+		.unwrap_or(K::Fill)
+}
+
+/// Places an image of `natural` size in `bounds` by `object-fit` keyword
+/// `fit` (`fill`, `contain`, `cover`, `none`, `scale-down`), centered. An
+/// image without a natural size fills the box.
+pub fn object_fit(fit: crate::css::Keyword, bounds: gfx::Rect, natural: [f32; 2]) -> gfx::Rect {
+	use crate::css::Keyword as K;
+	let [nw, nh] = natural;
+	if !(nw > 0.0 && nh > 0.0) || fit == K::Fill {
+		return bounds;
+	}
+	let contain = (bounds.w / nw).min(bounds.h / nh);
+	let scale = match fit {
+		K::Cover => (bounds.w / nw).max(bounds.h / nh),
+		K::None => 1.0,
+		K::ScaleDown => contain.min(1.0),
+		_ => contain,
+	};
+	let (w, h) = (nw * scale, nh * scale);
+	gfx::Rect::new(bounds.x + (bounds.w - w) * 0.5, bounds.y + (bounds.h - h) * 0.5, w, h)
 }
 
 /// Per-node paint bookkeeping.
@@ -286,6 +361,9 @@ pub struct PaintState {
 	/// Builds so far.
 	pub(crate) frame: u64,
 	timed:            Vec<NodeId>,
+	/// Painters' repaint times ([`PaintCx::request_frame_at`]) from the last
+	/// build, until [`wake_due`] flags them.
+	wakes:            Vec<(NodeId, f64)>,
 	/// Nodes flagged [`Dirty::PAINT`] since the last build, each listed once
 	/// (removed ones may linger).
 	flagged:          Vec<NodeId>,
@@ -581,6 +659,29 @@ pub fn canvas_color(doc: &Document) -> Rgba {
 		.style
 		.computed
 		.color(Property::BackgroundColor)
+}
+
+/// Flags the painters whose repaint time ([`PaintCx::request_frame_at`]) has
+/// come and asks for a frame at the earliest one still ahead.
+pub(crate) fn wake_due(doc: &mut Document) {
+	if doc.paint.wakes.is_empty() {
+		return;
+	}
+	let now = doc.now;
+	let mut wakes = std::mem::take(&mut doc.paint.wakes);
+	wakes.retain(|&(node, at)| {
+		if at > now {
+			return true;
+		}
+		if doc.nodes.contains_key(node) {
+			doc.flag_paint(node, Dirty::PAINT | Dirty::CONTENT);
+		}
+		false
+	});
+	if let Some(at) = wakes.iter().map(|&(_, at)| at).reduce(f64::min) {
+		doc.wake_at(at);
+	}
+	doc.paint.wakes = wakes;
 }
 
 /// Takes the nodes flagged for repaint (time-based ones included) into
@@ -942,7 +1043,9 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		scene.push_clip(rect, radii);
 	}
 	let key = update(doc, &mut plan, built);
-	let animating = {
+	let mut wakes = std::mem::take(&mut doc.paint.wakes);
+	wakes.clear();
+	let (animating, wakes) = {
 		let mut e = emit::Emitter::new(
 			doc,
 			&mut scene,
@@ -953,9 +1056,14 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 			frame,
 			&mut timed,
 		);
+		e.wakes = wakes;
 		e.run(&plan);
-		e.animating
+		(e.animating, std::mem::take(&mut e.wakes))
 	};
+	if let Some(at) = wakes.iter().map(|&(_, at)| at).reduce(f64::min) {
+		doc.wake_at(at);
+	}
+	doc.paint.wakes = wakes;
 	if corners.is_some() {
 		scene.pop_clip();
 	}
@@ -986,6 +1094,24 @@ mod tests {
 		css::{Length, Property},
 		gfx,
 	};
+
+	#[test]
+	fn object_fit_places_images_centered_by_keyword() {
+		use crate::css::Keyword as K;
+		let bounds = gfx::Rect::new(10.0, 20.0, 300.0, 150.0);
+		let fit = |k, natural| super::object_fit(k, bounds, natural);
+		assert_eq!(fit(K::Fill, [10.0, 10.0]), bounds);
+		assert_eq!(fit(K::Contain, [100.0, 100.0]), gfx::Rect::new(85.0, 20.0, 150.0, 150.0));
+		assert_eq!(fit(K::Contain, [400.0, 100.0]), gfx::Rect::new(10.0, 57.5, 300.0, 75.0));
+		assert_eq!(fit(K::Cover, [100.0, 100.0]), gfx::Rect::new(10.0, -55.0, 300.0, 300.0));
+		assert_eq!(fit(K::None, [40.0, 20.0]), gfx::Rect::new(140.0, 85.0, 40.0, 20.0));
+		assert_eq!(fit(K::None, [600.0, 20.0]), gfx::Rect::new(-140.0, 85.0, 600.0, 20.0));
+		// `scale-down`: the smaller of `none` and `contain`.
+		assert_eq!(fit(K::ScaleDown, [40.0, 20.0]), fit(K::None, [40.0, 20.0]));
+		assert_eq!(fit(K::ScaleDown, [600.0, 600.0]), fit(K::Contain, [600.0, 600.0]));
+		// No natural size: the box.
+		assert_eq!(fit(K::Contain, [0.0, 10.0]), bounds);
+	}
 
 	/// A deterministic xorshift generator.
 	struct Rng(u64);

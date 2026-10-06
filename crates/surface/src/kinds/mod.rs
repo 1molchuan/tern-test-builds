@@ -67,6 +67,8 @@ pub fn children(node: &Node) -> Children {
 		Kind::Picker => Children::Slot,
 		// A segment's children (a context `meter`) sit between its icon and text.
 		Kind::Seg => Children::Slot,
+		// An image's children are drawn over its picture.
+		Kind::Image => Children::Slot,
 		// Cards and sections put their `head` child in the header row.
 		Kind::Card | Kind::Section | Kind::List | Kind::Status => Children::Own,
 		// Preview children go where their role says (§5.3).

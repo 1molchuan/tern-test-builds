@@ -71,7 +71,7 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `badge` | [Data](data.md#badge) | `badge` | none | A pill chip |
 | `kbd` | [Data](data.md#kbd) | `node` | none | Keycaps |
 | `icon` | [Data](data.md#icon) | `node` | none | A named icon |
-| `image` | [Data](data.md#image) | `node` | none | An image from a blob |
+| `image` | [Data](data.md#image) | `node` | over the picture | An image from a blob (animations play) |
 | `list` | [Lists, Tabs and Pickers](lists.md#list) | `list` | its `item`s | A selectable list |
 | `item` | [Lists, Tabs and Pickers](lists.md#item) | `list` | none | One list row |
 | `tabs` | [Lists, Tabs and Pickers](lists.md#tabs) | `node` | none | A tab strip |

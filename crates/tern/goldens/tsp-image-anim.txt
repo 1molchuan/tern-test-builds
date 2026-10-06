@@ -1,0 +1,10 @@
+# Image nodes from a program's blobs: an 8×8 two-frame GIF (200 ms a frame, looping) scaled with
+# `image-rendering: pixelated` (hard pixel edges) and smoothly, a 32×16 PNG in 64×64 boxes under each
+# `object-fit`, and a sprite drawn over a background as the background image's child. The GIFs
+# show the other frame after 200 ms.
+ready
+surface-play "goldens/fixtures/tsp-image-anim.jsonl"
+wait 300
+shot tsp-image-anim
+wait 200
+shot tsp-image-anim-next

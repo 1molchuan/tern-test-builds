@@ -403,6 +403,13 @@ comma-separated list.
 | `background-repeat` | (`repeat-x` \| `repeat-y` \| [`repeat` `no-repeat` `space` `round`]{1,2})# | `repeat` | no | no |
 | `background-origin` | (`border-box` `padding-box` `content-box`)# | `padding-box` | no | no |
 | `background-clip` | (`border-box` `padding-box` `content-box` `text`)# | `border-box` | no | no |
+| `object-fit` | `fill` `contain` `cover` `none` `scale-down` | `fill` | no | no |
+| `image-rendering` | `auto` `smooth` `high-quality` `pixelated` `crisp-edges` | `auto` | yes | no |
+
+`object-fit` places the pixels of an [`image` node](../elements/data.md#image) in its box, always centered
+(`object-position` is not supported); the node's frame inherits it, and Tern's sheet makes `contain` the image
+default. `image-rendering: pixelated` and `crisp-edges` scale images, `url()` backgrounds included, with the nearest
+pixel (hard pixel-art edges); the other values scale smoothly.
 
 ### Borders and outline
 
@@ -772,8 +779,8 @@ scoped sheet:
   `prefers-color-scheme`: use `light-dark()`.
 - No `@import`, `@layer`, `@supports`, `@container`, `@property`, `@scope` or `@starting-style`. `@font-face` is ignored.
 - No `revert`/`revert-layer`; `all` takes only `inherit`, `initial`, `unset`.
-- Missing properties include `text-shadow`, `text-indent`, `word-spacing`, `aspect-ratio`, `object-fit`,
-  `object-position`, `border-spacing`, `grid-template-areas`, `grid-auto-*`, `grid-area`, `grid-column-start` and
+- Missing properties include `text-shadow`, `text-indent`, `word-spacing`, `aspect-ratio`, `object-position`,
+  `border-spacing`, `grid-template-areas`, `grid-auto-*`, `grid-area`, `grid-column-start` and
   the other line longhands, `place-self`, `float`, `clear`, `background-attachment` (the `background` shorthand
   drops its keywords), `font-variant` (except `font-variant-numeric`), `font-feature-settings`,
   `text-underline-offset`, `resize`, `accent-color`, `appearance`, `counter-*`, `quotes`, `transition-behavior`,

@@ -13,7 +13,7 @@ headers.
 | [`badge`](#badge) | `tern.ui.badge(text, tone)` | A tone-tinted pill |
 | [`kbd`](#kbd) | `tern.ui.node("kbd", { keys = … })` | Keycaps with platform glyphs (`⌃` `⇧` `⏎`) |
 | [`icon`](#icon) | `tern.ui.node("icon", { name = … })` | One icon from Tern's set |
-| [`image`](#image) | `tern.ui.node("image", { blob = … })` | A PNG, JPEG, GIF, WebP or SVG image; click to zoom |
+| [`image`](#image) | `tern.ui.node("image", { blob = … })` | A PNG, JPEG, GIF, WebP or SVG image (animations play), with children drawn over it; click to zoom |
 
 Every kind also takes the common props (`id`, `role`, `tone`, `actions`, `min`/`max`, …): see
 [Elements](index.md). Every node is `<tag class="sf sf-<kind>" data-id="<id>">`. The stable styling hooks are
@@ -21,8 +21,8 @@ Every kind also takes the common props (`id`, `role`, `tone`, `actions`, `min`/`
 below (`.sf-kv-k`, `.sf-tbl-c`, …) are Tern's structure: they are documented so you can style them, but they are
 inner and may change between versions. See [Styling views](../styles/index.md) for sheets and the cascade.
 
-None of these kinds draws children: children of a `kv`, `table`, `tree`, `badge`, `kbd`, `icon` or `image` are
-ignored.
+Apart from `image`, which draws its children over the picture, none of these kinds draws children: children of a
+`kv`, `table`, `tree`, `badge`, `kbd` or `icon` are ignored.
 
 ## `kv`
 
@@ -593,8 +593,37 @@ most 256 KiB) is mounted as real SVG elements, so your sheets can style and anim
 **Sizing.** `w`/`h` give the natural size in px (and so the aspect ratio); one of them alone is completed from the
 decoded ratio; neither uses the decoded size. Raster and SVG previews shrink both axes together to fit the
 available width and height bounds. `max.h` bounds the height (`"10lines"` or `"40ch"`; a fraction is ignored);
-`max.w` bounds the width through the common props. Raster pixels are centered and aspect-fitted inside the frame,
-so explicit CSS dimensions or a declared size that differs from the source ratio never stretch the image.
+`max.w` bounds the width through the common props.
+
+**Fit and scaling.** Raster pixels are placed in that box by `object-fit`, always centered: `contain` (the default,
+so a declared size or CSS dimensions that differ from the source ratio never stretch the image), `cover` (fill the
+box, cropping the overflow), `fill` (stretch to the box), `none` (the decoded size, one image pixel per CSS px,
+cropped to the box) or `scale-down` (`none`, or `contain` when that is smaller). `image-rendering: pixelated` (or
+`crisp-edges`) scales with the nearest pixel, keeping pixel art's hard edges; `auto`, `smooth` and `high-quality`
+filter smoothly. Set both on the node, e.g. `.sf-image[data-role='sprite'] { object-fit: cover; image-rendering:
+pixelated }`; `object-position` is not supported.
+
+**Animation.** An animated GIF, APNG or animated WebP plays on its own: each frame for its delay (delays of 10 ms or
+less play at 100 ms, as browsers do), as many times as the file's loop count says (forever when it says so), then
+holds its last frame. It starts when the image first draws and runs on the window's animation clock, so it pauses
+with the clock and skips ahead to the right frame after being scrolled out of view, where it costs no frames. An
+animation over 1024 frames or 64 MiB of decoded pixels shows its first frame, still.
+
+**Children.** An image's children are drawn over it, in a layer (`.sf-img-over`) covering the node's box: the
+picture's height and the node's width. The layer is a column like `col`, so a sprite over a background is an `image`
+inside an `image`, placed with a `row`/`col` or your own CSS; no absolute positioning is needed. Only the children take
+the pointer: a click on the picture around them still zooms it, a click on a child does not.
+
+```lua
+-- an animated sprite standing at the bottom right of a background, its pixels scaled hard-edged
+ui.node("image", { blob = state.meadow, alt = "Meadow", role = "meadow" }, {
+	ui.node("col", { grow = 1 }),
+	ui.node("row", { justify = "end" }, {
+		ui.node("image", { blob = state.pikachu, alt = "Pikachu", role = "sprite", w = 96, h = 96 }),
+	}),
+})
+-- your sheet: .sf-image[data-role='sprite'] { image-rendering: pixelated }
+```
 
 **While missing.** Until the blob arrives, while it decodes, or when it is not an image Tern can decode, the node
 shows a dashed placeholder card with an image icon and `alt` (or "Image loading" / "Image unavailable"), with a
@@ -631,7 +660,7 @@ views only.
 | `title` | string | none | Common prop: the tooltip. The zoom viewer also uses it as the name when there is no `alt` |
 | `href`, `path` | string | none | Read by the zoom viewer, which may offer to open that file or page (`href` first) |
 
-**Children:** none (ignored).
+**Children:** any nodes, drawn over the picture (see **Children** above).
 
 **Events:** none of its own. A click on a zoomable image runs the `zoom` action (it shows the viewer; your block
 receives nothing). Your own `actions` work as on any node and take precedence for `click`.
@@ -642,10 +671,12 @@ receives nothing). Your own `actions` work as on any node and take precedence fo
 <!-- raster -->
 <div class="sf sf-image sf-zoom" data-id="…">
 	<img class="sf-img-frame" alt="Build graph">
+	<div class="sf-img-over">…children…</div>
 </div>
 <!-- SVG -->
 <div class="sf sf-image sf-zoom" data-id="…">
 	<svg class="sf-img-svg" role="img" aria-label="Build graph" viewBox="…">…</svg>
+	<div class="sf-img-over">…children…</div>
 </div>
 <!-- missing or loading -->
 <div class="sf sf-image missing" data-id="…">
@@ -653,6 +684,7 @@ receives nothing). Your own `actions` work as on any node and take precedence fo
 		<span class="sf-img-ic"><svg class="ico">…</svg></span>
 		<span class="sf-img-alt">Build graph</span>
 	</div>
+	<div class="sf-img-over">…children…</div>
 </div>
 ```
 
@@ -663,6 +695,7 @@ receives nothing). Your own `actions` work as on any node and take precedence fo
 | Not drawn (absent, loading, undecodable) | `.sf-image.missing` |
 | Raster frame | `.sf-img-frame` (inner, may change) |
 | Inline SVG | `.sf-img-svg` (inner) and your own classes inside it |
+| The children's layer | `.sf-img-over` (inner, may change) |
 | Placeholder | `.sf-img-card`, `.sf-img-ic`, `.sf-img-alt` (inner, may change); `[aria-busy='true']` while loading |
 
 The frame's ring brightens to `--l3` on hover and dims to 85% opacity while pressed. The placeholder card is

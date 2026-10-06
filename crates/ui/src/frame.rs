@@ -120,6 +120,7 @@ impl Document {
 	/// until a later time ask for a frame then ([`Self::wake_at`]).
 	pub fn update(&mut self, now_ms: f64) -> bool {
 		self.set_time(now_ms);
+		crate::paint::wake_due(self);
 		anim::tick(self);
 		crate::glyph_effect::tick(self);
 		crate::effect::tick(self);

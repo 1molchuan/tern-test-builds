@@ -79,6 +79,8 @@ pub struct Emitter<'a> {
 	pub timed:          &'a mut Vec<NodeId>,
 	/// Whether something asked for another frame.
 	pub animating:      bool,
+	/// Painters' later repaint times ([`super::PaintCx::request_frame_at`]).
+	pub wakes:          Vec<(NodeId, f64)>,
 	/// Snapping origin of the item being painted ([`super::order::Geo::snap`]).
 	pub snap:           [f32; 2],
 	/// The element whose background paints the canvas
@@ -160,6 +162,7 @@ impl<'a> Emitter<'a> {
 			frame,
 			timed,
 			animating: false,
+			wakes: Vec::new(),
 			snap: [0.0, 0.0],
 			canvas: super::canvas_source(doc),
 			clips,
@@ -629,6 +632,7 @@ impl<'a> Emitter<'a> {
 			&& !crate::glyph_effect::affects_subtree(doc, node)
 			&& !doc.paint.has_effects(node)
 			&& cullable(doc, node, n);
+		let clips = view;
 		let view = view.filter(|_| cull);
 		// Whether the box's decorations and outline may show.
 		let own = view.is_none_or(|v| {
@@ -690,6 +694,7 @@ impl<'a> Emitter<'a> {
 		}
 		if let Some(painter) = n.painter.as_ref().map(Rc::clone) {
 			let animate = Cell::new(false);
+			let wake = Cell::new(None);
 			let mut cx = PaintCx {
 				scene: &mut *self.scene,
 				node,
@@ -705,11 +710,16 @@ impl<'a> Emitter<'a> {
 				masks: &mut *self.masks,
 				frame: self.frame,
 				animate: &animate,
+				wake: &wake,
+				view: clips,
 			};
 			painter(&mut cx);
-			if animate.get() {
+			let wake = wake.get();
+			if animate.get() || wake.is_some_and(|at| at <= self.now) {
 				self.timed.push(node);
 				self.animating = true;
+			} else if let Some(at) = wake {
+				self.wakes.push((node, at));
 			}
 		}
 		if svg {
@@ -1359,6 +1369,63 @@ mod tests {
 			}
 			assert!(*t < end, "{what}: frames never settle");
 		}
+	}
+
+	/// A painter's `request_frame_at` wakes the document then and repaints
+	/// it only then; scrolled out of view, the painter asks for nothing.
+	#[test]
+	fn timed_painters_repaint_when_due_and_rest_out_of_view() {
+		use std::{cell::Cell, rc::Rc};
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			".pane{position:absolute;width:100px;height:100px;overflow:auto;scrollbar-width:none}
+			.sprite{height:20px}.tall{height:1000px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(200.0, 200.0, 1.0);
+		let pane = doc.create(Tag::Div);
+		doc.add_class(pane, "pane");
+		let body = doc.body();
+		doc.append(body, pane);
+		let [sprite, tall] = [doc.create(Tag::Div), doc.create(Tag::Div)];
+		doc.add_class(sprite, "sprite");
+		doc.add_class(tall, "tall");
+		doc.append(pane, sprite);
+		doc.append(pane, tall);
+		let paints = Rc::new(Cell::new(0));
+		let count = Rc::clone(&paints);
+		doc.set_painter(
+			sprite,
+			Some(Rc::new(move |cx: &mut super::super::PaintCx<'_>| {
+				count.set(count.get() + 1);
+				if cx.in_view(cx.content) {
+					cx.request_frame_at((cx.now / 100.0).floor() * 100.0 + 100.0);
+				}
+			})),
+		);
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!((paints.get(), doc.wake), (1, Some(100.0)));
+		doc.update(50.0);
+		assert!(!doc.paint.dirty, "nothing is due before 100 ms");
+		doc.update(100.0);
+		assert!(doc.paint.dirty, "the painter is due");
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!((paints.get(), doc.wake), (2, Some(200.0)));
+
+		doc.set_scroll(pane, 0.0, 500.0);
+		doc.update(150.0);
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!(paints.get(), 3);
+		doc.update(200.0);
+		assert_eq!(doc.wake, None, "out of view, no wake-up is left");
+		assert!(!doc.paint.dirty);
 	}
 
 	/// Scrolling culled scrollers (trackpad and mouse wheel, `set_scroll`, a

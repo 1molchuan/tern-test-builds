@@ -264,4 +264,11 @@ keywords! {
 	SubpixelAntialiased => "subpixel-antialiased",
 	// -stencil-text-snap
 	Pixel => "pixel",
+	// object-fit
+	Fill => "fill",
+	ScaleDown => "scale-down",
+	// image-rendering
+	HighQuality => "high-quality",
+	Pixelated => "pixelated",
+	CrispEdges => "crisp-edges",
 }
