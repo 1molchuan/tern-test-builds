@@ -33,6 +33,19 @@ const CORPUS: &[&str] = &[
 	"para\n\n```\norphan fence\n\n# Heading\n\n| a | b |\n|---|---|\n",
 	"# Title  \n\nEnds \nsoft\t\nhard  \nlast  \n\n- item \n\n> quote \n\n## Closed ## \n\nSetext \
 	 \n===\n",
+	// A review's diff: indented fences in its context lines are code, and
+	// so are the `- ` lines after them.
+	"## Diff\n\n```diff\n@@ -1,8 +1,8 @@\n 1. step\n \n     ```sh\n-    old\n+    new\n     \
+	 ```\n\n- removed bullet\n+ added bullet\n```\n\n## Verdict\n\n| a | b |\n|---|---|\n| 1 | 2 \
+	 |\n",
+	"## Diff\n\n````diff\n ```sh\n-npm i\n+bun i\n ```\n\n- old\n+ new\n````\n\n~~~diff\n- \
+	 a\n\n```\n- c\n~~~\n\nafter\n",
+	// Fences in list items: on the item's line, closed deeper than their
+	// item allows, closed outside their item.
+	"- ```\n  - a\n\n  + b\n  ```\n\n```\nx\n\n- y\n```\n\nend\n",
+	"1. item\n\n   ```diff\n   - a\n\n   + b\n      ```\n\nafter\n\n- x\n",
+	"- a\n  - b\n\n    ```diff\n         ```\n    - c\n\n    + d\n    ```\n\npara\n\n- e\n",
+	"1. x\n\n   ```\n   code\n\n   more\n```\n\n- a\n\n  b\n",
 ];
 
 /// Every fixture's source and options.

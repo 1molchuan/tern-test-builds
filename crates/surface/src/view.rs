@@ -2985,12 +2985,18 @@ pub(crate) fn content_rows(doc: &Document, block: &Node, cols: usize) -> f32 {
 			rows.rows += lines.len();
 		}
 		if let Some(Value::Array(hunks)) = node.prop("hunks") {
+			// A diff's lines wrap: one row each at least.
 			for hunk in hunks {
-				rows.rows += 1
-					+ hunk
-						.get("lines")
-						.and_then(Value::as_array)
-						.map_or(0, Vec::len);
+				rows.rows += 1;
+				for line in hunk
+					.get("lines")
+					.and_then(Value::as_array)
+					.into_iter()
+					.flatten()
+				{
+					let cells = line.as_str().map_or(0, stencil_textbuf::segment::width);
+					rows.rows += cells.div_ceil(cols).max(1);
+				}
 			}
 		}
 		stack.extend(doc.children(node));
@@ -3007,13 +3013,14 @@ pub(crate) fn text_rows(s: &str, cols: usize) -> f32 {
 	rows.rows as f32
 }
 
-/// Counts the rows of text wrapped at `cols` characters.
+/// Counts the rows of text wrapped at `cols` cells (a wide character, CJK or
+/// emoji, takes two).
 struct Wrapped {
 	/// The wrap width.
 	cols: usize,
 	/// Rows ended so far.
 	rows: usize,
-	/// Characters on the open row.
+	/// Cells on the open row.
 	col:  usize,
 }
 
@@ -3025,7 +3032,7 @@ impl Wrapped {
 				self.rows += self.col.div_ceil(self.cols).max(1);
 				self.col = 0;
 			}
-			self.col += line.chars().count();
+			self.col += stencil_textbuf::segment::width(line);
 		}
 	}
 

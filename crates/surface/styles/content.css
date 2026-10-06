@@ -433,19 +433,18 @@
 }
 .sf-diff-body {
 	padding: 0 0 2px;
-	overflow-x: auto;
-	overflow-y: hidden;
-	scrollbar-width: thin;
 }
 .sf-diff-empty {
 	padding: 6px 12px;
 	font: 12px/1.4 var(--sans);
 	color: var(--t3);
 }
+/* a long line wraps inside its row (never a sideways scroll that leaves the
+   numbers and tints behind), continuing under its text */
 .sf-dl {
 	display: flex;
 	min-height: var(--sf-lh);
-	white-space: pre;
+	white-space: pre-wrap;
 }
 .sf-dg {
 	flex: none;
@@ -469,6 +468,7 @@
 	flex: 1;
 	min-width: 0;
 	padding-right: 12px;
+	overflow-wrap: anywhere;
 }
 .sf-dl.add {
 	background: rgb(from var(--ok) r g b/7%);
@@ -516,7 +516,7 @@
 	height: 1px;
 	background: var(--l1);
 }
-/* split: old | new, each side wraps inside its half */
+/* split: old | new, each side inside its half */
 .sf-dr {
 	display: flex;
 }
@@ -526,12 +526,6 @@
 }
 .sf-dr > .sf-dl.half:first-child {
 	box-shadow: inset -1px 0 0 var(--l1);
-}
-.sf-diff.split .sf-dl {
-	white-space: pre-wrap;
-}
-.sf-diff.split .sf-dt {
-	overflow-wrap: anywhere;
 }
 .sf-dl.nil {
 	background: var(--sf-shade);

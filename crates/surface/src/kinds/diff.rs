@@ -10,7 +10,8 @@
 //! `split` (old | new columns, the missing side of an unpaired line left
 //! blank) or absent/`auto`: the user's Edits setting ([`Env::split_diffs`]:
 //! off, unified; on, split when the block is wider than [`SPLIT_CELLS`]
-//! cells, decided in [`fit`]).
+//! cells, decided in [`fit`]). Either way a long line wraps inside its row
+//! (never a sideways scroll), so its tint spans the row it fills.
 //!
 //! [`Env::split_diffs`]: crate::Env::split_diffs
 //!

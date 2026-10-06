@@ -77,6 +77,12 @@ const PREVIEW_MIN: f32 = 640.0;
 const SCOPES_MIN: f32 = 760.0;
 /// Room (px) the label keeps before fact columns start to hide.
 const LABEL_MIN: f32 = 260.0;
+/// Width (px) of one cell of a fact's 12px mono text.
+const FACT_CH: f32 = 7.3;
+/// Widest (px) a `text` column grows to fit its values.
+const TEXT_MAX: f32 = 320.0;
+/// Gap (px) between fact columns (`.pk-facts`).
+const FACT_GAP: f32 = 12.0;
 /// Fact columns with their own CSS width slot (`.c0`–`.c7`).
 const MAX_COLUMNS: usize = 8;
 /// Role of the preview section the program's keys walk while `focus` is
@@ -188,7 +194,73 @@ struct Column {
 	head:     String,
 	fmt:      Fmt,
 	priority: f64,
+	/// Its width (px) by format and `min`; it hides rather than narrows
+	/// past this.
 	width:    f32,
+	/// The width (px) its widest value and head take, up to [`TEXT_MAX`]
+	/// for a `text` column (`width` for others): the room it grows into
+	/// while the label keeps [`LABEL_MIN`].
+	natural:  f32,
+}
+
+/// The width (px) `s` takes as a fact.
+#[expect(clippy::cast_precision_loss, reason = "a small cell count")]
+fn fact_px(s: &str) -> f32 {
+	stencil_textbuf::segment::width(s) as f32 * FACT_CH + 4.0
+}
+
+/// Sets each `text` column's [`Column::natural`] width from `items`' values.
+fn measure_columns(columns: &mut [Column], items: &FxHashMap<String, Item>) {
+	for col in columns {
+		col.natural = col.width;
+		if col.fmt != Fmt::Text {
+			continue;
+		}
+		let widest = items
+			.values()
+			.filter_map(|item| match item.fact(&col.id) {
+				Some(Fact::Text(spans)) => Some(fact_px(&text::plain(spans))),
+				_ => None,
+			})
+			.fold(fact_px(&col.head), f32::max);
+		col.natural = widest.min(TEXT_MAX).max(col.width);
+	}
+}
+
+/// The width (px) of each column in a list `list_w` wide and the columns to
+/// hide (bit per index): `text` columns grow toward their natural width
+/// while the label keeps [`LABEL_MIN`], sharing what room there is, and the
+/// lowest-priority columns hide while even their base widths leave it less.
+fn fit_columns(columns: &[Column], list_w: f32) -> (Vec<f32>, u32) {
+	let mut order: Vec<usize> = (0..columns.len()).collect();
+	order.sort_by(|&a, &b| columns[a].priority.total_cmp(&columns[b].priority));
+	let mut order = order.into_iter();
+	let room = list_w - LABEL_MIN;
+	let mut hidden = 0_u32;
+	loop {
+		let shown = columns
+			.iter()
+			.enumerate()
+			.filter(|(i, _)| hidden & (1 << i) == 0)
+			.map(|(_, c)| c);
+		let (base, natural) =
+			shown.fold((0.0, 0.0), |(b, n), c| (b + c.width + FACT_GAP, n + c.natural + FACT_GAP));
+		if list_w <= 0.0 || natural <= room {
+			return (columns.iter().map(|c| c.natural).collect(), hidden);
+		}
+		if base <= room {
+			let share = (room - base) / (natural - base);
+			let widths = columns
+				.iter()
+				.map(|c| c.width + (c.natural - c.width) * share)
+				.collect();
+			return (widths, hidden);
+		}
+		match order.next() {
+			Some(i) => hidden |= 1 << i,
+			None => return (columns.iter().map(|c| c.width).collect(), hidden),
+		}
+	}
 }
 
 /// A fact value.
@@ -428,6 +500,8 @@ struct PickerState {
 	scopes:     Vec<(String, String)>,
 	/// Hidden fact columns (bit per column index).
 	hidden:     u32,
+	/// Fact column widths drawn (`--pk-w<i>` on the sheet).
+	fact_w:     Vec<f32>,
 	/// Width classes drawn: (narrow, preview below, preview hidden).
 	widths:     (bool, bool, bool),
 	/// The side preview was asked for.
@@ -846,7 +920,7 @@ fn draw_heads<A: 'static>(ui: &mut Ui<A>, parent: NodeId, columns: &[Column]) {
 	ui.set_attr(facts, "aria-hidden", "true");
 	for (i, col) in columns.iter().enumerate() {
 		let h = text_el(ui, facts, &format!("pk-fact pk-fh c{i} {}", col.fmt.class()), &col.head);
-		ui.style(h).set(P::Width, col.width);
+		ui.style(h).text(P::Width, &format!("var(--pk-w{i})"));
 	}
 	el(ui, parent, Tag::Span, "pk-cur");
 }
@@ -1022,7 +1096,7 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 		let facts = el(ui, e, Tag::Div, "pk-facts");
 		for (i, col) in cx.columns.iter().enumerate().take(MAX_COLUMNS) {
 			let f = el(ui, facts, Tag::Span, &format!("pk-fact c{i} {}", col.fmt.class()));
-			ui.style(f).set(P::Width, col.width);
+			ui.style(f).text(P::Width, &format!("var(--pk-w{i})"));
 			match (col.fmt, item.fact(&col.id)) {
 				(Fmt::Bar, Some(Fact::Num(v))) => {
 					let track = el(ui, f, Tag::Span, "pk-meter");
@@ -1037,7 +1111,11 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 				(_, Some(Fact::Num(v))) => {
 					ui.append_text(f, &compact(*v));
 				},
-				(_, Some(Fact::Text(spans))) => text::append(ui, f, spans),
+				(_, Some(Fact::Text(spans))) => {
+					text::append(ui, f, spans);
+					// The whole value, should the column still cut it short.
+					ui.set_attr(f, "title", text::plain(spans));
+				},
 				(_, None) => {},
 			}
 		}
@@ -1417,13 +1495,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				let c = Props(c.as_object()?);
 				let fmt = Fmt::parse(c.str("format"));
 				#[expect(clippy::cast_precision_loss, reason = "small ch counts")]
-				let min = c.count("min").map_or(0.0, |ch| ch as f32 * 7.3 + 4.0);
+				let min = c.count("min").map_or(0.0, |ch| ch as f32 * FACT_CH + 4.0);
+				let width = fmt.width().max(min);
 				Some(Column {
 					id: c.str("id")?.to_owned(),
 					head: c.str("head").unwrap_or("").to_owned(),
 					fmt,
 					priority: c.num("priority").unwrap_or(100.0),
-					width: fmt.width().max(min),
+					width,
+					natural: width,
 				})
 			})
 			.take(MAX_COLUMNS)
@@ -1452,6 +1532,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			ps.items.remove(id);
 		}
 		regrow = true;
+	}
+	// Columns or values changed: `text` columns measure again.
+	if regrow {
+		measure_columns(&mut ps.columns, &ps.items);
+		ps.fact_w.clear();
 	}
 	if changed(&mut ps.drawn, "hits", get("hits")) {
 		ps.hits = p
@@ -1968,18 +2053,16 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			ui.flush();
 		}
 	}
-	// Hide the lowest-priority columns until the label keeps its room.
+	// Text columns take the room the label leaves; the lowest-priority
+	// columns hide while it keeps too little.
 	let list_w = ui.box_size(dom.list)[0] / zoom;
-	let mut order: Vec<usize> = (0..ps.columns.len()).collect();
-	order.sort_by(|&a, &b| ps.columns[a].priority.total_cmp(&ps.columns[b].priority));
-	let mut used: f32 = ps.columns.iter().map(|c| c.width + 12.0).sum();
-	let mut hidden = 0_u32;
-	for i in order {
-		if list_w <= 0.0 || used + LABEL_MIN <= list_w {
-			break;
+	let (widths, hidden) = fit_columns(&ps.columns, list_w);
+	if widths != ps.fact_w {
+		let mut style = ui.style(dom.sheet);
+		for (i, w) in widths.iter().enumerate() {
+			style.var(&format!("--pk-w{i}"), Length::Px(w.round()));
 		}
-		hidden |= 1 << i;
-		used -= ps.columns[i].width + 12.0;
+		ps.fact_w = widths;
 	}
 	if hidden != ps.hidden {
 		for i in 0..MAX_COLUMNS {
@@ -2088,6 +2171,38 @@ mod tests {
 		assert!(w.end >= 4 && w.end <= 4 + OVERSCAN, "{w:?}");
 		let w = ps.window(row * 50.0, row * 50.0 + 100.0);
 		assert!(w.start >= 50 - OVERSCAN - 1 && w.start <= 50, "{w:?}");
+	}
+
+	#[test]
+	fn text_columns_grow_into_the_room_the_label_leaves() {
+		let col = |id: &str, fmt: Fmt, priority: f64| Column {
+			id: id.to_owned(),
+			head: String::new(),
+			fmt,
+			priority,
+			width: fmt.width(),
+			natural: fmt.width(),
+		};
+		let mut cols = vec![col("model", Fmt::Text, 2.0), col("thinking", Fmt::Dim, 1.0)];
+		let items: FxHashMap<_, _> =
+			[("role:smol", "anthropic/claude-haiku-4-5"), ("role:tiny", "auto → x")]
+				.into_iter()
+				.filter_map(|(id, model)| {
+					Item::read(&json!({ "id": id, "label": "R", "facts": { "model": model } }))
+				})
+				.collect();
+		measure_columns(&mut cols, &items);
+		let natural = fact_px("anthropic/claude-haiku-4-5");
+		assert_eq!(cols[0].natural, natural);
+		// Room for the whole model: no cut.
+		assert_eq!(fit_columns(&cols, 700.0), (vec![natural, 64.0], 0));
+		// Less room: the model narrows (not under its default) before any hides.
+		let (widths, hidden) = fit_columns(&cols, 480.0);
+		assert_eq!(hidden, 0);
+		assert!(widths[0] > 96.0 && widths[0] < natural, "{widths:?}");
+		assert!((widths[0] + 64.0 + 2.0 * FACT_GAP + LABEL_MIN - 480.0).abs() < 0.01);
+		// Too little even at the defaults: the lowest priority hides.
+		assert_eq!(fit_columns(&cols, 400.0).1, 0b10);
 	}
 
 	#[test]

@@ -507,7 +507,7 @@ diff with no changes shows "No changes".
 | `hunks` | list of `{oldStart?, newStart?, lines}` | none | Hunks given directly; wins over `text` when it is a list. `oldStart`/`newStart` default to `1`; `lines` are strings starting with `+`, `-` or a space (any other line, and an empty one, reads as context, whole). Lines starting with `\` (`\ No newline at end of file`) are skipped |
 | `path` | string | the file the headers name | Picks the grammar when `lang` is absent. Not drawn |
 | `lang` | string | none | The grammar by language name; wins over `path` |
-| `mode` | `"unified"` \| `"split"` \| `"auto"` | `"auto"` | `unified`: one column, old and new numbers. `split`: old \| new side by side, each side wrapping inside its half, the missing side of an unpaired line left blank. Absent, `auto` or any other value: the user's setting |
+| `mode` | `"unified"` \| `"split"` \| `"auto"` | `"auto"` | `unified`: one column, old and new numbers. `split`: old \| new side by side, the missing side of an unpaired line left blank. Absent, `auto` or any other value: the user's setting. Either way a long line wraps inside its row (or its half) under its text; the diff never scrolls sideways |
 
 **The Edits setting.** For any `mode` but `unified` and `split`, Tern's "Edits" setting decides: Inline (the default) draws
 unified; Split draws side by side when the block is wider than 112 cells and unified otherwise, re-deciding as

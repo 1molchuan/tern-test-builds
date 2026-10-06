@@ -54,8 +54,23 @@ pub const fn chunk_iter(src: &str) -> ChunkIter<'_> {
 		html: None,
 		blank: false,
 		list: false,
+		item: 0,
 		code: false,
 	}
+}
+
+/// An open code fence.
+#[derive(Clone, Copy, Debug)]
+struct Fence {
+	/// `` ` `` or `~`.
+	ch:  u8,
+	/// Its length.
+	len: usize,
+	/// Content column of the list item holding it (0 at the top level):
+	/// its closing fence is indented `col` to `col + 3` columns, as
+	/// CommonMark has it; more is code (a diff's context line ` ```` ` of
+	/// an indented fence).
+	col: usize,
 }
 
 /// The iterator of [`chunk_iter`].
@@ -67,8 +82,8 @@ pub struct ChunkIter<'s> {
 	at:    usize,
 	/// Start of the current chunk.
 	start: usize,
-	/// Inside a code fence: its character and length.
-	fence: Option<(u8, usize)>,
+	/// Inside a code fence.
+	fence: Option<Fence>,
 	/// Inside a display-math block.
 	math:  Option<math::Fence>,
 	/// Inside an HTML block that ends at a marker.
@@ -77,6 +92,8 @@ pub struct ChunkIter<'s> {
 	blank: bool,
 	/// The chunk holds a list.
 	list:  bool,
+	/// Content column of the chunk's last list item.
+	item:  usize,
 	/// The chunk ends in indented code.
 	code:  bool,
 }
@@ -108,8 +125,19 @@ impl ChunkIter<'_> {
 	/// Scans the line `body` starting at `begin`; returns the finished chunk
 	/// when a new one starts at this line.
 	fn line(&mut self, begin: usize, body: &str, complete: bool) -> Option<Range<usize>> {
-		if let Some((ch, n)) = self.fence {
-			if closes_fence(body, ch, n) {
+		if let Some(fence) = self.fence {
+			let indent = indent_width(body);
+			let trimmed = body.trim_start();
+			if indent < fence.col {
+				// Not blank and less indented than its list item: it leaves the
+				// item and its fence, and a fence here opens in the item's parent.
+				// Any other line stays in this chunk.
+				if !trimmed.is_empty()
+					&& let Some((ch, len, _)) = fence_open(trimmed)
+				{
+					self.fence = Some(Fence { ch, len, col: 0 });
+				}
+			} else if indent - fence.col < 4 && closes_fence(trimmed, fence.ch, fence.len) {
 				self.fence = None;
 			}
 			return None;
@@ -136,21 +164,38 @@ impl ChunkIter<'_> {
 		let mut split = None;
 		if self.blank && complete {
 			let bare_fence = indent < 4 && fence_open(trimmed).is_some_and(|f| f.2.is_empty());
-			let continues = (self.list && (indent >= 2 || is_list_item(body)))
+			let continues = (self.list && (indent >= 2 || list_item(body).is_some()))
 				|| (self.code && indent >= 4)
 				|| bare_fence;
 			if !continues && begin > self.start {
 				split = Some(self.start..begin);
 				self.start = begin;
 				self.list = false;
+				self.item = 0;
 				self.code = false;
 			}
 		}
 		self.blank = false;
 		if indent < 4 || self.list {
-			if let Some((ch, n, _)) = fence_open(trimmed) {
-				self.fence = Some((ch, n));
+			if let Some((ch, len, _)) = fence_open(trimmed) {
+				// In the last list item when indented to its content.
+				let col = if self.list && self.item <= indent {
+					self.item
+				} else {
+					0
+				};
+				self.fence = Some(Fence { ch, len, col });
 				return split;
+			}
+			if let Some((col, rest)) = list_item(body) {
+				self.item = col;
+				// A fence opening on the item's own line (`- ```diff`).
+				if let Some((ch, len, _)) = fence_open(rest) {
+					self.list = true;
+					self.code = false;
+					self.fence = Some(Fence { ch, len, col });
+					return split;
+				}
 			}
 			if let Some(fence) = math::Fence::open(trimmed) {
 				self.math = Some(fence);
@@ -166,7 +211,7 @@ impl ChunkIter<'_> {
 		}
 		if indent < 4 {
 			self.code = false;
-			if is_list_item(body) {
+			if list_item(body).is_some() {
 				self.list = true;
 			}
 		} else if !self.list && (after_blank || begin == self.start) {
@@ -189,22 +234,33 @@ fn indent_width(line: &str) -> usize {
 	w
 }
 
-/// Whether `line` starts a list item (`-`, `*`, `+`, `1.`, `1)`).
-fn is_list_item(line: &str) -> bool {
+/// When `line` starts a list item (`-`, `*`, `+`, `1.`, `1)`): the column
+/// its content starts at and that content.
+fn list_item(line: &str) -> Option<(usize, &str)> {
 	let t = line.trim_start();
 	let rest = if let Some(r) = t.strip_prefix(['-', '*', '+']) {
 		r
 	} else {
 		let digits = t.bytes().take_while(u8::is_ascii_digit).count();
 		if digits == 0 || digits > 9 {
-			return false;
+			return None;
 		}
-		match t[digits..].strip_prefix(['.', ')']) {
-			Some(r) => r,
-			None => return false,
-		}
+		t[digits..].strip_prefix(['.', ')'])?
 	};
-	rest.is_empty() || rest.starts_with([' ', '\t'])
+	if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
+		return None;
+	}
+	let marker = indent_width(line) + t.len() - rest.len();
+	let content = rest.trim_start();
+	// One to four spaces after the marker; five or more (or none before the
+	// line end) count as one, the rest being the item's indented code.
+	let gap = indent_width(rest);
+	let gap = if content.is_empty() || gap > 4 {
+		1
+	} else {
+		gap
+	};
+	Some((marker + gap, content))
 }
 
 /// A fence opener (```` ``` ```` or `~~~`, 3 or more): its character,

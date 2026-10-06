@@ -134,6 +134,13 @@
 [data-role='omp.user.images'] > .sf-image .sf-img-frame {
 	max-height: 160px;
 }
+/* images a tool or a reply shows: at their own ratio, at most 20 lines tall, so a phone
+   screenshot reads at a glance instead of filling the column; a click zooms them (the
+   lightbox). A node's own `max.h` wins */
+.sf-tool-body .sf-image .sf-img-frame,
+[data-role='omp.assistant'] .sf-image .sf-img-frame {
+	max-height: calc(20 * var(--sf-lh));
+}
 /* hover toolbar: time · Copy · Rewind, top-right, fades in. Chrome, so nothing in it
    selects (the transcript around it does) and the pointer stays the arrow */
 [data-role='omp.user.tools'] {

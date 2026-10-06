@@ -23,6 +23,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Snap text to pixels moved to Settings › Appearance, beside the font settings
+- omp: images a tool or reply shows (a phone screenshot) are at most 20 lines tall at their own ratio instead of filling the column; click one to see it large
 
 ### Fixed
 
@@ -33,6 +34,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Vietnamese đ draws with its crossbar in the built-in Berkeley Mono instead of looking like d
 - Mermaid diagrams draw Chinese labels, and other characters the built-in fonts lack, in the system's font as the rest of Tern does, with node boxes sized to fit, instead of hatched boxes
 - `url()` in a plugin's style sheet loads the plugin's own SVG and raster files (paths relative to its directory, kept inside it, each image loaded once) instead of silently painting nothing; a URL that can't load logs a warning
+- omp: a reply's code block stays one block when its lines hold an indented ``` fence (a `/review` diff of a Markdown file), instead of the rest of the diff turning into bullet points
+- omp: an Edit's diff wraps long lines under their own text instead of scrolling sideways, so lines (CJK too) start at their first column and the added/removed tint spans the whole line
+- omp: /model's Model column widens to fit model names when the sheet has room, and shows the full name on hover, instead of cutting them at about 13 characters
 
 ## 0.5.1
 
