@@ -68,12 +68,16 @@ fn a_press_that_focuses_an_omp_pane_clicks_its_copy() {
 		.find(|&[x, y, _, h]| x < width / 2.0 && y > 0.0 && y + h < height - 200.0)
 		.unwrap_or_else(|| panic!("no Copy in omp's pane: {copies:?}"));
 	let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+	// Whether a Copy's center is the pressed one's: a held `.btn` shrinks
+	// about its center (`:active`'s scale), so its box does not stay equal.
+	let at_press =
+		|r: &[f64; 4]| (r[0] + r[2] / 2.0 - cx).abs() < 0.5 && (r[1] + r[3] / 2.0 - cy).abs() < 0.5;
 	run(&mut session, &format!("move {cx} {cy}"));
 	run(&mut session, &format!("down {cx} {cy}"));
 	// Long enough for an unfolding composer to finish moving the transcript.
 	run(&mut session, "wait 500");
 	let held = shown(&mut session, ".code-copy");
-	assert!(held.iter().any(|(_, r)| *r == [x, y, w, h]), "the pressed Copy stays put: {held:?}");
+	assert!(held.iter().any(|(_, r)| at_press(r)), "the pressed Copy stays put: {held:?}");
 	run(&mut session, &format!("up {cx} {cy}"));
 	run(&mut session, "wait 50");
 	let copied = shown(&mut session, ".code-copy");
@@ -85,7 +89,7 @@ fn a_press_that_focuses_an_omp_pane_clicks_its_copy() {
 	assert!(shown(&mut session, ".sf-unfocused").is_empty(), "the composer unfolds after the click");
 	let moved = shown(&mut session, ".code-copy");
 	assert!(
-		!moved.iter().any(|(_, r)| *r == [x, y, w, h]),
+		!moved.iter().any(|(_, r)| at_press(r)),
 		"unfolding moves the transcript, so a release after it would miss: {moved:?}"
 	);
 }
