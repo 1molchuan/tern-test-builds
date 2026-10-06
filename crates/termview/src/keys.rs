@@ -126,11 +126,19 @@ pub enum OptionAsAlt {
 
 impl OptionAsAlt {
 	/// The choice when unset, by keyboard layout id: Alt on the U.S.
-	/// layouts, where Option only reaches rarely typed symbols; typing on
-	/// every other layout (and an unknown one), where it reaches `@`, `[`, `|`.
+	/// layouts, where Option only reaches rarely typed symbols and dead keys
+	/// (⌥N is the tilde's); typing on every other layout (and an unknown
+	/// one), where it reaches `@`, `[`, `|`. ABC is the U.S. layout as macOS
+	/// names it outside the U.S., and U.S. International – PC has the same
+	/// Option keys (`USInternational` is its older id).
 	pub fn for_layout(id: Option<&str>) -> Self {
 		match id {
-			Some("com.apple.keylayout.US" | "com.apple.keylayout.USInternational") => Self::Both,
+			Some(
+				"com.apple.keylayout.US"
+				| "com.apple.keylayout.ABC"
+				| "com.apple.keylayout.USInternational"
+				| "com.apple.keylayout.USInternational-PC",
+			) => Self::Both,
 			_ => Self::Off,
 		}
 	}
@@ -473,12 +481,41 @@ mod tests {
 	#[test]
 	fn us_layouts_default_to_alt() {
 		assert_eq!(OptionAsAlt::for_layout(Some("com.apple.keylayout.US")), OptionAsAlt::Both);
-		assert_eq!(
-			OptionAsAlt::for_layout(Some("com.apple.keylayout.USInternational")),
-			OptionAsAlt::Both
-		);
-		assert_eq!(OptionAsAlt::for_layout(Some("com.apple.keylayout.German")), OptionAsAlt::Off);
+		// ABC (the U.S. layout outside the U.S.) and U.S. International – PC
+		// have the U.S. Option keys.
+		for id in ["ABC", "USInternational", "USInternational-PC"] {
+			let id = format!("com.apple.keylayout.{id}");
+			assert_eq!(OptionAsAlt::for_layout(Some(&id)), OptionAsAlt::Both, "{id}");
+		}
+		// ABC – Extended types its accents with Option.
+		for id in ["German", "USExtended", "UnicodeHexInput"] {
+			let id = format!("com.apple.keylayout.{id}");
+			assert_eq!(OptionAsAlt::for_layout(Some(&id)), OptionAsAlt::Off, "{id}");
+		}
 		assert_eq!(OptionAsAlt::for_layout(None), OptionAsAlt::Off);
+	}
+
+	/// ⌥N, the U.S. layout's dead tilde (macOS reports the key's own `n`,
+	/// its typed characters empty): with Option as Alt it is `ESC n` and no
+	/// tilde, so nothing reaches the input method to start one; typing, it
+	/// is the input method's.
+	#[test]
+	fn option_n_is_alt_n_not_a_dead_tilde() {
+		let n = |mods, option| apple(&Key::Char('n'), mods, false, option);
+		let alt_n = Press::Send(TermKey::Char('n'), Mods::ALT);
+		let auto = |layout| OptionAsAlt::for_layout(Some(layout));
+		for option in [OptionAsAlt::Both, OptionAsAlt::Left, auto("com.apple.keylayout.ABC")] {
+			assert_eq!(n(ALT, option), alt_n, "{option:?}");
+		}
+		assert_eq!(n(RIGHT_ALT, OptionAsAlt::Right), alt_n);
+		assert_eq!(n(ALT, OptionAsAlt::Off), Press::Text);
+		assert_eq!(n(RIGHT_ALT, OptionAsAlt::Left), Press::Text);
+		// ⇧⌥N is `ESC N`.
+		let shift_alt = mods(true, false, true, false);
+		assert_eq!(
+			apple(&Key::Char('N'), shift_alt, false, OptionAsAlt::Both),
+			Press::Send(TermKey::Char('n'), Mods::ALT | Mods::SHIFT)
+		);
 	}
 
 	#[test]

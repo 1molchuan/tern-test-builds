@@ -158,6 +158,8 @@ pub enum Deferred {
 	ToggleFullScreen,
 	/// Minimize.
 	Minimize,
+	/// Restore if minimized and bring to the foreground.
+	Activate,
 	/// Destroy the window, ending the message loop.
 	Quit,
 	/// Show the pending context menu.
@@ -1331,6 +1333,14 @@ impl Shared {
 			// SAFETY: plain show-state change of this window.
 			Deferred::Minimize => unsafe {
 				ShowWindow(hwnd, SW_MINIMIZE);
+			},
+			// SAFETY: show-state and foreground changes of this thread's
+			// window; a hot key's `WM_HOTKEY` lets it take the foreground.
+			Deferred::Activate => unsafe {
+				if IsIconic(hwnd) != 0 {
+					ShowWindow(hwnd, SW_RESTORE);
+				}
+				SetForegroundWindow(hwnd);
 			},
 			// Detached first: `DestroyWindow` sends activation and focus
 			// messages synchronously, which must not reach an app that quit.

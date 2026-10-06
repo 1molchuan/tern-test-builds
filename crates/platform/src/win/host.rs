@@ -130,6 +130,19 @@ impl Host {
 		self.shared.defer(Deferred::Minimize);
 	}
 
+	/// Brings the app to the front from wherever the user is (a global
+	/// shortcut's quick-terminal toggle), after the current callback
+	/// returns: the window restores if minimized and takes the foreground.
+	pub fn activate_app(&mut self) {
+		self.shared.defer(Deferred::Activate);
+	}
+
+	/// Gives the front to the app before it: minimizes the window, as
+	/// Windows has no app-wide hide.
+	pub fn hide_app(&mut self) {
+		self.minimize();
+	}
+
 	/// Maximizes or restores the window (not in full screen) after the
 	/// current callback returns.
 	pub fn toggle_maximized(&mut self) {

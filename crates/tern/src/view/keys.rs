@@ -138,7 +138,7 @@
 //!
 //! | keys | action |
 //! |---|---|
-//! | ⌘S / ⌥⇧⌘S | save / save as |
+//! | ⌘S (PCs: Ctrl+S) / ⌥⇧⌘S | save / save as |
 //! | ⌘E (PCs: Ctrl+E) | Markdown: rendered ↔ source; code: use the selection for find (the view's) |
 //! | PCs: Ctrl+Shift+V | paste (the editor's, as in a terminal) |
 //! | ⌃G | go to line (the location field with `:`) |
@@ -951,6 +951,32 @@ mod tests {
 		assert_eq!(swallowed, Some((Resolved::Sequence(None), Sequence::default())));
 	}
 
+	/// tmux's `send-prefix`: the prefix pressed again goes to the program as
+	/// itself, for a prefix the user's own sequences start too.
+	#[test]
+	fn a_prefix_pressed_twice_sends_itself_to_the_program() {
+		let tmux = crate::settings::Settings {
+			keymap: crate::settings::KeymapPreset::Tmux,
+			keymap_prefix: String::from("ctrl+a"),
+			..Default::default()
+		};
+		let own = crate::settings::Settings {
+			keybinds: [(String::from("ctrl+a>c"), crate::settings::Binding::One("new_tab".into()))]
+				.into(),
+			..Default::default()
+		};
+		for settings in [tmux, own] {
+			let map = Keymap::new(&settings, &[]).0;
+			let all = |_: &Action| true;
+			let ctrl_a = press(Key::Char('a'), true);
+			let (started, seq) = first(&map, &ctrl_a, all);
+			assert_eq!(started, Some(Resolved::Sequence(None)));
+			let (ran, after) = next(&map, &seq, 0.0, &ctrl_a, all).expect("under way");
+			assert_eq!(ran, Resolved::Sequence(Some(Action::Send(b"\x01".as_slice().into()))));
+			assert_eq!(after, Sequence::default(), "the next ⌃A starts over");
+		}
+	}
+
 	#[test]
 	fn pane_keys_repeat_without_the_prefix_for_a_moment() {
 		let map = tmux();
@@ -1051,16 +1077,14 @@ mod tests {
 		app.render();
 	}
 
-	/// On PC keyboards, and on a Mac with Ctrl and ⌘ swapped, kitty's paste
-	/// key pastes in a rendered Markdown block instead of showing its
-	/// source, Ctrl+E (⌘E as a view's chord) shows the source, and ⇧ with a
-	/// letter types the capital.
-	#[test]
-	fn ctrl_shift_v_pastes_in_rendered_markdown_and_ctrl_e_shows_the_source() {
+	/// A window on a PC keyboard (a Mac with Ctrl and ⌘ swapped reads keys
+	/// as one) with `path`, a Markdown file, open rendered and focused: the
+	/// window, the block and the keyboard.
+	fn pc_markdown(
+		dir: &std::path::Path,
+		path: &std::path::Path,
+	) -> (Tern, u64, stencil_termview::Keyboard) {
 		use crate::view::file::{self, FileRef, Open, Where};
-		let dir = tempfile::tempdir().expect("tmp");
-		let path = dir.path().join("notes.md");
-		std::fs::write(&path, "# Notes\n\nSome text.\n").expect("write");
 		let mut settings = crate::settings::Settings {
 			shell: String::from("/bin/sh"),
 			swap_ctrl_cmd: true,
@@ -1069,19 +1093,13 @@ mod tests {
 		settings.files.markdown_rendered = true;
 		let keyboard = settings.keyboard();
 		assert!(keyboard.is_pc());
-		let session = crate::session::Session::new(settings, dir.path().to_path_buf(), true);
+		let session = crate::session::Session::new(settings, dir.to_path_buf(), true);
 		let mut app = Tern::new(session);
 		app.session.set_wake(std::sync::Arc::new(|| {}));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		apply(&mut app);
-		let file = FileRef::local(dunce::canonicalize(&path).expect("the file"));
+		let file = FileRef::local(dunce::canonicalize(path).expect("the file"));
 		let block = file::open(&mut app, Open::new(file, Where::Default)).expect("a file block");
-		let mode = |app: &Tern| {
-			app.session
-				.pane(block)
-				.and_then(|p| p.file())
-				.map(|b| b.mode)
-		};
 		let start = std::time::Instant::now();
 		while file::load(&app, block) != Some(stencil_editor::Load::Ready)
 			|| app.stage.file(block).is_none()
@@ -1091,7 +1109,33 @@ mod tests {
 			app.poll();
 			app.render();
 		}
-		assert_eq!((file::focused(&app), mode(&app)), (Some(block), Some(Mode::Rendered)));
+		assert_eq!(
+			(file::focused(&app), file_mode(&app, block)),
+			(Some(block), Some(Mode::Rendered))
+		);
+		(app, block, keyboard)
+	}
+
+	/// Block `block`'s file view mode.
+	fn file_mode(app: &Tern, block: u64) -> Option<Mode> {
+		app.session
+			.pane(block)
+			.and_then(|p| p.file())
+			.map(|b| b.mode)
+	}
+
+	/// On PC keyboards, and on a Mac with Ctrl and ⌘ swapped, kitty's paste
+	/// key pastes in a rendered Markdown block instead of showing its
+	/// source, Ctrl+E (⌘E as a view's chord) shows the source, and ⇧ with a
+	/// letter types the capital.
+	#[test]
+	fn ctrl_shift_v_pastes_in_rendered_markdown_and_ctrl_e_shows_the_source() {
+		use crate::view::file;
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("notes.md");
+		std::fs::write(&path, "# Notes\n\nSome text.\n").expect("write");
+		let (mut app, block, keyboard) = pc_markdown(dir.path(), &path);
+		let mode = |app: &Tern| file_mode(app, block);
 		// The host reports the PC's Ctrl key as `meta`.
 		let ctrl = |mods: Modifiers| keyboard.physical(Modifiers { ctrl: true, ..mods });
 		let shift = mods(true, false, false, false);
@@ -1114,6 +1158,42 @@ mod tests {
 
 		type_key(&mut app, &letter('e', ctrl(NONE)));
 		assert_eq!(mode(&app), Some(Mode::Source));
+	}
+
+	/// On PC keyboards Ctrl+S saves a Markdown block, as in every PC editor
+	/// (Windows' and Linux's, and a Mac with Ctrl and ⌘ swapped), rendered
+	/// or in source.
+	#[test]
+	fn ctrl_s_saves_a_markdown_file_on_pc_keyboards() {
+		use crate::view::file;
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("notes.md");
+		std::fs::write(&path, "# Notes\n\nSome text.\n").expect("write");
+		let (mut app, block, keyboard) = pc_markdown(dir.path(), &path);
+		let ctrl_s = letter('s', keyboard.physical(Modifiers { ctrl: true, ..NONE }));
+		let on_disk = |want: char| std::fs::read_to_string(&path).expect("read").contains(want);
+		let saved = |app: &mut Tern, want: char| {
+			let start = std::time::Instant::now();
+			while !on_disk(want) {
+				assert!(start.elapsed().as_secs() < 20, "Ctrl+S never saved {want:?}");
+				std::thread::sleep(std::time::Duration::from_millis(10));
+				app.poll();
+				app.render();
+			}
+		};
+		for (letter_typed, toggle) in [('q', true), ('z', false)] {
+			let capital = letter_typed.to_ascii_uppercase();
+			type_key(&mut app, &letter(letter_typed, mods(true, false, false, false)));
+			assert!(file::text(&app, block).is_some_and(|t| t.contains(capital)));
+			assert!(!on_disk(capital), "nothing saves before Ctrl+S (auto-save is off)");
+			assert_eq!(resolve(&app, &ctrl_s), Some(Resolved::Run(Action::Run(Command::Save))));
+			type_key(&mut app, &ctrl_s);
+			saved(&mut app, capital);
+			if toggle {
+				type_key(&mut app, &letter('e', keyboard.physical(Modifiers { ctrl: true, ..NONE })));
+				assert_eq!(file_mode(&app, block), Some(Mode::Source));
+			}
+		}
 	}
 
 	/// The first node at or under `node` whose class list holds `class`.

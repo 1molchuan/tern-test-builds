@@ -16,7 +16,9 @@
 //! tmux). After a sequence moves focus or a divider, its last key alone
 //! does it again for half a second (tmux's `bind -r`). A chord either
 //! starts sequences or runs actions, never both. Sequences run Tern's
-//! actions, not the editor's chords.
+//! actions, not the editor's chords. A Ctrl chord that starts sequences,
+//! pressed twice, sends its control byte to the terminal's program
+//! (tmux's `send-prefix`: ⌃A ⌃A is ⌃A), unless that pair is bound itself.
 //!
 //! A modifier named alone is its key tapped: pressed and released with
 //! nothing else (`cmd>cmd`, ⌘ twice, asks Carly). Taps follow one another
@@ -53,7 +55,8 @@
 //! takes a PC chord of its own, after Windows Terminal, VS Code or kitty
 //! where they have one:
 //! Ctrl+, opens the preferences, Alt+Shift+arrows move a divider, F3 and
-//! Shift+F3 step through find matches, Ctrl+E switches a Markdown block
+//! Shift+F3 step through find matches, Ctrl+S saves a file block, Ctrl+E
+//! switches a Markdown block
 //! between rendered and source (Obsidian's; Ctrl+Shift+E is the Files pane,
 //! as VS Code's Explorer). Kitty's Ctrl+Shift+V pastes in an editor or text
 //! field too, never running anything else there. The editor's own chords
@@ -708,7 +711,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+f12", "open_file"),
 	("alt+cmd+n", "new_note"),
 	("cmd+z", "reopen_note"),
-	("cmd+s", "save"),
+	// Save keeps ⌘ on Ctrl as the editors' chords do: Ctrl+S, as in every
+	// PC editor (Ctrl+Shift+S pastes the selection in a terminal). Plain
+	// Ctrl+S reaches the program elsewhere (XOFF).
+	("apple:cmd+s", "save"),
+	("pc:ctrl+s", "save"),
 	("apple:shift+cmd+s", "toggle_tab_orientation"),
 	("pc:ctrl+shift+\\", "toggle_tab_orientation"),
 	// ⌘B is a new branch in a git block and bold in a Markdown view or a
@@ -855,7 +862,37 @@ impl Keymap {
 		let plugins = plugin_layer(keyboard, &map, plugin);
 		map.over(plugins, Under::Dropped);
 		map.over(user_layer(keyboard, &settings.keybinds, &mut errors), Under::Dropped);
+		map.send_prefixes();
 		(map, errors)
+	}
+
+	/// tmux's `send-prefix` for every key that starts sequences: pressed
+	/// twice it reaches the terminal's program as its control byte (⌃A
+	/// twice sends ⌃A), unless that pair is bound or unbound itself.
+	fn send_prefixes(&mut self) {
+		let keyboard = self.keyboard;
+		let mut prefixes: Vec<&Vec<Shortcut>> = self
+			.prefixes
+			.iter()
+			.filter(|keys| keys.len() == 1)
+			.collect();
+		// In a stable order: the bindings show in it.
+		prefixes.sort_by_key(|keys| keys[0].to_string());
+		let sends: Layer = prefixes
+			.into_iter()
+			.filter_map(|keys| {
+				let twice = vec![keys[0].clone(), keys[0].clone()];
+				if self.index.contains_key(&twice) {
+					return None;
+				}
+				let byte = control(&physical(keyboard, &keys[0]))?;
+				Some((twice, vec![Action::Send(Rc::from([byte].as_slice()))]))
+			})
+			.collect();
+		for (keys, actions) in sends {
+			self.index.insert(keys.clone(), self.binds.len());
+			self.binds.push((keys, actions));
+		}
 	}
 
 	/// [`Keymap::defaults`] for the modifiers `keyboard` reports; a bad
@@ -863,10 +900,6 @@ impl Keymap {
 	fn preset(keyboard: Keyboard, settings: &Settings, errors: &mut Vec<String>) -> Self {
 		let spelled = prefix_spelled(keyboard, settings, errors);
 		let prefix = keybind_chord(keyboard, spelled).expect("the prefix parses");
-		let send_prefix = spelled
-			.parse::<Shortcut>()
-			.ok()
-			.and_then(|chord| control(&chord));
 		let parse = |keys: &str| vec![keys.parse::<Shortcut>().expect("default shortcuts parse")];
 		let defaults = DEFAULTS.iter().filter_map(|&(keys, name)| {
 			let action = name.parse().expect("default actions parse");
@@ -910,13 +943,7 @@ impl Keymap {
 				let Some(keys) = default_keys(keyboard, keys, &prefix, Scope::Tern) else {
 					return Vec::new();
 				};
-				let Some(action) = (match name {
-					// tmux's `send-prefix`: the prefix's own control byte.
-					"send_prefix" => send_prefix.map(|b| Action::Send(Rc::from([b].as_slice()))),
-					name => Some(name.parse().expect("preset actions parse")),
-				}) else {
-					return Vec::new();
-				};
+				let action: Action = name.parse().expect("preset actions parse");
 				// A preset's copy or paste key also copies or pastes where
 				// text is edited (editors, text fields), after its own
 				// action, as Tern's defaults do: the editor's command
@@ -932,6 +959,7 @@ impl Keymap {
 			});
 			map.over(layer(rows), Under::EditorKept);
 		}
+		map.send_prefixes();
 		map
 	}
 
@@ -1033,6 +1061,37 @@ pub fn prefix(settings: &Settings) -> Shortcut {
 	let keyboard = settings.keyboard();
 	let spelled = prefix_spelled(keyboard, settings, &mut Vec::new());
 	keybind_chord(keyboard, spelled).expect("the prefix parses")
+}
+
+/// [`Settings::global_hotkey`] as the system sees its keys: `None` while
+/// unset, else its chord or why it names none. It is spelled as `keybinds`
+/// are (on PCs `ctrl` is the Ctrl key, `cmd` the Windows key), which is
+/// what Windows sees; a Mac with Ctrl and ⌘ swapped sees them swapped, as
+/// Tern's own keys do.
+pub fn global_hotkey(settings: &Settings) -> Option<Result<Shortcut, String>> {
+	let keyboard = settings.keyboard();
+	Some(global_hotkey_chord(settings)?.map(|chord| {
+		if matches!(keyboard, Keyboard::Swapped) {
+			chord
+		} else {
+			physical(keyboard, &chord)
+		}
+	}))
+}
+
+/// [`Settings::global_hotkey`] as its host reports the chord (what
+/// [`caps`] shows), or why it names none; `None` while unset.
+pub fn global_hotkey_chord(settings: &Settings) -> Option<Result<Shortcut, String>> {
+	let spelled = settings.global_hotkey.trim();
+	if spelled.is_empty() {
+		return None;
+	}
+	Some(match keybind_keys(settings.keyboard(), spelled).as_deref() {
+		Ok([chord]) if chord.tapped().is_none() => Ok(chord.clone()),
+		Ok([_]) => Err(format!("`{spelled}` is a modifier alone")),
+		Ok(_) => Err(format!("`{spelled}` is a sequence")),
+		Err(err) => Err(format!("`{spelled}`: {err}")),
+	})
 }
 
 /// The keyboard the keymap in effect is read on.
@@ -2176,6 +2235,14 @@ mod tests {
 		]);
 		let (apple, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &[]);
 		assert_eq!(apple.get(&keys("cmd+e")).first(), Some(&Action::Run(Command::ToggleSource)));
+		// Ctrl+S saves a file block, as the notebook's and SQLite's own
+		// Ctrl+S save theirs; Ctrl+Shift+S pastes the selection in a terminal.
+		let save = Action::Run(Command::Save);
+		assert_eq!(get("ctrl+s").first(), Some(&save));
+		let ctrl_s = keybind_keys(Keyboard::Windows, "ctrl+s").expect("ctrl+s");
+		assert_eq!(map.keys(&save).next(), Some(ctrl_s.as_slice()), "menus show Ctrl+S");
+		assert_eq!(get("ctrl+shift+s"), [Action::Run(Command::PasteSelection)]);
+		assert_eq!(apple.get(&keys("cmd+s")).first(), Some(&Action::Run(Command::Save)));
 		// Code views keep VS Code's line duplication and occurrence keys.
 		assert_eq!(get("alt+shift+up"), [
 			Action::Code(CodeChord::DuplicateLines(false)),
@@ -2348,6 +2415,40 @@ mod tests {
 		assert_eq!(pc.get(&keybind_keys(Keyboard::Windows, "ctrl+a>%").expect("parses")), [
 			Action::Run(Command::SplitRight)
 		]);
+	}
+
+	#[test]
+	fn a_ctrl_prefix_of_keybinds_pressed_twice_sends_itself() {
+		let send = |byte: u8| vec![Action::Send(Rc::from([byte].as_slice()))];
+		// Sequences of the user's own, without tmux's table.
+		let settings = user(&[("ctrl+a>c", one("new_tab")), ("ctrl+space>x", one("close_pane"))]);
+		for keyboard in [Keyboard::Apple, Keyboard::Windows, Keyboard::Linux] {
+			let (map, errors) = Keymap::on(keyboard, &settings, &[]);
+			assert!(errors.is_empty(), "{errors:?}");
+			let get = |spelled: &str| {
+				map.get(&keybind_keys(keyboard, spelled).expect(spelled))
+					.to_vec()
+			};
+			assert_eq!(get("ctrl+a>ctrl+a"), send(0x01), "{keyboard:?}");
+			assert_eq!(get("ctrl+space>ctrl+space"), send(0x00), "{keyboard:?}");
+			assert_eq!(get("ctrl+a>c"), [Action::Run(Command::NewTab)], "{keyboard:?}");
+		}
+		// A binding of the pair, or its unbinding, wins; a prefix without a
+		// control byte sends nothing.
+		let settings = user(&[
+			("ctrl+a>c", one("new_tab")),
+			("ctrl+a>ctrl+a", one("last_tab")),
+			("ctrl+b>c", one("new_tab")),
+			("ctrl+b>ctrl+b", Binding::Many(Vec::new())),
+			("alt+a>c", one("new_tab")),
+		]);
+		let map = Keymap::on(Keyboard::Apple, &settings, &[]).0;
+		assert_eq!(map.get(&keys("ctrl+a>ctrl+a")), [Action::LastTab]);
+		assert_eq!(map.get(&keys("ctrl+b>ctrl+b")), []);
+		assert_eq!(map.get(&keys("alt+a>alt+a")), []);
+		// The defaults the Keyboard page resets to send it too.
+		let tmux = preset(KeymapPreset::Tmux, "ctrl+a");
+		assert_eq!(Keymap::defaults(&tmux).get(&keys("ctrl+a>ctrl+a")), send(0x01));
 	}
 
 	#[test]

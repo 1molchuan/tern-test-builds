@@ -230,6 +230,10 @@ enum Request {
 	/// Bounce the Dock icon / flash the taskbar button (`true`: until the
 	/// app is activated).
 	Attention(bool),
+	/// Bring the app to the front ([`System::activate_app`]).
+	Activate,
+	/// Hide the app ([`System::hide_app`]).
+	Hide,
 	/// Write the clipboard.
 	Clipboard(ClipboardData),
 	/// Add a recent document.
@@ -602,6 +606,24 @@ impl System {
 		self.queue.push(Request::Attention(critical));
 	}
 
+	/// Brings the app to the front from wherever the user is, as a global
+	/// shortcut's quick-terminal toggle does: unhidden and active (macOS),
+	/// the window restored and in the foreground (Windows), raised as far as
+	/// the server lets (Linux).
+	pub fn activate_app(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "activate-app" }));
+		self.queue.push(Request::Activate);
+	}
+
+	/// Gives the front back to the app before this one: hidden (macOS ⌘H),
+	/// the window minimized (Windows, Linux).
+	pub fn hide_app(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "hide-app" }));
+		self.queue.push(Request::Hide);
+	}
+
 	/// Adds `path` to the system's recent documents (the Dock menu's and the
 	/// File menu's Open Recent, the taskbar jump list).
 	pub fn add_recent_document(&mut self, path: &Path) {
@@ -814,6 +836,14 @@ impl System {
 				Request::Attention(critical) => {
 					tracing::debug!(critical, "system request: attention");
 					host.request_attention(critical);
+				},
+				Request::Activate => {
+					tracing::debug!("system request: activate app");
+					host.activate_app();
+				},
+				Request::Hide => {
+					tracing::debug!("system request: hide app");
+					host.hide_app();
 				},
 				Request::Clipboard(data) => {
 					tracing::debug!("system request: clipboard write");

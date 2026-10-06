@@ -648,6 +648,33 @@ impl Host {
 		self.view.defer(Deferred::Quit);
 	}
 
+	/// Brings the app to the front from wherever the user is (a global
+	/// shortcut's quick-terminal toggle): unhides and activates it, its key
+	/// window coming forward, and this window when none is on screen.
+	///
+	/// macOS: `NSApp.unhide` + `activateIgnoringOtherApps`; a minimized or
+	/// hidden-away window is ordered front as the key window.
+	pub fn activate_app(&mut self) {
+		let app = NSApplication::sharedApplication(self.view.mtm());
+		app.unhide(None);
+		#[allow(deprecated, reason = "`activate` does not focus unbundled (cargo run) apps")]
+		app.activateIgnoringOtherApps(true);
+		if !app
+			.windows()
+			.iter()
+			.any(|w| w.isVisible() && !w.isMiniaturized())
+		{
+			self.window.deminiaturize(None);
+			self.window.makeKeyAndOrderFront(None);
+		}
+	}
+
+	/// Hides the app (every window), giving the front to the app before it
+	/// (macOS: `NSApp.hide`, ⌘H).
+	pub fn hide_app(&mut self) {
+		NSApplication::sharedApplication(self.view.mtm()).hide(None);
+	}
+
 	/// Closes this window after the current callback returns, without
 	/// asking its app ([`Event::CloseRequested`](crate::Event::CloseRequested)).
 	pub fn close(&mut self) {

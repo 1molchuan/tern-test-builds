@@ -23,6 +23,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: the composer bar shows the session's folder (`~/…/project`, full path on hover) when no pane header or status bar shows it already
 - Copy command button on omp command tool blocks: copies the whole command line
 - **Native command blocks in xonsh**: xonsh panes report their prompts, commands, exit statuses and working directory like zsh, bash, fish and PowerShell, with your own xonshrc still loaded
+- **Global hotkey**: set a key in Settings › Keyboard › Global hotkey (`global_hotkey`, such as ⌥Space) to bring Tern to the front from any app, and to hide it again when it is in front (macOS and Windows)
 
 ### Changed
 
@@ -56,6 +57,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - On Windows, the Shell setting recognizes a shell however its name is capitalized (`PowerShell.EXE`, `CMD.EXE`)
 - Typing right after a prompt no longer stalls with an imported powerlevel10k prompt: your own p10k segments run once per prompt, not again when the git status arrives
 - With zsh-autosuggestions, the rest of a suggestion stays dimmed and up to date after Tab completes part of it
+- Ctrl+S saves a file block on Windows and Linux (and on a Mac with Ctrl and ⌘ swapped), in Markdown's rendered and source views alike; menus show Ctrl+S
+- A Ctrl key that starts your own `keybinds` sequences (`ctrl+a>c`), pressed twice, sends itself to the program, as tmux's prefix does (⌃A ⌃A is ⌃A for the shell's line start), unless you bind that pair
+- Option as Alt's Auto choice also covers the ABC and U.S. International – PC layouts, which have the U.S. Option keys: ⌥N sends Alt+N instead of starting a tilde
+- ⌘Q (Quit Tern) asks first while a program is busy, as closing the last window does, per Settings › Sessions › Confirm before closing; your programs keep running in the background either way
 
 ## 0.5.1
 

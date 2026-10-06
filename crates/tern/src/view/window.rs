@@ -448,6 +448,7 @@ impl Doc for Tern {
 		}
 		if let Event::WindowFocus(focused) = event {
 			self.session.set_window_focused(*focused);
+			super::windows::focus(self, *focused);
 			if *focused {
 				// The focused pane is in sight again: its inbox entries go.
 				self.session.seen();
@@ -671,6 +672,11 @@ impl Doc for Tern {
 				super::carly::open(self);
 				return;
 			},
+			SystemEvent::GlobalShortcut(accelerator)
+				if super::windows::hotkey_pressed(self, *accelerator) =>
+			{
+				return;
+			},
 			// A registered link: as a link in the focused pane would open.
 			SystemEvent::OpenUrl(url) => {
 				let focus = self.session.focus_id().unwrap_or_default();
@@ -690,6 +696,7 @@ impl Doc for Tern {
 		let title = match call {
 			Call::OpenPath(_) => "Could not open the file",
 			Call::OpenUrl(_) => "Could not open the link",
+			Call::RegisterShortcut(_) => "Could not set the global hotkey",
 			_ => "The system refused",
 		};
 		stencil_kit::toast_level(

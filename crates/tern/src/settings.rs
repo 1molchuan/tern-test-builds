@@ -1300,6 +1300,11 @@ pub struct Settings {
 	pub swap_ctrl_cmd:           bool,
 	/// Which Option keys send Alt on macOS.
 	pub option_as_alt:           OptionKey,
+	/// A system-wide key that brings Tern to the front from any app, or
+	/// hides it when it is in front (`alt+space`), spelled like a
+	/// `keybinds` key; empty (the default) for none. macOS and Windows
+	/// (`view::windows`).
+	pub global_hotkey:           String,
 	/// macOS: Secure Keyboard Entry turns on while the focused pane waits
 	/// for a password (its program reads a line without echoing it), so
 	/// other apps can't read the keys typed into it. On by default.
@@ -1526,6 +1531,7 @@ impl Default for Settings {
 			auto_secure_input: true,
 			secure_keyboard_entry: false,
 			secure_input_indication: true,
+			global_hotkey: String::new(),
 		}
 	}
 }

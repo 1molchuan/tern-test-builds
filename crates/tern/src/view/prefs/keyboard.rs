@@ -91,6 +91,9 @@ pub fn build(app: &mut Tern) {
 		modifiers(app);
 		secure_input(app);
 	}
+	if cfg!(any(target_os = "macos", windows)) {
+		global_hotkey(app);
+	}
 	let sec = section(app, "Preset");
 	let presets: Vec<(KeymapPreset, &str)> =
 		KeymapPreset::ALL.iter().map(|&p| (p, p.label())).collect();
@@ -184,6 +187,60 @@ fn modifiers(app: &mut Tern) {
 		|s| s.swap_ctrl_cmd,
 		|s, v| s.swap_ctrl_cmd = v,
 	);
+}
+
+/// The global hotkey (macOS, Windows): one chord, recorded, that brings
+/// Tern to the front from any app or hides it (`super::super::windows`).
+fn global_hotkey(app: &mut Tern) {
+	let sec = section(app, "Global hotkey");
+	let chord = keymap::global_hotkey_chord(&app.session.settings).and_then(Result::ok);
+	let caps = chord
+		.map(|chord| keymap::caps(&[chord]))
+		.unwrap_or_default();
+	let chords: Vec<&[&str]> = if caps.is_empty() {
+		Vec::new()
+	} else {
+		vec![caps.as_slice()]
+	};
+	let edit = KeyEdit {
+		key:    (),
+		remove: Some(clear_hotkey),
+		add:    set_hotkey,
+		reset:  None,
+		then:   None,
+	};
+	keys(
+		app,
+		sec,
+		"Show and hide Tern",
+		"From any app: brings Tern to the front, or hides it when it is in front. · global_hotkey",
+		&chords,
+		edit,
+	);
+}
+
+/// The global hotkey row's recorder: makes the chord the hotkey.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "`KeyEdit::add`'s signature")]
+fn set_hotkey(app: &mut Tern, _: &(), presses: &[KeyPress]) -> Result<(), String> {
+	let chord = presses
+		.first()
+		.and_then(Shortcut::recorded)
+		.ok_or_else(String::new)?;
+	if chord.tapped().is_some() {
+		return Err(String::from("The hotkey needs a key, not a modifier alone"));
+	}
+	let m = chord.mods;
+	if !(m.ctrl || m.alt || m.meta) {
+		return Err(String::from("Hold ⌃, ⌥ or ⌘ (Ctrl, Alt or Win) with the key"));
+	}
+	app.session.settings.global_hotkey = keymap::spelled(std::slice::from_ref(&chord));
+	Ok(())
+}
+
+/// The global hotkey row's ×: no hotkey.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "`KeyEdit::remove`'s signature")]
+fn clear_hotkey(app: &mut Tern, _: &(), _: usize) {
+	app.session.settings.global_hotkey.clear();
 }
 
 /// Secure Keyboard Entry (macOS): when other apps are kept from reading

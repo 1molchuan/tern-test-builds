@@ -282,6 +282,12 @@ impl Host {
 		self.shared.request_quit();
 	}
 
+	/// No-op: a page cannot bring its tab to the front.
+	pub const fn activate_app(&mut self) {}
+
+	/// No-op: a page cannot hide its tab.
+	pub const fn hide_app(&mut self) {}
+
 	/// Embeds a web view loading `url` (nothing while empty) at `rect` (CSS
 	/// px) over the canvas; what it does arrives as
 	/// [`Event::WebView`](crate::Event::WebView) under the returned id.

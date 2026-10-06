@@ -13,7 +13,8 @@
 //! back ([`super::windows::close`]), so a locked session refuses it too;
 //! closing the last window quits the app, whose programs keep running in
 //! the daemon for the next launch, so the lock leaves it alone. The
-//! confirmation applies either way. SQLite blocks with
+//! confirmation applies either way, to quitting (⌘Q, Quit Tern) too
+//! ([`quit`]). SQLite blocks with
 //! unwritten changes (or in-memory data) ask Write / Discard / Cancel before
 //! any of these, the window and quitting included
 //! (`super::sqlite::guard_close`); notebooks with unsaved changes ask Save
@@ -126,6 +127,21 @@ pub fn window_requested(app: &mut Tern) -> bool {
 		return false;
 	}
 	super::ask::close(app, Target::Window, &running);
+	true
+}
+
+/// Quitting (⌘Q, Quit Tern in the menus and the palette) was asked, its
+/// unsaved databases and notebooks settled: whether a message box asks
+/// first, as closing the last window does ([`window_requested`]): per
+/// [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
+/// and the window's busy programs. Its answer quits
+/// ([`super::ask::quit_tern`]).
+pub fn quit(app: &mut Tern) -> bool {
+	let running = running(app, Target::Window);
+	if !asks(app.session.settings.confirm_close, running.len()) {
+		return false;
+	}
+	super::ask::quit_tern(app, &running);
 	true
 }
 

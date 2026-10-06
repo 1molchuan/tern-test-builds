@@ -354,6 +354,12 @@ impl Host {
 		shell::beep();
 	}
 
+	/// No-op: an iOS app is in front whenever it can take input.
+	pub const fn activate_app(&mut self) {}
+
+	/// No-op: an iOS app cannot send itself to the background.
+	pub const fn hide_app(&mut self) {}
+
 	/// Posts a notification (`UNUserNotificationCenter`), replacing one with
 	/// the same id; the first post asks for permission. Clicks arrive as
 	/// [`Event::NotificationClicked`](crate::Event::NotificationClicked).

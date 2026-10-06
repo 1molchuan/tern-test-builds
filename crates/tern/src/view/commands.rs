@@ -1295,6 +1295,11 @@ impl Command {
 		if self == Self::Quit && super::notebook::guard_quit(app) {
 			return;
 		}
+		// Busy programs ask as closing the last window does
+		// (`confirm_close`); the answer quits.
+		if self == Self::Quit && super::guard::quit(app) {
+			return;
+		}
 		let s = &mut app.session;
 		let font = s.settings.font_size;
 		match self {

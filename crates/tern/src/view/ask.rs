@@ -3,8 +3,8 @@
 //! A clipboard write under [`Settings::clipboard_write`] Ask, an OSC 8
 //! hyperlink under [`Settings::hyperlinks`] Ask, a paste [`crate::paste`]
 //! holds back, quitting processes from a task-manager block
-//! ([`super::procs`]), closing what [`super::guard`] asks about, and
-//! releasing a cloud machine or stopping a kick off ([`super::kickoff`]).
+//! ([`super::procs`]), closing or quitting what [`super::guard`] asks about,
+//! and releasing a cloud machine or stopping a kick off ([`super::kickoff`]).
 //! Answers come back through [`dialog`].
 //!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
@@ -64,6 +64,8 @@ enum Ask {
 	},
 	/// Closing `target`: button 0 closes it.
 	Close(guard::Target),
+	/// Quitting Tern: button 0 quits.
+	QuitTern,
 	/// Disconnecting from cloud host `host` releases machine `machine`:
 	/// button 0 releases it.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -248,6 +250,33 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 	app.asks.open.push((id, Ask::Close(target)));
 }
 
+/// Asks whether to quit Tern while the window's `running` programs (labels)
+/// are busy ([`guard::quit`]): Quit or Cancel. Programs on this machine
+/// keep running in its daemon, unless it runs them itself.
+pub fn quit_tern(app: &mut Tern, running: &[String]) {
+	let message = match running {
+		[] => String::from("Quit Tern?"),
+		[one] => format!("Quit Tern? “{one}” is running."),
+		many => format!("Quit Tern? {} programs are running.", many.len()),
+	};
+	let detail = if app.session.attached() {
+		"Programs keep running in the background; reopening Tern brings them back."
+	} else {
+		"Programs on this machine end at once, without saving anything."
+	};
+	let id = app.system.message_box(MessageBox {
+		kind: MessageKind::Warning,
+		title: Some(String::from("Quit Tern?")),
+		message,
+		detail: Some(detail.to_owned()),
+		buttons: vec![String::from("Quit"), String::from("Cancel")],
+		default: 0,
+		cancel: Some(1),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::QuitTern));
+}
+
 /// Asks whether to disconnect from cloud host `host`, which releases
 /// machine `machine` (called `name`): Release or Cancel.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -309,6 +338,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 			super::procs::signal(app, &targets, signal);
 		},
 		Ask::Close(target) if button == 0 => guard::perform(app, target),
+		Ask::QuitTern if button == 0 => app.quit = true,
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Ask::Release { host, machine } if button == 0 => {
 			super::kickoff::released(app, host, &machine);
@@ -330,5 +360,58 @@ fn preview(text: &str) -> String {
 		format!("{shown}…\n\n{count} characters")
 	} else {
 		shown
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{
+		session::{Running, Session},
+		settings::{ConfirmClose, Settings},
+		view::commands::Command,
+	};
+
+	/// A window under `policy` whose focused pane runs `sleep 300`.
+	fn sleeping(policy: ConfirmClose) -> Tern {
+		let settings =
+			Settings { shell: String::from("/bin/sh"), confirm_close: policy, ..Default::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let pane = app.session.focus_id().expect("a pane");
+		let pane = app.session.pane_mut(pane).expect("the pane");
+		pane.running =
+			Some(Running { line: String::from("sleep 300"), started: web_time::Instant::now() });
+		assert!(pane.runs_program());
+		app
+	}
+
+	/// ⌘Q (Quit Tern) asks as closing the last window does: with a command
+	/// running and Running programs (the default) or Always, never with
+	/// Never; Cancel keeps Tern open and the program running, Quit quits.
+	#[test]
+	fn quitting_asks_first_while_a_program_is_busy() {
+		for (button, quits) in [(1, false), (0, true)] {
+			let mut app = sleeping(ConfirmClose::RunningPrograms);
+			Command::Quit.run(&mut app);
+			assert!(!app.quit, "nothing quits before the answer");
+			let [(id, Ask::QuitTern)] = app.asks.open.as_slice() else {
+				panic!("one quit question is open");
+			};
+			let id = *id;
+			assert!(dialog(&mut app, id, &DialogResult::Message { button, checked: false }));
+			assert_eq!(app.quit, quits, "button {button}");
+			assert!(app.asks.open.is_empty());
+		}
+		let mut never = sleeping(ConfirmClose::Never);
+		Command::Quit.run(&mut never);
+		assert!(never.quit && never.asks.open.is_empty(), "Never quits at once");
+		// An idle shell quits at once unless the policy is Always.
+		for (policy, asks) in [(ConfirmClose::RunningPrograms, false), (ConfirmClose::Always, true)] {
+			let mut idle = sleeping(policy);
+			let pane = idle.session.focus_id().expect("a pane");
+			idle.session.pane_mut(pane).expect("the pane").running = None;
+			Command::Quit.run(&mut idle);
+			assert_eq!((idle.quit, idle.asks.open.len()), (!asks, usize::from(asks)), "{policy:?}");
+		}
 	}
 }

@@ -18,6 +18,17 @@
 //! first window carries the closed-beta gate and the updater. Each window's
 //! title is its session's name, so Mission Control and the Window menu tell
 //! them apart.
+//!
+//! The global hotkey ([`Settings::global_hotkey`], Settings › Keyboard ›
+//! Show and hide Tern) brings Tern to the front from any app, or hides it
+//! while one of its windows has focus, as a quick terminal's does (iTerm2's
+//! hotkey). The process registers it once,
+//! from its first open window ([`sync_hotkey`]); the window whose settings
+//! last named it decides which key it is, and the next window takes it
+//! over when the first closes. Where the system refuses it (another app
+//! holds the key; Linux, which has no global shortcuts) a toast says so.
+//!
+//! [`Settings::global_hotkey`]: crate::settings::Settings::global_hotkey
 
 use std::{
 	cell::RefCell,
@@ -26,7 +37,7 @@ use std::{
 
 use stencil_kit::ToastLevel;
 use stencil_platform::Host;
-use stencil_window::Wake;
+use stencil_window::{Accelerator, Wake};
 
 use super::Tern;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -51,6 +62,11 @@ struct Registry {
 	next:      u64,
 	/// A quit under way.
 	quitting:  Option<Quitting>,
+	/// The global hotkey the process registers (from the settings a window
+	/// last saw change), `None` while unset.
+	hotkey:    Option<Accelerator>,
+	/// The window with focus.
+	focused:   Option<u64>,
 }
 
 /// A quit under way: the window that asked runs its quit (and the
@@ -74,9 +90,13 @@ thread_local! {
 #[derive(Default)]
 pub struct Window {
 	/// ⌘N asked for a new window; [`sync`] opens it.
-	new:  bool,
+	new:    bool,
 	/// Its entry among the open windows, once it can be woken.
-	slot: Option<Slot>,
+	slot:   Option<Slot>,
+	/// The `global_hotkey` setting as this window last saw it.
+	seen:   Option<String>,
+	/// The global hotkey this window holds for the process.
+	hotkey: Option<Accelerator>,
 }
 
 /// A window's entry among the open windows, gone with the window.
@@ -89,10 +109,19 @@ impl Drop for Slot {
 		let wakes = REGISTRY
 			.try_with(|registry| {
 				let mut r = registry.borrow_mut();
+				let first = r.open.first().is_some_and(|(slot, _)| *slot == id);
 				r.open.retain(|(slot, _)| *slot != id);
 				r.open_keys.remove(&id);
+				if r.focused == Some(id) {
+					r.focused = None;
+				}
+				// The window after it takes the global hotkey over.
+				let takeover: Vec<Wake> = match (first, r.hotkey, r.open.first()) {
+					(true, Some(_), Some((_, wake))) => vec![wake.clone()],
+					_ => Vec::new(),
+				};
 				let Some(q) = &mut r.quitting else {
-					return Vec::new();
+					return takeover;
 				};
 				q.due.retain(|&slot| slot != id);
 				if q.asker == Some(id) {
@@ -136,6 +165,92 @@ pub fn attach(app: &mut Tern, wake: Wake) {
 		r.next
 	});
 	app.windows.slot = Some(Slot(id));
+}
+
+/// Keeps the process's global hotkey in step with window `app`'s
+/// `global_hotkey` setting: a change it sees names the key for the
+/// process (a toast says why a spelling names none) and wakes the first
+/// window, which registers it through its [`stencil_window::System`].
+fn sync_hotkey(app: &mut Tern) {
+	let spelled = app.session.settings.global_hotkey.clone();
+	if app.windows.seen.as_ref() != Some(&spelled) {
+		app.windows.seen = Some(spelled);
+		let parsed = super::keymap::global_hotkey(&app.session.settings).map(|chord| {
+			chord.and_then(|chord| {
+				chord
+					.to_string()
+					.parse::<Accelerator>()
+					.map_err(|e| e.to_string())
+			})
+		});
+		let wanted = match parsed {
+			None => None,
+			Some(Ok(accelerator)) => Some(accelerator),
+			Some(Err(why)) => {
+				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No global hotkey", &why);
+				None
+			},
+		};
+		let wakes: Vec<Wake> = REGISTRY.with_borrow_mut(|r| {
+			r.hotkey = wanted;
+			r.open.iter().map(|(_, wake)| wake.clone()).collect()
+		});
+		for wake in wakes {
+			wake();
+		}
+	}
+	let first = app.windows.slot.as_ref().is_none_or(|slot| {
+		REGISTRY.with_borrow(|r| r.open.first().is_some_and(|(open, _)| *open == slot.0))
+	});
+	let wanted = if first {
+		REGISTRY.with_borrow(|r| r.hotkey)
+	} else {
+		None
+	};
+	if app.windows.hotkey != wanted {
+		if let Some(held) = app.windows.hotkey.take() {
+			app.system.unregister_global_shortcut(held);
+		}
+		if let Some(key) = wanted {
+			app.system.register_global_shortcut(key);
+		}
+		app.windows.hotkey = wanted;
+	}
+}
+
+/// Window `app` gained or lost focus (the global hotkey hides Tern while
+/// one of its windows has it).
+pub fn focus(app: &mut Tern, focused: bool) {
+	let Some(id) = app.windows.slot.as_ref().map(|slot| slot.0) else {
+		return;
+	};
+	REGISTRY.with_borrow_mut(|r| {
+		if focused {
+			r.focused = Some(id);
+		} else if r.focused == Some(id) {
+			r.focused = None;
+		}
+	});
+}
+
+/// Global shortcut `accelerator` was pressed: the hotkey window `app`
+/// holds hides Tern while one of its windows has focus, else brings it to
+/// the front. False for a shortcut it does not hold.
+pub fn hotkey_pressed(app: &mut Tern, accelerator: Accelerator) -> bool {
+	if app.windows.hotkey != Some(accelerator) {
+		return false;
+	}
+	let front = match app.windows.slot {
+		Some(_) => REGISTRY.with_borrow(|r| r.focused.is_some()),
+		None => app.session.window_focused,
+	};
+	if front {
+		app.system.hide_app();
+	} else {
+		app.system.activate_app();
+	}
+	app.render();
+	true
 }
 
 /// Whether a persistent owner window is currently attached.
@@ -277,6 +392,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	}
 	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 	let _ = host;
+	sync_hotkey(app);
 	let session = &app.session;
 	let titled = app
 		.plugins
@@ -390,6 +506,31 @@ pub fn quitting(app: &Tern, asked: bool) -> Quit {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// The `global_hotkey` setting registers its key from the window (alone
+	/// in its process), unregisters it when cleared, and a press of it is
+	/// the window's; a bad spelling registers nothing.
+	#[test]
+	fn the_global_hotkey_follows_the_setting() {
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			global_hotkey: String::from("alt+space"),
+			..Default::default()
+		};
+		let mut app = Tern::new(crate::session::Session::new(settings, std::env::temp_dir(), true));
+		sync_hotkey(&mut app);
+		let alt_space: Accelerator = "Alt+Space".parse().expect("accelerator");
+		assert_eq!(app.windows.hotkey, Some(alt_space));
+		assert!(hotkey_pressed(&mut app, alt_space));
+		assert!(!hotkey_pressed(&mut app, "Alt+K".parse().expect("accelerator")));
+		app.session.settings.global_hotkey.clear();
+		sync_hotkey(&mut app);
+		assert_eq!(app.windows.hotkey, None);
+		assert!(!hotkey_pressed(&mut app, alt_space));
+		app.session.settings.global_hotkey = String::from("alt");
+		sync_hotkey(&mut app);
+		assert_eq!(app.windows.hotkey, None, "a modifier alone is no hotkey");
+	}
 
 	#[test]
 	fn a_new_window_takes_the_lowest_key_no_window_took() {

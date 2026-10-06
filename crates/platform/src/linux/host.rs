@@ -199,6 +199,17 @@ impl Host {
 		self.win.minimize();
 	}
 
+	/// Brings the window to the front and asks for focus, as far as the
+	/// server lets clients (Wayland compositors may only mark it urgent).
+	pub fn activate_app(&mut self) {
+		self.window().show(true);
+	}
+
+	/// Gives the front back: minimizes the window (the server may ignore it).
+	pub fn hide_app(&mut self) {
+		self.win.minimize();
+	}
+
 	/// Maximizes or restores the window (not in full screen).
 	pub fn toggle_maximized(&mut self) {
 		self.win.toggle_maximized();

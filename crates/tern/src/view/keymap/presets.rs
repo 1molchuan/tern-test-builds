@@ -264,9 +264,10 @@ const CMUX: &[(&str, &str)] = &[
 ];
 
 /// tmux 3.7's prefix table. Its windows are Tern's tabs, numbered from 0
-/// as tmux's `base-index` is; its sessions Tern's.
+/// as tmux's `base-index` is; its sessions Tern's. The prefix pressed twice
+/// sends itself, as every key that starts sequences does (`send-prefix`,
+/// `Keymap::send_prefixes`).
 const TMUX: &[(&str, &str)] = &[
-	("prefix>prefix", "send_prefix"),
 	("prefix>c", "new_tab"),
 	("prefix>%", "split_right"),
 	("prefix>\"", "split_down"),
