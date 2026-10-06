@@ -1315,6 +1315,31 @@ mod tests {
 		assert!(runs.iter().all(|r| r.pen.attrs.contains(Attrs::DIM)));
 	}
 
+	/// Only the shapes draw a bar's caps and dividers: no cell (no glyph, no
+	/// cell background) is in their columns, and every cell with a block's
+	/// background is in that block's text columns.
+	#[test]
+	fn caps_and_dividers_hold_no_cells() {
+		let bar = shaped(SHAPED);
+		let (runs, plates) = shaped_runs(&bar, 40, false);
+		for strip in &plates.strips {
+			let ends = strip.col..strip.col + strip.cols;
+			for col in ends.filter(|&c| !strip.covers(c)) {
+				assert!(
+					!runs.iter().any(|r| (r.col..r.col + r.cols).contains(&col)),
+					"a cell in edge column {col}: {runs:?}"
+				);
+			}
+		}
+		for run in runs.iter().filter(|r| r.pen.bg != Color::Default) {
+			let shown = plates
+				.strips
+				.iter()
+				.any(|s| (run.col..run.col + run.cols).all(|c| s.covers(c)));
+			assert!(shown, "a block background off its text: {run:?}");
+		}
+	}
+
 	#[test]
 	fn a_narrow_row_drops_right_blocks_then_cuts_the_left_before_its_end_cap() {
 		let bar = shaped(SHAPED);

@@ -476,8 +476,9 @@ pub enum Prim {
 		/// Its color.
 		color: Rgba,
 	},
-	/// A filled edge: `polygon` (in column units) over a column's box,
-	/// reaching [`OVERLAP`] past the side it shares with its block.
+	/// An edge over a column's box: a filled one reaches [`OVERLAP`] past
+	/// the side it shares with its block ([`rasterize_edge`]), a divider
+	/// line is drawn as the powerline thin separators are.
 	Mask {
 		/// Names the mask in the shared mask cache.
 		key:     u64,
@@ -485,21 +486,12 @@ pub enum Prim {
 		rect:    gfx::Rect,
 		/// Its size in device pixels.
 		size:    [u32; 2],
-		/// The polygon, in the column's units.
-		polygon: &'static [[f32; 2]],
-		/// The side the overlap is on.
+		/// The edge, in the column's units.
+		outline: Outline,
+		/// The side a filled edge's overlap is on.
 		side:    Side,
 		/// Its color.
 		color:   Rgba,
-	},
-	/// A thin divider: a polyline with round joins and caps.
-	Line {
-		/// Its points.
-		points: Vec<[f32; 2]>,
-		/// Its width.
-		width:  f32,
-		/// Its color.
-		color:  Rgba,
 	},
 }
 
@@ -534,19 +526,13 @@ impl Side {
 /// overlap instead of meeting on a shared edge (two anti-aliased edges on
 /// one line let the background through).
 pub const OVERLAP: u32 = 1;
-/// How far a divider line stays off the bar's top and bottom, per row
-/// height.
-const INSET: f32 = 0.22;
-/// How far a divider line stays off its column's sides, per cell width.
-const SIDE: f32 = 0.25;
-
 /// What `strip` paints in `shape` on the row `at`, in order: backgrounds,
 /// then edges. Every flat edge is on device pixels; a block's background
 /// runs on under the next block's (painted over it) so neighbours never
 /// meet on a shared edge, and a filled edge overlaps its block by
-/// [`OVERLAP`]. Divider lines are a device pixel or two wide, inset from
-/// the bar's top and bottom, their ends on pixel centers, `mix` of the way
-/// off their background ([`rule`]); each color goes through `color`.
+/// [`OVERLAP`]. Divider lines are a light box-drawing stroke, the bar's
+/// height, `mix` of the way off their background ([`rule`]); each color goes
+/// through `color`.
 pub fn prims(
 	shape: PromptShape,
 	strip: &Strip,
@@ -600,43 +586,20 @@ pub fn prims(
 				rect.w += reach;
 				size[0] += OVERLAP;
 				let key = KEY ^ edge.id(strip.mirrored);
-				out.push(Prim::Mask { key, rect, size, polygon, side, color: color(bg) });
+				let outline = Outline::Fill(polygon);
+				out.push(Prim::Mask { key, rect, size, outline, side, color: color(bg) });
 			},
 			Piece::Line { col, edge, bg } => {
 				let (_, line) = edge.outline(strip.mirrored);
 				let c = strip.column(col);
-				let (cx0, cx1) = (edge_x(c), edge_x(c + 1));
-				// About a device pixel per 30 of the row's height.
-				let px = ((y1 - y0) * scale / 30.0).round().max(1.0);
-				let width = px / scale;
-				// A line an odd number of pixels wide is crisp centered on a
-				// pixel's center, an even one on a pixel's edge.
-				let odd = px % 2.0 == 1.0;
-				let on = |v: f32| {
-					if odd {
-						((v * scale).floor() + 0.5) / scale
-					} else {
-						snap(v)
-					}
+				let column = gfx::Rect::new(edge_x(c), y0, edge_x(c + 1) - edge_x(c), y1 - y0);
+				let Some((rect, size)) = device_box(column, scale) else {
+					continue;
 				};
-				let inset = (cx1 - cx0) * SIDE;
-				let (lx0, lx1) = (on(cx0 + inset), on(cx1 - inset));
-				let pad = (y1 - y0) * INSET;
-				let (ly0, ly1) = (on(y0 + pad), on(y1 - pad));
-				let points = line
-					.iter()
-					.map(|&[px, py]| {
-						let y = if py <= 0.0 {
-							ly0
-						} else if py >= 1.0 {
-							ly1
-						} else {
-							on(py.mul_add(ly1 - ly0, ly0))
-						};
-						[px.mul_add(lx1 - lx0, lx0), y]
-					})
-					.collect();
-				out.push(Prim::Line { points, width, color: rule(color(bg), mix) });
+				// Line keys after the fills'.
+				let key = KEY ^ (edge.id(strip.mirrored) + 16);
+				let (outline, color) = (Outline::Line(line), rule(color(bg), mix));
+				out.push(Prim::Mask { key, rect, size, outline, side: Side::Left, color });
 			},
 		}
 	}
@@ -655,24 +618,27 @@ pub fn draw(
 	for prim in prims(shape, strip, at, mix, color) {
 		match prim {
 			Prim::Rect { rect, radii, color } => cx.scene.fill(rect, radii, &gfx::Paint::Solid(color)),
-			Prim::Mask { key, rect, size, polygon, side, color } => {
-				let draw = |pix: &mut PixmapMut<'_>| rasterize_edge(polygon, side, pix);
+			Prim::Mask { key, rect, size, outline, side, color } => {
+				let draw = |pix: &mut PixmapMut<'_>| rasterize_edge(outline, side, pix);
 				if let Some(mask) = cx.vector_mask(key, size, &draw) {
 					cx.scene.mask(rect, mask, &gfx::Paint::Solid(color));
 				}
-			},
-			Prim::Line { points, width, color } => {
-				cx.scene
-					.stroke(&points, width, &gfx::Paint::Solid(color), None, true);
 			},
 		}
 	}
 }
 
-/// Draws filled edge `polygon` (in column units) over `pix`: the column is
-/// all but its first [`OVERLAP`] pixels (`side` left) or its last, which
-/// carry the polygon's edge on that side on into the block beside it.
-pub fn rasterize_edge(polygon: &[[f32; 2]], side: Side, pix: &mut PixmapMut<'_>) {
+/// Draws edge `outline` (in column units) over `pix`. A line is one light
+/// box-drawing stroke inside the column across and past its top and bottom
+/// along, cut square by them ([`rasterize_line`]). A filled polygon's column
+/// is all but `pix`'s first [`OVERLAP`] pixels (`side` left) or its last,
+/// which carry the polygon's edge on that side on into the block beside it.
+pub fn rasterize_edge(outline: Outline, side: Side, pix: &mut PixmapMut<'_>) {
+	let polygon = match outline {
+		Outline::Fill(polygon) => polygon,
+		Outline::Line(points) => return rasterize_line(points, pix),
+		Outline::Half { .. } => return rasterize(outline, pix),
+	};
 	#[expect(clippy::cast_precision_loss, reason = "a cell's size in device pixels")]
 	let (w, h, o) = (pix.width() as f32, pix.height() as f32, OVERLAP as f32);
 	let cw = w - o;
@@ -710,6 +676,39 @@ pub fn rasterize_edge(polygon: &[[f32; 2]], side: Side, pix: &mut PixmapMut<'_>)
 		return;
 	};
 	pix.fill_path(&path, &Paint::default(), FillRule::Winding, Transform::identity(), None);
+}
+
+/// Draws divider line `points` (in column units) over `pix`, the column: a
+/// stroke an eighth of the column wide (whole pixels, at least one), its
+/// sides within the column, its ends run past the top and bottom so the
+/// pixmap's edges cut them square.
+fn rasterize_line(points: &[[f32; 2]], pix: &mut PixmapMut<'_>) {
+	#[expect(clippy::cast_precision_loss, reason = "a cell's size in device pixels")]
+	let (w, h) = (pix.width() as f32, pix.height() as f32);
+	let t = (w / 8.0).round().max(1.0);
+	let (left, span) = (t * 0.5, w - t);
+	let reach = t * h / w.max(1.0);
+	let mut pb = PathBuilder::new();
+	for (i, &[x, y]) in points.iter().enumerate() {
+		let y = if y <= 0.0 {
+			-reach
+		} else if y >= 1.0 {
+			h + reach
+		} else {
+			y * h
+		};
+		let x = x.mul_add(span, left);
+		if i == 0 {
+			pb.move_to(x, y);
+		} else {
+			pb.line_to(x, y);
+		}
+	}
+	let Some(path) = pb.finish() else {
+		return;
+	};
+	let stroke = Stroke { width: t, line_join: tiny_skia::LineJoin::Round, ..Stroke::default() };
+	pix.stroke_path(&path, &Paint::default(), &stroke, Transform::identity(), None);
 }
 
 #[cfg(test)]
@@ -955,9 +954,9 @@ mod tests {
 					let path = pb.finish().unwrap();
 					pix.fill_path(&path, &paint(*color), FillRule::Winding, Transform::identity(), None);
 				},
-				Prim::Mask { rect, size, polygon, side, color, .. } => {
+				Prim::Mask { rect, size, outline, side, color, .. } => {
 					let mut mask = Pixmap::new(size[0], size[1]).unwrap();
-					rasterize_edge(polygon, *side, &mut mask.as_mut());
+					rasterize_edge(*outline, *side, &mut mask.as_mut());
 					let mut tinted = Pixmap::new(size[0], size[1]).unwrap();
 					tinted
 						.fill(tiny_skia::Color::from_rgba(color.r(), color.g(), color.b(), 1.0).unwrap());
@@ -976,25 +975,6 @@ mod tests {
 						Transform::from_translate(x, y),
 						None,
 					);
-				},
-				Prim::Line { points, width, color } => {
-					let mut pb = PathBuilder::new();
-					for (i, &[x, y]) in points.iter().enumerate() {
-						let (x, y) = at(x, y);
-						if i == 0 {
-							pb.move_to(x, y);
-						} else {
-							pb.line_to(x, y);
-						}
-					}
-					let stroke = Stroke {
-						width: width * scale,
-						line_cap: tiny_skia::LineCap::Round,
-						line_join: tiny_skia::LineJoin::Round,
-						..Stroke::default()
-					};
-					let path = pb.finish().unwrap();
-					pix.stroke_path(&path, &paint(*color), &stroke, Transform::identity(), None);
 				},
 			}
 		}
@@ -1064,40 +1044,12 @@ mod tests {
 		}
 	}
 
-	/// Divider lines are thin, crisp and stay off the bar's edges: a pixel
-	/// or two wide, inset from its top and bottom, ending on pixel centers.
-	#[test]
-	fn divider_lines_are_thin_and_inset() {
-		let s = strip(&[(3, A, false), (3, A, false)], false);
-		for (h, scale, px) in [(24.0, 1.0, 1.0), (24.0, 2.0, 2.0), (17.0, 2.0, 1.0)] {
-			let at = Cells { x: 0.0, top: 0.0, w: 8.4, h, scale };
-			let prims = prims(PromptShape::Rounded, &s, at, 0.3, &|_| Rgba::new(0.2, 0.2, 0.2, 1.0));
-			let Some(Prim::Line { points, width, .. }) =
-				prims.iter().find(|p| matches!(p, Prim::Line { .. }))
-			else {
-				panic!("no divider line");
-			};
-			assert_eq!(*width * scale, px, "{h} @{scale}");
-			let ys: Vec<f32> = points.iter().map(|p| p[1]).collect();
-			let (top, bottom) = (ys[0], ys[2]);
-			assert!(top >= h * 0.2 && bottom <= h * 0.8, "inset: {ys:?} of {h}");
-			// A chevron: out to its point and back, within its column.
-			assert!(points[1][0] > points[0][0] && points[2][0] == points[0][0], "{points:?}");
-			assert!(points[0][0] >= 4.0 * 8.4 && points[1][0] <= 5.0 * 8.4, "{points:?}");
-			if px == 1.0 {
-				for v in [points[0][0], top, bottom] {
-					assert_eq!((v * scale).fract(), 0.5, "{v} on a pixel center");
-				}
-			}
-		}
-	}
-
 	/// A filled edge's mask carries its full side on into the block it
 	/// belongs to, so the two overlap.
 	#[test]
 	fn a_filled_edge_overlaps_its_block() {
 		let mut pix = Pixmap::new(9 + OVERLAP, 24).unwrap();
-		rasterize_edge(RIGHT, Side::Left, &mut pix.as_mut());
+		rasterize_edge(Outline::Fill(RIGHT), Side::Left, &mut pix.as_mut());
 		let alpha = |x: u32, y: u32| pix.pixel(x, y).unwrap().alpha();
 		for y in 2..22 {
 			assert_eq!(alpha(0, y), 255, "the overlap at row {y}");
@@ -1105,7 +1057,7 @@ mod tests {
 		}
 		assert!(alpha(9, 12) > 0 && alpha(9, 0) == 0, "the point");
 		let mut pix = Pixmap::new(9 + OVERLAP, 24).unwrap();
-		rasterize_edge(LEFT, Side::Right, &mut pix.as_mut());
+		rasterize_edge(Outline::Fill(LEFT), Side::Right, &mut pix.as_mut());
 		assert!((2..22).all(|y| pix.pixel(9, y).unwrap().alpha() == 255), "mirrored overlap");
 		assert_eq!(Side::of(LOWER_RIGHT), Side::Right);
 		assert_eq!(Side::of(UPPER_LEFT), Side::Left);
