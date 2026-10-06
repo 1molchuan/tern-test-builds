@@ -71,3 +71,7 @@ apps/pws/pws
 apps/auth/auth
 
 vendor/kanal/target/
+
+company/brand/ad/
+
+apps/live/live

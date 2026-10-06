@@ -256,7 +256,8 @@ pub fn main() -> ExitCode {
 	let _span = tracing::debug_span!("script_command", kind = %name).entered();
 	let outcome = Args::parse(raw).map_err(Fail::Usage).and_then(|args| {
 		if args.has("--help") || args.words.iter().any(|w| w == "-h") {
-			return Ok(out(&usage(&name)));
+			out(&usage(&name));
+			return Ok(ExitCode::SUCCESS);
 		}
 		run(&name, &args)
 	});
@@ -420,24 +421,27 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&[])?;
 			let tree = Script::connect(&args.window())?.tree();
 			if json {
-				print_json(&tree)
+				print_json(&tree)?;
 			} else {
-				Ok(out(&tree_text(&tree, false)))
+				out(&tree_text(&tree, false));
 			}
+			Ok(ExitCode::SUCCESS)
 		},
 		("inspect", []) => {
 			args.allow(&[])?;
 			let inspection = Script::connect(&args.window())?.inspect();
 			if json {
-				print_json(&inspection)
+				print_json(&inspection)?;
 			} else {
-				Ok(out(&inspection_text(&inspection)))
+				out(&inspection_text(&inspection));
 			}
+			Ok(ExitCode::SUCCESS)
 		},
 		("new", ["session", session]) => {
 			args.allow(&LAUNCH)?;
 			let created = Script::connect(&args.window())?.new_session(session, &args.launch(true))?;
-			print_created(created, json)
+			print_created(created, json)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("new", ["tab", rest @ ..]) if rest.len() <= 1 => {
 			args.allow(&LAUNCH)?;
@@ -447,7 +451,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				_ => script.shown_session()?,
 			};
 			let created = script.new_tab(session, &args.launch(true))?;
-			print_created(created, json)
+			print_created(created, json)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("split", [block, dir]) => {
 			args.allow(&LAUNCH)?;
@@ -459,7 +464,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let mut script = Script::connect(&args.window())?;
 			let block = script.resolve(block)?;
 			let created = script.split(block, axis, &args.launch(false))?;
-			print_created(created, json)
+			print_created(created, json)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("run", [block, ..]) => {
 			args.allow(&[])?;
@@ -470,7 +476,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let script = Script::connect(&args.window())?;
 			let block = script.resolve(block)?;
 			script.run(block, &command)?;
-			done(json, "block", block)
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("move", [block, to @ ..]) => {
 			args.allow(&[])?;
@@ -499,7 +506,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				_ => return Err(Fail::Usage(String::from("move takes where the block goes"))),
 			};
 			script.move_block(pane, to)?;
-			done(json, "block", pane)
+			done(json, "block", pane)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("pip", [block]) => {
 			args.allow(&["--over", "--corner"])?;
@@ -517,7 +525,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				.map(|over| script.resolve_near(over, Some(pane)))
 				.transpose()?;
 			script.pip(pane, over, corner)?;
-			done(json, "block", pane)
+			done(json, "block", pane)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("dock", [block, side @ ..]) if side.len() <= 1 => {
 			args.allow(&[])?;
@@ -537,53 +546,61 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let mut script = Script::connect(&args.window())?;
 			let pane = script.resolve(block)?;
 			script.dock(pane, dir)?;
-			done(json, "block", pane)
+			done(json, "block", pane)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("rename", ["session", session, name]) => {
 			args.allow(&[])?;
 			let mut script = Script::connect(&args.window())?;
 			let session = script.session(session)?;
 			script.rename_session(session, name)?;
-			done(json, "session", session)
+			done(json, "session", session)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("rename", ["tab", block, name]) => {
 			args.allow(&[])?;
 			let mut script = Script::connect(&args.window())?;
 			let block = script.resolve(block)?;
 			script.rename_tab(block, Some(*name))?;
-			done(json, "block", block)
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("rename", [target, name]) => {
 			args.allow(&[])?;
 			let mut script = Script::connect(&args.window())?;
 			if let Ok(session) = script.session(target) {
 				script.rename_session(session, name)?;
-				return done(json, "session", session);
+				done(json, "session", session)?;
+				return Ok(ExitCode::SUCCESS);
 			}
 			let block = script.resolve(target)?;
 			script.rename_tab(block, Some(*name))?;
-			done(json, "block", block)
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("focus", [block]) => {
 			args.allow(&[])?;
 			let mut script = Script::connect(&args.window())?;
 			let block = script.resolve(block)?;
 			script.focus(block)?;
-			done(json, "block", block)
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("close", [block]) => {
 			args.allow(&[])?;
 			let mut script = Script::connect(&args.window())?;
 			let block = script.resolve(block)?;
 			script.close(block)?;
-			done(json, "block", block)
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("kill", ["session", session]) => {
 			args.allow(&[])?;
 			let mut script = Script::connect(&args.window())?;
 			let session = script.session(session)?;
 			script.kill_session(session)?;
-			done(json, "session", session)
+			done(json, "session", session)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("wait", [block]) => {
 			args.allow(&["--until", "--timeout"])?;
@@ -620,14 +637,16 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let script = Script::connect(&args.window())?;
 			let block = script.resolve(block)?;
 			script.keep_open(block, on)?;
-			done(json, "block", block)
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("send", [block, "keys", combos @ ..]) if !combos.is_empty() => {
 			args.allow(&[])?;
 			let script = Script::connect(&args.window())?;
 			let block = script.resolve(block)?;
 			script.send_keys(block, combos)?;
-			done(json, "block", block)
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("send", [block, how @ ("text" | "paste"), ..]) => {
 			args.allow(&[])?;
@@ -639,7 +658,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			} else {
 				script.paste(block, &text)?;
 			}
-			done(json, "block", block)
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("send", [block, "mouse", action, col, row]) => {
 			args.allow(&["--button", "--mods"])?;
@@ -647,7 +667,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let script = Script::connect(&args.window())?;
 			let block = script.resolve(block)?;
 			script.mouse(block, action, button, cell, mods)?;
-			done(json, "block", block)
+			done(json, "block", block)?;
+			Ok(ExitCode::SUCCESS)
 		},
 		("open", _) => {
 			args.allow(&["--wait", "--split", "--tab", "--preview"])?;
@@ -750,10 +771,11 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				surfaces:   args.has("--surfaces"),
 			})?;
 			if json {
-				print_json(&serde_json::json!({ "block": block, "text": text }))
+				print_json(&serde_json::json!({ "block": block, "text": text }))?;
 			} else {
-				Ok(out(&text))
+				out(&text);
 			}
+			Ok(ExitCode::SUCCESS)
 		},
 		("process", [block]) => {
 			args.allow(&[])?;
@@ -761,10 +783,11 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let block = script.resolve(block)?;
 			let process = script.process(block)?;
 			if json {
-				print_json(&process)
+				print_json(&process)?;
 			} else {
-				Ok(out(&process_text(&process)))
+				out(&process_text(&process));
 			}
+			Ok(ExitCode::SUCCESS)
 		},
 		("events", []) => {
 			args.allow(&["--filter"])?;
@@ -798,10 +821,11 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&[])?;
 			let catalog = plugin::catalog(&args.window());
 			if json {
-				print_json(&catalog)
+				print_json(&catalog)?;
 			} else {
-				Ok(out(&plugin::text(&catalog)))
+				out(&plugin::text(&catalog));
 			}
+			Ok(ExitCode::SUCCESS)
 		},
 		("plugin", ["reload"]) => {
 			args.allow(&[])?;
@@ -821,10 +845,11 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&[])?;
 			let dir = plugin::plugins_dir()?;
 			if json {
-				print_json(&serde_json::json!({ "dir": dir }))
+				print_json(&serde_json::json!({ "dir": dir }))?;
 			} else {
-				Ok(out(&dir.display().to_string()))
+				out(&dir.display().to_string());
 			}
+			Ok(ExitCode::SUCCESS)
 		},
 		("plugin", ["install", source]) => {
 			args.allow(&["--force"])?;
@@ -834,7 +859,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			} else {
 				out(&format!("installed {} {} → {}", added.id, added.version, added.dir.display()));
 			}
-			Ok(reloaded(&args.window(), json))
+			reloaded(&args.window(), json);
+			Ok(ExitCode::SUCCESS)
 		},
 		("plugin", ["remove", id]) => {
 			args.allow(&[])?;
@@ -844,7 +870,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			} else {
 				out(&format!("removed {id} ({})", dir.display()));
 			}
-			Ok(reloaded(&args.window(), json))
+			reloaded(&args.window(), json);
+			Ok(ExitCode::SUCCESS)
 		},
 		("plugin", ["link", dir]) => {
 			args.allow(&[])?;
@@ -854,7 +881,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			} else {
 				out(&format!("linked {} {} → {}", added.id, added.version, added.dir.display()));
 			}
-			Ok(reloaded(&args.window(), json))
+			reloaded(&args.window(), json);
+			Ok(ExitCode::SUCCESS)
 		},
 		("plugin", ["unlink", id]) => {
 			args.allow(&[])?;
@@ -864,16 +892,18 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			} else {
 				out(&format!("unlinked {id} ({})", file.display()));
 			}
-			Ok(reloaded(&args.window(), json))
+			reloaded(&args.window(), json);
+			Ok(ExitCode::SUCCESS)
 		},
 		("plugin", ["types", dir]) => {
 			args.allow(&[])?;
 			let file = plugin::types(dir)?;
 			if json {
-				print_json(&serde_json::json!({ "file": file }))
+				print_json(&serde_json::json!({ "file": file }))?;
 			} else {
-				Ok(out(&format!("wrote {}", file.display())))
+				out(&format!("wrote {}", file.display()));
 			}
+			Ok(ExitCode::SUCCESS)
 		},
 		_ => Err(Fail::Usage(if handles(name) {
 			format!("{name} takes other arguments")
@@ -885,15 +915,14 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 
 /// After a change to the plugins directory: reloads the daemon serving
 /// `window` and says what came of it (to standard error under `--json`).
-fn reloaded(window: &str, json: bool) -> ExitCode {
+fn reloaded(window: &str, json: bool) {
 	let note = plugin::apply(window);
 	if json {
 		if !note.is_empty() {
 			eprintln!("{note}");
 		}
-		ExitCode::SUCCESS
 	} else {
-		out(&note)
+		out(&note);
 	}
 }
 
@@ -930,7 +959,7 @@ fn mouse(args: &Args, action: &str, (col, row): (&str, &str)) -> Result<MouseArg
 }
 
 /// Writes `text` to standard output (a reader that went away is fine).
-fn out(text: &str) -> ExitCode {
+fn out(text: &str) {
 	let mut stdout = io::stdout().lock();
 	let newline = if text.is_empty() || text.ends_with('\n') {
 		""
@@ -938,31 +967,32 @@ fn out(text: &str) -> ExitCode {
 		"\n"
 	};
 	let _ = write!(stdout, "{text}{newline}").and_then(|()| stdout.flush());
-	ExitCode::SUCCESS
 }
 
 /// Prints `value` as JSON.
-fn print_json(value: &impl Serialize) -> Result<ExitCode, Fail> {
-	Ok(out(&serde_json::to_string_pretty(value).map_err(io::Error::other)?))
+fn print_json(value: &impl Serialize) -> Result<(), Fail> {
+	out(&serde_json::to_string_pretty(value).map_err(io::Error::other)?);
+	Ok(())
 }
 
 /// What a new session, tab or split made: the new block's id, or all of
 /// it as JSON.
-fn print_created(created: Created, json: bool) -> Result<ExitCode, Fail> {
+fn print_created(created: Created, json: bool) -> Result<(), Fail> {
 	if json {
 		print_json(&created)
 	} else {
-		Ok(out(&created.block.to_string()))
+		out(&created.block.to_string());
+		Ok(())
 	}
 }
 
 /// A command that changed `what` (`block`, `session`) `id`: nothing to
 /// say, or which one as JSON.
-fn done(json: bool, what: &str, id: u64) -> Result<ExitCode, Fail> {
+fn done(json: bool, what: &str, id: u64) -> Result<(), Fail> {
 	if json {
 		print_json(&serde_json::json!({ what: id }))
 	} else {
-		Ok(ExitCode::SUCCESS)
+		Ok(())
 	}
 }
 
