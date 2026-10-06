@@ -371,8 +371,8 @@ pub enum Command {
 	/// Install the downloaded build and start it (offered while one is
 	/// pending).
 	RestartToUpdate,
-	/// Restart this machine's session daemon as this build's (offered while
-	/// it runs another build: `super::daemon`).
+	/// Restart this machine's session daemon as this build's (whenever this
+	/// window is attached to one it can restart: `super::daemon`).
 	RestartSessionDaemon,
 }
 
@@ -1183,7 +1183,7 @@ impl Command {
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => false,
 			#[cfg(not(target_arch = "wasm32"))]
-			Self::RestartSessionDaemon => super::daemon::outdated(app),
+			Self::RestartSessionDaemon => super::daemon::restartable(app),
 			#[cfg(target_arch = "wasm32")]
 			Self::RestartSessionDaemon => false,
 			// A signed-in window, from this machine's pane in a git checkout.

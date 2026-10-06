@@ -12,7 +12,8 @@
 //! A daemon of another build, or of an older protocol level, serves the
 //! window and keeps its programs running ([`Session::daemon_outdated`]), so
 //! nothing restarts it by itself: [`offer`] shows a toast once, and the
-//! palette's Restart session daemon runs [`restart`]
+//! palette's Restart session daemon (listed whenever the daemon can become
+//! this build, [`restartable`], outdated or not) runs [`restart`]
 //! ([`Session::restart_daemon`]): from protocol 13 on Unix the daemon
 //! becomes this build in place and every program keeps running, an older
 //! one stops and this build's restores what it saved, as does on macOS one
@@ -88,6 +89,19 @@ pub fn outdated(app: &Tern) -> bool {
 		return false;
 	}
 	app.session.daemon_outdated()
+}
+
+/// Whether the palette offers [`restart`]: this machine's daemon can become
+/// this build ([`Session::daemon_restartable`]), and this window is the build
+/// installed. Unlike [`outdated`], also when it already runs this build.
+///
+/// [`Session::daemon_restartable`]: crate::session::Session::daemon_restartable
+pub fn restartable(app: &Tern) -> bool {
+	#[cfg(not(target_os = "ios"))]
+	if super::update::behind(app) {
+		return false;
+	}
+	app.session.daemon_restartable()
 }
 
 /// Offers [`restart`] in a toast, once while the daemon stays outdated.

@@ -461,7 +461,18 @@ impl Session {
 			},
 			Ordering::Greater => false,
 		};
-		older && self.host(LOCAL).is_some_and(|h| h.client.is_some())
+		older && self.daemon_restartable()
+	}
+
+	/// Whether [`Session::restart_daemon`] may run: this window is attached
+	/// to this machine's daemon and it speaks no newer protocol level than
+	/// this window (restarting a newer one would downgrade it). Development
+	/// builds carry no commit, so [`Session::daemon_outdated`] cannot tell
+	/// two of them apart; the palette's Restart session daemon stays
+	/// available for them.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn daemon_restartable(&self) -> bool {
+		self.daemon_version <= wire::VERSION && self.host(LOCAL).is_some_and(|h| h.client.is_some())
 	}
 
 	/// Whether restarting this machine's attached daemon
