@@ -17,8 +17,8 @@ use stencil_color::Rgba;
 use crate::{
 	renderer::ImageEntry,
 	scene::{
-		BlendMode, Cmd, Dash, Filter, GlyphEffect, ImageId, Layer, Mask, Paint, Radii, Rect, Scene,
-		Shadow, ShapeSet, Stop, Tile,
+		BlendMode, Cmd, Dash, Filter, GlyphEffect, GlyphInstance, ImageId, Layer, Mask, Paint, Radii,
+		Rect, Scene, Shadow, ShapeSet, Stop, Tile,
 	},
 };
 
@@ -502,6 +502,37 @@ impl SceneHashes {
 	}
 }
 
+/// Hash of a glyph run's glyphs (each one's key and position relative to
+/// `o`). Text dominates a frame's hashing, and one hasher would wait out a
+/// multiply per word, so glyphs are dealt round-robin to [`LANES`]
+/// independent hashers, two words per glyph.
+fn glyphs_hash(run: &[GlyphInstance], o: [f32; 2]) -> u64 {
+	let word = |g: &GlyphInstance| {
+		u64::from((g.x - o[0]).to_bits()) | u64::from((g.y - o[1]).to_bits()) << 32
+	};
+	let mut lanes: [FxHasher; LANES] = Default::default();
+	let (chunks, rest) = run.as_chunks::<LANES>();
+	for chunk in chunks {
+		for (lane, g) in lanes.iter_mut().zip(chunk) {
+			lane.write_u64(g.key.0);
+			lane.write_u64(word(g));
+		}
+	}
+	let mut h = FxHasher::default();
+	h.write_usize(run.len());
+	for g in rest {
+		h.write_u64(g.key.0);
+		h.write_u64(word(g));
+	}
+	for lane in &lanes {
+		h.write_u64(lane.finish());
+	}
+	h.finish()
+}
+
+/// Hashers [`glyphs_hash`] interleaves: enough to hide multiply latency.
+const LANES: usize = 4;
+
 /// Hash of one non-layer command's content, its geometry relative to `o`.
 fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f32; 2]) -> u64 {
 	let mut h = FxHasher::default();
@@ -520,10 +551,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 		},
 		Cmd::GlyphsEffects { range, effects, paint } => {
 			h.write_u8(12);
-			for g in &scene.glyphs[range.clone()] {
-				h.write_u64(g.key.0);
-				[g.x - o[0], g.y - o[1]].feed(&mut h);
-			}
+			h.write_u64(glyphs_hash(&scene.glyphs[range.clone()], o));
 			scene.glyph_effects[effects.clone()].feed(&mut h);
 			paint.feed(&mut h);
 		},
@@ -558,12 +586,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 		},
 		Cmd::Glyphs { range, paint } => {
 			h.write_u8(7);
-			// Two words per glyph: text runs dominate a frame's hashing.
-			for g in &scene.glyphs[range.clone()] {
-				h.write_u64(g.key.0);
-				let (x, y) = (g.x - o[0], g.y - o[1]);
-				h.write_u64(u64::from(x.to_bits()) | u64::from(y.to_bits()) << 32);
-			}
+			h.write_u64(glyphs_hash(&scene.glyphs[range.clone()], o));
 			paint.feed(&mut h);
 		},
 		Cmd::Image { rect, radii, image, opacity, sampling } => {
@@ -782,6 +805,49 @@ mod tests {
 		hashes.compute(&Scene::new(), &FxHashMap::default());
 		assert!(hashes.end.is_empty());
 		assert!(hashes.backdrop_below.is_empty());
+	}
+
+	#[test]
+	fn glyph_run_hash_sees_every_glyph() {
+		use crate::scene::GlyphKey;
+		let paint = Paint::Solid(Rgba::BLACK);
+		// The hashes of a run (its command, its layer's content) drawn in a
+		// layer at `at`.
+		let hash = |glyphs: &[GlyphInstance], at: f32| {
+			let mut s = Scene::new();
+			s.push_layer(Layer::new(Rect::new(at, at, 100.0, 20.0)));
+			let moved: Vec<GlyphInstance> = glyphs
+				.iter()
+				.map(|g| GlyphInstance { x: g.x + at, y: g.y + at, ..*g })
+				.collect();
+			s.glyphs(&moved, &paint);
+			s.pop_layer();
+			let mut h = SceneHashes::default();
+			h.compute(&s, &FxHashMap::default());
+			(h.cmd[1], h.layer[0])
+		};
+		// Lengths around the lane count: full chunks, remainders, both.
+		for len in 1..=2 * LANES + 1 {
+			let run: Vec<GlyphInstance> = (0..len)
+				.map(|i| GlyphInstance { key: GlyphKey(i as u64 + 1), x: i as f32 * 8.0, y: 15.0 })
+				.collect();
+			let base = hash(&run, 0.0);
+			assert_eq!(hash(&run, 40.0), base, "len {len}: a moved layer keeps its content hash");
+			assert_ne!(hash(&run[..len - 1], 0.0).0, base.0, "len {len}: dropped last glyph");
+			for i in 0..len {
+				let mut key = run.clone();
+				key[i].key = GlyphKey(99);
+				let mut x = run.clone();
+				x[i].x += 1.0;
+				let mut y = run.clone();
+				y[i].y += 1.0;
+				for (what, changed) in [("key", key), ("x", x), ("y", y)] {
+					let (cmd, layer) = hash(&changed, 0.0);
+					assert_ne!(cmd, base.0, "len {len}: {what} of glyph {i}");
+					assert_ne!(layer, base.1, "len {len}: {what} of glyph {i} in the layer");
+				}
+			}
+		}
 	}
 
 	#[test]

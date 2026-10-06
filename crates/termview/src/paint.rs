@@ -8,7 +8,8 @@
 //! advances, and a wide character's are centered in its two cells when
 //! narrower than them, so a fallback face never drifts off the grid.
 //!
-//! Shaping is cached per row and dropped when the row's runs, the cell
+//! Shaping is cached per row, with what placing it on the grid takes
+//! ([`Shaped`]), and dropped when the row's runs, the cell
 //! metrics or the face ([`Face`]: the computed family and weight, which
 //! `--tv-font` and `--tv-weight` set) change; the theme's colors are synced
 //! from the element's custom properties on each paint ([`Inks::sync`],
@@ -217,11 +218,118 @@ struct Scratch {
 	looks:  Vec<Look>,
 	/// The glyphs of the run being drawn.
 	glyphs: Vec<gfx::GlyphInstance>,
-	/// Where each cell of the run being drawn starts in its text.
+	/// Where each cell of the run being shaped starts in its text.
 	starts: Vec<usize>,
-	/// How far each glyph of the run being drawn moves onto its cell
-	/// ([`pin`]).
-	shifts: Vec<f32>,
+}
+
+/// A run shaped at the current metrics, with what drawing it takes that
+/// only its text and shaping decide, worked out once rather than on every
+/// paint.
+struct Shaped {
+	/// The run's text laid out on one line.
+	para:    Paragraph,
+	/// How far each glyph moves onto its cell ([`pin`]); empty when the run
+	/// mixes widths and its glyphs keep their shaped places.
+	shifts:  Vec<f32>,
+	/// The cells drawn as sprites instead of glyphs ([`strokes`]), by byte.
+	strokes: Vec<Stroke>,
+	/// The text is only powerline separators and blanks ([`joins`]).
+	joins:   bool,
+}
+
+impl Shaped {
+	/// `run` laid out as `para`, its glyphs placed on cells `cell_w` px wide
+	/// (`starts`: scratch space).
+	fn new(run: &Run, para: Paragraph, cell_w: f32, starts: &mut Vec<usize>) -> Self {
+		let cols = char_cols(run);
+		let mut shifts = Vec::new();
+		let mut found = Vec::new();
+		if let (Some(line), Some(w)) = (para.lines.first(), cols) {
+			let pitch = f32::from(w) * cell_w;
+			cell_starts(run, starts);
+			found = strokes(run, line, starts, pitch);
+			pin(line, starts, pitch, w == 2 && run.multicell.is_none(), &mut shifts);
+		}
+		Self { para, shifts, strokes: found, joins: joins(&run.text) }
+	}
+}
+
+/// A character cell drawn as a sprite on the grid instead of with its
+/// glyphs.
+struct Stroke {
+	/// Where the cell starts in its run's text: its glyphs' cluster.
+	byte:   usize,
+	/// The cell's left edge from its run's (px).
+	x:      f32,
+	/// The cell's width (px).
+	w:      f32,
+	/// What it draws.
+	sprite: Sprite,
+}
+
+/// A character drawn on the cell grid instead of shaped.
+#[derive(Clone, Copy)]
+enum Sprite {
+	/// A box-drawing character ([`boxdraw`]).
+	Box(boxdraw::Shape),
+	/// A powerline separator ([`powerline`]).
+	Powerline(powerline::Shape),
+}
+
+impl Sprite {
+	/// The sprite `c` draws as, if any.
+	fn of(c: char) -> Option<Self> {
+		match boxdraw::shape(c) {
+			Some(shape) => Some(Self::Box(shape)),
+			None => powerline::shape(c).map(Self::Powerline),
+		}
+	}
+
+	/// Draws it filling `rect` in `paint`.
+	fn draw(self, cx: &mut PaintCx<'_>, rect: gfx::Rect, scale: f32, paint: &gfx::Paint) {
+		match self {
+			Self::Box(shape) => boxdraw::draw(cx, shape, rect, scale, paint),
+			Self::Powerline(shape) => powerline::draw(cx, shape, rect, scale, paint),
+		}
+	}
+}
+
+/// The cells of `run`, `pitch` px wide and starting at bytes `starts`,
+/// drawn as sprites, in order. Box-drawing characters and powerline
+/// separators are drawn on the cell grid, not shaped: a face's glyphs
+/// overshoot the cell and bead into a dashed line (see [`boxdraw`]) or fall
+/// short of the row (see [`powerline`]). Only one `line` shaped as a cluster
+/// of its own: one a ligature or a combining mark fused with its neighbours
+/// stays with the font, which draws them all.
+fn strokes(run: &Run, line: &text::Line, starts: &[usize], pitch: f32) -> Vec<Stroke> {
+	if !run.text.chars().any(|c| Sprite::of(c).is_some()) {
+		return Vec::new();
+	}
+	let mut clusters: Vec<usize> = line
+		.runs
+		.iter()
+		.flat_map(|grun| grun.glyphs.iter().map(|g| g.cluster as usize))
+		.collect();
+	clusters.sort_unstable();
+	clusters.dedup();
+	let alone = |byte: usize, len: usize| {
+		let end = byte + len;
+		clusters.binary_search(&byte).is_ok()
+			&& (end == run.text.len() || clusters.binary_search(&end).is_ok())
+	};
+	starts
+		.iter()
+		.enumerate()
+		.filter_map(|(i, &byte)| {
+			let c = run.text[byte..].chars().next()?;
+			if !alone(byte, c.len_utf8()) {
+				return None;
+			}
+			#[expect(clippy::cast_precision_loss, reason = "column in a visible row")]
+			let x = i as f32 * pitch;
+			Some(Stroke { byte, x, w: pitch, sprite: Sprite::of(c)? })
+		})
+		.collect()
 }
 
 /// One visible row.
@@ -231,8 +339,8 @@ pub struct Row {
 	pub runs: Option<Vec<Run>>,
 	/// Where [`Row::set_from`] read the runs (`None`: set otherwise).
 	source:   Option<Source>,
-	/// The runs shaped at the current metrics (one paragraph per run).
-	shaped:   Option<Vec<Paragraph>>,
+	/// The runs shaped at the current metrics (one per run).
+	shaped:   Option<Vec<Shaped>>,
 	/// A shaped prompt bar's block backgrounds, drawn under its runs in
 	/// place of their cells' backgrounds.
 	plates:   Plates,
@@ -415,7 +523,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		corrector,
 		inks,
 		faces,
-		scratch: Scratch { looks, glyphs, starts, shifts },
+		scratch: Scratch { looks, glyphs, starts },
 		hit,
 		pictures,
 		composed,
@@ -504,19 +612,19 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			cx.scene
 				.fill(rect, gfx::Radii::all(MARK_RADIUS), &gfx::Paint::Solid(inks.hit));
 		}
-		let shaped = row.shaped.get_or_insert_with(|| {
+		let shapes = row.shaped.get_or_insert_with(|| {
 			runs
 				.iter()
 				.zip(&*looks)
 				.map(|(run, look)| {
 					let style = faces.style(base(), look.attrs);
 					let item = InlineItem::Text { text: run.text.clone(), style, span: 0 };
-					text::layout(cx.fonts, &[item], None, &para)
+					Shaped::new(run, text::layout(cx.fonts, &[item], None, &para), m.w, starts)
 				})
 				.collect()
 		});
-		for ((run, look), para) in runs.iter().zip(&*looks).zip(shaped.iter()) {
-			let Some(line) = para.lines.first() else {
+		for ((run, look), shaped) in runs.iter().zip(&*looks).zip(shapes.iter()) {
+			let Some(line) = shaped.para.lines.first() else {
 				continue;
 			};
 			let left = ox + f32::from(run.col) * m.w;
@@ -528,7 +636,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				Some(Back::Selected | Back::Mark(_)) => None,
 			};
 			if let (Some(_), Some(bg)) = (inks.contrast, cell_bg)
-				&& !joins(&run.text)
+				&& !shaped.joins
 			{
 				let fixed = corrector.get(fg.to_rgba8().rgb(), bg);
 				fg = Rgba::from(fixed).with_alpha(fg.a());
@@ -540,71 +648,30 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				look.attrs.contains(Attrs::HIDDEN) || (*blink_off && look.attrs.contains(Attrs::BLINK));
 			if !hidden {
 				let mask = GlyphMask::new(smoothing, fg.to_rgba8().rgb());
+				if !shaped.strokes.is_empty() {
+					let paint = gfx::Paint::Solid(fg);
+					for stroke in &shaped.strokes {
+						let rect = gfx::Rect::new(left + stroke.x, top, stroke.w, m.h);
+						stroke.sprite.draw(cx, rect, scale, &paint);
+					}
+				}
 				// Each cell's glyphs are pinned to its columns so fallback
 				// and wide glyphs never drift off the grid (screen runs never
 				// mix widths; a run that does keeps its shaped places).
-				let cols = char_cols(run);
-				let pitch = cols.map(|w| f32::from(w) * m.w);
-				cell_starts(run, starts);
-				// Box-drawing characters and powerline separators are drawn
-				// on the cell grid, not shaped: a face's glyphs overshoot the
-				// cell and bead into a dashed line (see [`boxdraw`]) or fall
-				// short of the row (see [`powerline`]). Only one shaped as a
-				// cluster of its own: one a ligature or a combining mark
-				// fused with its neighbours stays with the font, which draws
-				// them all.
-				let mut stroked: Vec<usize> = Vec::new();
-				let boxes = run
-					.text
-					.chars()
-					.any(|c| boxdraw::shape(c).is_some() || powerline::shape(c).is_some());
-				if let Some(p) = pitch.filter(|_| boxes) {
-					let mut clusters: Vec<usize> = line
-						.runs
-						.iter()
-						.flat_map(|grun| grun.glyphs.iter().map(|g| g.cluster as usize))
-						.collect();
-					clusters.sort_unstable();
-					clusters.dedup();
-					let alone = |byte: usize, len: usize| {
-						let end = byte + len;
-						clusters.binary_search(&byte).is_ok()
-							&& (end == run.text.len() || clusters.binary_search(&end).is_ok())
-					};
-					let paint = gfx::Paint::Solid(fg);
-					for (i, &byte) in starts.iter().enumerate() {
-						let Some(c) = run.text[byte..].chars().next() else {
-							continue;
-						};
-						if !alone(byte, c.len_utf8()) {
-							continue;
-						}
-						#[expect(clippy::cast_precision_loss, reason = "column in a visible row")]
-						let rect = gfx::Rect::new(left + i as f32 * p, top, p, m.h);
-						if let Some(shape) = boxdraw::shape(c) {
-							boxdraw::draw(cx, shape, rect, scale, &paint);
-						} else if let Some(shape) = powerline::shape(c) {
-							powerline::draw(cx, shape, rect, scale, &paint);
-						} else {
-							continue;
-						}
-						stroked.push(byte);
-					}
-				}
-				match pitch {
-					Some(p) => {
-						let center = cols == Some(2) && run.multicell.is_none();
-						pin(line, starts, p, center, shifts);
-					},
-					None => shifts.clear(),
-				}
 				glyphs.clear();
-				let mut shift = shifts.iter().copied();
+				let mut shift = shaped.shifts.iter().copied();
 				for grun in &line.runs {
-					let run_glyphs = para.run_glyphs(cx.fonts, grun, mask, snapping, scale);
+					let run_glyphs = shaped
+						.para
+						.run_glyphs(cx.fonts, grun, mask, snapping, scale);
 					for g in &grun.glyphs {
 						let x = left + g.x + shift.next().unwrap_or(0.0);
-						if stroked.binary_search(&(g.cluster as usize)).is_ok() {
+						let cluster = g.cluster as usize;
+						if shaped
+							.strokes
+							.binary_search_by_key(&cluster, |s| s.byte)
+							.is_ok()
+						{
 							continue;
 						}
 						let (key, pen) = run_glyphs.key(g, x * scale);
