@@ -162,6 +162,8 @@ pub(crate) struct GlyphEffects {
 	layout_epoch: u64,
 	css_layout:   u64,
 	css_reduced:  bool,
+	/// Paint culling's answers, rebuilt lazily (see [`Reach`]).
+	reach:        RefCell<Reach>,
 }
 
 impl GlyphEffects {
@@ -169,16 +171,69 @@ impl GlyphEffects {
 		self.active != 0
 	}
 
+	/// Drops `node`'s entry, and [`Reach`] even without one: every insertion
+	/// removes first.
 	pub(crate) fn remove(&mut self, node: NodeId) {
 		if let Some(entry) = self.entries.remove(&node) {
 			self.active -= usize::from(entry.timed());
 		}
+		self.unreach();
 	}
 
 	pub(crate) fn freed(&mut self, node: NodeId) {
 		self.remove(node);
 		self.css_nodes.remove(&node);
 		self.css_dirty.remove(&node);
+	}
+
+	/// Notes a node linked into or unlinked from a parent: it may have
+	/// entered or left an owner's subtree.
+	pub(crate) fn relinked(&mut self) {
+		self.unreach();
+	}
+
+	/// Drops [`Reach`]: owners or the tree changed.
+	fn unreach(&mut self) {
+		self.reach.get_mut().built = false;
+	}
+}
+
+/// The nodes enabled owners reach, so [`affects_subtree`] is one probe
+/// rather than an ancestor walk per owner for every painted box. Rebuilt on
+/// the first query after owners or the tree change
+/// ([`GlyphEffects::unreach`]); a build visits only enabled owners' subtrees
+/// and ancestor chains.
+#[derive(Default)]
+struct Reach {
+	/// Whether `nodes` still describes the owners and the tree.
+	built: bool,
+	/// Nodes inside, above or anchoring an enabled owner.
+	nodes: FxHashSet<NodeId>,
+	/// Retained traversal scratch.
+	stack: Vec<NodeId>,
+}
+
+impl Reach {
+	fn build(&mut self, doc: &Document) {
+		let state = &doc.glyph_effects;
+		self.nodes.clear();
+		for (&target, entry) in &state.entries {
+			if !entry.enabled() {
+				continue;
+			}
+			self.nodes.insert(entry.snapshot.anchor);
+			if !doc.contains(target) {
+				continue;
+			}
+			// Culling an ancestor would drop the owner's displaced ink too.
+			self.nodes.extend(doc.ancestors(target));
+			self.stack.push(target);
+			while let Some(node) = self.stack.pop() {
+				self.nodes.insert(node);
+				self.stack.extend_from_slice(doc.children(node));
+			}
+		}
+		self.built = true;
 	}
 }
 
@@ -946,6 +1001,8 @@ pub(crate) fn css_tick(doc: &mut Document) {
 	});
 	doc.glyph_effects.active = entries.values().filter(|entry| entry.timed()).count();
 	doc.glyph_effects.entries = entries;
+	// Owners may have been added, dropped, re-anchored or re-enabled.
+	doc.glyph_effects.unreach();
 	doc.glyph_effects.css_nodes = nodes;
 	for &node in &dirty {
 		invalidate(doc, node);
@@ -1044,6 +1101,9 @@ pub(crate) fn tick(doc: &mut Document) {
 		!finished
 	});
 	doc.glyph_effects.active -= completed;
+	if completed > 0 {
+		doc.glyph_effects.unreach();
+	}
 	for &node in &dirty {
 		invalidate(doc, node);
 	}
@@ -1092,15 +1152,18 @@ pub(crate) fn has_effects(doc: &Document, node: NodeId) -> bool {
 		.any(|entry| entry.enabled() && entry.snapshot.anchor == node)
 }
 
-/// Culling must not discard ink transformed outside ordinary text bounds.
+/// Culling must not discard ink transformed outside ordinary text bounds:
+/// whether `node` is inside, above or anchors an enabled owner.
 pub(crate) fn affects_subtree(doc: &Document, node: NodeId) -> bool {
-	!doc.glyph_effects.entries.is_empty()
-		&& doc.glyph_effects.entries.iter().any(|(&target, entry)| {
-			entry.enabled()
-				&& (doc.inclusive_ancestors(node).any(|id| id == target)
-					|| doc.inclusive_ancestors(target).any(|id| id == node)
-					|| entry.snapshot.anchor == node)
-		})
+	let state = &doc.glyph_effects;
+	if state.entries.is_empty() {
+		return false;
+	}
+	let mut reach = state.reach.borrow_mut();
+	if !reach.built {
+		reach.build(doc);
+	}
+	reach.nodes.contains(&node)
 }
 
 /// Finite conservative capture ink in `node`'s local coordinates. Ordinary
@@ -1639,6 +1702,36 @@ mod tests {
 		assert!(!doc.glyph_effects.active());
 		doc.reveal_glyphs(node, GlyphReveal::default());
 		assert!(!doc.glyph_effects.active());
+	}
+
+	#[test]
+	fn culling_reach_follows_tree_and_owner_changes() {
+		let (mut doc, parent) = label("");
+		let body = doc.body();
+		let child = doc.create(Tag::Span);
+		doc.append(parent, child);
+		let text = doc.append_text(child, "ab");
+		doc.set_glyph_effects(parent, &[gfx::GlyphEffect { opacity: 0.5, ..Default::default() }]);
+		assert!(affects_subtree(&doc, text));
+		assert!(affects_subtree(&doc, body), "an owner's ancestors keep its displaced ink");
+		// Nodes joining and leaving the owner after the answers were built.
+		let late = doc.append_text(child, "c");
+		assert!(affects_subtree(&doc, late));
+		doc.append(body, late);
+		assert!(!affects_subtree(&doc, late));
+		// A CSS owner finishing and restarting in place.
+		doc.clear_glyph_effects(parent);
+		doc.style(child).text(Property::StencilTextEffect, "reveal");
+		doc.style(child).text(Property::StencilProgress, "0");
+		doc.flush();
+		assert!(affects_subtree(&doc, body));
+		doc.style(child).text(Property::StencilProgress, "1");
+		doc.flush();
+		assert!(doc.glyph_effects.entries.contains_key(&child));
+		assert!(!affects_subtree(&doc, body), "a finished reveal is culled normally");
+		doc.style(child).text(Property::StencilProgress, "0");
+		doc.flush();
+		assert!(affects_subtree(&doc, body));
 	}
 }
 

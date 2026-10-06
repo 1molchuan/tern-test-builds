@@ -2406,6 +2406,7 @@ fn set_generated_text(doc: &mut Document, id: NodeId, text: &str) {
 			let child = doc.create_text(text);
 			doc.nodes[child].parent = Some(id);
 			doc.nodes[id].children.push(child);
+			doc.glyph_effects.relinked();
 			sync_text(doc, child);
 			clear_style_flags(doc, child);
 			doc.mark_layout(id);

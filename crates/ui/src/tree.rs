@@ -1064,6 +1064,7 @@ impl Document {
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
 		self.nodes[child].parent = Some(parent);
+		self.glyph_effects.relinked();
 		self.element_moved(parent, child, true);
 		self.a11y.reparented(child);
 		self.mark_style(child);
@@ -1107,6 +1108,7 @@ impl Document {
 		let Some(parent) = self.nodes[id].parent.take() else {
 			return false;
 		};
+		self.glyph_effects.relinked();
 		let siblings = &mut self.nodes[parent].children;
 		// Children leave from the end most often (`set_text`, list tails).
 		let index = if siblings.last() == Some(&id) {
