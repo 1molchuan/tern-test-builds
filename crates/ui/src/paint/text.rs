@@ -91,6 +91,9 @@ struct ParagraphPaint {
 	ready:      bool,
 	/// Per span, resolved on first paint.
 	spans:      Vec<SpanInfo>,
+	/// Per span, its glyph-effect owner as last resolved. Kept when the rest
+	/// resets: each slot checks the span it was resolved for.
+	owners:     Vec<glyph_effect::OwnerSlot>,
 	/// Resolved spans whose paint depends on where the paragraph lies
 	/// (`background-clip: text`): resolved again at every paint.
 	positional: Vec<u32>,
@@ -140,6 +143,9 @@ impl ParagraphPaint {
 		}
 		self.spans.clear();
 		self.spans.resize(inline.spans.len(), SpanInfo::default());
+		self
+			.owners
+			.resize(inline.spans.len(), glyph_effect::OwnerSlot::default());
 		self.positional.clear();
 		self.line_runs.clear();
 		self.runs.clear();
@@ -513,7 +519,7 @@ fn paragraph(
 	// What baked glyph keys and x, and glyph y, depend on.
 	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
 	let y_at = [dy.to_bits(), snap[1].to_bits(), scale.to_bits(), oy.to_bits()];
-	let ParagraphPaint { spans, positional, line_runs, runs, glyphs, effects, .. } = baked;
+	let ParagraphPaint { spans, owners, positional, line_runs, runs, glyphs, effects, .. } = baked;
 	for li in info.lines(para, dy, view) {
 		let line = &para.lines[li];
 		let exact = dy + line.baseline;
@@ -587,6 +593,7 @@ fn paragraph(
 				doc,
 				root,
 				inline.spans[si],
+				&mut owners[si],
 				run,
 				inline.origin,
 				line.baseline,
@@ -1224,5 +1231,66 @@ mod tests {
 		doc.remove_class(node, "reveal");
 		let cleared = frame(&mut doc, &mut renderer);
 		assert_eq!(cleared.pixels, plain.pixels, "class removal restores ordinary glyph paint");
+	}
+
+	#[test]
+	fn retained_text_paint_follows_its_current_glyph_effect_owner() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.fonts
+			.add_face(
+				"Geist",
+				&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/GeistVariable.ttf"),
+				(100.0, 900.0),
+				false,
+			)
+			.unwrap();
+		doc.set_viewport(240.0, 96.0, 1.0);
+		assert!(
+			doc.add_sheet(
+				"glyph-owners.css",
+				"body{margin:0}div{font-family:Geist;font-size:24px;color:black}"
+			)
+			.is_empty()
+		);
+		let (owner, other) = (doc.create(Tag::Div), doc.create(Tag::Div));
+		let (wrapper, label) = (doc.create(Tag::Div), doc.create(Tag::Div));
+		doc.append(doc.body(), owner);
+		doc.append(doc.body(), other);
+		doc.append(owner, wrapper);
+		doc.append(wrapper, label);
+		doc.set_text(label, "office");
+		// An unrelated owner, so the first paint resolves the label's (none).
+		doc.set_glyph_effects(other, &[gfx::GlyphEffect::default()]);
+		let mut shows = |doc: &mut Document| {
+			doc.flush();
+			let scene = doc.scene(&gpu, &mut renderer).clone();
+			let image = renderer.render_to_image(
+				&gpu,
+				&scene,
+				&mut doc.glyph_source(),
+				240,
+				96,
+				1.0,
+				Rgba::WHITE,
+			);
+			image
+				.pixels
+				.iter()
+				.any(|pixel| *pixel != stencil_color::Rgba8([255; 4]))
+		};
+		assert!(shows(&mut doc));
+		doc.set_glyph_effects(owner, &[gfx::GlyphEffect { opacity: 0.0, ..Default::default() }; 8]);
+		assert!(!shows(&mut doc), "a new owner hides text painted before it");
+		// Moving an ancestor keeps the label's own retained paint.
+		doc.append(other, wrapper);
+		assert!(shows(&mut doc), "text moved out from under its owner shows");
+		doc.append(owner, wrapper);
+		assert!(!shows(&mut doc), "text moved back under its owner hides again");
+		doc.clear_glyph_effects(owner);
+		assert!(shows(&mut doc), "a removed owner releases its text");
 	}
 }

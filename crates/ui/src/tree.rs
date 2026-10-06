@@ -1086,6 +1086,7 @@ impl Document {
 	pub fn detach(&mut self, id: NodeId) {
 		style::moving(self, id);
 		if self.unlink(id) {
+			self.glyph_effects.detached();
 			anim::disconnected(self, id);
 		}
 	}
@@ -1098,6 +1099,7 @@ impl Document {
 	pub fn lift(&mut self, id: NodeId) {
 		style::moving(self, id);
 		if self.unlink(id) {
+			self.glyph_effects.detached();
 			anim::lifted(self, id);
 		}
 	}

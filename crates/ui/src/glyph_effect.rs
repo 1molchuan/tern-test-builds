@@ -153,6 +153,10 @@ pub(crate) struct Snapshot {
 #[derive(Default)]
 pub(crate) struct GlyphEffects {
 	entries:      FxHashMap<NodeId, Entry>,
+	/// Bumped whenever a node gains or loses an entry or a live subtree
+	/// leaves its parent ([`Self::detached`]): an [`OwnerSlot`] resolved under
+	/// another value may name the wrong owner.
+	owners:       u64,
 	active:       usize,
 	/// Tick scratch is retained rather than allocating every frame.
 	dirty:        Vec<NodeId>,
@@ -171,13 +175,36 @@ impl GlyphEffects {
 		self.active != 0
 	}
 
+	/// Sets `node`'s entry, replacing the one it had.
+	fn insert(&mut self, node: NodeId, entry: Entry) {
+		self.remove(node);
+		self.active += usize::from(entry.timed());
+		self.entries.insert(node, entry);
+		self.reowned();
+	}
+
 	/// Drops `node`'s entry, and [`Reach`] even without one: every insertion
 	/// removes first.
 	pub(crate) fn remove(&mut self, node: NodeId) {
 		if let Some(entry) = self.entries.remove(&node) {
 			self.active -= usize::from(entry.timed());
+			self.reowned();
 		}
 		self.unreach();
+	}
+
+	/// Notes a live subtree leaving its parent ([`Document::detach`],
+	/// [`Document::lift`]): linked elsewhere, text in it may have another
+	/// owner. Moving is the only way a span's ancestors change: a subtree
+	/// linked for the first time has never been painted, and a removed node's
+	/// id is never reused.
+	pub(crate) const fn detached(&mut self) {
+		self.reowned();
+	}
+
+	/// Invalidates every [`OwnerSlot`].
+	const fn reowned(&mut self) {
+		self.owners = self.owners.wrapping_add(1);
 	}
 
 	pub(crate) fn freed(&mut self, node: NodeId) {
@@ -234,6 +261,34 @@ impl Reach {
 			}
 		}
 		self.built = true;
+	}
+}
+
+/// A text span's glyph-effect owner as last resolved, retained with its
+/// paragraph's paint ([`crate::paint::text`]) so painting the span's runs
+/// does not walk its ancestors every build: it stays valid while the span
+/// and [`GlyphEffects::owners`] do.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct OwnerSlot {
+	/// The span and owner generation `owner` was resolved for.
+	key:   Option<(NodeId, u64)>,
+	/// The span's nearest inclusive ancestor with an entry ([`owner_of`]).
+	owner: Option<NodeId>,
+}
+
+impl OwnerSlot {
+	/// The entry applying to `span`'s glyphs, resolving it again only when
+	/// the span or the owners changed since the last call.
+	fn get<'a>(&mut self, doc: &'a Document, span: NodeId) -> Option<&'a Entry> {
+		let state = &doc.glyph_effects;
+		if state.entries.is_empty() {
+			return None;
+		}
+		let key = Some((span, state.owners));
+		if self.key != key {
+			*self = Self { key, owner: owner_of(doc, span) };
+		}
+		state.entries.get(&self.owner?)
 	}
 }
 
@@ -541,10 +596,8 @@ impl Document {
 			.iter()
 			.map(|c| effects.get(c.first).copied().unwrap_or_default())
 			.collect();
-		self.glyph_effects.remove(node);
 		self
 			.glyph_effects
-			.entries
 			.insert(node, Entry { snapshot, values, motion: None });
 		invalidate(self, node);
 	}
@@ -734,13 +787,9 @@ impl Document {
 		if motion.count(&snapshot) == 0 || motion.end(&snapshot) == 0.0 {
 			return;
 		}
-		self.glyph_effects.remove(node);
-		self.glyph_effects.entries.insert(node, Entry {
-			snapshot,
-			values: Vec::new(),
-			motion: Some(motion),
-		});
-		self.glyph_effects.active += 1;
+		self
+			.glyph_effects
+			.insert(node, Entry { snapshot, values: Vec::new(), motion: Some(motion) });
 		invalidate(self, node);
 	}
 }
@@ -933,6 +982,8 @@ pub(crate) fn css_tick(doc: &mut Document) {
 	let mut nodes = std::mem::take(&mut doc.glyph_effects.css_nodes);
 	let mut entries = std::mem::take(&mut doc.glyph_effects.entries);
 	let mut dirty = std::mem::take(&mut doc.glyph_effects.dirty);
+	// Owners are only added below, then only dropped.
+	let held = entries.len();
 	nodes.retain(|&node| {
 		if !doc.contains(node) {
 			return false;
@@ -962,6 +1013,7 @@ pub(crate) fn css_tick(doc: &mut Document) {
 		}
 		mode != TextEffect::None
 	});
+	let added = entries.len();
 	entries.retain(|&target, entry| {
 		let Some(previous) = entry.motion.as_ref().and_then(|motion| motion.css) else {
 			return true;
@@ -999,6 +1051,9 @@ pub(crate) fn css_tick(doc: &mut Document) {
 		}
 		true
 	});
+	if held != added || added != entries.len() {
+		doc.glyph_effects.reowned();
+	}
 	doc.glyph_effects.active = entries.values().filter(|entry| entry.timed()).count();
 	doc.glyph_effects.entries = entries;
 	// Owners may have been added, dropped, re-anchored or re-enabled.
@@ -1102,6 +1157,7 @@ pub(crate) fn tick(doc: &mut Document) {
 	});
 	doc.glyph_effects.active -= completed;
 	if completed > 0 {
+		doc.glyph_effects.reowned();
 		doc.glyph_effects.unreach();
 	}
 	for &node in &dirty {
@@ -1136,12 +1192,19 @@ pub(crate) fn seek(doc: &mut Document, ms: f64) {
 	tick(doc);
 }
 
-fn owner(doc: &Document, span: NodeId) -> Option<&Entry> {
-	if doc.glyph_effects.entries.is_empty() {
+/// The nearest inclusive ancestor of `span` with an entry: its entry alone
+/// applies to the span's glyphs, enabled or not.
+fn owner_of(doc: &Document, span: NodeId) -> Option<NodeId> {
+	let entries = &doc.glyph_effects.entries;
+	if entries.is_empty() {
 		return None;
 	}
 	doc.inclusive_ancestors(span)
-		.find_map(|node| doc.glyph_effects.entries.get(&node))
+		.find(|node| entries.contains_key(node))
+}
+
+fn owner(doc: &Document, span: NodeId) -> Option<&Entry> {
+	doc.glyph_effects.entries.get(&owner_of(doc, span)?)
 }
 
 /// Whether an IFC's paint entry must run even when it no longer has text.
@@ -1262,18 +1325,20 @@ pub(crate) fn relative_origin(doc: &Document, holder: NodeId, anchor: NodeId) ->
 	[holder_at[0] - anchor_at[0], holder_at[1] - anchor_at[1]]
 }
 
-/// Computes effects for a shaped run, retaining the caller's scratch capacity.
-/// False is the unchanged static fast path.
+/// Computes effects for a shaped run of `span`, whose owner `slot` retains,
+/// retaining the caller's scratch capacity. False is the unchanged static
+/// fast path.
 pub(crate) fn run_effects(
 	doc: &Document,
 	holder: NodeId,
 	span: NodeId,
+	slot: &mut OwnerSlot,
 	run: &text::GlyphRun,
 	inline: [f32; 2],
 	baseline: f32,
 	out: &mut Vec<gfx::GlyphEffect>,
 ) -> bool {
-	let Some(entry) = owner(doc, span).filter(|entry| entry.enabled()) else {
+	let Some(entry) = slot.get(doc, span).filter(|entry| entry.enabled()) else {
 		return false;
 	};
 	let relative = relative_origin(doc, holder, entry.snapshot.anchor);
