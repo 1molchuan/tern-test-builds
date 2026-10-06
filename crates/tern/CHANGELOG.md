@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.5.3
+
 ### Added
 
 - **omp: drawings in answers**: SVG figures in omp's replies show as pictures in your theme's colors, drawing in as the reply streams; right-click one to copy it as an image or as SVG
