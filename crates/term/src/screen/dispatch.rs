@@ -61,8 +61,10 @@ impl Handler for Screen {
 
 	/// TSP messages (`tsp;`) go to the surfaces, prompt bars (`npp;`) to the
 	/// prompt's rows, completion requests (`cmp;`) to the host as
-	/// [`Event::Completion`](crate::Event::Completion), the rest to the
-	/// graphics protocol. Anything but a prompt bar ends a lens capture first.
+	/// [`Event::Completion`](crate::Event::Completion) (their ends as
+	/// [`Event::CompletionEnded`](crate::Event::CompletionEnded)), the rest
+	/// to the graphics protocol. Anything but a prompt bar ends a lens
+	/// capture first.
 	fn apc(&mut self, data: &[u8]) {
 		let bar = data.strip_prefix(crate::prompt_bar::PREFIX);
 		if self.lens.is_some() && bar.is_none() {
@@ -75,6 +77,8 @@ impl Handler for Screen {
 		} else if let Some(inner) = data.strip_prefix(crate::completion::PREFIX) {
 			if let Some(request) = crate::completion::Request::parse_message(inner) {
 				self.events.push(crate::Event::Completion(request));
+			} else if let Some(id) = crate::completion::Request::parse_end(inner) {
+				self.events.push(crate::Event::CompletionEnded(id));
 			}
 		} else {
 			self.apc_dispatch(data);

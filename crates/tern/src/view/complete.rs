@@ -13,20 +13,33 @@
 //!
 //! | keys | action |
 //! |---|---|
-//! | ↑ ↓, ⌃P ⌃N, ⇧⇥ ⇥ | move |
+//! | ↑ ↓, ⌃P ⌃N | move |
+//! | ⇥, ⇧⇥ | show the selected candidate in the line (⇧⇥: the one before), or move |
 //! | ⇞ ⇟ | move a page (stopping at the ends) |
 //! | ↵, → | accept (`cmp;pick`) |
 //! | Esc, ⌃G | dismiss (`cmp;none`) |
 //! | letters, ⌫ | edit the filter; ⌫ on an empty one dismisses, then erases on the line |
 //! | ⌃W | clear the filter |
 //!
-//! Hover selects, a click accepts, the wheel scrolls, a press outside
-//! dismisses. Every reply carries `q`, the word as the user left it (the
-//! request's prefix and what they typed), so dismissing never loses typing.
-//! The popover closes without a reply when the shell moves on (a command
-//! starts or finishes), the pane's program ends or the pane closes, or a
-//! new request replaces it; it dismisses (replying, so the shell unblocks)
-//! when focus leaves the pane or the window.
+//! Tab completes into the line, as in a shell's own menu, when the shell's
+//! widget can show a candidate there while the list is open
+//! ([`Request::inline`]; zsh's): the selected candidate goes in (`cmp;sel`)
+//! and focus goes back to the pane. From then on ⇥ ⇧⇥ ↑ ↓ ⌃N ⌃P ⇞ ⇟ move
+//! with the line following, Esc and ⌃G dismiss (the line goes back), and
+//! any other key picks the candidate shown and goes on to the shell: ↵
+//! runs the line, Space starts the next word, a letter types on. Without
+//! it Tab moves.
+//!
+//! Hover selects (not while a candidate shows in the line), a click
+//! accepts, the wheel scrolls, a press outside dismisses. Every reply
+//! carries `q`, the word as the user left it (the request's prefix and
+//! what they typed), so dismissing never loses typing. The popover closes
+//! without a reply when the shell moves on (a command starts or finishes,
+//! or its widget stops waiting, `cmp;end`), the pane's program ends or the
+//! pane closes, or a new request replaces it; it dismisses (replying, so
+//! the shell unblocks) when focus leaves the pane or the window. A press
+//! outside or focus leaving keeps a candidate shown in the line (it is
+//! picked).
 //!
 //! No preview panel: Quick Look peeks at file blocks in their own overlay,
 //! which a popover cannot host.
@@ -59,6 +72,11 @@ const GAP: f32 = 4.0;
 /// The popover keeps this far from the window's edges (px).
 const EDGE: f32 = 8.0;
 
+/// The macOS key codes of the modifier keys, `kVK_RightCommand` to
+/// `kVK_Function` (as `super::keys` reads them): pressed alone they type
+/// nothing.
+const MODIFIER_KEYS: std::ops::RangeInclusive<u16> = 0x36..=0x3f;
+
 /// The mounted popover and the request it shows.
 #[derive(Default)]
 pub struct Complete {
@@ -90,6 +108,10 @@ struct Open {
 	rows:    Vec<NodeId>,
 	/// The selected row.
 	sel:     usize,
+	/// Whether the selected candidate shows in the shell's line (the user
+	/// tabbed to it): keys go to the pane, [`shown_key`] keeps those that
+	/// move.
+	shown:   bool,
 }
 
 /// A candidate the filter matches.
@@ -110,6 +132,9 @@ enum Act {
 	Move(isize),
 	/// Move the selection a page down (`true`) or up, stopping at the ends.
 	Page(bool),
+	/// Move the selection this many rows (wrapping) and show its candidate
+	/// in the shell's line, keys going to the pane from now on.
+	Show(isize),
 	/// Pick the selected candidate.
 	Accept,
 	/// Close, keeping what was typed.
@@ -139,6 +164,7 @@ pub fn mount(app: &mut Tern) {
 			<div ref=list class="tn-cmp-list" role="listbox" aria-label="Completions"></div>
 		</div>
 	);
+	ui.on_capture(body, EventKind::KeyDown, shown_key);
 	app.complete = Complete {
 		root:   r.root,
 		prefix: r.prefix,
@@ -156,7 +182,7 @@ pub const fn is_open(app: &Tern) -> bool {
 }
 
 /// Applies the session's completion traffic, then closes a popover whose
-/// pane is gone or ended and dismisses one whose pane lost focus.
+/// pane is gone or ended and leaves one whose pane lost focus ([`leave`]).
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("completion_sync").entered();
 	for event in std::mem::take(&mut app.session.completions) {
@@ -164,6 +190,16 @@ pub fn sync(app: &mut Tern) {
 			Completing::Asked { pane, request } => open(app, pane, request),
 			Completing::Moved(pane) => {
 				if app.complete.open.as_ref().is_some_and(|o| o.pane == pane) {
+					close(app);
+				}
+			},
+			Completing::Ended { pane, id } => {
+				if app
+					.complete
+					.open
+					.as_ref()
+					.is_some_and(|o| o.pane == pane && o.request.id == id)
+				{
 					close(app);
 				}
 			},
@@ -175,15 +211,28 @@ pub fn sync(app: &mut Tern) {
 	if app.session.pane(pane).is_none_or(|p| p.term.is_none()) {
 		close(app);
 	} else if app.session.focus_id() != Some(pane) || !app.session.window_focused {
-		dismiss(app);
+		leave(app);
 	}
 }
 
-/// A press outside the popover dismisses it.
+/// A press outside the popover leaves it ([`leave`]).
 pub fn press_outside(app: &mut Tern, target: NodeId) {
 	let root = app.complete.root;
 	if is_open(app) && target != root && !app.ui.ancestors(target).any(|a| a == root) {
-		dismiss(app);
+		leave(app);
+	}
+}
+
+/// Closes as the user turns elsewhere: a candidate shown in the line stays
+/// there (picked), else nothing was picked.
+fn leave(app: &mut Tern) {
+	match &app.complete.open {
+		Some(o) if o.shown => {
+			let sel = o.sel;
+			accept(app, sel);
+		},
+		Some(_) => dismiss(app),
+		None => {},
 	}
 }
 
@@ -197,7 +246,8 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 	ui.set_input_value(input, "");
 	ui.set_style(root, "");
 	ui.remove_attr(root, "hidden");
-	app.complete.open = Some(Open { pane, request, hits: Vec::new(), rows: Vec::new(), sel: 0 });
+	app.complete.open =
+		Some(Open { pane, request, hits: Vec::new(), rows: Vec::new(), sel: 0, shown: false });
 	render(app);
 	// A new popover's count shows at once; the filter's changes roll.
 	let (found, of) = (app.complete.found, app.complete.of);
@@ -405,6 +455,10 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, item: &Item, hit: &Hit, on: bool) 
 	}
 	let root = r.root;
 	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
+		// The line shows the selected candidate: only keys move it.
+		if app.complete.open.as_ref().is_some_and(|o| o.shown) {
+			return;
+		}
 		if let Some(i) = row_of(app, root) {
 			select(app, i, false);
 		}
@@ -444,26 +498,103 @@ fn select(app: &mut Tern, i: usize, reveal: bool) {
 	}
 }
 
+/// Selects row `i` and shows its candidate in the shell's line
+/// (`cmp;sel`); the first time, focus goes back to the pane, so keys reach
+/// the shell from then on ([`shown_key`]).
+fn show(app: &mut Tern, i: usize) {
+	select(app, i, true);
+	let Some(o) = &mut app.complete.open else {
+		return;
+	};
+	let Some(hit) = o.hits.get(o.sel) else {
+		return;
+	};
+	let bytes = completion::show(o.request.id, &o.request.items[hit.item].word);
+	let (pane, first) = (o.pane, !o.shown);
+	o.shown = true;
+	send(app, pane, &bytes);
+	if first {
+		app.ui.blur();
+		super::stage::focus_grid(app);
+	}
+}
+
+/// Selects row `i`, showing it in the line when the line shows the
+/// selection.
+fn go(app: &mut Tern, i: usize) {
+	if app.complete.open.as_ref().is_some_and(|o| o.shown) {
+		show(app, i);
+	} else {
+		select(app, i, true);
+	}
+}
+
 /// The filter's keys (see the module docs); the rest edit it.
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let Some(key) = &ev.key else {
 		return;
 	};
 	let empty = app.ui.input_value(app.complete.input).is_empty();
+	let inline = app.complete.open.as_ref().is_some_and(|o| o.request.inline);
 	let mods = app.session.settings.keyboard().physical(ev.mods);
-	let Some(act) = act(key, mods, empty) else {
+	let Some(act) = act(key, mods, empty, inline) else {
 		return;
 	};
 	ev.prevent();
 	ev.stop();
+	run(app, act);
+}
+
+/// Keys while a candidate shows in the shell's line, focus in the pane:
+/// those that move it ([`shown_act`]) stay here; any other picks it and
+/// goes on to the shell, so ↵ runs the line and Space starts the next
+/// word, as in the shell's own menu. A modifier pressed alone waits for
+/// its key.
+fn shown_key(app: &mut Tern, ev: &mut Event) {
+	let Some(sel) = app
+		.complete
+		.open
+		.as_ref()
+		.filter(|o| o.shown)
+		.map(|o| o.sel)
+	else {
+		return;
+	};
+	let Some(key) = &ev.key else {
+		return;
+	};
+	if matches!(key, Key::Other(code) if MODIFIER_KEYS.contains(code)) {
+		return;
+	}
+	let mods = app.session.settings.keyboard().physical(ev.mods);
+	match shown_act(key, mods) {
+		Some(act) => {
+			ev.prevent();
+			ev.stop();
+			run(app, act);
+		},
+		None => accept(app, sel),
+	}
+}
+
+/// The row `by` rows from the selected one, wrapping; `None` without rows.
+fn step(app: &Tern, by: isize) -> Option<usize> {
+	let o = app.complete.open.as_ref()?;
+	let n = o.rows.len() as isize;
+	(n > 0).then(|| (o.sel as isize + by).rem_euclid(n) as usize)
+}
+
+/// Does what a key asked for.
+fn run(app: &mut Tern, act: Act) {
 	match act {
-		Act::Move(step) => {
-			if let Some(o) = &app.complete.open
-				&& !o.rows.is_empty()
-			{
-				let n = o.rows.len() as isize;
-				let to = (o.sel as isize + step).rem_euclid(n) as usize;
-				select(app, to, true);
+		Act::Move(by) => {
+			if let Some(to) = step(app, by) {
+				go(app, to);
+			}
+		},
+		Act::Show(by) => {
+			if let Some(to) = step(app, by) {
+				show(app, to);
 			}
 		},
 		Act::Page(down) => {
@@ -476,7 +607,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 				} else {
 					o.sel.saturating_sub(page)
 				};
-				select(app, to, true);
+				go(app, to);
 			}
 		},
 		Act::Accept => {
@@ -499,22 +630,28 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
-/// A mouse or pen press inside the popover keeps focus in the filter (rows
-/// still click); a finger's is left alone, so it pans the list.
+/// A mouse or pen press inside the popover keeps focus where it is, in the
+/// filter or, while a candidate shows in the line, in the pane (rows still
+/// click); a finger's is left alone, so it pans the list.
 fn keep_focus(app: &mut Tern, ev: &mut Event) {
-	if ev.target != app.complete.input && ev.pointer.kind != PointerType::Touch {
+	let shown = app.complete.open.as_ref().is_some_and(|o| o.shown);
+	if (shown || ev.target != app.complete.input) && ev.pointer.kind != PointerType::Touch {
 		ev.prevent();
 	}
 }
 
 /// What `key` with physical `mods` ([`stencil_termview::Keyboard::physical`]:
-/// `ctrl` is the Ctrl key on every host) does; `empty`: the filter is empty.
-const fn act(key: &Key, mods: Modifiers, empty: bool) -> Option<Act> {
+/// `ctrl` is the Ctrl key on every host) does in the filter; `empty`: the
+/// filter is empty; `inline`: the shell can show a candidate in its line
+/// ([`Request::inline`]), so Tab does.
+const fn act(key: &Key, mods: Modifiers, empty: bool, inline: bool) -> Option<Act> {
 	let ctrl = mods.ctrl && !mods.meta && !mods.alt;
 	let plain = !(mods.ctrl || mods.meta || mods.alt || mods.shift);
 	Some(match key {
 		Key::Up => Act::Move(-1),
 		Key::Down => Act::Move(1),
+		Key::Tab if inline && mods.shift => Act::Show(-1),
+		Key::Tab if inline => Act::Show(0),
 		Key::Tab if mods.shift => Act::Move(-1),
 		Key::Tab => Act::Move(1),
 		Key::Char('p') if ctrl => Act::Move(-1),
@@ -527,6 +664,27 @@ const fn act(key: &Key, mods: Modifiers, empty: bool) -> Option<Act> {
 		Key::Char('g') if ctrl => Act::Dismiss,
 		Key::Char('w') if ctrl => Act::Clear,
 		Key::Backspace if empty && plain => Act::Erase,
+		_ => return None,
+	})
+}
+
+/// What `key` with physical `mods` does while a candidate shows in the
+/// shell's line: move it, or dismiss; `None` for keys the shell gets.
+const fn shown_act(key: &Key, mods: Modifiers) -> Option<Act> {
+	let ctrl = mods.ctrl && !mods.meta && !mods.alt;
+	let held = mods.ctrl || mods.meta || mods.alt;
+	let plain = !(held || mods.shift);
+	Some(match key {
+		Key::Tab if !held && mods.shift => Act::Move(-1),
+		Key::Tab if !held => Act::Move(1),
+		Key::Up if plain => Act::Move(-1),
+		Key::Down if plain => Act::Move(1),
+		Key::Char('p') if ctrl => Act::Move(-1),
+		Key::Char('n') if ctrl => Act::Move(1),
+		Key::PageDown if plain => Act::Page(true),
+		Key::PageUp if plain => Act::Page(false),
+		Key::Escape if plain => Act::Dismiss,
+		Key::Char('g') if ctrl => Act::Dismiss,
 		_ => return None,
 	})
 }
@@ -709,7 +867,7 @@ mod tests {
 	use stencil_term::completion::{Group, Item, ItemKind, Request};
 	use stencil_ui::{Key, Modifiers};
 
-	use super::{Act, act, heading, rank};
+	use super::{Act, act, heading, rank, shown_act};
 
 	fn item(word: &str, desc: Option<&str>, group: Option<usize>) -> Item {
 		Item {
@@ -733,6 +891,7 @@ mod tests {
 				.collect(),
 			items,
 			more: false,
+			inline: false,
 		}
 	}
 
@@ -831,15 +990,45 @@ mod tests {
 		let none = Modifiers::default();
 		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
 		let shift = Modifiers { shift: true, ..Modifiers::default() };
-		assert_eq!(act(&Key::Tab, none, false), Some(Act::Move(1)));
-		assert_eq!(act(&Key::Tab, shift, false), Some(Act::Move(-1)));
-		assert_eq!(act(&Key::Char('p'), ctrl, false), Some(Act::Move(-1)));
-		assert_eq!(act(&Key::Char('p'), none, false), None, "a letter edits the filter");
-		assert_eq!(act(&Key::Right, none, false), Some(Act::Accept));
-		assert_eq!(act(&Key::Right, shift, false), None, "⇧→ selects in the field");
-		assert_eq!(act(&Key::Char('g'), ctrl, true), Some(Act::Dismiss));
-		assert_eq!(act(&Key::Char('w'), ctrl, false), Some(Act::Clear));
-		assert_eq!(act(&Key::Backspace, none, true), Some(Act::Erase));
-		assert_eq!(act(&Key::Backspace, none, false), None, "⌫ edits a non-empty filter");
+		assert_eq!(act(&Key::Tab, none, false, false), Some(Act::Move(1)));
+		assert_eq!(act(&Key::Tab, shift, false, false), Some(Act::Move(-1)));
+		assert_eq!(act(&Key::Char('p'), ctrl, false, false), Some(Act::Move(-1)));
+		assert_eq!(act(&Key::Char('p'), none, false, false), None, "a letter edits the filter");
+		assert_eq!(act(&Key::Right, none, false, false), Some(Act::Accept));
+		assert_eq!(act(&Key::Right, shift, false, false), None, "⇧→ selects in the field");
+		assert_eq!(act(&Key::Char('g'), ctrl, true, false), Some(Act::Dismiss));
+		assert_eq!(act(&Key::Char('w'), ctrl, false, false), Some(Act::Clear));
+		assert_eq!(act(&Key::Backspace, none, true, false), Some(Act::Erase));
+		assert_eq!(act(&Key::Backspace, none, false, false), None, "⌫ edits a non-empty filter");
+	}
+
+	#[test]
+	fn tab_shows_the_candidate_in_a_line_that_can_and_then_only_moving_keys_stay() {
+		let none = Modifiers::default();
+		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+		let shift = Modifiers { shift: true, ..Modifiers::default() };
+		let cmd = Modifiers { meta: true, ..Modifiers::default() };
+		// The first ⇥ shows the selected candidate, ⇧⇥ the one before it;
+		// ↓ still only moves in the list and ↵ still only picks.
+		assert_eq!(act(&Key::Tab, none, false, true), Some(Act::Show(0)));
+		assert_eq!(act(&Key::Tab, shift, false, true), Some(Act::Show(-1)));
+		assert_eq!(act(&Key::Down, none, false, true), Some(Act::Move(1)));
+		assert_eq!(act(&Key::Enter, none, false, true), Some(Act::Accept));
+		// Shown: moving keys and Esc stay with the list.
+		assert_eq!(shown_act(&Key::Tab, none), Some(Act::Move(1)));
+		assert_eq!(shown_act(&Key::Tab, shift), Some(Act::Move(-1)));
+		assert_eq!(shown_act(&Key::Up, none), Some(Act::Move(-1)));
+		assert_eq!(shown_act(&Key::Char('n'), ctrl), Some(Act::Move(1)));
+		assert_eq!(shown_act(&Key::PageDown, none), Some(Act::Page(true)));
+		assert_eq!(shown_act(&Key::Escape, none), Some(Act::Dismiss));
+		// The rest go to the shell: the line runs, the next word starts,
+		// typing goes on, the app's chords still work.
+		assert_eq!(shown_act(&Key::Enter, none), None);
+		assert_eq!(shown_act(&Key::Space, none), None);
+		assert_eq!(shown_act(&Key::Char('x'), none), None);
+		assert_eq!(shown_act(&Key::Backspace, none), None);
+		assert_eq!(shown_act(&Key::Right, none), None);
+		assert_eq!(shown_act(&Key::Tab, ctrl), None);
+		assert_eq!(shown_act(&Key::Down, cmd), None);
 	}
 }

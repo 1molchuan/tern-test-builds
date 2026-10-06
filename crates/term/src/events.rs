@@ -116,6 +116,10 @@ pub enum Event {
 	/// window showing the pane answers, with [`crate::completion::ack`] and
 	/// then [`crate::completion::pick`] or [`crate::completion::dismiss`].
 	Completion(crate::completion::Request),
+	/// APC `cmp;end;<id>`: the shell's widget for request `id` stopped
+	/// waiting on its own (input reached it) and reads no answer: a popover
+	/// still showing the request closes unanswered.
+	CompletionEnded(u64),
 	/// The shell reported its state for a native prompt: at a new prompt
 	/// (`npp;s`, `new_prompt`) or while it is up (`npp;m`). Tern's segment
 	/// engine watches it.

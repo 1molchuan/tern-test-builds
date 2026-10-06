@@ -28,6 +28,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Snap text to pixels moved to Settings › Appearance, beside the font settings
 - omp: images a tool or reply shows (a phone screenshot) are at most 20 lines tall at their own ratio instead of filling the column; click one to see it large
+- **Tab completes into the line**: with the zsh completion list open, Tab puts the selected candidate in the command line and Tab again the next (⇧Tab, ↑ ↓ go back and forth), so Space types on after it and one ↵ runs the line, as in the shell's own menu; Esc puts the line back, and ↵ after the arrows still only picks
 
 ### Fixed
 
@@ -54,6 +55,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - zsh options such as `ksh_arrays`, `no_unset` or `ignore_braces` in your `.zshrc` no longer break the shell integration or the native prompt (a stray `[1]` in the prompt, `parse error near }`, or `parameter not set` on every key)
 - On Windows, the Shell setting recognizes a shell however its name is capitalized (`PowerShell.EXE`, `CMD.EXE`)
 - Typing right after a prompt no longer stalls with an imported powerlevel10k prompt: your own p10k segments run once per prompt, not again when the git status arrives
+- With zsh-autosuggestions, the rest of a suggestion stays dimmed and up to date after Tab completes part of it
 
 ## 0.5.1
 

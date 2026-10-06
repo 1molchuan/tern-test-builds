@@ -706,6 +706,14 @@ pub enum Completing {
 	/// Pane `.0`'s shell moved on (a command started or finished): its
 	/// completion widget is gone, so an open popover closes unanswered.
 	Moved(u64),
+	/// Pane `pane`'s widget for request `id` stopped waiting on its own
+	/// (input reached it): a popover showing that request closes unanswered.
+	Ended {
+		/// The pane.
+		pane: u64,
+		/// The request.
+		id:   u64,
+	},
 }
 
 /// Everything Tern shows.
@@ -3269,6 +3277,11 @@ impl Session {
 						self
 							.completions
 							.push(Completing::Asked { pane: pane.id, request });
+					},
+					Event::CompletionEnded(id) if seen => {
+						self
+							.completions
+							.push(Completing::Ended { pane: pane.id, id });
 					},
 					Event::TransferRequest(request) => {
 						term.respond(|s| s.permit_transfer(&request.id, false));
