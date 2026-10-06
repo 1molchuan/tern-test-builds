@@ -31,8 +31,14 @@ impl GitRepo {
 			return Ok(repo.to_thread_local());
 		}
 		let span = tracing::debug_span!("gix_open", root = %self.root().display()).entered();
+		// The discovered `.git` entry (directory, or gitfile for linked
+		// worktrees and separate git dirs), never the checkout root: gix treats
+		// any `*.git` path as the metadata directory itself instead of probing
+		// `<path>/.git`, so a checkout named `repo.git` would fail to open. The
+		// entry also keeps gix deriving the work tree from it, which the
+		// resolved `git_dir` alone cannot for separate git dirs.
 		let opened = open_options()
-			.open(self.root())
+			.open(&self.info().git_entry_path)
 			.map_err(|err| Error::backend("git open", err))?;
 		drop(span);
 		// A concurrent open may have won the race; either handle is equivalent.

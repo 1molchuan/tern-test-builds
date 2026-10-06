@@ -13,6 +13,7 @@ mod blob;
 mod cli;
 mod diff;
 mod excludes;
+mod filter;
 mod open;
 mod patch;
 pub mod program;
@@ -485,5 +486,39 @@ mod tests {
 		assert_eq!(info.repo_root, std::path::absolute(&linked).unwrap());
 		assert!(info.head_path.is_file());
 		assert_ne!(info.git_dir, info.common_dir);
+	}
+
+	#[test]
+	fn gix_opens_checkouts_whose_directory_name_ends_in_dot_git() {
+		let temp = tempfile::tempdir().unwrap();
+		let main = temp.path().join("repo.git");
+		fs::create_dir_all(&main).unwrap();
+		run_git(&main, &["init", "-q", "-b", "main"]);
+		run_git(&main, &["config", "user.name", "VCS Test"]);
+		run_git(&main, &["config", "user.email", "vcs@example.com"]);
+		run_git(&main, &["commit", "-q", "--allow-empty", "-m", "init"]);
+		let linked = temp.path().join("linked.git");
+		run_git(&main, &["worktree", "add", "-q", linked.to_str().unwrap(), "-b", "wt"]);
+
+		// gix treats a `*.git` path as the metadata directory itself, so the
+		// checkout root must never be handed to it in place of the `.git` entry.
+		for (root, git_dir) in
+			[(&main, main.join(".git")), (&linked, main.join(".git/worktrees/linked.git"))]
+		{
+			let opened = GitRepo::discover(root)
+				.unwrap()
+				.expect("checkout")
+				.gix()
+				.unwrap();
+			assert_eq!(
+				fs::canonicalize(opened.git_dir()).unwrap(),
+				fs::canonicalize(&git_dir).unwrap()
+			);
+			assert_eq!(
+				fs::canonicalize(opened.workdir().expect("non-bare checkout")).unwrap(),
+				fs::canonicalize(root).unwrap()
+			);
+			opened.head_id().expect("HEAD resolves");
+		}
 	}
 }
