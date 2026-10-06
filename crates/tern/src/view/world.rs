@@ -1626,7 +1626,8 @@ impl Tern {
 		let mut faces = serde_json::Map::new();
 		for style in FontStyle::ALL.into_iter().skip(1) {
 			let typed = style.typed(&self.session.settings);
-			let styled = crate::profile::Face::styled(&mut self.ui.fonts, style, typed, &face);
+			let grid = &self.session.settings.font_family;
+			let styled = crate::profile::Face::styled(&mut self.ui.fonts, style, typed, grid);
 			faces.insert(
 				style.word().to_owned(),
 				json!({ "font_family": typed, "face": styled.used() }),

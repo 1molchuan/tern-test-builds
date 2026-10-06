@@ -37,7 +37,7 @@ use smallvec::SmallVec;
 pub use self::raster::{glyph_mask, rasterize};
 use crate::fonts::{
 	Face, FaceId, FontInstance, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI,
-	emoji_presentation, family_key, interpolate,
+	emoji_presentation, family_key, interpolate, weight_distance,
 };
 
 /// Point size used for size-independent CoreText handles (matching, fallback).
@@ -155,24 +155,166 @@ fn ns_weight(css: f32) -> f64 {
 	interpolate(&TABLE, css)
 }
 
+/// CSS weight of a `kCTFontWeightTrait` on the `NSFontWeight` scale
+/// ([`ns_weight`] inverted).
+fn css_weight(ns: f64) -> f32 {
+	const TABLE: [(f32, f64); 9] = [
+		(-0.8, 100.0),
+		(-0.6, 200.0),
+		(-0.4, 300.0),
+		(0.0, 400.0),
+		(0.23, 500.0),
+		(0.3, 600.0),
+		(0.4, 700.0),
+		(0.56, 800.0),
+		(0.62, 900.0),
+	];
+	interpolate(&TABLE, ns as f32) as f32
+}
+
 /// An installed family by name at a CSS weight and style, or `None` when
 /// CoreText only finds a substitute from another family. Names match by
 /// [`family_key`], so `JetBrains Mono Nerd Font` finds the installed
-/// `JetBrainsMono Nerd Font`.
+/// `JetBrainsMono Nerd Font`; a listed family's face is picked by CSS font
+/// matching ([`matching_member`]), any other name (a PostScript name) by
+/// CoreText.
 pub fn family_font(name: &str, weight: f32, italic: bool) -> Option<CFRetained<CTFont>> {
 	let key = family_key(name);
+	if let Some(installed) = installed_family(&key)
+		&& let Some(member) = matching_member(&key, &installed, weight, italic)
+	{
+		// SAFETY: a null matrix selects the identity transform.
+		return Some(unsafe { CTFont::with_font_descriptor(&member, BASE_SIZE, ptr::null()) });
+	}
 	let accepts = |font: &CTFont| {
 		// SAFETY: plain getters on a live font.
 		let (found, postscript) = unsafe { (font.family_name(), font.post_script_name()) };
 		family_key(&found.to_string()) == key || family_key(&postscript.to_string()) == key
 	};
 	let font = descriptor_font(name, weight, italic);
-	if accepts(&font) {
-		return Some(font);
-	}
-	let installed = installed_family(&key)?;
-	let font = descriptor_font(&installed, weight, italic);
 	accepts(&font).then_some(font)
+}
+
+/// A face of an installed family as CSS font matching sees it.
+struct Member {
+	/// Its descriptor, which makes the font.
+	descriptor: CFRetained<CTFontDescriptor>,
+	/// CSS weight: the `OS/2` table's `usWeightClass`, or for an instance
+	/// of a variable font (which shares that table with its siblings) its
+	/// `kCTFontWeightTrait`.
+	weight:     f32,
+	/// Distance of its `OS/2` `usWidthClass` from normal (5).
+	width:      u16,
+	/// Whether it is italic or oblique.
+	italic:     bool,
+}
+
+thread_local! {
+	/// The faces of installed families by [`family_key`], as of an
+	/// [`installed_generation`]: listing them makes a font of each.
+	static MEMBERS: RefCell<FxHashMap<String, (u64, Vec<Member>)>> =
+		RefCell::new(FxHashMap::default());
+}
+
+/// The descriptor of the face CSS font matching (CSS Fonts 4 §5.2: width
+/// closest to normal, then style, then weight) picks from installed family
+/// `family` (key `key`) at `weight` and style; `None` when CoreText lists
+/// no face of it.
+///
+/// Not CoreText's own matching on `kCTFontWeightTrait`: that trait follows
+/// `NSFontWeight` in Apple's fonts (Light -0.4) but its own mapping of
+/// `usWeightClass` in others (Light -0.23, ExtraLight -0.4), where asking
+/// for weight 300 as -0.4 finds the ExtraLight face.
+fn matching_member(
+	key: &str,
+	family: &str,
+	weight: f32,
+	italic: bool,
+) -> Option<CFRetained<CTFontDescriptor>> {
+	let generation = installed_generation();
+	MEMBERS.with_borrow_mut(|members| {
+		let listed = members
+			.get(key)
+			.is_some_and(|(at, _)| *at == generation);
+		if !listed {
+			members.insert(key.to_owned(), (generation, list_members(key, family)));
+		}
+		let faces = &members.get(key)?.1;
+		let width = faces.iter().map(|face| face.width).min()?;
+		let has_style = faces
+			.iter()
+			.any(|face| face.width == width && face.italic == italic);
+		faces
+			.iter()
+			.filter(|face| face.width == width && (!has_style || face.italic == italic))
+			.min_by(|a, b| {
+				let da = weight_distance((a.weight, a.weight), weight);
+				let db = weight_distance((b.weight, b.weight), weight);
+				da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+			})
+			.map(|face| face.descriptor.clone())
+	})
+}
+
+/// The faces CoreText lists for installed family `family` (key `key`).
+fn list_members(key: &str, family: &str) -> Vec<Member> {
+	let _span = tracing::debug_span!("font_family_members", family).entered();
+	let name = CFString::from_str(family);
+	// SAFETY: reading immutable CoreText constants.
+	let (family_attr, weight_key) = unsafe { (kCTFontFamilyNameAttribute, kCTFontWeightTrait) };
+	let name_value: &CFType = &name;
+	let attributes = CFDictionary::<CFString, CFType>::from_slices(&[family_attr], &[name_value]);
+	// SAFETY: the dictionary maps CFString attribute names to CF values.
+	let descriptor = unsafe { CTFontDescriptor::with_attributes(attributes.as_opaque()) };
+	// SAFETY: plain CoreText query; no mandatory attributes.
+	let Some(found) = (unsafe { descriptor.matching_font_descriptors(None) }) else {
+		return Vec::new();
+	};
+	// SAFETY: the array holds only font descriptors.
+	let found = unsafe { found.cast_unchecked::<CTFontDescriptor>() };
+	let os2 = u32::from_be_bytes(*b"OS/2");
+	let fvar = u32::from_be_bytes(*b"fvar");
+	let mut faces = Vec::new();
+	for descriptor in found.iter() {
+		// SAFETY: a null matrix selects the identity transform.
+		let font = unsafe { CTFont::with_font_descriptor(&descriptor, BASE_SIZE, ptr::null()) };
+		// SAFETY: plain getter on a live font.
+		if family_key(&unsafe { font.family_name() }.to_string()) != key {
+			continue;
+		}
+		// SAFETY: plain table copies on a live font.
+		let (table, variable) = unsafe {
+			let options = CTFontTableOptions::NoOptions;
+			(font.table(os2, options), font.table(fvar, options).is_some())
+		};
+		// SAFETY: the table data is immutable while borrowed here.
+		let classes = table.as_deref().map(|data| unsafe { data.as_bytes_unchecked() });
+		let class = |at: usize| {
+			classes
+				.and_then(|bytes| bytes.get(at..at + 2))
+				.map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
+		};
+		let trait_weight = || {
+			// SAFETY: plain getter on a live font; the traits dictionary maps
+			// CFString keys to CFNumbers.
+			let traits = unsafe { font.traits() };
+			// SAFETY: as above, every value is a CFNumber.
+			let traits = unsafe { traits.cast_unchecked::<CFString, CFNumber>() };
+			traits
+				.get(weight_key)
+				.and_then(|ns| ns.as_f64())
+				.map_or(400.0, css_weight)
+		};
+		let weight = match class(4) {
+			// Below 100: the old 1–9 scale, which the trait reads better.
+			Some(class) if !variable && class >= 100 => f32::from(class.min(1000)),
+			_ => trait_weight(),
+		};
+		let width = class(6).map_or(0, |class| class.abs_diff(5));
+		let italic = is_italic(&font);
+		faces.push(Member { descriptor, weight, width, italic });
+	}
+	faces
 }
 
 /// Changes to the installed and registered fonts seen so far

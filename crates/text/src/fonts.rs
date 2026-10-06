@@ -490,6 +490,35 @@ pub struct SizedFont {
 /// runs resolves without a restart).
 type WeightCache = FxHashMap<(u16, bool), Result<(FaceId, bool), u64>>;
 
+/// A family entry matched to a face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Resolved {
+	/// The face.
+	pub face:      FaceId,
+	/// Whether its italic is synthesized.
+	pub synthetic: bool,
+	/// The CSS weight its instances draw at: the style's, unless the entry
+	/// is a face name whose style words name a weight ([`named_weight`]).
+	pub weight:    f32,
+}
+
+/// What a face name (`JetBrains Mono Light Italic`) reads as: the family its
+/// leading words name and the weight and slant its trailing style words
+/// name.
+#[derive(Clone, Debug)]
+struct FaceName {
+	/// The registered family's key ([`normalize_family`]), or the installed
+	/// family as typed.
+	family:     Arc<str>,
+	/// Whether `family` is a registered (`@font-face`) family.
+	registered: bool,
+	/// The weight the style words name (`Light`: 300); `None` when they
+	/// only name a slant.
+	weight:     Option<f32>,
+	/// The style words name an italic or oblique face.
+	italic:     bool,
+}
+
 /// Family lookup key: lowercase without spaces, hyphens or underscores, so
 /// `Fira Code Nerd Font` finds the installed `FiraCode Nerd Font` and
 /// PostScript names match too.
@@ -513,6 +542,9 @@ pub struct FontSystem {
 	/// System family lookups: name → (weight, italic) → face and synthetic
 	/// italic.
 	system:                   FxHashMap<String, WeightCache>,
+	/// Face names that name no family ([`FontSystem::face_name`]) → how they
+	/// read, or the [`backend::installed_generation`] of a miss.
+	face_names:               FxHashMap<String, Result<FaceName, u64>>,
 	/// Installed fonts of the portable backend (CoreText owns them otherwise).
 	#[cfg(not(coretext))]
 	pub(crate) installed:     backend::Installed,
@@ -551,6 +583,7 @@ impl FontSystem {
 			faces: Vec::new(),
 			families: FxHashMap::default(),
 			system: FxHashMap::default(),
+			face_names: FxHashMap::default(),
 			by_postscript: FxHashMap::default(),
 			#[cfg(not(coretext))]
 			installed: backend::Installed::new(),
@@ -602,6 +635,8 @@ impl FontSystem {
 			.entry(normalize_family(family))
 			.or_default()
 			.push(id);
+		// The new family may be what a face name read as another's names.
+		self.face_names.clear();
 		Ok(())
 	}
 
@@ -613,6 +648,7 @@ impl FontSystem {
 	pub fn add_font_dir(&mut self, dir: &Path) {
 		self.installed.add_dir(dir);
 		self.system.clear();
+		self.face_names.clear();
 		self.fallbacks.clear();
 	}
 
@@ -651,7 +687,9 @@ impl FontSystem {
 		let mut chain = Vec::new();
 		self.resolve_chain(style, &mut chain);
 		let mut utf8 = [0; 4];
-		let (id, _) = self.face_for_cluster(&chain, ch.encode_utf8(&mut utf8), style.italic);
+		let id = self
+			.face_for_cluster(&chain, ch.encode_utf8(&mut utf8), style.italic)
+			.face;
 		let face = &mut self.faces[id as usize];
 		(face.glyph(ch) != 0).then_some((id, &*face))
 	}
@@ -682,13 +720,40 @@ impl FontSystem {
 	/// to, its CSS primary font; `None` when none resolves (its text would
 	/// fall back to the system UI font).
 	pub fn resolved_family(&mut self, style: &TextStyle) -> Option<String> {
-		let (face, _) = (0..style.families.len()).find_map(|at| self.resolve_at(style, at))?;
-		let face = &self.faces[face as usize];
+		let found = (0..style.families.len()).find_map(|at| self.resolve_at(style, at))?;
+		let face = &self.faces[found.face as usize];
 		let font = skrifa::FontRef::from_index(&face.data, face.index).ok()?;
-		[StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
-			.into_iter()
-			.find_map(|id| font.localized_strings(id).english_or_first())
-			.map(|name| name.to_string())
+		font_name(&font, [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME])
+	}
+
+	/// The face [`Self::resolved_family`] finds, named as its family and
+	/// then its style unless that is regular: `JetBrains Mono Light Italic`,
+	/// `SF Mono`. A static face's style is its `name` table's (typographic
+	/// subfamily, else subfamily); a variable face's is the weight it draws
+	/// at (`Light`, `Bold`), then `Italic` for an italic face, as its `name`
+	/// table names only its default instance. `None` when no family of
+	/// `style` resolves.
+	pub fn resolved_face(&mut self, style: &TextStyle) -> Option<String> {
+		let found = (0..style.families.len()).find_map(|at| self.resolve_at(style, at))?;
+		let face = &self.faces[found.face as usize];
+		let font = skrifa::FontRef::from_index(&face.data, face.index).ok()?;
+		let family = font_name(&font, [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME])?;
+		let named = if face.wght.is_some() {
+			let word = weight_name(found.weight.clamp(face.weight.0, face.weight.1));
+			Some(match (word, face.italic) {
+				("", true) => "Italic".to_owned(),
+				(word, true) => format!("{word} Italic"),
+				(word, false) => word.to_owned(),
+			})
+		} else {
+			font_name(&font, [StringId::TYPOGRAPHIC_SUBFAMILY_NAME, StringId::SUBFAMILY_NAME])
+		};
+		let words = named.as_deref().map_or("", str::trim);
+		if words.is_empty() || words.eq_ignore_ascii_case("regular") {
+			Some(family)
+		} else {
+			Some(format!("{family} {words}"))
+		}
 	}
 
 	/// Metrics of font instance `font` at `size` CSS px.
@@ -732,13 +797,13 @@ impl FontSystem {
 	/// Instance of the first family of `style` that resolves to a face (CSS
 	/// primary font).
 	pub(crate) fn primary_font(&mut self, style: &TextStyle) -> u32 {
-		let (face, synthetic) = self.chain_primary(style);
-		self.instance(face, style.weight, synthetic, style.size)
+		let found = self.chain_primary(style);
+		self.instance(found.face, found.weight, found.synthetic, style.size)
 	}
 
 	/// First resolvable face of `style`, then the system UI font, then the
 	/// first registered face.
-	fn chain_primary(&mut self, style: &TextStyle) -> (FaceId, bool) {
+	fn chain_primary(&mut self, style: &TextStyle) -> Resolved {
 		for at in 0..style.families.len() {
 			if let Some(found) = self.resolve_at(style, at) {
 				return found;
@@ -750,12 +815,12 @@ impl FontSystem {
 		let first = self.faces.first().expect(
 			"no font resolves and none is registered: register one with FontSystem::add_face_data",
 		);
-		(0, style.italic && !first.italic)
+		Resolved { face: 0, synthetic: style.italic && !first.italic, weight: style.weight }
 	}
 
 	/// Resolves every family of `style` into `chain` (unresolvable entries
 	/// skipped); never empty.
-	pub(crate) fn resolve_chain(&mut self, style: &TextStyle, chain: &mut Vec<(FaceId, bool)>) {
+	pub(crate) fn resolve_chain(&mut self, style: &TextStyle, chain: &mut Vec<Resolved>) {
 		chain.clear();
 		for at in 0..style.families.len() {
 			if let Some(found) = self.resolve_at(style, at)
@@ -775,28 +840,29 @@ impl FontSystem {
 	/// needs; else the backend's cascade from the primary face for that
 	/// presentation when it suits the cluster better than the chain (a VS16
 	/// heart takes the emoji font over a text font in the chain); else the
-	/// best chain face; else the primary face (`.notdef`).
+	/// best chain face; else the primary face (`.notdef`). A cascade face
+	/// draws at the primary face's weight.
 	pub(crate) fn face_for_cluster(
 		&mut self,
-		chain: &[(FaceId, bool)],
+		chain: &[Resolved],
 		cluster: &str,
 		italic: bool,
-	) -> (FaceId, bool) {
+	) -> Resolved {
 		let primary = chain[0];
 		let Some(ch) = cluster.chars().next() else {
 			return primary;
 		};
 		let presentation = Presentation::of(cluster);
-		let mut best: Option<((FaceId, bool), u8)> = None;
-		for &(face, synthetic) in chain {
-			let Some(score) = self.suitability(face, cluster, presentation) else {
+		let mut best: Option<(Resolved, u8)> = None;
+		for &found in chain {
+			let Some(score) = self.suitability(found.face, cluster, presentation) else {
 				continue;
 			};
 			if score == 3 {
-				return (face, synthetic);
+				return found;
 			}
 			if best.is_none_or(|(_, top)| score > top) {
-				best = Some(((face, synthetic), score));
+				best = Some((found, score));
 			}
 		}
 		// A chain face in the right presentation keeps the cluster even when
@@ -807,10 +873,11 @@ impl FontSystem {
 		{
 			return found;
 		}
-		if let Some(face) = self.fallback(primary.0, ch, presentation)
+		if let Some(face) = self.fallback(primary.face, ch, presentation)
 			&& self.suitability(face, cluster, presentation) > best.map(|(_, score)| score)
 		{
-			return (face, italic && !self.faces[face as usize].italic);
+			let synthetic = italic && !self.faces[face as usize].italic;
+			return Resolved { face, synthetic, weight: primary.weight };
 		}
 		best.map_or(primary, |(found, _)| found)
 	}
@@ -858,15 +925,18 @@ impl FontSystem {
 	/// [`Self::resolve`] for family `at` of `style`, at its weight and
 	/// style; a family among the [`TextStyle::unsynthesized`] never
 	/// synthesizes italic (its upright face draws as it is).
-	fn resolve_at(&mut self, style: &TextStyle, at: usize) -> Option<(FaceId, bool)> {
+	fn resolve_at(&mut self, style: &TextStyle, at: usize) -> Option<Resolved> {
 		let family = style.families.get(at)?;
-		let (face, synthetic) = self.resolve(family, style.weight, style.italic)?;
-		Some((face, synthetic && at >= style.unsynthesized))
+		let found = self.resolve(family, style.weight, style.italic)?;
+		Some(Resolved { synthetic: found.synthetic && at >= style.unsynthesized, ..found })
 	}
 
-	/// Resolves one family entry to a face and whether italic must be
-	/// synthesized: registered families, then system fonts, then aliases.
-	fn resolve(&mut self, family: &Family, weight: f32, italic: bool) -> Option<(FaceId, bool)> {
+	/// Resolves one family entry to a face, whether italic must be
+	/// synthesized and the weight it draws at: registered families, then
+	/// system fonts, then aliases, then a face name's family
+	/// ([`Self::face_name`]).
+	fn resolve(&mut self, family: &Family, weight: f32, italic: bool) -> Option<Resolved> {
+		let at_weight = |(face, synthetic): (FaceId, bool)| Resolved { face, synthetic, weight };
 		let found = match family {
 			Family::SystemUi => self.system(SYSTEM_UI, weight, italic),
 			Family::Monospace => self.system(SYSTEM_MONO, weight, italic),
@@ -876,7 +946,7 @@ impl FontSystem {
 			Family::Named(name) => {
 				let key = normalize_family(name);
 				if let Some(ids) = self.families.get(&key) {
-					return self.match_registered(ids, weight, italic);
+					return self.match_registered(ids, weight, italic).map(at_weight);
 				}
 				if let Some(generic) = generic_family(&key) {
 					return self.resolve(&generic, weight, italic);
@@ -898,10 +968,69 @@ impl FontSystem {
 					Some(_) => None,
 					None => self.system(name.trim().trim_matches(['"', '\'']), weight, italic),
 				};
-				return found.or_else(|| self.aliased(&Family::Named(key), weight, italic));
+				return found
+					.or_else(|| self.aliased(&Family::Named(key), weight, italic))
+					.map(at_weight)
+					.or_else(|| self.face_name(name, weight, italic));
 			},
 		};
-		found.or_else(|| self.aliased(family, weight, italic))
+		found
+			.or_else(|| self.aliased(family, weight, italic))
+			.map(at_weight)
+	}
+
+	/// Face name `name` (`JetBrainsMono Nerd Font Mono Light`, `Fira Code
+	/// SemiBold`, `Iosevka-BoldItalic`: a family, then style words), which
+	/// names no family itself: CSS matching in the family its leading words
+	/// name (the longest that is registered or installed) at the weight its
+	/// style words make of `weight` ([`named_weight`]), italic when they or
+	/// `italic` say so. Kitty, fontconfig and CoreText take such names for
+	/// the face; the family's other faces stay in reach, so a Light face
+	/// name's bold text is Bold and its italic text Light Italic.
+	fn face_name(&mut self, name: &str, weight: f32, italic: bool) -> Option<Resolved> {
+		let installed = backend::installed_generation();
+		let read = match self.face_names.get(name) {
+			Some(Ok(read)) => read.clone(),
+			Some(Err(missed)) if *missed == installed => return None,
+			_ => {
+				let read = self.read_face_name(name);
+				self
+					.face_names
+					.insert(name.to_owned(), read.clone().ok_or(installed));
+				read?
+			},
+		};
+		let weight = read
+			.weight
+			.map_or(weight, |named| named_weight(named, weight));
+		let italic = italic || read.italic;
+		let found = if read.registered {
+			let ids = self.families.get(&*read.family)?;
+			self.match_registered(ids, weight, italic)
+		} else {
+			self.system(&read.family, weight, italic)
+		}?;
+		Some(Resolved { face: found.0, synthetic: found.1, weight })
+	}
+
+	/// How `name` reads as a face name ([`face_name_readings`]): the first
+	/// reading whose family is registered or installed.
+	fn read_face_name(&mut self, name: &str) -> Option<FaceName> {
+		for (family, weight, italic) in face_name_readings(name) {
+			let key = normalize_family(family);
+			let (family, registered) = if self.families.contains_key(&key) {
+				(key, true)
+			} else if self
+				.system(family, weight.unwrap_or(400.0), italic)
+				.is_some()
+			{
+				(family.to_owned(), false)
+			} else {
+				continue;
+			};
+			return Some(FaceName { family: family.into(), registered, weight, italic });
+		}
+		None
 	}
 
 	/// The registered family `family` is aliased to, matched at `weight`/style.
@@ -1034,6 +1163,106 @@ fn normalize_family(name: &str) -> String {
 	name.trim().trim_matches(['"', '\'']).trim().to_lowercase()
 }
 
+/// The first of `ids` in `font`'s `name` table, in English or else its
+/// first language.
+fn font_name(font: &skrifa::FontRef, ids: [StringId; 2]) -> Option<String> {
+	ids
+		.into_iter()
+		.find_map(|id| font.localized_strings(id).english_or_first())
+		.map(|name| name.to_string())
+}
+
+/// CSS weights of the weight words face names end in, in [`family_key`]
+/// form (`Semi Bold`, `semi-bold` and `SemiBold` are all `semibold`).
+const WEIGHT_WORDS: [(&str, f32); 17] = [
+	("thin", 100.0),
+	("hairline", 100.0),
+	("extralight", 200.0),
+	("ultralight", 200.0),
+	("light", 300.0),
+	("regular", 400.0),
+	("normal", 400.0),
+	("book", 400.0),
+	("roman", 400.0),
+	("medium", 500.0),
+	("semibold", 600.0),
+	("demibold", 600.0),
+	("bold", 700.0),
+	("extrabold", 800.0),
+	("ultrabold", 800.0),
+	("black", 900.0),
+	("heavy", 900.0),
+];
+
+/// The usual name of the weight nearest CSS `weight` (`Light`, `Bold`), empty
+/// for normal (400).
+fn weight_name(weight: f32) -> &'static str {
+	const NAMES: [&str; 9] =
+		["Thin", "ExtraLight", "Light", "", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"];
+	let at = (weight / 100.0).round().clamp(1.0, 9.0) as usize - 1;
+	NAMES[at]
+}
+
+/// The weight (`None`: unnamed) and slant style words name, given in
+/// [`family_key`] form: a weight word, `italic` or `oblique`, or a weight
+/// word then one of those (`lightitalic`); `None` when they are no style.
+fn face_style(key: &str) -> Option<(Option<f32>, bool)> {
+	let (weight, italic) = match key
+		.strip_suffix("italic")
+		.or_else(|| key.strip_suffix("oblique"))
+	{
+		Some(rest) => (rest, true),
+		None => (key, false),
+	};
+	if weight.is_empty() {
+		return italic.then_some((None, true));
+	}
+	WEIGHT_WORDS
+		.iter()
+		.find(|(word, _)| *word == weight)
+		.map(|&(_, value)| (Some(value), italic))
+}
+
+/// The readings of `name` as a face name: a family (as typed), then style
+/// words ([`face_style`]) after a space, hyphen or underscore, with the
+/// weight and slant they name; the longest family first, so
+/// `X Mono Light` reads as family `X Mono` and not `X`.
+fn face_name_readings(name: &str) -> impl Iterator<Item = (&str, Option<f32>, bool)> {
+	let name = name.trim().trim_matches(['"', '\'']).trim();
+	let separator = |c: char| c.is_whitespace() || matches!(c, '-' | '_');
+	let mut starts: SmallVec<[usize; 8]> = SmallVec::new();
+	let mut after_separator = false;
+	for (at, c) in name.char_indices() {
+		if separator(c) {
+			after_separator = true;
+		} else {
+			if after_separator && at > 0 {
+				starts.push(at);
+			}
+			after_separator = false;
+		}
+	}
+	starts.into_iter().rev().filter_map(move |at| {
+		let family = name[..at].trim_end_matches(separator);
+		let (weight, italic) = face_style(&family_key(&name[at..]))?;
+		(!family.is_empty()).then_some((family, weight, italic))
+	})
+}
+
+/// The CSS weight text asked for at `requested` draws at in a face name's
+/// family whose style words name weight `named`: the named face stands for
+/// normal (400) text and other weights keep their distance from it, but
+/// bold text never draws lighter than the bold asked for, so a Light face
+/// name's bold is Bold (300 heavier would be SemiBold).
+fn named_weight(named: f32, requested: f32) -> f32 {
+	let shifted = (named + requested - 400.0).clamp(1.0, 1000.0);
+	if requested >= 600.0 {
+		shifted.max(requested)
+	} else {
+		shifted
+	}
+}
+
 /// The generic family a normalized family name stands for.
 fn generic_family(key: &str) -> Option<Family> {
 	match key {
@@ -1109,8 +1338,95 @@ pub fn weight_distance((lo, hi): (f32, f32), desired: f32) -> (u8, f32) {
 
 #[cfg(test)]
 mod tests {
-	use super::{Family, FontSystem, TextStyle, family_key};
+	use super::{Family, FontSystem, TextStyle, WGHT, face_name_readings, family_key};
 	use crate::{InlineItem, ParagraphStyle};
+
+	/// The repository's test fonts.
+	fn font_dir() -> &'static std::path::Path {
+		std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts"))
+	}
+
+	#[test]
+	fn face_names_read_as_their_family_then_style_words() {
+		fn read(name: &str) -> Vec<(&str, Option<f32>, bool)> {
+			face_name_readings(name).collect()
+		}
+		assert_eq!(read("JetBrainsMono Nerd Font Mono Light"), [(
+			"JetBrainsMono Nerd Font Mono",
+			Some(300.0),
+			false
+		)]);
+		// The longest family first: `X Bold` may be a family of its own.
+		assert_eq!(read("X Bold Italic"), [("X Bold", None, true), ("X", Some(700.0), true)]);
+		assert_eq!(read("\"Fira Code Semi-Bold\""), [
+			("Fira Code Semi", Some(700.0), false),
+			("Fira Code", Some(600.0), false)
+		]);
+		assert_eq!(read("JetBrainsMonoNFM-LightItalic"), [(
+			"JetBrainsMonoNFM",
+			Some(300.0),
+			true
+		)]);
+		// No style words: no face name.
+		assert!(read("JetBrainsMono Nerd Font Mono").is_empty());
+		assert!(read("Light").is_empty());
+	}
+
+	#[test]
+	fn face_names_pick_their_face_and_keep_the_family_s_others_in_reach() {
+		let mut fonts = FontSystem::new();
+		// Faces 0–4 one family's, at the weights and slants they register
+		// for; face 5 a family whose name reads as one of its face names;
+		// face 6 a variable family.
+		for (family, file, weight, italic) in [
+			("Test Mono", "BerkeleyMonoNerdFont-Regular.ttf", (300.0, 300.0), false),
+			("Test Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0), false),
+			("Test Mono", "BerkeleyMonoNerdFont-Medium.ttf", (700.0, 700.0), false),
+			("Test Mono", "BerkeleyMonoNerdFont-Regular.ttf", (300.0, 300.0), true),
+			("Test Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0), true),
+			("Test Mono Black", "Excalifont-Regular.ttf", (400.0, 400.0), false),
+			("Test Sans", "GeistVariable.ttf", (100.0, 900.0), false),
+		] {
+			fonts
+				.add_face(family, &font_dir().join(file), weight, italic)
+				.unwrap();
+		}
+		let mut face = |name: &str, weight: f32, italic: bool| {
+			let families = vec![Family::Named(name.to_owned())];
+			let style = TextStyle { families, weight, italic, ..TextStyle::default() };
+			fonts
+				.resolve_at(&style, 0)
+				.map(|found| (found.face, found.weight))
+		};
+		// A family name as before.
+		assert_eq!(face("Test Mono", 400.0, false), Some((1, 400.0)));
+		assert_eq!(face("Test Mono", 700.0, false), Some((2, 700.0)));
+		assert_eq!(face("Test Mono", 400.0, true), Some((4, 400.0)));
+		// A Light face name: Light text, Bold bold text, Light Italic
+		// italic text.
+		assert_eq!(face("Test Mono Light", 400.0, false), Some((0, 300.0)));
+		assert_eq!(face("Test Mono Light", 700.0, false), Some((2, 700.0)));
+		assert_eq!(face("Test Mono Light", 400.0, true), Some((3, 300.0)));
+		// A Bold face name's bold text asks for heavier still.
+		assert_eq!(face("Test Mono Bold", 400.0, false), Some((2, 700.0)));
+		assert_eq!(face("Test Mono Bold", 700.0, false), Some((2, 1000.0)));
+		// Style words name the slant too, in any case and spelling.
+		assert_eq!(face("test mono LIGHT italic", 400.0, false), Some((3, 300.0)));
+		assert_eq!(face("Test Mono-LightItalic", 400.0, false), Some((3, 300.0)));
+		assert_eq!(face("Test Mono Italic", 400.0, false), Some((4, 400.0)));
+		// A family by that name wins over reading it as a face name.
+		assert_eq!(face("Test Mono Black", 400.0, false), Some((5, 400.0)));
+		// Neither a family nor a face name: unresolved, as before.
+		assert_eq!(face("Test Mono Lite", 400.0, false), None);
+		assert_eq!(face("No Such Mono Light", 400.0, false), None);
+		// A variable face draws at the weight the face name names.
+		let style = TextStyle {
+			families: vec![Family::Named("Test Sans Light".to_owned())],
+			..TextStyle::default()
+		};
+		let font = fonts.primary_font(&style);
+		assert_eq!(fonts.fonts[font as usize].variations.as_slice(), [(WGHT, 300.0)]);
+	}
 
 	#[test]
 	fn family_key_ignores_case_spacing_and_separators() {

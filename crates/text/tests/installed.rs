@@ -124,6 +124,28 @@ fn installed_families_resolve_by_name_with_loose_spacing() {
 }
 
 #[test]
+fn face_names_pick_an_installed_family_s_face() {
+	let regular = format!("{ASSETS}/BerkeleyMonoNerdFont-Regular.ttf");
+	let medium = format!("{ASSETS}/BerkeleyMonoNerdFont-Medium.ttf");
+	let dir = FontDir::new("faces", &[&regular, &medium]);
+	let mut fonts = fonts(&dir);
+	let mut face = |name: &str, weight: f32| {
+		let style = TextStyle { weight, ..style(&[name]) };
+		fonts.resolved_face(&style)
+	};
+	// The installed family indexes its typographic name only; its Medium
+	// face's name picks that face, in any case and spacing.
+	assert_eq!(face("BerkeleyMono Nerd Font", 400.0).as_deref(), Some("BerkeleyMono Nerd Font"));
+	for name in ["BerkeleyMono Nerd Font Medium", "berkeleymono nerd font MEDIUM"] {
+		assert_eq!(face(name, 400.0).as_deref(), Some("BerkeleyMono Nerd Font Medium"));
+	}
+	assert_eq!(face("BerkeleyMono Nerd Font Black", 400.0).as_deref(), Some(
+		"BerkeleyMono Nerd Font Medium"
+	));
+	assert_eq!(face("BerkeleyMono Nerd Font Lite", 400.0), None);
+}
+
+#[test]
 fn variation_selectors_pick_emoji_or_text_faces() {
 	// Apple Symbols has a text 🌐 and Zapf Dingbats a text ❤; no text face
 	// here maps 😀.

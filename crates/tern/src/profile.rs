@@ -317,14 +317,17 @@ impl FontStyle {
 	}
 }
 
-/// What the grid's families resolve to among the fonts there are.
+/// What the grid's families resolve to among the fonts there are, each
+/// named as its family and its style unless that is regular
+/// (`JetBrainsMono Nerd Font Mono Light`, `SF Mono`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Face {
-	/// The family the Font setting's names resolve to; `None` when none
+	/// The face the Font setting's names resolve to (a family, or a face
+	/// name such as `JetBrainsMono Nerd Font Mono Light`); `None` when none
 	/// is installed (or the setting is empty).
 	pub chosen:   Option<String>,
-	/// The family the built-in [`FONT_FAMILY`] resolves to: the grid's
-	/// face without `chosen`.
+	/// The face the built-in [`FONT_FAMILY`] resolves to: the grid's face
+	/// without `chosen`.
 	pub fallback: Option<String>,
 }
 
@@ -339,20 +342,23 @@ impl Face {
 
 	/// Resolves `typed`, the families of `style`'s own setting, in `fonts`
 	/// at that style's weight and slant; without one installed the style
-	/// draws in the grid's regular face, `grid` ([`Face::resolve`]).
-	pub fn styled(fonts: &mut FontSystem, style: FontStyle, typed: &str, grid: &Self) -> Self {
+	/// draws in the grid's families, `grid` (the Font setting, then the
+	/// built-in faces), matched the same way: a Light Font's bold text in
+	/// its family's Bold.
+	pub fn styled(fonts: &mut FontSystem, style: FontStyle, typed: &str, grid: &str) -> Self {
 		let _span = tracing::debug_span!("grid_font_resolve", style = style.word()).entered();
-		Self { chosen: resolve(fonts, typed, style), fallback: grid.used().map(str::to_owned) }
+		let fallback = resolve(fonts, &font_family(grid), style);
+		Self { chosen: resolve(fonts, typed, style), fallback }
 	}
 
-	/// The family the grid draws in.
+	/// The face the grid draws in.
 	pub fn used(&self) -> Option<&str> {
 		self.chosen.as_deref().or(self.fallback.as_deref())
 	}
 }
 
-/// The family the first family `list` names that is installed resolves to
-/// in `fonts`, matched in `style`; `None` when none is.
+/// The face the first family (or face name) `list` names that is installed
+/// resolves to in `fonts`, matched in `style`; `None` when none is.
 fn resolve(fonts: &mut FontSystem, list: &str, style: FontStyle) -> Option<String> {
 	let families: Vec<Family> = families(list)
 		.map(|(name, generic)| Family::Named(generic.unwrap_or(name).to_owned()))
@@ -361,7 +367,7 @@ fn resolve(fonts: &mut FontSystem, list: &str, style: FontStyle) -> Option<Strin
 		return None;
 	}
 	let (weight, italic) = style.matched();
-	fonts.resolved_family(&TextStyle { families, weight, italic, ..TextStyle::default() })
+	fonts.resolved_face(&TextStyle { families, weight, italic, ..TextStyle::default() })
 }
 
 /// Grid drawing and key options.

@@ -550,8 +550,7 @@ fn resolve_face(app: &mut Tern, style: FontStyle, typed: &str) -> Face {
 	if style == FontStyle::Regular {
 		return Face::resolve(fonts, typed);
 	}
-	let grid = Face::resolve(fonts, &app.session.settings.font_family);
-	Face::styled(fonts, style, typed, &grid)
+	Face::styled(fonts, style, typed, &app.session.settings.font_family)
 }
 
 /// Says what a font field's families resolve to as they are typed.

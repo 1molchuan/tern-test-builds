@@ -87,6 +87,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - A wheel notch scrolls one notch on Wayland compositors that predate high-resolution wheel events, not up to one and a half
 - After an update, the session daemon becomes the new build by itself as the first window attaches, every program running on (macOS and Linux), instead of starting new tabs with the old build's shell integration until restarted; the old build's `ssh` did not copy Tern's terminfo entry, so keys looked doubled on hosts without it. A daemon whose restart would end programs still asks first
 - JSON trees in command output (`cat`/`bat` of a `.json` file, `jq`, `curl`) open and close subtrees when you click their arrows or press Enter/Space on them, instead of only turning the arrow
+- A font name that picks a face of a family, such as `JetBrainsMono Nerd Font Mono Light` (as in kitty's `font_family`), draws text in that face instead of falling back to the built-in font; bold and italic use the family's Bold and Light Italic faces, and the Bold, Italic and Bold italic font settings take face names too
+- On macOS, Light and other weights of third-party fonts pick their own face instead of the next lighter one (Light drew as ExtraLight)
 - Enter that ends a Korean (Hangul) composition sends Return after the syllable (`\r`, or `ESC[13u` under the kitty keyboard protocol), not a line feed that omp and other kitty-protocol programs read as Ctrl+J / Shift+Enter; so do Tab, Escape and the arrows the input method passes on after committing, and a field's Enter submits at once instead of needing a second press
 
 ## 0.5.1

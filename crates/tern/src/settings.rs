@@ -1072,7 +1072,10 @@ pub struct Settings {
 	/// The grid's font families as typed (Settings › Appearance › Font):
 	/// one name or a comma list, quotes optional; empty uses the built-in
 	/// faces, which always follow as the fallback
-	/// ([`crate::profile::font_family`]).
+	/// ([`crate::profile::font_family`]). A name may pick a face of a
+	/// family, its style words after it (`JetBrainsMono Nerd Font Mono
+	/// Light`): the grid draws in that face, its bold and italic text in the
+	/// family's faces from that weight on (Bold, Light Italic).
 	pub font_family:             String,
 	/// The families bold text draws in, typed like
 	/// [`Settings::font_family`] (Settings › Appearance › Bold font), with
