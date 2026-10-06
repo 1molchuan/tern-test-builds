@@ -364,6 +364,7 @@ fn draw(
 		chat: Chat::Reader,
 		focused: true,
 		caption: "",
+		place: "",
 		native_editing: true,
 		markdown_composer: false,
 		plain_links: false,

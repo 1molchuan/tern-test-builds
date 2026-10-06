@@ -5,7 +5,8 @@
 //! 24-Hour Time setting; the regional settings on Windows
 //! `GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT)`; `LC_ALL`/`LC_NUMERIC`/
 //! `LC_TIME`/`LANG` on Linux through `newlocale`, which leaves the process
-//! locale alone). The web has none.
+//! locale alone, after the desktop's own clock switch where it has one).
+//! The web has none.
 
 /// A locale's number separators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +86,21 @@ fn strftime_hour12(format: &str) -> Option<bool> {
 		}
 	}
 	None
+}
+
+/// Whether a desktop clock setting as `gsettings get` prints it reads on a
+/// 12-hour clock: GNOME's `'12h'`/`'24h'`, Cinnamon's `clock-use-24h`
+/// `true`/`false`. `None` for anything else.
+#[cfg_attr(
+	not(any(target_os = "linux", test)),
+	expect(dead_code, reason = "no desktop clock settings on this target")
+)]
+fn gsettings_hour12(value: &str) -> Option<bool> {
+	match value.trim() {
+		"'12h'" | "false" => Some(true),
+		"'24h'" | "true" => Some(false),
+		_ => None,
+	}
 }
 
 /// The user's number format, or `None` where the system can't tell.
@@ -246,6 +262,9 @@ mod imp {
 	}
 
 	pub(super) fn hour12() -> Option<bool> {
+		if let Some(hour12) = desktop_hour12() {
+			return Some(hour12);
+		}
 		// SAFETY: as in `number_format`, for the time category.
 		let locale =
 			unsafe { libc::newlocale(libc::LC_TIME_MASK, c"".as_ptr(), std::ptr::null_mut()) };
@@ -257,6 +276,34 @@ mod imp {
 		// SAFETY: made by newlocale above and no longer used.
 		unsafe { libc::freelocale(locale) };
 		hour12
+	}
+
+	/// The desktop's own clock switch, which its panel clock follows
+	/// whatever the locale says: GNOME's `clock-format` (also Unity's,
+	/// Budgie's and Pantheon's) and Cinnamon's `clock-use-24h`, read with
+	/// `gsettings` (straight from dconf, no bus round trip). `None` on other
+	/// desktops or when the setting can't be read.
+	fn desktop_hour12() -> Option<bool> {
+		let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok()?;
+		let (schema, key) = desktop.split(':').find_map(|name| match name {
+			"GNOME" | "Unity" | "Budgie" | "Pantheon" => {
+				Some(("org.gnome.desktop.interface", "clock-format"))
+			},
+			"X-Cinnamon" => Some(("org.cinnamon.desktop.interface", "clock-use-24h")),
+			_ => None,
+		})?;
+		let output = std::process::Command::new("gsettings")
+			.args(["get", schema, key])
+			.stdin(std::process::Stdio::null())
+			.stderr(std::process::Stdio::null())
+			.output()
+			.inspect_err(|err| tracing::debug!(error = %err, "cannot run gsettings"))
+			.ok()?;
+		if !output.status.success() {
+			tracing::debug!(schema, key, status = %output.status, "no desktop clock setting");
+			return None;
+		}
+		super::gsettings_hour12(&String::from_utf8_lossy(&output.stdout))
 	}
 }
 
@@ -275,7 +322,7 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-	use super::{NumberFormat, pattern_hour12, strftime_hour12};
+	use super::{NumberFormat, gsettings_hour12, pattern_hour12, strftime_hour12};
 
 	#[test]
 	fn time_patterns_tell_the_clock() {
@@ -292,6 +339,12 @@ mod tests {
 		assert_eq!(strftime_hour12("%T"), Some(false));
 		assert_eq!(strftime_hour12("%OI:%M %p"), Some(true));
 		assert_eq!(strftime_hour12("%% %M"), None);
+		// GNOME's clock-format and Cinnamon's clock-use-24h.
+		assert_eq!(gsettings_hour12("'24h'\n"), Some(false));
+		assert_eq!(gsettings_hour12("'12h'\n"), Some(true));
+		assert_eq!(gsettings_hour12("true\n"), Some(false));
+		assert_eq!(gsettings_hour12("false\n"), Some(true));
+		assert_eq!(gsettings_hour12(""), None);
 	}
 
 	#[test]

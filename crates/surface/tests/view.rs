@@ -38,6 +38,8 @@ struct Pane {
 	focused:  bool,
 	/// The host's caption for the composer.
 	caption:  String,
+	/// The directory the host names for the composer bar.
+	place:    String,
 	/// The composer draws its Markdown.
 	markdown: bool,
 	/// A plain click opens links.
@@ -81,6 +83,7 @@ impl Pane {
 			still: false,
 			focused: true,
 			caption: String::new(),
+			place: String::new(),
 			markdown: false,
 			plain: false,
 		}
@@ -120,6 +123,7 @@ impl Pane {
 			chat:              self.chat,
 			focused:           self.focused,
 			caption:           &self.caption,
+			place:             &self.place,
 			native_editing:    true,
 			markdown_composer: self.markdown,
 			plain_links:       self.plain,
@@ -2109,6 +2113,59 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 }
 
 #[test]
+fn the_composer_bar_names_the_place_before_omps_facts() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": ""}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "model", "k": "text", "p": {"role": "omp.composer.model", "text": "opus"}},
+				{"id": "extras", "k": "status", "p": {"role": "omp.composer.extras"}},
+				{"id": "usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "$0.13"}},
+			]},
+		]},
+	]}]]));
+	pane.sync(None);
+	let place = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let bar = pane.el("bar").expect("bar drawn");
+		let kids = ui.children(bar);
+		kids
+			.iter()
+			.position(|&c| ui.has_class(c, "sf-place"))
+			.map(|i| (kids[i], kids.get(i + 1).copied()))
+	};
+	assert!(place(&pane).is_none(), "no place, no chip");
+	pane.place = "~/work/stencil".into();
+	pane.sync(None);
+	let (el, next) = place(&pane).expect("the chip sits in the bar");
+	assert_eq!(next, pane.el("extras"), "before omp's facts");
+	let ui = &pane.app.ui;
+	let part = |class: &str| {
+		ui.children(el)
+			.iter()
+			.find(|&&n| ui.has_class(n, class))
+			.map(|&n| ui.text_content(n))
+	};
+	assert_eq!(part("sf-place-dir").as_deref(), Some("~/work/"));
+	assert_eq!(part("sf-place-leaf").as_deref(), Some("stencil"));
+	let title = ui.node(el).attr("title".into()).and_then(|v| v.text());
+	assert_eq!(title.as_deref(), Some("~/work/stencil"));
+	// A redraw of the bar keeps it in place; a new place redraws it.
+	pane.frame(json!([["set", "usage", {"text": "$0.14"}]]));
+	pane.place = "~".into();
+	pane.sync(None);
+	let (same, _) = place(&pane).expect("still there");
+	assert_eq!(same, el);
+	assert_eq!(pane.app.ui.text_content(el), "~");
+	pane.place.clear();
+	pane.sync(None);
+	assert!(place(&pane).is_none(), "gone with the place");
+}
+
+#[test]
 fn the_programs_hello_brands_its_regions_and_composer() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
@@ -2349,6 +2406,7 @@ fn sync_data_cold(pane: &mut Pane, viewport: Viewport) {
 		chat: pane.chat,
 		focused: true,
 		caption: "",
+		place: "",
 		native_editing: true,
 		markdown_composer: false,
 		plain_links: false,

@@ -758,6 +758,10 @@
 .sf-chat-reader .sf-status[data-role='omp.composer.extras'] .sf-seg-t {
 	font: 11.5px/1 var(--tv-font, var(--mono));
 }
+.sf-chat-reader .sf-place {
+	height: 28px;
+	font-size: 11.5px;
+}
 .sf-chat-reader [data-role='omp.composer.usage'] {
 	padding: 0 6px 0 4px;
 	font: 11.5px/1 var(--tv-font, var(--mono));

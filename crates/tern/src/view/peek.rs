@@ -1409,7 +1409,12 @@ fn draw_thumbnails(app: &mut Tern) {
 	for id in ids {
 		if let (Some((grid, views)), Some(pane)) = (stage.surfaces_mut(id), session.pane_mut(id)) {
 			let caption = pane.label();
-			let me = super::surface::PaneCx { id, focused: focus.contains(&id), caption: &caption };
+			let me = super::surface::PaneCx {
+				id,
+				focused: focus.contains(&id),
+				caption: &caption,
+				place: "",
+			};
 			if let Some(term) = pane.term.as_mut() {
 				super::surface::sync(ui, grid, views, term, &me, &cx);
 				super::surface::fit(ui, grid, views, term, &me, &cx, false, &mut asks);

@@ -182,6 +182,10 @@ pub struct PaneCx<'a> {
 	/// What the pane is called ([`crate::session::Pane::label`]): the
 	/// folded composer's caption.
 	pub caption: &'a str,
+	/// The pane's directory for the composer bar
+	/// ([`stencil_surface::Env::place`]), empty when the window shows it
+	/// already (the status bar, a pane header).
+	pub place:   &'a str,
 }
 
 /// What a view asked the window to do (menus, the clipboard, URLs, images).
@@ -278,6 +282,7 @@ const fn env<'a>(
 		chat: cx.chat,
 		focused: pane.focused,
 		caption: pane.caption,
+		place: pane.place,
 		native_editing: cx.native_editing,
 		markdown_composer: cx.markdown_composer,
 		plain_links: cx.plain_links,

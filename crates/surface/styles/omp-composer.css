@@ -609,6 +609,42 @@
 	background: var(--l1);
 	color: var(--t1);
 }
+/* place: the folder the session works in (the host's `.sf-place`, the view's
+   deco before the facts), drawn as a fact. It gives way before the chips: its
+   leading directories ellipsize first, then the last one */
+.sf-place {
+	flex: 0 1000 auto;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	height: 22px;
+	padding: 0 5px;
+	overflow: hidden;
+	font: 11px/1 var(--tv-font, var(--mono));
+	letter-spacing: 0;
+	white-space: pre;
+	color: var(--t3);
+}
+.sf-place > .ico {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	color: var(--t4);
+}
+.sf-place-dir,
+.sf-place-leaf {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.sf-place-dir {
+	flex: 0 1000 auto;
+	color: var(--t4);
+}
+.sf-place-leaf {
+	flex: 0 1 auto;
+}
 /* usage: `9% of 200K · $0.13`, the session so far */
 [data-role='omp.composer.usage'] {
 	flex: none;
@@ -867,7 +903,8 @@
 		[data-role='omp.composer.rate'],
 		[data-role='omp.composer.extras'],
 		[data-role='omp.composer.send'],
-		[data-role='omp.composer.stop']
+		[data-role='omp.composer.stop'],
+		.sf-place
 	) {
 	transition:
 		opacity 0.16s var(--ease),
@@ -884,7 +921,8 @@
 		[data-role='omp.composer.rate'],
 		[data-role='omp.composer.extras'],
 		[data-role='omp.composer.send'],
-		[data-role='omp.composer.stop']
+		[data-role='omp.composer.stop'],
+		.sf-place
 	) {
 	opacity: 0;
 	transform: translateY(3px);

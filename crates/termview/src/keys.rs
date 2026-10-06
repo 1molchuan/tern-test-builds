@@ -587,6 +587,36 @@ mod tests {
 	}
 
 	#[test]
+	fn word_deletes_reach_the_program_as_xterm_sends_them() {
+		let bytes = |press: Press| {
+			let Press::Send(key, mods) = press else {
+				panic!("{press:?} is not sent");
+			};
+			let event = KeyEvent {
+				key,
+				mods,
+				action: KeyAction::Press,
+				shifted_key: None,
+				base_layout_key: None,
+				text: "",
+			};
+			stencil_term::encode_key(&event, 0, false)
+		};
+		// Ctrl+Delete and Ctrl+Backspace on PCs (Ctrl reported as `meta`).
+		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
+			let on = |key: Key| press(keyboard, &key, META, false, OptionAsAlt::Off, false);
+			assert_eq!(bytes(on(Key::Delete)), b"\x1b[3;5~", "{keyboard:?}");
+			assert_eq!(bytes(on(Key::Backspace)), b"\x08", "{keyboard:?}");
+		}
+		// ⌃⌦ and ⌥⌦/⌥⌫ on a Mac, Option typing or not.
+		for option in [OptionAsAlt::Off, OptionAsAlt::Both] {
+			assert_eq!(bytes(apple(&Key::Delete, CTRL, false, option)), b"\x1b[3;5~");
+			assert_eq!(bytes(apple(&Key::Delete, ALT, false, option)), b"\x1b[3;3~");
+			assert_eq!(bytes(apple(&Key::Backspace, ALT, false, option)), b"\x1b\x7f");
+		}
+	}
+
+	#[test]
 	fn swapped_macs_keep_the_option_keys_typing() {
 		let left_alt = mods(false, false, true, false);
 		let right_alt = Modifiers { right_alt: true, ..left_alt };

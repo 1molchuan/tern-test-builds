@@ -487,12 +487,23 @@ pub struct Stage {
 	focus:    Option<(u64, u64)>,
 	/// Counts focus handoffs, so a finished one leaves a newer one's classes.
 	handoffs: u64,
+	/// The pane a press just focused: its program's composer stays folded
+	/// until the press ends ([`Stage::folded_by_press`]).
+	pressed:  Option<u64>,
 }
 
 impl Stage {
 	/// `.tn-stage`, the panes' positioning box.
 	pub const fn root(&self) -> NodeId {
 		self.root
+	}
+
+	/// The focused pane whose program composer stays folded: one a press
+	/// focused, while that press is down. Unfolding grows the composer and
+	/// moves the transcript under the pointer, so the release would land
+	/// beside what was pressed (a block's Copy) and the click would miss it.
+	fn folded_by_press(&self, ui: &stencil_ui::Ui<Tern>) -> Option<u64> {
+		self.pressed.filter(|_| ui.input.pressed().is_some())
 	}
 
 	/// Whether a divider is being dragged (panes follow it live).
@@ -1081,8 +1092,18 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	// the document).
 	ui.on_capture(r.body, EventKind::PointerDown, move |app: &mut Tern, _| {
 		menus::close(app);
+		app.stage.pressed = (app.session.focus_id() != Some(id)).then_some(id);
 		claim(app, id);
 	});
+	// The press that focused the pane ended: its composer unfolds. The
+	// release's click target is already hit-tested.
+	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
+		ui.on_capture(r.body, kind, move |app: &mut Tern, _| {
+			if app.stage.pressed.take() == Some(id) {
+				app.render();
+			}
+		});
+	}
 	// Only focus still there claims: a FocusIn queued before a later focus
 	// change (stage::sync following the session) would claim back a pane
 	// focus already left, and the two would trade focus forever.
@@ -1354,6 +1375,8 @@ pub fn sync(app: &mut Tern) {
 		app.ui.toggle_class(root, "lone", lone);
 	}
 	let focus = tab.as_ref().map(|t| t.focus);
+	let folded = app.stage.folded_by_press(&app.ui);
+	let places = places_shown(&app.session);
 	let zoomed = tab.as_ref().is_some_and(|t| t.zoomed);
 	hand_off_focus(app, tab.as_ref().map(|t| (t.id, t.focus)), &rects);
 	sync_dividers(app, &dividers, tab.as_ref().map(|t| &t.root));
@@ -1446,7 +1469,13 @@ pub fn sync(app: &mut Tern) {
 			grid.set_options(ui, grid_options);
 			grid.set_font(ui, font);
 			let caption = pane.label();
-			let me = super::surface::PaneCx { id: view.id, focused: on, caption: &caption };
+			let place = composer_place(pane, places);
+			let me = super::surface::PaneCx {
+				id:      view.id,
+				focused: on && folded != Some(view.id),
+				caption: &caption,
+				place:   &place,
+			};
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 				super::surface::sync(ui, grid, &mut view.surfaces, term, &me, &shown);
 			}
@@ -2055,6 +2084,26 @@ pub fn sync_heads(app: &mut Tern) {
 	}
 }
 
+/// Whether the window names its panes' directories itself: the status bar
+/// (the focused pane's), or headers on the current tab's panes.
+fn places_shown(session: &crate::session::Session) -> bool {
+	session.status_bar()
+		|| session
+			.tab()
+			.is_some_and(|t| session.settings.pane_headers.shows(t.laid().len() > 1))
+}
+
+/// The directory pane `pane`'s program composer names in its bar
+/// ([`stencil_surface::Env::place`]): none when the window names it
+/// already (`shown`, [`places_shown`]); with no header, nothing else would.
+fn composer_place(pane: &Pane, shown: bool) -> String {
+	if shown {
+		String::new()
+	} else {
+		display_path(&pane.cwd)
+	}
+}
+
 /// Syncs a pane's header (`studio`: titled as a window title, like the
 /// studio layout's tabs, [`Pane::caption`]): the title, the directory
 /// unless the title already says it (a `lone` pane's hidden title says
@@ -2459,6 +2508,8 @@ pub fn fit(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_fit").entered();
 	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
 	let focus = app.session.tab().map(|t| t.focus);
+	let folded = app.stage.folded_by_press(&app.ui);
+	let places = places_shown(&app.session);
 	let shown = super::surface::Cx::of(app, true);
 	let mut asks = Vec::new();
 	let mut resized = false;
@@ -2472,10 +2523,12 @@ pub fn fit(app: &mut Tern) {
 		};
 		let live = pane.term.is_some();
 		let caption = pane.label();
+		let place = composer_place(pane, places);
 		let me = super::surface::PaneCx {
 			id:      view.id,
-			focused: focus == Some(view.id),
+			focused: focus == Some(view.id) && folded != Some(view.id),
 			caption: &caption,
+			place:   &place,
 		};
 		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 			resized |=
@@ -2500,6 +2553,8 @@ pub fn tick(app: &mut Tern) -> bool {
 	}
 	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
 	let focus = app.session.tab().map(|t| t.focus);
+	let folded = app.stage.folded_by_press(&app.ui);
+	let places = places_shown(&app.session);
 	let window = app.session.window_focused;
 	let shown = super::surface::Cx::of(app, true);
 	let Tern { ui, session, stage, .. } = app;
@@ -2534,10 +2589,12 @@ pub fn tick(app: &mut Tern) -> bool {
 					.is_none_or(|t| t.screen().surfaces().iter().len() == 0))
 		{
 			let caption = pane.label();
+			let place = composer_place(pane, places);
 			let me = super::surface::PaneCx {
 				id:      view.id,
-				focused: focus == Some(view.id),
+				focused: focus == Some(view.id) && folded != Some(view.id),
 				caption: &caption,
+				place:   &place,
 			};
 			if let Some(term) = pane.term.as_mut() {
 				frames |= super::surface::tick(ui, grid, &mut view.surfaces, term, &me, &shown);

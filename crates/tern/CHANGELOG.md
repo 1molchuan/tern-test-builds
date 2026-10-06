@@ -20,6 +20,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - `image` nodes draw their children over the picture, so a sprite can stand on a background image without absolute positioning
 - **File icon themes**: each Files row and its icon carry `data-name`, `data-ext`, `data-kind` and, on folders, `data-open`, so a plugin's style sheet can give every file and folder its own icon (VS Code–style icon packs in pure CSS)
 - **Jump to start of reply** (⌘↑ in an omp chat, Ctrl+Shift+Z on PCs, or the palette): a long reply read from its end goes back to where it starts, and pressing again steps back reply by reply
+- omp: the composer bar shows the session's folder (`~/…/project`, full path on hover) when no pane header or status bar shows it already
 
 ### Changed
 
@@ -40,6 +41,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: /model's Model column widens to fit model names when the sheet has room, and shows the full name on hover, instead of cutting them at about 13 characters
 - omp: going back to the main session after scrolling through a subagent's transcript shows the main transcript at its end, not scrolled back as far as you had read the agent's
 - Math in omp replies and Markdown keeps its size while you scroll, instead of shrinking and growing at every step
+- omp: clicking a button in an unfocused omp pane (a code block's Copy) now also runs it; the composer opens after the click instead of moving the button away from under the pointer
+- omp: on Linux, times follow GNOME's or Cinnamon's 12/24-hour clock setting, not only the locale
 
 ## 0.5.1
 
