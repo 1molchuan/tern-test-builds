@@ -46,6 +46,8 @@ pub fn info_plist(
 	}
 	line(&mut out, 1, "<key>NSHighResolutionCapable</key>");
 	line(&mut out, 1, "<true/>");
+	line(&mut out, 1, "<key>NSSupportsAutomaticGraphicsSwitching</key>");
+	line(&mut out, 1, "<true/>");
 	for &(key, reason) in app.usage {
 		entry(&mut out, 1, key, reason);
 	}
@@ -358,6 +360,19 @@ mod tests {
 			"<key>NSSendFileTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>public.folder</string>"
 		));
 		assert!(!plist.contains("UTExportedTypeDeclarations"));
+	}
+
+	#[test]
+	fn the_bundle_supports_retina_and_graphics_switching() {
+		let plist = info_plist(&app(), &Associations::default(), "example", "1", None);
+		assert!(
+			plist.contains("<key>NSHighResolutionCapable</key>\n\t<true/>"),
+			"{plist}"
+		);
+		assert!(
+			plist.contains("<key>NSSupportsAutomaticGraphicsSwitching</key>\n\t<true/>"),
+			"{plist}"
+		);
 	}
 
 	#[test]

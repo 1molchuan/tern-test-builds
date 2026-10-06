@@ -175,7 +175,7 @@ pub fn is_current(app: &AppIdentity, associations: &Associations) -> bool {
 /// and `UTExportedTypeDeclarations` for the types with a
 /// [`uti`](FileType::uti), for [`folders`](Associations::folders)
 /// `public.folder` and an `NSServices` entry, `NSHighResolutionCapable`,
-/// `LSMinimumSystemVersion` 13.0.
+/// `NSSupportsAutomaticGraphicsSwitching`, `LSMinimumSystemVersion` 13.0.
 pub fn info_plist(
 	app: &AppIdentity,
 	associations: &Associations,
