@@ -1,5 +1,5 @@
 //! The segmented layout of a pane (anchoring in the grid,
-//! `docs/sdk/src/protocol/surfaces.md`): grid rows at a fixed height
+//! `docs/src/protocol/surfaces.md`): grid rows at a fixed height
 //! interleaved with surface blocks at their natural height and with gaps
 //! inserted above rows.
 //!

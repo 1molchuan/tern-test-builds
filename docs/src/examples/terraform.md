@@ -195,17 +195,17 @@ is listed under `styles` in the manifest and installed as the global sheet
 `plugin.toml`:
 
 ```toml
-{{#include ../../../../sdk/plugins/examples/terraform/plugin.toml}}
+{{#include ../../../sdk/plugins/examples/terraform/plugin.toml}}
 ```
 
 `host.luau`:
 
 ```lua
-{{#include ../../../../sdk/plugins/examples/terraform/host.luau}}
+{{#include ../../../sdk/plugins/examples/terraform/host.luau}}
 ```
 
 `terraform.css`:
 
 ```css
-{{#include ../../../../sdk/plugins/examples/terraform/terraform.css}}
+{{#include ../../../sdk/plugins/examples/terraform/terraform.css}}
 ```

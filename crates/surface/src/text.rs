@@ -1,4 +1,4 @@
-//! Text (`docs/sdk/src/elements/text.md`): styled spans, their DOM and the
+//! Text (`docs/src/elements/text.md`): styled spans, their DOM and the
 //! fitting rules.
 //!
 //! The terminal owns truncation at the end, start or middle (path-aware:

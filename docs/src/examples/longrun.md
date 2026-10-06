@@ -194,23 +194,23 @@ commands don't flash a segment, and writes whole seconds under a minute
 `plugin.toml`:
 
 ```toml
-{{#include ../../../../sdk/plugins/examples/longrun/plugin.toml}}
+{{#include ../../../sdk/plugins/examples/longrun/plugin.toml}}
 ```
 
 `common.luau`, required by both halves:
 
 ```lua
-{{#include ../../../../sdk/plugins/examples/longrun/common.luau}}
+{{#include ../../../sdk/plugins/examples/longrun/common.luau}}
 ```
 
 `host.luau`:
 
 ```lua
-{{#include ../../../../sdk/plugins/examples/longrun/host.luau}}
+{{#include ../../../sdk/plugins/examples/longrun/host.luau}}
 ```
 
 `window.luau`:
 
 ```lua
-{{#include ../../../../sdk/plugins/examples/longrun/window.luau}}
+{{#include ../../../sdk/plugins/examples/longrun/window.luau}}
 ```

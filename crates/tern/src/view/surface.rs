@@ -1,5 +1,5 @@
 //! Program surfaces in panes (the Tern Surface Protocol,
-//! `docs/sdk/src/protocol/`).
+//! `docs/src/protocol/`).
 //!
 //! A program that speaks TSP (omp) describes its UI as documents the pane's
 //! screen keeps (`stencil_term::surface`). Each pane mounts one
@@ -13,7 +13,7 @@
 //! blocks out from their measured heights, and the views fit to the part
 //! of their blocks it then shows ([`fit`]: a frame with nothing moving
 //! lays out once). Every drawn frame is acknowledged to the program
-//! (`ack`, flow control in `docs/sdk/src/protocol/operations.md`).
+//! (`ack`, flow control in `docs/src/protocol/operations.md`).
 //! What the pane does to the program's view of it is reported as events:
 //! `resize` when the columns or cell change, `visible` when the pane is
 //! hidden or shown (the appearance and Reduce Motion go out from

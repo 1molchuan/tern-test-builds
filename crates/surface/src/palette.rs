@@ -1,4 +1,4 @@
-//! The program palette (`docs/sdk/src/protocol/theme.md`) as CSS custom
+//! The program palette (`docs/src/protocol/theme.md`) as CSS custom
 //! properties.
 //!
 //! With "Use program colors" on (the default), the program's resolved theme

@@ -248,10 +248,10 @@ tern-race-video *args:
     cargo build --release --locked -p stencil-tern
     bun tools/tern/race-video.ts {{ args }}
 
-# Serve the Tern plugin SDK docs (docs/sdk, an mdBook) with live reload.
+# Serve the Tern plugin SDK docs (docs, an mdBook) with live reload.
 [group('tern')]
 tern-sdk-docs:
-    mdbook serve docs/sdk
+    mdbook serve docs
 
 # Render TSP views written as HTML + CSS, or `.tsp` transcripts, exactly as Tern draws them, to
 # light and dark PNGs (`just tern-render --help` for the input language).
@@ -259,7 +259,7 @@ tern-sdk-docs:
 tern-render *args:
     cargo run -p stencil-surface --example surface-render --locked -- {{ args }}
 
-# Re-render the SDK book's figures, docs/sdk/figures/*.{html,tsp} → docs/sdk/src/figures/*.png
+# Re-render the SDK book's figures, docs/figures/*.{html,tsp} → docs/src/figures/*.png
 # (all of them, or the given sources).
 [group('tern')]
 tern-sdk-figures *files:
@@ -267,11 +267,11 @@ tern-sdk-figures *files:
     set -euo pipefail
     shopt -s nullglob
     files=({{ files }})
-    [ ${#files[@]} -gt 0 ] || files=(docs/sdk/figures/*.html docs/sdk/figures/*.tsp)
-    cargo run -p stencil-surface --example surface-render --locked -- --out docs/sdk/src/figures "${files[@]}"
+    [ ${#files[@]} -gt 0 ] || files=(docs/figures/*.html docs/figures/*.tsp)
+    cargo run -p stencil-surface --example surface-render --locked -- --out docs/src/figures "${files[@]}"
 
 # Build the published Tern plugin SDK site (docs.stencil.so/tern/, deployed by can.ac's
-# `publish.py docs`) into `out`: the docs/sdk mdBook with each page's Markdown beside its HTML
+# `publish.py docs`) into `out`: the docs mdBook with each page's Markdown beside its HTML
 # (`<page>.md`, for agents). The example plugins and `tern.d.luau` it points to ship in
 # github.com/stencil-hq/tern-sdk (.github/workflows/tern-sdk.yml).
 [group('tern')]
@@ -281,7 +281,7 @@ tern-sdk-site out="target/tern-sdk-site":
     out={{ quote(absolute_path(out)) }}
     book=$(mktemp -d)
     trap 'rm -rf "$book"' EXIT
-    mdbook build docs/sdk --dest-dir "$book"
+    mdbook build docs --dest-dir "$book"
     rm -rf "$out"
     mkdir -p "$out"
     cp -R "$book/html/." "$book/markdown/." "$out/"

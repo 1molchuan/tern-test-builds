@@ -1,6 +1,6 @@
 //! Tern Surface Protocol documents rendered natively.
 //!
-//! A program that speaks TSP (`docs/sdk/src/protocol/`) describes
+//! A program that speaks TSP (`docs/src/protocol/`) describes
 //! its UI as a tree of semantic components; `stencil-term` keeps that tree as
 //! a [`stencil_term::Surface`] document, and this crate draws it: a [`View`]
 //! mounts three region elements into host elements (`main` flows in the

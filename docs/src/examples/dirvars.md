@@ -63,7 +63,7 @@ No variable denylist is a substitute for this explicit approval step.
 ## The file format
 
 ```sh
-{{#include ../../../../sdk/plugins/examples/dirvars/sample.tern-env}}
+{{#include ../../../sdk/plugins/examples/dirvars/sample.tern-env}}
 ```
 
 | Form | Meaning |
@@ -196,17 +196,17 @@ missing, not ones you still have. `pane_exited` drops the pane's records.
 `plugin.toml`:
 
 ```toml
-{{#include ../../../../sdk/plugins/examples/dirvars/plugin.toml}}
+{{#include ../../../sdk/plugins/examples/dirvars/plugin.toml}}
 ```
 
 `envfile.luau`:
 
 ```lua
-{{#include ../../../../sdk/plugins/examples/dirvars/envfile.luau}}
+{{#include ../../../sdk/plugins/examples/dirvars/envfile.luau}}
 ```
 
 `host.luau`:
 
 ```lua
-{{#include ../../../../sdk/plugins/examples/dirvars/host.luau}}
+{{#include ../../../sdk/plugins/examples/dirvars/host.luau}}
 ```

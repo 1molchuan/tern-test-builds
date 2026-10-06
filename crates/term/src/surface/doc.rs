@@ -18,7 +18,7 @@ use std::{collections::HashMap, sync::Arc};
 use serde_json::{Map, Value};
 
 /// Most nodes a surface holds; further `add`s are rejected
-/// (`docs/sdk/src/protocol/operations.md`, limits).
+/// (`docs/src/protocol/operations.md`, limits).
 pub(crate) const MAX_NODES: usize = 200_000;
 /// Deepest a node may sit below the root.
 pub(crate) const MAX_DEPTH: usize = 64;

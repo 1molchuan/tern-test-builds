@@ -19,7 +19,7 @@
 //! ```
 //!
 //! The `data-*` attributes are the entry's identity for icon themes (plugin
-//! sheets, `docs/sdk`): `data-name` its lowercased name, `data-ext` the
+//! sheets, `docs`): `data-name` its lowercased name, `data-ext` the
 //! text after its last dot (empty for folders, dotfiles like `.env` and
 //! names without one), `data-kind` `dir` or `file`, and a folder's
 //! `data-open` `true` or `false` (files have none). A compact chain's row is

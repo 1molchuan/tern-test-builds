@@ -1,4 +1,4 @@
-//! `chart` (`docs/sdk/src/elements/motion.md`): series data drawn natively,
+//! `chart` (`docs/src/elements/motion.md`): series data drawn natively,
 //! the usage heatmap and app dashboards.
 //!
 //! DOM:

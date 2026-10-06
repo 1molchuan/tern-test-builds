@@ -1,4 +1,4 @@
-//! `diff` (`docs/sdk/src/elements/text.md`): a native diff with word-level
+//! `diff` (`docs/src/elements/text.md`): a native diff with word-level
 //! emphasis and syntax highlighting.
 //!
 //! Input is a unified diff in `text` (`@@ -a,b +c,d @@` hunks; `diff

@@ -214,17 +214,17 @@ applies in every other at once.
 `plugin.toml`:
 
 ```toml
-{{#include ../../../../sdk/plugins/examples/jsonx/plugin.toml}}
+{{#include ../../../sdk/plugins/examples/jsonx/plugin.toml}}
 ```
 
 `host.luau`:
 
 ```lua
-{{#include ../../../../sdk/plugins/examples/jsonx/host.luau}}
+{{#include ../../../sdk/plugins/examples/jsonx/host.luau}}
 ```
 
 `window.luau`:
 
 ```lua
-{{#include ../../../../sdk/plugins/examples/jsonx/window.luau}}
+{{#include ../../../sdk/plugins/examples/jsonx/window.luau}}
 ```

@@ -26,7 +26,7 @@ use crate::{
 /// One-step font size change (px).
 const FONT_STEP: u16 = 1;
 
-/// Tern's documentation site (`docs/sdk/book.toml` publishes it there).
+/// Tern's documentation site (`docs/book.toml` publishes it there).
 pub const DOCS_URL: &str = "https://docs.stencil.so/tern/";
 
 /// An app command.

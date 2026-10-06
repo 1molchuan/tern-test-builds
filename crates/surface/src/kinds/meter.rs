@@ -1,4 +1,4 @@
-//! `meter` (`docs/sdk/src/elements/motion.md`): a value, or stacked parts,
+//! `meter` (`docs/src/elements/motion.md`): a value, or stacked parts,
 //! drawn as a bar, a ring or a block grid — the context segment, usage
 //! windows, agent context bars.
 //!

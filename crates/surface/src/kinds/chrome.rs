@@ -1,4 +1,4 @@
-//! Chrome kinds (`docs/sdk/src/elements/chrome.md`): the `status` strip with
+//! Chrome kinds (`docs/src/elements/chrome.md`): the `status` strip with
 //! its `seg`ments, and `toast` notices.
 //!
 //! **Status.** A 24px strip (kit status bar look: `--t3` labels, mono

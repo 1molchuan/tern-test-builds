@@ -2,7 +2,7 @@
 //! panes.
 //!
 //! A block speaks the Tern Surface Protocol like any program
-//! (`docs/sdk/src/protocol/`): at start it sends the hello query,
+//! (`docs/src/protocol/`): at start it sends the hello query,
 //! `p` with role `plugin.<plugin>.<block>`; every handler is followed by a
 //! frame of the view's changes ([`tern_sdk::reconcile`]) and an OSC 2 title
 //! when it changed; it ends with `x` and an exit status. Its input arrives

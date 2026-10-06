@@ -1,4 +1,4 @@
-//! `code` (`docs/sdk/src/elements/text.md`): a code block with Tern's
+//! `code` (`docs/src/elements/text.md`): a code block with Tern's
 //! highlighter, line numbers and gutter marks.
 //!
 //! Props: `text`, `lang` (a language name) or `path` (its grammar by file

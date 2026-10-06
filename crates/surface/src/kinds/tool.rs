@@ -1,4 +1,4 @@
-//! `tool` (`docs/sdk/src/elements/work.md`): one tool call as data for the
+//! `tool` (`docs/src/elements/work.md`): one tool call as data for the
 //! head plus generic children for the body.
 //!
 //! The kind draws the head (icon, verb, target, meta, badges, note, exit

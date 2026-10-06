@@ -1,4 +1,4 @@
-//! Small inline kinds (`docs/sdk/src/elements/data.md`): `badge` (a tone-tinted
+//! Small inline kinds (`docs/src/elements/data.md`): `badge` (a tone-tinted
 //! pill), `kbd` (keycaps with platform glyphs, `⌃O`) and `icon` (a named icon
 //! from Tern's set), plus the icon and keycap helpers other kinds share.
 //!

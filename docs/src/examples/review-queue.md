@@ -197,17 +197,17 @@ preset already uses is left out with a warning in the log; see
 `plugin.toml`:
 
 ```toml
-{{#include ../../../../sdk/plugins/examples/review-queue/plugin.toml}}
+{{#include ../../../sdk/plugins/examples/review-queue/plugin.toml}}
 ```
 
 `host.luau`:
 
 ```lua
-{{#include ../../../../sdk/plugins/examples/review-queue/host.luau}}
+{{#include ../../../sdk/plugins/examples/review-queue/host.luau}}
 ```
 
 `window.luau`:
 
 ```lua
-{{#include ../../../../sdk/plugins/examples/review-queue/window.luau}}
+{{#include ../../../sdk/plugins/examples/review-queue/window.luau}}
 ```

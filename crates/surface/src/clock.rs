@@ -1,4 +1,4 @@
-//! Terminal-clocked numbers (`docs/sdk/src/elements/motion.md`): `elapsed`
+//! Terminal-clocked numbers (`docs/src/elements/motion.md`): `elapsed`
 //! timers and easing `rate`s.
 //!
 //! Spinners and shimmer are CSS keyframes on the

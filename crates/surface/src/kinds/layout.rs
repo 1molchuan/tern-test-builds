@@ -1,4 +1,4 @@
-//! Layout kinds (`docs/sdk/src/elements/layout.md`): `col`, `row`, `card`,
+//! Layout kinds (`docs/src/elements/layout.md`): `col`, `row`, `card`,
 //! `section`, `rule`, `spacer`.
 //!
 //! DOM:

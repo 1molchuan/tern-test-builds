@@ -1,4 +1,4 @@
-//! `md` (`docs/sdk/src/elements/text.md`): markdown in omp's dialect through
+//! `md` (`docs/src/elements/text.md`): markdown in omp's dialect through
 //! kit's [`MarkdownView`], set in the terminal's mono face unless a chat style
 //! sets prose in its own.
 //!

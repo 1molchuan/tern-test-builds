@@ -1,4 +1,4 @@
-//! Overlays (`docs/sdk/src/elements/chrome.md`): floating glass panels in the
+//! Overlays (`docs/src/elements/chrome.md`): floating glass panels in the
 //! `layer` region (completion popups, pickers, dialogs, sheets).
 //!
 //! The node's element covers the layer and lets the pointer through; inside

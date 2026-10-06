@@ -1,4 +1,4 @@
-//! Tones, span tokens and omp theme tokens (`docs/sdk/src/elements/text.md`)
+//! Tones, span tokens and omp theme tokens (`docs/src/elements/text.md`)
 //! resolved to the surface's CSS classes.
 //!
 //! Semantic tokens (`muted`, `path`, `ins`, …) become `sf-t-<token>`

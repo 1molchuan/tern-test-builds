@@ -1,4 +1,4 @@
-//! Pickers (`docs/sdk/src/elements/lists.md`): the data-first `picker` kind.
+//! Pickers (`docs/src/elements/lists.md`): the data-first `picker` kind.
 //!
 //! The program sends the catalog (`items`), what to show in order
 //! (`order`, with group headers), the selection, scopes, tabs, fact columns

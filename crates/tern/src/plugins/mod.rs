@@ -1,4 +1,4 @@
-//! Plugins on this machine (`docs/sdk`): where their packages
+//! Plugins on this machine (`docs`): where their packages
 //! live, which of them load, and the window half of the runtime.
 //!
 //! A plugin's host half (blocks, lenses, pane hooks) runs in

@@ -1,4 +1,4 @@
-//! Lists and selection (`docs/sdk/src/elements/lists.md`): `list`, `item` and
+//! Lists and selection (`docs/src/elements/lists.md`): `list`, `item` and
 //! `tabs`.
 //!
 //! A `list` owns its `item` children. It draws the program's selection

@@ -1,4 +1,4 @@
-//! The `text` kind (`docs/sdk/src/elements/text.md`): styled spans that wrap by
+//! The `text` kind (`docs/src/elements/text.md`): styled spans that wrap by
 //! word or character, or stay on one line (`wrap:"none"`), clamped to `lines`
 //! and truncated at the end, the start or the middle (path-aware).
 //!

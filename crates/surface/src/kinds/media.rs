@@ -1,4 +1,4 @@
-//! Media kinds (`docs/sdk/src/elements/text.md`, `data.md`): `math` and
+//! Media kinds (`docs/src/elements/text.md`, `data.md`): `math` and
 //! `image`.
 //!
 //! - `math`: TeX in `text`, typeset by kit's markdown path (`stencil-math` SVG

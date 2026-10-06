@@ -1,4 +1,4 @@
-//! Terminal output kinds (`docs/sdk/src/elements/text.md`): `ansi` and the
+//! Terminal output kinds (`docs/src/elements/text.md`): `ansi` and the
 //! `rows` migration fallback, both drawn by a [`Mini`] terminal.
 //!
 //! - `ansi`: raw program output (SGR, OSC 8, `\r`, `\b`) parsed by a

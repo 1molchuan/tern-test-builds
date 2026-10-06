@@ -383,7 +383,7 @@ fn transcript(blob: &str) -> Value {
 				n(
 					"wtipt",
 					"text",
-					&json!({"wrap": "word", "role": "omp.welcome.tip-text", "spans": [s("Every block below is a TSP node Tern lays out, draws and animates. ", ""), s("docs/sdk/src/protocol/index.md", "path")]}),
+					&json!({"wrap": "word", "role": "omp.welcome.tip-text", "spans": [s("Every block below is a TSP node Tern lays out, draws and animates. ", ""), s("docs/src/protocol/index.md", "path")]}),
 					&[],
 				),
 			]),

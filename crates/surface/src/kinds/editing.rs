@@ -1,5 +1,5 @@
 //! Native editing of a program-owned `editor`/`input` (native editing,
-//! `docs/sdk/src/protocol/input.md`): the selection a GUI text field has, kept
+//! `docs/src/protocol/input.md`): the selection a GUI text field has, kept
 //! by the terminal over text the program owns.
 //!
 //! The program keeps the text and its caret; keys still reach it as pty

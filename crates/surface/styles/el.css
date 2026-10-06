@@ -1,4 +1,4 @@
-/* TSP `el` (docs/sdk/src/elements/el.md): generic elements keep the user agent's look; programs style them with
+/* TSP `el` (docs/src/elements/el.md): generic elements keep the user agent's look; programs style them with
    their own stylesheets, confined to the surface (view.rs). What Tern draws by default:
    - a label lays its control and text out on one line;
    - controls (`span.sf-el[aria-checked]`, which only the view sets): a checkbox like kit's

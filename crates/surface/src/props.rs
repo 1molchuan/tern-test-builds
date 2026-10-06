@@ -1,9 +1,9 @@
-//! Typed reads of a node's JSON props (`docs/sdk/src/elements/`).
+//! Typed reads of a node's JSON props (`docs/src/elements/`).
 //!
 //! Every read is lenient:
 //! a missing or mistyped prop reads as absent, never as an error, because
 //! unknown and malformed fields are ignored by the protocol
-//! (`docs/sdk/src/protocol/transport.md`).
+//! (`docs/src/protocol/transport.md`).
 
 use serde_json::{Map, Value};
 use stencil_ui::css::Length;

@@ -1,4 +1,4 @@
-//! Text input kinds (`docs/sdk/src/elements/input.md`): `editor` (multi-line)
+//! Text input kinds (`docs/src/elements/input.md`): `editor` (multi-line)
 //! and `input` (one line).
 //!
 //! The program owns the text model; Tern only draws it: the text
@@ -802,7 +802,7 @@ pub fn replace(m: &Mounted, typo: &Misspelling, with: &str) -> Option<Value> {
 	})
 }
 
-/// The `edit` event (`docs/sdk/src/protocol/input.md`): replace `from..to` of
+/// The `edit` event (`docs/src/protocol/input.md`): replace `from..to` of
 /// `text` with `with` and put
 /// the caret at `cursor`; `len` lets the program drop it when its text has
 /// moved on since.

@@ -1,4 +1,4 @@
-//! Generic elements (`docs/sdk/src/elements/el.md`): a fixed subset of HTML the
+//! Generic elements (`docs/src/elements/el.md`): a fixed subset of HTML the
 //! program styles.
 //!
 //! The program's own stylesheets (the view's program sheets) style an `el`,
@@ -444,7 +444,7 @@ fn group<'d>(doc: &'d Document, node: &Node, c: &Control<'_>) -> Vec<&'d Node> {
 }
 
 /// The `values` of the form `node` sits in (form values,
-/// `docs/sdk/src/protocol/input.md`), with
+/// `docs/src/protocol/input.md`), with
 /// the user's flips ([`State::checks`]): each enabled, named control's group
 /// by name in document order. `None` outside every form.
 pub fn values(doc: &Document, node: &Node, st: &State) -> Option<Value> {
