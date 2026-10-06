@@ -14,93 +14,74 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- Native prompt supports `vcs_info` when `POWERLEVEL9K_DISABLE_GITSTATUS=true` is set, executing custom `POWERLEVEL9K_VCS_GIT_HOOKS` within the background status collection
-- `WGPU_BACKEND` (`dx12`, `vulkan`, `gl`) forces the GPU backend, and `STENCIL_GPU_SPLIT=1` forces the driver-compatible per-frame buffer layout
-- **Animated images in plugin views**: GIF, APNG and animated WebP `image` nodes play at their frame delays and loop counts, pause with the animation clock, and stop drawing frames while scrolled out of view
-- Plugin sheets support `object-fit` (`fill`, `contain`, `cover`, `none`, `scale-down`) on `image` nodes and `image-rendering: pixelated` / `crisp-edges` for hard-edged pixel art, `url()` backgrounds included
-- `image` nodes draw their children over the picture, so a sprite can stand on a background image without absolute positioning
-- **File icon themes**: each Files row and its icon carry `data-name`, `data-ext`, `data-kind` and, on folders, `data-open`, so a plugin's style sheet can give every file and folder its own icon (VS Code–style icon packs in pure CSS)
-- **Jump to start of reply** (⌘↑ in an omp chat, Ctrl+Shift+Z on PCs, or the palette): a long reply read from its end goes back to where it starts, and pressing again steps back reply by reply
-- omp: the composer bar shows the session's folder (`~/…/project`, full path on hover) when no pane header or status bar shows it already
-- Copy command button on omp command tool blocks: copies the whole command line
-- **Native command blocks in xonsh**: xonsh panes report their prompts, commands, exit statuses and working directory like zsh, bash, fish and PowerShell, with your own xonshrc still loaded
-- **Global hotkey**: set a key in Settings › Keyboard › Global hotkey (`global_hotkey`, such as ⌥Space) to bring Tern to the front from any app, and to hide it again when it is in front (macOS and Windows)
-- Next tab across sessions and Previous tab across sessions (palette, bindable as `next_tab_across_sessions` / `previous_tab_across_sessions`) continue into the neighboring session's tabs and wrap around
-- Help & documentation in the palette (also found by "docs" and "manual") and the macOS Help menu open Tern's documentation
-- Middle-clicking a block's grip or header closes the block, as on tabs
-- Scroll speed setting (Settings › Terminal › Scrolling) speeds up or slows down mouse-wheel and trackpad scrolling in terminals, files and lists
-- **Expand context in diffs**: unchanged lines around a change fold into rows you can open 20 lines up or down, or all at once, as on GitHub. Z shows 20 more lines around the current change and ⇧Z every unchanged line (press again to fold them back). Works in unified, split and hunk view, for working-tree, staged, commit and remote repositories' diffs, with the right line numbers and syntax highlighting
-- **Update remote hosts from Settings**: Settings › Hosts shows Update on a connected host running an older Tern than this one, and so does Update remote host… in the palette. A host set up with `tern remote setup` (your own service there) downloads the newest build for its platform, installs it and restarts its service while its row shows the download; its windows reconnect at once and your sessions there carry on. The system service, and hosts on Tern 0.5.1 or earlier, get a tab there running `tern remote update` (with `sudo` for the system service). `tern remote update HOST` does the same from the command line
-- The mouse's back and forward buttons go back and forward in a browser block
-- `tern ssh` runs ssh as Tern's shells do, for scripts, tmux bindings and `command ssh`: the first session on a host copies Tern's terminfo entry there, and a host that cannot take it gets `TERM=xterm-256color`, so its shell no longer redraws lines over themselves (`echo abcit xitaxitbxitc`)
+- **Global hotkey**: set one in Settings › Keyboard (such as ⌥Space) to bring Tern to the front from any app and hide it again (macOS and Windows)
+- **Expand context in diffs**: open the unchanged lines around a change 20 at a time or all at once, as on GitHub; Z shows more around the current change, ⇧Z shows everything
+- **Update remote hosts from Settings**: Settings › Hosts (or Update remote host… in the palette) offers Update on hosts running an older Tern, and your sessions there carry on; `tern remote update HOST` does the same from the command line
+- **Jump to start of reply** in omp chats (⌘↑, Ctrl+Shift+Z on PCs); press again to step back reply by reply
+- **Command blocks in xonsh**, as in zsh, bash, fish and PowerShell
+- **File icon themes**: plugins can give every file and folder in Files its own icon, as VS Code icon packs do
+- **Richer plugin images**: animated GIF, APNG and WebP, `object-fit`, crisp pixel-art scaling, and content drawn over an image
+- Scroll speed setting (Settings › Terminal › Scrolling)
+- Next and Previous tab across sessions in the palette, continuing into the neighboring session's tabs
+- Help & documentation in the palette and the macOS Help menu
+- omp: the composer bar shows the session's folder when nothing else on screen does
+- omp: a Copy command button on command tool blocks
+- Middle-click a block's header to close it, as on tabs
+- The mouse's back and forward buttons work in browser blocks
+- `tern ssh` sets up hosts the way Tern's shells do, so scripts and tmux bindings get working colors and line editing too
+- `WGPU_BACKEND` (`dx12`, `vulkan`, `gl`) and `STENCIL_GPU_SPLIT=1` work around graphics drivers that draw Tern wrong
 
 ### Changed
 
-- Mission Control and tab peek retain thumbnail images between openings and refresh changed tabs one at a time instead of repainting every transcript; hidden thumbnail animations no longer keep the window drawing
+- **Tern starts in the light appearance** unless you picked System; Settings › Appearance or Dark appearance in the palette switches back
+- **Smoother mouse-wheel scrolling** that feels the same in terminals, omp chats, files, settings and lists; Smooth scrolling and Reduce Motion apply everywhere, and trackpads stay direct
+- **Tab completion works like zsh's menu**: Tab puts the selected candidate in the line and Tab again moves to the next; Esc puts the line back
+- Mission Control and tab peek reopen faster, use less power, and retain higher-resolution thumbnails for sharper text
+- omp: images in replies and tool output are at most 20 lines tall; click one to see it large
+- ⌘K offers Open in the default browser for addresses, and a git remote's Open on the web follows Settings › General › Links
 - Snap text to pixels moved to Settings › Appearance, beside the font settings
-- omp: images a tool or reply shows (a phone screenshot) are at most 20 lines tall at their own ratio instead of filling the column; click one to see it large
-- **Tab completes into the line**: with the zsh completion list open, Tab puts the selected candidate in the command line and Tab again the next (⇧Tab, ↑ ↓ go back and forth), so Space types on after it and one ↵ runs the line, as in the shell's own menu; Esc puts the line back, and ↵ after the arrows still only picks
-- Tailscale identities in `access.toml` match regardless of case
-- When the relay or pkarr server presents an untrusted certificate, the dial error, the service log and `tern remote doctor` say to install the proxy's root certificate in the system trust store
-- ⌘K lists Open … in the default browser for an address, first when web links open in the default browser (Settings › General › Links), and a git remote's Open on the web follows that setting too
-- **Consistent mouse-wheel scrolling** across terminals, omp chats, code and hex files, settings and lists: shared scroll physics keeps movement more even between notches. The Smooth scrolling preference controls all of them; trackpads stay direct and Reduce Motion disables easing
-- Frames queued (Settings › Advanced › Rendering) is 3 instead of 2 for everyone, keeping heavy animation smoother: its `settings.json` key is now `frames_queued`, so a value picked before goes back to the default
-- `settings.json` keeps only the settings changed from their defaults, so a default a later version improves reaches you unless you picked otherwise; values already at today's defaults leave the file at the next save
+- Frames queued (Settings › Advanced › Rendering) defaults to 3 for smoother animation; a value you set before goes back to the default
+- `settings.json` keeps only the settings you changed, so improved defaults reach you
+- Tailscale names in `access.toml` match regardless of case
 - Settings › Databases no longer has a Restore defaults button
-- Tern starts in the light appearance unless you picked System; Settings › Appearance or Dark appearance in the palette switches back to dark
 
 ### Fixed
 
-- Fixed deadlock in headless sessions by discarding stale capture when copies are not ready
-- omp message text no longer disappears when a Mission Control card zooms into its tab; scaled views keep the correct transcript window
-- An imported powerlevel10k prompt with `POWERLEVEL9K_DISABLE_GITSTATUS=true` is now drawn by Tern instead of p10k itself: git shows as p10k shows it without gitstatusd (its vcs_info look and hooks), no gitstatusd daemon is started, and a first line too wide for the window drops right-hand segments one at a time instead of losing all of them along with the frame's corner
-- omp: scrolling back through virtualized tool previews no longer kicks the transcript downward as cards mount and clamp; the scroll anchor stays inside the measured message being read instead of switching to a neighboring card or the transcript container
-- Rendering in VMware virtual machines (VMware SVGA 3D adapter) no longer garbles text and shapes
-- On Windows 10, a full-screen window's background blur no longer bleeds onto a neighbouring monitor
-- The bell and file-drop ripples fade out smoothly instead of stopping abruptly
-- Text no longer disappears after a block zooms in under the pointer: when the glyph cache runs out of room, Tern repacks it and draws the missing letters on the next frame
-- Vietnamese đ draws with its crossbar in the built-in Berkeley Mono instead of looking like d
-- Mermaid diagrams draw Chinese labels, and other characters the built-in fonts lack, in the system's font as the rest of Tern does, with node boxes sized to fit, instead of hatched boxes
-- `url()` in a plugin's style sheet loads the plugin's own SVG and raster files (paths relative to its directory, kept inside it, each image loaded once) instead of silently painting nothing; a URL that can't load logs a warning
-- omp: a reply's code block stays one block when its lines hold an indented ``` fence (a `/review` diff of a Markdown file), instead of the rest of the diff turning into bullet points
-- omp: an Edit's diff wraps long lines under their own text instead of scrolling sideways, so lines (CJK too) start at their first column and the added/removed tint spans the whole line
-- omp: /model's Model column widens to fit model names when the sheet has room, and shows the full name on hover, instead of cutting them at about 13 characters
-- omp: going back to the main session after scrolling through a subagent's transcript shows the main transcript at its end, not scrolled back as far as you had read the agent's
-- Math in omp replies and Markdown keeps its size while you scroll, instead of shrinking and growing at every step
-- omp: clicking a button in an unfocused omp pane (a code block's Copy) now also runs it; the composer opens after the click instead of moving the button away from under the pointer
-- omp: on Linux, times follow GNOME's or Cinnamon's 12/24-hour clock setting, not only the locale
-- `ls` on macOS no longer merges names one space apart into one entry (`projects Research`); each opens as the folder it is
-- PageUp and PageDown at a shell prompt page through the scrollback, command blocks included, as in Terminal.app; a running program still gets them
-- `git log` shows each commit's whole message, not just its subject
-- `git log` colors commit hashes and refs as git does: HEAD cyan, branches green, remote branches red, tags yellow
-- `git -p log` and `git --paginate …` use your pager again instead of having it turned off
-- Git blocks: staging lines or a hunk leaves the rest of the index as it was, so a sparse checkout's skipped files no longer show as deleted and the next status doesn't re-read every tracked file
-- Git blocks: discarding lines reads only the file it changes instead of every tracked file, and works in checkouts with `core.autocrlf` (the Git for Windows default) instead of failing on CRLF files
-- Git blocks and file views work in a checkout whose folder name ends in `.git` instead of failing to read it, and diff hunk headers name the same enclosing line as `git diff`
-- Selecting text in an open omp tool block, such as a long command, no longer folds it when you release the mouse; a plain click still folds it
-- zsh options such as `ksh_arrays`, `no_unset` or `ignore_braces` in your `.zshrc` no longer break the shell integration or the native prompt (a stray `[1]` in the prompt, `parse error near }`, or `parameter not set` on every key)
-- On Windows, the Shell setting recognizes a shell however its name is capitalized (`PowerShell.EXE`, `CMD.EXE`)
-- Typing right after a prompt no longer stalls with an imported powerlevel10k prompt: your own p10k segments run once per prompt, not again when the git status arrives
-- With zsh-autosuggestions, the rest of a suggestion stays dimmed and up to date after Tab completes part of it
-- Ctrl+S saves a file block on Windows and Linux (and on a Mac with Ctrl and ⌘ swapped), in Markdown's rendered and source views alike; menus show Ctrl+S
-- A Ctrl key that starts your own `keybinds` sequences (`ctrl+a>c`), pressed twice, sends itself to the program, as tmux's prefix does (⌃A ⌃A is ⌃A for the shell's line start), unless you bind that pair
-- Option as Alt's Auto choice also covers the ABC and U.S. International – PC layouts, which have the U.S. Option keys: ⌥N sends Alt+N instead of starting a tilde
-- ⌘Q (Quit Tern) asks first while a program is busy, as closing the last window does, per Settings › Sessions › Confirm before closing; your programs keep running in the background either way
-- Tern Remote installed as a macOS system service admits Tailscale peers: it asks the Tailscale app's LocalAPI directly, and runs the app's CLI as a CLI instead of getting a "GUI failed to start" message
-- A failed Tailscale lookup logs which CLI or LocalAPI was tried and what it answered; warnings printed before the JSON are skipped
-- Tern Remote's iroh relay and pkarr connections trust certificates in the operating system's trust store (macOS keychain, Windows certificate store, Linux system bundle or `SSL_CERT_FILE`), so they work behind TLS-inspecting proxies such as Zscaler
-- Task-manager blocks in a remote window list the host's processes, sampled there, and Quit, Force Quit, Stop and Continue act on the host's processes instead of this machine's (the host needs this Tern too)
-- New notebook in a remote window no longer creates the notebook in a local folder named like the remote pane's
-- The Files pane lists a remote host's folders again after the host is reconnected or reattached, instead of staying empty until Tern restarts
-- A user's own remote service (`tern remote serve --user`), once restarted on a new build, turns its session daemon into that build in place too, every program running on
-- On Linux with WebKitGTK, a page's print request no longer freezes Tern behind GTK's modal print dialog; it does nothing, as on WPE WebKit
-- A wheel notch scrolls one notch on Wayland compositors that predate high-resolution wheel events, not up to one and a half
-- After an update, the session daemon becomes the new build by itself as the first window attaches, every program running on (macOS and Linux), instead of starting new tabs with the old build's shell integration until restarted; the old build's `ssh` did not copy Tern's terminfo entry, so keys looked doubled on hosts without it. A daemon whose restart would end programs still asks first
-- JSON trees in command output (`cat`/`bat` of a `.json` file, `jq`, `curl`) open and close subtrees when you click their arrows or press Enter/Space on them, instead of only turning the arrow
-- A font name that picks a face of a family, such as `JetBrainsMono Nerd Font Mono Light` (as in kitty's `font_family`), draws text in that face instead of falling back to the built-in font; bold and italic use the family's Bold and Light Italic faces, and the Bold, Italic and Bold italic font settings take face names too
-- On macOS, Light and other weights of third-party fonts pick their own face instead of the next lighter one (Light drew as ExtraLight)
-- On macOS with Reduce transparency (or Increase contrast) on, the window opacity and material you choose apply again instead of the window staying opaque, and Liquid Glass shows the desktop through a blurred backdrop; the palette and popovers stay opaque, as do untouched default settings
-- Enter that ends a Korean (Hangul) composition sends Return after the syllable (`\r`, or `ESC[13u` under the kitty keyboard protocol), not a line feed that omp and other kitty-protocol programs read as Ctrl+J / Shift+Enter; so do Tab, Escape and the arrows the input method passes on after committing, and a field's Enter submits at once instead of needing a second press
+- After an update, the session daemon switches to the new build as the first window attaches, with your programs still running (macOS and Linux, and `tern remote serve --user` hosts); new tabs no longer start with the old build's shell integration
+- Tern Remote works behind TLS-inspecting proxies such as Zscaler by trusting the system's certificates, and an untrusted certificate error says to install the proxy's root certificate
+- Tern Remote as a macOS system service admits Tailscale peers
+- Remote windows: task manager blocks show and control the host's processes, New notebook creates the notebook on the host, and the Files pane lists the host's folders again after a reconnect
+- Imported powerlevel10k prompts: typing right after a prompt no longer stalls, and with gitstatus off (`POWERLEVEL9K_DISABLE_GITSTATUS=true`) git shows as p10k shows it, your VCS hooks included, and a prompt too wide for the window drops right-hand segments instead of breaking
+- zsh options such as `ksh_arrays`, `no_unset` or `ignore_braces` no longer break the shell integration or the native prompt
+- With zsh-autosuggestions, a suggestion stays dimmed and up to date after Tab completes part of it
+- PageUp and PageDown at a shell prompt page through the scrollback, as in Terminal.app
+- `ls` on macOS no longer merges names one space apart into one entry
+- `git log` shows each commit's full message in git's colors, and `git -p` / `--paginate` use your pager again
+- Git blocks: staging lines no longer shows a sparse checkout's skipped files as deleted, discarding lines works with `core.autocrlf` (the Git for Windows default), both are faster in large repositories, and checkouts in folders ending in `.git` open
+- JSON trees in command output (`jq`, `curl`, `cat` of a `.json` file) open and close when you click their arrows or press Enter
+- omp: scrolling back through tool previews no longer jumps, and returning from a subagent shows the main transcript at its end
+- omp: buttons in an unfocused pane work on the first click, and selecting text in an open tool block no longer folds it
+- omp: code blocks holding an indented ``` fence stay whole, Edit diffs wrap long lines instead of scrolling sideways, and /model shows full model names
+- omp: text no longer disappears when a Mission Control card zooms into its tab
+- omp: on Linux, times follow GNOME's or Cinnamon's 12/24-hour clock
+- Math in omp replies and Markdown keeps its size while you scroll
+- Text no longer goes missing after zooming into a block
+- Fonts: names that pick a face (`JetBrainsMono Nerd Font Mono Light`, as in kitty) work, and on macOS third-party Light weights no longer draw as ExtraLight
+- Vietnamese đ draws its crossbar in the built-in Berkeley Mono
+- Mermaid diagrams draw Chinese labels, and other characters the built-in fonts lack, instead of hatched boxes
+- Rendering in VMware virtual machines no longer garbles text and shapes
+- On macOS with Reduce transparency or Increase contrast on, your window opacity and material settings apply again
+- On Windows 10, a full-screen window's blur no longer bleeds onto a neighboring monitor
+- The bell and file-drop ripples fade out instead of stopping abruptly
+- Ctrl+S saves a file block on Windows and Linux
+- Pressing a Ctrl key that starts your own `keybinds` sequences twice sends it to the program, as tmux's prefix does
+- Option as Alt's Auto choice also covers the ABC and U.S. International – PC layouts
+- ⌘Q asks first while a program is busy, per Settings › Sessions › Confirm before closing
+- Enter after Korean (Hangul) input sends Return instead of a line feed that omp read as Shift+Enter, and submits a field on the first press
+- On Windows, the Shell setting recognizes shells however their names are capitalized
+- On Linux with WebKitGTK, a page's print request no longer freezes Tern
+- A wheel notch scrolls one notch on older Wayland compositors
+- Plugin style sheets load the plugin's own images with `url()` instead of painting nothing
 
 ## 0.5.1
 
