@@ -153,10 +153,14 @@ pub(crate) struct Snapshot {
 #[derive(Default)]
 pub(crate) struct GlyphEffects {
 	entries:      FxHashMap<NodeId, Entry>,
-	/// Bumped whenever a node gains or loses an entry or a live subtree
-	/// leaves its parent ([`Self::detached`]): an [`OwnerSlot`] resolved under
-	/// another value may name the wrong owner.
+	/// Bumped whenever a node without an entry gains one or a live subtree
+	/// lands under another parent than it left ([`Self::attached`]): an
+	/// [`OwnerSlot`] resolved under another value may name the wrong owner.
+	/// Dropped entries need no bump: a slot whose owner lost its entry
+	/// resolves again, and no other slot's owner changes.
 	owners:       u64,
+	/// Live detached subtrees and the parent each left ([`Self::detached`]).
+	left:         FxHashMap<NodeId, NodeId>,
 	active:       usize,
 	/// Tick scratch is retained rather than allocating every frame.
 	dirty:        Vec<NodeId>,
@@ -177,10 +181,13 @@ impl GlyphEffects {
 
 	/// Sets `node`'s entry, replacing the one it had.
 	fn insert(&mut self, node: NodeId, entry: Entry) {
+		let owned = self.entries.contains_key(&node);
 		self.remove(node);
 		self.active += usize::from(entry.timed());
 		self.entries.insert(node, entry);
-		self.reowned();
+		if !owned {
+			self.reowned();
+		}
 	}
 
 	/// Drops `node`'s entry, and [`Reach`] even without one: every insertion
@@ -188,18 +195,25 @@ impl GlyphEffects {
 	pub(crate) fn remove(&mut self, node: NodeId) {
 		if let Some(entry) = self.entries.remove(&node) {
 			self.active -= usize::from(entry.timed());
-			self.reowned();
 		}
 		self.unreach();
 	}
 
-	/// Notes a live subtree leaving its parent ([`Document::detach`],
-	/// [`Document::lift`]): linked elsewhere, text in it may have another
-	/// owner. Moving is the only way a span's ancestors change: a subtree
-	/// linked for the first time has never been painted, and a removed node's
-	/// id is never reused.
-	pub(crate) const fn detached(&mut self) {
-		self.reowned();
+	/// Notes live subtree `node` leaving `parent` ([`Document::detach`],
+	/// [`Document::lift`]) until it is linked again ([`Self::attached`]).
+	pub(crate) fn detached(&mut self, node: NodeId, parent: NodeId) {
+		self.left.insert(node, parent);
+	}
+
+	/// Notes `node` linked under `parent` ([`Document::insert_before`]). Text
+	/// in it may have another owner only when it left another parent: moving
+	/// is the only way a span's ancestors change, a subtree linked for the
+	/// first time has never been painted, and a removed node's id is never
+	/// reused.
+	pub(crate) fn attached(&mut self, node: NodeId, parent: NodeId) {
+		if self.left.remove(&node).is_some_and(|left| left != parent) {
+			self.reowned();
+		}
 	}
 
 	/// Invalidates every [`OwnerSlot`].
@@ -209,6 +223,7 @@ impl GlyphEffects {
 
 	pub(crate) fn freed(&mut self, node: NodeId) {
 		self.remove(node);
+		self.left.remove(&node);
 		self.css_nodes.remove(&node);
 		self.css_dirty.remove(&node);
 	}
@@ -266,8 +281,8 @@ impl Reach {
 
 /// A text span's glyph-effect owner as last resolved, retained with its
 /// paragraph's paint ([`crate::paint::text`]) so painting the span's runs
-/// does not walk its ancestors every build: it stays valid while the span
-/// and [`GlyphEffects::owners`] do.
+/// does not walk its ancestors every build: it stays valid while the span,
+/// [`GlyphEffects::owners`] and its owner's entry do.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct OwnerSlot {
 	/// The span and owner generation `owner` was resolved for.
@@ -278,16 +293,20 @@ pub(crate) struct OwnerSlot {
 
 impl OwnerSlot {
 	/// The entry applying to `span`'s glyphs, resolving it again only when
-	/// the span or the owners changed since the last call.
+	/// the span or the owners changed or the owner lost its entry since the
+	/// last call.
 	fn get<'a>(&mut self, doc: &'a Document, span: NodeId) -> Option<&'a Entry> {
 		let state = &doc.glyph_effects;
 		if state.entries.is_empty() {
 			return None;
 		}
 		let key = Some((span, state.owners));
-		if self.key != key {
-			*self = Self { key, owner: owner_of(doc, span) };
+		if self.key == key
+			&& let Some(entry) = state.entries.get(&self.owner?)
+		{
+			return Some(entry);
 		}
+		*self = Self { key, owner: owner_of(doc, span) };
 		state.entries.get(&self.owner?)
 	}
 }
@@ -982,7 +1001,7 @@ pub(crate) fn css_tick(doc: &mut Document) {
 	let mut nodes = std::mem::take(&mut doc.glyph_effects.css_nodes);
 	let mut entries = std::mem::take(&mut doc.glyph_effects.entries);
 	let mut dirty = std::mem::take(&mut doc.glyph_effects.dirty);
-	// Owners are only added below, then only dropped.
+	// Owners are only added below, then only dropped (which slots notice).
 	let held = entries.len();
 	nodes.retain(|&node| {
 		if !doc.contains(node) {
@@ -1013,7 +1032,9 @@ pub(crate) fn css_tick(doc: &mut Document) {
 		}
 		mode != TextEffect::None
 	});
-	let added = entries.len();
+	if entries.len() != held {
+		doc.glyph_effects.reowned();
+	}
 	entries.retain(|&target, entry| {
 		let Some(previous) = entry.motion.as_ref().and_then(|motion| motion.css) else {
 			return true;
@@ -1051,9 +1072,6 @@ pub(crate) fn css_tick(doc: &mut Document) {
 		}
 		true
 	});
-	if held != added || added != entries.len() {
-		doc.glyph_effects.reowned();
-	}
 	doc.glyph_effects.active = entries.values().filter(|entry| entry.timed()).count();
 	doc.glyph_effects.entries = entries;
 	// Owners may have been added, dropped, re-anchored or re-enabled.
@@ -1157,7 +1175,6 @@ pub(crate) fn tick(doc: &mut Document) {
 	});
 	doc.glyph_effects.active -= completed;
 	if completed > 0 {
-		doc.glyph_effects.reowned();
 		doc.glyph_effects.unreach();
 	}
 	for &node in &dirty {

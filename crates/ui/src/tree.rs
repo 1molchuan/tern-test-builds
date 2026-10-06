@@ -1070,6 +1070,7 @@ impl Document {
 		self.nodes[parent].children.insert(index, child);
 		self.nodes[child].parent = Some(parent);
 		self.glyph_effects.relinked();
+		self.glyph_effects.attached(child, parent);
 		self.element_moved(parent, child, true);
 		self.a11y.reparented(child);
 		self.mark_style(child);
@@ -1090,8 +1091,8 @@ impl Document {
 	/// re-insertion.
 	pub fn detach(&mut self, id: NodeId) {
 		style::moving(self, id);
-		if self.unlink(id) {
-			self.glyph_effects.detached();
+		if let Some(parent) = self.unlink(id) {
+			self.glyph_effects.detached(id, parent);
 			anim::disconnected(self, id);
 		}
 	}
@@ -1103,18 +1104,16 @@ impl Document {
 	/// detached then, it is disconnected as by `detach`.
 	pub fn lift(&mut self, id: NodeId) {
 		style::moving(self, id);
-		if self.unlink(id) {
-			self.glyph_effects.detached();
+		if let Some(parent) = self.unlink(id) {
+			self.glyph_effects.detached(id, parent);
 			anim::lifted(self, id);
 		}
 	}
 
-	/// Takes `id` out of its parent's child list; false when it had no
-	/// parent.
-	fn unlink(&mut self, id: NodeId) -> bool {
-		let Some(parent) = self.nodes[id].parent.take() else {
-			return false;
-		};
+	/// Takes `id` out of its parent's child list: the parent it left, none
+	/// when it had none.
+	fn unlink(&mut self, id: NodeId) -> Option<NodeId> {
+		let parent = self.nodes[id].parent.take()?;
 		self.glyph_effects.relinked();
 		let siblings = &mut self.nodes[parent].children;
 		// Children leave from the end most often (`set_text`, list tails).
@@ -1135,7 +1134,7 @@ impl Document {
 		{
 			self.mark_style(parent);
 		}
-		true
+		Some(parent)
 	}
 
 	/// Removes `id` and its whole subtree from the document and frees them.

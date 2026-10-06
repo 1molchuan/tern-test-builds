@@ -1290,6 +1290,15 @@ mod tests {
 		assert!(shows(&mut doc), "text moved out from under its owner shows");
 		doc.append(owner, wrapper);
 		assert!(!shows(&mut doc), "text moved back under its owner hides again");
+		doc.set_glyph_effects(wrapper, &[gfx::GlyphEffect::default()]);
+		assert!(shows(&mut doc), "a nearer owner overrides the outer one");
+		// Reordering under the same parent changes no owner.
+		let sibling = doc.create(Tag::Div);
+		doc.insert_before(owner, sibling, Some(wrapper));
+		doc.append(owner, wrapper);
+		assert!(shows(&mut doc));
+		doc.clear_glyph_effects(wrapper);
+		assert!(!shows(&mut doc), "a removed nearer owner hands its text back to the outer one");
 		doc.clear_glyph_effects(owner);
 		assert!(shows(&mut doc), "a removed owner releases its text");
 	}
