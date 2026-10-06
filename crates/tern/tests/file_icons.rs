@@ -34,20 +34,32 @@ fn one(session: &mut Session<Tern>, selector: &str) {
 fn rows_name_their_entries_and_a_plugin_sheet_paints_its_own_icon() {
 	let mut session = hermetic::session("file-icons");
 	let out = std::env::temp_dir().join(format!("stencil-file-icons-{}", std::process::id()));
+	// The tree is in place before the pane lists it: entries made later
+	// would arrive through the file watcher, on its own time.
+	let tree = out.join("tree");
+	for rel in [
+		"docs/guide.md",
+		"scripts/build.sh",
+		".env",
+		"Cargo.lock",
+		"foo.test.ts",
+		"justfile",
+		"archive.tar.gz",
+		"greeting.hello",
+		"notes.txt",
+	] {
+		let path = tree.join(rel);
+		std::fs::create_dir_all(path.parent().expect("a parent")).expect("tree folders");
+		std::fs::write(path, "").expect("tree files");
+	}
+	let tree = std::fs::canonicalize(tree).expect("tree");
 	let viewport = Viewport { width: 1000.0, height: 700.0, scale: 1.0 };
 	session
 		.open("file-icons", out.clone(), viewport, false, "")
 		.expect("tern boots");
-	for line in [
-		"ready",
-		"plugins fixtures",
-		"files fixture small",
-		"ready",
-		"files touch greeting.hello",
-		"files touch foo.test.ts",
-		"files expand docs",
-		"files wait",
-	] {
+	let root = format!("files root {}", tree.to_string_lossy());
+	for line in ["ready", "plugins fixtures", &root, "files wait", "files expand docs", "files wait"]
+	{
 		run(&mut session, line);
 	}
 	one(&mut session, "[data-kind='dir'][data-name='docs'][data-ext=''][data-open='true']");
@@ -82,13 +94,15 @@ fn rows_name_their_entries_and_a_plugin_sheet_paints_its_own_icon() {
 	assert_eq!(stock[0]["visible"], false, "the stock icon is hidden: {stock:?}");
 	let icon = rows(&mut session, "[data-ext='hello'] > .ft-ic");
 	let rect = &icon[0]["rect"];
-	// Inside the tile, off the white strokes of its "H".
-	let (x, y) = (rect[0].as_f64().unwrap() + 3.0, rect[1].as_f64().unwrap() + 3.0);
+	// Inside the tile (its rect spans 1..15 of the 16-unit viewBox, 14 px
+	// here), left of and above the white "H" (strokes from x 4, y 4: 3.5 px).
+	let (x, y) = (rect[0].as_f64().unwrap() + 2.0, rect[1].as_f64().unwrap() + 2.0);
 	let shot = run(&mut session, "shot files-icon-theme").expect("shot");
 	let png = std::fs::read(shot["png"].as_str().expect("png path")).expect("shot written");
 	let format = stencil_image::Format::sniff(&png).expect("a PNG");
 	let bitmap = stencil_image::decode(format, &png, stencil_image::Limits::NONE).expect("decodes");
-	let [r, g, b, _] = bitmap.pixels[y as usize * bitmap.width as usize + x as usize].0;
+	let [r, g, b, _] =
+		bitmap.pixels[y.round() as usize * bitmap.width as usize + x.round() as usize].0;
 	assert!(
 		r > 180 && g < 90 && b > 110,
 		"the plugin's hello.svg paints the icon: rgb({r},{g},{b}) at {x},{y}"
