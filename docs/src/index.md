@@ -53,6 +53,8 @@ quitting. The window half sees and changes one window. See
 - **Look up a node kind or a style hook:** [Elements](elements/index.md)
   documents every kind a view can hold, and [Styling Views](styles/index.md)
   every class, attribute and variable a sheet can use.
+- **Script Tern:** [scripts](scripts/index.md) drive a window or a headless
+  run command by command, from opening panes to screenshots.
 
 Start with [Getting Started](guides/getting-started.md), then read the
 [example plugins](examples/index.md): each is a complete, realistic plugin.

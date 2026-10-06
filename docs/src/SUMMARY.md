@@ -68,6 +68,30 @@
   - [Directory Variables](examples/dirvars.md)
   - [Project Workspaces](examples/workspaces.md)
 
+# Scripts
+
+- [Scripts](scripts/index.md)
+  - [Harness Commands](scripts/harness.md)
+  - [Control Commands](scripts/control.md)
+  - [Terminal and Panes](scripts/terminal.md)
+  - [Tabs and Navigation](scripts/navigation.md)
+  - [Sessions and Blocks](scripts/sessions.md)
+  - [Remote Hosts](scripts/remote.md)
+  - [Preferences](scripts/prefs.md)
+  - [Browser Blocks](scripts/browser.md)
+  - [Pictures in Picture](scripts/pip.md)
+  - [Files Pane](scripts/files.md)
+  - [File Blocks](scripts/file.md)
+  - [Task Manager](scripts/procs.md)
+  - [Screen Blocks](scripts/screen.md)
+  - [Git Blocks](scripts/git.md)
+  - [SQLite Blocks](scripts/sqlite.md)
+  - [Notebook Blocks](scripts/notebook.md)
+  - [Board Blocks](scripts/board.md)
+  - [Profile Blocks](scripts/profile.md)
+  - [Account, Updates and Kickoff](scripts/status.md)
+  - [Carly](scripts/carly.md)
+
 # Reference
 
 - [API Reference](reference/api.md)
