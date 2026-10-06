@@ -2752,6 +2752,51 @@ fn a_cold_tree_expands_a_large_branch_without_mounting_its_invisible_labels() {
 }
 
 #[test]
+fn a_tree_in_a_host_viewport_opens_and_shuts_on_its_disclosure() {
+	let mut pane = Pane::new();
+	let nodes = json!([
+		{"id": "deps", "label": "deps", "open": true, "children": [
+			{"id": "a", "label": "a", "open": false, "children": [
+				{"id": "b", "label": "b"},
+				{"id": "c", "label": "c"},
+			]},
+		]},
+		{"id": "name", "label": "name"},
+	]);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "tree", "k": "tree", "p": {"nodes": nodes}},
+	]}]]));
+	let viewport = Some((0.0, 600.0));
+	pane.sync(viewport);
+	pane.sync(viewport);
+	let labels = |pane: &Pane| {
+		pane
+			.app
+			.ui
+			.query_all(".sf-tree-node")
+			.expect("tree rows")
+			.into_iter()
+			.map(|el| pane.app.ui.text_content(el))
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(labels(&pane), ["deps", "a", "name"]);
+	let disclosure = |pane: &Pane, key: &str| {
+		pane
+			.app
+			.ui
+			.query_all(&format!(".sf-tree-tw[data-key=\"{key}\"]"))
+			.expect("disclosure")[0]
+	};
+	// The host's viewport stays put: the click alone redraws the rows.
+	pane.click(disclosure(&pane, "a"));
+	pane.sync(viewport);
+	assert_eq!(labels(&pane), ["deps", "a", "b", "c", "name"]);
+	pane.click(disclosure(&pane, "deps"));
+	pane.sync(viewport);
+	assert_eq!(labels(&pane), ["deps", "name"]);
+}
+
+#[test]
 fn a_cold_wrapping_kv_window_keeps_late_values_and_full_capture() {
 	let mut pane = Pane::new();
 	let items: Vec<_> = (0..10_050)

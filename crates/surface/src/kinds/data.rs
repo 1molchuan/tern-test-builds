@@ -1113,6 +1113,9 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 			t.version = None;
 			ev.stop();
 			st.event(json!({ "ev": "toggle", "id": tree_id, "key": key, "collapsed": !open }));
+			// A windowed tree mounts its rows only while drawing: nothing
+			// else redraws it once its first paint is over.
+			st.refit.push(tree_id.clone());
 			st.dirty = true;
 		});
 	}
@@ -1136,6 +1139,11 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 		tree_rows(source, 0, true, t, &mut seen, &mut Vec::new(), &mut rows);
 		t.open.retain(|id, _| seen.contains(id.as_str()));
 		t.props.retain(|id, _| seen.contains(id.as_str()));
+		// The window below is picked within the tree's height as last laid
+		// out: with more or fewer rows, pick it again once that settled.
+		if flat && rows.len() != t.rows.len() {
+			cx.st.refit.push(node.id().to_owned());
+		}
 		t.rows = rows;
 		t.version = Some(node.version());
 	}
