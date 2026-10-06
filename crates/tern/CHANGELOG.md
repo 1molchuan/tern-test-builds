@@ -20,6 +20,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Carly knows what every setting does: she reads each one's description, choices and limits before changing it, and a value out of range is refused rather than quietly clamped
 
+### Fixed
+
+- Clicking a row in the palette or session switcher works while a program runs in some pane. Its output re-listed the rows under the click, so a physical trackpad or mouse click usually did nothing and only a light tap got through
+
 ## 0.5.0
 
 ### Added

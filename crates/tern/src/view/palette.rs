@@ -244,6 +244,8 @@ pub struct Palette {
 	rows:           Vec<NodeId>,
 	/// Session and repositories versions last listed ([`versions`]).
 	shown:          (u64, u64),
+	/// A re-list a press held back ([`refresh`]).
+	stale:          bool,
 	/// What it lists.
 	scope:          Scope,
 	/// Where ⌫ on an empty query goes from the Commands scope: the scope
@@ -490,6 +492,26 @@ pub fn query(app: &Tern) -> String {
 /// under it.
 pub fn sync(app: &mut Tern) {
 	if app.palette.open && app.palette.shown != versions(app) {
+		refresh(app);
+	}
+}
+
+/// Re-lists rows that went stale under the palette, unless a button is
+/// down: new rows would take the press's target, and with it the release's
+/// click (a running program changes the session many times a second, so a
+/// trackpad's physical click, slower than a tap, would rarely land). The
+/// first frame after the release re-lists instead ([`tick`]).
+fn refresh(app: &mut Tern) {
+	if app.ui.input.pressed().is_some() {
+		app.palette.stale = true;
+	} else {
+		render(app);
+	}
+}
+
+/// Re-lists what a press held back once it was released ([`refresh`]).
+pub fn tick(app: &mut Tern) {
+	if app.palette.stale && app.palette.open && app.ui.input.pressed().is_none() {
 		render(app);
 	}
 }
@@ -988,6 +1010,7 @@ fn render(app: &mut Tern) {
 			.then(a.3.cmp(&b.3))
 	});
 	app.palette.shown = versions(app);
+	app.palette.stale = false;
 	let list = app.palette.list;
 	app.ui.clear_children(list);
 	let sel = app.palette.sel.min(hits.len().saturating_sub(1));
@@ -1266,7 +1289,7 @@ pub fn poll(app: &mut Tern) {
 		.entries
 		.extend(entries.into_iter().filter(|e| !e.dir));
 	if app.palette.open && app.palette.scope == Scope::Files {
-		render(app);
+		refresh(app);
 	}
 }
 

@@ -21,7 +21,7 @@ use stencil_window::{
 	Call, Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport,
 };
 
-use super::{Tern, commands::Command, fps, peek, stage, tabbar, windows::Quit};
+use super::{Tern, commands::Command, fps, palette, peek, stage, tabbar, windows::Quit};
 use crate::{session::attach::MIN_WINDOW, settings};
 
 /// The menu bar's Settings… item.
@@ -495,6 +495,7 @@ impl Doc for Tern {
 			self.poll_deferred();
 		}
 		self.render_stale_screens();
+		palette::tick(self);
 		fps::tick(self);
 		tabbar::follow(self);
 		let stage = stage::tick(self);
