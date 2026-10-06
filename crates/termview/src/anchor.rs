@@ -4,12 +4,16 @@
 //! estimates it mounted, an image decoding) moves what shows without moving
 //! the ruler. An [`Anchor`] is the laid-out element at the viewport's top,
 //! which the viewport keeps to as that content settles, as CSS scroll
-//! anchoring does.
+//! anchoring does. Anchors stay below `main`: the transcript container has
+//! no stable content offset when virtualized children change height, so
+//! an unmounted child is placed by the ruler instead.
 
 use stencil_ui::{
 	NodeId, Ui,
 	css::{Keyword, Property},
 };
+
+use crate::Spot;
 
 /// Elements an [`Anchor`] keeps: the one at the viewport's top and its
 /// nearest ancestors.
@@ -35,16 +39,28 @@ impl Anchor {
 	/// `block`: the first element in document order that starts at or
 	/// below `y`, else the deepest one straddling it; elements out of flow
 	/// are passed over. Where that is a [`SPACER`] standing in for unmounted
-	/// content, the window holding it is the anchor: the window lays out
+	/// content, a nested window holding it is the anchor: that window lays out
 	/// what the spacer stands for at the same offset from its top once it
 	/// mounts it, while the spacer's own top drops by every row mounted
 	/// before it (a trailing spacer, or the whole of a window scrolled out
 	/// of view, as the viewport comes back up into it). Nor is what follows
 	/// the spacer: content mounting in its place would push that, and the
-	/// viewport, by its height. Reads the layout as last flushed.
-	pub fn find<A: 'static>(ui: &Ui<A>, block: NodeId, y: f64) -> Option<Self> {
+	/// viewport, by its height. A spacer directly in `main` has no DOM
+	/// anchor: the ruler tracks its unmounted children as they settle.
+	/// Starts inside `spot`'s measured child, never a neighboring card that
+	/// temporarily overlaps its position before preview fitting finishes.
+	/// Reads the layout as last flushed.
+	pub fn find<A: 'static>(ui: &Ui<A>, block: NodeId, y: f64, spot: Spot) -> Option<Self> {
+		let root = spot.element()?;
+		if !ui.contains(root)
+			|| !ui.node(root).layout.has_box
+			|| !ui.ancestors(root).any(|a| a == block)
+		{
+			return None;
+		}
 		let mut anchor = Self { chain: [(NodeId::default(), 0.0); DEPTH], len: 0 };
-		let mut at = block;
+		anchor.push(root, f64::from(ui.offset_in(root, block)[1]) - y);
+		let mut at = root;
 		'down: loop {
 			for &el in ui.children(at) {
 				let node = ui.node(el);
@@ -104,5 +120,136 @@ impl Anchor {
 				ui.contains(el) && ui.node(el).layout.has_box && ui.ancestors(el).any(|a| a == block);
 			held.then(|| f64::from(ui.offset_in(el, block)[1]) - below)
 		})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::Tag;
+
+	use super::*;
+	use crate::{Child, Ruler};
+
+	fn transcript() -> (Ui<()>, NodeId, NodeId) {
+		let mut ui = Ui::new();
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let block = ui.create(Tag::Div);
+		let main = ui.create(Tag::Div);
+		ui.set_style(block, "width:800px");
+		ui.set_style(main, "display:flex;flex-direction:column");
+		ui.add_class(main, "sf-main");
+		let body = ui.body();
+		ui.append(body, block);
+		ui.append(block, main);
+		(ui, block, main)
+	}
+
+	fn child<A: 'static>(ui: &mut Ui<A>, parent: NodeId, height: f32) -> NodeId {
+		let el = ui.create(Tag::Div);
+		ui.set_style(el, format!("height:{height}px;flex:none"));
+		ui.append(parent, el);
+		el
+	}
+
+	fn measured(element: NodeId, top: f32, y: f64) -> Spot {
+		Ruler {
+			top,
+			children: vec![Child {
+				id: 1,
+				px: 1000.0,
+				measured: 1,
+				element: Some(element),
+				..Child::default()
+			}],
+		}
+		.spot(y)
+		.unwrap()
+	}
+
+	#[test]
+	fn unmounted_transcript_content_follows_its_ruler_when_estimates_shrink() {
+		let (mut ui, block, main) = transcript();
+		let pad = child(&mut ui, main, 2000.0);
+		ui.add_class(pad, SPACER);
+		child(&mut ui, main, 1000.0);
+		ui.flush();
+		let mut ruler = Ruler {
+			top:      0.0,
+			children: vec![
+				Child { id: 1, px: 1000.0, ..Child::default() },
+				Child { id: 2, px: 1000.0, ..Child::default() },
+				Child { id: 3, px: 1000.0, ..Child::default() },
+			],
+		};
+		let spot = ruler.spot(1200.0).unwrap();
+		let anchor = Anchor::find(&ui, block, 1200.0, spot);
+		// Mounting the two omitted cards replaces their estimated spacer.
+		ui.remove(pad);
+		let first = child(&mut ui, main, 100.0);
+		let second = child(&mut ui, main, 1000.0);
+		let tail = ui.children(main)[0];
+		ui.insert_before(main, first, Some(tail));
+		ui.insert_before(main, second, Some(tail));
+		ruler.children[0].px = 100.0;
+		ui.flush();
+		let top = anchor
+			.and_then(|a| a.top(&ui, block))
+			.or_else(|| ruler.y(spot))
+			.unwrap();
+		assert_eq!(top, 300.0, "the viewport stays 200 px into the second card");
+	}
+
+	#[test]
+	fn an_evicted_card_does_not_fall_back_to_the_transcript_container() {
+		let (mut ui, block, main) = transcript();
+		let card = child(&mut ui, main, 1000.0);
+		let content = child(&mut ui, card, 1000.0);
+		ui.flush();
+		let spot = measured(card, 0.0, 200.0);
+		let anchor = Anchor::find(&ui, block, 200.0, spot).unwrap();
+		ui.remove(content);
+		ui.flush();
+		assert_eq!(anchor.top(&ui, block), Some(200.0), "the same card survives a rebuild");
+		ui.remove(card);
+		child(&mut ui, main, 1000.0);
+		ui.flush();
+		assert_eq!(anchor.top(&ui, block), None, "an evicted card hands placement to the ruler");
+		assert_eq!(Anchor::find(&ui, block, 200.0, spot), None);
+	}
+
+	#[test]
+	fn a_card_waiting_for_its_preview_clamp_cannot_steal_the_next_cards_anchor() {
+		let (mut ui, block, main) = transcript();
+		let previous = child(&mut ui, main, 2000.0);
+		let target = child(&mut ui, main, 1000.0);
+		ui.flush();
+		// The ruler places us in the second card; the preceding card is
+		// temporarily taller in the DOM, before its preview is fitted.
+		let ruler = Ruler {
+			top:      1000.0,
+			children: vec![Child { id: 1, px: 1000.0, ..Child::default() }],
+		};
+		assert_eq!(Anchor::find(&ui, block, 1200.0, ruler.spot(1200.0).unwrap()), None);
+		ui.set_style(previous, "height:1000px;flex:none");
+		ui.flush();
+		let anchor = Anchor::find(&ui, block, 1200.0, measured(target, 1000.0, 1200.0)).unwrap();
+		ui.set_style(previous, "height:100px;flex:none");
+		ui.flush();
+		assert_eq!(anchor.top(&ui, block), Some(300.0), "the second card stays in place");
+	}
+
+	#[test]
+	fn a_nested_spacer_keeps_its_window_as_the_anchor() {
+		let (mut ui, block, main) = transcript();
+		let window = child(&mut ui, main, 1000.0);
+		let pad = child(&mut ui, window, 1000.0);
+		ui.add_class(pad, SPACER);
+		ui.flush();
+		let anchor = Anchor::find(&ui, block, 200.0, measured(window, 0.0, 200.0)).unwrap();
+		let rows = child(&mut ui, window, 400.0);
+		ui.insert_before(window, rows, Some(pad));
+		ui.set_style(pad, "height:600px;flex:none");
+		ui.flush();
+		assert_eq!(anchor.top(&ui, block), Some(200.0), "mounting rows does not drag the viewport");
 	}
 }

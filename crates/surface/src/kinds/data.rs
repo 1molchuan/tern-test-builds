@@ -272,7 +272,7 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let px = rows as f32 * line + zoom;
 		// KV entries are an unkeyed value array: their position is their
 		// identity, unlike the protocol nodes on the main ruler.
-		*height = Child { id: index as u64, px, after: zoom, measured: 0 };
+		*height = Child { id: index as u64, px, after: zoom, measured: 0, element: None };
 	}
 	let part = part.map(|(top, bottom)| {
 		let top_now = spot
@@ -925,6 +925,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 						px:       h + zoom,
 						after:    zoom,
 						measured: 1,
+						element:  None,
 					};
 				}
 			}

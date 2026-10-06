@@ -6,6 +6,8 @@
 //! it), the pane narrows or the view remounts its window, while the spot
 //! stays on the content it shows.
 
+use stencil_ui::NodeId;
+
 /// Where each child of a surface block's view sits in the block, as the
 /// view last laid them out ([`crate::Grid::set_ruler`]).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -30,6 +32,9 @@ pub struct Child {
 	/// The layout it was measured in (a count the view raises whenever its
 	/// width or look changes); 0: estimated.
 	pub measured: u32,
+	/// The element that produced this measurement; absent for estimates or
+	/// rulers without DOM anchors. Hosts ignore it once it is unmounted.
+	pub element:  Option<NodeId>,
 }
 
 /// A place on a [`Ruler`]: a child and how far into it, or how far above
@@ -48,6 +53,13 @@ pub struct Spot {
 	into:      f64,
 	/// The child as the spot was taken.
 	child:     Child,
+}
+
+impl Spot {
+	/// The measured child the grid may anchor inside, while it stays mounted.
+	pub(crate) const fn element(self) -> Option<NodeId> {
+		self.child.element
+	}
 }
 
 impl Ruler {
@@ -164,12 +176,12 @@ mod tests {
 
 	/// A child of `px` (10 of them after its box) measured in `layout`.
 	const fn measured(px: f32, layout: u32) -> Child {
-		Child { id: 1, px, after: 10.0, measured: layout }
+		Child { id: 1, px, after: 10.0, measured: layout, element: None }
 	}
 
 	/// A child of `px` (10 of them after its box) estimated.
 	const fn guessed(px: f32) -> Child {
-		Child { id: 3, px, after: 10.0, measured: 0 }
+		Child { id: 3, px, after: 10.0, measured: 0, element: None }
 	}
 
 	/// Children of 100, 0 (hidden) and 300 px from y 10, the last guessed.

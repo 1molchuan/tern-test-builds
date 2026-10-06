@@ -1623,7 +1623,8 @@ impl Grid {
 					gap + m.h > 0.0 && gap < px(self.view_h)
 				} else {
 					gap >= -0.5 && gap + m.h <= px(self.view_h) + 0.5
-				} && let Some(bar) = bar.filter(|bar| bar.state != BarState::Collapsed)
+				}
+				&& let Some(bar) = bar.filter(|bar| bar.state != BarState::Collapsed)
 			{
 				match &bar.bar.look {
 					BarLook::Styled(look) => {
@@ -1852,7 +1853,8 @@ impl Grid {
 				top < px(self.view_h)
 			} else {
 				top + row_h <= px(self.view_h) + 0.5
-			} && top + row_h > 0.0
+			}
+			&& top + row_h > 0.0
 	}
 
 	/// Measures the surface blocks and the dock, lays the content out and
@@ -2157,12 +2159,13 @@ impl Grid {
 		let (row, into) = self.layout.at(self.scroll);
 		let key = self.anchors.iter().find(|&&(r, _)| r == row)?.1;
 		let block = self.blocks.iter().find(|b| b.key == key)?;
+		let spot = block.ruler.spot(into)?;
 		let anchor = if ui.needs_flush() {
 			None
 		} else {
-			Anchor::find(ui, block.el, into)
+			Anchor::find(ui, block.el, into, spot)
 		};
-		Some(Hold { key, spot: block.ruler.spot(into)?, anchor, at: into })
+		Some(Hold { key, spot, anchor, at: into })
 	}
 
 	/// Scrolls the view to content y `s` (clamped) as the user asked,

@@ -990,6 +990,7 @@ impl State {
 				px:       self.line * rows.max(ESTIMATE_LINES) + gap,
 				after:    gap,
 				measured: 0,
+				element:  None,
 			}
 		});
 		child.id = self.ruler_ids.get(id).copied().unwrap_or(0);
@@ -1525,7 +1526,8 @@ impl View {
 			clippy::cast_sign_loss,
 			reason = "px sizes, rounded to 1/100"
 		)]
-		let look = ((env.font * 100.0) as u32, (env.cell.0 * 100.0) as u32, (env.cell.1 * 100.0) as u32);
+		let look =
+			((env.font * 100.0) as u32, (env.cell.0 * 100.0) as u32, (env.cell.1 * 100.0) as u32);
 		let palette = env
 			.program_colors
 			.then(|| surface.palette())
@@ -3855,7 +3857,8 @@ pub(crate) fn swap_text<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<(NodeI
 	let still = ui.reduced_motion || ui.ancestors(el).any(|a| ui.has_class(a, "sf-still"));
 	if width > 0.0 && !still {
 		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
-		let easing = TimingFunction::Spring { duration: (SWAP_GLIDE_MS / 1000.0) as f32, bounce: 0.0 };
+		let easing =
+			TimingFunction::Spring { duration: (SWAP_GLIDE_MS / 1000.0) as f32, bounce: 0.0 };
 		ui.animate(
 			el,
 			frames([
@@ -4449,6 +4452,7 @@ fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
 			px,
 			after,
 			measured: cx.st.layout,
+			element: Some(node.el),
 		};
 		if let Some(height) = cx.st.heights.get_mut(id) {
 			changed |= (height.px - h.px).abs() > 0.5;
