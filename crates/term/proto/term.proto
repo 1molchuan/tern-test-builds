@@ -197,6 +197,20 @@ message Screen {
   bool cleared = 28;
   // Where the shell's input starts (`OSC 133;B`); absent without one.
   PromptInput prompt_input = 29;
+  // The current prompt bar's JSON (`screen/bar.rs`), kept apart from its
+  // row; absent without one.
+  optional string prompt_bar = 30;
+  // The next prompt's bar (`npp;p`), not attached yet.
+  optional string prompt_bar_next = 31;
+  // The current bar's prompt is up (from `OSC 133;A` to `C`).
+  bool prompt_bar_up = 32;
+  // How Tern draws the native prompt's bars (`PromptConfig` as JSON).
+  optional string prompt_config = 33;
+  // The next prompt's shell state (`npp;s`, `ShellState` as JSON), not
+  // attached yet.
+  optional string prompt_state_next = 34;
+  // The values Tern's segments computed for the pane (`Values` as JSON).
+  optional string prompt_values = 35;
 }
 
 // Where the shell's input line starts: rows below the prompt's first row

@@ -1,0 +1,936 @@
+//! The [`Engine`]: computes the shown segments of every pane on a pool of
+//! worker threads, each segment on its own cadence ([`Watch`]), and hands
+//! out the panes' values whenever they change.
+//!
+//! - **Triggers.** A pane's first state computes everything it shows; then a
+//!   segment is recomputed when the directory changes (if it depends on it),
+//!   one of its environment variables (or `PATH`, `HOME`, the uid) changes, at
+//!   a new prompt (`Watch::prompt`), when one of its files changes (the
+//!   `Watch::files` it found and every file it read: watched while idle, their
+//!   state checked again at each prompt), and on its timer (`Watch::every`,
+//!   armed only while shown).
+//! - **Coalescing.** A computation is a job keyed by its inputs (segment,
+//!   directory when it depends on it, its environment, `PATH`, `HOME`, uid):
+//!   triggers for a queued job join it, triggers for a running one rerun it
+//!   once afterwards, and panes with identical inputs share it.
+//! - **Staleness.** A result is applied to a pane only while the pane's inputs
+//!   still match the job's (no git of the previous directory after a `cd`).
+//!   After a directory change the pane's published values keep the old
+//!   directory until every directory-dependent segment has its new value (or a
+//!   short settle time passes), so the bar changes once.
+//! - **Publishing.** [`Engine::drain`] hands out only panes whose values differ
+//!   from what it handed out last; `wake` is called when it has some.
+
+use std::{
+	collections::{BinaryHeap, HashMap, HashSet},
+	panic::{AssertUnwindSafe, catch_unwind},
+	path::{Path, PathBuf},
+	sync::{Arc, Weak},
+	thread,
+	time::{Duration, Instant, SystemTime},
+};
+
+use parking_lot::Mutex;
+use stencil_term::{ShellState, Values};
+
+use crate::{
+	Cx, Host, Out, Segment, Watch,
+	cx::{Caches, Deps, Stamp},
+	segments,
+};
+
+/// Worker threads: segments block on files and programs, so a few slow ones
+/// must not hold up the rest.
+const WORKERS: usize = 8;
+
+/// How long a pane's values may keep the previous directory while its
+/// directory-dependent segments compute.
+const SETTLE: Duration = Duration::from_millis(150);
+
+/// File changes recompute a segment at most this often (the first at once).
+const THROTTLE: Duration = Duration::from_secs(2);
+
+/// How long file events gather before they are handed over.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const WATCH_LATENCY: Duration = Duration::from_millis(50);
+
+/// Drives the segments for every pane.
+pub struct Engine {
+	shared: Arc<Shared>,
+}
+
+/// What the engine's threads share.
+struct Shared {
+	/// The segments the engine knows; indexes name them.
+	catalog:  Vec<&'static dyn Segment>,
+	/// Each segment's [`Segment::watch`].
+	watches:  Vec<Watch>,
+	/// Segment index by name.
+	by_name:  HashMap<&'static str, usize>,
+	host:     Host,
+	caches:   Caches,
+	state:    Mutex<State>,
+	/// Jobs to run, by key (the job itself is in [`State::jobs`]).
+	jobs:     kanal::Sender<Key>,
+	/// Timers to arm.
+	timers:   kanal::Sender<(Instant, Timer)>,
+	wake:     Box<dyn Fn() + Send + Sync>,
+	settle:   Duration,
+	throttle: Duration,
+	/// The OS watch of segments' files (none where the platform has none).
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	files:    Option<stencil_platform::watch::FileWatch>,
+}
+
+/// The engine's bookkeeping, under one lock held only for bookkeeping (never
+/// for I/O).
+#[derive(Default)]
+struct State {
+	panes:    HashMap<u64, Pane>,
+	jobs:     HashMap<Key, Job>,
+	/// Which pane's segments watch each file.
+	watchers: HashMap<PathBuf, HashSet<(u64, usize)>>,
+	/// `wake` was called and `drain` has not run since.
+	woken:    bool,
+	/// Timer generations hand out from here.
+	next_gen: u64,
+}
+
+/// A computation's inputs; equal keys share one computation.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Key {
+	seg: usize,
+	/// The directory, for segments that depend on it.
+	cwd: Option<PathBuf>,
+	/// The segment's environment variables, then `PATH` and `HOME`.
+	env: Vec<Option<String>>,
+	uid: Option<u32>,
+}
+
+/// One queued or running computation.
+struct Job {
+	seg:         usize,
+	cwd:         PathBuf,
+	state:       Arc<ShellState>,
+	/// The panes waiting for it.
+	subscribers: Vec<u64>,
+	running:     bool,
+	/// Triggered again while running: run once more afterwards.
+	rerun:       bool,
+	/// Compute only when the files differ from this basis (a prompt-time
+	/// check); `None` computes unconditionally.
+	check:       Option<Arc<Basis>>,
+}
+
+/// The files a value was computed from, with their state then.
+#[derive(Debug, PartialEq, Eq)]
+struct Basis {
+	/// Each of `Watch::files`: where it was found, or `None`.
+	files: Vec<Option<(PathBuf, Stamp)>>,
+	/// What the computation read.
+	deps:  Deps,
+}
+
+impl Basis {
+	/// Every path worth watching.
+	fn paths(&self) -> impl Iterator<Item = &Path> {
+		self
+			.files
+			.iter()
+			.flatten()
+			.map(|(p, _)| p.as_path())
+			.chain(self.deps.iter().map(|(p, _)| p.as_path()))
+	}
+}
+
+/// What a worker made of a job.
+enum Done {
+	/// The basis still holds: the value stands.
+	Unchanged,
+	Computed(Out, Arc<Basis>),
+}
+
+/// One pane.
+struct Pane {
+	/// The segments it shows, in layout order.
+	shown:   Vec<usize>,
+	cwd:     Option<PathBuf>,
+	state:   Arc<ShellState>,
+	/// Every value as computed.
+	work:    Values,
+	/// What `drain` hands out: `work`, except while directory-dependent
+	/// values for a new directory are still settling.
+	public:  Arc<Values>,
+	/// What `drain` handed out last.
+	drained: Option<Arc<Values>>,
+	dirty:   bool,
+	hold:    Option<Hold>,
+	segs:    HashMap<usize, SegState>,
+}
+
+/// Directory-dependent values settling after a directory change.
+struct Hold {
+	/// Segments still computing for the new directory.
+	pending: HashSet<usize>,
+	epoch:   u64,
+}
+
+/// One shown segment of a pane.
+#[derive(Default)]
+struct SegState {
+	/// Its value in `Pane::work`.
+	last:      Option<Out>,
+	basis:     Option<Arc<Basis>>,
+	/// The files watched for it.
+	watched:   Vec<PathBuf>,
+	/// Its `every` timer's generation (0: none).
+	timer:     u64,
+	/// When a file change last recomputed it.
+	file_at:   Option<Instant>,
+	/// A throttled file change waits for this timer generation (0: none).
+	throttled: u64,
+}
+
+/// A timer.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Timer {
+	/// A segment's `Watch::every`.
+	Every { pane: u64, seg: usize, epoch: u64 },
+	/// The settle time of a directory change ends.
+	Release { pane: u64, epoch: u64 },
+	/// A throttled file change is due.
+	Throttled { pane: u64, seg: usize, epoch: u64 },
+}
+
+impl Engine {
+	/// An engine computing the catalog's segments; `wake` is called (from a
+	/// worker) whenever [`Engine::drain`] has something.
+	pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+		Self::with_catalog(segments::catalog().to_vec(), wake, SETTLE, THROTTLE)
+	}
+
+	/// An engine computing `catalog`.
+	pub(crate) fn with_catalog(
+		catalog: Vec<&'static dyn Segment>,
+		wake: impl Fn() + Send + Sync + 'static,
+		settle: Duration,
+		throttle: Duration,
+	) -> Self {
+		let watches: Vec<Watch> = catalog.iter().map(|s| s.watch()).collect();
+		let by_name = catalog
+			.iter()
+			.enumerate()
+			.map(|(i, s)| (s.name(), i))
+			.collect();
+		let (jobs, job_rx) = kanal::unbounded();
+		let (timers, timer_rx) = kanal::unbounded();
+		#[cfg_attr(
+			not(any(target_os = "macos", target_os = "linux", windows)),
+			expect(unused_variables, reason = "no file watch here")
+		)]
+		let shared = Arc::new_cyclic(|weak: &Weak<Shared>| Shared {
+			caches: Caches::new(&env_keys_of(&watches)),
+			catalog,
+			watches,
+			by_name,
+			host: Host::detect(),
+			state: Mutex::default(),
+			jobs,
+			timers,
+			wake: Box::new(wake),
+			settle,
+			throttle,
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			files: {
+				let weak = weak.clone();
+				let sink = Box::new(move |events| Shared::on_files(&weak, events));
+				stencil_platform::watch::files(WATCH_LATENCY, sink)
+					.inspect_err(
+						|error| tracing::warn!(error = %error, "prompt segments: no file watch"),
+					)
+					.ok()
+			},
+		});
+		for i in 0..WORKERS {
+			let (shared, rx) = (Arc::clone(&shared), job_rx.clone());
+			let spawned = thread::Builder::new()
+				.name(format!("prompt-worker-{i}"))
+				.spawn(move || {
+					while let Ok(key) = rx.recv() {
+						shared.work(key);
+					}
+				});
+			if let Err(error) = spawned {
+				tracing::error!(error = %error, "prompt segments: cannot start a worker");
+			}
+		}
+		let timer_shared = Arc::clone(&shared);
+		let spawned = thread::Builder::new()
+			.name("prompt-timers".into())
+			.spawn(move || timer_shared.run_timers(&timer_rx));
+		if let Err(error) = spawned {
+			tracing::error!(error = %error, "prompt segments: cannot start the timers");
+		}
+		Self { shared }
+	}
+
+	/// The environment variable names shells must report (`TERN_PROMPT_ENV`,
+	/// colon-separated at spawn): every catalog segment's `watch().env` plus
+	/// `PATH` and `HOME`, sorted.
+	#[must_use]
+	pub fn env_keys() -> Vec<&'static str> {
+		let watches: Vec<Watch> = segments::catalog().iter().map(|s| s.watch()).collect();
+		env_keys_of(&watches)
+	}
+
+	/// Every segment the engine knows (for the designer, docs and tests).
+	#[must_use]
+	pub fn catalog() -> &'static [&'static dyn Segment] {
+		segments::catalog()
+	}
+
+	/// Starts tracking `pane`, computing `elements` (a
+	/// `PromptConfig::elements()`; unknown names are ignored) once its first
+	/// state arrives ([`Engine::observe`]).
+	pub fn open(&self, pane: u64, elements: Vec<String>) {
+		let shown = self.shared.indexes(&elements);
+		let work =
+			Values { cwd_dependent: self.shared.cwd_dependent_names(&shown), ..Values::default() };
+		let public = Arc::new(work.clone());
+		let segs = shown.iter().map(|&s| (s, SegState::default())).collect();
+		let mut st = self.shared.state.lock();
+		let old = st.panes.insert(pane, Pane {
+			shown,
+			cwd: None,
+			state: Arc::default(),
+			work,
+			public,
+			drained: None,
+			dirty: false,
+			hold: None,
+			segs,
+		});
+		if let Some(old) = old {
+			let unwatch = st.release_watches(pane, old.segs.into_iter());
+			drop(st);
+			self.shared.unwatch(&unwatch);
+		}
+	}
+
+	/// The pane's layout changed: compute these instead (unknown names are
+	/// ignored). Dropped segments' values and timers go at once; new ones
+	/// compute now.
+	pub fn set_elements(&self, pane: u64, elements: Vec<String>) {
+		let shared = &*self.shared;
+		let shown = shared.indexes(&elements);
+		let mut guard = shared.state.lock();
+		let st = &mut *guard;
+		let Some(p) = st.panes.get_mut(&pane) else {
+			return;
+		};
+		let removed: Vec<usize> = p
+			.shown
+			.iter()
+			.copied()
+			.filter(|s| !shown.contains(s))
+			.collect();
+		let added: Vec<usize> = shown
+			.iter()
+			.copied()
+			.filter(|s| !p.shown.contains(s))
+			.collect();
+		p.shown = shown;
+		let mut gone = Vec::new();
+		for seg in removed {
+			p.put(shared, seg, Out::Hidden, true);
+			if let Some(h) = &mut p.hold {
+				h.pending.remove(&seg);
+			}
+			if let Some(state) = p.segs.remove(&seg) {
+				gone.push((seg, state));
+			}
+		}
+		let names = shared.cwd_dependent_names(&p.shown);
+		p.work.cwd_dependent.clone_from(&names);
+		if p.public.cwd_dependent != names {
+			Arc::make_mut(&mut p.public).cwd_dependent = names;
+			p.dirty = true;
+		}
+		for &seg in &added {
+			p.segs.insert(seg, SegState::default());
+		}
+		let started = p.cwd.is_some();
+		let dirty = p.dirty;
+		let unwatch = st.release_watches(pane, gone.into_iter());
+		if started {
+			for seg in added {
+				st.request(shared, pane, seg, None);
+				st.arm_every(shared, pane, seg);
+			}
+		}
+		let wake = dirty && !std::mem::replace(&mut st.woken, true);
+		drop(guard);
+		shared.unwatch(&unwatch);
+		if wake {
+			(shared.wake)();
+		}
+	}
+
+	/// The pane's directory changed (OSC 7) or a new prompt's state arrived
+	/// (`npp;s`, `new_prompt`; `npp;m` while it is up): queues what went
+	/// stale. Cheap, never waits for a computation.
+	pub fn observe(&self, pane: u64, cwd: &Path, state: &ShellState, new_prompt: bool) {
+		let shared = &*self.shared;
+		let mut guard = shared.state.lock();
+		let st = &mut *guard;
+		let Some(p) = st.panes.get_mut(&pane) else {
+			return;
+		};
+		let first = p.cwd.is_none();
+		let cwd_changed = p.cwd.as_deref() != Some(cwd);
+		let old = Arc::clone(&p.state);
+		if *old != *state {
+			p.state = Arc::new(state.clone());
+		}
+		let base_changed = !first
+			&& (old.uid != state.uid
+				|| ["PATH", "HOME"]
+					.iter()
+					.any(|&k| old.env.get(k) != state.env.get(k)));
+		let mut hold = None;
+		if cwd_changed {
+			p.cwd = Some(cwd.to_path_buf());
+			p.work.cwd = cwd.to_string_lossy().into_owned();
+			let pending: HashSet<usize> = p
+				.shown
+				.iter()
+				.copied()
+				.filter(|&s| shared.watches[s].cwd_dependent())
+				.collect();
+			for &seg in &pending {
+				p.put(shared, seg, Out::Hidden, false);
+				if let Some(s) = p.segs.get_mut(&seg) {
+					s.basis = None;
+				}
+			}
+			st.next_gen += 1;
+			let epoch = st.next_gen;
+			hold = Some(epoch);
+			p.hold = Some(Hold { pending, epoch });
+		}
+		let mut checks = Vec::new();
+		for &seg in &p.shown {
+			let w = &shared.watches[seg];
+			let trigger = first
+				|| base_changed
+				|| (cwd_changed && w.cwd_dependent())
+				|| (new_prompt && w.prompt)
+				|| w.env.iter().any(|&k| old.env.get(k) != state.env.get(k));
+			if trigger {
+				checks.push((seg, None));
+			} else if new_prompt
+				&& let Some(basis) = p.segs.get(&seg).and_then(|s| s.basis.clone())
+				&& (!w.files.is_empty() || !basis.deps.is_empty())
+			{
+				checks.push((seg, Some(basis)));
+			}
+		}
+		for (seg, check) in checks {
+			st.request(shared, pane, seg, check);
+		}
+		if first {
+			let shown = st
+				.panes
+				.get(&pane)
+				.map(|p| p.shown.clone())
+				.unwrap_or_default();
+			for seg in shown {
+				st.arm_every(shared, pane, seg);
+			}
+		}
+		if let Some(epoch) = hold {
+			st.release_if_settled(pane);
+			let _ = shared
+				.timers
+				.send((Instant::now() + shared.settle, Timer::Release { pane, epoch }));
+		}
+		let wake =
+			st.panes.get(&pane).is_some_and(|p| p.dirty) && !std::mem::replace(&mut st.woken, true);
+		drop(guard);
+		if wake {
+			(shared.wake)();
+		}
+	}
+
+	/// Stops tracking `pane`: its timers stop, its watches are released, its
+	/// pending results are dropped.
+	pub fn close(&self, pane: u64) {
+		let mut st = self.shared.state.lock();
+		let Some(p) = st.panes.remove(&pane) else {
+			return;
+		};
+		let unwatch = st.release_watches(pane, p.segs.into_iter());
+		drop(st);
+		self.shared.unwatch(&unwatch);
+	}
+
+	/// Fresh values for panes whose values changed since the last drain.
+	pub fn drain(&self) -> Vec<(u64, Arc<Values>)> {
+		let mut st = self.shared.state.lock();
+		st.woken = false;
+		let mut out = Vec::new();
+		for (&id, p) in &mut st.panes {
+			if !std::mem::take(&mut p.dirty) {
+				continue;
+			}
+			if p.drained.as_deref() != Some(&*p.public) {
+				p.drained = Some(Arc::clone(&p.public));
+				out.push((id, Arc::clone(&p.public)));
+			}
+		}
+		out
+	}
+}
+
+impl Drop for Engine {
+	fn drop(&mut self) {
+		// The workers and the timer thread end; the rest goes with them.
+		let _ = self.shared.jobs.close();
+		let _ = self.shared.timers.close();
+	}
+}
+
+/// [`Engine::env_keys`] of segments watching `watches`.
+fn env_keys_of(watches: &[Watch]) -> Vec<&'static str> {
+	let mut keys: Vec<&'static str> = watches
+		.iter()
+		.flat_map(|w| w.env.iter().copied())
+		.chain(["PATH", "HOME"])
+		.collect();
+	keys.sort_unstable();
+	keys.dedup();
+	keys
+}
+
+impl Shared {
+	/// The catalog indexes of `elements`, unknown and repeated names left out.
+	fn indexes(&self, elements: &[String]) -> Vec<usize> {
+		let mut out = Vec::new();
+		for name in elements {
+			if let Some(&i) = self.by_name.get(name.as_str())
+				&& !out.contains(&i)
+			{
+				out.push(i);
+			}
+		}
+		out
+	}
+
+	/// `Values::cwd_dependent` for segments `shown`.
+	fn cwd_dependent_names(&self, shown: &[usize]) -> std::collections::BTreeSet<String> {
+		shown
+			.iter()
+			.filter(|&&s| self.watches[s].cwd_dependent())
+			.map(|&s| self.catalog[s].name().to_owned())
+			.collect()
+	}
+
+	/// A worker runs job `key`.
+	fn work(&self, key: Key) {
+		let (seg, cwd, state, check) = {
+			let mut st = self.state.lock();
+			let Some(job) = st.jobs.get_mut(&key) else {
+				return;
+			};
+			job.running = true;
+			(job.seg, job.cwd.clone(), Arc::clone(&job.state), job.check.take())
+		};
+		let segment = self.catalog[seg];
+		let watch = &self.watches[seg];
+		let cx = Cx::new(&cwd, &state, &self.host, &self.caches, watch.env);
+		let files: Vec<Option<(PathBuf, Stamp)>> = watch
+			.files
+			.iter()
+			.map(|name| {
+				let path = match name.strip_prefix("~/") {
+					Some(rest) => cx.home().map(|h| h.join(rest)),
+					None => cx.find_up(name),
+				}?;
+				let stamp = Stamp::of(&path);
+				stamp.exists().then_some((path, stamp))
+			})
+			.collect();
+		let unchanged = check
+			.is_some_and(|old| old.files == files && old.deps.iter().all(|(p, s)| Stamp::of(p) == *s));
+		let done = if unchanged {
+			Done::Unchanged
+		} else {
+			let _span = tracing::debug_span!("prompt_segment", name = segment.name()).entered();
+			let out = catch_unwind(AssertUnwindSafe(|| segment.compute(&cx))).unwrap_or_else(|_| {
+				tracing::error!(name = segment.name(), "prompt segment panicked");
+				Out::Hidden
+			});
+			Done::Computed(out, Arc::new(Basis { files, deps: cx.into_deps() }))
+		};
+		self.deliver(&key, done);
+	}
+
+	/// Applies a finished job to the panes still waiting for it.
+	fn deliver(&self, key: &Key, done: Done) {
+		let mut guard = self.state.lock();
+		let st = &mut *guard;
+		let Some(job) = st.jobs.get_mut(key) else {
+			return;
+		};
+		let subscribers = job.subscribers.clone();
+		if job.rerun {
+			job.running = false;
+			job.rerun = false;
+			job.check = None;
+			let _ = self.jobs.send(key.clone());
+		} else {
+			st.jobs.remove(key);
+		}
+		let mut watch = Vec::new();
+		let mut unwatch = Vec::new();
+		let mut dirty = false;
+		for pane in subscribers {
+			let Some(p) = st.panes.get_mut(&pane) else {
+				continue;
+			};
+			// Stale: the pane moved on (directory, environment) or hides it.
+			if !p.shown.contains(&key.seg) || p.key(self, key.seg) != *key {
+				continue;
+			}
+			if let Done::Computed(out, basis) = &done {
+				let seg = p.segs.entry(key.seg).or_default();
+				let paths: Vec<PathBuf> = basis.paths().map(Path::to_path_buf).collect();
+				let old = std::mem::replace(&mut seg.watched, paths.clone());
+				seg.basis = Some(Arc::clone(basis));
+				for path in &old {
+					if !paths.contains(path) {
+						let users = st.watchers.entry(path.clone()).or_default();
+						users.remove(&(pane, key.seg));
+						if users.is_empty() {
+							st.watchers.remove(path);
+							unwatch.push(path.clone());
+						}
+					}
+				}
+				for path in paths {
+					if !old.contains(&path) {
+						let users = st.watchers.entry(path.clone()).or_default();
+						if users.is_empty() {
+							watch.push(path);
+						}
+						users.insert((pane, key.seg));
+					}
+				}
+				let cwd_dep = self.watches[key.seg].cwd_dependent();
+				p.put(self, key.seg, out.clone(), !cwd_dep || p.hold.is_none());
+			}
+			if let Some(h) = &mut p.hold {
+				h.pending.remove(&key.seg);
+			}
+			st.release_if_settled(pane);
+			dirty |= st.panes.get(&pane).is_some_and(|p| p.dirty);
+		}
+		let wake = dirty && !std::mem::replace(&mut st.woken, true);
+		drop(guard);
+		self.unwatch(&unwatch);
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if let Some(files) = &self.files {
+			for path in &watch {
+				files.add(path);
+			}
+		}
+		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		drop(watch);
+		if wake {
+			(self.wake)();
+		}
+	}
+
+	/// Stops watching `paths`.
+	fn unwatch(&self, paths: &[PathBuf]) {
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if let Some(files) = &self.files {
+			for path in paths {
+				files.remove(path);
+			}
+		}
+		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		let _ = paths;
+	}
+
+	/// Watched files changed: recompute the segments that depend on them.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn on_files(weak: &Weak<Self>, events: Vec<stencil_platform::watch::Event>) {
+		use stencil_platform::watch::Event;
+		let Some(shared) = weak.upgrade() else {
+			return;
+		};
+		let mut st = shared.state.lock();
+		let st = &mut *st;
+		let mut hit = HashSet::new();
+		for event in events {
+			let (Event::File(path) | Event::Removed(path) | Event::Rescan(path) | Event::Dir(path)) =
+				event;
+			if let Some(users) = st.watchers.get(&path) {
+				hit.extend(users.iter().copied());
+			}
+		}
+		let now = Instant::now();
+		for (pane, seg) in hit {
+			let Some(s) = st.panes.get_mut(&pane).and_then(|p| p.segs.get_mut(&seg)) else {
+				continue;
+			};
+			match s.file_at {
+				Some(at) if now < at + shared.throttle => {
+					if s.throttled == 0 {
+						st.next_gen += 1;
+						s.throttled = st.next_gen;
+						let timer = Timer::Throttled { pane, seg, epoch: s.throttled };
+						let _ = shared.timers.send((at + shared.throttle, timer));
+					}
+				},
+				_ => {
+					s.file_at = Some(now);
+					st.request(&shared, pane, seg, None);
+				},
+			}
+		}
+	}
+
+	/// The timer thread: fires timers at their deadlines.
+	fn run_timers(&self, rx: &kanal::Receiver<(Instant, Timer)>) {
+		let mut heap: BinaryHeap<std::cmp::Reverse<(Instant, Timer)>> = BinaryHeap::new();
+		loop {
+			let now = Instant::now();
+			while heap.peek().is_some_and(|t| t.0.0 <= now) {
+				if let Some(std::cmp::Reverse((_, timer))) = heap.pop() {
+					self.fire(timer);
+				}
+			}
+			let next = match heap.peek() {
+				Some(t) => rx.recv_timeout(t.0.0.saturating_duration_since(now)),
+				None => rx.recv().map_err(|_| kanal::ReceiveErrorTimeout::Closed),
+			};
+			match next {
+				Ok(timer) => heap.push(std::cmp::Reverse(timer)),
+				Err(kanal::ReceiveErrorTimeout::Timeout) => {},
+				Err(_) => return,
+			}
+		}
+	}
+
+	/// Fires one timer, if it still applies.
+	fn fire(&self, timer: Timer) {
+		let mut guard = self.state.lock();
+		let st = &mut *guard;
+		let mut wake = false;
+		match timer {
+			Timer::Every { pane, seg, epoch } => {
+				let live = st
+					.panes
+					.get(&pane)
+					.and_then(|p| p.segs.get(&seg))
+					.is_some_and(|s| s.timer == epoch);
+				if live {
+					st.request(self, pane, seg, None);
+					st.arm_every(self, pane, seg);
+				}
+			},
+			Timer::Release { pane, epoch } => {
+				let Some(p) = st.panes.get_mut(&pane) else {
+					return;
+				};
+				if p.hold.as_ref().is_some_and(|h| h.epoch == epoch) {
+					p.release();
+					wake = p.dirty && !std::mem::replace(&mut st.woken, true);
+				}
+			},
+			Timer::Throttled { pane, seg, epoch } => {
+				let Some(s) = st.panes.get_mut(&pane).and_then(|p| p.segs.get_mut(&seg)) else {
+					return;
+				};
+				if s.throttled == epoch {
+					s.throttled = 0;
+					s.file_at = Some(Instant::now());
+					st.request(self, pane, seg, None);
+				}
+			},
+		}
+		drop(guard);
+		if wake {
+			(self.wake)();
+		}
+	}
+}
+
+impl State {
+	/// Queues `seg` for `pane` (or joins the job with the same inputs).
+	/// `check`: compute only if the files differ from it.
+	fn request(&mut self, shared: &Shared, pane: u64, seg: usize, check: Option<Arc<Basis>>) {
+		let Some(p) = self.panes.get(&pane) else {
+			return;
+		};
+		let Some(cwd) = p.cwd.clone() else {
+			return;
+		};
+		let key = p.key(shared, seg);
+		let state = Arc::clone(&p.state);
+		// A pane with no value yet takes a running computation's result as
+		// it is; for anything else a trigger may postdate the start.
+		let fresh = p.segs.get(&seg).is_none_or(|s| s.basis.is_none());
+		if let Some(job) = self.jobs.get_mut(&key) {
+			let joined = !job.subscribers.contains(&pane);
+			if joined {
+				job.subscribers.push(pane);
+			}
+			job.state = state;
+			if job.running {
+				job.rerun |= !(joined && fresh) && check.is_none();
+			} else if job.check != check {
+				// Different bases: compute.
+				job.check = None;
+			}
+		} else {
+			self.jobs.insert(key.clone(), Job {
+				seg,
+				cwd,
+				state,
+				subscribers: vec![pane],
+				running: false,
+				rerun: false,
+				check,
+			});
+			let _ = shared.jobs.send(key);
+		}
+	}
+
+	/// Arms `seg`'s `every` timer for `pane` (replacing an armed one).
+	fn arm_every(&mut self, shared: &Shared, pane: u64, seg: usize) {
+		let Some(every) = shared.watches[seg].every.filter(|e| !e.is_zero()) else {
+			return;
+		};
+		let Some(s) = self.panes.get_mut(&pane).and_then(|p| p.segs.get_mut(&seg)) else {
+			return;
+		};
+		self.next_gen += 1;
+		s.timer = self.next_gen;
+		let _ = shared
+			.timers
+			.send((Instant::now() + until_next_tick(every), Timer::Every {
+				pane,
+				seg,
+				epoch: s.timer,
+			}));
+	}
+
+	/// Ends `pane`'s hold once nothing it waits for is pending.
+	fn release_if_settled(&mut self, pane: u64) {
+		if let Some(p) = self.panes.get_mut(&pane)
+			&& p.hold.as_ref().is_some_and(|h| h.pending.is_empty())
+		{
+			p.release();
+		}
+	}
+
+	/// Forgets the watches of `pane`'s segments `segs`: the paths no one
+	/// watches any more.
+	fn release_watches(
+		&mut self,
+		pane: u64,
+		segs: impl Iterator<Item = (usize, SegState)>,
+	) -> Vec<PathBuf> {
+		let mut unwatch = Vec::new();
+		for (seg, state) in segs {
+			for path in state.watched {
+				if let Some(users) = self.watchers.get_mut(&path) {
+					users.remove(&(pane, seg));
+					if users.is_empty() {
+						self.watchers.remove(&path);
+						unwatch.push(path);
+					}
+				}
+			}
+		}
+		unwatch
+	}
+}
+
+/// The time to the next multiple of `every` on the wall clock (a 1 s timer
+/// ticks with the seconds), plus a little so the tick lands past it.
+fn until_next_tick(every: Duration) -> Duration {
+	let every_ms = u64::try_from(every.as_millis()).unwrap_or(u64::MAX).max(1);
+	let now_ms = SystemTime::now()
+		.duration_since(SystemTime::UNIX_EPOCH)
+		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+	Duration::from_millis(every_ms - now_ms % every_ms + 5)
+}
+
+impl Pane {
+	/// The inputs `seg` computes from in this pane now.
+	fn key(&self, shared: &Shared, seg: usize) -> Key {
+		let w = &shared.watches[seg];
+		let env = w
+			.env
+			.iter()
+			.chain(&["PATH", "HOME"])
+			.map(|&k| self.state.env.get(k).cloned())
+			.collect();
+		Key {
+			seg,
+			cwd: if w.cwd_dependent() {
+				self.cwd.clone()
+			} else {
+				None
+			},
+			env,
+			uid: self.state.uid,
+		}
+	}
+
+	/// Sets `seg`'s value to `out` in `work`, and in what `drain` hands out
+	/// when `public`.
+	fn put(&mut self, shared: &Shared, seg: usize, out: Out, public: bool) {
+		let name = shared.catalog[seg].name();
+		let state = self.segs.entry(seg).or_default();
+		let prev = state.last.take();
+		put(&mut self.work, name, prev.as_ref(), &out);
+		if public {
+			let mut next = (*self.public).clone();
+			put(&mut next, name, prev.as_ref(), &out);
+			if next != *self.public {
+				self.public = Arc::new(next);
+				self.dirty = true;
+			}
+		}
+		state.last = (out != Out::Hidden).then_some(out);
+	}
+
+	/// Publishes every value: the directory's values have settled.
+	fn release(&mut self) {
+		self.hold = None;
+		if *self.public != self.work {
+			self.public = Arc::new(self.work.clone());
+			self.dirty = true;
+		}
+	}
+}
+
+/// Replaces element `name`'s value `prev` with `out` in `values`.
+fn put(values: &mut Values, name: &str, prev: Option<&Out>, out: &Out) {
+	match prev {
+		Some(Out::Core(fact)) => fact.clear(&mut values.core),
+		Some(Out::Segments(_)) => {
+			values.extra.remove(name);
+		},
+		Some(Out::Hidden) | None => {},
+	}
+	out.clone().apply(name, values);
+}
+
+#[cfg(test)]
+mod tests;

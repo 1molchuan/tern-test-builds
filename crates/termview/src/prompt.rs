@@ -5,22 +5,28 @@
 //! The styled look (a prompt theme's own rendition) is laid out in cells
 //! ([`styled_runs`]) and painted into the gap with the rows, so its colors,
 //! bold text and powerline glyphs come out exactly as the same line printed
-//! by the shell would; the frame's corners on the input line below are
-//! overlaid on that row's cells ([`with_frame`]). The native look is a row of
-//! chips in the gap ([`Bars`]): one element per visible bar, kept while its bar
-//! stays the same, which fits the row by shortening the directory and dropping
-//! right-hand segments ([`plan`]); a past bar is drawn compact.
+//! by the shell would; the prompt itself (the bar's prefix) and the frame's
+//! end on the prompt's row below are overlaid on that row's cells
+//! ([`with_prompt`]). The shaped look (colored blocks) is laid out the same
+//! way ([`shaped_runs`]) but its blocks' backgrounds, caps and dividers are
+//! vector shapes in the grid's [`PromptShape`] ([`crate::shape`]), drawn
+//! under the blocks' text in place of cell backgrounds. The native look is a
+//! row of chips in the gap ([`Bars`]): one element per visible bar, kept while
+//! its bar stays the same, which fits the row by shortening the directory and
+//! dropping right-hand segments ([`plan`]); a past bar is drawn compact.
 //!
 //! A [`PromptSample`] draws a prompt the same way outside a terminal (a
 //! prompt style picker's preview).
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use serde_json::Value;
 use stencil_icons::Icon;
 use stencil_term::{
 	Attrs, Color, Pen, PromptBar, Run, Screen, Underline,
-	prompt_bar::{BarLook, RowBar, Segment, Span, StyledBar, StyledRun, StyledText, Tone},
+	prompt_bar::{
+		BarLook, BarState, Block, RowBar, Segment, ShapedBar, Span, StyledBar, StyledRun, StyledText,
+		Tone,
+	},
 };
 use stencil_ui::{
 	Component, InlineStyle, NodeId, Tag, Ui,
@@ -28,8 +34,9 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics, PROBE, line_height,
+	Metrics, PROBE, PromptShape, line_height,
 	paint::{Frame, Row, painter},
+	shape::{Plates, Slab, Strip},
 };
 
 /// Cells kept between a native bar's left and right sides (its CSS rule
@@ -68,7 +75,7 @@ pub fn styled_runs(bar: &StyledBar, cols: u16) -> Vec<Run> {
 	} else {
 		start
 	};
-	let mut row = Cells { limit: stop, col: 0, runs: Vec::new() };
+	let mut row = Cells::new(stop, 0);
 	row.put(&bar.prefix);
 	for text in &bar.left {
 		row.put(text);
@@ -88,26 +95,108 @@ pub fn styled_runs(bar: &StyledBar, cols: u16) -> Vec<Run> {
 	row.runs
 }
 
-/// Input line `runs` (of a `cols` wide row) with styled bar `bar`'s frame
-/// drawn on it: its start ([`StyledBar::start`]) from the left edge, over
-/// the columns the shell left blank for it, and its end
+/// Columns a side of `blocks` takes: a cap at each end, the blocks' text
+/// and a divider before each block not joined to the one before it; none
+/// without blocks.
+fn side_cols(blocks: &[Block]) -> usize {
+	let mut shown = blocks.iter().filter(|b| text_cols(&b.text) > 0);
+	let Some(first) = shown.next() else {
+		return 0;
+	};
+	2 + text_cols(&first.text)
+		+ shown
+			.map(|b| text_cols(&b.text) + usize::from(!b.joined))
+			.sum::<usize>()
+}
+
+/// Columns shaped bar `bar` needs to show whole: its prefix, both sides and
+/// suffix, a column between the sides and its indent. The same in every
+/// [`PromptShape`](crate::PromptShape).
+pub fn shaped_cols(bar: &ShapedBar) -> usize {
+	text_cols(&bar.prefix)
+		+ side_cols(&bar.left)
+		+ 1 + side_cols(&bar.right)
+		+ text_cols(&bar.suffix)
+		+ usize::from(bar.indent)
+}
+
+/// The cells of shaped bar `bar` on a `cols` wide row, as runs, and its
+/// blocks' backgrounds: laid out as [`styled_runs`] lays out a styled bar,
+/// each side a [`Strip`] (a cap column at each end and a divider column
+/// between two blocks, which the [`PromptShape`](crate::PromptShape)
+/// draws), the blocks' text in pens with their backgrounds. A side too wide
+/// ends in `…` before its end cap. A `past` bar's text is dim and its
+/// plates fade toward the grid's background.
+pub fn shaped_runs(bar: &ShapedBar, cols: u16, past: bool) -> (Vec<Run>, Plates) {
+	let end = usize::from(cols.saturating_sub(bar.indent));
+	let left = text_cols(&bar.prefix) + side_cols(&bar.left);
+	let suffix = text_cols(&bar.suffix);
+	let width = |blocks: &[Block]| side_cols(blocks) + suffix;
+	let mut first = 0;
+	while first < bar.right.len() && left + width(&bar.right[first..]) > end {
+		first += 1;
+	}
+	let right = &bar.right[first..];
+	let start = end.saturating_sub(width(right));
+	let stop = if width(right) == 0 {
+		usize::from(cols)
+	} else {
+		start
+	};
+	let mut row = Cells::new(stop, 0);
+	if past {
+		row.attrs = Attrs::DIM;
+	}
+	let mut strips = Vec::new();
+	row.put(&bar.prefix);
+	strips.extend(row.side(&bar.left, false));
+	if let Some(gap) = &bar.gap {
+		row.fill(gap, start);
+	}
+	row.limit = usize::from(cols);
+	row.col = row.col.max(start);
+	strips.extend(row.side(right, true));
+	row.put(&bar.suffix);
+	(row.runs, Plates { strips, past })
+}
+
+/// A prompt's first row `runs` (of a `cols` wide row) with its bar's prompt
+/// drawn on it: the prefix ([`PromptBar::prefix`]: a frame's corner, the
+/// prompt character; a collapsed bar's [`PromptBar::transient`] instead,
+/// when it has one) from the left edge, over the columns the shell left
+/// blank for it, and, for a styled bar that isn't collapsed, its frame's end
 /// ([`StyledBar::end`]) against the right edge less the bar's indent, where
 /// zsh would draw it as the line's right prompt. Each is drawn only over
 /// blank cells; the end, like zsh's right prompt, gives way to the line's
 /// text: it needs the cells it covers, the two before (zsh keeps a column
 /// between the cursor after the text and its right prompt) and those up to
 /// the edge blank.
-pub fn with_frame(bar: &StyledBar, mut runs: Vec<Run>, cols: u16) -> Vec<Run> {
-	let width = text_cols(&bar.start);
+pub fn with_prompt(bar: &RowBar, mut runs: Vec<Run>, cols: u16) -> Vec<Run> {
+	let prefix = &bar.bar.prefix;
+	let width = text_cols(prefix);
+	// A collapsed bar's row shows its transient prompt over the same
+	// columns, left-aligned and clipped to them.
+	let shown = match (&bar.bar.transient, bar.state) {
+		(Some(transient), BarState::Collapsed) => transient,
+		_ => prefix,
+	};
 	if width > 0 && width <= usize::from(cols) && blank(&runs, 0..width) {
-		overlay(&mut runs, &bar.start, 0, width);
+		overlay(&mut runs, shown, 0, width);
 	}
-	let width = text_cols(&bar.end);
-	let stop = usize::from(cols.saturating_sub(bar.indent));
+	let (end, indent) = match &bar.bar.look {
+		BarLook::Styled(look) => (&look.end, look.indent),
+		BarLook::Shaped(look) => (&look.end, look.indent),
+		BarLook::Native { .. } => return runs,
+	};
+	if bar.state == BarState::Collapsed {
+		return runs;
+	}
+	let width = text_cols(end);
+	let stop = usize::from(cols.saturating_sub(indent));
 	if let Some(start) = stop.checked_sub(width).filter(|&s| width > 0 && s >= 2)
 		&& blank(&runs, start - 2..usize::from(cols))
 	{
-		overlay(&mut runs, &bar.end, start, stop);
+		overlay(&mut runs, end, start, stop);
 	}
 	runs
 }
@@ -168,7 +257,7 @@ fn overlay(runs: &mut Vec<Run>, text: &StyledText, start: usize, stop: usize) {
 			});
 		}
 	}
-	let mut row = Cells { limit: stop, col: start, runs: Vec::new() };
+	let mut row = Cells::new(stop, start);
 	row.put(text);
 	kept.extend(row.runs);
 	kept.sort_by_key(|run| run.col);
@@ -227,18 +316,92 @@ struct Cells {
 	col:   usize,
 	/// The runs so far.
 	runs:  Vec<Run>,
+	/// The background text goes on, over its own (a shaped bar's block).
+	bg:    Option<Color>,
+	/// Attributes added to all text (a past bar's dim).
+	attrs: Attrs,
 }
 
 impl Cells {
-	/// Appends `text` up to the row's end.
-	fn put(&mut self, text: &StyledText) {
+	/// An empty row of `limit` columns, filled from column `col`.
+	const fn new(limit: usize, col: usize) -> Self {
+		Self { limit, col, runs: Vec::new(), bg: None, attrs: Attrs::EMPTY }
+	}
+
+	/// Appends `text` up to the row's end; false when it didn't all fit.
+	fn put(&mut self, text: &StyledText) -> bool {
 		for run in &text.0 {
 			for cluster in xutf::graphemes_str(&run.text) {
 				if !self.push(cluster, run) {
-					return;
+					return false;
 				}
 			}
 		}
+		true
+	}
+
+	/// Appends a side of shaped `blocks` (the right side when `mirrored`)
+	/// up to the row's end: its start cap's column, each block's text on its
+	/// background after a divider column unless joined, its end cap's
+	/// column. A block that doesn't fit is cut with `…` and ends the side.
+	/// `None` (nothing placed) without blocks or room for a column of text.
+	fn side(&mut self, blocks: &[Block], mirrored: bool) -> Option<Strip> {
+		let blocks: Vec<&Block> = blocks.iter().filter(|b| text_cols(&b.text) > 0).collect();
+		if blocks.is_empty() || self.col + 3 > self.limit {
+			return None;
+		}
+		let begin = self.col;
+		let limit = self.limit;
+		// The end cap's column stays free.
+		self.limit -= 1;
+		self.col += 1;
+		// Each block's (column, columns, background).
+		let mut slabs: Vec<(usize, usize, Color)> = Vec::with_capacity(blocks.len());
+		for (i, block) in blocks.iter().enumerate() {
+			let divider = usize::from(i > 0 && !block.joined);
+			self.col += divider;
+			let at = self.col;
+			self.bg = Some(block.bg);
+			let whole = self.put(&block.text);
+			if self.col == at {
+				// None of it fits: the block before, if any, ends in `…`.
+				self.col -= divider;
+				if let Some(last) = slabs.last_mut() {
+					self.ellipsis();
+					last.1 = self.col - last.0;
+				}
+				break;
+			}
+			if !whole {
+				self.ellipsis();
+			}
+			slabs.push((at, self.col - at, block.bg));
+			if !whole {
+				break;
+			}
+		}
+		self.bg = None;
+		self.limit = limit;
+		if slabs.is_empty() {
+			self.col = begin;
+			return None;
+		}
+		self.col += 1;
+		let col = u16::try_from(begin).unwrap_or(u16::MAX);
+		let cols = u16::try_from(self.col - begin).unwrap_or(u16::MAX);
+		let slab = |&(at, n, bg): &(usize, usize, Color)| {
+			let n = u16::try_from(n).unwrap_or(u16::MAX);
+			let at = u16::try_from(at).unwrap_or(u16::MAX) - col;
+			// Counted from the start: the right edge on the right side.
+			let at = if mirrored { cols - at - n } else { at };
+			Slab { at, cols: n, bg }
+		};
+		let blocks = if mirrored {
+			slabs.iter().rev().map(slab).collect()
+		} else {
+			slabs.iter().map(slab).collect()
+		};
+		Some(Strip { col, cols, mirrored, blocks })
 	}
 
 	/// Marks a cut with `…` in the last character's colors: in the column
@@ -316,7 +479,11 @@ impl Cells {
 		if self.col + w > self.limit {
 			return false;
 		}
-		let pen = pen(style);
+		let mut pen = pen(style);
+		if let Some(bg) = self.bg {
+			pen.bg = bg;
+		}
+		pen.attrs.insert(self.attrs);
 		let col = u16::try_from(self.col).unwrap_or(u16::MAX);
 		let single = cluster.chars().nth(1).is_none();
 		match self.runs.last_mut() {
@@ -632,7 +799,7 @@ impl Bars {
 		for (_, bar) in shown {
 			let found = self.slots.iter().position(|s| {
 				!s.used
-					&& ((Arc::ptr_eq(&s.bar.bar, &bar.bar) && s.bar.live == bar.live) || s.bar == *bar)
+					&& ((Arc::ptr_eq(&s.bar.bar, &bar.bar) && s.bar.state == bar.state) || s.bar == *bar)
 			});
 			if let Some(i) = found {
 				self.slots[i].used = true;
@@ -721,7 +888,7 @@ impl Slot {
 	fn build<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let el = self.el;
 		ui.clear_children(el);
-		ui.toggle_class(el, "past", !self.bar.live);
+		ui.toggle_class(el, "past", !self.bar.live());
 		self.cell = None;
 		self.fit = None;
 		self.plan = None;
@@ -824,11 +991,11 @@ const SAMPLE_ROWS: u16 = 2;
 /// A prompt drawn outside a terminal, as a pane draws it (a picker's
 /// preview).
 ///
-/// A shell integration's sample is fed to a one-row screen as zsh prints
-/// the prompt at the element's width, then drawn: the bar in the gap above
-/// the input line, the input line, the cursor. The sample is one JSON
-/// object: a bar payload ([`stencil_term::prompt_bar`]) plus `input`, the
-/// input line zsh prints with the bar, with its SGR sequences.
+/// A bar ([`stencil_term::PromptConfig::render`] over sample values) is
+/// drawn at the element's width over a one-row screen holding the prompt's
+/// blank columns: the bar in the gap above the prompt's row, the prompt
+/// over that row's blank columns, the cursor. A shaped bar draws in the
+/// sample's [`PromptShape`] ([`PromptSample::set_shape`]).
 pub struct PromptSample {
 	/// The painted rows.
 	rows_el:     NodeId,
@@ -840,59 +1007,30 @@ pub struct PromptSample {
 	frame:       Rc<RefCell<Frame>>,
 	/// A native bar's chips.
 	bars:        Bars,
-	/// The sample's payload (as sent) and input line.
-	sample:      Sample,
+	/// The bar drawn.
+	bar:         Arc<PromptBar>,
 	/// Font size (px).
 	font:        u16,
 	/// Row height as a multiple of the font size.
 	line_height: f32,
 	/// The cell, once measured.
 	metrics:     Option<Metrics>,
-	/// The columns it was laid out at.
+	/// The columns it was laid out at (0: not laid out since the bar
+	/// changed).
 	cols:        u16,
 }
 
-/// A parsed sample.
-struct Sample {
-	/// The whole object, which the bar message carries (the extra keys are
-	/// ignored there).
-	json:  String,
-	/// The input line.
-	input: String,
-}
-
-impl Sample {
-	/// Parses `json`; `None` unless it holds a bar.
-	fn parse(json: &str) -> Option<Self> {
-		let json = json.trim();
-		PromptBar::from_json(json)?;
-		let value: Value = serde_json::from_str(json).ok()?;
-		let input = value
-			.get("input")
-			.and_then(Value::as_str)
-			.unwrap_or_default()
-			.to_owned();
-		Some(Self { json: json.to_owned(), input })
-	}
-
-	/// What zsh prints for the prompt.
-	fn bytes(&self) -> Vec<u8> {
-		format!("\x1b_npp;b;{}\x1b\\{}", self.json, self.input).into_bytes()
-	}
-}
-
 impl PromptSample {
-	/// Mounts sample `json` into `parent` at font size `font` px and rows
-	/// `line` times as tall; `None` when it holds no bar. It draws
-	/// once [`PromptSample::fit`] measures it.
+	/// Mounts a sample of `bar` into `parent` at font size `font` px and
+	/// rows `line` times as tall. It draws once [`PromptSample::fit`]
+	/// measures it.
 	pub fn mount<A: 'static>(
 		ui: &mut Ui<A>,
 		parent: NodeId,
-		json: &str,
+		bar: PromptBar,
 		font: u16,
 		line: f32,
-	) -> Option<Self> {
-		let sample = Sample::parse(json)?;
+	) -> Self {
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "tv-mini");
 		ui.add_class(root, "tv-sample");
@@ -917,18 +1055,55 @@ impl PromptSample {
 			.var("--tv-fs", Length::Px(f32::from(font)))
 			.var("--tv-lh", Length::Px(h))
 			.set(P::Height, f32::from(SAMPLE_ROWS) * h);
-		Some(Self {
+		Self {
 			rows_el,
 			probe,
 			cursor,
 			frame,
 			bars: Bars::new(host),
-			sample,
+			bar: Arc::new(bar),
 			font,
 			line_height: line,
 			metrics: None,
 			cols: 0,
-		})
+		}
+	}
+
+	/// Draws `bar` instead, at the next [`PromptSample::fit`].
+	pub fn set_bar<A: 'static>(&mut self, ui: &mut Ui<A>, bar: PromptBar) {
+		if *self.bar == bar {
+			return;
+		}
+		self.bar = Arc::new(bar);
+		self.cols = 0;
+		ui.mark_paint(self.rows_el);
+	}
+
+	/// Draws a shaped bar's blocks in `shape` (no new layout: every shape
+	/// takes the same columns).
+	pub fn set_shape<A: 'static>(&mut self, ui: &mut Ui<A>, shape: PromptShape) {
+		let mut frame = self.frame.borrow_mut();
+		if frame.shape != shape {
+			frame.shape = shape;
+			ui.mark_paint(self.rows_el);
+		}
+	}
+
+	/// Columns the bar needs to show whole (a shaped bar: its prefix, both
+	/// sides, a column between them, its suffix and indent); 0 for other
+	/// looks, which fit any width.
+	pub fn natural_cols(&self) -> u16 {
+		match &self.bar.look {
+			BarLook::Shaped(look) => u16::try_from(shaped_cols(look)).unwrap_or(u16::MAX),
+			BarLook::Styled(_) | BarLook::Native { .. } => 0,
+		}
+	}
+
+	/// [`PromptSample::natural_cols`] in px, once the cell is measured
+	/// (after the element is laid out).
+	pub fn natural_width<A: 'static>(&mut self, ui: &Ui<A>) -> Option<f32> {
+		let m = self.metrics(ui)?;
+		Some(f32::from(self.natural_cols()) * m.w)
 	}
 
 	/// The cell, measured once the element is laid out.
@@ -972,29 +1147,30 @@ impl PromptSample {
 			return true;
 		}
 		self.cols = cols;
+		// The prompt's row: the blank columns the shell prints for the
+		// prefix, the cursor after them.
 		let mut screen = Screen::new(cols, 1);
-		screen.feed(&self.sample.bytes());
+		screen.feed(" ".repeat(text_cols(&self.bar.prefix)).as_bytes());
+		let bar = RowBar { bar: Arc::clone(&self.bar), state: BarState::Live };
 		let width = f32::from(cols) * m.w;
 		let mut shown = Vec::new();
 		let mut frame = self.frame.borrow_mut();
 		frame.rows.resize_with(2, Row::default);
 		frame.tops = vec![m.h, 0.0];
-		let mut input = screen.runs(0);
-		let bar = match screen.prompt_bar(0) {
-			Some(bar) => match &bar.bar.look {
-				BarLook::Styled(styled) => {
-					input = with_frame(styled, input, cols);
-					styled_runs(styled, cols)
-				},
-				BarLook::Native { .. } => {
-					shown.push((0.0, bar));
-					Vec::new()
-				},
+		frame.rows[0].set(with_prompt(&bar, screen.runs(0), cols));
+		match &bar.bar.look {
+			BarLook::Styled(styled) => {
+				frame.rows[1].set(styled_runs(styled, cols));
 			},
-			None => Vec::new(),
-		};
-		frame.rows[0].set(input);
-		frame.rows[1].set(bar);
+			BarLook::Shaped(shaped) => {
+				let (runs, plates) = shaped_runs(shaped, cols, false);
+				frame.rows[1].set_shaped(runs, plates);
+			},
+			BarLook::Native { .. } => {
+				frame.rows[1].set(Vec::new());
+				shown.push((0.0, bar));
+			},
+		}
 		drop(frame);
 		ui.set_style(
 			self.rows_el,
@@ -1093,6 +1269,72 @@ mod tests {
 		}
 	}
 
+	/// A shaped bar from its payload.
+	fn shaped(json: &str) -> ShapedBar {
+		match PromptBar::from_json(json).map(|b| b.look) {
+			Some(BarLook::Shaped(bar)) => bar,
+			other => panic!("not a shaped bar: {other:?}"),
+		}
+	}
+
+	/// Two left blocks of one color and a third joined to the second, a
+	/// clock on the right, in a frame.
+	const SHAPED: &str = r#"{"shaped":{"prefix":"╭─","left":[{"bg":"236","text":" ~/w "},{"bg":"236","text":" main "},{"bg":"31","text":"!","joined":true}],"gap":"─","right":[{"bg":"238","text":" 12:00 "}],"suffix":"─╮"}}"#;
+
+	#[test]
+	fn shaped_sides_take_cap_and_divider_columns_and_keep_text_on_its_background() {
+		let bar = shaped(SHAPED);
+		let (runs, plates) = shaped_runs(&bar, 40, false);
+		assert_eq!(text(&runs, 40), "╭─  ~/w   main ! ────────────  12:00  ─╮");
+		let slab = |at, cols, bg| Slab { at, cols, bg: Color::Indexed(bg) };
+		assert_eq!(plates, Plates {
+			strips: vec![
+				Strip {
+					col:      2,
+					cols:     15,
+					mirrored: false,
+					blocks:   vec![slab(1, 5, 236), slab(7, 6, 236), slab(13, 1, 31)],
+				},
+				// Counted from the row's right edge.
+				Strip { col: 29, cols: 9, mirrored: true, blocks: vec![slab(1, 7, 238)] },
+			],
+			past:   false,
+		});
+		let dir = runs.iter().find(|r| r.text.contains('~')).expect("the dir");
+		assert_eq!((dir.pen.bg, dir.pen.attrs), (Color::Indexed(236), Attrs::EMPTY));
+		let frame = runs
+			.iter()
+			.find(|r| r.text.contains('╭'))
+			.expect("the frame");
+		assert_eq!(frame.pen.bg, Color::Default);
+		// Every shape takes these columns.
+		assert_eq!(shaped_cols(&bar), 2 + 15 + 1 + 9 + 2);
+		// A past bar's text is dim.
+		let (runs, plates) = shaped_runs(&bar, 40, true);
+		assert!(plates.past);
+		assert!(runs.iter().all(|r| r.pen.attrs.contains(Attrs::DIM)));
+	}
+
+	#[test]
+	fn a_narrow_row_drops_right_blocks_then_cuts_the_left_before_its_end_cap() {
+		let bar = shaped(SHAPED);
+		let (runs, plates) = shaped_runs(&bar, 16, false);
+		assert_eq!(text(&runs, 16), "╭─  ~/w   ma… ─╮");
+		assert_eq!(plates.strips.len(), 1, "the clock goes");
+		let strip = &plates.strips[0];
+		assert_eq!((strip.col, strip.cols), (2, 12));
+		assert_eq!(strip.blocks.last().map(|s| (s.at, s.cols)), Some((7, 4)));
+		// No room for a block's first column after a divider: the one
+		// before ends in `…`.
+		let (runs, plates) = shaped_runs(&bar, 12, false);
+		assert_eq!(text(&runs, 12), "╭─  ~/w … ─╮");
+		assert_eq!(plates.strips[0].blocks.len(), 1);
+		// No room for a side at all: just the frame.
+		let (runs, plates) = shaped_runs(&bar, 5, false);
+		assert_eq!(text(&runs, 5), "╭───╮");
+		assert!(plates.strips.is_empty());
+	}
+
 	/// The row's text with blanks for the cells no run covers.
 	fn text(runs: &[Run], cols: usize) -> String {
 		let mut row = vec![' '; cols];
@@ -1160,23 +1402,23 @@ mod tests {
 	}
 
 	#[test]
-	fn the_input_lines_frame_fills_the_skipped_start_and_its_end_gives_way_to_text() {
-		let sample = Sample::parse(
-			r#"{"styled":{"prefix":"╭─","left":["x"],"suffix":"─╮","start":"\u001b[2m╰─","end":"\u001b[2m─╯","indent":1},"input":"\u001b[2C❯ "}"#,
-		)
-		.expect("a sample");
+	fn the_prompt_fills_the_blank_columns_and_the_frames_end_gives_way_to_text() {
+		let json = r#"{"styled":{"prefix":"╭─","left":["x"],"suffix":"─╮","end":"\u001b[2m─╯","indent":1,"input":"\u001b[2m╰─\u001b[0m❯ "}}"#;
+		// What a shell sends: the bar, then the prompt's marks around the
+		// blank columns the prefix is drawn over.
+		let bytes = format!("\x1b_npp;p;{json}\x1b\\\x1b]133;A\x07    \x1b]133;B\x07");
 		let row = |cols: u16| {
 			let mut screen = Screen::new(cols, 1);
-			screen.feed(&sample.bytes());
-			let bar = match screen.prompt_bar(0).map(|b| b.bar.look.clone()) {
-				Some(BarLook::Styled(bar)) => bar,
-				other => panic!("no styled bar: {other:?}"),
+			screen.feed(bytes.as_bytes());
+			let bar = screen.prompt_bar(0).expect("a bar");
+			let BarLook::Styled(look) = &bar.bar.look else {
+				panic!("no styled bar: {bar:?}")
 			};
 			let cols = usize::from(cols);
-			assert_eq!(text(&screen.runs(0), cols).trim(), "❯", "the grid holds no frame");
+			assert_eq!(text(&screen.runs(0), cols).trim(), "", "the grid holds no prompt");
 			(
-				text(&styled_runs(&bar, screen.cols()), cols),
-				text(&with_frame(&bar, screen.runs(0), screen.cols()), cols),
+				text(&styled_runs(look, screen.cols()), cols),
+				text(&with_prompt(&bar, screen.runs(0), screen.cols()), cols),
 				screen.cursor(),
 			)
 		};
@@ -1187,18 +1429,47 @@ mod tests {
 		// A column stays free between the cursor and the end.
 		assert_eq!(row(7).1, "╰─❯    ");
 		assert_eq!(row(8).1, "╰─❯  ─╯ ");
-		// Typed text reaching it, or a wrapped line, hides it.
-		let typed = |input: &str, cols: u16| {
+		// Typed text reaching it, or a wrapped line, hides it; a collapsed bar
+		// keeps only its prefix.
+		let typed = |input: &str, cols: u16, state: BarState| {
 			let mut screen = Screen::new(cols, 1);
 			screen.feed(input.as_bytes());
-			let bar = styled(r#"{"styled":{"start":"╰─","end":"─╯","indent":1}}"#);
-			text(&with_frame(&bar, screen.runs(0), cols), usize::from(cols))
+			let bar = RowBar { bar: Arc::new(PromptBar::from_json(json).expect("a bar")), state };
+			text(&with_prompt(&bar, screen.runs(0), cols), usize::from(cols))
 		};
-		assert_eq!(typed("\x1b[2C❯ ab      ", 12), "╰─❯ ab   ─╯ ");
-		assert_eq!(typed("\x1b[2C❯ abcd", 12), "╰─❯ abcd    ");
-		assert_eq!(typed("\x1b[44m  ❯ ab      ", 12), "  ❯ ab      ");
+		assert_eq!(typed("    ab      ", 12, BarState::Live), "╰─❯ ab   ─╯ ");
+		assert_eq!(typed("    ab      ", 12, BarState::Collapsed), "╰─❯ ab      ");
+		assert_eq!(typed("    abcd", 12, BarState::Past), "╰─❯ abcd    ");
+		assert_eq!(typed("\x1b[44m    ab      ", 12, BarState::Live), "    ab      ");
 		// Columns the shell wrote into are never drawn over.
-		assert_eq!(typed("ab❯", 12), "ab❯      ─╯ ");
+		assert_eq!(typed("ab❯", 12, BarState::Live), "ab❯      ─╯ ");
+	}
+
+	#[test]
+	fn a_collapsed_bar_shows_its_transient_prompt_in_the_prefix_columns() {
+		let row = |transient: &str, state: BarState| {
+			let json = format!(
+				r#"{{"ephemeral":true,"styled":{{"left":["x"],"end":"─╯","indent":1,"input":"╰─❯ ","transient":"{transient}"}}}}"#
+			);
+			let bar = RowBar { bar: Arc::new(PromptBar::from_json(&json).expect("a bar")), state };
+			let mut screen = Screen::new(12, 1);
+			screen.feed(b"    ab");
+			let runs = with_prompt(&bar, screen.runs(0), 12);
+			(text(&runs, 12), runs)
+		};
+		// Left-aligned, the rest of the reserved columns blank; no frame end.
+		let (shown, runs) = row("\\u001b[31m❯\\u001b[0m ", BarState::Collapsed);
+		assert_eq!(shown, "❯   ab      ");
+		let ch = runs
+			.iter()
+			.find(|r| r.text.starts_with('❯'))
+			.expect("the prompt");
+		assert_eq!(ch.pen.fg, Color::Indexed(1));
+		// Never wider than the reserved columns.
+		assert_eq!(row("❯❯❯❯❯❯", BarState::Collapsed).0, "❯❯❯❯ab      ");
+		// Live and past rows keep the prefix.
+		assert_eq!(row("❯ ", BarState::Past).0, "╰─❯ ab   ─╯ ");
+		assert_eq!(row("❯ ", BarState::Live).0, "╰─❯ ab   ─╯ ");
 	}
 
 	#[test]

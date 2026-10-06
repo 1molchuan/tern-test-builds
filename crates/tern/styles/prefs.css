@@ -1,6 +1,7 @@
 /* Preferences (src/view/prefs): the kit's sheet (kit styles/prefs.css,
    .pf.sheet) docked at the stage's right edge; the theme gallery (tn-pg),
-   the prompt style picker (tn-ps), host rows (tn-ph), pinned keys (tn-pk)
+   the prompt style and shape pickers (tn-ps), the prompt segment designer
+   (tn-sd), host rows (tn-ph), pinned keys (tn-pk)
    and copyable values (tn-pf-val). The sheet's content (nav strip, search,
    document) follows the font size (--tn-zoom); the sheet itself, its width
    (--tn-sheet) and its edge grip stay window px. */
@@ -229,6 +230,319 @@ html.lay-tiles .tn-stage > .pf {
 	border-radius: 7px;
 	background: var(--tv-bg);
 	box-shadow: inset 0 0 0 1px var(--l2);
+}
+
+/* the shapes: the same options side by side while the sheet is wide enough for two samples */
+.tn-psh {
+	flex-direction: row;
+	flex-wrap: wrap;
+	> .tn-ps-o {
+		flex: 1 1 300px;
+		min-width: 0;
+	}
+}
+
+/* ---------- prompt segments (segments.rs): a live preview, the Left and Right lists to reorder, the catalog to add from */
+.tn-sd {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	width: 100%;
+	min-width: 0;
+	.gone {
+		display: none;
+	}
+	/* the preview scrolls sideways when the bar is wider than the sheet */
+	.tn-sd-pv {
+		overflow-x: auto;
+		overflow-y: hidden;
+		scrollbar-width: thin;
+		border-radius: 8px;
+		background: var(--tv-bg);
+		box-shadow: inset 0 0 0 1px var(--l2);
+	}
+	.tn-sd-sw {
+		background: none;
+		box-shadow: none;
+		border-radius: 0;
+	}
+	.tn-sd-cols {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 8px;
+	}
+	.tn-sd-side {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		padding: 4px;
+		border-radius: 10px;
+		background: var(--well);
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+	.tn-sd-sh {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		padding: 3px 6px 5px;
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--t2);
+		.n {
+			font-size: 11px;
+			font-weight: 400;
+			color: var(--t3);
+			font-variant-numeric: tabular-nums;
+		}
+	}
+	.tn-sd-list {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		min-height: 36px;
+		max-height: 300px;
+		overflow-y: auto;
+		scrollbar-width: thin;
+		&.dragging {
+			user-select: none;
+			.tn-sd-it:not(.lifted) {
+				transition: transform 0.18s var(--out);
+			}
+		}
+	}
+	.tn-sd-none {
+		padding: 10px 6px;
+		font-size: 12px;
+		color: var(--t3);
+		text-align: center;
+	}
+	.tn-sd-it {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 34px;
+		padding: 2px 6px 2px 4px;
+		border-radius: 7px;
+		cursor: grab;
+		&:hover {
+			background: var(--l1);
+		}
+		&:focus-visible {
+			outline: none;
+			box-shadow:
+				inset 0 0 0 1px var(--accent),
+				0 0 0 3px rgb(from var(--accent) r g b/16%);
+		}
+		&.lifted {
+			z-index: 2;
+			cursor: grabbing;
+			background: var(--card);
+			box-shadow:
+				0 0 0 1px var(--l2),
+				0 6px 16px rgb(0 0 0/14%);
+		}
+		.tx {
+			display: flex;
+			flex-direction: column;
+			flex: 1;
+			min-width: 0;
+		}
+		.t,
+		.v {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.t {
+			font-size: 12.5px;
+			line-height: 16px;
+			color: var(--t1);
+		}
+		.v {
+			font-size: 11px;
+			line-height: 14px;
+			color: var(--t3);
+		}
+		/* move and remove float over the row's end while it is hovered or focused, so names keep the width */
+		> button {
+			position: absolute;
+			top: 50%;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			width: 20px;
+			height: 20px;
+			margin-top: -10px;
+			border-radius: 5px;
+			color: var(--t2);
+			background: var(--panel);
+			box-shadow: 0 0 0 1px var(--l2);
+			opacity: 0;
+			transition: opacity 0.12s;
+			.ico {
+				width: 12px;
+				height: 12px;
+			}
+			&:hover {
+				color: var(--t1);
+				background: color-mix(in oklab, var(--panel), light-dark(black, white) 8%);
+			}
+		}
+		> .mv {
+			right: 28px;
+		}
+		> .x {
+			right: 4px;
+		}
+		&:hover > button,
+		&:focus-visible > button {
+			opacity: 1;
+		}
+		&.lifted > button {
+			opacity: 0;
+		}
+	}
+	.gl {
+		display: flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: 18px;
+		font: 13px/1 var(--mono);
+		color: var(--t2);
+		&.ico-gl .ico {
+			width: 13px;
+			height: 13px;
+			color: var(--t3);
+		}
+	}
+	.tn-sd-find {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		.tn-sd-q {
+			position: relative;
+			flex: 1;
+			min-width: 0;
+			> .ico {
+				position: absolute;
+				left: 9px;
+				top: 50%;
+				width: 13px;
+				height: 13px;
+				margin-top: -6.5px;
+				color: var(--t3);
+				pointer-events: none;
+			}
+			.pf-in {
+				width: 100%;
+				padding-left: 28px;
+			}
+		}
+		.tn-sd-to {
+			flex: none;
+		}
+	}
+	.tn-sd-catlist {
+		max-height: 340px;
+		margin-top: 8px;
+		padding: 4px;
+		overflow-y: auto;
+		scrollbar-width: thin;
+		border-radius: 10px;
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+	.tn-sd-nomatch {
+		display: none;
+		padding: 14px 8px;
+		font-size: 12px;
+		color: var(--t3);
+		text-align: center;
+	}
+	.tn-sd-catlist.none .tn-sd-nomatch {
+		display: block;
+	}
+	.tn-sd-fam + .tn-sd-fam {
+		margin-top: 6px;
+	}
+	.tn-sd-fh {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		height: 24px;
+		padding: 0 6px;
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--t3);
+		.ico {
+			width: 12px;
+			height: 12px;
+		}
+	}
+	.tn-sd-c {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 5px 8px 5px 4px;
+		border-radius: 7px;
+		cursor: default;
+		&:hover {
+			background: var(--l1);
+		}
+		&:focus-visible {
+			outline: none;
+			box-shadow:
+				inset 0 0 0 1px var(--accent),
+				0 0 0 3px rgb(from var(--accent) r g b/16%);
+		}
+		.tx {
+			display: flex;
+			flex-direction: column;
+			flex: 1;
+			min-width: 0;
+		}
+		.t {
+			font-size: 12.5px;
+			line-height: 17px;
+			font-weight: 500;
+			color: var(--t1);
+			.nm {
+				margin-left: 6px;
+				font-size: 11px;
+				font-weight: 400;
+				color: var(--t4);
+			}
+		}
+		.a {
+			font-size: 11.5px;
+			line-height: 15px;
+			color: var(--t3);
+		}
+		.at {
+			flex: none;
+			font: 11px/1 var(--mono);
+			color: var(--accent-ink);
+		}
+		&.on {
+			background: rgb(from var(--accent) r g b/7%);
+			.at {
+				padding: 3px 6px;
+				border-radius: 999px;
+				background: rgb(from var(--accent) r g b/12%);
+			}
+		}
+	}
+	.tn-sd-foot {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 26px;
+		.cap {
+			font-size: 12px;
+			color: var(--t3);
+		}
+	}
 }
 
 /* ---------- theme gallery: each theme's background, text and hues */

@@ -20,12 +20,12 @@ use std::{
 const ZSH_ZSHENV: &str = include_str!("../shell/zsh/.zshenv");
 /// The zsh integration, sourced by the shim.
 const ZSH_INTEGRATION: &str = include_str!("../shell/zsh/kitty-integration");
-/// The zsh native prompt bars for powerlevel10k, sourced by the integration
-/// when the flags ask for them.
+/// zsh's native prompt, sourced by the integration when the flags ask for it:
+/// a preset's facts, or the user's powerlevel10k configuration drawn as a bar.
 const ZSH_NATIVE_PROMPT: &str = include_str!("../shell/zsh/native-prompt");
 /// powerlevel10k's icon table and color names, which the native prompt reads.
 const ZSH_NATIVE_PROMPT_ICONS: &str = include_str!("../shell/zsh/native-prompt-icons");
-/// The native prompt's segments.
+/// The native prompt's powerlevel10k segments (the `imported` style).
 const ZSH_NATIVE_PROMPT_SEGMENTS: &str = include_str!("../shell/zsh/native-prompt-segments");
 /// The bash integration, sourced through `ENV`.
 const BASH: &str = include_str!("../shell/bash/kitty.bash");
@@ -64,26 +64,21 @@ const SCRIPTS: &[(&str, &str)] = &[
 	("zsh/native-prompt", ZSH_NATIVE_PROMPT),
 	("zsh/native-prompt-icons", ZSH_NATIVE_PROMPT_ICONS),
 	("zsh/native-prompt-segments", ZSH_NATIVE_PROMPT_SEGMENTS),
-	("zsh/prompt-styles/tern.zsh", include_str!("../shell/zsh/prompt-styles/tern.zsh")),
-	("zsh/prompt-styles/lean.zsh", include_str!("../shell/zsh/prompt-styles/lean.zsh")),
-	("zsh/prompt-styles/classic.zsh", include_str!("../shell/zsh/prompt-styles/classic.zsh")),
-	("zsh/prompt-styles/rainbow.zsh", include_str!("../shell/zsh/prompt-styles/rainbow.zsh")),
-	("zsh/prompt-styles/pure.zsh", include_str!("../shell/zsh/prompt-styles/pure.zsh")),
-	("zsh/prompt-styles/starship.zsh", include_str!("../shell/zsh/prompt-styles/starship.zsh")),
-	("zsh/prompt-styles/spaceship.zsh", include_str!("../shell/zsh/prompt-styles/spaceship.zsh")),
-	(
-		"zsh/prompt-styles/robbyrussell.zsh",
-		include_str!("../shell/zsh/prompt-styles/robbyrussell.zsh"),
-	),
-	("zsh/prompt-styles/agnoster.zsh", include_str!("../shell/zsh/prompt-styles/agnoster.zsh")),
 	("zsh/tern-complete", include_str!("../shell/zsh/tern-complete")),
 	("bash/kitty.bash", BASH),
 	("bash/tern-complete.bash", include_str!("../shell/bash/tern-complete.bash")),
+	// Read by kitty.bash when the flags ask for a preset's native prompt.
+	("bash/native-prompt.bash", include_str!("../shell/bash/native-prompt.bash")),
 	("fish/vendor_conf.d/kitty-shell-integration.fish", FISH),
 	// Outside vendor_conf.d, which fish would read on its own: the integration
 	// reads it at the first prompt, when the pane asks for native completion.
 	("fish/tern-complete.fish", include_str!("../shell/fish/tern-complete.fish")),
+	// Outside vendor_conf.d too: the integration reads it when the pane asks
+	// for a native prompt preset.
+	("fish/native-prompt.fish", include_str!("../shell/fish/native-prompt.fish")),
 	("powershell/kitty-integration.ps1", POWERSHELL),
+	// Run by the integration when the pane asks for a native prompt preset.
+	("powershell/native-prompt.ps1", include_str!("../shell/powershell/native-prompt.ps1")),
 	// Run by every shell's `ssh` function; it keeps what each host got next to
 	// itself, in `ssh/hosts`.
 	("ssh/ssh.sh", include_str!("../shell/ssh/ssh.sh")),
@@ -151,7 +146,9 @@ pub(crate) fn installed(dir: &Path) -> bool {
 /// The flags in `KITTY_SHELL_INTEGRATION` are the caller's to choose: when the
 /// variable is absent it is set to `enabled`. `invalid` means the caller meant
 /// the default. The scripts honor `no-prompt-mark`, `no-cwd`, `no-title`,
-/// `no-cursor` and `no-ssh`; zsh also `native-prompt=native|p10k`.
+/// `no-cursor`, `no-ssh` and `native-prompt=<style>` ([`crate::PromptStyle`]):
+/// a preset (with `TERN_PROMPT_COLUMNS`) makes every shell's prompt native;
+/// `imported` does so only in a zsh running powerlevel10k.
 pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	let Some(shell) = shell_name(program) else {
 		return false;

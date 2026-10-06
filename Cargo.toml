@@ -42,6 +42,7 @@ stencil-notebook = { path = "crates/notebook" }
 stencil-platform = { path = "crates/platform" }
 stencil-plugins = { path = "crates/plugins" }
 stencil-procs = { path = "crates/procs" }
+stencil-prompt = { path = "crates/prompt" }
 stencil-screen = { path = "crates/screen" }
 stencil-sqlite = { path = "crates/sqlite" }
 stencil-surface = { path = "crates/surface" }

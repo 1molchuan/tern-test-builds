@@ -108,6 +108,18 @@
 //! histories and whenever it changes, so windows protect the keystrokes
 //! typed into it.
 //!
+//! The daemon computes the native prompt bars of panes whose shells start
+//! with a preset (`stencil_prompt`'s engine, on its own threads, against
+//! this machine's files and programs): what it computes goes to the pane's
+//! screen and to every window as
+//! [`Reply::PromptValues`](wire::Reply::PromptValues), never into the
+//! program's output. Windows say how bars look
+//! ([`Request::PromptConfig`](wire::Request::PromptConfig): on attach and
+//! when the settings change); the panes whose bars it computes take it at
+//! once, which windows learn as
+//! [`Reply::PromptConfig`](wire::Reply::PromptConfig), and so do panes
+//! started later. Snapshots carry both.
+//!
 //! Windows send input ([`Request::Input`](wire::Request::Input)), start and
 //! end programs (`Spawn`, `Kill`: closing a tab or session kills its
 //! programs; closing a window while others stay open kills its key's,

@@ -754,6 +754,11 @@ pub struct Session {
 	/// ([`Settings::scrollback_lines`], applied by
 	/// [`Self::apply_scrollback`]).
 	scrollback:         usize,
+	/// How Tern-rendered prompts look, as told to the daemons and applied
+	/// here ([`Settings::prompt_config`], [`Self::apply_prompt_config`]).
+	prompt_config:      stencil_term::PromptConfig,
+	/// The prompt engine of the panes whose programs run in this process.
+	prompts:            prompt::Prompts,
 	/// Bumped on every change views render.
 	pub version:        u64,
 	/// Settings stay in memory (headless sessions).
@@ -886,6 +891,7 @@ impl Session {
 		let command_lenses = settings.command_lenses;
 		let native_completion = settings.native_completion;
 		let scrollback = settings.scrollback_lines;
+		let prompt_config = settings.prompt_config();
 		let names = if ephemeral {
 			NAME_SEED
 		} else {
@@ -925,6 +931,8 @@ impl Session {
 			window_focused: true,
 			colors: stencil_term::Theme::default(),
 			scrollback,
+			prompt_config,
+			prompts: prompt::Prompts::default(),
 			version: 0,
 			ephemeral,
 			window_key: String::new(),
@@ -1405,6 +1413,15 @@ impl Session {
 			self.settings.command_lenses,
 			self.settings.native_completion,
 		));
+		let native = self.settings.prompt();
+		// A preset's bar is computed here: its shell reports what the
+		// engine's segments read.
+		let computed = native
+			.filter(|&style| prompt::computed(style))
+			.map(|style| prompt::adopt(style, &self.prompt_config));
+		if computed.is_some() {
+			env.push(prompt::prompt_env());
+		}
 		let (mut program, mut args, mut cwd) = (program.to_owned(), args.to_vec(), cwd.to_path_buf());
 		self.filter_spawn_here(&mut program, &mut args, &mut cwd, &mut env);
 		let lenses = self.lenses_here(id);
@@ -1417,13 +1434,12 @@ impl Session {
 			cols: 80,
 			rows: 24,
 			config: profile::config(self.colors, self.scrollback, lenses),
-			shell_integration: self
-				.settings
-				.prompt()
+			shell_integration: native
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
 			base_env: crate::login_env::pane(program, &args),
 			env: &env,
 		};
+		let engine_wake = wake.clone();
 		let spawned = Terminal::spawn_with(options, move || wake());
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
@@ -1431,6 +1447,10 @@ impl Session {
 		match spawned {
 			Ok(mut term) => {
 				term.screen_mut().set_surface_env(surfaces);
+				if let Some(config) = &computed {
+					term.screen_mut().set_prompt_config(config.clone());
+					self.prompts.open(move || engine_wake(), id, config, cwd);
+				}
 				pane.term = Some(term);
 				pane.ended = None;
 				pane.error = None;
@@ -2757,6 +2777,28 @@ impl Session {
 		self.save_settings();
 	}
 
+	/// Draws native prompt segment backgrounds in `shape` and saves it;
+	/// every bar on screen redraws in it.
+	pub fn set_prompt_shape(&mut self, shape: stencil_termview::PromptShape) {
+		self.settings.prompt_shape = shape;
+		self.save_settings();
+	}
+
+	/// Shows `layout`'s segments in native prompt bars instead of the
+	/// style's (`None`: the style's own) and saves it; every pane computes
+	/// and draws them from now on, bars already on screen included.
+	pub fn set_prompt_segments(&mut self, layout: Option<stencil_term::Layout>) {
+		self.settings.prompt_segments = layout;
+		self.save_settings();
+	}
+
+	/// Collapses past prompts to their prompt character, or keeps a dim
+	/// copy of each bar, and saves it; bars on screen follow.
+	pub fn toggle_prompt_collapse(&mut self) {
+		self.settings.prompt_collapse = !self.settings.prompt_collapse;
+		self.save_settings();
+	}
+
 	/// Switches every program (and those started later) to `colors`, the
 	/// applied theme variant's ([`profile::theme`]); programs that asked
 	/// get a color-scheme report when it flips between light and dark.
@@ -2873,6 +2915,13 @@ impl Session {
 		self.save_settings();
 	}
 
+	/// Keeps Secure Keyboard Entry on whenever the window is focused, or
+	/// only at password prompts again, and saves it.
+	pub fn toggle_secure_keyboard_entry(&mut self) {
+		self.settings.secure_keyboard_entry = !self.settings.secure_keyboard_entry;
+		self.save_settings();
+	}
+
 	/// Re-reads the saved settings (a hand-edited `settings.json`).
 	pub fn reload_settings(&mut self) {
 		if !self.ephemeral {
@@ -2881,6 +2930,7 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.repos.configure(&self.settings.git);
 		self.apply_scrollback();
+		self.apply_prompt_config();
 		self.touch();
 	}
 
@@ -2907,13 +2957,6 @@ impl Session {
 		self.ephemeral
 	}
 
-	/// Keeps Secure Keyboard Entry on whenever the window is focused, or
-	/// only at password prompts again, and saves it.
-	pub fn toggle_secure_keyboard_entry(&mut self) {
-		self.settings.secure_keyboard_entry = !self.settings.secure_keyboard_entry;
-		self.save_settings();
-	}
-
 	/// Clamps and applies a validated preference tree through the normal save
 	/// pipeline.
 	pub fn apply_settings(&mut self, mut settings: Settings) {
@@ -2932,6 +2975,7 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.repos.configure(&self.settings.git);
 		self.apply_scrollback();
+		self.apply_prompt_config();
 		if self.ephemeral {
 			return;
 		}
@@ -2971,9 +3015,10 @@ impl Session {
 	pub fn poll(&mut self) -> Polled {
 		let _span = tracing::trace_span!("session_poll", panes = self.panes.len()).entered();
 		#[cfg(not(target_arch = "wasm32"))]
-		let daemon_changed = self.poll_attempts() | self.apply_daemon() | self.poll_plugins();
+		let daemon_changed =
+			self.poll_attempts() | self.apply_daemon() | self.poll_plugins() | self.poll_prompts();
 		#[cfg(target_arch = "wasm32")]
-		let daemon_changed = self.apply_daemon();
+		let daemon_changed = self.apply_daemon() | self.poll_prompts();
 		self.flush_canvas();
 		let heard = self.plugin_events.len();
 		let visible: Vec<u64> = self.tab().map(Tab::visible).unwrap_or_default();
@@ -3048,6 +3093,14 @@ impl Session {
 						// A new directory is read as it comes into sight
 						// (`watch_git` below).
 						pane.cwd = path;
+						self.prompts.observe(pane.id, &pane.cwd, None, false);
+					},
+					// A pane running here (a mirror's shell is the daemon's
+					// to observe).
+					Event::PromptState { state, new_prompt } => {
+						self
+							.prompts
+							.observe(pane.id, &pane.cwd, Some(state), new_prompt);
 					},
 					Event::CommandStarted { cmdline } => {
 						self.completions.push(Completing::Moved(pane.id));
@@ -3374,6 +3427,7 @@ pub mod pip;
 pub mod plugin;
 pub mod procs;
 pub mod profiler;
+pub(crate) mod prompt;
 pub mod screen;
 pub mod sqlite;
 mod web;

@@ -26,7 +26,13 @@
 # which hosts don't have.
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title, no-cursor and no-ssh.
+# no-title, no-cursor and no-ssh. native-prompt=<style> with TERN_PROMPT_COLUMNS
+# has the terminal draw the prompt in a preset style (see native-prompt.ps1,
+# next to this file) in place of the profile's: the prompt marks blank columns
+# for it, and the shell reports its state (status, environment variables named
+# in TERN_PROMPT_ENV, …) before each prompt. `imported` (the user's own
+# powerlevel10k configuration, which only zsh has) and no-prompt-mark leave the
+# prompt alone.
 
 $global:__ksi = @{
 	marks   = $true
@@ -42,6 +48,25 @@ $global:__ksi = @{
 	readline = $null
 	# The LocationChangedAction there was before ours, which ours runs first.
 	location = $null
+	# The status of the last command line, and what told it: $LASTEXITCODE
+	# and the newest error at the prompt before.
+	status  = 0
+	code    = $global:LASTEXITCODE
+	error   = $global:Error[0]
+	# Whether PSReadLine is reading a line: a prompt drawn meanwhile redraws
+	# the one that is up (InvokePrompt, Ctrl+L).
+	reading = $false
+	# Ours, to take the prompt back from a profile that replaces it later.
+	self    = $null
+	# The native prompt's style, the columns its prompt takes
+	# (TERN_PROMPT_COLUMNS), the environment variables it reports
+	# (TERN_PROMPT_ENV) and its script.
+	native  = ''
+	columns = "$env:TERN_PROMPT_COLUMNS"
+	envNames = "$env:TERN_PROMPT_ENV"
+	script  = if ($env:KITTY_POWERSHELL_SCRIPT) {
+		[System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($env:KITTY_POWERSHELL_SCRIPT), 'native-prompt.ps1')
+	}
 	# Whether to wrap ssh, and the script that does it.
 	ssh     = $true
 	sshScript = if ($env:KITTY_POWERSHELL_SCRIPT) {
@@ -50,15 +75,17 @@ $global:__ksi = @{
 	}
 }
 foreach ($flag in -split "$env:KITTY_SHELL_INTEGRATION") {
-	switch ($flag) {
+	switch -Wildcard ($flag) {
 		'no-prompt-mark' { $global:__ksi.marks = $false }
 		'no-cwd' { $global:__ksi.cwd = $false }
 		'no-title' { $global:__ksi.title = $false }
 		'no-cursor' { $global:__ksi.cursor = $false }
 		'no-ssh' { $global:__ksi.ssh = $false }
+		'native-prompt=*' { $global:__ksi.native = $flag.Substring('native-prompt='.Length) }
 	}
 }
-Remove-Item Env:KITTY_SHELL_INTEGRATION, Env:KITTY_POWERSHELL_SCRIPT -ErrorAction SilentlyContinue
+# Read once: what this session starts must not inherit them.
+Remove-Item Env:KITTY_SHELL_INTEGRATION, Env:KITTY_POWERSHELL_SCRIPT, Env:TERN_PROMPT_COLUMNS, Env:TERN_PROMPT_ENV -ErrorAction SilentlyContinue
 
 # An OSC sequence with its BEL terminator.
 function global:__ksi_osc([string] $body) {
@@ -101,27 +128,61 @@ if ($ExecutionContext.InvokeCommand.PSObject.Properties['LocationChangedAction']
 function global:prompt {
 	$ok = $?
 	$code = $global:LASTEXITCODE
+	$failure = $global:Error[0]
 	Set-StrictMode -Off
 	$esc = [char]27
+	$done = ''
 	$out = ''
 	$entry = Get-History -Count 1
 	$id = if ($entry) { $entry.Id } else { 0 }
-	if ($null -ne $global:__ksi.history -and $id -ne $global:__ksi.history -and $global:__ksi.marks) {
-		$status = if ($ok) { 0 } elseif ($code -is [int] -and $code -ne 0) { $code } else { 1 }
-		$out += __ksi_osc "133;D;$status"
+	# A command line ran since the last prompt: not before the first one, nor
+	# after an empty line or Ctrl+C, and not when PSReadLine redraws.
+	$ran = $null -ne $global:__ksi.history -and $id -ne $global:__ksi.history
+	if ($ran) {
+		# $? tells whether the line failed. $LASTEXITCODE is the status of the
+		# last program, which may have run lines ago: it is the line's when it
+		# changed, or when no cmdlet failed since the last prompt (the error a
+		# failed program raises under $PSNativeCommandUseErrorActionPreference
+		# is no cmdlet's).
+		$cmdlet = $null -ne $failure -and -not [object]::ReferenceEquals($failure, $global:__ksi.error) -and
+			-not ($failure.Exception -and $failure.Exception.GetType().Name -eq 'NativeCommandExitException')
+		$global:__ksi.status = if ($ok) {
+			0
+		} elseif ($code -is [int] -and $code -ne 0 -and ($code -ne $global:__ksi.code -or -not $cmdlet)) {
+			$code
+		} else {
+			1
+		}
+		if ($global:__ksi.marks) { $done = __ksi_osc "133;D;$($global:__ksi.status)" }
 	}
 	$global:__ksi.history = $id
+	$global:__ksi.code = $code
 	if ($global:__ksi.marks) { $out += __ksi_osc '133;A' }
 	$out += __ksi_cwd
 	$out += __ksi_title $executionContext.SessionState.Path.CurrentLocation.Path
 	if ($global:__ksi.cursor) { $out += "$esc[5 q" }
-	# The user's prompt sees the status of the command the way it ended.
-	$global:LASTEXITCODE = $code
-	if (-not $ok) { Write-Error 'failure' -ErrorAction Ignore }
-	$out += -join $global:__ksi.prompt.Invoke()
+	if ($global:__npp) {
+		# A new prompt's state goes out ahead of the prompt, not in it:
+		# PSReadLine redraws the prompt that is up (InvokePrompt, Ctrl+L) from
+		# the string alone, and the terminal keeps the bar it has.
+		if (-not $global:__ksi.reading) {
+			[Console]::Write($done + (__npp_state $ran $entry))
+			$done = ''
+		}
+		$out += $global:__npp.blank
+		$global:LASTEXITCODE = $code
+	} else {
+		# The user's prompt sees the status of the command the way it ended.
+		$global:LASTEXITCODE = $code
+		if (-not $ok) { Write-Error 'failure' -ErrorAction Ignore }
+		$out += -join $global:__ksi.prompt.Invoke()
+	}
 	if ($global:__ksi.marks) { $out += __ksi_osc '133;B' }
-	$out
+	# Read last: the user's prompt may have failed somewhere too.
+	$global:__ksi.error = $global:Error[0]
+	$done + $out
 }
+$global:__ksi.self = $function:prompt
 
 # PSReadLine reads each command line through this function: the line is
 # reported as it is accepted, before PowerShell runs it.
@@ -129,7 +190,18 @@ if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction Silentl
 	$global:__ksi.readline = $function:PSConsoleHostReadLine
 	function global:PSConsoleHostReadLine {
 		Set-StrictMode -Off
-		$line = -join $global:__ksi.readline.Invoke()
+		$global:__ksi.reading = $true
+		try {
+			$line = -join $global:__ksi.readline.Invoke()
+		} finally {
+			$global:__ksi.reading = $false
+		}
+		# A prompt defined while the line was read (a profile that sets up its
+		# prompt framework once idle) is the user's: the native prompt stays.
+		if ($global:__npp -and -not [object]::ReferenceEquals($function:prompt, $global:__ksi.self)) {
+			$global:__ksi.prompt = $function:prompt
+			$function:global:prompt = $global:__ksi.self
+		}
 		# Whatever goes wrong reporting the line, the line itself must get through
 		# (.NET Framework's EscapeDataString refuses one over 32766 characters).
 		if ($line.Trim()) {
@@ -145,6 +217,14 @@ if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction Silentl
 		}
 		$line
 	}
+}
+
+# The native prompt, in a preset style (the terminal knows which); it reads the
+# integration's state. The terminal puts its bar on the prompt that OSC 133;A
+# starts.
+if ($global:__ksi.native -and $global:__ksi.native -ne 'imported' -and $global:__ksi.columns -and
+	$global:__ksi.marks -and $global:__ksi.script -and [System.IO.File]::Exists($global:__ksi.script)) {
+	& ([scriptblock]::Create([System.IO.File]::ReadAllText($global:__ksi.script))) $global:__ksi.columns $global:__ksi.envNames
 }
 
 # ssh through ssh.sh where there is a sh, else (Windows) with TERM replaced by

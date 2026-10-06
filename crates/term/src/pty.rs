@@ -54,6 +54,10 @@ use crate::{Config, TermProgram, shell, terminfo};
 /// How long a synchronized update may keep the screen from being drawn before
 pub const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long a bar predicted for the next prompt (an Enter on an empty native
+/// prompt) waits for that prompt before the bar it superseded is put back.
+const PREDICTION_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// How long one [`Terminal::pump`] of a remote terminal may parse before it
 /// leaves the rest for the next ([`Terminal::backlogged`]): about half a
 /// 60 Hz frame, so a window mirroring a program that floods output still
@@ -104,11 +108,13 @@ pub enum ShellIntegration {
 	/// (`enabled`, `no-cursor`, `no-title`, `no-cwd`, `no-prompt-mark`,
 	/// `no-ssh`, `native-prompt=<style>`).
 	Flags(String),
-	/// [`Self::Enabled`], and zsh hands its prompt to the terminal in this
-	/// style (flag `native-prompt=<style>`): the integration turns
-	/// powerlevel10k off and sends the prompt's information line as
-	/// [`crate::PromptBar`]s. [`crate::PromptStyle::Imported`] applies only
-	/// where powerlevel10k runs; a preset applies to every zsh.
+	/// [`Self::Enabled`], and the shell hands its prompt to the terminal in
+	/// this style (flag `native-prompt=<style>`): it sends the prompt's
+	/// information line as [`crate::PromptBar`]s. A preset applies to every
+	/// zsh, bash, fish and PowerShell, which also get `TERN_PROMPT_COLUMNS`
+	/// ([`crate::PromptStyle::prompt_columns`]);
+	/// [`crate::PromptStyle::Imported`] applies only where zsh runs
+	/// powerlevel10k.
 	NativePrompt(crate::PromptStyle),
 }
 
@@ -171,14 +177,14 @@ pub trait Link: Send {
 	/// Clears the screen and scrollback at the far end ([`Terminal::clear`]
 	/// there), whose output then clears this mirror too.
 	fn clear(&mut self);
-}
-
 	/// Whether the program waits for a password
 	/// ([`Terminal::password_input`] at the far end); never for a link
 	/// without a pseudoterminal behind it.
 	fn password_input(&self) -> bool {
 		false
 	}
+}
+
 /// What [`Terminal::clear`] queues as program output: home, ED 2, ED 3.
 #[cfg(not(target_arch = "wasm32"))]
 const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
@@ -245,6 +251,9 @@ pub struct Terminal {
 	focus:           Option<bool>,
 	/// When the current synchronized-update block began, for [`SYNC_TIMEOUT`].
 	sync_started:    Option<Instant>,
+	/// When the screen predicted the next prompt's bar (an Enter on an empty
+	/// prompt) and still waits for that prompt.
+	predicted_at:    Option<Instant>,
 	/// The screen took a size the program has not been told yet
 	/// ([`Terminal::reflow_pixels`]).
 	untold:          bool,
@@ -487,6 +496,11 @@ impl Terminal {
 		}
 		let inbox = Arc::new(Mutex::new(Vec::new()));
 		let reader = reader::Reader::start(source, Arc::clone(&inbox), wake)?;
+		let mut screen = Screen::with_config(cols, rows, config);
+		// A preset's bars are Tern's to draw, in its style.
+		if let ShellIntegration::NativePrompt(style) = shell_integration {
+			screen.set_prompt_config(crate::PromptConfig { style, ..crate::PromptConfig::default() });
+		}
 		Ok(Self {
 			backend: Backend::Pty { master: pair.master, input, child, reader },
 			inbox,
@@ -496,6 +510,7 @@ impl Terminal {
 			held_button: None,
 			focus: None,
 			sync_started: None,
+			predicted_at: None,
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
@@ -546,6 +561,7 @@ impl Terminal {
 			held_button: None,
 			focus: None,
 			sync_started: None,
+			predicted_at: None,
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
@@ -570,6 +586,7 @@ impl Terminal {
 			held_button: None,
 			focus: None,
 			sync_started: None,
+			predicted_at: None,
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
@@ -608,11 +625,14 @@ impl Terminal {
 		self.parsed < self.backlog.len()
 	}
 
-	/// When the held synchronized update times out, so the host can wake and
-	/// call [`Terminal::pump`] then; None when no update is held.
+	/// When the held synchronized update times out, or a predicted prompt's
+	/// bar does ([`Screen::prompt_bar_predicted`]), so the host can wake and
+	/// call [`Terminal::pump`] then; None when nothing waits.
 	#[must_use]
 	pub fn sync_deadline(&self) -> Option<Instant> {
-		self.sync_started.map(|start| start + SYNC_TIMEOUT)
+		let sync = self.sync_started.map(|start| start + SYNC_TIMEOUT);
+		let predicted = self.predicted_at.map(|at| at + PREDICTION_TIMEOUT);
+		sync.into_iter().chain(predicted).min()
 	}
 
 	/// [`Terminal::pump`], copying the parsed output to `tee` when given.
@@ -669,6 +689,22 @@ impl Terminal {
 		};
 		self.flush_replies();
 		self.answer_kittens();
+		// A predicted prompt that doesn't come in time isn't coming: the bar
+		// it superseded is live again.
+		if self.screen.prompt_bar_predicted() {
+			let now = Instant::now();
+			match self.predicted_at {
+				Some(at) if now.duration_since(at) >= PREDICTION_TIMEOUT => {
+					self.screen.cancel_prompt_bar_prediction();
+					self.predicted_at = None;
+					changed = true;
+				},
+				Some(_) => {},
+				None => self.predicted_at = Some(now),
+			}
+		} else {
+			self.predicted_at = None;
+		}
 		if self.screen.synchronized() {
 			let now = Instant::now();
 			match self.sync_started {
@@ -699,6 +735,9 @@ impl Terminal {
 		if self.answer_question(bytes) {
 			return;
 		}
+		// An Enter on an empty native prompt shows the next prompt's bar as
+		// soon as the shell accepts it.
+		self.screen.prompt_bar_keys(bytes);
 		self.send(bytes);
 	}
 
@@ -711,6 +750,7 @@ impl Terminal {
 	/// bracketed with `ESC [ 200 ~` … `ESC [ 201 ~` when it enabled mode 2004.
 	/// A remote terminal hands the paste to the far end ([`Link::paste`]).
 	pub fn paste(&mut self, text: &str) {
+		self.screen.prompt_bar_keys(b"");
 		if let Backend::Remote(link) = &mut self.backend {
 			self.screen.scroll_display(i32::MIN);
 			link.paste(text);
@@ -1008,13 +1048,6 @@ impl Terminal {
 		self.screen.title()
 	}
 
-	/// The program's process id (`None` for a remote terminal).
-	#[cfg(not(target_arch = "wasm32"))]
-	#[must_use]
-	pub fn child_pid(&self) -> Option<u32> {
-		match &self.backend {
-			Backend::Pty { child, .. } => child.process_id(),
-			Backend::Remote(_) => None,
 	/// Whether the program waits for a password: its pseudoterminal reads
 	/// whole lines without echoing them (`ICANON` on, `ECHO` off, as `sudo`,
 	/// `ssh` and `read -s` leave it), or a `kitten ssh` askpass asks for a
@@ -1043,6 +1076,13 @@ impl Terminal {
 		}
 	}
 
+	/// The program's process id (`None` for a remote terminal).
+	#[cfg(not(target_arch = "wasm32"))]
+	#[must_use]
+	pub fn child_pid(&self) -> Option<u32> {
+		match &self.backend {
+			Backend::Pty { child, .. } => child.process_id(),
+			Backend::Remote(_) => None,
 		}
 	}
 
@@ -1154,16 +1194,27 @@ impl Terminal {
 		let Backend::Pty { master, .. } = &self.backend else {
 			return None;
 		};
+		let fd = master.as_raw_fd()?;
 		let mut attrs = std::mem::MaybeUninit::<libc::termios>::uninit();
 		// SAFETY: `fd` is the master pseudoterminal this terminal owns and
 		// stays open for the terminal's lifetime; `attrs` is a valid pointer
 		// to a `termios` the call fills in.
 		if unsafe { libc::tcgetattr(fd, attrs.as_mut_ptr()) } != 0 {
-			return false;
+			return None;
 		}
-		let fd = master.as_raw_fd()?;
 		// SAFETY: `tcgetattr` returned 0, so it initialized `attrs`.
-		let attrs = unsafe { attrs.assume_init() };
+		Some(unsafe { attrs.assume_init() })
+	}
+
+	/// Signals the foreground process group when `byte` is the pseudoterminal's
+	/// interrupt, quit or suspend character and the line discipline would
+	/// handle signals; returns whether it did. A remote program's
+	/// pseudoterminal turns the byte into the signal itself.
+	#[cfg(unix)]
+	fn signal_for_key(&self, byte: u8) -> bool {
+		let Some(attrs) = self.termios() else {
+			return false;
+		};
 		if attrs.c_lflag & libc::ISIG == 0 {
 			return false;
 		}
@@ -1465,6 +1516,11 @@ fn hang_up(pid: libc::pid_t) {
 	}
 }
 
+/// The variable that tells the shell how many blank columns a native
+/// prompt takes ([`crate::PromptStyle::prompt_columns`]).
+#[cfg(not(target_arch = "wasm32"))]
+const PROMPT_COLUMNS: &str = "TERN_PROMPT_COLUMNS";
+
 /// The environment a child is started with: `base` when given, else the
 /// parent's environment (the UTF-8 part of it; the rest is inherited from
 /// the process itself), with kitty's own additions.
@@ -1477,7 +1533,7 @@ fn hang_up(pid: libc::pid_t) {
 /// names itself (`Config::term_program`) adds `TERM_PROGRAM` and
 /// `TERM_PROGRAM_VERSION`. The starting variables matter: `shell::inject`
 /// reads `HOME`, `ZDOTDIR` and `XDG_DATA_DIRS` to decide how to reach each
-/// shell.
+/// shell, and a preset native prompt adds `TERN_PROMPT_COLUMNS`.
 #[cfg(not(target_arch = "wasm32"))]
 fn child_env(
 	base: Option<&[(String, String)]>,
@@ -1496,6 +1552,13 @@ fn child_env(
 	set_env(&mut env, "KITTY_WINDOW_ID", &next_window_id().to_string());
 	set_env(&mut env, "KITTY_PID", &std::process::id().to_string());
 	set_env(&mut env, "KITTY_SHELL_INTEGRATION", &shell_integration.flags());
+	// The blank columns a preset's prompt takes. Never inherited.
+	env.retain(|(key, _)| key != PROMPT_COLUMNS);
+	if let ShellIntegration::NativePrompt(style) = shell_integration
+		&& let Some(columns) = style.prompt_columns()
+	{
+		set_env(&mut env, PROMPT_COLUMNS, &columns.to_string());
+	}
 	if let Some(program) = term_program {
 		set_env(&mut env, "TERM_PROGRAM", &program.name);
 		set_env(&mut env, "TERM_PROGRAM_VERSION", &program.version);

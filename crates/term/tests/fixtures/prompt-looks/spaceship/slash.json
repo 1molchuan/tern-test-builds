@@ -1,0 +1,38 @@
+{
+	"facts": {
+		"os": "ubuntu",
+		"dir": {
+			"root": "/",
+			"parts": [],
+			"anchors": [],
+			"writable": false
+		},
+		"status": 0,
+		"duration": 0.4,
+		"context": {
+			"user": "can",
+			"host": "studio",
+			"root": false,
+			"ssh": false,
+			"sudo": false
+		},
+		"time": "10:42:31"
+	},
+	"bar": {
+		"v": 1,
+		"ephemeral": false,
+		"styled": {
+			"prefix": "",
+			"left": [
+				"\u001b[0m\u001b[49m\u001b[36m\u001b[1m\u001b[36m\u001b[36m/\u001b[0m\u001b[36m\u001b[39m\u001b[1m\u001b[31m \u001b[0m\u001b[31m\u001b[39m\u001b[0m\u001b[49m\u001b[36m\u001b[0m\u001b[36m\u001b[49m\u001b[30m\u001b[0m\u001b[30m\u001b[49m\u001b[39m"
+			],
+			"gap": "",
+			"right": [],
+			"suffix": "\u001b[0m\u001b[49m\u001b[39m",
+			"start": "",
+			"end": "",
+			"indent": 1
+		}
+	},
+	"input": "\u001b[0m\u001b[49m\u001b[32m\u001b[1m\u001b[32m➜\u001b[0m\u001b[32m\u001b[49m\u001b[32m\u001b[0m\u001b[32m\u001b[49m\u001b[30m\u001b[0m\u001b[30m\u001b[49m\u001b[39m \u001b[0m\u001b[49m\u001b[39m"
+}

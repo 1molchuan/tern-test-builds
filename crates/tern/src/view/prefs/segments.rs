@@ -1,0 +1,1289 @@
+//! The prompt segment designer (Settings › Terminal › Prompt › Prompt
+//! segments): what the native prompt bar shows, left and right, in order
+//! ([`Settings::prompt_segments`](crate::settings::Settings::prompt_segments),
+//! one layout for whichever style; `None` shows the style's own).
+//!
+//! On top a live preview: the chosen style in the chosen shape with a
+//! sample value for every chosen segment (each segment's
+//! [`Segment::sample`]), as wide as it needs (it scrolls sideways inside the
+//! sheet). Under it the Left and Right lists: each segment with its glyph,
+//! name and sample value; drag one to reorder it or to move it to the other
+//! side, × removes it. Under them the catalog of every segment Tern knows
+//! ([`Engine::catalog`]), grouped by family with what each shows, a search
+//! field over it and where a pick goes (Left or Right): a pick adds the
+//! segment, a pick on one already shown removes it. "Reset to …'s
+//! segments" goes back to the style's own. Every change applies at once to
+//! every pane and every bar on screen.
+//!
+//! Keys: each list is one Tab stop; ↑↓ Home End move between its segments
+//! (↑ on the first and ↓ on the last go on to the page's rows), ←→ to the
+//! other list, ⌥↑↓ move the focused segment, ⌥←→ move it to the other side,
+//! ⌫ or Delete removes it. In the search field ↓ enters the catalog, ⏎ picks
+//! the first match, Esc clears it; in the catalog ↑↓ Home End move, ⏎ and
+//! Space pick, ↑ on the first goes back to the field.
+
+use stencil_icons::Icon;
+use stencil_kit::{
+	focus::{self, Axis},
+	prefs::{row, stack},
+};
+use stencil_prompt::{CoreFact, Engine, Family, Out, Segment};
+use stencil_term::{
+	Layout, PromptBar, PromptConfig, PromptStyle, ShellState, Values,
+	prompt_bar::{icon_glyph, model},
+};
+use stencil_termview::PromptShape;
+use stencil_ui::{
+	Component, Event, Key, NodeId, PointerButton, ScrollBlock, Ui,
+	css::{Length, Property as P, TransformFn},
+	ui,
+};
+
+use super::{
+	Tern,
+	prompt::{self, Swatch},
+};
+use crate::{settings::prompt_style_label, view::zoom};
+
+/// Pointer travel (px) before a press on a segment becomes a drag.
+const DRAG_THRESHOLD: f32 = 4.0;
+
+/// The row's element id, for [`super::open_prompt_segments`].
+pub(super) const ROW_ID: &str = "tn-prompt-segments";
+
+/// A side of the bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Side {
+	/// The left side (`POWERLEVEL9K_LEFT_PROMPT_ELEMENTS`).
+	#[default]
+	Left,
+	/// The right side.
+	Right,
+}
+
+impl Side {
+	/// Both, left first.
+	const BOTH: [Self; 2] = [Self::Left, Self::Right];
+
+	/// Its label.
+	const fn label(self) -> &'static str {
+		match self {
+			Self::Left => "Left",
+			Self::Right => "Right",
+		}
+	}
+
+	/// Its `data-side` value.
+	const fn key(self) -> &'static str {
+		match self {
+			Self::Left => "left",
+			Self::Right => "right",
+		}
+	}
+
+	/// The other side.
+	const fn other(self) -> Self {
+		match self {
+			Self::Left => Self::Right,
+			Self::Right => Self::Left,
+		}
+	}
+
+	/// Its index in [`Side::BOTH`].
+	const fn index(self) -> usize {
+		match self {
+			Self::Left => 0,
+			Self::Right => 1,
+		}
+	}
+
+	/// Its list in `layout`.
+	const fn of(self, layout: &Layout) -> &Vec<String> {
+		match self {
+			Self::Left => &layout.left,
+			Self::Right => &layout.right,
+		}
+	}
+
+	/// Its list in `layout`, to change.
+	const fn of_mut(self, layout: &mut Layout) -> &mut Vec<String> {
+		match self {
+			Self::Left => &mut layout.left,
+			Self::Right => &mut layout.right,
+		}
+	}
+}
+
+// ------------------------------------------------------------- the layout
+
+/// Where `name` is in `layout`: its side and index.
+fn find(layout: &Layout, name: &str) -> Option<(Side, usize)> {
+	Side::BOTH.into_iter().find_map(|side| {
+		side
+			.of(layout)
+			.iter()
+			.position(|n| n == name)
+			.map(|at| (side, at))
+	})
+}
+
+/// Moves `name` to `side` at index `to` (clamped), taking it from wherever
+/// it was; a bar shows each segment once.
+fn place(layout: &mut Layout, name: &str, side: Side, to: usize) {
+	if let Some((from, at)) = find(layout, name) {
+		from.of_mut(layout).remove(at);
+	}
+	let list = side.of_mut(layout);
+	list.insert(to.min(list.len()), name.to_owned());
+}
+
+/// Removes `name` from `layout`.
+fn remove(layout: &mut Layout, name: &str) {
+	for side in Side::BOTH {
+		side.of_mut(layout).retain(|n| n != name);
+	}
+}
+
+/// What to store for `layout` under `style`: `None` when it is the style's
+/// own, so the style's segments keep following the style.
+fn stored(layout: Layout, style: PromptStyle) -> Option<Layout> {
+	(layout != style.default_layout()).then_some(layout)
+}
+
+/// The layout the bars show: the user's, else the style's.
+fn current(app: &Tern) -> Layout {
+	let settings = &app.session.settings;
+	settings
+		.prompt_segments
+		.clone()
+		.unwrap_or_else(|| settings.prompt_style.default_layout())
+}
+
+// ------------------------------------------------------------- the catalog
+
+/// The catalog entry named `name`.
+fn segment(name: &str) -> Option<&'static dyn Segment> {
+	Engine::catalog().iter().copied().find(|s| s.name() == name)
+}
+
+/// What the designer shows for an element: its title, what it shows and
+/// its family; an element this Tern doesn't know keeps its name.
+fn describe(name: &str) -> (String, String, Option<Family>) {
+	segment(name).map_or_else(
+		|| {
+			(
+				name.to_owned(),
+				String::from("Not a segment this Tern knows; kept for the Tern that added it."),
+				None,
+			)
+		},
+		|s| (s.title().to_owned(), s.about().to_owned(), Some(s.family())),
+	)
+}
+
+/// The p10k icon of an element whose value is a core fact or the shell's
+/// state (their samples carry none).
+const fn core_icon(name: &str) -> Option<&'static str> {
+	Some(match name.as_bytes() {
+		b"os_icon" => "APPLE_ICON",
+		b"dir" => "HOME_SUB_ICON",
+		b"vcs" => "VCS_GIT_ICON",
+		b"direnv" => "DIRENV_ICON",
+		b"virtualenv" | b"anaconda" => "PYTHON_ICON",
+		b"node_version" => "NODE_ICON",
+		b"go_version" => "GO_ICON",
+		b"rust_version" => "RUST_ICON",
+		b"context" => "SSH_ICON",
+		b"time" => "TIME_ICON",
+		b"status" => "OK_ICON",
+		b"command_execution_time" => "EXECUTION_TIME_ICON",
+		b"background_jobs" => "BACKGROUND_JOBS_ICON",
+		_ => return None,
+	})
+}
+
+/// The nerd-font glyph a segment draws with, if it has one.
+fn glyph(name: &str) -> Option<String> {
+	let icon = match segment(name).map(|s| s.sample()) {
+		Some(Out::Segments(segments)) => segments
+			.into_iter()
+			.map(|s| s.icon)
+			.find(|icon| !icon.is_empty()),
+		_ => None,
+	};
+	icon
+		.as_deref()
+		.or_else(|| core_icon(name))
+		.and_then(icon_glyph)
+		.filter(|g| !g.trim().is_empty())
+}
+
+/// The icon standing for `family` (a segment without a glyph, the
+/// catalog's headings).
+const fn family_icon(family: Option<Family>) -> Icon {
+	match family {
+		Some(Family::Core) | None => Icon::Terminal,
+		Some(Family::Languages) => Icon::Code,
+		Some(Family::Cloud) => Icon::Globe,
+		Some(Family::System) => Icon::Gauge,
+		Some(Family::Environment) => Icon::Box,
+	}
+}
+
+/// A segment's sample value as one line of text (the lists show it beside
+/// its name).
+fn sample_text(name: &str) -> String {
+	let Some(out) = segment(name).map(|s| s.sample()) else {
+		return String::new();
+	};
+	match out {
+		Out::Segments(segments) => segments
+			.iter()
+			.map(|s| s.content.trim())
+			.filter(|c| !c.is_empty())
+			.collect::<Vec<_>>()
+			.join(" "),
+		Out::Core(fact) => match fact {
+			CoreFact::Dir(dir) => {
+				let mut text = dir.root;
+				for part in &dir.parts {
+					if !text.ends_with(dir.sep.as_str()) {
+						text.push_str(&dir.sep);
+					}
+					text.push_str(part);
+				}
+				text
+			},
+			CoreFact::Vcs(vcs) => vcs.map(|v| v.branch).unwrap_or_default(),
+			CoreFact::Direnv(on) => String::from(if on { "on" } else { "" }),
+			CoreFact::Context(c) if c.host.is_empty() => c.user,
+			CoreFact::Context(c) => format!("{}@{}", c.user, c.host),
+			CoreFact::Os(v)
+			| CoreFact::Venv(v)
+			| CoreFact::Conda(v)
+			| CoreFact::Node(v)
+			| CoreFact::Go(v)
+			| CoreFact::Rust(v)
+			| CoreFact::Time(v) => v,
+		},
+		// The shell's own state: the preview's.
+		Out::Hidden => String::from(match name {
+			"status" => "1",
+			"command_execution_time" => "2.3s",
+			"background_jobs" => "1",
+			"vi_mode" => "INSERT",
+			_ => "",
+		}),
+	}
+}
+
+/// A prompt showing a sample value for every one of `elements`: the
+/// picker's fixed prompt ([`model::sample`]) with each segment's
+/// [`Segment::sample`] over it (in vi insert mode, so `vi_mode` shows).
+fn sampled(elements: &[String]) -> (ShellState, Values) {
+	let (mut state, mut values) = model::sample();
+	for name in elements {
+		if let Some(out) = segment(name).map(|s| s.sample()) {
+			out.apply(name, &mut values);
+		}
+	}
+	if elements.iter().any(|e| e == "vi_mode") {
+		state.vi = String::from("insert");
+	}
+	(state, values)
+}
+
+/// The preview's bar: `style` (Classic's look for "Your p10k config") with
+/// `layout`, every segment sampled.
+fn preview_bar(style: PromptStyle, layout: Layout) -> PromptBar {
+	let elements: Vec<String> = layout.left.iter().chain(&layout.right).cloned().collect();
+	let (state, values) = sampled(&elements);
+	let style = match style {
+		PromptStyle::Imported => PromptStyle::Classic,
+		style => style,
+	};
+	let config = PromptConfig { style, layout: Some(layout), ..PromptConfig::default() };
+	prompt::render(&config, &state, &values)
+}
+
+/// Whether `entry` matches the search `query` (lowercase words, each in its
+/// name, title, what it shows or its family).
+fn matches(query: &str, name: &str, title: &str, about: &str, family: &str) -> bool {
+	let hay = format!("{name} {title} {about} {family}").to_lowercase();
+	query.split_whitespace().all(|word| hay.contains(word))
+}
+
+// ------------------------------------------------------------- the view
+
+/// A press on a segment that may become a drag.
+struct Press {
+	/// The segment.
+	name:   String,
+	/// Its side and index when pressed.
+	from:   (Side, usize),
+	/// The pointer when pressed.
+	start:  (f32, f32),
+	/// Every segment's top in each list when pressed, then the bottom of
+	/// the last (window px), to find where the pointer drops.
+	slots:  [Vec<f32>; 2],
+	/// Each list's box when pressed (left, top, right, bottom).
+	boxes:  [(f32, f32, f32, f32); 2],
+	/// Lifted past [`DRAG_THRESHOLD`].
+	lifted: bool,
+	/// Where it would drop now.
+	to:     (Side, usize),
+}
+
+/// The mounted designer.
+#[derive(Default)]
+pub struct Designer {
+	/// Its row (`.pf-row`).
+	row:     Option<NodeId>,
+	/// The preview.
+	preview: Option<Swatch>,
+	/// The Left and Right lists.
+	lists:   [Option<NodeId>; 2],
+	/// The lists' counts.
+	counts:  [Option<NodeId>; 2],
+	/// The catalog's list.
+	catalog: Option<NodeId>,
+	/// The search field.
+	find:    Option<NodeId>,
+	/// The foot: the reset button or what the lists show.
+	foot:    Option<NodeId>,
+	/// The search, lowercase.
+	query:   String,
+	/// Where a pick from the catalog goes.
+	side:    Side,
+	/// A press on a segment.
+	press:   Option<Press>,
+	/// The sheet width the preview was laid out for.
+	fitted:  Option<u16>,
+	/// The font zoom the preview was mounted at.
+	zoom:    f32,
+}
+
+/// Builds the designer's row into section `sec`.
+pub fn build(app: &mut Tern, sec: NodeId) {
+	const HINT: &str = "What the bar shows, left and right, in order: one set for every style. \
+	                    Drag to reorder or move a segment to the other side. Applies at once to \
+	                    every pane.";
+	let ctl = row(app, sec, "Prompt segments", HINT);
+	stack(app, ctl);
+	let side = app.prefs.segments.side;
+	let query = app.prefs.segments.query.clone();
+	let zoom = zoom::factor(app);
+	let settings = &app.session.settings;
+	let shape = settings.prompt_shape;
+	let bar = preview_bar(settings.prompt_style, current(app));
+	let ui = &mut app.ui;
+	let holder = ui.parent(ctl);
+	if let Some(holder) = holder {
+		// Search finds the segments by name too.
+		let names: Vec<&str> = Engine::catalog().iter().map(|s| s.title()).collect();
+		let q = format!("prompt segments {HINT} {}", names.join(" ")).to_lowercase();
+		ui.set_attr(holder, "data-q", q);
+		ui.set_attr(holder, "id", ROW_ID);
+	}
+	let r = ui!(ui, ctl =>
+		<div class="tn-sd">
+			<div ref=pv class="tn-sd-pv" role="img" aria-label="Preview of the prompt bar">
+				<span ref=sw class="tn-ps-sw tn-sd-sw"/>
+			</div>
+			<div ref=cols class="tn-sd-cols"/>
+			<div class="tn-sd-cat">
+				<div class="tn-sd-find">
+					<span class="tn-sd-q">
+						<i:search/>
+						<input ref=find class="pf-in" type="search" placeholder="Find segments"
+							aria-label="Find segments" autocomplete="off" spellcheck="false"
+							on:input={find_input} on:keydown={find_key}/>
+					</span>
+					<div ref=to class="pf-seg tn-sd-to" role="radiogroup" aria-label="Add to"/>
+				</div>
+				<div ref=catalog class="tn-sd-catlist" role="listbox" aria-label="Segments to add"
+					aria-multiselectable="true" on:keydown={catalog_key}/>
+			</div>
+			<div ref=foot class="tn-sd-foot"/>
+		</div>
+	);
+	ui.set_input_value(r.find, &query);
+	let mut lists = [None; 2];
+	let mut counts = [None; 2];
+	for each in Side::BOTH {
+		let label = format!("{} segments", each.label());
+		let c = ui!(ui, r.cols =>
+			<div class="tn-sd-side" data-side={each.key()}>
+				<div class="tn-sd-sh"><span>{each.label()}</span><span ref=n class="n mono"/></div>
+				<div ref=list class="tn-sd-list" role="listbox" aria-label={label}
+					data-side={each.key()} on:keydown={list_key} on:pointerdown={press}
+					on:pointermove={follow} on:pointerup={release}/>
+			</div>
+		);
+		lists[each.index()] = Some(c.list);
+		counts[each.index()] = Some(c.n);
+		let on = each == side;
+		ui!(ui, r.to =>
+			<button class:on={on} role="radio" aria-checked={on.to_string()}
+				title={format!("Picks go to the {} side", each.label().to_lowercase())}
+				on:click={move |app: &mut Tern, ev: &mut Event| choose_side(app, each, ev.current)}>
+				{each.label()}
+			</button>
+		);
+	}
+	focus::roving(ui, r.to, Axis::Row);
+	let preview = Swatch::mount(ui, r.sw, bar, shape, zoom);
+	app.prefs.segments = Designer {
+		row: holder,
+		preview: Some(preview),
+		lists,
+		counts,
+		catalog: Some(r.catalog),
+		find: Some(r.find),
+		foot: Some(r.foot),
+		query,
+		side,
+		press: None,
+		fitted: None,
+		zoom,
+	};
+	fill_catalog(app);
+	refresh(app, None);
+}
+
+/// Fills the catalog: every segment by family, those already shown checked.
+fn fill_catalog(app: &mut Tern) {
+	let Some(catalog) = app.prefs.segments.catalog else {
+		return;
+	};
+	let ui = &mut app.ui;
+	ui.clear_children(catalog);
+	for family in Family::ALL {
+		let group = ui!(ui, catalog =>
+			<div class="tn-sd-fam" role="group" aria-label={family.title()} data-family={family.title()}>
+				<div ref=head class="tn-sd-fh" aria-hidden="true"><span>{family.title()}</span></div>
+			</div>
+		);
+		let icon = Component::<Tern>::mount(family_icon(Some(family)), ui, group.head).root;
+		ui.set_attr(icon, "aria-hidden", "true");
+		let first = ui.children(group.head).first().copied();
+		ui.insert_before(group.head, icon, first);
+		for seg in Engine::catalog().iter().filter(|s| s.family() == family) {
+			let name = seg.name();
+			let r = ui!(ui, group.root =>
+				<div class="tn-sd-c" role="option" aria-selected="false" tabindex="-1"
+					aria-label={seg.title()} title={seg.about()} data-name={name}
+					on:click={move |app: &mut Tern, _| toggle(app, name)}>
+					<span ref=gl class="gl" aria-hidden="true"/>
+					<span class="tx">
+						<span class="t">{seg.title()}<span class="nm mono">{name}</span></span>
+						<span class="a">{seg.about()}</span>
+					</span>
+					<span class="at"/>
+				</div>
+			);
+			mount_glyph(ui, r.gl, name, Some(family));
+		}
+	}
+	ui!(ui, catalog => <div class="tn-sd-nomatch">"No segment matches"</div>);
+	filter(app);
+}
+
+/// Puts `name`'s glyph (else its family's icon) into `el`.
+fn mount_glyph(ui: &mut Ui<Tern>, el: NodeId, name: &str, family: Option<Family>) {
+	if let Some(g) = glyph(name) {
+		ui.set_text(el, &g);
+	} else {
+		ui.add_class(el, "ico-gl");
+		Component::<Tern>::mount(family_icon(family), ui, el);
+	}
+}
+
+/// Shows the catalog entries matching the search, and the families with
+/// any.
+fn filter(app: &mut Tern) {
+	let d = &app.prefs.segments;
+	let Some(catalog) = d.catalog else {
+		return;
+	};
+	let query = d.query.clone();
+	let ui = &mut app.ui;
+	let groups: Vec<NodeId> = ui
+		.children(catalog)
+		.iter()
+		.copied()
+		.filter(|&g| ui.has_class(g, "tn-sd-fam"))
+		.collect();
+	for group in groups {
+		let family = attr(ui, group, "data-family").unwrap_or_default();
+		let mut any = false;
+		for row in ui.children(group).to_vec() {
+			let Some(name) = attr(ui, row, "data-name") else {
+				continue;
+			};
+			let (title, about, _) = describe(&name);
+			let hit = matches(&query, &name, &title, &about, &family);
+			ui.toggle_class(row, "gone", !hit);
+			any |= hit;
+		}
+		ui.toggle_class(group, "gone", !any);
+	}
+	let none = catalog_rows(ui, catalog).is_empty();
+	ui.toggle_class(catalog, "none", none);
+}
+
+/// The catalog's rows the search shows, in order.
+fn catalog_rows(ui: &Ui<Tern>, catalog: NodeId) -> Vec<NodeId> {
+	ui.children(catalog)
+		.iter()
+		.filter(|&&g| !ui.has_class(g, "gone"))
+		.flat_map(|&g| ui.children(g).to_vec())
+		.filter(|&r| ui.has_class(r, "tn-sd-c") && !ui.has_class(r, "gone"))
+		.collect()
+}
+
+/// Shows the layout: refills the lists, marks the catalog, redraws the
+/// preview and sets the foot; then focuses `focus` (a side and index) in
+/// its list.
+fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
+	let layout = current(app);
+	let settings = &app.session.settings;
+	let (style, custom) = (settings.prompt_style, settings.prompt_segments.is_some());
+	let off = !settings.native_prompt || style == PromptStyle::Imported;
+	let d = &app.prefs.segments;
+	let (lists, counts, catalog, foot, row) = (d.lists, d.counts, d.catalog, d.foot, d.row);
+	let ui = &mut app.ui;
+	if let Some(row) = row {
+		ui.toggle_class(row, "off", off);
+	}
+	for side in Side::BOTH {
+		let (Some(list), Some(count)) = (lists[side.index()], counts[side.index()]) else {
+			continue;
+		};
+		let names = side.of(&layout);
+		ui.set_text(count, &names.len().to_string());
+		ui.clear_children(list);
+		for (at, name) in names.iter().enumerate() {
+			item(ui, list, side, at, name);
+		}
+		if names.is_empty() {
+			let none = format!("Nothing on the {}", side.label().to_lowercase());
+			ui!(ui, list => <div class="tn-sd-none" aria-hidden="true">{none}</div>);
+		}
+		focus::rove(ui, list);
+	}
+	if let Some(catalog) = catalog {
+		for group in ui.children(catalog).to_vec() {
+			for r in ui.children(group).to_vec() {
+				let Some(name) = attr(ui, r, "data-name") else {
+					continue;
+				};
+				let at = find(&layout, &name).map(|(side, _)| side);
+				ui.toggle_class(r, "on", at.is_some());
+				ui.set_attr(r, "aria-selected", at.is_some().to_string());
+				if let Some(&mark) = ui.children(r).last() {
+					ui.set_text(mark, at.map_or("", Side::label));
+				}
+			}
+		}
+		if ui.attr(catalog, "data-roved").is_none() {
+			ui.set_attr(catalog, "data-roved", "1");
+			let first = catalog_rows(ui, catalog).first().copied();
+			if let Some(first) = first {
+				ui.set_attr(first, "tabindex", "0");
+			}
+		}
+	}
+	if let Some(foot) = foot {
+		ui.clear_children(foot);
+		let label = prompt_style_label(style);
+		if style == PromptStyle::Imported {
+			ui!(ui, foot =>
+				<span class="cap">"Your p10k config picks its own segments; these show with the other styles."</span>
+			);
+		} else if custom {
+			let reset = format!("Reset to {label}'s segments");
+			ui!(ui, foot =>
+				<button class="btn sm" title={reset.clone()} on:click={|app: &mut Tern, _| reset_layout(app)}>
+					<i:undo/>{reset}
+				</button>
+			);
+		} else {
+			ui!(ui, foot => <span class="cap">{format!("Showing {label}'s own segments")}</span>);
+		}
+	}
+	let shape = app.session.settings.prompt_shape;
+	let zoom = zoom::factor(app);
+	let bar = preview_bar(style, layout);
+	let d = &mut app.prefs.segments;
+	if let Some(preview) = &mut d.preview {
+		if (d.zoom - zoom).abs() > f32::EPSILON {
+			preview.remount(&mut app.ui, bar, shape, zoom);
+			d.zoom = zoom;
+		} else {
+			preview.sample.set_bar(&mut app.ui, bar);
+		}
+	}
+	d.fitted = None;
+	if let Some((side, at)) = focus_at {
+		focus_item(app, side, at);
+	}
+}
+
+/// Mounts the item for segment `name` at index `at` of `side`'s `list`.
+fn item(ui: &mut Ui<Tern>, list: NodeId, side: Side, at: usize, name: &str) {
+	let (title, about, family) = describe(name);
+	let remove_label = format!("Remove {title}");
+	let other = format!("{}  ⌥{}", side.other().label(), if side == Side::Left { "→" } else { "←" });
+	let r = ui!(ui, list =>
+		<div class="tn-sd-it" role="option" aria-selected="false" tabindex="-1"
+			aria-label={title.clone()} title={format!("{about}  ⌥↑ · ⌥↓")} data-name={name.to_owned()}
+			data-at={at.to_string()}>
+			<span ref=gl class="gl" aria-hidden="true"/>
+			<span class="tx">
+				<span class="t">{title.clone()}</span>
+				<span class="v mono">{sample_text(name)}</span>
+			</span>
+			<button class="mv" tabindex="-1" aria-label={format!("Move {title} to the {} side", side.other().label().to_lowercase())}
+				title={other}
+				on:click={move |app: &mut Tern, ev: &mut Event| {
+					ev.stop();
+					let name = item_name(app, ev.current);
+					if let Some(name) = name {
+						move_side(app, &name);
+					}
+				}}>
+				if side == Side::Left { <i:arrow-right/> } else { <i:arrow-left/> }
+			</button>
+			<button class="x" tabindex="-1" aria-label={remove_label.clone()} title={format!("{remove_label}  ⌫")}
+				on:click={move |app: &mut Tern, ev: &mut Event| {
+					ev.stop();
+					let name = item_name(app, ev.current);
+					if let Some(name) = name {
+						drop_segment(app, &name);
+					}
+				}}><i:x/></button>
+		</div>
+	);
+	mount_glyph(ui, r.gl, name, family);
+}
+
+/// The segment name of the item holding `node`.
+fn item_name(app: &Tern, node: NodeId) -> Option<String> {
+	let item = app.ui.closest(node, ".tn-sd-it")?;
+	attr(&app.ui, item, "data-name")
+}
+
+/// Attribute `name` of `node` as text.
+fn attr(ui: &Ui<Tern>, node: NodeId, name: &str) -> Option<String> {
+	ui.attr(node, name)
+		.and_then(|v| v.text())
+		.map(std::borrow::Cow::into_owned)
+}
+
+/// Focuses item `at` of `side`'s list (the last one when past it; the list
+/// when empty) and makes it the list's Tab stop.
+fn focus_item(app: &mut Tern, side: Side, at: usize) {
+	let Some(list) = app.prefs.segments.lists[side.index()] else {
+		return;
+	};
+	let items = items(&app.ui, list);
+	let target = items.get(at.min(items.len().saturating_sub(1))).copied();
+	let ui = &mut app.ui;
+	match target {
+		Some(item) => {
+			focus::rove_to(ui, list, item);
+			for &each in &items {
+				ui.set_attr(each, "aria-selected", (each == item).to_string());
+			}
+			focus::focus(ui, item);
+		},
+		None => {
+			// An empty list keeps a stop: the other one, else the catalog.
+			if let Some(other) = app.prefs.segments.lists[side.other().index()]
+				&& let Some(&first) = self::items(ui, other).first()
+			{
+				focus::rove_to(ui, other, first);
+				focus::focus(ui, first);
+			} else if let Some(find) = app.prefs.segments.find {
+				focus::focus(ui, find);
+			}
+		},
+	}
+}
+
+/// The items of `list`, in order.
+fn items(ui: &Ui<Tern>, list: NodeId) -> Vec<NodeId> {
+	ui.children(list)
+		.iter()
+		.copied()
+		.filter(|&n| ui.has_class(n, "tn-sd-it"))
+		.collect()
+}
+
+/// Lays the preview out for the sheet's width (as wide as its bar needs,
+/// scrolling sideways when that is wider), and draws it again at a new
+/// font size.
+pub fn sync(app: &mut Tern) {
+	let zoom = zoom::factor(app);
+	let width = app.prefs.width;
+	if app.prefs.segments.row.is_none() {
+		return;
+	}
+	if (app.prefs.segments.zoom - zoom).abs() > f32::EPSILON {
+		refresh(app, None);
+	}
+	let d = &mut app.prefs.segments;
+	let Some(preview) = &mut d.preview else {
+		return;
+	};
+	if d.fitted.is_some() && d.fitted == width {
+		return;
+	}
+	let ui = &mut app.ui;
+	ui.flush();
+	if !preview.sample.fit(ui) {
+		return;
+	}
+	// As wide as the bar needs: the swatch grows past the sheet and its
+	// frame scrolls.
+	let need = preview.sample.natural_width(ui);
+	if let (Some(need), Some(&root)) = (need, ui.children(preview.sw).last()) {
+		let scale = ui.current_zoom(root).max(f32::EPSILON);
+		ui.style(root)
+			.set(P::MinWidth, Length::Px(need.ceil() / scale));
+		ui.flush();
+		preview.sample.fit(ui);
+	}
+	d.fitted = width;
+}
+
+/// The style changed (the style picker): the lists show its segments when
+/// the user has none of their own, and the preview draws it.
+pub(super) fn restyle(app: &mut Tern) {
+	refresh(app, None);
+}
+
+/// The shape changed (the shape picker): the preview draws it.
+pub(super) fn reshape(app: &mut Tern, shape: PromptShape) {
+	if let Some(preview) = &mut app.prefs.segments.preview {
+		preview.sample.set_shape(&mut app.ui, shape);
+	}
+	app.prefs.segments.fitted = None;
+}
+
+/// Focuses the designer's Left list (the palette's Prompt segments…).
+pub(super) fn focus_designer(app: &mut Tern) {
+	let Some(row) = app.prefs.segments.row else {
+		return;
+	};
+	app.ui.scroll_into_view(row, ScrollBlock::Start);
+	focus_item(app, Side::Left, 0);
+}
+
+/// Stores `layout`, applies it everywhere, and shows it with `focus_at`
+/// focused.
+fn commit(app: &mut Tern, layout: Layout, focus_at: Option<(Side, usize)>) {
+	let style = app.session.settings.prompt_style;
+	app.session.set_prompt_segments(stored(layout, style));
+	super::seen(app);
+	refresh(app, focus_at);
+	prompt::relayout(app);
+	app.render();
+}
+
+/// Adds `name` to the chosen side, or removes it when shown (a catalog
+/// pick).
+fn toggle(app: &mut Tern, name: &str) {
+	let mut layout = current(app);
+	if find(&layout, name).is_some() {
+		remove(&mut layout, name);
+	} else {
+		let side = app.prefs.segments.side;
+		let end = side.of(&layout).len();
+		place(&mut layout, name, side, end);
+	}
+	commit(app, layout, None);
+}
+
+/// Removes `name` (its ×, or ⌫ on it), focusing its neighbor.
+fn drop_segment(app: &mut Tern, name: &str) {
+	let mut layout = current(app);
+	let at = find(&layout, name);
+	remove(&mut layout, name);
+	commit(app, layout, at);
+}
+
+/// Moves `name` to the end of the other side (its arrow button).
+fn move_side(app: &mut Tern, name: &str) {
+	let mut layout = current(app);
+	let Some((side, _)) = find(&layout, name) else {
+		return;
+	};
+	let to = side.other();
+	let end = to.of(&layout).len();
+	place(&mut layout, name, to, end);
+	let at = find(&layout, name);
+	commit(app, layout, at);
+}
+
+/// Goes back to the style's own segments.
+fn reset_layout(app: &mut Tern) {
+	let style = app.session.settings.prompt_style;
+	commit(app, style.default_layout(), None);
+	if let Some(find) = app.prefs.segments.find {
+		focus::focus(&mut app.ui, find);
+	}
+}
+
+/// Sends catalog picks to `side` (the Add to choice `button`).
+fn choose_side(app: &mut Tern, side: Side, button: NodeId) {
+	app.prefs.segments.side = side;
+	let ui = &mut app.ui;
+	if let Some(group) = ui.parent(button) {
+		for b in ui.children(group).to_vec() {
+			ui.toggle_class(b, "on", b == button);
+			ui.set_attr(b, "aria-checked", (b == button).to_string());
+		}
+	}
+}
+
+// ------------------------------------------------------------- keys
+
+/// The list keys (see the module docs).
+fn list_key(app: &mut Tern, ev: &mut Event) {
+	if ev.mods.meta || ev.mods.ctrl {
+		return;
+	}
+	let Some(item) = app.ui.closest(ev.target, ".tn-sd-it") else {
+		return;
+	};
+	let Some(name) = attr(&app.ui, item, "data-name") else {
+		return;
+	};
+	let layout = current(app);
+	let Some((side, at)) = find(&layout, &name) else {
+		return;
+	};
+	let n = side.of(&layout).len();
+	let alt = ev.mods.alt;
+	let done = match ev.key {
+		Some(Key::Up) if alt => {
+			if at > 0 {
+				let mut layout = layout;
+				place(&mut layout, &name, side, at - 1);
+				commit(app, layout, Some((side, at - 1)));
+			}
+			true
+		},
+		Some(Key::Down) if alt => {
+			if at + 1 < n {
+				let mut layout = layout;
+				place(&mut layout, &name, side, at + 1);
+				commit(app, layout, Some((side, at + 1)));
+			}
+			true
+		},
+		Some(Key::Left | Key::Right) if alt => {
+			let to = if ev.key == Some(Key::Left) {
+				Side::Left
+			} else {
+				Side::Right
+			};
+			if to != side {
+				let mut layout = layout;
+				let index = at.min(to.of(&layout).len());
+				place(&mut layout, &name, to, index);
+				commit(app, layout, Some((to, index)));
+			}
+			true
+		},
+		Some(Key::Left | Key::Right) => {
+			let to = if ev.key == Some(Key::Left) {
+				Side::Left
+			} else {
+				Side::Right
+			};
+			if to != side && !to.of(&layout).is_empty() {
+				focus_item(app, to, at);
+			}
+			true
+		},
+		Some(Key::Up) if at > 0 => {
+			focus_item(app, side, at - 1);
+			true
+		},
+		Some(Key::Down) if at + 1 < n => {
+			focus_item(app, side, at + 1);
+			true
+		},
+		Some(Key::Home) => {
+			focus_item(app, side, 0);
+			true
+		},
+		Some(Key::End) => {
+			focus_item(app, side, n.saturating_sub(1));
+			true
+		},
+		Some(Key::Backspace | Key::Delete) => {
+			drop_segment(app, &name);
+			true
+		},
+		_ => false,
+	};
+	if done {
+		ev.prevent();
+		ev.stop();
+	}
+}
+
+/// The search field's keys: ↓ enters the catalog, ⏎ picks the first
+/// match, Esc clears the search.
+fn find_key(app: &mut Tern, ev: &mut Event) {
+	let Some(catalog) = app.prefs.segments.catalog else {
+		return;
+	};
+	let first = catalog_rows(&app.ui, catalog).first().copied();
+	match ev.key {
+		Some(Key::Down) => {
+			if let Some(first) = first {
+				focus_row(app, catalog, first);
+			}
+		},
+		Some(Key::Enter) => {
+			if let Some(name) = first.and_then(|r| attr(&app.ui, r, "data-name")) {
+				toggle(app, &name);
+			}
+		},
+		Some(Key::Escape) if !app.prefs.segments.query.is_empty() => {
+			if let Some(find) = app.prefs.segments.find {
+				app.ui.set_input_value(find, "");
+			}
+			app.prefs.segments.query.clear();
+			filter(app);
+		},
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+}
+
+/// The search changed: the catalog shows what matches.
+fn find_input(app: &mut Tern, ev: &mut Event) {
+	app.prefs.segments.query = app.ui.input_value(ev.current).trim().to_lowercase();
+	filter(app);
+}
+
+/// Focuses catalog row `row` and makes it the catalog's Tab stop.
+fn focus_row(app: &mut Tern, catalog: NodeId, row: NodeId) {
+	let ui = &mut app.ui;
+	for group in ui.children(catalog).to_vec() {
+		for r in ui.children(group).to_vec() {
+			if ui.has_class(r, "tn-sd-c") {
+				ui.set_attr(r, "tabindex", if r == row { "0" } else { "-1" });
+			}
+		}
+	}
+	focus::focus(ui, row);
+}
+
+/// The catalog's keys: ↑↓ Home End move, ⏎ and Space pick, ↑ on the first
+/// goes back to the search field.
+fn catalog_key(app: &mut Tern, ev: &mut Event) {
+	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+		return;
+	}
+	let Some(catalog) = app.prefs.segments.catalog else {
+		return;
+	};
+	let rows = catalog_rows(&app.ui, catalog);
+	let Some(at) = app
+		.ui
+		.closest(ev.target, ".tn-sd-c")
+		.and_then(|r| rows.iter().position(|&x| x == r))
+	else {
+		return;
+	};
+	let to = match ev.key {
+		Some(Key::Up) if at == 0 => {
+			if let Some(find) = app.prefs.segments.find {
+				focus::focus(&mut app.ui, find);
+			}
+			None
+		},
+		Some(Key::Up) => Some(at - 1),
+		Some(Key::Down) if at + 1 < rows.len() => Some(at + 1),
+		Some(Key::Down) => return,
+		Some(Key::Home) => Some(0),
+		Some(Key::End) => Some(rows.len() - 1),
+		Some(Key::Enter | Key::Space) => {
+			if let Some(name) = attr(&app.ui, rows[at], "data-name") {
+				toggle(app, &name);
+				// The catalog was marked again; focus stays on the row.
+				focus_row(app, catalog, rows[at]);
+			}
+			None
+		},
+		_ => return,
+	};
+	ev.prevent();
+	ev.stop();
+	if let Some(&row) = to.and_then(|i| rows.get(i)) {
+		focus_row(app, catalog, row);
+	}
+}
+
+// ------------------------------------------------------------- dragging
+
+/// A primary press on a segment (not its buttons): a drag may start.
+fn press(app: &mut Tern, ev: &mut Event) {
+	if ev.button != PointerButton::Primary || app.ui.closest(ev.target, "button").is_some() {
+		return;
+	}
+	let Some(item) = app.ui.closest(ev.target, ".tn-sd-it") else {
+		return;
+	};
+	let Some(name) = attr(&app.ui, item, "data-name") else {
+		return;
+	};
+	let Some(from) = find(&current(app), &name) else {
+		return;
+	};
+	let lists = app.prefs.segments.lists;
+	let ui = &mut app.ui;
+	let mut slots = [Vec::new(), Vec::new()];
+	let mut boxes = [(0.0, 0.0, 0.0, 0.0); 2];
+	for side in Side::BOTH {
+		let Some(list) = lists[side.index()] else {
+			continue;
+		};
+		let r = ui.rect(list);
+		boxes[side.index()] = (r.x, r.y, r.x + r.w, r.y + r.h);
+		let mut tops: Vec<f32> = items(ui, list).into_iter().map(|i| ui.rect(i).y).collect();
+		let end = items(ui, list)
+			.last()
+			.map_or(r.y, |&last| ui.rect(last).y + ui.rect(last).h);
+		tops.push(end);
+		slots[side.index()] = tops;
+	}
+	ui.set_pointer_capture(item);
+	// Focus without scrolling: the slots were just measured.
+	if let Some(list) = lists[from.0.index()] {
+		focus::rove_to(ui, list, item);
+	}
+	ui.focus(item);
+	app.prefs.segments.press =
+		Some(Press { name, from, start: (ev.x, ev.y), slots, boxes, lifted: false, to: from });
+}
+
+/// Where a segment held at window point (`x`, `y`) drops: the list under
+/// it (else the nearer one) and the slot whose middle it passed.
+fn drop_at(press: &Press, x: f32, y: f32) -> (Side, usize) {
+	let side = Side::BOTH
+		.into_iter()
+		.find(|s| {
+			let (l, _, r, _) = press.boxes[s.index()];
+			(l..=r).contains(&x)
+		})
+		.unwrap_or_else(|| {
+			let mid = |s: Side| {
+				let (l, _, r, _) = press.boxes[s.index()];
+				f32::midpoint(l, r)
+			};
+			if (x - mid(Side::Left)).abs() <= (x - mid(Side::Right)).abs() {
+				Side::Left
+			} else {
+				Side::Right
+			}
+		});
+	let slots = &press.slots[side.index()];
+	// The held one leaves its own list's slot.
+	let own = (press.from.0 == side).then_some(press.from.1);
+	let mut to = 0;
+	for (i, pair) in slots.windows(2).enumerate() {
+		if Some(i) == own {
+			continue;
+		}
+		if y > f32::midpoint(pair[0], pair[1]) {
+			to += 1;
+		}
+	}
+	(side, to)
+}
+
+/// Moves the held segment with the pointer (lifting it past the threshold)
+/// and slides the others out of its way.
+fn follow(app: &mut Tern, ev: &mut Event) {
+	let lists = app.prefs.segments.lists;
+	let Some(press) = &mut app.prefs.segments.press else {
+		return;
+	};
+	let (dx, dy) = (ev.x - press.start.0, ev.y - press.start.1);
+	let ui = &mut app.ui;
+	if !press.lifted {
+		if dx.hypot(dy) < DRAG_THRESHOLD {
+			return;
+		}
+		press.lifted = true;
+		// A drag, so the release is no click.
+		ui.deny_click();
+		for list in lists.into_iter().flatten() {
+			ui.add_class(list, "dragging");
+		}
+	}
+	ev.prevent();
+	press.to = drop_at(press, ev.x, ev.y);
+	// The room the held segment takes: what the others slide by.
+	let (side, at) = press.from;
+	let own = &press.slots[side.index()];
+	let gap = own.get(at + 1).zip(own.get(at)).map_or(0.0, |(b, a)| b - a);
+	for side in Side::BOTH {
+		let Some(list) = lists[side.index()] else {
+			continue;
+		};
+		let held = (press.from.0 == side).then_some(press.from.1);
+		let mut slot = 0;
+		for (i, item) in items(ui, list).into_iter().enumerate() {
+			let scale = ui.current_zoom(item).max(f32::EPSILON);
+			if Some(i) == held {
+				ui.add_class(item, "lifted");
+				ui.style(item)
+					.set(P::Transform, TransformFn::translate(dx / scale, dy / scale));
+				continue;
+			}
+			// Where it sits among the others, and whether the held one goes
+			// before it.
+			let before = press.to.0 == side && press.to.1 <= slot;
+			let shift = match held {
+				Some(h) if i > h && !before => -gap,
+				Some(h) if i < h && before => gap,
+				None if before => gap,
+				_ => 0.0,
+			};
+			if shift == 0.0 {
+				ui.style(item).clear(P::Transform);
+			} else {
+				ui.style(item)
+					.set(P::Transform, TransformFn::translate_y(shift / scale));
+			}
+			slot += 1;
+		}
+	}
+}
+
+/// Ends a press: a drag drops the segment where it is held.
+fn release(app: &mut Tern, _: &mut Event) {
+	let Some(press) = app.prefs.segments.press.take() else {
+		return;
+	};
+	for list in app.prefs.segments.lists.into_iter().flatten() {
+		app.ui.remove_class(list, "dragging");
+		for item in items(&app.ui, list) {
+			app.ui.remove_class(item, "lifted");
+			app.ui.style(item).clear(P::Transform);
+		}
+	}
+	if !press.lifted || press.to == press.from {
+		return;
+	}
+	let mut layout = current(app);
+	let (side, to) = press.to;
+	place(&mut layout, &press.name, side, to);
+	commit(app, layout, Some((side, to)));
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn layout(left: &[&str], right: &[&str]) -> Layout {
+		let names = |l: &[&str]| l.iter().map(|&n| n.to_owned()).collect();
+		Layout { left: names(left), right: names(right) }
+	}
+
+	#[test]
+	fn placing_a_segment_moves_it_and_keeps_it_once() {
+		let mut l = layout(&["os_icon", "dir", "vcs"], &["time"]);
+		place(&mut l, "vcs", Side::Left, 0);
+		assert_eq!(l, layout(&["vcs", "os_icon", "dir"], &["time"]));
+		place(&mut l, "dir", Side::Right, 9);
+		assert_eq!(l, layout(&["vcs", "os_icon"], &["time", "dir"]));
+		place(&mut l, "kubecontext", Side::Right, 0);
+		assert_eq!(l, layout(&["vcs", "os_icon"], &["kubecontext", "time", "dir"]));
+		remove(&mut l, "time");
+		assert_eq!(find(&l, "dir"), Some((Side::Right, 1)));
+		assert_eq!(find(&l, "time"), None);
+	}
+
+	#[test]
+	fn the_styles_own_segments_are_stored_as_none() {
+		let style = PromptStyle::Classic;
+		assert_eq!(stored(style.default_layout(), style), None);
+		let mut mine = style.default_layout();
+		mine.left.reverse();
+		mine.left.push(String::from("kubecontext"));
+		assert_eq!(stored(mine.clone(), style), Some(mine));
+	}
+
+	#[test]
+	fn a_drop_lands_on_the_slot_whose_middle_the_pointer_passed() {
+		let press = Press {
+			name:   String::from("b"),
+			from:   (Side::Left, 1),
+			start:  (10.0, 30.0),
+			slots:  [vec![0.0, 20.0, 40.0, 60.0], vec![0.0, 20.0, 40.0]],
+			boxes:  [(0.0, 0.0, 100.0, 60.0), (110.0, 0.0, 210.0, 40.0)],
+			lifted: true,
+			to:     (Side::Left, 1),
+		};
+		// Over its own slot: stays.
+		assert_eq!(drop_at(&press, 10.0, 30.0), (Side::Left, 1));
+		// Above the first one's middle: first.
+		assert_eq!(drop_at(&press, 10.0, 5.0), (Side::Left, 0));
+		// Past the last one's middle: last.
+		assert_eq!(drop_at(&press, 10.0, 55.0), (Side::Left, 2));
+		// Over the other list, between its two.
+		assert_eq!(drop_at(&press, 150.0, 25.0), (Side::Right, 1));
+		// Beside both: the nearer.
+		assert_eq!(drop_at(&press, 300.0, 100.0), (Side::Right, 2));
+	}
+
+	#[test]
+	fn every_segment_has_a_sample_for_the_preview_and_the_search_finds_it() {
+		for seg in Engine::catalog() {
+			let (title, about, family) = describe(seg.name());
+			assert!(!title.is_empty() && !about.is_empty(), "{}", seg.name());
+			assert_eq!(family, Some(seg.family()));
+			assert!(matches(&seg.name().to_lowercase(), seg.name(), &title, &about, ""));
+		}
+		let names = [String::from("kubecontext"), String::from("vi_mode")];
+		let (state, values) = sampled(&names);
+		assert_eq!(state.vi, "insert");
+		if segment("kubecontext").is_some_and(|s| matches!(s.sample(), Out::Segments(_))) {
+			assert!(values.extra.contains_key("kubecontext"));
+		}
+		assert!(matches("kube ctx", "kubecontext", "Kubernetes ctx", "", "Cloud"));
+		assert!(!matches("aws", "kubecontext", "Kubernetes context", "", "Cloud"));
+	}
+
+	#[test]
+	fn core_and_state_icons_are_in_p10ks_table() {
+		for name in [
+			"os_icon",
+			"dir",
+			"vcs",
+			"direnv",
+			"virtualenv",
+			"node_version",
+			"go_version",
+			"rust_version",
+			"context",
+			"time",
+			"status",
+			"command_execution_time",
+			"background_jobs",
+		] {
+			assert!(core_icon(name).and_then(icon_glyph).is_some(), "{name}");
+		}
+	}
+}

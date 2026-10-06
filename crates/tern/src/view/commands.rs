@@ -11,6 +11,7 @@
 
 use stencil_icons::Icon;
 use stencil_surface::Chat;
+use stencil_termview::PromptShape;
 use stencil_ui::Shortcut;
 
 use super::{
@@ -191,11 +192,18 @@ pub enum Command {
 	ComposerText,
 	/// Draw chat transcripts in this style.
 	Chat(Chat),
-	/// Draw powerlevel10k prompts natively in shells started from now on, or
-	/// leave them to p10k.
+	/// Draw shells' prompts natively in shells started from now on, or leave
+	/// them to the shells.
 	NativePrompt,
 	/// Open Settings at the Prompt section to pick the native prompt's style.
 	PromptStyle,
+	/// Draw the native prompt's segment backgrounds in this shape.
+	PromptShape(PromptShape),
+	/// Open Settings at the native prompt's segment designer.
+	PromptSegments,
+	/// Collapse past native prompts to their prompt character, or keep a dim
+	/// copy of each bar.
+	PromptCollapse,
 	/// Switch to the next layout.
 	NextLayout,
 	/// Switch to this layout.
@@ -300,14 +308,14 @@ pub enum Command {
 	KickOff,
 	/// Open the preferences page (Settings…).
 	Preferences,
+	/// Keep Secure Keyboard Entry on whenever the window is focused, or
+	/// only at password prompts again (macOS).
+	SecureKeyboardEntry,
 	/// Show or hide the frames-per-second meter.
 	Fps,
 	/// Copy (and save) the window rendered offscreen on a backdrop of the
 	/// theme's colors.
 	Screenshot,
-	/// Keep Secure Keyboard Entry on whenever the window is focused, or
-	/// only at password prompts again (macOS).
-	SecureKeyboardEntry,
 	/// List the commands alone (the palette's Commands scope, VS Code's
 	/// Show All Commands).
 	ShowCommands,
@@ -368,7 +376,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 172] = [
+	pub const ALL: [Self; 180] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -457,12 +465,21 @@ impl Command {
 		Self::Chat(Chat::Console),
 		Self::NativePrompt,
 		Self::PromptStyle,
+		Self::PromptShape(PromptShape::Rounded),
+		Self::PromptShape(PromptShape::Pill),
+		Self::PromptShape(PromptShape::Arrow),
+		Self::PromptShape(PromptShape::Slanted),
+		Self::PromptShape(PromptShape::Square),
+		Self::PromptShape(PromptShape::Chips),
+		Self::PromptSegments,
+		Self::PromptCollapse,
 		Self::NextLayout,
 		Self::Layout(Layout::Rail),
 		Self::Layout(Layout::Float),
 		Self::Layout(Layout::Tiles),
 		Self::Layout(Layout::Studio),
 		Self::Preferences,
+		Self::SecureKeyboardEntry,
 		Self::OpenConfig,
 		Self::ReloadConfig,
 		Self::ReloadPlugins,
@@ -475,7 +492,6 @@ impl Command {
 		Self::Inbox,
 		Self::ClearInbox,
 		Self::ShowPreviousTab,
-		Self::SecureKeyboardEntry,
 		Self::TidyTabTitle,
 		Self::FocusTabs,
 		Self::GotoDirectory,
@@ -627,12 +643,21 @@ impl Command {
 			Self::Chat(Chat::Console) => "Chat style: Console",
 			Self::NativePrompt => "Native prompt",
 			Self::PromptStyle => "Prompt style…",
+			Self::PromptShape(PromptShape::Rounded) => "Prompt shape: Rounded",
+			Self::PromptShape(PromptShape::Pill) => "Prompt shape: Pill",
+			Self::PromptShape(PromptShape::Arrow) => "Prompt shape: Arrow",
+			Self::PromptShape(PromptShape::Slanted) => "Prompt shape: Slanted",
+			Self::PromptShape(PromptShape::Square) => "Prompt shape: Square",
+			Self::PromptShape(PromptShape::Chips) => "Prompt shape: Chips",
+			Self::PromptSegments => "Prompt segments…",
+			Self::PromptCollapse => "Collapse past prompts",
 			Self::NextLayout => "Next layout",
 			Self::Layout(Layout::Rail) => "Layout: Rail",
 			Self::Layout(Layout::Float) => "Layout: Float",
 			Self::Layout(Layout::Tiles) => "Layout: Tiles",
 			Self::Layout(Layout::Studio) => "Layout: Studio",
 			Self::Preferences => "Settings…",
+			Self::SecureKeyboardEntry => "Toggle Secure Keyboard Entry",
 			Self::OpenConfig => "Open settings.json",
 			Self::ReloadConfig => "Reload settings",
 			Self::ReloadPlugins => "Reload plugins",
@@ -652,7 +677,6 @@ impl Command {
 			Self::TidyTabTitle => "Tidy tab title",
 			Self::FocusTabs => "Focus tab list",
 			Self::PaneHeaders(PaneHeaders::Never) => "Pane headers: Never",
-			Self::SecureKeyboardEntry => "Toggle Secure Keyboard Entry",
 			Self::PaneHeaders(PaneHeaders::Split) => "Pane headers: When split",
 			Self::PaneHeaders(PaneHeaders::Always) => "Pane headers: Always",
 			Self::StatusBar => "Show status line",
@@ -805,6 +829,14 @@ impl Command {
 			Self::Chat(Chat::Console) => "chat:console",
 			Self::NativePrompt => "native_prompt",
 			Self::PromptStyle => "prompt_style",
+			Self::PromptShape(PromptShape::Rounded) => "prompt_shape:rounded",
+			Self::PromptShape(PromptShape::Pill) => "prompt_shape:pill",
+			Self::PromptShape(PromptShape::Arrow) => "prompt_shape:arrow",
+			Self::PromptShape(PromptShape::Slanted) => "prompt_shape:slanted",
+			Self::PromptShape(PromptShape::Square) => "prompt_shape:square",
+			Self::PromptShape(PromptShape::Chips) => "prompt_shape:chips",
+			Self::PromptSegments => "prompt_segments",
+			Self::PromptCollapse => "prompt_collapse",
 			Self::NextLayout => "next_layout",
 			Self::Layout(Layout::Rail) => "layout:rail",
 			Self::Layout(Layout::Float) => "layout:float",
@@ -869,6 +901,7 @@ impl Command {
 			Self::DisconnectHost => "disconnect_host",
 			Self::KickOff => "kick_off",
 			Self::Preferences => "preferences",
+			Self::SecureKeyboardEntry => "secure_keyboard_entry",
 			Self::Fps => "fps",
 			Self::Screenshot => "screenshot",
 			Self::ShowCommands => "show_commands",
@@ -895,7 +928,6 @@ impl Command {
 			Self::ReleaseNotes => "release_notes",
 			Self::RestartToUpdate => "restart_to_update",
 			Self::RestartSessionDaemon => "restart_session_daemon",
-			Self::SecureKeyboardEntry => "secure_keyboard_entry",
 		}
 	}
 
@@ -1032,10 +1064,12 @@ impl Command {
 			Self::SurfaceFold => Icon::Wrench,
 			Self::ComposerText => Icon::Type,
 			Self::Chat(_) => Icon::Message,
-			Self::NativePrompt => Icon::Terminal,
-			Self::PromptStyle => Icon::Ink,
+			Self::NativePrompt | Self::PromptCollapse => Icon::Terminal,
+			Self::PromptStyle | Self::PromptShape(_) => Icon::Ink,
+			Self::PromptSegments => Icon::ListOrdered,
 			Self::NextLayout | Self::Layout(_) => Icon::Layers,
 			Self::Preferences | Self::OpenConfig | Self::ReloadConfig => Icon::Sliders,
+			Self::SecureKeyboardEntry => Icon::Lock,
 			Self::ReloadPlugins => Icon::Puzzle,
 			Self::OpenLogs => Icon::Bug,
 			Self::OpenAppData => Icon::Database,
@@ -1063,7 +1097,6 @@ impl Command {
 			Self::MovePane(Dir::Right) => Icon::ChevR,
 			Self::MovePane(Dir::Up) => Icon::ChevUp,
 			Self::MovePane(Dir::Down) => Icon::Chev,
-			Self::SecureKeyboardEntry => Icon::Lock,
 			Self::MovePaneToTab => Icon::Split,
 			Self::MovePaneToSession => Icon::Layers,
 			Self::SwitchHost => Icon::Server,
@@ -1160,6 +1193,8 @@ impl Command {
 			Self::NewWindow => super::windows::can_open(app),
 			// A column to hide: tabs down the side.
 			Self::Sidebar => vtabs::vertical(app),
+			// Only macOS keeps other apps from reading the keys.
+			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
 			// Carly runs omp: desktop windows only.
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks => {
 				cfg!(not(any(target_arch = "wasm32", target_os = "ios")))
@@ -1176,8 +1211,10 @@ impl Command {
 			Self::Tabs(tabs) => s.settings.tabs == tabs,
 			Self::PaneHeaders(heads) => s.settings.pane_headers == heads,
 			Self::StatusBar => s.status_bar(),
+			Self::SecureKeyboardEntry => s.settings.secure_keyboard_entry,
 			Self::Fps => fps::is_open(app),
 			Self::Layout(layout) => s.settings.layout == layout,
+			Self::PromptShape(shape) => s.settings.prompt_shape == shape,
 			Self::Chat(chat) => s.settings.surface_chat == chat,
 			Self::SurfaceHeadings(headings) => s.settings.surface_headings == headings,
 			Self::LockSession => s.is_locked(s.space),
@@ -1187,8 +1224,6 @@ impl Command {
 
 	/// Whether the command is destructive (the palette tints it).
 	pub const fn danger(self) -> bool {
-			// Only macOS keeps other apps from reading the keys.
-			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
 		matches!(self, Self::ClosePane | Self::CloseTab | Self::CloseSession | Self::Quit)
 	}
 
@@ -1205,7 +1240,6 @@ impl Command {
 			Self::NewTab
 				| Self::NewWindow
 				| Self::NewShellBlock
-			Self::SecureKeyboardEntry => s.settings.secure_keyboard_entry,
 				| Self::NewAgentBlock
 				| Self::SplitRight
 				| Self::SplitDown
@@ -1520,6 +1554,12 @@ impl Command {
 				prefs::open(app, Some(prefs::Page::Terminal));
 				return;
 			},
+			Self::PromptShape(shape) => s.set_prompt_shape(shape),
+			Self::PromptCollapse => s.toggle_prompt_collapse(),
+			Self::PromptSegments => {
+				prefs::open_prompt_segments(app);
+				return;
+			},
 			Self::NextLayout => s.set_layout(s.settings.layout.next()),
 			Self::Layout(layout) => s.set_layout(layout),
 			Self::OpenConfig => open_config(app),
@@ -1687,6 +1727,7 @@ impl Command {
 				prefs::open(app, None);
 				return;
 			},
+			Self::SecureKeyboardEntry => s.toggle_secure_keyboard_entry(),
 			Self::Fps => {
 				fps::toggle(app);
 				return;
@@ -1720,7 +1761,6 @@ impl Command {
 			Self::SessionNote => {
 				palette::close(app);
 				if app.session.session_note().is_some() {
-			Self::SecureKeyboardEntry => s.toggle_secure_keyboard_entry(),
 					app.render();
 				}
 				return;

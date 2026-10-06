@@ -58,6 +58,6 @@
 \e[36mfix:ts\e[0m | @oh-my-pi/pkg57 fix: Finished in 57ms on 171 files
 \e[36mfix:ts\e[0m | @oh-my-pi/pkg58 fix: Finished in 58ms on 174 files
 \e[36mfix:ts\e[0m | @oh-my-pi/pkg59 fix: Finished in 59ms on 177 files
-\e[H\e[2J\e]133;A\a\e_npp;b;{"v":1,"ephemeral":true,"left":[{"k":"dir","t":[{"t":"/work/","s":"path"},{"t":"pi","s":"anchor strong"}]},{"k":"vcs","tone":"warning","t":[{"t":"main","s":"branch"}]}],"right":[{"k":"time","t":[{"t":"02:56","s":"num"}]}]}\e\\e[32m❯\e[0m \e]133;B\agit status -sb\e[G\e[K\e[32m❯\e[0m git status -sb
+\e[H\e[2J\e_npp;p;{"v":1,"ephemeral":true,"left":[{"k":"dir","t":[{"t":"/work/","s":"path"},{"t":"pi","s":"anchor strong"}]},{"k":"vcs","tone":"warning","t":[{"t":"main","s":"branch"}]}],"right":[{"k":"time","t":[{"t":"02:56","s":"num"}]}]}\e\\e]133;A\a\e[32m❯\e[0m \e]133;B\agit status -sb\e[G\e[K\e[32m❯\e[0m git status -sb
 \e]133;C;cmdline_url=git%20status%20-sb\a## main...origin/main [ahead 1, behind 8]
-\e]133;D;0\a\e]133;A\a\e_npp;b;{"v":1,"ephemeral":true,"left":[{"k":"dir","t":[{"t":"/work/","s":"path"},{"t":"pi","s":"anchor strong"}]},{"k":"vcs","tone":"warning","t":[{"t":"main","s":"branch"}]}],"right":[{"k":"time","t":[{"t":"02:56","s":"num"}]}]}\e\\e[32m❯\e[0m \e]133;B\a
+\e]133;D;0\a\e_npp;p;{"v":1,"ephemeral":true,"left":[{"k":"dir","t":[{"t":"/work/","s":"path"},{"t":"pi","s":"anchor strong"}]},{"k":"vcs","tone":"warning","t":[{"t":"main","s":"branch"}]}],"right":[{"k":"time","t":[{"t":"02:56","s":"num"}]}]}\e\\e]133;A\a\e[32m❯\e[0m \e]133;B\a

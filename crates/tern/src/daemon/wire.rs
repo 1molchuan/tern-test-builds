@@ -12,6 +12,7 @@
 use std::{
 	collections::BTreeMap,
 	io::{self, Read, Write},
+	sync::Arc,
 };
 
 use bytes::Bytes;
@@ -19,7 +20,8 @@ use prost::Message;
 use serde::{Serialize, Serializer};
 use stencil_color::Rgb8;
 use stencil_term::{
-	CaptureFormat, Key, Mods, MouseAction, MouseButton, PromptStyle, SurfaceEnv, Theme,
+	CaptureFormat, Key, Layout, Mods, MouseAction, MouseButton, PromptConfig, PromptStyle,
+	SurfaceEnv, Theme, Values,
 };
 
 use super::{
@@ -51,14 +53,16 @@ use crate::{
 /// sessions ([`Request::Git`], [`Reply::Git`]). 18: a window holds a
 /// pane's [`Reply::History`] until that pane's [`Reply::Snapshot`] came,
 /// so the network service may send it on a stream of its own
-/// ([`HISTORY_LANE`]). 19: [`Reply::PasswordInput`].
+/// ([`HISTORY_LANE`]). 19: [`Reply::PasswordInput`]. 20: the prompt engine
+/// ([`Request::PromptConfig`], [`Reply::PromptValues`],
+/// [`Reply::PromptConfig`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 19;
+pub const VERSION: u32 = 20;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -338,6 +342,10 @@ pub enum Request {
 		/// The request (JSON).
 		json: String,
 	},
+	/// How every pane's Tern-rendered prompt looks from now on (level 20):
+	/// panes started with a native prompt style and those started later
+	/// take it. Windows send it on attach and when the settings change.
+	PromptConfig(PromptConfig),
 	/// A file message for the daemon's file hub.
 	File(crate::files::wire::Request),
 	/// A browser automation op for a window's browser block (from a
@@ -989,14 +997,6 @@ pub enum Reply {
 		/// It stays.
 		on:   bool,
 	},
-	/// The answer to [`Request::Inspect`] `id`.
-	Inspect {
-		/// The request.
-		id:      u64,
-		/// What runs.
-		inspect: Inspect,
-	},
-	/// The answer to [`Request::Process`] `id`.
 	/// Whether pane `pane`'s program now waits for a password
 	/// (`stencil_term::Terminal::password_input` at the daemon), so windows
 	/// protect the keystrokes typed into it.
@@ -1006,6 +1006,31 @@ pub enum Reply {
 		/// It waits for one.
 		on:   bool,
 	},
+	/// What the daemon's prompt engine computed for pane `pane`'s bar
+	/// (level 20), for windows to apply to their mirror of its screen.
+	PromptValues {
+		/// The pane.
+		pane:   u64,
+		/// The values.
+		values: Arc<Values>,
+	},
+	/// How pane `pane`'s Tern-rendered prompt looks now, after a
+	/// [`Request::PromptConfig`] (level 20), for windows to apply to their
+	/// mirror of its screen.
+	PromptConfig {
+		/// The pane.
+		pane:   u64,
+		/// Its config.
+		config: PromptConfig,
+	},
+	/// The answer to [`Request::Inspect`] `id`.
+	Inspect {
+		/// The request.
+		id:      u64,
+		/// What runs.
+		inspect: Inspect,
+	},
+	/// The answer to [`Request::Process`] `id`.
 	Process {
 		/// The request.
 		id:      u64,
@@ -1451,6 +1476,47 @@ fn prompt_code(style: PromptStyle) -> String {
 /// default style.
 fn prompt_of(name: &str) -> PromptStyle {
 	PromptStyle::parse(name).unwrap_or_default()
+}
+
+/// `value` as the JSON a schema string carries.
+fn json_of(value: &impl Serialize) -> String {
+	serde_json::to_string(value).unwrap_or_default()
+}
+
+/// The value a schema string's JSON holds; fields it lacks are their
+/// defaults, fields this build does not know are skipped.
+///
+/// # Errors
+/// [`DecodeError::Malformed`] for a string that is not such JSON.
+fn from_json<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, DecodeError> {
+	serde_json::from_str(json).map_err(|_| DecodeError::Malformed)
+}
+
+/// [`Request::PromptConfig`]'s JSON as it decodes: the style by name, so
+/// that one this build does not know is the default style (as
+/// [`Spawn::prompt`]'s), the layout, and whether past bars collapse (on
+/// from a peer that does not say).
+#[derive(serde::Deserialize)]
+#[serde(default)]
+struct PromptConfigJson {
+	/// [`PromptStyle::name`].
+	style:    String,
+	/// [`PromptConfig::layout`].
+	layout:   Option<Layout>,
+	/// [`PromptConfig::collapse`].
+	collapse: bool,
+}
+
+impl Default for PromptConfigJson {
+	fn default() -> Self {
+		Self { style: String::new(), layout: None, collapse: true }
+	}
+}
+
+impl From<PromptConfigJson> for PromptConfig {
+	fn from(json: PromptConfigJson) -> Self {
+		Self { style: prompt_of(&json.style), layout: json.layout, collapse: json.collapse }
+	}
 }
 
 /// A nested message with an encoding of its own, as bytes.
@@ -1952,6 +2018,9 @@ impl From<&Request> for pb::Request {
 			Request::Git { id, json } => {
 				Kind::Git(request::Git { id: *id, request: json.clone() })
 			},
+			Request::PromptConfig(config) => {
+				Kind::PromptConfig(request::PromptConfig { json: json_of(config) })
+			},
 			Request::File(request) => Kind::File(crate::pb::files::Request::from(request)),
 			Request::Browser { id, json } => {
 				Kind::Browser(request::Browser { id: *id, json: json.clone() })
@@ -2086,6 +2155,9 @@ impl TryFrom<pb::Request> for Request {
 				request: stencil_files::proto::Request::decode(&m.request).map_err(files_error)?,
 			},
 			Kind::Git(m) => Self::Git { id: m.id, json: m.request },
+			Kind::PromptConfig(m) => {
+				Self::PromptConfig(from_json::<PromptConfigJson>(&m.json)?.into())
+			},
 			Kind::File(m) => Self::File(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
 			Kind::BrowserAnswer(m) => Self::BrowserAnswer { call: m.call, json: m.json },
@@ -2187,6 +2259,15 @@ impl From<&Reply> for pb::Reply {
 			}),
 			Reply::Identity(identity) => Kind::Identity(pb::Identity::from(identity)),
 			&Reply::KeepOpen { pane, on } => Kind::KeepOpen(reply::KeepOpen { pane, on }),
+			&Reply::PasswordInput { pane, on } => {
+				Kind::PasswordInput(reply::PasswordInput { pane, on })
+			},
+			Reply::PromptValues { pane, values } => {
+				Kind::PromptValues(reply::PromptValues { pane: *pane, values: json_of(&**values) })
+			},
+			Reply::PromptConfig { pane, config } => {
+				Kind::PromptConfig(reply::PromptConfig { pane: *pane, json: json_of(config) })
+			},
 			Reply::Inspect { id, inspect } => Kind::Inspect(reply::Inspect::from((*id, inspect))),
 			Reply::Process { id, process } => Kind::Process(reply::Process::from((*id, process))),
 			&Reply::Put { id } => Kind::Put(reply::Put { id }),
@@ -2250,9 +2331,6 @@ impl TryFrom<pb::Reply> for Reply {
 				cols:      u16_of(m.cols)?,
 				rows:      u16_of(m.rows)?,
 				exited:    m.exited,
-			&Reply::PasswordInput { pane, on } => {
-				Kind::PasswordInput(reply::PasswordInput { pane, on })
-			},
 				keep_open: m.keep_open,
 				screen:    m.screen,
 			},
@@ -2272,6 +2350,14 @@ impl TryFrom<pb::Reply> for Reply {
 			},
 			Kind::Identity(m) => Self::Identity(m.try_into()?),
 			Kind::KeepOpen(m) => Self::KeepOpen { pane: m.pane, on: m.on },
+			Kind::PasswordInput(m) => Self::PasswordInput { pane: m.pane, on: m.on },
+			Kind::PromptValues(m) => {
+				Self::PromptValues { pane: m.pane, values: Arc::new(from_json(&m.values)?) }
+			},
+			Kind::PromptConfig(m) => Self::PromptConfig {
+				pane:   m.pane,
+				config: from_json::<PromptConfigJson>(&m.json)?.into(),
+			},
 			Kind::Inspect(m) => {
 				let (id, inspect) = m.try_into()?;
 				Self::Inspect { id, inspect }
@@ -2331,9 +2417,10 @@ impl Reply {
 	/// control traffic.
 	///
 	/// The network service routes each pane's replies (snapshot, output,
-	/// exit, failure, keep-open, password input), each pane's scrollback and
-	/// each screen session's to a stream of their own, so a flood of output,
-	/// frames or scrollback never delays the rest.
+	/// exit, failure, keep-open, password input, prompt values and config,
+	/// lens views), each pane's scrollback
+	/// and each screen session's to a stream of their own, so a flood of
+	/// output, frames or scrollback never delays the rest.
 	pub const fn route(&self) -> Option<Route> {
 		match self {
 			Self::History { pane, .. } => Some(Route::History(*pane)),
@@ -2341,8 +2428,10 @@ impl Reply {
 			| Self::Output { pane, .. }
 			| Self::Exited { pane, .. }
 			| Self::Failed { pane, .. }
-			Kind::PasswordInput(m) => Self::PasswordInput { pane: m.pane, on: m.on },
 			| Self::KeepOpen { pane, .. }
+			| Self::PasswordInput { pane, .. }
+			| Self::PromptValues { pane, .. }
+			| Self::PromptConfig { pane, .. }
 			| Self::LensView { pane, .. } => Some(Route::Pane(*pane)),
 			Self::Screen { id, .. } => Some(Route::Screen(*id)),
 			_ => None,
@@ -2420,7 +2509,6 @@ impl TryFrom<pb::State> for State {
 			theme:      pb
 				.theme
 				.map_or_else(|| Ok(Theme::default()), Theme::try_from)?,
-			| Self::PasswordInput { pane, .. }
 			surfaces:   pb.surfaces.map(SurfaceEnv::from),
 			panes:      pb
 				.panes
@@ -2756,6 +2844,8 @@ mod tests {
 			},
 			Reply::Identity(chain.clone()),
 			Reply::KeepOpen { pane: 2, on: true },
+			Reply::PasswordInput { pane: 2, on: true },
+			Reply::PasswordInput { pane: 2, on: false },
 			Reply::Inspect {
 				id:      1,
 				inspect: Inspect {
@@ -2835,8 +2925,6 @@ mod tests {
 				since:    9,
 			})),
 			Reply::Event(Event::ClientLeft(ClientInfo {
-			Reply::PasswordInput { pane: 2, on: true },
-			Reply::PasswordInput { pane: 2, on: false },
 				conn:     3,
 				identity: chain,
 				kind:     ClientKind::Cli,
@@ -2873,6 +2961,7 @@ mod tests {
 				| Reply::Exited { pane, .. }
 				| Reply::Failed { pane, .. }
 				| Reply::KeepOpen { pane, .. }
+				| Reply::PasswordInput { pane, .. }
 				| Reply::LensView { pane, .. } => Some(Route::Pane(*pane)),
 				_ => None,
 			};
@@ -2952,7 +3041,6 @@ mod tests {
 				id:      3,
 				outcome: Outcome {
 					record:  Some(UndoRecord::Renamed {
-				| Reply::PasswordInput { pane, .. }
 						from: PathBuf::from("/a/x"),
 						to:   PathBuf::from("/a/y"),
 					}),
@@ -3173,6 +3261,58 @@ mod tests {
 		assert_eq!(Theme::try_from(short), Err(DecodeError::Malformed));
 		let spawn = pb::Spawn { pane: 1, theme: None, ..Default::default() };
 		assert_eq!(Spawn::try_from(spawn).map(|s| s.theme), Ok(None));
+	}
+
+	#[test]
+	fn prompt_messages_round_trip_and_ride_their_panes_stream() {
+		let layout = Layout { left: vec![String::from("dir"), String::from("vcs")], right: vec![] };
+		let config =
+			PromptConfig { style: PromptStyle::Rainbow, layout: Some(layout), collapse: false };
+		for config in [config, PromptConfig::default()] {
+			let request = Request::PromptConfig(config.clone());
+			assert_eq!(Request::decode(Bytes::from(request.encode())), Ok(request));
+			let reply = Reply::PromptConfig { pane: 4, config };
+			assert_eq!(reply.route(), Some(Route::Pane(4)));
+			assert_eq!(Reply::decode(Bytes::from(reply.encode())), Ok(reply));
+		}
+		let mut values = Values { cwd: String::from("/srv/ü"), ..Values::default() };
+		values.extra.insert(String::from("kubecontext"), vec![
+			stencil_term::prompt_bar::model::Generic {
+				content: String::from("prod"),
+				..Default::default()
+			},
+		]);
+		for values in [values, Values::default()] {
+			let reply = Reply::PromptValues { pane: 7, values: Arc::new(values) };
+			assert_eq!(reply.route(), Some(Route::Pane(7)));
+			assert_eq!(Reply::decode(Bytes::from(reply.encode())), Ok(reply));
+		}
+	}
+
+	#[test]
+	fn a_prompt_config_of_an_unknown_style_is_the_default_style_and_broken_json_is_malformed() {
+		// An older peer's config says nothing of collapsing: past bars do.
+		let newer = pb::Request {
+			kind: Some(request::Kind::PromptConfig(request::PromptConfig {
+				json: String::from(r#"{"style":"future","layout":{"left":["dir"]},"shape":1}"#),
+			})),
+		};
+		let layout = Layout { left: vec![String::from("dir")], right: vec![] };
+		assert_eq!(
+			Request::decode(newer.encode_to_vec().into()),
+			Ok(Request::PromptConfig(PromptConfig {
+				style:    PromptStyle::default(),
+				layout:   Some(layout),
+				collapse: true,
+			}))
+		);
+		let broken = pb::Reply {
+			kind: Some(reply::Kind::PromptValues(reply::PromptValues {
+				pane:   1,
+				values: String::from("{not json"),
+			})),
+		};
+		assert_eq!(Reply::decode(broken.encode_to_vec().into()), Err(DecodeError::Malformed));
 	}
 
 	#[test]

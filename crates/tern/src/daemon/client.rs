@@ -36,7 +36,8 @@ use stencil_files::proto as fs;
 use stencil_platform::{AgentError, user::Env};
 use stencil_screen::{Mirror, proto as screen};
 use stencil_term::{
-	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, Screen, Terminal,
+	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, PromptConfig, Screen,
+	Terminal,
 };
 
 #[cfg(unix)]
@@ -204,6 +205,28 @@ impl From<io::Error> for ConnectError {
 	}
 }
 
+/// What the daemon's prompt engine sent for a pane ([`Update::Prompt`]):
+/// the latest of each kind.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PromptNews {
+	/// The values its bar shows now.
+	pub values: Option<Arc<stencil_term::Values>>,
+	/// How its bar looks now.
+	pub config: Option<PromptConfig>,
+}
+
+impl PromptNews {
+	/// Applies it to the pane's screen (its bars re-render).
+	pub fn apply(self, screen: &mut Screen) {
+		if let Some(config) = self.config {
+			screen.set_prompt_config(config);
+		}
+		if let Some(values) = self.values {
+			screen.set_prompt_values(values);
+		}
+	}
+}
+
 /// News from the daemon the session applies on the UI thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Update {
@@ -258,6 +281,12 @@ pub enum Update {
 	},
 	/// Effects a plugin asks of this window (JSON list).
 	Effects(String),
+	/// The daemon's prompt engine computed pane `pane`'s bar afresh, or its
+	/// prompt config changed: apply [`Client::take_prompt`] to its screen.
+	Prompt {
+		/// The pane.
+		pane: u64,
+	},
 	/// An open for this window to run ([`Client::take_opens`]): answer it
 	/// with [`Client::answer_open`] under `call`.
 	OpenCall {
@@ -496,6 +525,14 @@ pub(super) struct Shared {
 	feed:         Mutex<Option<(Events, Sender<Event>)>>,
 	/// Panes that stay after their program exits.
 	kept:         Mutex<HashSet<u64>>,
+	/// Panes whose program waits for a password.
+	passwords:    Mutex<HashSet<u64>>,
+	/// What the daemon's prompt engine sent for each pane since the
+	/// session last took it ([`Client::take_prompt`]) or its screen came.
+	prompts:      Mutex<HashMap<u64, PromptNews>>,
+	/// The prompt config the window last gave ([`Client::prompt_config`]):
+	/// panes it starts take it ([`Client::spawn`]).
+	prompt:       Mutex<PromptConfig>,
 	/// The connection's id at the daemon, from the last welcome.
 	conn:         AtomicU64,
 	/// The daemon's process, as the local socket's peer said at the
@@ -525,8 +562,6 @@ pub(super) struct Shared {
 	git_epoch:    AtomicU64,
 	/// The daemon's protocol level as its last welcome said.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	/// Panes whose program waits for a password.
-	passwords:    Mutex<HashSet<u64>>,
 	git_level:    std::sync::atomic::AtomicU32,
 	/// The next git id (sessions and finds).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -570,6 +605,9 @@ impl Shared {
 			next_query: AtomicU64::new(1),
 			feed: Mutex::new(None),
 			kept: Mutex::new(HashSet::new()),
+			passwords: Mutex::new(HashSet::new()),
+			prompts: Mutex::new(HashMap::new()),
+			prompt: Mutex::new(PromptConfig::default()),
 			conn: AtomicU64::new(0),
 			#[cfg(target_os = "macos")]
 			daemon_pid: std::sync::OnceLock::new(),
@@ -605,7 +643,6 @@ impl Shared {
 	fn send(&self, request: &Request) {
 		self.transport.send(request);
 	}
-			passwords: Mutex::new(HashSet::new()),
 
 	/// Wakes the window, if it said how.
 	pub(super) fn wake(&self) {
@@ -652,6 +689,8 @@ impl Shared {
 	) {
 		let inbox = Inbox::new();
 		let known = self.inboxes.lock().insert(pane, inbox.clone()).is_some();
+		// The screen carries what the engine sent before it.
+		self.prompts.lock().remove(&pane);
 		if let Some(status) = exited {
 			self.exits.lock().insert(pane, status);
 		}
@@ -704,6 +743,14 @@ impl Shared {
 			},
 			Reply::KeepOpen { pane, on } => mark(&self.kept, pane, on),
 			Reply::PasswordInput { pane, on } => mark(&self.passwords, pane, on),
+			Reply::PromptValues { pane, values } => {
+				self.prompts.lock().entry(pane).or_default().values = Some(values);
+				self.push(Update::Prompt { pane });
+			},
+			Reply::PromptConfig { pane, config } => {
+				self.prompts.lock().entry(pane).or_default().config = Some(config);
+				self.push(Update::Prompt { pane });
+			},
 			Reply::Plugins { id: 0, catalog } => self.push(Update::Plugins(catalog)),
 			Reply::Inspect { id, .. }
 			| Reply::Process { id, .. }
@@ -769,6 +816,7 @@ impl Shared {
 	/// connection dropped; the daemon forgot them), and forgets which panes
 	/// waited for a password: that comes again with the next welcome.
 	pub(super) fn end_pending(&self, error: &str) {
+		self.passwords.lock().clear();
 		for (_, listing) in self.listings.lock().drain() {
 			let mut listed = listing.lock();
 			listed.done = true;
@@ -816,7 +864,6 @@ impl Shared {
 	/// unknown; it never runs on the next connection). Finds and reads are
 	/// asked again after the reconnect.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		self.passwords.lock().clear();
 	fn end_gits(&self) {
 		{
 			let mut down = self.git_down.lock();
@@ -1388,6 +1435,13 @@ impl Client {
 		self.shared.inboxes.lock().insert(spawn.pane, inbox.clone());
 		let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
 		screen.set_surface_env(*self.shared.surfaces.lock());
+		// The daemon's screen takes the same config; its values follow.
+		if let Some(style) = spawn
+			.prompt
+			.filter(|&style| crate::session::prompt::computed(style))
+		{
+			screen.set_prompt_config(crate::session::prompt::adopt(style, &self.shared.prompt.lock()));
+		}
 		let pane = spawn.pane;
 		self.shared.send(&Request::Spawn(spawn));
 		Terminal::remote(
@@ -1407,6 +1461,9 @@ impl Client {
 		let mut screen = Screen::restore(&screen, config.clone())
 			.unwrap_or_else(|_| Screen::with_config(size.0, size.1, config));
 		screen.set_surface_env(*self.shared.surfaces.lock());
+		if let Some(news) = self.take_prompt(pane) {
+			news.apply(&mut screen);
+		}
 		Some(Terminal::remote(
 			screen,
 			Box::new(PaneLink { pane, shared: Arc::clone(&self.shared) }),
@@ -1433,6 +1490,22 @@ impl Client {
 		self.shared.pending.lock().remove(&pane);
 		self.shared.sizes.lock().remove(&pane);
 		self.shared.kept.lock().remove(&pane);
+		self.shared.passwords.lock().remove(&pane);
+		self.shared.prompts.lock().remove(&pane);
+	}
+
+	/// What the daemon's prompt engine sent for pane `pane` since the last
+	/// call ([`Update::Prompt`]) or since its screen came; `None` when
+	/// nothing did.
+	pub fn take_prompt(&self, pane: u64) -> Option<PromptNews> {
+		self.shared.prompts.lock().remove(&pane)
+	}
+
+	/// Gives every pane whose bar the daemon computes `config` (as far as
+	/// its shell allows), and the panes started from now on.
+	pub fn prompt_config(&self, config: PromptConfig) {
+		self.shared.prompt.lock().clone_from(&config);
+		self.shared.send(&Request::PromptConfig(config));
 	}
 
 	/// Starts `spawn`'s program in the daemon without a terminal here (a
@@ -1487,7 +1560,6 @@ impl Client {
 		&self,
 		pane: u64,
 		action: MouseAction,
-		self.shared.passwords.lock().remove(&pane);
 		button: Option<MouseButton>,
 		col: u16,
 		row: u16,
@@ -2474,6 +2546,20 @@ impl Link for PaneLink {
 	fn clear(&mut self) {
 		self.shared.send(&Request::Clear { pane: self.pane });
 	}
+
+	fn password_input(&self) -> bool {
+		self.shared.passwords.lock().contains(&self.pane)
+	}
+}
+
+/// Puts `pane` in `set` when `on`, else takes it out.
+fn mark(set: &Mutex<HashSet<u64>>, pane: u64, on: bool) {
+	let mut set = set.lock();
+	if on {
+		set.insert(pane);
+	} else {
+		set.remove(&pane);
+	}
 }
 
 #[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
@@ -2524,6 +2610,69 @@ mod tests {
 		}
 	}
 
+	/// A mirror takes what the daemon's prompt engine sends: a pane whose
+	/// screen came takes it when the session applies the update, one whose
+	/// screen is still on its way with that screen — but not what came
+	/// before the screen, which carries it already. The config a window
+	/// gives goes to the daemon and to the panes it starts.
+	#[test]
+	fn mirrors_take_the_daemons_prompt_values_and_config_in_order_with_their_screens() {
+		use stencil_term::{Layout, PromptStyle, Values};
+
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		let client = Client::from_shared(Arc::clone(&shared));
+		let config = PromptConfig {
+			style:  PromptStyle::Lean,
+			layout: Some(Layout { left: vec![String::from("vcs")], right: vec![] }),
+			..PromptConfig::default()
+		};
+		client.prompt_config(config.clone());
+		assert_eq!(sent.lock().last(), Some(&Request::PromptConfig(config.clone())));
+		let values = |cwd: &str| Arc::new(Values { cwd: cwd.to_owned(), ..Values::default() });
+
+		// A pane this window starts takes the config at once.
+		let spawn = Spawn {
+			pane:      3,
+			cwd:       String::from("/"),
+			program:   String::new(),
+			args:      Vec::new(),
+			cols:      20,
+			rows:      4,
+			theme:     None,
+			keep_open: false,
+			prompt:    Some(PromptStyle::Lean),
+			plugin:    None,
+		};
+		let mut term = client.spawn(spawn, Config::default());
+		assert_eq!(*term.screen().prompt_config(), config);
+		shared.apply(Reply::PromptValues { pane: 3, values: values("/a") });
+		assert_eq!(shared.updates.lock().last(), Some(&Update::Prompt { pane: 3 }));
+		let news = client.take_prompt(3).expect("news");
+		assert_eq!(news.values, Some(values("/a")));
+		news.apply(term.screen_mut());
+		assert_eq!(client.take_prompt(3), None, "taken");
+
+		// Another pane: what came before its screen is dropped, what came
+		// after reaches it with the screen.
+		shared.apply(Reply::PromptValues { pane: 4, values: values("/old") });
+		let screen = stencil_term::Screen::new(20, 4);
+		shared.apply(Reply::Snapshot {
+			pane:      4,
+			cols:      20,
+			rows:      4,
+			exited:    None,
+			keep_open: false,
+			screen:    Bytes::from(screen.save()),
+		});
+		assert_eq!(client.take_prompt(4), None, "the screen carries it");
+		let other = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
+		shared.apply(Reply::PromptConfig { pane: 4, config: other.clone() });
+		let term = client.take_terminal(4, Config::default()).expect("screen");
+		assert_eq!(*term.screen().prompt_config(), other);
+		assert_eq!(client.take_prompt(4), None, "taken with the screen");
+	}
+
 	/// The git requests sent, decoded.
 	fn git_sent(sent: &Mutex<Vec<Request>>) -> Vec<super::super::git::GitRequest> {
 		sent
@@ -2543,20 +2692,6 @@ mod tests {
 	/// gone for good fails finds.
 	#[test]
 	fn a_reconnect_reopens_git_engines_before_their_reads_and_finds() {
-
-	fn password_input(&self) -> bool {
-		self.shared.passwords.lock().contains(&self.pane)
-	}
-}
-
-/// Puts `pane` in `set` when `on`, else takes it out.
-fn mark(set: &Mutex<HashSet<u64>>, pane: u64, on: bool) {
-	let mut set = set.lock();
-	if on {
-		set.insert(pane);
-	} else {
-		set.remove(&pane);
-	}
 		use super::super::git::GitRequest;
 
 		let sent = Arc::new(Mutex::new(Vec::new()));

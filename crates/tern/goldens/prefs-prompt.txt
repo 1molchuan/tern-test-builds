@@ -1,9 +1,13 @@
-# Settings › Terminal › Prompt: the native prompt switch over the style picker. Every style shows its
-# name over a sample of its prompt (bar and input line, cursor after it), drawn by the terminal's
-# own renderer from the vendored previews; a click picks Starship, which takes the ring and check.
+# Settings › Terminal › Prompt: the native prompt switch over the style and shape pickers. Every style
+# shows its name over a sample of its prompt (bar and input line, cursor after it), drawn by the
+# terminal's own renderer from a fixed prompt (model::sample) in the chosen shape; every shape shows a
+# short bar of the chosen style (Classic's while it draws no backgrounds). A click picks Rainbow,
+# which takes the ring and check, and another the Slanted shape, which every sample takes at once.
+# Under the shapes the Collapse past prompts switch (on by default).
 size 1440 1600
 ready
 prefs terminal
-click ".tn-ps-o[data-style=starship]"
+click ".tn-ps-o[data-style=rainbow]"
+click ".tn-ps-o[data-shape=slanted]"
 wait 400
 shot prefs-prompt

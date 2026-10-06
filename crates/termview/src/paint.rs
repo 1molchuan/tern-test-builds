@@ -43,14 +43,21 @@ use crate::{
 	Metrics, boxdraw,
 	contrast::{Corrector, selection_tint},
 	images::Picture,
-	look::{Back, Inks, Look, cell_starts, char_cols, look},
+	look::{Back, Inks, Look, Tone, cell_starts, char_cols, look},
 	powerline,
+	shape::{self, Plates, PromptShape},
 };
 
 /// Opacity of dim (SGR 2) text.
 const DIM: f32 = 0.58;
 /// Corner radius of search mark fills (px).
 const MARK_RADIUS: f32 = 2.0;
+/// How far a shaped bar's divider lines are off their background
+/// ([`shape::rule`]) unless `--tv-pb-rule` says.
+const RULE_MIX: f32 = 0.3;
+/// How much of its colors a past prompt's shaped bar keeps over the grid's
+/// background unless `--tv-pb-past` says.
+const PAST_MIX: f32 = 0.55;
 
 /// What the painter draws, shared between the [`crate::Grid`] (which
 /// updates it) and its painter.
@@ -88,6 +95,8 @@ pub struct Frame {
 	/// row ([`crate::compose`]): the cells it covers are cleared to the
 	/// background first, the rest of the row showing around it.
 	pub composed:    Option<usize>,
+	/// The shape shaped prompt bars' blocks are drawn in.
+	pub shape:       PromptShape,
 }
 
 /// The face a grid's cells are measured and shaped in besides the size: the
@@ -226,6 +235,9 @@ pub struct Row {
 	source:   Option<Source>,
 	/// The runs shaped at the current metrics (one paragraph per run).
 	shaped:   Option<Vec<Paragraph>>,
+	/// A shaped prompt bar's block backgrounds, drawn under its runs in
+	/// place of their cells' backgrounds.
+	plates:   Plates,
 }
 
 /// Where a grid row's runs are read from: a screen state
@@ -244,9 +256,10 @@ impl Row {
 	/// when it already showed nothing.
 	pub fn clear(&mut self) -> bool {
 		self.source = None;
-		if self.runs.as_ref().is_some_and(Vec::is_empty) {
+		if self.runs.as_ref().is_some_and(Vec::is_empty) && self.plates.strips.is_empty() {
 			return false;
 		}
+		self.plates = Plates::default();
 		self.runs = Some(Vec::new());
 		self.shaped = None;
 		true
@@ -263,9 +276,30 @@ impl Row {
 		changed
 	}
 
+	/// A shaped prompt bar: `runs` (its text, in pens with their blocks'
+	/// backgrounds) over `plates`; false when both are unchanged.
+	pub fn set_shaped(&mut self, runs: Vec<Run>, plates: Plates) -> bool {
+		let moved = self.plates != plates;
+		self.plates = plates;
+		self.set_runs(runs) | moved
+	}
+
 	/// Shows `runs`, dropping the shaping; false when they are unchanged.
 	/// Powerline separators get runs of their own ([`joins`]).
-	pub fn set(&mut self, mut runs: Vec<Run>) -> bool {
+	pub fn set(&mut self, runs: Vec<Run>) -> bool {
+		let moved = !self.plates.strips.is_empty();
+		self.plates = Plates::default();
+		self.set_runs(runs) | moved
+	}
+
+	/// The shaped prompt bar's plates it draws (none on other rows).
+	#[cfg(test)]
+	pub const fn plates(&self) -> &Plates {
+		&self.plates
+	}
+
+	/// [`Row::set`] keeping the plates.
+	fn set_runs(&mut self, mut runs: Vec<Run>) -> bool {
 		self.source = None;
 		if runs.iter().any(|run| run.text.chars().any(separator)) {
 			runs = runs.into_iter().flat_map(split_joins).collect();
@@ -387,6 +421,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		hit,
 		pictures,
 		composed,
+		shape: bar_shape,
 		..
 	} = frame;
 	draw_pictures(cx, pictures.iter().filter(|p| p.below), (ox, oy));
@@ -419,10 +454,36 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		}
 		looks.clear();
 		looks.extend(runs.iter().map(|run| look(run, palette, *bold_bright)));
+		let plates = &row.plates;
+		if !plates.strips.is_empty() {
+			let var = |name: &str, or: f32| {
+				style
+					.var(name)
+					.and_then(|v| v.trim().parse::<f32>().ok())
+					.map_or(or, |v| v.clamp(0.0, 1.0))
+			};
+			let mix = var("--tv-pb-rule", RULE_MIX);
+			let keep = if plates.past {
+				var("--tv-pb-past", PAST_MIX)
+			} else {
+				1.0
+			};
+			let bg = inks.tone(Tone::Bg);
+			let color =
+				|c: stencil_term::Color| shape::mix(bg, inks.tone(Tone::of(c, false, palette)), keep);
+			let at = shape::Cells { x: ox, top, w: m.w, h: m.h, scale };
+			for strip in &plates.strips {
+				shape::draw(cx, *bar_shape, strip, at, mix, &color);
+			}
+		}
 		for (run, look) in runs.iter().zip(&*looks) {
 			let Some(back) = look.back else {
 				continue;
 			};
+			// A shaped bar's blocks are its runs' backgrounds.
+			if plates.strips.iter().any(|strip| strip.covers(run.col)) {
+				continue;
+			}
 			// Edges on device pixels: neighboring fills meet without a seam.
 			let (x0, x1) =
 				(snap(ox + f32::from(run.col) * m.w), snap(ox + f32::from(run.col + run.cols) * m.w));

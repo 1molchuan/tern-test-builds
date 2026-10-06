@@ -1,0 +1,38 @@
+[package]
+name = "stencil-prompt"
+description = "Tern's native prompt segments: every element of the prompt bar computed off the UI thread by an engine of background workers, each on its own cadence."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+jiff.workspace = true
+kanal.workspace = true
+parking_lot.workspace = true
+# Cloud segments: azureProfile.json, Google credentials.
+serde_json.workspace = true
+# The types segments produce and the shell state they read.
+stencil-term.workspace = true
+tracing.workspace = true
+# Cloud segments: kubeconfig.
+yaml-rust.workspace = true
+
+# Repository discovery for `vcs` and `dir`; file watches for `Watch::files`.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+stencil-platform.workspace = true
+stencil-vcs.workspace = true
+
+# System segments: host name, user, load, memory, disks, network.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+# System segments: power, memory and disk status.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

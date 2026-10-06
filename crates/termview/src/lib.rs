@@ -113,11 +113,15 @@
 //! ([`Grid::set_underlap`], [`Grid::set_floor`]).
 //!
 //! A shell prompt's bar ([`stencil_term::PromptBar`]) is a gap of one row's
-//! height the layout inserts above the prompt's input line (no grid row, no
-//! text under the pointer): a styled bar's cells are painted into the gap
-//! with the rows, a native bar is chips over it that shorten the directory
-//! and drop right-hand segments to fit (see `prompt.rs`). At the end the
-//! view keeps the live bar in sight with its input line.
+//! height the layout inserts above the prompt's first row (no grid row, no
+//! text under the pointer), two with a blank row above when the bar is
+//! spaced and something is above it: a styled bar's cells are painted into
+//! the gap with the rows, a native bar is chips over it that shorten the
+//! directory and drop right-hand segments to fit (see `prompt.rs`). The
+//! prompt itself (the bar's prefix: the prompt character, a frame's corner)
+//! is painted over the blank columns the shell printed. A collapsed bar has
+//! no gap, only its prefix. While the prompt is up the view keeps the live
+//! bar in sight with its row.
 //!
 //! [`Grid::mirror`] paints the same cells into another element (a live
 //! thumbnail): it shares the grid's rows and their shaping, so a mirror
@@ -140,19 +144,21 @@ pub mod predict;
 mod prompt;
 mod ruler;
 mod segments;
+mod shape;
 mod smooth;
 
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_icons::Icon;
 use stencil_kit::{
 	caret::{self, CaretShape, CursorStyle},
 	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
 	scrollbar,
 };
-use stencil_icons::Icon;
 use stencil_term::{
 	CellSize, CellUrl, CursorShape, Key as TermKey, Mods, MouseAction, MouseButton, MouseEvent,
-	SelectionMode, SurfaceId, Terminal, prompt_bar::BarLook,
+	SelectionMode, SurfaceId, Terminal,
+	prompt_bar::{BarLook, BarState},
 };
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton,
@@ -177,6 +183,7 @@ pub use self::{
 	keys::{Keyboard, OptionAsAlt},
 	prompt::PromptSample,
 	ruler::{Child, Ruler, Spot},
+	shape::PromptShape,
 };
 
 /// The grid stylesheet (`name`, source): palette tokens for both themes,
@@ -358,6 +365,9 @@ pub struct Options {
 	/// The mouse pointer over the cells; a link a click opens shows the
 	/// hand either way.
 	pub pointer:        Pointer,
+	/// The shape shaped prompt bars draw their blocks in; a change redraws
+	/// every bar on the next draw.
+	pub prompt_shape:   PromptShape,
 }
 
 /// The mouse pointer over a grid's cells ([`Options::pointer`]), kitty's
@@ -383,6 +393,7 @@ impl Default for Options {
 			cursor:         CursorStyle::PLAIN,
 			composer:       CursorStyle::PLAIN,
 			pointer:        Pointer::Text,
+			prompt_shape:   PromptShape::Rounded,
 		}
 	}
 }
@@ -436,6 +447,9 @@ struct Caret {
 	shape: CaretShape,
 	/// Its top (px below the cells' origin, as `f32` bits).
 	y:     u32,
+	/// It draws as a lock: the program reads a password
+	/// ([`Grid::set_password_input`]).
+	lock:  bool,
 	/// The (row, column) the IME field sits at: the caret of the
 	/// composition drawn inline, else the cursor's cell, shown or hidden
 	/// (full-screen programs park a hidden cursor at their input caret).
@@ -447,9 +461,6 @@ struct Caret {
 pub struct Grid {
 	/// The host's id for this grid.
 	id:            u64,
-	/// It draws as a lock: the program reads a password
-	/// ([`Grid::set_password_input`]).
-	lock:  bool,
 	/// Drawing and key options.
 	options:       Options,
 	/// `.tv`: pointer and wheel target, measured for the grid size.
@@ -482,6 +493,11 @@ pub struct Grid {
 	/// The cursor's shape or blink option changed: the next tick draws it
 	/// again.
 	restyled:      bool,
+	/// The program reads a password: the cursor draws as a lock
+	/// ([`Grid::set_password_input`]).
+	password:      bool,
+	/// The lock icon inside the cursor element while it shows one.
+	lock:          Option<NodeId>,
 	/// The cursor as it last showed: tells a move from content scrolling
 	/// under it.
 	seen:          Option<Caret>,
@@ -493,11 +509,6 @@ pub struct Grid {
 	back:          NodeId,
 	/// `.tv-back`, the back-to-live pill (it floats above the dock).
 	pill:          NodeId,
-	/// The program reads a password: the cursor draws as a lock
-	/// ([`Grid::set_password_input`]).
-	password:      bool,
-	/// The lock icon inside the cursor element while it shows one.
-	lock:          Option<NodeId>,
 	/// `.tv-grid`: the cells' box, moved by the rubber band.
 	body:          NodeId,
 	/// What the cells' painter draws.
@@ -915,6 +926,10 @@ impl Grid {
 		}
 		if options.line_height != self.options.line_height {
 			self.metrics = None;
+		}
+		if options.prompt_shape != self.options.prompt_shape {
+			self.frame.borrow_mut().shape = options.prompt_shape;
+			self.repaint(ui);
 		}
 		ui.toggle_class(self.root, "smooth-blink", options.cursor.smooth_blink);
 		ui.toggle_class(self.root, "arrow", options.pointer == Pointer::Arrow);
@@ -1559,6 +1574,7 @@ impl Grid {
 		frame.rows.resize_with(n, Row::default);
 		let mut tops = Vec::with_capacity(n);
 		let mut bars = Vec::new();
+		// Styled and shaped bars: (top, runs, a shaped bar's plates).
 		let mut styled = Vec::new();
 		for (i, row) in frame.rows.iter_mut().enumerate() {
 			#[expect(clippy::cast_possible_truncation, reason = "i <= screen.rows(), a u16")]
@@ -1574,9 +1590,9 @@ impl Grid {
 				} else {
 					screen.runs(v)
 				};
-				match bar.as_ref().map(|bar| &bar.bar.look) {
-					Some(BarLook::Styled(look)) => prompt::with_frame(look, runs, screen.cols()),
-					_ => runs,
+				match &bar {
+					Some(bar) => prompt::with_prompt(bar, runs, screen.cols()),
+					None => runs,
 				}
 			};
 			changed |= if !shown {
@@ -1586,26 +1602,36 @@ impl Grid {
 			} else {
 				row.set(runs())
 			};
-			let gap = px(self.layout.top(range) - self.scroll);
+			// A bar takes the gap's last row (a spaced one has a blank row above
+			// it); a collapsed one has no gap and shows only its prefix.
+			let gap = px(self.layout.y(range) - f64::from(m.h) - self.scroll);
 			if range < self.layout.end
 				&& if self.pixels {
 					gap + m.h > 0.0 && gap < px(self.view_h)
 				} else {
 					gap >= -0.5 && gap + m.h <= px(self.view_h) + 0.5
-				} && let Some(bar) = bar
+				} && let Some(bar) = bar.filter(|bar| bar.state != BarState::Collapsed)
 			{
 				match &bar.bar.look {
 					BarLook::Styled(look) => {
-						styled.push((gap, prompt::styled_runs(look, screen.cols())));
+						styled.push((gap, prompt::styled_runs(look, screen.cols()), None));
+					},
+					BarLook::Shaped(look) => {
+						let past = bar.state == BarState::Past;
+						let (runs, plates) = prompt::shaped_runs(look, screen.cols(), past);
+						styled.push((gap, runs, Some(plates)));
 					},
 					BarLook::Native { .. } => bars.push((gap, bar)),
 				}
 			}
 		}
-		// Styled bars paint as rows of their own after the grid's.
+		// Styled and shaped bars paint as rows of their own after the grid's.
 		frame.rows.resize_with(n + styled.len(), Row::default);
-		for ((top, runs), row) in styled.into_iter().zip(&mut frame.rows[n..]) {
-			changed |= row.set(runs);
+		for ((top, runs, plates), row) in styled.into_iter().zip(&mut frame.rows[n..]) {
+			changed |= match plates {
+				Some(plates) => row.set_shaped(runs, plates),
+				None => row.set(runs),
+			};
 			tops.push(top);
 		}
 		// Rows the cursor shows on: whole, in the viewport.
@@ -1737,6 +1763,7 @@ impl Grid {
 				ui.remove_class(self.cursor, "gone");
 				ui.toggle_class(self.cursor, "thin", !caret.shape.covers());
 				ui.toggle_class(self.cursor, "soft", caret.shape == CaretShape::Soft);
+				ui.toggle_class(self.cursor, "lock", caret.lock);
 				self.place_cursor(ui);
 				// A covering cursor shows the character under it in its ink; a
 				// powerline separator as the cells draw it, not as text. A lock
@@ -1774,7 +1801,6 @@ impl Grid {
 			} else {
 				whole_rows(back / f64::from(m.h))
 			}
-				ui.toggle_class(self.cursor, "lock", caret.lock);
 		} else {
 			screen.display_offset()
 		};
@@ -1899,10 +1925,16 @@ impl Grid {
 			self.docked = Some(docked);
 		}
 		let first = owner.map_or_else(|| -i64::try_from(history).unwrap_or(i64::MAX), |(row, _)| row);
+		// The live bar stays in sight while its prompt is up; its command's
+		// output may scroll it away.
 		self.pin = if cleared {
 			Some(0)
 		} else {
-			prompts.iter().find(|(_, b)| b.live).map(|&(row, _)| row)
+			prompts
+				.iter()
+				.find(|(_, b)| b.live())
+				.filter(|_| screen.prompt_bar_up())
+				.map(|&(row, _)| row)
 		};
 		// Scrolled out of the viewport, the cursor is at most on the last
 		// row in use.
@@ -1910,9 +1942,17 @@ impl Grid {
 			|| end.min(used) - 1,
 			|(row, _)| i64::from(row) - i64::try_from(offset).unwrap_or(0),
 		);
+		// A bar's gap is a row; a spaced one adds a blank row above it when
+		// something is above (not at the content's top, not on a cleared
+		// screen's first row). A collapsed bar has none.
 		let gaps: Vec<Span> = prompts
 			.iter()
-			.map(|&(row, _)| Span { row, h: row_h })
+			.filter(|(_, bar)| bar.state != BarState::Collapsed)
+			.map(|&(row, ref bar)| {
+				let above = row > first && !(cleared && row == 0);
+				let rows = if bar.bar.spaced && above { 2.0 } else { 1.0 };
+				Span { row, h: rows * row_h }
+			})
 			.collect();
 		self.layout = Layout::new(row_h, first, end, &spans, &gaps);
 		// The dock sits on the pane's bottom edge, not on its last whole row:
@@ -2781,6 +2821,37 @@ impl Grid {
 		self.predict.set_echo(echo);
 	}
 
+	/// Whether the program reads a password (a line without echo,
+	/// [`Terminal::password_input`]): its cursor draws as a lock in the
+	/// cursor's color, blinking, hollow and hidden as the cursor would.
+	pub fn set_password_input<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+		if self.password != on {
+			self.password = on;
+			self.restyled = true;
+			let now = ui.now;
+			ui.wake_at(now);
+		}
+	}
+
+	/// Shows the lock icon in the cursor element, as tall as the cell
+	/// (`m`) and centered on it.
+	fn show_lock<A: 'static>(&mut self, ui: &mut Ui<A>, m: Metrics) {
+		let cursor = self.cursor;
+		let svg = *self.lock.get_or_insert_with(|| {
+			ui.set_text(cursor, "");
+			let svg = Component::<A>::mount(Icon::Lock, ui, cursor).root;
+			ui.set_attr(svg, "aria-hidden", "true");
+			svg
+		});
+		ui.set_style(
+			svg,
+			InlineStyle::new()
+				.with(P::Left, Length::Px((m.w - m.h) / 2.0))
+				.with(P::Width, Length::Px(m.h))
+				.with(P::Height, Length::Px(m.h)),
+		);
+	}
+
 	/// Puts `term`'s selection on the clipboard (a surface anchor inside it
 	/// contributes the surface's text), flashing it and raising a "Copied"
 	/// chip; without one, the text selected inside a surface block. False
@@ -2821,37 +2892,6 @@ impl Grid {
 		ui.toggle_class(self.cursor, "off", off);
 		let blink_off = animate && focused && !phase.is_multiple_of(2) && self.blinking;
 		let mut frame = self.frame.borrow_mut();
-	/// Whether the program reads a password (a line without echo,
-	/// [`Terminal::password_input`]): its cursor draws as a lock in the
-	/// cursor's color, blinking, hollow and hidden as the cursor would.
-	pub fn set_password_input<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
-		if self.password != on {
-			self.password = on;
-			self.restyled = true;
-			let now = ui.now;
-			ui.wake_at(now);
-		}
-	}
-
-	/// Shows the lock icon in the cursor element, as tall as the cell
-	/// (`m`) and centered on it.
-	fn show_lock<A: 'static>(&mut self, ui: &mut Ui<A>, m: Metrics) {
-		let cursor = self.cursor;
-		let svg = *self.lock.get_or_insert_with(|| {
-			ui.set_text(cursor, "");
-			let svg = Component::<A>::mount(Icon::Lock, ui, cursor).root;
-			ui.set_attr(svg, "aria-hidden", "true");
-			svg
-		});
-		ui.set_style(
-			svg,
-			InlineStyle::new()
-				.with(P::Left, Length::Px((m.w - m.h) / 2.0))
-				.with(P::Width, Length::Px(m.h))
-				.with(P::Height, Length::Px(m.h)),
-		);
-	}
-
 		if frame.blink_off != blink_off {
 			frame.blink_off = blink_off;
 			ui.mark_paint(self.rows_el);
@@ -3904,6 +3944,175 @@ mod tests {
 			assert_eq!(grid.ticks.len(), 1);
 			assert!(grid.bar_geo.is_some());
 		}
+	}
+
+	/// A program served nowhere: the test hands the terminal its output.
+	struct Silent;
+
+	impl stencil_term::Link for Silent {
+		fn write(&mut self, _bytes: &[u8]) {}
+
+		fn resize(&mut self, _cols: u16, _rows: u16, _width: u16, _height: u16) {}
+
+		fn paste(&mut self, _text: &str) {}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			None
+		}
+
+		fn clear(&mut self) {}
+	}
+
+	#[test]
+	fn a_bar_stays_live_through_its_command_and_the_next_prompt_supersedes_it_in_one_draw() {
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_sheet(SHEET.0, SHEET.1);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		ui.set_style(grid.root(), "width:800px;height:600px");
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0 }));
+		let inbox = stencil_term::Inbox::new();
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		// A shell's prompt: the bar first, then the marks around two blank
+		// columns.
+		let prompt = |bar: &str| format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07");
+		let native = |dir: &str| {
+			format!(r#"{{"v":1,"left":[{{"k":"dir","t":[{{"t":"{dir}","s":"anchor"}}]}}]}}"#)
+		};
+		// A transient p10k bar: styled, its prompt `❯ `.
+		let transient = r#"{"v":1,"ephemeral":true,"styled":{"left":["three"],"input":"❯ "}}"#;
+		// Each shown native bar's directory and whether it is drawn past.
+		let shown = |ui: &mut Ui<BarApp>, grid: &mut Grid, term: &mut Terminal| {
+			term.pump();
+			grid.draw(ui, term);
+			ui.update(0.0);
+			let mut bars: Vec<(String, bool)> = ui
+				.query_all(".tv-pb:not(.gone)")
+				.expect("selector")
+				.into_iter()
+				.map(|el| (ui.text_content(el), ui.has_class(el, "past")))
+				.collect();
+			bars.sort();
+			bars
+		};
+		let at = |dir: &str, past: bool| (dir.to_owned(), past);
+		inbox.push(prompt(&native("one")).as_bytes());
+		assert_eq!(shown(&mut ui, &mut grid, &mut term), [at("one", false)]);
+		// Enter: the command runs and prints under the bar, which looks the same.
+		inbox.push(b"ls\r\n\x1b]133;C\x07out\r\n");
+		assert_eq!(shown(&mut ui, &mut grid, &mut term), [at("one", false)]);
+		// The next prompt: the earlier bar turns past in the same draw.
+		inbox.push(b"\x1b]133;D;0\x07");
+		inbox.push(prompt(&native("two")).as_bytes());
+		assert_eq!(shown(&mut ui, &mut grid, &mut term), [at("one", true), at("two", false)]);
+		// A transient bar collapses when superseded: no gap, its prompt kept.
+		inbox.push(format!("pwd\r\n\x1b]133;C\x07/\r\n{}", prompt(transient)).as_bytes());
+		shown(&mut ui, &mut grid, &mut term);
+		let row = term.screen().cursor().expect("a cursor").0;
+		let gap = grid.layout.gap(i64::from(row));
+		inbox.push(format!("pwd\r\n\x1b]133;C\x07/\r\n{}", prompt(&native("four"))).as_bytes());
+		assert_eq!(shown(&mut ui, &mut grid, &mut term), [
+			at("four", false),
+			at("one", true),
+			at("two", true)
+		]);
+		assert!(gap > 0.0, "the live transient bar had a gap");
+		assert_eq!(grid.layout.gap(i64::from(row)), 0.0, "the collapsed one has none");
+		let frame = grid.frame.borrow();
+		let runs = frame.rows[usize::from(row)].runs.as_deref().expect("drawn");
+		let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+		assert!(text.starts_with("❯ pwd"), "{text:?}");
+		drop(frame);
+		// Enter on the empty prompt: the draw after the shell's newline shows
+		// the next prompt's bar on the new row already, and the bar above it
+		// past; the real prompt then only refreshes it (no frame without a
+		// live bar, no shift).
+		term.write(b"\r");
+		inbox.push(b"\r\n");
+		assert_eq!(shown(&mut ui, &mut grid, &mut term), [
+			at("four", false),
+			at("four", true),
+			at("one", true),
+			at("two", true)
+		]);
+		let row = term.screen().cursor().expect("a cursor").0;
+		let gap = grid.layout.gap(i64::from(row));
+		assert!(gap > 0.0, "the predicted bar has its gap");
+		inbox.push(prompt(&native("four")).as_bytes());
+		assert_eq!(shown(&mut ui, &mut grid, &mut term), [
+			at("four", false),
+			at("four", true),
+			at("one", true),
+			at("two", true)
+		]);
+		assert_eq!(term.screen().cursor().expect("a cursor").0, row);
+		assert_eq!(grid.layout.gap(i64::from(row)), gap, "nothing moved");
+	}
+
+	#[test]
+	fn a_shaped_bar_draws_its_blocks_as_shapes_without_powerline_glyphs() {
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_sheet(SHEET.0, SHEET.1);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		ui.set_style(grid.root(), "width:800px;height:600px");
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0 }));
+		let inbox = stencil_term::Inbox::new();
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let bar = r#"{"v":1,"shaped":{"input":"❯ ","left":[{"bg":"236","text":"\u001b[38;5;31m ~/w "},{"bg":"236","text":" main "}],"right":[{"bg":"1","text":" ✘ "}]}}"#;
+		inbox.push(format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07").as_bytes());
+		term.pump();
+		grid.draw(&mut ui, &mut term);
+		ui.update(0.0);
+		assert!(
+			ui.query_all(".tv-pb:not(.gone)")
+				.expect("selector")
+				.is_empty(),
+			"no chips"
+		);
+		let frame = grid.frame.borrow();
+		let row = frame
+			.rows
+			.iter()
+			.find(|row| !row.plates().strips.is_empty())
+			.expect("a row with the bar's blocks");
+		assert_eq!(row.plates().strips.len(), 2, "both sides");
+		let runs = row.runs.as_deref().expect("drawn");
+		let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+		assert!(text.contains("~/w") && text.contains("main") && text.contains('✘'), "{text:?}");
+		assert!(
+			!text.chars().any(|c| ('\u{e0a0}'..='\u{e0d7}').contains(&c)),
+			"no powerline glyphs: {text:?}"
+		);
+		let dir = runs
+			.iter()
+			.find(|r| r.text.contains('~'))
+			.expect("the directory");
+		let indexed = stencil_term::Color::Indexed;
+		assert_eq!((dir.pen.fg, dir.pen.bg), (indexed(31), indexed(236)));
+		drop(frame);
+		// Another shape draws the same cells: nothing is laid out again.
+		let before = grid
+			.frame
+			.borrow()
+			.rows
+			.iter()
+			.map(|r| r.runs.clone())
+			.collect::<Vec<_>>();
+		grid.set_options(&mut ui, Options { prompt_shape: PromptShape::Chips, ..Options::default() });
+		grid.draw(&mut ui, &mut term);
+		let frame = grid.frame.borrow();
+		assert_eq!(frame.shape, PromptShape::Chips);
+		assert_eq!(
+			frame
+				.rows
+				.iter()
+				.map(|r| r.runs.clone())
+				.collect::<Vec<_>>(),
+			before
+		);
 	}
 
 	#[test]

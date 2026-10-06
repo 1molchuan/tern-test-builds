@@ -16,8 +16,9 @@
 //! gallery with live preview, appearance, font size, contrast correction,
 //! reduce motion,
 //! interface style, program colors;
-//! [`appearance`]), Terminal (native program surfaces, the native prompt and
-//! its style picker with rendered samples ([`prompt`]), the built-in profile),
+//! [`appearance`]), Terminal (native program surfaces, the native prompt,
+//! its style and shape pickers with rendered samples ([`prompt`]) and its
+//! segment designer ([`segments`]), the built-in profile),
 //! Databases (the SQLite block's DB Browser for SQLite preferences;
 //! [`databases`]), Notebooks (desktop: notebook blocks' kernel, running,
 //! editing, outputs and saving; `notebooks`), Carly (desktop: the
@@ -40,8 +41,9 @@
 //! kit page's (`stencil_kit::prefs`: Tab stays in the sheet, ↑↓ rows, ←→
 //! pages, ⏎ acts, letters search, Esc one layer back), ⌘F search, ⌘W
 //! closes; on the edge grip ←→ resize and ⏎ restores the default width.
-//! The theme gallery and the prompt style list are one Tab stop each whose
-//! arrows move inside them and on to the rows around them at their ends.
+//! The theme gallery, the prompt style and shape lists and each of the
+//! segment designer's lists are one Tab stop each whose arrows move inside
+//! them and on to the rows around them at their ends.
 //! With focus in a pane every key is the terminal's, and commands leave the
 //! sheet open; closing gives the focused pane its keys back.
 
@@ -58,6 +60,7 @@ mod notebooks;
 mod pages;
 mod plugins;
 mod prompt;
+mod segments;
 
 use std::{fmt, path::PathBuf};
 
@@ -319,8 +322,10 @@ pub struct Prefs {
 	/// The font zoom the sheet's content was last laid out at (0 before
 	/// the first sync).
 	zoom:           f32,
-	/// The Terminal page's prompt style picker.
+	/// The Terminal page's prompt style and shape pickers.
 	prompt:         prompt::Picker,
+	/// The Terminal page's prompt segment designer.
+	segments:       segments::Designer,
 	/// The adapter the window renders with, once the driver said
 	/// ([`set_gpu`]).
 	gpu:            Option<stencil_ui::gfx::GpuInfo>,
@@ -544,6 +549,14 @@ pub fn open_carly_tasks(app: &mut Tern) {
 	}
 }
 
+/// Opens the Terminal page at the prompt segment designer and focuses its
+/// Left list.
+pub fn open_prompt_segments(app: &mut Tern) {
+	open(app, Some(Page::Terminal));
+	kit::sync(app);
+	segments::focus_designer(app);
+}
+
 /// Closes the sheet (saving pending edits) and gives the terminal focus
 /// back; no-op while closed.
 pub fn close(app: &mut Tern) {
@@ -702,6 +715,7 @@ pub fn sync(app: &mut Tern) {
 	kit::sync(app);
 	if open {
 		prompt::sync(app);
+		segments::sync(app);
 	}
 	if let Some((scroll, top)) = rescroll {
 		app.ui.scroll_to(scroll, 0.0, top, ScrollBehavior::Instant);

@@ -30,7 +30,7 @@ use std::{
 use stencil_kit::caret::CursorStyle;
 use stencil_platform::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme};
-use stencil_termview::{Keyboard, Options, Pointer};
+use stencil_termview::{Keyboard, Options, Pointer, PromptShape};
 use stencil_ui::text::{Family, FontSystem, TextStyle};
 
 use crate::{settings::Settings, themes::Variant};
@@ -371,6 +371,7 @@ pub const GRID: Options = Options {
 	cursor:         CursorStyle::PLAIN,
 	composer:       CursorStyle::PLAIN,
 	pointer:        Pointer::Text,
+	prompt_shape:   PromptShape::Rounded,
 };
 
 /// Scrollback kept per pane by default, the `scrollback_lines` setting's

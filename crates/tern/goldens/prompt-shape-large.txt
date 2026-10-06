@@ -1,0 +1,6 @@
+# Prompt shape rounded at a large font: caps, chevrons and arrows are vector shapes on the cell grid, crisp and flush with the blocks at any size.
+ready
+font 26
+feed "goldens/fixtures/prompt-shaped-classic.txt"
+feed "goldens/fixtures/prompt-shaped-rainbow.txt"
+shot prompt-shape-large

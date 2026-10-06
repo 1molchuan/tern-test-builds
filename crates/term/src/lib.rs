@@ -74,7 +74,10 @@ pub use self::{
 		ProgressState, Urgency,
 	},
 	pointer::PointerShape,
-	prompt_bar::{PromptBar, PromptStyle, RowBar},
+	prompt_bar::{
+		PromptBar, PromptStyle, RowBar,
+		model::{Layout, PromptConfig, ShellState, Values},
+	},
 	pty::{Inbox, Link, SYNC_TIMEOUT, Terminal},
 	screen::{
 		Capture, CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor,

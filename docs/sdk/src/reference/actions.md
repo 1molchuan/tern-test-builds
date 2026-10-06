@@ -214,6 +214,14 @@ Every command can be overridden. The override is consulted at the top of the com
 | `chat:console` | Chat style: Console |  |
 | `native_prompt` | Native prompt |  |
 | `prompt_style` | Prompt style… |  |
+| `prompt_shape:rounded` | Prompt shape: Rounded |  |
+| `prompt_shape:pill` | Prompt shape: Pill |  |
+| `prompt_shape:arrow` | Prompt shape: Arrow |  |
+| `prompt_shape:slanted` | Prompt shape: Slanted |  |
+| `prompt_shape:square` | Prompt shape: Square |  |
+| `prompt_shape:chips` | Prompt shape: Chips |  |
+| `prompt_segments` | Prompt segments… |  |
+| `prompt_collapse` | Collapse past prompts |  |
 | `next_layout` | Next layout |  |
 | `layout:rail` | Layout: Rail |  |
 | `layout:float` | Layout: Float |  |
@@ -242,6 +250,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | Id | Palette label | Notes |
 | --- | --- | --- |
 | `preferences` | Settings… |  |
+| `secure_keyboard_entry` | Toggle Secure Keyboard Entry | macOS only |
 | `open_config` | Open settings.json |  |
 | `reload_config` | Reload settings |  |
 | `reload_plugins` | Reload plugins |  |
@@ -249,7 +258,6 @@ Every command can be overridden. The override is consulted at the top of the com
 | `open_app_data` | Open app data folder |  |
 | `quit` | Quit Tern | Destructive |
 | `restart_tern` | Restart Tern |  |
-| `secure_keyboard_entry` | Toggle Secure Keyboard Entry | macOS only |
 | `fps` | Debug: Show FPS |  |
 | `screenshot` | Screenshot |  |
 | `show_commands` | Show all commands |  |

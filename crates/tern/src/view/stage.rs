@@ -1373,6 +1373,7 @@ pub fn sync(app: &mut Tern) {
 		cursor: settings.cursor.style(settings.cursor.terminals),
 		composer: settings.cursor.style(settings.cursor.composer),
 		pointer: settings.pointer_shape.pointer(),
+		prompt_shape: settings.prompt_shape,
 		..profile::GRID
 	};
 	let studio = app.session.settings.layout == crate::settings::Layout::Studio;
@@ -2516,13 +2517,13 @@ pub fn tick(app: &mut Tern) -> bool {
 			.is_some_and(stencil_term::Terminal::password_input);
 		let echo = session
 			.pane_rtt(view.id)
-			.map(|rtt| stencil_termview::predict::Echo { srtt: rtt.as_secs_f64() * 1000.0 });
 			.filter(|_| !password)
+			.map(|rtt| stencil_termview::predict::Echo { srtt: rtt.as_secs_f64() * 1000.0 });
 		grid.set_echo(echo);
-		let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
 		// This window's own PTYs (headless runs) say nothing when a prompt
 		// starts; the daemon's panes wake the window ([`super::secure`]).
 		grid.set_password_input(ui, password);
+		let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
 		frames |= grid.tick(ui, term, window);
 		// A pane that never had a surface, or whose last one is dropped, has
 		// nothing to sync.

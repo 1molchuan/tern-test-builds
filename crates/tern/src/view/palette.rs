@@ -798,6 +798,19 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::PromptStyle => {
 				crate::settings::prompt_style_label(s.settings.prompt_style).to_owned()
 			},
+			Command::PromptShape(shape) if shape == s.settings.prompt_shape => String::from("Current"),
+			Command::PromptCollapse => String::from(if s.settings.prompt_collapse {
+				"On"
+			} else {
+				"Off"
+			}),
+			Command::PromptSegments => match &s.settings.prompt_segments {
+				None => String::from("The style's"),
+				Some(layout) => match layout.left.len() + layout.right.len() {
+					1 => String::from("1 segment"),
+					n => format!("{n} segments"),
+				},
+			},
 			Command::NextLayout => s.settings.layout.label().to_owned(),
 			Command::Layout(layout) if layout == s.settings.layout => String::from("Current"),
 			Command::Chat(chat) if chat == s.settings.surface_chat => String::from("Current"),
@@ -809,6 +822,13 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				.map(|i| s.tab_title(&s.tabs[i]))
 				.unwrap_or_default(),
 			Command::StatusBar => String::from(if s.status_bar() { "On" } else { "Off" }),
+			Command::SecureKeyboardEntry => {
+				String::from(match (s.settings.secure_keyboard_entry, s.settings.auto_secure_input) {
+					(true, _) => "Always on",
+					(false, true) => "At password prompts",
+					(false, false) => "Off",
+				})
+			},
 			Command::SwitchHost => s
 				.host(s.current_host())
 				.filter(|h| s.named(h))
@@ -819,13 +839,6 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				"{} · {} · {}",
 				s.settings.layout.label(),
 				s.settings.material.label(),
-			Command::SecureKeyboardEntry => String::from(
-				match (s.settings.secure_keyboard_entry, s.settings.auto_secure_input) {
-					(true, _) => "Always on",
-					(false, true) => "At password prompts",
-					(false, false) => "Off",
-				},
-			),
 				s.settings.density.label()
 			),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

@@ -203,6 +203,9 @@ impl Daemon {
 				tmux: super::FollowedTmux::default(),
 				password: None,
 			});
+			// The engine starts over; the shell's state comes with its
+			// next prompt.
+			self.prompt_open(saved.pane);
 		}
 		// A descriptor no saved pane names (none should) closes.
 		for pane in held.into_values() {

@@ -36,6 +36,9 @@ stencil-lens.workspace = true
 stencil-markdown.workspace = true
 stencil-plugins.workspace = true
 stencil-procs.workspace = true
+# The prompt bar's segments (the catalog everywhere; the engine runs next to
+# the pseudoterminals).
+stencil-prompt.workspace = true
 # Screen blocks: the screen sharing protocol and the viewer's mirror (every
 # target); the daemon hosts sessions where the platform can capture.
 stencil-screen.workspace = true

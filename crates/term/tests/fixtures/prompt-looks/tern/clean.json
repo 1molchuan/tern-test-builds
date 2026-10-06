@@ -1,0 +1,102 @@
+{
+	"facts": {
+		"os": "linux",
+		"dir": {
+			"root": "~",
+			"parts": [
+				"work",
+				"stencil"
+			],
+			"anchors": [
+				1
+			],
+			"repo": 1
+		},
+		"vcs": {
+			"branch": "main",
+			"commit": "4f1c2d9e8b7a6f5e4d3c2b1a09f8e7d6c5b4a392",
+			"remote": "main",
+			"remote_url": "https://gitlab.com/example/stencil.git"
+		},
+		"status": 0,
+		"duration": 2.5,
+		"jobs": 2,
+		"rust": "1.85.0",
+		"context": {
+			"user": "can",
+			"host": "studio",
+			"root": false,
+			"ssh": false,
+			"sudo": false
+		},
+		"time": "10:42:31"
+	},
+	"bar": {
+		"v": 1,
+		"ephemeral": false,
+		"left": [
+			{
+				"k": "dir",
+				"t": [
+					{
+						"t": "~/work/",
+						"s": "path"
+					},
+					{
+						"t": "stencil",
+						"s": "anchor"
+					}
+				]
+			},
+			{
+				"k": "vcs",
+				"tone": "success",
+				"t": [
+					{
+						"t": "main",
+						"s": "branch"
+					}
+				]
+			}
+		],
+		"right": [
+			{
+				"k": "command_execution_time",
+				"t": [
+					{
+						"t": "2.5s",
+						"s": "num"
+					}
+				]
+			},
+			{
+				"k": "background_jobs",
+				"tone": "info",
+				"t": [
+					{
+						"t": "2",
+						"s": "num"
+					}
+				]
+			},
+			{
+				"k": "rust_version",
+				"t": [
+					{
+						"t": "1.85.0"
+					}
+				]
+			},
+			{
+				"k": "time",
+				"tone": "muted",
+				"t": [
+					{
+						"t": "10:42:31"
+					}
+				]
+			}
+		]
+	},
+	"input": "\u001b[32m❯\u001b[39m "
+}

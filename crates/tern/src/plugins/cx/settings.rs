@@ -173,12 +173,13 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		"cloud.size" => json!(crate::settings::cloud::MachineSize::ALL.map(|choice| choice.wire())),
 		"prompt_style" => json!(stencil_term::PromptStyle::ALL.map(|style| style.name())),
+		"prompt_shape" => json!(stencil_termview::PromptShape::ALL.map(|shape| shape.name())),
 		_ if !shape.variants.is_empty() => json!(shape.variants),
 		_ => Value::Null,
 	};
 	let kind = if variants.is_array() {
 		"enum"
-	} else if shape.kind == "object" {
+	} else if shape.kind == "object" || key == "prompt_segments" {
 		"table"
 	} else {
 		shape.kind
@@ -191,8 +192,14 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	if let Some(range) = effective_range(key, shape.range)? {
 		meta.insert(String::from("range"), range);
 	}
-	if shape.nullable && key != "status_bar" {
+	if (shape.nullable && !matches!(key, "status_bar" | "prompt_collapse"))
+		|| key == "prompt_segments"
+	{
 		meta.insert(String::from("nullable"), json!(true));
+	}
+	if key == "prompt_segments" {
+		// What `left` and `right` may list.
+		meta.insert(String::from("elements"), json!(crate::settings::prompt_segment_names()));
 	}
 	let field = key.rsplit('.').next().unwrap_or(key);
 	meta.insert(String::from("doc"), json!(settings_schema::doc(shape.owner, field)));
@@ -251,6 +258,30 @@ fn replace(tree: &mut Value, key: &str, value: Value) -> Result<(), String> {
 	Ok(())
 }
 
+/// `prompt_segments`: `null`, or `left` and `right` lists of known element
+/// names.
+fn validate_segments(value: &Value) -> Result<(), String> {
+	if value.is_null() {
+		return Ok(());
+	}
+	let layout = value
+		.as_object()
+		.and_then(|_| serde_json::from_value::<stencil_term::Layout>(value.clone()).ok())
+		.ok_or("prompt_segments is null or {\"left\": [names], \"right\": [names]}")?;
+	let known = crate::settings::prompt_segment_names();
+	match layout
+		.left
+		.iter()
+		.chain(&layout.right)
+		.find(|name| !known.contains(&name.as_str()))
+	{
+		Some(name) => {
+			Err(format!("Unknown prompt segment `{name}`; describe prompt_segments lists them."))
+		},
+		None => Ok(()),
+	}
+}
+
 fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 	let layout = value["layout"].as_str().ok_or("layout must be a string")?;
 	if !crate::settings::Layout::ALL
@@ -281,6 +312,9 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 	if !value["status_bar"].is_boolean() {
 		return Err(String::from("status_bar must be a boolean"));
 	}
+	if !value["prompt_collapse"].is_boolean() {
+		return Err(String::from("prompt_collapse must be a boolean"));
+	}
 	if crate::settings::CellAdjust::deserialize(&value["adjust_cell_height"]).is_err() {
 		return Err(String::from(
 			"adjust_cell_height takes whole px (2, -1) or a percentage (\"20%\").",
@@ -292,6 +326,14 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 	{
 		return Err(String::from("Unknown prompt_style; describe lists its values."));
 	}
+	if value["prompt_shape"]
+		.as_str()
+		.and_then(stencil_termview::PromptShape::parse)
+		.is_none()
+	{
+		return Err(String::from("Unknown prompt_shape; describe lists its values."));
+	}
+	validate_segments(&value["prompt_segments"])?;
 	for (key, previous) in [
 		("theme_dark", &app.session.settings.theme_dark),
 		("theme_light", &app.session.settings.theme_light),
@@ -479,6 +521,10 @@ mod tests {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			json!({"cloud.size": "Typo"}),
 			json!({"prompt_style": "Typo"}),
+			json!({"prompt_shape": "Typo"}),
+			json!({"prompt_collapse": "yes"}),
+			json!({"prompt_segments": {"left": ["no_such_segment"]}}),
+			json!({"prompt_segments": ["dir"]}),
 			json!({"adjust_cell_height": "tall"}),
 			json!({"carly.model": false}),
 			json!({"keybinds": {"cmd+shift+h": "not_a_real_action"}}),
@@ -500,9 +546,39 @@ mod tests {
 		}
 		assert_eq!(describe(&app, "opacity").unwrap()["range"], json!({"min": 0, "max": 100}));
 		assert_eq!(
+			describe(&app, "prompt_shape").unwrap()["enum"],
+			json!(["rounded", "pill", "arrow", "slanted", "square", "chips"])
+		);
+		let segments = describe(&app, "prompt_segments").unwrap();
+		assert_eq!(segments["type"], "table");
+		assert_eq!(segments["nullable"], true);
+		assert!(
+			segments["elements"]
+				.as_array()
+				.unwrap()
+				.contains(&json!("kubecontext"))
+		);
+		assert_eq!(
 			describe(&app, "notebook.autosave_secs").unwrap()["range"]["max"],
 			json!(crate::settings::notebook::MAX_AUTOSAVE_SECS)
 		);
+	}
+
+	#[test]
+	fn prompt_segments_take_known_elements_and_null() {
+		let mut app = settings_app();
+		let patch = json!({"prompt_segments": {"left": ["dir", "vcs"], "right": ["kubecontext"]}});
+		set_many(&mut app, patch.as_object().unwrap()).expect("a layout of known segments");
+		let layout = app
+			.session
+			.settings
+			.prompt_segments
+			.clone()
+			.expect("stored");
+		assert_eq!(layout.left, ["dir", "vcs"]);
+		assert_eq!(layout.right, ["kubecontext"]);
+		set_many(&mut app, json!({"prompt_segments": null}).as_object().unwrap()).expect("null");
+		assert_eq!(app.session.settings.prompt_segments, None);
 	}
 
 	#[test]

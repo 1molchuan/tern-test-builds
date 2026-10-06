@@ -438,6 +438,14 @@ message Request {
     uint64 id = 1;
     string request = 2;
   }
+  // How every pane's Tern-rendered prompt looks from now on (level 20):
+  // `json` is a `stencil_term::PromptConfig` (style and layout). Panes
+  // started with a native prompt style take it (keeping their own style
+  // when the new one's prompt takes other columns), and so do panes
+  // started later; windows send it on attach and when settings change.
+  message PromptConfig {
+    string json = 1;
+  }
 
   oneof kind {
     Hello hello = 1;
@@ -487,6 +495,8 @@ message Request {
     CloseWindow close_window = 40;
     // Level 17.
     Git git = 41;
+    // Level 20.
+    PromptConfig prompt_config = 42;
   }
   reserved 23, 29;
 }
@@ -805,6 +815,28 @@ message Reply {
     uint64 id = 1;
     string reply = 2;
   }
+  // Whether a pane's program now waits for a password (its terminal reads
+  // a line without echoing it), so windows protect the keystrokes.
+  message PasswordInput {
+    uint64 pane = 1;
+    bool on = 2;
+  }
+  // What the daemon's prompt engine computed for a pane's bar (level 20):
+  // `values` is a `stencil_term::Values` (JSON); windows apply it to their
+  // mirror of the pane's screen. Snapshots already carry the values the
+  // screen had.
+  message PromptValues {
+    uint64 pane = 1;
+    string values = 2;
+  }
+  // How a pane's Tern-rendered prompt looks now (level 20), after a
+  // `Request.PromptConfig`: `json` is a `stencil_term::PromptConfig`;
+  // windows apply it to their mirror of the pane's screen, whose bars
+  // re-render.
+  message PromptConfig {
+    uint64 pane = 1;
+    string json = 2;
+  }
 
   oneof kind {
     Welcome welcome = 1;
@@ -815,12 +847,6 @@ message Reply {
     Layout layout = 6;
     Failed failed = 7;
     Dir dir = 8;
-  // Whether a pane's program now waits for a password (its terminal reads
-  // a line without echoing it), so windows protect the keystrokes.
-  message PasswordInput {
-    uint64 pane = 1;
-    bool on = 2;
-  }
     // The chain `Request.Whoami` asked for.
     Identity identity = 9;
     KeepOpen keep_open = 10;
@@ -847,6 +873,11 @@ message Reply {
     Put put = 29;
     // Level 17.
     Git git = 30;
+    // Level 19.
+    PasswordInput password_input = 31;
+    // Level 20.
+    PromptValues prompt_values = 32;
+    PromptConfig prompt_config = 33;
   }
   reserved 17, 21;
 }
@@ -873,8 +904,6 @@ message PaneState {
   uint32 cols = 9;
   uint32 rows = 10;
   // Its program's exit status, if it had exited.
-    // Level 19.
-    PasswordInput password_input = 31;
   optional sint32 exited = 11;
   // It stays after its program exits.
   bool keep_open = 12;

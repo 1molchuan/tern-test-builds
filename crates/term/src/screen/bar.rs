@@ -1,22 +1,73 @@
 //! Prompt bars ([`crate::prompt_bar`]): the information line of a shell
 //! prompt, which the terminal draws natively in a block above the prompt's
-//! input line. A bar is stored on the row below it (`Line::bar`), which
-//! keeps its own text, and moves with that row. Bars belong to the main
-//! screen; the alternate screen's rows never carry one.
+//! first row, with the prompt itself over the row's first columns. A bar is
+//! stored on the row below it (`Line::bar`), which keeps its own text, and
+//! moves with that row. Bars belong to the main screen; the alternate
+//! screen's rows never carry one.
+//!
+//! The shell sends the next prompt's bar (`p`) before it prints the prompt;
+//! the screen keeps it ([`Bars::next`]) until the prompt starts (`OSC
+//! 133;A`), attaches it to the cursor's row as the live bar and remembers it
+//! as the current one ([`Bars::current`]), apart from any row: a prompt start
+//! without a new bar redraws the current prompt, wherever its row went. The
+//! bar it supersedes turns past, or collapsed when ephemeral.
 //!
 //! Rows in the scrollback are packed, so the scrollback's bars are indexed
 //! on the side (`bar_index`, absolute line numbers oldest first, like the
 //! surface anchors) and kept in step by every path that moves lines in or
 //! out of it; bars in the grid are found by scanning its rows. At most one
-//! bar is live: the one of the prompt the shell shows now.
+//! row's bar is live: the current prompt's.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 use super::Screen;
 use crate::{
+	Event,
 	cell::Line,
-	prompt_bar::{Message, RowBar},
+	prompt_bar::{
+		BarState, Inputs, Message, PromptBar, RowBar,
+		model::{PromptConfig, ShellState, Values},
+	},
 };
+
+/// The prompt bars' lifecycle beyond the rows that carry them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Bars {
+	/// The next prompt's bar (`p`), until its prompt starts.
+	pub next:       Option<Arc<PromptBar>>,
+	/// The next prompt's shell state (`s`), until its prompt starts: Tern
+	/// draws its bar then.
+	pub next_state: Option<ShellState>,
+	/// The current prompt's bar, kept even when its row was blanked.
+	pub current:    Option<Arc<PromptBar>>,
+	/// The current bar's prompt is up (from `OSC 133;A` to `C`): updates
+	/// reach it.
+	pub up:         bool,
+	/// How Tern draws bars.
+	pub config:     PromptConfig,
+	/// The values Tern's segments computed for the pane, latest first.
+	pub values:     Arc<Values>,
+	/// An Enter on the current prompt's empty input was sent: the next line
+	/// feed is the shell accepting it ([`Screen::prompt_bar_keys`]).
+	pub enter:      bool,
+	/// Input other than a bare Enter was sent since the current prompt
+	/// started: its row may not show it yet (the shell's echo lags), so an
+	/// Enter is not known to be empty.
+	pub typed:      bool,
+	/// The bar the next prompt was predicted to show is live on the row
+	/// that prompt goes to; this is what it superseded.
+	pub predicted:  Option<Predicted>,
+}
+
+/// What a predicted prompt ([`Bars::predicted`]) superseded, to put back
+/// when no prompt comes.
+#[derive(Clone, Debug)]
+pub(crate) struct Predicted {
+	/// The bar it superseded (the provisional bar shows the same).
+	bar: Arc<PromptBar>,
+	/// Its prompt was up.
+	up:  bool,
+}
 
 impl Screen {
 	/// The prompt bar drawn above visible row `row` (honoring the scroll
@@ -53,6 +104,13 @@ impl Screen {
 		out
 	}
 
+	/// Whether the live bar's prompt is up: shown and taking input, before
+	/// its command starts.
+	#[must_use]
+	pub const fn prompt_bar_up(&self) -> bool {
+		self.bars.up && self.bars.current.is_some()
+	}
+
 	/// An `APC npp;…` string: `inner` is what follows `npp;`. Ignored when
 	/// malformed and on the alternate screen.
 	pub(super) fn prompt_bar_apc(&mut self, inner: &[u8]) {
@@ -60,47 +118,333 @@ impl Screen {
 			return;
 		}
 		match Message::parse(inner) {
-			Some(Message::Bar(bar)) => {
-				let row = self.cursor.row;
-				// A bar for another row: the live prompt was abandoned.
-				if !self.grid[row].bar.as_ref().is_some_and(|bar| bar.live) {
-					self.end_live_bar();
-				}
-				self.grid[row].bar = Some(RowBar { bar, live: true });
+			Some(Message::Prompt(bar)) => {
+				self.bars.next = Some(bar);
+				self.bars.next_state = None;
 			},
-			Some(Message::Update(bar)) => self.edit_live_bar(|slot| {
-				if let Some(live) = slot {
-					live.bar = bar;
+			Some(Message::State(state)) => {
+				self
+					.events
+					.push(Event::PromptState { state: state.clone(), new_prompt: true });
+				self.bars.next_state = Some(state);
+				self.bars.next = None;
+			},
+			Some(Message::StateUpdate(state)) => {
+				self
+					.events
+					.push(Event::PromptState { state: state.clone(), new_prompt: false });
+				if self.prompt_bar_up()
+					&& let Some(inputs) = self.bars.current.as_ref().and_then(|b| b.inputs())
+				{
+					let inputs = Inputs { state, ..Inputs::clone(inputs) };
+					self.replace_current(PromptBar::tern(Arc::new(inputs)));
 				}
-			}),
-			None => {},
+			},
+			Some(Message::Update(bar)) if self.prompt_bar_up() => {
+				self.bars.current = Some(Arc::clone(&bar));
+				self.edit_live_bar(|slot| {
+					if let Some(live) = slot {
+						live.bar = bar;
+					}
+				});
+			},
+			Some(Message::Update(_)) | None => {},
 		}
 	}
 
-	/// The live bar's prompt is over (a command starts, or another prompt
-	/// replaced it): an ephemeral bar goes, any other stays as a past bar.
-	pub(super) fn end_live_bar(&mut self) {
+	/// A prompt starts on the cursor's row (`OSC 133;A`, not a secondary
+	/// prompt): a waiting bar becomes the current one there and supersedes
+	/// the one before; without one, the current bar moves to this row (the
+	/// prompt is redrawn). A prompt start without a bar while the current
+	/// prompt's command runs is another program's (a nested shell, an ssh
+	/// session's) and leaves the bar where it is.
+	pub(super) fn prompt_bar_start(&mut self) {
+		self.bars.enter = false;
+		self.bars.typed = false;
+		if self.alt_screen() {
+			return;
+		}
+		let row = self.cursor.row;
+		let predicted = self.bars.predicted.take().is_some();
+		let next = self.bars.next.take().or_else(|| {
+			let state = self.bars.next_state.take()?;
+			Some(Arc::new(PromptBar::tern(Arc::new(Inputs {
+				config: self.bars.config.clone(),
+				state,
+				values: Arc::clone(&self.bars.values),
+				cwd: self.cwd_text(),
+			}))))
+		});
+		let on_row = self.grid[row].bar.as_ref().is_some_and(RowBar::live);
+		if let Some(next) = next {
+			if predicted {
+				// The prediction superseded the bar already: the provisional
+				// one takes the real one's content where it is, or goes.
+				if !on_row {
+					self.edit_live_bar(|slot| *slot = None);
+				}
+			} else {
+				self.supersede_live_bar();
+			}
+			self.bars.current = Some(Arc::clone(&next));
+			self.grid[row].bar = Some(RowBar { bar: next, state: BarState::Live });
+		} else if (self.bars.up || predicted)
+			&& let Some(current) = self.bars.current.clone()
+		{
+			if !on_row {
+				self.edit_live_bar(|slot| *slot = None);
+				self.grid[row].bar = Some(RowBar { bar: current, state: BarState::Live });
+			}
+		} else {
+			return;
+		}
+		self.bars.up = true;
+	}
+
+	/// The live bar's prompt is over and a new one superseded it: it turns
+	/// past, or collapsed when ephemeral.
+	fn supersede_live_bar(&mut self) {
 		self.edit_live_bar(|slot| {
 			if let Some(bar) = slot {
-				if bar.bar.ephemeral {
-					*slot = None;
+				bar.state = if bar.bar.ephemeral {
+					BarState::Collapsed
 				} else {
-					bar.live = false;
-				}
+					BarState::Past
+				};
 			}
 		});
+	}
+
+	/// Input the user sent the program: an Enter on the current prompt's
+	/// empty input (`\r`, `\n`, or the kitty keyboard protocol's Enter) is
+	/// certain to end in a new prompt identical to this one but for the
+	/// time, so the shell's line feed accepting it shows that prompt's bar
+	/// at once ([`Screen::prompt_bar_predicted`]) rather than when the shell
+	/// gets to report it. An Enter after anything else was typed at this
+	/// prompt predicts nothing, whatever its row shows (the echo may not have
+	/// arrived); a key release counts as nothing.
+	pub(crate) fn prompt_bar_keys(&mut self, bytes: &[u8]) {
+		const ENTERS: [&[u8]; 6] =
+			[b"\r", b"\n", b"\x1b[13u", b"\x1b[13;1u", b"\x1b[13;1:1u", b"\x1b[57414u"];
+		if bytes.starts_with(b"\x1b[") && bytes.ends_with(b":3u") {
+			return;
+		}
+		let enter = ENTERS.contains(&bytes);
+		self.bars.enter = enter && !self.bars.typed && self.prompt_input_empty();
+		self.bars.typed |= !enter;
+	}
+
+	/// Whether the current prompt is up with nothing typed: the cursor where
+	/// its input starts and nothing but blanks after it (an autosuggestion's
+	/// gray text counts as input).
+	fn prompt_input_empty(&self) -> bool {
+		if self.alt_screen() || self.command_running || !self.prompt_bar_up() {
+			return false;
+		}
+		let (Some(first), Some((below, col))) = (self.prompt_row(), self.prompt_input) else {
+			return false;
+		};
+		let row = first + below;
+		let blank = |c: &crate::cell::Cell| matches!(c.ch(), '\0' | ' ');
+		self.cursor.row == row
+			&& self.cursor.col == col
+			&& self.grid[row].cells().iter().skip(col).all(blank)
+			&& self
+				.grid
+				.iter()
+				.skip(row + 1)
+				.all(|line| line.cells().iter().all(blank))
+	}
+
+	/// A line feed moved the cursor to a new row: when it accepts an empty
+	/// Enter, the next prompt's bar goes there now (the current one's
+	/// content; its own arrives with the prompt), superseding the current
+	/// one as that prompt will.
+	pub(super) fn prompt_bar_newline(&mut self) {
+		if !std::mem::take(&mut self.bars.enter) || self.alt_screen() {
+			return;
+		}
+		let Some(current) = self.bars.current.clone() else {
+			return;
+		};
+		self.supersede_live_bar();
+		let row = self.cursor.row;
+		self.grid[row].bar = Some(RowBar { bar: Arc::clone(&current), state: BarState::Live });
+		self.bars.predicted = Some(Predicted { bar: current, up: self.bars.up });
+		self.bars.up = false;
+	}
+
+	/// Whether a predicted prompt's bar ([`Screen::prompt_bar_keys`]) waits
+	/// for its prompt to start.
+	#[must_use]
+	pub const fn prompt_bar_predicted(&self) -> bool {
+		self.bars.predicted.is_some()
+	}
+
+	/// The predicted prompt didn't come (the Enter did something else, or a
+	/// command started): its bar goes and the one it superseded is live
+	/// again.
+	pub fn cancel_prompt_bar_prediction(&mut self) {
+		let Some(Predicted { bar, up }) = self.bars.predicted.take() else {
+			return;
+		};
+		self.touch();
+		self.edit_live_bar(|slot| *slot = None);
+		self.edit_bar(
+			|row| !row.live() && Arc::ptr_eq(&row.bar, &bar),
+			|slot| {
+				if let Some(row) = slot {
+					row.state = BarState::Live;
+				}
+			},
+		);
+		self.bars.up = up;
+	}
+
+	/// How Tern draws this screen's bars.
+	#[must_use]
+	pub const fn prompt_config(&self) -> &PromptConfig {
+		&self.bars.config
+	}
+
+	/// Draws Tern's bars with `config` from now on: every bar Tern drew, on
+	/// screen and in the scrollback, is drawn again with it (each from its
+	/// own prompt's state and values).
+	pub fn set_prompt_config(&mut self, config: PromptConfig) {
+		if config == self.bars.config {
+			return;
+		}
+		self.touch();
+		self.bars.config = config;
+		let config = &self.bars.config;
+		let redraw = |slot: &mut Option<RowBar>| {
+			if let Some(row) = slot
+				&& let Some(inputs) = row.bar.inputs()
+			{
+				let inputs = Inputs { config: config.clone(), ..Inputs::clone(inputs) };
+				row.bar = Arc::new(PromptBar::tern(Arc::new(inputs)));
+				// An earlier prompt's bar collapses, or stays, as the
+				// configuration says now.
+				if !row.live() {
+					row.state = if config.collapse {
+						BarState::Collapsed
+					} else {
+						BarState::Past
+					};
+				}
+			}
+		};
+		for line in self
+			.grid
+			.iter_mut()
+			.chain(self.main_stash.iter_mut().flatten())
+		{
+			redraw(&mut line.bar);
+		}
+		let oldest = self.pushed - self.history.len() as u64;
+		for (abs, bar) in &mut self.bar_index {
+			let mut slot = Some(bar.clone());
+			redraw(&mut slot);
+			if let Some(redrawn) = slot {
+				if let Ok(index) = usize::try_from(*abs - oldest)
+					&& let Some(line) = self.history.get_mut(index)
+				{
+					line.bar = Some(redrawn.clone());
+				}
+				*bar = redrawn;
+			}
+		}
+		if let Some(inputs) = self.bars.current.as_ref().and_then(|b| b.inputs()) {
+			let inputs = Inputs { config: config.clone(), ..Inputs::clone(inputs) };
+			self.bars.current = Some(Arc::new(PromptBar::tern(Arc::new(inputs))));
+		}
+	}
+
+	/// The values Tern's segments computed for this pane: the next prompt's
+	/// bar shows them, and so does the current one while its prompt is up.
+	pub fn set_prompt_values(&mut self, values: Arc<Values>) {
+		if values == self.bars.values {
+			return;
+		}
+		self.touch();
+		self.bars.values = values;
+		self.redraw_current();
+	}
+
+	/// The screen's directory changed (OSC 7): the current bar's directory
+	/// follows while its prompt is up.
+	pub(super) fn prompt_bar_cwd(&mut self) {
+		self.redraw_current();
+	}
+
+	/// Draws the current bar again from the latest values and directory,
+	/// while its prompt is up and Tern draws it.
+	fn redraw_current(&mut self) {
+		if !self.prompt_bar_up() {
+			return;
+		}
+		let Some(inputs) = self.bars.current.as_ref().and_then(|b| b.inputs()) else {
+			return;
+		};
+		let inputs = Inputs {
+			values: Arc::clone(&self.bars.values),
+			cwd: self.cwd_text(),
+			..Inputs::clone(inputs)
+		};
+		self.replace_current(PromptBar::tern(Arc::new(inputs)));
+	}
+
+	/// The current bar is now `bar`, on its row too.
+	fn replace_current(&mut self, bar: PromptBar) {
+		let bar = Arc::new(bar);
+		self.bars.current = Some(Arc::clone(&bar));
+		self.edit_live_bar(|slot| {
+			if let Some(live) = slot {
+				live.bar = bar;
+			}
+		});
+	}
+
+	/// The screen's directory as Tern's bars take it; empty when unknown.
+	fn cwd_text(&self) -> String {
+		self
+			.cwd
+			.as_ref()
+			.map(|cwd| cwd.to_string_lossy().into_owned())
+			.unwrap_or_default()
+	}
+
+	/// The current prompt's command starts (`OSC 133;C`): its bar stays live,
+	/// but updates no longer reach it. A bar predicted for the next prompt
+	/// goes, and the command's prompt's bar is live again.
+	pub(super) fn prompt_bar_command(&mut self) {
+		// A command after all: the predicted prompt isn't coming, the bar
+		// stays over the command as without a prediction.
+		self.cancel_prompt_bar_prediction();
+		self.bars.up = false;
+		self.bars.enter = false;
 	}
 
 	/// Runs `edit` on the bar slot of the row carrying the live bar, in the
 	/// main buffer's grid or its scrollback; nothing without a live bar.
 	fn edit_live_bar(&mut self, edit: impl FnOnce(&mut Option<RowBar>)) {
-		let is_live = |line: &Line| line.bar.as_ref().is_some_and(|bar| bar.live);
+		self.edit_bar(RowBar::live, edit);
+	}
+
+	/// Runs `edit` on the bar slot of the newest row whose bar is `wanted`,
+	/// in the main buffer's grid or its scrollback; nothing without one.
+	fn edit_bar(
+		&mut self,
+		wanted: impl Fn(&RowBar) -> bool,
+		edit: impl FnOnce(&mut Option<RowBar>),
+	) {
+		let is = |line: &Line| line.bar.as_ref().is_some_and(&wanted);
 		let grid = self.main_stash.as_mut().unwrap_or(&mut self.grid);
-		if let Some(line) = grid.iter_mut().find(|line| is_live(line)) {
+		if let Some(line) = grid.iter_mut().rev().find(|line| is(line)) {
 			edit(&mut line.bar);
 			return;
 		}
-		let Some(at) = self.bar_index.iter().rposition(|(_, bar)| bar.live) else {
+		let Some(at) = self.bar_index.iter().rposition(|(_, bar)| wanted(bar)) else {
 			return;
 		};
 		let (abs, bar) = self.bar_index[at].clone();
@@ -180,28 +524,29 @@ impl Screen {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::Config;
+	use crate::{Config, prompt_bar::model::Layout};
 
 	/// OSC 133;C: the command starts.
 	const C: &str = "\x1b]133;C\x07";
 
-	/// A `b` message showing a native bar whose only segment reads `dir`.
-	fn bar(dir: &str) -> String {
-		format!("\x1b_npp;b;{}\x1b\\", payload(dir, false))
+	/// A `p` message: the next prompt's bar, a native one whose only segment
+	/// reads `dir`.
+	fn next(dir: &str) -> String {
+		format!("\x1b_npp;p;{}\x1b\\", payload(dir, false))
 	}
 
-	/// [`bar`] for an ephemeral bar.
-	fn ephemeral(dir: &str) -> String {
-		format!("\x1b_npp;b;{}\x1b\\", payload(dir, true))
+	/// [`next`] for an ephemeral bar.
+	fn next_ephemeral(dir: &str) -> String {
+		format!("\x1b_npp;p;{}\x1b\\", payload(dir, true))
 	}
 
-	/// A `u` message with [`bar`]'s payload.
+	/// A `u` message with [`next`]'s payload.
 	fn update(dir: &str) -> String {
 		format!("\x1b_npp;u;{}\x1b\\", payload(dir, false))
 	}
 
 	/// [`update`] for an ephemeral bar.
-	fn ephemeral_update(dir: &str) -> String {
+	fn update_ephemeral(dir: &str) -> String {
 		format!("\x1b_npp;u;{}\x1b\\", payload(dir, true))
 	}
 
@@ -210,41 +555,45 @@ mod tests {
 		format!(r#"{{"v":1,"ephemeral":{ephemeral},"left":[{{"k":"dir","t":[{{"t":"{dir}"}}]}}]}}"#)
 	}
 
-	/// The directory a bar shows and whether it is live.
-	fn seen(bar: &RowBar) -> (String, bool) {
+	/// A shell's prompt: the bar message `bar` (empty for a redraw), the
+	/// prompt's start mark, two blank columns, the input mark.
+	fn prompt(bar: &str) -> String {
+		format!("{bar}\x1b]133;A\x07  \x1b]133;B\x07")
+	}
+
+	/// The directory a bar shows and its state.
+	fn seen(bar: &RowBar) -> (String, BarState) {
 		let crate::prompt_bar::BarLook::Native { left, .. } = &bar.bar.look else {
 			panic!("a native bar");
 		};
-		(left[0].spans[0].text.clone(), bar.live)
+		(left[0].spans[0].text.clone(), bar.state)
 	}
 
 	/// What the bar above visible row `row` shows, if any.
-	fn shown(s: &Screen, row: u16) -> Option<(String, bool)> {
+	fn shown(s: &Screen, row: u16) -> Option<(String, BarState)> {
 		s.prompt_bar(row).as_ref().map(seen)
 	}
 
-	/// Every bar with its range row, directory and liveness.
-	fn all(s: &Screen) -> Vec<(i64, String, bool)> {
+	/// Every bar with its range row, directory and state.
+	fn all(s: &Screen) -> Vec<(i64, String, BarState)> {
 		s.prompt_bars()
 			.iter()
 			.map(|(row, bar)| {
-				let (dir, live) = seen(bar);
-				(*row, dir, live)
+				let (dir, state) = seen(bar);
+				(*row, dir, state)
 			})
 			.collect()
 	}
 
-	/// `(row, dir, live)` for [`all`].
-	fn at(row: i64, dir: &str, live: bool) -> (i64, String, bool) {
-		(row, dir.into(), live)
+	/// `(row, dir, state)` for [`all`].
+	fn at(row: i64, dir: &str, state: BarState) -> (i64, String, BarState) {
+		(row, dir.into(), state)
 	}
 
-	/// Visible row `row` as text.
-	fn text(s: &Screen, row: u16) -> String {
-		s.runs(row).into_iter().map(|run| run.text).collect()
-	}
+	use BarState::{Collapsed, Live, Past};
 
-	/// Range row `row` as text, without trailing blanks.
+	/// Range row `row` as text, without the prompt's blank columns and
+	/// trailing blanks.
 	fn line_text(s: &Screen, row: i64) -> String {
 		let line = s.line_at_range(row).expect("a row");
 		let text: String = line
@@ -253,7 +602,7 @@ mod tests {
 			.filter(|c| c.ch() != '\0')
 			.map(|c| c.ch())
 			.collect();
-		text.trim_end().to_owned()
+		text.trim().to_owned()
 	}
 
 	/// Whether no row of the main buffer, scrollback included, carries a
@@ -270,152 +619,146 @@ mod tests {
 		s
 	}
 
-	/// A zsh-like prompt: the mark, the bar message `bar`, then `❯ ` on the
-	/// same (input) line.
-	fn prompt(bar: &str) -> String {
-		format!("\x1b]133;A\x07{bar}❯ ")
-	}
-
 	#[test]
-	fn a_bar_goes_above_the_cursor_row_which_keeps_its_text() {
-		let s = screen(20, 4, &format!("out\r\n{}", prompt(&bar("~/a"))));
-		assert_eq!(all(&s), [at(1, "~/a", true)]);
-		assert_eq!(shown(&s, 1), Some(("~/a".into(), true)));
+	fn a_bar_waits_for_its_prompt_and_goes_above_the_prompt_row() {
+		let mut s = screen(20, 4, &format!("out\r\n{}", next("~/a")));
+		// Sent, not shown: the prompt hasn't started.
+		assert!(s.prompt_bars().is_empty());
+		s.feed(prompt("").as_bytes());
+		assert_eq!(all(&s), [at(1, "~/a", Live)]);
+		assert_eq!(shown(&s, 1), Some(("~/a".into(), Live)));
 		assert_eq!(shown(&s, 0), None);
-		assert_eq!(text(&s, 1), "❯ ");
-		assert!(s.scrollback_text().starts_with("out\n❯"));
-		let s = screen(20, 4, "\x1b_npp;b;nope\x1b\\\x1b_npp;x;{}\x1b\\");
+		assert!(s.prompt_bar_up());
+		// The old in-prompt verb and malformed bars draw nothing.
+		let s = screen(20, 4, &prompt(r#"\x1b_npp;b;{"v":1}\x1b\\\x1b_npp;p;nope\x1b\\"#));
 		assert!(s.prompt_bars().is_empty());
 	}
 
 	#[test]
-	fn a_redraw_replaces_the_live_bar_and_updates_reach_it_until_the_command_starts() {
-		let mut s = screen(20, 4, &prompt(&bar("~/a")));
-		s.feed(format!("\r\x1b[K{}", prompt(&bar("~/b"))).as_bytes());
-		assert_eq!(all(&s), [at(0, "~/b", true)]);
+	fn enter_keeps_the_bar_live_and_the_next_prompt_supersedes_it() {
+		let mut s = screen(20, 6, &prompt(&next("~/a")));
+		s.feed(format!("ls\r\n{C}out\r\n").as_bytes());
+		// The command runs under the full bar; updates no longer reach it.
+		assert!(!s.prompt_bar_up());
+		s.feed(update("~/x").as_bytes());
+		assert_eq!(all(&s), [at(0, "~/a", Live)]);
+		// The next prompt's bar arrives and attaches with its prompt: the old
+		// one turns past at the same time.
+		s.feed(next("~/b").as_bytes());
+		assert_eq!(all(&s), [at(0, "~/a", Live)]);
+		s.feed(prompt("").as_bytes());
+		assert_eq!(all(&s), [at(0, "~/a", Past), at(2, "~/b", Live)]);
+		// Updates reach the bar while its prompt is up.
 		s.feed(update("~/c").as_bytes());
-		assert_eq!(all(&s), [at(0, "~/c", true)]);
-		// Typing and redrawing the input line leave the bar alone.
-		s.feed("ls -l\r\x1b[K❯ ls".as_bytes());
-		assert_eq!(text(&s, 0), "❯ ls");
-		assert_eq!(all(&s), [at(0, "~/c", true)]);
-		// The command starts: the bar stays as a past one, updates stop.
-		s.feed(format!("\r\n{C}out\r\n{}", update("~/d")).as_bytes());
-		assert_eq!(all(&s), [at(0, "~/c", false)]);
-		assert_eq!(text(&s, 1), "out");
-		// Nothing to update without any bar.
-		let s = screen(20, 3, &update("~/a"));
+		assert_eq!(all(&s), [at(0, "~/a", Past), at(2, "~/c", Live)]);
+		// An ephemeral bar collapses when superseded.
+		s.feed(format!("\r\n{C}{}", prompt(&next_ephemeral("~/d"))).as_bytes());
+		s.feed(format!("\r\n{C}{}", prompt(&next("~/e"))).as_bytes());
+		assert_eq!(all(&s), [
+			at(0, "~/a", Past),
+			at(2, "~/c", Past),
+			at(3, "~/d", Collapsed),
+			at(4, "~/e", Live)
+		]);
+	}
+
+	#[test]
+	fn a_prompt_start_without_a_bar_redraws_the_current_one_even_after_a_clear() {
+		let mut s = screen(20, 4, &format!("out\r\n{}", prompt(&next("~/a"))));
+		// A redraw on the same row changes nothing.
+		s.feed(format!("\r\x1b[K{}", prompt("")).as_bytes());
+		assert_eq!(all(&s), [at(1, "~/a", Live)]);
+		// Ctrl+L: the clear blanks the row, the redraw puts the bar back.
+		s.feed(b"\x1b[H\x1b[2J");
 		assert!(s.prompt_bars().is_empty());
-	}
-
-	#[test]
-	fn an_ephemeral_bar_goes_when_the_command_starts_before_its_output() {
-		// The input line is on the last row: the output scrolls it into the
-		// scrollback within the same feed.
-		for (message, kept) in [(ephemeral("~/a"), vec![]), (bar("~/a"), vec![at(-2, "~/a", false)])]
-		{
-			let mut s = screen(20, 2, &format!("\r\n{}", prompt(&message)));
-			s.feed(format!("ls\r\n{C}one\r\ntwo\r\nthree").as_bytes());
-			assert_eq!(all(&s), kept);
-			assert_eq!(line_text(&s, -2), "❯ ls");
-			if kept.is_empty() {
-				assert!(no_rows_with_bars(&s));
-			}
-		}
-	}
-
-	#[test]
-	fn a_bar_on_another_row_ends_the_live_one() {
-		// Ctrl-C: zsh leaves the typed line as it is and prompts below.
-		let mut s = screen(20, 4, &prompt(&ephemeral("~/a")));
-		s.feed(format!("abc\r\n{}", prompt(&ephemeral("~/b"))).as_bytes());
-		assert_eq!(all(&s), [at(1, "~/b", true)]);
-		assert_eq!(text(&s, 0), "❯ abc");
-		let mut s = screen(20, 4, &prompt(&bar("~/a")));
-		s.feed(format!("abc\r\n{}", prompt(&bar("~/b"))).as_bytes());
-		assert_eq!(all(&s), [at(0, "~/a", false), at(1, "~/b", true)]);
-		// A reset takes every bar with the text.
-		s.feed(format!("\x1bc{}", update("~/c")).as_bytes());
-		assert!(s.prompt_bars().is_empty());
-	}
-
-	#[test]
-	fn erasing_keeps_a_bar_and_blanking_its_row_drops_it() {
-		let mut s = screen(20, 3, &prompt(&bar("~/a")));
-		s.feed(b"\r\x1b[K\x1b[2X\x1b[P\x1b[1K\x1b[J");
-		assert_eq!(all(&s), [at(0, "~/a", true)]);
-		s.feed(b"\x1b[2J");
+		s.feed(prompt("").as_bytes());
+		assert_eq!(all(&s), [at(0, "~/a", Live)]);
+		// A redraw elsewhere moves it.
+		s.feed(format!("\r\n\r\n{}", prompt("")).as_bytes());
+		assert_eq!(all(&s), [at(2, "~/a", Live)]);
+		// A secondary prompt leaves it where it is.
+		s.feed(b"\r\n\x1b]133;A;k=s\x07> ");
+		assert_eq!(all(&s), [at(2, "~/a", Live)]);
+		// A reset forgets it.
+		s.feed(format!("\x1bc{}{}", prompt(""), update("~/b")).as_bytes());
 		assert!(s.prompt_bars().is_empty());
 		assert!(no_rows_with_bars(&s));
 	}
 
 	#[test]
-	fn bars_scroll_into_the_scrollback_with_their_row() {
-		let mut s = screen(20, 3, &format!("{}ls\r\n{C}", prompt(&bar("~/a"))));
+	fn a_prompt_inside_a_running_command_leaves_the_bar_over_the_command() {
+		// `ssh host` to a shell with its own integration: its prompts start
+		// while the outer command runs and bring no bar of their own.
+		let mut s = screen(20, 6, &prompt(&next("~/a")));
+		s.feed(format!("ssh host\r\n{C}").as_bytes());
+		s.feed(format!("\r\n{}", prompt("")).as_bytes());
+		assert_eq!(all(&s), [at(0, "~/a", Live)]);
+		// The outer shell's next prompt still supersedes it.
+		s.feed(format!("\r\n{}", prompt(&next("~/b"))).as_bytes());
+		assert_eq!(all(&s), [at(0, "~/a", Past), at(3, "~/b", Live)]);
+	}
+
+	#[test]
+	fn bars_scroll_into_the_scrollback_with_their_row_and_stay_current() {
+		let mut s = screen(20, 3, &format!("{}ls\r\n{C}", prompt(&next("~/a"))));
 		for i in 0..5 {
 			s.feed(format!("line {i}\r\n").as_bytes());
 		}
 		assert_eq!(s.history_len(), 4);
-		assert_eq!(all(&s), [at(-4, "~/a", false)]);
+		assert_eq!(all(&s), [at(-4, "~/a", Live)]);
 		assert_eq!((0..3).map(|row| shown(&s, row)).collect::<Vec<_>>(), [None, None, None]);
 		s.scroll_display(4);
-		assert_eq!(shown(&s, 0), Some(("~/a".into(), false)));
-		assert_eq!(text(&s, 0), "❯ ls");
-		// Pulled back into the grid (`CSI + T`), it is found there.
-		s.feed(b"\x1b[3+T");
-		assert_eq!(all(&s), [at(-1, "~/a", false)]);
-		s.feed(b"\x1b[+T");
-		assert_eq!(all(&s), [at(0, "~/a", false)]);
-		assert_eq!(line_text(&s, 0), "❯ ls");
+		assert_eq!(shown(&s, 0), Some(("~/a".into(), Live)));
+		assert_eq!(line_text(&s, -4), "ls");
+		s.scroll_display(-4);
+		// Superseded from the scrollback.
+		s.feed(prompt(&next("~/b")).as_bytes());
+		assert_eq!(all(&s), [at(-4, "~/a", Past), at(2, "~/b", Live)]);
+		// Pulled back toward the grid (`CSI + T`), it keeps its state.
+		s.feed(b"\x1b[4+T");
+		let (row, dir, state) = all(&s)[0].clone();
+		assert!(row > -4, "{row}");
+		assert_eq!((dir.as_str(), state), ("~/a", Past));
 	}
 
 	#[test]
-	fn a_live_bar_in_the_scrollback_still_updates_and_ends() {
-		// A long command scrolls its prompt's input line away, past a packed
-		// page of the scrollback.
-		for ephemeral_bar in [false, true] {
-			let (message, update) = if ephemeral_bar {
-				(ephemeral("~/a"), ephemeral_update("~/b"))
-			} else {
-				(bar("~/a"), update("~/b"))
-			};
-			let mut s = screen(20, 2, &prompt(&message));
-			s.feed(b"for x in a b\r\n");
-			for _ in 0..300 {
-				s.feed(b"> x\r\n");
-			}
-			s.feed(update.as_bytes());
-			let row = -(s.history_len() as i64);
-			assert_eq!(all(&s), [at(row, "~/b", true)]);
-			// Snapshots keep which bar is live.
-			let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
-			copy
-				.restore_history(&s.save_history())
-				.expect("restores history");
-			assert_eq!(all(&copy), all(&s));
-			for s in [&mut s, &mut copy] {
-				s.feed(format!("> done\r\n{C}").as_bytes());
-				if ephemeral_bar {
-					assert!(s.prompt_bars().is_empty());
-					assert!(no_rows_with_bars(s));
-				} else {
-					assert_eq!(all(s), [at(row - 1, "~/b", false)]);
-					let line = s.line_at_range(row - 1).expect("the input line");
-					assert_eq!(line.bar.as_ref().map(|bar| bar.live), Some(false));
-				}
-				assert_eq!(line_text(s, row - 1), "❯ for x in a b");
-			}
+	fn a_live_bar_in_the_scrollback_still_updates_and_collapses() {
+		// A long continuation scrolls the prompt's row away, past a packed page
+		// of the scrollback, while the prompt is still up.
+		let mut s = screen(20, 2, &prompt(&next_ephemeral("~/a")));
+		s.feed(b"for x in a b\r\n");
+		for _ in 0..300 {
+			s.feed(b"> x\r\n");
+		}
+		s.feed(update_ephemeral("~/b").as_bytes());
+		let row = -(s.history_len() as i64);
+		assert_eq!(all(&s), [at(row, "~/b", Live)]);
+		// Snapshots keep which bar is current and whether its prompt is up.
+		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&s.save_history())
+			.expect("restores history");
+		assert_eq!(all(&copy), all(&s));
+		assert!(copy.prompt_bar_up());
+		for s in [&mut s, &mut copy] {
+			s.feed(format!("> done\r\n{C}{}", prompt(&next("~/c"))).as_bytes());
+			let bars = all(s);
+			assert_eq!(bars[0], at(row - 1, "~/b", Collapsed));
+			assert_eq!(bars[1].2, Live);
+			let line = s.line_at_range(row - 1).expect("the prompt's row");
+			assert_eq!(line.bar.as_ref().map(|bar| bar.state), Some(Collapsed));
+			assert_eq!(line_text(s, row - 1), "for x in a b");
 		}
 	}
 
 	#[test]
 	fn the_alternate_screen_shows_no_bars_and_takes_none() {
-		let mut s = screen(20, 3, &prompt(&bar("~/a")));
-		s.feed(format!("\x1b[?1049h{}", bar("~/vim")).as_bytes());
+		let mut s = screen(20, 3, &prompt(&next("~/a")));
+		s.feed(format!("\x1b[?1049h{}", prompt(&next("~/vim"))).as_bytes());
 		assert!(s.prompt_bars().is_empty());
 		assert_eq!(shown(&s, 0), None);
 		s.feed(b"\x1b[?1049l");
-		assert_eq!(all(&s), [at(0, "~/a", true)]);
+		assert_eq!(all(&s), [at(0, "~/a", Live)]);
 	}
 
 	#[test]
@@ -423,27 +766,26 @@ mod tests {
 		let mut s = screen(
 			20,
 			4,
-			&format!("{}ls -la src\r\n{C}out\r\n{}vim", prompt(&bar("~/a")), prompt(&bar("~/b"))),
+			&format!("{}ls -la src\r\n{C}out\r\n{}vim", prompt(&next("~/a")), prompt(&next("~/b"))),
 		);
 		for (cols, rows) in [(8, 4), (30, 4), (8, 3), (20, 4)] {
 			s.resize(cols, rows);
 			let bars = all(&s);
-			let seen: Vec<(&str, bool)> = bars
+			let seen: Vec<(&str, BarState)> = bars
 				.iter()
-				.map(|(_, dir, live)| (dir.as_str(), *live))
+				.map(|(_, dir, state)| (dir.as_str(), *state))
 				.collect();
-			assert_eq!(seen, [("~/a", false), ("~/b", true)], "at {cols}x{rows}");
-			// The current prompt stays put: its bar is above the cursor's
-			// input line, which keeps its text.
+			assert_eq!(seen, [("~/a", Past), ("~/b", Live)], "at {cols}x{rows}");
+			// The current prompt stays put: its bar is above the cursor's row,
+			// which keeps its text.
 			assert_eq!(bars[1].0, s.cursor.row as i64, "at {cols}x{rows}");
-			assert_eq!(line_text(&s, bars[1].0), "❯ vim", "at {cols}x{rows}");
+			assert_eq!(line_text(&s, bars[1].0), "vim", "at {cols}x{rows}");
 			// The earlier one rewraps: its bar stays on the first row.
 			let first = line_text(&s, bars[0].0);
 			if cols == 8 {
-				assert_eq!(first, "❯ ls -la", "at {cols}x{rows}");
-				assert_eq!(line_text(&s, bars[0].0 + 1), " src", "at {cols}x{rows}");
+				assert_eq!(first, "ls -la", "at {cols}x{rows}");
 			} else {
-				assert_eq!(first, "❯ ls -la src", "at {cols}x{rows}");
+				assert_eq!(first, "ls -la src", "at {cols}x{rows}");
 			}
 		}
 	}
@@ -456,8 +798,8 @@ mod tests {
 			&format!(
 				"{}\r\n{}ls\r\n{C}out\r\n{}vim",
 				"x".repeat(25),
-				prompt(&bar("~/a")),
-				prompt(&bar("~/b"))
+				prompt(&next("~/a")),
+				prompt(&next("~/b"))
 			),
 		);
 		// The `ls` prompt's row continues the long line: rewrapped five wide
@@ -469,11 +811,11 @@ mod tests {
 			.wrapped = true;
 		s.resize(5, 3);
 		let bars = all(&s);
-		let seen: Vec<(&str, bool)> = bars
+		let seen: Vec<(&str, BarState)> = bars
 			.iter()
-			.map(|(_, dir, live)| (dir.as_str(), *live))
+			.map(|(_, dir, state)| (dir.as_str(), *state))
 			.collect();
-		assert_eq!(seen, [("~/a", false), ("~/b", true)]);
+		assert_eq!(seen, [("~/a", Past), ("~/b", Live)]);
 		let first = bars[0].0;
 		assert_eq!(first, -(s.history_len() as i64), "the oldest line");
 		assert_eq!(line_text(&s, first), "xxxxx");
@@ -485,25 +827,405 @@ mod tests {
 
 	#[test]
 	fn bars_round_trip_snapshots_and_the_packed_scrollback() {
-		let mut s = screen(20, 3, &format!("{}ls\r\n{C}", prompt(&bar("~/a"))));
-		// Past a page of scrollback, so the earlier bar's row is packed.
+		let mut s = screen(20, 3, &format!("{}ls\r\n{C}", prompt(&next_ephemeral("~/a"))));
+		s.feed(prompt(&next("~/b")).as_bytes());
+		s.feed(format!("ls\r\n{C}").as_bytes());
+		// Past a page of scrollback, so the earlier bars' rows are packed.
 		for i in 0..400 {
 			s.feed(format!("line {i}\r\n").as_bytes());
 		}
-		s.feed(prompt(&ephemeral("~/b")).as_bytes());
+		s.feed(prompt(&next("~/c")).as_bytes());
+		// The next bar waits, unattached, in the snapshot too.
+		s.feed(format!("ls\r\n{C}out\r\n{}", next("~/d")).as_bytes());
 		let expected = all(&s);
-		assert_eq!(expected.len(), 2);
+		let states: Vec<BarState> = expected.iter().map(|b| b.2).collect();
+		assert_eq!(states, [Collapsed, Past, Live]);
 		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
 		copy
 			.restore_history(&s.save_history())
 			.expect("restores history");
 		assert_eq!(all(&copy), expected);
-		// The restored live bar is still the one updates reach, and it goes
-		// when its command starts.
-		copy.feed(ephemeral_update("~/c").as_bytes());
-		assert_eq!(all(&copy), [expected[0].clone(), at(expected[1].0, "~/c", true)]);
-		// (Its line feed scrolls the screen by a row.)
-		copy.feed(format!("ls\r\n{C}").as_bytes());
-		assert_eq!(all(&copy), [at(expected[0].0 - 1, "~/a", false)]);
+		assert!(!copy.prompt_bar_up());
+		// The restored waiting bar attaches with its prompt and supersedes the
+		// restored current one; the clear in between doesn't lose it.
+		copy.feed(b"\x1b[H\x1b[2J");
+		copy.feed(prompt("").as_bytes());
+		assert_eq!(all(&copy).last(), Some(&at(0, "~/d", Live)));
+	}
+	#[test]
+	fn a_collapsed_styled_bar_keeps_its_transient_prompt_through_snapshots() {
+		let transient = r#"{"v":1,"ephemeral":true,"styled":{"left":["~/a"],"input":"╰─\u001b[32m❯\u001b[0m ","transient":"\u001b[32m❯\u001b[0m "}}"#;
+		let mut s = screen(20, 3, &prompt(&format!("\x1b_npp;p;{transient}\x1b\\")));
+		s.feed(format!("ls\r\n{C}").as_bytes());
+		// Past a page of scrollback, so the collapsed row is packed.
+		s.feed(prompt(&next("~/b")).as_bytes());
+		for i in 0..400 {
+			s.feed(format!("line {i}\r\n").as_bytes());
+		}
+		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&s.save_history())
+			.expect("restores history");
+		for s in [&s, &copy] {
+			let (_, bar) = s
+				.prompt_bars()
+				.into_iter()
+				.next()
+				.expect("the collapsed bar");
+			assert_eq!(bar.state, Collapsed);
+			assert_eq!(bar.bar.prefix.plain(), "╰─❯ ");
+			let shown = bar.bar.transient.as_ref().expect("its transient prompt");
+			assert_eq!(shown.plain(), "❯ ");
+			assert_eq!(shown.0[0].fg, crate::cell::Color::Indexed(2));
+		}
+	}
+
+	/// An `s` message: the next prompt's shell state, with `status` and
+	/// HOME `/home/u`.
+	fn state(status: i32) -> String {
+		format!("\x1b_npp;s;{{\"status\":{status},\"env\":{{\"HOME\":\"/home/u\"}}}}\x1b\\")
+	}
+
+	/// OSC 7: the shell is in `dir`.
+	fn cwd(dir: &str) -> String {
+		format!("\x1b]7;file://h{dir}\x07")
+	}
+
+	/// The plain text of a styled bar's left side.
+	fn left(bar: &RowBar) -> String {
+		match &bar.bar.look {
+			crate::prompt_bar::BarLook::Styled(b) => b.left.iter().map(|t| t.plain()).collect(),
+			other => panic!("not styled: {other:?}"),
+		}
+	}
+
+	/// `values` computed in `dir`, with git on branch `branch`.
+	fn values(dir: &str, branch: &str) -> Arc<Values> {
+		let mut values = Values { cwd: dir.into(), ..Values::default() };
+		values.core.dir = crate::prompt_bar::model::Dir {
+			root: "~".into(),
+			parts: dir
+				.trim_start_matches("/home/u/")
+				.split('/')
+				.map(String::from)
+				.collect(),
+			..Default::default()
+		};
+		values.core.vcs =
+			Some(crate::prompt_bar::model::Vcs { branch: branch.into(), ..Default::default() });
+		Arc::new(values)
+	}
+
+	/// A screen in lean style.
+	fn lean(cols: u16, rows: u16) -> Screen {
+		let mut s = Screen::new(cols, rows);
+		s.set_prompt_config(PromptConfig {
+			style: crate::PromptStyle::Lean,
+			collapse: false,
+			..PromptConfig::default()
+		});
+		s
+	}
+
+	#[test]
+	fn a_shell_state_draws_the_bar_and_values_and_state_changes_reach_it_while_up() {
+		let mut s = lean(60, 6);
+		s.feed(format!("{}{}", cwd("/home/u/a"), prompt(&state(0))).as_bytes());
+		let events = s.take_events();
+		assert!(events.contains(&Event::PromptState {
+			state:      ShellState {
+				env: [("HOME".to_owned(), "/home/u".to_owned())].into(),
+				..ShellState::default()
+			},
+			new_prompt: true,
+		}));
+		let live = |s: &Screen| s.prompt_bars().last().expect("a bar").1.clone();
+		// No values yet: the directory from OSC 7 under HOME.
+		assert!(left(&live(&s)).contains("~/a"), "{}", left(&live(&s)));
+		// The values arrive: git shows up on the live bar.
+		s.set_prompt_values(values("/home/u/a", "main"));
+		assert!(left(&live(&s)).contains("main"));
+		// The vi mode changes while up (`m`): the prefix follows; the state is
+		// the bar's.
+		s.feed(b"\x1b_npp;m;{\"vi\":\"normal\"}\x1b\\");
+		assert_eq!(live(&s).bar.prefix.plain(), "\u{276e} ");
+		assert_eq!(live(&s).bar.shell_state().map(|st| st.vi.as_str()), Some("normal"));
+		assert!(
+			s.take_events()
+				.iter()
+				.any(|e| matches!(e, Event::PromptState { new_prompt: false, .. }))
+		);
+		// The command runs: the bar stays as it was, values and states wait for
+		// the next prompt.
+		s.feed(format!("x\r\n{C}").as_bytes());
+		s.set_prompt_values(values("/home/u/a", "next"));
+		s.feed(b"\x1b_npp;m;{\"vi\":\"insert\"}\x1b\\");
+		assert!(left(&live(&s)).contains("main"));
+		assert_eq!(live(&s).bar.prefix.plain(), "\u{276e} ");
+		s.feed(format!("\r\n{}", prompt(&state(1))).as_bytes());
+		let bars = s.prompt_bars();
+		assert_eq!(bars.len(), 2);
+		assert_eq!(bars[0].1.state, Past);
+		assert!(left(&bars[0].1).contains("main"), "the past bar keeps its values");
+		assert!(left(&bars[1].1).contains("next"));
+		assert_eq!(bars[1].1.bar.shell_state().map(|st| st.status), Some(1));
+	}
+
+	#[test]
+	fn values_for_another_directory_are_not_drawn_after_cd() {
+		let mut s = lean(60, 6);
+		s.set_prompt_values(values("/home/u/a", "main"));
+		s.feed(format!("{}{}", cwd("/home/u/a"), prompt(&state(0))).as_bytes());
+		let live = |s: &Screen| left(&s.prompt_bars().last().expect("a bar").1);
+		assert!(live(&s).contains("main"));
+		s.feed(format!("cd b\r\n{C}\r\n{}{}", cwd("/home/u/b"), prompt(&state(0))).as_bytes());
+		assert!(live(&s).contains("~/b") && !live(&s).contains("main"), "{}", live(&s));
+		s.set_prompt_values(values("/home/u/b", "dev"));
+		assert!(live(&s).contains("dev"), "{}", live(&s));
+		// The directory changes while up (`cd` in a widget): it follows.
+		s.feed(cwd("/home/u/c").as_bytes());
+		assert!(live(&s).contains("~/c") && !live(&s).contains("dev"), "{}", live(&s));
+	}
+
+	#[test]
+	fn a_new_config_draws_every_bar_again_in_the_scrollback_too() {
+		let mut s = lean(40, 3);
+		s.set_prompt_values(values("/home/u/a", "main"));
+		s.feed(format!("{}{}ls\r\n{C}", cwd("/home/u/a"), prompt(&state(0))).as_bytes());
+		// Past a page of scrollback, so the first bar's row is packed.
+		for i in 0..400 {
+			s.feed(format!("line {i}\r\n").as_bytes());
+		}
+		s.feed(prompt(&state(0)).as_bytes());
+		// An explicit bar is the shell's: it stays as it is.
+		s.feed(format!("ls\r\n{C}{}", prompt(&next("~/explicit"))).as_bytes());
+		s.feed(format!("ls\r\n{C}{}", prompt(&state(0))).as_bytes());
+		let looks = |s: &Screen| -> Vec<&'static str> {
+			s.prompt_bars()
+				.iter()
+				.map(|(_, bar)| match &bar.bar.look {
+					crate::prompt_bar::BarLook::Styled(_) => "styled",
+					crate::prompt_bar::BarLook::Shaped(_) => "shaped",
+					crate::prompt_bar::BarLook::Native { .. } => "native",
+				})
+				.collect()
+		};
+		assert_eq!(looks(&s), ["styled", "styled", "native", "styled"]);
+		let before = s.version();
+		s.set_prompt_config(PromptConfig {
+			style: crate::PromptStyle::Classic,
+			..PromptConfig::default()
+		});
+		assert_ne!(s.version(), before, "the view draws again");
+		assert_eq!(looks(&s), ["shaped", "shaped", "native", "shaped"]);
+		// A layout applies to every bar, the past ones too.
+		let layout = Layout { left: vec!["vcs".into()], right: vec![] };
+		s.set_prompt_config(PromptConfig {
+			style: crate::PromptStyle::Lean,
+			layout: Some(layout),
+			..PromptConfig::default()
+		});
+		let first = s.prompt_bars().remove(0).1;
+		assert_eq!(left(&first).trim(), "\u{f1d3} \u{f126} main", "{:?}", left(&first));
+		// Snapshots keep the configuration, the values, the waiting state and
+		// what each bar was drawn from.
+		s.feed(format!("ls\r\n{C}{}", state(7)).as_bytes());
+		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&s.save_history())
+			.expect("restores history");
+		assert_eq!(copy.prompt_config(), s.prompt_config());
+		assert_eq!(copy.prompt_bars(), s.prompt_bars());
+		copy.feed(b"\r\n\x1b]133;A\x07  \x1b]133;B\x07");
+		let live = copy.prompt_bars().last().expect("a bar").1.clone();
+		assert_eq!(live.bar.shell_state().map(|st| st.status), Some(7));
+		assert!(left(&live).contains("main"), "{:?}", left(&live));
+	}
+
+	/// The user presses Enter.
+	fn enter(s: &mut Screen) {
+		s.prompt_bar_keys(b"\r");
+	}
+
+	#[test]
+	fn an_empty_enter_shows_the_next_prompts_bar_with_the_shells_newline() {
+		let mut s = screen(20, 6, &prompt(&next_ephemeral("~/a")));
+		enter(&mut s);
+		// The accept newline: the transient bar collapses and the next
+		// prompt's bar is there in the same step.
+		s.feed(b"\r\n");
+		assert_eq!(all(&s), [at(0, "~/a", Collapsed), at(1, "~/a", Live)]);
+		assert!(s.prompt_bar_predicted());
+		assert!(!s.prompt_bar_up(), "the prompt isn't up between the two");
+		// The real prompt on that row only brings its content.
+		s.feed(prompt(&next_ephemeral("~/b")).as_bytes());
+		assert_eq!(all(&s), [at(0, "~/a", Collapsed), at(1, "~/b", Live)]);
+		assert!(!s.prompt_bar_predicted() && s.prompt_bar_up());
+		// On another row (the shell printed something first), the provisional
+		// bar goes without a trace.
+		enter(&mut s);
+		s.feed(format!("\r\nnote\r\n{}", prompt(&next("~/c"))).as_bytes());
+		assert_eq!(all(&s), [at(0, "~/a", Collapsed), at(1, "~/b", Collapsed), at(3, "~/c", Live)]);
+		// A key release after the Enter (kitty's protocol) changes nothing;
+		// the scroll at the bottom row predicts too.
+		let mut s = screen(20, 2, &format!("\r\n{}", prompt(&next("~/a"))));
+		s.prompt_bar_keys(b"\x1b[13u");
+		s.prompt_bar_keys(b"\x1b[13;1:3u");
+		s.feed(b"\r\n");
+		assert_eq!(all(&s), [at(0, "~/a", Past), at(1, "~/a", Live)]);
+		assert_eq!(s.history_len(), 1, "the screen scrolled");
+	}
+
+	#[test]
+	fn typed_or_suggested_input_and_other_keys_predict_nothing() {
+		for (typed, keys) in [
+			("ls", &b"\r"[..]),
+			// An autosuggestion: gray text after the cursor.
+			("\x1b[90mls -la\x1b[0m\x1b[6D", b"\r"),
+			("", b"a"),
+		] {
+			let mut s = screen(20, 6, &format!("{}{typed}", prompt(&next("~/a"))));
+			s.prompt_bar_keys(keys);
+			s.feed(b"\r\n");
+			assert_eq!(all(&s), [at(0, "~/a", Live)], "{typed:?}");
+			assert!(!s.prompt_bar_predicted());
+		}
+		// An Enter, then more input before the newline: no prediction.
+		let mut s = screen(20, 6, &prompt(&next("~/a")));
+		enter(&mut s);
+		s.prompt_bar_keys(b"x");
+		s.feed(b"\r\n");
+		assert!(!s.prompt_bar_predicted());
+		// A command keeps the bar over its output, as before.
+		let mut s = screen(20, 6, &format!("{}ls", prompt(&next("~/a"))));
+		s.prompt_bar_keys(b"\r");
+		s.feed(format!("\r\n{C}out\r\n").as_bytes());
+		assert_eq!(all(&s), [at(0, "~/a", Live)]);
+	}
+
+	#[test]
+	fn a_predicted_prompt_that_doesnt_come_puts_the_bar_back() {
+		let mut s = screen(20, 6, &prompt(&next_ephemeral("~/a")));
+		enter(&mut s);
+		s.feed(b"\r\n");
+		s.cancel_prompt_bar_prediction();
+		assert_eq!(all(&s), [at(0, "~/a", Live)]);
+		assert!(s.prompt_bar_up() && !s.prompt_bar_predicted());
+		assert!(no_extra_bars(&s));
+	}
+
+	/// Whether only the rows [`all`] lists carry bars.
+	fn no_extra_bars(s: &Screen) -> bool {
+		let rows = (-(s.history_len() as i64)..i64::from(s.rows()))
+			.filter(|&row| s.line_at_range(row).is_some_and(|line| line.bar.is_some()))
+			.count();
+		rows == all(s).len()
+	}
+
+	/// A program served nowhere: the test hands the terminal its output.
+	struct Silent;
+
+	impl crate::Link for Silent {
+		fn write(&mut self, _bytes: &[u8]) {}
+
+		fn resize(&mut self, _cols: u16, _rows: u16, _width: u16, _height: u16) {}
+
+		fn paste(&mut self, _text: &str) {}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			None
+		}
+
+		fn clear(&mut self) {}
+	}
+
+	#[test]
+	fn a_terminals_enter_predicts_and_its_clock_gives_up_on_a_prompt_that_doesnt_come() {
+		let inbox = crate::Inbox::new();
+		let mut term = crate::Terminal::remote(Screen::new(20, 6), Box::new(Silent), &inbox);
+		inbox.push(prompt(&next("~/a")).as_bytes());
+		term.pump();
+		term.write(b"\r");
+		inbox.push(b"\r\n");
+		term.pump();
+		assert_eq!(all(term.screen()), [at(0, "~/a", Past), at(1, "~/a", Live)]);
+		let due = term.sync_deadline().expect("the prediction has a deadline");
+		assert!(due > std::time::Instant::now());
+		std::thread::sleep(due - std::time::Instant::now() + std::time::Duration::from_millis(20));
+		assert!(term.pump(), "the restored bar is new to draw");
+		assert_eq!(all(term.screen()), [at(0, "~/a", Live)]);
+		assert_eq!(term.sync_deadline(), None);
+	}
+
+	/// A screen in classic style with the default configuration (earlier
+	/// prompts collapse).
+	fn classic(cols: u16, rows: u16) -> Screen {
+		let mut s = Screen::new(cols, rows);
+		s.set_prompt_config(PromptConfig {
+			style: crate::PromptStyle::Classic,
+			..PromptConfig::default()
+		});
+		s
+	}
+
+	/// The states of the screen's bars, oldest first.
+	fn states(s: &Screen) -> Vec<BarState> {
+		s.prompt_bars().iter().map(|(_, bar)| bar.state).collect()
+	}
+
+	#[test]
+	fn tern_bars_collapse_to_the_transient_prompt_by_default_and_the_setting_converts_them() {
+		let mut s = classic(40, 4);
+		s.feed(format!("{}{}ls\r\n{C}", cwd("/home/u/a"), prompt(&state(1))).as_bytes());
+		// Past a page of scrollback, so the first bar's row is packed.
+		for i in 0..400 {
+			s.feed(format!("line {i}\r\n").as_bytes());
+		}
+		s.feed(prompt(&state(0)).as_bytes());
+		assert_eq!(states(&s), [Collapsed, Live]);
+		let first = s.prompt_bars().remove(0).1;
+		let transient = first.bar.transient.as_ref().expect("a transient prompt");
+		assert_eq!(transient.plain(), "\u{276f} ");
+		assert_eq!(transient.0[0].fg, crate::cell::Color::Indexed(196), "its prompt failed");
+		// Snapshots keep it collapsed, with its transient prompt.
+		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&s.save_history())
+			.expect("restores history");
+		assert_eq!(copy.prompt_bars(), s.prompt_bars());
+		// Keeping past bars turns the collapsed ones past, and back.
+		let keep = PromptConfig { collapse: false, ..s.prompt_config().clone() };
+		s.set_prompt_config(keep.clone());
+		assert_eq!(states(&s), [Past, Live]);
+		s.feed(format!("ls\r\n{C}{}", prompt(&state(0))).as_bytes());
+		assert_eq!(states(&s), [Past, Past, Live]);
+		s.set_prompt_config(PromptConfig { collapse: true, ..keep });
+		assert_eq!(states(&s), [Collapsed, Collapsed, Live]);
+		// The empty Enter's prediction collapses the bar at once.
+		enter(&mut s);
+		s.feed(b"\r\n");
+		assert_eq!(states(&s), [Collapsed, Collapsed, Collapsed, Live]);
+	}
+
+	#[test]
+	fn typed_input_whose_echo_lags_predicts_nothing_and_a_command_undoes_a_prediction() {
+		// `ls` and Enter before the shell echoed `ls`: the row is still blank.
+		let mut s = screen(20, 6, &prompt(&next_ephemeral("~/a")));
+		s.prompt_bar_keys(b"ls");
+		enter(&mut s);
+		s.feed(format!("ls\r\n{C}out\r\n").as_bytes());
+		assert_eq!(all(&s), [at(0, "~/a", Live)]);
+		assert!(!s.prompt_bar_predicted());
+		// The next prompt forgets what was typed: an empty Enter predicts.
+		s.feed(prompt(&next_ephemeral("~/b")).as_bytes());
+		enter(&mut s);
+		s.feed(b"\r\n");
+		assert!(s.prompt_bar_predicted());
+		// A command starts after all (an alias of nothing, a key binding): the
+		// bar it ran from is live again before any output.
+		s.feed(C.as_bytes());
+		assert!(!s.prompt_bar_predicted());
+		assert_eq!(all(&s), [at(0, "~/a", Collapsed), at(2, "~/b", Live)]);
+		assert!(no_extra_bars(&s));
 	}
 }

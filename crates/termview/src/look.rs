@@ -29,7 +29,7 @@ pub enum Tone {
 impl Tone {
 	/// The tone of `color` on the foreground (`fg`) or background side;
 	/// `palette` resolves 256-color entries.
-	const fn of(color: Color, fg: bool, palette: &Palette) -> Self {
+	pub const fn of(color: Color, fg: bool, palette: &Palette) -> Self {
 		match color {
 			Color::Default if fg => Self::Fg,
 			Color::Default => Self::Bg,

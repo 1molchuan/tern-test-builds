@@ -3,10 +3,10 @@
 //! ([`super::snapshot`]).
 //!
 //! A line is a flag byte (soft wrap, prompt mark, surface anchor, prompt
-//! bar, live bar), the anchored surface's handle and the prompt bar's JSON
-//! when there are any, its cell count and then segments of cells sharing a
-//! pen, hyperlink and mark. A plain segment (narrow characters without
-//! combining marks or text sizing) stores its characters as one UTF-8
+//! bar, live bar, collapsed bar), the anchored surface's handle and the prompt
+//! bar's JSON when there are any, its cell count and then segments of cells
+//! sharing a pen, hyperlink and mark. A plain segment (narrow characters
+//! without combining marks or text sizing) stores its characters as one UTF-8
 //! string, so ordinary text costs about a byte a cell against a [`Cell`]'s
 //! 24 in memory; other cells are stored one by one. Integers are LEB128
 //! varints.
@@ -24,7 +24,7 @@ use crate::{
 		Attrs, Cell, Color, Line, Multicell, Pen, Prompt, Style, Underline, Width, ascii_segment,
 		push_utf8, segment_len, utf8_len,
 	},
-	prompt_bar::{PromptBar, RowBar},
+	prompt_bar::{BarState, PromptBar, RowBar},
 	surface::SurfaceId,
 };
 
@@ -54,6 +54,8 @@ const LINE_SURFACE: u8 = 1 << 3;
 const LINE_BAR: u8 = 1 << 4;
 /// Line flag: that prompt bar is the live one.
 const LINE_LIVE: u8 = 1 << 5;
+/// Line flag: that prompt bar is collapsed (neither flag: past).
+const LINE_COLLAPSED: u8 = 1 << 6;
 
 /// Lines being packed ([`encode_lines`]).
 #[derive(Default)]
@@ -130,10 +132,11 @@ impl Writer {
 		} else {
 			0
 		};
-		let bar = match &line.bar {
+		let bar = match line.bar.as_ref().map(|bar| bar.state) {
 			None => 0,
-			Some(bar) if bar.live => LINE_BAR | LINE_LIVE,
-			Some(_) => LINE_BAR,
+			Some(BarState::Live) => LINE_BAR | LINE_LIVE,
+			Some(BarState::Past) => LINE_BAR,
+			Some(BarState::Collapsed) => LINE_BAR | LINE_COLLAPSED,
 		};
 		self.u8(u8::from(line.wrapped) | (prompt << 1) | anchor | bar);
 		if let Some(surface) = line.surface {
@@ -329,8 +332,14 @@ impl<'a> Reader<'a> {
 			None
 		} else {
 			Some(RowBar {
-				bar:  Arc::new(PromptBar::from_json(self.str()?).ok_or(Corrupt)?),
-				live: flags & LINE_LIVE != 0,
+				bar:   Arc::new(PromptBar::restore(self.str()?).ok_or(Corrupt)?),
+				state: if flags & LINE_LIVE != 0 {
+					BarState::Live
+				} else if flags & LINE_COLLAPSED != 0 {
+					BarState::Collapsed
+				} else {
+					BarState::Past
+				},
 			})
 		};
 		let count = self.size()?;

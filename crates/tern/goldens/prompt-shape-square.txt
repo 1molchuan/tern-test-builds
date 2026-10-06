@@ -1,0 +1,10 @@
+# Prompt shape square: shaped bars drawn as vector shapes, flat ends, thin vertical lines between blocks of one color; no powerline glyphs. Classic, then rainbow, then agnoster: each shot's live bar is the last fed, the earlier ones past (faded).
+ready
+palette "Prompt shape: Square"
+key Enter
+feed "goldens/fixtures/prompt-shaped-classic.txt"
+shot prompt-shape-square-classic
+feed "goldens/fixtures/prompt-shaped-rainbow.txt"
+shot prompt-shape-square-rainbow
+feed "goldens/fixtures/prompt-shaped-agnoster.txt"
+shot prompt-shape-square-agnoster

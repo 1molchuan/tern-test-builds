@@ -1,0 +1,48 @@
+{
+	"facts": {
+		"os": "ubuntu",
+		"dir": {
+			"root": "/",
+			"parts": [],
+			"anchors": [],
+			"writable": false
+		},
+		"status": 0,
+		"duration": 0.4,
+		"context": {
+			"user": "can",
+			"host": "studio",
+			"root": false,
+			"ssh": false,
+			"sudo": false
+		},
+		"time": "10:42:31"
+	},
+	"bar": {
+		"v": 1,
+		"ephemeral": false,
+		"left": [
+			{
+				"k": "dir",
+				"t": [
+					{
+						"t": "/",
+						"s": "path"
+					}
+				]
+			}
+		],
+		"right": [
+			{
+				"k": "time",
+				"tone": "muted",
+				"t": [
+					{
+						"t": "10:42:31"
+					}
+				]
+			}
+		]
+	},
+	"input": "\u001b[32m❯\u001b[39m "
+}

@@ -1,4 +1,4 @@
-# Prompt style lean: powerlevel10k's lean; the bar and input line from the zsh integration's sample mode (just tern-prompt-previews), after a failed npm test.
+# Prompt style lean: powerlevel10k's lean; the bar and prompt Tern draws for the style's sample facts (PromptStyle::sample), after a failed npm test.
 ready
 feed "goldens/fixtures/prompt-style-lean.txt"
 shot prompt-style-lean

@@ -20,12 +20,15 @@
 # host (see ../ssh/ssh.sh), unless the startup files defined one.
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title, no-cursor and no-ssh.
+# no-title, no-cursor and no-ssh. native-prompt=<style> (a preset, with the
+# width of its prompt in TERN_PROMPT_COLUMNS and the variables to report in
+# TERN_PROMPT_ENV) has the terminal draw the prompt: see native-prompt.bash,
+# next to this file.
 
 [[ $- == *i* ]] || return
 [[ -n ${KITTY_SHELL_INTEGRATION-} ]] || return
 if [[ -n ${_ksi_loaded-} ]]; then
-	builtin unset KITTY_SHELL_INTEGRATION
+	builtin unset KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV
 	return
 fi
 _ksi_loaded=1
@@ -34,7 +37,12 @@ _ksi_value=$KITTY_SHELL_INTEGRATION
 _ksi_inject=${KITTY_BASH_INJECT-}
 _ksi_rcfile=${KITTY_BASH_RCFILE-}
 _ksi_posix_env=${KITTY_BASH_POSIX_ENV-}
+# The native prompt's width and the variables it reports are the shell's
+# alone: no command it runs, the startup files' included, sees them.
+_ksi_npp_columns=${TERN_PROMPT_COLUMNS-}
+_ksi_npp_env=${TERN_PROMPT_ENV-}
 builtin unset KITTY_SHELL_INTEGRATION KITTY_BASH_INJECT KITTY_BASH_RCFILE
+builtin unset TERN_PROMPT_COLUMNS TERN_PROMPT_ENV
 builtin unset KITTY_BASH_POSIX_ENV ENV
 
 _ksi_sourceable() { [[ -f $1 && -r $1 ]]; }
@@ -85,6 +93,14 @@ fi
 _ksi_aliases=-u
 \builtin shopt -q expand_aliases && _ksi_aliases=-s
 \builtin shopt -u expand_aliases
+# The startup files may `set -u`, which this code is not written for: it is
+# off while the rest of this file is read (and back on at the end), and while
+# the trap and the prompt commands run (`_ksi_nounset_off`).
+_ksi_nounset=0
+if [[ $- == *u* ]]; then
+	_ksi_nounset=1
+	builtin set +u
+fi
 builtin unset -f _ksi_sourceable
 builtin unset _ksi_file _ksi_rcfile _ksi_posix_env
 
@@ -93,6 +109,7 @@ _ksi_cwd=1
 _ksi_title=1
 _ksi_cursor=1
 _ksi_ssh=1
+_ksi_native_prompt=
 for _ksi_flag in $_ksi_value; do
 	case $_ksi_flag in
 		no-prompt-mark) _ksi_marks=0 ;;
@@ -100,14 +117,23 @@ for _ksi_flag in $_ksi_value; do
 		no-title) _ksi_title=0 ;;
 		no-cursor) _ksi_cursor=0 ;;
 		no-ssh) _ksi_ssh=0 ;;
+		native-prompt=*) _ksi_native_prompt=${_ksi_flag#*=} ;;
 	esac
 done
 builtin unset _ksi_value _ksi_flag _ksi_inject
 
-# 1 until the first prompt has been printed, so that the trap which fires before
-# the prompt command has something to close.
+# What the trap knows of the command line: 1 while one runs and until the
+# prompt command after it, 0 at the prompt, 2 in a prompt command that no
+# command line preceded (an empty line, Ctrl+C, a syntax error). 1 until the
+# first prompt has been printed, so that the trap which fires before the
+# prompt command has something to close.
 _ksi_state=1
 _ksi_seen_prompt=0
+# The statuses of the last pipeline, space-separated, as the trap found them
+# when the prompt command started.
+_ksi_pipestatus=
+# 1 once native-prompt.bash is in charge of the prompt.
+_ksi_npp=0
 _ksi_bar=$'\e[5 q'
 _ksi_block=$'\e[2 q'
 _ksi_prev_debug=''
@@ -235,13 +261,21 @@ _ksi_unhint() {
 	_ksi_hinted=()
 }
 
+# Runs `$@` with `set -u` off, and turns it back on.
+_ksi_nounset_off() {
+	builtin set +u
+	"$@"
+	builtin set -u
+}
+
 # Runs before each prompt: close the command that just finished, then say where
 # we are and put the bar cursor back. The status is the one the prompt command
-# saved first thing, since the guard in front of this function would otherwise
-# overwrite it with its own.
+# saved first thing, before anything could overwrite it.
 _ksi_prompt_command() {
+	[[ $- != *u* ]] || { _ksi_nounset_off _ksi_prompt_command; return 0; }
+	(( ! _ksi_npp )) || _npp_begin
 	_ksi_unhint
-	if (( _ksi_state )) && (( _ksi_seen_prompt )) && (( _ksi_marks )); then
+	if [[ $_ksi_state == 1 ]] && (( _ksi_seen_prompt )) && (( _ksi_marks )); then
 		_ksi_osc "133;D;$_ksi_status"
 	fi
 	_ksi_seen_prompt=1
@@ -350,14 +384,43 @@ _ksi_command_start() {
 		builtin printf "$fmt" "${args[@]}"
 }
 
+# Whether command `$1` is one of the prompt command's own, which are not the
+# user's even when they run once the next command is armed for: frameworks
+# add theirs after ours (bash-preexec's `__bp_interactive_mode`).
+_ksi_in_prompt_command() {
+	builtin local IFS=$'\n' rest command
+	rest="${PROMPT_COMMAND[*]}"
+	rest=${rest//;/$IFS}$IFS
+	while [[ -n $rest ]]; do
+		command=${rest%%"$IFS"*}
+		rest=${rest#*"$IFS"}
+		command=${command#"${command%%[![:space:]]*}"}
+		command=${command%"${command##*[![:space:]]}"}
+		[[ $command != "$1" ]] || return 0
+	done
+	return 1
+}
+
 # Runs before each command of the command line, which is the only hook bash has
 # that runs before its output does. bash has no hook for a change of directory
 # either, so every command compares the directory with the one last reported:
 # in `cd dir && program` the program's turn reports `dir` before it starts,
 # where the prompt would only once it is done.
 _ksi_preexec() {
+	# The trap saved the pipeline's statuses first, since bash 3.2 forgets them
+	# when the trap returns.
+	builtin local pipestatus="${_ksi_trap_pipestatus-}"
+	[[ $- != *u* ]] || { _ksi_nounset_off _ksi_preexec; return 0; }
+	# The trap fires for the prompt command too, and with nothing before it
+	# when the line ran no command: then there is no command to report.
+	if [[ ${BASH_COMMAND-} == _ksi_status=* ]]; then
+		_ksi_pipestatus=$pipestatus
+		[[ $_ksi_state != 0 ]] || _ksi_state=2
+		return 0
+	fi
 	[[ $PWD == "$_ksi_pwd" ]] || _ksi_report_cwd
 	[[ $_ksi_state == 0 ]] || return 0
+	! _ksi_in_prompt_command "${BASH_COMMAND-}" || return 0
 	_ksi_state=1
 	if [[ -n $_ksi_prev_debug ]]; then
 		builtin eval "$_ksi_prev_debug"
@@ -369,6 +432,7 @@ _ksi_preexec() {
 	_ksi_hint "${_ksi_expanded:-$line}"
 	_ksi_set_title "${BASH_COMMAND-}"
 	(( _ksi_cursor )) && _ksi_emit "$_ksi_block"
+	(( ! _ksi_npp )) || _npp_preexec "$line" "$_ksi_expanded"
 	return 0
 }
 
@@ -393,25 +457,54 @@ if [[ -n $_ksi_existing ]]; then
 	builtin eval "_ksi_prev_debug=$_ksi_existing"
 fi
 builtin unset _ksi_existing
-builtin trap '\_ksi_preexec' DEBUG
+builtin trap '_ksi_trap_pipestatus="${PIPESTATUS[*]}" \_ksi_preexec' DEBUG
 
 # Run before the user's own prompt commands, so that the status reported is the
 # status of the command that ran rather than of their prompting. `_ksi_status`
-# has to be saved by the very first command of the prompt command, before the
-# guard or any user code has a chance to replace `$?`.
+# has to be saved by the very first command of the prompt command, before any
+# other code has a chance to replace `$?`.
 _ksi_status=$?
 # bash reads it again at every prompt, with the user's aliases on: the quoted
-# words are never aliases.
-_ksi_pc='_ksi_status=$?; \builtin declare -F _ksi_prompt_command > /dev/null 2> /dev/null && \_ksi_prompt_command'
-# The next command starts only once every prompt command has run, since the
-# trap fires for those too.
-_ksi_armed='_ksi_state=0'
+# words are never aliases. The prompt commands are short and have few blanks:
+# bash-preexec rewrites them with extglob patterns whose time grows steeply
+# with both (seconds, in bash 3.2, for a guard of `declare -F` and two
+# redirections). An error, should the integration's functions be gone, is not
+# the user's to see.
+_ksi_pc='_ksi_status=$?;\_ksi_prompt_command 2>/dev/null'
+_ksi_armed='\_ksi_arm 2>/dev/null'
+
+# The last prompt command: a preset's native prompt sets PS1, after whatever
+# the user's prompt commands set, and then the next command is armed for,
+# only once every prompt command has run since the trap fires for those too.
+_ksi_arm() {
+	[[ $- != *u* ]] || { _ksi_nounset_off _ksi_arm; return 0; }
+	(( ! _ksi_npp )) || _npp_precmd
+	_ksi_state=0
+}
+
+# A preset's native prompt, which needs the marks (the terminal attaches the
+# bar at OSC 133;A) and the width of the prompt the terminal draws; the
+# variables it reports are optional.
+if [[ -n $_ksi_native_prompt && $_ksi_native_prompt != imported ]] &&
+	[[ $_ksi_npp_columns == [0-9]* && $_ksi_npp_columns != *[!0-9]* ]] &&
+	(( _ksi_marks )) && [[ -r ${BASH_SOURCE[0]%/*}/native-prompt.bash ]]; then
+	builtin source "${BASH_SOURCE[0]%/*}/native-prompt.bash"
+fi
+builtin unset _ksi_native_prompt _ksi_npp_columns _ksi_npp_env
+# The parts go on lines of their own: the user's prompt command may end in `;`
+# or a comment, which `; ` would turn into a syntax error or comment out.
 if [[ -z ${PROMPT_COMMAND[*]} ]]; then
-	PROMPT_COMMAND="$_ksi_pc; $_ksi_armed"
+	PROMPT_COMMAND=$_ksi_pc$'\n'$_ksi_armed
 elif [[ $(builtin declare -p PROMPT_COMMAND 2> /dev/null) == 'declare -a '* ]]; then
-	PROMPT_COMMAND=("$_ksi_pc" "${PROMPT_COMMAND[@]}" "$_ksi_armed")
+	if (( BASH_VERSINFO[0] > 5 || ( BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1 ) )); then
+		PROMPT_COMMAND=("$_ksi_pc" "${PROMPT_COMMAND[@]}" "$_ksi_armed")
+	else
+		# Before 5.1 bash runs only the first element (oh-my-posh sets an
+		# array whatever the version).
+		PROMPT_COMMAND[0]=$_ksi_pc$'\n'${PROMPT_COMMAND[0]-}$'\n'$_ksi_armed
+	fi
 else
-	PROMPT_COMMAND="$_ksi_pc; $PROMPT_COMMAND; $_ksi_armed"
+	PROMPT_COMMAND=$_ksi_pc$'\n'$PROMPT_COMMAND$'\n'$_ksi_armed
 fi
 builtin unset _ksi_pc _ksi_armed
 
@@ -431,6 +524,8 @@ builtin unset _ksi_ssh
 # Tab opens Tern's native completion list: see tern-complete.bash, next to this file.
 [[ ${TERN_COMPLETE-} != 1 || ! -r ${BASH_SOURCE[0]%/*}/tern-complete.bash ]] ||
 	builtin source "${BASH_SOURCE[0]%/*}/tern-complete.bash"
+(( ! _ksi_nounset )) || builtin set -u
+builtin unset _ksi_nounset
 builtin shopt "$_ksi_aliases" expand_aliases
 # Read with the user's aliases on again.
 \builtin unset _ksi_aliases

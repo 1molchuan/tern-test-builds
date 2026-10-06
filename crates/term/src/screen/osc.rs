@@ -186,6 +186,7 @@ impl Screen {
 		self
 			.events
 			.push(Event::CwdChanged { path: self.cwd.clone(), host: self.cwd_host.clone() });
+		self.prompt_bar_cwd();
 	}
 
 	/// OSC 8: `params;url`, where `params` is a colon separated list that may
@@ -387,6 +388,8 @@ impl Screen {
 					// The shell prints a prompt, so a surface's program is
 					// gone; giving its anchor back can move the cursor too.
 					self.discard_surfaces();
+					// The prompt's bar goes above its first row.
+					self.prompt_bar_start();
 				}
 				self.grid[self.cursor.row].prompt = kind;
 			},
@@ -408,8 +411,8 @@ impl Screen {
 			},
 			b'C' => {
 				self.prompt_input = None;
-				// The prompt is over before the command's output arrives.
-				self.end_live_bar();
+				// The bar stays live over the command; updates stop.
+				self.prompt_bar_command();
 				self.grid[self.cursor.row].prompt = Prompt::Output;
 				let (cmdline, expanded) = params
 					.filter(|params| params.starts_with(b"cmdline"))

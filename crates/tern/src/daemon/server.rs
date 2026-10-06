@@ -60,8 +60,8 @@ use kanal::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
-	CellSize, Inbox, MouseEvent, PromptStyle, ShellIntegration, SpawnOptions, SurfaceEnv, Terminal,
-	Theme,
+	CellSize, Inbox, MouseEvent, PromptConfig, PromptStyle, ShellIntegration, ShellState,
+	SpawnOptions, SurfaceEnv, Terminal, Theme,
 };
 
 use super::{
@@ -103,6 +103,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 #[cfg(unix)]
 mod handoff;
 mod plugins;
+mod prompt;
 mod put;
 
 use plugins::Hook;
@@ -116,12 +117,12 @@ const CLAIM_CHECK: Duration = Duration::from_secs(1);
 /// panes with a tmux client in front ask its server where its pane works
 /// ([`Daemon::follow_dirs`]).
 const FOLLOW_EVERY: Duration = Duration::from_secs(2);
-/// The id block each window gets (see [`Reply::Welcome`]).
 /// How often, while a window is attached, the panes are checked for a
 /// program waiting for a password ([`Daemon::check_passwords`]): nothing
 /// signals a terminal turning its echo off.
 #[cfg(unix)]
 const PASSWORD_EVERY: Duration = Duration::from_millis(200);
+/// The id block each window gets (see [`Reply::Welcome`]).
 const ID_BLOCK: u64 = 1 << 32;
 /// Most Files tree sessions one client may keep open.
 const MAX_TREES: usize = 8;
@@ -202,6 +203,9 @@ enum Note {
 	Pane(u64),
 	/// The plugins have outputs waiting, or their directory changed.
 	Plugins,
+	/// The prompt engine has fresh values for panes' bars
+	/// ([`Daemon::prompt_values`]).
+	Prompt,
 	/// The server of the tmux client in front of a pane said where the tmux
 	/// pane it shows works (`None`: it did not answer).
 	Tmux {
@@ -325,13 +329,13 @@ struct Pane {
 	moved_to:  Option<PathBuf>,
 	/// The tmux client in front of its shell ([`Daemon::follow_tmux`]).
 	tmux:      FollowedTmux,
+	/// Whether its windows were last told its program waits for a password
+	/// ([`Reply::PasswordInput`]); `None` until they were told at all.
+	password:  Option<bool>,
 }
 
 /// What the daemon knows of a tmux client in front of a pane's shell,
 /// which keeps the directories its own shells report (OSC 7) to itself.
-	/// Whether its windows were last told its program waits for a password
-	/// ([`Reply::PasswordInput`]); `None` until they were told at all.
-	password:  Option<bool>,
 #[derive(Debug, Default)]
 struct FollowedTmux {
 	/// Where the tmux pane it shows works, as its server last said; `None`
@@ -356,15 +360,15 @@ impl Pane {
 			.unwrap_or(self.cwd.as_path())
 	}
 
-	/// Whether it follows where its program works ([`Pane::moved_to`]): it
-	/// runs a command (`-c`: an agent), which still runs, and no shell
-	/// reported a directory (OSC 7), which would say better.
-	fn follows_dir(&self) -> bool {
 	/// Whether its program, still running, waits for a password.
 	fn password_input(&self) -> bool {
 		self.open && self.exited.is_none() && self.term.password_input()
 	}
 
+	/// Whether it follows where its program works ([`Pane::moved_to`]): it
+	/// runs a command (`-c`: an agent), which still runs, and no shell
+	/// reported a directory (OSC 7), which would say better.
+	fn follows_dir(&self) -> bool {
 		self.plugin.is_none()
 			&& self.exited.is_none()
 			&& self.args.iter().any(|a| a == "-c")
@@ -573,6 +577,12 @@ struct Daemon {
 	/// The writer thread's queue for [`Request::Put`] chunks (`None` until
 	/// the first).
 	puts:       Option<Sender<PutJob>>,
+	/// How Tern-rendered prompts look: the user's settings until a window
+	/// says ([`Request::PromptConfig`]); panes with a computed prompt take
+	/// it ([`prompt::adopt`](crate::session::prompt::adopt)).
+	prompt:     PromptConfig,
+	/// The prompt engine and the panes it computes bars for.
+	prompts:    crate::session::prompt::Prompts,
 }
 
 /// Why the loop ended.
@@ -677,6 +687,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	let settings = Settings::load();
 	daemon.surfaces = surfaces_of(&settings);
 	daemon.scrollback = settings.scrollback_lines;
+	daemon.prompt = settings.prompt_config();
 	daemon.load_plugins(&settings);
 	accept(listener, notes)?;
 	match handoff {
@@ -865,6 +876,8 @@ impl Daemon {
 			#[cfg(not(target_os = "ios"))]
 			plugins: None,
 			puts: None,
+			prompt: PromptConfig::default(),
+			prompts: crate::session::prompt::Prompts::default(),
 		}
 	}
 
@@ -977,6 +990,7 @@ impl Daemon {
 		tracing::info!(window = %window, panes = ended.len(), "window closed for good");
 		for pane in ended {
 			self.panes.remove(&pane);
+			self.prompts.close(pane);
 			self.emit(&Event::PaneClosed { pane, by: from });
 		}
 		self.layouts.remove(&window);
@@ -1019,20 +1033,6 @@ impl Daemon {
 		}
 	}
 
-	/// The loop: waits for the notes, applies requests, parses and tees
-	/// output, notices exits, saves the state, until it idles out, polling
-	/// fails, a stop signal arrives or `claim` is lost.
-	fn run(&mut self, wakeup: Wakeup, claim: &Claim) -> End {
-		stencil_platform::thread::user_initiated();
-		let mut idle_since = Some(Instant::now());
-		let mut checked = Instant::now();
-		let mut followed = Instant::now();
-		loop {
-			// Closed pseudoterminals whose program has not been reaped yet
-			// are checked again shortly, as is a structure waiting to be
-			// saved.
-			let reaping = self.panes.values().any(|p| !p.open && p.exited.is_none());
-			// Idle waits wake it when they may hold.
 	/// Tells pane `id`'s windows whether its program waits for a password
 	/// ([`Reply::PasswordInput`]) when that changed since they were last
 	/// told, so they protect the keystrokes typed into it.
@@ -1071,16 +1071,41 @@ impl Daemon {
 			.any(|c| c.ready && c.kind != ClientKind::Cli)
 	}
 
+	/// The loop: waits for the notes, applies requests, parses and tees
+	/// output, notices exits, saves the state, until it idles out, polling
+	/// fails, a stop signal arrives or `claim` is lost.
+	fn run(&mut self, wakeup: Wakeup, claim: &Claim) -> End {
+		stencil_platform::thread::user_initiated();
+		let mut idle_since = Some(Instant::now());
+		let mut checked = Instant::now();
+		let mut followed = Instant::now();
+		#[cfg(unix)]
+		let mut asked = Instant::now();
+		loop {
+			// Closed pseudoterminals whose program has not been reaped yet
+			// are checked again shortly, as is a structure waiting to be
+			// saved.
+			let reaping = self.panes.values().any(|p| !p.open && p.exited.is_none());
+			// Idle waits wake it when they may hold.
 			let timeout = if reaping || self.relaid {
 				50
 			} else {
 				self.idle_wait().map_or(1000, |ms| ms.min(1000))
 			};
+			// A held synchronized update or a predicted prompt times out
+			// on the screen itself, without output to wake the loop.
+			let timeout = self.sync_wait().map_or(timeout, |ms| timeout.min(ms));
+			// A daemon nobody watches does not poll the panes' terminals.
+			#[cfg(unix)]
+			let timeout = if self.watched() {
+				let left = PASSWORD_EVERY.saturating_sub(asked.elapsed()).as_millis();
+				timeout.min(i32::try_from(left).unwrap_or(i32::MAX))
+			} else {
+				timeout
+			};
 			if !self.wait(&wakeup, timeout) {
 				return End::Failed;
 			}
-		#[cfg(unix)]
-		let mut asked = Instant::now();
 			#[cfg(unix)]
 			if let Some(signal) = stop::caught() {
 				return End::Stopped(Some(signal));
@@ -1092,14 +1117,6 @@ impl Daemon {
 				// Back only when it failed.
 				let error = self.hand_over(&exe);
 				tracing::warn!(error = %error, "cannot hand the daemon over");
-			// A daemon nobody watches does not poll the panes' terminals.
-			#[cfg(unix)]
-			let timeout = if self.watched() {
-				let left = PASSWORD_EVERY.saturating_sub(asked.elapsed()).as_millis();
-				timeout.min(i32::try_from(left).unwrap_or(i32::MAX))
-			} else {
-				timeout
-			};
 				self.send(from, &Reply::Error { id, error });
 			}
 			if checked.elapsed() >= CLAIM_CHECK {
@@ -1108,10 +1125,16 @@ impl Daemon {
 				}
 				checked = Instant::now();
 			}
+			self.pump_due();
 			self.reap();
 			if followed.elapsed() >= FOLLOW_EVERY {
 				self.follow_dirs();
 				followed = Instant::now();
+			}
+			#[cfg(unix)]
+			if asked.elapsed() >= PASSWORD_EVERY && self.watched() {
+				self.check_passwords();
+				asked = Instant::now();
 			}
 			self.answer_waits();
 			self.autosave();
@@ -1127,11 +1150,38 @@ impl Daemon {
 				(true, Some(since)) if since.elapsed() >= IDLE_EXIT => return End::Idle,
 				(true, Some(_)) => {},
 			}
-			#[cfg(unix)]
-			if asked.elapsed() >= PASSWORD_EVERY && self.watched() {
-				self.check_passwords();
-				asked = Instant::now();
-			}
+		}
+	}
+
+	/// Milliseconds until the first pane's screen times out a held
+	/// synchronized update or a predicted prompt
+	/// ([`Terminal::sync_deadline`]); `None` when none holds one.
+	fn sync_wait(&self) -> Option<i32> {
+		let first = self
+			.panes
+			.values()
+			.filter_map(|p| p.term.sync_deadline())
+			.min()?;
+		let left = first.saturating_duration_since(Instant::now()).as_millis();
+		Some(i32::try_from(left).unwrap_or(i32::MAX))
+	}
+
+	/// Pumps the panes whose screens are past their
+	/// [`Terminal::sync_deadline`], so a timed-out prediction or update is
+	/// undone on the authoritative screen (and in the snapshots new windows
+	/// get) though the program wrote nothing; windows' mirrors time out on
+	/// their own.
+	fn pump_due(&mut self) {
+		let now = Instant::now();
+		let due: Vec<u64> = self
+			.panes
+			.iter()
+			.filter(|(_, p)| p.term.sync_deadline().is_some_and(|at| at <= now))
+			.map(|(&id, _)| id)
+			.collect();
+		for id in due {
+			self.dirty = true;
+			self.output(id);
 		}
 	}
 
@@ -1442,7 +1492,13 @@ impl Daemon {
 		}
 		self.dirty = true;
 		pane.wrote_at = Instant::now();
-		let (events, hooks) = answer(id, pane);
+		let (events, hooks, observed) = answer(id, pane);
+		if let Some((state, new_prompt)) = observed {
+			self.prompt_observe(id, state, new_prompt);
+		}
+		let Some(pane) = self.panes.get_mut(&id) else {
+			return;
+		};
 		if pane.resume.is_some()
 			&& state::at_prompt(pane.term.screen())
 			&& let Some(line) = pane.resume.take()
@@ -1468,6 +1524,8 @@ impl Daemon {
 		if relist {
 			self.sync_panes();
 		}
+		// A prompt printed right after the echo went off.
+		self.check_password(id);
 	}
 
 	/// Follows tmux clients in front of the panes' shells
@@ -1488,8 +1546,6 @@ impl Daemon {
 	}
 
 	/// Follows a tmux client in front of pane `id`'s shell into the
-		// A prompt printed right after the echo went off.
-		self.check_password(id);
 	/// directory of the tmux pane it shows, asking its server on a thread of
 	/// its own ([`Note::Tmux`], [`Daemon::tmux_answered`]); once it left,
 	/// tells the shell's own directory again. True while one is in front.
@@ -1615,6 +1671,7 @@ impl Daemon {
 		}
 		self.dirty = true;
 		for (pane, status) in exits {
+			self.prompts.close(pane);
 			self.tell_pane(pane, &Reply::Exited { pane, status });
 			self.emit(&Event::PaneExited { pane, status });
 			self.hook(pane, Hook::Exited(status));
@@ -1696,6 +1753,7 @@ impl Daemon {
 			Note::Pane(id) => self.pane_wrote(id),
 			Note::Plugins => self.plugins_ready(),
 			Note::Tmux { pane, dir } => self.tmux_answered(pane, dir),
+			Note::Prompt => self.prompt_values(),
 		}
 	}
 
@@ -1759,6 +1817,7 @@ impl Daemon {
 			},
 			Request::Kill { pane } => {
 				if self.panes.remove(&pane).is_some() {
+					self.prompts.close(pane);
 					self.dirty = true;
 					self.emit(&Event::PaneClosed { pane, by: from });
 					self.sync_panes();
@@ -1958,6 +2017,7 @@ impl Daemon {
 			},
 			Request::Fs { id, request } => self.fs_request(from, id, request),
 			Request::Git { id, json } => self.git_request(from, id, &json),
+			Request::PromptConfig(config) => self.set_prompt_config(config),
 			Request::Screen { id, request } => self.screen_request(from, id, request),
 			Request::File(request) => self.file(from, request),
 			// Scripts drive browsers; windows and remote clients do not.
@@ -2372,12 +2432,21 @@ impl Daemon {
 					bytes: Bytes::from(screen.save_history()),
 				});
 			}
+			// After every history: the handshake reads only the snapshots.
+			for &(pane, p) in &shown {
+				frames.push(Reply::PasswordInput { pane, on: p.password_input() });
+			}
 		}
 		for frame in frames.iter().filter_map(|frame| client.frame(frame)) {
 			let _ = client.tx.send(frame);
 		}
+		let shown: Vec<u64> = shown.into_iter().map(|(pane, _)| pane).collect();
 		let joined = client.info(id);
 		self.emit(&Event::ClientConnected(joined));
+		// The key's other windows learn what this one just did.
+		for pane in shown {
+			self.check_password(pane);
+		}
 	}
 
 	/// Starts client `from`'s new pane in its window key; that key's other
@@ -2396,21 +2465,12 @@ impl Daemon {
 				};
 				let blank = Reply::Snapshot {
 					pane:      spawn.pane,
-			// After every history: the handshake reads only the snapshots.
-			for &(pane, p) in &shown {
-				frames.push(Reply::PasswordInput { pane, on: p.password_input() });
-			}
 					cols:      screen.cols(),
 					rows:      screen.rows(),
 					exited:    None,
 					keep_open: spawn.keep_open,
-		let shown: Vec<u64> = shown.into_iter().map(|(pane, _)| pane).collect();
 					screen:    Bytes::from(screen.save()),
 				};
-		// The key's other windows learn what this one just did.
-		for pane in shown {
-			self.check_password(pane);
-		}
 				let window = self.window_of(from);
 				self.broadcast(&blank, Some(from), &window);
 				self.emit(&Event::PaneSpawned { pane: spawn.pane, by: from });
@@ -2459,6 +2519,10 @@ impl Daemon {
 			(String::from(super::open::WINDOW_SOCKET_ENV), String::new()),
 		];
 		env.extend(crate::settings::pane_vars(self.surfaces.lenses, self.surfaces.complete));
+		// A preset's shell reports the variables the engine's segments read.
+		if spawn.prompt.is_some_and(crate::session::prompt::computed) {
+			env.push(crate::session::prompt::prompt_env());
+		}
 		self.filter_spawn(&mut program, &mut args, &mut cwd, &mut env);
 		let argv: Vec<&str> = args.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
@@ -2510,7 +2574,9 @@ impl Daemon {
 			running: None,
 			moved_to: None,
 			tmux: FollowedTmux::default(),
+			password: None,
 		});
+		self.prompt_open(spawn.pane);
 		self.sync_panes();
 		Ok(())
 	}
@@ -2538,7 +2604,6 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Inspect { .. } => "inspect",
 		Request::Process { .. } => "process",
 		Request::Put { .. } => "put",
-			password: None,
 		Request::Capture { .. } => "capture",
 		Request::Key { .. } => "key",
 		Request::Mouse { .. } => "mouse",
@@ -2547,6 +2612,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Wait { .. } => "wait",
 		Request::Fs { .. } => "fs",
 		Request::Git { .. } => "git",
+		Request::PromptConfig(_) => "prompt_config",
 		Request::Screen { .. } => "screen",
 		Request::File(_) => "file",
 		Request::Browser { .. } => "browser",
@@ -2709,13 +2775,16 @@ fn login_shell(args: &[String]) -> (String, Vec<String>) {
 /// (clipboard reads, permissions and file transfers are refused, as windows
 /// do), follows the omp it runs ([`Pane::omp`]) and the command its shell
 /// runs ([`Pane::running`]), and returns what subscribers hear of the rest
-/// (title, directory, bell) and what the plugins' hooks hear (commands,
-/// title, directory).
-fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>) {
+/// (title, directory, bell), what the plugins' hooks hear (commands,
+/// title, directory) and what the prompt engine observes: when the
+/// directory changed or the shell reported its state, the last state
+/// reported and whether a new prompt came ([`Observed`]).
+fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 	use stencil_term::Event as Term;
 	let term = &mut pane.term;
 	let mut heard = Vec::new();
 	let mut hooks = Vec::new();
+	let mut observed: Observed = None;
 	for event in term.events() {
 		match event {
 			Term::UserVar { name, value } if name == state::OMP_SESSION_VAR => {
@@ -2760,13 +2829,23 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>) {
 					hooks.push(Hook::Cwd(cwd.clone()));
 				}
 				heard.push(Event::CwdChanged { pane: id, cwd, followed: false });
+				observed.get_or_insert((None, false));
+			},
+			Term::PromptState { state, new_prompt } => {
+				let seen = observed.get_or_insert((None, false));
+				*seen = (Some(state), seen.1 || new_prompt);
 			},
 			Term::Bell => heard.push(Event::Bell { pane: id }),
 			_ => {},
 		}
 	}
-	(heard, hooks)
+	(heard, hooks, observed)
 }
+
+/// What the prompt engine observes of a pane's output ([`answer`]): when
+/// its directory changed or its shell reported its state, the last state
+/// reported (if any) and whether a new prompt came.
+type Observed = Option<(Option<ShellState>, bool)>;
 
 /// Why a request about a pane that does not exist fails.
 const NO_PANE: &str = "no such pane in this session daemon";
@@ -3447,5 +3526,161 @@ mod tests {
 			matches!(welcome, Reply::Welcome { panes: 0, .. }),
 			"the early spawn started nothing: {welcome:?}"
 		);
+	}
+
+	/// Runs `daemon`'s loop for up to 20 seconds until `done` holds for
+	/// what windows `rxs` heard (each window's replies so far).
+	#[cfg(unix)]
+	fn run_until(
+		daemon: &mut Daemon,
+		wakeup: &Wakeup,
+		rxs: &[&Receiver<Arc<[u8]>>],
+		mut done: impl FnMut(&Daemon, &[Vec<Reply>]) -> bool,
+	) -> Vec<Vec<Reply>> {
+		let mut seen = vec![Vec::new(); rxs.len()];
+		let deadline = Instant::now() + Duration::from_secs(20);
+		while Instant::now() < deadline {
+			if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+				daemon.note(note);
+			}
+			for (seen, rx) in seen.iter_mut().zip(rxs) {
+				seen.extend(heard(rx));
+			}
+			if done(daemon, &seen) {
+				return seen;
+			}
+		}
+		panic!("timed out; heard {seen:?}");
+	}
+
+	/// The values window replies carry for `pane`, oldest first.
+	#[cfg(unix)]
+	fn values_of(replies: &[Reply], pane: u64) -> Vec<Arc<stencil_term::Values>> {
+		replies
+			.iter()
+			.filter_map(|r| match r {
+				Reply::PromptValues { pane: p, values } if *p == pane => Some(Arc::clone(values)),
+				_ => None,
+			})
+			.collect()
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_preset_panes_bar_is_computed_by_the_daemon_and_reaches_every_window_and_new_configs() {
+		use stencil_term::{Layout, PromptConfig};
+
+		let tmp = tempfile::tempdir().expect("tmp");
+		let git = |args: &[&str]| {
+			let out = std::process::Command::new("git")
+				.args(args)
+				.current_dir(tmp.path())
+				.output()
+				.expect("git runs");
+			assert!(out.status.success(), "git {args:?}");
+		};
+		git(&["init", "-q", "-b", "trunk"]);
+		let root = std::fs::canonicalize(tmp.path()).expect("canonical");
+
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		};
+		let (spawner, mirror) = (join(&mut daemon, 1), join(&mut daemon, 2));
+		daemon.note(Note::Request(1, hello.clone()));
+		daemon.note(Note::Request(2, hello));
+		heard(&spawner);
+		heard(&mirror);
+		// A "shell" reporting its state at its prompt, as a preset's does.
+		let state = stencil_term::ShellState {
+			env: [
+				(String::from("PATH"), std::env::var("PATH").unwrap_or_default()),
+				(String::from("HOME"), String::from("/nonexistent-home")),
+			]
+			.into(),
+			..Default::default()
+		};
+		let json = serde_json::to_string(&state).expect("state JSON");
+		let prompt = format!("\x1b_npp;s;{json}\x1b\\\x1b]133;A\x07");
+		let pane = 5;
+		let spawn = Spawn {
+			pane,
+			cwd: root.to_string_lossy().into_owned(),
+			program: String::from("/bin/sh"),
+			args: ["-c", r#"printf '%s' "$1"; sleep 30"#, "sh", &prompt]
+				.map(String::from)
+				.to_vec(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: Some(PromptStyle::Lean),
+			plugin: None,
+		};
+		daemon.note(Note::Request(1, Request::Spawn(spawn)));
+		assert!(daemon.prompts.tracks(pane), "a preset's pane is computed");
+		assert_eq!(daemon.panes[&pane].term.screen().prompt_config().style, PromptStyle::Lean);
+
+		// The branch, computed off the loop, reaches both windows and the
+		// daemon's own screen, whose live bar draws from it.
+		let on_trunk =
+			|v: &stencil_term::Values| v.core.vcs.as_ref().is_some_and(|vcs| vcs.branch == "trunk");
+		let seen = run_until(&mut daemon, &wakeup, &[&spawner, &mirror], |daemon, seen| {
+			let bar_on_trunk = daemon.panes[&pane]
+				.term
+				.screen()
+				.prompt_bars()
+				.iter()
+				.any(|(_, bar)| bar.live() && bar.bar.json().contains("\"trunk\""));
+			bar_on_trunk
+				&& seen
+					.iter()
+					.all(|replies| values_of(replies, pane).iter().any(|v| on_trunk(v)))
+		});
+		// Computed for the pane's directory.
+		let computed = values_of(&seen[0], pane);
+		assert!(
+			computed
+				.iter()
+				.filter(|v| on_trunk(v))
+				.all(|v| v.cwd == root.to_string_lossy()),
+			"{computed:?}"
+		);
+
+		// A new layout reaches the existing pane: its screen, the engine
+		// (which computes the time now) and every window.
+		let layout = Layout { left: vec![String::from("dir")], right: vec![String::from("time")] };
+		let config =
+			PromptConfig { style: PromptStyle::Lean, layout: Some(layout), ..PromptConfig::default() };
+		daemon.note(Note::Request(1, Request::PromptConfig(config.clone())));
+		assert_eq!(*daemon.panes[&pane].term.screen().prompt_config(), config);
+		let seen = run_until(&mut daemon, &wakeup, &[&spawner, &mirror], |_, seen| {
+			seen.iter().all(|replies| {
+				values_of(replies, pane)
+					.iter()
+					.any(|v| !v.core.time.is_empty())
+			})
+		});
+		for replies in &seen {
+			assert!(
+				replies.contains(&Reply::PromptConfig { pane, config: config.clone() }),
+				"{replies:?}"
+			);
+		}
+		// The same config again changes nothing.
+		daemon.note(Note::Request(1, Request::PromptConfig(config)));
+		assert!(
+			!heard(&mirror)
+				.iter()
+				.any(|r| matches!(r, Reply::PromptConfig { .. }))
+		);
+		// A pane that ends stops being computed.
+		daemon.note(Note::Request(1, Request::Kill { pane }));
+		assert!(!daemon.prompts.tracks(pane));
 	}
 }

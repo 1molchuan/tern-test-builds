@@ -7,10 +7,11 @@
 //! it wraps and duplicates when the window resizes, flickers when async state
 //! (git) arrives and redraws, and depends on the font having the theme's
 //! glyphs. As a bar, the line is no grid row at all: the shell prints only
-//! its input line, and the terminal draws the bar as a block of one row's
-//! height inserted above that line. It can never wrap, updating it moves
-//! nothing, and collapsing it once the command is accepted (powerlevel10k's
-//! transient prompt) needs no redraw: the block just goes.
+//! blank columns as its prompt, and the terminal draws the bar as a block of
+//! one row's height inserted above that line and the prompt itself (the
+//! prompt character, a frame's corner: the bar's *prefix*) over the blank
+//! columns. It can never wrap, updating it moves nothing, and nothing of it
+//! is text in the grid.
 //!
 //! # Wire format
 //!
@@ -19,36 +20,54 @@
 //!
 //! | Verb | Meaning |
 //! | --- | --- |
-//! | `b` | The prompt's bar is `<json>`, drawn above the cursor's row. The shell puts it at the start of its input line (zsh: in `PS1`, after any blank line the theme adds), so every redraw of the prompt sends it again. It becomes the *live* bar. |
-//! | `u` | The live bar now shows `<json>`. For state that arrives while the user types (an async git status): nothing moves and the prompt is not redrawn. Ignored without a live bar. |
+//! | `s` | The shell's state for the prompt it is about to draw ([`model::ShellState`]: status, pipeline statuses, duration, jobs, vi mode, uid, the environment variables Tern's segments read). Sent once per prompt, before the prompt is printed (not inside it, so redraws don't resend it). The terminal keeps it until the next prompt start (`OSC 133;A`, not `k=s`), which attaches the bar Tern draws from it above the cursor's row as the *current* bar. |
+//! | `m` | The current prompt's state changed (zsh's vi mode): the current bar is drawn again. Applies only while its prompt is up (before `OSC 133;C`). |
+//! | `p` | Like `s`, with the bar itself (an explicit payload, below): zsh drawing the user's own powerlevel10k configuration. |
+//! | `u` | The current bar now shows `<json>` (explicit), for state that arrives while the user types (an async git status): nothing moves and the prompt is not redrawn. Applies only while the bar's prompt is up. |
 //!
-//! A malformed message is ignored.
+//! Tern draws the bars of `s` from the screen's [`model::PromptConfig`]
+//! ([`crate::Screen::set_prompt_config`]: the style and the user's layout),
+//! the prompt's state, the values Tern's segments computed for the pane
+//! ([`model::Values`], [`crate::Screen::set_prompt_values`]) and the
+//! screen's directory (OSC 7). Values computed for another directory don't
+//! draw what depends on it; the directory then comes from OSC 7 and the
+//! shell's `HOME`. A new configuration draws every such bar again, the past
+//! ones in the scrollback too (rows keep what their bar was drawn from); new
+//! values and directories reach the current bar while its prompt is up.
+//!
+//! A malformed message is ignored. The shell's prompt is `OSC 133;A`, as
+//! many blank columns as the bar's prefix takes, `OSC 133;B`; the blank line
+//! some prompts start with is the bar's spacing ([`PromptBar::spaced`]),
+//! which the terminal draws too.
 //!
 //! # Rows
 //!
-//! A bar belongs to the row below it (the input line's first row), which
-//! keeps its own text. It moves with that row into the scrollback and
-//! through reflow and snapshots; a row that is blanked or replaced
-//! (scrolled in, `ED 2`/`ED 3`, `RIS`) loses it. Only the main screen has
-//! bars.
+//! A bar belongs to the row below it (the prompt's first row), which keeps
+//! its own text. It moves with that row into the scrollback and through
+//! reflow and snapshots; a row that is blanked or replaced (scrolled in,
+//! `ED 2`/`ED 3`, `RIS`) loses it. Only the main screen has bars.
 //!
-//! The live bar ends when the shell reports that a command starts
-//! (`OSC 133;C`), when another `b` arrives on a different row (the prompt was
-//! abandoned, e.g. by Ctrl-C) or when the screen resets. An `ephemeral` bar
-//! is then removed; any other stays as a *past* bar ([`RowBar::live`]
-//! false), which the terminal may draw in a compact form.
+//! The current bar is *live* ([`BarState::Live`]) from its prompt's start
+//! until the next prompt starts with a new bar, through the command it ran:
+//! Enter changes nothing. The screen remembers it apart from its row, so a
+//! prompt start without a new bar (a redraw: zle's reset-prompt, Ctrl+L, a
+//! resize) moves it to (or keeps it on) the cursor's row even after a clear
+//! blanked the row it was on. A new bar supersedes it: it turns *past*
+//! ([`BarState::Past`]), which the terminal may draw compact, or, for an
+//! `ephemeral` one (powerlevel10k's transient prompt), *collapsed*
+//! ([`BarState::Collapsed`]): only its prefix stays, without a gap. `RIS`
+//! forgets it.
 //!
 //! # Payload
 //!
 //! ```json
-//! {"v":1,"ephemeral":true,
-//!  "left":[{"k":"dir","t":[{"t":"~/work/","s":"path"},{"t":"stencil","s":"anchor"}]},
-//!          {"k":"vcs","tone":"warning","t":[{"t":"main","s":"branch"},{"t":"2","s":"modified"}]}],
-//!  "right":[{"k":"command_execution_time","t":[{"t":"2.3s"}]}]}
+//! {"v":1,"ephemeral":true,"newline":true,
+//!  "styled":{"prefix":"\u001b[38;5;242m╭─","left":["…"],"gap":"─","right":["…"],
+//!            "suffix":"─╮","end":"─╯","indent":1,"input":"╰─\u001b[38;5;76m❯\u001b[0m "}}
 //! ```
 //!
-//! The shell draws the prompt in the [`PromptStyle`] the terminal asked for,
-//! and sends each bar in one of two looks:
+//! A bar the shell sends (`p`, `u`) comes in one of three forms, each with a
+//! prefix and spacing:
 //!
 //! - **Native** (`left`/`right`): segments as semantic data, drawn in the
 //!   terminal's own look. `k` is the segment's kind (powerlevel10k's element
@@ -61,31 +80,49 @@
 //!   `ahead`, `behind`, `stash`, `action`, `conflicted`, `staged`, `modified`,
 //!   `untracked` (git counts: the terminal adds the glyphs), `num`, `muted`,
 //!   `strong`, `error`. `left` segments sit at the left edge, `right` ones at
-//!   the right edge, both in reading order.
-//! - **Styled** (`styled`): the prompt theme's own rendition (the user's
-//!   powerlevel10k configuration, or a preset such as Starship's), resolved by
-//!   the shell: `prefix` (the frame's `╭─`), `left` (one entry per segment,
+//!   the right edge, both in reading order. No prefix, no spacing.
+//! - **Styled** (`styled`): the prompt theme's own rendition, resolved by the
+//!   shell (zsh drawing the user's powerlevel10k configuration, style
+//!   `imported`): `prefix` (the frame's `╭─`), `left` (one entry per segment,
 //!   each with the separator that precedes it), `gap` (the filler repeated
 //!   between the sides, e.g. `─`; absent for spaces), `right` (one entry per
-//!   segment, with separators), `suffix` (`─╮`), `start` (the frame's `╰─`,
-//!   which the terminal draws at the start of the input line below, over the
-//!   columns the shell skips for it with a cursor move), `end` (the frame's
-//!   `─╯`, which the terminal draws at the right of the input line while that
-//!   line leaves room for it, as zsh draws a right prompt) and `indent` (how
+//!   segment, with separators), `suffix` (`─╮`), `input` (the prefix: the whole
+//!   start of the input line powerlevel10k draws, frame corner `╰─`, prompt
+//!   character, its segments and the space after them), `end` (the frame's
+//!   `─╯`, which the terminal draws at the right of the prompt's row while that
+//!   row leaves room for it, as zsh draws a right prompt) and `indent` (how
 //!   many columns the right side and `end` stop short of the edge, zsh's
 //!   `ZLE_RPROMPT_INDENT`; default 0). Each text carries SGR color sequences,
 //!   as zsh expands `%F{76}`. The terminal lays them out on one row, dropping
 //!   whole `right` entries from the start when the row is too narrow.
+//!   `transient` (optional, on ephemeral bars) is what the row shows once the
+//!   bar collapses, in place of `input` (p10k's transient prompt; drawn
+//!   left-aligned in `input`'s columns, clipped to them). `newline` (beside
+//!   `styled`, default false) spaces the bar. Tern draws its
+//!   powerlevel10k-derived presets in this form, but classic, rainbow and
+//!   agnoster.
+//! - **Shaped** (`shaped`): colored blocks whose backgrounds, caps and dividers
+//!   the terminal draws as shapes ([`ShapedBar`]): `prefix`, `suffix`, `gap`,
+//!   `end`, `indent`, `input`, `transient` as for `styled`, and `left`/`right`
+//!   lists of blocks `{"bg":"236","text":"<SGR>", "joined":false}` (`bg` a
+//!   palette index, `#rrggbb` or a p10k color name; the text's backgrounds are
+//!   dropped). Tern draws classic, rainbow and agnoster in this form.
 //!
-//! `ephemeral` (default false) removes the bar when its live time ends
-//! (powerlevel10k's transient prompt); the shell decides it when it sends the
-//! bar. Unknown fields are ignored.
+//! `ephemeral` (default false) collapses the bar to its prefix (or its
+//! transient prompt) when a new one supersedes it (powerlevel10k's transient
+//! prompt). Unknown fields are ignored.
+
+mod facts;
+mod looks;
+pub mod model;
 
 use std::sync::Arc;
 
+use serde::Deserialize;
 use serde_json::Value;
 use stencil_color::Rgb8;
 
+use self::model::{PromptConfig, ShellState, Values};
 use crate::cell::Color;
 
 /// The APC prefix of every message (after `ESC _`).
@@ -95,10 +132,13 @@ pub(crate) const PREFIX: &[u8] = b"npp;";
 /// the shell integration when it spawns a shell
 /// ([`crate::ShellIntegration::NativePrompt`]).
 ///
-/// [`Self::Imported`] takes over only a zsh running powerlevel10k and draws
-/// the user's own configuration. Every other style is a built-in preset,
-/// modeled on a widely used prompt theme, that replaces whatever prompt the
-/// shell has and needs nothing installed.
+/// Every style but [`Self::Imported`] is a built-in preset, modeled on a
+/// widely used prompt theme, that replaces whatever prompt the shell has
+/// and needs nothing installed: zsh, bash, fish and PowerShell send their
+/// state (`s`, see the module docs), Tern computes the rest and draws the
+/// preset's look. [`Self::Imported`] takes over only a zsh running
+/// powerlevel10k and draws the user's own configuration (a `styled` bar);
+/// other shells keep their own prompt.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PromptStyle {
 	/// The user's powerlevel10k configuration, drawn as p10k would.
@@ -139,8 +179,8 @@ impl PromptStyle {
 		Self::Agnoster,
 	];
 
-	/// The style's name: the shell integration's `native-prompt=` flag value,
-	/// and a preset's script (`prompt-styles/<name>.zsh`).
+	/// The style's name: the shell integration's `native-prompt=` flag value
+	/// and how [`model::PromptConfig`] serializes it.
 	pub const fn name(self) -> &'static str {
 		match self {
 			Self::Imported => "imported",
@@ -162,13 +202,42 @@ impl PromptStyle {
 	}
 }
 
+impl serde::Serialize for PromptStyle {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.serialize_str(self.name())
+	}
+}
+
+impl<'de> serde::Deserialize<'de> for PromptStyle {
+	/// A style by [`PromptStyle::name`]; an unknown name is `tern`.
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		let name = String::deserialize(deserializer)?;
+		Ok(Self::parse(&name).unwrap_or(Self::Tern))
+	}
+}
+
+/// The nerd-font glyph p10k's icon table has for icon `name` (`AWS_ICON`),
+/// with p10k's default padding trimmed; a name starting with U+0001 is the
+/// glyph itself. `None` for an unknown name.
+#[must_use]
+pub fn icon_glyph(name: &str) -> Option<String> {
+	if let Some(glyph) = name.strip_prefix('\x01') {
+		return Some(glyph.to_owned());
+	}
+	looks::icon(name).map(|icon| icon.trim_end().to_owned())
+}
+
 /// A parsed message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Message {
-	/// `b`: the live bar, above the cursor's row.
-	Bar(Arc<PromptBar>),
-	/// `u`: the live bar now shows this.
+	/// `p`: the next prompt's bar.
+	Prompt(Arc<PromptBar>),
+	/// `u`: the current bar now shows this.
 	Update(Arc<PromptBar>),
+	/// `s`: the next prompt's shell state; Tern draws its bar.
+	State(ShellState),
+	/// `m`: the current prompt's shell state changed.
+	StateUpdate(ShellState),
 }
 
 impl Message {
@@ -179,10 +248,29 @@ impl Message {
 			[verb, b';', json @ ..] => (*verb, json),
 			_ => return None,
 		};
-		let bar = Arc::new(PromptBar::from_json(std::str::from_utf8(json).ok()?)?);
 		match verb {
-			b'b' => Some(Self::Bar(bar)),
-			b'u' => Some(Self::Update(bar)),
+			b's' | b'm' => {
+				// A shell can't cheaply check its environment is UTF-8: a
+				// stray byte costs that character, not the state.
+				let state = serde_json::from_str::<ShellState>(&String::from_utf8_lossy(json))
+					.inspect_err(|err| {
+						tracing::debug!(kind = "prompt_bar", %err, "malformed shell state");
+					})
+					.ok()?;
+				Some(if verb == b's' {
+					Self::State(state)
+				} else {
+					Self::StateUpdate(state)
+				})
+			},
+			b'p' | b'u' => {
+				let bar = Arc::new(PromptBar::from_json(std::str::from_utf8(json).ok()?)?);
+				Some(if verb == b'p' {
+					Self::Prompt(bar)
+				} else {
+					Self::Update(bar)
+				})
+			},
 			_ => None,
 		}
 	}
@@ -191,22 +279,84 @@ impl Message {
 /// One prompt bar: what a shell prompt shows above its input line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PromptBar {
-	/// Removed, not kept as a past bar, when its live time ends.
+	/// Collapsed to its prefix, not kept as a past bar, when superseded.
 	pub ephemeral: bool,
 	/// The segments and how to draw them.
 	pub look:      BarLook,
-	/// The JSON it was parsed from, which snapshots store.
+	/// The prompt the terminal draws at the start of the prompt's row, over
+	/// the blank columns the shell prints: a frame's corner, the prompt
+	/// character, a space.
+	pub prefix:    StyledText,
+	/// A blank row goes above the bar when something is above it
+	/// (powerlevel10k's `PROMPT_ADD_NEWLINE`).
+	pub spaced:    bool,
+	/// What a collapsed bar's row shows in place of [`Self::prefix`]
+	/// (powerlevel10k's transient prompt: the prompt character without the
+	/// frame); `None` keeps the prefix.
+	pub transient: Option<StyledText>,
+	/// What Tern drew it from, for a bar Tern draws; `None` for one the shell
+	/// sent (`p`, `u`).
+	inputs:        Option<Arc<Inputs>>,
+	/// The JSON it was parsed from (or, for a bar Tern draws, its inputs),
+	/// which snapshots store.
 	json:          Box<str>,
+}
+
+/// What Tern draws a bar from: the pane's configuration, the prompt's shell
+/// state, the values Tern's segments computed and the screen's directory.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct Inputs {
+	/// The style and layout.
+	pub config: PromptConfig,
+	/// The prompt's shell state.
+	pub state:  ShellState,
+	/// The pane's values.
+	pub values: Arc<Values>,
+	/// The screen's directory (OSC 7), empty when unknown.
+	pub cwd:    String,
+}
+
+/// [`Inputs`] as snapshots store them, borrowed.
+#[derive(serde::Serialize)]
+struct InputsRef<'a> {
+	/// [`Inputs::config`].
+	config: &'a PromptConfig,
+	/// [`Inputs::state`].
+	state:  &'a ShellState,
+	/// [`Inputs::values`].
+	values: &'a Values,
+	/// [`Inputs::cwd`].
+	cwd:    &'a str,
 }
 
 /// A bar as a row carries it ([`crate::Screen::prompt_bar`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowBar {
 	/// What it shows.
-	pub bar:  Arc<PromptBar>,
-	/// It is the prompt the shell is showing now; `false` for the bar of an
-	/// earlier prompt that stayed.
-	pub live: bool,
+	pub bar:   Arc<PromptBar>,
+	/// Where it is in its life.
+	pub state: BarState,
+}
+
+impl RowBar {
+	/// Whether it is the current prompt's bar ([`BarState::Live`]).
+	#[must_use]
+	pub fn live(&self) -> bool {
+		self.state == BarState::Live
+	}
+}
+
+/// Where a row's bar is in its life (see the module docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BarState {
+	/// The current prompt's, while the prompt is up and while its command
+	/// runs.
+	Live,
+	/// An earlier prompt's.
+	Past,
+	/// An earlier prompt's ephemeral bar: only its prefix shows, without a
+	/// gap.
+	Collapsed,
 }
 
 /// A bar's content in the look the shell chose.
@@ -221,6 +371,44 @@ pub enum BarLook {
 	},
 	/// The prompt theme's own rendition.
 	Styled(StyledBar),
+	/// Colored blocks whose backgrounds, caps and dividers the terminal
+	/// draws as shapes.
+	Shaped(ShapedBar),
+}
+
+/// A [`BarLook::Shaped`] bar: colored blocks; the terminal draws their
+/// backgrounds, caps and dividers in its prompt shape.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShapedBar {
+	/// Before the left blocks (the frame's `╭─`), possibly empty.
+	pub prefix: StyledText,
+	/// After the right blocks (the frame's `─╮`), possibly empty.
+	pub suffix: StyledText,
+	/// Repeated to fill the space between the sides; `None` fills with
+	/// blanks.
+	pub gap:    Option<StyledText>,
+	/// The left side's blocks, in order.
+	pub left:   Vec<Block>,
+	/// The right side's blocks, in order.
+	pub right:  Vec<Block>,
+	/// Columns the right side stops short of the edge (`ZLE_RPROMPT_INDENT`).
+	pub indent: u16,
+	/// The frame's end on the prompt's row (`─╯`), drawn in place of the
+	/// shell's right prompt like [`StyledBar::end`]; possibly empty.
+	pub end:    StyledText,
+}
+
+/// One segment of a [`ShapedBar`]: its background and its text (icon,
+/// content and the padding p10k puts inside it), drawn in its pen. The
+/// text's runs have no background of their own: the block's shape is it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+	/// The block's background.
+	pub bg:     Color,
+	/// Its text.
+	pub text:   StyledText,
+	/// p10k's `_joined`: no divider before it.
+	pub joined: bool,
 }
 
 /// A segment of a [`BarLook::Native`] bar.
@@ -317,11 +505,8 @@ pub struct StyledBar {
 	pub right:  Vec<StyledText>,
 	/// After the right segments (the frame's `─╮`).
 	pub suffix: StyledText,
-	/// The frame's start on the input line below (`╰─`), drawn by the
-	/// terminal over the columns the shell leaves blank for it.
-	pub start:  StyledText,
-	/// The frame's end on the input line below (`─╯`), drawn by the terminal
-	/// in place of the shell's right prompt.
+	/// The frame's end on the prompt's row (`─╯`), drawn by the terminal in
+	/// place of the shell's right prompt.
 	pub end:    StyledText,
 	/// Columns the right side and [`Self::end`] stop short of the row's end.
 	pub indent: u16,
@@ -482,16 +667,119 @@ impl PromptBar {
 			.get("ephemeral")
 			.and_then(Value::as_bool)
 			.unwrap_or(false);
-		let look = object.get("styled").and_then(Value::as_object).map_or_else(
-			|| BarLook::native(object),
-			|styled| BarLook::Styled(StyledBar::from_object(styled)),
-		);
-		Some(Self { ephemeral, look, json: json.into() })
+		let (look, prefix, spaced, transient) =
+			if let Some(shaped) = object.get("shaped").and_then(Value::as_object) {
+				let input = shaped
+					.get("input")
+					.and_then(Value::as_str)
+					.unwrap_or_default();
+				let spaced = object
+					.get("newline")
+					.and_then(Value::as_bool)
+					.unwrap_or(false);
+				let transient = shaped
+					.get("transient")
+					.and_then(Value::as_str)
+					.map(StyledText::parse);
+				(
+					BarLook::Shaped(ShapedBar::from_object(shaped)),
+					StyledText::parse(input),
+					spaced,
+					transient,
+				)
+			} else if let Some(styled) = object.get("styled").and_then(Value::as_object) {
+				let input = styled
+					.get("input")
+					.and_then(Value::as_str)
+					.unwrap_or_default();
+				let spaced = object
+					.get("newline")
+					.and_then(Value::as_bool)
+					.unwrap_or(false);
+				let transient = styled
+					.get("transient")
+					.and_then(Value::as_str)
+					.map(StyledText::parse);
+				(
+					BarLook::Styled(StyledBar::from_object(styled)),
+					StyledText::parse(input),
+					spaced,
+					transient,
+				)
+			} else {
+				(BarLook::native(object), StyledText::default(), false, None)
+			};
+		Some(Self { ephemeral, look, prefix, spaced, transient, inputs: None, json: json.into() })
 	}
 
-	/// The JSON the bar was parsed from ([`Self::from_json`] reads it back).
+	/// A bar from its [`Self::json`]: a payload, or the inputs of a bar Tern
+	/// drew (drawn again from them). `None` when malformed.
+	pub(crate) fn restore(json: &str) -> Option<Self> {
+		#[derive(Deserialize)]
+		struct Stored {
+			/// The inputs of a bar Tern drew.
+			tern: Inputs,
+		}
+		match serde_json::from_str::<Stored>(json) {
+			Ok(stored) => Some(Self::tern(Arc::new(stored.tern))),
+			Err(_) => Self::from_json(json),
+		}
+	}
+
+	/// The bar Tern draws from `inputs`.
+	pub(crate) fn tern(inputs: Arc<Inputs>) -> Self {
+		let drawn = looks::render(&inputs.config, &inputs.state, &inputs.values, &inputs.cwd);
+		let stored = InputsRef {
+			config: &inputs.config,
+			state:  &inputs.state,
+			values: &inputs.values,
+			cwd:    &inputs.cwd,
+		};
+		let json = serde_json::json!({ "v": 1, "tern": stored }).to_string();
+		Self {
+			// Superseded, it collapses to the transient prompt unless the
+			// user keeps past bars.
+			ephemeral: inputs.config.collapse,
+			look:      drawn.look,
+			prefix:    drawn.prefix,
+			spaced:    drawn.spaced,
+			transient: Some(drawn.transient),
+			inputs:    Some(inputs),
+			json:      json.into(),
+		}
+	}
+
+	/// What Tern drew this bar from, for a bar it drew.
+	pub(crate) const fn inputs(&self) -> Option<&Arc<Inputs>> {
+		self.inputs.as_ref()
+	}
+
+	/// The shell state a bar Tern drew was drawn from; `None` for a bar the
+	/// shell sent.
+	#[must_use]
+	pub fn shell_state(&self) -> Option<&ShellState> {
+		self.inputs.as_ref().map(|inputs| &inputs.state)
+	}
+
+	/// The JSON the bar was parsed from (or, for a bar Tern drew, its inputs),
+	/// which snapshots store.
 	pub fn json(&self) -> &str {
 		&self.json
+	}
+}
+
+impl PromptConfig {
+	/// The bar this configuration draws for a prompt with `state`, the
+	/// values Tern computed (`values`) and the screen in directory `cwd`
+	/// (empty when unknown): what a pane shows, for previews.
+	#[must_use]
+	pub fn render(&self, state: &ShellState, values: &Values, cwd: &str) -> PromptBar {
+		PromptBar::tern(Arc::new(Inputs {
+			config: self.clone(),
+			state:  state.clone(),
+			values: Arc::new(values.clone()),
+			cwd:    cwd.to_owned(),
+		}))
 	}
 }
 
@@ -506,6 +794,69 @@ impl BarLook {
 				.unwrap_or_default()
 		};
 		Self::Native { left: segments("left"), right: segments("right") }
+	}
+}
+
+impl ShapedBar {
+	/// The bar from the payload's `shaped` object.
+	fn from_object(shaped: &serde_json::Map<String, Value>) -> Self {
+		let text = |key: &str| {
+			shaped
+				.get(key)
+				.and_then(Value::as_str)
+				.map(StyledText::parse)
+				.unwrap_or_default()
+		};
+		let blocks = |key: &str| {
+			shaped
+				.get(key)
+				.and_then(Value::as_array)
+				.map(|items| items.iter().filter_map(Block::from_value).collect())
+				.unwrap_or_default()
+		};
+		let gap = text("gap");
+		Self {
+			prefix: text("prefix"),
+			suffix: text("suffix"),
+			gap:    (!gap.is_empty()).then_some(gap),
+			left:   blocks("left"),
+			right:  blocks("right"),
+			indent: shaped
+				.get("indent")
+				.and_then(Value::as_u64)
+				.map_or(0, |n| u16::try_from(n).unwrap_or(u16::MAX)),
+			end:    text("end"),
+		}
+	}
+}
+
+impl Block {
+	/// A block from its payload object: `bg` (a palette index, `#rrggbb` or
+	/// one of p10k's color names), `text` (with SGR; its backgrounds are
+	/// dropped) and `joined`.
+	fn from_value(value: &Value) -> Option<Self> {
+		let object = value.as_object()?;
+		let bg = object.get("bg").and_then(Value::as_str).unwrap_or_default();
+		let text = StyledText::parse(
+			object
+				.get("text")
+				.and_then(Value::as_str)
+				.unwrap_or_default(),
+		);
+		Some(Self {
+			bg:     looks::color(bg),
+			text:   StyledText(
+				text
+					.0
+					.into_iter()
+					.map(|run| StyledRun { bg: Color::Default, ..run })
+					.collect(),
+			),
+			joined: object
+				.get("joined")
+				.and_then(Value::as_bool)
+				.unwrap_or(false),
+		})
 	}
 }
 
@@ -539,7 +890,6 @@ impl StyledBar {
 			gap:    (!gap.is_empty()).then_some(gap),
 			right:  list("right"),
 			suffix: text("suffix"),
-			start:  text("start"),
 			end:    text("end"),
 			indent: styled
 				.get("indent")
@@ -592,8 +942,8 @@ mod tests {
 
 	#[test]
 	fn a_native_bar_keeps_its_segments_in_order_and_skips_ones_without_a_kind() {
-		let Some(Message::Bar(bar)) = Message::parse(
-			br#"b;{"v":1,"left":[{"k":"dir","t":[{"t":"~/w/","s":"path"},{"t":"x","s":"anchor strong"}]},{"t":[]}],"right":[{"k":"status","tone":"error","t":[{"t":"1"}]}]}"#,
+		let Some(Message::Prompt(bar)) = Message::parse(
+			br#"p;{"v":1,"left":[{"k":"dir","t":[{"t":"~/w/","s":"path"},{"t":"x","s":"anchor strong"}]},{"t":[]}],"right":[{"k":"status","tone":"error","t":[{"t":"1"}]}]}"#,
 		) else {
 			panic!("not a bar");
 		};
@@ -605,13 +955,17 @@ mod tests {
 		assert!(!left[0].spans[0].is("anchor"));
 		assert_eq!(right[0].tone, Some(Tone::Error));
 		assert!(!bar.ephemeral);
+		// The explicit native form has no prefix and no spacing.
+		assert!(bar.prefix.is_empty() && !bar.spaced);
 	}
 
 	#[test]
 	fn a_styled_bar_parses_sgr_colors_and_an_empty_gap_means_blanks() {
 		let Some(Message::Update(bar)) = Message::parse(
-			"u;{\"ephemeral\":true,\"styled\":{\"prefix\":\"\\u001b[38;5;240m╭─\",\"left\":[\"\\\
-			 u001b[48;5;236m\\u001b[1m dir \\u001b[0mx\"],\"gap\":\"\",\"indent\":1}}"
+			"u;{\"ephemeral\":true,\"newline\":true,\"styled\":{\"prefix\":\"\\u001b[38;5;240m╭─\",\"\
+			 left\":[\"\\u001b[48;5;236m\\u001b[1m dir \
+			 \\u001b[0mx\"],\"gap\":\"\",\"indent\":1,\"input\":\"\\u001b[38;5;240m╰─\\u001b[38;5;\
+			 76m❯\\u001b[0m \"}}"
 				.as_bytes(),
 		) else {
 			panic!("not an update");
@@ -630,6 +984,11 @@ mod tests {
 		assert_eq!((left[1].bg, left[1].bold, left[1].text.as_str()), (Color::Default, false, "x"));
 		assert_eq!(styled.gap, None);
 		assert_eq!(styled.indent, 1);
+		// `input` is the prefix; `newline` spaces the bar; no `transient`.
+		assert_eq!(bar.prefix.plain(), "╰─❯ ");
+		assert_eq!(bar.transient, None);
+		assert_eq!(bar.prefix.0[1].fg, Color::Indexed(76));
+		assert!(bar.spaced);
 	}
 
 	#[test]
@@ -657,9 +1016,11 @@ mod tests {
 
 	#[test]
 	fn malformed_messages_are_ignored() {
-		assert_eq!(Message::parse(b"b;not json"), None);
+		assert_eq!(Message::parse(b"p;not json"), None);
 		assert_eq!(Message::parse(b"x;{}"), None);
-		assert_eq!(Message::parse(b"b{}"), None);
-		assert_eq!(Message::parse(b"b;[1]"), None);
+		assert_eq!(Message::parse(b"p{}"), None);
+		assert_eq!(Message::parse(b"p;[1]"), None);
+		// `b`, the old in-prompt bar, is gone.
+		assert_eq!(Message::parse(br#"b;{"v":1}"#), None);
 	}
 }

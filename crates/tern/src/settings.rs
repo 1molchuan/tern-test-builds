@@ -18,8 +18,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
 use stencil_platform::user::Env;
 use stencil_surface::Chat;
-use stencil_term::{ClipboardPolicy, PromptStyle};
-use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt, Pointer};
+use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle};
+use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt, Pointer, PromptShape};
 use stencil_window::{RenderOptions, Wake};
 
 /// The settings file name inside [`config_dir`].
@@ -506,6 +506,15 @@ impl ReduceMotion {
 	}
 }
 
+/// Every element a [`Settings::prompt_segments`] layout may list: the
+/// names of Tern's prompt segments, in the designer's order.
+pub fn prompt_segment_names() -> Vec<&'static str> {
+	stencil_prompt::Engine::catalog()
+		.iter()
+		.map(|segment| segment.name())
+		.collect()
+}
+
 /// A prompt style's label for the picker and the palette.
 pub const fn prompt_style_label(style: PromptStyle) -> &'static str {
 	match style {
@@ -645,6 +654,11 @@ impl OptionKey {
 /// tmux's default prefix key, [`Settings::keymap_prefix`]'s default.
 pub const DEFAULT_PREFIX: &str = "ctrl+b";
 
+/// [`Settings::prompt_collapse`]: `null` is the default (on).
+fn prompt_collapse_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+	Ok(Option::<bool>::deserialize(d)?.unwrap_or(true))
+}
+
 /// [`Settings::status_bar`] tolerating the `null` earlier releases wrote
 /// for "automatic": `null` is off.
 fn status_bar_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
@@ -668,6 +682,45 @@ mod prompt_style_serde {
 			.as_str()
 			.and_then(PromptStyle::parse)
 			.unwrap_or_default())
+	}
+}
+
+/// [`Settings::prompt_shape`] stored by [`PromptShape::name`]; an unknown
+/// name loads the default.
+mod prompt_shape_serde {
+	use serde::{Deserialize, Deserializer, Serializer};
+	use stencil_termview::PromptShape;
+
+	#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's `with` passes a reference")]
+	pub fn serialize<S: Serializer>(shape: &PromptShape, s: S) -> Result<S::Ok, S::Error> {
+		s.serialize_str(shape.name())
+	}
+
+	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PromptShape, D::Error> {
+		let value = serde_json::Value::deserialize(d)?;
+		Ok(value
+			.as_str()
+			.and_then(PromptShape::parse)
+			.unwrap_or_default())
+	}
+}
+
+/// [`Settings::prompt_segments`]: `null` or `{"left": [...], "right":
+/// [...]}`; anything else loads `None` (the style's segments) rather than
+/// failing the whole file. Unknown element names are kept (a newer Tern's
+/// segments survive an older one); the engine skips them.
+mod prompt_segments_serde {
+	use serde::{Deserialize, Deserializer, Serialize, Serializer};
+	use stencil_term::Layout;
+
+	#[allow(clippy::ref_option, reason = "serde's `with` passes a reference")]
+	pub fn serialize<S: Serializer>(layout: &Option<Layout>, s: S) -> Result<S::Ok, S::Error> {
+		layout.serialize(s)
+	}
+
+	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Layout>, D::Error> {
+		let value = serde_json::Value::deserialize(d)?;
+		Ok(Option::<Layout>::deserialize(value).ok().flatten())
 	}
 }
 
@@ -1168,12 +1221,30 @@ pub struct Settings {
 	/// restore after a crash. Clear (⇧⌘K) and a program's `ESC [3J` drop the
 	/// scrollback and its pages in the daemon and every window.
 	pub scrollback_lines:        usize,
-	/// Shells whose zsh runs powerlevel10k draw its prompt as a native bar
-	/// (p10k is turned off in them); applies to shells started afterwards.
+	/// Shells draw their prompt as a native bar in [`Self::prompt_style`]
+	/// (zsh, bash, fish and PowerShell; `Imported` only where zsh runs
+	/// powerlevel10k); applies to shells started afterwards.
 	pub native_prompt:           bool,
 	/// The native prompt's style: the user's p10k config or a preset.
 	#[serde(with = "prompt_style_serde")]
 	pub prompt_style:            PromptStyle,
+	/// How the native prompt draws segment backgrounds (the Classic,
+	/// Rainbow and Agnoster styles): rounded, pill, arrow, slanted, square
+	/// or chips. Applies at once to every bar on screen.
+	#[serde(with = "prompt_shape_serde")]
+	pub prompt_shape:            PromptShape,
+	/// The native prompt bar's segments instead of the style's: p10k
+	/// element names (`dir`, `vcs`, `kubecontext`…) for its left and right
+	/// sides, in order; `None` shows the style's own. One layout for
+	/// whichever style; applies at once to every pane and every bar on
+	/// screen.
+	#[serde(with = "prompt_segments_serde")]
+	pub prompt_segments:         Option<stencil_term::Layout>,
+	/// Earlier prompts shrink to their prompt character, like
+	/// powerlevel10k's transient prompt; off keeps a dim copy of each bar.
+	/// "Your p10k config" follows its own setting instead.
+	#[serde(deserialize_with = "prompt_collapse_lenient")]
+	pub prompt_collapse:         bool,
 	/// Where new tabs start.
 	pub new_tabs:                TabDir,
 	/// What new tabs and splits run (⌘T, ⌘D, ⇧⌘D…): a shell or the
@@ -1265,6 +1336,16 @@ pub struct Settings {
 	pub swap_ctrl_cmd:           bool,
 	/// Which Option keys send Alt on macOS.
 	pub option_as_alt:           OptionKey,
+	/// macOS: Secure Keyboard Entry turns on while the focused pane waits
+	/// for a password (its program reads a line without echoing it), so
+	/// other apps can't read the keys typed into it. On by default.
+	pub auto_secure_input:       bool,
+	/// macOS: Secure Keyboard Entry stays on whenever a Tern window is
+	/// focused, as Terminal.app's menu item of that name. Off by default.
+	pub secure_keyboard_entry:   bool,
+	/// A lock badge on the focused pane shows while Secure Keyboard Entry
+	/// is on.
+	pub secure_input_indication: bool,
 }
 
 /// What a [`Settings::keybinds`] entry binds its keys to.
@@ -1326,16 +1407,6 @@ pub struct FileTreeSettings {
 impl Default for FileTreeSettings {
 	fn default() -> Self {
 		Self {
-	/// macOS: Secure Keyboard Entry turns on while the focused pane waits
-	/// for a password (its program reads a line without echoing it), so
-	/// other apps can't read the keys typed into it. On by default.
-	pub auto_secure_input:       bool,
-	/// macOS: Secure Keyboard Entry stays on whenever a Tern window is
-	/// focused, as Terminal.app's menu item of that name. Off by default.
-	pub secure_keyboard_entry:   bool,
-	/// A lock badge on the focused pane shows while Secure Keyboard Entry
-	/// is on.
-	pub secure_input_indication: bool,
 			open:           false,
 			width:          DEFAULT_TREE_WIDTH,
 			hidden:         true,
@@ -1457,6 +1528,9 @@ impl Default for Settings {
 			scrollback_lines: crate::profile::SCROLLBACK_LINES,
 			native_prompt: true,
 			prompt_style: PromptStyle::default(),
+			prompt_shape: PromptShape::default(),
+			prompt_segments: None,
+			prompt_collapse: true,
 			new_tabs: TabDir::default(),
 			new_blocks: BlockKind::default(),
 			agent_placement: AgentPlacement::default(),
@@ -1486,6 +1560,9 @@ impl Default for Settings {
 			keymap_prefix: String::from(DEFAULT_PREFIX),
 			swap_ctrl_cmd: false,
 			option_as_alt: OptionKey::default(),
+			auto_secure_input: true,
+			secure_keyboard_entry: false,
+			secure_input_indication: true,
 		}
 	}
 }
@@ -1528,6 +1605,16 @@ impl Settings {
 		self.native_prompt.then_some(self.prompt_style)
 	}
 
+	/// How native prompt bars look: [`Settings::prompt_style`] with
+	/// [`Settings::prompt_segments`] (what every pane's daemon is told).
+	pub fn prompt_config(&self) -> PromptConfig {
+		PromptConfig {
+			style:    self.prompt_style,
+			layout:   self.prompt_segments.clone(),
+			collapse: self.prompt_collapse,
+		}
+	}
+
 	/// What programs may do with the clipboard: write it unless
 	/// [`Settings::clipboard_write`] denies it, and only ask to read it
 	/// (which panes refuse).
@@ -1549,9 +1636,6 @@ impl Settings {
 	/// The saved settings, or the defaults; waits for this process's queued
 	/// saves first.
 	#[cfg(not(target_arch = "wasm32"))]
-			auto_secure_input: true,
-			secure_keyboard_entry: false,
-			secure_input_indication: true,
 	pub fn load() -> Self {
 		flush();
 		config_dir().map_or_else(Self::default, |dir| Self::load_from(&dir))
@@ -1713,6 +1797,12 @@ mod tests {
 			overscroll: false,
 			native_prompt: false,
 			prompt_style: PromptStyle::Starship,
+			prompt_shape: PromptShape::Chips,
+			prompt_collapse: false,
+			prompt_segments: Some(stencil_term::Layout {
+				left:  vec![String::from("dir"), String::from("vcs")],
+				right: vec![String::from("kubecontext")],
+			}),
 			msaa: Msaa::X4,
 			keymap: KeymapPreset::Tmux,
 			keymap_prefix: String::from("ctrl+a"),
@@ -1725,6 +1815,7 @@ mod tests {
 		assert_eq!(Settings::load_from(&dir), settings);
 		let saved = std::fs::read_to_string(dir.join(FILE)).expect("read");
 		assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");
+		assert!(saved.contains(r#""prompt_shape": "chips""#), "{saved}");
 		assert!(saved.contains(r#""msaa": "4x""#), "{saved}");
 		assert!(saved.contains(r#""keymap": "tmux""#), "{saved}");
 		assert!(saved.contains(r#""agent_placement": "replace_if_alone""#), "{saved}");
@@ -1735,6 +1826,7 @@ mod tests {
 		std::fs::write(
 			dir.join(FILE),
 			br#"{"font_size": 400, "frame_latency": 0, "prompt_look": "native", "prompt_style": "bogus", "keymap": "zellij",
+			"prompt_shape": "blob", "prompt_segments": ["dir"],
 			"keybinds": {"ctrl+a": "edit.select_all", "cmd+d": ["split_right", "new_tab"], "ctrl+b": []}}"#,
 		)
 		.expect("write");
@@ -1751,6 +1843,9 @@ mod tests {
 		assert_eq!(loaded.theme, ThemePref::Dark);
 		assert_eq!(loaded.keymap, KeymapPreset::Tern);
 		assert_eq!(loaded.prompt(), Some(PromptStyle::Imported));
+		assert_eq!(loaded.prompt_shape, PromptShape::Rounded);
+		assert_eq!(loaded.prompt_segments, None);
+		assert!(loaded.prompt_collapse);
 		std::fs::write(dir.join(FILE), b"not json").expect("write");
 		assert_eq!(Settings::load_from(&dir), Settings::default());
 		let _ = std::fs::remove_dir_all(&dir);

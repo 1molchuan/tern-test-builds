@@ -1,0 +1,11 @@
+//! The native prompt in bash, fish and PowerShell: each shell, started on a
+//! pseudoterminal with the native prompt in a preset, draws the preset's bar
+//! from its first prompt on, whatever prompt its startup files set. Shells
+//! that aren't installed are skipped. (zsh's are unit tests in `pty`.)
+
+#![cfg(unix)]
+
+mod bash;
+mod fish;
+mod pwsh;
+mod support;

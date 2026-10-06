@@ -575,6 +575,7 @@ impl Session {
 		// and every pane its scrollback cap.
 		client.surfaces(self.surface_env);
 		client.scrollback(self.scrollback);
+		client.prompt_config(self.prompt_config.clone());
 		// Scripts on this machine drive pages through windows that can.
 		if host == LOCAL && super::web::DRIVES_PAGES {
 			client.offer_browsers();
@@ -1231,6 +1232,7 @@ impl Session {
 					Update::Plugins(_) => "plugins",
 					Update::LensView { .. } => "lens_view",
 					Update::Effects(_) => "effects",
+					Update::Prompt { .. } => "prompt",
 					Update::OpenCall { .. } => "open_call",
 				},
 				"daemon message received"
@@ -1311,6 +1313,15 @@ impl Session {
 					self.hear_lens_view(tag(pane), block, view);
 				},
 				Update::Effects(json) => self.hear_effects(&json),
+				// A pane whose screen has not come yet takes it with its
+				// screen.
+				Update::Prompt { pane } => {
+					if let Some(term) = self.pane_mut(tag(pane)).and_then(|p| p.term.as_mut())
+						&& let Some(news) = daemon.take_prompt(pane)
+					{
+						news.apply(term.screen_mut());
+					}
+				},
 				#[cfg(not(target_arch = "wasm32"))]
 				Update::OpenCall { call, request } => {
 					self.hear_open_call(host, &daemon, call, &request);

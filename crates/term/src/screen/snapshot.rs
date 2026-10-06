@@ -12,7 +12,8 @@
 //! a full-screen program runs, alternate), whether the main one was cleared
 //! since it last scrolled, the cursor and its saved copies,
 //! the scroll region, modes, keyboard flags, character sets, tab stops,
-//! titles, the working directory, shell-integration state and hyperlinks.
+//! titles, the working directory, shell-integration state (the current and
+//! next prompt bars included) and hyperlinks.
 //! [`Screen::save_history`] is the scrollback: its cold pages are copied as
 //! they are stored (already packed and deflated) with their landmarks, the
 //! lines anchoring surfaces or carrying prompt bars, so restoring a long
@@ -35,13 +36,14 @@
 //! position (each mirror keeps its own) and the pager history past the
 //! scrollback.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 use prost::{Message, encoding::encoded_len_varint};
 use stencil_color::Rgb8;
 
 use super::{
 	Charset, Cursor, CursorShape, Modes, Saved, Screen,
+	bar::Bars,
 	links::HyperlinkPool,
 	pack::{self, Corrupt, Writer},
 	scrollback::{Landmark, Scrollback},
@@ -53,6 +55,7 @@ use crate::{
 	keys::KeyFlagStack,
 	mouse::{MouseEncoding, MouseTracking},
 	pb::term as pb,
+	prompt_bar::PromptBar,
 	surface::SurfaceId,
 };
 
@@ -221,6 +224,27 @@ impl Screen {
 			.prompt_input
 			.map(|p| Ok::<_, Corrupt>((size_of(p.below)?, size_of(p.col)?)))
 			.transpose()?;
+		let bar = |json: Option<String>| {
+			json
+				.map(|json| PromptBar::restore(&json).map(Arc::new).ok_or(Corrupt))
+				.transpose()
+		};
+		fn json<T: serde::de::DeserializeOwned>(json: Option<String>) -> Result<Option<T>, Corrupt> {
+			json
+				.map(|json| serde_json::from_str(&json).map_err(|_| Corrupt))
+				.transpose()
+		}
+		s.bars = Bars {
+			current: bar(m.prompt_bar)?,
+			next: bar(m.prompt_bar_next)?,
+			next_state: json(m.prompt_state_next)?,
+			up: m.prompt_bar_up,
+			config: json(m.prompt_config)?.unwrap_or_default(),
+			values: Arc::new(json(m.prompt_values)?.unwrap_or_default()),
+			// A prediction is this screen's own (its input): a restored
+			// provisional bar is the live one.
+			..Bars::default()
+		};
 		s.restore_surfaces(m.surfaces_next, &m.surfaces, true);
 		Ok(s)
 	}
@@ -229,43 +253,53 @@ impl Screen {
 impl From<&Screen> for pb::Screen {
 	fn from(s: &Screen) -> Self {
 		Self {
-			cols:             size_code(s.cols),
-			rows:             size_code(s.rows),
-			grid:             grid_code(&s.grid),
-			main_stash:       s.main_stash.as_ref().map(grid_code),
-			cursor:           Some(pb::Cursor::from(&s.cursor)),
-			saved_main:       s.saved[0].as_ref().map(pb::SavedCursor::from),
-			saved_alt:        s.saved[1].as_ref().map(pb::SavedCursor::from),
-			top:              size_code(s.top),
-			bottom:           size_code(s.bottom),
-			modes:            Some(pb::Modes::from(&s.modes)),
-			tabs:             s
+			cols:              size_code(s.cols),
+			rows:              size_code(s.rows),
+			grid:              grid_code(&s.grid),
+			main_stash:        s.main_stash.as_ref().map(grid_code),
+			cursor:            Some(pb::Cursor::from(&s.cursor)),
+			saved_main:        s.saved[0].as_ref().map(pb::SavedCursor::from),
+			saved_alt:         s.saved[1].as_ref().map(pb::SavedCursor::from),
+			top:               size_code(s.top),
+			bottom:            size_code(s.bottom),
+			modes:             Some(pb::Modes::from(&s.modes)),
+			tabs:              s
 				.tabs
 				.iter()
 				.enumerate()
 				.filter(|(_, t)| **t)
 				.map(|(col, _)| size_code(col))
 				.collect(),
-			g0:               charset_code(s.charsets[0]),
-			g1:               charset_code(s.charsets[1]),
-			shift:            size_code(s.shift),
-			title:            s.title.clone(),
-			icon_title:       s.icon_title.clone(),
-			cwd:              s.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned()),
-			key_flags_main:   s.key_flags[0].entries().to_vec(),
-			key_flags_alt:    s.key_flags[1].entries().to_vec(),
-			cursor_shape:     shape_code(s.cursor_shape),
-			cursor_shape_set: s.cursor_shape_set,
-			last_exit_status: s.last_exit_status,
-			command_running:  s.command_running,
-			active_link:      s.active_link,
-			link_keys:        s.links.keys().map(<[u8]>::to_vec).collect(),
-			surfaces_next:    s.surfaces.next,
-			surfaces:         s.surfaces_snapshot(),
-			cleared:          s.cleared,
-			prompt_input:     s
+			g0:                charset_code(s.charsets[0]),
+			g1:                charset_code(s.charsets[1]),
+			shift:             size_code(s.shift),
+			title:             s.title.clone(),
+			icon_title:        s.icon_title.clone(),
+			cwd:               s.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned()),
+			key_flags_main:    s.key_flags[0].entries().to_vec(),
+			key_flags_alt:     s.key_flags[1].entries().to_vec(),
+			cursor_shape:      shape_code(s.cursor_shape),
+			cursor_shape_set:  s.cursor_shape_set,
+			last_exit_status:  s.last_exit_status,
+			command_running:   s.command_running,
+			active_link:       s.active_link,
+			link_keys:         s.links.keys().map(<[u8]>::to_vec).collect(),
+			surfaces_next:     s.surfaces.next,
+			surfaces:          s.surfaces_snapshot(),
+			cleared:           s.cleared,
+			prompt_input:      s
 				.prompt_input
 				.map(|(below, col)| pb::PromptInput { below: size_code(below), col: size_code(col) }),
+			prompt_bar:        s.bars.current.as_ref().map(|bar| bar.json().to_owned()),
+			prompt_bar_next:   s.bars.next.as_ref().map(|bar| bar.json().to_owned()),
+			prompt_bar_up:     s.bars.up,
+			prompt_config:     Some(serde_json::to_string(&s.bars.config).unwrap_or_default()),
+			prompt_state_next: s
+				.bars
+				.next_state
+				.as_ref()
+				.and_then(|state| serde_json::to_string(state).ok()),
+			prompt_values:     Some(serde_json::to_string(&*s.bars.values).unwrap_or_default()),
 		}
 	}
 }

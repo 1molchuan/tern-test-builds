@@ -7481,6 +7481,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-prompt"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "kanal",
+ "libc",
+ "parking_lot",
+ "serde_json",
+ "stencil-platform",
+ "stencil-term",
+ "stencil-vcs",
+ "tempfile",
+ "tracing",
+ "windows-sys 0.61.2",
+ "yaml-rust",
+]
+
+[[package]]
 name = "stencil-reel"
 version = "0.1.0"
 dependencies = [
@@ -7596,6 +7614,7 @@ dependencies = [
  "prost-build",
  "protox",
  "regex",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "stencil-color",
@@ -7614,7 +7633,6 @@ name = "stencil-termview"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "serde_json",
  "stencil-icons",
  "stencil-kit",
  "stencil-platform",
@@ -7676,6 +7694,7 @@ dependencies = [
  "stencil-platform",
  "stencil-plugins",
  "stencil-procs",
+ "stencil-prompt",
  "stencil-screen",
  "stencil-sqlite",
  "stencil-surface",

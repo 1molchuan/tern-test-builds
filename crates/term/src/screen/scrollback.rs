@@ -758,7 +758,7 @@ mod tests {
 	use super::*;
 	use crate::{
 		cell::{Color, Pen},
-		prompt_bar::PromptBar,
+		prompt_bar::{BarState, PromptBar},
 	};
 
 	/// A one-cell line reading `n`'s last digit.
@@ -912,8 +912,10 @@ mod tests {
 	/// prompt bars (one on the third page, one in the tail), the oldest ten
 	/// lines dropped.
 	fn landmarked() -> Scrollback {
-		let bar =
-			RowBar { bar: Arc::new(PromptBar::from_json(r#"{"v":1}"#).expect("a bar")), live: false };
+		let bar = RowBar {
+			bar:   Arc::new(PromptBar::from_json(r#"{"v":1}"#).expect("a bar")),
+			state: BarState::Collapsed,
+		};
 		let mut sb = Scrollback::new();
 		for n in 0..(PAGE * 5) {
 			let mut l = line(n);

@@ -531,6 +531,8 @@ pub struct Screen {
 	/// Prompt bars in `history`: (absolute line, bar), oldest first (see
 	/// `screen/bar.rs`).
 	bar_index:           std::collections::VecDeque<(u64, crate::prompt_bar::RowBar)>,
+	/// The prompt bars' lifecycle (see `screen/bar.rs`).
+	bars:                bar::Bars,
 	/// Host-originated TSP events waiting to be written to the program.
 	surface_input:       Vec<u8>,
 	/// Frames rendered but not yet acknowledged: (surface, highest seq).
@@ -644,6 +646,7 @@ impl Screen {
 			surfaces,
 			surface_anchors: std::collections::VecDeque::new(),
 			bar_index: std::collections::VecDeque::new(),
+			bars: bar::Bars::default(),
 			surface_input: Vec::new(),
 			surface_acks: Vec::new(),
 			inline_undo: None,
@@ -1520,6 +1523,9 @@ impl Screen {
 		} else {
 			self.cursor_vertical(1, false, false);
 		}
+		if self.bars.enter {
+			self.prompt_bar_newline();
+		}
 	}
 
 	/// LF/VT/FF: index, plus a carriage return in LNM mode
@@ -1769,6 +1775,7 @@ impl Screen {
 	/// is left.
 	fn full_reset(&mut self) {
 		self.surfaces_reset();
+		self.bars = bar::Bars::default();
 		if self.alt_screen() {
 			self.toggle_alt(true);
 		}

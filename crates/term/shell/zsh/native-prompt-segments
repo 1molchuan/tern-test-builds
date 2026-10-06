@@ -1,5 +1,6 @@
-# The native prompt's segments (see native-prompt, which sources this file
-# when it takes over). Each element of POWERLEVEL9K_*_PROMPT_ELEMENTS is drawn
+# The native prompt's segments for style `imported`, the user's own p10k
+# configuration (see native-prompt, which sources this file when it takes over;
+# presets send facts instead). Each element of POWERLEVEL9K_*_PROMPT_ELEMENTS is drawn
 # by `_npp_seg_<element>`, a port of p10k's `prompt_<element>`; an element may
 # also define `_npp_init_<element>`, run when the configuration is read (what
 # depends only on it), and `_npp_fetch_<element>`, run at every prompt before
@@ -20,7 +21,7 @@ _npp_python_version() {
 }
 
 _npp_seg_os_icon() {
-	_npp_segment '' black white '' "$_npp_os_icon" -
+	_npp_segment '' black white '' "$_npp_os_icon"
 }
 
 _npp_seg_dir() {
@@ -290,25 +291,12 @@ _npp_dir_emit() {
 	_npp_color dir "$_npp_dir_state" BACKGROUND blue; bg=$REPLY
 	_npp_color dir "$_npp_dir_state" FOREGROUND "$_npp_color1"; fg=$REPLY
 	style=%b${${bg:+"%K{$bg}"}:-%k}${${fg:+"%F{$fg}"}:-%f}
-	local -a native
-	local -i nparts=$#parts
-	for (( i = 1; i <= nparts; ++i )); do
-		local part=${parts[i]//$'\2'} span=path
-		[[ $parts[i] == *$'\2' || i -eq nparts ]] && span=anchor
-		[[ $part == $'\1'* ]] && part=$_npp_dir_delim${part#$'\1'}
-		part=${part//$'\1'/$_npp_dir_delim}
-		(( i < nparts )) && part+=/
-		if [[ $span == $native[-1] && $#native -ge 2 ]]; then
-			native[-2]+=$part
-		elif [[ -n $part ]]; then
-			native+=($part $span)
-		fi
-		if (( d < 0 )) && [[ -n $_npp_dir_short[i] ]]; then
+	for (( i = 1; d < 0 && i <= $#parts; ++i )); do
+		if [[ -n $_npp_dir_short[i] ]]; then
 			parts[i]=$'\3'${_npp_dir_short[i]}$'\1\3'
 			(( d += _npp_dir_saved[i] ))
 		fi
 	done
-	(( _npp_dir_w )) && native+=('' lock)
 	parts=("${(@)parts//\%/%%}")
 	local home=\~
 	(( $+POWERLEVEL9K_HOME_FOLDER_ABBREVIATION )) && home=${(g::)POWERLEVEL9K_HOME_FOLDER_ABBREVIATION}
@@ -374,7 +362,7 @@ _npp_dir_emit() {
 	fi
 	local content="${(pj.$sep.)parts}"
 	(( $1 == 0 )) && { _npp_width $content; typeset -gi _npp_dir_len=REPLY }
-	_npp_segment "$_npp_dir_state" blue "$_npp_color1" "$_npp_dir_icon" "$content" '' "${native[@]}"
+	_npp_segment "$_npp_dir_state" blue "$_npp_color1" "$_npp_dir_icon" "$content"
 }
 
 _npp_seg_vcs() {
@@ -382,29 +370,13 @@ _npp_seg_vcs() {
 		ok|stale) ;;
 		loading)
 			_npp_str VCS_LOADING_TEXT loading
-			_npp_segment LOADING 8 "$_npp_color1" VCS_LOADING_ICON "$REPLY" pending
+			_npp_segment LOADING 8 "$_npp_color1" VCS_LOADING_ICON "$REPLY"
 			return
 			;;
 		*) return;;
 	esac
 	local state=
 	[[ $_npp_vcs_state == stale ]] && state=LOADING
-	local -a spans
-	if [[ -n $VCS_STATUS_LOCAL_BRANCH ]]; then
-		spans+=("$VCS_STATUS_LOCAL_BRANCH" branch)
-	elif [[ -n $VCS_STATUS_TAG ]]; then
-		spans+=("$VCS_STATUS_TAG" tag)
-	else
-		spans+=("${VCS_STATUS_COMMIT[1,8]}" commit)
-	fi
-	(( VCS_STATUS_COMMITS_BEHIND )) && spans+=("$VCS_STATUS_COMMITS_BEHIND" behind)
-	(( VCS_STATUS_COMMITS_AHEAD )) && spans+=("$VCS_STATUS_COMMITS_AHEAD" ahead)
-	(( VCS_STATUS_STASHES )) && spans+=("$VCS_STATUS_STASHES" stash)
-	[[ -n $VCS_STATUS_ACTION ]] && spans+=("$VCS_STATUS_ACTION" action)
-	(( VCS_STATUS_NUM_CONFLICTED > 0 )) && spans+=("$VCS_STATUS_NUM_CONFLICTED" conflicted)
-	(( VCS_STATUS_NUM_STAGED > 0 )) && spans+=("$VCS_STATUS_NUM_STAGED" staged)
-	(( VCS_STATUS_NUM_UNSTAGED > 0 )) && spans+=("$VCS_STATUS_NUM_UNSTAGED" modified)
-	(( VCS_STATUS_NUM_UNTRACKED > 0 )) && spans+=("$VCS_STATUS_NUM_UNTRACKED" untracked)
 	local -a hooks=(vcs-detect-changes git-untracked git-aheadbehind git-stash git-remotebranch git-tagname)
 	(( $+POWERLEVEL9K_VCS_GIT_HOOKS )) && hooks=($POWERLEVEL9K_VCS_GIT_HOOKS)
 	if [[ $POWERLEVEL9K_VCS_DISABLE_GITSTATUS_FORMATTING == true ]]; then
@@ -420,7 +392,7 @@ _npp_seg_vcs() {
 			fi
 		fi
 		_npp_vcs_icon $VCS_STATUS_REMOTE_URL
-		_npp_segment $state $_npp_vcs_bg[$state] "$_npp_color1" "$REPLY" '' $_npp_vcs_tone[$state] "${spans[@]}"
+		_npp_segment $state $_npp_vcs_bg[$state] "$_npp_color1" "$REPLY" ''
 		return
 	fi
 	(( ${hooks[(I)git-untracked]} )) || VCS_STATUS_HAS_UNTRACKED=0
@@ -523,7 +495,7 @@ _npp_seg_vcs() {
 			_npp_vcs_fmt STASH " $REPLY$VCS_STATUS_STASHES"
 		fi
 	fi
-	_npp_segment $state $_npp_vcs_bg[$state] "$_npp_color1" "$icon" "$content" $_npp_vcs_tone[$state] "${spans[@]}"
+	_npp_segment $state $_npp_vcs_bg[$state] "$_npp_color1" "$icon" "$content"
 }
 
 # Appends a styled part to `content` (in _npp_seg_vcs).
@@ -572,7 +544,7 @@ _npp_seg_prompt_char() {
 		VIOWR) ch='▶';;
 		*) ch='❯';;
 	esac
-	_npp_segment ${ok}_$_npp_mode "$_npp_color1" $fg '' $ch -
+	_npp_segment ${ok}_$_npp_mode "$_npp_color1" $fg '' $ch
 }
 
 _npp_seg_vi_mode() {
@@ -583,24 +555,24 @@ _npp_seg_vi_mode() {
 		VIVIS)
 			if (( $+POWERLEVEL9K_VI_VISUAL_MODE_STRING )); then
 				_npp_str VI_VISUAL_MODE_STRING; vis=$REPLY
-				_npp_segment VISUAL "$_npp_color1" white '' "$vis" '' "$vis" strong
+				_npp_segment VISUAL "$_npp_color1" white '' "$vis"
 			else
-				_npp_segment NORMAL "$_npp_color1" white '' "$cmd" '' "$cmd" strong
+				_npp_segment NORMAL "$_npp_color1" white '' "$cmd"
 			fi
 			;;
 		VICMD)
-			_npp_segment NORMAL "$_npp_color1" white '' "$cmd" '' "$cmd" strong
+			_npp_segment NORMAL "$_npp_color1" white '' "$cmd"
 			;;
 		VIOWR)
 			if (( $+POWERLEVEL9K_VI_OVERWRITE_MODE_STRING )); then
 				_npp_str VI_OVERWRITE_MODE_STRING; owr=$REPLY
-				_npp_segment OVERWRITE "$_npp_color1" blue '' "$owr" '' "$owr" strong
+				_npp_segment OVERWRITE "$_npp_color1" blue '' "$owr"
 			elif [[ -n $ins ]]; then
-				_npp_segment INSERT "$_npp_color1" blue '' "$ins" '' "$ins" strong
+				_npp_segment INSERT "$_npp_color1" blue '' "$ins"
 			fi
 			;;
 		*)
-			[[ -n $ins ]] && _npp_segment INSERT "$_npp_color1" blue '' "$ins" '' "$ins" strong
+			[[ -n $ins ]] && _npp_segment INSERT "$_npp_color1" blue '' "$ins"
 			;;
 	esac
 }
@@ -641,13 +613,13 @@ _npp_seg_status() {
 	_npp_bool STATUS_OK_IN_NON_VERBOSE 0; ok_non_verbose=REPLY
 	if (( _npp_status )); then
 		if (( !cross && verbose )); then
-			_npp_segment $state red yellow1 CARRIAGE_RETURN_ICON "$text" error "$text" num
+			_npp_segment $state red yellow1 CARRIAGE_RETURN_ICON "$text"
 		else
-			_npp_segment $state "$_npp_color1" red FAIL_ICON '' error
+			_npp_segment $state "$_npp_color1" red FAIL_ICON ''
 		fi
 	elif (( verbose || ok_non_verbose )); then
 		[[ $state == OK ]] && text=
-		_npp_segment $state "$_npp_color1" green OK_ICON "$text" success
+		_npp_segment $state "$_npp_color1" green OK_ICON "$text"
 	fi
 }
 
@@ -699,7 +671,7 @@ _npp_seg_command_execution_time() {
 			fi
 		fi
 	fi
-	_npp_segment '' red yellow1 EXECUTION_TIME_ICON "$text" '' "$text" num
+	_npp_segment '' red yellow1 EXECUTION_TIME_ICON "$text"
 }
 
 _npp_seg_background_jobs() {
@@ -712,9 +684,9 @@ _npp_seg_background_jobs() {
 		fi
 	fi
 	if [[ -n $text ]]; then
-		_npp_segment '' "$_npp_color1" cyan BACKGROUND_JOBS_ICON "$text" info "$text" num
+		_npp_segment '' "$_npp_color1" cyan BACKGROUND_JOBS_ICON "$text"
 	else
-		_npp_segment '' "$_npp_color1" cyan BACKGROUND_JOBS_ICON '' info
+		_npp_segment '' "$_npp_color1" cyan BACKGROUND_JOBS_ICON ''
 	fi
 }
 
@@ -725,7 +697,7 @@ _npp_seg_direnv() {
 
 _npp_seg_yazi() {
 	[[ -n $YAZI_LEVEL ]] || return
-	_npp_segment '' "$_npp_color1" yellow YAZI_ICON "${YAZI_LEVEL//\%/%%}" '' "$YAZI_LEVEL" num
+	_npp_segment '' "$_npp_color1" yellow YAZI_ICON "${YAZI_LEVEL//\%/%%}"
 }
 
 _npp_seg_virtualenv() {
@@ -762,7 +734,7 @@ _npp_seg_virtualenv() {
 	_npp_str VIRTUALENV_LEFT_DELIMITER '('; ld=$REPLY
 	_npp_str VIRTUALENV_RIGHT_DELIMITER ')'; rd=$REPLY
 	msg+="$ld${v//\%/%%}$rd"
-	_npp_segment '' blue "$_npp_color1" PYTHON_ICON "$msg" '' "$v"
+	_npp_segment '' blue "$_npp_color1" PYTHON_ICON "$msg"
 }
 
 _npp_seg_anaconda() {
@@ -797,7 +769,7 @@ _npp_seg_rust_version() {
 	_npp_cached_cmd 0 "rustc $RUSTUP_TOOLCHAIN $project ${(j: :)deps}" $deps -- rustc --version || return
 	local v=${${REPLY#rustc }%% *}
 	[[ -n $v ]] || return
-	_npp_segment '' darkorange "$_npp_color1" RUST_ICON "${v//\%/%%}" '' "$v"
+	_npp_segment '' darkorange "$_npp_color1" RUST_ICON "${v//\%/%%}"
 }
 
 _npp_seg_go_version() {
@@ -819,7 +791,7 @@ _npp_seg_go_version() {
 			_npp_upglob go.mod -. || return
 		fi
 	fi
-	_npp_segment '' green grey93 GO_ICON "${v//\%/%%}" '' "$v"
+	_npp_segment '' green grey93 GO_ICON "${v//\%/%%}"
 }
 
 _npp_seg_node_version() {
@@ -833,7 +805,7 @@ _npp_seg_node_version() {
 	_npp_cached_cmd 0 "node ${(j: :)deps}" $deps -- node --version || return
 	[[ $REPLY == v?* ]] || return
 	local v=${REPLY#v}
-	_npp_segment '' green white NODE_ICON "${v//\%/%%}" '' "$v"
+	_npp_segment '' green white NODE_ICON "${v//\%/%%}"
 }
 
 _npp_seg_context() {
@@ -863,366 +835,23 @@ _npp_seg_context() {
 			text=$REPLY
 		fi
 	fi
-	local tone=
-	case $state in
-		ROOT) tone=warning;;
-		REMOTE*) tone=info;;
-	esac
-	_npp_segment $state "$_npp_color1" yellow '' "$text" $tone
+	_npp_segment $state "$_npp_color1" yellow '' "$text"
 }
 
 _npp_seg_load() {
 	[[ -n $_npp_load ]] || return
 	local -F pct='100. * _npp_load / _npp_num_cpus'
 	if (( pct > ${POWERLEVEL9K_LOAD_CRITICAL_PCT:-70} )); then
-		_npp_segment CRITICAL red "$_npp_color1" LOAD_ICON "$_npp_load" error "$_npp_load" num
+		_npp_segment CRITICAL red "$_npp_color1" LOAD_ICON "$_npp_load"
 	elif (( pct > ${POWERLEVEL9K_LOAD_WARNING_PCT:-50} )); then
-		_npp_segment WARNING yellow "$_npp_color1" LOAD_ICON "$_npp_load" warning "$_npp_load" num
+		_npp_segment WARNING yellow "$_npp_color1" LOAD_ICON "$_npp_load"
 	else
-		_npp_segment NORMAL green "$_npp_color1" LOAD_ICON "$_npp_load" '' "$_npp_load" num
+		_npp_segment NORMAL green "$_npp_color1" LOAD_ICON "$_npp_load"
 	fi
 }
 
 _npp_seg_time() {
-	_npp_segment '' "$_npp_color2" "$_npp_color1" TIME_ICON "${_npp_time//\%/%%}" muted "$_npp_time"
-}
-
-# Starts gitstatusd from p10k's bundled copy; 1 when it can't.
-_npp_gitstatus_start() {
-	(( $+GITSTATUS_DAEMON_PID_NPP )) && return 0
-	(( $+commands[git] )) || return 1
-	local dir=${POWERLEVEL9K_GITSTATUS_DIR:-$_npp_root/gitstatus}
-	[[ -r $dir/gitstatus.plugin.zsh ]] || return 1
-	(( $+functions[gitstatus_start_npp_] )) || builtin source $dir/gitstatus.plugin.zsh _npp_ || return 1
-	local -a flags=(
-		-s ${POWERLEVEL9K_VCS_STAGED_MAX_NUM:-1}
-		-u ${POWERLEVEL9K_VCS_UNSTAGED_MAX_NUM:-1}
-		-d ${POWERLEVEL9K_VCS_UNTRACKED_MAX_NUM:-1}
-		-c ${POWERLEVEL9K_VCS_CONFLICTED_MAX_NUM:-1}
-		-m ${POWERLEVEL9K_VCS_MAX_INDEX_SIZE_DIRTY:--1}
-		-t ${POWERLEVEL9K_GITSTATUS_INIT_TIMEOUT_SEC:-10}
-	)
-	[[ $POWERLEVEL9K_VCS_RECURSE_UNTRACKED_DIRS == true ]] && flags+=-e
-	gitstatus_start_npp_ $flags NPP 2>/dev/null
-}
-
-# Saves the VCS_STATUS_* of the last reply for its repository.
-_npp_vcs_save() {
-	local z=$'\0' name
-	local v=
-	for name in $_npp_vcs_vars; do
-		v+=${(P)name}$z
-	done
-	_npp_vcs_last[$VCS_STATUS_WORKDIR]=$v
-}
-
-# Restores the last known VCS_STATUS_* for the current directory's repository.
-_npp_vcs_restore() {
-	local dir=$_npp_cwd_a v
-	while true; do
-		v=$_npp_vcs_last[$dir]
-		[[ -n $v ]] && break
-		[[ $dir == (/|.) ]] && return 1
-		dir=${dir:h}
-	done
-	local -a vals=("${(@0)v}")
-	local -i i
-	for i in {1..$#_npp_vcs_vars}; do
-		typeset -g $_npp_vcs_vars[i]=$vals[i]
-	done
-}
-
-# A repository VCS_DISABLED_WORKDIR_PATTERN excludes counts as no repository.
-_npp_vcs_ignore() {
-	if [[ $VCS_STATUS_RESULT == ok-* && -n $POWERLEVEL9K_VCS_DISABLED_WORKDIR_PATTERN &&
-	      $VCS_STATUS_WORKDIR == $~POWERLEVEL9K_VCS_DISABLED_WORKDIR_PATTERN ]]; then
-		VCS_STATUS_RESULT=norepo${VCS_STATUS_RESULT#ok}
-	fi
-}
-
-# Forgets the saved status of $1 and every directory above it: gitstatusd
-# says it is in no repository.
-_npp_vcs_purge() {
-	local dir=$1
-	while true; do
-		_npp_vcs_last[$dir]=
-		_npp_vcs_slow[$dir]=
-		[[ $dir == (/|.) ]] && break
-		dir=${dir:h}
-	done
-}
-
-# Sends one query for $1 (full, or without the index with -p), waiting at
-# most $2 seconds; a later answer arrives in _npp_vcs_resume. Returns 1
-# when gitstatusd can't be asked.
-_npp_vcs_ask() {
-	local dir=$1 timeout=$2
-	if [[ $_npp_vcs_backend == git ]]; then
-		_npp_git_ask $dir
-		return
-	fi
-	local -i full=1
-	[[ $3 == -p ]] && full=0
-	_npp_vcs_start=$EPOCHREALTIME
-	gitstatus_query_npp_ -d $dir -t $timeout $3 -c "_npp_vcs_resume $full ${(q)dir}" NPP || return 1
-	_npp_vcs_ignore
-	case $VCS_STATUS_RESULT in
-		tout) _npp_vcs_pending=1;;
-		norepo-sync) _npp_vcs_purge $dir;;
-		ok-sync) _npp_vcs_save;;
-	esac
-	return 0
-}
-
-# Asks git itself about $1 in the background, without gitstatusd, waiting up
-# to $2 seconds for the answer (p10k's VCS_MAX_SYNC_LATENCY_SECONDS): it
-# arrives in _npp_git_read as the VCS_STATUS_* gitstatus would have set.
-_npp_git_ask() {
-	_npp_vcs_pending=1
-	_npp_vcs_git_dir=$1
-	_npp_vcs_start=$EPOCHREALTIME
-	local -i fd
-	exec {fd}< <(_npp_git_collect $1 2>/dev/null)
-	# zselect counts hundredths of a second; the answer is printed at once.
-	local -i wait=$(( ceil(${2:-0} * 100) ))
-	if (( wait > 0 )) && zselect -t $wait -r $fd 2>/dev/null; then
-		local -i _npp_sync=1
-		_npp_git_read $fd
-		return 0
-	fi
-	if [[ -o interactive ]] && zle -F $fd _npp_git_read 2>/dev/null; then
-		return 0
-	fi
-	_npp_git_read $fd
-}
-
-# Runs in the background: git's view of $1, printed as assignments to
-# VCS_STATUS_* at once when complete.
-_npp_git_collect() {
-	emulate -L zsh -o extended_glob -o no_aliases
-	builtin cd -q -- $1 2>/dev/null || { print -r -- 'VCS_STATUS_RESULT=norepo-async'; return }
-	local -a top
-	top=(${(f)"$(command git rev-parse --show-toplevel --absolute-git-dir 2>/dev/null)"})
-	if (( $#top != 2 )); then
-		print -r -- 'VCS_STATUS_RESULT=norepo-async'
-		return
-	fi
-	local -a untracked=(-unormal)
-	[[ $POWERLEVEL9K_VCS_RECURSE_UNTRACKED_DIRS == true ]] && untracked=(-uall)
-	local -a lines=(${(f)"$(command git status --porcelain=v2 --branch --show-stash $untracked 2>/dev/null)"})
-	local VCS_STATUS_WORKDIR=$top[1] VCS_STATUS_COMMIT= VCS_STATUS_LOCAL_BRANCH= VCS_STATUS_REMOTE_BRANCH=
-	local VCS_STATUS_REMOTE_NAME= VCS_STATUS_REMOTE_URL= VCS_STATUS_ACTION= VCS_STATUS_TAG=
-	local VCS_STATUS_PUSH_REMOTE_NAME= VCS_STATUS_PUSH_REMOTE_URL= VCS_STATUS_COMMIT_SUMMARY=
-	local -i VCS_STATUS_INDEX_SIZE=0 VCS_STATUS_NUM_STAGED=0 VCS_STATUS_NUM_UNSTAGED=0
-	local -i VCS_STATUS_NUM_CONFLICTED=0 VCS_STATUS_NUM_UNTRACKED=0 VCS_STATUS_COMMITS_AHEAD=0
-	local -i VCS_STATUS_COMMITS_BEHIND=0 VCS_STATUS_STASHES=0 VCS_STATUS_NUM_UNSTAGED_DELETED=0
-	local -i VCS_STATUS_NUM_STAGED_NEW=0 VCS_STATUS_NUM_STAGED_DELETED=0 VCS_STATUS_PUSH_COMMITS_AHEAD=0
-	local -i VCS_STATUS_PUSH_COMMITS_BEHIND=0 VCS_STATUS_NUM_SKIP_WORKTREE=0 VCS_STATUS_NUM_ASSUME_UNCHANGED=0
-	local -i VCS_STATUS_HAS_STAGED=0 VCS_STATUS_HAS_UNSTAGED=0 VCS_STATUS_HAS_CONFLICTED=0 VCS_STATUS_HAS_UNTRACKED=0
-	local line upstream= xy
-	for line in $lines; do
-		case $line in
-			'# branch.oid '*) [[ $line == *'(initial)' ]] || VCS_STATUS_COMMIT=${line#\# branch.oid };;
-			'# branch.head '*) [[ $line == *'(detached)' ]] || VCS_STATUS_LOCAL_BRANCH=${line#\# branch.head };;
-			'# branch.upstream '*) upstream=${line#\# branch.upstream };;
-			'# branch.ab '*)
-				local -a ab=(${=line#\# branch.ab })
-				VCS_STATUS_COMMITS_AHEAD=${ab[1]#+}
-				VCS_STATUS_COMMITS_BEHIND=${ab[2]#-}
-				;;
-			'# stash '*) VCS_STATUS_STASHES=${line#\# stash };;
-			[12]' '*)
-				xy=${line[3,4]}
-				if [[ $xy[1] != . ]]; then
-					(( ++VCS_STATUS_NUM_STAGED ))
-					[[ $xy[1] == A ]] && (( ++VCS_STATUS_NUM_STAGED_NEW ))
-					[[ $xy[1] == D ]] && (( ++VCS_STATUS_NUM_STAGED_DELETED ))
-				fi
-				if [[ $xy[2] != . ]]; then
-					(( ++VCS_STATUS_NUM_UNSTAGED ))
-					[[ $xy[2] == D ]] && (( ++VCS_STATUS_NUM_UNSTAGED_DELETED ))
-				fi
-				;;
-			'u '*) (( ++VCS_STATUS_NUM_CONFLICTED ));;
-			'? '*) (( ++VCS_STATUS_NUM_UNTRACKED ));;
-		esac
-	done
-	(( VCS_STATUS_HAS_STAGED = VCS_STATUS_NUM_STAGED > 0 ))
-	(( VCS_STATUS_HAS_UNSTAGED = VCS_STATUS_NUM_UNSTAGED > 0 ))
-	(( VCS_STATUS_HAS_CONFLICTED = VCS_STATUS_NUM_CONFLICTED > 0 ))
-	(( VCS_STATUS_HAS_UNTRACKED = VCS_STATUS_NUM_UNTRACKED > 0 ))
-	# gitstatusd reports at most *_MAX_NUM of each (-1: all).
-	local kind max
-	for kind max in STAGED ${POWERLEVEL9K_VCS_STAGED_MAX_NUM:-1} UNSTAGED ${POWERLEVEL9K_VCS_UNSTAGED_MAX_NUM:-1} \
-		UNTRACKED ${POWERLEVEL9K_VCS_UNTRACKED_MAX_NUM:-1} CONFLICTED ${POWERLEVEL9K_VCS_CONFLICTED_MAX_NUM:-1}; do
-		(( max >= 0 && VCS_STATUS_NUM_$kind > max )) && (( VCS_STATUS_NUM_$kind = max ))
-	done
-	if [[ -n $upstream ]]; then
-		VCS_STATUS_REMOTE_NAME=$(command git config branch.$VCS_STATUS_LOCAL_BRANCH.remote 2>/dev/null)
-		VCS_STATUS_REMOTE_BRANCH=${upstream#$VCS_STATUS_REMOTE_NAME/}
-		VCS_STATUS_REMOTE_URL=$(command git config remote.$VCS_STATUS_REMOTE_NAME.url 2>/dev/null)
-	fi
-	if [[ -n $VCS_STATUS_LOCAL_BRANCH ]]; then
-		local push
-		# gitstatusd counts against the push branch only where it isn't the
-		# upstream.
-		if push=$(command git rev-parse --abbrev-ref '@{push}' 2>/dev/null) && [[ -n $push && $push != $upstream ]]; then
-			local -a counts=(${=$(command git rev-list --left-right --count 'HEAD...@{push}' 2>/dev/null)})
-			VCS_STATUS_PUSH_COMMITS_AHEAD=${counts[1]:-0}
-			VCS_STATUS_PUSH_COMMITS_BEHIND=${counts[2]:-0}
-			VCS_STATUS_PUSH_REMOTE_NAME=$(command git config branch.$VCS_STATUS_LOCAL_BRANCH.pushRemote 2>/dev/null ||
-				command git config remote.pushDefault 2>/dev/null || print -r -- $VCS_STATUS_REMOTE_NAME)
-			VCS_STATUS_PUSH_REMOTE_URL=$(command git config remote.$VCS_STATUS_PUSH_REMOTE_NAME.url 2>/dev/null)
-		fi
-	fi
-	if [[ -n $VCS_STATUS_COMMIT ]]; then
-		VCS_STATUS_TAG=${${(fo)"$(command git tag --points-at HEAD 2>/dev/null)"}[-1]}
-		VCS_STATUS_COMMIT_SUMMARY=$(command git log -1 --format=%s 2>/dev/null)
-	fi
-	# The operation in progress, named as gitstatusd names it.
-	local g=$top[2]
-	if [[ -d $g/rebase-merge ]]; then
-		[[ -f $g/rebase-merge/interactive ]] && VCS_STATUS_ACTION=rebase-i || VCS_STATUS_ACTION=rebase-m
-	elif [[ -d $g/rebase-apply ]]; then
-		if [[ -f $g/rebase-apply/rebasing ]]; then
-			VCS_STATUS_ACTION=rebase
-		elif [[ -f $g/rebase-apply/applying ]]; then
-			VCS_STATUS_ACTION=am
-		else
-			VCS_STATUS_ACTION=am/rebase
-		fi
-	elif [[ -f $g/MERGE_HEAD ]]; then
-		VCS_STATUS_ACTION=merge
-	elif [[ -f $g/CHERRY_PICK_HEAD ]]; then
-		[[ -d $g/sequencer ]] && VCS_STATUS_ACTION=cherry-seq || VCS_STATUS_ACTION=cherry
-	elif [[ -f $g/REVERT_HEAD ]]; then
-		[[ -d $g/sequencer ]] && VCS_STATUS_ACTION=revert-seq || VCS_STATUS_ACTION=revert
-	elif [[ -f $g/BISECT_LOG ]]; then
-		VCS_STATUS_ACTION=bisect
-	fi
-	local -a out=('VCS_STATUS_RESULT=ok-async')
-	local name
-	for name in $_npp_vcs_vars; do
-		out+=("$name=${(qq)${(P)name}}")
-	done
-	print -rl -- $out
-}
-
-# Reads what _npp_git_collect printed on fd $1.
-_npp_git_read() {
-	emulate -L zsh -o extended_glob -o no_aliases
-	local data=
-	read -r -d '' -u $1 data
-	zle -F $1 2>/dev/null
-	exec {1}<&-
-	local line
-	for line in ${(f)data}; do
-		[[ $line == VCS_STATUS_[A-Z_]##=* ]] && typeset -g ${line%%=*}="${(Q)line#*=}"
-	done
-	_npp_vcs_resume 1 $_npp_vcs_git_dir
-}
-
-# What the vcs segment shows for the current directory, from the saved
-# status and whether a query is in flight.
-_npp_vcs_settle() {
-	if _npp_vcs_restore; then
-		(( _npp_vcs_pending )) && _npp_vcs_state=stale || _npp_vcs_state=ok
-	else
-		(( _npp_vcs_pending )) && _npp_vcs_state=loading || _npp_vcs_state=none
-	fi
-}
-
-# Asks gitstatusd about the current directory at precmd like p10k: an unknown
-# directory first gets a quick answer without the index, then the full status
-# is awaited for at most VCS_MAX_SYNC_LATENCY_SECONDS (not at all on the first
-# prompt or in a repository known to be slow).
-_npp_vcs_query() {
-	_npp_vcs_state=none
-	[[ -n $_npp_vcs_backend ]] || return
-	if [[ -n $POWERLEVEL9K_VCS_DISABLED_DIR_PATTERN && $_npp_cwd == $~POWERLEVEL9K_VCS_DISABLED_DIR_PATTERN ]]; then
-		return
-	fi
-	if [[ $_npp_vcs_backend == git ]]; then
-		# Without a .git up the tree there is nothing to ask git about.
-		local dir=$_npp_cwd_a
-		until [[ -e $dir/.git || -n $GIT_DIR ]]; do
-			if [[ $dir == (/|.) ]]; then
-				_npp_vcs_purge $_npp_cwd_a
-				return
-			fi
-			dir=${dir:h}
-		done
-		if (( _npp_vcs_pending )); then
-			_npp_vcs_next=$_npp_cwd_a
-		else
-			# Unlike gitstatusd there is no quicker partial answer to show
-			# first, so even the first prompt waits.
-			local -F timeout=${POWERLEVEL9K_VCS_MAX_SYNC_LATENCY_SECONDS:-0.01}
-			(( timeout >= 0 )) || timeout=0
-			[[ $_npp_vcs_slow[$VCS_STATUS_WORKDIR] == 1 && $_npp_cwd_a/ == $VCS_STATUS_WORKDIR/* ]] && timeout=0
-			_npp_git_ask $_npp_cwd_a $timeout
-		fi
-		_npp_vcs_settle
-		return
-	fi
-	if (( _npp_vcs_pending )); then
-		# gitstatus allows one query in flight: ask again when it answers.
-		_npp_vcs_next=$_npp_cwd_a
-	else
-		local -F timeout=${POWERLEVEL9K_VCS_MAX_SYNC_LATENCY_SECONDS:-0.01}
-		(( timeout >= 0 )) || timeout=0
-		local dir=$_npp_cwd_a
-		while true; do
-			case $_npp_vcs_slow[$dir] in
-				'') [[ $dir == (/|.) ]] && break; dir=${dir:h};;
-				0) break;;
-				1) timeout=0; break;;
-			esac
-		done
-		if ! _npp_vcs_restore; then
-			_npp_vcs_ask $_npp_cwd_a $timeout -p || return
-			case $VCS_STATUS_RESULT in
-				tout) _npp_vcs_next=$_npp_cwd_a;;
-				norepo-sync) return;;
-			esac
-		fi
-		(( _npp_prompt_idx == 1 )) && timeout=0
-		(( _npp_vcs_pending )) || _npp_vcs_ask $_npp_cwd_a $timeout || return
-	fi
-	_npp_vcs_settle
-}
-
-# gitstatus's callback for an answer that came after the prompt was drawn:
-# $1 is 1 for a full query, $2 the directory asked about.
-_npp_vcs_resume() {
-	emulate -L zsh -o extended_glob -o no_aliases
-	_npp_vcs_pending=0
-	_npp_vcs_ignore
-	local -F latency=$(( EPOCHREALTIME - _npp_vcs_start ))
-	local -F max=${POWERLEVEL9K_VCS_MAX_SYNC_LATENCY_SECONDS:-0.01}
-	case $VCS_STATUS_RESULT in
-		ok-async)
-			if (( latency > max )); then
-				_npp_vcs_slow[$VCS_STATUS_WORKDIR]=1
-			elif (( $1 && latency < 0.8 * max )); then
-				_npp_vcs_slow[$VCS_STATUS_WORKDIR]=0
-			fi
-			_npp_vcs_save
-			# A quick answer is followed by the full one.
-			(( $1 )) || : ${_npp_vcs_next:=$2}
-			;;
-		norepo-async)
-			_npp_vcs_purge $2
-			;;
-	esac
-	if [[ -n $_npp_vcs_next ]]; then
-		local dir=$_npp_vcs_next
-		_npp_vcs_next=
-		_npp_vcs_ask $dir 0
-	fi
-	(( _npp_active )) || return 0
-	_npp_vcs_settle
-	_npp_async_update
+	_npp_segment '' "$_npp_color2" "$_npp_color1" TIME_ICON "${_npp_time//\%/%%}"
 }
 
 # The load average: read from /proc where there is one, else fetched from
@@ -1245,27 +874,9 @@ _npp_load_collect() {
 
 typeset -gA _npp_vcs_bg=(CLEAN 2 MODIFIED 3 UNTRACKED 2 LOADING 8 CONFLICTED 3)
 
-typeset -gA _npp_vcs_tone=(CLEAN success MODIFIED warning UNTRACKED info LOADING pending CONFLICTED error)
-
-typeset -ga _npp_vcs_vars=(
-	VCS_STATUS_WORKDIR VCS_STATUS_COMMIT VCS_STATUS_LOCAL_BRANCH VCS_STATUS_REMOTE_BRANCH
-	VCS_STATUS_REMOTE_NAME VCS_STATUS_REMOTE_URL VCS_STATUS_ACTION VCS_STATUS_INDEX_SIZE
-	VCS_STATUS_NUM_STAGED VCS_STATUS_NUM_UNSTAGED VCS_STATUS_NUM_CONFLICTED VCS_STATUS_NUM_UNTRACKED
-	VCS_STATUS_HAS_STAGED VCS_STATUS_HAS_UNSTAGED VCS_STATUS_HAS_CONFLICTED VCS_STATUS_HAS_UNTRACKED
-	VCS_STATUS_COMMITS_AHEAD VCS_STATUS_COMMITS_BEHIND VCS_STATUS_STASHES VCS_STATUS_TAG
-	VCS_STATUS_NUM_UNSTAGED_DELETED VCS_STATUS_NUM_STAGED_NEW VCS_STATUS_NUM_STAGED_DELETED
-	VCS_STATUS_PUSH_REMOTE_NAME VCS_STATUS_PUSH_REMOTE_URL VCS_STATUS_PUSH_COMMITS_AHEAD
-	VCS_STATUS_PUSH_COMMITS_BEHIND VCS_STATUS_NUM_SKIP_WORKTREE VCS_STATUS_NUM_ASSUME_UNCHANGED
-	VCS_STATUS_COMMIT_SUMMARY
-)
-
 # The git remote icons and the status backend.
 _npp_init_vcs() {
-	# gitstatusd when p10k is installed, else git itself in the background.
-	typeset -g _npp_vcs_backend=
-	if (( $+commands[git] )); then
-		_npp_gitstatus_start && _npp_vcs_backend=gitstatus || _npp_vcs_backend=git
-	fi
+	_npp_vcs_backend_init
 	if (( $+POWERLEVEL9K_VCS_GIT_REMOTE_ICONS )); then
 		typeset -ga _npp_vcs_remote_icons=("${POWERLEVEL9K_VCS_GIT_REMOTE_ICONS[@]}")
 		(( $#_npp_vcs_remote_icons & 1 )) && _npp_vcs_remote_icons+=('')
@@ -1418,7 +1029,7 @@ _npp_init_toolbox() {
 # Draws the name of the toolbox container the shell runs in.
 _npp_seg_toolbox() {
 	[[ -n $P9K_TOOLBOX_NAME ]] || return
-	_npp_segment '' "$_npp_color1" yellow TOOLBOX_ICON "$P9K_TOOLBOX_NAME" info "$P9K_TOOLBOX_NAME" ''
+	_npp_segment '' "$_npp_color1" yellow TOOLBOX_ICON "$P9K_TOOLBOX_NAME"
 }
 
 # NordVPN status: p10k disables this segment (romkatv/powerlevel10k#2860,
@@ -1430,37 +1041,37 @@ _npp_seg_nordvpn() {
 # Draws the ranger nesting level when the shell was started from ranger.
 _npp_seg_ranger() {
 	[[ -n $RANGER_LEVEL ]] || return
-	_npp_segment '' "$_npp_color1" yellow RANGER_ICON "$RANGER_LEVEL" info "$RANGER_LEVEL" num
+	_npp_segment '' "$_npp_color1" yellow RANGER_ICON "$RANGER_LEVEL"
 }
 
 # Draws the nnn nesting level when the shell was started from nnn.
 _npp_seg_nnn() {
 	[[ -n ${NNNLVL:#0} ]] || return
-	_npp_segment '' 6 "$_npp_color1" NNN_ICON "$NNNLVL" info "$NNNLVL" num
+	_npp_segment '' 6 "$_npp_color1" NNN_ICON "$NNNLVL"
 }
 
 # Draws the lf nesting level when the shell was started from lf.
 _npp_seg_lf() {
 	[[ -n ${LF_LEVEL:#0} ]] || return
-	_npp_segment '' 6 "$_npp_color1" LF_ICON "$LF_LEVEL" info "$LF_LEVEL" num
+	_npp_segment '' 6 "$_npp_color1" LF_ICON "$LF_LEVEL"
 }
 
 # Marks a shell started from xplr.
 _npp_seg_xplr() {
 	[[ -n $XPLR_PID ]] || return
-	_npp_segment '' 6 "$_npp_color1" XPLR_ICON '' info
+	_npp_segment '' 6 "$_npp_color1" XPLR_ICON ''
 }
 
 # Marks a shell started from vim (:shell / :terminal).
 _npp_seg_vim_shell() {
 	[[ -n $VIMRUNTIME ]] || return
-	_npp_segment '' green "$_npp_color1" VIM_ICON '' success
+	_npp_segment '' green "$_npp_color1" VIM_ICON ''
 }
 
 # Marks a shell started from Midnight Commander.
 _npp_seg_midnight_commander() {
 	[[ -n $MC_TMPDIR ]] || return
-	_npp_segment '' "$_npp_color1" yellow MIDNIGHT_COMMANDER_ICON '' info
+	_npp_segment '' "$_npp_color1" yellow MIDNIGHT_COMMANDER_ICON ''
 }
 
 # Whether the nix_shell condition also looks for /nix/store on PATH.
@@ -1475,22 +1086,22 @@ _npp_seg_nix_shell() {
 		(( _npp_indicators_nix_infer )) && [[ -n ${path[(r)/nix/store/*]} ]] || return
 	fi
 	local k=${(M)IN_NIX_SHELL:#(pure|impure)}
-	_npp_segment '' 4 "$_npp_color1" NIX_SHELL_ICON "$k" info "$k" ''
+	_npp_segment '' 4 "$_npp_color1" NIX_SHELL_ICON "$k"
 }
 
 # Marks a shell started by `chezmoi cd`.
 _npp_seg_chezmoi_shell() {
 	[[ -n $CHEZMOI ]] || return
-	_npp_segment '' blue "$_npp_color1" CHEZMOI_ICON '' info
+	_npp_segment '' blue "$_npp_color1" CHEZMOI_ICON ''
 }
 
 # Draws whether oh-my-zsh per-directory-history uses the global or local history.
 _npp_seg_per_directory_history() {
 	[[ -n $PER_DIRECTORY_HISTORY_TOGGLE ]] || return
 	if [[ $_per_directory_history_is_global == true ]]; then
-		_npp_segment GLOBAL 3 "$_npp_color1" HISTORY_ICON global accent global ''
+		_npp_segment GLOBAL 3 "$_npp_color1" HISTORY_ICON global
 	else
-		_npp_segment LOCAL 5 "$_npp_color1" HISTORY_ICON local info local ''
+		_npp_segment LOCAL 5 "$_npp_color1" HISTORY_ICON local
 	fi
 }
 
@@ -1502,7 +1113,7 @@ _npp_seg_proxy() {
 		$ALL_PROXY $HTTP_PROXY $HTTPS_PROXY $FTP_PROXY)
 	p=(${(@)${(@)${(@)p#*://}##*@}%%/*})
 	(( $#p == 1 )) || p=("")
-	_npp_segment '' "$_npp_color1" blue PROXY_ICON "$p[1]" info "$p[1]" ''
+	_npp_segment '' "$_npp_color1" blue PROXY_ICON "$p[1]"
 }
 
 # todo.sh's binary and its TODO_FILE from the todo.txt config (p10k's init).
@@ -1548,7 +1159,7 @@ _npp_seg_todo() {
 	else
 		text="$P9K_TODO_FILTERED_TASK_COUNT/$P9K_TODO_TOTAL_TASK_COUNT"
 	fi
-	_npp_segment '' grey50 "$_npp_color1" TODO_ICON "$text" neutral "$text" num
+	_npp_segment '' grey50 "$_npp_color1" TODO_ICON "$text"
 }
 
 # Forgets the cached timewarrior state (p10k's _p9k_timewarrior_clear).
@@ -1614,7 +1225,7 @@ _npp_seg_timewarrior() {
 # The timewarrior segment for the cached tags.
 _npp_indicators_timew_draw() {
 	local t=$_npp_indicators_timew_tags
-	_npp_segment '' grey 255 TIMEWARRIOR_ICON "${t//\%/%%}" pending "$t" tag
+	_npp_segment '' grey 255 TIMEWARRIOR_ICON "${t//\%/%%}"
 }
 
 typeset -g _npp_indicators_task_functional=1
@@ -1721,21 +1332,18 @@ _npp_seg_taskwarrior() {
 	fi
 	(( $#_npp_indicators_task_counters )) || return
 	local text c=$_npp_indicators_task_counters[OVERDUE]
-	local -a spans
 	if [[ -n $c ]]; then
 		typeset -g P9K_TASKWARRIOR_OVERDUE_COUNT=$c
 		text+="!$c"
-		spans+=("!$c" error)
 	fi
 	c=$_npp_indicators_task_counters[PENDING]
 	if [[ -n $c ]]; then
 		typeset -g P9K_TASKWARRIOR_PENDING_COUNT=$c
-		[[ -n $text ]] && text+='/' && spans+=(/ muted)
+		[[ -n $text ]] && text+='/'
 		text+=$c
-		spans+=($c num)
 	fi
 	[[ -n $text ]] || return
-	_npp_segment '' 6 "$_npp_color1" TASKWARRIOR_ICON "$text" info "${spans[@]}"
+	_npp_segment '' 6 "$_npp_color1" TASKWARRIOR_ICON "$text"
 }
 
 
@@ -1778,7 +1386,7 @@ _npp_seg_kubecontext() {
 	typeset -g P9K_KUBECONTEXT_CLOUD_ZONE=$_npp_kube_val[7]
 	typeset -g P9K_KUBECONTEXT_CLOUD_CLUSTER=$_npp_kube_val[8]
 	[[ -n $_npp_kube_val[9] ]] || return
-	_npp_segment "$_npp_kube_val[10]" magenta white KUBERNETES_ICON "${_npp_kube_val[9]//\%/%%}" '' "$_npp_kube_val[9]"
+	_npp_segment "$_npp_kube_val[10]" magenta white KUBERNETES_ICON "${_npp_kube_val[9]//\%/%%}"
 }
 
 # Parses $_npp_kube_src (kubectl's yaml) into _npp_kube_val the way p10k's
@@ -1859,7 +1467,7 @@ _npp_seg_terraform() {
 	fi
 	[[ -z $ws || $ws == default && $POWERLEVEL9K_TERRAFORM_SHOW_DEFAULT != true ]] && return
 	_npp_cloud_class TERRAFORM $ws
-	_npp_segment "$REPLY" "$_npp_color1" blue TERRAFORM_ICON "$ws" '' "$ws"
+	_npp_segment "$REPLY" "$_npp_color1" blue TERRAFORM_ICON "$ws"
 }
 
 # The terraform version (per .terraform-version / tfenv selection).
@@ -1870,7 +1478,7 @@ _npp_seg_terraform_version() {
 	_npp_cached_cmd 0 "terraform $TFENV_TERRAFORM_VERSION $cfg" $cfg -- terraform --version || REPLY=
 	local v=${${REPLY#Terraform v}%%$'\n'*}
 	[[ -n $v ]] || return
-	_npp_segment '' "$_npp_color1" blue TERRAFORM_ICON "${v//\%/%%}" '' "$v"
+	_npp_segment '' "$_npp_color1" blue TERRAFORM_ICON "${v//\%/%%}"
 }
 
 # p10k's _p9k_parse_aws_config: reply = "$#profile:$profile:$region" for each
@@ -1911,7 +1519,7 @@ _npp_seg_aws() {
 		local kv=$reply[(r)${(b)prefix}*]
 		typeset -g P9K_AWS_REGION=${kv#$prefix}
 	fi
-	_npp_segment "$state" red white AWS_ICON "${P9K_AWS_PROFILE//\%/%%}" '' "$P9K_AWS_PROFILE"
+	_npp_segment "$state" red white AWS_ICON "${P9K_AWS_PROFILE//\%/%%}"
 }
 
 # The Elastic Beanstalk environment of the enclosing project (`eb list`).
@@ -1922,7 +1530,7 @@ _npp_seg_aws_eb_env() {
 	_npp_cached_cmd 0 "eb $dir" $dir/.elasticbeanstalk/config.yml -- eb list || REPLY=
 	local env="${${(@M)${(@f)REPLY}:#\* *}#\* }"
 	[[ -n $env ]] || return
-	_npp_segment '' black green AWS_EB_ICON "${env//\%/%%}" '' "$env"
+	_npp_segment '' black green AWS_EB_ICON "${env//\%/%%}"
 }
 
 # The default Azure subscription (azureProfile.json via jq, else `az`).
@@ -1936,7 +1544,7 @@ _npp_seg_azure() {
 	fi
 	[[ -n $name ]] || return
 	_npp_cloud_class AZURE $name
-	_npp_segment "$REPLY" blue white AZURE_ICON "${name//\%/%%}" '' "$name"
+	_npp_segment "$REPLY" blue white AZURE_ICON "${name//\%/%%}"
 }
 
 # p10k's _p9k_gcloud_prefetch: the active gcloud configuration, its account
@@ -1984,9 +1592,9 @@ _npp_seg_gcloud() {
 	local content="${P9K_GCLOUD_ACCOUNT//\%/%%}:${P9K_GCLOUD_PROJECT_ID//\%/%%}"
 	if [[ -z $P9K_GCLOUD_PROJECT_NAME ]]; then
 		[[ -n $P9K_GCLOUD_ACCOUNT$P9K_GCLOUD_PROJECT_ID ]] || return
-		_npp_segment PARTIAL blue white GCLOUD_ICON "$content" pending "$P9K_GCLOUD_ACCOUNT:$P9K_GCLOUD_PROJECT_ID"
+		_npp_segment PARTIAL blue white GCLOUD_ICON "$content"
 	else
-		_npp_segment COMPLETE blue white GCLOUD_ICON "$content" '' "$P9K_GCLOUD_ACCOUNT:$P9K_GCLOUD_PROJECT_ID"
+		_npp_segment COMPLETE blue white GCLOUD_ICON "$content"
 	fi
 }
 
@@ -2003,7 +1611,7 @@ _npp_seg_google_app_cred() {
 	typeset -g P9K_GOOGLE_APP_CRED_CLIENT_EMAIL=$lines[3]
 	local text="${(j.:.)lines[1,-2]}"
 	_npp_cloud_class GOOGLE_APP_CRED $text
-	_npp_segment "$REPLY" blue white GCLOUD_ICON "$text" '' "$text"
+	_npp_segment "$REPLY" blue white GCLOUD_ICON "$text"
 }
 
 
@@ -2055,11 +1663,11 @@ _npp_seg_disk_usage() {
 	[[ -n $_npp_system_disk_pct ]] || return
 	local pct=$_npp_system_disk_pct
 	if (( pct >= _npp_system_disk_critical )); then
-		_npp_segment CRITICAL red white DISK_ICON "$pct%%" error "$pct%" num
+		_npp_segment CRITICAL red white DISK_ICON "$pct%%"
 	elif (( pct >= _npp_system_disk_warning )); then
-		_npp_segment WARNING yellow "$_npp_color1" DISK_ICON "$pct%%" warning "$pct%" num
+		_npp_segment WARNING yellow "$_npp_color1" DISK_ICON "$pct%%"
 	elif (( ! _npp_system_disk_only_warning )); then
-		_npp_segment NORMAL "$_npp_color1" yellow DISK_ICON "$pct%%" '' "$pct%" num
+		_npp_segment NORMAL "$_npp_color1" yellow DISK_ICON "$pct%%"
 	fi
 }
 
@@ -2118,7 +1726,7 @@ _npp_system_ram_collect() {
 # Free memory.
 _npp_seg_ram() {
 	[[ -n $_npp_system_ram_free ]] || return
-	_npp_segment '' yellow "$_npp_color1" RAM_ICON "$_npp_system_ram_free" '' "$_npp_system_ram_free" num
+	_npp_segment '' yellow "$_npp_color1" RAM_ICON "$_npp_system_ram_free"
 }
 
 # Hidden where there is no source of swap usage.
@@ -2172,7 +1780,7 @@ _npp_system_swap_collect() {
 # Used swap.
 _npp_seg_swap() {
 	[[ -n $_npp_system_swap_used ]] || return
-	_npp_segment '' yellow "$_npp_color1" SWAP_ICON "$_npp_system_swap_used" '' "$_npp_system_swap_used" num
+	_npp_segment '' yellow "$_npp_color1" SWAP_ICON "$_npp_system_swap_used"
 }
 
 # Wi-Fi facts (P9K_WIFI_*) come from airport (macOS) or /proc/net/wireless
@@ -2263,8 +1871,7 @@ _npp_system_wifi_collect() {
 # The Wi-Fi transmit rate while connected.
 _npp_seg_wifi() {
 	[[ -n $_npp_system_wifi_on ]] || return
-	_npp_segment '' green "$_npp_color1" WIFI_ICON "$P9K_WIFI_LAST_TX_RATE Mbps" '' \
-		"$P9K_WIFI_LAST_TX_RATE" num " Mbps" muted
+	_npp_segment '' green "$_npp_color1" WIFI_ICON "$P9K_WIFI_LAST_TX_RATE Mbps"
 }
 
 # The battery's thresholds, stages and level colors per state.
@@ -2420,7 +2027,7 @@ _npp_seg_battery() {
 	[[ -n $state ]] || return
 	local -i pct=_npp_system_bat_pct idx
 	(( pct >= _npp_system_bat_hide[$state] )) && return
-	local msg="$pct%%" text="$pct%"
+	local msg="$pct%%"
 	if (( _npp_system_bat_verbose )) && [[ -n $_npp_system_bat_remain ]]; then
 		msg+=" (${_npp_system_bat_remain//\%/%%})"
 	fi
@@ -2437,12 +2044,12 @@ _npp_seg_battery() {
 		(( pct < 100 )) && idx=$((pct * idx / 100 + 1))
 		bg=${${(@P)var}[idx]}
 	fi
-	local fg tone
+	local fg
 	case $state in
-		LOW) fg=red tone=error;;
-		CHARGING) fg=yellow tone=warning;;
-		CHARGED) fg=green tone=success;;
-		*) fg=$_npp_color2 tone=;;
+		LOW) fg=red;;
+		CHARGING) fg=yellow;;
+		CHARGED) fg=green;;
+		*) fg=$_npp_color2;;
 	esac
 	var=_npp_system_bat_fg_$state
 	idx=${#${(@P)var}}
@@ -2450,10 +2057,7 @@ _npp_seg_battery() {
 		(( pct < 100 )) && idx=$((pct * idx / 100 + 1))
 		fg=${${(@P)var}[idx]}
 	fi
-	local -a spans=("$text" num)
-	(( _npp_system_bat_verbose )) && [[ -n $_npp_system_bat_remain ]] &&
-		spans+=(" ($_npp_system_bat_remain)" muted)
-	_npp_segment $state "$bg" "$fg" $icon "$msg" "$tone" "${spans[@]}"
+	_npp_segment $state "$bg" "$fg" $icon "$msg"
 }
 
 # Which interfaces ip, vpn_ip and public_ip look at (p10k's net_iface).
@@ -2595,7 +2199,7 @@ _npp_fetch_ip() { _npp_system_net_fetch }
 # The IPv4 address of the first up interface matching IP_INTERFACE.
 _npp_seg_ip() {
 	[[ -n $P9K_IP_IP ]] || return
-	_npp_segment '' cyan "$_npp_color1" NETWORK_ICON "$P9K_IP_IP" '' "$P9K_IP_IP" num
+	_npp_segment '' cyan "$_npp_color1" NETWORK_ICON "$P9K_IP_IP"
 }
 
 _npp_init_vpn_ip() { _npp_system_net_init }
@@ -2605,7 +2209,7 @@ _npp_fetch_vpn_ip() { _npp_system_net_fetch }
 _npp_seg_vpn_ip() {
 	local ip
 	for ip in ${=_npp_system_vpn_ips}; do
-		_npp_segment '' cyan "$_npp_color1" VPN_ICON "$ip" info "$ip" num
+		_npp_segment '' cyan "$_npp_color1" VPN_ICON "$ip"
 	done
 }
 
@@ -2673,11 +2277,11 @@ _npp_seg_public_ip() {
 	ip=${ip//\%/%%}
 	if [[ -n $_npp_system_pub_vpn_re ]]; then
 		[[ -n $_npp_system_pub_not_vpn ]] &&
-			_npp_segment '' "$_npp_color1" "$_npp_color2" PUBLIC_IP_ICON "$ip" '' "$text" num
+			_npp_segment '' "$_npp_color1" "$_npp_color2" PUBLIC_IP_ICON "$ip"
 		[[ -n $_npp_system_pub_vpn ]] &&
-			_npp_segment '' "$_npp_color1" "$_npp_color2" VPN_ICON "$ip" info "$text" num
+			_npp_segment '' "$_npp_color1" "$_npp_color2" VPN_ICON "$ip"
 	else
-		_npp_segment '' "$_npp_color1" "$_npp_color2" PUBLIC_IP_ICON "$ip" '' "$text" num
+		_npp_segment '' "$_npp_color1" "$_npp_color2" PUBLIC_IP_ICON "$ip"
 	fi
 }
 
@@ -2844,63 +2448,63 @@ _npp_seg_pyenv() {
 			break
 		fi
 	done
-	_npp_segment '' blue "$_npp_color1" PYTHON_ICON "${v//\%/%%}" '' "$v"
+	_npp_segment '' blue "$_npp_color1" PYTHON_ICON "${v//\%/%%}"
 }
 
 # The go goenv selects.
 _npp_seg_goenv() {
 	_npp_vermgr_has goenv || return
 	_npp_vermgr_env goenv .go-version go- || return
-	_npp_segment '' blue "$_npp_color1" GO_ICON "${REPLY//\%/%%}" '' "$REPLY"
+	_npp_segment '' blue "$_npp_color1" GO_ICON "${REPLY//\%/%%}"
 }
 
 # The node nodenv selects.
 _npp_seg_nodenv() {
 	_npp_vermgr_has nodenv || return
 	_npp_vermgr_env nodenv .node-version || return
-	_npp_segment '' black green NODE_ICON "${REPLY//\%/%%}" '' "$REPLY"
+	_npp_segment '' black green NODE_ICON "${REPLY//\%/%%}"
 }
 
 # The ruby rbenv selects.
 _npp_seg_rbenv() {
 	_npp_vermgr_has rbenv || return
 	_npp_vermgr_env rbenv .ruby-version || return
-	_npp_segment '' red "$_npp_color1" RUBY_ICON "${REPLY//\%/%%}" '' "$REPLY"
+	_npp_segment '' red "$_npp_color1" RUBY_ICON "${REPLY//\%/%%}"
 }
 
 # The lua luaenv selects.
 _npp_seg_luaenv() {
 	_npp_vermgr_has luaenv || return
 	_npp_vermgr_env luaenv .lua-version || return
-	_npp_segment '' blue "$_npp_color1" LUA_ICON "${REPLY//\%/%%}" '' "$REPLY"
+	_npp_segment '' blue "$_npp_color1" LUA_ICON "${REPLY//\%/%%}"
 }
 
 # The java jenv selects.
 _npp_seg_jenv() {
 	_npp_vermgr_has jenv || return
 	_npp_vermgr_env jenv .java-version || return
-	_npp_segment '' white red JAVA_ICON "${REPLY//\%/%%}" '' "$REPLY"
+	_npp_segment '' white red JAVA_ICON "${REPLY//\%/%%}"
 }
 
 # The perl plenv selects.
 _npp_seg_plenv() {
 	_npp_vermgr_has plenv || return
 	_npp_vermgr_env plenv .perl-version || return
-	_npp_segment '' blue "$_npp_color1" PERL_ICON "${REPLY//\%/%%}" '' "$REPLY"
+	_npp_segment '' blue "$_npp_color1" PERL_ICON "${REPLY//\%/%%}"
 }
 
 # The php phpenv selects.
 _npp_seg_phpenv() {
 	_npp_vermgr_has phpenv || return
 	_npp_vermgr_env phpenv .php-version || return
-	_npp_segment '' magenta "$_npp_color1" PHP_ICON "${REPLY//\%/%%}" '' "$REPLY"
+	_npp_segment '' magenta "$_npp_color1" PHP_ICON "${REPLY//\%/%%}"
 }
 
 # The scala scalaenv selects.
 _npp_seg_scalaenv() {
 	_npp_vermgr_has scalaenv || return
 	_npp_vermgr_env scalaenv .scala-version || return
-	_npp_segment '' red "$_npp_color1" SCALA_ICON "${REPLY//\%/%%}" '' "$REPLY"
+	_npp_segment '' red "$_npp_color1" SCALA_ICON "${REPLY//\%/%%}"
 }
 
 # nvm's default version (p10k's _p9k_nvm_ls_default, `nvm_version default`
@@ -2994,7 +2598,7 @@ _npp_seg_nvm() {
 		_npp_vermgr_nvm_default && [[ $REPLY == $current ]] && return
 	fi
 	local v=${current#v}
-	_npp_segment '' magenta black NODE_ICON "${v//\%/%%}" '' "$v"
+	_npp_segment '' magenta black NODE_ICON "${v//\%/%%}"
 }
 
 # The active nodeenv environment, with its node version.
@@ -3008,7 +2612,7 @@ _npp_seg_nodeenv() {
 	_npp_str NODEENV_LEFT_DELIMITER '['; ld=$REPLY
 	_npp_str NODEENV_RIGHT_DELIMITER ']'; rd=$REPLY
 	msg+="$ld${${NODE_VIRTUAL_ENV:t}//\%/%%}$rd"
-	_npp_segment '' black green NODE_ICON "$msg" '' "${NODE_VIRTUAL_ENV:t}"
+	_npp_segment '' black green NODE_ICON "$msg"
 }
 
 # The ruby (and gemset) rvm selected.
@@ -3019,7 +2623,7 @@ _npp_seg_rvm() {
 	[[ $POWERLEVEL9K_RVM_SHOW_GEMSET == true ]] || v=${v%%${rvm_gemset_separator:-@}*}
 	[[ $POWERLEVEL9K_RVM_SHOW_PREFIX == true ]] || v=${v#*-}
 	[[ -n $v ]] || return
-	_npp_segment '' 240 "$_npp_color1" RUBY_ICON "${v//\%/%%}" '' "$v"
+	_npp_segment '' 240 "$_npp_color1" RUBY_ICON "${v//\%/%%}"
 }
 
 # The flutter version fvm pinned for the project (.fvm/flutter_sdk, or the
@@ -3030,14 +2634,14 @@ _npp_seg_fvm() {
 	if _npp_upglob .fvm/flutter_sdk @; then
 		sdk=$_npp_parent_dirs[REPLY]/.fvm/flutter_sdk
 		if [[ ${sdk:A} == (#b)*/versions/([^/]##) ]]; then
-			_npp_segment '' blue "$_npp_color1" FLUTTER_ICON "${match[1]//\%/%%}" '' "$match[1]"
+			_npp_segment '' blue "$_npp_color1" FLUTTER_ICON "${match[1]//\%/%%}"
 			return
 		fi
 	fi
 	_npp_upglob fvm @ || return
 	sdk=$_npp_parent_dirs[REPLY]/fvm
 	if [[ ${sdk:A} == (#b)*/versions/([^/]##)/bin/flutter ]]; then
-		_npp_segment '' blue "$_npp_color1" FLUTTER_ICON "${match[1]//\%/%%}" '' "$match[1]"
+		_npp_segment '' blue "$_npp_color1" FLUTTER_ICON "${match[1]//\%/%%}"
 	fi
 }
 
@@ -3051,7 +2655,7 @@ _npp_seg_perlbrew() {
 	local v=$PERLBREW_PERL
 	[[ $POWERLEVEL9K_PERLBREW_SHOW_PREFIX == true ]] || v=${v#*-}
 	[[ -n $v ]] || return
-	_npp_segment '' blue "$_npp_color1" PERL_ICON "${v//\%/%%}" '' "$v"
+	_npp_segment '' blue "$_npp_color1" PERL_ICON "${v//\%/%%}"
 }
 
 # The compiler stack resolves for a stack.yaml (p10k's
@@ -3088,7 +2692,7 @@ _npp_seg_haskell_stack() {
 		_npp_vermgr_stack_version $root/global-project/stack.yaml
 		[[ $v == $REPLY ]] && return
 	fi
-	_npp_segment '' yellow "$_npp_color1" HASKELL_ICON "${v//\%/%%}" '' "$v"
+	_npp_segment '' yellow "$_npp_color1" HASKELL_ICON "${v//\%/%%}"
 }
 
 # asdf's plugins, their installed versions and legacy version files, rebuilt
@@ -3267,7 +2871,7 @@ _npp_seg_asdf() {
 			fi
 		fi
 		_npp_icon asdf $upper ${upper}_ICON $plugin
-		_npp_segment $upper green "$_npp_color1" $'\1'$REPLY "${version//\%/%%}" '' "$version"
+		_npp_segment $upper green "$_npp_color1" $'\1'$REPLY "${version//\%/%%}"
 	done
 }
 

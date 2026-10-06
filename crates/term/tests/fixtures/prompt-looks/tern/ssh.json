@@ -1,0 +1,63 @@
+{
+	"facts": {
+		"os": "macos",
+		"dir": {
+			"root": "~",
+			"parts": [
+				"work",
+				"plain",
+				"sub"
+			],
+			"anchors": []
+		},
+		"status": 0,
+		"context": {
+			"user": "can",
+			"host": "studio",
+			"root": false,
+			"ssh": true,
+			"sudo": false
+		},
+		"time": "23:59:59"
+	},
+	"bar": {
+		"v": 1,
+		"ephemeral": false,
+		"left": [
+			{
+				"k": "dir",
+				"t": [
+					{
+						"t": "~/work/plain/",
+						"s": "path"
+					},
+					{
+						"t": "sub",
+						"s": "anchor"
+					}
+				]
+			}
+		],
+		"right": [
+			{
+				"k": "context",
+				"tone": "info",
+				"t": [
+					{
+						"t": "can@studio"
+					}
+				]
+			},
+			{
+				"k": "time",
+				"tone": "muted",
+				"t": [
+					{
+						"t": "23:59:59"
+					}
+				]
+			}
+		]
+	},
+	"input": "\u001b[32m❯\u001b[39m "
+}

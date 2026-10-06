@@ -1,4 +1,4 @@
-# Prompt style spaceship: spaceship-prompt's defaults; the bar and input line from the zsh integration's sample mode (just tern-prompt-previews), after a failed npm test.
+# Prompt style spaceship: spaceship-prompt's defaults; the bar and prompt Tern draws for the style's sample facts (PromptStyle::sample), after a failed npm test.
 ready
 feed "goldens/fixtures/prompt-style-spaceship.txt"
 shot prompt-style-spaceship

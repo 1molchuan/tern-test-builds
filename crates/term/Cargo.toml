@@ -23,6 +23,9 @@ miniz_oxide.workspace = true
 parking_lot.workspace = true
 prost.workspace = true
 regex.workspace = true
+# `rc`: snapshots store a bar's `Arc<Values>` (other crates enable it on native
+# targets, but not on wasm32).
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 sha2.workspace = true
 stencil-color.workspace = true

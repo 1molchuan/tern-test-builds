@@ -362,12 +362,13 @@ pub fn terminal(app: &mut Tern) {
 		app,
 		sec,
 		"Native prompt",
-		"Tern draws zsh's prompt line itself, so it never wraps or smears on resize. Applies to new \
-		 blocks.",
+		"Tern draws the shell's prompt line itself (zsh, bash, fish and PowerShell), so it never \
+		 wraps or smears on resize. Applies to new blocks.",
 		|s| s.native_prompt,
 		|s, v| s.native_prompt = v,
 	);
 	super::prompt::build(app, sec);
+	super::segments::build(app, sec);
 	security(app);
 
 	let sec = section(app, "Built in");

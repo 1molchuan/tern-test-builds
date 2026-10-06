@@ -1,0 +1,10 @@
+# Prompt shape chips: shaped bars drawn as vector shapes, every block a rounded chip of its own, a column apart; no powerline glyphs. Classic, then rainbow, then agnoster: each shot's live bar is the last fed, the earlier ones past (faded).
+ready
+palette "Prompt shape: Chips"
+key Enter
+feed "goldens/fixtures/prompt-shaped-classic.txt"
+shot prompt-shape-chips-classic
+feed "goldens/fixtures/prompt-shaped-rainbow.txt"
+shot prompt-shape-chips-rainbow
+feed "goldens/fixtures/prompt-shaped-agnoster.txt"
+shot prompt-shape-chips-agnoster

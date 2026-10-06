@@ -1,0 +1,438 @@
+use std::{
+	fs,
+	sync::{
+		LazyLock,
+		atomic::{AtomicUsize, Ordering},
+	},
+};
+
+use parking_lot::{Condvar, Mutex};
+use stencil_term::prompt_bar::model::Generic;
+
+use super::*;
+use crate::{Family, Watch};
+
+/// A test segment: a name, a watch and a compute function.
+struct Probe {
+	name:    &'static str,
+	watch:   Watch,
+	compute: fn(&Cx<'_>) -> Out,
+}
+
+impl Segment for Probe {
+	fn name(&self) -> &'static str {
+		self.name
+	}
+
+	fn title(&self) -> &'static str {
+		self.name
+	}
+
+	fn about(&self) -> &'static str {
+		self.name
+	}
+
+	fn family(&self) -> Family {
+		Family::Core
+	}
+
+	fn watch(&self) -> Watch {
+		self.watch
+	}
+
+	fn compute(&self, cx: &Cx<'_>) -> Out {
+		(self.compute)(cx)
+	}
+
+	fn sample(&self) -> Out {
+		Out::Hidden
+	}
+}
+
+/// A value holding `text`.
+fn text(text: impl Into<String>) -> Out {
+	Out::Segments(vec![Generic { content: text.into(), ..Generic::default() }])
+}
+
+/// `name`'s text in `values`.
+fn text_of<'a>(values: &'a Values, name: &str) -> Option<&'a str> {
+	values
+		.extra
+		.get(name)
+		.and_then(|v| v.first())
+		.map(|g| g.content.as_str())
+}
+
+/// A closed gate computations wait at until a test opens it.
+struct Gate(Mutex<bool>, Condvar);
+
+impl Gate {
+	const fn new() -> Self {
+		Self(Mutex::new(false), Condvar::new())
+	}
+
+	fn pass(&self) {
+		let mut open = self.0.lock();
+		while !*open {
+			self.1.wait(&mut open);
+		}
+	}
+
+	fn open(&self) {
+		*self.0.lock() = true;
+		self.1.notify_all();
+	}
+}
+
+/// An engine over `catalog` whose wakes arrive on the returned receiver.
+fn engine(catalog: Vec<&'static dyn Segment>) -> (Engine, kanal::Receiver<()>) {
+	let (tx, rx) = kanal::unbounded();
+	let engine = Engine::with_catalog(
+		catalog,
+		move || {
+			let _ = tx.send(());
+		},
+		Duration::from_millis(100),
+		Duration::from_millis(100),
+	);
+	(engine, rx)
+}
+
+/// Drains until `pane`'s values satisfy `pred` (5 s at most); every drained
+/// value of `pane` is appended to `seen`.
+fn wait_for(
+	engine: &Engine,
+	wakes: &kanal::Receiver<()>,
+	pane: u64,
+	seen: &mut Vec<Arc<Values>>,
+	pred: impl Fn(&Values) -> bool,
+) -> Arc<Values> {
+	let deadline = Instant::now() + Duration::from_secs(5);
+	loop {
+		for (id, values) in engine.drain() {
+			if id == pane {
+				seen.push(Arc::clone(&values));
+				if pred(&values) {
+					return values;
+				}
+			}
+		}
+		let left = deadline.saturating_duration_since(Instant::now());
+		assert!(!left.is_zero(), "timed out; drained {seen:#?}");
+		let _ = wakes.recv_timeout(left.min(Duration::from_millis(50)));
+	}
+}
+
+/// Waits until `count` reaches `n` (5 s at most).
+fn wait_count(count: &AtomicUsize, n: usize) {
+	let deadline = Instant::now() + Duration::from_secs(5);
+	while count.load(Ordering::SeqCst) < n {
+		assert!(Instant::now() < deadline, "count stuck at {}", count.load(Ordering::SeqCst));
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+fn state() -> ShellState {
+	ShellState::default()
+}
+
+#[test]
+fn a_burst_of_triggers_while_computing_reruns_once() {
+	static COUNT: AtomicUsize = AtomicUsize::new(0);
+	static GATE: Gate = Gate::new();
+	static SLOW: Probe = Probe {
+		name:    "slow",
+		watch:   Watch { prompt: true, ..Watch::NONE },
+		compute: |_| {
+			let n = COUNT.fetch_add(1, Ordering::SeqCst) + 1;
+			GATE.pass();
+			text(n.to_string())
+		},
+	};
+	let (engine, wakes) = engine(vec![&SLOW]);
+	engine.open(1, vec!["slow".into()]);
+	engine.observe(1, Path::new("/"), &state(), true);
+	wait_count(&COUNT, 1);
+	for _ in 0..5 {
+		engine.observe(1, Path::new("/"), &state(), true);
+	}
+	GATE.open();
+	let mut seen = Vec::new();
+	wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "slow") == Some("2"));
+	thread::sleep(Duration::from_millis(200));
+	assert_eq!(COUNT.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn panes_with_identical_inputs_share_one_computation() {
+	static COUNT: AtomicUsize = AtomicUsize::new(0);
+	static GATE: Gate = Gate::new();
+	static SHARED: Probe = Probe {
+		name:    "shared",
+		watch:   Watch { cwd: true, ..Watch::NONE },
+		compute: |cx| {
+			COUNT.fetch_add(1, Ordering::SeqCst);
+			GATE.pass();
+			text(cx.cwd().to_string_lossy())
+		},
+	};
+	let (engine, wakes) = engine(vec![&SHARED]);
+	for pane in [1, 2] {
+		engine.open(pane, vec!["shared".into()]);
+		engine.observe(pane, Path::new("/srv"), &state(), true);
+	}
+	wait_count(&COUNT, 1);
+	GATE.open();
+	let deadline = Instant::now() + Duration::from_secs(5);
+	let mut done = HashSet::new();
+	while done.len() < 2 {
+		assert!(Instant::now() < deadline, "only {done:?} got values");
+		for (pane, values) in engine.drain() {
+			if text_of(&values, "shared") == Some("/srv") {
+				done.insert(pane);
+			}
+		}
+		let _ = wakes.recv_timeout(Duration::from_millis(50));
+	}
+	assert_eq!(COUNT.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn results_for_a_previous_directory_are_dropped() {
+	static GATE: Gate = Gate::new();
+	static STARTED: AtomicUsize = AtomicUsize::new(0);
+	static WHERE: Probe = Probe {
+		name:    "where",
+		watch:   Watch { cwd: true, ..Watch::NONE },
+		compute: |cx| {
+			if cx.cwd() == Path::new("/a") {
+				STARTED.fetch_add(1, Ordering::SeqCst);
+				GATE.pass();
+			}
+			text(cx.cwd().to_string_lossy())
+		},
+	};
+	let (engine, wakes) = engine(vec![&WHERE]);
+	engine.open(1, vec!["where".into()]);
+	engine.observe(1, Path::new("/a"), &state(), true);
+	wait_count(&STARTED, 1);
+	engine.observe(1, Path::new("/b"), &state(), true);
+	let mut seen = Vec::new();
+	let values = wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "where") == Some("/b"));
+	assert_eq!(values.cwd, "/b");
+	assert!(values.cwd_dependent.contains("where"));
+	GATE.open();
+	thread::sleep(Duration::from_millis(200));
+	seen.extend(engine.drain().into_iter().map(|(_, v)| v));
+	assert!(seen.iter().all(|v| text_of(v, "where") != Some("/a")), "{seen:#?}");
+}
+
+#[test]
+fn only_changed_values_are_drained() {
+	static COUNT: AtomicUsize = AtomicUsize::new(0);
+	static SAME: Probe = Probe {
+		name:    "same",
+		watch:   Watch { prompt: true, ..Watch::NONE },
+		compute: |_| {
+			COUNT.fetch_add(1, Ordering::SeqCst);
+			text("constant")
+		},
+	};
+	let (engine, wakes) = engine(vec![&SAME]);
+	engine.open(1, vec!["same".into()]);
+	engine.observe(1, Path::new("/"), &state(), true);
+	let mut seen = Vec::new();
+	wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "same") == Some("constant"));
+	engine.observe(1, Path::new("/"), &state(), true);
+	wait_count(&COUNT, 2);
+	thread::sleep(Duration::from_millis(100));
+	assert!(engine.drain().is_empty());
+}
+
+#[test]
+fn environment_changes_recompute_only_who_watches_them() {
+	static PLAIN: AtomicUsize = AtomicUsize::new(0);
+	static ENV: Probe = Probe {
+		name:    "env",
+		watch:   Watch { env: &["FLAVOR"], ..Watch::NONE },
+		compute: |cx| text(cx.env("FLAVOR").unwrap_or_default()),
+	};
+	static OTHER: Probe = Probe {
+		name:    "other",
+		watch:   Watch::NONE,
+		compute: |_| {
+			PLAIN.fetch_add(1, Ordering::SeqCst);
+			text("x")
+		},
+	};
+	let (engine, wakes) = engine(vec![&ENV, &OTHER]);
+	engine.open(1, vec!["env".into(), "other".into(), "unknown".into()]);
+	let mut st = state();
+	st.env.insert("FLAVOR".into(), "vanilla".into());
+	engine.observe(1, Path::new("/"), &st, true);
+	let mut seen = Vec::new();
+	wait_for(&engine, &wakes, 1, &mut seen, |v| {
+		text_of(v, "env") == Some("vanilla") && text_of(v, "other") == Some("x")
+	});
+	st.env.insert("FLAVOR".into(), "mint".into());
+	engine.observe(1, Path::new("/"), &st, true);
+	wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "env") == Some("mint"));
+	assert_eq!(PLAIN.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn timers_run_only_while_the_segment_is_shown() {
+	static TICKS: AtomicUsize = AtomicUsize::new(0);
+	static TICK: Probe = Probe {
+		name:    "tick",
+		watch:   Watch { every: Some(Duration::from_millis(20)), ..Watch::NONE },
+		compute: |_| text(TICKS.fetch_add(1, Ordering::SeqCst).to_string()),
+	};
+	let (engine, wakes) = engine(vec![&TICK]);
+	engine.open(1, vec!["tick".into()]);
+	engine.observe(1, Path::new("/"), &state(), true);
+	wait_count(&TICKS, 4);
+	engine.set_elements(1, Vec::new());
+	let mut seen = Vec::new();
+	wait_for(&engine, &wakes, 1, &mut seen, |v| !v.extra.contains_key("tick"));
+	thread::sleep(Duration::from_millis(50));
+	let stopped = TICKS.load(Ordering::SeqCst);
+	thread::sleep(Duration::from_millis(200));
+	assert_eq!(TICKS.load(Ordering::SeqCst), stopped);
+	assert!(
+		engine
+			.drain()
+			.iter()
+			.all(|(_, v)| !v.extra.contains_key("tick"))
+	);
+}
+
+#[test]
+fn closing_a_pane_stops_its_timers() {
+	static TICKS: AtomicUsize = AtomicUsize::new(0);
+	static TICK: Probe = Probe {
+		name:    "tick",
+		watch:   Watch { every: Some(Duration::from_millis(20)), ..Watch::NONE },
+		compute: |_| text(TICKS.fetch_add(1, Ordering::SeqCst).to_string()),
+	};
+	let (engine, _wakes) = engine(vec![&TICK]);
+	engine.open(1, vec!["tick".into()]);
+	engine.observe(1, Path::new("/"), &state(), true);
+	wait_count(&TICKS, 2);
+	engine.close(1);
+	thread::sleep(Duration::from_millis(50));
+	let stopped = TICKS.load(Ordering::SeqCst);
+	thread::sleep(Duration::from_millis(200));
+	assert_eq!(TICKS.load(Ordering::SeqCst), stopped);
+	assert!(engine.drain().is_empty());
+}
+
+/// The file a [`READS`] segment reads, per test process.
+static DATA: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(Mutex::default);
+
+/// Reads [`DATA`].
+static READS: Probe = Probe {
+	name:    "reads",
+	watch:   Watch::NONE,
+	compute: |cx| {
+		let path = DATA.lock().clone();
+		path
+			.and_then(|p| cx.read(&p))
+			.map_or(Out::Hidden, |t| text(&*t))
+	},
+};
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[test]
+fn a_change_to_a_file_it_read_recomputes_it() {
+	let dir = tempfile::tempdir().expect("tempdir");
+	let data = dir.path().join("data");
+	fs::write(&data, "one").expect("write");
+	*DATA.lock() = Some(data.clone());
+	let (engine, wakes) = engine(vec![&READS]);
+	engine.open(1, vec!["reads".into()]);
+	engine.observe(1, dir.path(), &state(), true);
+	let mut seen = Vec::new();
+	wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "reads") == Some("one"));
+	// The watch is armed once the result is delivered.
+	thread::sleep(Duration::from_millis(100));
+	fs::write(&data, "two!").expect("write");
+	wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "reads") == Some("two!"));
+	fs::remove_file(&data).expect("remove");
+	wait_for(&engine, &wakes, 1, &mut seen, |v| !v.extra.contains_key("reads"));
+}
+
+#[test]
+fn a_new_prompt_rechecks_files_and_recomputes_only_on_change() {
+	static COUNT: AtomicUsize = AtomicUsize::new(0);
+	static MARKED: Probe = Probe {
+		name:    "marked",
+		watch:   Watch { files: &["marker"], ..Watch::NONE },
+		compute: |cx| {
+			COUNT.fetch_add(1, Ordering::SeqCst);
+			text(if cx.find_up("marker").is_some() {
+				"yes"
+			} else {
+				"no"
+			})
+		},
+	};
+	let dir = tempfile::tempdir().expect("tempdir");
+	let cwd = dir.path().join("sub");
+	fs::create_dir(&cwd).expect("mkdir");
+	let (engine, wakes) = engine(vec![&MARKED]);
+	engine.open(1, vec!["marked".into()]);
+	engine.observe(1, &cwd, &state(), true);
+	let mut seen = Vec::new();
+	wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "marked") == Some("no"));
+	engine.observe(1, &cwd, &state(), true);
+	thread::sleep(Duration::from_millis(150));
+	assert_eq!(COUNT.load(Ordering::SeqCst), 1);
+	fs::write(dir.path().join("marker"), "").expect("write");
+	engine.observe(1, &cwd, &state(), true);
+	wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "marked") == Some("yes"));
+	assert_eq!(COUNT.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_directory_change_publishes_its_values_together() {
+	static FAST: Probe = Probe {
+		name:    "fast",
+		watch:   Watch { cwd: true, ..Watch::NONE },
+		compute: |cx| text(cx.cwd().to_string_lossy()),
+	};
+	static LAGGING: Probe = Probe {
+		name:    "lagging",
+		watch:   Watch { cwd: true, ..Watch::NONE },
+		compute: |cx| {
+			thread::sleep(Duration::from_millis(30));
+			text(cx.cwd().to_string_lossy())
+		},
+	};
+	let (engine, wakes) = engine(vec![&FAST, &LAGGING]);
+	engine.open(1, vec!["fast".into(), "lagging".into()]);
+	engine.observe(1, Path::new("/one"), &state(), true);
+	let mut seen = Vec::new();
+	wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "lagging") == Some("/one"));
+	engine.observe(1, Path::new("/two"), &state(), false);
+	wait_for(&engine, &wakes, 1, &mut seen, |v| v.cwd == "/two");
+	for values in &seen {
+		for name in ["fast", "lagging"] {
+			let text = text_of(values, name);
+			assert!(text.is_none_or(|t| t == values.cwd), "{name} = {text:?} in {values:#?}");
+		}
+		if values.cwd == "/two" {
+			assert_eq!(text_of(values, "fast"), Some("/two"));
+			assert_eq!(text_of(values, "lagging"), Some("/two"));
+		}
+	}
+}
+
+#[test]
+fn env_keys_cover_the_catalog() {
+	let keys = Engine::env_keys();
+	for key in ["PATH", "HOME", "VIRTUAL_ENV", "SSH_CONNECTION"] {
+		assert!(keys.contains(&key), "{key}");
+	}
+	assert!(keys.windows(2).all(|w| w[0] < w[1]));
+}

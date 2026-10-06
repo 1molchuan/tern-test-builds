@@ -910,6 +910,16 @@
 	}
 }
 
+/* ---------- shaped prompt bars (shape.rs): the grid paints their blocks as
+   vector shapes in the user's prompt shape. --tv-pb-rule: how far a thin
+   divider between two blocks of one color is off their background (toward
+   white on a dark one, black on a light one); --tv-pb-past: how much of its
+   colors a past prompt's bar keeps over the grid's background */
+:root {
+	--tv-pb-rule: 0.3;
+	--tv-pb-past: 0.55;
+}
+
 /* ---------- the find's current match, over the other marks */
 :root {
 	--tv-hit: light-dark(rgba(245, 177, 61, 0.78), rgba(245, 177, 61, 0.6));

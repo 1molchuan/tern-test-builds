@@ -20,8 +20,13 @@
 # themes are free to replace the prompt afterwards.
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title, no-cursor and no-ssh. native-prompt=<look> (`native` or `p10k`)
-# has powerlevel10k's prompt drawn by the terminal: see native-prompt.
+# no-title, no-cursor and no-ssh. native-prompt=<style> has the terminal draw
+# the prompt in that style, bar and prompt character, over blank columns the
+# shell leaves (a preset, which the terminal computes from the state this
+# shell reports, as wide as TERN_PROMPT_COLUMNS says, with the variables
+# TERN_PROMPT_ENV names; or `imported`, the user's powerlevel10k
+# configuration): see native-prompt. TERN_PROMPT_COLUMNS and TERN_PROMPT_ENV
+# are for this shell only and never reach its children.
 #
 # zsh expands aliases as it reads, and the user's .zshenv may have defined
 # some: this file, and the files it reads, are read with aliases off, which
@@ -31,7 +36,7 @@
 'builtin' 'typeset' -g _ksi_aliases=${options[aliases]}
 'builtin' 'setopt' 'no_aliases'
 if [[ ! -o interactive || -z "${KITTY_SHELL_INTEGRATION-}" || -n "${_ksi_loaded-}" ]]; then
-	'builtin' 'unset' 'KITTY_SHELL_INTEGRATION'
+	'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' 'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_ENV'
 	options[aliases]=$_ksi_aliases
 	'builtin' 'unset' '_ksi_aliases'
 	'builtin' 'return' 0
@@ -55,6 +60,9 @@ done
 # has been reported.
 'builtin' 'typeset' -gi _ksi_running=0
 
+# `sched +0` runs a command after every precmd hook (see _ksi_precmd).
+'builtin' 'zmodload' zsh/sched 2>/dev/null
+
 # Writes to the terminal rather than to stdout, so that a redirected command
 # does not swallow the marks. Falls back to stdout when there is no tty.
 _ksi_emit() {
@@ -66,10 +74,16 @@ _ksi_emit() {
 # Writes one OSC sequence, whose body is given without the introducer.
 _ksi_osc() { _ksi_emit $'\e]'"$1"$'\a' }
 
-# Percent-encodes a path, keeping the characters that are safe in a URL path.
-# (`path` is not used for it: in zsh it is tied to PATH.)
+# REPLY = a path percent-encoded, keeping the characters that are safe in a URL
+# path, byte by byte. (`path` is not used for it: in zsh it is tied to PATH.)
+# These helpers run at every prompt and command: they set REPLY rather than
+# print, since `$(…)` would fork.
 _ksi_url() {
 	'builtin' 'local' LC_ALL=C text="$1" out='' i ch hex
+	if [[ $text != *[^a-zA-Z0-9/._~-]* ]]; then
+		REPLY=$text
+		'builtin' 'return' 0
+	fi
 	for (( i = 1; i <= ${#text}; i++ )); do
 		ch=${text[$i]}
 		case $ch in
@@ -80,20 +94,29 @@ _ksi_url() {
 				;;
 		esac
 	done
-	'builtin' 'print' -n -- "$out"
+	REPLY=$out
 }
 
-# Everything that is not safe inside an OSC body.
-_ksi_sanitize() { 'builtin' 'print' -n -- "${1//[[:cntrl:]]/}" }
+# REPLY = text without what is not safe inside an OSC body, then with the
+# escapes `print` processes and no trailing newlines (as the title has always
+# been written, through `$(…)`).
+_ksi_sanitize() {
+	'builtin' 'print' -v REPLY -n -- "${1//[[:cntrl:]]/}"
+	while [[ $REPLY == *$'\n' ]]; do REPLY=${REPLY%$'\n'}; done
+}
 
 _ksi_set_title() {
 	(( _ksi_title )) || 'builtin' 'return' 0
-	_ksi_osc "2;$(_ksi_sanitize "$1")"
+	'builtin' 'local' REPLY
+	_ksi_sanitize "$1"
+	_ksi_osc "2;$REPLY"
 }
 
 _ksi_report_cwd() {
 	(( _ksi_cwd )) || 'builtin' 'return' 0
-	_ksi_osc "7;file://${HOST:-localhost}$(_ksi_url "$PWD")"
+	'builtin' 'local' REPLY
+	_ksi_url "$PWD"
+	_ksi_osc "7;file://${HOST:-localhost}$REPLY"
 }
 
 # The cursor of a prompt is a bar, so that it stands out from the block that
@@ -216,6 +239,15 @@ _ksi_precmd() {
 	_ksi_set_title "$PWD"
 	_ksi_set_cursor $'\e[5 q'
 	_ksi_mark_prompt
+	# A hook after this one (a theme's, added by .zshrc) may set PS1 again:
+	# zsh runs what `sched` holds for now once every hook has run, right
+	# before it prints the prompt.
+	if (( _ksi_marks && ${precmd_functions[(I)_ksi_precmd]} < $#precmd_functions )) &&
+	   (( $+builtins[sched] )) && ! 'builtin' 'zle'; then
+		# What it runs sets $?: put the command's status back, which an
+		# empty line keeps.
+		'builtin' 'sched' +0 "'_ksi_mark_prompt'; () { 'builtin' 'return' $code }"
+	fi
 }
 
 # Reports the start of a command's output, with the command line the shell read,
@@ -270,7 +302,7 @@ if [[ -n $_ksi_native_prompt ]]; then
 		'builtin' 'source' '--' "$_ksi_dir/native-prompt" "$_ksi_native_prompt"
 	'builtin' 'unset' '_ksi_dir'
 fi
-'builtin' 'unset' '_ksi_native_prompt'
+'builtin' 'unset' '_ksi_native_prompt' 'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_ENV'
 
 # `${(%):-%x}` is this file; ssh.sh is in ../ssh. A function the user defines
 # later, in .zshrc, replaces this one.

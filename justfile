@@ -309,13 +309,6 @@ tern-omp-bench *args:
     cargo build --release --locked -p stencil-tern
     bun tools/tern/omp-bench.ts run {{ args }}
 
-# Regenerate the prompt style picker's previews (crates/tern/assets/prompt-previews/<style>.json),
-# one per preset in crates/term/shell/zsh/prompt-styles, from the zsh integration's sample mode
-# (a fixed set of facts: directory, git state, a failed 2.3s command, …).
-[group('tern')]
-tern-prompt-previews:
-    for f in crates/term/shell/zsh/prompt-styles/*.zsh; do s=$(basename "$f" .zsh); NPP_SAMPLE=1 zsh -f crates/term/shell/zsh/native-prompt "$s" > "crates/tern/assets/prompt-previews/$s.json" || exit 1; done
-
 # Re-render Tern's app icon (crates/tern/assets/icon) from its art (tern.svg, tern-small.svg for
 # 16–32 px, tern-full.svg, web/favicon.svg): png/tern-N.png, tern.icns, tern.ico, web/ and ios/.
 [group('tern')]

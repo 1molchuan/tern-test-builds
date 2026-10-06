@@ -1,0 +1,141 @@
+{
+	"facts": {
+		"os": "macos",
+		"dir": {
+			"root": "~",
+			"parts": [
+				"work",
+				"goproj"
+			],
+			"anchors": [
+				1
+			],
+			"repo": 1
+		},
+		"vcs": {
+			"branch": "feature/very-long-branch-name-for-the-bar-test",
+			"commit": "4f1c2d9e8b7a6f5e4d3c2b1a09f8e7d6c5b4a392",
+			"remote": "main",
+			"remote_url": "https://example.org/x.git",
+			"ahead": 3,
+			"behind": 1,
+			"stashes": 2,
+			"conflicted": 1,
+			"staged": 3,
+			"unstaged": 2,
+			"untracked": 4,
+			"staged_deleted": 1
+		},
+		"status": 2,
+		"pipestatus": [
+			0,
+			2
+		],
+		"duration": 4.2,
+		"go": "1.23.4",
+		"context": {
+			"user": "can",
+			"host": "studio",
+			"root": false,
+			"ssh": false,
+			"sudo": false
+		},
+		"time": "10:42:31"
+	},
+	"bar": {
+		"v": 1,
+		"ephemeral": false,
+		"left": [
+			{
+				"k": "dir",
+				"t": [
+					{
+						"t": "~/work/",
+						"s": "path"
+					},
+					{
+						"t": "goproj",
+						"s": "anchor"
+					}
+				]
+			},
+			{
+				"k": "vcs",
+				"tone": "warning",
+				"t": [
+					{
+						"t": "feature/very-long-branch-name-for-the-bar-test",
+						"s": "branch"
+					},
+					{
+						"t": "1",
+						"s": "behind"
+					},
+					{
+						"t": "3",
+						"s": "ahead"
+					},
+					{
+						"t": "2",
+						"s": "stash"
+					},
+					{
+						"t": "1",
+						"s": "conflicted"
+					},
+					{
+						"t": "3",
+						"s": "staged"
+					},
+					{
+						"t": "2",
+						"s": "modified"
+					},
+					{
+						"t": "4",
+						"s": "untracked"
+					}
+				]
+			}
+		],
+		"right": [
+			{
+				"k": "status",
+				"tone": "error",
+				"t": [
+					{
+						"t": "0|2",
+						"s": "num"
+					}
+				]
+			},
+			{
+				"k": "command_execution_time",
+				"t": [
+					{
+						"t": "4.2s",
+						"s": "num"
+					}
+				]
+			},
+			{
+				"k": "go_version",
+				"t": [
+					{
+						"t": "1.23.4"
+					}
+				]
+			},
+			{
+				"k": "time",
+				"tone": "muted",
+				"t": [
+					{
+						"t": "10:42:31"
+					}
+				]
+			}
+		]
+	},
+	"input": "\u001b[31m❯\u001b[39m "
+}

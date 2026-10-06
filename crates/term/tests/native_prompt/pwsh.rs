@@ -1,0 +1,497 @@
+//! PowerShell: `pwsh`, whose profile sets a prompt of its own, has the
+//! preset's prompt drawn by the terminal from its first prompt on: the shell
+//! reports its state before each prompt and prints blank columns, the
+//! terminal draws the bar above them and the prompt character over them, and
+//! `PSReadLine` edits the line after them.
+
+use std::{
+	path::Path,
+	thread,
+	time::{Duration, Instant},
+};
+
+use serde_json::Value;
+use stencil_term::{
+	PromptStyle, Terminal,
+	prompt_bar::{BarLook, BarState, StyledRun},
+};
+
+use crate::support::{Home, PATIENCE, bars, dump, live_bar, run, screen_text, spawn, which};
+
+/// Where pwsh reads the profile from below a [`Home`].
+const PROFILE_PATH: &str = ".config/powershell/Microsoft.PowerShell_profile.ps1";
+
+/// A profile with a prompt of its own, which also leaves a mark that it ran.
+const PROFILE: &str = "\
+$global:profileRan = 'yes'
+function prompt { 'PROFILE> ' }
+";
+
+/// The environment variables the shell is asked to report.
+const REPORTED: &str = "PATH:HOME:NPP_MARKER";
+
+/// The start of a state message.
+const STATE: &[u8] = b"\x1b_npp;s;";
+
+/// The mark that starts a prompt, or a redraw of it.
+const PROMPT_START: &[u8] = b"\x1b]133;A\x07";
+
+/// `pwsh` on a pseudoterminal, with everything it wrote.
+struct Session {
+	term:  Terminal,
+	/// The output so far.
+	raw:   Vec<u8>,
+	/// The native prompt's style.
+	style: PromptStyle,
+}
+
+impl Session {
+	/// `pwsh` in `cwd`, reading its profile from `home`, with the native
+	/// prompt in `style`, asked to report [`REPORTED`]; `None` (the test
+	/// skips) when it isn't installed.
+	fn start(home: &Home, cwd: &Path, style: PromptStyle) -> Option<Self> {
+		let pwsh = which("pwsh")?;
+		let mut env = home.env();
+		env.push(("TERN_PROMPT_ENV".to_owned(), REPORTED.to_owned()));
+		let term = spawn(&pwsh, &["-NoLogo"], cwd, &env, style);
+		Some(Self { term, raw: Vec::new(), style })
+	}
+
+	/// Pumps until `check` holds; false once [`PATIENCE`] has passed.
+	fn wait(&mut self, mut check: impl FnMut(&Terminal) -> bool) -> bool {
+		self.wait_raw(|term, _| check(term))
+	}
+
+	/// [`Self::wait`], with the output so far.
+	fn wait_raw(&mut self, mut check: impl FnMut(&Terminal, &[u8]) -> bool) -> bool {
+		let deadline = Instant::now() + PATIENCE;
+		loop {
+			self.term.pump_tee(&mut self.raw);
+			if check(&self.term, &self.raw) {
+				return true;
+			}
+			if Instant::now() >= deadline {
+				return false;
+			}
+			thread::sleep(Duration::from_millis(20));
+		}
+	}
+
+	/// Waits for the `count`th state the shell sends, with the cursor on its
+	/// prompt and `PSReadLine` reading, and returns the prompt's row.
+	fn prompt(&mut self, count: usize) -> u16 {
+		self.drawn(count, true)
+	}
+
+	/// Waits for the `count`th state the shell sends with the cursor on its
+	/// prompt, and for `PSReadLine` to read when `typing` will follow;
+	/// returns the prompt's row.
+	fn drawn(&mut self, count: usize, typing: bool) -> u16 {
+		let up = self.wait_raw(|term, raw| {
+			count_of(raw, STATE) >= count && prompt_row(term).is_some() && (!typing || reading(raw))
+		});
+		assert!(up, "no prompt with state #{count}:\n{}", dump(&self.term));
+		prompt_row(&self.term).expect("a prompt")
+	}
+
+	/// Runs `line` at the prompt and returns the row of the next prompt.
+	fn run(&mut self, line: &str) -> u16 {
+		let count = self.states().len() + 1;
+		run(&mut self.term, line);
+		self.prompt(count)
+	}
+
+	/// Every state the shell sent, oldest first.
+	fn states(&self) -> Vec<Value> {
+		let mut states = Vec::new();
+		let mut rest = self.raw.as_slice();
+		while let Some(start) = find(rest, STATE) {
+			rest = &rest[start + STATE.len()..];
+			let end = find(rest, b"\x1b\\").expect("a terminated state");
+			states.push(serde_json::from_slice(&rest[..end]).expect("the state is JSON"));
+			rest = &rest[end..];
+		}
+		states
+	}
+
+	/// The state of the prompt that is up.
+	fn state(&self) -> Value {
+		self.states().pop().expect("a state")
+	}
+
+	/// The columns the style's prompt takes.
+	fn columns(&self) -> u16 {
+		self.style.prompt_columns().expect("a preset")
+	}
+}
+
+/// Where `needle` starts in `haystack`.
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+	haystack
+		.windows(needle.len())
+		.position(|window| window == needle)
+}
+
+/// How many times `needle` is in `raw`.
+fn count_of(raw: &[u8], needle: &[u8]) -> usize {
+	raw.windows(needle.len())
+		.filter(|window| *window == needle)
+		.count()
+}
+
+/// Whether `PSReadLine` reads the line of the last prompt in `raw`: it starts
+/// by asking where the cursor is, which [`Terminal::pump`] answers, and drops
+/// what was typed before the answer.
+fn reading(raw: &[u8]) -> bool {
+	let last = |needle: &[u8]| {
+		raw.windows(needle.len())
+			.rposition(|window| window == needle)
+	};
+	last(b"\x1b[6n") > last(b"\x1b]133;B\x07")
+}
+
+/// The row of the prompt the cursor is on, when the live bar stands above it
+/// and the prompt is out.
+fn prompt_row(term: &Terminal) -> Option<u16> {
+	let (row, _) = live_bar(term)?;
+	let (cursor_row, cursor_col) = term.screen().cursor_cell()?;
+	(cursor_row == row && cursor_col > 0).then_some(row)
+}
+
+/// The text of `row`, without its trailing unwritten blanks.
+fn row_text(term: &Terminal, row: u16) -> String {
+	term
+		.screen()
+		.runs(row)
+		.into_iter()
+		.map(|run| run.text)
+		.collect()
+}
+
+/// The prompt character the terminal draws for the live bar's prompt.
+fn prompt_char(term: &Terminal) -> StyledRun {
+	let (_, bar) = live_bar(term).expect("a live bar");
+	bar.bar
+		.prefix
+		.0
+		.iter()
+		.find(|run| !run.text.trim().is_empty())
+		.cloned()
+		.unwrap_or_else(|| panic!("no prompt character: {bar:?}"))
+}
+
+/// The plain text of the live bar's left side.
+fn bar_left(term: &Terminal) -> Option<String> {
+	let (_, bar) = live_bar(term)?;
+	Some(match &bar.bar.look {
+		BarLook::Styled(styled) => styled.left.iter().map(|entry| entry.plain()).collect(),
+		BarLook::Shaped(shaped) => shaped.left.iter().map(|block| block.text.plain()).collect(),
+		BarLook::Native { left, .. } => left
+			.iter()
+			.flat_map(|segment| &segment.spans)
+			.map(|span| span.text.as_str())
+			.collect(),
+	})
+}
+
+/// The rows holding a bar in `state`.
+fn rows_in(term: &Terminal, state: BarState) -> Vec<u16> {
+	bars(term)
+		.into_iter()
+		.filter(|(_, bar)| bar.state == state)
+		.map(|(row, _)| row)
+		.collect()
+}
+
+/// This process's uid, which the shell it starts has too.
+fn uid() -> u64 {
+	let out = std::process::Command::new("id")
+		.arg("-u")
+		.output()
+		.expect("run id");
+	String::from_utf8_lossy(&out.stdout)
+		.trim()
+		.parse()
+		.expect("a uid")
+}
+
+#[test]
+fn the_first_prompt_is_native_whatever_prompt_the_profile_sets() {
+	let home = Home::new("pwsh-first");
+	home.write(PROFILE_PATH, PROFILE);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	let row = session.prompt(1);
+	assert!(!screen_text(&session.term).contains("PROFILE>"), "{}", dump(&session.term));
+	// The terminal draws the prompt character over the blank columns.
+	assert_eq!(row_text(&session.term, row).trim(), "", "{}", dump(&session.term));
+	assert_eq!(prompt_char(&session.term).text.trim(), "❯");
+	let state = session.state();
+	assert_eq!(state["status"], 0, "{state}");
+	assert!(state.get("duration_ms").is_none(), "nothing ran yet: {state}");
+	assert_eq!(state["jobs"], 0, "{state}");
+	assert_eq!(state["uid"], uid(), "{state}");
+	// The variables asked for that are set, and no others.
+	let env = state["env"].as_object().expect("the environment");
+	assert_eq!(env["HOME"], home.dir.to_string_lossy().as_ref(), "{state}");
+	// pwsh puts its own directory first.
+	let path = std::env::var("PATH").unwrap_or_default();
+	assert!(
+		env["PATH"]
+			.as_str()
+			.is_some_and(|value| value.ends_with(&path)),
+		"{state}"
+	);
+	assert_eq!(env.len(), 2, "{state}");
+	// The profile did run; the variables are read at every prompt; what the
+	// shell starts doesn't see TERN_PROMPT_*.
+	session.run(
+		r#"$env:NPP_MARKER = "a`"b\`tc"; Write-Output "PROFILE-$profileRan COLUMNS-$([bool] $env:TERN_PROMPT_COLUMNS) ENV-$([bool] $env:TERN_PROMPT_ENV)""#,
+	);
+	let text = screen_text(&session.term);
+	assert!(text.contains("PROFILE-yes COLUMNS-False ENV-False"), "{text}");
+	assert!(!text.contains("PROFILE>"), "{text}");
+	let state = session.state();
+	assert_eq!(state["env"]["NPP_MARKER"], "a\"b\\\tc", "{state}");
+	assert!(state["duration_ms"].is_u64(), "{state}");
+	// The terminal drew the bar from it.
+	let (_, bar) = live_bar(&session.term).expect("a live bar");
+	let drawn = bar.bar.shell_state().expect("a bar Tern drew");
+	assert_eq!(drawn.env.get("NPP_MARKER").map(String::as_str), Some("a\"b\\\tc"));
+	assert_eq!(drawn.duration_ms, state["duration_ms"].as_u64());
+}
+
+#[test]
+fn a_prompt_the_profile_defines_once_idle_does_not_take_over() {
+	// Profiles put off loading a prompt framework until PowerShell is idle,
+	// when the integration has long taken over the prompt.
+	let home = Home::new("pwsh-idle");
+	let profile = format!(
+		"{PROFILE}$null = Register-EngineEvent -SourceIdentifier PowerShell.OnIdle -MaxTriggerCount \
+		 1 -Action {{ $global:idle = 'ran'; function global:prompt {{ 'IDLE> ' }} }}\n"
+	);
+	home.write(PROFILE_PATH, &profile);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	session.prompt(1);
+	// PSReadLine raises OnIdle once nothing was typed for 300 ms (answered,
+	// it asks where the cursor is first).
+	let idle = Instant::now() + Duration::from_secs(2);
+	session.wait(|_| Instant::now() >= idle);
+	session.run(r#"Write-Output "IDLE-$idle""#);
+	session.run("Write-Output again");
+	let text = screen_text(&session.term);
+	assert!(text.contains("IDLE-ran"), "{text}");
+	assert!(!text.contains("IDLE>") && !text.contains("PROFILE>"), "{text}");
+	// The subscription is a job that runs from its event on, but no
+	// background job.
+	assert_eq!(session.state()["jobs"], 0, "{}", session.state());
+}
+
+#[test]
+fn the_state_counts_the_jobs_that_run() {
+	let home = Home::new("pwsh-jobs");
+	home.write(PROFILE_PATH, PROFILE);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	session.prompt(1);
+	session.run(
+		"$job = Start-Job { Start-Sleep 60 }; while ($job.State -ne 'Running') { Start-Sleep \
+		 -Milliseconds 50 }",
+	);
+	assert_eq!(session.state()["jobs"], 1, "{}", session.state());
+	session.run("Remove-Job $job -Force");
+	assert_eq!(session.state()["jobs"], 0, "{}", session.state());
+}
+
+#[test]
+fn the_bar_shows_the_directory() {
+	let home = Home::new("pwsh-dir");
+	home.write(PROFILE_PATH, PROFILE);
+	let dir = home.dir.join("work").join("proj");
+	std::fs::create_dir_all(&dir).expect("create the directory");
+	let Some(mut session) = Session::start(&home, &dir, PromptStyle::Lean) else {
+		return;
+	};
+	session.prompt(1);
+	let drawn = session.wait(|term| bar_left(term).is_some_and(|left| left.contains("proj")));
+	assert!(drawn, "{:?}", live_bar(&session.term));
+	// A `cd` shows at the next prompt.
+	session.run("Set-Location ..");
+	let moved = session.wait(|term| {
+		bar_left(term).is_some_and(|left| left.contains("work") && !left.contains("proj"))
+	});
+	assert!(moved, "{:?}", live_bar(&session.term));
+}
+
+#[test]
+fn the_prompt_reflects_the_status_of_the_last_command_line() {
+	let home = Home::new("pwsh-status");
+	home.write(PROFILE_PATH, PROFILE);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	session.prompt(1);
+	let ok = prompt_char(&session.term);
+	// A program's exit status.
+	session.run("sh -c 'sleep 0.2; exit 3'");
+	let state = session.state();
+	assert_eq!(state["status"], 3, "{state}");
+	assert!(state["duration_ms"].as_u64().is_some_and(|ms| ms >= 200), "{state}");
+	let failed = prompt_char(&session.term);
+	assert_eq!(failed.text, ok.text);
+	assert_ne!(failed.fg, ok.fg, "the error color");
+	// An empty line runs nothing: the status stays, without a duration.
+	session.run("");
+	assert_eq!(session.state()["status"], 3, "{}", session.state());
+	assert!(session.state().get("duration_ms").is_none(), "{}", session.state());
+	// A cmdlet that fails, then the same program again: $LASTEXITCODE
+	// tells only the second.
+	session.run("Get-Item /no/such/npp-path");
+	assert_eq!(session.state()["status"], 1, "{}", session.state());
+	session.run("sh -c 'exit 3'");
+	assert_eq!(session.state()["status"], 3, "{}", session.state());
+	session.run("Write-Output fine");
+	assert_eq!(session.state()["status"], 0, "{}", session.state());
+	assert_eq!(prompt_char(&session.term), ok);
+}
+
+#[test]
+fn every_prompt_sends_one_state_and_prints_no_lines_of_its_own() {
+	let home = Home::new("pwsh-bars");
+	home.write(PROFILE_PATH, PROFILE);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	let mut rows = vec![session.prompt(1)];
+	assert_eq!(rows[0], 0, "{}", dump(&session.term));
+	for line in ["Write-Output one", "Write-Output two", "Write-Output three"] {
+		rows.push(session.run(line));
+	}
+	assert_eq!(session.states().len(), 4);
+	assert_eq!(rows_in(&session.term, BarState::Live), [rows[3]], "{}", dump(&session.term));
+	assert_eq!(rows_in(&session.term, BarState::Collapsed), rows[..3], "{}", dump(&session.term));
+	// Each prompt: its command line, the output, the next prompt (the
+	// terminal spaces the bars).
+	for pair in rows.windows(2) {
+		assert_eq!(pair[1], pair[0] + 2, "{}", dump(&session.term));
+	}
+	// A cleared screen starts with the prompt.
+	assert_eq!(session.run("clear"), 0, "{}", dump(&session.term));
+}
+
+#[test]
+fn the_bar_stays_while_the_command_runs_and_collapses_at_the_next_prompt() {
+	let home = Home::new("pwsh-running");
+	home.write(PROFILE_PATH, PROFILE);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	let first = session.prompt(1);
+	assert!(session.term.screen().prompt_bar_up());
+	run(&mut session.term, "Start-Sleep -Milliseconds 1500");
+	let started = session.wait_raw(|_, raw| count_of(raw, b"\x1b]133;C") == 1);
+	assert!(started, "{}", dump(&session.term));
+	// The command runs under its prompt's bar, in full.
+	let (row, bar) = live_bar(&session.term).expect("the bar of the running command");
+	assert_eq!(row, first, "{}", dump(&session.term));
+	assert_eq!(bar.state, BarState::Live);
+	assert!(!session.term.screen().prompt_bar_up());
+	let next = session.prompt(2);
+	assert!(next > first, "{}", dump(&session.term));
+	assert_eq!(rows_in(&session.term, BarState::Live), [next], "{}", dump(&session.term));
+	assert_eq!(rows_in(&session.term, BarState::Collapsed), [first], "{}", dump(&session.term));
+}
+
+#[test]
+fn a_redrawn_prompt_keeps_its_bar() {
+	// PSReadLine redraws the prompt when a key handler asks (oh-my-posh's
+	// transient prompt does), and at the top of the screen for Ctrl+L: the
+	// prompt string again, but no new state.
+	let home = Home::new("pwsh-redraw");
+	let profile = format!(
+		"{PROFILE}Set-PSReadLineKeyHandler -Chord Ctrl+g -ScriptBlock {{ \
+		 [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt() }}\n"
+	);
+	home.write(PROFILE_PATH, &profile);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	session.prompt(1);
+	let row = session.run("Write-Output one");
+	let sent = session.states().len();
+	let starts = count_of(&session.raw, PROMPT_START);
+	for (redraw, key, at) in [(1, b"\x07", row), (2, b"\x07", row), (3, b"\x0c", 0), (4, b"\x07", 0)]
+	{
+		session.term.write(key);
+		let redrawn = session.wait_raw(|term, raw| {
+			count_of(raw, PROMPT_START) == starts + redraw && prompt_row(term) == Some(at)
+		});
+		assert!(redrawn, "redraw {redraw}:\n{}", dump(&session.term));
+		assert_eq!(session.states().len(), sent, "redraw {redraw}");
+		assert_eq!(rows_in(&session.term, BarState::Live), [at], "{}", dump(&session.term));
+		assert_eq!(session.term.screen().cursor_cell(), Some((at, session.columns())));
+	}
+	assert!(!screen_text(&session.term).contains("one"), "{}", dump(&session.term));
+	assert_eq!(bars(&session.term).len(), 1, "{}", dump(&session.term));
+}
+
+#[test]
+fn psreadline_edits_right_after_the_prompt_columns() {
+	let home = Home::new("pwsh-cursor");
+	home.write(PROFILE_PATH, PROFILE);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	let row = session.prompt(1);
+	let columns = session.columns();
+	assert_eq!(session.term.screen().cursor_cell(), Some((row, columns)), "{}", dump(&session.term));
+	session.term.write(b"Write-Output typed");
+	let expected = format!("{}Write-Output typed", " ".repeat(columns.into()));
+	let typed = session.wait(|term| row_text(term, row) == expected);
+	assert!(typed, "{}", dump(&session.term));
+}
+
+#[test]
+fn every_preset_draws_its_prompt_over_the_columns_it_takes() {
+	let home = Home::new("pwsh-presets");
+	home.write(PROFILE_PATH, PROFILE);
+	for style in PromptStyle::ALL {
+		if style.prompt_columns().is_none() {
+			continue;
+		}
+		let Some(mut session) = Session::start(&home, &home.dir, style) else {
+			return;
+		};
+		let row = session.drawn(1, false);
+		let (_, bar) = live_bar(&session.term).expect("a live bar");
+		let columns = session.columns();
+		assert_eq!(bar.bar.prefix.plain().chars().count(), usize::from(columns), "{style:?}");
+		assert_eq!(
+			session.term.screen().cursor_cell(),
+			Some((row, columns)),
+			"{style:?}: {}",
+			dump(&session.term)
+		);
+	}
+}
+
+#[test]
+fn imported_leaves_the_profiles_prompt_alone() {
+	// The user's own powerlevel10k configuration is zsh's: no takeover.
+	let home = Home::new("pwsh-imported");
+	home.write(PROFILE_PATH, PROFILE);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Imported) else {
+		return;
+	};
+	let shown = session.wait_raw(|term, raw| screen_text(term).contains("PROFILE>") && reading(raw));
+	assert!(shown, "{}", dump(&session.term));
+	run(&mut session.term, "Write-Output done");
+	let done = session.wait(|term| screen_text(term).matches("PROFILE>").count() == 2);
+	assert!(done, "{}", dump(&session.term));
+	assert!(bars(&session.term).is_empty(), "{}", dump(&session.term));
+	assert!(session.states().is_empty());
+}
