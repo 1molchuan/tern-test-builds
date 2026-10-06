@@ -6,32 +6,32 @@
 //!   default with the native traffic lights integrated into the app's topbar;
 //!   with [`Chrome::Client`] the app draws its own in their place until
 //!   `Host::request_decorations` brings the native ones back; optionally
-//!   frameless, vibrancy-backed and floating) with a
-//!   `CAMetalLayer`-backed view, and drives an [`App`] per window until the
-//!   last window closes. `Host::open_window` opens further windows, each driven
-//!   by its own [`App`] and reachable through a `Window` handle. Input is the
-//!   mouse and trackpad (phased scrolls; pinch, rotate, smart-magnify, swipe
-//!   and Force Touch pressure gestures) and tablet pens (pressure, tilt); Macs
-//!   have no touch screens, so touch pointers never arrive. Menus are native:
-//!   each window's menu bar (shown while it is key), context menus, the Dock
-//!   menu and status items. Each window's accessibility tree is exposed to
-//!   `VoiceOver` through AccessKit's `NSAccessibility` adapter. Drag and drop
-//!   is AppKit's: windows accept files (paths), URLs and text dragged from
-//!   other apps (promised files are not read), and `Host::start_drag` runs an
-//!   `NSDraggingSession` out to Finder, other apps or the app's own windows.
-//!   Dialogs are sheets on the window (`NSOpenPanel`, `NSSavePanel`,
-//!   `NSAlert`); `NSWorkspace` and `NSFileManager` open, reveal and trash
-//!   files; notifications go through `UNUserNotificationCenter` (bundled apps
-//!   only); the clipboard is the general `NSPasteboard` with text, HTML, image
-//!   and file flavors. The Dock tile shows the badge, attention bounces and a
-//!   progress bar drawn over the app icon; recent documents go to
-//!   `NSDocumentController` (listed in the Dock menu of bundled apps). Files
-//!   and URLs the system opens with the app (`application:openURLs:`) and
-//!   forwarded second launches reach the key (or first) window. Global
-//!   shortcuts are Carbon hot keys; sleep, wake, screen lock, accent-color and
-//!   display changes are observed through `NSWorkspace`, distributed and
-//!   `NSApplication` notifications, idle time comes from `CGEventSource`, and
-//!   `IOKit` power assertions keep the system or display awake.
+//!   frameless, vibrancy-backed and floating) with a `CAMetalLayer`-backed
+//!   view, and drives an [`App`] per window until the last window closes.
+//!   `Host::open_window` opens further windows, each driven by its own [`App`]
+//!   and reachable through a `Window` handle. Input is the mouse and trackpad
+//!   (phased scrolls; pinch, rotate, smart-magnify, swipe and Force Touch
+//!   pressure gestures) and tablet pens (pressure, tilt); Macs have no touch
+//!   screens, so touch pointers never arrive. Menus are native: each window's
+//!   menu bar (shown while it is key), context menus, the Dock menu and status
+//!   items. Each window's accessibility tree is exposed to `VoiceOver` through
+//!   AccessKit's `NSAccessibility` adapter. Drag and drop is AppKit's: windows
+//!   accept files (paths), URLs and text dragged from other apps (promised
+//!   files are not read), and `Host::start_drag` runs an `NSDraggingSession`
+//!   out to Finder, other apps or the app's own windows. Dialogs are sheets on
+//!   the window (`NSOpenPanel`, `NSSavePanel`, `NSAlert`); `NSWorkspace` and
+//!   `NSFileManager` open, reveal and trash files; notifications go through
+//!   `UNUserNotificationCenter` (bundled apps only); the clipboard is the
+//!   general `NSPasteboard` with text, HTML, image and file flavors. The Dock
+//!   tile shows the badge, attention bounces and a progress bar drawn over the
+//!   app icon; recent documents go to `NSDocumentController` (listed in the
+//!   Dock menu of bundled apps). Files and URLs the system opens with the app
+//!   (`application:openURLs:`) and forwarded second launches reach the key (or
+//!   first) window. Global shortcuts are Carbon hot keys; sleep, wake, screen
+//!   lock, accent-color and display changes are observed through `NSWorkspace`,
+//!   distributed and `NSApplication` notifications, idle time comes from
+//!   `CGEventSource`, and `IOKit` power assertions keep the system or display
+//!   awake.
 //! - iOS: [`run`] hands the app to `UIApplicationMain`; the scene's one window
 //!   shows the app's `CAMetalLayer`-backed view inside the safe area and above
 //!   the software keyboard. Fingers and Apple Pencil are touch and pen pointers

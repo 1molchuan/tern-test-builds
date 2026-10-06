@@ -230,6 +230,7 @@ go straight into the region element. Style the regions through these:
 | Any region | `.sf-region` |
 | One region | `.sf-main`, `.sf-dock`, `.sf-layer` |
 | By the `o` `role` | `[data-surface='omp.session']` (all three regions) |
+| By the program's `hello` `app` | `[data-app='hermes']` (all three regions) |
 | By the region node's `role` prop | `.sf-main[data-role='…']` |
 | Under a modal or full overlay, or a `picker` | `.sf-main.sf-covered`, `.sf-dock.sf-covered` |
 

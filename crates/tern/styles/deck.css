@@ -163,6 +163,12 @@
 		--b: light-dark(#3b6cff, #2f58e0);
 		--g: #fff;
 	}
+	/* Hermes's gold, its glyph in the default skin's night blue. */
+	&.a-hermes {
+		--a: light-dark(#ffd75e, #f5c542);
+		--b: light-dark(#e0a91b, #c48a0a);
+		--g: #1a1a2e;
+	}
 	&.a-agent {
 		--a: light-dark(#b38af7, #9d74e8);
 		--b: light-dark(#8a57e6, #7043cc);

@@ -197,7 +197,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 		}
 	});
 	m.state = Some(Box::new(t));
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: false });
+	m.fit = Some(FitWhen { resize: true, scroll: true, ..FitWhen::default() });
 }
 
 /// Brings `mini` from the text in `fed` to `text`: only the tail when the

@@ -278,7 +278,7 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		cx.st.refit_below(&m.kids);
 	}
 	m.slot = body;
-	m.fit = card.then_some(FitWhen { resize: true, scroll: false, always: false });
+	m.fit = card.then_some(FitWhen { resize: true, ..FitWhen::default() });
 }
 
 /// Card statuses the chip knows.

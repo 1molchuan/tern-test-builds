@@ -133,8 +133,10 @@ fn show(app: &mut Tern, controls: Controls) -> Controls {
 		Controls::Buttons => mount_buttons(app),
 	}
 	let html = app.ui.root();
-	app.ui.toggle_class(html, "csd", controls == Controls::Buttons);
-	app.ui.toggle_class(html, "csd-tl", controls == Controls::Lights);
+	app.ui
+		.toggle_class(html, "csd", controls == Controls::Buttons);
+	app.ui
+		.toggle_class(html, "csd-tl", controls == Controls::Lights);
 	controls
 }
 
@@ -151,7 +153,8 @@ pub fn sync(app: &mut Tern) {
 	let (Some(lights), Some(close)) = (app.csd.lights, app.csd.close) else {
 		return;
 	};
-	app.ui.toggle_class(lights, "blur", !app.session.window_focused);
+	app.ui
+		.toggle_class(lights, "blur", !app.session.window_focused);
 	app.ui.toggle_class(close, "edited", app.system.edited());
 }
 

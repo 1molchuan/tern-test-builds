@@ -77,7 +77,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		s.shown.clone_from(&spans);
 	}
 	s.full = spans;
-	m.fit = Fitting::of(p).map(|_| FitWhen { resize: true, scroll: false, always: false });
+	m.fit = Fitting::of(p).map(|_| FitWhen { resize: true, ..FitWhen::default() });
 }
 
 /// The fitting `node` gets now: `None` without one or before the cell is

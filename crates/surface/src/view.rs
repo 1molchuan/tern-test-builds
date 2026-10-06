@@ -24,7 +24,8 @@
 //! **fit** pass for the nodes whose look depends on measured size:
 //! truncation, priority dropping, preview clamps, mini terminal widths, and
 //! windows of virtualized content (which also re-run when the host's
-//! viewport over `main` moves). Fits run deepest node first, so a card
+//! viewport over `main` moves, or, for a sheet windowing its own scroller,
+//! when its box changes size). Fits run deepest node first, so a card
 //! clamps the body its children already fit; the texts at one depth share a
 //! single layout (all shown whole, measured, then cut), so a resize lays out
 //! once per depth rather than once per sibling. Output windows and carets
@@ -427,11 +428,15 @@ pub struct View {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FitWhen {
 	/// When the region's width changed.
-	pub resize: bool,
+	pub resize:   bool,
 	/// When the host's viewport over `main` moved (virtual windows).
-	pub scroll: bool,
+	pub scroll:   bool,
 	/// On every fit pass (overlays following anchors).
-	pub always: bool,
+	pub always:   bool,
+	/// When the node's own box changed size since the last fit pass (a sheet
+	/// filling the pane that windows rows by its scroller's height: a pane
+	/// growing taller keeps every region's width).
+	pub box_size: bool,
 }
 
 /// What a render call is for.
@@ -535,6 +540,9 @@ pub struct Mounted {
 	pub fit:      Option<FitWhen>,
 	/// Editors: the caret element (IME placement, `{caret}` anchors).
 	pub caret:    Option<NodeId>,
+	/// Its element's box size when a fit pass last took it
+	/// ([`FitWhen::box_size`]).
+	size:         [f32; 2],
 	/// Whether the pointer handlers of `actions` are attached.
 	handlers:     bool,
 	/// The [`State::pass`] that last drew it.
@@ -608,12 +616,16 @@ pub struct State {
 	pub sf:             String,
 	/// The `o` role the regions carry as `data-surface`.
 	role:               Option<String>,
+	/// The program's `hello` name (`omp`, `hermes`) the regions carry as
+	/// `data-app`, so chat sheets can brand an agent's transcript.
+	app:                Option<String>,
 	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
 	pub regions:        [NodeId; 3],
 	/// The folded composer's caption deco, while it is drawn.
 	caption:            Option<Caption>,
-	/// omp's mark leading the composer bar ([`sync_brand`]), while drawn.
-	brand:              Option<NodeId>,
+	/// The program's mark leading the composer bar ([`sync_brand`]), while
+	/// drawn, and the app it was drawn for.
+	brand:              Option<(NodeId, String)>,
 	/// The composer is folded ([`Env::focused`] was false last sync).
 	folded:             bool,
 	/// The composer's text rows' heights when last measured open (px), to
@@ -1052,6 +1064,7 @@ impl State {
 			&& self.chat == env.chat
 			&& self.sf == surface.id()
 			&& self.role.as_deref() == surface.role()
+			&& self.app.as_deref() == env.surfaces.app()
 			&& self.sheets_version == surface.sheets_version()
 			&& self.drawn.as_ref().is_some_and(|d| d.holds(surface, env))
 	}
@@ -1359,6 +1372,7 @@ impl View {
 		let st = Rc::new(RefCell::new(State {
 			sf: String::new(),
 			role: None,
+			app: None,
 			regions: [main, dock, layer],
 			caption: None,
 			brand: None,
@@ -1496,6 +1510,16 @@ impl View {
 				match surface.role() {
 					Some(role) => ui.set_attr(el, "data-surface", role.to_owned()),
 					None => ui.remove_attr(el, "data-surface"),
+				}
+			}
+			changed = true;
+		}
+		if st.app.as_deref() != env.surfaces.app() {
+			st.app = env.surfaces.app().map(str::to_owned);
+			for &el in &st.regions {
+				match env.surfaces.app() {
+					Some(app) => ui.set_attr(el, "data-app", app.to_owned()),
+					None => ui.remove_attr(el, "data-app"),
 				}
 			}
 			changed = true;
@@ -2589,33 +2613,46 @@ fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	changed
 }
 
-/// Keeps omp's mark (the omp app icon) as a `div.sf-deco.sf-brand` leading
-/// the dock's composer bar, for chat styles that draw the bar as a status
-/// strip led by it (Console); others hide it. True when the DOM changed.
+/// Keeps the program's mark (its app icon: omp's, hermes's) as a
+/// `div.sf-deco.sf-brand` leading the dock's composer bar, for chat styles
+/// that draw the bar as a status strip led by it (Console); others hide it.
+/// A program that never said `hello` but speaks omp's composer roles is omp;
+/// an app without an icon gets no mark. True when the DOM changed.
 fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let host = composer_node(cx.doc()).and_then(|col| bar_el(cx, col));
-	let old = cx.st.brand.take().filter(|&el| cx.ui.contains(el));
-	let Some(host) = host else {
-		let Some(old) = old else {
-			return false;
-		};
-		cx.ui.remove(old);
-		return true;
+	let app = cx.env.surfaces.app().unwrap_or("omp");
+	let host = composer_node(cx.doc())
+		.and_then(|col| bar_el(cx, col))
+		.zip(crate::icons::named(app));
+	let mut old = cx.st.brand.take().filter(|(el, _)| cx.ui.contains(*el));
+	if let Some((el, drawn)) = &old
+		&& (host.is_none() || drawn != app)
+	{
+		cx.ui.remove(*el);
+		old = None;
+		if host.is_none() {
+			return true;
+		}
+	}
+	let Some((host, icon)) = host else {
+		return false;
 	};
-	let el = old.unwrap_or_else(|| {
-		let el = cx.ui.create(Tag::Div);
-		cx.ui.add_class(el, "sf-deco");
-		cx.ui.add_class(el, "sf-brand");
-		cx.ui.set_attr(el, "title", "omp");
-		chips::append_icon(cx.ui, el, Icon::AppOmp);
-		el
-	});
+	let el = old.map_or_else(
+		|| {
+			let el = cx.ui.create(Tag::Div);
+			cx.ui.add_class(el, "sf-deco");
+			cx.ui.add_class(el, "sf-brand");
+			cx.ui.set_attr(el, "title", app.to_owned());
+			chips::append_icon(cx.ui, el, icon);
+			el
+		},
+		|(el, _)| el,
+	);
 	let moved = cx.ui.parent(el) != Some(host);
 	if moved {
 		let first = cx.ui.children(host).first().copied();
 		cx.ui.insert_before(host, el, first);
 	}
-	cx.st.brand = Some(el);
+	cx.st.brand = Some((el, app.to_owned()));
 	moved
 }
 
@@ -2752,7 +2789,7 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 		.first_paint
 		.is_some_and(|first| cx.ui.painted_frames() <= first);
 	cx.st
-		.fitter(id, FitWhen { resize: true, scroll: true, always: pending });
+		.fitter(id, FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
 	changed
 }
 
@@ -3232,6 +3269,7 @@ impl Mounted {
 			kids: Vec::new(),
 			fit: None,
 			caret: None,
+			size: [0.0; 2],
 			handlers: false,
 			drawn: 0,
 			state: None,
@@ -3795,7 +3833,14 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 	let mut due = std::mem::take(&mut cx.st.refit);
 	due.append(&mut cx.st.fits);
 	for (id, when) in &cx.st.fitters {
-		if (resized && when.resize) || (viewport_moved && when.scroll) || when.always {
+		// Taken on every pass, so a size is compared with the last one seen
+		// even when another trigger runs the fit.
+		let boxed = when.box_size
+			&& cx.st.nodes.get_mut(id).is_some_and(|m| {
+				let size = cx.ui.box_size(m.el);
+				std::mem::replace(&mut m.size, size) != size
+			});
+		if boxed || (resized && when.resize) || (viewport_moved && when.scroll) || when.always {
 			due.push(id.clone());
 		}
 	}

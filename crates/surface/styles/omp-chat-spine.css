@@ -171,6 +171,14 @@
 	letter-spacing: -0.006em;
 	color: var(--t1);
 }
+/* Another agent speaking omp's vocabulary signs its answers with its own name
+   and mark (`data-app`, the program's `hello`). */
+.sf-chat-spine.sf-main[data-app='hermes'] > [data-role^='omp.assistant'] > .sf-md::before {
+	content: '☤';
+}
+.sf-chat-spine.sf-main[data-app='hermes'] > [data-role^='omp.assistant'] > .sf-md::after {
+	content: 'hermes';
+}
 .sf-chat-spine.sf-main > [data-role='omp.assistant.rewound'] > .sf-md::before {
 	color: var(--t3);
 	background: var(--l2);
@@ -786,36 +794,17 @@
 .sf-chat-spine [data-role='omp.composer.stop']:hover {
 	background: var(--l2);
 }
-/* the idle tok/s readout: in flow above the paper, right-aligned in the rail's column (the usage and send at the bar's end are of any width) */
-.sf-chat-spine.sf-dock [data-role='omp.working.idle'] {
-	height: 20px;
+/* rows above the paper: in the rail's column. The activity line holds the
+   working row, a node on the rail (its spinner sits where a block's dot
+   would; the retry hint that replaces it after a failed tool call puts its
+   loop icon there), and the todo at the line's right end */
+.sf-chat-spine .sf-row[data-role='omp.hud.activity'] {
+	min-height: 28px;
 	margin: 0 var(--sp-side) 10px;
-	padding: 0;
-	align-items: center;
 }
-.sf-chat-spine [data-role='omp.working.idle'] .sf-rate {
-	font:
-		11.5px/1 var(--tv-font, var(--mono)),
-		monospace;
-	color: var(--t3);
-}
-.sf-chat-spine [data-role='omp.working.idle'] .sf-rate::before {
-	content: '';
-	display: inline-block;
-	width: 6px;
-	height: 6px;
-	margin-right: 6px;
-	border-radius: 50%;
-	vertical-align: 1px;
-	background: var(--t4);
-}
-/* rows above the paper: in the rail's column, the working row a node on the
-   rail (its spinner sits where a block's dot would); the retry hint that
-   replaces it after a failed tool call puts its loop icon there */
 .sf-chat-spine .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
 	position: relative;
 	height: 28px;
-	margin: 0 var(--sp-side) 10px;
 	padding: 0 0 0 40px;
 	font-size: 12.5px;
 	color: var(--t2);
@@ -834,12 +823,22 @@
 }
 .sf-chat-spine [data-role='omp.working'] :is(.sf-shimmer, [data-role='omp.working.label']) {
 	font-size: 12.5px;
+	line-height: 28px;
 }
 .sf-chat-spine [data-role='omp.working'] .sf-elapsed {
 	font:
-		11.5px/1 var(--tv-font, var(--mono)),
+		11.5px/28px var(--tv-font, var(--mono)),
 		monospace;
 	color: var(--t3);
+}
+.sf-chat-spine [data-role='omp.working.sep'] {
+	line-height: 28px;
+}
+.sf-chat-spine [data-role='omp.hud.activity'] .sf-ck-pill {
+	height: 26px;
+	padding: 0 8px;
+	border-radius: 7px;
+	font-size: 12px;
 }
 .sf-chat-spine .sf-col[data-role='omp.queue'],
 .sf-chat-spine .sf-row[data-role='omp.hud'],

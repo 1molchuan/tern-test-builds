@@ -694,6 +694,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		resize: true,
 		scroll: true,
 		always: s.first_paint.is_some_and(|paint| first <= paint),
+		..FitWhen::default()
 	});
 	if let Some(epoch) = started {
 		poll::<A, CodeState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
@@ -736,7 +737,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		s.sync_rows(cx.ui, dom, window);
 	}
 	let pending = s.first_paint.is_some_and(|paint| first <= paint);
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending });
+	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
 	if pending {
 		let now = cx.ui.now;
 		cx.ui.wake_at(now);

@@ -59,6 +59,8 @@ pub enum Program {
 	Codex,
 	/// omp.
 	Omp,
+	/// Hermes Agent (its Tern frontend says `hello` as `hermes`).
+	Hermes,
 	/// Another coding agent: aider, gemini, opencode.
 	Agent,
 	/// Cargo.
@@ -180,6 +182,12 @@ impl Program {
 		named
 	}
 
+	/// An agent whose surface speaks omp's chat vocabulary, so Tern can read
+	/// its transcript and prompt it (`cx.agents`): omp and Hermes.
+	pub const fn is_chat_agent(self) -> bool {
+		matches!(self, Self::Omp | Self::Hermes)
+	}
+
 	/// Its glyph: an app's own, else its family's.
 	pub const fn icon(self) -> Icon {
 		match self {
@@ -195,6 +203,7 @@ impl Program {
 			Self::Claude => Icon::AppClaude,
 			Self::Codex => Icon::AppCodex,
 			Self::Omp => Icon::AppOmp,
+			Self::Hermes => Icon::AppHermes,
 			Self::Agent => Icon::Sparkle,
 			Self::Cargo => Icon::AppRust,
 			Self::Node => Icon::AppNode,
@@ -251,6 +260,7 @@ impl Program {
 			"claude" => Self::Claude,
 			"codex" => Self::Codex,
 			"omp" => Self::Omp,
+			"hermes" => Self::Hermes,
 			"aider" | "gemini" | "opencode" | "amp" | "goose" | "cursor-agent" => Self::Agent,
 			"cargo" | "rustc" | "cango" | "bacon" | "rust-analyzer" | "rustup" => Self::Cargo,
 			"node" | "npm" | "npx" | "pnpm" | "yarn" | "vite" | "next" | "nx" | "turbo" | "tsx"
@@ -291,6 +301,7 @@ impl Program {
 			Self::Claude => "Claude Code",
 			Self::Codex => "Codex",
 			Self::Omp => "omp",
+			Self::Hermes => "Hermes",
 			Self::Agent => "Agent",
 			Self::Cargo => "Cargo",
 			Self::Node => "Node",
@@ -421,6 +432,10 @@ mod tests {
 		let of = |name: &str, words: &[&str]| Program::of_process(name, &argv(words));
 		assert_eq!(of("node", &["node", "--no-warnings", "/opt/bin/claude"]), Program::Claude);
 		assert_eq!(of("bun", &["bun", "cli.ts", "__omp_worker_daemon"]), Program::Omp);
+		assert_eq!(
+			of("python3.14", &["python3.14", "/home/u/.local/bin/hermes", "chat"]),
+			Program::Hermes
+		);
 		assert_eq!(of("bun", &["bun", "run", "dev"]), Program::Bun, "no tool: the runtime");
 		assert_eq!(of("python3.12", &["python3.12", "-m", "http.server"]), Program::Python);
 		assert_eq!(of("Google Chrome", &["/Applications/x", "--type=gpu"]), Program::Other);

@@ -732,7 +732,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	m.fit = mode
 		.is_none()
-		.then_some(FitWhen { resize: true, scroll: false, always: false });
+		.then_some(FitWhen { resize: true, ..FitWhen::default() });
 	if let Some(epoch) = started {
 		code::poll::<A, DiffState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
 	}

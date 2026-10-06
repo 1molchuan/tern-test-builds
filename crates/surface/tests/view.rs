@@ -2040,6 +2040,61 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 }
 
 #[test]
+fn the_programs_hello_brands_its_regions_and_composer() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": ""}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}},
+		]},
+	]}]]));
+	let apps = |pane: &Pane| -> Vec<String> {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.filter(|&(nid, _)| ui.is_attached(nid) && ui.has_class(nid, "sf-region"))
+			.filter_map(|(nid, _)| {
+				ui.attr(nid, "data-app")
+					.and_then(|v| v.text())
+					.map(|v| v.into_owned())
+			})
+			.collect()
+	};
+	let brand = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let bar = pane.el("bar").expect("bar drawn");
+		ui.children(bar)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-brand"))
+			.and_then(|el| {
+				ui.attr(el, "title")
+					.and_then(|v| v.text())
+					.map(|v| v.into_owned())
+			})
+	};
+	pane.sync(None);
+	assert_eq!(apps(&pane), ["omp"; 3]);
+	assert_eq!(brand(&pane).as_deref(), Some("omp"));
+	// Another agent's hello renames the regions and redraws the mark for it.
+	pane
+		.screen
+		.feed(&apc("q", &json!({"q": "hello", "v": [1], "app": "hermes", "features": ["edit"]})));
+	pane.sync(None);
+	assert_eq!(apps(&pane), ["hermes"; 3]);
+	assert_eq!(brand(&pane).as_deref(), Some("hermes"));
+	// An app without an icon gets no mark.
+	pane
+		.screen
+		.feed(&apc("q", &json!({"q": "hello", "v": [1], "app": "frobnicate"})));
+	pane.sync(None);
+	assert_eq!(apps(&pane), ["frobnicate"; 3]);
+	assert_eq!(brand(&pane), None);
+}
+
+#[test]
 fn the_folded_caption_previews_an_unsent_draft() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
@@ -2776,6 +2831,52 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 	pane.frame(json!([["set", "pk", {"selected": "a1"}]]));
 	pane.sync(None);
 	assert!(pane.app.ui.node(list).scroll[1] < top, "a new selection is revealed");
+}
+
+#[test]
+fn a_picker_list_grown_taller_draws_rows_to_its_new_bottom() {
+	// omp's /model opened in a pane split in two, then the split closes:
+	// only the pane's height changes, and the list under the rows drawn
+	// for the short pane must fill in.
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(800.0, 300.0, 1.0);
+	let items: Vec<Value> = (0..80)
+		.map(|i| json!({"id": format!("m{i}"), "label": format!("Model {i}")}))
+		.collect();
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Models", "size": "lg", "layout": "rows", "items": items, "selected": "m0",
+	}}]]));
+	pane.sync(None);
+	let list = {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|id| ui.is_attached(*id) && ui.has_class(*id, "pk-scroll"))
+			.expect("the list is drawn")
+	};
+	// How far down the list the rows shown reach, and the list's height.
+	let reach = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let bottom = ui
+			.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.filter(|&id| {
+				ui.is_attached(id) && ui.has_class(id, "pk-row") && !ui.has_class(id, "sf-hidden")
+			})
+			.map(|row| ui.offset_in(row, list)[1] + ui.box_size(row)[1])
+			.fold(0.0_f32, f32::max);
+		(bottom, ui.client_size(list)[1])
+	};
+	let (short_bottom, short_h) = reach(&pane);
+	assert!(short_bottom >= short_h, "the short list is filled: {short_bottom} < {short_h}");
+	pane.app.ui.set_viewport(800.0, 900.0, 1.0);
+	pane.sync(None);
+	let (bottom, h) = reach(&pane);
+	assert!(h > short_bottom, "the list grew past the rows drawn: {h} vs {short_bottom}");
+	assert!(bottom >= h, "rows reach the grown list's bottom: {bottom} < {h}");
 }
 
 #[test]

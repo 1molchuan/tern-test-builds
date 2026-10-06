@@ -24,11 +24,13 @@
 //!
 //! Rows are virtualized: entries (items and group headers) have fixed
 //! heights per layout, a pool of absolutely positioned rows is refilled from
-//! the list's scroll offset, one selection bar slides between rows, and the
-//! group of the first visible row sticks to the top. Column heads ride on
-//! the first group header and the sticky copy (their own `pk-colhead` row
-//! only when the list opens without a group); the current item's check
-//! keeps a slot on every row (`.has-cur`) so facts stay aligned.
+//! the list's scroll offset and height (the fit runs again whenever the
+//! sheet's box changes size, so a pane growing taller fills its new rows),
+//! one selection bar slides between rows, and the group of the first
+//! visible row sticks to the top. Column heads ride on the first group
+//! header and the sticky copy (their own `pk-colhead` row only when the list
+//! opens without a group); the current item's check keeps a slot on every
+//! row (`.has-cur`) so facts stay aligned.
 //!
 //! DOM: `div.sf-picker.sz-<size>.lay-<layout>[.pv-side|.pv-below|.pv-none]
 //! [.narrow][.pv-hide][.has-cur][.no-title][.fold-esc][.fold-keys] >
@@ -1268,7 +1270,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		dom
 	};
 	m.slot = Some(dom.pv_slot);
-	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
+	// Every size the fit reads (the sheet's, bar's and list's widths, the
+	// list's height its window covers) follows the node's box: a pane only
+	// growing taller changes no region's width.
+	m.fit = Some(FitWhen { box_size: true, ..FitWhen::default() });
 	cx.ui
 		.toggle_class(dom.pv_empty, "sf-hidden", !node.children().is_empty());
 	if !pass.props {

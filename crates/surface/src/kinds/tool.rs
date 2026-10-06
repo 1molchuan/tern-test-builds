@@ -107,7 +107,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		divide(cx, &m.kids);
 	}
 	m.slot = body;
-	m.fit = Some(FitWhen { resize: true, scroll: false, always: false });
+	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 }
 
 /// Marks each body child that differs in kind from the one before it: the

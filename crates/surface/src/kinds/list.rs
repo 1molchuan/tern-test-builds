@@ -80,7 +80,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let pending = ls
 		.first_paint
 		.is_some_and(|first| cx.ui.painted_frames() <= first);
-	m.fit = Some(FitWhen { resize: ls.virt, scroll: ls.virt, always: pending });
+	m.fit =
+		Some(FitWhen { resize: ls.virt, scroll: ls.virt, always: pending, ..FitWhen::default() });
 }
 
 /// Scrolls list `node`'s own scroller so `item` shows at `at` (the view
@@ -762,7 +763,8 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let pending = ls
 		.first_paint
 		.is_some_and(|first| cx.ui.painted_frames() <= first);
-	m.fit = Some(FitWhen { resize: ls.virt, scroll: ls.virt, always: pending });
+	m.fit =
+		Some(FitWhen { resize: ls.virt, scroll: ls.virt, always: pending, ..FitWhen::default() });
 }
 
 /// Builds a list's elements and handlers inside `el`.

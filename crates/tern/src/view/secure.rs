@@ -47,10 +47,8 @@ pub fn sync(app: &mut Tern) {
 		.is_some_and(Terminal::password_input);
 	let wish = always || (s.auto_secure_input && prompt);
 	app.system.set_secure_input(wish);
-	let badge = cfg!(target_os = "macos")
-		&& s.secure_input_indication
-		&& wish
-		&& app.session.window_focused;
+	let badge =
+		cfg!(target_os = "macos") && s.secure_input_indication && wish && app.session.window_focused;
 	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
 	let focus = app.session.focus_id();
 	let Tern { ui, session, stage, .. } = app;

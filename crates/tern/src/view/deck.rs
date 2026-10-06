@@ -121,6 +121,7 @@ pub const fn finish(program: Program) -> &'static str {
 		Program::Claude => "a-claude",
 		Program::Codex => "a-codex",
 		Program::Omp => "a-omp",
+		Program::Hermes => "a-hermes",
 		Program::Agent => "a-agent",
 		Program::Cargo => "a-cargo",
 		Program::Node => "a-node",

@@ -342,7 +342,7 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	place(ui, el, &order);
 	let pending = s.paint.pending();
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending });
+	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
 	if pending {
 		ui.wake_at(cx.env.now);
 	}
@@ -721,7 +721,7 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	);
 	place(ui, grid, &order);
 	let pending = s.paint.pending();
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending });
+	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
 	if pending {
 		ui.wake_at(cx.env.now);
 	}
@@ -1202,7 +1202,7 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 		t.open.remove(&id);
 	}
 	let pending = t.paint.pending();
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending });
+	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
 	if pending {
 		ui.wake_at(cx.env.now);
 	}

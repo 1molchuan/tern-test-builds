@@ -303,7 +303,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	s.stream = stream;
 	let pending = draw(cx, el, s, bounds);
-	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending });
+	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() });
 	if pending {
 		let now = cx.ui.now;
 		cx.ui.wake_at(now);

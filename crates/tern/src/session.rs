@@ -303,10 +303,11 @@ impl Pane {
 	}
 
 	/// Whether it is an agent, however it started: an agent block (it runs
-	/// [`Pane::command`]), or a shell running omp now, typed at its prompt
-	/// by the user or Carly. omp is known by its surface `hello` or the
-	/// running command line, never by a title that may outlive it. Agents
-	/// wear the Agent chip, and Carly prompts them through `cx.agents`.
+	/// [`Pane::command`]), or a shell running omp or Hermes now, typed at its
+	/// prompt by the user or Carly. They are known by their surface `hello` or
+	/// the running command line, never by a title that may outlive it. Agents
+	/// wear the Agent chip, and Carly prompts them through `cx.agents` (both
+	/// speak omp's chat vocabulary and the TSP `send` feature).
 	pub fn is_agent(&self) -> bool {
 		if !self.body.is_program() || self.plugin.is_some() {
 			return false;
@@ -318,12 +319,12 @@ impl Pane {
 			.term
 			.as_ref()
 			.and_then(|t| t.screen().surfaces().app())
-			.is_some_and(|app| program::Program::named(&app.to_lowercase()) == program::Program::Omp);
+			.is_some_and(|app| program::Program::named(&app.to_lowercase()).is_chat_agent());
 		hello
 			|| self
 				.running
 				.as_ref()
-				.is_some_and(|r| program::Program::of_line(&r.line) == program::Program::Omp)
+				.is_some_and(|r| program::Program::of_line(&r.line).is_chat_agent())
 	}
 
 	/// Carly typed a prompt into it and submitted it (`send_input`,
@@ -2779,7 +2780,7 @@ impl Session {
 
 	/// Draws native prompt segment backgrounds in `shape` and saves it;
 	/// every bar on screen redraws in it.
-	pub fn set_prompt_shape(&mut self, shape: stencil_termview::PromptShape) {
+	pub fn set_prompt_shape(&mut self, shape: stencil_term::PromptShape) {
 		self.settings.prompt_shape = shape;
 		self.save_settings();
 	}

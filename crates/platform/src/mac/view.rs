@@ -51,8 +51,8 @@ use super::{
 	window,
 };
 use crate::{
-	App, Chrome, Cursor, Decorations, DragData, DragOps, DropOp, EditCommand, Event, FrameTime, Image,
-	Key, Menu, MouseButton, Point, Pointer, Rect, Size, Tray, drawables::MetalLayer,
+	App, Chrome, Cursor, Decorations, DragData, DragOps, DropOp, EditCommand, Event, FrameTime,
+	Image, Key, Menu, MouseButton, Point, Pointer, Rect, Size, Tray, drawables::MetalLayer,
 	input::utf16_to_byte,
 };
 

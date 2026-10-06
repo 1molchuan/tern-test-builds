@@ -229,7 +229,7 @@ pub(crate) fn reconcile<A: HasUi>(
 	}
 	view::place(cx.ui, slot, &order);
 	let pending = !prefetch && flow.first_paint.is_some();
-	let when = FitWhen { resize: true, scroll: true, always: pending };
+	let when = FitWhen { resize: true, scroll: true, always: pending, ..FitWhen::default() };
 	m.fit = Some(when);
 	cx.st.fitter(node.id(), when);
 	m.state = Some(flow);

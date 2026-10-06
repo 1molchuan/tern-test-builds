@@ -14,10 +14,9 @@ use std::{
 use objc2::{MainThreadOnly, define_class, msg_send, rc::Retained, runtime::AnyObject, sel};
 use objc2_app_kit::{
 	NSApplication, NSApplicationDidBecomeActiveNotification,
-	NSApplicationDidChangeScreenParametersNotification,
-	NSApplicationDidResignActiveNotification, NSColor, NSColorSpace, NSEvent, NSScreen,
-	NSSystemColorsDidChangeNotification, NSWorkspace, NSWorkspaceDidWakeNotification,
-	NSWorkspaceWillSleepNotification,
+	NSApplicationDidChangeScreenParametersNotification, NSApplicationDidResignActiveNotification,
+	NSColor, NSColorSpace, NSEvent, NSScreen, NSSystemColorsDidChangeNotification, NSWorkspace,
+	NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{

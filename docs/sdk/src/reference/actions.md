@@ -214,12 +214,14 @@ Every command can be overridden. The override is consulted at the top of the com
 | `chat:console` | Chat style: Console |  |
 | `native_prompt` | Native prompt |  |
 | `prompt_style` | Prompt style… |  |
+| `prompt_shape:auto` | Prompt shape: Style's own |  |
 | `prompt_shape:rounded` | Prompt shape: Rounded |  |
 | `prompt_shape:pill` | Prompt shape: Pill |  |
 | `prompt_shape:arrow` | Prompt shape: Arrow |  |
 | `prompt_shape:slanted` | Prompt shape: Slanted |  |
 | `prompt_shape:square` | Prompt shape: Square |  |
 | `prompt_shape:chips` | Prompt shape: Chips |  |
+| `prompt_shape:fade` | Prompt shape: Fade |  |
 | `prompt_segments` | Prompt segments… |  |
 | `prompt_collapse` | Collapse past prompts |  |
 | `next_layout` | Next layout |  |
