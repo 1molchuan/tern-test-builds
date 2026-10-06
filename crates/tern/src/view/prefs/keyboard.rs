@@ -728,6 +728,8 @@ const fn topic(command: Command) -> usize {
 		| Command::CloseTab
 		| Command::NextTab
 		| Command::PrevTab
+		| Command::NextTabAcross
+		| Command::PrevTabAcross
 		| Command::MoveTabRight
 		| Command::MoveTabLeft
 		| Command::Rename

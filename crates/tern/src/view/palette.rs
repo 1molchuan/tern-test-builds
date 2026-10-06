@@ -991,7 +991,19 @@ fn render(app: &mut Tern) {
 					.unwrap_or_default();
 				return Some((item, marks, score, i));
 			}
-			fuzzy(&query, &item.label).map(|m| (item, m.hits, m.score, i))
+			if let Some(m) = fuzzy(&query, &item.label) {
+				return Some((item, m.hits, m.score, i));
+			}
+			// A command found by one of its keywords ("docs"), unmarked.
+			let Action::Run(command) = item.action else {
+				return None;
+			};
+			let score = command
+				.keywords()
+				.iter()
+				.filter_map(|word| fuzzy(&query, word).map(|m| m.score))
+				.reduce(f64::max)?;
+			Some((item, Vec::new(), score, i))
 		})
 		.collect();
 	let group_rank = |g: &str| match g {
@@ -1534,7 +1546,22 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 
 #[cfg(test)]
 mod tests {
-	use super::Scope;
+	use super::{Action, Command, Scope, Tern};
+	use crate::{session::Session, settings::Settings};
+
+	#[test]
+	fn help_and_docs_find_the_documentation_command() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		super::open(&mut app);
+		for query in ["help", "docs", "manual", "Help & doc"] {
+			super::set_query(&mut app, query);
+			assert!(
+				app.palette.actions.contains(&Action::Run(Command::Help)),
+				"{query:?}: {:?}",
+				app.palette.actions
+			);
+		}
+	}
 
 	#[test]
 	fn tab_skips_the_git_scopes_outside_a_repository() {

@@ -67,6 +67,9 @@ pub const DEFAULT_BLUR: u8 = 56;
 /// Largest [`Settings::blur`] (pt).
 pub const MAX_BLUR: u8 = 100;
 
+/// Smallest and largest [`Settings::scroll_speed`] (%).
+pub const SCROLL_SPEED_RANGE: (u16, u16) = (25, 500);
+
 /// Whether the platform's backdrop blur has one fixed radius (Windows' DWM
 /// acrylic), so Blur is on/off.
 pub const FIXED_BLUR: bool = cfg!(windows);
@@ -1028,6 +1031,10 @@ pub struct Settings {
 	/// Scrolling rubber-bands past the ends (terminal grids, file blocks,
 	/// editors, lists); off, it stops dead there.
 	pub overscroll:              bool,
+	/// Mouse-wheel and trackpad scroll speed, in percent of the system's
+	/// ([`SCROLL_SPEED_RANGE`]): terminals and native views scroll this much
+	/// for the travel the system reports.
+	pub scroll_speed:            u16,
 	/// The text cursor: its shape, blink, glide and effects, and where they
 	/// apply.
 	pub cursor:                  CursorSettings,
@@ -1449,6 +1456,7 @@ impl Default for Settings {
 			copy_on_select: false,
 			smooth_scroll: true,
 			overscroll: true,
+			scroll_speed: 100,
 			cursor: CursorSettings::default(),
 			pointer_shape: PointerShape::default(),
 			reduce_motion: ReduceMotion::System,
@@ -1660,9 +1668,18 @@ impl Settings {
 			.width
 			.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH);
 		settings.frame_latency = settings.frame_latency.clamp(1, MAX_FRAME_LATENCY);
+		settings.scroll_speed = settings
+			.scroll_speed
+			.clamp(SCROLL_SPEED_RANGE.0, SCROLL_SPEED_RANGE.1);
 		settings.sqlite.clamp();
 		settings.notebook.clamp();
 		settings.carly.clamp();
+	}
+
+	/// What wheel and trackpad travel is multiplied by
+	/// ([`Settings::scroll_speed`] as a factor).
+	pub fn wheel_scale(&self) -> f32 {
+		f32::from(self.scroll_speed) / 100.0
 	}
 
 	/// Queues the settings to be written to [`config_dir`] off this thread

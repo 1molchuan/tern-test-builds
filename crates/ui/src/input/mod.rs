@@ -1464,7 +1464,9 @@ fn handle<A: 'static>(
 		},
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
 			let target = hit(app, x, y);
-			let wheel = scroll::Wheel { pos: [x, y], delta: [dx, dy], precise, phase, momentum, mods };
+			let scale = ui_of(app).wheel_scale;
+			let delta = [dx * scale, dy * scale];
+			let wheel = scroll::Wheel { pos: [x, y], delta, precise, phase, momentum, mods };
 			let ran = scroll::wheel(app, ui_of, target, wheel);
 			kinetic::track(ui_of(app), &wheel);
 			ran

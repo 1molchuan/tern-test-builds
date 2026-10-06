@@ -115,7 +115,11 @@ pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
 	ui!(ui, root =>
 		<button class="tn-grip" title="Drag to move the pane  ⌃⌥←↑→↓ · click for its menu"
 			aria-label="Pane menu" aria-haspopup="menu"
-			on:pointerdown={move |app: &mut Tern, ev| arm(app, pane, ev)}
+			on:pointerdown={move |app: &mut Tern, ev| {
+				if !middle_close(app, pane, ev) {
+					arm(app, pane, ev);
+				}
+			}}
 			on:click={move |app: &mut Tern, ev: &mut Event| {
 				ev.stop();
 				super::menus::grip_menu(app, pane, ev.current);
@@ -204,6 +208,18 @@ pub fn attach_space(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, space: Option<u
 		}
 		app.render();
 	});
+}
+
+/// A middle press on a handle of pane `pane` (its grip or header) closes
+/// it, as one on a tab closes the tab; returns whether it did.
+pub fn middle_close(app: &mut Tern, pane: u64, ev: &mut Event) -> bool {
+	if ev.button != PointerButton::Auxiliary {
+		return false;
+	}
+	ev.prevent();
+	ev.stop();
+	super::guard::close(app, super::guard::Target::Pane(pane));
+	true
 }
 
 /// A primary press on a handle of pane `pane`: arms a drag.
@@ -562,5 +578,49 @@ mod tests {
 		assert_eq!(file::text(&app, block).as_deref(), Some(TEXT));
 		let after = leaves(&app);
 		assert_eq!(after, before.iter().rev().copied().collect::<Vec<_>>(), "the panes swapped");
+	}
+
+	/// A middle press on a block's grip closes the block, as on a tab.
+	#[test]
+	fn a_middle_click_on_the_grip_closes_its_block() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, Ui};
+
+		use crate::view::commands::Command;
+
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			confirm_close: crate::settings::ConfirmClose::Never,
+			..Default::default()
+		};
+		let session = crate::session::Session::new(settings, std::env::temp_dir(), true);
+		let mut app = Tern::new(session);
+		app.session.set_wake(std::sync::Arc::new(|| {}));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		Command::SplitRight.run(&mut app);
+		app.render();
+		app.ui.update(1000.0);
+		let leaves = |app: &Tern| app.session.tab().expect("a tab").root.leaves();
+		let before = leaves(&app);
+		assert_eq!(before.len(), 2);
+		let pane = before[1];
+		let root = app.stage.pane_root(pane).expect("the block's view");
+		let grip = app
+			.ui
+			.query_all(".tn-grip")
+			.expect("parses")
+			.into_iter()
+			.find(|&g| app.ui.parent(g) == Some(root))
+			.expect("the block's grip");
+		let r = app.ui.rect(grip);
+		assert!(r.w > 0.0, "the grip is laid out");
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		let button = PointerButton::Auxiliary;
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		assert_eq!(leaves(&app), [before[0]], "the block closed");
 	}
 }

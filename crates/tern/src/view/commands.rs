@@ -13,9 +13,7 @@ use stencil_icons::Icon;
 use stencil_surface::Chat;
 use stencil_ui::Shortcut;
 
-use super::{
-	Tern, find, fps, hosts, keymap, menus, palette, picker, prefs, stage, theme_picker, vtabs,
-};
+use super::{Tern, find, fps, hosts, keymap, menus, palette, picker, prefs, theme_picker, vtabs};
 use crate::{
 	layout::{Axis, Corner, Dir},
 	session::Scroll,
@@ -27,6 +25,9 @@ use crate::{
 
 /// One-step font size change (px).
 const FONT_STEP: u16 = 1;
+
+/// Tern's documentation site (`docs/sdk/book.toml` publishes it there).
+pub const DOCS_URL: &str = "https://docs.stencil.so/tern/";
 
 /// An app command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +126,11 @@ pub enum Command {
 	NextTab,
 	/// Activate the previous tab.
 	PrevTab,
+	/// Activate the next tab across sessions: past a session's last tab,
+	/// the next session's first.
+	NextTabAcross,
+	/// Activate the previous tab across sessions.
+	PrevTabAcross,
 	/// Move the active tab right.
 	MoveTabRight,
 	/// Move the active tab left.
@@ -371,6 +377,8 @@ pub enum Command {
 	/// Open the release notes of every version up to this one, newest first,
 	/// as a note (the What's new an update opens once, in full).
 	ReleaseNotes,
+	/// Open Tern's documentation site ([`DOCS_URL`]) in the browser.
+	Help,
 	/// Install the downloaded build and start it (offered while one is
 	/// pending).
 	RestartToUpdate,
@@ -381,7 +389,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 187] = [
+	pub const ALL: [Self; 190] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -426,6 +434,8 @@ impl Command {
 		Self::PrevPane,
 		Self::NextTab,
 		Self::PrevTab,
+		Self::NextTabAcross,
+		Self::PrevTabAcross,
 		Self::MoveTabRight,
 		Self::MoveTabLeft,
 		Self::Peek,
@@ -567,6 +577,7 @@ impl Command {
 		Self::SignOut,
 		Self::CheckForUpdates,
 		Self::ReleaseNotes,
+		Self::Help,
 		Self::RestartToUpdate,
 		Self::RestartSessionDaemon,
 	];
@@ -613,6 +624,8 @@ impl Command {
 			Self::PrevPane => "Previous block",
 			Self::NextTab => "Next tab",
 			Self::PrevTab => "Previous tab",
+			Self::NextTabAcross => "Next tab across sessions",
+			Self::PrevTabAcross => "Previous tab across sessions",
 			Self::MoveTabRight => "Move tab right",
 			Self::MoveTabLeft => "Move tab left",
 			Self::Rename => "Rename tab…",
@@ -759,8 +772,18 @@ impl Command {
 			Self::SignOut => "Sign out of Stencil",
 			Self::CheckForUpdates => "Check for updates",
 			Self::ReleaseNotes => "What's new: release notes",
+			Self::Help => "Help & documentation",
 			Self::RestartToUpdate => "Restart to update",
 			Self::RestartSessionDaemon => "Restart session daemon",
+		}
+	}
+
+	/// Words the palette finds it by besides its label.
+	pub const fn keywords(self) -> &'static [&'static str] {
+		match self {
+			Self::Help => &["docs", "manual", "guide"],
+			Self::NextTabAcross | Self::PrevTabAcross => &["session"],
+			_ => &[],
 		}
 	}
 
@@ -806,6 +829,8 @@ impl Command {
 			Self::PrevPane => "previous_pane",
 			Self::NextTab => "next_tab",
 			Self::PrevTab => "previous_tab",
+			Self::NextTabAcross => "next_tab_across_sessions",
+			Self::PrevTabAcross => "previous_tab_across_sessions",
 			Self::MoveTabRight => "move_tab_right",
 			Self::MoveTabLeft => "move_tab_left",
 			Self::Rename => "rename_tab",
@@ -952,6 +977,7 @@ impl Command {
 			Self::SignOut => "sign_out",
 			Self::CheckForUpdates => "check_for_updates",
 			Self::ReleaseNotes => "release_notes",
+			Self::Help => "help",
 			Self::RestartToUpdate => "restart_to_update",
 			Self::RestartSessionDaemon => "restart_session_daemon",
 		}
@@ -1055,11 +1081,15 @@ impl Command {
 			Self::Peek => Icon::Peek,
 			Self::MissionControl => Icon::Grid,
 			Self::Zoom => Icon::Expand,
-			Self::NextPane | Self::NextTab | Self::PromptDown | Self::LineDown | Self::PageDown => {
-				Icon::Chev
-			},
+			Self::NextPane
+			| Self::NextTab
+			| Self::NextTabAcross
+			| Self::PromptDown
+			| Self::LineDown
+			| Self::PageDown => Icon::Chev,
 			Self::PrevPane
 			| Self::PrevTab
+			| Self::PrevTabAcross
 			| Self::PromptUp
 			| Self::ReplyStart
 			| Self::LineUp
@@ -1151,6 +1181,7 @@ impl Command {
 			Self::SignOut => Icon::LogOut,
 			Self::CheckForUpdates => Icon::Fetch,
 			Self::ReleaseNotes => Icon::History,
+			Self::Help => Icon::Help,
 			Self::RestartToUpdate => Icon::Download,
 			Self::RestartSessionDaemon => Icon::Server,
 		}
@@ -1499,6 +1530,8 @@ impl Command {
 			Self::PrevPane => s.focus_cycle(-1),
 			Self::NextTab => s.cycle_tab(1),
 			Self::PrevTab => s.cycle_tab(-1),
+			Self::NextTabAcross => s.cycle_tab_across(1),
+			Self::PrevTabAcross => s.cycle_tab_across(-1),
 			Self::MoveTabRight => s.move_tab(1),
 			Self::MoveTabLeft => s.move_tab(-1),
 			Self::Rename => {
@@ -1805,6 +1838,11 @@ impl Command {
 				}
 				return;
 			},
+			Self::Help => {
+				palette::close(app);
+				app.system.open_url(DOCS_URL);
+				return;
+			},
 			Self::SessionNote => {
 				palette::close(app);
 				if app.session.session_note().is_some() {
@@ -1910,10 +1948,12 @@ fn jump_prompt(app: &mut Tern, delta: i32) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
-	if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
-		term.screen_mut().scroll_to_prompt(delta);
+	let Tern { ui, session, stage, .. } = app;
+	if let (Some(term), Some(grid)) =
+		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.grid_mut(id))
+	{
+		grid.scroll_to_prompt(ui, term, delta);
 	}
-	stage::sync(app);
 }
 
 /// Scrolls the focused pane's chat to the start of the reply above its

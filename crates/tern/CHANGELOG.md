@@ -24,6 +24,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Copy command button on omp command tool blocks: copies the whole command line
 - **Native command blocks in xonsh**: xonsh panes report their prompts, commands, exit statuses and working directory like zsh, bash, fish and PowerShell, with your own xonshrc still loaded
 - **Global hotkey**: set a key in Settings › Keyboard › Global hotkey (`global_hotkey`, such as ⌥Space) to bring Tern to the front from any app, and to hide it again when it is in front (macOS and Windows)
+- Next tab across sessions and Previous tab across sessions (palette, bindable as `next_tab_across_sessions` / `previous_tab_across_sessions`) continue into the neighboring session's tabs and wrap around
+- Help & documentation in the palette (also found by "docs" and "manual") and the macOS Help menu open Tern's documentation
+- Middle-clicking a block's grip or header closes the block, as on tabs
+- Scroll speed setting (Settings › Terminal › Scrolling) speeds up or slows down mouse-wheel and trackpad scrolling in terminals, files and lists
 
 ### Changed
 

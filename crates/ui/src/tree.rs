@@ -765,6 +765,10 @@ pub struct Document {
 	/// (Wayland's `axis_stop`). Off by default: AppKit, Windows and browsers
 	/// supply the momentum themselves.
 	pub kinetic_wheel: bool,
+	/// What wheel and trackpad scroll travel is multiplied by before it is
+	/// dispatched (a user's scroll speed): every Wheel event's handlers and
+	/// default scrolling see the scaled delta. 1 by default.
+	pub wheel_scale: f32,
 	/// Document timeline time in ms (set by [`Document::set_time`] and
 	/// [`Document::update`]).
 	pub now: f64,
@@ -842,6 +846,7 @@ impl Document {
 			differentiate_without_color: false,
 			rubber_band: true,
 			kinetic_wheel: false,
+			wheel_scale: 1.0,
 			now: 0.0,
 			wake: None,
 			fonts: text::FontSystem::new(),

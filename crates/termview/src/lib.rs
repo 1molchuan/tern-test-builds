@@ -2228,6 +2228,34 @@ impl Grid {
 		self.draw(ui, term);
 	}
 
+	/// Scrolls the view `delta` prompts (shell integration marks): back for
+	/// a negative `delta`, on for a positive one, to the last visited prompt
+	/// for 0 ([`stencil_term::Screen::scroll_to_prompt`]). The view's own
+	/// position moves with the terminal's, so a smooth or segmented view
+	/// keeps the prompt at its top rather than settling back. Returns whether
+	/// the view moved.
+	pub fn scroll_to_prompt<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		term: &mut Terminal,
+		delta: i32,
+	) -> bool {
+		let screen = term.screen_mut();
+		if !screen.scroll_to_prompt(delta) {
+			return false;
+		}
+		let row = -i64::try_from(screen.display_offset()).unwrap_or(0);
+		self.glide = None;
+		self.motion.clear();
+		if self.layout.segmented() || self.pixels {
+			let (to, _) = self.layout.snap(self.layout.y(row));
+			self.scroll_to(ui, term, to);
+		} else {
+			self.draw(ui, term);
+		}
+		true
+	}
+
 	/// Tail-locks the view from the next layout on.
 	const fn follow(&mut self) {
 		self.motion.clear();
@@ -4157,6 +4185,59 @@ mod tests {
 		assert_eq!((dir.pen.fg, dir.pen.bg), (indexed(31), indexed(236)));
 		// A payload without a shape of its own draws Rounded.
 		assert_eq!(row.plates().shape, stencil_term::PromptShape::Rounded);
+	}
+
+	#[test]
+	fn prompt_jumps_move_a_smooth_view_to_the_marks_and_hold_there() {
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_sheet(SHEET.0, SHEET.1);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		ui.set_style(grid.root(), "width:800px;height:600px");
+		grid.set_options(&mut ui, Options { smooth_scroll: true, ..Options::default() });
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0 }));
+		let inbox = stencil_term::Inbox::new();
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		// Tern's native prompt: a bar above each prompt, so the view lays
+		// its rows out in segments around the bars' gaps.
+		let bar = r#"{"v":1,"left":[{"k":"dir","t":[{"t":"~","s":"anchor"}]}]}"#;
+		let prompt = format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07$ \x1b]133;B\x07");
+		for n in 0..3 {
+			inbox.push(format!("{prompt}cmd{n}\r\n\x1b]133;C\x07").as_bytes());
+			for i in 0..30 {
+				inbox.push(format!("out{n}-{i}\r\n").as_bytes());
+			}
+			inbox.push(b"\x1b]133;D;0\x07");
+		}
+		inbox.push(prompt.as_bytes());
+		let frame = |ui: &mut Ui<BarApp>, grid: &mut Grid, term: &mut Terminal| {
+			term.pump();
+			grid.draw(ui, term);
+			ui.update(0.0);
+			grid.draw(ui, term);
+		};
+		frame(&mut ui, &mut grid, &mut term);
+		assert!(grid.pixels, "a smooth view");
+		assert!(grid.layout.segmented(), "laid out around the bars");
+		let top = |term: &Terminal| -> String {
+			term
+				.screen()
+				.runs(0)
+				.into_iter()
+				.map(|run| run.text)
+				.collect()
+		};
+		assert_eq!(term.screen().display_offset(), 0);
+		let jumps = [(-1, "$ cmd2"), (-1, "$ cmd1"), (-1, "$ cmd0"), (1, "$ cmd1"), (-1, "$ cmd0")];
+		for (delta, want) in jumps {
+			assert!(grid.scroll_to_prompt(&mut ui, &mut term, delta));
+			// The next frames keep the view on the prompt.
+			frame(&mut ui, &mut grid, &mut term);
+			frame(&mut ui, &mut grid, &mut term);
+			assert_eq!(top(&term), want, "after {delta}");
+		}
+		assert!(!grid.scroll_to_prompt(&mut ui, &mut term, -1), "no prompt above the first");
 	}
 
 	#[test]

@@ -13,7 +13,7 @@
 
 use stencil_platform::{
 	AccelMods, Accelerator, Action, Backdrop, Chrome, EditCommand, Event, Host, Material, Menu,
-	Role, Size, Submenu, WindowOptions,
+	Role, Size, Submenu, SubmenuKind, WindowOptions,
 };
 use stencil_termview::Keyboard;
 use stencil_ui::{InputEvent, Modifiers, Ui};
@@ -42,6 +42,8 @@ const NEW_NOTE_ITEM: &str = "file.new-note";
 const NEW_WINDOW_ITEM: &str = "file.new-window";
 /// The View menu's Ask Carly… item (⌘ tapped twice).
 const CARLY_ITEM: &str = "view.carly";
+/// The Help menu's Tern Help item (the documentation site).
+const HELP_ITEM: &str = "help.docs";
 
 /// The window's wake, held until the first frame is up.
 #[derive(Default)]
@@ -114,7 +116,8 @@ fn backdrop(s: &settings::Settings) -> Backdrop {
 /// their command's chord in the keymap. The View menu's Sidebar item reads
 /// Show Sidebar while the vertical tab column hides, and is disabled with
 /// tabs along the top; its Files item reads Hide Files, checked, while the
-/// pane shows; Ask Carly… follows them.
+/// pane shows; Ask Carly… follows them. The Help menu opens the
+/// documentation site.
 pub fn menu_bar(app: &Tern) -> Option<Menu> {
 	let files = super::files::is_open(app);
 	let sidebar = super::sidebar::hidden(app);
@@ -175,6 +178,13 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 					.role(Role::ToggleFullScreen),
 			)
 			.item(Submenu::window_menu())
+			.item(
+				Submenu::new(
+					"&Help",
+					Menu::new().item(with_keys(Action::new(HELP_ITEM, "Tern Help"), Command::Help)),
+				)
+				.kind(SubmenuKind::Help),
+			)
 	})
 }
 
@@ -365,6 +375,8 @@ impl Doc for Tern {
 			Command::NewWindow.run(self);
 		} else if id == CARLY_ITEM {
 			Command::Carly.run(self);
+		} else if id == HELP_ITEM {
+			Command::Help.run(self);
 		} else if id.starts_with("files.") {
 			super::files::menu::action(self, id);
 		} else if cfg!(not(target_arch = "wasm32")) && id.starts_with("sqlite.") {

@@ -2142,6 +2142,30 @@ impl Session {
 		}
 	}
 
+	/// The index of the tab `step` places along from the active one across
+	/// every space's tabs, the spaces in switcher order: past a space's last
+	/// tab comes the next space's first, wrapping after the last space.
+	pub fn cycled_tab_across(&self, step: isize) -> Option<usize> {
+		let tabs: Vec<usize> = self
+			.spaces
+			.iter()
+			.flat_map(|space| self.space_tabs(space.id))
+			.collect();
+		let n = isize::try_from(tabs.len()).ok().filter(|&n| n > 0)?;
+		let at = tabs.iter().position(|&i| i == self.active);
+		let from = at.and_then(|a| isize::try_from(a).ok()).unwrap_or(0);
+		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
+		tabs.get(to).copied()
+	}
+
+	/// Activates the tab `step` places along across sessions, wrapping
+	/// ([`Self::cycled_tab_across`]): switches session at either end of one.
+	pub fn cycle_tab_across(&mut self, step: isize) {
+		if let Some(index) = self.cycled_tab_across(step) {
+			self.select_tab(index);
+		}
+	}
+
 	/// Moves the active tab `step` places along its space's tabs, wrapping.
 	pub fn move_tab(&mut self, step: isize) {
 		let (slots, Some(at)) = self.space_position() else {
@@ -4231,6 +4255,36 @@ mod tests {
 		let other = s.space_tabs(first_space)[0];
 		s.select_tab(other);
 		assert_eq!(s.space, first_space);
+	}
+
+	#[test]
+	fn tab_navigation_across_sessions_runs_on_into_the_next_and_wraps() {
+		let mut s = session();
+		s.new_tab();
+		let first = s.space;
+		let second = s.new_space(Some(String::from("api")));
+		s.new_tab();
+		let ids = |s: &Session, space: u64| -> Vec<u64> {
+			s.space_tabs(space).iter().map(|&i| s.tabs[i].id).collect()
+		};
+		let (a, b) = (ids(&s, first), ids(&s, second));
+		let all: Vec<u64> = a.iter().chain(&b).copied().collect();
+		assert_eq!(all.len(), 4);
+		s.select_tab(s.space_tabs(first)[0]);
+		let active = |s: &Session| (s.space, s.tab().map(|t| t.id));
+		// Forwards: through the first session, on into the second, back round.
+		for step in 1..=4 {
+			s.cycle_tab_across(1);
+			let id = all[step % 4];
+			let space = if a.contains(&id) { first } else { second };
+			assert_eq!(active(&s), (space, Some(id)), "step {step}");
+		}
+		// Backwards from the first tab: the last session's last tab.
+		s.cycle_tab_across(-1);
+		assert_eq!(active(&s), (second, Some(b[1])));
+		s.cycle_tab_across(-1);
+		s.cycle_tab_across(-1);
+		assert_eq!(active(&s), (first, Some(a[1])));
 	}
 
 	#[test]

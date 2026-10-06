@@ -298,6 +298,22 @@ pub fn terminal(app: &mut Tern) {
 	stepper(
 		app,
 		sec,
+		"Scroll speed",
+		"How far the mouse wheel and trackpad scroll terminals, files and lists, against the \
+		 system's own speed.",
+		|s| i64::from(s.scroll_speed),
+		|s, v| s.scroll_speed = u16::try_from(v).unwrap_or(100),
+		Steps {
+			min:  i64::from(settings::SCROLL_SPEED_RANGE.0),
+			max:  i64::from(settings::SCROLL_SPEED_RANGE.1),
+			step: 25,
+			unit: "%",
+			zero: None,
+		},
+	);
+	stepper(
+		app,
+		sec,
 		"Scrollback",
 		"Lines each terminal keeps, compressed in memory in the session daemon and in this window; \
 		 lowering it frees the oldest at once, Clear frees them all. Crash recovery saves each \

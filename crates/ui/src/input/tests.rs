@@ -2719,6 +2719,17 @@ fn momentum_carries_a_flung_pan_on_and_decays_to_rest() {
 	assert_eq!(app.ui.node(s).input.overscroll, [0.0; 2]);
 }
 
+#[test]
+fn wheel_scale_multiplies_the_travel_handlers_and_scrolling_see() {
+	let (mut app, s, items) = scroller_app("");
+	app.ui.wheel_scale = 2.5;
+	log_with(&mut app, s, EventKind::Wheel, "wheel", |e| format!("{:.1}", e.delta[1]));
+	app.ui.update(8.0);
+	send(&mut app, pad(0.0, 6.0, ScrollPhase::Began, ScrollPhase::None), Some(items[0]));
+	assert_eq!(app.log, ["wheel 15.0"]);
+	assert_eq!(scroll_top(&app, s), 15.0);
+}
+
 /// A scroller app (kinetic wheel as given) whose scroller logs the deltas
 /// of the Wheels reaching it, after a trackpad scroll of 6 px per 8 ms
 /// lifted at 48 ms; returns the app, the scroller, an item and the time.
