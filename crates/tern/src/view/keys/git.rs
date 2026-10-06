@@ -12,7 +12,7 @@
 use stencil_git::{
 	model::Scope,
 	ops::Op,
-	repo::{RowAction, Selection, Travel},
+	repo::{OpenMode, RowAction, Selection, Travel},
 };
 use stencil_ui::Tag;
 
@@ -87,6 +87,7 @@ pub fn applies(app: &Tern, key: GitKey) -> bool {
 		| GitKey::Wrap
 		| GitKey::Whitespace
 		| GitKey::HunkView => open.is_some(),
+		GitKey::ExpandContext | GitKey::AllContext => open.is_some_and(|o| o.mode != OpenMode::File),
 		GitKey::Edit => open.is_some_and(|o| {
 			o.home == Scope::Unstaged && editor::can_edit(app, &origin, &o.request.path)
 		}),
@@ -135,6 +136,8 @@ pub fn run(app: &mut Tern, key: GitKey) {
 		GitKey::Wrap => in_block(app, &origin, diff::toggle_wrap),
 		GitKey::Whitespace => in_block(app, &origin, diff::cycle_whitespace),
 		GitKey::HunkView => in_block(app, &origin, diff::toggle_hunk_view),
+		GitKey::ExpandContext => in_block(app, &origin, diff::expand_context),
+		GitKey::AllContext => in_block(app, &origin, diff::toggle_all_context),
 		GitKey::Edit => {
 			if let Some(path) = open_path(app, &origin) {
 				editor::start(app, &origin, &path);

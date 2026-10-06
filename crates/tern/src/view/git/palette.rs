@@ -159,6 +159,10 @@ pub enum Action {
 	CycleWhitespace,
 	/// One hunk at a time.
 	ToggleHunkView,
+	/// Reveal more unchanged lines around the current hunk.
+	ExpandContext,
+	/// Reveal every unchanged line, or fold them again.
+	AllContext,
 	/// Stage the unstaged changes a description matches, with AI.
 	AiStage,
 	/// Flip split / unified diffs.
@@ -623,6 +627,18 @@ fn editor_items(ctx: &Context<'_>) -> Vec<Item> {
 			Item::new(g, "Toggle hunk view", Icon::Layers, Action::ToggleHunkView)
 				.kbd(GitKey::HunkView)
 				.keys("one change at a time"),
+		);
+	}
+	if open.mode != OpenMode::File {
+		items.push(
+			Item::new(g, "Expand context", Icon::Unfold, Action::ExpandContext)
+				.kbd(GitKey::ExpandContext)
+				.keys("show more unchanged lines around the change"),
+		);
+		items.push(
+			Item::new(g, "Toggle all unchanged lines", Icon::Unfold, Action::AllContext)
+				.kbd(GitKey::AllContext)
+				.keys("expand collapse fold unfold full context"),
 		);
 	}
 	let (split_label, split_icon) = if ctx.split {
@@ -1427,6 +1443,8 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 		Action::ToggleWrap => in_block(app, origin, super::diff::toggle_wrap),
 		Action::CycleWhitespace => in_block(app, origin, super::diff::cycle_whitespace),
 		Action::ToggleHunkView => in_block(app, origin, super::diff::toggle_hunk_view),
+		Action::ExpandContext => in_block(app, origin, super::diff::expand_context),
+		Action::AllContext => in_block(app, origin, super::diff::toggle_all_context),
 		Action::AiStage => {
 			with(app, origin, |repo, _| repo.select_wip());
 			dialog::open(app, origin, Form::AiStage);

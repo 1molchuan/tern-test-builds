@@ -21,6 +21,8 @@
 //!   path selects the working tree. Settles once loaded.
 //! - `git find "<query>"`: find in the open diff, or in the whole file.
 //! - `git pick <n>`: picks the open diff's first `n` changed rows.
+//! - `git context more|all`: reveals unchanged lines around the open diff's
+//!   current hunk (Z), or every one of them / folds them again (⇧Z).
 //! - `git set split|hunk|wrap|tree on|off`: side-by-side diffs, the hunk view,
 //!   wrapped lines, file lists as a tree (Preferences › Git).
 //! - `git whitespace exact|ignore-space|ignore-formatting`: how diffs treat
@@ -82,6 +84,8 @@ pub enum Git {
 	Find(String),
 	/// `git pick <n>`.
 	Pick(usize),
+	/// `git context more|all` (`true`: all).
+	Context(bool),
 	/// `git set <option> on|off`.
 	Set(Toggle, bool),
 	/// `git whitespace <mode>`.
@@ -305,8 +309,8 @@ impl Git {
 	) -> Result<Self, String> {
 		let usage = || {
 			String::from(
-				"git takes open, select, search, loading, diff, find, pick, set, whitespace, ai, tab, \
-				 refs, dialog, menu, peek or wait",
+				"git takes open, select, search, loading, diff, find, pick, context, set, whitespace, \
+				 ai, tab, refs, dialog, menu, peek or wait",
 			)
 		};
 		let (head, rest) = words.split_first().ok_or_else(usage)?;
@@ -336,6 +340,11 @@ impl Git {
 					.and_then(|n| n.parse().ok())
 					.ok_or_else(|| String::from("git pick takes a number of rows"))?,
 			),
+			"context" => Self::Context(match first {
+				Some("more") => false,
+				Some("all") => true,
+				_ => return Err(String::from("git context takes more or all")),
+			}),
 			"set" => {
 				let usage = || String::from("git set takes split, hunk, wrap or tree, then on or off");
 				let toggle = one_of(&Toggle::ALL, Toggle::word, first).ok_or_else(usage)?;
@@ -441,6 +450,18 @@ impl Git {
 						repo.pick_row(row, false, true);
 					}
 				});
+			},
+			Self::Context(all) => {
+				if git::repo(app, id).and_then(|r| r.open.as_ref()).is_none() {
+					return Err(CommandError::Failed(String::from("git context: no diff is open")));
+				}
+				if *all {
+					diff::toggle_all_context(app, id);
+				} else {
+					diff::expand_context(app, id);
+				}
+				app.render();
+				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
 			Self::Set(toggle, on) => {
 				let prefs = &mut app.session.settings.git;
@@ -577,6 +598,7 @@ impl fmt::Display for Git {
 			},
 			Self::Find(query) => write!(f, "git find {query:?}"),
 			Self::Pick(n) => write!(f, "git pick {n}"),
+			Self::Context(all) => write!(f, "git context {}", if *all { "all" } else { "more" }),
 			Self::Set(toggle, on) => {
 				write!(f, "git set {} {}", toggle.word(), if *on { "on" } else { "off" })
 			},
@@ -1177,6 +1199,8 @@ mod tests {
 			"git diff history",
 			"git find \"lanes\"",
 			"git pick 3",
+			"git context more",
+			"git context all",
 			"git set split on",
 			"git set tree off",
 			"git whitespace ignore-formatting",

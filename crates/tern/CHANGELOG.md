@@ -28,6 +28,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Help & documentation in the palette (also found by "docs" and "manual") and the macOS Help menu open Tern's documentation
 - Middle-clicking a block's grip or header closes the block, as on tabs
 - Scroll speed setting (Settings › Terminal › Scrolling) speeds up or slows down mouse-wheel and trackpad scrolling in terminals, files and lists
+- **Expand context in diffs**: unchanged lines around a change fold into rows you can open 20 lines up or down, or all at once, as on GitHub. Z shows 20 more lines around the current change and ⇧Z every unchanged line (press again to fold them back). Works in unified, split and hunk view, for working-tree, staged, commit and remote repositories' diffs, with the right line numbers and syntax highlighting
 
 ### Changed
 

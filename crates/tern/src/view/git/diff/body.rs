@@ -15,6 +15,12 @@
 //! instead of rows. Presses on a gutter pick rows for line
 //! staging (Shift extends, ⌘ toggles, dragging picks a range); a
 //! right-click on picked rows opens the rows menu.
+//!
+//! The unchanged lines outside the hunks fold into gap rows whose buttons
+//! (and Z / ⇧Z around the current hunk) reveal them, read from the diff's
+//! streamed sides (the worktree file, index or commit blobs, local or on a
+//! remote host) once they agree with the diff; the revealed lines stay
+//! while the same file and trees reload.
 
 use std::{rc::Rc, sync::Arc, time::Duration};
 
@@ -31,7 +37,7 @@ use stencil_ui::{
 
 use super::{
 	font, minimap,
-	model::{self, Layout, Side, Vis},
+	model::{self, Expand, Layout, Region, Reveal, Side, Vis},
 	nodes, split, surface, surface_mut,
 };
 use crate::view::{
@@ -107,21 +113,23 @@ enum ShowKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BodyKey {
 	/// Content.
-	show:  ShowKey,
+	show:   ShowKey,
 	/// Side by side.
-	split: bool,
+	split:  bool,
 	/// Text size (px).
-	font:  u16,
+	font:   u16,
 	/// Dark theme (minimap colors).
-	dark:  bool,
+	dark:   bool,
 	/// Rows can be picked (working-tree diff).
-	pick:  bool,
+	pick:   bool,
 	/// Find query (hit spans).
-	query: String,
+	query:  String,
 	/// Word wrap: the scroller width (px) the rows wrap to.
-	wrap:  Option<u32>,
+	wrap:   Option<u32>,
 	/// Hunk view: the one hunk shown.
-	one:   Option<usize>,
+	one:    Option<usize>,
+	/// The unchanged lines revealed around the hunks.
+	reveal: Reveal,
 }
 
 /// Per-row state a built row reflects.
@@ -191,6 +199,22 @@ pub struct Body {
 	seg:      Vec<u32>,
 	/// The minimap's data.
 	pub mini: Rc<std::cell::RefCell<minimap::Mini>>,
+	/// The unchanged lines revealed around the hunks, and for which file.
+	fold:     Fold,
+	/// The diff's whole sides (old, new) once they agree with it: the text
+	/// of revealed context.
+	sides:    Option<[Lines; 2]>,
+	/// The diff's unchanged regions (none without `sides`).
+	regions:  Vec<Region>,
+}
+
+/// Expanded context: the lines revealed around one file's hunks.
+#[derive(Default)]
+struct Fold {
+	/// The file and trees they belong to (another one starts folded).
+	owner:  Option<(String, Scope)>,
+	/// The revealed lines.
+	reveal: Reveal,
 }
 
 impl Body {
@@ -302,11 +326,17 @@ impl Hl {
 		}
 	}
 
-	/// The spans of the streaming new side's line `line`, once
-	/// highlighted.
-	fn file_spans(&self, line: usize) -> Option<&Spans> {
+	/// Whether it highlights the whole sides (lines outside the hunks get
+	/// spans too).
+	const fn whole(&self) -> bool {
+		matches!(self.source, HlSource::Sides(_))
+	}
+
+	/// The spans of line `line` (0-based) of the whole old (`new == false`)
+	/// or new side, once highlighted.
+	fn line_spans(&self, line: usize, new: bool) -> Option<&Spans> {
 		match self.source {
-			HlSource::Sides(_) => self.job.spans(1, line),
+			HlSource::Sides(_) => self.job.spans(usize::from(new), line),
 			HlSource::Hunks(_) => None,
 		}
 	}
@@ -390,6 +420,24 @@ const fn streaming(open: &Open) -> Show {
 	}
 }
 
+/// Block `id`'s open diff's whole sides (old, new) and the unchanged regions
+/// they give `doc`: once they finished streaming for it and read as its
+/// lines do.
+fn whole_sides(app: &Tern, id: u64, doc: &DiffDoc) -> Option<([Lines; 2], Vec<Region>)> {
+	let s = super::open(app, id)?.sides.as_ref()?;
+	let p = s.progress;
+	if !s.doc || !p.done() || p.binary || p.too_large {
+		return None;
+	}
+	if !model::agrees(doc, |i| s.old.get(i), |i| s.new.get(i)) {
+		tracing::debug!(path = %doc.request.path, "diff sides differ from the diff: no context to expand");
+		return None;
+	}
+	let len = |lines: &Lines| u32::try_from(lines.len()).unwrap_or(u32::MAX);
+	let regions = model::regions(doc, len(&s.old), len(&s.new));
+	Some(([s.old.clone(), s.new.clone()], regions))
+}
+
 /// Whether block `id`'s body last showed decided content: not the loading
 /// skeleton nor a diff still streaming in.
 pub fn decided(app: &Tern, id: u64) -> bool {
@@ -404,19 +452,26 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let Some(show) = show(app, id) else {
 		return;
 	};
+	let owner = super::open(app, id).map(|o| (o.request.path.clone(), o.request.scope.clone()));
+	if let Some(diff) = surface_mut(app, id)
+		&& diff.body.fold.owner != owner
+	{
+		diff.body.fold = Fold { owner, reveal: Reveal::default() };
+	}
 	let Some(open) = super::open(app, id) else {
 		return;
 	};
 	let Some(n) = nodes(app, id) else {
 		return;
 	};
+	let reveal = surface(app, id).map_or_else(Reveal::default, |d| d.body.fold.reveal.clone());
 	let settings = &app.session.settings.git;
 	let key = BodyKey {
-		show:  show.key(),
+		show: show.key(),
 		split: settings.diff_split && matches!(show, Show::Diff(_)),
-		font:  font(app),
-		dark:  app.theme == stencil_kit::Theme::Dark,
-		pick:  open.mode == OpenMode::Diff
+		font: font(app),
+		dark: app.theme == stencil_kit::Theme::Dark,
+		pick: open.mode == OpenMode::Diff
 			&& matches!(open.request.scope, Scope::Staged | Scope::Unstaged)
 			&& open.doc.as_ref().is_none_or(|d| d.patchable),
 		query: open
@@ -424,9 +479,10 @@ pub fn sync(app: &mut Tern, id: u64) {
 			.as_ref()
 			.map(|s| s.query.clone())
 			.unwrap_or_default(),
-		wrap:  (settings.diff_wrap && matches!(show, Show::Diff(_)))
+		wrap: (settings.diff_wrap && matches!(show, Show::Diff(_)))
 			.then(|| wrap_width(app.ui.client_size(n.scroll))),
-		one:   (settings.diff_hunk_view && matches!(show, Show::Diff(_))).then_some(open.hunk),
+		one: (settings.diff_hunk_view && matches!(show, Show::Diff(_))).then_some(open.hunk),
+		reveal,
 	};
 	let Some(diff) = surface(app, id) else {
 		return;
@@ -575,6 +631,13 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 			.map(|s| s.new.clone()),
 		_ => None,
 	};
+	let content_changed = surface(app, id)
+		.and_then(|d| d.body.key.as_ref())
+		.is_none_or(|k| k.show != key.show);
+	let context = match show {
+		Show::Diff(doc) if content_changed => whole_sides(app, id, doc),
+		_ => None,
+	};
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
@@ -584,7 +647,6 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 		.key
 		.as_ref()
 		.is_some_and(|k| k.show == key.show && k.split == key.split);
-	let content_changed = b.key.as_ref().is_none_or(|k| k.show != key.show);
 	for s in b.slots.drain(..) {
 		ui.remove(s.node);
 	}
@@ -594,6 +656,8 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 	b.pad = font / f32::from(crate::settings::DEFAULT_FONT);
 	if content_changed {
 		b.kx = 0.0;
+		(b.sides, b.regions) =
+			context.map_or((None, Vec::new()), |(sides, regions)| (Some(sides), regions));
 	}
 	if !same_content {
 		b.doc = None;
@@ -608,14 +672,6 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 				} else {
 					model::unified(doc)
 				};
-				b.wide = doc
-					.rows
-					.iter()
-					.flat_map(|r| [&r.old, &r.new])
-					.flatten()
-					.map(|l| l.text.len())
-					.max()
-					.unwrap_or(0);
 				b.doc = Some(Rc::clone(doc));
 			},
 			Show::Stream(_) => {
@@ -665,8 +721,10 @@ const fn wrap_width(size: [f32; 2]) -> u32 {
 	size[0].max(0.0).round() as u32
 }
 
-/// Applies the hunk view and word wrap to the layout of a diff or file
-/// (recomputed from the full layout, so turning either off restores it).
+/// Applies the unchanged lines around the hunks (folded or revealed), the
+/// hunk view and word wrap to the layout of a diff or file (recomputed
+/// from the full layout, so turning either off restores it), and measures
+/// its longest line.
 fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 	b.seg.clear();
 	b.cols = 0;
@@ -677,6 +735,21 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 			} else {
 				model::unified(doc)
 			};
+			let full = model::unfold(doc, &full, &b.regions, &key.reveal);
+			b.wide = doc
+				.rows
+				.iter()
+				.flat_map(|r| [&r.old, &r.new])
+				.flatten()
+				.map(|l| l.text.len())
+				.chain(
+					full
+						.vis
+						.iter()
+						.map(|&v| b.ctx_text(v).map_or(0, |[o, n]| o.len().max(n.len()))),
+				)
+				.max()
+				.unwrap_or(0);
 			match key.one {
 				Some(hunk) => model::only_hunk(doc, &full, hunk),
 				None => full,
@@ -706,7 +779,11 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 	let Show::Diff(doc) = show else {
 		return;
 	};
-	let (layout, seg) = model::wrap(&base, cols, |v| model::vis_width(doc, v));
+	let (layout, seg) = model::wrap(&base, cols, |v| match b.ctx_text(v) {
+		Some([old, new]) if key.split => old.chars().count().max(new.chars().count()),
+		Some([_, new]) => new.chars().count(),
+		None => model::vis_width(doc, v),
+	});
 	b.layout = layout;
 	b.seg = seg;
 	b.cols = cols;
@@ -722,7 +799,8 @@ impl Body {
 		}
 	}
 
-	/// Digits of the largest line number shown (at least 3).
+	/// Digits of the largest line number shown (at least 3; the sides'
+	/// lengths while unchanged lines can be revealed).
 	fn layout_digits(&self) -> usize {
 		let most = match &self.doc {
 			Some(doc) => doc
@@ -734,10 +812,30 @@ impl Body {
 					let n = r.new.as_ref().map_or(0, |l| l.no);
 					(o > 0 || n > 0).then_some(o.max(n) as usize)
 				})
-				.unwrap_or(0),
+				.unwrap_or(0)
+				.max(
+					self
+						.sides
+						.as_ref()
+						.filter(|_| !self.regions.is_empty())
+						.map_or(0, |[old, new]| old.len().max(new.len())),
+				),
 			None => self.stream.as_ref().map_or(0, Lines::len),
 		};
 		most.to_string().len().max(3)
+	}
+
+	/// The old and new text of revealed context row `v` (`None` for other
+	/// rows).
+	fn ctx_text(&self, v: Vis) -> Option<[&str; 2]> {
+		let Vis::Ctx { old, new } = v else {
+			return None;
+		};
+		let [o, n] = self.sides.as_ref()?;
+		fn line(side: &Lines, no: u32) -> &str {
+			side.get((no as usize).saturating_sub(1)).unwrap_or("")
+		}
+		Some([line(o, old), line(n, new)])
 	}
 }
 
@@ -1082,11 +1180,14 @@ fn row_lit(b: &Body, vis: Vis) -> bool {
 			line.is_none_or(|l| hl.row_spans(row, l, new).is_some())
 		})
 	};
+	let ctx = |no: u32, new: bool| hl.line_spans(no as usize - 1, new).is_some();
+	let split = b.key.as_ref().is_some_and(|k| k.split);
 	match vis {
-		Vis::Hunk { .. } => true,
+		Vis::Hunk { .. } | Vis::Gap { .. } => true,
 		Vis::Line { row, side: s } => side(row, s != Side::Old),
 		Vis::Pair { row } => side(row, false) && side(row, true),
-		Vis::File { line } => hl.file_spans(line).is_some(),
+		Vis::File { line } => hl.line_spans(line, true).is_some(),
+		Vis::Ctx { old, new } => !hl.whole() || (ctx(new, true) && (!split || ctx(old, false))),
 	}
 }
 
@@ -1114,9 +1215,129 @@ fn build(
 		Vis::Line { row, side } => unified_row(ui, b, &mut slot, row, side, query),
 		Vis::Pair { row } => split_row(ui, b, &mut slot, row, query),
 		Vis::File { line } => file_row(ui, b, &mut slot, line),
+		gap @ Vis::Gap { .. } => gap_row(ui, id, node, gap),
+		Vis::Ctx { old, new } => ctx_row(ui, b, &mut slot, old, new),
 	}
 	ui.append(space, node);
 	slot
+}
+
+/// A gap row of block `id` ([`Vis::Gap`]): unchanged lines folded away, with
+/// buttons that reveal [`model::STEP`] of them down from the lines above,
+/// up from the lines below, or all (one button when that is few).
+fn gap_row(ui: &mut Ui<Tern>, id: u64, node: NodeId, gap: Vis) {
+	let Vis::Gap { old, new, len, above, below } = gap else {
+		return;
+	};
+	ui.add_class(node, "gp");
+	let lines = fmt::count(len as usize, "unchanged line", "unchanged lines");
+	let last = len - 1;
+	let span = if old == new {
+		format!("Lines {new}–{}", new + last)
+	} else {
+		format!("Old lines {old}–{} · new lines {new}–{}", old + last, new + last)
+	};
+	let r = ui!(ui, node =>
+		<span class="kd-w">
+			<span ref=acts class="kd-gx"/>
+			<span class="kd-gl" title={span}>{lines}</span>
+		</span>
+	);
+	let (start, end) = (new, new + len);
+	let mut button = |how: Expand, label: String| {
+		let b = ui!(ui, r.acts =>
+			<button class="kd-xb" title={label.clone()} aria-label={label}
+				on:click={move |app: &mut Tern, ev| { ev.stop(); expand_gap(app, id, start..end, how); }}/>
+		)
+		.root;
+		match how {
+			Expand::Up => {
+				ui!(ui, b => <i:chev-up/>);
+			},
+			Expand::Down => {
+				ui!(ui, b => <i:chev/>);
+			},
+			Expand::All => {
+				ui!(ui, b => <i:unfold/>);
+			},
+		}
+	};
+	if len <= model::STEP {
+		button(Expand::All, format!("Expand {}", fmt::count(len as usize, "line", "lines")));
+		return;
+	}
+	if above {
+		button(Expand::Down, format!("Expand down {} lines", model::STEP));
+	}
+	if below {
+		button(Expand::Up, format!("Expand up {} lines", model::STEP));
+	}
+	button(Expand::All, format!("Expand all {len} lines"));
+}
+
+/// A revealed unchanged line (old line `old`, new line `new`): unified,
+/// one row with both numbers; split, both halves.
+fn ctx_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, old: u32, new: u32) {
+	let Some([old_text, new_text]) = b.ctx_text(Vis::Ctx { old, new }) else {
+		return;
+	};
+	let node = slot.node;
+	ui.add_class(node, "xc");
+	if b.key.as_ref().is_some_and(|k| k.split) {
+		ui.add_class(node, "sp");
+		for (new_side, no, text) in [(false, old, old_text), (true, new, new_text)] {
+			let half = ui.create(Tag::Div);
+			ui.add_class(half, "kd-h");
+			ui.add_class(half, if new_side { "n" } else { "o" });
+			ui.add_class(half, "ctx");
+			ui.append(node, half);
+			let c = ui!(ui, half =>
+				<span class="kd-w">
+					<span class="kd-g">{no.to_string()}</span>
+					<span class="kd-pm"/>
+					<span ref=cell class="kd-c"/>
+				</span>
+			)
+			.cell;
+			ctx_code(ui, b, slot, c, no, text, new_side);
+		}
+	} else {
+		ui.add_class(node, "ctx");
+		let c = ui!(ui, node =>
+			<span class="kd-w">
+				<span class="kd-g o">{old.to_string()}</span>
+				<span class="kd-g n">{new.to_string()}</span>
+				<span class="kd-pm"/>
+				<span ref=cell class="kd-c"/>
+			</span>
+		)
+		.cell;
+		ctx_code(ui, b, slot, c, new, new_text, true);
+	}
+}
+
+/// Fills `cell` of a revealed context row with line `no` of the old
+/// (`new == false`) or new side, reading `text`.
+fn ctx_code(
+	ui: &mut Ui<Tern>,
+	b: &Body,
+	slot: &mut Slot,
+	cell: NodeId,
+	no: u32,
+	text: &str,
+	new: bool,
+) {
+	let tokens = b
+		.hl
+		.as_ref()
+		.and_then(|h| h.line_spans(no as usize - 1, new))
+		.cloned()
+		.unwrap_or_default();
+	let line = Line { no, text: text.to_owned(), mark: None };
+	let span = b.span(&line.text, slot.idx);
+	let t = code(ui, cell, &line, span, &tokens, None, "", b.kx);
+	slot.texts.push(t);
+	slot.cells.push(cell);
 }
 
 /// Tokens of diff row `row` on the old (`new == false`) or new side
@@ -1298,7 +1519,7 @@ fn file_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, line: usize) {
 	let tokens = b
 		.hl
 		.as_ref()
-		.and_then(|h| h.file_spans(line))
+		.and_then(|h| h.line_spans(line, true))
 		.cloned()
 		.unwrap_or_default();
 	let l = Line { no: line as u32 + 1, text, mark: None };
@@ -1510,6 +1731,48 @@ pub fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 		for &t in &s.texts {
 			ui.style(t).set(P::Transform, TransformFn::translate_x(-kx));
 		}
+	}
+}
+
+/// Reveals what `how` names of block `id`'s folded run `run` (new lines).
+fn expand_gap(app: &mut Tern, id: u64, run: std::ops::Range<u32>, how: Expand) {
+	if surface_mut(app, id).is_some_and(|d| d.body.fold.reveal.expand(run, how)) {
+		app.render();
+	}
+}
+
+/// Z: reveals [`model::STEP`] more unchanged lines above and below block
+/// `id`'s current hunk.
+pub fn expand_context(app: &mut Tern, id: u64) {
+	let Some(hunk) = super::open(app, id).map(|o| o.hunk) else {
+		return;
+	};
+	let grew = surface_mut(app, id).is_some_and(|d| {
+		let b = &mut d.body;
+		b.fold.reveal.around(&b.regions, hunk)
+	});
+	if grew {
+		app.render();
+	}
+}
+
+/// ⇧Z: reveals every unchanged line of block `id`'s diff, or folds them all
+/// away again once none is hidden.
+pub fn toggle_all_context(app: &mut Tern, id: u64) {
+	let changed = surface_mut(app, id).is_some_and(|d| {
+		let b = &mut d.body;
+		if b.regions.is_empty() {
+			return false;
+		}
+		if b.fold.reveal.hides(&b.regions) {
+			b.fold.reveal.all(&b.regions);
+		} else {
+			b.fold.reveal.clear();
+		}
+		true
+	});
+	if changed {
+		app.render();
 	}
 }
 

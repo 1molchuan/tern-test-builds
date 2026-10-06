@@ -9,8 +9,9 @@
 //!   view of a diff still streaming in; the whole file is the read-only code
 //!   view, [`super::editor`]) with background syntax highlighting
 //!   ([`stencil_kit::highlight::Job`]), intraline marks, find hits, line
-//!   picking and the load / binary / error states; [`model`] maps visual rows
-//!   to diff rows.
+//!   picking, the unchanged lines folded into gap rows around the hunks (and
+//!   revealed on demand) and the load / binary / error states; [`model`] maps
+//!   visual rows to diff rows.
 //! - [`media`]: old / new previews of images and the binary, too-large and
 //!   missing-LFS cards.
 //! - [`minimap`]: the change rail beside the rows.
@@ -31,7 +32,10 @@ mod model;
 use stencil_git::repo::{Open, OpenMode};
 use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
 
-pub use self::head::{cycle_whitespace, hunk, step_file, toggle_hunk_view, toggle_wrap};
+pub use self::{
+	body::{expand_context, toggle_all_context},
+	head::{cycle_whitespace, hunk, step_file, toggle_hunk_view, toggle_wrap},
+};
 use super::editor;
 use crate::view::Tern;
 

@@ -403,6 +403,8 @@ Where focus is in a git block or the Files pane's Changes or Refs tab; the diff 
 | git.toggle_wrap | Wrap long diff lines |
 | git.cycle_whitespace | Whitespace: exact → ignore whitespace → ignore formatting |
 | git.toggle_hunk_view | One hunk at a time |
+| git.expand_context | Reveal 20 more unchanged lines above and below the current hunk |
+| git.toggle_all_context | Reveal every unchanged line of the open diff, or fold them again |
 | git.edit_file | Edit the open working-tree file in a file block |
 | git.stage | Stage / unstage the picked lines, else the hunk in hunk view, else the file |
 | git.discard_lines | Discard the picked lines, else the hunk in hunk view (asks first) |

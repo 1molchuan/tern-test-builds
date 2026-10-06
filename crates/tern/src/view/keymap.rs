@@ -219,6 +219,10 @@ pub enum GitKey {
 	Whitespace,
 	/// One hunk at a time.
 	HunkView,
+	/// Reveal 20 more unchanged lines above and below the current hunk.
+	ExpandContext,
+	/// Reveal every unchanged line of the open diff, or fold them again.
+	AllContext,
 	/// Edit the open working-tree file in a file block.
 	Edit,
 	/// Stage / unstage the picked lines, else the hunk in hunk view, else
@@ -233,7 +237,7 @@ pub enum GitKey {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 impl GitKey {
 	/// Every git key.
-	pub const ALL: [Self; 24] = [
+	pub const ALL: [Self; 26] = [
 		Self::Find,
 		Self::NewBranch,
 		Self::Undo,
@@ -254,6 +258,8 @@ impl GitKey {
 		Self::Wrap,
 		Self::Whitespace,
 		Self::HunkView,
+		Self::ExpandContext,
+		Self::AllContext,
 		Self::Edit,
 		Self::Stage,
 		Self::DiscardLines,
@@ -283,6 +289,8 @@ impl GitKey {
 			Self::Wrap => "toggle_wrap",
 			Self::Whitespace => "cycle_whitespace",
 			Self::HunkView => "toggle_hunk_view",
+			Self::ExpandContext => "expand_context",
+			Self::AllContext => "toggle_all_context",
 			Self::Edit => "edit_file",
 			Self::Stage => "stage",
 			Self::DiscardLines => "discard_lines",
@@ -792,6 +800,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("b", "git.cycle_whitespace"),
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("v", "git.toggle_hunk_view"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("z", "git.expand_context"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("shift+z", "git.toggle_all_context"),
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("e", "git.edit_file"),
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
