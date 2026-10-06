@@ -110,7 +110,12 @@ impl Spring {
 	}
 }
 
-/// Pre-samples a 0→1 spring into 60 Hz keyframes (`springAnimate`).
+/// Rate (Hz) spring curves are pre-sampled into keyframes at: one sample
+/// per frame of a 120 Hz display, so a ProMotion panel sees the curve
+/// itself rather than straight lines between 60 Hz samples.
+pub const SAMPLE_HZ: f64 = 120.0;
+
+/// Pre-samples a 0→1 spring into [`SAMPLE_HZ`] keyframes (`springAnimate`).
 ///
 /// `frame_at(x, v, t)` builds the frame for position `x`, velocity `v` at `t`
 /// seconds under stiffness `k` and damping `c`. Sampling stops once settled
@@ -131,7 +136,7 @@ pub fn spring_frames(
 /// advance on the same timeline even when only the reduced-motion endpoint
 /// is retained.
 fn sample_spring(k: f64, c: f64, mut sample: impl FnMut(f64, f64, f64)) -> f64 {
-	const DT: f64 = 1.0 / 60.0;
+	const DT: f64 = 1.0 / SAMPLE_HZ;
 	let mut spring = Spring::default();
 	let mut t = 0.0_f64;
 	loop {
@@ -195,7 +200,7 @@ const fn drop_ks(open: bool) -> DropKs {
 	}
 }
 
-/// Samples the droplet stretch from `from` to `to` at 60 Hz (`dropFrames`)
+/// Samples the droplet stretch from `from` to `to` at [`SAMPLE_HZ`] (`dropFrames`)
 /// and returns the samples and the duration in ms.
 ///
 /// Per-edge springs (top, bottom, sides) move the edges, the waist pinches
@@ -204,7 +209,7 @@ const fn drop_ks(open: bool) -> DropKs {
 /// ones. Width and height never drop below 8 px, and the last sample is
 /// exactly `to`.
 pub fn droplet(from: DropRect, to: DropRect, open: bool) -> (Vec<DropRect>, f64) {
-	const DT: f64 = 1.0 / 60.0;
+	const DT: f64 = 1.0 / SAMPLE_HZ;
 	let [kt, kb, ks] = drop_ks(open);
 	let (mut st, mut sb, mut ss) = (Spring::default(), Spring::default(), Spring::default());
 	let mut t = 0.0;
@@ -280,8 +285,8 @@ const RAIL_STIFFNESS: f64 = 230.0;
 const RAIL_DAMPING: f64 = 29.0;
 /// Keyframe rate of the rail morph (Hz). The spring's curve is smooth, so
 /// linear interpolation between 30 Hz samples is indistinguishable from
-/// 60 Hz ones and halves the keyframes the animated parts parse on the key
-/// press.
+/// [`SAMPLE_HZ`] ones and cuts the keyframes the animated parts parse on the
+/// key press to a quarter.
 const RAIL_HZ: f64 = 30.0;
 /// How far a sidebar's body slides toward the rail while fading (px).
 const RAIL_SLIDE: f64 = 16.0;
@@ -707,9 +712,9 @@ mod tests {
 	fn spring_settles_near_target_and_ends_exactly_on_it() {
 		let (frames, ms) =
 			spring_frames(190.0, 15.5, |x, _, _| Frame::new().set(Property::Opacity, format!("{x}")));
-		// 60 Hz samples plus the forced final frame.
+		// SAMPLE_HZ samples plus the forced final frame.
 		#[expect(clippy::cast_precision_loss, reason = "frame counts are small")]
-		let expected = (frames.len() - 1) as f64 * 1000.0 / 60.0;
+		let expected = (frames.len() - 1) as f64 * 1000.0 / SAMPLE_HZ;
 		assert!((ms - expected).abs() < 0.5, "{ms} vs {expected}");
 		assert!(ms < 2400.0, "an underdamped 190/15.5 spring settles well before the cap");
 		assert_eq!(frames.last().unwrap().props[0].1, "1");
@@ -776,11 +781,11 @@ mod tests {
 		assert_eq!(samples.first(), Some(&from));
 		assert_eq!(samples.last(), Some(&to));
 		#[expect(clippy::cast_precision_loss, reason = "sample counts are small")]
-		let expected = (samples.len() - 1) as f64 * 1000.0 / 60.0;
+		let expected = (samples.len() - 1) as f64 * 1000.0 / SAMPLE_HZ;
 		assert!((ms - expected).abs() <= 1.0, "{ms} vs {expected}");
-		// Six frames in, the top edge (240/18.5) has covered more of its way
-		// up than the bottom edge (105/12.2) of its way down.
-		let s = samples[6];
+		// 100 ms in, the top edge (240/18.5) has covered more of its way up
+		// than the bottom edge (105/12.2) of its way down.
+		let s = samples[12];
 		let top = (from.top - s.top) / (from.top - to.top);
 		let bottom = (s.top + s.height - (from.top + from.height))
 			/ (to.top + to.height - (from.top + from.height));

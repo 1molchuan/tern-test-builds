@@ -50,7 +50,7 @@ use stencil_icons::Icon;
 use stencil_kit::{
 	MenuItem,
 	motion::{
-		Frame, Pin, Spring,
+		Frame, Pin, SAMPLE_HZ as HZ, Spring,
 		fling::{self, SpringParams, VelocityTracker},
 		frames, reveal_geometry, timing,
 	},
@@ -125,8 +125,6 @@ const PERSPECTIVE: f32 = 1800.0;
 const STRIP: f32 = 24.0;
 /// The tab strip's spring (critically damped): neighbors making room.
 const STACK: SpringParams = SpringParams { k: 529.0, c: 46.0 };
-/// The display rate keyframes are sampled at.
-const HZ: f64 = 120.0;
 /// Wheel travel per scrolled line over a glance terminal (px).
 const WHEEL_LINE: f32 = 18.0;
 /// A browser `PiP`'s page size when it was born floating (CSS px).
