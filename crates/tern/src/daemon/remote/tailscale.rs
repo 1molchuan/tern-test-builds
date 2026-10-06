@@ -459,9 +459,16 @@ fn get(
 	let mut response = Vec::new();
 	let mut buf = [0; 16 << 10];
 	loop {
-		stream
-			.limit(remaining(deadline)?)
-			.map_err(|e| e.to_string())?;
+		// macOS refuses new socket timeouts (EINVAL) once the peer has
+		// closed, as tailscaled does after its answer; the read then returns
+		// what is buffered and the end without waiting, so the last limit
+		// set still bounds it.
+		let left = remaining(deadline)?;
+		if let Err(error) = stream.limit(left)
+			&& error.kind() != io::ErrorKind::InvalidInput
+		{
+			return Err(error.to_string());
+		}
 		let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
 		if n == 0 {
 			break;
