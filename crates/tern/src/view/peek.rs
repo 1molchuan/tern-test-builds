@@ -763,11 +763,15 @@ pub fn candidates(app: &Tern) -> (Option<u64>, Vec<(u64, bool)>) {
 	(selected, cards)
 }
 
-/// Geometry used by both levels' retained images.
+/// Captures at twice the wider thumbnail's physical resolution, capped at
+/// native stage resolution. Whole-pixel capture widths avoid rounding down
+/// before the retained image is filtered into either level's card.
 pub fn capture_geometry(app: &Tern) -> ([f32; 2], f32) {
 	let g = app.peek.geometry;
 	let zoom = if g.stage[0] > 0.0 {
-		(g.strip.max(g.grid) / g.stage[0]).clamp(0.05, 1.0)
+		let scale = app.ui.scale;
+		let pixels = (g.strip.max(g.grid) * scale * 2.0).ceil();
+		(pixels / (g.stage[0] * scale)).clamp(0.05, 1.0)
 	} else {
 		1.0
 	};
