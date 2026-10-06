@@ -46,7 +46,10 @@ mod raster;
 mod shape;
 
 pub use bidi::Direction;
-pub use fonts::{Error, Family, FontMetrics, FontSystem, LineHeight, TextStyle, TextTransform};
+pub use fonts::{
+	Error, Face, FaceData, FaceId, Family, FontMetrics, FontSystem, LineHeight, TextStyle,
+	TextTransform,
+};
 pub use layout::{
 	Align, BoxAlign, GlyphRun, InlineItem, Line, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph,
 	RunGlyphs, Shaped, WhiteSpace, Wrap, layout, layout_shaped, shape,

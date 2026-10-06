@@ -1,4 +1,5 @@
-//! Appearance: the theme gallery, appearance, text, the cursor's motion,
+//! Appearance: the theme gallery, appearance, text (fonts, line height,
+//! snapping text to pixels), the cursor's motion,
 //! interface style, panes (headers and the status line: what a pane says
 //! about itself, the same in every layout), program colors and the chat
 //! style.
@@ -113,6 +114,15 @@ pub fn build(app: &mut Tern) {
 		},
 	);
 	line_height(app, sec);
+	switch(
+		app,
+		sec,
+		"Snap text to pixels",
+		"Draws every letter on whole pixels, as most terminals do: sharper, crisper text, with \
+		 spacing up to half a pixel uneven. Off places letters at quarter pixels.",
+		|s| s.snap_text,
+		|s, v| s.snap_text = v,
+	);
 	segmented(
 		app,
 		sec,

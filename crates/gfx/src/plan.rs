@@ -203,6 +203,8 @@ struct Surf {
 	through: bool,
 	/// Backdrop recomputation waiting to be flushed.
 	batch:   Option<BackdropBatch>,
+	/// The current command left glyphs out for want of atlas room.
+	missing: bool,
 }
 
 impl Surf {
@@ -655,6 +657,7 @@ impl Renderer {
 	) -> Tex {
 		self.drain_retired_images();
 		self.frame += 1;
+		self.atlas.begin_frame(self.frame);
 		self.timings.backdrops = 0;
 		// Last frame's instances and glyph runs stay readable for reuse.
 		std::mem::swap(&mut self.prims, &mut self.prev_prims);
@@ -828,6 +831,7 @@ impl Renderer {
 			anchor: [0.0; 2],
 			through: false,
 			batch: None,
+			missing: false,
 		}
 	}
 
@@ -943,11 +947,15 @@ impl Renderer {
 	}
 
 	/// Records what the current command drew (if anything) as one item of
-	/// `surf`: its bounds and `hash` combined with the active clip chain.
+	/// `surf`: its bounds and `hash` combined with the active clip chain. A
+	/// glyph run missing glyphs gets a hash of its own this frame, so the
+	/// next frame, drawing them, redraws its pixels.
 	fn finish_item(&mut self, surf: &mut Surf, hash: u64) {
+		let missing = std::mem::take(&mut surf.missing);
 		let Some(bounds) = surf.pending.take() else {
 			return;
 		};
+		let hash = if missing { mix(hash, self.frame) } else { hash };
 		if let Some(items) = self.items.get_mut(surf.depth) {
 			items.push((bounds, mix(hash, surf.clip_hash())));
 		}
@@ -1390,6 +1398,7 @@ impl Renderer {
 			surf.touch(bounds);
 			surf.add_draw(Pipe::Prim, Tex::Dummy, start..end);
 		}
+		surf.missing |= self.atlas.unplaced() != unplaced;
 		// A glyph without room is retried next frame, not frozen out; slots
 		// the atlas reads moved under a new epoch.
 		if let Some(pages) = pages
@@ -1697,6 +1706,7 @@ impl Renderer {
 					&& e.scale == scale
 					&& e.offset == [fx, fy]
 					&& e.factor == factor
+					&& e.complete
 					&& contains(shift(e.rect, grid), need)
 			});
 		// Where the layer's drawn items are read from: its cache entry, or
@@ -1756,6 +1766,7 @@ impl Renderer {
 			self.nested[depth].clear();
 			self.read_mid.truncate(depth);
 			self.read_mid.resize(depth + 1, false);
+			let unplaced = self.atlas.unplaced();
 			let mut surf = self.new_surf(target, origin, [w, h], scale, [0.0; 4], depth);
 			surf.through = through;
 			surf.anchor = anchor;
@@ -1823,6 +1834,8 @@ impl Renderer {
 						.map(|(b, h)| (b.translate(-dx, -dy), *h)),
 				);
 				e.nested.clone_from(&self.nested[depth]);
+				// A raster missing glyphs is drawn again next frame, not reused.
+				e.complete = self.atlas.unplaced() == unplaced;
 			}
 			(out, rect, ext, Some(depth))
 		};
@@ -1944,6 +1957,7 @@ impl Renderer {
 			created: frame,
 			used: frame,
 			ordered: self.hold == 0,
+			complete: true,
 			items: Vec::new(),
 			nested: Vec::new(),
 		};

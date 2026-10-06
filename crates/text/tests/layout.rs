@@ -379,6 +379,41 @@ fn light_hinting_lands_flat_edges_on_whole_rows() {
 	}
 }
 
+/// Vietnamese `đ` and `Đ` draw their crossbar in the bundled code font, in
+/// both weights: some row of each carries at least a pixel more ink than the
+/// same row of `d` or `D` (upstream Berkeley Mono draws `đ` as a plain `d`).
+#[test]
+fn stroked_d_draws_its_crossbar() {
+	let mut fonts = fonts();
+	for weight in [400.0, 500.0] {
+		let style = TextStyle { weight, ..mono(15.0) };
+		for pair in ["d\u{111}", "D\u{110}"] {
+			let paragraph = layout(&mut fonts, &text(pair, &style), None, &ParagraphStyle::default());
+			let run = &paragraph.lines[0].runs[0];
+			assert_eq!(run.glyphs.len(), 2, "{pair}: one run of the code font");
+			let glyphs =
+				paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, TextSnap::None, 1.0);
+			// Ink per row, keyed by the row's height above the baseline.
+			let mut rows = run.glyphs.iter().map(|glyph| {
+				let bitmap = fonts.rasterize(glyphs.key(glyph, 0.0).0).expect("raster");
+				let mut ink = std::collections::BTreeMap::new();
+				for (y, row) in bitmap.data.chunks_exact(bitmap.width as usize).enumerate() {
+					let sum: i64 = row.iter().map(|&c| i64::from(c)).sum();
+					ink.insert(bitmap.top - y as i32, sum);
+				}
+				ink
+			});
+			let (plain, stroked) = (rows.next().unwrap(), rows.next().unwrap());
+			let gain = stroked
+				.iter()
+				.map(|(y, ink)| ink - plain.get(y).copied().unwrap_or(0))
+				.max()
+				.unwrap_or(0);
+			assert!(gain >= 255, "{pair} at {weight}: no crossbar ({gain})");
+		}
+	}
+}
+
 fn run(text: &str, span: u32) -> InlineItem {
 	InlineItem::Text { text: text.into(), style: sans(14.0), span }
 }

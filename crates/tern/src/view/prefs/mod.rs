@@ -13,7 +13,8 @@
 //! Pages: General (shell, agent command, what new tabs and splits open and
 //! where new tabs start, copy on select, the Files pane, auto-save,
 //! updates), Appearance (the theme
-//! gallery with live preview, appearance, font size, contrast correction,
+//! gallery with live preview, appearance, fonts, font size, line height,
+//! snapping text to pixels, contrast correction,
 //! reduce motion,
 //! interface style, program colors;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt,

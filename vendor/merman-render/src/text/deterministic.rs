@@ -12,14 +12,20 @@ use unicode_segmentation::UnicodeSegmentation;
 struct LineWidthAccumulator {
     heuristic_em: f64,
     char_count: usize,
+    // stencil patch: em beyond `char_width_factor` of the characters with
+    // their own advance (`DeterministicTextMeasurer::measure_wrapped_with_advances`).
+    extra_em: f64,
 }
 
 impl LineWidthAccumulator {
-    fn push_str(&mut self, text: &str, uses_heuristic_widths: bool) {
+    fn push_str(&mut self, text: &str, uses_heuristic_widths: bool, advances: Option<Advances>) {
         if uses_heuristic_widths {
             append_text_width_em(&mut self.heuristic_em, text);
         } else {
             self.char_count = self.char_count.saturating_add(text.chars().count());
+            if let Some(advances) = advances {
+                self.extra_em += text.chars().filter_map(advances).sum::<f64>();
+            }
         }
     }
 
@@ -27,19 +33,24 @@ impl LineWidthAccumulator {
         if uses_heuristic_widths {
             self.heuristic_em * font_size
         } else {
-            self.char_count as f64 * font_size * char_width_factor
+            self.char_count as f64 * font_size * char_width_factor + self.extra_em * font_size
         }
     }
 }
 
+/// stencil patch: em a character advances beyond `char_width_factor`, for the
+/// characters that have their own advance.
+type Advances<'a> = &'a dyn Fn(char) -> Option<f64>;
+
 #[derive(Clone, Copy)]
-struct LineWidthModel {
+struct LineWidthModel<'a> {
     font_size: f64,
     uses_heuristic_widths: bool,
     char_width_factor: f64,
+    advances: Option<Advances<'a>>,
 }
 
-impl LineWidthModel {
+impl LineWidthModel<'_> {
     fn width_px(self, text: &str) -> f64 {
         let mut width = LineWidthAccumulator::default();
         self.append(&mut width, text);
@@ -47,7 +58,7 @@ impl LineWidthModel {
     }
 
     fn append(self, width: &mut LineWidthAccumulator, text: &str) {
-        width.push_str(text, self.uses_heuristic_widths);
+        width.push_str(text, self.uses_heuristic_widths, self.advances);
     }
 
     fn finish(self, width: LineWidthAccumulator) -> f64 {
@@ -174,11 +185,11 @@ impl DeterministicTextMeasurer {
         !trim_html_collapsible_ascii_whitespace(text).is_empty()
     }
 
-    fn split_token_to_width(
-        token: &str,
+    fn split_token_to_width<'t>(
+        token: &'t str,
         max_width_px: f64,
-        width_model: LineWidthModel,
-    ) -> (&str, &str) {
+        width_model: LineWidthModel<'_>,
+    ) -> (&'t str, &'t str) {
         let mut split_at = 0;
         let mut width = LineWidthAccumulator::default();
         let mut has_positive_advance = false;
@@ -213,7 +224,7 @@ impl DeterministicTextMeasurer {
         break_long_words: bool,
         wrap_mode: WrapMode,
         html_break_spaces_active: bool,
-        width_model: LineWidthModel,
+        width_model: LineWidthModel<'_>,
     ) -> Vec<String> {
         if !max_width_px.is_finite() || max_width_px <= 0.0 {
             return vec![line.to_string()];
@@ -314,7 +325,7 @@ impl TextMeasurer for DeterministicTextMeasurer {
         max_width: Option<f64>,
         wrap_mode: WrapMode,
     ) -> TextMetrics {
-        self.measure_wrapped_impl(text, style, max_width, wrap_mode)
+        self.measure_wrapped_impl(text, style, max_width, wrap_mode, None)
             .0
     }
 
@@ -325,7 +336,7 @@ impl TextMeasurer for DeterministicTextMeasurer {
         max_width: Option<f64>,
         wrap_mode: WrapMode,
     ) -> (TextMetrics, Option<f64>) {
-        self.measure_wrapped_impl(text, style, max_width, wrap_mode)
+        self.measure_wrapped_impl(text, style, max_width, wrap_mode, None)
     }
 
     fn measure_mermaid_calculate_text_dimensions(
@@ -359,12 +370,29 @@ impl TextMeasurer for DeterministicTextMeasurer {
 }
 
 impl DeterministicTextMeasurer {
+    /// stencil patch: [`TextMeasurer::measure_wrapped_with_raw_width`] of a
+    /// fixed-width measurer (`char_width_factor` set) where the characters
+    /// `advances` answers for advance that many em more than
+    /// `char_width_factor` (glyphs a fixed-width face lacks, drawn by a
+    /// fallback face). Their widths stay additive, so wrapping is unchanged.
+    pub fn measure_wrapped_with_advances(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f64>,
+        wrap_mode: WrapMode,
+        advances: &dyn Fn(char) -> Option<f64>,
+    ) -> (TextMetrics, Option<f64>) {
+        self.measure_wrapped_impl(text, style, max_width, wrap_mode, Some(advances))
+    }
+
     fn measure_wrapped_impl(
         &self,
         text: &str,
         style: &TextStyle,
         max_width: Option<f64>,
         wrap_mode: WrapMode,
+        advances: Option<Advances<'_>>,
     ) -> (TextMetrics, Option<f64>) {
         let uses_heuristic_widths = self.char_width_factor == 0.0;
         let char_width_factor = if uses_heuristic_widths {
@@ -390,6 +418,7 @@ impl DeterministicTextMeasurer {
             font_size,
             uses_heuristic_widths,
             char_width_factor,
+            advances,
         };
         let max_width = max_width.filter(|w| w.is_finite() && *w > 0.0);
         let break_long_words = matches!(wrap_mode, WrapMode::SvgLike | WrapMode::SvgLikeSingleRun);
@@ -478,6 +507,7 @@ mod tests {
                 font_size: 10.0,
                 uses_heuristic_widths: true,
                 char_width_factor: 0.6,
+                advances: None,
             },
         );
         assert_eq!(head, "W\u{0301}");
@@ -523,6 +553,7 @@ mod tests {
             font_size: 16.0,
             uses_heuristic_widths: true,
             char_width_factor: 0.6,
+            advances: None,
         };
 
         for (text, first, second) in [

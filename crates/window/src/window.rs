@@ -985,6 +985,12 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 					self.perf.deferred();
 					host.request_frame();
 				}
+				// Glyphs the atlas had no room for draw next frame, which makes
+				// room: render it even when nothing else changes.
+				if self.renderer.missing_glyphs() {
+					self.stale = true;
+					host.request_frame();
+				}
 				if web {
 					#[cfg(any(target_os = "macos", target_os = "ios"))]
 					{

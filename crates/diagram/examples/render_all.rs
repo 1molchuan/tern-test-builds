@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 		let source = std::fs::read_to_string(path)?;
 		for theme in Theme::ALL {
 			let target = out_dir.join(format!("{name}-{}.png", theme.name()));
-			let rendered = render(&source, theme).and_then(|diagram| {
+			let rendered = render(&source, theme, &fonts).and_then(|diagram| {
 				let raster = Parsed::new(&diagram, &fonts)?.rasterize(2.0)?;
 				Ok((diagram, raster))
 			});

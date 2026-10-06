@@ -174,8 +174,8 @@ impl<D: Doc> Pane for D {
 /// showing it idle would: waits for the code highlighting and diagram
 /// rasters worker threads are producing (ticking the app at `now_ms`, app
 /// time, while editable views have highlighting to pull), paints again
-/// while layers settle, hides the text caret (like Playwright's
-/// `caret: "hide"`).
+/// while layers settle, renders again when the glyph atlas ran out of room,
+/// hides the text caret (like Playwright's `caret: "hide"`).
 pub fn capture(
 	pane: &mut dyn Pane,
 	gpu: &gfx::Gpu,
@@ -212,7 +212,12 @@ pub fn capture(
 	let (scale, [w, h]) = (doc.scale, doc.viewport);
 	let px = |v: f32| (v * scale).round() as u32;
 	let (scene, mut glyphs) = doc.frame(gpu, renderer);
-	let image = renderer.render_to_image(gpu, scene, &mut glyphs, px(w), px(h), scale, clear);
+	let mut image = renderer.render_to_image(gpu, scene, &mut glyphs, px(w), px(h), scale, clear);
+	// Glyphs the atlas had no room for draw in the next frame, which makes
+	// room and which the window renders at once.
+	if renderer.missing_glyphs() {
+		image = renderer.render_to_image(gpu, scene, &mut glyphs, px(w), px(h), scale, clear);
+	}
 	doc.set_caret_hidden(false);
 	image
 }

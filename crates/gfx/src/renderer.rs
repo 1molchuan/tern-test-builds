@@ -116,29 +116,32 @@ pub struct Target {
 /// A cached layer raster (after the layer's filters and minification).
 #[derive(Debug)]
 pub struct CacheEntry {
-	pub target:  Target,
+	pub target:   Target,
 	/// Texel rect `[x0, y0, w, h]` of the raster (before minification),
 	/// relative to the texel the layer's anchor falls in.
-	pub rect:    [i64; 4],
-	pub scale:   f32,
-	pub offset:  [f32; 2],
+	pub rect:     [i64; 4],
+	pub scale:    f32,
+	pub offset:   [f32; 2],
 	/// Minification factor applied after filters.
-	pub factor:  f32,
+	pub factor:   f32,
 	/// Used extent of `target`.
-	pub ext:     [u32; 2],
+	pub ext:      [u32; 2],
 	/// Frame that rendered it.
-	pub created: u64,
+	pub created:  u64,
 	/// Last frame that sampled it.
-	pub used:    u64,
+	pub used:     u64,
 	/// Its passes run in planning order (it was planned outside every
 	/// see-through surface), so later layers of the frame it was rendered
 	/// in may sample it too.
-	pub ordered: bool,
+	pub ordered:  bool,
+	/// Every glyph drawn into it found atlas room; a raster missing glyphs
+	/// is drawn again next frame instead of reused.
+	pub complete: bool,
 	/// What was drawn into it: `(bounds, hash)` per item, in its local px
 	/// relative to the texel its anchor falls in.
-	pub items:   Vec<(crate::Rect, u64)>,
+	pub items:    Vec<(crate::Rect, u64)>,
 	/// Cache entries of the layers nested in it: kept while it is reused.
-	pub nested:  Vec<u64>,
+	pub nested:   Vec<u64>,
 }
 
 /// A cached backdrop-filter result: a slot of a backdrop atlas.
@@ -1280,6 +1283,13 @@ impl Renderer {
 				self.full_redraw = true;
 			},
 		}
+	}
+
+	/// Whether the last frame left glyphs out for want of atlas room. The next
+	/// frame makes room and draws them: render one even when the scene is
+	/// unchanged.
+	pub const fn missing_glyphs(&self) -> bool {
+		self.atlas.overflowed(self.frame)
 	}
 
 	/// Drops every glyph in the atlas and every cached layer raster.

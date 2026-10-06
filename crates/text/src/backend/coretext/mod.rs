@@ -330,9 +330,18 @@ const HEAVY_TABLES: [&[u8; 4]; 12] = [
 	b"COLR", b"CPAL",
 ];
 
-/// Rebuilds an in-memory sfnt from the font's tables (like Skia's
-/// `SkTypeface_Mac::onOpenStream`), without the outline/bitmap tables.
-pub fn sfnt_from_tables(font: &CTFont) -> Vec<u8> {
+/// Which of a CoreText font's tables [`sfnt_from_tables`] copies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tables {
+	/// All but [`HEAVY_TABLES`]: what shaping and metrics read.
+	Shaping,
+	/// Every table, glyph outlines and images included.
+	All,
+}
+
+/// Rebuilds an in-memory sfnt from the font's tables, the `which` ones (like
+/// Skia's `SkTypeface_Mac::onOpenStream`).
+pub fn sfnt_from_tables(font: &CTFont, which: Tables) -> Vec<u8> {
 	// SAFETY: plain getter on a live font.
 	let Some(tags) = (unsafe { font.available_tables(CTFontTableOptions::NoOptions) }) else {
 		return Vec::new();
@@ -341,9 +350,10 @@ pub fn sfnt_from_tables(font: &CTFont) -> Vec<u8> {
 	for index in 0..tags.count() {
 		// SAFETY: the array holds `count()` unboxed table tags.
 		let tag = unsafe { tags.value_at_index(index) } as usize as u32;
-		if HEAVY_TABLES
-			.iter()
-			.any(|heavy| u32::from_be_bytes(**heavy) == tag)
+		if which == Tables::Shaping
+			&& HEAVY_TABLES
+				.iter()
+				.any(|heavy| u32::from_be_bytes(**heavy) == tag)
 		{
 			continue;
 		}
@@ -404,6 +414,14 @@ impl FaceHandle {
 		}
 		self.ct.as_deref()
 	}
+
+	/// The face's sfnt with every table, for a face whose `data` lacks its
+	/// glyph outlines (a system face, [`Tables::Shaping`]).
+	pub fn outlines(&mut self, data: &[u8]) -> Option<Vec<u8>> {
+		self
+			.base(data)
+			.map(|font| sfnt_from_tables(font, Tables::All))
+	}
 }
 
 /// CoreText font of a sized font, created on first raster.
@@ -444,7 +462,7 @@ fn system_face(fonts: &mut FontSystem, font: CFRetained<CTFont>) -> Option<FaceI
 		return Some(id);
 	}
 	let _span = tracing::debug_span!("font_load", family = %postscript).entered();
-	let data = sfnt_from_tables(&font);
+	let data = sfnt_from_tables(&font, Tables::Shaping);
 	let italic = is_italic(&font);
 	let color = is_color(&font);
 	let apple_ui = postscript.starts_with('.');

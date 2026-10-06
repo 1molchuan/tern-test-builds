@@ -651,9 +651,9 @@ pub fn advanced(app: &mut Tern) {
 }
 
 /// Rendering: the adapter the window draws with (warning when it is a CPU
-/// rasterizer), then anti-aliasing, snapping text to pixels
-/// ([`settings::Settings::snap_text`]), MSAA, vsync and frame queueing
+/// rasterizer), then anti-aliasing, MSAA, vsync and frame queueing
 /// ([`settings::Settings::render_options`]), applied from the next frame.
+/// Snapping text to pixels sits with the fonts ([`super::appearance`]).
 fn rendering(app: &mut Tern) {
 	let sec = section(app, "Rendering");
 	if let Some(gpu) = super::gpu(app).cloned() {
@@ -678,15 +678,6 @@ fn rendering(app: &mut Tern) {
 		"Smooth edges on shapes, borders and strokes. Text keeps its own smoothing.",
 		|s| s.antialias,
 		|s, v| s.antialias = v,
-	);
-	switch(
-		app,
-		sec,
-		"Snap text to pixels",
-		"Draws every letter on whole pixels, as most terminals do: crisper text, with spacing up to \
-		 half a pixel uneven. Off places letters at quarter pixels.",
-		|s| s.snap_text,
-		|s, v| s.snap_text = v,
 	);
 	let levels: Vec<(Msaa, &str)> = Msaa::ALL.iter().map(|&m| (m, m.label())).collect();
 	segmented(

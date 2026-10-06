@@ -276,6 +276,122 @@ fn atlas_eviction_never_shows_stale_glyphs() {
 	}
 }
 
+/// Glyph instances drawing `key` at slot `slot` (x = 2 + 8·slot) of the row
+/// whose glyph tops are at `top`, in lookup order.
+fn slotted(row: &[(u64, u32)], top: u32) -> Vec<GlyphInstance> {
+	row.iter()
+		.map(|&(key, slot)| GlyphInstance {
+			key: GlyphKey(key),
+			x:   2.0 + slot as f32 * 8.0,
+			y:   (top + 6) as f32,
+		})
+		.collect()
+}
+
+/// Asserts `keys[i]` sits at slot `i` of the row whose glyph tops are at
+/// `top`.
+fn assert_row_at(img: &Image, keys: &[u64], top: u32, what: &str) {
+	for (i, &k) in keys.iter().enumerate() {
+		for y in 0..6 {
+			for x in 0..6 {
+				let want = if pattern(k, x, y) { 0 } else { 255 };
+				let got = img.pixel(2 + i as u32 * 8 + x, top + y).0[0];
+				assert_eq!(got, want, "{what}: glyph {k} texel ({x}, {y})");
+			}
+		}
+	}
+}
+
+/// A glyph that finds no room in the atlas, because the frame's glyphs are
+/// scattered over every page so that none can be evicted, draws from the
+/// next frame on: at the root (in the middle of its run, where the run's
+/// bounds do not change when it appears) and in a cached layer raster.
+#[test]
+fn glyphs_without_room_draw_from_the_next_frame() {
+	let gpu = Gpu::new().expect("Metal device");
+	// Three 16² pages of four 6x6 glyphs each (1 texel gutters).
+	let geometry = AtlasGeometry { page: 16, mono_pages: 3, color_pages: 1 };
+	for layered in [false, true] {
+		let mut renderer = Renderer::with_atlas_geometry(&gpu, geometry);
+		// Glyph 0 on page 0, 4 on page 1 and 8 on page 2, each page full.
+		let warmup: [&[(u64, u32)]; 3] = [
+			&[(0, 0), (1, 1), (2, 2), (3, 3)],
+			&[(0, 0), (4, 1), (5, 2), (6, 3), (7, 4)],
+			&[(0, 0), (4, 1), (8, 2), (9, 3), (10, 4), (11, 5)],
+		];
+		for (f, row) in warmup.iter().enumerate() {
+			let mut scene = Scene::new();
+			scene.glyphs(&slotted(row, 2), &Paint::Solid(Rgba::BLACK));
+			renderer.render_to_image(&gpu, &scene, &mut Patterns(0), 70, 10, 1.0, Rgba::WHITE);
+			assert!(!renderer.missing_glyphs(), "warmup frame {f}: every glyph has room");
+		}
+		// 0, 4 and 8 pin every page before 12, drawn second, needs room.
+		let row = [(0, 0), (4, 2), (8, 3), (12, 1)];
+		for f in 0..4 {
+			let mut scene = Scene::new();
+			if layered {
+				let mut layer = Layer::new(Rect::new(0.0, 0.0, 70.0, 10.0));
+				layer.transform = Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0));
+				scene.push_layer(layer);
+				let mut glyphs = slotted(&row, 2);
+				for glyph in &mut glyphs {
+					glyph.x -= 1.0;
+				}
+				scene.glyphs(&glyphs, &Paint::Solid(Rgba::BLACK));
+				scene.pop_layer();
+			} else {
+				scene.glyphs(&slotted(&row, 2), &Paint::Solid(Rgba::BLACK));
+			}
+			let img =
+				renderer.render_to_image(&gpu, &scene, &mut Patterns(0), 70, 10, 1.0, Rgba::WHITE);
+			let what = format!("layered {layered}, frame {f}");
+			assert_eq!(renderer.missing_glyphs(), f == 0, "{what}: asks for another frame");
+			if f > 0 {
+				assert_row_at(&img, &[0, 12, 4, 8], 2, &what);
+			}
+		}
+	}
+}
+
+/// A hovered block zooming in rasterizes its text at a new size every frame
+/// (new glyph keys, in a composited layer like the block's), while the rest
+/// of the window's text keeps gaining glyphs (output arriving). Once the zoom
+/// settles, its cached raster and the other text draw every glyph.
+#[test]
+fn zoom_animations_never_leave_text_missing() {
+	let gpu = Gpu::new().expect("Metal device");
+	// Twelve 6x6 glyph slots: enough for any one frame's glyphs, packed.
+	let geometry = AtlasGeometry { page: 16, mono_pages: 3, color_pages: 1 };
+	let mut renderer = Renderer::with_atlas_geometry(&gpu, geometry);
+	let settled = 40;
+	for f in 0..settled + 6 {
+		// The window's text: one more glyph every five frames, up to seven.
+		let text: Vec<u64> = (0..(1 + f / 5).min(7)).collect();
+		// The block's text at this frame's zoom step.
+		let step = f.min(settled) + 1;
+		let zoomed: Vec<u64> = (0..3).map(|i| step * 100 + i).collect();
+		let mut scene = Scene::new();
+		let row: Vec<(u64, u32)> = text.iter().zip(0..).map(|(&k, slot)| (k, slot)).collect();
+		scene.glyphs(&slotted(&row, 2), &Paint::Solid(Rgba::BLACK));
+		let mut layer = Layer::new(Rect::new(0.0, 10.0, 70.0, 10.0));
+		layer.transform = Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0));
+		scene.push_layer(layer);
+		let row: Vec<(u64, u32)> = zoomed.iter().zip(0..).map(|(&k, slot)| (k, slot)).collect();
+		let mut glyphs = slotted(&row, 12);
+		for glyph in &mut glyphs {
+			glyph.x -= 1.0;
+		}
+		scene.glyphs(&glyphs, &Paint::Solid(Rgba::BLACK));
+		scene.pop_layer();
+		let img = renderer.render_to_image(&gpu, &scene, &mut Patterns(0), 70, 22, 1.0, Rgba::WHITE);
+		if f > settled {
+			let what = format!("frame {f}");
+			assert_row_at(&img, &text, 2, &what);
+			assert_row_at(&img, &zoomed, 12, &what);
+		}
+	}
+}
+
 /// Asserts glyph `k + offset` sits at slot `i` of a row starting at x = 2.
 fn assert_glyphs(img: &Image, keys: &[u64], offset: u64, what: &str) {
 	for (i, &k) in keys.iter().enumerate() {

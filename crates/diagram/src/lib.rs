@@ -9,19 +9,27 @@
 //! (`measure`), and the page CSS that reshapes HTML labels is applied before
 //! merman flattens them (`labels`).
 //! [`Parsed`] turns that SVG into premultiplied RGBA with resvg and the
-//! page's fonts.
+//! page's fonts. Characters those lack (Chinese labels) are measured and
+//! drawn in the faces the text stack falls back to for them, as everywhere
+//! else in the UI ([`Fonts`]).
 
 mod config;
 mod labels;
 mod measure;
 
-use std::{ops::Range, path::Path, sync::Arc};
+use std::{cell::RefCell, ops::Range, path::Path, sync::Arc};
 
 use merman::{
 	Engine, MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
 	svg::{SvgEnvironment, SvgPipeline, SvgRenderOptions},
 };
+use rustc_hash::FxHashMap;
+use skrifa::{
+	MetadataProvider,
+	instance::{LocationRef, Size},
+};
 use stencil_color::{PremulRgba8, Rgba8};
+use stencil_text::{FaceData, FaceId, Family, FontSystem, TextStyle};
 use usvg::{
 	fontdb::{self, FaceInfo, Language},
 	roxmltree::{self, Node},
@@ -204,11 +212,97 @@ fn translation(node: Node) -> (f64, f64) {
 	(x, it.next().unwrap_or(0.0))
 }
 
-/// Font database for rasterizing: the page's Berkeley Mono and Geist faces.
-#[derive(Clone)]
-pub struct Fonts {
-	/// Shared with every usvg parse so faces are loaded once.
-	db: Arc<fontdb::Database>,
+/// Fonts for laying out and rasterizing: the page's Berkeley Mono and Geist
+/// faces, plus, as diagrams need them, the faces the text stack falls back
+/// to for characters those lack (a system CJK font such as PingFang SC for
+/// Chinese labels), picked by the same font matching as the UI's own text.
+/// Fallback faces load on demand, so a `Fonts` serves one thread.
+pub struct Fonts(RefCell<FontsInner>);
+
+/// The state behind [`Fonts`].
+struct FontsInner {
+	/// The page faces and the fallback faces loaded so far, shared with every
+	/// usvg parse so faces are loaded once.
+	db:        Arc<fontdb::Database>,
+	/// The text stack over the page faces: its matching (the label family,
+	/// then the platform's cascade) picks the face of a character.
+	text:      FontSystem,
+	/// How many of `text`'s faces are the page's (they come first).
+	page:      u32,
+	/// Per non-ASCII character seen: its fallback face, `None` when a page
+	/// face draws it (or nothing maps it).
+	fallbacks: FxHashMap<char, Option<Fallback>>,
+	/// Database faces of the fallback faces loaded so far, by text-stack face.
+	loaded:    FxHashMap<FaceId, fontdb::ID>,
+}
+
+/// The face a character the page fonts lack draws in.
+#[derive(Clone, Copy)]
+struct Fallback {
+	/// The face in [`FontsInner::db`].
+	face:    fontdb::ID,
+	/// The character's advance in em.
+	advance: f64,
+}
+
+impl FontsInner {
+	/// `ch`'s fallback face, resolved once.
+	fn fallback(&mut self, ch: char) -> Option<Fallback> {
+		// The page's Berkeley Mono maps all of ASCII.
+		if ch.is_ascii() {
+			return None;
+		}
+		if let Some(&found) = self.fallbacks.get(&ch) {
+			return found;
+		}
+		let found = self.resolve(ch);
+		self.fallbacks.insert(ch, found);
+		found
+	}
+
+	/// The face the text stack draws `ch` of a label with, when it is not a
+	/// page face, loaded into the database.
+	fn resolve(&mut self, ch: char) -> Option<Fallback> {
+		let style = TextStyle {
+			families: vec![Family::Named(MONO_FAMILY.to_owned())],
+			..TextStyle::default()
+		};
+		let (id, face) = self.text.face_for_char(&style, ch)?;
+		if id < self.page {
+			return None;
+		}
+		let font = skrifa::FontRef::from_index(&face.data, face.index).ok()?;
+		let glyph = font.charmap().map(ch)?;
+		let advance = font
+			.glyph_metrics(Size::unscaled(), LocationRef::default())
+			.advance_width(glyph)?;
+		let advance = f64::from(advance / face.upem);
+		let index = face.index;
+		let face = match self.loaded.get(&id) {
+			Some(&loaded) => loaded,
+			None => {
+				// resvg draws glyph outlines, which a system face's shaping
+				// bytes may lack. A collection loads all its faces; the text
+				// stack's is the one at its index.
+				let data = self.text.outline_data(id)?;
+				let db = Arc::make_mut(&mut self.db);
+				let ids = db.load_font_source(fontdb::Source::Binary(data.shared()));
+				let loaded = ids
+					.into_iter()
+					.find(|&loaded| db.face(loaded).is_some_and(|info| info.index == index))?;
+				tracing::debug!(face = %font_name(db, loaded), "diagram fallback font loaded");
+				self.loaded.insert(id, loaded);
+				loaded
+			},
+		};
+		Some(Fallback { face, advance })
+	}
+}
+
+/// The PostScript name of database face `id`, for logs.
+fn font_name(db: &fontdb::Database, id: fontdb::ID) -> &str {
+	db.face(id)
+		.map_or("", |face| face.post_script_name.as_str())
 }
 
 impl Fonts {
@@ -231,7 +325,8 @@ impl Fonts {
 	}
 
 	/// Maps the page's families onto `db`: the Berkeley Mono faces also answer
-	/// to `"Berkeley Mono"` and `monospace`, Geist to `sans-serif`.
+	/// to `"Berkeley Mono"` and `monospace`, Geist to `sans-serif`. The text
+	/// stack gets the same faces under the same families.
 	fn from_db(mut db: fontdb::Database) -> Self {
 		let berkeley: Vec<FaceInfo> = db
 			.faces()
@@ -252,7 +347,53 @@ impl Fonts {
 		}
 		db.set_monospace_family(MONO_FAMILY);
 		db.set_sans_serif_family(SANS_FAMILY);
-		Self { db: Arc::new(db) }
+		let mut text = FontSystem::new();
+		let mut page = 0;
+		for face in db.faces().filter(|face| face.index == 0) {
+			let data: FaceData = match &face.source {
+				fontdb::Source::Binary(data) => Arc::clone(data).into(),
+				// Font files ([`Self::load`]).
+				_ => match db.with_face_data(face.id, |data, _| data.to_vec()) {
+					Some(data) => data.into(),
+					None => continue,
+				},
+			};
+			let weight = f32::from(face.weight.0);
+			let italic = face.style != fontdb::Style::Normal;
+			if text
+				.add_face_data(&face.families[0].0, data, (weight, weight), italic)
+				.is_ok()
+			{
+				page += 1;
+			}
+		}
+		Self(RefCell::new(FontsInner {
+			db: Arc::new(db),
+			text,
+			page,
+			fallbacks: FxHashMap::default(),
+			loaded: FxHashMap::default(),
+		}))
+	}
+
+	/// Advances of the characters of `text` the page fonts lack.
+	fn advances(&self, text: &str) -> measure::Fallbacks {
+		let mut inner = self.0.borrow_mut();
+		text
+			.chars()
+			.filter_map(|ch| Some((ch, inner.fallback(ch)?.advance)))
+			.collect()
+	}
+
+	/// The database with the fallback faces of `text`'s characters loaded,
+	/// and the face of each such character.
+	fn faces(&self, text: &str) -> (Arc<fontdb::Database>, FxHashMap<char, fontdb::ID>) {
+		let mut inner = self.0.borrow_mut();
+		let faces = text
+			.chars()
+			.filter_map(|ch| Some((ch, inner.fallback(ch)?.face)))
+			.collect();
+		(Arc::clone(&inner.db), faces)
 	}
 }
 
@@ -268,16 +409,18 @@ pub struct Raster {
 }
 
 /// Renders mermaid `source` to SVG the way the page's `Mmd.render` does for
-/// `theme`.
-pub fn render(source: &str, theme: Theme) -> Result<Diagram, Error> {
+/// `theme`, measuring characters the page fonts lack in `fonts`' fallback
+/// faces.
+pub fn render(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, Error> {
 	let _render =
 		tracing::debug_span!("diagram", kind = source.split_whitespace().next().unwrap_or("diagram"))
 			.entered();
+	let policy = measure::policy(Arc::new(fonts.advances(source)));
 	let source = config::themed_source(source, theme);
 	let engine =
 		Engine::new().with_site_config(MermaidConfig::from_value(config::site_config(theme)));
 	let request = SvgRequest {
-		environment: SvgEnvironment::deterministic().with_text_measurement_policy(measure::policy()),
+		environment: SvgEnvironment::deterministic().with_text_measurement_policy(policy),
 		options: SvgRenderOptions { diagram_id: Some(DIAGRAM_ID.to_owned()), ..Default::default() },
 		pipeline: Some(SvgPipeline::resvg_safe().with_postprocessor(labels::PageLabels)),
 		..Default::default()
@@ -307,11 +450,24 @@ pub struct Parsed {
 }
 
 impl Parsed {
-	/// Parses `diagram`'s SVG with the page's `fonts`.
+	/// Parses `diagram`'s SVG with the page's `fonts`, characters they lack
+	/// in their fallback faces.
 	pub fn new(diagram: &Diagram, fonts: &Fonts) -> Result<Self, Error> {
+		let (fontdb, faces) = fonts.faces(&diagram.svg);
+		let others = usvg::FontResolver::default_fallback_selector();
 		let options = usvg::Options {
 			font_family: MONO_FAMILY.to_owned(),
-			fontdb: Arc::clone(&fonts.db),
+			fontdb,
+			font_resolver: usvg::FontResolver {
+				select_font:     usvg::FontResolver::default_font_selector(),
+				select_fallback: Box::new(move |ch, used, db| {
+					faces
+						.get(&ch)
+						.copied()
+						.filter(|face| !used.contains(face))
+						.or_else(|| others(ch, used, db))
+				}),
+			},
 			..Default::default()
 		};
 		let tree = usvg::Tree::from_str(&diagram.svg, &options)?;

@@ -4,7 +4,9 @@
 
 use std::{
 	borrow::Cow,
+	ops::Deref,
 	path::{Path, PathBuf},
+	sync::Arc,
 };
 
 use harfrust::{ShaperData, ShaperInstance, Tag, Variation};
@@ -174,10 +176,58 @@ impl FontMetrics {
 	}
 }
 
+/// The sfnt bytes of a face (compiled in, file contents, or tables copied
+/// from CoreText), shared without copying with other font consumers (a
+/// `fontdb` database takes [`Self::shared`] as is).
+#[derive(Clone)]
+pub struct FaceData(Arc<dyn AsRef<[u8]> + Send + Sync>);
+
+impl FaceData {
+	/// The bytes as `fontdb::Source::Binary` holds them.
+	pub fn shared(&self) -> Arc<dyn AsRef<[u8]> + Send + Sync> {
+		Arc::clone(&self.0)
+	}
+}
+
+impl Deref for FaceData {
+	type Target = [u8];
+
+	fn deref(&self) -> &[u8] {
+		(*self.0).as_ref()
+	}
+}
+
+impl From<&'static [u8]> for FaceData {
+	fn from(data: &'static [u8]) -> Self {
+		Self(Arc::new(data))
+	}
+}
+
+impl From<Vec<u8>> for FaceData {
+	fn from(data: Vec<u8>) -> Self {
+		Self(Arc::new(data))
+	}
+}
+
+impl From<Cow<'static, [u8]>> for FaceData {
+	fn from(data: Cow<'static, [u8]>) -> Self {
+		match data {
+			Cow::Borrowed(data) => data.into(),
+			Cow::Owned(data) => data.into(),
+		}
+	}
+}
+
+impl From<Arc<dyn AsRef<[u8]> + Send + Sync>> for FaceData {
+	fn from(data: Arc<dyn AsRef<[u8]> + Send + Sync>) -> Self {
+		Self(data)
+	}
+}
+
 /// A loaded font face: bytes for shaping plus the backend's handle for raster.
 pub struct Face {
-	/// sfnt bytes (compiled in, file contents, or tables copied from CoreText).
-	pub data:     Cow<'static, [u8]>,
+	/// sfnt bytes.
+	pub data:     FaceData,
 	/// Face index inside a collection.
 	pub index:    u32,
 	/// harfrust caches for this face.
@@ -206,7 +256,7 @@ pub struct Face {
 impl Face {
 	/// Parses `data` into a face.
 	pub(crate) fn new(
-		data: Cow<'static, [u8]>,
+		data: FaceData,
 		index: u32,
 		weight: Option<(f32, f32)>,
 		italic: bool,
@@ -532,11 +582,12 @@ impl FontSystem {
 
 	/// Registers an `@font-face` from font file bytes: `family` served for CSS
 	/// weights `weight` (e.g. `(100., 900.)` for a variable face) and style.
-	/// `'static` bytes (`include_bytes!`) are borrowed, not copied.
+	/// `'static` bytes (`include_bytes!`) are borrowed and shared bytes
+	/// ([`FaceData`]) shared, not copied.
 	pub fn add_face_data(
 		&mut self,
 		family: &str,
-		data: impl Into<Cow<'static, [u8]>>,
+		data: impl Into<FaceData>,
 		weight: (f32, f32),
 		italic: bool,
 	) -> Result<(), Error> {
@@ -590,6 +641,40 @@ impl FontSystem {
 	pub fn metrics(&mut self, style: &TextStyle) -> FontMetrics {
 		let font = self.primary_font(style);
 		self.font_metrics(font, style.size)
+	}
+
+	/// The face layout draws `ch` with in `style`, with its id: the first
+	/// family that maps it, else the platform's fallback cascade from the
+	/// primary face (as for a grapheme cluster of that one character).
+	/// `None` when no face maps `ch`.
+	pub fn face_for_char(&mut self, style: &TextStyle, ch: char) -> Option<(FaceId, &Face)> {
+		let mut chain = Vec::new();
+		self.resolve_chain(style, &mut chain);
+		let mut utf8 = [0; 4];
+		let (id, _) = self.face_for_cluster(&chain, ch.encode_utf8(&mut utf8), style.italic);
+		let face = &mut self.faces[id as usize];
+		(face.glyph(ch) != 0).then_some((id, &*face))
+	}
+
+	/// Face `id`'s sfnt with its glyph outlines, for consumers that draw
+	/// glyphs themselves (diagram rasterization with resvg). A CoreText
+	/// system face's [`Face::data`] holds only the tables shaping reads, so
+	/// its tables are copied again, all of them; other faces' bytes are
+	/// shared as they are. `None` for an unknown face.
+	pub fn outline_data(&mut self, id: FaceId) -> Option<FaceData> {
+		let face = self.faces.get_mut(id as usize)?;
+		#[cfg(coretext)]
+		{
+			let outlined = skrifa::FontRef::from_index(&face.data, face.index).is_ok_and(|font| {
+				[b"glyf", b"CFF ", b"CFF2"]
+					.iter()
+					.any(|tag| font.table_data(Tag::new(tag)).is_some())
+			});
+			if !outlined {
+				return face.platform.outlines(&face.data).map(FaceData::from);
+			}
+		}
+		Some(face.data.clone())
 	}
 
 	/// The family name (the face's `name` table: typographic family, else

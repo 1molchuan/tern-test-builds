@@ -182,8 +182,8 @@ thread_local! {
 	static DIAGRAMS: RefCell<DiagramCache> = RefCell::new(FxHashMap::default());
 	/// The raster worker of this (UI) thread.
 	static RASTERS: RefCell<Rasterizer> = RefCell::new(Rasterizer::new());
-	/// The page fonts for diagrams drawn on this thread ([`diagram_raster`],
-	/// [`diagram_svg`]).
+	/// The page fonts for diagrams laid out ([`diagram`]) or drawn
+	/// ([`diagram_raster`], [`diagram_svg`]) on this thread.
 	static FONTS: Fonts = Fonts::from_data(fonts::files());
 }
 
@@ -355,8 +355,9 @@ impl Jobs {
 				let pixels = tree.as_ref().and_then(|tree| draw(tree, scale, size));
 				Done::Raster { key, size, pixels }
 			},
-			Job::Render { source, theme } => {
-				Done::Render { key: (source_hash(&source), theme), diagram: render(&source, theme) }
+			Job::Render { source, theme } => Done::Render {
+				key:     (source_hash(&source), theme),
+				diagram: render(&source, theme, &self.fonts),
 			},
 		}
 	}
@@ -537,15 +538,17 @@ fn diagram(source: &str, theme: Theme) -> Option<Arc<Diagram>> {
 	if let Some(diagram) = cached() {
 		return diagram;
 	}
-	let rendered = render(source, theme).map(Arc::new);
+	let rendered = FONTS
+		.with(|fonts| render(source, theme, fonts))
+		.map(Arc::new);
 	DIAGRAMS.with_borrow_mut(|cache| cache.insert(key, rendered.clone()));
 	rendered
 }
 
-/// Renders `source` with merman for `theme`.
-fn render(source: &str, theme: Theme) -> Option<Diagram> {
+/// Renders `source` with merman for `theme`, measuring with `fonts`.
+fn render(source: &str, theme: Theme, fonts: &Fonts) -> Option<Diagram> {
 	let _span = tracing::trace_span!("diagram_render", bytes = source.len()).entered();
-	let rendered = stencil_diagram::render(source, diagram_theme(theme)).ok();
+	let rendered = stencil_diagram::render(source, diagram_theme(theme), fonts).ok();
 	if rendered.is_none() {
 		// The error may quote the user's source: only its size is logged.
 		tracing::debug!(bytes = source.len(), "a diagram does not render");

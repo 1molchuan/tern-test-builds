@@ -11,6 +11,8 @@ const PAGE: u32 = 2048;
 const MONO_PAGES: u32 = 4;
 /// Pages in the RGBA atlas.
 const COLOR_PAGES: u32 = 2;
+/// Most frames between atlas compactions that do not make room.
+const MAX_BACKOFF: u64 = 512;
 
 /// Page size and page counts of the two atlases.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -94,11 +96,17 @@ impl Page {
 /// One texture array (A8 or RGBA) with its pages.
 #[derive(Debug)]
 struct Sheet {
-	texture: wgpu::Texture,
-	view:    wgpu::TextureView,
-	pages:   Vec<Page>,
-	bpp:     u32,
-	edge:    u32,
+	texture:   wgpu::Texture,
+	view:      wgpu::TextureView,
+	pages:     Vec<Page>,
+	bpp:       u32,
+	edge:      u32,
+	/// Last frame in which a glyph found no room (0: none yet).
+	overflow:  u64,
+	/// Last frame that started with a compaction (0: none yet).
+	compacted: u64,
+	/// Frames from one compaction to the next while they do not make room.
+	backoff:   u64,
 }
 
 impl Sheet {
@@ -128,7 +136,34 @@ impl Sheet {
 			..Default::default()
 		});
 		let pages = (0..layers).map(|_| Page::default()).collect();
-		Self { texture, view, pages, bpp, edge }
+		Self { texture, view, pages, bpp, edge, overflow: 0, compacted: 0, backoff: 1 }
+	}
+
+	/// Starts `frame`. Right after a frame in which a glyph found no room,
+	/// empties every page, so this frame packs the glyphs it draws instead of
+	/// finding them pinned again: eviction takes whole pages, and once a
+	/// frame's glyphs are scattered over every page (each page holding some
+	/// that a later frame drew there) no page can go, however little of it
+	/// is in use. A compaction whose own frame still runs out of room (its
+	/// glyphs do not fit even packed) doubles the wait before the next.
+	/// Returns whether the pages were emptied.
+	fn begin_frame(&mut self, frame: u64) -> bool {
+		let overflowed = self.overflow != 0 && self.overflow + 1 == frame;
+		if self.compacted != 0 && self.compacted + 1 == frame {
+			self.backoff = if overflowed {
+				(self.backoff * 2).min(MAX_BACKOFF)
+			} else {
+				1
+			};
+		}
+		if !overflowed || frame < self.compacted + self.backoff {
+			return false;
+		}
+		for page in &mut self.pages {
+			*page = Page::default();
+		}
+		self.compacted = frame;
+		true
 	}
 
 	/// Allocates `w x h`, evicting the least recently used page not touched in
@@ -232,6 +267,30 @@ impl Atlas {
 		self.unplaced
 	}
 
+	/// Whether some glyph found no room in `frame`.
+	pub const fn overflowed(&self, frame: u64) -> bool {
+		frame != 0 && (self.mono.overflow == frame || self.color.overflow == frame)
+	}
+
+	/// Starts `frame`: compacts each atlas that ran out of room in the frame
+	/// before ([`Sheet::begin_frame`]), forgetting its glyphs (a new epoch).
+	pub fn begin_frame(&mut self, frame: u64) {
+		for color in [false, true] {
+			let sheet = if color {
+				&mut self.color
+			} else {
+				&mut self.mono
+			};
+			if sheet.begin_frame(frame) {
+				tracing::debug!(color, "compacting the glyph atlas: the last frame ran out of room");
+				self
+					.glyphs
+					.retain(|_, slot| slot.is_none_or(|slot| slot.color != color));
+				self.epoch += 1;
+			}
+		}
+	}
+
 	/// Marks `pages` used in `frame` (not evictable until the next frame),
 	/// as [`Self::get`] does for the pages of the slots it returns.
 	pub fn touch(&mut self, pages: PageSet, frame: u64) {
@@ -300,6 +359,7 @@ impl Atlas {
 			return None;
 		}
 		let Some((page, x, y, evicted)) = sheet.alloc(w, h, frame) else {
+			sheet.overflow = frame;
 			if self.unplaced == 0 {
 				tracing::warn!(
 					width = w,

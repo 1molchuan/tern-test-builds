@@ -38,7 +38,7 @@ fn every_fixture_renders_and_rasterizes_in_both_themes() {
 	for (name, source) in &fixtures {
 		for theme in Theme::ALL {
 			let label = format!("{name} ({})", theme.name());
-			let diagram = match render(source, theme) {
+			let diagram = match render(source, theme, &fonts) {
 				Ok(diagram) => diagram,
 				Err(err) => {
 					failures.push(format!("{label}: render: {err}"));
@@ -80,7 +80,7 @@ fn every_fixture_renders_and_rasterizes_in_both_themes() {
 fn rasters_on_a_background_are_opaque_in_the_theme_background() {
 	let fonts = Fonts::load(&fonts_dir());
 	for theme in Theme::ALL {
-		let diagram = render("graph LR\n  A --> B", theme).expect("renders");
+		let diagram = render("graph LR\n  A --> B", theme, &fonts).expect("renders");
 		let parsed = Parsed::new(&diagram, &fonts).expect("parses");
 		let raster = parsed
 			.rasterize_on(2.0, theme.background())
@@ -99,7 +99,7 @@ fn rasters_on_a_background_are_opaque_in_the_theme_background() {
 #[test]
 fn standalone_svgs_draw_their_labels_without_fonts() {
 	let fonts = Fonts::load(&fonts_dir());
-	let diagram = render("graph LR\n  Alpha --> Beta", Theme::Dark).expect("renders");
+	let diagram = render("graph LR\n  Alpha --> Beta", Theme::Dark, &fonts).expect("renders");
 	let parsed = Parsed::new(&diagram, &fonts).expect("parses");
 	let svg = parsed.to_svg(Theme::Dark.background());
 	assert!(!svg.contains("<text"), "labels are outlines");
@@ -119,8 +119,9 @@ fn dark_theme_restyles_the_accent_class_and_links() {
 		Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/review-auth-flow-excerpt.mmd"),
 	)
 	.expect("review fixture");
-	let light = render(&source, Theme::Light).expect("light render");
-	let dark = render(&source, Theme::Dark).expect("dark render");
+	let fonts = Fonts::load(&fonts_dir());
+	let light = render(&source, Theme::Light, &fonts).expect("light render");
+	let dark = render(&source, Theme::Dark, &fonts).expect("dark render");
 	assert!(light.svg.contains("#eef3ff"), "light keeps the page's accent fill");
 	assert!(dark.svg.contains("#0d1a36"), "dark swaps in the themed() accent fill");
 	// Links 1,2 are solid accents, 4 is a dashed accent, 0 and 3 are plain
@@ -155,12 +156,13 @@ const CHROME_VIEW_BOXES: &[(&str, f32, f32)] = &[
 #[test]
 fn layout_matches_chrome_view_boxes() {
 	let sources: std::collections::HashMap<String, String> = fixtures().into_iter().collect();
+	let fonts = Fonts::load(&fonts_dir());
 	let mut mismatches = Vec::new();
 	for &(name, width, height) in CHROME_VIEW_BOXES {
 		let source = sources
 			.get(name)
 			.unwrap_or_else(|| panic!("fixture {name} exists"));
-		let diagram = render(source, Theme::Light).expect("fixture renders");
+		let diagram = render(source, Theme::Light, &fonts).expect("fixture renders");
 		if (diagram.width - width).abs() > 0.1 || (diagram.height - height).abs() > 0.1 {
 			mismatches.push(format!(
 				"{name}: {}x{} (Chrome {width}x{height})",
@@ -169,6 +171,43 @@ fn layout_matches_chrome_view_boxes() {
 		}
 	}
 	assert!(mismatches.is_empty(), "viewBox drift:\n{}", mismatches.join("\n"));
+}
+
+/// Chinese labels draw in the face the text stack falls back to for them (a
+/// system CJK font such as PingFang SC) instead of Berkeley Mono's hatched
+/// `.notdef`, and node boxes fit that face's advances. Without an installed
+/// CJK font there is nothing to fall back to, and nothing to check.
+#[test]
+fn cjk_labels_draw_and_measure_in_the_fallback_face() {
+	let style = stencil_text::TextStyle::default();
+	if stencil_text::FontSystem::new()
+		.face_for_char(&style, '客')
+		.is_none()
+	{
+		return;
+	}
+	let fonts = Fonts::load(&fonts_dir());
+	let diagram = |label: &str| {
+		render(&format!("flowchart LR\n  A[{label}]"), Theme::Light, &fonts).expect("renders")
+	};
+	let width = |label: &str| {
+		diagram(label)
+			.node_box(|id| id.contains("-A-"))
+			.expect("node A")[2]
+	};
+	// Six ideographs about an em wide where Berkeley Mono's glyphs take 0.6em,
+	// at the 12.5px label size.
+	let wider = width("客户端/浏览器") - width("abcdef/");
+	assert!((20.0..40.0).contains(&wider), "CJK labels widen their box by {wider}px");
+	// Equally wide labels of different ideographs: only drawn glyphs differ
+	// (tofu boxes all look alike).
+	let pixels = |label: &str| {
+		Parsed::new(&diagram(label), &fonts)
+			.and_then(|parsed| parsed.rasterize(2.0))
+			.expect("rasterizes")
+			.pixels
+	};
+	assert!(pixels("客户端") != pixels("浏览器"), "ideographs draw as tofu");
 }
 
 /// Node boxes of the auth architecture figure as Chrome lays them out:
@@ -180,7 +219,7 @@ fn node_boxes_match_chrome() {
 			.join("tests/fixtures/doc-auth-architecture-login-flow.mmd"),
 	)
 	.expect("doc fixture");
-	let diagram = render(&source, Theme::Light).expect("renders");
+	let diagram = render(&source, Theme::Light, &Fonts::load(&fonts_dir())).expect("renders");
 	for (id, chrome) in
 		[("-login-", [197.98, 94.81, 181.69, 38.75]), ("-session-", [433.04, 181.63, 114.59, 38.75])]
 	{

@@ -16,11 +16,18 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - `WGPU_BACKEND` (`dx12`, `vulkan`, `gl`) forces the GPU backend, and `STENCIL_GPU_SPLIT=1` forces the driver-compatible per-frame buffer layout
 
+### Changed
+
+- Snap text to pixels moved to Settings › Appearance, beside the font settings
+
 ### Fixed
 
 - Rendering in VMware virtual machines (VMware SVGA 3D adapter) no longer garbles text and shapes
 - On Windows 10, a full-screen window's background blur no longer bleeds onto a neighbouring monitor
 - The bell and file-drop ripples fade out smoothly instead of stopping abruptly
+- Text no longer disappears after a block zooms in under the pointer: when the glyph cache runs out of room, Tern repacks it and draws the missing letters on the next frame
+- Vietnamese đ draws with its crossbar in the built-in Berkeley Mono instead of looking like d
+- Mermaid diagrams draw Chinese labels, and other characters the built-in fonts lack, in the system's font as the rest of Tern does, with node boxes sized to fit, instead of hatched boxes
 
 ## 0.5.1
 

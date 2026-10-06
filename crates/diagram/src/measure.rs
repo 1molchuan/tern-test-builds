@@ -7,6 +7,7 @@ use merman::svg::{
 	DeterministicTextMeasurer, MeasurementProfileId, TextMeasurementPolicy, TextMeasurementProfile,
 	TextMeasurementProfileIdentity, TextMeasurer, TextMetrics, TextStyle, WrapMode,
 };
+use rustc_hash::FxHashMap;
 
 /// Berkeley Mono advance width in em (600 units per 1000 for every glyph).
 pub const MONO_ADVANCE_EM: f64 = 0.6;
@@ -26,19 +27,31 @@ pub const MONO_DESCENT_EM: f64 = 0.245;
 /// Height of an SVG `<text>` bounding box in em: ascent + descent.
 const MONO_BBOX_HEIGHT_EM: f64 = MONO_ASCENT_EM + MONO_DESCENT_EM;
 
-/// The measurement policy for [`render`](crate::render): every glyph advances
-/// `0.6em` plus the inherited letter spacing, and SVG text boxes are Berkeley
-/// Mono's ascent + descent tall.
-pub fn policy() -> TextMeasurementPolicy {
+/// Advances in em of the characters Berkeley Mono lacks, from the faces the
+/// text stack falls back to for them ([`crate::Fonts`]).
+pub type Fallbacks = FxHashMap<char, f64>;
+
+/// The measurement policy for [`render`](crate::render): every Berkeley Mono
+/// glyph advances `0.6em`, a character it lacks its fallback face's advance
+/// (`fallbacks`), each plus the inherited letter spacing; SVG text boxes are
+/// Berkeley Mono's ascent + descent tall.
+pub fn policy(fallbacks: Arc<Fallbacks>) -> TextMeasurementPolicy {
 	let id = MeasurementProfileId::new("stencil.berkeley-mono").expect("static profile id is valid");
 	let identity =
-		TextMeasurementProfileIdentity::new(id, "2").expect("static profile version is valid");
-	TextMeasurementPolicy::uniform(TextMeasurementProfile::new(identity, Arc::new(BerkeleyMono)))
+		TextMeasurementProfileIdentity::new(id, "3").expect("static profile version is valid");
+	TextMeasurementPolicy::uniform(TextMeasurementProfile::new(
+		identity,
+		Arc::new(BerkeleyMono { fallbacks }),
+	))
 }
 
 /// Berkeley Mono metrics on top of merman's fixed-width measurer (its default
-/// proportional heuristic is not exact for a monospace face).
-struct BerkeleyMono;
+/// proportional heuristic is not exact for a monospace face), with the
+/// fallback faces' advances for the characters Berkeley Mono lacks.
+struct BerkeleyMono {
+	/// Advances of the characters Berkeley Mono lacks.
+	fallbacks: Arc<Fallbacks>,
+}
 
 impl BerkeleyMono {
 	/// The fixed-width measurer for `style`'s size: letter spacing is a
@@ -48,6 +61,15 @@ impl BerkeleyMono {
 			char_width_factor:  MONO_ADVANCE_EM + LETTER_SPACING_PX / style.font_size.max(1.0),
 			line_height_factor: 0.0,
 		}
+	}
+
+	/// How many em `ch` advances beyond a Berkeley Mono glyph, when a fallback
+	/// face draws it.
+	fn extra_em(&self, ch: char) -> Option<f64> {
+		self
+			.fallbacks
+			.get(&ch)
+			.map(|advance| advance - MONO_ADVANCE_EM)
 	}
 
 	/// `getBBox().height` of a one-line SVG `<text>` in `style` (zero for blank
@@ -63,7 +85,7 @@ impl BerkeleyMono {
 
 impl TextMeasurer for BerkeleyMono {
 	fn measure(&self, text: &str, style: &TextStyle) -> TextMetrics {
-		Self::at(style).measure(text, style)
+		self.measure_wrapped(text, style, None, WrapMode::SvgLike)
 	}
 
 	fn measure_wrapped(
@@ -73,7 +95,9 @@ impl TextMeasurer for BerkeleyMono {
 		max_width: Option<f64>,
 		wrap_mode: WrapMode,
 	) -> TextMetrics {
-		Self::at(style).measure_wrapped(text, style, max_width, wrap_mode)
+		self
+			.measure_wrapped_with_raw_width(text, style, max_width, wrap_mode)
+			.0
 	}
 
 	fn measure_wrapped_with_raw_width(
@@ -83,17 +107,26 @@ impl TextMeasurer for BerkeleyMono {
 		max_width: Option<f64>,
 		wrap_mode: WrapMode,
 	) -> (TextMetrics, Option<f64>) {
-		Self::at(style).measure_wrapped_with_raw_width(text, style, max_width, wrap_mode)
+		Self::at(style)
+			.measure_wrapped_with_advances(text, style, max_width, wrap_mode, &|ch| self.extra_em(ch))
 	}
 
-	/// mermaid's `calculateTextDimensions` rounds the measured SVG text box.
+	/// mermaid's `calculateTextDimensions` measures the whitespace-collapsed
+	/// text and rounds the SVG text box.
 	fn measure_mermaid_calculate_text_dimensions(
 		&self,
 		text: &str,
 		style: &TextStyle,
 	) -> TextMetrics {
-		let metrics = Self::at(style).measure_mermaid_calculate_text_dimensions(text, style);
-		TextMetrics { height: Self::bbox_height(text, style).round(), ..metrics }
+		let collapsed = text
+			.split([' ', '\t', '\r', '\n'])
+			.filter(|word| !word.is_empty());
+		let collapsed = collapsed.collect::<Vec<_>>().join(" ");
+		TextMetrics {
+			width:      self.measure_svg_simple_text_bbox_width_for_wrap_px(&collapsed, style),
+			height:     Self::bbox_height(&collapsed, style).round(),
+			line_count: 1,
+		}
 	}
 
 	fn measure_svg_simple_text_bbox_height_px(&self, text: &str, style: &TextStyle) -> f64 {
