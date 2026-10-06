@@ -60,14 +60,18 @@ pub fn shell() -> &'static str {
 }
 
 /// `program`'s name as shells are told apart: its file name without the
-/// directory, `.exe` or the `-` that marks a login shell (`/bin/zsh`,
-/// `-zsh` and `C:\Program Files\Git\bin\zsh.exe` are all `zsh`).
-pub fn shell_name(program: &str) -> &str {
+/// directory, `.exe` or the `-` that marks a login shell, in lowercase, as
+/// Windows matches file names (`/bin/zsh`, `-zsh` and
+/// `C:\Program Files\Git\bin\ZSH.EXE` are all `zsh`).
+pub fn shell_name(program: &str) -> String {
 	let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-	name
-		.strip_suffix(".exe")
-		.unwrap_or(name)
-		.trim_start_matches('-')
+	let stem = match name.len().checked_sub(4) {
+		Some(at) if name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(".exe") => {
+			&name[..at]
+		},
+		_ => name,
+	};
+	stem.trim_start_matches('-').to_ascii_lowercase()
 }
 
 /// The arguments that start shell `program` as an interactive login shell.
@@ -77,7 +81,7 @@ pub fn shell_name(program: &str) -> &str {
 /// any other (cmd, wsl, elvish…), which may refuse a flag it doesn't know.
 /// Nothing for an empty program, which the daemon resolves and gives its own.
 pub fn login_args(program: &str) -> Vec<String> {
-	let args: &[&str] = match shell_name(program) {
+	let args: &[&str] = match shell_name(program).as_str() {
 		"pwsh" if cfg!(unix) => &["-l"],
 		"pwsh" | "powershell" => &["-NoLogo"],
 		"sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" | "yash" | "fish" | "nu"
@@ -481,18 +485,52 @@ mod tests {
 	fn a_shell_starts_with_only_the_flags_it_takes() {
 		// The Shell setting naming another shell on Windows: no PowerShell
 		// flags, which bash, nu or cmd would refuse.
-		for shell in ["C:\\Program Files\\Git\\bin\\bash.exe", "nu.exe", "/bin/zsh", "-fish"] {
+		for shell in [
+			"C:\\Program Files\\Git\\bin\\bash.exe",
+			"C:\\Program Files\\Git\\bin\\BASH.EXE",
+			"nu.exe",
+			"/bin/zsh",
+			"-fish",
+			"/usr/local/bin/xonsh",
+			"C:\\Users\\me\\.local\\bin\\xonsh.exe",
+		] {
 			assert_eq!(login_args(shell), ["-l"], "{shell}");
 		}
-		for shell in ["C:\\Windows\\system32\\cmd.exe", "wsl.exe", "elvish", ""] {
+		// WSL, cmd and shells Tern knows no flag for get none, however named.
+		for shell in [
+			"wsl",
+			"wsl.exe",
+			"WSL.EXE",
+			"Wsl.Exe",
+			"C:\\Windows\\System32\\wsl.exe",
+			"C:/Windows/System32/wsl.exe",
+			"C:\\Windows\\system32\\cmd.exe",
+			"CMD",
+			"elvish",
+			"powershell_ise.exe",
+			"pwsh-preview",
+			"",
+		] {
 			assert!(login_args(shell).is_empty(), "{shell}");
 		}
-		assert_eq!(login_args("powershell.exe"), ["-NoLogo"]);
+		for shell in [
+			"powershell",
+			"powershell.exe",
+			"PowerShell.EXE",
+			"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+		] {
+			assert_eq!(login_args(shell), ["-NoLogo"], "{shell}");
+		}
 		// PowerShell 7 is a login shell where it has one.
-		let pwsh = login_args("C:\\Program Files\\PowerShell\\7\\pwsh.exe");
-		assert_eq!(pwsh, [if cfg!(unix) { "-l" } else { "-NoLogo" }]);
-		assert_eq!(command_flag("C:\\Windows\\system32\\cmd.exe"), "/c");
-		assert_eq!(command_flag("pwsh.exe"), "-c");
+		for shell in ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "PWSH.EXE", "/usr/bin/pwsh"] {
+			assert_eq!(login_args(shell), [if cfg!(unix) { "-l" } else { "-NoLogo" }], "{shell}");
+		}
+		for shell in ["C:\\Windows\\system32\\cmd.exe", "CMD.EXE"] {
+			assert_eq!(command_flag(shell), "/c", "{shell}");
+		}
+		for shell in ["pwsh.exe", "wsl.exe", "xonsh", "/bin/bash"] {
+			assert_eq!(command_flag(shell), "-c", "{shell}");
+		}
 	}
 
 	#[cfg(unix)]

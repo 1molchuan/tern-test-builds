@@ -1533,8 +1533,10 @@ _npp_vcs_resume() {
 # any `emulate -L`, so that they stay.
 _npp_precmd() {
 	# One statement: each command, `local` included, resets $pipestatus.
-	local -a st=($? $pipestatus)
-	_npp_precmd_impl $st
+	# This runs with the user's options: `"${a[@]}"` and `${a[@]:0:1}` mean
+	# the same with ksh_arrays.
+	local -a st=($? "${pipestatus[@]}")
+	_npp_precmd_impl "${st[@]}"
 	case $? in
 		0)
 			setopt no_local_options prompt_percent prompt_subst prompt_cr prompt_sp no_prompt_bang
@@ -1544,12 +1546,13 @@ _npp_precmd() {
 			# Hooks after this one (a theme's, added by .zshrc) still run for
 			# this prompt and may set PS1 again: claim it back after them.
 			# What it runs sets $?: put the command's status back, which an
-			# empty line keeps.
-			(( $+builtins[sched] )) && ! zle && sched +0 "'_npp_claim'; () { 'builtin' 'return' $st[1] }"
+			# empty line keeps. zsh parses it then, with the user's aliases
+			# and options: one command, every word quoted.
+			(( $+builtins[sched] )) && ! zle && sched +0 "'_npp_claim' '${st[@]:0:1}'"
 			;;
 		2)
 			# Handed back: p10k draws this prompt.
-			() { return $1 } $st[1]
+			() { return $1 } "${st[@]:0:1}"
 			_p9k_precmd
 			;;
 	esac
@@ -1587,7 +1590,8 @@ _npp_precmd_impl() {
 			_npp_render
 			msg+=$'\e_npp;p;'$_npp_json$'\e\\'
 		fi
-		(( $+functions[_ksi_mark_prompt] )) && _ksi_mark_prompt
+		# _npp_precmd turns prompt_percent on once this returns.
+		(( $+functions[_ksi_mark_prompt] )) && _ksi_mark_prompt on
 	fi
 	_npp_tty $msg
 	(( ret )) || _npp_vcs_flush
@@ -1710,13 +1714,15 @@ _npp_release() {
 # hook zsh runs after _npp_precmd (one .zshrc added, such as a promptinit
 # theme's, or one that moves itself last at every prompt) would otherwise
 # replace PS1 on the first prompt, before _npp_precmd_impl moves itself last.
+# Returns `$1`, the command's status, for the prompt to show.
 _npp_claim() {
-	(( _npp_active )) || return 0
-	setopt prompt_percent prompt_subst
-	PS1=$_npp_ps1
-	RPROMPT=
-	(( $+functions[_ksi_mark_prompt] )) && _ksi_mark_prompt
-	return 0
+	if (( _npp_active )); then
+		setopt prompt_percent prompt_subst
+		PS1=$_npp_ps1
+		RPROMPT=
+		(( $+functions[_ksi_mark_prompt] )) && _ksi_mark_prompt on
+	fi
+	return $1
 }
 
 # Starts the command's timer and remembers its text for the status rules,
@@ -1747,7 +1753,8 @@ _npp_owr() {
 # when the columns it leaves change (an imported input line whose vi mode
 # text changes width).
 _npp_zle_update() {
-	[[ -z $_npp_line_finished ]] || return 0
+	# Before `emulate`: with the user's options, no_unset among them.
+	[[ -z ${_npp_line_finished-} ]] || return 0
 	emulate -L zsh -o extended_glob -o no_aliases
 	_npp_mode_now
 	if [[ $REPLY != $_npp_vi ]]; then
@@ -1787,7 +1794,7 @@ _npp_w_line_pre_redraw() { _npp_zle_update }
 # (p10k's transient prompt). This only corrects what the bar says, as p10k
 # would at accept time.
 _npp_w_line_finish() {
-	[[ -z $_npp_line_finished ]] || return 0
+	[[ -z ${_npp_line_finished-} ]] || return 0
 	typeset -g _npp_line_finished=1
 	(( _npp_active && ! _npp_on_preset )) || return 0
 	emulate -L zsh -o extended_glob -o no_aliases
@@ -2043,7 +2050,7 @@ _npp_standalone() {
 # terminal draws the prompt character over (the marks go around it).
 'builtin' 'typeset' -g _npp_ps1='${_npp_line2}'
 'builtin' 'typeset' -g _npp_line2= _npp_json= _npp_body= _npp_env_json= _npp_state_json=
-'builtin' 'typeset' -g _npp_user_ps1=$PS1 _npp_user_rps1=$RPROMPT
+'builtin' 'typeset' -g _npp_user_ps1=$PS1 _npp_user_rps1=${RPROMPT-}
 'builtin' 'typeset' -g _npp_cwd= _npp_cwd_a= _npp_time= _npp_load= _npp_mode=VIINS _npp_vi=VIINS _npp_soc_buf=
 'builtin' 'typeset' -g _npp_vcs_state=none _npp_vcs_next= _npp_vcs_git_dir= _npp_vcs_backend= _npp_last_prompt_pwd=
 'builtin' 'typeset' -g _npp_vcs_defer=

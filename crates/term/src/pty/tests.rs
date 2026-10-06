@@ -1441,13 +1441,18 @@ fn the_native_prompt_takes_over_whatever_aliases_the_zshrc_defines() {
 		 true false export trap shift unset exec; do alias $c=\"echo HOSTILE-$c\"; done",
 		"alias -s zsh=cat txt=less",
 		"alias npp_check='builtin print -r -- USER-ALIAS-$((6 * 7))'",
+		// Options the hooks and what `sched` runs after them see too.
+		"\\setopt ksh_arrays sh_word_split no_unset glob_subst ignore_braces",
+		"alias '{'='echo HOSTILE-brace'",
 	];
 	std::fs::write(fixture.join(".zshrc"), zshrc.join("\n") + "\n").unwrap();
 	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Lean, 100);
 	settle(&mut term, |_| true).unwrap();
 	let text = screen_text(&term);
 	assert!(!text.contains("PLAIN>"), "{text}");
-	assert!(!text.contains("HOSTILE") && !text.contains("parse error"), "{text}");
+	for broken in ["HOSTILE", "parse error", "not set", "bad math"] {
+		assert!(!text.contains(broken), "{text}");
+	}
 	// The user's aliases are still theirs, and the prompt is drawn again after
 	// a command (lean keeps the earlier bar above it).
 	term.write(b"npp_check\n");

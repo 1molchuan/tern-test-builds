@@ -109,7 +109,7 @@ impl Flavor {
 		} else {
 			program
 		};
-		match crate::profile::shell_name(program) {
+		match crate::profile::shell_name(program).as_str() {
 			"sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" | "yash" => Some(Self::Posix),
 			"fish" => Some(Self::Fish),
 			"pwsh" | "powershell" => Some(Self::PowerShell),

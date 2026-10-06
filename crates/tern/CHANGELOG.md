@@ -22,6 +22,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Jump to start of reply** (⌘↑ in an omp chat, Ctrl+Shift+Z on PCs, or the palette): a long reply read from its end goes back to where it starts, and pressing again steps back reply by reply
 - omp: the composer bar shows the session's folder (`~/…/project`, full path on hover) when no pane header or status bar shows it already
 - Copy command button on omp command tool blocks: copies the whole command line
+- **Native command blocks in xonsh**: xonsh panes report their prompts, commands, exit statuses and working directory like zsh, bash, fish and PowerShell, with your own xonshrc still loaded
 
 ### Changed
 
@@ -50,6 +51,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - `git log` colors commit hashes and refs as git does: HEAD cyan, branches green, remote branches red, tags yellow
 - `git -p log` and `git --paginate …` use your pager again instead of having it turned off
 - Selecting text in an open omp tool block, such as a long command, no longer folds it when you release the mouse; a plain click still folds it
+- zsh options such as `ksh_arrays`, `no_unset` or `ignore_braces` in your `.zshrc` no longer break the shell integration or the native prompt (a stray `[1]` in the prompt, `parse error near }`, or `parameter not set` on every key)
+- On Windows, the Shell setting recognizes a shell however its name is capitalized (`PowerShell.EXE`, `CMD.EXE`)
 
 ## 0.5.1
 

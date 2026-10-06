@@ -130,10 +130,13 @@ _ksi_set_cursor() {
 # Puts the marks that belong to the prompt into it, if they are not there
 # already. With the prompt_percent option zsh wants them wrapped, so that it
 # knows they take no space; without it zsh prints the prompt as it stands.
+# `$1` is the user's prompt_percent (`on` or `off`), which the caller reads
+# before `emulate` resets it.
 _ksi_mark_prompt() {
+	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
 	(( _ksi_marks )) || 'builtin' 'return' 0
 	'builtin' 'local' -a marks
-	if [[ -o prompt_percent ]]; then
+	if [[ $1 == on ]]; then
 		marks=($'%{\e]133;A\a%}' $'%{\e]133;B\a%}' $'%{\e]133;A;k=s\a%}')
 	else
 		marks=($'\e]133;A\a' $'\e]133;B\a' $'\e]133;A;k=s\a')
@@ -232,6 +235,7 @@ _ksi_unhint_hook() {
 # then report where we are and put the marks back.
 _ksi_precmd() {
 	'builtin' 'local' -i code=$?
+	'builtin' 'local' percent=${options[prompt_percent]}
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
 	_ksi_unhint
 	if (( _ksi_running )); then
@@ -241,16 +245,26 @@ _ksi_precmd() {
 	_ksi_report_cwd
 	_ksi_set_title "$PWD"
 	_ksi_set_cursor $'\e[5 q'
-	_ksi_mark_prompt
+	_ksi_mark_prompt $percent
 	# A hook after this one (a theme's, added by .zshrc) may set PS1 again:
 	# zsh runs what `sched` holds for now once every hook has run, right
 	# before it prints the prompt.
 	if (( _ksi_marks && ${precmd_functions[(I)_ksi_precmd]} < $#precmd_functions )) &&
 	   (( $+builtins[sched] )) && ! 'builtin' 'zle'; then
 		# What it runs sets $?: put the command's status back, which an
-		# empty line keeps.
-		'builtin' 'sched' +0 "'_ksi_mark_prompt'; () { 'builtin' 'return' $code }"
+		# empty line keeps. zsh parses it then, with the user's aliases and
+		# options: one command, every word quoted.
+		'builtin' 'sched' +0 "'_ksi_sched_mark' '$code'"
 	fi
+}
+
+# Run by `sched` once every precmd hook has run (see _ksi_precmd): puts the
+# marks back and returns `$1`, the command's status.
+_ksi_sched_mark() {
+	'builtin' 'local' percent=${options[prompt_percent]}
+	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
+	_ksi_mark_prompt $percent
+	'builtin' 'return' $1
 }
 
 # Reports the start of a command's output, with the command line the shell read,

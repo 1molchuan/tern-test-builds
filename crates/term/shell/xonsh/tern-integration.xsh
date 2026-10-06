@@ -1,0 +1,249 @@
+# The xonsh half of the terminal's shell integration.
+#
+# The terminal starts xonsh with `--rc <this file>`, which xonsh reads instead
+# of the user's own run control files ($XONSHRC and $XONSHRC_DIR): this file
+# reads those first, as xonsh would have, then sets up what the terminal wants
+# to know. What is written to the terminal:
+#
+#   OSC 133;A          the prompt is starting
+#   OSC 133;B          the prompt has been printed
+#   OSC 133;C          a command is starting; its output follows, with the
+#                      command line (and its alias expanded)
+#   OSC 133;D;<status> a command finished with <status>
+#   OSC 7              the working directory, as a file:// URL; a drive path is
+#                      file://host/C:/dir
+#   CSI 5 SP q         the cursor is a bar while the prompt is up
+#   CSI 2 SP q         the cursor is a block while a command runs
+#
+# The window title stays xonsh's own ($TITLE). `ssh` becomes an alias that
+# carries the terminal's terminfo entry to the host (see ../ssh/ssh.sh),
+# unless the user's run control files define one; Windows has no sh to run it.
+#
+# readline needs the prompt's end mark in $PROMPT, where it is only while the
+# prompt is up: xonsh exports every variable set, and a zsh started from xonsh
+# would take $PROMPT for its own.
+#
+# KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
+# no-cursor and no-ssh.
+
+
+def _ksi_setup(rc_file, ctx):
+	import os
+	import re
+	import socket
+	import sys
+	import urllib.parse
+
+	from xonsh.built_ins import XSH
+	from xonsh.environ import xonshrc_context
+	from xonsh.events import events
+
+	env = XSH.env
+	flags = str(env.get("KITTY_SHELL_INTEGRATION", "")).split()
+	# For this shell only: never for the programs it starts.
+	for name in ("KITTY_SHELL_INTEGRATION", "TERN_PROMPT_COLUMNS", "TERN_PROMPT_ENV", "TERN_PROMPT_FILE"):
+		if env.is_manually_set(name):
+			del env[name]
+
+	# The user's own run control files, which `--rc` kept xonsh from reading;
+	# xonsh lists them (`xonfig`) instead of this file once it is done.
+	loaded = xonshrc_context(
+		rcfiles=env.get("XONSHRC"),
+		rcdirs=env.get("XONSHRC_DIR"),
+		execer=XSH.execer,
+		ctx=ctx,
+		env=env,
+		login=env.get("XONSH_LOGIN", True),
+	)
+
+	@events.on_post_rc
+	def _ksi_rc_files(**_):
+		XSH.rc_files = list(loaded)
+
+	marks = "no-prompt-mark" not in flags
+	cwd = "no-cwd" not in flags
+	cursor = "no-cursor" not in flags
+	host = socket.gethostname()
+
+	# Writes to the terminal rather than to stdout, so that a redirected
+	# command does not swallow the marks. Falls back to stdout when there is
+	# no tty (Windows has none to open).
+	def emit(text):
+		try:
+			with open("/dev/tty", "w", encoding="utf-8") as tty:
+				tty.write(text)
+		except OSError:
+			out = sys.__stdout__
+			if out is not None:
+				out.write(text)
+				out.flush()
+
+	def report_cwd():
+		path = str(env.get("PWD") or os.getcwd())
+		if os.sep == "\\":
+			# C:\dir becomes /C:/dir and \\server\share //server/share.
+			path = path.replace("\\", "/")
+			if not path.startswith("/"):
+				path = "/" + path
+		emit("\x1b]7;file://" + host + urllib.parse.quote(path, safe="/") + "\x07")
+
+	# A command line as one shell word, for `cmdline=`.
+	def quoted(line):
+		return "'" + line.replace("'", "'\\''") + "'"
+
+	# The command line, with its alias expanded when it starts with one (only
+	# `cmdline=` carries both; `cmdline_url=` any line).
+	def command_mark(line):
+		expanded = line
+		if line.isprintable():
+			try:
+				expanded = XSH.aliases.expand_alias(line, len(line) + 1)
+			except Exception:
+				expanded = line
+		if expanded != line and expanded.isprintable():
+			return "\x1b]133;C;cmdline=" + quoted(line) + ";cmdline_expanded=" + quoted(expanded) + "\x07"
+		return "\x1b]133;C;cmdline_url=" + urllib.parse.quote(line, safe="") + "\x07"
+
+	# With `TERN_LENSES=1`, the variables that keep command line `line` from
+	# paging or redrawing its progress, as name/value pairs, so Tern can show
+	# its output natively. Lines with pipes, lists or redirections get none.
+	assignment = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+	wrappers = ("sudo", "env", "time", "command", "nice", "nohup")
+	paged = ("log", "show", "diff", "branch", "tag", "stash", "reflog", "blame", "shortlog", "grep", "ls-files", "ls-tree")
+	simple = {
+		"gh": ("GH_PAGER", "cat"),
+		"man": ("MANPAGER", "cat"),
+		"systemctl": ("SYSTEMD_PAGER", "cat"),
+		"journalctl": ("SYSTEMD_PAGER", "cat"),
+		"aws": ("AWS_PAGER", ""),
+		"bat": ("BAT_PAGING", "never"),
+		"psql": ("PSQL_PAGER", "cat"),
+		"ls": ("CLICOLOR", "1"),
+	}
+
+	def hints(line):
+		if str(env.get("TERN_LENSES", "")) != "1" or any(c in line for c in "|;&<>"):
+			return []
+		w = line.split()
+		while w and (w[0] in wrappers or assignment.match(w[0])):
+			if w.pop(0) in wrappers:
+				while w and w[0].startswith("-"):
+					w.pop(0)
+		if not w:
+			return []
+		prog = w.pop(0).rsplit("/", 1)[-1]
+		if prog == "git":
+			while w and w[0].startswith("-"):
+				# `git -p log` asks for the pager: leave it be.
+				if w[0] in ("-p", "--paginate"):
+					return []
+				if w.pop(0) in ("-C", "-c") and w:
+					w.pop(0)
+			return [("GIT_PAGER", "cat")] if w and w[0] in paged else []
+		if prog == "docker":
+			building = w[:1] == ["build"] or (w[:1] in (["compose"], ["buildx"]) and w[1:2] == ["build"])
+			return [("BUILDKIT_PROGRESS", "plain")] if building else []
+		return [simple[prog]] if prog in simple else []
+
+	# What the hints replaced, to put back once the command is done.
+	hinted = []
+
+	def unhint():
+		while hinted:
+			name, was_set, value = hinted.pop()
+			if was_set:
+				env[name] = value
+			elif env.is_manually_set(name):
+				del env[name]
+
+	# The end of the prompt. prompt_toolkit draws only what changed, and
+	# never a line's trailing blanks, so a mark in the prompt itself would
+	# come when the first character is typed, if ever: it is written once the
+	# prompt has been drawn for the first time instead, where the input
+	# starts. readline prints the prompt whole, with the mark at its end
+	# between \001 and \002 (zero width), in $PROMPT while the prompt is up.
+	prompt_end = "\x1b]133;B\x07"
+	drawn = []
+	hooked = []
+	shown = []
+
+	def prompt_app():
+		return getattr(getattr(XSH.shell, "prompter", None), "app", None)
+
+	def rendered(app):
+		if drawn:
+			drawn.clear()
+			app.output.write_raw(prompt_end)
+			app.output.flush()
+
+	@events.on_pre_prompt_format
+	def _ksi_mark_prompt(**_):
+		# Still up (Ctrl+C at the prompt skips on_post_prompt).
+		if shown or not marks or prompt_app() is not None:
+			return
+		prompt = env.get("PROMPT", "")
+		shown.append((env.is_manually_set("PROMPT"), prompt))
+		if callable(prompt):
+			env["PROMPT"] = lambda: str(prompt()) + "\001" + prompt_end + "\002"
+		else:
+			env["PROMPT"] = str(prompt) + "\001" + prompt_end + "\002"
+
+	@events.on_post_prompt
+	def _ksi_unmark_prompt(**_):
+		drawn.clear()
+		while shown:
+			was_set, prompt = shown.pop()
+			if was_set:
+				env["PROMPT"] = prompt
+			elif env.is_manually_set("PROMPT"):
+				del env["PROMPT"]
+
+	@events.on_pre_prompt
+	def _ksi_prompt(**_):
+		if cwd:
+			report_cwd()
+		if cursor:
+			emit("\x1b[5 q")
+		if not marks:
+			return
+		# The prompt starts where the cursor is: both shells draw it there.
+		emit("\x1b]133;A\x07")
+		app = prompt_app()
+		if app is not None:
+			if app not in hooked:
+				app.after_render += rendered
+				hooked.append(app)
+			drawn[:] = [True]
+
+	@events.on_precommand
+	def _ksi_precommand(cmd="", **_):
+		_ksi_unmark_prompt()
+		line = str(cmd).rstrip("\n")
+		if marks:
+			emit(command_mark(line))
+		for name, value in hints(line):
+			hinted.append((name, env.is_manually_set(name), env.get(name)))
+			env[name] = value
+		if cursor:
+			emit("\x1b[2 q")
+
+	@events.on_postcommand
+	def _ksi_postcommand(rtn=0, **_):
+		unhint()
+		if marks:
+			emit("\x1b]133;D;%d\x07" % (rtn if isinstance(rtn, int) else 0))
+
+	# `cd dir && program` reports `dir` before the program starts rather than
+	# once it is done.
+	@events.on_chdir
+	def _ksi_chdir(**_):
+		if cwd:
+			report_cwd()
+
+	ssh_script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(rc_file))), "ssh", "ssh.sh")
+	if "no-ssh" not in flags and os.sep == "/" and "ssh" not in XSH.aliases:
+		XSH.aliases["ssh"] = ["sh", ssh_script]
+
+
+_ksi_setup(__file__, globals())
+del _ksi_setup

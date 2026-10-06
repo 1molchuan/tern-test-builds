@@ -1,4 +1,4 @@
-//! Shell integration: what makes zsh, bash, fish and PowerShell tell the
+//! Shell integration: what makes zsh, bash, fish, PowerShell and xonsh tell the
 //! terminal where their prompts and commands begin and end, which directory
 //! they are in, and what the window title should be, and what makes their
 //! `ssh` carry the terminal's terminfo entry to the host (`shell/ssh/ssh.sh`).
@@ -6,7 +6,9 @@
 //! The scripts live in `crates/term/shell` and are embedded here. [`install`]
 //! writes them out, and [`inject`] rewrites one shell's spawn so that it reads
 //! them: zsh through `ZDOTDIR`, bash through `ENV` plus `--posix`, fish through
-//! `XDG_DATA_DIRS`, PowerShell through `-NoExit -Command` after its profiles.
+//! `XDG_DATA_DIRS`, PowerShell through `-NoExit -Command` after its profiles,
+//! xonsh through `--rc` (the integration reads the user's own run control
+//! files first).
 //! Every script puts the user's own startup files back in charge and clears the
 //! variables it was started with, so integration applies to the shell the
 //! terminal started and to no other.
@@ -33,6 +35,8 @@ const BASH: &str = include_str!("../shell/bash/kitty.bash");
 const FISH: &str = include_str!("../shell/fish/vendor_conf.d/kitty-shell-integration.fish");
 /// The PowerShell integration, run by [`POWERSHELL_COMMAND`].
 const POWERSHELL: &str = include_str!("../shell/powershell/kitty-integration.ps1");
+/// The xonsh integration, xonsh's run control file (`--rc`).
+const XONSH: &str = include_str!("../shell/xonsh/tern-integration.xsh");
 
 /// The variable naming the PowerShell integration's file for
 /// [`POWERSHELL_COMMAND`].
@@ -50,6 +54,25 @@ const POWERSHELL_COMMAND: &str =
 /// `-NoProfile` and their short forms). Anything else may name a command or a
 /// script, or clash with the `-NoExit -Command` added after them.
 const POWERSHELL_OPTIONS: &[&str] = &["-nologo", "-nol", "-login", "-l", "-noprofile", "-nop"];
+
+/// The xonsh options a spawn may carry and still be integrated: the ones that
+/// leave an interactive session behind, besides `-i` and `-l` together (`-il`),
+/// and [`XONSH_VALUED`]. Anything else may run a command or a script, or keep
+/// the integration from being read (`--rc`, `--no-rc`) or from knowing it was
+/// asked for (`--no-env`, `--load-origin-env`).
+const XONSH_OPTIONS: &[&str] = &[
+	"-i",
+	"--interactive",
+	"-l",
+	"--login",
+	"--no-script-cache",
+	"--cache-everything",
+	"--timings",
+];
+
+/// The xonsh options that take a value, as the next argument or after `=`
+/// (`--shell-type=readline`; `-D` also as `-DNAME=VALUE`).
+const XONSH_VALUED: &[&str] = &["-D", "-st", "--shell-type"];
 
 /// The environment variable holding the integration flags.
 const FLAGS: &str = "KITTY_SHELL_INTEGRATION";
@@ -79,6 +102,7 @@ const SCRIPTS: &[(&str, &str)] = &[
 	("powershell/kitty-integration.ps1", POWERSHELL),
 	// Run by the integration when the pane asks for a native prompt preset.
 	("powershell/native-prompt.ps1", include_str!("../shell/powershell/native-prompt.ps1")),
+	("xonsh/tern-integration.xsh", XONSH),
 	// Run by every shell's `ssh` function; it keeps what each host got next to
 	// itself, in `ssh/hosts`.
 	("ssh/ssh.sh", include_str!("../shell/ssh/ssh.sh")),
@@ -96,6 +120,8 @@ enum Shell {
 	/// `pwsh` (PowerShell 7) or `powershell` (Windows PowerShell 5.1), through
 	/// `-NoExit -Command`.
 	Pwsh,
+	/// `xonsh`, through `--rc`.
+	Xonsh,
 }
 
 /// The environment of a spawn, as the caller passes it in.
@@ -140,15 +166,17 @@ pub(crate) fn installed(dir: &Path) -> bool {
 /// shells, when `KITTY_SHELL_INTEGRATION` is empty or contains `disabled`, or
 /// when the shell would not source the integration (a shell reading a script or
 /// a command string, a PowerShell with options other than
-/// [`POWERSHELL_OPTIONS`], or a zsh whose startup files do not exist, which
+/// [`POWERSHELL_OPTIONS`], a xonsh with options other than [`XONSH_OPTIONS`]
+/// and [`XONSH_VALUED`], or a zsh whose startup files do not exist, which
 /// would lose `zsh-newuser-install`).
 ///
 /// The flags in `KITTY_SHELL_INTEGRATION` are the caller's to choose: when the
 /// variable is absent it is set to `enabled`. `invalid` means the caller meant
 /// the default. The scripts honor `no-prompt-mark`, `no-cwd`, `no-title`,
 /// `no-cursor`, `no-ssh` and `native-prompt=<style>` ([`crate::PromptStyle`]):
-/// a preset (with `TERN_PROMPT_COLUMNS`) makes every shell's prompt native;
-/// `imported` does so only in a zsh running powerlevel10k.
+/// a preset (with `TERN_PROMPT_COLUMNS`) makes every shell's prompt native
+/// but xonsh's; `imported` does so only in a zsh running powerlevel10k. xonsh
+/// keeps its own title.
 pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	let Some(shell) = shell_name(program) else {
 		return false;
@@ -161,6 +189,7 @@ pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: 
 		Shell::Bash => inject_bash(args, env, dir, program.starts_with('-')),
 		Shell::Fish => inject_fish(env, dir),
 		Shell::Pwsh => inject_powershell(args, env, dir),
+		Shell::Xonsh => inject_xonsh(args, dir),
 	};
 	if applied {
 		set_env(env, FLAGS, &flags);
@@ -182,6 +211,7 @@ fn shell_name(program: &str) -> Option<Shell> {
 		"bash" => Some(Shell::Bash),
 		"fish" => Some(Shell::Fish),
 		"pwsh" | "powershell" => Some(Shell::Pwsh),
+		"xonsh" => Some(Shell::Xonsh),
 		_ => None,
 	}
 }
@@ -409,6 +439,30 @@ fn inject_powershell(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool 
 	true
 }
 
+/// Has xonsh read the integration as its run control file, by adding
+/// `--rc <script>` after the options it was given: xonsh then reads no other,
+/// and the integration reads the user's own (`$XONSHRC`, `$XONSHRC_DIR`).
+/// Only a spawn whose options are all [`XONSH_OPTIONS`] and [`XONSH_VALUED`]
+/// is touched: any other may run a command or a script instead of a prompt.
+fn inject_xonsh(args: &mut Vec<String>, dir: &Path) -> bool {
+	let mut given = args.iter().map(String::as_str);
+	while let Some(arg) = given.next() {
+		let flags = arg.strip_prefix('-').filter(|rest| !rest.starts_with('-'));
+		let known = XONSH_OPTIONS.contains(&arg)
+			|| flags
+				.is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b == b'i' || b == b'l'))
+			|| (arg.starts_with("-D") && arg.len() > 2)
+			|| arg.starts_with("--shell-type=")
+			|| (XONSH_VALUED.contains(&arg) && given.next().is_some());
+		if !known {
+			return false;
+		}
+	}
+	let script = dir.join("xonsh").join("tern-integration.xsh");
+	args.extend(["--rc".to_owned(), script.to_string_lossy().into_owned()]);
+	true
+}
+
 /// The value of `key` in `env`.
 fn env_value<'a>(env: &'a Env, key: &str) -> Option<&'a str> {
 	env.iter()
@@ -552,19 +606,20 @@ mod tests {
 		(child, reader, writer)
 	}
 
-	/// Runs PowerShell like [`run_shell`], but as a terminal would have to:
-	/// `PSReadLine` asks where the cursor is and drops what was typed before its
-	/// first prompt, so each line is typed once a prompt has ended and every
-	/// cursor query is answered.
-	fn run_powershell(
-		pwsh: &str,
+	/// Runs `shell` with `initial` like [`run_shell`], but as a terminal would
+	/// have to: `PSReadLine` and prompt_toolkit (xonsh) ask where the cursor is
+	/// and drop what was typed before their first prompt, so each line is typed
+	/// once a prompt has ended and every cursor query is answered.
+	fn run_prompted(
+		shell: &str,
+		initial: &[&str],
 		home: &Path,
 		cwd: &Path,
 		integration: &Path,
 		lines: &[&str],
 	) -> String {
 		let (mut child, mut reader, mut writer) =
-			spawn_integrated(pwsh, &["-NoLogo"], home, cwd, integration, "enabled");
+			spawn_integrated(shell, initial, home, cwd, integration, "enabled");
 		let (send, receive) = kanal::unbounded::<Vec<u8>>();
 		thread::spawn(move || {
 			let mut buf = [0u8; 4096];
@@ -588,7 +643,7 @@ mod tests {
 				}
 				let _ = child.kill();
 				let text = String::from_utf8_lossy(&out);
-				panic!("{pwsh} did not exit:\n{text:?}");
+				panic!("{shell} did not exit:\n{text:?}");
 			};
 			out.extend_from_slice(&chunk);
 			let text = String::from_utf8_lossy(&out);
@@ -668,13 +723,29 @@ mod tests {
 		assert!(inject("fish", &mut args, &mut env, &dir));
 		let mut env = base_env(&home);
 		assert!(inject("/usr/local/bin/ZSH.EXE", &mut args, &mut env, &dir));
-		for program in ["/usr/local/bin/pwsh", "pwsh.exe", "PowerShell.EXE", "-pwsh"] {
+		for program in [
+			"/usr/local/bin/pwsh",
+			"pwsh.exe",
+			"PowerShell.EXE",
+			"-pwsh",
+			"/usr/local/bin/xonsh",
+			"XONSH.EXE",
+		] {
 			let mut env = base_env(&home);
 			let mut args = Vec::new();
 			assert!(inject(program, &mut args, &mut env, &dir), "{program}");
 		}
-		for program in ["/bin/sh", "dash", "python3", "", "zshenv", "pwsh-preview", "powershell_ise"]
-		{
+		for program in [
+			"/bin/sh",
+			"dash",
+			"python3",
+			"",
+			"zshenv",
+			"pwsh-preview",
+			"powershell_ise",
+			"wsl.exe",
+			"xonsh-cat",
+		] {
 			let mut env = base_env(&home);
 			assert!(!inject(program, &mut args, &mut env, &dir), "{program}");
 		}
@@ -879,6 +950,52 @@ mod tests {
 			let mut env = env0.clone();
 			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
 			assert!(!inject("pwsh", &mut args, &mut env, &dir), "{given:?}");
+			assert_eq!(args, given, "{given:?}");
+			assert_eq!(env, env0, "{given:?}");
+		}
+	}
+
+	#[test]
+	fn inject_xonsh_reads_the_integration_as_its_rc_file() {
+		let dir = scratch("xonsh");
+		let script = dir.join("xonsh").join("tern-integration.xsh");
+		let script = script.to_str().expect("utf-8");
+		for given in [
+			&[][..],
+			&["-l"],
+			&["-i", "--login"],
+			&["-il"],
+			&["-D", "X=1", "-DY=2", "--shell-type", "readline", "--no-script-cache"],
+			&["--shell-type=prompt_toolkit", "-st", "rl", "--interactive", "--timings"],
+		] {
+			let mut env = base_env(Path::new("/tmp"));
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(inject("/usr/bin/xonsh", &mut args, &mut env, &dir), "{given:?}");
+			let mut expected: Vec<&str> = given.to_vec();
+			expected.extend(["--rc", script]);
+			assert_eq!(args, expected, "the user's options come first, the run control file last");
+			assert_eq!(env_value(&env, FLAGS), Some(DEFAULT_FLAGS));
+		}
+		// A command, a script, other run control files, an option with its
+		// value missing or one this does not know runs as given.
+		for given in [
+			&["-c", "ls"][..],
+			&["script.xsh"],
+			&["-l", "script.xsh", "arg"],
+			&["-"],
+			&["--rc", "my.xsh"],
+			&["--no-rc"],
+			&["--no-env"],
+			&["--load-origin-env"],
+			&["-D"],
+			&["-l", "--shell-type"],
+			&["-ic", "ls"],
+			&["format", "x.xsh"],
+		] {
+			let env0 = base_env(Path::new("/tmp"));
+			let mut env = env0.clone();
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(!inject("xonsh", &mut args, &mut env, &dir), "{given:?}");
 			assert_eq!(args, given, "{given:?}");
 			assert_eq!(env, env0, "{given:?}");
 		}
@@ -1093,6 +1210,42 @@ mod tests {
 	}
 
 	#[test]
+	fn zsh_marks_its_prompts_whatever_options_the_zshrc_sets() {
+		// A theme's hook after the integration's has the marks put back once
+		// every hook has run (`sched`), in code zsh parses then, with the
+		// user's options and aliases: an anonymous function there broke on
+		// `ignore_braces` and `alias '{'=…`, and with `ksh_arrays` the marks
+		// came out as the first one followed by `[1]` and `[2]`.
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let integration = scratch("zsh-options");
+		install(&integration).expect("install");
+		let home = scratch("zsh-options-home");
+		fs::create_dir_all(&home).expect("create home");
+		let rc = concat!(
+			"theme_precmd() { PS1='THEME> ' }\n",
+			"precmd_functions+=(theme_precmd)\n",
+			"setopt ksh_arrays sh_word_split no_unset glob_subst rc_expand_param ignore_braces\n",
+			"alias -g G=' | rg -i '\n",
+			"alias '{'='echo HOSTILE-brace'\n",
+		);
+		fs::write(home.join(".zshrc"), rc).expect("write .zshrc");
+		let output =
+			run_shell("/bin/zsh", &[], &home, &home, &integration, "false\nexit\n", "enabled");
+		for broken in ["HOSTILE", "parse error", "not set", "bad math", "[1]"] {
+			assert!(!output.contains(broken), "zsh printed {broken:?}:\n{output:?}");
+		}
+		assert!(
+			output.contains("\x1b]133;A\x07THEME> \x1b]133;B\x07"),
+			"the theme's prompt is not marked:\n{output:?}"
+		);
+		assert!(output.contains("\x1b]133;D;1\x07"), "zsh reported no failure:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
 	fn bash_reads_its_integration_whatever_aliases_the_bashrc_defines() {
 		// The integration reads `~/.bashrc` itself, and then the rest of its
 		// own code: with the user's aliases on, `alias if=…` breaks it, and
@@ -1221,6 +1374,41 @@ mod tests {
 	}
 
 	#[test]
+	fn xonsh_reports_its_prompts_and_commands() {
+		let Some(xonsh) = which("xonsh") else {
+			return;
+		};
+		let integration = scratch("xonsh-run");
+		install(&integration).expect("install");
+		let home = scratch("xonsh-run-home");
+		fs::create_dir_all(&home).expect("create home");
+		let rc = "print('MARKER_FROM_RC')\naliases['gst'] = 'echo GST_RAN'\n$PROMPT = 'OK> '\n";
+		fs::write(home.join(".xonshrc"), rc).expect("write .xonshrc");
+		let cwd = scratch("xonsh-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let lines = ["echo hi; false", "gst", "exit"];
+		let output = run_prompted(&xonsh, &["-l"], &home, &cwd, &integration, &lines);
+		let reported_cwd = osc7(&cwd);
+		for (mark, what) in [
+			("MARKER_FROM_RC", "read the user's .xonshrc"),
+			("\x1b]133;A\x07", "reported the start of the prompt"),
+			("OK>", "drew the user's prompt"),
+			("\x1b]133;B\x07", "reported the end of the prompt"),
+			("\x1b]133;C;cmdline_url=echo%20hi%3B%20false\x07", "reported the command line"),
+			("\x1b]133;D;1\x07", "reported a command that failed"),
+			("\x1b]133;C;cmdline='gst';cmdline_expanded='echo GST_RAN'\x07", "expanded an alias"),
+			("GST_RAN", "ran the user's alias"),
+			("\x1b[5 q", "used the bar cursor"),
+			(reported_cwd.as_str(), "reported its directory"),
+		] {
+			assert!(output.contains(mark), "xonsh never {what}:\n{output:?}");
+		}
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
 	fn powershell_reports_its_prompts_and_commands() {
 		let Some(pwsh) = which("pwsh") else {
 			return;
@@ -1240,8 +1428,8 @@ mod tests {
 		.expect("write");
 		let cwd = scratch("pwsh-run-cwd with space");
 		fs::create_dir_all(&cwd).expect("create cwd");
-		let output =
-			run_powershell(&pwsh, &home, &cwd, &integration, &["echo hi; false", "", "exit"]);
+		let lines = ["echo hi; false", "", "exit"];
+		let output = run_prompted(&pwsh, &["-NoLogo"], &home, &cwd, &integration, &lines);
 		assert_marks(
 			"pwsh",
 			&output,
@@ -1287,7 +1475,13 @@ mod tests {
 		}
 		if let Some(pwsh) = which("pwsh") {
 			let lines = ["cd 'sub dir'; Write-Output ('CD_' + 'DONE')", "exit"];
-			runs.push(("pwsh", run_powershell(&pwsh, &home, &cwd, &integration, &lines)));
+			let output = run_prompted(&pwsh, &["-NoLogo"], &home, &cwd, &integration, &lines);
+			runs.push(("pwsh", output));
+		}
+		if let Some(xonsh) = which("xonsh") {
+			let lines = ["cd 'sub dir' && printf 'CD_%s\\n' DONE", "exit"];
+			let output = run_prompted(&xonsh, &["-l"], &home, &cwd, &integration, &lines);
+			runs.push(("xonsh", output));
 		}
 		let expected = osc7(&sub);
 		for (shell, output) in runs {
