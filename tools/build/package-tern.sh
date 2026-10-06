@@ -227,13 +227,15 @@ macos-*)
 	# SDKROOT. RUSTFLAGS replaces .cargo/config.toml's macOS linker flags.
 	# rustc writes the line tables to tern.dSYM with dsymutil (LLVM's),
 	# then strips the executable. Suppress dyld exports at link time too:
-	# stripping the symbol table leaves the export trie intact.
+	# stripping the symbol table leaves the export trie intact. Only for
+	# Tern's executables (TERN_NO_EXPORTS, crates/tern/build.rs): in
+	# RUSTFLAGS it reached every link, and ld64.lld refuses it beside the
+	# export list rustc gives a dependency's cdylib (iroh-relay builds one).
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
-	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)"
-		"-Wl,-no_exported_symbols")
+	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)")
 	cross=(env SDKROOT="$stage/MacOSX$sdk_version.sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}"
-		CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)
+		TERN_NO_EXPORTS=1 CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)
 	build=(cargo build)
 	;;
 windows-*)

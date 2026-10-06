@@ -11,6 +11,13 @@
 //! (cargo-xwin sets it up; `RC` or `RC_<target>` pick another). Without a
 //! resource compiler the executable builds without the icon and Cargo
 //! prints a warning.
+//!
+//! On Apple targets with `TERN_NO_EXPORTS` set (release packaging,
+//! `tools/build/package-tern.sh`) Tern's executables link with
+//! `-no_exported_symbols`: no dyld export trie, which stripping the symbol
+//! table leaves in place. It goes to this package's binaries alone; as a
+//! global link argument it reached dependencies' cdylibs too, where ld64.lld
+//! refuses it beside rustc's export list.
 
 use std::{env, fs, path::PathBuf};
 
@@ -23,6 +30,19 @@ const PROTOS: [&str; 3] = ["proto/daemon.proto", "proto/files.proto", "proto/rem
 fn main() {
 	protocol();
 	icon();
+	exports();
+}
+
+/// Links Tern's executables without dyld exports when packaging for Apple
+/// targets asks (`TERN_NO_EXPORTS`); nothing otherwise.
+fn exports() {
+	println!("cargo::rerun-if-env-changed=TERN_NO_EXPORTS");
+	if env::var("CARGO_CFG_TARGET_VENDOR").as_deref() != Ok("apple") {
+		return;
+	}
+	if env::var_os("TERN_NO_EXPORTS").is_some_and(|value| !value.is_empty() && value != "0") {
+		println!("cargo::rustc-link-arg-bins=-Wl,-no_exported_symbols");
+	}
 }
 
 /// Writes `tern.daemon.rs`, `tern.files.rs` and `tern.remote.rs` to
