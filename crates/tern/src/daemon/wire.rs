@@ -48,13 +48,17 @@ use crate::{
 /// [`Request::BlockEvent`], the open relay and their replies). 15:
 /// [`Request::Put`], [`Reply::Put`]. 16: [`Request::Hello`]'s `fresh`,
 /// [`Reply::Welcome`]'s `window`, [`Request::CloseWindow`]. 17: git
-/// sessions ([`Request::Git`], [`Reply::Git`]).
+/// sessions ([`Request::Git`], [`Reply::Git`]). 18: a window holds a
+/// pane's [`Reply::History`] until that pane's [`Reply::Snapshot`] came,
+/// so the network service may send it on a stream of its own
+/// ([`HISTORY_LANE`]).
 ///
-/// Bumped when a message, a field or a value is added, never a gate: peers
-/// of different levels serve each other, skipping what they do not know
-/// (the compatibility notes in `proto/daemon.proto`), and a window compares
-/// the daemon's to tell the user it is behind.
-pub const VERSION: u32 = 17;
+/// Bumped when a message, a field or a value is added, or a peer starts
+/// relying on new behavior, never a gate: peers of different levels serve
+/// each other, skipping what they do not know (the compatibility notes in
+/// `proto/daemon.proto`), and a window compares the daemon's to tell the
+/// user it is behind.
+pub const VERSION: u32 = 18;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -67,6 +71,14 @@ pub const PUT: u32 = 15;
 
 /// The first level whose daemons run git sessions ([`Request::Git`]).
 pub const GIT_LEVEL: u32 = 17;
+
+/// The first level whose windows hold a pane's scrollback until its
+/// screen came.
+///
+/// The network service gives their [`Reply::History`] a stream of its own
+/// ([`Route::History`]); an older window applies scrollback as it comes,
+/// so its stays on the pane's stream, behind the screen.
+pub const HISTORY_LANE: u32 = 18;
 
 /// How many bytes one [`Request::Put`] carries at most.
 pub const PUT_CHUNK: usize = 1 << 20;
@@ -1318,8 +1330,13 @@ const fn theme_size(theme: &Theme) -> usize {
 /// others on a network link ([`Reply::route`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
-	/// A pane's snapshot, history, output, exit, failure and keep-open.
+	/// A pane's snapshot, output, exit, failure and keep-open.
 	Pane(u64),
+	/// A pane's scrollback ([`Reply::History`]): bulk that may run to
+	/// megabytes, so it goes behind the pane's live output rather than in
+	/// front of it — for windows of [`HISTORY_LANE`] on; an older window's
+	/// goes as [`Self::Pane`].
+	History(u64),
 	/// Everything a screen sharing session reports ([`Reply::Screen`]).
 	Screen(u64),
 }
@@ -2301,14 +2318,14 @@ impl Reply {
 	/// The stream the reply travels on over a network link; `None` for
 	/// control traffic.
 	///
-	/// The network service routes each pane's replies (snapshot, history,
-	/// output, exit, failure, keep-open) and each screen session's to a
-	/// stream of their own, so a flood of output or frames never delays the
-	/// rest.
+	/// The network service routes each pane's replies (snapshot, output,
+	/// exit, failure, keep-open), each pane's scrollback and each screen
+	/// session's to a stream of their own, so a flood of output, frames or
+	/// scrollback never delays the rest.
 	pub const fn route(&self) -> Option<Route> {
 		match self {
+			Self::History { pane, .. } => Some(Route::History(*pane)),
 			Self::Snapshot { pane, .. }
-			| Self::History { pane, .. }
 			| Self::Output { pane, .. }
 			| Self::Exited { pane, .. }
 			| Self::Failed { pane, .. }
@@ -2833,17 +2850,17 @@ mod tests {
 			Reply::Open { id: 6, reply: String::from("{\"unrouted\":true}") },
 		];
 		for message in replies {
-			let pane = match &message {
+			let route = match &message {
+				Reply::History { pane, .. } => Some(Route::History(*pane)),
 				Reply::Snapshot { pane, .. }
-				| Reply::History { pane, .. }
 				| Reply::Output { pane, .. }
 				| Reply::Exited { pane, .. }
 				| Reply::Failed { pane, .. }
 				| Reply::KeepOpen { pane, .. }
-				| Reply::LensView { pane, .. } => Some(*pane),
+				| Reply::LensView { pane, .. } => Some(Route::Pane(*pane)),
 				_ => None,
 			};
-			assert_eq!(message.route(), pane.map(Route::Pane), "routing {message:?}");
+			assert_eq!(message.route(), route, "routing {message:?}");
 			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 		}
 	}

@@ -55,20 +55,47 @@
 //! client opens one bidirectional **control stream**: the authentication
 //! handshake ([`proto`]), then the daemon's
 //! [`wire`](super::wire) frames both ways — requests up, and replies that
-//! concern no single pane (welcome, structure, listings) down. The server
-//! opens one unidirectional **pane stream** per pane (a `u64` pane id, then
-//! that pane's snapshot, history, output and exit frames in order), so a
-//! pane flooding output never delays another pane's keystroke echo, and one
-//! **screen stream** per screen sharing session (its `u64` session id, then
-//! everything the session reports), finished when the client closes the
-//! session, so frames never delay output or control replies. A client
-//! that loses the network keeps its window, reconnects with backoff
-//! (resuming TLS; the handshake's first flight carries its hello as 0-RTT
-//! when it can), re-authenticates, and resyncs from fresh snapshots
-//! ([`Update::Resync`](super::client::Update::Resync)); requests made
-//! meanwhile are queued. A service stopping (`SIGTERM`: a restart, an
-//! upgrade) closes every connection saying `restarting`, so windows start
-//! reconnecting at once rather than after their idle timeout.
+//! concern no single pane (welcome, structure, listings) down. The client
+//! writes the daemon's hello right behind its proof rather than after the
+//! host accepts it (the host challenges once and reads nothing more before
+//! it accepts; a refusal leaves the hello unread), so the welcome comes a
+//! round trip sooner. The server opens one unidirectional **pane stream**
+//! per pane (a `u64` pane id, then that pane's snapshot, output and exit
+//! frames in order), so a pane flooding output never delays another pane's
+//! keystroke echo; one **history stream** per pane (the pane id, then its
+//! scrollback) at a lower priority than every other stream, so megabytes of
+//! scrollback never delay a screen, output or echo (the client applies a
+//! pane's scrollback once that pane's snapshot is in, whatever order they
+//! came in; a client older than
+//! [`wire::HISTORY_LANE`](super::wire::HISTORY_LANE), whose hello says it does
+//! not, gets scrollback on the pane stream); and one **screen stream** per
+//! screen sharing session (its `u64` session id, then everything the session
+//! reports), finished when the client closes the session, so frames never delay
+//! output or control replies. The server starts each connection with a 64 KiB
+//! congestion window ([`tls::INITIAL_WINDOW`]), so a welcome with several
+//! panes' screens goes out in the first round trip rather than at slow start's
+//! pace.
+//!
+//! Both sides send a keep-alive after a second without a packet, so a
+//! live connection is heard every second. A connection unheard for 3 s (or
+//! four round trips, if longer) shows as
+//! [`LinkState::Stalled`](super::client::LinkState::Stalled): typing and
+//! other requests still go into it and arrive when the path is back, and a
+//! direct one moves to a fresh UDP socket so QUIC migrates it to whatever
+//! network is up now; the first packet heard makes it
+//! [`Connected`](super::client::LinkState::Connected) again, with nothing
+//! to resync. A connection unheard for the idle timeout is lost: the client
+//! keeps its window and reconnects — the first attempt at once, then after
+//! 250 ms doubling to 2 s, each attempt given at most 4 s so a dead network
+//! gets fresh attempts often, a direct link's attempts guessing the round
+//! trip it last measured ([`tls::INITIAL_RTT`]) so a lost handshake packet
+//! is sent again after a few round trips rather than a second (resuming
+//! TLS; the handshake's first flight carries its hello as 0-RTT when it
+//! can), re-authenticates, and resyncs from fresh snapshots
+//! ([`Update::Resync`](super::client::Update::Resync));
+//! requests made meanwhile are queued. A service stopping (`SIGTERM`: a
+//! restart, an upgrade) closes every connection saying `restarting`, so
+//! windows start reconnecting at once rather than after their idle timeout.
 //!
 //! # Authentication
 //!

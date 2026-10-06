@@ -5,6 +5,7 @@
 //! snapshots.
 
 use std::{
+	collections::HashSet,
 	fmt, io,
 	net::SocketAddr,
 	path::PathBuf,
@@ -433,8 +434,9 @@ pub(super) fn probe(spec: &HostSpec, options: &Options) -> Result<Identity, Conn
 	runtime.block_on(async {
 		let dialer = link.dialer().await?;
 		let mut route = None;
-		let outcome = tokio::time::timeout(options.timeout, link.login(&dialer, &mut route)).await;
-		let login = link.settle(outcome, route.as_ref())?;
+		let login = link.login(&dialer, &mut route, None);
+		let outcome = tokio::time::timeout(options.timeout, login).await;
+		let login = settle(outcome, route.as_ref(), options.timeout)?;
 		login.conn.close(0, b"bye");
 		if let Dialer::Direct { endpoint, .. } = &dialer {
 			let _ = tokio::time::timeout(options.timeout, endpoint.wait_idle()).await;
@@ -534,11 +536,86 @@ impl Transport for Remote {
 /// A live, authenticated connection.
 struct Session {
 	/// The QUIC connection.
-	conn:    Conn,
-	/// The control stream's sending half.
-	control: SendStream,
+	conn:      Conn,
+	/// Frames for the control stream's writer ([`write_control`]).
+	frames:    mpsc::UnboundedSender<Vec<u8>>,
+	/// How each frame handed to the writer went, in order.
+	written:   mpsc::UnboundedReceiver<io::Result<()>>,
 	/// Replies from the control and pane streams, in stream order.
-	replies: mpsc::UnboundedReceiver<Reply>,
+	replies:   mpsc::UnboundedReceiver<Reply>,
+	/// This connection's scrollback, kept behind each pane's screen.
+	histories: Histories,
+}
+
+/// Puts a connection's scrollback behind its pane's screen. A pane's
+/// [`Reply::History`] rides a stream of its own ([`wire::Route::History`])
+/// and may come before the pane's [`Reply::Snapshot`], whose fresh
+/// terminal would replace the one the scrollback went to; so it is held
+/// until that snapshot was applied (whatever other panes' snapshots came
+/// meanwhile). What it holds goes with the connection.
+#[derive(Default)]
+struct Histories {
+	/// The panes whose snapshot this connection applied.
+	shown: HashSet<u64>,
+	/// Scrollback waiting for its pane's snapshot, in the order it came.
+	held:  Vec<Reply>,
+}
+
+impl Histories {
+	/// Hands `reply` to `apply`, unless it is scrollback of a pane whose
+	/// snapshot has not come; a snapshot is followed by the scrollback held
+	/// for its pane.
+	fn pass(&mut self, reply: Reply, mut apply: impl FnMut(Reply)) {
+		let history_of = |reply: &Reply| match reply {
+			Reply::History { pane, .. } => Some(*pane),
+			_ => None,
+		};
+		if let Some(pane) = history_of(&reply)
+			&& !self.shown.contains(&pane)
+		{
+			self.held.push(reply);
+			return;
+		}
+		let Reply::Snapshot { pane, .. } = reply else {
+			apply(reply);
+			return;
+		};
+		apply(reply);
+		self.shown.insert(pane);
+		if self.held.iter().any(|r| history_of(r) == Some(pane)) {
+			let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+				.into_iter()
+				.partition(|r| history_of(r) == Some(pane));
+			self.held = later;
+			now.into_iter().for_each(apply);
+		}
+	}
+}
+
+/// Starts the control stream's writer: it writes each frame handed to it,
+/// in order, and answers each with the outcome. A write waiting on the
+/// peer (for flow-control credit a dead path never grants) then never
+/// holds up the pump's stall watch; the pump hands over one frame at a
+/// time, so what it has not handed over stays in its queue, which outlives
+/// the connection.
+fn write_control(
+	mut control: SendStream,
+) -> (mpsc::UnboundedSender<Vec<u8>>, mpsc::UnboundedReceiver<io::Result<()>>) {
+	let (frames, mut queue) = mpsc::unbounded_channel::<Vec<u8>>();
+	let (done, written) = mpsc::unbounded_channel();
+	tokio::spawn(tracing::Instrument::instrument(
+		async move {
+			while let Some(frame) = queue.recv().await {
+				let outcome = proto::write_frame(&mut control, &frame).await;
+				let failed = outcome.is_err();
+				if done.send(outcome).is_err() || failed {
+					return;
+				}
+			}
+		},
+		tracing::trace_span!("remote_control_writer"),
+	));
+	(frames, written)
 }
 
 /// The link: connects and reconnects.
@@ -578,19 +655,54 @@ enum Dialer {
 	},
 }
 
-/// Backoff before reconnect attempt `attempt` (from 1): 250 ms doubling to
-/// 8 s, less up to a fifth at random so windows do not stampede.
+/// How often [`Link::pump`] looks at what the connection heard.
+const TICK: Duration = Duration::from_millis(250);
+/// The least silence after which a connection counts as stalled: three
+/// keep-alive intervals ([`tls::KEEP_ALIVE`]) without a packet.
+const STALL: Duration = Duration::from_secs(3);
+/// The most a reconnect attempt may take: a network that is gone gets a
+/// fresh attempt (and socket) this often rather than once per
+/// [`Options::timeout`].
+const RECONNECT_DEADLINE: Duration = Duration::from_secs(4);
+
+/// Backoff before reconnect attempt `attempt` (from 1): none for the
+/// first, then 250 ms doubling to 2 s, less up to a fifth at random so
+/// windows do not stampede.
 fn backoff(attempt: u32) -> Duration {
+	if attempt <= 1 {
+		return Duration::ZERO;
+	}
 	let base = Duration::from_millis(250)
-		.saturating_mul(1 << attempt.saturating_sub(1).min(5))
-		.min(Duration::from_secs(8));
+		.saturating_mul(1 << (attempt - 2).min(3))
+		.min(Duration::from_secs(2));
 	let mut jitter = [0u8; 1];
 	let _ = getrandom::fill(&mut jitter);
 	base.saturating_sub(base / 5 * u32::from(jitter[0]) / 255)
 }
 
+/// How long a connection whose round trip takes `rtt` may go unheard
+/// before it counts as stalled: [`STALL`], or four round trips on a slow
+/// path.
+fn stall_after(rtt: Option<Duration>) -> Duration {
+	rtt.map_or(STALL, |rtt| STALL.max(rtt.saturating_mul(4)))
+}
+
+/// Moves `endpoint` to a fresh UDP socket of its address family: the old
+/// one may be bound to a network that is gone, and QUIC migrates its
+/// connection, if any, to the new one (iroh follows network changes by
+/// itself).
+fn rebind(endpoint: &noq::Endpoint) {
+	let local = endpoint
+		.local_addr()
+		.map_or_else(|_| SocketAddr::from(([0u8; 4], 0)), |a| SocketAddr::new(a.ip(), 0));
+	match std::net::UdpSocket::bind(local).and_then(|socket| endpoint.rebind(socket)) {
+		Ok(()) => tracing::debug!("remote client moved to a fresh socket"),
+		Err(error) => tracing::debug!(error = %error, "cannot move remote client to a fresh socket"),
+	}
+}
+
 /// A connection authenticated by [`Link::login`], its control stream
-/// ready for the daemon's hello.
+/// ready for the daemon's hello (or already carrying it).
 struct Login {
 	/// The QUIC connection.
 	conn:     Conn,
@@ -600,6 +712,9 @@ struct Login {
 	recv:     RecvStream,
 	/// The identity chain the host verified.
 	identity: Identity,
+	/// Whether nothing is left of the daemon's hello to write: it went out
+	/// right behind the proof, or [`Link::login`] was given none.
+	greeted:  bool,
 }
 
 impl Link {
@@ -644,7 +759,7 @@ impl Link {
 				return;
 			},
 		};
-		let mut session = match self.establish(&dialer, &shared).await {
+		let mut session = match self.establish(&dialer, &shared, self.options.timeout).await {
 			Ok((session, welcome)) => {
 				let _ = first.send(Ok(welcome));
 				tracing::info!("remote client connected");
@@ -656,7 +771,10 @@ impl Link {
 			},
 		};
 		loop {
-			let lost = match self.pump(&mut session, &shared, &mut requests).await {
+			let lost = match self
+				.pump(&dialer, &mut session, &shared, &mut requests)
+				.await
+			{
 				Pumped::Lost(why) => {
 					tracing::warn!("remote connection lost");
 					why
@@ -713,13 +831,30 @@ impl Link {
 
 	/// Applies replies and sends requests until the connection drops
 	/// ([`Pumped::Lost`]) or the client leaves ([`Pumped::Done`]).
+	///
+	/// A connection that hears nothing for [`stall_after`] its round trip
+	/// (keep-alives make sure a live one hears something every second) is
+	/// [`LinkState::Stalled`]: a direct one moves to a fresh socket, in
+	/// case the network under the old one went, and requests keep going
+	/// into the connection, which delivers them when the path is back. The
+	/// first packet heard after that makes it [`LinkState::Connected`]
+	/// again — the same connection, so nothing is resynced; a path that
+	/// stays dead ends at the idle timeout and the link reconnects.
 	async fn pump(
 		&self,
+		dialer: &Dialer,
 		session: &mut Session,
 		shared: &Weak<Shared>,
 		requests: &mut mpsc::UnboundedReceiver<Outgoing>,
 	) -> Pumped {
-		let mut tick = tokio::time::interval(Duration::from_secs(1));
+		let mut tick = tokio::time::interval(TICK);
+		tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+		// The datagrams received so far, and when that count last moved.
+		let mut heard = (session.conn.received(), tokio::time::Instant::now());
+		let mut stalled = false;
+		// A frame is with the writer: the next request waits in the queue.
+		let mut writing = false;
+		let gone = || String::from("the control stream closed");
 		loop {
 			tokio::select! {
 				reply = session.replies.recv() => {
@@ -730,29 +865,53 @@ impl Link {
 					let Some(state) = shared.upgrade() else {
 						return Pumped::Done;
 					};
-					state.apply(reply);
+					session.histories.pass(reply, |r| state.apply(r));
 					while let Ok(more) = session.replies.try_recv() {
-						state.apply(more);
+						session.histories.pass(more, |r| state.apply(r));
 					}
 					state.wake();
 				},
-				outgoing = requests.recv() => match outgoing {
+				outgoing = requests.recv(), if !writing => match outgoing {
 					Some(Outgoing::Close) | None => return Pumped::Done,
 					Some(outgoing) => {
-						if let Some(frame) = outgoing.current(shared)
-							&& let Err(error) = proto::write_frame(&mut session.control, &frame).await
-						{
-							return Pumped::Lost(error.to_string());
+						if let Some(frame) = outgoing.current(shared) {
+							if session.frames.send(frame).is_err() {
+								return Pumped::Lost(gone());
+							}
+							writing = true;
 						}
 					},
 				},
+				written = session.written.recv(), if writing => match written {
+					Some(Ok(())) => writing = false,
+					Some(Err(error)) => return Pumped::Lost(error.to_string()),
+					None => return Pumped::Lost(gone()),
+				},
 				_ = tick.tick() => {
-					if shared.strong_count() == 0 {
+					let Some(state) = shared.upgrade() else {
 						return Pumped::Done;
-					}
-					if let Some(rtt) = session.conn.rtt() {
+					};
+					let rtt = session.conn.rtt();
+					if let Some(rtt) = rtt {
 						let micros = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX).max(1);
 						self.rtt.store(micros, Ordering::Relaxed);
+					}
+					let received = session.conn.received();
+					if received != heard.0 {
+						heard = (received, tokio::time::Instant::now());
+						if std::mem::take(&mut stalled) {
+							tracing::info!("remote link answering again");
+							state.push(Update::Link(LinkState::Connected));
+							state.wake();
+						}
+					} else if !stalled && heard.1.elapsed() >= stall_after(rtt) {
+						stalled = true;
+						tracing::info!(silent_ms = heard.1.elapsed().as_millis(), "remote link stalled");
+						state.push(Update::Link(LinkState::Stalled));
+						state.wake();
+						if let Dialer::Direct { endpoint, .. } = dialer {
+							rebind(endpoint);
+						}
 					}
 				},
 			}
@@ -761,7 +920,10 @@ impl Link {
 
 	/// Tries again with backoff until it works, the host refuses for good
 	/// (`None` after [`LinkState::Failed`] and [`Update::Lost`]), or the
-	/// client is gone.
+	/// client is gone. A direct dialer's attempts start from the round trip
+	/// the lost connection measured ([`tls::client_transport`]), so a lost
+	/// handshake packet is sent again within a few round trips rather than
+	/// after a second.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_reconnect")]
 	async fn reconnect(
 		&self,
@@ -770,7 +932,19 @@ impl Link {
 		requests: &mpsc::UnboundedReceiver<Outgoing>,
 		mut error: String,
 	) -> Option<Session> {
-		self.rtt.store(0, Ordering::Relaxed);
+		let measured = match self.rtt.swap(0, Ordering::Relaxed) {
+			0 => None,
+			micros => Some(Duration::from_micros(micros)),
+		};
+		let tuned = match (dialer, measured) {
+			(Dialer::Direct { endpoint, config }, Some(rtt)) => {
+				let mut config = config.clone();
+				config.transport_config(tls::client_transport(self.options.timeout, Some(rtt)));
+				Some(Dialer::Direct { endpoint: endpoint.clone(), config })
+			},
+			_ => None,
+		};
+		let dialer = tuned.as_ref().unwrap_or(dialer);
 		for attempt in 1.. {
 			tracing::debug!(attempt, "reconnecting remote client");
 			{
@@ -782,17 +956,11 @@ impl Link {
 			if requests.is_closed() || shared.strong_count() == 0 {
 				return None;
 			}
-			// A fresh socket: the old one may be bound to a network that is
-			// gone (iroh follows network changes by itself).
 			if let Dialer::Direct { endpoint, .. } = dialer {
-				let local = endpoint
-					.local_addr()
-					.map_or_else(|_| SocketAddr::from(([0u8; 4], 0)), |a| SocketAddr::new(a.ip(), 0));
-				if let Ok(socket) = std::net::UdpSocket::bind(local) {
-					let _ = endpoint.rebind(socket);
-				}
+				rebind(endpoint);
 			}
-			match self.establish(dialer, shared).await {
+			let deadline = self.options.timeout.min(RECONNECT_DEADLINE);
+			match self.establish(dialer, shared, deadline).await {
 				Ok((session, welcome)) => {
 					let state = shared.upgrade()?;
 					if let Some(layout) = welcome.layout {
@@ -826,61 +994,53 @@ impl Link {
 		None
 	}
 
-	/// Connects and authenticates, says hello, and applies the welcome and
-	/// every pane's snapshot before returning.
+	/// Connects and authenticates (the daemon's hello right behind the
+	/// proof), and applies the welcome and every pane's snapshot before
+	/// returning, all within `deadline`.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_establish")]
 	async fn establish(
 		&self,
 		dialer: &Dialer,
 		shared: &Weak<Shared>,
+		deadline: Duration,
 	) -> Result<(Session, Welcome), ConnectError> {
 		let mut route = None;
 		let attempt = async {
-			let Login { conn, mut send, recv, .. } = self.login(dialer, &mut route).await?;
 			let hello = Request::Hello {
 				version:  wire::VERSION,
 				identity: None,
 				kind:     ClientKind::Window,
 				window:   self.options.window.clone(),
 				fresh:    false,
-			};
-			proto::write_frame(&mut send, &hello.encode())
-				.await
-				.map_err(ConnectError::unreachable)?;
+			}
+			.encode();
+			let Login { conn, mut send, recv, greeted, .. } = self
+				.login(dialer, &mut route, Some(hello.as_slice()))
+				.await?;
+			if !greeted {
+				proto::write_frame(&mut send, &hello)
+					.await
+					.map_err(ConnectError::unreachable)?;
+			}
 			let replies = receive(&conn, recv);
-			let mut session = Session { conn, control: send, replies };
+			let (frames, written) = write_control(send);
+			let histories = Histories::default();
+			let mut session = Session { conn, frames, written, replies, histories };
 			let welcome = welcome(&mut session, shared).await?;
 			Ok((session, welcome))
 		};
-		let outcome = tokio::time::timeout(self.options.timeout, attempt).await;
-		self.settle(outcome, route.as_ref())
-	}
-
-	/// An attempt's outcome as the user should see it: out of time after
-	/// [`Options::timeout`], and an unanswered one naming the way it went
-	/// (`route`, once known).
-	fn settle<T>(
-		&self,
-		outcome: Result<Result<T, ConnectError>, tokio::time::error::Elapsed>,
-		route: Option<&Route>,
-	) -> Result<T, ConnectError> {
-		outcome
-			.unwrap_or_else(|_| {
-				Err(ConnectError::Unreachable(Unreachable {
-					route:   None,
-					timeout: Some(self.options.timeout),
-					why:     String::from("timed out"),
-				}))
-			})
-			.map_err(|error| error.via(route))
+		let outcome = tokio::time::timeout(deadline, attempt).await;
+		settle(outcome, route.as_ref(), deadline)
 	}
 
 	/// Resolves the host, dials it (noting the way in `route`), checks its
-	/// key and authenticates.
+	/// key and authenticates, writing the daemon's `hello` frame right
+	/// behind the proof when there is one ([`authenticate`]).
 	async fn login(
 		&self,
 		dialer: &Dialer,
 		route: &mut Option<Route>,
+		mut hello: Option<&[u8]>,
 	) -> Result<Login, ConnectError> {
 		let addr = match dialer {
 			Dialer::Direct { .. } => Some(
@@ -925,8 +1085,8 @@ impl Link {
 			.await
 			.map_err(|e| self.host_error(e))?;
 		let asked = Asked { user: self.spec.user.as_deref(), tailscale, credentials: &credentials };
-		let identity = authenticate(&conn, &mut send, &mut recv, &asked).await?;
-		Ok(Login { conn, send, recv, identity })
+		let identity = authenticate(&conn, &mut send, &mut recv, &asked, &mut hello).await?;
+		Ok(Login { conn, send, recv, identity, greeted: hello.is_none() })
 	}
 
 	/// The keys to offer.
@@ -1038,6 +1198,25 @@ impl Link {
 	}
 }
 
+/// An attempt's outcome as the user should see it: out of time after
+/// `deadline`, and an unanswered one naming the way it went (`route`, once
+/// known).
+fn settle<T>(
+	outcome: Result<Result<T, ConnectError>, tokio::time::error::Elapsed>,
+	route: Option<&Route>,
+	deadline: Duration,
+) -> Result<T, ConnectError> {
+	outcome
+		.unwrap_or_else(|_| {
+			Err(ConnectError::Unreachable(Unreachable {
+				route:   None,
+				timeout: Some(deadline),
+				why:     String::from("timed out"),
+			}))
+		})
+		.map_err(|error| error.via(route))
+}
+
 /// What [`Link::pump`] ended with.
 enum Pumped {
 	/// The connection dropped, why.
@@ -1059,11 +1238,19 @@ struct Asked<'a> {
 /// Answers the server's challenge until it accepts, returning the identity
 /// chain it verified (it comes again, as the daemon records it, in the
 /// welcome). A refusal says what was asked and offered, and when it came.
+///
+/// `hello`, the daemon's hello frame, is taken and written right behind
+/// the proof, saving the round trip to [`ServerMsg::Accepted`]: the host
+/// challenges once, reads nothing more of the stream before it accepts,
+/// and on a refusal closes the connection with the frame unread (a host
+/// that accepts a Tailscale identity sends no challenge, and the frame
+/// stays for the caller to write).
 async fn authenticate(
 	conn: &Conn,
 	send: &mut SendStream,
 	recv: &mut RecvStream,
 	asked: &Asked<'_>,
+	hello: &mut Option<&[u8]>,
 ) -> Result<Identity, ConnectError> {
 	let broken = |e: io::Error| ConnectError::unreachable(e);
 	let credentials = asked.credentials;
@@ -1091,6 +1278,9 @@ async fn authenticate(
 				proto::write_msg(send, &ClientMsg::Proof { signature })
 					.await
 					.map_err(broken)?;
+				if let Some(frame) = hello.take() {
+					proto::write_frame(send, frame).await.map_err(broken)?;
+				}
 			},
 			ServerMsg::Accepted { identity } => return Ok(identity),
 			ServerMsg::Denied { reason } => {
@@ -1185,7 +1375,8 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 
 /// Waits for the welcome and every pane's snapshot, applying them (and
 /// whatever else arrives meanwhile). Pane streams are not ordered with the
-/// control stream, so a snapshot may come before the welcome.
+/// control stream, so a snapshot may come before the welcome; scrollback
+/// waits for its own pane's snapshot ([`Histories`]).
 async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome, ConnectError> {
 	let closed = || ConnectError::unreachable("the host closed the connection");
 	let mut snapshots = 0;
@@ -1203,14 +1394,16 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 			},
 			other => {
 				snapshots += u32::from(matches!(other, Reply::Snapshot { .. }));
-				shared.upgrade().ok_or_else(closed)?.apply(other);
+				let state = shared.upgrade().ok_or_else(closed)?;
+				session.histories.pass(other, |r| state.apply(r));
 			},
 		}
 	};
 	while snapshots < panes {
 		let reply = session.replies.recv().await.ok_or_else(closed)?;
 		snapshots += u32::from(matches!(reply, Reply::Snapshot { .. }));
-		shared.upgrade().ok_or_else(closed)?.apply(reply);
+		let state = shared.upgrade().ok_or_else(closed)?;
+		session.histories.pass(reply, |r| state.apply(r));
 	}
 	Ok(welcome)
 }
@@ -1277,5 +1470,44 @@ mod tests {
 			matches!(sent[1], GitRequest::Job { ticket, job: Job::HeadMessage } if ticket == read),
 			"{sent:?}"
 		);
+	}
+
+	/// A pane's scrollback waits for that pane's own screen, not for a
+	/// count of screens another window's new pane can fill up.
+	#[test]
+	fn scrollback_waits_for_its_own_panes_snapshot() {
+		let snapshot = |pane| Reply::Snapshot {
+			pane,
+			cols: 80,
+			rows: 24,
+			exited: None,
+			keep_open: false,
+			screen: Bytes::new(),
+		};
+		let history =
+			|pane, text: &'static str| Reply::History { pane, cols: 80, bytes: Bytes::from(text) };
+		let mut histories = Histories::default();
+		let mut applied = Vec::new();
+		for reply in [
+			history(2, "b"),
+			history(1, "a"),
+			snapshot(1),
+			// Another window spawned pane 3 while pane 2's screen is late.
+			snapshot(3),
+			history(2, "b again"),
+			snapshot(2),
+			history(1, "a again"),
+		] {
+			histories.pass(reply, |r| applied.push(r));
+		}
+		assert_eq!(applied, [
+			snapshot(1),
+			history(1, "a"),
+			snapshot(3),
+			snapshot(2),
+			history(2, "b"),
+			history(2, "b again"),
+			history(1, "a again"),
+		]);
 	}
 }

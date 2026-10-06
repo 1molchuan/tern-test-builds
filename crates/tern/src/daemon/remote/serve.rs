@@ -80,7 +80,7 @@ const MAX_WHOIS: usize = 4;
 const MAX_AUTHORIZED_KEYS: u64 = 1 << 20;
 /// How long a failed attempt waits before it hears "denied".
 const DENY_DELAY: Duration = Duration::from_secs(1);
-/// How long a silent connection lives (clients keep alive every 2 s).
+/// How long a silent connection lives (clients keep alive every second).
 const IDLE: Duration = Duration::from_secs(30);
 /// Handshakes in progress at once.
 const MAX_PENDING: usize = 64;
@@ -93,6 +93,10 @@ const STARTUP: Duration = Duration::from_secs(5);
 const RESTARTING: u32 = 3;
 /// How long a stopping service waits for its closes to go out.
 const STOP_GRACE: Duration = Duration::from_secs(1);
+/// The send priority of a pane's scrollback stream ([`Route::History`]),
+/// below every other stream's (0): megabytes of scrollback go out only
+/// when the panes' output, the screens and control have nothing to send.
+const HISTORY_PRIORITY: i32 = -1;
 
 /// Whom the service serves.
 enum Mode {
@@ -1832,17 +1836,37 @@ fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<
 #[derive(Default)]
 struct Lanes {
 	/// Each stream's writer, by what it carries.
-	open:   HashMap<Route, mpsc::UnboundedSender<Bytes>>,
+	open:    HashMap<Route, mpsc::UnboundedSender<Bytes>>,
 	/// Screen sharing sessions the client closed: what they still report is
 	/// dropped rather than opening their stream again (a client never reuses
 	/// a session id).
-	closed: HashSet<u64>,
+	closed:  HashSet<u64>,
+	/// Whether the client holds a pane's scrollback until the pane's screen
+	/// came ([`wire::HISTORY_LANE`]), as its hello said: only then does
+	/// scrollback get a stream of its own.
+	history: bool,
+}
+
+impl Lanes {
+	/// Notes the protocol level `version` of the client's hello.
+	const fn greeted(&mut self, version: u32) {
+		self.history = version >= wire::HISTORY_LANE;
+	}
+
+	/// The stream `route` takes to this client: an older client's
+	/// scrollback rides its pane's stream, behind the pane's screen.
+	const fn lane(&self, route: Route) -> Route {
+		match route {
+			Route::History(pane) if !self.history => Route::Pane(pane),
+			route => route,
+		}
+	}
 }
 
 /// Relays between the client and its daemon until either leaves: requests
 /// up the control stream (the hello stamped with the verified identity),
-/// replies down — each pane's and each screen sharing session's on its own
-/// stream, the rest on control.
+/// replies down — each pane's, each pane's scrollback and each screen
+/// sharing session's on its own stream, the rest on control.
 async fn proxy(
 	conn: &Conn,
 	send: SendStream,
@@ -1874,6 +1898,10 @@ async fn upstream(
 		// as it is: the daemon decides what it is.
 		let request = Request::decode(payload.clone()).ok();
 		let payload = stamp(payload, request.as_ref(), &identity, &mut greeted)?;
+		// Before the hello reaches the daemon, so before any reply to it.
+		if let Some(Request::Hello { version, .. }) = &request {
+			lanes.lock().greeted(*version);
+		}
 		if let Some(id) = request.as_ref().and_then(Request::closes_screen) {
 			let mut lanes = lanes.lock();
 			lanes.closed.insert(id);
@@ -1937,16 +1965,22 @@ async fn downstream(
 			continue;
 		};
 		let mut lanes = lanes.lock();
+		let route = lanes.lane(route);
 		if let Route::Screen(id) = route
 			&& lanes.closed.contains(&id)
 		{
 			continue;
 		}
 		let stream = lanes.open.entry(route).or_insert_with(|| {
-			let (Route::Pane(id) | Route::Screen(id)) = route;
+			let (Route::Pane(id) | Route::History(id) | Route::Screen(id)) = route;
 			let conn = conn.clone();
 			writer(async move {
 				let mut stream = conn.open_uni().await.map_err(io::Error::other)?;
+				if matches!(route, Route::History(_)) {
+					stream
+						.set_priority(HISTORY_PRIORITY)
+						.map_err(io::Error::other)?;
+				}
 				stream
 					.write_all(&id.to_le_bytes())
 					.await
@@ -2165,6 +2199,20 @@ mod tests {
 		let explicit =
 			Policy::parse("[[allow]]\nidentity = \"SHA256:k\"\nusers = [\"toor\"]\n").expect("parses");
 		assert_eq!(key(&explicit, "toor", Some(account("toor", 0))), Ok(account("toor", 0)));
+	}
+
+	#[test]
+	fn only_clients_that_hold_scrollback_get_it_on_a_stream_of_its_own() {
+		// An older window applies scrollback as it comes: it stays behind
+		// its pane's screen, on the pane's stream.
+		let mut lanes = Lanes::default();
+		assert_eq!(lanes.lane(Route::History(3)), Route::Pane(3), "before any hello");
+		lanes.greeted(wire::HISTORY_LANE - 1);
+		assert_eq!(lanes.lane(Route::History(3)), Route::Pane(3));
+		lanes.greeted(wire::HISTORY_LANE);
+		assert_eq!(lanes.lane(Route::History(3)), Route::History(3));
+		assert_eq!(lanes.lane(Route::Pane(3)), Route::Pane(3));
+		assert_eq!(lanes.lane(Route::Screen(3)), Route::Screen(3));
 	}
 
 	#[test]

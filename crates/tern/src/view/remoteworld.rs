@@ -9,7 +9,7 @@
 //! - `remote loopback <address>`: attach an in-process daemon as host
 //!   `<address>` (`user@name`) and show its session; its first shell moves to
 //!   the window's directory.
-//! - `remote state <name> connected|connecting|reconnecting|failed
+//! - `remote state <name> connected|connecting|stalled|reconnecting|failed
 //!   [<message>]|verify <fingerprint>`: show host `<name>` in that state.
 //! - `remote identity <name> <principal> <method> <from> <user>`: host
 //!   `<name>`'s identity chain (`method`: `local`, `ssh-key`, `tailscale`).
@@ -101,6 +101,7 @@ impl Remote {
 			["state", name, "connecting"] => {
 				Ok(Self::State((*name).to_owned(), HostState::Connecting))
 			},
+			["state", name, "stalled"] => Ok(Self::State((*name).to_owned(), HostState::Stalled)),
 			["state", name, "reconnecting", rest @ ..] => {
 				let error = if rest.is_empty() {
 					String::from("the network went away")
@@ -374,6 +375,7 @@ impl fmt::Display for Remote {
 			Self::Loopback(address) => write!(f, "remote loopback {address}"),
 			Self::State(name, HostState::Connected) => write!(f, "remote state {name} connected"),
 			Self::State(name, HostState::Connecting) => write!(f, "remote state {name} connecting"),
+			Self::State(name, HostState::Stalled) => write!(f, "remote state {name} stalled"),
 			Self::State(name, HostState::Reconnecting { error, .. }) => {
 				write!(f, "remote state {name} reconnecting {error}")
 			},

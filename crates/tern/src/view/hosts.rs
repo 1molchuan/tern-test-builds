@@ -219,7 +219,7 @@ pub fn mount(app: &mut Tern) {
 pub(super) fn set_dot(ui: &mut stencil_ui::Ui<Tern>, dot: NodeId, state: &HostState) {
 	let on = match state {
 		HostState::Connected => "live",
-		HostState::Connecting | HostState::Reconnecting { .. } => "busy",
+		HostState::Connecting | HostState::Stalled | HostState::Reconnecting { .. } => "busy",
 		HostState::Verify(_) => "wait",
 		HostState::Failed(_) => "failed",
 	};

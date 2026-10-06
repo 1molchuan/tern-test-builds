@@ -56,7 +56,7 @@ use crate::daemon::{
 	wire,
 };
 use crate::daemon::{
-	client::{Client, EventFeed, LinkState, Update, Welcome},
+	client::{Client, EventFeed, Update, Welcome},
 	wire::{ClientInfo, Event, Events, Inspect},
 };
 
@@ -1298,9 +1298,7 @@ impl Session {
 					}
 				},
 				Update::Link(link) => {
-					let back = link == LinkState::Connected;
-					self.link_changed(host, link);
-					if back {
+					if self.link_changed(host, link) {
 						self.relist(host);
 					}
 				},

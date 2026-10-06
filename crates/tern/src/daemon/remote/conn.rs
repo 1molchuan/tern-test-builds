@@ -79,6 +79,15 @@ impl Conn {
 		}
 	}
 
+	/// How many UDP datagrams the connection has received, over every path
+	/// it had: a count that stands still while the host is not heard.
+	pub(super) fn received(&self) -> u64 {
+		match self {
+			Self::Direct(conn) => conn.stats().udp_rx.datagrams,
+			Self::Iroh(conn) => conn.stats().udp_rx.datagrams,
+		}
+	}
+
 	/// Fills `output` with TLS keying material for `label` (RFC 5705);
 	/// false before the handshake completed.
 	pub(super) fn export_keying_material(

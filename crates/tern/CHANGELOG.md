@@ -19,7 +19,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Carly knows what every setting does: she reads each one's description, choices and limits before changing it, and a value out of range is refused rather than quietly clamped
+- **Remote hosts connect a round trip sooner** and send several panes' screens at once instead of trickling them in; a pane's scrollback no longer holds up its live output after a reconnect
 - **Typing on remote hosts echoes at once in running programs too**: omp, vim, a REPL or ssh in a remote pane show typed characters before the round trip, as the shell prompt already did, once the program echoed the first one; keys a program does not echo and passwords never show
+- **A remote link that goes quiet says so after 3 seconds** ("No answer for a few seconds; typing is kept") instead of nothing until the 10-second timeout, moves to the current network, and carries on without a resync when the host answers again; reconnecting tries at once and then at most every 2 seconds
 
 ### Fixed
 

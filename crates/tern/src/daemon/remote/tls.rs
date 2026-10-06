@@ -43,9 +43,22 @@ use super::conn::Conn;
 pub(super) const ALPN: &[u8] = b"tern";
 /// The exporter label the SSH proof binds ([`exporter`]).
 const EXPORTER_LABEL: &[u8] = b"EXPORTER-tern-auth";
-/// How often an idle connection says it is alive (keeps NAT bindings and
-/// notices a dead path).
-pub(super) const KEEP_ALIVE: Duration = Duration::from_secs(2);
+/// How often an idle connection says it is alive (keeps NAT bindings, and
+/// gives the client something to hear every second, so silence means a
+/// stalled path: see `client::Link::pump`).
+pub(super) const KEEP_ALIVE: Duration = Duration::from_secs(1);
+/// The congestion window a connection starts with, in bytes: big enough
+/// that a welcome with several panes' screens goes out in the first round
+/// trip instead of trickling out at slow start's pace (the default is
+/// about 14 KB). Only the host sends that much at once.
+pub(super) const INITIAL_WINDOW: u64 = 64 * 1024;
+/// The range a reconnect's first round-trip guess is clamped to (the RTT
+/// the link last measured; [`client_transport`]): QUIC retries a lost
+/// handshake packet after about three of them, so a known short RTT
+/// retries in tens of milliseconds rather than after a second. The top is
+/// noq's own default guess, for links that measured worse.
+pub(super) const INITIAL_RTT: std::ops::RangeInclusive<Duration> =
+	Duration::from_millis(10)..=Duration::from_millis(333);
 /// The DER of an Ed25519 `SubjectPublicKeyInfo` before its 32 key bytes
 /// (RFC 8410).
 const ED25519_SPKI: [u8; 12] =
@@ -168,16 +181,35 @@ fn provider() -> Arc<CryptoProvider> {
 }
 
 /// Transport settings: keep-alives, the idle timeout that declares a path
-/// dead, and stream limits (`uni`: how many streams the peer may open
-/// toward us at once). iroh connections get the same through
-/// [`super::overlay::transport`].
-fn transport(idle: Duration, bidi: u32, uni: u32) -> Arc<TransportConfig> {
+/// dead, the [`INITIAL_WINDOW`], and stream limits (`uni`: how many streams
+/// the peer may open toward us at once). iroh connections get the same
+/// through [`super::overlay::transport`].
+fn transport(idle: Duration, bidi: u32, uni: u32) -> TransportConfig {
 	let mut config = TransportConfig::default();
 	config.keep_alive_interval(Some(KEEP_ALIVE));
+	config.congestion_controller_factory(congestion());
 	config.max_idle_timeout(IdleTimeout::try_from(idle).ok());
 	config.max_concurrent_bidi_streams(VarInt::from_u32(bidi));
 	config.max_concurrent_uni_streams(VarInt::from_u32(uni));
+	config
+}
+
+/// The client's transport settings ([`transport`]), its first round trip
+/// guessed at `rtt` (clamped to [`INITIAL_RTT`]) when the link measured
+/// one before, else at noq's default.
+pub(super) fn client_transport(idle: Duration, rtt: Option<Duration>) -> Arc<TransportConfig> {
+	let mut config = transport(idle, 0, 1 << 16);
+	if let Some(rtt) = rtt {
+		config.initial_rtt(rtt.clamp(*INITIAL_RTT.start(), *INITIAL_RTT.end()));
+	}
 	Arc::new(config)
+}
+
+/// Cubic (QUIC's default) starting at [`INITIAL_WINDOW`].
+pub(super) fn congestion() -> Arc<noq::congestion::CubicConfig> {
+	let mut cubic = noq::congestion::CubicConfig::default();
+	cubic.initial_window(INITIAL_WINDOW);
+	Arc::new(cubic)
 }
 
 /// The server's QUIC settings: its certificate, TLS 1.3 only, 0-RTT
@@ -201,7 +233,7 @@ pub(super) fn server_config(host: &HostKey, idle: Duration) -> io::Result<noq::S
 	tls.max_early_data_size = u32::MAX;
 	let quic = QuicServerConfig::try_from(tls).map_err(|e| io::Error::other(e.to_string()))?;
 	let mut config = noq::ServerConfig::with_crypto(Arc::new(quic));
-	config.transport_config(transport(idle, 2, 0));
+	config.transport_config(Arc::new(transport(idle, 2, 0)));
 	Ok(config)
 }
 
@@ -229,7 +261,7 @@ pub(super) fn client_config(
 	tls.enable_early_data = true;
 	let quic = QuicClientConfig::try_from(tls).map_err(|e| io::Error::other(e.to_string()))?;
 	let mut config = noq::ClientConfig::new(Arc::new(quic));
-	config.transport_config(transport(idle, 0, 1 << 16));
+	config.transport_config(client_transport(idle, None));
 	Ok(config)
 }
 

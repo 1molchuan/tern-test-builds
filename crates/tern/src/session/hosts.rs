@@ -18,8 +18,9 @@
 //! attached, the host's saved structure is adopted and the host is
 //! remembered ([`remote::add_host`]) so the next launch reconnects to it
 //! ([`Session::restore_hosts`]). A connected client reconnects by itself;
-//! its [`LinkState`] shows as [`HostState::Reconnecting`] and, when it gives
-//! up, [`HostState::Failed`] with a retry.
+//! its [`LinkState`] shows as [`HostState::Stalled`] while the host is
+//! silent, [`HostState::Reconnecting`] once the connection is lost and,
+//! when it gives up, [`HostState::Failed`] with a retry.
 
 use std::{sync::Arc, time::Duration};
 
@@ -160,6 +161,9 @@ pub enum HostState {
 	Verify(String),
 	/// Attached and live.
 	Connected,
+	/// Attached, but the host has not answered for a few seconds; what the
+	/// user types is kept and goes out when it answers.
+	Stalled,
 	/// The link dropped; the client is reconnecting (this attempt, the last
 	/// error).
 	Reconnecting {
@@ -179,6 +183,7 @@ impl HostState {
 			Self::Connecting => String::from("Connecting…"),
 			Self::Verify(_) => String::from("Waiting for you to verify its key"),
 			Self::Connected => String::from("Connected"),
+			Self::Stalled => String::from("No answer for a few seconds; typing is kept"),
 			Self::Reconnecting { attempt, .. } => format!("Reconnecting (attempt {attempt})…"),
 			Self::Failed(error) => format!("Disconnected: {error}"),
 		}
@@ -600,20 +605,23 @@ pub(super) fn remote_home() -> PathBuf {
 }
 
 impl Session {
-	/// Applies host `id`'s link news.
-	pub(super) fn link_changed(&mut self, id: HostId, link: LinkState) {
+	/// Applies host `id`'s link news; true when the link came back on a new
+	/// connection (what the daemon announced meanwhile was lost), not when
+	/// a stalled one answers again.
+	pub(super) fn link_changed(&mut self, id: HostId, link: LinkState) -> bool {
 		let Some(host) = self.host_mut(id) else {
-			return;
+			return false;
 		};
-		let connected = link == LinkState::Connected;
+		let back = link == LinkState::Connected && host.state != HostState::Stalled;
 		host.state = match link {
 			LinkState::Connected => HostState::Connected,
+			LinkState::Stalled => HostState::Stalled,
 			LinkState::Reconnecting { attempt, error } => HostState::Reconnecting { attempt, error },
 			LinkState::Failed(error) => HostState::Failed(error),
 		};
 		// The daemon reached again may be another build: git follows it.
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		if connected
+		if back
 			&& self
 				.host(id)
 				.and_then(|h| h.client.as_ref())
@@ -623,6 +631,7 @@ impl Session {
 			self.link_git(id);
 		}
 		self.touch();
+		back
 	}
 
 	/// Runs remote host `id`'s repositories through its connection when its

@@ -61,6 +61,7 @@ fn host_info(app: &Tern, host: &Host) -> Value {
 	let (state, detail) = match &host.state {
 		HostState::Connecting => ("connecting", Value::Null),
 		HostState::Connected => ("connected", Value::Null),
+		HostState::Stalled => ("stalled", Value::Null),
 		HostState::Verify(fingerprint) => ("verify", json!({ "fingerprint": fingerprint })),
 		HostState::Reconnecting { attempt, error } => {
 			("reconnecting", json!({ "attempt": attempt, "error": error }))

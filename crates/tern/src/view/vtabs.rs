@@ -660,6 +660,7 @@ fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
 		HostState::Connecting | HostState::Reconnecting { .. } => {
 			("tn-vt-host busy", head.state.describe())
 		},
+		HostState::Stalled => ("tn-vt-host busy", String::from("No answer…")),
 		HostState::Verify(_) => ("tn-vt-host", String::from("Verify its key")),
 		HostState::Failed(_) => ("tn-vt-host failed", String::from("Disconnected")),
 	};

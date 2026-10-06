@@ -274,8 +274,15 @@ pub enum Update {
 /// How a network link is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkState {
-	/// Connected and in sync.
+	/// Connected and in sync: after [`Self::Reconnecting`] on a new
+	/// connection ([`Update::Resync`] came first), after [`Self::Stalled`]
+	/// on the same one (nothing was missed).
 	Connected,
+	/// The connection still stands but the host has not been heard for a
+	/// few seconds (a network change, a dead Wi-Fi); requests queue and go
+	/// out when it answers again, or the link reconnects once the
+	/// connection times out.
+	Stalled,
 	/// The connection dropped; trying again (requests queue meanwhile).
 	Reconnecting {
 		/// Attempts so far, from 1.
@@ -528,6 +535,10 @@ pub(super) struct Shared {
 	next_screen:  AtomicU64,
 	/// Where file hub replies and link news go (`crate::files::client`).
 	files:        Mutex<Option<crate::files::client::LinkSink>>,
+	/// The link said [`LinkState::Stalled`] last: its next
+	/// [`LinkState::Connected`] is the same connection answering again, not
+	/// one the file link must resume on.
+	stalled:      AtomicBool,
 	/// What the window last told the daemon's screens ([`Client::surfaces`]):
 	/// the screens this connection hands out follow it.
 	surfaces:     Mutex<stencil_term::SurfaceEnv>,
@@ -577,6 +588,7 @@ impl Shared {
 			screens: Mutex::new(HashMap::new()),
 			next_screen: AtomicU64::new(1),
 			files: Mutex::new(None),
+			stalled: AtomicBool::new(false),
 			surfaces: Mutex::new(stencil_term::SurfaceEnv::default()),
 		}
 	}
@@ -603,7 +615,13 @@ impl Shared {
 	/// connection is back or gone for good).
 	pub(super) fn push(&self, update: Update) {
 		match update {
-			Update::Link(LinkState::Connected) => self.file(crate::files::client::Inbound::Up),
+			Update::Link(LinkState::Stalled) => self.stalled.store(true, Ordering::Relaxed),
+			Update::Link(LinkState::Reconnecting { .. }) => {
+				self.stalled.store(false, Ordering::Relaxed);
+			},
+			Update::Link(LinkState::Connected) if !self.stalled.swap(false, Ordering::Relaxed) => {
+				self.file(crate::files::client::Inbound::Up);
+			},
 			Update::Lost => self.file(crate::files::client::Inbound::Lost),
 			_ => {},
 		}

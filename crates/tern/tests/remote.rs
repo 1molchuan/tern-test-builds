@@ -2,17 +2,18 @@
 //! throwaway SSH keys. A client pins the host, logs in, runs programs,
 //! types into one, lists directories, asks `tern whoami` inside a pane,
 //! loses the connection (the service is killed) and gets it back with the
-//! program still running; wrong keys, users the policy denies and a changed
-//! host key are turned away (a refusal naming the user asked for and the
-//! keys offered, the service's log what each key lacked). Two people on
-//! two connections share one session live; a window's shells there are
-//! the account's login shell, and every split of the window rides its one
-//! connection. A Files tree runs on the host: it lists, follows changes,
-//! renames and opens again after the link comes back, and so does a
-//! screen session sharing the host's (synthetic) display. A state
-//! directory `tern remote install --allow` set up keeps its host key
-//! across runs, and its policy lets the allowed user's keys in and nobody
-//! else's.
+//! program still running; a link blacked out for a few seconds says it
+//! stalled and carries on over the same connection; wrong keys, users the
+//! policy denies and a changed host key are turned away (a refusal naming
+//! the user asked for and the keys offered, the service's log what each
+//! key lacked). Two people on two connections share one session live; a
+//! window's shells there are the account's login shell, and every split of
+//! the window rides its one connection. A Files tree runs on the host: it
+//! lists, follows changes, renames and opens again after the link comes
+//! back, and so does a screen session sharing the host's (synthetic)
+//! display. A state directory `tern remote install --allow` set up keeps
+//! its host key across runs, and its policy lets the allowed user's keys
+//! in and nobody else's.
 //!
 //! Over iroh (no relay or pkarr server: the client is told the service's
 //! address), a host named by its endpoint id logs in without a trust
@@ -26,12 +27,13 @@
 
 use std::{
 	io::{BufRead as _, BufReader},
+	net::{SocketAddr, UdpSocket},
 	os::unix::fs::PermissionsExt as _,
 	path::{Path, PathBuf},
 	process::{Child, Command, Stdio},
 	sync::{
 		Arc,
-		atomic::{AtomicUsize, Ordering},
+		atomic::{AtomicBool, AtomicUsize, Ordering},
 	},
 	thread,
 	time::{Duration, Instant},
@@ -414,6 +416,52 @@ fn last_tick(text: &str) -> u32 {
 		.filter_map(|n| n.trim().parse().ok())
 		.max()
 		.unwrap_or(0)
+}
+
+/// A UDP relay on localhost in front of a service's port, which can black
+/// out: drop every datagram both ways while `dark` is set. Replies go to
+/// wherever the client last sent from, so a client that moves to a fresh
+/// socket is followed (the service sees the relay's one address).
+struct UdpRelay {
+	/// Where clients send.
+	addr: SocketAddr,
+	/// Whether everything is dropped.
+	dark: Arc<AtomicBool>,
+}
+
+/// Starts a [`UdpRelay`] to the service on `port`; its threads end with
+/// the test process.
+fn udp_relay(port: u16) -> UdpRelay {
+	let front = UdpSocket::bind("127.0.0.1:0").expect("relay socket");
+	let back = UdpSocket::bind("127.0.0.1:0").expect("relay socket");
+	back
+		.connect(("127.0.0.1", port))
+		.expect("relay to the service");
+	let addr = front.local_addr().expect("relay address");
+	let dark = Arc::new(AtomicBool::new(false));
+	let client = Arc::new(parking_lot::Mutex::new(None::<SocketAddr>));
+	let (up_front, up_back) = (front.try_clone().expect("clone"), back.try_clone().expect("clone"));
+	let (up_dark, up_client) = (Arc::clone(&dark), Arc::clone(&client));
+	thread::spawn(move || {
+		let mut buf = vec![0u8; 65536];
+		while let Ok((n, from)) = up_front.recv_from(&mut buf) {
+			*up_client.lock() = Some(from);
+			if !up_dark.load(Ordering::SeqCst) {
+				let _ = up_back.send(&buf[..n]);
+			}
+		}
+	});
+	let down_dark = Arc::clone(&dark);
+	thread::spawn(move || {
+		let mut buf = vec![0u8; 65536];
+		while let Ok(n) = back.recv(&mut buf) {
+			let to = *client.lock();
+			if let Some(to) = to.filter(|_| !down_dark.load(Ordering::SeqCst)) {
+				let _ = front.send_to(&buf[..n], to);
+			}
+		}
+	});
+	UdpRelay { addr, dark }
 }
 
 /// A pane running `program args…` in `cwd` (an empty program: the login
@@ -867,6 +915,59 @@ fn a_remote_session_logs_in_runs_programs_and_survives_losing_the_connection() {
 	client.kill(shell);
 	client.detach();
 	drop(server);
+}
+
+#[test]
+fn a_blacked_out_link_says_it_stalled_and_carries_on_on_the_same_connection() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let relay = udp_relay(server.port);
+	let spec = HostSpec { host: String::from("127.0.0.1"), port: relay.addr.port(), user: None };
+	KnownHosts::at(dir.join("known_hosts"))
+		.trust(&spec.authority(), &server.fingerprint)
+		.expect("pin");
+	// Silence is lost only after 10 s: a 4 s blackout is a stall.
+	let opts = Options { timeout: Duration::from_secs(10), ..options(&dir, &dir.join("id_me")) };
+	let (client, welcome) = connect_with(&spec, &opts).expect("connects through the relay");
+	let pane = welcome.ids + 1;
+	let mut sh = client.spawn(spawn(pane, &dir, "/bin/sh", &[]), Config::default());
+	sh.write(b"echo \"lit $((1+1))\"\r");
+	wait_for(&mut sh, "the shell answering", |t| t.contains("lit 2"));
+	let sink = "stty raw -echo; echo sinking; exec cat >/dev/null";
+	let mut paste = client.spawn(spawn(pane + 1, &dir, "/bin/sh", &["-c", sink]), Config::default());
+	wait_for(&mut paste, "the sink", |t| t.contains("sinking"));
+	let _ = client.updates();
+
+	// Nothing gets through for 4 s: the link says so — even with a paste
+	// bigger than the host's flow-control credit waiting to be written —
+	// and what is typed meanwhile is kept.
+	relay.dark.store(true, Ordering::SeqCst);
+	let dark = Instant::now();
+	paste.write(&b"0123456789abcdef".repeat(1 << 18));
+	let mut updates =
+		wait_update(&client, "the link stalling", |u| *u == Update::Link(LinkState::Stalled));
+	sh.write(b"echo \"dark $((2+3))\"\r");
+	thread::sleep(Duration::from_secs(4).saturating_sub(dark.elapsed()));
+	relay.dark.store(false, Ordering::SeqCst);
+
+	// The same connection answers again: nothing to resync, and the typing
+	// arrives.
+	updates.extend(wait_update(&client, "the link answering again", |u| {
+		*u == Update::Link(LinkState::Connected)
+	}));
+	wait_for(&mut sh, "input typed in the dark", |t| t.contains("dark 5"));
+	updates.extend(client.updates());
+	assert!(
+		!updates.iter().any(|u| matches!(
+			u,
+			Update::Resync { .. } | Update::Link(LinkState::Reconnecting { .. })
+		)),
+		"the connection never dropped: {updates:?}"
+	);
+	assert_eq!(server.logins.load(Ordering::SeqCst), 1, "one login");
+	client.detach();
 }
 
 #[test]
