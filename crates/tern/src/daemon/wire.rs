@@ -20,8 +20,8 @@ use prost::Message;
 use serde::{Serialize, Serializer};
 use stencil_color::Rgb8;
 use stencil_term::{
-	CaptureFormat, Key, Layout, Mods, MouseAction, MouseButton, PromptConfig, PromptStyle,
-	SurfaceEnv, Theme, Values,
+	CaptureFormat, Key, Mods, MouseAction, MouseButton, PromptConfig, PromptStyle, SurfaceEnv,
+	Theme, Values,
 };
 
 use super::{
@@ -2531,6 +2531,8 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+	use stencil_term::Layout;
+
 	use super::*;
 
 	/// A chain of two hops, as the network service builds one.
