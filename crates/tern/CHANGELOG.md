@@ -19,7 +19,6 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
-- Updated attachment token spacing to include a space after each glyph, improving readability
 - SVG images, icons and diagrams stay sharp throughout zooming, without waiting for a sharper image
 - Add remote host and `tern remote setup` set up hosts you log in to as root: Tern's service there serves root alone, to the keys in root's `~/.ssh/authorized_keys`
 - Pane headers, the status line and omp's composer show folders as omp does: projects in `/work`, `~/Projects` or `~/repos` and scratch folders in `/tmp` by name alone, git worktrees by their project
@@ -29,6 +28,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Mission Control and tab peek no longer show omp chats and other tabs nearly empty: each thumbnail is the tab as you last saw it
 - SVG images no longer lose their text when zoomed in the lightbox or opened in a file block
 - omp: a narrow pane's composer bar no longer squeezes its chips or pushes Send past its edge: the folder, tok/s, the thinking level (folded into the model chip) and the session cost give way in turn
+- Intel MacBook Pros with AMD graphics no longer freeze and restart while Tern is open: Tern draws on the Intel GPU (`STENCIL_GPU=high-performance` keeps the AMD one)
 
 ## 0.5.2
 
