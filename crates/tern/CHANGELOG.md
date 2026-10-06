@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **Faster drawing**: frames take less CPU and GPU time, so streaming omp chats, scrolling and animations stay smooth and use less power; Mission Control and tab peek reopen faster with sharper thumbnails, staging and discarding lines in Git blocks is faster in large repositories, and springy motion plays at the full 120 Hz on ProMotion displays
 - **Global hotkey**: set one in Settings › Keyboard (such as ⌥Space) to bring Tern to the front from any app and hide it again (macOS and Windows)
 - **Expand context in diffs**: open the unchanged lines around a change 20 at a time or all at once, as on GitHub; Z shows more around the current change, ⇧Z shows everything
 - **Update remote hosts from Settings**: Settings › Hosts (or Update remote host… in the palette) offers Update on hosts running an older Tern, and your sessions there carry on; `tern remote update HOST` does the same from the command line
@@ -36,7 +37,6 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Tern starts in the light appearance** unless you picked System; Settings › Appearance or Dark appearance in the palette switches back
 - **Smoother mouse-wheel scrolling** that feels the same in terminals, omp chats, files, settings and lists; Smooth scrolling and Reduce Motion apply everywhere, and trackpads stay direct
 - **Tab completion works like zsh's menu**: Tab puts the selected candidate in the line and Tab again moves to the next; Esc puts the line back
-- Mission Control and tab peek reopen faster, use less power, and retain higher-resolution thumbnails for sharper text
 - Clicking a tab answers at once: its highlight sets off right away and, when showing the tab takes a moment, pauses on its way instead of the window freezing first; after any slow switch the highlight plays from its start rather than jumping
 - omp: images in replies and tool output are at most 20 lines tall; click one to see it large
 - ⌘K offers Open in the default browser for addresses, and a git remote's Open on the web follows Settings › General › Links
@@ -58,7 +58,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - PageUp and PageDown at a shell prompt page through the scrollback, as in Terminal.app
 - `ls` on macOS no longer merges names one space apart into one entry
 - `git log` shows each commit's full message in git's colors, and `git -p` / `--paginate` use your pager again
-- Git blocks: staging lines no longer shows a sparse checkout's skipped files as deleted, discarding lines works with `core.autocrlf` (the Git for Windows default), both are faster in large repositories, and checkouts in folders ending in `.git` open
+- Git blocks: staging lines no longer shows a sparse checkout's skipped files as deleted, discarding lines works with `core.autocrlf` (the Git for Windows default), and checkouts in folders ending in `.git` open
 - JSON trees in command output (`jq`, `curl`, `cat` of a `.json` file) open and close when you click their arrows or press Enter
 - omp: a turn already under way when Tern restarts or reconnects keeps its tab's working dot, and marks the tab finished when it ends
 - omp: scrolling back through tool previews no longer jumps, and returning from a subagent shows the main transcript at its end
