@@ -1,5 +1,6 @@
 //! Git facts for pane headers: the branch and change counts of each
-//! visible pane's working directory, read off the UI thread.
+//! visible pane's working directory, and the linked worktree it is in, read
+//! off the UI thread.
 //!
 //! [`stencil_vcs`] finds the checkout (a filesystem walk, so a directory
 //! outside any repository never runs git, and a pure Jujutsu workspace shows
@@ -32,6 +33,26 @@ pub use stencil_vcs::WorktreeSummary as Summary;
 use stencil_window::Wake;
 use web_time::Instant;
 
+/// What a directory in a git checkout shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkout {
+	/// The branch and change counts ([`crate::view::place::GitPart`]).
+	pub summary:  Summary,
+	/// The linked worktree (`git worktree add`) the directory is in; `None`
+	/// in a primary checkout.
+	pub worktree: Option<Worktree>,
+}
+
+/// A linked worktree: what a pane's place names it after
+/// ([`crate::session::place`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worktree {
+	/// Its root.
+	pub root:    PathBuf,
+	/// The primary checkout's root (a bare repository's directory).
+	pub primary: PathBuf,
+}
+
 /// How often the worker reads the watched directories again.
 pub const POLL: Duration = Duration::from_secs(10);
 
@@ -44,7 +65,7 @@ const GRACE: Duration = Duration::from_secs(30);
 
 #[cfg(not(target_arch = "wasm32"))]
 struct Cached {
-	summary:   Option<Summary>,
+	checkout:  Option<Checkout>,
 	read_at:   Instant,
 	hidden_at: Option<Instant>,
 	stale:     bool,
@@ -76,7 +97,7 @@ impl Reads {
 		for dir in &ask.watched {
 			let new = !self.watched.contains(dir);
 			if new && let Some(entry) = self.last.get(dir) {
-				cached.push((dir.clone(), entry.summary.clone()));
+				cached.push((dir.clone(), entry.checkout.clone()));
 			}
 			match self.last.get(dir) {
 				Some(entry) if !entry.stale && now < entry.read_at + POLL => {},
@@ -106,15 +127,15 @@ impl Reads {
 		}
 	}
 
-	fn record(&mut self, dir: PathBuf, summary: Option<Summary>, now: Instant) -> bool {
+	fn record(&mut self, dir: PathBuf, checkout: Option<Checkout>, now: Instant) -> bool {
 		let changed = self
 			.last
 			.get(&dir)
-			.is_none_or(|entry| entry.summary != summary);
+			.is_none_or(|entry| entry.checkout != checkout);
 		let hidden_at = (!self.watched.contains(&dir)).then_some(now);
 		self
 			.last
-			.insert(dir, Cached { summary, read_at: now, hidden_at, stale: false });
+			.insert(dir, Cached { checkout, read_at: now, hidden_at, stale: false });
 		changed
 	}
 }
@@ -158,11 +179,11 @@ struct Ask {
 
 /// A directory and what it shows (`None`: not in a git checkout).
 #[cfg(not(target_arch = "wasm32"))]
-type Found = (PathBuf, Option<Summary>);
+type Found = (PathBuf, Option<Checkout>);
 
 struct Known {
-	summary: Option<Summary>,
-	seen:    Instant,
+	checkout: Option<Checkout>,
+	seen:     Instant,
 }
 
 /// What the view knows, and the line to the worker.
@@ -207,9 +228,12 @@ impl GitInfo {
 		self.rx = Some(rx);
 	}
 
-	/// The summary of `dir`'s checkout: `None` while unknown or outside one.
-	pub fn get(&self, dir: &Path) -> Option<&Summary> {
-		self.known.get(dir).and_then(|entry| entry.summary.as_ref())
+	/// What `dir`'s checkout shows: `None` while unknown or outside one.
+	pub fn get(&self, dir: &Path) -> Option<&Checkout> {
+		self
+			.known
+			.get(dir)
+			.and_then(|entry| entry.checkout.as_ref())
 	}
 
 	/// Whether `dir` has been read (a checkout or not).
@@ -293,11 +317,11 @@ impl GitInfo {
 			return false;
 		};
 		let mut changed = false;
-		while let Ok(Some((dir, summary))) = rx.try_recv() {
-			changed |= self.known.get(&dir).map(|entry| &entry.summary) != Some(&summary);
+		while let Ok(Some((dir, checkout))) = rx.try_recv() {
+			changed |= self.known.get(&dir).map(|entry| &entry.checkout) != Some(&checkout);
 			self
 				.known
-				.insert(dir, Known { summary, seen: Instant::now() });
+				.insert(dir, Known { checkout, seen: Instant::now() });
 		}
 		changed
 	}
@@ -342,13 +366,13 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 		due.dedup();
 		for dir in due {
 			// A failed read (git missing, timed out) keeps the last result.
-			let Ok(summary) = read(&dir) else {
+			let Ok(checkout) = read(&dir) else {
 				continue;
 			};
-			if !reads.record(dir.clone(), summary.clone(), Instant::now()) {
+			if !reads.record(dir.clone(), checkout.clone(), Instant::now()) {
 				continue;
 			}
-			if results.send((dir, summary)).is_err() {
+			if results.send((dir, checkout)).is_err() {
 				return;
 			}
 			sent = true;
@@ -363,16 +387,20 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 /// What `dir` shows: `Ok(None)` outside a git checkout, `Err` (already
 /// logged) when the read failed.
 #[cfg(not(target_arch = "wasm32"))]
-fn read(dir: &Path) -> Result<Option<Summary>, ()> {
+fn read(dir: &Path) -> Result<Option<Checkout>, ()> {
 	let _span = tracing::debug_span!("git_summary", path = %dir.display()).entered();
 	match stencil_vcs::detect(dir) {
-		Ok(Some(stencil_vcs::Repo::Git(repo))) => repo
-			.summary()
-			.inspect_err(|error| {
+		Ok(Some(stencil_vcs::Repo::Git(repo))) => {
+			let summary = repo.summary().map_err(|error| {
 				tracing::debug!(path = %dir.display(), error = %error, "cannot read git summary");
-			})
-			.map(Some)
-			.map_err(drop),
+			})?;
+			let info = repo.info();
+			let worktree = info.primary_root().map(|primary| Worktree {
+				root:    info.repo_root.clone(),
+				primary: primary.to_owned(),
+			});
+			Ok(Some(Checkout { summary, worktree }))
+		},
 		Ok(_) => Ok(None),
 		Err(error) => {
 			tracing::debug!(path = %dir.display(), error = %error, "cannot detect repository");
@@ -422,7 +450,7 @@ mod tests {
 		let mut info = GitInfo::default();
 		info
 			.known
-			.insert(a.clone(), Known { summary: None, seen: Instant::now() - GRACE });
+			.insert(a.clone(), Known { checkout: None, seen: Instant::now() - GRACE });
 		info.watch(vec![b]);
 		assert!(!info.has_read(&a));
 	}
@@ -462,8 +490,8 @@ mod tests {
 			std::thread::sleep(Duration::from_millis(10));
 			info.poll();
 		}
-		let s = info.get(repo.path()).expect("a checkout");
-		assert_eq!((s.branch.as_deref(), s.untracked), (Some("main"), 1));
+		let c = info.get(repo.path()).expect("a checkout");
+		assert_eq!((c.summary.branch.as_deref(), c.summary.untracked), (Some("main"), 1));
 		assert!(info.get(plain.path()).is_none());
 	}
 

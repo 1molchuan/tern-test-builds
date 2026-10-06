@@ -16,7 +16,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::Digest as _;
 use stencil_kit::Theme;
-use stencil_surface::{Chat, Env, Hosts, Output, View, Viewport};
+use stencil_surface::{Chat, Env, Hosts, Output, Place, View, Viewport};
 use stencil_term::{Config, Screen};
 use stencil_ui::{HasUi, Tag, Ui, color::Rgba8, gfx};
 
@@ -113,7 +113,7 @@ fn main() {
 				chat: Chat::Reader,
 				focused: true,
 				caption: "",
-				place: "",
+				place: Place::default(),
 				native_editing: true,
 				markdown_composer: false,
 				plain_links: false,

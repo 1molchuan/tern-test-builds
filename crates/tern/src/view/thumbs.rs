@@ -835,7 +835,7 @@ pub fn fit(app: &mut Tern) {
 			continue;
 		};
 		let caption = pane.label();
-		let me = surface::PaneCx { id, focused: focus == id, caption: &caption, place: "" };
+		let me = surface::PaneCx { id, focused: focus == id, caption: &caption, place: None };
 		let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) else {
 			continue;
 		};

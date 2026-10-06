@@ -37,7 +37,7 @@
 use stencil_editor::FileView;
 use stencil_kit::{
 	DotState, Kbds, StatusDot,
-	browser::{BrowserView, Page},
+	browser::BrowserView,
 	motion::{Frame, OUT, Pin, flip, frames, reveal, timing},
 };
 use stencil_term::ProgressState;
@@ -54,7 +54,7 @@ use crate::{
 	gitinfo::Summary,
 	layout::{Axis, Floor, Rect},
 	profile::{self, FontStyle},
-	session::{Pane, Tab, display_path},
+	session::{Pane, Session, Tab, place::Place},
 	settings::Settings,
 };
 
@@ -176,8 +176,11 @@ enum How {
 struct Head {
 	/// Program title or label.
 	title:  String,
-	/// Working directory, `~`-abbreviated.
+	/// Working directory as its place names it ([`Place::label`]), a
+	/// browser block's site.
 	cwd:    String,
+	/// The directory's whole path ([`Place::path`]): the tooltip.
+	path:   String,
 	/// Grid size.
 	size:   (u16, u16),
 	/// It is [busy](crate::session::Pane::busy).
@@ -1560,6 +1563,10 @@ pub fn sync(app: &mut Tern) {
 			ui.toggle_class(view.root, "lone", lone);
 		}
 		let git = session.git_of(view.id).cloned();
+		let place = session
+			.pane(view.id)
+			.map(|p| session.place(p))
+			.unwrap_or_default();
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
@@ -1574,20 +1581,20 @@ pub fn sync(app: &mut Tern) {
 			grid.set_options(ui, grid_options);
 			grid.set_font(ui, font);
 			let caption = pane.label();
-			let place = composer_place(pane, places);
 			let me = super::surface::PaneCx {
 				id:      view.id,
 				focused: on && folded != Some(view.id),
 				caption: &caption,
-				place:   &place,
+				place:   (!places).then_some(&place),
 			};
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 				super::surface::sync(ui, grid, &mut view.surfaces, term, &me, &shown);
 			}
 		}
 		let float = session_pip.then_some(pip.expanded_is(me));
-		sync_head(ui, view, pane, git, zoomed && on && !session_pip, lone, studio, float);
-		sync_card(ui, view, pane);
+		let zoomed = zoomed && on && !session_pip;
+		sync_head(ui, view, pane, &place, git, zoomed, lone, studio, float);
+		sync_card(ui, view, pane, &place);
 		// A program drawing a live surface shows its own progress (omp's
 		// composer takes the live tint): the bar steps aside.
 		let own = pane
@@ -2198,25 +2205,25 @@ fn places_shown(session: &crate::session::Session) -> bool {
 			.is_some_and(|t| session.settings.pane_headers.shows(t.laid().len() > 1))
 }
 
-/// The directory pane `pane`'s program composer names in its bar
+/// The directory pane `id`'s program composer names in its bar
 /// ([`stencil_surface::Env::place`]): none when the window names it
 /// already (`shown`, [`places_shown`]); with no header, nothing else would.
-fn composer_place(pane: &Pane, shown: bool) -> String {
+fn composer_place(session: &Session, id: u64, shown: bool) -> Option<Place> {
 	if shown {
-		String::new()
-	} else {
-		display_path(&pane.cwd)
+		return None;
 	}
+	session.pane(id).map(|p| session.place(p))
 }
 
 /// Syncs a pane's header (`studio`: titled as a window title, like the
-/// studio layout's tabs, [`Pane::caption`]): the title, the directory
-/// unless the title already says it (a `lone` pane's hidden title says
-/// nothing), and the directory's `git` part.
+/// studio layout's tabs, [`Pane::caption`]): the title, the directory as
+/// `place` names it unless the title already says it (a `lone` pane's
+/// hidden title says nothing), and the directory's `git` part.
 fn sync_head(
 	ui: &mut stencil_ui::Ui<Tern>,
 	view: &mut PaneView,
 	pane: &Pane,
+	place: &Place,
 	git: Option<Summary>,
 	zoomed: bool,
 	lone: bool,
@@ -2237,23 +2244,32 @@ fn sync_head(
 		facts:   view.body.file().map(FileView::summary).unwrap_or_default(),
 		icon:    b.glyph().icon(),
 	});
+	// The process table has no directory to name; a file block's toolbar
+	// names its location, a git block's its branch, a SQLite block's its
+	// database.
+	let (cwd, path) = if pane.file().is_some()
+		|| pane.procs().is_some()
+		|| pane.screen().is_some()
+		|| pane.git().is_some()
+		|| pane.sqlite().is_some()
+		|| pane.notebook().is_some()
+		|| pane.profile().is_some()
+	{
+		(String::new(), String::new())
+	} else if let Some(web) = web {
+		let site = web.site();
+		(site.clone(), site)
+	} else {
+		(place.label.clone(), place.path.clone())
+	};
 	let head = Head {
-		title: if studio { pane.caption() } else { pane.label() },
-		// The process table has no directory to name; a file block's
-		// toolbar names its location, a git block's its branch, a SQLite
-		// block's its database.
-		cwd: if pane.file().is_some()
-			|| pane.procs().is_some()
-			|| pane.screen().is_some()
-			|| pane.git().is_some()
-			|| pane.sqlite().is_some()
-			|| pane.notebook().is_some()
-			|| pane.profile().is_some()
-		{
-			String::new()
+		title: if studio {
+			pane.caption(&place.label)
 		} else {
-			web.map_or_else(|| display_path(&pane.cwd), Page::site)
+			pane.label()
 		},
+		cwd,
+		path,
 		size,
 		busy: pane.busy(),
 		failed: pane
@@ -2324,7 +2340,7 @@ fn sync_head(
 				.strip_prefix(head.cwd.as_str())
 				.is_some_and(|rest| rest.starts_with(" - ") || rest.starts_with(": ")));
 	super::place::path(ui, view.cwd, if said { "" } else { head.cwd.as_str() });
-	ui.set_attr(view.cwd, "title", head.cwd.clone());
+	ui.set_attr(view.cwd, "title", head.path.clone());
 	view.git.sync(ui, head.git.as_ref());
 	ui.toggle_class(view.git.root, "sep", !said);
 	// A file block's facts sit in its toolbar, before the mode control.
@@ -2385,11 +2401,12 @@ fn sync_head(
 	view.head = Some(head);
 }
 
-/// Syncs a pane's exit or error card.
-fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane) {
+/// Syncs a pane's exit or error card (an exit's detail: where, as `place`
+/// names it).
+fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane, place: &Place) {
 	let card = match (&pane.error, pane.exited) {
 		(Some(error), _) => Card::Error(error.clone(), pane.plugin.is_some()),
-		(None, Some(status)) => Card::Exited(status, display_path(&pane.cwd)),
+		(None, Some(status)) => Card::Exited(status, place.label.clone()),
 		(None, None) => Card::None,
 	};
 	if view.shown.as_ref() == Some(&card) {
@@ -2623,17 +2640,17 @@ pub fn fit(app: &mut Tern) {
 		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
 			continue;
 		};
+		let place = composer_place(session, view.id, places);
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
 		let live = pane.term.is_some();
 		let caption = pane.label();
-		let place = composer_place(pane, places);
 		let me = super::surface::PaneCx {
 			id:      view.id,
 			focused: focus == Some(view.id) && folded != Some(view.id),
 			caption: &caption,
-			place:   &place,
+			place:   place.as_ref(),
 		};
 		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 			resized |=
@@ -2697,20 +2714,22 @@ pub fn tick(app: &mut Tern) -> bool {
 		frames |= grid.tick(ui, term, window);
 		// A pane that never had a surface, or whose last one is dropped, has
 		// nothing to sync.
-		if let Some(pane) = session.pane_mut(view.id)
-			&& !(view.surfaces.is_empty()
-				&& pane
-					.term
-					.as_ref()
-					.is_none_or(|t| t.screen().surfaces().iter().len() == 0))
+		if view.surfaces.is_empty()
+			&& session
+				.pane(view.id)
+				.and_then(|p| p.term.as_ref())
+				.is_none_or(|t| t.screen().surfaces().iter().len() == 0)
 		{
+			continue;
+		}
+		let place = composer_place(session, view.id, places);
+		if let Some(pane) = session.pane_mut(view.id) {
 			let caption = pane.label();
-			let place = composer_place(pane, places);
 			let me = super::surface::PaneCx {
 				id:      view.id,
 				focused: focus == Some(view.id) && folded != Some(view.id),
 				caption: &caption,
-				place:   &place,
+				place:   place.as_ref(),
 			};
 			if let Some(term) = pane.term.as_mut() {
 				frames |= super::surface::tick(ui, grid, &mut view.surfaces, term, &me, &shown);

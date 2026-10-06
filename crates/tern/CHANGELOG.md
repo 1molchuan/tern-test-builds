@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Add remote host and `tern remote setup` set up hosts you log in to as root: Tern's service there serves root alone, to the keys in root's `~/.ssh/authorized_keys`
+- Pane headers, the status line and omp's composer show folders as omp does: projects in `/work`, `~/Projects` or `~/repos` and scratch folders in `/tmp` by name alone, git worktrees by their project
 
 ### Fixed
 

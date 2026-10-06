@@ -21,7 +21,7 @@ use stencil_ui::{Component, Event, EventKind, Key, NodeId, ScrollBlock, css::Pro
 use super::{Tern, commands::Command, menus, palette, picker, stage};
 use crate::{
 	inbox::{done_detail, exited_detail},
-	session::{Alert, Session, display_path},
+	session::{Alert, Session},
 };
 
 /// Gap between the badge and the popover, and the popover and the window
@@ -686,7 +686,7 @@ impl Seed {
 			Alert::AgentDone => pane.label(),
 			Alert::Bell | Alert::Waiting => self.text.clone(),
 			Alert::Done(status) => done_detail(&self.text, status, self.secs.map(Duration::from_secs)),
-			Alert::Exited(status) => exited_detail(status, &display_path(&pane.cwd)),
+			Alert::Exited(status) => exited_detail(status, &s.place(pane).label),
 		};
 		let id = pane.id;
 		s.record(id, self.alert, detail);

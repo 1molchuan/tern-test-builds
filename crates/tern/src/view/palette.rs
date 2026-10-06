@@ -686,7 +686,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 						.map(crate::session::Pane::label)
 						.unwrap_or_default()
 				),
-				None => display_path(&pane.cwd),
+				None => s.place(pane).label,
 			};
 			out.push(Item {
 				action: Action::Pane(id),

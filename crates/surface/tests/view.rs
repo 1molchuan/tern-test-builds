@@ -2,7 +2,8 @@
 //! `stencil-term` screen and are drawn into a `stencil-ui` document.
 
 use serde_json::{Value, json};
-use stencil_surface::{Chat, EditOp, Env, Hosts, Output, View, Viewport, view::DESIGN_FONT};
+use stencil_icons::Icon;
+use stencil_surface::{Chat, EditOp, Env, Hosts, Output, Place, View, Viewport, view::DESIGN_FONT};
 use stencil_term::{Config, Screen};
 use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
@@ -39,8 +40,9 @@ struct Pane {
 	focused:  bool,
 	/// The host's caption for the composer.
 	caption:  String,
-	/// The directory the host names for the composer bar.
-	place:    String,
+	/// The directory the host names for the composer bar: its label and
+	/// whole path.
+	place:    (String, String),
 	/// The composer draws its Markdown.
 	markdown: bool,
 	/// A plain click opens links.
@@ -84,7 +86,7 @@ impl Pane {
 			still: false,
 			focused: true,
 			caption: String::new(),
-			place: String::new(),
+			place: (String::new(), String::new()),
 			markdown: false,
 			plain: false,
 		}
@@ -124,7 +126,11 @@ impl Pane {
 			chat:              self.chat,
 			focused:           self.focused,
 			caption:           &self.caption,
-			place:             &self.place,
+			place:             Place {
+				label: &self.place.0,
+				path:  &self.place.1,
+				icon:  Icon::Folder,
+			},
 			native_editing:    true,
 			markdown_composer: self.markdown,
 			plain_links:       self.plain,
@@ -2217,7 +2223,7 @@ fn the_composer_bar_names_the_place_before_omps_facts() {
 			.map(|i| (kids[i], kids.get(i + 1).copied()))
 	};
 	assert!(place(&pane).is_none(), "no place, no chip");
-	pane.place = "~/work/stencil".into();
+	pane.place = ("stencil/crates".into(), "/work/stencil/crates".into());
 	pane.sync(None);
 	let (el, next) = place(&pane).expect("the chip sits in the bar");
 	assert_eq!(next, pane.el("extras"), "before omp's facts");
@@ -2228,18 +2234,18 @@ fn the_composer_bar_names_the_place_before_omps_facts() {
 			.find(|&&n| ui.has_class(n, class))
 			.map(|&n| ui.text_content(n))
 	};
-	assert_eq!(part("sf-place-dir").as_deref(), Some("~/work/"));
-	assert_eq!(part("sf-place-leaf").as_deref(), Some("stencil"));
+	assert_eq!(part("sf-place-dir").as_deref(), Some("stencil/"));
+	assert_eq!(part("sf-place-leaf").as_deref(), Some("crates"));
 	let title = ui.node(el).attr("title".into()).and_then(|v| v.text());
-	assert_eq!(title.as_deref(), Some("~/work/stencil"));
+	assert_eq!(title.as_deref(), Some("/work/stencil/crates"), "the whole path in its tooltip");
 	// A redraw of the bar keeps it in place; a new place redraws it.
 	pane.frame(json!([["set", "usage", {"text": "$0.14"}]]));
-	pane.place = "~".into();
+	pane.place = ("~".into(), "~".into());
 	pane.sync(None);
 	let (same, _) = place(&pane).expect("still there");
 	assert_eq!(same, el);
 	assert_eq!(pane.app.ui.text_content(el), "~");
-	pane.place.clear();
+	pane.place.0.clear();
 	pane.sync(None);
 	assert!(place(&pane).is_none(), "gone with the place");
 }
@@ -2485,7 +2491,7 @@ fn sync_data_cold(pane: &mut Pane, viewport: Viewport) {
 		chat: pane.chat,
 		focused: true,
 		caption: "",
-		place: "",
+		place: Place::default(),
 		native_editing: true,
 		markdown_composer: false,
 		plain_links: false,

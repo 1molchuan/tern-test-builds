@@ -923,7 +923,7 @@ fn move_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 		let deck = deck::Deck::of(s, tab);
 		let sub = s
 			.pane(tab.focus)
-			.map(|p| display_path(&p.cwd))
+			.map(|p| s.place(p).label)
 			.unwrap_or_default();
 		Some(Row {
 			pick: Pick::Tab(i),

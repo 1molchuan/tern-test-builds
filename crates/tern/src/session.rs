@@ -471,17 +471,16 @@ impl Pane {
 
 	/// What a window title calls the pane (the studio layout's tabs and
 	/// headers): the program's own
-	/// [`title`](Self::title) when it set one, else the directory and the
-	/// program — `~/Apps/web - zsh` at a prompt, `~: btop - btop` while a
-	/// command runs.
-	pub fn caption(&self) -> String {
+	/// [`title`](Self::title) when it set one, else its directory as `place`
+	/// names it ([`place::Place::label`]) and the program — `~/Apps/web -
+	/// zsh` at a prompt, `~: btop - btop` while a command runs.
+	pub fn caption(&self, place: &str) -> String {
 		if let Some(title) = self.title() {
 			return title.to_owned();
 		}
 		if let Some(web) = self.page() {
 			return web.site();
 		}
-		let dir = display_path(&self.cwd);
 		let base = |word: &str| word.rsplit('/').next().unwrap_or(word).to_owned();
 		if let Some(line) = self
 			.running
@@ -490,7 +489,7 @@ impl Pane {
 			.filter(|l| !l.is_empty())
 		{
 			let program = base(line.split_whitespace().next().unwrap_or(line));
-			return format!("{dir}: {line} - {program}");
+			return format!("{place}: {line} - {program}");
 		}
 		let program = self
 			.command
@@ -498,9 +497,9 @@ impl Pane {
 			.and_then(|c| c.split_whitespace().next())
 			.unwrap_or_else(|| profile::shell());
 		if program.is_empty() {
-			return dir;
+			return place.to_owned();
 		}
-		format!("{dir} - {}", base(program))
+		format!("{place} - {}", base(program))
 	}
 
 	/// The name of the program in front: the running command's, else the
@@ -1160,8 +1159,22 @@ impl Session {
 	pub fn git_of(&self, id: u64) -> Option<&crate::gitinfo::Summary> {
 		self
 			.pane(id)
-			.filter(|p| hosts::host_of(p.id) == hosts::LOCAL)
-			.and_then(|p| self.git.get(&p.cwd))
+			.and_then(|p| self.checkout(p))
+			.map(|c| &c.summary)
+	}
+
+	/// What pane `pane`'s directory shows as a git checkout, when it is
+	/// known and on this machine.
+	fn checkout(&self, pane: &Pane) -> Option<&crate::gitinfo::Checkout> {
+		(hosts::host_of(pane.id) == hosts::LOCAL)
+			.then(|| self.git.get(&pane.cwd))
+			.flatten()
+	}
+
+	/// How the window names pane `pane`'s directory ([`place::Place`]): by
+	/// its linked worktree's project once its checkout is read.
+	pub fn place(&self, pane: &Pane) -> place::Place {
+		place::Place::of(&pane.cwd, &home_dir(), self.checkout(pane))
 	}
 
 	/// Tells the git reader which directories are on screen: those of the
@@ -1218,7 +1231,11 @@ impl Session {
 	pub fn tab_caption(&self, tab: &Tab) -> String {
 		tab.name
 			.clone()
-			.or_else(|| self.pane(tab.focus).map(Pane::caption))
+			.or_else(|| {
+				self
+					.pane(tab.focus)
+					.map(|p| p.caption(&self.place(p).label))
+			})
 			.unwrap_or_default()
 	}
 
@@ -3351,7 +3368,9 @@ impl Session {
 			let kept = self.keeps_open(id);
 			if status == 0 && !kept {
 				self.close_pane(id);
-			} else if let Some(pane) = self.pane_mut(id) {
+			} else if let Some(place) = self.pane(id).map(|p| self.place(p).label)
+				&& let Some(pane) = self.pane_mut(id)
+			{
 				pane.exited = Some(status);
 				pane.agent_prompt = None;
 				pane.agent_pending = false;
@@ -3361,7 +3380,6 @@ impl Session {
 				if status == 0 {
 					continue;
 				}
-				let place = display_path(&pane.cwd);
 				if focus != Some(id) {
 					alerts.push((
 						id,
@@ -3480,6 +3498,7 @@ pub mod git;
 pub mod hosts;
 pub mod notebook;
 pub mod pip;
+pub mod place;
 pub mod plugin;
 pub mod procs;
 pub mod profiler;
@@ -3593,8 +3612,12 @@ pub fn home_dir() -> PathBuf {
 
 /// `path` with the home directory abbreviated to `~`.
 pub fn display_path(path: &Path) -> String {
-	let home = home_dir();
-	match path.strip_prefix(&home) {
+	tilde(path, &home_dir())
+}
+
+/// `path` with `home` abbreviated to `~`.
+fn tilde(path: &Path, home: &Path) -> String {
+	match path.strip_prefix(home) {
 		Ok(rest) if rest.as_os_str().is_empty() => String::from("~"),
 		Ok(rest) => format!("~/{}", rest.display()),
 		Err(_) => path.display().to_string(),

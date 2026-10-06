@@ -176,6 +176,42 @@ pub enum Viewport {
 	},
 }
 
+/// Where the program works, as the host names it ([`Env::place`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place<'a> {
+	/// What the chip reads (`stencil`, `~/notes`), its leading directories
+	/// giving way before its last one. Empty: no chip (the host shows it
+	/// elsewhere, or doesn't know).
+	pub label: &'a str,
+	/// The whole path: the chip's tooltip.
+	pub path:  &'a str,
+	/// The chip's icon: a folder, or the host's mark for the kind of
+	/// directory (Tern: a scratch directory's trash, a worktree's tree).
+	pub icon:  Icon,
+}
+
+/// A [`Place`] as drawn, for the next one to compare with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Placed {
+	label: String,
+	path:  String,
+	icon:  Icon,
+}
+
+impl Placed {
+	/// Whether this is `place`.
+	fn holds(&self, place: Place<'_>) -> bool {
+		self.label == place.label && self.path == place.path && self.icon == place.icon
+	}
+
+	/// Becomes `place`, reusing the strings' buffers.
+	fn set(&mut self, place: Place<'_>) {
+		place.label.clone_into(&mut self.label);
+		place.path.clone_into(&mut self.path);
+		self.icon = place.icon;
+	}
+}
+
 /// Host state for one [`View::sync`] or [`View::fit`].
 #[derive(Clone, Copy)]
 pub struct Env<'a> {
@@ -224,11 +260,9 @@ pub struct Env<'a> {
 	/// command): the folded composer's caption ([`fold`]'s sibling deco,
 	/// `.sf-caption`). Empty: none.
 	pub caption:           &'a str,
-	/// Where the program works, as the host names it (`~`-abbreviated): a
-	/// folder chip in the dock's composer bar ([`sync_place`],
-	/// `.sf-place`), its leading directories giving way before its last
-	/// one. Empty: none (the host shows it elsewhere, or doesn't know).
-	pub place:             &'a str,
+	/// Where the program works, as the host names it: a chip in the dock's
+	/// composer bar ([`sync_place`], `.sf-place`).
+	pub place:             Place<'a>,
 	/// Tern's "Native composer editing" setting: editors keep a native
 	/// selection ([`crate::kinds::editing`], [`View::edit`]) and a click
 	/// places their caret, for a program that applies `edit` events
@@ -638,8 +672,8 @@ pub struct State {
 	/// drawn, and the app it was drawn for.
 	brand:              Option<(NodeId, String)>,
 	/// The directory chip in the composer bar ([`sync_place`]), while
-	/// drawn, and the path it shows.
-	place:              Option<(NodeId, String)>,
+	/// drawn, and the place it shows.
+	place:              Option<(NodeId, Placed)>,
 	/// The composer is folded ([`Env::focused`] was false last sync).
 	folded:             bool,
 	/// The composer's text rows' heights when last measured open (px), to
@@ -824,7 +858,7 @@ struct Drawn {
 	/// [`Env::caption`].
 	caption:  String,
 	/// [`Env::place`].
-	place:    String,
+	place:    Placed,
 	/// The content window requested by the host.
 	viewport: Viewport,
 }
@@ -841,7 +875,7 @@ impl Drawn {
 			&& self.output == is_output(surface)
 			&& self.flags == Self::flags(env)
 			&& self.caption == env.caption
-			&& self.place == env.place
+			&& self.place.holds(env.place)
 			&& self.viewport == env.viewport
 	}
 
@@ -852,7 +886,7 @@ impl Drawn {
 			output:   false,
 			flags:    [false; 4],
 			caption:  String::new(),
-			place:    String::new(),
+			place:    Placed::default(),
 			viewport: Viewport::All,
 		});
 		d.doc = surface.doc().version();
@@ -862,8 +896,8 @@ impl Drawn {
 		if d.caption != env.caption {
 			env.caption.clone_into(&mut d.caption);
 		}
-		if d.place != env.place {
-			env.place.clone_into(&mut d.place);
+		if !d.place.holds(env.place) {
+			d.place.set(env.place);
 		}
 	}
 }
@@ -2718,13 +2752,13 @@ fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 
 /// Keeps the directory the program works in ([`Env::place`]) as a
 /// `div.sf-deco.sf-place` in the dock's composer bar, before omp's facts
-/// (`omp.composer.extras`, else at the bar's end): a folder, then the
-/// leading directories (`span.sf-place-dir`, ellipsized first) and the
+/// (`omp.composer.extras`, else at the bar's end): its icon, then the
+/// label's leading directories (`span.sf-place-dir`, ellipsized first) and
 /// last one (`span.sf-place-leaf`), the whole path in its tooltip. Nowhere
 /// without a bar or a place. True when the DOM changed.
 fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let place = cx.env.place;
-	let col = composer_node(cx.doc()).filter(|_| !place.is_empty());
+	let col = composer_node(cx.doc()).filter(|_| !place.label.is_empty());
 	let host = col.and_then(|col| bar_el(cx, col));
 	let extras = col
 		.and_then(|col| find_role(cx.doc(), col, |r| r == "omp.composer.extras"))
@@ -2739,11 +2773,11 @@ fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		return true;
 	};
 	let mut changed = false;
-	let (el, drawn) = old.unwrap_or_else(|| {
+	let (el, mut drawn) = old.unwrap_or_else(|| {
 		let el = cx.ui.create(Tag::Div);
 		cx.ui.add_class(el, "sf-deco");
 		cx.ui.add_class(el, "sf-place");
-		(el, String::new())
+		(el, Placed::default())
 	});
 	let before = extras.filter(|&e| cx.ui.parent(e) == Some(host));
 	let kids = cx.ui.children(host);
@@ -2755,22 +2789,25 @@ fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		cx.ui.insert_before(host, el, before);
 		changed = true;
 	}
-	if drawn != place {
+	if !drawn.holds(place) {
 		draw_place(cx.ui, el, place);
+		drawn.set(place);
 		changed = true;
 	}
-	cx.st.place = Some((el, place.to_owned()));
+	cx.st.place = Some((el, drawn));
 	changed
 }
 
-/// Fills place chip `el` with `path`: a folder icon, `span.sf-place-dir`
-/// (up to the last `/`) when there is one, `span.sf-place-leaf`.
-fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, path: &str) {
+/// Fills place chip `el` with `place`: its icon, `span.sf-place-dir` (the
+/// label up to its last `/`) when there is one, `span.sf-place-leaf`, the
+/// path as the tooltip.
+fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, place: Place<'_>) {
 	ui.clear_children(el);
-	chips::append_icon(ui, el, Icon::Folder);
-	let (dir, leaf) = match path.trim_end_matches('/').rfind('/') {
-		Some(i) if i + 1 < path.len() => path.split_at(i + 1),
-		_ => ("", path),
+	chips::append_icon(ui, el, place.icon);
+	let label = place.label;
+	let (dir, leaf) = match label.trim_end_matches('/').rfind('/') {
+		Some(i) if i + 1 < label.len() => label.split_at(i + 1),
+		_ => ("", label),
 	};
 	for (class, text) in [("sf-place-dir", dir), ("sf-place-leaf", leaf)] {
 		if text.is_empty() {
@@ -2781,7 +2818,7 @@ fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, path: &str) {
 		ui.append_text(s, text);
 		ui.append(el, s);
 	}
-	ui.set_attr(el, "title", path.to_owned());
+	ui.set_attr(el, "title", place.path.to_owned());
 }
 
 /// The drawn element of composer column `col`'s bar (`omp.composer.bar`).

@@ -1,7 +1,7 @@
 //! Data types of the git backend: repository metadata, HEAD, diff and apply
 //! options.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Resolved git repository metadata, discovered by walking the filesystem —
 /// never a subprocess.
@@ -22,6 +22,22 @@ pub struct GitRepoInfo {
 	/// Reftable repos route ref reads through the git CLI: neither gitoxide nor
 	/// libgit2 can read reftable yet.
 	pub is_reftable:    bool,
+}
+
+impl GitRepoInfo {
+	/// The primary checkout's root when this is a linked worktree (`git
+	/// worktree add`): the directory holding the shared `.git`, else the bare
+	/// repository itself. `None` in a primary checkout or a submodule, whose
+	/// git directory is its common one.
+	pub fn primary_root(&self) -> Option<&Path> {
+		if self.git_dir == self.common_dir {
+			return None;
+		}
+		match self.common_dir.file_name() {
+			Some(name) if name == ".git" => self.common_dir.parent(),
+			_ => Some(&self.common_dir),
+		}
+	}
 }
 
 /// HEAD resolution: on a ref (born or unborn) or detached at a commit.

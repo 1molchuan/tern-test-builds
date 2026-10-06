@@ -19,8 +19,8 @@
 //! let env = Env { surfaces: screen.surfaces(), dark, reduce_motion, program_colors: false,
 //!     font: 13.0, cell: (7.8, 17.0), now: ui.now, viewport: Some((top, bottom)), visible: true,
 //!     sized_headings: false, split_diffs: false, fold_work: false, chat: Chat::Reader,
-//!     focused: true, caption: "", place: "", native_editing: true, markdown_composer: false,
-//!     plain_links: false };
+//!     focused: true, caption: "", place: Place::default(), native_editing: true,
+//!     markdown_composer: false, plain_links: false };
 //! let synced = view.sync(ui, surface, &env);
 //! ui.update(now); // the frame's style and layout
 //! if view.fit(ui, surface, &env) || synced {
@@ -74,7 +74,9 @@ pub use self::{
 		editing::Op as EditOp,
 		editor::{Edited, Misspelling},
 	},
-	view::{Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, View, Viewport, Zoomed},
+	view::{
+		Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, Place, View, Viewport, Zoomed,
+	},
 };
 
 /// The stylesheets (`name`, source) in cascade order, which hosts add once

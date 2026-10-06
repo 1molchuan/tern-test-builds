@@ -422,6 +422,7 @@ mod tests {
 		assert_eq!(info.git_dir, root.join(".git"));
 		assert_eq!(info.common_dir, info.git_dir);
 		assert!(info.head_path.is_file());
+		assert_eq!(info.primary_root(), None, "a primary checkout links to none");
 	}
 
 	#[cfg(unix)]
@@ -486,6 +487,11 @@ mod tests {
 		assert_eq!(info.repo_root, std::path::absolute(&linked).unwrap());
 		assert!(info.head_path.is_file());
 		assert_ne!(info.git_dir, info.common_dir);
+		// git writes the pointer through the real path (`/private/var` on macOS).
+		let primary = info
+			.primary_root()
+			.expect("a linked worktree's primary checkout");
+		assert_eq!(fs::canonicalize(primary).unwrap(), fs::canonicalize(&main).unwrap());
 	}
 
 	#[test]

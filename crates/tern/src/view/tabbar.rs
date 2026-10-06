@@ -64,7 +64,7 @@ use super::{
 	tabdrag::{self, List},
 };
 use crate::{
-	session::{Alert, Session, TabColor, display_path, duration},
+	session::{Alert, Session, TabColor, duration, place::Place},
 	settings::Layout,
 };
 
@@ -134,8 +134,8 @@ pub struct TabRow {
 pub struct Status {
 	/// The focused pane (another pane's run state shows at once).
 	pub pane:    u64,
-	/// Working directory, `~`-abbreviated.
-	pub cwd:     String,
+	/// Working directory as the window names it.
+	pub place:   Place,
 	/// Its git summary ([`super::place::GitPart`]).
 	pub git:     Option<crate::gitinfo::Summary>,
 	/// The running command.
@@ -237,7 +237,7 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 			let panes = t.root.leaves().len();
 			let cwd = s
 				.pane(t.focus)
-				.map(|p| display_path(&p.cwd))
+				.map(|p| s.place(p).label)
 				.unwrap_or_default();
 			let title = retitle
 				.then(|| plugins.tab_title(&crate::plugins::TabInput::of(s, t)))
@@ -763,7 +763,7 @@ pub fn status(s: &Session, plugins: &crate::plugins::Window) -> Status {
 		} else {
 			Vec::new()
 		},
-		cwd:     display_path(&p.cwd),
+		place:   s.place(p),
 		git:     s.git_of(p.id).cloned(),
 		running: p
 			.running
@@ -1275,8 +1275,8 @@ fn sync_status(app: &mut Tern, s: &Status) {
 	// starting and another pane's state show at once.
 	let snap = s.running.is_some() || t.status.as_ref().is_none_or(|was| was.pane != s.pane);
 	let ui = &mut app.ui;
-	ui.set_text(cwd, &s.cwd);
-	ui.set_attr(cwd, "title", s.cwd.clone());
+	ui.set_text(cwd, &s.place.label);
+	ui.set_attr(cwd, "title", s.place.path.clone());
 	git.sync(ui, s.git.as_ref());
 	let (tone, text, title) = match (&s.running, &s.last) {
 		(Some(line), _) => (None, line.clone(), line.clone()),

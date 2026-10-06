@@ -74,6 +74,7 @@ use stencil_window::{CommandError, Settle};
 use super::{Tern, lightbox, menus};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::session::Pane;
+use crate::session::place::Place;
 
 /// Largest APC body the player sends in one message (the protocol's
 /// default `apc` limit); longer ones are chunked.
@@ -189,9 +190,9 @@ pub struct PaneCx<'a> {
 	/// folded composer's caption.
 	pub caption: &'a str,
 	/// The pane's directory for the composer bar
-	/// ([`stencil_surface::Env::place`]), empty when the window shows it
+	/// ([`stencil_surface::Env::place`]), none when the window shows it
 	/// already (the status bar, a pane header).
-	pub place:   &'a str,
+	pub place:   Option<&'a Place>,
 }
 
 /// What a view asked the window to do (menus, the clipboard, URLs, images).
@@ -264,7 +265,7 @@ fn cell(grid: &Grid, screen: &stencil_term::Screen) -> (f32, f32) {
 }
 
 /// What a view of `surfaces` in pane `pane` syncs and fits with.
-const fn env<'a>(
+fn env<'a>(
 	surfaces: &'a stencil_term::Surfaces,
 	cx: &Cx,
 	pane: &PaneCx<'a>,
@@ -288,7 +289,13 @@ const fn env<'a>(
 		chat: cx.chat,
 		focused: pane.focused,
 		caption: pane.caption,
-		place: pane.place,
+		place: pane
+			.place
+			.map_or_else(stencil_surface::Place::default, |p| stencil_surface::Place {
+				label: &p.label,
+				path:  &p.path,
+				icon:  p.icon,
+			}),
 		native_editing: cx.native_editing,
 		markdown_composer: cx.markdown_composer,
 		plain_links: cx.plain_links,
