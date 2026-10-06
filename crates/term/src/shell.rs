@@ -1,6 +1,7 @@
 //! Shell integration: what makes zsh, bash, fish and PowerShell tell the
 //! terminal where their prompts and commands begin and end, which directory
-//! they are in, and what the window title should be.
+//! they are in, and what the window title should be, and what makes their
+//! `ssh` carry the terminal's terminfo entry to the host (`shell/ssh/ssh.sh`).
 //!
 //! The scripts live in `crates/term/shell` and are embedded here. [`install`]
 //! writes them out, and [`inject`] rewrites one shell's spawn so that it reads
@@ -83,6 +84,9 @@ const SCRIPTS: &[(&str, &str)] = &[
 	// reads it at the first prompt, when the pane asks for native completion.
 	("fish/tern-complete.fish", include_str!("../shell/fish/tern-complete.fish")),
 	("powershell/kitty-integration.ps1", POWERSHELL),
+	// Run by every shell's `ssh` function; it keeps what each host got next to
+	// itself, in `ssh/hosts`.
+	("ssh/ssh.sh", include_str!("../shell/ssh/ssh.sh")),
 ];
 
 /// The shells integration can be injected into.
@@ -146,8 +150,8 @@ pub(crate) fn installed(dir: &Path) -> bool {
 ///
 /// The flags in `KITTY_SHELL_INTEGRATION` are the caller's to choose: when the
 /// variable is absent it is set to `enabled`. `invalid` means the caller meant
-/// the default. The scripts honor `no-prompt-mark`, `no-cwd`, `no-title` and
-/// `no-cursor`; zsh also `native-prompt=native|p10k`.
+/// the default. The scripts honor `no-prompt-mark`, `no-cwd`, `no-title`,
+/// `no-cursor` and `no-ssh`; zsh also `native-prompt=native|p10k`.
 pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	let Some(shell) = shell_name(program) else {
 		return false;
@@ -1318,6 +1322,13 @@ mod tests {
 			let no_cwd = run("enabled no-cwd");
 			assert!(!no_cwd.contains("\x1b]7;"), "{shell}:\n{no_cwd:?}");
 			assert!(no_cwd.contains("\x1b]2;"), "{shell}:\n{no_cwd:?}");
+			let ssh = |flags: &str| {
+				run_shell(shell, &[], &home, &cwd, &integration, "type ssh\nexit\n", flags)
+			};
+			let wrapped = ssh("enabled");
+			assert!(wrapped.contains("function"), "{shell} left ssh alone:\n{wrapped:?}");
+			let plain = ssh("enabled no-ssh");
+			assert!(!plain.contains("function"), "{shell} wrapped ssh:\n{plain:?}");
 
 			let _ = fs::remove_dir_all(&home);
 			let _ = fs::remove_dir_all(&cwd);
@@ -1395,5 +1406,210 @@ mod tests {
 			.map(|dir| Path::new(dir).join(name))
 			.find(|p| p.exists())
 			.map(|p| p.display().to_string())
+	}
+
+	/// A stand-in for ssh, first on `PATH` for [`SshRig`]. `-G` answers for a
+	/// host `me@box:22` with the `requesttty` ssh makes of `-t`, `-tt` and
+	/// `-T`. Anything else is a connection, logged to `$FAKE_LOG` with the
+	/// TERM it got; one that is to be shared (`-M`) leaves its socket and runs
+	/// its command as the host's login shell would, in `$FAKE_HOME`, unless
+	/// `$FAKE_DOWN` has it fail the way an unreachable host does.
+	#[cfg(unix)]
+	const FAKE_SSH: &str = r#"#!/bin/sh
+if [ "$1" = -G ]; then
+	tty=auto
+	for a in "$@"; do
+		case $a in
+			-t) if [ $tty = true ]; then tty=force; else tty=true; fi ;;
+			-tt) tty=force ;;
+			-T) tty=false ;;
+		esac
+	done
+	printf 'user me\nhostname box\nport 22\nrequesttty %s\nsessiontype default\n' "$tty"
+	exit 0
+fi
+printf 'TERM=%s %s\n' "$TERM" "$*" >> "$FAKE_LOG"
+[ -z "$FAKE_DOWN" ] || exit 255
+socket= previous= last=
+for a in "$@"; do
+	[ "$previous" = -S ] && socket=$a
+	previous=$a last=$a
+done
+case " $* " in
+	*" -M "*) : > "$socket"; HOME=$FAKE_HOME exec sh -c "$last" ;;
+esac
+"#;
+
+	/// What sessions get once the entry is not used: [`FAKE_SSH`] logs the
+	/// options ssh.sh adds before the user's.
+	#[cfg(unix)]
+	const SEND_ENV: &str = "-o SendEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION";
+
+	/// ssh.sh from installed scripts, run as the shells' `ssh` function runs
+	/// it, with [`FAKE_SSH`] for ssh and the compiled entry in TERMINFO.
+	#[cfg(unix)]
+	struct SshRig {
+		root:        PathBuf,
+		integration: PathBuf,
+		terminfo:    PathBuf,
+		/// The host's home directory.
+		host:        PathBuf,
+		log:         PathBuf,
+	}
+
+	#[cfg(unix)]
+	impl SshRig {
+		fn new(tag: &str) -> Self {
+			use std::os::unix::fs::PermissionsExt;
+
+			let root = scratch(tag);
+			let rig = Self {
+				integration: root.join("integration"),
+				terminfo: root.join("terminfo"),
+				host: root.join("host"),
+				log: root.join("log"),
+				root,
+			};
+			install(&rig.integration).expect("install");
+			crate::terminfo::install(&rig.terminfo).expect("terminfo");
+			fs::create_dir_all(&rig.host).expect("host");
+			let ssh = rig.root.join("bin/ssh");
+			write_atomic(&ssh, FAKE_SSH.as_bytes()).expect("fake ssh");
+			fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).expect("chmod");
+			rig
+		}
+
+		/// Runs `ssh args`, stdin not a terminal, `down` as [`FAKE_SSH`] has
+		/// it: the exit status, each connection made and what was printed.
+		fn run(&self, args: &[&str], down: bool) -> (Option<i32>, Vec<String>, String) {
+			let _ = fs::remove_file(&self.log);
+			let path = format!(
+				"{}:{}",
+				self.root.join("bin").display(),
+				std::env::var("PATH").unwrap_or_default()
+			);
+			let mut command = std::process::Command::new("sh");
+			command
+				.arg(self.integration.join("ssh/ssh.sh"))
+				.args(args)
+				.env_clear()
+				.env("PATH", path)
+				.env("TERM", "xterm-kitty")
+				.env("TERMINFO", &self.terminfo)
+				.env("FAKE_LOG", &self.log)
+				.env("FAKE_HOME", &self.host)
+				.stdin(std::process::Stdio::null());
+			if down {
+				command.env("FAKE_DOWN", "1");
+			}
+			let out = command.output().expect("run ssh.sh");
+			let calls = fs::read_to_string(&self.log).unwrap_or_default();
+			(
+				out.status.code(),
+				calls.lines().map(str::to_owned).collect(),
+				String::from_utf8_lossy(&out.stderr).into_owned(),
+			)
+		}
+
+		/// What ssh.sh recorded for the hosts.
+		fn hosts(&self) -> String {
+			fs::read_to_string(self.integration.join("ssh/hosts")).unwrap_or_default()
+		}
+	}
+
+	#[cfg(unix)]
+	impl Drop for SshRig {
+		fn drop(&mut self) {
+			let _ = fs::remove_dir_all(&self.root);
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_copies_the_terminfo_entry_to_a_host_once() {
+		let rig = SshRig::new("ssh-copy");
+		let entry = rig.terminfo.join("x/xterm-kitty");
+		let compiled = fs::read(&entry).expect("entry");
+
+		// The entry goes over a connection of its own, with the options from
+		// either side of the destination and without the command; the session
+		// shares that connection and keeps TERM.
+		let (status, calls, _) = rig.run(&["-p", "2222", "box", "-tt", "--", "htop"], false);
+		assert_eq!(status, Some(0));
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert!(calls[0].contains(" -M -S /tmp/ssh-terminfo."), "{}", calls[0]);
+		assert!(calls[0].contains(" -p 2222 -tt -T -- box sh -c "), "{}", calls[0]);
+		assert!(!calls[0].contains("htop"), "{}", calls[0]);
+		assert!(
+			calls[1].starts_with("TERM=xterm-kitty -o ControlMaster=no -S /tmp/ssh-terminfo."),
+			"{}",
+			calls[1]
+		);
+		assert!(calls[1].ends_with(&format!("{SEND_ENV} -p 2222 box -tt -- htop")), "{}", calls[1]);
+		for name in ["x/xterm-kitty", "78/xterm-kitty"] {
+			let copied = fs::read(rig.host.join(".terminfo").join(name)).expect(name);
+			assert!(copied == compiled, "{name} differs from the entry");
+		}
+
+		// The host has it now.
+		let (_, calls, _) = rig.run(&["-tt", "box"], false);
+		assert_eq!(calls, [format!("TERM=xterm-kitty {SEND_ENV} -tt box")]);
+
+		// A new entry, as a new version of the terminal brings, goes again.
+		fs::write(&entry, b"new entry").expect("change the entry");
+		let (_, calls, _) = rig.run(&["-tt", "box"], false);
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert_eq!(fs::read(rig.host.join(".terminfo/x/xterm-kitty")).expect("copied"), b"new entry");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_uses_xterm_256color_on_a_host_that_cannot_take_the_entry() {
+		let rig = SshRig::new("ssh-refuse");
+		// A file where the directory would go.
+		fs::write(rig.host.join(".terminfo"), "").expect("block ~/.terminfo");
+
+		let (status, calls, stderr) = rig.run(&["-tt", "box"], false);
+		assert_eq!(status, Some(0));
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert!(
+			calls[1].starts_with("TERM=xterm-256color -o ControlMaster=no -S /tmp/ssh-terminfo."),
+			"{}",
+			calls[1]
+		);
+		assert!(stderr.contains("TERM=xterm-256color"), "{stderr}");
+
+		// Not tried again.
+		let (_, calls, stderr) = rig.run(&["-tt", "box"], false);
+		assert_eq!(calls, [format!("TERM=xterm-256color {SEND_ENV} -tt box")]);
+		assert!(stderr.is_empty(), "{stderr}");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_that_cannot_connect_stops_and_tries_again_next_time() {
+		let rig = SshRig::new("ssh-down");
+		// ssh said why already; a second connection would only say it again.
+		let (status, calls, _) = rig.run(&["-tt", "box"], true);
+		assert_eq!(status, Some(255));
+		assert_eq!(calls.len(), 1, "{calls:#?}");
+		assert_eq!(rig.hosts(), "");
+
+		let (_, calls, _) = rig.run(&["-tt", "box"], false);
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert!(calls[1].starts_with("TERM=xterm-kitty "), "{}", calls[1]);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_without_a_pseudoterminal_runs_as_asked() {
+		let rig = SshRig::new("ssh-plain");
+		// TERM goes nowhere without one: a command, no terminal on stdin, -T,
+		// or no session at all.
+		for args in [&["box", "uptime"][..], &["box"], &["-T", "box"], &["-N", "box"]] {
+			let (_, calls, _) = rig.run(args, false);
+			assert_eq!(calls, [format!("TERM=xterm-kitty {}", args.join(" "))]);
+		}
+		assert_eq!(rig.hosts(), "");
 	}
 }

@@ -16,8 +16,11 @@
 #   CSI 5 SP q         the cursor is a bar while the prompt is up
 #   CSI 2 SP q         the cursor is a block while a command runs
 #
+# `ssh` becomes a function that carries the terminal's terminfo entry to the
+# host (see ../../ssh/ssh.sh), unless the user's configuration defines one.
+#
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title and no-cursor.
+# no-title, no-cursor and no-ssh.
 
 if set -q KITTY_FISH_XDG_DATA_DIR
 	set --local integration_dir "$KITTY_FISH_XDG_DATA_DIR"
@@ -194,12 +197,15 @@ function __ksi_postexec --on-event fish_postexec --description "Reports how a co
 	test "$__ksi_marks_on" = 1; and __ksi_printf '\e]133;D;%s\a' $code
 end
 
+set --global __ksi_ssh_script (status dirname)/../../ssh/ssh.sh
+
 function __ksi_setup --on-event fish_prompt --description "Turns the integration on after the user's configuration has run"
 	functions --erase __ksi_setup
 	set --global __ksi_marks_on 1
 	set --global __ksi_cwd_on 1
 	set --global __ksi_title_on 1
 	set --global __ksi_cursor_on 1
+	set --local ssh 1
 	for flag in (string split ' ' -- "$KITTY_SHELL_INTEGRATION")
 		switch $flag
 			case no-prompt-mark
@@ -210,9 +216,21 @@ function __ksi_setup --on-event fish_prompt --description "Turns the integration
 				set --global __ksi_title_on 0
 			case no-cursor
 				set --global __ksi_cursor_on 0
+			case no-ssh
+				set ssh 0
 		end
 	end
 	set --erase KITTY_SHELL_INTEGRATION
+	# `functions -q` loads the user's own from their functions directory.
+	if test $ssh = 1; and not functions -q ssh
+		function ssh --description "ssh, carrying the terminal's terminfo entry to the host"
+			if test -r $__ksi_ssh_script
+				command sh $__ksi_ssh_script $argv
+			else
+				command ssh $argv
+			end
+		end
+	end
 end
 
 # Tab opens Tern's native completion list: see ../tern-complete.fish.

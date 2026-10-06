@@ -102,7 +102,7 @@ pub enum ShellIntegration {
 	Disabled,
 	/// Install the scripts and set `KITTY_SHELL_INTEGRATION` to these flags
 	/// (`enabled`, `no-cursor`, `no-title`, `no-cwd`, `no-prompt-mark`,
-	/// `native-prompt=<style>`).
+	/// `no-ssh`, `native-prompt=<style>`).
 	Flags(String),
 	/// [`Self::Enabled`], and zsh hands its prompt to the terminal in this
 	/// style (flag `native-prompt=<style>`): the integration turns

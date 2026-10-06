@@ -19,8 +19,14 @@
 #   CSI 5 SP q         the cursor is a bar while the prompt is up
 #   CSI 2 SP q         the cursor is a block while a command runs
 #
+# `ssh` becomes a function that carries the terminal's terminfo entry to the
+# host (see ../ssh/ssh.sh), unless the profiles defined one. Windows has no sh
+# to run that with, and its ssh shares no connections: there, ssh runs with
+# TERM=xterm-256color when TERM's entry is the terminal's own (in TERMINFO),
+# which hosts don't have.
+#
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title and no-cursor.
+# no-title, no-cursor and no-ssh.
 
 $global:__ksi = @{
 	marks   = $true
@@ -36,6 +42,12 @@ $global:__ksi = @{
 	readline = $null
 	# The LocationChangedAction there was before ours, which ours runs first.
 	location = $null
+	# Whether to wrap ssh, and the script that does it.
+	ssh     = $true
+	sshScript = if ($env:KITTY_POWERSHELL_SCRIPT) {
+		[System.IO.Path]::GetFullPath([System.IO.Path]::Combine(
+			[System.IO.Path]::GetDirectoryName($env:KITTY_POWERSHELL_SCRIPT), '..', 'ssh', 'ssh.sh'))
+	}
 }
 foreach ($flag in -split "$env:KITTY_SHELL_INTEGRATION") {
 	switch ($flag) {
@@ -43,6 +55,7 @@ foreach ($flag in -split "$env:KITTY_SHELL_INTEGRATION") {
 		'no-cwd' { $global:__ksi.cwd = $false }
 		'no-title' { $global:__ksi.title = $false }
 		'no-cursor' { $global:__ksi.cursor = $false }
+		'no-ssh' { $global:__ksi.ssh = $false }
 	}
 }
 Remove-Item Env:KITTY_SHELL_INTEGRATION, Env:KITTY_POWERSHELL_SCRIPT -ErrorAction SilentlyContinue
@@ -131,5 +144,30 @@ if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction Silentl
 			} catch {}
 		}
 		$line
+	}
+}
+
+# ssh through ssh.sh where there is a sh, else (Windows) with TERM replaced by
+# one hosts know when TERM's entry is the terminal's own.
+if ($global:__ksi.ssh -and -not (Get-Command ssh -CommandType Function, Alias -ErrorAction SilentlyContinue)) {
+	function global:ssh {
+		$script = $global:__ksi.sshScript
+		if ([System.IO.Path]::DirectorySeparatorChar -eq '/' -and $script -and [System.IO.File]::Exists($script)) {
+			& sh $script @args
+			return
+		}
+		$exe = Get-Command ssh -CommandType Application -ErrorAction Stop | Select-Object -First 1
+		$term = $env:TERM
+		if (-not ($term -and $env:TERMINFO -and
+			[System.IO.File]::Exists([System.IO.Path]::Combine($env:TERMINFO, $term.Substring(0, 1), $term)))) {
+			& $exe @args
+			return
+		}
+		$env:TERM = 'xterm-256color'
+		try {
+			& $exe -o 'SendEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION' @args
+		} finally {
+			$env:TERM = $term
+		}
 	}
 }

@@ -5,7 +5,9 @@
 //! database: `TERM=xterm-kitty` is useless unless an entry of that name is
 //! installed. [`install`] writes the entry into a directory the caller then
 //! hands to the child as `TERMINFO`; the entry is compiled here rather than
-//! shelled out to `tic`, which may not exist on the machine.
+//! shelled out to `tic`, which may not exist on the machine. ssh does not carry
+//! `TERMINFO` along: the shell integration's `ssh` copies the compiled entry
+//! from there to each host it logs in to (`shell/ssh/ssh.sh`).
 //!
 //! [`xtgettcap`] answers the `DCS + q` query, which programs use to ask the
 //! terminal about one capability at a time (the modern replacement for

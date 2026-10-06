@@ -12,13 +12,16 @@
 #   CSI 5 SP q         the cursor is a bar while the prompt is up
 #   CSI 2 SP q         the cursor is a block while a command runs
 #
+# `ssh` becomes a function that carries the terminal's terminfo entry to the
+# host (see ../ssh/ssh.sh), unless the user's own .zshenv defined one.
+#
 # The marks that belong to the prompt are put into PS1 and PS2, and are put
 # there again before every prompt: zsh reads its startup files after this, and
 # themes are free to replace the prompt afterwards.
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title and no-cursor. native-prompt=<look> (`native` or `p10k`) has
-# powerlevel10k's prompt drawn by the terminal: see native-prompt.
+# no-title, no-cursor and no-ssh. native-prompt=<look> (`native` or `p10k`)
+# has powerlevel10k's prompt drawn by the terminal: see native-prompt.
 #
 # zsh expands aliases as it reads, and the user's .zshenv may have defined
 # some: this file, and the files it reads, are read with aliases off, which
@@ -35,13 +38,14 @@ if [[ ! -o interactive || -z "${KITTY_SHELL_INTEGRATION-}" || -n "${_ksi_loaded-
 fi
 'builtin' 'typeset' -g _ksi_loaded=1
 
-'builtin' 'typeset' -g _ksi_marks=1 _ksi_cwd=1 _ksi_title=1 _ksi_cursor=1 _ksi_native_prompt=
+'builtin' 'typeset' -g _ksi_marks=1 _ksi_cwd=1 _ksi_title=1 _ksi_cursor=1 _ksi_ssh=1 _ksi_native_prompt=
 for _ksi_flag in ${(s: :)KITTY_SHELL_INTEGRATION}; do
 	case $_ksi_flag in
 		no-prompt-mark) _ksi_marks=0 ;;
 		no-cwd) _ksi_cwd=0 ;;
 		no-title) _ksi_title=0 ;;
 		no-cursor) _ksi_cursor=0 ;;
+		no-ssh) _ksi_ssh=0 ;;
 		native-prompt=*) _ksi_native_prompt=${_ksi_flag#*=} ;;
 	esac
 done
@@ -267,6 +271,20 @@ if [[ -n $_ksi_native_prompt ]]; then
 	'builtin' 'unset' '_ksi_dir'
 fi
 'builtin' 'unset' '_ksi_native_prompt'
+
+# `${(%):-%x}` is this file; ssh.sh is in ../ssh. A function the user defines
+# later, in .zshrc, replaces this one.
+if (( _ksi_ssh && ! $+functions[ssh] )); then
+	'builtin' 'typeset' -g _ksi_ssh_script="${${(%):-%x}:A:h:h}/ssh/ssh.sh"
+	ssh() {
+		if [[ -r $_ksi_ssh_script ]]; then
+			command sh "$_ksi_ssh_script" "$@"
+		else
+			command ssh "$@"
+		fi
+	}
+fi
+'builtin' 'unset' '_ksi_ssh'
 
 # Tab opens Tern's native completion list: see tern-complete, next to this file.
 [[ ${TERN_COMPLETE-} != 1 || ! -r "${${(%):-%x}:A:h}/tern-complete" ]] ||

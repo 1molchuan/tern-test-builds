@@ -16,8 +16,11 @@
 #   CSI 5 SP q         the cursor is a bar while the prompt is up
 #   CSI 2 SP q         the cursor is a block while a command runs
 #
+# `ssh` becomes a function that carries the terminal's terminfo entry to the
+# host (see ../ssh/ssh.sh), unless the startup files defined one.
+#
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title and no-cursor.
+# no-title, no-cursor and no-ssh.
 
 [[ $- == *i* ]] || return
 [[ -n ${KITTY_SHELL_INTEGRATION-} ]] || return
@@ -89,12 +92,14 @@ _ksi_marks=1
 _ksi_cwd=1
 _ksi_title=1
 _ksi_cursor=1
+_ksi_ssh=1
 for _ksi_flag in $_ksi_value; do
 	case $_ksi_flag in
 		no-prompt-mark) _ksi_marks=0 ;;
 		no-cwd) _ksi_cwd=0 ;;
 		no-title) _ksi_title=0 ;;
 		no-cursor) _ksi_cursor=0 ;;
+		no-ssh) _ksi_ssh=0 ;;
 	esac
 done
 builtin unset _ksi_value _ksi_flag _ksi_inject
@@ -409,6 +414,19 @@ else
 	PROMPT_COMMAND="$_ksi_pc; $PROMPT_COMMAND; $_ksi_armed"
 fi
 builtin unset _ksi_pc _ksi_armed
+
+# ssh.sh is in ../ssh. A function the startup files defined is kept.
+if (( _ksi_ssh )) && ! builtin declare -F ssh > /dev/null; then
+	_ksi_ssh_script=${BASH_SOURCE[0]%/*}/../ssh/ssh.sh
+	ssh() {
+		if [[ -r $_ksi_ssh_script ]]; then
+			builtin command sh "$_ksi_ssh_script" "$@"
+		else
+			builtin command ssh "$@"
+		fi
+	}
+fi
+builtin unset _ksi_ssh
 
 # Tab opens Tern's native completion list: see tern-complete.bash, next to this file.
 [[ ${TERN_COMPLETE-} != 1 || ! -r ${BASH_SOURCE[0]%/*}/tern-complete.bash ]] ||
