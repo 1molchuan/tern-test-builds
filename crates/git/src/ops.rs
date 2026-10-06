@@ -225,6 +225,7 @@ pub enum Op {
 
 /// git-flow branch names and prefixes (Preferences › Gitflow).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Gitflow {
 	/// Production branch.
 	pub main:    String,
