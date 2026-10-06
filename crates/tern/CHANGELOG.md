@@ -53,6 +53,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Selecting text in an open omp tool block, such as a long command, no longer folds it when you release the mouse; a plain click still folds it
 - zsh options such as `ksh_arrays`, `no_unset` or `ignore_braces` in your `.zshrc` no longer break the shell integration or the native prompt (a stray `[1]` in the prompt, `parse error near }`, or `parameter not set` on every key)
 - On Windows, the Shell setting recognizes a shell however its name is capitalized (`PowerShell.EXE`, `CMD.EXE`)
+- Typing right after a prompt no longer stalls with an imported powerlevel10k prompt: your own p10k segments run once per prompt, not again when the git status arrives
 
 ## 0.5.1
 

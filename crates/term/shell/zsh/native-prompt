@@ -158,6 +158,9 @@ fi
 'builtin' 'typeset' -gi _npp_active=0
 # The layout signature a fallback was decided for; unchanged means no recheck.
 'builtin' 'typeset' -g _npp_rejected=
+# 1 while a render draws the user's own segments as they were (see
+# _npp_async_update).
+'builtin' 'typeset' -gi _npp_replay=0
 
 # ---------------------------------------------------------------------------
 # Fallback verdicts
@@ -551,7 +554,39 @@ _npp_records_reset() {
 	typeset -ga _npp_rbody=() _npp_rsoc=()
 }
 
-# Renders the elements $@ on line $_npp_line, side $_npp_side.
+# Keeps the records of the render that just ran its elements when the user's
+# own segments (`prompt_<element>`) drew any: _npp_user_at names the records
+# each of them drew (by `<line><side><position>`: the first and the last),
+# replayed by a render for a git status answer (_npp_async_update).
+_npp_user_keep() {
+	(( $#_npp_user_at )) || return 0
+	typeset -ga _npp_kept_rk=("${_npp_rk[@]}") _npp_kept_rkey=("${_npp_rkey[@]}")
+	typeset -ga _npp_kept_rline=("${_npp_rline[@]}") _npp_kept_rside=("${_npp_rside[@]}")
+	typeset -ga _npp_kept_rpos=("${_npp_rpos[@]}") _npp_kept_rchain=("${_npp_rchain[@]}")
+	typeset -ga _npp_kept_rbody=("${_npp_rbody[@]}") _npp_kept_rsoc=("${_npp_rsoc[@]}")
+}
+
+# Draws again what the user's own segment at $1 (`<line><side><position>`)
+# drew at the last full render (_npp_user_keep); 1 when that render did not
+# run it.
+_npp_user_replay() {
+	(( $+_npp_user_at[$1] )) || return 1
+	local -a span=(${=_npp_user_at[$1]})
+	local -i r
+	for (( r = span[1]; r <= span[2]; r++ )); do
+		_npp_rk+=("$_npp_kept_rk[r]")
+		_npp_rkey+=("$_npp_kept_rkey[r]")
+		_npp_rline+=("$_npp_kept_rline[r]")
+		_npp_rside+=("$_npp_kept_rside[r]")
+		_npp_rpos+=("$_npp_kept_rpos[r]")
+		_npp_rchain+=("$_npp_kept_rchain[r]")
+		_npp_rbody+=("$_npp_kept_rbody[r]")
+		_npp_rsoc+=("$_npp_kept_rsoc[r]")
+	done
+}
+
+# Renders the elements $@ on line $_npp_line, side $_npp_side; a user's own
+# segment draws what it drew at the last full render while `_npp_replay`.
 _npp_render_elements() {
 	local -i _npp_pos=0 _npp_chain=0 _npp_at=0
 	local e _npp_kind
@@ -560,9 +595,11 @@ _npp_render_elements() {
 		[[ $e == *_joined ]] || _npp_chain=_npp_pos
 		_npp_kind=${e%_joined}
 		if (( $+_npp_user[$_npp_kind] )); then
-			local -i _npp_in_user=1
+			(( _npp_replay )) && _npp_user_replay $_npp_line$_npp_side$_npp_pos && continue
+			local -i _npp_in_user=1 _npp_from=$(( $#_npp_rk + 1 ))
 			prompt_$_npp_kind
 			_npp_in_user=0
+			(( _npp_replay )) || _npp_user_at[$_npp_line$_npp_side$_npp_pos]="$_npp_from $#_npp_rk"
 		elif (( $+functions[_npp_seg_$_npp_kind] )); then
 			_npp_seg_$_npp_kind
 		fi
@@ -849,6 +886,7 @@ _npp_emit_update() {
 # configuration (and the columns PS1 leaves for its input prefix).
 _npp_render() {
 	_npp_records_reset
+	(( _npp_replay )) || typeset -gA _npp_user_at=()
 	local -i _npp_line=1
 	local _npp_side=l
 	_npp_render_elements $_npp_l1
@@ -857,6 +895,7 @@ _npp_render() {
 	_npp_line=2
 	_npp_side=l
 	_npp_render_elements $_npp_l2
+	(( _npp_replay )) || _npp_user_keep
 	_npp_soc_update
 	_npp_assemble
 }
@@ -982,9 +1021,14 @@ _npp_cached_cmd() {
 }
 
 # Re-renders for a fact that arrived while the prompt is up and tells the
-# terminal, unless the line was already accepted.
+# terminal, unless the line was already accepted. For a git status answer
+# (`vcs`) the user's own segments draw what they drew at this prompt's render
+# instead of running again, as p10k then redraws only its vcs segment: this
+# runs while the user types, and theirs may run programs.
 _npp_async_update() {
 	(( _npp_active && ! _npp_on_preset && ! _npp_sync )) || return 0
+	local -i _npp_replay=0
+	[[ $1 == vcs ]] && _npp_replay=1
 	local was=$_npp_json
 	_npp_render
 	[[ -z $_npp_line_finished && $_npp_json != $was ]] || return 0
@@ -1521,7 +1565,7 @@ _npp_vcs_resume() {
 	fi
 	(( _npp_active )) || return 0
 	_npp_vcs_settle
-	_npp_async_update
+	_npp_async_update vcs
 }
 
 # ---------------------------------------------------------------------------

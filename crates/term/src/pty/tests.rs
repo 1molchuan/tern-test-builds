@@ -1040,6 +1040,48 @@ fn an_imported_p10k_config_on_backgrounds_is_drawn_as_native_shapes() {
 }
 
 #[test]
+fn a_git_status_answer_redraws_the_bar_without_running_the_users_own_segments_again() {
+	// The user's own segments (p10k's custom segment API) run once per
+	// prompt: the git status arrives while the user types, and p10k then
+	// redraws only its vcs segment. Theirs may run programs.
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = p10k_fixture("replay", "runs");
+	if !fixture.join(".git").is_dir() {
+		let _ = std::fs::remove_dir_all(&fixture);
+		return;
+	}
+	let zshrc = fixture.join(".zshrc");
+	let mut rc = std::fs::read_to_string(&zshrc).unwrap();
+	rc.push_str("prompt_runs() { (( ++RUNS )); p10k segment -t \"RUNS=$RUNS\" }\n");
+	std::fs::write(&zshrc, rc).unwrap();
+	let right = |bar: &crate::PromptBar| match &bar.look {
+		crate::prompt_bar::BarLook::Styled(styled) => styled
+			.right
+			.iter()
+			.map(|entry| entry.plain())
+			.collect::<String>(),
+		other => panic!("not styled: {other:?}"),
+	};
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Imported, 100);
+	// The first prompt asks git once its bar is out: the branch comes as an
+	// update of the bar.
+	settle(&mut term, |term| find_bar(term).is_some_and(|bar| styled_left(&bar).contains("trunk")))
+		.unwrap();
+	let bar = live_bar(&term).unwrap().1;
+	assert!(right(&bar).contains("RUNS=1"), "{bar:?}");
+	// The next prompt runs it again.
+	term.write(b"true\n");
+	settle(&mut term, |term| {
+		bar_states(term).len() == 2
+			&& live_bar(term).is_some_and(|(_, bar)| right(&bar).contains("RUNS=2"))
+	})
+	.unwrap();
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[test]
 fn one_prompt_stays_on_screen_through_resizes_git_updates_interrupts_and_clears() {
 	if !Path::new("/bin/zsh").exists() {
 		return;
