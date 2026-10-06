@@ -1524,7 +1524,7 @@ impl Default for Settings {
 			snap_text: false,
 			msaa: Msaa::default(),
 			sync_to_display: true,
-			frame_latency: 2,
+			frame_latency: MAX_FRAME_LATENCY,
 			files: FileSettings::default(),
 			file_tree: FileTreeSettings::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

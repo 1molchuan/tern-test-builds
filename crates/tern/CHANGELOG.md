@@ -42,6 +42,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - When the relay or pkarr server presents an untrusted certificate, the dial error, the service log and `tern remote doctor` say to install the proxy's root certificate in the system trust store
 - ⌘K lists Open … in the default browser for an address, first when web links open in the default browser (Settings › General › Links), and a git remote's Open on the web follows that setting too
 - **Consistent mouse-wheel scrolling** across terminals, omp chats, code and hex files, settings and lists: shared scroll physics keeps movement more even between notches. The Smooth scrolling preference controls all of them; trackpads stay direct and Reduce Motion disables easing
+- Frames queued (Settings › Advanced › Rendering) defaults to 3 instead of 2, keeping heavy animation smoother
 
 ### Fixed
 
