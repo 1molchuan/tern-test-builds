@@ -278,7 +278,7 @@ pub(super) fn wheel_tick(
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pending {
 	/// The snap container.
-	node:  NodeId,
+	pub(super) node: NodeId,
 	/// Offset when the scroll began.
 	start: [f32; 2],
 	/// How long the scroll must stay idle before it counts as ended (ms);
@@ -333,12 +333,13 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 	}
 	let now = doc.now;
 	let mut ended: SmallVec<[Pending; 2]> = SmallVec::new();
+	let wheels = &doc.input.wheels;
 	doc.input.snaps.retain(|p| {
 		let Some(wait) = p.wait else {
 			return true;
 		};
 		let since = *p.since.get_or_insert(now);
-		if now - since >= wait {
+		if now - since >= wait && !wheels.iter().any(|a| a.node == p.node && a.active()) {
 			ended.push(*p);
 			false
 		} else {

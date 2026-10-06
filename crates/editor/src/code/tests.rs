@@ -15,13 +15,14 @@ use std::{
 
 use stencil_textbuf::{Rope, Transaction, encoding};
 use stencil_ui::{
-	HasUi, Ui,
+	HasUi, InputEvent, Pointer, PointerButton, ScrollPhase, Ui,
 	css::{Keyword as K, Property as P},
 };
 
 use super::{CodeView, Layout, WrapMode};
 use crate::{
-	Document, EditorHost, EditorMut, FileAction, FileMeta, Kind, Mode, SaveRequest, Waker, limits,
+	CodeMut, DocMut, Document, EditorHost, EditorMut, FileAction, FileMeta, Kind, Mode, SaveRequest,
+	Waker, limits,
 };
 
 /// A host with one code view over one document.
@@ -43,6 +44,14 @@ impl HasUi for App {
 impl EditorHost for App {
 	fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
 		None
+	}
+
+	fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
+		Some(CodeMut {
+			ui: &mut self.ui,
+			view: self.view.as_mut()?,
+			doc: DocMut::Ref(&mut self.doc),
+		})
 	}
 
 	fn edited(&mut self, _id: u64, _tx: &Transaction) {}
@@ -97,6 +106,104 @@ fn frame(app: &mut App, now: f64) {
 		view.tick(&mut app.ui, &mut app.doc, now, true);
 	}
 	app.ui.update(now);
+}
+
+/// A real wheel event over the code text.
+fn wheel(app: &mut App, dx: f32, dy: f32, precise: bool) {
+	let text = app.view.as_ref().expect("mounted").text_el;
+	let rect = app.ui.rect(text);
+	Ui::handle_input(app, |a| &mut a.ui, InputEvent::Wheel {
+		x: rect.x + rect.w * 0.5,
+		y: rect.y + rect.h * 0.5,
+		dx,
+		dy,
+		precise,
+		phase: ScrollPhase::Changed,
+		momentum: ScrollPhase::None,
+		mods: Default::default(),
+	});
+}
+
+#[test]
+fn wheel_glides_both_axes_reverses_and_finishes_at_the_target() {
+	let text = format!("{}\n", "wide ".repeat(80)).repeat(100);
+	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	frame(&mut app, 16.0);
+	app.ui.smooth_scroll = true;
+	let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
+	wheel(&mut app, 80.0, 80.0, false);
+	assert_eq!(app.view.as_ref().expect("mounted").offset(), 0.0);
+	frame(&mut app, 32.0);
+	let view = app.view.as_ref().expect("mounted");
+	assert!(view.offset() > 0.0 && view.offset() < 2.0 * travel);
+	assert!(view.scroll_x > 0.0 && view.scroll_x < 80.0);
+	let reverse_x = (view.scroll_x - 10.0).max(0.0);
+	wheel(&mut app, -10.0, -40.0, false);
+	for now in (48..=400).step_by(16) {
+		frame(&mut app, f64::from(now));
+	}
+	let view = app.view.as_ref().expect("mounted");
+	assert_eq!(view.offset(), 0.0, "reversal discards old travel and clamps to the top");
+	assert!((view.scroll_x - reverse_x).abs() < 1e-9, "horizontal reversal discards old travel");
+	assert!(!view.wheel_x.active() && !view.wheel_y.active());
+	wheel(&mut app, 80.0, 40.0, false);
+	for now in (416..=800).step_by(16) {
+		frame(&mut app, f64::from(now));
+	}
+	let view = app.view.as_ref().expect("mounted");
+	assert!((view.offset() - travel).abs() < 1e-4, "three-row target");
+	assert!((view.scroll_x - reverse_x - 80.0).abs() < 1e-9, "horizontal pixel target");
+}
+
+#[test]
+fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_drag() {
+	let text = format!("{}\n", "wide ".repeat(80)).repeat(100);
+	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	frame(&mut app, 16.0);
+	let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
+	wheel(&mut app, 20.0, 40.0, false);
+	assert!((app.view.as_ref().expect("mounted").offset() - travel).abs() < 1e-4);
+	app.ui.smooth_scroll = true;
+	app.ui.set_reduced_motion(true);
+	wheel(&mut app, 20.0, 40.0, false);
+	assert!((app.view.as_ref().expect("mounted").offset() - 2.0 * travel).abs() < 1e-4);
+	app.ui.set_reduced_motion(false);
+	wheel(&mut app, 80.0, 40.0, false);
+	wheel(&mut app, 7.0, 5.0, true);
+	let direct = app.view.as_ref().expect("mounted").offset();
+	frame(&mut app, 32.0);
+	assert!((app.view.as_ref().expect("mounted").offset() - direct).abs() < 1e-4);
+	wheel(&mut app, 80.0, 40.0, false);
+	{
+		let App { ui, view: Some(view), doc } = &mut app else { panic!("mounted") };
+		view.reveal(ui, doc, 0, false);
+		assert!(!view.wheel_x.active() && !view.wheel_y.active());
+	}
+	wheel(&mut app, 80.0, 40.0, false);
+	let view = app.view.as_ref().expect("mounted");
+	let (top, len) = view.bar.borrow().thumb().expect("scrollbar");
+	let bar_el = view.bar_el;
+	let rect = app.ui.rect(bar_el);
+	let (x, y) = (rect.x + rect.w * 0.5, rect.y + top + len * 0.5);
+	Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerDown {
+		x, y, button: PointerButton::Primary, clicks: 1,
+		pointer: Pointer::default(), mods: Default::default(),
+	});
+	assert!(app.view.as_ref().expect("mounted").grab.is_some());
+	Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerMove {
+		x, y: y + 30.0, pointer: Pointer::default(), mods: Default::default(),
+	});
+	Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerUp {
+		x, y: y + 30.0, button: PointerButton::Primary,
+		pointer: Pointer::default(), mods: Default::default(),
+	});
+	let dragged = app.view.as_ref().expect("mounted").offset();
+	for now in (48..=400).step_by(16) {
+		frame(&mut app, f64::from(now));
+	}
+	assert!((app.view.as_ref().expect("mounted").offset() - dragged).abs() < 1e-4);
 }
 
 /// Every text row in the frame holds what the display map says that row

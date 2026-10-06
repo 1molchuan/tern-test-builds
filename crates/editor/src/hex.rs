@@ -16,6 +16,12 @@
 //! (`48 65`, `4865`) or text (case-insensitive unless Aa); ⌃G jumps to an
 //! offset (`0x1f00`, `1f00h`, `4096`).
 //!
+//! Discrete wheels glide through the shared [`WheelScroll`] spring when
+//! [`stencil_ui::Document::smooth_scroll`] is on and motion is not reduced.
+//! Vertical notches still travel three rows; horizontal travel keeps its
+//! pixel distance. Precise deltas are direct; navigation, replacement and
+//! scrollbar drags cancel pending wheel travel.
+//!
 //! The bytes are either held whole ([`HexView::set_bytes`]: a text's
 //! encoded bytes, a remote file fetched) or paged from a [`ByteSource`]
 //! ([`HexView::set_source`]: a file on this machine, [`DiskBytes`], of any
@@ -38,7 +44,7 @@ use std::{
 };
 
 use stencil_ui::{
-	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui,
+	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui, WheelScroll,
 	css::{Length, Property, Value},
 	ui,
 };
@@ -681,8 +687,11 @@ pub struct HexView {
 	size:      [f32; 2],
 	/// Drag in progress.
 	dragging:  bool,
-	/// Wheel travel not yet scrolled (notches).
+	/// Wheel travel not yet scrolled (px, for notches).
 	wheel:     f64,
+	/// Discrete wheel travel still gliding on each axis.
+	wheel_x:   WheelScroll,
+	wheel_y:   WheelScroll,
 	/// When the scrollbar fades.
 	bar_until: f64,
 	/// Thumb grab offset.
@@ -758,6 +767,8 @@ impl HexView {
 			size: [0.0, 0.0],
 			dragging: false,
 			wheel: 0.0,
+			wheel_x: WheelScroll::default(),
+			wheel_y: WheelScroll::default(),
 			bar_until: 0.0,
 			grab: None,
 			find,
@@ -832,6 +843,7 @@ impl HexView {
 			paged = matches!(bytes, Bytes::Paged(_))
 		)
 		.entered();
+		self.clear_wheel();
 		self.cols = Columns::for_len(bytes.len() as u64);
 		self.bytes = bytes;
 		self.waker = Some(waker);
@@ -902,9 +914,39 @@ impl HexView {
 		(self.total() - f64::from(self.size[1])).max(0.0)
 	}
 
+	/// The largest horizontal offset (px).
+	fn max_x(&self) -> f64 {
+		self.metrics.map_or(0.0, |m| {
+			(f64::from(self.cols.width() + 1) * f64::from(m.w) - f64::from(self.size[0])).max(0.0)
+		})
+	}
+
+	/// Drops the glide and any fraction of a wheel notch on ownership changes.
+	fn clear_wheel(&mut self) {
+		self.wheel_x.clear();
+		self.wheel_y.clear();
+		self.wheel = 0.0;
+	}
+
+	/// Applies one frame without canceling the wheel's own remaining travel.
+	fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+		let animate = ui.smooth_scroll && !ui.reduced_motion;
+		let dx = self.wheel_x.step(now, animate);
+		let dy = self.wheel_y.step(now, animate);
+		if dx != 0.0 || dy != 0.0 {
+			self.offset += dy;
+			self.scroll_x += dx;
+			self.show_bar(ui);
+			self.layout(ui);
+		}
+		if self.wheel_x.active() || self.wheel_y.active() {
+			ui.wake_at(now);
+		}
+	}
+
 	/// A frame: measures the cell (again when the font size or face
 	/// changed) and the box, pulls the find count, fades the scrollbar.
-	/// `window`: the window has key focus.
+	/// Advances discrete wheel glides too. `window`: the window has key focus.
 	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, now: f64, window: bool) -> bool {
 		let _span = tracing::trace_span!("hex_tick").entered();
 		let mut relayout = false;
@@ -936,6 +978,9 @@ impl HexView {
 			self.size = size;
 			relayout = true;
 		}
+		if refaced || resized || relayout {
+			self.clear_wheel();
+		}
 		let focused = window && ui.focused() == Some(self.root);
 		if focused != self.focused {
 			self.focused = focused;
@@ -957,6 +1002,7 @@ impl HexView {
 		} else if relayout {
 			self.layout(ui);
 		}
+		self.step_wheel(ui, now);
 		if self.bar_until > 0.0 && now >= self.bar_until && self.grab.is_none() {
 			self.bar_until = 0.0;
 			ui.remove_class(self.bar_el, "on");
@@ -1019,9 +1065,7 @@ impl HexView {
 		let _span = tracing::trace_span!("hex_layout").entered();
 		let h = f64::from(m.h);
 		self.offset = self.offset.clamp(0.0, self.max_offset());
-		let max_x =
-			(f64::from(self.cols.width() + 1) * f64::from(m.w) - f64::from(self.size[0])).max(0.0);
-		self.scroll_x = self.scroll_x.clamp(0.0, max_x);
+		self.scroll_x = self.scroll_x.clamp(0.0, self.max_x());
 		let top = (self.offset / h).floor() as u64;
 		let view_rows = (f64::from(self.size[1]) / h).ceil() as u64 + 1;
 		let last = (top + view_rows).min(self.rows());
@@ -1155,6 +1199,7 @@ impl HexView {
 
 	/// Scrolls so byte `at` shows (`center`: mid-view).
 	fn reveal<A: 'static>(&mut self, ui: &mut Ui<A>, at: usize, center: bool) {
+		self.clear_wheel();
 		let h = self.row_h();
 		let y = (at / ROW) as f64 * h;
 		let view = f64::from(self.size[1]);
@@ -1450,6 +1495,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let Some(HexMut { ui, view, .. }) = app.hex(id) else {
 			return;
 		};
+		view.clear_wheel();
 		view.focus(ui);
 		ev.prevent();
 		let Some(at) = view.hit(ui, ev.x, ev.y) else {
@@ -1492,6 +1538,9 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
 		return;
 	};
+	if ev.precise {
+		view.clear_wheel();
+	}
 	if crate::code::within(ui, ev.target, "ed-find") {
 		return;
 	}
@@ -1506,6 +1555,14 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let notches = (view.wheel / NOTCH_PX).trunc();
 		view.wheel -= notches * NOTCH_PX;
 		dy = notches * NOTCH_ROWS * view.row_h();
+		if dx != 0.0 {
+			view.wheel_x.push(dx, ui.now, view.scroll_x, view.max_x());
+		}
+		if dy != 0.0 {
+			view.wheel_y.push(dy, ui.now, view.offset, view.max_offset());
+		}
+		view.step_wheel(ui, ui.now);
+		return;
 	}
 	view.offset += dy;
 	view.scroll_x += dx;
@@ -1520,6 +1577,7 @@ fn bar_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
 		return;
 	};
+	view.clear_wheel();
 	let Some((top, len)) = view.bar.borrow().thumb() else {
 		return;
 	};
@@ -1544,6 +1602,7 @@ fn bar_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let (Some(grab), Some((_, len))) = (view.grab, view.bar.borrow().thumb()) else {
 		return;
 	};
+	view.clear_wheel();
 	let track = ui.rect(view.bar_el);
 	view.offset =
 		stencil_kit::scrollbar::offset_at(track.h, len, ev.y - track.y - grab, view.max_offset());
@@ -1554,8 +1613,160 @@ fn bar_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 #[cfg(test)]
 mod tests {
 	use smallvec::SmallVec;
+	use stencil_textbuf::Transaction;
+	use stencil_ui::{
+		HasUi, InputEvent, Pointer, ScrollPhase,
+		css::{Keyword as K, Property as P},
+	};
 
 	use super::*;
+	use crate::{EditorMut, FileAction, Mode as FileMode, SaveRequest, Waker};
+
+	struct App {
+		ui: Ui<Self>,
+		view: Option<HexView>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl EditorHost for App {
+		fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
+			None
+		}
+
+		fn hex(&mut self, _id: u64) -> Option<HexMut<'_, Self>> {
+			Some(HexMut { ui: &mut self.ui, view: self.view.as_mut()?, doc: None })
+		}
+
+		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
+		fn save(&mut self, _id: u64, _req: SaveRequest) {}
+		fn mode(&mut self, _id: u64, _mode: FileMode) {}
+		fn action(&mut self, _id: u64, _action: FileAction) {}
+		fn waker(&self) -> Waker {
+			Arc::new(|| {})
+		}
+		fn set_font_size(&mut self, _id: u64, _px: u16) {}
+	}
+
+	fn app() -> App {
+		let mut ui = Ui::new();
+		stencil_kit::install(&mut ui);
+		for (name, css) in crate::SHEETS {
+			assert!(ui.add_sheet(name, css).is_empty(), "{name}");
+		}
+		ui.set_viewport(320.0, 200.0, 1.0);
+		let body = ui.body();
+		ui.style(body).set(P::Display, K::Flex).set(P::Height, 200.0);
+		let mut view = HexView::mount(&mut ui, body, 1);
+		view.set_bytes(&mut ui, Arc::from(vec![0u8; ROW * 100]), Arc::new(|| {}));
+		let mut app = App { ui, view: Some(view) };
+		frame(&mut app, 0.0);
+		frame(&mut app, 16.0);
+		app
+	}
+
+	fn frame(app: &mut App, now: f64) {
+		app.ui.update(now);
+		app.view.as_mut().expect("mounted").tick(&mut app.ui, now, true);
+		app.ui.update(now);
+	}
+
+	fn wheel(app: &mut App, dx: f32, dy: f32, precise: bool) {
+		let text = app.view.as_ref().expect("mounted").text_el;
+		let rect = app.ui.rect(text);
+		Ui::handle_input(app, |a| &mut a.ui, InputEvent::Wheel {
+			x: rect.x + rect.w * 0.5,
+			y: rect.y + rect.h * 0.5,
+			dx, dy, precise,
+			phase: ScrollPhase::Changed,
+			momentum: ScrollPhase::None,
+			mods: Default::default(),
+		});
+	}
+
+	#[test]
+	fn wheel_glides_both_axes_reverses_and_clamps_without_edge_debt() {
+		let mut app = app();
+		app.ui.smooth_scroll = true;
+		let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
+		wheel(&mut app, 80.0, 80.0, false);
+		assert_eq!(app.view.as_ref().expect("mounted").offset, 0.0);
+		frame(&mut app, 32.0);
+		let view = app.view.as_ref().expect("mounted");
+		assert!(view.offset > 0.0 && view.offset < 2.0 * travel);
+		assert!(view.scroll_x > 0.0 && view.scroll_x < 80.0);
+		let reverse_x = (view.scroll_x - 10.0).max(0.0);
+		wheel(&mut app, -10.0, -40.0, false);
+		for now in (48..=400).step_by(16) {
+			frame(&mut app, f64::from(now));
+		}
+		let view = app.view.as_ref().expect("mounted");
+		assert_eq!(view.offset, 0.0);
+		assert!((view.scroll_x - reverse_x).abs() < 1e-9);
+		assert!(!view.wheel_x.active() && !view.wheel_y.active());
+		wheel(&mut app, 80.0, 40.0, false);
+		for now in (416..=800).step_by(16) {
+			frame(&mut app, f64::from(now));
+		}
+		let view = app.view.as_ref().expect("mounted");
+		assert!((view.offset - travel).abs() < 1e-9);
+		assert!((view.scroll_x - reverse_x - 80.0).abs() < 1e-9);
+	}
+
+	#[test]
+	fn wheel_is_immediate_without_motion_and_cancels_for_precise_goto_and_thumb_drag() {
+		let mut app = app();
+		let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
+		wheel(&mut app, 20.0, 40.0, false);
+		assert!((app.view.as_ref().expect("mounted").offset - travel).abs() < 1e-9);
+		app.ui.smooth_scroll = true;
+		app.ui.set_reduced_motion(true);
+		wheel(&mut app, 20.0, 40.0, false);
+		assert!((app.view.as_ref().expect("mounted").offset - 2.0 * travel).abs() < 1e-9);
+		app.ui.set_reduced_motion(false);
+		wheel(&mut app, 80.0, 40.0, false);
+		wheel(&mut app, 7.0, 5.0, true);
+		let direct = app.view.as_ref().expect("mounted").offset;
+		frame(&mut app, 32.0);
+		assert_eq!(app.view.as_ref().expect("mounted").offset, direct);
+		wheel(&mut app, 80.0, 40.0, false);
+		app.view.as_mut().expect("mounted").goto(&mut app.ui, 0);
+		let view = app.view.as_ref().expect("mounted");
+		assert!(!view.wheel_x.active() && !view.wheel_y.active());
+		wheel(&mut app, 80.0, 40.0, false);
+		let view = app.view.as_ref().expect("mounted");
+		let (top, len) = view.bar.borrow().thumb().expect("scrollbar");
+		let bar_el = view.bar_el;
+		let rect = app.ui.rect(bar_el);
+		let (x, y) = (rect.x + rect.w * 0.5, rect.y + top + len * 0.5);
+		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerDown {
+			x, y, button: PointerButton::Primary, clicks: 1,
+			pointer: Pointer::default(), mods: Default::default(),
+		});
+		assert!(app.view.as_ref().expect("mounted").grab.is_some());
+		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerMove {
+			x, y: y + 30.0, pointer: Pointer::default(), mods: Default::default(),
+		});
+		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerUp {
+			x, y: y + 30.0, button: PointerButton::Primary,
+			pointer: Pointer::default(), mods: Default::default(),
+		});
+		let dragged = app.view.as_ref().expect("mounted").offset;
+		for now in (48..=400).step_by(16) {
+			frame(&mut app, f64::from(now));
+		}
+		assert_eq!(app.view.as_ref().expect("mounted").offset, dragged);
+		wheel(&mut app, 80.0, 40.0, false);
+		app.view.as_mut().expect("mounted").set_bytes(
+			&mut app.ui, Arc::from(vec![0u8; ROW * 50]), Arc::new(|| {}),
+		);
+		let view = app.view.as_ref().expect("mounted");
+		assert!(!view.wheel_x.active() && !view.wheel_y.active());
+	}
 
 	#[test]
 	fn rows_format_offsets_bytes_and_ascii() {

@@ -77,6 +77,7 @@ pub mod snapshot;
 pub mod style;
 mod tree;
 mod webview;
+mod wheel_scroll;
 
 pub use atom::Atom;
 pub use callbacks::{HasUi, TimerId, run_callbacks};
@@ -103,3 +104,4 @@ pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, Node, NodeId, NodeKind, Nodes, Tag, Ui,
 };
 pub use webview::{WebEvent, WebHole, WebLayer, WebNav, WebRequests, WebSlot};
+pub use wheel_scroll::WheelScroll;

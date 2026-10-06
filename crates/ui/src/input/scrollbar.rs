@@ -92,6 +92,7 @@ pub(super) fn press(
 	bar: Bar,
 	local: [f32; 2],
 ) -> Drag {
+	doc.input.cancel_wheel(node);
 	let (start, len) = span(&bar.thumb, axis);
 	let along = local[axis];
 	let grabbed = along >= start && along < start + len;

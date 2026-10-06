@@ -537,6 +537,7 @@ impl Tern {
 		}
 		self.screens_stale = false;
 		self.ui.rubber_band = self.session.settings.overscroll;
+		self.ui.smooth_scroll = self.session.settings.smooth_scroll;
 		self.ui.wheel_scale = self.session.settings.wheel_scale();
 		let reduce = self
 			.session

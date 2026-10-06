@@ -41,6 +41,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Tailscale identities in `access.toml` match regardless of case
 - When the relay or pkarr server presents an untrusted certificate, the dial error, the service log and `tern remote doctor` say to install the proxy's root certificate in the system trust store
 - ⌘K lists Open … in the default browser for an address, first when web links open in the default browser (Settings › General › Links), and a git remote's Open on the web follows that setting too
+- **Consistent mouse-wheel scrolling** across terminals, omp chats, code and hex files, settings and lists: shared scroll physics keeps movement more even between notches. The Smooth scrolling preference controls all of them; trackpads stay direct and Reduce Motion disables easing
 
 ### Fixed
 
@@ -63,6 +64,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - `git log` shows each commit's whole message, not just its subject
 - `git log` colors commit hashes and refs as git does: HEAD cyan, branches green, remote branches red, tags yellow
 - `git -p log` and `git --paginate …` use your pager again instead of having it turned off
+- Git blocks: staging lines or a hunk leaves the rest of the index as it was, so a sparse checkout's skipped files no longer show as deleted and the next status doesn't re-read every tracked file
+- Git blocks: discarding lines reads only the file it changes instead of every tracked file, and works in checkouts with `core.autocrlf` (the Git for Windows default) instead of failing on CRLF files
+- Git blocks and file views work in a checkout whose folder name ends in `.git` instead of failing to read it, and diff hunk headers name the same enclosing line as `git diff`
 - Selecting text in an open omp tool block, such as a long command, no longer folds it when you release the mouse; a plain click still folds it
 - zsh options such as `ksh_arrays`, `no_unset` or `ignore_braces` in your `.zshrc` no longer break the shell integration or the native prompt (a stray `[1]` in the prompt, `parse error near }`, or `parameter not set` on every key)
 - On Windows, the Shell setting recognizes a shell however its name is capitalized (`PowerShell.EXE`, `CMD.EXE`)

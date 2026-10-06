@@ -4,7 +4,10 @@
 //! target → ancestors (bubbling) until one calls [`Event::stop`]. Default
 //! actions run unless [`Event::prevent`] is called: wheel scrolls the nearest
 //! scroll container (chaining, `overscroll-behavior`, then settling onto a
-//! scroll-snap position), clicks focus focusable elements, keys edit a
+//! scroll-snap position). [`Document::smooth_scroll`] opts discrete wheel
+//! travel into [`crate::WheelScroll`] glides; precise gestures stay direct,
+//! and reduced motion or disabling the preference resolves pending travel.
+//! Clicks focus focusable elements, keys edit a
 //! focused `<input>` or `<textarea>`, or reach the focused element with an
 //! [`EditContext`] as [`EventKind::BeforeInput`] ([`edit`]: app-owned text
 //! such as a code editor's). The module also maintains the
@@ -82,6 +85,7 @@ mod swipe;
 mod tests;
 mod tooltip;
 mod touch;
+mod wheel_smooth;
 
 use std::collections::VecDeque;
 
@@ -953,6 +957,8 @@ pub struct InputState {
 	wheel_target:       Option<NodeId>,
 	/// Running smooth scrolls.
 	smooth:             SmallVec<[smooth::Animation; 2]>,
+	/// Critically damped discrete mouse-wheel glides.
+	wheels:             SmallVec<[wheel_smooth::Animation; 2]>,
 	/// User scrolls of scroll-snap containers awaiting their end.
 	snaps:              SmallVec<[snap::Pending; 2]>,
 	/// Engine-driven momentum and overscroll springs of touch pans.
@@ -976,6 +982,15 @@ pub struct InputState {
 }
 
 impl InputState {
+	/// Stops one container's pending discrete wheel travel.
+	pub(crate) fn cancel_wheel(&mut self, node: NodeId) {
+		let before = self.wheels.len();
+		self.wheels.retain(|a| a.node != node);
+		if self.wheels.len() != before {
+			self.snaps.retain(|p| p.node != node);
+		}
+	}
+
 	/// Whether the text caret is hidden (see [`Document::set_caret_hidden`]).
 	pub const fn caret_hidden(&self) -> bool {
 		self.caret_hidden
@@ -1234,8 +1249,8 @@ pub(crate) fn caret_color(style: &crate::ComputedStyle) -> stencil_color::Rgba {
 }
 
 /// Advances time-based input state (touch momentum and overscroll springs,
-/// scroll-snap settles, smooth scrolls, selection drag autoscroll, caret
-/// blink, overlay scrollbar fade, the tooltip delay). Returns whether
+/// discrete wheel glides, scroll-snap settles, smooth scrolls, selection drag
+/// autoscroll, caret blink, overlay scrollbar fade, the tooltip delay). Returns whether
 /// another frame is needed for it (the
 /// caret blink, the tooltip delay and the long press are timers instead:
 /// [`caret_due`], [`InputState::tooltip_due`], [`InputState::long_press_due`]).
@@ -1247,6 +1262,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 	}
 	tooltip::tick(doc);
 	let moving = momentum::tick(doc) || kinetic::running(doc);
+	let wheeling = wheel_smooth::tick(doc);
 	let settling = snap::tick(doc);
 	let smoothing = smooth::tick(doc);
 	let autoscrolling = autoscroll::tick(doc);
@@ -1265,7 +1281,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 		// A focused edit context keeps the caret its app reported.
 		doc.input.caret = None;
 	}
-	moving || settling || smoothing || autoscrolling || fading || caret_fading
+	moving || wheeling || settling || smoothing || autoscrolling || fading || caret_fading
 }
 
 /// Runs the document's due input timers — the long press of a held touch —
@@ -1379,7 +1395,13 @@ fn handle<A: 'static>(
 	// Hit testing reads laid-out inline spans: DOM changed since the last frame
 	// (app code run by a wake or an earlier event) would leave them naming
 	// removed nodes.
-	ui_of(app).flush();
+	let doc: &mut Document = ui_of(app);
+	doc.flush();
+	if !doc.smooth_scroll || doc.reduced_motion {
+		// Resolve a preference change before an interaction can cancel the
+		// previously accepted travel.
+		wheel_smooth::tick(doc);
+	}
 	let hit = |app: &mut A, x: f32, y: f32| {
 		let doc: &mut Document = ui_of(app);
 		pointer::target(doc, hit_test(doc, x, y))
@@ -1430,6 +1452,9 @@ fn handle<A: 'static>(
 		},
 		InputEvent::PointerDown { x, y, button, clicks, pointer, mods } => {
 			let target = hit(app, x, y);
+			if let Some(target) = target {
+				wheel_smooth::cancel_path(ui_of(app), target);
+			}
 			let p = pointer::PointerInput { pos: [x, y], button, clicks, pointer, mods };
 			if p.touch() {
 				touch::down(app, ui_of, target, p, &hit)

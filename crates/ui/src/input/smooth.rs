@@ -103,6 +103,7 @@ pub(super) fn target(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
 /// Stops `node`'s running smooth scroll (if any) where it is.
 pub(super) fn cancel(doc: &mut Document, node: NodeId) {
 	doc.input.smooth.retain(|a| a.node != node);
+	doc.input.cancel_wheel(node);
 }
 
 /// Advances running smooth scrolls to `doc.now`, queueing a Scroll event for

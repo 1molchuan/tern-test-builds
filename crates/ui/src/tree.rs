@@ -769,6 +769,11 @@ pub struct Document {
 	/// dispatched (a user's scroll speed): every Wheel event's handlers and
 	/// default scrolling see the scaled delta. 1 by default.
 	pub wheel_scale: f32,
+	/// Whether discrete mouse-wheel travel glides with [`crate::WheelScroll`].
+	/// Off by default; precise trackpad/touch deltas stay direct. Reduced
+	/// motion overrides this preference. Disabling it resolves pending wheel
+	/// travel on the next [`Document::update`] instead of discarding distance.
+	pub smooth_scroll: bool,
 	/// Document timeline time in ms (set by [`Document::set_time`] and
 	/// [`Document::update`]).
 	pub now: f64,
@@ -847,6 +852,7 @@ impl Document {
 			rubber_band: true,
 			kinetic_wheel: false,
 			wheel_scale: 1.0,
+			smooth_scroll: false,
 			now: 0.0,
 			wake: None,
 			fonts: text::FontSystem::new(),
@@ -1155,6 +1161,7 @@ impl Document {
 			self.painter_timelines.remove(&node);
 			self.css_particles.borrow_mut().remove(node);
 			self.follow.remove(node);
+			self.input.cancel_wheel(node);
 			self.nodes.remove(node);
 		}
 		self.prune_web();
@@ -1343,9 +1350,16 @@ impl Document {
 		}
 	}
 
-	/// Sets the scroll offset of a scroll container (clamping happens in
+	/// Sets the scroll offset of a scroll container, canceling its pending
+	/// mouse-wheel glide even if the offset is unchanged (clamping happens in
 	/// layout-aware callers).
 	pub fn set_scroll(&mut self, id: NodeId, left: f32, top: f32) {
+		self.input.cancel_wheel(id);
+		self.set_scroll_offset(id, left, top);
+	}
+
+	/// Writes an animation's offset without canceling the motion producing it.
+	pub(crate) fn set_scroll_offset(&mut self, id: NodeId, left: f32, top: f32) {
 		if self.nodes[id].scroll != [left, top] {
 			self.nodes[id].scroll = [left, top];
 			self.mark_scrolled(id);

@@ -11,7 +11,7 @@ use super::{
 	pointer::{self, PointerInput},
 	smooth::{self, Curve},
 	snap::{self, Strategy},
-	swipe,
+	swipe, wheel_smooth,
 };
 use crate::{
 	Document, Event, NodeId,
@@ -150,10 +150,11 @@ impl Document {
 /// scroll and ends snap tracking of a user scroll of `node`.
 fn scroll_programmatically(doc: &mut Document, node: NodeId, to: [f32; 2], smooth: bool) {
 	let current = doc.node(node).scroll;
+	doc.input.cancel_wheel(node);
+	snap::forget(doc, node);
 	if to == current && smooth::target(doc, node).is_none() {
 		return;
 	}
-	snap::forget(doc, node);
 	if smooth && to != current {
 		smooth::start(doc, node, to, Curve::Programmatic);
 		return;
@@ -442,7 +443,8 @@ const fn snap_wait(phase: ScrollPhase, momentum: ScrollPhase) -> Option<f64> {
 /// also that of the box it will latch to); scroll-snap containers settle once
 /// the scroll ends (see [`snap::tick`]), except that a mouse-wheel tick
 /// animates straight to the next snap position (see [`snap_wheel_tick`]).
-/// Returns whether a box moved and the delta no box took (see [`apply`]).
+/// Returns whether a box moved or accepted pending wheel travel, and the
+/// delta no box took (see [`apply`]).
 fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [f32; 2]) {
 	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
 	if mouse || wheel.phase == ScrollPhase::Began {
@@ -453,7 +455,15 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 		Some(node) => smallvec::smallvec![node],
 		None => doc.inclusive_ancestors(target).collect(),
 	};
-	if mouse && snap_wheel_tick(doc, &path, wheel.delta) {
+	if !doc.smooth_scroll || doc.reduced_motion {
+		// A changed preference resolves already accepted travel before the
+		// next immediate wheel step, just as it does on the next frame.
+		wheel_smooth::tick(doc);
+	}
+	if !wheel.precise {
+		wheel_smooth::reverse(doc, &path, wheel.delta);
+	}
+	if mouse && !wheel.precise && snap_wheel_tick(doc, &path, wheel.delta) {
 		return (true, [0.0; 2]);
 	}
 	if wheel.phase == ScrollPhase::Began {
@@ -464,7 +474,11 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 			snap::forget(doc, node);
 		}
 	}
-	let (first, rest) = apply(doc, &path, wheel.delta, &scroller);
+	let (first, rest) = if !wheel.precise && doc.smooth_scroll && !doc.reduced_motion {
+		wheel_smooth::push(doc, &path, wheel.delta)
+	} else {
+		apply(doc, &path, wheel.delta, &scroller)
+	};
 	if !mouse && latched.is_none() {
 		doc.input.latch = first;
 	}
@@ -523,7 +537,9 @@ fn snap_wheel_tick(doc: &mut Document, path: &[NodeId], delta: [f32; 2]) -> bool
 		let Some(sc) = scroller(doc, node) else {
 			continue;
 		};
-		let base = smooth::target(doc, node).unwrap_or_else(|| doc.node(node).scroll);
+		let base = smooth::target(doc, node)
+			.or_else(|| wheel_smooth::target(doc, node))
+			.unwrap_or_else(|| doc.node(node).scroll);
 		let moves = (0..2).any(|axis| {
 			sc.user[axis]
 				&& ((delta[axis] > 0.0 && base[axis] < sc.max[axis])
@@ -583,6 +599,9 @@ pub(super) fn wheel<A: 'static>(
 	pointer::update_cursor(doc, wheel.pos);
 	let hit = hit.unwrap_or_else(|| doc.root());
 	let target = wheel_target(doc, hit, &wheel);
+	if wheel.precise {
+		wheel_smooth::cancel_path(doc, target);
+	}
 	if swipe::track(app, ui_of, &wheel) {
 		return true;
 	}

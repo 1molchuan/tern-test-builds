@@ -281,8 +281,9 @@ pub fn terminal(app: &mut Tern) {
 		app,
 		sec,
 		"Smooth scrolling",
-		"Scroll by pixels and ease mouse-wheel steps. Off, scroll by whole rows. Respects Reduce \
-		 Motion; programs that handle the mouse keep their own scrolling.",
+		"Ease mouse-wheel steps in terminals, files and lists. Off, scrolling is immediate and \
+		 terminals scroll by whole rows. Respects Reduce Motion; trackpads follow the fingers \
+		 directly and programs that handle the mouse keep their own scrolling.",
 		|s| s.smooth_scroll,
 		|s, v| s.smooth_scroll = v,
 	);

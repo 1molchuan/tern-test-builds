@@ -1025,8 +1025,8 @@ pub struct Settings {
 	pub theme_light:             Option<String>,
 	/// Finishing a selection copies it.
 	pub copy_on_select:          bool,
-	/// Pixel scrolling with eased mouse-wheel steps; reduced motion keeps
-	/// immediate, whole-row scrolling.
+	/// Eased mouse-wheel steps in terminals, editors and lists; off or under
+	/// reduced motion, scrolling is immediate and terminals use whole rows.
 	pub smooth_scroll:           bool,
 	/// Scrolling rubber-bands past the ends (terminal grids, file blocks,
 	/// editors, lists); off, it stops dead there.

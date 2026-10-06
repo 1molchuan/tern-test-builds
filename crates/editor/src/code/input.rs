@@ -281,20 +281,43 @@ impl CodeView {
 		dx: f64,
 		dy: f64,
 	) {
+		self.clear_wheel();
 		self.scroll_px(ui, doc, dx, dy);
 	}
 
 	/// Scrolls by `pages` viewports (less a row of overlap each).
 	pub fn scroll_pages<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, pages: f64) {
+		self.clear_wheel();
 		let page = (f64::from(self.size[1]) - self.row_h()).max(self.row_h());
 		self.scroll_px(ui, doc, 0.0, pages * page);
 	}
 
 	/// Scrolls to the document's start or `end`.
 	pub fn scroll_to_edge<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, end: bool) {
+		self.clear_wheel();
 		let to = if end { self.max_offset() } else { 0.0 };
 		let dy = to - self.offset();
 		self.scroll_px(ui, doc, 0.0, dy);
+	}
+
+	/// Drops the glide and any fraction of a wheel notch on ownership changes.
+	fn clear_wheel(&mut self) {
+		self.wheel_x.clear();
+		self.wheel_y.clear();
+		self.wheel = 0.0;
+	}
+
+	/// Applies one frame without canceling the wheel's own remaining travel.
+	fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, now: f64) {
+		let animate = ui.smooth_scroll && !ui.reduced_motion;
+		let dx = self.wheel_x.step(now, animate);
+		let dy = self.wheel_y.step(now, animate);
+		if dx != 0.0 || dy != 0.0 {
+			self.scroll_px(ui, doc, dx, dy);
+		}
+		if self.wheel_x.active() || self.wheel_y.active() {
+			ui.wake_at(now);
+		}
 	}
 
 	/// Scrolls by `dy`/`dx` px; returns whether the vertical travel hit an
@@ -892,6 +915,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 			return;
 		};
+		view.clear_wheel();
 		view.focus(ui);
 		let Some((at, row, col)) = view.hit_at(ui, &doc, ev.x, ev.y) else {
 			return;
@@ -1172,6 +1196,9 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
+	if ev.precise {
+		view.clear_wheel();
+	}
 	if view.layout == Layout::Inline {
 		// Inline views scroll only sideways; vertical travel, and sideways
 		// travel they have no room for (their edge, or lines that fit), goes
@@ -1211,8 +1238,18 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		view.wheel -= notches * NOTCH_PX;
 		dy = notches * NOTCH_ROWS * view.row_h();
 	}
+	if !ev.precise {
+		if dx != 0.0 {
+			view.wheel_x.push(dx, ui.now, view.scroll_x, view.max_x(&doc));
+		}
+		if dy != 0.0 {
+			view.wheel_y.push(dy, ui.now, view.offset(), view.max_offset());
+		}
+		view.step_wheel(ui, &doc, ui.now);
+		return;
+	}
 	let hit_end = view.scroll_px(ui, &doc, dx, dy);
-	if ev.precise && scroll::bounces(ui) {
+	if scroll::bounces(ui) {
 		overscroll(ui, view, (id, slot), ev, dy as f32, hit_end);
 	}
 }
@@ -1275,6 +1312,7 @@ fn magnify<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		};
 		ev.prevent();
 		ev.stop();
+		view.clear_wheel();
 		view.pinch *= f64::from(ev.scale);
 		let want = (f64::from(view.font) * view.pinch).round() as i64;
 		let want = want.clamp(i64::from(super::FONT_RANGE.0), i64::from(super::FONT_RANGE.1)) as u16;
@@ -1303,6 +1341,7 @@ fn bar_down<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
+	view.clear_wheel();
 	let Some((top, len)) = view.bar.borrow().thumb() else {
 		return;
 	};
@@ -1326,6 +1365,7 @@ fn bar_move<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	let (Some(grab), Some((_, len))) = (view.grab, view.bar.borrow().thumb()) else {
 		return;
 	};
+	view.clear_wheel();
 	let track = ui.rect(view.bar_el);
 	let off = scrollbar::offset_at(track.h, len, ev.y - track.y - grab, view.max_offset());
 	view.set_offset(off);

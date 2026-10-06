@@ -145,7 +145,6 @@ mod prompt;
 mod ruler;
 mod segments;
 mod shape;
-mod smooth;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -162,7 +161,7 @@ use stencil_term::{
 };
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton,
-	PointerType, TimerId, Ui,
+	PointerType, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::Preedit,
@@ -576,7 +575,7 @@ pub struct Grid {
 	/// Wheel travel not yet turned into whole lines.
 	wheel:         f32,
 	/// Discrete wheel travel easing toward its destination.
-	motion:        smooth::Scroll,
+	motion:        WheelScroll,
 	/// This frame uses pixel positions, including partial grid rows.
 	pixels:        bool,
 	/// Some shown run has blinking text (SGR 5).

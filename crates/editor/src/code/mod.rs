@@ -50,6 +50,12 @@
 //! visual row re-based near the caret, so scrolling moves nothing and
 //! `f32` stays exact), drawn by the painter under the carets.
 //!
+//! **Wheel scrolling.** Discrete wheels glide through the shared
+//! [`WheelScroll`] spring when [`stencil_ui::Document::smooth_scroll`] is on
+//! and motion is not reduced. Vertical notches still travel three rows;
+//! horizontal travel keeps its pixel distance. Precise trackpad deltas are
+//! direct. Caret reveals, restored anchors and scrollbar drags cancel glides.
+//!
 //! **Motion and `PiP`.** While an ancestor has `.pip-moving` the view defers
 //! wrap re-measurement and pauses highlighting (results queue); under
 //! `.pip-glance` it hides the gutter. A wrap width change applies only once
@@ -81,7 +87,7 @@ use stencil_textbuf::{
 	encoding::{Eol, Indent},
 };
 use stencil_ui::{
-	EditContext, NodeId, TimerId, Ui,
+	EditContext, NodeId, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, Value},
 	gfx, ui,
 };
@@ -429,6 +435,9 @@ pub struct CodeView {
 	settle:          Option<TimerId>,
 	/// Wheel travel not yet scrolled (px, for notches).
 	wheel:           f64,
+	/// Discrete wheel travel still gliding on each axis.
+	wheel_x:         WheelScroll,
+	wheel_y:         WheelScroll,
 	/// When the scrollbar fades.
 	bar_until:       f64,
 	/// The thumb grab offset while dragging it.
@@ -561,6 +570,8 @@ impl CodeView {
 			band: stencil_kit::scroll::Band::default(),
 			settle: None,
 			wheel: 0.0,
+			wheel_x: WheelScroll::default(),
+			wheel_y: WheelScroll::default(),
 			bar_until: 0.0,
 			grab: None,
 			preedit: None,
@@ -814,6 +825,7 @@ impl CodeView {
 		};
 		let changed = self.map.set_phantoms(rows);
 		if changed {
+			self.clear_wheel();
 			let after = self.map.phantoms_above(self.anchor.line);
 			let a = &mut self.anchor;
 			a.sub = if a.sub >= before {
@@ -1308,6 +1320,7 @@ impl CodeView {
 	/// Row starts changed (wrap width, hanging): measurements restart and
 	/// every shown row is filled again (a kept row would keep its old text).
 	fn rewrap(&mut self) {
+		self.clear_wheel();
 		for row in &mut self.frame.borrow_mut().rows {
 			row.line = usize::MAX;
 		}
@@ -1327,6 +1340,7 @@ impl CodeView {
 		if self.map.lines() == lines && self.seen.is_some() {
 			return;
 		}
+		self.clear_wheel();
 		self.map.reset(lines.clone());
 		self.sync_phantoms(true);
 		let (start, end) =
@@ -1474,6 +1488,9 @@ impl CodeView {
 
 	/// Replays the document's changes since the version shown.
 	fn follow(&mut self, doc: &Document) {
+		if self.seen != Some(doc.version) {
+			self.clear_wheel();
+		}
 		let Some(seen) = self.seen else {
 			self.reset(doc);
 			self.sync_phantoms(false);
@@ -1646,6 +1663,7 @@ impl CodeView {
 		} else if relayout || self.stale {
 			self.layout(ui, doc);
 		}
+		self.step_wheel(ui, doc, now);
 		self.want_highlight(doc);
 		self.blink(ui, now);
 		self.step_caret(ui, now);
@@ -1848,6 +1866,7 @@ impl CodeView {
 		}
 		self.unfill(&reshaped);
 		if changed {
+			self.clear_wheel();
 			self.stale = true;
 		}
 		changed
@@ -1920,6 +1939,7 @@ impl CodeView {
 			}
 		}
 		if changed {
+			self.clear_wheel();
 			self.apply_wrap(doc);
 		}
 		changed
@@ -2802,6 +2822,7 @@ impl CodeView {
 	/// frame. Before the first layout it waits for it ([`CodeView::tick`]);
 	/// every caller reveals the primary caret.
 	pub fn reveal<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize, center: bool) {
+		self.clear_wheel();
 		let Some(m) = self.metrics else {
 			self.reveal_due = Some(center);
 			return;
@@ -2865,6 +2886,7 @@ impl CodeView {
 	/// Scrolls so byte `at`'s row top sits `y` px below the viewport's top,
 	/// snapped to device pixels so the toggle holds the line to ±0 px.
 	pub fn place<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize, y: f32) {
+		self.clear_wheel();
 		let Some(m) = self.metrics else {
 			return;
 		};
@@ -2923,6 +2945,7 @@ impl CodeView {
 
 	/// Restores a saved anchor (a reopened block).
 	pub fn set_anchor<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, anchor: Anchor) {
+		self.clear_wheel();
 		self.anchor = Anchor {
 			line: anchor.line.min(doc.text.len_lines() - 1),
 			sub:  anchor.sub,

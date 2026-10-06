@@ -1606,6 +1606,278 @@ fn run_frames(app: &mut App, mut t: f64) -> f64 {
 	}
 }
 
+#[test]
+fn discrete_wheel_glides_are_opt_in_and_preserve_exact_travel() {
+	let (mut app, s, items) = scroller_app("");
+	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 120.0, "default scrolling stays immediate");
+
+	let (mut app, s, items) = scroller_app("");
+	app.ui.smooth_scroll = true;
+	assert!(send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0])));
+	assert_eq!(scroll_top(&app, s), 0.0, "the wheel reserves travel instead of jumping");
+	assert_eq!(take_scroll_events(&mut app, s), 0);
+	assert!(app.ui.update(8.0), "a glide requests another frame");
+	let first = scroll_top(&app, s);
+	assert!(first > 0.0 && first < 120.0, "{first}");
+	assert_eq!(take_scroll_events(&mut app, s), 1, "a Scroll event for the moved frame");
+	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), first, "another step joins the pending glide");
+	run_frames(&mut app, 8.0);
+	assert_eq!(scroll_top(&app, s), 240.0);
+	assert!(app.ui.input.wheels.is_empty());
+}
+
+#[test]
+fn wheel_glides_use_the_input_timestamp_after_an_idle_frame_clock() {
+	let (mut app, s, items) = scroller_app("");
+	app.ui.smooth_scroll = true;
+	app.ui.set_input_time(1000.0);
+	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	app.ui.update(1008.0);
+	let at = scroll_top(&app, s);
+	assert!(at > 0.0 && at < 120.0, "an idle frame clock must not finish the glide: {at}");
+	run_frames(&mut app, 1008.0);
+	assert_eq!(scroll_top(&app, s), 120.0);
+}
+
+/// A 50px inner y-range inside the ordinary 900px outer range.
+fn nested_wheel_app(css: &str) -> (App, NodeId, NodeId, NodeId) {
+	let (mut app, outer, items) =
+		scroller_app(&format!(".inner{{overflow-y:auto}}.deep{{height:150px}}{css}"));
+	let inner = items[0];
+	app.ui.add_class(inner, "inner");
+	let deep = el(&mut app, inner, Tag::Div);
+	app.ui.add_class(deep, "deep");
+	app.ui.update(0.0);
+	assert_eq!(app.ui.max_scroll(inner)[1], 50.0);
+	app.ui.smooth_scroll = true;
+	(app, outer, inner, deep)
+}
+
+#[test]
+fn smooth_wheel_chains_against_pending_targets_without_edge_debt() {
+	let (mut app, outer, inner, deep) = nested_wheel_app("");
+	app.ui.set_scroll(inner, 0.0, 40.0);
+	for _ in 0..2 {
+		send(&mut app, wheel(30.0, ScrollPhase::None, ScrollPhase::None), Some(deep));
+	}
+	assert_eq!(scroll_top(&app, inner), 40.0);
+	assert_eq!(scroll_top(&app, outer), 0.0);
+	assert_eq!(wheel_smooth::target(&app.ui, inner), Some([0.0, 50.0]));
+	assert_eq!(wheel_smooth::target(&app.ui, outer), Some([0.0, 50.0]));
+	app.ui.update(16.0);
+	assert!(scroll_top(&app, inner) > 40.0 && scroll_top(&app, inner) < 50.0);
+	assert!(scroll_top(&app, outer) > 0.0 && scroll_top(&app, outer) < 50.0);
+	let t = run_frames(&mut app, 16.0);
+	assert_eq!(scroll_top(&app, inner), 50.0);
+	assert_eq!(scroll_top(&app, outer), 50.0, "exactly the 60px requested across both boxes");
+
+	send(&mut app, wheel(-1.0, ScrollPhase::None, ScrollPhase::None), Some(deep));
+	run_frames(&mut app, t);
+	assert_eq!(scroll_top(&app, inner), 49.0, "one tick back has no clipped edge debt");
+	assert_eq!(scroll_top(&app, outer), 50.0);
+}
+
+#[test]
+fn smooth_wheel_reversal_cancels_opposite_motion_in_the_whole_chain() {
+	let (mut app, outer, inner, deep) = nested_wheel_app("");
+	app.ui.set_scroll(inner, 0.0, 40.0);
+	send(&mut app, wheel(30.0, ScrollPhase::None, ScrollPhase::None), Some(deep));
+	app.ui.update(16.0);
+	let inner_at = scroll_top(&app, inner);
+	let outer_at = scroll_top(&app, outer);
+	assert!(outer_at > 0.0);
+	send(&mut app, wheel(-5.0, ScrollPhase::None, ScrollPhase::None), Some(deep));
+	run_frames(&mut app, 16.0);
+	assert_eq!(scroll_top(&app, inner), inner_at - 5.0);
+	assert_eq!(scroll_top(&app, outer), outer_at, "the ancestor must not keep moving forward");
+}
+
+#[test]
+fn smooth_wheel_preserves_per_axis_chaining_and_overscroll_containment() {
+	let (mut app, outer, inner, deep) =
+		nested_wheel_app(".s{width:100px}.inner{overflow-x:auto}.deep{width:200px}");
+	let event = InputEvent::Wheel {
+		x: 1.0,
+		y: 1.0,
+		dx: 140.0,
+		dy: 80.0,
+		precise: false,
+		phase: ScrollPhase::None,
+		momentum: ScrollPhase::None,
+		mods: Modifiers::default(),
+	};
+	send(&mut app, event, Some(deep));
+	run_frames(&mut app, 0.0);
+	assert_eq!(app.ui.node(inner).scroll, [100.0, 50.0]);
+	assert_eq!(app.ui.node(outer).scroll, [0.0, 30.0], "only the y remainder reaches the page");
+
+	let (mut app, outer, inner, deep) =
+		nested_wheel_app(".inner{overscroll-behavior:contain}");
+	app.ui.set_scroll(inner, 0.0, 40.0);
+	send(&mut app, wheel(100.0, ScrollPhase::None, ScrollPhase::None), Some(deep));
+	let t = run_frames(&mut app, 0.0);
+	assert_eq!(scroll_top(&app, inner), 50.0);
+	assert_eq!(scroll_top(&app, outer), 0.0, "contain blocks excess pending travel");
+	send(&mut app, wheel(-1.0, ScrollPhase::None, ScrollPhase::None), Some(deep));
+	run_frames(&mut app, t);
+	assert_eq!(scroll_top(&app, inner), 49.0, "contained excess is not stored as debt");
+}
+
+#[test]
+fn precise_wheel_deltas_cancel_glides_and_remain_direct_even_without_phases() {
+	for phase in [ScrollPhase::None, ScrollPhase::Began] {
+		let (mut app, s, items) = scroller_app("");
+		app.ui.smooth_scroll = true;
+		send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+		app.ui.update(16.0);
+		let at = scroll_top(&app, s);
+		send(&mut app, pad(0.0, 7.0, phase, ScrollPhase::None), Some(items[0]));
+		assert_eq!(scroll_top(&app, s), at + 7.0, "precise deltas never enter the spring");
+		assert!(app.ui.input.wheels.is_empty());
+		run_frames(&mut app, 16.0);
+		assert_eq!(scroll_top(&app, s), at + 7.0, "old wheel travel is discarded");
+	}
+}
+
+#[test]
+fn a_prevented_precise_gesture_still_catches_pending_wheel_motion() {
+	let (mut app, s, items) = scroller_app("");
+	app.ui.smooth_scroll = true;
+	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	app.ui.update(16.0);
+	let at = scroll_top(&app, s);
+	app.ui.on(s, EventKind::Wheel, |_: &mut App, event| event.prevent());
+	send(&mut app, pad(0.0, 7.0, ScrollPhase::Began, ScrollPhase::None), Some(items[0]));
+	assert!(app.ui.input.wheels.is_empty());
+	run_frames(&mut app, 16.0);
+	assert_eq!(scroll_top(&app, s), at, "prevention blocks the new delta, not cancellation");
+}
+
+#[test]
+fn programmatic_scrolls_cancel_pending_wheel_travel_including_no_op_writes() {
+	for behavior in [ScrollBehavior::Instant, ScrollBehavior::Smooth] {
+		let (mut app, s, items) = scroller_app("");
+		app.ui.smooth_scroll = true;
+		send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+		app.ui.update(16.0);
+		let at = scroll_top(&app, s);
+		app.ui.scroll_to(s, 0.0, at, behavior);
+		assert!(app.ui.input.wheels.is_empty());
+		run_frames(&mut app, 16.0);
+		assert_eq!(scroll_top(&app, s), at);
+	}
+
+	let (mut app, s, items) = scroller_app("");
+	app.ui.smooth_scroll = true;
+	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	app.ui.set_scroll(s, 0.0, 0.0);
+	assert!(app.ui.input.wheels.is_empty(), "set_scroll cancels even before the first frame");
+	run_frames(&mut app, 0.0);
+	assert_eq!(scroll_top(&app, s), 0.0);
+}
+
+#[test]
+fn touch_and_scrollbar_grabs_cancel_pending_wheel_travel() {
+	let (mut app, s, items) = scroller_app("");
+	app.ui.smooth_scroll = true;
+	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	app.ui.update(16.0);
+	let at = scroll_top(&app, s);
+	send(&mut app, touch_down(1, 1.0, 1.0), Some(items[0]));
+	assert!(app.ui.input.wheels.is_empty(), "a finger catches the view where it is");
+	send(&mut app, touch_up(1, 1.0, 1.0), Some(items[0]));
+	let t = run_frames(&mut app, 16.0);
+	assert_eq!(scroll_top(&app, s), at);
+
+	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	let bar = crate::paint::scrollbar::bars_local(&app.ui, s)[1].expect("vertical scrollbar");
+	let local = [bar.thumb.x + bar.thumb.w * 0.5, bar.thumb.y + bar.thumb.h * 0.5];
+	scrollbar::press(&mut app.ui, s, 1, bar, local);
+	let grabbed = scroll_top(&app, s);
+	assert!(app.ui.input.wheels.is_empty(), "a stationary thumb grab also cancels");
+	run_frames(&mut app, t);
+	assert_eq!(scroll_top(&app, s), grabbed);
+}
+
+#[test]
+fn removing_or_detaching_a_scroller_cancels_its_wheel_motion() {
+	let (mut app, s, items) = scroller_app("");
+	app.ui.smooth_scroll = true;
+	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	app.ui.remove(s);
+	assert!(app.ui.input.wheels.is_empty(), "removal releases retained motion immediately");
+	run_frames(&mut app, 0.0);
+
+	let (mut app, s, items) = scroller_app("");
+	app.ui.smooth_scroll = true;
+	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	app.ui.update(16.0);
+	let at = scroll_top(&app, s);
+	app.ui.detach(s);
+	app.ui.update(32.0);
+	assert!(app.ui.input.wheels.is_empty());
+	let body = app.ui.body();
+	app.ui.append(body, s);
+	run_frames(&mut app, 32.0);
+	assert_eq!(scroll_top(&app, s), at, "reattaching does not revive old wheel travel");
+}
+
+#[test]
+fn reduced_motion_or_disabling_smoothing_resolves_pending_distance_immediately() {
+	for reduced in [false, true] {
+		let (mut app, s, items) = scroller_app("");
+		app.ui.smooth_scroll = true;
+		send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+		app.ui.update(16.0);
+		assert!(scroll_top(&app, s) < 120.0);
+		if reduced {
+			app.ui.set_reduced_motion(true);
+		} else {
+			app.ui.smooth_scroll = false;
+		}
+		app.ui.update(16.0);
+		assert_eq!(scroll_top(&app, s), 120.0, "all previously accepted travel is retained");
+		assert!(app.ui.input.wheels.is_empty());
+		send(&mut app, wheel(7.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+		assert_eq!(scroll_top(&app, s), 127.0, "subsequent wheel travel stays immediate");
+	}
+}
+
+#[test]
+fn preference_disable_resolves_wheel_travel_before_a_new_precise_gesture() {
+	let (mut app, s, items) = scroller_app("");
+	app.ui.smooth_scroll = true;
+	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	app.ui.update(16.0);
+	app.ui.smooth_scroll = false;
+	send(&mut app, pad(0.0, 7.0, ScrollPhase::Began, ScrollPhase::None), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 127.0, "the changed preference resolves the old target first");
+	assert!(app.ui.input.wheels.is_empty());
+}
+
+#[test]
+fn smooth_wheel_keeps_discrete_snap_selection_and_idle_settling() {
+	let (mut app, s, items) = scroller_app(FEED);
+	app.ui.smooth_scroll = true;
+	send(&mut app, wheel(100.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	assert!(app.ui.input.wheels.is_empty(), "snap ticks keep their existing snap curve");
+	run_frames(&mut app, 0.0);
+	assert_eq!(scroll_top(&app, s), 558.0, "one tick still selects one chapter");
+
+	let (mut app, s, items) = scroller_app(
+		".s{scroll-snap-type:y proximity}.i{height:300px;scroll-snap-align:start}",
+	);
+	app.ui.smooth_scroll = true;
+	send(&mut app, wheel(20.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+	app.ui.update(16.0);
+	let at = scroll_top(&app, s);
+	assert!(at > 0.0 && at < 20.0, "out-of-range snap ticks use the wheel spring");
+	run_frames(&mut app, 16.0);
+	assert_eq!(scroll_top(&app, s), 0.0, "idle proximity settling is preserved");
+}
+
 /// A mandatory y feed of 558px-tall `.i` chapters in a 558px scroller.
 const FEED: &str =
 	".s{height:558px;scroll-snap-type:y mandatory}.i{height:558px;scroll-snap-align:start}";
