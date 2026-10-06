@@ -591,9 +591,10 @@ decoded off the main thread and painted with a 6px radius and a faint `--l1` rin
 most 256 KiB) is mounted as real SVG elements, so your sheets can style and animate it.
 
 **Sizing.** `w`/`h` give the natural size in px (and so the aspect ratio); one of them alone is completed from the
-decoded ratio; neither uses the decoded size. The image fills at most the available width and keeps its ratio as
-it shrinks. `max.h` bounds the height (`"10lines"` or `"40ch"`; a fraction is ignored); `max.w` bounds the width
-through the common props.
+decoded ratio; neither uses the decoded size. Raster and SVG previews shrink both axes together to fit the
+available width and height bounds. `max.h` bounds the height (`"10lines"` or `"40ch"`; a fraction is ignored);
+`max.w` bounds the width through the common props. Raster pixels are centered and aspect-fitted inside the frame,
+so explicit CSS dimensions or a declared size that differs from the source ratio never stretch the image.
 
 **While missing.** Until the blob arrives, while it decodes, or when it is not an image Tern can decode, the node
 shows a dashed placeholder card with an image icon and `alt` (or "Image loading" / "Image unavailable"), with a

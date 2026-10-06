@@ -514,13 +514,13 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 }
 
 /// Content-addressed real bytes, sent through the protocol's blob verb.
-fn image_blob(bytes: &[u8]) -> (String, Vec<u8>) {
+fn image_blob(bytes: &[u8], mime: &str) -> (String, Vec<u8>) {
 	use base64::Engine as _;
 	use sha2::{Digest as _, Sha256};
 
 	let id = format!("{:x}", Sha256::digest(bytes));
 	let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-	let wire = format!("\x1b_tsp;b;id={id};mime=image/png;{data}\x1b\\").into_bytes();
+	let wire = format!("\x1b_tsp;b;id={id};mime={mime};{data}\x1b\\").into_bytes();
 	(id, wire)
 }
 
@@ -534,7 +534,7 @@ fn image_png(w: u32, h: u32) -> (String, Vec<u8>) {
 		&mut bytes,
 	)
 	.expect("PNG");
-	image_blob(&bytes)
+	image_blob(&bytes, "image/png")
 }
 
 /// Drives actual UI timer wakeups without another protocol/node change.
@@ -558,6 +558,36 @@ fn image_is_ready(pane: &Pane, id: &str) -> bool {
 	pane
 		.el(id)
 		.is_some_and(|el| pane.app.ui.has_class(el, "sf-zoom"))
+}
+
+#[test]
+fn image_previews_scale_both_axes_under_height_and_width_limits() {
+	let svg = br#"<svg viewBox="0 0 80 160"><rect width="80" height="160"/></svg>"#;
+	for (blob, wire) in [image_png(1, 2), image_blob(svg, "image/svg+xml")] {
+		let mut pane = Pane::new();
+		pane.screen.feed(&wire);
+		pane.frame(json!([["add", "main", "s1", null, {
+			"id": "main", "k": "col", "c": [{
+				"id": "image", "k": "image",
+				"p": {"blob": blob, "w": 80, "h": 160, "max": {"h": "2lines"}}
+			}]
+		}]]));
+		pane.sync(None);
+		image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "image"));
+		pane.app.ui.flush();
+		let image = pane.el("image").expect("drawn image");
+		let frame = pane.app.ui.children(image)[0];
+		assert_eq!(pane.app.ui.box_size(frame), [17.0, 34.0]);
+
+		pane.frame(json!([["set", "image", {"max": {"h": "2lines", "w": "1ch"}}]]));
+		pane.sync(None);
+		let [w, h] = pane.app.ui.box_size(frame);
+		assert!((w - 7.2).abs() < 0.02 && (h - 14.4).abs() < 0.02, "{w} × {h}");
+
+		pane.frame(json!([["set", "image", {"max": {"h": "4lines"}}]]));
+		pane.sync(None);
+		assert_eq!(pane.app.ui.box_size(frame), [34.0, 68.0]);
+	}
 }
 
 #[test]
@@ -693,7 +723,7 @@ fn raster_completion_uses_latest_props_and_shares_one_upload() {
 #[test]
 fn raster_errors_become_truthful_placeholders_without_uploads() {
 	for (blob, wire) in [
-		image_blob(b"\x89PNG\r\n\x1a\nnot a valid PNG"),
+		image_blob(b"\x89PNG\r\n\x1a\nnot a valid PNG", "image/png"),
 		image_png(stencil_surface::kinds::media::MAX_SIDE + 1, 1),
 	] {
 		let mut pane = Pane::new();

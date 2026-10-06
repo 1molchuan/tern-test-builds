@@ -10,7 +10,9 @@
 //!   and painted into a frame with the image's aspect ratio: `w`/`h` (source
 //!   px) give the natural size and ratio (else the decoded size), the frame
 //!   fills the width but never grows past it, and `max` bounds it (its width
-//!   through the common props, its height here). `alt` names it. A blob that is
+//!   through the common props, its height here). Raster pixels aspect-fit the
+//!   frame even when CSS or sizing props impose a different ratio. SVG frames
+//!   use the same intrinsic sizing as rasters. `alt` names it. A blob that is
 //!   missing (not sent, or evicted) or does not decode shows a calm placeholder
 //!   card instead: `div.sf-image.missing > div.sf-img-card > (image icon +
 //!   alt)`. DOM when shown: `div.sf-image > img.sf-img-frame`. The upload is
@@ -42,7 +44,7 @@ use stencil_term::{Kind, Node, Surfaces};
 use stencil_ui::{
 	EventKind, HasUi, ImageKey, InlineStyle, NodeId, PaintCx, Tag, Ui,
 	css::{Length, Property as P},
-	gfx::{self, ImageData, ImageFormat},
+	gfx::{self, ImageData, ImageFormat, Rect},
 };
 
 use crate::{
@@ -521,7 +523,7 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			},
 		};
 		match (s.key, missing) {
-			(Some(key), _) => frame(ui, el, key),
+			(Some(key), _) => frame(ui, el, key, s.pixels),
 			(None, None) => {},
 			(None, Some(why)) => placeholder(ui, el, &shown.alt, why),
 		}
@@ -546,10 +548,8 @@ fn size_image<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState, shown: &Sh
 		&& let Some(&svg) = ui.children(el).first()
 	{
 		let [w, h] = natural_size(shown.size, s.pixels);
-		let mut style = InlineStyle::new()
-			.with(P::Width, w)
-			.with(P::Height, h)
-			.with(P::MaxWidth, Length::Percent(100.0));
+		ui.set_intrinsic(svg, Some([w, h]));
+		let mut style = InlineStyle::new().with(P::MaxWidth, Length::Percent(100.0));
 		if let Some(mh) = shown.max_h {
 			style = style.with(P::MaxHeight, mh);
 		}
@@ -642,7 +642,7 @@ fn land_images<A: 'static>(
 			Ok(upload) => {
 				s.key = Some(upload.key);
 				s.pixels = upload.pixels;
-				frame(ui, el, upload.key);
+				frame(ui, el, upload.key, upload.pixels);
 			},
 			Err(why) => {
 				if why == Missing::Absent {
@@ -682,8 +682,17 @@ const fn px(v: f64) -> f32 {
 	v as f32
 }
 
+/// Fits the source ratio inside the preview, including explicitly sized boxes.
+fn image_rect(bounds: Rect, ratio: f32) -> Rect {
+	let w = bounds.w.min(bounds.h * ratio);
+	let h = w / ratio;
+	Rect { x: bounds.x + (bounds.w - w) * 0.5, y: bounds.y + (bounds.h - h) * 0.5, w, h }
+}
+
 /// Mounts the painted frame of upload `key` into `el`.
-fn frame<A: 'static>(ui: &mut Ui<A>, el: NodeId, key: ImageKey) {
+#[expect(clippy::cast_precision_loss, reason = "decoded sides are at most MAX_SIDE px")]
+fn frame<A: 'static>(ui: &mut Ui<A>, el: NodeId, key: ImageKey, pixels: (u32, u32)) {
+	let ratio = pixels.0 as f32 / pixels.1 as f32;
 	// An `img` is replaced content: its intrinsic size keeps the ratio as
 	// the width shrinks.
 	let frame = ui.create(Tag::Img);
@@ -693,7 +702,7 @@ fn frame<A: 'static>(ui: &mut Ui<A>, el: NodeId, key: ImageKey) {
 		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
 			if let Some(image) = cx.image(key) {
 				cx.scene.image(
-					cx.content,
+					image_rect(cx.content, ratio),
 					gfx::Radii::all(RADIUS * cx.style.zoom()),
 					image,
 					1.0,
@@ -989,6 +998,24 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn preview_pixels_keep_their_ratio_in_constrained_boxes() {
+		let bounds = Rect { x: 10.0, y: 20.0, w: 300.0, h: 150.0 };
+		for (ratio, expected) in [
+			(1.0, Rect { x: 85.0, y: 20.0, w: 150.0, h: 150.0 }),
+			(0.5, Rect { x: 122.5, y: 20.0, w: 75.0, h: 150.0 }),
+			(4.0, Rect { x: 10.0, y: 57.5, w: 300.0, h: 75.0 }),
+		] {
+			assert_eq!(image_rect(bounds, ratio), expected);
+		}
+		assert_eq!(image_rect(Rect { w: 0.0, h: 150.0, ..bounds }, 1.0), Rect {
+			x: 10.0,
+			y: 95.0,
+			w: 0.0,
+			h: 0.0,
+		});
+	}
 
 	/// Real straight-alpha pixels shared by the cache/job regressions.
 	fn png(width: u32, height: u32) -> Arc<[u8]> {
