@@ -42,6 +42,8 @@ pub mod changelog;
 #[cfg(windows)]
 pub mod crashlog;
 pub mod daemon;
+#[cfg(unix)]
+mod errno;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod device;
 pub mod files;

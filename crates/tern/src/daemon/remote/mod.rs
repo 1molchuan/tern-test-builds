@@ -134,8 +134,9 @@
 //!   (`command=`, `from=`, `restrict`, `expiry-time=`, `no-pty`, …) are ignored
 //!   rather than widened; the system service reads a user's `authorized_keys`
 //!   only if it, `.ssh` and the home are the user's (or root's) and writable by
-//!   nobody else, checking each as opened with no symlinks below the home, so
-//!   nothing can be swapped in between check and read.
+//!   nobody else — a group of the user's alone counts as nobody, as for
+//!   Debian's sshd ([`strict`]) — checking each as opened with no symlinks
+//!   below the home, so nothing can be swapped in between check and read.
 //! - **Spoofed tailnet sources**: Tailscale identities count only when the
 //!   policy turns them on and the connection was addressed to this host's
 //!   tailnet address on the Tailscale interface.
@@ -226,6 +227,8 @@ mod policy;
 mod proto;
 #[cfg(all(unix, not(target_os = "ios")))]
 mod serve;
+#[cfg(all(unix, not(target_os = "ios")))]
+mod strict;
 #[cfg(not(target_arch = "wasm32"))]
 mod ssh_config;
 #[cfg(not(target_arch = "wasm32"))]

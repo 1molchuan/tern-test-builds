@@ -2886,7 +2886,7 @@ mod stop {
 		if fd < 0 {
 			return;
 		}
-		let errno = errno();
+		let errno = crate::errno::location();
 		// SAFETY: `errno` is this thread's; `send` is async-signal-safe and
 		// reads one byte from the stack.
 		unsafe {
@@ -2896,33 +2896,6 @@ mod stop {
 				*errno = saved;
 			}
 		}
-	}
-
-	/// This thread's `errno`.
-	#[cfg(any(target_os = "linux", target_os = "android"))]
-	#[expect(clippy::unnecessary_wraps, reason = "other targets may have no location to give")]
-	fn errno() -> Option<*mut libc::c_int> {
-		// SAFETY: returns this thread's `errno` location.
-		Some(unsafe { libc::__errno_location() })
-	}
-
-	/// This thread's `errno`.
-	#[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
-	#[expect(clippy::unnecessary_wraps, reason = "other targets may have no location to give")]
-	fn errno() -> Option<*mut libc::c_int> {
-		// SAFETY: returns this thread's `errno` location.
-		Some(unsafe { libc::__error() })
-	}
-
-	/// This thread's `errno`: none where libc does not say how to reach it.
-	#[cfg(not(any(
-		target_os = "linux",
-		target_os = "android",
-		target_vendor = "apple",
-		target_os = "freebsd"
-	)))]
-	const fn errno() -> Option<*mut libc::c_int> {
-		None
 	}
 }
 

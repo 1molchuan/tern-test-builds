@@ -55,7 +55,7 @@ use super::{
 	overlay::{self, Infra},
 	policy::{self, Origin, Pam, Policy},
 	proto::{self, ClientMsg, ServerMsg},
-	tailscale, tls,
+	strict, tailscale, tls,
 };
 use crate::{
 	daemon::{
@@ -963,7 +963,7 @@ struct Admitted {
 /// when the deadline cuts this short.
 #[tracing::instrument(level = "debug", skip_all, name = "remote_preauth")]
 async fn preauth(
-	server: &Server,
+	server: &Arc<Server>,
 	arriving: Arriving,
 	held: &mut Option<(Conn, Peer)>,
 ) -> Result<Admitted, Option<Box<Denial>>> {
@@ -1033,10 +1033,13 @@ struct Authed {
 }
 
 /// Runs the handshake on the control stream, noting in `attempt` what it
-/// learns; `Err` says why it failed (for the log only).
+/// learns; `Err` says why it failed (for the log only). Accounts are
+/// looked up and `authorized_keys` read on a blocking thread: the password
+/// database may be a network service (LDAP, NIS), and the service's one
+/// event loop carries every other connection.
 #[tracing::instrument(level = "debug", skip_all, name = "remote_authenticate")]
 async fn authenticate(
-	server: &Server,
+	server: &Arc<Server>,
 	conn: &Conn,
 	peer: &Peer,
 	send: &mut SendStream,
@@ -1060,7 +1063,6 @@ async fn authenticate(
 	}
 	let policy = server.policy().map_err(Cause::Policy)?;
 	attempt.policy = Some(policy.describe());
-	let accounts = server.accounts();
 	let from = peer.origin();
 	// Tailscale only when the policy turns it on and the connection came in
 	// directly over the Tailscale interface (a tailnet source address alone
@@ -1085,21 +1087,27 @@ async fn authenticate(
 		attempt.tailscale = Some(String::from("whois: too many lookups in progress"));
 	}
 	if let (Some(permit), Some(remote)) = (lookup, tailnet) {
+		let (served, rules, asked) = (Arc::clone(server), policy.clone(), user.clone());
 		let whois = tokio::task::spawn_blocking(move || {
-			let _permit = permit;
-			tailscale::whois(remote)
+			let who = {
+				let _permit = permit;
+				tailscale::whois(remote)
+			};
+			who.map(|who| {
+				let accounts = served.accounts();
+				let target =
+					asked.or_else(|| accounts.default_user(&rules, Method::Tailscale, &who.principal));
+				let admitted =
+					target.map(|u| (accounts.admit(&rules, Method::Tailscale, &who.principal, &u), u));
+				(who, admitted)
+			})
 		})
 		.await
 		.map_err(|e| Cause::Handshake(e.to_string()))?;
 		match whois {
-			Ok(who) => {
-				let target = user
-					.clone()
-					.or_else(|| accounts.default_user(&policy, Method::Tailscale, &who.principal));
+			Ok((who, admitted)) => {
 				let principal = sanitize(&who.principal);
-				match target
-					.map(|u| (accounts.admit(&policy, Method::Tailscale, &who.principal, &u), u))
-				{
+				match admitted {
 					Some((Ok(account), _)) => {
 						let node = who.node.split('.').next().unwrap_or_default();
 						let from = if node.is_empty() {
@@ -1133,22 +1141,15 @@ async fn authenticate(
 	// the user's authorized_keys lists gets the challenge; each one looked
 	// at until then is noted with what it lacked.
 	attempt.ignored = keys.len().saturating_sub(MAX_KEYS);
-	let mut checker = Checker::new(accounts, &policy, user.as_deref());
-	let mut chosen = None;
-	for (index, text) in keys.iter().take(MAX_KEYS).enumerate() {
-		let Ok(key) = PublicKey::from_openssh(text) else {
-			attempt.keys.push(KeyCheck::unreadable());
-			continue;
-		};
-		let (check, passed) =
-			checker.check(&auth::fingerprint(&key), Some(key.algorithm().as_str().to_owned()));
-		attempt.keys.push(check);
-		if let Some((account, authorized)) = passed {
-			chosen = Some((index, key, account, authorized));
-			break;
-		}
-	}
-	let Some((index, key, account, authorized)) = chosen else {
+	let served = Arc::clone(server);
+	let (checks, chosen, keys) = tokio::task::spawn_blocking(move || {
+		let (checks, chosen) = choose_key(served.accounts(), &policy, user.as_deref(), &keys);
+		(checks, chosen, keys)
+	})
+	.await
+	.map_err(|e| Cause::Handshake(e.to_string()))?;
+	attempt.keys = checks;
+	let Some(Chosen { index, key, account, authorized }) = chosen else {
 		return Err(Cause::NoKey);
 	};
 	let mut nonce = [0; 32];
@@ -1170,6 +1171,45 @@ async fn authenticate(
 	})?;
 	let hop = Hop::new(&auth::principal(&key), Method::SshKey, &from, &server.host, &account.name);
 	Ok(Authed { identity: Identity::chain(prior, hop), account })
+}
+
+/// The offered key that gets the challenge, with what it may log in as.
+struct Chosen {
+	/// Its place among the offered keys.
+	index:      usize,
+	/// The key.
+	key:        PublicKey,
+	/// The account it may act as.
+	account:    Account,
+	/// Every key the account's `authorized_keys` lists.
+	authorized: Vec<PublicKey>,
+}
+
+/// The first of the offered `keys` (at most [`MAX_KEYS`]) that may act as
+/// `user` under `policy` and that the account's `authorized_keys` lists,
+/// with what each key looked at until then lacked. Blocks: it looks up
+/// accounts and reads their files.
+fn choose_key(
+	accounts: Accounts<'_>,
+	policy: &Policy,
+	user: Option<&str>,
+	keys: &[String],
+) -> (Vec<KeyCheck>, Option<Chosen>) {
+	let mut checker = Checker::new(accounts, policy, user);
+	let mut checks = Vec::new();
+	for (index, text) in keys.iter().take(MAX_KEYS).enumerate() {
+		let Ok(key) = PublicKey::from_openssh(text) else {
+			checks.push(KeyCheck::unreadable());
+			continue;
+		};
+		let (check, passed) =
+			checker.check(&auth::fingerprint(&key), Some(key.algorithm().as_str().to_owned()));
+		checks.push(check);
+		if let Some((account, authorized)) = passed {
+			return (checks, Some(Chosen { index, key, account, authorized }));
+		}
+	}
+	(checks, None)
 }
 
 /// What the service learned of one authentication attempt: the operator's
@@ -1640,7 +1680,9 @@ fn admit_resolved(
 }
 
 /// Opens `name` (relative to `dir` when given) with `flags` and checks the
-/// opened file: owned by `uid` or root, writable by nobody else.
+/// opened file: owned by `uid` or root, writable by nobody else (a group
+/// of `uid`'s alone counts as nobody, as for Debian's sshd: see
+/// [`strict`]).
 fn open_owned(
 	dir: Option<&File>,
 	name: &CStr,
@@ -1661,17 +1703,10 @@ fn open_owned(
 	}
 	// SAFETY: a fresh descriptor this function owns.
 	let file = unsafe { File::from_raw_fd(fd) };
-	let meta = file.metadata()?;
-	if meta.uid() != uid && meta.uid() != 0 {
-		return Err(io::Error::new(
-			io::ErrorKind::PermissionDenied,
-			format!("owned by uid {}, neither the user nor root", meta.uid()),
-		));
+	match strict::foreign_writers(&file.metadata()?, uid) {
+		Some(why) => Err(io::Error::new(io::ErrorKind::PermissionDenied, why)),
+		None => Ok(file),
 	}
-	if meta.mode() & 0o022 != 0 {
-		return Err(io::Error::new(io::ErrorKind::PermissionDenied, "writable by group or others"));
-	}
-	Ok(file)
 }
 
 /// The text of `home/.ssh/authorized_keys` if only `uid` (or root) could
@@ -2001,15 +2036,18 @@ mod tests {
 		let me = unsafe { libc::getuid() };
 		assert_eq!(owned_authorized_keys(&home, me).as_deref(), Ok("keys\n"));
 		assert!(owned_authorized_keys(&home, me + 1).is_err(), "someone else's file");
-		chmod(&file, 0o666);
+		chmod(&file, 0o606);
 		assert!(owned_authorized_keys(&home, me).is_err(), "a world-writable file");
 		chmod(&file, 0o600);
-		chmod(&ssh, 0o770);
-		assert!(owned_authorized_keys(&home, me).is_err(), "a group-writable .ssh");
+		chmod(&ssh, 0o707);
+		assert!(owned_authorized_keys(&home, me).is_err(), "a world-writable .ssh");
 		chmod(&ssh, 0o700);
-		chmod(&home, 0o775);
-		assert!(owned_authorized_keys(&home, me).is_err(), "a group-writable home");
+		chmod(&home, 0o757);
+		assert!(owned_authorized_keys(&home, me).is_err(), "a world-writable home");
 		chmod(&home, 0o755);
+		// Group write access counts only for a group of the user's alone
+		// (strict.rs tests the rule; which group a temporary folder gets
+		// depends on the system).
 		// A symlinked .ssh or authorized_keys is never followed, whoever
 		// owns the target.
 		let elsewhere = dir.path().join("elsewhere");
@@ -2309,7 +2347,7 @@ mod tests {
 			let client = Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).expect("client");
 			let mut outcomes = Vec::new();
 			for (key, policy) in cases {
-				let server = Server {
+				let server = Arc::new(Server {
 					mode:    Mode::User { account: me.clone(), policy, authorized: authorized.clone() },
 					host:    String::from("test"),
 					limiter: Mutex::new(Limiter::default()),
@@ -2318,7 +2356,7 @@ mod tests {
 					preauth: PRE_AUTH,
 					live:    Mutex::new(HashMap::new()),
 					next:    AtomicU64::new(0),
-				};
+				});
 				let hello = ClientMsg::Hello {
 					version:   proto::VERSION,
 					user:      Some(me.name.clone()),

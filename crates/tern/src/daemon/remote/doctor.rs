@@ -860,7 +860,7 @@ mod host {
 					},
 					Authorized::Unreadable(_) => Some(format!(
 						"make ~{user}, ~{user}/.ssh and authorized_keys owned by {user} (or root) and \
-						 writable by nobody else (chmod go-w)"
+						 writable by nobody else (chmod o-w, and g-w unless the group is {user}'s alone)"
 					)),
 				};
 				let fix = match (listing, allowed) {
