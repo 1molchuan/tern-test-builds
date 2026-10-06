@@ -46,17 +46,26 @@ const GREET: &str =
 /// The block role of the `hello` lens.
 const GREET_ROLE: &str = "lens.plugin.hello.greet";
 
+/// Copies directory `from` (the `hello` fixture with its `icons/`) to `to`.
+fn copy_dir(from: &Path, to: &Path) {
+	std::fs::create_dir_all(to).expect("the plugin directory");
+	for entry in std::fs::read_dir(from).expect("the fixture") {
+		let entry = entry.expect("a fixture file");
+		let target = to.join(entry.file_name());
+		if entry.file_type().expect("a fixture file type").is_dir() {
+			copy_dir(&entry.path(), &target);
+		} else {
+			std::fs::copy(entry.path(), target).expect("copied");
+		}
+	}
+}
+
 /// A config directory holding the `hello` fixture (and `extra` plugins:
 /// id and `host.luau`), with `settings` as its `settings.json`.
 fn config_dir(settings: Option<&str>, extra: &[(&str, &str)]) -> tempfile::TempDir {
 	let dir = tempfile::tempdir().expect("a config directory");
 	let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/fixtures/hello");
-	let hello = dir.path().join("plugins/hello");
-	std::fs::create_dir_all(&hello).expect("the plugin directory");
-	for entry in std::fs::read_dir(&fixture).expect("the fixture") {
-		let entry = entry.expect("a fixture file");
-		std::fs::copy(entry.path(), hello.join(entry.file_name())).expect("copied");
-	}
+	copy_dir(&fixture, &dir.path().join("plugins/hello"));
 	for (id, host) in extra {
 		let plugin = dir.path().join("plugins").join(id);
 		std::fs::create_dir_all(&plugin).expect("the plugin directory");
