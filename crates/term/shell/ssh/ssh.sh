@@ -1,5 +1,6 @@
 # ssh for the shells the terminal integrated, run as `sh ssh.sh [ssh arguments]`
-# by their `ssh` function. It ends by running the real ssh in its place.
+# by their `ssh` function, and by `tern ssh` where no such function is (scripts,
+# tmux bindings, `command ssh`). It ends by running the real ssh in its place.
 #
 # ssh hands TERM to the host but not TERMINFO, and the entry TERM names
 # (xterm-kitty) is in the terminal's own TERMINFO directory: a host with no such

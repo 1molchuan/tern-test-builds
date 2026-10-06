@@ -47,6 +47,8 @@ mod terminfo;
 mod transfer;
 mod width;
 
+#[cfg(unix)]
+pub use self::pty::ssh_command;
 #[cfg(not(target_arch = "wasm32"))]
 pub use self::pty::{ShellIntegration, SpawnOptions, TermError};
 pub use self::{

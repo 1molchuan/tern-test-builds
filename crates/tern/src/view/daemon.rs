@@ -10,21 +10,26 @@
 //! user already chose to update.
 //!
 //! A daemon of another build, or of an older protocol level, serves the
-//! window and keeps its programs running ([`Session::daemon_outdated`]), so
-//! nothing restarts it by itself: [`offer`] shows a toast once, and the
+//! window and keeps its programs running ([`Session::daemon_outdated`]), but
+//! starts new panes with its own build's code: its shell integration, its
+//! `TERM_PROGRAM_VERSION`. [`offer`] has a packaged window upgrade it as
+//! soon as it attaches when nothing is lost by it
+//! ([`Session::daemon_restart_keeps_programs`]: from protocol 13 on Unix the
+//! daemon becomes this build in place and every program keeps running), the
+//! way an update finishes; otherwise it shows a toast once, since an older
+//! daemon stops and this build's restores what it saved, as does on macOS
+//! one a Tern spawned itself, which Tern's launch agent replaces (else the
+//! app stays "Running in Background" in the Dock after it quits). The
 //! palette's Restart session daemon (listed whenever the daemon can become
 //! this build, [`restartable`], outdated or not) runs [`restart`]
-//! ([`Session::restart_daemon`]): from protocol 13 on Unix the daemon
-//! becomes this build in place and every program keeps running, an older
-//! one stops and this build's restores what it saved, as does on macOS one
-//! a Tern spawned itself, which Tern's launch agent replaces (else the app
-//! stays "Running in Background" in the Dock after it quits). New Window stays
-//! shut beside it ([`refuse_window`] offers the restart instead).
+//! ([`Session::restart_daemon`]). New Window stays shut beside an outdated
+//! daemon ([`refuse_window`] offers the restart instead).
 //!
 //! [`Session::stale_daemon`]: crate::session::Session::stale_daemon
 //! [`Session::replace_daemon`]: crate::session::Session::replace_daemon
 //! [`Session::keep_stale_daemon`]: crate::session::Session::keep_stale_daemon
 //! [`Session::daemon_outdated`]: crate::session::Session::daemon_outdated
+//! [`Session::daemon_restart_keeps_programs`]: crate::session::Session::daemon_restart_keeps_programs
 //! [`Session::restart_daemon`]: crate::session::Session::restart_daemon
 
 use stencil_kit::ToastLevel;
@@ -104,13 +109,22 @@ pub fn restartable(app: &Tern) -> bool {
 	app.session.daemon_restartable()
 }
 
-/// Offers [`restart`] in a toast, once while the daemon stays outdated.
+/// Once the daemon is outdated: upgrades it in place from a packaged window
+/// when every program keeps running, else offers [`restart`] in a toast. A
+/// development build (no commit) only offers it: its executable is a
+/// checkout's, which the daemon should not come to run unasked.
 pub fn offer(app: &mut Tern) {
 	let outdated = outdated(app);
 	if std::mem::replace(&mut app.daemon_offered, outdated) || !outdated {
 		return;
 	}
-	let sub = if app.session.daemon_restart_keeps_programs() {
+	let keeps_programs = app.session.daemon_restart_keeps_programs();
+	if keeps_programs && crate::commit().is_some() {
+		tracing::info!("upgrading the outdated session daemon in place");
+		app.session.restart_daemon();
+		return;
+	}
+	let sub = if keeps_programs {
 		"Restart it to finish updating: everything keeps running"
 	} else {
 		"Restart it to finish updating: omp sessions resume, other programs end"

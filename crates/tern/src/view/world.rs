@@ -965,6 +965,11 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			 running or inside a Tern pane (`tern COMMAND --help` shows a command's arguments)",
 		),
 		("tern whoami [--json]", "the identity chain of the pane it runs in"),
+		(
+			"tern ssh [SSH ARGUMENTS...]",
+			"ssh as Tern's shells run it, copying Tern's terminfo entry to a host that lacks it \
+			 (else TERM=xterm-256color there), for scripts, tmux bindings and `command ssh`",
+		),
 		("tern --version", "this build's version and commit (also -V)"),
 		(
 			"tern plugin list|reload|dir|install|remove|link|unlink|types ...",

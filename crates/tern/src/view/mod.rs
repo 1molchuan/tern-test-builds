@@ -349,7 +349,8 @@ pub struct Tern {
 	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_ask:     Option<stencil_window::DialogId>,
-	/// The outdated daemon's restart was offered ([`daemon::offer`]).
+	/// The outdated daemon was upgraded or its restart offered
+	/// ([`daemon::offer`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_offered: bool,
 	/// The open question whether to move to Applications

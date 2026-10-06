@@ -27,6 +27,9 @@
 //! - `tern --version` (`-V`) prints this build's version and commit
 //!   (`stencil_tern::view::update::this_build`).
 //! - `tern whoami [--json]` prints the identity chain of the pane it runs in.
+//! - `tern ssh [SSH ARGUMENTS…]` is ssh as integrated shells' `ssh` runs it,
+//!   carrying Tern's terminfo entry to the host (`stencil_tern::ssh`), for
+//!   scripts and other places without that function (Unix).
 //! - `tern plugin list|reload|dir|install|remove|link|unlink|types …` manages
 //!   the plugins in the plugins directory (`stencil_tern::plugins::cli`).
 //! - `tern ls|inspect|new|split|run|move|rename|focus|close|kill|wait|
@@ -107,6 +110,8 @@ fn main() -> ExitCode {
 		},
 		#[cfg(not(target_arch = "wasm32"))]
 		Some("whoami") => stencil_tern::daemon::whoami(),
+		#[cfg(all(unix, not(target_os = "ios")))]
+		Some("ssh") => stencil_tern::ssh::main(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Some("kickoff") => stencil_tern::kickoff::main(),
 		#[cfg(not(target_arch = "wasm32"))]
@@ -151,7 +156,7 @@ fn trace(command: Option<&str>) {
 			_ => init(Config::new("Tern", "tern-remote").without_file()),
 		},
 		Some("web") => init(Config::new("Tern", "tern-web")),
-		Some("kickoff") => init(Config::new("Tern", "tern").without_file()),
+		Some("kickoff" | "ssh") => init(Config::new("Tern", "tern").without_file()),
 		Some(command) if command == "whoami" || stencil_tern::daemon::cli::handles(command) => {
 			init(Config::new("Tern", "tern").without_file());
 		},

@@ -31,6 +31,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Expand context in diffs**: unchanged lines around a change fold into rows you can open 20 lines up or down, or all at once, as on GitHub. Z shows 20 more lines around the current change and ⇧Z every unchanged line (press again to fold them back). Works in unified, split and hunk view, for working-tree, staged, commit and remote repositories' diffs, with the right line numbers and syntax highlighting
 - **Update remote hosts from Settings**: Settings › Hosts shows Update on a connected host running an older Tern than this one, and so does Update remote host… in the palette. A host set up with `tern remote setup` (your own service there) downloads the newest build for its platform, installs it and restarts its service while its row shows the download; its windows reconnect at once and your sessions there carry on. The system service, and hosts on Tern 0.5.1 or earlier, get a tab there running `tern remote update` (with `sudo` for the system service). `tern remote update HOST` does the same from the command line
 - The mouse's back and forward buttons go back and forward in a browser block
+- `tern ssh` runs ssh as Tern's shells do, for scripts, tmux bindings and `command ssh`: the first session on a host copies Tern's terminfo entry there, and a host that cannot take it gets `TERM=xterm-256color`, so its shell no longer redraws lines over themselves (`echo abcit xitaxitbxitc`)
 
 ### Changed
 
@@ -80,6 +81,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - A user's own remote service (`tern remote serve --user`), once restarted on a new build, turns its session daemon into that build in place too, every program running on
 - On Linux with WebKitGTK, a page's print request no longer freezes Tern behind GTK's modal print dialog; it does nothing, as on WPE WebKit
 - A wheel notch scrolls one notch on Wayland compositors that predate high-resolution wheel events, not up to one and a half
+- After an update, the session daemon becomes the new build by itself as the first window attaches, every program running on (macOS and Linux), instead of starting new tabs with the old build's shell integration until restarted; the old build's `ssh` did not copy Tern's terminfo entry, so keys looked doubled on hosts without it. A daemon whose restart would end programs still asks first
 
 ## 0.5.1
 

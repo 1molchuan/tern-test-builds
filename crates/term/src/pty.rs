@@ -1718,6 +1718,33 @@ fn shell_dir() -> Option<&'static Path> {
 	FILES.dir()
 }
 
+/// `ssh` with `args`, as the integrated shells' `ssh` function runs it
+/// (`shell/ssh/ssh.sh`); plain `ssh` when the scripts cannot be written.
+///
+/// The first session with a pseudoterminal on a host copies the terminfo
+/// entry `TERM` names there, a host that cannot take it gets
+/// `TERM=xterm-256color`. `TERMINFO` names the entry's directory unless the
+/// environment names one. For ssh started where that function is not
+/// (`tern ssh` from scripts, tmux bindings, `command ssh`).
+#[cfg(unix)]
+pub fn ssh_command<S: AsRef<std::ffi::OsStr>>(
+	args: impl IntoIterator<Item = S>,
+) -> std::process::Command {
+	let Some(dir) = shell_dir() else {
+		let mut command = std::process::Command::new("ssh");
+		command.args(args);
+		return command;
+	};
+	let mut command = std::process::Command::new("sh");
+	command.arg(dir.join("ssh/ssh.sh")).args(args);
+	if std::env::var_os("TERMINFO").is_none()
+		&& let Some(terminfo) = terminfo_dir()
+	{
+		command.env("TERMINFO", terminfo);
+	}
+	command
+}
+
 /// A fresh one-time password for a paste event, as the OSC 5522 protocol
 /// requires (kitty uses a UUID). 64 bits of hashed, per-process-seeded
 /// entropy are enough for a grant that is also tied to the window (wasm32

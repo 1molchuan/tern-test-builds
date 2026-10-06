@@ -67,6 +67,8 @@ pub mod profile;
 pub mod program;
 pub mod session;
 pub mod settings;
+#[cfg(all(unix, not(target_os = "ios")))]
+pub mod ssh;
 pub mod themes;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod update;
