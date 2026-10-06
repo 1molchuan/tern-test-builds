@@ -28,6 +28,11 @@
 //! after them. When the Files pane hides, the panes grow into its room as
 //! into a closed neighbor's ([`grow_from`]). Reduced motion rearranges at
 //! once.
+//!
+//! **Switching tabs.** When a press selects another tab, the stage keeps
+//! showing the tab it showed for [`LAG_MS`] ([`Lag`]), so the tab strip's
+//! fill is on its way before the frame that shows the new tab's panes, which
+//! can take a while; the fill holds still over that frame and runs on after.
 
 use stencil_editor::FileView;
 use stencil_kit::{
@@ -49,7 +54,7 @@ use crate::{
 	gitinfo::Summary,
 	layout::{Axis, Floor, Rect},
 	profile::{self, FontStyle},
-	session::{Pane, display_path},
+	session::{Pane, Tab, display_path},
 	settings::Settings,
 };
 
@@ -78,6 +83,10 @@ pub const SPLIT_MS: f64 = 180.0;
 pub const MOVE_MS: f64 = 250.0;
 /// How long zooming a pane in or out takes (ms).
 pub const ZOOM_MS: f64 = 310.0;
+
+/// How long the stage keeps showing the tab it showed once the tab strip's
+/// fill sets off toward another (ms, [`Lag`]): a quarter of the fill's way.
+const LAG_MS: f64 = 40.0;
 
 /// Slack when comparing pane edges (fractions of the stage).
 const EDGE_EPS: f32 = 0.001;
@@ -113,6 +122,22 @@ struct Motion {
 	ghosts: Vec<NodeId>,
 	/// The end.
 	timer:  Option<TimerId>,
+}
+
+/// A tab switch the stage lags behind the tab strip ([`lag`]): it shows
+/// `tab` until `due`, then the session's tab ([`catch_up`]).
+///
+/// Showing a tab restyles, lays out and fits its panes on the UI thread (a
+/// long transcript windowed again, a scrollback reflowing to a size it
+/// missed while hidden). Done in the switch's own frame, that work held the
+/// window on its last frame before anything answered; lagging, the fill
+/// already moves.
+#[derive(Debug)]
+struct Lag {
+	/// The tab still shown.
+	tab: u64,
+	/// When the session's tab shows (document ms).
+	due: f64,
 }
 
 /// Panes with their [`Path`]s.
@@ -481,6 +506,8 @@ pub struct Stage {
 	laid:     Option<Laid>,
 	/// A rearrangement under way.
 	motion:   Option<Motion>,
+	/// A tab switch the stage still lags behind.
+	lag:      Option<Lag>,
 	/// The font settings the faces were last set from ([`sync_face`]).
 	face:     Option<Faces>,
 	/// The tab and pane focused at the last sync ([`hand_off_focus`]).
@@ -1255,6 +1282,64 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 }
 
+/// A press selected the session's tab: the stage lags the switch ([`Lag`]);
+/// call before the render showing it. Not under reduced motion (nothing
+/// glides), when nothing showed yet, the tab shown is gone or still the
+/// session's, the tab peek zooms into the new tab itself, or either tab
+/// floats `PiP`s (they follow the session's tab). A lag already under way
+/// stands: the stage then shows whichever tab is current when it ends.
+///
+/// Only presses lag: the keyboard focus goes to the new tab's pane at once,
+/// and a hidden text field takes no typed text, so keys typed right after
+/// a shortcut switched tabs would be lost.
+pub(super) fn lag(app: &mut Tern) {
+	if app.ui.reduced_motion || app.stage.lag.is_some() || super::peek::is_open(app) {
+		return;
+	}
+	let (Some(was), Some(now)) = (app.stage.laid.as_ref().map(|l| l.tab), app.session.tab())
+	else {
+		return;
+	};
+	let floats = |t: &Tab| !t.pips.is_empty();
+	if now.id == was
+		|| floats(now)
+		|| app.session.tabs.iter().find(|t| t.id == was).is_none_or(floats)
+	{
+		return;
+	}
+	let due = app.ui.now + LAG_MS;
+	app.stage.lag = Some(Lag { tab: was, due });
+	app.ui.wake_at(due);
+}
+
+/// Whether the stage lags a tab switch ([`Lag`]).
+pub(super) const fn lagging(app: &Tern) -> bool {
+	app.stage.lag.is_some()
+}
+
+/// Ends a lagging switch ([`Lag`]): the session's tab shows now, the tab
+/// strip's motion held over the frame paying for it
+/// ([`super::tabbar::hold_motion`]).
+fn catch_up(app: &mut Tern) {
+	let Some(lag) = app.stage.lag.take() else {
+		return;
+	};
+	if app.session.tab().is_some_and(|t| t.id != lag.tab) {
+		super::tabbar::hold_motion(app);
+	}
+	app.render();
+}
+
+/// The tab the stage shows: the session's, unless a switch still lags
+/// ([`Lag`]).
+fn shown(app: &Tern) -> Option<&Tab> {
+	app.stage
+		.lag
+		.as_ref()
+		.and_then(|lag| app.session.tabs.iter().find(|t| t.id == lag.tab))
+		.or_else(|| app.session.tab())
+}
+
 /// Syncs panes, layout, dividers, headers, cards and grids with the
 /// session, and gives the focused pane keyboard focus.
 pub fn sync(app: &mut Tern) {
@@ -1264,7 +1349,7 @@ pub fn sync(app: &mut Tern) {
 	// The headers' git parts: read the directories now on screen.
 	app.session.watch_git();
 	let alive: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
-	let tab = app.session.tab().cloned();
+	let tab = shown(app).cloned();
 	let (rects, dividers) = match &tab {
 		Some(t) if t.zoomed => (vec![(t.zoom_target(), Rect::FULL)], Vec::new()),
 		Some(t) => t.root.layout(Rect::FULL),
@@ -2509,8 +2594,8 @@ pub fn focus_grid(app: &mut Tern) {
 /// bar shows a grid size that changed in the same frame.
 pub fn fit(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_fit").entered();
-	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
-	let focus = app.session.tab().map(|t| t.focus);
+	let visible = shown(app).map(Tab::visible).unwrap_or_default();
+	let focus = shown(app).map(|t| t.focus);
 	let folded = app.stage.folded_by_press(&app.ui);
 	let places = places_shown(&app.session);
 	let shown = super::surface::Cx::of(app, true);
@@ -2544,18 +2629,24 @@ pub fn fit(app: &mut Tern) {
 	}
 }
 
-/// Makes room for panes at their floor, steps the grids (blinks, glides,
-/// echo predictions) and syncs the visible panes' surface views; returns
-/// whether frames are needed.
+/// Shows the session's tab once a lagging switch is due ([`catch_up`],
+/// here before the frame's animation tick, so the strip's motion holds over
+/// this frame), makes room for panes at their floor, steps the grids
+/// (blinks, glides, echo predictions) and syncs the visible panes' surface
+/// views; returns whether frames are needed.
 pub fn tick(app: &mut Tern) -> bool {
 	let _span = tracing::trace_span!("stage_tick").entered();
+	// The document clock reads the frame's time already.
+	if app.stage.lag.as_ref().is_some_and(|lag| app.ui.now >= lag.due) {
+		catch_up(app);
+	}
 	// The stage shrank (or the font grew) under panes at their floor: the
 	// dividers make room before the grids follow.
 	if app.session.fit(floor(app)) {
 		sync(app);
 	}
-	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
-	let focus = app.session.tab().map(|t| t.focus);
+	let visible = shown(app).map(Tab::visible).unwrap_or_default();
+	let focus = shown(app).map(|t| t.focus);
 	let folded = app.stage.folded_by_press(&app.ui);
 	let places = places_shown(&app.session);
 	let window = app.session.window_focused;
@@ -2627,7 +2718,7 @@ pub fn tick(app: &mut Tern) -> bool {
 
 /// The grid size of every visible pane (automation state).
 pub fn sizes(app: &Tern) -> Vec<(u64, u16, u16)> {
-	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
+	let visible = shown(app).map(Tab::visible).unwrap_or_default();
 	visible
 		.into_iter()
 		.filter_map(|id| {

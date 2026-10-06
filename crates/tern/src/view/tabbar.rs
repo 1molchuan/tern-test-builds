@@ -40,7 +40,9 @@
 //! ([`LEAVE_MS`]) while its neighbors close the gap. Another session's
 //! tabs swap in sequence: the old fade out, a beat, the new fade in
 //! ([`SWAP_OUT_MS`]). Selecting another tab glides the fill the same way
-//! (`update_tabs`); a title or a status change snaps.
+//! (`update_tabs`); a title or a status change snaps. The fill holds still
+//! over the frame that shows the tab it glides to ([`hold_motion`]); a
+//! press on a tab lets it set off before then ([`select`]).
 
 use stencil_kit::{
 	DotState, Kbd, Kbds, StatusDot,
@@ -433,14 +435,21 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 		flash(app, ev.current);
 		return;
 	}
-	app.session.select_tab(index);
-	app.render();
+	select(app, index);
 	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
 		// The document's press handler would close the menu as a press
 		// outside it.
 		ev.stop();
 		menus::tab_menu(app, ev.x, ev.y);
 	}
+}
+
+/// Selects tab `index` for a press on it (the strip, the tab list): the
+/// stage shows it once the fill is on its way ([`super::stage::lag`]).
+fn select(app: &mut Tern, index: usize) {
+	app.session.select_tab(index);
+	super::stage::lag(app);
+	app.render();
 }
 
 /// How long a held press's flash fades (ms).
@@ -822,6 +831,9 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 		let ms = glide(&mut app.ui, app.tabbar.tabs, layout, &mut motion, from, to);
 		motion.timer = Some(app.ui.after(ms, end_motion));
 		app.tabbar.motion = Some(motion);
+		if !super::stage::lagging(app) {
+			hold_motion(app);
+		}
 	}
 	if selected {
 		let tabs = app.tabbar.tabs;
@@ -886,7 +898,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		let (index, id) = (row.index, row.id);
 		let r = ui!(ui, host =>
 			<button class="tt" role="tab"
-				on:click={move |app: &mut Tern, _| { app.session.select_tab(index); app.render(); }}>
+				on:click={move |app: &mut Tern, _| select(app, index)}>
 				<span class="tn-tc" aria-hidden="true"/>
 				<span class="tx"><span ref=nm class="nm"/><span ref=sub class="sub"/></span>
 				<span ref=mk class="mk"/>
@@ -1068,15 +1080,20 @@ fn animate_tabs(
 		.zip(&now)
 		.find(|(row, _)| row.on)
 		.map(|(row, &(_, r))| (row.id, r));
+	let mut switched = false;
 	if let (Some((old, from)), Some((new, to))) = (active_was, active)
 		&& !swap
 		&& pill_layout(layout)
 		&& (old != new || from != to)
 	{
 		span = span.max(glide(ui, host, layout, &mut motion, from, to));
+		switched = old != new;
 	}
 	motion.timer = Some(ui.after(span, end_motion));
 	app.tabbar.motion = Some(motion);
+	if switched && !super::stage::lagging(app) {
+		hold_motion(app);
+	}
 }
 
 /// Flows the active fill from tab box `from` to `to` (strip content
@@ -1201,6 +1218,34 @@ fn fade(from: f32, to: f32) -> Vec<KeyframeSpec> {
 		Frame::new().set(Property::Opacity, format!("{from}")),
 		Frame::new().set(Property::Opacity, format!("{to}")),
 	])
+}
+
+/// Holds the strip's motion where it is over the frame that shows the tab
+/// its fill glides to (this one, or the one ending the stage's lag), then
+/// runs it on from there: however long that frame takes, the fill pauses
+/// rather than skipping ahead. The motion then ends with its last animation
+/// rather than on the clock, which no longer matches it.
+pub(super) fn hold_motion(app: &mut Tern) {
+	let Tern { ui, tabbar, .. } = app;
+	let Some(motion) = tabbar.motion.as_mut() else {
+		return;
+	};
+	for &anim in &motion.anims {
+		ui.anim_defer_start(anim);
+	}
+	let end = |anim: AnimId| ui.anim_duration(anim).unwrap_or(0.0);
+	let Some(last) = motion
+		.anims
+		.iter()
+		.copied()
+		.max_by(|&a, &b| end(a).total_cmp(&end(b)))
+	else {
+		return;
+	};
+	if let Some(timer) = motion.timer.take() {
+		ui.cancel_timer(timer);
+	}
+	ui.on_finish(last, end_motion);
 }
 
 /// Ends the strip's motion: the fill hands back to the active tab, closed

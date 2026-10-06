@@ -37,7 +37,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Smoother mouse-wheel scrolling** that feels the same in terminals, omp chats, files, settings and lists; Smooth scrolling and Reduce Motion apply everywhere, and trackpads stay direct
 - **Tab completion works like zsh's menu**: Tab puts the selected candidate in the line and Tab again moves to the next; Esc puts the line back
 - Mission Control and tab peek reopen faster, use less power, and retain higher-resolution thumbnails for sharper text
-- Switching tabs answers at once: the tab's highlight sets off right away, and when showing the tab takes a moment it pauses on its way instead of the window freezing first
+- Clicking a tab answers at once: its highlight sets off right away and, when showing the tab takes a moment, pauses on its way instead of the window freezing first; after any slow switch the highlight plays from its start rather than jumping
 - omp: images in replies and tool output are at most 20 lines tall; click one to see it large
 - ⌘K offers Open in the default browser for addresses, and a git remote's Open on the web follows Settings › General › Links
 - Snap text to pixels moved to Settings › Appearance, beside the font settings
