@@ -4,9 +4,11 @@
 //!
 //! Stored as pretty JSON in `settings.json` under [`config_dir`], written
 //! atomically (temporary file + rename) off the window's thread (`writer`);
-//! a browser tab keeps the same JSON in the page's local storage. A missing,
-//! unreadable or unparsable file yields the defaults; headless sessions
-//! never read or write it.
+//! a browser tab keeps the same JSON in the page's local storage. The file
+//! keeps only the values off their defaults (`Settings::changes`), so a
+//! default a later version changes reaches everyone who never picked that
+//! setting. A missing, unreadable or unparsable file yields the defaults;
+//! headless sessions never read or write it.
 
 use std::{
 	collections::BTreeMap,
@@ -15,6 +17,7 @@ use std::{
 };
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde_json::{Map, Value};
 use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
 use stencil_platform::user::Env;
 use stencil_surface::Chat;
@@ -80,8 +83,8 @@ pub const DEFAULT_PREFS_WIDTH: u16 = 440;
 /// The narrowest settings sheet (px).
 pub const MIN_PREFS_WIDTH: u16 = 360;
 
-/// Most frames [`Settings::frame_latency`] lets the GPU queue.
-pub const MAX_FRAME_LATENCY: u8 = 3;
+/// Most frames [`Settings::frames_queued`] lets the GPU queue.
+pub const MAX_FRAMES_QUEUED: u8 = 3;
 
 /// Longest [`CursorSettings::glide`] (ms).
 pub const MAX_CURSOR_GLIDE: u16 = 240;
@@ -1270,8 +1273,8 @@ pub struct Settings {
 	/// presents at once (may tear).
 	pub sync_to_display:         bool,
 	/// Frames the GPU may queue ahead of the display (1–
-	/// [`MAX_FRAME_LATENCY`]).
-	pub frame_latency:           u8,
+	/// [`MAX_FRAMES_QUEUED`]).
+	pub frames_queued:           u8,
 	/// File blocks: how Markdown opens, wrapping, line numbers, tabs,
 	/// auto-save.
 	pub files:                   FileSettings,
@@ -1285,8 +1288,8 @@ pub struct Settings {
 	/// ignored files travel (Settings › Hosts › Cloud).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub cloud:                   cloud::CloudSettings,
-	/// SQLite blocks: DB Browser for SQLite's preferences and the recent
-	/// databases (Settings › Databases).
+	/// SQLite blocks: their preferences and the recent databases
+	/// (Settings › Databases).
 	pub sqlite:                  sqlite::SqliteSettings,
 	/// Notebook blocks: the kernel, running, editing, outputs and saving
 	/// (Settings › Notebooks).
@@ -1524,7 +1527,7 @@ impl Default for Settings {
 			snap_text: false,
 			msaa: Msaa::default(),
 			sync_to_display: true,
-			frame_latency: MAX_FRAME_LATENCY,
+			frames_queued: MAX_FRAMES_QUEUED,
 			files: FileSettings::default(),
 			file_tree: FileTreeSettings::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -1603,8 +1606,8 @@ impl Settings {
 	/// material or the opacity moved off its default. Only such a choice
 	/// outweighs the system's Reduce Transparency (`view::picker::sync_style`,
 	/// `view::window::backdrop`); untouched defaults stay opaque under it.
-	/// `settings.json` keeps every field once saved, so a value equal to its
-	/// default reads as untouched.
+	/// A value equal to its default reads as untouched, as `settings.json`
+	/// leaves it out (`Settings::changes`).
 	pub fn translucency_chosen(&self) -> bool {
 		self.material != Material::Solid
 			&& (self.material != Material::default() || self.opacity != DEFAULT_OPACITY)
@@ -1616,7 +1619,7 @@ impl Settings {
 			antialias:     self.antialias,
 			msaa:          self.msaa.samples(),
 			vsync:         self.sync_to_display,
-			frame_latency: u32::from(self.frame_latency),
+			frame_latency: u32::from(self.frames_queued),
 		}
 	}
 
@@ -1681,13 +1684,31 @@ impl Settings {
 			.file_tree
 			.width
 			.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH);
-		settings.frame_latency = settings.frame_latency.clamp(1, MAX_FRAME_LATENCY);
+		settings.frames_queued = settings.frames_queued.clamp(1, MAX_FRAMES_QUEUED);
 		settings.scroll_speed = settings
 			.scroll_speed
 			.clamp(SCROLL_SPEED_RANGE.0, SCROLL_SPEED_RANGE.1);
 		settings.sqlite.clamp();
 		settings.notebook.clamp();
 		settings.carly.clamp();
+	}
+
+	/// The JSON `settings.json` keeps: the values off [`Settings::default`]'s.
+	/// A section ([`schema::is_section`]: `cursor`, `sqlite.drop`) keeps only
+	/// its own changed fields; a map, list or enum stays whole once it
+	/// differs. Loading fills in the rest from the defaults of the version
+	/// reading it.
+	///
+	/// # Errors
+	/// The settings do not serialize.
+	fn changes(&self) -> serde_json::Result<Value> {
+		let mut value = serde_json::to_value(self)?;
+		if let (Value::Object(values), Value::Object(defaults)) =
+			(&mut value, serde_json::to_value(Self::default())?)
+		{
+			prune(values, &defaults, "");
+		}
+		Ok(value)
 	}
 
 	/// What wheel and trackpad travel is multiplied by
@@ -1706,7 +1727,10 @@ impl Settings {
 	pub fn save(&self, wake: Option<Wake>) -> io::Result<()> {
 		let dir = config_dir()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no configuration directory"))?;
-		let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+		let json = self
+			.changes()
+			.and_then(|changes| serde_json::to_vec_pretty(&changes))
+			.map_err(io::Error::other)?;
 		writer::queue(writer::Save { dir, json, wake });
 		Ok(())
 	}
@@ -1721,11 +1745,34 @@ impl Settings {
 		let _ = wake;
 		let storage = local_storage()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no local storage"))?;
-		let text = serde_json::to_string(self).map_err(io::Error::other)?;
+		let text = self
+			.changes()
+			.and_then(|changes| serde_json::to_string(&changes))
+			.map_err(io::Error::other)?;
 		storage
 			.set_item(FILE, &text)
 			.map_err(|_| io::Error::other("the browser refused to store the settings"))
 	}
+}
+
+/// Drops the fields of `values` (at the dotted `path`, empty at the root)
+/// equal to `defaults`', and those of each section under it.
+fn prune(values: &mut Map<String, Value>, defaults: &Map<String, Value>, path: &str) {
+	values.retain(|key, value| {
+		let Some(default) = defaults.get(key) else {
+			return true;
+		};
+		if value == default {
+			return false;
+		}
+		let dotted = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+		if let (Value::Object(section), Value::Object(section_defaults)) = (value, default)
+			&& schema::is_section(&dotted)
+		{
+			prune(section, section_defaults, &dotted);
+		}
+		true
+	});
 }
 
 /// Writes `json` to `dir/settings.json` atomically.
@@ -1756,6 +1803,7 @@ pub mod carly;
 pub mod cloud;
 pub mod notebook;
 pub mod prompt;
+pub(crate) mod schema;
 pub mod sqlite;
 #[cfg(not(target_arch = "wasm32"))]
 mod writer;
@@ -1781,6 +1829,68 @@ pub fn config_dir_in(env: Env<'_>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn saves_only_values_off_their_defaults() {
+		assert_eq!(Settings::default().changes().expect("json"), serde_json::json!({}));
+		let mut settings = Settings { font_size: 15, ..Settings::default() };
+		settings.cursor.glide = 120;
+		settings.sqlite.drop.quoted = false;
+		settings.files.auto_save = AutoSave::AfterDelay(1200);
+		settings.prompt_parts.icons = Some(false);
+		settings
+			.keybinds
+			.insert(String::from("ctrl+a"), Binding::One(String::from("new_tab")));
+		let changes = settings.changes().expect("json");
+		assert_eq!(
+			changes,
+			serde_json::json!({
+				"font_size": 15,
+				"cursor": {"glide": 120},
+				"sqlite": {"drop": {"quoted": false}},
+				"files": {"auto_save": {"after_delay": 1200}},
+				"prompt_parts": {"icons": false},
+				"keybinds": {"ctrl+a": "new_tab"},
+			})
+		);
+		assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+	}
+
+	/// [`Settings::changes`] leaves out a section's fields at their defaults,
+	/// so every section must read a left-out field as [`Settings::default`]'s.
+	#[test]
+	fn every_section_reads_left_out_fields_as_the_defaults() {
+		fn sections(value: &Value, path: &str, out: &mut Vec<String>) {
+			let Some(fields) = value.as_object() else {
+				return;
+			};
+			if !path.is_empty() {
+				if !schema::is_section(path) {
+					return;
+				}
+				out.push(path.to_owned());
+			}
+			for (key, field) in fields {
+				let key = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+				sections(field, &key, out);
+			}
+		}
+		let defaults = serde_json::to_value(Settings::default()).expect("json");
+		let mut paths = Vec::new();
+		sections(&defaults, "", &mut paths);
+		for known in ["cursor", "prompt_parts", "files", "sqlite", "sqlite.drop", "carly"] {
+			assert!(paths.iter().any(|path| path == known), "{known} in {paths:?}");
+		}
+		for path in paths {
+			let mut tree = defaults.clone();
+			*tree
+				.pointer_mut(&format!("/{}", path.replace('.', "/")))
+				.expect("section") = serde_json::json!({});
+			let loaded: Settings =
+				serde_json::from_value(tree).unwrap_or_else(|error| panic!("{path}: {error}"));
+			assert_eq!(loaded, Settings::default(), "{path}");
+		}
+	}
 
 	#[test]
 	fn round_trips_defaults_missing_keys_and_clamps_the_font() {
@@ -1814,7 +1924,8 @@ mod tests {
 			pointer_shape: PointerShape::Arrow,
 			..Settings::default()
 		};
-		write(&dir, &serde_json::to_vec_pretty(&settings).expect("json")).expect("save");
+		let changes = settings.changes().expect("json");
+		write(&dir, &serde_json::to_vec_pretty(&changes).expect("json")).expect("save");
 		assert_eq!(Settings::load_from(&dir), settings);
 		let saved = std::fs::read_to_string(dir.join(FILE)).expect("read");
 		assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");
@@ -1829,7 +1940,7 @@ mod tests {
 		assert_eq!(settings.render_options().msaa, 4);
 		std::fs::write(
 			dir.join(FILE),
-			br#"{"font_size": 400, "frame_latency": 0, "prompt_look": "native", "prompt_style": "bogus", "keymap": "zellij",
+			br#"{"font_size": 400, "frames_queued": 0, "prompt_look": "native", "prompt_style": "bogus", "keymap": "zellij",
 			"prompt_parts": {"palette": "blob", "fill": "text", "shape": "zigzag", "layout": ["dir"]},
 			"keybinds": {"ctrl+a": "edit.select_all", "cmd+d": ["split_right", "new_tab"], "ctrl+b": []}}"#,
 		)
@@ -1843,7 +1954,7 @@ mod tests {
 		);
 		assert_eq!(actions("ctrl+b"), Some([].as_slice()));
 		assert_eq!(loaded.font_size, FONT_RANGE.1);
-		assert_eq!(loaded.frame_latency, 1);
+		assert_eq!(loaded.frames_queued, 1);
 		assert_eq!(loaded.theme, ThemePref::Dark);
 		assert_eq!(loaded.keymap, KeymapPreset::Tern);
 		assert_eq!(loaded.prompt(), Some(PromptStyle::Imported));

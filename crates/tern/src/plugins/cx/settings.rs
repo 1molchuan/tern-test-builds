@@ -7,8 +7,11 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use stencil_plugins::api::json as lua_json;
 
-use super::{Shared, borrow, settings_schema};
-use crate::{settings::Settings, view::Tern};
+use super::{Shared, borrow};
+use crate::{
+	settings::{Settings, schema},
+	view::Tern,
+};
 
 /// A scoped window's preferences.
 pub(super) struct SettingsCx<'a> {
@@ -123,7 +126,7 @@ fn lookup<'a>(tree: &'a Value, key: &str) -> Result<&'a Value, String> {
 
 fn flatten(value: &Value, prefix: &str, out: &mut BTreeMap<String, Value>) {
 	if let Some(object) = value.as_object().filter(|object| {
-		!object.is_empty() && (prefix.is_empty() || settings_schema::shape(prefix).kind == "object")
+		!object.is_empty() && (prefix.is_empty() || schema::is_section(prefix))
 	}) {
 		for (key, value) in object {
 			let key = if prefix.is_empty() {
@@ -166,7 +169,7 @@ pub(crate) fn catalog(settings: &Settings) -> Result<Map<String, Value>, String>
 /// documentation, shared by `describe` and [`catalog`]; absent facts are
 /// left out.
 fn meta(key: &str) -> Result<Map<String, Value>, String> {
-	let shape = settings_schema::shape(key);
+	let shape = schema::shape(key);
 	let variants = match key {
 		"layout" => json!(crate::settings::Layout::ALL.map(|choice| choice.label())),
 		"keymap" => json!(crate::settings::KeymapPreset::ALL.map(|choice| choice.name())),
@@ -205,7 +208,7 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 		meta.insert(String::from("custom"), json!("custom:<one or two columns>"));
 	}
 	let field = key.rsplit('.').next().unwrap_or(key);
-	meta.insert(String::from("doc"), json!(settings_schema::doc(shape.owner, field)));
+	meta.insert(String::from("doc"), json!(schema::doc(shape.owner, field)));
 	Ok(meta)
 }
 
@@ -496,7 +499,7 @@ pub(crate) fn configure(app: &mut Tern, args: &Value) -> Result<Map<String, Valu
 		flatten(value, canonical(key), &mut leaves);
 	}
 	for (key, value) in &leaves {
-		let Some(range) = effective_range(key, settings_schema::shape(key).range)? else {
+		let Some(range) = effective_range(key, schema::shape(key).range)? else {
 			continue;
 		};
 		let outside = value.as_f64().is_some_and(|number| {
@@ -665,7 +668,7 @@ mod tests {
 		let before = app.session.settings.clone();
 		for patch in [
 			json!({"opacity": 101}),
-			json!({"font_size": 16, "frame_latency": 4}),
+			json!({"font_size": 16, "frames_queued": 4}),
 			json!({"notebook": {"autosave_secs": crate::settings::notebook::MAX_AUTOSAVE_SECS + 1}}),
 			json!({"font_size": 16, "not_a_setting": true}),
 			json!({"layout": "unknown"}),
@@ -679,7 +682,7 @@ mod tests {
 			&json!({"settings": {
 				"theme": "Light",
 				"terminal.font_size": 16,
-				"frame_latency": 3,
+				"frames_queued": 1,
 				"adjust_cell_height": "20%",
 				"carly.model": "@default",
 				"notebook": {"start_on_open": true}
@@ -691,7 +694,7 @@ mod tests {
 		assert_eq!(changed.len(), 6, "{changed:?}");
 		assert_eq!(app.session.settings.theme, ThemePref::Light);
 		assert_eq!(app.session.settings.font_size, 16);
-		assert_eq!(app.session.settings.frame_latency, 3);
+		assert_eq!(app.session.settings.frames_queued, 1);
 		assert_eq!(
 			app.session.settings.adjust_cell_height,
 			crate::settings::CellAdjust::Percent(20.0)

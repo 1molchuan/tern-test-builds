@@ -1052,7 +1052,8 @@ local pane = await(cx.git:open(repo, {how = "tab"}))
 
 ### Settings cx
 
-The complete `settings.json` preference tree is available through `cx.settings`.
+Every preference `settings.json` can hold is available through `cx.settings`,
+defaults included (the file keeps only the changed ones).
 Root field names are canonical; `terminal.font_size` aliases `font_size`.
 Dotted paths name nested fields (`carly.model`, `sqlite.drop.quoted`);
 `get` can also read entire subtrees.

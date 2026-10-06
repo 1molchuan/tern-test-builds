@@ -52,7 +52,6 @@ mod read;
 mod screen;
 mod session;
 pub(crate) mod settings;
-mod settings_schema;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod settle;
 mod workspace;

@@ -605,7 +605,7 @@ pub fn advanced(app: &mut Tern) {
 		app,
 		sec,
 		"settings.json",
-		"Every setting on these pages, as JSON. Reload applies edits made by hand.",
+		"The settings changed from their defaults, as JSON. Reload applies edits made by hand.",
 	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
@@ -722,8 +722,8 @@ fn rendering(app: &mut Tern) {
 		"Frames the GPU may prepare ahead of the display: fewer answer input sooner, more keep \
 		 heavy animation smooth.",
 		&[(1, "1"), (2, "2"), (3, "3")],
-		|s| s.frame_latency,
-		|s, v| s.frame_latency = v,
+		|s| s.frames_queued,
+		|s, v| s.frames_queued = v,
 	);
 }
 

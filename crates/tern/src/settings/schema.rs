@@ -1,4 +1,6 @@
-//! Preference metadata derived by walking Settings' real serde deserializer.
+//! Preference metadata derived by walking Settings' real serde deserializer:
+//! what plugins' `cx.settings` and Carly describe, and the sections
+//! [`Settings::changes`] keeps only the changed fields of.
 
 use serde::{
 	Deserialize,
@@ -7,25 +9,37 @@ use serde::{
 use serde_json::{Value, json};
 use stencil_term::prompt_bar::design::Parts;
 
-use crate::settings::Settings;
+use super::Settings;
 
 /// The shape serde requests for one preference, without constructing settings.
 #[derive(Default)]
-pub(super) struct Shape {
+#[cfg_attr(
+	target_arch = "wasm32",
+	expect(dead_code, reason = "only plugins' settings read more than the kind")
+)]
+pub(crate) struct Shape {
 	/// The storage kind requested by serde.
-	pub(super) kind:     &'static str,
+	pub(crate) kind:     &'static str,
 	/// Serialized enum variant spellings.
-	pub(super) variants: &'static [&'static str],
+	pub(crate) variants: &'static [&'static str],
 	/// The numeric storage bounds before preference clamps.
-	pub(super) range:    Option<Value>,
+	pub(crate) range:    Option<Value>,
 	/// Whether serde reads an optional value.
-	pub(super) nullable: bool,
+	pub(crate) nullable: bool,
 	/// The struct declaring the field's Rust documentation.
-	pub(super) owner:    &'static str,
+	pub(crate) owner:    &'static str,
+}
+
+/// Whether the dotted `key` names a struct of preferences (`cursor`,
+/// `sqlite.drop`), not one preference: dotted keys reach into it, and
+/// `settings.json` keeps only its changed fields. Maps (`keybinds`), lists
+/// and enums are single preferences.
+pub(crate) fn is_section(key: &str) -> bool {
+	shape(key).kind == "object"
 }
 
 /// Reads one field's type through its actual Deserialize implementation.
-pub(super) fn shape(key: &str) -> Shape {
+pub(crate) fn shape(key: &str) -> Shape {
 	let mut shape = Shape::default();
 	let path: Vec<_> = key.split('.').collect();
 	match path.as_slice() {
@@ -207,17 +221,18 @@ impl<'de> MapAccess<'de> for Field<'_, '_> {
 
 /// Reads the field's existing Rust documentation rather than a parallel per-key
 /// list.
-pub(super) fn doc(owner: &str, field: &str) -> String {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn doc(owner: &str, field: &str) -> String {
 	const SOURCES: &[&str] = &[
-		include_str!("../../settings.rs"),
-		include_str!("../../settings/carly.rs"),
-		include_str!("../../settings/notebook.rs"),
-		include_str!("../../settings/sqlite.rs"),
-		include_str!("../../../../term/src/prompt_bar/design.rs"),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		include_str!("../../settings/cloud.rs"),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		include_str!("../../../../git/src/settings.rs"),
+		include_str!("../settings.rs"),
+		include_str!("carly.rs"),
+		include_str!("notebook.rs"),
+		include_str!("sqlite.rs"),
+		include_str!("../../../term/src/prompt_bar/design.rs"),
+		#[cfg(not(target_os = "ios"))]
+		include_str!("cloud.rs"),
+		#[cfg(not(target_os = "ios"))]
+		include_str!("../../../git/src/settings.rs"),
 	];
 	let declaration = format!("pub struct {owner} {{");
 	let field = format!("pub {field}:");
