@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Native prompt supports `vcs_info` when `POWERLEVEL9K_DISABLE_GITSTATUS=true` is set, executing custom `POWERLEVEL9K_VCS_GIT_HOOKS` within the background status collection
 - `WGPU_BACKEND` (`dx12`, `vulkan`, `gl`) forces the GPU backend, and `STENCIL_GPU_SPLIT=1` forces the driver-compatible per-frame buffer layout
 - **Animated images in plugin views**: GIF, APNG and animated WebP `image` nodes play at their frame delays and loop counts, pause with the animation clock, and stop drawing frames while scrolled out of view
 - Plugin sheets support `object-fit` (`fill`, `contain`, `cover`, `none`, `scale-down`) on `image` nodes and `image-rendering: pixelated` / `crisp-edges` for hard-edged pixel art, `url()` backgrounds included

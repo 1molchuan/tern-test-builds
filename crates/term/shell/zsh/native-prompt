@@ -87,8 +87,8 @@
 # an element with no function at all draws nothing, as in p10k.
 #
 # Facts that cost a fork are cached (`_npp_cached_cmd`, `_npp_read_file`) or
-# fetched in the background (`_npp_async`, the git status through gitstatusd
-# or git); a prompt forks nothing else, bar the user's own segments.
+# fetched in the background (`_npp_async`, the git status through gitstatusd,
+# git or vcs_info); a prompt forks nothing else, bar the user's own segments.
 #
 # The user's aliases never apply to this code: their startup files run before
 # most of it is read or run (`alias -g G='| rg'` would turn `B K M G T` into a
@@ -1168,10 +1168,12 @@ _npp_state_render() {
 }
 
 # ---------------------------------------------------------------------------
-# Git status: gitstatusd (p10k's bundled copy) or git itself, in the background
+# Git status: gitstatusd (p10k's bundled copy), git itself or vcs_info, in the
+# background
 # ---------------------------------------------------------------------------
 
-# The VCS_STATUS_* parameters gitstatus sets, saved per repository.
+# The VCS_STATUS_* parameters gitstatus sets and what vcs_info drew
+# (_npp_vcs_info_collect), saved per repository.
 typeset -ga _npp_vcs_vars=(
 	VCS_STATUS_WORKDIR VCS_STATUS_COMMIT VCS_STATUS_LOCAL_BRANCH VCS_STATUS_REMOTE_BRANCH
 	VCS_STATUS_REMOTE_NAME VCS_STATUS_REMOTE_URL VCS_STATUS_ACTION VCS_STATUS_INDEX_SIZE
@@ -1181,14 +1183,20 @@ typeset -ga _npp_vcs_vars=(
 	VCS_STATUS_NUM_UNSTAGED_DELETED VCS_STATUS_NUM_STAGED_NEW VCS_STATUS_NUM_STAGED_DELETED
 	VCS_STATUS_PUSH_REMOTE_NAME VCS_STATUS_PUSH_REMOTE_URL VCS_STATUS_PUSH_COMMITS_AHEAD
 	VCS_STATUS_PUSH_COMMITS_BEHIND VCS_STATUS_NUM_SKIP_WORKTREE VCS_STATUS_NUM_ASSUME_UNCHANGED
-	VCS_STATUS_COMMIT_SUMMARY
+	VCS_STATUS_COMMIT_SUMMARY _npp_vi_msg _npp_vi_state _npp_vi_icon
 )
 
-# Picks the status backend: gitstatusd when p10k is installed, else git
-# itself in the background; none without git.
+# Picks the status backend, none without git: with DISABLE_GITSTATUS
+# vcs_info, as p10k then draws the segment from it, and no gitstatusd; else
+# gitstatusd when p10k is installed, git itself without. vcs_info and git run
+# in the background.
 _npp_vcs_backend_init() {
 	typeset -g _npp_vcs_backend=
-	if (( $+commands[git] )); then
+	(( $+commands[git] )) || return 0
+	if [[ $POWERLEVEL9K_DISABLE_GITSTATUS == true ]]; then
+		(( $+functions[gitstatus_stop_npp_] )) && gitstatus_stop_npp_ NPP
+		_npp_vcs_backend=vcs_info
+	else
 		_npp_gitstatus_start && _npp_vcs_backend=gitstatus || _npp_vcs_backend=git
 	fi
 }
@@ -1238,9 +1246,11 @@ _npp_vcs_restore() {
 	done
 }
 
-# A repository VCS_DISABLED_WORKDIR_PATTERN excludes counts as no repository.
+# A repository VCS_DISABLED_WORKDIR_PATTERN excludes counts as no repository
+# (p10k's vcs_info ignores the pattern).
 _npp_vcs_ignore() {
-	if [[ $VCS_STATUS_RESULT == ok-* && -n $POWERLEVEL9K_VCS_DISABLED_WORKDIR_PATTERN &&
+	if [[ $_npp_vcs_backend != vcs_info && $VCS_STATUS_RESULT == ok-* &&
+	      -n $POWERLEVEL9K_VCS_DISABLED_WORKDIR_PATTERN &&
 	      $VCS_STATUS_WORKDIR == $~POWERLEVEL9K_VCS_DISABLED_WORKDIR_PATTERN ]]; then
 		VCS_STATUS_RESULT=norepo${VCS_STATUS_RESULT#ok}
 	fi
@@ -1263,7 +1273,7 @@ _npp_vcs_purge() {
 # when gitstatusd can't be asked.
 _npp_vcs_ask() {
 	local dir=$1 timeout=$2
-	if [[ $_npp_vcs_backend == git ]]; then
+	if [[ $_npp_vcs_backend == (git|vcs_info) ]]; then
 		_npp_git_ask $dir
 		return
 	fi
@@ -1289,9 +1299,10 @@ _npp_vcs_flush() {
 	_npp_git_ask $dir 0
 }
 
-# Asks git itself about $1 in the background, without gitstatusd, waiting up
-# to $2 seconds for the answer (p10k's VCS_MAX_SYNC_LATENCY_SECONDS): it
-# arrives in _npp_git_read as the VCS_STATUS_* gitstatus would have set.
+# Asks git itself (or vcs_info) about $1 in the background, without
+# gitstatusd, waiting up to $2 seconds for the answer (p10k's
+# VCS_MAX_SYNC_LATENCY_SECONDS): it arrives in _npp_git_read as the
+# VCS_STATUS_* gitstatus would have set (or what vcs_info drew).
 _npp_git_ask() {
 	_npp_vcs_pending=1
 	_npp_vcs_git_dir=$1
@@ -1312,8 +1323,9 @@ _npp_git_ask() {
 }
 
 # Runs in the background: git's view of $1, printed as assignments to
-# VCS_STATUS_* at once when complete. `git status` takes most of the time in a
-# big work tree: the other queries run while it does.
+# VCS_STATUS_* at once when complete (vcs_info's with that backend:
+# _npp_vcs_info_collect). `git status` takes most of the time in a big work
+# tree: the other queries run while it does.
 _npp_git_collect() {
 	emulate -L zsh -o extended_glob -o no_aliases
 	builtin cd -q -- $1 2>/dev/null || { print -r -- 'VCS_STATUS_RESULT=norepo-async'; return }
@@ -1321,6 +1333,10 @@ _npp_git_collect() {
 	top=(${(f)"$(command git rev-parse --show-toplevel --absolute-git-dir 2>/dev/null)"})
 	if (( $#top != 2 )); then
 		print -r -- 'VCS_STATUS_RESULT=norepo-async'
+		return
+	fi
+	if [[ $_npp_vcs_backend == vcs_info ]]; then
+		_npp_vcs_info_collect $top[1]
 		return
 	fi
 	local -a untracked=(-unormal)
@@ -1454,7 +1470,7 @@ _npp_git_read() {
 	exec {1}<&-
 	local line
 	for line in ${(f)data}; do
-		[[ $line == VCS_STATUS_[A-Z_]##=* ]] && typeset -g ${line%%=*}="${(Q)line#*=}"
+		[[ $line == (VCS_STATUS_[A-Z_]##|_npp_vi_[a-z]##)=* ]] && typeset -g ${line%%=*}="${(Q)line#*=}"
 	done
 	_npp_vcs_resume 1 $_npp_vcs_git_dir
 }
@@ -1479,7 +1495,7 @@ _npp_vcs_query() {
 	if [[ -n $POWERLEVEL9K_VCS_DISABLED_DIR_PATTERN && $_npp_cwd == $~POWERLEVEL9K_VCS_DISABLED_DIR_PATTERN ]]; then
 		return
 	fi
-	if [[ $_npp_vcs_backend == git ]]; then
+	if [[ $_npp_vcs_backend == (git|vcs_info) ]]; then
 		# Without a .git up the tree there is nothing to ask git about.
 		local dir=$_npp_cwd_a
 		until [[ -e $dir/.git || -n $GIT_DIR ]]; do
@@ -1876,12 +1892,12 @@ _npp_takeover() {
 			_npp_store_verdict $REPLY
 			return 1
 		fi
-		# Only git, through gitstatus or git itself; without git, p10k's vcs
-		# shows nothing.
+		# Only git (through gitstatusd, git itself or, with DISABLE_GITSTATUS,
+		# vcs_info); without git, p10k's vcs shows nothing.
 		local -a bar=(${_npp_l1%_joined} ${_npp_r1%_joined}) backends=(git)
 		(( $+POWERLEVEL9K_VCS_BACKENDS )) && backends=($POWERLEVEL9K_VCS_BACKENDS)
 		(( $+commands[git] )) || backends=(${backends:#git})
-		if (( $bar[(Ie)vcs] )) && [[ -n $backends && ( $backends != git || $POWERLEVEL9K_DISABLE_GITSTATUS == true ) ]]; then
+		if (( $bar[(Ie)vcs] )) && [[ -n $backends && $backends != git ]]; then
 			_npp_rejected=$sig
 			_npp_store_verdict layout:vcs_backends
 			return 1

@@ -586,7 +586,8 @@ impl Doc for Tern {
 			#[cfg(not(target_arch = "wasm32"))]
 			let image = matches!(to, super::Paste::Pane) && super::sqlite::wants_image(self);
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			let image = image || (matches!(to, super::Paste::Pane) && super::notebook::wants_image(self));
+			let image =
+				image || (matches!(to, super::Paste::Pane) && super::notebook::wants_image(self));
 			#[cfg(target_arch = "wasm32")]
 			let image = false;
 			let data = if image { Some(host.clipboard()) } else { None };

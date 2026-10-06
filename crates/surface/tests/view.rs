@@ -2711,7 +2711,8 @@ fn a_cold_table_mounts_only_its_window_and_scrolls_to_real_late_cells() {
 			.ui
 			.query_all(".sf-tbl-c .sf-meter[aria-valuenow=\"50\"]")
 			.expect("meters")
-			.len() > 0
+			.len()
+			> 0
 	);
 	// A streamed replacement invalidates raw row indices and column widths;
 	// explicit capture renders the complete replacement, not the old window.

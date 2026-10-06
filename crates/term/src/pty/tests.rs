@@ -311,7 +311,7 @@ fn child_gets_kitty_environment() {
 		reason = "`${TERMINFO:+set}` is shell syntax, not a format argument"
 	)]
 	let script = "printf 'TERM=%s\\nCOLORTERM=%s\\nTERMINFO=%s\\nTERMINFO_X=%s\\nWINDOW=%s\\n' \
-	            \"$TERM\" \"$COLORTERM\" \"$TERMINFO\" \"${TERMINFO:+set}\" \"$KITTY_WINDOW_ID\"";
+	              \"$TERM\" \"$COLORTERM\" \"$TERMINFO\" \"${TERMINFO:+set}\" \"$KITTY_WINDOW_ID\"";
 	let mut term = Terminal::spawn_command("/bin/sh", &["-c", script], &dir, 200, 10, || {})
 		.expect("spawn /bin/sh");
 	assert!(wait_for_text(&mut term, "WINDOW=", Duration::from_secs(10)));
@@ -1078,6 +1078,41 @@ fn a_git_status_answer_redraws_the_bar_without_running_the_users_own_segments_ag
 			&& live_bar(term).is_some_and(|(_, bar)| right(&bar).contains("RUNS=2"))
 	})
 	.unwrap();
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[test]
+fn an_imported_p10k_config_without_gitstatus_draws_vcs_info_with_the_users_hooks() {
+	// With DISABLE_GITSTATUS p10k draws its vcs segment from zsh's vcs_info,
+	// running POWERLEVEL9K_VCS_GIT_HOOKS, the user's own among them: the bar
+	// takes over and draws the same.
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = p10k_fixture("vcs-info", "");
+	if !fixture.join(".git").is_dir() {
+		let _ = std::fs::remove_dir_all(&fixture);
+		return;
+	}
+	let config = fixture.join(".p10k.zsh");
+	let mut text = std::fs::read_to_string(&config).unwrap();
+	text.push_str(concat!(
+		"typeset -g POWERLEVEL9K_DISABLE_GITSTATUS=true\n",
+		"typeset -g POWERLEVEL9K_VCS_GIT_HOOKS=(vcs-detect-changes git-untracked mine)\n",
+		"+vi-mine() { hook_com[misc]+=' MINE' }\n",
+	));
+	std::fs::write(&config, text).unwrap();
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Imported, 100);
+	settle(&mut term, |term| find_bar(term).is_some_and(|bar| styled_left(&bar).contains("MINE")))
+		.unwrap();
+	// vcs_info's `%b%c%u%m`: the branch (no icon: git-remotebranch adds it),
+	// the untracked files' icon git-untracked adds, the user's hook's text.
+	let left = styled_left(&find_bar(&term).unwrap());
+	let untracked = left
+		.split_once("trunk")
+		.and_then(|(_, rest)| rest.split_once("MINE"))
+		.map(|(between, _)| between.trim());
+	assert!(untracked.is_some_and(|icon| !icon.is_empty()), "{left:?}");
 	let _ = std::fs::remove_dir_all(&fixture);
 }
 
