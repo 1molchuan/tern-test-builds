@@ -630,17 +630,22 @@ pub fn filter_margin(filters: &[Filter]) -> f32 {
 }
 
 /// CSS `saturate()` rows (Filter Effects 1 §feColorMatrix).
-fn saturate_rows(s: f32) -> [[f32; 4]; 4] {
+fn saturate_rows(s: f32) -> [[f32; 5]; 4] {
 	[
-		[0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.0],
-		[0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.0],
-		[0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0.0],
-		[0.0, 0.0, 0.0, 1.0],
+		[0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.0, 0.0],
+		[0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.0, 0.0],
+		[0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0.0, 0.0],
+		[0.0, 0.0, 0.0, 1.0, 0.0],
 	]
 }
 
-const fn diag(r: f32, g: f32, b: f32, a: f32) -> [[f32; 4]; 4] {
-	[[r, 0.0, 0.0, 0.0], [0.0, g, 0.0, 0.0], [0.0, 0.0, b, 0.0], [0.0, 0.0, 0.0, a]]
+const fn diag(r: f32, g: f32, b: f32, a: f32) -> [[f32; 5]; 4] {
+	[
+		[r, 0.0, 0.0, 0.0, 0.0],
+		[0.0, g, 0.0, 0.0, 0.0],
+		[0.0, 0.0, b, 0.0, 0.0],
+		[0.0, 0.0, 0.0, a, 0.0],
+	]
 }
 
 impl Renderer {
@@ -2445,14 +2450,7 @@ impl Renderer {
 			}
 			let next = match *f {
 				Filter::AnalyticLens(_) => unreachable!("analytic geometry handled above"),
-				Filter::ColorMatrix(rows) => {
-					let mut p = FParams::new(fmode::MATRIX);
-					for c in 0..4 {
-						p.v[c] = [rows[0][c], rows[1][c], rows[2][c], rows[3][c]];
-					}
-					p.v[4] = [rows[0][4], rows[1][4], rows[2][4], rows[3][4]];
-					self.filter_op(device, ext, p, cur, Tex::Dummy, ops)
-				},
+				Filter::ColorMatrix(rows) => self.color_matrix(device, cur, ext, rows, ops),
 				Filter::Ripple { center, time, amplitude, frequency, decay, speed } => {
 					let mut p = spatial(fmode::RIPPLE);
 					p.v[4] = [center[0], center[1], time, amplitude];
@@ -2588,12 +2586,15 @@ impl Renderer {
 		target
 	}
 
+	/// Applies color matrix `rows` (four rows of RGBA weights and a bias, on
+	/// unpremultiplied values) to `src`: folded into the pass that produced
+	/// `src` when it can take one, else a pass of its own.
 	fn color_matrix(
 		&mut self,
 		device: &wgpu::Device,
 		src: Tex,
 		ext: [u32; 2],
-		rows: [[f32; 4]; 4],
+		rows: [[f32; 5]; 4],
 		ops: &mut Vec<Op>,
 	) -> Tex {
 		// Fold into the pass that produced `src` when it can take a matrix.
@@ -2610,25 +2611,33 @@ impl Renderer {
 			return src;
 		}
 		let mut p = FParams::new(fmode::MATRIX);
-		for (c, col) in p.v.iter_mut().take(4).enumerate() {
+		for (c, col) in p.v.iter_mut().take(5).enumerate() {
 			*col = [rows[0][c], rows[1][c], rows[2][c], rows[3][c]];
 		}
 		self.filter_op(device, ext, p, src, Tex::Dummy, ops)
 	}
 
 	/// Folds color matrix `rows` into the resample or extraction passes with
-	/// filter params `params` (all of them or none); true when folded.
+	/// filter params `params` (all of them or none); true when folded. A
+	/// bias folds only into resamples: they write their whole target, as the
+	/// matrix's own pass would, while an extraction leaves its guard bands
+	/// transparent, which a bias would have tinted.
 	fn fold_matrix(
 		&mut self,
 		params: impl Iterator<Item = u32> + Clone,
-		rows: [[f32; 4]; 4],
+		rows: [[f32; 5]; 4],
 	) -> bool {
 		let slot = |p: u32| p as usize / SLOT as usize;
+		let biased = rows.iter().any(|row| row[4] != 0.0);
 		let foldable = params.clone().all(|p| {
-			self
-				.fparams
-				.get(slot(p))
-				.is_some_and(|p| matches!(p.mode, fmode::RESAMPLE | fmode::EXTRACT) && p.flags & 2 == 0)
+			self.fparams.get(slot(p)).is_some_and(|p| {
+				let modes = if biased {
+					matches!(p.mode, fmode::RESAMPLE)
+				} else {
+					matches!(p.mode, fmode::RESAMPLE | fmode::EXTRACT)
+				};
+				modes && p.flags & 2 == 0
+			})
 		});
 		if !foldable {
 			return false;
@@ -2636,10 +2645,9 @@ impl Renderer {
 		for p in params {
 			if let Some(p) = self.fparams.get_mut(slot(p)) {
 				p.flags |= 2;
-				for (c, col) in p.v[8..12].iter_mut().enumerate() {
+				for (c, col) in p.v[8..13].iter_mut().enumerate() {
 					*col = [rows[0][c], rows[1][c], rows[2][c], rows[3][c]];
 				}
-				p.v[12] = [0.0; 4];
 			}
 		}
 		true
