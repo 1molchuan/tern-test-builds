@@ -60,6 +60,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Git blocks: staging lines no longer shows a sparse checkout's skipped files as deleted, discarding lines works with `core.autocrlf` (the Git for Windows default), both are faster in large repositories, and checkouts in folders ending in `.git` open
 - JSON trees in command output (`jq`, `curl`, `cat` of a `.json` file) open and close when you click their arrows or press Enter
 - omp: scrolling back through tool previews no longer jumps, and returning from a subagent shows the main transcript at its end
+- omp: a turn already under way when Tern restarts or reconnects keeps its tab's working dot, and marks the tab finished when it ends
 - omp: buttons in an unfocused pane work on the first click, and selecting text in an open tool block no longer folds it
 - omp: code blocks holding an indented ``` fence stay whole, Edit diffs wrap long lines instead of scrolling sideways, and /model shows full model names
 - omp: text no longer disappears when a Mission Control card zooms into its tab

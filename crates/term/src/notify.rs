@@ -772,13 +772,24 @@ impl Notifications {
 	}
 
 	/// Forgets everything (a terminal reset): the pending notification, the
-	/// tracked ids and the icon cache.
+	/// tracked ids, the icon cache and the progress.
 	pub(crate) fn reset(&mut self) {
 		self.icons.clear();
 		self.pending = None;
 		self.live.clear();
-		self.progress = ProgressState::Unset;
-		self.progress_percent = 0;
+		self.set_progress(ProgressState::Unset, 0);
+	}
+
+	/// The progress last reported (state and percent); `None` once cleared.
+	pub(crate) fn progress(&self) -> Option<(ProgressState, u8)> {
+		(self.progress != ProgressState::Unset).then_some((self.progress, self.progress_percent))
+	}
+
+	/// Puts the progress at `state` and `percent` without a report: a
+	/// snapshot's, or [`ProgressState::Unset`] to clear it.
+	pub(crate) const fn set_progress(&mut self, state: ProgressState, percent: u8) {
+		self.progress = state;
+		self.progress_percent = percent;
 	}
 
 	/// Forgets a notification's id, so it is neither closed nor reported alive

@@ -38,6 +38,17 @@ enum Charset {
   CHARSET_UK = 4;
 }
 
+// The state of a program's `OSC 9;4` progress report
+// (`notify::ProgressState`).
+enum ProgressState {
+  // None reported, or cleared.
+  PROGRESS_STATE_UNSET = 0;
+  PROGRESS_STATE_SET = 1;
+  PROGRESS_STATE_ERROR = 2;
+  PROGRESS_STATE_INDETERMINATE = 3;
+  PROGRESS_STATE_PAUSED = 4;
+}
+
 // The text cursor's shape (DECSCUSR).
 enum CursorShape {
   CURSOR_SHAPE_BLOCK = 0;
@@ -211,6 +222,12 @@ message Screen {
   optional string prompt_state_next = 34;
   // The values Tern's segments computed for the pane (`Values` as JSON).
   optional string prompt_values = 35;
+  // The progress the running program reported (`OSC 9;4`) and has not
+  // cleared since (`Screen::progress`): a window attaching mid-work learns
+  // it from here, as the program reports it only as its work starts.
+  ProgressState progress = 36;
+  // Its percent, 0-100.
+  uint32 progress_percent = 37;
 }
 
 // Where the shell's input line starts: rows below the prompt's first row

@@ -13,7 +13,8 @@
 //! since it last scrolled, the cursor and its saved copies,
 //! the scroll region, modes, keyboard flags, character sets, tab stops,
 //! titles, the working directory, shell-integration state (the current and
-//! next prompt bars included) and hyperlinks.
+//! next prompt bars included), hyperlinks and the program's progress report
+//! (`OSC 9;4`, [`Screen::progress`]).
 //! [`Screen::save_history`] is the scrollback: its cold pages are copied as
 //! they are stored (already packed and deflated) with their landmarks, the
 //! lines anchoring surfaces or carrying prompt bars, so restoring a long
@@ -54,6 +55,7 @@ use crate::{
 	cell::{Attrs, Color, Line, Pen, Style, Underline},
 	keys::KeyFlagStack,
 	mouse::{MouseEncoding, MouseTracking},
+	notify::ProgressState,
 	pb::term as pb,
 	prompt_bar::PromptBar,
 	surface::SurfaceId,
@@ -217,6 +219,12 @@ impl Screen {
 		s.cursor_shape_set = m.cursor_shape_set;
 		s.last_exit_status = m.last_exit_status;
 		s.command_running = m.command_running;
+		let percent = u8::try_from(m.progress_percent)
+			.ok()
+			.filter(|&p| p <= 100)
+			.ok_or(Corrupt)?;
+		s.notifications
+			.set_progress(progress_of(m.progress)?, percent);
 		s.active_link = m.active_link;
 		s.links = HyperlinkPool::from_keys(m.link_keys);
 		s.cleared = m.cleared;
@@ -252,6 +260,7 @@ impl Screen {
 
 impl From<&Screen> for pb::Screen {
 	fn from(s: &Screen) -> Self {
+		let (progress, percent) = s.progress().unwrap_or_default();
 		Self {
 			cols:              size_code(s.cols),
 			rows:              size_code(s.rows),
@@ -300,6 +309,8 @@ impl From<&Screen> for pb::Screen {
 				.as_ref()
 				.and_then(|state| serde_json::to_string(state).ok()),
 			prompt_values:     Some(serde_json::to_string(&*s.bars.values).unwrap_or_default()),
+			progress:          progress_code(progress),
+			progress_percent:  u32::from(percent),
 		}
 	}
 }
@@ -560,6 +571,28 @@ fn shape_of(v: i32) -> Result<CursorShape, Corrupt> {
 	})
 }
 
+/// `state` on the wire.
+const fn progress_code(state: ProgressState) -> i32 {
+	(match state {
+		ProgressState::Unset => pb::ProgressState::Unset,
+		ProgressState::Set => pb::ProgressState::Set,
+		ProgressState::Error => pb::ProgressState::Error,
+		ProgressState::Indeterminate => pb::ProgressState::Indeterminate,
+		ProgressState::Paused => pb::ProgressState::Paused,
+	}) as i32
+}
+
+/// The progress state wire value `v` names.
+fn progress_of(v: i32) -> Result<ProgressState, Corrupt> {
+	Ok(match pb::ProgressState::try_from(v).map_err(|_| Corrupt)? {
+		pb::ProgressState::Unset => ProgressState::Unset,
+		pb::ProgressState::Set => ProgressState::Set,
+		pb::ProgressState::Error => ProgressState::Error,
+		pb::ProgressState::Indeterminate => ProgressState::Indeterminate,
+		pb::ProgressState::Paused => ProgressState::Paused,
+	})
+}
+
 /// `set` on the wire.
 const fn charset_code(set: Charset) -> i32 {
 	(match set {
@@ -666,6 +699,25 @@ mod tests {
 		s.feed(b"\x1b[?1049l");
 		copy.feed(b"\x1b[?1049l");
 		assert_eq!(seen(&copy), seen(&s));
+	}
+
+	#[test]
+	fn a_snapshot_keeps_the_programs_progress_until_its_command_ends() {
+		let mut s = Screen::new(20, 4);
+		s.feed(b"\x1b]133;A\x07$ \x1b]133;C;cmdline=omp\x07\x1b]9;4;1;40\x07");
+		let mut copy = round_trip(&s);
+		assert_eq!(copy.progress(), Some((ProgressState::Set, 40)));
+		// A pause without a percent keeps the restored one, as it would have
+		// kept the live one.
+		copy.feed(b"\x1b]9;4;4\x07");
+		assert_eq!(copy.progress(), Some((ProgressState::Paused, 40)));
+		// The program died mid-work: its shell's end mark clears the report.
+		s.feed(b"\x1b]133;D;1\x07");
+		assert_eq!(s.progress(), None);
+		assert_eq!(round_trip(&s).progress(), None);
+		let mut message = pb::Screen::from(&s);
+		message.progress_percent = 101;
+		assert_eq!(Screen::from_message(message, Config::default()).err(), Some(Corrupt));
 	}
 
 	#[test]

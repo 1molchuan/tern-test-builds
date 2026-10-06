@@ -23,7 +23,7 @@ use stencil_screen::{
 	Button, Buttons, FailureKind, Mods as ScreenMods,
 	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
 };
-use stencil_term::{CaptureFormat, Config, SurfaceEnv, Terminal};
+use stencil_term::{CaptureFormat, Config, ProgressState, SurfaceEnv, Terminal};
 use stencil_tern::daemon::{
 	client::{Attach, Client, ConnectError, ScreenSession, Update, Welcome},
 	wire::{self, ClientKind, Event, Events, Spawn, Until},
@@ -317,6 +317,38 @@ fn a_program_keeps_running_while_detached_and_reattaching_restores_it() {
 	client.detach();
 	let (client, _) = connect(&d.socket);
 	assert!(client.take_terminal(pane, Config::default()).is_none(), "killed panes are gone");
+}
+
+#[test]
+fn a_window_attaching_mid_work_sees_the_progress_reported_before_it_came() {
+	let mut d = daemon("progress");
+	let (client, welcome) = connect(&d.socket);
+	let id = welcome.ids + 1;
+	// As omp reports a turn: once, as it starts.
+	let script = "printf '\\033]9;4;3\\007working\\n'; exec cat";
+	let mut term = client.spawn(pane(id, "/bin/sh", &["-c", script]), Config::default());
+	wait_for(&mut term, "the report", |t| t.contains("working"));
+	client.publish(String::from("{\"layout\":1}"));
+	let state = d.state();
+	eventually("the state file", || state.exists().then_some(()));
+	client.detach();
+	drop(term);
+
+	let (client, _) = connect(&d.socket);
+	let term = client
+		.take_terminal(id, Config::default())
+		.expect("the pane's screen arrived");
+	assert_eq!(term.screen().progress(), Some((ProgressState::Indeterminate, 0)));
+	client.detach();
+	drop(term);
+
+	// A restored daemon runs a fresh program there, which reported nothing.
+	d.crash_and_restart();
+	let (client, _) = connect(&d.socket);
+	let term = client
+		.take_terminal(id, Config::default())
+		.expect("the saved pane is back");
+	assert_eq!(term.screen().progress(), None);
 }
 
 #[test]

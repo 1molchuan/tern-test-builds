@@ -13,7 +13,7 @@ use crate::{
 	clipboard::ClipboardAction,
 	dnd::DndAction,
 	events::Event,
-	notify::NotifyAction,
+	notify::{NotifyAction, ProgressState},
 	parser::Osc,
 	pointer::{PointerDefaults, PointerShape},
 	transfer::TransferAction,
@@ -163,6 +163,16 @@ impl Screen {
 	#[must_use]
 	pub const fn command_running(&self) -> bool {
 		self.command_running
+	}
+
+	/// The progress the running program reported with `OSC 9;4` (state and
+	/// percent) until it clears it, its shell command ends (`OSC 133;D`, as
+	/// [`Event::CommandFinished`] tells the embedder) or a hard reset.
+	/// Snapshots keep it: a program reports it as its work starts, before a
+	/// window attaching later was there to see [`Event::Progress`].
+	#[must_use]
+	pub fn progress(&self) -> Option<(ProgressState, u8)> {
+		self.notifications.progress()
 	}
 
 	/// The mouse pointer shape in effect on the active screen: the top of its
@@ -447,6 +457,8 @@ impl Screen {
 		}
 		self.command_running = false;
 		self.last_exit_status = exit_status;
+		// A program that died mid-work leaves its report up.
+		self.notifications.set_progress(ProgressState::Unset, 0);
 		tracing::debug!(status = exit_status, "shell command finished");
 		self.events.push(Event::CommandFinished { exit_status });
 	}
