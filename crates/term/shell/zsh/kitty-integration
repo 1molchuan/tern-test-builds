@@ -171,6 +171,8 @@ _ksi_hints() {
 	case $prog in
 		git)
 			while [[ $w[1] == -* ]]; do
+				# `git -p log` asks for the pager: leave it be.
+				[[ $w[1] == (-p|--paginate) ]] && return 0
 				[[ $w[1] == -[Cc] ]] && shift w
 				shift w
 			done

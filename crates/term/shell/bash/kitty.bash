@@ -208,6 +208,8 @@ _ksi_hints() {
 	case $prog in
 		git)
 			while [[ ${w[0]-} == -* ]]; do
+				# `git -p log` asks for the pager: leave it be.
+				[[ ${w[0]} == -p || ${w[0]} == --paginate ]] && return 0
 				[[ ${w[0]} == -[Cc] ]] && w=("${w[@]:1}")
 				w=("${w[@]:1}")
 			done

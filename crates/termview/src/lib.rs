@@ -174,7 +174,7 @@ use web_time::{Duration, Instant};
 use self::{
 	anchor::Anchor,
 	compose::Composition,
-	keys::{Press, press, send_key, term_mods},
+	keys::{Press, at_prompt, press, send_key, term_mods},
 	look::cell_text,
 	paint::{Face, Frame, Row, Source, painter},
 	segments::{Layout, Pos, Span},
@@ -3089,6 +3089,11 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	});
 	let kitty = term.as_deref().is_some_and(|t| t.screen().key_flags() != 0);
 	let press = press(grid.options.keyboard, &pressed, composing, option, kitty);
+	let press = if term.as_deref().is_some_and(|t| t.screen().at_prompt()) {
+		at_prompt(press)
+	} else {
+		press
+	};
 	let typed = !matches!(press, Press::Copy);
 	match press {
 		Press::App => return,

@@ -36,7 +36,7 @@ use stencil_ui::{
 use crate::{
 	kinds::chips,
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Output, Pass, State},
+	view::{self, Cx, FitWhen, Mounted, Output, Pass, State},
 };
 
 /// Lines painted above and below the visible part.
@@ -181,7 +181,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 	}
 	let key = id.to_owned();
 	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
-		if !st.link_mods(ev.mods) || !stencil_ui::input::selection_text(ui).is_empty() {
+		if !st.link_mods(ev.mods) || view::click_selected(ui) {
 			return;
 		}
 		let Some(m) = st.nodes.get_mut(&key) else {

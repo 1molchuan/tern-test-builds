@@ -21,6 +21,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **File icon themes**: each Files row and its icon carry `data-name`, `data-ext`, `data-kind` and, on folders, `data-open`, so a plugin's style sheet can give every file and folder its own icon (VS Code–style icon packs in pure CSS)
 - **Jump to start of reply** (⌘↑ in an omp chat, Ctrl+Shift+Z on PCs, or the palette): a long reply read from its end goes back to where it starts, and pressing again steps back reply by reply
 - omp: the composer bar shows the session's folder (`~/…/project`, full path on hover) when no pane header or status bar shows it already
+- Copy command button on omp command tool blocks: copies the whole command line
 
 ### Changed
 
@@ -43,6 +44,12 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Math in omp replies and Markdown keeps its size while you scroll, instead of shrinking and growing at every step
 - omp: clicking a button in an unfocused omp pane (a code block's Copy) now also runs it; the composer opens after the click instead of moving the button away from under the pointer
 - omp: on Linux, times follow GNOME's or Cinnamon's 12/24-hour clock setting, not only the locale
+- `ls` on macOS no longer merges names one space apart into one entry (`projects Research`); each opens as the folder it is
+- PageUp and PageDown at a shell prompt page through the scrollback, command blocks included, as in Terminal.app; a running program still gets them
+- `git log` shows each commit's whole message, not just its subject
+- `git log` colors commit hashes and refs as git does: HEAD cyan, branches green, remote branches red, tags yellow
+- `git -p log` and `git --paginate …` use your pager again instead of having it turned off
+- Selecting text in an open omp tool block, such as a long command, no longer folds it when you release the mouse; a plain click still folds it
 
 ## 0.5.1
 

@@ -3982,7 +3982,7 @@ fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let Some(act) = st.actions.get(&click_id).and_then(|a| a.click.clone()) else {
 			return;
 		};
-		if st.link_click(ui, ev).is_some() {
+		if st.link_click(ui, ev).is_some() || click_selected(ui) {
 			return;
 		}
 		ev.stop();
@@ -4019,6 +4019,15 @@ fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	});
 }
 
+/// Whether the click being handled ended a text selection: the press began
+/// one and the drag extended it over text (or ⇧ extended one). A plain press
+/// collapses any earlier selection, so a plain click finds none. Such a
+/// click ends selecting (to copy), not a press of what it lands on: heads
+/// stay folded or open and click actions do not run.
+pub fn click_selected<A: 'static>(ui: &Ui<A>) -> bool {
+	!stencil_ui::input::selection_text(ui).is_empty()
+}
+
 /// Runs a pointer action: `toggle` locally at once, the rest on the next
 /// sync.
 pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &str, ev: &Event) {
@@ -4046,7 +4055,7 @@ impl State {
 		if ev.mods.meta {
 			return stencil_termview::link_at(ui, ev.target);
 		}
-		if !self.plain_links || ev.mods.shift || !stencil_ui::input::selection_text(ui).is_empty() {
+		if !self.plain_links || ev.mods.shift || click_selected(ui) {
 			return None;
 		}
 		let inline = ui.closest(ev.target, "a[href],.ilink,.sf-link")?;

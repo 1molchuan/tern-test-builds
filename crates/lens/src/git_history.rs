@@ -6,11 +6,12 @@
 
 use std::{
 	cmp::Reverse,
+	collections::HashSet,
 	path::{Path, PathBuf},
 	time::{SystemTime, UNIX_EPOCH},
 };
 
-use stencil_term::{Lens, OutputLine};
+use stencil_term::{Color, Lens, OutputLine};
 
 use crate::{
 	build::{self, Align, Col, Item, MAX_ROWS, Node, NodeExt, Span, span},
@@ -45,13 +46,20 @@ const FILE_OUTPUT: &[&str] = &[
 /// than [`MAX_ROWS`].
 const MAX_CARDS: usize = 200;
 
+/// Most commit cards a view shows when they hold only their messages.
+const MAX_MESSAGES: usize = 1000;
+
+/// Style of an object name: git's yellow.
+const SHA: &str = "mono warning";
+
 /// Characters `--graph` draws its lanes with.
 const LANES: &[char] = &['*', '|', '/', '\\', '_', '-', '.', ' '];
 
 /// What a history command prints, fixed when it opens.
 #[derive(Debug)]
 enum View {
-	/// `git log`: a table, or cards when file output was asked for.
+	/// `git log`: a card per commit (whole messages, file output), or a table
+	/// for one-line commits and `--graph` lanes.
 	Log { oneline: bool, graph: bool, cards: bool },
 	/// `git show <rev>…`: a card per commit.
 	Show { oneline: bool },
@@ -72,11 +80,14 @@ enum View {
 /// A history lens: collects the output text and reads it according to its
 /// [`View`] on every tick.
 struct History {
-	id:     &'static str,
-	view:   View,
-	cwd:    Option<PathBuf>,
-	lines:  Vec<String>,
-	status: Option<i32>,
+	id:      &'static str,
+	view:    View,
+	cwd:     Option<PathBuf>,
+	lines:   Vec<String>,
+	/// Decorations git painted in its remote-branch color: what tells a
+	/// remote `fork/main` from a local `feature/main`, which read alike.
+	remotes: HashSet<String>,
+	status:  Option<i32>,
 }
 
 impl Lens for History {
@@ -85,6 +96,9 @@ impl Lens for History {
 	}
 
 	fn line(&mut self, line: &OutputLine) {
+		if matches!(self.view, View::Log { .. } | View::Show { .. } | View::Reflog) {
+			remote_refs(line, &mut self.remotes);
+		}
 		self.lines.push(line.text.clone());
 	}
 
@@ -99,14 +113,19 @@ impl Lens for History {
 		let cwd = self.cwd.as_deref();
 		let view = match &self.view {
 			View::Log { oneline, graph, cards } => {
-				let log = history(&self.lines, *oneline, *graph);
+				let mut log = history(&self.lines, *oneline, *graph);
+				log.remotes(&self.remotes);
 				if *cards {
-					commit_cards(&log, cwd, now)
+					commit_cards(&log, cwd, now, true)
 				} else {
 					log_table(&log, now)
 				}
 			},
-			View::Show { oneline } => commit_cards(&history(&self.lines, *oneline, false), cwd, now),
+			View::Show { oneline } => {
+				let mut log = history(&self.lines, *oneline, false);
+				log.remotes(&self.remotes);
+				commit_cards(&log, cwd, now, false)
+			},
 			View::File(path) => {
 				if self.status.is_some_and(|s| s != 0) {
 					None
@@ -114,7 +133,7 @@ impl Lens for History {
 					blob(&self.lines, path, cwd)
 				}
 			},
-			View::Reflog => reflog(&self.lines),
+			View::Reflog => reflog(&self.lines, &self.remotes),
 			View::StashList => stash_list(&self.lines),
 			View::StashShow => {
 				let files = files("stash", &self.lines, cwd);
@@ -138,9 +157,9 @@ impl Lens for History {
 
 /// Opens `git.log`, `git.show`, `git.reflog`, `git.stash`, `git.blame` or
 /// `git.shortlog` for a history command whose output keeps git's own layout (no
-/// custom `--format`, no `-z`, no `--graph` beside diffs).
+/// custom `--format`, no `-z`, no `--graph` beside diffs, no pager asked for).
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
-	if cmd.program != "git" || cmd.flag(&["-z", "--null"]) {
+	if cmd.program != "git" || cmd.flag(&["-z", "--null"]) || git_tree::paged(cmd) {
 		return None;
 	}
 	let oneline = oneline(cmd)?;
@@ -148,10 +167,13 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 	let (id, view) = match cmd.sub(GLOBAL)? {
 		"log" => {
 			let graph = cmd.flag(&["--graph"]);
-			let cards = cmd.flag(FILE_OUTPUT);
-			if graph && cards {
+			let files = cmd.flag(FILE_OUTPUT);
+			if graph && files {
 				return None;
 			}
+			// Medium-family commits print whole messages, which a card
+			// shows; `--graph` lanes only line up in a table.
+			let cards = files || !(oneline || graph);
 			("git.log", View::Log { oneline, graph, cards })
 		},
 		"show" => match blob_path(rest) {
@@ -198,6 +220,7 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 		view,
 		cwd: cmd.cwd.map(Path::to_path_buf),
 		lines: Vec::new(),
+		remotes: HashSet::new(),
 		status: None,
 	}))
 }
@@ -295,15 +318,46 @@ impl Ref {
 		}
 	}
 
-	/// The ref as a chip span.
+	/// The ref as a chip span, in the colors git decorates with: `HEAD` cyan,
+	/// branches green, remote branches red, tags yellow.
 	fn chip(&self) -> Span {
 		match self {
-			Self::Head(branch) if branch == "HEAD" => span("HEAD", "mark accent strong"),
-			Self::Head(branch) => span(format!("HEAD → {branch}"), "mark accent strong"),
-			Self::Branch(name) => span(name.clone(), "mark accent"),
-			Self::Remote(name) => span(name.clone(), "mark info"),
+			Self::Head(branch) if branch == "HEAD" => span("HEAD", "mark info strong"),
+			Self::Head(branch) => span(format!("HEAD → {branch}"), "mark info strong"),
+			Self::Branch(name) => span(name.clone(), "mark success"),
+			Self::Remote(name) => span(name.clone(), "mark error"),
 			Self::Tag(name) => span(name.clone(), "mark warning"),
 			Self::Other(name) => span(name.clone(), "mark muted"),
+		}
+	}
+}
+
+/// Turns the branches git painted as remote ones (`remotes`) into remotes.
+fn retag(refs: &mut [Ref], remotes: &HashSet<String>) {
+	for r in refs {
+		if let Ref::Branch(name) = r
+			&& remotes.contains(name.as_str())
+		{
+			*r = Ref::Remote(std::mem::take(name));
+		}
+	}
+}
+
+/// Adds the decorations `line` paints in git's remote-branch color (red) to
+/// `remotes`. Decorations follow the object name in parentheses; a red line
+/// of a diff starts red, so it adds nothing.
+fn remote_refs(line: &OutputLine, remotes: &mut HashSet<String>) {
+	let Some(open) = line.text.find(" (") else {
+		return;
+	};
+	for (range, pen) in &line.styles {
+		if range.start > open
+			&& matches!(pen.fg, Color::Indexed(1 | 9))
+			&& let Some(name) = line.text.get(range.clone())
+			&& !name.is_empty()
+			&& !remotes.contains(name)
+		{
+			remotes.insert(name.to_owned());
 		}
 	}
 }
@@ -410,6 +464,18 @@ impl Log {
 			Entry::Commit(c) => Some(c),
 			Entry::Lanes(_) => None,
 		})
+	}
+
+	/// Reads the branches git painted as remote ones as remotes ([`retag`]).
+	fn remotes(&mut self, remotes: &HashSet<String>) {
+		if remotes.is_empty() {
+			return;
+		}
+		for entry in &mut self.entries {
+			if let Entry::Commit(c) = entry {
+				retag(&mut c.refs, remotes);
+			}
+		}
 	}
 }
 
@@ -553,7 +619,7 @@ fn log_table(log: &Log, now: i64) -> Option<Node> {
 			if graph {
 				row.push(vec![span(commit.graph.clone(), "mono muted")]);
 			}
-			row.push(vec![span(short(&commit.sha), "mono muted")]);
+			row.push(vec![span(short(&commit.sha), SHA)]);
 			let tone = if commit.merge.is_empty() { "" } else { "muted" };
 			let mut subject = vec![span(commit.subject(), tone)];
 			subject.extend(chips(&commit.refs));
@@ -579,14 +645,19 @@ fn with_overflow(node: Node, total: usize) -> Node {
 	}
 }
 
-/// A bare card per commit (`log -p`/`--stat`, `show`): sha, subject and refs in
-/// the head; author, date and parents as kv; the message body as markdown; then
-/// the commit's diffs or stats.
-fn commit_cards(log: &Log, cwd: Option<&Path>, now: i64) -> Option<Node> {
+/// A bare card per commit (`log`, `show`): sha, subject and refs in the head;
+/// author, date and parents as kv (on one line when `inline`, as a log reads);
+/// the message body as markdown; then the commit's diffs or stats.
+fn commit_cards(log: &Log, cwd: Option<&Path>, now: i64, inline: bool) -> Option<Node> {
 	let total = log.commits().count();
 	if total == 0 {
 		return None;
 	}
+	let cap = if log.commits().any(|c| !c.files.is_empty()) {
+		MAX_CARDS
+	} else {
+		MAX_MESSAGES
+	};
 	let mut nodes = Vec::new();
 	let pre = log.pre.join("\n");
 	if !pre.trim().is_empty() {
@@ -594,19 +665,19 @@ fn commit_cards(log: &Log, cwd: Option<&Path>, now: i64) -> Option<Node> {
 	}
 	nodes.extend(
 		log.commits()
-			.take(MAX_CARDS)
-			.map(|c| commit_card(c, cwd, now)),
+			.take(cap)
+			.map(|c| commit_card(c, cwd, now, inline)),
 	);
-	if total > MAX_CARDS {
-		nodes.push(build::overflow(total - MAX_CARDS));
+	if total > cap {
+		nodes.push(build::overflow(total - cap));
 	}
 	Some(build::col(nodes))
 }
 
-/// One commit as a bare card.
-fn commit_card(commit: &Commit, cwd: Option<&Path>, now: i64) -> Node {
+/// One commit as a bare card, its kv on one line when `inline`.
+fn commit_card(commit: &Commit, cwd: Option<&Path>, now: i64, inline: bool) -> Node {
 	let mut head =
-		vec![span(short(&commit.sha), "mono muted"), span(" ", ""), span(commit.subject(), "strong")];
+		vec![span(short(&commit.sha), SHA), span(" ", ""), span(commit.subject(), "strong")];
 	head.extend(chips(&commit.refs));
 	let mut meta = Vec::new();
 	if !commit.author.is_empty() {
@@ -630,7 +701,12 @@ fn commit_card(commit: &Commit, cwd: Option<&Path>, now: i64) -> Node {
 	}
 	let mut children = Vec::new();
 	if !meta.is_empty() {
-		children.push(build::kv(meta));
+		let kv = build::kv(meta);
+		children.push(if inline {
+			kv.prop("layout", "inline")
+		} else {
+			kv
+		});
 	}
 	let body = commit.body();
 	if !body.is_empty() {
@@ -867,9 +943,10 @@ impl<'a> RefEntry<'a> {
 	}
 }
 
-/// The reflog as a table: sha, selector, action chip, message.
-fn reflog(lines: &[String]) -> Option<Node> {
-	let entries: Vec<RefEntry<'_>> = lines.iter().filter_map(|l| RefEntry::parse(l)).collect();
+/// The reflog as a table: sha, selector, action chip, message; branches git
+/// painted as remote ones read as `remotes`.
+fn reflog(lines: &[String], remotes: &HashSet<String>) -> Option<Node> {
+	let mut entries: Vec<RefEntry<'_>> = lines.iter().filter_map(|l| RefEntry::parse(l)).collect();
 	if entries.is_empty() {
 		return None;
 	}
@@ -880,9 +957,10 @@ fn reflog(lines: &[String]) -> Option<Node> {
 		Col { priority: 10, grow: 1.0, ..Col::new("message", "Message") },
 	];
 	let rows = entries
-		.iter()
+		.iter_mut()
 		.take(MAX_ROWS)
 		.map(|e| {
+			retag(&mut e.refs, remotes);
 			let mut message = vec![span(e.message, "")];
 			message.extend(chips(&e.refs));
 			let action = if e.action.is_empty() {
@@ -890,7 +968,7 @@ fn reflog(lines: &[String]) -> Option<Node> {
 			} else {
 				vec![span(e.action, &format!("mark {}", e.tone()))]
 			};
-			vec![vec![span(e.sha, "mono muted")], vec![span(e.selector, "mono")], action, message]
+			vec![vec![span(e.sha, SHA)], vec![span(e.selector, "mono")], action, message]
 		})
 		.collect();
 	Some(with_overflow(build::table(cols, rows), entries.len()))
@@ -1245,6 +1323,9 @@ mod tests {
 	const LOG_MERGE: &str = include_str!("../tests/fixtures/git_history/log_merge.txt");
 	const LOG_GRAPH: &str = include_str!("../tests/fixtures/git_history/log_graph.txt");
 	const LOG_ONELINE: &str = include_str!("../tests/fixtures/git_history/log_oneline.txt");
+	const LOG_DECORATE: &str = include_str!("../tests/fixtures/git_history/log_decorate.txt");
+	const LOG_ONELINE_DECORATE: &str =
+		include_str!("../tests/fixtures/git_history/log_oneline_decorate.txt");
 	const LOG_PATCH: &str = include_str!("../tests/fixtures/git_history/log_patch.txt");
 	const LOG_STAT: &str = include_str!("../tests/fixtures/git_history/log_stat.txt");
 	const SHOW_STAT: &str = include_str!("../tests/fixtures/git_history/show_stat.txt");
@@ -1291,12 +1372,29 @@ mod tests {
 			.collect()
 	}
 
+	/// A card's styled head spans as (text, style).
+	fn head(card: &Value) -> Vec<(&str, &str)> {
+		card["p"]["head"]
+			.as_array()
+			.expect("head")
+			.iter()
+			.filter_map(|s| Some((s["t"].as_str()?, s["s"].as_str()?)))
+			.collect()
+	}
+
+	/// The message body a card shows, if any.
+	fn body(card: &Value) -> Option<&str> {
+		testing::find(card, "md").first()?["p"]["text"].as_str()
+	}
+
 	#[test]
 	fn recognizes_history_commands_and_ids() {
 		for (line, id) in [
 			("git log", "git.log"),
 			("git -C /tmp --no-pager log --oneline --graph --decorate", "git.log"),
 			("git log --pretty=fuller -n 3", "git.log"),
+			("git log -p -n 2", "git.log"),
+			("git --no-pager log", "git.log"),
 			("git show HEAD --stat", "git.show"),
 			("git show HEAD:Cargo.toml", "git.show"),
 			("git reflog", "git.reflog"),
@@ -1330,29 +1428,103 @@ mod tests {
 			"git blame -s Cargo.toml",
 			"git shortlog --format=%h",
 			"git status",
+			"git -p log",
+			"git --paginate log --oneline",
+			"git -C /tmp -p show HEAD",
 		] {
 			assert!(lens(line).is_none(), "{line}");
 		}
+		// Asked for, the pager owns the terminal for every git lens.
+		for line in ["git -p diff", "git --paginate status", "git -p grep fn"] {
+			assert!(testing::recognize(line).is_none(), "{line}");
+		}
+		assert_eq!(testing::recognize("git diff").as_deref(), Some("git.diff"));
 		assert!(lens("git log --format=oneline").is_some(), "a named format is still readable");
 	}
 
 	#[test]
-	fn log_medium_is_a_table_with_refs_authors_and_dates() {
+	fn log_medium_is_a_card_per_commit_with_its_whole_message() {
 		let node = view("git log -n 20", LOG_MEDIUM);
-		let rows = rows(&node);
-		assert_eq!(rows.len(), 20);
-		assert!(rows[0]["cells"].get("graph").is_none());
-		let subject = cell(&rows[0], "subject");
-		assert!(
-			subject.starts_with("feat(daemon): implemented client-side error reporting"),
-			"{subject}"
+		let cards = testing::find(&node, "card");
+		assert_eq!(cards.len(), 20);
+		assert!(testing::find(&node, "table").is_empty());
+		let head = head(cards[0]);
+		assert_eq!(head[0], ("2d8aedcd", SHA));
+		assert_eq!(
+			head[1],
+			("feat(daemon): implemented client-side error reporting and network retries", "strong")
 		);
-		assert!(subject.contains("HEAD → main") && subject.contains("origin/main"), "{subject}");
-		assert_eq!(cell(&rows[0], "sha"), "2d8aedcd");
-		assert_eq!(cell(&rows[0], "author"), "can1357");
-		let date = cell(&rows[0], "date");
-		assert!(!date.is_empty() && !date.contains("2026"), "{date}");
-		assert!(testing::find(&node, "card").is_empty());
+		assert_eq!(&head[2..], [
+			("HEAD → main", "mark info strong"),
+			("origin/main", "mark error"),
+			("origin/HEAD", "mark error")
+		]);
+		let meta = testing::find(cards[0], "kv")[0];
+		assert_eq!(meta["p"]["layout"], "inline", "a log's author and date share a line");
+		let meta = meta.to_string();
+		assert!(meta.contains("can1357 <me@can.ac>") && meta.contains("Sep 30"), "{meta}");
+		let body = body(cards[0]).expect("a body");
+		assert!(body.starts_with("- Introduced a `client-errors` channel"), "{body}");
+		assert_eq!(body.lines().count(), 4, "{body}");
+	}
+
+	#[test]
+	fn log_decorations_take_git_colors_and_bodies_keep_their_paragraphs() {
+		let node = view("git log --decorate", LOG_DECORATE);
+		let cards = testing::find(&node, "card");
+		assert_eq!(cards.len(), 4);
+		let chips = |card| -> Vec<(&str, &str)> {
+			head(card)
+				.into_iter()
+				.filter(|(_, s)| s.starts_with("mark"))
+				.collect()
+		};
+		assert_eq!(chips(cards[0]), [
+			("HEAD → main", "mark info strong"),
+			("v0.5.1", "mark warning")
+		]);
+		assert_eq!(chips(cards[1]), [("origin/main", "mark error"), ("origin/HEAD", "mark error")]);
+		// `fork/feature/pager` reads like the local `feature/pager`: git's red
+		// tells it is a remote one.
+		assert_eq!(chips(cards[2]), [
+			("v0.5.0", "mark warning"),
+			("fork/feature/pager", "mark error"),
+			("feature/pager", "mark success")
+		]);
+		assert!(chips(cards[3]).is_empty());
+		assert_eq!(head(cards[3])[0], ("d899967b", SHA));
+		assert_eq!(
+			body(cards[1]),
+			Some(
+				"Refs read as git paints them: HEAD cyan, branches green,\nremotes red and tags \
+				 yellow."
+			)
+		);
+		assert_eq!(
+			body(cards[2]),
+			Some(
+				"PageUp and PageDown now page the scrollback at a prompt.\nA running program still \
+				 gets them.\n\n- kept Shift+PageUp\n- documented the opt-out"
+			)
+		);
+		assert_eq!(body(cards[0]), None, "a subject alone has no body");
+	}
+
+	#[test]
+	fn oneline_decorations_take_git_colors() {
+		let node = view("git log --oneline --decorate", LOG_ONELINE_DECORATE);
+		let rows = rows(&node);
+		assert_eq!(rows.len(), 4);
+		assert_eq!(cell(&rows[0], "sha"), "b62f51a");
+		assert_eq!(styles(&rows[0], "sha"), [SHA]);
+		assert_eq!(cell(&rows[0], "subject"), "docs: explain paging HEAD → main v0.5.1");
+		assert_eq!(styles(&rows[0], "subject"), ["mark info strong", "mark warning"]);
+		assert_eq!(
+			cell(&rows[2], "subject"),
+			"feat(term): read scrollback pages v0.5.0 fork/feature/pager feature/pager"
+		);
+		assert_eq!(styles(&rows[2], "subject"), ["mark warning", "mark error", "mark success"]);
+		assert!(styles(&rows[3], "subject").is_empty());
 	}
 
 	#[test]
@@ -1374,9 +1546,16 @@ mod tests {
 		assert!(commits[2].merge.is_empty());
 		assert!(commits.iter().all(|c| c.files.is_empty()));
 		let node = view("git log -n 3 910b12e1", LOG_MERGE);
-		let rows = rows(&node);
-		assert_eq!(styles(&rows[0], "subject"), ["muted"]);
-		assert!(styles(&rows[2], "subject").is_empty());
+		let cards = testing::find(&node, "card");
+		assert_eq!(cards.len(), 3);
+		let meta = testing::find(cards[0], "kv")[0].to_string();
+		assert!(meta.contains("Merge") && meta.contains("64d6c0af"), "{meta}");
+		assert!(body(cards[0]).is_some_and(|b| b.starts_with("git-subtree-dir: crates/canvas")));
+		assert!(
+			!testing::find(cards[2], "kv")[0]
+				.to_string()
+				.contains("Merge")
+		);
 	}
 
 	#[test]

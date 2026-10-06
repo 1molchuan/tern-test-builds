@@ -34,7 +34,7 @@ use crate::{
 	kinds::chips,
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, LocalKey, Mounted, Pass, State, local_key},
+	view::{self, Cx, FitWhen, LocalKey, Mounted, Pass, State, local_key},
 };
 
 /// Lines a collapsed card shows for `preview:"auto"`.
@@ -341,8 +341,9 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool) {
 			.get(&key)
 			.and_then(|m| m.get::<Fold>())
 			.is_some_and(|s| s.collapsible);
-		// Links and controls inside the head keep their own clicks.
-		if collapsible && !ev.mods.meta {
+		// Links and controls inside the head keep their own clicks, and a drag
+		// that selected the head's text leaves it as it is.
+		if collapsible && !ev.mods.meta && !view::click_selected(ui) {
 			st.toggle(ui, &key);
 		}
 	});

@@ -1382,6 +1382,84 @@ fn a_clamped_code_tool_stays_clamped_across_resizes() {
 }
 
 #[test]
+fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
+	// An agent's heredoc command: open, the head shows it whole to read and
+	// copy.
+	let cmd = format!("cd crates/x && cat <<EOF\n{}EOF", "a long heredoc line\n".repeat(30));
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "t", "k": "tool", "p": {"name": "bash", "title": "Bash", "target": cmd,
+			"targetKind": "command", "status": "done", "collapsible": true, "collapsed": true,
+			"preview": {"tail": 3}, "key": "call-1", "tools": [{"id": "copy", "label": "Copy"}]}, "c": [
+			{"id": "t.out", "k": "text", "p": {"text": "ok"}},
+		]},
+	]}]]));
+	pane.sync(None);
+	let tool = pane.el("t").expect("tool drawn");
+	let head = pane.child(tool, "sf-tool-head");
+	pane.click(head);
+	pane.sync(None);
+	assert!(!pane.app.ui.has_class(tool, "collapsed"), "a click opens the tool");
+	pane.view.take();
+	let target = pane.child(pane.child(head, "sf-tool-line"), "sf-tool-target");
+	let r = pane.app.ui.rect(target);
+	assert!(r.h > 17.0 * 20.0, "the open head shows the whole command: {r:?}");
+	let pointer = Pointer::default();
+	let mods = Modifiers::default();
+	let press = |pane: &mut Pane, (x, y): (f32, f32)| {
+		Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerDown {
+			x,
+			y,
+			button: PointerButton::Primary,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+	};
+	let release = |pane: &mut Pane, (x, y): (f32, f32)| {
+		Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerUp {
+			x,
+			y,
+			button: PointerButton::Primary,
+			pointer,
+			mods,
+		});
+	};
+	// Drag down the command, selecting lines of it.
+	let (from, to) = ((r.x + 2.0, r.y + 30.0), (r.x + 60.0, r.y + 120.0));
+	press(&mut pane, from);
+	Ui::handle_input(&mut pane.app, App::ui, InputEvent::PointerMove {
+		x: to.0,
+		y: to.1,
+		pointer,
+		mods,
+	});
+	release(&mut pane, to);
+	let selected = stencil_ui::input::selection_text(&pane.app.ui);
+	assert!(selected.contains("a long heredoc line\n"), "{selected:?}");
+	assert!(!pane.app.ui.has_class(tool, "collapsed"), "selecting leaves the tool open");
+	assert!(pane.view.take().is_empty(), "no toggle for the program");
+	pane.sync(None);
+	assert!(!pane.app.ui.has_class(tool, "collapsed"));
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), selected, "the selection holds");
+	// A plain click on the command still folds it.
+	press(&mut pane, from);
+	release(&mut pane, from);
+	assert!(stencil_ui::input::selection_text(&pane.app.ui).is_empty());
+	assert!(pane.app.ui.has_class(tool, "collapsed"), "a plain click folds");
+	assert_eq!(pane.view.take(), [Output::Event(
+		json!({"ev": "toggle", "id": "t", "key": "call-1", "collapsed": true, "sf": "s1"})
+	)]);
+	pane.sync(None);
+	// Copy command copies the raw command line and leaves the fold alone.
+	let copy = pane.child(head, "sf-tool-copy");
+	assert!(!pane.app.ui.has_class(copy, "sf-hidden"), "a command offers Copy command");
+	pane.click(copy);
+	assert_eq!(pane.view.take(), [Output::Copy { text: cmd, node: Some("t".into()) }]);
+	assert!(pane.app.ui.has_class(tool, "collapsed"));
+}
+
+#[test]
 fn typing_in_the_dock_leaves_the_transcript_alone() {
 	// One keystroke in the composer: the work must not grow with `main`.
 	let keystroke = |blocks: usize| {

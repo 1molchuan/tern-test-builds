@@ -616,6 +616,10 @@ fn cell_start(row: &[Glyph], c: usize, quoted: bool) -> Option<(usize, usize)> {
 	})
 }
 
+/// Cells of a column listing, row by row: each row's cell ranges by column,
+/// `None` where a row has no name in that column.
+type Table = Vec<Vec<Option<Range<usize>>>>;
+
 /// Entries of a column listing in listing order (`across` = row-major), or
 /// `None` when column starts aren't consistent over the rows or a cell
 /// looks like two names run together.
@@ -629,6 +633,11 @@ fn grid<'l>(lines: &[&'l OutputLine], across: bool) -> Option<Vec<(&'l OutputLin
 					.any(|q| l.text[x.byte..].starts_with(q))
 		})
 	});
+	// BSD never quotes; a quoted listing is GNU's, with columns of their own
+	// widths.
+	if !quoted && let Some(table) = uniform(&rows, lines) {
+		return Some(in_order(lines, &table, across));
+	}
 	let ended = |row: &[Glyph], c: usize| row.last().is_none_or(|x| x.col < c);
 	let mut candidates: Vec<usize> = rows.iter().flat_map(|r| r.iter().map(|x| x.col)).collect();
 	candidates.sort_unstable();
@@ -681,18 +690,87 @@ fn grid<'l>(lines: &[&'l OutputLine], across: bool) -> Option<Vec<(&'l OutputLin
 		}
 		table.push(cells);
 	}
-	let mut out = Vec::new();
-	let mut push = |r: usize, k: usize| {
-		if let Some(range) = table[r][k].clone() {
-			out.push((lines[r], range));
+	Some(in_order(lines, &table, across))
+}
+
+/// The cells of a BSD `ls` column listing, whose columns all share one width
+/// `w`: without colors names are padded with tabs (`w` is the longest name
+/// plus one, rounded up to a tab stop), with colors (`-G`, `CLICOLOR`) with
+/// spaces to exactly the longest name plus one. Either way the longest names
+/// may be followed by a single blank, which [`grid`]'s two-blank rule takes
+/// for a space in a name (`projects Research` read as one name). `None`
+/// unless some width puts every name of every row at a multiple of it, each
+/// narrower than it, and fits the longest name as one of those two paddings.
+fn uniform(rows: &[Vec<Glyph>], lines: &[&OutputLine]) -> Option<Table> {
+	rows
+		.first()?
+		.iter()
+		.filter(|g| g.start && g.col > 0)
+		.find_map(|g| uniform_cells(rows, lines, g.col))
+}
+
+/// [`uniform`]'s cells for column width `w`.
+fn uniform_cells(rows: &[Vec<Glyph>], lines: &[&OutputLine], w: usize) -> Option<Table> {
+	let mut widest = 0;
+	let mut table: Table = Vec::with_capacity(rows.len());
+	for (row, line) in rows.iter().zip(lines) {
+		let mut cells = Vec::new();
+		let mut i = 0;
+		while let Some(g) = row.get(i) {
+			if g.blank {
+				i += 1;
+				continue;
+			}
+			// A name starts each column, with no column skipped.
+			if !g.start || g.col != cells.len() * w {
+				return None;
+			}
+			let next = row[i..]
+				.iter()
+				.position(|x| x.col >= g.col + w)
+				.map_or(row.len(), |n| i + n);
+			let end = row.get(next).map_or(line.text.len(), |x| x.byte);
+			let cell = line.text[g.byte..end].trim_end();
+			let width = xutf::width_str(cell);
+			// Two blanks before a word: two names in one column.
+			let run_together = row[i..next]
+				.windows(3)
+				.any(|x| x[2].start && x[0].blank && x[1].blank);
+			if width >= w || run_together {
+				return None;
+			}
+			widest = widest.max(width);
+			cells.push(Some(g.byte..g.byte + cell.len()));
+			i = next;
 		}
+		table.push(cells);
+	}
+	(widest + 1 == w || (w % 8 == 0 && widest + 8 >= w)).then_some(table)
+}
+
+/// The cells of `table` in listing order (`across` = row-major).
+fn in_order<'l>(
+	lines: &[&'l OutputLine],
+	table: &Table,
+	across: bool,
+) -> Vec<(&'l OutputLine, Range<usize>)> {
+	let cols = table.iter().map(Vec::len).max().unwrap_or(0);
+	let cell = |r: usize, k: usize| {
+		table[r]
+			.get(k)
+			.cloned()
+			.flatten()
+			.map(|range| (lines[r], range))
 	};
 	if across {
-		(0..table.len()).for_each(|r| (0..starts.len()).for_each(|k| push(r, k)));
+		(0..table.len())
+			.flat_map(|r| (0..cols).filter_map(move |k| cell(r, k)))
+			.collect()
 	} else {
-		(0..starts.len()).for_each(|k| (0..table.len()).for_each(|r| push(r, k)));
+		(0..cols)
+			.flat_map(|k| (0..table.len()).filter_map(move |r| cell(r, k)))
+			.collect()
 	}
-	Some(out)
 }
 
 /// Whether `text` is `program`'s own diagnostic (`ls: x: No such file or
@@ -1972,6 +2050,56 @@ mod tests {
 			"readme-link",
 			"run.sh",
 			"src"
+		]);
+	}
+
+	#[test]
+	fn bsd_columns_one_blank_apart_split() {
+		let names = |line: &str, fixture: &str| texts(&run(line, fixture).expect("view"));
+		// Colors pad to the longest name plus one space: a lone row of two
+		// equally long names is one blank apart.
+		assert_eq!(names("ls", include_str!("../tests/fixtures/files/ls_short_G_row.txt")), [
+			"projects", "Research"
+		]);
+		let mut rows = names("ls -G", include_str!("../tests/fixtures/files/ls_short_G.txt"));
+		rows.sort();
+		assert_eq!(rows, [
+			"Applications",
+			"Desktop",
+			"Documents",
+			"Downloads",
+			"Research",
+			"abcdefghijklmno",
+			"my file.txt",
+			"notes.txt",
+			"projects"
+		]);
+		// Without colors a name one short of a tab stop is one tab cell from the
+		// next.
+		assert_eq!(names("ls", include_str!("../tests/fixtures/files/ls_short_tab_row.txt")), [
+			"abcdefghijklmno",
+			"xx",
+			"my notes.txt"
+		]);
+		// A lone name with a space stays whole.
+		assert_eq!(names("ls", "my notes.txt\n"), ["my notes.txt"]);
+		assert_eq!(names("ls", "ab cd  xyz\n"), ["ab cd", "xyz"]);
+	}
+
+	#[test]
+	fn bsd_split_directories_read_as_directories() {
+		let dir = std::env::temp_dir().join(format!("stencil-lens-ls-{}", std::process::id()));
+		for d in ["projects", "Research"] {
+			std::fs::create_dir_all(dir.join(d)).expect("mkdir");
+		}
+		let line = "ls";
+		let run = Invocation { line, typed: line, cwd: Some(&dir) };
+		let lens = open(&Command::parse(&run).expect("simple command")).expect("recognized");
+		let node = view(lens, include_str!("../tests/fixtures/files/ls_short_G_row.txt"), 0);
+		std::fs::remove_dir_all(&dir).expect("cleanup");
+		assert_eq!(chip_icons(&node.expect("view")), [
+			("projects".into(), "folder".into()),
+			("Research".into(), "folder".into())
 		]);
 	}
 

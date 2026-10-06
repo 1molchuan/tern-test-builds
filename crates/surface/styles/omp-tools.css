@@ -284,6 +284,41 @@
 .sf-tool-acts:focus-within {
 	opacity: 1;
 }
+.sf-tool-copy {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+	color: var(--t3);
+	opacity: 0;
+	transition:
+		opacity 0.15s var(--ease),
+		background 0.12s var(--ease),
+		color 0.12s var(--ease);
+}
+.sf-tool-head:hover > .sf-tool-copy,
+.sf-tool-copy:focus-visible {
+	opacity: 1;
+}
+.sf-tool-copy:hover {
+	color: var(--t1);
+	background: var(--l1);
+}
+.sf-tool-copy:active {
+	transform: scale(0.97);
+}
+.sf-tool-copy:focus-visible {
+	outline: none;
+	box-shadow:
+		0 0 0 1px var(--accent),
+		0 0 0 3px rgb(from var(--accent) r g b/18%);
+}
+.sf-tool-copy .ico {
+	width: 13px;
+	height: 13px;
+}
 .sf-tool-act {
 	display: inline-flex;
 	align-items: center;

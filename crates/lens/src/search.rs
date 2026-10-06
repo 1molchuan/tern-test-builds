@@ -131,7 +131,7 @@ fn tool<'a>(cmd: &'a Command<'a>) -> Option<(Tool, &'a [String])> {
 		"grep" | "egrep" | "fgrep" => Tool::Grep,
 		"ag" => Tool::Ag,
 		"ack" => Tool::Ack,
-		"git" if cmd.sub(GIT_VALUED) == Some("grep") => {
+		"git" if cmd.sub(GIT_VALUED) == Some("grep") && !crate::git_tree::paged(cmd) => {
 			return Some((Tool::GitGrep, cmd.rest(GIT_VALUED)));
 		},
 		_ => return None,

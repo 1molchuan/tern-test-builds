@@ -135,6 +135,8 @@ function __ksi_hints --description "Pager hints for a command line"
 	switch $prog
 		case git
 			while string match -q -- '-*' $w[1]
+				# `git -p log` asks for the pager: leave it be.
+				contains -- $w[1] -p --paginate; and return
 				contains -- $w[1] -C -c; and set -e w[1]
 				set -e w[1]
 			end

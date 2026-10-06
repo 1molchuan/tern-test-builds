@@ -1148,6 +1148,31 @@ mod tests {
 	}
 
 	#[test]
+	fn git_keeps_its_pager_when_asked_for_one() {
+		// `git -p log` / `git --paginate diff` ask for the pager, so no
+		// `GIT_PAGER=cat` hint overrides it; `git log -p` (patches) still
+		// gets one.
+		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
+			if !Path::new(shell).exists() {
+				continue;
+			}
+			let name = &shell[5..];
+			let integration = scratch(&format!("{name}-paginate"));
+			install(&integration).expect("install");
+			let home = scratch(&format!("{name}-paginate-home"));
+			fs::create_dir_all(&home).expect("create home");
+			let script = "TERN_LENSES=1\ngit() { echo \"PAGER=[${GIT_PAGER-unset}]\"; }\n";
+			fs::write(home.join(rc), script).expect("write rc");
+			let input = "git log\ngit -p log\ngit --paginate diff\ngit log -p\nexit\n";
+			let output = run_shell(shell, &[], &home, &home, &integration, input, "enabled");
+			assert_eq!(output.matches("PAGER=[cat]").count(), 2, "{shell}: {output:?}");
+			assert_eq!(output.matches("PAGER=[unset]").count(), 2, "{shell}: {output:?}");
+			let _ = fs::remove_dir_all(&home);
+			let _ = fs::remove_dir_all(&integration);
+		}
+	}
+
+	#[test]
 	fn bash_reports_no_expansion_with_its_aliases_off() {
 		// With `expand_aliases` off, `gst` runs no alias even though one is
 		// defined, and the terminal must not be told it does.

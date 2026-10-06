@@ -62,6 +62,34 @@
 	overflow-wrap: anywhere;
 }
 
+/* chips in a color token (git's decorations: HEAD cyan, branches green,
+   remotes red, tags yellow; reflog actions): the token's color on a tint of
+   it, as git paints them, where a plain `mark` keeps the text's color */
+.sf-block .sf-t-mark.sf-t-accent {
+	--sf-chip: var(--sf-c-accent);
+}
+.sf-block .sf-t-mark.sf-t-success {
+	--sf-chip: var(--sf-c-success);
+}
+.sf-block .sf-t-mark.sf-t-warning {
+	--sf-chip: var(--sf-c-warning);
+}
+.sf-block .sf-t-mark.sf-t-error {
+	--sf-chip: var(--sf-c-error);
+}
+.sf-block .sf-t-mark.sf-t-info {
+	--sf-chip: var(--sf-c-info);
+}
+.sf-block .sf-t-mark.sf-t-muted {
+	--sf-chip: var(--sf-c-muted);
+}
+.sf-block
+	.sf-t-mark:is(.sf-t-accent, .sf-t-success, .sf-t-warning, .sf-t-error, .sf-t-info, .sf-t-muted) {
+	color: var(--sf-chip);
+	background: rgb(from var(--sf-chip) r g b/14%);
+	box-shadow: 0 0 0 1px rgb(from var(--sf-chip) r g b/24%);
+}
+
 /* toolbar: fades in over the output's top-right corner */
 .sf-block-bar {
 	position: absolute;

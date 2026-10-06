@@ -13,8 +13,11 @@
 //! [span.sf-tool-ic, span.sf-tool-title, span.sf-tool-target.<kind>,
 //! span.sf-tool-meta…, span.sf-badge…, span.sf-tool-sp, span.sf-tool-note,
 //! span.sf-chip.st-error (exit), span.sf-tool-time, span.sf-tool-st,
-//! span.sf-chev, span.sf-tool-acts > button…], div.sf-tool-body,
-//! button.sf-tool-more]`.
+//! span.sf-chev, button.sf-tool-copy, span.sf-tool-acts > button…],
+//! div.sf-tool-body, button.sf-tool-more]`.
+//!
+//! A `command` target gets a Copy command button (shown on hover, like the
+//! actions) that copies the raw command line.
 //!
 //! Collapse is the same local, sibling-key-remembered state as cards:
 //! collapsed with `preview:{lines}` the body is clamped to its first lines
@@ -33,7 +36,7 @@ use crate::{
 	kinds::{chips, layout},
 	props::Props,
 	text::{self, Span},
-	view::{self, Cx, FitWhen, LocalKey, Mounted, Pass, State, local_key},
+	view::{self, Cx, FitWhen, LocalKey, Mounted, Output, Pass, State, local_key},
 };
 
 /// How a collapsed body is clamped.
@@ -63,6 +66,10 @@ struct Tool {
 	glyph:       Option<NodeId>,
 	/// Hover actions.
 	acts:        Option<NodeId>,
+	/// The Copy command button.
+	copy:        Option<NodeId>,
+	/// The raw command line a `command` target shows.
+	cmd:         Option<String>,
 	/// The body (children slot).
 	body:        Option<NodeId>,
 	/// The clamp affordance.
@@ -150,6 +157,11 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let chev = el(ui, head, Tag::Span, "sf-chev");
 	ui.set_attr(chev, "aria-hidden", "true");
 	chips::set_icon(ui, chev, Some(Icon::Chev));
+	let copy = el(ui, head, Tag::Button, "sf-tool-copy");
+	ui.add_class(copy, "sf-hidden");
+	ui.set_attr(copy, "title", "Copy command");
+	ui.set_attr(copy, "aria-label", "Copy command");
+	chips::append_icon(ui, copy, Icon::Copy);
 	let acts = el(ui, head, Tag::Span, "sf-tool-acts");
 	let body = el(ui, m.el, Tag::Div, "sf-tool-body");
 	let more = ui.create(Tag::Button);
@@ -162,10 +174,25 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 		time: Some(time),
 		glyph: Some(glyph),
 		acts: Some(acts),
+		copy: Some(copy),
 		body: Some(body),
 		more: Some(more),
 		..Tool::default()
 	}));
+	let key = id.to_owned();
+	cx.on(copy, EventKind::Click, move |st: &mut State, _ui, ev| {
+		ev.stop();
+		let Some(text) = st
+			.nodes
+			.get(&key)
+			.and_then(|m| m.get::<Tool>())
+			.and_then(|s| s.cmd.clone())
+		else {
+			return;
+		};
+		st.out.push(Output::Copy { text, node: Some(key.clone()) });
+		st.dirty = true;
+	});
 	let key = id.to_owned();
 	cx.on(more, EventKind::Click, move |st: &mut State, ui, ev| {
 		ev.stop();
@@ -178,13 +205,16 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 			.get(&key)
 			.and_then(|m| m.get::<Tool>())
 			.is_some_and(|s| s.collapsible);
-		if collapsible && !ev.mods.meta {
+		// A drag that selected the command (to copy it) leaves the tool as it
+		// is.
+		if collapsible && !ev.mods.meta && !view::click_selected(ui) {
 			st.toggle(ui, &key);
 		}
 	});
 	let key = id.to_owned();
 	cx.on(head, EventKind::KeyDown, move |st: &mut State, ui, ev| {
-		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+		// Enter on a focused head button presses the button, not the head.
+		if ev.target == head && matches!(ev.key, Some(Key::Enter | Key::Space)) {
 			ev.prevent();
 			st.toggle(ui, &key);
 		}
@@ -265,6 +295,14 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	else {
 		return;
 	};
+	// Copy command: the raw command line, whole however the head shows it.
+	s.cmd = match (p.get("target"), tk) {
+		(Some(Value::String(raw)), "command") if !raw.is_empty() => Some(raw.clone()),
+		_ => None,
+	};
+	if let Some(copy) = s.copy {
+		ui.toggle_class(copy, "sf-hidden", s.cmd.is_none());
+	}
 	// Icon from the name (mcp and unknown tools: the plug).
 	let icon = icons::for_role(&format!("omp.tool.{name}"));
 	if icon != s.shown.0 {

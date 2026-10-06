@@ -30,7 +30,7 @@ use crate::{
 	clock::{self, Format},
 	kinds::chips,
 	props::Props,
-	view::{Cx, State},
+	view::{self, Cx, State},
 };
 
 /// A run's head, keyed in [`State::folds`] by the run's first block id.
@@ -157,7 +157,9 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 	let id = key.to_owned();
 	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
 		ev.stop();
-		flip(ui, st, &id);
+		if !view::click_selected(ui) {
+			flip(ui, st, &id);
+		}
 	});
 	let id = key.to_owned();
 	cx.on(el, EventKind::KeyDown, move |st: &mut State, ui, ev| {

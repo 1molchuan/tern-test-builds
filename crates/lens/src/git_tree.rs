@@ -19,13 +19,31 @@ use crate::{
 /// `status`.
 const VALUED: &[&str] = &["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
 
+/// Whether git was asked for a pager (`git -p log`, `git --paginate diff`):
+/// the pager then owns the terminal, and the shell integration leaves
+/// `GIT_PAGER` alone for it.
+pub(crate) fn paged(cmd: &Command<'_>) -> bool {
+	let mut args = cmd.args.iter().map(String::as_str);
+	while let Some(arg) = args.next() {
+		match arg {
+			"-p" | "--paginate" => return true,
+			arg if VALUED.contains(&arg) => {
+				args.next();
+			},
+			arg if arg.starts_with('-') => {},
+			_ => return false,
+		}
+	}
+	false
+}
+
 /// A view builder handed to [`collect`].
 type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
 
 /// A lens for a `git` command of this family, or `None` for other commands and
 /// formats it doesn't read.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
-	if cmd.program != "git" {
+	if cmd.program != "git" || paged(cmd) {
 		return None;
 	}
 	let sub = cmd.sub(VALUED)?;
