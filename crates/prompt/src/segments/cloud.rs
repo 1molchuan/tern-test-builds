@@ -32,6 +32,7 @@ pub(super) fn all() -> Vec<&'static dyn Segment> {
 		&Azure,
 		&Gcloud,
 		&GoogleAppCred,
+		&DockerContext,
 	]
 }
 
@@ -606,6 +607,103 @@ impl Segment for Azure {
 
 	fn sample(&self) -> Out {
 		one("", "blue", "white", "AZURE_ICON", "Pay-As-You-Go")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// docker_context
+// ---------------------------------------------------------------------------
+
+/// The Docker context (Starship's `docker_context`; p10k has no such segment).
+pub struct DockerContext;
+
+/// Starship's whale (nerd font `nf-linux-docker`, its presets' symbol), as a
+/// literal icon.
+const DOCKER_ICON: &str = "\u{1}\u{f308}";
+
+/// A teal background (xterm 30, `#008787`), like Starship presets' docker
+/// block.
+const DOCKER_BG: &str = "30";
+
+/// The files Starship's `detect_files` look for in the directory (its
+/// `only_with_files` is on by default and in every preset).
+const DOCKER_FILES: [&str; 5] =
+	["compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml", "Dockerfile"];
+
+/// `currentContext` of a Docker CLI `config.json` (never its `auths`).
+fn docker_current_context(config: &str) -> Option<String> {
+	let doc: Json = serde_json::from_str(config).ok()?;
+	doc.get("currentContext")?.as_str().map(str::to_owned)
+}
+
+impl Segment for DockerContext {
+	fn name(&self) -> &'static str {
+		"docker_context"
+	}
+
+	fn title(&self) -> &'static str {
+		"Docker context"
+	}
+
+	fn about(&self) -> &'static str {
+		"The Docker context or host in directories with a Dockerfile or compose file; hidden for the \
+		 default context."
+	}
+
+	fn family(&self) -> Family {
+		Family::Cloud
+	}
+
+	fn watch(&self) -> Watch {
+		Watch {
+			cwd: true,
+			env: &["DOCKER_MACHINE_NAME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG"],
+			files: &[
+				"~/.docker/config.json",
+				"compose.yml",
+				"compose.yaml",
+				"docker-compose.yml",
+				"docker-compose.yaml",
+				"Dockerfile",
+			],
+			..Watch::NONE
+		}
+	}
+
+	fn compute(&self, cx: &Cx<'_>) -> Out {
+		// Starship scans only the directory itself.
+		if !DOCKER_FILES.iter().any(|name| {
+			let path = cx.cwd().join(name);
+			cx.depend(&path);
+			path.is_file()
+		}) {
+			return Out::Hidden;
+		}
+		let from_env = ["DOCKER_MACHINE_NAME", "DOCKER_HOST", "DOCKER_CONTEXT"]
+			.iter()
+			.find_map(|v| var(cx, v));
+		let Some(context) = from_env.map(str::to_owned).or_else(|| {
+			let dir = var(cx, "DOCKER_CONFIG")
+				.map(|d| absolute(cx, d))
+				.or_else(|| in_home(cx, ".docker"))?;
+			cx.read(&dir.join("config.json"))
+				.and_then(|text| docker_current_context(&text))
+		}) else {
+			return Out::Hidden;
+		};
+		// Starship hides the defaults: the local daemon is not worth a block.
+		if context.is_empty()
+			|| context == "default"
+			|| context == "desktop-linux"
+			|| context.starts_with("unix://")
+		{
+			return Out::Hidden;
+		}
+		one("", DOCKER_BG, "white", DOCKER_ICON, context)
+	}
+
+	fn sample(&self) -> Out {
+		one("", DOCKER_BG, "white", DOCKER_ICON, "orbstack")
 	}
 }
 
@@ -1275,6 +1373,64 @@ region = ap-south-1
 			)
 		);
 		assert!(!content.contains("SECRET") && !content.contains("abc"));
+	}
+
+	#[test]
+	fn docker_context_shows_the_configured_context_in_docker_projects() {
+		let home = Home::new();
+		home.write(
+			".docker/config.json",
+			r#"{"auths":{"ghcr.io":{"auth":"c2VjcmV0"}},"currentContext":"orbstack"}"#,
+		);
+		assert_eq!(text(home.compute(&DockerContext, &[])), None, "no Dockerfile or compose file");
+		home.write("work/compose.yaml", "services: {}\n");
+		assert_eq!(
+			shown(home.compute(&DockerContext, &[])),
+			Some((
+				String::new(),
+				DOCKER_BG.to_owned(),
+				"white".to_owned(),
+				DOCKER_ICON.to_owned(),
+				"orbstack".to_owned()
+			))
+		);
+		home.write(".docker/config.json", r#"{"currentContext":"colima"}"#);
+		assert_eq!(
+			text(home.compute(&DockerContext, &[])),
+			some("", "colima"),
+			"follows `docker context use`"
+		);
+		home.write("custom/config.json", r#"{"currentContext":"remote"}"#);
+		let dir = home.path().join("custom");
+		let env = [("DOCKER_CONFIG", dir.to_str().unwrap())];
+		assert_eq!(text(home.compute(&DockerContext, &env)), some("", "remote"));
+	}
+
+	#[test]
+	fn docker_context_prefers_the_environment_like_docker() {
+		let home = Home::new();
+		home.write("work/Dockerfile", "FROM scratch\n");
+		home.write(".docker/config.json", r#"{"currentContext":"orbstack"}"#);
+		assert_eq!(text(home.compute(&DockerContext, &[("DOCKER_CONTEXT", "ci")])), some("", "ci"));
+		let env = [("DOCKER_CONTEXT", "ci"), ("DOCKER_HOST", "tcp://build:2376")];
+		assert_eq!(text(home.compute(&DockerContext, &env)), some("", "tcp://build:2376"));
+		let env = [("DOCKER_HOST", "tcp://build:2376"), ("DOCKER_MACHINE_NAME", "dev")];
+		assert_eq!(text(home.compute(&DockerContext, &env)), some("", "dev"));
+	}
+
+	#[test]
+	fn docker_context_hides_the_default_contexts() {
+		let home = Home::new();
+		home.write("work/docker-compose.yml", "services: {}\n");
+		assert_eq!(text(home.compute(&DockerContext, &[])), None, "no config");
+		home.write(".docker/config.json", r#"{"auths":{}}"#);
+		assert_eq!(text(home.compute(&DockerContext, &[])), None, "no current context");
+		for context in ["default", "desktop-linux"] {
+			home.write(".docker/config.json", &format!(r#"{{"currentContext":"{context}"}}"#));
+			assert_eq!(text(home.compute(&DockerContext, &[])), None, "{context}");
+		}
+		let env = [("DOCKER_HOST", "unix:///var/run/docker.sock")];
+		assert_eq!(text(home.compute(&DockerContext, &env)), None, "local socket");
 	}
 
 	#[test]

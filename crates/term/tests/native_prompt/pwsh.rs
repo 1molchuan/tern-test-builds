@@ -12,11 +12,11 @@ use std::{
 
 use serde_json::Value;
 use stencil_term::{
-	PromptStyle, Terminal,
+	Config, PromptConfig, PromptStyle, ShellIntegration, SpawnOptions, Terminal,
 	prompt_bar::{BarLook, BarState, StyledRun},
 };
 
-use crate::support::{Home, PATIENCE, bars, dump, live_bar, run, screen_text, spawn, which};
+use crate::support::{Home, PATIENCE, bars, columns, dump, live_bar, run, screen_text, which};
 
 /// Where pwsh reads the profile from below a [`Home`].
 const PROFILE_PATH: &str = ".config/powershell/Microsoft.PowerShell_profile.ps1";
@@ -50,10 +50,39 @@ impl Session {
 	/// prompt in `style`, asked to report [`REPORTED`]; `None` (the test
 	/// skips) when it isn't installed.
 	fn start(home: &Home, cwd: &Path, style: PromptStyle) -> Option<Self> {
-		let pwsh = which("pwsh")?;
-		let mut env = home.env();
-		env.push(("TERN_PROMPT_ENV".to_owned(), REPORTED.to_owned()));
-		let term = spawn(&pwsh, &["-NoLogo"], cwd, &env, style);
+		Self::start_with(home, cwd, style, None)
+	}
+
+	/// [`Self::start`], with `control` as the control file
+	/// (`TERN_PROMPT_FILE`) when given.
+	fn start_with(
+		home: &Home,
+		cwd: &Path,
+		style: PromptStyle,
+		control: Option<&Path>,
+	) -> Option<Self> {
+		let pwsh = which("pwsh")?.to_string_lossy().into_owned();
+		// The pane's own variables, which the daemon passes as support's
+		// `spawn` can't: no inherited ones count.
+		let mut pane = vec![("TERN_PROMPT_ENV".to_owned(), REPORTED.to_owned())];
+		if let Some(control) = control {
+			pane.push(("TERN_PROMPT_FILE".to_owned(), control.to_string_lossy().into_owned()));
+		}
+		let term = Terminal::spawn_with(
+			SpawnOptions {
+				program: &pwsh,
+				args: &["-NoLogo"],
+				cwd,
+				cols: 100,
+				rows: 24,
+				config: Config::default(),
+				shell_integration: ShellIntegration::NativePrompt(style),
+				base_env: Some(&home.env()),
+				env: &pane,
+			},
+			|| {},
+		)
+		.expect("spawn pwsh");
 		Some(Self { term, raw: Vec::new(), style })
 	}
 
@@ -121,7 +150,7 @@ impl Session {
 
 	/// The columns the style's prompt takes.
 	fn columns(&self) -> u16 {
-		self.style.prompt_columns().expect("a preset")
+		columns(self.style).expect("a preset")
 	}
 }
 
@@ -460,7 +489,7 @@ fn every_preset_draws_its_prompt_over_the_columns_it_takes() {
 	let home = Home::new("pwsh-presets");
 	home.write(PROFILE_PATH, PROFILE);
 	for style in PromptStyle::ALL {
-		if style.prompt_columns().is_none() {
+		if columns(style).is_none() {
 			continue;
 		}
 		let Some(mut session) = Session::start(&home, &home.dir, style) else {
@@ -480,8 +509,9 @@ fn every_preset_draws_its_prompt_over_the_columns_it_takes() {
 }
 
 #[test]
-fn imported_leaves_the_profiles_prompt_alone() {
-	// The user's own powerlevel10k configuration is zsh's: no takeover.
+fn imported_leaves_the_profiles_prompt_alone_and_reports_the_state() {
+	// The user's own powerlevel10k configuration is zsh's: no takeover, but
+	// the state goes out, so the terminal can show a preset at once.
 	let home = Home::new("pwsh-imported");
 	home.write(PROFILE_PATH, PROFILE);
 	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Imported) else {
@@ -489,9 +519,80 @@ fn imported_leaves_the_profiles_prompt_alone() {
 	};
 	let shown = session.wait_raw(|term, raw| screen_text(term).contains("PROFILE>") && reading(raw));
 	assert!(shown, "{}", dump(&session.term));
-	run(&mut session.term, "Write-Output done");
-	let done = session.wait(|term| screen_text(term).matches("PROFILE>").count() == 2);
+	run(&mut session.term, "sh -c 'exit 4'");
+	let done = session.wait_raw(|term, raw| {
+		screen_text(term).matches("PROFILE>").count() == 2 && count_of(raw, STATE) == 2
+	});
 	assert!(done, "{}", dump(&session.term));
 	assert!(bars(&session.term).is_empty(), "{}", dump(&session.term));
-	assert!(session.states().is_empty());
+	assert_eq!(session.state()["status"], 4, "{}", session.state());
+}
+
+/// Has the screen draw in `style`, as the terminal does when the user picks
+/// it.
+fn pick(term: &mut Terminal, style: PromptStyle) {
+	let config = PromptConfig { style, ..term.screen().prompt_config().clone() };
+	term.screen_mut().set_prompt_config(config);
+}
+
+/// Replaces the control file at `path` with `style` and `columns`, as the
+/// terminal does (a new file renamed over the old one).
+fn control(path: &Path, style: &str, columns: u16) {
+	let next = path.with_extension("next");
+	std::fs::write(&next, format!("{style}\t{columns}\n")).expect("write the control file");
+	std::fs::rename(&next, path).expect("replace the control file");
+}
+
+#[test]
+fn a_style_picked_while_the_shell_runs_applies_at_its_next_prompt() {
+	let home = Home::new("pwsh-switch");
+	// The profile's own PSReadLine options, which only its prompt needs.
+	home.write(PROFILE_PATH, &format!("{PROFILE}Set-PSReadLineOption -ExtraPromptLineCount 1\n"));
+	let file = home.dir.join("prompt-control");
+	control(&file, "lean", 2);
+	let Some(mut session) = Session::start_with(&home, &home.dir, PromptStyle::Lean, Some(&file))
+	else {
+		return;
+	};
+	// What the shell has at the prompt that is up.
+	let report = r#"Write-Output "EXTRA-$((Get-PSReadLineOption).ExtraPromptLineCount) FILE-$([bool] $env:TERN_PROMPT_FILE)""#;
+	session.prompt(1);
+	session.run(report);
+	assert!(screen_text(&session.term).contains("EXTRA-0 FILE-False"), "{}", dump(&session.term));
+	// To the profile's prompt, with its options back (the terminal draws
+	// `imported` from the bars only zsh sends: none here). The prompt that is
+	// up stays; an empty line brings the next.
+	control(&file, "imported", 0);
+	pick(&mut session.term, PromptStyle::Imported);
+	let count = session.states().len() + 1;
+	run(&mut session.term, "");
+	let plain = session.wait_raw(|term, raw| {
+		count_of(raw, STATE) == count
+			&& reading(raw)
+			&& term
+				.screen()
+				.cursor_cell()
+				.is_some_and(|(row, _)| row_text(term, row).trim_end() == "PROFILE>")
+	});
+	assert!(plain, "{}", dump(&session.term));
+	assert!(live_bar(&session.term).is_none(), "{}", dump(&session.term));
+	let count = session.states().len() + 1;
+	run(&mut session.term, report);
+	let reported = session.wait_raw(|term, raw| {
+		count_of(raw, STATE) == count
+			&& reading(raw)
+			&& screen_text(term).contains("EXTRA-1 FILE-False")
+	});
+	assert!(reported, "{}", dump(&session.term));
+	// To a preset that takes more columns.
+	control(&file, "classic", 3);
+	pick(&mut session.term, PromptStyle::Classic);
+	let row = session.run("");
+	assert_eq!(session.term.screen().cursor_cell(), Some((row, 3)), "{}", dump(&session.term));
+	session.run(report);
+	assert_eq!(screen_text(&session.term).matches("EXTRA-0").count(), 2, "{}", dump(&session.term));
+	// Without the file, the style the shell started with.
+	std::fs::remove_file(&file).expect("remove the control file");
+	let row = session.run("");
+	assert_eq!(session.term.screen().cursor_cell(), Some((row, 2)), "{}", dump(&session.term));
 }

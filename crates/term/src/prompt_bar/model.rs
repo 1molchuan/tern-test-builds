@@ -2,15 +2,15 @@
 //!
 //! The shell-only state a shell reports at each prompt ([`ShellState`]), the
 //! values Tern's segments compute for a pane ([`Values`]), and the user's
-//! choice of style and segments ([`PromptConfig`]). The screen renders a bar
-//! from them ([`crate::Screen::set_prompt_config`],
+//! choice of preset and design parts ([`PromptConfig`]). The screen renders a
+//! bar from them ([`crate::Screen::set_prompt_config`],
 //! [`crate::Screen::set_prompt_values`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::PromptStyle;
+use super::{PromptStyle, design::Parts};
 
 /// What the shell reports at each prompt (`npp;s`) and while it is up
 /// (`npp;m`).
@@ -122,41 +122,30 @@ pub struct Layout {
 	pub right: Vec<String>,
 }
 
-/// How a pane's Tern-rendered bars look: the style, the user's layout when
-/// they chose one, and what becomes of an earlier prompt's bar.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// How a pane's Tern-rendered bars look: the preset style (or
+/// [`PromptStyle::Imported`]) and the parts the user picked over it
+/// ([`PromptConfig::resolve`]). Unknown fields and names read as the
+/// preset's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PromptConfig {
-	/// The style (the look, and the default elements).
-	pub style:    PromptStyle,
-	/// The elements instead of the style's; `None` keeps the style's.
-	pub layout:   Option<Layout>,
-	/// An earlier prompt's bar collapses to the style's transient prompt (the
-	/// prompt character, as powerlevel10k's transient prompt draws it)
-	/// rather than staying as a past bar. On by default.
-	pub collapse: bool,
-}
-
-impl Default for PromptConfig {
-	fn default() -> Self {
-		Self { style: PromptStyle::default(), layout: None, collapse: true }
-	}
+	/// The preset the design starts from, or the user's own powerlevel10k
+	/// configuration.
+	pub style: PromptStyle,
+	/// The user's picks over the preset's.
+	pub parts: Parts,
 }
 
 impl PromptConfig {
-	/// The elements its bars show (the layout's, else the style's): what
-	/// Tern's engine computes.
+	/// The elements its bars show (the user's layout, else the preset's):
+	/// what Tern's engine computes.
 	#[must_use]
 	pub fn elements(&self) -> Vec<String> {
-		match &self.layout {
-			Some(layout) => layout.left.iter().chain(&layout.right).cloned().collect(),
-			None => self
-				.style
-				.elements()
-				.iter()
-				.map(|&e| e.to_owned())
-				.collect(),
+		if self.style == PromptStyle::Imported {
+			return Vec::new();
 		}
+		let layout = self.resolve().layout;
+		layout.left.into_iter().chain(layout.right).collect()
 	}
 }
 

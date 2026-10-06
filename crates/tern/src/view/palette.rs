@@ -798,13 +798,13 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::PromptStyle => {
 				crate::settings::prompt_style_label(s.settings.prompt_style).to_owned()
 			},
-			Command::PromptShape(shape) if shape == s.settings.prompt_shape => String::from("Current"),
-			Command::PromptCollapse => String::from(if s.settings.prompt_collapse {
+			Command::PromptPart(part) => part.current(&s.settings.prompt_config().resolve()).title(),
+			Command::PromptCollapse => String::from(if s.settings.prompt_parts.collapse {
 				"On"
 			} else {
 				"Off"
 			}),
-			Command::PromptSegments => match &s.settings.prompt_segments {
+			Command::PromptSegments => match &s.settings.prompt_parts.layout {
 				None => String::from("The style's"),
 				Some(layout) => match layout.left.len() + layout.right.len() {
 					1 => String::from("1 segment"),

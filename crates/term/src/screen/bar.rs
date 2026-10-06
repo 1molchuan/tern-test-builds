@@ -12,6 +12,12 @@
 //! without a new bar redraws the current prompt, wherever its row went. The
 //! bar it supersedes turns past, or collapsed when ephemeral.
 //!
+//! A shell that reports its state (`s`, `m`) has Tern draw the bar
+//! ([`Bars::config`]); one that also sends a bar of its own (`p`, `u`: zsh's
+//! powerlevel10k emulation) has the prompt keep both, and the configuration
+//! picks: a preset draws the state, `imported` shows the shell's bar, or
+//! none. A new configuration draws every bar again from what it kept.
+//!
 //! Rows in the scrollback are packed, so the scrollback's bars are indexed
 //! on the side (`bar_index`, absolute line numbers oldest first, like the
 //! surface anchors) and kept in step by every path that moves lines in or
@@ -26,6 +32,7 @@ use crate::{
 	cell::Line,
 	prompt_bar::{
 		BarState, Inputs, Message, PromptBar, RowBar,
+		design::TermColors,
 		model::{PromptConfig, ShellState, Values},
 	},
 };
@@ -34,29 +41,38 @@ use crate::{
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Bars {
 	/// The next prompt's bar (`p`), until its prompt starts.
-	pub next:       Option<Arc<PromptBar>>,
+	pub next:        Option<Arc<PromptBar>>,
 	/// The next prompt's shell state (`s`), until its prompt starts: Tern
 	/// draws its bar then.
-	pub next_state: Option<ShellState>,
+	pub next_state:  Option<ShellState>,
 	/// The current prompt's bar, kept even when its row was blanked.
-	pub current:    Option<Arc<PromptBar>>,
+	pub current:     Option<Arc<PromptBar>>,
 	/// The current bar's prompt is up (from `OSC 133;A` to `C`): updates
 	/// reach it.
-	pub up:         bool,
+	pub up:          bool,
 	/// How Tern draws bars.
-	pub config:     PromptConfig,
+	pub config:      PromptConfig,
 	/// The values Tern's segments computed for the pane, latest first.
-	pub values:     Arc<Values>,
-	/// An Enter on the current prompt's empty input was sent: the next line
-	/// feed is the shell accepting it ([`Screen::prompt_bar_keys`]).
-	pub enter:      bool,
-	/// Input other than a bare Enter was sent since the current prompt
-	/// started: its row may not show it yet (the shell's echo lags), so an
-	/// Enter is not known to be empty.
-	pub typed:      bool,
+	pub values:      Arc<Values>,
+	/// Enters sent on an empty prompt, current or predicted, that the shell
+	/// hasn't accepted yet: each of the next line feeds is the shell
+	/// accepting one ([`Screen::prompt_bar_keys`]).
+	pub enters:      u32,
+	/// Input other than a bare Enter was sent while the current prompt was
+	/// up: its row may not show it yet (the shell's echo lags), so an Enter
+	/// is not known to be empty.
+	pub typed:       bool,
+	/// Input was sent while no prompt was up (a command ran, or a predicted
+	/// prompt hadn't started): it's the next prompt's ([`Self::typed`] when
+	/// it starts).
+	pub typed_ahead: bool,
 	/// The bar the next prompt was predicted to show is live on the row
 	/// that prompt goes to; this is what it superseded.
-	pub predicted:  Option<Predicted>,
+	pub predicted:   Option<Predicted>,
+	/// Where a predicted prompt's input will start, (grid row, column): the
+	/// cursor is shown there until that prompt's input starts (`OSC 133;B`)
+	/// rather than at the row's start ([`Screen::cursor_cell`]).
+	pub cursor:      Option<(usize, usize)>,
 }
 
 /// What a predicted prompt ([`Bars::predicted`]) superseded, to put back
@@ -71,19 +87,25 @@ pub(crate) struct Predicted {
 
 impl Screen {
 	/// The prompt bar drawn above visible row `row` (honoring the scroll
-	/// offset, like [`Screen::runs`]); `None` for a row without one and
-	/// while the alternate screen is shown.
+	/// offset, like [`Screen::runs`]); `None` for a row without one, for one
+	/// whose bar draws nothing ([`PromptBar::shows`]) and while the
+	/// alternate screen is shown.
 	#[must_use]
 	pub fn prompt_bar(&self, row: u16) -> Option<RowBar> {
 		if self.alt_screen() {
 			return None;
 		}
-		self.visible_line(usize::from(row))?.bar.clone()
+		self
+			.visible_line(usize::from(row))?
+			.bar
+			.clone()
+			.filter(|bar| bar.bar.shows())
 	}
 
 	/// Every prompt bar of the main buffer, oldest first, with the range row
 	/// it is drawn above (like [`Screen::anchors`]: a grid row at offset 0,
-	/// negative for the scrollback). Nothing while the alternate screen is
+	/// negative for the scrollback), but those that draw nothing
+	/// ([`PromptBar::shows`]). Nothing while the alternate screen is
 	/// active. Costs a pass over the grid's rows and the bars, not over the
 	/// scrollback.
 	#[must_use]
@@ -94,10 +116,11 @@ impl Screen {
 		let mut out: Vec<(i64, RowBar)> = self
 			.bar_index
 			.iter()
+			.filter(|(_, bar)| bar.bar.shows())
 			.map(|(abs, bar)| (abs.wrapping_sub(self.pushed).cast_signed(), bar.clone()))
 			.collect();
 		for (row, line) in self.grid.iter().enumerate() {
-			if let Some(bar) = &line.bar {
+			if let Some(bar) = line.bar.as_ref().filter(|bar| bar.bar.shows()) {
 				out.push((i64::try_from(row).unwrap_or(i64::MAX), bar.clone()));
 			}
 		}
@@ -118,16 +141,12 @@ impl Screen {
 			return;
 		}
 		match Message::parse(inner) {
-			Some(Message::Prompt(bar)) => {
-				self.bars.next = Some(bar);
-				self.bars.next_state = None;
-			},
+			Some(Message::Prompt(bar)) => self.bars.next = Some(bar),
 			Some(Message::State(state)) => {
 				self
 					.events
 					.push(Event::PromptState { state: state.clone(), new_prompt: true });
 				self.bars.next_state = Some(state);
-				self.bars.next = None;
 			},
 			Some(Message::StateUpdate(state)) => {
 				self
@@ -141,6 +160,14 @@ impl Screen {
 				}
 			},
 			Some(Message::Update(bar)) if self.prompt_bar_up() => {
+				// The shell's half of a bar Tern draws from both.
+				let bar = match self.bars.current.as_ref().and_then(|b| b.inputs()) {
+					Some(inputs) => {
+						let inputs = Inputs { shell: Some(bar), ..Inputs::clone(inputs) };
+						Arc::new(PromptBar::tern(Arc::new(inputs)))
+					},
+					None => bar,
+				};
 				self.bars.current = Some(Arc::clone(&bar));
 				self.edit_live_bar(|slot| {
 					if let Some(live) = slot {
@@ -159,22 +186,30 @@ impl Screen {
 	/// prompt's command runs is another program's (a nested shell, an ssh
 	/// session's) and leaves the bar where it is.
 	pub(super) fn prompt_bar_start(&mut self) {
-		self.bars.enter = false;
-		self.bars.typed = false;
+		// Enters chained on a predicted prompt stay queued for this one.
+		self.bars.typed = std::mem::take(&mut self.bars.typed_ahead);
 		if self.alt_screen() {
 			return;
 		}
 		let row = self.cursor.row;
 		let predicted = self.bars.predicted.take().is_some();
-		let next = self.bars.next.take().or_else(|| {
-			let state = self.bars.next_state.take()?;
-			Some(Arc::new(PromptBar::tern(Arc::new(Inputs {
+		// The shell's state makes a bar Tern draws (keeping the shell's own
+		// bar, if it sent one, for the imported style); a bar alone is the
+		// shell's.
+		let shell = self.bars.next.take();
+		let next = match self.bars.next_state.take() {
+			Some(state) => Some(Arc::new(PromptBar::tern(Arc::new(Inputs {
 				config: self.bars.config.clone(),
 				state,
 				values: Arc::clone(&self.bars.values),
 				cwd: self.cwd_text(),
-			}))))
-		});
+				dark: self.is_dark(),
+				term: Some(self.term_colors()),
+				shell,
+				columns: None,
+			})))),
+			None => shell,
+		};
 		let on_row = self.grid[row].bar.as_ref().is_some_and(RowBar::live);
 		if let Some(next) = next {
 			if predicted {
@@ -220,9 +255,13 @@ impl Screen {
 	/// certain to end in a new prompt identical to this one but for the
 	/// time, so the shell's line feed accepting it shows that prompt's bar
 	/// at once ([`Screen::prompt_bar_predicted`]) rather than when the shell
-	/// gets to report it. An Enter after anything else was typed at this
-	/// prompt predicts nothing, whatever its row shows (the echo may not have
-	/// arrived); a key release counts as nothing.
+	/// gets to report it. Enters sent while that prediction waits for its
+	/// prompt chain: each is the predicted prompt's own empty Enter, queued
+	/// until the shell accepts it with the line feed after that prompt
+	/// ([`Bars::enters`]). An Enter after anything else was typed at this
+	/// prompt (or, ahead, at the next) predicts nothing, whatever its row
+	/// shows (the echo may not have arrived), and drops the queue; a key
+	/// release counts as nothing.
 	pub(crate) fn prompt_bar_keys(&mut self, bytes: &[u8]) {
 		const ENTERS: [&[u8]; 6] =
 			[b"\r", b"\n", b"\x1b[13u", b"\x1b[13;1u", b"\x1b[13;1:1u", b"\x1b[57414u"];
@@ -230,8 +269,22 @@ impl Screen {
 			return;
 		}
 		let enter = ENTERS.contains(&bytes);
-		self.bars.enter = enter && !self.bars.typed && self.prompt_input_empty();
-		self.bars.typed |= !enter;
+		let up = self.prompt_bar_up();
+		let empty = if up {
+			!self.bars.typed && self.prompt_input_empty()
+		} else {
+			self.bars.predicted.is_some() && !self.bars.typed_ahead
+		};
+		if enter && empty {
+			self.bars.enters += 1;
+			return;
+		}
+		self.bars.enters = 0;
+		if up {
+			self.bars.typed = true;
+		} else {
+			self.bars.typed_ahead = true;
+		}
 	}
 
 	/// Whether the current prompt is up with nothing typed: the cursor where
@@ -261,7 +314,11 @@ impl Screen {
 	/// content; its own arrives with the prompt), superseding the current
 	/// one as that prompt will.
 	pub(super) fn prompt_bar_newline(&mut self) {
-		if !std::mem::take(&mut self.bars.enter) || self.alt_screen() {
+		if self.bars.enters == 0 {
+			return;
+		}
+		self.bars.enters -= 1;
+		if self.alt_screen() {
 			return;
 		}
 		let Some(current) = self.bars.current.clone() else {
@@ -270,8 +327,45 @@ impl Screen {
 		self.supersede_live_bar();
 		let row = self.cursor.row;
 		self.grid[row].bar = Some(RowBar { bar: Arc::clone(&current), state: BarState::Live });
+		// The next prompt's input starts where this one's did, on the
+		// cursor's row when it starts on the prompt's first.
+		self.bars.cursor = match self.prompt_input {
+			Some((0, col)) => Some((row, col)),
+			_ => None,
+		};
 		self.bars.predicted = Some(Predicted { bar: current, up: self.bars.up });
 		self.bars.up = false;
+		self.bars.typed = false;
+	}
+
+	/// Where the cursor is shown while a predicted prompt
+	/// ([`Screen::prompt_bar_keys`]) is on its way: where that prompt's input
+	/// will start, so the cursor doesn't visit the row's start while the
+	/// shell draws it. `None` without a prediction, once its input starts
+	/// (`OSC 133;B`), or once the cursor left that row or went past that
+	/// column (output after all).
+	pub(super) fn predicted_cursor(&self) -> Option<(usize, usize)> {
+		let (row, col) = self.bars.cursor?;
+		(self.cursor.row == row && self.cursor.col <= col && !self.alt_screen()).then_some((row, col))
+	}
+
+	/// The current prompt's input starts (`OSC 133;B`): the cursor shown is
+	/// the real one again, and a bar Tern draws fits its prompt into the
+	/// columns the shell printed on the prompt's row, whatever style draws
+	/// it later.
+	pub(super) fn prompt_bar_input(&mut self) {
+		self.bars.cursor = None;
+		let Some((0, col)) = self.prompt_input else {
+			return;
+		};
+		let columns = u16::try_from(col).ok();
+		if let Some(inputs) = self.bars.current.as_ref().and_then(|b| b.inputs())
+			&& self.prompt_bar_up()
+			&& inputs.columns != columns
+		{
+			let inputs = Inputs { columns, ..Inputs::clone(inputs) };
+			self.replace_current(PromptBar::tern(Arc::new(inputs)));
+		}
 	}
 
 	/// Whether a predicted prompt's bar ([`Screen::prompt_bar_keys`]) waits
@@ -285,6 +379,8 @@ impl Screen {
 	/// command started): its bar goes and the one it superseded is live
 	/// again.
 	pub fn cancel_prompt_bar_prediction(&mut self) {
+		self.bars.enters = 0;
+		self.bars.cursor = None;
 		let Some(Predicted { bar, up }) = self.bars.predicted.take() else {
 			return;
 		};
@@ -316,21 +412,50 @@ impl Screen {
 		}
 		self.touch();
 		self.bars.config = config;
-		let config = &self.bars.config;
+		let config = self.bars.config.clone();
+		self.redraw_tern_bars(|inputs, state| {
+			inputs.config = config.clone();
+			// An earlier prompt's bar collapses, or stays, as the
+			// configuration says now.
+			if *state != BarState::Live {
+				*state = if config.parts.collapse {
+					BarState::Collapsed
+				} else {
+					BarState::Past
+				};
+			}
+		});
+	}
+
+	/// The terminal's colors changed (a theme change, OSC 4, 10, 11): bars
+	/// Tern drew in other colors are drawn again, every palette in its
+	/// variant for the background and `tern`'s tints from the new colors.
+	pub(super) fn prompt_bar_theme(&mut self) {
+		let (dark, term) = (self.is_dark(), Some(self.term_colors()));
+		self.redraw_tern_bars(|inputs, _| {
+			inputs.dark = dark;
+			inputs.term = term;
+		});
+	}
+
+	/// The terminal's resolved colors now, which the `tern` palette tints
+	/// its blocks from ([`PromptConfig::render_on`]).
+	#[must_use]
+	pub fn term_colors(&self) -> TermColors {
+		TermColors::of(&self.palette)
+	}
+
+	/// Draws every bar Tern drew again, on screen, in the scrollback and the
+	/// current one, after `edit` changed its inputs (and its row's state).
+	fn redraw_tern_bars(&mut self, edit: impl Fn(&mut Inputs, &mut BarState)) {
 		let redraw = |slot: &mut Option<RowBar>| {
 			if let Some(row) = slot
 				&& let Some(inputs) = row.bar.inputs()
 			{
-				let inputs = Inputs { config: config.clone(), ..Inputs::clone(inputs) };
-				row.bar = Arc::new(PromptBar::tern(Arc::new(inputs)));
-				// An earlier prompt's bar collapses, or stays, as the
-				// configuration says now.
-				if !row.live() {
-					row.state = if config.collapse {
-						BarState::Collapsed
-					} else {
-						BarState::Past
-					};
+				let mut edited = Inputs::clone(inputs);
+				edit(&mut edited, &mut row.state);
+				if edited != **inputs {
+					row.bar = Arc::new(PromptBar::tern(Arc::new(edited)));
 				}
 			}
 		};
@@ -355,8 +480,11 @@ impl Screen {
 			}
 		}
 		if let Some(inputs) = self.bars.current.as_ref().and_then(|b| b.inputs()) {
-			let inputs = Inputs { config: config.clone(), ..Inputs::clone(inputs) };
-			self.bars.current = Some(Arc::new(PromptBar::tern(Arc::new(inputs))));
+			let mut edited = Inputs::clone(inputs);
+			edit(&mut edited, &mut BarState::Live);
+			if edited != **inputs {
+				self.bars.current = Some(Arc::new(PromptBar::tern(Arc::new(edited))));
+			}
 		}
 	}
 
@@ -389,6 +517,8 @@ impl Screen {
 		let inputs = Inputs {
 			values: Arc::clone(&self.bars.values),
 			cwd: self.cwd_text(),
+			dark: self.is_dark(),
+			term: Some(self.term_colors()),
 			..Inputs::clone(inputs)
 		};
 		self.replace_current(PromptBar::tern(Arc::new(inputs)));
@@ -422,7 +552,8 @@ impl Screen {
 		// stays over the command as without a prediction.
 		self.cancel_prompt_bar_prediction();
 		self.bars.up = false;
-		self.bars.enter = false;
+		self.bars.typed = false;
+		self.bars.typed_ahead = false;
 	}
 
 	/// Runs `edit` on the bar slot of the row carrying the live bar, in the
@@ -524,7 +655,10 @@ impl Screen {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Config, prompt_bar::model::Layout};
+	use crate::{
+		Config,
+		prompt_bar::{StyledText, design::Parts, model::Layout},
+	};
 
 	/// OSC 133;C: the command starts.
 	const C: &str = "\x1b]133;C\x07";
@@ -921,8 +1055,7 @@ mod tests {
 		let mut s = Screen::new(cols, rows);
 		s.set_prompt_config(PromptConfig {
 			style: crate::PromptStyle::Lean,
-			collapse: false,
-			..PromptConfig::default()
+			parts: Parts { collapse: false, ..Parts::default() },
 		});
 		s
 	}
@@ -1022,11 +1155,10 @@ mod tests {
 		let layout = Layout { left: vec!["vcs".into()], right: vec![] };
 		s.set_prompt_config(PromptConfig {
 			style: crate::PromptStyle::Lean,
-			layout: Some(layout),
-			..PromptConfig::default()
+			parts: Parts { layout: Some(layout), ..Parts::default() },
 		});
 		let first = s.prompt_bars().remove(0).1;
-		assert_eq!(left(&first).trim(), "\u{f1d3} \u{f126} main", "{:?}", left(&first));
+		assert_eq!(left(&first).trim(), "\u{f126} main", "{:?}", left(&first));
 		// Snapshots keep the configuration, the values, the waiting state and
 		// what each bar was drawn from.
 		s.feed(format!("ls\r\n{C}{}", state(7)).as_bytes());
@@ -1149,11 +1281,13 @@ mod tests {
 		inbox.push(b"\r\n");
 		term.pump();
 		assert_eq!(all(term.screen()), [at(0, "~/a", Past), at(1, "~/a", Live)]);
+		assert_eq!(term.screen().cursor(), Some((1, 2)), "where the next input starts");
 		let due = term.sync_deadline().expect("the prediction has a deadline");
 		assert!(due > std::time::Instant::now());
 		std::thread::sleep(due - std::time::Instant::now() + std::time::Duration::from_millis(20));
 		assert!(term.pump(), "the restored bar is new to draw");
 		assert_eq!(all(term.screen()), [at(0, "~/a", Live)]);
+		assert_eq!(term.screen().cursor(), Some((1, 0)), "the real cursor again");
 		assert_eq!(term.sync_deadline(), None);
 	}
 
@@ -1194,12 +1328,14 @@ mod tests {
 			.expect("restores history");
 		assert_eq!(copy.prompt_bars(), s.prompt_bars());
 		// Keeping past bars turns the collapsed ones past, and back.
-		let keep = PromptConfig { collapse: false, ..s.prompt_config().clone() };
+		let mut keep = s.prompt_config().clone();
+		keep.parts.collapse = false;
 		s.set_prompt_config(keep.clone());
 		assert_eq!(states(&s), [Past, Live]);
 		s.feed(format!("ls\r\n{C}{}", prompt(&state(0))).as_bytes());
 		assert_eq!(states(&s), [Past, Past, Live]);
-		s.set_prompt_config(PromptConfig { collapse: true, ..keep });
+		keep.parts.collapse = true;
+		s.set_prompt_config(keep);
 		assert_eq!(states(&s), [Collapsed, Collapsed, Live]);
 		// The empty Enter's prediction collapses the bar at once.
 		enter(&mut s);
@@ -1227,5 +1363,219 @@ mod tests {
 		assert!(!s.prompt_bar_predicted());
 		assert_eq!(all(&s), [at(0, "~/a", Collapsed), at(2, "~/b", Live)]);
 		assert!(no_extra_bars(&s));
+	}
+
+	#[test]
+	fn a_predicted_prompt_shows_the_cursor_where_its_input_will_start() {
+		let mut s = screen(20, 6, &prompt(&next("~/a")));
+		assert_eq!(s.cursor(), Some((0, 2)));
+		enter(&mut s);
+		s.feed(b"\r\n");
+		// The shell's newline left the cursor at the row's start; it shows
+		// after the prompt's two columns, as the prompt will leave it.
+		assert_eq!(s.cursor(), Some((1, 2)));
+		// The prompt arrives in pieces: the cursor doesn't move.
+		for piece in [next("~/a").as_str(), "\x1b]133;A\x07", " ", " ", "\x1b]133;B\x07"] {
+			s.feed(piece.as_bytes());
+			assert_eq!(s.cursor(), Some((1, 2)), "after {piece:?}");
+		}
+		assert!(s.prompt_bar_up() && !s.prompt_bar_predicted());
+		// Output after all: the real cursor shows, on another row or past
+		// the prompt's columns.
+		enter(&mut s);
+		s.feed(b"\r\n");
+		assert_eq!(s.cursor(), Some((2, 2)));
+		s.feed(b"note");
+		assert_eq!(s.cursor(), Some((2, 4)));
+		s.feed(b"\r\n");
+		assert_eq!(s.cursor(), Some((3, 0)));
+		// A command or a prediction given up on shows the real one too.
+		s.feed(prompt(&next("~/a")).as_bytes());
+		enter(&mut s);
+		s.feed(b"\r\n");
+		assert_eq!(s.cursor(), Some((4, 2)));
+		s.feed(C.as_bytes());
+		assert_eq!(s.cursor(), Some((4, 0)));
+		// A hidden cursor stays hidden.
+		let mut s = screen(20, 6, &prompt(&next("~/a")));
+		enter(&mut s);
+		s.feed(b"\r\n\x1b[?25l");
+		assert_eq!((s.cursor(), s.cursor_cell()), (None, Some((1, 2))));
+	}
+
+	/// What `s` shows of its bars and cursor, and its rows' text.
+	fn outcome(s: &Screen) -> impl PartialEq + std::fmt::Debug {
+		let text: Vec<String> = (0..i64::from(s.rows()))
+			.map(|row| line_text(s, row))
+			.collect();
+		(all(s), s.cursor(), s.prompt_bar_up(), s.prompt_bar_predicted(), text)
+	}
+
+	#[test]
+	fn enters_sent_before_their_prompts_chain_one_prediction_per_newline() {
+		// The shell's output for three empty Enters: newline, next prompt.
+		let start = prompt(&next("~/a"));
+		let accept = format!("\r\n{}", prompt(&next("~/a")));
+		let mut real = screen(20, 6, &start);
+		for _ in 0..3 {
+			real.feed(accept.as_bytes());
+		}
+		// All three sent before the first newline, or one and then two while
+		// its prediction waits: each newline predicts its prompt.
+		for early in [3, 1] {
+			let mut s = screen(20, 6, &start);
+			for _ in 0..early {
+				enter(&mut s);
+			}
+			for row in 1..=3 {
+				s.feed(b"\r\n");
+				assert!(s.prompt_bar_predicted(), "newline {row} of {early}");
+				assert_eq!(s.cursor(), Some((row, 2)));
+				assert_eq!(shown(&s, row).map(|b| b.1), Some(Live));
+				if row == 1 {
+					for _ in early..3 {
+						enter(&mut s);
+					}
+				}
+				s.feed(prompt(&next("~/a")).as_bytes());
+				assert_eq!(s.cursor(), Some((row, 2)));
+			}
+			assert_eq!(outcome(&s), outcome(&real), "{early} early");
+			assert!(no_extra_bars(&s));
+			// The queue is spent: a newline now is output's.
+			s.feed(b"\r\n");
+			assert!(!s.prompt_bar_predicted());
+		}
+		// Typing while a prediction waits drops the queue, and that input is
+		// the next prompt's: an Enter there predicts nothing.
+		let mut s = screen(20, 6, &start);
+		enter(&mut s);
+		enter(&mut s);
+		s.feed(b"\r\n");
+		s.prompt_bar_keys(b"x");
+		enter(&mut s);
+		s.feed(prompt(&next("~/a")).as_bytes());
+		s.feed(b"\r\n");
+		assert!(!s.prompt_bar_predicted());
+		assert_eq!(all(&s), [at(0, "~/a", Past), at(1, "~/a", Live)]);
+	}
+
+	/// A screen whose bars are drawn in `style`, past bars kept.
+	fn styled(style: crate::PromptStyle) -> Screen {
+		let mut s = Screen::new(40, 8);
+		s.set_prompt_config(PromptConfig {
+			style,
+			parts: Parts { collapse: false, ..Parts::default() },
+		});
+		s
+	}
+
+	/// What the bar above range row `row` draws: the shell's native payload's
+	/// directory, `styled`/`shaped` for Tern's looks, `None` for no bar.
+	fn drawn(s: &Screen, row: i64) -> Option<String> {
+		let bars = s.prompt_bars();
+		let (_, bar) = bars.iter().find(|(at, _)| *at == row)?;
+		Some(match &bar.bar.look {
+			crate::prompt_bar::BarLook::Native { left, .. } => left[0].spans[0].text.clone(),
+			crate::prompt_bar::BarLook::Styled(_) => "styled".into(),
+			crate::prompt_bar::BarLook::Shaped(_) => "shaped".into(),
+		})
+	}
+
+	#[test]
+	fn a_prompt_keeps_the_shells_bar_and_state_and_the_config_picks_what_is_drawn() {
+		use crate::PromptStyle::{Classic, Imported, Lean};
+		let mut s = styled(Imported);
+		// zsh's p10k emulation: its state, then its own bar, before the
+		// prompt; then a plain prompt: its state alone.
+		s.feed(format!("{}{C}", prompt(&format!("{}{}", state(0), next("~/a")))).as_bytes());
+		s.feed(format!("\r\n{}", prompt(&state(0))).as_bytes());
+		assert_eq!([drawn(&s, 0), drawn(&s, 1)], [Some("~/a".into()), None]);
+		assert_eq!(s.prompt_bar(1), None, "imported without a bar of the shell's: none");
+		assert!(s.prompt_bars()[0].1.bar.shell_state().is_some());
+		// A preset draws both from their state at once, no shell output.
+		s.set_prompt_config(PromptConfig {
+			style: Lean,
+			parts: Parts { collapse: false, ..Parts::default() },
+		});
+		assert_eq!([drawn(&s, 0), drawn(&s, 1)], [Some("styled".into()), Some("styled".into())]);
+		assert_eq!(states(&s), [Past, Live]);
+		s.set_prompt_config(PromptConfig {
+			style: Imported,
+			parts: Parts { collapse: false, ..Parts::default() },
+		});
+		assert_eq!([drawn(&s, 0), drawn(&s, 1)], [Some("~/a".into()), None]);
+		// Updates reach their own half of the live bar: `u` the shell's bar,
+		// `m` the state.
+		s.feed(format!("{C}\r\n{}", prompt(&format!("{}{}", state(0), next("~/b")))).as_bytes());
+		s.feed(update("~/c").as_bytes());
+		assert_eq!(drawn(&s, 2), Some("~/c".into()));
+		s.feed(b"\x1b_npp;m;{\"status\":7}\x1b\\");
+		assert_eq!(drawn(&s, 2), Some("~/c".into()));
+		let live = s.prompt_bars().pop().expect("a live bar").1;
+		assert_eq!(live.bar.shell_state().map(|state| state.status), Some(7));
+		s.set_prompt_config(PromptConfig {
+			style: Classic,
+			parts: Parts { collapse: false, ..Parts::default() },
+		});
+		assert_eq!(drawn(&s, 2), Some("shaped".into()));
+		s.feed(update("~/d").as_bytes());
+		assert_eq!(drawn(&s, 2), Some("shaped".into()), "the shell's half, not drawn");
+		// Snapshots keep both halves.
+		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+		assert_eq!(copy.prompt_bars(), s.prompt_bars());
+		copy.set_prompt_config(PromptConfig {
+			style: Imported,
+			parts: Parts { collapse: false, ..Parts::default() },
+		});
+		assert_eq!([drawn(&copy, 0), drawn(&copy, 1), drawn(&copy, 2)], [
+			Some("~/a".into()),
+			None,
+			Some("~/d".into())
+		]);
+		// A bar without a state stays the shell's whatever the style.
+		let mut s = styled(Lean);
+		s.feed(prompt(&next("~/a")).as_bytes());
+		assert_eq!(drawn(&s, 0), Some("~/a".into()));
+		assert!(s.prompt_bars()[0].1.bar.shell_state().is_none());
+	}
+
+	#[test]
+	fn the_prompt_drawn_over_the_row_fits_the_columns_the_shell_printed() {
+		use crate::PromptStyle::{Classic, Lean};
+		// A lean prompt: two columns (`❯ `).
+		let mut s = styled(Lean);
+		s.feed(prompt(&state(0)).as_bytes());
+		let prefix = |s: &Screen| s.prompt_bars().pop().expect("a bar").1.bar.prefix.plain();
+		assert_eq!(prefix(&s), "❯ ");
+		// Classic's is four (`╰─❯ `): until the shell prints its next
+		// prompt, the live one has two, and so does every earlier one.
+		s.set_prompt_config(PromptConfig {
+			style: Classic,
+			parts: Parts { collapse: false, ..Parts::default() },
+		});
+		assert_eq!(prefix(&s), "╰─");
+		let collapsed = PromptConfig { style: Classic, ..PromptConfig::default() };
+		s.set_prompt_config(collapsed);
+		let bar = s.prompt_bars().pop().expect("a bar").1;
+		assert_eq!(bar.bar.transient.as_ref().map(StyledText::plain).as_deref(), Some("❯ "));
+		// A prompt printed for classic draws it whole; a wider one pads it.
+		s.feed(format!("{C}\r\n{}\x1b]133;A\x07    \x1b]133;B\x07", state(0)).as_bytes());
+		assert_eq!(prefix(&s), "╰─❯ ");
+		s.feed(format!("{C}\r\n{}\x1b]133;A\x07      \x1b]133;B\x07", state(0)).as_bytes());
+		assert_eq!(prefix(&s), "╰─❯   ");
+	}
+
+	#[test]
+	fn fitting_text_pads_or_cuts_it_by_columns() {
+		let text = StyledText::parse("\x1b[1mab\x1b[0m界c");
+		let fit = |columns| text.clone().fit(columns);
+		assert_eq!(fit(5).plain(), "ab界c");
+		assert_eq!(fit(7).plain(), "ab界c  ");
+		assert_eq!(fit(3).plain(), "ab ", "no half of a wide character");
+		assert_eq!(fit(1).plain(), "a");
+		assert!(fit(1).0[0].bold);
+		assert_eq!(fit(0).plain(), "");
+		assert_eq!(StyledText::default().fit(2).plain(), "  ");
 	}
 }

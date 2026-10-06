@@ -1,10 +1,4 @@
-# Prompt shape square: shaped bars drawn as vector shapes, flat ends, thin vertical lines between blocks of one color; no powerline glyphs. Classic, then rainbow, then agnoster: each shot's live bar is the last fed, the earlier ones past (faded).
+# Prompt shape square: shaped bars (classic and rainbow past, agnoster live) drawn as vector shapes, flat ends, thin vertical lines between blocks of one color; no powerline glyphs. The payloads carry the shape (`"shape":"square"`).
 ready
-palette "Prompt shape: Square"
-key Enter
-feed "goldens/fixtures/prompt-shaped-classic.txt"
-shot prompt-shape-square-classic
-feed "goldens/fixtures/prompt-shaped-rainbow.txt"
-shot prompt-shape-square-rainbow
-feed "goldens/fixtures/prompt-shaped-agnoster.txt"
-shot prompt-shape-square-agnoster
+feed "goldens/fixtures/prompt-shape-square.txt"
+shot prompt-shape-square

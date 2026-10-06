@@ -25,8 +25,9 @@
 # shell leaves (a preset, which the terminal computes from the state this
 # shell reports, as wide as TERN_PROMPT_COLUMNS says, with the variables
 # TERN_PROMPT_ENV names; or `imported`, the user's powerlevel10k
-# configuration): see native-prompt. TERN_PROMPT_COLUMNS and TERN_PROMPT_ENV
-# are for this shell only and never reach its children.
+# configuration), switching style whenever the file TERN_PROMPT_FILE names
+# says so: see native-prompt. TERN_PROMPT_COLUMNS, TERN_PROMPT_ENV and
+# TERN_PROMPT_FILE are for this shell only and never reach its children.
 #
 # zsh expands aliases as it reads, and the user's .zshenv may have defined
 # some: this file, and the files it reads, are read with aliases off, which
@@ -36,7 +37,7 @@
 'builtin' 'typeset' -g _ksi_aliases=${options[aliases]}
 'builtin' 'setopt' 'no_aliases'
 if [[ ! -o interactive || -z "${KITTY_SHELL_INTEGRATION-}" || -n "${_ksi_loaded-}" ]]; then
-	'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' 'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_ENV'
+	'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' 'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_ENV' 'TERN_PROMPT_FILE'
 	options[aliases]=$_ksi_aliases
 	'builtin' 'unset' '_ksi_aliases'
 	'builtin' 'return' 0
@@ -302,7 +303,7 @@ if [[ -n $_ksi_native_prompt ]]; then
 		'builtin' 'source' '--' "$_ksi_dir/native-prompt" "$_ksi_native_prompt"
 	'builtin' 'unset' '_ksi_dir'
 fi
-'builtin' 'unset' '_ksi_native_prompt' 'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_ENV'
+'builtin' 'unset' '_ksi_native_prompt' 'TERN_PROMPT_COLUMNS' 'TERN_PROMPT_ENV' 'TERN_PROMPT_FILE'
 
 # `${(%):-%x}` is this file; ssh.sh is in ../ssh. A function the user defines
 # later, in .zshrc, replaces this one.

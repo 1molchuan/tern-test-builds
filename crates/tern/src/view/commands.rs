@@ -11,7 +11,6 @@
 
 use stencil_icons::Icon;
 use stencil_surface::Chat;
-use stencil_termview::PromptShape;
 use stencil_ui::Shortcut;
 
 use super::{
@@ -20,7 +19,10 @@ use super::{
 use crate::{
 	layout::{Axis, Corner, Dir},
 	session::Scroll,
-	settings::{self, BlockKind, Headings, Layout, PaneHeaders, TabOrientation, ThemePref},
+	settings::{
+		self, BlockKind, Headings, Layout, PaneHeaders, TabOrientation, ThemePref,
+		prompt::Part as PromptPart,
+	},
 };
 
 /// One-step font size change (px).
@@ -197,8 +199,8 @@ pub enum Command {
 	NativePrompt,
 	/// Open Settings at the Prompt section to pick the native prompt's style.
 	PromptStyle,
-	/// Draw the native prompt's segment backgrounds in this shape.
-	PromptShape(PromptShape),
+	/// Move this part of the native prompt's design to its next option.
+	PromptPart(PromptPart),
 	/// Open Settings at the native prompt's segment designer.
 	PromptSegments,
 	/// Collapse past native prompts to their prompt character, or keep a dim
@@ -376,7 +378,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 180] = [
+	pub const ALL: [Self; 186] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -465,12 +467,18 @@ impl Command {
 		Self::Chat(Chat::Console),
 		Self::NativePrompt,
 		Self::PromptStyle,
-		Self::PromptShape(PromptShape::Rounded),
-		Self::PromptShape(PromptShape::Pill),
-		Self::PromptShape(PromptShape::Arrow),
-		Self::PromptShape(PromptShape::Slanted),
-		Self::PromptShape(PromptShape::Square),
-		Self::PromptShape(PromptShape::Chips),
+		Self::PromptPart(PromptPart::Palette),
+		Self::PromptPart(PromptPart::Fill),
+		Self::PromptPart(PromptPart::Shape),
+		Self::PromptPart(PromptPart::Frame),
+		Self::PromptPart(PromptPart::LineEnd),
+		Self::PromptPart(PromptPart::Gap),
+		Self::PromptPart(PromptPart::Char),
+		Self::PromptPart(PromptPart::Separator),
+		Self::PromptPart(PromptPart::Git),
+		Self::PromptPart(PromptPart::Dir),
+		Self::PromptPart(PromptPart::Icons),
+		Self::PromptPart(PromptPart::Clock),
 		Self::PromptSegments,
 		Self::PromptCollapse,
 		Self::NextLayout,
@@ -643,12 +651,18 @@ impl Command {
 			Self::Chat(Chat::Console) => "Chat style: Console",
 			Self::NativePrompt => "Native prompt",
 			Self::PromptStyle => "Prompt style…",
-			Self::PromptShape(PromptShape::Rounded) => "Prompt shape: Rounded",
-			Self::PromptShape(PromptShape::Pill) => "Prompt shape: Pill",
-			Self::PromptShape(PromptShape::Arrow) => "Prompt shape: Arrow",
-			Self::PromptShape(PromptShape::Slanted) => "Prompt shape: Slanted",
-			Self::PromptShape(PromptShape::Square) => "Prompt shape: Square",
-			Self::PromptShape(PromptShape::Chips) => "Prompt shape: Chips",
+			Self::PromptPart(PromptPart::Palette) => "Prompt: next colors",
+			Self::PromptPart(PromptPart::Fill) => "Prompt: next fill",
+			Self::PromptPart(PromptPart::Shape) => "Prompt: next shape",
+			Self::PromptPart(PromptPart::Frame) => "Prompt: next frame",
+			Self::PromptPart(PromptPart::LineEnd) => "Prompt: frame line end on or off",
+			Self::PromptPart(PromptPart::Gap) => "Prompt: next gap",
+			Self::PromptPart(PromptPart::Char) => "Prompt: next prompt character",
+			Self::PromptPart(PromptPart::Separator) => "Prompt: next separators",
+			Self::PromptPart(PromptPart::Git) => "Prompt: next git format",
+			Self::PromptPart(PromptPart::Dir) => "Prompt: next directory format",
+			Self::PromptPart(PromptPart::Icons) => "Prompt: icons on or off",
+			Self::PromptPart(PromptPart::Clock) => "Prompt: next clock",
 			Self::PromptSegments => "Prompt segments…",
 			Self::PromptCollapse => "Collapse past prompts",
 			Self::NextLayout => "Next layout",
@@ -829,12 +843,18 @@ impl Command {
 			Self::Chat(Chat::Console) => "chat:console",
 			Self::NativePrompt => "native_prompt",
 			Self::PromptStyle => "prompt_style",
-			Self::PromptShape(PromptShape::Rounded) => "prompt_shape:rounded",
-			Self::PromptShape(PromptShape::Pill) => "prompt_shape:pill",
-			Self::PromptShape(PromptShape::Arrow) => "prompt_shape:arrow",
-			Self::PromptShape(PromptShape::Slanted) => "prompt_shape:slanted",
-			Self::PromptShape(PromptShape::Square) => "prompt_shape:square",
-			Self::PromptShape(PromptShape::Chips) => "prompt_shape:chips",
+			Self::PromptPart(PromptPart::Palette) => "prompt_part:palette",
+			Self::PromptPart(PromptPart::Fill) => "prompt_part:fill",
+			Self::PromptPart(PromptPart::Shape) => "prompt_part:shape",
+			Self::PromptPart(PromptPart::Frame) => "prompt_part:frame",
+			Self::PromptPart(PromptPart::LineEnd) => "prompt_part:line_end",
+			Self::PromptPart(PromptPart::Gap) => "prompt_part:gap",
+			Self::PromptPart(PromptPart::Char) => "prompt_part:char",
+			Self::PromptPart(PromptPart::Separator) => "prompt_part:separator",
+			Self::PromptPart(PromptPart::Git) => "prompt_part:git",
+			Self::PromptPart(PromptPart::Dir) => "prompt_part:dir",
+			Self::PromptPart(PromptPart::Icons) => "prompt_part:icons",
+			Self::PromptPart(PromptPart::Clock) => "prompt_part:clock",
 			Self::PromptSegments => "prompt_segments",
 			Self::PromptCollapse => "prompt_collapse",
 			Self::NextLayout => "next_layout",
@@ -1065,7 +1085,7 @@ impl Command {
 			Self::ComposerText => Icon::Type,
 			Self::Chat(_) => Icon::Message,
 			Self::NativePrompt | Self::PromptCollapse => Icon::Terminal,
-			Self::PromptStyle | Self::PromptShape(_) => Icon::Ink,
+			Self::PromptStyle | Self::PromptPart(_) => Icon::Ink,
 			Self::PromptSegments => Icon::ListOrdered,
 			Self::NextLayout | Self::Layout(_) => Icon::Layers,
 			Self::Preferences | Self::OpenConfig | Self::ReloadConfig => Icon::Sliders,
@@ -1214,7 +1234,6 @@ impl Command {
 			Self::SecureKeyboardEntry => s.settings.secure_keyboard_entry,
 			Self::Fps => fps::is_open(app),
 			Self::Layout(layout) => s.settings.layout == layout,
-			Self::PromptShape(shape) => s.settings.prompt_shape == shape,
 			Self::Chat(chat) => s.settings.surface_chat == chat,
 			Self::SurfaceHeadings(headings) => s.settings.surface_headings == headings,
 			Self::LockSession => s.is_locked(s.space),
@@ -1554,8 +1573,12 @@ impl Command {
 				prefs::open(app, Some(prefs::Page::Terminal));
 				return;
 			},
-			Self::PromptShape(shape) => s.set_prompt_shape(shape),
-			Self::PromptCollapse => s.toggle_prompt_collapse(),
+			Self::PromptPart(part) => s.set_prompt_parts(part.next(&s.settings.prompt_config())),
+			Self::PromptCollapse => {
+				let mut parts = s.settings.prompt_parts.clone();
+				parts.collapse = !parts.collapse;
+				s.set_prompt_parts(parts);
+			},
 			Self::PromptSegments => {
 				prefs::open_prompt_segments(app);
 				return;

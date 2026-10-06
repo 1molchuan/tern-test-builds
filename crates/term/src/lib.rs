@@ -75,7 +75,7 @@ pub use self::{
 	},
 	pointer::PointerShape,
 	prompt_bar::{
-		PromptBar, PromptStyle, RowBar,
+		PromptBar, PromptShape, PromptStyle, RowBar,
 		model::{Layout, PromptConfig, ShellState, Values},
 	},
 	pty::{Inbox, Link, SYNC_TIMEOUT, Terminal},

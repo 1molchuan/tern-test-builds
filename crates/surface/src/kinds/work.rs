@@ -11,7 +11,10 @@
 //! - `hud`: `div.sf-checklist.hud[.open] > button.sf-ck-pill > svg.sf-ring +
 //!   span.t (the active item) + span.n` over a glass `div.sf-ck-pop` holding
 //!   the `full` list; a click opens or closes the popover and tells the program
-//!   (`activate`, item `hud`).
+//!   (`activate`, item `hud`). The pill stays between draws: a new active item
+//!   swaps in where the CSS asks (`--sf-swap`, `view::swap_text`), the count
+//!   changes as text (so a CSS text effect can roll it) and the ring's fill
+//!   moves on by its transition.
 //! - `reminder`: `div.sf-checklist.reminder[.open] > [div.sf-ck-rh` (role
 //!   button: icon, `span.t` "4 todos still open", `span.n` with the `note`,
 //!   chevron) `+ div.sf-ck-items]` (the open items only, disclosed on click).
@@ -46,7 +49,7 @@ use crate::{
 	kinds::{chips, layout, meter},
 	props::Props,
 	text::{self, Span},
-	view::{Cx, LocalKey, Mounted, Pass, State, local_key},
+	view::{self, Cx, LocalKey, Mounted, Pass, State, local_key},
 };
 
 /// Builds or patches a `checklist` or `agent`.
@@ -70,8 +73,9 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 	e
 }
 
-/// A 14px progress ring for `done` of `total` (`success` fill).
-fn ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, done: usize, total: usize) -> NodeId {
+/// A 14px progress ring for `done` of `total` (`success` fill): the `svg`
+/// and its fill circle.
+fn ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, done: usize, total: usize) -> [NodeId; 2] {
 	let svg = el(ui, parent, Tag::Svg, "sf-ring");
 	ui.set_attr(svg, "viewBox", "0 0 16 16");
 	ui.set_attr(svg, "aria-hidden", "true");
@@ -85,6 +89,13 @@ fn ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, done: usize, total: usize) -
 	}
 	ui.set_attr(fill, "pathLength", "1");
 	ui.set_attr(fill, "transform", "rotate(-90 8 8)");
+	fill_ring(ui, [svg, fill], done, total);
+	[svg, fill]
+}
+
+/// Fills [`ring`] `[svg, fill]` to `done` of `total`; a ring drawn before
+/// moves there by its CSS transition.
+fn fill_ring<A: 'static>(ui: &mut Ui<A>, [svg, fill]: [NodeId; 2], done: usize, total: usize) {
 	#[expect(clippy::cast_precision_loss, reason = "small counts")]
 	let frac = if total == 0 {
 		0.0
@@ -94,7 +105,6 @@ fn ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, done: usize, total: usize) -
 	ui.style(fill)
 		.set(P::StrokeDasharray, CssValue::Dashes(vec![Length::Px(frac), Length::Px(1.0)]));
 	ui.toggle_class(svg, "full", total > 0 && done == total);
-	svg
 }
 
 // ─── checklist ─────────────────────────────────────────────────────────────
@@ -148,6 +158,24 @@ struct Checklist {
 	open:  bool,
 	/// The props last drawn (redraws after a local flip).
 	last:  Option<Value>,
+	/// The HUD pill, kept between draws: its text and count change in place
+	/// (as the CSS asks: a swap, a roll) and its ring fills on.
+	pill:  Option<Pill>,
+	/// The text the pill shows.
+	shown: Vec<Span>,
+}
+
+/// A HUD checklist's drawn pill.
+#[derive(Clone, Copy)]
+struct Pill {
+	/// `button.sf-ck-pill`.
+	el:   NodeId,
+	/// [`ring`]'s `svg` and fill.
+	ring: [NodeId; 2],
+	/// `span.t`, the active item.
+	t:    NodeId,
+	/// `span.n`, the count.
+	n:    NodeId,
 }
 
 /// Reads the `phases` prop.
@@ -183,20 +211,24 @@ fn phases(p: Props<'_>) -> Vec<Phase> {
 fn checklist<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let value = Value::Object(node.props().clone());
 	m.state::<Checklist>().last = Some(value);
-	draw_checklist(cx.ui, m, node.id(), cx.rc);
+	if let Some((was, ms)) = draw_checklist(cx.ui, m, node.id(), cx.rc) {
+		cx.st.linger(cx.ui, was, ms);
+	}
 }
 
-/// (Re)draws a checklist from its last props.
+/// (Re)draws a checklist from its last props. Returns the old text a HUD
+/// pill swapped out ([`view::swap_text`]), for the view to keep while it
+/// leaves.
 fn draw_checklist<A: HasUi>(
 	ui: &mut Ui<A>,
 	m: &mut Mounted,
 	id: &str,
 	rc: &std::rc::Rc<std::cell::RefCell<State>>,
-) {
+) -> Option<(NodeId, f64)> {
 	let root = m.el;
 	let s = m.state::<Checklist>();
 	let Some(Value::Object(props)) = s.last.clone() else {
-		return;
+		return None;
 	};
 	let p = Props(&props);
 	let mode = p.str("mode").unwrap_or("full");
@@ -219,15 +251,41 @@ fn draw_checklist<A: HasUi>(
 	s.drawn = true;
 	let folds = s.folds.clone();
 	let open = s.open;
-	ui.clear_children(root);
+	// A HUD keeps its pill; everything else is drawn anew.
+	let pill = s
+		.pill
+		.filter(|p| mode == "hud" && ui.parent(p.el) == Some(root));
+	s.pill = pill;
+	// What a kept pill shows; a new one shows nothing yet.
+	let shown = std::mem::take(&mut s.shown);
+	let shown = if pill.is_some() { shown } else { Vec::new() };
+	let mut swapped = None;
+	for kid in ui.children(root).to_vec() {
+		if pill.is_none_or(|p| p.el != kid) && ui.node(kid).pseudo.is_none() {
+			ui.remove(kid);
+		}
+	}
 	let (done, total) = phases.iter().fold((0, 0), |(d, t), ph| {
 		let (a, b) = ph.progress();
 		(d + a, t + b)
 	});
 	match mode {
 		"hud" => {
-			let pill = el(ui, root, Tag::Button, "sf-ck-pill");
-			ring(ui, pill, done, total);
+			let pill = pill.unwrap_or_else(|| {
+				let pill = el(ui, root, Tag::Button, "sf-ck-pill");
+				let ring = ring(ui, pill, done, total);
+				let t = el(ui, pill, Tag::Span, "t");
+				let n = el(ui, pill, Tag::Span, "n");
+				let key = id.to_owned();
+				on(ui, rc, pill, move |st, ui| {
+					flip_open(st, ui, &key);
+					st.event(serde_json::json!({ "ev": "activate", "id": key, "item": "hud" }));
+				});
+				let pill = Pill { el: pill, ring, t, n };
+				m.state::<Checklist>().pill = Some(pill);
+				pill
+			});
+			fill_ring(ui, pill.ring, done, total);
 			let active = phases
 				.iter()
 				.flat_map(|ph| ph.items.iter())
@@ -238,32 +296,36 @@ fn draw_checklist<A: HasUi>(
 						.flat_map(|ph| ph.items.iter())
 						.find(|i| i.status == "pending")
 				});
-			let t = el(ui, pill, Tag::Span, "t");
-			match active {
-				Some(item) => text::append(ui, t, &item.text),
-				None => {
-					ui.append_text(
-						t,
-						if total > 0 && done == total {
-							"All done"
-						} else {
-							"Todos"
-						},
-					);
+			let words = active.map_or_else(
+				|| {
+					vec![Span::plain(if total > 0 && done == total {
+						"All done"
+					} else {
+						"Todos"
+					})]
 				},
+				|item| item.text.clone(),
+			);
+			// A new active item blur-replaces the old where the CSS asks.
+			if words != shown {
+				swapped = if shown.is_empty() {
+					None
+				} else {
+					view::swap_text(ui, pill.t)
+				};
+				if swapped.is_none() {
+					ui.clear_children(pill.t);
+				}
+				text::append(ui, pill.t, &words);
 			}
-			let n = el(ui, pill, Tag::Span, "n");
-			ui.append_text(n, &format!("{done}/{total}"));
-			ui.set_attr(pill, "aria-expanded", if open { "true" } else { "false" });
-			ui.set_attr(pill, "aria-label", format!("Todos, {done} of {total} done"));
+			m.state::<Checklist>().shown = words;
+			// The count changes as text, so a CSS text effect can roll it.
+			ui.set_text(pill.n, &format!("{done}/{total}"));
+			ui.set_attr(pill.el, "aria-expanded", if open { "true" } else { "false" });
+			ui.set_attr(pill.el, "aria-label", format!("Todos, {done} of {total} done"));
 			let pop = el(ui, root, Tag::Div, "sf-ck-pop");
 			ui.toggle_class(pop, "sf-hidden", !open);
 			full(ui, pop, &phases, &folds, &fresh, id, rc);
-			let key = id.to_owned();
-			on(ui, rc, pill, move |st, ui| {
-				flip_open(st, ui, &key);
-				st.event(serde_json::json!({ "ev": "activate", "id": key, "item": "hud" }));
-			});
 		},
 		"reminder" => {
 			let open_items: Vec<&Item> = phases
@@ -308,6 +370,7 @@ fn draw_checklist<A: HasUi>(
 	}
 	ui.set_attr(root, "role", "group");
 	ui.set_attr(root, "aria-label", format!("Todos, {done} of {total} done"));
+	swapped
 }
 
 /// Subscribes a click and Enter/Space on `el` to `f`.
@@ -402,7 +465,8 @@ fn full<A: HasUi>(
 					Some(i) => s.folds[i].1 = !s.folds[i].1,
 					None => s.folds.push((phase.clone(), !folded)),
 				}
-				draw_checklist(ui, m, &key, &own);
+				// A fold redraws the same pill text: nothing is swapped out.
+				let _ = draw_checklist(ui, m, &key, &own);
 				st.dirty = true;
 			});
 		}

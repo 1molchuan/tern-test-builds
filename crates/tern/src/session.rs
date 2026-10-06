@@ -758,6 +758,9 @@ pub struct Session {
 	/// How Tern-rendered prompts look, as told to the daemons and applied
 	/// here ([`Settings::prompt_config`], [`Self::apply_prompt_config`]).
 	prompt_config:      stencil_term::PromptConfig,
+	/// How Tern-rendered prompts look while the user hovers a choice
+	/// ([`Self::preview_prompt`]); `None`: as [`Self::prompt_config`].
+	prompt_preview:     Option<stencil_term::PromptConfig>,
 	/// The prompt engine of the panes whose programs run in this process.
 	prompts:            prompt::Prompts,
 	/// Bumped on every change views render.
@@ -933,6 +936,7 @@ impl Session {
 			colors: stencil_term::Theme::default(),
 			scrollback,
 			prompt_config,
+			prompt_preview: None,
 			prompts: prompt::Prompts::default(),
 			version: 0,
 			ephemeral,
@@ -1415,13 +1419,12 @@ impl Session {
 			self.settings.native_completion,
 		));
 		let native = self.settings.prompt();
-		// A preset's bar is computed here: its shell reports what the
-		// engine's segments read.
-		let computed = native
-			.filter(|&style| prompt::computed(style))
-			.map(|style| prompt::adopt(style, &self.prompt_config));
-		if computed.is_some() {
-			env.push(prompt::prompt_env());
+		// A native prompt's bar is computed here, in the style shown now:
+		// its shell reports what the engine's segments read and follows
+		// its control file.
+		let shown = native.map(|_| self.shown_prompt().clone());
+		if let Some(config) = &shown {
+			env.extend(self.prompts.prepare(id, config));
 		}
 		let (mut program, mut args, mut cwd) = (program.to_owned(), args.to_vec(), cwd.to_path_buf());
 		self.filter_spawn_here(&mut program, &mut args, &mut cwd, &mut env);
@@ -1448,7 +1451,7 @@ impl Session {
 		match spawned {
 			Ok(mut term) => {
 				term.screen_mut().set_surface_env(surfaces);
-				if let Some(config) = &computed {
+				if let Some(config) = &shown {
 					term.screen_mut().set_prompt_config(config.clone());
 					self.prompts.open(move || engine_wake(), id, config, cwd);
 				}
@@ -1459,6 +1462,7 @@ impl Session {
 			},
 			Err(error) => {
 				tracing::error!(id, program, error = %error, "cannot start pane program");
+				self.prompts.close(id);
 				let text = error.to_string();
 				pane.error = Some(text.clone());
 				self.toasts.push(Toast {
@@ -2791,33 +2795,27 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// Draws native prompts of shells started from now on in `style` and
-	/// saves it.
+	/// Starts the native prompt from preset `style` (or the user's p10k
+	/// config): every part goes back to the preset's but whether past
+	/// prompts collapse. Saves it; every terminal follows.
 	pub fn set_prompt_style(&mut self, style: stencil_term::PromptStyle) {
 		self.settings.prompt_style = style;
+		let collapse = self.settings.prompt_parts.collapse;
+		self.settings.prompt_parts =
+			stencil_term::prompt_bar::design::Parts { collapse, ..Default::default() };
 		self.save_settings();
 	}
 
-	/// Draws native prompt segment backgrounds in `shape` and saves it;
-	/// every bar on screen redraws in it.
-	pub fn set_prompt_shape(&mut self, shape: stencil_term::PromptShape) {
-		self.settings.prompt_shape = shape;
+	/// Uses `parts` over the native prompt's preset and saves them; every
+	/// terminal draws them at once.
+	pub fn set_prompt_parts(&mut self, parts: stencil_term::prompt_bar::design::Parts) {
+		self.settings.prompt_parts = parts;
 		self.save_settings();
 	}
 
-	/// Shows `layout`'s segments in native prompt bars instead of the
-	/// style's (`None`: the style's own) and saves it; every pane computes
-	/// and draws them from now on, bars already on screen included.
-	pub fn set_prompt_segments(&mut self, layout: Option<stencil_term::Layout>) {
-		self.settings.prompt_segments = layout;
-		self.save_settings();
-	}
-
-	/// Collapses past prompts to their prompt character, or keeps a dim
-	/// copy of each bar, and saves it; bars on screen follow.
-	pub fn toggle_prompt_collapse(&mut self) {
-		self.settings.prompt_collapse = !self.settings.prompt_collapse;
-		self.save_settings();
+	/// The terminal colors programs see now ([`Self::set_colors`]).
+	pub const fn colors(&self) -> &stencil_term::Theme {
+		&self.colors
 	}
 
 	/// Switches every program (and those started later) to `colors`, the

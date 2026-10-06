@@ -20,15 +20,16 @@
 # host (see ../ssh/ssh.sh), unless the startup files defined one.
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title, no-cursor and no-ssh. native-prompt=<style> (a preset, with the
-# width of its prompt in TERN_PROMPT_COLUMNS and the variables to report in
-# TERN_PROMPT_ENV) has the terminal draw the prompt: see native-prompt.bash,
+# no-title, no-cursor and no-ssh. native-prompt=<style> (with the width of a
+# preset's prompt in TERN_PROMPT_COLUMNS, the variables to report in
+# TERN_PROMPT_ENV and the file that tells the style later in
+# TERN_PROMPT_FILE) has the terminal draw the prompt: see native-prompt.bash,
 # next to this file.
 
 [[ $- == *i* ]] || return
 [[ -n ${KITTY_SHELL_INTEGRATION-} ]] || return
 if [[ -n ${_ksi_loaded-} ]]; then
-	builtin unset KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV
+	builtin unset KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE
 	return
 fi
 _ksi_loaded=1
@@ -41,8 +42,9 @@ _ksi_posix_env=${KITTY_BASH_POSIX_ENV-}
 # alone: no command it runs, the startup files' included, sees them.
 _ksi_npp_columns=${TERN_PROMPT_COLUMNS-}
 _ksi_npp_env=${TERN_PROMPT_ENV-}
+_ksi_npp_file=${TERN_PROMPT_FILE-}
 builtin unset KITTY_SHELL_INTEGRATION KITTY_BASH_INJECT KITTY_BASH_RCFILE
-builtin unset TERN_PROMPT_COLUMNS TERN_PROMPT_ENV
+builtin unset TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE
 builtin unset KITTY_BASH_POSIX_ENV ENV
 
 _ksi_sourceable() { [[ -f $1 && -r $1 ]]; }
@@ -482,15 +484,14 @@ _ksi_arm() {
 	_ksi_state=0
 }
 
-# A preset's native prompt, which needs the marks (the terminal attaches the
-# bar at OSC 133;A) and the width of the prompt the terminal draws; the
-# variables it reports are optional.
-if [[ -n $_ksi_native_prompt && $_ksi_native_prompt != imported ]] &&
-	[[ $_ksi_npp_columns == [0-9]* && $_ksi_npp_columns != *[!0-9]* ]] &&
-	(( _ksi_marks )) && [[ -r ${BASH_SOURCE[0]%/*}/native-prompt.bash ]]; then
+# The native prompt, in any style (`imported` too: the style may change while
+# the shell runs), which needs the marks: the terminal attaches the bar at
+# OSC 133;A.
+if [[ -n $_ksi_native_prompt ]] && (( _ksi_marks )) &&
+	[[ -r ${BASH_SOURCE[0]%/*}/native-prompt.bash ]]; then
 	builtin source "${BASH_SOURCE[0]%/*}/native-prompt.bash"
 fi
-builtin unset _ksi_native_prompt _ksi_npp_columns _ksi_npp_env
+builtin unset _ksi_native_prompt _ksi_npp_columns _ksi_npp_env _ksi_npp_file
 # The parts go on lines of their own: the user's prompt command may end in `;`
 # or a comment, which `; ` would turn into a syntax error or comment out.
 if [[ -z ${PROMPT_COMMAND[*]} ]]; then

@@ -1,6 +1,16 @@
 # Tern's native prompt for fish. Sourced by the fish integration when the
-# terminal asks for a preset style (`native-prompt=<style>`, any but
-# `imported`), with TERN_PROMPT_COLUMNS and TERN_PROMPT_ENV as arguments.
+# terminal asks for a native prompt (`native-prompt=<style>`, any style),
+# with the style, TERN_PROMPT_COLUMNS, TERN_PROMPT_ENV and TERN_PROMPT_FILE
+# as arguments.
+#
+# The style can change while fish runs (a pick in Tern's settings, or a
+# preview while one is hovered): TERN_PROMPT_FILE holds one line
+# `<style>\t<columns>`, read at every prompt (a builtin `read`, no fork);
+# without it the spawn's style and columns stay. A preset style has the
+# native prompt below; `imported` (the user's own powerlevel10k
+# configuration, which only zsh draws) has the user's own prompt, marked as
+# the plain integration marks it. fish reports its state at every prompt
+# either way, so Tern can draw any preset at once.
 #
 # Tern computes and draws the whole prompt; fish reports only what the shell
 # alone knows. Before each prompt is drawn, fish writes to the terminal
@@ -25,28 +35,35 @@
 # follows it: fish 4 writes that mark itself, and for fish 3 (or fish 4
 # without its mark-prompt feature) the prompt carries it.
 #
-# The takeover: fish_prompt, fish_right_prompt and fish_mode_prompt are ours
-# from here on and claimed again at every prompt, before fish runs them, so a
-# prompt the user's configuration (config.fish, conf.d, starship, tide,
-# oh-my-fish) defines later never draws.
+# The takeover: fish_prompt, fish_right_prompt and fish_mode_prompt are
+# claimed at every prompt, before fish runs them, so a prompt the user's
+# configuration (config.fish, conf.d, starship, tide, oh-my-fish) defines
+# later never draws natively. The user's own are kept (`__npp_user_<name>`)
+# for `imported`, taken again whenever the user defines new ones.
 #
 # No forks per prompt: everything comes from fish's own variables and
 # builtins.
 
-# The prompt: the blank columns, the marks fish doesn't write itself. fish
+# The description of the prompt functions this file defines, which tells
+# them from the user's.
+set --global __npp_mark "Tern's native prompt:"
+# The spawn's style and columns, and the control file.
+set --global __npp_spawn $argv[1] $argv[2]
+set --global __npp_file $argv[4]
+
+# The marks fish doesn't write itself around a native prompt's columns: fish
 # 4.1 and later write OSC 133;A unless the mark-prompt feature is off, 4.0
 # always (`test-feature` doesn't know the feature there), fish 3 never; none
 # writes OSC 133;B.
-set --global __npp_line (string repeat -n $argv[1] ' ')
-set --global __npp_line "$__npp_line"\e']133;B'\a
+set --global __npp_mark_start ''
 status test-feature mark-prompt 2>/dev/null
 or begin
 	test $status = 2; and not string match -qr '^[0-3]\.' -- $version
 end
-or set __npp_line \e']133;A'\a"$__npp_line"
+or set __npp_mark_start \e']133;A'\a
 
 # The variables to report, by name: TERN_PROMPT_ENV, colon-separated.
-set --global __npp_env_keys (string match -r '^[A-Za-z_][A-Za-z0-9_]*$' -- (string split : -- "$argv[2]"))
+set --global __npp_env_keys (string match -r '^[A-Za-z_][A-Za-z0-9_]*$' -- (string split : -- "$argv[3]"))
 
 # The effective uid, which stays for the session.
 set --global __npp_uid "$EUID"
@@ -93,21 +110,77 @@ function __npp_state --description "The native prompt's shell state"
 	printf '{%s}' (string join , -- $f)
 end
 
-# Sends the state of the prompt fish is about to draw, and the mark that
-# puts its bar above the row the cursor is on: the prompt's.
+# Sends the state of the prompt fish is about to draw. With the native
+# prompt, also the mark that puts its bar above the row the cursor is on:
+# the prompt's (the user's own prompt marks itself when fish draws it).
 function __npp_send --description "Sends the native prompt's shell state"
 	__ksi_printf '\e_npp;s;%s\e\\\\' (__npp_state)
-	__ksi_prompt_start
+	set -q __npp_line[1]; and __ksi_prompt_start
 end
 
+# The style for this prompt, from the control file or the spawn: sets
+# `__npp_line` (the native prompt: the blank columns and their marks) for a
+# preset, erases it for `imported`.
+function __npp_style --description "Picks the prompt's style"
+	set --local spec $__npp_spawn
+	if test -n "$__npp_file" -a -f "$__npp_file" -a -r "$__npp_file"
+		read --local line <$__npp_file
+		set --local fields (string split \t -- "$line")
+		test -n "$fields[1]" -a -n "$fields[2]"; and set spec $fields[1..2]
+	end
+	if test "$spec[1]" = imported; or not string match -qr '^[0-9]+$' -- "$spec[2]"
+		set --erase __npp_line
+	else if not set -q __npp_line[1]; or test "$spec[2]" != "$__npp_columns"
+		set --global __npp_columns $spec[2]
+		set --global __npp_line "$__npp_mark_start"(string repeat -n $spec[2] ' ')\e']133;B'\a
+	end
+end
+
+# Keeps the user's own prompt functions (what config.fish, a theme or the
+# functions directory defines, autoloaded here) and puts the native
+# prompt's in their place.
 function __npp_claim --description "Makes the native prompt fish's prompt"
-	function fish_prompt --description "Tern's native prompt: the columns Tern draws over"
-		printf %s $__npp_line
+	for name in fish_prompt fish_right_prompt fish_mode_prompt
+		functions -q $name; or continue
+		# Ours say so in their description (where fish says a function
+		# comes from depends on how it was run).
+		set --local details (functions --details --verbose $name)
+		test "$details[5]" = "$__npp_mark $name"; and continue
+		functions --erase __npp_user_$name
+		functions --copy $name __npp_user_$name
 	end
-	function fish_right_prompt --description "Tern draws the right side in the bar"
+	function fish_prompt --description "$__npp_mark fish_prompt"
+		set --local last $status
+		if set -q __npp_line[1]
+			printf %s $__npp_line
+			return
+		end
+		# `imported`: the user's own prompt, seeing the last command's status,
+		# in the marks: the start now, before fish draws it, the end after it.
+		# (On its last line: a prompt that ends its output with a newline, as
+		# `echo` does, is not one line longer.)
+		__ksi_prompt_start
+		printf '%s\e]133;B\a' (string join \n -- (__npp_user fish_prompt $last) | string collect)
 	end
-	function fish_mode_prompt --description "The native prompt has no mode indicator"
+	function fish_right_prompt --description "$__npp_mark fish_right_prompt"
+		set --local last $status
+		set -q __npp_line[1]; or __npp_user fish_right_prompt $last
 	end
+	function fish_mode_prompt --description "$__npp_mark fish_mode_prompt"
+		set --local last $status
+		set -q __npp_line[1]; or __npp_user fish_mode_prompt $last
+	end
+end
+
+# Runs the user's own prompt function `name`, with `$status` back at `last`.
+function __npp_user --argument-names name last --description "Runs the user's own prompt function"
+	functions -q __npp_user_$name; or return 0
+	__npp_return $last
+	__npp_user_$name
+end
+
+function __npp_return --argument-names code --description "Sets the status"
+	return $code
 end
 
 set --global __npp_status 0
@@ -126,6 +199,7 @@ end
 # Every prompt starts here, on the prompt's row, before fish runs
 # fish_prompt.
 function __npp_prompt --on-event fish_prompt --description "Takes the prompt and sends its state"
+	__npp_style
 	__npp_claim
 	# A duration only when a command line ran since the last prompt.
 	set --global __npp_duration $__npp_ran_duration
@@ -139,5 +213,3 @@ function __npp_cancel --on-event fish_cancel --description "Starts a new prompt 
 	set --erase __npp_duration
 	__npp_send
 end
-
-__npp_claim

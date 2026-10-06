@@ -11,14 +11,15 @@
 //! divider lines are strokes ([`gfx::Scene::stroke`]), so a bar is crisp at
 //! any zoom and scale.
 //!
-//! A bar side is a [`Strip`]: a cap column at each end and its blocks'
-//! columns between, one divider column between two blocks unless the second
-//! is joined to the first. The columns are the same in every shape, so a
-//! shape change moves no text: [`pieces`] decides, per shape, which of them
-//! each block's background covers and what edges and lines go over the cap
-//! and divider columns.
+//! A bar side is a [`Strip`]: a cap at each end and its blocks' columns
+//! between, one divider column between two blocks unless the second is
+//! joined to the first. The end cap is a column; the start cap is one too
+//! but for [`PromptShape::Fade`]'s three-stripe lead-in ([`lead`]), so a
+//! shape change moves text only to or from the fade: [`pieces`] decides, per
+//! shape, which columns each block's background covers and what edges and
+//! lines go over the cap and divider columns.
 
-use stencil_term::Color;
+use stencil_term::{Color, PromptShape};
 use stencil_ui::{PaintCx, color::Rgba, gfx};
 use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Stroke, Transform};
 
@@ -26,74 +27,50 @@ use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Stroke, Transform};
 const K: f32 = 0.552_284_8;
 /// Tags the bar edges' masks in the shared mask cache.
 const KEY: u64 = u64::from_be_bytes(*b"tv-shape");
-/// A chip's corner radius, per row height ([`PromptShape::Chips`]).
-const CHIP: f32 = 0.3;
+/// A chip's corner radius, per chip height ([`PromptShape::Chips`]; the
+/// native chips' 6 px on their 16.5 px).
+const CHIP: f32 = 0.36;
+/// The part of the column between two chips left bare, per cell width (the
+/// native chips' 6 px gap at a 7.8 px cell).
+const CHIP_GAP: f32 = 0.77;
+/// How far a chip stays off the row's top and bottom, per row height (the
+/// native chips' 1 px of an 18.5 px row), at least a device pixel.
+const CHIP_INSET: f32 = 0.055;
 
-/// How shaped prompt bars draw their blocks: the edges at a side's ends
-/// and between two blocks. The right side mirrors the left (its start is at
-/// the row's right edge) but for the slants' lean.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum PromptShape {
-	/// A rounded start, thin chevrons between blocks, a pointed end.
-	#[default]
-	Rounded,
-	/// Rounded at both ends, thin chevrons between blocks.
-	Pill,
-	/// Powerline arrows: a filled arrow where the background changes, a
-	/// thin chevron where it doesn't; a flat start.
-	Arrow,
-	/// Parallelogram edges: slanted ends and dividers.
-	Slanted,
-	/// Flat edges, thin vertical lines between blocks of one color.
-	Square,
-	/// Every block a rounded chip of its own, a column apart.
-	Chips,
-}
-
-impl PromptShape {
-	/// Every shape, in a picker's order.
-	pub const ALL: [Self; 6] =
-		[Self::Rounded, Self::Pill, Self::Arrow, Self::Slanted, Self::Square, Self::Chips];
-
-	/// The shape's name, as settings spell it.
-	pub const fn name(self) -> &'static str {
-		match self {
-			Self::Rounded => "rounded",
-			Self::Pill => "pill",
-			Self::Arrow => "arrow",
-			Self::Slanted => "slanted",
-			Self::Square => "square",
-			Self::Chips => "chips",
-		}
-	}
-
-	/// The shape named `name` ([`PromptShape::name`]).
-	pub fn parse(name: &str) -> Option<Self> {
-		Self::ALL.into_iter().find(|shape| shape.name() == name)
-	}
-
-	/// The shape's title, as a picker labels it.
-	pub const fn title(self) -> &'static str {
-		match self {
-			Self::Rounded => "Rounded",
-			Self::Pill => "Pill",
-			Self::Arrow => "Arrow",
-			Self::Slanted => "Slanted",
-			Self::Square => "Square",
-			Self::Chips => "Chips",
-		}
-	}
-
-	/// The edge between two blocks: its fill where their backgrounds differ,
-	/// its line where they are the same.
-	const fn divider(self) -> Edge {
-		match self {
-			Self::Rounded | Self::Pill | Self::Arrow | Self::Chips => Edge::Arrow,
-			Self::Slanted => Edge::Slant,
-			Self::Square => Edge::Mid,
-		}
+/// The edge between two blocks in `shape`: its fill where their
+/// backgrounds differ, its line where they are the same.
+const fn divider(shape: PromptShape) -> Edge {
+	match shape {
+		PromptShape::Auto
+		| PromptShape::Rounded
+		| PromptShape::Pill
+		| PromptShape::Arrow
+		| PromptShape::Chips => Edge::Arrow,
+		PromptShape::Slanted => Edge::Slant,
+		PromptShape::Square => Edge::Mid,
+		PromptShape::Fade => Edge::Round,
 	}
 }
+
+/// Columns a side's caps take in `shape`, (start, end): one each but for
+/// [`PromptShape::Fade`]'s three-stripe start and [`PromptShape::Chips`],
+/// whose chips are their blocks' columns alone (as the native chips are).
+pub const fn caps(shape: PromptShape) -> (u16, u16) {
+	match shape {
+		PromptShape::Fade => (FADE, 1),
+		PromptShape::Chips => (0, 0),
+		_ => (1, 1),
+	}
+}
+
+/// Columns of [`PromptShape::Fade`]'s stripes, `░▒▓`.
+const FADE: u16 = 3;
+/// How much of the first block's color each of [`PromptShape::Fade`]'s
+/// stripes takes over the background, from the outermost.
+const STRIPES: [f32; FADE as usize] = [0.3, 0.55, 0.8];
+/// The part of its column a stripe leaves bare on its block's side, so the
+/// three read as stripes.
+const STRIPE_GAP: f32 = 0.18;
 
 /// How an outline is drawn, in cell units (0 at the left / top edge, 1 at
 /// the right / bottom).
@@ -230,8 +207,8 @@ pub struct Strip {
 /// One block's columns in a [`Strip`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slab {
-	/// Its first column, counted from the strip's start (the start cap is
-	/// column 0).
+	/// Its first column, counted from the strip's start (the start cap's
+	/// columns come first).
 	pub at:   u16,
 	/// The columns its text takes.
 	pub cols: u16,
@@ -267,12 +244,15 @@ impl Strip {
 	}
 }
 
-/// A shaped bar's backgrounds on a row: its sides and whether it is a past
-/// prompt's (drawn faded toward the grid's background).
+/// A shaped bar's backgrounds on a row: its sides, the shape they are laid
+/// out for (never [`PromptShape::Auto`]) and whether it is a past prompt's
+/// (drawn faded toward the grid's background).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plates {
 	/// The sides with blocks.
 	pub strips: Vec<Strip>,
+	/// Their shape.
+	pub shape:  PromptShape,
 	/// A past prompt's bar.
 	pub past:   bool,
 }
@@ -302,14 +282,29 @@ pub enum Edge {
 	Lead,
 	/// A vertical line through the middle. Filled: the half before it.
 	Mid,
+	/// ◗: a half ellipse bulging from the column's start side. Filled: the
+	/// earlier block's rounded end.
+	Round,
 }
 
 impl Edge {
-	/// The polygon of its fill and the polyline of its line, on a mirrored
-	/// side or not. Slants keep their lean on the right side (a
-	/// parallelogram, as powerlevel10k's slanted separators): only which
-	/// half is filled swaps.
-	const fn outline(self, mirrored: bool) -> (&'static [[f32; 2]], &'static [[f32; 2]]) {
+	/// Its fill and its line, on a mirrored side or not. Slants keep their
+	/// lean on the right side (a parallelogram, as powerlevel10k's slanted
+	/// separators): only which half is filled swaps.
+	const fn outline(self, mirrored: bool) -> (Outline, Outline) {
+		if matches!(self, Self::Round) {
+			return (Outline::Half { right: !mirrored, solid: true }, Outline::Half {
+				right: !mirrored,
+				solid: false,
+			});
+		}
+		let (fill, line) = self.polygons(mirrored);
+		(Outline::Fill(fill), Outline::Line(line))
+	}
+
+	/// The polygon of its fill and the polyline of its line (not for
+	/// [`Self::Round`], which is curved).
+	const fn polygons(self, mirrored: bool) -> (&'static [[f32; 2]], &'static [[f32; 2]]) {
 		const SLASH: &[[f32; 2]] = &[[1.0, 0.0], [0.0, 1.0]];
 		const MID: &[[f32; 2]] = &[[0.5, 0.0], [0.5, 1.0]];
 		const HALF: &[[f32; 2]] = &[[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]];
@@ -320,7 +315,7 @@ impl Edge {
 			(Self::Slant, false) | (Self::Lead, true) => (UPPER_LEFT, SLASH),
 			(Self::Slant, true) | (Self::Lead, false) => (LOWER_RIGHT, SLASH),
 			(Self::Mid, false) => (HALF, MID),
-			(Self::Mid, true) => (OTHER_HALF, MID),
+			(Self::Mid, true) | (Self::Round, _) => (OTHER_HALF, MID),
 		}
 	}
 
@@ -331,6 +326,7 @@ impl Edge {
 			Self::Slant => 1,
 			Self::Lead => 2,
 			Self::Mid => 3,
+			Self::Round => 4,
 		};
 		n * 2 + mirrored as u64
 	}
@@ -347,11 +343,15 @@ pub enum Piece {
 	/// `edge`'s line over column `col`, on a `bg` background: a thin
 	/// divider in a shade of it.
 	Line { col: u16, edge: Edge, bg: Color },
+	/// Stripe `step` (0 outermost) of [`PromptShape::Fade`]'s lead-in over
+	/// column `col`, in a share ([`STRIPES`]) of `bg` over the background.
+	Stripe { col: u16, step: u8, bg: Color },
 }
 
 /// What `strip` draws in `shape`: backgrounds first, then the edges over
 /// them.
 pub fn pieces(shape: PromptShape, strip: &Strip) -> Vec<Piece> {
+	let shape = shape.resolve(None);
 	let blocks = &strip.blocks;
 	let (Some(first), Some(last)) = (blocks.first(), blocks.last()) else {
 		return Vec::new();
@@ -361,13 +361,24 @@ pub fn pieces(shape: PromptShape, strip: &Strip) -> Vec<Piece> {
 	let mut backs: Vec<(u16, u16)> = blocks.iter().map(|b| (b.at, b.at + b.cols)).collect();
 	let mut edges = Vec::new();
 	let (start_round, end_round) = match shape {
-		PromptShape::Rounded => (Round::Full, Round::Flat),
+		PromptShape::Auto | PromptShape::Rounded => (Round::Full, Round::Flat),
 		PromptShape::Pill => (Round::Full, Round::Full),
 		PromptShape::Chips => (Round::Chip, Round::Chip),
-		PromptShape::Arrow | PromptShape::Slanted | PromptShape::Square => (Round::Flat, Round::Flat),
+		PromptShape::Arrow | PromptShape::Slanted | PromptShape::Square | PromptShape::Fade => {
+			(Round::Flat, Round::Flat)
+		},
 	};
 	match shape {
-		PromptShape::Rounded | PromptShape::Arrow => {
+		PromptShape::Fade => {
+			// The stripes take the start cap's columns, the first block's
+			// background starts after them.
+			for step in 0..first.at.min(FADE) {
+				let step = u8::try_from(step).unwrap_or(0);
+				edges.push(Piece::Stripe { col: u16::from(step), step, bg: first.bg });
+			}
+			edges.push(Piece::Fill { col: end, edge: Edge::Round, bg: last.bg });
+		},
+		PromptShape::Auto | PromptShape::Rounded | PromptShape::Arrow => {
 			backs[0].0 = 0;
 			edges.push(Piece::Fill { col: end, edge: Edge::Arrow, bg: last.bg });
 		},
@@ -389,7 +400,7 @@ pub fn pieces(shape: PromptShape, strip: &Strip) -> Vec<Piece> {
 		if b.at == col || chip {
 			continue;
 		}
-		let edge = shape.divider();
+		let edge = divider(shape);
 		if a.bg == b.bg {
 			backs[i].1 = col + 1;
 			edges.push(Piece::Line { col, edge, bg: a.bg });
@@ -505,9 +516,14 @@ pub enum Side {
 }
 
 impl Side {
-	/// The side `polygon` (in column units) runs a whole edge along: the
-	/// one whose two corners it holds.
-	fn of(polygon: &[[f32; 2]]) -> Self {
+	/// The side filled `outline` runs a whole edge along: a polygon's
+	/// that holds two of its corners, a half ellipse's flat one.
+	fn of(outline: Outline) -> Self {
+		let polygon = match outline {
+			Outline::Fill(polygon) => polygon,
+			Outline::Half { right, .. } => return if right { Self::Left } else { Self::Right },
+			Outline::Line(_) => return Self::Left,
+		};
 		let on = |x: f32| {
 			polygon
 				.iter()
@@ -544,15 +560,42 @@ pub fn prims(
 	let snap = |v: f32| (v * scale).round() / scale;
 	let (y0, y1) = (snap(top), snap(top + h));
 	let edge_x = |c: u16| snap(x + f32::from(c) * w);
+	let chip = shape.resolve(None) == PromptShape::Chips;
 	let pieces = pieces(shape, strip);
 	let mut out = Vec::with_capacity(pieces.len());
 	for piece in pieces {
 		match piece {
 			Piece::Back { start, end, bg, first, last } => {
 				let (a, b) = strip.span(start, end);
-				let (x0, x1) = (edge_x(a), edge_x(b));
+				let (mut x0, mut x1) = (edge_x(a), edge_x(b));
+				// A chip reaches into the column between it and the next one,
+				// leaving [`CHIP_GAP`] of it bare, as the native chips' gap.
+				if chip {
+					let reach = snap(w * (1.0 - CHIP_GAP) * 0.5);
+					// Only a chip's own ends, not a joined block's inside it.
+					let start_inner = start > 0 && first != Round::Flat;
+					let end_inner = end < strip.cols && last != Round::Flat;
+					let (left_inner, right_inner) = if strip.mirrored {
+						(end_inner, start_inner)
+					} else {
+						(start_inner, end_inner)
+					};
+					if left_inner {
+						x0 -= reach;
+					}
+					if right_inner {
+						x1 += reach;
+					}
+				}
 				let width = x1 - x0;
 				let both = first != Round::Flat && last != Round::Flat;
+				// Chips stand off the row's edges, as the native chips do.
+				let inset = if chip {
+					snap((y1 - y0) * CHIP_INSET).max(1.0 / scale)
+				} else {
+					0.0
+				};
+				let (y0, y1) = (y0 + inset, y1 - inset);
 				let radius = |round: Round| -> f32 {
 					let r = match round {
 						Round::Flat => 0.0,
@@ -571,13 +614,13 @@ pub fn prims(
 				out.push(Prim::Rect { rect, radii, color: color(bg) });
 			},
 			Piece::Fill { col, edge, bg } => {
-				let (polygon, _) = edge.outline(strip.mirrored);
+				let (outline, _) = edge.outline(strip.mirrored);
 				let c = strip.column(col);
 				let column = gfx::Rect::new(edge_x(c), y0, edge_x(c + 1) - edge_x(c), y1 - y0);
 				let Some((mut rect, mut size)) = device_box(column, scale) else {
 					continue;
 				};
-				let side = Side::of(polygon);
+				let side = Side::of(outline);
 				#[expect(clippy::cast_precision_loss, reason = "a pixel or two")]
 				let reach = OVERLAP as f32 / scale;
 				if side == Side::Left {
@@ -586,7 +629,6 @@ pub fn prims(
 				rect.w += reach;
 				size[0] += OVERLAP;
 				let key = KEY ^ edge.id(strip.mirrored);
-				let outline = Outline::Fill(polygon);
 				out.push(Prim::Mask { key, rect, size, outline, side, color: color(bg) });
 			},
 			Piece::Line { col, edge, bg } => {
@@ -598,8 +640,23 @@ pub fn prims(
 				};
 				// Line keys after the fills'.
 				let key = KEY ^ (edge.id(strip.mirrored) + 16);
-				let (outline, color) = (Outline::Line(line), rule(color(bg), mix));
-				out.push(Prim::Mask { key, rect, size, outline, side: Side::Left, color });
+				let color = rule(color(bg), mix);
+				out.push(Prim::Mask { key, rect, size, outline: line, side: Side::Left, color });
+			},
+			Piece::Stripe { col, step, bg } => {
+				let c = strip.column(col);
+				let (mut x0, mut x1) = (edge_x(c), edge_x(c + 1));
+				// Bare on the block's side: toward the strip's end.
+				let gap = snap((x1 - x0) * STRIPE_GAP);
+				if strip.mirrored {
+					x0 += gap;
+				} else {
+					x1 -= gap;
+				}
+				let share = STRIPES[usize::from(step).min(STRIPES.len() - 1)];
+				let color = self::mix(color(Color::Default), color(bg), share);
+				let rect = gfx::Rect::new(x0, y0, x1 - x0, y1 - y0);
+				out.push(Prim::Rect { rect, radii: gfx::Radii::ZERO, color });
 			},
 		}
 	}
@@ -630,14 +687,16 @@ pub fn draw(
 
 /// Draws edge `outline` (in column units) over `pix`. A line is one light
 /// box-drawing stroke inside the column across and past its top and bottom
-/// along, cut square by them ([`rasterize_line`]). A filled polygon's column
-/// is all but `pix`'s first [`OVERLAP`] pixels (`side` left) or its last,
-/// which carry the polygon's edge on that side on into the block beside it.
+/// along, cut square by them ([`rasterize_line`]); an arc is the powerline
+/// sprite's ([`rasterize`]). A filled edge's column is all but `pix`'s
+/// first [`OVERLAP`] pixels (`side` left) or its last, which carry the
+/// edge's side on into the block beside it.
 pub fn rasterize_edge(outline: Outline, side: Side, pix: &mut PixmapMut<'_>) {
 	let polygon = match outline {
 		Outline::Fill(polygon) => polygon,
 		Outline::Line(points) => return rasterize_line(points, pix),
-		Outline::Half { .. } => return rasterize(outline, pix),
+		Outline::Half { right, solid: true } => return rasterize_round(right, pix),
+		Outline::Half { solid: false, .. } => return rasterize(outline, pix),
 	};
 	#[expect(clippy::cast_precision_loss, reason = "a cell's size in device pixels")]
 	let (w, h, o) = (pix.width() as f32, pix.height() as f32, OVERLAP as f32);
@@ -670,6 +729,34 @@ pub fn rasterize_edge(outline: Outline, side: Side, pix: &mut PixmapMut<'_>) {
 			if side == Side::Left { o } else { w },
 			b,
 		) {
+		pb.push_rect(band);
+	}
+	let Some(path) = pb.finish() else {
+		return;
+	};
+	pix.fill_path(&path, &Paint::default(), FillRule::Winding, Transform::identity(), None);
+}
+
+/// Draws a filled half ellipse over `pix`: bulging right from the column's
+/// left edge (`right`) or left from its right edge, across the column's
+/// width and height, the column being all of `pix` but [`OVERLAP`] pixels
+/// on the flat side, which carry the flat edge on into the block beside it.
+fn rasterize_round(right: bool, pix: &mut PixmapMut<'_>) {
+	#[expect(clippy::cast_precision_loss, reason = "a cell's size in device pixels")]
+	let (w, h, o) = (pix.width() as f32, pix.height() as f32, OVERLAP as f32);
+	let (rx, ry) = (w - o, h * 0.5);
+	let (cx, s) = if right { (o, 1.0) } else { (w - o, -1.0) };
+	let mut pb = PathBuilder::new();
+	pb.move_to(cx, 0.0);
+	pb.cubic_to(cx + s * K * rx, 0.0, cx + s * rx, ry - K * ry, cx + s * rx, ry);
+	pb.cubic_to(cx + s * rx, ry + K * ry, cx + s * K * rx, h, cx, h);
+	pb.close();
+	let band = if right {
+		tiny_skia::Rect::from_ltrb(0.0, 0.0, o, h)
+	} else {
+		tiny_skia::Rect::from_ltrb(w - o, 0.0, w, h)
+	};
+	if let Some(band) = band {
 		pb.push_rect(band);
 	}
 	let Some(path) = pb.finish() else {
@@ -723,7 +810,12 @@ mod tests {
 	/// A strip of blocks (columns, background, joined) from column 0, with
 	/// its caps and dividers.
 	fn strip(blocks: &[(u16, Color, bool)], mirrored: bool) -> Strip {
-		let mut at = 1;
+		strip_in(PromptShape::Rounded, blocks, mirrored)
+	}
+
+	/// [`strip`] laid out for `shape` (its start cap's columns).
+	fn strip_in(shape: PromptShape, blocks: &[(u16, Color, bool)], mirrored: bool) -> Strip {
+		let mut at = caps(shape).0;
 		let mut slabs = Vec::new();
 		for (i, &(cols, bg, joined)) in blocks.iter().enumerate() {
 			if i > 0 && !joined {
@@ -732,12 +824,12 @@ mod tests {
 			slabs.push(Slab { at, cols, bg });
 			at += cols;
 		}
-		Strip { col: 0, cols: at + 1, mirrored, blocks: slabs }
+		Strip { col: 0, cols: at + caps(shape).1, mirrored, blocks: slabs }
 	}
 
 	/// What covers each of `strip`'s columns, from its start: `#` a flat
 	/// background, `(`/`)` a rounded end, `>` a filled edge (over a
-	/// background or not), `|` a line, `.` nothing.
+	/// background or not), `|` a line, `░▒▓` a fade's stripes, `.` nothing.
 	fn cover(shape: PromptShape, strip: &Strip) -> String {
 		let mut row = vec!['.'; usize::from(strip.cols)];
 		for piece in pieces(shape, strip) {
@@ -755,18 +847,12 @@ mod tests {
 				},
 				Piece::Fill { col, .. } => row[usize::from(col)] = '>',
 				Piece::Line { col, .. } => row[usize::from(col)] = '|',
+				Piece::Stripe { col, step, .. } => {
+					row[usize::from(col)] = ['░', '▒', '▓'][usize::from(step)];
+				},
 			}
 		}
 		row.into_iter().collect()
-	}
-
-	#[test]
-	fn names_round_trip() {
-		for shape in PromptShape::ALL {
-			assert_eq!(PromptShape::parse(shape.name()), Some(shape));
-		}
-		assert_eq!(PromptShape::parse("blob"), None);
-		assert_eq!(PromptShape::default(), PromptShape::Rounded);
 	}
 
 	/// Two blocks of one color and a third of another, joined to the second.
@@ -783,10 +869,86 @@ mod tests {
 			(PromptShape::Slanted, ">###|####>"),
 			(PromptShape::Square, "####|#####"),
 			(PromptShape::Chips, ".(#).(##)."),
+			// Auto with no shape of its own is Rounded.
+			(PromptShape::Auto, "(###|####>"),
 		];
 		for (shape, row) in expect {
 			assert_eq!(cover(shape, &s), row, "{shape:?}");
 		}
+		// Chips lay out without caps: each chip is its blocks' columns, the
+		// first at the side's start, a column between chips.
+		let chips =
+			strip_in(PromptShape::Chips, &[(3, A, false), (2, A, false), (2, B, true)], false);
+		assert_eq!(chips.cols, 8);
+		assert_eq!(cover(PromptShape::Chips, &chips), "(#).(##)");
+	}
+
+	/// Chips look like the native chips at any size: inset from the row's
+	/// top and bottom by about a pixel per 18 of its height (at least a
+	/// device pixel), corners about a third of their height, on device
+	/// pixels.
+	#[test]
+	fn chips_stand_off_the_row_with_native_corners() {
+		let s = strip_in(PromptShape::Chips, &[(5, A, false), (4, B, false)], false);
+		for (w, h, scale) in
+			[(7.83, 18.5, 2.0), (7.83, 18.5, 1.0), (15.6, 37.0, 2.0), (6.0, 14.0, 1.5)]
+		{
+			let at = Cells { x: 0.0, top: 0.0, w, h, scale };
+			let rects: Vec<(gfx::Rect, gfx::Radii)> =
+				prims(PromptShape::Chips, &s, at, 0.3, &|_| Rgba::new(0.5, 0.5, 0.5, 1.0))
+					.into_iter()
+					.filter_map(|p| match p {
+						Prim::Rect { rect, radii, .. } => Some((rect, radii)),
+						Prim::Mask { .. } => None,
+					})
+					.collect();
+			assert_eq!(rects.len(), 2, "one rect per chip");
+			// The first chip starts at the side's start; the two leave about
+			// three quarters of the column between them bare.
+			assert_eq!(rects[0].0.x, 0.0);
+			let gap = rects[1].0.x - rects[0].0.right();
+			// Both edges on device pixels: off by up to a device pixel each.
+			assert!((gap - w * CHIP_GAP).abs() <= 2.0 / scale + 0.01, "gap {gap} of {w} @{scale}");
+			for (rect, radii) in rects {
+				let inset = rect.y;
+				assert!(inset >= 1.0 / scale && inset <= h * 0.08, "inset {inset} of {h} @{scale}");
+				assert_eq!(rect.bottom(), (h * scale).round() / scale - inset, "symmetric");
+				assert_eq!((rect.y * scale).fract(), 0.0, "on device pixels");
+				let r = radii.tl[0] / rect.h;
+				assert!((0.3..=0.4).contains(&r), "radius {r} of {} @{scale}", rect.h);
+				assert_eq!((radii.tl, radii.bl), (radii.tr, radii.br), "every corner");
+			}
+		}
+	}
+
+	/// Tokyo Night's: three stripes stepping into the first block's color,
+	/// a ◗ where the background changes, a rounded end.
+	#[test]
+	fn the_fade_leads_in_with_stripes_and_rounds_its_joins_and_end() {
+		let s = strip_in(PromptShape::Fade, &[(3, A, false), (2, B, false)], false);
+		assert_eq!(s.cols, 3 + 3 + 1 + 2 + 1);
+		assert_eq!(cover(PromptShape::Fade, &s), "░▒▓###>##>");
+		let pieces = pieces(PromptShape::Fade, &s);
+		assert!(pieces.contains(&Piece::Fill { col: 6, edge: Edge::Round, bg: A }));
+		assert!(pieces.contains(&Piece::Fill { col: 9, edge: Edge::Round, bg: B }));
+		assert!(pieces.contains(&Piece::Stripe { col: 2, step: 2, bg: A }));
+		// Its ◗ bulges from the earlier block's side, which it overlaps.
+		assert_eq!(Edge::Round.outline(false).0, Outline::Half { right: true, solid: true });
+		assert_eq!(Side::of(Edge::Round.outline(true).0), Side::Right);
+		// The stripes step from the background into the block's color.
+		let at = Cells { x: 0.0, top: 0.0, w: 8.0, h: 20.0, scale: 2.0 };
+		let colors = |c: Color| match c {
+			Color::Default => Rgba::new(0.0, 0.0, 0.0, 1.0),
+			_ => Rgba::new(1.0, 1.0, 1.0, 1.0),
+		};
+		let shades: Vec<f32> = prims(PromptShape::Fade, &s, at, 0.3, &colors)
+			.iter()
+			.filter_map(|p| match p {
+				Prim::Rect { rect, color, .. } if rect.right() <= 24.0 => Some(color.r()),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(shades, STRIPES.to_vec());
 	}
 
 	#[test]
@@ -826,7 +988,7 @@ mod tests {
 		assert_eq!(s.column(7), 20, "the end cap at the left end");
 		assert_eq!(s.span(1, 4), (24, 27), "the first block's text");
 		assert!(s.covers(24) && s.covers(26) && s.covers(21) && !s.covers(23) && !s.covers(27));
-		assert_eq!(Edge::Arrow.outline(true).0, LEFT);
+		assert_eq!(Edge::Arrow.outline(true).0, Outline::Fill(LEFT));
 	}
 
 	/// The coverage of `outline` on a `w`×`h` px cell, one row per `Vec`.
@@ -848,9 +1010,9 @@ mod tests {
 		for (w, h) in [(9, 26), (8, 23), (17, 51)] {
 			let (wu, hu) = (w as usize, h as usize);
 			for mirrored in [false, true] {
-				let (before, line) = Edge::Slant.outline(mirrored);
-				let (lead, _) = Edge::Lead.outline(mirrored);
-				assert_eq!(line, Edge::Slant.outline(!mirrored).1, "one lean");
+				let (before, line) = Edge::Slant.polygons(mirrored);
+				let (lead, _) = Edge::Lead.polygons(mirrored);
+				assert_eq!(line, Edge::Slant.polygons(!mirrored).1, "one lean");
 				let (left, right) = if mirrored {
 					(lead, before)
 				} else {
@@ -881,8 +1043,8 @@ mod tests {
 	#[test]
 	fn the_end_arrow_spans_its_column() {
 		let (w, h) = (9u32, 26u32);
-		let right = coverage(Outline::Fill(Edge::Arrow.outline(false).0), w, h);
-		let left = coverage(Outline::Fill(Edge::Arrow.outline(true).0), w, h);
+		let right = coverage(Edge::Arrow.outline(false).0, w, h);
+		let left = coverage(Edge::Arrow.outline(true).0, w, h);
 		let last = w as usize - 1;
 		for y in 2..h as usize - 2 {
 			assert_eq!(right[y][0], 255, "▶ base at row {y}");
@@ -895,13 +1057,13 @@ mod tests {
 	/// A divider's middle fill takes exactly the half before the line.
 	#[test]
 	fn the_square_divider_fills_half_its_column() {
-		let half = coverage(Outline::Fill(Edge::Mid.outline(false).0), 10, 20);
+		let half = coverage(Edge::Mid.outline(false).0, 10, 20);
 		assert!(
 			half
 				.iter()
 				.all(|row| row[..5] == [255; 5] && row[5..] == [0; 5])
 		);
-		let other = coverage(Outline::Fill(Edge::Mid.outline(true).0), 10, 20);
+		let other = coverage(Edge::Mid.outline(true).0, 10, 20);
 		assert!(
 			other
 				.iter()
@@ -995,7 +1157,7 @@ mod tests {
 		};
 		for shape in PromptShape::ALL {
 			for mirrored in [false, true] {
-				let mut s = strip(&blocks, mirrored);
+				let mut s = strip_in(shape, &blocks, mirrored);
 				s.col = 3;
 				for (w, h, scale) in [(7.83, 24.1, 1.0), (8.43, 18.46, 1.5), (9.61, 25.56, 2.0)] {
 					for shift in [0.0, 0.37, 0.5] {
@@ -1019,7 +1181,7 @@ mod tests {
 							}
 							spans
 						} else {
-							vec![s.span(1, s.cols - 1)]
+							vec![s.span(s.blocks[0].at, s.cols - 1)]
 						};
 						let (y0, y1) = (dev(10.7 + h * 0.35) as u32, dev(10.7 + h * 0.65) as u32);
 						for (a, b) in spans {
@@ -1059,8 +1221,8 @@ mod tests {
 		let mut pix = Pixmap::new(9 + OVERLAP, 24).unwrap();
 		rasterize_edge(Outline::Fill(LEFT), Side::Right, &mut pix.as_mut());
 		assert!((2..22).all(|y| pix.pixel(9, y).unwrap().alpha() == 255), "mirrored overlap");
-		assert_eq!(Side::of(LOWER_RIGHT), Side::Right);
-		assert_eq!(Side::of(UPPER_LEFT), Side::Left);
+		assert_eq!(Side::of(Outline::Fill(LOWER_RIGHT)), Side::Right);
+		assert_eq!(Side::of(Outline::Fill(UPPER_LEFT)), Side::Left);
 	}
 
 	/// Snapped like the cells' backgrounds, so the edges meet them without a

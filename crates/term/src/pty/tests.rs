@@ -713,16 +713,36 @@ fn p10k_fixture(name: &str, extra: &str) -> PathBuf {
 /// the segment catalog's): two the tests set, one nobody sets.
 const PROMPT_ENV: &str = "HOME:PATH:NPP_TEST_VAR:NPP_TEST_ODD:NPP_TEST_UNSET";
 
+/// Points the prompt of the zsh `fixture` spawned at `style` from its next
+/// prompt on, as the daemon does when the user picks (or hovers) a style:
+/// the control file (`TERN_PROMPT_FILE`) replaced at once, and the screen's
+/// configuration.
+fn switch_prompt_style(term: &mut Terminal, fixture: &Path, style: crate::PromptStyle) {
+	let control = fixture.join("prompt-control");
+	let staged = fixture.join("prompt-control.new");
+	let columns = crate::PromptConfig { style, ..crate::PromptConfig::default() }.prompt_columns();
+	std::fs::write(&staged, format!("{}\t{columns}\n", style.name())).unwrap();
+	std::fs::rename(&staged, &control).unwrap();
+	term
+		.screen_mut()
+		.set_prompt_config(crate::PromptConfig { style, ..crate::PromptConfig::default() });
+}
+
 /// An interactive zsh reading its startup files from `fixture`, drawing its
 /// prompt in `style`, with its cache below `fixture` and the environment the
 /// terminal exports for the style (the pty adds a preset's
 /// `TERN_PROMPT_COLUMNS` and sets the screen's prompt configuration; the
-/// daemon would add `TERN_PROMPT_ENV`).
+/// daemon adds `TERN_PROMPT_ENV` and the control file, `TERN_PROMPT_FILE`,
+/// written before the spawn: see [`switch_prompt_style`]).
 fn spawn_native_prompt_zsh(fixture: &Path, style: crate::PromptStyle, cols: u16) -> Terminal {
+	let control = fixture.join("prompt-control");
+	let columns = crate::PromptConfig { style, ..crate::PromptConfig::default() }.prompt_columns();
+	std::fs::write(&control, format!("{}\t{columns}\n", style.name())).unwrap();
 	let env = [
 		("ZDOTDIR".to_owned(), fixture.to_string_lossy().into_owned()),
 		("XDG_CACHE_HOME".to_owned(), fixture.join("cache").to_string_lossy().into_owned()),
 		("TERN_PROMPT_ENV".to_owned(), PROMPT_ENV.to_owned()),
+		("TERN_PROMPT_FILE".to_owned(), control.to_string_lossy().into_owned()),
 	];
 	Terminal::spawn_with(
 		SpawnOptions {
@@ -1192,14 +1212,16 @@ fn a_preset_reports_the_shell_state_and_tern_draws_its_look() {
 	let state = live_state(&term).unwrap();
 	assert_eq!(state.status, 1, "{state:?}");
 	assert!(state.duration_ms.is_some_and(|ms| ms >= 900), "{state:?}");
-	// TERN_PROMPT_COLUMNS and TERN_PROMPT_ENV are the shell's alone: its
-	// commands don't see them.
-	term.write(b"print -r -- VARS-${TERN_PROMPT_COLUMNS-unset}-${TERN_PROMPT_ENV-unset}\n");
+	// TERN_PROMPT_COLUMNS, TERN_PROMPT_ENV and TERN_PROMPT_FILE are the
+	// shell's alone: its commands don't see them.
+	term.write(
+		b"print -r -- VARS-${TERN_PROMPT_COLUMNS-unset}-${TERN_PROMPT_ENV-unset}-${TERN_PROMPT_FILE-unset}\n",
+	);
 	let recovered = wait_until(&mut term, Duration::from_secs(10), |term| {
 		live_prompt_char(term).is_some_and(|(row, fg)| row > failed_row && fg == ok)
 	});
 	assert!(recovered, "{}", drawn_text(&term));
-	assert!(screen_text(&term).contains("VARS-unset-unset"), "{}", screen_text(&term));
+	assert!(screen_text(&term).contains("VARS-unset-unset-unset"), "{}", screen_text(&term));
 	// Background jobs; a pipeline's statuses.
 	term.write(b"sleep 5 &\n");
 	let jobs = wait_until(&mut term, Duration::from_secs(10), |term| {
@@ -1241,6 +1263,116 @@ fn a_preset_reports_the_shell_state_and_tern_draws_its_look() {
 	});
 	assert!(insert, "{:?}", live_state(&term));
 	term.write(b"kill %1\n");
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+/// The plain text of a styled bar's right side.
+fn styled_right(bar: &crate::PromptBar) -> String {
+	match &bar.look {
+		crate::prompt_bar::BarLook::Styled(styled) => {
+			styled.right.iter().map(|entry| entry.plain()).collect()
+		},
+		other => panic!("not styled: {other:?}"),
+	}
+}
+
+#[test]
+fn a_style_picked_in_settings_reaches_a_running_zsh_with_powerlevel10k_both_ways() {
+	// Settings apply to the shells already running: a preset and the user's
+	// own p10k configuration (`imported`, which zsh draws) take turns at
+	// each prompt, whichever the shell started with.
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = p10k_fixture("live-switch", "");
+	let name = fixture.file_name().unwrap().to_string_lossy().into_owned();
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Lean, 100);
+	let lean = |term: &Terminal| {
+		find_bar(term).is_some_and(|bar| {
+			bar.shell_state().is_some()
+				&& matches!(&bar.look, crate::prompt_bar::BarLook::Styled(_))
+				&& styled_left(&bar).contains(&name)
+				&& !styled_right(&bar).contains("T42")
+		})
+	};
+	settle(&mut term, lean).unwrap();
+	let imported = |term: &Terminal| {
+		find_bar(term).is_some_and(|bar| {
+			matches!(&bar.look, crate::prompt_bar::BarLook::Styled(_))
+				&& styled_right(&bar).contains("T42")
+				&& bar.prefix.plain().starts_with("╰─")
+		})
+	};
+	// To the p10k configuration: zsh draws it from the next prompt on, and
+	// still reports its state. (Until then the prompt that is up has no bar
+	// of zsh's to show.)
+	let (row, _) = live_bar(&term).unwrap();
+	switch_prompt_style(&mut term, &fixture, crate::PromptStyle::Imported);
+	assert!(live_bar(&term).is_none());
+	term.write(b"\n");
+	// (The earlier prompt keeps no bar under `imported`: a blank row.)
+	let drawn = wait_until(&mut term, Duration::from_secs(10), |term| {
+		term.screen().prompt_bar_up()
+			&& imported(term)
+			&& live_bar(term).is_some_and(|(next, _)| next > row)
+	});
+	assert!(drawn, "bars {:?}:\n{}", bar_states(&term), drawn_text(&term));
+	let text = screen_text(&term);
+	assert!(!text.contains("STUB-P10K>") && !text.contains(['╰', '❯']), "{text}");
+	assert!(find_bar(&term).unwrap().shell_state().is_some());
+	// Back to lean, which the terminal draws at once from zsh's state, and at
+	// the next prompt with the columns lean leaves; p10k stays off.
+	let (row, _) = live_bar(&term).unwrap();
+	switch_prompt_style(&mut term, &fixture, crate::PromptStyle::Lean);
+	assert!(lean(&term), "{:?}", find_bar(&term));
+	term.write(b"print -r -- P10K-$__p9k_enabled\n");
+	settle(&mut term, |term| lean(term) && live_bar(term).is_some_and(|(next, _)| next > row))
+		.unwrap();
+	assert!(screen_text(&term).contains("P10K-0"), "{}", screen_text(&term));
+	let (row, _) = live_bar(&term).unwrap();
+	let line = screen_text(&term)
+		.lines()
+		.nth(usize::from(row))
+		.unwrap()
+		.to_owned();
+	assert!(line.trim().is_empty(), "{line:?}");
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[test]
+fn a_style_picked_in_settings_reaches_a_running_zsh_without_powerlevel10k() {
+	// Without p10k, `imported` is the user's own prompt; zsh keeps reporting
+	// its state there, so a preset picked later shows the right status.
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture =
+		std::env::temp_dir().join(format!("stencil-npp-live-plain-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&fixture);
+	std::fs::create_dir_all(&fixture).unwrap();
+	std::fs::write(fixture.join(".zshrc"), "PROMPT='PLAIN> '\n").unwrap();
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Lean, 100);
+	settle(&mut term, |_| true).unwrap();
+	// The prompts zsh printed itself.
+	let plain_rows = |term: &Terminal| {
+		screen_text(term)
+			.lines()
+			.filter(|line| line.starts_with("PLAIN>"))
+			.count()
+	};
+	assert_eq!(plain_rows(&term), 0, "{}", screen_text(&term));
+	switch_prompt_style(&mut term, &fixture, crate::PromptStyle::Imported);
+	term.write(b"\n");
+	let plain = wait_until(&mut term, Duration::from_secs(10), |term| {
+		plain_rows(term) == 1 && live_bar(term).is_none()
+	});
+	assert!(plain, "{}", drawn_text(&term));
+	term.write(b"false\n");
+	assert!(wait_until(&mut term, Duration::from_secs(10), |term| plain_rows(term) == 2));
+	switch_prompt_style(&mut term, &fixture, crate::PromptStyle::Pure);
+	term.write(b"\n");
+	settle(&mut term, |term| live_state(term).is_some_and(|state| state.status == 1)).unwrap();
+	assert_eq!(plain_rows(&term), 2, "{}", screen_text(&term));
 	let _ = std::fs::remove_dir_all(&fixture);
 }
 
@@ -1398,10 +1530,17 @@ fn only_a_preset_native_prompt_exports_its_columns_and_none_are_inherited() {
 			.map(|(_, value)| value)
 			.collect::<Vec<_>>()
 	};
-	assert_eq!(columns(ShellIntegration::NativePrompt(crate::PromptStyle::Classic)), ["3"]);
+	assert_eq!(columns(ShellIntegration::NativePrompt(crate::PromptStyle::Classic)), ["4"]);
 	assert!(columns(ShellIntegration::NativePrompt(crate::PromptStyle::Imported)).is_empty());
 	assert!(columns(ShellIntegration::Enabled).is_empty());
 	assert!(columns(ShellIntegration::Disabled).is_empty());
+	// Another pane's control file and engine environment aren't either.
+	let base = [
+		(String::from("TERN_PROMPT_FILE"), String::from("/other/pane")),
+		(String::from("TERN_PROMPT_ENV"), String::from("PATH")),
+	];
+	let env = child_env(Some(&base), &cwd, &ShellIntegration::Enabled, None);
+	assert!(env.iter().all(|(key, _)| !key.starts_with("TERN_PROMPT_")), "{env:?}");
 }
 
 /// A shell script that asks the terminal what `kitten ssh`'s askpass asks,

@@ -45,7 +45,7 @@ use crate::{
 	images::Picture,
 	look::{Back, Inks, Look, Tone, cell_starts, char_cols, look},
 	powerline,
-	shape::{self, Plates, PromptShape},
+	shape::{self, Plates},
 };
 
 /// Opacity of dim (SGR 2) text.
@@ -95,8 +95,6 @@ pub struct Frame {
 	/// row ([`crate::compose`]): the cells it covers are cleared to the
 	/// background first, the rest of the row showing around it.
 	pub composed:    Option<usize>,
-	/// The shape shaped prompt bars' blocks are drawn in.
-	pub shape:       PromptShape,
 }
 
 /// The face a grid's cells are measured and shaped in besides the size: the
@@ -421,7 +419,6 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		hit,
 		pictures,
 		composed,
-		shape: bar_shape,
 		..
 	} = frame;
 	draw_pictures(cx, pictures.iter().filter(|p| p.below), (ox, oy));
@@ -473,7 +470,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				|c: stencil_term::Color| shape::mix(bg, inks.tone(Tone::of(c, false, palette)), keep);
 			let at = shape::Cells { x: ox, top, w: m.w, h: m.h, scale };
 			for strip in &plates.strips {
-				shape::draw(cx, *bar_shape, strip, at, mix, &color);
+				shape::draw(cx, plates.shape, strip, at, mix, &color);
 			}
 		}
 		for (run, look) in runs.iter().zip(&*looks) {

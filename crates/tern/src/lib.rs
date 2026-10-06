@@ -42,10 +42,10 @@ pub mod changelog;
 #[cfg(windows)]
 pub mod crashlog;
 pub mod daemon;
-#[cfg(unix)]
-mod errno;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod device;
+#[cfg(unix)]
+mod errno;
 pub mod files;
 pub mod filetree;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]

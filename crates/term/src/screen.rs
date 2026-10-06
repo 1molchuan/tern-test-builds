@@ -749,8 +749,11 @@ impl Screen {
 	/// viewport.
 	#[must_use]
 	pub fn cursor_cell(&self) -> Option<(u16, u16)> {
-		let row = self.cursor.row + self.offset;
-		(row < self.rows).then_some((row as u16, self.cursor.col as u16))
+		let (row, col) = self
+			.predicted_cursor()
+			.unwrap_or((self.cursor.row, self.cursor.col));
+		let row = row + self.offset;
+		(row < self.rows).then_some((row as u16, col as u16))
 	}
 
 	/// Whether the cursor sits in the last column with its character
@@ -1523,9 +1526,7 @@ impl Screen {
 		} else {
 			self.cursor_vertical(1, false, false);
 		}
-		if self.bars.enter {
-			self.prompt_bar_newline();
-		}
+		self.prompt_bar_newline();
 	}
 
 	/// LF/VT/FF: index, plus a carriage return in LNM mode

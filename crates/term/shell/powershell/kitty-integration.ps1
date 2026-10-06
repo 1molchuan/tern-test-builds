@@ -26,13 +26,13 @@
 # which hosts don't have.
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title, no-cursor and no-ssh. native-prompt=<style> with TERN_PROMPT_COLUMNS
-# has the terminal draw the prompt in a preset style (see native-prompt.ps1,
-# next to this file) in place of the profile's: the prompt marks blank columns
-# for it, and the shell reports its state (status, environment variables named
-# in TERN_PROMPT_ENV, …) before each prompt. `imported` (the user's own
-# powerlevel10k configuration, which only zsh has) and no-prompt-mark leave the
-# prompt alone.
+# no-title, no-cursor and no-ssh. native-prompt=<style> has the shell report
+# its state (status, environment variables named in TERN_PROMPT_ENV, …) before
+# each prompt, and in a preset style the terminal draws the prompt in place of
+# the profile's, over blank columns the prompt marks (see native-prompt.ps1,
+# next to this file). The style can change at any prompt (TERN_PROMPT_FILE);
+# `imported` (the user's own powerlevel10k configuration, which only zsh has)
+# keeps the profile's prompt. no-prompt-mark leaves the prompt alone.
 
 $global:__ksi = @{
 	marks   = $true
@@ -58,12 +58,14 @@ $global:__ksi = @{
 	reading = $false
 	# Ours, to take the prompt back from a profile that replaces it later.
 	self    = $null
-	# The native prompt's style, the columns its prompt takes
+	# The native prompt's style at startup, the columns its prompt takes
 	# (TERN_PROMPT_COLUMNS), the environment variables it reports
-	# (TERN_PROMPT_ENV) and its script.
+	# (TERN_PROMPT_ENV), the file with the style to draw now
+	# (TERN_PROMPT_FILE) and its script.
 	native  = ''
 	columns = "$env:TERN_PROMPT_COLUMNS"
 	envNames = "$env:TERN_PROMPT_ENV"
+	control = "$env:TERN_PROMPT_FILE"
 	script  = if ($env:KITTY_POWERSHELL_SCRIPT) {
 		[System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($env:KITTY_POWERSHELL_SCRIPT), 'native-prompt.ps1')
 	}
@@ -85,7 +87,8 @@ foreach ($flag in -split "$env:KITTY_SHELL_INTEGRATION") {
 	}
 }
 # Read once: what this session starts must not inherit them.
-Remove-Item Env:KITTY_SHELL_INTEGRATION, Env:KITTY_POWERSHELL_SCRIPT, Env:TERN_PROMPT_COLUMNS, Env:TERN_PROMPT_ENV -ErrorAction SilentlyContinue
+Remove-Item Env:KITTY_SHELL_INTEGRATION, Env:KITTY_POWERSHELL_SCRIPT, Env:TERN_PROMPT_COLUMNS, Env:TERN_PROMPT_ENV,
+	Env:TERN_PROMPT_FILE -ErrorAction SilentlyContinue
 
 # An OSC sequence with its BEL terminator.
 function global:__ksi_osc([string] $body) {
@@ -161,14 +164,16 @@ function global:prompt {
 	$out += __ksi_cwd
 	$out += __ksi_title $executionContext.SessionState.Path.CurrentLocation.Path
 	if ($global:__ksi.cursor) { $out += "$esc[5 q" }
-	if ($global:__npp) {
+	if ($global:__npp -and -not $global:__ksi.reading) {
 		# A new prompt's state goes out ahead of the prompt, not in it:
 		# PSReadLine redraws the prompt that is up (InvokePrompt, Ctrl+L) from
-		# the string alone, and the terminal keeps the bar it has.
-		if (-not $global:__ksi.reading) {
-			[Console]::Write($done + (__npp_state $ran $entry))
-			$done = ''
-		}
+		# the string alone, and the terminal keeps the bar it has. Reading the
+		# style also decides who draws this prompt.
+		[Console]::Write($done + (__npp_state $ran $entry))
+		$done = ''
+	}
+	if ($global:__npp -and $null -ne $global:__npp.blank) {
+		# The terminal draws the prompt over these columns.
 		$out += $global:__npp.blank
 		$global:LASTEXITCODE = $code
 	} else {
@@ -219,12 +224,13 @@ if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction Silentl
 	}
 }
 
-# The native prompt, in a preset style (the terminal knows which); it reads the
-# integration's state. The terminal puts its bar on the prompt that OSC 133;A
+# The native prompt; it reads the integration's state. The terminal puts the
+# state it reports, and a bar in a preset style, on the prompt that OSC 133;A
 # starts.
-if ($global:__ksi.native -and $global:__ksi.native -ne 'imported' -and $global:__ksi.columns -and
-	$global:__ksi.marks -and $global:__ksi.script -and [System.IO.File]::Exists($global:__ksi.script)) {
-	& ([scriptblock]::Create([System.IO.File]::ReadAllText($global:__ksi.script))) $global:__ksi.columns $global:__ksi.envNames
+if ($global:__ksi.native -and $global:__ksi.marks -and $global:__ksi.script -and
+	[System.IO.File]::Exists($global:__ksi.script)) {
+	& ([scriptblock]::Create([System.IO.File]::ReadAllText($global:__ksi.script))) $global:__ksi.native `
+		$global:__ksi.columns $global:__ksi.envNames $global:__ksi.control
 }
 
 # ssh through ssh.sh where there is a sh, else (Windows) with TERM replaced by

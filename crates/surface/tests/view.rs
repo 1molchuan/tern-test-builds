@@ -4202,3 +4202,163 @@ fn a_toast_removed_out_of_the_window_goes_and_its_id_names_a_new_toast() {
 	assert!(pane.el("t0").is_some(), "the window is back at the top");
 	assert_eq!(toasts(&pane).len(), 1, "a new toast under a used id shows");
 }
+
+/// Elements in the document with class `class`.
+fn with_class(pane: &Pane, class: &str) -> Vec<NodeId> {
+	let ui = &pane.app.ui;
+	ui.nodes
+		.iter()
+		.filter_map(|(nid, _)| (ui.is_attached(nid) && ui.has_class(nid, class)).then_some(nid))
+		.collect()
+}
+
+/// Lets document time run `ms` and the view tick, as a host's frames do.
+fn elapse(pane: &mut Pane, ms: f64) {
+	pane.now += ms;
+	pane.app.ui.update(pane.now);
+	pane.view.tick(&mut pane.app.ui, pane.now);
+	pane.app.ui.flush();
+}
+
+#[test]
+fn a_dock_node_with_an_exit_stays_inert_until_it_is_over_and_a_return_cancels_it() {
+	let mut pane = Pane::new();
+	let status = json!({"id": "act.status", "k": "col", "p": {"role": "omp.hud.status"}, "c": [
+		{"id": "w", "k": "row", "p": {"role": "omp.working"}, "c": [
+			{"id": "w.label", "k": "text", "p": {"text": "Diagnosing the refusal"}},
+		]},
+	]});
+	let todo =
+		json!({"id": "act.todo", "k": "text", "p": {"role": "omp.hud.todo", "text": "Plan 2/4"}});
+	let line = |kids: Vec<Value>| json!({"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": kids});
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [line(vec![status.clone(), todo.clone()])]}],
+	]));
+	pane.sync(None);
+	let col = pane.el("act.status").expect("status drawn");
+	let act = pane.el("act").expect("line drawn");
+	// The turn ends: the status rows leave over their exit, in place, taking
+	// no input and naming no node; the todo keeps its element.
+	let todo_el = pane.el("act.todo").expect("todo drawn");
+	pane.frame(json!([["del", "act.status"]]));
+	pane.sync(None);
+	assert_eq!(pane.el("act.status"), None, "the ghost is no node's element");
+	assert_eq!(pane.el("act.todo"), Some(todo_el));
+	let ui = &mut pane.app.ui;
+	assert!(ui.is_attached(col) && ui.has_class(col, "sf-ghost"), "it stays, leaving");
+	assert!(ui.attr(col, "inert").is_some() && ui.attr(col, "aria-hidden").is_some());
+	assert!(ui.box_size(col)[0] > 0.0 && ui.box_size(col)[1] > 0.0, "still laid out where it was");
+	let r = ui.rect(col);
+	let hit = stencil_ui::paint::hit_test(ui.document(), r.x + 4.0, r.y + r.h / 2.0);
+	assert!(
+		hit.is_none_or(|h| h != col && !ui.ancestors(h).any(|a| a == col)),
+		"the pointer passes through it"
+	);
+	elapse(&mut pane, 60.0);
+	assert!(pane.app.ui.is_attached(col), "mid-exit it still shows");
+	elapse(&mut pane, 100.0);
+	assert!(!pane.app.ui.contains(col), "gone once its exit is over");
+	assert_eq!(pane.app.ui.children(act).len(), 1, "only the todo is left");
+
+	// A turn that comes back mid-exit ends that exit at once: no ghost beside
+	// the new rows.
+	pane.frame(json!([["add", "act.status", "act", "act.todo", status]]));
+	pane.sync(None);
+	pane.frame(json!([["del", "act.status"]]));
+	pane.sync(None);
+	let ghost = with_class(&pane, "sf-ghost");
+	assert_eq!(ghost.len(), 1, "the status rows leave again");
+	elapse(&mut pane, 40.0);
+	pane.frame(json!([["add", "act.status", "act", "act.todo", status]]));
+	pane.sync(None);
+	assert!(!pane.app.ui.contains(ghost[0]), "the return removes the ghost");
+	assert!(with_class(&pane, "sf-ghost").is_empty());
+	let back = pane.el("act.status").expect("status drawn again");
+	assert_eq!(
+		pane.app.ui.children(act),
+		[back, todo_el],
+		"the line holds the new rows and the todo"
+	);
+
+	// The line leaves (its kind changes to omp's empty slot): the old row
+	// stays, its height held, while it fades; then it goes in one step (what
+	// it held up glides on transforms alone). A return mid-exit takes over its
+	// room: the ghost goes at once.
+	let height = pane.app.ui.box_size(act)[1];
+	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, {"id": "act", "k": "col"}]]));
+	pane.sync(None);
+	assert!(pane.app.ui.has_class(act, "sf-ghost"), "the old line leaves as a ghost");
+	elapse(&mut pane, 60.0);
+	assert_eq!(pane.app.ui.box_size(act)[1], height, "its height holds while it fades");
+	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, line(vec![todo])]]));
+	pane.sync(None);
+	assert!(!pane.app.ui.contains(act), "the return removes the old line");
+	assert!(with_class(&pane, "sf-ghost").is_empty(), "no ghost is left");
+	let new = pane.el("act").expect("the new line");
+	assert!(pane.app.ui.box_size(new)[1] >= 26.0, "it takes its full height at once");
+	// Leaving for good: gone once its exit is over, height and all.
+	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, {"id": "act", "k": "col"}]]));
+	pane.sync(None);
+	elapse(&mut pane, 160.0);
+	assert!(!pane.app.ui.contains(new), "gone once its exit is over");
+}
+
+#[test]
+fn reduced_motion_keeps_a_plain_fade_and_a_node_without_an_exit_goes_at_once() {
+	let mut pane = Pane::new();
+	pane.still = true;
+	let line = json!({"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": [
+		{"id": "act.todo", "k": "text", "p": {"role": "omp.hud.todo", "text": "Plan"}},
+		{"id": "note", "k": "text", "p": {"text": "no exit"}},
+	]});
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [line]}],
+	]));
+	pane.sync(None);
+	let note = pane.el("note").expect("note drawn");
+	pane.frame(json!([["del", "note"]]));
+	pane.sync(None);
+	assert!(!pane.app.ui.contains(note), "an element without an exit goes at once");
+	let act = pane.el("act").expect("line drawn");
+	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, {"id": "act", "k": "col"}]]));
+	pane.sync(None);
+	assert!(pane.app.ui.has_class(act, "sf-ghost"), "a plain fade still plays");
+	elapse(&mut pane, 120.0);
+	assert!(!pane.app.ui.contains(act), "gone after the fade");
+}
+
+#[test]
+fn a_new_intent_keeps_the_old_text_over_it_until_it_has_left() {
+	let mut pane = Pane::new();
+	let label = |text: &str| json!({"spans": [{"t": text}], "role": "omp.working.label"});
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": [
+				{"id": "w", "k": "row", "p": {"role": "omp.working"}, "c": [
+					{"id": "w.label", "k": "shimmer", "p": label("Reading the frame loop")},
+				]},
+			]},
+		]}],
+	]));
+	pane.sync(None);
+	let shimmer = pane.el("w.label").expect("label drawn");
+	pane.frame(json!([["set", "w.label", label("Wiring the service")]]));
+	pane.sync(None);
+	assert_eq!(pane.el("w.label"), Some(shimmer), "the label keeps its element");
+	let was = with_class(&pane, "sf-was");
+	assert_eq!(was.len(), 1, "the old text stays over the new while it leaves");
+	assert_eq!(pane.app.ui.text_content(was[0]), "Reading the frame loop");
+	assert_eq!(pane.app.ui.parent(was[0]), Some(shimmer));
+	// A second change cuts the first one's exit short: one old text at a time.
+	pane.frame(json!([["set", "w.label", label("Running the tests")]]));
+	pane.sync(None);
+	let was = with_class(&pane, "sf-was");
+	assert_eq!(was.len(), 1);
+	assert_eq!(pane.app.ui.text_content(was[0]), "Wiring the service");
+	elapse(&mut pane, 200.0);
+	assert!(with_class(&pane, "sf-was").is_empty(), "gone once it has left");
+	assert_eq!(pane.app.ui.text_content(shimmer), "Running the tests");
+}

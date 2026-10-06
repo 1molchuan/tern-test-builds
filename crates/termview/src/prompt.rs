@@ -9,7 +9,7 @@
 //! end on the prompt's row below are overlaid on that row's cells
 //! ([`with_prompt`]). The shaped look (colored blocks) is laid out the same
 //! way ([`shaped_runs`]) but its blocks' backgrounds, caps and dividers are
-//! vector shapes in the grid's [`PromptShape`] ([`crate::shape`]), drawn
+//! vector shapes in the bar's [`PromptShape`] ([`crate::shape`]), drawn
 //! under the blocks' text in place of cell backgrounds. The native look is a
 //! row of chips in the gap ([`Bars`]): one element per visible bar, kept while
 //! its bar stays the same, which fits the row by shortening the directory and
@@ -22,7 +22,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use stencil_icons::Icon;
 use stencil_term::{
-	Attrs, Color, Pen, PromptBar, Run, Screen, Underline,
+	Attrs, Color, Pen, PromptBar, PromptShape, Run, Screen, Underline,
 	prompt_bar::{
 		BarLook, BarState, Block, RowBar, Segment, ShapedBar, Span, StyledBar, StyledRun, StyledText,
 		Tone,
@@ -34,9 +34,9 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics, PROBE, PromptShape, line_height,
+	Metrics, PROBE, line_height,
 	paint::{Frame, Row, painter},
-	shape::{Plates, Slab, Strip},
+	shape::{self, Plates, Slab, Strip},
 };
 
 /// Cells kept between a native bar's left and right sides (its CSS rule
@@ -95,43 +95,54 @@ pub fn styled_runs(bar: &StyledBar, cols: u16) -> Vec<Run> {
 	row.runs
 }
 
-/// Columns a side of `blocks` takes: a cap at each end, the blocks' text
-/// and a divider before each block not joined to the one before it; none
-/// without blocks.
-fn side_cols(blocks: &[Block]) -> usize {
+/// Columns a side of `blocks` takes in `shape`: its caps ([`shape::caps`]),
+/// the blocks' text and a divider before each block not joined to the one
+/// before it; none without blocks.
+fn side_cols(blocks: &[Block], shape: PromptShape) -> usize {
 	let mut shown = blocks.iter().filter(|b| text_cols(&b.text) > 0);
 	let Some(first) = shown.next() else {
 		return 0;
 	};
-	2 + text_cols(&first.text)
+	let (start, end) = shape::caps(shape);
+	usize::from(start + end)
+		+ text_cols(&first.text)
 		+ shown
 			.map(|b| text_cols(&b.text) + usize::from(!b.joined))
 			.sum::<usize>()
 }
 
-/// Columns shaped bar `bar` needs to show whole: its prefix, both sides and
-/// suffix, a column between the sides and its indent. The same in every
-/// [`PromptShape`](crate::PromptShape).
+/// The shape shaped bar `bar` is drawn in: its own
+/// ([`ShapedBar::shape`]), [`PromptShape::Rounded`] without one.
+pub const fn bar_shape(bar: &ShapedBar) -> PromptShape {
+	PromptShape::Auto.resolve(bar.shape)
+}
+
+/// Columns shaped bar `bar` needs to show whole in its shape
+/// ([`bar_shape`]): its prefix, both sides and suffix, a column between the
+/// sides and its indent.
 pub fn shaped_cols(bar: &ShapedBar) -> usize {
+	let shape = bar_shape(bar);
 	text_cols(&bar.prefix)
-		+ side_cols(&bar.left)
-		+ 1 + side_cols(&bar.right)
+		+ side_cols(&bar.left, shape)
+		+ 1 + side_cols(&bar.right, shape)
 		+ text_cols(&bar.suffix)
 		+ usize::from(bar.indent)
 }
 
-/// The cells of shaped bar `bar` on a `cols` wide row, as runs, and its
-/// blocks' backgrounds: laid out as [`styled_runs`] lays out a styled bar,
-/// each side a [`Strip`] (a cap column at each end and a divider column
-/// between two blocks, which the [`PromptShape`](crate::PromptShape)
-/// draws), the blocks' text in pens with their backgrounds. A side too wide
-/// ends in `…` before its end cap. A `past` bar's text is dim and its
-/// plates fade toward the grid's background.
+/// The cells of shaped bar `bar` on a `cols` wide row in its shape
+/// ([`bar_shape`]), as runs, and its blocks' backgrounds: laid out as
+/// [`styled_runs`] lays out a styled bar, each side a [`Strip`] (its caps
+/// and a divider column between two blocks, which the shape draws), the
+/// blocks' text in pens with their backgrounds. A side too wide ends in `…`
+/// before its end cap. A `past` bar's text is dim and its plates fade
+/// toward the grid's background.
 pub fn shaped_runs(bar: &ShapedBar, cols: u16, past: bool) -> (Vec<Run>, Plates) {
+	let shape = bar_shape(bar);
+	let caps = shape::caps(shape);
 	let end = usize::from(cols.saturating_sub(bar.indent));
-	let left = text_cols(&bar.prefix) + side_cols(&bar.left);
+	let left = text_cols(&bar.prefix) + side_cols(&bar.left, shape);
 	let suffix = text_cols(&bar.suffix);
-	let width = |blocks: &[Block]| side_cols(blocks) + suffix;
+	let width = |blocks: &[Block]| side_cols(blocks, shape) + suffix;
 	let mut first = 0;
 	while first < bar.right.len() && left + width(&bar.right[first..]) > end {
 		first += 1;
@@ -149,15 +160,15 @@ pub fn shaped_runs(bar: &ShapedBar, cols: u16, past: bool) -> (Vec<Run>, Plates)
 	}
 	let mut strips = Vec::new();
 	row.put(&bar.prefix);
-	strips.extend(row.side(&bar.left, false));
+	strips.extend(row.side(&bar.left, false, caps));
 	if let Some(gap) = &bar.gap {
 		row.fill(gap, start);
 	}
 	row.limit = usize::from(cols);
 	row.col = row.col.max(start);
-	strips.extend(row.side(right, true));
+	strips.extend(row.side(right, true, caps));
 	row.put(&bar.suffix);
-	(row.runs, Plates { strips, past })
+	(row.runs, Plates { strips, shape, past })
 }
 
 /// A prompt's first row `runs` (of a `cols` wide row) with its bar's prompt
@@ -341,20 +352,23 @@ impl Cells {
 	}
 
 	/// Appends a side of shaped `blocks` (the right side when `mirrored`)
-	/// up to the row's end: its start cap's column, each block's text on its
-	/// background after a divider column unless joined, its end cap's
-	/// column. A block that doesn't fit is cut with `…` and ends the side.
-	/// `None` (nothing placed) without blocks or room for a column of text.
-	fn side(&mut self, blocks: &[Block], mirrored: bool) -> Option<Strip> {
+	/// up to the row's end: its start cap's columns, each block's text on
+	/// its background after a divider column unless joined, its end cap's
+	/// (`caps`, [`shape::caps`]); the right side's start is at its right. A
+	/// block that doesn't fit is cut with `…` and ends the side. `None`
+	/// (nothing placed) without blocks or room for a column of text.
+	fn side(&mut self, blocks: &[Block], mirrored: bool, caps: (u16, u16)) -> Option<Strip> {
 		let blocks: Vec<&Block> = blocks.iter().filter(|b| text_cols(&b.text) > 0).collect();
-		if blocks.is_empty() || self.col + 3 > self.limit {
+		let (start, end) = (usize::from(caps.0), usize::from(caps.1));
+		let (before, after) = if mirrored { (end, start) } else { (start, end) };
+		if blocks.is_empty() || self.col + before + 1 + after > self.limit {
 			return None;
 		}
 		let begin = self.col;
 		let limit = self.limit;
-		// The end cap's column stays free.
-		self.limit -= 1;
-		self.col += 1;
+		// The cap after the blocks stays free.
+		self.limit -= after;
+		self.col += before;
 		// Each block's (column, columns, background).
 		let mut slabs: Vec<(usize, usize, Color)> = Vec::with_capacity(blocks.len());
 		for (i, block) in blocks.iter().enumerate() {
@@ -386,7 +400,7 @@ impl Cells {
 			self.col = begin;
 			return None;
 		}
-		self.col += 1;
+		self.col += after;
 		let col = u16::try_from(begin).unwrap_or(u16::MAX);
 		let cols = u16::try_from(self.col - begin).unwrap_or(u16::MAX);
 		let slab = |&(at, n, bg): &(usize, usize, Color)| {
@@ -994,8 +1008,7 @@ const SAMPLE_ROWS: u16 = 2;
 /// A bar ([`stencil_term::PromptConfig::render`] over sample values) is
 /// drawn at the element's width over a one-row screen holding the prompt's
 /// blank columns: the bar in the gap above the prompt's row, the prompt
-/// over that row's blank columns, the cursor. A shaped bar draws in the
-/// sample's [`PromptShape`] ([`PromptSample::set_shape`]).
+/// over that row's blank columns, the cursor.
 pub struct PromptSample {
 	/// The painted rows.
 	rows_el:     NodeId,
@@ -1079,19 +1092,9 @@ impl PromptSample {
 		ui.mark_paint(self.rows_el);
 	}
 
-	/// Draws a shaped bar's blocks in `shape` (no new layout: every shape
-	/// takes the same columns).
-	pub fn set_shape<A: 'static>(&mut self, ui: &mut Ui<A>, shape: PromptShape) {
-		let mut frame = self.frame.borrow_mut();
-		if frame.shape != shape {
-			frame.shape = shape;
-			ui.mark_paint(self.rows_el);
-		}
-	}
-
 	/// Columns the bar needs to show whole (a shaped bar: its prefix, both
-	/// sides, a column between them, its suffix and indent); 0 for other
-	/// looks, which fit any width.
+	/// sides, a column between them, its suffix and indent, in the sample's
+	/// shape); 0 for other looks, which fit any width.
 	pub fn natural_cols(&self) -> u16 {
 		match &self.bar.look {
 			BarLook::Shaped(look) => u16::try_from(shaped_cols(look)).unwrap_or(u16::MAX),
@@ -1298,6 +1301,7 @@ mod tests {
 				// Counted from the row's right edge.
 				Strip { col: 29, cols: 9, mirrored: true, blocks: vec![slab(1, 7, 238)] },
 			],
+			shape:  PromptShape::Rounded,
 			past:   false,
 		});
 		let dir = runs.iter().find(|r| r.text.contains('~')).expect("the dir");
@@ -1307,8 +1311,22 @@ mod tests {
 			.find(|r| r.text.contains('╭'))
 			.expect("the frame");
 		assert_eq!(frame.pen.bg, Color::Default);
-		// Every shape takes these columns.
 		assert_eq!(shaped_cols(&bar), 2 + 15 + 1 + 9 + 2);
+		// The fade's lead-in takes two more columns on each side, the right
+		// side's at its right: its text keeps its distance from the edge
+		// less the start cap's, so it moves two columns left.
+		let fade = ShapedBar { shape: Some(PromptShape::Fade), ..bar.clone() };
+		let (runs, plates) = shaped_runs(&fade, 40, false);
+		assert_eq!(shaped_cols(&fade), 2 + 17 + 1 + 11 + 2);
+		assert_eq!(text(&runs, 40), "╭─    ~/w   main ! ────────  12:00    ─╮");
+		assert_eq!(plates.shape, PromptShape::Fade);
+		assert_eq!((plates.strips[0].blocks[0].at, plates.strips[1].blocks[0].at), (3, 3));
+		// Chips take no cap columns: the first chip at the frame's end, the
+		// right side's last against the suffix.
+		let chips = ShapedBar { shape: Some(PromptShape::Chips), ..bar.clone() };
+		let (runs, _) = shaped_runs(&chips, 40, false);
+		assert_eq!(shaped_cols(&chips), 2 + 13 + 1 + 7 + 2);
+		assert_eq!(text(&runs, 40), "╭─ ~/w   main !──────────────── 12:00 ─╮");
 		// A past bar's text is dim.
 		let (runs, plates) = shaped_runs(&bar, 40, true);
 		assert!(plates.past);

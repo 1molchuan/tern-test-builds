@@ -408,6 +408,7 @@ impl Screen {
 							(below, self.cursor.col)
 						}
 					});
+				self.prompt_bar_input();
 			},
 			b'C' => {
 				self.prompt_input = None;

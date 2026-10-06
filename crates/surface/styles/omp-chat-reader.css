@@ -543,9 +543,7 @@
 }
 .sf-chat-reader
 	:is(
-		.sf-row[data-role='omp.working'],
-		.sf-row[data-role='omp.hint.retry'],
-		.sf-row[data-role='omp.working.idle'],
+		.sf-row[data-role='omp.hud.activity'],
 		.sf-col[data-role='omp.queue'],
 		.sf-row[data-role='omp.hud'],
 		.sf-row[data-role='omp.track']
@@ -556,29 +554,35 @@
 	margin-left: auto;
 	margin-right: auto;
 }
+/* the activity line: spinner · timer │ intent at the left, the plain todo at
+   the right, clear of the context line's labels under it */
+.sf-chat-reader .sf-row[data-role='omp.hud.activity'] {
+	min-height: 26px;
+	margin-bottom: 10px;
+}
 .sf-chat-reader .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
-	height: 22px;
+	height: 26px;
 	padding: 0 2px;
-	margin-bottom: 6px;
 	font: 12.5px/1 var(--sans);
 	color: var(--t3);
 }
 .sf-chat-reader [data-role='omp.working'] :is(.sf-shimmer, [data-role='omp.working.label']) {
-	font: 12.5px/1 var(--sans);
+	font: 12.5px/26px var(--sans);
 }
 .sf-chat-reader [data-role='omp.working'] .sf-elapsed {
-	font: 11.5px/1 var(--tv-font, var(--mono));
-	color: var(--t4);
+	font: 11.5px/26px var(--tv-font, var(--mono));
+	color: var(--t3);
 }
-.sf-chat-reader .sf-row[data-role='omp.working.idle'] {
-	justify-content: flex-start;
-	height: 20px;
-	padding: 0 2px;
-	margin-bottom: 4px;
-}
-.sf-chat-reader [data-role='omp.working.idle'] .sf-rate {
-	font: 11.5px/1 var(--tv-font, var(--mono));
-	color: var(--t4);
+/* the separator is a hairline, not a glyph */
+.sf-chat-reader [data-role='omp.working.sep'] {
+	width: 1px;
+	height: 14px;
+	margin: 0 2px;
+	align-self: center;
+	overflow: hidden;
+	font-size: 0;
+	color: transparent;
+	background: var(--l2);
 }
 
 .sf-chat-reader .sf-col[data-role^='omp.editor'] {
@@ -699,11 +703,49 @@
 .sf-chat-reader [data-role='omp.composer.model'] > .sf-icon:first-child {
 	color: var(--t3);
 }
-/* the bar (omp's bottom row under the text): pills · facts · usage · send */
+/* the bar (omp's bottom row under the text): pills · tok/s · facts · usage ·
+   send. The pills' Geist labels and the mono numbers share one baseline: a
+   pill's label fills the pill's line, the numbers the bar's, the rest centers */
 .sf-chat-reader .sf-row[data-role='omp.composer.bar'] {
+	align-items: baseline;
 	min-height: 32px;
 	gap: 6px;
 	margin: 2px -2px 0 -8px;
+}
+.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']
+	> :not(
+		[data-role='omp.composer.model'],
+		[data-role='omp.composer.effort'],
+		[data-role='omp.composer.rate'],
+		[data-role='omp.composer.usage']
+	) {
+	align-self: center;
+}
+.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort']) {
+	align-items: baseline;
+}
+.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
+	> :not(.sf-text) {
+	align-self: center;
+}
+.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
+	> .sf-text {
+	line-height: 28px;
+}
+.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
+	line-height: 32px;
+}
+.sf-chat-reader [data-role='omp.composer.rate'] {
+	margin-left: 6px;
 }
 .sf-chat-reader .sf-status[data-role='omp.composer.extras'] {
 	height: 28px;
@@ -744,6 +786,7 @@
 /* Stop: a 32px ink disc holding a small square, the label only in its tooltip */
 .sf-chat-reader [data-role='omp.composer.stop'] {
 	position: relative;
+	flex: none;
 	width: 32px;
 	height: 32px;
 	margin-left: auto;
@@ -784,6 +827,15 @@
 .sf-chat-reader.sf-unfocused .sf-row[data-role='omp.composer.bar'] {
 	min-height: 24px;
 	margin: 0 -2px 0 -8px;
+}
+.sf-chat-reader.sf-unfocused
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
+	> .sf-text,
+.sf-chat-reader.sf-unfocused
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
+	line-height: 24px;
 }
 .sf-chat-reader.sf-unfocused
 	:is(

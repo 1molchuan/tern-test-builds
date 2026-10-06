@@ -578,9 +578,11 @@ struct Daemon {
 	/// the first).
 	puts:       Option<Sender<PutJob>>,
 	/// How Tern-rendered prompts look: the user's settings until a window
-	/// says ([`Request::PromptConfig`]); panes with a computed prompt take
-	/// it ([`prompt::adopt`](crate::session::prompt::adopt)).
+	/// says ([`Request::PromptConfig`]); every native prompt takes it.
 	prompt:     PromptConfig,
+	/// A window's preview of a config ([`Request::PromptPreview`]), shown
+	/// instead of [`Self::prompt`] while set.
+	preview:    Option<PromptConfig>,
 	/// The prompt engine and the panes it computes bars for.
 	prompts:    crate::session::prompt::Prompts,
 }
@@ -688,6 +690,9 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	daemon.surfaces = surfaces_of(&settings);
 	daemon.scrollback = settings.scrollback_lines;
 	daemon.prompt = settings.prompt_config();
+	// Control files of panes an earlier daemon ran: those handed over or
+	// restored below get theirs again.
+	daemon.prompts.clear_files();
 	daemon.load_plugins(&settings);
 	accept(listener, notes)?;
 	match handoff {
@@ -877,7 +882,8 @@ impl Daemon {
 			plugins: None,
 			puts: None,
 			prompt: PromptConfig::default(),
-			prompts: crate::session::prompt::Prompts::default(),
+			preview: None,
+			prompts: crate::session::prompt::Prompts::in_dir(prompt::control_dir(socket)),
 		}
 	}
 
@@ -2018,6 +2024,7 @@ impl Daemon {
 			Request::Fs { id, request } => self.fs_request(from, id, request),
 			Request::Git { id, json } => self.git_request(from, id, &json),
 			Request::PromptConfig(config) => self.set_prompt_config(config),
+			Request::PromptPreview(preview) => self.set_prompt_preview(preview),
 			Request::Screen { id, request } => self.screen_request(from, id, request),
 			Request::File(request) => self.file(from, request),
 			// Scripts drive browsers; windows and remote clients do not.
@@ -2519,9 +2526,11 @@ impl Daemon {
 			(String::from(super::open::WINDOW_SOCKET_ENV), String::new()),
 		];
 		env.extend(crate::settings::pane_vars(self.surfaces.lenses, self.surfaces.complete));
-		// A preset's shell reports the variables the engine's segments read.
-		if spawn.prompt.is_some_and(crate::session::prompt::computed) {
-			env.push(crate::session::prompt::prompt_env());
+		// A native prompt's shell reports the variables the engine's segments
+		// read and follows its control file.
+		if spawn.prompt.is_some() {
+			let shown = self.shown_prompt().clone();
+			env.extend(self.prompts.prepare(spawn.pane, &shown));
 		}
 		self.filter_spawn(&mut program, &mut args, &mut cwd, &mut env);
 		let argv: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -2543,10 +2552,16 @@ impl Daemon {
 			env:               &env,
 		};
 		let (notes, pane) = (self.notes.clone(), spawn.pane);
-		let mut term = Terminal::spawn_with(options, move || {
+		let spawned = Terminal::spawn_with(options, move || {
 			let _ = notes.send(Note::Pane(pane));
-		})
-		.map_err(|error| error.to_string())?;
+		});
+		let mut term = match spawned {
+			Ok(term) => term,
+			Err(error) => {
+				self.prompts.close(pane);
+				return Err(error.to_string());
+			},
+		};
 		tracing::debug!(
 			id = spawn.pane,
 			program = %program,
@@ -2613,6 +2628,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Fs { .. } => "fs",
 		Request::Git { .. } => "git",
 		Request::PromptConfig(_) => "prompt_config",
+		Request::PromptPreview(_) => "prompt_preview",
 		Request::Screen { .. } => "screen",
 		Request::File(_) => "file",
 		Request::Browser { .. } => "browser",
@@ -3582,8 +3598,10 @@ mod tests {
 		git(&["init", "-q", "-b", "trunk"]);
 		let root = std::fs::canonicalize(tmp.path()).expect("canonical");
 
+		let run = tempfile::tempdir().expect("run dir");
+		let socket = run.path().join("daemon.sock");
 		let (wakeup, notes) = channel().expect("channel");
-		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let mut daemon = Daemon::new(&socket, Store::new(None), notes);
 		let hello = Request::Hello {
 			version:  wire::VERSION,
 			identity: None,
@@ -3594,6 +3612,8 @@ mod tests {
 		let (spawner, mirror) = (join(&mut daemon, 1), join(&mut daemon, 2));
 		daemon.note(Note::Request(1, hello.clone()));
 		daemon.note(Note::Request(2, hello));
+		let lean = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
+		daemon.note(Note::Request(1, Request::PromptConfig(lean.clone())));
 		heard(&spawner);
 		heard(&mirror);
 		// A "shell" reporting its state at its prompt, as a preset's does.
@@ -3625,6 +3645,11 @@ mod tests {
 		daemon.note(Note::Request(1, Request::Spawn(spawn)));
 		assert!(daemon.prompts.tracks(pane), "a preset's pane is computed");
 		assert_eq!(daemon.panes[&pane].term.screen().prompt_config().style, PromptStyle::Lean);
+		// Its shell follows its control file.
+		let control = prompt::control_dir(&socket).join(pane.to_string());
+		let says = || std::fs::read_to_string(&control).unwrap_or_default();
+		let line = crate::session::prompt::control_line;
+		assert_eq!(says(), line(&lean));
 
 		// The branch, computed off the loop, reaches both windows and the
 		// daemon's own screen, whose live bar draws from it.
@@ -3655,8 +3680,8 @@ mod tests {
 		// A new layout reaches the existing pane: its screen, the engine
 		// (which computes the time now) and every window.
 		let layout = Layout { left: vec![String::from("dir")], right: vec![String::from("time")] };
-		let config =
-			PromptConfig { style: PromptStyle::Lean, layout: Some(layout), ..PromptConfig::default() };
+		let mut config = lean.clone();
+		config.parts.layout = Some(layout);
 		daemon.note(Note::Request(1, Request::PromptConfig(config.clone())));
 		assert_eq!(*daemon.panes[&pane].term.screen().prompt_config(), config);
 		let seen = run_until(&mut daemon, &wakeup, &[&spawner, &mirror], |_, seen| {
@@ -3673,14 +3698,44 @@ mod tests {
 			);
 		}
 		// The same config again changes nothing.
-		daemon.note(Note::Request(1, Request::PromptConfig(config)));
+		daemon.note(Note::Request(1, Request::PromptConfig(config.clone())));
 		assert!(
 			!heard(&mirror)
 				.iter()
 				.any(|r| matches!(r, Reply::PromptConfig { .. }))
 		);
-		// A pane that ends stops being computed.
+
+		// A preview shows on the pane (any style, whatever its shell started
+		// with) and every window until it ends, without becoming the config.
+		for style in [PromptStyle::Rainbow, PromptStyle::Imported] {
+			let preview = PromptConfig { style, ..config.clone() };
+			daemon.note(Note::Request(1, Request::PromptPreview(Some(preview.clone()))));
+			assert_eq!(*daemon.panes[&pane].term.screen().prompt_config(), preview);
+			assert_eq!(says(), line(&preview));
+			assert!(heard(&mirror).contains(&Reply::PromptConfig { pane, config: preview }));
+		}
+		daemon.note(Note::Request(1, Request::PromptPreview(None)));
+		assert_eq!(*daemon.panes[&pane].term.screen().prompt_config(), config);
+		assert_eq!(says(), line(&config));
+		assert!(heard(&mirror).contains(&Reply::PromptConfig { pane, config: config.clone() }));
+		// A part that widens the prompt reaches the shell's next prompt.
+		let mut wide = config.clone();
+		wide.parts.char =
+			Some(stencil_term::prompt_bar::design::PromptChar::custom("λλ").expect("two columns"));
+		daemon.note(Note::Request(1, Request::PromptPreview(Some(wide.clone()))));
+		assert_eq!(says(), format!("lean\t{}\n", wide.prompt_columns()));
+		daemon.note(Note::Request(1, Request::PromptPreview(None)));
+		// A commit ends a preview and is what the pane restarts with.
+		let rainbow = PromptConfig { style: PromptStyle::Rainbow, ..config };
+		daemon.note(Note::Request(1, Request::PromptPreview(Some(rainbow.clone()))));
+		daemon.note(Note::Request(1, Request::PromptConfig(rainbow.clone())));
+		assert!(daemon.preview.is_none());
+		assert_eq!(daemon.panes[&pane].prompt, Some(PromptStyle::Rainbow));
+		assert_eq!(says(), line(&rainbow));
+
+		// A pane that ends stops being computed, and its control file goes.
 		daemon.note(Note::Request(1, Request::Kill { pane }));
 		assert!(!daemon.prompts.tracks(pane));
+		assert!(!control.exists());
 	}
 }

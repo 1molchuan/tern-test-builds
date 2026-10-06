@@ -1,5 +1,15 @@
-# Tern's native prompt in bash, for a preset style (`native-prompt=<style>`
-# in KITTY_SHELL_INTEGRATION, any style but `imported`).
+# Tern's native prompt in bash (`native-prompt=<style>` in
+# KITTY_SHELL_INTEGRATION).
+#
+# The style can change while the shell runs (Settings, or a preview while the
+# user hovers a style): TERN_PROMPT_FILE names a file holding one line,
+# `<style>\t<columns>`, which is read at every prompt (a builtin read, no
+# fork). A preset style draws the native prompt described below; `imported`
+# (the user's powerlevel10k, which only zsh draws) is the shell's own prompt,
+# PS1 as the user's startup files and prompt commands make it, with the
+# integration's marks. Either way the shell state goes to the terminal, so
+# Tern can draw (and preview) any preset at any prompt. Without the file, or
+# while it can't be read, the style and width the shell started with apply.
 #
 # The prompt is native: Tern computes what the bar shows (the directory, git,
 # tool versions, …) and draws the bar and the prompt character itself. The
@@ -30,10 +40,46 @@
 # has them.
 
 _npp_lf=$'\n'
+_npp_tab=$'\t'
 
-# The prompt: the marks (kitty.bash reads this file only with them on) around
-# as many blank columns as the style's prompt character and frame take.
-builtin printf -v _npp_ps1 '\\[\e]133;A\a\\]%*s\\[\e]133;B\a\\]' "$_ksi_npp_columns" ''
+# The style the shell started with and the columns its prompt takes (none
+# for `imported`), the control file, and the style and columns the last prompt
+# was drawn with, with the native PS1 for those columns.
+_npp_style0=$_ksi_native_prompt
+_npp_columns0=$_ksi_npp_columns
+[[ $_npp_columns0 == [0-9]* && $_npp_columns0 != *[!0-9]* ]] || _npp_columns0=
+_npp_file=$_ksi_npp_file
+[[ $_npp_file == /* ]] || _npp_file=
+_npp_style=
+_npp_columns=
+_npp_ps1=
+_npp_ps1_columns=
+
+# The user's own prompt, which `imported` shows: PS1 as the startup files left
+# it (kitty.bash has marked it), then whatever the user's prompt commands set
+# it to. `_npp_set` is the PS1 this file set last: a PS1 that differs from it
+# when the prompt command ends is the user's.
+_npp_user_ps1=$PS1
+_npp_set=
+
+# Sets `_npp_style` and `_npp_columns` for this prompt: the control file's
+# line when it holds a style and a width, else the spawn's.
+_npp_mode() {
+	builtin local line='' style columns
+	if [[ -n $_npp_file && -r $_npp_file ]]; then
+		IFS= builtin read -r line < "$_npp_file" 2> /dev/null
+	fi
+	style=${line%%"$_npp_tab"*}
+	columns=${line#*"$_npp_tab"}
+	if [[ $line == *"$_npp_tab"* && -n $style && $style != *[!a-z0-9_-]* &&
+		$columns == [0-9]* && $columns != *[!0-9]* ]]; then
+		_npp_style=$style
+		_npp_columns=$columns
+	else
+		_npp_style=$_npp_style0
+		_npp_columns=$_npp_columns0
+	fi
+}
 
 # The variables the state reports when they are set: PATH and HOME, which
 # Tern needs for any directory and program, and the ones TERN_PROMPT_ENV
@@ -237,12 +283,27 @@ _npp_state() {
 
 # Runs last in the prompt command, after the user's: the state of the prompt
 # bash is about to draw goes to the terminal (as the marks do), and PS1
-# becomes the native prompt's blank columns, whatever the user's prompt
-# commands made it.
+# becomes the native prompt's blank columns for a preset, whatever the user's
+# prompt commands made it, or the user's own prompt, marked, for `imported`
+# (and a preset whose width is unknown).
 _npp_precmd() {
+	[[ $PS1 == "$_npp_set" ]] || _npp_user_ps1=$PS1
+	_npp_mode
 	_npp_state
 	_ksi_emit $'\e_npp;s;'"$_npp_r"$'\e\\'
-	PS1=$_npp_ps1
+	if [[ $_npp_style != imported && -n $_npp_columns ]]; then
+		if [[ $_npp_ps1_columns != "$_npp_columns" ]]; then
+			builtin printf -v _npp_ps1 '\\[\e]133;A\a\\]%*s\\[\e]133;B\a\\]' "$_npp_columns" ''
+			_npp_ps1_columns=$_npp_columns
+		fi
+		PS1=$_npp_ps1
+	else
+		# The marks, as kitty.bash puts them into the prompt it finds.
+		PS1=$_npp_user_ps1
+		[[ $PS1 == *$'\e]133;A\a'* ]] || PS1='\['$'\e]133;A\a''\]'$PS1
+		[[ $PS1 == *$'\e]133;B\a'* ]] || PS1=$PS1'\['$'\e]133;B\a''\]'
+	fi
+	_npp_set=$PS1
 	_npp_prompts=$(( _npp_prompts + 1 ))
 	return 0
 }

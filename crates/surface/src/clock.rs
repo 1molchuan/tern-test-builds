@@ -107,6 +107,11 @@ impl Timer {
 		format(self.value(now), self.format)
 	}
 
+	/// Whether the text at `now` changes faster than once a second (tenths).
+	pub fn fast(&self, now: f64) -> bool {
+		period(self.value(now).max(0.0), self.format) < 1000.0
+	}
+
 	/// When the text next changes after `now`, `None` when it never does
 	/// (stopped, or a finished countdown).
 	pub fn due(&self, now: f64) -> Option<f64> {

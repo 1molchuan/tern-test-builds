@@ -1,10 +1,4 @@
-# Prompt shape slanted: shaped bars drawn as vector shapes, parallelogram ends and slanted dividers; no powerline glyphs. Classic, then rainbow, then agnoster: each shot's live bar is the last fed, the earlier ones past (faded).
+# Prompt shape slanted: shaped bars (classic and rainbow past, agnoster live) drawn as vector shapes, parallelogram ends and slanted dividers; no powerline glyphs. The payloads carry the shape (`"shape":"slanted"`).
 ready
-palette "Prompt shape: Slanted"
-key Enter
-feed "goldens/fixtures/prompt-shaped-classic.txt"
-shot prompt-shape-slanted-classic
-feed "goldens/fixtures/prompt-shaped-rainbow.txt"
-shot prompt-shape-slanted-rainbow
-feed "goldens/fixtures/prompt-shaped-agnoster.txt"
-shot prompt-shape-slanted-agnoster
+feed "goldens/fixtures/prompt-shape-slanted.txt"
+shot prompt-shape-slanted

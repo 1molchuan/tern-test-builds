@@ -1,0 +1,5 @@
+# Prompt style tokyonight in a narrow window: the fade and the first blocks stay, the left side ends in `…` before its rounded end.
+size 420 720
+ready
+feed "goldens/fixtures/prompt-starship-tokyonight.txt"
+shot prompt-starship-tokyonight-narrow

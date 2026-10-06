@@ -112,7 +112,7 @@ pub enum ShellIntegration {
 	/// this style (flag `native-prompt=<style>`): it sends the prompt's
 	/// information line as [`crate::PromptBar`]s. A preset applies to every
 	/// zsh, bash, fish and PowerShell, which also get `TERN_PROMPT_COLUMNS`
-	/// ([`crate::PromptStyle::prompt_columns`]);
+	/// (the preset's [`crate::PromptConfig::prompt_columns`]);
 	/// [`crate::PromptStyle::Imported`] applies only where zsh runs
 	/// powerlevel10k.
 	NativePrompt(crate::PromptStyle),
@@ -1517,7 +1517,7 @@ fn hang_up(pid: libc::pid_t) {
 }
 
 /// The variable that tells the shell how many blank columns a native
-/// prompt takes ([`crate::PromptStyle::prompt_columns`]).
+/// prompt takes ([`crate::PromptConfig::prompt_columns`]).
 #[cfg(not(target_arch = "wasm32"))]
 const PROMPT_COLUMNS: &str = "TERN_PROMPT_COLUMNS";
 
@@ -1533,7 +1533,8 @@ const PROMPT_COLUMNS: &str = "TERN_PROMPT_COLUMNS";
 /// names itself (`Config::term_program`) adds `TERM_PROGRAM` and
 /// `TERM_PROGRAM_VERSION`. The starting variables matter: `shell::inject`
 /// reads `HOME`, `ZDOTDIR` and `XDG_DATA_DIRS` to decide how to reach each
-/// shell, and a preset native prompt adds `TERN_PROMPT_COLUMNS`.
+/// shell, and a preset native prompt adds `TERN_PROMPT_COLUMNS`
+/// (`TERN_PROMPT_FILE` and `TERN_PROMPT_ENV` are never inherited either).
 #[cfg(not(target_arch = "wasm32"))]
 fn child_env(
 	base: Option<&[(String, String)]>,
@@ -1552,11 +1553,19 @@ fn child_env(
 	set_env(&mut env, "KITTY_WINDOW_ID", &next_window_id().to_string());
 	set_env(&mut env, "KITTY_PID", &std::process::id().to_string());
 	set_env(&mut env, "KITTY_SHELL_INTEGRATION", &shell_integration.flags());
-	// The blank columns a preset's prompt takes. Never inherited.
-	env.retain(|(key, _)| key != PROMPT_COLUMNS);
+	// The blank columns a preset's prompt takes, and a pane's prompt control
+	// file and engine environment ([`SpawnOptions::env`] passes a native
+	// pane's own). Never inherited: another pane's would steer this one.
+	env.retain(|(key, _)| {
+		![PROMPT_COLUMNS, "TERN_PROMPT_FILE", "TERN_PROMPT_ENV"].contains(&key.as_str())
+	});
+	// The preset as it comes; the control file the daemon writes before the
+	// spawn has the user's parts.
 	if let ShellIntegration::NativePrompt(style) = shell_integration
-		&& let Some(columns) = style.prompt_columns()
+		&& *style != crate::PromptStyle::Imported
 	{
+		let columns =
+			crate::PromptConfig { style: *style, ..crate::PromptConfig::default() }.prompt_columns();
 		set_env(&mut env, PROMPT_COLUMNS, &columns.to_string());
 	}
 	if let Some(program) = term_program {

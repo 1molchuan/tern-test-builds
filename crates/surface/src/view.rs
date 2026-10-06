@@ -18,6 +18,10 @@
 //!   [`Cx::child`]. A node moved to another parent keeps its element, so its
 //!   state and running motion, wherever the walk meets the two parents
 //!   ([`release`]).
+//! - a dropped node is removed with its element, except a dock node whose CSS
+//!   declares an exit: its element stays as a [`Ghost`], out of the view's
+//!   bookkeeping, until the exit is over; the line it held may glide its height
+//!   shut, and a new dock child open ([`glide_in`]).
 //!
 //! The walk only writes: it reads the layout as last flushed and never
 //! forces another. Once the host laid the frame out, [`View::fit`] runs the
@@ -644,6 +648,17 @@ pub struct State {
 	/// holds them elsewhere ([`release`]): kept, element and all, for the
 	/// parent they moved to; dropped when the sync ends undrawn.
 	orphans:            FxHashMap<String, Mounted>,
+	/// Elements still showing after what they drew left ([`Ghost`]).
+	ghosts:             Vec<Ghost>,
+	/// While [`drop_node`] lets go of a ghost's subtree: the ghost's
+	/// element, which its descendants' elements leave with.
+	ghosting:           Option<NodeId>,
+	/// New dock children to reveal once laid out ([`glide_in`]).
+	arrivals:           Vec<NodeId>,
+	/// A glide of `main` waiting for the host to move it ([`Flip`]).
+	flip:               Option<Flip>,
+	/// The glide of `main` under way ([`settle_flip`]).
+	flip_anim:          Option<AnimId>,
 	/// Counts the syncs that walked the document ([`Mounted::drawn`]).
 	pass:               u64,
 	/// Shared raster uploads, retained briefly while blocks are virtualized.
@@ -1383,6 +1398,11 @@ impl View {
 			unfold_end: None,
 			nodes: FxHashMap::default(),
 			orphans: FxHashMap::default(),
+			ghosts: Vec::new(),
+			ghosting: None,
+			arrivals: Vec::new(),
+			flip: None,
+			flip_anim: None,
 			pass: 0,
 			images: kinds::media::ImageCache::default(),
 			kept: FxHashMap::default(),
@@ -1680,10 +1700,14 @@ impl View {
 		// A host fitting outside its frame lays out first.
 		ui.flush();
 		if !ui.node(st.regions[0]).layout.has_box {
+			// Nothing shows: what arrived meanwhile is simply there when it does.
+			st.arrivals.clear();
+			st.flip = None;
 			return synced;
 		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface, origin: None };
 		measure_fold(&mut cx);
+		glide_in(&mut cx);
 		if !cx.st.window.prefetched
 			&& cx
 				.st
@@ -1726,13 +1750,14 @@ impl View {
 		changed
 	}
 
-	/// Advances terminal-clocked text (timers, rates). Returns when it next
-	/// needs a call (document ms), `None` when nothing moves; now while
-	/// `main`'s window is still settling, so the next fit runs on the next
-	/// frame rather than on the next input.
+	/// Advances terminal-clocked text (timers, rates) and removes the
+	/// [`Ghost`]s whose exit is over. Returns when it next needs a call
+	/// (document ms), `None` when nothing moves; now while `main`'s window
+	/// is still settling, so the next fit runs on the next frame rather than
+	/// on the next input.
 	pub fn tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
-		let st = self.st.borrow();
-		let mut next: Option<f64> = None;
+		let mut st = self.st.borrow_mut();
+		let mut next: Option<f64> = reap(ui, &mut st, now);
 		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
 		if st.window.moved {
 			due(now);
@@ -1740,6 +1765,7 @@ impl View {
 		for (el, timer) in st.timers.values() {
 			let text = timer.text(now);
 			if ui.text_content(*el) != text {
+				ui.toggle_class(*el, "sf-fast", timer.fast(now));
 				ui.set_text(*el, &text);
 			}
 			if let Some(t) = timer.due(now) {
@@ -3183,8 +3209,9 @@ fn sync_window<A: HasUi>(
 
 /// Puts `els` under `slot` in order, moving only what is out of place;
 /// anything else in `slot` is detached, except generated pseudo-elements,
-/// text nodes (an `el`'s text, before its children) and the view's own
-/// `.sf-deco` elements (the work fold's heads, placed after).
+/// text nodes (an `el`'s text, before its children), the view's own
+/// `.sf-deco` elements (the work fold's heads, placed after) and
+/// [`Ghost`]s, which stay where they are until their exit is over.
 /// Elements move as by [`stencil_ui::Document::lift`]: one placed again by
 /// the next update, here or under another slot, keeps its motion.
 pub(crate) fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
@@ -3197,6 +3224,7 @@ pub(crate) fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 			node.pseudo.is_none()
 				&& !matches!(node.kind, NodeKind::Text(_))
 				&& !ui.has_class(c, "sf-deco")
+				&& !ui.has_class(c, "sf-ghost")
 		})
 		.collect();
 	if cur == els {
@@ -3315,6 +3343,16 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 			cx.ui.add_class(el, "sf");
 			cx.ui.add_class(el, &format!("sf-{}", kind.as_str()));
 			cx.ui.set_attr(el, "data-id", id.to_owned());
+			// Drawn again while its last element is still leaving: that exit
+			// ends now, the new element in its room. A new dock child is
+			// revealed once laid out, what it pushes up gliding ([`Flip`]).
+			let took = revive(cx.ui, cx.st, id);
+			if node.parent() == Some("dock") && cx.st.drawn.is_some() && !took {
+				cx.st.arrivals.push(el);
+				if cx.st.flip.is_none() {
+					arm_flip(cx.ui, cx.st, None);
+				}
+			}
 			(Mounted::new(node, el), true)
 		},
 	};
@@ -3418,14 +3456,27 @@ fn sweep_orphans<A: HasUi>(cx: &mut Cx<'_, A>) {
 }
 
 /// Removes node `id`'s element and every drawn descendant's record; a
-/// descendant moved elsewhere is let go of instead ([`release`]).
+/// descendant moved elsewhere is let go of instead ([`release`]). A dock
+/// element that declares an exit (`--sf-exit`, see [`Ghost`]) stays as a
+/// ghost until it is over, its descendants' elements with it.
 fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &str) {
 	let Some(m) = st.nodes.remove(id) else {
 		return;
 	};
+	let outer = st.ghosting;
+	let inside = outer.is_some_and(|g| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == g));
+	let exit = if outer.is_none() {
+		exit_ms(ui, st, m.el)
+	} else {
+		None
+	};
+	if exit.is_some() {
+		st.ghosting = Some(m.el);
+	}
 	for kid in &m.kids {
 		release(ui, st, doc, kid, id);
 	}
+	st.ghosting = outer;
 	kinds::unmount(ui, st, doc.get(id).map(|_| id), &m);
 	st.timers.remove(id);
 	if m.kind == Kind::Agent {
@@ -3434,8 +3485,309 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &st
 	st.rates.remove(id);
 	st.fitters.remove(id);
 	st.actions.remove(id);
-	if !st.regions.contains(&m.el) && ui.contains(m.el) {
-		ui.remove(m.el);
+	if inside || st.regions.contains(&m.el) || !ui.contains(m.el) {
+		return;
+	}
+	match exit {
+		Some(ms) => ghost(ui, st, id, m.el, ms),
+		None => ui.remove(m.el),
+	}
+}
+
+/// A spring of `ms` plays out over this many times its duration (a smooth
+/// spring has settled by then).
+const SPRING_TAIL: f64 = 1.25;
+/// How long a swapped text takes to narrow to a shorter one ([`swap_text`]),
+/// as a smooth spring's duration (ms).
+const SWAP_GLIDE_MS: f64 = 300.0;
+/// Fits and ticks a [`Flip`] waits for the host to move `main` before it
+/// lets go.
+const FLIP_TRIES: u8 = 4;
+
+/// An element still showing after what it drew left, for its exit: a
+/// dropped dock node's ([`drop_node`]) or a part a kind lets go of
+/// ([`State::linger`]: a label's old text). It is no drawn node: [`place`]
+/// leaves it where it is, nothing looks it up by id, and [`View::tick`]
+/// removes it once its time is up.
+///
+/// CSS decides which dock nodes leave this way, by custom properties
+/// (times; unset or zero: none):
+/// - `--sf-exit`: how long the exit takes. The element gets `.sf-ghost`, whose
+///   rules play it, and `inert` and `aria-hidden` (no input, focus or
+///   accessibility node); its `data-id` goes. It keeps its layout box
+///   meanwhile, so nothing moves while it fades.
+/// - `--sf-glide-out`: once it is gone, what its height held up glides down on
+///   a smooth spring of this duration ([`Flip`]).
+/// - `--sf-glide-in`: a new child of the dock takes its height at once and is
+///   revealed upward on a smooth spring (`transform` and `clip-path`, its
+///   layout box put), while what it pushed up glides there ([`glide_in`]).
+///
+/// Height changes are thus one step each: the host lays its pane out once,
+/// and the motion is transforms alone (skill §6: measure, change, measure,
+/// flip). Custom properties inherit: a role declaring them resets them below
+/// it. Drawing the node again in a later sync ends its exit at once
+/// ([`revive`]), so a turn that comes back mid-exit leaves no ghost.
+struct Ghost {
+	/// The node it drew; `None` for a kind's part.
+	id:    Option<String>,
+	/// The element.
+	el:    NodeId,
+	/// When it goes (document ms).
+	until: f64,
+	/// The sync ([`State::pass`]) it began in.
+	pass:  u64,
+	/// Its `--sf-glide-out`: how long what it held up glides once it goes.
+	glide: Option<f64>,
+}
+
+/// A FLIP of `main` around a dock height change: where `main` showed before
+/// it (viewport px), and the spring it glides from there to where the host
+/// puts it once laid out ([`settle_flip`]).
+#[derive(Clone, Copy)]
+struct Flip {
+	/// `main`'s top before the change, as shown (transforms included).
+	from:  f32,
+	/// The glide's spring duration (ms); `None` until an arrival's CSS says
+	/// ([`glide_in`]).
+	ms:    Option<f64>,
+	/// Fits and ticks left to see `main` move.
+	tries: u8,
+}
+
+/// Custom property `name` of `el` as a time in ms (`120ms`, `.3s`); `None`
+/// unless set and positive.
+fn var_ms<A: 'static>(ui: &Ui<A>, el: NodeId, name: &str) -> Option<f64> {
+	let text = ui.node(el).style.computed.var(name)?.trim();
+	let ms = match text.strip_suffix("ms") {
+		Some(ms) => ms.trim().parse::<f64>().ok()?,
+		None => text.strip_suffix('s')?.trim().parse::<f64>().ok()? * 1000.0,
+	};
+	(ms > 0.0).then_some(ms)
+}
+
+/// How long dropped `el` leaves for ([`Ghost`]): its `--sf-exit` when it is
+/// laid out in the dock.
+fn exit_ms<A: 'static>(ui: &Ui<A>, st: &State, el: NodeId) -> Option<f64> {
+	if !ui.contains(el) || !ui.node(el).layout.has_box {
+		return None;
+	}
+	let ms = var_ms(ui, el, "--sf-exit")?;
+	ui.ancestors(el).any(|a| a == st.regions[1]).then_some(ms)
+}
+
+/// Turns dropped node `id`'s element `el` into a [`Ghost`] leaving over
+/// `exit` ms.
+fn ghost<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str, el: NodeId, exit: f64) {
+	let glide = var_ms(ui, el, "--sf-glide-out");
+	ui.remove_attr(el, "data-id");
+	ui.set_attr(el, "inert", "");
+	ui.set_attr(el, "aria-hidden", "true");
+	ui.add_class(el, "sf-ghost");
+	let until = ui.now + exit;
+	st.ghosts
+		.push(Ghost { id: Some(id.to_owned()), el, until, pass: st.pass, glide });
+}
+
+/// Ends the exit of a [`Ghost`] of node `id` begun in an earlier sync (one
+/// begun in this sync is the old element of a node drawn anew under its id,
+/// its kind changed: it keeps leaving): removes it. True when it still took
+/// room, which the new element takes over (no reveal, nothing moves).
+fn revive<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bool {
+	let Some(at) = st
+		.ghosts
+		.iter()
+		.position(|g| g.pass != st.pass && g.id.as_deref() == Some(id))
+	else {
+		return false;
+	};
+	let g = st.ghosts.swap_remove(at);
+	if !ui.contains(g.el) {
+		return false;
+	}
+	let took = ui.node(g.el).layout.has_box;
+	ui.remove(g.el);
+	took
+}
+
+/// Arms a [`Flip`] of `main` from where it shows now (the last layout, a
+/// running flip included, which this one takes over).
+fn arm_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, ms: Option<f64>) {
+	let main = st.regions[0];
+	let from = client_rect(ui, main).y;
+	if let Some(anim) = st.flip_anim.take() {
+		ui.anim_cancel(anim);
+	}
+	st.flip = Some(Flip { from, ms, tries: FLIP_TRIES });
+}
+
+/// Plays an armed [`Flip`] once the host has moved `main` (read from the
+/// layout as it is, never forcing one): `main` slides from where it showed
+/// to its new place on `transform` alone. True while it still waits.
+fn settle_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
+	let Some(mut flip) = st.flip.take() else {
+		return false;
+	};
+	let Some(ms) = flip.ms else {
+		return false;
+	};
+	let main = st.regions[0];
+	let by = flip.from - client_rect(ui, main).y;
+	if by.abs() < 0.5 {
+		flip.tries = flip.tries.saturating_sub(1);
+		st.flip = (flip.tries > 0).then_some(flip);
+		return st.flip.is_some();
+	}
+	let still = ui.reduced_motion || ui.has_class(main, "sf-still");
+	if !still {
+		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
+		let easing = TimingFunction::Spring { duration: (ms / 1000.0) as f32, bounce: 0.0 };
+		st.flip_anim = Some(ui.animate(
+			main,
+			frames([
+				Frame::new().set(Property::Transform, format!("translateY({}px)", st.css(by))),
+				Frame::new().set(Property::Transform, "translateY(0px)"),
+			]),
+			timing(ms * SPRING_TAIL, easing, Fill::None),
+		));
+	}
+	false
+}
+
+/// Removes the [`Ghost`]s whose time is up (or whose element went with its
+/// parent), arming the glide of what one held up, and plays a [`Flip`] the
+/// host's layout has made due; returns when the next is due (document ms).
+fn reap<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
+	let mut next: Option<f64> = None;
+	let mut due = |t: f64| next = Some(next.map_or(t, |n: f64| n.min(t)));
+	let mut gone = None;
+	st.ghosts.retain(|g| {
+		if !ui.contains(g.el) {
+			return false;
+		}
+		if now >= g.until {
+			if let Some(ms) = g.glide.filter(|_| ui.node(g.el).layout.has_box) {
+				gone = Some(gone.map_or(ms, |m: f64| m.max(ms)));
+			}
+			ui.remove(g.el);
+			return false;
+		}
+		due(g.until);
+		true
+	});
+	// The removals are not laid out yet: `main` shows where it was, and what
+	// they held up glides down from there.
+	if gone.is_some() {
+		arm_flip(ui, st, gone);
+	}
+	if settle_flip(ui, st) || st.flip.is_some() {
+		due(now);
+	}
+	next
+}
+
+/// Reveals the dock's new children that declare `--sf-glide-in`, now laid
+/// out, upward from their bottom edge (`clip-path` and `transform`, their
+/// layout boxes put), and gives the [`Flip`] armed when they arrived its
+/// spring, so what they pushed up glides there.
+fn glide_in<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let mut ms = None;
+	for el in std::mem::take(&mut cx.st.arrivals) {
+		let ui = &mut *cx.ui;
+		if !ui.contains(el) || !ui.node(el).layout.has_box {
+			continue;
+		}
+		let Some(glide) = var_ms(ui, el, "--sf-glide-in") else {
+			continue;
+		};
+		ms = Some(ms.map_or(glide, |m: f64| m.max(glide)));
+		if ui.reduced_motion || ui.has_class(cx.st.regions[0], "sf-still") {
+			continue;
+		}
+		let h = cx.st.css(ui.node(el).layout.height);
+		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
+		let easing = TimingFunction::Spring { duration: (glide / 1000.0) as f32, bounce: 0.0 };
+		ui.animate(
+			el,
+			frames([
+				Frame::new()
+					.set(Property::Transform, format!("translateY({}px)", (h * 0.25).min(4.0)))
+					.set(Property::ClipPath, "inset(100% 0px 0px 0px)"),
+				Frame::new()
+					.set(Property::Transform, "translateY(0px)")
+					.set(Property::ClipPath, "inset(0% 0px 0px 0px)"),
+			]),
+			timing(glide * SPRING_TAIL, easing, Fill::None),
+		);
+	}
+	match (&mut cx.st.flip, ms) {
+		(Some(flip), Some(ms)) if flip.ms.is_none() => flip.ms = Some(ms),
+		(Some(flip), None) if flip.ms.is_none() => cx.st.flip = None,
+		_ => {},
+	}
+	settle_flip(cx.ui, cx.st);
+}
+
+/// Starts a text swap on `el` where its CSS sets `--sf-swap` (a time): its
+/// children move into a `span.sf-was` laid over what the caller draws next,
+/// and `.sf-swap-a`/`.sf-swap-b` flip, so the CSS plays the old text out and
+/// the new one in (an animation restarts on its new name). A shorter new
+/// text narrows `el` on a smooth spring of [`SWAP_GLIDE_MS`] rather than at
+/// once, so what sits beside it glides. A swap still under way is cut
+/// short. Returns the `span.sf-was` and how long it stays, for
+/// [`State::linger`]; `None`, `el` untouched, where the CSS asks for no swap.
+pub(crate) fn swap_text<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<(NodeId, f64)> {
+	let ms = var_ms(ui, el, "--sf-swap")?;
+	let node = ui.node(el);
+	// Layout is in window px; the region's zoom (`--sf-zoom`) unzooms it.
+	let zoom = node
+		.style
+		.computed
+		.var("--sf-zoom")
+		.and_then(|z| z.trim().parse::<f32>().ok())
+		.filter(|z| *z > 0.0)
+		.unwrap_or(1.0);
+	let width = node.layout.width / zoom;
+	let still = ui.reduced_motion || ui.ancestors(el).any(|a| ui.has_class(a, "sf-still"));
+	if width > 0.0 && !still {
+		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
+		let easing = TimingFunction::Spring { duration: (SWAP_GLIDE_MS / 1000.0) as f32, bounce: 0.0 };
+		ui.animate(
+			el,
+			frames([
+				Frame::new().set(Property::MinWidth, format!("{width}px")),
+				Frame::new().set(Property::MinWidth, "0px"),
+			]),
+			timing(SWAP_GLIDE_MS * SPRING_TAIL, easing, Fill::None),
+		);
+	}
+	let was = ui.create(Tag::Span);
+	ui.add_class(was, "sf-was");
+	for kid in ui.children(el).to_vec() {
+		if ui.node(kid).pseudo.is_some() {
+			continue;
+		}
+		if ui.has_class(kid, "sf-was") {
+			ui.remove(kid);
+		} else {
+			ui.lift(kid);
+			ui.append(was, kid);
+		}
+	}
+	ui.append(el, was);
+	let a = ui.has_class(el, "sf-swap-a");
+	ui.toggle_class(el, "sf-swap-a", !a);
+	ui.toggle_class(el, "sf-swap-b", a);
+	Some((was, ms))
+}
+
+impl State {
+	/// Keeps `el`, a part of a drawn node its CSS plays out (a label's old
+	/// text), for `ms` before removing it ([`Ghost`]).
+	pub(crate) fn linger<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId, ms: f64) {
+		ui.set_attr(el, "aria-hidden", "true");
+		self
+			.ghosts
+			.push(Ghost { id: None, el, until: ui.now + ms, pass: self.pass, glide: None });
 	}
 }
 

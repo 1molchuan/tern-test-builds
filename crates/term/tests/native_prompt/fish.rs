@@ -4,18 +4,18 @@
 //! the prompt character, and the bar follows the prompt.
 
 use std::{
-	path::Path,
+	path::{Path, PathBuf},
 	thread,
 	time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 use stencil_term::{
-	PromptStyle, Terminal,
+	Config, PromptConfig, PromptStyle, ShellIntegration, SpawnOptions, Terminal,
 	prompt_bar::{BarLook, BarState, StyledRun},
 };
 
-use crate::support::{Home, PATIENCE, bars, dump, live_bar, run, screen_text, spawn, which};
+use crate::support::{Home, PATIENCE, bars, columns, dump, live_bar, run, screen_text, which};
 
 /// Where fish reads its configuration from below a [`Home`].
 const CONFIG_PATH: &str = ".config/fish/config.fish";
@@ -41,6 +41,8 @@ struct Session {
 	raw:     Vec<u8>,
 	/// The blank columns the style's prompt takes.
 	columns: u16,
+	/// The pane's control file (`TERN_PROMPT_FILE`), which says the style.
+	file:    PathBuf,
 }
 
 impl Session {
@@ -49,10 +51,45 @@ impl Session {
 	/// installed.
 	fn start(home: &Home, cwd: &Path, style: PromptStyle) -> Option<Self> {
 		let fish = which("fish")?;
-		let mut env = home.env();
-		env.push(("TERN_PROMPT_ENV".to_owned(), PROMPT_ENV.to_owned()));
-		let term = spawn(&fish, &["-i"], cwd, &env, style);
-		Some(Self { term, raw: Vec::new(), columns: style.prompt_columns().unwrap_or(0) })
+		let file = home.dir.join("prompt-control");
+		write_control(&file, style);
+		// The pane's own variables, as the session passes them: never taken
+		// from the environment the shell starts from.
+		let pane = [
+			("TERN_PROMPT_ENV".to_owned(), PROMPT_ENV.to_owned()),
+			("TERN_PROMPT_FILE".to_owned(), file.to_string_lossy().into_owned()),
+		];
+		let program = fish.to_string_lossy();
+		let term = Terminal::spawn_with(
+			SpawnOptions {
+				program: &program,
+				args: &["-i"],
+				cwd,
+				cols: 100,
+				rows: 24,
+				config: Config::default(),
+				shell_integration: ShellIntegration::NativePrompt(style),
+				base_env: Some(&home.env()),
+				env: &pane,
+			},
+			|| {},
+		)
+		.expect("spawn fish");
+		Some(Self { term, raw: Vec::new(), columns: columns(style).unwrap_or(0), file })
+	}
+
+	/// Switches the pane to `style` as Tern does when a style is picked or
+	/// previewed: the screen draws it now, the shell from its next prompt.
+	fn switch(&mut self, style: PromptStyle) {
+		write_control(&self.file, style);
+		self.draw(style);
+	}
+
+	/// The screen draws `style` (as Tern sets it on every pane).
+	fn draw(&mut self, style: PromptStyle) {
+		let config = PromptConfig { style, ..self.term.screen().prompt_config().clone() };
+		self.term.screen_mut().set_prompt_config(config);
+		self.columns = columns(style).unwrap_or(0);
 	}
 
 	/// Pumps until `check` holds; false once [`PATIENCE`] has passed.
@@ -120,6 +157,16 @@ impl Session {
 			.cloned()
 			.unwrap_or_else(|| panic!("no prompt character in {:?}", bar.bar.prefix))
 	}
+}
+
+/// Writes `style`'s control file line, replacing the file at once as Tern
+/// does.
+fn write_control(file: &Path, style: PromptStyle) {
+	let columns = columns(style).unwrap_or(0);
+	let temporary = file.with_extension("new");
+	std::fs::write(&temporary, format!("{}\t{columns}\n", style.name()))
+		.expect("write the control file");
+	std::fs::rename(&temporary, file).expect("replace the control file");
 }
 
 /// What starts a shell state message.
@@ -427,19 +474,78 @@ fn fish_draws_every_preset_from_the_first_prompt() {
 	}
 }
 
+/// A configuration whose prompts show the status they see.
+const STATUS_CONFIG: &str = "\
+set -g fish_greeting
+function fish_prompt; echo \"OWN[$status]> \"; end
+function fish_right_prompt; echo \"OWN-RIGHT[$status]\"; end
+";
+
 #[test]
 fn fish_keeps_its_own_prompt_with_imported() {
-	// The user's own powerlevel10k configuration is zsh's: no takeover.
+	// The user's own powerlevel10k configuration is zsh's: fish draws its
+	// own prompt, marked, and still reports its state for previews.
 	let home = Home::new("fish-imported");
-	home.write(CONFIG_PATH, CONFIG);
+	home.write(CONFIG_PATH, STATUS_CONFIG);
 	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Imported) else {
 		return;
 	};
-	let shown = session.wait(|term| screen_text(term).contains("CONFIG>"));
+	let shown =
+		session.wait_raw(|term, raw| screen_text(term).contains("OWN[0]> ") && states_sent(raw) == 1);
 	assert!(shown, "{}", dump(&session.term));
-	run(&mut session.term, "echo done");
-	let done = session.wait(|term| screen_text(term).matches("CONFIG>").count() == 2);
-	assert!(done, "{}", dump(&session.term));
+	run(&mut session.term, "false");
+	let failed = session.wait_raw(|term, raw| {
+		let text = screen_text(term);
+		text.contains("OWN[1]> ") && text.contains("OWN-RIGHT[1]") && states_sent(raw) == 2
+	});
+	assert!(failed, "{}", dump(&session.term));
+	assert_eq!(session.state()["status"], 1, "{}", session.state());
 	assert!(bars(&session.term).is_empty(), "{}", dump(&session.term));
-	assert_eq!(count(&session.raw, b"\x1b_npp;"), 0);
+	assert_eq!(count(&session.raw, b"\x1b_npp;p;"), 0);
+}
+
+#[test]
+fn fish_switches_between_styles_at_the_next_prompt() {
+	let home = Home::new("fish-switch");
+	home.write(CONFIG_PATH, STATUS_CONFIG);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	session.prompt(1);
+	// To the user's own prompt (imported), from the next prompt on.
+	session.switch(PromptStyle::Imported);
+	run(&mut session.term, "false");
+	let own = session.wait_raw(|term, raw| {
+		let text = screen_text(term);
+		text.contains("OWN[1]> ")
+			&& text.contains("OWN-RIGHT[1]")
+			&& states_sent(raw) == 2
+			// Input goes right after it, on its row.
+			&& term.screen().cursor_cell().is_some_and(|(row, col)| {
+				col == 8 && row_text(term, row).starts_with("OWN[1]> ")
+			})
+	});
+	assert!(own, "{}", dump(&session.term));
+	// No bar for the user's own prompt.
+	assert!(live_bar(&session.term).is_none(), "{}", dump(&session.term));
+	assert_eq!(session.state()["status"], 1, "{}", session.state());
+	// To another preset: classic's columns, the user's prompt gone again.
+	session.switch(PromptStyle::Classic);
+	let row = session.run("true");
+	assert_eq!(row_text(&session.term, row).trim(), "", "{}", dump(&session.term));
+	assert_eq!(session.term.screen().cursor_cell(), Some((row, session.columns)));
+	assert_eq!(session.state()["status"], 0, "{}", session.state());
+	// A prompt defined meanwhile is the user's own from then on.
+	session.run("function fish_prompt; echo LATER(echo '>') ; end");
+	session.switch(PromptStyle::Imported);
+	run(&mut session.term, "echo back");
+	let later = session.wait(|term| screen_text(term).contains("LATER>"));
+	assert!(later, "{}", dump(&session.term));
+	// Without the file, the spawn's style stays.
+	std::fs::remove_file(&session.file).expect("remove the control file");
+	session.draw(PromptStyle::Lean);
+	let count = states_sent(&session.raw) + 1;
+	run(&mut session.term, "echo spawned");
+	let row = session.prompt(count);
+	assert_eq!(row_text(&session.term, row).trim(), "", "{}", dump(&session.term));
 }

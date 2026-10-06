@@ -576,6 +576,9 @@ impl Session {
 		client.surfaces(self.surface_env);
 		client.scrollback(self.scrollback);
 		client.prompt_config(self.prompt_config.clone());
+		if self.prompt_preview.is_some() {
+			client.prompt_preview(self.prompt_preview.clone());
+		}
 		// Scripts on this machine drive pages through windows that can.
 		if host == LOCAL && super::web::DRIVES_PAGES {
 			client.offer_browsers();

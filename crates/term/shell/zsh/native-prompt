@@ -13,16 +13,28 @@
 # accepted (the terminal collapses a transient bar when the next prompt
 # starts).
 #
+# Before every prompt, whatever the style, the shell reports what it alone
+# knows, as `ESC _ npp;s;<json> ESC \`: the last command line's status (and a
+# pipeline's statuses), its duration, the background jobs, the vi mode, the
+# uid, and the variables TERN_PROMPT_ENV names (colon-separated) that are set.
+# A vi mode change while the prompt is up resends it as
+# `ESC _ npp;m;<json> ESC \`. So the terminal can draw any preset for this
+# shell at any time. The state costs no fork.
+#
+# The style can change while the shell runs (a pick in Settings, or a preview
+# while the user hovers one): the terminal rewrites the file TERN_PROMPT_FILE
+# names, one line `<style>\t<columns>`, and every prompt reads it (a builtin,
+# no fork) and is drawn in that style, handing the prompt over between a
+# preset and `imported` at that prompt. The style this file was sourced with
+# and TERN_PROMPT_COLUMNS hold while there is no such file. All three are
+# read once here and unset.
+#
 # A preset (every style but `imported`): the terminal computes every segment
-# (directory, git, versions, …) and draws the look; the shell reports only
-# what it alone knows, as `ESC _ npp;s;<json> ESC \`: the last command line's
-# status (and a pipeline's statuses), its duration, the background jobs, the
-# vi mode, the uid, and the variables TERN_PROMPT_ENV names (colon-separated)
-# that are set. A vi mode change while the prompt is up resends it as
-# `ESC _ npp;m;<json> ESC \`. TERN_PROMPT_COLUMNS is how many columns the
-# style's prompt character takes; without it a preset does not take over.
-# Both are read once here and unset. The prompt costs no fork, and the user's
-# POWERLEVEL9K_* parameters play no part.
+# (directory, git, versions, …) and draws the look from the state; PS1 leaves
+# as many blank columns as the control file (or TERN_PROMPT_COLUMNS) says the
+# style's prompt character takes. Without a column count a preset does not
+# take over. The user's POWERLEVEL9K_* parameters play no part, and p10k is
+# turned off if it runs.
 #
 # Style `imported`: when the shell runs powerlevel10k, this draws the
 # information line of its two-line prompt, from the user's own configuration,
@@ -33,7 +45,10 @@
 # prompt the bar is `ephemeral`, with the `transient` prompt its row keeps.
 # What changes while the prompt is up (async git status, the load average,
 # the vi mode, SHOW_ON_COMMAND segments) is sent as
-# `ESC _ npp;u;<json> ESC \` with the whole fresh payload.
+# `ESC _ npp;u;<json> ESC \` with the whole fresh payload. A p10k turned off
+# by a preset is turned back on when its configuration can't be drawn here.
+# Without p10k, `imported` is the user's own prompt (PS1 and RPROMPT as they
+# were when this took over), with the state still reported.
 #
 # p10k's instant prompt is turned off before .zshrc runs, unless a cached
 # verdict says this configuration falls back. With `imported`, at every precmd
@@ -95,24 +110,47 @@
 'builtin' 'zmodload' zsh/sched 2>/dev/null
 'builtin' 'autoload' -Uz add-zle-hook-widget
 
-# The style; 1 for a preset, which the terminal computes and draws.
-'builtin' 'typeset' -g _npp_style=$1
-'builtin' 'typeset' -gi _npp_preset=0
-[[ $_npp_style == imported ]] || _npp_preset=1
-# The columns a preset's prompt character takes, and the variables its state
-# reports (TERN_PROMPT_ENV, colon-separated), as the terminal says. Read once:
-# no child of this shell sees them.
-'builtin' 'typeset' -g _npp_columns=${TERN_PROMPT_COLUMNS-}
+# The style at spawn, the columns a preset's prompt character takes, the
+# variables the state reports (TERN_PROMPT_ENV, colon-separated) and the
+# control file that names the style from then on (TERN_PROMPT_FILE, see
+# _npp_follow), as the terminal says. Read once: no child of this shell sees
+# them.
+'builtin' 'typeset' -g _npp_style=$1 _npp_columns=${TERN_PROMPT_COLUMNS-} _npp_file=${TERN_PROMPT_FILE-}
 'builtin' 'typeset' -ga _npp_env_names
 _npp_env_names=(${${${(s.:.)TERN_PROMPT_ENV-}:#*[^A-Za-z0-9_]*}:#[0-9]*})
-'builtin' 'unset' TERN_PROMPT_COLUMNS TERN_PROMPT_ENV
-(( ! _npp_preset )) || [[ $_npp_columns == <-> ]] || 'builtin' 'return' 0
+'builtin' 'unset' TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE
 # Where this script and its companions are.
 'builtin' 'typeset' -g _npp_dir=${${(%):-%x}:A:h}
 # The rest of this file is read with aliases off (see above); put back at its
 # end. A script (below) never gets there, and needs no aliases back.
 'builtin' 'typeset' -g _npp_aliases=${options[aliases]}
 'builtin' 'setopt' no_aliases
+
+# reply = the style and columns the control file names now (one line,
+# `<style>\t<columns>`, that the terminal replaces whenever the prompt
+# settings change or are previewed; columns 0 for `imported`); 1 when it is
+# missing or malformed. A builtin reads it: no fork.
+_npp_control() {
+	emulate -L zsh -o extended_glob -o no_aliases
+	[[ -n $_npp_file ]] || return 1
+	local line=
+	{ IFS= read -r line <$_npp_file } 2>/dev/null || [[ -n $line ]] || return 1
+	[[ $line == (#b)([a-z]##)$'\t'(<->) ]] || return 1
+	reply=($match[1] $match[2])
+}
+
+() {
+	local -a reply
+	_npp_control && _npp_style=$reply[1] _npp_columns=$reply[2]
+}
+# 1 for a preset, which the terminal computes and draws; 0 for `imported`.
+'builtin' 'typeset' -gi _npp_preset=0
+[[ $_npp_style == imported ]] || _npp_preset=1
+if (( _npp_preset )) && [[ $_npp_columns != <-> ]]; then
+	options[aliases]=$_npp_aliases
+	'builtin' 'unset' _npp_aliases
+	'builtin' 'return' 0
+fi
 # The p10k configuration file the fallback verdict is keyed to.
 'builtin' 'typeset' -g _npp_config=${POWERLEVEL9K_CONFIG_FILE:-${ZDOTDIR:-$HOME}/.p10k.zsh}
 'builtin' 'typeset' -g _npp_verdicts=${XDG_CACHE_HOME:-$HOME/.cache}/stencil-term/native-prompt-fallback
@@ -790,14 +828,9 @@ _npp_set_bar() {
 	fi
 }
 
-# Sends what the prompt zsh is about to print shows (from precmd): a preset's
-# state (`s`) or the imported bar (`p`). The terminal attaches the bar at the
-# prompt's start.
-_npp_emit_bar() {
-	local verb=p
-	(( _npp_preset )) && verb=s
-	local msg=$'\e_npp;'$verb';'$_npp_json$'\e\\'
-	{ print -rn -- $msg >/dev/tty } 2>/dev/null || print -rn -- $msg
+# Writes $1 to the terminal, past any redirection of the command's output.
+_npp_tty() {
+	{ print -rn -- $1 >/dev/tty } 2>/dev/null || print -rn -- $1
 }
 
 # Whether this prompt collapses to the transient prompt when accepted, decided
@@ -806,23 +839,15 @@ _npp_is_ephemeral() {
 	[[ $_npp_transient == always || ( $_npp_transient == same-dir && $_npp_cwd == $_npp_last_prompt_pwd ) ]]
 }
 
-# Tells the terminal the current prompt's state (`m`) or bar (`u`) changed,
+# Tells the terminal the imported bar of the prompt that is up changed,
 # without a redraw.
 _npp_emit_update() {
-	local verb=u
-	(( _npp_preset )) && verb=m
-	local msg=$'\e_npp;'$verb';'$_npp_json$'\e\\'
-	{ print -rn -- $msg >/dev/tty } 2>/dev/null || print -rn -- $msg
+	_npp_tty $'\e_npp;u;'$_npp_json$'\e\\'
 }
 
-# Builds the payload from the current facts: a preset's state, or every
-# segment of the imported configuration (and the columns PS1 leaves for its
-# input prefix).
+# Builds the imported bar from the current facts: every segment of the
+# configuration (and the columns PS1 leaves for its input prefix).
 _npp_render() {
-	if (( _npp_preset )); then
-		_npp_state_render
-		return
-	fi
 	_npp_records_reset
 	local -i _npp_line=1
 	local _npp_side=l
@@ -959,7 +984,7 @@ _npp_cached_cmd() {
 # Re-renders for a fact that arrived while the prompt is up and tells the
 # terminal, unless the line was already accepted.
 _npp_async_update() {
-	(( _npp_active && ! _npp_sync )) || return 0
+	(( _npp_active && ! _npp_on_preset && ! _npp_sync )) || return 0
 	local was=$_npp_json
 	_npp_render
 	[[ -z $_npp_line_finished && $_npp_json != $was ]] || return 0
@@ -1021,9 +1046,9 @@ _npp_read_file() {
 }
 
 # ---------------------------------------------------------------------------
-# A preset's shell state: what only the shell knows. The terminal computes
-# every segment and draws the bar (crates/term/src/prompt_bar.rs has the state
-# it reads).
+# The shell state: what only the shell knows, sent at every prompt whatever
+# the style, so that the terminal can draw any preset for this shell at any
+# time (crates/term/src/prompt_bar.rs has the state it reads).
 # ---------------------------------------------------------------------------
 
 # The vi state as the `vi` field names it.
@@ -1037,7 +1062,7 @@ _npp_state_init() {
 	typeset -g _npp_transient=off
 	typeset -ga _npp_used=() _npp_fetchers=()
 	typeset -gA _npp_sc=() _npp_user=()
-	typeset -gi _npp_mode_matters=1 _npp_has_soc=0
+	typeset -gi _npp_mode_matters=0 _npp_has_soc=0
 }
 
 # REPLY = a JSON string literal holding $1, whatever bytes it has: control
@@ -1083,7 +1108,7 @@ _npp_state_env() {
 	_npp_env_json=${out#,}
 }
 
-# The state (sent as `npp;s` before the prompt, `npp;m` when the vi mode
+# The state (sent as `npp;s` before each prompt, `npp;m` when the vi mode
 # changes while it is up): the last command line's status (and pipeline's
 # statuses), how long it took, the jobs, the vi mode, the uid and the
 # variables the terminal's segments read.
@@ -1095,7 +1120,7 @@ _npp_state_render() {
 		json+=',"duration_ms":'$ms
 	fi
 	(( _npp_jobs )) && json+=',"jobs":'$_npp_jobs
-	_npp_json=$json',"vi":"'$_npp_vi_names[$_npp_mode]'","uid":'$EUID',"env":{'$_npp_env_json'}}'
+	_npp_state_json=$json',"vi":"'$_npp_vi_names[$_npp_vi]'","uid":'$EUID',"env":{'$_npp_env_json'}}'
 }
 
 # ---------------------------------------------------------------------------
@@ -1503,8 +1528,9 @@ _npp_vcs_resume() {
 # Hooks
 # ---------------------------------------------------------------------------
 
-# Captures the facts of the finished command and draws the next prompt. The
-# prompt options are set here, outside any `emulate -L`, so that they stay.
+# Captures the facts of the finished command, follows the style the terminal
+# names and draws the next prompt. The prompt options are set here, outside
+# any `emulate -L`, so that they stay.
 _npp_precmd() {
 	# One statement: each command, `local` included, resets $pipestatus.
 	local -a st=($? $pipestatus)
@@ -1530,35 +1556,50 @@ _npp_precmd() {
 	return 0
 }
 
-# Returns 0 with the native prompt in charge, 1 without, 2 when it just
-# handed the prompt back to p10k.
+# Sends the state, and returns 0 with the native prompt in charge (then with
+# the imported bar sent too), 1 without (p10k's prompt or the user's), 2 when
+# it just handed the prompt back to p10k.
 _npp_precmd_impl() {
 	emulate -L zsh -o extended_glob -o no_aliases
+	_npp_save_status "$@"
+	(( _npp_hooked )) || _npp_install
+	_npp_follow
+	_npp_vi=VIINS _npp_mode=VIINS
+	typeset -gi _npp_jobs=${(%):-%j}
+	_npp_state_env
+	_npp_state_render
+	local msg=$'\e_npp;s;'$_npp_state_json$'\e\\'
+	local -i ret=0
+	_npp_take || ret=$?
+	if (( ret == 0 )); then
+		(( ++_npp_prompt_idx ))
+		_npp_soc_buf=
+		_npp_soc_cmds=()
+		PS1=$_npp_ps1
+		RPROMPT=
+		[[ $precmd_functions[-1] == _npp_precmd ]] || precmd_functions=(${precmd_functions:#_npp_precmd} _npp_precmd)
+		if (( ! _npp_on_preset )); then
+			_npp_fetch_cwd
+			local fetch
+			for fetch in $_npp_fetchers; do
+				$fetch
+			done
+			_npp_render
+			msg+=$'\e_npp;p;'$_npp_json$'\e\\'
+		fi
+		(( $+functions[_ksi_mark_prompt] )) && _ksi_mark_prompt
+	fi
+	_npp_tty $msg
+	(( ret )) || _npp_vcs_flush
+	return ret
+}
+
+# p10k's _p9k_save_status, from precmd's $? and $pipestatus: a SIGINT at the
+# prompt and an empty line keep the last status, and pipestatus counts only
+# for a pipeline. Also how long the command took.
+_npp_save_status() {
 	local -i st=$1
 	local -a pst=(${@:2})
-	if (( ${__p9k_enabled:-0} && $+functions[prompt_powerlevel9k_teardown] )); then
-		if [[ $_npp_style == imported ]]; then
-			_npp_layout_sig
-			[[ $REPLY == $_npp_rejected ]] && return 1
-		fi
-		_npp_active=0
-		_npp_takeover || return 1
-	elif (( _npp_preset && ! _npp_active )); then
-		# A preset takes over a shell without p10k too.
-		_npp_takeover || return 1
-	fi
-	(( _npp_active )) || return 1
-	if [[ $_npp_style == imported ]] &&
-	   { (( _npp_reinit )) || { [[ $POWERLEVEL9K_DISABLE_HOT_RELOAD != true ]] && _npp_params_changed } }; then
-		_npp_reinit=0
-		if _npp_layout; then
-			_npp_handback $REPLY
-			return 2
-		fi
-		_npp_init
-	fi
-	# p10k's _p9k_save_status: a SIGINT at the prompt keeps the last status,
-	# and pipestatus counts only for a pipeline.
 	if (( $+_npp_line_finished )); then
 		local -i pipe=0
 		if (( ! $+_npp_preexec_cmd )); then
@@ -1589,28 +1630,79 @@ _npp_precmd_impl() {
 	fi
 	_npp_timer=0
 	unset _npp_line_finished _npp_preexec_cmd
-	(( ++_npp_prompt_idx ))
-	_npp_mode=VIINS
-	_npp_soc_buf=
-	_npp_soc_cmds=()
-	PS1=$_npp_ps1
-	RPROMPT=
-	[[ $precmd_functions[-1] == _npp_precmd ]] || precmd_functions=(${precmd_functions:#_npp_precmd} _npp_precmd)
-	typeset -gi _npp_jobs=${(%):-%j}
-	if (( _npp_preset )); then
-		_npp_state_env
+}
+
+# Follows the control file: from this prompt on, the style it names. A preset
+# only changes the columns PS1 leaves; between a preset and `imported` the
+# prompt changes hands at this prompt (_npp_take).
+_npp_follow() {
+	local -a reply
+	_npp_control || return 0
+	[[ $reply[1] != $_npp_style || $reply[2] != $_npp_columns ]] || return 0
+	_npp_style=$reply[1] _npp_columns=$reply[2]
+	if [[ $_npp_style == imported ]]; then
+		_npp_preset=0
 	else
-		_npp_fetch_cwd
-		local fetch
-		for fetch in $_npp_fetchers; do
-			$fetch
-		done
+		_npp_preset=1
+		(( _npp_on_preset )) && _npp_reserve $_npp_columns
 	fi
-	_npp_render
-	(( $+functions[_ksi_mark_prompt] )) && _ksi_mark_prompt
-	_npp_emit_bar
-	_npp_vcs_flush
 	return 0
+}
+
+# Puts in charge the prompt the style asks for. 0: this draws it, a preset or
+# the imported p10k configuration, taking it from p10k or the other mode when
+# needed. 1: the shell's own prompt shows, p10k's (a configuration this can't
+# draw) or, without p10k, the user's. 2: p10k takes this prompt back.
+_npp_take() {
+	if (( _npp_preset )); then
+		if (( ! _npp_active || ! _npp_on_preset || ${__p9k_enabled:-0} )); then
+			_npp_active=0
+			_npp_takeover || return 1
+		fi
+		return 0
+	fi
+	if (( _npp_active && _npp_on_preset )); then
+		# From a preset to `imported`.
+		if (( ! $+functions[prompt_powerlevel9k_setup] )); then
+			_npp_release
+			return 1
+		fi
+		_npp_active=0
+	fi
+	(( $+functions[prompt_powerlevel9k_setup] )) || return 1
+	if (( ${__p9k_enabled:-0} && $+functions[prompt_powerlevel9k_teardown] )); then
+		_npp_layout_sig
+		[[ $REPLY == $_npp_rejected ]] && return 1
+		_npp_active=0
+		_npp_takeover || return 1
+	elif (( ! _npp_active )); then
+		# p10k is loaded but off: a preset turned it off. Draw its
+		# configuration, or give it back.
+		if ! _npp_takeover; then
+			prompt_powerlevel9k_setup
+			return 2
+		fi
+	fi
+	if (( _npp_reinit )) || { [[ $POWERLEVEL9K_DISABLE_HOT_RELOAD != true ]] && _npp_params_changed }; then
+		_npp_reinit=0
+		if _npp_layout; then
+			_npp_handback $REPLY
+			return 2
+		fi
+		_npp_init
+	fi
+	return 0
+}
+
+# Gives the prompt back to the user's own (`imported` without p10k): PS1 and
+# RPROMPT as they were when this took over, unless a hook already set them
+# again for this prompt.
+_npp_release() {
+	_npp_active=0
+	if [[ $PS1 == *'${_npp_line2}'* ]]; then
+		PS1=$_npp_user_ps1
+		RPROMPT=$_npp_user_rps1
+	fi
 }
 
 # Puts the native prompt back once every precmd hook has run: zsh runs what
@@ -1627,10 +1719,10 @@ _npp_claim() {
 	return 0
 }
 
-# Starts the command's timer and remembers its text for the status rules.
+# Starts the command's timer and remembers its text for the status rules,
+# whoever draws the prompt.
 _npp_preexec() {
-	(( _npp_active )) || return 0
-	trap - INT
+	(( _npp_active )) && trap - INT
 	typeset -g _npp_preexec_cmd=$2
 	typeset -gF _npp_timer=$EPOCHREALTIME
 }
@@ -1640,13 +1732,7 @@ _npp_mode_now() {
 	case $KEYMAP in
 		vicmd) (( ${REGION_ACTIVE:-0} )) && REPLY=VIVIS || REPLY=VICMD;;
 		vivis|vivli) REPLY=VIVIS;;
-		*)
-			if [[ $ZLE_STATE == *overwrite* ]] && { (( _npp_preset )) || _npp_owr }; then
-				REPLY=VIOWR
-			else
-				REPLY=VIINS
-			fi
-			;;
+		*) [[ $ZLE_STATE == *overwrite* ]] && REPLY=VIOWR || REPLY=VIINS;;
 	esac
 }
 
@@ -1656,13 +1742,22 @@ _npp_owr() {
 	(( $_npp_used[(Ie)prompt_char] )) && [[ $POWERLEVEL9K_PROMPT_CHAR_OVERWRITE_STATE == true ]]
 }
 
-# Updates the bar for a changed vi mode or SHOW_ON_COMMAND visibility. zsh
-# redraws the prompt only when the columns it leaves change (an imported
-# input line whose vi mode text changes width).
+# Sends the state again for a changed vi mode (`m`), and updates the imported
+# bar for it or for a SHOW_ON_COMMAND visibility. zsh redraws the prompt only
+# when the columns it leaves change (an imported input line whose vi mode
+# text changes width).
 _npp_zle_update() {
-	(( _npp_active )) && [[ -z $_npp_line_finished ]] || return 0
+	[[ -z $_npp_line_finished ]] || return 0
 	emulate -L zsh -o extended_glob -o no_aliases
 	_npp_mode_now
+	if [[ $REPLY != $_npp_vi ]]; then
+		_npp_vi=$REPLY
+		_npp_state_render
+		_npp_tty $'\e_npp;m;'$_npp_state_json$'\e\\'
+	fi
+	(( _npp_active && ! _npp_on_preset )) || return 0
+	# The imported bar shows the overwrite state only when configured to.
+	[[ $REPLY == VIOWR ]] && ! _npp_owr && REPLY=VIINS
 	if [[ $REPLY != $_npp_mode ]] && (( _npp_mode_matters )); then
 		_npp_mode=$REPLY
 		local reserved=$_npp_line2
@@ -1692,10 +1787,10 @@ _npp_w_line_pre_redraw() { _npp_zle_update }
 # (p10k's transient prompt). This only corrects what the bar says, as p10k
 # would at accept time.
 _npp_w_line_finish() {
-	(( _npp_active )) || return 0
 	[[ -z $_npp_line_finished ]] || return 0
-	emulate -L zsh -o extended_glob -o no_aliases
 	typeset -g _npp_line_finished=1
+	(( _npp_active && ! _npp_on_preset )) || return 0
+	emulate -L zsh -o extended_glob -o no_aliases
 	local -i eph=0
 	_npp_is_ephemeral && eph=1
 	# The directory changed since the bar was sent: correct its verdict.
@@ -1761,8 +1856,13 @@ _npp_takeover() {
 		fi
 		prompt_powerlevel9k_teardown
 	fi
+	# The user's own prompt, for `imported` without p10k later (_npp_release).
+	if [[ $PS1 != *'${_npp_line2}'* ]]; then
+		typeset -g _npp_user_ps1=$PS1 _npp_user_rps1=$RPROMPT
+	fi
 	_npp_init
-	_npp_install
+	(( _npp_preset )) || _npp_wrap_p10k
+	typeset -gi _npp_on_preset=_npp_preset
 	_npp_active=1
 }
 
@@ -1778,7 +1878,6 @@ _npp_handback() {
 	_npp_store_verdict $1
 	_npp_active=0
 	(( $+functions[gitstatus_stop_npp_] )) && gitstatus_stop_npp_ NPP
-	preexec_functions=(${preexec_functions:#_npp_preexec})
 	prompt_powerlevel9k_setup
 }
 
@@ -1878,17 +1977,17 @@ _npp_frames() {
 	[[ $char != ' ' || $style == *%K* ]] && _npp_gap=$style${char//\%/%%}%b%k%f
 }
 
-# Installs the prompt and the hooks that keep it current.
+# Installs, once, the hooks that keep the state and the prompt current,
+# whoever draws the prompt.
 _npp_install() {
+	typeset -gi _npp_hooked=1
 	typeset -ga preexec_functions
 	preexec_functions=(${preexec_functions:#_npp_preexec} _npp_preexec)
-	precmd_functions=(${precmd_functions:#_npp_precmd} _npp_precmd)
 	local w
 	for w in keymap-select line-pre-redraw line-finish; do
 		zle -N _npp_w_${w//-/_}
 		add-zle-hook-widget $w _npp_w_${w//-/_}
 	done
-	_npp_wrap_p10k
 }
 
 # `p10k reload` applies the configuration, as it does with p10k on, and
@@ -1901,7 +2000,7 @@ _npp_wrap_p10k() {
 				_npp_p10k_segment "${@:2}"
 				return
 			fi
-			if (( _npp_active && ARGC == 1 )) && [[ $1 == reload ]]; then
+			if (( _npp_active && ! _npp_on_preset && ARGC == 1 )) && [[ $1 == reload ]]; then
 				_npp_reinit=1
 				return 0
 			fi
@@ -1917,8 +2016,10 @@ _npp_standalone() {
 	_npp_jobs=${(%):-%j}
 	_npp_active=1
 	if (( _npp_preset )); then
-		_npp_init
 		_npp_state_env
+		_npp_state_render
+		print -r -- $_npp_state_json
+		return
 	else
 		_npp_load_segments
 		[[ -n $NPP_CONFIG ]] && builtin source $NPP_CONFIG
@@ -1941,12 +2042,15 @@ _npp_standalone() {
 # Everything that changes as the prompt runs. PS1 is the blank columns the
 # terminal draws the prompt character over (the marks go around it).
 'builtin' 'typeset' -g _npp_ps1='${_npp_line2}'
-'builtin' 'typeset' -g _npp_line2= _npp_json= _npp_body= _npp_env_json=
-'builtin' 'typeset' -g _npp_cwd= _npp_cwd_a= _npp_time= _npp_load= _npp_mode=VIINS _npp_soc_buf=
+'builtin' 'typeset' -g _npp_line2= _npp_json= _npp_body= _npp_env_json= _npp_state_json=
+'builtin' 'typeset' -g _npp_user_ps1=$PS1 _npp_user_rps1=$RPROMPT
+'builtin' 'typeset' -g _npp_cwd= _npp_cwd_a= _npp_time= _npp_load= _npp_mode=VIINS _npp_vi=VIINS _npp_soc_buf=
 'builtin' 'typeset' -g _npp_vcs_state=none _npp_vcs_next= _npp_vcs_git_dir= _npp_vcs_backend= _npp_last_prompt_pwd=
 'builtin' 'typeset' -g _npp_vcs_defer=
 'builtin' 'typeset' -gi _npp_status=0 _npp_prompt_idx=0 _npp_vcs_pending=0 _npp_dir_rec=0 _npp_jobs=0
 'builtin' 'typeset' -gi _npp_reinit=0 _npp_in_user=0 _npp_sync=0 _npp_eph=0 _npp_add_newline=0
+# 1 once the hooks are in; 1 while the prompt in charge is a preset's.
+'builtin' 'typeset' -gi _npp_hooked=0 _npp_on_preset=0
 'builtin' 'typeset' -gF _npp_timer=0 _npp_vcs_start=0
 'builtin' 'typeset' -ga _npp_pipestatus _npp_soc_show _npp_soc_cmds _npp_parent_dirs _npp_parent_mtimes
 _npp_pipestatus=(0)

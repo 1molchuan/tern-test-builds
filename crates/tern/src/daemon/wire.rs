@@ -54,8 +54,8 @@ use crate::{
 /// pane's [`Reply::History`] until that pane's [`Reply::Snapshot`] came,
 /// so the network service may send it on a stream of its own
 /// ([`HISTORY_LANE`]). 19: [`Reply::PasswordInput`]. 20: the prompt engine
-/// ([`Request::PromptConfig`], [`Reply::PromptValues`],
-/// [`Reply::PromptConfig`]).
+/// ([`Request::PromptConfig`], [`Request::PromptPreview`],
+/// [`Reply::PromptValues`], [`Reply::PromptConfig`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
@@ -346,6 +346,10 @@ pub enum Request {
 	/// panes started with a native prompt style and those started later
 	/// take it. Windows send it on attach and when the settings change.
 	PromptConfig(PromptConfig),
+	/// Every native prompt shows this config without it being the config
+	/// (level 20): the user hovers a choice. `None` shows the config
+	/// again; so does a [`Request::PromptConfig`].
+	PromptPreview(Option<PromptConfig>),
 	/// A file message for the daemon's file hub.
 	File(crate::files::wire::Request),
 	/// A browser automation op for a window's browser block (from a
@@ -1492,33 +1496,6 @@ fn from_json<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, DecodeErro
 	serde_json::from_str(json).map_err(|_| DecodeError::Malformed)
 }
 
-/// [`Request::PromptConfig`]'s JSON as it decodes: the style by name, so
-/// that one this build does not know is the default style (as
-/// [`Spawn::prompt`]'s), the layout, and whether past bars collapse (on
-/// from a peer that does not say).
-#[derive(serde::Deserialize)]
-#[serde(default)]
-struct PromptConfigJson {
-	/// [`PromptStyle::name`].
-	style:    String,
-	/// [`PromptConfig::layout`].
-	layout:   Option<Layout>,
-	/// [`PromptConfig::collapse`].
-	collapse: bool,
-}
-
-impl Default for PromptConfigJson {
-	fn default() -> Self {
-		Self { style: String::new(), layout: None, collapse: true }
-	}
-}
-
-impl From<PromptConfigJson> for PromptConfig {
-	fn from(json: PromptConfigJson) -> Self {
-		Self { style: prompt_of(&json.style), layout: json.layout, collapse: json.collapse }
-	}
-}
-
 /// A nested message with an encoding of its own, as bytes.
 fn nested(encode: impl FnOnce(&mut Vec<u8>)) -> Bytes {
 	let mut out = Vec::new();
@@ -2021,6 +1998,9 @@ impl From<&Request> for pb::Request {
 			Request::PromptConfig(config) => {
 				Kind::PromptConfig(request::PromptConfig { json: json_of(config) })
 			},
+			Request::PromptPreview(preview) => {
+				Kind::PromptPreview(request::PromptPreview { json: preview.as_ref().map(json_of) })
+			},
 			Request::File(request) => Kind::File(crate::pb::files::Request::from(request)),
 			Request::Browser { id, json } => {
 				Kind::Browser(request::Browser { id: *id, json: json.clone() })
@@ -2155,9 +2135,11 @@ impl TryFrom<pb::Request> for Request {
 				request: stencil_files::proto::Request::decode(&m.request).map_err(files_error)?,
 			},
 			Kind::Git(m) => Self::Git { id: m.id, json: m.request },
-			Kind::PromptConfig(m) => {
-				Self::PromptConfig(from_json::<PromptConfigJson>(&m.json)?.into())
-			},
+			Kind::PromptConfig(m) => Self::PromptConfig(from_json(&m.json)?),
+			Kind::PromptPreview(m) => Self::PromptPreview(match m.json {
+				Some(json) => Some(from_json(&json)?),
+				None => None,
+			}),
 			Kind::File(m) => Self::File(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
 			Kind::BrowserAnswer(m) => Self::BrowserAnswer { call: m.call, json: m.json },
@@ -2354,9 +2336,8 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::PromptValues(m) => {
 				Self::PromptValues { pane: m.pane, values: Arc::new(from_json(&m.values)?) }
 			},
-			Kind::PromptConfig(m) => Self::PromptConfig {
-				pane:   m.pane,
-				config: from_json::<PromptConfigJson>(&m.json)?.into(),
+			Kind::PromptConfig(m) => {
+				Self::PromptConfig { pane: m.pane, config: from_json(&m.json)? }
 			},
 			Kind::Inspect(m) => {
 				let (id, inspect) = m.try_into()?;
@@ -3266,11 +3247,18 @@ mod tests {
 	#[test]
 	fn prompt_messages_round_trip_and_ride_their_panes_stream() {
 		let layout = Layout { left: vec![String::from("dir"), String::from("vcs")], right: vec![] };
-		let config =
-			PromptConfig { style: PromptStyle::Rainbow, layout: Some(layout), collapse: false };
+		let mut config = PromptConfig { style: PromptStyle::Rainbow, ..PromptConfig::default() };
+		config.parts.layout = Some(layout);
+		config.parts.collapse = false;
+		config.parts.char =
+			Some(stencil_term::prompt_bar::design::PromptChar::custom("λ").expect("a glyph"));
+		let ended = Request::PromptPreview(None);
+		assert_eq!(Request::decode(Bytes::from(ended.encode())), Ok(ended));
 		for config in [config, PromptConfig::default()] {
 			let request = Request::PromptConfig(config.clone());
 			assert_eq!(Request::decode(Bytes::from(request.encode())), Ok(request));
+			let preview = Request::PromptPreview(Some(config.clone()));
+			assert_eq!(Request::decode(Bytes::from(preview.encode())), Ok(preview));
 			let reply = Reply::PromptConfig { pane: 4, config };
 			assert_eq!(reply.route(), Some(Route::Pane(4)));
 			assert_eq!(Reply::decode(Bytes::from(reply.encode())), Ok(reply));
@@ -3290,22 +3278,25 @@ mod tests {
 	}
 
 	#[test]
-	fn a_prompt_config_of_an_unknown_style_is_the_default_style_and_broken_json_is_malformed() {
-		// An older peer's config says nothing of collapsing: past bars do.
+	fn a_newer_peers_prompt_config_reads_as_the_presets_where_unknown_and_broken_json_is_malformed()
+	{
+		// A style, a part's value and a field this build does not know; and
+		// nothing said of collapsing: past bars do.
 		let newer = pb::Request {
 			kind: Some(request::Kind::PromptConfig(request::PromptConfig {
-				json: String::from(r#"{"style":"future","layout":{"left":["dir"]},"shape":1}"#),
+				json: String::from(
+					r#"{"style":"future","parts":{"layout":{"left":["dir"]},"frame":"hexagon","glow":1}}"#,
+				),
 			})),
 		};
+		let Ok(Request::PromptConfig(config)) = Request::decode(newer.encode_to_vec().into()) else {
+			panic!("decodes");
+		};
+		assert_eq!(config.style, PromptStyle::Tern, "an unknown preset is tern");
 		let layout = Layout { left: vec![String::from("dir")], right: vec![] };
-		assert_eq!(
-			Request::decode(newer.encode_to_vec().into()),
-			Ok(Request::PromptConfig(PromptConfig {
-				style:    PromptStyle::default(),
-				layout:   Some(layout),
-				collapse: true,
-			}))
-		);
+		assert_eq!(config.parts.layout, Some(layout));
+		assert_eq!(config.parts.frame, None, "an unknown part value is the preset's");
+		assert!(config.parts.collapse);
 		let broken = pb::Reply {
 			kind: Some(reply::Kind::PromptValues(reply::PromptValues {
 				pane:   1,

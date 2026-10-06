@@ -16,8 +16,14 @@
 //!   (`company/brand/thinking.html`): `span.sf-spindle`, painted from frames
 //!   rasterized once each.
 //! - `span.sf-shimmer[.kitt]`: one `span.sf-sh` per character (inside
-//!   token-styled spans), each delayed by its index.
-//! - `span.sf-elapsed`, `span.sf-rate`: the formatted number.
+//!   token-styled spans), each delayed by its index. Where its CSS sets
+//!   `--sf-swap` (a time), a new label keeps the old one's spans in a
+//!   `span.sf-was` laid over it for that long and flips
+//!   `.sf-swap-a`/`.sf-swap-b`, so the CSS plays the old text out and the new
+//!   one in (`view::swap_text`).
+//! - `span.sf-elapsed[.sf-fast]`, `span.sf-rate`: the formatted number;
+//!   `.sf-fast` while the timer shows tenths (its text changes ten times a
+//!   second), which per-change motion leaves alone.
 //! - `div.sf-progress(role=progressbar) > div.track > div.fill + span.lbl`.
 
 use std::{
@@ -39,7 +45,7 @@ use crate::{
 	props::Props,
 	text::{self, Span},
 	tokens,
-	view::{Cx, Mounted, Pass},
+	view::{self, Cx, Mounted, Pass},
 };
 
 /// Braille spinner frames.
@@ -110,6 +116,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			} else {
 				timer
 			};
+			cx.ui.toggle_class(m.el, "sf-fast", timer.fast(cx.env.now));
 			cx.ui.set_text(m.el, &timer.text(cx.env.now));
 			cx.ui.set_attr(m.el, "role", "timer");
 			cx.st.timers.insert(node.id().to_owned(), (m.el, timer));
@@ -471,7 +478,17 @@ fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, p: Props<'_>, m: &mut Mounted) {
 	if d.spans == spans && d.style == mode {
 		return;
 	}
-	ui.clear_children(el);
+	// A new label where the CSS asks for a swap (omp's working intent): the
+	// old text stays over the new while it leaves.
+	let swap = if d.spans.is_empty() || d.style != mode {
+		None
+	} else {
+		view::swap_text(ui, el)
+	};
+	match swap {
+		Some((was, ms)) => cx.st.linger(ui, was, ms),
+		None => ui.clear_children(el),
+	}
 	let mut i = 0;
 	for span in &spans {
 		let holder = ui.create(Tag::Span);

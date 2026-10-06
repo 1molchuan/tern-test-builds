@@ -466,11 +466,25 @@
 	}
 }
 
-/* ---------- bottom bar: model chip · effort chip · facts · usage · send */
+/* ---------- bottom bar: model chip · effort chip · tok/s · facts · usage ·
+   send. Styles that mix Geist chip labels with mono numbers put them on one
+   baseline (omp-chat-reader.css, omp-chat-spine.css) */
 .sf-row[data-role='omp.composer.bar'] {
 	gap: 6px;
 	min-height: 24px;
 	margin: 0 -6px -4px;
+}
+/* tok/s: the last generation rate, live while a turn runs, kept between
+   turns; short of room it gives way before the model name does */
+[data-role='omp.composer.rate'] {
+	flex: 0 1000 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	margin-left: 4px;
+	font: 11.5px/1 var(--tv-font, var(--mono));
+	font-variant-numeric: tabular-nums;
+	color: var(--t3);
 }
 /* chips: 24px, radius 8, a whisper of fill; hover lifts, a press gives */
 .sf-row[data-role='omp.composer.model'],
@@ -517,6 +531,21 @@
 }
 [data-role='omp.composer.model'] > .sf-icon:first-child {
 	color: var(--t3);
+}
+/* the thinking level folded into the model chip (omp's option): the effort
+   glyph is the chip's leading icon, its own target (a click cycles the level,
+   the rest of the chip opens the model picker), brightening under the pointer */
+.sf-effort[data-role='omp.composer.model.effort'] {
+	width: 13px;
+	height: 13px;
+	border-radius: 50%;
+	cursor: pointer;
+}
+.sf-effort[data-role='omp.composer.model.effort']:hover {
+	box-shadow: 0 0 0 3px var(--l2);
+}
+.sf-effort[data-role='omp.composer.model.effort']:hover .sf-eff .track {
+	stroke: var(--l4);
 }
 [data-role='omp.composer.model'] > .sf-icon:last-child {
 	width: 12px;
@@ -835,6 +864,7 @@
 	> :is(
 		[data-role='omp.composer.model'],
 		[data-role='omp.composer.effort'],
+		[data-role='omp.composer.rate'],
 		[data-role='omp.composer.extras'],
 		[data-role='omp.composer.send'],
 		[data-role='omp.composer.stop']
@@ -851,6 +881,7 @@
 	> :is(
 		[data-role='omp.composer.model'],
 		[data-role='omp.composer.effort'],
+		[data-role='omp.composer.rate'],
 		[data-role='omp.composer.extras'],
 		[data-role='omp.composer.send'],
 		[data-role='omp.composer.stop']
@@ -863,19 +894,68 @@
 	color: var(--t3);
 }
 
-/* ---------- working row: starburst · intent · elapsed, tok/s at the right
-   as quiet as the intent. omp shows the row
+/* ---------- activity line: one line over the composer, the status rows
+   (`omp.hud.status`: the working row, the retry hint) at the left and the
+   plan's todo at the right. The todo keeps its place when the working row
+   leaves (turn over), and never takes more than half the line */
+.sf-row[data-role='omp.hud.activity'] {
+	min-height: 26px;
+	gap: 12px;
+	margin: 0 12px 6px;
+}
+.sf-col[data-role='omp.hud.status'] {
+	flex: 1 1 0;
+	min-width: 0;
+}
+[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: min(320px, 50%);
+	margin-left: auto;
+}
+/* the todo: plain ring · text · n/m, a fill only under the pointer; a click
+   opens the checklist popover */
+[data-role='omp.hud.activity'] .sf-ck-pill {
+	box-sizing: border-box;
+	min-width: 0;
+	max-width: 100%;
+	height: 24px;
+	padding: 0 6px;
+	background: none;
+	box-shadow: none;
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	font: 12.5px/1 var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t3);
+}
+[data-role='omp.hud.activity'] .sf-ck-pill:hover {
+	background: var(--l1);
+	box-shadow: none;
+	color: var(--t1);
+}
+[data-role='omp.hud.activity'] .sf-ck-pill .n {
+	color: var(--t4);
+}
+
+/* ---------- working row: starburst · elapsed · intent. omp shows the row
    exactly while the composer's Stop is up, so the row's own stop button
    (`omp.working.stop`, the same `interrupt`) stays hidden. When a turn dies
    on a tool call, the retry hint (`omp.hint.retry`: loop icon · keycap ·
-   "to retry") takes the row's place, quieter */
+   "to retry") takes the row's place, quieter. The mono timer sits on the
+   intent's baseline: text children fill the row's line, the rest centers */
 .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
 	height: 26px;
-	margin: 0 12px 6px;
 	padding: 0 6px 0 16px;
 	gap: 8px;
 	font: 400 13px/1 var(--sans);
 	color: var(--t2);
+}
+.sf-row[data-role='omp.working'] {
+	align-items: baseline;
+}
+.sf-row[data-role='omp.working'] > :not(.sf-elapsed, .sf-shimmer, .sf-text) {
+	align-self: center;
 }
 .sf-row[data-role='omp.hint.retry'] {
 	color: var(--t3);
@@ -885,17 +965,21 @@
 }
 [data-role='omp.working'] .sf-shimmer,
 [data-role='omp.working.label'] {
-	font: 400 13px/1 var(--sans);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 400 13px/26px var(--sans);
 	letter-spacing: -0.003em;
 }
 [data-role='omp.working.sep'] {
+	flex: none;
+	line-height: 26px;
 	color: var(--t4);
 }
 [data-role='omp.working'] .sf-elapsed {
-	font: 12px/1 var(--mono);
-	color: var(--t3);
-}
-[data-role='omp.working'] .sf-rate {
+	font: 12px/26px var(--mono);
+	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
 [data-role='omp.working'] .sf-progress {
@@ -903,9 +987,6 @@
 }
 [data-role='omp.working.stop'] {
 	display: none;
-}
-[data-role='omp.working.idle'] {
-	color: var(--t3);
 }
 @keyframes omp-rise {
 	from {
@@ -1354,5 +1435,311 @@
 	}
 	[data-role='omp.composer.context'] .sf-mt-track::after {
 		display: none;
+	}
+}
+
+/* ---------- activity line motion. A turn's row arrives spinner first (a snappy pop), then
+   the timer and the hairline, then the intent resolving from blur in place; the todo beside it
+   holds still. A new intent or todo item blur-replaces the old (`--sf-swap`: view.rs
+   `swap_text` keeps the old text over the new while it leaves), the timer's and the todo
+   count's changed digits roll, the todo's ring fills on a spring. What leaves declares `--sf-exit`
+   (view.rs `Ghost`: kept, inert, while `.sf-ghost` fades it with a little blur and scale, about
+   half the entrance); when the whole line comes or goes its height changes in one step and the
+   transcript above glides there on transforms alone (`--sf-glide-in`/`-out`: view.rs `Flip`, the line
+   revealed upward with clip-path, smooth springs), so the pane lays out once. tok/s in the bar keeps the rate's
+   own easing and only fades in when it first shows. Reduced motion: fades of 150ms or less,
+   no blur, travel or scale, numbers land at once. */
+[data-role='omp.hud.activity'] {
+	--sf-exit: 110ms;
+	--sf-glide-in: 300ms;
+	--sf-glide-out: 200ms;
+	/* custom properties inherit: the line's are its own, its parts declare theirs */
+	* {
+		--sf-exit: 0s;
+		--sf-glide-in: 0s;
+		--sf-glide-out: 0s;
+		--sf-swap: 0s;
+	}
+	:is(
+		[data-role='omp.hud.status'],
+		[data-role='omp.working'],
+		[data-role='omp.hint.retry'],
+		[data-role='omp.hud.todo']
+	) {
+		--sf-exit: 110ms;
+	}
+	&.sf-ghost,
+	.sf-ghost {
+		animation: omp-act-out 110ms var(--ease) both;
+	}
+	/* a status row leaving while another takes its place (the retry hint) leaves over it */
+	[data-role='omp.hud.status'] {
+		position: relative;
+		> .sf-ghost {
+			position: absolute;
+			top: 0;
+			right: 0;
+			left: 0;
+		}
+	}
+	[data-role='omp.working'] > :is(.sf-spinner, .sf-meter) {
+		animation: omp-act-pop 450ms spring(350ms, 0.15) backwards;
+	}
+	[data-role='omp.working'] > .sf-elapsed {
+		-stencil-text-effect: numeric;
+		-stencil-text-offset: 0px 7px;
+		-stencil-text-blur: 1.5px;
+		-stencil-text-duration: 320ms;
+		animation: omp-act-in 260ms var(--out) 40ms backwards;
+		/* tenths change ten times a second: they just change */
+		&.sf-fast {
+			-stencil-text-effect: none;
+		}
+	}
+	[data-role='omp.working.sep'] {
+		animation: omp-act-grow 240ms var(--out) 70ms backwards;
+	}
+	/* the intent and the todo's item: a new text blur-replaces the old in place (view.rs
+	   `swap_text`: the old stays over the new in `.sf-was` while it resolves away; the new one
+	   resolves in, restarted by the flipped `.sf-swap-a`/`-b`) */
+	[data-role='omp.working.label'],
+	[data-role='omp.hud.todo'] .sf-ck-pill .t {
+		position: relative;
+		--sf-swap: 120ms;
+		-stencil-text-effect: reveal;
+		-stencil-text-offset: 0px 3px;
+		-stencil-text-blur: 4px;
+		-stencil-text-stagger: 0.012;
+	}
+	[data-role='omp.working.label'].sf-swap-a,
+	[data-role='omp.hud.todo'] .sf-ck-pill .t.sf-swap-a {
+		animation: omp-act-swap-a 300ms var(--out) 30ms backwards;
+	}
+	[data-role='omp.working.label'].sf-swap-b,
+	[data-role='omp.hud.todo'] .sf-ck-pill .t.sf-swap-b {
+		animation: omp-act-swap-b 300ms var(--out) 30ms backwards;
+	}
+	.sf-was {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		-stencil-text-effect: reveal;
+		-stencil-text-offset: 0px -3px;
+		-stencil-text-blur: 4px;
+		animation: omp-act-unresolve 120ms var(--ease) both;
+	}
+	[data-role='omp.working.label'] {
+		animation: omp-act-resolve 420ms var(--out) 90ms backwards;
+	}
+	[data-role='omp.hud.todo'] {
+		animation: omp-act-blur-in 280ms var(--out) backwards;
+		.sf-ck-pill .n {
+			-stencil-text-effect: numeric;
+			-stencil-text-offset: 0px 6px;
+			-stencil-text-blur: 1.5px;
+			-stencil-text-duration: 320ms;
+		}
+		.sf-ck-pill .sf-ring .fl {
+			transition: stroke-dasharray 650ms spring(450ms, 0.15);
+			animation: omp-act-ring 650ms spring(450ms, 0.15) backwards;
+		}
+	}
+}
+.sf-dock [data-role='omp.composer.rate'] {
+	animation: omp-act-fade 240ms var(--out) backwards;
+}
+@keyframes omp-act-pop {
+	from {
+		opacity: 0;
+		transform: scale(0.6);
+		filter: blur(2px);
+	}
+	to {
+		opacity: 1;
+		transform: scale(1);
+		filter: blur(0px);
+	}
+}
+@keyframes omp-act-in {
+	from {
+		opacity: 0;
+		transform: translateY(2px);
+		filter: blur(2px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0px);
+		filter: blur(0px);
+	}
+}
+@keyframes omp-act-grow {
+	from {
+		opacity: 0;
+		transform: scaleY(0);
+	}
+	to {
+		opacity: 1;
+		transform: scaleY(1);
+	}
+}
+@keyframes omp-act-blur-in {
+	from {
+		opacity: 0;
+		filter: blur(4px);
+	}
+	to {
+		opacity: 1;
+		filter: blur(0px);
+	}
+}
+/* the intent's resolve, then the same again under two names so each new intent restarts it */
+@keyframes omp-act-resolve {
+	from {
+		-stencil-progress: 0;
+	}
+	to {
+		-stencil-progress: 1;
+	}
+}
+@keyframes omp-act-swap-a {
+	from {
+		-stencil-progress: 0;
+	}
+	to {
+		-stencil-progress: 1;
+	}
+}
+@keyframes omp-act-swap-b {
+	from {
+		-stencil-progress: 0;
+	}
+	to {
+		-stencil-progress: 1;
+	}
+}
+@keyframes omp-act-unresolve {
+	from {
+		-stencil-progress: 1;
+		opacity: 1;
+	}
+	to {
+		-stencil-progress: 0;
+		opacity: 0;
+	}
+}
+@keyframes omp-act-ring {
+	from {
+		stroke-dasharray: 0px 1px;
+	}
+}
+@keyframes omp-act-out {
+	from {
+		transform: scale(1);
+		filter: blur(0px);
+	}
+	to {
+		opacity: 0;
+		transform: scale(0.98);
+		filter: blur(4px);
+	}
+}
+@keyframes omp-act-fade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+@keyframes omp-act-fade-a {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+@keyframes omp-act-fade-b {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+@keyframes omp-act-fade-out {
+	to {
+		opacity: 0;
+	}
+}
+/* reduced motion: plain fades, no glides, no text effects (a new text cross-fades) */
+.sf-still {
+	[data-role='omp.hud.activity'] {
+		--sf-exit: 100ms;
+		--sf-glide-in: 0s;
+		--sf-glide-out: 0s;
+		:is(
+			[data-role='omp.hud.status'],
+			[data-role='omp.working'],
+			[data-role='omp.hint.retry'],
+			[data-role='omp.hud.todo']
+		) {
+			--sf-exit: 100ms;
+		}
+		&.sf-ghost,
+		.sf-ghost {
+			animation: omp-act-fade-out 100ms var(--ease) both;
+		}
+		[data-role='omp.working'] > :is(.sf-spinner, .sf-meter, .sf-elapsed),
+		[data-role='omp.working.sep'],
+		[data-role='omp.hud.todo'] {
+			animation: omp-act-fade 150ms var(--ease) backwards;
+		}
+		[data-role='omp.working.label'] {
+			animation: omp-act-fade 150ms var(--ease) backwards;
+		}
+		[data-role='omp.working.label'],
+		[data-role='omp.hud.todo'] .sf-ck-pill .t {
+			--sf-swap: 100ms;
+		}
+		[data-role='omp.working.label'].sf-swap-a,
+		[data-role='omp.hud.todo'] .sf-ck-pill .t.sf-swap-a {
+			animation: omp-act-fade-a 150ms var(--ease) backwards;
+		}
+		[data-role='omp.working.label'].sf-swap-b,
+		[data-role='omp.hud.todo'] .sf-ck-pill .t.sf-swap-b {
+			animation: omp-act-fade-b 150ms var(--ease) backwards;
+		}
+		.sf-was {
+			animation: omp-act-fade-out 100ms var(--ease) both;
+		}
+		[data-role='omp.working.label'],
+		[data-role='omp.working'] > .sf-elapsed,
+		[data-role='omp.hud.todo'] .sf-ck-pill :is(.t, .n),
+		.sf-was {
+			-stencil-text-effect: none;
+		}
+		[data-role='omp.hud.todo'] .sf-ck-pill .sf-ring .fl {
+			transition: none;
+			animation: none;
+		}
+	}
+	[data-role='omp.composer.rate'] {
+		animation-duration: 150ms;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	[data-role='omp.hud.activity'],
+	[data-role='omp.hud.activity'] * {
+		--sf-exit: 0s !important;
+		--sf-glide-in: 0s !important;
+		--sf-glide-out: 0s !important;
+		--sf-swap: 0s !important;
+		-stencil-text-effect: none !important;
 	}
 }

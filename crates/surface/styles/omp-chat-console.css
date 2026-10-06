@@ -854,19 +854,16 @@
 	color: var(--t4);
 }
 
-/* ---------- dock: rate row, working row; rows start where the transcript's
-   gutter does (the measure's left edge) */
-.sf-chat-console .sf-row[data-role='omp.working.idle'],
-.sf-chat-console [data-role='omp.working.idle'] {
-	padding: 0 2px;
-	color: var(--t3);
-}
-.sf-chat-console [data-role='omp.working.idle'] .sf-rate {
-	color: var(--t3);
+/* ---------- dock: the activity line (working row · todo); rows start where
+   the transcript's gutter does (the measure's left edge) */
+.sf-chat-console .sf-row[data-role='omp.hud.activity'] {
+	min-height: var(--sf-lh);
+	gap: calc(2 * var(--sf-cw));
+	margin: 0 0 6px max(0px, (100% - 1040px) / 2);
+	font: inherit;
 }
 .sf-chat-console .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
 	height: var(--sf-lh);
-	margin: 0 0 6px max(0px, (100% - 1040px) / 2);
 	padding: 0;
 	gap: var(--sf-cw);
 	font: inherit;
@@ -883,12 +880,24 @@
 	width: calc(2 * var(--sf-cw));
 }
 .sf-chat-console [data-role='omp.working'] .sf-shimmer,
-.sf-chat-console [data-role='omp.working.label'] {
+.sf-chat-console [data-role='omp.working.label'],
+.sf-chat-console [data-role='omp.working.sep'] {
 	font: inherit;
 }
 .sf-chat-console [data-role='omp.working'] .sf-elapsed {
 	font: inherit;
 	color: var(--t3);
+}
+/* the todo: line text, one cell of air, the hover a flat square fill */
+.sf-chat-console [data-role='omp.hud.activity'] .sf-ck-pill {
+	height: var(--sf-lh);
+	gap: var(--sf-cw);
+	padding: 0 var(--sf-cw);
+	border-radius: 4px;
+	font: inherit;
+}
+.sf-chat-console [data-role='omp.hud.activity'] .sf-ck-pill .n {
+	font: inherit;
 }
 .sf-chat-console .sf-row[data-role='omp.hud'],
 .sf-chat-console .sf-col[data-role='omp.queue'],
@@ -1259,9 +1268,20 @@
 	color: var(--t4);
 }
 .sf-chat-console [data-role='omp.composer.model'] > .sf-icon,
-.sf-chat-console [data-role='omp.composer.model'] > .sf-icon .ico {
+.sf-chat-console [data-role='omp.composer.model'] > .sf-icon .ico,
+.sf-chat-console .sf-effort[data-role='omp.composer.model.effort'] {
 	width: 12px;
 	height: 12px;
+}
+/* tok/s: its own segment after the chips */
+.sf-chat-console [data-role='omp.composer.bar'] > [data-role='omp.composer.rate'] {
+	display: flex;
+	align-items: center;
+	margin: 0;
+	padding: 0 10px;
+	box-shadow: inset -1px 0 0 var(--l1);
+	font: inherit;
+	color: var(--t3);
 }
 .sf-chat-console [data-role='omp.composer.effort'] .sf-meter {
 	--mt: var(--accent);

@@ -1,10 +1,4 @@
-# Prompt shape arrow: shaped bars drawn as vector shapes, powerline arrows (filled where the background changes, a thin chevron where it does not), a flat start; no powerline glyphs. Classic, then rainbow, then agnoster: each shot's live bar is the last fed, the earlier ones past (faded).
+# Prompt shape arrow: shaped bars (classic and rainbow past, agnoster live) drawn as vector shapes, powerline arrows (filled where the background changes, a thin chevron where it does not), a flat start; no powerline glyphs. The payloads carry the shape (`"shape":"arrow"`).
 ready
-palette "Prompt shape: Arrow"
-key Enter
-feed "goldens/fixtures/prompt-shaped-classic.txt"
-shot prompt-shape-arrow-classic
-feed "goldens/fixtures/prompt-shaped-rainbow.txt"
-shot prompt-shape-arrow-rainbow
-feed "goldens/fixtures/prompt-shaped-agnoster.txt"
-shot prompt-shape-arrow-agnoster
+feed "goldens/fixtures/prompt-shape-arrow.txt"
+shot prompt-shape-arrow

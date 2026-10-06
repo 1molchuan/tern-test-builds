@@ -1,14 +1,15 @@
 //! What every shell's native prompt test needs: a throwaway home for the
-//! shell's startup files, the shell started on a pseudoterminal with the
-//! native prompt in a style, and the screen read back.
+//! shell's startup files, finding the shell, and the screen read back. Each
+//! shell's tests spawn it themselves, with the pane's own environment
+//! (`TERN_PROMPT_ENV`, `TERN_PROMPT_FILE`) as the daemon passes it.
 
 use std::{
-	path::{Path, PathBuf},
+	path::PathBuf,
 	thread,
 	time::{Duration, Instant},
 };
 
-use stencil_term::{Config, PromptStyle, RowBar, ShellIntegration, SpawnOptions, Terminal};
+use stencil_term::{PromptConfig, PromptStyle, RowBar, Terminal};
 
 /// How long a shell gets to draw a prompt or run a line.
 pub const PATIENCE: Duration = Duration::from_secs(20);
@@ -62,37 +63,17 @@ impl Drop for Home {
 }
 
 /// The path of `name` on `PATH`; `None` (the test skips) when it isn't there.
+/// The blank columns a preset's prompt takes, as it comes; `None` for
+/// `imported`, whose prompt the shell draws.
+pub fn columns(style: PromptStyle) -> Option<u16> {
+	(style != PromptStyle::Imported)
+		.then(|| PromptConfig { style, ..PromptConfig::default() }.prompt_columns())
+}
+
 pub fn which(name: &str) -> Option<PathBuf> {
 	std::env::split_paths(&std::env::var_os("PATH")?)
 		.map(|dir| dir.join(name))
 		.find(|path| path.is_file())
-}
-
-/// `program` with `args` on a 100×24 pseudoterminal in `cwd`, starting from
-/// `env`, with the native prompt in `style`.
-pub fn spawn(
-	program: &Path,
-	args: &[&str],
-	cwd: &Path,
-	env: &[(String, String)],
-	style: PromptStyle,
-) -> Terminal {
-	let program = program.to_string_lossy();
-	Terminal::spawn_with(
-		SpawnOptions {
-			program: &program,
-			args,
-			cwd,
-			cols: 100,
-			rows: 24,
-			config: Config::default(),
-			shell_integration: ShellIntegration::NativePrompt(style),
-			base_env: Some(env),
-			env: &[],
-		},
-		|| {},
-	)
-	.expect("spawn the shell")
 }
 
 /// Pumps `term` until `check` holds or `timeout` passes.

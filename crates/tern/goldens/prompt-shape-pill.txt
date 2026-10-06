@@ -1,10 +1,4 @@
-# Prompt shape pill: shaped bars drawn as vector shapes, rounded at both ends, chevrons between blocks; no powerline glyphs. Classic, then rainbow, then agnoster: each shot's live bar is the last fed, the earlier ones past (faded).
+# Prompt shape pill: shaped bars (classic and rainbow past, agnoster live) drawn as vector shapes, rounded at both ends, chevrons between blocks; no powerline glyphs. The payloads carry the shape (`"shape":"pill"`).
 ready
-palette "Prompt shape: Pill"
-key Enter
-feed "goldens/fixtures/prompt-shaped-classic.txt"
-shot prompt-shape-pill-classic
-feed "goldens/fixtures/prompt-shaped-rainbow.txt"
-shot prompt-shape-pill-rainbow
-feed "goldens/fixtures/prompt-shaped-agnoster.txt"
-shot prompt-shape-pill-agnoster
+feed "goldens/fixtures/prompt-shape-pill.txt"
+shot prompt-shape-pill

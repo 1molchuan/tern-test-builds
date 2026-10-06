@@ -18,8 +18,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
 use stencil_platform::user::Env;
 use stencil_surface::Chat;
-use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle};
-use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt, Pointer, PromptShape};
+use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle, prompt_bar::design::Parts};
+use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt, Pointer};
 use stencil_window::{RenderOptions, Wake};
 
 /// The settings file name inside [`config_dir`].
@@ -506,7 +506,7 @@ impl ReduceMotion {
 	}
 }
 
-/// Every element a [`Settings::prompt_segments`] layout may list: the
+/// Every element a [`Settings::prompt_parts`] layout may list: the
 /// names of Tern's prompt segments, in the designer's order.
 pub fn prompt_segment_names() -> Vec<&'static str> {
 	stencil_prompt::Engine::catalog()
@@ -528,6 +528,10 @@ pub const fn prompt_style_label(style: PromptStyle) -> &'static str {
 		PromptStyle::Spaceship => "Spaceship",
 		PromptStyle::Robbyrussell => "Robby Russell",
 		PromptStyle::Agnoster => "Agnoster",
+		PromptStyle::Catppuccin => "Catppuccin Powerline",
+		PromptStyle::Gruvbox => "Gruvbox Rainbow",
+		PromptStyle::Pastel => "Pastel Powerline",
+		PromptStyle::Tokyonight => "Tokyo Night",
 	}
 }
 
@@ -654,9 +658,11 @@ impl OptionKey {
 /// tmux's default prefix key, [`Settings::keymap_prefix`]'s default.
 pub const DEFAULT_PREFIX: &str = "ctrl+b";
 
-/// [`Settings::prompt_collapse`]: `null` is the default (on).
-fn prompt_collapse_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-	Ok(Option::<bool>::deserialize(d)?.unwrap_or(true))
+/// [`Settings::prompt_parts`]: anything that isn't parts loads the preset as
+/// it comes (each part already reads leniently on its own).
+fn prompt_parts_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Parts, D::Error> {
+	let value = serde_json::Value::deserialize(d)?;
+	Ok(Parts::deserialize(value).unwrap_or_default())
 }
 
 /// [`Settings::status_bar`] tolerating the `null` earlier releases wrote
@@ -682,45 +688,6 @@ mod prompt_style_serde {
 			.as_str()
 			.and_then(PromptStyle::parse)
 			.unwrap_or_default())
-	}
-}
-
-/// [`Settings::prompt_shape`] stored by [`PromptShape::name`]; an unknown
-/// name loads the default.
-mod prompt_shape_serde {
-	use serde::{Deserialize, Deserializer, Serializer};
-	use stencil_termview::PromptShape;
-
-	#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's `with` passes a reference")]
-	pub fn serialize<S: Serializer>(shape: &PromptShape, s: S) -> Result<S::Ok, S::Error> {
-		s.serialize_str(shape.name())
-	}
-
-	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PromptShape, D::Error> {
-		let value = serde_json::Value::deserialize(d)?;
-		Ok(value
-			.as_str()
-			.and_then(PromptShape::parse)
-			.unwrap_or_default())
-	}
-}
-
-/// [`Settings::prompt_segments`]: `null` or `{"left": [...], "right":
-/// [...]}`; anything else loads `None` (the style's segments) rather than
-/// failing the whole file. Unknown element names are kept (a newer Tern's
-/// segments survive an older one); the engine skips them.
-mod prompt_segments_serde {
-	use serde::{Deserialize, Deserializer, Serialize, Serializer};
-	use stencil_term::Layout;
-
-	#[allow(clippy::ref_option, reason = "serde's `with` passes a reference")]
-	pub fn serialize<S: Serializer>(layout: &Option<Layout>, s: S) -> Result<S::Ok, S::Error> {
-		layout.serialize(s)
-	}
-
-	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Layout>, D::Error> {
-		let value = serde_json::Value::deserialize(d)?;
-		Ok(Option::<Layout>::deserialize(value).ok().flatten())
 	}
 }
 
@@ -1228,26 +1195,20 @@ pub struct Settings {
 	/// (zsh, bash, fish and PowerShell; `Imported` only where zsh runs
 	/// powerlevel10k); applies to shells started afterwards.
 	pub native_prompt:           bool,
-	/// The native prompt's style: the user's p10k config or a preset.
+	/// The native prompt's preset (what [`Self::prompt_parts`] start from),
+	/// or the user's p10k config.
 	#[serde(with = "prompt_style_serde")]
 	pub prompt_style:            PromptStyle,
-	/// How the native prompt draws segment backgrounds (the Classic,
-	/// Rainbow and Agnoster styles): rounded, pill, arrow, slanted, square
-	/// or chips. Applies at once to every bar on screen.
-	#[serde(with = "prompt_shape_serde")]
-	pub prompt_shape:            PromptShape,
-	/// The native prompt bar's segments instead of the style's: p10k
-	/// element names (`dir`, `vcs`, `kubecontext`…) for its left and right
-	/// sides, in order; `None` shows the style's own. One layout for
-	/// whichever style; applies at once to every pane and every bar on
-	/// screen.
-	#[serde(with = "prompt_segments_serde")]
-	pub prompt_segments:         Option<stencil_term::Layout>,
-	/// Earlier prompts shrink to their prompt character, like
-	/// powerlevel10k's transient prompt; off keeps a dim copy of each bar.
-	/// "Your p10k config" follows its own setting instead.
-	#[serde(deserialize_with = "prompt_collapse_lenient")]
-	pub prompt_collapse:         bool,
+	/// The native prompt's parts the user picked over the preset: colors,
+	/// fill, shape, frame and its line ends, gap, prompt character,
+	/// separators, git, directory and clock formats, icons, a blank line
+	/// before each prompt, the segments (p10k element names for the left and
+	/// right sides) and whether past prompts collapse to their prompt
+	/// character. Each part left out (`null`) takes the preset's; picking a
+	/// preset clears them. Don't apply to "Your p10k config"; apply at once
+	/// to every pane and every bar on screen.
+	#[serde(deserialize_with = "prompt_parts_lenient")]
+	pub prompt_parts:            Parts,
 	/// Where new tabs start.
 	pub new_tabs:                TabDir,
 	/// What new tabs and splits run (⌘T, ⌘D, ⇧⌘D…): a shell or the
@@ -1532,9 +1493,7 @@ impl Default for Settings {
 			scrollback_lines: crate::profile::SCROLLBACK_LINES,
 			native_prompt: true,
 			prompt_style: PromptStyle::default(),
-			prompt_shape: PromptShape::default(),
-			prompt_segments: None,
-			prompt_collapse: true,
+			prompt_parts: Parts::default(),
 			new_tabs: TabDir::default(),
 			new_blocks: BlockKind::default(),
 			agent_placement: AgentPlacement::default(),
@@ -1610,13 +1569,9 @@ impl Settings {
 	}
 
 	/// How native prompt bars look: [`Settings::prompt_style`] with
-	/// [`Settings::prompt_segments`] (what every pane's daemon is told).
+	/// [`Settings::prompt_parts`] (what every pane's daemon is told).
 	pub fn prompt_config(&self) -> PromptConfig {
-		PromptConfig {
-			style:    self.prompt_style,
-			layout:   self.prompt_segments.clone(),
-			collapse: self.prompt_collapse,
-		}
+		PromptConfig { style: self.prompt_style, parts: self.prompt_parts.clone() }
 	}
 
 	/// What programs may do with the clipboard: write it unless
@@ -1763,6 +1718,7 @@ pub mod carly;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod cloud;
 pub mod notebook;
+pub mod prompt;
 pub mod sqlite;
 #[cfg(not(target_arch = "wasm32"))]
 mod writer;
@@ -1801,12 +1757,18 @@ mod tests {
 			overscroll: false,
 			native_prompt: false,
 			prompt_style: PromptStyle::Starship,
-			prompt_shape: PromptShape::Chips,
-			prompt_collapse: false,
-			prompt_segments: Some(stencil_term::Layout {
-				left:  vec![String::from("dir"), String::from("vcs")],
-				right: vec![String::from("kubecontext")],
-			}),
+			prompt_parts: Parts {
+				palette: Some(stencil_term::prompt_bar::design::Palette::Nord),
+				shape: stencil_term::PromptShape::Chips,
+				char: stencil_term::prompt_bar::design::PromptChar::custom("»"),
+				icons: Some(false),
+				collapse: false,
+				layout: Some(stencil_term::Layout {
+					left:  vec![String::from("dir"), String::from("vcs")],
+					right: vec![String::from("kubecontext")],
+				}),
+				..Parts::default()
+			},
 			msaa: Msaa::X4,
 			keymap: KeymapPreset::Tmux,
 			keymap_prefix: String::from("ctrl+a"),
@@ -1819,7 +1781,8 @@ mod tests {
 		assert_eq!(Settings::load_from(&dir), settings);
 		let saved = std::fs::read_to_string(dir.join(FILE)).expect("read");
 		assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");
-		assert!(saved.contains(r#""prompt_shape": "chips""#), "{saved}");
+		assert!(saved.contains(r#""palette": "nord""#), "{saved}");
+		assert!(saved.contains(r#""char": "custom:»""#), "{saved}");
 		assert!(saved.contains(r#""msaa": "4x""#), "{saved}");
 		assert!(saved.contains(r#""keymap": "tmux""#), "{saved}");
 		assert!(saved.contains(r#""agent_placement": "replace_if_alone""#), "{saved}");
@@ -1830,7 +1793,7 @@ mod tests {
 		std::fs::write(
 			dir.join(FILE),
 			br#"{"font_size": 400, "frame_latency": 0, "prompt_look": "native", "prompt_style": "bogus", "keymap": "zellij",
-			"prompt_shape": "blob", "prompt_segments": ["dir"],
+			"prompt_parts": {"palette": "blob", "fill": "text", "shape": "zigzag", "layout": ["dir"]},
 			"keybinds": {"ctrl+a": "edit.select_all", "cmd+d": ["split_right", "new_tab"], "ctrl+b": []}}"#,
 		)
 		.expect("write");
@@ -1847,9 +1810,13 @@ mod tests {
 		assert_eq!(loaded.theme, ThemePref::Dark);
 		assert_eq!(loaded.keymap, KeymapPreset::Tern);
 		assert_eq!(loaded.prompt(), Some(PromptStyle::Imported));
-		assert_eq!(loaded.prompt_shape, PromptShape::Rounded);
-		assert_eq!(loaded.prompt_segments, None);
-		assert!(loaded.prompt_collapse);
+		let parts = &loaded.prompt_parts;
+		assert_eq!(parts.palette, None, "an unknown palette is the preset's");
+		assert_eq!(parts.fill, Some(stencil_term::prompt_bar::design::Fill::Text));
+		assert_eq!(parts.layout, None);
+		assert!(parts.collapse);
+		let odd: Settings = serde_json::from_str(r#"{"prompt_parts":"classic"}"#).expect("parse");
+		assert_eq!(odd.prompt_parts, Parts::default());
 		std::fs::write(dir.join(FILE), b"not json").expect("write");
 		assert_eq!(Settings::load_from(&dir), Settings::default());
 		let _ = std::fs::remove_dir_all(&dir);

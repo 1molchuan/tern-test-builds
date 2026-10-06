@@ -1,4 +1,4 @@
-# Chat style Spine, idle with the tok/s readout and a long billing summary (session cost plus subagent spend; omp-dissolve.jsonl with the readout docked above the composer): the readout sits in flow above the paper, never over the usage at the bar's right end, at a wide and a narrow pane.
+# Chat style Spine, idle with the last tok/s and a long billing summary (session cost plus subagent spend; omp-dissolve.jsonl with the rate in the bar): the rate sits in the toolbar after the effort chip, on the chips' baseline, never over the usage at the bar's right end, at a wide and a narrow pane.
 ready
 palette "Chat style: Spine"
 key Enter

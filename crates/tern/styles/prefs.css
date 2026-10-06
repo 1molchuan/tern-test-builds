@@ -232,13 +232,107 @@ html.lay-tiles .tn-stage > .pf {
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 
-/* the shapes: the same options side by side while the sheet is wide enough for two samples */
+/* a part's options: side by side while the sheet is wide enough for two samples */
 .tn-psh {
 	flex-direction: row;
 	flex-wrap: wrap;
+	gap: 6px;
 	> .tn-ps-o {
-		flex: 1 1 300px;
+		flex: 1 1 260px;
 		min-width: 0;
+		gap: 4px;
+		padding: 5px;
+	}
+	.tn-ps-sw {
+		padding: 5px 8px;
+	}
+	/* the short samples (a character, a branch, a path, a time) take two to a line */
+	&[data-part='char'],
+	&[data-part='git'],
+	&[data-part='dir'],
+	&[data-part='clock'] {
+		> .tn-ps-o {
+			flex-basis: 150px;
+		}
+	}
+}
+/* the preset's own option of a part says so; the chosen preset says Custom while parts differ from it */
+.tn-ps-h {
+	.own,
+	.tag {
+		display: none;
+		flex: none;
+		padding: 1px 6px;
+		border-radius: 999px;
+		font-size: 11px;
+		font-weight: 400;
+		line-height: 15px;
+	}
+	.own {
+		color: var(--t3);
+		box-shadow: inset 0 0 0 1px var(--l2);
+	}
+	.tag {
+		color: var(--accent-ink);
+		background: rgb(from var(--accent) r g b/12%);
+	}
+	.tn-ps-o.pre & .own,
+	.tn-ps-o.custom & .tag {
+		display: block;
+	}
+}
+/* "Your parts over Classic" and its reset button, over the presets */
+.tn-pp-state {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	&:empty {
+		display: none;
+	}
+	.cap {
+		flex: 1;
+		min-width: 0;
+		font-size: 12px;
+		color: var(--t3);
+	}
+}
+/* the user's own prompt character, under the built-in ones: ringed like a chosen option while it is the one */
+.tn-pp-own {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+	width: 100%;
+	margin-top: 8px;
+	padding: 6px 6px 6px 10px;
+	border-radius: 10px;
+	box-shadow: 0 0 0 1px var(--l1);
+	transition: box-shadow 0.2s var(--out);
+	.t {
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--t2);
+	}
+	.pf-in {
+		flex: 1;
+		min-width: 120px;
+	}
+	.err {
+		display: none;
+		width: 100%;
+		font-size: 11.5px;
+		color: var(--bad);
+	}
+	&.on {
+		box-shadow:
+			0 0 0 2px var(--accent),
+			0 0 0 5px rgb(from var(--accent) r g b/13%);
+		.t {
+			color: var(--t1);
+		}
+	}
+	&.bad .err {
+		display: block;
 	}
 }
 

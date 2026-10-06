@@ -1373,7 +1373,6 @@ pub fn sync(app: &mut Tern) {
 		cursor: settings.cursor.style(settings.cursor.terminals),
 		composer: settings.cursor.style(settings.cursor.composer),
 		pointer: settings.pointer_shape.pointer(),
-		prompt_shape: settings.prompt_shape,
 		..profile::GRID
 	};
 	let studio = app.session.settings.layout == crate::settings::Layout::Studio;

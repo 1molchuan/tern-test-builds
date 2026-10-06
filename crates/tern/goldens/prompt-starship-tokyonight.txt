@@ -1,0 +1,4 @@
+# Prompt style tokyonight, in its own shape (prompt shape Auto): Starship's Tokyo Night: a three-stripe fade into the first block, rounded joins and end. A failed command's past bar (faded) over the live one; no powerline glyphs.
+ready
+feed "goldens/fixtures/prompt-starship-tokyonight.txt"
+shot prompt-starship-tokyonight

@@ -173,14 +173,16 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		"cloud.size" => json!(crate::settings::cloud::MachineSize::ALL.map(|choice| choice.wire())),
 		"prompt_style" => json!(stencil_term::PromptStyle::ALL.map(|style| style.name())),
-		"prompt_shape" => json!(stencil_termview::PromptShape::ALL.map(|shape| shape.name())),
+		_ if key.starts_with("prompt_parts.") => prompt_part_choices(key),
 		_ if !shape.variants.is_empty() => json!(shape.variants),
 		_ => Value::Null,
 	};
 	let kind = if variants.is_array() {
 		"enum"
-	} else if shape.kind == "object" || key == "prompt_segments" {
+	} else if shape.kind == "object" || key == "prompt_parts.layout" {
 		"table"
+	} else if matches!(key, "prompt_parts.line_end" | "prompt_parts.icons" | "prompt_parts.spaced") {
+		"boolean"
 	} else {
 		shape.kind
 	};
@@ -192,14 +194,15 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	if let Some(range) = effective_range(key, shape.range)? {
 		meta.insert(String::from("range"), range);
 	}
-	if (shape.nullable && !matches!(key, "status_bar" | "prompt_collapse"))
-		|| key == "prompt_segments"
-	{
+	if shape.nullable && key != "status_bar" {
 		meta.insert(String::from("nullable"), json!(true));
 	}
-	if key == "prompt_segments" {
+	if key == "prompt_parts.layout" {
 		// What `left` and `right` may list.
 		meta.insert(String::from("elements"), json!(crate::settings::prompt_segment_names()));
+	}
+	if key == "prompt_parts.char" {
+		meta.insert(String::from("custom"), json!("custom:<one or two columns>"));
 	}
 	let field = key.rsplit('.').next().unwrap_or(key);
 	meta.insert(String::from("doc"), json!(settings_schema::doc(shape.owner, field)));
@@ -258,16 +261,85 @@ fn replace(tree: &mut Value, key: &str, value: Value) -> Result<(), String> {
 	Ok(())
 }
 
-/// `prompt_segments`: `null`, or `left` and `right` lists of known element
-/// names.
-fn validate_segments(value: &Value) -> Result<(), String> {
+/// The names a prompt part (`prompt_parts.<part>`) takes, `null` for one
+/// that isn't a choice of names.
+fn prompt_part_choices(key: &str) -> Value {
+	use stencil_term::prompt_bar::design::{
+		Clock, DirFormat, Fill, Frame, Gap, GitFormat, Palette, PromptChar, Separator,
+	};
+	/// The stored names of `all`.
+	fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> Value {
+		json!(all.iter().map(|&c| name(c)).collect::<Vec<_>>())
+	}
+	match key.trim_start_matches("prompt_parts.") {
+		"palette" => names(Palette::ALL, Palette::name),
+		"fill" => names(Fill::ALL, Fill::name),
+		"shape" => names(&stencil_term::PromptShape::ALL, stencil_term::PromptShape::name),
+		"frame" => names(Frame::ALL, Frame::name),
+		"gap" => names(Gap::ALL, Gap::name),
+		"char" => json!(
+			PromptChar::ALL
+				.iter()
+				.map(PromptChar::name)
+				.collect::<Vec<_>>()
+		),
+		"separator" => names(Separator::ALL, Separator::name),
+		"git" => names(GitFormat::ALL, GitFormat::name),
+		"dir" => names(DirFormat::ALL, DirFormat::name),
+		"clock" => names(Clock::ALL, Clock::name),
+		_ => Value::Null,
+	}
+}
+
+/// `prompt_parts`: each part `null` (the preset's) or one of its names
+/// ([`prompt_part_choices`]; the prompt character also `custom:<text>`),
+/// the switches booleans, the layout `left` and `right` lists of known
+/// element names.
+fn validate_parts(parts: &Value) -> Result<(), String> {
+	let parts = parts.as_object().ok_or("prompt_parts must be a table")?;
+	for (part, value) in parts {
+		let key = format!("prompt_parts.{part}");
+		match part.as_str() {
+			"collapse" if !value.is_boolean() => {
+				return Err(String::from("prompt_parts.collapse must be a boolean"));
+			},
+			"line_end" | "icons" | "spaced" if !(value.is_null() || value.is_boolean()) => {
+				return Err(format!("{key} is null or a boolean"));
+			},
+			"layout" => validate_layout(value)?,
+			"char" if !value.is_null() => {
+				value
+					.as_str()
+					.and_then(stencil_term::prompt_bar::design::PromptChar::parse)
+					.ok_or_else(|| {
+						format!(
+							"Unknown {key}; describe lists its values (or custom:<one or two columns>)."
+						)
+					})?;
+			},
+			_ => {
+				let choices = prompt_part_choices(&key);
+				if let (Some(choices), false) = (choices.as_array(), value.is_null())
+					&& !choices.contains(value)
+				{
+					return Err(format!("Unknown {key}; describe lists its values."));
+				}
+			},
+		}
+	}
+	Ok(())
+}
+
+/// `prompt_parts.layout`: `null`, or `left` and `right` lists of known
+/// element names.
+fn validate_layout(value: &Value) -> Result<(), String> {
 	if value.is_null() {
 		return Ok(());
 	}
 	let layout = value
 		.as_object()
 		.and_then(|_| serde_json::from_value::<stencil_term::Layout>(value.clone()).ok())
-		.ok_or("prompt_segments is null or {\"left\": [names], \"right\": [names]}")?;
+		.ok_or("prompt_parts.layout is null or {\"left\": [names], \"right\": [names]}")?;
 	let known = crate::settings::prompt_segment_names();
 	match layout
 		.left
@@ -276,7 +348,7 @@ fn validate_segments(value: &Value) -> Result<(), String> {
 		.find(|name| !known.contains(&name.as_str()))
 	{
 		Some(name) => {
-			Err(format!("Unknown prompt segment `{name}`; describe prompt_segments lists them."))
+			Err(format!("Unknown prompt segment `{name}`; describe prompt_parts.layout lists them."))
 		},
 		None => Ok(()),
 	}
@@ -312,9 +384,6 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 	if !value["status_bar"].is_boolean() {
 		return Err(String::from("status_bar must be a boolean"));
 	}
-	if !value["prompt_collapse"].is_boolean() {
-		return Err(String::from("prompt_collapse must be a boolean"));
-	}
 	if crate::settings::CellAdjust::deserialize(&value["adjust_cell_height"]).is_err() {
 		return Err(String::from(
 			"adjust_cell_height takes whole px (2, -1) or a percentage (\"20%\").",
@@ -326,14 +395,7 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 	{
 		return Err(String::from("Unknown prompt_style; describe lists its values."));
 	}
-	if value["prompt_shape"]
-		.as_str()
-		.and_then(stencil_termview::PromptShape::parse)
-		.is_none()
-	{
-		return Err(String::from("Unknown prompt_shape; describe lists its values."));
-	}
-	validate_segments(&value["prompt_segments"])?;
+	validate_parts(&value["prompt_parts"])?;
 	for (key, previous) in [
 		("theme_dark", &app.session.settings.theme_dark),
 		("theme_light", &app.session.settings.theme_light),
@@ -521,10 +583,14 @@ mod tests {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			json!({"cloud.size": "Typo"}),
 			json!({"prompt_style": "Typo"}),
-			json!({"prompt_shape": "Typo"}),
-			json!({"prompt_collapse": "yes"}),
-			json!({"prompt_segments": {"left": ["no_such_segment"]}}),
-			json!({"prompt_segments": ["dir"]}),
+			json!({"prompt_parts.palette": "Typo"}),
+			json!({"prompt_parts": {"shape": "zigzag"}}),
+			json!({"prompt_parts.char": "custom:abc"}),
+			json!({"prompt_parts.icons": "yes"}),
+			json!({"prompt_parts.collapse": null}),
+			json!({"prompt_parts.no_such_part": "x"}),
+			json!({"prompt_parts.layout": {"left": ["no_such_segment"]}}),
+			json!({"prompt_parts.layout": ["dir"]}),
 			json!({"adjust_cell_height": "tall"}),
 			json!({"carly.model": false}),
 			json!({"keybinds": {"cmd+shift+h": "not_a_real_action"}}),
@@ -546,10 +612,16 @@ mod tests {
 		}
 		assert_eq!(describe(&app, "opacity").unwrap()["range"], json!({"min": 0, "max": 100}));
 		assert_eq!(
-			describe(&app, "prompt_shape").unwrap()["enum"],
-			json!(["rounded", "pill", "arrow", "slanted", "square", "chips"])
+			describe(&app, "prompt_parts.shape").unwrap()["enum"],
+			json!(["auto", "rounded", "pill", "arrow", "slanted", "square", "chips", "fade"])
 		);
-		let segments = describe(&app, "prompt_segments").unwrap();
+		let palette = describe(&app, "prompt_parts.palette").unwrap();
+		assert_eq!(palette["type"], "enum");
+		assert_eq!(palette["nullable"], true);
+		assert!(palette["enum"].as_array().unwrap().contains(&json!("nord")));
+		assert_eq!(palette["doc"], "The colors.");
+		assert_eq!(describe(&app, "prompt_parts.icons").unwrap()["type"], "boolean");
+		let segments = describe(&app, "prompt_parts.layout").unwrap();
 		assert_eq!(segments["type"], "table");
 		assert_eq!(segments["nullable"], true);
 		assert!(
@@ -565,20 +637,26 @@ mod tests {
 	}
 
 	#[test]
-	fn prompt_segments_take_known_elements_and_null() {
+	fn prompt_parts_take_known_names_custom_characters_layouts_and_null() {
 		let mut app = settings_app();
-		let patch = json!({"prompt_segments": {"left": ["dir", "vcs"], "right": ["kubecontext"]}});
-		set_many(&mut app, patch.as_object().unwrap()).expect("a layout of known segments");
-		let layout = app
-			.session
-			.settings
-			.prompt_segments
-			.clone()
-			.expect("stored");
+		let patch = json!({
+			"prompt_parts.palette": "nord",
+			"prompt_parts.char": "custom:»",
+			"prompt_parts.icons": false,
+			"prompt_parts.layout": {"left": ["dir", "vcs"], "right": ["kubecontext"]},
+		});
+		set_many(&mut app, patch.as_object().unwrap()).expect("known parts");
+		let parts = &app.session.settings.prompt_parts;
+		assert_eq!(parts.palette, Some(stencil_term::prompt_bar::design::Palette::Nord));
+		assert_eq!(parts.char, stencil_term::prompt_bar::design::PromptChar::custom("»"));
+		assert_eq!(parts.icons, Some(false));
+		let layout = parts.layout.clone().expect("stored");
 		assert_eq!(layout.left, ["dir", "vcs"]);
 		assert_eq!(layout.right, ["kubecontext"]);
-		set_many(&mut app, json!({"prompt_segments": null}).as_object().unwrap()).expect("null");
-		assert_eq!(app.session.settings.prompt_segments, None);
+		let reset = json!({"prompt_parts.palette": null, "prompt_parts.layout": null});
+		set_many(&mut app, reset.as_object().unwrap()).expect("null");
+		assert_eq!(app.session.settings.prompt_parts.palette, None);
+		assert_eq!(app.session.settings.prompt_parts.layout, None);
 	}
 
 	#[test]

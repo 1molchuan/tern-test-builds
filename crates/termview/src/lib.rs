@@ -183,7 +183,6 @@ pub use self::{
 	keys::{Keyboard, OptionAsAlt},
 	prompt::PromptSample,
 	ruler::{Child, Ruler, Spot},
-	shape::PromptShape,
 };
 
 /// The grid stylesheet (`name`, source): palette tokens for both themes,
@@ -365,9 +364,6 @@ pub struct Options {
 	/// The mouse pointer over the cells; a link a click opens shows the
 	/// hand either way.
 	pub pointer:        Pointer,
-	/// The shape shaped prompt bars draw their blocks in; a change redraws
-	/// every bar on the next draw.
-	pub prompt_shape:   PromptShape,
 }
 
 /// The mouse pointer over a grid's cells ([`Options::pointer`]), kitty's
@@ -393,7 +389,6 @@ impl Default for Options {
 			cursor:         CursorStyle::PLAIN,
 			composer:       CursorStyle::PLAIN,
 			pointer:        Pointer::Text,
-			prompt_shape:   PromptShape::Rounded,
 		}
 	}
 }
@@ -926,10 +921,6 @@ impl Grid {
 		}
 		if options.line_height != self.options.line_height {
 			self.metrics = None;
-		}
-		if options.prompt_shape != self.options.prompt_shape {
-			self.frame.borrow_mut().shape = options.prompt_shape;
-			self.repaint(ui);
 		}
 		ui.toggle_class(self.root, "smooth-blink", options.cursor.smooth_blink);
 		ui.toggle_class(self.root, "arrow", options.pointer == Pointer::Arrow);
@@ -4039,6 +4030,10 @@ mod tests {
 		let row = term.screen().cursor().expect("a cursor").0;
 		let gap = grid.layout.gap(i64::from(row));
 		assert!(gap > 0.0, "the predicted bar has its gap");
+		// The caret is where the next prompt's input starts already, not at
+		// the row's start where the shell's newline left the cursor.
+		let caret = |grid: &Grid| grid.caret.as_ref().and_then(|c| c.at);
+		assert_eq!(caret(&grid), Some((row, 2)));
 		inbox.push(prompt(&native("four")).as_bytes());
 		assert_eq!(shown(&mut ui, &mut grid, &mut term), [
 			at("four", false),
@@ -4048,6 +4043,7 @@ mod tests {
 		]);
 		assert_eq!(term.screen().cursor().expect("a cursor").0, row);
 		assert_eq!(grid.layout.gap(i64::from(row)), gap, "nothing moved");
+		assert_eq!(caret(&grid), Some((row, 2)), "the caret didn't move");
 	}
 
 	#[test]
@@ -4092,27 +4088,8 @@ mod tests {
 			.expect("the directory");
 		let indexed = stencil_term::Color::Indexed;
 		assert_eq!((dir.pen.fg, dir.pen.bg), (indexed(31), indexed(236)));
-		drop(frame);
-		// Another shape draws the same cells: nothing is laid out again.
-		let before = grid
-			.frame
-			.borrow()
-			.rows
-			.iter()
-			.map(|r| r.runs.clone())
-			.collect::<Vec<_>>();
-		grid.set_options(&mut ui, Options { prompt_shape: PromptShape::Chips, ..Options::default() });
-		grid.draw(&mut ui, &mut term);
-		let frame = grid.frame.borrow();
-		assert_eq!(frame.shape, PromptShape::Chips);
-		assert_eq!(
-			frame
-				.rows
-				.iter()
-				.map(|r| r.runs.clone())
-				.collect::<Vec<_>>(),
-			before
-		);
+		// A payload without a shape of its own draws Rounded.
+		assert_eq!(row.plates().shape, stencil_term::PromptShape::Rounded);
 	}
 
 	#[test]

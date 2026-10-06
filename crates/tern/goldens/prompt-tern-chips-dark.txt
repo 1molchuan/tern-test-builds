@@ -1,0 +1,4 @@
+# The tern preset (Blocks, Chips, Tern palette tinted from the dark theme's colors): every segment a rounded chip inset from its row, a narrow gap between chips, as the native chips looked; past bars faded. Rendered from the preset's sample with the headless dark theme's colors.
+ready
+feed "goldens/fixtures/prompt-tern-chips-dark.txt"
+shot prompt-tern-chips-dark

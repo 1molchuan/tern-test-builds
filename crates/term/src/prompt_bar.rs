@@ -22,18 +22,23 @@
 //! | --- | --- |
 //! | `s` | The shell's state for the prompt it is about to draw ([`model::ShellState`]: status, pipeline statuses, duration, jobs, vi mode, uid, the environment variables Tern's segments read). Sent once per prompt, before the prompt is printed (not inside it, so redraws don't resend it). The terminal keeps it until the next prompt start (`OSC 133;A`, not `k=s`), which attaches the bar Tern draws from it above the cursor's row as the *current* bar. |
 //! | `m` | The current prompt's state changed (zsh's vi mode): the current bar is drawn again. Applies only while its prompt is up (before `OSC 133;C`). |
-//! | `p` | Like `s`, with the bar itself (an explicit payload, below): zsh drawing the user's own powerlevel10k configuration. |
-//! | `u` | The current bar now shows `<json>` (explicit), for state that arrives while the user types (an async git status): nothing moves and the prompt is not redrawn. Applies only while the bar's prompt is up. |
+//! | `p` | The shell's own bar for the prompt it is about to draw (an explicit payload, below): zsh drawing the user's own powerlevel10k configuration. Sent after that prompt's `s` (both are kept: the configuration picks which is drawn); alone, the bar is the shell's whatever the configuration. |
+//! | `u` | The current prompt's own bar is now `<json>` (explicit), for state that arrives while the user types (an async git status): nothing moves and the prompt is not redrawn. Applies only while the bar's prompt is up. |
 //!
 //! Tern draws the bars of `s` from the screen's [`model::PromptConfig`]
-//! ([`crate::Screen::set_prompt_config`]: the style and the user's layout),
+//! ([`crate::Screen::set_prompt_config`]: the preset and the parts the user
+//! picked over it, [`design`]),
 //! the prompt's state, the values Tern's segments computed for the pane
 //! ([`model::Values`], [`crate::Screen::set_prompt_values`]) and the
 //! screen's directory (OSC 7). Values computed for another directory don't
 //! draw what depends on it; the directory then comes from OSC 7 and the
-//! shell's `HOME`. A new configuration draws every such bar again, the past
-//! ones in the scrollback too (rows keep what their bar was drawn from); new
-//! values and directories reach the current bar while its prompt is up.
+//! shell's `HOME`. [`PromptStyle::Imported`] draws the shell's own bar
+//! (`p`, `u`) instead, or no bar when the prompt had none. A new
+//! configuration draws every such bar again, the past ones in the scrollback
+//! too (rows keep what their bar was drawn from); new values and directories
+//! reach the current bar while its prompt is up. The prompt the terminal
+//! draws over a row's first columns fits into the columns the shell printed
+//! there (up to `OSC 133;B`), padded or clipped, whatever style draws it.
 //!
 //! A malformed message is ignored. The shell's prompt is `OSC 133;A`, as
 //! many blank columns as the bar's prefix takes, `OSC 133;B`; the blank line
@@ -98,23 +103,28 @@
 //!   `transient` (optional, on ephemeral bars) is what the row shows once the
 //!   bar collapses, in place of `input` (p10k's transient prompt; drawn
 //!   left-aligned in `input`'s columns, clipped to them). `newline` (beside
-//!   `styled`, default false) spaces the bar. Tern draws its
-//!   powerlevel10k-derived presets in this form, but classic, rainbow and
-//!   agnoster.
+//!   `styled`, default false) spaces the bar. Tern draws a design whose fill is
+//!   text ([`design::Fill::Text`]) in this form.
 //! - **Shaped** (`shaped`): colored blocks whose backgrounds, caps and dividers
 //!   the terminal draws as shapes ([`ShapedBar`]): `prefix`, `suffix`, `gap`,
 //!   `end`, `indent`, `input`, `transient` as for `styled`, and `left`/`right`
 //!   lists of blocks `{"bg":"236","text":"<SGR>", "joined":false}` (`bg` a
 //!   palette index, `#rrggbb` or a p10k color name; the text's backgrounds are
-//!   dropped). Tern draws classic, rainbow and agnoster in this form.
+//!   dropped). Tern draws a design whose fill is blocks
+//!   ([`design::Fill::Blocks`]) in this form, with the design's shape
+//!   ([`ShapedBar::shape`]); a payload has one only when it names it
+//!   (`"shape":"fade"`, a [`PromptShape::name`]).
 //!
 //! `ephemeral` (default false) collapses the bar to its prefix (or its
 //! transient prompt) when a new one supersedes it (powerlevel10k's transient
 //! prompt). Unknown fields are ignored.
 
+pub mod design;
 mod facts;
 mod looks;
 pub mod model;
+mod presets;
+mod shape;
 
 use std::sync::Arc;
 
@@ -123,6 +133,7 @@ use serde_json::Value;
 use stencil_color::Rgb8;
 
 use self::model::{PromptConfig, ShellState, Values};
+pub use self::shape::PromptShape;
 use crate::cell::Color;
 
 /// The APC prefix of every message (after `ESC _`).
@@ -132,19 +143,19 @@ pub(crate) const PREFIX: &[u8] = b"npp;";
 /// the shell integration when it spawns a shell
 /// ([`crate::ShellIntegration::NativePrompt`]).
 ///
-/// Every style but [`Self::Imported`] is a built-in preset, modeled on a
-/// widely used prompt theme, that replaces whatever prompt the shell has
-/// and needs nothing installed: zsh, bash, fish and PowerShell send their
-/// state (`s`, see the module docs), Tern computes the rest and draws the
-/// preset's look. [`Self::Imported`] takes over only a zsh running
-/// powerlevel10k and draws the user's own configuration (a `styled` bar);
-/// other shells keep their own prompt.
+/// Every style but [`Self::Imported`] is a built-in preset, a bundle of
+/// design parts modeled on a widely used prompt theme ([`Self::parts`]),
+/// that replaces whatever prompt the shell has and needs nothing installed:
+/// zsh, bash, fish and PowerShell send their state (`s`, see the module
+/// docs), Tern computes the rest and draws the design. [`Self::Imported`] takes
+/// over only a zsh running powerlevel10k and draws the user's own configuration
+/// (a `styled` bar); other shells keep their own prompt.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PromptStyle {
 	/// The user's powerlevel10k configuration, drawn as p10k would.
 	#[default]
 	Imported,
-	/// Tern's own look: semantic chips in the terminal's theme.
+	/// Tern's own look: chips tinted from the terminal's theme.
 	Tern,
 	/// powerlevel10k's wizard style "lean".
 	Lean,
@@ -162,11 +173,20 @@ pub enum PromptStyle {
 	Robbyrussell,
 	/// oh-my-zsh's agnoster.
 	Agnoster,
+	/// Starship's Catppuccin Powerline preset (Latte on a light background,
+	/// Mocha on a dark one).
+	Catppuccin,
+	/// Starship's Gruvbox Rainbow preset.
+	Gruvbox,
+	/// Starship's Pastel Powerline preset.
+	Pastel,
+	/// Starship's Tokyo Night preset.
+	Tokyonight,
 }
 
 impl PromptStyle {
 	/// Every style, in the order a picker lists them.
-	pub const ALL: [Self; 10] = [
+	pub const ALL: [Self; 14] = [
 		Self::Imported,
 		Self::Tern,
 		Self::Lean,
@@ -177,6 +197,10 @@ impl PromptStyle {
 		Self::Spaceship,
 		Self::Robbyrussell,
 		Self::Agnoster,
+		Self::Catppuccin,
+		Self::Gruvbox,
+		Self::Pastel,
+		Self::Tokyonight,
 	];
 
 	/// The style's name: the shell integration's `native-prompt=` flag value
@@ -193,6 +217,10 @@ impl PromptStyle {
 			Self::Spaceship => "spaceship",
 			Self::Robbyrussell => "robbyrussell",
 			Self::Agnoster => "agnoster",
+			Self::Catppuccin => "catppuccin",
+			Self::Gruvbox => "gruvbox",
+			Self::Pastel => "pastel",
+			Self::Tokyonight => "tokyonight",
 		}
 	}
 
@@ -306,27 +334,68 @@ pub struct PromptBar {
 /// state, the values Tern's segments computed and the screen's directory.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct Inputs {
-	/// The style and layout.
-	pub config: PromptConfig,
+	/// The preset and the user's parts.
+	pub config:  PromptConfig,
 	/// The prompt's shell state.
-	pub state:  ShellState,
+	pub state:   ShellState,
 	/// The pane's values.
-	pub values: Arc<Values>,
+	pub values:  Arc<Values>,
 	/// The screen's directory (OSC 7), empty when unknown.
-	pub cwd:    String,
+	pub cwd:     String,
+	/// The screen's background is dark (Catppuccin draws Mocha then, Latte
+	/// on a light one).
+	#[serde(default = "dark")]
+	pub dark:    bool,
+	/// The screen's resolved colors, which [`design::Palette::Tern`] tints
+	/// its blocks from; `None` draws it in ANSI colors.
+	#[serde(default)]
+	pub term:    Option<design::TermColors>,
+	/// The bar the shell drew for the prompt itself (`p`, `u`: zsh's
+	/// powerlevel10k emulation), which [`PromptStyle::Imported`] shows.
+	#[serde(default, deserialize_with = "shell_bar")]
+	pub shell:   Option<Arc<PromptBar>>,
+	/// The columns the shell printed before the prompt's input, once it did
+	/// (`OSC 133;B`): the prompt drawn over them is fitted into them, padded
+	/// or clipped, whatever the style draws now.
+	#[serde(default)]
+	pub columns: Option<u16>,
+}
+
+/// [`Inputs::shell`] from the payload snapshots store.
+fn shell_bar<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Arc<PromptBar>>, D::Error> {
+	let json = Option::<String>::deserialize(de)?;
+	Ok(json
+		.and_then(|json| PromptBar::from_json(&json))
+		.map(Arc::new))
+}
+
+/// [`Inputs::dark`] for bars stored before it.
+const fn dark() -> bool {
+	true
 }
 
 /// [`Inputs`] as snapshots store them, borrowed.
 #[derive(serde::Serialize)]
 struct InputsRef<'a> {
 	/// [`Inputs::config`].
-	config: &'a PromptConfig,
+	config:  &'a PromptConfig,
 	/// [`Inputs::state`].
-	state:  &'a ShellState,
+	state:   &'a ShellState,
 	/// [`Inputs::values`].
-	values: &'a Values,
+	values:  &'a Values,
 	/// [`Inputs::cwd`].
-	cwd:    &'a str,
+	cwd:     &'a str,
+	/// [`Inputs::dark`].
+	dark:    bool,
+	/// [`Inputs::term`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	term:    Option<design::TermColors>,
+	/// [`Inputs::shell`]'s payload.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	shell:   Option<&'a str>,
+	/// [`Inputs::columns`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	columns: Option<u16>,
 }
 
 /// A bar as a row carries it ([`crate::Screen::prompt_bar`]).
@@ -396,6 +465,8 @@ pub struct ShapedBar {
 	/// The frame's end on the prompt's row (`─╯`), drawn in place of the
 	/// shell's right prompt like [`StyledBar::end`]; possibly empty.
 	pub end:    StyledText,
+	/// The shape its style draws it in; `None` for a bar the shell sent.
+	pub shape:  Option<PromptShape>,
 }
 
 /// One segment of a [`ShapedBar`]: its background and its text (icon,
@@ -576,6 +647,35 @@ impl StyledText {
 	pub fn is_empty(&self) -> bool {
 		self.0.iter().all(|run| run.text.is_empty())
 	}
+
+	/// The text in exactly `columns` columns: blanks pad it, or what doesn't
+	/// fit is cut (a wide character that would straddle the edge goes too,
+	/// a blank in its place).
+	#[must_use]
+	pub fn fit(mut self, columns: u16) -> Self {
+		let mut left = usize::from(columns);
+		let mut cut = None;
+		'runs: for (at, run) in self.0.iter_mut().enumerate() {
+			for (byte, ch) in run.text.char_indices() {
+				let width = usize::from(crate::width::char_width(ch));
+				if width > left {
+					run.text.truncate(byte);
+					cut = Some(at);
+					break 'runs;
+				}
+				left -= width;
+			}
+		}
+		if let Some(at) = cut {
+			self.0.truncate(at + 1);
+		}
+		if left > 0 {
+			self
+				.0
+				.push(StyledRun { text: " ".repeat(left), ..StyledRun::default() });
+		}
+		self
+	}
 }
 
 /// A run of [`StyledText`] in one style.
@@ -726,27 +826,76 @@ impl PromptBar {
 		}
 	}
 
-	/// The bar Tern draws from `inputs`.
+	/// The bar Tern draws from `inputs`: in a preset's style, Tern's
+	/// rendition of the prompt's state; in [`PromptStyle::Imported`], the
+	/// shell's own bar ([`Inputs::shell`]), or none ([`Self::shows`]). The
+	/// prompt drawn over the row's first columns is fitted into the columns
+	/// the shell printed ([`Inputs::columns`]).
 	pub(crate) fn tern(inputs: Arc<Inputs>) -> Self {
-		let drawn = looks::render(&inputs.config, &inputs.state, &inputs.values, &inputs.cwd);
-		let stored = InputsRef {
-			config: &inputs.config,
-			state:  &inputs.state,
-			values: &inputs.values,
-			cwd:    &inputs.cwd,
+		let mut bar = if inputs.config.style == PromptStyle::Imported {
+			inputs.shell.as_deref().map_or_else(
+				|| Self {
+					ephemeral: false,
+					look:      BarLook::Native { left: Vec::new(), right: Vec::new() },
+					prefix:    StyledText::default(),
+					spaced:    false,
+					transient: None,
+					inputs:    None,
+					json:      Box::default(),
+				},
+				Self::clone,
+			)
+		} else {
+			let drawn = looks::render(
+				&inputs.config,
+				&inputs.state,
+				&inputs.values,
+				&inputs.cwd,
+				inputs.dark,
+				inputs.term.as_ref(),
+			);
+			Self {
+				// Superseded, it collapses to the transient prompt unless the
+				// user keeps past bars.
+				ephemeral: inputs.config.parts.collapse,
+				look:      drawn.look,
+				prefix:    drawn.prefix,
+				spaced:    drawn.spaced,
+				transient: Some(drawn.transient),
+				inputs:    None,
+				json:      Box::default(),
+			}
 		};
-		let json = serde_json::json!({ "v": 1, "tern": stored }).to_string();
-		Self {
-			// Superseded, it collapses to the transient prompt unless the
-			// user keeps past bars.
-			ephemeral: inputs.config.collapse,
-			look:      drawn.look,
-			prefix:    drawn.prefix,
-			spaced:    drawn.spaced,
-			transient: Some(drawn.transient),
-			inputs:    Some(inputs),
-			json:      json.into(),
+		if let Some(columns) = inputs.columns {
+			bar.prefix = bar.prefix.fit(columns);
+			bar.transient = bar.transient.map(|text| text.fit(columns));
 		}
+		let stored = InputsRef {
+			config:  &inputs.config,
+			state:   &inputs.state,
+			values:  &inputs.values,
+			cwd:     &inputs.cwd,
+			dark:    inputs.dark,
+			term:    inputs.term,
+			shell:   inputs.shell.as_deref().map(Self::json),
+			columns: inputs.columns,
+		};
+		bar.json = serde_json::json!({ "v": 1, "tern": stored })
+			.to_string()
+			.into();
+		bar.inputs = Some(inputs);
+		bar
+	}
+
+	/// Whether the bar draws anything: a prompt in
+	/// [`PromptStyle::Imported`] without a bar of the shell's own has none
+	/// ([`crate::Screen::prompt_bar`] skips it), though the row keeps its
+	/// state for another style.
+	#[must_use]
+	pub fn shows(&self) -> bool {
+		self.inputs.as_ref().is_none_or(|inputs| {
+			inputs.config.style != PromptStyle::Imported || inputs.shell.is_some()
+		})
 	}
 
 	/// What Tern drew this bar from, for a bar it drew.
@@ -774,11 +923,31 @@ impl PromptConfig {
 	/// (empty when unknown): what a pane shows, for previews.
 	#[must_use]
 	pub fn render(&self, state: &ShellState, values: &Values, cwd: &str) -> PromptBar {
+		self.render_on(state, values, cwd, true, None)
+	}
+
+	/// [`Self::render`] on a dark background (`dark`) or a light one, every
+	/// palette in its variant for it, and with the terminal's colors
+	/// (`term`, [`crate::Screen::term_colors`]) the `tern` palette tints its
+	/// blocks from (ANSI colors without).
+	#[must_use]
+	pub fn render_on(
+		&self,
+		state: &ShellState,
+		values: &Values,
+		cwd: &str,
+		dark: bool,
+		term: Option<design::TermColors>,
+	) -> PromptBar {
 		PromptBar::tern(Arc::new(Inputs {
 			config: self.clone(),
-			state:  state.clone(),
+			state: state.clone(),
 			values: Arc::new(values.clone()),
-			cwd:    cwd.to_owned(),
+			cwd: cwd.to_owned(),
+			dark,
+			term,
+			shell: None,
+			columns: None,
 		}))
 	}
 }
@@ -826,6 +995,11 @@ impl ShapedBar {
 				.and_then(Value::as_u64)
 				.map_or(0, |n| u16::try_from(n).unwrap_or(u16::MAX)),
 			end:    text("end"),
+			shape:  shaped
+				.get("shape")
+				.and_then(Value::as_str)
+				.and_then(PromptShape::parse)
+				.filter(|&shape| shape != PromptShape::Auto),
 		}
 	}
 }

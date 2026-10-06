@@ -10,12 +10,12 @@ use std::{
 };
 
 use stencil_term::{
-	Prompt, PromptStyle, ShellState, Terminal,
+	Config, Prompt, PromptConfig, PromptStyle, ShellIntegration, ShellState, SpawnOptions, Terminal,
 	prompt_bar::{BarLook, BarState, StyledRun},
 };
 
 use crate::support::{
-	Home, PATIENCE, bars, dump, live_bar, run, screen_text, spawn, wait_until, which,
+	Home, PATIENCE, bars, columns, dump, live_bar, run, screen_text, wait_until, which,
 };
 
 /// Every bash there is to test, each binary once.
@@ -43,11 +43,58 @@ fn home_for(test: &str, bash: &Path) -> Home {
 /// variables to report are what Tern's daemon would pass: here two of them,
 /// of which `.bashrc` may set `NPP_SET` and leaves `NPP_UNSET` alone.
 fn start(bash: &Path, home: &Home, cwd: &Path, style: PromptStyle) -> Terminal {
-	let mut env = home.env();
+	start_with(bash, home, cwd, style, &[])
+}
+
+/// [`start`] with more of the environment the daemon passes. The
+/// terminal drops the prompt's variables from a base environment (they
+/// belong to the spawn, not to whatever Tern was started with), so they go
+/// in as the spawn's own.
+fn start_with(
+	bash: &Path,
+	home: &Home,
+	cwd: &Path,
+	style: PromptStyle,
+	extra: &[(String, String)],
+) -> Terminal {
+	let mut base = home.env();
 	// macOS's /bin/bash would say that zsh is the default shell now.
-	env.push(("BASH_SILENCE_DEPRECATION_WARNING".to_owned(), "1".to_owned()));
-	env.push(("TERN_PROMPT_ENV".to_owned(), "NPP_SET:NPP_UNSET:PATH".to_owned()));
-	spawn(bash, &[], cwd, &env, style)
+	base.push(("BASH_SILENCE_DEPRECATION_WARNING".to_owned(), "1".to_owned()));
+	let mut env = vec![("TERN_PROMPT_ENV".to_owned(), "NPP_SET:NPP_UNSET:PATH".to_owned())];
+	env.extend_from_slice(extra);
+	let program = bash.to_string_lossy();
+	Terminal::spawn_with(
+		SpawnOptions {
+			program: &program,
+			args: &[],
+			cwd,
+			cols: 100,
+			rows: 24,
+			config: Config::default(),
+			shell_integration: ShellIntegration::NativePrompt(style),
+			base_env: Some(&base),
+			env: &env,
+		},
+		|| {},
+	)
+	.expect("spawn bash")
+}
+
+/// Writes the pane's control file as the daemon does: the style and the
+/// columns its prompt takes, replaced in one rename.
+fn set_control(path: &Path, style: PromptStyle) {
+	let columns = columns(style).unwrap_or(0);
+	let temp = path.with_extension("tmp");
+	std::fs::write(&temp, format!("{}\t{columns}\n", style.name())).expect("write control file");
+	std::fs::rename(&temp, path).expect("replace control file");
+}
+
+/// The row and text of the prompt the cursor waits on, when it starts below
+/// row `after` (anywhere when `None`).
+fn prompt_after(term: &Terminal, after: Option<u16>) -> Option<(u16, String)> {
+	let (row, _) = term.screen().cursor_cell()?;
+	(term.screen().prompt_mark(row) == Prompt::Start && after.is_none_or(|after| row > after))
+		.then(|| (row, row_text(term, row)))
 }
 
 /// The shell state the live bar was drawn from.
@@ -134,7 +181,7 @@ fn bash_draws_a_live_bar_from_the_first_prompt_whatever_the_bashrc_sets() {
 fn bash_prints_as_many_blank_columns_as_every_preset_draws_over() {
 	for bash in bashes() {
 		for style in PromptStyle::ALL {
-			let Some(columns) = style.prompt_columns() else {
+			let Some(columns) = columns(style) else {
 				continue;
 			};
 			let home = home_for(&format!("preset-{}", style.name()), &bash);
@@ -349,6 +396,78 @@ fn bash_keeps_the_bar_current_while_its_command_runs_and_sends_one_per_prompt() 
 		let mut expected = vec![false; lines.len()];
 		expected.push(true);
 		assert_eq!(live, expected, "{}: {}", bash.display(), dump(&term));
+	}
+}
+
+#[test]
+fn bash_follows_the_control_file_from_prompt_to_prompt() {
+	for bash in bashes() {
+		let home = home_for("control", &bash);
+		home.write(".bashrc", "PS1='PLAIN> '\n");
+		let control = home.dir.join("prompt-control");
+		set_control(&control, PromptStyle::Lean);
+		let extra = [("TERN_PROMPT_FILE".to_owned(), control.to_string_lossy().into_owned())];
+		// Started as `imported`, the file says lean: the first prompt is
+		// already native, two blank columns.
+		let mut term = start_with(&bash, &home, &home.dir, PromptStyle::Imported, &extra);
+		let native = |term: &Terminal, after: Option<u16>, columns: u16| {
+			prompt_after(term, after).is_some_and(|(row, text)| {
+				text.trim().is_empty() && term.screen().cursor_cell() == Some((row, columns))
+			})
+		};
+		let first = wait_until(&mut term, PATIENCE, |term| native(term, None, 2));
+		assert!(first, "{}: {}", bash.display(), dump(&term));
+		let (row, _) = prompt_after(&term, None).unwrap();
+		// `imported`: the user's own prompt, marked.
+		set_control(&control, PromptStyle::Imported);
+		run(&mut term, "true");
+		let own = wait_until(&mut term, PATIENCE, |term| {
+			prompt_after(term, Some(row)).is_some_and(|(_, text)| text.starts_with("PLAIN> "))
+		});
+		assert!(own, "{}: {}", bash.display(), dump(&term));
+		let (row, _) = prompt_after(&term, None).unwrap();
+		// Another preset, with its own width.
+		set_control(&control, PromptStyle::Classic);
+		let columns = columns(PromptStyle::Classic).unwrap();
+		run(&mut term, "true");
+		let classic = wait_until(&mut term, PATIENCE, |term| native(term, Some(row), columns));
+		assert!(classic, "{}: {}", bash.display(), dump(&term));
+		let (row, _) = prompt_after(&term, None).unwrap();
+		// Without the file the spawn's style applies again.
+		std::fs::remove_file(&control).expect("remove control file");
+		run(&mut term, "true");
+		let spawned = wait_until(&mut term, PATIENCE, |term| {
+			prompt_after(term, Some(row)).is_some_and(|(_, text)| text.starts_with("PLAIN> "))
+		});
+		assert!(spawned, "{}: {}", bash.display(), dump(&term));
+	}
+}
+
+#[test]
+fn bash_reports_its_state_with_its_own_prompt_too() {
+	// So that Tern can show any preset over it (a preview while the user
+	// hovers a style in Settings).
+	for bash in bashes() {
+		let home = home_for("imported-state", &bash);
+		home.write(".bashrc", "PS1='PLAIN> '\n");
+		let mut term = start(&bash, &home, &home.dir, PromptStyle::Imported);
+		let up = wait_until(&mut term, PATIENCE, |term| {
+			prompt_after(term, None).is_some_and(|(_, text)| text.starts_with("PLAIN> "))
+		});
+		assert!(up, "{}: {}", bash.display(), dump(&term));
+		run(&mut term, "false");
+		let (row, _) = prompt_after(&term, None).unwrap();
+		let again = wait_until(&mut term, PATIENCE, |term| {
+			prompt_after(term, Some(row)).is_some_and(|(_, text)| text.starts_with("PLAIN> "))
+		});
+		assert!(again, "{}: {}", bash.display(), dump(&term));
+		term
+			.screen_mut()
+			.set_prompt_config(PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() });
+		let drawn = wait_until(&mut term, PATIENCE, |term| {
+			live_state(term).is_some_and(|(_, state)| state.status == 1)
+		});
+		assert!(drawn, "{}: {:?} {}", bash.display(), live_state(&term), dump(&term));
 	}
 }
 

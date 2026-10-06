@@ -439,12 +439,20 @@ message Request {
     string request = 2;
   }
   // How every pane's Tern-rendered prompt looks from now on (level 20):
-  // `json` is a `stencil_term::PromptConfig` (style and layout). Panes
-  // started with a native prompt style take it (keeping their own style
-  // when the new one's prompt takes other columns), and so do panes
-  // started later; windows send it on attach and when settings change.
+  // `json` is a `stencil_term::PromptConfig` (the preset style and the
+  // parts picked over it; a style, part value or field a build does not
+  // know reads as the preset's). Every native prompt takes it at once
+  // (its shell's width at its next prompt, through its control file), and
+  // so do panes started later; windows send it on attach and when settings
+  // change.
   message PromptConfig {
     string json = 1;
+  }
+  // Show every native prompt as `json` (a `stencil_term::PromptConfig`)
+  // says without it being the config — the user hovers a choice — or, unset,
+  // as the config again (level 20). A `PromptConfig` ends it too.
+  message PromptPreview {
+    optional string json = 1;
   }
 
   oneof kind {
@@ -497,6 +505,7 @@ message Request {
     Git git = 41;
     // Level 20.
     PromptConfig prompt_config = 42;
+    PromptPreview prompt_preview = 43;
   }
   reserved 23, 29;
 }

@@ -1,454 +1,478 @@
-//! Parity with zsh: every fixture under `tests/fixtures/prompt-looks/<style>/`
-//! holds a bar's facts, the payload zsh's native prompt sent for them before
-//! the presets were drawn in Rust (`bar`) and the input line it printed
-//! (`input`). The facts, split into the shell's state and the values Tern
-//! computes, must draw the same: styled entries as runs of text and pen,
-//! shaped blocks as zsh's segments without their separator glyphs (their
-//! background and their text's runs), native segments as data, the prefix
-//! as the frame's start zsh's bar carried followed by the runs of zsh's
-//! input line.
+//! The parts of a design, each changing its own aspect of the bar, and the
+//! presets as bundles of them.
 
-use std::path::PathBuf;
-
-use serde::Deserialize;
-use serde_json::{Value, json};
-
-use super::prompt;
 use crate::{
-	Screen,
 	cell::Color,
 	prompt_bar::{
-		BarLook, BarState, Block, PromptBar, PromptStyle, ShapedBar, StyledBar, StyledRun,
-		StyledText,
-		model::{Core, Generic, Layout, PromptConfig, ShellState, Values},
+		BarLook, PromptBar, PromptShape, PromptStyle, StyledText,
+		design::{
+			Clock, DirFormat, Fill, Frame, Gap, GitFormat, Palette, Parts, PromptChar, Role,
+			Separator, TermColors, colors, tern_tinted,
+		},
+		model::{Layout, PromptConfig, ShellState, Values, sample},
 	},
 };
 
-/// Every fixture: (style, case, contents).
-fn fixtures() -> Vec<(PromptStyle, String, Value)> {
-	let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/prompt-looks");
-	let mut out = Vec::new();
+/// `parts` over `style`.
+fn config(style: PromptStyle, parts: Parts) -> PromptConfig {
+	PromptConfig { style, parts }
+}
+
+/// What `config` draws for `state` and `values` on a dark background.
+fn draw(config: &PromptConfig, state: &ShellState, values: &Values) -> PromptBar {
+	config.render(state, values, &values.cwd)
+}
+
+/// What `config` draws for the sample prompt.
+fn sample_bar(config: &PromptConfig) -> PromptBar {
+	let (state, values) = sample();
+	draw(config, &state, &values)
+}
+
+/// Parts showing only `elements`, as plain text without icons, so each
+/// segment reads as its format makes it.
+fn only(elements: &[&str]) -> Parts {
+	Parts {
+		fill: Some(Fill::Text),
+		icons: Some(false),
+		separator: Some(Separator::Space),
+		layout: Some(Layout {
+			left:  elements.iter().map(|&e| e.to_owned()).collect(),
+			right: Vec::new(),
+		}),
+		..Parts::default()
+	}
+}
+
+/// The segments' texts of a bar, left then right: a styled bar's without
+/// their separators' leading space, a shaped bar's without their padding.
+fn texts(bar: &PromptBar) -> Vec<String> {
+	match &bar.look {
+		BarLook::Styled(b) => b
+			.left
+			.iter()
+			.chain(&b.right)
+			.map(|t| t.plain().trim_start().to_owned())
+			.collect(),
+		BarLook::Shaped(b) => b
+			.left
+			.iter()
+			.chain(&b.right)
+			.map(|b| b.text.plain().trim().to_owned())
+			.collect(),
+		BarLook::Native { .. } => panic!("Tern draws no native bars"),
+	}
+}
+
+/// The one segment `element` reads as in the sample, with `parts` over
+/// [`only`].
+fn reads(element: &str, parts: impl FnOnce(Parts) -> Parts) -> String {
+	let bar = sample_bar(&config(PromptStyle::Lean, parts(only(&[element]))));
+	texts(&bar).join(" ")
+}
+
+/// The columns `text` takes.
+fn width(text: &str) -> usize {
+	text
+		.chars()
+		.map(|c| usize::from(crate::width::char_width(c)))
+		.sum()
+}
+
+/// Whether `text` has a nerd-font glyph (the private use area).
+fn has_glyph(text: &str) -> bool {
+	text
+		.chars()
+		.any(|c| ('\u{e000}'..='\u{f8ff}').contains(&c) || c >= '\u{f0000}')
+}
+
+#[test]
+fn presets_resolve_to_their_bundles_and_picks_override_them() {
+	let tern = PromptStyle::Tern.parts();
+	assert_eq!(
+		(tern.fill, tern.shape, tern.palette, tern.frame, tern.char.clone()),
+		(Fill::Blocks, PromptShape::Chips, Palette::Tern, Frame::None, PromptChar::Chevron)
+	);
+	assert_eq!(
+		(tern.git, tern.dir, tern.icons, tern.spaced),
+		(GitFormat::Counts, DirFormat::Short, true, false)
+	);
+	let classic = PromptStyle::Classic.parts();
+	assert_eq!((classic.frame, classic.line_end, classic.gap), (Frame::Rounded, true, Gap::Line));
+	let lean = PromptStyle::Lean.parts();
+	assert_eq!((lean.fill, lean.palette, lean.dir), (Fill::Text, Palette::Lean, DirFormat::Full));
+	assert_eq!(PromptStyle::Tokyonight.parts().shape, PromptShape::Fade);
+	assert_eq!(PromptStyle::Robbyrussell.parts().git, GitFormat::Robby);
+	for style in PromptStyle::ALL {
+		let parts = style.parts();
+		assert_ne!(parts.shape, PromptShape::Auto, "{style:?}");
+		assert_eq!(parts.layout, style.default_layout());
+		// Nothing picked: the preset as it comes.
+		assert_eq!(config(style, Parts::default()).resolve(), parts, "{style:?}");
+	}
+	// A pick replaces the preset's choice of that part alone.
+	let picked = config(PromptStyle::Classic, Parts {
+		palette: Some(Palette::Nord),
+		shape: PromptShape::Slanted,
+		..Parts::default()
+	})
+	.resolve();
+	assert_eq!((picked.palette, picked.shape), (Palette::Nord, PromptShape::Slanted));
+	assert_eq!(picked.frame, Frame::Rounded);
+	assert_eq!(PromptStyle::Imported.default_layout(), Layout::default());
+	assert!(
+		config(PromptStyle::Imported, Parts::default())
+			.elements()
+			.is_empty()
+	);
+}
+
+#[test]
+fn the_prompt_columns_are_the_frames_start_the_character_and_a_space() {
+	let columns = |style, parts| config(style, parts).prompt_columns();
+	assert_eq!(columns(PromptStyle::Tern, Parts::default()), 2);
+	assert_eq!(columns(PromptStyle::Classic, Parts::default()), 4);
+	assert_eq!(columns(PromptStyle::Imported, Parts::default()), 0);
+	let custom = PromptChar::custom("λ>").expect("two columns");
+	assert_eq!(columns(PromptStyle::Lean, Parts { char: Some(custom), ..Parts::default() }), 3);
+	let square =
+		Parts { frame: Some(Frame::Square), char: Some(PromptChar::Arrow), ..Parts::default() };
+	assert_eq!(columns(PromptStyle::Lean, square), 4);
+	assert_eq!(PromptChar::custom("界"), Some(PromptChar::Custom("界".into())));
+	assert_eq!(PromptChar::custom("abc"), None, "three columns");
+	assert_eq!(PromptChar::custom(""), None);
+	assert_eq!(PromptChar::custom("\t"), None);
+	// What the shell prints is what the prompt drawn over it takes.
 	for style in PromptStyle::ALL
 		.into_iter()
 		.filter(|&s| s != PromptStyle::Imported)
 	{
-		let dir = root.join(style.name());
-		let mut cases: Vec<_> = std::fs::read_dir(&dir)
-			.unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-			.map(|entry| entry.expect("a fixture").path())
-			.collect();
-		cases.sort();
-		for path in cases {
-			let text = std::fs::read_to_string(&path).expect("a readable fixture");
-			let case = path
-				.file_stem()
-				.expect("a name")
-				.to_string_lossy()
-				.into_owned();
-			out.push((style, case, serde_json::from_str(&text).expect("valid JSON")));
-		}
-	}
-	out
-}
-
-/// The directory the fixtures' values were computed for.
-const CWD: &str = "/fixture";
-
-/// A fixture's facts as the shell's state and the values Tern computes.
-fn inputs(facts: &Value) -> (ShellState, Values) {
-	let int = |key: &str| {
-		facts[key]
-			.as_i64()
-			.map_or(0, |n| i32::try_from(n).expect("a status"))
-	};
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "test seconds")]
-	let state = ShellState {
-		status: int("status"),
-		pipestatus: facts["pipestatus"]
-			.as_array()
-			.map(|codes| {
-				codes
-					.iter()
-					.filter_map(Value::as_i64)
-					.map(|n| n as i32)
-					.collect()
-			})
-			.unwrap_or_default(),
-		duration_ms: facts["duration"]
-			.as_f64()
-			.map(|s| (s * 1000.0).round() as u64),
-		jobs: facts["jobs"].as_u64().map_or(0, |n| n as u32),
-		vi: facts["vi"].as_str().unwrap_or_default().to_owned(),
-		..ShellState::default()
-	};
-	let core = Core::deserialize(facts).expect("core facts");
-	(state, Values { cwd: CWD.to_owned(), core, ..Values::default() })
-}
-
-/// The bar Tern draws for a fixture's facts in `style`.
-fn drawn(style: PromptStyle, facts: &Value) -> PromptBar {
-	let (state, values) = inputs(facts);
-	PromptConfig { style, ..PromptConfig::default() }.render(&state, &values, CWD)
-}
-
-/// zsh's styled bar as shaped blocks: each segment's background and its
-/// text without separator glyphs (U+E0B0–E0B3) or backgrounds.
-fn zsh_shaped(bar: &StyledBar) -> ShapedBar {
-	let blocks = |entries: &[StyledText]| -> Vec<Block> {
-		entries
-			.iter()
-			.filter_map(|entry| {
-				let runs: Vec<StyledRun> = entry
-					.0
-					.iter()
-					.map(|run| StyledRun {
-						text: run
-							.text
-							.chars()
-							.filter(|c| !('\u{e0b0}'..='\u{e0b3}').contains(c))
-							.collect(),
-						..run.clone()
-					})
-					.filter(|run| !run.text.is_empty())
-					.collect();
-				let bg = runs.first()?.bg;
-				let mut text = StyledText::default();
-				prompt::append(
-					&mut text,
-					StyledText(
-						runs
-							.into_iter()
-							.map(|run| StyledRun { bg: Color::Default, ..run })
-							.collect(),
-					),
-				);
-				Some(Block { bg, text, joined: false })
-			})
-			.collect()
-	};
-	ShapedBar {
-		prefix: bar.prefix.clone(),
-		suffix: bar.suffix.clone(),
-		gap:    bar.gap.clone(),
-		left:   blocks(&bar.left),
-		right:  blocks(&bar.right),
-		indent: bar.indent,
-		end:    bar.end.clone(),
-	}
-}
-
-/// What zsh's bar must look like in Tern: its own look, or as blocks for a
-/// shaped preset.
-fn zsh_look(fixture: &Value) -> BarLook {
-	let zsh = PromptBar::from_json(&fixture["bar"].to_string()).expect("zsh's bar parses");
-	match zsh.look {
-		BarLook::Styled(styled) if matches!(fixture["style"].as_str(), Some("shaped")) => {
-			BarLook::Shaped(zsh_shaped(&styled))
-		},
-		look => look,
-	}
-}
-
-/// The prefix zsh drew: its bar's frame start (`styled.start`, drawn by the
-/// terminal over the columns the input line skipped with a cursor move),
-/// then the input line it printed, as runs.
-fn zsh_prefix(fixture: &Value) -> StyledText {
-	let start = fixture["bar"]["styled"]["start"]
-		.as_str()
-		.unwrap_or_default();
-	let mut input = fixture["input"].as_str().expect("an input line").to_owned();
-	// The cursor move over the frame's start (`ESC [ n C`).
-	if let Some(rest) = input.strip_prefix("\x1b[")
-		&& let Some(at) = rest.find('C')
-		&& rest[..at].bytes().all(|b| b.is_ascii_digit())
-	{
-		input = rest[at + 1..].to_owned();
-	}
-	let mut prefix = StyledText::parse(start);
-	prompt::append(&mut prefix, StyledText::parse(&input));
-	prefix
-}
-
-#[test]
-fn every_preset_draws_its_fixtures_as_zsh_did() {
-	let fixtures = fixtures();
-	assert!(fixtures.len() >= 9 * 10, "the fixtures are missing");
-	let mut failures = Vec::new();
-	for (style, case, fixture) in &fixtures {
-		let ours = drawn(*style, &fixture["facts"]);
-		let mut fixture = fixture.clone();
-		if matches!(style, PromptStyle::Classic | PromptStyle::Rainbow | PromptStyle::Agnoster) {
-			fixture["style"] = json!("shaped");
-		}
-		let zsh = zsh_look(&fixture);
-		assert!(ours.ephemeral, "{style:?}/{case}: collapsing is the default");
-		if ours.look != zsh {
-			failures.push(format!("{style:?}/{case}: bar\n  ours: {:?}\n  zsh:  {zsh:?}", ours.look));
-		}
-		let theirs = zsh_prefix(&fixture);
-		if ours.prefix != theirs {
-			failures.push(format!(
-				"{style:?}/{case}: prefix\n  ours: {:?}\n  zsh:  {:?}",
-				ours.prefix.0, theirs.0
-			));
-		}
-		// The shell's blank columns fit the prefix, whatever the status and vi
-		// mode.
-		let columns = style.prompt_columns().expect("a preset");
-		assert_eq!(
-			prompt::text_width(&ours.prefix.plain()),
-			usize::from(columns),
-			"{style:?}/{case}: prefix width"
-		);
-	}
-	assert!(
-		failures.is_empty(),
-		"{} of {} differ:\n{}",
-		failures.len(),
-		fixtures.len(),
-		failures.join("\n")
-	);
-}
-
-#[test]
-fn the_prompt_columns_and_spacing_follow_the_style() {
-	assert_eq!(PromptStyle::Imported.prompt_columns(), None);
-	// `❯ `, `╰─ ` (classic's frame corner), agnoster's arrow and a space.
-	assert_eq!(PromptStyle::Lean.prompt_columns(), Some(2));
-	assert_eq!(PromptStyle::Classic.prompt_columns(), Some(3));
-	assert_eq!(PromptStyle::Agnoster.prompt_columns(), Some(2));
-	// lean starts each prompt with an empty line, robbyrussell and tern don't.
-	let spaced = |style: PromptStyle| drawn(style, &json!({})).spaced;
-	assert!(spaced(PromptStyle::Lean));
-	assert!(!spaced(PromptStyle::Robbyrussell));
-	assert!(!spaced(PromptStyle::Tern));
-}
-
-#[test]
-fn the_sample_is_the_fixtures_sample_case() {
-	let (state, values) = crate::prompt_bar::model::sample();
-	for (style, case, fixture) in fixtures() {
-		if case != "sample" {
-			continue;
-		}
-		let ours =
-			PromptConfig { style, ..PromptConfig::default() }.render(&state, &values, &values.cwd);
-		assert_eq!(ours.look, drawn(style, &fixture["facts"]).look, "{style:?}");
+		let c = config(style, Parts::default());
+		let prefix = sample_bar(&c).prefix.plain();
+		assert_eq!(width(&prefix), usize::from(c.prompt_columns()), "{style:?}");
 	}
 }
 
 #[test]
-fn the_styles_compute_their_elements_and_a_layout_replaces_the_bars() {
-	let lean = PromptStyle::Lean.elements();
-	for element in ["os_icon", "dir", "vcs", "kubecontext", "aws", "time", "prompt_char"] {
-		assert!(lean.contains(&element), "{element}");
-	}
-	assert!(PromptStyle::Imported.elements().is_empty());
-	let layout = PromptStyle::Lean.default_layout();
-	assert_eq!(layout.left, ["os_icon", "dir", "vcs"]);
-	assert!(!layout.right.contains(&String::from("prompt_char")));
-	// A layout's elements are computed; the bar shows them in its order.
-	let config = PromptConfig {
-		style: PromptStyle::Lean,
-		layout: Some(Layout { left: vec!["time".into(), "dir".into()], right: vec![] }),
-		..PromptConfig::default()
-	};
-	assert_eq!(config.elements(), ["time", "dir"]);
-	let (state, values) = crate::prompt_bar::model::sample();
-	let BarLook::Styled(bar) = config.render(&state, &values, &values.cwd).look else {
-		panic!("lean is styled")
-	};
-	let left: Vec<String> = bar.left.iter().map(StyledText::plain).collect();
-	assert_eq!(left.len(), 2, "{left:?}");
-	assert!(left[0].contains("10:42:31") && left[1].contains("termview"), "{left:?}");
-	assert!(bar.right.is_empty());
-}
-
-#[test]
-fn generic_segments_draw_in_each_looks_way() {
-	let (state, mut values) = crate::prompt_bar::model::sample();
-	values.extra.insert("kubecontext".into(), vec![Generic {
-		state:   "default".into(),
-		bg:      "magenta".into(),
-		fg:      "white".into(),
-		icon:    "KUBERNETES_ICON".into(),
-		content: "prod/web".into(),
-		tone:    "warning".into(),
-	}]);
-	// lean: the wizard's color for the state, p10k's icon before the text.
-	let lean = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
-	let BarLook::Styled(bar) = lean.render(&state, &values, &values.cwd).look else {
-		panic!("lean is styled")
-	};
-	let kube = bar
-		.right
-		.iter()
-		.find(|entry| entry.plain().contains("prod/web"))
-		.expect("the segment");
-	let icon = crate::prompt_bar::icon_glyph("KUBERNETES_ICON").expect("an icon");
-	assert!(kube.plain().contains(&format!("{icon} prod/web")), "{:?}", kube.plain());
-	assert!(
-		kube
-			.0
-			.iter()
-			.any(|run| run.text.contains("prod") && run.fg == Color::Indexed(134))
-	);
-	// tern: a chip of the element's kind and tone.
-	let tern = PromptConfig { style: PromptStyle::Tern, ..PromptConfig::default() };
-	let BarLook::Native { right, .. } = tern.render(&state, &values, &values.cwd).look else {
-		panic!("tern is native")
-	};
-	let chip = right
-		.iter()
-		.find(|s| s.kind == "kubecontext")
-		.expect("the chip");
-	assert_eq!(chip.tone, Some(crate::prompt_bar::Tone::Warning));
-	assert_eq!(chip.spans[0].text, "prod/web");
-	// classic: a block on the segment's background, no separator glyphs.
-	let classic = PromptConfig { style: PromptStyle::Classic, ..PromptConfig::default() };
-	let BarLook::Shaped(bar) = classic.render(&state, &values, &values.cwd).look else {
-		panic!("classic is shaped")
-	};
-	let kube = bar
-		.right
-		.iter()
-		.find(|block| block.text.plain().contains("prod/web"))
-		.expect("the block");
-	assert_eq!(kube.bg, Color::Indexed(238));
-	let all: String = bar
-		.left
-		.iter()
-		.chain(&bar.right)
-		.map(|b| b.text.plain())
-		.collect();
-	assert!(!all.contains(|c| ('\u{e0b0}'..='\u{e0b3}').contains(&c)), "{all:?}");
-}
-
-#[test]
-fn values_for_another_directory_draw_only_what_holds_there() {
-	let (mut state, mut values) = crate::prompt_bar::model::sample();
-	state.env.insert("HOME".into(), "/Users/can".into());
-	values
-		.extra
-		.insert("package".into(), vec![Generic { content: "app@1.0".into(), ..Generic::default() }]);
-	values
-		.extra
-		.insert("aws".into(), vec![Generic { content: "prod-acct".into(), ..Generic::default() }]);
-	values.cwd_dependent.insert("package".into());
-	let config = PromptConfig {
-		style: PromptStyle::Lean,
-		layout: Some(Layout {
-			left:  vec!["dir".into(), "vcs".into(), "package".into()],
-			right: vec!["aws".into(), "node_version".into()],
-		}),
-		..PromptConfig::default()
-	};
-	let text = |bar: PromptBar| -> String {
-		let BarLook::Styled(bar) = bar.look else {
-			panic!("lean is styled")
+fn the_palette_colors_every_role_in_its_light_or_dark_variant() {
+	let (state, values) = sample();
+	let blocks = |palette, dark| {
+		let c = config(PromptStyle::Classic, Parts { palette: Some(palette), ..Parts::default() });
+		let BarLook::Shaped(bar) = c.render_on(&state, &values, &values.cwd, dark, None).look else {
+			panic!("blocks")
 		};
+		bar.left.iter().map(|b| b.bg).collect::<Vec<_>>()
+	};
+	// Classic's left: the system, the directory, git (dirty).
+	let roles = [Role::Os, Role::Dir, Role::VcsDirty];
+	for palette in [Palette::Classic, Palette::Nord, Palette::Catppuccin] {
+		for dark in [true, false] {
+			let want: Vec<Color> = roles
+				.iter()
+				.map(|&r| colors(palette, r, dark).block)
+				.collect();
+			assert_eq!(blocks(palette, dark), want, "{palette:?} dark {dark}");
+		}
+	}
+	assert_ne!(blocks(Palette::Classic, true), blocks(Palette::Nord, true));
+	assert_ne!(blocks(Palette::Catppuccin, true), blocks(Palette::Catppuccin, false));
+	// Text takes the role's text color.
+	let c = config(PromptStyle::Lean, only(&["dir"]));
+	let BarLook::Styled(bar) = sample_bar(&c).look else {
+		panic!("text")
+	};
+	assert_eq!(bar.left[0].0[0].fg, colors(Palette::Lean, Role::Dir, true).text);
+	// The tern palette tints its blocks from the terminal's colors.
+	let term = TermColors { fg: [220; 3], bg: [20; 3], ..TermColors::default() };
+	let c = config(PromptStyle::Tern, Parts::default());
+	let BarLook::Shaped(bar) = c
+		.render_on(&state, &values, &values.cwd, true, Some(term))
+		.look
+	else {
+		panic!("blocks")
+	};
+	assert_eq!(bar.left[0].bg, tern_tinted(Role::Dir, &term).block);
+}
+
+#[test]
+fn the_fill_makes_blocks_in_the_shape_or_colored_text() {
+	let blocks = sample_bar(&config(PromptStyle::Lean, Parts {
+		fill: Some(Fill::Blocks),
+		shape: PromptShape::Pill,
+		..Parts::default()
+	}));
+	let BarLook::Shaped(bar) = &blocks.look else {
+		panic!("blocks")
+	};
+	assert_eq!(bar.shape, Some(PromptShape::Pill));
+	assert!(
 		bar.left
 			.iter()
-			.chain(&bar.right)
-			.map(StyledText::plain)
-			.collect()
-	};
-	let fresh = text(config.render(&state, &values, &values.cwd));
-	for part in ["termview", "main", "app@1.0", "prod-acct", "22.11.0"] {
-		assert!(fresh.contains(part), "{part} in {fresh:?}");
-	}
-	// After `cd /tmp/x`, before the values follow: the directory from the
-	// screen's, nothing that depends on it, the rest as it was.
-	let stale = text(config.render(&state, &values, "/tmp/x"));
-	assert!(stale.contains("/tmp/x"), "{stale:?}");
-	for part in ["termview", "main", "app@1.0", "22.11.0"] {
-		assert!(!stale.contains(part), "{part} in {stale:?}");
-	}
-	assert!(stale.contains("prod-acct"), "{stale:?}");
-	// Under HOME, the directory is drawn from `~`.
-	assert!(text(config.render(&state, &values, "/Users/can/src")).contains("~/src"));
-}
-
-#[test]
-fn explicit_payloads_still_parse_and_the_facts_form_is_gone() {
-	let bar = |json: &str| PromptBar::from_json(json).expect("a bar");
-	let shaped = bar(
-		r#"{"v":1,"shaped":{"prefix":"╭─","left":[{"bg":"236","text":"\u001b[44;31m ~ ","joined":false},{"bg":"fuchsia","text":"x","joined":true}],"right":[],"indent":1,"input":"❯ "}}"#,
+			.all(|b| b.text.0.iter().all(|r| r.bg == Color::Default))
 	);
-	let BarLook::Shaped(look) = &shaped.look else {
-		panic!("shaped")
-	};
-	assert_eq!(look.left[0].bg, Color::Indexed(236));
-	assert_eq!(look.left[1].bg, Color::Indexed(13));
-	assert!(look.left[1].joined);
-	assert_eq!(look.left[0].text.0[0].bg, Color::Default, "a block's text has no background");
-	assert_eq!(look.left[0].text.0[0].fg, Color::Indexed(1));
-	assert_eq!(shaped.prefix.plain(), "❯ ");
-	assert_eq!(shaped.shell_state(), None);
-	// A facts payload draws nothing Tern would: it is a native bar without
-	// segments.
-	let facts = bar(r#"{"v":1,"style":"lean","facts":{"dir":{"root":"~","parts":["x"]}}}"#);
-	assert_eq!(facts.look, BarLook::Native { left: vec![], right: vec![] });
+	// Every preset's blocks carry its shape.
+	for style in PromptStyle::ALL {
+		if let BarLook::Shaped(bar) = sample_bar(&config(style, Parts::default())).look {
+			assert_eq!(bar.shape, Some(style.parts().shape), "{style:?}");
+		}
+	}
+	let text = sample_bar(&config(PromptStyle::Classic, Parts {
+		fill: Some(Fill::Text),
+		..Parts::default()
+	}));
+	assert!(matches!(text.look, BarLook::Styled(_)));
+	assert_eq!(texts(&blocks), texts(&text), "the same segments either way");
 }
 
 #[test]
-fn a_shell_state_fed_to_a_screen_draws_the_styles_bar_above_the_prompt() {
-	let mut s = Screen::new(80, 4);
-	s.set_prompt_config(PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() });
-	let state = r#"{"status":1,"env":{"HOME":"/home/u"}}"#;
-	s.feed(
-		format!(
-			"\x1b]7;file://h/home/u/src\x07\x1b_npp;s;{state}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07"
+fn the_frame_its_line_ends_and_the_gap_are_the_bars_ends_and_filler() {
+	let pieces = |parts: Parts| {
+		let bar = sample_bar(&config(PromptStyle::Classic, parts));
+		let BarLook::Shaped(b) = &bar.look else {
+			panic!("blocks")
+		};
+		(
+			b.prefix.plain(),
+			b.suffix.plain(),
+			b.end.plain(),
+			b.gap.as_ref().map(StyledText::plain),
+			bar.prefix.plain(),
+			bar.transient.as_ref().map(StyledText::plain),
 		)
-		.as_bytes(),
-	);
-	let bar_row = s.prompt_bar(0);
-	let row = bar_row.as_ref().expect("a bar above the prompt");
-	assert_eq!(row.state, BarState::Live);
-	let BarLook::Styled(styled) = &row.bar.look else {
-		panic!("lean is styled")
 	};
-	let left: String = styled.left.iter().map(StyledText::plain).collect();
-	assert!(left.contains("~/src"), "{left:?}");
-	assert_eq!(row.bar.prefix.plain(), "❯ ");
-	assert_eq!(row.bar.shell_state().map(|s| s.status), Some(1));
+	let some = |s: &str| Some(String::from(s));
+	assert_eq!(
+		pieces(Parts::default()),
+		("╭─".into(), "─╮".into(), "─╯".into(), some("─"), "╰─❯ ".into(), some("❯ "))
+	);
+	let open = pieces(Parts { line_end: Some(false), gap: Some(Gap::Dots), ..Parts::default() });
+	assert_eq!((open.1.as_str(), open.2.as_str(), open.3), ("", "", some("·")));
+	let square = pieces(Parts { frame: Some(Frame::Square), ..Parts::default() });
+	assert_eq!((square.0.as_str(), square.4.as_str()), ("┌─", "└─❯ "));
+	// No frame: no line ends either, whatever they say.
+	let none = pieces(Parts {
+		frame: Some(Frame::None),
+		line_end: Some(true),
+		gap: Some(Gap::None),
+		..Parts::default()
+	});
+	assert_eq!(none, (String::new(), String::new(), String::new(), None, "❯ ".into(), some("❯ ")));
+	// A text bar's frame leaves a column before its segments.
+	let bar = sample_bar(&config(PromptStyle::Classic, Parts {
+		fill: Some(Fill::Text),
+		..Parts::default()
+	}));
+	let BarLook::Styled(b) = &bar.look else {
+		panic!("text")
+	};
+	assert_eq!((b.prefix.plain().as_str(), b.suffix.plain().as_str()), ("╭─ ", " ─╮"));
+	// Spacing.
+	assert!(sample_bar(&config(PromptStyle::Classic, Parts::default())).spaced);
+	assert!(
+		!sample_bar(&config(PromptStyle::Classic, Parts { spaced: Some(false), ..Parts::default() }))
+			.spaced
+	);
 }
 
 #[test]
-fn a_collapsed_tern_bar_shows_the_styles_transient_prompt() {
-	let (mut state, values) = crate::prompt_bar::model::sample();
-	let transient = |style: PromptStyle, state: &ShellState| {
-		let bar =
-			PromptConfig { style, ..PromptConfig::default() }.render(state, &values, &values.cwd);
-		bar.transient.expect("a transient prompt")
-	};
-	// The frame's corner goes; the prompt character in the status's color
-	// stays, then the space.
-	assert_eq!(PromptStyle::Classic.prompt_columns(), Some(3));
-	let failed = transient(PromptStyle::Classic, &state);
-	assert_eq!(failed.plain(), "❯ ");
-	assert_eq!(failed.0[0].fg, Color::Indexed(196));
+fn the_prompt_character_follows_the_status_and_vi() {
+	let (mut state, values) = sample();
+	let c = config(PromptStyle::Lean, Parts::default());
+	let char = |state: &ShellState, c: &PromptConfig| draw(c, state, &values).prefix.0[0].clone();
+	// The sample failed.
+	let failed = char(&state, &c);
+	assert_eq!(
+		(failed.text.as_str(), failed.fg, failed.bold),
+		("❯", colors(Palette::Lean, Role::CharErr, true).text, true)
+	);
 	state.status = 0;
-	assert_eq!(transient(PromptStyle::Rainbow, &state).0[0].fg, Color::Indexed(76));
-	assert_eq!(transient(PromptStyle::Lean, &state).plain(), "❯ ");
-	assert_eq!(transient(PromptStyle::Agnoster, &state).plain(), "\u{e0b0} ");
-	let starship = transient(PromptStyle::Starship, &state);
-	assert_eq!((starship.plain().as_str(), starship.0[0].bold), ("❯ ", true));
-	assert_eq!(transient(PromptStyle::Robbyrussell, &state).plain(), "➜ ");
-	assert_eq!(transient(PromptStyle::Tern, &state).plain(), "❯ ");
-	// In vi command mode, the mode's character.
-	state.vi = "normal".into();
-	assert_eq!(transient(PromptStyle::Lean, &state).plain(), "❮ ");
-	// Every transient prompt fits the columns the shell leaves blank.
+	assert_eq!(char(&state, &c).fg, colors(Palette::Lean, Role::CharOk, true).text);
+	for (vi, glyph) in [("insert", "❯"), ("normal", "❮"), ("visual", "V"), ("overtype", "▶")] {
+		state.vi = vi.into();
+		assert_eq!(char(&state, &c).text, glyph, "{vi}");
+	}
+	state.vi.clear();
+	for (pick, glyph) in [
+		(PromptChar::Arrow, "➜"),
+		(PromptChar::Lambda, "λ"),
+		(PromptChar::Dollar, "$"),
+		(PromptChar::Custom("%".into()), "%"),
+	] {
+		let c = config(PromptStyle::Lean, Parts { char: Some(pick), ..Parts::default() });
+		assert_eq!(char(&state, &c).text, glyph);
+		assert_eq!(
+			draw(&c, &state, &values)
+				.transient
+				.expect("transient")
+				.plain(),
+			format!("{glyph} ")
+		);
+	}
+}
+
+#[test]
+fn separators_go_between_text_segments() {
+	let elements = ["dir", "vcs", "node_version", "command_execution_time", "time"];
+	let line = |separator| {
+		let parts = Parts { separator: Some(separator), ..only(&elements) };
+		let BarLook::Styled(bar) = sample_bar(&config(PromptStyle::Lean, parts)).look else {
+			panic!("text")
+		};
+		bar.left.iter().map(StyledText::plain).collect::<String>()
+	};
+	assert_eq!(
+		line(Separator::Words),
+		"~/work/stencil/crates/termview on main ⇡2 !2 ?1 via 22.11.0 took 2s at 10:42:31"
+	);
+	assert_eq!(
+		line(Separator::Space),
+		"~/work/stencil/crates/termview main ⇡2 !2 ?1 22.11.0 2s 10:42:31"
+	);
+	assert_eq!(
+		line(Separator::Dot),
+		"~/work/stencil/crates/termview · main ⇡2 !2 ?1 · 22.11.0 · 2s · 10:42:31"
+	);
+	assert_eq!(
+		line(Separator::Bar),
+		"~/work/stencil/crates/termview | main ⇡2 !2 ?1 | 22.11.0 | 2s | 10:42:31"
+	);
+}
+
+#[test]
+fn git_directory_and_clock_formats() {
+	let git = |format| reads("vcs", |p| Parts { git: Some(format), ..p });
+	assert_eq!(git(GitFormat::Counts), "main ⇡2 !2 ?1");
+	assert_eq!(git(GitFormat::Symbols), "main [!?⇡]");
+	assert_eq!(git(GitFormat::Compact), "main ✗");
+	assert_eq!(git(GitFormat::Branch), "main");
+	assert_eq!(git(GitFormat::Robby), "git:(main) ✗");
+	let dir = |format| reads("dir", |p| Parts { dir: Some(format), ..p });
+	assert_eq!(dir(DirFormat::Full), "~/work/stencil/crates/termview");
+	assert_eq!(dir(DirFormat::Repo), "stencil/crates/termview");
+	assert_eq!(dir(DirFormat::Short), "…/stencil/crates/termview");
+	assert_eq!(dir(DirFormat::Last), "termview");
+	let clock = |format| reads("time", |p| Parts { clock: Some(format), ..p });
+	assert_eq!(clock(Clock::H24), "10:42");
+	assert_eq!(clock(Clock::H24Seconds), "10:42:31");
+	assert_eq!(clock(Clock::H12), "10:42 AM");
+	// The directory's anchors stand out in their role.
+	let BarLook::Styled(bar) = sample_bar(&config(PromptStyle::Lean, only(&["dir"]))).look else {
+		panic!("text")
+	};
+	let anchors: Vec<&str> = bar.left[0]
+		.0
+		.iter()
+		.filter(|r| r.bold)
+		.map(|r| r.text.as_str())
+		.collect();
+	assert_eq!(anchors, ["stencil", "termview"]);
+	// A dirty repository, detached at a tag, behind and ahead, in a merge.
+	let (state, mut values) = sample();
+	let vcs = values.core.vcs.as_mut().expect("git");
+	vcs.branch.clear();
+	vcs.tag = "v1.2.0".into();
+	vcs.behind = 1;
+	vcs.stashes = 1;
+	vcs.conflicted = 1;
+	vcs.action = "merge".into();
+	let read = |format| {
+		let c = config(PromptStyle::Lean, Parts { git: Some(format), ..only(&["vcs"]) });
+		texts(&draw(&c, &state, &values)).join(" ")
+	};
+	assert_eq!(read(GitFormat::Counts), "v1.2.0 merge ⇣1 ⇡2 *1 ~1 !2 ?1");
+	assert_eq!(read(GitFormat::Symbols), "v1.2.0 (merge) [=$!?⇕]");
+	// An afternoon in 12 hours.
+	values.core.time = "15:05:09".into();
+	let c = config(PromptStyle::Lean, Parts { clock: Some(Clock::H12), ..only(&["time"]) });
+	assert_eq!(texts(&draw(&c, &state, &values)), ["3:05 PM"]);
+}
+
+#[test]
+fn icons_off_draws_no_glyphs() {
 	for style in PromptStyle::ALL
 		.into_iter()
 		.filter(|&s| s != PromptStyle::Imported)
 	{
-		let width = prompt::text_width(&transient(style, &state).plain());
-		assert!(width <= usize::from(style.prompt_columns().expect("a preset")), "{style:?}");
+		let on = sample_bar(&config(style, Parts { icons: Some(true), ..Parts::default() }));
+		assert!(texts(&on).iter().any(|t| has_glyph(t)), "{style:?} has icons");
+		let off = sample_bar(&config(style, Parts { icons: Some(false), ..Parts::default() }));
+		assert!(!texts(&off).iter().any(|t| has_glyph(t)), "{style:?}: {:?}", texts(&off));
 	}
-	// With past bars kept, nothing collapses.
-	let kept =
-		PromptConfig { style: PromptStyle::Classic, collapse: false, ..PromptConfig::default() };
-	assert!(!kept.render(&state, &values, &values.cwd).ephemeral);
+	// The system's logo is an icon alone: gone with them.
+	let c =
+		|icons| config(PromptStyle::Lean, Parts { icons: Some(icons), ..only(&["os_icon", "dir"]) });
+	assert_eq!(texts(&sample_bar(&c(true))).len(), 2);
+	assert_eq!(texts(&sample_bar(&c(false))).len(), 1);
+}
+
+#[test]
+fn catalog_segments_take_their_familys_role() {
+	let (state, mut values) = sample();
+	let generic = |content: &str| {
+		vec![crate::prompt_bar::model::Generic { content: content.into(), ..Default::default() }]
+	};
+	values.extra.insert("aws".into(), generic("prod"));
+	values.extra.insert("load".into(), generic("0.42"));
+	values.extra.insert("java_version".into(), generic("21"));
+	values.extra.insert("nix_shell".into(), generic("impure"));
+	let parts = Parts {
+		fill: Some(Fill::Blocks),
+		palette: Some(Palette::Rainbow),
+		..only(&["aws", "load", "java_version", "nix_shell", "unset_element"])
+	};
+	let BarLook::Shaped(bar) = draw(&config(PromptStyle::Lean, parts), &state, &values).look else {
+		panic!("blocks")
+	};
+	let want: Vec<Color> = [Role::Cloud, Role::System, Role::Lang, Role::Env]
+		.iter()
+		.map(|&r| colors(Palette::Rainbow, r, true).block)
+		.collect();
+	assert_eq!(bar.left.iter().map(|b| b.bg).collect::<Vec<_>>(), want);
+	assert_eq!(bar.left.iter().map(|b| b.text.plain()).collect::<Vec<_>>(), [
+		" prod ", " 0.42 ", " 21 ", " impure "
+	]);
+}
+
+#[test]
+fn parts_are_stored_by_name_and_unknown_ones_read_as_the_presets() {
+	let c = config(PromptStyle::Gruvbox, Parts {
+		palette: Some(Palette::TokyoNight),
+		fill: Some(Fill::Text),
+		shape: PromptShape::Fade,
+		char: PromptChar::custom("λ"),
+		git: Some(GitFormat::Robby),
+		icons: Some(false),
+		collapse: false,
+		layout: Some(Layout { left: vec!["dir".into()], right: vec![] }),
+		..Parts::default()
+	});
+	let json = serde_json::to_value(&c).expect("serializes");
+	assert_eq!(json["parts"]["palette"], "tokyonight");
+	assert_eq!(json["parts"]["char"], "custom:λ");
+	assert_eq!(json["style"], "gruvbox");
+	assert_eq!(serde_json::from_value::<PromptConfig>(json).expect("reads"), c);
+	// A newer peer's names and fields.
+	let newer = serde_json::json!({
+		"style": "gruvbox",
+		"parts": { "palette": "solarized", "fill": 3, "frame": "square", "char": "custom:toolong",
+			"git": null, "icons": "yes", "layout": 7, "flourish": true },
+		"extra": 1,
+	});
+	let read: PromptConfig = serde_json::from_value(newer).expect("reads");
+	assert_eq!(
+		read,
+		config(PromptStyle::Gruvbox, Parts { frame: Some(Frame::Square), ..Parts::default() })
+	);
+	assert_eq!(serde_json::from_str::<PromptConfig>("{}").expect("reads"), PromptConfig::default());
+	assert!(Parts::default().is_preset());
+	assert!(Parts { collapse: false, ..Parts::default() }.is_preset());
+	assert!(!Parts { icons: Some(true), ..Parts::default() }.is_preset());
+	// Every option's name reads back as it.
+	for &p in Palette::ALL {
+		assert_eq!(Palette::parse(p.name()), Some(p));
+	}
+	for p in PromptChar::ALL {
+		assert_eq!(PromptChar::parse(&p.name()), Some(p.clone()));
+	}
+	assert_eq!(Palette::TokyoNight.title(), "Tokyo Night");
 }

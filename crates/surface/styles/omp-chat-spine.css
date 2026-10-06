@@ -848,10 +848,48 @@
 }
 /* the composer's own bottom bar (omp.composer.bar): the same toolbar, in flow */
 .sf-chat-spine .sf-row[data-role='omp.composer.bar'] {
+	align-items: baseline;
 	height: 30px;
 	min-height: 30px;
 	margin: 0 -8px;
 	gap: 2px;
+}
+/* the chips' Geist labels and the mono numbers on one baseline: a chip's
+   label fills the chip's line, the numbers the bar's, the rest centers */
+.sf-chat-spine
+	.sf-row[data-role='omp.composer.bar']
+	> :not(
+		[data-role='omp.composer.model'],
+		[data-role='omp.composer.effort'],
+		[data-role='omp.composer.rate'],
+		[data-role='omp.composer.usage']
+	) {
+	align-self: center;
+}
+.sf-chat-spine
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort']) {
+	align-items: baseline;
+}
+.sf-chat-spine
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
+	> :not(.sf-text) {
+	align-self: center;
+}
+.sf-chat-spine
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
+	> .sf-text {
+	line-height: 26px;
+}
+.sf-chat-spine
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
+	line-height: 30px;
+}
+.sf-chat-spine [data-role='omp.composer.rate'] {
+	margin: 0 6px;
 }
 .sf-chat-spine .sf-row:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']) {
 	position: relative;
@@ -940,6 +978,11 @@
 .sf-chat-spine.sf-unfocused .sf-row[data-role='omp.composer.bar'] {
 	height: 26px;
 	min-height: 26px;
+}
+.sf-chat-spine.sf-unfocused
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
+	line-height: 26px;
 }
 /* context: the dock's top hairline fills with usage, from the pane's edge
    to just short of its right one, where the window's size reads */

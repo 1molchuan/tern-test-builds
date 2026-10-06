@@ -20,9 +20,9 @@
 # host (see ../../ssh/ssh.sh), unless the user's configuration defines one.
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
-# no-title, no-cursor and no-ssh. native-prompt=<style> (a preset, not
-# `imported`) with TERN_PROMPT_COLUMNS has the prompt drawn by the terminal,
-# which needs the prompt marks: see ../native-prompt.fish.
+# no-title, no-cursor and no-ssh. native-prompt=<style> has the prompt drawn
+# by the terminal in a preset style, which needs the prompt marks: see
+# ../native-prompt.fish.
 
 if set -q KITTY_FISH_XDG_DATA_DIR
 	set --local integration_dir "$KITTY_FISH_XDG_DATA_DIR"
@@ -42,11 +42,12 @@ if set -q KITTY_FISH_XDG_DATA_DIR
 	end
 end
 
-# The native prompt's width and the variables it reports: read here, and
-# kept from every program fish starts.
+# The native prompt's width, the variables it reports and the file that
+# says its style: read here, and kept from every program fish starts.
 set --local npp_columns "$TERN_PROMPT_COLUMNS"
 set --local npp_env "$TERN_PROMPT_ENV"
-set --erase TERN_PROMPT_COLUMNS TERN_PROMPT_ENV
+set --local npp_file "$TERN_PROMPT_FILE"
+set --erase TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE
 
 status is-interactive; or return 0
 test -n "$KITTY_SHELL_INTEGRATION"; or return 0
@@ -96,7 +97,7 @@ end
 # around the prompt.
 function __ksi_wrap_prompt --on-event fish_prompt --description "Wraps the prompt in the terminal's prompt marks"
 	# The native prompt is not wrapped: it places the marks itself.
-	set -q __npp_line; and return 0
+	set -q __npp_mark; and return 0
 	functions -q __ksi_original_prompt; and return 0
 	functions -q fish_prompt; or return 0
 	functions -c fish_prompt __ksi_original_prompt
@@ -243,13 +244,12 @@ function __ksi_setup --on-event fish_prompt --description "Turns the integration
 	end
 end
 
-# The native prompt, in a preset style: see ../native-prompt.fish.
+# The native prompt, in any style (it can change while fish runs): see
+# ../native-prompt.fish.
 set --local npp_flags (string split ' ' -- "$KITTY_SHELL_INTEGRATION")
 set --local npp_style (string replace -rf '^native-prompt=' '' -- $npp_flags)[1]
-if test -n "$npp_style" -a "$npp_style" != imported
-	and string match -qr '^[0-9]+$' -- "$npp_columns"
-	and not contains -- no-prompt-mark $npp_flags
-	source (status dirname)/../native-prompt.fish "$npp_columns" "$npp_env"
+if test -n "$npp_style"; and not contains -- no-prompt-mark $npp_flags
+	source (status dirname)/../native-prompt.fish "$npp_style" "$npp_columns" "$npp_env" "$npp_file"
 end
 
 # Tab opens Tern's native completion list: see ../tern-complete.fish.

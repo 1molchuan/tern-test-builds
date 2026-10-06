@@ -1,33 +1,47 @@
 //! The daemon's prompt engine ([`crate::session::prompt`]): it computes
-//! the bars of the panes whose shells started with a native prompt preset,
-//! next to their pseudoterminals (on a remote host, that host's files and
+//! the bars of the panes whose shells started with a native prompt, next to
+//! their pseudoterminals (on a remote host, that host's files and
 //! programs), and hands the values to each pane's authoritative screen and
 //! to every window's mirror of it ([`Reply::PromptValues`]) — never as
-//! bytes in the program's output.
+//! bytes in the program's output. It also keeps each such pane's control
+//! file, so its shell follows the config shown — a committed one or a
+//! window's preview ([`Request::PromptPreview`](super::Request)) — from its
+//! next prompt on.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use stencil_term::{PromptConfig, ShellState};
 
 use super::{Daemon, Note, Reply};
-use crate::session::prompt::{adopt, computed};
+
+/// The directory of the control files of the daemon on `socket`: beside
+/// the socket, in its private directory.
+pub(super) fn control_dir(socket: &std::path::Path) -> PathBuf {
+	let socket = std::path::absolute(socket).unwrap_or_else(|_| socket.to_path_buf());
+	socket.with_extension("prompt")
+}
 
 impl Daemon {
+	/// How native prompts look now: a window's preview while one is shown,
+	/// else the config.
+	pub(super) fn shown_prompt(&self) -> &PromptConfig {
+		self.preview.as_ref().unwrap_or(&self.prompt)
+	}
+
 	/// Starts computing pane `id`'s bar when its shell started with a
-	/// computed native prompt ([`computed`]): its screen takes the windows'
-	/// config as far as the shell allows ([`adopt`]), and the engine its
-	/// elements. A pane already tracked (a program restarted in place)
-	/// starts afresh.
+	/// native prompt: its screen and its control file take the config shown,
+	/// and the engine its elements. A pane already tracked (a program
+	/// restarted in place) starts afresh.
 	pub(super) fn prompt_open(&mut self, id: u64) {
-		let Some(pane) = self.panes.get_mut(&id).filter(|p| p.exited.is_none()) else {
+		let shown = self.shown_prompt().clone();
+		let Some(pane) = self
+			.panes
+			.get_mut(&id)
+			.filter(|p| p.exited.is_none() && p.prompt.is_some())
+		else {
 			return;
 		};
-		let Some(started) = pane.prompt.filter(|&style| computed(style)) else {
-			return;
-		};
-		let config = adopt(started, &self.prompt);
-		pane.prompt = Some(config.style);
-		pane.term.screen_mut().set_prompt_config(config.clone());
+		pane.term.screen_mut().set_prompt_config(shown.clone());
 		let notes = Arc::clone(&self.notes);
 		let cwd = pane.term.screen().cwd().unwrap_or(&pane.cwd);
 		self.prompts.open(
@@ -35,7 +49,7 @@ impl Daemon {
 				notes.send(Note::Prompt);
 			},
 			id,
-			&config,
+			&shown,
 			cwd,
 		);
 	}
@@ -66,38 +80,55 @@ impl Daemon {
 		}
 	}
 
-	/// A window's prompt config ([`Request::PromptConfig`](super::Request)):
-	/// panes started from now on take it, and so does every pane whose bar
-	/// the engine computes, as far as its shell allows ([`adopt`]) — its
-	/// screen (whose bars re-render), the engine's elements and every
-	/// window's mirror ([`Reply::PromptConfig`]).
+	/// A window's prompt config ([`Request::PromptConfig`](super::Request)),
+	/// ending any preview: every native prompt and those started from now
+	/// on take it ([`Daemon::show_prompt`]), and so do panes restarted
+	/// later.
 	pub(super) fn set_prompt_config(&mut self, config: PromptConfig) {
-		if self.prompt == config {
+		if self.prompt == config && self.preview.is_none() {
 			return;
 		}
-		tracing::debug!(
-			style = config.style.name(),
-			layout = config.layout.is_some(),
-			"prompt config"
-		);
 		self.prompt = config;
+		self.preview = None;
+		let style = self.prompt.style;
+		for pane in self.panes.values_mut().filter(|p| p.prompt.is_some()) {
+			pane.prompt = Some(style);
+		}
+		self.dirty = true;
+		self.show_prompt();
+	}
+
+	/// A window's preview ([`Request::PromptPreview`](super::Request)):
+	/// every native prompt shows it, or with `None` the config again.
+	pub(super) fn set_prompt_preview(&mut self, preview: Option<PromptConfig>) {
+		if self.preview == preview {
+			return;
+		}
+		self.preview = preview;
+		self.show_prompt();
+	}
+
+	/// Every native prompt shows [`Daemon::shown_prompt`]: its screen (whose
+	/// bars re-render), its control file (its shell's next prompt), the
+	/// engine's elements and every window's mirror ([`Reply::PromptConfig`]).
+	fn show_prompt(&mut self) {
+		tracing::debug!(
+			style = self.shown_prompt().style.name(),
+			preview = self.preview.is_some(),
+			"prompt shown"
+		);
+		let shown = self.shown_prompt().clone();
 		let ids: Vec<u64> = self.prompts.panes().collect();
 		for id in ids {
 			let Some(pane) = self.panes.get_mut(&id) else {
 				continue;
 			};
-			let Some(started) = pane.prompt else {
-				continue;
-			};
-			let adopted = adopt(started, &self.prompt);
-			if *pane.term.screen().prompt_config() == adopted {
+			if *pane.term.screen().prompt_config() == shown {
 				continue;
 			}
-			pane.prompt = Some(adopted.style);
-			pane.term.screen_mut().set_prompt_config(adopted.clone());
-			self.prompts.set_config(id, &adopted);
-			self.dirty = true;
-			self.tell_pane(id, &Reply::PromptConfig { pane: id, config: adopted });
+			pane.term.screen_mut().set_prompt_config(shown.clone());
+			self.prompts.set_config(id, &shown);
+			self.tell_pane(id, &Reply::PromptConfig { pane: id, config: shown.clone() });
 		}
 	}
 }

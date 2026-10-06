@@ -4,12 +4,12 @@
 # shell reports only what the shell alone knows, and its prompt is blank
 # columns.
 #
-# kitty-integration.ps1, next to this file, runs it with the values of
-# TERN_PROMPT_COLUMNS and TERN_PROMPT_ENV when KITTY_SHELL_INTEGRATION asks
-# for a preset (native-prompt=<style>). From then on, at every prompt from the
-# first one on and whatever prompt the profiles set up (oh-my-posh, starship,
-# posh-git), the integration's prompt function writes the shell's state before
-# the prompt:
+# kitty-integration.ps1, next to this file, runs it with the style and the
+# values of TERN_PROMPT_COLUMNS, TERN_PROMPT_ENV and TERN_PROMPT_FILE when
+# KITTY_SHELL_INTEGRATION asks for a native prompt (native-prompt=<style>).
+# From then on, at every prompt from the first one on and whatever prompt the
+# profiles set up (oh-my-posh, starship, posh-git), the integration's prompt
+# function writes the shell's state before the prompt:
 #
 #   APC npp;s;<json> ST  {"status":1,"duration_ms":2300,"jobs":0,"uid":501,
 #                        "env":{"HOME":"/Users/can",...}}: the next prompt's
@@ -18,24 +18,31 @@
 #   <columns>            blank, for the prompt character the terminal draws
 #   OSC 133;B
 #
-# and returns the prompt from OSC 133;A on. PSReadLine redraws the prompt
+# and returns the prompt from OSC 133;A on; in the `imported` style (the
+# user's own powerlevel10k configuration, which only zsh draws) the profile's
+# prompt goes between the marks instead, and the state is still reported, so
+# the terminal can show any preset at once. The style can change at every
+# prompt: TERN_PROMPT_FILE holds the one to draw now (`<style>\t<columns>\n`,
+# replaced by the terminal when the user picks another), the startup values
+# stand when it can't be read. PSReadLine redraws the prompt
 # that is up from that string alone, which the terminal takes for the same
 # prompt. The state costs no program runs: the status (the integration's),
 # how long the command line took (its history entry; absent when none ran),
 # the background jobs that run, the uid (read once) and the environment
 # variables TERN_PROMPT_ENV names that are set.
 #
-# Arguments: how many columns the prompt leaves blank for the terminal
-# (TERN_PROMPT_COLUMNS), and the names of the environment variables to report,
-# colon-separated (TERN_PROMPT_ENV).
+# Arguments: the style at startup, how many columns its prompt leaves blank
+# for the terminal (TERN_PROMPT_COLUMNS), the names of the environment
+# variables to report, colon-separated (TERN_PROMPT_ENV), and the file with
+# the style to draw now (TERN_PROMPT_FILE).
 
-param([string] $Columns, [string] $Names)
+param([string] $Style, [string] $Columns, [string] $Names, [string] $File)
 
 # Whatever strict mode the profile chose is not this file's.
 Set-StrictMode -Off
 
 $blank = 0
-$null = [int]::TryParse($Columns, [ref] $blank)
+if (-not [int]::TryParse($Columns, [ref] $blank) -or $blank -lt 0) { $blank = $null }
 
 # The effective uid, 0 for root. Windows has none: an elevated administrator
 # counts as root, anyone else as unknown. Elsewhere `id -u` tells, asked once
@@ -76,7 +83,19 @@ if ($global:__ksi.readline) {
 }
 
 $global:__npp = @{
-	blank   = ' ' * [System.Math]::Max(0, $blank)
+	# The style and columns at startup, and the control file with what to
+	# draw now: its last text, and the style and columns it says ($null when
+	# malformed).
+	start   = @($Style, $blank)
+	file    = $File
+	text    = $null
+	read    = $null
+	# The columns this prompt leaves blank for the terminal; $null when the
+	# profile's prompt draws it.
+	blank   = $null
+	# The profile's PSReadLine options that a Tern-drawn prompt overrides.
+	extra   = $null
+	prompt  = $null
 	uid     = $uid
 	names   = @($Names.Split([char[]] ':', [System.StringSplitOptions]::RemoveEmptyEntries))
 	options = $options
@@ -92,14 +111,50 @@ function global:__npp_state([bool] $ran, $entry) {
 	$n = $global:__npp
 	# Whatever fails here is not the user's to see in $Error.
 	$failure = $global:Error[0]
+	# Who draws this prompt: the terminal, in a preset, over blank columns;
+	# the profile's prompt in `imported`.
+	$style, $columns = $n.start
+	if ($n.file -and [System.IO.File]::Exists($n.file)) {
+		$text = $null
+		try { $text = [System.IO.File]::ReadAllText($n.file) } catch {}
+		if ($null -ne $text -and $text -cne $n.text) {
+			$n.text = $text
+			$n.read = $null
+			$fields = $text.Split("`n")[0].TrimEnd("`r").Split("`t")
+			$value = 0
+			if ($fields[0] -eq 'imported') {
+				$n.read = @('imported', $null)
+			} elseif ($fields[0] -and $fields.Count -ge 2 -and [int]::TryParse($fields[1], [ref] $value) -and
+				$value -ge 0) {
+				$n.read = @($fields[0], $value)
+			}
+		}
+		if ($null -ne $text -and $n.read) { $style, $columns = $n.read }
+	}
+	$n.blank = $null
+	if ($style -ne 'imported' -and $null -ne $columns) { $n.blank = ' ' * $columns }
 	if ($n.options) {
 		try {
-			# PSReadLine redraws a prompt from as many lines above its own as a
-			# profile's prompt had (this one has none), and on a parse error
-			# repaints in red the text it was told ends the prompt, over the
-			# columns the terminal draws in.
-			$n.options.ExtraPromptLineCount = 0
-			if ($n.options.PromptText) { $n.options.PromptText = '' }
+			if ($null -ne $n.blank) {
+				# PSReadLine redraws a prompt from as many lines above its own as
+				# a profile's prompt had (this one has none), and on a parse error
+				# repaints in red the text it was told ends the prompt, over the
+				# columns the terminal draws in. The profile's values come back
+				# with its prompt.
+				if ($n.options.ExtraPromptLineCount -ne 0) {
+					$n.extra = $n.options.ExtraPromptLineCount
+					$n.options.ExtraPromptLineCount = 0
+				}
+				if ($n.options.PromptText) {
+					$n.prompt = $n.options.PromptText
+					$n.options.PromptText = ''
+				}
+			} else {
+				if ($null -ne $n.extra) { $n.options.ExtraPromptLineCount = $n.extra }
+				if ($null -ne $n.prompt) { $n.options.PromptText = $n.prompt }
+				$n.extra = $null
+				$n.prompt = $null
+			}
 		} catch {}
 	}
 	$json = '{"status":' + $global:__ksi.status

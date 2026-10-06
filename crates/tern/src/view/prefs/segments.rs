@@ -1,9 +1,10 @@
 //! The prompt segment designer (Settings › Terminal › Prompt › Prompt
 //! segments): what the native prompt bar shows, left and right, in order
-//! ([`Settings::prompt_segments`](crate::settings::Settings::prompt_segments),
-//! one layout for whichever style; `None` shows the style's own).
+//! (the `layout` part of
+//! [`Settings::prompt_parts`](crate::settings::Settings::prompt_parts), one
+//! layout for whichever preset; `None` shows the preset's own).
 //!
-//! On top a live preview: the chosen style in the chosen shape with a
+//! On top a live preview: the current design with a
 //! sample value for every chosen segment (each segment's
 //! [`Segment::sample`]), as wide as it needs (it scrolls sideways inside the
 //! sheet). Under it the Left and Right lists: each segment with its glyph,
@@ -32,7 +33,6 @@ use stencil_term::{
 	Layout, PromptBar, PromptConfig, PromptStyle, ShellState, Values,
 	prompt_bar::{icon_glyph, model},
 };
-use stencil_termview::PromptShape;
 use stencil_ui::{
 	Component, Event, Key, NodeId, PointerButton, ScrollBlock, Ui,
 	css::{Length, Property as P, TransformFn},
@@ -147,16 +147,12 @@ fn remove(layout: &mut Layout, name: &str) {
 /// What to store for `layout` under `style`: `None` when it is the style's
 /// own, so the style's segments keep following the style.
 fn stored(layout: Layout, style: PromptStyle) -> Option<Layout> {
-	(layout != style.default_layout()).then_some(layout)
+	(layout != style.parts().layout).then_some(layout)
 }
 
-/// The layout the bars show: the user's, else the style's.
+/// The layout the bars show: the user's, else the preset's.
 fn current(app: &Tern) -> Layout {
-	let settings = &app.session.settings;
-	settings
-		.prompt_segments
-		.clone()
-		.unwrap_or_else(|| settings.prompt_style.default_layout())
+	app.session.settings.prompt_config().resolve().layout
 }
 
 // ------------------------------------------------------------- the catalog
@@ -293,17 +289,18 @@ fn sampled(elements: &[String]) -> (ShellState, Values) {
 	(state, values)
 }
 
-/// The preview's bar: `style` (Classic's look for "Your p10k config") with
-/// `layout`, every segment sampled.
-fn preview_bar(style: PromptStyle, layout: Layout) -> PromptBar {
+/// The preview's bar: the design `config` (Classic's for "Your p10k
+/// config") with `layout`, every segment sampled, on the terminals'
+/// background `dark`.
+fn preview_bar(config: &PromptConfig, layout: Layout, dark: prompt::Look) -> PromptBar {
 	let elements: Vec<String> = layout.left.iter().chain(&layout.right).cloned().collect();
 	let (state, values) = sampled(&elements);
-	let style = match style {
-		PromptStyle::Imported => PromptStyle::Classic,
-		style => style,
-	};
-	let config = PromptConfig { style, layout: Some(layout), ..PromptConfig::default() };
-	prompt::render(&config, &state, &values)
+	let mut config = config.clone();
+	if config.style == PromptStyle::Imported {
+		config.style = PromptStyle::Classic;
+	}
+	config.parts.layout = Some(layout);
+	prompt::render(&config, &state, &values, dark)
 }
 
 /// Whether `entry` matches the search `query` (lowercase words, each in its
@@ -361,6 +358,8 @@ pub struct Designer {
 	fitted:  Option<u16>,
 	/// The font zoom the preview was mounted at.
 	zoom:    f32,
+	/// The background the preview was drawn for.
+	dark:    prompt::Look,
 }
 
 /// Builds the designer's row into section `sec`.
@@ -372,10 +371,9 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 	stack(app, ctl);
 	let side = app.prefs.segments.side;
 	let query = app.prefs.segments.query.clone();
-	let zoom = zoom::factor(app);
+	let (zoom, dark) = (zoom::factor(app), prompt::look(app));
 	let settings = &app.session.settings;
-	let shape = settings.prompt_shape;
-	let bar = preview_bar(settings.prompt_style, current(app));
+	let bar = preview_bar(&settings.prompt_config(), current(app), dark);
 	let ui = &mut app.ui;
 	let holder = ui.parent(ctl);
 	if let Some(holder) = holder {
@@ -432,7 +430,7 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 		);
 	}
 	focus::roving(ui, r.to, Axis::Row);
-	let preview = Swatch::mount(ui, r.sw, bar, shape, zoom);
+	let preview = Swatch::mount(ui, r.sw, bar, zoom);
 	app.prefs.segments = Designer {
 		row: holder,
 		preview: Some(preview),
@@ -446,6 +444,7 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 		press: None,
 		fitted: None,
 		zoom,
+		dark,
 	};
 	fill_catalog(app);
 	refresh(app, None);
@@ -548,7 +547,7 @@ fn catalog_rows(ui: &Ui<Tern>, catalog: NodeId) -> Vec<NodeId> {
 fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 	let layout = current(app);
 	let settings = &app.session.settings;
-	let (style, custom) = (settings.prompt_style, settings.prompt_segments.is_some());
+	let (style, custom) = (settings.prompt_style, settings.prompt_parts.layout.is_some());
 	let off = !settings.native_prompt || style == PromptStyle::Imported;
 	let d = &app.prefs.segments;
 	let (lists, counts, catalog, foot, row) = (d.lists, d.counts, d.catalog, d.foot, d.row);
@@ -612,14 +611,14 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 			ui!(ui, foot => <span class="cap">{format!("Showing {label}'s own segments")}</span>);
 		}
 	}
-	let shape = app.session.settings.prompt_shape;
-	let zoom = zoom::factor(app);
-	let bar = preview_bar(style, layout);
+	let (zoom, dark) = (zoom::factor(app), prompt::look(app));
+	let bar = preview_bar(&app.session.settings.prompt_config(), layout, dark);
 	let d = &mut app.prefs.segments;
 	if let Some(preview) = &mut d.preview {
-		if (d.zoom - zoom).abs() > f32::EPSILON {
-			preview.remount(&mut app.ui, bar, shape, zoom);
+		if (d.zoom - zoom).abs() > f32::EPSILON || d.dark != dark {
+			preview.remount(&mut app.ui, bar, zoom);
 			d.zoom = zoom;
+			d.dark = dark;
 		} else {
 			preview.sample.set_bar(&mut app.ui, bar);
 		}
@@ -730,7 +729,9 @@ pub fn sync(app: &mut Tern) {
 	if app.prefs.segments.row.is_none() {
 		return;
 	}
-	if (app.prefs.segments.zoom - zoom).abs() > f32::EPSILON {
+	let dark = prompt::look(app);
+	let d = &app.prefs.segments;
+	if (d.zoom - zoom).abs() > f32::EPSILON || d.dark != dark {
 		refresh(app, None);
 	}
 	let d = &mut app.prefs.segments;
@@ -764,14 +765,6 @@ pub(super) fn restyle(app: &mut Tern) {
 	refresh(app, None);
 }
 
-/// The shape changed (the shape picker): the preview draws it.
-pub(super) fn reshape(app: &mut Tern, shape: PromptShape) {
-	if let Some(preview) = &mut app.prefs.segments.preview {
-		preview.sample.set_shape(&mut app.ui, shape);
-	}
-	app.prefs.segments.fitted = None;
-}
-
 /// Focuses the designer's Left list (the palette's Prompt segments…).
 pub(super) fn focus_designer(app: &mut Tern) {
 	let Some(row) = app.prefs.segments.row else {
@@ -785,7 +778,9 @@ pub(super) fn focus_designer(app: &mut Tern) {
 /// focused.
 fn commit(app: &mut Tern, layout: Layout, focus_at: Option<(Side, usize)>) {
 	let style = app.session.settings.prompt_style;
-	app.session.set_prompt_segments(stored(layout, style));
+	let mut parts = app.session.settings.prompt_parts.clone();
+	parts.layout = stored(layout, style);
+	app.session.set_prompt_parts(parts);
 	super::seen(app);
 	refresh(app, focus_at);
 	prompt::relayout(app);
@@ -830,7 +825,7 @@ fn move_side(app: &mut Tern, name: &str) {
 /// Goes back to the style's own segments.
 fn reset_layout(app: &mut Tern) {
 	let style = app.session.settings.prompt_style;
-	commit(app, style.default_layout(), None);
+	commit(app, style.parts().layout, None);
 	if let Some(find) = app.prefs.segments.find {
 		focus::focus(&mut app.ui, find);
 	}
@@ -1218,8 +1213,8 @@ mod tests {
 	#[test]
 	fn the_styles_own_segments_are_stored_as_none() {
 		let style = PromptStyle::Classic;
-		assert_eq!(stored(style.default_layout(), style), None);
-		let mut mine = style.default_layout();
+		assert_eq!(stored(style.parts().layout, style), None);
+		let mut mine = style.parts().layout;
 		mine.left.reverse();
 		mine.left.push(String::from("kubecontext"));
 		assert_eq!(stored(mine.clone(), style), Some(mine));

@@ -326,6 +326,8 @@ pub struct Prefs {
 	prompt:         prompt::Picker,
 	/// The Terminal page's prompt segment designer.
 	segments:       segments::Designer,
+	/// What the prompt pickers preview on every terminal.
+	prompt_preview: prompt::Preview,
 	/// The adapter the window renders with, once the driver said
 	/// ([`set_gpu`]).
 	gpu:            Option<stencil_ui::gfx::GpuInfo>,
@@ -495,6 +497,7 @@ impl PrefsApp for Tern {
 	}
 
 	fn closed(&mut self) {
+		prompt::end_preview(self);
 		self.prefs.seen = None;
 		self.prefs.prompt = prompt::Picker::default();
 		if self.prefs.preview.take().is_some() {
@@ -773,6 +776,7 @@ pub fn state(app: &Tern) -> Value {
 			"page": page.slug(),
 			"query": p.kit.query(),
 			"preview": p.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
+			"prompt_preview": prompt::state(app),
 		}),
 	}
 }

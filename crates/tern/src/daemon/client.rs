@@ -530,6 +530,9 @@ pub(super) struct Shared {
 	/// What the daemon's prompt engine sent for each pane since the
 	/// session last took it ([`Client::take_prompt`]) or its screen came.
 	prompts:      Mutex<HashMap<u64, PromptNews>>,
+	/// The preview the window shows ([`Client::prompt_preview`]): panes it
+	/// starts meanwhile take it ([`Client::spawn`]).
+	preview:      Mutex<Option<PromptConfig>>,
 	/// The prompt config the window last gave ([`Client::prompt_config`]):
 	/// panes it starts take it ([`Client::spawn`]).
 	prompt:       Mutex<PromptConfig>,
@@ -608,6 +611,7 @@ impl Shared {
 			passwords: Mutex::new(HashSet::new()),
 			prompts: Mutex::new(HashMap::new()),
 			prompt: Mutex::new(PromptConfig::default()),
+			preview: Mutex::new(None),
 			conn: AtomicU64::new(0),
 			#[cfg(target_os = "macos")]
 			daemon_pid: std::sync::OnceLock::new(),
@@ -1435,12 +1439,10 @@ impl Client {
 		self.shared.inboxes.lock().insert(spawn.pane, inbox.clone());
 		let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
 		screen.set_surface_env(*self.shared.surfaces.lock());
-		// The daemon's screen takes the same config; its values follow.
-		if let Some(style) = spawn
-			.prompt
-			.filter(|&style| crate::session::prompt::computed(style))
-		{
-			screen.set_prompt_config(crate::session::prompt::adopt(style, &self.shared.prompt.lock()));
+		// The daemon's screen takes the config shown now; its values follow.
+		if spawn.prompt.is_some() {
+			let shown = self.shared.preview.lock().clone();
+			screen.set_prompt_config(shown.unwrap_or_else(|| self.shared.prompt.lock().clone()));
 		}
 		let pane = spawn.pane;
 		self.shared.send(&Request::Spawn(spawn));
@@ -1501,11 +1503,20 @@ impl Client {
 		self.shared.prompts.lock().remove(&pane)
 	}
 
-	/// Gives every pane whose bar the daemon computes `config` (as far as
-	/// its shell allows), and the panes started from now on.
+	/// Gives every native prompt of the daemon `config`, and those started
+	/// from now on, ending any preview ([`Client::prompt_preview`]).
 	pub fn prompt_config(&self, config: PromptConfig) {
 		self.shared.prompt.lock().clone_from(&config);
+		*self.shared.preview.lock() = None;
 		self.shared.send(&Request::PromptConfig(config));
+	}
+
+	/// Shows every native prompt of the daemon (and those started
+	/// meanwhile) as `preview` says, without it being the config
+	/// ([`Client::prompt_config`]); `None` ends the preview.
+	pub fn prompt_preview(&self, preview: Option<PromptConfig>) {
+		self.shared.preview.lock().clone_from(&preview);
+		self.shared.send(&Request::PromptPreview(preview));
 	}
 
 	/// Starts `spawn`'s program in the daemon without a terminal here (a
@@ -2622,11 +2633,8 @@ mod tests {
 		let sent = Arc::new(Mutex::new(Vec::new()));
 		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
 		let client = Client::from_shared(Arc::clone(&shared));
-		let config = PromptConfig {
-			style:  PromptStyle::Lean,
-			layout: Some(Layout { left: vec![String::from("vcs")], right: vec![] }),
-			..PromptConfig::default()
-		};
+		let mut config = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
+		config.parts.layout = Some(Layout { left: vec![String::from("vcs")], right: vec![] });
 		client.prompt_config(config.clone());
 		assert_eq!(sent.lock().last(), Some(&Request::PromptConfig(config.clone())));
 		let values = |cwd: &str| Arc::new(Values { cwd: cwd.to_owned(), ..Values::default() });
@@ -2644,6 +2652,13 @@ mod tests {
 			prompt:    Some(PromptStyle::Lean),
 			plugin:    None,
 		};
+		// While a preview shows, a new pane takes it; a commit ends it.
+		let rainbow = PromptConfig { style: PromptStyle::Rainbow, ..config.clone() };
+		client.prompt_preview(Some(rainbow.clone()));
+		assert_eq!(sent.lock().last(), Some(&Request::PromptPreview(Some(rainbow.clone()))));
+		let previewed = client.spawn(Spawn { pane: 9, ..spawn.clone() }, Config::default());
+		assert_eq!(*previewed.screen().prompt_config(), rainbow);
+		client.prompt_config(config.clone());
 		let mut term = client.spawn(spawn, Config::default());
 		assert_eq!(*term.screen().prompt_config(), config);
 		shared.apply(Reply::PromptValues { pane: 3, values: values("/a") });
