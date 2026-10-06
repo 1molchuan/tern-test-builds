@@ -438,6 +438,8 @@ pub struct CodeView {
 	/// Discrete wheel travel still gliding on each axis.
 	wheel_x:         WheelScroll,
 	wheel_y:         WheelScroll,
+	/// Absolute vertical target, retained across the anchor's f32 subpixel rounding.
+	wheel_target_y:  f64,
 	/// When the scrollbar fades.
 	bar_until:       f64,
 	/// The thumb grab offset while dragging it.
@@ -572,6 +574,7 @@ impl CodeView {
 			wheel: 0.0,
 			wheel_x: WheelScroll::default(),
 			wheel_y: WheelScroll::default(),
+			wheel_target_y: 0.0,
 			bar_until: 0.0,
 			grab: None,
 			preedit: None,

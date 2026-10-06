@@ -311,7 +311,12 @@ impl CodeView {
 	pub(super) fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, now: f64) {
 		let animate = ui.smooth_scroll && !ui.reduced_motion;
 		let dx = self.wheel_x.step(now, animate);
-		let dy = self.wheel_y.step(now, animate);
+		let mut dy = self.wheel_y.step(now, animate);
+		if dy != 0.0 && !self.wheel_y.active() {
+			// The anchor stores fractional pixels in f32: finish on the
+			// requested absolute position, not accumulated rounding error.
+			dy = self.wheel_target_y.clamp(0.0, self.max_offset()) - self.offset();
+		}
 		if dx != 0.0 || dy != 0.0 {
 			self.scroll_px(ui, doc, dx, dy);
 		}
@@ -1244,6 +1249,7 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		}
 		if dy != 0.0 {
 			view.wheel_y.push(dy, ui.now, view.offset(), view.max_offset());
+			view.wheel_target_y = view.wheel_y.target(view.offset(), view.max_offset());
 		}
 		view.step_wheel(ui, &doc, ui.now);
 		return;
@@ -1342,10 +1348,11 @@ fn bar_down<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		return;
 	};
 	view.clear_wheel();
-	let Some((top, len)) = view.bar.borrow().thumb() else {
+	let track = ui.rect(view.bar_el);
+	let Some((top, len)) = view.bar.borrow().thumb(track.h) else {
 		return;
 	};
-	let y = ev.y - ui.rect(view.bar_el).y;
+	let y = ev.y - track.y;
 	view.show_bar(ui);
 	if (top..=top + len).contains(&y) {
 		view.grab = Some(y - top);
@@ -1362,11 +1369,11 @@ fn bar_move<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
-	let (Some(grab), Some((_, len))) = (view.grab, view.bar.borrow().thumb()) else {
+	let track = ui.rect(view.bar_el);
+	let (Some(grab), Some((_, len))) = (view.grab, view.bar.borrow().thumb(track.h)) else {
 		return;
 	};
 	view.clear_wheel();
-	let track = ui.rect(view.bar_el);
 	let off = scrollbar::offset_at(track.h, len, ev.y - track.y - grab, view.max_offset());
 	view.set_offset(off);
 	view.show_bar(ui);

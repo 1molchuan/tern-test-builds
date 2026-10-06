@@ -183,9 +183,9 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 	}
 	wheel(&mut app, 80.0, 40.0, false);
 	let view = app.view.as_ref().expect("mounted");
-	let (top, len) = view.bar.borrow().thumb().expect("scrollbar");
 	let bar_el = view.bar_el;
 	let rect = app.ui.rect(bar_el);
+	let (top, len) = view.bar.borrow().thumb(rect.h).expect("scrollbar");
 	let (x, y) = (rect.x + rect.w * 0.5, rect.y + top + len * 0.5);
 	Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerDown {
 		x, y, button: PointerButton::Primary, clicks: 1,
@@ -200,6 +200,7 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 		pointer: Pointer::default(), mods: Default::default(),
 	});
 	let dragged = app.view.as_ref().expect("mounted").offset();
+	assert!(dragged > 0.0, "the thumb drag moves the view");
 	for now in (48..=400).step_by(16) {
 		frame(&mut app, f64::from(now));
 	}

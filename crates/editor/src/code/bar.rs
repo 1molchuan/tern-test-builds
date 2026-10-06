@@ -24,8 +24,6 @@ pub struct BarFrame {
 	offset:  f64,
 	/// Visual rows (tick positions are rows).
 	rows:    u64,
-	/// The track height the thumb was last computed for (px).
-	track:   f32,
 	/// Match ticks as visual rows, sorted.
 	ticks:   Vec<u64>,
 	/// Ticks changed since the last check.
@@ -71,9 +69,9 @@ impl BarFrame {
 		std::mem::take(&mut self.changed)
 	}
 
-	/// The thumb's (top, length) in the last painted track.
-	pub fn thumb(&self) -> Option<(f32, f32)> {
-		scrollbar::thumb(self.track, self.view, self.total, self.offset)
+	/// The thumb's (top, length) in the current track of height `track` (px).
+	pub fn thumb(&self, track: f32) -> Option<(f32, f32)> {
+		scrollbar::thumb(track, self.view, self.total, self.offset)
 	}
 }
 
@@ -82,7 +80,6 @@ pub fn painter(frame: Rc<RefCell<BarFrame>>) -> Painter {
 	Rc::new(move |cx: &mut PaintCx<'_>| {
 		let mut f = frame.borrow_mut();
 		let track = cx.content;
-		f.track = track.h;
 		f.colors[0].sync(cx.style, "--ed-thumb");
 		f.colors[1].sync(cx.style, "--ed-tick");
 		let thumb = f.colors[0].get(PLAIN);

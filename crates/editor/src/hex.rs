@@ -1578,10 +1578,11 @@ fn bar_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	};
 	view.clear_wheel();
-	let Some((top, len)) = view.bar.borrow().thumb() else {
+	let track = ui.rect(view.bar_el);
+	let Some((top, len)) = view.bar.borrow().thumb(track.h) else {
 		return;
 	};
-	let y = ev.y - ui.rect(view.bar_el).y;
+	let y = ev.y - track.y;
 	view.show_bar(ui);
 	if (top..=top + len).contains(&y) {
 		view.grab = Some(y - top);
@@ -1599,11 +1600,11 @@ fn bar_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
 		return;
 	};
-	let (Some(grab), Some((_, len))) = (view.grab, view.bar.borrow().thumb()) else {
+	let track = ui.rect(view.bar_el);
+	let (Some(grab), Some((_, len))) = (view.grab, view.bar.borrow().thumb(track.h)) else {
 		return;
 	};
 	view.clear_wheel();
-	let track = ui.rect(view.bar_el);
 	view.offset =
 		stencil_kit::scrollbar::offset_at(track.h, len, ev.y - track.y - grab, view.max_offset());
 	view.show_bar(ui);
@@ -1739,9 +1740,9 @@ mod tests {
 		assert!(!view.wheel_x.active() && !view.wheel_y.active());
 		wheel(&mut app, 80.0, 40.0, false);
 		let view = app.view.as_ref().expect("mounted");
-		let (top, len) = view.bar.borrow().thumb().expect("scrollbar");
 		let bar_el = view.bar_el;
 		let rect = app.ui.rect(bar_el);
+		let (top, len) = view.bar.borrow().thumb(rect.h).expect("scrollbar");
 		let (x, y) = (rect.x + rect.w * 0.5, rect.y + top + len * 0.5);
 		Ui::handle_input(&mut app, |a| &mut a.ui, InputEvent::PointerDown {
 			x, y, button: PointerButton::Primary, clicks: 1,
@@ -1756,6 +1757,7 @@ mod tests {
 			pointer: Pointer::default(), mods: Default::default(),
 		});
 		let dragged = app.view.as_ref().expect("mounted").offset;
+		assert!(dragged > 0.0, "the thumb drag moves the view");
 		for now in (48..=400).step_by(16) {
 			frame(&mut app, f64::from(now));
 		}
