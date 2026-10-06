@@ -4369,11 +4369,17 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 				std::mem::replace(&mut m.size, size) != size
 			});
 		let scrolled = when.scroll
-			&& cx.st.nodes.get(id).map(|m| cx.visible_part(m.el)).is_some_and(|sight| {
-				cx.st.nodes.get_mut(id).is_some_and(|m| {
-					std::mem::replace(&mut m.sight, sight) != sight
-				})
-			});
+			&& cx
+				.st
+				.nodes
+				.get(id)
+				.map(|m| cx.visible_part(m.el))
+				.is_some_and(|sight| {
+					cx.st
+						.nodes
+						.get_mut(id)
+						.is_some_and(|m| std::mem::replace(&mut m.sight, sight) != sight)
+				});
 		if boxed
 			|| scrolled
 			|| (resized && when.resize)

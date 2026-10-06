@@ -4744,13 +4744,18 @@ fn editor_line_decorations_never_enter_native_copy_or_cursor_offsets() {
 		["focus", "ed"],
 	]));
 	pane.sync(None);
-	let moved = pane.view.edit(
-		&mut pane.app.ui, EditOp::Command(EditCommand::MoveDown { extend: false }),
-	).expect("moving across a gutter applies");
+	let moved = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::MoveDown { extend: false }))
+		.expect("moving across a gutter applies");
 	assert_eq!(moved.event.expect("caret event")["cursor"], 6);
-	pane.view.edit(&mut pane.app.ui, EditOp::Command(EditCommand::SelectAll))
+	pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::SelectAll))
 		.expect("select all applies");
-	let copied = pane.view.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
+	let copied = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
 		.expect("copy applies");
 	assert_eq!(copied.copy.as_deref(), Some(text));
 	let hints = with_class(&pane, "sf-ed-virt");
@@ -4777,15 +4782,23 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 	let ed = pane.el("ed").expect("editor drawn");
 	let flow = ui.children(ui.children(ed)[0])[0];
 	let glyph = |text: &str| {
-		let node = ui.children(flow).iter().copied()
-			.find(|&child| ui.text_content(child) == text).expect("source text drawn");
-		ui.caret_rect(TextPos::new(node, 0)).expect("source glyph laid out")
+		let node = ui
+			.children(flow)
+			.iter()
+			.copied()
+			.find(|&child| ui.text_content(child) == text)
+			.expect("source text drawn");
+		ui.caret_rect(TextPos::new(node, 0))
+			.expect("source glyph laid out")
 	};
 	let first = glyph(&long);
 	let tail = glyph("tail");
 	assert!(tail.y - first.y > first.h * 2.0, "the source actually wraps");
 	assert!((tail.x - first.x).abs() < 0.5, "every line has the same text column");
-	for (gutter, row) in with_class(&pane, "sf-ed-gutter").into_iter().zip([first, tail]) {
+	for (gutter, row) in with_class(&pane, "sf-ed-gutter")
+		.into_iter()
+		.zip([first, tail])
+	{
 		let rect = client_rect(ui, gutter);
 		assert!((rect.y - row.y).abs() < 0.5, "gutter follows its source line");
 		assert!(rect.h <= row.h + 0.5, "gutter never wraps");

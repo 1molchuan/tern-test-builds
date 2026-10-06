@@ -155,8 +155,8 @@ return {
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/elements-lists-list.light.png" srcset="../figures/elements-lists-list.light.png 2x" alt="A list of four branch rows filtered by log: the selected fix-login row has an accent tint and a leading bar, each label marks log, a warning row has an amber icon and the branch without upstream is dimmed">
-<img class="tn-dark" src="../figures/elements-lists-list.dark.png" srcset="../figures/elements-lists-list.dark.png 2x" alt="A list of four branch rows filtered by log: the selected fix-login row has an accent tint and a leading bar, each label marks log, a warning row has an amber icon and the branch without upstream is dimmed">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-list.light.png" srcset="../figures/elements-lists-list.light.png 2x" alt="A list of four branch rows filtered by log: the selected fix-login row has an accent tint and a leading bar, each label marks log, a warning row has an amber icon and the branch without upstream is dimmed">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-list.dark.png" srcset="../figures/elements-lists-list.dark.png 2x" alt="A list of four branch rows filtered by log: the selected fix-login row has an accent tint and a leading bar, each label marks log, a warning row has an amber icon and the branch without upstream is dimmed">
 <figcaption>Selection, <code>filter</code> marks, a <code>warning</code> tone and a disabled row.</figcaption>
 </figure>
 
@@ -304,8 +304,8 @@ ui.node("tabs", {
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/elements-lists-tabs.light.png" srcset="../figures/elements-lists-tabs.light.png 2x" alt="A tab strip with Files active, underlined in the accent, and Commits 12 and Checks dimmed over a hairline">
-<img class="tn-dark" src="../figures/elements-lists-tabs.dark.png" srcset="../figures/elements-lists-tabs.dark.png 2x" alt="A tab strip with Files active, underlined in the accent, and Commits 12 and Checks dimmed over a hairline">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-tabs.light.png" srcset="../figures/elements-lists-tabs.light.png 2x" alt="A tab strip with Files active, underlined in the accent, and Commits 12 and Checks dimmed over a hairline">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-tabs.dark.png" srcset="../figures/elements-lists-tabs.dark.png 2x" alt="A tab strip with Files active, underlined in the accent, and Commits 12 and Checks dimmed over a hairline">
 <figcaption>The strip with <code>active = "files"</code>.</figcaption>
 </figure>
 
@@ -600,8 +600,8 @@ return {
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/elements-lists-picker.light.png" srcset="../figures/elements-lists-picker.light.png 2x" alt="An md picker sheet over a dimmed, blurred block: head with the Model title and the query cl, an Anthropic group header carrying the Context and $/M column heads, three model rows with the sonnet row selected and opus checked as current, a Local group with a dimmed disabled row, and a Cancel esc and primary Use action bar">
-<img class="tn-dark" src="../figures/elements-lists-picker.dark.png" srcset="../figures/elements-lists-picker.dark.png 2x" alt="An md picker sheet over a dimmed, blurred block: head with the Model title and the query cl, an Anthropic group header carrying the Context and $/M column heads, three model rows with the sonnet row selected and opus checked as current, a Local group with a dimmed disabled row, and a Cancel esc and primary Use action bar">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-picker.light.png" srcset="../figures/elements-lists-picker.light.png 2x" alt="An md picker sheet over a dimmed, blurred block: head with the Model title and the query cl, an Anthropic group header carrying the Context and $/M column heads, three model rows with the sonnet row selected and opus checked as current, a Local group with a dimmed disabled row, and a Cancel esc and primary Use action bar">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-picker.dark.png" srcset="../figures/elements-lists-picker.dark.png 2x" alt="An md picker sheet over a dimmed, blurred block: head with the Model title and the query cl, an Anthropic group header carrying the Context and $/M column heads, three model rows with the sonnet row selected and opus checked as current, a Local group with a dimmed disabled row, and a Cancel esc and primary Use action bar">
 <figcaption>An <code>md</code> sheet in the <code>layer</code> region. At this width (under 640px) the count is hidden.</figcaption>
 </figure>
 

@@ -4,7 +4,7 @@
 //   `head.hbs` writes on chapters (the print and 404 pages have none, so no actions);
 // - the sidebar part a chapter sits in, as a kicker over its title;
 // - the neighboring chapters' titles on the pager cards under the page;
-// - printing in the light palette, whatever theme is on screen.
+// - printing in the light palette, whatever theme is on screen, with every figure downloaded.
 (() => {
 	const svg = (cls, body) =>
 		`<svg class="${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -24,7 +24,7 @@
 	pageActions();
 	kicker();
 	pager();
-	printLight();
+	printing();
 
 	function pageActions() {
 		const alt = document.querySelector('link[rel="alternate"][type="text/markdown"]');
@@ -119,10 +119,11 @@
 		}
 	}
 
-	function printLight() {
+	function printing() {
 		const html = document.documentElement.classList;
 		let dark;
 		addEventListener('beforeprint', () => {
+			loadFigures();
 			dark = ['navy', 'coal', 'ayu'].find(theme => html.contains(theme));
 			if (dark) html.replace(dark, 'light');
 		});
@@ -130,5 +131,30 @@
 			if (dark) html.replace('light', dark);
 			dark = undefined;
 		});
+
+		// Figures load lazily (`custom.css`), and the browser lays the page out for paper right after
+		// `beforeprint`, before a download started there lands. So the print page (which prints on
+		// `load`, and `load` waits for downloads already started) and ⌘P / Ctrl+P fetch them first;
+		// a print from the browser's menu can't be held, so only the next one has them.
+		if (location.pathname.endsWith('/print.html')) loadFigures();
+		const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+		addEventListener('keydown', e => {
+			if (!(mac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return;
+			if (e.key.toLowerCase() !== 'p') return;
+			const pending = loadFigures();
+			if (!pending.length) return;
+			e.preventDefault();
+			Promise.all(pending).then(() => print());
+		});
+	}
+
+	// Starts every figure's download; one promise per image not loaded yet, settled once it is.
+	function loadFigures() {
+		const pending = [];
+		for (const img of document.querySelectorAll('.tn-figure img')) {
+			img.loading = 'eager';
+			if (!img.complete) pending.push(img.decode().catch(() => {}));
+		}
+		return pending;
 	}
 })();

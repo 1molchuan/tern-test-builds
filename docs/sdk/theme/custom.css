@@ -783,10 +783,12 @@ mark {
 }
 
 /* Figures: Tern's own renders of a view (`just tern-sdk-figures`, sources in
-   `docs/sdk/figures`), one 2x PNG per theme; the page's theme shows its own:
+   `docs/sdk/figures`), one 2x PNG per theme; the page's theme shows its own, and
+   `loading="lazy"` keeps the hidden one (and figures far below the fold) from downloading
+   until they show or the page prints (`page.js`):
    <figure class="tn-figure">
-   <img class="tn-light" src="../figures/x.light.png" srcset="../figures/x.light.png 2x" alt="…">
-   <img class="tn-dark" src="../figures/x.dark.png" srcset="../figures/x.dark.png 2x" alt="…">
+   <img class="tn-light" loading="lazy" decoding="async" src="../figures/x.light.png" srcset="../figures/x.light.png 2x" alt="…">
+   <img class="tn-dark" loading="lazy" decoding="async" src="../figures/x.dark.png" srcset="../figures/x.dark.png 2x" alt="…">
    <figcaption>…</figcaption>
    </figure> */
 .tn-figure {

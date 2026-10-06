@@ -90,8 +90,8 @@ name as `act` and the same `values`. The CLI closes with `keep`, which leaves
 the form, as last drawn, in the scrollback:
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/protocol-index-session.light.png" srcset="../figures/protocol-index-session.light.png 2x" alt="A bordered form reading Which size?, with radios Small, Medium and Large, Large checked, and a blue Create button">
-<img class="tn-dark" src="../figures/protocol-index-session.dark.png" srcset="../figures/protocol-index-session.dark.png 2x" alt="A bordered form reading Which size?, with radios Small, Medium and Large, Large checked, and a blue Create button">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/protocol-index-session.light.png" srcset="../figures/protocol-index-session.light.png 2x" alt="A bordered form reading Which size?, with radios Small, Medium and Large, Large checked, and a blue Create button">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/protocol-index-session.dark.png" srcset="../figures/protocol-index-session.dark.png 2x" alt="A bordered form reading Which size?, with radios Small, Medium and Large, Large checked, and a blue Create button">
 <figcaption>The form the session leaves behind, Large checked by the click.</figcaption>
 </figure>
 

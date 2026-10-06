@@ -591,14 +591,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let (cursor, anchor) = ed.selection();
 	ui.toggle_class(el, "selecting", ed.sel.is_some());
 	let next = Drawn {
-		text:        text.to_owned(),
-		pieces:      pieces(text, cursor, anchor, &ed.decor),
-		ghost:       p.str("ghost").unwrap_or_default().to_owned(),
+		text: text.to_owned(),
+		pieces: pieces(text, cursor, anchor, &ed.decor),
+		ghost: p.str("ghost").unwrap_or_default().to_owned(),
 		placeholder: placeholder.to_owned(),
-		prompt:      p.text("prompt"),
-		syntax:      ed.syntax(),
-		md:          ed.md(text),
-		preedit:     ed.preedit.clone(),
+		prompt: p.text("prompt"),
+		syntax: ed.syntax(),
+		md: ed.md(text),
+		preedit: ed.preedit.clone(),
 		gutter,
 		virt,
 	};
@@ -1205,9 +1205,7 @@ fn draw_text<A: 'static>(
 }
 
 /// Draws a gutter outside the text column, positioned after layout.
-fn draw_gutter<A: 'static>(
-	ui: &mut Ui<A>, flow: NodeId, d: &Drawn, line: usize, start: usize,
-) {
+fn draw_gutter<A: 'static>(ui: &mut Ui<A>, flow: NodeId, d: &Drawn, line: usize, start: usize) {
 	if let Some(el) = draw_line_spans(ui, flow, &d.gutter, line, "sf-ed-gutter") {
 		ui.set_attr(el, "data-offset", start.to_string());
 	}
@@ -1226,7 +1224,9 @@ fn draw_line_spans<A: 'static>(
 	line: usize,
 	class: &str,
 ) -> Option<NodeId> {
-	let spans = lines.get(line).filter(|s| s.iter().any(|span| !span.t.is_empty()))?;
+	let spans = lines
+		.get(line)
+		.filter(|s| s.iter().any(|span| !span.t.is_empty()))?;
 	let el = ui.create(Tag::Span);
 	ui.add_class(el, class);
 	ui.set_attr(el, "aria-hidden", "true");
@@ -1276,7 +1276,11 @@ fn composed_next<A: 'static>(
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ed = m.state::<Ed>();
 	if let Some(flow) = ed.text {
-		let width = cx.ui.children(flow).iter().copied()
+		let width = cx
+			.ui
+			.children(flow)
+			.iter()
+			.copied()
 			.filter(|&child| cx.ui.has_class(child, "sf-ed-gutter"))
 			.map(|child| cx.ui.box_size(child)[0])
 			.fold(0.0_f32, f32::max);
@@ -1343,7 +1347,9 @@ fn place_gutters<A: 'static>(ui: &mut Ui<A>, ed: &Ed, zoom: f32) {
 	if d.gutter.is_empty() {
 		return;
 	}
-	let Some(runs) = runs(ui, flow, d.text.len()) else { return };
+	let Some(runs) = runs(ui, flow, d.text.len()) else {
+		return;
+	};
 	let origin = client_rect(ui, flow);
 	let height = ui.client_size(flow)[1];
 	let scale = if height > 0.0 { origin.h / height } else { 1.0 };
@@ -1352,15 +1358,12 @@ fn place_gutters<A: 'static>(ui: &mut Ui<A>, ed: &Ed, zoom: f32) {
 		if !ui.has_class(gutter, "sf-ed-gutter") {
 			continue;
 		}
-		let offset = ui.attr(gutter, "data-offset")
+		let offset = ui
+			.attr(gutter, "data-offset")
 			.and_then(|value| value.text())
 			.and_then(|offset| offset.parse::<usize>().ok());
-		let rect = offset.and_then(|offset| {
-			pos_of(&runs, offset).and_then(|pos| ui.caret_rect(pos))
-		});
-		let top = rect.map_or(0.0, |rect| {
-			(rect.y - origin.y) / (scale * zoom).max(f32::EPSILON)
-		});
+		let rect = offset.and_then(|offset| pos_of(&runs, offset).and_then(|pos| ui.caret_rect(pos)));
+		let top = rect.map_or(0.0, |rect| (rect.y - origin.y) / (scale * zoom).max(f32::EPSILON));
 		ui.style(gutter).set(P::Top, top);
 	}
 }

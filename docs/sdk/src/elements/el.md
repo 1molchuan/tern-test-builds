@@ -147,8 +147,8 @@ Notes:
 The text tags with only these defaults, inside one `div`:
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/elements-el-text-tags.light.png" srcset="../figures/elements-el-text-tags.light.png 2x" alt="Headings h1 to h4 in decreasing sizes, a paragraph with strong, b, em, i, del, mark, code and kbd runs, a nested bulleted list with disc, circle and square markers, a numbered list, a description list with an indented definition, an indented blockquote, a pre line keeping its spaces, and a gray horizontal rule">
-<img class="tn-dark" src="../figures/elements-el-text-tags.dark.png" srcset="../figures/elements-el-text-tags.dark.png 2x" alt="Headings h1 to h4 in decreasing sizes, a paragraph with strong, b, em, i, del, mark, code and kbd runs, a nested bulleted list with disc, circle and square markers, a numbered list, a description list with an indented definition, an indented blockquote, a pre line keeping its spaces, and a gray horizontal rule">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-el-text-tags.light.png" srcset="../figures/elements-el-text-tags.light.png 2x" alt="Headings h1 to h4 in decreasing sizes, a paragraph with strong, b, em, i, del, mark, code and kbd runs, a nested bulleted list with disc, circle and square markers, a numbered list, a description list with an indented definition, an indented blockquote, a pre line keeping its spaces, and a gray horizontal rule">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-el-text-tags.dark.png" srcset="../figures/elements-el-text-tags.dark.png 2x" alt="Headings h1 to h4 in decreasing sizes, a paragraph with strong, b, em, i, del, mark, code and kbd runs, a nested bulleted list with disc, circle and square markers, a numbered list, a description list with an indented definition, an indented blockquote, a pre line keeping its spaces, and a gray horizontal rule">
 <figcaption>User-agent defaults in the terminal font. <code>mark</code> stays yellow on black in both themes; <code>code</code>, <code>kbd</code> and <code>pre</code> change nothing until your sheet sets another font.</figcaption>
 </figure>
 
@@ -409,8 +409,8 @@ ui.el("label", {}, {
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/elements-el-controls.light.png" srcset="../figures/elements-el-controls.light.png 2x" alt="A checkbox column and a radio column: unchecked, checked with an accent fill and white check or dot, disabled and faded, and checked and disabled, faded">
-<img class="tn-dark" src="../figures/elements-el-controls.dark.png" srcset="../figures/elements-el-controls.dark.png 2x" alt="A checkbox column and a radio column: unchecked, checked with an accent fill and white check or dot, disabled and faded, and checked and disabled, faded">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-el-controls.light.png" srcset="../figures/elements-el-controls.light.png 2x" alt="A checkbox column and a radio column: unchecked, checked with an accent fill and white check or dot, disabled and faded, and checked and disabled, faded">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-el-controls.dark.png" srcset="../figures/elements-el-controls.dark.png 2x" alt="A checkbox column and a radio column: unchecked, checked with an accent fill and white check or dot, disabled and faded, and checked and disabled, faded">
 <figcaption>Checkboxes and radios with no stylesheet of yours: unchecked, checked, disabled, checked and disabled.</figcaption>
 </figure>
 
@@ -605,8 +605,8 @@ Tern's, so `attrs` can't set it.
 On first open (staging picked, migrations on, notify disabled):
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/elements-el-form.light.png" srcset="../figures/elements-el-form.light.png 2x" alt="A card titled Deploy with the hint Pick where the build goes, radios Staging (checked, accent text) and Production, a checked Run migrations checkbox in accent text, a faded disabled Notify the channel checkbox, and an accent Deploy button beside an outlined Cancel button">
-<img class="tn-dark" src="../figures/elements-el-form.dark.png" srcset="../figures/elements-el-form.dark.png 2x" alt="A card titled Deploy with the hint Pick where the build goes, radios Staging (checked, accent text) and Production, a checked Run migrations checkbox in accent text, a faded disabled Notify the channel checkbox, and an accent Deploy button beside an outlined Cancel button">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-el-form.light.png" srcset="../figures/elements-el-form.light.png 2x" alt="A card titled Deploy with the hint Pick where the build goes, radios Staging (checked, accent text) and Production, a checked Run migrations checkbox in accent text, a faded disabled Notify the channel checkbox, and an accent Deploy button beside an outlined Cancel button">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-el-form.dark.png" srcset="../figures/elements-el-form.dark.png 2x" alt="A card titled Deploy with the hint Pick where the build goes, radios Staging (checked, accent text) and Production, a checked Run migrations checkbox in accent text, a faded disabled Notify the channel checkbox, and an accent Deploy button beside an outlined Cancel button">
 </figure>
 
 ## Recipe: a segmented control
@@ -686,8 +686,8 @@ flex column (`main`, a `ui.col`), which would otherwise stretch it.
 With `state.view = "grid"`:
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/elements-el-segmented.light.png" srcset="../figures/elements-el-segmented.light.png 2x" alt="A segmented control on a gray track with List, Grid and Tree; Grid is a raised white segment">
-<img class="tn-dark" src="../figures/elements-el-segmented.dark.png" srcset="../figures/elements-el-segmented.dark.png 2x" alt="A segmented control on a gray track with List, Grid and Tree; Grid is a raised white segment">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-el-segmented.light.png" srcset="../figures/elements-el-segmented.light.png 2x" alt="A segmented control on a gray track with List, Grid and Tree; Grid is a raised white segment">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-el-segmented.dark.png" srcset="../figures/elements-el-segmented.dark.png 2x" alt="A segmented control on a gray track with List, Grid and Tree; Grid is a raised white segment">
 </figure>
 
 ## Recipe: a key/value grid
@@ -733,8 +733,8 @@ grid({
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/elements-el-grid.light.png" srcset="../figures/elements-el-grid.light.png 2x" alt="Two columns: dim keys Branch, Commit and Status; values main, 4f2a9c1 and failing in red">
-<img class="tn-dark" src="../figures/elements-el-grid.dark.png" srcset="../figures/elements-el-grid.dark.png 2x" alt="Two columns: dim keys Branch, Commit and Status; values main, 4f2a9c1 and failing in red">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-el-grid.light.png" srcset="../figures/elements-el-grid.light.png 2x" alt="Two columns: dim keys Branch, Commit and Status; values main, 4f2a9c1 and failing in red">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-el-grid.dark.png" srcset="../figures/elements-el-grid.dark.png 2x" alt="Two columns: dim keys Branch, Commit and Status; values main, 4f2a9c1 and failing in red">
 </figure>
 
 For a plain key/value list with Tern's look and copy, the

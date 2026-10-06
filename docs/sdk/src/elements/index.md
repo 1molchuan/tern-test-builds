@@ -37,8 +37,8 @@ ui.col({
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/elements-index-overview.light.png" srcset="../figures/elements-index-overview.light.png 2x" alt="A Deploy card holding a key/value list and a progress bar, a row with an accent badge, a green check icon, ⌘ K keycaps and a dots spinner, a labeled rule and a highlighted Rust snippet">
-<img class="tn-dark" src="../figures/elements-index-overview.dark.png" srcset="../figures/elements-index-overview.dark.png 2x" alt="A Deploy card holding a key/value list and a progress bar, a row with an accent badge, a green check icon, ⌘ K keycaps and a dots spinner, a labeled rule and a highlighted Rust snippet">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-index-overview.light.png" srcset="../figures/elements-index-overview.light.png 2x" alt="A Deploy card holding a key/value list and a progress bar, a row with an accent badge, a green check icon, ⌘ K keycaps and a dots spinner, a labeled rule and a highlighted Rust snippet">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-index-overview.dark.png" srcset="../figures/elements-index-overview.dark.png 2x" alt="A Deploy card holding a key/value list and a progress bar, a row with an accent badge, a green check icon, ⌘ K keycaps and a dots spinner, a labeled rule and a highlighted Rust snippet">
 <figcaption>Eleven kinds from one builder call: col, card, kv, progress, row, badge, icon, kbd, spinner, rule and code.</figcaption>
 </figure>
 
@@ -148,8 +148,8 @@ return ui.col(rows)
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" src="../figures/elements-index-tones.light.png" srcset="../figures/elements-index-tones.light.png 2x" alt="Nine rows, one per tone, each a tinted badge, a dots spinner and a progress bar in that tone's color, then success, error and info cards with rings in their tone">
-<img class="tn-dark" src="../figures/elements-index-tones.dark.png" srcset="../figures/elements-index-tones.dark.png 2x" alt="Nine rows, one per tone, each a tinted badge, a dots spinner and a progress bar in that tone's color, then success, error and info cards with rings in their tone">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-index-tones.light.png" srcset="../figures/elements-index-tones.light.png 2x" alt="Nine rows, one per tone, each a tinted badge, a dots spinner and a progress bar in that tone's color, then success, error and info cards with rings in their tone">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-index-tones.dark.png" srcset="../figures/elements-index-tones.dark.png 2x" alt="Nine rows, one per tone, each a tinted badge, a dots spinner and a progress bar in that tone's color, then success, error and info cards with rings in their tone">
 <figcaption>A <code>neutral</code> badge is a gray chip and a <code>neutral</code> progress bar fills with the accent.</figcaption>
 </figure>
 
