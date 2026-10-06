@@ -210,6 +210,43 @@ impl std::fmt::Display for GpuInfo {
 	}
 }
 
+/// The integrated GPU to draw on instead of `adapter` when that is an AMD GPU
+/// (Metal names them "AMD Radeon …"), on the Intel Macs that pair the two
+/// with automatic graphics switching. Their AMD drivers hang under load and
+/// take the window server down with them, restarting the Mac (a 2016 15-inch
+/// with a Radeon Pro 455, the window's command buffers pending), while the
+/// Intel GPU drives the display anyway. `None` keeps `adapter`: no AMD GPU,
+/// or no low-power GPU that drives a display (iMacs and Mac Pros, whose Intel
+/// GPU, if exposed at all, is headless and would cost a copy every frame).
+#[cfg(target_os = "macos")]
+async fn integrated_over_amd(
+	instance: &wgpu::Instance,
+	adapter: &wgpu::Adapter,
+) -> Option<wgpu::Adapter> {
+	use objc2_metal::MTLDevice as _;
+	if !adapter.get_info().name.starts_with("AMD") {
+		return None;
+	}
+	let options = wgpu::RequestAdapterOptions {
+		power_preference: wgpu::PowerPreference::LowPower,
+		..Default::default()
+	};
+	let integrated = instance.request_adapter(&options).await.ok()?;
+	// SAFETY: the Metal device is only read, and the guard drops before
+	// `integrated` is returned.
+	let displays = unsafe { integrated.as_hal::<wgpu::hal::api::Metal>() }.is_some_and(|hal| {
+		let device = hal.raw_device();
+		device.isLowPower() && !device.isHeadless()
+	});
+	if !displays {
+		tracing::debug!(
+			integrated = %integrated.get_info().name,
+			"integrated gpu drives no display; keeping the amd gpu"
+		);
+	}
+	displays.then_some(integrated)
+}
+
 /// Whether `adapter` rasterizes on the CPU ([`is_software`]).
 fn software(adapter: &wgpu::Adapter) -> bool {
 	let info = adapter.get_info();
@@ -240,9 +277,11 @@ impl Gpu {
 	/// the browser resolves adapter and device asynchronously.
 	///
 	/// `STENCIL_GPU=low-power` picks the integrated GPU on dual-GPU machines;
-	/// unset or `high-performance` picks the discrete one. Single-GPU
-	/// machines get their only adapter either way. The browser has no
-	/// environment, so the web always asks for high performance.
+	/// unset or `high-performance` picks the discrete one, except that unset,
+	/// an Intel Mac draws on its Intel GPU rather than its AMD one
+	/// (`integrated_over_amd`). Single-GPU machines get their only adapter
+	/// either way. The browser has no environment, so the web always asks for
+	/// high performance.
 	///
 	/// A software adapter (WARP on Windows) is the last resort: Windows tries
 	/// Vulkan and then OpenGL first ([`fallbacks`]).
@@ -310,11 +349,13 @@ impl Gpu {
 		)
 	)]
 	async fn open_with(descriptor: wgpu::InstanceDescriptor) -> Result<Self, Error> {
-		let power_preference = match std::env::var("STENCIL_GPU").as_deref() {
-			Err(_) | Ok("high-performance") => wgpu::PowerPreference::HighPerformance,
-			Ok("low-power") => wgpu::PowerPreference::LowPower,
+		let chosen = match std::env::var("STENCIL_GPU").as_deref() {
+			Err(_) => None,
+			Ok("high-performance") => Some(wgpu::PowerPreference::HighPerformance),
+			Ok("low-power") => Some(wgpu::PowerPreference::LowPower),
 			Ok(other) => return Err(Error::Preference(other.to_owned())),
 		};
+		let power_preference = chosen.unwrap_or(wgpu::PowerPreference::HighPerformance);
 		// FXC ships with Windows. wgpu's default (`Auto`) loads a bare
 		// `dxcompiler.dll` through the DLL search path, which includes `PATH`,
 		// so another app's copy (Obsidian's crashes with 0xc000001d) ends up
@@ -357,6 +398,16 @@ impl Gpu {
 			.request_adapter(&options)
 			.await
 			.map(|adapter| (instance, adapter));
+		#[cfg(target_os = "macos")]
+		let power_preference = if chosen.is_none()
+			&& let Ok((instance, adapter)) = &mut found
+			&& let Some(integrated) = integrated_over_amd(instance, adapter).await
+		{
+			*adapter = integrated;
+			wgpu::PowerPreference::LowPower
+		} else {
+			power_preference
+		};
 		// A fallback replaces a software adapter with a hardware one, and no
 		// adapter with any; one the renderer cannot run on never does.
 		for &backends in fallbacks {

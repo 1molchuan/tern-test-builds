@@ -195,6 +195,9 @@ objc2-image-io = { version = "0.3.2", default-features = false, features = [
 # stencil-procs (macOS): per-process GPU time and device utilization from the
 # IOAccelerator registry entries.
 objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "libc"] }
+# stencil-gfx (macOS): whether a GPU drives displays, to draw on an Intel Mac's
+# Intel GPU rather than its AMD one (already in the tree through wgpu).
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
 objc2-quartz-core = "0.3.2"
 # stencil-screen (macOS): display capture (ScreenCaptureKit).
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
