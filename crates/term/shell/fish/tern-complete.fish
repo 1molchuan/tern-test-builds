@@ -1,4 +1,4 @@
-# Native completion for Tern. Sourced by
+# Native completion for Tern (protocol: crates/term/src/completion.rs). Sourced by
 # the fish integration when the pane has TERN_COMPLETE=1.
 #
 # Tab asks fish for the completions of the line up to the cursor

@@ -1,4 +1,4 @@
-//! Git diff latency on a 10 000-line file (plan §4.4.4, the inline diff):
+//! Git diff latency on a 10 000-line file (the inline diff):
 //! the cold diff ([`git::compare`]: both sides hashed and diffed, no state
 //! kept) and the re-diff after a keystroke, end to end through
 //! [`git::Changes`] (incremental: the edited line rehashed, the hunks

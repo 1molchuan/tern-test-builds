@@ -286,7 +286,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 }
 
-/// The head icon of an omp panel sheet (`omp.overlay.<name>`, §9).
+/// The head icon of an omp panel sheet (`omp.overlay.<name>`).
 fn sheet_icon(role: &str) -> Option<Icon> {
 	let name = match role.strip_prefix("omp.overlay.")? {
 		"usage" => "gauge",

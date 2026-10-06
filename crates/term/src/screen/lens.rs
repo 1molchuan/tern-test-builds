@@ -612,7 +612,7 @@ fn block_running(doc: &Document) -> bool {
 		== Some("running")
 }
 
-/// Where `csi` goes while diverting (§4.3 lists the aborts).
+/// Where `csi` goes while diverting.
 fn route(csi: &Csi<'_>) -> Route {
 	let first = csi.params.get(0);
 	match (csi.leader, csi.intermediates, csi.final_byte) {

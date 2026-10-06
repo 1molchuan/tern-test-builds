@@ -1,5 +1,5 @@
-/* omp's dock: the liquid-glass composer with its context hairline and
-   bottom bar (model and effort chips, facts, usage,
+/* omp's dock: the liquid-glass composer with its
+   context hairline and bottom bar (model and effort chips, facts, usage,
    send), the working row, steering pills and HUD pills above it, the
    caret-anchored autocomplete, and the `meter` kind. One floating object:
    HUD → queue → working row → glass bar. There is no status strip: the

@@ -108,7 +108,7 @@ pub fn siblings(ctx: &Ctx, b: u32) -> Vec<u32> {
 		.collect()
 }
 
-/// ⏎: splits the block at the caret (see plan §4.7.1).
+/// ⏎: splits the block at the caret.
 ///
 /// A paragraph gets a
 /// blank line; a list item continues with the same marker, indentation and

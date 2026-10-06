@@ -1,5 +1,5 @@
 //! [`ExternalView`]: PDFs, video and audio shown by the platform's own
-//! reader and players (plan §4.6, §5.8): the page area is a web view slot
+//! reader and players: the page area is a web view slot
 //! ([`stencil_ui::Document::embed_web`]) pointed at the file's `file:` URL.
 //! macOS and iOS load it with `WebKit`'s `loadFileURL:allowingReadAccessToURL:`
 //! scoped to that one file (nothing beside it is readable to the page), and

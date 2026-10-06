@@ -1,6 +1,6 @@
-//! The find bar of the code and hex views (plan §4.4.3, §4.6): floating
-//! glass at the view's top-right that drops to the bottom-right when it
-//! would cover the current match. It never reflows the view.
+//! The find bar of the code and hex views: floating glass at the view's
+//! top-right that drops to the bottom-right when it would cover the current
+//! match. It never reflows the view.
 //!
 //! - Query field, match count (`3 of 1,204`, `100,000+` past the cap), toggles
 //!   Aa (case), `ab` (whole word), `.*` (regex), `⌶` (in selection); ⌥⌘F

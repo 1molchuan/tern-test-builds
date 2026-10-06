@@ -1,4 +1,4 @@
-//! Caret motion over visible characters (plan §4.7.1 "caret model").
+//! Caret motion over visible characters.
 //!
 //! Hidden syntax is never a stop, escapes and entities are one character,
 //! an atom is one stop, empty blocks (gaps, hollow list items and quotes,

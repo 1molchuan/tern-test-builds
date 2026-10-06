@@ -102,7 +102,7 @@ pub const STICKY: usize = 5;
 const INDENT: f32 = 14.0;
 /// Overscan rows filled per frame after a sync deferred them: one row's
 /// fill (its `top`, what its new state reaches, its label) keeps a frame
-/// within the §6 keystroke budget.
+/// within the keystroke budget.
 const REFILL_ROWS: usize = 1;
 /// Folders past this many entries show their count.
 const HUGE: usize = 20_000;

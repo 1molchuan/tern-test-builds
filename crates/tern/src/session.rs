@@ -693,7 +693,7 @@ pub struct Toast {
 }
 
 /// Shell completion traffic for the window's popover
-/// ([`crate::view::complete`]).
+/// ([`crate::view::complete`], [`stencil_term::completion`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Completing {
 	/// The focused pane's shell asked, and the request was acked.

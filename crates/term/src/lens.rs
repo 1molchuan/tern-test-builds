@@ -3,8 +3,8 @@
 //! At `OSC 133;C` the screen asks [`Lenses::open`] for a [`Lens`] for the
 //! reported command line; with one, the command's output is diverted into a
 //! terminal-originated block surface (`SurfaceMode::Block`) that keeps the
-//! raw bytes and shows the lens's native view. The screen machinery lives in
-//! `screen/lens.rs`.
+//! raw bytes and shows the lens's native view. The screen machinery lives
+//! in `screen/lens.rs`.
 
 use std::{ops::Range, path::Path, time::Duration};
 

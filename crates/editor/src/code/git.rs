@@ -1,5 +1,5 @@
-//! Git changes (plan §4.4.4): the text against the version of the file the
-//! host read from its repository ([`Bases`], [`CodeView::set_git_bases`]).
+//! Git changes: the text against the version of the file the host read from
+//! its repository ([`Bases`], [`CodeView::set_git_bases`]).
 //!
 //! **Baseline.** [`pick_first`] of `(unstaged, staged)`: text that differs from
 //! the index shows its changes against the index ("vs index"); text equal

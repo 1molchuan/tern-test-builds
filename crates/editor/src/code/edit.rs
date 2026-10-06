@@ -7,7 +7,7 @@
 //! The view applies the result to its document; these functions never touch
 //! the UI, so they are tested directly.
 //!
-//! Semantics (plan §4.4.2):
+//! Semantics:
 //!
 //! - Typing replaces every selection; brackets and quotes auto-close when the
 //!   caret is not inside a string or comment token and the next character is a
@@ -755,7 +755,7 @@ pub fn cut(cx: &Ctx<'_>) -> Outcome {
 
 /// The save-time fixes `.editorconfig` asks for, as one undoable edit.
 ///
-/// Applied before writing (plan §4.4.5): `trim` deletes trailing blanks on
+/// Applied before writing: `trim` deletes trailing blanks on
 /// every line (`trim_trailing_whitespace`); `final_newline` makes the text
 /// end with one line break (`Some(true)`, inserting `eol` when missing) or
 /// with none (`Some(false)`, removing the trailing breaks)

@@ -497,7 +497,7 @@ fn cells<A: 'static>(
 	let t = el(ui, row, Tag::Span, "sf-dt");
 	code::paint_line(ui, t, &line.text, line.spans.as_ref(), &line.emph);
 	// Changed lines: faint guides every indent unit through the leading
-	// whitespace (omp's `····` dots, §7.4).
+	// whitespace (omp's `····` dots).
 	if marker != " "
 		&& let Some((width, unit)) = indent(&line.text)
 	{

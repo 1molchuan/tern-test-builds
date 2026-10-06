@@ -4,7 +4,7 @@
 //! `stencil-term` asks the host's [`Lenses`] registry for a [`Lens`]; Tern
 //! installs this crate's [`Registry`]. With a lens, the command's output is
 //! diverted into a block surface that keeps the raw bytes and shows the
-//! lens's native view beside them (`docs/src/guides/lenses.md`).
+//! lens's native view beside them.
 //!
 //! A lens works in three steps:
 //!

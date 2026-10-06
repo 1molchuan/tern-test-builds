@@ -1,6 +1,5 @@
-//! Every size limit of the file views in one table (plan §4.6, §5.3–§5.4,
-//! open question 12), so tuning after a bench on real machines is a change
-//! here only.
+//! Every size limit of the file views in one table, so tuning after a bench
+//! on real machines is a change here only.
 //!
 //! | Size of the file | [`Tier`] | What it gets |
 //! |---|---|---|

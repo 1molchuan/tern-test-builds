@@ -1,4 +1,4 @@
-//! The hex view (plan §4.6): binaries as painted rows of sixteen bytes,
+//! The hex view: binaries as painted rows of sixteen bytes,
 //!
 //! ```text
 //! 00000000  48 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 00 00 00  |Hello world.....|

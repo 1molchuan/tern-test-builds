@@ -19,10 +19,9 @@
 //! hidden or shown (the appearance and Reduce Motion go out from
 //! [`crate::session::Session::set_surface_view`]).
 //!
-//! Command blocks (`SurfaceMode::Block`) are closed, program-less
-//! surfaces: they mount in their anchor row's place like a closed inline
-//! surface, are never acknowledged, and what their views would tell a
-//! program is dropped.
+//! Command blocks (`SurfaceMode::Block`) are closed, program-less surfaces:
+//! they mount in their anchor row's place like a closed inline surface, are
+//! never acknowledged, and what their views would tell a program is dropped.
 //!
 //! A single thumbnail darkroom job mounts copies into grid mirrors
 //! ([`mirror`]). Copies sync and fit only during that job ([`sync_copies`]),

@@ -1,4 +1,4 @@
-//! The code view on a generated 1M-line file (plan §6): open to first
+//! The code view on a generated 1M-line file: open to first
 //! paint, steady scroll frames and keystrokes, measured headless on the
 //! real paint path. A counting allocator proves a steady scroll frame
 //! allocates nothing: in the view (its scroll, layout and paint) nor in the

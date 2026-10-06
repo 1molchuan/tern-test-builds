@@ -17,10 +17,10 @@
 //! Caps: 10,000 groups or 64 MiB of stored text; the oldest groups go first
 //! (the newest group is always kept, so a huge reload stays undoable).
 //!
-//! Collaboration (§5.9): each window undoes only its own edits. A remote or
-//! disk change applied to the text is folded in with
-//! [`History::transform_all`], which transforms every stored change (and its
-//! selections) over it, newest first, so undo never clobbers others' text.
+//! Collaboration: each window undoes only its own edits. A remote or disk
+//! change applied to the text is folded in with [`History::transform_all`],
+//! which transforms every stored change (and its selections) over it,
+//! newest first, so undo never clobbers others' text.
 
 use std::collections::VecDeque;
 

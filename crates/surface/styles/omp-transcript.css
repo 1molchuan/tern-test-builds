@@ -1,6 +1,6 @@
-/* omp's transcript: messages, thinking, notices, errors, compaction,
-   TTSR, markers and the welcome card. Messages stay generic
-   compositions; the look lives here, keyed by [data-role].
+/* omp's transcript: messages, thinking, notices,
+   errors, compaction, TTSR, markers and the welcome card. Messages stay
+   generic compositions; the look lives here, keyed by [data-role].
    Rhythm: blocks --sf-block-gap (16px) apart, 24px before a turn,
    parts of a message --sf-inner-gap apart. Frames: the user message and the
    error frame; everything else is inline (no ring, no fill). */
@@ -214,7 +214,7 @@
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 
-/* ---------- thinking: a quiet inline disclosure (§1.4) */
+/* ---------- thinking: a quiet inline disclosure */
 .sf-section:is([data-role='omp.thinking'], [data-role='omp.thinking.live']) {
 	align-items: flex-start;
 	margin-bottom: 0;

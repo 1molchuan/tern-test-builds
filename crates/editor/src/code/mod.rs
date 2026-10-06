@@ -1,4 +1,4 @@
-//! The code view: plain text and code, painted (plan §4.4, §5.3, §5.5).
+//! The code view: plain text and code, painted.
 //!
 //! One painted element (`.ed-text`) draws the visible rows, the gutter,
 //! carets and selections ([`paint`]); a small DOM layer holds the overlay

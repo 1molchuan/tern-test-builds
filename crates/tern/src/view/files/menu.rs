@@ -1,5 +1,5 @@
-//! The Files pane's native context menus (plan §4.13): a row's (file,
-//! folder or several items), the empty area's and the header ⋯ button's.
+//! The Files pane's native context menus: a row's (file, folder or several
+//! items), the empty area's and the header ⋯ button's.
 //! Every id starts with `files.`; [`action`] runs them.
 
 use stencil_window::{Action, Menu};

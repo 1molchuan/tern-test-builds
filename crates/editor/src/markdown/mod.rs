@@ -1,5 +1,5 @@
 //! The editorial Markdown editor: Markdown rendered as a document you edit
-//! in place (plan §4.7.1, §5.7).
+//! in place.
 //!
 //! The source text is the only truth. The view renders it through kit's one
 //! Markdown builder ([`stencil_kit::markdown::Builder`]) with a source-map
@@ -530,7 +530,7 @@ impl MarkdownEditor {
 	}
 
 	/// Where the view stands for the mode toggle (⌘E): the caret when it is
-	/// on screen, else the top visible block (plan §4.7.3).
+	/// on screen, else the top visible block.
 	pub fn anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> Anchor {
 		let top = ui.rect(self.root).y;
 		if let Some(rect) = self.caret_rect(ui, self.sel.head)

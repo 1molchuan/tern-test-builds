@@ -1,4 +1,4 @@
-# Native completion for Tern. Sourced by
+# Native completion for Tern (protocol: crates/term/src/completion.rs). Sourced by
 # kitty-integration when the pane has TERN_COMPLETE=1.
 #
 # Tab still runs zsh's own completion system, but through a `compadd` wrapper

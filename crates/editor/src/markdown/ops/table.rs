@@ -1,4 +1,4 @@
-//! GFM tables: cells, Tab/⏎ movement and structural edits (plan §4.7.1).
+//! GFM tables: cells, Tab/⏎ movement and structural edits.
 //!
 //! Structural edits rewrite only the rows they change, and in those rows
 //! only pipes and padding: cell text is kept byte for byte. A table whose

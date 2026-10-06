@@ -71,9 +71,9 @@ pub fn children(node: &Node) -> Children {
 		Kind::Image => Children::Slot,
 		// Cards and sections put their `head` child in the header row.
 		Kind::Card | Kind::Section | Kind::List | Kind::Status => Children::Own,
-		// Preview children go where their role says (§5.3).
+		// Preview children go where their role says.
 		Kind::Prefs => Children::Own,
-		// A tool's body and an agent's expanded content (§7.2, §7.6).
+		// A tool's body and an agent's expanded content.
 		Kind::Tool | Kind::Agent => Children::Own,
 		// A command block shows its native view or its raw output.
 		Kind::Block => Children::Own,

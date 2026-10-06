@@ -1,6 +1,6 @@
-//! The document as top-level chunks (plan §5.7 "incremental"): a mirror of
-//! the text, its chunk boundaries, each chunk's parse (source map) and its
-//! height, measured or estimated.
+//! The document as top-level chunks: a mirror of the text, its chunk
+//! boundaries, each chunk's parse (source map) and its height, measured or
+//! estimated.
 //!
 //! An edit re-chunks only from the chunk before it up to the first
 //! boundary that matches an old one past the edit (every chunk start is a

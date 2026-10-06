@@ -10,8 +10,8 @@
 //! row's start (first non-blank first, then column 0) and end, ⌘↑/↓ to the
 //! document's ends, ⇧ extends every motion.
 //!
-//! Multi-cursor (plan §4.4.1): ⌘D adds the next occurrence of the primary
-//! selection (or selects the word under the caret, then matches whole words
+//! Multi-cursor: ⌘D adds the next occurrence of the primary selection (or
+//! selects the word under the caret, then matches whole words
 //! case-sensitively), ⌥⌘D moves the primary to the next occurrence, ⇧⌘L
 //! selects every occurrence, ⌃⇧↑/↓ add a caret on the row above the
 //! topmost / below the bottommost caret, ⌥⇧I puts a caret at each line end

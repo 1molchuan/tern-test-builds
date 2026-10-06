@@ -1,4 +1,4 @@
-# Native completion for Tern. Sourced by
+# Native completion for Tern (protocol: crates/term/src/completion.rs). Sourced by
 # the bash integration when the pane has TERN_COMPLETE=1.
 #
 # Tab runs the completion bash would run for the word before the cursor: the

@@ -2619,9 +2619,9 @@ fn release(app: &mut Tern, id: u64, ev: &mut Event) {
 	commit(app, id, target, at, v);
 }
 
-/// Where a card released at `at` moving at `v` goes (plan §3.5): an armed
-/// dock (unless thrown), a side stash, the corner nearest its projection in
-/// the frame under the pointer.
+/// Where a card released at `at` moving at `v` goes: an armed dock (unless
+/// thrown), a side stash, the corner nearest its projection in the frame
+/// under the pointer.
 fn decide(app: &Tern, d: &Drag, at: gfx::Rect, v: (f64, f64), local: (f32, f32)) -> Target {
 	if let Some((pane, dir, share)) = d.armed
 		&& v.0.hypot(v.1) <= THROW_SPEED

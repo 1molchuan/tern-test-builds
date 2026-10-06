@@ -1155,7 +1155,7 @@ pub struct Settings {
 	/// Recognized commands (git, ls, cargo, docker…) show their output as
 	/// native blocks, the raw output one toggle away; off, they print cells.
 	pub command_lenses:          bool,
-	/// Plugins under `<config>/plugins` (`crates/tern/PLUGINS.md`) load on
+	/// Plugins under `<config>/plugins` (`docs/sdk`) load on
 	/// this machine; off, none does.
 	pub plugins:                 bool,
 	/// Plugin ids that stay unloaded while [`Self::plugins`] is on.

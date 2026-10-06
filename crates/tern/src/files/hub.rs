@@ -123,7 +123,7 @@ pub const LINGER: Duration = Duration::from_secs(120);
 pub const MAX_TEXT: u64 = stencil_editor::limits::TEXT;
 
 /// The largest text file opened for editing: larger ones stream to the
-/// window read-only (plan §4.6, [`stencil_editor::limits::Tier::Paged`]).
+/// window read-only ([`stencil_editor::limits::Tier::Paged`]).
 const MAX_EDITABLE: u64 = stencil_editor::limits::EDITABLE;
 
 /// How long after its last edit a dirty buffer is journaled.

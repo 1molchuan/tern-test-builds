@@ -1,5 +1,5 @@
-//! `prefs`: the program's settings drawn as the kit
-//! Preferences page (`crates/kit/styles/prefs.css`).
+//! `prefs` (`docs/sdk/src/elements/work.md`): the program's settings drawn as
+//! the kit Preferences page (`crates/kit/styles/prefs.css`).
 //!
 //! In a screen surface's `main` it is a full page over the pane; in `layer`
 //! (omp's `/settings` over a live session) it is the kit's sheet (`.pf.sheet`:

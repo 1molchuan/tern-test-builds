@@ -1,5 +1,5 @@
-//! `tool`: one tool call as data for the head plus generic children for
-//! the body.
+//! `tool` (`docs/sdk/src/elements/work.md`): one tool call as data for the
+//! head plus generic children for the body.
 //!
 //! The kind draws the head (icon, verb, target, meta, badges, note, exit
 //! chip, timer, status glyph, chevron, hover actions), the single frame (or
@@ -118,7 +118,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Marks each body child that differs in kind from the one before it: the
-/// sheet draws a hairline above it (§7.2: code | output | stats).
+/// sheet draws a hairline above it (code | output | stats).
 fn divide<A: HasUi>(cx: &mut Cx<'_, A>, kids: &[String]) {
 	let mut prev: Option<Kind> = None;
 	for id in kids {

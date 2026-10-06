@@ -1,4 +1,4 @@
-//! `checklist` and `agent`: omp's todo list
+//! `checklist` and `agent` (`docs/sdk/src/elements/work.md`): omp's todo list
 //! and subagent rows as live data.
 //!
 //! `checklist` DOM, by `mode`:

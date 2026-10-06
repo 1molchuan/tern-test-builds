@@ -1,4 +1,4 @@
-//! File operations from the tree (plan §4.11).
+//! File operations from the tree.
 //!
 //! The inline rename field and the phantom new entry, trash, copy / cut /
 //! paste, undo, the path and terminal helpers and Quick Look, plus the toasts

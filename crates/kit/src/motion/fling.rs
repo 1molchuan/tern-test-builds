@@ -280,7 +280,7 @@ mod tests {
 		let (x, v) = p.eval(220.0, -441.0, ms / 1000.0);
 		assert!(x.abs() < 0.5 && v.abs() < 10.0);
 		// Visually at rest (within a pixel, under a quarter pixel per 120 Hz
-		// frame, for good) inside the plan's budget of 480 ms.
+		// frame, for good) inside a 480 ms budget.
 		let moving = |t: f64| {
 			let (x, v) = p.eval(220.0, -441.0, t);
 			let (y, w) = p.eval(-140.0, 281.0, t);

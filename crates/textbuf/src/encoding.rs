@@ -1,8 +1,8 @@
 //! Bytes ↔ text: binary sniffing, encoding detection, streaming decode,
 //! line-ending and indentation detection, and streaming encode.
 //!
-//! Detection (§4.4.5) is deliberately simple and honest: a BOM picks
-//! UTF-8 / UTF-16LE / UTF-16BE; otherwise text that is valid UTF-8 is UTF-8;
+//! Detection is deliberately simple and honest: a BOM picks UTF-8 /
+//! UTF-16LE / UTF-16BE; otherwise text that is valid UTF-8 is UTF-8;
 //! anything else is Windows-1252 (which maps every byte, so it never fails).
 //! No statistical guessing.
 //!

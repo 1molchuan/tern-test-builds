@@ -1,4 +1,4 @@
-//! Native shell completion.
+//! Native shell completion (protocol: [`stencil_term::completion`]).
 //!
 //! The focused pane's shell sends its Tab candidates (`cmp;q`); the session
 //! acks them and queues them ([`Completing`]), and this popover shows them

@@ -1,4 +1,4 @@
-//! The `block` kind: one shell command's
+//! The `block` kind (`docs/sdk/src/elements/work.md`): one shell command's
 //! output, diverted from the grid and read by a lens.
 //!
 //! Props: `cmd` (the line as typed), `line` (the recognized line), `cwd`,

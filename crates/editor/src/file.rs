@@ -1325,8 +1325,8 @@ impl FileView {
 	/// Shows the file in `mode` (the host calls it after
 	/// [`EditorHost::mode`] persisted the choice). Rendered ↔ Source keeps
 	/// the caret and selection (both are source offsets) and holds the
-	/// anchor line at the same viewport y (plan §4.7.3); the next
-	/// [`FileView::show`] applies it once the other view laid out.
+	/// anchor line at the same viewport y; the next [`FileView::show`]
+	/// applies it once the other view laid out.
 	pub fn set_mode<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>, mode: Mode) {
 		if self.mode == mode {
 			return;

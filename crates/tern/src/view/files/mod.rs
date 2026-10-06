@@ -227,7 +227,7 @@ pub struct TreeView {
 	view_key:     Option<(stencil_files::model::View, bool)>,
 	/// UI thread CPU time (ms) the last filter answer took to apply: the
 	/// results' model and the rows, with the style and layout their scroll
-	/// forced (`state`, §6 "Filter keystroke").
+	/// forced (`state`).
 	pub apply_ms: f64,
 	/// Drag and drop state ([`drag`]).
 	pub drag:     drag::DragState,

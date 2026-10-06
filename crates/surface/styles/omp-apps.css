@@ -161,7 +161,7 @@
 	}
 }
 
-/* ---------- git (§10): diff on the left, the changes sheet docked right */
+/* ---------- git: diff on the left, the changes sheet docked right */
 .sf-row[data-role='omp.app.git'] {
 	align-items: stretch;
 	gap: 0;
@@ -505,7 +505,7 @@
 	background: rgb(from var(--accent) r g b/14%);
 }
 
-/* ---------- ps / top (§10): a page with a selectable process list and an action bar */
+/* ---------- ps / top: a page with a selectable process list and an action bar */
 .sf-col[data-role='omp.app.ps'] {
 	min-height: 0;
 	gap: 14px;
@@ -588,7 +588,7 @@
 	box-shadow: inset 0 1px 0 var(--l1);
 }
 
-/* ---------- cleanse board (§10): repair lanes as agent rows under a lane meter */
+/* ---------- cleanse board: repair lanes as agent rows under a lane meter */
 .sf-row[data-role='omp.cleanse.head'] {
 	gap: 12px;
 }
@@ -612,7 +612,7 @@
 	background: var(--l1);
 }
 
-/* ---------- autoresearch (§10): the run trend above the table */
+/* ---------- autoresearch: the run trend above the table */
 .sf-chart[data-role='omp.autoresearch.trend'] {
 	padding: 4px 0;
 }

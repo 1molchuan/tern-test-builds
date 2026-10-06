@@ -1,7 +1,6 @@
-//! `markdown::ops` on before/after sources, and the plan §10.3 properties
-//! over the oracle fixtures: random edits change no byte outside the
-//! edited block and its seams, and the result re-parses to the intended
-//! structure.
+//! `markdown::ops` on before/after sources, and properties over the oracle
+//! fixtures: random edits change no byte outside the edited block and its
+//! seams, and the result re-parses to the intended structure.
 //!
 //! Sources mark the selection inline: `‸` a caret, `«` … `»` a selection
 //! (anchor at `«`).

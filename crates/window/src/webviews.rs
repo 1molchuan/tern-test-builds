@@ -151,8 +151,8 @@ struct Live {
 }
 
 /// Whether every frame's geometry commit went out with that frame's
-/// present: the debug evidence of transactional web view geometry (plan
-/// §5), read over the control channel (`stats` `webGeometry`).
+/// present: the debug evidence of transactional web view geometry, read
+/// over the control channel (`stats` `webGeometry`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Evidence {
 	/// Frames that committed web view geometry.

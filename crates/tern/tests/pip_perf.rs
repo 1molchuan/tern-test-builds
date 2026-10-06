@@ -1,8 +1,8 @@
-//! Dragging a picture in picture stays within its frame budget: each
-//! steady pointer move restyles the card alone (plus the accent bracket
-//! on the frames where the target corner changes) and lays nothing out,
-//! the press and the release restyle only the card and its guides, and
-//! no frame goes over the 8.3 ms budget.
+//! Dragging a picture in picture stays within its frame budget: each steady
+//! pointer move restyles the card alone (plus the accent bracket on the
+//! frames where the target corner changes) and lays nothing out, the press
+//! and the release restyle only the card and its guides, and no frame goes
+//! over the 8.3 ms budget.
 //!
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock
 //! with timing on: one pointer event a frame, as a 120 Hz mouse sends.

@@ -65,7 +65,7 @@ const ALIASES: &[(&str, Icon)] = &[
 	("providers", Icon::Server),
 	("plugins", Icon::Box),
 	("advisor", Icon::Sparkle),
-	// Picker heads and scopes (§4.7).
+	// Picker heads and scopes.
 	("git-branch", Icon::Branch),
 	("sparkles", Icon::Sparkle),
 	// Slash-command icons (omp's `SlashCommandIconName`) not named after a
@@ -148,8 +148,8 @@ const ROLES: &[(&str, Icon)] = &[
 	("advisor", Icon::Sparkle),
 ];
 
-/// Command lens families (the segment after `lens.` in a block's role)
-/// and their icons.
+/// Command lens families (the segment after `lens.` in a block's role) and
+/// their icons.
 const LENSES: &[(&str, Icon)] = &[
 	("git", Icon::Branch),
 	("gh", Icon::Merge),

@@ -1,6 +1,6 @@
 //! Editorial edits as pure functions from source to [`Transaction`]s.
 //!
-//! The Markdown source is the only truth (plan §4.7, §5.7): the rendered
+//! The Markdown source is the only truth: the rendered
 //! editor never serializes a tree, it asks these functions what bytes an
 //! intent changes. Each op reads a [`Ctx`] — a region of the document's
 //! source, the [`SourceMap`] of that region, where the region sits in the
@@ -39,8 +39,8 @@ use self::inline::{Inline, Kind, Link, NONE, Piece};
 /// space (the caret moves) and the ops see them as content.
 pub const PARSE: Options = Options { skip_title: false, trailing_spaces: true };
 
-/// The document's own conventions, which new syntax follows (plan §4.7.1:
-/// "marker choice follows the document").
+/// The document's own conventions, which new syntax follows (marker choice
+/// follows the document).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Style {
 	/// Emphasis delimiter (`*` or `_`): the document's first emphasis.
@@ -472,7 +472,7 @@ pub(crate) fn blank_line(src: &str, start: usize) -> bool {
 	src[start..line_end(src, start)].trim().is_empty()
 }
 
-/// Whether `at` is an empty block (a *gap*, plan §4.3.3's "Type / for blocks").
+/// Whether `at` is an empty block (a *gap*, where "Type / for blocks" shows).
 ///
 /// An empty line outside every top-level block whose previous
 /// line is blank (or the document start) and which is followed by a blank

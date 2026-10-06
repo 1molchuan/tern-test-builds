@@ -1,4 +1,4 @@
-//! Files' drag and drop (plan §4.12).
+//! Files' drag and drop.
 //!
 //! **Out.** A primary press on a row arms ([`arm`]); past [`THRESHOLD`] px
 //! of travel the rows leave as a system drag carrying the selection when
@@ -19,9 +19,9 @@
 //!
 //! **Onto a terminal pane** ([`attach_pane_body`]). Files from anywhere,
 //! or a Files drag of the pane's host, dropped within [`EDGE_ZONE`] of an
-//! edge open in file blocks split off that side (plan §4.2); elsewhere
-//! they are typed at the prompt as quoted paths (relative to the pane's
-//! directory inside it) plus a space, and the pane takes focus; a browser
+//! edge open in file blocks split off that side; elsewhere they are typed
+//! at the prompt as quoted paths (relative to the pane's directory inside
+//! it) plus a space, and the pane takes focus; a browser
 //! block opens the first local file. A terminal whose screen shows a live
 //! surface (omp's chat) is one attach target instead: no edge splits, the
 //! overlay reads *Attach* (*Attach N files*), and the drop pastes the

@@ -1,5 +1,5 @@
-//! `chart`: series data drawn natively, the usage
-//! heatmap and app dashboards.
+//! `chart` (`docs/sdk/src/elements/motion.md`): series data drawn natively,
+//! the usage heatmap and app dashboards.
 //!
 //! DOM:
 //! - `div.sf-chart[data-kind][data-size](role=figure)`, the fill color in

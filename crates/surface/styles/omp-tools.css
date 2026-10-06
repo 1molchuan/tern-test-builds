@@ -1,5 +1,5 @@
-/* omp tools: the `tool` kind (one frame, a data head, a flattened body),
-   `checklist` (todo card, HUD, reminder) and `agent`
+/* omp tools: the `tool` kind (one frame, a data head,
+   a flattened body), `checklist` (todo card, HUD, reminder) and `agent`
    (subagent rows). Colors are omp's tokens first (--sf-p-*, --sf-tint-*),
    Tern's after; hairlines are always Tern's --l1..--l4. */
 
@@ -429,7 +429,7 @@
 	margin-left: 18px;
 }
 
-/* body flattening (§1.2): nothing inside a tool draws a second frame */
+/* body flattening: nothing inside a tool draws a second frame */
 .sf-tool-body .sf-code,
 .sf-tool-body .sf-diff {
 	background: none;
@@ -553,7 +553,7 @@
 	color: var(--t4);
 }
 
-/* the diff inside a tool (§7.4): toolDiffAdded/Removed fills, fold rows */
+/* the diff inside a tool: toolDiffAdded/Removed fills, fold rows */
 .sf-tool-body .sf-dl.add {
 	background: light-dark(
 		color-mix(in srgb, var(--sf-p-toolDiffAdded, var(--ok)) 12%, transparent),
