@@ -1,0 +1,275 @@
+//! What gives way in omp's composer bar (`omp.composer.bar`) when it is
+//! narrower than all it holds: whole items go, in a fixed order, rather than
+//! each squeezing to a sliver or send running past the composer's edge.
+//!
+//! 1. The folder (the view's `.sf-place` deco). Its leading directories get
+//!    only the room nothing else needs, ellipsized; the folder goes once its
+//!    last directory no longer fits.
+//! 2. The generation rate (`omp.composer.rate`).
+//! 3. The thinking level: the effort chip (`omp.composer.effort`) goes and its
+//!    glyph leads the model chip in place of the model icon, as omp draws the
+//!    two folded into one (`omp.composer.model.effort`), whichever way it was
+//!    asked to. A click on the glyph runs the effort chip's action; the rest of
+//!    the chip still opens the model picker.
+//! 4. The session's spending (`omp.composer.usage`).
+//! 5. The facts (`omp.composer.extras`), once not even one fits whole. Until
+//!    then they take what room is left and drop by their own priorities
+//!    ([`kinds::chrome`]), the last one standing ellipsized.
+//!
+//! Then the model's name ellipsizes. Send always stays.
+//!
+//! [`fit`] measures the bar with every item back at its natural width
+//! (`.sf-measure`: nothing shrinks, every fact shows, the folder is its last
+//! directory, `.sf-leaf`) and takes steps until what is left fits, laying
+//! out after each. A folder still there then gets its leading directories
+//! back, capped (`max-width`) by what they overflow. It runs when the bar's
+//! width or its node's subtree changed, or when a sync changed the view's
+//! decos in it or how anything measures ([`Bar::due`]).
+//!
+//! DOM: an item gone carries `.sf-cut`; the merged glyph is a
+//! `span.sf-deco.sf-effort[data-role=omp.composer.model.effort]` leading the
+//! model chip.
+
+use stencil_term::{Document, Kind, Node};
+use stencil_ui::{
+	EventKind, HasUi, NodeId, Tag, Ui,
+	css::{Keyword, Property},
+};
+
+use crate::{
+	kinds::{self, effort},
+	props::Props,
+	view::{self, Cx},
+};
+
+/// The bar's items in the order they give way, by role; `None` is the
+/// view's folder deco.
+const STEPS: [Option<&str>; 5] = [
+	None,
+	Some("omp.composer.rate"),
+	Some("omp.composer.effort"),
+	Some("omp.composer.usage"),
+	Some("omp.composer.extras"),
+];
+/// The step that merges the effort chip into the model chip.
+const MERGE: usize = 2;
+/// The facts' step, taken only when not one fact fits whole.
+const FACTS: usize = 4;
+
+/// The bar's fit, kept in the view's state.
+#[derive(Default)]
+pub struct Bar {
+	/// A sync changed the view's decos in the bar or how its items measure
+	/// (a new look): the next fit runs even if nothing else moved.
+	pub due: bool,
+	/// The bar element last fitted, its width (px) and its node's subtree
+	/// stamp.
+	fitted:  Option<(NodeId, f32, u64)>,
+	/// The effort glyph merged into the model chip, while drawn.
+	merged:  Option<Merged>,
+}
+
+/// The effort glyph leading the model chip once the effort chip gave way.
+struct Merged {
+	/// Its `span.sf-deco.sf-effort`.
+	el:     NodeId,
+	/// The effort chip's node, whose click it runs.
+	effort: String,
+	/// What it drew.
+	glyph:  effort::Glyph,
+}
+
+/// Fits omp's composer bar to its width (see the module docs); true when the
+/// DOM changed.
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let doc = cx.doc();
+	let bar = view::composer_node(doc)
+		.and_then(|col| view::find_role(doc, col, |r| r == "omp.composer.bar"))
+		.and_then(|n| Some((n, cx.st.nodes.get(n.id())?.el)));
+	let Some((bar, el)) = bar else {
+		let Some(m) = std::mem::take(&mut cx.st.bar).merged else {
+			return false;
+		};
+		if cx.ui.contains(m.el) {
+			cx.ui.remove(m.el);
+		}
+		return true;
+	};
+	let width = cx.ui.box_size(el)[0];
+	let key = (el, width, bar.subtree());
+	if width <= 0.0 || (!cx.st.bar.due && cx.st.bar.fitted == Some(key)) {
+		return false;
+	}
+	cx.st.bar.due = false;
+	cx.st.bar.fitted = Some(key);
+	let before = cx.ui.generation();
+	let drawn = |role: &str| {
+		child(doc, bar, role)
+			.and_then(|n| cx.st.nodes.get(n.id()))
+			.map(|m| m.el)
+	};
+	let place = cx
+		.ui
+		.children(el)
+		.iter()
+		.copied()
+		.find(|&c| cx.ui.has_class(c, "sf-place"));
+	let model = drawn("omp.composer.model");
+	let steps = STEPS.map(|role| role.map_or(place, drawn));
+	let effort = child(doc, bar, "omp.composer.effort");
+	let extras = child(doc, bar, "omp.composer.extras");
+
+	// Everything back at its natural width.
+	for &item in steps.iter().flatten() {
+		cx.ui.remove_class(item, "sf-cut");
+	}
+	if let Some(place) = place {
+		cx.ui.style(place).clear(Property::MaxWidth);
+		cx.ui.add_class(place, "sf-leaf");
+	}
+	if let Some(m) = &cx.st.bar.merged {
+		cx.ui.add_class(m.el, "sf-cut");
+	}
+	if let Some(extras) = extras {
+		view::with_mounted(cx, extras.id(), kinds::unfit);
+	}
+	cx.ui.add_class(el, "sf-measure");
+	cx.ui.flush();
+
+	let mut taken = 0;
+	let mut merged = false;
+	while taken < STEPS.len() {
+		let over = overflow(cx.ui, el);
+		if over <= SLACK
+			|| (taken == FACTS && extras.is_some_and(|x| fact_fits(cx, x, steps[FACTS], over)))
+		{
+			break;
+		}
+		let step = taken;
+		taken += 1;
+		let Some(item) = steps[step] else {
+			continue;
+		};
+		cx.ui.add_class(item, "sf-cut");
+		if step == MERGE
+			&& let (Some(model), Some(effort)) = (model, effort)
+		{
+			merged = merge(cx, model, effort);
+		}
+		cx.ui.flush();
+	}
+	if let Some(place) = place {
+		cx.ui.remove_class(place, "sf-leaf");
+		if !cx.ui.has_class(place, "sf-cut") {
+			cx.ui.flush();
+			let over = overflow(cx.ui, el);
+			if over > SLACK {
+				let width = cx.st.css(cx.ui.box_size(place)[0] - over);
+				cx.ui.style(place).set(Property::MaxWidth, width);
+			}
+		}
+	}
+	cx.ui.remove_class(el, "sf-measure");
+	if !merged
+		&& let Some(m) = cx.st.bar.merged.take()
+		&& cx.ui.contains(m.el)
+	{
+		cx.ui.remove(m.el);
+	}
+	// The facts were measured whole: fit them to the room they now have.
+	if let Some(extras) = extras {
+		cx.st.refit.push(extras.id().to_owned());
+	}
+	cx.ui.generation() != before
+}
+
+/// The child of `bar` with role `role`.
+fn child<'d>(doc: &'d Document, bar: &'d Node, role: &str) -> Option<&'d Node> {
+	doc.children(bar)
+		.find(|n| Props(n.props()).str("role") == Some(role))
+}
+
+/// Whether facts strip `extras` (drawn as `el`, measured whole) keeps room
+/// for its narrowest fact once its items reach `over` px past the bar.
+fn fact_fits<A: HasUi>(cx: &Cx<'_, A>, extras: &Node, el: Option<NodeId>, over: f32) -> bool {
+	let Some(el) = el else { return false };
+	let room = cx.ui.box_size(el)[0] - over;
+	cx.doc()
+		.children(extras)
+		.filter(|n| n.kind() == Kind::Seg)
+		.filter_map(|n| cx.st.nodes.get(n.id()))
+		.any(|m| cx.ui.box_size(m.el)[0] <= room + SLACK)
+}
+
+/// Overflow (px) under [`SLACK`] counts as fitting: layout widths are
+/// fractional.
+const SLACK: f32 = 0.5;
+
+/// How far bar `el`'s items in flow reach past its content box's right edge
+/// (px, 0 or less when they fit; exact while they overflow, as no free space
+/// is left to spread).
+fn overflow<A: 'static>(ui: &Ui<A>, el: NodeId) -> f32 {
+	let l = &ui.node(el).layout;
+	let right = l.width - l.border[1] - l.padding[1];
+	ui.children(el)
+		.iter()
+		.map(|&c| ui.node(c))
+		.filter(|n| n.layout.has_box && !n.style.computed.is(Property::Position, Keyword::Absolute))
+		.map(|n| n.layout.x + n.layout.width - right)
+		.fold(f32::NEG_INFINITY, f32::max)
+}
+
+/// Leads model chip `model` with effort chip `effort`'s glyph at its level;
+/// false when `effort` draws none (an omp that draws the level as a meter:
+/// the chip just goes).
+fn merge<A: HasUi>(cx: &mut Cx<'_, A>, model: NodeId, effort: &Node) -> bool {
+	let doc = cx.doc();
+	let Some(level) = doc
+		.children(effort)
+		.find(|n| n.kind() == Kind::Effort)
+		.and_then(|n| Props(n.props()).str("level"))
+	else {
+		return false;
+	};
+	let mut m = match cx.st.bar.merged.take() {
+		Some(m) if cx.ui.contains(m.el) => m,
+		_ => Merged { el: glyph(cx), effort: String::new(), glyph: effort::Glyph::default() },
+	};
+	let ui = &mut *cx.ui;
+	let lead = ui
+		.children(model)
+		.iter()
+		.copied()
+		.find(|&c| ui.node(c).pseudo.is_none());
+	if lead != Some(m.el) {
+		ui.insert_before(model, m.el, lead);
+	}
+	match Props(effort.props()).str("title") {
+		Some(title) => ui.set_attr(m.el, "title", title.to_owned()),
+		None => ui.remove_attr(m.el, "title"),
+	}
+	effort::paint(ui, m.el, &mut m.glyph, level, cx.env.reduce_motion);
+	ui.remove_class(m.el, "sf-cut");
+	effort.id().clone_into(&mut m.effort);
+	cx.st.bar.merged = Some(m);
+	true
+}
+
+/// A new merged glyph, styled as omp's folded one; a click on it runs the
+/// effort chip's action ([`Merged::effort`]), not the model chip's.
+fn glyph<A: HasUi>(cx: &mut Cx<'_, A>) -> NodeId {
+	let el = cx.ui.create(Tag::Span);
+	cx.ui.add_class(el, "sf-deco");
+	cx.ui.add_class(el, "sf-effort");
+	cx.ui.set_attr(el, "data-role", "omp.composer.model.effort");
+	cx.ui.set_attr(el, "aria-label", "Thinking effort");
+	cx.on(el, EventKind::Click, |st, ui, ev| {
+		let Some(id) = st.bar.merged.as_ref().map(|m| m.effort.clone()) else {
+			return;
+		};
+		if st.click(ui, &id, ev) {
+			ev.stop();
+		}
+	});
+	el
+}

@@ -21,6 +21,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Mission Control and tab peek no longer show omp chats and other tabs nearly empty: each thumbnail is the tab as you last saw it
 - SVG images no longer lose their text when zoomed in the lightbox or opened in a file block
+- omp: a narrow pane's composer bar no longer squeezes its chips or pushes Send past its edge: the folder, tok/s, the thinking level (folded into the model chip) and the session cost give way in turn
 
 ## 0.5.2
 

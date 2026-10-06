@@ -674,6 +674,8 @@ pub struct State {
 	/// The directory chip in the composer bar ([`sync_place`]), while
 	/// drawn, and the place it shows.
 	place:              Option<(NodeId, Placed)>,
+	/// What gave way in the composer bar at its last fit ([`crate::bar`]).
+	pub(crate) bar:     crate::bar::Bar,
 	/// The composer is folded ([`Env::focused`] was false last sync).
 	folded:             bool,
 	/// The composer's text rows' heights when last measured open (px), to
@@ -1446,6 +1448,7 @@ impl View {
 			caption: None,
 			brand: None,
 			place: None,
+			bar: crate::bar::Bar::default(),
 			folded: false,
 			fold_h: FxHashMap::default(),
 			fold_anims: FxHashMap::default(),
@@ -1720,9 +1723,12 @@ impl View {
 			}
 		}
 		cx.st.force = false;
-		changed |= sync_caption(&mut cx);
-		changed |= sync_brand(&mut cx);
-		changed |= sync_place(&mut cx);
+		let mut decos = sync_caption(&mut cx);
+		decos |= sync_brand(&mut cx);
+		decos |= sync_place(&mut cx);
+		// The bar holds other decos, or its items measure anew: fit it again.
+		cx.st.bar.due |= decos || reflow;
+		changed |= decos;
 		sync_fold(&mut cx);
 		changed |= refocus(&mut cx);
 		sweep_orphans(&mut cx);
@@ -1786,6 +1792,8 @@ impl View {
 		{
 			changed |= sync_region(&mut cx, "main", main, reflow);
 		}
+		// Before the fits: the bar leaves its facts to their own fit.
+		changed |= crate::bar::fit(&mut cx);
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx, viewport_moved);
 		// The window was picked by estimates; measured, its blocks can end
@@ -2429,7 +2437,7 @@ fn copy_text(doc: &Document, node: &Node) -> String {
 }
 
 /// The first node under `root` whose role satisfies `role`, depth first.
-fn find_role<'d>(
+pub(crate) fn find_role<'d>(
 	doc: &'d Document,
 	root: &'d Node,
 	role: impl Fn(&str) -> bool,
@@ -2454,7 +2462,7 @@ fn find<'d>(doc: &'d Document, root: &'d Node, want: impl Fn(&Node) -> bool) -> 
 
 /// The dock's composer column (omp's `omp.editor*`) node in `doc`, if omp
 /// shows one.
-fn composer_node(doc: &Document) -> Option<&Node> {
+pub(crate) fn composer_node(doc: &Document) -> Option<&Node> {
 	find_role(doc, doc.get("dock")?, |r| r.starts_with("omp.editor"))
 }
 
@@ -4097,6 +4105,17 @@ pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &st
 }
 
 impl State {
+	/// Runs node `id`'s click action as a click `ev` on its element would,
+	/// for a deco standing in for it (the composer bar's merged effort
+	/// glyph, [`crate::bar`]); false when it has none.
+	pub(crate) fn click<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str, ev: &Event) -> bool {
+		let Some(act) = self.actions.get(id).and_then(|a| a.click.clone()) else {
+			return false;
+		};
+		run_action(self, ui, id, &act, ev);
+		true
+	}
+
 	/// The link click `ev` opens; `None` for other clicks. The regions open
 	/// it, so handlers inside (click actions, list items) leave such clicks
 	/// alone.
@@ -4435,7 +4454,7 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 }
 
 /// Runs `f` on node `id` and its mounted state, when both exist.
-fn with_mounted<A: HasUi>(
+pub(crate) fn with_mounted<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	id: &str,
 	f: impl FnOnce(&mut Cx<'_, A>, &Node, &mut Mounted),

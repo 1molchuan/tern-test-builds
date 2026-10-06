@@ -474,13 +474,29 @@
 	min-height: 24px;
 	margin: 0 -6px -4px;
 }
-/* tok/s: the last generation rate, live while a turn runs, kept between
-   turns; short of room it gives way before the model name does */
+/* short of room, items go whole (bar.rs): the folder, tok/s, the effort chip
+   (its glyph then leads the model chip), the usage. `.sf-measure` is the
+   fit measuring them all at their natural width (`.sf-leaf`: the folder
+   without its leading directories); `.sf-cut` is gone, over the chat
+   styles' own display */
+.sf-row[data-role='omp.composer.bar'].sf-measure > * {
+	flex-shrink: 0 !important;
+}
+.sf-row[data-role='omp.composer.bar'].sf-measure > .sf-status {
+	flex-basis: auto !important;
+}
+.sf-place.sf-leaf > .sf-place-dir {
+	display: none;
+}
+.sf-row[data-role='omp.composer.bar'] .sf-cut {
+	display: none !important;
+}
+[data-role='omp.composer.model'] > .sf-deco.sf-effort:not(.sf-cut) + .sf-icon {
+	display: none;
+}
+/* tok/s: the last generation rate, live while a turn runs, kept between turns */
 [data-role='omp.composer.rate'] {
-	flex: 0 1000 auto;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	flex: none;
 	margin-left: 4px;
 	font: 11.5px/1 var(--tv-font, var(--mono));
 	font-variant-numeric: tabular-nums;
@@ -517,7 +533,7 @@
 .sf-row[data-role='omp.composer.effort']:active {
 	transform: scale(0.97);
 }
-/* model: ✦ name ⌄, the name in full ink, truncating before anything else */
+/* model: ✦ name ⌄, the name in full ink, truncating once nothing else in the bar can go */
 .sf-row[data-role='omp.composer.model'] {
 	flex: 0 1 auto;
 	gap: 5px;
@@ -610,8 +626,8 @@
 	color: var(--t1);
 }
 /* place: the folder the session works in (the host's `.sf-place`, the view's
-   deco before the facts), drawn as a fact. It gives way before the chips: its
-   leading directories ellipsize first, then the last one */
+   deco before the facts), drawn as a fact. It gives way first: its leading
+   directories ellipsize, then it goes */
 .sf-place {
 	flex: 0 1000 auto;
 	display: flex;

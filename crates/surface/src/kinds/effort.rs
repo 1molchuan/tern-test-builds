@@ -51,9 +51,10 @@ const EMBER: &str = "M8 11.2C6.6 11.2 5.9 10.1 6.2 8.9C6.4 9.4 6.8 9.6 7.2 9.6C7
 /// Duration of the first sweep, in ms.
 const SWEEP_MS: f64 = 600.0;
 
-/// A drawn glyph.
+/// A drawn glyph: the kind's mounted state, or the view's for a glyph it
+/// draws itself (the composer bar's merged level, [`crate::bar`]).
 #[derive(Default)]
-struct Glyph {
+pub(crate) struct Glyph {
 	/// The level arc.
 	arc:   Option<NodeId>,
 	/// The level last drawn.
@@ -74,11 +75,21 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		return;
 	}
 	let p = Props(node.props());
-	let level = p.str("level").unwrap_or_default().to_owned();
-	let still = cx.env.reduce_motion;
-	let ui = &mut *cx.ui;
-	let el = m.el;
-	let st = m.state::<Glyph>();
+	if p.str("aria").is_none() {
+		cx.ui.set_attr(m.el, "aria-label", "Thinking effort");
+	}
+	paint(cx.ui, m.el, m.state::<Glyph>(), p.str("level").unwrap_or_default(), cx.env.reduce_motion);
+}
+
+/// Draws glyph `el` at `level` (built on the first call, `st` keeping what
+/// it drew): the arc sweeps in from empty on its first show unless `still`.
+pub(crate) fn paint<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	st: &mut Glyph,
+	level: &str,
+	still: bool,
+) {
 	let arc = if let Some(arc) = st.arc {
 		arc
 	} else {
@@ -86,21 +97,18 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		st.arc = Some(arc);
 		arc
 	};
-	if st.level.as_deref() == Some(level.as_str()) {
+	if st.level.as_deref() == Some(level) {
 		return;
 	}
 	let first = st.level.is_none();
-	st.level = Some(level.clone());
-	let step = rung(&level);
-	ui.set_attr(el, "data-level", level.clone());
+	st.level = Some(level.to_owned());
+	let step = rung(level);
+	ui.set_attr(el, "data-level", level.to_owned());
 	ui.toggle_class(el, "unknown", step.is_none());
 	ui.set_attr(el, "role", "meter");
 	ui.set_attr(el, "aria-valuemin", "0");
 	ui.set_attr(el, "aria-valuemax", (LADDER.len() - 1).to_string());
-	ui.set_attr(el, "aria-valuetext", level);
-	if p.str("aria").is_none() {
-		ui.set_attr(el, "aria-label", "Thinking effort");
-	}
+	ui.set_attr(el, "aria-valuetext", level.to_owned());
 	let (n, token) = step.unwrap_or((0, "thinkingOff"));
 	ui.set_attr(el, "aria-valuenow", n.to_string());
 	let frac = n as f32 / (LADDER.len() - 1) as f32;

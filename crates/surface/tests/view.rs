@@ -2251,6 +2251,80 @@ fn the_composer_bar_names_the_place_before_omps_facts() {
 }
 
 #[test]
+fn a_narrow_composer_bar_drops_whole_items_in_order() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": ""}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "model", "k": "row", "p": {"role": "omp.composer.model", "actions": {"click": "status.model"}}, "c": [
+					{"id": "model.i", "k": "icon", "p": {"name": "model"}},
+					{"id": "model.t", "k": "text", "p": {"text": "Opus 5.5", "wrap": "none"}},
+					{"id": "model.c", "k": "icon", "p": {"name": "chev"}},
+				]},
+				{"id": "effort", "k": "row", "p": {"role": "omp.composer.effort", "actions": {"click": "thinking.cycle"}}, "c": [
+					{"id": "effort.m", "k": "effort", "p": {"level": "high"}},
+					{"id": "effort.t", "k": "text", "p": {"text": "high", "wrap": "none"}},
+				]},
+				{"id": "rate", "k": "rate", "p": {"role": "omp.composer.rate", "value": 29.4, "unit": "tok/s"}},
+				{"id": "extras", "k": "status", "p": {"role": "omp.composer.extras", "transparent": true, "grow": 1}, "c": [
+					{"id": "fact", "k": "seg", "p": {"spans": [{"t": "87% cached"}]}},
+				]},
+				{"id": "usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "$165.51 (+44.42)", "wrap": "none"}},
+				{"id": "send", "k": "kbd", "p": {"role": "omp.composer.send", "keys": ["enter"]}},
+			]},
+		]},
+	]}]]));
+	pane.place = ("work/stencil".into(), "/work/stencil".into());
+	let glyph = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let model = pane.el("model").expect("model drawn");
+		ui.children(model)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-effort") && !ui.has_class(c, "sf-cut"))
+	};
+	// How many of folder · tok/s · effort · usage · facts are gone at `width`.
+	let cut = |pane: &mut Pane, width: f32| -> usize {
+		pane.app.ui.set_viewport(width, 600.0, 1.0);
+		pane.sync(None);
+		let ui = &pane.app.ui;
+		let bar = pane.el("bar").expect("bar drawn");
+		let place = ui
+			.children(bar)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-place"));
+		let items = [place, pane.el("rate"), pane.el("effort"), pane.el("usage"), pane.el("extras")];
+		let gone = items.map(|el| ui.has_class(el.expect("item drawn"), "sf-cut"));
+		let n = gone.iter().take_while(|&&g| g).count();
+		assert!(gone[n..].iter().all(|&g| !g), "{width}px: items go in order: {gone:?}");
+		let send = pane.el("send").expect("send drawn");
+		let (b, send) = (pane.app.ui.rect(bar), pane.app.ui.rect(send));
+		assert!(send.x + send.w <= b.x + b.w + 0.5, "{width}px: send stays in the bar");
+		assert_eq!(glyph(pane).is_some(), n >= 3, "{width}px: the level leads the model chip");
+		n
+	};
+	let widths: Vec<f32> = (0..=30).map(|i| 800.0 - 20.0 * i as f32).collect();
+	let gone: Vec<usize> = widths.iter().map(|&w| cut(&mut pane, w)).collect();
+	assert_eq!(gone.first(), Some(&0), "room for everything");
+	assert_eq!(gone.last(), Some(&5), "only the model and send are left");
+	assert!(gone.is_sorted(), "narrower never brings an item back: {gone:?}");
+	// The level in the model chip still cycles; the rest of the chip opens the
+	// picker.
+	pane.view.take();
+	pane.click(glyph(&pane).expect("merged glyph"));
+	pane.sync(None);
+	let out = pane.view.take();
+	assert_eq!(out, [Output::Event(
+		json!({"ev": "action", "id": "effort", "act": "thinking.cycle", "sf": "s1"})
+	)]);
+	assert_eq!(cut(&mut pane, 800.0), 0, "widening brings everything back");
+}
+
+#[test]
 fn the_programs_hello_brands_its_regions_and_composer() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [

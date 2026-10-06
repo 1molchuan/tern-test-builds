@@ -55,6 +55,7 @@
 //! A host's find shows its current match in surface text through the view
 //! ([`find`]): opened if folded away, marked and measured for scrolling.
 
+mod bar;
 pub mod clock;
 pub mod find;
 mod flow;
