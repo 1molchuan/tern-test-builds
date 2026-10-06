@@ -680,7 +680,7 @@ mod tests {
 		let changed = configure(
 			&mut app,
 			&json!({"settings": {
-				"theme": "Light",
+				"theme": "Dark",
 				"terminal.font_size": 16,
 				"frames_queued": 1,
 				"adjust_cell_height": "20%",
@@ -692,7 +692,7 @@ mod tests {
 		assert_eq!(changed["font_size"], 16);
 		assert_eq!(changed["notebook.start_on_open"], true);
 		assert_eq!(changed.len(), 6, "{changed:?}");
-		assert_eq!(app.session.settings.theme, ThemePref::Light);
+		assert_eq!(app.session.settings.theme, ThemePref::Dark);
 		assert_eq!(app.session.settings.font_size, 16);
 		assert_eq!(app.session.settings.frames_queued, 1);
 		assert_eq!(

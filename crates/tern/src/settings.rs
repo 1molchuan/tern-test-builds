@@ -165,10 +165,10 @@ impl CursorSettings {
 pub enum ThemePref {
 	/// Follow the operating system.
 	System,
-	/// Always light.
-	Light,
-	/// Always dark: the default.
+	/// Always light: the default.
 	#[default]
+	Light,
+	/// Always dark.
 	Dark,
 }
 
@@ -1896,7 +1896,7 @@ mod tests {
 	fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 		let dir = std::env::temp_dir().join(format!("tern-settings-{}", std::process::id()));
 		let settings = Settings {
-			theme: ThemePref::Light,
+			theme: ThemePref::Dark,
 			theme_light: Some(String::from("dark-nord")),
 			layout: Layout::Rail,
 			font_size: 15,
@@ -1955,7 +1955,7 @@ mod tests {
 		assert_eq!(actions("ctrl+b"), Some([].as_slice()));
 		assert_eq!(loaded.font_size, FONT_RANGE.1);
 		assert_eq!(loaded.frames_queued, 1);
-		assert_eq!(loaded.theme, ThemePref::Dark);
+		assert_eq!(loaded.theme, ThemePref::Light);
 		assert_eq!(loaded.keymap, KeymapPreset::Tern);
 		assert_eq!(loaded.prompt(), Some(PromptStyle::Imported));
 		let parts = &loaded.prompt_parts;

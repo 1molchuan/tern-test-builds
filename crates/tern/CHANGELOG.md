@@ -46,10 +46,13 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Frames queued (Settings › Advanced › Rendering) is 3 instead of 2 for everyone, keeping heavy animation smoother: its `settings.json` key is now `frames_queued`, so a value picked before goes back to the default
 - `settings.json` keeps only the settings changed from their defaults, so a default a later version improves reaches you unless you picked otherwise; values already at today's defaults leave the file at the next save
 - Settings › Databases no longer has a Restore defaults button
+- Tern starts in the light appearance unless you picked System; Settings › Appearance or Dark appearance in the palette switches back to dark
 
 ### Fixed
 
 - omp message text no longer disappears when a Mission Control card zooms into its tab; scaled views keep the correct transcript window
+- An imported powerlevel10k prompt with `POWERLEVEL9K_DISABLE_GITSTATUS=true` is now drawn by Tern instead of p10k itself: git shows as p10k shows it without gitstatusd (its vcs_info look and hooks), no gitstatusd daemon is started, and a first line too wide for the window drops right-hand segments one at a time instead of losing all of them along with the frame's corner
+- omp: scrolling back through virtualized tool previews no longer kicks the transcript downward as cards mount and clamp; the scroll anchor stays inside the measured message being read instead of switching to a neighboring card or the transcript container
 - Rendering in VMware virtual machines (VMware SVGA 3D adapter) no longer garbles text and shapes
 - On Windows 10, a full-screen window's background blur no longer bleeds onto a neighbouring monitor
 - The bell and file-drop ripples fade out smoothly instead of stopping abruptly
