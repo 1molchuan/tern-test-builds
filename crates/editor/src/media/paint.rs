@@ -1,10 +1,11 @@
 //! The stage's painter: the checkerboard under transparent images, the
-//! image's textures (tiles, mip levels, frames, SVG rasters) with their
-//! seams snapped to device pixels, nearest or linear sampling, and the pixel
-//! grid at high zoom. It reads a [`Scene`] the view rewrites on change and
-//! draws in paint only: panning and zooming never restyle or lay out.
+//! image's textures (tiles, mip levels, frames) with their seams snapped
+//! to device pixels, retained SVG drawings at the current camera transform,
+//! nearest or linear sampling, and the pixel grid at high zoom. It reads a
+//! [`Scene`] the view rewrites on change and draws in paint only: panning
+//! and zooming never restyle or lay out.
 
-use std::{cell::RefCell, hash::Hasher, rc::Rc};
+use std::{cell::RefCell, hash::Hasher, rc::Rc, sync::Arc};
 
 use rustc_hash::FxHasher;
 use stencil_color::{PremulRgba8, Rgba};
@@ -35,10 +36,12 @@ pub struct Draw {
 }
 
 /// What the painter draws (the view writes it, then marks paint).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Scene {
 	/// Textures bottom to top.
 	pub draws:   Vec<Draw>,
+	/// A retained SVG, instead of image textures.
+	pub svg:     Option<Arc<gfx::Svg>>,
 	/// Where the image is.
 	pub pose:    Option<Pose>,
 	/// The image's size (image px).
@@ -96,9 +99,13 @@ fn paint(scene: &Scene, lines: Lines, cx: &mut PaintCx<'_>) {
 	let scale = cx.scale.max(0.1);
 	let (x, y) = (content.x + pose.origin[0], content.y + pose.origin[1]);
 	let (w, h) = (scene.size[0] * pose.k, scene.size[1] * pose.k);
-	let x0 = snap(x, scale);
-	let y0 = snap(y, scale);
-	let image = Rect { x: x0, y: y0, w: snap(x + w, scale) - x0, h: snap(y + h, scale) - y0 };
+	let image = if scene.svg.is_some() {
+		Rect { x, y, w, h }
+	} else {
+		let x0 = snap(x, scale);
+		let y0 = snap(y, scale);
+		Rect { x: x0, y: y0, w: snap(x + w, scale) - x0, h: snap(y + h, scale) - y0 }
+	};
 	let shown = image.intersect(&content);
 	if shown.is_empty() {
 		return;
@@ -108,24 +115,28 @@ fn paint(scene: &Scene, lines: Lines, cx: &mut PaintCx<'_>) {
 	if scene.alpha {
 		checkerboard(cx, lines, image, shown);
 	}
-	let sampling = if scene.nearest {
-		Sampling::Nearest
+	if let Some(svg) = &scene.svg {
+		svg.draw(cx.scene, image, None);
 	} else {
-		Sampling::Linear
-	};
-	for draw in &scene.draws {
-		let Some(id) = cx.image(draw.key) else {
-			continue;
+		let sampling = if scene.nearest {
+			Sampling::Nearest
+		} else {
+			Sampling::Linear
 		};
-		let [dx, dy, dw, dh] = draw.rect;
-		// Both edges snapped the same way: abutting tiles share their seam.
-		let l = snap(x + dx * pose.k, scale);
-		let t = snap(y + dy * pose.k, scale);
-		let r = snap(x + (dx + dw) * pose.k, scale);
-		let b = snap(y + (dy + dh) * pose.k, scale);
-		let rect = Rect { x: l, y: t, w: r - l, h: b - t };
-		if rect.intersects(&shown) {
-			cx.scene.image(rect, Radii::ZERO, id, 1.0, sampling);
+		for draw in &scene.draws {
+			let Some(id) = cx.image(draw.key) else {
+				continue;
+			};
+			let [dx, dy, dw, dh] = draw.rect;
+			// Both edges snapped the same way: abutting tiles share their seam.
+			let l = snap(x + dx * pose.k, scale);
+			let t = snap(y + dy * pose.k, scale);
+			let r = snap(x + (dx + dw) * pose.k, scale);
+			let b = snap(y + (dy + dh) * pose.k, scale);
+			let rect = Rect { x: l, y: t, w: r - l, h: b - t };
+			if rect.intersects(&shown) {
+				cx.scene.image(rect, Radii::ZERO, id, 1.0, sampling);
+			}
 		}
 	}
 	let alpha = grid_alpha(scene.zoom);

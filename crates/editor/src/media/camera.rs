@@ -226,12 +226,6 @@ impl Camera {
 		self.flight.is_some() || self.fling.is_some() || self.wheel.is_some()
 	}
 
-	/// Whether a gesture is in progress (pinch, drag, wheel pan, flight,
-	/// fling): expensive re-renders wait until it ends.
-	pub const fn busy(&self) -> bool {
-		self.moving() || self.drag.is_some() || self.pinch.is_some()
-	}
-
 	/// The margin around a fitted image.
 	fn pad(&self) -> f32 {
 		(self.view[0].min(self.view[1]) * 0.03).clamp(0.0, FIT_PAD)

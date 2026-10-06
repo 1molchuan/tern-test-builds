@@ -50,7 +50,7 @@ pub enum Kind {
 	Markdown,
 	/// TeX math through the kit's markdown view.
 	Latex,
-	/// An SVG rasterized off the UI thread.
+	/// SVG commands parsed and retained off the UI thread.
 	Svg,
 	/// A raster image decoded off the UI thread.
 	Raster,

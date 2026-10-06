@@ -1,6 +1,6 @@
 [package]
 name = "stencil-diagram"
-description = "Mermaid diagrams rendered natively: merman layout + SVG, rasterized to images at any scale."
+description = "Native Mermaid layout and SVG figures with shared vector geometry and explicit image export."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

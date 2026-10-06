@@ -24,7 +24,7 @@ use super::{
 	look::Look,
 	order::{Item, NO_CLIP, Plan},
 	scrollbar::{self, SCROLLBAR_FADE, SCROLLBAR_HOLD, THUMB},
-	svg_image::SvgCache,
+	svg_image::UrlCache,
 	text,
 };
 use crate::{
@@ -51,12 +51,14 @@ pub struct Emitter<'a> {
 	pub gpu:            &'a gfx::Gpu,
 	/// Renderer for uploads.
 	pub renderer:       &'a mut gfx::Renderer,
-	/// SVG image cache.
-	pub svgs:           &'a mut SvgCache,
+	/// Retained URL images.
+	pub urls:           &'a mut UrlCache,
 	/// Vector mask cache for painters.
 	pub masks:          &'a mut super::MaskCache,
 	/// SVG `text` boxes in user space, measured while painting.
 	pub texts:          &'a mut FxHashMap<NodeId, gfx::Rect>,
+	/// User-space SVG outlines retained across scene rebuilds.
+	pub svg_paths:      &'a mut FxHashMap<NodeId, super::svg::CachedPath>,
 	/// Reused glyph buffer.
 	pub glyphs:         &'a mut Vec<gfx::GlyphInstance>,
 	/// Raster scales of layer roots at the last build: `(ideal, used)`.
@@ -136,7 +138,7 @@ impl<'a> Emitter<'a> {
 		frame: u64,
 		timed: &'a mut Vec<NodeId>,
 	) -> Self {
-		let Caches { masks, svgs, texts, raster, glyphs, clips } = caches;
+		let Caches { masks, urls, texts, svg_paths, raster, glyphs, clips } = caches;
 		#[cfg(test)]
 		let cull = !doc.paint.unculled;
 		#[cfg(not(test))]
@@ -147,9 +149,10 @@ impl<'a> Emitter<'a> {
 			fonts,
 			gpu,
 			renderer,
-			svgs,
+			urls,
 			masks,
 			texts,
+			svg_paths,
 			glyphs,
 			raster,
 			scale: doc.scale,

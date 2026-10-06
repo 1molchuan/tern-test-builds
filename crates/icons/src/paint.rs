@@ -1,15 +1,11 @@
-//! [`Icon`] as a component: an `<svg>` element whose painter rasterizes the
-//! icon's markup into a cached alpha mask and fills it with the computed
-//! `stroke` (stroke icons) or `color` (fill icons); the `url(#ag)` gradient
-//! stroke is rasterized in color instead.
+//! [`Icon`] as a component: an `<svg>` element whose painter retains the
+//! icon's geometry at every scale, tinted with the computed `stroke`
+//! (stroke icons) or `color` (fill icons). `url(#ag)` keeps its SVG gradient.
+//! Explicit [`Icon::mask`] exports remain rasterized.
 
-use std::{
-	cell::RefCell,
-	hash::{Hash, Hasher},
-	rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::FxHashMap;
 use stencil_color::{Rgb8, Rgba8};
 use stencil_ui::{
 	Component, Handle, IntoChild, NodeId, PaintCx, Tag, Ui,
@@ -102,9 +98,9 @@ fn document(icon: Icon, gradient: bool) -> String {
 }
 
 /// The user stylesheet that paints a stroke icon at `stroke_width` (in
-/// viewBox units), black (a mask) or with the `#ag` gradient; CSS beats the
-/// file's presentation attributes. Fill icons keep their `currentColor`
-/// fill (black, a mask).
+/// viewBox units), black (tinted when drawn) or with the `#ag` gradient; CSS
+/// beats the file's presentation attributes. Fill icons keep their
+/// `currentColor` fill, also tinted when drawn.
 fn style_sheet(icon: Icon, stroke_width: f32, gradient: bool) -> Option<String> {
 	match icon.style() {
 		IconStyle::Stroke => {
@@ -115,9 +111,17 @@ fn style_sheet(icon: Icon, stroke_width: f32, gradient: bool) -> Option<String> 
 	}
 }
 
-/// Parsed trees per (icon, stroke-width bits, gradient); `None` caches a
-/// parse failure.
-type TreeCache = FxHashMap<(Icon, u32, bool), Option<Rc<usvg::Tree>>>;
+/// An icon's shared parsed geometry for live drawing and explicit export.
+struct ParsedIcon {
+	/// Parsed source, also used by explicit raster export.
+	tree:    Arc<usvg::Tree>,
+	/// Retained commands, shared across rendered sizes and colors.
+	drawing: gfx::Svg,
+}
+
+/// Parsed drawings per (icon, stroke-width bits, gradient); independent of
+/// rendered size. `None` caches a parse failure.
+type TreeCache = FxHashMap<(Icon, u32, bool), Option<Rc<ParsedIcon>>>;
 
 thread_local! {
 	/// Parsed trees per (icon, stroke-width bits, gradient).
@@ -125,7 +129,7 @@ thread_local! {
 }
 
 /// The parsed tree for `icon` at `stroke_width`, cached.
-fn tree(icon: Icon, stroke_width: f32, gradient: bool) -> Option<Rc<usvg::Tree>> {
+fn tree(icon: Icon, stroke_width: f32, gradient: bool) -> Option<Rc<ParsedIcon>> {
 	TREES.with_borrow_mut(|trees| {
 		trees
 			.entry((icon, stroke_width.to_bits(), gradient))
@@ -136,7 +140,10 @@ fn tree(icon: Icon, stroke_width: f32, gradient: bool) -> Option<Rc<usvg::Tree>>
 				};
 				usvg::Tree::from_str(&document(icon, gradient), &options)
 					.ok()
-					.map(Rc::new)
+					.map(|tree| {
+						let tree = Arc::new(tree);
+						Rc::new(ParsedIcon { drawing: gfx::Svg::new(Arc::clone(&tree)), tree })
+					})
 			})
 			.clone()
 	})
@@ -163,7 +170,7 @@ impl Icon {
 			let [vw, vh] = self.size();
 			#[expect(clippy::cast_precision_loss, reason = "pixel sizes are far below 2^24")]
 			let transform = tiny_skia::Transform::from_scale(size[0] as f32 / vw, size[1] as f32 / vh);
-			resvg::render(&tree, transform, &mut pixmap.as_mut());
+			resvg::render(&tree.tree, transform, &mut pixmap.as_mut());
 		}
 		// Black keeps premultiplied and straight alpha identical; zero the
 		// color so antialiased edges stay black too.
@@ -189,7 +196,7 @@ fn paint(icon: Icon, cx: &mut PaintCx<'_>) {
 			.unwrap_or(1.0),
 		IconStyle::Fill => 0.0,
 	};
-	// `None` = the `#ag` gradient stroke, rasterized in color.
+	// `None` keeps the SVG's `#ag` gradient stroke.
 	let paint = match icon.style() {
 		IconStyle::Stroke => match cx.style.get(Property::Stroke) {
 			Value::Url(url) if url.trim_start_matches('#') == "ag" => None,
@@ -206,33 +213,7 @@ fn paint(icon: Icon, cx: &mut PaintCx<'_>) {
 	let Some(tree) = tree(icon, stroke_width, gradient) else {
 		return;
 	};
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "positive, small pixel sizes"
-	)]
-	let size =
-		[(rect.w * cx.scale).ceil().max(1.0) as u32, (rect.h * cx.scale).ceil().max(1.0) as u32];
-	let mut hasher = FxHasher::default();
-	(icon, stroke_width.to_bits(), gradient, size).hash(&mut hasher);
-	let key = hasher.finish();
-	let [vw, vh] = icon.size();
-	#[expect(clippy::cast_precision_loss, reason = "pixel sizes are far below 2^24")]
-	let transform = tiny_skia::Transform::from_scale(size[0] as f32 / vw, size[1] as f32 / vh);
-	let draw = |pix: &mut tiny_skia::PixmapMut<'_>| resvg::render(&tree, transform, pix);
-	match paint {
-		Some(paint) => {
-			if let Some(mask) = cx.vector_mask(key, size, &draw) {
-				cx.scene.mask(rect, mask, &paint);
-			}
-		},
-		None => {
-			if let Some(image) = cx.raster_image(key, size, &draw) {
-				cx.scene
-					.image(rect, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
-			}
-		},
-	}
+	tree.drawing.draw(cx.scene, rect, paint.as_ref());
 }
 
 #[cfg(test)]
@@ -276,8 +257,8 @@ mod tests {
 	#[test]
 	fn the_element_stroke_overrides_the_file() {
 		let thick = tree(Icon::Check, 3.0, false).expect("check parses");
-		assert_eq!(first_stroke(&thick), Some((3.0, false)));
+		assert_eq!(first_stroke(&thick.tree), Some((3.0, false)));
 		let accent = tree(Icon::Check, 1.45, true).expect("check parses");
-		assert_eq!(first_stroke(&accent), Some((1.45, true)));
+		assert_eq!(first_stroke(&accent.tree), Some((1.45, true)));
 	}
 }

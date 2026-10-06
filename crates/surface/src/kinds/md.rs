@@ -12,7 +12,9 @@
 //! provisional (`.streaming`): it may still be an unclosed fence or list. A
 //! mermaid fence it leaves open shows as code
 //! ([`MarkdownView::streaming`]) and becomes a diagram once it closes or the
-//! stream ends, so no half-written diagram is laid out per append.
+//! stream ends, so no half-written diagram is laid out per append. An SVG
+//! fence instead draws as it arrives ([`stencil_kit::figure`]), in the
+//! program palette (`--fig-*` from `--sf-p-*`, `content.css`).
 //!
 //! Prose draws through [`crate::text::append`], so Nerd codepoints are icon
 //! spans, and each literal run of a `marks` span (`[{t, s}]`, omp's chip,
@@ -526,8 +528,8 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: 
 }
 
 /// The markdown of the block (top-level chunk) of drawn `md` node `m` that
-/// element `el` is in, with the mermaid figure, table and formula (kit's
-/// `data-tex`) `el` is in; `None` when `el` is in none of them.
+/// element `el` is in, with the mermaid or SVG figure, table and formula
+/// (kit's `data-tex`) `el` is in; `None` when `el` is in none of them.
 pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<MarkdownAt> {
 	let inside = |root: NodeId| ui.inclusive_ancestors(el).any(|n| n == root);
 	let state = m.get::<MdState<A>>()?;
@@ -548,7 +550,10 @@ pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<Markd
 		.inclusive_ancestors(el)
 		.find(|&n| ui.node(n).tag() == Some(Tag::Table))
 		.and_then(|table| copied_table(ui, view.root, table, &chunk.src, &state.defs));
-	Some(MarkdownAt { markdown: chunk.src.trim_end().to_owned(), diagram, table, tex })
+	let figure = stencil_kit::figure::source_at(ui, el)
+		.zip(stencil_kit::figure::palette_at(ui, el))
+		.filter(|_| inside(view.root));
+	Some(MarkdownAt { markdown: chunk.src.trim_end().to_owned(), diagram, figure, table, tex })
 }
 
 /// The clipboard flavors of rendered `table` in the chunk drawn from `src`

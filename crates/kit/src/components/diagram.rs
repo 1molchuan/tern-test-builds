@@ -1,19 +1,18 @@
-//! Mermaid diagrams as elements (`.mmd`): merman layout + resvg raster, cached
-//! per theme and size.
+//! Mermaid diagrams as elements (`.mmd`): merman layout + retained SVG,
+//! cached per source and theme, independent of rendered size.
 //!
 //! The page's `Mmd.mount(host, src, { fit })` (index.html L1272-1292) puts the
 //! rendered `<svg>` inside a host that gets class `mmd`; context CSS sizes it
 //! (`.mfig-body svg`, `.tl-prev .mmd svg`, `.thumb .mmd svg`, `.rv-mmd svg`).
-//! Here the `<svg>` element carries a painter that draws the diagram raster
-//! for the theme on `:root` at paint time, so theme switches re-render.
+//! The painter draws retained geometry for the theme on `:root`, preserving
+//! vector detail through resizing and zoom.
 //!
-//! Rasters are drawn on a worker thread: parsing a diagram's SVG (text to
-//! outlines) and rasterizing it take tens of ms for the larger figures, too
-//! long for a frame. Until a raster lands the painter shows the diagram's
-//! last raster at another size (scaled) or nothing, and asks for frames;
-//! [`settle_diagrams`] waits for them (offscreen captures). wasm32 has no
-//! threads: there the rasters run on the UI thread when the painter collects
-//! them, one frame after the request.
+//! Parsing SVG (including text outlines) runs once on a worker thread.
+//! Until geometry lands the painter asks for frames; [`settle_diagrams`]
+//! waits for it before offscreen captures. The worker also prepares the other
+//! theme. On wasm32 parsing runs when the UI collects the queued job, one
+//! frame after the request; theme prefetch is skipped. Clipboard raster
+//! export remains explicit and separate.
 
 #[cfg(target_arch = "wasm32")]
 use std::collections::VecDeque;
@@ -27,7 +26,6 @@ use std::{
 use std::{collections::VecDeque, thread};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
-use stencil_color::PremulRgba8;
 use stencil_diagram::{Diagram, Fonts, Parsed};
 use stencil_ui::{Component, Handle, NodeId, PaintCx, Tag, Ui, gfx};
 
@@ -180,8 +178,8 @@ type DiagramCache = FxHashMap<(u64, Theme), Option<Arc<Diagram>>>;
 thread_local! {
 	/// Rendered diagrams per (source hash, theme).
 	static DIAGRAMS: RefCell<DiagramCache> = RefCell::new(FxHashMap::default());
-	/// The raster worker of this (UI) thread.
-	static RASTERS: RefCell<Rasterizer> = RefCell::new(Rasterizer::new());
+	/// The retained drawing worker and cache of this (UI) thread.
+	static DRAWINGS: RefCell<Drawings> = RefCell::new(Drawings::new());
 	/// The page fonts for diagrams laid out ([`diagram`]) or drawn
 	/// ([`diagram_raster`], [`diagram_svg`]) on this thread.
 	static FONTS: Fonts = Fonts::from_data(fonts::files());
@@ -223,18 +221,12 @@ const fn diagram_theme(theme: Theme) -> stencil_diagram::Theme {
 
 /// A request for the worker.
 enum Job {
-	/// Draw a raster.
-	Raster {
-		/// Raster cache key (source, theme, pixel size).
-		key:     u64,
-		/// Parsed-tree cache key: (source hash, theme).
-		source:  (u64, Theme),
-		/// The diagram.
+	/// Prepare retained drawing geometry.
+	Prepare {
+		/// Cache key: (source hash, theme).
+		key:     (u64, Theme),
+		/// The laid-out diagram.
 		diagram: Arc<Diagram>,
-		/// Device px per CSS px.
-		scale:   f32,
-		/// Pixel size of the raster.
-		size:    [u32; 2],
 	},
 	/// Render the diagram for another theme ahead of a theme switch.
 	Render {
@@ -245,57 +237,49 @@ enum Job {
 	},
 }
 
-/// A finished job.
-enum Done {
-	/// A raster.
-	Raster {
-		/// The job's raster key.
-		key:    u64,
-		/// The job's pixel size.
-		size:   [u32; 2],
-		/// Premultiplied pixels of `size`; `None` when the diagram failed to
-		/// parse or rasterize.
-		pixels: Option<Vec<PremulRgba8>>,
-	},
-	/// A render for [`DIAGRAMS`].
-	Render {
-		/// Cache key: (source hash, theme).
-		key:     (u64, Theme),
-		/// The render, `None` when merman rejected the source.
-		diagram: Option<Diagram>,
-	},
+/// A finished layout and retained drawing.
+struct Done {
+	/// Cache key: (source hash, theme).
+	key:     (u64, Theme),
+	/// The render, `None` when merman rejected the source.
+	diagram: Option<Arc<Diagram>>,
+	/// Retained geometry, `None` when SVG parsing failed.
+	drawing: Option<gfx::Svg>,
 }
 
-/// Diagram rasters drawn off the UI thread.
-struct Rasterizer {
+/// Diagrams prepared off the UI thread and retained at every drawing size.
+struct Drawings {
 	/// Runs the jobs.
 	worker:  Worker,
-	/// Keys sent and not received yet.
-	pending: FxHashSet<u64>,
-	/// Received rasters not uploaded yet: (key, pixel size, pixels).
-	ready:   Vec<(u64, [u32; 2], Vec<PremulRgba8>)>,
-	/// Keys the worker failed to draw (not requested again).
-	failed:  FxHashSet<u64>,
-	/// Per (source hash, theme): the last raster painted (key, pixel size),
-	/// shown scaled while another size is drawn.
-	last:    FxHashMap<(u64, Theme), (u64, [u32; 2])>,
+	/// Keys sent and not received yet, including theme prefetches.
+	pending: FxHashSet<(u64, Theme)>,
+	/// Retained drawings; `None` caches a preparation failure.
+	ready:   FxHashMap<(u64, Theme), Option<Rc<gfx::Svg>>>,
 }
 
-impl Rasterizer {
+impl Drawings {
 	/// Starts the worker.
 	fn new() -> Self {
 		Self {
 			worker:  Worker::spawn(),
 			pending: FxHashSet::default(),
-			ready:   Vec::new(),
-			failed:  FxHashSet::default(),
-			last:    FxHashMap::default(),
+			ready:   FxHashMap::default(),
 		}
 	}
 
-	/// Takes finished jobs: rasters into [`Self::ready`], renders into
-	/// [`DIAGRAMS`]. With `block`, waits for every pending raster. Returns
-	/// whether any raster arrived.
+	/// Queues each source/theme once, independent of its rendered size.
+	fn request(&mut self, key: (u64, Theme), job: impl FnOnce() -> Job) {
+		if self.ready.contains_key(&key) || !self.pending.insert(key) {
+			return;
+		}
+		if !self.worker.send(job()) {
+			self.pending.remove(&key);
+			self.ready.insert(key, None);
+		}
+	}
+
+	/// Takes finished geometry and layouts. With `block`, waits for all
+	/// pending jobs. Returns whether any drawing arrived.
 	fn receive(&mut self, block: bool) -> bool {
 		let mut any = false;
 		loop {
@@ -303,63 +287,50 @@ impl Rasterizer {
 			let Some(done) = self.worker.recv(waiting) else {
 				if waiting {
 					// The worker is gone: nothing pending will arrive.
-					self.pending.clear();
+					for key in self.pending.drain() {
+						self.ready.insert(key, None);
+					}
 				}
 				return any;
 			};
-			match done {
-				Done::Raster { key, size, pixels } => {
-					self.pending.remove(&key);
-					match pixels {
-						Some(pixels) => self.ready.push((key, size, pixels)),
-						None => {
-							self.failed.insert(key);
-						},
-					}
-					any = true;
-				},
-				Done::Render { key, diagram } => DIAGRAMS.with_borrow_mut(|cache| {
-					cache.entry(key).or_insert_with(|| diagram.map(Arc::new));
-				}),
-			}
+			self.pending.remove(&done.key);
+			self.ready.insert(done.key, done.drawing.map(Rc::new));
+			DIAGRAMS.with_borrow_mut(|cache| {
+				cache.entry(done.key).or_insert(done.diagram);
+			});
+			any = true;
 		}
 	}
 }
 
-/// Job execution: the page fonts plus parsed trees per (source hash, theme).
+/// Job execution with the page fonts.
 struct Jobs {
 	/// Fonts text outlines are drawn with.
-	fonts:  Fonts,
-	/// Parsed trees; `None` caches a parse failure.
-	parsed: FxHashMap<(u64, Theme), Option<Parsed>>,
+	fonts: Fonts,
 }
 
 impl Jobs {
 	/// Loads the page fonts.
 	fn new() -> Self {
-		Self { fonts: Fonts::from_data(fonts::files()), parsed: FxHashMap::default() }
+		Self { fonts: Fonts::from_data(fonts::files()) }
 	}
 
-	/// Runs `job`.
+	/// Runs `job`; the UI deduplicates requests by source and theme.
 	fn run(&mut self, job: Job) -> Done {
-		match job {
-			Job::Raster { key, source, diagram, scale, size } => {
-				let _span =
-					tracing::trace_span!("diagram_raster", width = size[0], height = size[1]).entered();
-				let fonts = &self.fonts;
-				let tree = self.parsed.entry(source).or_insert_with(|| {
-					Parsed::new(&diagram, fonts)
-						.inspect_err(|e| tracing::debug!(error = %e, "cannot parse a diagram"))
-						.ok()
-				});
-				let pixels = tree.as_ref().and_then(|tree| draw(tree, scale, size));
-				Done::Raster { key, size, pixels }
+		let (key, diagram) = match job {
+			Job::Prepare { key, diagram } => (key, Some(diagram)),
+			Job::Render { source, theme } => {
+				((source_hash(&source), theme), render(&source, theme, &self.fonts).map(Arc::new))
 			},
-			Job::Render { source, theme } => Done::Render {
-				key:     (source_hash(&source), theme),
-				diagram: render(&source, theme, &self.fonts),
-			},
-		}
+		};
+		let drawing = diagram.as_ref().and_then(|diagram| {
+			let _span = tracing::trace_span!("diagram_parse").entered();
+			Parsed::new(diagram, &self.fonts)
+				.inspect_err(|e| tracing::debug!(error = %e, "cannot parse a diagram"))
+				.ok()
+				.map(|parsed| gfx::Svg::new(Arc::clone(parsed.tree())))
+		});
+		Done { key, diagram, drawing }
 	}
 }
 
@@ -379,9 +350,9 @@ impl Worker {
 		let (jobs, requests) = kanal::unbounded::<Job>();
 		let (finished, done) = kanal::unbounded();
 		thread::Builder::new()
-			.name("stencil-diagram-raster".to_owned())
+			.name("stencil-diagram-svg".to_owned())
 			.spawn(move || work(&requests, &finished))
-			.expect("the OS starts the diagram raster thread");
+			.expect("the OS starts the diagram SVG thread");
 		Self { jobs, done }
 	}
 
@@ -403,41 +374,38 @@ impl Worker {
 	}
 }
 
-/// Rasters queued for the UI thread (wasm32 has no threads).
+/// SVG preparation queued for the UI thread (wasm32 has no threads).
 #[cfg(target_arch = "wasm32")]
 struct Worker {
 	/// Job execution.
-	jobs:    Jobs,
-	/// Raster jobs not run yet.
-	rasters: VecDeque<Job>,
+	jobs:   Jobs,
+	/// Preparation jobs not run yet.
+	queued: VecDeque<Job>,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl Worker {
 	/// An empty queue.
 	fn spawn() -> Self {
-		Self { jobs: Jobs::new(), rasters: VecDeque::new() }
+		Self { jobs: Jobs::new(), queued: VecDeque::new() }
 	}
 
-	/// Queues a raster. Prefetch renders are dropped: on the UI thread they
-	/// would cost the frame time they exist to save.
+	/// Queues SVG preparation. Theme prefetch is skipped by the caller.
 	fn send(&mut self, job: Job) -> bool {
-		if matches!(job, Job::Raster { .. }) {
-			self.rasters.push_back(job);
-		}
+		self.queued.push_back(job);
 		true
 	}
 
-	/// Runs the next queued raster (synchronously, so `block` changes
+	/// Runs the next queued preparation (synchronously, so `block` changes
 	/// nothing).
 	fn recv(&mut self, _block: bool) -> Option<Done> {
-		let job = self.rasters.pop_front()?;
+		let job = self.queued.pop_front()?;
 		Some(self.jobs.run(job))
 	}
 }
 
-/// The worker loop: runs jobs until the UI thread hangs up, rasters first
-/// (someone waits for them) and prefetch renders when none is queued.
+/// The worker loop: runs jobs until the UI thread hangs up, requested
+/// geometry first and theme prefetches when none is queued.
 #[cfg(not(target_arch = "wasm32"))]
 fn work(requests: &kanal::Receiver<Job>, finished: &kanal::Sender<Done>) {
 	let mut jobs = Jobs::new();
@@ -465,58 +433,30 @@ fn work(requests: &kanal::Receiver<Job>, finished: &kanal::Sender<Done>) {
 	}
 }
 
-/// Queues a render of `source` for the theme other than `theme`, so a theme
-/// switch finds it cached instead of running merman in the painter.
+/// Prepares `source` for the other theme, so a switch finds both its layout
+/// and retained geometry cached. wasm32 skips this speculative work.
 fn prefetch(source: &Arc<str>, theme: Theme) {
+	if cfg!(target_arch = "wasm32") {
+		return;
+	}
 	let other = match theme {
 		Theme::Light => Theme::Dark,
 		Theme::Dark => Theme::Light,
 	};
-	if DIAGRAMS.with_borrow(|cache| cache.contains_key(&(source_hash(source), other))) {
-		return;
-	}
-	RASTERS.with_borrow_mut(|r| {
-		// A gone worker only loses the head start.
-		if !r
-			.worker
-			.send(Job::Render { source: Arc::clone(source), theme: other })
-		{
-			tracing::debug!("the diagram worker is gone, no prefetch");
-		}
+	let key = (source_hash(source), other);
+	let cached = DIAGRAMS.with_borrow(|cache| cache.get(&key).cloned());
+	DRAWINGS.with_borrow_mut(|drawings| match cached {
+		Some(Some(diagram)) => drawings.request(key, || Job::Prepare { key, diagram }),
+		Some(None) => {},
+		None => drawings.request(key, || Job::Render { source: Arc::clone(source), theme: other }),
 	});
 }
 
-/// Rasterizes `tree` at `scale` into `size` premultiplied pixels.
-fn draw(tree: &Parsed, scale: f32, size: [u32; 2]) -> Option<Vec<PremulRgba8>> {
-	let raster = tree
-		.rasterize(scale)
-		.inspect_err(|e| tracing::debug!(error = %e, "cannot rasterize a diagram"))
-		.ok()?;
-	if [raster.width, raster.height] == size {
-		return Some(raster.pixels);
-	}
-	let mut pixmap = tiny_skia::Pixmap::new(size[0], size[1])?;
-	let src = tiny_skia::PixmapRef::from_bytes(
-		bytemuck::cast_slice(&raster.pixels),
-		raster.width,
-		raster.height,
-	)?;
-	pixmap.draw_pixmap(
-		0,
-		0,
-		src,
-		&tiny_skia::PixmapPaint::default(),
-		tiny_skia::Transform::identity(),
-		None,
-	);
-	Some(PremulRgba8::vec_from_bytes(pixmap.take()))
-}
-
-/// Blocks until every diagram raster requested so far is drawn. Returns
-/// whether any was pending: painting again then shows them (hosts call this
-/// before capturing a frame so every diagram is in it).
+/// Blocks until every diagram drawing requested so far is prepared.
+/// Returns whether any arrived: painting again then shows them (hosts call
+/// this before capturing a frame so every diagram is in it).
 pub fn settle_diagrams() -> bool {
-	RASTERS.with_borrow_mut(|r| r.receive(true))
+	DRAWINGS.with_borrow_mut(|drawings| drawings.receive(true))
 }
 
 /// Hash of a diagram source.
@@ -534,7 +474,12 @@ fn diagram(source: &str, theme: Theme) -> Option<Arc<Diagram>> {
 	if let Some(diagram) = cached() {
 		return diagram;
 	}
-	RASTERS.with_borrow_mut(|r| r.receive(false));
+	DRAWINGS.with_borrow_mut(|drawings| {
+		// A requested theme may still be prefetched. Finish its existing
+		// layout instead of rendering the same source/theme a second time.
+		let waiting = drawings.pending.contains(&key);
+		drawings.receive(waiting);
+	});
 	if let Some(diagram) = cached() {
 		return diagram;
 	}
@@ -554,17 +499,6 @@ fn render(source: &str, theme: Theme, fonts: &Fonts) -> Option<Diagram> {
 		tracing::debug!(bytes = source.len(), "a diagram does not render");
 	}
 	rendered
-}
-
-/// Pixel extent of `len` CSS px at `scale` (as [`Parsed::rasterize`] sizes
-/// its pixmap).
-#[expect(
-	clippy::cast_possible_truncation,
-	clippy::cast_sign_loss,
-	reason = "positive, bounded pixel sizes"
-)]
-fn px(len: f32, scale: f32) -> u32 {
-	(len * scale).ceil().max(1.0) as u32
 }
 
 /// Where a `w`×`h` diagram lands in box `rect` per `fit`, and whether it is
@@ -589,47 +523,25 @@ fn place(fit: DiagramFit, rect: gfx::Rect, w: f32, h: f32) -> Option<(gfx::Rect,
 	Some((gfx::Rect::new(x, y, dw, dh), slice))
 }
 
-/// The raster of `diagram` for key `key` at pixel size `size`: cached, just
-/// drawn by the worker, or requested from it, in which case the diagram's
-/// last raster at another size stands in and the painter asks for frames
-/// until the right one lands. Uploads every raster the worker finished
-/// (they then age out of the paint cache like any unused raster).
-fn raster(
+/// Retained geometry for a source/theme, requesting it only once. Until
+/// parsing finishes, ask for another frame.
+fn drawing(
 	cx: &mut PaintCx<'_>,
 	diagram: &Arc<Diagram>,
-	source: (u64, Theme),
-	key: u64,
-	scale: f32,
-	size: [u32; 2],
-) -> Option<gfx::ImageId> {
-	let ready = RASTERS.with_borrow_mut(|r| {
-		r.receive(false);
-		std::mem::take(&mut r.ready)
-	});
-	for (key, size, pixels) in ready {
-		cx.insert_raster_image(key, size, pixels);
-	}
-	if let Some(image) = cx.cached_raster_image(key, size) {
-		RASTERS.with_borrow_mut(|r| r.last.insert(source, (key, size)));
-		return Some(image);
-	}
-	let (waiting, stale) = RASTERS.with_borrow_mut(|r| {
-		if !r.failed.contains(&key) && r.pending.insert(key) {
-			let job = Job::Raster { key, source, diagram: Arc::clone(diagram), scale, size };
-			if !r.worker.send(job) {
-				r.pending.remove(&key);
-			}
-		}
-		(r.pending.contains(&key), r.last.get(&source).copied())
+	key: (u64, Theme),
+) -> Option<Rc<gfx::Svg>> {
+	let (drawing, waiting) = DRAWINGS.with_borrow_mut(|drawings| {
+		drawings.receive(false);
+		drawings.request(key, || Job::Prepare { key, diagram: Arc::clone(diagram) });
+		(drawings.ready.get(&key).cloned().flatten(), drawings.pending.contains(&key))
 	});
 	if waiting {
 		cx.request_frame();
 	}
-	let (key, size) = stale?;
-	cx.cached_raster_image(key, size)
+	drawing
 }
 
-/// The diagram painter: places the raster per `fit` in the content box.
+/// The diagram painter: places retained SVG per `fit` in the content box.
 fn paint(source: &str, fit: DiagramFit, cx: &mut PaintCx<'_>) {
 	let rect = cx.content;
 	let theme = Theme::current(cx.doc);
@@ -640,23 +552,14 @@ fn paint(source: &str, fit: DiagramFit, cx: &mut PaintCx<'_>) {
 	let Some((dest, slice)) = place(fit, rect, w, h) else {
 		return;
 	};
-	let s = dest.w / w;
-	let scale = s * cx.scale;
-	let size = [px(w, scale), px(h, scale)];
-	let hash = source_hash(source);
-	let mut hasher = FxHasher::default();
-	("mmd", hash, theme, size).hash(&mut hasher);
-	let key = hasher.finish();
-	let Some(image) = raster(cx, &diagram, (hash, theme), key, scale, size) else {
+	let Some(drawing) = drawing(cx, &diagram, (source_hash(source), theme)) else {
 		return;
 	};
 	if slice {
 		cx.scene.push_clip(rect, gfx::Radii::ZERO);
-		cx.scene
-			.image(dest, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
+	}
+	drawing.draw(cx.scene, dest, None);
+	if slice {
 		cx.scene.pop_clip();
-	} else {
-		cx.scene
-			.image(dest, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
 	}
 }

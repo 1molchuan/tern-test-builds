@@ -30,6 +30,31 @@ pub struct Menus {
 	opener: Option<NodeId>,
 }
 
+/// Copies SVG figure `source` as an image (Copy Image on a figure): drawn
+/// in the figure's `palette` at the device scale (at least 2×) over the
+/// page background.
+fn copy_figure(app: &mut Tern, source: &str, palette: &stencil_kit::figure::Palette) {
+	let page = app
+		.ui
+		.node(app.ui.body())
+		.style
+		.computed
+		.var_color("--page")
+		.map_or(stencil_ui::color::Rgba8([0, 0, 0, 255]), |c| c.to_rgba8());
+	let Some(raster) = stencil_kit::figure::raster(source, palette, app.ui.scale.max(2.0), page)
+	else {
+		return;
+	};
+	let pixels = raster.pixels.iter().map(|p| p.unpremultiply()).collect();
+	let bitmap = stencil_image::Bitmap { width: raster.width, height: raster.height, pixels };
+	stencil_editor::EditorHost::copy_image(app, 0, &bitmap);
+	stencil_kit::toast(
+		&mut app.ui,
+		"Copied image",
+		&format!("{} × {}", bitmap.width, bitmap.height),
+	);
+}
+
 /// The focused node when it is outside every popover, for
 /// [`Menus::opener`]; the last opener when focus is in one (a menu item
 /// opening the rename field).
@@ -213,6 +238,15 @@ fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f
 				},
 			));
 			items.push(copy_item("Copy Mermaid Source", diagram));
+		}
+		if let Some((source, palette)) = block.figure {
+			let image = source.clone();
+			items.push(
+				MenuItem::new("Copy Image")
+					.lead(Icon::Image)
+					.on_click(move |app: &mut Tern| copy_figure(app, &image, &palette)),
+			);
+			items.push(copy_item("Copy SVG Source", source));
 		}
 	}
 	if shell {

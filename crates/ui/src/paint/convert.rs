@@ -27,6 +27,7 @@ pub fn glyph_mask(style: &ComputedStyle, paint: &gfx::Paint) -> text::GlyphMask 
 		gfx::Paint::ColorField(g) => average_colors(g.anchors.iter().map(|a| a.color)),
 		gfx::Paint::Mesh(g) => average_colors(g.vertices.iter().map(|v| v.color)),
 		gfx::Paint::Perimeter(g) => average_colors(g.stops.iter().map(|s| s.color)),
+		gfx::Paint::SvgGradient(g) => average_colors(g.stops().iter().map(|s| s.color)),
 	};
 	text::GlyphMask::new(style::font_smoothing(style), color.to_rgba8().rgb())
 }

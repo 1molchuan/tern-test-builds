@@ -378,6 +378,8 @@ pub enum Paint {
 	Linear(LinearGradient),
 	/// Radial gradient.
 	Radial(RadialGradient),
+	/// SVG gradient with its own coordinate transform, focal circle and spread.
+	SvgGradient(Arc<crate::svg::SvgGradient>),
 	/// Animated radial color field.
 	ColorField(ColorField),
 	/// Vertex-colored triangles.
@@ -543,6 +545,9 @@ pub struct AnalyticLens {
 pub enum Filter {
 	/// Four rows on straight sRGB RGBA; fifth column is bias.
 	ColorMatrix([[f32; 5]; 4]),
+	/// SVG luminance masking: premultiplied sRGB luminance becomes alpha.
+	/// Unlike a straight-alpha color matrix, preserves source opacity.
+	LuminanceToAlpha,
 	/// Analytic SDF-normal refraction.
 	AnalyticLens(AnalyticLens),
 	/// A propagating, exponentially decaying radial distortion in local px.
@@ -654,6 +659,9 @@ pub enum BlendMode {
 	/// Canvas `destination-out`: erases the parent where the layer has
 	/// alpha (`Cd·(1−αs)`), leaving its color out.
 	DestinationOut,
+	/// Multiplies the parent's premultiplied color and alpha by this
+	/// layer's alpha over its entire bounds, including transparent pixels.
+	DestinationIn,
 	/// `plus-lighter`: adds the layer to the parent (`Cs + Cd`, clamped).
 	/// Over a [`Self::DestinationOut`] knockout of the same coverage it
 	/// replaces the parent's pixels instead of blending over them.
@@ -713,8 +721,12 @@ pub struct Layer {
 	pub blend:          BlendMode,
 	/// Texels per local px of the layer's raster (device scale times the
 	/// layer's screen-space scale, see [`raster_scale`](crate::raster_scale)).
-	/// `None` rasterizes at the parent surface's scale. Content inside should
-	/// be produced for this scale (glyph sizes, pixel snapping).
+	/// `None` follows the parent scale multiplied by the transform's maximum
+	/// stretch. An explicit value can increase that density, not reduce it;
+	/// the device texture limit still applies. Glyph bitmaps and bearings use
+	/// this explicit producer density, or inherit the enclosing producer's
+	/// density when absent. They retain their logical size even when vector
+	/// content raises the render target's density.
 	pub raster_scale:   Option<f32>,
 	/// Raster translation: the layer's texel grid is shifted so local `x`
 	/// maps to texel `x·scale + offset` (fractions of a texel, Chrome's
@@ -752,6 +764,27 @@ pub enum Cmd {
 	PopLayer,
 	PushClip(Rect, Radii),
 	PopClip,
+	/// Filled curves in local user coordinates.
+	FillPath {
+		path:      crate::Path,
+		rule:      tiny_skia::FillRule,
+		transform: glam::Affine2,
+		paint:     Paint,
+	},
+	/// A geometric stroke, expanded only at final device resolution.
+	StrokePath {
+		path:       crate::Path,
+		stroke:     Arc<tiny_skia::Stroke>,
+		stroke_key: u64,
+		transform:  glam::Affine2,
+		paint:      Paint,
+	},
+	/// A curved clip, balanced by `PopClip`.
+	PushPathClip {
+		path:      crate::Path,
+		rule:      tiny_skia::FillRule,
+		transform: glam::Affine2,
+	},
 	FillShape {
 		shape: ShapeSet,
 		paint: Paint,
@@ -787,6 +820,11 @@ pub enum Cmd {
 	Glyphs {
 		range: Range<usize>,
 		paint: Paint,
+	},
+	/// Immutable embedded pixels or an isolated SVG effect, evaluated lazily.
+	SvgRaster {
+		source:    Arc<crate::svg::DeferredSvg>,
+		transform: glam::Affine2,
 	},
 	Image {
 		rect:     Rect,
@@ -841,6 +879,8 @@ impl Scene {
 
 	/// Images actually sampled by recorded draws and layer filters, in
 	/// recording order. Handles can repeat; iteration does not allocate.
+	/// Immutable deferred SVG sources own their renderer-local uploads;
+	/// they have no externally mutable image revision to track here.
 	pub fn image_dependencies(&self) -> impl Iterator<Item = ImageId> + '_ {
 		self.cmds.iter().flat_map(|cmd| {
 			let direct = match cmd {
@@ -910,6 +950,54 @@ impl Scene {
 		if !self.leases.iter().any(|l| Arc::ptr_eq(&l.0, &lease.0)) {
 			self.leases.push(lease.clone());
 		}
+	}
+
+	/// Fills retained curves. Paint coordinates are local path user coordinates,
+	/// not offsets from the path's bounding box. Open contours close implicitly.
+	pub fn fill_path(
+		&mut self,
+		path: &crate::Path,
+		rule: tiny_skia::FillRule,
+		transform: glam::Affine2,
+		paint: &Paint,
+	) {
+		self
+			.cmds
+			.push(Cmd::FillPath { path: path.clone(), rule, transform, paint: paint.clone() });
+	}
+
+	/// Strokes retained curves with local-space caps, joins, miter and dashes,
+	/// then transforms the outline (including nonuniform scale and reflection).
+	pub fn stroke_path(
+		&mut self,
+		path: &crate::Path,
+		stroke: &tiny_skia::Stroke,
+		transform: glam::Affine2,
+		paint: &Paint,
+	) {
+		if stroke.width <= 0.0 || !stroke.width.is_finite() {
+			return;
+		}
+		let (stroke, stroke_key) = path.stroke_style(stroke);
+		self.cmds.push(Cmd::StrokePath {
+			path: path.clone(),
+			stroke,
+			stroke_key,
+			transform,
+			paint: paint.clone(),
+		});
+	}
+
+	/// Intersects the clip with retained curves, balanced by [`Self::pop_clip`].
+	pub fn push_path_clip(
+		&mut self,
+		path: &crate::Path,
+		rule: tiny_skia::FillRule,
+		transform: glam::Affine2,
+	) {
+		self
+			.cmds
+			.push(Cmd::PushPathClip { path: path.clone(), rule, transform });
 	}
 
 	/// Fills a retained smooth-union analytic shape.
@@ -1004,6 +1092,17 @@ impl Scene {
 			return;
 		}
 		self.glyphs(glyphs, paint);
+	}
+
+	/// Records immutable SVG pixels without decoding or allocating a texture.
+	pub(crate) fn svg_raster(
+		&mut self,
+		source: &Arc<crate::svg::DeferredSvg>,
+		transform: glam::Affine2,
+	) {
+		self
+			.cmds
+			.push(Cmd::SvgRaster { source: source.clone(), transform });
 	}
 
 	/// An uploaded image stretched over `rect`, clipped to `radii`, its

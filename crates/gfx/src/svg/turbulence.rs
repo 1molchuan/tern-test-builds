@@ -12,7 +12,7 @@
 use stencil_color::{LinearSrgb, PremulRgba, PremulRgba8, Rgba, Rgba8, Srgb};
 use usvg::filter::{ColorInterpolation, ColorMatrixKind, Input, Kind, TurbulenceKind};
 
-use crate::gfx;
+use crate::{ImageData, ImageFormat};
 
 const RAND_M: i32 = 2_147_483_647;
 const RAND_A: i32 = 16807;
@@ -43,22 +43,40 @@ struct Noise {
 	matrix:  Option<([f32; 20], bool)>,
 }
 
+/// Whether a tree uses the recognized page-noise idiom.
+pub(super) fn supports(tree: &usvg::Tree) -> bool {
+	detect(tree).is_some()
+}
+
 /// Rasterizes `tree` at `scale` device px per user unit when it is exactly
 /// the noise idiom; `None` otherwise (the caller falls back to resvg).
-pub fn rasterize(tree: &usvg::Tree, scale: f32) -> Option<gfx::ImageData> {
-	let noise = detect(tree)?;
+#[cfg(test)]
+pub(super) fn rasterize(tree: &usvg::Tree, scale: f32) -> Option<ImageData> {
 	let size = tree.size();
 	let pw = (size.width() * scale).ceil().max(1.0) as u32;
 	let ph = (size.height() * scale).ceil().max(1.0) as u32;
+	rasterize_region(tree, scale, [0.0; 2], [pw, ph])
+}
+
+/// Samples only the requested output rectangle. Turbulence has no image-input
+/// dependencies, and its stitch period remains the original filter region.
+pub(super) fn rasterize_region(
+	tree: &usvg::Tree,
+	scale: f32,
+	origin: [f32; 2],
+	size: [u32; 2],
+) -> Option<ImageData> {
+	let noise = detect(tree)?;
+	let [pw, ph] = size;
 	let lattice = Lattice::new(noise.seed);
 	let stitch = noise.stitch.then(|| stitch_setup(&noise));
 	let freq = stitch.map_or(noise.freq, |s| s.freq);
 	let dpr = f64::from(scale);
-	let mut pixels = Vec::with_capacity((pw * ph) as usize);
+	let mut pixels = Vec::with_capacity((pw as usize).checked_mul(ph as usize)?);
 	for py in 0..ph {
-		let uy = (f64::from(py) + 0.5) / dpr + 0.5;
+		let uy = f64::from(origin[1]) + (f64::from(py) + 0.5) / dpr + 0.5;
 		for px in 0..pw {
-			let ux = (f64::from(px) + 0.5) / dpr + 0.5;
+			let ux = f64::from(origin[0]) + (f64::from(px) + 0.5) / dpr + 0.5;
 			let inside = ux >= noise.region[0]
 				&& uy >= noise.region[1]
 				&& ux < noise.region[0] + noise.region[2]
@@ -81,7 +99,7 @@ pub fn rasterize(tree: &usvg::Tree, scale: f32) -> Option<gfx::ImageData> {
 		}
 	}
 	let bytes = bytemuck::cast_vec(pixels);
-	Some(gfx::ImageData { width: pw, height: ph, format: gfx::ImageFormat::Rgba8Premul, bytes })
+	Some(ImageData { width: pw, height: ph, format: ImageFormat::Rgba8Premul, bytes })
 }
 
 /// Finds the idiom: one filtered group (identity transform) holding the only

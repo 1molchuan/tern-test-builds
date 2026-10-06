@@ -1,5 +1,5 @@
-//! Mermaid diagrams rendered natively: merman layout + SVG, rasterized to
-//! images at any scale.
+//! Mermaid diagrams rendered natively: merman layout + retained SVG geometry,
+//! with explicit raster and SVG exports.
 //!
 //! [`render`] reproduces the web prototype's `Mmd` wrapper
 //! (`mermaid.initialize` with the page's theme variables, layout spacing and
@@ -8,8 +8,9 @@
 //! is measured the way Chrome measures the page's Berkeley Mono labels
 //! (`measure`), and the page CSS that reshapes HTML labels is applied before
 //! merman flattens them (`labels`).
-//! [`Parsed`] turns that SVG into premultiplied RGBA with resvg and the
-//! page's fonts. Characters those lack (Chinese labels) are measured and
+//! [`Parsed`] resolves that SVG to shared geometry with the page's fonts,
+//! also available as premultiplied RGBA through resvg for export.
+//! Characters those fonts lack (Chinese labels) are measured and
 //! drawn in the faces the text stack falls back to for them, as everywhere
 //! else in the UI ([`Fonts`]).
 
@@ -434,15 +435,14 @@ pub fn render(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, Erro
 	restyle(svg.into_parts().0, theme)
 }
 
-/// A diagram parsed for rasterizing.
+/// A diagram parsed for retained drawing or explicit export.
 ///
-/// Its SVG as a usvg tree, text already converted to outlines in the page's
-/// fonts. Parsing costs several times a raster, so keep one per diagram and
-/// rasterize it at every scale.
+/// Its shared SVG tree has text already converted to outlines in the page's
+/// fonts. Keep one per diagram, independent of the final drawing scale.
 #[derive(Clone, Debug)]
 pub struct Parsed {
 	/// The parsed SVG.
-	tree:   usvg::Tree,
+	tree:   Arc<usvg::Tree>,
 	/// viewBox width in CSS px.
 	width:  f32,
 	/// viewBox height in CSS px.
@@ -471,7 +471,12 @@ impl Parsed {
 			..Default::default()
 		};
 		let tree = usvg::Tree::from_str(&diagram.svg, &options)?;
-		Ok(Self { tree, width: diagram.width, height: diagram.height })
+		Ok(Self { tree: Arc::new(tree), width: diagram.width, height: diagram.height })
+	}
+
+	/// Shared parsed geometry, with text resolved to outlines.
+	pub fn tree(&self) -> &Arc<usvg::Tree> {
+		&self.tree
 	}
 
 	/// Rasterizes the diagram at `scale` device pixels per CSS px onto a

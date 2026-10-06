@@ -10,7 +10,7 @@
 //! and cells whose text is a number get `.num`. `style` attributes pass
 //! through (less `position:fixed`), `<style>`, `<script>`, form controls
 //! and embedded frames are dropped, images resolve through the notebook
-//! image cache, and inline `<svg>` is rasterized like an SVG output.
+//! image cache, and inline `<svg>` retains vector commands like an SVG output.
 
 use std::{fmt::Write as _, path::Path};
 
@@ -37,7 +37,7 @@ pub enum Map {
 	Table,
 	/// An image.
 	Img,
-	/// Inline SVG markup (rasterized).
+	/// Inline SVG markup (retained vector commands).
 	Svg,
 	/// Its children only (`html`, `body`, `noscript`).
 	Unwrap,

@@ -36,7 +36,8 @@
 //!   natural size (never wider than the column), one still loading holds its
 //!   size (when known) in a calm placeholder frame, and one without a host,
 //!   unknown size or failing shows a chip: an image icon and the alt text.
-//!   [`Images::refresh`] fills in what arrived later, in place.
+//!   [`Images::refresh`] fills in what arrived later, in place. Raster images
+//!   use the host's uploads; SVGs retain vector commands at every scale.
 //! - Raw HTML stays literal text; blocks are `div.md-html`.
 //! - Prose text is a text node unless [`MarkdownView::on_prose`] draws it.
 //! - Math: `span.math` (`.display` for display spans) or `div.math-display`
@@ -64,6 +65,7 @@
 
 use std::{collections::BTreeMap, ops::Range, rc::Rc, sync::Arc};
 
+mod figure;
 mod window;
 
 use stencil_color::Rgba8;
@@ -98,7 +100,8 @@ pub type OnCodeSpan<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
 
 /// Image callback: what the host has for an image source (as written in the
 /// markdown). It resolves relative paths and decodes off the UI thread,
-/// answering [`Picture::Loading`] until the pixels are uploaded.
+/// answering [`Picture::Loading`] until raster pixels are uploaded or an
+/// SVG's retained commands are ready.
 pub type OnImage<A> = Rc<dyn Fn(&mut Ui<A>, &str) -> Picture>;
 
 /// Task callback: a task box asked to change state.
@@ -116,7 +119,9 @@ const COPIED_MS: f64 = 1400.0;
 const IMAGE_RADIUS: f32 = 6.0;
 
 /// A host's answer for an image.
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// Ready SVGs compare by shared identity, not by their document contents.
+#[derive(Clone, Debug)]
 pub enum Picture {
 	/// Uploaded (the host owns `key` and releases it): shown at `size`, in
 	/// CSS px, never wider than its column.
@@ -126,6 +131,12 @@ pub enum Picture {
 		/// Natural size in CSS px.
 		size: [f32; 2],
 	},
+	/// Retained SVG commands, shown at [`gfx::Svg::size`] in CSS px and
+	/// fitted to the column without rasterizing at the device scale.
+	Vector {
+		/// Shared, parsed vector image; no host-owned upload to release.
+		svg: Arc<gfx::Svg>,
+	},
 	/// Still loading: a placeholder holds `size` when known (no layout jump
 	/// when it arrives), else a chip shows.
 	Loading {
@@ -134,6 +145,18 @@ pub enum Picture {
 	},
 	/// Not available (missing file, undecodable, remote): the chip shows.
 	Missing,
+}
+
+impl PartialEq for Picture {
+	fn eq(&self, other: &Self) -> bool {
+		match (self, other) {
+			(Self::Ready { key: a, size: sa }, Self::Ready { key: b, size: sb }) => a == b && sa == sb,
+			(Self::Vector { svg: a }, Self::Vector { svg: b }) => Arc::ptr_eq(a, b),
+			(Self::Loading { size: a }, Self::Loading { size: b }) => a == b,
+			(Self::Missing, Self::Missing) => true,
+			_ => false,
+		}
+	}
 }
 
 /// A task box's request to change state.
@@ -297,16 +320,18 @@ impl Images {
 				return false;
 			}
 			let picture = on_image(ui, &slot.src);
+			let loading = matches!(picture, Picture::Loading { .. });
 			show(ui, slot, picture);
-			matches!(picture, Picture::Loading { .. })
+			loading
 		});
 	}
 }
 
 /// Shows `picture` in an image slot.
 fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, picture: Picture) {
-	let size = match picture {
-		Picture::Ready { size, .. } | Picture::Loading { size: Some(size) } => Some(size),
+	let size = match &picture {
+		Picture::Ready { size, .. } | Picture::Loading { size: Some(size) } => Some(*size),
+		Picture::Vector { svg } => Some(svg.size()),
 		Picture::Loading { size: None } | Picture::Missing => None,
 	};
 	let loading = matches!(picture, Picture::Loading { .. });
@@ -351,6 +376,12 @@ fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, picture: Picture) {
 					cx.image_sampling(),
 				);
 			}
+		}) as stencil_ui::Painter),
+		Picture::Vector { svg } => Some(Rc::new(move |cx: &mut PaintCx<'_>| {
+			cx.scene
+				.push_clip(cx.content, gfx::Radii::all(IMAGE_RADIUS * cx.style.zoom()));
+			svg.draw(cx.scene, cx.content, None);
+			cx.scene.pop_clip();
 		}) as stencil_ui::Painter),
 		_ => None,
 	};
@@ -1024,6 +1055,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					.and_then(|f| f(self.ui, &CodeBlock { block: index, lang, text }, parent));
 				hooked.unwrap_or_else(|| self.code(parent, lang, text, true))
 			},
+			Block::Svg { source, closed } => self.svg(parent, index, source, *closed),
 			Block::Mermaid { source, closed: false, .. } if self.streaming => {
 				self.out.held = true;
 				let wrap = self.code(parent, "mermaid", source, false);
@@ -1502,8 +1534,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			Some(f) => f(self.ui, src),
 			None => Picture::Missing,
 		};
+		let loading = matches!(picture, Picture::Loading { .. });
 		show(self.ui, &mut slot, picture);
-		if matches!(picture, Picture::Loading { .. }) {
+		if loading {
 			self.out.images.0.push(slot);
 		}
 		el

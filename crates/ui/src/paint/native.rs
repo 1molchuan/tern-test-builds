@@ -459,39 +459,26 @@ fn variable_mask(
 		cache.masks.swap_remove(old);
 	}
 	let mut scene = gfx::Scene::new();
+	if luminance {
+		let mut layer = gfx::Layer::new(gfx::Rect::new(0.0, 0.0, bounds.w, bounds.h));
+		layer.filters.push(gfx::Filter::LuminanceToAlpha);
+		scene.push_layer(layer);
+	}
 	if let Image::Url(url) = image {
-		let Some(mut data) = url_mask(url, scale) else {
+		let Some(image) = e.urls.get(url, e.gpu, e.renderer, e.frame) else {
 			tracing::warn!(
 				url,
 				"cannot load CSS variable-blur mask; supported URLs are data:, file:// and local paths"
 			);
 			return None;
 		};
-		if luminance {
-			for pixel in data.bytes.chunks_exact_mut(4) {
-				let a = (0.2126 * f32::from(pixel[0])
-					+ 0.7152 * f32::from(pixel[1])
-					+ 0.0722 * f32::from(pixel[2]))
-				.round() as u8;
-				pixel.copy_from_slice(&[0, 0, 0, a]);
-			}
-		}
-		let id = e.renderer.upload_image(e.gpu, &data);
-		let source = e.renderer.retire_image_on_drop(id);
-		scene.retain_image(&source);
-		scene.image(
-			gfx::Rect::new(-bounds.x, -bounds.y, w, h),
-			gfx::Radii::ZERO,
-			id,
-			1.0,
-			gfx::Sampling::Linear,
-		);
+		image.draw(&mut scene, gfx::Rect::new(-bounds.x, -bounds.y, w, h), gfx::Sampling::Linear);
 	} else {
-		let mut paint = background::gradient_paint(image, w, h, style)?;
-		if luminance {
-			luminance_paint(&mut paint);
-		}
+		let paint = background::gradient_paint(image, w, h, style)?;
 		scene.fill(gfx::Rect::new(-bounds.x, -bounds.y, w, h), gfx::Radii::ZERO, &paint);
+	}
+	if luminance {
+		scene.pop_layer();
 	}
 	let width = (bounds.w * scale).ceil().max(1.0) as u32;
 	let height = (bounds.h * scale).ceil().max(1.0) as u32;
@@ -519,26 +506,4 @@ fn variable_mask(
 		lease,
 	});
 	Some(id)
-}
-
-fn luminance_paint(paint: &mut gfx::Paint) {
-	let color = |c: &mut Rgba| {
-		*c = Rgba::new(0.0, 0.0, 0.0, (0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()) * c.a());
-	};
-	match paint {
-		gfx::Paint::Solid(c) => color(c),
-		gfx::Paint::Linear(g) => g.stops.iter_mut().for_each(|s| color(&mut s.color)),
-		gfx::Paint::Radial(g) => g.stops.iter_mut().for_each(|s| color(&mut s.color)),
-		gfx::Paint::ColorField(g) => std::sync::Arc::make_mut(&mut g.anchors)
-			.iter_mut()
-			.for_each(|a| color(&mut a.color)),
-		gfx::Paint::Mesh(g) => std::sync::Arc::make_mut(&mut g.vertices)
-			.iter_mut()
-			.for_each(|v| color(&mut v.color)),
-		gfx::Paint::Perimeter(g) => g.stops.iter_mut().for_each(|s| color(&mut s.color)),
-	}
-}
-
-fn url_mask(url: &str, scale: f32) -> Option<gfx::ImageData> {
-	super::svg_image::load_url(url, scale).map(|(data, _)| data)
 }

@@ -27,6 +27,8 @@ pub mod kind {
 	pub const SHAPE: u32 = 7;
 	pub const GLYPH_EFFECT: u32 = 8;
 	pub const GLYPH_COLOR_EFFECT: u32 = 9;
+	/// Binned retained path fill or expanded stroke.
+	pub const PATH: u32 = 10;
 }
 
 /// Filter pass modes understood by `fs_filter`.
@@ -56,6 +58,8 @@ pub mod fmode {
 	pub const VARIABLE_BLUR: u32 = 12;
 	pub const SNAPSHOT_WARP: u32 = 13;
 	pub const DISSOLVE: u32 = 14;
+	/// Premultiplied sRGB luminance as alpha for SVG masks.
+	pub const LUMINANCE_TO_ALPHA: u32 = 15;
 }
 
 /// Per-pass uniforms for the primitive and composite pipelines (256-byte
@@ -112,8 +116,8 @@ pub struct Comp {
 	pub m:      [f32; 16],
 	/// Local quad to rasterize.
 	pub quad:   [f32; 4],
-	/// Mode 0: local rect the texture's used extent covers. Mode 1: parent
-	/// device rect the backdrop texture's used extent covers.
+	/// Modes 0 and 2: local rect the texture's used extent covers (2 masks
+	/// the destination). Mode 1: parent device rect of a backdrop texture.
 	pub src:    [f32; 4],
 	/// Coverage shape (local); `w <= 0` means none.
 	pub shape:  [f32; 4],

@@ -552,6 +552,59 @@ fn figures_open_only_when_handled_and_wait_for_their_closing_fence() {
 }
 
 #[test]
+fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let body = app.ui.body();
+	let drawing = |ui: &Ui<App>, root: NodeId| {
+		let [fig] = with_class(ui, root, "sfig")[..] else {
+			panic!("one figure")
+		};
+		let [body] = with_class(ui, fig, "sfig-body")[..] else {
+			panic!("one figure body")
+		};
+		elements(ui, body)
+			.into_iter()
+			.find_map(|(tag, el)| (tag == "svg").then_some(el))
+	};
+	let open = "Look:\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 100\"";
+	let view = MarkdownView::default().source(open).streaming(true);
+	let mut handle = Component::mount(view, &mut app.ui, body);
+	assert_eq!(drawing(&app.ui, handle.root), None, "nothing to draw before the root tag ends");
+
+	let partial =
+		format!("{open}>\n<rect width=\"30\" height=\"40\" fill=\"var(--accent)\"/>\n<g><ci");
+	handle.set_source(&mut app.ui, &partial);
+	app.ui.update(0.0);
+	let svg = drawing(&app.ui, handle.root).expect("the partial figure draws");
+	assert_eq!(app.ui.box_size(svg), [300.0, 100.0], "sized by the root tag, as written");
+
+	// A finished source that does not parse shows as its code.
+	handle.set_streaming(false);
+	handle.set_source(&mut app.ui, &format!("{partial}\n```"));
+	assert!(with_class(&app.ui, handle.root, "sfig").is_empty());
+	let [code] = with_class(&app.ui, handle.root, "code")[..] else {
+		panic!("the broken figure is one code block")
+	};
+	assert_eq!(
+		app.ui
+			.text_content(with_class(&app.ui, code, "code-head")[0])
+			.trim_end_matches("Copy"),
+		"svg"
+	);
+
+	// A wide figure shrinks to the column, keeping its aspect.
+	let wide =
+		"```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"3000\" height=\"300\"/>\n```";
+	handle.set_source(&mut app.ui, wide);
+	app.ui.update(0.0);
+	let svg = drawing(&app.ui, handle.root).expect("the finished figure draws");
+	let [w, h] = app.ui.box_size(svg);
+	assert!(w < 800.0 && (w / h - 10.0).abs() < 0.01, "{w}×{h}");
+}
+
+#[test]
 fn streaming_code_keeps_its_colors_between_highlight_batches() {
 	let mut app = App { ui: Ui::new() };
 	stencil_kit::install(&mut app.ui);

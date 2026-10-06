@@ -203,7 +203,7 @@ pub fn capture(
 	doc.flush();
 	doc.set_caret_hidden(true);
 	doc.scene(gpu, renderer);
-	while stencil_kit::settle_diagrams() {
+	while stencil_kit::settle_diagrams() | stencil_kit::figure::settle_figures() {
 		doc.scene(gpu, renderer);
 	}
 	if doc.paint.animating {

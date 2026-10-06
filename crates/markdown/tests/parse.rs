@@ -525,6 +525,33 @@ fn only_a_mermaid_fence_the_source_ends_inside_is_open() {
 }
 
 #[test]
+fn svg_fences_are_figures_by_their_first_info_word() {
+	let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+	let fig = |src: &str| match &blocks(src)[..] {
+		[Block::Svg { source, closed }] => Some((source.to_string(), *closed)),
+		[Block::Code { .. }] => None,
+		other => panic!("{other:?}"),
+	};
+	assert_eq!(fig(&format!("```svg\n{svg}\n```")), Some((svg.to_owned(), true)));
+	assert_eq!(fig(&format!("~~~SVG title=x\n{svg}\n~~~")), Some((svg.to_owned(), true)));
+	assert_eq!(fig(&format!("```Svg\t\n{svg}")), Some((svg.to_owned(), false)), "still open");
+	assert_eq!(fig(&format!("```svgz\n{svg}\n```")), None);
+	assert_eq!(fig(&format!("```xml svg\n{svg}\n```")), None);
+	assert_eq!(fig(&format!("    {svg}")), None, "indented code is code");
+	// Nested in containers, closed by the container's end.
+	match &blocks("> ```svg\n> <svg/>\n\n- ```svg\n  <svg>")[..] {
+		[Block::Quote(q), Block::List { items, .. }] => {
+			assert!(matches!(&q[..], [Block::Svg { closed: true, .. }]));
+			assert!(matches!(
+				&items[0].blocks[..],
+				[Block::Svg { source, closed: false }] if source == "<svg>"
+			));
+		},
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
 fn skip_title_drops_only_a_leading_h1() {
 	let opts = Options { skip_title: true, ..Options::default() };
 	assert!(matches!(&parse("# T\n\nx", &opts).blocks[..], [Block::Paragraph(_)]));

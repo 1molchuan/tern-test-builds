@@ -1,16 +1,15 @@
 //! The notebook blocks' image cache: output images (base64 PNG, JPEG, GIF,
 //! WebP, BMP and SVG markup) and the pictures markdown cells name
 //! (`attachment:NAME`, `data:` URIs, local files, `http(s)` addresses),
-//! decoded, rasterized and fetched on a small pool of worker threads and
-//! uploaded on the UI thread the first time they are asked for after
-//! landing.
+//! decoded and fetched on a small pool of worker threads. Rasters upload
+//! on the UI thread the first time they are asked for after landing;
+//! SVGs retain parsed vector commands, independent of device scale.
 //!
 //! Entries are keyed by content: a base64 payload's hash and length, a
-//! file's path and modification time, an address. An SVG is rasterized at
-//! the document's device scale and again when the scale changes (output
-//! images; markdown pictures keep their first raster, as the kit's view
-//! keeps its first answer). Output images hold their entry while shown;
-//! past [`SPARE`] unheld entries the least recently used are released.
+//! file's path and modification time, an address. Output images hold their
+//! entry while shown; markdown entries stay pinned for their mounted
+//! painters. Past [`SPARE`] unheld entries the least recently used are
+//! released, dropping retained SVGs or releasing raster uploads.
 
 use std::{
 	cell::RefCell,
@@ -28,7 +27,7 @@ use stencil_kit::markdown::{OnImage, Picture};
 use stencil_notebook::MimeBundle;
 use stencil_ui::{
 	ImageKey, Ui,
-	gfx::{ImageData, ImageFormat},
+	gfx::{self, ImageData, ImageFormat},
 };
 use stencil_window::{DialogId, Wake};
 
@@ -41,7 +40,7 @@ const SPARE: usize = 48;
 /// fit (they still show at their natural CSS size).
 const MAX_SIDE: u32 = 8192;
 
-/// What decoders and rasterizers accept.
+/// What raster decoders accept.
 const LIMITS: Limits = Limits { side: 32_768, pixels: 128 * 1024 * 1024 };
 
 /// The largest file or download read.
@@ -97,21 +96,25 @@ struct Job {
 	key:    Key,
 	/// Its bytes.
 	source: Source,
-	/// Device scale for an SVG.
-	scale:  f32,
 }
 
 /// What a worker made of a [`Job`].
 struct Done {
 	/// The entry.
 	key:    Key,
-	/// The job's bytes (kept by an SVG's entry to rasterize again).
-	source: Source,
-	/// The raster and natural CSS size, or why there is none.
-	result: Result<Raster, String>,
+	/// The decoded image, or why there is none.
+	result: Result<Decoded, String>,
 }
 
-/// A decoded or rasterized image, ready to upload.
+/// A worker's decoded image, ready for upload or retained painting.
+enum Decoded {
+	/// Raster pixels with their natural CSS size.
+	Raster(Raster),
+	/// Parsed SVG commands, independent of the device scale.
+	Vector(Arc<gfx::Svg>),
+}
+
+/// A decoded raster image, ready to upload.
 struct Raster {
 	/// Width in px.
 	width:  u32,
@@ -121,21 +124,18 @@ struct Raster {
 	bytes:  Vec<u8>,
 	/// Natural size in CSS px.
 	size:   [f32; 2],
-	/// Rasterized from an SVG (again at another scale).
-	vector: bool,
-	/// The scale an SVG was rasterized at.
-	scale:  f32,
 }
 
 /// Where an entry stands.
 enum Slot {
 	/// Out at a worker; its size when the header told.
 	Loading(Option<[f32; 2]>),
-	/// Landed, not uploaded yet (a re-raster lands over the upload shown,
-	/// with its size).
-	Landed(Raster, Option<(ImageKey, [f32; 2])>),
-	/// Uploaded.
+	/// Landed raster, not uploaded yet.
+	Landed(Raster),
+	/// Uploaded raster.
 	Ready(ImageKey, [f32; 2]),
+	/// Retained SVG commands.
+	Vector(Arc<gfx::Svg>),
 	/// Unreadable.
 	Missing,
 }
@@ -143,19 +143,13 @@ enum Slot {
 /// One cache entry.
 struct Entry {
 	/// Where it stands.
-	slot:    Slot,
-	/// The bytes of an SVG, kept to rasterize again.
-	vector:  Option<Source>,
-	/// The scale its raster is for (SVG).
-	scale:   f32,
-	/// A raster job is out.
-	pending: bool,
+	slot:   Slot,
 	/// Held by every output showing it.
-	anchor:  Rc<()>,
+	anchor: Rc<()>,
 	/// A markdown view was given it (never released).
-	pinned:  bool,
+	pinned: bool,
 	/// When it was last asked for (a counter).
-	used:    u64,
+	used:   u64,
 }
 
 /// A shown output's claim on its image: the entry stays while one lives.
@@ -219,27 +213,16 @@ impl Images {
 		if done.is_empty() {
 			return false;
 		}
-		for Done { key, source, result } in done {
+		for Done { key, result } in done {
 			let Some(entry) = state.entries.get_mut(&key) else {
 				continue;
 			};
-			entry.pending = false;
-			let shown = match std::mem::replace(&mut entry.slot, Slot::Missing) {
-				Slot::Ready(image, size) => Some((image, size)),
-				Slot::Landed(_, shown) => shown,
-				Slot::Loading(_) | Slot::Missing => None,
-			};
 			entry.slot = match result {
-				Ok(raster) => {
-					entry.scale = raster.scale;
-					if raster.vector {
-						entry.vector = Some(source);
-					}
-					Slot::Landed(raster, shown)
-				},
+				Ok(Decoded::Raster(raster)) => Slot::Landed(raster),
+				Ok(Decoded::Vector(svg)) => Slot::Vector(svg),
 				Err(e) => {
 					tracing::debug!(error = %e, "notebook image unreadable");
-					shown.map_or(Slot::Missing, |(image, size)| Slot::Ready(image, size))
+					Slot::Missing
 				},
 			};
 		}
@@ -283,15 +266,14 @@ impl Images {
 		let Some(key) = Self::key(src) else {
 			return (None, Picture::Missing, None);
 		};
-		self.start(&key, src, hint, ui.scale, false);
+		self.start(&key, src, hint, false);
 		let (picture, hold) = self.show(ui, &key);
 		(Some(key), picture, hold)
 	}
 
 	/// What the image under `key` shows now (after [`Self::picture`]
-	/// started it), re-rasterizing an SVG whose scale changed.
+	/// started it). SVGs share the same retained commands at every scale.
 	pub fn show(&self, ui: &mut Ui<Tern>, key: &Key) -> (Picture, Option<Hold>) {
-		let scale = ui.scale;
 		let mut state = self.0.borrow_mut();
 		state.tick += 1;
 		let tick = state.tick;
@@ -302,27 +284,18 @@ impl Images {
 		upload(ui, entry);
 		let picture = match &entry.slot {
 			Slot::Ready(image, size) => Picture::Ready { key: *image, size: *size },
+			Slot::Vector(svg) => Picture::Vector { svg: Arc::clone(svg) },
 			Slot::Loading(size) => Picture::Loading { size: *size },
 			Slot::Landed(..) | Slot::Missing => Picture::Missing,
 		};
 		let hold = Hold(Rc::clone(&entry.anchor));
-		let rescale = entry.vector.clone().filter(|_| {
-			!entry.pinned
-				&& !entry.pending
-				&& (entry.scale - scale).abs() > f32::EPSILON
-				&& matches!(entry.slot, Slot::Ready(..))
-		});
-		if let Some(source) = rescale {
-			entry.pending = true;
-			state.send(Job { key: key.clone(), source, scale });
-		}
 		state.sweep(ui);
 		(picture, Some(hold))
 	}
 
 	/// Starts the work for `key` unless it is cached; `pinned`: a markdown
 	/// view asks (the entry is never released).
-	fn start(&self, key: &Key, src: Src<'_>, hint: Option<[f32; 2]>, scale: f32, pinned: bool) {
+	fn start(&self, key: &Key, src: Src<'_>, hint: Option<[f32; 2]>, pinned: bool) {
 		let mut state = self.0.borrow_mut();
 		if let Some(entry) = state.entries.get_mut(key) {
 			entry.pinned |= pinned;
@@ -336,14 +309,11 @@ impl Images {
 		};
 		state.entries.insert(key.clone(), Entry {
 			slot: Slot::Loading(hint),
-			vector: None,
-			scale,
-			pending: true,
 			anchor: Rc::new(()),
 			pinned,
 			used: 0,
 		});
-		state.send(Job { key: key.clone(), source, scale });
+		state.send(Job { key: key.clone(), source });
 	}
 
 	/// A markdown view's image resolver: `attachment:NAME` (from
@@ -414,7 +384,7 @@ impl Images {
 		let Some(key) = Self::key(from) else {
 			return MISSING;
 		};
-		self.start(&key, from, header_size(from), ui.scale, pinned);
+		self.start(&key, from, header_size(from), pinned);
 		let (picture, hold) = self.show(ui, &key);
 		(Some(key), picture, hold)
 	}
@@ -436,7 +406,9 @@ impl State {
 	/// Releases the least recently used unheld output entries past
 	/// [`SPARE`].
 	fn sweep(&mut self, ui: &mut Ui<Tern>) {
-		let unheld = |e: &Entry| !e.pinned && !e.pending && Rc::strong_count(&e.anchor) == 1;
+		let unheld = |e: &Entry| {
+			!e.pinned && !matches!(e.slot, Slot::Loading(_)) && Rc::strong_count(&e.anchor) == 1
+		};
 		let spare = self.entries.values().filter(|e| unheld(e)).count();
 		if spare <= SPARE {
 			return;
@@ -449,27 +421,23 @@ impl State {
 			.collect();
 		old.sort_unstable_by_key(|(used, _)| *used);
 		for (_, key) in old.into_iter().take(spare - SPARE) {
-			if let Some(entry) = self.entries.remove(&key) {
-				match entry.slot {
-					Slot::Ready(image, _) | Slot::Landed(_, Some((image, _))) => ui.remove_image(image),
-					_ => {},
-				}
+			if let Some(entry) = self.entries.remove(&key)
+				&& let Slot::Ready(image, _) = entry.slot
+			{
+				ui.remove_image(image);
 			}
 		}
 	}
 }
 
-/// Uploads `entry`'s landed raster (releasing the one it replaces).
+/// Uploads `entry`'s landed raster. Retained SVGs need no upload.
 fn upload(ui: &mut Ui<Tern>, entry: &mut Entry) {
 	if !matches!(entry.slot, Slot::Landed(..)) {
 		return;
 	}
-	let Slot::Landed(raster, shown) = std::mem::replace(&mut entry.slot, Slot::Missing) else {
+	let Slot::Landed(raster) = std::mem::replace(&mut entry.slot, Slot::Missing) else {
 		return;
 	};
-	if let Some((old, _)) = shown {
-		ui.remove_image(old);
-	}
 	let image = ui.add_image(ImageData {
 		width:  raster.width,
 		height: raster.height,
@@ -493,11 +461,8 @@ fn spawn(wake: Option<Wake>) -> Pool {
 			.spawn(move || {
 				while let Ok(job) = inbox.recv() {
 					let _span = tracing::debug_span!("notebook_image").entered();
-					let result = run(&job.source, job.scale);
-					if outbox
-						.send(Done { key: job.key, source: job.source, result })
-						.is_err()
-					{
+					let result = run(&job.source);
+					if outbox.send(Done { key: job.key, result }).is_err() {
 						break;
 					}
 					if let Some(wake) = &wake {
@@ -512,8 +477,8 @@ fn spawn(wake: Option<Wake>) -> Pool {
 	Pool { jobs, results }
 }
 
-/// Reads, decodes or rasterizes one image (on a worker).
-fn run(source: &Source, scale: f32) -> Result<Raster, String> {
+/// Reads and decodes one raster or retains one SVG (on a worker).
+fn run(source: &Source) -> Result<Decoded, String> {
 	let bytes: Arc<[u8]> = match source {
 		Source::Base64(data) => {
 			let clean: Vec<u8> = data.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
@@ -529,18 +494,14 @@ fn run(source: &Source, scale: f32) -> Result<Raster, String> {
 	if let Some(format) = Format::sniff(&bytes) {
 		let bitmap = stencil_image::decode(format, &bytes, LIMITS).map_err(|e| e.to_string())?;
 		let size = [bitmap.width as f32, bitmap.height as f32];
-		return Ok(raster(bitmap.premultiply(), size, false, 1.0));
+		return Ok(Decoded::Raster(raster(bitmap.premultiply(), size)));
 	}
 	let svg = stencil_image::svg::Svg::parse(&bytes).map_err(|e| e.to_string())?;
-	let size = svg.size();
-	let bitmap = svg
-		.rasterize(scale, None, LIMITS)
-		.map_err(|e| e.to_string())?;
-	Ok(raster(bitmap, size, true, scale))
+	Ok(Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))))
 }
 
 /// A raster from `bitmap`, halved until it fits [`MAX_SIDE`].
-fn raster(mut bitmap: PremulBitmap, size: [f32; 2], vector: bool, scale: f32) -> Raster {
+fn raster(mut bitmap: PremulBitmap, size: [f32; 2]) -> Raster {
 	while bitmap.width.max(bitmap.height) > MAX_SIDE {
 		bitmap = stencil_image::halve(&bitmap);
 	}
@@ -549,8 +510,6 @@ fn raster(mut bitmap: PremulBitmap, size: [f32; 2], vector: bool, scale: f32) ->
 		height: bitmap.height,
 		bytes: bitmap.pixels.iter().flat_map(|p| p.0).collect(),
 		size,
-		vector,
-		scale,
 	}
 }
 
@@ -696,6 +655,30 @@ fn dimensions(head: &[u8]) -> Option<[u32; 2]> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn svg_jobs_retain_vectors_larger_than_raster_limits() {
+		let source = Source::Bytes(Arc::from(
+			&br#"<svg xmlns="http://www.w3.org/2000/svg" width="40000" height="100"><path d="M0 0H40000V100Z"/></svg>"#[..],
+		));
+		let Decoded::Vector(svg) = run(&source).unwrap() else {
+			panic!("SVG jobs must retain vector commands");
+		};
+		assert_eq!(svg.size(), [40000.0, 100.0]);
+	}
+
+	#[test]
+	fn raster_jobs_keep_source_dimensions_and_premultiplied_pixels() {
+		let mut bytes = Vec::new();
+		let pixel = stencil_color::Rgba8::new(255, 0, 0, 128);
+		stencil_image::encode_png(2, 1, &[pixel; 2], &mut bytes).unwrap();
+		let Decoded::Raster(raster) = run(&Source::Bytes(bytes.into())).unwrap() else {
+			panic!("PNG jobs must upload raster pixels");
+		};
+		assert_eq!(raster.size, [2.0, 1.0]);
+		assert_eq!([raster.width, raster.height], [2, 1]);
+		assert_eq!(raster.bytes, [128, 0, 0, 128, 128, 0, 0, 128]);
+	}
 
 	#[test]
 	fn headers_promise_sizes() {

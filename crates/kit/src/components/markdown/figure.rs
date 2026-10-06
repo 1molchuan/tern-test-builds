@@ -1,0 +1,78 @@
+//! ```` ```svg ```` fences as figures ([`crate::figure`]):
+//! `figure.mfig.sfig` with the mermaid figure's header (an image icon and
+//! `svg`) over `div.mfig-body.sfig-body[role=img]` holding the drawing's
+//! `svg`, sized by the figure's intrinsic size (CSS shrinks it to the
+//! column and the viewport, keeping its aspect).
+//!
+//! A fence still being written draws what has arrived; a finished one whose
+//! SVG does not parse shows as an `svg` code block. A mapped render (an
+//! editor) shows every SVG fence as the code block it edits as.
+
+use super::*;
+use crate::figure::{self, Fence};
+
+impl<A: HasUi> Builder<'_, A> {
+	/// Draws SVG fence `source` (`closed` once its fence ended), the source
+	/// map's block `index`.
+	pub(super) fn svg(
+		&mut self,
+		parent: NodeId,
+		index: Option<u32>,
+		source: &str,
+		closed: bool,
+	) -> NodeId {
+		if self.sink.is_some() {
+			let block = CodeBlock { block: index, lang: "svg", text: source };
+			let hooked = self
+				.hooks
+				.on_code
+				.clone()
+				.and_then(|f| f(self.ui, &block, parent));
+			return hooked.unwrap_or_else(|| self.code(parent, "svg", source, true));
+		}
+		let root = self.ui.closest(parent, ".md").unwrap_or(parent);
+		let at = self.fence_at(source, root);
+		let partial = self.streaming && !closed;
+		let (state, size) = match figure::fence(self.ui, root, at, source, partial) {
+			Fence::Figure { state, size } => (state, size),
+			Fence::Code => return self.code(parent, "svg", source, true),
+		};
+		let fig = self.el(parent, Tag::Figure, &["mfig", "sfig"]);
+		figure::bind(&state, fig);
+		let head = self.el(fig, Tag::Div, &["mfig-head"]);
+		self.icon(head, Icon::Image, &[]);
+		let kind = self.el(head, Tag::Span, &[]);
+		self.text(kind, "svg");
+		let body = self.el(fig, Tag::Div, &["mfig-body", "sfig-body"]);
+		self.ui.set_attr(body, "role", "img");
+		self.ui.set_attr(body, "aria-label", "SVG figure");
+		if let Some(size) = size {
+			let svg = self.el(body, Tag::Svg, &[]);
+			figure::attach(self.ui, svg, state, size);
+		}
+		fig
+	}
+
+	/// Where fence text `source` sits: its byte offset in the source backing
+	/// the build (stable while text is appended after it), else its place
+	/// among the figures already under `root`, counted from the top of the
+	/// offset range so the two never meet.
+	fn fence_at(&self, source: &str, root: NodeId) -> usize {
+		let backed = self.backing.as_ref().and_then(|backing| {
+			let start = (source.as_ptr() as usize).checked_sub(backing.as_ptr() as usize)?;
+			(start + source.len() <= backing.len()).then_some(start)
+		});
+		backed.unwrap_or_else(|| usize::MAX - self.figures_in(root))
+	}
+
+	/// How many SVG figures `node`'s subtree holds.
+	fn figures_in(&self, node: NodeId) -> usize {
+		usize::from(self.ui.has_class(node, "sfig"))
+			+ self
+				.ui
+				.children(node)
+				.iter()
+				.map(|&child| self.figures_in(child))
+				.sum::<usize>()
+	}
+}

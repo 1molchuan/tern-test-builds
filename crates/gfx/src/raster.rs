@@ -18,8 +18,8 @@ const MIN_FACTOR: f32 = 1.0 / 16.0;
 const MAX_FACTOR: f32 = 2.0;
 
 /// Largest local→parent scale factor of `m` over the corners of `rect`: the
-/// longer column of the projected map's Jacobian (perspective-aware). 1 for a
-/// translation, `k` for `scale(k)`.
+/// largest singular value of the projected map's Jacobian (perspective-aware).
+/// 1 for a translation, `k` for `scale(k)`.
 pub fn transform_scale(m: &Mat4, rect: &Rect) -> f32 {
 	let affine = m.x_axis.w == 0.0 && m.y_axis.w == 0.0;
 	let points: &[[f32; 2]] = if affine {
@@ -39,9 +39,15 @@ pub fn transform_scale(m: &Mat4, rect: &Rect) -> f32 {
 		let col = |c: Vec4| {
 			let dx = (c.x * h.w - h.x * c.w) / (h.w * h.w);
 			let dy = (c.y * h.w - h.y * c.w) / (h.w * h.w);
-			(dx * dx + dy * dy).sqrt()
+			glam::Vec2::new(dx, dy)
 		};
-		best = best.max(col(m.x_axis)).max(col(m.y_axis));
+		let x = col(m.x_axis);
+		let y = col(m.y_axis);
+		let a = x.length_squared();
+		let b = y.length_squared();
+		let c = x.dot(y);
+		let largest = ((a + b + ((a - b).powi(2) + 4.0 * c * c).sqrt()) * 0.5).sqrt();
+		best = best.max(largest);
 	}
 	if best.is_finite() && best > 0.0 {
 		best

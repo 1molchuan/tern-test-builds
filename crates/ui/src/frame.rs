@@ -194,8 +194,8 @@ impl Document {
 	}
 
 	/// Uploads pending images, brings the display list up to date and returns
-	/// it. Painting may rasterize and upload vector masks and SVG background
-	/// images on first use, hence the renderer. A playing screen transition
+	/// it. SVG geometry remains vector; procedural bitmaps and raster URL
+	/// images may upload on first use. A playing screen transition
 	/// ends the list, and a requested one captures the frame here
 	/// ([`crate::effect`]), as does a requested screenshot
 	/// ([`crate::screenshot`]).

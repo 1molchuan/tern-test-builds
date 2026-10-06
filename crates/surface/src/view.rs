@@ -444,6 +444,9 @@ pub struct MarkdownAt {
 	/// The mermaid source of the diagram under the point, when it is over
 	/// one.
 	pub diagram:  Option<String>,
+	/// The SVG figure under the point, when it is over one: its source and
+	/// the palette it draws with.
+	pub figure:   Option<(String, stencil_kit::figure::Palette)>,
 	/// The table under the point, when it is over one.
 	pub table:    Option<CopiedTable>,
 	/// The TeX source of the formula under the point (no delimiters), when

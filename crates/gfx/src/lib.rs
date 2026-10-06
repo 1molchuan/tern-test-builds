@@ -5,6 +5,11 @@
 //! at a device scale onto a [`Surface`] or into an [`Image`]. All color math
 //! happens on sRGB-encoded, premultiplied values (the way browsers blend), so
 //! every target is a non-sRGB 8-bit format and nothing is linearized.
+//!
+//! [`Path`] fills, strokes and clips retain Bézier outlines and evaluate
+//! coverage at the final device scale. [`Svg`] converts parsed documents into
+//! these operations, including vector masks and patterns; embedded images
+//! and isolated filter/blend effects use deferred pixel surfaces.
 // Proving `Gpu::open`'s future `Send` walks wgpu-core's whole type graph.
 #![recursion_limit = "256"]
 
@@ -14,16 +19,19 @@ mod gpu_types;
 mod image;
 pub mod melt;
 mod options;
+mod path;
 mod plan;
 mod raster;
 mod renderer;
 mod scene;
 mod surface;
+mod svg;
 mod timing;
 
 pub use atlas::AtlasGeometry;
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use options::RenderOptions;
+pub use path::Path;
 pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
@@ -34,6 +42,7 @@ pub use scene::{
 	Shape, ShapeSet, Stop, Tile,
 };
 pub use surface::{Presented, Surface};
+pub use svg::{Svg, SvgGradient};
 pub use timing::FrameTimings;
 
 /// The only wgpu backend compiled for the target.

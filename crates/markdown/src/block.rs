@@ -1449,6 +1449,8 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 						closed: self.eof_fence != Some(id),
 					}
 				} else {
+					// An SVG fence maps as the code block it is written as
+					// (editors edit its source in place); the tree draws it.
 					if m.on() {
 						let opened = self.line_end(node.start_line);
 						let body = self.body(lines).unwrap_or(opened..opened);
@@ -1460,7 +1462,11 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 						};
 						m.leaf(kind, span, |t| code_runs(self.src, lines, &text, t));
 					}
-					Block::Code { lang, text }
+					if lang.eq_ignore_ascii_case("svg") {
+						Block::Svg { source: text, closed: self.eof_fence != Some(id) }
+					} else {
+						Block::Code { lang, text }
+					}
 				}
 			},
 			Kind::Indented(lines) => {

@@ -250,6 +250,16 @@ fn rails_with_stroke_opacity() {
 }
 
 #[test]
+fn affine_strokes_and_miters_keep_their_full_layer_extents() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100">
+<g opacity=".5"><path d="M10 10V90" transform="scale(4 1)" fill="none" stroke="red" stroke-width="10"/></g>
+<g opacity=".5"><path d="M105 80L125 30L145 80" fill="none" stroke="blue" stroke-width="12" stroke-linejoin="miter"/></g>
+</svg>"##;
+	check(&gpu, "affine-stroke-extents", svg, svg, 0.0, 0.5, 3.0);
+}
+
+#[test]
 fn group_transform() {
 	let Some(gpu) = gpu() else { return };
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="140" viewBox="0 0 200 140">

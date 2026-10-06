@@ -117,6 +117,81 @@ fn phi(x: f32, sigma: f32) -> f32 {
 	return 0.5 + 0.5 * erf_approx(x / (1.41421356 * sigma));
 }
 
+fn cross2(a: vec2f, b: vec2f) -> f32 {
+	return a.x * b.y - a.y * b.x;
+}
+
+// Change in winding along a finite reference-to-fragment ray. Half-open
+// endpoint tests count a shared contour vertex exactly once.
+fn path_winding(record: vec4f, initial: f32, p: vec2f) -> i32 {
+	let reference = record.zw;
+	let ray = p - reference;
+	var winding = i32(initial);
+	for (var i = 0u; i < u32(record.y); i++) {
+		let index = u32(data[u32(record.x) + i / 4u][i % 4u]);
+		let e = data[index];
+		let a = e.xy - reference;
+		let b = e.zw - reference;
+		let na = cross2(ray, a);
+		let nb = cross2(ray, b);
+		if (na <= 0.0 && nb > 0.0) || (nb <= 0.0 && na > 0.0) {
+			let t = cross2(a, b - a) / (nb - na);
+			if t > 0.0 && t <= 1.0 {
+				winding += select(1, -1, nb > na);
+			}
+		}
+	}
+	return winding;
+}
+
+fn path_inside(winding: i32, evenodd: bool) -> f32 {
+	return select(select(0.0, 1.0, winding != 0), f32(abs(winding) % 2), evenodd);
+}
+
+// Fixed-size spatial bins bound fragment work to nearby geometry. Empty
+// interior bins require no edge reads at all. Near edges, integrate winding
+// rather than distance: intersecting/overlapping contours have no fake seams.
+fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
+	let grid = data[base];
+	let info = data[base + 1u];
+	let cell = vec2i(floor((p - grid.xy) / grid.z));
+	if any(cell < vec2i(0)) || cell.x >= i32(grid.w) || cell.y >= i32(info.x) {
+		return 0.0;
+	}
+	let at = base + 2u + 2u * (u32(cell.y) * u32(grid.w) + u32(cell.x));
+	let record = data[at];
+	let initial = data[at + 1u].x;
+	let evenodd = info.y > 0.5;
+	let local = p - grid.xy - vec2f(cell) * grid.z;
+	if record.y == 0.0 {
+		return path_inside(i32(initial), evenodd);
+	}
+	if info.z < 0.5 {
+		let center = g.origin + (floor((p - g.origin) * scale) + 0.5) / scale;
+		return path_inside(path_winding(record, initial, local + (center - p)), evenodd);
+	}
+	var distance2 = 1e30;
+	for (var i = 0u; i < u32(record.y); i++) {
+		let e = data[u32(data[u32(record.x) + i / 4u][i % 4u])];
+		let delta = e.zw - e.xy;
+		let t = clamp(dot(local - e.xy, delta) / max(dot(delta, delta), 1e-30), 0.0, 1.0);
+		let d = local - (e.xy + t * delta);
+		distance2 = min(distance2, dot(d, d));
+	}
+	let radius = 0.5 / (scale * g.edge);
+	if distance2 > 2.0 * radius * radius {
+		return path_inside(path_winding(record, initial, local), evenodd);
+	}
+	var coverage = 0.0;
+	for (var y = 0u; y < 4u; y++) {
+		for (var x = 0u; x < 4u; x++) {
+			let offset = (vec2f(f32(x), f32(y)) * 0.5 - 0.75) * radius;
+			coverage += path_inside(path_winding(record, initial, local + offset), evenodd);
+		}
+	}
+	return coverage / 16.0;
+}
+
 // Mixed rounded-rect/ShapeSet clip chain. Indices always refer to earlier
 // records, so traversal is bounded by the actual retained clip depth.
 fn clip_cov_at_scale(idx: u32, p: vec2f, scale: f32) -> f32 {
@@ -124,13 +199,18 @@ fn clip_cov_at_scale(idx: u32, p: vec2f, scale: f32) -> f32 {
 	var coverage = 1.0;
 	loop {
 		let record = data[cursor + 3u];
-		var distance: f32;
-		if record.x > 0.5 {
-			distance = shape_sample(u32(record.z), p).z;
+		var current: f32;
+		if record.x > 1.5 {
+			current = 0.0;
+			if record.z >= 0.0 {
+				current = path_cov(u32(record.z), p, scale);
+			}
+		} else if record.x > 0.5 {
+			current = edge_cov(shape_sample(u32(record.z), p).z * scale);
 		} else {
-			distance = rrect_sd(p, data[cursor], data[cursor + 1u], data[cursor + 2u]);
+			current = edge_cov(rrect_sd(p, data[cursor], data[cursor + 1u], data[cursor + 2u]) * scale);
 		}
-		coverage = min(coverage, edge_cov(distance * scale));
+		coverage = min(coverage, current);
 		if coverage <= 0.0 || record.y < 0.0 {
 			break;
 		}
@@ -411,6 +491,104 @@ fn perimeter_paint(base: u32, p: vec2f) -> vec4f {
 	return paint_stops(base + 6u, u32(header.y), t);
 }
 
+// SVG hard stops choose the last stop at an equal offset.
+fn svg_stops(base: u32, count: u32, t: f32) -> vec4f {
+	if count == 0u { return vec4f(0.0); }
+	if t < data[base].x { return data[base + 1u]; }
+	for (var i = 1u; i < count; i++) {
+		let at = base + 2u * i;
+		let next = data[at].x;
+		if t < next {
+			let previous = data[at - 2u].x;
+			let f = clamp((t - previous) / max(next - previous, 1e-20), 0.0, 1.0);
+			return mix(data[at - 1u], data[at + 1u], f);
+		}
+	}
+	return data[base + 2u * (count - 1u) + 1u];
+}
+
+// SVG uses two-circle radial gradients and straight-alpha stop interpolation.
+fn svg_gradient(base: u32, p_in: vec2f) -> vec4f {
+	let h = data[base];
+	let geo = data[base + 1u];
+	let focus = data[base + 2u];
+	let px = data[base + 3u];
+	let py = data[base + 4u];
+	let p = vec2f(dot(px.xy, p_in) + px.z, dot(py.xy, p_in) + py.z);
+	var t = 0.0;
+	if h.x < 5.5 {
+		let d = geo.zw - geo.xy;
+		let len2 = dot(d, d);
+		t = select(1.0, dot(p - geo.xy, d) / max(len2, 1e-20), len2 > 0.0);
+	} else {
+		// Normalize geometric lengths before forming squared coefficients.
+		// A fixed epsilon in gradient user units makes an otherwise identical
+		// gradient disappear when gradientTransform compensates a tiny radius.
+		let delta = geo.xy - focus.xy;
+		let unit = max(max(abs(delta.x), abs(delta.y)), max(geo.z, focus.z));
+		if unit == 0.0 {
+			return vec4f(0.0);
+		}
+		let q = (p - focus.xy) / unit;
+		let d = delta / unit;
+		let r0 = focus.z / unit;
+		let dr = (geo.z - focus.z) / unit;
+		if all(d == vec2f(0.0)) {
+			if dr == 0.0 {
+				// Equal concentric circles collapse to a hard ring in pad
+				// mode. Repeat/reflect have no defined interpolation region.
+				if h.z > 0.5 || r0 == 0.0 {
+					return vec4f(0.0);
+				}
+				let first = data[base + 6u];
+				let last = data[base + 6u + 2u * (u32(h.y) - 1u)];
+				let color = select(first, last, length(q) >= r0);
+				return vec4f(color.rgb * color.a, color.a);
+			}
+			t = (length(q) - r0) / dr;
+		} else {
+			let dd = dot(d, d);
+			let a = dd - dr * dr;
+			let b = -(dot(q, d) + r0 * dr);
+			let c = dot(q, q) - r0 * r0;
+			if abs(a) <= 1e-7 * (dd + dr * dr) {
+				if b == 0.0 {
+					return vec4f(0.0);
+				}
+				t = -c / (2.0 * b);
+			} else {
+				let disc = b * b - a * c;
+				if disc < 0.0 {
+					return vec4f(0.0);
+				}
+				// Avoid subtracting almost equal values for the smaller root.
+				let root = sqrt(disc);
+				let numerator = -b - select(-root, root, b >= 0.0);
+				var t0 = -b / a;
+				var t1 = t0;
+				if numerator != 0.0 {
+					t0 = numerator / a;
+					t1 = c / numerator;
+				}
+				t = max(t0, t1);
+				if r0 + t * dr < 0.0 {
+					t = min(t0, t1);
+				}
+			}
+			if r0 + t * dr < 0.0 {
+				return vec4f(0.0);
+			}
+		}
+	}
+	if h.z > 1.5 {
+		t = 1.0 - abs(2.0 * fract(t * 0.5) - 1.0);
+	} else if h.z > 0.5 {
+		t = fract(t);
+	}
+	let color = svg_stops(base + 5u, u32(h.y), t);
+	return vec4f(color.rgb * color.a, color.a);
+}
+
 // Gradient record at `base`:
 //   [0] kind (0 linear, 1 radial), stop count, repeating, tiled
 //   [1] linear x0 y0 x1 y1 | radial cx cy rx ry (surface px, or tile px when tiled)
@@ -422,6 +600,9 @@ fn gradient(base: u32, p_in: vec2f, fp: vec2f) -> vec4f {
 	let n = u32(h.y);
 	if n == 0u {
 		return vec4f(0.0);
+	}
+	if h.x > 4.5 {
+		return paint_dither(svg_gradient(base, p_in), fp);
 	}
 	if h.x > 3.5 {
 		return paint_dither(perimeter_paint(base, p_in), fp);

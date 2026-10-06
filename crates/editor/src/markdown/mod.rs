@@ -37,6 +37,10 @@
 //! 1; slot 0 is the block's own code view): the caret moves into them and
 //! back through [`EditorHost::code_exit`].
 //!
+//! **Images** decode on workers: raster pixels upload once, preserving their
+//! source size and density, while parsed SVG commands stay retained and
+//! paint at the current size without device-scale raster jobs.
+//!
 //! Keys: see [`keys`]. `PiP`: `.pip-glance` hides the handles and ignores
 //! the pointer; `.pip-moving` defers measuring and window updates until
 //! the morph ends (the pane is laid out once at its final size).
@@ -61,7 +65,7 @@ use stencil_kit::{
 	markdown::Picture,
 };
 use stencil_textbuf::{Bias, Selection, Transaction};
-use stencil_ui::{EditContext, ImageKey, NodeId, Ui, ui};
+use stencil_ui::{EditContext, ImageKey, NodeId, Ui, gfx, ui};
 
 use self::{
 	chunks::Chunks,
@@ -81,8 +85,8 @@ use crate::{
 pub const VIRTUAL_MIN: usize = 64;
 /// Pixels mounted beyond each viewport edge.
 const OVERSCAN_PX: f64 = 900.0;
-/// Images wider than this (device px) are scaled down on decode: the
-/// column never shows more.
+/// Raster images wider than this (device px) are scaled down on decode:
+/// the column never shows more. SVGs remain vector images.
 const IMAGE_MAX_PX: u32 = 2048;
 /// The column's left margin that selects whole blocks and holds the
 /// handles (px, `mdedit.css` `.mde-col` padding).
@@ -108,15 +112,22 @@ enum Asset {
 	/// Asked from the host.
 	Requested,
 	/// Being decoded.
-	Decoding(work::Handle<Decoded>),
-	/// Uploaded.
+	Decoding(work::Handle<Result<Decoded, String>>),
+	/// Uploaded raster.
 	Ready(ImageKey, [f32; 2]),
+	/// Retained SVG commands.
+	Vector(Arc<gfx::Svg>),
 	/// Missing or undecodable.
 	Missing,
 }
 
-/// A decoded asset, premultiplied, with its natural size in CSS px.
-type Decoded = Result<(stencil_image::PremulBitmap, [f32; 2]), String>;
+/// A worker's decoded asset, ready for upload or retained painting.
+enum Decoded {
+	/// Premultiplied pixels with their natural size in CSS px.
+	Raster(stencil_image::PremulBitmap, [f32; 2]),
+	/// Parsed SVG commands, independent of the device scale.
+	Vector(Arc<gfx::Svg>),
+}
 
 /// State the builder's hooks share with the view.
 #[derive(Default)]
@@ -134,6 +145,7 @@ impl Shared {
 	fn picture(&mut self, src: &str) -> Picture {
 		match self.assets.get(src) {
 			Some(Asset::Ready(key, size)) => Picture::Ready { key: *key, size: *size },
+			Some(Asset::Vector(svg)) => Picture::Vector { svg: Arc::clone(svg) },
 			Some(Asset::Missing) => Picture::Missing,
 			Some(_) => Picture::Loading { size: None },
 			None => {
@@ -652,7 +664,7 @@ impl MarkdownEditor {
 
 	/// The host's answer to [`EditorHost::asset`]: the bytes of image
 	/// `path` (as written in the document), or why there are none. Decoding
-	/// runs off the UI thread; the image shows once uploaded ([`Self::tick`]).
+	/// runs off the UI thread; the image shows once ready ([`Self::tick`]).
 	pub fn asset<A: EditorHost>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -662,10 +674,9 @@ impl MarkdownEditor {
 		let mut shared = self.shared.borrow_mut();
 		let state = match bytes {
 			Ok(bytes) => {
-				let scale = ui.scale.max(1.0);
 				let name = path.to_owned();
 				Asset::Decoding(work::spawn(
-					DecodeTask { bytes, name, scale, done: false },
+					DecodeTask { bytes, name, done: false },
 					Arc::clone(&self.waker),
 				))
 			},
@@ -835,7 +846,7 @@ impl MarkdownEditor {
 				let mut out = None;
 				let done = handle.drain(|d| out = Some(d));
 				match out {
-					Some(Ok((bitmap, size))) => {
+					Some(Ok(Decoded::Raster(bitmap, size))) => {
 						let key = ui.add_image(stencil_ui::gfx::ImageData {
 							width:  bitmap.width,
 							height: bitmap.height,
@@ -843,6 +854,10 @@ impl MarkdownEditor {
 							bytes:  bytemuck::allocation::cast_vec(bitmap.pixels),
 						});
 						*asset = Asset::Ready(key, size);
+						landed = true;
+					},
+					Some(Ok(Decoded::Vector(svg))) => {
+						*asset = Asset::Vector(svg);
 						landed = true;
 					},
 					Some(Err(e)) => {
@@ -1004,34 +1019,32 @@ impl MarkdownEditor {
 	}
 }
 
-/// Decodes an image asset on a worker, scaled to what the column can show.
+/// Decodes an image asset on a worker; only rasters are scaled down.
 struct DecodeTask {
 	/// The file's bytes.
 	bytes: Arc<[u8]>,
 	/// Its name as written (`@2x` names are dense).
 	name:  String,
-	/// Device px per CSS px.
-	scale: f32,
 	/// Published.
 	done:  bool,
 }
 
 impl work::Task for DecodeTask {
-	type Out = Decoded;
+	type Out = Result<Decoded, String>;
 
-	fn run(&mut self, _budget: &work::Budget, out: &mut Vec<Decoded>) -> bool {
+	fn run(&mut self, _budget: &work::Budget, out: &mut Vec<Self::Out>) -> bool {
 		if !self.done {
 			self.done = true;
-			out.push(decode(&self.bytes, &self.name, self.scale));
+			out.push(decode(&self.bytes, &self.name));
 		}
 		true
 	}
 }
 
-/// Decodes `bytes` (a raster format or SVG) premultiplied, at most
-/// [`IMAGE_MAX_PX`] wide, with its natural size in CSS px (`@2x` names and
-/// PNG densities count as dense).
-fn decode(bytes: &[u8], name: &str, scale: f32) -> Decoded {
+/// Decodes raster `bytes` premultiplied, at most [`IMAGE_MAX_PX`] wide,
+/// preserving their natural CSS size (`@2x` names and PNG densities count
+/// as dense). SVGs are parsed once into scale-independent retained commands.
+fn decode(bytes: &[u8], name: &str) -> Result<Decoded, String> {
 	let _span = tracing::debug_span!("md_decode_image", bytes = bytes.len()).entered();
 	let limits = stencil_image::Limits { side: 32_768, pixels: 100_000_000 };
 	if let Some(format) = stencil_image::Format::sniff(bytes) {
@@ -1051,13 +1064,8 @@ fn decode(bytes: &[u8], name: &str, scale: f32) -> Decoded {
 		while bitmap.width > IMAGE_MAX_PX {
 			bitmap = stencil_image::halve(&bitmap);
 		}
-		return Ok((bitmap, size));
+		return Ok(Decoded::Raster(bitmap, size));
 	}
 	let svg = stencil_image::svg::Svg::parse(bytes).map_err(|e| e.to_string())?;
-	let size = svg.size();
-	let scale = scale.min(IMAGE_MAX_PX as f32 / size[0].max(1.0));
-	let bitmap = svg
-		.rasterize(scale, None, limits)
-		.map_err(|e| e.to_string())?;
-	Ok((bitmap, size))
+	Ok(Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))))
 }

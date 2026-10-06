@@ -173,6 +173,15 @@ impl Feed for Paint {
 				g.repeating.feed(h);
 				g.tile.feed(h);
 			},
+			Self::SvgGradient(g) => {
+				h.write_u8(6);
+				g.transform.to_cols_array().feed(h);
+				g.geometry.feed(h);
+				g.focus.feed(h);
+				g.radial.feed(h);
+				h.write_u8(g.spread);
+				g.stops.as_ref().feed(h);
+			},
 			Self::ColorField(field) => {
 				h.write_u8(3);
 				field.time.feed(h);
@@ -238,6 +247,7 @@ impl Feed for Filter {
 				h.write_u8(7);
 				rows.feed(h);
 			},
+			Self::LuminanceToAlpha => h.write_u8(13),
 			Self::AnalyticLens(lens) => {
 				h.write_u8(8);
 				lens.shape.feed(h);
@@ -544,6 +554,29 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			radii.feed(&mut h);
 		},
 		Cmd::PopClip => h.write_u8(2),
+		Cmd::FillPath { path, rule, transform, paint } => {
+			h.write_u8(13);
+			h.write_u64(path.hash());
+			h.write_u8(*rule as u8);
+			transform.matrix2.to_cols_array().feed(&mut h);
+			[transform.translation.x - o[0], transform.translation.y - o[1]].feed(&mut h);
+			paint.feed(&mut h);
+		},
+		Cmd::StrokePath { path, stroke_key, transform, paint, .. } => {
+			h.write_u8(14);
+			h.write_u64(path.hash());
+			h.write_u64(*stroke_key);
+			transform.matrix2.to_cols_array().feed(&mut h);
+			[transform.translation.x - o[0], transform.translation.y - o[1]].feed(&mut h);
+			paint.feed(&mut h);
+		},
+		Cmd::PushPathClip { path, rule, transform } => {
+			h.write_u8(15);
+			h.write_u64(path.hash());
+			h.write_u8(*rule as u8);
+			transform.matrix2.to_cols_array().feed(&mut h);
+			[transform.translation.x - o[0], transform.translation.y - o[1]].feed(&mut h);
+		},
 		Cmd::FillShape { shape, paint } => {
 			h.write_u8(11);
 			shape.feed(&mut h);
@@ -588,6 +621,12 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			h.write_u8(7);
 			h.write_u64(glyphs_hash(&scene.glyphs[range.clone()], o));
 			paint.feed(&mut h);
+		},
+		Cmd::SvgRaster { source, transform } => {
+			h.write_u8(16);
+			h.write_u64(source.id());
+			transform.matrix2.to_cols_array().feed(&mut h);
+			[transform.translation.x - o[0], transform.translation.y - o[1]].feed(&mut h);
 		},
 		Cmd::Image { rect, radii, image, opacity, sampling } => {
 			h.write_u8(8);

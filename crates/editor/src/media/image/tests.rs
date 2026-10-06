@@ -330,10 +330,52 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	let mut app = app(Kind::Vector, false);
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="100" height="50" fill="#ff0000"/></svg>"##;
 	app.load(svg.as_bytes().to_vec(), "logo.svg");
-	let now = app.until(0.0, "the cover raster", |a| a.image().timings().visible.is_some());
+	let now = app.until(0.0, "the retained drawing", |a| {
+		a.image().timings().visible.is_some() && a.image().settled()
+	});
 	let facts = app.image().facts();
 	assert_eq!((facts.width, facts.height, facts.format), (100, 50, "SVG"));
 	assert_eq!(app.image().intrinsic(), Some((100.0, 50.0)));
+	assert!(app.image().settled());
+	let drawing = {
+		let scene = app.image().scene.borrow();
+		assert!(scene.draws.is_empty());
+		Arc::clone(scene.svg.as_ref().expect("retained SVG"))
+	};
+	// Pixel readout and explicit bitmap export still use the parsed source.
+	let origin = app.stage_at();
+	let pose = app.image().camera.as_ref().expect("camera").pose();
+	app.send(InputEvent::PointerMove {
+		x:       origin[0] + pose.origin[0] + 37.25 * pose.k,
+		y:       origin[1] + pose.origin[1] + 21.75 * pose.k,
+		pointer: Pointer::default(),
+		mods:    NONE,
+	});
+	let now = app.until(now, "the SVG pixel", |a| a.image().facts().pointer.is_some());
+	assert_eq!(app.image().facts().pointer, Some((37, 21, Rgba8::new(255, 0, 0, 255))));
+	copy_image(&mut app, 1);
+	assert_eq!(app.copied, Some((200, 100)));
+	// A zoom changes only the painter's pose: the drawing is ready while
+	// the camera moves, with no settle timer or raster upload to wait for.
+	app.focus();
+	app.key(Key::Char('='), META);
+	app.frame(now + 1.0);
+	assert!(app.image().settled());
+	{
+		let image = app.image();
+		let scene = image.scene.borrow();
+		assert!(Arc::ptr_eq(&drawing, scene.svg.as_ref().expect("retained SVG")));
+		assert!(scene.draws.is_empty());
+		assert_eq!(scene.pose, image.camera.as_ref().map(Camera::pose));
+	}
+	let now = app.until(now + 1.0, "the SVG zoom flight", |a| {
+		!a.image().camera.as_ref().is_some_and(Camera::moving)
+	});
+	let now = app.until(now, "the zoomed SVG pixel", |a| a.image().facts().pointer.is_some());
+	assert_eq!(
+		app.image().facts().pointer.map(|(_, _, color)| color),
+		Some(Rgba8::new(255, 0, 0, 255))
+	);
 	let waker = app.waker();
 	let edited =
 		svg.replace("width=\"100\" height=\"50\"><rect", "width=\"200\" height=\"100\"><rect");
@@ -348,7 +390,9 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	// Not before the typing pause.
 	app.frame(now + 100.0);
 	assert_eq!(app.image().facts().width, 100);
-	let now = app.until(now + 160.0, "the re-render", |a| a.image().facts().width == 200);
+	let now = app.until(now + 160.0, "the replacement drawing", |a| a.image().facts().width == 200);
+	let edited_drawing = Arc::clone(app.image().scene.borrow().svg.as_ref().expect("edited SVG"));
+	assert!(!Arc::ptr_eq(&drawing, &edited_drawing));
 	{
 		let App { ui, view, .. } = &mut app;
 		view
@@ -361,6 +405,15 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	app.until(now + 160.0, "the error chip", |a| a.ui.has_class(err, "on"));
 	assert_eq!(app.image().facts().width, 200);
 	assert!(app.image().failure().is_none());
+	assert!(Arc::ptr_eq(
+		&edited_drawing,
+		app.image()
+			.scene
+			.borrow()
+			.svg
+			.as_ref()
+			.expect("last good SVG")
+	));
 }
 
 #[test]

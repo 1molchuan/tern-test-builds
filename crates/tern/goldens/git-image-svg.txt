@@ -1,4 +1,4 @@
-# Comparing a changed SVG: both sides rasterized sharp at their zoom.
+# Comparing a changed SVG: both sides retain vector geometry at their zoom.
 ready
 git open media
 zoom

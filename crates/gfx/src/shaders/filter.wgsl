@@ -334,6 +334,12 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			}
 			return sum;
 		}
+		// SVG masks multiply luminance by opacity. Premultiplied RGB
+		// already carries that product, including antialiased edge pixels.
+		case 15u: {
+			let color = textureLoad(src, q, 0);
+			return vec4f(0.0, 0.0, 0.0, dot(color.rgb, vec3f(0.2126, 0.7152, 0.0722)));
+		}
 		// MATRIX: v0..v3 = matrix columns, v4 = bias, on unpremultiplied RGBA.
 		case 3u: {
 			let u = unpremul(textureLoad(src, q, 0));

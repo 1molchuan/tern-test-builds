@@ -456,13 +456,20 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 		case 8u, 9u: {
 			s = shade_glyph_effect(pr, pc);
 		}
+		case 10u: {
+			s = shaded_fill(path_cov(pr.extra, p, g.scale));
+		}
 		default: {}
 	}
 	var out = s.color;
 	if s.ink != INK_NONE {
 		out = vec4f(0.0);
 		if s.scale > 0.0 {
-			let ink = paint(pr, p, fp);
+			var paint_position = p;
+			if pr.kind == 10u {
+				paint_position = mat2x2f(pr.p0.xy, pr.p0.zw) * p + pr.p1.xy;
+			}
+			let ink = paint(pr, paint_position, fp);
 			out = select(ink * s.scale, s.color * (ink.a * s.scale), s.ink == INK_ALPHA);
 		}
 	}

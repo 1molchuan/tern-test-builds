@@ -1,7 +1,7 @@
-//! SVG rasterization over resvg: the one copy every crate uses.
+//! Parsed SVG documents shared by retained rendering and explicit pixel export.
 //!
-//! [`Svg`] holds the parsed tree, so a viewer re-rasterizes at a new zoom
-//! without parsing again. [`Svg::rasterize`] maps the SVG's intrinsic box
+//! [`Svg::shared_tree`] shares geometry with the GPU renderer without
+//! reparsing. [`Svg::rasterize`] maps the SVG's intrinsic box
 //! onto a whole-pixel grid of `⌈size × scale⌉` px (stretching the content by
 //! the sub-pixel remainder, so the raster fills exactly the box it is drawn
 //! over) and renders either all of it or one clip rectangle of it: a viewer
@@ -26,7 +26,7 @@ use crate::{Bitmap, Error, Limits, PixelRect, PremulBitmap, malformed};
 /// A parsed SVG (or gzip-compressed SVGZ) document.
 #[derive(Debug)]
 pub struct Svg {
-	tree: usvg::Tree,
+	tree: Arc<usvg::Tree>,
 }
 
 impl Svg {
@@ -40,7 +40,7 @@ impl Svg {
 	pub fn parse_with(bytes: &[u8], options: &usvg::Options<'_>) -> Result<Self, Error> {
 		let _span = tracing::debug_span!("svg_parse", bytes = bytes.len()).entered();
 		let tree = usvg::Tree::from_data(bytes, options).map_err(malformed)?;
-		Ok(Self { tree })
+		Ok(Self { tree: Arc::new(tree) })
 	}
 
 	/// Converts an XML document already read with [`usvg::roxmltree`], for
@@ -51,7 +51,7 @@ impl Svg {
 	) -> Result<Self, Error> {
 		let _span = tracing::debug_span!("svg_from_xml").entered();
 		let tree = usvg::Tree::from_xmltree(document, options).map_err(malformed)?;
-		Ok(Self { tree })
+		Ok(Self { tree: Arc::new(tree) })
 	}
 
 	/// The rendered element (`g`, `use`, shape, image or text) with id `id`;
@@ -65,7 +65,7 @@ impl Svg {
 	}
 
 	/// The whole document as one element.
-	pub const fn root(&self) -> Element<'_> {
+	pub fn root(&self) -> Element<'_> {
 		Element { tree: &self.tree, node: None }
 	}
 
@@ -96,8 +96,13 @@ impl Svg {
 	}
 
 	/// The parsed tree, for callers that inspect or special-case content.
-	pub const fn tree(&self) -> &usvg::Tree {
+	pub fn tree(&self) -> &usvg::Tree {
 		&self.tree
+	}
+
+	/// Shares the parsed geometry with retained renderers without reparsing.
+	pub fn shared_tree(&self) -> Arc<usvg::Tree> {
+		Arc::clone(&self.tree)
 	}
 
 	/// Renders at `scale` device px per CSS px: the whole raster

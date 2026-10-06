@@ -79,7 +79,7 @@ fn fs_comp(in: COut) -> @location(0) vec4f {
 	let px = max(max(length(dpdx(lp)), length(dpdy(lp))), 1e-6);
 	var color: vec4f;
 	var cov = 1.0;
-	if c.params.y < 0.5 {
+	if c.params.y < 0.5 || c.params.y > 1.5 {
 		let uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
 		color = textureSampleLevel(tex, lin, uv, 0.0);
 		let e = vec4f(c.src.xy, c.src.zw);
@@ -87,6 +87,15 @@ fn fs_comp(in: COut) -> @location(0) vec4f {
 	} else {
 		let uv = (in.pos.xy - c.src.xy) / c.src.zw * c.extra.xy;
 		color = textureSampleLevel(tex, lin, uv, 0.0);
+	}
+	// Destination-in must act on transparent mask pixels, but outside the
+	// group's raster footprint or the parent's clip its neutral factor is
+	// one, not zero. The raster footprint includes fractional geometry-edge
+	// texels; reusing geometric bounds here would leave unmasked fringes.
+	// Source edge coverage and composite coverage are distinct.
+	let source_cov = cov;
+	if c.params.y > 1.5 {
+		cov = 1.0;
 	}
 	if c.shape.z < 0.0 {
 		cov *= edge_cov(shape_sample(u32(c.sr0.x), ep).z / px);
@@ -98,6 +107,10 @@ fn fs_comp(in: COut) -> @location(0) vec4f {
 	}
 	if c.params.z >= 0.0 {
 		cov *= clip_cov(u32(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
+	}
+	if c.params.y > 1.5 {
+		let alpha = color.a * source_cov * c.params.x * mask_alpha(c, lp);
+		return vec4f(0.0, 0.0, 0.0, mix(1.0, alpha, cov));
 	}
 	return color * (c.params.x * cov * mask_alpha(c, lp));
 }

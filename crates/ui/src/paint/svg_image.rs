@@ -1,6 +1,7 @@
-//! `url()` background images: `data:` URLs and local files (`file://` or a
-//! path), SVG rasterized with resvg at the device scale, raster formats
-//! decoded; uploaded once and cached by URL, a failure included (warned once).
+//! URL images cached by source: SVG drawing operations stay vector, while
+//! raster formats upload once. `data:`, `file://` and local paths are supported.
+
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 
@@ -16,84 +17,103 @@ const LIMITS: stencil_image::Limits = stencil_image::Limits { side: 4096, pixels
 /// invalid URL): loads nothing, and the host already said why.
 const INVALID_URL: &str = "about:invalid";
 
-/// A decoded image.
+/// A URL's retained drawing or leased raster upload.
+#[derive(Clone)]
+pub(crate) enum UrlImage {
+	/// Scale-independent drawing operations.
+	Vector(Arc<gfx::Svg>),
+	/// Uploaded pixels and intrinsic dimensions.
+	Raster { image: gfx::ImageLease, size: [f32; 2] },
+}
+
+impl UrlImage {
+	/// Intrinsic dimensions in CSS pixels.
+	pub fn size(&self) -> [f32; 2] {
+		match self {
+			Self::Vector(svg) => svg.size(),
+			Self::Raster { size, .. } => *size,
+		}
+	}
+
+	/// Draws the source into `rect`, retaining any sampled upload.
+	pub fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect, sampling: gfx::Sampling) {
+		match self {
+			Self::Vector(svg) => svg.draw(scene, rect, None),
+			Self::Raster { image, .. } => {
+				scene.retain_image(image);
+				scene.image(rect, gfx::Radii::ZERO, image.id(), 1.0, sampling);
+			},
+		}
+	}
+}
+
+/// A decoded URL, including failures so unreadable sources warn only once.
 struct Entry {
-	/// Device scale it was rasterized at.
-	scale: f32,
-	/// Uploaded image (`None` when decoding failed; not retried at this scale).
-	image: Option<gfx::ImageId>,
-	/// Intrinsic size in CSS px.
-	size:  [f32; 2],
-	/// Build that last used it.
+	image: Option<UrlImage>,
 	used:  u64,
 }
 
-/// Image cache keyed by URL.
+/// Source cache independent of device scale or destination dimensions.
 #[derive(Default)]
-pub struct SvgCache {
+pub struct UrlCache {
 	entries: FxHashMap<String, Entry>,
 }
 
-impl SvgCache {
-	/// The uploaded image and intrinsic CSS size for `url`, rasterizing and
-	/// uploading on first use at `scale`.
+impl UrlCache {
+	/// Loads a URL on first use, parsing vectors or uploading raster pixels.
 	pub fn get(
 		&mut self,
 		url: &str,
-		scale: f32,
 		gpu: &gfx::Gpu,
 		renderer: &mut gfx::Renderer,
 		frame: u64,
-	) -> Option<(gfx::ImageId, [f32; 2])> {
-		if let Some(entry) = self.entries.get_mut(url)
-			&& entry.scale == scale
-		{
+	) -> Option<UrlImage> {
+		if let Some(entry) = self.entries.get_mut(url) {
 			entry.used = frame;
-			return entry.image.map(|id| (id, entry.size));
+			return entry.image.clone();
 		}
-		let raster = load_url(url, scale);
-		if raster.is_none() && url != INVALID_URL && !self.entries.contains_key(url) {
+		let source = load_url(url);
+		if source.is_none() && url.trim() != INVALID_URL {
 			tracing::warn!(
 				url = url.get(..120).unwrap_or(url),
 				"cannot load CSS image url(); supported are data:, file:// and local paths to SVG and \
 				 raster image files"
 			);
 		}
-		let (image, size) = match raster {
-			Some((data, size)) => (Some(renderer.upload_image(gpu, &data)), size),
-			None => (None, [0.0, 0.0]),
-		};
-		let entry = Entry { scale, image, size, used: frame };
-		if let Some(old) = self.entries.insert(url.to_owned(), entry)
-			&& let Some(id) = old.image
-		{
-			renderer.remove_image(id);
-		}
-		image.map(|id| (id, size))
+		let image = source.map(|source| match source {
+			Source::Vector(svg) => UrlImage::Vector(svg),
+			Source::Raster(data, size) => {
+				let image = renderer.upload_image(gpu, &data);
+				UrlImage::Raster { image: renderer.retire_image_on_drop(image), size }
+			},
+		});
+		self
+			.entries
+			.insert(url.to_owned(), Entry { image: image.clone(), used: frame });
+		image
 	}
 
-	/// Releases images unused for a while.
-	pub fn evict(&mut self, renderer: &mut gfx::Renderer, frame: u64) {
-		self.entries.retain(|_, e| {
-			let keep = e.used + MAX_AGE >= frame;
-			if !keep && let Some(id) = e.image {
-				renderer.remove_image(id);
-			}
-			keep
-		});
+	/// Releases unused sources; scenes retain uploads they still sample.
+	pub fn evict(&mut self, frame: u64) {
+		self
+			.entries
+			.retain(|_, entry| entry.used + MAX_AGE >= frame);
 	}
 }
 
-/// The image `url` names (an image `data:` URL, or a `file://` URL or path
-/// to a local file), decoded at `scale` device px per CSS px, with its
-/// intrinsic CSS size (a raster's pixel size).
-pub(super) fn load_url(url: &str, scale: f32) -> Option<(gfx::ImageData, [f32; 2])> {
+/// A decoded source before a raster's first GPU upload.
+enum Source {
+	Vector(Arc<gfx::Svg>),
+	Raster(gfx::ImageData, [f32; 2]),
+}
+
+/// Reads and decodes a URL without baking SVG geometry into pixels.
+fn load_url(url: &str) -> Option<Source> {
 	let url = url.trim();
 	if url == INVALID_URL {
 		return None;
 	}
-	let data = url.starts_with("data:");
-	let bytes = if data {
+	let bytes = if url.starts_with("data:") {
 		decode_image_url(url)?
 	} else {
 		#[cfg(not(target_arch = "wasm32"))]
@@ -114,7 +134,7 @@ pub(super) fn load_url(url: &str, scale: f32) -> Option<(gfx::ImageData, [f32; 2
 			.ok()?
 			.premultiply();
 		let size = [bitmap.width as f32, bitmap.height as f32];
-		Some((
+		Some(Source::Raster(
 			gfx::ImageData {
 				width:  bitmap.width,
 				height: bitmap.height,
@@ -124,16 +144,10 @@ pub(super) fn load_url(url: &str, scale: f32) -> Option<(gfx::ImageData, [f32; 2
 			size,
 		))
 	} else {
-		// An inline SVG is the sheet's own; a file is bounded like a raster.
-		rasterize_limited(
-			&bytes,
-			scale,
-			if data {
-				stencil_image::Limits::NONE
-			} else {
-				LIMITS
-			},
-		)
+		let svg = stencil_image::svg::Svg::parse(&bytes)
+			.map_err(|_| tracing::debug!(bytes = bytes.len(), "cannot parse SVG background"))
+			.ok()?;
+		Some(Source::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))))
 	}
 }
 
@@ -212,65 +226,9 @@ fn base64(input: &[u8]) -> Option<Vec<u8>> {
 	Some(out)
 }
 
-/// The shared SVG raster path, with a preallocation bound for external masks.
-pub(super) fn rasterize_limited(
-	bytes: &[u8],
-	scale: f32,
-	limits: stencil_image::Limits,
-) -> Option<(gfx::ImageData, [f32; 2])> {
-	let _span = tracing::trace_span!("svg_raster", bytes = bytes.len()).entered();
-	let svg = stencil_image::svg::Svg::parse(bytes)
-		.map_err(|_| {
-			tracing::debug!(bytes = bytes.len(), "cannot parse SVG background");
-		})
-		.ok()?;
-	let size = svg.size();
-	if !limits
-		.allow((size[0] * scale).ceil().max(1.0) as u32, (size[1] * scale).ceil().max(1.0) as u32)
-	{
-		return None;
-	}
-	if let Some(data) = super::turbulence::rasterize(svg.tree(), scale) {
-		return Some((data, size));
-	}
-	let raster = svg
-		.rasterize(scale, None, limits)
-		.map_err(|_| {
-			tracing::debug!(bytes = bytes.len(), scale, "cannot rasterize SVG background");
-		})
-		.ok()?;
-	let data = gfx::ImageData {
-		width:  raster.width,
-		height: raster.height,
-		format: gfx::ImageFormat::Rgba8Premul,
-		bytes:  bytemuck::cast_vec(raster.pixels),
-	};
-	Some((data, size))
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn decodes_the_page_noise_svg() {
-		let url = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' \
-		           height='180'><filter id='n'><feTurbulence type='fractalNoise' \
-		           baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix \
-		           values='0 0 0 0 .1  0 0 0 0 .1  0 0 0 0 .14  .16 0 0 0 0'/></filter><rect \
-		           width='100%25' height='100%25' filter='url(%23n)'/></svg>";
-		let bytes = decode_image_url(url).unwrap();
-		let tree = usvg::Tree::from_data(&bytes, &usvg::Options::default()).unwrap();
-		assert!(
-			super::super::turbulence::rasterize(&tree, 2.0).is_some(),
-			"page grain takes the Chrome-faithful path"
-		);
-		let (data, size) = load_url(url, 2.0).unwrap();
-		assert_eq!(size, [180.0, 180.0]);
-		assert_eq!((data.width, data.height), (360, 360));
-		let alpha_sum: u64 = data.bytes.chunks(4).map(|p| u64::from(p[3])).sum();
-		assert!(alpha_sum > 0, "noise has coverage");
-	}
 
 	#[test]
 	fn loads_local_svg_and_raster_files_and_refuses_the_invalid_url() {
@@ -283,19 +241,24 @@ mod tests {
 			 height='8' fill='red'/></svg>",
 		)
 		.unwrap();
-		let (data, size) = load_url(&svg.to_string_lossy(), 2.0).unwrap();
-		assert_eq!((size, data.width, data.height), ([16.0, 8.0], 32, 16));
+		let Source::Vector(drawing) = load_url(&svg.to_string_lossy()).unwrap() else {
+			panic!("SVG geometry must stay vector");
+		};
+		assert_eq!(drawing.size(), [16.0, 8.0]);
 		let file_url = format!("file://{}", svg.to_string_lossy());
-		assert!(load_url(&file_url, 1.0).is_some(), "file:// URLs read the path");
+		assert!(load_url(&file_url).is_some(), "file:// URLs read the path");
 		let png = dir.join("b.png");
 		let mut bytes = Vec::new();
 		stencil_image::encode_png(3, 2, &[stencil_color::Rgba8::new(0, 0, 255, 255); 6], &mut bytes)
 			.unwrap();
 		std::fs::write(&png, bytes).unwrap();
-		let (data, size) = load_url(&png.to_string_lossy(), 2.0).unwrap();
+		let Source::Raster(data, size) = load_url(&png.to_string_lossy()).unwrap() else {
+			panic!("PNG must retain its raster pixels");
+		};
 		assert_eq!((size, data.width), ([3.0, 2.0], 3), "a raster's CSS size is its pixel size");
-		assert!(load_url(INVALID_URL, 1.0).is_none());
-		assert!(load_url(&dir.join("missing.svg").to_string_lossy(), 1.0).is_none());
+		assert_eq!(data.bytes, [0, 0, 255, 255].repeat(6));
+		assert!(load_url(INVALID_URL).is_none());
+		assert!(load_url(&dir.join("missing.svg").to_string_lossy()).is_none());
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 

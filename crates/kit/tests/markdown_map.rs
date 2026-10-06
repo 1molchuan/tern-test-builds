@@ -5,14 +5,14 @@
 //! follow their host's answers in place; task boxes are toggles only for an
 //! editable view.
 
-use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
+use std::{cell::RefCell, fs, path::PathBuf, rc::Rc, sync::Arc};
 
 use serde_json::Value;
 use stencil_kit::markdown::{Builder, Hooks, Images, Picture, Sink, TaskToggle};
 use stencil_markdown::{Definitions, Options, RunKind, parse_mapped};
 use stencil_ui::{
 	Component, HasUi, ImageKey, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
-	gfx::{ImageData, ImageFormat},
+	gfx::{self, ImageData, ImageFormat},
 };
 
 /// Minimal app hosting the view.
@@ -138,7 +138,7 @@ fn images_hold_their_size_while_loading_and_fill_in_place() {
 	let hooks = Hooks::<App> {
 		on_image: Some(Rc::new(move |_: &mut Ui<App>, src: &str| {
 			assert_eq!(src, "pics/a.png");
-			*asked.borrow()
+			asked.borrow().clone()
 		})),
 		..Hooks::default()
 	};
@@ -166,6 +166,43 @@ fn images_hold_their_size_while_loading_and_fill_in_place() {
 	assert!(!ui.has_class(img, "loading"));
 	assert_eq!(ui.children(img), [frame], "the frame stays in place");
 	assert!(ui.node(frame).painter.is_some(), "the frame paints the upload");
+}
+
+#[test]
+fn vector_images_fill_in_place_and_compare_by_shared_identity() {
+	let tree = Arc::new(
+		usvg::Tree::from_data(
+			br#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><path d="M0 0H240V120Z"/></svg>"#,
+			&usvg::Options::default(),
+		)
+		.unwrap(),
+	);
+	let picture = Picture::Vector { svg: Arc::new(gfx::Svg::new(Arc::clone(&tree))) };
+	assert_eq!(picture, picture.clone());
+	assert_ne!(picture, Picture::Vector { svg: Arc::new(gfx::Svg::new(tree)) });
+
+	let (mut app, root) = app();
+	let answer = Rc::new(RefCell::new(Picture::Loading { size: Some([240.0, 120.0]) }));
+	let asked = Rc::clone(&answer);
+	let hooks = Hooks::<App> {
+		on_image: Some(Rc::new(move |_, _| asked.borrow().clone())),
+		..Hooks::default()
+	};
+	let doc = stencil_markdown::parse("![Chart](chart.svg)\n", &Options::default());
+	let mut highlights = Vec::new();
+	let mut images = Builder::new(&mut app.ui, &hooks, &mut highlights)
+		.build(root, &doc)
+		.images;
+	let img = q(&app.ui, ".md-img")[0];
+	let frame = app.ui.children(img)[0];
+
+	*answer.borrow_mut() = picture;
+	images.refresh(&mut app.ui, &hooks);
+	assert!(images.is_empty());
+	assert_eq!(app.ui.children(img), [frame]);
+	assert_eq!(app.ui.node(frame).intrinsic, Some([240.0, 120.0]));
+	assert!(app.ui.node(frame).painter.is_some());
+	assert!(!app.ui.has_class(img, "loading"));
 }
 
 #[test]

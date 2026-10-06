@@ -7,7 +7,7 @@
 //! when it is finished; backdrop work (which reads the parent's content so
 //! far) is a segment of the parent, splitting its pass.
 
-use std::{hash::Hasher, ops::Range};
+use std::{hash::Hasher, ops::Range, sync::Arc};
 
 use glam::{Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};
 use stencil_color::{PremulRgba, Rgba};
@@ -19,7 +19,8 @@ use crate::{
 	gpu_types::{Comp, FParams, Globals, NONE, Prim, fmode, kind},
 	raster::{axis_aligned, transform_scale},
 	renderer::{
-		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Renderer, SLOT, Slot, Tex,
+		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Renderer, SLOT, Slot,
+		SvgRasterCache, SvgRasterEntry, Tex,
 	},
 	scene::{
 		BlendMode, Cmd, Dash, Filter, GlyphSource, Layer, LineStyle, Mask, Paint, Radii, Rect,
@@ -180,31 +181,33 @@ struct ClipEntry {
 
 /// A render target being planned (the root or a layer).
 struct Surf {
-	target:  Tex,
-	origin:  [f32; 2],
-	extent:  [u32; 2],
-	/// Texels per logical px.
-	scale:   f32,
-	bounds:  Rect,
-	globals: u32,
-	clear:   [f64; 4],
+	target:      Tex,
+	origin:      [f32; 2],
+	extent:      [u32; 2],
+	/// Texels per logical px of the render target.
+	scale:       f32,
+	/// Density at which the producer's glyph keys and bearings were baked.
+	glyph_scale: f32,
+	bounds:      Rect,
+	globals:     u32,
+	clear:       [f64; 4],
 	/// Clip stack; each entry is the intersection of the whole chain.
-	clips:   Vec<ClipEntry>,
-	segs:    Vec<Seg>,
+	clips:       Vec<ClipEntry>,
+	segs:        Vec<Seg>,
 	/// Index into `Renderer::items` (the chain depth), `usize::MAX` for
 	/// scratch surfaces that record no items.
-	depth:   usize,
+	depth:       usize,
 	/// Bounds of what the current command drew so far.
-	pending: Option<Rect>,
+	pending:     Option<Rect>,
 	/// Origin the scene's command hashes are relative to here
 	/// ([`crate::damage::anchor`]; the root's is zero).
-	anchor:  [f32; 2],
+	anchor:      [f32; 2],
 	/// A see-through layer's surface (its backdrop work can run up front).
-	through: bool,
+	through:     bool,
 	/// Backdrop recomputation waiting to be flushed.
-	batch:   Option<BackdropBatch>,
+	batch:       Option<BackdropBatch>,
 	/// The current command left glyphs out for want of atlas room.
-	missing: bool,
+	missing:     bool,
 }
 
 impl Surf {
@@ -428,13 +431,15 @@ fn inverse_bounds(m: &Mat4, r: &Rect) -> Option<Rect> {
 /// cover a parent pixel.
 const MAX_DENSITY: f32 = 1.45;
 
-/// Texels per local px for `layer`'s raster: its requested scale (else the
-/// parent's), shrunk when `area` would exceed the largest texture.
+/// Texels per local px at the actual effective transform scale. Explicit
+/// density may request supersampling but must not blur retained vectors at
+/// high zoom. Only the device's real texture limit reduces quality.
 fn layer_scale(layer: &Layer, parent: f32, device: f32, area: &Rect, max: f32) -> f32 {
+	let ideal = (parent * transform_scale(&layer.transform, area)).max(device / 64.0);
 	let s = layer
 		.raster_scale
 		.filter(|s| s.is_finite() && *s > 0.0)
-		.map_or(parent, |s| s.clamp(device / 64.0, device * 4.0));
+		.map_or(ideal, |s| s.max(ideal));
 	let fit = (max / area.w.max(1e-3)).min(max / area.h.max(1e-3));
 	s.min(fit)
 }
@@ -619,6 +624,7 @@ pub fn filter_margin(filters: &[Filter]) -> f32 {
 			Filter::Ripple { amplitude, .. } => amplitude.abs(),
 			Filter::VariableBlur { sigma, .. } => 3.0 * sigma.max(0.0),
 			Filter::ColorMatrix(_)
+			| Filter::LuminanceToAlpha
 			| Filter::SnapshotWarp { .. }
 			| Filter::Dissolve { .. }
 			| Filter::Saturate(_)
@@ -658,6 +664,7 @@ impl Renderer {
 		clear: Rgba,
 	) -> Tex {
 		self.drain_retired_images();
+		self.retire_svg_rasters();
 		self.frame += 1;
 		self.atlas.begin_frame(self.frame);
 		self.timings.backdrops = 0;
@@ -823,6 +830,7 @@ impl Renderer {
 			origin,
 			extent,
 			scale,
+			glyph_scale: scale,
 			bounds: Rect::new(origin[0], origin[1], size[0] / scale, size[1] / scale),
 			globals,
 			clear,
@@ -907,6 +915,22 @@ impl Renderer {
 				Cmd::PopClip => {
 					surf.clips.pop();
 				},
+				Cmd::FillPath { path, rule, transform, paint } => {
+					self.path_prim(surf, path, *rule, None, *transform, paint);
+				},
+				Cmd::StrokePath { path, stroke, transform, paint, .. } => {
+					self.path_prim(
+						surf,
+						path,
+						tiny_skia::FillRule::Winding,
+						Some(stroke),
+						*transform,
+						paint,
+					);
+				},
+				Cmd::PushPathClip { path, rule, transform } => {
+					self.path_clip(surf, path, *rule, *transform, self.hashes.cmd[at]);
+				},
 				Cmd::FillShape { shape, paint } => self.shape_prim(scale, surf, shape, paint),
 				Cmd::GlyphsEffects { range, effects, paint } => {
 					self.glyph_run(
@@ -932,6 +956,9 @@ impl Renderer {
 				Cmd::Shadow { rect, radii, shadow } => self.shadow(scale, surf, *rect, *radii, shadow),
 				Cmd::Glyphs { range, paint } => {
 					self.glyph_run(cx, surf, range.clone(), None, paint, self.hashes.cmd[at]);
+				},
+				Cmd::SvgRaster { source, transform } => {
+					self.plan_svg_raster(cx.gpu, surf, source, *transform);
 				},
 				Cmd::Image { rect, radii, image, opacity, sampling } => {
 					self.image(scale, surf, *rect, *radii, image.0, *opacity, *sampling);
@@ -998,6 +1025,120 @@ impl Renderer {
 		let data = self.push_data(&[r4(&rect), a, b, [0.0, surf.clip_f(), 0.0, 0.0]]);
 		let hash = mix(surf.clip_hash(), hash_of(&(rect, radii)));
 		surf.clips.push(ClipEntry { rect, radii, data, hash });
+	}
+
+	/// Encodes a bounded grid of tile-local edges. Interior tiles carry only
+	/// a winding number; no edges, textures or per-pixel whole-path traversal.
+	fn push_path(
+		&mut self,
+		surf: &Surf,
+		path: &crate::Path,
+		rule: tiny_skia::FillRule,
+		stroke: Option<&tiny_skia::Stroke>,
+		transform: glam::Affine2,
+	) -> Option<(Rect, u32)> {
+		let stretch = crate::path::stretch(transform);
+		if !stretch.is_finite()
+			|| stretch <= 0.0
+			|| !transform.is_finite()
+			|| transform.matrix2.determinant() == 0.0
+		{
+			return None;
+		}
+		let visible = surf.visible();
+		if visible.is_empty() {
+			return None;
+		}
+		let edges = path.edges(surf.scale * stretch, stroke);
+		let mut tiles = std::mem::take(&mut self.path_tiles);
+		let support = visible.outset(1.0 / surf.scale).intersect(&surf.bounds);
+		if !tiles.prepare(&edges, transform, support, surf.scale) {
+			self.path_tiles = tiles;
+			return None;
+		}
+		let base =
+			self.push_data(&[[tiles.bounds.x, tiles.bounds.y, tiles.size, tiles.width as f32], [
+				tiles.height as f32,
+				flag(rule == tiny_skia::FillRule::EvenOdd),
+				flag(path.antialias()),
+				0.0,
+			]]);
+		let records = self.data.len();
+		self
+			.data
+			.resize(records + tiles.references.len() * 2, [0.0; 4]);
+		let edge_base = self.push_data(&tiles.tile_edges);
+		for (i, (bin, reference)) in tiles.bins.iter().zip(&tiles.references).enumerate() {
+			let indices = self.data.len();
+			// Four indices per row; endpoints are clipped and tile-relative.
+			for chunk in bin.chunks(4) {
+				let mut row = [0.0; 4];
+				for (dst, &src) in row.iter_mut().zip(chunk) {
+					*dst = (edge_base + src) as f32;
+				}
+				self.data.push(row);
+			}
+			self.data[records + 2 * i] =
+				[indices as f32, bin.len() as f32, reference[0], reference[1]];
+			self.data[records + 2 * i + 1] = [reference[2], 0.0, 0.0, 0.0];
+		}
+		let bounds = tiles.bounds;
+		self.path_tiles = tiles;
+		Some((bounds, base))
+	}
+
+	fn path_prim(
+		&mut self,
+		surf: &mut Surf,
+		path: &crate::Path,
+		rule: tiny_skia::FillRule,
+		stroke: Option<&tiny_skia::Stroke>,
+		transform: glam::Affine2,
+		paint: &Paint,
+	) {
+		let (paint, color) = self.push_paint(paint, [0.0; 2]);
+		if paint == NONE && color.0[3] <= 0.0 {
+			return;
+		}
+		let Some((bounds, base)) = self.push_path(surf, path, rule, stroke, transform) else {
+			return;
+		};
+		let inverse = transform.inverse();
+		let mut p = prim(kind::PATH);
+		p.quad = r4(&bounds);
+		p.paint = paint;
+		p.color = color;
+		p.extra = base;
+		p.p0 = inverse.matrix2.to_cols_array();
+		p.p1 = [inverse.translation.x, inverse.translation.y, 0.0, 0.0];
+		self.push_prim(surf, p, Tex::Dummy);
+	}
+
+	fn path_clip(
+		&mut self,
+		surf: &mut Surf,
+		path: &crate::Path,
+		rule: tiny_skia::FillRule,
+		transform: glam::Affine2,
+		hash: u64,
+	) {
+		let (rect, path_data) = self
+			.push_path(surf, path, rule, None, transform)
+			.unwrap_or((Rect::default(), NONE));
+		let data = self.push_data(&[r4(&rect), [0.0; 4], [0.0; 4], [
+			2.0,
+			surf.clip_f(),
+			if path_data == NONE {
+				-1.0
+			} else {
+				path_data as f32
+			},
+			0.0,
+		]]);
+		let hash = mix(surf.clip_hash(), hash);
+		surf
+			.clips
+			.push(ClipEntry { rect, radii: Radii::ZERO, data, hash });
 	}
 
 	fn push_shape(&mut self, shape: &ShapeSet) -> u32 {
@@ -1070,6 +1211,25 @@ impl Renderer {
 				let o = if g.tile.is_some() { [0.0; 2] } else { origin };
 				let geo = [g.center[0] + o[0], g.center[1] + o[1], g.radius[0], g.radius[1]];
 				self.push_gradient(1.0, geo, &g.stops, g.repeating, g.tile, origin)
+			},
+			Paint::SvgGradient(g) => {
+				let inv = g.transform.inverse();
+				if !inv.is_finite() {
+					return (NONE, PremulRgba::default());
+				}
+				let base = self.push_data(&[
+					[if g.radial { 6.0 } else { 5.0 }, g.stops.len() as f32, g.spread as f32, 0.0],
+					g.geometry,
+					g.focus,
+					[inv.matrix2.x_axis.x, inv.matrix2.y_axis.x, inv.translation.x, 0.0],
+					[inv.matrix2.x_axis.y, inv.matrix2.y_axis.y, inv.translation.y, 0.0],
+				]);
+				for stop in g.stops.iter() {
+					// SVG interpolates straight colors, then premultiplies the
+					// result.
+					self.push_data(&[[stop.offset, 0.0, 0.0, 0.0], stop.color.clamp().0]);
+				}
+				(base, PremulRgba::default())
 			},
 			Paint::ColorField(field) => {
 				if field.anchors.is_empty() {
@@ -1300,7 +1460,7 @@ impl Renderer {
 		let vis = surf.visible();
 		let clip = surf.clip_idx();
 		let start = self.prims.len() as u32;
-		let key = mix(hash, hash_of(&((vis, scale), surf.anchor)));
+		let key = mix(hash, hash_of(&((vis, (scale, surf.glyph_scale)), surf.anchor)));
 		let epoch = self.atlas.epoch();
 		if let Some(run) = self.prev_runs.get(&key).filter(|r| r.epoch == epoch) {
 			let run = run.clone();
@@ -1337,10 +1497,10 @@ impl Renderer {
 			};
 			pages = pages.zip(slot.page_set()).map(|(a, b)| a | b);
 			let mut ink = Rect::new(
-				g.x + slot.left as f32 / scale,
-				g.y - slot.top as f32 / scale,
-				slot.w as f32 / scale,
-				slot.h as f32 / scale,
+				g.x + slot.left as f32 / surf.glyph_scale,
+				g.y - slot.top as f32 / surf.glyph_scale,
+				slot.w as f32 / surf.glyph_scale,
+				slot.h as f32 / surf.glyph_scale,
 			);
 			let e = effect.unwrap_or_default();
 			if effect.is_some() {
@@ -1376,7 +1536,7 @@ impl Renderer {
 			p.quad = r4(&quad);
 			p.rect = r4(&ink);
 			p.p0 = [slot.page as f32, 0.0, 0.0, 0.0];
-			if effect.is_some() {
+			if effect.is_some() || scale != surf.glyph_scale {
 				p.kind = if slot.color {
 					kind::GLYPH_COLOR_EFFECT
 				} else {
@@ -1410,6 +1570,117 @@ impl Renderer {
 			self
 				.runs
 				.insert(key, GlyphRun { prims: start..end, bounds, pages, epoch });
+		}
+	}
+
+	/// Evaluates only retained raster/effect commands, at the active surface's
+	/// final scale. Ordinary SVG geometry never reaches this path.
+	fn plan_svg_raster(
+		&mut self,
+		gpu: &Gpu,
+		surf: &mut Surf,
+		source: &Arc<crate::svg::DeferredSvg>,
+		transform: glam::Affine2,
+	) {
+		let [a, b, c, d, x, y] = transform.to_cols_array();
+		if ![a, b, c, d, x, y].iter().all(|v| v.is_finite())
+			|| transform.matrix2.determinant().abs() <= f32::MIN_POSITIVE
+		{
+			return;
+		}
+		let m = Mat4::from_cols(
+			Vec4::new(a, b, 0.0, 0.0),
+			Vec4::new(c, d, 0.0, 0.0),
+			Vec4::Z,
+			Vec4::new(x, y, 0.0, 1.0),
+		);
+		let bounds = source.bounds();
+		let scale = surf.scale * crate::path::stretch(transform);
+		if !scale.is_finite() || scale <= 0.0 || bounds.is_empty() {
+			return;
+		}
+		let visible = inverse_bounds(&m, &surf.visible())
+			.map_or(bounds, |visible| visible.outset(1.0 / scale).intersect(&bounds));
+		if visible.is_empty() {
+			return;
+		}
+		let need = texel_rect(&visible, scale, [0.0; 2], f32::MAX);
+		// Neighboring tiles sample a shared one-texel guard, but draw disjoint
+		// quads so transformed tile boundaries never double-composite.
+		// Leave two further texels for outward float-grid rounding in the
+		// source, so upload never silently crops at the GPU dimension limit.
+		let edge = i64::from(self.max_dim.saturating_sub(4).max(1));
+		let mut top = need[1];
+		while top < need[1] + need[3] {
+			let height = edge.min(need[1] + need[3] - top);
+			let mut left = need[0];
+			while left < need[0] + need[2] {
+				let width = edge.min(need[0] + need[2] - left);
+				let requested = [left - 1, top - 1, width + 2, height + 2];
+				let cached = self.svg_rasters.get_mut(&source.id()).and_then(|cache| {
+					cache
+						.entries
+						.iter_mut()
+						.find(|entry| entry.scale == scale && contains(entry.rect, requested))
+				});
+				let raster = if let Some(entry) = cached {
+					entry.used = self.frame;
+					Some((entry.image, entry.bounds))
+				} else {
+					let clip = Rect::new(
+						requested[0] as f32 / scale,
+						requested[1] as f32 / scale,
+						requested[2] as f32 / scale,
+						requested[3] as f32 / scale,
+					);
+					source.rasterize(scale, clip).map(|(pixmap, placement)| {
+						let image = self.upload_image(gpu, &crate::ImageData {
+							width:  pixmap.width(),
+							height: pixmap.height(),
+							format: crate::ImageFormat::Rgba8Premul,
+							bytes:  pixmap.take(),
+						});
+						self
+							.svg_rasters
+							.entry(source.id())
+							.or_insert_with(|| SvgRasterCache {
+								source:  Arc::downgrade(source),
+								entries: Vec::new(),
+							})
+							.entries
+							.push(SvgRasterEntry {
+								rect: requested,
+								scale,
+								bounds: placement,
+								image,
+								used: self.frame,
+							});
+						(image, placement)
+					})
+				};
+				if let Some((image, placement)) = raster {
+					let quad = Rect::new(
+						left as f32 / scale,
+						top as f32 / scale,
+						width as f32 / scale,
+						height as f32 / scale,
+					);
+					let comp = Comp {
+						m:      m.to_cols_array(),
+						quad:   r4(&quad),
+						src:    r4(&placement),
+						shape:  r4(&bounds),
+						sr0:    [0.0; 4],
+						sr1:    [0.0; 4],
+						mask:   [0.0; 4],
+						params: [1.0, 0.0, surf.clip_f(), 0.0],
+						extra:  [1.0, 1.0, 0.0, 0.0],
+					};
+					self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), Tex::Image(image.0));
+				}
+				left += width;
+			}
+			top += height;
 		}
 	}
 
@@ -1627,12 +1898,17 @@ impl Renderer {
 		} else {
 			0.0
 		};
+		let destination_in = layer.blend == BlendMode::DestinationIn;
 		let mut full = layer.bounds;
-		if let Some((r, _)) = &layer.clip {
-			full = full.intersect(r);
-		}
-		if let Some(shape) = &layer.shape {
-			full = full.intersect(&shape.bounds());
+		// A mask's transparent area still erases its destination. Its own
+		// content clips must not shrink the area the composite acts upon.
+		if !destination_in {
+			if let Some((r, _)) = &layer.clip {
+				full = full.intersect(r);
+			}
+			if let Some(shape) = &layer.shape {
+				full = full.intersect(&shape.bounds());
+			}
 		}
 		let margin = filter_margin(&layer.filters);
 		let mut content = full;
@@ -1649,7 +1925,7 @@ impl Renderer {
 		{
 			content = content.intersect(&v.outset(margin));
 		}
-		if content.is_empty() || opacity <= 0.0 {
+		if content.is_empty() || (opacity <= 0.0 && !destination_in) {
 			*cursor = self.hashes.end[at];
 			return;
 		}
@@ -1661,6 +1937,10 @@ impl Renderer {
 			.outset(margin);
 		let max = self.max_dim as f32;
 		let scale = layer_scale(layer, parent.scale, cx.scale, &area, max);
+		let glyph_scale = layer
+			.raster_scale
+			.filter(|s| s.is_finite() && *s > 0.0)
+			.unwrap_or(parent.glyph_scale);
 		let offset = layer
 			.raster_offset
 			.filter(|o| o[0].is_finite() && o[1].is_finite())
@@ -1701,7 +1981,7 @@ impl Renderer {
 		let grid = [grid[0] as i64, grid[1] as i64];
 		// That texel's origin in local px, which cached items are relative to.
 		let lift = [grid[0] as f32 / scale, grid[1] as f32 / scale];
-		let key = mix(self.hashes.layer[at], hash_of(&((scale, [fx, fy]), phase)));
+		let key = mix(self.hashes.layer[at], hash_of(&(((scale, glyph_scale), [fx, fy]), phase)));
 		let hit = !through
 			&& self.cache.get(&key).is_some_and(|e| {
 				(e.created < frame || e.ordered)
@@ -1770,6 +2050,7 @@ impl Renderer {
 			self.read_mid.resize(depth + 1, false);
 			let unplaced = self.atlas.unplaced();
 			let mut surf = self.new_surf(target, origin, [w, h], scale, [0.0; 4], depth);
+			surf.glyph_scale = glyph_scale;
 			surf.through = through;
 			surf.anchor = anchor;
 			if let Some((r, radii)) = &layer.clip {
@@ -1866,11 +2147,14 @@ impl Renderer {
 			m:      m.to_cols_array(),
 			quad:   r4(&src.outset(1.5 / scale)),
 			src:    r4(&src_used),
-			shape:  [0.0; 4],
+			// Mask the entire texel footprint, not the geometric bounds:
+			// fractional source edges already carry coverage in the parent.
+			// Applying that edge coverage again leaves an unmasked fringe.
+			shape:  if destination_in { r4(&src) } else { [0.0; 4] },
 			sr0:    [0.0; 4],
 			sr1:    [0.0; 4],
 			mask:   mask_geo,
-			params: [opacity, 0.0, parent.clip_f(), mask_kind],
+			params: [opacity, if destination_in { 2.0 } else { 0.0 }, parent.clip_f(), mask_kind],
 			extra:  [uw as f32 / dims[0] as f32, uh as f32 / dims[1] as f32, mask_base, mask_n],
 		};
 		self.push_comp(parent, comp, Pipe::Comp(layer.blend), out);
@@ -1898,12 +2182,13 @@ impl Renderer {
 		if parent.depth >= self.items.len() {
 			return;
 		}
-		// An alpha bias creates coverage even where the subtree has no ink.
-		// Track that full output independently of its child draw items.
-		if layer
-			.filters
-			.iter()
-			.any(|f| matches!(f, Filter::ColorMatrix(rows) if rows[3][4] > 0.0))
+		// Alpha-biased filters and destination-in affect transparent pixels
+		// too. Track the full output even when there are no child draw items.
+		if destination_in
+			|| layer
+				.filters
+				.iter()
+				.any(|f| matches!(f, Filter::ColorMatrix(rows) if rows[3][4] > 0.0))
 		{
 			let bounds = project_bounds(&m, &src).unwrap_or(parent.bounds);
 			self.items[parent.depth].push((bounds, mix(key, mix(how, clip))));
@@ -2448,6 +2733,14 @@ impl Renderer {
 			let next = match *f {
 				Filter::AnalyticLens(_) => unreachable!("analytic geometry handled above"),
 				Filter::ColorMatrix(rows) => self.color_matrix(device, cur, ext, rows, ops),
+				Filter::LuminanceToAlpha => self.filter_op(
+					device,
+					ext,
+					FParams::new(fmode::LUMINANCE_TO_ALPHA),
+					cur,
+					Tex::Dummy,
+					ops,
+				),
 				Filter::Ripple { center, time, amplitude, frequency, decay, speed } => {
 					let mut p = spatial(fmode::RIPPLE);
 					p.v[4] = [center[0], center[1], time, amplitude];
@@ -2817,6 +3110,63 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	struct NoGlyphs;
+
+	impl GlyphSource for NoGlyphs {
+		fn rasterize(&mut self, _: crate::GlyphKey) -> Option<crate::GlyphImage> {
+			None
+		}
+	}
+
+	#[test]
+	fn deferred_svg_tiles_reuse_uploads_and_retire_with_source() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		// Exercise tiling without requiring a huge viewport or allocation.
+		renderer.max_dim = 16;
+		let tree = usvg::Tree::from_str(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+			<defs><filter id="blur"><feGaussianBlur stdDeviation="1"/></filter></defs>
+			<rect x="4" y="4" width="24" height="24" fill="red" filter="url(#blur)"/>
+			</svg>"#,
+			&usvg::Options::default(),
+		)
+		.unwrap();
+		let svg = crate::Svg::new(Arc::new(tree));
+		let mut scene = Scene::new();
+		svg.draw(&mut scene, Rect::new(0.0, 0.0, 32.0, 32.0), None);
+		let mut glyphs = NoGlyphs;
+		renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT);
+		let uploaded = renderer.images.len();
+		assert!(uploaded > 1, "visible effect output is tiled, not downscaled");
+		assert!(
+			renderer
+				.images
+				.values()
+				.all(|image| image.size[0] <= 16 && image.size[1] <= 16)
+		);
+		let handles: Vec<_> = renderer.images.keys().copied().collect();
+		renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT);
+		assert_eq!(renderer.images.len(), uploaded);
+		assert!(
+			handles.iter().all(|id| renderer.images.contains_key(id)),
+			"identical views reuse uploads"
+		);
+		renderer.plan_frame(&gpu, &scene, &mut glyphs, 64, 64, 2.0, Rgba::TRANSPARENT);
+		assert!(
+			renderer
+				.svg_rasters
+				.values()
+				.flat_map(|cache| &cache.entries)
+				.any(|entry| entry.scale == 2.0)
+		);
+		scene.clear();
+		drop(svg);
+		renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT);
+		assert!(renderer.svg_rasters.is_empty());
+		assert!(renderer.images.is_empty(), "dead retained sources release GPU images");
+	}
 
 	#[test]
 	fn rounded_intersection_keeps_the_owning_corner_radii() {

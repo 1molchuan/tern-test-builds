@@ -44,7 +44,6 @@ pub(crate) mod scrollbar;
 pub mod svg;
 mod svg_image;
 pub(crate) mod text;
-mod turbulence;
 pub(crate) mod web;
 
 use std::{
@@ -53,7 +52,7 @@ use std::{
 };
 
 use rustc_hash::FxHashMap;
-use stencil_color::{PremulRgba8, Rgba};
+use stencil_color::Rgba;
 
 pub(crate) use self::{
 	geometry::{has_transform, map_rect, to_parent, to_parent_content, to_viewport},
@@ -166,7 +165,7 @@ impl PaintCx<'_> {
 	}
 
 	/// A cached premultiplied RGBA raster for `(key, size_px)`, drawn with
-	/// `draw` into a transparent pixmap on a miss (diagrams, pictures). Draw
+	/// `draw` into a transparent pixmap on a miss (procedural bitmaps). Draw
 	/// it with `scene.image`.
 	pub fn raster_image(
 		&mut self,
@@ -177,26 +176,6 @@ impl PaintCx<'_> {
 		self
 			.masks
 			.get_or_insert_color(key, size_px, self.frame, self.gpu, self.renderer, draw)
-	}
-
-	/// The cached raster for `(key, size_px)` from [`Self::raster_image`] or
-	/// [`Self::insert_raster_image`], without drawing on a miss.
-	pub fn cached_raster_image(&mut self, key: u64, size_px: [u32; 2]) -> Option<gfx::ImageId> {
-		self.masks.get_color(key, size_px, self.frame)
-	}
-
-	/// Uploads a premultiplied RGBA raster drawn elsewhere (e.g. on a worker
-	/// thread) as the cached raster for `(key, size_px)`; `pixels` holds
-	/// `size_px[0] * size_px[1]` of them.
-	pub fn insert_raster_image(
-		&mut self,
-		key: u64,
-		size_px: [u32; 2],
-		pixels: Vec<PremulRgba8>,
-	) -> gfx::ImageId {
-		self
-			.masks
-			.insert_color(key, size_px, pixels, self.frame, self.gpu, self.renderer)
 	}
 
 	/// Asks for another frame and a repaint of this node (time-based painters).
@@ -323,16 +302,18 @@ pub struct Raster {
 /// Caches reused across builds.
 #[derive(Default)]
 pub struct Caches {
-	masks:  MaskCache,
-	svgs:   svg_image::SvgCache,
+	masks:     MaskCache,
+	urls:      svg_image::UrlCache,
 	/// SVG `text` boxes (user space) measured at their last paint.
-	texts:  FxHashMap<NodeId, gfx::Rect>,
+	texts:     FxHashMap<NodeId, gfx::Rect>,
+	/// User-space SVG geometry and its scale-aware preparation caches.
+	svg_paths: FxHashMap<NodeId, svg::CachedPath>,
 	/// Per transformed layer root: its raster at the last build.
-	raster: FxHashMap<NodeId, Raster>,
-	glyphs: Vec<gfx::GlyphInstance>,
+	raster:    FxHashMap<NodeId, Raster>,
+	glyphs:    Vec<gfx::GlyphInstance>,
 	/// The emitter's clip bookkeeping: pushed clips, enclosing layers and
 	/// the chain scratch.
-	clips:  emit::Clips,
+	clips:     emit::Clips,
 }
 
 /// Document-wide paint state.
@@ -1069,9 +1050,10 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	if corners.is_some() {
 		scene.pop_clip();
 	}
-	caches.svgs.evict(renderer, frame);
+	caches.urls.evict(frame);
 	caches.masks.evict(renderer, frame);
 	caches.texts.retain(|id, _| doc.nodes.contains_key(*id));
+	caches.svg_paths.retain(|id, _| doc.nodes.contains_key(*id));
 	caches.raster.retain(|id, _| doc.nodes.contains_key(*id));
 	doc.paint
 		.effects

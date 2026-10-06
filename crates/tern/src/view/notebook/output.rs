@@ -11,8 +11,8 @@
 //! - Rich data: the representation [`mime::choose`] picks. HTML as native DOM
 //!   ([`html`]), or in a web view ([`web`]) when it carries scripts and
 //!   interactive HTML is on (`application/javascript` too); Markdown and LaTeX
-//!   through the kit's markdown view; raster images and SVG decoded and
-//!   rasterized off the UI thread ([`Images`]), sized by the output's metadata
+//!   through the kit's markdown view; raster images decoded and SVG commands
+//!   retained off the UI thread ([`Images`]), sized by the output's metadata
 //!   (`width`, `height`, `unconfined`, `needs_background`); JSON as a
 //!   collapsible tree ([`json`]); PDFs as a chip with Save…; widget views a
 //!   notice over their fallback.
@@ -118,9 +118,10 @@ impl ImageSlot {
 	/// the ratio), a placeholder of that size while loading, a chip when
 	/// missing.
 	fn show(&self, ui: &mut Ui<Tern>, picture: Picture) {
-		let natural = match picture {
-			Picture::Ready { size, .. } => Some(size).filter(|s| s[0] > 0.0 && s[1] > 0.0),
-			Picture::Loading { size } => size,
+		let natural = match &picture {
+			Picture::Ready { size, .. } => Some(*size).filter(|s| s[0] > 0.0 && s[1] > 0.0),
+			Picture::Vector { svg } => Some(svg.size()),
+			Picture::Loading { size } => *size,
 			Picture::Missing => None,
 		};
 		let size = match (self.want, natural) {
@@ -140,12 +141,15 @@ impl ImageSlot {
 						.image(cx.content, gfx::Radii::all(0.0), image, 1.0, gfx::Sampling::Linear);
 				}
 			}) as stencil_ui::Painter),
+			Picture::Vector { svg } => Some(Rc::new(move |cx: &mut PaintCx<'_>| {
+				svg.draw(cx.scene, cx.content, None);
+			}) as stencil_ui::Painter),
 			_ => None,
 		};
 		ui.set_painter(self.el, painter);
 	}
 
-	/// Asks the cache again (an image landed, or the scale changed).
+	/// Asks the cache again after an image landed.
 	fn refresh(&self, ui: &mut Ui<Tern>, images: &Images) {
 		if let Some(key) = &self.key {
 			let (picture, _) = images.show(ui, key);
@@ -245,8 +249,6 @@ pub struct OutputArea {
 	shown:  Vec<Shown>,
 	/// The scrolling applied.
 	scroll: Option<Scroll>,
-	/// The device scale images were shown at.
-	scale:  f32,
 	/// The cache the last sync used.
 	images: Option<Images>,
 	/// The notebook's folder.
@@ -293,15 +295,7 @@ impl OutputArea {
 				text.borrow_mut().reveal(&mut app.ui, view);
 			}
 		});
-		Self {
-			root,
-			shown: Vec::new(),
-			scroll: None,
-			scale: ui.scale,
-			images: None,
-			dir: PathBuf::new(),
-			texts,
-		}
+		Self { root, shown: Vec::new(), scroll: None, images: None, dir: PathBuf::new(), texts }
 	}
 
 	/// The `div.nbo`.
@@ -368,10 +362,6 @@ impl OutputArea {
 				.collect();
 		}
 		ui.toggle_class(self.root, "empty", self.shown.is_empty());
-		if (ui.scale - self.scale).abs() > f32::EPSILON {
-			self.scale = ui.scale;
-			self.refresh_images(ui);
-		}
 	}
 
 	/// Shows images that landed since they were drawn (after

@@ -33,7 +33,7 @@
 use std::{fmt::Write as _, path::Path, sync::Arc};
 
 use stencil_color::Rgba8;
-use stencil_image::{Bitmap, Format, Info, svg::Svg};
+use stencil_image::{Bitmap, Format, Info};
 use stencil_kit::{MenuItem, motion::fling::VelocityTracker, toast};
 use stencil_ui::{
 	Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton, PointerType, ScrollPhase, Ui,
@@ -213,8 +213,8 @@ pub struct ImageView {
 	content:     Content,
 	/// The still decoder.
 	decode:      Option<Handle<Decoded>>,
-	/// The SVG parser.
-	parse:       Option<Handle<Result<Arc<Svg>, String>>>,
+	/// The SVG parser and retained drawing builder.
+	parse:       Option<Handle<Result<Vector, String>>>,
 	/// The headers (rasters).
 	info:        Option<Box<Info>>,
 	/// The file's name.
@@ -509,7 +509,7 @@ impl ImageView {
 	/// Whether the load finished its background work: nothing decoding,
 	/// parsing or waiting for typing to pause, and the picture on screen
 	/// at the zoom's level (a still sharp, an animation's first frame, a
-	/// drawing's raster) or its failure card up. Hidden (parked), there is
+	/// retained drawing) or its failure card up. Hidden (parked), there is
 	/// nothing to wait for. Scenarios settle on it.
 	pub fn settled(&self) -> bool {
 		self.decode.is_none()
@@ -520,7 +520,7 @@ impl ImageView {
 				|| match &self.content {
 					Content::Raster(p) => p.sharp(),
 					Content::Anim(p) => p.visible(),
-					Content::Vector(v) => v.visible() && !v.busy(),
+					Content::Vector(_) => true,
 					Content::None => false,
 				})
 	}
@@ -638,10 +638,8 @@ impl ImageView {
 		let (x, y) = cam.pixel_at(at)?;
 		if let Content::Vector(v) = &mut self.content {
 			let p = cam.to_image(at);
-			if let Some(wake) = &self.wake {
-				v.probe(p, cam.pose().k * dpr, wake);
-			}
-			v.read.map(|(_, c)| (x, y, c))
+			let wake = self.wake.as_ref()?;
+			v.probe(p, cam.pose().k * dpr, wake).map(|c| (x, y, c))
 		} else {
 			let b = self.bitmap()?;
 			(x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)))
@@ -701,7 +699,19 @@ impl ImageView {
 		let cam = &*cam;
 		let mut scene = self.scene.borrow_mut();
 		let mut changed = false;
-		if let Some(wake) = &self.wake
+		let mut probed = false;
+		if let Content::Vector(v) = &mut self.content {
+			changed = scene
+				.svg
+				.as_ref()
+				.is_none_or(|svg| !Arc::ptr_eq(svg, &v.drawing));
+			if changed {
+				scene.svg = Some(Arc::clone(&v.drawing));
+				scene.draws.clear();
+			}
+			probed = v.probed();
+			scene.alpha = true;
+		} else if let Some(wake) = &self.wake
 			&& !moving
 		{
 			// Built into the spare list, swapped in when it differs: no
@@ -725,20 +735,7 @@ impl ImageView {
 					}
 					scene.alpha = true;
 				},
-				Content::Vector(v) => {
-					more |= v.update(ui, cam, dpr, now, wake, next);
-					if v.probed() {
-						self.readout = self
-							.pointer
-							.and_then(|at| cam.pixel_at(at))
-							.zip(v.read)
-							.map(|((x, y), (_, c))| (x, y, c));
-						self.facts_dirty = true;
-					}
-					scene.alpha = true;
-					changed = *next != scene.draws;
-				},
-				Content::None => {},
+				Content::Vector(_) | Content::None => {},
 			}
 			if changed {
 				std::mem::swap(&mut scene.draws, next);
@@ -747,7 +744,8 @@ impl ImageView {
 		let pose = cam.pose();
 		let zoom = cam.zoom();
 		let nearest = zoom >= 1.0 - 1e-4 && !matches!(self.content, Content::Vector(_));
-		if scene.pose != Some(pose) || scene.nearest != nearest || changed {
+		let repaint = scene.pose != Some(pose) || scene.nearest != nearest || changed;
+		if repaint {
 			scene.pose = Some(pose);
 			scene.size = cam.size();
 			scene.zoom = zoom;
@@ -757,23 +755,24 @@ impl ImageView {
 			} else {
 				1.0
 			};
-			drop(scene);
+		}
+		drop(scene);
+		if repaint {
 			ui.mark_paint(self.stage);
-			// The pixel under a still pointer moves with the image.
-			if self.pointer.is_some() && !matches!(self.content, Content::Vector(_)) {
-				let readout = self.read(self.pointer, dpr);
-				if readout != self.readout {
-					self.readout = readout;
-					self.facts_dirty = true;
-				}
+		}
+		// The pixel under a still pointer moves with the image; an SVG
+		// answers asynchronously at the current camera scale.
+		if self.pointer.is_some() && (repaint || probed) {
+			let readout = self.read(self.pointer, dpr);
+			if readout != self.readout {
+				self.readout = readout;
+				self.facts_dirty = true;
 			}
-		} else {
-			drop(scene);
 		}
 		let visible = match &self.content {
 			Content::Raster(p) => p.visible(),
 			Content::Anim(p) => p.visible(),
-			Content::Vector(v) => v.visible(),
+			Content::Vector(_) => true,
 			Content::None => false,
 		};
 		if let Content::Raster(p) = &self.content
@@ -960,14 +959,13 @@ impl ImageView {
 			self.parse = None;
 		}
 		match parsed {
-			Some(Ok(svg)) => {
-				let size = svg.size();
-				if let Content::Vector(v) = &mut self.content {
-					v.replace(svg);
-				} else {
+			Some(Ok(vector)) => {
+				let size = vector.size();
+				if !matches!(self.content, Content::Vector(_)) {
 					self.release(ui);
-					self.content = Content::Vector(Box::new(Vector::new(svg)));
 				}
+				self.content = Content::Vector(Box::new(vector));
+				self.readout = None;
 				match &mut self.camera {
 					Some(cam) => cam.set_image(size, 1.0),
 					None => self.camera = Some(Camera::new(size, 1.0)),
@@ -1032,16 +1030,18 @@ impl ImageView {
 		self.facts_dirty = true;
 	}
 
-	/// Releases the shown content's textures.
+	/// Releases the shown content's textures and retained drawing.
 	fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		match &mut self.content {
 			Content::Raster(p) => p.release(ui),
 			Content::Anim(p) => p.release(ui),
-			Content::Vector(v) => v.release(ui),
-			Content::None => {},
+			Content::Vector(_) | Content::None => {},
 		}
 		self.content = Content::None;
-		self.scene.borrow_mut().draws.clear();
+		let mut scene = self.scene.borrow_mut();
+		scene.draws.clear();
+		scene.svg = None;
+		drop(scene);
 		ui.mark_paint(self.stage);
 	}
 

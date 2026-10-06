@@ -12,8 +12,13 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **omp: drawings in answers**: SVG figures in omp's replies show as pictures in your theme's colors, drawing in as the reply streams; right-click one to copy it as an image or as SVG
+
 ### Changed
 
+- SVG images, icons and diagrams stay sharp throughout zooming, without waiting for a sharper image
 - Add remote host and `tern remote setup` set up hosts you log in to as root: Tern's service there serves root alone, to the keys in root's `~/.ssh/authorized_keys`
 - Pane headers, the status line and omp's composer show folders as omp does: projects in `/work`, `~/Projects` or `~/repos` and scratch folders in `/tmp` by name alone, git worktrees by their project
 

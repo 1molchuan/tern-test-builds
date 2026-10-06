@@ -16,7 +16,7 @@
 //! Images decode up to [`IMAGE_PIXELS`]; the GPU holds [`IMAGE_TILE`]-sided
 //! tiles within [`IMAGE_GPU_BUDGET`], uploading at most
 //! [`IMAGE_UPLOAD_BYTES`] a frame; animations keep [`IMAGE_RING`] decoded
-//! frames; an SVG raster covers at most [`SVG_RASTER_PIXELS`].
+//! frames. SVG viewers retain vector drawings rather than raster textures.
 //!
 //! Per-line limits apply at every tier: highlighting stops at
 //! [`HIGHLIGHT_CHARS`] characters of a line, lines longer than
@@ -73,8 +73,6 @@ pub const IMAGE_GPU_BUDGET: usize = 256 << 20;
 pub const IMAGE_UPLOAD_BYTES: usize = 8 << 20;
 /// Decoded frames of an animation kept at once (the shown one included).
 pub const IMAGE_RING: usize = 8;
-/// Most pixels of one SVG raster (the visible region at the current zoom).
-pub const SVG_RASTER_PIXELS: u64 = 24_000_000;
 /// Most lines of a text (or of its git base) shown with an inline diff;
 /// longer files keep only the gutter's git lane.
 pub const GIT_INLINE_LINES: usize = 200_000;

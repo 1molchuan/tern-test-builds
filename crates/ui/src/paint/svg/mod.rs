@@ -56,14 +56,13 @@
 //!   single-paint shapes, else a group layer); `filter` (layer); `clip-path:
 //!   inset()` (fill-box reference); `mask="url(#id)"` (luminance of the mask's
 //!   shapes, `maskUnits`, `maskContentUnits`).
-//! - Strokes and axis-aligned circle/rect fills go to the GPU
-//!   ([`gfx::Scene::stroke`], `fill`, `ring`); other fills and every masked
-//!   shape are A8 coverage rasterized with tiny-skia, cached by geometry.
+//! - Fills and strokes retain their Bézier geometry in [`gfx::Scene`]; coverage
+//!   is evaluated at the final device scale. Masks compose retained drawing
+//!   operations in isolated GPU layers.
 //! - [`crate::paint::hit_test`] finds SVG elements by their filled and stroked
 //!   geometry, honoring `pointer-events` and `visibility`.
 //!
-//! Gaps: joins are always round (the GPU stroker has no miter/bevel joins);
-//! masked text and text strokes are not painted masked/stroked; `tspan`,
+//! Gaps: text strokes are not painted; `tspan`,
 //! `use`, `pattern`, `radialGradient`, `clipPath` elements, markers and
 //! nested `svg` elements are not supported; `url(#id)` references resolve
 //! inside the same outer `svg` only.
@@ -75,15 +74,10 @@
 mod attrs;
 pub mod path;
 
-use std::{
-	cell::RefCell,
-	hash::{Hash, Hasher},
-};
+use std::sync::LazyLock;
 
 use glam::{Affine2, Mat4, Vec2, Vec4};
-use rustc_hash::FxHasher;
-use slotmap::Key;
-use stencil_color::{PremulRgba8, Rgba};
+use stencil_color::Rgba;
 
 use self::path::{Path, Polylines};
 use super::{convert, emit::Emitter, geometry};
@@ -95,30 +89,19 @@ use crate::{
 
 /// Curve flattening tolerance, device px.
 const TOLERANCE_PX: f32 = 0.2;
-/// Largest side of a CPU-rasterized fill or mask, device px.
-const MAX_RASTER_PX: f32 = 4096.0;
-/// Width or height at or below which a path has no area to fill, device px:
-/// tiny-skia's `SCALAR_NEARLY_ZERO`, below which its `fill_path` refuses the
-/// path with a warning.
-const NEARLY_ZERO_PX: f32 = 1.0 / 4096.0;
 
-thread_local! {
-	/// [`apply_mask`]'s buffers, reused across rasters (painting never
-	/// re-enters it).
-	static MASK_SCRATCH: RefCell<MaskScratch> = RefCell::default();
+/// A shape's last user-space outline; placement changes keep its GPU caches.
+pub(crate) struct CachedPath {
+	segments: Vec<path::Seg>,
+	path:     gfx::Path,
 }
 
-/// What [`apply_mask`] rasterizes into.
-#[derive(Default)]
-struct MaskScratch {
-	/// Premultiplied RGBA of the mask content.
-	lum:  Vec<u8>,
-	/// The mask region's coverage.
-	clip: Option<tiny_skia::Mask>,
-	/// Geometry scratch.
-	sc:   Scratch,
-}
-
+/// Unit-square clip shared by every mask region.
+static MASK_RECT: LazyLock<gfx::Path> = LazyLock::new(|| {
+	gfx::Path::new(tiny_skia::PathBuilder::from_rect(
+		tiny_skia::Rect::from_xywh(0.0, 0.0, 1.0, 1.0).expect("unit rectangle"),
+	))
+});
 /// A resolved `mask="url(#id)"` reference in scene space.
 #[derive(Clone, Copy, Debug)]
 struct MaskRef {
@@ -130,8 +113,6 @@ struct MaskRef {
 	region:  Affine2,
 	/// Scene-space bounds of the region.
 	bounds:  gfx::Rect,
-	/// Hash of the mask's content and placement (raster cache key part).
-	key:     u64,
 }
 
 /// A shape's geometry in user space.
@@ -160,25 +141,19 @@ enum Shape {
 /// Painter state for one `svg` element.
 struct Cx<'c, 'a> {
 	/// The scene writer.
-	e:      &'c mut Emitter<'a>,
+	e:     &'c mut Emitter<'a>,
 	/// The outer `svg` (scope of `url(#id)` references).
-	root:   NodeId,
+	root:  NodeId,
 	/// Viewport size in user units (percentage basis).
-	vp:     [f32; 2],
-	/// Scene-space region CPU rasters are clipped to (`None` inside
-	/// transformed layers).
-	limit:  Option<gfx::Rect>,
+	vp:    [f32; 2],
 	/// Outline scratch.
-	path:   Path,
-	/// The user-space outline kept for the stroke while the fill maps
-	/// `path` to scene and device space.
-	user:   Path,
-	/// Flattening scratch.
-	lines:  Polylines,
-	/// Stroke point scratch.
-	points: Vec<[f32; 2]>,
+	path:  Path,
+	/// Path-length measurement scratch for normalized dashes.
+	lines: Polylines,
 	/// Extent query scratch.
-	sc:     Scratch,
+	sc:    Scratch,
+	/// Active masks, guarding circular references.
+	masks: Vec<NodeId>,
 }
 
 /// The user space of `svg` element `n` with box geometry `g`: user → scene
@@ -231,29 +206,20 @@ pub(super) fn paint(e: &mut Emitter<'_>, node: NodeId, g: &geometry::BoxGeom) {
 	if !has_content(doc, n) {
 		return;
 	}
-	let content = g.content_box();
 	let Some((m, vp)) = viewport(n, g) else {
 		return;
-	};
-	let axes = convert::overflow_clip(&n.style.computed);
-	let limit = if axes[0] && axes[1] {
-		content
-	} else {
-		content.outset(content.w.max(content.h).max(256.0))
 	};
 	let mut cx = Cx {
 		e,
 		root: node,
 		vp,
-		limit: Some(limit),
 		path: Path::default(),
-		user: Path::default(),
 		lines: Polylines::default(),
-		points: Vec::new(),
 		sc: Scratch::default(),
+		masks: Vec::new(),
 	};
 	for &c in &n.children {
-		paint_node(&mut cx, c, m, None);
+		paint_node(&mut cx, c, m);
 	}
 }
 
@@ -371,13 +337,6 @@ fn axis_aligned(m: &Affine2) -> bool {
 	m.matrix2.x_axis.y.abs() < 1e-6 && m.matrix2.y_axis.x.abs() < 1e-6
 }
 
-/// Whether `m` maps circles to circles.
-fn similarity(m: &Affine2) -> bool {
-	let (x, y) = (m.matrix2.x_axis, m.matrix2.y_axis);
-	let (lx, ly) = (x.length(), y.length());
-	(lx - ly).abs() <= 1e-4 * lx.max(ly) && x.dot(y).abs() <= 1e-4 * lx * ly
-}
-
 /// `m` as a 3D matrix (layer transforms).
 #[cfg_attr(
 	target_arch = "wasm32",
@@ -419,8 +378,8 @@ fn map_bounds(m: &Affine2, [lo, hi]: [Vec2; 2]) -> [Vec2; 2] {
 	out
 }
 
-/// Paints one node with parent user space `parent` → scene, under `mask`.
-fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2, mask: Option<&MaskRef>) {
+/// Paints one node with parent user space `parent` → scene.
+fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2) {
 	let doc = cx.e.doc;
 	let n = doc.node(node);
 	let Some(tag) = n.tag() else {
@@ -452,13 +411,16 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2, mask: Option<&
 	let shape = tag != Tag::G;
 	let count = u8::from(paints(style, Property::Fill))
 		+ u8::from(tag != Tag::Text && paints(style, Property::Stroke));
-	let fold = !filtered && (opacity >= 1.0 || (shape && count <= 1));
+	let own = resolve_mask(doc, cx.root, node, inner, cx.vp, &mut cx.sc);
+	let fold = own.is_none() && !filtered && (opacity >= 1.0 || (shape && count <= 1));
 	let layer = space || !fold;
+	let mut layer_bounds = gfx::Rect::default();
 	if layer {
 		let Some(bounds) = source_extent(doc, node, inner, cx.vp, true, &mut cx.sc) else {
 			return;
 		};
-		let mut l = gfx::Layer::new(to_rect(bounds).outset(1.0));
+		layer_bounds = to_rect(bounds).outset(1.0);
+		let mut l = gfx::Layer::new(layer_bounds);
 		if space {
 			l.transform = mat4(&m);
 		}
@@ -504,10 +466,6 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2, mask: Option<&
 		}
 		cx.e.scene.push_layer(l);
 	}
-	let saved_limit = cx.limit;
-	if space {
-		cx.limit = None;
-	}
 	let clip = clipped
 		.then(|| {
 			let bbox = content_extent(doc, node, Affine2::IDENTITY, cx.vp, false, &mut cx.sc)?;
@@ -520,26 +478,22 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2, mask: Option<&
 	if let Some(r) = clip {
 		cx.e.scene.push_clip(r, gfx::Radii::ZERO);
 	}
-	let own = resolve_mask(doc, cx.root, node, inner, cx.vp, &mut cx.sc);
-	let mask = if space {
-		own.as_ref()
-	} else {
-		own.as_ref().or(mask)
-	};
 	let alpha = if layer { 1.0 } else { opacity };
 	match tag {
 		Tag::G => {
 			for &c in &n.children {
-				paint_node(cx, c, inner, mask);
+				paint_node(cx, c, inner);
 			}
 		},
 		Tag::Text => paint_text(cx, node, inner, alpha),
-		_ => paint_shape(cx, node, tag, inner, alpha, mask),
+		_ => paint_shape(cx, node, tag, inner, alpha),
 	}
 	if clip.is_some() {
 		cx.e.scene.pop_clip();
 	}
-	cx.limit = saved_limit;
+	if let Some(mask) = own {
+		paint_mask(cx, &mask, layer_bounds);
+	}
 	if layer {
 		cx.e.scene.pop_layer();
 	}
@@ -691,7 +645,6 @@ fn source_extent(
 	let n = doc.node(node);
 	let tag = n.tag()?;
 	let style = &*n.style.computed;
-	let k = scale_of(&m);
 	let out = match tag {
 		Tag::G => {
 			let mut out = None;
@@ -717,25 +670,35 @@ fn source_extent(
 		_ => {
 			let s = shape(n, tag, style, vp, &mut sc.path)?;
 			outline(s, &mut sc.path);
+			let stroke = if ink && paints(style, Property::Stroke) {
+				let join = match style.keyword(Property::StrokeLinejoin) {
+					Some(Keyword::Round | Keyword::Bevel) => 1.0,
+					_ => style
+						.number(Property::StrokeMiterlimit)
+						.unwrap_or(4.0)
+						.max(1.0),
+				};
+				let cap = if style.is(Property::StrokeLinecap, Keyword::Square) {
+					std::f32::consts::SQRT_2
+				} else {
+					1.0
+				};
+				let pad = Vec2::splat(stroke_width(style, vp) * 0.5 * join.max(cap));
+				// Expand in user space before the affine map: determinant-based
+				// widths clip nonuniform strokes and acute miter joins.
+				sc.path
+					.hull()
+					.map(|[lo, hi]| map_bounds(&m, [lo - pad, hi + pad]))
+			} else {
+				None
+			};
 			sc.path.transform(&m);
-			let b = if ink {
+			let bounds = if ink {
 				sc.path.hull()
 			} else {
 				sc.path.bounds()
-			}?;
-			let hw = if ink && paints(style, Property::Stroke) {
-				let square = style.is(Property::StrokeLinecap, Keyword::Square);
-				stroke_width(style, vp)
-					* k
-					* if square {
-						std::f32::consts::FRAC_1_SQRT_2
-					} else {
-						0.5
-					}
-			} else {
-				0.0
 			};
-			Some([b[0] - Vec2::splat(hw), b[1] + Vec2::splat(hw)])
+			union(bounds, stroke)
 		},
 	}?;
 	if ink && let Some(shape) = super::native::source_bounds(style, vp[0], vp[1]) {
@@ -960,20 +923,6 @@ fn unpremultiplied(stops: Vec<gfx::Stop>) -> Vec<gfx::Stop> {
 	out
 }
 
-/// `paint` with gradient geometry made relative to `rect`'s top-left (the
-/// convention of rect primitives).
-fn relative(paint: &gfx::Paint, rect: gfx::Rect) -> gfx::Paint {
-	match paint {
-		gfx::Paint::Linear(g) => {
-			let mut g = g.clone();
-			g.start = [g.start[0] - rect.x, g.start[1] - rect.y];
-			g.end = [g.end[0] - rect.x, g.end[1] - rect.y];
-			gfx::Paint::Linear(g)
-		},
-		other => other.clone(),
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Masks
 
@@ -1022,146 +971,28 @@ fn resolve_mask(
 	};
 	let content = if bbox_content { m * bbox()? } else { m };
 	let bounds = to_rect(map_bounds(&region, [Vec2::ZERO, Vec2::ONE]));
-	let mut h = FxHasher::default();
-	node.hash(&mut h);
-	mk.paint.generation.hash(&mut h);
-	for v in content
-		.to_cols_array()
-		.iter()
-		.chain(&region.to_cols_array())
-	{
-		v.to_bits().hash(&mut h);
-	}
-	Some(MaskRef { node, content, region, bounds, key: h.finish() })
+	Some(MaskRef { node, content, region, bounds })
 }
 
-/// Multiplies the coverage in `pix` (device px, top-left at scene-space
-/// `origin`, `scale` device px per scene px) by the luminance of `mask`.
-fn apply_mask(
-	doc: &Document,
-	mask: &MaskRef,
-	vp: [f32; 2],
-	origin: Vec2,
-	scale: f32,
-	pix: &mut tiny_skia::PixmapMut<'_>,
-) {
-	MASK_SCRATCH.with_borrow_mut(|MaskScratch { lum, clip, sc }| {
-		let (w, h) = (pix.width(), pix.height());
-		lum.clear();
-		lum.resize(w as usize * h as usize * 4, 0);
-		let Some(mut lum) = tiny_skia::PixmapMut::from_bytes(lum, w, h) else {
-			return;
-		};
-		if clip
-			.as_ref()
-			.is_some_and(|c| c.width() == w && c.height() == h)
-		{
-			if let Some(c) = clip.as_mut() {
-				c.clear();
-			}
-		} else {
-			*clip = tiny_skia::Mask::new(w, h);
+/// Composites a mask's retained content over the whole isolated group.
+/// The full group bounds are essential: transparent mask pixels erase too.
+fn paint_mask(cx: &mut Cx<'_, '_>, mask: &MaskRef, bounds: gfx::Rect) {
+	let mut layer = gfx::Layer::new(bounds);
+	layer.blend = gfx::BlendMode::DestinationIn;
+	layer.filters.push(gfx::Filter::LuminanceToAlpha);
+	cx.e.scene.push_layer(layer);
+	if mask.bounds.intersects(&bounds) && !cx.masks.contains(&mask.node) {
+		cx.masks.push(mask.node);
+		cx.e
+			.scene
+			.push_path_clip(&MASK_RECT, tiny_skia::FillRule::Winding, mask.region);
+		for &child in &cx.e.doc.node(mask.node).children {
+			paint_node(cx, child, mask.content);
 		}
-		let dev = Affine2::from_scale(Vec2::splat(scale)) * Affine2::from_translation(-origin);
-		if let Some(clip) = clip.as_mut() {
-			sc.path.clear();
-			sc.path.rect(0.0, 0.0, 1.0, 1.0, 0.0, 0.0);
-			sc.path.transform(&(dev * mask.region));
-			if let Some(sp) = skia_path(&sc.path) {
-				clip.fill_path(
-					&sp,
-					tiny_skia::FillRule::Winding,
-					true,
-					tiny_skia::Transform::identity(),
-				);
-			}
-		}
-		let content = dev * mask.content;
-		for &c in &doc.node(mask.node).children {
-			raster_node(doc, c, content, vp, 1.0, &mut lum, clip.as_ref(), sc);
-		}
-		let lum = bytemuck::cast_slice::<u8, PremulRgba8>(lum.data_mut());
-		let pixels = bytemuck::cast_slice_mut::<u8, PremulRgba8>(pix.data_mut());
-		for (px, &PremulRgba8([r, g, b, _])) in pixels.iter_mut().zip(lum) {
-			// SVG `luminanceToAlpha` of premultiplied sRGB (alpha already
-			// applied).
-			let y = 0.2125 * f32::from(r) + 0.7154 * f32::from(g) + 0.0721 * f32::from(b);
-			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=255")]
-			let v = (f32::from(px.0[3]) * y / 255.0).round().clamp(0.0, 255.0) as u8;
-			*px = PremulRgba8([v; 4]);
-		}
-	});
-}
-
-/// Rasterizes mask content node `node` (solid paints; gradients use their
-/// last stop) with user → device `parent`.
-#[expect(clippy::too_many_arguments, reason = "recursive raster state")]
-fn raster_node(
-	doc: &Document,
-	node: NodeId,
-	parent: Affine2,
-	vp: [f32; 2],
-	alpha: f32,
-	pix: &mut tiny_skia::PixmapMut<'_>,
-	clip: Option<&tiny_skia::Mask>,
-	sc: &mut Scratch,
-) {
-	let n = doc.node(node);
-	let Some(tag) = n.tag() else {
-		return;
-	};
-	let style = &*n.style.computed;
-	if !renders(tag) || tag == Tag::Text || convert::display_none(style) {
-		return;
+		cx.e.scene.pop_clip();
+		cx.masks.pop();
 	}
-	let m = parent * local_transform(doc, node, style, vp);
-	let alpha = alpha * convert::opacity(style);
-	if tag == Tag::G {
-		for &c in &n.children {
-			raster_node(doc, c, m, vp, alpha, pix, clip, sc);
-		}
-		return;
-	}
-	if convert::hidden(style) {
-		return;
-	}
-	let Some(s) = shape(n, tag, style, vp, &mut sc.path) else {
-		return;
-	};
-	outline(s, &mut sc.path);
-	let bbox = sc.path.bounds();
-	sc.path.transform(&m);
-	let Some(sp) = skia_path(&sc.path) else {
-		return;
-	};
-	let solid = |p: Property, op: Property| -> Option<tiny_skia::Color> {
-		let paint = paint_of(doc, doc.root(), style, p, op, alpha, bbox, &m, vp)?;
-		let c = match paint {
-			gfx::Paint::Solid(c) => c,
-			gfx::Paint::Linear(g) => g.stops.last()?.color,
-			gfx::Paint::Radial(g) => g.stops.last()?.color,
-			gfx::Paint::ColorField(g) => g.anchors.last()?.color,
-			gfx::Paint::Mesh(g) => g.vertices.last()?.color,
-			gfx::Paint::Perimeter(g) => g.stops.last()?.color,
-		};
-		tiny_skia::Color::from_rgba(c.r(), c.g(), c.b(), c.a())
-	};
-	if tag != Tag::Line
-		&& has_area(&sp)
-		&& let Some(c) = solid(Property::Fill, Property::FillOpacity)
-	{
-		let mut paint = tiny_skia::Paint::default();
-		paint.set_color(c);
-		pix.fill_path(&sp, &paint, fill_rule(n), tiny_skia::Transform::identity(), clip);
-	}
-	if let Some(c) = solid(Property::Stroke, Property::StrokeOpacity) {
-		let mut paint = tiny_skia::Paint::default();
-		paint.set_color(c);
-		let k = scale_of(&m);
-		sc.path.flatten(0.25, &mut sc.lines);
-		let stroke = skia_stroke(n, style, vp, k, sc.lines.length());
-		pix.stroke_path(&sp, &paint, &stroke, tiny_skia::Transform::identity(), clip);
-	}
+	cx.e.scene.pop_layer();
 }
 
 /// `fill-rule` from the attribute (`evenodd` / default `nonzero`).
@@ -1173,15 +1004,7 @@ fn fill_rule(n: &Node) -> tiny_skia::FillRule {
 	}
 }
 
-/// Whether filling `p` (device px) can cover anything: a path nearly zero
-/// wide or tall (a horizontal or vertical line, a point) fills nothing, as in
-/// Chrome and resvg, and tiny-skia refuses it with a warning.
-fn has_area(p: &tiny_skia::Path) -> bool {
-	let b = p.bounds();
-	b.width() > NEARLY_ZERO_PX && b.height() > NEARLY_ZERO_PX
-}
-
-/// The tiny-skia path of `p` (already in device px).
+/// The retained Bézier outline of `p` in its existing coordinate space.
 fn skia_path(p: &Path) -> Option<tiny_skia::Path> {
 	let mut b = tiny_skia::PathBuilder::new();
 	for seg in &p.segs {
@@ -1265,299 +1088,60 @@ fn dashes(
 // ---------------------------------------------------------------------------
 // Shapes
 
-/// Paints a `path`/`circle`/`line`/`rect` with user → scene `m`, paint alpha
-/// `alpha` (folded opacity), under `mask`.
-fn paint_shape(
-	cx: &mut Cx<'_, '_>,
-	node: NodeId,
-	tag: Tag,
-	m: Affine2,
-	alpha: f32,
-	mask: Option<&MaskRef>,
-) {
+/// Retains a shape's fill and stroke in user space under transform `m`.
+fn paint_shape(cx: &mut Cx<'_, '_>, node: NodeId, tag: Tag, m: Affine2, alpha: f32) {
 	let doc = cx.e.doc;
 	let n = doc.node(node);
 	let style = &*n.style.computed;
 	if convert::hidden(style) {
 		return;
 	}
-	let Some(s) = shape(n, tag, style, cx.vp, &mut cx.path) else {
+	let Some(shape) = shape(n, tag, style, cx.vp, &mut cx.path) else {
 		return;
 	};
-	let bbox = match s {
-		Shape::Circle { c, r } => Some([c - Vec2::splat(r), c + Vec2::splat(r)]),
-		Shape::Rect { p, s, .. } => Some([p, p + s]),
-		Shape::Outline => cx.path.bounds(),
-	};
-	let fill = if tag == Tag::Line {
-		None
-	} else {
-		paint_of(doc, cx.root, style, Property::Fill, Property::FillOpacity, alpha, bbox, &m, cx.vp)
-	};
-	let stroke = paint_of(
-		doc,
-		cx.root,
-		style,
-		Property::Stroke,
-		Property::StrokeOpacity,
-		alpha,
-		bbox,
-		&m,
-		cx.vp,
-	)
-	.filter(|_| stroke_width(style, cx.vp) > 0.0);
-	// The fill maps an `Outline` in `cx.path` to scene and device space in
-	// place; the stroke needs the user-space outline again.
-	let keep = fill.is_some() && stroke.is_some() && matches!(s, Shape::Outline);
-	if let Some(paint) = fill {
-		if keep {
-			cx.user.segs.clone_from(&cx.path.segs);
-		}
-		fill_shape(cx, node, s, &m, &paint, mask);
-	}
-	if let Some(paint) = stroke {
-		if keep {
-			std::mem::swap(&mut cx.path, &mut cx.user);
-		}
-		stroke_shape(cx, node, style, s, &m, &paint, mask);
-	}
-}
-
-/// Fills `shape`: rounded-rect primitives for circles and axis-aligned rects,
-/// a cached A8 coverage raster otherwise (and under masks).
-fn fill_shape(
-	cx: &mut Cx<'_, '_>,
-	node: NodeId,
-	s: Shape,
-	m: &Affine2,
-	paint: &gfx::Paint,
-	mask: Option<&MaskRef>,
-) {
-	if mask.is_none() {
-		match s {
-			Shape::Circle { c, r } if similarity(m) => {
-				let c = m.transform_point2(c);
-				let r = r * scale_of(m);
-				let rect = gfx::Rect::new(c.x - r, c.y - r, 2.0 * r, 2.0 * r);
-				cx.e
-					.scene
-					.fill(rect, gfx::Radii::all(r), &relative(paint, rect));
-				return;
-			},
-			Shape::Rect { p, s, rr } if axis_aligned(m) => {
-				let rect = to_rect(map_bounds(m, [p, p + s]));
-				let r = [rr.x * m.matrix2.x_axis.x.abs(), rr.y * m.matrix2.y_axis.y.abs()];
-				let radii = gfx::Radii { tl: r, tr: r, br: r, bl: r };
-				cx.e.scene.fill(rect, radii, &relative(paint, rect));
-				return;
-			},
-			_ => {},
-		}
-	}
-	outline(s, &mut cx.path);
-	cx.path.transform(m);
-	let rule = fill_rule(cx.e.doc.node(node));
-	raster(cx, slot(node, 0), paint, mask, rule, None, 0);
-}
-
-/// The raster cache site of `node`'s fill (`role` 0) or stroke (1).
-fn slot(node: NodeId, role: u64) -> u64 {
-	(node.data().as_ffi() << 1) | role
-}
-
-/// Rasterizes `cx.path` (scene space) as coverage — filled with `rule`, or
-/// stroked with `stroke` (device units, its parameters hashed into
-/// `stroke_key`) — times `mask`, and paints it with `paint`. The raster is
-/// cached per drawing site `slot` and replaced when its content changes. A
-/// fill without area ([`has_area`]) paints nothing.
-fn raster(
-	cx: &mut Cx<'_, '_>,
-	slot: u64,
-	paint: &gfx::Paint,
-	mask: Option<&MaskRef>,
-	rule: tiny_skia::FillRule,
-	stroke: Option<&tiny_skia::Stroke>,
-	stroke_key: u64,
-) {
-	let scale = cx.e.scale;
-	let Some([lo, hi]) = cx.path.hull() else {
-		return;
-	};
-	let pad =
-		stroke.map_or(1.0, |s| s.width.mul_add(0.5, 1.0) * s.miter_limit.clamp(1.0, 4.0)) / scale;
-	let mut area = to_rect([lo, hi]).outset(pad);
-	if let Some(limit) = cx.limit {
-		area = area.intersect(&limit);
-	}
-	if let Some(mask) = mask {
-		area = area.intersect(&mask.bounds);
-	}
-	if area.is_empty() {
-		return;
-	}
-	let x0 = (area.x * scale).floor();
-	let y0 = (area.y * scale).floor();
-	let x1 = (area.right() * scale).ceil().min(x0 + MAX_RASTER_PX);
-	let y1 = (area.bottom() * scale).ceil().min(y0 + MAX_RASTER_PX);
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "clamped to 1..=4096"
-	)]
-	let size = [(x1 - x0).max(1.0) as u32, (y1 - y0).max(1.0) as u32];
-	let origin = Vec2::new(x0, y0) / scale;
-	// Device-space outline relative to the raster origin.
-	let dev = Affine2::from_scale(Vec2::splat(scale)) * Affine2::from_translation(-origin);
-	cx.path.transform(&dev);
-	let Some(sp) = skia_path(&cx.path) else {
-		return;
-	};
-	if stroke.is_none() && !has_area(&sp) {
-		return;
-	}
-	let mut h = FxHasher::default();
-	for seg in &cx.path.segs {
-		std::mem::discriminant(seg).hash(&mut h);
-		let pts: &[Vec2] = match seg {
-			path::Seg::Move(a) | path::Seg::Line(a) => std::slice::from_ref(a),
-			path::Seg::Quad(a, b) => &[*a, *b],
-			path::Seg::Cubic(a, b, c) => &[*a, *b, *c],
-			path::Seg::Close => &[],
-		};
-		for p in pts {
-			#[expect(clippy::cast_possible_truncation, reason = "quantized device coordinates")]
-			let q = ((p.x * 16.0).round() as i32, (p.y * 16.0).round() as i32);
-			q.hash(&mut h);
-		}
-	}
-	(rule == tiny_skia::FillRule::EvenOdd).hash(&mut h);
-	stroke_key.hash(&mut h);
-	if let Some(mask) = mask {
-		mask.key.hash(&mut h);
-		origin.x.to_bits().hash(&mut h);
-		origin.y.to_bits().hash(&mut h);
-	}
-	let key = h.finish();
-	let doc = cx.e.doc;
-	let vp = cx.vp;
-	let draw = |pix: &mut tiny_skia::PixmapMut<'_>| {
-		let mut white = tiny_skia::Paint::default();
-		white.set_color(tiny_skia::Color::WHITE);
-		match stroke {
-			Some(s) => pix.stroke_path(&sp, &white, s, tiny_skia::Transform::identity(), None),
-			None => pix.fill_path(&sp, &white, rule, tiny_skia::Transform::identity(), None),
-		}
-		if let Some(mask) = mask {
-			apply_mask(doc, mask, vp, origin, scale, pix);
-		}
-	};
-	let e = &mut *cx.e;
-	let Some(id) = e
-		.masks
-		.get_or_replace(slot, key, size, e.frame, e.gpu, e.renderer, &draw)
-	else {
-		return;
-	};
-	#[expect(clippy::cast_precision_loss, reason = "raster sizes are small")]
-	let rect = gfx::Rect::new(origin.x, origin.y, size[0] as f32 / scale, size[1] as f32 / scale);
-	e.scene.mask(rect, id, &relative(paint, rect));
-}
-
-/// Strokes `shape`: GPU polylines (or a ring for undashed circles), a
-/// coverage raster under masks.
-fn stroke_shape(
-	cx: &mut Cx<'_, '_>,
-	node: NodeId,
-	style: &ComputedStyle,
-	s: Shape,
-	m: &Affine2,
-	paint: &gfx::Paint,
-	mask: Option<&MaskRef>,
-) {
-	let n = cx.e.doc.node(node);
-	let k = scale_of(m);
-	let width = stroke_width(style, cx.vp) * k;
-	let dashed = matches!(style.get(Property::StrokeDasharray), Value::Dashes(_));
-	if let Shape::Circle { c, r } = s
-		&& mask.is_none()
-		&& !dashed
-		&& similarity(m)
+	outline(shape, &mut cx.path);
+	let bbox = cx.path.bounds();
+	let path = if let Some(cached) = cx.e.svg_paths.get(&node)
+		&& cached.segments == cx.path.segs
 	{
-		let c = m.transform_point2(c);
-		let outer = r.mul_add(k, width * 0.5);
-		let rect = gfx::Rect::new(c.x - outer, c.y - outer, 2.0 * outer, 2.0 * outer);
-		cx.e
-			.scene
-			.ring(rect, gfx::Radii::all(outer), width, &relative(paint, rect));
-		return;
+		cached.path.clone()
+	} else {
+		let Some(path) = skia_path(&cx.path).map(gfx::Path::new) else {
+			return;
+		};
+		let cached = cx
+			.e
+			.svg_paths
+			.entry(node)
+			.or_insert_with(|| CachedPath { segments: Vec::new(), path: path.clone() });
+		cached.segments.clone_from(&cx.path.segs);
+		cached.path = path.clone();
+		path
+	};
+	let paint = |property, opacity| {
+		paint_of(doc, cx.root, style, property, opacity, alpha, bbox, &Affine2::IDENTITY, cx.vp)
+	};
+	if tag != Tag::Line
+		&& let Some(fill) = paint(Property::Fill, Property::FillOpacity)
+	{
+		cx.e.scene.fill_path(&path, fill_rule(n), m, &fill);
 	}
-	outline(s, &mut cx.path);
-	cx.path.transform(m);
-	let scale = cx.e.scale;
-	cx.path.flatten(TOLERANCE_PX / scale, &mut cx.lines);
-	let len = cx.lines.length();
-	if mask.is_some() {
-		let stroke = skia_stroke(n, style, cx.vp, k * scale, len * scale);
-		let mut h = FxHasher::default();
-		stroke.width.to_bits().hash(&mut h);
-		stroke.miter_limit.to_bits().hash(&mut h);
-		style.keyword(Property::StrokeLinecap).hash(&mut h);
-		style.keyword(Property::StrokeLinejoin).hash(&mut h);
-		if let Some((pattern, offset)) = dashes(n, style, cx.vp, len * scale, k * scale) {
-			for v in &pattern {
-				v.to_bits().hash(&mut h);
-			}
-			offset.to_bits().hash(&mut h);
-		}
-		raster(
-			cx,
-			slot(node, 1),
-			paint,
-			mask,
-			tiny_skia::FillRule::Winding,
-			Some(&stroke),
-			h.finish(),
-		);
-		return;
+	if stroke_width(style, cx.vp) > 0.0
+		&& let Some(stroke) = paint(Property::Stroke, Property::StrokeOpacity)
+	{
+		let length = if matches!(style.get(Property::StrokeDasharray), Value::Dashes(_))
+			&& attrs::number(n, "pathLength").is_some_and(|length| length > 0.0)
+		{
+			let scale = m.matrix2.x_axis.length().max(m.matrix2.y_axis.length()) * cx.e.scale;
+			cx.path
+				.flatten(TOLERANCE_PX / scale.max(1e-6), &mut cx.lines);
+			cx.lines.length()
+		} else {
+			0.0
+		};
+		let style = skia_stroke(n, style, cx.vp, 1.0, length);
+		cx.e.scene.stroke_path(&path, &style, m, &stroke);
 	}
-	let dash = dashes(n, style, cx.vp, len, k).map(|(pattern, offset)| {
-		let total: f32 = pattern.iter().sum();
-		gfx::Dash { pattern, offset: offset.rem_euclid(total) }
-	});
-	let cap = style.keyword(Property::StrokeLinecap);
-	let round = cap == Some(Keyword::Round);
-	let square = cap == Some(Keyword::Square) && dash.is_none();
-	let hw = width * 0.5;
-	for i in 0..cx.lines.ranges.len() {
-		let range = cx.lines.ranges[i];
-		cx.points.clear();
-		cx.points.extend_from_slice(cx.lines.points(range));
-		let pts = &mut cx.points;
-		if range.2 {
-			// Close the join at the start point with a tiny overlap.
-			if let (Some(&a), Some(&b)) = (pts.first(), pts.get(1)) {
-				let d = Vec2::from(b) - Vec2::from(a);
-				let l = d.length();
-				if l > 0.0 {
-					pts.push((Vec2::from(a) + d * (1e-3 / scale / l).min(1.0)).to_array());
-				}
-			}
-		} else if square && pts.len() >= 2 {
-			extend_end(pts, 0, 1, hw);
-			let last = pts.len() - 1;
-			extend_end(pts, last, last - 1, hw);
-		}
-		cx.e
-			.scene
-			.stroke(&cx.points, width, paint, dash.clone(), round);
-	}
-}
-
-/// Moves endpoint `i` away from its neighbor `j` by `d` (square caps).
-fn extend_end(pts: &mut [[f32; 2]], i: usize, j: usize, d: f32) {
-	let a = Vec2::from(pts[i]);
-	let dir = (a - Vec2::from(pts[j])).normalize_or_zero();
-	pts[i] = (a + dir * d).to_array();
 }
 
 // ---------------------------------------------------------------------------

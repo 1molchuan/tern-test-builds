@@ -278,6 +278,23 @@
 	background: none;
 	scrollbar-width: thin;
 }
+/* SVG figures color through the program palette (palette.rs), Tern's own tokens where it has none */
+.sf-md .md .sfig {
+	--fig-fg: var(--sf-p-text, var(--tv-fg, var(--t1)));
+	--fig-muted: var(--sf-p-muted, var(--sf-c-muted));
+	--fig-surface: var(--sf-sel, var(--raise));
+	--fig-border: var(--sf-p-borderMuted, var(--l3));
+	--fig-accent: var(--sf-p-accent, var(--sf-c-accent));
+	--fig-success: var(--sf-p-success, var(--sf-c-success));
+	--fig-warning: var(--sf-p-warning, var(--sf-c-warning));
+	--fig-error: var(--sf-p-error, var(--sf-c-error));
+	--fig-c1: var(--sf-p-syntaxKeyword, var(--tk-keyword));
+	--fig-c2: var(--sf-p-syntaxString, var(--tk-string));
+	--fig-c3: var(--sf-p-syntaxFunction, var(--tk-function));
+	--fig-c4: var(--sf-p-syntaxType, var(--tk-type));
+	--fig-c5: var(--sf-p-syntaxNumber, var(--tk-number));
+	--fig-c6: var(--sf-p-syntaxVariable, var(--tk-variable));
+}
 .sf-md .md .mfig-body .mmd-fallback {
 	padding: 0;
 	border-radius: 0;

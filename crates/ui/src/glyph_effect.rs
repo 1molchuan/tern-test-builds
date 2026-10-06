@@ -463,6 +463,9 @@ fn emit_ghosts(
 			gfx::Paint::Perimeter(perimeter) => {
 				perimeter.rect = perimeter.rect.translate(delta[0], delta[1])
 			},
+			gfx::Paint::SvgGradient(gradient) => {
+				std::sync::Arc::make_mut(gradient).translate(delta[0], delta[1]);
+			},
 		}
 		cached.at = at;
 	}

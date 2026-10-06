@@ -567,6 +567,67 @@ fn snapshot_warp_reaches_external_target_and_dissolve_endpoints() {
 }
 
 #[test]
+fn destination_in_masks_empty_pixels_and_preserves_parent_clip() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let bounds = Rect::new(8.0, 8.0, 64.0, 48.0);
+	let ink = Rect::new(16.0, 16.0, 16.0, 16.0);
+	let make = |opacity, ink_alpha| {
+		let mut scene = Scene::new();
+		scene.fill(Rect::new(0.0, 0.0, 96.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		scene.push_clip(Rect::new(8.0, 8.0, 48.0, 48.0), Radii::ZERO);
+		let mut mask = Layer::new(bounds);
+		mask.blend = BlendMode::DestinationIn;
+		mask.opacity = opacity;
+		mask.clip = Some((ink, Radii::ZERO));
+		scene.push_layer(mask);
+		if ink_alpha > 0.0 {
+			scene.fill(bounds, Radii::ZERO, &Paint::Solid(Rgba::new(1.0, 1.0, 1.0, ink_alpha)));
+		}
+		scene.pop_layer();
+		scene.pop_clip();
+		scene
+	};
+	let initial = draw(&gpu, &mut renderer, &make(0.5, 0.5));
+	near(initial.pixel(24, 24).0[3], 64);
+	assert_eq!(initial.pixel(40, 24).0[3], 0, "transparent mask pixels erase the parent");
+	assert_eq!(initial.pixel(60, 24).0[3], 255, "parent clip is neutral outside its bounds");
+	assert_eq!(initial.pixel(4, 24).0[3], 255, "mask bounds do not erase outside the group");
+	for scene in [make(1.0, 0.0), make(0.0, 1.0)] {
+		let actual = draw(&gpu, &mut renderer, &scene);
+		assert_eq!(actual.pixel(24, 24).0[3], 0, "empty and zero-opacity masks still erase");
+		let mut fresh = Renderer::new(&gpu);
+		assert_eq!(actual, draw(&gpu, &mut fresh, &scene), "full mask bounds participate in damage");
+	}
+}
+
+#[test]
+fn luminance_mask_preserves_translucent_coverage_and_group_opacity() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let bounds = Rect::new(8.0, 8.0, 64.0, 48.0);
+	let mut scene = Scene::new();
+	let mut group = Layer::new(bounds);
+	group.opacity = 0.5;
+	scene.push_layer(group);
+	scene.fill(bounds, Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+	let mut mask = Layer::new(bounds);
+	mask.blend = BlendMode::DestinationIn;
+	mask.filters.push(Filter::LuminanceToAlpha);
+	scene.push_layer(mask);
+	scene.fill(
+		Rect::new(16.0, 16.0, 16.0, 16.0),
+		Radii::ZERO,
+		&Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 0.5)),
+	);
+	scene.pop_layer();
+	scene.pop_layer();
+	let image = draw(&gpu, &mut renderer, &scene);
+	near(image.pixel(24, 24).0[3], 14);
+	assert_eq!(image.pixel(40, 24).0[3], 0);
+}
+
+#[test]
 fn scene_image_revisions_track_only_sampled_resources() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);

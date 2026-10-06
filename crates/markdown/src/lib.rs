@@ -1,6 +1,6 @@
 //! Markdown parsed to a typed tree: CommonMark blocks and inlines with the GFM
 //! extensions (tables, task lists, strikethrough, autolinks), TeX math, the
-//! Stencil docs' callouts, severity pills and mermaid figures, and the
+//! Stencil docs' callouts, severity pills, mermaid and SVG figures, and the
 //! agent-transcript conveniences of omp (hex color swatches, extra rule
 //! glyphs, orphan closing-fence repair).
 //!
@@ -127,7 +127,7 @@ pub enum Block<'a> {
 		/// Body rows, each padded/truncated to `head.len()` cells.
 		rows:  Vec<Vec<Cell<'a>>>,
 	},
-	/// Fenced or indented code block (non-mermaid).
+	/// Fenced or indented code block (neither mermaid nor SVG).
 	Code {
 		/// First word of the fence's info string as written (views compare it
 		/// case-insensitively); empty when none and for indented code.
@@ -144,6 +144,15 @@ pub enum Block<'a> {
 		/// Whether the fence ended (at its closing fence or its container's
 		/// end); `false` when the source ends inside it, as a streamed
 		/// message does while the diagram is still arriving.
+		closed: bool,
+	},
+	/// ```` ```svg ```` fence: an SVG document drawn as a figure.
+	Svg {
+		/// SVG source.
+		source: Cow<'a, str>,
+		/// Whether the fence ended (at its closing fence or its container's
+		/// end); `false` while a streamed message is still writing the
+		/// drawing.
 		closed: bool,
 	},
 	/// Display math: an own-line `$$ … $$` / `\[ … \]` block, a bare

@@ -117,6 +117,14 @@ fn block(out: &mut String, b: &Block) {
 			}
 			out.push_str("</tbody></table></div>");
 		},
+		Block::Svg { source, .. } => {
+			out.push_str(r#"<div class="code"><div class="code-head"><span>svg"#);
+			out.push_str(
+				r#"</span><button class="btn sm quiet code-copy">Copy</button></div><pre><code>"#,
+			);
+			esc(out, source);
+			out.push_str("</code></pre></div>");
+		},
 		Block::Code { lang, text } => {
 			let lang = lang.to_lowercase();
 			out.push_str(r#"<div class="code"><div class="code-head"><span>"#);

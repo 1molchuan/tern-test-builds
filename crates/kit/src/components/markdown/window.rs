@@ -15,6 +15,9 @@ const LIST_LINE: f32 = 31.66;
 /// followed tail, where the window follows the height, never settle.
 const WHOLE_LINES: usize = 400;
 const TABLE_LINE: f32 = 39.25;
+/// Tallest a figure is estimated at before it is laid out (CSS caps it to
+/// the viewport).
+const SVG_MAX_HEIGHT: f32 = 720.0;
 
 /// A finite empty range mounts no body, including overscan.
 pub(super) fn intersects(window: Option<&Range<f32>>, top: f32, height: f32) -> bool {
@@ -50,6 +53,14 @@ pub(super) fn block_height(block: &Block<'_>) -> f32 {
 		Block::Code { text, .. } => CODE_HEAD + text.split('\n').count() as f32 * CODE_LINE + 38.0,
 		Block::Mermaid { source, .. } => {
 			CODE_HEAD + source.split('\n').count() as f32 * CODE_LINE + 38.0
+		},
+		// The figure's own height (at most a tall viewport's) under its header.
+		Block::Svg { source, .. } => {
+			let height = crate::figure::repair(source)
+				.as_deref()
+				.and_then(crate::figure::root_size)
+				.map_or(0.0, |[_, h]| h.min(SVG_MAX_HEIGHT));
+			CODE_HEAD + height + 24.0
 		},
 		Block::Quote(blocks) | Block::Callout { blocks, .. } => {
 			blocks.iter().map(block_height).sum::<f32>() + 20.0
@@ -901,6 +912,11 @@ fn section(source: &str, range: Range<usize>) -> Section {
 			.split_whitespace()
 			.next()
 			.unwrap_or_default();
+		// An SVG figure is one block, never windowed by its source lines.
+		if language.eq_ignore_ascii_case("svg") {
+			section.code = false;
+			return section;
+		}
 		section.held = language == "mermaid";
 		section.rows = physical.iter().skip(1).cloned().collect();
 		if let Some(last) = section.rows.last() {

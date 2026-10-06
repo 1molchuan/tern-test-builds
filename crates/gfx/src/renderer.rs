@@ -167,6 +167,24 @@ pub struct BackdropAtlas {
 	pub used:   u64,
 }
 
+/// Renderer-local pixels for an immutable retained SVG source.
+#[derive(Debug)]
+pub(crate) struct SvgRasterCache {
+	pub source:  Weak<crate::svg::DeferredSvg>,
+	pub entries: Vec<SvgRasterEntry>,
+}
+
+#[derive(Debug)]
+pub(crate) struct SvgRasterEntry {
+	/// Requested pixel-grid rectangle in source-local coordinates.
+	pub rect:   [i64; 4],
+	pub scale:  f32,
+	/// Actual placement returned by the source.
+	pub bounds: crate::Rect,
+	pub image:  crate::ImageId,
+	pub used:   u64,
+}
+
 /// An uploaded image.
 #[derive(Debug)]
 pub struct ImageEntry {
@@ -330,6 +348,7 @@ struct Raster {
 	comp_multiply: wgpu::RenderPipeline,
 	comp_screen:   wgpu::RenderPipeline,
 	comp_knockout: wgpu::RenderPipeline,
+	comp_mask:     wgpu::RenderPipeline,
 	comp_plus:     wgpu::RenderPipeline,
 	filter:        wgpu::RenderPipeline,
 }
@@ -384,6 +403,7 @@ pub struct Renderer {
 	pub(crate) pool: Vec<Option<Target>>,
 	pub(crate) cache: FxHashMap<u64, CacheEntry>,
 	pub(crate) images: FxHashMap<u64, ImageEntry>,
+	pub(crate) svg_rasters: FxHashMap<u64, SvgRasterCache>,
 	free_images: FreeImages,
 	retired_images: Arc<Mutex<Vec<ImageId>>>,
 	image_leases: FxHashMap<u64, Weak<ImageRetirement>>,
@@ -399,6 +419,8 @@ pub struct Renderer {
 	pub(crate) prev_runs: FxHashMap<u64, crate::plan::GlyphRun>,
 	pub(crate) comps: Vec<Comp>,
 	pub(crate) data: Vec<[f32; 4]>,
+	/// Reusable transformed path geometry, tile bins and winding sweep scratch.
+	pub(crate) path_tiles: crate::path::Tiles,
 	pub(crate) globals: Vec<Globals>,
 	pub(crate) fparams: Vec<FParams>,
 	pub(crate) ops: Vec<Op>,
@@ -815,6 +837,12 @@ impl Raster {
 			dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
 			operation:  wgpu::BlendOperation::Add,
 		});
+		// Destination-in: Cd*as, including the alpha channel.
+		let comp_mask = comp_both("stencil comp destination-in", wgpu::BlendComponent {
+			src_factor: wgpu::BlendFactor::Zero,
+			dst_factor: wgpu::BlendFactor::SrcAlpha,
+			operation:  wgpu::BlendOperation::Add,
+		});
 		// Plus: Cs + Cd (the unorm target clamps).
 		let comp_plus = comp_both("stencil comp plus", wgpu::BlendComponent {
 			src_factor: wgpu::BlendFactor::One,
@@ -850,6 +878,7 @@ impl Raster {
 			comp_multiply,
 			comp_screen,
 			comp_knockout,
+			comp_mask,
 			comp_plus,
 			filter,
 		}
@@ -862,6 +891,7 @@ impl Raster {
 			Pipe::Comp(BlendMode::Multiply) => &self.comp_multiply,
 			Pipe::Comp(BlendMode::Screen) => &self.comp_screen,
 			Pipe::Comp(BlendMode::DestinationOut) => &self.comp_knockout,
+			Pipe::Comp(BlendMode::DestinationIn) => &self.comp_mask,
 			Pipe::Comp(BlendMode::Plus) => &self.comp_plus,
 		}
 	}
@@ -949,6 +979,7 @@ impl Renderer {
 			pool: Vec::new(),
 			cache: FxHashMap::default(),
 			images: FxHashMap::default(),
+			svg_rasters: FxHashMap::default(),
 			free_images: FreeImages::default(),
 			retired_images: Arc::new(Mutex::new(Vec::new())),
 			image_leases: FxHashMap::default(),
@@ -961,6 +992,7 @@ impl Renderer {
 			prev_runs: FxHashMap::default(),
 			comps: Vec::new(),
 			data: Vec::new(),
+			path_tiles: crate::path::Tiles::default(),
 			globals: Vec::new(),
 			fparams: Vec::new(),
 			ops: Vec::new(),
@@ -1305,6 +1337,11 @@ impl Renderer {
 			"resetting the caches"
 		);
 		self.atlas.clear();
+		for (_, cache) in self.svg_rasters.drain() {
+			for entry in cache.entries {
+				self.images.remove(&entry.image.0);
+			}
+		}
 		self.drop_rasters();
 	}
 
@@ -1343,6 +1380,26 @@ impl Renderer {
 		let lease = Arc::new(ImageRetirement { image, queue: Arc::downgrade(&self.retired_images) });
 		self.image_leases.insert(image.0, Arc::downgrade(&lease));
 		ImageLease(lease)
+	}
+
+	/// Releases dead sources and superseded scale/viewport variants. The
+	/// latest variants stay cached while their retained source remains alive,
+	/// even when an enclosing layer reuses its own raster without traversal.
+	pub(crate) fn retire_svg_rasters(&mut self) {
+		let frame = self.frame;
+		let images = &mut self.images;
+		self.svg_rasters.retain(|_, cache| {
+			let alive = cache.source.strong_count() > 0;
+			let refreshed = cache.entries.iter().any(|entry| entry.used == frame);
+			cache.entries.retain(|entry| {
+				let keep = alive && (!refreshed || entry.used == frame);
+				if !keep {
+					images.remove(&entry.image.0);
+				}
+				keep
+			});
+			alive
+		});
 	}
 
 	pub(crate) fn drain_retired_images(&mut self) {

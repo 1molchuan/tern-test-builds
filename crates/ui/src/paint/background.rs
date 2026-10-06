@@ -235,11 +235,12 @@ pub fn offset(paint: &mut gfx::Paint, dx: f32, dy: f32) {
 			}
 		},
 		gfx::Paint::Perimeter(g) => g.rect = g.rect.translate(dx, dy),
+		gfx::Paint::SvgGradient(g) => std::sync::Arc::make_mut(g).translate(dx, dy),
 	}
 }
 
 /// Sets a gradient paint's tiling.
-const fn set_tile(paint: &mut gfx::Paint, tile: gfx::Tile) {
+fn set_tile(paint: &mut gfx::Paint, tile: gfx::Tile) {
 	match paint {
 		gfx::Paint::Solid(_) => {},
 		gfx::Paint::Linear(g) => g.tile = Some(tile),
@@ -247,6 +248,7 @@ const fn set_tile(paint: &mut gfx::Paint, tile: gfx::Tile) {
 		gfx::Paint::ColorField(g) => g.tile = Some(tile),
 		gfx::Paint::Mesh(g) => g.tile = Some(tile),
 		gfx::Paint::Perimeter(g) => g.tile = Some(tile),
+		gfx::Paint::SvgGradient(_) => unreachable!("CSS backgrounds use CSS gradient paints"),
 	}
 }
 
@@ -426,16 +428,16 @@ fn paint_layer(
 	}
 	let (area, _) = g.area(keyword_at(style, Property::BackgroundOrigin, i, Keyword::PaddingBox));
 	if let Image::Url(url) = image {
-		let Some((id, intrinsic)) = e.svgs.get(url, e.scale, e.gpu, e.renderer, e.frame) else {
+		let Some(image) = e.urls.get(url, e.gpu, e.renderer, e.frame) else {
 			return;
 		};
-		let Some(tile) = tile_layout(style, i, &area, Some(intrinsic)) else {
+		let Some(tile) = tile_layout(style, i, &area, Some(image.size())) else {
 			return;
 		};
 		if tile.size[0] < 0.5 || tile.size[1] < 0.5 {
 			return;
 		}
-		paint_image_tiles(e, id, &clip, &clip_radii, tile, super::image_sampling(style));
+		paint_image_tiles(e, &image, &clip, &clip_radii, tile, super::image_sampling(style));
 		return;
 	}
 	let Some(mut tile) = tile_layout(style, i, &area, None) else {
@@ -481,10 +483,10 @@ fn paint_layer(
 	}
 }
 
-/// Tiles an uploaded image over `clip` starting at `at`.
+/// Tiles a retained vector drawing or uploaded image over `clip`.
 fn paint_image_tiles(
 	e: &mut Emitter<'_>,
-	id: gfx::ImageId,
+	image: &super::svg_image::UrlImage,
 	clip: &gfx::Rect,
 	radii: &gfx::Radii,
 	tile: gfx::Tile,
@@ -512,7 +514,7 @@ fn paint_image_tiles(
 		while x < x_end && count < MAX_TILES {
 			let r = gfx::Rect::new(x, y, tw, th);
 			if r.intersects(clip) {
-				e.scene.image(r, gfx::Radii::ZERO, id, 1.0, sampling);
+				image.draw(e.scene, r, sampling);
 				count += 1;
 			}
 			x += step[0];

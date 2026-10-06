@@ -19,6 +19,28 @@ use crate::{
 	Document, EditorHost, EditorMut, FileAction, FileMeta, Kind, Mode, SaveRequest, Waker,
 };
 
+#[test]
+fn svg_assets_retain_their_natural_size_without_raster_limits() {
+	let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40000" height="100"><path d="M0 0H40000V100Z"/></svg>"#;
+	let super::Decoded::Vector(svg) = super::decode(bytes, "chart.svg").unwrap() else {
+		panic!("SVG assets must retain vector commands");
+	};
+	assert_eq!(svg.size(), [40000.0, 100.0]);
+}
+
+#[test]
+fn raster_assets_keep_source_density_and_premultiplied_pixels() {
+	let mut bytes = Vec::new();
+	let pixel = stencil_color::Rgba8::new(255, 0, 0, 128);
+	stencil_image::encode_png(2, 2, &[pixel; 4], &mut bytes).unwrap();
+	let super::Decoded::Raster(bitmap, size) = super::decode(&bytes, "chart@2x.png").unwrap() else {
+		panic!("PNG assets must upload raster pixels");
+	};
+	assert_eq!(size, [1.0, 1.0]);
+	assert_eq!([bitmap.width, bitmap.height], [2, 2]);
+	assert_eq!(bitmap.pixels[0].0, [128, 0, 0, 128]);
+}
+
 /// A host with one editor over one document.
 struct App {
 	/// The UI.
