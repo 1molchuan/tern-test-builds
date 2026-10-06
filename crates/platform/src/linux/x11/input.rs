@@ -647,6 +647,15 @@ mod tests {
 	}
 
 	#[test]
+	fn a_fraction_of_a_wheel_notch_carries_its_high_resolution_steps() {
+		// A high-resolution wheel's valuator moves part of its increment.
+		let axes = wheel(0.0, 0.25, 0);
+		assert_eq!(axes.steps, (0, 30));
+		assert!(axes.wheel);
+		assert_eq!(wheel(-1.0, 0.0, 0).steps, (-120, 0));
+	}
+
+	#[test]
 	fn scroll_deltas_count_from_the_last_value_in_notches() {
 		let input = Input { version: (2, 4), pointer: 2, devices: RefCell::new(HashMap::new()) };
 		input.devices.borrow_mut().insert(7, Scroller {

@@ -25,6 +25,7 @@ use stencil_ui::{NodeId, Ui, WebEvent};
 use stencil_window::{CommandError, Settle};
 
 use super::{Tern, commands::Command};
+use crate::settings::LinkTarget;
 
 /// Settle time after a `browser` world command (ms).
 #[cfg(not(target_arch = "wasm32"))]
@@ -134,6 +135,17 @@ pub fn open(app: &mut Tern, url: &str) {
 	app.render();
 	if url.is_empty() {
 		focus_field(app);
+	}
+}
+
+/// Opens web page `url` where web links open (Settings › General › Links,
+/// [`crate::settings::Settings::link_target`]): a browser block beside the
+/// focused pane, or the default browser.
+pub fn open_link(app: &mut Tern, url: &str) {
+	if app.session.settings.link_target == LinkTarget::Tern {
+		open(app, url);
+	} else {
+		app.system.open_url(url);
 	}
 }
 

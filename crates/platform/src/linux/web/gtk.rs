@@ -18,8 +18,11 @@
 //!
 //! GTK pop-ups cannot show from an offscreen window, so the context menu,
 //! `<select>` pop-up menus and tooltips are suppressed (a `<select>` still
-//! changes with the keyboard). File choosers and print dialogs open as
-//! GTK's own windows on GDK's connection.
+//! changes with the keyboard). File choosers open as GTK's own windows on
+//! GDK's connection. A page's `window.print()` does nothing, as in a
+//! `WKWebView` and on WPE WebKit: WebKitGTK's print dialog runs a modal loop
+//! (`gtk_dialog_run`) inside the host's dispatch of the main context, which
+//! would hold the whole window until the dialog closed.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -635,6 +638,11 @@ impl Engine {
 			self
 				.glib
 				.connect(raw, c"query-tooltip", tooltip, std::ptr::null_mut(), None);
+			let print: glib::Callback =
+				std::mem::transmute(on_print as unsafe extern "C" fn(_, _, _) -> _);
+			self
+				.glib
+				.connect(raw, c"print", print, std::ptr::null_mut(), None);
 			window
 		};
 		let state = Box::new(State {
@@ -1401,6 +1409,18 @@ unsafe extern "C" fn on_option_menu(
 	// SAFETY: the engine's table connected with the handler, and the live
 	// menu WebKit passes.
 	unsafe { ((*data.cast::<Gtk>()).webkit_option_menu_close)(menu) };
+	1
+}
+
+/// `print` (a page's `window.print()`): handled by doing nothing, so
+/// WebKitGTK's default handler never runs its modal print dialog, whose
+/// nested main loop would stall the host's loop (programmatic prints, such
+/// as [`Page::print_pdf`]'s, do not emit it).
+const unsafe extern "C" fn on_print(
+	_view: *mut c_void,
+	_operation: *mut c_void,
+	_data: *mut c_void,
+) -> c_int {
 	1
 }
 

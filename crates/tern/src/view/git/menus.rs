@@ -3,7 +3,7 @@
 //! Menus: commit, branch, branch folder, tag, stash, file, ref drop and
 //! picked diff rows, each about a repository ([`Origin`]). Actions: copy,
 //! reveal, open in the default app, the external editor, a shell block in
-//! the repository and a remote's web page in a browser block. The menus are
+//! the repository and a remote's web page where web links open. The menus are
 //! Tern's popovers ([`crate::view::menus`]): one is open at a time, and any
 //! press outside it or Escape closes it.
 
@@ -833,8 +833,8 @@ pub fn reveal_file(app: &mut Tern, origin: &Origin, path: &str) {
 	}
 }
 
-/// Opens remote `name`'s web page in a browser block (nothing without
-/// one).
+/// Opens remote `name`'s web page where web links open (a browser block or
+/// the default browser; nothing without one).
 pub fn open_remote(app: &mut Tern, origin: &Origin, name: &str) {
 	let page = app.session.repos.get(&origin.root).and_then(|r| {
 		r.snap
@@ -844,7 +844,7 @@ pub fn open_remote(app: &mut Tern, origin: &Origin, name: &str) {
 			.and_then(|x| remote_page(&x.url))
 	});
 	if let Some(page) = page {
-		crate::view::browser::open(app, &page);
+		crate::view::browser::open_link(app, &page);
 	}
 }
 

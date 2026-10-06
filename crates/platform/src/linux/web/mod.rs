@@ -754,12 +754,16 @@ impl WebViews {
 	}
 
 	/// A mouse button (evdev `code`) went down or up over a page: a press
-	/// into it focuses it.
+	/// into it focuses it. The side buttons go to the app, which moves
+	/// pages through their history with them as browsers do (neither engine
+	/// does it for a page).
 	pub fn pointer_button(&self, win: &Win, code: u32, pressed: bool) {
 		let Some(over) = self.over.get() else {
 			return;
 		};
-		let Some((web, (x, y))) = self.interactive(over) else {
+		let Some((web, (x, y))) = self.interactive(over).filter(|_| !side_button(code)) else {
+			// Pointer motion over a page that takes it never reached the app.
+			win.shared.seat.pointer_pos.set(over.pos);
 			win.pointer_button(code, pressed);
 			return;
 		};
@@ -923,6 +927,14 @@ pub fn put_done(shared: &Shared, window: u32, seg: u32) {
 			return;
 		}
 	}
+}
+
+/// Whether evdev button `code` is a side button (`BTN_SIDE`, `BTN_EXTRA`:
+/// back and forward).
+fn side_button(code: u32) -> bool {
+	BUTTONS.iter().any(|&(c, button, _)| {
+		c == code && matches!(button, MouseButton::Back | MouseButton::Forward)
+	})
 }
 
 /// The web surface `surface` belongs to, if it is one.

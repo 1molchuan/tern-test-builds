@@ -30,7 +30,11 @@
 //! The address field loads what it holds on ↵ ([`target`]: an address, else
 //! a web search; the same address reloads), Esc puts the page's address
 //! back, and either way the page takes keyboard focus again. ⌘L is the app's
-//! shortcut: it calls [`BrowserView::focus_address`].
+//! shortcut: it calls [`BrowserView::focus_address`]. A mouse's back and
+//! forward side buttons anywhere over the view move through the page's
+//! history, as in a browser: hosts whose engine ignores them (`WebKit`) hand
+//! those presses over the native page to the document, `WebView2` goes
+//! through history itself.
 //!
 //! The app hosts views through [`BrowserHost`], which hands the view with
 //! the document to its handlers by id and receives what only the app can
@@ -75,7 +79,8 @@ use std::{fmt::Write as _, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	Component, Event, HasUi, Key, NodeId, PaintCx, Painter, Ui, WebEvent, WebNav,
+	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painter, PointerButton, Ui, WebEvent,
+	WebNav,
 	css::{Length, Property as P},
 	gfx, ui,
 };
@@ -400,6 +405,10 @@ impl BrowserView {
 			page,
 		};
 		ui.set_painter(view.snap, Some(still_painter(view.page_el)));
+		// Captured: the toolbar's buttons keep their presses from bubbling.
+		ui.on_capture(view.root, EventKind::PointerDown, move |app: &mut A, ev| {
+			side_button(app, id, ev);
+		});
 		let page = view.page.clone();
 		view.render(ui, &page);
 		view
@@ -597,6 +606,19 @@ fn go<A: BrowserHost>(app: &mut A, id: u64, nav: Option<WebNav>) {
 	app.ui().web_nav(node, nav);
 }
 
+/// A press of a mouse's back or forward side button over view `id`: the
+/// page goes back or forward in its history.
+fn side_button<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let nav = match ev.button {
+		PointerButton::Back => WebNav::Back,
+		PointerButton::Forward => WebNav::Forward,
+		_ => return,
+	};
+	ev.prevent();
+	ev.stop();
+	go(app, id, Some(nav));
+}
+
 /// The open button: the page in the default browser.
 fn open_outside<A: BrowserHost>(app: &mut A, id: u64) {
 	if let Some((_, page)) = page_of(app, id)
@@ -697,6 +719,75 @@ mod tests {
 		assert!(page.apply(&WebEvent::Progress(1.0)));
 		assert_eq!(page.loading, None);
 		assert!(!page.apply(&WebEvent::Focus(true)));
+	}
+
+	/// An app hosting one browser view.
+	struct App {
+		/// The document.
+		ui:   Ui<Self>,
+		/// The view.
+		view: Option<BrowserView>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl BrowserHost for App {
+		fn browser(&mut self, _id: u64) -> Option<BrowserMut<'_, Self>> {
+			let view = self.view.as_mut()?;
+			Some(BrowserMut { ui: &mut self.ui, view })
+		}
+
+		fn open_outside(&mut self, _id: u64, _url: &str) {}
+	}
+
+	/// Presses and releases `button` over the middle of `node`.
+	fn press(app: &mut App, node: NodeId, button: PointerButton) {
+		use stencil_ui::{InputEvent, Modifiers, Pointer};
+		let r = app.ui.rect(node);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		Ui::handle_input(app, |app| &mut app.ui, InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		Ui::handle_input(app, |app| &mut app.ui, InputEvent::PointerUp {
+			x,
+			y,
+			button,
+			pointer,
+			mods,
+		});
+	}
+
+	#[test]
+	fn the_side_buttons_move_the_page_through_its_history() {
+		let mut app = App { ui: Ui::new(), view: None };
+		crate::install(&mut app.ui);
+		app.ui.set_viewport(900.0, 600.0, 1.0);
+		let body = app.ui.body();
+		let view = BrowserView::mount(&mut app.ui, body, 7, Page::new(String::from("https://a.dev")));
+		let (page, reload) = (view.page(), view.reload);
+		app.view = Some(view);
+		app.ui.take_web_requests(page);
+
+		press(&mut app, page, PointerButton::Back);
+		press(&mut app, page, PointerButton::Forward);
+		assert_eq!(app.ui.take_web_requests(page).navs, [WebNav::Back, WebNav::Forward]);
+		// Over the toolbar too, without pressing the button under the pointer.
+		press(&mut app, reload, PointerButton::Back);
+		assert_eq!(app.ui.take_web_requests(page).navs, [WebNav::Back]);
+		// Other buttons leave history alone.
+		press(&mut app, page, PointerButton::Auxiliary);
+		press(&mut app, page, PointerButton::Secondary);
+		assert!(app.ui.take_web_requests(page).navs.is_empty());
 	}
 
 	#[test]

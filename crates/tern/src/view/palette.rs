@@ -19,8 +19,10 @@
 //! Files after ⇧⌘P, as deleting VS Code's `>` turns its box into Go to File.
 //!
 //! A query that reads as a web address (`example.com`, `localhost:3000`,
-//! `https://…`) lists two rows first: open it in a browser block of its own
-//! tab, or in a browser block split beside the focused pane.
+//! `https://…`) lists three rows first: open it in a browser block of its
+//! own tab, in a browser block split beside the focused pane, or in the
+//! default browser; the default browser's row leads when web links open
+//! there (Settings › General › Links).
 //!
 //! The Hosts scope (⌃⌘H) lists the machines sessions run on for the pick
 //! [`super::hosts`] asked for (switch, new session, disconnect), plus Add
@@ -55,7 +57,7 @@ use super::{
 	commands::Command,
 	file::{FileRef, Open, Where},
 };
-use crate::session::display_path;
+use crate::{session::display_path, settings::LinkTarget};
 
 /// Most rows the Files scope lists.
 const FILE_ROWS: usize = 80;
@@ -169,6 +171,17 @@ const fn in_repo(_: &Tern) -> bool {
 	false
 }
 
+/// Where a palette row opens the query's web address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UrlIn {
+	/// A browser block in a tab of its own.
+	Tab,
+	/// A browser block split beside the focused pane.
+	Split,
+	/// The default browser.
+	Browser,
+}
+
 /// What a row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -180,9 +193,8 @@ enum Action {
 	Pane(u64),
 	/// Run the Hosts scope's pick on host `id`.
 	Host(crate::session::hosts::HostId),
-	/// Open the query's address in a browser block: split beside the
-	/// focused pane (`true`), or in a tab of its own.
-	OpenUrl(bool),
+	/// Open the query's address.
+	OpenUrl(UrlIn),
 	/// Open file target `n` of [`Palette::targets`], split beside the
 	/// focused pane when `true` (else where ↵'s modifiers say).
 	OpenFile(usize, bool),
@@ -639,11 +651,19 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 	let mut out = Vec::new();
 	out.extend(path_items(app, query));
 	if let Some(url) = address(query) {
-		for (split, label) in [(false, "in a browser block"), (true, "in a split")] {
+		let mut rows = [
+			(UrlIn::Tab, Icon::Globe, "in a browser block"),
+			(UrlIn::Split, Icon::Globe, "in a split"),
+			(UrlIn::Browser, Icon::Open, "in the default browser"),
+		];
+		if app.session.settings.link_target == LinkTarget::Browser {
+			rows.rotate_right(1);
+		}
+		for (place, glyph, label) in rows {
 			out.push(Item {
-				action: Action::OpenUrl(split),
+				action: Action::OpenUrl(place),
 				group:  "Open".into(),
-				icon:   Icon::Globe,
+				icon:   glyph,
 				label:  format!("Open {url} {label}"),
 				sub:    String::new(),
 				keys:   Vec::new(),
@@ -1245,13 +1265,15 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 			app.render();
 		},
 		Action::Host(id) => super::hosts::pick(app, id),
-		Action::OpenUrl(split) => {
+		Action::OpenUrl(place) => {
 			if let Some(url) = address(&query) {
-				if split {
-					super::browser::open(app, &url);
-				} else {
-					app.session.new_browser_tab(&url);
-					app.render();
+				match place {
+					UrlIn::Tab => {
+						app.session.new_browser_tab(&url);
+						app.render();
+					},
+					UrlIn::Split => super::browser::open(app, &url),
+					UrlIn::Browser => app.system.open_url(url),
 				}
 			}
 		},

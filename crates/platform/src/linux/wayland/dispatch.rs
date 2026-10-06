@@ -674,15 +674,18 @@ impl Dispatch<WlPointer, ()> for State {
 				axes.time = Some(time);
 				wl_seat.axes.set(axes);
 			},
+			// Notches: high-resolution steps (120 a notch) from `wl_seat` 8
+			// on, whole notches before (an axis value is 10 or 15 a notch, by
+			// compositor).
 			wl_pointer::Event::AxisValue120 { axis: WEnum::Value(axis), value120 } => {
-				let mut axes = wl_seat.axes.get();
-				match axis {
-					wl_pointer::Axis::HorizontalScroll => axes.steps.0 += value120,
-					wl_pointer::Axis::VerticalScroll => axes.steps.1 += value120,
-					_ => {},
-				}
-				axes.any = true;
-				wl_seat.axes.set(axes);
+				wl_seat
+					.axes
+					.set(stepped(wl_seat.axes.get(), axis, value120));
+			},
+			wl_pointer::Event::AxisDiscrete { axis: WEnum::Value(axis), discrete } => {
+				wl_seat
+					.axes
+					.set(stepped(wl_seat.axes.get(), axis, discrete.saturating_mul(120)));
 			},
 			wl_pointer::Event::AxisSource { axis_source: WEnum::Value(source) } => {
 				let mut axes = wl_seat.axes.get();
@@ -714,6 +717,17 @@ impl Dispatch<WlPointer, ()> for State {
 			_ => {},
 		}
 	}
+}
+
+/// `axes` with `steps` wheel steps (120 a notch) more along `axis`.
+const fn stepped(mut axes: Axes, axis: wl_pointer::Axis, steps: i32) -> Axes {
+	match axis {
+		wl_pointer::Axis::HorizontalScroll => axes.steps.0 += steps,
+		wl_pointer::Axis::VerticalScroll => axes.steps.1 += steps,
+		_ => {},
+	}
+	axes.any = true;
+	axes
 }
 
 impl Dispatch<WlKeyboard, ()> for State {

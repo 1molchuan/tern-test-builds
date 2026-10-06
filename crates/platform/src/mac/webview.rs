@@ -542,15 +542,27 @@ define_class!(
 
 		/// The page is hit only while it takes pointer input, or for the
 		/// wheel while it takes that: otherwise the event goes on to the
-		/// app's view under it, which hit-tests its own document there.
+		/// app's view under it, which hit-tests its own document there. The
+		/// mouse's side buttons always go on: the app moves pages through
+		/// their history with them, as browsers do (`WebKit` does not).
 		#[unsafe(method(hitTest:))]
 		fn hit_test(&self, point: NSPoint) -> *mut NSView {
 			let iv = self.ivars();
-			let takes = iv.interactive.get()
-				|| (iv.wheel.get()
-					&& NSApplication::sharedApplication(self.mtm())
-						.currentEvent()
-						.is_some_and(|event| event.r#type() == NSEventType::ScrollWheel));
+			let event = NSApplication::sharedApplication(self.mtm()).currentEvent();
+			let kind = event.as_ref().map(|event| event.r#type());
+			let side = kind.is_some_and(|kind| {
+				matches!(
+					kind,
+					NSEventType::OtherMouseDown
+						| NSEventType::OtherMouseUp
+						| NSEventType::OtherMouseDragged
+				)
+			}) && event.as_deref().and_then(super::input::other_button).is_some_and(|button| {
+				matches!(button, crate::MouseButton::Back | crate::MouseButton::Forward)
+			});
+			let takes = !side
+				&& (iv.interactive.get()
+					|| (iv.wheel.get() && kind == Some(NSEventType::ScrollWheel)));
 			if !takes {
 				return std::ptr::null_mut();
 			}

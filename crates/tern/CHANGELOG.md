@@ -30,6 +30,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Scroll speed setting (Settings › Terminal › Scrolling) speeds up or slows down mouse-wheel and trackpad scrolling in terminals, files and lists
 - **Expand context in diffs**: unchanged lines around a change fold into rows you can open 20 lines up or down, or all at once, as on GitHub. Z shows 20 more lines around the current change and ⇧Z every unchanged line (press again to fold them back). Works in unified, split and hunk view, for working-tree, staged, commit and remote repositories' diffs, with the right line numbers and syntax highlighting
 - **Update remote hosts from Settings**: Settings › Hosts shows Update on a connected host running an older Tern than this one, and so does Update remote host… in the palette. A host set up with `tern remote setup` (your own service there) downloads the newest build for its platform, installs it and restarts its service while its row shows the download; its windows reconnect at once and your sessions there carry on. The system service, and hosts on Tern 0.5.1 or earlier, get a tab there running `tern remote update` (with `sudo` for the system service). `tern remote update HOST` does the same from the command line
+- The mouse's back and forward buttons go back and forward in a browser block
 
 ### Changed
 
@@ -38,6 +39,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Tab completes into the line**: with the zsh completion list open, Tab puts the selected candidate in the command line and Tab again the next (⇧Tab, ↑ ↓ go back and forth), so Space types on after it and one ↵ runs the line, as in the shell's own menu; Esc puts the line back, and ↵ after the arrows still only picks
 - Tailscale identities in `access.toml` match regardless of case
 - When the relay or pkarr server presents an untrusted certificate, the dial error, the service log and `tern remote doctor` say to install the proxy's root certificate in the system trust store
+- ⌘K lists Open … in the default browser for an address, first when web links open in the default browser (Settings › General › Links), and a git remote's Open on the web follows that setting too
 
 ### Fixed
 
@@ -76,6 +78,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - New notebook in a remote window no longer creates the notebook in a local folder named like the remote pane's
 - The Files pane lists a remote host's folders again after the host is reconnected or reattached, instead of staying empty until Tern restarts
 - A user's own remote service (`tern remote serve --user`), once restarted on a new build, turns its session daemon into that build in place too, every program running on
+- On Linux with WebKitGTK, a page's print request no longer freezes Tern behind GTK's modal print dialog; it does nothing, as on WPE WebKit
+- A wheel notch scrolls one notch on Wayland compositors that predate high-resolution wheel events, not up to one and a half
 
 ## 0.5.1
 

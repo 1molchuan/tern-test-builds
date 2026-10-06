@@ -1080,7 +1080,11 @@ impl Win {
 			if self.on_frame.get() {
 				return;
 			}
-			self.webviews.blur();
+			// A press into the app hands the keyboard back, as on macOS; the
+			// side buttons (history, even over a page) leave it where it is.
+			if !matches!(button, MouseButton::Back | MouseButton::Forward) {
+				self.webviews.blur();
+			}
 			seat.buttons.set(seat.buttons.get() | bit);
 			let press = Press::next(self.last_press.get(), now(), pos, button, MULTI_CLICK);
 			self.last_press.set(Some(press));
@@ -1335,6 +1339,18 @@ mod tests {
 		assert_eq!(clipboard_command(Key::Delete, shift), Some(EditCommand::Cut));
 		assert_eq!(clipboard_command(Key::Char('c'), shift), None, "Shift+C types a C");
 		assert_eq!(clipboard_command(Key::Char('v'), Held { alt: true, ..ctrl }), None);
+	}
+
+	#[test]
+	fn high_resolution_wheel_steps_scroll_their_fraction_of_a_notch() {
+		// A free-spinning or high-resolution wheel (G502, MX Master) sends
+		// many small `axis_value120` steps: eight 15-step events travel one
+		// notch, not eight.
+		let travel: f64 = (0..8).map(|_| notches(15, 1.25) * NOTCH).sum();
+		assert!((travel - NOTCH).abs() < 1e-9, "{travel}");
+		assert!((notches(-240, -20.0) + 2.0).abs() < 1e-9);
+		// No steps in the frame (an axis value alone): 10 a notch.
+		assert!((notches(0, 10.0) - 1.0).abs() < 1e-9);
 	}
 
 	#[test]
