@@ -301,14 +301,14 @@ impl CodeView {
 	}
 
 	/// Drops the glide and any fraction of a wheel notch on ownership changes.
-	fn clear_wheel(&mut self) {
+	pub(super) fn clear_wheel(&mut self) {
 		self.wheel_x.clear();
 		self.wheel_y.clear();
 		self.wheel = 0.0;
 	}
 
 	/// Applies one frame without canceling the wheel's own remaining travel.
-	fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, now: f64) {
+	pub(super) fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, now: f64) {
 		let animate = ui.smooth_scroll && !ui.reduced_motion;
 		let dx = self.wheel_x.step(now, animate);
 		let dy = self.wheel_y.step(now, animate);
