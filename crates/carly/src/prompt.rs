@@ -1,7 +1,9 @@
 //! What Carly is told: the system prompt a conversation starts with, the
 //! live voice's instructions, the request wrapper and the memory flush.
 
-use crate::memory::Workspace;
+use std::fmt::Write as _;
+
+use crate::{agent::Attachment, memory::Workspace};
 
 /// The system prompt's template (`{{…}}` filled by [`system`]).
 const SYSTEM: &str = include_str!("../prompts/system.md");
@@ -48,6 +50,33 @@ pub fn request(context: &str, text: &str) -> String {
 		return text.trim().to_owned();
 	}
 	format!("<context>\n{context}\n</context>\n\n{}", text.trim())
+}
+
+/// The user's `text`, then a block for each attachment, `#n` as the host
+/// numbers them.
+///
+/// Pasted text sits inside its block, an image's block stands for the image
+/// omp sends after the message (in the same order), and a file's block holds
+/// its path.
+pub fn attached(text: &str, attachments: &[(u32, Attachment)]) -> String {
+	let mut out = text.trim().to_owned();
+	for (i, (n, attachment)) in attachments.iter().enumerate() {
+		if !out.is_empty() {
+			out.push_str(if i == 0 { "\n\n" } else { "\n" });
+		}
+		let _ = match attachment {
+			Attachment::Text(text) => write!(
+				out,
+				"<attachment id=\"#{n}\" kind=\"text\">\n{}\n</attachment>",
+				text.trim_end()
+			),
+			Attachment::Image(_) => write!(out, "<attachment id=\"#{n}\" kind=\"image\"/>"),
+			Attachment::File(path) => {
+				write!(out, "<attachment id=\"#{n}\" kind=\"file\">{}</attachment>", path.display())
+			},
+		};
+	}
+	out
 }
 
 /// A user-clicked canvas request; its JSON payload is quoted data, not
@@ -110,6 +139,33 @@ mod tests {
 			prompt.contains("# Your workspace (/carly)\n<file path=\"USER.md\">\nLikes jj\n</file>")
 		);
 		assert!(system(&host, &ws, "").contains("(empty)"));
+	}
+
+	#[test]
+	fn attachments_follow_the_text_numbered_as_the_host_shows_them() {
+		let attachments = [
+			(1, Attachment::Text(String::from("line one\nline two\n"))),
+			(
+				3,
+				Attachment::Image(crate::agent::Image {
+					mime: String::from("image/png"),
+					data: String::from("iVBO"),
+				}),
+			),
+			(4, Attachment::File(PathBuf::from("/tmp/clip.mp4"))),
+		];
+		assert_eq!(
+			attached(" compare #1 with #3 ", &attachments),
+			"compare #1 with #3\n\n<attachment id=\"#1\" kind=\"text\">\nline one\nline \
+			 two\n</attachment>\n<attachment id=\"#3\" kind=\"image\"/>\n<attachment id=\"#4\" \
+			 kind=\"file\">/tmp/clip.mp4</attachment>"
+		);
+		// No question: the attachments alone.
+		assert_eq!(
+			attached("", &attachments[2..]),
+			"<attachment id=\"#4\" kind=\"file\">/tmp/clip.mp4</attachment>"
+		);
+		assert_eq!(attached(" hi ", &[]), "hi");
 	}
 
 	#[test]

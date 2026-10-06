@@ -7,8 +7,8 @@
 //!   (`stencil/fix-scroll`), then any subdirectory;
 //! - under a scratch root (`/tmp`, `/var/tmp`, the system's temporary
 //!   directory, `~/tmp`): the path below it, marked by a trash icon;
-//! - under a projects root (`~/Projects`, `~/repos`, `/work`): the path
-//!   below it;
+//! - under a projects root (`~/Projects`, `~/repos`, `/work`): the path below
+//!   it;
 //! - anywhere else: the path with the home directory as `~`.
 //!
 //! A root itself keeps its whole path (`/tmp`, `/work`), and tooltips the

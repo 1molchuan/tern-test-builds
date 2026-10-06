@@ -157,6 +157,27 @@ impl Answer {
 	}
 }
 
+/// Something the user attached to a question (a paste into the host's
+/// field); [`prompt::attached`] says how the message carries it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Attachment {
+	/// Pasted text, quoted in the message.
+	Text(String),
+	/// An image omp sends beside the message for the model to see.
+	Image(Image),
+	/// A file she reaches by its path (a video, a document).
+	File(PathBuf),
+}
+
+/// An image for the model, as omp's RPC `images` carry it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+	/// Its MIME type (`image/png`).
+	pub mime: String,
+	/// Its bytes, base64.
+	pub data: String,
+}
+
 /// The realtime voice's state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Voice {
@@ -198,11 +219,25 @@ pub enum Event {
 	Failed(String),
 }
 
+/// A prompt's message: its text and the images omp sends with it (taken
+/// when the prompt is sent).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Message {
+	text:   String,
+	images: Vec<Image>,
+}
+
+impl From<String> for Message {
+	fn from(text: String) -> Self {
+		Self { text, images: Vec::new() }
+	}
+}
+
 /// A job for the child, run one at a time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Job {
 	/// A prompt; settles on its `prompt_result`.
-	Prompt(String, Origin),
+	Prompt(Message, Origin),
 	/// Archive the conversation and start a new one.
 	NewSession,
 }
@@ -379,12 +414,21 @@ impl Agent {
 		self.child.is_some()
 	}
 
-	/// Asks Carly `text`, the host's `context` ahead of it.
-	pub fn ask(&mut self, text: &str, context: &str) {
+	/// Asks Carly `text` with what the user `attached` (each with the number
+	/// the host shows it by, `#1`), the host's `context` ahead of it.
+	pub fn ask(&mut self, text: &str, attached: Vec<(u32, Attachment)>, context: &str) {
 		self.rollover();
+		let text = prompt::request(context, &prompt::attached(text, &attached));
+		let images = attached
+			.into_iter()
+			.filter_map(|(_, a)| match a {
+				Attachment::Image(image) => Some(image),
+				Attachment::Text(_) | Attachment::File(_) => None,
+			})
+			.collect();
 		self
 			.queue
-			.push_back(Job::Prompt(prompt::request(context, text), Origin::User));
+			.push_back(Job::Prompt(Message { text, images }, Origin::User));
 		self.pump();
 	}
 
@@ -393,7 +437,7 @@ impl Agent {
 		self.rollover();
 		self
 			.queue
-			.push_back(Job::Prompt(prompt::action(context, text), Origin::Action));
+			.push_back(Job::Prompt(prompt::action(context, text).into(), Origin::Action));
 		self.pump();
 	}
 
@@ -412,7 +456,7 @@ impl Agent {
 		);
 		self
 			.queue
-			.push_back(Job::Prompt(prompt::request(context, &text), Origin::Task(id)));
+			.push_back(Job::Prompt(prompt::request(context, &text).into(), Origin::Task(id)));
 		self.pump();
 		true
 	}
@@ -433,7 +477,7 @@ impl Agent {
 		}
 		self
 			.queue
-			.push_back(Job::Prompt(String::from(prompt::FLUSH), Origin::Flush));
+			.push_back(Job::Prompt(String::from(prompt::FLUSH).into(), Origin::Flush));
 		self.queue.push_back(Job::NewSession);
 		self.pump();
 	}
@@ -659,12 +703,22 @@ impl Agent {
 		else {
 			return;
 		};
-		let Some(job) = self.queue.pop_front() else {
+		let Some(mut job) = self.queue.pop_front() else {
 			return;
 		};
-		let frame = match &job {
-			Job::Prompt(text, origin) => {
-				let mut frame = json!({ "id": id, "type": "prompt", "message": text });
+		let frame = match &mut job {
+			Job::Prompt(message, origin) => {
+				let mut frame = json!({ "id": id, "type": "prompt", "message": message.text });
+				// The settling job keeps its text, not the images' bytes.
+				let images: Vec<Value> = std::mem::take(&mut message.images)
+					.into_iter()
+					.map(
+						|Image { mime, data }| json!({ "type": "image", "data": data, "mimeType": mime }),
+					)
+					.collect();
+				if !images.is_empty() {
+					frame["images"] = Value::Array(images);
+				}
 				// A voice turn may be streaming: this one follows it.
 				if child.turn.is_some() {
 					frame["streamingBehavior"] = json!("followUp");
@@ -749,7 +803,7 @@ impl Agent {
 			self.queue.push_front(Job::NewSession);
 			self
 				.queue
-				.push_front(Job::Prompt(String::from(prompt::FLUSH), Origin::Flush));
+				.push_front(Job::Prompt(String::from(prompt::FLUSH).into(), Origin::Flush));
 		} else if !resume {
 			self.save_day(Day { day: Some(today), turns: 0 });
 		}
@@ -813,7 +867,7 @@ impl Agent {
 			if day.turns > 0 {
 				self
 					.queue
-					.push_back(Job::Prompt(String::from(prompt::FLUSH), Origin::Flush));
+					.push_back(Job::Prompt(String::from(prompt::FLUSH).into(), Origin::Flush));
 			}
 			self.queue.push_back(Job::NewSession);
 		}
@@ -1605,7 +1659,7 @@ done
 	#[test]
 	fn a_question_streams_its_reply_and_settles_as_a_turn() {
 		let mut fake = Fake::new();
-		fake.carly.ask("hi", "Focused: block 3");
+		fake.carly.ask("hi", Vec::new(), "Focused: block 3");
 		let events = fake.settled();
 		assert_eq!(events.first(), Some(&Event::Started(Origin::User)));
 		assert_eq!(
@@ -1624,9 +1678,26 @@ done
 	}
 
 	#[test]
+	fn attachments_ride_the_prompt_with_images_in_omps_images() {
+		let mut fake = Fake::new();
+		let image = Image { mime: String::from("image/png"), data: String::from("iVBO") };
+		fake.carly.ask(
+			"what is #2?",
+			vec![(1, Attachment::Text(String::from("pasted"))), (2, Attachment::Image(image))],
+			"",
+		);
+		fake.settled();
+		let log = fake.log();
+		assert!(
+			log.contains(r#""images":[{"type":"image","data":"iVBO","mimeType":"image/png"}]"#),
+			"{log}"
+		);
+	}
+
+	#[test]
 	fn host_tools_reach_the_window_and_memory_stays_inside() {
 		let mut fake = Fake::new();
-		fake.carly.ask("use-tool", "");
+		fake.carly.ask("use-tool", Vec::new(), "");
 		let events = fake.until(|_, events| events.iter().any(|e| matches!(e, Event::Call(_))));
 		let call = events.iter().find_map(|e| match e {
 			Event::Call(call) => Some(call.clone()),
@@ -1650,7 +1721,7 @@ done
 		let answered = r#""result":{"content":[{"type":"text","text":"Read block 3"}],"details":{}},"isError":false"#;
 		assert!(log.contains(answered), "{log}");
 
-		fake.carly.ask("remember", "");
+		fake.carly.ask("remember", Vec::new(), "");
 		let events = fake.settled();
 		assert!(!events.iter().any(|e| matches!(e, Event::Call(_))), "{events:?}");
 		let notes = fs::read_to_string(fake.carly.workspace().daily(Zoned::now().date())).unwrap();
@@ -1701,7 +1772,7 @@ done
 	#[test]
 	fn a_crash_fails_the_turn_in_omps_words() {
 		let mut fake = Fake::new();
-		fake.carly.ask("crash", "");
+		fake.carly.ask("crash", Vec::new(), "");
 		let events = fake.settled();
 		let failed =
 			Event::Done(Origin::User, String::new(), Some(String::from("omp stopped: boom")));
@@ -1741,7 +1812,7 @@ done
 	#[test]
 	fn tasks_refuse_busy_agents_and_voice_without_queuing_work() {
 		let mut fake = Fake::new();
-		fake.carly.ask("use-tool", "");
+		fake.carly.ask("use-tool", Vec::new(), "");
 		assert!(!fake.carly.run_task(TaskId(1), "Reminder", "hi", ""));
 		assert!(fake.carly.queue.is_empty());
 		fake.until(|_, events| events.iter().any(|event| matches!(event, Event::Call(_))));
@@ -1807,7 +1878,7 @@ done
 		assert_eq!(events.last(), Some(&Event::Done(origin, String::from("Build failed"), None)));
 		assert_eq!(fake.carly.load_day().turns, 1);
 		fake.relaunch();
-		fake.carly.ask("follow up", "");
+		fake.carly.ask("follow up", Vec::new(), "");
 		fake.settled();
 		assert!(fake.log().contains("--continue"));
 	}
@@ -1815,18 +1886,18 @@ done
 	#[test]
 	fn abort_stops_the_turn_and_preserves_queued_task_jobs() {
 		let mut fake = Fake::new();
-		fake.carly.ask("use-tool", "");
+		fake.carly.ask("use-tool", Vec::new(), "");
 		fake.until(|_, events| events.iter().any(|event| matches!(event, Event::Call(_))));
 		fake
 			.carly
 			.queue
-			.push_back(Job::Prompt(String::from("queued task"), Origin::Task(TaskId(2))));
-		fake.carly.ask("discard this question", "");
+			.push_back(Job::Prompt(String::from("queued task").into(), Origin::Task(TaskId(2))));
+		fake.carly.ask("discard this question", Vec::new(), "");
 		fake.carly.act("discard this action", "");
 		fake.carly.abort();
 		assert_eq!(
 			fake.carly.queue,
-			VecDeque::from([Job::Prompt(String::from("queued task"), Origin::Task(TaskId(2)))])
+			VecDeque::from([Job::Prompt(String::from("queued task").into(), Origin::Task(TaskId(2)))])
 		);
 		let events = fake.until(|agent, _| !agent.busy());
 		// The discarded action and question end at once, newest first and
@@ -1857,7 +1928,7 @@ done
 	fn a_failed_start_ends_every_waiting_turn_and_the_voice() {
 		let mut fake = Fake::new();
 		fake.carly.wake = None;
-		fake.carly.ask("hi", "");
+		fake.carly.ask("hi", Vec::new(), "");
 		fake.carly.act("click", "");
 		fake.carly.voice_start("");
 		let why = String::from("Carly is not ready yet");
@@ -1874,8 +1945,8 @@ done
 	#[test]
 	fn a_crash_ends_the_questions_waiting_behind_the_turn() {
 		let mut fake = Fake::new();
-		fake.carly.ask("crash", "");
-		fake.carly.ask("then this", "");
+		fake.carly.ask("crash", Vec::new(), "");
+		fake.carly.ask("then this", Vec::new(), "");
 		let events = fake.until(|agent, _| !agent.busy());
 		let why = String::from("omp stopped: boom");
 		let done: Vec<_> = events
@@ -1892,7 +1963,7 @@ done
 	#[test]
 	fn a_turn_omp_stops_answering_fails_after_the_silence_limit() {
 		let mut fake = Fake::new();
-		fake.carly.ask("go-quiet", "");
+		fake.carly.ask("go-quiet", Vec::new(), "");
 		let due = fake.carly.due().expect("a silence deadline");
 		assert!(due <= Instant::now() + SILENCE, "{due:?}");
 		assert!(
@@ -1921,7 +1992,7 @@ done
 		assert!(!fake.carly.busy());
 		assert!(!fake.carly.running());
 		// The next question gets a fresh child.
-		fake.carly.ask("hi", "");
+		fake.carly.ask("hi", Vec::new(), "");
 		let events = fake.settled();
 		assert_eq!(
 			events.last(),
@@ -1932,7 +2003,7 @@ done
 	#[test]
 	fn a_stop_omp_ignores_retires_the_child_after_the_grace() {
 		let mut fake = Fake::new();
-		fake.carly.ask("go-quiet", "");
+		fake.carly.ask("go-quiet", Vec::new(), "");
 		fake.carly.abort();
 		assert!(fake.carly.busy());
 		let due = fake.carly.due().expect("the grace's end");
@@ -1969,8 +2040,8 @@ done
 		fake
 			.carly
 			.queue
-			.push_back(Job::Prompt(String::from("queued task"), Origin::Task(TaskId(2))));
-		fake.carly.ask("queued question", "");
+			.push_back(Job::Prompt(String::from("queued task").into(), Origin::Task(TaskId(2))));
+		fake.carly.ask("queued question", Vec::new(), "");
 		let mut events = fake.carly.poll(deadline);
 		assert!(events.contains(&Event::Cancel(String::from("h-read_block"))));
 		assert!(events.contains(&Event::Done(
@@ -2004,13 +2075,13 @@ done
 	#[test]
 	fn an_empty_previous_day_still_changes_the_conversation() {
 		let mut fake = Fake::new();
-		fake.carly.ask("hi", "");
+		fake.carly.ask("hi", Vec::new(), "");
 		fake.settled();
 		let before = fake.carly.conversation();
 		fake
 			.carly
 			.save_day(Day { day: Some(Zoned::now().date().yesterday().unwrap()), turns: 0 });
-		fake.carly.ask("good morning", "");
+		fake.carly.ask("good morning", Vec::new(), "");
 		fake.settled();
 		assert_eq!(fake.carly.conversation(), before + 1);
 		assert!(!fake.log().contains("[memory flush]"));
@@ -2019,7 +2090,7 @@ done
 	#[test]
 	fn explicit_new_conversation_changes_identity_after_omp_accepts() {
 		let mut fake = Fake::new();
-		fake.carly.ask("hi", "");
+		fake.carly.ask("hi", Vec::new(), "");
 		fake.settled();
 		let before = fake.carly.conversation();
 		fake.carly.new_conversation();
@@ -2030,10 +2101,10 @@ done
 	#[test]
 	fn a_busy_model_change_preserves_work_and_applies_before_the_next_prompt() {
 		let mut fake = Fake::new();
-		fake.carly.ask("use-tool", "");
+		fake.carly.ask("use-tool", Vec::new(), "");
 		fake.until(|_, events| events.iter().any(|event| matches!(event, Event::Call(_))));
 		fake.carly.set_model("@next");
-		fake.carly.ask("next question", "");
+		fake.carly.ask("next question", Vec::new(), "");
 		assert_eq!(fake.log().matches("args:").count(), 1);
 		fake.carly.answer("h-read_block", Answer::ok("Read"));
 		let events = fake.until(|agent, _| !agent.busy());
@@ -2083,10 +2154,10 @@ done
 		let mut fake = Fake::new();
 		fake.carly.workspace.ensure().unwrap();
 		fs::write(fake.carly.workspace.root().join("USER.md"), "OLD-PREFERENCE").unwrap();
-		fake.carly.ask("hi", "");
+		fake.carly.ask("hi", Vec::new(), "");
 		fake.settled();
 		fake.carly.new_conversation();
-		fake.carly.ask("after reset", "");
+		fake.carly.ask("after reset", Vec::new(), "");
 		fake.settled();
 		let log = fake.log();
 		let new = log.find(r#""type":"new_session""#).unwrap();
@@ -2102,7 +2173,7 @@ done
 	fn reset_settles_unpolled_calls_without_answering_known_calls_twice() {
 		for already_answered in [false, true] {
 			let mut fake = Fake::new();
-			fake.carly.ask("use-tool", "");
+			fake.carly.ask("use-tool", Vec::new(), "");
 			// Read actual child frames into the engine without draining its event
 			// queue.
 			let deadline = Instant::now() + Duration::from_secs(10);
@@ -2133,7 +2204,7 @@ done
 	#[test]
 	fn a_cancelled_reset_keeps_the_conversation_and_child() {
 		let mut fake = Fake::new();
-		fake.carly.ask("hi", "");
+		fake.carly.ask("hi", Vec::new(), "");
 		fake.settled();
 		let day = fake.carly.load_day();
 		fs::write(fake.log.with_extension("log.cancel-reset"), "").unwrap();
@@ -2147,10 +2218,10 @@ done
 	#[test]
 	fn a_new_day_flushes_memory_then_starts_a_new_conversation() {
 		let mut fake = Fake::new();
-		fake.carly.ask("hi", "");
+		fake.carly.ask("hi", Vec::new(), "");
 		fake.settled();
 		fake.relaunch();
-		fake.carly.ask("again", "");
+		fake.carly.ask("again", Vec::new(), "");
 		fake.settled();
 		assert_eq!(fake.log().matches("--continue").count(), 1, "today's conversation resumes");
 
@@ -2158,7 +2229,7 @@ done
 		let yesterday = Zoned::now().date().yesterday().unwrap();
 		fake.carly.save_day(Day { day: Some(yesterday), turns: 2 });
 		fake.relaunch();
-		fake.carly.ask("good morning", "");
+		fake.carly.ask("good morning", Vec::new(), "");
 		fake.settled();
 		let log = fake.log();
 		let flush = log.rfind("[memory flush]").expect("a flush");

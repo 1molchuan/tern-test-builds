@@ -1765,7 +1765,11 @@ fn prune(values: &mut Map<String, Value>, defaults: &Map<String, Value>, path: &
 		if value == default {
 			return false;
 		}
-		let dotted = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+		let dotted = if path.is_empty() {
+			key.clone()
+		} else {
+			format!("{path}.{key}")
+		};
 		if let (Value::Object(section), Value::Object(section_defaults)) = (value, default)
 			&& schema::is_section(&dotted)
 		{
@@ -1871,7 +1875,11 @@ mod tests {
 				out.push(path.to_owned());
 			}
 			for (key, field) in fields {
-				let key = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+				let key = if path.is_empty() {
+					key.clone()
+				} else {
+					format!("{path}.{key}")
+				};
 				sections(field, &key, out);
 			}
 		}

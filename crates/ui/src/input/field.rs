@@ -11,12 +11,17 @@
 //! line (Up/Down keep a goal x, Home/End go to the logical ends of the
 //! visual line).
 //!
+//! Atoms ([`Document::insert_input_atom`]) are runs of the value edited as
+//! one unit: the caret steps over them, a selection takes them in whole, a
+//! deletion that reaches into one removes all of it, and an edit that splits
+//! one turns it into plain text.
+//!
 //! The `dir` attribute (`rtl`, `ltr`, `auto`) sets the base direction. A
 //! bidirectional value (right-to-left base or right-to-left text) lays out
 //! by UAX #9; Left/Right then move the caret visually and word moves follow
 //! the reading direction.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 use stencil_textbuf::segment;
 
@@ -37,6 +42,8 @@ struct Snapshot {
 	caret:  usize,
 	/// Anchor byte offset.
 	anchor: usize,
+	/// Atoms.
+	atoms:  Vec<Range<usize>>,
 }
 
 /// Kind of the last edit; consecutive edits of one kind share an undo step.
@@ -123,12 +130,33 @@ fn touched(doc: &mut Document, node: NodeId, value_changed: bool) {
 	doc.input.reveal = true;
 }
 
-/// Moves caret and anchor (no value change).
+/// `at` moved out of the atom of `atoms` it falls strictly inside, if any:
+/// to the atom's end when `forward`, else to its start.
+fn outside(atoms: &[Range<usize>], at: usize, forward: bool) -> usize {
+	atoms
+		.iter()
+		.find(|a| a.start < at && at < a.end)
+		.map_or(at, |a| if forward { a.end } else { a.start })
+}
+
+/// Moves caret and anchor (no value change). The caret steps over an atom
+/// the way it is going; an anchor inside one takes in all of it.
 pub(super) fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usize) {
 	let input = &mut doc.node_mut(node).input;
 	if let Some(history) = &mut input.history {
 		history.group = Group::None;
 	}
+	let (caret, anchor) = if input.atoms.is_empty() {
+		(caret, anchor)
+	} else {
+		let snapped = outside(&input.atoms, caret, caret >= input.caret);
+		let anchor = if anchor == caret {
+			snapped
+		} else {
+			outside(&input.atoms, anchor, anchor > caret)
+		};
+		(snapped, anchor)
+	};
 	input.goal_x = None;
 	if input.caret == caret && input.anchor == anchor {
 		return;
@@ -142,8 +170,12 @@ pub(super) fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usi
 
 /// Saves the current state for undo unless it continues the last edit group.
 fn record(input: &mut NodeInput, group: Group) {
-	let snapshot =
-		Snapshot { value: input.value.clone(), caret: input.caret, anchor: input.anchor };
+	let snapshot = Snapshot {
+		value:  input.value.clone(),
+		caret:  input.caret,
+		anchor: input.anchor,
+		atoms:  input.atoms.clone(),
+	};
 	let history = input.history.get_or_insert_with(Box::default);
 	history.redo.clear();
 	if group != Group::None && history.group == group {
@@ -156,21 +188,43 @@ fn record(input: &mut NodeInput, group: Group) {
 	history.undo.push(snapshot);
 }
 
-/// Replaces bytes `from..to` with `text`, collapsing the caret after it.
+/// Replaces bytes `from..to` with `text`, collapsing the caret after it. A
+/// range reaching into an atom grows to take all of it; atoms after the
+/// edit move with their text, and one it splits becomes plain text.
 fn splice(
 	doc: &mut Document,
 	node: NodeId,
-	from: usize,
-	to: usize,
+	mut from: usize,
+	mut to: usize,
 	text: &str,
 	group: Group,
 ) -> bool {
 	let input = &mut doc.node_mut(node).input;
+	if from < to {
+		// Sorted and disjoint: one pass reaches every atom the range touches.
+		for atom in &input.atoms {
+			if atom.start < to && atom.end > from {
+				from = from.min(atom.start);
+				to = to.max(atom.end);
+			}
+		}
+	}
 	if from == to && text.is_empty() {
 		return false;
 	}
 	record(input, group);
 	input.value.replace_range(from..to, text);
+	input.atoms.retain_mut(|atom| {
+		if atom.end <= from {
+			true
+		} else if atom.start >= to {
+			atom.start = atom.start - to + from + text.len();
+			atom.end = atom.end - to + from + text.len();
+			true
+		} else {
+			false
+		}
+	});
 	input.caret = from + text.len();
 	input.anchor = input.caret;
 	input.goal_x = None;
@@ -306,6 +360,7 @@ fn undo(doc: &mut Document, node: NodeId, redo: bool) {
 		value:  std::mem::replace(&mut input.value, snapshot.value),
 		caret:  input.caret,
 		anchor: input.anchor,
+		atoms:  std::mem::replace(&mut input.atoms, snapshot.atoms),
 	});
 	history.group = Group::None;
 	input.caret = snapshot.caret;
@@ -849,12 +904,56 @@ impl Document {
 		input.anchor = input.caret;
 		input.preedit = None;
 		input.history = None;
+		input.atoms.clear();
 		input.goal_x = None;
 		input.caret_epoch = now;
 		input.generation = input.generation.wrapping_add(1);
 		spelling::replaced(self, node);
 		self.mark_layout(node);
 		self.input.reveal = true;
+	}
+
+	/// Puts `atom` over the selection of text field `node` (ending any
+	/// composition) as one unit, such as a chat field's attachment token: the
+	/// caret steps over it, a deletion that reaches into it removes all of
+	/// it, and it paints in `--input-atom-color` (else the accent). A space
+	/// keeps it apart from the text on either side; the caret lands after
+	/// it. One undo step; [`Self::set_input_value`] drops the atoms.
+	pub fn insert_input_atom(&mut self, node: NodeId, atom: &str) {
+		let atom = clean(is_textarea(self, node), atom);
+		if atom.is_empty() {
+			return;
+		}
+		if self.node_mut(node).input.preedit.take().is_some() {
+			self.mark_layout(node);
+		}
+		let input = &self.node(node).input;
+		let (from, to) = range(input);
+		let lead = input.value[..from]
+			.chars()
+			.next_back()
+			.is_some_and(|c| !c.is_whitespace());
+		let trail = !input.value[to..].starts_with(char::is_whitespace);
+		let mut text = String::with_capacity(atom.len() + 2);
+		if lead {
+			text.push(' ');
+		}
+		text.push_str(&atom);
+		if trail {
+			text.push(' ');
+		}
+		splice(self, node, from, to, &text, Group::None);
+		let input = &mut self.node_mut(node).input;
+		let end = input.caret - usize::from(trail);
+		let start = end - atom.len();
+		let at = input.atoms.partition_point(|a| a.end <= start);
+		input.atoms.insert(at, start..end);
+	}
+
+	/// The atoms of text field `node` ([`Self::insert_input_atom`]) as byte
+	/// ranges of its value, in order.
+	pub fn input_atoms(&self, node: NodeId) -> &[Range<usize>] {
+		&self.node(node).input.atoms
 	}
 
 	/// Makes typing in text field `node` replace the grapheme after the

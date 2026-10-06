@@ -25,14 +25,17 @@
 //! Esc anywhere in her, the corner's ×, or ⌘ twice again closes her (the
 //! voice stops; a turn under way goes on and its answer comes back as a
 //! toast); a press outside closes her when she is idle. A press on her card
-//! keeps the keys with her. ↵ asks (the field empties), ↵ on an empty field
-//! is a click on the microphone, ↑/↓ walk the questions asked, `/new` starts
-//! a new conversation, a click on the glyph or the spinner's stop stops her
-//! mid-turn (as omp does when it stops answering for a while).
+//! keeps the keys with her. ↵ asks (the field empties) with the attachments
+//! whose tokens the field holds ([`attach`]: what a paste of files, an image
+//! or a long text becomes), ↵ on an empty field is a click on the microphone,
+//! ↑/↓ walk the questions asked, `/new` starts a new conversation, a click on
+//! the glyph or the spinner's stop stops her mid-turn (as omp does when it
+//! stops answering for a while).
 //!
 //! Headless windows never start omp: the `carly …` world commands play her
 //! states ([`world`]).
 
+pub mod attach;
 pub mod lua;
 pub mod tasks;
 pub mod tools;
@@ -104,6 +107,8 @@ pub struct Carly {
 	pub(crate) history: Vec<String>,
 	/// The question ↑ shows.
 	recall: Option<usize>,
+	/// What the user pasted as attachments, their tokens in the field.
+	attached: Vec<attach::Attached>,
 	/// A problem shown under the pill (omp missing, the voice failed).
 	notice: Option<String>,
 	/// The field's placeholder (it names the block she knows).
@@ -523,13 +528,14 @@ pub fn ask(app: &mut Tern, text: &str) {
 	submit(app);
 }
 
-/// Asks what her field holds about what the user is looking at and empties
-/// the field, so the next opening starts blank (↑ recalls the question);
-/// `/new` starts a new conversation instead, and an empty field is a click on
-/// the microphone.
+/// Asks what her field holds, with the attachments of its tokens, about what
+/// the user is looking at and empties it, so the next opening starts blank
+/// (↑ recalls the question); `/new` starts a new conversation instead, and
+/// an empty field is a click on the microphone.
 fn submit(app: &mut Tern) {
 	let input = app.carly.nodes.input;
-	let text = app.ui.input_value(input).trim().to_owned();
+	let (text, attached) = attach::take(app);
+	let text = text.trim().to_owned();
 	if text.is_empty() {
 		toggle_voice(app);
 		return;
@@ -548,7 +554,7 @@ fn submit(app: &mut Tern) {
 	let target = app.carly.target.or_else(|| app.session.focus_id());
 	let context = tools::context(app, target);
 	match &mut app.carly.agent {
-		Some(agent) => agent.ask(&text, &context),
+		Some(agent) => agent.ask(&text, attached, &context),
 		// Headless windows play her side with `carly …`; a desktop window
 		// without one had no folder to keep her state in.
 		None if !app.session.ephemeral() => {
@@ -1412,6 +1418,7 @@ pub fn state(app: &Tern) -> Value {
 		"phase": phase(app),
 		"target": c.target,
 		"field": app.ui.input_value(c.nodes.input),
+		"attachments": attach::state(app),
 		"placeholder": c.placeholder,
 		"notice": c.notice,
 		"voice": c.voice.on.then(|| json!({ "phase": c.voice.phase, "level": c.voice.level })),

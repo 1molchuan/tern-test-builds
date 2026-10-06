@@ -87,7 +87,7 @@ mod tooltip;
 mod touch;
 mod wheel_smooth;
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, ops::Range};
 
 pub(crate) use assist::perform as perform_action;
 pub use caret::CaretAnimation;
@@ -839,6 +839,9 @@ pub struct NodeInput {
 	generation:      u64,
 	/// Spelling marks (text fields that were spell-checked).
 	spelling:        Option<Box<spelling::FieldSpelling>>,
+	/// Atoms: byte ranges of `value` edited as one unit, sorted and disjoint
+	/// ([`Document::insert_input_atom`]).
+	atoms:           Vec<Range<usize>>,
 	/// The edit context (elements given one with
 	/// [`Document::set_edit_context`]).
 	pub(crate) edit: Option<Box<edit::EditState>>,

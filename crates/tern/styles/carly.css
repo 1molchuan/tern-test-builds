@@ -182,7 +182,11 @@
 		}
 	}
 
+	/* What a paste became (view/carly/attach.rs) sits in the text as a token
+	   (the field's atom: the Nerd glyph, then `#N`), in the accent as omp's
+	   composer shows its own; the Nerd-patched mono face draws the glyph. */
 	.cy-input {
+		--input-atom-color: var(--accent-ink);
 		position: relative;
 		z-index: 2;
 		flex: 1;
@@ -191,7 +195,9 @@
 		padding: 0;
 		border: 0;
 		background: none;
-		font: 600 16px/1 var(--sans);
+		font:
+			600 16px/1 var(--sans),
+			'Berkeley Mono';
 		letter-spacing: -0.012em;
 		color: var(--t1);
 		caret-color: #ff4f9a;

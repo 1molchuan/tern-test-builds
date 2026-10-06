@@ -1,9 +1,9 @@
 //! Inline content: inline element decorations (backgrounds, inset shadows,
 //! borders per fragment), `::selection` highlights, glyph runs with
 //! `color` / `background-clip: text`, text decorations, and text-field
-//! spelling marks, carets and IME underlines. Paragraphs, decoration
-//! fragments and glyph runs wholly outside the clip bounds are culled (see
-//! [`emit`]).
+//! atoms (in `--input-atom-color`), spelling marks, carets and IME
+//! underlines. Paragraphs, decoration fragments and glyph runs wholly outside
+//! the clip bounds are culled (see [`emit`]).
 //!
 //! What paints a paragraph is retained across builds while its content,
 //! styles and layout stay ([`ParagraphPaint`]): each span's resolved paint
@@ -515,6 +515,7 @@ fn paragraph(
 		selections(e, root, inline, dx, dy);
 	}
 	let doc = e.doc;
+	let atoms = FieldAtoms::of(doc, root);
 	let (scale, [ox, oy], snap) = (e.scale, e.offset, e.snap);
 	// What baked glyph keys and x, and glyph y, depend on.
 	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
@@ -601,6 +602,19 @@ fn paragraph(
 			) {
 				e.scene.glyphs_effects(out, effects, paint);
 				joined = false;
+			} else if let Some(atoms) = &atoms {
+				// The run splits where atoms start and end, each part in its paint.
+				let mut at = 0;
+				while at < out.len() {
+					let inside = atoms.holds(run.glyphs[at].cluster);
+					let end = (at + 1..out.len())
+						.find(|&i| atoms.holds(run.glyphs[i].cluster) != inside)
+						.unwrap_or(out.len());
+					e.scene
+						.glyphs(&out[at..end], if inside { &atoms.paint } else { paint });
+					at = end;
+				}
+				joined = false;
 			} else {
 				if joined {
 					e.scene.extend_glyphs(out, paint);
@@ -627,6 +641,56 @@ fn paragraph(
 				joined = false;
 			}
 		}
+	}
+}
+
+/// The atoms of a text field ([`Document::insert_input_atom`]) as its glyphs
+/// paint them.
+struct FieldAtoms<'a> {
+	/// Byte ranges of the value.
+	ranges: &'a [Range<usize>],
+	/// Where the preedit is spliced into the shown text, and its length.
+	caret:  usize,
+	shift:  usize,
+	/// `--input-atom-color`, else the accent.
+	paint:  gfx::Paint,
+}
+
+impl<'a> FieldAtoms<'a> {
+	/// Text field `root`'s atoms; `None` when it has none.
+	fn of(doc: &'a Document, root: NodeId) -> Option<Self> {
+		let n = doc.node(root);
+		if !n.tag().is_some_and(Tag::is_text_field) {
+			return None;
+		}
+		let ranges = doc.input_atoms(root);
+		if ranges.is_empty() {
+			return None;
+		}
+		let style = &*n.style.computed;
+		let color = style
+			.var_color("--input-atom-color")
+			.unwrap_or_else(|| convert::accent(style, 1.0));
+		Some(Self {
+			ranges,
+			caret: n.input.caret,
+			shift: n.input.preedit.as_ref().map_or(0, |p| p.text.len()),
+			paint: gfx::Paint::Solid(color),
+		})
+	}
+
+	/// Whether the glyph cluster at shown byte offset `cluster` is an atom's
+	/// (the preedit never is).
+	fn holds(&self, cluster: u32) -> bool {
+		let at = cluster as usize;
+		let at = if at >= self.caret + self.shift {
+			at - self.shift
+		} else if at >= self.caret && self.shift > 0 {
+			return false;
+		} else {
+			at
+		};
+		self.ranges.iter().any(|r| r.contains(&at))
 	}
 }
 

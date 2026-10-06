@@ -3,6 +3,9 @@
 //!
 //! - `carly open|close|new`: show her with the keys, close her, start a new
 //!   conversation.
+//! - `carly paste text "<text>"|image <width> <height>|file "<path>"`: the
+//!   clipboard (a gray bitmap for `image`) pasted into her field, which she
+//!   opens with the keys first ([`super::attach`]).
 //! - `carly ask "<text>"`: a question as typed, under way.
 //! - `carly queue "<text>"`: a question as typed that omp has not started.
 //! - `carly stream "<markdown>"`, `carly reply "<markdown>"`: the turn under
@@ -22,14 +25,15 @@
 //! - `carly context`: what a question asked now would carry
 //!   (`state.carly.last_tool`).
 
-use std::{fmt, time::Instant};
+use std::{fmt, path::PathBuf, sync::Arc, time::Instant};
 
 use serde_json::Value;
 use stencil_carly::{
 	Answer, Call, Event, Origin, ToolState, Voice,
 	schedule::{By, TaskId},
 };
-use stencil_window::{CommandError, Settle};
+use stencil_color::Rgba8;
+use stencil_window::{ClipboardData, CommandError, Settle};
 
 use super::{VoiceView, tools};
 use crate::view::Tern;
@@ -43,6 +47,8 @@ pub enum Script {
 	Close,
 	/// `carly new`.
 	New,
+	/// `carly paste text|image|file …`.
+	Paste(Clip),
 	/// `carly ask "<text>"`.
 	Ask(String),
 	/// `carly queue "<text>"`.
@@ -89,6 +95,42 @@ pub enum Script {
 	TaskFail(TaskId, String),
 	/// Delivers a simulated shell completion event.
 	TaskEvent(u64, i32, String),
+}
+
+/// What `carly paste` puts on the clipboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Clip {
+	/// `text "<text>"`.
+	Text(String),
+	/// `image <width> <height>`: a gray bitmap.
+	Image(u32, u32),
+	/// `file "<path>"`.
+	File(PathBuf),
+}
+
+impl Clip {
+	/// The clipboard holding it.
+	fn data(&self) -> ClipboardData {
+		match self {
+			Self::Text(text) => ClipboardData { text: Some(text.clone()), ..ClipboardData::default() },
+			Self::Image(width, height) => ClipboardData {
+				image: Some(stencil_window::Image {
+					width:    *width,
+					height:   *height,
+					scale:    1.0,
+					pixels:   Arc::from(vec![
+						Rgba8::new(128, 128, 128, 255);
+						*width as usize * *height as usize
+					]),
+					template: false,
+				}),
+				..ClipboardData::default()
+			},
+			Self::File(path) => {
+				ClipboardData { files: vec![path.clone()], ..ClipboardData::default() }
+			},
+		}
+	}
 }
 
 impl Script {
@@ -141,6 +183,26 @@ impl Script {
 			Some("open") => Self::Open,
 			Some("close") => Self::Close,
 			Some("new") => Self::New,
+			Some("paste") => {
+				let text = || {
+					words
+						.get(2..)
+						.map(|w| w.join(" "))
+						.filter(|w| !w.is_empty())
+				};
+				let size = |at: usize| words.get(at).and_then(|w| w.parse::<u32>().ok());
+				let clip = match words.get(1).copied() {
+					Some("text") => text().map(Clip::Text),
+					Some("image") => size(2).zip(size(3)).map(|(w, h)| Clip::Image(w, h)),
+					Some("file") => text().map(|path| Clip::File(PathBuf::from(path))),
+					_ => None,
+				};
+				Self::Paste(clip.ok_or_else(|| {
+					String::from(
+						"carly paste takes text \"<text>\", image <width> <height> or file \"<path>\"",
+					)
+				})?)
+			},
 			Some("ask") => Self::Ask(rest()?),
 			Some("queue") => Self::Queue(rest()?),
 			Some("stream") => Self::Stream(rest()?),
@@ -196,8 +258,8 @@ impl Script {
 			Some("ok") => Self::Ok,
 			_ => {
 				return Err(String::from(
-					"carly takes open, close, new, ask, queue, stream, reply, step, command, fail, \
-					 tool, voice, heard, said, task, lua, last, ok or context",
+					"carly takes open, close, new, paste, ask, queue, stream, reply, step, command, \
+					 fail, tool, voice, heard, said, task, lua, last, ok or context",
 				));
 			},
 		})
@@ -241,6 +303,12 @@ impl Script {
 					line:    line.clone(),
 					took_ms: 1200,
 				}]);
+			},
+			Self::Paste(clip) => {
+				if !super::attach::takes_paste(app) {
+					super::open(app);
+				}
+				super::attach::paste(app, clip.data());
 			},
 			Self::Open => super::open(app),
 			Self::Close => super::close(app),
@@ -431,6 +499,9 @@ impl fmt::Display for Script {
 			Self::Open => write!(f, "carly open"),
 			Self::Close => write!(f, "carly close"),
 			Self::New => write!(f, "carly new"),
+			Self::Paste(Clip::Text(text)) => write!(f, "carly paste text {text:?}"),
+			Self::Paste(Clip::Image(width, height)) => write!(f, "carly paste image {width} {height}"),
+			Self::Paste(Clip::File(path)) => write!(f, "carly paste file {:?}", path.display()),
 			Self::Ask(text) => write!(f, "carly ask {text:?}"),
 			Self::Queue(text) => write!(f, "carly queue {text:?}"),
 			Self::Stream(text) => write!(f, "carly stream {text:?}"),

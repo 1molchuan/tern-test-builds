@@ -934,6 +934,49 @@ fn field_select_all_copy_cut_and_paste() {
 }
 
 #[test]
+fn field_atoms_are_spaced_stepped_over_and_deleted_whole() {
+	let (mut app, input) = field_app();
+	let atoms = |app: &App| -> Vec<(usize, usize)> {
+		app.ui
+			.input_atoms(input)
+			.iter()
+			.map(|a| (a.start, a.end))
+			.collect()
+	};
+	send(&mut app, InputEvent::Text("see".into()), None);
+	app.ui.insert_input_atom(input, "@#1");
+	assert_eq!(app.ui.input_value(input), "see @#1 ", "a space keeps it apart on both sides");
+	assert_eq!(atoms(&app), [(4, 7)]);
+	send(&mut app, InputEvent::Text("ok".into()), None);
+
+	command(&mut app, EditCommand::MoveWordLeft { extend: false });
+	command(&mut app, EditCommand::MoveLeft { extend: false });
+	command(&mut app, EditCommand::MoveLeft { extend: false });
+	assert_eq!(caret(&app, input), (4, 4), "the caret steps over the atom");
+	command(&mut app, EditCommand::MoveRight { extend: true });
+	assert_eq!(caret(&app, input), (4, 7), "a selection takes it in whole");
+	command(&mut app, EditCommand::MoveRight { extend: false });
+
+	command(&mut app, EditCommand::DeleteBackward);
+	assert_eq!(app.ui.input_value(input), "see  ok", "one backspace removes all of it");
+	assert!(app.ui.input_atoms(input).is_empty());
+	command(&mut app, EditCommand::Undo);
+	assert_eq!(app.ui.input_value(input), "see @#1 ok");
+	assert_eq!(atoms(&app), [(4, 7)], "undo brings the atom back");
+
+	// Text typed before it moves it along; an atom set at a space keeps it.
+	command(&mut app, EditCommand::MoveDocStart { extend: false });
+	send(&mut app, InputEvent::Text("we ".into()), None);
+	assert_eq!(atoms(&app), [(7, 10)]);
+	command(&mut app, EditCommand::MoveDocEnd { extend: false });
+	app.ui.insert_input_atom(input, "@#2");
+	assert_eq!(app.ui.input_value(input), "we see @#1 ok @#2 ");
+	assert_eq!(atoms(&app), [(7, 10), (14, 17)]);
+	app.ui.set_input_value(input, "plain");
+	assert!(app.ui.input_atoms(input).is_empty(), "a new value has none");
+}
+
+#[test]
 fn field_select_range_counts_chars_and_clamps() {
 	let (mut app, input) = field_app();
 	app.ui.set_input_value(input, "é-files.rs");

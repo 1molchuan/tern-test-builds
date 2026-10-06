@@ -15,6 +15,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Added
 
 - **omp: drawings in answers**: SVG figures in omp's replies show as pictures in your theme's colors, drawing in as the reply streams; right-click one to copy it as an image or as SVG
+- **Attachments in Carly**: paste an image, a video or other file, or text longer than ten words into Carly's pill and it lands in your question as an attachment token (`#1`) that goes with it; ⌫ deletes a token whole
 
 ### Changed
 

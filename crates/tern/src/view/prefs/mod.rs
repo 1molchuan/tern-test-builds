@@ -242,9 +242,7 @@ impl kit::Page for Page {
 			Self::Terminal => {
 				"How programs and the shell's prompt draw, and the profile Tern is built with."
 			},
-			Self::Databases => {
-				"How database blocks open, browse and edit SQLite files."
-			},
+			Self::Databases => "How database blocks open, browse and edit SQLite files.",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebooks => {
 				"Which Python notebook blocks run, and how cells edit, run, show their outputs and \

@@ -29,6 +29,8 @@ pub mod prompt;
 pub mod rpc;
 pub mod schedule;
 
-pub use agent::{Agent, Answer, Call, Config, Event, IDLE, Origin, Tool, ToolState, Voice};
+pub use agent::{
+	Agent, Answer, Attachment, Call, Config, Event, IDLE, Image, Origin, Tool, ToolState, Voice,
+};
 pub use rpc::{Launcher, Wake};
 pub use schedule::{By, Days, Outcome, Run, Schedule, ScheduleError, Task, TaskId, When};

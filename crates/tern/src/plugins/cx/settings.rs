@@ -125,9 +125,10 @@ fn lookup<'a>(tree: &'a Value, key: &str) -> Result<&'a Value, String> {
 }
 
 fn flatten(value: &Value, prefix: &str, out: &mut BTreeMap<String, Value>) {
-	if let Some(object) = value.as_object().filter(|object| {
-		!object.is_empty() && (prefix.is_empty() || schema::is_section(prefix))
-	}) {
+	if let Some(object) = value
+		.as_object()
+		.filter(|object| !object.is_empty() && (prefix.is_empty() || schema::is_section(prefix)))
+	{
 		for (key, value) in object {
 			let key = if prefix.is_empty() {
 				key.clone()

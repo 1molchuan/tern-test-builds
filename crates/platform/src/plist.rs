@@ -365,10 +365,7 @@ mod tests {
 	#[test]
 	fn the_bundle_supports_retina_and_graphics_switching() {
 		let plist = info_plist(&app(), &Associations::default(), "example", "1", None);
-		assert!(
-			plist.contains("<key>NSHighResolutionCapable</key>\n\t<true/>"),
-			"{plist}"
-		);
+		assert!(plist.contains("<key>NSHighResolutionCapable</key>\n\t<true/>"), "{plist}");
 		assert!(
 			plist.contains("<key>NSSupportsAutomaticGraphicsSwitching</key>\n\t<true/>"),
 			"{plist}"

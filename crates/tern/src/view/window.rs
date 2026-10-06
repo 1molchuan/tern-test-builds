@@ -456,6 +456,16 @@ impl Doc for Tern {
 	}
 
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
+		// Edit › Paste into Carly's field: files, an image or a long text
+		// become her attachments.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if matches!(event, Event::Command(EditCommand::Paste))
+			&& super::carly::attach::takes_paste(self)
+		{
+			super::carly::attach::paste(self, host.clipboard());
+			self.render();
+			return true;
+		}
 		// ⌘V (Edit › Paste) into a grid with no text on the clipboard: the
 		// window's own paste would drop it, but the program still gets one.
 		if matches!(event, Event::Command(EditCommand::Paste))
@@ -583,6 +593,14 @@ impl Doc for Tern {
 		}
 		if std::mem::take(&mut self.tree.ops.paste_pending) {
 			super::files::ops::paste_clipboard(self, host.clipboard());
+		}
+		// Carly's field reads every flavor: files, an image or a long text
+		// become her attachments.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if self.paste.is_some() && super::carly::attach::takes_paste(self) {
+			self.paste = None;
+			super::carly::attach::paste(self, host.clipboard());
+			self.render();
 		}
 		if let Some(to) = self.paste.take() {
 			#[cfg(not(target_arch = "wasm32"))]
