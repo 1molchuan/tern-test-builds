@@ -1276,6 +1276,18 @@ fn attach(app: &mut Tern, dir: &Path, server: &Server) -> HostId {
 	host
 }
 
+/// Runs `line` in pane `pane`'s shell on the host, then has the shell report
+/// where it is (OSC 7) as Tern's shell integration does at every prompt:
+/// the served account's login shell need not load the integration (macOS's
+/// `/bin/bash` 3.2 in POSIX login mode never reads `ENV`).
+fn run_and_report_dir(app: &mut Tern, pane: u64, line: &str) {
+	type_into(
+		&mut app.session,
+		pane,
+		&format!("{line}; printf '\\033]7;file://%s\\007' \"$PWD\"\r"),
+	);
+}
+
 /// Polls and renders `app` until `probe` finds something.
 fn view_until<T>(app: &mut Tern, what: &str, mut probe: impl FnMut(&mut Tern) -> Option<T>) -> T {
 	let deadline = Instant::now() + Duration::from_secs(20);
@@ -1299,17 +1311,21 @@ fn a_files_pane_open_before_a_host_attaches_lists_its_folder_once_the_shell_ther
 	std::fs::write(home.join("notes.txt"), "").expect("write");
 
 	// The pane is open before the host attaches; the host's fresh session
-	// starts at its `~`, a folder only once its shell says where that is.
+	// starts at its `~`, a folder only once its shell says where it is (the
+	// shell's own `HOME` is the account's, not the service's: it goes to
+	// the folder by name).
 	let mut app = window(&dir);
 	view::files::set_open(&mut app, true);
 	app.render();
 	let host = attach(&mut app, &dir, &server);
-	let names = view_until(&mut app, "the host's home in the Files pane", |app| {
+	let pane = app.session.focus_id().expect("the host's shell");
+	run_and_report_dir(&mut app, pane, &format!("cd '{}'", home.display()));
+	let names = view_until(&mut app, "the host's folder in the Files pane", |app| {
 		let root = app
 			.session
 			.files
 			.root()
-			.filter(|r| r.key.host == host && r.loaded())?;
+			.filter(|r| r.key.host == host && r.key.path == home && r.loaded())?;
 		let tree = &root.tree;
 		Some(
 			tree
@@ -1319,8 +1335,7 @@ fn a_files_pane_open_before_a_host_attaches_lists_its_folder_once_the_shell_ther
 				.collect::<Vec<_>>(),
 		)
 	});
-	assert!(names.iter().any(|n| n == "notes.txt"), "the host's home: {names:?}");
-	assert_eq!(app.session.files.root().map(|r| r.key.path.clone()), Some(home));
+	assert!(names.iter().any(|n| n == "notes.txt"), "the host's folder: {names:?}");
 	assert!(view::files::shows(&app), "the pane shows");
 }
 
@@ -1354,7 +1369,7 @@ fn a_git_block_opened_in_a_remote_window_reads_the_hosts_repository_through_its_
 	let mut app = window(&dir);
 	let host = attach(&mut app, &dir, &server);
 	let pane = app.session.focus_id().expect("the host's shell");
-	type_into(&mut app.session, pane, "cd repo\r");
+	run_and_report_dir(&mut app, pane, &format!("cd '{}'", repo.display()));
 	view_until(&mut app, "the shell in the repository", |app| {
 		app.session.pane(pane).filter(|p| p.cwd == repo).map(|_| ())
 	});
