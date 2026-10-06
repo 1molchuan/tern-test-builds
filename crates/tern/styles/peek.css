@@ -132,6 +132,9 @@
 	flex-direction: column;
 	cursor: default;
 	border-radius: 11px;
+	&[data-tc] {
+		--tp-rim: rgb(from var(--tc) r g b/65%);
+	}
 }
 .tp-thumb {
 	position: relative;
@@ -139,26 +142,26 @@
 	border-radius: 9px;
 	background: var(--tv-bg);
 	box-shadow:
-		0 0 0 1px var(--l2),
+		0 0 0 1px var(--tp-rim, var(--l2)),
 		0 8px 22px -14px rgba(0, 0, 0, 0.35);
 	transition:
 		transform 0.18s var(--ease),
 		box-shadow 0.18s var(--ease);
 	[data-theme='dark'] & {
 		box-shadow:
-			0 0 0 1px var(--l2),
+			0 0 0 1px var(--tp-rim, var(--l2)),
 			0 10px 26px -14px rgba(0, 0, 0, 0.85);
 	}
 	.tp-card:hover & {
 		box-shadow:
-			0 0 0 1px var(--l3),
+			0 0 0 1px var(--tp-rim, var(--l3)),
 			0 12px 28px -14px rgba(0, 0, 0, 0.4);
 		.tp-mc & {
 			transform: translateY(-3px);
 		}
 		[data-theme='dark'] & {
 			box-shadow:
-				0 0 0 1px var(--l3),
+				0 0 0 1px var(--tp-rim, var(--l3)),
 				0 14px 32px -14px rgba(0, 0, 0, 0.9);
 		}
 	}

@@ -20,6 +20,9 @@
 //! rect and eases to its own), Esc closes. With
 //! [`crate::settings::CrossSessionClick::Stay`] a click on another
 //! session's card only selects it: ⏎ or a double click opens it.
+//! Right-click or ⇧F10 opens the selected card's rename, move-to-session
+//! and guarded close actions without activating its tab. Color labels
+//! match the tab list, with a dot and a tinted thumbnail rim.
 //!
 //! Thumbnails are live and cheap: each pane in a thumbnail is a
 //! `stencil_termview` mirror (`Grid::mirror`) of the pane's own grid, a
@@ -48,17 +51,18 @@ use std::rc::Rc;
 
 use stencil_kit::motion::Spring;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, NodeId, PaintCx, Painter, ScrollPhase, SwipeDirection,
+	Event, EventKind, InlineStyle, Key, NodeId, PaintCx, Painter, PointerButton, ScrollPhase,
+	SwipeDirection,
 	css::{Length, Position, Property as P, TimingFunction, TransformFn, Value},
 	gfx,
 	snapshot::{Snapshot, SnapshotStatus},
 	ui,
 };
 
-use super::{Tern, deck, stage, tabbar};
+use super::{Tern, deck, menus, stage, tabbar};
 use crate::{
 	layout::Rect,
-	session::{Alert, Session},
+	session::{Alert, Session, TabColor},
 };
 
 /// Swipe progress that moves one level.
@@ -298,6 +302,8 @@ enum Motion {
 struct CardKey {
 	/// Title.
 	title:  String,
+	/// Its color label.
+	color:  Option<TabColor>,
 	/// The pane ids and their rects (fractions of the stage).
 	panes:  Vec<(u64, Rect)>,
 	/// The focused pane.
@@ -411,6 +417,15 @@ impl Peek {
 	/// `.tp`, which wears the grid face (`--tv-font`) for its thumbnails.
 	pub const fn root(&self) -> NodeId {
 		self.root
+	}
+
+	/// Cards in the level that currently owns the selection.
+	fn cards(&self) -> &[Card] {
+		if self.level == Level::Mission {
+			&self.grid
+		} else {
+			&self.cards
+		}
 	}
 }
 
@@ -651,6 +666,15 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		true
 	} else {
 		match key {
+			// Every host reports F10 as kVK_F10.
+			Key::Other(0x6d) if ev.mods.shift => {
+				let cards = app.peek.cards();
+				if let Some(card) = cards.get(app.peek.selected) {
+					let r = app.ui.rect(card.node);
+					card_menu(app, r.x, r.y + r.h);
+				}
+				true
+			},
 			Key::Enter | Key::Space => {
 				open_selected(app);
 				true
@@ -697,11 +721,7 @@ pub fn move_selection(app: &mut Tern, arrow: Arrow) {
 
 /// Scrolls the selected card of the open level into view.
 fn reveal_selected(app: &mut Tern) {
-	let cards = if app.peek.level == Level::Mission {
-		&app.peek.grid
-	} else {
-		&app.peek.cards
-	};
+	let cards = app.peek.cards();
 	if let Some(node) = cards.get(app.peek.selected).map(|c| c.node) {
 		stencil_kit::focus::reveal(&mut app.ui, node);
 	}
@@ -709,11 +729,7 @@ fn reveal_selected(app: &mut Tern) {
 
 /// Opens the selected card's tab.
 pub fn open_selected(app: &mut Tern) {
-	let cards = if app.peek.level == Level::Mission {
-		&app.peek.grid
-	} else {
-		&app.peek.cards
-	};
+	let cards = app.peek.cards();
 	if let Some(card) = cards.get(app.peek.selected) {
 		let (index, thumb) = (card.index, card.thumb);
 		activate(app, index, thumb);
@@ -909,12 +925,14 @@ fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
 	let ui = &mut app.ui;
 	let r = ui!(ui, host =>
 		<div class="tp-card" role="option" aria-selected="false"
+			on:pointerdown={move |app: &mut Tern, ev| card_press(app, tab, ev)}
 			on:click={move |app: &mut Tern, ev: &mut Event| card_click(app, tab, ev)}>
 			<div ref=thumb class="tp-thumb">
 				<div ref=scene class="tp-scene"/>
 			</div>
 			<div class="tp-label">
 				<span ref=deck class="tp-dk"/>
+				<span class="tn-tc" aria-hidden="true"/>
 				<span ref=title class="tp-t"/>
 				<span ref=meta class="tp-meta"/>
 			</div>
@@ -936,15 +954,40 @@ fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
 	}
 }
 
+/// A secondary press selects the card and opens its menu, never its tab.
+fn card_press(app: &mut Tern, tab: u64, ev: &mut Event) {
+	if ev.button != PointerButton::Secondary && !(cfg!(target_os = "macos") && ev.mods.ctrl) {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	let cards = app.peek.cards();
+	if let Some(at) = cards.iter().position(|c| c.tab == tab) {
+		app.peek.selected = at;
+		mark_selected(app);
+		card_menu(app, ev.x, ev.y);
+	}
+}
+
+/// Opens the selected card's context menu, returning keyboard focus to
+/// the overview even if the action removes that card.
+fn card_menu(app: &mut Tern, x: f32, y: f32) {
+	let cards = app.peek.cards();
+	if let Some(card) = cards.get(app.peek.selected) {
+		let (id, anchor) = (card.tab, card.node);
+		app.ui.focus(app.peek.root);
+		menus::overview_tab(app, id, anchor, x, y);
+	}
+}
+
 /// A click on tab `tab`'s card: opens it. A single click that
 /// [`Session::holds_press`] (another session's card, set to stay) only
 /// selects it; ⏎ or a double click opens it.
 fn card_click(app: &mut Tern, tab: u64, ev: &mut Event) {
-	let cards = if app.peek.level == Level::Mission {
-		&app.peek.grid
-	} else {
-		&app.peek.cards
-	};
+	if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
+		return;
+	}
+	let cards = app.peek.cards();
 	let Some(at) = cards.iter().position(|c| c.tab == tab) else {
 		return;
 	};
@@ -975,6 +1018,7 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	panes.extend(pips);
 	let key = CardKey {
 		title: s.tab_title(tab),
+		color: tab.color,
 		panes,
 		focus: tab.focus,
 		alert: s.tab_alert(tab),
@@ -996,7 +1040,8 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	});
 	let busy = if key.busy { " · running" } else { "" };
 	ui.set_attr(card.node, "aria-label", format!("{}{busy}{alert}", key.title));
-	ui.set_attr(card.node, "title", format!("{}  ↵", key.title));
+	ui.set_attr(card.node, "title", format!("{}  ↵ · Tab menu  ⇧F10", key.title));
+	tabbar::color(ui, card.node, key.color);
 	ui.toggle_class(card.node, "cur", key.active);
 	ui.toggle_class(card.node, "alert", key.alert.is_some());
 	ui.set_style(

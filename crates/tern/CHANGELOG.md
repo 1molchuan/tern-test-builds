@@ -14,6 +14,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **Tab actions in Mission Control and tab peek**: right-click a card (or press ⇧F10) to rename, close, or move the whole tab to another session on the same host, without leaving the overview. Cards now show the tab's color from the sidebar as a dot and a tinted rim
+
 - **`tern plugin install github.com/OWNER/REPO/PATH`** installs the plugin in a folder of a GitHub repository, such as the SDK's examples: `tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/jsonx`
 - **Native prompt in bash, fish and PowerShell**: every prompt style (Settings › Terminal › Prompt) now draws in these shells too, not just zsh, whatever prompt their startup files set
 - **`tern remote setup HOST`** sets a machine up for Tern over your own `ssh` (your `~/.ssh/config`, agent and jump hosts apply): it installs Tern there in your home if it's missing, starts Tern's service for you, lets this device in, pins the host's key and adds the host to your list, reached directly (by its name, or its Tailscale or LAN address when ssh goes through a proxy) or over iroh when UDP 8376 doesn't get through

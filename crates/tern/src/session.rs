@@ -2177,6 +2177,42 @@ impl Session {
 		self.touch();
 	}
 
+	/// Moves the whole tab to the end of `space`, keeping the current
+	/// session and other active tab. Moving its active tab selects a
+	/// neighbor in the source session, or leaves it empty.
+	///
+	/// Returns false for a missing tab or space, the same space, or
+	/// another host (programs cannot move machines).
+	pub fn move_tab_to_space(&mut self, id: u64, space: u64) -> bool {
+		let Some(at) = self.tabs.iter().position(|t| t.id == id) else {
+			return false;
+		};
+		let from = self.tabs[at].space;
+		if from == space || self.space_of(space).is_none() || self.off_host(id, space) {
+			return false;
+		}
+		let active = if self.tab().is_some_and(|t| t.id == id) {
+			self.tabs[at + 1..]
+				.iter()
+				.find(|t| t.space == from)
+				.or_else(|| self.tabs[..at].iter().rfind(|t| t.space == from))
+				.map(|t| t.id)
+		} else {
+			self.tab().map(|t| t.id)
+		};
+		let mut tab = self.tabs.remove(at);
+		tab.space = space;
+		self.tabs.push(tab);
+		self.active = active
+			.and_then(|id| self.tabs.iter().position(|t| t.id == id))
+			.unwrap_or(0);
+		if self.recent.get(&from) == Some(&id) {
+			self.recent.remove(&from);
+		}
+		self.touch();
+		true
+	}
+
 	// ------------------------------------------------------------ spaces
 
 	/// The current space.
@@ -2580,24 +2616,8 @@ impl Session {
 		if self.space_of(space).is_none() || self.off_host(pane, space) {
 			return false;
 		}
-		let from = self.tabs[at].space;
 		if self.tabs[at].root == Node::Leaf(pane) {
-			if from == space {
-				return false;
-			}
-			let mut tab = self.tabs.remove(at);
-			if self.active > at {
-				self.active -= 1;
-			}
-			tab.space = space;
-			self.tabs.push(tab);
-			self.touch();
-			// Switching back to a space shows one of its own tabs.
-			let tabs = &self.tabs;
-			self
-				.recent
-				.retain(|&sp, &mut id| tabs.iter().any(|t| t.id == id && t.space == sp));
-			return true;
+			return self.move_tab_to_space(self.tabs[at].id, space);
 		}
 		let pips = self.detach(pane);
 		let id = self.id_on(hosts::host_of(pane));
@@ -3988,6 +4008,78 @@ mod tests {
 		s.move_tab_to(a[1], 9);
 		assert_eq!(ids(&s, first), [a[0], a[2], a[1]]);
 		assert_eq!(s.tab().map(|t| t.id), Some(a[1]));
+	}
+
+	#[test]
+	fn moving_a_whole_tab_keeps_its_panes_and_the_other_active_tab() {
+		let mut s = session();
+		let source = s.space;
+		s.split(Axis::Row);
+		let floating = s.focus_id().unwrap();
+		assert!(s.float(floating, None, None));
+		s.split(Axis::Column);
+		s.rename_tab(Some("server"));
+		let id = s.tab().unwrap().id;
+		s.color_tab(id, Some(TabColor::Teal));
+		let mut moved = s.tab().unwrap().clone();
+		let destination = s.new_space(Some(String::from("website")));
+		let active = s.tab().unwrap().id;
+		moved.space = destination;
+
+		assert!(s.move_tab_to_space(id, destination));
+		assert_eq!(s.tab().unwrap().id, active);
+		assert_eq!(s.tabs.last(), Some(&moved));
+		for pane in moved.blocks() {
+			assert_eq!(s.pane_space(pane), Some(destination));
+			assert!(s.pane(pane).is_some());
+		}
+		s.switch_space(source);
+		assert!(s.tab().is_none(), "the emptied session must not recall the moved tab");
+		s.switch_space(destination);
+		assert_eq!(s.tab().unwrap().id, active);
+	}
+
+	#[test]
+	fn moving_the_active_tab_selects_a_source_neighbor_or_leaves_it_empty() {
+		let mut s = session();
+		let source = s.space;
+		let first = s.tab().unwrap().id;
+		s.new_tab();
+		let second = s.tab().unwrap().id;
+		s.new_tab();
+		let third = s.tab().unwrap().id;
+		let destination = s.new_space(None);
+		s.switch_space(source);
+		s.select_space_tab(1);
+
+		assert!(s.move_tab_to_space(second, destination));
+		assert_eq!(s.space, source);
+		assert_eq!(s.tab().unwrap().id, third, "prefer the next source tab");
+		assert!(s.move_tab_to_space(third, destination));
+		assert_eq!(s.tab().unwrap().id, first, "fall back to the previous source tab");
+		assert!(s.move_tab_to_space(first, destination));
+		assert_eq!(s.space, source);
+		assert!(s.tab().is_none());
+	}
+
+	#[test]
+	fn moving_a_tab_rejects_missing_same_and_cross_host_destinations() {
+		let mut s = session();
+		let id = s.tab().unwrap().id;
+		let remote = hosts::tagged(1, 50);
+		s.spaces.push(Space {
+			id:     remote,
+			name:   String::from("remote"),
+			locked: false,
+			note:   None,
+		});
+		let before = s.tabs.clone();
+		assert!(!s.move_tab_to_space(id, s.space));
+		assert!(!s.move_tab_to_space(id, u64::MAX));
+		assert!(!s.move_tab_to_space(u64::MAX, remote));
+		assert!(!s.move_tab_to_space(id, remote));
+		assert_eq!(s.tabs, before);
+		assert_eq!(s.tab().unwrap().id, id);
 	}
 
 	#[test]

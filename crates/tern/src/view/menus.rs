@@ -8,7 +8,10 @@ use stencil_termview::{GridMenu, TermHost};
 use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
 use super::{Tern, ask, browser, commands::Command, file, tabbar};
-use crate::{session::TabColor, settings::LinkTarget};
+use crate::{
+	session::{TabColor, hosts::host_of},
+	settings::LinkTarget,
+};
 
 /// Most spelling guesses the pane menu offers (as text fields do).
 const MAX_GUESSES: usize = 5;
@@ -40,9 +43,11 @@ fn opener(app: &Tern) -> Option<NodeId> {
 /// What the rename field names.
 #[derive(Clone, Debug, Default)]
 enum Renaming {
-	/// The active tab.
+	/// No rename field is open.
 	#[default]
-	Tab,
+	None,
+	/// The tab with this stable id.
+	Tab(u64),
 	/// The current session.
 	Session,
 	/// A remote host in the window.
@@ -408,6 +413,39 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	open_at(app, x, y, items);
 }
 
+/// Opens an overview card's menu without activating its tab or session.
+pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
+	let Some(tab) = app.session.tabs.iter().find(|t| t.id == id) else {
+		return;
+	};
+	let destinations: Vec<MenuItem<Tern>> = app
+		.session
+		.spaces
+		.iter()
+		.filter(|s| s.id != tab.space && host_of(s.id) == host_of(tab.space))
+		.map(|space| {
+			let to = space.id;
+			MenuItem::new(space.name.clone()).on_click(move |app: &mut Tern| {
+				app.session.move_tab_to_space(id, to);
+				app.render();
+			})
+		})
+		.collect();
+	let no_destination = destinations.is_empty();
+	open_at(app, x, y, vec![
+		MenuItem::new("Rename tab…")
+			.lead(Icon::Pen)
+			.on_click(move |app: &mut Tern| rename_tab(app, id, anchor)),
+		MenuItem::submenu("Move tab to session", destinations).disabled(no_destination),
+		MenuItem::separator(),
+		MenuItem::new("Close tab")
+			.lead(Command::CloseTab.icon())
+			.on_click(move |app: &mut Tern| {
+				super::guard::close(app, super::guard::Target::Tab(id));
+			}),
+	]);
+}
+
 /// The tab menu's color swatches (`.tn-tc-sws`, detached): none, then
 /// every [`TabColor`], `current` checked. A click labels the active tab.
 fn swatches(ui: &mut Ui<Tern>, current: Option<TabColor>) -> NodeId {
@@ -433,16 +471,20 @@ fn swatches(ui: &mut Ui<Tern>, current: Option<TabColor>) -> NodeId {
 /// Opens the rename field under the tab switcher (or the active tab),
 /// holding the tab's name.
 pub fn rename(app: &mut Tern) {
+	if let Some(id) = app.session.tab().map(|t| t.id) {
+		rename_tab(app, id, tabbar::anchor(app));
+	}
+}
+
+/// Opens the shared rename field for a tab, active or not, at its card.
+fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 	close(app);
-	let Some(tab) = app.session.tab() else {
+	let Some(tab) = app.session.tabs.iter().find(|t| t.id == id) else {
 		return;
 	};
-	let current = tab
-		.name
-		.clone()
-		.unwrap_or_else(|| app.session.tab_title(tab));
-	let anchor = tabbar::anchor(app);
+	let current = app.session.tab_title(tab);
 	open_rename(app, "Rename tab", &current, "empty follows the pane", anchor);
+	app.menus.target = Renaming::Tab(id);
 }
 
 /// Opens the rename field under the session button, holding the current
@@ -501,7 +543,7 @@ fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: 
 	place_at(&mut app.ui, r.root, anchor.x, anchor.y + anchor.h + 6.0);
 	app.ui.focus(r.input);
 	app.menus.rename = Some((r.root, r.input));
-	app.menus.target = Renaming::Tab;
+	app.menus.target = Renaming::None;
 }
 
 /// The rename field's keys: Enter saves, Esc cancels; ⇥ stays in the field.
@@ -516,7 +558,8 @@ fn rename_key(app: &mut Tern, ev: &mut Event) {
 		Some(Key::Enter) => {
 			let name = app.ui.input_value(input).to_owned();
 			match std::mem::take(&mut app.menus.target) {
-				Renaming::Tab => app.session.rename_tab(Some(&name)),
+				Renaming::None => {},
+				Renaming::Tab(id) => app.session.name_tab(id, Some(&name)),
 				Renaming::Session => {
 					let space = app.session.space;
 					app.session.rename_space(space, name);

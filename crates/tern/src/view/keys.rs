@@ -79,7 +79,7 @@
 //! | ⌃⌘T | change theme (the picker previews live; ↵ keeps, Esc restores) |
 //! | ↵ | restart an exited pane's shell |
 //! | ⇧⌘I | needs-attention inbox (↑↓ select, ↵ go to the pane, ⌫ dismiss, ⌘⌫ clear all, Esc close) |
-//! | ⌃⌥↓ / ⌃⌥↑ | tab peek / Mission Control, or back (open: ←→↑↓ select, ↵ open, Esc close) |
+//! | ⌃⌥↓ / ⌃⌥↑ | tab peek / Mission Control, or back (open: ←→↑↓ select, ↵ open, ⇧F10 tab menu, Esc close) |
 //! | ⇧⌘S | horizontal ↔ vertical tabs |
 //! | ⌘B (PCs: Ctrl+Alt+Shift+\\) | hide the vertical tab column to a strip at the window's edge, or show it again (`sidebar`; ⌘B is a new branch in a git block, bold in a Markdown view or a SQLite sheet) |
 //! | ⌃⇧⇥ | show the previous tab (the last one shown; again: back) |
