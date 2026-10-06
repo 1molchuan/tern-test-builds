@@ -415,30 +415,29 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	Ok(out)
 }
 
-/// `tern remote host-key [--state-dir DIR]`: the service's iroh endpoint id
-/// and fingerprint as one JSON line, making the host key first if there is
-/// none (what a cloud machine's bootstrap reports back). The service is the
-/// one in `DIR`, else the installed one ([`key_service`]).
+/// `tern remote host-key [--user | --state-dir DIR]`: the service's iroh
+/// endpoint id and fingerprint as one JSON line, making the host key first
+/// if there is none (what a cloud machine's bootstrap reports back). The
+/// service is the one in `DIR`; with `--user` this user's own `tern remote
+/// serve --user`, installed or not (root's own, which setup may run
+/// detached, among them); else the installed one ([`key_service`]).
 pub(super) fn host_key_main(args: &[String]) -> ExitCode {
-	let flag = match args {
-		[] => None,
-		[flag, dir] if flag == "--state-dir" => Some(PathBuf::from(dir)),
-		_ => {
-			eprintln!("usage: tern remote host-key [--state-dir DIR]");
-			return ExitCode::from(2);
-		},
-	};
 	let fail = |message: &str| {
 		eprintln!("tern remote host-key: {message}");
 		ExitCode::FAILURE
 	};
 	// SAFETY: geteuid has no preconditions.
 	let root = unsafe { libc::geteuid() } == 0;
-	let (user, flag) = match flag {
-		Some(dir) => (true, Some(dir)),
-		None => match key_service(root, install::installed) {
+	let (user, flag) = match args {
+		[] => match key_service(root, install::installed) {
 			Ok(service) => service,
 			Err(why) => return fail(why),
+		},
+		[flag] if flag == "--user" => (true, install::installed(true).and_then(|s| s.state_dir)),
+		[flag, dir] if flag == "--state-dir" => (true, Some(PathBuf::from(dir))),
+		_ => {
+			eprintln!("usage: tern remote host-key [--user | --state-dir DIR]");
+			return ExitCode::from(2);
 		},
 	};
 	let Some(dir) = state_dir(user, flag.as_deref()) else {
@@ -467,13 +466,14 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 	ExitCode::SUCCESS
 }
 
-/// Whose host key `tern remote host-key` shows without `--state-dir`:
-/// whether it is a `--user` service's and the `--state-dir` it was
-/// installed with. Someone other than `root` (`installed(true)`, else
-/// `installed(false)`: as [`install::installed`]) gets their own user
-/// service, else the system's file when it runs a `--user` service (a cloud
-/// machine's), else their own default; root gets the system service. A host
-/// key the caller cannot have is an error saying who can.
+/// Whose host key `tern remote host-key` shows without `--user` or
+/// `--state-dir`: whether it is a `--user` service's and the `--state-dir`
+/// it was installed with. Everyone, root included, gets their own user
+/// service (`installed(true)`, as [`install::installed`]); else the
+/// system's file (`installed(false)`): root gets the system service, anyone
+/// else theirs when it runs a `--user` service (a cloud machine's); else,
+/// nothing installed, root the system service's default and anyone else
+/// their own. A host key the caller cannot have is an error saying who can.
 ///
 /// # Errors
 /// The system service's key asked for without root, and a `--user` service
@@ -482,23 +482,20 @@ fn key_service(
 	root: bool,
 	installed: impl Fn(bool) -> Option<install::Installed>,
 ) -> Result<(bool, Option<PathBuf>), &'static str> {
-	if root {
-		return match installed(false) {
-			Some(service) if service.user => Err(
-				"the installed service is a --user one: run `tern remote host-key` as the user it \
-				 runs as",
-			),
-			Some(service) => Ok((false, service.state_dir)),
-			None => Ok((false, None)),
-		};
+	if let Some(own) = installed(true).filter(|service| service.user) {
+		return Ok((true, own.state_dir));
 	}
-	match installed(true).or_else(|| installed(false)) {
-		Some(service) if service.user => Ok((true, service.state_dir)),
-		Some(_) => Err(
-			"the system service's host key is root's: run `sudo tern remote host-key` (or pass \
-			 --state-dir DIR for a `tern remote serve --user` of yours)",
+	match (root, installed(false)) {
+		(true, Some(service)) if service.user => Err(
+			"the installed service is a --user one: run `tern remote host-key` as the user it runs as",
 		),
-		None => Ok((true, None)),
+		(true, Some(service)) => Ok((false, service.state_dir)),
+		(false, Some(service)) if service.user => Ok((true, service.state_dir)),
+		(false, Some(_)) => Err(
+			"the system service's host key is root's: run `sudo tern remote host-key` (or pass \
+			 --user for a `tern remote serve --user` of yours)",
+		),
+		(_, None) => Ok((!root, None)),
 	}
 }
 
@@ -610,10 +607,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			Origin::File(path) | Origin::Missing(path) => {
 				format!("add an [[allow]] rule to {}", path.display())
 			},
-			Origin::OwnKeys => {
-				String::from("serving root takes --access FILE with a rule naming root")
-			},
-			Origin::Inline => String::from("add an [[allow]] rule"),
+			Origin::OwnKeys | Origin::Inline => String::from("add an [[allow]] rule"),
 		};
 		tracing::warn!(policy = %policy.describe(), "every login will be refused: {fix}");
 	}
@@ -2340,18 +2334,24 @@ mod tests {
 				(!user).then(|| Installed { user: false, state_dir: state_dir.map(PathBuf::from) })
 			}
 		}
-		// Root: the system service, where it was installed (or the default).
+		// Root without a service of its own: the system service, where it was
+		// installed (or the default).
 		let moved = Some(PathBuf::from("/home/.tern"));
 		assert_eq!(key_service(true, system(Some("/home/.tern"))), Ok((false, moved)));
 		assert_eq!(key_service(true, |_| None), Ok((false, None)));
 		// Anyone else is not shown a key of their own in its place.
 		assert!(key_service(false, system(None)).is_err_and(|why| why.contains("sudo")));
-		// Their own user service, or a system unit running a --user service
-		// (a cloud machine's), or nothing installed: theirs.
+		// Their own user service (root's included, the system's installed or
+		// not), or a system unit running a --user service (a cloud machine's),
+		// or nothing installed: theirs.
 		let mine = |user: bool| {
 			user.then(|| Installed { user: true, state_dir: Some(PathBuf::from("/srv/me")) })
 		};
+		let both =
+			|user: bool| Some(Installed { user, state_dir: user.then(|| PathBuf::from("/srv/me")) });
 		assert_eq!(key_service(false, mine), Ok((true, Some(PathBuf::from("/srv/me")))));
+		assert_eq!(key_service(true, mine), Ok((true, Some(PathBuf::from("/srv/me")))));
+		assert_eq!(key_service(true, both), Ok((true, Some(PathBuf::from("/srv/me")))));
 		let cloud = |user: bool| (!user).then_some(Installed { user: true, state_dir: None });
 		assert_eq!(key_service(false, cloud), Ok((true, None)));
 		assert!(key_service(true, cloud).is_err(), "root is not the user it runs as");

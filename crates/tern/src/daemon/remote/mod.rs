@@ -24,9 +24,9 @@
 //!   that user.
 //! - **User** (`tern remote serve --user`; `tern remote install --user` writes
 //!   a systemd user unit or launch agent for it): serves only the invoking
-//!   user's own daemon; no login switching, no root. Its default policy lets
-//!   the keys in `~/.ssh/authorized_keys` in (and nothing else; never for
-//!   root); its host key lives in Tern's config directory (or `--state-dir`).
+//!   user's own daemon (root's, run by root); no login switching. Its default
+//!   policy lets the keys in `~/.ssh/authorized_keys` in (and nothing else);
+//!   its host key lives in Tern's config directory (or `--state-dir`).
 //!
 //! `tern remote setup [user@]HOST` and the Add remote host dialog ([`Setup`])
 //! do all of that from the client over the system's `ssh`: install Tern in
@@ -368,7 +368,7 @@ pub fn main() -> ExitCode {
 			eprintln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
 				 FILE] [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
-				 tern remote host-key [--state-dir DIR]\n       tern remote install [--user] \
+				 tern remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
 				 [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote update \
 				 [HOST]\n       tern remote trust HOST FINGERPRINT\n       tern remote setup \
 				 [user@]HOST[:SSH-PORT]\n       tern remote doctor [user@]HOST | --host [--mode \

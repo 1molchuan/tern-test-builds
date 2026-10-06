@@ -198,16 +198,16 @@ impl Policy {
 	}
 
 	/// User mode's policy without a file: any key in `user`'s own
-	/// `authorized_keys` acts as `user` — unless `user` is root, which
-	/// needs an explicit policy.
+	/// `authorized_keys` acts as `user`, root included (the rule names
+	/// `user`; only `users = ["*"]` never admits root): root's own service
+	/// lets root's own keys in, as `sshd` does by default.
 	pub(super) fn own_keys(user: &str) -> Self {
-		let users = if user == "root" {
-			Vec::new()
-		} else {
-			vec![user.to_owned()]
-		};
 		Self {
-			rules: vec![Rule { method: Some(MethodName::SshKey), identity: String::from("*"), users }],
+			rules: vec![Rule {
+				method:   Some(MethodName::SshKey),
+				identity: String::from("*"),
+				users:    vec![user.to_owned()],
+			}],
 			origin: Origin::OwnKeys,
 			..Self::default()
 		}
@@ -238,9 +238,6 @@ impl Policy {
 			Origin::Missing(path) => {
 				format!("{} (missing: every login is refused)", path.display())
 			},
-			Origin::OwnKeys if self.is_empty() => String::from(
-				"the built-in user-mode policy (root needs --access with a rule naming it)",
-			),
 			Origin::OwnKeys => {
 				String::from("the built-in user-mode policy (any key in your own authorized_keys)")
 			},
@@ -390,11 +387,14 @@ mod tests {
 	}
 
 	#[test]
-	fn user_mode_admits_own_keys_but_never_root() {
+	fn user_mode_admits_own_keys_only_as_its_user_root_included() {
 		let mine = Policy::own_keys("can");
 		assert!(mine.allows(Method::SshKey, "SHA256:x", "can", 502));
 		assert!(!mine.allows(Method::SshKey, "SHA256:x", "other", 503));
+		assert!(!mine.allows(Method::SshKey, "SHA256:x", "root", 0));
 		assert!(!mine.allows(Method::Tailscale, "can@github", "can", 502));
-		assert!(!Policy::own_keys("root").allows(Method::SshKey, "SHA256:x", "root", 0));
+		let root = Policy::own_keys("root");
+		assert!(root.allows(Method::SshKey, "SHA256:x", "root", 0));
+		assert!(!root.allows(Method::SshKey, "SHA256:x", "toor", 0), "not a uid-0 alias");
 	}
 }

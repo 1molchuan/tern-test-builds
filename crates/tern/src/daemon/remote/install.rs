@@ -16,7 +16,7 @@
 //!   on a terminal, it asks whether to allow the invoking user; otherwise the
 //!   policy allows nobody and it says so loudly, with the rule to add. It never
 //!   allows everyone by default.
-//! - **User** (`--user`, without root): a systemd user unit
+//! - **User** (`--user`, by any user, root included): a systemd user unit
 //!   (`~/.config/systemd/user`, started with the user's manager: at boot with
 //!   `loginctl enable-linger`) or a launch agent (`~/Library/LaunchAgents`)
 //!   running `tern remote serve --user`, its host key in Tern's config
@@ -545,12 +545,6 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	// SAFETY: geteuid has no preconditions.
 	let root = unsafe { libc::geteuid() } == 0;
 	let account = if args.user {
-		if root && !staging {
-			return fail(
-				"--user installs a service for you, not root: run it as yourself (the system service \
-				 is `sudo tern remote install`)",
-			);
-		}
 		match Account::current() {
 			Some(account) => Some(account),
 			None => return fail("this user has no password database entry"),

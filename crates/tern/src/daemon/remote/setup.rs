@@ -26,7 +26,8 @@
 //!    outlives the login; a login over `ssh` without a logind session reaches
 //!    the lingering manager at `/run/user/<uid>`) or launchd start one; with
 //!    neither, `tern remote serve --user` runs detached until the next reboot.
-//!    A system service holds the port, so then nothing is started. `tern remote
+//!    Logged in as root, that is root's own service, serving root alone. A
+//!    system service holds the port, so then nothing is started. `tern remote
 //!    host-key` says the service's key.
 //! 5. **Route**: that key, learned over SSH, is pinned for its endpoint id. UDP
 //!    8376 is probed at once on the host name `ssh` connects to (unless a
@@ -111,7 +112,9 @@ const USAGE: &str = "usage: tern remote setup [user@]HOST[:SSH-PORT]";
 /// Reports what the host is and has, as `@key=value` lines. A `tern`
 /// counts (`@tern`, `@version`) only when it answers `--version` within 5 s
 /// (an old build opens a window instead) and has `tern remote host-key` and
-/// `tern remote install --user`; the first other one found is `@stale`.
+/// `tern remote install --user` (as root, `tern remote host-key --user` too:
+/// a Tern that serves root its own service); the first other one found is
+/// `@stale`.
 const INSPECT: &str = r#"set -u
 bounded() {
 	if command -v timeout >/dev/null 2>&1; then
@@ -126,7 +129,12 @@ bounded() {
 	fi
 }
 capable() {
-	bounded "$1" remote host-key --setup-probe 2>&1 | grep -q '^usage: tern remote host-key' \
+	if [ "$(id -u)" = 0 ]; then
+		usage='^usage: tern remote host-key \[--user'
+	else
+		usage='^usage: tern remote host-key'
+	fi
+	bounded "$1" remote host-key --setup-probe 2>&1 | grep -q "$usage" \
 		&& bounded "$1" remote install --setup-probe 2>&1 | grep -q -- '--user'
 }
 main() {
@@ -339,10 +347,16 @@ main() {
 			|| fail "tern remote serve --user stopped: $(tail -n 1 "$logs/remote.log")"
 		;;
 	esac
-	if out=$("$tern" remote host-key 2>/dev/null); then
+	# Root's own service keeps its key apart from the system service's.
+	if [ "$start" != system ] && [ "$(id -u)" = 0 ]; then
+		set -- --user
+	else
+		set --
+	fi
+	if out=$("$tern" remote host-key "$@" 2>/dev/null); then
 		printf '@hostkey=%s\n' "$out"
 	else
-		printf '@hostkey-error=%s\n' "$("$tern" remote host-key 2>&1 >/dev/null | tail -n 1)"
+		printf '@hostkey-error=%s\n' "$("$tern" remote host-key "$@" 2>&1 >/dev/null | tail -n 1)"
 	fi
 }
 main </dev/null
@@ -1294,15 +1308,6 @@ impl<'a> Ssh<'a> {
 		}
 		let report = Report::parse(&ran.pairs);
 		let host = self.host();
-		if report.user == "root" {
-			return Err(Halt::failed(
-				step,
-				format!(
-					"Log in to {host} as yourself, not root: Tern's own service serves one user, and \
-					 never root"
-				),
-			));
-		}
 		let system = format!("{} {}", report.os, report.arch);
 		match (report.working(), &report.stale) {
 			(Some((path, version)), _) => {

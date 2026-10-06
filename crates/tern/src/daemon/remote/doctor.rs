@@ -704,8 +704,15 @@ mod host {
 		};
 		// SAFETY: geteuid has no preconditions.
 		let root = unsafe { libc::geteuid() } == 0;
+		// Root's own user service when it has one, else the system's; anyone
+		// else's unless only the system's is installed.
 		let user = args.user.unwrap_or_else(|| {
-			args.authorized_keys.is_some() || (!root && !unit_path(false, &me.home).exists())
+			args.authorized_keys.is_some()
+				|| if root {
+					unit_path(true, &me.home).exists()
+				} else {
+					!unit_path(false, &me.home).exists()
+				}
 		});
 		let state = args
 			.state_dir
@@ -795,13 +802,7 @@ mod host {
 	fn policy_check(path: Option<&Path>, me: &str) -> (Check, Option<Policy>) {
 		let Some(path) = path else {
 			let policy = Policy::own_keys(me);
-			let check = if policy.is_empty() {
-				Check::fail("policy", policy.describe())
-					.fix("serve root with an access policy naming it (--access FILE)")
-			} else {
-				Check::ok("policy", policy.describe())
-			};
-			return (check, Some(policy));
+			return (Check::ok("policy", policy.describe()), Some(policy));
 		};
 		let policy = match Policy::load(path) {
 			Ok(policy) => policy,

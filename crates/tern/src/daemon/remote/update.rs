@@ -3,13 +3,13 @@
 //! --user`), to the newest build.stencil.so build of its target.
 //!
 //! Run from the installation the service runs: as root for the system
-//! service (`sudo tern remote update`), as the user for theirs (`tern remote
-//! update`, restarting it through their systemd manager or launchd's
-//! `gui/<uid>` domain). Builds are for accounts with Tern access, and a
-//! server rarely has a browser, so it signs in with a device code
-//! ([`account::device_code`]): the link it prints opens anywhere, and once
-//! the code is confirmed there it goes on with an access token it keeps
-//! nowhere. It installs the build as an update does
+//! service (`sudo tern remote update`), as the user for theirs, root's own
+//! included (`tern remote update`, restarting it through their systemd
+//! manager or launchd's `gui/<uid>` domain). Builds are for accounts with
+//! Tern access, and a server rarely has a browser, so it signs in with a
+//! device code ([`account::device_code`]): the link it prints opens
+//! anywhere, and once the code is confirmed there it goes on with an access
+//! token it keeps nowhere. It installs the build as an update does
 //! ([`update::install_newest`]: checked, unpacked, swapped in, the old
 //! build renamed aside for the programs still running it) and restarts the
 //! service if it runs, which tells connected windows: they reconnect at
@@ -91,9 +91,10 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		eprintln!("tern remote update: {message}");
 		ExitCode::FAILURE
 	};
+	// This user's own service (root's too), else, as root, the system's.
+	let user = Account::current().is_some_and(|account| user_service_path(&account.home).exists());
 	// SAFETY: geteuid has no preconditions.
-	let user = unsafe { libc::geteuid() } != 0;
-	if user && !Account::current().is_some_and(|account| user_service_path(&account.home).exists()) {
+	if !user && unsafe { libc::geteuid() } != 0 {
 		return fail(
 			"run it as root, as the service runs: sudo tern remote update (or install your own with \
 			 tern remote install --user)",
