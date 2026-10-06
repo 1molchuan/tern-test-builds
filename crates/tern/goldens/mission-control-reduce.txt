@@ -17,6 +17,9 @@ run "ls -la"
 tab new
 split down
 run "git log --oneline -6"
+# Populate the retained frames before freezing the capture clock.
+peek mission
+peek close
 freeze-anims
 peek mission
 motion-at 1

@@ -204,7 +204,7 @@ pub(crate) fn reconcile<A: HasUi>(
 	}
 	let base = cx.origin.unwrap_or_else(|| {
 		let main = cx.st.regions[0];
-		cx.ui.offset_in(m.el, main)[1]
+		cx.ui.scrolled_offset_in(m.el, main)[1] + cx.ui.node(main).scroll[1]
 	});
 	for (offset, id) in chosen.iter().enumerate() {
 		let origin = std::mem::replace(

@@ -16,6 +16,9 @@ tab new
 rename "build"
 run "printf 'compiling stencil-tern\\n   Finished release in 41.2s\\n'"
 tab 2
+# Populate the retained frames before freezing the capture clock.
+peek strip
+peek close
 freeze-anims
 # ⌃⌥↓: already fully open.
 key ctrl+alt+ArrowDown

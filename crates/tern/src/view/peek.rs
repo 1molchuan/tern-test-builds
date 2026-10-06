@@ -1,4 +1,4 @@
-//! Tab peek and Mission Control: live thumbnails of the tabs.
+//! Tab peek and Mission Control: retained thumbnails of the tabs.
 //!
 //! Three levels ([`Level`]) on one continuous position: closed (0), peek
 //! (1: a strip of the current session's tabs across the top of the panel,
@@ -24,42 +24,25 @@
 //! and guarded close actions without activating its tab. Color labels
 //! match the tab list, with a dot and a tinted thumbnail rim.
 //!
-//! Thumbnails are live and cheap: each pane in a thumbnail is a
-//! `stencil_termview` mirror (`Grid::mirror`) of the pane's own grid, a
-//! second paint of the rows the grid already parsed and shaped (no copy of
-//! the screen, no second terminal, no offscreen render), laid out at the
-//! stage's real size and scaled down with one `transform` per card. A
-//! program's surfaces show in it as copies of their views: inline ones in
-//! the mirror's copies of their blocks, a screen-mode one (an app covering
-//! the pane) in its copy of the cover. Grids of tabs out of sight are
-//! redrawn from their terminals at most every [`THUMB_MS`] while a level is
-//! open; the active tab's grids draw as always. A native block (git, file,
-//! browser, …) has no grid to mirror: its thumbnails draw a still of its
-//! body, one local GPU capture (`Still`) per pane at the thumbnails'
-//! scale, taken as its card mounts (a tab out of sight lays the pane out
-//! transparently for that one frame) and released when the overlay closes.
-//! A browser block's page is a native view, which no capture sees: the
-//! overlay freezes the view (its page area, on the stage too, draws a still
-//! of the page in its place) and asks it for a fresh still, and the capture
-//! waits for that still ([`PAGE_STILL_MS`] at most; a host that takes none,
-//! the web's or a headless one, shows the page's card). The live page comes
-//! back as the overlay closes.
+//! Cards draw one retained GPU frame per tab, shared by the strip and grid.
+//! [`super::thumbs`] owns the bounded cache and one darkroom refresh job:
+//! dirty tabs rotate at 100 ms intervals while the overlay is still. Copies
+//! and mirrors exist only while that tab settles and captures; warm reopen
+//! shows the previous frames immediately. Native bodies and frozen browser
+//! pages use the same capture path. Closing drops the work scene and thaws
+//! pages, but keeps the last successful images until replacement or eviction.
 //! Splits are drawn as the tab lays them out, with the tab's Deck icon,
 //! title and alert or busy state under each thumbnail.
 
-use std::rc::Rc;
-
 use stencil_kit::motion::Spring;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, NodeId, PaintCx, Painter, PointerButton, ScrollPhase,
-	SwipeDirection,
+	Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollPhase, SwipeDirection,
 	css::{Length, Position, Property as P, TimingFunction, TransformFn, Value},
-	gfx,
-	snapshot::{Snapshot, SnapshotStatus},
+	paint::client_rect,
 	ui,
 };
 
-use super::{Tern, deck, menus, stage, tabbar};
+use super::{Tern, deck, menus, stage, tabbar, thumbs};
 use crate::{
 	layout::Rect,
 	session::{Alert, Session, TabColor},
@@ -78,9 +61,6 @@ const DAMPING: f64 = 33.0;
 const ARRIVE_MS: f64 = 420.0;
 /// `--out`.
 const OUT: TimingFunction = TimingFunction::CubicBezier(0.16, 1.0, 0.3, 1.0);
-/// Most often the grids of tabs out of sight redraw for their thumbnails
-/// (ms).
-pub const THUMB_MS: f64 = 100.0;
 /// Inset of the strip and the grid from the panel's edges (px).
 const PAD: f32 = 16.0;
 /// Gap between cards (px).
@@ -88,18 +68,6 @@ const GAP: f32 = 12.0;
 /// Label row under a thumbnail (px at the default font size: the row
 /// follows the font size, `peek.css`).
 const LABEL: f32 = 30.0;
-/// How long a browser block's thumbnails wait for a still of its page
-/// before its pane is captured anyway, with the page's card (ms).
-///
-/// Hosts
-/// answer within a few frames (Windows' PNG round trip within a few more);
-/// one that does not (a page before its first frame, a failed capture, a
-/// headless host) costs this.
-pub const PAGE_STILL_MS: f64 = 300.0;
-/// Whether the host takes stills of web pages
-/// ([`stencil_ui::Document::web_snapshot`]): every native one; the web's
-/// never answers, so its browser thumbnails show the page's card at once.
-const PAGE_STILLS: bool = !cfg!(target_arch = "wasm32");
 /// Narrowest and widest strip thumbnails (px).
 const STRIP_W: (f32, f32) = (150.0, 232.0);
 /// Mission Control thumbnails: the narrowest a column gets and the widest
@@ -321,40 +289,23 @@ struct CardKey {
 /// One mounted card.
 struct Card {
 	/// The tab's index into [`Session::tabs`].
-	index:   usize,
+	index:       usize,
 	/// The tab's id.
-	tab:     u64,
+	tab:         u64,
 	/// `.tp-card`.
-	node:    NodeId,
+	node:        NodeId,
 	/// `.tp-thumb`.
-	thumb:   NodeId,
-	/// `.tp-scene`, the stage-sized box scaled into the thumbnail.
-	scene:   NodeId,
+	thumb:       NodeId,
+	/// Placeholder Deck glyph, hidden when a retained image is available.
+	placeholder: NodeId,
 	/// `.tp-t`.
-	title:   NodeId,
+	title:       NodeId,
 	/// `.tp-dk`, the Deck icon's host.
-	deck:    NodeId,
+	deck:        NodeId,
 	/// `.tp-meta`.
-	meta:    NodeId,
-	/// Mirrors in the scene: (pane id, mirror).
-	mirrors: Vec<(u64, NodeId)>,
-	/// Native panes' bodies in the scene, drawing their stills: (pane id,
-	/// `.tp-body`).
-	natives: Vec<(u64, NodeId)>,
+	meta:        NodeId,
 	/// What it shows.
-	key:     Option<CardKey>,
-}
-
-/// A still of a native pane's body ([`stage::Stage::native_body`]) that
-/// its thumbnails draw.
-struct Still {
-	/// The pane.
-	pane: u64,
-	/// Its place in its tab when captured (fractions of the stage).
-	rect: Rect,
-	/// The capture, shared by every thumbnail of the pane; `None` while
-	/// the pane waits for its page's still ([`Peek::waiting`]).
-	shot: Option<Snapshot>,
+	key:         Option<CardKey>,
 }
 
 /// Geometry of the open levels, from the panel's size.
@@ -399,18 +350,6 @@ pub struct Peek {
 	groups:   Vec<(u64, NodeId, usize)>,
 	/// The geometry last applied.
 	geometry: Geometry,
-	/// Document time the hidden tabs' grids last drew (ms).
-	drawn:    f64,
-	/// A catch-up redraw of the thumbnails is scheduled.
-	pending:  bool,
-	/// Stills of the native panes the thumbnails show.
-	stills:   Vec<Still>,
-	/// Browser blocks whose web views the overlay froze for their
-	/// thumbnails (`page`), thawed as it closes.
-	frozen:   Vec<u64>,
-	/// Browser blocks whose thumbnails wait for a still of the page, with
-	/// the document time it was asked for (ms).
-	waiting:  Vec<(u64, f64)>,
 }
 
 impl Peek {
@@ -450,12 +389,14 @@ pub fn mount(app: &mut Tern) {
 			<div class="tp-back" title="Back to the terminal  Esc"
 				on:click={|app: &mut Tern, _| go(app, Level::Closed, false)}/>
 			<div ref=mc class="tp-mc" role="listbox" aria-label="Every tab by session"/>
+			<div ref=room class="tp-room" aria-hidden="true"/>
 		</div>
 	);
 	stencil_kit::focus::contain(ui, r.root);
 	app.peek.root = r.root;
 	app.peek.strip = r.strip;
 	app.peek.mc = r.mc;
+	thumbs::mount(app, r.room);
 	let body = app.ui.body();
 	app.ui.on(body, EventKind::Swipe, swipe);
 }
@@ -622,7 +563,10 @@ fn activate(app: &mut Tern, index: usize, thumb: NodeId) {
 /// way gives the stage up first.
 fn open_views(app: &mut Tern) {
 	super::tabswipe::settle(app);
-	app.peek.drawn = f64::NEG_INFINITY;
+	app.ui.flush();
+	sync_geometry(app);
+	thumbs::sync(app);
+	thumbs::open(app);
 	sync_views(app);
 }
 
@@ -760,18 +704,122 @@ fn spaces(s: &Session) -> Vec<u64> {
 	ids
 }
 
-/// Syncs while open: cards, thumbnails and geometry.
+/// Structural render: prune even while closed, update chrome and cache keys.
 pub fn sync(app: &mut Tern) {
+	thumbs::sync(app);
 	if is_open(app) && !zooming(app) {
+		sync_geometry(app);
 		sync_views(app);
 	}
 }
 
-/// Rebuilds what changed: the strip always, Mission Control once the
-/// position reaches it; then redraws the thumbnails' grids.
+/// Output-only render: no geometry flush, titles or card reconstruction.
+pub fn screens_changed(app: &mut Tern) {
+	thumbs::schedule(app);
+}
+
+/// Whether a refresh can run: gestures and every arrival/zoom freeze work.
+pub fn resting(app: &Tern) -> bool {
+	app.peek.level != Level::Closed && matches!(app.peek.motion, Motion::Still)
+}
+
+/// Paid post-layout pass: measure real geometry changes, then advance only
+/// the current darkroom job. A clean overlay schedules no periodic wake.
+pub fn fit(app: &mut Tern) {
+	if !is_open(app) {
+		return;
+	}
+	let stage = app.ui.box_size(app.stage.root());
+	if stage != app.peek.geometry.stage {
+		sync_geometry(app);
+		sync_views(app);
+	}
+	thumbs::fit(app);
+}
+
+/// Visible tab ids and the selection, without forcing layout.
+pub fn candidates(app: &Tern) -> (Option<u64>, Vec<(u64, bool)>) {
+	let cards = app.peek.cards();
+	let selected = cards.get(app.peek.selected).map(|c| c.tab);
+	let host = if app.peek.level == Level::Mission {
+		app.peek.mc
+	} else {
+		app.peek.strip
+	};
+	let viewport = client_rect(&app.ui, host);
+	let cards = cards
+		.iter()
+		.map(|c| {
+			let r = client_rect(&app.ui, c.thumb);
+			let visible = r.w > 0.0
+				&& r.h > 0.0
+				&& r.x < viewport.x + viewport.w
+				&& r.x + r.w > viewport.x
+				&& r.y < viewport.y + viewport.h
+				&& r.y + r.h > viewport.y;
+			(c.tab, visible)
+		})
+		.collect();
+	(selected, cards)
+}
+
+/// Geometry used by both levels' retained images.
+pub fn capture_geometry(app: &Tern) -> ([f32; 2], f32) {
+	let g = app.peek.geometry;
+	let zoom = if g.stage[0] > 0.0 {
+		(g.strip.max(g.grid) / g.stage[0]).clamp(0.05, 1.0)
+	} else {
+		1.0
+	};
+	(g.stage, zoom)
+}
+
+/// Installs the same retained image on both cards, retaining old leases
+/// until every painter that used them has been replaced.
+pub fn paint_tab(app: &mut Tern, tab: u64) {
+	let shot = app.thumbs.snapshot(tab);
+	for card in app
+		.peek
+		.cards
+		.iter()
+		.chain(&app.peek.grid)
+		.filter(|c| c.tab == tab)
+	{
+		app.ui
+			.set_painter(card.thumb, shot.clone().map(thumbs::painter));
+		app.ui.toggle_class(card.placeholder, "off", shot.is_some());
+	}
+}
+
+/// Scenario readiness: current-geometry images for visible cards only.
+/// Content arriving during capture does not make readiness wait forever.
+pub fn ready(app: &Tern) -> bool {
+	if !is_open(app) { return true; }
+	if !resting(app) { return false; }
+	// World evaluates readiness immediately after mounting, before the
+	// first layout. Zero rectangles then mean "not measured", not "all
+	// cards are offscreen": otherwise the empty visible set succeeds and
+	// a cold overlay is photographed while its bounded queue still runs.
+	let shown = app.peek.cards();
+	let host = if app.peek.level == Level::Mission { app.peek.mc } else { app.peek.strip };
+	if !shown.is_empty()
+		&& (!app.ui.node(host).layout.has_box
+			|| shown.iter().any(|card| {
+				!app.ui.node(card.thumb).layout.has_box
+					|| app.ui.box_size(card.thumb).iter().any(|&size| size <= 0.0)
+			}))
+	{
+		return false;
+	}
+	let (selected, mut cards) = candidates(app);
+	cards.retain(|(_, visible)| *visible);
+	cards.sort_by_key(|(id, _)| Some(*id) != selected);
+	cards.into_iter().take(thumbs::MAX_FRAMES).all(|(id, _)| app.thumbs.ready(id))
+}
+
+/// Rebuilds changed card chrome; images and work scenes are independent.
 fn sync_views(app: &mut Tern) {
 	let _span = tracing::trace_span!("peek_views").entered();
-	sync_geometry(app);
 	sync_strip(app);
 	if app.peek.level == Level::Mission || app.peek.pos > 1.0 {
 		sync_grid(app);
@@ -785,13 +833,12 @@ fn sync_views(app: &mut Tern) {
 		.saturating_sub(1),
 	);
 	mark_selected(app);
-	draw_thumbnails(app);
+	thumbs::schedule(app);
 	apply(app);
 }
 
 /// Measures the stage and lays out the strip and the grid's columns.
 fn sync_geometry(app: &mut Tern) {
-	app.ui.flush();
 	let [w, h] = app.ui.box_size(app.stage.root());
 	let n = app.session.space_tabs(app.session.space).len().max(1);
 	#[expect(clippy::cast_precision_loss, reason = "a handful of tabs")]
@@ -820,12 +867,12 @@ fn sync_geometry(app: &mut Tern) {
 		.var("--tp-strip-w", Length::Px(strip))
 		.var("--tp-grid-w", Length::Px(grid))
 		.var("--tp-grid-max", Length::Px(grid * colsf + GAP * (colsf - 1.0)));
-	// Every scene re-scales, and the native panes are taken again at the
-	// stage's new size.
+	// Keep ready images visible while a replacement at the new size settles.
 	for card in app.peek.cards.iter_mut().chain(app.peek.grid.iter_mut()) {
 		card.key = None;
 	}
-	drop_stills(app);
+	thumbs::geometry_changed(app);
+	thumbs::sync(app);
 }
 
 /// Rebuilds the strip's cards when the current session's tabs changed and
@@ -927,8 +974,8 @@ fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
 		<div class="tp-card" role="option" aria-selected="false"
 			on:pointerdown={move |app: &mut Tern, ev| card_press(app, tab, ev)}
 			on:click={move |app: &mut Tern, ev: &mut Event| card_click(app, tab, ev)}>
-			<div ref=thumb class="tp-thumb">
-				<div ref=scene class="tp-scene"/>
+			<div ref=thumb class="tp-thumb" aria-hidden="true">
+				<span ref=placeholder class="tp-placeholder"/>
 			</div>
 			<div class="tp-label">
 				<span ref=deck class="tp-dk"/>
@@ -944,12 +991,10 @@ fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
 		tab,
 		node: r.root,
 		thumb: r.thumb,
-		scene: r.scene,
+		placeholder: r.placeholder,
 		title: r.title,
 		deck: r.deck,
 		meta: r.meta,
-		mirrors: Vec::new(),
-		natives: Vec::new(),
 		key: None,
 	}
 }
@@ -1001,8 +1046,7 @@ fn card_click(app: &mut Tern, tab: u64, ev: &mut Event) {
 	activate(app, index, thumb);
 }
 
-/// Syncs a card with its tab: label, Deck icon, state and the scene of
-/// mirrored panes (`width`: the thumbnail's width in px).
+/// Syncs a card's label, Deck icon, state and retained image dimensions.
 fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	let s = &app.session;
 	let Some(tab) = s.tabs.get(card.index) else {
@@ -1031,7 +1075,6 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	}
 	let before = card.key.take();
 	let [sw, sh] = app.peek.geometry.stage;
-	let scale = if sw > 0.0 { width / sw } else { 0.0 };
 	let ui = &mut app.ui;
 	ui.set_text(card.title, &key.title);
 	let alert = key.alert.map_or("", |a| match a {
@@ -1050,16 +1093,11 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 			.with(P::Width, width)
 			.with(P::Height, width * sh / sw.max(1.0)),
 	);
-	ui.set_style(
-		card.scene,
-		InlineStyle::new()
-			.with(P::Width, sw)
-			.with(P::Height, sh)
-			.with(P::Transform, TransformFn::scale(scale)),
-	);
 	if before.as_ref().is_none_or(|b| b.deck != key.deck) {
 		ui.clear_children(card.deck);
 		deck::mount(ui, card.deck, &key.deck, before.as_ref().map(|b| &b.deck));
+		ui.clear_children(card.placeholder);
+		deck::mount(ui, card.placeholder, &key.deck, None);
 	}
 	if before
 		.as_ref()
@@ -1067,259 +1105,15 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	{
 		tabbar::meta(ui, card.meta, key.alert, key.busy, "");
 	}
-	let multi = key
-		.panes
-		.iter()
-		.filter(|(id, _)| tab.pip(*id).is_none())
-		.count()
-		> 1;
-	let floating: Vec<u64> = tab.pips.iter().map(|p| p.pane).collect();
-	if before
-		.as_ref()
-		.is_none_or(|b| b.panes != key.panes || b.focus != key.focus)
-	{
-		for (id, mirror) in card.mirrors.drain(..) {
-			super::surface::unmirror(app, id, mirror);
-			if let Some(grid) = app.stage.grid_mut(id) {
-				grid.unmirror(&mut app.ui, mirror);
-			}
-		}
-		card.natives.clear();
-		app.ui.clear_children(card.scene);
-		let zoom = still_zoom(&app.peek.geometry);
-		let cell = app
-			.session
-			.focus_id()
-			.and_then(|id| app.stage.grid(id))
-			.and_then(|g| g.cell());
-		for &(id, r) in &key.panes {
-			let (x, y, w, h) = (r.x * 100.0, r.y * 100.0, r.w * 100.0, r.h * 100.0);
-			let ui = &mut app.ui;
-			let pane =
-				ui!(ui, card.scene => <div class="tp-pane"><div ref=body class="tp-body"/></div>);
-			ui.set_style(
-				pane.root,
-				InlineStyle::new()
-					.with(P::Left, Length::Percent(x))
-					.with(P::Top, Length::Percent(y))
-					.with(P::Width, Length::Percent(w))
-					.with(P::Height, Length::Percent(h)),
-			);
-			let pip = floating.contains(&id);
-			ui.toggle_class(pane.root, "tp-pip", pip);
-			ui.toggle_class(pane.root, "multi", multi && !pip);
-			ui.toggle_class(pane.root, "on", multi && !pip && id == key.focus);
-			if let Some(grid) = app.stage.grid_mut(id) {
-				if let Some(cell) = cell {
-					grid.adopt_cell(&mut app.ui, cell);
-				}
-				let mirror = grid.mirror(&mut app.ui, pane.body);
-				card.mirrors.push((id, mirror));
-				super::surface::mirror(app, id, mirror);
-			} else if app.stage.native_body(id).is_some() {
-				// Waiting for its page, it draws once taken (`page_still`).
-				if let Some(shot) = still(app, id, r, zoom) {
-					app.ui.set_painter(pane.body, Some(still_painter(shot)));
-				}
-				card.natives.push((id, pane.body));
-			}
-		}
-	}
+	let shot = app.thumbs.snapshot(card.tab);
+	app.ui
+		.set_painter(card.thumb, shot.clone().map(thumbs::painter));
+	app.ui.toggle_class(card.placeholder, "off", shot.is_some());
 	card.key = Some(key);
 }
 
-/// Thumbnails' raster scale for stills, relative to the device scale: the
-/// widest thumbnail's share of the stage's width.
-fn still_zoom(g: &Geometry) -> f32 {
-	if g.stage[0] > 0.0 {
-		(g.strip.max(g.grid) / g.stage[0]).clamp(0.05, 1.0)
-	} else {
-		1.0
-	}
-}
-
-/// The still of native pane `id` at `rect` (fractions of the stage), taken
-/// on first use and shared by its thumbnails; `None` while a browser block
-/// waits for a still of its page ([`page`]: its thumbnails draw the capture
-/// once [`page_still`] takes it) or for a pane without a native body.
-fn still(app: &mut Tern, id: u64, rect: Rect, zoom: f32) -> Option<Snapshot> {
-	let live = |s: &Still| {
-		s.pane == id
-			&& s.rect == rect
-			&& s.shot.as_ref().is_none_or(|shot| {
-				matches!(shot.status(), SnapshotStatus::Pending | SnapshotStatus::Ready)
-			})
-	};
-	if let Some(s) = app.peek.stills.iter().find(|s| live(s)) {
-		return s.shot.clone();
-	}
-	// A still of the pane at another place (its tab rearranged) is stale.
-	app.peek.stills.retain(|s| {
-		let keep = s.pane != id;
-		if !keep && let Some(shot) = &s.shot {
-			shot.release();
-		}
-		keep
-	});
-	if page(app, id) {
-		app.peek.stills.push(Still { pane: id, rect, shot: None });
-		return None;
-	}
-	let shot = take(app, id, rect, zoom)?;
-	app.peek
-		.stills
-		.push(Still { pane: id, rect, shot: Some(shot.clone()) });
-	Some(shot)
-}
-
-/// Captures native pane `id`'s body at `rect` (fractions of the stage) at
-/// `zoom` (its raster scale) on the next paint; `None` without a native
-/// body. A pane of a tab out of sight is laid out for the capture,
-/// transparent at its place in the stage (`.shot`, stage.css), until it is
-/// taken; then it draws in its thumbnails until the overlay closes.
-fn take(app: &mut Tern, id: u64, rect: Rect, zoom: f32) -> Option<Snapshot> {
-	let (root, body) = app.stage.native_body(id)?;
-	let ui = &mut app.ui;
-	ui.remove_class(root, "shot");
-	if ui.has_class(root, "off") {
-		let (x, y, w, h) = (rect.x * 100.0, rect.y * 100.0, rect.w * 100.0, rect.h * 100.0);
-		ui.set_style(
-			root,
-			InlineStyle::new()
-				.with(P::Left, Length::Percent(x))
-				.with(P::Top, Length::Percent(y))
-				.with(P::Width, Length::Percent(w))
-				.with(P::Height, Length::Percent(h)),
-		);
-		ui.add_class(root, "shot");
-	}
-	let shot = ui.capture_subtree_local_then(body, zoom, move |app: &mut Tern, shot| {
-		if app.ui.contains(root) {
-			app.ui.remove_class(root, "shot");
-		}
-		if shot.status() != SnapshotStatus::Ready {
-			tracing::debug!(id, status = ?shot.status(), "pane still not taken");
-		}
-		let Tern { ui, peek, .. } = app;
-		for card in peek.cards.iter().chain(&peek.grid) {
-			for &(pane, node) in &card.natives {
-				if pane == id && ui.contains(node) {
-					ui.mark_paint(node);
-				}
-			}
-		}
-	});
-	Some(shot)
-}
-
-/// Whether browser block `id`'s thumbnails wait for a still of its page
-/// before its pane is captured. Its page is a native view no capture sees,
-/// and its page area draws the page's still only while the view is frozen:
-/// the first time the overlay shows the block, its view is frozen (until
-/// the overlay closes, [`thaw_pages`]) and asked for a fresh still, and the
-/// capture waits for it ([`page_still`]), or [`PAGE_STILL_MS`] when none
-/// comes. A view frozen already (a `PiP` morphing) draws the still it has;
-/// a blank page has none to take.
-fn page(app: &mut Tern, id: u64) -> bool {
-	if !PAGE_STILLS {
-		return false;
-	}
-	if app.peek.waiting.iter().any(|&(pane, _)| pane == id) {
-		return true;
-	}
-	if app.peek.frozen.contains(&id) {
-		return false;
-	}
-	let Tern { ui, stage, peek, .. } = app;
-	let Some(view) = stage.web_mut(id) else {
-		return false;
-	};
-	if view.frozen() || ui.web_slot(view.page()).is_none_or(|s| s.url.is_empty()) {
-		return false;
-	}
-	view.prepare(ui);
-	view.freeze(ui);
-	peek.frozen.push(id);
-	let asked = ui.now;
-	peek.waiting.push((id, asked));
-	ui.after(PAGE_STILL_MS, move |app: &mut Tern| {
-		if app.peek.waiting.contains(&(id, asked)) {
-			tracing::debug!(id, "no still of the page came: its thumbnail shows the card");
-			page_still(app, id);
-		}
-	});
-	true
-}
-
-/// A still of browser block `id`'s page arrived
-/// ([`stencil_kit::browser::BrowserHost::page_still`]), or none came in
-/// [`PAGE_STILL_MS`].
-///
-/// Thumbnails waiting on it capture its pane now, its
-/// page area drawing the still (the page's card without one).
-pub fn page_still(app: &mut Tern, id: u64) {
-	let waited = app.peek.waiting.len();
-	app.peek.waiting.retain(|&(pane, _)| pane != id);
-	if app.peek.waiting.len() == waited {
-		return;
-	}
-	let Some(at) = app
-		.peek
-		.stills
-		.iter()
-		.position(|s| s.pane == id && s.shot.is_none())
-	else {
-		return;
-	};
-	let rect = app.peek.stills[at].rect;
-	let zoom = still_zoom(&app.peek.geometry);
-	let Some(shot) = take(app, id, rect, zoom) else {
-		app.peek.stills.remove(at);
-		return;
-	};
-	app.peek.stills[at].shot = Some(shot.clone());
-	let Tern { ui, peek, .. } = app;
-	for card in peek.cards.iter().chain(&peek.grid) {
-		for &(pane, node) in &card.natives {
-			if pane == id && ui.contains(node) {
-				ui.set_painter(node, Some(still_painter(shot.clone())));
-			}
-		}
-	}
-}
-
-/// Draws `shot` (a pane body's still) at the top left of the box, at the
-/// size it was taken (the scene is the stage's size; the pane clips it).
-fn still_painter(shot: Snapshot) -> Painter {
-	Rc::new(move |cx: &mut PaintCx<'_>| {
-		if let Some(info) = shot.info() {
-			let b = info.local_bounds;
-			let rect = gfx::Rect::new(cx.origin[0] + b.x, cx.origin[1] + b.y, b.w, b.h);
-			shot.draw(cx.scene, rect, 1.0);
-		}
-	})
-}
-
-/// Releases the stills (the overlay closed, or the stage resized).
-fn drop_stills(app: &mut Tern) {
-	for s in std::mem::take(&mut app.peek.stills) {
-		if let Some(shot) = &s.shot {
-			shot.release();
-		}
-		if let Some((root, _)) = app.stage.native_body(s.pane) {
-			app.ui.remove_class(root, "shot");
-		}
-	}
-}
-
-/// Removes a card and its mirrors.
+/// Removes a chrome-only card; image leases remain in the shared cache.
 fn drop_card(app: &mut Tern, card: Card) {
-	for (id, mirror) in card.mirrors {
-		super::surface::unmirror(app, id, mirror);
-		if let Some(grid) = app.stage.grid_mut(id) {
-			grid.unmirror(&mut app.ui, mirror);
-		}
-	}
 	app.ui.remove(card.node);
 }
 
@@ -1339,20 +1133,7 @@ fn clear_cards(app: &mut Tern) {
 		drop_card(app, card);
 	}
 	clear_grid(app);
-	drop_stills(app);
-	thaw_pages(app);
-}
-
-/// Shows the live pages of the browser blocks the overlay froze for their
-/// thumbnails again ([`page`]); nothing waits for their stills any more.
-fn thaw_pages(app: &mut Tern) {
-	app.peek.waiting.clear();
-	let Tern { ui, stage, peek, .. } = app;
-	for id in peek.frozen.drain(..) {
-		if let Some(view) = stage.web_mut(id) {
-			view.thaw(ui);
-		}
-	}
+	thumbs::close(app);
 }
 
 /// Marks the selected card of the open level.
@@ -1369,61 +1150,6 @@ fn mark_selected(app: &mut Tern) {
 	}
 }
 
-/// Redraws the grids of the panes the thumbnails show but the stage does
-/// not, at most every [`THUMB_MS`]; schedules a catch-up when output came
-/// sooner.
-fn draw_thumbnails(app: &mut Tern) {
-	let _span = tracing::trace_span!("peek_thumbnails").entered();
-	let now = app.ui.now;
-	let wait = app.peek.drawn + THUMB_MS - now;
-	if wait > 0.0 {
-		if !app.peek.pending {
-			app.peek.pending = true;
-			app.ui.after(wait, |app: &mut Tern| {
-				app.peek.pending = false;
-				if is_open(app) && !zooming(app) {
-					draw_thumbnails(app);
-				}
-			});
-		}
-		return;
-	}
-	app.peek.drawn = now;
-	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
-	let mut ids: Vec<u64> = app
-		.peek
-		.cards
-		.iter()
-		.chain(&app.peek.grid)
-		.flat_map(|c| c.mirrors.iter().map(|m| m.0))
-		.filter(|id| !visible.contains(id))
-		.collect();
-	ids.sort_unstable();
-	ids.dedup();
-	let cx = super::surface::Cx::of(app, false);
-	// A thumbnail shows its tab as it is: the focused pane's composer open,
-	// the others' folded.
-	let focus: Vec<u64> = app.session.tabs.iter().map(|t| t.focus).collect();
-	let mut asks = Vec::new();
-	let Tern { ui, session, stage, .. } = app;
-	for id in ids {
-		if let (Some((grid, views)), Some(pane)) = (stage.surfaces_mut(id), session.pane_mut(id)) {
-			let caption = pane.label();
-			let me = super::surface::PaneCx {
-				id,
-				focused: focus.contains(&id),
-				caption: &caption,
-				place: "",
-			};
-			if let Some(term) = pane.term.as_mut() {
-				super::surface::sync(ui, grid, views, term, &me, &cx);
-				super::surface::fit(ui, grid, views, term, &me, &cx, false, &mut asks);
-			}
-		}
-	}
-	super::surface::answer(app, asks);
-}
-
 // ---------------------------------------------------------------- motion
 
 /// Advances the motion; returns whether frames are needed.
@@ -1431,7 +1157,11 @@ pub fn tick(app: &mut Tern, now: f64) -> bool {
 	let _span = tracing::trace_span!("peek_tick").entered();
 	let target = app.peek.level.at();
 	match app.peek.motion {
-		Motion::Still | Motion::Held => return false,
+		Motion::Still => {
+			thumbs::schedule(app);
+			return false;
+		},
+		Motion::Held => return false,
 		Motion::Spring { mut spring, last } => {
 			spring.step(
 				f64::from(target),
@@ -1468,10 +1198,11 @@ pub fn tick(app: &mut Tern, now: f64) -> bool {
 	if matches!(app.peek.motion, Motion::Still) {
 		match app.peek.level {
 			Level::Closed => closed(app),
-			// Back at the strip: Mission Control's mirrors stop painting.
+			// Back at the strip: Mission Control's chrome unmounts.
 			Level::Peek => clear_grid(app),
 			Level::Mission => {},
 		}
+		thumbs::schedule(app);
 		return false;
 	}
 	true
@@ -1551,6 +1282,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"strip": titles(&p.cards),
 		"groups": p.groups.iter().map(|g| g.2).collect::<Vec<_>>(),
 		"grid": titles(&p.grid),
+		"thumbnails": thumbs::state(app),
 	})
 }
 

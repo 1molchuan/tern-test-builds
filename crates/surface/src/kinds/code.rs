@@ -46,7 +46,6 @@ use stencil_term::Node;
 use stencil_ui::{
 	HasUi, InlineStyle, NodeId, Tag, Ui,
 	css::{Length, Property as P},
-	paint::client_rect,
 };
 
 use crate::{
@@ -711,7 +710,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let n = s.lines.len();
 	let first = cx.ui.painted_frames();
 	let prefetch = s.first_paint.is_some_and(|paint| first > paint);
-	let off = client_rect(cx.ui, dom.lines).y - client_rect(cx.ui, el).y;
+	let off = cx.ui.scrolled_offset_in(dom.lines, el)[1];
 	let bounds = cx.visible_part(el);
 	let window = if s.wrap {
 		s.reflow(cx.ui.client_size(dom.lines)[0], cx.env.cell.0, cx.st.line, false);

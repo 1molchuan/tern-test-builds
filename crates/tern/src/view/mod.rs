@@ -120,6 +120,7 @@ pub mod tabdrag;
 pub mod tabswipe;
 pub mod termlinks;
 pub mod theme_picker;
+pub mod thumbs;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod update;
 pub mod vtabs;
@@ -284,6 +285,8 @@ pub struct Tern {
 	pub inbox:          inbox::Inbox,
 	/// Tab peek and Mission Control.
 	pub peek:           peek::Peek,
+	/// Retained tab frames, shared by both overview levels.
+	pub thumbs:         thumbs::Thumbs,
 	/// Three fingers swiping between tabs.
 	pub tabswipe:       tabswipe::TabSwipe,
 	/// The window's wake until the first frame is up (then the session's
@@ -439,6 +442,7 @@ impl Tern {
 			tint: None,
 			inbox: inbox::Inbox::default(),
 			peek: peek::Peek::default(),
+			thumbs: thumbs::Thumbs::default(),
 			tabswipe: tabswipe::TabSwipe::default(),
 			launch: window::Launch::default(),
 			sync_wake: None,
@@ -742,7 +746,7 @@ impl Tern {
 		stage::sync(self);
 		tabbar::sync(self);
 		tabdrag::sync(self);
-		peek::sync(self);
+		peek::screens_changed(self);
 		find::sync(self);
 	}
 

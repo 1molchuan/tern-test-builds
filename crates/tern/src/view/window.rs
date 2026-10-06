@@ -546,6 +546,7 @@ impl Doc for Tern {
 	fn fit(&mut self) {
 		let _span = tracing::trace_span!("view_fit").entered();
 		stage::fit(self);
+		peek::fit(self);
 	}
 
 	fn sync(&mut self, host: &mut Host) {

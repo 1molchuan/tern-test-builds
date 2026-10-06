@@ -262,6 +262,31 @@ impl Document {
 		[l.scroll_width.max(w), l.scroll_height.max(h)]
 	}
 
+	/// Border-box offset through layout and scrolling, ignoring transforms.
+	/// Subtracts each layout parent's scroll, including `ancestor`'s, but
+	/// not `node`'s own scroll. For ancestor-content coordinates, add the
+	/// ancestor's scroll back. Like [`Self::offset_in`], walks to the root
+	/// when `ancestor` is not on the layout-parent chain.
+	pub fn scrolled_offset_in(&self, node: NodeId, ancestor: NodeId) -> [f32; 2] {
+		let mut at = node;
+		let mut offset = [0.0, 0.0];
+		while at != ancestor {
+			let l = &self.nodes[at].layout;
+			offset[0] += l.x;
+			offset[1] += l.y;
+			match layout_parent(self, at) {
+				Some(parent) => {
+					let scroll = self.nodes[parent].scroll;
+					offset[0] -= scroll[0];
+					offset[1] -= scroll[1];
+					at = parent;
+				},
+				None => break,
+			}
+		}
+		offset
+	}
+
 	/// Offset of `node`'s border box from `ancestor`'s border box, summing
 	/// layout offsets (pre-transform, pre-scroll; like chained `offsetTop`).
 	/// Sums up to the root when `ancestor` is not on the layout-parent chain.

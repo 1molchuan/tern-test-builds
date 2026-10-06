@@ -1,4 +1,4 @@
-# Tab peek with omp in a tab: the thumbnail mirrors its native surface live, dock included.
+# Tab peek with omp in a tab: the cached thumbnail includes its native surface and dock.
 ready
 surface-play "goldens/fixtures/omp-tools.jsonl" until 39
 tab new

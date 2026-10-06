@@ -639,7 +639,7 @@ impl scenario::World for World {
 			Self::Peek(level) => {
 				app.render();
 				super::peek::show(app, *level);
-				return Ok(Settle::After(SETTLED_MS));
+				return Ok(Settle::Until { done: super::peek::ready, then: SETTLED_MS });
 			},
 			Self::Melt(progress) => return Ok(super::melt::run(app, *progress)),
 			Self::Qol(command) => {

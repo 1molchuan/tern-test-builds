@@ -274,6 +274,32 @@ fn textarea_wraps_its_value_and_scrolls_the_overflow() {
 }
 
 #[test]
+fn scrolled_offsets_ignore_transforms_and_count_each_parent_scroll_once() {
+	let mut d = doc(
+		".outer{height:100px;overflow:auto}.inner{height:300px;overflow:auto}
+		 .content{height:1000px}.scaled{transform:scale(.25)}",
+	);
+	let body = d.body();
+	let outer = el(&mut d, body, Tag::Div, "outer");
+	let inner = el(&mut d, outer, Tag::Div, "inner");
+	let content = el(&mut d, inner, Tag::Div, "content");
+	d.flush();
+	d.set_scroll(outer, 0.0, 40.0);
+	d.set_scroll(inner, 0.0, 90.0);
+	let offset = d.offset_in(content, outer);
+	assert_eq!(d.scrolled_offset_in(content, outer), [offset[0], offset[1] - 130.0]);
+	assert_eq!(
+		d.scrolled_offset_in(content, outer)[1] + d.node(outer).scroll[1],
+		offset[1] - 90.0,
+		"ancestor-content coordinates subtract only intermediate scrolling"
+	);
+	d.add_class(body, "scaled");
+	d.flush();
+	assert_eq!(d.scrolled_offset_in(content, outer), [offset[0], offset[1] - 130.0]);
+	assert_eq!(d.scrolled_offset_in(inner, inner), [0.0, 0.0]);
+}
+
+#[test]
 fn scroll_offsets_clamp_when_the_overflow_goes() {
 	let mut d = doc(
 		".s{width:100px;height:50px;overflow-y:auto;overflow-x:hidden}.wide{width:300px;height:\

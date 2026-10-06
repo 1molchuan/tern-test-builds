@@ -1322,7 +1322,8 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	/// `main` mounts around the viewport once that painted ([`State::bands`]):
 	/// its content is then mounted and measured before it scrolls into
 	/// view, rather than arriving as estimates that settle in sight. Needs
-	/// layout (fits have it).
+	/// layout (fits have it). All measurements are untransformed layout px;
+	/// the host's sight is in main-content space, including main's scroll.
 	pub fn visible_part(&self, el: NodeId) -> Option<(f32, f32)> {
 		let sight = self.st.sight()?;
 		let main = self.st.regions[0];
@@ -1336,10 +1337,11 @@ impl<'a, A: HasUi> Cx<'a, A> {
 			let origin = self.origin.unwrap_or(0.0);
 			return Some(((sight.0 - origin).max(0.0), (sight.1 - origin).max(0.0)));
 		}
-		let (r, m) = (client_rect(self.ui, el), client_rect(self.ui, main));
-		let y = r.y - m.y + self.ui.node(main).scroll[1];
-		let part =
-			|(top, bottom): (f32, f32)| ((top - y).clamp(0.0, r.h), (bottom - y).clamp(0.0, r.h));
+		let y = self.ui.scrolled_offset_in(el, main)[1] + self.ui.node(main).scroll[1];
+		let height = self.ui.box_size(el)[1];
+		let part = |(top, bottom): (f32, f32)| {
+			((top - y).clamp(0.0, height), (bottom - y).clamp(0.0, height))
+		};
 		let seen = part(sight);
 		if seen.1 > seen.0 || !self.st.window.prefetched {
 			return Some(seen);
@@ -1808,6 +1810,17 @@ impl View {
 	/// only while the host gives a viewport.
 	pub fn ruler(&self) -> Ref<'_, Ruler> {
 		Ref::map(self.st.borrow(), |st| &st.window.ruler)
+	}
+
+	/// Whether virtual windows still need a painted frame and another fit
+	/// before capture. Includes nested prose, code, lists and data windows;
+	/// excludes animation timers and continuously positioned overlays.
+	/// Raster readiness is reported separately by [`Self::pending_images`].
+	pub fn window_pending(&self) -> bool {
+		let st = self.st.borrow();
+		(st.window.first_paint.is_some() && !st.window.prefetched)
+			|| st.window.moved
+			|| st.fitters.values().any(|when| when.scroll && when.always)
 	}
 
 	/// Whether raster callbacks still need to land before a headless capture.

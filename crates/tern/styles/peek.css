@@ -1,9 +1,8 @@
 /* Tab peek and Mission Control (view/peek.rs): an overlay over the stage in
    the panel. The stage, the strip and the grid move by transforms the view
-   sets per frame; this sheet lays out the cards: a live thumbnail (the
-   stage's panes as scaled termview mirrors, a native block's pane as a still
-   of its body, split like the tab) over a label row (Deck icon, title, alert
-   or live dot).
+   sets per frame; cards paint shared retained tab images above their label
+   row (Deck icon, title, alert or live dot). Only the one in-flight
+   darkroom scene mounts mirrors and copied surfaces.
 
    The cards' chrome follows the font size (view/zoom.rs): the label rows
    and the group headings carry `zoom:var(--tn-zoom)` (peek.rs counts the
@@ -182,13 +181,39 @@
 	}
 }
 
-/* the stage at its real size, scaled into the thumbnail */
+.tp-placeholder {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--t3);
+	&.off {
+		display: none;
+	}
+	.tn-dk {
+		--dk: 32px;
+	}
+}
+
+/* Local captures ignore the room's opacity. No transform participates in
+   measurement, and only one tab's transient scene ever exists here. */
+.tp-room {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	pointer-events: none;
+}
 .tp-scene {
 	position: absolute;
 	left: 0;
 	top: 0;
-	transform-origin: 0 0;
+	display: none;
+	background: var(--tv-bg);
 	pointer-events: none;
+	&.shoot {
+		display: block;
+	}
 }
 .tp-pane {
 	position: absolute;

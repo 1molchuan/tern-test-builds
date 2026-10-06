@@ -102,7 +102,7 @@ impl BrowserHost for Tern {
 
 	/// The block's tab thumbnails may be waiting for it.
 	fn page_still(&mut self, id: u64) {
-		super::peek::page_still(self, id);
+		super::thumbs::page_still(self, id);
 	}
 }
 

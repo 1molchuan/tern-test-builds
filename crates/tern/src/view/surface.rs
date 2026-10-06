@@ -24,8 +24,12 @@
 //! surface, are never acknowledged, and what their views would tell a
 //! program is dropped.
 //!
-//! Thumbnails (tab peek, Mission Control) mount views of the same surfaces
-//! into the grid's mirrors ([`mirror`]), so they show the transcript live.
+//! A single thumbnail darkroom job mounts copies into grid mirrors
+//! ([`mirror`]). Copies sync and fit only during that job ([`sync_copies`]),
+//! never on the primary pane's frame loop. Hidden primary panes are measured
+//! at their real geometry without resizing the PTY or reporting visibility,
+//! focus, viewport or input events; only a successfully captured sequence is
+//! acknowledged.
 //!
 //! Find searches surface text too ([`find_hits`]): each occurrence of the
 //! query in a node's text is a hit, which its view opens if folded away and
@@ -97,6 +101,9 @@ struct Mounted {
 	reveal: u64,
 	/// Views in thumbnails: the mirror and its view.
 	copies: Vec<(NodeId, View)>,
+	/// Primary outputs queued before a hidden capture started. Capture-only
+	/// layout events are discarded, but earlier user actions are not.
+	held:   Vec<Output>,
 	/// The part of its block shown at its last fit ([`View::fit`]): a
 	/// change (a reflow, a scroll) fits it again and reads its marks
 	/// ([`View::marks`]) again.
@@ -381,6 +388,7 @@ impl Views {
 					seq: 0,
 					reveal: 0,
 					copies: Vec::new(),
+					held: Vec::new(),
 					fitted: None,
 					remark: false,
 				};
@@ -407,9 +415,6 @@ impl Views {
 			}
 			m.remark |= drawn;
 			changed |= drawn;
-			for (_, copy) in &mut m.copies {
-				copy.sync(ui, surface, &env);
-			}
 		}
 		grid.set_floor(floor);
 		// The IME composition in the grid's field draws in the live view's
@@ -463,9 +468,6 @@ impl Views {
 			m.remark |= m.view.fit(ui, surface, &env);
 			if !m.cover {
 				grid.set_ruler(m.key, &m.view.ruler());
-			}
-			for (_, copy) in &mut m.copies {
-				copy.fit(ui, surface, &env);
 			}
 			// The scrollbar's minimap: the transcript's prompts.
 			if !m.cover && (m.remark || m.fitted != measured) {
@@ -533,7 +535,7 @@ impl Views {
 					term.respond(|s| s.surface_rendered(key, seq));
 				}
 			}
-			for out in m.view.take() {
+			for out in m.held.drain(..).chain(m.view.take()) {
 				match out {
 					Output::Event(event) if canvas => {
 						if event.get("ev").and_then(Value::as_str) == Some("action") {
@@ -841,6 +843,95 @@ pub fn fit<A: stencil_ui::HasUi>(
 	views.place_caret(ui, grid, term);
 	views.after_draw(ui, grid, term, pane.id, cx, asks);
 	resized
+}
+
+/// Refreshes a hidden primary at its real, temporarily laid-out geometry.
+/// Unlike `fit`, this never resizes the terminal, moves its input field,
+/// consumes view outputs or sends visibility/viewport events.
+pub fn refresh_hidden<A: stencil_ui::HasUi>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	views: &mut Views,
+	term: &mut Terminal,
+	pane: &PaneCx<'_>,
+	cx: &Cx,
+) -> bool {
+	for m in &mut views.mounted {
+		m.held.extend(m.view.take());
+	}
+	views.sync(ui, grid, term, cx, pane);
+	ui.flush();
+	grid.draw(ui, term);
+	let mut changed = views.fit(ui, grid, term, cx, pane, false);
+	for _ in 0..DRAW_ROUNDS {
+		if grid.laid_out(ui) && !changed {
+			break;
+		}
+		grid.draw(ui, term);
+		changed = views.fit(ui, grid, term, cx, pane, false);
+	}
+	let ready =
+		grid.laid_out(ui) && !changed && views.mounted.iter().all(|m| !m.view.window_pending());
+	for m in &mut views.mounted {
+		// This pass isn't the program's visible viewport or an input event.
+		drop(m.view.take());
+	}
+	ready
+}
+
+/// Syncs and fits the darkroom copies only, returning actual window
+/// readiness. A first-painted Markdown window continues on a later frame;
+/// it is never frozen after an arbitrary number of fit rounds.
+pub fn sync_copies<A: stencil_ui::HasUi>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	views: &mut Views,
+	term: &Terminal,
+	pane: &PaneCx<'_>,
+	cx: &Cx,
+) -> bool {
+	let surfaces = term.screen().surfaces();
+	let cell = cell(grid, term.screen());
+	let tail = surfaces
+		.iter()
+		.filter(|s| s.mode() != SurfaceMode::Screen)
+		.last()
+		.map(|s| s.key());
+	let mut ready = true;
+	for m in &mut views.mounted {
+		let Some(surface) = surfaces.get(m.key) else {
+			continue;
+		};
+		let requested = viewport(ui, grid, m, tail);
+		let env = env(surfaces, cx, pane, cell, ui.now, requested);
+		for (_, copy) in &mut m.copies {
+			copy.sync(ui, surface, &env);
+			ui.flush();
+			let changed = copy.fit(ui, surface, &env);
+			ready &= !changed && !copy.window_pending() && !copy.pending_images();
+		}
+	}
+	ready
+}
+
+/// Acknowledges only the sequences in a successful thumbnail capture.
+/// Updates received while the GPU capture was pending remain unacknowledged.
+pub fn acknowledge(views: &mut Views, term: &mut Terminal, captured: &[(SurfaceId, u64)]) {
+	for &(key, seq) in captured {
+		let Some(m) = views.mounted.iter_mut().find(|m| m.key == key) else {
+			continue;
+		};
+		if seq > m.seq
+			&& term
+				.screen()
+				.surfaces()
+				.get(key)
+				.is_some_and(|s| s.is_open())
+		{
+			m.seq = seq;
+			term.respond(|s| s.surface_rendered(key, seq));
+		}
+	}
 }
 
 /// A frame's writes for pane `pane`: diffs its views (cheap when nothing

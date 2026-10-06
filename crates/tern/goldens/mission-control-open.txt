@@ -1,0 +1,25 @@
+# A scaled Mission Control activation keeps the user's message and reply mounted.
+ready
+run "ls -G"
+tab new
+surface-play "goldens/fixtures/omp-tools.jsonl" until 39
+tab 1
+peek mission
+shot mission-control-open
+key ArrowRight
+key Enter
+wait 650
+shot mission-control-opened
+wait 2500
+shot mission-control-opened-idle
+# The next opening reuses the captured frames while the overlay moves.
+tab 1
+key ctrl+alt+ArrowUp
+wait 160
+shot mission-control-reopen-moving
+wait 700
+shot mission-control-reopened
+key ArrowRight
+key Enter
+wait 650
+shot mission-control-reopened-tab

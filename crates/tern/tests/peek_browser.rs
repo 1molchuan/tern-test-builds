@@ -5,7 +5,7 @@
 //! the peek closes.
 
 use stencil_image::{Bitmap, Format, Limits};
-use stencil_tern::view::{Tern, peek};
+use stencil_tern::view::{Tern, peek, thumbs};
 use stencil_ui::{HasUi, NodeId, Ui, WebEvent, gfx};
 use stencil_window::{Json, Session, Viewport};
 
@@ -56,6 +56,28 @@ fn frozen(session: &mut Session<Tern>, block: u64) -> bool {
 		.frozen()
 }
 
+/// Advances capture frames without assuming how many fits a scene needs.
+fn finish_capture(session: &mut Session<Tern>) {
+	for _ in 0..80 {
+		if peek::ready(session.app()) {
+			return;
+		}
+		run(session, "wait 25");
+	}
+	assert!(peek::ready(session.app()), "the thumbnail capture did not finish");
+}
+
+/// Lets the selected browser's capture start before supplying its page image.
+fn wait_frozen(session: &mut Session<Tern>, block: u64) {
+	for _ in 0..40 {
+		if frozen(session, block) {
+			return;
+		}
+		run(session, "wait 8");
+	}
+	assert!(frozen(session, block), "the peek did not request the page's still");
+}
+
 /// The active tab's thumbnail in a shot named `name`: the shot and the
 /// thumbnail's rect (`[x, y, w, h]`, px).
 fn thumbnail(session: &mut Session<Tern>, name: &str) -> (Bitmap, [u32; 4]) {
@@ -84,8 +106,7 @@ fn a_browser_thumbnail_draws_the_page_once_its_still_arrives() {
 		.expect("the block's view")
 		.page();
 	open_peek(&mut session);
-	run(&mut session, "wait 50");
-	assert!(frozen(&mut session, block), "the peek freezes the page");
+	wait_frozen(&mut session, block);
 
 	// The page answers with its still, after the thumbnail mounted.
 	let app = session.app();
@@ -97,7 +118,7 @@ fn a_browser_thumbnail_draws_the_page_once_its_still_arrives() {
 	});
 	let still = WebEvent::Snapshot { key, size: [4, 4] };
 	assert!(Ui::web_event(app, <Tern as HasUi>::ui, page, still));
-	run(&mut session, "wait 100");
+	finish_capture(&mut session);
 	let (shot, [x, y, w, h]) = thumbnail(&mut session, "peek-browser-page");
 	let [r, g, b, _] = pixel(&shot, x + w / 2, y + h / 2);
 	assert!(
@@ -123,12 +144,12 @@ fn a_browser_thumbnail_draws_the_page_once_its_still_arrives() {
 fn a_browser_thumbnail_shows_the_page_card_when_no_still_comes() {
 	let (mut session, block) = boot("peek-browser-card");
 	open_peek(&mut session);
-	run(&mut session, "wait 100");
-	assert!(frozen(&mut session, block));
+	wait_frozen(&mut session, block);
 	let (waiting, [x, y, w, h]) = thumbnail(&mut session, "peek-browser-waiting");
 	// Headless, no page answers: past the wait the pane is captured as it
 	// draws, its card.
-	run(&mut session, &format!("wait {}", peek::PAGE_STILL_MS));
+	run(&mut session, &format!("wait {}", thumbs::PAGE_STILL_MS));
+	finish_capture(&mut session);
 	let (card, _) = thumbnail(&mut session, "peek-browser-card");
 	let inset = 12;
 	let drawn = (y + inset..y + h - inset)

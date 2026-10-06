@@ -1,0 +1,109 @@
+//! Mission Control retains its thumbnails without an idle animation loop, and
+//! activating a scaled card keeps the transcript's prose visible.
+
+mod hermetic;
+
+use std::path::PathBuf;
+
+use stencil_tern::view::Tern;
+use stencil_window::{Json, Session, Viewport};
+
+fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
+	let (result, _) = session.control(line);
+	result.unwrap_or_else(|error| panic!("{line}: {error}"))
+}
+
+fn transcript(session: &mut Session<Tern>) -> Vec<String> {
+	let tree = run(session, "tree .tn-stage .tn-pane:not(.off) .sf-md p").expect("paragraphs");
+	tree["nodes"]
+		.as_array()
+		.expect("paragraph nodes")
+		.iter()
+		.filter(|node| {
+			let y = node["rect"][1].as_f64().expect("paragraph top");
+			let h = node["rect"][3].as_f64().expect("paragraph height");
+			h > 0.0 && y < 800.0 && y + h > 0.0
+		})
+		.map(|node| node["text"].as_str().expect("paragraph text").to_owned())
+		.collect()
+}
+
+fn thumbnails(session: &mut Session<Tern>) -> Json {
+	run(session, "state").expect("state")["peek"]["thumbnails"].clone()
+}
+
+fn idle_frames(session: &mut Session<Tern>) -> u64 {
+	run(session, "perf mark");
+	run(session, "wait 1000");
+	let perf = run(session, "perf since").expect("frame timings");
+	perf["frames"].as_u64().expect("painted frames")
+}
+
+#[test]
+fn mission_control_preserves_prose_and_sleeps_with_cached_frames() {
+	let mut session = hermetic::session("mission-perf");
+	let out = std::env::temp_dir().join(format!("stencil-mission-perf-{}", std::process::id()));
+	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 2.0 };
+	session
+		.open("mission-perf", out, viewport, false, "")
+		.expect("tern boots");
+	let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/fixtures/omp-tools.jsonl");
+	let play = format!("surface-play {:?} until 39", fixture.display().to_string());
+	for line in ["window-focus on", "ready", "files hide", "tab new", &play, "wait 500"] {
+		run(&mut session, line);
+	}
+	let before = transcript(&mut session);
+	assert!(before.iter().any(|text| text == "Run the demo"), "missing fixture user: {before:?}");
+	assert!(
+		before.iter().any(|text| text.starts_with("Done: ran bash")),
+		"missing fixture reply: {before:?}"
+	);
+	for line in ["tab 1", "peek mission", "key ArrowRight", "key Enter", "wait 650"] {
+		run(&mut session, line);
+	}
+	assert_eq!(transcript(&mut session), before, "the zoom must not unmount visible prose");
+	run(&mut session, "wait 2500");
+	assert_eq!(transcript(&mut session), before, "an idle pane needs no input to restore its prose");
+
+	// Fifteen tabs, ten with the animated omp fixture. Keeping the copies
+	// alive used to make this otherwise idle overview paint at 120 Hz.
+	for _ in 0..9 {
+		run(&mut session, "tab new");
+		run(&mut session, &play);
+	}
+	for _ in 0..4 {
+		run(&mut session, "tab new");
+		run(&mut session, "split right");
+	}
+	for line in ["tab 1", "peek mission", "wait 6000"] {
+		run(&mut session, line);
+	}
+	let cold = thumbnails(&mut session);
+	assert_eq!(cold["cached"], 15, "the rotation must eventually capture every tab: {cold}");
+	assert_eq!(cold["inFlight"], Json::Null, "captures settled: {cold}");
+	let idle = idle_frames(&mut session);
+	assert!(idle <= 2, "unchanged thumbnails painted {idle} frames in one idle second");
+
+	// Closing releases capture views, not the images: reopening an unchanged
+	// overview must display the existing images without recapturing them.
+	for line in ["peek close", "wait 600"] {
+		run(&mut session, line);
+	}
+	let closed = thumbnails(&mut session);
+	assert_eq!(closed["cached"], cold["cached"], "closing lost the retained frames");
+	for line in ["peek mission", "wait 1000"] {
+		run(&mut session, line);
+	}
+	let warm = thumbnails(&mut session);
+	assert_eq!(warm["completed"], cold["completed"], "warm reopen recaptured unchanged tabs");
+	let idle = idle_frames(&mut session);
+	assert!(idle <= 2, "a warm overview painted {idle} frames in one idle second");
+
+	// Closing a tab while the overlay is closed must also reclaim its frame.
+	for line in ["peek close", "tab 15", "tab close", "wait 600"] {
+		run(&mut session, line);
+	}
+	let pruned = thumbnails(&mut session);
+	let cached = warm["cached"].as_u64().expect("cached frame count");
+	assert_eq!(pruned["cached"].as_u64(), Some(cached - 1), "closed tab retained its GPU frame");
+}

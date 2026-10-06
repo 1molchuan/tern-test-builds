@@ -2579,6 +2579,69 @@ fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {
 }
 
 #[test]
+fn scaled_surface_ancestors_preserve_virtual_windows_and_nested_scroll() {
+	for kind in ["md", "code", "col"] {
+		let mut pane = Pane::new();
+		let content = match kind {
+			"col" => json!({"id":"large","k":"col","c":(0..400)
+				.map(|i| json!({"id":format!("row-{i}"),"k":"text","p":{"text":format!("row-{i:05}")}}))
+				.collect::<Vec<_>>()}),
+			"code" => json!({"id":"large","k":"code","p":{"text":(0..400)
+				.map(|i| format!("row-{i:05}\n")).collect::<String>()}}),
+			_ => json!({"id":"large","k":"md","p":{"text":(0..400)
+				.map(|i| format!("Paragraph row-{i:05}.\n\n")).collect::<String>()}}),
+		};
+		pane.frame(json!([["add","main","s1",null,{"id":"main","k":"col","c":[
+			{"id":"nested","k":"col","c":[
+				{"id":"lead","k":"text","p":{"text":"Before the window"}},
+				content
+			]}
+		]}]]));
+		pane.app.ui.add_sheet(
+			"window-regression.css",
+			"
+			[data-id=nested] { height: 500px; overflow-y: auto; }
+			[data-id=lead] { height: 120px; min-height: 120px; }
+			body.scaled { transform: scale(0.25); transform-origin: top left; }
+		",
+		);
+		let sight = Some((150.0, 450.0));
+		for _ in 0..4 {
+			pane.sync(sight);
+		}
+		let large = pane.el("large").expect("virtual content");
+		let before = pane.app.ui.text_content(large);
+		assert!(before.contains("row-"), "{kind}: real content is mounted");
+		assert!(!before.contains("row-00399"), "{kind}: tail is virtualized");
+		let body = pane.app.ui.body();
+		pane.app.ui.add_class(body, "scaled");
+		for _ in 0..4 {
+			pane.sync(sight);
+		}
+		assert_eq!(pane.app.ui.text_content(large), before, "{kind}: scaling preserves chunks");
+
+		let nested = pane.el("nested").expect("nested scroll container");
+		pane.app.ui.set_scroll(nested, 0.0, 600.0);
+		assert!(pane.app.ui.node(nested).scroll[1] > 0.0, "{kind}: nested container scrolls");
+		for _ in 0..4 {
+			pane.sync(sight);
+		}
+		let scrolled = pane.app.ui.text_content(large);
+		assert!(scrolled.contains("row-"), "{kind}: scrolled content is real");
+		assert_ne!(scrolled, before, "{kind}: nested scrolling changes the window");
+		pane.app.ui.remove_class(body, "scaled");
+		for _ in 0..4 {
+			pane.sync(sight);
+		}
+		assert_eq!(
+			pane.app.ui.text_content(large),
+			scrolled,
+			"{kind}: returning to full scale preserves the scrolled window"
+		);
+	}
+}
+
+#[test]
 fn an_unknown_cold_tail_never_means_render_everything() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add","main","s1",null,{"id":"main","k":"col","c":(0..10_050)

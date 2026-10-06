@@ -30,7 +30,6 @@ use stencil_termview::mini::Mini;
 use stencil_ui::{
 	EventKind, HasUi, NodeId, Tag, Ui,
 	css::{Length, Property as P},
-	paint::client_rect,
 };
 
 use crate::{
@@ -319,15 +318,19 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 		let (client, total) = (cx.ui.client_size(el)[1], cx.ui.scroll_size(el)[1]);
 		cx.ui.set_scroll(el, 0.0, (total - client).max(0.0));
 	}
-	// The visible part of the output, in viewport px: inside the clip, the
-	// block (when it scrolls itself) and the host viewport.
-	let (r, c, e) = (client_rect(cx.ui, root), client_rect(cx.ui, clip), client_rect(cx.ui, el));
-	let (mut lo, mut hi) = (r.y.max(c.y).max(e.y), (r.y + r.h).min(c.y + c.h).min(e.y + e.h));
+	// Intersect in the block's untransformed border-box space: ancestor
+	// scale must not change which terminal rows are mounted.
+	let root_y = cx.ui.scrolled_offset_in(root, el)[1];
+	let clip_y = cx.ui.scrolled_offset_in(clip, el)[1];
+	let mut lo = root_y.max(clip_y).max(0.0);
+	let mut hi = (root_y + cx.ui.box_size(root)[1])
+		.min(clip_y + cx.ui.box_size(clip)[1])
+		.min(cx.ui.box_size(el)[1]);
 	if let Some((top, bottom)) = cx.visible_part(el) {
-		lo = lo.max(e.y + top);
-		hi = hi.min(e.y + bottom);
+		lo = lo.max(top);
+		hi = hi.min(bottom);
 	}
-	let (first, count) = window(lo - r.y, hi - r.y, h, lines, OVERSCAN);
+	let (first, count) = window(lo - root_y, hi - root_y, h, lines, OVERSCAN);
 	mini.show(cx.ui, first, count, lines);
 }
 

@@ -1024,14 +1024,14 @@ mark.sf-mark {
 .sf-still .sf-sh,
 .sf-still .sf-fx-pulse,
 .sf-still .sf-chip .dot,
-.sf-paused .sf-spin .strip,
-.sf-paused .sf-dots > i,
-.sf-paused .sf-orbit,
-.sf-paused .sf-sh,
-.sf-paused .sf-fx-pulse,
-.sf-still .sf-eff *,
-.sf-paused .sf-eff * {
+.sf-still .sf-eff * {
 	animation: none;
+}
+/* Hidden copies hold every animation, including program rows and inline SVG
+   gradient stops. Override program sheets and ordinary inline animation styles. */
+.sf-paused,
+.sf-paused * {
+	animation-play-state: paused !important;
 }
 .sf-still .sf-spindle,
 .sf-paused .sf-spindle {

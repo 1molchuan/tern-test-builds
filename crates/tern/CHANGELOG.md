@@ -35,6 +35,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Mission Control and tab peek retain thumbnail images between openings and refresh changed tabs one at a time instead of repainting every transcript; hidden thumbnail animations no longer keep the window drawing
 - Snap text to pixels moved to Settings › Appearance, beside the font settings
 - omp: images a tool or reply shows (a phone screenshot) are at most 20 lines tall at their own ratio instead of filling the column; click one to see it large
 - **Tab completes into the line**: with the zsh completion list open, Tab puts the selected candidate in the command line and Tab again the next (⇧Tab, ↑ ↓ go back and forth), so Space types on after it and one ↵ runs the line, as in the shell's own menu; Esc puts the line back, and ↵ after the arrows still only picks
@@ -46,6 +47,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- omp message text no longer disappears when a Mission Control card zooms into its tab; scaled views keep the correct transcript window
 - Rendering in VMware virtual machines (VMware SVGA 3D adapter) no longer garbles text and shapes
 - On Windows 10, a full-screen window's background blur no longer bleeds onto a neighbouring monitor
 - The bell and file-drop ripples fade out smoothly instead of stopping abruptly
