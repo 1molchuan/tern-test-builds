@@ -1,0 +1,1972 @@
+//! Setting a machine up to be reached from Tern, over the system's `ssh`
+//! (which brings `~/.ssh/config`, the agent, `ProxyJump` and `ssh`'s own
+//! `known_hosts` along): `tern remote setup DESTINATION` and the Add remote
+//! host dialog.
+//!
+//! A [`Setup`] runs on its own thread and reports each [`SetupStep`]:
+//! 1. **Login**: `ssh -G` names the host `ssh` reaches, then `ssh` logs in. On
+//!    Unix that login is a control master, its socket in a private temporary
+//!    folder, which every later command rides: a password or a new host key is
+//!    asked about once. Without a terminal (the window) `ssh` runs with
+//!    `BatchMode=yes`, and what it would have asked fails saying so
+//!    ([`SetupEvent::Failed`]'s `needs_terminal`).
+//! 2. **Inspect**: one `sh` script reports the system, the CPU, the C library,
+//!    a `tern` there and whether it runs, a Tern service already running, and
+//!    the tools the next steps use. That names the build target.
+//! 3. **Install**, unless a `tern` there has what setting up takes (an older
+//!    one, the system's included, is left as it is): the build service's newest
+//!    build of that target (or the kick off's development override,
+//!    [`BUILD_URL_ENV`]), which the host downloads with `curl` or `wget` and
+//!    checks, or else this machine downloads, checks and sends through `ssh`;
+//!    unpacked into `~/.local/share/tern/build` and linked as
+//!    `~/.local/bin/tern`. Never `sudo`.
+//! 4. **Service**: this device's key ([`crate::device`]) goes into
+//!    `~/.ssh/authorized_keys` once. Unless a Tern service already runs there,
+//!    `tern remote install --user` and systemd (lingering, so the service
+//!    outlives the login; a login over `ssh` without a logind session reaches
+//!    the lingering manager at `/run/user/<uid>`) or launchd start one; with
+//!    neither, `tern remote serve --user` runs detached until the next reboot.
+//!    A system service holds the port, so then nothing is started. `tern remote
+//!    host-key` says the service's key.
+//! 5. **Route**: that key, learned over SSH, is pinned for its endpoint id. UDP
+//!    8376 is probed at once on the host name `ssh` connects to (unless a
+//!    `ProxyCommand` or `ProxyJump` carries `ssh`: the name is then the
+//!    proxy's) and on the host's own addresses, Tailscale's first, then private
+//!    ones; the first, in that order, that answers with that key is the way
+//!    there and pinned too, else the endpoint id over iroh is. No trust prompt
+//!    follows. A system service's key is root's: then the first address that
+//!    answers is taken, nothing is pinned, and the first connection asks as
+//!    usual.
+//!
+//! Remote scripts are POSIX `sh` fed to `/bin/sh -s` (whatever the login
+//! shell), their values quoted into the script; they answer in `@key=value`
+//! lines, so what a login shell's startup files print is ignored.
+
+use std::{
+	env,
+	fmt::Write as _,
+	fs::{self, File},
+	io::{self, BufRead as _, BufReader, IsTerminal as _, Read, Write as _},
+	net::IpAddr,
+	path::{Path, PathBuf},
+	process::{Child, Command, ExitCode, ExitStatus, Stdio},
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+	thread,
+	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use kanal::{ReceiveErrorTimeout, Receiver};
+use parking_lot::Mutex;
+use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
+
+use super::{
+	DEFAULT_PORT, HostSpec, KnownHosts,
+	client::{self, ConnectError, Options},
+	tls,
+};
+use crate::{
+	account::{self, Access},
+	kickoff::{
+		cloud::Build,
+		job::{BUILD_SHA256_ENV, BUILD_URL_ENV, overridden},
+	},
+	update,
+};
+
+/// `ssh`'s `ConnectTimeout`: how long reaching the host may take.
+const CONNECT_TIMEOUT: &str = "ConnectTimeout=10";
+
+/// How long a login without a terminal may take, a security key's touch or
+/// an agent's confirmation included.
+const LOGIN_LIMIT: Duration = Duration::from_secs(60);
+
+/// How often a waiting login looks at the master and the cancel flag.
+const TICK: Duration = Duration::from_millis(50);
+
+/// How long one probe of the host's UDP port waits for an answer.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long probes go on while the host does not answer: a service just
+/// started binds its port within moments.
+const PROBE_LIMIT: Duration = Duration::from_secs(10);
+
+/// The most bytes a Tern archive this machine downloads may have.
+const ARCHIVE_LIMIT: u64 = 1 << 30;
+
+/// The archive this machine sends, in the remote home until the install
+/// script moves it.
+const STAGED: &str = ".tern-setup.tar.gz";
+
+/// The install script's exit status when the host could not download the
+/// archive (this machine then sends it).
+const FETCH_FAILED: i32 = 3;
+
+/// The usage line.
+const USAGE: &str = "usage: tern remote setup [user@]HOST[:SSH-PORT]";
+
+/// Reports what the host is and has, as `@key=value` lines. A `tern`
+/// counts (`@tern`, `@version`) only when it answers `--version` within 5 s
+/// (an old build opens a window instead) and has `tern remote host-key` and
+/// `tern remote install --user`; the first other one found is `@stale`.
+const INSPECT: &str = r#"set -u
+bounded() {
+	if command -v timeout >/dev/null 2>&1; then
+		timeout 5 "$@"
+	else
+		"$@" &
+		pid=$!
+		(sleep 5; kill "$pid") >/dev/null 2>&1 &
+		killer=$!
+		wait "$pid"
+		kill "$killer" 2>/dev/null
+	fi
+}
+capable() {
+	bounded "$1" remote host-key --setup-probe 2>&1 | grep -q '^usage: tern remote host-key' \
+		&& bounded "$1" remote install --setup-probe 2>&1 | grep -q -- '--user'
+}
+main() {
+	os=$(uname -s 2>/dev/null)
+	echo "@os=$os"
+	echo "@arch=$(uname -m 2>/dev/null)"
+	libc=gnu
+	if [ "$os" = Linux ]; then
+		if ldd --version 2>&1 | grep -qi musl; then
+			libc=musl
+		elif ! command -v ldd >/dev/null 2>&1 && ls /lib/ld-musl-* >/dev/null 2>&1; then
+			libc=musl
+		fi
+	fi
+	echo "@libc=$libc"
+	echo "@user=$(id -un 2>/dev/null)"
+	seen=
+	stale=
+	for tern in "$(command -v tern 2>/dev/null)" "$HOME/.local/bin/tern" /usr/local/bin/tern; do
+		[ -n "$tern" ] && [ -x "$tern" ] || continue
+		case " $seen " in *" $tern "*) continue ;; esac
+		seen="$seen $tern"
+		version=$(bounded "$tern" --version 2>/dev/null </dev/null | head -n 1)
+		case $version in
+		"tern "*)
+			if capable "$tern"; then
+				echo "@tern=$tern"
+				echo "@version=$version"
+				stale=
+				break
+			fi
+			;;
+		esac
+		[ -n "$stale" ] || stale=$tern
+	done
+	if [ -n "$stale" ]; then
+		echo "@stale=$stale"
+	fi
+	service=none
+	if [ "$os" = Darwin ]; then
+		if [ -e /Library/LaunchDaemons/so.stencil.tern.remote.plist ]; then
+			service=system
+		elif launchctl print "gui/$(id -u)/so.stencil.tern.remote" >/dev/null 2>&1 \
+			|| launchctl print "user/$(id -u)/so.stencil.tern.remote" >/dev/null 2>&1; then
+			service=user
+		fi
+	elif command -v systemctl >/dev/null 2>&1; then
+		# Without a logind session (some ssh setups) only a lingering user
+		# manager answers, and only at its runtime directory.
+		if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+			export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+		fi
+		if systemctl is-active --quiet tern-remote.service 2>/dev/null; then
+			service=system
+		elif systemctl --user is-active --quiet tern-remote.service 2>/dev/null; then
+			service=user
+		fi
+		if systemctl --user show-environment >/dev/null 2>&1; then
+			echo "@systemd=1"
+		elif [ -d /run/systemd/system ] && command -v loginctl >/dev/null 2>&1; then
+			echo "@logind=1"
+		fi
+	fi
+	if [ "$service" = none ] && pgrep -u "$(id -u)" -f 'remote serve' >/dev/null 2>&1; then
+		service=process
+	fi
+	echo "@service=$service"
+	if command -v loginctl >/dev/null 2>&1; then
+		echo "@linger=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)"
+	fi
+	addrs=$(hostname -I 2>/dev/null)
+	if [ -z "$addrs" ] && command -v ip >/dev/null 2>&1; then
+		addrs=$(ip -o addr show 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }')
+	fi
+	if [ -z "$addrs" ] && command -v ifconfig >/dev/null 2>&1; then
+		addrs=$(ifconfig 2>/dev/null | awk '$1 == "inet" || $1 == "inet6" { print $2 }')
+	fi
+	for addr in $addrs; do
+		echo "@addr=$addr"
+	done
+	for tool in curl wget; do
+		if command -v "$tool" >/dev/null 2>&1; then
+			echo "@fetch=$tool"
+			break
+		fi
+	done
+	for tool in sha256sum shasum; do
+		if command -v "$tool" >/dev/null 2>&1; then
+			echo "@hasher=$tool"
+			break
+		fi
+	done
+}
+main </dev/null
+"#;
+
+/// Downloads `$url` (or takes the archive this machine sent), checks its
+/// SHA-256 `$sum`, unpacks it into `~/.local/share/tern/build` and links
+/// `~/.local/bin/tern`.
+const INSTALL: &str = r#"set -u
+fail() {
+	echo "@error=$1"
+	exit "${2:-1}"
+}
+main() {
+	data="$HOME/.local/share/tern"
+	bin="$HOME/.local/bin"
+	mkdir -p "$data" "$bin" || fail "Couldn't create $data and $bin"
+	work=$(mktemp -d "$data/.setup.XXXXXX") || fail "Couldn't create a folder in $data"
+	trap 'rm -rf "$work"' EXIT
+	archive="$work/tern.tar.gz"
+	if [ -n "$url" ]; then
+		case $fetch in
+		curl) curl -fsSL --retry 3 -o "$archive" "$url" ;;
+		*) wget -q -O "$archive" "$url" ;;
+		esac || fail "Couldn't download Tern" 3
+	else
+		mv "$HOME/.tern-setup.tar.gz" "$archive" || fail "The archive sent is missing"
+	fi
+	case $hasher in
+	sha256sum) got=$(sha256sum "$archive") ;;
+	shasum) got=$(shasum -a 256 "$archive") ;;
+	*) got=$sum ;;
+	esac
+	[ "${got%% *}" = "$sum" ] || fail "The downloaded Tern doesn't match its checksum"
+	tar -xzf "$archive" -C "$work" || fail "Couldn't unpack Tern"
+	[ -x "$work/tern/tern" ] || fail "The archive has no tern/tern"
+	rm -rf "$data/build.old"
+	if [ -e "$data/build" ]; then
+		mv "$data/build" "$data/build.old" || fail "Couldn't move the old build aside"
+	fi
+	mv "$work/tern" "$data/build" || fail "Couldn't move Tern into $data/build"
+	rm -rf "$data/build.old"
+	ln -sfn "$data/build/tern" "$bin/tern" || fail "Couldn't link $bin/tern"
+	echo "@tern=$bin/tern"
+	echo "@version=$("$bin/tern" --version 2>/dev/null | head -n 1)"
+}
+main </dev/null
+"#;
+
+/// Lets `$key` in, starts the service as `$start` says (with `$tern`) and
+/// reports its host key.
+const SERVICE: &str = r#"set -u
+fail() {
+	echo "@error=$1"
+	exit 1
+}
+main() {
+	dir="$HOME/.ssh"
+	keys="$dir/authorized_keys"
+	if [ ! -d "$dir" ]; then
+		mkdir -m 700 "$dir" || fail "Couldn't create $dir"
+	fi
+	if ! grep -qxF "$key" "$keys" 2>/dev/null; then
+		(umask 077 && printf '%s\n' "$key" >>"$keys") || fail "Couldn't add this device's key to $keys"
+		echo "@authorized=1"
+	fi
+	if [ "$start" = systemd ]; then
+		# Without a logind session the user manager runs only lingering, and
+		# answers only at its runtime directory.
+		uid=$(id -u)
+		if ! systemctl --user show-environment >/dev/null 2>&1; then
+			loginctl enable-linger "$(id -un)" >/dev/null 2>&1 && linger=yes
+			export XDG_RUNTIME_DIR="/run/user/$uid"
+			n=0
+			while [ "$n" -lt 10 ] && ! systemctl --user show-environment >/dev/null 2>&1; do
+				sleep 1
+				n=$((n + 1))
+			done
+		fi
+		if ! systemctl --user show-environment >/dev/null 2>&1; then
+			echo "@nosystemd=1"
+			start=detached
+		fi
+	fi
+	echo "@started=$start"
+	case $start in
+	systemd | launchd)
+		out=$("$tern" remote install --user 2>&1) \
+			|| fail "tern remote install --user failed: $(printf '%s\n' "$out" | tail -n 1)"
+		printf '%s\n' "$out" | sed -n 's/^WARNING: /@warning=/p'
+		;;
+	esac
+	case $start in
+	systemd)
+		systemctl --user daemon-reload || fail "systemctl --user daemon-reload failed"
+		systemctl --user enable --now tern-remote.service >/dev/null \
+			|| fail "systemctl --user couldn't start tern-remote.service"
+		if [ "$linger" != yes ]; then
+			loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || echo "@linger=refused"
+		fi
+		;;
+	launchd)
+		agent="$HOME/Library/LaunchAgents/so.stencil.tern.remote.plist"
+		uid=$(id -u)
+		launchctl bootstrap "gui/$uid" "$agent" 2>/dev/null \
+			|| launchctl bootstrap "user/$uid" "$agent" || fail "launchctl couldn't load $agent"
+		;;
+	detached)
+		logs="$HOME/.local/state/tern"
+		mkdir -p "$logs" || fail "Couldn't create $logs"
+		if command -v setsid >/dev/null 2>&1; then
+			setsid "$tern" remote serve --user >>"$logs/remote.log" 2>&1 </dev/null &
+		else
+			nohup "$tern" remote serve --user >>"$logs/remote.log" 2>&1 </dev/null &
+		fi
+		pid=$!
+		sleep 1
+		kill -0 "$pid" 2>/dev/null \
+			|| fail "tern remote serve --user stopped: $(tail -n 1 "$logs/remote.log")"
+		;;
+	esac
+	if out=$("$tern" remote host-key 2>/dev/null); then
+		printf '@hostkey=%s\n' "$out"
+	else
+		printf '@hostkey-error=%s\n' "$("$tern" remote host-key 2>&1 >/dev/null | tail -n 1)"
+	fi
+}
+main </dev/null
+"#;
+
+/// What a setup needs besides the destination.
+#[derive(Clone, Debug)]
+pub struct SetupOptions {
+	/// Gets the build service's tokens for downloading Tern (`None`: only a
+	/// host that already has Tern can be set up).
+	pub access:      Option<Access>,
+	/// Whether `ssh` may ask (a password, a passphrase, a new host key) on
+	/// this process's terminal; otherwise it runs with `BatchMode=yes`.
+	pub interactive: bool,
+	/// The `known_hosts` the host's key is pinned in
+	/// ([`KnownHosts::default_path`]).
+	pub known_hosts: PathBuf,
+}
+
+/// A step of a setup, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupStep {
+	/// Logging in over SSH.
+	Login,
+	/// Finding out what the host is and has.
+	Inspect,
+	/// Installing Tern there (or finding it there).
+	Install,
+	/// Letting this device in and starting the service.
+	Service,
+	/// Pinning the host's key and choosing how to reach it.
+	Route,
+}
+
+impl SetupStep {
+	/// The step as a person reads it while it runs ("Logging in").
+	pub const fn describe(self) -> &'static str {
+		match self {
+			Self::Login => "Logging in over SSH",
+			Self::Inspect => "Looking around",
+			Self::Install => "Installing Tern",
+			Self::Service => "Starting Tern's service",
+			Self::Route => "Finding the way there",
+		}
+	}
+}
+
+/// What a setup reports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetupEvent {
+	/// A step started.
+	Step(SetupStep),
+	/// One line on how the current step goes ("Downloading Tern 0.5.1 on
+	/// spark…").
+	Note(String),
+	/// Done: the host is ready to add.
+	Done(SetupDone),
+	/// Stopped at `step`.
+	Failed {
+		/// The step that failed.
+		step:           SetupStep,
+		/// Why, as one sentence.
+		error:          String,
+		/// `ssh` wanted to ask something (a password, a passphrase, a new
+		/// host key) that `BatchMode` refused: running the setup in a
+		/// terminal would let it.
+		needs_terminal: bool,
+	},
+}
+
+/// A host set up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupDone {
+	/// How Tern reaches it: `user@host` over UDP, else `user@<endpoint id>`
+	/// over iroh. Its key is pinned already, unless only root may read it
+	/// (a system service's): then the first connection asks.
+	pub spec: HostSpec,
+	/// The destination as the user named it, to name the host by.
+	pub name: String,
+}
+
+/// A setup under way on its own thread, reporting [`SetupEvent`]s and
+/// waking whoever polls. Dropping it cancels.
+#[derive(Debug)]
+pub struct Setup {
+	/// What the thread and [`Setup::cancel`] share.
+	shared: Arc<Shared>,
+	/// What the thread reports.
+	events: Receiver<SetupEvent>,
+}
+
+impl Setup {
+	/// Sets up `destination`: what `ssh` takes (an `~/.ssh/config` alias or
+	/// `[user@]host`), optionally with `:port` for SSH's port. `wake` is
+	/// called at every event.
+	///
+	/// # Errors
+	/// The thread could not start.
+	pub fn start(
+		destination: &str,
+		options: SetupOptions,
+		wake: Box<dyn Fn() + Send + Sync>,
+	) -> io::Result<Self> {
+		let shared = Arc::new(Shared::default());
+		let (tx, events) = kanal::unbounded();
+		let (destination, worker) = (destination.trim().to_owned(), Arc::clone(&shared));
+		thread::Builder::new()
+			.name(String::from("tern-remote-setup"))
+			.spawn(move || {
+				let mut emit = |event| {
+					let _ = tx.send(event);
+					wake();
+				};
+				work(&destination, &options, &worker, &mut emit);
+			})?;
+		Ok(Self { shared, events })
+	}
+
+	/// The events reported since the last poll, in order.
+	pub fn poll(&self) -> Vec<SetupEvent> {
+		let mut events = Vec::new();
+		while let Ok(Some(event)) = self.events.try_recv() {
+			events.push(event);
+		}
+		events
+	}
+
+	/// Stops the setup: kills its `ssh`; nothing but a
+	/// [`SetupEvent::Failed`] already under way follows.
+	pub fn cancel(&self) {
+		self.shared.stop();
+	}
+}
+
+impl Drop for Setup {
+	fn drop(&mut self) {
+		self.cancel();
+	}
+}
+
+/// What the setup thread and [`Setup::cancel`] share.
+#[derive(Debug, Default)]
+struct Shared {
+	/// Set to stop.
+	cancel:  AtomicBool,
+	/// The `ssh` running a command now.
+	command: Mutex<Option<Child>>,
+	/// The `ssh` control master the commands ride (Unix).
+	master:  Mutex<Option<Child>>,
+}
+
+impl Shared {
+	/// Whether the setup was canceled.
+	fn canceled(&self) -> bool {
+		self.cancel.load(Ordering::Relaxed)
+	}
+
+	/// [`Halt::Canceled`] once canceled.
+	fn check(&self) -> Result<(), Halt> {
+		if self.canceled() {
+			Err(Halt::Canceled)
+		} else {
+			Ok(())
+		}
+	}
+
+	/// Cancels and kills every `ssh` (the thread reaps them).
+	fn stop(&self) {
+		self.cancel.store(true, Ordering::Relaxed);
+		for slot in [&self.command, &self.master] {
+			if let Some(child) = slot.lock().as_mut() {
+				let _ = child.kill();
+			}
+		}
+	}
+
+	/// Ends the control master, if one runs.
+	fn end_master(&self) {
+		let master = self.master.lock().take();
+		if let Some(mut master) = master {
+			let _ = master.kill();
+			let _ = master.wait();
+		}
+	}
+}
+
+/// Why a setup stopped short of done.
+enum Halt {
+	/// [`Setup::cancel`].
+	Canceled,
+	/// A step failed (see [`SetupEvent::Failed`]).
+	Failed {
+		/// The step.
+		step:           SetupStep,
+		/// Why.
+		error:          String,
+		/// Whether a terminal would have helped.
+		needs_terminal: bool,
+	},
+}
+
+impl Halt {
+	/// `step` failed for `error`, which a terminal would not help.
+	fn failed(step: SetupStep, error: impl Into<String>) -> Self {
+		Self::Failed { step, error: error.into(), needs_terminal: false }
+	}
+}
+
+/// The setup thread: runs the setup and reports how it ended.
+fn work(
+	destination: &str,
+	options: &SetupOptions,
+	shared: &Shared,
+	emit: &mut dyn FnMut(SetupEvent),
+) {
+	let _span = tracing::info_span!("remote_setup").entered();
+	let started = Instant::now();
+	let outcome = setup(destination, options, shared, emit);
+	shared.end_master();
+	match outcome {
+		Ok(done) => {
+			tracing::info!(
+				elapsed_ms = started.elapsed().as_millis(),
+				iroh = done.spec.endpoint_id().is_some(),
+				"remote setup done"
+			);
+			emit(SetupEvent::Done(done));
+		},
+		Err(Halt::Canceled) => tracing::info!("remote setup canceled"),
+		Err(Halt::Failed { step, error, needs_terminal }) => {
+			tracing::warn!(?step, needs_terminal, "remote setup failed");
+			emit(SetupEvent::Failed { step, error, needs_terminal });
+		},
+	}
+}
+
+/// Reports that `step` starts.
+fn enter(step: SetupStep, emit: &mut dyn FnMut(SetupEvent)) {
+	tracing::info!(?step, "remote setup step");
+	emit(SetupEvent::Step(step));
+}
+
+/// The setup, step by step.
+fn setup(
+	typed: &str,
+	options: &SetupOptions,
+	shared: &Shared,
+	emit: &mut dyn FnMut(SetupEvent),
+) -> Result<SetupDone, Halt> {
+	enter(SetupStep::Login, emit);
+	let destination = Destination::parse(typed).map_err(|e| Halt::failed(SetupStep::Login, e))?;
+	let ssh = Ssh::new(destination, options.interactive, shared).map_err(|e| {
+		Halt::failed(SetupStep::Login, format!("Couldn't make a temporary folder: {e}"))
+	})?;
+	let effective = ssh.effective();
+	ssh.login()?;
+
+	enter(SetupStep::Inspect, emit);
+	let report = ssh.inspect(emit)?;
+
+	enter(SetupStep::Install, emit);
+	let tern = ssh.install(&report, options.access.as_ref(), emit)?;
+
+	enter(SetupStep::Service, emit);
+	let key = ssh.serve(&report, &tern, emit)?;
+
+	enter(SetupStep::Route, emit);
+	let user = Some(report.user.clone())
+		.filter(|u| !u.is_empty())
+		.or_else(|| effective.user.clone());
+	let candidates = candidates(&effective, &ssh.destination.host, &report.addrs)
+		.into_iter()
+		.map(|host| HostSpec { host, port: DEFAULT_PORT, user: user.clone() })
+		.collect();
+	let known = KnownHosts::at(&options.known_hosts);
+	let spec = ssh.route(candidates, user.as_deref(), key, &known, emit)?;
+	Ok(SetupDone { spec, name: typed.trim().to_owned() })
+}
+
+/// The most host addresses probed for UDP besides `ssh`'s host name.
+const MAX_ADDRESSES: usize = 6;
+
+/// Where UDP may reach the host, best first: the host name `ssh` connects
+/// to (as typed when `ssh -G` said nothing) unless a proxy carries `ssh`
+/// there (the name is then the proxy's business, often a local port), then
+/// the host's own addresses ([`ranked`]).
+fn candidates(effective: &Effective, typed: &str, addrs: &[IpAddr]) -> Vec<String> {
+	let mut out = Vec::new();
+	if !effective.proxied {
+		out.push(
+			effective
+				.hostname
+				.clone()
+				.unwrap_or_else(|| typed.to_owned()),
+		);
+	}
+	for addr in ranked(addrs).into_iter().take(MAX_ADDRESSES) {
+		let addr = addr.to_string();
+		if !out.contains(&addr) {
+			out.push(addr);
+		}
+	}
+	out
+}
+
+/// `addrs` worth probing, best first: Tailscale's (`100.64.0.0/10`,
+/// `fd7a:115c:a1e0::/48`), then private ones (RFC 1918, unique local), then
+/// the rest; IPv4 before IPv6 in each, else in the order given. Loopback,
+/// link-local, unspecified and multicast addresses reach nothing from here.
+fn ranked(addrs: &[IpAddr]) -> Vec<IpAddr> {
+	let rank = |addr: &IpAddr| match addr {
+		IpAddr::V4(v4) => {
+			let [a, b, ..] = v4.octets();
+			if a == 100 && b & 0xc0 == 64 {
+				0
+			} else if v4.is_private() {
+				2
+			} else {
+				4
+			}
+		},
+		IpAddr::V6(v6) => {
+			let s = v6.segments();
+			if s[..3] == [0xfd7a, 0x115c, 0xa1e0] {
+				1
+			} else if s[0] & 0xfe00 == 0xfc00 {
+				3
+			} else {
+				5
+			}
+		},
+	};
+	let useless = |addr: &IpAddr| {
+		addr.is_loopback()
+			|| addr.is_unspecified()
+			|| addr.is_multicast()
+			|| match addr {
+				IpAddr::V4(v4) => v4.is_link_local(),
+				IpAddr::V6(v6) => v6.segments()[0] & 0xffc0 == 0xfe80,
+			}
+	};
+	let mut out: Vec<IpAddr> = Vec::new();
+	for addr in addrs.iter().filter(|a| !useless(a)) {
+		if !out.contains(addr) {
+			out.push(*addr);
+		}
+	}
+	out.sort_by_key(rank);
+	out
+}
+
+/// Where the user asked to set up, as `ssh` takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Destination {
+	/// `[user@]host`, `ssh`'s destination.
+	target: String,
+	/// The host as named (an alias, a name, an address), for messages.
+	host:   String,
+	/// SSH's port, when named.
+	port:   Option<u16>,
+}
+
+impl Destination {
+	/// `[ssh://][user@]host[:port]` (`[v6]:port` for an IPv6 address with a
+	/// port).
+	fn parse(text: &str) -> Result<Self, String> {
+		let text = text.trim();
+		let text = text.strip_prefix("ssh://").unwrap_or(text);
+		let text = text.strip_suffix('/').unwrap_or(text);
+		let bad = || format!("{text:?} isn't a host ssh can log in to");
+		if text.is_empty() {
+			return Err(String::from("Name a host to set up"));
+		}
+		if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+			return Err(bad());
+		}
+		let (user, rest) = match text.rsplit_once('@') {
+			Some(("", _)) => return Err(bad()),
+			Some((user, rest)) => (Some(user), rest),
+			None => (None, text),
+		};
+		let (host, port) = if let Some(inner) = rest.strip_prefix('[') {
+			let (host, after) = inner.split_once(']').ok_or_else(bad)?;
+			match after {
+				"" => (host, None),
+				after => (host, Some(after.strip_prefix(':').ok_or_else(bad)?)),
+			}
+		} else {
+			match rest.split_once(':') {
+				// A bare IPv6 address has several colons and no port.
+				Some((host, port)) if !port.contains(':') => (host, Some(port)),
+				_ => (rest, None),
+			}
+		};
+		// A leading dash would be an option to `ssh`.
+		if host.is_empty() || host.starts_with('-') || user.is_some_and(|u| u.starts_with('-')) {
+			return Err(bad());
+		}
+		let port = port
+			.map(|p| {
+				p.parse::<u16>()
+					.ok()
+					.filter(|&p| p > 0)
+					.ok_or_else(|| format!("{p:?} isn't a port"))
+			})
+			.transpose()?;
+		let target = match user {
+			Some(user) => format!("{user}@{host}"),
+			None => host.to_owned(),
+		};
+		Ok(Self { target, host: host.to_owned(), port })
+	}
+}
+
+/// What `ssh -G` says it would use.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Effective {
+	/// The host name or address it connects to (`HostName`).
+	hostname: Option<String>,
+	/// The user it logs in as.
+	user:     Option<String>,
+	/// Whether a `ProxyCommand` or `ProxyJump` carries the connection, so
+	/// the host name need not be the host's address.
+	proxied:  bool,
+}
+
+impl Effective {
+	/// `ssh -G`'s output: a lowercase keyword and its value per line.
+	fn parse(text: &str) -> Self {
+		let mut out = Self::default();
+		for line in text.lines() {
+			let Some((keyword, value)) = line.trim().split_once(' ') else {
+				continue;
+			};
+			let value = Some(value.trim().to_owned()).filter(|v| !v.is_empty());
+			match keyword {
+				"hostname" => out.hostname = value,
+				"user" => out.user = value,
+				"proxycommand" | "proxyjump" => {
+					out.proxied |= value.is_some_and(|v| !v.eq_ignore_ascii_case("none"));
+				},
+				_ => {},
+			}
+		}
+		out
+	}
+}
+
+/// A Tern service already running on the host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Running {
+	/// None.
+	#[default]
+	None,
+	/// The system's (systemd unit or launchd daemon).
+	System,
+	/// The user's own (systemd user unit or launch agent).
+	User,
+	/// A `tern remote serve` of the user's outside any service manager.
+	Process,
+}
+
+/// A `tern` on the host that has what setting up takes (`--version`,
+/// `tern remote host-key`, `tern remote install --user`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Tern {
+	/// Where.
+	path:    String,
+	/// What `tern --version` said (`0.5.1 (abc1234)`).
+	version: String,
+}
+
+/// What [`INSPECT`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Report {
+	/// `uname -s`.
+	os:      String,
+	/// `uname -m`.
+	arch:    String,
+	/// Whether the C library is musl (Linux).
+	musl:    bool,
+	/// The user logged in as.
+	user:    String,
+	/// A `tern` there that will do.
+	tern:    Option<Tern>,
+	/// Where a `tern` too old (or broken) to use is, when no good one is:
+	/// left alone, a current one goes into `~/.local`.
+	stale:   Option<String>,
+	/// A Tern service running there.
+	service: Running,
+	/// Whether the user's systemd manager answers.
+	systemd: bool,
+	/// Whether systemd and logind run, so lingering would start the user's
+	/// manager when it does not answer (no logind session over `ssh`).
+	logind:  bool,
+	/// Whether the user's systemd manager lingers (runs without a login).
+	linger:  bool,
+	/// `curl` or `wget`, whichever is there first.
+	fetch:   Option<String>,
+	/// `sha256sum` or `shasum`, whichever is there first.
+	hasher:  Option<String>,
+	/// The host's own addresses, as its interfaces list them.
+	addrs:   Vec<IpAddr>,
+}
+
+impl Report {
+	/// The report in a script's `@key=value` answers.
+	fn parse(pairs: &[(String, String)]) -> Self {
+		let mut out = Self::default();
+		let mut tern = None;
+		let mut version = None;
+		for (key, value) in pairs {
+			let some = || Some(value.clone()).filter(|v| !v.is_empty());
+			match key.as_str() {
+				"os" => out.os.clone_from(value),
+				"arch" => out.arch.clone_from(value),
+				"libc" => out.musl = value == "musl",
+				"user" => out.user.clone_from(value),
+				"tern" => tern = some(),
+				"stale" => out.stale = some(),
+				"version" => version = value.strip_prefix("tern ").map(|v| v.trim().to_owned()),
+				"service" => {
+					out.service = match value.as_str() {
+						"system" => Running::System,
+						"user" => Running::User,
+						"process" => Running::Process,
+						_ => Running::None,
+					};
+				},
+				"systemd" => out.systemd = value == "1",
+				"logind" => out.logind = value == "1",
+				"addr" => {
+					// macOS names an IPv6 address's interface after a `%`.
+					let addr = value.split('%').next().unwrap_or_default();
+					out.addrs.extend(addr.parse::<IpAddr>());
+				},
+				"linger" => out.linger = value == "yes",
+				"fetch" => out.fetch = some(),
+				"hasher" => out.hasher = some(),
+				_ => {},
+			}
+		}
+		out.tern = tern
+			.zip(version)
+			.map(|(path, version)| Tern { path, version });
+		out
+	}
+
+	/// The build service's target for the host ([`update::target`]'s names).
+	///
+	/// # Errors
+	/// Tern has no build for the system or CPU.
+	fn target(&self) -> Result<&'static str, String> {
+		let arm = matches!(self.arch.as_str(), "aarch64" | "arm64");
+		let intel = matches!(self.arch.as_str(), "x86_64" | "amd64");
+		Ok(match (self.os.as_str(), arm, intel, self.musl) {
+			("Linux", true, _, false) => "linux-arm64",
+			("Linux", true, _, true) => "linux-musl-arm64",
+			("Linux", _, true, false) => "linux-x86_64",
+			("Linux", _, true, true) => "linux-musl-x86_64",
+			("Darwin", true, ..) => "macos-arm64",
+			("Darwin", _, true, _) => "macos-x86_64",
+			_ => return Err(format!("Tern has no build for {} on {}", self.os, self.arch)),
+		})
+	}
+
+	/// The `tern` there, when it runs.
+	fn working(&self) -> Option<(&str, &str)> {
+		let tern = self.tern.as_ref()?;
+		Some((tern.path.as_str(), tern.version.as_str()))
+	}
+}
+
+/// How the service step starts Tern's service.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+	/// It runs already.
+	Running,
+	/// The system's runs: nothing to start.
+	System,
+	/// A systemd user unit.
+	Systemd,
+	/// A launch agent.
+	Launchd,
+	/// `tern remote serve --user`, detached.
+	Detached,
+}
+
+impl Start {
+	/// How the host is set to serve: the service running there, else the
+	/// host's own service manager.
+	fn plan(report: &Report) -> Self {
+		match report.service {
+			Running::System => Self::System,
+			Running::User | Running::Process => Self::Running,
+			Running::None if report.os == "Darwin" => Self::Launchd,
+			Running::None if report.systemd || report.logind => Self::Systemd,
+			Running::None => Self::Detached,
+		}
+	}
+
+	/// The script's `$start`.
+	const fn name(self) -> &'static str {
+		match self {
+			Self::Running => "running",
+			Self::System => "system",
+			Self::Systemd => "systemd",
+			Self::Launchd => "launchd",
+			Self::Detached => "detached",
+		}
+	}
+
+	/// The start the script's `@started` names.
+	fn named(name: &str) -> Option<Self> {
+		[Self::Running, Self::System, Self::Systemd, Self::Launchd, Self::Detached]
+			.into_iter()
+			.find(|start| start.name() == name)
+	}
+}
+
+/// `tern remote host-key`'s answer.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+struct HostKey {
+	/// The iroh endpoint id.
+	endpoint_id: String,
+	/// The `SHA256:` fingerprint.
+	fingerprint: String,
+}
+
+/// A remote command's outcome.
+struct Ran {
+	/// How it exited (`ssh`'s own failures exit 255).
+	status: ExitStatus,
+	/// Its `@key=value` answers, in order.
+	pairs:  Vec<(String, String)>,
+	/// What it (and `ssh`) printed on standard error.
+	stderr: String,
+}
+
+impl Ran {
+	/// The last answer for `key`.
+	fn get(&self, key: &str) -> Option<&str> {
+		self
+			.pairs
+			.iter()
+			.rev()
+			.find(|(k, _)| k == key)
+			.map(|(_, v)| v.as_str())
+	}
+}
+
+/// A private temporary folder, removed when dropped: the control socket,
+/// the master's log, a downloaded archive, the probe's empty
+/// `known_hosts`.
+#[derive(Debug)]
+struct Scratch(PathBuf);
+
+impl Scratch {
+	/// A new folder only this user can enter.
+	fn new() -> io::Result<Self> {
+		let base = env::temp_dir();
+		let stamp = SystemTime::now()
+			.duration_since(UNIX_EPOCH)
+			.map_or(0, |d| d.subsec_nanos());
+		for attempt in 0..16u32 {
+			let path =
+				base.join(format!("tern-setup-{}-{}", std::process::id(), stamp.wrapping_add(attempt)));
+			let mut builder = fs::DirBuilder::new();
+			#[cfg(unix)]
+			std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+			match builder.create(&path) {
+				Ok(()) => return Ok(Self(path)),
+				Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {},
+				Err(error) => return Err(error),
+			}
+		}
+		Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary folder name"))
+	}
+}
+
+impl Drop for Scratch {
+	fn drop(&mut self) {
+		let _ = fs::remove_dir_all(&self.0);
+	}
+}
+
+/// `ssh` to the destination, the commands riding one control master on
+/// Unix. Dropping it ends the master.
+struct Ssh<'a> {
+	/// Where.
+	destination: Destination,
+	/// Whether `ssh` may ask on the terminal.
+	interactive: bool,
+	/// The cancel flag and the children.
+	shared:      &'a Shared,
+	/// The control socket (Unix).
+	control:     Option<PathBuf>,
+	/// The private folder.
+	scratch:     Scratch,
+}
+
+impl Drop for Ssh<'_> {
+	fn drop(&mut self) {
+		self.shared.end_master();
+	}
+}
+
+impl<'a> Ssh<'a> {
+	/// `ssh` to `destination`.
+	///
+	/// # Errors
+	/// The private folder could not be made.
+	fn new(destination: Destination, interactive: bool, shared: &'a Shared) -> io::Result<Self> {
+		let scratch = Scratch::new()?;
+		let control = cfg!(unix).then(|| scratch.0.join("c"));
+		Ok(Self { destination, interactive, shared, control, scratch })
+	}
+
+	/// The host as the user named it.
+	fn host(&self) -> &str {
+		&self.destination.host
+	}
+
+	/// `ssh` with nothing but how to reach the host: the port, and on
+	/// Windows without a console window unless it may ask.
+	fn bare(&self) -> Command {
+		let mut command = Command::new("ssh");
+		#[cfg(windows)]
+		if !self.interactive {
+			use std::os::windows::process::CommandExt as _;
+			command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+		}
+		if let Some(port) = self.destination.port {
+			command.arg("-p").arg(port.to_string());
+		}
+		command
+	}
+
+	/// `ssh` with the setup's options and the control socket.
+	fn ssh(&self) -> Command {
+		let mut command = self.bare();
+		command.args(["-o", CONNECT_TIMEOUT, "-o", "LogLevel=ERROR"]);
+		if !self.interactive {
+			command.args(["-o", "BatchMode=yes"]);
+		}
+		if let Some(control) = &self.control {
+			command.arg("-S").arg(control);
+		}
+		command
+	}
+
+	/// What `ssh -G` says it would connect to; nothing when it cannot say.
+	fn effective(&self) -> Effective {
+		let mut command = self.bare();
+		command
+			.arg("-G")
+			.arg("--")
+			.arg(&self.destination.target)
+			.stdin(Stdio::null())
+			.stderr(Stdio::null());
+		match command.output() {
+			Ok(out) if out.status.success() => Effective::parse(&String::from_utf8_lossy(&out.stdout)),
+			Ok(out) => {
+				tracing::debug!(status = %out.status, "ssh -G failed");
+				Effective::default()
+			},
+			Err(error) => {
+				tracing::debug!(%error, "ssh -G did not run");
+				Effective::default()
+			},
+		}
+	}
+
+	/// Logs in: on Unix starts the control master and waits for its socket,
+	/// elsewhere runs `true`.
+	fn login(&self) -> Result<(), Halt> {
+		let _span = tracing::debug_span!("remote_setup_login").entered();
+		let step = SetupStep::Login;
+		let Some(control) = &self.control else {
+			let ran = self.run(step, "true", None, &mut |_, _| {})?;
+			return if ran.status.success() {
+				Ok(())
+			} else {
+				Err(self.ssh_failure(step, &ran.stderr))
+			};
+		};
+		let log = self.scratch.0.join("master.log");
+		let file =
+			File::create(&log).map_err(|e| Halt::failed(step, format!("{}: {e}", log.display())))?;
+		let master = self
+			.ssh()
+			.args(["-M", "-N", "-o", "ControlPersist=no", "--"])
+			.arg(&self.destination.target)
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(file)
+			.spawn()
+			.map_err(|e| spawn_failure(step, &e))?;
+		*self.shared.master.lock() = Some(master);
+		let started = Instant::now();
+		loop {
+			self.shared.check()?;
+			if control.exists() {
+				return Ok(());
+			}
+			let exited = match self.shared.master.lock().as_mut() {
+				Some(master) => master.try_wait().map(|status| status.is_some()),
+				None => Ok(true),
+			};
+			match exited {
+				Ok(false) => {},
+				Ok(true) => {
+					self.shared.check()?;
+					let text = fs::read_to_string(&log).unwrap_or_default();
+					return Err(self.ssh_failure(step, &text));
+				},
+				Err(error) => return Err(Halt::failed(step, format!("ssh: {error}"))),
+			}
+			if !self.interactive && started.elapsed() > LOGIN_LIMIT {
+				return Err(Halt::failed(
+					step,
+					format!("ssh didn't log in to {} within {} s", self.host(), LOGIN_LIMIT.as_secs()),
+				));
+			}
+			thread::sleep(TICK);
+		}
+	}
+
+	/// Runs `remote` there (through the master when there is one), feeding
+	/// it `input`; `on_pair` hears each `@key=value` line as it comes.
+	/// Canceling kills it.
+	fn run(
+		&self,
+		step: SetupStep,
+		remote: &str,
+		input: Option<&mut (dyn Read + Send)>,
+		on_pair: &mut dyn FnMut(&str, &str),
+	) -> Result<Ran, Halt> {
+		self.shared.check()?;
+		let mut command = self.ssh();
+		if self.control.is_some() {
+			command.args(["-o", "ControlMaster=no"]);
+		}
+		let mut child = command
+			.args(["-T", "--"])
+			.arg(&self.destination.target)
+			.arg(remote)
+			.stdin(if input.is_some() {
+				Stdio::piped()
+			} else {
+				Stdio::null()
+			})
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()
+			.map_err(|e| spawn_failure(step, &e))?;
+		let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+		*self.shared.command.lock() = Some(child);
+		if self.shared.canceled() {
+			self.shared.stop();
+		}
+		let mut pairs = Vec::new();
+		let stderr = thread::scope(|scope| {
+			if let (Some(mut sink), Some(source)) = (stdin, input) {
+				scope.spawn(move || {
+					let _ = io::copy(source, &mut sink);
+				});
+			}
+			let errors = scope.spawn(move || {
+				let mut bytes = Vec::new();
+				if let Some(mut stderr) = stderr {
+					let _ = stderr.read_to_end(&mut bytes);
+				}
+				String::from_utf8_lossy(&bytes).into_owned()
+			});
+			if let Some(stdout) = stdout {
+				for line in BufReader::new(stdout).split(b'\n') {
+					let Ok(line) = line else {
+						break;
+					};
+					let line = String::from_utf8_lossy(&line);
+					if let Some((key, value)) = line
+						.trim_end_matches('\r')
+						.strip_prefix('@')
+						.and_then(|l| l.split_once('='))
+					{
+						on_pair(key, value);
+						pairs.push((key.to_owned(), value.to_owned()));
+					}
+				}
+			}
+			errors.join().unwrap_or_default()
+		});
+		let child = self.shared.command.lock().take();
+		let status = child
+			.map(|mut child| child.wait())
+			.transpose()
+			.map_err(|e| Halt::failed(step, format!("ssh: {e}")))?;
+		self.shared.check()?;
+		let status = status.ok_or(Halt::Canceled)?;
+		tracing::debug!(?step, code = status.code(), "remote command ended");
+		Ok(Ran { status, pairs, stderr })
+	}
+
+	/// Runs `body` there with `/bin/sh`, `vars` set (quoted) first.
+	fn script(
+		&self,
+		step: SetupStep,
+		vars: &[(&str, &str)],
+		body: &str,
+		on_pair: &mut dyn FnMut(&str, &str),
+	) -> Result<Ran, Halt> {
+		let mut text = String::new();
+		for (name, value) in vars {
+			let _ = writeln!(text, "{name}={}", quote(value));
+		}
+		text.push_str(body);
+		let mut bytes = text.as_bytes();
+		self.run(step, "/bin/sh -s", Some(&mut bytes), on_pair)
+	}
+
+	/// How `step` failed when its command `ran` did not succeed: the
+	/// script's own error with what was printed last, else `ssh`'s.
+	fn failure(&self, step: SetupStep, ran: &Ran) -> Halt {
+		let detail = last_line(&ran.stderr);
+		let host = self.host();
+		match (ran.get("error"), detail) {
+			(Some(error), Some(detail)) => Halt::failed(step, format!("{host}: {error}: {detail}")),
+			(Some(error), None) => Halt::failed(step, format!("{host}: {error}")),
+			(None, _) if ran.status.code() == Some(255) => self.ssh_failure(step, &ran.stderr),
+			(None, Some(detail)) => Halt::failed(step, format!("{host}: {detail}")),
+			(None, None) => Halt::failed(step, format!("A command on {host} failed ({})", ran.status)),
+		}
+	}
+
+	/// `ssh` itself failed at `step`, printing `stderr`.
+	fn ssh_failure(&self, step: SetupStep, stderr: &str) -> Halt {
+		let (error, needs_terminal) = classify(stderr, self.interactive, self.host());
+		Halt::Failed { step, error, needs_terminal }
+	}
+
+	/// What the host is and has.
+	fn inspect(&self, emit: &mut dyn FnMut(SetupEvent)) -> Result<Report, Halt> {
+		let _span = tracing::debug_span!("remote_setup_inspect").entered();
+		let step = SetupStep::Inspect;
+		let ran = self.script(step, &[], INSPECT, &mut |_, _| {})?;
+		if !ran.status.success() || ran.get("os").is_none() {
+			return Err(self.failure(step, &ran));
+		}
+		let report = Report::parse(&ran.pairs);
+		let host = self.host();
+		if report.user == "root" {
+			return Err(Halt::failed(
+				step,
+				format!(
+					"Log in to {host} as yourself, not root: Tern's own service serves one user, and \
+					 never root"
+				),
+			));
+		}
+		let system = format!("{} {}", report.os, report.arch);
+		match (report.working(), &report.stale) {
+			(Some((path, version)), _) => {
+				emit(SetupEvent::Note(format!("{host}: {system}, Tern {version} at {path}")));
+			},
+			(None, Some(stale)) => emit(SetupEvent::Note(format!(
+				"{host}: {system}; the tern at {stale} is too old to set up with (it stays as it is; \
+				 a current one goes into ~/.local)"
+			))),
+			(None, None) => emit(SetupEvent::Note(format!("{host}: {system}, no Tern yet"))),
+		}
+		if report.working().is_none() {
+			report.target().map_err(|e| Halt::failed(step, e))?;
+		}
+		Ok(report)
+	}
+
+	/// The `tern` to use there: the one that runs, else a fresh install's.
+	fn install(
+		&self,
+		report: &Report,
+		access: Option<&Access>,
+		emit: &mut dyn FnMut(SetupEvent),
+	) -> Result<String, Halt> {
+		let _span = tracing::debug_span!("remote_setup_install").entered();
+		let step = SetupStep::Install;
+		let host = self.host();
+		if let Some((path, version)) = report.working() {
+			emit(SetupEvent::Note(format!("{host} has Tern {version} already")));
+			return Ok(path.to_owned());
+		}
+		let target = report.target().map_err(|e| Halt::failed(step, e))?;
+		let (build, label) = self.build(access, target)?;
+		if let (Some(fetch), Some(hasher)) = (&report.fetch, &report.hasher) {
+			emit(SetupEvent::Note(format!("Downloading {label} on {host}…")));
+			let vars = [
+				("url", build.url.as_str()),
+				("sum", &build.sha256),
+				("fetch", fetch),
+				("hasher", hasher),
+			];
+			let ran = self.script(step, &vars, INSTALL, &mut |_, _| {})?;
+			if ran.status.success() {
+				return Ok(installed(&ran, emit));
+			}
+			if ran.status.code() != Some(FETCH_FAILED) {
+				return Err(self.failure(step, &ran));
+			}
+			let why = last_line(&ran.stderr).unwrap_or("no answer");
+			emit(SetupEvent::Note(format!(
+				"{host} couldn't download it ({why}); sending it from here"
+			)));
+		}
+		emit(SetupEvent::Note(format!("Downloading {label}…")));
+		let archive = self.scratch.0.join("tern.tar.gz");
+		download(&build, &archive, self.shared)?;
+		emit(SetupEvent::Note(format!("Sending it to {host}…")));
+		let mut file = File::open(&archive)
+			.map_err(|e| Halt::failed(step, format!("{}: {e}", archive.display())))?;
+		let send = format!("rm -f {STAGED}; cat > {STAGED}");
+		let ran = self.run(step, &send, Some(&mut file), &mut |_, _| {})?;
+		if !ran.status.success() {
+			return Err(self.failure(step, &ran));
+		}
+		let hasher = report.hasher.as_deref().unwrap_or_default();
+		let vars = [("url", ""), ("sum", build.sha256.as_str()), ("fetch", ""), ("hasher", hasher)];
+		let ran = self.script(step, &vars, INSTALL, &mut |_, _| {})?;
+		if !ran.status.success() {
+			return Err(self.failure(step, &ran));
+		}
+		Ok(installed(&ran, emit))
+	}
+
+	/// The archive to install for `target` and how to name it: the
+	/// development override, else the build service's newest.
+	fn build(&self, access: Option<&Access>, target: &str) -> Result<(Build, String), Halt> {
+		let step = SetupStep::Install;
+		if let Some(build) = overridden(env::var(BUILD_URL_ENV).ok(), env::var(BUILD_SHA256_ENV).ok())
+		{
+			return Ok((build, String::from("the development build of Tern")));
+		}
+		// What to do about not getting a build; development builds have no
+		// account, so the override is the way there.
+		let fix = format!(
+			"sign in to Stencil in a Tern window (or, for development, set {BUILD_URL_ENV} and \
+			 {BUILD_SHA256_ENV} to a {target} archive and its SHA-256) and try again"
+		);
+		let host = self.host();
+		let access = access.ok_or_else(|| {
+			Halt::failed(step, format!("{host} needs Tern installed, which takes a build: {fix}"))
+		})?;
+		let offer = update::newest(access, target).map_err(|e| {
+			Halt::failed(step, format!("Couldn't get Tern's {target} build for {host} ({e}): {fix}"))
+		})?;
+		self.shared.check()?;
+		let label = format!("Tern {}", offer.release.label());
+		Ok((Build { url: offer.download, sha256: offer.sha256 }, label))
+	}
+
+	/// Lets this device's key in and starts the service; its host key,
+	/// when this user may read it.
+	fn serve(
+		&self,
+		report: &Report,
+		tern: &str,
+		emit: &mut dyn FnMut(SetupEvent),
+	) -> Result<Option<HostKey>, Halt> {
+		let _span = tracing::debug_span!("remote_setup_service").entered();
+		let step = SetupStep::Service;
+		let host = self.host();
+		let key = crate::device::key(&stencil_window::secrets())
+			.map_err(|e| Halt::failed(step, format!("This device's key is unavailable: {e}")))?;
+		let line = crate::device::public_line(&key);
+		let start = Start::plan(report);
+		let linger = if report.linger { "yes" } else { "no" };
+		let vars =
+			[("key", line.as_str()), ("tern", tern), ("start", start.name()), ("linger", linger)];
+		let ran = self.script(step, &vars, SERVICE, &mut |key, value| match key {
+			"authorized" => {
+				emit(SetupEvent::Note(format!("Let this device's key into {host}")));
+			},
+			"warning" => emit(SetupEvent::Note(value.to_owned())),
+			"linger" => emit(SetupEvent::Note(format!(
+				"{host} stops Tern's service when you log out there: `loginctl enable-linger` was \
+				 refused (an administrator can run it for you)"
+			))),
+			_ => {},
+		})?;
+		if !ran.status.success() {
+			return Err(self.failure(step, &ran));
+		}
+		// The script falls back to a detached service when systemd's user
+		// manager won't answer even lingering.
+		let started = ran.get("started").and_then(Start::named).unwrap_or(start);
+		emit(SetupEvent::Note(match started {
+			Start::Running => format!("Tern's service runs on {host} already"),
+			Start::System => match &report.stale {
+				Some(stale) => format!(
+					"{host} runs Tern's system service, and the tern at {stale} is older than setting \
+					 up takes: the service keeps serving, and `sudo tern remote update` there brings \
+					 it up to date; its access.toml says who may log in"
+				),
+				None => {
+					format!("{host} runs Tern's system service: its access.toml says who may log in")
+				},
+			},
+			Start::Systemd | Start::Launchd => format!("Started Tern's service on {host}"),
+			Start::Detached => format!(
+				"Started `tern remote serve --user` on {host}; with no service manager there, it \
+				 won't start again after a reboot"
+			),
+		}));
+		if let Some(json) = ran.get("hostkey") {
+			return serde_json::from_str(json).map(Some).map_err(|_| {
+				Halt::failed(step, format!("`tern remote host-key` on {host} answered something else"))
+			});
+		}
+		let why = ran.get("hostkey-error").unwrap_or_default();
+		tracing::info!("remote setup: host key unreadable");
+		emit(SetupEvent::Note(format!(
+			"Tern's host key on {host} isn't yours to read ({why}); you'll confirm its fingerprint \
+			 when you first connect"
+		)));
+		Ok(None)
+	}
+
+	/// Picks the way there and pins `key` (when known) for it: the first of
+	/// `candidates` whose UDP port answers with that key, else (pinned too)
+	/// the key's endpoint id, as `user`, over iroh. Without a key the first
+	/// that answers at all, pinning nothing.
+	fn route(
+		&self,
+		candidates: Vec<HostSpec>,
+		user: Option<&str>,
+		key: Option<HostKey>,
+		known: &KnownHosts,
+		emit: &mut dyn FnMut(SetupEvent),
+	) -> Result<HostSpec, Halt> {
+		let _span =
+			tracing::debug_span!("remote_setup_route", candidates = candidates.len()).entered();
+		let step = SetupStep::Route;
+		let host = self.host();
+		let tried = candidates
+			.iter()
+			.map(|spec| spec.host.as_str())
+			.collect::<Vec<_>>()
+			.join(", ");
+		let Some(key) = key else {
+			return match self.reach(&candidates, None)? {
+				Some(spec) => Ok(spec),
+				None => Err(Halt::failed(
+					step,
+					format!(
+						"Tern's service on {host} doesn't answer on UDP {DEFAULT_PORT} (tried {tried}); \
+						 `sudo tern remote host-key` there shows the endpoint id to reach it by over \
+						 iroh"
+					),
+				)),
+			};
+		};
+		let pin = |spec: &HostSpec| {
+			known
+				.trust(&spec.authority(), &key.fingerprint)
+				.map_err(|e| {
+					Halt::failed(
+						step,
+						format!("Couldn't pin {host}'s key in {}: {e}", known.path().display()),
+					)
+				})
+		};
+		let user = user.map(|u| format!("{u}@")).unwrap_or_default();
+		let by_id = format!("{user}{}", key.endpoint_id)
+			.parse::<HostSpec>()
+			.ok()
+			.filter(|spec| {
+				spec
+					.endpoint_id()
+					.is_some_and(|id| tls::endpoint_fingerprint(&id) == key.fingerprint)
+			})
+			.ok_or_else(|| {
+				Halt::failed(step, format!("{host} reported a host key that doesn't add up"))
+			})?;
+		pin(&by_id)?;
+		if let Some(direct) = self.reach(&candidates, Some(&key.fingerprint))? {
+			pin(&direct)?;
+			emit(SetupEvent::Note(format!("UDP {DEFAULT_PORT} reaches {host} at {}", direct.host)));
+			return Ok(direct);
+		}
+		emit(SetupEvent::Note(if tried.is_empty() {
+			format!("Tern reaches {host} over iroh")
+		} else {
+			format!(
+				"UDP {DEFAULT_PORT} doesn't reach Tern's service on {host} (tried {tried}); Tern \
+				 reaches it over iroh"
+			)
+		}));
+		Ok(by_id)
+	}
+
+	/// The first of `candidates`, in their order, whose UDP port answers
+	/// with `fingerprint` (with any key when `None`; an answer with another
+	/// key never counts). Probes them all at once, with nothing pinned so
+	/// each hangs up before a key is offered.
+	fn reach(
+		&self,
+		candidates: &[HostSpec],
+		fingerprint: Option<&str>,
+	) -> Result<Option<HostSpec>, Halt> {
+		let options = Options {
+			known_hosts: self.scratch.0.join("known_hosts"),
+			timeout: PROBE_TIMEOUT,
+			..Options::default()
+		};
+		let stop = Arc::new(AtomicBool::new(false));
+		let (tx, rx) = kanal::unbounded();
+		for (at, spec) in candidates.iter().enumerate() {
+			let (spec, options, flag, tx) =
+				(spec.clone(), options.clone(), Arc::clone(&stop), tx.clone());
+			let spawned = thread::Builder::new()
+				.name(String::from("tern-setup-probe"))
+				.spawn(move || {
+					let _ = tx.send((at, probe(&spec, &options, &flag)));
+				});
+			if let Err(error) = spawned {
+				stop.store(true, Ordering::Relaxed);
+				return Err(Halt::failed(SetupStep::Route, format!("Couldn't probe UDP: {error}")));
+			}
+		}
+		drop(tx);
+		let mut answers: Vec<Option<Option<String>>> = vec![None; candidates.len()];
+		let outcome = loop {
+			if self.shared.canceled() {
+				break Err(Halt::Canceled);
+			}
+			let closed = match rx.recv_timeout(TICK) {
+				Ok((at, answer)) => {
+					tracing::debug!(at, answered = answer.is_some(), "remote setup probe");
+					answers[at] = Some(answer);
+					false
+				},
+				Err(ReceiveErrorTimeout::Timeout) => continue,
+				Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => true,
+			};
+			// The best answer so far counts once every better candidate has
+			// answered otherwise or not at all.
+			let mut pending = false;
+			let mut chosen = None;
+			for (at, answer) in answers.iter().enumerate() {
+				match answer {
+					None => {
+						pending = true;
+						break;
+					},
+					Some(Some(got)) if fingerprint.is_none_or(|want| want == got) => {
+						chosen = Some(at);
+						break;
+					},
+					Some(_) => {},
+				}
+			}
+			if chosen.is_some() || !pending || closed {
+				break Ok(chosen.and_then(|at| candidates.get(at).cloned()));
+			}
+		};
+		stop.store(true, Ordering::Relaxed);
+		outcome
+	}
+}
+
+/// The fingerprint the service at `spec` presents over UDP, probing with
+/// nothing pinned until it answers, [`PROBE_LIMIT`] passes or `stop` is
+/// set; `None` without an answer.
+fn probe(spec: &HostSpec, options: &Options, stop: &AtomicBool) -> Option<String> {
+	let deadline = Instant::now() + PROBE_LIMIT;
+	loop {
+		match client::probe(spec, options) {
+			Err(ConnectError::UnknownHost { fingerprint }) => return Some(fingerprint),
+			Err(ConnectError::Unreachable(_))
+				if Instant::now() < deadline && !stop.load(Ordering::Relaxed) =>
+			{
+				thread::sleep(Duration::from_millis(500));
+			},
+			Err(error) => {
+				tracing::debug!(%error, "remote setup probe got no key");
+				return None;
+			},
+			// Nothing is pinned, so nothing logs in.
+			Ok(_) => return None,
+		}
+	}
+}
+
+/// The `tern` the install script reported (`ran`), saying which.
+fn installed(ran: &Ran, emit: &mut dyn FnMut(SetupEvent)) -> String {
+	let path = ran.get("tern").unwrap_or("~/.local/bin/tern").to_owned();
+	let version = ran.get("version").and_then(|v| v.strip_prefix("tern "));
+	emit(SetupEvent::Note(match version {
+		Some(version) => format!("Installed Tern {} as {path}", version.trim()),
+		None => format!("Installed Tern as {path}"),
+	}));
+	path
+}
+
+/// Downloads `build` to `to` here, checking its SHA-256 and the cancel
+/// flag.
+fn download(build: &Build, to: &Path, shared: &Shared) -> Result<(), Halt> {
+	let _span = tracing::debug_span!("remote_setup_download").entered();
+	let fail = |error: String| Halt::failed(SetupStep::Install, error);
+	let mut response = account::http_agent(None)
+		.get(&build.url)
+		.call()
+		.map_err(|e| fail(format!("Couldn't download Tern: {e}")))?;
+	let status = response.status().as_u16();
+	if status != 200 {
+		return Err(fail(format!("Tern's download answered {status}")));
+	}
+	let mut reader = response
+		.body_mut()
+		.with_config()
+		.limit(ARCHIVE_LIMIT)
+		.reader();
+	let mut out = File::create(to).map_err(|e| fail(format!("{}: {e}", to.display())))?;
+	let mut hasher = Sha256::new();
+	let mut buf = vec![0; 256 * 1024];
+	loop {
+		shared.check()?;
+		let n = reader
+			.read(&mut buf)
+			.map_err(|e| fail(format!("Tern's download broke off: {e}")))?;
+		if n == 0 {
+			break;
+		}
+		hasher.update(&buf[..n]);
+		out.write_all(&buf[..n])
+			.map_err(|e| fail(format!("{}: {e}", to.display())))?;
+	}
+	if update::hex(&hasher.finalize()) != build.sha256 {
+		return Err(fail(String::from("The downloaded Tern doesn't match its checksum")));
+	}
+	Ok(())
+}
+
+/// The failure to start `ssh` at `step`.
+fn spawn_failure(step: SetupStep, error: &io::Error) -> Halt {
+	if error.kind() == io::ErrorKind::NotFound {
+		Halt::failed(step, "There's no `ssh` on this machine to log in with")
+	} else {
+		Halt::failed(step, format!("Couldn't run ssh: {error}"))
+	}
+}
+
+/// What `ssh`'s failure printing `stderr` means for `host`, and whether a
+/// terminal would have let it through (only without one: `interactive`
+/// says there was).
+fn classify(stderr: &str, interactive: bool, host: &str) -> (String, bool) {
+	let lower = stderr.to_ascii_lowercase();
+	let has = |s: &str| lower.contains(s);
+	if has("remote host identification has changed") {
+		let error = format!(
+			"{host}'s SSH host key changed since ssh last saw it; if that's expected, remove the old \
+			 one with `ssh-keygen -R {host}` and try again"
+		);
+		(error, false)
+	} else if has("host key verification failed") {
+		if interactive {
+			(format!("ssh couldn't verify {host}'s host key"), false)
+		} else {
+			(format!("ssh hasn't seen {host}'s host key yet and needs you to confirm it"), true)
+		}
+	} else if has("could not resolve hostname") {
+		(format!("ssh can't find a host named {host}"), false)
+	} else if has("connection refused") {
+		(format!("{host} refused the SSH connection: is sshd running there, on that port?"), false)
+	} else if has("timed out") {
+		(format!("{host} didn't answer over SSH"), false)
+	} else if has("too many authentication failures") {
+		let error = format!(
+			"{host} gave up before ssh offered the right key: name it with IdentityFile and \
+			 IdentitiesOnly for {host} in ~/.ssh/config"
+		);
+		(error, false)
+	} else if has("permission denied") {
+		if !interactive && (has("password") || has("keyboard-interactive")) {
+			(format!("{host} wants a password, which ssh asks for only in a terminal"), true)
+		} else {
+			let error = format!(
+				"{host} didn't accept your SSH keys: add yours to ~/.ssh/authorized_keys there, or \
+				 load it into ssh-agent"
+			);
+			(error, false)
+		}
+	} else {
+		let error = last_line(stderr)
+			.map_or_else(|| format!("ssh couldn't log in to {host}"), |line| format!("ssh: {line}"));
+		(error, false)
+	}
+}
+
+/// The last line of `text` worth showing: trimmed, not empty, not one of
+/// `ssh`'s warnings, without `ssh: `.
+fn last_line(text: &str) -> Option<&str> {
+	text
+		.lines()
+		.map(str::trim)
+		.rfind(|line| !line.is_empty() && !line.starts_with("Warning:"))
+		.map(|line| line.strip_prefix("ssh: ").unwrap_or(line))
+}
+
+/// `value` as one POSIX `sh` word.
+fn quote(value: &str) -> String {
+	format!("'{}'", value.replace('\'', r"'\''"))
+}
+
+/// `tern remote setup DESTINATION`: the setup on the command line, `ssh`
+/// asking on the terminal when there is one; adds the host to the hosts
+/// list.
+pub(super) fn main(args: &[String]) -> ExitCode {
+	let [destination] = args else {
+		eprintln!("{USAGE}");
+		return ExitCode::from(2);
+	};
+	let Some(known_hosts) = KnownHosts::default_path() else {
+		eprintln!("tern remote setup: no config directory to pin the host's key in");
+		return ExitCode::FAILURE;
+	};
+	let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
+	let worker = account::Worker::start(stencil_window::secrets(), Arc::new(|| {}))
+		.inspect_err(|error| tracing::warn!(%error, "account worker did not start"))
+		.ok();
+	let options = SetupOptions {
+		access: worker.as_ref().map(account::Worker::access),
+		interactive,
+		known_hosts,
+	};
+	let (tx, woken) = kanal::unbounded();
+	let setup = match Setup::start(
+		destination,
+		options,
+		Box::new(move || {
+			let _ = tx.send(());
+		}),
+	) {
+		Ok(setup) => setup,
+		Err(error) => {
+			eprintln!("tern remote setup: {error}");
+			return ExitCode::FAILURE;
+		},
+	};
+	loop {
+		let alive = woken.recv().is_ok();
+		for event in setup.poll() {
+			match event {
+				SetupEvent::Step(step) => println!("{}…", step.describe()),
+				SetupEvent::Note(note) => println!("  {note}"),
+				SetupEvent::Done(done) => return save(&done),
+				SetupEvent::Failed { error, needs_terminal, .. } => {
+					eprintln!("tern remote setup: {error}");
+					if needs_terminal {
+						eprintln!(
+							"Run `tern remote setup {destination}` in a terminal, where ssh can ask."
+						);
+					}
+					return ExitCode::FAILURE;
+				},
+			}
+		}
+		if !alive {
+			eprintln!("tern remote setup: stopped");
+			return ExitCode::FAILURE;
+		}
+	}
+}
+
+/// Adds the host `done` set up to the hosts list under the name typed.
+fn save(done: &SetupDone) -> ExitCode {
+	let saved = super::add_host(&done.spec).and_then(|()| {
+		if done.name == done.spec.to_string() {
+			Ok(())
+		} else {
+			super::rename_host(&done.spec, Some(&done.name))
+		}
+	});
+	if let Err(error) = saved {
+		eprintln!("tern remote setup: couldn't save {}: {error}", done.spec);
+		return ExitCode::FAILURE;
+	}
+	println!(
+		"Added {} ({}) to your hosts: open it from a Tern window, or check it with `tern remote \
+		 doctor {}`.",
+		done.name, done.spec, done.spec
+	);
+	ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The report the inspect script's `text` makes.
+	fn report(text: &str) -> Report {
+		let pairs: Vec<(String, String)> = text
+			.lines()
+			.filter_map(|line| line.strip_prefix('@')?.split_once('='))
+			.map(|(k, v)| (k.to_owned(), v.to_owned()))
+			.collect();
+		Report::parse(&pairs)
+	}
+
+	#[test]
+	fn destinations_split_user_host_and_ssh_port() {
+		let parse = |text| Destination::parse(text).map(|d| (d.target, d.host, d.port));
+		assert_eq!(parse(" spark "), Ok((String::from("spark"), String::from("spark"), None)));
+		assert_eq!(
+			parse("ssh://can@spark.internal:2222"),
+			Ok((String::from("can@spark.internal"), String::from("spark.internal"), Some(2222)))
+		);
+		assert_eq!(
+			parse("me@[fe80::1]:22"),
+			Ok((String::from("me@fe80::1"), String::from("fe80::1"), Some(22)))
+		);
+		assert_eq!(parse("fe80::1"), Ok((String::from("fe80::1"), String::from("fe80::1"), None)));
+		assert!(parse("-oProxyCommand=x").is_err());
+		assert!(parse("-x@host").is_err());
+		assert!(parse("spark:0").is_err());
+		assert!(parse("two words").is_err());
+	}
+
+	#[test]
+	fn ssh_g_output_names_the_host_and_user() {
+		let text = "user can\nhostname spark.internal\nport 22\nidentityfile ~/.ssh/id_ed25519\n";
+		assert_eq!(Effective::parse(text), Effective {
+			hostname: Some(String::from("spark.internal")),
+			user:     Some(String::from("can")),
+			proxied:  false,
+		});
+		assert!(!Effective::parse("hostname h\nproxycommand none\nproxyjump none\n").proxied);
+		let orb =
+			"hostname 127.0.0.1\nport 32222\nproxycommand '/Applications/OrbStack.app/x' ssh-proxy\n";
+		assert!(Effective::parse(orb).proxied);
+		assert!(Effective::parse("hostname 10.0.0.2\nproxyjump bastion\n").proxied);
+	}
+
+	#[test]
+	fn udp_candidates_skip_a_proxied_name_and_rank_the_hosts_addresses() {
+		let addrs = report(
+			"@addr=192.168.1.20\n@addr=127.0.0.1\n@addr=fe80::1%en0\n@addr=203.0.113.9\n@addr=fd7a:\
+			 115c:a1e0::5\n@addr=100.101.102.103\n@addr=fd00::7\n@addr=169.254.3.3\n@addr=nonsense\n",
+		)
+		.addrs;
+		let direct =
+			Effective { hostname: Some(String::from("spark.internal")), ..Effective::default() };
+		assert_eq!(candidates(&direct, "spark", &addrs), [
+			"spark.internal",
+			"100.101.102.103",
+			"fd7a:115c:a1e0::5",
+			"192.168.1.20",
+			"fd00::7",
+			"203.0.113.9"
+		]);
+		let proxied =
+			Effective { hostname: Some(String::from("127.0.0.1")), proxied: true, ..direct };
+		assert_eq!(candidates(&proxied, "orb", &addrs[..1]), ["192.168.1.20"]);
+		assert_eq!(candidates(&Effective::default(), "spark", &[]), ["spark"]);
+	}
+
+	#[test]
+	fn reports_map_to_build_targets() {
+		let target = |text: &str| report(text).target();
+		assert_eq!(target("@os=Linux\n@arch=aarch64\n@libc=gnu\n"), Ok("linux-arm64"));
+		assert_eq!(target("@os=Linux\n@arch=aarch64\n@libc=musl\n"), Ok("linux-musl-arm64"));
+		assert_eq!(target("@os=Linux\n@arch=x86_64\n@libc=gnu\n"), Ok("linux-x86_64"));
+		assert_eq!(target("@os=Linux\n@arch=amd64\n@libc=musl\n"), Ok("linux-musl-x86_64"));
+		assert_eq!(target("@os=Darwin\n@arch=arm64\n@libc=gnu\n"), Ok("macos-arm64"));
+		assert_eq!(target("@os=Darwin\n@arch=x86_64\n@libc=gnu\n"), Ok("macos-x86_64"));
+		assert!(target("@os=Linux\n@arch=riscv64\n").is_err());
+		assert!(target("@os=FreeBSD\n@arch=amd64\n").is_err());
+	}
+
+	#[test]
+	fn reports_tell_a_tern_that_runs_from_one_that_does_not() {
+		let text = "noise=1\n@os=Linux\n@user=can\n@tern=/home/can/.local/bin/tern\n@version=tern \
+		            0.5.1 (abc1234)\n@service=user\n@systemd=1\n@linger=yes\n@fetch=curl\n@\
+		            hasher=sha256sum\n";
+		let got = report(text);
+		assert_eq!(got.working(), Some(("/home/can/.local/bin/tern", "0.5.1 (abc1234)")));
+		assert_eq!(Start::plan(&got), Start::Running);
+		assert!(got.linger);
+		assert_eq!(got.fetch.as_deref(), Some("curl"));
+		let old = report("@os=Linux\n@stale=/usr/local/bin/tern\n@service=none\n");
+		assert_eq!((old.working(), old.stale.as_deref()), (None, Some("/usr/local/bin/tern")));
+		assert_eq!(report("@tern=/usr/local/bin/tern\n@version=\n").working(), None);
+		assert_eq!(Start::plan(&old), Start::Detached);
+		assert_eq!(Start::plan(&report("@os=Linux\n@service=none\n@systemd=1\n")), Start::Systemd);
+		assert_eq!(Start::plan(&report("@os=Linux\n@service=none\n@logind=1\n")), Start::Systemd);
+		assert_eq!(Start::plan(&report("@os=Darwin\n@service=none\n")), Start::Launchd);
+		assert_eq!(Start::plan(&report("@os=Linux\n@service=system\n@systemd=1\n")), Start::System);
+	}
+
+	#[test]
+	fn ssh_failures_say_what_happened_and_whether_a_terminal_helps() {
+		let batch = |text| classify(text, false, "spark");
+		assert!(batch("Host key verification failed.\n").1);
+		assert!(!classify("Host key verification failed.\n", true, "spark").1);
+		assert!(batch("can@spark: Permission denied (publickey,password).\n").1);
+		let (error, terminal) = batch("Warning: x\ncan@spark: Permission denied (publickey).\n");
+		assert!(error.contains("didn't accept your SSH keys") && !terminal);
+		let (error, terminal) =
+			batch("ssh: Could not resolve hostname spark: nodename nor servname provided\n");
+		assert!(error.contains("can't find a host named spark") && !terminal);
+		assert!(
+			batch("ssh: connect to host spark port 22: Connection refused\n")
+				.0
+				.contains("refused")
+		);
+		assert!(
+			batch("ssh: connect to host spark port 22: Operation timed out\n")
+				.0
+				.contains("didn't answer")
+		);
+		let changed = "@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n";
+		assert!(batch(changed).0.contains("ssh-keygen -R spark"));
+		assert_eq!(
+			batch("Warning: Permanently added 'x'\nssh: something odd\n").0,
+			"ssh: something odd"
+		);
+	}
+}

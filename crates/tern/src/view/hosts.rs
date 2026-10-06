@@ -23,7 +23,10 @@
 //!   act as. The first connection stops on the host key's fingerprint for the
 //!   user to compare and trust (the pin is kept; a changed key later is
 //!   refused); an endpoint id is the key, so it connects straight away. Once
-//!   attached the dialog closes on the host's sessions.
+//!   attached the dialog closes on the host's sessions. Hosts in
+//!   `~/.ssh/config` not added yet are listed too: one of them, or a host a
+//!   plain connect could not reach or log in to, is set up over SSH in place
+//!   (`setup`: Tern installed, its service started, the key pinned).
 //! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H), New session
 //!   on host, Disconnect from host.
 //!
@@ -42,6 +45,13 @@ use crate::{
 	daemon::identity::Identity,
 	session::hosts::{self, Host, HostId, HostState},
 };
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod setup;
+
+/// Whether this build sets machines up over SSH (not in a browser tab or
+/// on iOS, which have no ssh to run).
+const SETUP: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios")));
 
 /// Gap between the popover and the viewport edge (px).
 const EDGE: f32 = 8.0;
@@ -80,6 +90,37 @@ pub struct Peer {
 	pub detail:  String,
 }
 
+/// What the dialog's discovery worker finds, as it finds it.
+#[cfg(not(target_arch = "wasm32"))]
+enum Found {
+	/// The hosts in `~/.ssh/config` (quick: sent first).
+	Ssh(Vec<String>),
+	/// The Tern hosts on the tailnet (the last news).
+	Peers(Vec<Peer>),
+}
+
+/// What the dialog's primary button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Primary {
+	/// Connect to the host typed.
+	Connect,
+	/// Set up the host picked from `~/.ssh/config`.
+	SetUp,
+	/// Set up the host a plain connect could not reach or log in to.
+	SetUpInstead,
+}
+
+impl Primary {
+	/// Its button's words.
+	const fn label(self) -> &'static str {
+		match self {
+			Self::Connect => "Connect",
+			Self::SetUp => "Set up",
+			Self::SetUpInstead => "Set up over SSH",
+		}
+	}
+}
+
 /// The Add remote host dialog.
 #[derive(Default)]
 struct Dialog {
@@ -95,10 +136,20 @@ struct Dialog {
 	user:     NodeId,
 	/// The discovered peers' list.
 	peers:    NodeId,
+	/// The `~/.ssh/config` hosts' heading.
+	ssh_head: NodeId,
+	/// Their list.
+	ssh_list: NodeId,
 	/// The error line.
 	error:    NodeId,
-	/// The Connect button.
+	/// The primary button (Connect, Set up).
 	connect:  NodeId,
+	/// Its words.
+	clabel:   NodeId,
+	/// What it does, as last shown.
+	primary:  Option<Primary>,
+	/// Retry, beside Set up over SSH once a plain connect failed.
+	retry:    NodeId,
 	/// The verify step.
 	verify:   NodeId,
 	/// Its heading.
@@ -109,11 +160,19 @@ struct Dialog {
 	pending:  Option<HostId>,
 	/// Peers found so far.
 	found:    Vec<Peer>,
+	/// The hosts in `~/.ssh/config`.
+	ssh:      Vec<String>,
+	/// The `~/.ssh/config` host picked into the host field: while the field
+	/// still says it, the primary button sets it up.
+	ssh_pick: Option<String>,
 	/// Discovery running on a worker.
 	#[cfg(not(target_arch = "wasm32"))]
-	discover: Option<Receiver<Vec<Peer>>>,
-	/// The host state last shown (host, state).
-	shown:    Option<(Option<HostId>, Option<HostState>)>,
+	discover: Option<Receiver<Found>>,
+	/// The host state last shown (host, state, a setup showing).
+	shown:    Option<(Option<HostId>, Option<HostState>, bool)>,
+	/// The setup step.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	setup:    setup::Panel,
 	/// iOS: the row showing this device's public key, once built.
 	#[cfg(target_os = "ios")]
 	device:   Option<NodeId>,
@@ -896,12 +955,12 @@ fn mount_dialog(app: &mut Tern) {
 						<span class="tn-hd-ic" aria-hidden="true"><i:server/></span>
 						<div>
 							<div class="tn-hd-t">"Add remote host"</div>
-							<div class="tn-hd-s">"Set that machine up with " <code>"tern remote install --allow you"</code> " (or " <code>"--user"</code> " without root): your key must be in its authorized_keys and allowed by its access.toml. Add it by name over UDP 8376 (a tailnet works; SSH tunnels don't carry it) or, with no inbound UDP, by the endpoint id it prints."</div>
+							<div class="tn-hd-s">"A machine you can ssh into, which Tern sets up, or one running " <code>"tern remote serve"</code> "."</div>
 						</div>
 					</div>
 					<label class="tn-hd-f">
 						<span class="tn-hd-l">"Host"</span>
-						<input ref=host class="tn-hd-in" spellcheck="false" autocomplete="off" placeholder="hostname, IP or tailnet name[:port], or endpoint id" aria-label="Host address"/>
+						<input ref=host class="tn-hd-in" spellcheck="false" autocomplete="off" placeholder="ssh host, hostname or IP[:port], or endpoint id" aria-label="Host address" on:input={|app: &mut Tern, _| sync_primary(app)}/>
 					</label>
 					<label class="tn-hd-f">
 						<span class="tn-hd-l">"Act as"</span>
@@ -909,12 +968,15 @@ fn mount_dialog(app: &mut Tern) {
 					</label>
 					<div class="tn-hd-sec">"On your tailnet"</div>
 					<div ref=peers class="tn-hd-peers" role="listbox" aria-label="Discovered hosts"/>
+					<div ref=ssh_head class="tn-hd-sec" hidden>"In your SSH config"</div>
+					<div ref=ssh_list class="tn-hd-peers ssh" role="listbox" aria-label="Hosts in your SSH config" hidden/>
 					<div ref=error class="tn-hd-err" hidden/>
 					<div class="tn-hd-foot">
 						<span class="tn-hd-keys"><Kbds keys={&add}/></span>
 						<span class="grow"/>
 						<button class="btn sm quiet" on:click={|app: &mut Tern, _| cancel_dialog(app)}>"Cancel"<Kbd key="esc"/></button>
-						<button ref=connect class="btn sm" on:click={|app: &mut Tern, _| submit(app)}>"Connect"<Kbd key="↵"/></button>
+						<button ref=retry class="btn sm quiet" hidden on:click={|app: &mut Tern, _| submit(app)}>"Retry"</button>
+						<button ref=connect class="btn sm" on:click={|app: &mut Tern, _| press_primary(app)}><span ref=clabel>"Connect"</span><Kbd key="↵"/></button>
 					</div>
 				</div>
 				<div ref=verify class="tn-hd-step" hidden>
@@ -942,20 +1004,28 @@ fn mount_dialog(app: &mut Tern) {
 		host: r.host,
 		user: r.user,
 		peers: r.peers,
+		ssh_head: r.ssh_head,
+		ssh_list: r.ssh_list,
 		error: r.error,
 		connect: r.connect,
+		clabel: r.clabel,
+		retry: r.retry,
 		verify: r.verify,
 		vtitle: r.vtitle,
 		print: r.print,
 		..Dialog::default()
 	};
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	setup::mount(app, r.card);
 }
 
 /// Opens Add remote host with `address` filled in (and, in a window, looks
-/// for peers on the tailnet).
+/// for peers on the tailnet and hosts in `~/.ssh/config`).
 pub fn open_dialog(app: &mut Tern, address: &str) {
 	palette::close(app);
 	close_popover(app);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	setup::cancel(app);
 	let prev = app.ui.focused();
 	let d = &mut app.hosts.dialog;
 	if !d.open {
@@ -963,6 +1033,7 @@ pub fn open_dialog(app: &mut Tern, address: &str) {
 	}
 	d.pending = None;
 	d.shown = None;
+	d.ssh_pick = None;
 	d.open = true;
 	let (root, host, user) = (d.root, d.host, d.user);
 	app.ui.remove_attr(root, "hidden");
@@ -1028,7 +1099,8 @@ pub const fn dialog_open(app: &Tern) -> bool {
 	app.hosts.dialog.open
 }
 
-/// Looks for peers on a worker thread (`poll` takes them).
+/// Lists the hosts in `~/.ssh/config`, then looks for peers, on a worker
+/// thread (`poll` takes them).
 #[cfg(not(target_arch = "wasm32"))]
 fn discover(app: &mut Tern) {
 	let (tx, rx) = kanal::unbounded();
@@ -1038,6 +1110,14 @@ fn discover(app: &mut Tern) {
 		.spawn(move || {
 			let _span = tracing::debug_span!("host_discovery").entered();
 			tracing::debug!("host discovery started");
+			#[cfg(not(target_os = "ios"))]
+			let ssh = crate::daemon::remote::ssh_hosts();
+			#[cfg(target_os = "ios")]
+			let ssh = Vec::new();
+			let _ = tx.send(Found::Ssh(ssh));
+			if let Some(wake) = &wake {
+				wake();
+			}
 			let peers = crate::daemon::remote::discover()
 				.into_iter()
 				.map(|p| {
@@ -1051,7 +1131,7 @@ fn discover(app: &mut Tern) {
 					Peer { name: p.name, address: p.spec.to_string(), detail }
 				})
 				.collect();
-			let _ = tx.send(peers);
+			let _ = tx.send(Found::Peers(peers));
 			if let Some(wake) = wake {
 				wake();
 			}
@@ -1062,15 +1142,27 @@ fn discover(app: &mut Tern) {
 	}
 }
 
-/// Takes discovered peers (called on wakes).
+/// Takes what discovery found and the running setup's news (called on
+/// wakes).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn poll(app: &mut Tern) {
-	if let Some(rx) = &app.hosts.dialog.discover
-		&& let Ok(Some(peers)) = rx.try_recv()
+	while let Some(rx) = &app.hosts.dialog.discover
+		&& let Ok(Some(found)) = rx.try_recv()
 	{
-		app.hosts.dialog.discover = None;
-		set_peers(app, peers);
+		match found {
+			Found::Ssh(hosts) => set_ssh_hosts(app, hosts),
+			Found::Peers(peers) => set_peers(app, peers),
+		}
 	}
+	#[cfg(not(target_os = "ios"))]
+	setup::poll(app);
+}
+
+/// Lists `hosts` (`~/.ssh/config` aliases) in the dialog, but those added
+/// already.
+pub fn set_ssh_hosts(app: &mut Tern, hosts: Vec<String>) {
+	app.hosts.dialog.ssh = hosts;
+	render_ssh(app);
 }
 
 /// Lists `peers` in the dialog.
@@ -1124,11 +1216,67 @@ fn render_peers(app: &mut Tern) {
 				on:click={move |app: &mut Tern, _| {
 					let host = app.hosts.dialog.host;
 					app.ui.set_input_value(host, &address);
+					sync_primary(app);
 					app.ui.focus(host);
 				}}>
 				<i:server/>
 				<span class="nm">{peer.name}</span>
 				<span class="sub">{peer.detail}</span>
+			</button>
+		);
+	}
+}
+
+/// Whether `alias` names a remote host added already: by its name, or the
+/// host in its address.
+fn added(app: &Tern, alias: &str) -> bool {
+	app.session
+		.hosts()
+		.iter()
+		.filter(|h| !h.is_local())
+		.any(|h| {
+			let address = h.address();
+			let host = address.rsplit_once('@').map_or(address, |(_, host)| host);
+			let host = host.rsplit_once(':').map_or(host, |(name, _)| name);
+			h.name.eq_ignore_ascii_case(alias) || host.eq_ignore_ascii_case(alias)
+		})
+}
+
+/// Rebuilds the `~/.ssh/config` hosts' list (those not added yet), hidden
+/// with its heading while there are none. Picking one fills the host field
+/// and makes the primary button Set up.
+fn render_ssh(app: &mut Tern) {
+	let hosts: Vec<String> = app
+		.hosts
+		.dialog
+		.ssh
+		.iter()
+		.filter(|alias| !added(app, alias))
+		.cloned()
+		.collect();
+	let d = &app.hosts.dialog;
+	let (head, list) = (d.ssh_head, d.ssh_list);
+	let ui = &mut app.ui;
+	ui.clear_children(list);
+	ui.set_attr(head, "hidden", hosts.is_empty());
+	ui.set_attr(list, "hidden", hosts.is_empty());
+	for (i, alias) in hosts.into_iter().enumerate() {
+		let title = format!("{alias} · set up over SSH");
+		// One Tab stop: ↑↓ move between the hosts (`peer_key`).
+		let tabindex = if i == 0 { "0" } else { "-1" };
+		let picked = alias.clone();
+		ui!(ui, list =>
+			<button class="tn-hd-peer" role="option" aria-selected="false" title={title} tabindex={tabindex}
+				on:click={move |app: &mut Tern, _| {
+					let host = app.hosts.dialog.host;
+					app.ui.set_input_value(host, &picked);
+					app.hosts.dialog.ssh_pick = Some(picked.clone());
+					sync_primary(app);
+					app.ui.focus(host);
+				}}>
+				<i:terminal/>
+				<span class="nm">{alias}</span>
+				<span class="sub">"ssh · not set up"</span>
 			</button>
 		);
 	}
@@ -1163,6 +1311,57 @@ fn submit(app: &mut Tern) {
 	app.render();
 }
 
+/// What the primary button does now: set up a host picked from
+/// `~/.ssh/config` while the host field still names it, or one a plain
+/// connect failed to reach or log in to; else connect.
+fn primary(app: &Tern) -> Primary {
+	if !SETUP {
+		return Primary::Connect;
+	}
+	let d = &app.hosts.dialog;
+	let failed = d
+		.pending
+		.and_then(|id| app.session.host(id))
+		.is_some_and(|h| h.settable && matches!(h.state, HostState::Failed(_)));
+	let picked = d
+		.ssh_pick
+		.as_deref()
+		.is_some_and(|alias| alias == app.ui.input_value(d.host).trim());
+	if failed {
+		Primary::SetUpInstead
+	} else if picked {
+		Primary::SetUp
+	} else {
+		Primary::Connect
+	}
+}
+
+/// The primary button (↵ from a field): connects, or sets up over SSH.
+fn press_primary(app: &mut Tern) {
+	match primary(app) {
+		Primary::Connect => submit(app),
+		Primary::SetUp | Primary::SetUpInstead => {
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			setup::start_typed(app);
+		},
+	}
+}
+
+/// Shows what the primary button does: its words, and Retry beside it
+/// while it offers setting up a host that failed to connect.
+fn sync_primary(app: &mut Tern) {
+	let now = primary(app);
+	let d = &mut app.hosts.dialog;
+	if d.primary == Some(now) {
+		return;
+	}
+	d.primary = Some(now);
+	let (label, retry) = (d.clabel, d.retry);
+	app.ui.set_text(label, now.label());
+	app.ui
+		.set_attr(retry, "hidden", now != Primary::SetUpInstead);
+}
+
 /// Trust and connect: pins the waiting host's key.
 fn trust(app: &mut Tern) {
 	#[cfg(not(target_arch = "wasm32"))]
@@ -1172,8 +1371,11 @@ fn trust(app: &mut Tern) {
 	app.render();
 }
 
-/// Cancel: a host still waiting on its key is dropped.
+/// Cancel: a host still waiting on its key is dropped, a setup running
+/// stops.
 fn cancel_dialog(app: &mut Tern) {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	setup::cancel(app);
 	let d = &mut app.hosts.dialog;
 	let root = d.root;
 	d.open = false;
@@ -1196,9 +1398,9 @@ fn cancel_dialog(app: &mut Tern) {
 	super::stage::return_focus(app, prev);
 }
 
-/// The dialog's keys: ↵ connects (or trusts) from a field, Esc cancels;
-/// ↑↓ (Home/End) move between the discovered peers, ↵ on one picks it, ↵
-/// on a button presses it.
+/// The dialog's keys: ↵ connects, sets up (or trusts) from a field, Esc
+/// cancels (a setup: back to the address); ↑↓ (Home/End) move between the
+/// listed hosts, ↵ on one picks it, ↵ on a button presses it.
 fn dialog_key(app: &mut Tern, ev: &mut Event) {
 	let on_button = app.ui.closest(ev.target, "button") == Some(ev.target);
 	if on_button && app.ui.has_class(ev.target, "tn-hd-peer") && peer_key(app, ev) {
@@ -1215,8 +1417,21 @@ fn dialog_key(app: &mut Tern, ev: &mut Event) {
 				.pending
 				.and_then(|id| app.session.host(id))
 				.is_some_and(|h| matches!(h.state, HostState::Verify(_)));
-			if verifying { trust(app) } else { submit(app) }
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			if !verifying && setup::showing(app) {
+				setup::enter(app);
+				ev.prevent();
+				ev.stop();
+				return;
+			}
+			if verifying {
+				trust(app)
+			} else {
+				press_primary(app)
+			}
 		},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Some(Key::Escape) if setup::showing(app) => setup::back(app),
 		Some(Key::Escape) => cancel_dialog(app),
 		_ => return,
 	}
@@ -1224,13 +1439,17 @@ fn dialog_key(app: &mut Tern, ev: &mut Event) {
 	ev.stop();
 }
 
-/// ↑↓ Home End on a discovered peer: focus moves to another and makes it
-/// the list's Tab stop; `false` for other keys.
+/// ↑↓ Home End on a listed host (a tailnet peer, a `~/.ssh/config` host):
+/// focus moves to another in its list and makes it the list's Tab stop;
+/// `false` for other keys.
 fn peer_key(app: &mut Tern, ev: &Event) -> bool {
 	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
 		return false;
 	}
-	let peers = app.ui.children(app.hosts.dialog.peers).to_vec();
+	let Some(list) = app.ui.parent(ev.target) else {
+		return false;
+	};
+	let peers = app.ui.children(list).to_vec();
 	let Some(at) = peers.iter().position(|&p| p == ev.target) else {
 		return false;
 	};
@@ -1268,6 +1487,22 @@ pub fn follow(app: &mut Tern, id: HostId) {
 	sync_dialog(app);
 }
 
+/// Opens the dialog setting `destination` up over SSH with no engine
+/// behind it (automation: [`setup_events`] plays its news).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn stage_setup(app: &mut Tern, destination: &str) {
+	if !dialog_open(app) {
+		open_dialog(app, destination);
+	}
+	setup::stage(app, destination);
+}
+
+/// Plays setup news `events` on the setup the dialog shows (automation).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub fn setup_events(app: &mut Tern, events: Vec<crate::daemon::remote::SetupEvent>) {
+	setup::apply(app, events);
+}
+
 /// Shows `error` under the fields.
 fn show_error(app: &mut Tern, error: &str) {
 	let line = app.hosts.dialog.error;
@@ -1275,15 +1510,37 @@ fn show_error(app: &mut Tern, error: &str) {
 	app.ui.set_text(line, error);
 }
 
+/// Whether the dialog shows a setup's steps.
+const fn setting_up(app: &Tern) -> bool {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	{
+		setup::showing(app)
+	}
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	{
+		let _ = app;
+		false
+	}
+}
+
 /// Follows the waiting host: busy while connecting, the fingerprint to
-/// verify, the error when it failed; closed on its sessions once attached.
+/// verify, the error when it failed (offering to set it up over SSH when
+/// that may help); closed on its sessions once attached. A setup shows its
+/// steps instead of the address.
 fn sync_dialog(app: &mut Tern) {
 	if !dialog_open(app) {
 		return;
 	}
+	sync_primary(app);
 	let pending = app.hosts.dialog.pending;
+	let verifying = pending
+		.and_then(|id| app.session.host(id))
+		.is_some_and(|h| matches!(h.state, HostState::Verify(_)));
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	setup::sync(app, verifying);
+	let setting_up = setting_up(app);
 	let host = pending.and_then(|id| app.session.host(id));
-	let next = (pending, host.map(|h| h.state.clone()));
+	let next = (pending, host.map(|h| h.state.clone()), setting_up);
 	if app.hosts.dialog.shown.as_ref() == Some(&next) {
 		return;
 	}
@@ -1294,8 +1551,7 @@ fn sync_dialog(app: &mut Tern) {
 		(d.address, d.verify, d.connect, d.error, d.vtitle, d.print);
 	let ui = &mut app.ui;
 	let state = next.1;
-	let verifying = matches!(state, Some(HostState::Verify(_)));
-	ui.set_attr(address, "hidden", verifying);
+	ui.set_attr(address, "hidden", verifying || setting_up);
 	ui.set_attr(verify, "hidden", !verifying);
 	let busy = matches!(state, Some(HostState::Connecting | HostState::Reconnecting { .. }));
 	ui.toggle_class(connect, "busy", busy);
@@ -1311,6 +1567,8 @@ fn sync_dialog(app: &mut Tern) {
 		},
 		Some(HostState::Connected) => {
 			ui.set_attr(error, "hidden", true);
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			setup::cancel(app);
 			let root = app.hosts.dialog.root;
 			app.hosts.dialog.pending = None;
 			app.hosts.dialog.open = false;
@@ -1331,11 +1589,18 @@ fn sync_dialog(app: &mut Tern) {
 pub fn state(app: &Tern) -> serde_json::Value {
 	let dialog = dialog_open(app).then(|| {
 		let host = app.hosts.dialog.pending.and_then(|id| app.session.host(id));
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		let setup = setup::state(app);
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		let setup = serde_json::Value::Null;
 		serde_json::json!({
 			"address": address(app),
 			"host": host.map(|h| h.name.clone()),
 			"state": host.map(|h| h.state.describe()),
 			"peers": app.hosts.dialog.found.len(),
+			"ssh": app.hosts.dialog.ssh.len(),
+			"primary": primary(app).label(),
+			"setup": setup,
 		})
 	});
 	serde_json::json!({

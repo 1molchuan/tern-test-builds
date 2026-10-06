@@ -501,8 +501,8 @@ fn build(access: &Access) -> Result<Build, String> {
 }
 
 /// [`BUILD_URL_ENV`] and [`BUILD_SHA256_ENV`] as a build, when both are
-/// set.
-fn overridden(url: Option<String>, sha256: Option<String>) -> Option<Build> {
+/// set (`tern remote setup` installs it too).
+pub(crate) fn overridden(url: Option<String>, sha256: Option<String>) -> Option<Build> {
 	let (url, sha256) = (url?, sha256?);
 	(!url.is_empty() && !sha256.is_empty()).then_some(Build { url, sha256 })
 }

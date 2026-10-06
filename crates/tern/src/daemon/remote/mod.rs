@@ -28,6 +28,11 @@
 //!   the keys in `~/.ssh/authorized_keys` in (and nothing else; never for
 //!   root); its host key lives in Tern's config directory (or `--state-dir`).
 //!
+//! `tern remote setup [user@]HOST` and the Add remote host dialog ([`Setup`])
+//! do all of that from the client over the system's `ssh`: install Tern in
+//! the user's home, start the user service (unless the system's runs), let
+//! this device's key in and pin the host key `ssh` brought back.
+//!
 //! When a connection fails, `tern remote doctor [user@]HOST` on the client
 //! and `tern remote doctor --host` on the host ([`doctor`]) test each layer
 //! below on its own and say which one fails and how to fix it.
@@ -256,6 +261,9 @@ mod proto;
 mod serve;
 #[cfg(all(unix, not(target_os = "ios")))]
 mod strict;
+// Setting a host up runs the system's `ssh`; an iOS app has none.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod setup;
 #[cfg(not(target_arch = "wasm32"))]
 mod ssh_config;
 #[cfg(not(target_arch = "wasm32"))]
@@ -282,6 +290,10 @@ pub use known::{Check, KnownHosts};
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub use overlay::{hint as iroh_hint, use_infra as iroh_use_infra};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub use setup::{Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub use ssh_config::ssh_hosts;
 
 /// `tern remote SUBCOMMAND …`: the network service and its tools (on iOS
 /// and Windows only the tools).
@@ -291,6 +303,15 @@ pub fn main() -> ExitCode {
 	let (command, rest) = args
 		.split_first()
 		.map_or(("", &[][..]), |(c, r)| (c.as_str(), r));
+	// Acting as this user's client, the command line offers (and `setup`
+	// authorizes) the device key and the Stencil sign-in the user's windows
+	// keep; without this they would be a throwaway in-memory store's. The
+	// service's side (`doctor --host`, perhaps under sudo) has no business
+	// there.
+	#[cfg(not(target_os = "ios"))]
+	if command == "setup" || (command == "doctor" && rest.first().is_none_or(|a| a != "--host")) {
+		use_window_secrets();
+	}
 	match command {
 		#[cfg(all(unix, not(target_os = "ios")))]
 		"serve" => serve::main(rest),
@@ -303,6 +324,8 @@ pub fn main() -> ExitCode {
 		#[cfg(all(unix, not(target_os = "ios")))]
 		"login" => login::main(rest),
 		"trust" => trust_main(rest),
+		#[cfg(not(target_os = "ios"))]
+		"setup" => setup::main(rest),
 		#[cfg(not(target_os = "ios"))]
 		"doctor" => doctor::main(rest),
 		"hosts" => {
@@ -326,13 +349,23 @@ pub fn main() -> ExitCode {
 				 FILE] [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
 				 tern remote host-key [--state-dir DIR]\n       tern remote install [--user] \
 				 [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote update\n       \
-				 tern remote trust HOST FINGERPRINT\n       tern remote doctor [user@]HOST | --host \
-				 [--mode system|user] [--state-dir DIR] [--access FILE] [--authorized-keys FILE] \
-				 [--port PORT] [--key SHA256:…] [--user NAME]\n       tern remote hosts | discover"
+				 tern remote trust HOST FINGERPRINT\n       tern remote setup \
+				 [user@]HOST[:SSH-PORT]\n       tern remote doctor [user@]HOST | --host [--mode \
+				 system|user] [--state-dir DIR] [--access FILE] [--authorized-keys FILE] [--port \
+				 PORT] [--key SHA256:…] [--user NAME]\n       tern remote hosts | discover"
 			);
 			ExitCode::from(2)
 		},
 	}
+}
+
+/// Makes this process's secret store the one Tern's windows use: the same
+/// app identity first, which names the store.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn use_window_secrets() {
+	use stencil_window::App as _;
+	stencil_platform::set_app_identity(crate::view::Tern::identity());
+	stencil_window::use_window_store();
 }
 
 /// Whether this user's sessions may be served beyond their own windows

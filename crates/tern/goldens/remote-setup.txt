@@ -1,0 +1,26 @@
+# Add remote host setting machines up over SSH: hosts in ~/.ssh/config listed under the tailnet's
+# peers (picking one makes the primary button Set up), a setup's five steps with the engine's
+# note under the active one, a failure where ssh wants a password the window cannot ask for
+# (Open in terminal), and a plain connect that got no answer offering Set up over SSH. No ssh
+# in goldens: the setup's steps are staged.
+ready
+remote add
+remote peers devbox
+remote ssh-hosts spark build-01 gpu-box pi-garage
+shot remote-setup-hosts
+click ".tn-hd-peers.ssh .tn-hd-peer"
+wait 300
+shot remote-setup-picked
+remote setup spark
+remote setup-step login
+remote setup-step inspect
+remote setup-step install Downloading Tern 0.5.1 for linux-arm64 on spark…
+shot remote-setup-install
+remote setup spark
+remote setup-fail login can@spark: Permission denied (publickey,password): ssh needs a password or a passphrase, which only a terminal can ask for terminal
+shot remote-setup-terminal
+remote add spark.internal
+remote stage spark.internal
+remote state spark.internal failed The host did not answer: no reply on UDP 8376 from 100.88.3.14 within 10s
+remote setup-offer spark.internal
+shot remote-setup-offer

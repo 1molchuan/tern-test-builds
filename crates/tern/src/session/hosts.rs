@@ -254,6 +254,10 @@ pub struct Host {
 	/// the name its identity suggests).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) named:     bool,
+	/// Its last connection attempt failed in a way setting the machine up
+	/// over SSH may fix (no answer, refused, nothing to log in with): the
+	/// Add remote host dialog offers that.
+	pub settable:         bool,
 }
 
 /// What to show once a host attaches.
@@ -295,6 +299,7 @@ impl Host {
 			spec: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			named: false,
+			settable: false,
 		}
 	}
 
@@ -791,6 +796,7 @@ impl Session {
 			held: None,
 			client: None,
 			spec: Some(spec),
+			settable: false,
 		});
 		self.touch();
 		Ok(id)
@@ -851,6 +857,54 @@ impl Session {
 		}
 	}
 
+	/// Adds host `spec`, which `tern remote setup` just set up (its key is
+	/// pinned, so no trust prompt follows), remembers it as `name` at once
+	/// and connects; a host already added is retried instead. Returns its
+	/// id.
+	///
+	/// # Errors
+	/// When every host slot is taken.
+	#[cfg(not(target_os = "ios"))]
+	pub fn add_set_up_host(&mut self, spec: &HostSpec, name: &str) -> Result<HostId, String> {
+		let id = self.add_host(&spec.to_string())?;
+		if !self.ephemeral
+			&& let Err(error) = remote::add_host(spec)
+		{
+			tracing::warn!(host = id, error = %error, "cannot remember remote host");
+			self.toasts.push(Toast {
+				level: stencil_kit::ToastLevel::Error,
+				text:  String::from("Could not remember the host"),
+				sub:   error.to_string(),
+				pane:  None,
+			});
+		}
+		self.rename_host(id, name);
+		Ok(id)
+	}
+
+	/// Marks failed host `id` as one setting up over SSH may fix
+	/// (automation: goldens show the dialog's offer without a network).
+	#[cfg(not(target_os = "ios"))]
+	pub fn offer_setup(&mut self, id: HostId) {
+		if let Some(host) = self
+			.host_mut(id)
+			.filter(|h| matches!(h.state, HostState::Failed(_)))
+		{
+			host.settable = true;
+			self.touch();
+		}
+	}
+
+	/// Opens a tab on this machine running shell command line `command`
+	/// in the home directory, switching to this machine's sessions first
+	/// when another host's show.
+	#[cfg(not(target_os = "ios"))]
+	pub fn open_here(&mut self, command: String) {
+		self.switch_host(LOCAL);
+		let home = self.home.clone();
+		self.open_tab_running(self.space, home, Some(command));
+	}
+
 	/// Starts connecting to remote host `id` on a worker thread.
 	fn connect_host(&mut self, id: HostId) {
 		tracing::debug!(host = id, "remote daemon connection requested");
@@ -861,6 +915,7 @@ impl Session {
 			return;
 		};
 		host.state = HostState::Connecting;
+		host.settable = false;
 		let tx = self.attempts.tx.clone();
 		let wake = self.wake.clone();
 		let options =
@@ -1044,7 +1099,20 @@ impl Session {
 						h.state = HostState::Verify(fingerprint);
 					}
 				},
-				Err(error) => host_failed(self, host, error.to_string()),
+				Err(error) => {
+					let settable = matches!(
+						error,
+						ConnectError::Unreachable(_)
+							| ConnectError::Denied(_)
+							| ConnectError::NoCredentials(_)
+					);
+					host_failed(self, host, error.to_string());
+					// An endpoint id names no machine ssh could reach.
+					if let Some(h) = self.host_mut(host) {
+						h.settable =
+							settable && h.spec.as_ref().is_some_and(|s| s.endpoint_id().is_none());
+					}
+				},
 			}
 		}
 		if changed {

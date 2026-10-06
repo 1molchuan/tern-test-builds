@@ -226,6 +226,8 @@ pub use menus::{Menus, icon_image};
 #[cfg(not(target_arch = "wasm32"))]
 pub use pane::Pane;
 pub use secrets::{Secrets, secrets};
+#[cfg(not(target_arch = "wasm32"))]
+pub use secrets::use_window_store;
 pub use serde_json::Value as Json;
 #[cfg(not(target_arch = "wasm32"))]
 pub use session::{Session, Viewport};

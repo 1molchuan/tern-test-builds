@@ -20,6 +20,9 @@
 //! - `Include` (up to 16 deep) reads more files; relative paths are under
 //!   `~/.ssh` (or `/etc/ssh` for the system file), and `*`/`?` glob the file
 //!   name, in sorted order.
+//!
+//! [`ssh_hosts`] lists the hosts `~/.ssh/config` names, for the Add remote
+//! host dialog to offer.
 
 use std::path::{Path, PathBuf};
 
@@ -76,6 +79,57 @@ pub(super) fn lookup(host: &str, user: Option<&str>) -> HostConfig {
 	out
 }
 
+/// The concrete hosts `~/.ssh/config` names on its `Host` lines: what
+/// `ssh` takes as a destination by name.
+///
+/// In file order, each once (case insensitive, as matching is), following
+/// `Include`s whatever block they sit in. Patterns with `*` or `?` and
+/// negations name no one host and are left out; a missing file names none.
+#[cfg(not(target_os = "ios"))]
+pub fn ssh_hosts() -> Vec<String> {
+	let home = crate::session::home_dir();
+	let ssh = home.join(".ssh");
+	let mut out = Vec::new();
+	list(&ssh.join("config"), &ssh, &home, &mut out, 0);
+	out
+}
+
+/// Adds the hosts the file at `path` names (if readable) to `out`; `base`
+/// roots relative `Include`s.
+#[cfg(not(target_os = "ios"))]
+fn list(path: &Path, base: &Path, home: &Path, out: &mut Vec<String>, depth: u8) {
+	if let Ok(text) = std::fs::read_to_string(path) {
+		aliases(&text, base, home, out, depth);
+	}
+}
+
+/// Adds the concrete hosts configuration `text` names to `out` (see
+/// [`ssh_hosts`]).
+#[cfg(not(target_os = "ios"))]
+fn aliases(text: &str, base: &Path, home: &Path, out: &mut Vec<String>, depth: u8) {
+	for (keyword, args) in text.lines().filter_map(directive) {
+		match keyword.as_str() {
+			"host" => {
+				for name in args {
+					if !name.contains(['*', '?', '!'])
+						&& !out.iter().any(|known| known.eq_ignore_ascii_case(&name))
+					{
+						out.push(name);
+					}
+				}
+			},
+			"include" if depth < MAX_INCLUDE_DEPTH => {
+				for pattern in &args {
+					for path in include(pattern, base, home) {
+						list(&path, base, home, out, depth + 1);
+					}
+				}
+			},
+			_ => {},
+		}
+	}
+}
+
 /// Applies the file at `path` (if readable); `base` roots relative
 /// `Include`s.
 fn read(path: &Path, base: &Path, ctx: &Context<'_>, out: &mut HostConfig, depth: u8) {
@@ -84,22 +138,27 @@ fn read(path: &Path, base: &Path, ctx: &Context<'_>, out: &mut HostConfig, depth
 	}
 }
 
+/// A configuration line's keyword (lowercase) and its value's words; none
+/// for a blank line or a comment.
+fn directive(line: &str) -> Option<(String, Vec<String>)> {
+	let line = line.trim();
+	if line.is_empty() || line.starts_with('#') {
+		return None;
+	}
+	let split = line
+		.find(|c: char| c.is_whitespace() || c == '=')
+		.unwrap_or(line.len());
+	let (keyword, rest) = line.split_at(split);
+	let rest = rest.trim_start();
+	let rest = rest.strip_prefix('=').unwrap_or(rest);
+	Some((keyword.to_ascii_lowercase(), words(rest)))
+}
+
 /// Applies configuration `text` to `out`.
 fn apply(text: &str, base: &Path, ctx: &Context<'_>, out: &mut HostConfig, depth: u8) {
 	let mut active = true;
-	for line in text.lines() {
-		let line = line.trim();
-		if line.is_empty() || line.starts_with('#') {
-			continue;
-		}
-		let split = line
-			.find(|c: char| c.is_whitespace() || c == '=')
-			.unwrap_or(line.len());
-		let (keyword, rest) = line.split_at(split);
-		let rest = rest.trim_start();
-		let rest = rest.strip_prefix('=').unwrap_or(rest);
-		let args = words(rest);
-		match keyword.to_ascii_lowercase().as_str() {
+	for (keyword, args) in text.lines().filter_map(directive) {
+		match keyword.as_str() {
 			"host" => active = host_matches(&args, ctx.host),
 			"match" => active = args.len() == 1 && args[0].eq_ignore_ascii_case("all"),
 			_ if !active => {},
@@ -362,5 +421,17 @@ mod tests {
 			PathBuf::from("/b"),
 			PathBuf::from("/after")
 		]);
+	}
+
+	#[test]
+	fn hosts_skip_patterns_and_negations_and_follow_includes_once_each() {
+		let dir = tempfile::tempdir().expect("tmp");
+		std::fs::create_dir(dir.path().join("conf.d")).expect("mkdir");
+		std::fs::write(dir.path().join("conf.d/work"), "Host build lab spark\n").expect("write");
+		let text = "Host spark *.corp !bastion dev?\n  User can\nMatch host x\nHost SPARK pi\n  \
+		            Include conf.d/*\nHost *\n";
+		let mut out = Vec::new();
+		aliases(text, dir.path(), dir.path(), &mut out, 0);
+		assert_eq!(out, ["spark", "pi", "build", "lab"]);
 	}
 }

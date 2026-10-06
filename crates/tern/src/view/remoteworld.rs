@@ -17,6 +17,15 @@
 //! - `remote stage <address> [<fingerprint>]`: a host the dialog waits on,
 //!   connecting or (with a fingerprint) waiting for its key to be trusted.
 //! - `remote peers <name>…`: the dialog's tailnet peers.
+//! - `remote ssh-hosts <alias>…`: the dialog's `~/.ssh/config` hosts.
+//! - `remote setup <destination>`: the dialog setting `<destination>` up over
+//!   SSH, with no engine behind it: `remote setup-step <step> [<note>]` moves
+//!   it to `<step>` (`login`, `inspect`, `install`, `service`, `route`) with
+//!   that note, `remote setup-fail <step> <error> [terminal]` fails it there
+//!   (`terminal`: ssh needs one to ask a password).
+//! - `remote setup-offer <name>`: failed host `<name>` (`remote stage`, then
+//!   `remote state … failed`) is one a setup over SSH may fix: the dialog
+//!   offers that.
 //! - `remote popover [<name>]`: host `<name>`'s popover (default: the current
 //!   host).
 //! - `remote hosts`: the palette's Hosts scope.
@@ -37,6 +46,8 @@ use std::{fmt, time::Duration};
 use stencil_window::{CommandError, Settle};
 
 use super::{Tern, hosts, world};
+#[cfg(not(target_os = "ios"))]
+use crate::daemon::remote::{SetupEvent, SetupStep};
 use crate::{
 	daemon::identity::{Hop, Identity, Method},
 	session::hosts::{HostId, HostState},
@@ -63,6 +74,11 @@ pub enum Remote {
 	Stage(String, Option<String>),
 	/// `remote peers <name>…`.
 	Peers(Vec<String>),
+	/// `remote ssh-hosts <alias>…`.
+	SshHosts(Vec<String>),
+	/// `remote setup…`.
+	#[cfg(not(target_os = "ios"))]
+	Setup(Setting),
 	/// `remote popover [<name>]`.
 	Popover(Option<String>),
 	/// `remote hosts`.
@@ -81,9 +97,54 @@ pub enum Remote {
 	PeerLeave(String),
 }
 
+/// A `remote setup…` command: the Add remote host dialog setting a host up
+/// over SSH.
+#[cfg(not(target_os = "ios"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Setting {
+	/// `remote setup <destination>`.
+	Start(String),
+	/// `remote setup-step <step> [<note>]`.
+	Step(SetupStep, String),
+	/// `remote setup-fail <step> <error> [terminal]`.
+	Fail(SetupStep, String, bool),
+	/// `remote setup-offer <name>`.
+	Offer(String),
+}
+
+/// The scenario names of the setup steps.
+#[cfg(not(target_os = "ios"))]
+const STEPS: [(SetupStep, &str); 5] = [
+	(SetupStep::Login, "login"),
+	(SetupStep::Inspect, "inspect"),
+	(SetupStep::Install, "install"),
+	(SetupStep::Service, "service"),
+	(SetupStep::Route, "route"),
+];
+
+/// The setup step named `name` in scenarios.
+#[cfg(not(target_os = "ios"))]
+fn step(name: &str) -> Result<SetupStep, String> {
+	STEPS
+		.iter()
+		.find(|(_, n)| *n == name)
+		.map(|(s, _)| *s)
+		.ok_or_else(|| format!("the step is login, inspect, install, service or route, not {name}"))
+}
+
+/// Setup step `step`'s scenario name.
+#[cfg(not(target_os = "ios"))]
+fn step_name(step: SetupStep) -> &'static str {
+	STEPS
+		.iter()
+		.find(|(s, _)| *s == step)
+		.map_or("login", |(_, n)| n)
+}
+
 /// The usage line.
-const USAGE: &str = "remote takes loopback, state, identity, add, stage, peers, popover, hosts, \
-                     switch, disconnect, rtt, hold, release, peer-join or peer-leave";
+const USAGE: &str = "remote takes loopback, state, identity, add, stage, peers, ssh-hosts, setup, \
+                     setup-step, setup-fail, setup-offer, popover, hosts, switch, disconnect, \
+                     rtt, hold, release, peer-join or peer-leave";
 
 impl Remote {
 	/// Parses `remote` with the rest of the line `text`; `None` when `head`
@@ -132,6 +193,23 @@ impl Remote {
 				Ok(Self::Stage((*address).to_owned(), Some((*print).to_owned())))
 			},
 			["peers", names @ ..] => Ok(Self::Peers(owned(names))),
+			["ssh-hosts", names @ ..] => Ok(Self::SshHosts(owned(names))),
+			#[cfg(not(target_os = "ios"))]
+			["setup", destination] => Ok(Self::Setup(Setting::Start((*destination).to_owned()))),
+			#[cfg(not(target_os = "ios"))]
+			["setup-step", name, note @ ..] => {
+				step(name).map(|s| Self::Setup(Setting::Step(s, note.join(" "))))
+			},
+			#[cfg(not(target_os = "ios"))]
+			["setup-fail", name, rest @ ..] if !rest.is_empty() => {
+				let (error, terminal) = match rest {
+					[error @ .., "terminal"] if !error.is_empty() => (error, true),
+					error => (error, false),
+				};
+				step(name).map(|s| Self::Setup(Setting::Fail(s, error.join(" "), terminal)))
+			},
+			#[cfg(not(target_os = "ios"))]
+			["setup-offer", name] => Ok(Self::Setup(Setting::Offer((*name).to_owned()))),
 			["popover"] => Ok(Self::Popover(None)),
 			["popover", name] => Ok(Self::Popover(Some((*name).to_owned()))),
 			["hosts"] => Ok(Self::Hosts),
@@ -214,6 +292,34 @@ impl Remote {
 					.collect();
 				hosts::set_peers(app, peers);
 				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::SshHosts(names) => {
+				hosts::set_ssh_hosts(app, names.clone());
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			#[cfg(not(target_os = "ios"))]
+			Self::Setup(Setting::Start(destination)) => hosts::stage_setup(app, destination),
+			#[cfg(not(target_os = "ios"))]
+			Self::Setup(Setting::Step(step, note)) => {
+				let mut events = vec![SetupEvent::Step(*step)];
+				if !note.is_empty() {
+					events.push(SetupEvent::Note(note.clone()));
+				}
+				hosts::setup_events(app, events);
+			},
+			#[cfg(not(target_os = "ios"))]
+			Self::Setup(Setting::Fail(step, error, needs_terminal)) => {
+				hosts::setup_events(app, vec![SetupEvent::Failed {
+					step:           *step,
+					error:          error.clone(),
+					needs_terminal: *needs_terminal,
+				}]);
+			},
+			#[cfg(not(target_os = "ios"))]
+			Self::Setup(Setting::Offer(name)) => {
+				let id = host(app, name)?;
+				app.session.offer_setup(id);
+				hosts::follow(app, id);
 			},
 			Self::Popover(name) => {
 				app.render();
@@ -393,6 +499,24 @@ impl fmt::Display for Remote {
 			Self::Stage(address, None) => write!(f, "remote stage {address}"),
 			Self::Stage(address, Some(print)) => write!(f, "remote stage {address} {print}"),
 			Self::Peers(names) => write!(f, "remote peers {}", names.join(" ")),
+			Self::SshHosts(names) => write!(f, "remote ssh-hosts {}", names.join(" ")),
+			#[cfg(not(target_os = "ios"))]
+			Self::Setup(Setting::Start(destination)) => write!(f, "remote setup {destination}"),
+			#[cfg(not(target_os = "ios"))]
+			Self::Setup(Setting::Step(step, note)) if note.is_empty() => {
+				write!(f, "remote setup-step {}", step_name(*step))
+			},
+			#[cfg(not(target_os = "ios"))]
+			Self::Setup(Setting::Step(step, note)) => {
+				write!(f, "remote setup-step {} {note}", step_name(*step))
+			},
+			#[cfg(not(target_os = "ios"))]
+			Self::Setup(Setting::Fail(step, error, terminal)) => {
+				let terminal = if *terminal { " terminal" } else { "" };
+				write!(f, "remote setup-fail {} {error}{terminal}", step_name(*step))
+			},
+			#[cfg(not(target_os = "ios"))]
+			Self::Setup(Setting::Offer(name)) => write!(f, "remote setup-offer {name}"),
 			Self::Popover(None) => write!(f, "remote popover"),
 			Self::Popover(Some(name)) => write!(f, "remote popover {name}"),
 			Self::Hosts => write!(f, "remote hosts"),
@@ -404,6 +528,47 @@ impl fmt::Display for Remote {
 			Self::Hold(name, false) => write!(f, "remote release {name}"),
 			Self::PeerJoin(name, identity) => write!(f, "remote peer-join {name} {identity}"),
 			Self::PeerLeave(name) => write!(f, "remote peer-leave {name}"),
+		}
+	}
+}
+
+#[cfg(all(test, not(target_os = "ios")))]
+mod tests {
+	use super::*;
+
+	/// `remote` followed by `rest`, parsed.
+	fn parse(rest: &str) -> Result<Remote, String> {
+		Remote::parse("remote", Some(rest.to_owned())).expect("a remote command")
+	}
+
+	#[test]
+	fn setup_commands_parse_and_print_back() {
+		let failed = parse("setup-fail login Permission denied (publickey,password) terminal");
+		assert_eq!(
+			failed,
+			Ok(Remote::Setup(Setting::Fail(
+				SetupStep::Login,
+				String::from("Permission denied (publickey,password)"),
+				true,
+			)))
+		);
+		assert_eq!(
+			parse("setup-fail install no space left"),
+			Ok(Remote::Setup(Setting::Fail(SetupStep::Install, String::from("no space left"), false))),
+			"without the flag ssh needs no terminal"
+		);
+		assert!(parse("setup-fail login").is_err(), "a failure says why");
+		assert!(parse("setup-step reboot").is_err(), "no such step");
+		for line in [
+			"remote ssh-hosts spark pi",
+			"remote setup can@spark",
+			"remote setup-step inspect",
+			"remote setup-step install Downloading Tern 0.5.1 on spark…",
+			"remote setup-fail login Permission denied terminal",
+			"remote setup-offer spark",
+		] {
+			let command = parse(line.trim_start_matches("remote ")).expect(line);
+			assert_eq!(command.to_string(), line);
 		}
 	}
 }

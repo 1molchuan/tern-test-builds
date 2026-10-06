@@ -15,6 +15,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Added
 
 - **`tern plugin install github.com/OWNER/REPO/PATH`** installs the plugin in a folder of a GitHub repository, such as the SDK's examples: `tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/jsonx`
+- **`tern remote setup HOST`** sets a machine up for Tern over your own `ssh` (your `~/.ssh/config`, agent and jump hosts apply): it installs Tern there in your home if it's missing, starts Tern's service for you, lets this device in, pins the host's key and adds the host to your list, reached directly (by its name, or its Tailscale or LAN address when ssh goes through a proxy) or over iroh when UDP 8376 doesn't get through
+- **Add a remote host in one click over SSH**: Add remote host (⌃⌘N) lists the hosts in your `~/.ssh/config` and sets the one you pick up for you — logs in with ssh, installs Tern there for your user, starts its service and pins its key — showing each step as it goes; a host a plain Connect could not reach or log in to offers Set up over SSH, and when ssh needs a password, Open in terminal runs the setup in a new tab where it can ask
 
 ### Changed
 
@@ -27,6 +29,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - `kitten ssh` (kitty's ssh, often aliased to `ssh` for `TERM=xterm-kitty`) no longer hangs on an empty screen: Tern hands it the data it installs on the host, and asks its questions (password, passphrase, unknown host key) right in the pane, a password unseen
 - Colors work over `ssh`. Hosts didn't know Tern's terminal type (`xterm-kitty`), so `tput`, vim, htop, less, tmux and colored prompts there lost their colors or refused to start. The first time you `ssh` to a host from a Tern shell, Tern copies its terminfo entry into `~/.terminfo` there, over the same connection, so you log in once. Where it can't be copied, and in PowerShell on Windows, ssh uses `TERM=xterm-256color`
+- `tern remote doctor HOST` offers this device's key, as Tern's windows do, so it tests the same login a window makes
 - Remote hosts let you log in when your home or `~/.ssh` is writable by your own private group (`umask 002`, the Debian and Ubuntu default for many setups), as their sshd does; write access for other people or a shared group still keeps `authorized_keys` from counting
 - Clicking a row in the palette or session switcher works while a program runs in some pane. Its output re-listed the rows under the click, so a physical trackpad or mouse click usually did nothing and only a light tap got through
 
