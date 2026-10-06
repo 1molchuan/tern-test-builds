@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Carly knows what every setting does: she reads each one's description, choices and limits before changing it, and a value out of range is refused rather than quietly clamped
+- **Typing on remote hosts echoes at once in running programs too**: omp, vim, a REPL or ssh in a remote pane show typed characters before the round trip, as the shell prompt already did, once the program echoed the first one; keys a program does not echo and passwords never show
 
 ### Fixed
 

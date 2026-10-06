@@ -2497,10 +2497,7 @@ pub fn tick(app: &mut Tern) -> bool {
 		// Remote panes echo predictively while their link is slow.
 		let echo = session
 			.pane_rtt(view.id)
-			.map(|rtt| stencil_termview::predict::Echo {
-				srtt:   rtt.as_secs_f64() * 1000.0,
-				prompt: session.pane(view.id).is_some_and(|p| p.running.is_none()),
-			});
+			.map(|rtt| stencil_termview::predict::Echo { srtt: rtt.as_secs_f64() * 1000.0 });
 		grid.set_echo(echo);
 		let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
 		frames |= grid.tick(ui, term, window);

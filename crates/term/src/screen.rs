@@ -402,6 +402,8 @@ pub struct Screen {
 	history:             scrollback::Scrollback,
 	/// Lines ever pushed into `history` (the absolute number of grid row 0).
 	pushed:              u64,
+	/// Times the cursor's row took another line ([`Screen::line_generation`]).
+	relined:             u64,
 	/// The main grid was erased whole (ED 2, `clear`) and hasn't scrolled
 	/// since ([`Screen::cleared`]).
 	cleared:             bool,
@@ -585,6 +587,7 @@ impl Screen {
 			main_stash: None,
 			history: scrollback::Scrollback::new(),
 			pushed: 0,
+			relined: 0,
 			cleared: false,
 			history_cap: config.scrollback_lines.max(rows),
 			offset: 0,
@@ -745,6 +748,25 @@ impl Screen {
 	pub fn cursor_cell(&self) -> Option<(u16, u16)> {
 		let row = self.cursor.row + self.offset;
 		(row < self.rows).then_some((row as u16, self.cursor.col as u16))
+	}
+
+	/// Whether the cursor sits in the last column with its character
+	/// printed: the next one wraps to the next row first (DECAWM's pending
+	/// wrap).
+	#[must_use]
+	pub const fn wrap_pending(&self) -> bool {
+		self.cursor.wrap_pending
+	}
+
+	/// Counts the times the cursor's row took another line: the region
+	/// around it scrolled, lines were inserted or deleted at it, the display
+	/// was erased whole or reset, or the other screen became active. A row
+	/// number names the same line only while this stays (a program asking a
+	/// new question on the bottom row scrolls the old one away under a
+	/// cursor that never moved).
+	#[must_use]
+	pub const fn line_generation(&self) -> u64 {
+		self.relined
 	}
 
 	/// Viewport-relative `row` (honoring the scroll offset) as attribute
@@ -1388,6 +1410,7 @@ impl Screen {
 			return;
 		}
 		self.clear_scrolled_multicells(top, bottom, n);
+		self.reline_within(top, bottom);
 		let add_to_history = add_to_history && top == 0 && !self.alt_screen();
 		if top == 0 && bottom + 1 == self.grid.len() {
 			self.grid.rotate_left(n);
@@ -1420,6 +1443,7 @@ impl Screen {
 			return;
 		}
 		self.clear_scrolled_multicells(top, bottom, n);
+		self.reline_within(top, bottom);
 		if top == 0 && bottom + 1 == self.grid.len() {
 			self.grid.rotate_right(n);
 		} else {
@@ -1427,6 +1451,14 @@ impl Screen {
 		}
 		for row in top..top + n {
 			self.grid[row] = self.default_line();
+		}
+	}
+
+	/// Rows `top..=bottom` shift: the cursor's row takes another line when
+	/// among them ([`Screen::line_generation`]).
+	const fn reline_within(&mut self, top: usize, bottom: usize) {
+		if top <= self.cursor.row && self.cursor.row <= bottom {
+			self.relined += 1;
 		}
 	}
 
@@ -1705,6 +1737,7 @@ impl Screen {
 		}
 		self.active_link = 0;
 		self.offset = 0;
+		self.relined += 1;
 		self.selection = None;
 		self.extra_cursors.clear();
 		self.graphics_switch_buffer();
@@ -1745,6 +1778,7 @@ impl Screen {
 	fn reset_state(&mut self, hard: bool) {
 		if hard {
 			self.grid = blank_grid(self.cols, self.rows);
+			self.relined += 1;
 			self.clear_history();
 			self.graphics_reset(true);
 		}
@@ -2369,6 +2403,28 @@ mod tests {
 		assert_eq!(s.title(), "example ✓");
 		s.feed(b"\x1b]0;shell\x1b\\");
 		assert_eq!(s.title(), "shell");
+	}
+
+	#[test]
+	fn the_line_generation_moves_when_the_cursors_row_takes_another_line() {
+		let mut s = screen(10, 3, "a\r\nb\r\nc");
+		let start = s.line_generation();
+		s.feed(b"\x1b[2;3r\x1b[1;1H\x1b[S");
+		assert_eq!(s.line_generation(), start, "the region scrolled without the cursor's row");
+		s.feed(b"\x1b[r\x1b[3;1H\r\nd");
+		assert_ne!(s.line_generation(), start, "the bottom row scrolled under the cursor");
+		let scrolled = s.line_generation();
+		s.feed(b"\x1b[?1049h");
+		assert_ne!(s.line_generation(), scrolled, "the other screen holds other lines");
+	}
+
+	#[test]
+	fn a_character_in_the_last_column_leaves_its_wrap_pending() {
+		let mut s = screen(4, 2, "abcd");
+		assert!(s.wrap_pending());
+		assert_eq!(s.cursor_cell(), Some((0, 3)));
+		s.feed(b"\x1b[1;4H");
+		assert!(!s.wrap_pending(), "moving the cursor drops it");
 	}
 
 	#[test]

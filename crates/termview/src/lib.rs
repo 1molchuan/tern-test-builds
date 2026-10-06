@@ -84,9 +84,10 @@
 //! new output too. A draw reads sizes as last laid out and forces no style
 //! or layout pass of its own.
 //!
-//! A grid whose program is far away ([`Grid::set_echo`]: the link's RTT and
-//! whether the shell waits at its prompt) draws what typing will echo
-//! before the echo arrives, mosh-style ([`predict`]).
+//! A grid whose program is far away ([`Grid::set_echo`]: the link's RTT)
+//! draws what typing will echo before the echo arrives, mosh-style
+//! ([`predict`]): at a shell prompt, in a running program, in a
+//! full-screen one alike.
 //!
 //! Program surfaces (Tern Surface Protocol) draw in segments: a surface's
 //! anchor row becomes a block at its content's natural height

@@ -38,22 +38,43 @@
 //!   discards its epoch and later ones.
 //! - **Resets.** A resize discards every guess.
 //!
-//! Tern's additions: guesses are only made at a shell prompt on the live
-//! screen — never in the alternate screen (full-screen programs draw their
-//! own echo) and never while scrolled back — and only for ASCII (mosh's
-//! "width 1" test without a width table). Guesses cover only the typed
-//! characters and the cursor: where mosh also shifts the rest of the line
-//! (right on a keystroke, left on backspace), Tern leaves it to the program,
+//! Tern's additions: like mosh, guesses are made whatever the program — a
+//! shell at its prompt, a running command, a full-screen program in the
+//! alternate screen; keys a program does not echo (vim's `j` or `dd`) never
+//! confirm an epoch, so their guesses never show. Guesses are only made on
+//! the live screen (never while scrolled back) and only for ASCII (mosh's
+//! "width 1" test without a width table). They go at the real cursor, shown
+//! or hidden: a program drawing its own cursor (omp's input box) keeps the
+//! hidden one where typing goes, and one that parks it elsewhere never
+//! echoes there, so its guesses never show. A guessed cursor never shows
+//! while the program hides its own.
+//!
+//! Since any program may be reading, a guess confirms its epoch only when
+//! nothing but an echo explains the screen: the real cursor moved past its
+//! cell, as typing moves it (or stays in the last column, its wrap
+//! pending), and the character did not sit just right of the cell (a
+//! deletion, vim's `x`, pulls it in too); a guessed `*` never confirms,
+//! since password prompts that show typing draw one for every character.
+//! And once the program moves the cursor off the rows typing reached, or
+//! those rows take other lines ([`Screen::line_generation`]: the screen
+//! scrolled, a full-screen program redrew), what was guessed of the line
+//! no longer holds: guesses wait for an echo again, so input a program then
+//! reads without echo (a password asked on a new line) never shows.
+//!
+//! Guesses cover only the typed characters and the cursor: where mosh also
+//! shifts the rest of the line (right on a keystroke, left on backspace),
+//! Tern leaves it to the program,
 //! because shells draw their own text after the cursor — suggestions from
 //! history, a right prompt — that no guess can foresee and that must never
 //! count as a misprediction. Nor do guesses ever reach into the prompt: ⌫
-//! and ← stop at the start of the input, which the shell reports with
-//! `OSC 133;B` ([`Screen::input_start`]); without that mark, at the
-//! leftmost cell the real cursor sat at when a key was typed on this line
-//! (a shell's cursor never leaves its input). A shell ignores ⌫ there, so
-//! a guessed erasure past it would show the prompt gone until the echo
-//! proved it wrong. ⌫ at the start of a row whose input began on an
-//! earlier one erases the previous row's last cell, as line editors do.
+//! and ← stop at the start of the input, which a shell at its prompt
+//! reports with `OSC 133;B` ([`Screen::input_start`]); without that mark (a
+//! running program), at the leftmost cell the real cursor sat at when a key
+//! was typed on this line (a line editor's cursor never leaves its input).
+//! A line editor ignores ⌫ there, so a guessed erasure past it would show
+//! the prompt gone until the echo proved it wrong. ⌫ at the start of a row
+//! whose input began on an earlier one erases the previous row's last cell,
+//! as line editors do.
 //!
 //! A typed character is drawn over whatever its cell shows until the echo
 //! arrives; an erased cell the program redraws
@@ -70,7 +91,7 @@
 //! # Example
 //!
 //! ```ignore
-//! predictor.set_echo(Some(Echo { srtt: 120.0, prompt: true }));
+//! predictor.set_echo(Some(Echo { srtt: 120.0 }));
 //! predictor.key(Stroke::Char('l'), term.screen(), ui.now); // before writing it
 //! // … output arrives …
 //! predictor.cull(term.screen(), ui.now);
@@ -100,6 +121,11 @@ pub const GLITCH_FLAG_THRESHOLD: f64 = 5000.0;
 /// Slack (ms) on top of two round trips before an echo is overdue.
 pub const SLACK_MS: f64 = GLITCH_THRESHOLD;
 
+/// What password prompts that show typing draw for every character
+/// (pinentry, sudo's `pwfeedback`): a guessed one looks just like its
+/// echo, so it never confirms an epoch.
+const MASK: &str = "*";
+
 /// How long (ms) after a keystroke its echo is overdue on a link with
 /// smoothed RTT `srtt` (Tern's stand-in for mosh's frame acknowledgement).
 pub fn patience(srtt: f64) -> f64 {
@@ -110,10 +136,7 @@ pub fn patience(srtt: f64) -> f64 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Echo {
 	/// Smoothed round-trip time to the program (ms).
-	pub srtt:   f64,
-	/// The shell waits at its prompt (shell integration saw no command
-	/// start since the last one ended).
-	pub prompt: bool,
+	pub srtt: f64,
 }
 
 /// A keystroke as the predictor models it.
@@ -159,6 +182,9 @@ struct CellGuess {
 	guess:    Run,
 	/// What the cell showed (text and look) when each keystroke touched it.
 	original: Vec<Run>,
+	/// The guessed character showed just right of the cell when it was
+	/// guessed: a deletion pulling the line left shows it in the cell too.
+	pulled:   bool,
 	/// Its epoch.
 	epoch:    u64,
 	/// When it was first made (ms).
@@ -178,6 +204,18 @@ struct CursorGuess {
 	epoch: u64,
 	/// When the last keystroke moving it was sent (ms).
 	sent:  f64,
+}
+
+/// The rows typing reached on its line (see [`Predictor::line`]).
+#[derive(Clone, Copy, Debug)]
+struct Reach {
+	/// [`Screen::line_generation`] when they were reached: once it moved,
+	/// the rows hold other lines.
+	generation: u64,
+	/// The first row.
+	top:        u16,
+	/// The last row.
+	bottom:     u16,
 }
 
 /// Mosh-style predictive local echo for one grid (see the module docs).
@@ -207,6 +245,13 @@ pub struct Predictor {
 	/// typed since the line started: the input reaches at least that far
 	/// left (the bound of ⌫ and ← without an `OSC 133;B` mark).
 	floor:     Option<(u16, u16)>,
+	/// The rows the line reached since it started: where the real cursor
+	/// sat at a keystroke or a guess moved it. The real cursor anywhere
+	/// else, or those rows scrolled, was the program's doing, not the
+	/// typing's.
+	line:      Option<Reach>,
+	/// The program showed its cursor when last judged.
+	caret:     bool,
 }
 
 impl Default for Predictor {
@@ -223,6 +268,8 @@ impl Default for Predictor {
 			repaired:  f64::NEG_INFINITY,
 			size:      (0, 0),
 			floor:     None,
+			line:      None,
+			caret:     true,
 		}
 	}
 }
@@ -236,10 +283,10 @@ impl Predictor {
 		self.echo = echo;
 	}
 
-	/// Whether guesses may be made on `screen` now: far away, at a prompt,
-	/// on the live main screen.
-	fn armed(&self, screen: &Screen) -> bool {
-		self.echo.is_some_and(|e| e.prompt) && !screen.alt_screen() && screen.display_offset() == 0
+	/// Whether guesses may be made on `screen` now: far away, on the live
+	/// screen (main or alternate, whatever runs).
+	const fn armed(&self, screen: &Screen) -> bool {
+		self.echo.is_some() && screen.display_offset() == 0
 	}
 
 	/// Whether any guess is outstanding (the grid keeps ticking to judge
@@ -257,8 +304,37 @@ impl Predictor {
 	fn reset(&mut self) {
 		self.cells.clear();
 		self.cursors.clear();
-		self.epoch += 1;
+		self.new_line();
+	}
+
+	/// Forgets what the typing learned of its line: a new one starts, and
+	/// guesses on it wait for an echo.
+	const fn new_line(&mut self) {
+		self.tentative();
 		self.floor = None;
+		self.line = None;
+	}
+
+	/// Widens the line's rows to take row `row` of `screen`.
+	fn reach(&mut self, screen: &Screen, row: u16) {
+		let generation = screen.line_generation();
+		self.line = Some(match self.line {
+			Some(line) if line.generation == generation => {
+				Reach { top: line.top.min(row), bottom: line.bottom.max(row), ..line }
+			},
+			_ => Reach { generation, top: row, bottom: row },
+		});
+	}
+
+	/// Whether the real cursor on `screen` is still on the line typing
+	/// reached (or typing reached none yet).
+	fn on_line(&self, screen: &Screen) -> bool {
+		self.line.is_none_or(|line| {
+			line.generation == screen.line_generation()
+				&& screen
+					.cursor_cell()
+					.is_some_and(|(row, _)| (line.top..=line.bottom).contains(&row))
+		})
 	}
 
 	/// The leftmost cell of the input on `screen`, and whether the shell
@@ -315,16 +391,25 @@ impl Predictor {
 	/// `screen`, at time `now` (ms), and guesses its echo.
 	pub fn key(&mut self, stroke: Stroke, screen: &Screen, now: f64) {
 		if !self.armed(screen) {
-			if self.pending() {
-				self.reset();
-			}
-			self.floor = None;
+			self.reset();
 			return;
 		}
 		self.cull(screen, now);
-		if let Some(at) = screen.cursor() {
+		// Shown or hidden: a program drawing its own cursor (omp's input
+		// box) keeps the real one, hidden, where typing goes.
+		if let Some(at) = screen.cursor_cell() {
 			self.floor = Some(self.floor.map_or(at, |floor| floor.min(at)));
+			self.reach(screen, at.0);
 		}
+		self.guess_stroke(stroke, screen, now);
+		if let Some(last) = self.cursors.last() {
+			self.reach(screen, last.row);
+		}
+	}
+
+	/// Guesses the echo of keystroke `stroke`, sent at `now` (ms) to the
+	/// program showing `screen`.
+	fn guess_stroke(&mut self, stroke: Stroke, screen: &Screen, now: f64) {
 		match stroke {
 			Stroke::Char(ch) if ch.is_ascii_graphic() || ch == ' ' => self.insert(ch, screen, now),
 			Stroke::Backspace => self.backspace(screen, now),
@@ -352,23 +437,23 @@ impl Predictor {
 				}
 			},
 			Stroke::Enter => {
+				// The line goes on to the next row (typing ahead lands there)
+				// but its input starts afresh.
 				self.tentative();
 				self.floor = None;
 				self.newline(screen, now);
 			},
 			Stroke::Char(_) => self.tentative(),
 			// Anything (↑, ^U, ^L, ^C) may redraw the line or start a new one.
-			Stroke::Other => {
-				self.tentative();
-				self.floor = None;
-			},
+			Stroke::Other => self.new_line(),
 		}
 	}
 
 	/// The index of the newest cursor guess, made from the real cursor (or
 	/// the last guess) when there is none in the current epoch (mosh
-	/// `init_cursor`). The real cursor counts shown or hidden: shells hide
-	/// it while they redraw, and a keystroke then is still typed at it.
+	/// `init_cursor`). The real cursor counts shown or hidden: programs
+	/// hide it while they redraw or draw their own over it, and a keystroke
+	/// then is still typed at it.
 	fn cursor_guess(&mut self, screen: &Screen, now: f64) -> Option<usize> {
 		let epoch = self.epoch;
 		let (row, col) = match self.cursors.last() {
@@ -387,8 +472,10 @@ impl Predictor {
 	fn guess(&mut self, row: u16, col: u16, guess: Run, actual: &Cells, now: f64) {
 		let epoch = self.epoch;
 		let original = actual.seen(col);
+		let pulled = actual.text(col.saturating_add(1)) == guess.text;
 		if let Some(cell) = self.cells.iter_mut().find(|c| c.row == row && c.col == col) {
 			cell.guess = guess;
+			cell.pulled = pulled;
 			cell.epoch = epoch;
 			cell.sent = now;
 			cell.original.push(original);
@@ -398,6 +485,7 @@ impl Predictor {
 				col,
 				guess,
 				original: vec![original],
+				pulled,
 				epoch,
 				made: now,
 				sent: now,
@@ -506,18 +594,16 @@ impl Predictor {
 			self.confirmed,
 		);
 		let size = (screen.cols(), screen.rows());
-		if size != self.size {
+		// After a resize the learned line is in the old size's coordinates
+		// (and a shell redraws its prompt). Scrolled back, or the program
+		// moved the cursor off the line typing reached (output, a question
+		// on a new line, the line scrolled away under it), the guesses are
+		// stale and what comes next may not echo (a password).
+		if size != self.size || !self.armed(screen) || !self.on_line(screen) {
 			self.size = size;
-			if self.pending() {
-				self.reset();
-			}
-			// The learned floor is in the old size's coordinates; the
-			// shell redraws its prompt after a resize.
-			self.floor = None;
-		}
-		if !self.armed(screen) && self.pending() {
 			self.reset();
 		}
+		self.caret = screen.cursor().is_some();
 		if echo.srtt > SRTT_TRIGGER_HIGH {
 			self.srtt_on = true;
 		} else if self.srtt_on && echo.srtt <= SRTT_TRIGGER_LOW && !self.pending() {
@@ -532,6 +618,8 @@ impl Predictor {
 			self.flagging = true;
 		}
 		let patience = patience(echo.srtt);
+		let cursor = screen.cursor_cell();
+		let wrap = screen.wrap_pending();
 		let mut rows: Vec<(u16, Cells)> = Vec::new();
 		let mut i = 0;
 		while i < self.cells.len() {
@@ -544,7 +632,7 @@ impl Predictor {
 			};
 			let actual = &rows[at].1;
 			let cell = &self.cells[i];
-			match judge_cell(cell, actual, size, now - cell.sent >= patience) {
+			match judge_cell(cell, actual, (cursor, wrap), size, now - cell.sent >= patience) {
 				Verdict::Wrong => {
 					if cell.epoch > self.confirmed {
 						let epoch = cell.epoch;
@@ -579,7 +667,15 @@ impl Predictor {
 				},
 			}
 		}
-		let cursor = screen.cursor_cell();
+		// A newer guess the cursor reached outdates older ones (an epoch
+		// begun mid-line, as at a wrap, leaves its predecessor's behind).
+		if let Some(newest) = self
+			.cursors
+			.iter()
+			.rposition(|c| judge_cursor(c, cursor, size, false) == Verdict::Correct)
+		{
+			self.cursors.drain(..newest);
+		}
 		if let Some(last) = self.cursors.last()
 			&& judge_cursor(last, cursor, size, now - last.sent >= patience) == Verdict::Wrong
 		{
@@ -633,9 +729,10 @@ impl Predictor {
 		cells.into_runs()
 	}
 
-	/// Where the cursor shows when a guess moved it.
+	/// Where the cursor shows when a guess moved it; never while the
+	/// program hides its cursor.
 	pub fn cursor(&self) -> Option<(u16, u16)> {
-		if !self.showing() {
+		if !self.showing() || !self.caret {
 			return None;
 		}
 		self
@@ -647,10 +744,17 @@ impl Predictor {
 	}
 }
 
-/// Judges cell guess `cell` against the row's `actual` cells on a screen of
+/// Judges cell guess `cell` against the row's `actual` cells and the real
+/// cursor (its cell, and whether its wrap is pending) on a screen of
 /// `size`; `late`: its echo is overdue (mosh `get_validity`, confirming
 /// early when the screen already shows the guess).
-fn judge_cell(cell: &CellGuess, actual: &Cells, size: (u16, u16), late: bool) -> Verdict {
+fn judge_cell(
+	cell: &CellGuess,
+	actual: &Cells,
+	cursor: (Option<(u16, u16)>, bool),
+	size: (u16, u16),
+	late: bool,
+) -> Verdict {
 	if cell.row >= size.1 || cell.col >= size.0 {
 		return Verdict::Wrong;
 	}
@@ -668,8 +772,17 @@ fn judge_cell(cell: &CellGuess, actual: &Cells, size: (u16, u16), late: bool) ->
 		};
 	}
 	if matches {
-		// A blank is too easy to match by accident to confirm anything.
-		return if blank || cell.original.iter().any(|o| same(o, &now)) {
+		// A blank is too easy to match by accident to confirm anything; so
+		// is a character the line could have pulled in from the right (vim's
+		// `x` deleting the one before it), one the cursor did not move past
+		// (a redraw in place), and a mask, which a hidden password shows
+		// for every character.
+		return if blank
+			|| cell.original.iter().any(|o| same(o, &now))
+			|| cell.pulled
+			|| guess.text == MASK
+			|| !passed(cell, cursor)
+		{
 			Verdict::NoCredit
 		} else {
 			Verdict::Correct
@@ -685,6 +798,14 @@ fn judge_cell(cell: &CellGuess, actual: &Cells, size: (u16, u16), late: bool) ->
 	} else {
 		Verdict::Pending
 	}
+}
+
+/// Whether the real cursor (its cell, and whether its wrap is pending)
+/// moved past cell guess `cell`, as echoing a typed character moves it (in
+/// the last column it stays, its wrap pending).
+fn passed(cell: &CellGuess, (cursor, wrap): (Option<(u16, u16)>, bool)) -> bool {
+	let at = (cell.row, cell.col);
+	cursor.is_some_and(|cursor| cursor > at || cursor == at && wrap)
 }
 
 /// Whether two cells show the same: text and look.
@@ -895,10 +1016,10 @@ mod tests {
 		screen
 	}
 
-	/// A predictor on a link with `srtt` ms, at a prompt.
+	/// A predictor on a link with `srtt` ms.
 	fn far(srtt: f64) -> Predictor {
 		let mut p = Predictor::default();
-		p.set_echo(Some(Echo { srtt, prompt: true }));
+		p.set_echo(Some(Echo { srtt }));
 		p
 	}
 
@@ -1084,6 +1205,7 @@ mod tests {
 		screen.feed(b"$ ");
 		let mut p = far(100.0);
 		let now = confirm(&mut p, &mut screen);
+		let now = type_text(&mut p, &screen, "abcdefghijk", now);
 		screen.feed(b"abcdefghijk");
 		p.cull(&screen, now);
 		let now = hold_backspace(&mut p, &screen, 20, now);
@@ -1171,18 +1293,58 @@ mod tests {
 		assert_eq!(underlined(&p, &screen), "");
 	}
 
+	/// Redraws the input line `> {text}` on row 1 the way omp's TUI
+	/// (pi-tui) does: the line cleared and written whole with a cursor of
+	/// its own in reverse video after the text, the real cursor hidden and
+	/// moved there.
+	fn tui_input(screen: &mut Screen, text: &str) {
+		let col = text.len() + 3;
+		let line =
+			format!("\x1b[?2026h\r\x1b[2K> {text}\x1b[7m \x1b[0m\x1b[{col}G\x1b[?25l\x1b[?2026l");
+		screen.feed(line.as_bytes());
+	}
+
 	#[test]
-	fn a_keystroke_while_the_shell_hides_the_cursor_is_still_guessed() {
-		let mut screen = prompt();
+	fn a_program_drawing_its_own_cursor_over_the_hidden_one_shows_guesses() {
+		let mut screen = Screen::new(20, 4);
+		screen.feed(b"\x1b[?25lomp\r\n");
+		tui_input(&mut screen, "");
 		let mut p = far(100.0);
-		let now = confirm(&mut p, &mut screen);
-		// Mid-redraw: the cursor is hidden where the next character goes.
-		screen.feed(b"\x1b[?25l");
-		let now = type_text(&mut p, &screen, "a", now);
-		assert_eq!(shown(&p, &screen, 0), "$ a");
-		screen.feed(b"a\x1b[?25h");
+		p.cull(&screen, 0.0);
+		let now = type_text(&mut p, &screen, "hi", 0.0);
+		assert_eq!(shown(&p, &screen, 1), ">", "the first epoch is tentative");
+		tui_input(&mut screen, "h");
 		p.cull(&screen, now);
-		assert!(!p.pending(), "the echo confirmed it");
+		assert_eq!(shown(&p, &screen, 1), "> hi", "the redrawn line confirms the epoch");
+		assert_eq!(p.cursor(), None, "no guessed cursor while the program hides its own");
+		tui_input(&mut screen, "hi");
+		let now = settle(&mut p, &screen, now);
+		assert!(!p.pending(), "every guess came true");
+		let now = type_text(&mut p, &screen, "!", now);
+		assert_eq!(shown(&p, &screen, 1), "> hi!", "the next keystroke shows at once");
+		hold_backspace(&mut p, &screen, 5, now);
+		assert_eq!(shown(&p, &screen, 1), ">", "⌫ stops where typing started");
+	}
+
+	#[test]
+	fn a_program_parking_its_hidden_cursor_away_from_the_input_never_shows_a_guess() {
+		// A TUI's input box drawn with a cursor of its own after `> `, the
+		// real one hidden at the bottom.
+		let mut screen = Screen::new(20, 4);
+		screen.feed(b"\x1b[?1049h\x1b[?25l> \x1b[7m \x1b[m\x1b[4;1H");
+		let mut p = far(100.0);
+		p.cull(&screen, 0.0);
+		let mut now = 0.0;
+		for (key, echo) in [("h", "h"), ("i", "hi")] {
+			now = type_text(&mut p, &screen, key, now);
+			screen.feed(format!("\x1b[1;3H{echo}\x1b[7m \x1b[m\x1b[4;1H").as_bytes());
+			p.cull(&screen, now);
+			assert_eq!(shown(&p, &screen, 3), "", "no guess shows at the hidden cursor");
+			assert_eq!(shown(&p, &screen, 0), format!("> {echo}"));
+		}
+		assert_eq!(p.cursor(), None);
+		settle(&mut p, &screen, now);
+		assert!(!p.pending(), "the unechoed guesses were dropped");
 	}
 
 	#[test]
@@ -1215,12 +1377,12 @@ mod tests {
 		let mut screen = prompt();
 		let mut p = far(35.0);
 		let now = confirm(&mut p, &mut screen);
-		p.set_echo(Some(Echo { srtt: 25.0, prompt: true }));
+		p.set_echo(Some(Echo { srtt: 25.0 }));
 		let now = type_text(&mut p, &screen, "a", now);
 		assert_eq!(shown(&p, &screen, 0), "$ a", "between the triggers it keeps showing");
 		let plain = p.overlay(0, screen.runs(0)).last().map(|r| r.pen.underline);
 		assert_eq!(plain, Some(Underline::None), "below the flag trigger guesses are not underlined");
-		p.set_echo(Some(Echo { srtt: 15.0, prompt: true }));
+		p.set_echo(Some(Echo { srtt: 15.0 }));
 		p.cull(&screen, now);
 		assert_eq!(shown(&p, &screen, 0), "$ a", "never switched off while a guess shows");
 		screen.feed(b"a");
@@ -1230,19 +1392,207 @@ mod tests {
 	}
 
 	#[test]
-	fn the_alternate_screen_a_running_command_and_local_panes_never_guess() {
+	fn a_running_program_that_echoes_shows_guesses_after_the_first_echo() {
+		// A REPL started from a shell with integration: no input mark while
+		// it runs.
+		let mut screen = Screen::new(20, 4);
+		screen.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07python\r\n\x1b]133;C\x07>>> ");
+		let mut p = far(100.0);
+		p.cull(&screen, 0.0);
+		let now = type_text(&mut p, &screen, "pr", 0.0);
+		assert_eq!(shown(&p, &screen, 1), ">>>", "the first epoch is tentative");
+		screen.feed(b"p");
+		p.cull(&screen, now);
+		assert_eq!(shown(&p, &screen, 1), ">>> pr", "the echo confirms the epoch");
+		assert_eq!(p.cursor(), Some((1, 6)));
+		screen.feed(b"r");
+		p.cull(&screen, now + 1.0);
+		hold_backspace(&mut p, &screen, 6, now + 1.0);
+		assert_eq!(shown(&p, &screen, 1), ">>>", "⌫ stops where typing started");
+		assert_eq!(p.cursor(), Some((1, 4)));
+	}
+
+	#[test]
+	fn an_editor_in_the_alternate_screen_shows_guesses_after_the_first_echo() {
+		let mut screen = Screen::new(20, 4);
+		screen.feed(b"\x1b[?1049h\x1b[2;1H~\x1b[3;1H~\x1b[H");
+		let mut p = far(100.0);
+		p.cull(&screen, 0.0);
+		let now = type_text(&mut p, &screen, "hi", 0.0);
+		assert_eq!(shown(&p, &screen, 0), "", "the first epoch is tentative");
+		screen.feed(b"h");
+		p.cull(&screen, now);
+		assert_eq!(shown(&p, &screen, 0), "hi", "insert mode echoes: `i` shows");
+		assert_eq!(p.cursor(), Some((0, 2)));
+		screen.feed(b"i");
+		let now = settle(&mut p, &screen, now);
+		assert!(!p.pending(), "every guess came true");
+		type_text(&mut p, &screen, "!", now);
+		assert_eq!(shown(&p, &screen, 0), "hi!", "the next keystroke shows at once");
+	}
+
+	#[test]
+	fn keys_a_full_screen_program_does_not_echo_never_show() {
+		let mut screen = Screen::new(20, 4);
+		screen.feed(b"\x1b[?1049haxb\r\nline two\x1b[H");
+		let mut p = far(100.0);
+		p.cull(&screen, 0.0);
+		// ⎋ into normal mode, then `x`: the next character moves into the
+		// cell, the cursor stays.
+		p.key(Stroke::Other, &screen, 0.0);
+		let now = type_text(&mut p, &screen, "x", 1.0);
+		screen.feed(b"\x1b[P");
+		p.cull(&screen, now);
+		// `j` moves down, `dd` deletes the line.
+		let now = type_text(&mut p, &screen, "j", now);
+		assert_eq!(shown(&p, &screen, 0), "xb", "a redrawn cell is no echo");
+		screen.feed(b"\x1b[B");
+		p.cull(&screen, now);
+		let now = type_text(&mut p, &screen, "dd", now);
+		screen.feed(b"\x1b[M");
+		p.cull(&screen, now);
+		assert_eq!(shown(&p, &screen, 0), "xb");
+		assert_eq!(shown(&p, &screen, 1), "");
+		assert_eq!(p.cursor(), None);
+		settle(&mut p, &screen, now);
+		assert!(!p.pending(), "the unechoed guesses were dropped");
+		assert_eq!(shown(&p, &screen, 0), "xb");
+	}
+
+	#[test]
+	fn a_password_a_running_program_asks_for_never_shows() {
+		let mut screen = Screen::new(20, 4);
+		screen.feed(b"Continue? [y/n] ");
+		let mut p = far(100.0);
+		let now = confirm(&mut p, &mut screen);
+		let now = type_text(&mut p, &screen, "y", now);
+		assert_eq!(shown(&p, &screen, 0), "Continue? [y/n] y", "the confirmed epoch shows it");
+		// The answer echoes, the question for the password on a new line.
+		screen.feed(b"y\r\nPassword: ");
+		let now = type_text(&mut p, &screen, "hunter2", now);
+		assert_eq!(shown(&p, &screen, 0), "Continue? [y/n] y");
+		assert_eq!(shown(&p, &screen, 1), "Password:", "echo is off: no guess shows");
+		assert_eq!(p.cursor(), None);
+		settle(&mut p, &screen, now);
+		assert!(!p.pending(), "the unechoed guesses were dropped");
+	}
+
+	#[test]
+	fn a_password_masked_with_stars_never_shows() {
+		// pinentry draws `*` for every character, advancing the cursor.
+		let mut screen = Screen::new(30, 4);
+		screen.feed(b"Passphrase: ");
+		let mut p = far(100.0);
+		p.cull(&screen, 0.0);
+		let now = type_text(&mut p, &screen, "*ab", 0.0);
+		screen.feed(b"*");
+		p.cull(&screen, now);
+		assert_eq!(shown(&p, &screen, 0), "Passphrase: *", "a mask confirms nothing");
+		screen.feed(b"**");
+		p.cull(&screen, now + 1.0);
+		assert_eq!(shown(&p, &screen, 0), "Passphrase: ***");
+		assert_eq!(p.cursor(), None);
+	}
+
+	#[test]
+	fn a_password_asked_on_the_bottom_row_never_shows() {
+		// The main screen, and a tmux pane: a region over the status line.
+		let setups: [(&[u8], u16); 2] = [
+			(b"1\r\n2\r\nContinue? [y/n] ", 3),
+			(b"\x1b[?1049h\x1b[1;3r\x1b[4;1Hstatus\x1b[3;1HContinue? [y/n] ", 4),
+		];
+		for (setup, rows) in setups {
+			let mut screen = Screen::new(20, rows);
+			screen.feed(setup);
+			let mut p = far(100.0);
+			p.cull(&screen, 0.0);
+			let now = type_text(&mut p, &screen, "y", 0.0);
+			screen.feed(b"y");
+			p.cull(&screen, now);
+			// The answer echoed; the next question scrolls in under a
+			// cursor that stays on its row, echo off.
+			screen.feed(b"\r\nPassword: ");
+			assert_eq!(screen.cursor_cell(), Some((2, 10)));
+			let now = type_text(&mut p, &screen, "hunter2", now);
+			assert_eq!(shown(&p, &screen, 2), "Password:", "echo is off: no guess shows");
+			assert_eq!(p.cursor(), None);
+			settle(&mut p, &screen, now);
+			assert!(!p.pending(), "the unechoed guesses were dropped");
+		}
+	}
+
+	#[test]
+	fn keys_a_full_screen_program_takes_in_one_go_never_show() {
+		// vim in normal mode on the `a` of `axb`: `x` deletes it (pulling
+		// `x` in), then `l` moves right or `j` down, in one update.
+		for (keys, output, row) in [("xl", "\x1b[P\x1b[C", 0), ("xj", "\x1b[P\x1b[B", 1)] {
+			let mut screen = Screen::new(20, 4);
+			screen.feed(b"\x1b[?1049haxb\r\nline two\x1b[H");
+			let mut p = far(100.0);
+			p.cull(&screen, 0.0);
+			let now = type_text(&mut p, &screen, keys, 0.0);
+			screen.feed(output.as_bytes());
+			p.cull(&screen, now);
+			assert_eq!(shown(&p, &screen, 0), "xb", "{keys}: no guess shows");
+			assert_eq!(screen.cursor_cell().map(|c| c.0), Some(row));
+			assert_eq!(p.cursor(), None);
+		}
+	}
+
+	#[test]
+	fn output_moving_the_cursor_off_the_line_drops_its_guesses_at_once() {
 		let mut screen = prompt();
 		let mut p = far(100.0);
 		let now = confirm(&mut p, &mut screen);
-		screen.feed(b"\x1b[?1049h");
-		type_text(&mut p, &screen, "j", now);
-		assert!(!p.pending(), "full-screen programs draw their own echo");
-		screen.feed(b"\x1b[?1049l");
-		p.set_echo(Some(Echo { srtt: 100.0, prompt: false }));
-		type_text(&mut p, &screen, "y", now + 1.0);
-		assert!(!p.pending(), "a running command's input is not guessed");
+		let now = type_text(&mut p, &screen, "ab", now);
+		// `a` echoes, and a job's notice moves the shell to a new prompt.
+		screen.feed(b"a\r\n[1] done\r\n$ a");
+		p.cull(&screen, now);
+		assert_eq!(shown(&p, &screen, 0), "$ a", "the guess left on the old line goes");
+		assert!(!p.pending());
+	}
+
+	#[test]
+	fn a_character_in_the_last_column_confirms_only_with_its_wrap_pending() {
+		// A shell: typing reaches the last column, its wrap pending.
+		let mut screen = Screen::new(10, 4);
+		screen.feed(b"$ ");
+		let mut p = far(100.0);
+		let now = confirm(&mut p, &mut screen);
+		let now = type_text(&mut p, &screen, "abcdefgh", now);
+		screen.feed(b"abcdefgh");
+		p.cull(&screen, now);
+		type_text(&mut p, &screen, "i", now);
+		assert_eq!(shown(&p, &screen, 1), "i", "the echo in the last column confirmed it");
+		// vim on a wrapped line: `x` on its last column pulls the next
+		// row's first character in, the cursor staying.
+		let mut screen = Screen::new(10, 4);
+		screen.feed(b"\x1b[?1049h123456789ax\x1b[1;10H");
+		let mut p = far(100.0);
+		p.cull(&screen, 0.0);
+		let now = type_text(&mut p, &screen, "xl", 0.0);
+		screen.feed(b"x\x1b[2;1H\x1b[K\x1b[1;10H");
+		p.cull(&screen, now);
+		assert_eq!(shown(&p, &screen, 1), "", "no guess shows on the next row");
+		assert_eq!(p.cursor(), None);
+	}
+
+	#[test]
+	fn scrolled_back_and_local_panes_never_guess() {
+		let mut screen = Screen::new(20, 4);
+		screen.feed(b"1\r\n2\r\n3\r\n4\r\n5\r\n$ ");
+		let mut p = far(100.0);
+		let now = confirm(&mut p, &mut screen);
+		let now = type_text(&mut p, &screen, "a", now);
+		assert!(p.pending());
+		screen.scroll_display(2);
+		p.cull(&screen, now);
+		assert!(!p.pending(), "scrolling back drops the guesses");
+		type_text(&mut p, &screen, "b", now);
+		assert!(!p.pending(), "and makes none");
+		screen.scroll_display(-2);
 		p.set_echo(None);
-		type_text(&mut p, &screen, "y", now + 2.0);
+		type_text(&mut p, &screen, "c", now + 1.0);
 		assert!(!p.pending(), "local programs echo at once");
 	}
 

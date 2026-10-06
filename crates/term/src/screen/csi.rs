@@ -439,6 +439,7 @@ impl Screen {
 			_ => return,
 		};
 		if how >= 2 {
+			self.relined += 1;
 			self.extra_cursors.clear();
 			self.graphics_clear(how == 3);
 		}
@@ -504,6 +505,7 @@ impl Screen {
 			return;
 		}
 		let count = count.max(1).min(self.bottom + 1 - row);
+		self.relined += 1;
 		self.clear_multicells_intersecting(row..self.bottom + 1, 0..self.cols, true);
 		self.grid.make_contiguous()[row..=self.bottom].rotate_right(count);
 		for r in row..row + count {
@@ -521,6 +523,7 @@ impl Screen {
 			return;
 		}
 		let count = count.max(1).min(self.bottom + 1 - row);
+		self.relined += 1;
 		self.clear_multicells_intersecting(row..self.bottom + 1, 0..self.cols, true);
 		self.grid.make_contiguous()[row..=self.bottom].rotate_left(count);
 		for r in self.bottom + 1 - count..=self.bottom {
