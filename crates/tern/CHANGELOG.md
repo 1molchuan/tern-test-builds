@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.5.2
+
 ### Added
 
 - **Faster drawing**: frames take less CPU and GPU time, so streaming omp chats, scrolling and animations stay smooth and use less power; Mission Control and tab peek reopen faster with sharper thumbnails, staging and discarding lines in Git blocks is faster in large repositories, and springy motion plays at the full 120 Hz on ProMotion displays
