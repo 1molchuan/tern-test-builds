@@ -1432,6 +1432,7 @@ impl Document {
 	pub fn mark_style(&mut self, id: NodeId) {
 		self.changed(id);
 		self.nodes[id].dirty.insert(Dirty::STYLE);
+		style::child_marked(&mut self.nodes, id);
 		self.mark_ancestors(id);
 	}
 

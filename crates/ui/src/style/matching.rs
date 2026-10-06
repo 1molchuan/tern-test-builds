@@ -109,20 +109,32 @@ enum CompiledPseudo {
 	Is(Box<[CompiledCompound]>),
 }
 
-/// Where the rule index files a selector (by its subject compound).
+/// A feature an element matching a compound has, which the rule index files
+/// its selector by.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(super) enum BucketKey {
 	/// `:root`, with nothing more selective.
 	Root,
 	/// `#id`.
 	Id(Box<str>),
+	/// `[attr=value]` (case-sensitive).
+	Value(Atom, Box<str>),
 	/// `.class`.
 	Class(Atom),
 	/// Type selector.
 	Tag(Tag),
-	/// `[attr]`.
+	/// `[attr]` and the other attribute operators.
 	Attr(Atom),
-	/// Everything else.
+}
+
+/// Where the rule index files a selector ([`CompiledSelector::filing`]).
+pub(super) enum Filing {
+	/// Under each key of its subject compound.
+	Subject(SmallVec<[BucketKey; 2]>),
+	/// A universal subject linked by `>` (`.row > *`): under each key of its
+	/// parent compound, tested on that element's children.
+	Parent(SmallVec<[BucketKey; 2]>),
+	/// Tested on every element.
 	Universal,
 }
 
@@ -555,17 +567,20 @@ impl CompiledSelector {
 		self.parts.iter().any(|(_, c)| c.never)
 	}
 
-	/// The index buckets of the subject compound: one an element it matches
-	/// is in, so an element tests only the selectors it may match. A subject
-	/// keyed only through `:is()` (`:is(h1, h2)`, `> :is(.head, .body)`) is
-	/// filed under each alternative's buckets.
-	pub(super) fn buckets(&self) -> SmallVec<[BucketKey; 2]> {
-		let mut out = SmallVec::new();
-		if !self.parts.last().is_some_and(|(_, s)| s.buckets(&mut out)) {
-			out.clear();
-			out.push(BucketKey::Universal);
+	/// Where the rule index files the selector so that an element tests only
+	/// the selectors it may match: by its subject compound's keys (one of
+	/// which every element it matches has; a subject keyed only through
+	/// `:is()`, as `:is(h1, h2)`, by each alternative's), else, when the
+	/// subject is universal and a child (`.row > *`), by its parent's.
+	pub(super) fn filing(&self) -> Filing {
+		let mut keys = SmallVec::new();
+		match &*self.parts {
+			[.., (_, subject)] if subject.buckets(&mut keys) => Filing::Subject(keys),
+			[.., (_, parent), (Combinator::Child, _)] if parent.buckets(&mut keys) => {
+				Filing::Parent(keys)
+			},
+			_ => Filing::Universal,
 		}
-		out
 	}
 
 	/// The bloom hashes the selector's ancestor compounds require.
@@ -657,10 +672,17 @@ impl CompiledCompound {
 	/// Pushes onto `out` (once each) the index buckets of the elements this
 	/// compound matches: its most selective key, `:root`'s, or else the
 	/// buckets of every alternative of an `:is()` they all have (one that can
-	/// match nothing has none). False when it may match any element.
+	/// match nothing has none). False, leaving `out` as it was, when it may
+	/// match any element.
 	fn buckets(&self, out: &mut SmallVec<[BucketKey; 2]>) -> bool {
+		let value = self
+			.attrs
+			.iter()
+			.find(|(_, a)| a.op == css::AttrOp::Equals && !a.case_insensitive);
 		let key = if let Some(id) = &self.id {
 			BucketKey::Id(id.clone())
+		} else if let Some((name, a)) = value {
+			BucketKey::Value(*name, a.value.as_str().into())
 		} else if let Some(&class) = self.classes.first() {
 			BucketKey::Class(class)
 		} else if let Some(tag) = self.tag {

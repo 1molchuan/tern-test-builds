@@ -166,6 +166,9 @@ struct NodeCache {
 	/// Hash of the element children and their selector features at the last
 	/// restyle (`:nth-*` / `:*-of-type` invalidation).
 	siblings:          u64,
+	/// An element child was marked for restyle since `siblings` was hashed
+	/// ([`child_marked`]): inserted, or a tested class or attribute changed.
+	children_marked:   bool,
 	/// Hash of the previous element sibling and its sibling-tested features
 	/// when its siblings last changed (`+` invalidation; 0 for none).
 	prev:              u64,
@@ -1570,8 +1573,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	}
 	// `:nth-*` / `:*-of-type` invalidation: any change to the element children
 	// (order, tags, classes, attributes) re-matches all of them.
+	let marked = std::mem::take(&mut doc.nodes[node].style.cache.children_marked);
 	let siblings_changed = doc.styles.uses_siblings
-		&& (style_dirty || replay || children_marked(doc, node))
+		&& (style_dirty || replay || marked)
 		&& {
 			let sig = sibling_signature(doc, node);
 			std::mem::replace(&mut doc.nodes[node].style.cache.siblings, sig) != sig
@@ -1712,18 +1716,19 @@ impl Frame {
 	}
 }
 
-/// Whether an element child of `parent` was inserted or had a tested class or
-/// attribute change since the last restyle (it is unstyled or style-dirty).
-/// Otherwise [`sibling_signature`] is what it was: removals mark the parent
-/// itself ([`children_changed`]), and every other change it hashes marks
-/// the child.
-fn children_marked(doc: &Document, parent: NodeId) -> bool {
-	doc.nodes[parent].children.iter().any(|&c| {
-		let n = &doc.nodes[c];
-		n.pseudo.is_none()
-			&& !n.is_text()
-			&& (n.dirty.contains(Dirty::STYLE) || !n.style.cache.styled)
-	})
+/// Records that element `node`, just marked for restyle
+/// ([`Document::mark_style`]), may have changed its parent's
+/// [`sibling_signature`]: insertions and tested class and attribute changes
+/// mark the child, removals the parent itself ([`children_changed`]), so a
+/// parent with neither keeps its signature without hashing its children.
+pub(crate) fn child_marked(nodes: &mut Nodes, node: NodeId) {
+	let n = &nodes[node];
+	if n.pseudo.is_none()
+		&& !n.is_text()
+		&& let Some(parent) = n.parent
+	{
+		nodes[parent].style.cache.children_marked = true;
+	}
 }
 
 /// Hash of `parent`'s element children in order with the features structural

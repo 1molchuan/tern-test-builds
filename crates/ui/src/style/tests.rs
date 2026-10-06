@@ -1143,6 +1143,38 @@ fn is_and_root_subjects_reach_every_element_they_match() {
 }
 
 #[test]
+fn value_and_parent_keyed_rules_reach_every_element_they_match() {
+	let mut doc = doc_with(
+		"[data-r=on]{margin-left:1px} [data-r=ON i]{margin-top:2px} [data-n='3']{margin-right:3px}
+		 .row>*{padding-left:4px} .row>:not(.x){padding-top:5px} :root>*{padding-right:6px}",
+	);
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(a, "data-r", "on");
+	let n = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(n, "data-n", 3.0);
+	let s = |doc: &mut Document, node, p| px(&style(doc, node), p);
+	assert_eq!(s(&mut doc, a, Property::MarginLeft), 1.0);
+	assert_eq!(s(&mut doc, a, Property::MarginTop), 2.0, "`i` compares case-insensitively");
+	assert_eq!(s(&mut doc, n, Property::MarginRight), 3.0, "a number by its decimal text");
+	doc.set_attr(a, "data-r", "On");
+	assert_eq!(s(&mut doc, a, Property::MarginLeft), 0.0);
+	assert_eq!(s(&mut doc, a, Property::MarginTop), 2.0);
+	assert_eq!(s(&mut doc, body, Property::PaddingRight), 6.0, "the root's children");
+	assert_eq!(s(&mut doc, a, Property::PaddingRight), 0.0);
+	let row = el(&mut doc, body, Tag::Div, "row");
+	let kid = el(&mut doc, row, Tag::Span, "x");
+	let deep = el(&mut doc, kid, Tag::Span, "");
+	assert_eq!(s(&mut doc, kid, Property::PaddingLeft), 4.0);
+	assert_eq!(s(&mut doc, kid, Property::PaddingTop), 0.0, "`:not(.x)` on the child");
+	assert_eq!(s(&mut doc, deep, Property::PaddingLeft), 0.0, "children only");
+	doc.append(row, deep);
+	assert_eq!(s(&mut doc, deep, Property::PaddingTop), 5.0, "moved under the row");
+	doc.remove_class(row, "row");
+	assert_eq!(s(&mut doc, deep, Property::PaddingLeft), 0.0);
+}
+
+#[test]
 fn ancestors_around_sibling_steps_re_match_below() {
 	let mut doc = doc_with(".a .b + .c{margin-left:1px} .s + .t .d{margin-top:2px}");
 	let body = doc.body();

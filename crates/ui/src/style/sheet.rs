@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 
 use super::{
 	Styles,
-	matching::{AncestorFilter, Bloom, BucketKey, CompiledSelector},
+	matching::{AncestorFilter, Bloom, BucketKey, CompiledSelector, Filing},
 };
 use crate::{
 	Atom, AttrValue, Document, NodeId, Tag,
@@ -113,68 +113,138 @@ pub(super) struct SheetRecord {
 	pub keyframes: Vec<String>,
 }
 
-/// Rules indexed by their subject compound's most selective feature.
+/// Entries filed by the features of one element ([`BucketKey`]).
 #[derive(Debug, Default)]
-pub(super) struct RuleIndex {
+struct Buckets {
 	/// By `#id`.
-	ids:       FxHashMap<Box<str>, Vec<Entry>>,
+	ids:     FxHashMap<Box<str>, Vec<Entry>>,
 	/// By `.class`.
-	classes:   FxHashMap<Atom, Vec<Entry>>,
+	classes: FxHashMap<Atom, Vec<Entry>>,
 	/// By type selector.
-	tags:      FxHashMap<Tag, Vec<Entry>>,
+	tags:    FxHashMap<Tag, Vec<Entry>>,
+	/// By attribute name, then exact value (`[name=value]`).
+	values:  FxHashMap<Atom, FxHashMap<Box<str>, Vec<Entry>>>,
 	/// By attribute name.
-	attrs:     FxHashMap<Atom, Vec<Entry>>,
-	/// `:root` subjects, tested on the root element only.
-	root:      Vec<Entry>,
-	/// Everything else.
-	universal: Vec<Entry>,
+	attrs:   FxHashMap<Atom, Vec<Entry>>,
+	/// `:root`.
+	root:    Vec<Entry>,
 }
 
-impl RuleIndex {
-	/// Files one selector of `rule` in each of its buckets.
-	fn insert(&mut self, rule: &Rc<Rule>, selector: u16) {
-		let compiled = &rule.selectors[usize::from(selector)];
-		let filter = compiled.ancestor_filter();
-		for key in compiled.buckets() {
-			let entry = Entry { filter: filter.clone(), rule: Rc::clone(rule), selector };
-			match key {
-				BucketKey::Root => self.root.push(entry),
-				BucketKey::Id(id) => self.ids.entry(id).or_default().push(entry),
-				BucketKey::Class(class) => self.classes.entry(class).or_default().push(entry),
-				BucketKey::Tag(tag) => self.tags.entry(tag).or_default().push(entry),
-				BucketKey::Attr(name) => self.attrs.entry(name).or_default().push(entry),
-				BucketKey::Universal => self.universal.push(entry),
-			}
+impl Buckets {
+	/// Files `entry` under `key`.
+	fn file(&mut self, key: BucketKey, entry: Entry) {
+		match key {
+			BucketKey::Root => self.root.push(entry),
+			BucketKey::Id(id) => self.ids.entry(id).or_default().push(entry),
+			BucketKey::Class(class) => self.classes.entry(class).or_default().push(entry),
+			BucketKey::Tag(tag) => self.tags.entry(tag).or_default().push(entry),
+			BucketKey::Value(name, value) => self
+				.values
+				.entry(name)
+				.or_default()
+				.entry(value)
+				.or_default()
+				.push(entry),
+			BucketKey::Attr(name) => self.attrs.entry(name).or_default().push(entry),
 		}
 	}
 
-	/// Drops the entries whose rule is in `rules`, and any bucket left empty.
-	pub(super) fn remove_rules(&mut self, rules: &[Rc<Rule>]) {
-		self.retain(|entry| !rules.iter().any(|rule| Rc::ptr_eq(rule, &entry.rule)));
-	}
-
 	/// Drops the entries `keep` rejects and any bucket left empty.
-	fn retain(&mut self, mut keep: impl FnMut(&Entry) -> bool) {
+	fn retain(&mut self, keep: &mut impl FnMut(&Entry) -> bool) {
 		let mut removed = false;
 		for entries in self
 			.ids
 			.values_mut()
 			.chain(self.classes.values_mut())
 			.chain(self.tags.values_mut())
+			.chain(self.values.values_mut().flat_map(FxHashMap::values_mut))
 			.chain(self.attrs.values_mut())
 		{
 			let before = entries.len();
-			entries.retain(&mut keep);
+			entries.retain(&mut *keep);
 			removed |= entries.len() != before;
 		}
-		self.root.retain(&mut keep);
-		self.universal.retain(&mut keep);
+		self.root.retain(&mut *keep);
 		if removed {
 			self.ids.retain(|_, v| !v.is_empty());
 			self.classes.retain(|_, v| !v.is_empty());
 			self.tags.retain(|_, v| !v.is_empty());
+			for values in self.values.values_mut() {
+				values.retain(|_, v| !v.is_empty());
+			}
+			self.values.retain(|_, v| !v.is_empty());
 			self.attrs.retain(|_, v| !v.is_empty());
 		}
+	}
+
+	/// Calls `consider` with every bucket element `node` is in.
+	fn each(&self, doc: &Document, node: NodeId, mut consider: impl FnMut(&[Entry])) {
+		let n = &doc.nodes[node];
+		if !self.ids.is_empty()
+			&& let Some(id) = n.attr(Atom::ID).and_then(AttrValue::text)
+			&& let Some(entries) = self.ids.get(&*id)
+		{
+			consider(entries);
+		}
+		for class in &n.classes {
+			if let Some(entries) = self.classes.get(class) {
+				consider(entries);
+			}
+		}
+		if let Some(entries) = n.tag().and_then(|tag| self.tags.get(&tag)) {
+			consider(entries);
+		}
+		for (name, value) in &n.attrs {
+			if let Some(values) = self.values.get(name)
+				&& let Some(text) = value.text()
+				&& let Some(entries) = values.get(&*text)
+			{
+				consider(entries);
+			}
+			if *value != AttrValue::Bool(false)
+				&& let Some(entries) = self.attrs.get(name)
+			{
+				consider(entries);
+			}
+		}
+		if node == doc.root() {
+			consider(&self.root);
+		}
+	}
+}
+
+/// Rules indexed by their subject compound's most selective feature, so an
+/// element tests only the rules it may match.
+#[derive(Debug, Default)]
+pub(super) struct RuleIndex {
+	/// By the subject's features.
+	own:       Buckets,
+	/// Universal subjects linked by `>` (`.row > *`), by their parent
+	/// compound's features: tested on the children of elements having one.
+	parent:    Buckets,
+	/// Everything else.
+	universal: Vec<Entry>,
+}
+
+impl RuleIndex {
+	/// Files one selector of `rule` where [`CompiledSelector::filing`] says.
+	fn insert(&mut self, rule: &Rc<Rule>, selector: u16) {
+		let compiled = &rule.selectors[usize::from(selector)];
+		let filter = compiled.ancestor_filter();
+		let entry = || Entry { filter: filter.clone(), rule: Rc::clone(rule), selector };
+		match compiled.filing() {
+			Filing::Subject(keys) => keys.into_iter().for_each(|key| self.own.file(key, entry())),
+			Filing::Parent(keys) => keys.into_iter().for_each(|key| self.parent.file(key, entry())),
+			Filing::Universal => self.universal.push(entry()),
+		}
+	}
+
+	/// Drops the entries whose rule is in `rules`, and any bucket left empty.
+	pub(super) fn remove_rules(&mut self, rules: &[Rc<Rule>]) {
+		let mut keep = |entry: &Entry| !rules.iter().any(|rule| Rc::ptr_eq(rule, &entry.rule));
+		self.own.retain(&mut keep);
+		self.parent.retain(&mut keep);
+		self.universal.retain(keep);
 	}
 }
 
@@ -458,11 +528,10 @@ impl Document {
 /// Collects the rules matching element `node` (and its pseudo-elements),
 /// deduplicated per rule and sorted in ascending cascade priority.
 pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Matched> {
-	let styles = &doc.styles;
 	let n = &doc.nodes[node];
-	let Some(tag) = n.tag() else {
+	if n.tag().is_none() {
 		return Vec::new();
-	};
+	}
 	let mut out: Vec<Matched> = Vec::new();
 	let mut consider = |entries: &[Entry]| {
 		for entry in entries {
@@ -495,30 +564,10 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Ma
 			}
 		}
 	};
-	let index = &styles.index;
-	if !index.ids.is_empty()
-		&& let Some(id) = n.attr(Atom::ID).and_then(AttrValue::text)
-		&& let Some(entries) = index.ids.get(&*id)
-	{
-		consider(entries);
-	}
-	for class in &n.classes {
-		if let Some(entries) = index.classes.get(class) {
-			consider(entries);
-		}
-	}
-	if let Some(entries) = index.tags.get(&tag) {
-		consider(entries);
-	}
-	for (name, value) in &n.attrs {
-		if *value != AttrValue::Bool(false)
-			&& let Some(entries) = index.attrs.get(name)
-		{
-			consider(entries);
-		}
-	}
-	if node == doc.root() {
-		consider(&index.root);
+	let index = &doc.styles.index;
+	index.own.each(doc, node, &mut consider);
+	if let Some(parent) = n.parent {
+		index.parent.each(doc, parent, &mut consider);
 	}
 	consider(&index.universal);
 	out.sort_by_key(Matched::key);
