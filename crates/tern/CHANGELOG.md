@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.5.1
+
 ### Added
 
 - **Tab actions in Mission Control and tab peek**: right-click a card (or press ⇧F10) to rename, close, or move the whole tab to another session on the same host, without leaving the overview. Cards now show the tab's color from the sidebar as a dot and a tinted rim
