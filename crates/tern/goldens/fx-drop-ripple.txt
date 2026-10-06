@@ -1,5 +1,6 @@
 # Drop ripple: a file dropped onto a terminal goes in at its prompt and the grid ripples once
-# from the drop point, smaller than a bell's (150/400 ms into the 0.7 s run).
+# from the drop point, smaller than a bell's (150/400 ms into the 0.7 s run), fading out over the
+# tail (580/680 ms).
 ready
 feed "goldens/fixtures/prompt-native.txt"
 freeze-anims
@@ -8,3 +9,7 @@ motion-at 150
 shot fx-drop-ripple-150
 motion-at 400
 shot fx-drop-ripple-400
+motion-at 580
+shot fx-drop-ripple-580
+motion-at 680
+shot fx-drop-ripple-680

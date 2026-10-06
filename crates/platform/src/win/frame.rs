@@ -283,10 +283,17 @@ static SET_COMPOSITION_ATTRIBUTE: LazyLock<Option<SetWindowCompositionAttribute>
 /// without a redirection surface: the DWM system backdrop on Windows 11
 /// 22H2 and later ([`backdrop_type`]), the accent policy before
 /// ([`accent_state`]).
-pub fn set_backdrop(hwnd: HWND, material: Material, backdrop: Backdrop) {
+///
+/// A `fullscreen` window gets no accent: DWM draws the accent's blur over
+/// the window's rect grown by the blur's reach, which for a window covering
+/// its monitor spills onto the neighbouring monitor (Windows 10). The
+/// system backdrop stays inside the window, so it is kept.
+pub fn set_backdrop(hwnd: HWND, material: Material, backdrop: Backdrop, fullscreen: bool) {
 	let build = *BUILD;
 	if build >= SYSTEM_BACKDROP_BUILD {
 		set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop_type(material, backdrop));
+	} else if fullscreen {
+		set_accent(hwnd, ACCENT_DISABLED);
 	} else {
 		set_accent(hwnd, accent_state(build, backdrop));
 	}

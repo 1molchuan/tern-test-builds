@@ -248,29 +248,51 @@ enum Region {
 /// region's capacity is a power of two of at least [`SLOT`] bytes (keeping
 /// every region offset aligned for uniform and storage bindings); a region
 /// outgrowing it replaces the buffer.
+///
+/// On adapters whose drivers misread bindings at nonzero offsets into a
+/// shared buffer ([`splits_frame_data`]) every region is a buffer of its own,
+/// bound at offset 0, uploaded with a copy each.
 #[derive(Debug)]
 struct FrameBuf {
-	raw:  wgpu::Buffer,
+	/// One buffer for every region, or one per region when split.
+	raws:  Vec<wgpu::Buffer>,
 	/// Byte capacity per region, indexed by [`Region`].
-	caps: [u64; 5],
+	caps:  [u64; 5],
+	split: bool,
 }
 
 impl FrameBuf {
-	fn new(device: &wgpu::Device, caps: [u64; 5]) -> Self {
-		let raw = device.create_buffer(&wgpu::BufferDescriptor {
-			label:              Some("stencil frame data"),
-			size:               caps.iter().sum(),
-			usage:              wgpu::BufferUsages::STORAGE
-				| wgpu::BufferUsages::UNIFORM
-				| wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
-		Self { raw, caps }
+	fn new(device: &wgpu::Device, caps: [u64; 5], split: bool) -> Self {
+		let create = |size| {
+			device.create_buffer(&wgpu::BufferDescriptor {
+				label: Some("stencil frame data"),
+				size,
+				usage: wgpu::BufferUsages::STORAGE
+					| wgpu::BufferUsages::UNIFORM
+					| wgpu::BufferUsages::COPY_DST,
+				mapped_at_creation: false,
+			})
+		};
+		let raws = if split {
+			caps.iter().map(|&cap| create(cap)).collect()
+		} else {
+			vec![create(caps.iter().sum())]
+		};
+		Self { raws, caps, split }
 	}
 
-	/// Byte offset of `region`.
+	/// The buffer holding `region`.
+	fn buffer(&self, region: Region) -> &wgpu::Buffer {
+		&self.raws[if self.split { region as usize } else { 0 }]
+	}
+
+	/// Byte offset of `region` in its [`Self::buffer`].
 	fn offset(&self, region: Region) -> u64 {
-		self.caps[..region as usize].iter().sum()
+		if self.split {
+			0
+		} else {
+			self.caps[..region as usize].iter().sum()
+		}
 	}
 
 	/// Grows the regions to hold `sizes` bytes each; true when the buffer
@@ -281,14 +303,14 @@ impl FrameBuf {
 		}
 		let caps = std::array::from_fn(|i| self.caps[i].max(sizes[i].next_power_of_two()));
 		tracing::debug!(from = ?self.caps, to = ?caps, "growing the frame buffer");
-		*self = Self::new(device, caps);
+		*self = Self::new(device, caps, self.split);
 		true
 	}
 
 	/// `size` bytes of `region` (its whole capacity when `None`).
 	fn binding(&self, region: Region, size: Option<u64>) -> wgpu::BindingResource<'_> {
 		wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-			buffer: &self.raw,
+			buffer: self.buffer(region),
 			offset: self.offset(region),
 			size:   wgpu::BufferSize::new(size.unwrap_or(self.caps[region as usize])),
 		})
@@ -472,6 +494,26 @@ pub fn runs_on(adapter: &wgpu::Adapter) -> bool {
 		.flags
 		.contains(wgpu::DownlevelFlags::VERTEX_STORAGE)
 		&& adapter.limits().max_storage_buffers_per_shader_stage >= 3
+}
+
+/// PCI vendor id of VMware's virtual `SVGA 3D` display adapter.
+const VMWARE: u32 = 0x15ad;
+
+/// Whether the per-frame arrays need a buffer per binding ([`FrameBuf`]):
+/// VMware's SVGA 3D driver misreads uniform and storage bindings at nonzero
+/// offsets into one shared buffer, so primitives decode from the wrong bytes
+/// (oversized or missing text, stray gradient blocks). `STENCIL_GPU_SPLIT=1`
+/// forces the split layout on other adapters and `=0` turns it off.
+pub(crate) fn splits_frame_data(info: &wgpu::AdapterInfo) -> bool {
+	split_policy(info.vendor, std::env::var("STENCIL_GPU_SPLIT").ok().as_deref())
+}
+
+fn split_policy(vendor: u32, forced: Option<&str>) -> bool {
+	match forced {
+		Some("1" | "true") => true,
+		Some("0" | "false") => false,
+		_ => vendor == VMWARE,
+	}
 }
 
 const fn storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -880,13 +922,21 @@ impl Renderer {
 		let pipes = Pipelines::new(device);
 		let atlas = Atlas::new(device, geometry);
 		let dummy = create_target(device, &pipes.tex_layout, 1, 1);
-		let frame_buf = FrameBuf::new(device, [
-			16 * SLOT,
-			32 * SLOT,
-			(64 * size_of::<Comp>() as u64).next_power_of_two(),
-			4096 * 16,
-			(1024 * size_of::<Prim>() as u64).next_power_of_two(),
-		]);
+		let split = splits_frame_data(&gpu.adapter.get_info());
+		if split {
+			tracing::info!("splitting per-frame data into a buffer per binding for this adapter");
+		}
+		let frame_buf = FrameBuf::new(
+			device,
+			[
+				16 * SLOT,
+				32 * SLOT,
+				(64 * size_of::<Comp>() as u64).next_power_of_two(),
+				4096 * 16,
+				(1024 * size_of::<Prim>() as u64).next_power_of_two(),
+			],
+			split,
+		);
 		let main_bind = Self::make_main_bind(device, &pipes, &atlas, &frame_buf);
 		let filter_bind = Self::make_filter_bind(device, &pipes, &frame_buf);
 		Self {
@@ -1924,30 +1974,50 @@ impl Renderer {
 			self.main_bind = Self::make_main_bind(device, &self.pipes, &self.atlas, buf);
 			self.filter_bind = Self::make_filter_bind(device, &self.pipes, buf);
 		}
+		let globals = &self.globals;
+		// Each pass's globals open a dynamic-offset slot; the rest of the slot
+		// is never bound.
+		let write = |view: &mut wgpu::BufferViewMut, region: Region, o: usize| match region {
+			Region::Globals => {
+				for (i, g) in globals.iter().enumerate() {
+					let o = o + i * SLOT as usize;
+					view
+						.slice(o..o + size_of::<Globals>())
+						.copy_from_slice(bytemuck::bytes_of(g));
+				}
+			},
+			Region::FParams | Region::Comps | Region::Data | Region::Prims => {
+				let bytes = match region {
+					Region::FParams => fparams,
+					Region::Comps => comps,
+					Region::Data => data,
+					_ => prims,
+				};
+				view.slice(o..o + bytes.len()).copy_from_slice(bytes);
+			},
+		};
+		let regions = [Region::Globals, Region::FParams, Region::Comps, Region::Data, Region::Prims];
+		if buf.split {
+			for region in regions {
+				let Some(size) = wgpu::BufferSize::new(sizes[region as usize]) else {
+					continue;
+				};
+				let mut view = self.belt.write_buffer(encoder, buf.buffer(region), 0, size);
+				write(&mut view, region, 0);
+			}
+			return;
+		}
 		// One copy up to the end of the primitives: the unused tails of the
 		// other regions ride along and are never read.
-		let at = |r: Region| buf.offset(r) as usize;
 		let end = buf.offset(Region::Prims) + sizes[Region::Prims as usize];
 		let Some(size) = wgpu::BufferSize::new(end) else {
 			return;
 		};
-		let mut view = self.belt.write_buffer(encoder, &buf.raw, 0, size);
-		// Each pass's globals open a dynamic-offset slot; the rest of the slot
-		// is never bound.
-		for (i, g) in self.globals.iter().enumerate() {
-			let o = at(Region::Globals) + i * SLOT as usize;
-			view
-				.slice(o..o + size_of::<Globals>())
-				.copy_from_slice(bytemuck::bytes_of(g));
-		}
-		for (region, bytes) in [
-			(Region::FParams, fparams),
-			(Region::Comps, comps),
-			(Region::Data, data),
-			(Region::Prims, prims),
-		] {
-			let o = at(region);
-			view.slice(o..o + bytes.len()).copy_from_slice(bytes);
+		let mut view = self
+			.belt
+			.write_buffer(encoder, buf.buffer(Region::Globals), 0, size);
+		for region in regions {
+			write(&mut view, region, buf.offset(region) as usize);
 		}
 	}
 
@@ -2226,5 +2296,20 @@ impl Renderer {
 				.is_some_and(|t| frame.saturating_sub(t.last_used) < 120)
 		});
 		self.shadows.retain(|s| frame.saturating_sub(s.used) < 120);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{VMWARE, split_policy};
+
+	#[test]
+	fn vmware_splits_frame_data_unless_overridden() {
+		const NVIDIA: u32 = 0x10de;
+		assert!(split_policy(VMWARE, None));
+		assert!(!split_policy(NVIDIA, None));
+		assert!(split_policy(NVIDIA, Some("1")));
+		assert!(!split_policy(VMWARE, Some("0")));
+		assert!(split_policy(VMWARE, Some("bogus")));
 	}
 }

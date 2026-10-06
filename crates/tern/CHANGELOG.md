@@ -12,6 +12,16 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- `WGPU_BACKEND` (`dx12`, `vulkan`, `gl`) forces the GPU backend, and `STENCIL_GPU_SPLIT=1` forces the driver-compatible per-frame buffer layout
+
+### Fixed
+
+- Rendering in VMware virtual machines (VMware SVGA 3D adapter) no longer garbles text and shapes
+- On Windows 10, a full-screen window's background blur no longer bleeds onto a neighbouring monitor
+- The bell and file-drop ripples fade out smoothly instead of stopping abruptly
+
 ## 0.5.1
 
 ### Added

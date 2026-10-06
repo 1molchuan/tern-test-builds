@@ -292,6 +292,8 @@ pub struct Shared {
 	pub live_resizing:       Cell<bool>,
 	/// Windowed placement while in full screen.
 	fullscreen:              RefCell<Option<Restore>>,
+	/// The backdrop the app last asked for ([`Self::set_backdrop`]).
+	backdrop:                Cell<Backdrop>,
 	/// Last reported dark theme.
 	pub dark:                Cell<bool>,
 	/// Last reported Reduce Motion setting.
@@ -537,6 +539,7 @@ impl Shared {
 			alt_code: Cell::default(),
 			live_resizing: Cell::new(false),
 			fullscreen: RefCell::new(None),
+			backdrop: Cell::new(Backdrop::Material),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
 			reduce_transparency: Cell::new(false),
@@ -583,7 +586,7 @@ impl Shared {
 	fn init_frame(&self) {
 		let hwnd = self.hwnd();
 		if let Some(material) = self.material {
-			frame::set_backdrop(hwnd, material, Backdrop::Material);
+			frame::set_backdrop(hwnd, material, Backdrop::Material, false);
 		}
 		if self.chrome.get() == Chrome::Client {
 			frame::round_corners(hwnd);
@@ -656,8 +659,14 @@ impl Shared {
 	/// Shows `backdrop` behind a window with a material (see
 	/// [`Host::set_backdrop`]).
 	pub fn set_backdrop(&self, backdrop: Backdrop) {
+		self.backdrop.set(backdrop);
+		self.apply_backdrop();
+	}
+
+	/// Applies [`Self::backdrop`] for the current full-screen state.
+	fn apply_backdrop(&self) {
 		if let Some(material) = self.material {
-			frame::set_backdrop(self.hwnd(), material, backdrop);
+			frame::set_backdrop(self.hwnd(), material, self.backdrop.get(), self.is_fullscreen());
 		}
 	}
 
@@ -1927,6 +1936,7 @@ impl Shared {
 		let hwnd = self.hwnd();
 		let restore = self.fullscreen.borrow_mut().take();
 		if let Some(restore) = restore {
+			self.apply_backdrop();
 			self.dispatch(Event::Fullscreen(false));
 			let bar = self.bar_handle();
 			// SAFETY: restores this window's saved style, menu bar and
@@ -1957,6 +1967,7 @@ impl Shared {
 		};
 		let monitor = monitor_rect(hwnd, false);
 		self.fullscreen.replace(Some(Restore { style, placement }));
+		self.apply_backdrop();
 		self.dispatch(Event::Fullscreen(true));
 		let windowed = WS_OVERLAPPEDWINDOW as isize;
 		// SAFETY: restyles and resizes this window; the menu bar is hidden

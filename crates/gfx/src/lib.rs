@@ -332,15 +332,25 @@ impl Gpu {
 			descriptor.flags | wgpu::InstanceFlags::DISCARD_HAL_LABELS
 		};
 		let options = wgpu::RequestAdapterOptions { power_preference, ..Default::default() };
+		// `WGPU_BACKEND=dx12|vulkan|gl` (a comma list) picks the backends
+		// outright, with no fallbacks: an escape hatch for drivers that open
+		// but draw wrong.
+		let forced = wgpu::Backends::from_env();
+		let backends = forced.unwrap_or(BACKENDS);
+		let fallbacks = if forced.is_some() {
+			&[][..]
+		} else {
+			fallbacks()
+		};
 		let instance =
-			wgpu::Instance::new(wgpu::InstanceDescriptor { backends: BACKENDS, flags, ..descriptor });
+			wgpu::Instance::new(wgpu::InstanceDescriptor { backends, flags, ..descriptor });
 		let mut found = instance
 			.request_adapter(&options)
 			.await
 			.map(|adapter| (instance, adapter));
 		// A fallback replaces a software adapter with a hardware one, and no
 		// adapter with any; one the renderer cannot run on never does.
-		for &backends in fallbacks() {
+		for &backends in fallbacks {
 			if found.as_ref().is_ok_and(|(_, adapter)| !software(adapter)) {
 				break;
 			}

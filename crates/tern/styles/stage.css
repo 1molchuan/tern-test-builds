@@ -266,13 +266,36 @@ html.tn-status .tn-head .tn-git {
 	}
 }
 .tn-body {
+	/* the wave's amplitude eases to nothing over the run's tail (tnRip*Fade), so the class leaves an undistorted grid */
 	&.rip-bell {
-		filter: ripple(var(--tn-rx) var(--tn-ry), 4px, 22, 3.5, 620);
-		animation: tnRipBell 1.1s linear;
+		filter: ripple(var(--tn-rx) var(--tn-ry), 0px, 22, 3.5, 620);
+		animation:
+			tnRipBell 1.1s linear,
+			tnRipBellFade 1.1s linear;
 	}
 	&.rip-drop {
+		filter: ripple(var(--tn-rx) var(--tn-ry), 0px, 30, 5, 480);
+		animation:
+			tnRipDrop 0.7s linear,
+			tnRipDropFade 0.7s linear;
+	}
+}
+@keyframes tnRipBellFade {
+	from,
+	45% {
+		filter: ripple(var(--tn-rx) var(--tn-ry), 4px, 22, 3.5, 620);
+	}
+	to {
+		filter: ripple(var(--tn-rx) var(--tn-ry), 0px, 22, 3.5, 620);
+	}
+}
+@keyframes tnRipDropFade {
+	from,
+	40% {
 		filter: ripple(var(--tn-rx) var(--tn-ry), 3px, 30, 5, 480);
-		animation: tnRipDrop 0.7s linear;
+	}
+	to {
+		filter: ripple(var(--tn-rx) var(--tn-ry), 0px, 30, 5, 480);
 	}
 }
 @keyframes tnRipBell {
