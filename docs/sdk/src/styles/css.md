@@ -184,6 +184,9 @@ two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`.
   `currentColor`.
 - The `repeating-` forms repeat their stop range: stripes along the gradient line, concentric rings outward
   from the center.
+- `url()` paints in `background-image` only: a `data:` image, or in a plugin's global sheets a file of the
+  plugin ([Chrome and Styling](../guides/chrome.md#images-url)). A view's own stylesheets drop `url()`, and
+  `mask-image` takes gradients.
 
 ```css
 .linear  { background: linear-gradient(135deg, var(--a1), var(--a2)); }

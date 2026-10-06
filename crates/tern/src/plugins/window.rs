@@ -18,6 +18,7 @@ use std::{
 	cell::RefCell,
 	collections::HashMap,
 	hash::Hash,
+	path::PathBuf,
 	rc::Rc,
 	sync::Arc,
 	time::{Duration, Instant},
@@ -124,6 +125,8 @@ pub struct Window {
 struct WindowPlugin {
 	/// Its VM.
 	vm:       Vm,
+	/// Its package directory (its sheets' `url()`s resolve there).
+	dir:      PathBuf,
 	/// What its entry registered.
 	handlers: Rc<RefCell<Handlers>>,
 }
@@ -369,7 +372,7 @@ impl WindowPlugin {
 		let handlers = Rc::new(RefCell::new(Handlers::default()));
 		install(&vm, &handlers, Arc::clone(&wake)).map_err(|e| e.to_string())?;
 		vm.run(&package.path(entry))?;
-		Ok(Self { vm, handlers })
+		Ok(Self { vm, dir: package.dir.clone(), handlers })
 	}
 }
 
@@ -760,7 +763,9 @@ fn settle(app: &mut Tern) {
 		changed |= h.changed;
 		refresh |= std::mem::take(&mut h.refresh);
 		for (name, source) in h.sheets.drain(..) {
-			install_sheet(&mut app.ui, sheets, &format!("plugin:local:{}:{name}", p.vm.id()), &source);
+			let id = p.vm.id();
+			let source = super::css::resolve_urls(&source, id, Some(&p.dir));
+			install_sheet(&mut app.ui, sheets, &format!("plugin:local:{id}:{name}"), &source);
 		}
 	}
 	if refresh {
@@ -900,7 +905,7 @@ fn start(
 				&mut app.ui,
 				&mut window.sheets,
 				&format!("plugin:local:{id}:styles"),
-				&package.css,
+				&super::css::resolve_urls(&package.css, id, Some(&package.dir)),
 			);
 		}
 		let status = match package.manifest.window.as_deref() {

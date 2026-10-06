@@ -6,8 +6,9 @@
 //!
 //! ```text
 //! div.tree-row.ft-row[role=treeitem][aria-level][aria-selected][aria-expanded]
+//!                     [data-name][data-ext][data-kind][data-open]
 //!   svg.ico.tw          chevron (hidden for files)
-//!   span.ft-ic > svg    the entry's icon (+ .ln symlink badge)
+//!   span.ft-ic > svg    the entry's icon (+ .ln symlink badge); the row's data-*
 //!   span.lbl            name (compact chains: span.seg / span.sep; filter hits: mark);
 //!                       a file's with an extension is .split: span.stem + span.ext,
 //!                       the stem cut short with an ellipsis so the extension shows
@@ -16,6 +17,13 @@
 //!   span.ft-st          git letter (files) or dot (folders)
 //!   span.ft-dot         open in a block (dirty: strong)
 //! ```
+//!
+//! The `data-*` attributes are the entry's identity for icon themes (plugin
+//! sheets, `docs/sdk`): `data-name` its lowercased name, `data-ext` the
+//! text after its last dot (empty for folders, dotfiles like `.env` and
+//! names without one), `data-kind` `dir` or `file`, and a folder's
+//! `data-open` `true` or `false` (files have none). A compact chain's row is
+//! its last folder's.
 
 use std::collections::{HashMap, HashSet};
 
@@ -237,6 +245,12 @@ pub struct Slot {
 	meta:       NodeId,
 	/// Git letter or dot.
 	st:         NodeId,
+	/// The icon's `span.ft-ic`.
+	ic:         NodeId,
+	/// The lowercased name in `data-name`.
+	name_lc:    String,
+	/// Whether `data-kind` says `dir` (`None`: not set yet).
+	is_dir:     Option<bool>,
 	/// The node shown.
 	node:       NodeIx,
 	/// The tree generation it was filled at.
@@ -336,6 +350,9 @@ impl RowView<Tern> for Fill<'_> {
 			ext: None,
 			meta,
 			st,
+			ic,
+			name_lc: String::new(),
+			is_dir: None,
 			node: NodeIx::NONE,
 			generation: u64::MAX,
 			icon: None,
@@ -432,6 +449,7 @@ impl Fill<'_> {
 			let (pos, size) = self.sets.of(tree, self.view, r.node);
 			ui.set_attr(node, "aria-posinset", pos);
 			ui.set_attr(node, "aria-setsize", size);
+			self.ident(ui, node, slot, tail, dir);
 		}
 		if slot.row != row {
 			slot.row = row;
@@ -451,17 +469,18 @@ impl Fill<'_> {
 			ui.set_attr(node, "aria-selected", if bits & Bit::ON != 0 { "true" } else { "false" });
 			ui.set_attr(node, "tabindex", if bits & Bit::CURSOR != 0 { "0" } else { "-1" });
 			if dir {
-				ui.set_attr(
-					node,
-					"aria-expanded",
-					if bits & Bit::OPEN != 0 {
-						"true"
-					} else {
-						"false"
-					},
-				);
+				let open = if bits & Bit::OPEN != 0 {
+					"true"
+				} else {
+					"false"
+				};
+				ui.set_attr(node, "aria-expanded", open);
+				ui.set_attr(node, "data-open", open);
+				ui.set_attr(slot.ic, "data-open", open);
 			} else {
 				ui.remove_attr(node, "aria-expanded");
+				ui.remove_attr(node, "data-open");
+				ui.remove_attr(slot.ic, "data-open");
 			}
 		}
 		// Icon: swapped only when its kind changes.
@@ -538,6 +557,34 @@ impl Fill<'_> {
 		slot.node = r.node;
 		slot.generation = tree.generation();
 		slot.bits = bits;
+	}
+
+	/// The entry's identity on the row and its icon (module docs):
+	/// `data-name`, `data-ext` and `data-kind`, written when they change.
+	fn ident(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Slot, tail: NodeIx, dir: bool) {
+		self.text.clear();
+		self.text.extend(
+			self
+				.tree
+				.name_str(tail)
+				.chars()
+				.flat_map(char::to_lowercase),
+		);
+		if slot.is_dir == Some(dir) && slot.name_lc == self.text {
+			return;
+		}
+		slot.name_lc.clone_from(&self.text);
+		slot.is_dir = Some(dir);
+		let ext = if dir {
+			""
+		} else {
+			ext_at(&slot.name_lc).map_or("", |at| &slot.name_lc[at + 1..])
+		};
+		for n in [node, slot.ic] {
+			ui.set_attr(n, "data-name", slot.name_lc.clone());
+			ui.set_attr(n, "data-ext", ext.to_owned());
+			ui.set_attr(n, "data-kind", if dir { "dir" } else { "file" });
+		}
 	}
 
 	/// The label: a text node (a file's stem and extension: [`ext_at`]); a

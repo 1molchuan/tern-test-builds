@@ -540,36 +540,5 @@ fn luminance_paint(paint: &mut gfx::Paint) {
 }
 
 fn url_mask(url: &str, scale: f32) -> Option<gfx::ImageData> {
-	let bytes = if url.starts_with("data:") {
-		super::svg_image::decode_image_url(url)?
-	} else {
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			std::fs::read(url.strip_prefix("file://").unwrap_or(url)).ok()?
-		}
-		#[cfg(target_arch = "wasm32")]
-		{
-			return None;
-		}
-	};
-	if let Some(format) = stencil_image::Format::sniff(&bytes) {
-		let bitmap = stencil_image::decode(format, &bytes, stencil_image::Limits {
-			side:   4096,
-			pixels: 16_777_216,
-		})
-		.ok()?
-		.premultiply();
-		Some(gfx::ImageData {
-			width:  bitmap.width,
-			height: bitmap.height,
-			format: gfx::ImageFormat::Rgba8Premul,
-			bytes:  bytemuck::cast_vec(bitmap.pixels),
-		})
-	} else {
-		super::svg_image::rasterize_limited(&bytes, scale, stencil_image::Limits {
-			side:   4096,
-			pixels: 16_777_216,
-		})
-		.map(|(data, _)| data)
-	}
+	super::svg_image::load_url(url, scale).map(|(data, _)| data)
 }

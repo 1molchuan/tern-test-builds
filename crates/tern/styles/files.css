@@ -418,11 +418,17 @@
 		visibility: hidden;
 	}
 }
+/* a definite box an icon theme's background-image fills (its data-* attributes name the entry: rows.rs) */
 .ft-ic {
 	position: relative;
 	display: flex;
 	flex: none;
+	width: 14px;
+	height: 14px;
 	color: var(--t3);
+	background-repeat: no-repeat;
+	background-position: center;
+	background-size: contain;
 	svg {
 		width: 14px;
 		height: 14px;

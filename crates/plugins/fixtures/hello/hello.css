@@ -16,3 +16,13 @@
 	color: #2b2100;
 	font-weight: 600;
 }
+
+/* An icon theme in CSS: the Files pane's `.hello` files wear the plugin's own
+   icons/hello.svg (resolved in the plugin's directory) for the stock icon. */
+.ft-ic[data-ext='hello'] {
+	background-image: url(icons/hello.svg);
+}
+
+.ft-ic[data-ext='hello'] > svg.ico {
+	display: none;
+}

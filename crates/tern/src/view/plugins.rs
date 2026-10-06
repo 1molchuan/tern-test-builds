@@ -8,6 +8,8 @@
 //! only remote hosts' are installed here: one owner per sheet, never two
 //! copies of one plugin's. The web tab runs no window runtime, so its host's
 //! (the daemon that served it, [`LOCAL`] there) are installed here too.
+//! Their files are not on this machine, so their `url()`s load only `data:`
+//! ([`crate::plugins::css::resolve_urls`]).
 
 use stencil_kit::ToastLevel;
 use stencil_plugins::{catalog::Status, effect::Effect};
@@ -55,7 +57,9 @@ pub fn sync_css(app: &mut Tern) {
 			.filter(|e| e.status == Status::Ready && !e.css.is_empty());
 		for entry in styled {
 			let name = format!("plugin:{}:{}:styles", host.id, entry.id);
-			let errors = app.ui.replace_sheet(&name, &entry.css);
+			// Their files are on their host: only `data:` URLs load.
+			let css = crate::plugins::css::resolve_urls(&entry.css, &entry.id, None);
+			let errors = app.ui.replace_sheet(&name, &css);
 			if !errors.is_empty() {
 				tracing::warn!(sheet = name, errors = ?errors, "plugin style sheet has errors");
 			}

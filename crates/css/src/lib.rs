@@ -25,6 +25,7 @@ pub mod physics;
 mod properties;
 mod selectors;
 mod timing;
+mod urls;
 mod values;
 
 pub use crate::{
@@ -47,6 +48,7 @@ pub use crate::{
 		pack_specificity, parse_selectors,
 	},
 	timing::{StepPosition, TimingFunction},
+	urls::rewrite_urls,
 	values::{
 		BgRepeat, BgSize, Calc, ColorStop, ContentItem, CssWide, FilterFn, FontFamily, GenericFamily,
 		GridLine, Image, InsetRect, Length, LengthContext, LinearDirection, LinearGradient, Position,

@@ -534,9 +534,11 @@ mod tests {
 			.unwrap();
 		let mut app = Tern::new(Session::new(Settings::default(), dir.0.clone(), true));
 		app.plugins = Window::default();
-		app.plugins
-			.plugins
-			.push(super::super::WindowPlugin { vm: plugin, handlers });
+		app.plugins.plugins.push(super::super::WindowPlugin {
+			vm: plugin,
+			dir: dir.0.clone(),
+			handlers,
+		});
 		app.plugins.live = true;
 		Harness { app, vm, _dir: dir }
 	}

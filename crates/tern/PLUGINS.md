@@ -341,6 +341,7 @@ Pure functions: no `cx`, 4 ms budget, cached per distinct input and re-run only 
 
 - Manifest `styles` install as global sheet `plugin:local:<id>:styles`, after Tern's own sheets; a remote host's plugin styles are `plugin:<slot>:<id>:styles`. The web tab installs its daemon's Ready plugins' `styles` from the catalog, as `plugin:0:<id>:styles`.
 - `tern.css(name, source)` installs or replaces sheet `plugin:local:<id>:<name>` (`name`: letters, digits, `_`, `-`; not `styles`).
+- A sheet's `url()`s resolve against the plugin's directory when it installs (`plugins/css.rs`): relative paths to files inside it become absolute; absolute paths, schemes, `..`, links out and missing files become `about:invalid` with one warning each; `data:` and `#fragment` stay. A remote host's sheets load only `data:`.
 - Parse errors are logged; reload removes and re-adds every plugin sheet.
 
 Plugin blocks show up as `data-surface="plugin.<plugin>.<block>"` on `.sf-main`/`.sf-dock`/`.sf-layer` (not as `data-role`); lens blocks are `.sf-block[data-role='lens.plugin.<plugin>.<lens>']`. The web tab runs no window entry, so `tern.css` sheets never reach it; manifest `styles` do.

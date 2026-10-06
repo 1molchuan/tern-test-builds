@@ -10,6 +10,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
+pub(crate) mod css;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cx;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

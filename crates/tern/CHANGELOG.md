@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Animated images in plugin views**: GIF, APNG and animated WebP `image` nodes play at their frame delays and loop counts, pause with the animation clock, and stop drawing frames while scrolled out of view
 - Plugin sheets support `object-fit` (`fill`, `contain`, `cover`, `none`, `scale-down`) on `image` nodes and `image-rendering: pixelated` / `crisp-edges` for hard-edged pixel art, `url()` backgrounds included
 - `image` nodes draw their children over the picture, so a sprite can stand on a background image without absolute positioning
+- **File icon themes**: each Files row and its icon carry `data-name`, `data-ext`, `data-kind` and, on folders, `data-open`, so a plugin's style sheet can give every file and folder its own icon (VS Code–style icon packs in pure CSS)
 
 ### Changed
 
@@ -31,6 +32,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Text no longer disappears after a block zooms in under the pointer: when the glyph cache runs out of room, Tern repacks it and draws the missing letters on the next frame
 - Vietnamese đ draws with its crossbar in the built-in Berkeley Mono instead of looking like d
 - Mermaid diagrams draw Chinese labels, and other characters the built-in fonts lack, in the system's font as the rest of Tern does, with node boxes sized to fit, instead of hatched boxes
+- `url()` in a plugin's style sheet loads the plugin's own SVG and raster files (paths relative to its directory, kept inside it, each image loaded once) instead of silently painting nothing; a URL that can't load logs a warning
 
 ## 0.5.1
 
