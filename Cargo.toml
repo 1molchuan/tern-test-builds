@@ -238,8 +238,8 @@ objc2-user-notifications = "0.3.2"
 # stencil-platform (macOS): web views (`WKWebView`).
 objc2-web-kit = "0.3.2"
 # stencil-sqlite: the `REGEXP` function and the SQLite block's find/replace and
-# conditional formats, in DB Browser for SQLite's PCRE dialect (lookaround,
-# backreferences) through Oniguruma's Perl syntax; already in the tree through
+# conditional formats, in a PCRE dialect (lookaround, backreferences)
+# through Oniguruma's Perl syntax; already in the tree through
 # syntect's `regex-onig`.
 onig = { version = "6.5.3", default-features = false }
 kanal = "0.1.1"
@@ -256,8 +256,8 @@ prost = "0.14.4"
 prost-build = "0.14.4"
 protox = "0.9.1"
 quote = "1.0.47"
-# stencil-sqlite: Tern's database block (DB Browser for SQLite's `.sqbpro`
-# project files, XML cell validation and formatting).
+# stencil-sqlite: Tern's database block (`.sqbpro` project files, XML cell
+# validation and formatting).
 quick-xml = "0.42.0"
 # Tern remoting: QUIC transport (TLS 1.3 on ring, tokio runtime), no platform
 # verifier: hosts are pinned trust-on-first-use. noq is n0's quinn fork that

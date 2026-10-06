@@ -1,6 +1,6 @@
-//! The SQLite block's preferences (Settings › Databases): every DB Browser
-//! for SQLite preference that applies to a block, with DB4S's defaults,
-//! plus the recently opened databases.
+//! The SQLite block's preferences (Settings › Databases): every preference
+//! that applies to a block, with DB4S's defaults, plus the recently opened
+//! databases.
 //!
 //! The view feeds them to the engine (`stencil_sqlite::conn::OpenOptions`,
 //! the identifier quotes) and to the areas (browse colors and limits, the

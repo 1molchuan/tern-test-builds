@@ -32,7 +32,7 @@ use crate::{
 fn filters() -> Vec<FileFilter> {
 	vec![
 		FileFilter {
-			name:       String::from("DB Browser for SQLite project files (*.sqbpro)"),
+			name:       String::from("SQLite project files (*.sqbpro)"),
 			extensions: vec![PROJECT_EXTENSION.to_owned()],
 		},
 		FileFilter { name: String::from("All files"), extensions: vec![String::from("*")] },

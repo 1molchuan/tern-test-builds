@@ -20,7 +20,7 @@
 //! [`appearance`]), Terminal (native program surfaces, the native prompt,
 //! its style and shape pickers with rendered samples ([`prompt`]) and its
 //! segment designer ([`segments`]), the built-in profile),
-//! Databases (the SQLite block's DB Browser for SQLite preferences;
+//! Databases (the SQLite block's preferences;
 //! [`databases`]), Notebooks (desktop: notebook blocks' kernel, running,
 //! editing, outputs and saving; `notebooks`), Carly (desktop: the
 //! assistant's model, memory, voice and heartbeat; `carly`),
@@ -90,7 +90,7 @@ pub enum Page {
 	Appearance,
 	/// Program surfaces and the built-in profile.
 	Terminal,
-	/// The SQLite block (DB Browser for SQLite's preferences).
+	/// The SQLite block's preferences.
 	Databases,
 	/// Notebook blocks: the kernel, running, editing, outputs, saving.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -243,7 +243,7 @@ impl kit::Page for Page {
 				"How programs and the shell's prompt draw, and the profile Tern is built with."
 			},
 			Self::Databases => {
-				"How database blocks open, browse and edit SQLite files, as DB Browser for SQLite does."
+				"How database blocks open, browse and edit SQLite files."
 			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebooks => {

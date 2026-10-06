@@ -1,12 +1,10 @@
 //! Parsing `CREATE` statements into the [`crate::schema`] model.
 //!
 //! A hand-written recursive-descent parser over [`crate::lexer`] tokens for
-//! the statements SQLite keeps in `sqlite_master`, following the grammar of
-//! DB Browser for SQLite's `sqlite3_parser.yy` (and SQLite's own where that
-//! one is narrower). Expressions (`CHECK`, `DEFAULT (…)`, generated
-//! columns, indexed expressions, partial index `WHERE`) are not parsed into
-//! trees: they are kept as the text written, found by balancing
-//! parentheses.
+//! the statements SQLite keeps in `sqlite_master`, following SQLite's
+//! grammar. Expressions (`CHECK`, `DEFAULT (…)`, generated columns,
+//! indexed expressions, partial index `WHERE`) are not parsed into trees:
+//! they are kept as the text written, found by balancing parentheses.
 //!
 //! The entry points never fail ([`table`], [`index`], [`view`],
 //! [`trigger`]): what cannot be parsed comes back with `fully_parsed`

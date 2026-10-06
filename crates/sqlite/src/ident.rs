@@ -2,7 +2,7 @@
 //!
 //! Every statement the engine generates quotes names through [`quote`],
 //! whose style follows the user's preference ([`set_quotes`]: double quotes
-//! by default, as DB Browser for SQLite's `editor/identifier_quotes`).
+//! by default).
 
 use std::{
 	fmt,

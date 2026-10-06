@@ -4,8 +4,7 @@
 //!
 //! Block-wide chords are [`Chord`]'s own variants; each area adds its
 //! actions as a `Key` enum in its own file here (`sqlite/browse.rs`, …)
-//! with a `DEFAULTS` table, named `sqlite.<area>.<id>`. Defaults follow DB
-//! Browser for SQLite where Tern leaves the keys free:
+//! with a `DEFAULTS` table, named `sqlite.<area>.<id>`. Defaults:
 //!
 //! | keys | action |
 //! |---|---|

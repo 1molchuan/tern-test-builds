@@ -1,9 +1,8 @@
 //! The Databases page: the SQLite block's preferences
-//! ([`SqliteSettings`], DB Browser for SQLite's), in DB4S's sections:
-//! General (where file dialogs start, the recent list, restoring, the
-//! database file types), Database, Data browser (with the cells' colors,
-//! Edit Cell and what dragging from the structure writes), SQL and
-//! Extensions, then Restore defaults.
+//! ([`SqliteSettings`]): General (where file dialogs start, the recent
+//! list, restoring, the database file types), Database, Data browser
+//! (with the cells' colors, Edit Cell and what dragging from the
+//! structure writes), SQL and Extensions.
 //!
 //! The kit has no select or color picker: a choice of more than a few long
 //! options is a button opening a menu of them ([`select`]), a color a
@@ -15,11 +14,10 @@ use std::rc::Rc;
 
 use stencil_icons::Icon;
 use stencil_kit::{
-	MenuItem, ToastLevel,
+	MenuItem,
 	prefs::{
 		self as kit, Get, Set, Steps, actions, row, section, segmented, stack, stepper, switch, text,
 	},
-	toast_action,
 };
 use stencil_ui::{Event, EventKind, InlineStyle, NodeId, css::Property as P, ui};
 use stencil_window::{DialogId, DialogResult, FileFilter, OpenDialog, Pick};
@@ -61,7 +59,6 @@ pub fn build(app: &mut Tern) {
 	browser(app);
 	sql(app);
 	extensions(app);
-	defaults(app);
 }
 
 /// `settings` without what the page's text and number fields change as
@@ -752,52 +749,6 @@ fn extensions(app: &mut Tern) {
 		|s| s.sqlite.load_extension,
 		|s, v| s.sqlite.load_extension = v,
 	);
-}
-
-/// Restore defaults: the page back to DB4S's defaults, with an Undo.
-fn defaults(app: &mut Tern) {
-	let sec = section(app, "Defaults");
-	let ctl = actions(
-		app,
-		sec,
-		"Restore defaults",
-		"Every setting on this page back to DB Browser for SQLite's. Recent databases stay.",
-	);
-	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			let before = app.session.settings.sqlite.clone();
-			restore(app, SqliteSettings {
-				recent: before.recent.clone(),
-				last_dir: before.last_dir.clone(),
-				..SqliteSettings::default()
-			});
-			toast_action(
-				&mut app.ui,
-				ToastLevel::Success,
-				"Restored the database defaults",
-				"settings.json",
-				"Undo",
-				"",
-				move |app: &mut Tern| {
-					let now = &app.session.settings.sqlite;
-					let undone = SqliteSettings {
-						recent: now.recent.clone(),
-						last_dir: now.last_dir.clone(),
-						..before.clone()
-					};
-					restore(app, undone);
-				},
-			);
-		}}><i:undo/>"Restore defaults"</button>
-	);
-}
-
-/// Puts `sqlite` in effect, saved, and rebuilds the page.
-fn restore(app: &mut Tern, sqlite: SqliteSettings) {
-	app.session.settings.sqlite = sqlite;
-	kit::refresh(app);
-	kit::save(app);
 }
 
 /// An open dialog answered; whether the page opened it.

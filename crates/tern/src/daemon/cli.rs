@@ -140,12 +140,11 @@ commit message beside the shell.",
 	(
 		"db",
 		"\
-`tern db` opens a SQLite database (or a DB Browser for SQLite project) in
-a database block, as DB Browser for SQLite's command line does: read-only
-with --read-only; then each --sql file runs against it in order, --table
-shows that table in Browse, and --import-csv opens Import CSV with the
-files. --split right|down or --tab place it; a block already showing the
-database the same way takes the request instead.",
+`tern db` opens a SQLite database (or a .sqbpro project) in a database
+block: read-only with --read-only; then each --sql file runs against it
+in order, --table shows that table in Browse, and --import-csv opens
+Import CSV with the files. --split right|down or --tab place it; a block
+already showing the database the same way takes the request instead.",
 	),
 	(
 		"browser",

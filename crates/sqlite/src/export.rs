@@ -1,6 +1,4 @@
-//! Exporting tables and queries as CSV, JSON and SQL dumps, writing what
-//! DB Browser for SQLite writes (`ExportDataDialog::exportQueryCsv`/
-//! `exportQueryJson` and `DBBrowserDB::dump`).
+//! Exporting tables and queries as CSV, JSON and SQL dumps.
 //!
 //! Every export takes a progress hook (`false` cancels with
 //! [`Error::Interrupted`]); the `*_to_file` helpers write through a

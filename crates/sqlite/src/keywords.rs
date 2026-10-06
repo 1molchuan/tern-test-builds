@@ -1,10 +1,9 @@
 //! SQL keywords and functions for completion and their documentation.
 //!
-//! The lists DB Browser for SQLite's editor completes and highlights
-//! (`SqlUiLexer`): keywords (with the common type names) and SQLite's
-//! built-in functions, each overload with its argument list and the
-//! one-line description shown beside the completion. The JSON functions
-//! join them here.
+//! The lists the SQL editor completes and highlights: keywords (with the
+//! common type names) and SQLite's built-in functions, each overload with
+//! its argument list and the one-line description shown beside the
+//! completion. The JSON functions join them here.
 
 /// Keywords the SQL editor completes and highlights, uppercase, including
 /// the type names `INT INTEGER REAL TEXT BLOB NUMERIC CHAR`.

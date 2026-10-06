@@ -1,4 +1,4 @@
-# Settings › Databases: the SQLite block's DB Browser for SQLite preferences. The page top (General:
+# Settings › Databases: the SQLite block's preferences. The page top (General:
 # default location as a menu button, the folder with Choose…, recent files) with the location menu
 # open, then searches: the database file types list after Add (DB4S's "Description (*.extension)"),
 # the first row hovered for its move and remove buttons, the cell colors (a typed #rrggbb fills its

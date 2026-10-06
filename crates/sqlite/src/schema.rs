@@ -1,10 +1,10 @@
 //! The database schema: tables, fields, constraints, indices, views, triggers.
 //!
-//! The model of DB Browser for SQLite's `sqlb` types: every object keeps
-//! the `CREATE` statement SQLite stored for it ([`Table::original_sql`]),
-//! what [`crate::parse`] understood of it, and generates its statement back
-//! ([`Table::sql`], [`Index::sql`]) the way DB4S lays it out, so a table
-//! edited in the Edit Table dialog is rebuilt from [`Table::sql`].
+//! Every object keeps the `CREATE` statement SQLite stored for it
+//! ([`Table::original_sql`]), what [`crate::parse`] understood of it, and
+//! generates its statement back ([`Table::sql`], [`Index::sql`]) the way
+//! DB4S lays it out, so a table edited in the Edit Table dialog is rebuilt
+//! from [`Table::sql`].
 //!
 //! Column-level `PRIMARY KEY` and `REFERENCES` constraints are lifted to
 //! table constraints when parsed, as DB4S does: a table has one list of

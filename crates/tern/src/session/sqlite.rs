@@ -1,6 +1,5 @@
-//! SQLite blocks: panes holding a SQLite database the way DB Browser for
-//! SQLite does (its structure, data, SQL and pragmas), among the
-//! terminals.
+//! SQLite blocks: panes holding a SQLite database (its structure, data,
+//! SQL and pragmas) among the terminals.
 //!
 //! The session keeps what a block is and how it is arranged
 //! ([`SqliteBlock`]: the database, the area shown, the right sheet and the

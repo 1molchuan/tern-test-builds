@@ -1,5 +1,5 @@
-//! The database engine behind Tern's SQLite block: everything DB Browser for
-//! SQLite does to a database, without a UI.
+//! The database engine behind Tern's SQLite block: everything the block does
+//! to a database, without a UI.
 //!
 //! - [`conn::Conn`] owns one SQLite connection: opening (read-only, new, in
 //!   memory), attaching, the savepoints every edit happens in (write, revert,

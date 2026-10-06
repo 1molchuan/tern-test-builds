@@ -2,11 +2,9 @@
 //! the Execute area of the focused SQLite block (`crate::view::sqlite::execute`
 //! runs them).
 //!
-//! Defaults follow DB Browser for SQLite where Tern leaves the keys free.
-//! DB4S's Ctrl+T / Ctrl+W (new and close SQL tab) would be Tern's ⌘T / ⌘W
-//! (new terminal tab, close pane) on a Mac, so the SQL tabs take ⌃T / ⌃W
-//! there (Ctrl+T / Ctrl+W on a PC, as in DB4S); the editor's zoom takes
-//! the font-size keys while it has focus.
+//! New and close SQL tab can't take ⌘T / ⌘W on a Mac (Tern's new terminal
+//! tab and close pane), so they take ⌃T / ⌃W there (Ctrl+T / Ctrl+W on a
+//! PC); the editor's zoom takes the font-size keys while it has focus.
 //!
 //! | keys | action |
 //! |---|---|

@@ -1,6 +1,5 @@
-//! SQLite blocks: a pane holding a SQLite database the way DB Browser for
-//! SQLite (DB4S) does — its structure, its data, SQL against it and its
-//! pragmas — among the terminals.
+//! SQLite blocks: a pane holding a SQLite database — its structure, its
+//! data, SQL against it and its pragmas — among the terminals.
 //!
 //! The session keeps what each block holds and how it is arranged
 //! ([`SqliteBlock`]); every window mounting one owns its connection: a
@@ -2384,7 +2383,7 @@ fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
 		.filter(|f| !f.extensions.is_empty())
 		.collect();
 	filters.push(FileFilter {
-		name:       format!("DB Browser for SQLite project files (*.{})", prefs::PROJECT_EXTENSION),
+		name:       format!("SQLite project files (*.{})", prefs::PROJECT_EXTENSION),
 		extensions: vec![String::from(prefs::PROJECT_EXTENSION)],
 	});
 	filters.push(FileFilter {

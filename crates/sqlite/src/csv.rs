@@ -1,4 +1,4 @@
-//! CSV parsing and writing with DB Browser for SQLite's rules.
+//! CSV parsing and writing for import and export.
 //!
 //! [`parse`] is DB4S's `CSVParser`: a byte-level state machine (normal,
 //! inside quotes, after a closing quote) over UTF-8 input that hands each

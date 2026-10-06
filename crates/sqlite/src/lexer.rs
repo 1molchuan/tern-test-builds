@@ -9,9 +9,8 @@
 //!
 //! The statement helpers on top ([`first_keyword`], [`statement_kind`],
 //! [`is_select_like`], [`has_limit_or_compound`], [`paged`],
-//! [`split_statements`]) are the checks DB Browser for SQLite makes on raw
-//! query text (its `RowLoader` and `RunSql`), done on tokens so strings and
-//! comments never fool them.
+//! [`split_statements`]) are the checks the SQLite block makes on raw query
+//! text, done on tokens so strings and comments never fool them.
 
 use std::{borrow::Cow, ops::Range};
 

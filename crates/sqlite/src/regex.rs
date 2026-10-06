@@ -1,5 +1,5 @@
-//! The regular-expression dialect of the SQLite block: DB Browser for
-//! SQLite's `QRegularExpression` (PCRE), through Oniguruma's Perl syntax.
+//! The regular-expression dialect of the SQLite block: PCRE, through
+//! Oniguruma's Perl syntax.
 //!
 //! One dialect serves the `REGEXP` function the connection registers, the
 //! `/regex/` filters and conditional formats that become it, and the Browse

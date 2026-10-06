@@ -1,5 +1,4 @@
-//! One SQLite connection and everything DB Browser for SQLite does through
-//! it (its `DBBrowserDB`).
+//! One SQLite connection and everything the SQLite block does through it.
 //!
 //! Opening (a file, a new file, in memory,
 //! read-only), the schema it reads back after every structure change,

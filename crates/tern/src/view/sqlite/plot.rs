@@ -2029,7 +2029,7 @@ impl Script {
 				.map(Self::Point)
 				.ok_or_else(|| {
 					String::from(
-						"sqlite plot point takes a DB4S point shape (None, Cross, Plus, Circle, Disc, …)",
+						"sqlite plot point takes a point shape (None, Cross, Plus, Circle, Disc, …)",
 					)
 				}),
 			Some(word) if Toggle::ALL.iter().any(|t| t.code() == word) => {

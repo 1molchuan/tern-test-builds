@@ -1,5 +1,5 @@
-//! Importing CSV files (or clipboard text) into tables: DB Browser for
-//! SQLite's `ImportCsvDialog` without its UI.
+//! Importing CSV files (or clipboard text) into tables: the Import CSV
+//! dialog without its UI.
 //!
 //! The dialog's flow, per file:
 //! 1. [`preview`] shows the first rows and the columns [`fields`] derives
