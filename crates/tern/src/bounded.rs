@@ -1,6 +1,8 @@
 //! Helper programs run with a deadline and an output cap: the `tailscale`
 //! CLI, `git` and `gh` for kick off. A program that runs late or writes
 //! too much is killed; either way it is reaped before [`output`] returns.
+//! One that fails says so with the start of what it wrote to standard
+//! error ([`head`]).
 
 use std::{
 	io::{Read as _, Write as _},
@@ -13,8 +15,29 @@ use std::{
 pub enum Bounded {
 	/// The program does not exist.
 	NotFound,
-	/// It failed, ran late or wrote too much.
+	/// It failed (its exit status and the [`head`] of its standard error),
+	/// ran late or wrote too much.
 	Failed(String),
+}
+
+/// How much of a program's standard error is kept, for [`Bounded::Failed`].
+const ERROR_HEAD: u64 = 4 << 10;
+/// How many characters of a program's output [`head`] shows.
+const HEAD_CHARS: usize = 200;
+/// How long a failed program's standard error may stay open after it exited
+/// (a child of its own holding it).
+const ERROR_GRACE: Duration = Duration::from_millis(200);
+
+/// The start of a program's output `out` for a message: its first
+/// [`HEAD_CHARS`] characters, trimmed and quoted, control characters
+/// escaped (`"usage: …"`; `""` when empty).
+pub fn head(out: &[u8]) -> String {
+	let text = String::from_utf8_lossy(out);
+	let text = text.trim();
+	match text.char_indices().nth(HEAD_CHARS) {
+		Some((cut, _)) => format!("{:?}…", &text[..cut]),
+		None => format!("{text:?}"),
+	}
 }
 
 /// The standard output of `command` if it exits successfully by
@@ -37,7 +60,7 @@ pub fn output(
 	let mut child = match command
 		.stdin(stdin)
 		.stdout(Stdio::piped())
-		.stderr(Stdio::null())
+		.stderr(Stdio::piped())
 		.spawn()
 	{
 		Ok(child) => child,
@@ -49,6 +72,20 @@ pub fn output(
 		let _ = child.wait();
 		return Err(failed("no output pipe"));
 	};
+	// Its head kept, the rest drained (a child blocked on a full pipe
+	// would only run late); it ends as standard output does.
+	let errors = child.stderr.take().map(|mut stderr| {
+		let (tx, rx) = kanal::bounded(1);
+		std::thread::Builder::new()
+			.name("tern-bounded-errors".into())
+			.spawn(move || {
+				let mut head = Vec::new();
+				let _ = std::io::Read::take(&mut stderr, ERROR_HEAD).read_to_end(&mut head);
+				let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+				let _ = tx.send(head);
+			})
+			.map(|_| rx)
+	});
 	let (tx, rx) = kanal::unbounded();
 	// The reader ends at end of output: at exit, or when the child is
 	// killed below.
@@ -94,7 +131,16 @@ pub fn output(
 	loop {
 		match child.try_wait() {
 			Ok(Some(status)) if status.success() => return output,
-			Ok(Some(status)) => return Err(Bounded::Failed(status.to_string())),
+			Ok(Some(status)) => {
+				let said = errors
+					.and_then(Result::ok)
+					.and_then(|rx| rx.recv_timeout(ERROR_GRACE).ok())
+					.filter(|said| !said.trim_ascii().is_empty());
+				return Err(Bounded::Failed(match said {
+					Some(said) => format!("{status}: {}", head(&said)),
+					None => status.to_string(),
+				}));
+			},
 			Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
 			Ok(None) | Err(_) => {
 				let _ = child.kill();
@@ -131,10 +177,20 @@ mod tests {
 	fn helper_programs_are_killed_when_late_or_flooding() {
 		let start = Instant::now();
 		assert_eq!(output(sh("echo hi"), None, start + TIMEOUT, LIMIT), Ok(b"hi\n".to_vec()));
-		assert!(matches!(
+		assert_eq!(
 			output(sh("exit 3"), None, start + TIMEOUT, LIMIT),
-			Err(Bounded::Failed(_))
-		));
+			Err(Bounded::Failed(String::from("exit status: 3")))
+		);
+		assert_eq!(
+			output(
+				sh("echo out; printf 'no daemon\\n\\033[1m' >&2; exit 1"),
+				None,
+				start + TIMEOUT,
+				LIMIT
+			),
+			Err(Bounded::Failed(String::from(r#"exit status: 1: "no daemon\n\u{1b}[1m""#))),
+			"a failure says what the program wrote to standard error, escaped"
+		);
 		assert_eq!(
 			output(Command::new("/no/such/tailscale"), None, start + TIMEOUT, LIMIT),
 			Err(Bounded::NotFound)
@@ -166,6 +222,14 @@ mod tests {
 			Err(Bounded::Failed(String::from("too much output")))
 		);
 		assert!(begun.elapsed() < Duration::from_secs(10));
+	}
+
+	#[test]
+	fn heads_are_trimmed_quoted_and_cut() {
+		assert_eq!(head(b"  usage: x\n"), r#""usage: x""#);
+		assert_eq!(head(b""), r#""""#);
+		let long = "é".repeat(HEAD_CHARS + 5);
+		assert_eq!(head(long.as_bytes()), format!("\"{}\"…", "é".repeat(HEAD_CHARS)));
 	}
 
 	#[test]

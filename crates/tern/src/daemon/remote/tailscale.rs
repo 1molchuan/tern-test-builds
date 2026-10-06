@@ -1,8 +1,11 @@
 //! Tailscale: who a tailnet peer is (`whois`) and which peers there are
-//! (`status`), from tailscaled's `LocalAPI` on its Unix socket, else from
-//! the `tailscale` CLI (the macOS app keeps its `LocalAPI` elsewhere, and
-//! Windows keeps it on a pipe only administrators may open: there the CLI
-//! answers).
+//! (`status`), from tailscaled's `LocalAPI`, else from the `tailscale` CLI.
+//! The `LocalAPI` is a Unix socket on Linux and with the open-source daemon
+//! on macOS; the macOS app serves it on a loopback port behind a token
+//! (`macsys_api`, `app_store_api`). Windows keeps it on a pipe only
+//! administrators may open: there the CLI answers. A CLI answer may carry
+//! warnings ahead of its JSON ([`json`]); one without JSON, or a failure,
+//! is reported with what it said.
 //!
 //! Everything here blocks, for at most [`TIMEOUT`] per call: the `LocalAPI`
 //! exchange as a whole and the CLI (killed and reaped when late or when it
@@ -11,14 +14,13 @@
 
 #[cfg(all(unix, not(target_os = "ios")))]
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(unix)]
+use std::{io, os::unix::net::UnixStream, path::Path};
 use std::{
-	io::Read as _,
 	net::IpAddr,
 	process::Command,
 	time::{Duration, Instant},
 };
-#[cfg(unix)]
-use std::{io::Write as _, os::unix::net::UnixStream, path::Path};
 
 use serde_json::Value;
 
@@ -32,7 +34,19 @@ const SOCKETS: [&str; 3] = [
 	"/run/tailscale/tailscaled.sock",
 	"/var/run/tailscaled.socket",
 ];
-/// The CLI, when it is not on `PATH` (the macOS app, Homebrew).
+/// Where the macOS app from tailscale.com (not the App Store's) says which
+/// loopback port its `LocalAPI` is on (`ipnport`, a symbolic link to the
+/// number) and the token it wants (`sameuserproof-PORT`, readable by root
+/// and admins).
+#[cfg(target_os = "macos")]
+const MACSYS_DIR: &str = "/Library/Tailscale";
+/// What names the App Store app's token among its open files:
+/// `…/Group Containers/TEAM.io.tailscale.ipn.macos/sameuserproof-PORT-TOKEN`.
+#[cfg(target_os = "macos")]
+const APP_STORE_PROOF: &str = ".tailscale.ipn.macos/sameuserproof-";
+/// The CLI, in the order tried: on `PATH`, then where installers put it
+/// (the macOS app's own binary, Homebrew), since a service's `PATH`
+/// (launchd's, systemd's) holds none of those.
 #[cfg(unix)]
 const CLIS: [&str; 4] = [
 	"tailscale",
@@ -138,24 +152,24 @@ pub(super) struct Whois {
 /// Who the peer at `addr` is.
 ///
 /// # Errors
-/// When neither the `LocalAPI` nor the CLI answers, or the peer is unknown.
+/// When neither the `LocalAPI` nor the CLI answers ([`ask`]), or the peer
+/// is unknown.
 #[cfg(all(unix, not(target_os = "ios")))]
 pub(super) fn whois(addr: SocketAddr) -> Result<Whois, String> {
 	let _span = tracing::debug_span!("tailscale_whois", address = %addr).entered();
-	let deadline = Instant::now() + TIMEOUT;
 	let addr = SocketAddr::new(addr.ip().to_canonical(), addr.port());
-	let json = local_api(
-		&format!("/localapi/v0/whois?addr={}", addr.to_string().replace(':', "%3A")),
-		deadline,
-	)
-	.or_else(|_| cli(&["whois", "--json", &addr.to_string()], deadline))?;
-	parse_whois(&json)
+	let answer =
+		ask(&format!("/localapi/v0/whois?addr={}", addr.to_string().replace(':', "%3A")), &[
+			"whois",
+			"--json",
+			&addr.to_string(),
+		])?;
+	parse_whois(&answer)
 }
 
 /// A `whois` answer as [`Whois`].
 #[cfg(all(unix, not(target_os = "ios")))]
-fn parse_whois(json: &[u8]) -> Result<Whois, String> {
-	let v: Value = serde_json::from_slice(json).map_err(|e| format!("tailscale whois: {e}"))?;
+fn parse_whois(v: &Value) -> Result<Whois, String> {
 	let node = v["Node"]["Name"]
 		.as_str()
 		.unwrap_or_default()
@@ -170,7 +184,7 @@ fn parse_whois(json: &[u8]) -> Result<Whois, String> {
 		.filter(|l| !l.is_empty() && *l != "tagged-devices");
 	let principal = tag
 		.or(login)
-		.ok_or("tailscale whois: the peer has no login or tag")?
+		.ok_or("the peer has no login or tag")?
 		.to_owned();
 	Ok(Whois { principal, node })
 }
@@ -200,21 +214,14 @@ pub(super) struct Node {
 /// When neither the `LocalAPI` nor the CLI answers.
 pub(super) fn peers() -> Result<Vec<Node>, String> {
 	let _span = tracing::debug_span!("tailscale_peers").entered();
-	let deadline = Instant::now() + TIMEOUT;
-	#[cfg(unix)]
-	let json = local_api("/localapi/v0/status", deadline)
-		.or_else(|_| cli(&["status", "--json"], deadline))?;
-	#[cfg(windows)]
-	let json = cli(&["status", "--json"], deadline)?;
-	parse_status(&json)
+	ask("/localapi/v0/status", &["status", "--json"]).map(|v| parse_status(&v))
 }
 
 /// A `status` answer's peers.
-fn parse_status(json: &[u8]) -> Result<Vec<Node>, String> {
-	let v: Value = serde_json::from_slice(json).map_err(|e| format!("tailscale status: {e}"))?;
+fn parse_status(v: &Value) -> Vec<Node> {
 	let users = &v["User"];
 	let Some(peers) = v["Peer"].as_object() else {
-		return Ok(Vec::new());
+		return Vec::new();
 	};
 	let mut nodes: Vec<Node> = peers
 		.values()
@@ -257,7 +264,65 @@ fn parse_status(json: &[u8]) -> Result<Vec<Node>, String> {
 		})
 		.collect();
 	nodes.sort_by(|a, b| a.name.cmp(&b.name));
-	Ok(nodes)
+	nodes
+}
+
+/// The JSON answer to `GET api` from the `LocalAPI`, else to the CLI run
+/// with `args`, within [`TIMEOUT`].
+///
+/// # Errors
+/// What each `LocalAPI` and CLI found said, in order (`tailscale is not
+/// installed` when none is found).
+fn ask(api: &str, args: &[&str]) -> Result<Value, String> {
+	let deadline = Instant::now() + TIMEOUT;
+	let mut tried = Vec::new();
+	#[cfg(unix)]
+	if let Some(found) = local_api(api, deadline, &mut tried) {
+		return Ok(found);
+	}
+	#[cfg(windows)]
+	let _ = api;
+	if let Some(found) = cli(&CLIS, args, deadline, &mut tried) {
+		return Ok(found);
+	}
+	if tried.is_empty() {
+		return Err(String::from("tailscale is not installed (no LocalAPI, no CLI)"));
+	}
+	Err(tried.join("; "))
+}
+
+/// The JSON object in a `LocalAPI` or CLI answer `out`, from the first line
+/// that starts one: a CLI may warn ahead of it.
+///
+/// # Errors
+/// When there is none, or it is malformed, quoting the start of `out`.
+fn json(out: &[u8]) -> Result<Value, String> {
+	let starts = std::iter::once(0).chain(
+		out.iter()
+			.enumerate()
+			.filter(|&(_, &b)| b == b'\n')
+			.map(|(at, _)| at + 1),
+	);
+	for start in starts {
+		let line = &out[start..];
+		let indent = line
+			.iter()
+			.take_while(|b| matches!(b, b' ' | b'\t' | b'\r'))
+			.count();
+		if line.get(indent) != Some(&b'{') {
+			continue;
+		}
+		// Only the first object: whatever follows it is not ours to read.
+		return match serde_json::Deserializer::from_slice(&line[indent..])
+			.into_iter::<Value>()
+			.next()
+		{
+			Some(Ok(value)) => Ok(value),
+			Some(Err(error)) => Err(format!("malformed JSON ({error}): {}", bounded::head(out))),
+			None => Err(format!("no JSON in the answer: {}", bounded::head(out))),
+		};
+	}
+	Err(format!("no JSON in the answer: {}", bounded::head(out)))
 }
 
 /// The time left until `deadline`; an error once it passed.
@@ -268,62 +333,185 @@ fn remaining(deadline: Instant) -> Result<Duration, String> {
 		.ok_or_else(|| String::from("tailscale timed out"))
 }
 
-/// `GET path` from tailscaled's `LocalAPI` socket, done by `deadline`.
+/// The JSON answer to `GET path` from the first `LocalAPI` found that gives
+/// one by `deadline`: tailscaled's socket, else (macOS) the app's loopback
+/// port (`macsys_api`, `app_store_api`). What each one found said goes to
+/// `tried`.
 #[cfg(unix)]
-fn local_api(path: &str, deadline: Instant) -> Result<Vec<u8>, String> {
-	let socket = SOCKETS
-		.iter()
-		.map(Path::new)
-		.find(|p| p.exists())
-		.ok_or("no tailscaled socket")?;
-	let mut stream = UnixStream::connect(socket).map_err(|e| e.to_string())?;
+fn local_api(path: &str, deadline: Instant, tried: &mut Vec<String>) -> Option<Value> {
+	let mut answered = |at: String, answer: Result<Vec<u8>, String>| {
+		answer
+			.and_then(|body| json(&body))
+			.map_err(|why| tried.push(format!("LocalAPI {at}: {why}")))
+			.ok()
+	};
+	if let Some(socket) = SOCKETS.iter().map(Path::new).find(|p| p.exists()) {
+		let answer = UnixStream::connect(socket)
+			.map_err(|e| e.to_string())
+			.and_then(|stream| get(stream, path, None, deadline));
+		if let Some(found) = answered(socket.display().to_string(), answer) {
+			return Some(found);
+		}
+	}
+	#[cfg(target_os = "macos")]
+	for find in [macsys_api as fn(Instant) -> Option<(u16, String)>, app_store_api] {
+		let Some((port, token)) = find(deadline) else {
+			continue;
+		};
+		let at = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+		let answer = remaining(deadline)
+			.and_then(|left| {
+				std::net::TcpStream::connect_timeout(&at, left).map_err(|e| e.to_string())
+			})
+			.and_then(|stream| get(stream, path, Some(&token), deadline));
+		if let Some(found) = answered(at.to_string(), answer) {
+			return Some(found);
+		}
+	}
+	None
+}
+
+/// The port and token of the `LocalAPI` of the macOS app from
+/// tailscale.com, from [`MACSYS_DIR`] (when this process may read it: as
+/// root or an admin).
+#[cfg(target_os = "macos")]
+fn macsys_api(_deadline: Instant) -> Option<(u16, String)> {
+	let dir = Path::new(MACSYS_DIR);
+	let port = std::fs::read_link(dir.join("ipnport")).ok()?;
+	let port = port.to_str()?;
+	let token = std::fs::read_to_string(dir.join(format!("sameuserproof-{port}"))).ok()?;
+	let token = token.trim();
+	(!token.is_empty()).then(|| Some((port.parse().ok()?, token.to_owned())))?
+}
+
+/// The port and token of the `LocalAPI` of the App Store's macOS app: in
+/// the name of a file its network extension keeps open, which `lsof` sees
+/// (any user's, as root).
+#[cfg(target_os = "macos")]
+fn app_store_api(deadline: Instant) -> Option<(u16, String)> {
+	let mut lsof = Command::new("/usr/sbin/lsof");
+	lsof.args(["-n", "-a", "-c", "IPNExtension", "-F", "n"]);
+	let out = bounded::output(lsof, None, deadline, MAX_RESPONSE).ok()?;
+	app_store_proof(&String::from_utf8_lossy(&out))
+}
+
+/// The port and token in `lsof -F n` output `lsof` that names the App
+/// Store app's token file ([`APP_STORE_PROOF`]).
+#[cfg(target_os = "macos")]
+fn app_store_proof(lsof: &str) -> Option<(u16, String)> {
+	lsof.lines().find_map(|line| {
+		let at = line.find(APP_STORE_PROOF)?;
+		let (port, token) = line[at + APP_STORE_PROOF.len()..].split_once('-')?;
+		let token = token.trim();
+		(!token.is_empty()).then(|| Some((port.parse().ok()?, token.to_owned())))?
+	})
+}
+
+/// A `LocalAPI` connection whose reads and writes can be bounded.
+#[cfg(unix)]
+trait Timed: io::Read + io::Write {
+	/// Gives each read and write at most `left`.
+	fn limit(&self, left: Duration) -> io::Result<()>;
+}
+
+#[cfg(unix)]
+impl Timed for UnixStream {
+	fn limit(&self, left: Duration) -> io::Result<()> {
+		self.set_read_timeout(Some(left))?;
+		self.set_write_timeout(Some(left))
+	}
+}
+
+#[cfg(target_os = "macos")]
+impl Timed for std::net::TcpStream {
+	fn limit(&self, left: Duration) -> io::Result<()> {
+		self.set_read_timeout(Some(left))?;
+		self.set_write_timeout(Some(left))
+	}
+}
+
+/// `GET path` over the `LocalAPI` connection `stream`, with `token` as the
+/// password when the `LocalAPI` wants one, done by `deadline`.
+///
+/// # Errors
+/// When the exchange fails or the answer is not `200` (quoting its start).
+#[cfg(unix)]
+fn get(
+	mut stream: impl Timed,
+	path: &str,
+	token: Option<&str>,
+	deadline: Instant,
+) -> Result<Vec<u8>, String> {
+	use base64::Engine as _;
 	stream
-		.set_write_timeout(Some(remaining(deadline)?))
+		.limit(remaining(deadline)?)
 		.map_err(|e| e.to_string())?;
+	let auth = token.map_or_else(String::new, |token| {
+		let basic = base64::engine::general_purpose::STANDARD.encode(format!(":{token}"));
+		format!("Authorization: Basic {basic}\r\n")
+	});
 	// tailscaled checks the Host header against its socket name.
 	write!(
 		stream,
-		"GET {path} HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n"
+		"GET {path} HTTP/1.0\r\nHost: local-tailscaled.sock\r\n{auth}Connection: close\r\n\r\n"
 	)
 	.map_err(|e| e.to_string())?;
 	let mut response = Vec::new();
 	let mut buf = [0; 16 << 10];
 	loop {
 		stream
-			.set_read_timeout(Some(remaining(deadline)?))
+			.limit(remaining(deadline)?)
 			.map_err(|e| e.to_string())?;
 		let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
 		if n == 0 {
 			break;
 		}
 		if response.len() + n > MAX_RESPONSE {
-			return Err(String::from("LocalAPI: answer too large"));
+			return Err(String::from("answer too large"));
 		}
 		response.extend_from_slice(&buf[..n]);
 	}
 	let split = response
 		.windows(4)
 		.position(|w| w == b"\r\n\r\n")
-		.ok_or("malformed LocalAPI response")?;
+		.ok_or_else(|| format!("malformed answer: {}", bounded::head(&response)))?;
+	let body = &response[split + 4..];
 	let status = response.split(|&b| b == b'\n').next().unwrap_or_default();
-	if String::from_utf8_lossy(status).split_whitespace().nth(1) != Some("200") {
-		return Err(format!("LocalAPI: {}", String::from_utf8_lossy(status).trim()));
+	let status = String::from_utf8_lossy(status);
+	if status.split_whitespace().nth(1) != Some("200") {
+		return Err(format!("{}: {}", status.trim(), bounded::head(body)));
 	}
-	Ok(response[split + 4..].to_vec())
+	Ok(body.to_vec())
 }
 
-/// The output of `tailscale ARGS…`, by `deadline`.
-fn cli(args: &[&str], deadline: Instant) -> Result<Vec<u8>, String> {
-	for exe in CLIS {
-		let mut command = Command::new(exe);
-		stencil_platform::console::windowless(&mut command).args(args);
-		match bounded::output(command, None, deadline, MAX_RESPONSE) {
-			Err(Bounded::NotFound) => {},
-			Ok(out) => return Ok(out),
-			Err(Bounded::Failed(why)) => return Err(format!("tailscale {}: {why}", args.join(" "))),
-		}
+/// The JSON answer of the first CLI of `clis` (in order: names on `PATH`
+/// or paths) that is found and gives one to `args` by `deadline`. What each
+/// one found said goes to `tried`.
+fn cli(clis: &[&str], args: &[&str], deadline: Instant, tried: &mut Vec<String>) -> Option<Value> {
+	for &exe in clis {
+		let why = match bounded::output(cli_command(exe, args), None, deadline, MAX_RESPONSE) {
+			Err(Bounded::NotFound) => continue,
+			Ok(out) => match json(&out) {
+				Ok(found) => return Some(found),
+				Err(why) => why,
+			},
+			Err(Bounded::Failed(why)) => why,
+		};
+		tried.push(format!("{exe} {}: {why}", args.join(" ")));
 	}
-	Err(String::from("tailscale is not installed"))
+	None
+}
+
+/// The command running the CLI `exe` with `args`. With `TERM` set: the
+/// macOS app's binary acts as the CLI only when it looks run from a
+/// terminal, and otherwise tries to start the app, saying so on its
+/// standard output and exiting 0 (a service has no `TERM`).
+fn cli_command(exe: &str, args: &[&str]) -> Command {
+	let mut command = Command::new(exe);
+	stencil_platform::console::windowless(&mut command)
+		.args(args)
+		.env("TERM", "dumb");
+	command
 }
 
 #[cfg(test)]
@@ -366,6 +554,7 @@ mod tests {
 	#[test]
 	#[cfg(all(unix, not(target_os = "ios")))]
 	fn whois_names_logins_and_tagged_nodes() {
+		let parse_whois = |out: &[u8]| json(out).and_then(|v| super::parse_whois(&v));
 		let user = br#"{"Node":{"Name":"laptop.tail1.ts.net.","Tags":null},"UserProfile":{"LoginName":"alice@github"}}"#;
 		assert_eq!(
 			parse_whois(user),
@@ -377,6 +566,148 @@ mod tests {
 		let tagged = br#"{"Node":{"Name":"ci.tail1.ts.net.","Tags":["tag:ci","tag:x"]},"UserProfile":{"LoginName":"tagged-devices"}}"#;
 		assert_eq!(parse_whois(tagged).expect("tagged").principal, "tag:ci");
 		assert!(parse_whois(br#"{"Node":{},"UserProfile":{"LoginName":"tagged-devices"}}"#).is_err());
+		let warned = b"Warning: client version \"1.80.0\" != tailscaled server version \"1.82.5\"\n{\n  \"Node\": {\"Name\": \"pc.tail1.ts.net.\"},\n  \"UserProfile\": {\"LoginName\": \"me@github\"}\n}\n";
+		assert_eq!(
+			parse_whois(warned).expect("JSON after a warning").principal,
+			"me@github",
+			"warnings ahead of the JSON do not matter"
+		);
+	}
+
+	#[test]
+	fn answers_without_json_say_what_they_were() {
+		assert_eq!(
+			json(b"  {\"a\": 1}\ntrailing words\n"),
+			Ok(serde_json::json!({"a": 1})),
+			"indented, followed by more"
+		);
+		// The macOS app's binary run without a terminal (Tern's service).
+		let gui = "The Tailscale GUI failed to start: The operation couldn’t be completed. \
+		           (Tailscale.CLIError error 3.)\n";
+		let error = json(gui.as_bytes()).expect_err("no JSON");
+		assert!(
+			error.starts_with("no JSON in the answer: \"The Tailscale GUI failed to start"),
+			"{error}"
+		);
+		assert_eq!(json(b""), Err(String::from("no JSON in the answer: \"\"")));
+		let cut = json(b"{\"Node\": {\"Name\"").expect_err("truncated");
+		assert!(cut.starts_with("malformed JSON ("), "{cut}");
+		assert!(cut.ends_with(r#": "{\"Node\": {\"Name\"""#), "{cut}");
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn the_cli_is_looked_for_on_path_first_and_run_as_a_cli() {
+		use std::os::unix::fs::PermissionsExt as _;
+		// PATH first, then the macOS app's binary, then Homebrew's.
+		assert_eq!(CLIS[0], "tailscale");
+		let app = CLIS
+			.iter()
+			.position(|c| c.starts_with("/Applications/Tailscale.app/"));
+		let brew = CLIS.iter().position(|c| c.starts_with("/opt/homebrew/"));
+		assert!(app.is_some_and(|app| brew.is_some_and(|brew| app < brew)), "{CLIS:?}");
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let script = |name: &str, body: &str| {
+			let path = dir.path().join(name);
+			std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write");
+			std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+			path.display().to_string()
+		};
+		let missing = dir.path().join("missing").display().to_string();
+		let broken =
+			script("broken", "echo 'failed to connect to local Tailscale daemon' >&2; exit 1");
+		// As the macOS app's binary: the CLI only with TERM set.
+		let app = script(
+			"app",
+			"[ -n \"$TERM\" ] || { echo 'The Tailscale GUI failed to start'; exit 0; }\nprintf \
+			 '{\"args\":\"%s\"}\\n' \"$*\"",
+		);
+		let later = script("later", "echo '{\"later\":true}'");
+		let deadline = Instant::now() + TIMEOUT;
+
+		let mut tried = Vec::new();
+		let found =
+			cli(&[&*missing, &*broken, &*app, &*later], &["whois", "--json"], deadline, &mut tried);
+		assert_eq!(found, Some(serde_json::json!({"args": "whois --json"})));
+		assert_eq!(
+			tried,
+			[format!(
+				"{broken} whois --json: exit status: 1: \"failed to connect to local Tailscale \
+				 daemon\""
+			)],
+			"a missing CLI is skipped; a failing one is reported with what it said"
+		);
+
+		let noise = script("noise", "echo 'usage: tailscale whois'");
+		let mut tried = Vec::new();
+		let found = cli(&[&*noise, &*later], &["whois"], deadline, &mut tried);
+		assert_eq!(
+			found,
+			Some(serde_json::json!({"later": true})),
+			"one without JSON is passed over"
+		);
+		assert_eq!(tried, [format!(
+			"{noise} whois: no JSON in the answer: \"usage: tailscale whois\""
+		)]);
+
+		let mut tried = Vec::new();
+		assert_eq!(cli(&[&*missing], &["status"], deadline, &mut tried), None);
+		assert!(tried.is_empty(), "nothing found, nothing tried");
+		let command = cli_command("tailscale", &[]);
+		assert!(
+			command
+				.get_envs()
+				.any(|(k, v)| k == "TERM" && v.is_some_and(|v| v == "dumb")),
+			"TERM is set even for a service without one"
+		);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn the_local_api_gets_the_token_and_failures_quote_the_answer() {
+		use std::io::{Read as _, Write as _};
+		let serve = |answer: &'static str| {
+			let (client, mut server) = UnixStream::pair().expect("pair");
+			let request = std::thread::spawn(move || {
+				let mut request = Vec::new();
+				let mut buf = [0; 1024];
+				while !request.ends_with(b"\r\n\r\n") {
+					let n = server.read(&mut buf).expect("read");
+					assert_ne!(n, 0, "the request ends");
+					request.extend_from_slice(&buf[..n]);
+				}
+				server.write_all(answer.as_bytes()).expect("write");
+				String::from_utf8(request).expect("utf-8")
+			});
+			(client, request)
+		};
+		let deadline = Instant::now() + TIMEOUT;
+		let (client, request) = serve("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}");
+		assert_eq!(get(client, "/localapi/v0/status", Some("secret"), deadline), Ok(b"{}".to_vec()));
+		let request = request.join().expect("served");
+		assert!(request.starts_with("GET /localapi/v0/status HTTP/1.0\r\n"), "{request}");
+		assert!(request.contains("\r\nHost: local-tailscaled.sock\r\n"), "{request}");
+		// The password `secret` with no user name.
+		assert!(request.contains("\r\nAuthorization: Basic OnNlY3JldA==\r\n"), "{request}");
+
+		let (client, request) = serve("HTTP/1.1 404 Not Found\r\n\r\nno match for IP:port\n");
+		assert_eq!(
+			get(client, "/localapi/v0/whois?addr=x", None, deadline),
+			Err(String::from("HTTP/1.1 404 Not Found: \"no match for IP:port\""))
+		);
+		assert!(!request.join().expect("served").contains("Authorization"), "no token, no password");
+	}
+
+	#[test]
+	#[cfg(target_os = "macos")]
+	fn the_app_store_apps_token_is_read_from_its_open_files() {
+		let lsof = "p812\nfcwd\nn/\nftxt\nn/Users/me/Library/Group \
+		            Containers/W5364U7YZB.io.tailscale.ipn.macos/\
+		            sameuserproof-61577-2ae2ec9e0aa2005784f1\n";
+		assert_eq!(app_store_proof(lsof), Some((61577, String::from("2ae2ec9e0aa2005784f1"))));
+		assert_eq!(app_store_proof("p812\nn/\n"), None);
+		assert_eq!(app_store_proof("n/x.io.tailscale.ipn.macos/sameuserproof-61577-\n"), None);
 	}
 
 	#[test]
@@ -388,7 +719,7 @@ mod tests {
 			},
 			"User": {"7": {"LoginName":"me@github"}}
 		}"#;
-		let nodes = parse_status(json).expect("parses");
+		let nodes = parse_status(&super::json(json).expect("parses"));
 		assert_eq!(nodes.len(), 2);
 		assert_eq!((nodes[0].name.as_str(), nodes[0].ip, nodes[0].online), ("phone", None, false));
 		let server = &nodes[1];

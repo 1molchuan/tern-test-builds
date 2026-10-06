@@ -125,8 +125,10 @@ image-webp = "0.2.4"
 # pkarr discovery, self-hosted at iroh.stencil.so). `portmapper`: routers'
 # NAT-PMP/PCP/UPnP mappings are advertised as direct addresses (the only
 # public address an endpoint learns behind Stencil's relay, which has no QUIC
-# address discovery). No metrics or platform verifier.
-iroh = { version = "1.3.0", default-features = false, features = ["portmapper", "tls-ring"] }
+# address discovery). `platform-verifier`: the relay and the pkarr server are
+# checked against the OS trust store (a TLS-inspecting proxy's root installed
+# there is trusted, as by ureq's `platform-verifier`). No metrics.
+iroh = { version = "1.3.0", default-features = false, features = ["platform-verifier", "portmapper", "tls-ring"] }
 # Tern remoting tests: a relay on loopback (plain HTTP), so a host is reached
 # by endpoint id through a relay without the internet.
 iroh-relay = { version = "1.3.0", default-features = false, features = ["server", "tls-ring"] }

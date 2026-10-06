@@ -31,9 +31,10 @@
 //! ```
 //!
 //! An SSH key's identity is its `SHA256:` fingerprint; a Tailscale peer's
-//! is its login (`user@github`), or its first tag (`tag:ci`) for tagged
-//! nodes. The first user a matching rule names explicitly is the default
-//! when a client names none.
+//! is its login (`user@github`, whatever its case: logins are e-mail
+//! addresses and GitHub names), or its first tag (`tag:ci`) for tagged
+//! nodes — never the node's name. The first user a matching rule names
+//! explicitly is the default when a client names none.
 //!
 //! Rules are checked against the account the name resolves to: its
 //! canonical name must be the one asked for, and `*` never admits an
@@ -116,7 +117,12 @@ impl Rule {
 			Some(MethodName::SshKey) => method == Method::SshKey,
 			Some(MethodName::Tailscale) => method == Method::Tailscale,
 		};
-		method_ok && method != Method::Local && (self.identity == "*" || self.identity == principal)
+		let same = if method == Method::Tailscale {
+			self.identity.eq_ignore_ascii_case(principal)
+		} else {
+			self.identity == principal
+		};
+		method_ok && method != Method::Local && (self.identity == "*" || same)
 	}
 
 	/// Whether the rule lets its identity act as the account `user`
@@ -313,6 +319,14 @@ mod tests {
 		assert!(
 			!policy.allows(Method::Tailscale, "someone@github", "someone", 503),
 			"unknown logins are denied"
+		);
+		assert!(
+			policy.allows(Method::Tailscale, "Alice@GitHub", "alice", 501),
+			"logins in another case are the same login"
+		);
+		assert!(
+			!policy.allows(Method::SshKey, "sha256:ROOT-KEY", "root", 0),
+			"fingerprints are case-sensitive"
 		);
 		assert!(
 			policy.allows(Method::SshKey, "SHA256:any", "can", 502),

@@ -461,8 +461,14 @@ fn iroh_checks(
 	let relay = runtime.block_on(overlay::probe_relay(&infra, IROH_TIMEOUT));
 	report.add(match relay {
 		Ok(()) => Check::ok("relay", format!("{} reachable over HTTPS", overlay::RELAY)),
-		Err(why) => bad("relay", format!("{}: {why}", overlay::RELAY))
-			.fix("let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY to the proxy that does)"),
+		Err(why) => {
+			let fix = if overlay::untrusted(&why) {
+				overlay::TRUST_HINT
+			} else {
+				"let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY to the proxy that does)"
+			};
+			bad("relay", format!("{}: {why}", overlay::RELAY)).fix(fix)
+		},
 	});
 	let Some(id) = id else {
 		report.add(Check::skip(
@@ -492,8 +498,14 @@ fn pkarr_check(id: &str, found: Result<Option<String>, String>) -> Check {
 			"the host's service is not running with iroh, or its publishing fails (its log says \
 			 \"cannot publish this host to pkarr\"): run `tern remote doctor --host` there",
 		),
-		Err(why) => Check::warn("pkarr", format!("{}: {why}", overlay::PKARR))
-			.fix("let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY)"),
+		Err(why) => {
+			let fix = if overlay::untrusted(&why) {
+				overlay::TRUST_HINT
+			} else {
+				"let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY)"
+			};
+			Check::warn("pkarr", format!("{}: {why}", overlay::PKARR)).fix(fix)
+		},
 	}
 }
 
@@ -1235,9 +1247,14 @@ mod host {
 		let infra = Infra::stencil();
 		report.add(match runtime.block_on(overlay::probe_relay(&infra, IROH_TIMEOUT)) {
 			Ok(()) => Check::ok("relay", format!("{} reachable over HTTPS", overlay::RELAY)),
-			Err(why) => Check::fail("relay", format!("{}: {why}", overlay::RELAY)).fix(
-				"let outbound HTTPS to iroh.stencil.so through (or set HTTPS_PROXY for the service)",
-			),
+			Err(why) => {
+				let fix = if overlay::untrusted(&why) {
+					overlay::TRUST_HINT
+				} else {
+					"let outbound HTTPS to iroh.stencil.so through (or set HTTPS_PROXY for the service)"
+				};
+				Check::fail("relay", format!("{}: {why}", overlay::RELAY)).fix(fix)
+			},
 		});
 		let Some(id) = id else {
 			report.add(Check::skip("pkarr", "no host key, no endpoint id"));
@@ -1264,8 +1281,14 @@ mod host {
 				"the service publishes on start: is it running, with iroh (no --no-iroh)? Its log \
 				 says why publishing fails (\"cannot publish this host to pkarr\")",
 			),
-			Err(why) => Check::warn("pkarr", format!("{}: {why}", overlay::PKARR))
-				.fix("let outbound HTTPS to iroh.stencil.so through"),
+			Err(why) => {
+				let fix = if overlay::untrusted(&why) {
+					overlay::TRUST_HINT
+				} else {
+					"let outbound HTTPS to iroh.stencil.so through"
+				};
+				Check::warn("pkarr", format!("{}: {why}", overlay::PKARR)).fix(fix)
+			},
 		}
 	}
 

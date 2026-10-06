@@ -35,6 +35,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Snap text to pixels moved to Settings › Appearance, beside the font settings
 - omp: images a tool or reply shows (a phone screenshot) are at most 20 lines tall at their own ratio instead of filling the column; click one to see it large
 - **Tab completes into the line**: with the zsh completion list open, Tab puts the selected candidate in the command line and Tab again the next (⇧Tab, ↑ ↓ go back and forth), so Space types on after it and one ↵ runs the line, as in the shell's own menu; Esc puts the line back, and ↵ after the arrows still only picks
+- Tailscale identities in `access.toml` match regardless of case
+- When the relay or pkarr server presents an untrusted certificate, the dial error, the service log and `tern remote doctor` say to install the proxy's root certificate in the system trust store
 
 ### Fixed
 
@@ -66,6 +68,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - A Ctrl key that starts your own `keybinds` sequences (`ctrl+a>c`), pressed twice, sends itself to the program, as tmux's prefix does (⌃A ⌃A is ⌃A for the shell's line start), unless you bind that pair
 - Option as Alt's Auto choice also covers the ABC and U.S. International – PC layouts, which have the U.S. Option keys: ⌥N sends Alt+N instead of starting a tilde
 - ⌘Q (Quit Tern) asks first while a program is busy, as closing the last window does, per Settings › Sessions › Confirm before closing; your programs keep running in the background either way
+- Tern Remote installed as a macOS system service admits Tailscale peers: it asks the Tailscale app's LocalAPI directly, and runs the app's CLI as a CLI instead of getting a "GUI failed to start" message
+- A failed Tailscale lookup logs which CLI or LocalAPI was tried and what it answered; warnings printed before the JSON are skipped
+- Tern Remote's iroh relay and pkarr connections trust certificates in the operating system's trust store (macOS keychain, Windows certificate store, Linux system bundle or `SSL_CERT_FILE`), so they work behind TLS-inspecting proxies such as Zscaler
 
 ## 0.5.1
 

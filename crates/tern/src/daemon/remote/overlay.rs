@@ -9,7 +9,8 @@
 //! ([`client`]), on a runtime of its own that outlives any one link.
 //!
 //! Both reach the relay and the pkarr server through the HTTP(S) proxy the
-//! environment names ([`proxy_for`]). A client dials an endpoint id through
+//! environment names ([`proxy_for`]), checking their certificates against
+//! the OS trust store ([`ca_tls`]). A client dials an endpoint id through
 //! its own relay at once while it asks the pkarr server where the host is,
 //! so a host on Stencil's relay is reached even when it could not publish
 //! or the pkarr server is out of reach; a dial that fails says which part
@@ -78,7 +79,9 @@ impl Infra {
 	}
 
 	/// An endpoint builder using them, probing the relay for the public
-	/// address when it serves [`Self::qad`], through `proxy` when given.
+	/// address when it serves [`Self::qad`], through `proxy` when given,
+	/// trusting what [`ca_tls`] trusts (its pkarr clients take the
+	/// endpoint's TLS configuration).
 	fn builder(&self, proxy: Option<Url>) -> iroh::endpoint::Builder {
 		let relay = self.relay.clone().map_or(RelayMode::Disabled, |url| {
 			// From a bare URL: QUIC address discovery on the default port.
@@ -91,12 +94,40 @@ impl Infra {
 		});
 		let builder = Endpoint::builder(presets::Minimal)
 			.relay_mode(relay)
+			.ca_tls_config(ca_tls())
 			.alpns(vec![ALPN.to_vec()]);
 		match proxy {
 			Some(proxy) => builder.proxy_url(proxy),
 			None => builder,
 		}
 	}
+}
+
+/// The certificates the relay and the pkarr server are checked against:
+/// the OS trust store (the keychain on macOS, the certificate store on
+/// Windows; on Linux the system bundle, or `SSL_CERT_FILE`/`SSL_CERT_DIR`),
+/// as for Tern's other HTTPS. A TLS-inspecting proxy (Zscaler and the like)
+/// whose root is installed there is trusted; one whose root is not fails
+/// the TLS handshake, which the relay's and pkarr's errors say. A system
+/// without a trust store (a bare container) gets the bundled Mozilla roots,
+/// with a warning, rather than no endpoint at all.
+fn ca_tls() -> iroh::tls::CaTlsConfig {
+	use std::sync::Arc;
+
+	use iroh::tls::CaTlsConfig;
+	CaTlsConfig::custom_server_cert_verifier(Arc::new(
+		|provider: Arc<rustls::crypto::CryptoProvider>| {
+			CaTlsConfig::system()
+				.server_cert_verifier(Arc::clone(&provider))
+				.or_else(|error| {
+					tracing::warn!(
+						error = %error,
+						"no OS trust store: the iroh relay and pkarr server are checked against bundled roots"
+					);
+					CaTlsConfig::embedded().server_cert_verifier(provider)
+				})
+		},
+	))
 }
 
 /// The HTTP(S) proxy the environment names for `target`, picked as reqwest
@@ -214,6 +245,26 @@ fn shown(url: &Url) -> String {
 
 /// What to tell someone whose relay or pkarr server is out of reach.
 const PROXY_HINT: &str = "behind an HTTP proxy? give the service HTTPS_PROXY (and NO_PROXY)";
+/// What to tell someone whose relay or pkarr server presented a
+/// certificate the OS trust store does not vouch for ([`ca_tls`]).
+pub(super) const TRUST_HINT: &str = "a TLS-inspecting proxy (Zscaler and the like)? install its \
+                                     root certificate in the system trust store (the System \
+                                     keychain on macOS)";
+
+/// Whether the relay or pkarr `error` is a certificate this host does not
+/// trust (rustls says `invalid peer certificate: UnknownIssuer`).
+pub(super) fn untrusted(error: &str) -> bool {
+	error.contains("certificate")
+}
+
+/// What to tell someone whose relay or pkarr server failed with `error`.
+fn advice(error: &str) -> &'static str {
+	if untrusted(error) {
+		TRUST_HINT
+	} else {
+		PROXY_HINT
+	}
+}
 
 /// The least idle timeout of an iroh connection: iroh keeps the relay path
 /// open this long (its `RELAY_PATH_MAX_IDLE_TIMEOUT`), so a connection
@@ -316,10 +367,11 @@ async fn watch_relay(mut status: impl iroh::Watcher<Value = Vec<RelayStatus>>, r
 			},
 			() = tokio::time::sleep_until(warn_at.unwrap_or_else(tokio::time::Instant::now)), if warn_at.is_some() => {
 				warned = true;
+				let error = relay_error(&status.get());
 				tracing::warn!(
 					relay = %relay,
-					error = %relay_error(&status.get()),
-					hint = PROXY_HINT,
+					error = %error,
+					hint = advice(&error),
 					"cannot reach the iroh relay: clients cannot reach this host by endpoint id until it does"
 				);
 			},
@@ -459,7 +511,7 @@ async fn publish(
 							tracing::warn!(
 								pkarr = %pkarr,
 								error = %error,
-								hint = PROXY_HINT,
+								hint = advice(&error),
 								"cannot publish this host to pkarr (retrying with backoff): clients \
 								 that know its endpoint id still reach it through Stencil's relay when \
 								 it is on it"
@@ -705,13 +757,18 @@ impl fmt::Display for DialError {
 		match self {
 			Self::Failed(error) => f.write_str(error),
 			Self::Relay { relay, error } => {
-				write!(f, "iroh relay {relay} unreachable: {error} ({PROXY_HINT})")
+				write!(f, "iroh relay {relay} unreachable: {error} ({})", advice(error))
 			},
 			Self::NotPublished { id, pkarr, relay } => write!(
 				f,
 				"endpoint {} not found at pkarr {pkarr}, and no answer {}: is `tern remote serve` \
 				 running there, and can it reach the relay?",
 				id.fmt_short(),
+				via(relay)
+			),
+			Self::Pkarr { pkarr, error, relay } if untrusted(error) => write!(
+				f,
+				"pkarr {pkarr} unreachable ({error}; {TRUST_HINT}), and no answer {}",
 				via(relay)
 			),
 			Self::Pkarr { pkarr, error, relay } => {
@@ -964,5 +1021,34 @@ mod tests {
 		let socks =
 			proxy(relay, &[("ALL_PROXY", "socks5://me:secret@corp:1080")]).expect_err("socks");
 		assert!(socks.contains("ALL_PROXY=socks5://corp:1080"), "{socks}");
+	}
+
+	#[test]
+	fn the_relay_and_pkarr_are_checked_against_the_os_trust_store() {
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+			.expect("runtime");
+		let tls = runtime.block_on(async {
+			let endpoint = Infra::none().builder(None).bind().await.expect("binds");
+			// What the relay client, the DNS resolver and every pkarr client
+			// (`lookup`, `Publisher`) are made with.
+			let tls = format!("{:?}", endpoint.tls_config());
+			endpoint.close().await;
+			tls
+		});
+		// rustls-platform-verifier's, not the bundled roots'
+		// `WebPkiServerVerifier`.
+		assert!(tls.contains("verifier: Verifier {"), "{tls}");
+		assert!(untrusted("invalid peer certificate: UnknownIssuer"));
+		assert!(!untrusted("connection refused"));
+		assert!(
+			DialError::Relay {
+				relay: RELAY.parse().expect("url"),
+				error: String::from("invalid peer certificate: UnknownIssuer"),
+			}
+			.to_string()
+			.contains(TRUST_HINT)
+		);
 	}
 }
