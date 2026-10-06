@@ -399,7 +399,8 @@ return { main = ui.col({ doc }) }
 
 Draws a code block with Tern's highlighter, optional line numbers and marked lines. Highlighting runs in the
 background over the whole text, so multi-line strings and comments color right; lines show plain until their
-colors land. Unwrapped lines scroll sideways inside the block. Past 400 lines (or whenever the block knows its
+colors land. Unwrapped lines scroll sideways inside the block. The code block keeps its full source height inside
+an enclosing vertical scroller, including virtual spacers. Past 400 lines (or whenever the block knows its
 visible part), the block virtualizes: only the rows near the viewport are mounted, between two spacers. Without
 `wrap` the rows are one line tall and the window is the lines in view plus 40 on each side; with `wrap` the rows
 keep their wrapped heights.

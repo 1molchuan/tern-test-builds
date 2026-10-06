@@ -438,7 +438,7 @@ pub struct View {
 pub struct FitWhen {
 	/// When the region's width changed.
 	pub resize:   bool,
-	/// When the host's viewport over `main` moved (virtual windows).
+	/// When the visible interval changed, including nested scrolling.
 	pub scroll:   bool,
 	/// On every fit pass (overlays following anchors).
 	pub always:   bool,
@@ -552,6 +552,8 @@ pub struct Mounted {
 	/// Its element's box size when a fit pass last took it
 	/// ([`FitWhen::box_size`]).
 	size:         [f32; 2],
+	/// The visible interval last read by a scroll-dependent fitter.
+	sight:        Option<(f32, f32)>,
 	/// Whether the pointer handlers of `actions` are attached.
 	handlers:     bool,
 	/// The [`State::pass`] that last drew it.
@@ -3405,6 +3407,7 @@ impl Mounted {
 			fit: None,
 			caret: None,
 			size: [0.0; 2],
+			sight: None,
 			handlers: false,
 			drawn: 0,
 			state: None,
@@ -4309,7 +4312,18 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 				let size = cx.ui.box_size(m.el);
 				std::mem::replace(&mut m.size, size) != size
 			});
-		if boxed || (resized && when.resize) || (viewport_moved && when.scroll) || when.always {
+		let scrolled = when.scroll
+			&& cx.st.nodes.get(id).map(|m| cx.visible_part(m.el)).is_some_and(|sight| {
+				cx.st.nodes.get_mut(id).is_some_and(|m| {
+					std::mem::replace(&mut m.sight, sight) != sight
+				})
+			});
+		if boxed
+			|| scrolled
+			|| (resized && when.resize)
+			|| (viewport_moved && when.scroll)
+			|| when.always
+		{
 			due.push(id.clone());
 		}
 	}

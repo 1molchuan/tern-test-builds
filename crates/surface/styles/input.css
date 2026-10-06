@@ -62,6 +62,7 @@
 	scrollbar-width: none;
 }
 .sf-ed-text {
+	position: relative;
 	min-height: var(--sf-lh);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
@@ -71,6 +72,36 @@
 .sf-input .sf-ed-text {
 	white-space: pre;
 	overflow-wrap: normal;
+}
+/* nowrap: a long line clips like a terminal row instead of soft-wrapping
+   (kinds/editor.rs); a capped one still scrolls vertically, and the program
+   may put a line at the top with `topline` */
+.sf-editor.nowrap .sf-ed-scroll {
+	overflow-x: hidden;
+}
+.sf-editor.nowrap .sf-ed-text {
+	white-space: pre;
+	overflow-wrap: normal;
+}
+/* per-line gutter (line numbers, signs) and end-of-line virtual text (inlay
+   hints, diagnostics): decoration, never part of the text */
+.sf-ed-gutter,
+.sf-ed-virt {
+	white-space: pre;
+	user-select: none;
+	-webkit-user-select: none;
+}
+.sf-ed-gutter {
+	position: absolute;
+	left: 0;
+	top: 0;
+	white-space: pre;
+	overflow-wrap: normal;
+	pointer-events: none;
+	color: var(--t3);
+}
+.sf-ed-virt {
+	color: var(--t4);
 }
 .sf-ed-prompt {
 	color: var(--t3);

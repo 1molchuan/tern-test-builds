@@ -337,6 +337,11 @@
 	user-select: text;
 	-webkit-user-select: text;
 }
+/* The source's full height belongs to its enclosing scroller, including
+   virtual spacers; clipping must not make it shrink to the viewport. */
+.sf-code {
+	flex-shrink: 0;
+}
 .sf-code-head {
 	display: flex;
 	align-items: center;

@@ -7,7 +7,7 @@
 //! input and come back as new `text`/`cursor` props. With `lang` the text is
 //! code: kit's highlighter colors it on a background [`Hl`] job (lines keep
 //! their last spans while an edit re-highlights, so typing never flashes
-//! plain) and the field takes the mono face.
+//! plain), unless `highlight: false` leaves colors to the program's `decor`.
 //!
 //! Offsets on the wire are UTF-16 code units (JS strings); [`utf16_to_byte`]
 //! and [`utf16_to_char`] map them onto the Rust text (an offset inside a
@@ -25,8 +25,13 @@
 //! is one retained element ([`Mounted::caret`]): it blinks while the node has
 //! the document's focus (steady under reduced motion) and dims otherwise.
 //! `editor` soft-wraps (`pre-wrap`) and with `maxLines` scrolls inside
-//! itself; `input` never wraps and scrolls sideways; [`fit`] keeps the caret
-//! in view after layout.
+//! itself; `nowrap` clips a long line like a terminal row instead. Its
+//! `gutter` spans draw at each line's start (line numbers, signs) and its
+//! `virt` spans at each line's end (inlay hints, diagnostics); neither is
+//! part of the text. With `topline` the program owns the scroll: that line
+//! sits at the top and the caret no longer scrolls it into view. `input`
+//! never wraps and scrolls sideways; [`fit`] keeps the caret in view after
+//! layout.
 //!
 //! Native editing ([`super::editing`], [`edit`]): unless the program edits
 //! modally (a vim `mode`) or not at all (`readonly`), the terminal keeps a
@@ -276,6 +281,10 @@ struct Drawn {
 	md:          Vec<(Range<usize>, Look)>,
 	/// IME composition at the caret.
 	preedit:     Option<Preedit>,
+	/// Per-line gutter spans, drawn at the start of each line.
+	gutter:      Vec<Vec<Span>>,
+	/// Per-line end-of-line virtual text, drawn at the end of each line.
+	virt:        Vec<Vec<Span>>,
 }
 
 /// One line of an editor's code text.
@@ -489,6 +498,12 @@ impl Lit for Ed {
 	}
 }
 
+/// The per-line spans of prop `key` (`gutter`, `virt`): one `TspText` entry
+/// per line, parsed as spans.
+fn lines(p: Props, key: &str) -> Vec<Vec<Span>> {
+	p.arr(key).iter().map(Span::parse).collect()
+}
+
 /// Builds or patches an `editor` or `input`.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if !pass.props {
@@ -539,6 +554,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let cursor = p.count("cursor").unwrap_or(usize::MAX);
 	let anchor = p.count("anchor");
 	let decor: Vec<Decor> = p.arr("decor").iter().filter_map(Decor::parse).collect();
+	let gutter = lines(p, "gutter");
+	let virt = lines(p, "virt");
 	let grammar = p
 		.str("lang")
 		.filter(|l| !l.is_empty())
@@ -547,9 +564,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// A shell-mode draft is code (`lang`), never Markdown.
 	let markdown = composer && grammar.is_none();
 	ui.toggle_class(el, "markdown", markdown);
+	ui.toggle_class(el, "nowrap", p.flag("nowrap"));
 	let mode = p.str("mode").filter(|s| !s.is_empty()).map(str::to_owned);
 	let ed = m.state::<Ed>();
-	let started = ed.highlight(text, grammar);
+	let started = ed.highlight(text, grammar.filter(|_| p.bool("highlight") != Some(false)));
 	let edited = ed.drawn.as_ref().is_some_and(|d| d.text != text);
 	if !markdown {
 		ed.preview = None;
@@ -581,6 +599,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		syntax:      ed.syntax(),
 		md:          ed.md(text),
 		preedit:     ed.preedit.clone(),
+		gutter,
+		virt,
 	};
 	let lines = if multi {
 		p.count("maxLines").filter(|&n| n > 0)
@@ -877,8 +897,15 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 /// placeholder), in order; `None` when they do not add up to the text's
 /// `len` bytes (a run drawn as other characters).
 fn runs<A: 'static>(ui: &Ui<A>, flow: NodeId, len: usize) -> Option<Vec<Run>> {
-	const APART: [&str; 5] =
-		["sf-ed-prompt", "sf-ed-ghost", "sf-ed-ph", "sf-ed-preedit", "sf-caret"];
+	const APART: [&str; 7] = [
+		"sf-ed-prompt",
+		"sf-ed-ghost",
+		"sf-ed-ph",
+		"sf-ed-preedit",
+		"sf-caret",
+		"sf-ed-gutter",
+		"sf-ed-virt",
+	];
 	let mut out = Vec::new();
 	let mut at = 0;
 	let mut stack: Vec<NodeId> = ui.children(flow).iter().rev().copied().collect();
@@ -1047,9 +1074,17 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 		text::append(ui, prompt, &d.prompt);
 		ui.append(flow, prompt);
 	}
+	let lined = !d.gutter.is_empty() || !d.virt.is_empty();
+	let mut line = 0_usize;
+	let mut start = 0;
+	let mut gutter_pending = lined;
 	for piece in &d.pieces {
 		match piece {
 			Piece::Caret => {
+				if gutter_pending {
+					gutter_pending = false;
+					draw_gutter(ui, flow, d, line, start);
+				}
 				if let Some(p) = &d.preedit {
 					let at = preedit_caret(p);
 					for (i, part) in [&p.text[..at], &p.text[at..]].into_iter().enumerate() {
@@ -1079,48 +1114,125 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 				}
 			},
 			Piece::Text { range, s, fx, selected } => {
-				let parent = if *selected {
-					let sel = ui.create(Tag::Span);
-					ui.add_class(sel, "sf-ed-sel");
-					ui.append(flow, sel);
-					sel
-				} else {
-					flow
-				};
-				for (stretch, look) in tokenize(range.clone(), &d.md) {
-					let parent = match look {
-						Some(look) => {
-							let md = ui.create(Tag::Span);
-							for class in look.classes() {
-								ui.add_class(md, class);
-							}
-							ui.append(parent, md);
-							md
-						},
-						None => parent,
-					};
-					for (part, token) in tokenize(stretch, &d.syntax) {
-						let span = Span {
-							t:    d.text[part].to_owned(),
-							s:    s.clone(),
-							fx:   fx.clone(),
-							href: None,
-						};
-						let into = match token {
-							Some(token) => {
-								let tk = ui.create(Tag::Span);
-								ui.add_class(tk, token.class());
-								ui.append(parent, tk);
-								tk
-							},
-							None => parent,
-						};
-						text::append(ui, into, std::slice::from_ref(&span));
+				// Preserve contiguous text runs when there are no line decorations.
+				if !lined {
+					draw_text(ui, flow, d, range.clone(), s, fx, *selected);
+					continue;
+				}
+				let mut at = range.start;
+				while at < range.end {
+					if gutter_pending {
+						gutter_pending = false;
+						draw_gutter(ui, flow, d, line, start);
+					}
+					let nl = d.text[at..range.end].find('\n').map(|i| at + i);
+					let end = nl.unwrap_or(range.end);
+					if end > at {
+						draw_text(ui, flow, d, at..end, s, fx, *selected);
+					}
+					if nl.is_some() {
+						draw_virt(ui, flow, d, line);
+						ui.append_text(flow, "\n");
+						line += 1;
+						gutter_pending = true;
+						at = end + 1;
+						start = at;
+					} else {
+						at = end;
 					}
 				}
 			},
 		}
 	}
+	if lined {
+		if gutter_pending {
+			draw_gutter(ui, flow, d, line, start);
+		}
+		draw_virt(ui, flow, d, line);
+	}
+}
+
+/// Draws one run `range` of the text: Markdown looks, then highlighted
+/// token runs, inside a selection span when selected.
+fn draw_text<A: 'static>(
+	ui: &mut Ui<A>,
+	flow: NodeId,
+	d: &Drawn,
+	range: Range<usize>,
+	s: &str,
+	fx: &str,
+	selected: bool,
+) {
+	let parent = if selected {
+		let sel = ui.create(Tag::Span);
+		ui.add_class(sel, "sf-ed-sel");
+		ui.append(flow, sel);
+		sel
+	} else {
+		flow
+	};
+	for (stretch, look) in tokenize(range, &d.md) {
+		let parent = match look {
+			Some(look) => {
+				let md = ui.create(Tag::Span);
+				for class in look.classes() {
+					ui.add_class(md, class);
+				}
+				ui.append(parent, md);
+				md
+			},
+			None => parent,
+		};
+		for (part, token) in tokenize(stretch, &d.syntax) {
+			let span = Span {
+				t:    d.text[part].to_owned(),
+				s:    s.to_owned(),
+				fx:   fx.to_owned(),
+				href: None,
+			};
+			let into = match token {
+				Some(token) => {
+					let tk = ui.create(Tag::Span);
+					ui.add_class(tk, token.class());
+					ui.append(parent, tk);
+					tk
+				},
+				None => parent,
+			};
+			text::append(ui, into, std::slice::from_ref(&span));
+		}
+	}
+}
+
+/// Draws a gutter outside the text column, positioned after layout.
+fn draw_gutter<A: 'static>(
+	ui: &mut Ui<A>, flow: NodeId, d: &Drawn, line: usize, start: usize,
+) {
+	if let Some(el) = draw_line_spans(ui, flow, &d.gutter, line, "sf-ed-gutter") {
+		ui.set_attr(el, "data-offset", start.to_string());
+	}
+}
+
+/// Draws a line's end-of-line virtual text.
+fn draw_virt<A: 'static>(ui: &mut Ui<A>, flow: NodeId, d: &Drawn, line: usize) {
+	draw_line_spans(ui, flow, &d.virt, line, "sf-ed-virt");
+}
+
+/// Appends decorative spans without adding them to the editor's text model.
+fn draw_line_spans<A: 'static>(
+	ui: &mut Ui<A>,
+	flow: NodeId,
+	lines: &[Vec<Span>],
+	line: usize,
+	class: &str,
+) -> Option<NodeId> {
+	let spans = lines.get(line).filter(|s| s.iter().any(|span| !span.t.is_empty()))?;
+	let el = ui.create(Tag::Span);
+	ui.add_class(el, class);
+	ui.set_attr(el, "aria-hidden", "true");
+	text::append(ui, el, spans);
+	ui.append(flow, el);
+	Some(el)
 }
 
 /// The byte of composition `p` the caret draws at: the IME's caret (its
@@ -1160,41 +1272,120 @@ fn composed_next<A: 'static>(
 	line_of(ui, &runs(ui, flow, text.len())?, text, b)
 }
 
-/// Nudges a soft-wrapped editor caret before the level's shared layout.
+/// Reserves a shared gutter column and nudges a caret at a soft wrap.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let ed = m.state::<Ed>();
+	if let Some(flow) = ed.text {
+		let width = cx.ui.children(flow).iter().copied()
+			.filter(|&child| cx.ui.has_class(child, "sf-ed-gutter"))
+			.map(|child| cx.ui.box_size(child)[0])
+			.fold(0.0_f32, f32::max);
+		cx.ui.style(flow).set(P::PaddingLeft, cx.st.css(width));
+	}
 	if node.kind() == Kind::Editor {
-		place_caret(cx.ui, m.state::<Ed>(), cx.st.zoom);
+		place_caret(cx.ui, ed, cx.st.zoom);
 	}
 }
 
-/// Keeps the laid-out caret in an editor's or input's scroll viewport.
+/// Applies program-owned scrolling, otherwise reveals the caret when enabled.
 pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let multi = node.kind() == Kind::Editor;
+	let top = Props(node.props()).count("topline").filter(|_| multi);
 	let Some(ed) = m.get::<Ed>() else { return };
+	place_gutters(cx.ui, ed, cx.st.zoom);
 	let (Some(scroll), Some(caret)) = (ed.scroll, ed.caret) else {
 		return;
 	};
-	if multi && ed.lines.is_none() {
+	if Props(node.props()).bool("followCursor") == Some(false) && top.is_none() {
+		return;
+	}
+	if multi && ed.lines.is_none() && top.is_none() {
 		return;
 	}
 	let ui = &mut *cx.ui;
 	if ui.parent(caret).is_none() {
 		return;
 	}
-	let (c, s) = (client_rect(ui, caret), client_rect(ui, scroll));
+	let s = client_rect(ui, scroll);
 	let at = ui.node(scroll).scroll;
 	let view = ui.client_size(scroll);
 	let content = ui.scroll_size(scroll);
 	if multi {
+		// The program owns the scroll: the named line sits at the top and the
+		// caret does not move it.
+		if let Some(top) = top {
+			let max = (content[1] - view[1]).max(0.0);
+			let scale = if view[1] > 0.0 { s.h / view[1] } else { 1.0 };
+			let y = line_rect(ui, ed, top)
+				.map_or(0.0, |r| (r.y - s.y) / scale.max(f32::EPSILON) + at[1])
+				.clamp(0.0, max);
+			ui.set_scroll(scroll, at[0], y);
+			return;
+		}
+		let c = client_rect(ui, caret);
 		let top = c.y - s.y + at[1];
 		let y = reveal(top, top + c.h, at[1], view[1], content[1]);
 		ui.set_scroll(scroll, at[0], y);
 	} else {
+		let c = client_rect(ui, caret);
 		let air = cx.env.cell.0;
 		let left = c.x - s.x + at[0];
 		let x = reveal(left - air, left + c.w + air, at[0], view[0], content[0]);
 		ui.set_scroll(scroll, x, at[1]);
 	}
+}
+
+/// Aligns gutter entries with logical line starts, including wrapped lines.
+fn place_gutters<A: 'static>(ui: &mut Ui<A>, ed: &Ed, zoom: f32) {
+	let (Some(flow), Some(d)) = (ed.text, ed.drawn.as_ref()) else {
+		return;
+	};
+	if d.gutter.is_empty() {
+		return;
+	}
+	let Some(runs) = runs(ui, flow, d.text.len()) else { return };
+	let origin = client_rect(ui, flow);
+	let height = ui.client_size(flow)[1];
+	let scale = if height > 0.0 { origin.h / height } else { 1.0 };
+	for i in 0..ui.children(flow).len() {
+		let gutter = ui.children(flow)[i];
+		if !ui.has_class(gutter, "sf-ed-gutter") {
+			continue;
+		}
+		let offset = ui.attr(gutter, "data-offset")
+			.and_then(|value| value.text())
+			.and_then(|offset| offset.parse::<usize>().ok());
+		let rect = offset.and_then(|offset| {
+			pos_of(&runs, offset).and_then(|pos| ui.caret_rect(pos))
+		});
+		let top = rect.map_or(0.0, |rect| {
+			(rect.y - origin.y) / (scale * zoom).max(f32::EPSILON)
+		});
+		ui.style(gutter).set(P::Top, top);
+	}
+}
+
+/// The viewport rect of the start of logical line `line` (0-based) in
+/// editor `ed`, when it is drawn. Needs layout.
+fn line_rect<A: 'static>(ui: &Ui<A>, ed: &Ed, line: usize) -> Option<gfx::Rect> {
+	let (flow, d) = (ed.text?, ed.drawn.as_ref()?);
+	let runs = runs(ui, flow, d.text.len())?;
+	pos_of(&runs, line_start_byte(&d.text, line)).and_then(|pos| ui.caret_rect(pos))
+}
+
+/// The byte index where logical line `line` (0-based) starts in `text`;
+/// `text.len()` past its last line.
+fn line_start_byte(text: &str, line: usize) -> usize {
+	let mut n = 0;
+	for (i, c) in text.char_indices() {
+		if n == line {
+			return i;
+		}
+		if c == '\n' {
+			n += 1;
+		}
+	}
+	text.len()
 }
 
 /// Draws a caret laid out at a soft wrap (after the trailing space of the
@@ -1322,6 +1513,16 @@ mod tests {
 			text_piece(0..1, "", false),
 			text_piece(1..2, "dim", false),
 		]);
+	}
+
+	#[test]
+	fn line_start_byte_counts_newlines() {
+		assert_eq!(line_start_byte("a\nbb\nc", 0), 0);
+		assert_eq!(line_start_byte("a\nbb\nc", 1), 2);
+		assert_eq!(line_start_byte("a\nbb\nc", 2), 5);
+		assert_eq!(line_start_byte("a\nbb\nc", 3), 6);
+		assert_eq!(line_start_byte("a\n", 1), 2);
+		assert_eq!(line_start_byte("", 0), 0);
 	}
 
 	#[test]

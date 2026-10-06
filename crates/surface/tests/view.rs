@@ -6,8 +6,9 @@ use stencil_surface::{Chat, EditOp, Env, Hosts, Output, View, Viewport, view::DE
 use stencil_term::{Config, Screen};
 use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
-	Ui,
+	TextPos, Ui,
 	css::{Keyword, Property},
+	paint::client_rect,
 };
 
 struct App {
@@ -4645,4 +4646,156 @@ fn a_new_intent_keeps_the_old_text_over_it_until_it_has_left() {
 	elapse(&mut pane, 200.0);
 	assert!(with_class(&pane, "sf-was").is_empty(), "gone once it has left");
 	assert_eq!(pane.app.ui.text_content(shimmer), "Running the tests");
+}
+
+#[test]
+fn editor_line_decorations_never_enter_native_copy_or_cursor_offsets() {
+	let text = "alpha\nβ😀\n";
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {
+				"text": text,
+				"cursor": 0,
+				"gutter": ["1 ", "2 ", "3 "],
+				"virt": [" hint", " diagnostic", "empty line hint"],
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync(None);
+	let moved = pane.view.edit(
+		&mut pane.app.ui, EditOp::Command(EditCommand::MoveDown { extend: false }),
+	).expect("moving across a gutter applies");
+	assert_eq!(moved.event.expect("caret event")["cursor"], 6);
+	pane.view.edit(&mut pane.app.ui, EditOp::Command(EditCommand::SelectAll))
+		.expect("select all applies");
+	let copied = pane.view.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
+		.expect("copy applies");
+	assert_eq!(copied.copy.as_deref(), Some(text));
+	let hints = with_class(&pane, "sf-ed-virt");
+	let last = *hints.last().expect("trailing empty line has virtual text");
+	assert_eq!(pane.app.ui.text_content(last), "empty line hint");
+	assert!(client_rect(&pane.app.ui, last).y > client_rect(&pane.app.ui, hints[1]).y);
+}
+
+#[test]
+fn gutters_share_a_column_and_follow_wrapped_lines() {
+	let long = "abcdefghij ".repeat(30);
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(350.0, 600.0, 1.0);
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {
+				"text": format!("{long}\ntail"), "cursor": 0,
+				"gutter": ["1 ", "100 "],
+			}},
+		]}],
+	]));
+	pane.sync(None);
+	let ui = &pane.app.ui;
+	let ed = pane.el("ed").expect("editor drawn");
+	let flow = ui.children(ui.children(ed)[0])[0];
+	let glyph = |text: &str| {
+		let node = ui.children(flow).iter().copied()
+			.find(|&child| ui.text_content(child) == text).expect("source text drawn");
+		ui.caret_rect(TextPos::new(node, 0)).expect("source glyph laid out")
+	};
+	let first = glyph(&long);
+	let tail = glyph("tail");
+	assert!(tail.y - first.y > first.h * 2.0, "the source actually wraps");
+	assert!((tail.x - first.x).abs() < 0.5, "every line has the same text column");
+	for (gutter, row) in with_class(&pane, "sf-ed-gutter").into_iter().zip([first, tail]) {
+		let rect = client_rect(ui, gutter);
+		assert!((rect.y - row.y).abs() < 0.5, "gutter follows its source line");
+		assert!(rect.h <= row.h + 0.5, "gutter never wraps");
+		assert!(rect.x + rect.w <= row.x + 0.5, "gutter stays outside the source text");
+	}
+}
+
+#[test]
+fn nowrap_clips_a_long_line_instead_of_wrapping_it() {
+	let long = "x".repeat(300);
+	let mut pane = Pane::new();
+	let sizes = |pane: &Pane| {
+		let ed = pane.el("ed").expect("editor drawn");
+		let ui = &pane.app.ui;
+		let scroll = ui.children(ed)[0];
+		(ui.scroll_size(scroll)[0], ui.client_size(scroll)[0])
+	};
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": long, "cursor": 0, "nowrap": true}},
+		]}],
+	]));
+	pane.sync(None);
+	let (wide, client) = sizes(&pane);
+	assert!(wide > client + 1.0, "a nowrap line overflows sideways: {wide} in {client}");
+	pane.frame(json!([["set", "ed", {"nowrap": false}]]));
+	pane.sync(None);
+	let (wide, client) = sizes(&pane);
+	assert!(wide <= client + 1.0, "soft wrap keeps the line inside: {wide} in {client}");
+}
+
+#[test]
+fn topline_scrolls_to_the_named_line_and_ignores_the_caret() {
+	let text = (0..20)
+		.map(|i| format!("line {i}"))
+		.collect::<Vec<_>>()
+		.join("\n");
+	let mut pane = Pane::new();
+	let editor = |id: &str, topline: Value| {
+		json!({"id": id, "k": "editor", "p": {
+			"text": text, "cursor": 0, "maxLines": 3, "topline": topline,
+		}})
+	};
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			editor("plain", Value::Null),
+			editor("top", json!(8)),
+		]}],
+	]));
+	pane.sync(None);
+	pane.sync(None);
+	fn scroll_top(pane: &Pane, id: &str) -> f32 {
+		let ed = pane.el(id).expect("editor drawn");
+		let ui = &pane.app.ui;
+		ui.node(ui.children(ed)[0]).scroll[1]
+	}
+	let line = {
+		let ed = pane.el("top").expect("editor drawn");
+		let ui = &pane.app.ui;
+		let flow = ui.children(ui.children(ed)[0])[0];
+		ui.box_size(flow)[1] / 20.0
+	};
+	let top = scroll_top(&pane, "top");
+	assert!(top > 0.0, "the topline scrolls the field");
+	assert!(
+		(top - 8.0 * line).abs() < 2.0,
+		"line 8 sits at the top: {top} vs {} (line {line})",
+		8.0 * line
+	);
+	assert_eq!(scroll_top(&pane, "plain"), 0.0, "the caret keeps the top line in view");
+	pane.frame(json!([["set", "top", {"cursor": text.len()}]]));
+	pane.sync(None);
+	assert!(
+		(scroll_top(&pane, "top") - 8.0 * line).abs() < 2.0,
+		"the caret does not move a program-owned scroll"
+	);
+	pane.frame(json!([["set", "top", {"topline": null, "followCursor": false, "cursor": 0}]]));
+	pane.sync(None);
+	assert!(
+		(scroll_top(&pane, "top") - top).abs() < 0.5,
+		"disabling caret following preserves the existing scroll"
+	);
+	pane.frame(json!([["set", "top", {"followCursor": true}]]));
+	pane.sync(None);
+	assert_eq!(scroll_top(&pane, "top"), 0.0, "restoring caret following reveals the caret");
+	pane.frame(json!([["set", "top", {"topline": 9999}]]));
+	pane.sync(None);
+	let ed = pane.el("top").expect("editor drawn");
+	let ui = &pane.app.ui;
+	let scroll = ui.children(ed)[0];
+	let max = ui.scroll_size(scroll)[1] - ui.client_size(scroll)[1];
+	assert!((scroll_top(&pane, "top") - max).abs() < 0.5, "topline clamps at the end");
 }
