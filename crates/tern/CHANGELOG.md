@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Updated attachment token spacing to include a space after each glyph, improving readability
 - SVG images, icons and diagrams stay sharp throughout zooming, without waiting for a sharper image
 - Add remote host and `tern remote setup` set up hosts you log in to as root: Tern's service there serves root alone, to the keys in root's `~/.ssh/authorized_keys`
 - Pane headers, the status line and omp's composer show folders as omp does: projects in `/work`, `~/Projects` or `~/repos` and scratch folders in `/tmp` by name alone, git worktrees by their project

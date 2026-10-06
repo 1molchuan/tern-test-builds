@@ -35,8 +35,8 @@
 //!   sections (`branches`, `remotes`, `tags`, `stashes`, `worktrees`,
 //!   `submodules`) folded or unfolded, or its filter.
 //! - `git dialog <form>`: a partly filled form dialog ([`git::dialog::demo`]:
-//!   `branch`, `rename`, `tag`, `message`, `remote`, `remote-url`, `open`,
-//!   `init`, `clone`, `patch`, `stash`, `confirm`, `discard`, `ai-stage`).
+//!   `branch`, `rename`, `tag`, `message`, `remote`, `remote-url`, `init`,
+//!   `clone`, `patch`, `stash`, `confirm`, `discard`, `ai-stage`).
 //! - `git menu commit|branch|tag|stash|file|rows`: the context menu of the
 //!   selected commit (else `HEAD`), the current branch, the first tag, the
 //!   newest stash, the first changed file, or the picked diff rows.
@@ -45,7 +45,7 @@
 //! - `git wait`: settles once the repository was read, the selection's detail
 //!   and the open file loaded (highlighted, images shown).
 //!
-//! `state.git_blocks[]` describes the blocks ([`state`]).
+//! `state.git_blocks.blocks[]` describes the blocks ([`state`]).
 
 use std::{fmt, path::PathBuf, rc::Rc};
 
@@ -1093,7 +1093,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> Value {
 	value
 }
 
-/// Every git block for `state.git_blocks[]`.
+/// Every git block for `state.git_blocks.blocks[]`.
 ///
 /// Each has its repository (head,
 /// counts, selection, open file, search, running operations, undo and

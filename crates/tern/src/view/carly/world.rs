@@ -17,11 +17,14 @@
 //! - `carly tool <name> [<json>]`: runs one of her Tern tools in this window
 //!   (`state.carly.last_tool` holds the answer; pending calls settle before the
 //!   command does).
-//! - `carly voice connecting|listening|speaking|working|off [<level>]`, `carly
-//!   heard "<text>"`, `carly said "<text>"`: the realtime voice.
+//! - `carly lua "<code>"`: runs her `lua` tool and shows its output in a turn.
+//! - `carly voice connecting|listening|speaking|working|muted|error|off
+//!   [<level>]`, `carly heard "<text>"`, `carly said "<text>"`: the realtime
+//!   voice.
 //! - `carly task add|fire|run|fail|event`: scheduled tasks and their outcomes.
 //! - `carly last ["<contains>"]`: shows the last tool answer or queued canvas
 //!   request, optionally requiring that it contains the given text.
+//! - `carly ok`: requires that the last tool answer exists and is no error.
 //! - `carly context`: what a question asked now would carry
 //!   (`state.carly.last_tool`).
 

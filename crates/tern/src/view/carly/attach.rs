@@ -41,7 +41,7 @@ pub struct Attached {
 impl Attached {
 	/// Its token in the field: the glyph, then `#N`.
 	fn token(&self) -> String {
-		format!("{} #{}", kind(&self.body).1, self.n)
+		format!("{}#{}", kind(&self.body).1, self.n)
 	}
 }
 
@@ -117,15 +117,17 @@ fn image_file(path: &Path) -> Option<Image> {
 	Some(Image { mime: mime.to_owned(), data: BASE64.encode(bytes) })
 }
 
-/// What `body` is called and the Nerd glyph its token shows: omp's composer
-/// chips' for pasted text, images and videos, Font Awesome's file for any
-/// other file.
+/// What `body` is called and the Nerd glyph its token shows, with the space
+/// after it: omp's composer chips' glyphs for pasted text, images and
+/// videos, Font Awesome's file for any other file. Two spaces leave about
+/// half an em before `#N`; the image and film glyphs overhang their advance
+/// by a space, so they get three.
 fn kind(body: &Attachment) -> (&'static str, &'static str) {
 	match body {
-		Attachment::Text(_) => ("text", "\u{f15c}"),
-		Attachment::Image(_) => ("image", "\u{f03e}"),
-		Attachment::File(path) if is_video(path) => ("video", "\u{f008}"),
-		Attachment::File(_) => ("file", "\u{f15b}"),
+		Attachment::Text(_) => ("text", "\u{f15c}  "),
+		Attachment::Image(_) => ("image", "\u{f03e}   "),
+		Attachment::File(path) if is_video(path) => ("video", "\u{f008}   "),
+		Attachment::File(_) => ("file", "\u{f15b}  "),
 	}
 }
 
@@ -230,12 +232,12 @@ mod tests {
 		key(&mut app, InputEvent::Text(String::from("compare")));
 		paste(&mut app, text(&"word ".repeat(11)));
 		paste(&mut app, file("/tmp/clip.mov"));
-		assert_eq!(app.ui.input_value(input), "compare \u{f15c} #1 \u{f008} #2 ");
+		assert_eq!(app.ui.input_value(input), "compare \u{f15c}  #1 \u{f008}   #2 ");
 		// The space after the video's token, then all of it.
 		key(&mut app, InputEvent::Command(EditCommand::DeleteBackward));
 		key(&mut app, InputEvent::Command(EditCommand::DeleteBackward));
 		paste(&mut app, file("/tmp/notes.pdf"));
-		assert_eq!(app.ui.input_value(input), "compare \u{f15c} #1 \u{f15b} #2 ");
+		assert_eq!(app.ui.input_value(input), "compare \u{f15c}  #1 \u{f15b}  #2 ");
 
 		let (question, attached) = take(&mut app);
 		assert_eq!(question, "compare #1 #2 ");
@@ -272,7 +274,7 @@ mod tests {
 		let image_file =
 			Attachment::Image(Image { mime: String::from("image/png"), data: BASE64.encode(&bytes) });
 		assert_eq!(list, [image_file, Attachment::File(clip)]);
-		assert_eq!(kind(&list[1]), ("video", "\u{f008}"));
+		assert_eq!(kind(&list[1]).0, "video");
 
 		let both = ClipboardData { image: Some(image.clone()), ..text("a caption") };
 		assert_eq!(pasted(both), Some(Pasted::Text(String::from("a caption"))));

@@ -34,7 +34,7 @@
 //! - `file save`, `file disk "<text>"` (overwrites the file on disk: the
 //!   watcher reloads it or raises a conflict), `file delete-on-disk`.
 //! - `file menu more`: opens the block's `⋯` menu; `file choose <action>`: runs
-//!   a `⋯` menu action (`wrap`, `hex`, …) as choosing it would.
+//!   a `⋯` menu action (`wrap`, `view-hex`, …) as choosing it would.
 //! - `file change <n> hover|toggle|revert|stage`: git change `n` (0-based) of
 //!   the code view: its hover bar, its old lines shown or hidden inline,
 //!   reverted (one undoable edit), or staged into the index (settles once the
@@ -288,7 +288,8 @@ impl File {
 	) -> Result<Self, String> {
 		let usage = || {
 			String::from(
-				"file takes open|scratch|fixture|mode|goto|offset|select|zoom|find|save|disk|delete-on-disk|menu|choose|change|wait",
+				"file takes open|scratch|fixture|mode|goto|offset|select|zoom|find|save|disk|\
+				 delete-on-disk|menu|choose|change|peek|autosave|wait",
 			)
 		};
 		let (head, rest) = words.split_first().ok_or_else(usage)?;
@@ -414,7 +415,19 @@ impl File {
 				"more" => Self::Menu,
 				_ => return Err(String::from("file menu takes more")),
 			},
-			"choose" => Self::Choose(first()?.to_owned()),
+			"choose" => {
+				let action = first()?;
+				if stencil_editor::FileAction::from_menu_id(action).is_none() {
+					return Err(format!(
+						"no file menu action {action:?}; file choose takes compare|keep-mine|\
+						 use-disk|recreate|close|discard|reveal|open-outside|retry|save-as|\
+						 view-hex|view-text|save|revert|wrap|copy-path|copy-relative-path|\
+						 create-folders|copy-markdown|eol:lf|eol:crlf|eol:cr|mode:<mode>|\
+						 reopen:<encoding>"
+					));
+				}
+				Self::Choose(action.to_owned())
+			},
 			"change" => {
 				let usage = || String::from("file change takes <n> hover|toggle|revert|stage");
 				let [n, act] = rest else {
