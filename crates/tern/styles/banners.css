@@ -10,7 +10,7 @@
 	z-index: 94;
 	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 10px);
 	right: 12px;
-	width: 356px;
+	width: 344px;
 	max-width: calc(100vw / var(--tn-zoom, 1) - 24px);
 	display: flex;
 	flex-direction: column;
@@ -48,39 +48,41 @@
 	min-height: 0;
 }
 
-/* ---------- card: liquid glass, like Carly's pill. No outline: the
-   backdrop, frosted, bends at the edge (the lens), the rim catches the
-   light and a specular sheen lies along the top; a soft shadow lifts it.
-   The alert's tone is the icon's badge alone. */
+/* ---------- card: a macOS notification's glass, in its proportions (344
+   wide, radius 24, a 32px icon slot, 13px type on 17px lines). The
+   backdrop shows through heavily frosted and bent at the edge (the lens):
+   darkened a little under a thin veil in light, so the glass reads even
+   over a white terminal, dimmed under a white one in dark. A hairline
+   outlines it, the rim catches the light along the top and bottom edges
+   and a soft shadow lifts it. The alert's tone is the icon's badge alone. */
 .tn-bn-card {
 	position: relative;
 	isolation: isolate;
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: 13px;
 	box-sizing: border-box;
-	min-height: 64px;
-	padding: 12px 18px 12px 13px;
-	border-radius: 22px;
-	background: light-dark(rgba(255, 255, 255, 0.34), rgb(from var(--pop-bg) r g b/50%));
-	-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 14px) saturate(1.8) brightness(1.03);
-	backdrop-filter: analytic-lens(18px, -10px -12px -14px, 14px) saturate(1.8) brightness(1.03);
+	padding: 13px 16px 13px 14px;
+	border-radius: 24px;
+	background: light-dark(rgb(from var(--pop-bg) r g b/30%), rgba(255, 255, 255, 0.11));
+	-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.6) brightness(0.94);
+	backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.6) brightness(0.94);
 	box-shadow:
-		0 1px 1px rgba(20, 30, 60, 0.06),
-		0 14px 34px -12px rgba(20, 24, 60, 0.3),
-		0 34px 70px -34px rgba(20, 24, 60, 0.26);
+		0 0 0 0.5px rgba(0, 0, 0, 0.1),
+		0 1px 2px rgba(0, 0, 0, 0.05),
+		0 10px 28px -10px rgba(0, 0, 0, 0.22);
 	pointer-events: auto;
 	user-select: none;
 	animation: tnBnIn 0.52s var(--out);
 	[data-theme='dark'] & {
-		-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 14px) saturate(1.3) brightness(0.9);
-		backdrop-filter: analytic-lens(18px, -10px -12px -14px, 14px) saturate(1.3) brightness(0.9);
+		-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.5) brightness(0.7);
+		backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.5) brightness(0.7);
 		box-shadow:
-			0 1px 1px rgba(0, 0, 0, 0.4),
-			0 18px 40px -14px rgba(0, 0, 0, 0.75);
+			0 0 0 1px rgba(0, 0, 0, 0.6),
+			0 12px 30px -10px rgba(0, 0, 0, 0.6);
 	}
-	/* the rim: light caught on the top left corner and, fainter, the
-	   bottom right one; clear elsewhere, so it never reads as a line */
+	/* the rim: light caught along the top edge and, fainter, the bottom
+	   one; nearly clear down the sides */
 	&::before {
 		content: '';
 		position: absolute;
@@ -89,36 +91,17 @@
 		border-radius: inherit;
 		padding: 1px;
 		pointer-events: none;
-		background:
-			radial-gradient(
-				46% 90% at 0% 0%,
-				light-dark(#fff, rgba(255, 255, 255, 0.34)),
-				rgba(255, 255, 255, 0) 70%
-			),
-			radial-gradient(
-				46% 90% at 100% 100%,
-				light-dark(rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.14)),
-				rgba(255, 255, 255, 0) 70%
-			);
+		background: linear-gradient(
+			light-dark(#fff, rgba(255, 255, 255, 0.36)),
+			light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.08)) 30%,
+			light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.08)) 70%,
+			light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.26))
+		);
 		-webkit-mask:
 			linear-gradient(#000 0 0) content-box,
 			linear-gradient(#000 0 0);
 		-webkit-mask-composite: xor;
 		mask-composite: exclude;
-	}
-	/* the specular sheen along the top */
-	&::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		z-index: 1;
-		border-radius: inherit;
-		pointer-events: none;
-		background: radial-gradient(
-			90% 120% at 30% -50%,
-			light-dark(rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.05)),
-			rgba(255, 255, 255, 0) 55%
-		);
 	}
 	/* no glass to see through: the opaque popover surface, the rim kept */
 	@media (prefers-reduced-transparency: reduce) {
@@ -127,7 +110,7 @@
 	@media (prefers-contrast: more) {
 		box-shadow:
 			0 0 0 1px var(--t2),
-			0 14px 34px -12px rgba(20, 24, 60, 0.3);
+			0 10px 28px -10px rgba(0, 0, 0, 0.22);
 	}
 	/* a swipe or drag holds it: it follows the hand without easing */
 	&.held {
@@ -171,28 +154,29 @@
 	}
 }
 
-/* the pane's app icon (a one-card Deck: its tile is 74% of --dk) wearing
-   the alert's badge */
+/* the pane's app icon (a one-card Deck: its tile is 74% of --dk, 27px
+   centered in the slot as a macOS icon body sits in its 32pt canvas)
+   wearing the alert's badge */
 .tn-bn-ic {
 	position: relative;
 	z-index: 2;
 	flex: none;
-	width: 38px;
-	height: 38px;
+	width: 32px;
+	height: 32px;
 	> .tn-dk {
-		--dk: 52px;
+		--dk: 36px;
 		position: absolute;
-		left: -7px;
-		top: -7px;
+		left: -2px;
+		top: -2px;
 	}
 }
 .tn-bn-k {
 	position: absolute;
-	right: -5px;
-	bottom: -5px;
+	right: -3px;
+	bottom: -3px;
 	z-index: 2;
-	width: 18px;
-	height: 18px;
+	width: 15px;
+	height: 15px;
 	display: grid;
 	place-items: center;
 	border-radius: 50%;
@@ -200,18 +184,18 @@
 	background: var(--t3);
 	box-shadow: 0 0.5px 2px rgb(0 0 0 / 35%);
 	.ico {
-		width: 10px;
-		height: 10px;
+		width: 9px;
+		height: 9px;
 	}
 	&.bell,
 	&.waiting {
 		background: var(--accent-fill);
 	}
 	&.done {
-		background: var(--ok);
+		background: var(--ok-fill);
 	}
 	&.failed {
-		background: var(--bad);
+		background: var(--bad-fill);
 	}
 }
 
@@ -226,6 +210,7 @@
 	align-items: baseline;
 	gap: 6px;
 	min-width: 0;
+	line-height: 17px;
 }
 .tn-bn-t {
 	flex: none;
@@ -233,7 +218,7 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 600;
 	letter-spacing: -0.01em;
 	color: var(--t1);
@@ -244,7 +229,7 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: 12px;
-	color: var(--t3);
+	color: var(--t2);
 	&:empty {
 		display: none;
 	}
@@ -255,12 +240,12 @@
 	-webkit-line-clamp: 2;
 	overflow: hidden;
 	overflow-wrap: anywhere;
-	margin-top: 2px;
 	font-size: 13px;
-	line-height: 18px;
-	color: var(--t2);
+	line-height: 17px;
+	letter-spacing: -0.003em;
+	color: var(--t1);
 	&.mono {
-		font: 12px/18px var(--mono);
+		font: 12px/17px var(--mono);
 		letter-spacing: 0;
 	}
 }
