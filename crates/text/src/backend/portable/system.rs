@@ -323,11 +323,13 @@ pub fn system(
 }
 
 /// Cascade fallback for `ch` in `presentation` after `primary`: the first
-/// registered face that maps it, then installed faces: the preferred families
-/// of its script (the emoji families for emoji presentation), faces earlier
-/// scans picked, then a coverage scan of every installed face. Faces of the
-/// presentation (color for emoji) win; a face of the other one is the last
-/// resort. The installed pick is cached per codepoint and presentation.
+/// registered face that maps it (not the built-in symbols, which only answer
+/// private-use characters, ahead of this cascade), then installed faces: the
+/// preferred families of its script (the emoji families for emoji
+/// presentation), faces earlier scans picked, then a coverage scan of every
+/// installed face. Faces of the presentation (color for emoji) win; a face of
+/// the other one is the last resort. The installed pick is cached per
+/// codepoint and presentation.
 pub fn fallback(
 	fonts: &mut FontSystem,
 	primary: FaceId,
@@ -339,6 +341,7 @@ pub fn fallback(
 	for id in 0..fonts.faces.len() as FaceId {
 		if id != primary
 			&& !fonts.installed.faces.contains(&id)
+			&& !fonts.is_symbols(id)
 			&& fonts.faces[id as usize].glyph(ch) != 0
 		{
 			if fonts.faces[id as usize].color == color {

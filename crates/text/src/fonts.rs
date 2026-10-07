@@ -40,6 +40,13 @@ const MONOSPACE: &str = "Menlo";
 /// Family Chrome on macOS resolves the generic `cursive` to.
 const CURSIVE: &str = "Apple Chancery";
 
+/// Nerd Fonts' icons (Symbols Nerd Font 3.5.1, the proportional one), the
+/// face private-use characters take when no family of their style maps them
+/// ([`FontSystem::symbols_for`]). Private-use codepoints mean nothing across
+/// fonts, so the platform's cascade would draw whatever an installed font
+/// happens to put there (constructed-script letters, Last Resort boxes).
+const SYMBOLS: &[u8] = include_bytes!("../../../assets/fonts/SymbolsNerdFont-Regular.ttf");
+
 /// Errors from registering fonts.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -446,6 +453,12 @@ pub const fn emoji_presentation(ch: char) -> bool {
 	)
 }
 
+/// Private Use Area characters (BMP and planes 15–16): icon fonts' glyphs,
+/// Nerd Fonts' among them.
+const fn private_use(ch: char) -> bool {
+	matches!(ch, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
+}
+
 /// Default-ignorable format characters a face need not map for a cluster to
 /// render: shaping hides them (variation selectors, joiners, tags).
 const fn ignorable(ch: char) -> bool {
@@ -532,6 +545,18 @@ pub fn family_key(name: &str) -> String {
 		.collect()
 }
 
+/// Load state of the built-in [`SYMBOLS`] face.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Symbols {
+	/// No private-use character has needed it yet.
+	Unloaded,
+	/// Loaded as this face.
+	Face(FaceId),
+	/// Its bytes do not parse (a Git LFS pointer when the checkout never ran
+	/// `git lfs pull`).
+	Broken,
+}
+
 /// Registry of faces plus every cache of the text stack (matching, fallback,
 /// instances, metrics, shaping).
 pub struct FontSystem {
@@ -556,6 +581,8 @@ pub struct FontSystem {
 	aliases:                  FxHashMap<Family, String>,
 	/// Cascade fallback: (codepoint, primary face, presentation) → face.
 	fallbacks:                FxHashMap<(u32, FaceId, Presentation), Option<FaceId>>,
+	/// The built-in [`SYMBOLS`] face, loaded on first use.
+	symbols:                  Symbols,
 	/// Interned font instances.
 	pub(crate) fonts:         Vec<FontInstance>,
 	/// (face, wght bits, opsz bits, synthetic italic) → instance id.
@@ -589,6 +616,7 @@ impl FontSystem {
 			installed: backend::Installed::new(),
 			aliases: FxHashMap::default(),
 			fallbacks: FxHashMap::default(),
+			symbols: Symbols::Unloaded,
 			fonts: Vec::new(),
 			font_ids: FxHashMap::default(),
 			sized: Vec::new(),
@@ -680,7 +708,8 @@ impl FontSystem {
 	}
 
 	/// The face layout draws `ch` with in `style`, with its id: the first
-	/// family that maps it, else the platform's fallback cascade from the
+	/// family that maps it, else the built-in Nerd Fonts symbols for a
+	/// private-use character, else the platform's fallback cascade from the
 	/// primary face (as for a grapheme cluster of that one character).
 	/// `None` when no face maps `ch`.
 	pub fn face_for_char(&mut self, style: &TextStyle, ch: char) -> Option<(FaceId, &Face)> {
@@ -837,8 +866,9 @@ impl FontSystem {
 	/// Face for the grapheme `cluster`: the first family in `chain` that maps
 	/// its base character in the cluster's [`Presentation`] (color glyphs for
 	/// emoji, outlines when VS15 asks for text) and every other character it
-	/// needs; else the backend's cascade from the primary face for that
-	/// presentation when it suits the cluster better than the chain (a VS16
+	/// needs; else the built-in Nerd Fonts symbols for a private-use base
+	/// character, or the backend's cascade from the primary face for that
+	/// presentation, when it suits the cluster better than the chain (a VS16
 	/// heart takes the emoji font over a text font in the chain); else the
 	/// best chain face; else the primary face (`.notdef`). A cascade face
 	/// draws at the primary face's weight.
@@ -910,16 +940,55 @@ impl FontSystem {
 		Some(u8::from(matches) * 2 + u8::from(covers))
 	}
 
-	/// Backend cascade pick for `ch` in `presentation` after `primary`,
-	/// cached.
+	/// Fallback face for `ch` in `presentation` after `primary`, cached: the
+	/// built-in symbols for a private-use character they map, else the
+	/// backend's cascade.
 	fn fallback(&mut self, primary: FaceId, ch: char, presentation: Presentation) -> Option<FaceId> {
 		let key = (ch as u32, primary, presentation);
 		if let Some(found) = self.fallbacks.get(&key) {
 			return *found;
 		}
-		let found = backend::fallback(self, primary, ch, presentation);
+		let found = self
+			.symbols_for(ch)
+			.or_else(|| backend::fallback(self, primary, ch, presentation));
 		self.fallbacks.insert(key, found);
 		found
+	}
+
+	/// The built-in [`SYMBOLS`] face when `ch` is a private-use character it
+	/// maps; loads the face on first use.
+	fn symbols_for(&mut self, ch: char) -> Option<FaceId> {
+		if !private_use(ch) {
+			return None;
+		}
+		let id = match self.symbols {
+			Symbols::Face(id) => id,
+			Symbols::Broken => return None,
+			Symbols::Unloaded => {
+				let face =
+					Face::new(SYMBOLS.into(), 0, None, false, false, Some(false), FaceHandle::default());
+				let face = match face {
+					Ok(face) => face,
+					Err(error) => {
+						tracing::warn!(%error, "cannot parse the built-in symbols font");
+						self.symbols = Symbols::Broken;
+						return None;
+					},
+				};
+				let id = self.push_face(face);
+				self.symbols = Symbols::Face(id);
+				id
+			},
+		};
+		(self.faces[id as usize].glyph(ch) != 0).then_some(id)
+	}
+
+	/// Whether `id` is the built-in symbols face, which answers private-use
+	/// characters only (the portable cascade's walk of registered faces
+	/// skips it).
+	#[cfg_attr(coretext, expect(dead_code, reason = "CoreText's cascade never walks our faces"))]
+	pub(crate) fn is_symbols(&self, id: FaceId) -> bool {
+		self.symbols == Symbols::Face(id)
 	}
 
 	/// [`Self::resolve`] for family `at` of `style`, at its weight and

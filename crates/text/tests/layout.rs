@@ -172,6 +172,27 @@ fn missing_glyph_falls_back_through_coretext() {
 	);
 }
 
+/// Nerd Fonts icons (powerline, Font Awesome, Material Design) in text whose
+/// families lack them draw from the built-in Symbols Nerd Font, never from
+/// whatever installed font the platform's cascade finds; a listed family
+/// that maps them keeps them.
+#[test]
+fn private_use_icons_take_the_built_in_symbols_unless_a_family_maps_them() {
+	let mut fonts = fonts();
+	let symbols = std::fs::read(Path::new(FONTS).join("SymbolsNerdFont-Regular.ttf")).unwrap();
+	let berkeley = std::fs::read(Path::new(FONTS).join("BerkeleyMonoNerdFont-Regular.ttf")).unwrap();
+	for icon in ['\u{E0A0}', '\u{F121}', '\u{F084E}', '\u{F04C5}'] {
+		let (_, face) = fonts
+			.face_for_char(&sans(13.0), icon)
+			.expect("a face maps the icon");
+		assert!(*face.data == *symbols, "{icon:?} in the interface font");
+		let (_, face) = fonts
+			.face_for_char(&mono(13.0), icon)
+			.expect("a face maps the icon");
+		assert!(*face.data == *berkeley, "{icon:?} in Berkeley Mono");
+	}
+}
+
 #[cfg(coretext)]
 #[test]
 fn variation_selectors_pick_emoji_or_text_faces_through_coretext() {

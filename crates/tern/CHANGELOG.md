@@ -47,6 +47,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: scrolled up in a chat, you stay on what you were reading while replies stream, figures and images settle or the pane resizes, instead of being pulled to the bottom; SVG figures no longer disappear when you scroll back to them
 - A file already open in a block opens the same way in another one, whether from the palette, the Files pane or a split: a compiler's `.obj` object file shows as hex everywhere instead of an empty 3D view in the second block
 - Programs that redraw nonstop, like `kitten __benchmark__`, no longer flash half-drawn screens every two seconds
+- Nerd Font icons in tab titles, popups and other interface text show as the icons instead of unrelated letters or placeholder boxes
 
 ## 0.5.3
 

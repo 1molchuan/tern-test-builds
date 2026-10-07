@@ -25,6 +25,12 @@
 //! and emoji-presentation characters prefer color faces, VS15 and
 //! text-default characters outline ones) on either backend.
 //!
+//! A private-use character (a Nerd Fonts icon) that no family of its style
+//! maps draws from the built-in Symbols Nerd Font on either backend, ahead
+//! of the platform's cascade: private-use codepoints mean nothing across
+//! fonts, so whatever installed font the cascade finds draws unrelated
+//! glyphs.
+//!
 //! Trace-level spans cover paragraph layout and shaping runs;
 //! font registration, loading and discovery use debug-level spans.
 //! Font matching diagnostics use the existing caches, never glyph-level
