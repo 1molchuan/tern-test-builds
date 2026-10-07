@@ -251,6 +251,11 @@ pub enum Command {
 	Peek,
 	/// Mission Control: every tab of every session (or back).
 	MissionControl,
+	/// Park the focused pane in the session's deck (`super::park`).
+	ParkPane,
+	/// Raise the parked panes' hand on its first card; raised, deal the
+	/// selected card into the current tab.
+	ParkedPanes,
 	/// Switch the tab list between the top and the side.
 	ToggleTabOrientation,
 	/// Put the tab list along the top or down the side.
@@ -402,7 +407,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 195] = [
+	pub const ALL: [Self; 197] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -457,6 +462,8 @@ impl Command {
 		Self::MoveTabLeft,
 		Self::Peek,
 		Self::MissionControl,
+		Self::ParkPane,
+		Self::ParkedPanes,
 		Self::Find,
 		Self::Copy,
 		Self::Paste,
@@ -722,6 +729,8 @@ impl Command {
 			Self::ClearInbox => "Clear needs-attention inbox",
 			Self::Peek => "Peek at tabs",
 			Self::MissionControl => "Mission Control",
+			Self::ParkPane => "Park pane",
+			Self::ParkedPanes => "Parked panes",
 			Self::ToggleTabOrientation => "Toggle tab orientation",
 			Self::Tabs(TabOrientation::Horizontal) => "Horizontal tabs",
 			Self::Tabs(TabOrientation::Vertical) => "Vertical tabs",
@@ -807,6 +816,8 @@ impl Command {
 			Self::Help => &["docs", "manual", "guide"],
 			Self::NextTabAcross | Self::PrevTabAcross => &["session"],
 			Self::NewCarlyBlock => &["chat", "messages", "assistant"],
+			Self::ParkPane => &["deck", "put away", "minimize"],
+			Self::ParkedPanes => &["deck", "unpark", "bring back"],
 			_ => &[],
 		}
 	}
@@ -931,6 +942,8 @@ impl Command {
 			Self::ClearInbox => "clear_inbox",
 			Self::Peek => "peek",
 			Self::MissionControl => "mission_control",
+			Self::ParkPane => "park_pane",
+			Self::ParkedPanes => "parked_panes",
 			Self::ToggleTabOrientation => "toggle_tab_orientation",
 			Self::Tabs(TabOrientation::Horizontal) => "tabs:horizontal",
 			Self::Tabs(TabOrientation::Vertical) => "tabs:vertical",
@@ -1111,6 +1124,7 @@ impl Command {
 			Self::ClearInbox => Icon::Check,
 			Self::Peek => Icon::Peek,
 			Self::MissionControl => Icon::Grid,
+			Self::ParkPane | Self::ParkedPanes => Icon::Cards,
 			Self::Zoom => Icon::Expand,
 			Self::NextPane
 			| Self::NextTab
@@ -1239,6 +1253,9 @@ impl Command {
 			// These act on a focused picture in picture.
 			Self::PipDock(_) | Self::PipCorner(_) => super::pip::focused(app),
 			Self::PipStashAll => app.session.tab().is_some_and(|t| !t.pips.is_empty()),
+			// A pane to park; cards to draw.
+			Self::ParkPane => app.session.focus_id().is_some(),
+			Self::ParkedPanes => !app.session.park().is_empty(),
 			// Another session on the focused pane's host to take it.
 			Self::MovePaneToSession => app.session.focus_id().is_some_and(|id| {
 				app.session
@@ -1736,6 +1753,16 @@ impl Command {
 			},
 			Self::Peek => {
 				super::peek::toggle_peek(app);
+				return;
+			},
+			Self::ParkPane => {
+				palette::close(app);
+				super::park::park_focused(app);
+				return;
+			},
+			Self::ParkedPanes => {
+				palette::close(app);
+				super::park::raise(app);
 				return;
 			},
 			Self::MissionControl => {

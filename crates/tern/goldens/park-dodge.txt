@@ -1,0 +1,22 @@
+# The parked panes' pile keeps out of the caret's way: typing toward the
+# bottom right corner sends it out through the right edge and in at the
+# bottom left; clearing the line brings the caret back left, and the pile
+# wraps back right. With the caret on the last row it rests sunk to a
+# sliver over the text; the pointer over it raises it.
+size 1280 800
+ready
+split right
+park
+run "seq 1 80"
+type "echo the caret walks along the last row toward the pile that rests at the bottom right corner of the window and it steps aside"
+expect "it steps aside"
+wait 600
+shot park-dodge
+hover .pk-card
+wait 500
+shot park-dodge-raised
+key Ctrl+u
+wait 600
+move 640 300
+wait 400
+shot park-dodge-back

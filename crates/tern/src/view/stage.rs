@@ -1020,9 +1020,10 @@ impl Faces {
 /// Sets the grid face (`--tv-font`: the Font setting's families, then the
 /// built-in ones), the bold, italic and bold italic fonts' families
 /// (`--tv-font-bold` and so on, which the grid tries ahead of `--tv-font`;
-/// unset while empty) and weight (`--tv-weight`) on the stage and the tab
-/// overview, and the interface's faces (`--sans`, the UI font; `--mono`,
-/// the Code font, else the built-in face) on the document, with
+/// unset while empty) and weight (`--tv-weight`) on the stage, the tab
+/// overview and the parked panes' hand, and the interface's faces
+/// (`--sans`, the UI font; `--mono`, the Code font, else the built-in
+/// face) on the document, with
 /// `--code-font` (the Code font, unset while empty) ahead of `--tv-font` in
 /// editors so they follow the Font setting until a Code font is named,
 /// when a setting changed; grids and file views measure their cells again
@@ -1039,7 +1040,7 @@ fn sync_face(app: &mut Tern) {
 	});
 	let mono = profile::font_list(&faces.code, profile::MONO_FAMILY);
 	let sans = profile::font_list(&faces.ui, profile::SANS_FAMILY);
-	for root in [app.stage.root, app.peek.root()] {
+	for root in [app.stage.root, app.peek.root(), app.park.root()] {
 		let mut style = app.ui.style(root);
 		for (face, css) in FontStyle::ALL.into_iter().zip(&css) {
 			if css.is_empty() {

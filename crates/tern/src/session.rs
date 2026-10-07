@@ -25,7 +25,9 @@
 //! start once [`Session::set_wake`] provides it.
 //!
 //! Tabs belong to named sessions ([`Space`], "session" in the UI); the tab
-//! bar, ⌘1–9 and next/previous tab only see the current one. Each pane is
+//! bar, ⌘1–9 and next/previous tab only see the current one; panes parked
+//! out of every tab, their programs still running, wait in their session's
+//! deck ([`park`]). Each pane is
 //! a block: the login shell, or an agent command through it. In a window
 //! the programs run in the session daemon ([`crate::daemon`]; `attach`
 //! adopts what it kept and publishes changes), so they outlive the window;
@@ -109,6 +111,14 @@ pub enum Alert {
 	/// An agent ([`Pane::is_agent`]) finished its turn: its progress
 	/// (OSC 9;4) cleared after work.
 	AgentDone,
+}
+
+impl Alert {
+	/// Whether it calls a parked pane back for attention (anything but a
+	/// bell): its card moves to the deck's calling stack ([`park`]).
+	pub const fn is_calling(self) -> bool {
+		!matches!(self, Self::Bell)
+	}
 }
 
 /// What a block shows: its own program, a web page, a file, the machine's
@@ -580,6 +590,9 @@ pub struct Space {
 	/// The session's note (`note:<id>`, [`Session::session_note`]): the
 	/// structure names it, so it outlives every block showing it.
 	pub note:   Option<String>,
+	/// Its parked panes (the deck): out of every tab, their programs still
+	/// running ([`park`]).
+	pub park:   Park,
 }
 
 /// A tab: panes in a split tree.
@@ -930,6 +943,7 @@ impl Session {
 				name:   String::from(DEFAULT_SPACE),
 				locked: false,
 				note:   None,
+				park:   Park::default(),
 			}],
 			space: 1,
 			tabs: Vec::new(),
@@ -1115,6 +1129,9 @@ impl Session {
 		self
 			.inbox
 			.retain_panes(|id| panes.iter().any(|p| p.id == id));
+		for space in &mut self.spaces {
+			space.park.retain(|id| panes.iter().any(|p| p.id == id));
+		}
 		let shown = self.tab().map(|t| t.id);
 		if shown != self.shown_tab {
 			if self.shown_tab.is_some() {
@@ -1218,9 +1235,13 @@ impl Session {
 		self.tabs.iter().position(|t| t.holds(id))
 	}
 
-	/// The space of the tab holding pane `id`.
+	/// The space of the tab holding pane `id`, or of the deck it is parked
+	/// in.
 	pub fn pane_space(&self, id: u64) -> Option<u64> {
-		self.tab_of(id).map(|at| self.tabs[at].space)
+		self
+			.tab_of(id)
+			.map(|at| self.tabs[at].space)
+			.or_else(|| self.parked_in(id))
 	}
 
 	/// Whether space `id` is locked against closing ([`Space::locked`]).
@@ -1722,9 +1743,15 @@ impl Session {
 	/// Closes pane `id` (its program ends): the previous pane in reading
 	/// order takes focus (a closed `PiP` gives it to its owner); its `PiPs`
 	/// follow the pane taking its area over. The last pane closes its tab,
-	/// unless a `PiP` floats over it: then that lands as the tab's pane.
+	/// unless a `PiP` floats over it: then that lands as the tab's pane. A
+	/// parked pane just ends, its card gone from its deck.
 	pub fn close_pane(&mut self, id: u64) {
 		let Some(at) = self.tab_of(id) else {
+			if self.parked(id) {
+				tracing::debug!(id, "parked pane closed");
+				self.end(&[id]);
+				self.touch();
+			}
 			return;
 		};
 		tracing::debug!(id, "pane closed");
@@ -1739,7 +1766,7 @@ impl Session {
 			return;
 		}
 		if tab.root == Node::Leaf(id) {
-			if self.hand_over_pips(at, id) {
+			if self.hand_over_pips(at, id, pip::OVER_CLOSED) {
 				self.end(&[id]);
 				self.touch();
 			} else {
@@ -1747,7 +1774,7 @@ impl Session {
 			}
 			return;
 		}
-		self.hand_over_pips(at, id);
+		self.hand_over_pips(at, id, pip::OVER_CLOSED);
 		let tab = &mut self.tabs[at];
 		let previous = tab.root.cycle(id, -1);
 		tab.root.remove(id);
@@ -1884,7 +1911,8 @@ impl Session {
 		self.touch();
 	}
 
-	/// Drops panes `ids`, ending their programs (in the daemon too).
+	/// Drops panes `ids`, ending their programs (in the daemon too), and
+	/// their cards from the decks.
 	fn end(&mut self, ids: &[u64]) {
 		tracing::debug!(count = ids.len(), "panes closed");
 		for &id in ids {
@@ -1896,6 +1924,9 @@ impl Session {
 				.push(crate::plugins::Event::PaneClosed { pane: id });
 		}
 		self.panes.retain(|p| !ids.contains(&p.id));
+		for space in &mut self.spaces {
+			space.park.retain(|id| !ids.contains(&id));
+		}
 	}
 
 	/// Whether pane `id`'s daemon keeps it after its program exits.
@@ -1929,12 +1960,19 @@ impl Session {
 		if index >= self.tabs.len() {
 			return;
 		}
+		let tab = self.remove_tab(index);
+		self.end(&tab.blocks());
+		self.touch();
+	}
+
+	/// Takes tab `index` out without ending its panes; when it was active,
+	/// the next tab of its space (else the previous) takes its place.
+	fn remove_tab(&mut self, index: usize) -> Tab {
 		let tab = self.tabs.remove(index);
 		tracing::debug!(id = tab.id, "tab closed");
 		self
 			.plugin_events
 			.push(crate::plugins::Event::TabClosed { tab: tab.id });
-		self.end(&tab.blocks());
 		if self.active > index {
 			self.active -= 1;
 		} else if self.active == index {
@@ -1949,7 +1987,7 @@ impl Session {
 				.rposition(|t| t.space == tab.space);
 			self.active = next.or(previous).unwrap_or(0);
 		}
-		self.touch();
+		tab
 	}
 
 	/// Restarts pane `id`'s program in its directory.
@@ -2001,9 +2039,11 @@ impl Session {
 	// ------------------------------------------------------------- focus
 
 	/// Focuses pane `id` (switching to its tab and space) and marks its
-	/// alert seen.
+	/// alert seen. A parked pane is dealt into the current tab first
+	/// ([`Self::deal`]).
 	pub fn focus(&mut self, id: u64) {
 		let Some(at) = self.tab_of(id) else {
+			self.deal(id);
 			return;
 		};
 		self.activate(at);
@@ -2358,7 +2398,7 @@ impl Session {
 		let id = self.id();
 		self
 			.spaces
-			.push(Space { id, name, locked: false, note: None });
+			.push(Space { id, name, locked: false, note: None, park: Park::default() });
 		self.switch_space(id);
 		let cwd = cwd.unwrap_or_else(|| self.tab_dir());
 		self.new_tab_in(cwd);
@@ -2377,9 +2417,9 @@ impl Session {
 		}
 	}
 
-	/// Closes space `id` and ends its tabs' programs. Closing the current
-	/// space moves to the next one (else the previous); closing the only
-	/// space leaves it open and empty.
+	/// Closes space `id` and ends its tabs' and parked panes' programs.
+	/// Closing the current space moves to the next one (else the previous);
+	/// closing the only space leaves it open and empty.
 	pub fn close_space(&mut self, id: u64) {
 		let Some(at) = self.spaces.iter().position(|s| s.id == id) else {
 			return;
@@ -2388,6 +2428,8 @@ impl Session {
 		while let Some(&index) = self.space_tabs(id).last() {
 			self.close_tab(index);
 		}
+		let parked: Vec<u64> = self.spaces[at].park.cards().collect();
+		self.end(&parked);
 		self.recent.remove(&id);
 		if self.spaces.len() == 1 {
 			self.touch();
@@ -3521,6 +3563,7 @@ pub mod file;
 pub mod git;
 pub mod hosts;
 pub mod notebook;
+pub mod park;
 pub mod pip;
 pub mod place;
 pub mod plugin;
@@ -3536,6 +3579,7 @@ pub use canvas::CanvasBlock;
 pub use file::FileBlock;
 pub use git::GitBlock;
 pub use notebook::NotebookBlock;
+pub use park::Park;
 pub use plugin::{PluginBlock, PluginPane};
 pub use procs::ProcsBlock;
 pub use profiler::ProfileBlock;
@@ -4012,6 +4056,7 @@ mod tests {
 			name:   String::from("far"),
 			locked: false,
 			note:   None,
+			park:   Park::default(),
 		});
 		s.tabs.push(Tab {
 			id:     hosts::tagged(1, 51),
@@ -4155,6 +4200,7 @@ mod tests {
 			name:   String::from("remote"),
 			locked: false,
 			note:   None,
+			park:   Park::default(),
 		});
 		let before = s.tabs.clone();
 		assert!(!s.move_tab_to_space(id, s.space));

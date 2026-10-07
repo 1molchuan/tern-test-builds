@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added geometry and scribble recognition with auto-snapping
 - Added native support for importing content from Apple Freeform
 - Added atomic persistence and synchronization hub for cross-session canvas state
+- **Parked panes**: ⌃⇧↓ (Ctrl+Alt+Shift+J on PCs), or dropping a pane on the pile at the window's bottom edge, parks it while its program keeps running; ⌃⇧↑ (Ctrl+Alt+Shift+U) fans the session's parked panes out as cards, those that need you in a stack of their own, and pressing it again brings the first one back beside your pane. The pile moves to the other corner when the text cursor comes near
 - **Canvas blocks**: New canvas block (⌥⌘E; Ctrl+Alt+Shift+E on PCs) opens a whiteboard for shapes, ink, arrows, text and images that saves with the session, with Freeform paste, a hand-drawn look and PNG or SVG export
 - **Carly on canvases**: Carly reads and looks at a canvas block, adds shapes, text, arrows, ink and pictures, moves, resizes, recolors, groups, aligns or deletes them, and undoes steps; each of her edits undoes with one ⌘Z (Ctrl+Z on PCs)
 - **Carly blocks**: New Carly block opens your conversation with Carly as a Messages-style chat in a block, earlier messages included; she answers there and her alerts arrive there, with her steps and what Tern sent along tucked behind a click (macOS, Windows and Linux)

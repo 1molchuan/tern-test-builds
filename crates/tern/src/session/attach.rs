@@ -43,7 +43,7 @@ use stencil_window::Wake;
 #[cfg(not(target_arch = "wasm32"))]
 use super::hosts::Restore;
 use super::{
-	DEFAULT_SPACE, Node, Pane, PathBuf, Session, Space, Tab, TabColor, Toast,
+	DEFAULT_SPACE, Node, Pane, Park, PathBuf, Session, Space, Tab, TabColor, Toast,
 	hosts::{self, HostId, HostState, LOCAL, Show, Shown, host_of, native, tagged},
 	profile,
 };
@@ -196,6 +196,9 @@ pub struct SavedSpace {
 	/// Its note (`note:<id>`; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) note:   Option<String>,
+	/// Its parked panes ([`Space::park`]; older structures have none).
+	#[serde(default, skip_serializing_if = "Park::is_empty")]
+	pub(crate) park:   Park,
 }
 
 /// A saved [`Tab`].
@@ -729,7 +732,7 @@ impl Session {
 		};
 		self
 			.spaces
-			.push(Space { id, name, locked: false, note: None });
+			.push(Space { id, name, locked: false, note: None, park: Park::default() });
 		let shown = self.tab().map(|t| t.id);
 		let current = self.space;
 		if launch.is_empty() {
@@ -895,6 +898,7 @@ impl Session {
 					name:   s.name.clone(),
 					locked: s.locked,
 					note:   s.note.clone(),
+					park:   s.park.filter_map(|id| on(id).then_some(native(id))),
 				})
 				.collect(),
 			space: space.map_or(0, native),
@@ -1164,6 +1168,7 @@ impl Session {
 			name:   x.name,
 			locked: x.locked,
 			note:   x.note,
+			park:   x.park.filter_map(|id| Some(tag(id))),
 		});
 		self.spaces.splice(at..at, spaces);
 		self.tabs.retain(|t| host_of(t.id) != host);
@@ -1192,6 +1197,7 @@ impl Session {
 				pips,
 			}
 		}));
+		self.settle_parks(host);
 		self.rescue_orphans(host, s.active.map(tag));
 		if mode != Adopt::Update {
 			self.recent.retain(|&x, _| host_of(x) != host);
@@ -2210,6 +2216,69 @@ mod tests {
 		let old: SavedSpace =
 			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
 		assert!(!old.locked);
+	}
+
+	/// Parked panes keep both stacks, in order, through the structure a
+	/// window adopts, and are no orphans to rescue; older sessions read with
+	/// an empty deck, and an empty deck writes nothing.
+	#[test]
+	fn parked_panes_round_trip_in_both_stacks() {
+		use std::time::{Duration, Instant};
+
+		use crate::{daemon::wire::ClientKind, layout::Axis, session::Alert};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		let served = socket.clone();
+		thread::spawn(move || crate::daemon::serve(&served));
+		let deadline = Instant::now() + Duration::from_secs(5);
+		let (client, welcome) = loop {
+			match Client::connect_as(&socket, ClientKind::Window, "2") {
+				Ok(attached) => break attached,
+				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+			}
+			thread::sleep(Duration::from_millis(5));
+		};
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			..crate::settings::Settings::default()
+		};
+		let mut s = Session::new(settings, dir.path().to_path_buf(), true);
+		s.set_window_key(String::from("2"));
+		s.attach(client, welcome);
+		let mut panes = vec![s.focus_id().expect("a pane")];
+		for _ in 0..3 {
+			s.split(Axis::Row);
+			panes.push(s.focus_id().expect("a split"));
+		}
+		let empty = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		assert!(!empty.contains(r#""park""#), "an empty deck writes nothing");
+		for &pane in &panes[..3] {
+			assert!(s.park_pane(pane));
+		}
+		s.record(panes[1], Alert::Waiting, String::from("Allow edit?"));
+		let park = s.park().clone();
+		assert_eq!(park.quiet, [panes[0], panes[2]]);
+		assert_eq!(park.calling, [panes[1]]);
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let saved = back
+			.spaces
+			.iter()
+			.find(|x| x.id == native(s.space))
+			.map(|x| x.park.clone());
+		assert_eq!(saved, Some(park.filter_map(|id| Some(native(id)))));
+		// Adopted as another window's change, over a deck that lost them.
+		for space in &mut s.spaces {
+			space.park = Park::default();
+		}
+		s.adopt(LOCAL, back, Adopt::Update);
+		assert_eq!(s.park(), &park);
+		assert!(s.tabs.iter().all(|t| t.pips.is_empty()), "parked panes are no orphans");
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![panes[3]]));
+		let old: SavedSpace =
+			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
+		assert!(old.park.is_empty());
 	}
 
 	/// A window closed for good leaves this machine's daemon at once, so the

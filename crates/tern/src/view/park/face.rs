@@ -1,0 +1,336 @@
+//! Cards' faces: each parked pane as it last looked.
+//!
+//! A pane parked from the stage is captured as it leaves: it paints once
+//! more out of sight (`.still`, as tab stills do in `thumbs`) and the next
+//! paint captures it. Later captures lay a parked pane out out of sight at
+//! the size of its last capture, draw its grid there without resizing its
+//! program ([`surface::refresh_hidden`]) and capture that. Captures run one
+//! at a time from a queue ([`want`]) in the post-layout pass ([`fit`]),
+//! never while the hand moves; a failed one keeps the old face. Browser
+//! pages are native views no capture sees: their cards show their tile.
+
+use std::rc::Rc;
+
+use stencil_ui::{
+	InlineStyle, NodeId, PaintCx, Painter,
+	css::Property as P,
+	gfx,
+	snapshot::{Snapshot, SnapshotStatus},
+};
+
+use super::{CARD_W, Parts, Tern, paint, pile};
+use crate::view::surface;
+
+/// A face drawn in a card at most this tall (px): captures resolve twice it.
+const FACE_H: f32 = 140.0;
+
+/// A pane's last captured image.
+pub(super) struct Face {
+	/// The pane.
+	pub pane: u64,
+	/// Its box when captured (px).
+	size:     [f32; 2],
+	/// How far down the box its caret's row ended (px): the face shows the
+	/// rows up to there, where a terminal's latest output is.
+	caret:    Option<f32>,
+	/// The capture, once one succeeded.
+	pub shot: Option<Snapshot>,
+	/// The screen version it shows (none: no grid).
+	version:  Option<u64>,
+}
+
+impl Face {
+	/// The face's painter: the pane scaled to cover the card's face from
+	/// its left edge, down to its caret's row (else from its top).
+	pub fn painter(&self) -> Option<Painter> {
+		let shot = self.shot.clone()?;
+		let (size, caret) = (self.size, self.caret);
+		Some(Rc::new(move |cx: &mut PaintCx<'_>| cover(&shot, size, caret, cx.scene, cx.content)))
+	}
+}
+
+/// Room left under the caret's row in a face (px of the pane).
+const BELOW_CARET: f32 = 10.0;
+/// The smallest a face draws its pane, so its text stays legible: a face
+/// then shows the start of the rows by the caret, not the whole pane.
+const MIN_SCALE: f32 = 0.42;
+
+/// The scale a face of `rect` draws a `size` px pane at: covering it, and
+/// no smaller than [`MIN_SCALE`].
+fn scale(size: [f32; 2], rect: [f32; 2]) -> f32 {
+	(rect[0] / size[0]).max(rect[1] / size[1]).max(MIN_SCALE)
+}
+
+/// The top of the part of a `size` px pane a face `shown` px of the pane
+/// tall shows: the rows down to `caret` (and a little room), else the top.
+fn top_shown(size: [f32; 2], caret: Option<f32>, shown: f32) -> f32 {
+	let end = caret.map_or(shown, |c| c + BELOW_CARET);
+	(end - shown).clamp(0.0, (size[1] - shown).max(0.0))
+}
+
+/// Draws capture `shot` of a `size` px box over `rect`, covering it from
+/// its left edge down to `caret` ([`top_shown`]).
+fn cover(
+	shot: &Snapshot,
+	size: [f32; 2],
+	caret: Option<f32>,
+	scene: &mut gfx::Scene,
+	rect: gfx::Rect,
+) {
+	let Some(ink) = shot.info().map(|info| info.local_bounds) else {
+		return;
+	};
+	if size[0] <= 0.0 || size[1] <= 0.0 {
+		return;
+	}
+	let k = scale(size, [rect.w, rect.h]);
+	let (x, y) = (rect.x, rect.y - top_shown(size, caret, rect.h / k) * k);
+	scene.push_clip(rect, gfx::Radii::ZERO);
+	shot.draw(scene, gfx::Rect::new(x + ink.x * k, y + ink.y * k, ink.w * k, ink.h * k), 1.0);
+	scene.pop_clip();
+}
+
+/// How far down pane view `root` its caret's row ends (px), when its grid
+/// shows a caret.
+fn caret_end(app: &mut Tern, pane: u64, root: NodeId) -> Option<f32> {
+	let Tern { ui, session, stage, .. } = app;
+	let (row, _) = session.pane(pane)?.term.as_ref()?.screen().cursor()?;
+	let cell = stage.grid(pane)?.cell_rect(ui, row, 0, 1)?;
+	Some(cell.y + cell.h - ui.rect(root).y)
+}
+
+/// A capture under way.
+pub(super) struct Taking {
+	/// The pane.
+	pub pane: u64,
+	/// Its completion's token.
+	token:    u64,
+	/// Its `.tn-pane`.
+	root:     NodeId,
+	/// Its box (px).
+	size:     [f32; 2],
+	/// Where its caret's row ends ([`Face::caret`]).
+	caret:    Option<f32>,
+	/// The screen version it captures.
+	version:  Option<u64>,
+	/// The pane was laid out out of sight for it: its inline style and
+	/// whether it was paused before, to restore.
+	hidden:   Option<(Option<Box<InlineStyle>>, bool)>,
+}
+
+/// Pane `pane`'s screen version (none: no grid).
+fn version(app: &Tern, pane: u64) -> Option<u64> {
+	app.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref().or(p.ended.as_ref()))
+		.map(|t| t.screen().version())
+}
+
+/// Captures pane `pane`'s face now: from the stage while it shows, else
+/// laid out out of sight at the size it was last captured at.
+pub(super) fn take(app: &mut Tern, pane: u64) {
+	if app.park.taking.iter().any(|t| t.pane == pane) {
+		return;
+	}
+	app.park.due.retain(|&p| p != pane);
+	let Some(root) = app.stage.pane_root(pane) else {
+		return;
+	};
+	if app.stage.web(pane).is_some() {
+		return;
+	}
+	let off = app.ui.has_class(root, "off");
+	let hidden = if off {
+		let Some(size) = app
+			.park
+			.face(pane)
+			.map(|f| f.size)
+			.filter(|s| s[0] > 0.0 && s[1] > 0.0)
+		else {
+			return;
+		};
+		let inline = app.ui.node(root).inline.clone();
+		let paused = app.ui.has_class(root, "sf-paused");
+		app.ui.set_style(
+			root,
+			InlineStyle::new()
+				.with(P::Left, 0.0)
+				.with(P::Top, 0.0)
+				.with(P::Width, size[0])
+				.with(P::Height, size[1]),
+		);
+		app.ui.add_class(root, "sf-paused");
+		Some((inline, paused))
+	} else {
+		None
+	};
+	app.ui.add_class(root, "still");
+	if off {
+		draw_hidden(app, pane);
+	}
+	let size = app.ui.box_size(root);
+	if size[0] <= 0.0 || size[1] <= 0.0 {
+		restore(app, root, hidden);
+		return;
+	}
+	let version = version(app, pane);
+	let caret = caret_end(app, pane, root);
+	app.park.token = app.park.token.wrapping_add(1);
+	let token = app.park.token;
+	let card = app.park.geometry.card;
+	let face_w = if card[0] > 0.0 { card[0] } else { CARD_W.1 };
+	let zoom = (2.0 * scale(size, [face_w, FACE_H])).clamp(0.05, 1.0);
+	app.ui
+		.capture_subtree_local_then(root, zoom, move |app: &mut Tern, shot| {
+			develop(app, token, &shot);
+		});
+	app.park
+		.taking
+		.push(Taking { pane, token, root, size, caret, version, hidden });
+}
+
+/// Draws hidden pane `pane`'s grid at the box it was just laid out at,
+/// without resizing its program.
+fn draw_hidden(app: &mut Tern, pane: u64) {
+	let cx = surface::Cx::of(app, false);
+	let Tern { ui, stage, session, .. } = app;
+	let (Some((grid, views)), Some(p)) = (stage.surfaces_mut(pane), session.pane_mut(pane)) else {
+		ui.flush();
+		return;
+	};
+	let caption = p.label();
+	let me = surface::PaneCx {
+		id:       pane,
+		focused:  false,
+		caption:  &caption,
+		place:    None,
+		run_code: false,
+	};
+	if let Some(term) = p.term.as_mut().or(p.ended.as_mut()) {
+		surface::refresh_hidden(ui, grid, views, term, &me, &cx);
+	} else {
+		ui.flush();
+	}
+}
+
+/// Puts pane view `root` back as it was before a capture laid it out.
+fn restore(app: &mut Tern, root: NodeId, hidden: Option<(Option<Box<InlineStyle>>, bool)>) {
+	if !app.ui.contains(root) {
+		return;
+	}
+	app.ui.remove_class(root, "still");
+	let Some((inline, paused)) = hidden else {
+		return;
+	};
+	if !paused {
+		app.ui.remove_class(root, "sf-paused");
+	}
+	// A pane dealt back in flight has already received its live geometry.
+	if app.ui.has_class(root, "off") {
+		app.ui
+			.set_style(root, inline.map_or_else(InlineStyle::new, |s| *s));
+	}
+}
+
+/// Keeps capture `token`'s image as its pane's face when it succeeded, and
+/// wakes the next capture waiting.
+fn develop(app: &mut Tern, token: u64, shot: &Snapshot) {
+	let Some(at) = app.park.taking.iter().position(|t| t.token == token) else {
+		return;
+	};
+	let t = app.park.taking.swap_remove(at);
+	restore(app, t.root, t.hidden);
+	if shot.status() == SnapshotStatus::Ready && app.session.parked(t.pane) {
+		let face = Face {
+			pane:    t.pane,
+			size:    t.size,
+			caret:   t.caret,
+			shot:    Some(shot.clone()),
+			version: t.version,
+		};
+		match app.park.faces.iter_mut().find(|f| f.pane == t.pane) {
+			Some(f) => *f = face,
+			None => app.park.faces.push(face),
+		}
+		repaint(app, t.pane);
+	} else {
+		tracing::debug!(pane = t.pane, status = ?shot.status(), "parked face not captured");
+	}
+	let now = app.ui.now;
+	app.ui.wake_at(now);
+}
+
+/// Installs pane `pane`'s face on its cards.
+fn repaint(app: &mut Tern, pane: u64) {
+	let parts: Vec<Parts> = app
+		.park
+		.cards
+		.iter()
+		.filter(|c| c.pane == pane)
+		.map(|c| c.parts)
+		.chain(pile::parts(app, pane))
+		.collect();
+	for parts in parts {
+		paint(app, parts, pane);
+	}
+}
+
+/// Queues pane `pane`'s face for a capture.
+pub(super) fn want(app: &mut Tern, pane: u64) {
+	if !app.park.due.contains(&pane) && !app.park.taking.iter().any(|t| t.pane == pane) {
+		app.park.due.push(pane);
+		let now = app.ui.now;
+		app.ui.wake_at(now);
+	}
+}
+
+/// Queues every parked pane whose screen changed since its face.
+pub(super) fn want_changed(app: &mut Tern) {
+	let stale: Vec<u64> = app
+		.session
+		.park()
+		.cards()
+		.filter(|&pane| {
+			let now = version(app, pane);
+			app.park.face(pane).is_none_or(|f| f.version != now)
+		})
+		.collect();
+	for pane in stale {
+		want(app, pane);
+	}
+}
+
+/// Paid post-layout pass: starts the next waiting capture once none runs
+/// and the hand is still.
+pub fn fit(app: &mut Tern) {
+	if !app.park.taking.is_empty() || app.park.moving() {
+		return;
+	}
+	while !app.park.due.is_empty() {
+		let pane = app.park.due.remove(0);
+		if app.session.parked(pane) {
+			take(app, pane);
+			if !app.park.taking.is_empty() {
+				return;
+			}
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_face_frames_the_rows_down_to_the_caret() {
+		let size = [800.0, 600.0];
+		// A full terminal: its caret near the bottom shows the bottom.
+		assert_eq!(top_shown(size, Some(590.0), 200.0), 400.0);
+		// A fresh one: the caret near the top keeps the top.
+		assert_eq!(top_shown(size, Some(60.0), 200.0), 0.0);
+		// No caret (a full-screen program, a native block): the top.
+		assert_eq!(top_shown(size, None, 200.0), 0.0);
+		// A face taller than the pane shows it whole.
+		assert_eq!(top_shown(size, Some(590.0), 900.0), 0.0);
+	}
+}

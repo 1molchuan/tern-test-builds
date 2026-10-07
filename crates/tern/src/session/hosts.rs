@@ -34,7 +34,7 @@ use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::{DEFAULT_SPACE, Toast};
-use super::{PathBuf, Session, Space};
+use super::{Park, PathBuf, Session, Space};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::daemon::client::Update;
 #[cfg(not(target_arch = "wasm32"))]
@@ -567,7 +567,7 @@ impl Session {
 		let id = self.id_on(host);
 		self
 			.spaces
-			.push(Space { id, name, locked: false, note: None });
+			.push(Space { id, name, locked: false, note: None, park: Park::default() });
 		self.switch_space(id);
 		let cwd = if host == LOCAL {
 			self.start_dir()
@@ -608,6 +608,7 @@ impl Session {
 				name:   String::from(DEFAULT_SPACE),
 				locked: false,
 				note:   None,
+				park:   Park::default(),
 			});
 			self.space = space;
 			self.open_tab(space, self.home.clone());

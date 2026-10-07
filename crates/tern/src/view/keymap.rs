@@ -660,6 +660,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+tab", "show_previous_tab"),
 	("ctrl+alt+down", "peek"),
 	("ctrl+alt+up", "mission_control"),
+	// PCs keep Ctrl+Shift+↑↓ scrolling a line.
+	("apple:ctrl+shift+down", "park_pane"),
+	("pc:ctrl+alt+shift+j", "park_pane"),
+	("apple:ctrl+shift+up", "parked_panes"),
+	("pc:ctrl+alt+shift+u", "parked_panes"),
 	// Ctrl+Shift+C and Ctrl+Shift+V copy and paste where text is edited too
 	// (editors, text fields), so a terminal's keys never run anything else
 	// there.

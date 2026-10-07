@@ -130,17 +130,26 @@ there is no top-level scroll-position or clipboard field.
 | `inbox clear` | Clears all entries. |
 | `inbox close` | Closes the inbox. |
 | `peek [strip\|mission\|close]` | Opens the tab strip or Mission Control, or returns to the terminal. Defaults to `strip`. |
+| `park` | Parks the focused pane in the current session's parked panes. |
+| `park hand` | Opens the parked panes at rest with the first card selected. |
+| `park pick <n>` | Selects the open parked panes' card `n`, counting from 1. |
+| `park deal` | Brings the selected card back beside the focused pane (with the parked panes closed, the first card). |
+| `park close` | Closes the parked panes at rest. |
+| `park left` / `park right` | Moves the resting pile to the bottom left or right corner at once. |
 | `melt [<progress>]` | Closes the current session and plays its close effect to progress 0–1. Defaults to 1. |
 
 `alert` requires a focused pane and does not run the named command or exit
 its program. `inbox go` fails if the inbox is closed or has no selection.
 `peek` opens at rest, without transition motion, and waits for its overview
-capture to be ready. `melt 0` still closes the
+capture to be ready. `park` fails without a focused pane, `park hand` and
+`park deal` with nothing parked, and `park pick` past the last card; each
+waits for the cards' images to be captured. `melt 0` still closes the
 session; the argument controls only the effect's timeline. Progress is rounded
 to thousandths, and reduced motion uses a fade instead of a melt.
 
 State: `inbox` gives entries and selection, `tabs[].alert` gives tab attention,
-`peek` describes overview level and cards, and `melt` gives the active effect
+`peek` describes overview level and cards, `park` lists the parked cards
+with their stacks and states, the pile's corner and the open hand, and `melt` gives the active effect
 and progress. `sessions` reflects the closed session.
 
 ## Output and surface replay

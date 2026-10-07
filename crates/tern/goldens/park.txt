@@ -1,0 +1,32 @@
+# Parked panes: the pile on the stage's bottom edge (stack 2, the card that
+# needs you, standing taller in the attention color; card-form titles put an
+# emoji or a Nerd Fonts glyph and a code in each index), the pile in the
+# other corner, the hand risen from the bottom with its first card lifted,
+# the second card picked, and that card dealt back beside the focused pane.
+size 1280 800
+ready
+run "ls -G"
+split right
+split down
+feed "goldens/fixtures/park-rust.txt"
+focus up
+feed "goldens/fixtures/park-flaky.txt"
+focus down
+park
+alert waiting "Approve the edit to src/main.rs?"
+park
+wait 450
+shot park-pile
+park left
+wait 300
+shot park-pile-left
+park right
+park hand
+wait 300
+shot park-hand
+park pick 2
+wait 300
+shot park-hand-pick
+park deal
+wait 450
+shot park-dealt

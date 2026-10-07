@@ -1,0 +1,5 @@
+\e]2; RUST: Count Rust lines since commit\a$ git diff --stat a6a017e -- '*.rs' | tail -3
+ crates/tern/src/view/park/pile.rs    | 516 ++++++++++
+ crates/tern/src/session/park.rs      | 488 +++++++++
+ 38 files changed, 2841 insertions(+), 112 deletions(-)
+$ \e[?25h

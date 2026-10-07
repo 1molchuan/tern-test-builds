@@ -80,6 +80,8 @@
 //! | ↵ | restart an exited pane's shell |
 //! | ⇧⌘I | needs-attention inbox (↑↓ select, ↵ go to the pane, ⌫ dismiss, ⌘⌫ clear all, Esc close) |
 //! | ⌃⌥↓ / ⌃⌥↑ | tab peek / Mission Control, or back (open: ←→↑↓ select, ↵ open, ⇧F10 tab menu, Esc close) |
+//! | ⌃⇧↓ (PCs: Ctrl+Alt+Shift+J) | park the focused pane in the session's deck (`park`; text views and notebooks keep the chord: the palette's Park pane) |
+//! | ⌃⇧↑ (PCs: Ctrl+Alt+Shift+U) | the parked panes' hand, its first card lifted; again: deal the lifted card into the current tab (open: ←→ pick, ↵ deal, ⌫ close the pane, Esc or ⌃⇧↓ back) |
 //! | ⇧⌘S | horizontal ↔ vertical tabs |
 //! | ⌘B (PCs: Ctrl+Alt+Shift+\\) | hide the vertical tab column to a strip at the window's edge, or show it again (`sidebar`; ⌘B is a new branch in a git block, bold in a Markdown view or a SQLite sheet) |
 //! | ⌃⇧⇥ | show the previous tab (the last one shown; again: back) |
@@ -476,6 +478,11 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			file.is_some_and(Mode::is_text)
 		},
 		Action::Run(Command::ToggleSource) => matches!(file, Some(Mode::Rendered | Mode::Source)),
+		// Text views keep ⌃⇧↑↓ for their carets, notebooks for moving cells
+		// (the palette parks them); the open hand takes them anywhere.
+		Action::Run(Command::ParkPane | Command::ParkedPanes) => {
+			app.park.is_open() || !(file.is_some_and(Mode::is_text) || sql_editor || notebook)
+		},
 		Action::Run(Command::ToggleWrap) => file.is_some_and(Mode::is_code),
 		Action::Run(Command::NextChange | Command::PrevChange) => file.is_some(),
 		Action::Run(Command::InsertPath) => {

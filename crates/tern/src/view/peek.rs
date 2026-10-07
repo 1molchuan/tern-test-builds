@@ -566,9 +566,10 @@ fn activate(app: &mut Tern, index: usize, thumb: NodeId) {
 }
 
 /// Makes the overlay's views current before it shows; a tab swipe under
-/// way gives the stage up first.
+/// way or the parked panes' hand gives the stage up first.
 fn open_views(app: &mut Tern) {
 	super::tabswipe::settle(app);
+	super::park::close_now(app);
 	app.ui.flush();
 	sync_geometry(app);
 	thumbs::sync(app);

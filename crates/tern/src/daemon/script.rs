@@ -46,7 +46,7 @@ use super::{
 use crate::{
 	layout::{self, Axis, Corner, Dir, Node, Pip, Place, Removed, Side},
 	session::{
-		DEFAULT_SPACE,
+		DEFAULT_SPACE, Park,
 		attach::{SavedPane, SavedSpace, SavedTab, Structure},
 		file::SavedFile,
 		notebook::NotebookBlock,
@@ -789,6 +789,7 @@ impl Script {
 			name:   name.to_owned(),
 			locked: false,
 			note:   None,
+			park:   Park::default(),
 		});
 		self.structure.open_tab(session, tab, pane);
 		self.commit(true, &[])?;
@@ -1399,6 +1400,7 @@ impl Script {
 			name: String::from(DEFAULT_SPACE),
 			locked: false,
 			note: None,
+			park: Park::default(),
 		});
 		id
 	}
@@ -2238,8 +2240,20 @@ mod tests {
 	fn structure() -> Structure {
 		let mut s = Structure::default();
 		s.spaces = vec![
-			SavedSpace { id: 1, name: String::from("work"), locked: false, note: None },
-			SavedSpace { id: 5, name: String::from("play"), locked: false, note: None },
+			SavedSpace {
+				id:     1,
+				name:   String::from("work"),
+				locked: false,
+				note:   None,
+				park:   Park::default(),
+			},
+			SavedSpace {
+				id:     5,
+				name:   String::from("play"),
+				locked: false,
+				note:   None,
+				park:   Park::default(),
+			},
 		];
 		s.open_tab(1, 10, pane(2));
 		assert!(s.split(2, pane(3), 20, Axis::Row));

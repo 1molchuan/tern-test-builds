@@ -1,0 +1,474 @@
+/* Parked panes (view/park): the session's deck.
+
+   At rest, the pile (.pk-pile) on the stage's bottom edge: a half-disc
+   pocket of faint glass, and the cards fanned out of it about a pivot under
+   the edge (each .pk-card turns about its bottom center, which sits below
+   the edge), so only their tops show: the index (Deck tile, name) and the
+   state dot. Stack 2 (.calling) stands taller; the dots and the rims of
+   cards that need you are the pile's only color. The pile wraps between
+   the bottom corners away from the caret (pkOut*, pkIn*: out through the
+   near edge, in through the far one, the same way), sinks while the user
+   types, steps aside while the hand is open and opens wide under a dragged
+   pane (html.tn-dragging, .drop).
+
+   The hand (.pk-hand) is the peek from the bottom: the view moves the stage
+   up by --pk-push and the row (.pk-row) up from below; each card (.pk-hc) is
+   placed and turned on the arc inline.
+
+   Card faces are window px and never zoom; the hand's labels do. */
+
+.pk-pile {
+	position: absolute;
+	bottom: 0;
+	right: 10px;
+	z-index: 22;
+	display: none;
+	width: 232px;
+	height: 120px;
+	pointer-events: none;
+	transition: opacity 0.2s var(--ease);
+	&.has {
+		display: block;
+	}
+	&.at-l {
+		right: auto;
+		left: 10px;
+	}
+	&.away {
+		opacity: 0;
+		.pk-card {
+			pointer-events: none;
+		}
+	}
+	&.out-r {
+		animation: pkOutR 0.18s var(--ease) forwards;
+	}
+	&.out-l {
+		animation: pkOutL 0.18s var(--ease) forwards;
+	}
+	&.in-r {
+		animation: pkInR 0.36s var(--out);
+	}
+	&.in-l {
+		animation: pkInL 0.36s var(--out);
+	}
+	html.tn-dragging & {
+		display: block;
+		pointer-events: auto;
+	}
+}
+@keyframes pkOutR {
+	to {
+		transform: translateX(264px);
+	}
+}
+@keyframes pkOutL {
+	to {
+		transform: translateX(-264px);
+	}
+}
+@keyframes pkInR {
+	from {
+		transform: translateX(264px);
+	}
+}
+@keyframes pkInL {
+	from {
+		transform: translateX(-264px);
+	}
+}
+
+/* ---------- the pocket: a disc centered on the edge, whose lower half the
+   panel clips */
+.pk-pocket {
+	position: absolute;
+	left: 50%;
+	bottom: -84px;
+	width: 168px;
+	height: 168px;
+	margin-left: -84px;
+	border-radius: 50%;
+	background: light-dark(rgb(from var(--ink) r g b/2.5%), rgba(255, 255, 255, 0.03));
+	box-shadow:
+		inset 0 1px 0 var(--glass-hi),
+		inset 0 0 0 1px var(--l1);
+	transition:
+		transform 0.22s var(--out),
+		opacity 0.2s var(--ease),
+		background 0.15s var(--ease),
+		box-shadow 0.15s var(--ease);
+	.pk-pile.sunk & {
+		opacity: 0;
+	}
+	.pk-pile.sunk:hover & {
+		opacity: 1;
+	}
+	.pk-pile.drop & {
+		transform: scale(1.45);
+		opacity: 1;
+		background: rgb(from var(--accent) r g b/14%);
+		box-shadow:
+			inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%),
+			0 0 0 4px rgb(from var(--accent) r g b/8%);
+	}
+}
+.pk-drop-l {
+	position: absolute;
+	left: 50%;
+	bottom: 96px;
+	display: none;
+	height: 24px;
+	min-width: 56px;
+	padding: 0 10px;
+	align-items: center;
+	justify-content: center;
+	transform: translateX(-50%);
+	border-radius: 999px;
+	font-size: 12px;
+	font-weight: 500;
+	color: #fff;
+	background: var(--accent-fill);
+	box-shadow: 0 6px 18px -6px rgb(from var(--accent) r g b/70%);
+	zoom: var(--tn-zoom, 1);
+	.pk-pile.drop & {
+		display: flex;
+	}
+}
+
+/* ---------- the fan: each card's box reaches 40px under its face, so it
+   turns about a pivot 84px under the edge and the tops spread wide; 60px
+   wide, the index fits an emoji, a 6-letter code and the dot */
+.pk-fan {
+	position: absolute;
+	left: 50%;
+	bottom: 0;
+	width: 0;
+	height: 0;
+	transition: transform 0.3s var(--ease);
+	.pk-pile.sunk & {
+		transform: translateY(30px);
+	}
+	.pk-pile.sunk:hover & {
+		transform: none;
+	}
+}
+.pk-card {
+	position: absolute;
+	left: -30px;
+	bottom: -84px;
+	width: 60px;
+	height: 124px;
+	padding: 0;
+	border: 0;
+	background: none;
+	transform-origin: 50% 100%;
+	transition: transform 0.42s var(--out);
+	pointer-events: auto;
+	cursor: default;
+	.pk-c {
+		bottom: auto;
+		height: 84px;
+		transition: transform 0.18s var(--ease);
+	}
+	&:hover .pk-c {
+		transform: translateY(-10px);
+	}
+	&.arrive .pk-c {
+		animation: pkArrive 0.42s var(--out);
+	}
+	&.hop .pk-c {
+		animation: pkHop 0.6s var(--out);
+	}
+	/* the pile is small: the index is the tile, or a card-form title's emoji
+	   and code, and the dot (the full title is the card's tooltip) */
+	.pk-ix {
+		height: 18px;
+		gap: 3px;
+		padding: 0 4px;
+	}
+	.pk-dk .tn-dk {
+		--dk: 11px;
+	}
+	.pk-emoji {
+		font-size: 10px;
+	}
+	.pk-n {
+		display: none;
+	}
+	.pk-code {
+		display: inline;
+		&.off {
+			display: none;
+		}
+	}
+	.pk-suit {
+		width: 6px;
+		height: 6px;
+	}
+	.pk-face {
+		left: 3px;
+		right: 3px;
+		top: 18px;
+		bottom: 3px;
+		border-radius: 3px;
+	}
+	.pk-tile .tn-dk {
+		--dk: 18px;
+	}
+	.pk-st,
+	.pk-back {
+		display: none;
+	}
+}
+@keyframes pkArrive {
+	from {
+		transform: translateY(70px);
+		opacity: 0;
+	}
+}
+@keyframes pkHop {
+	40% {
+		transform: translateY(-22px);
+	}
+}
+
+/* ---------- a card (the pile's and the hand's) */
+.pk-c {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	border-radius: 7px;
+	background: var(--tn-pop, var(--card));
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 6px 16px -10px rgba(0, 0, 0, 0.45);
+	[data-theme='dark'] & {
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 0 0 1px rgba(0, 0, 0, 0.5),
+			0 8px 18px -10px rgba(0, 0, 0, 0.8);
+	}
+	&.calling {
+		box-shadow:
+			0 0 0 1px rgb(from var(--ink-pen) r g b/60%),
+			0 6px 16px -10px rgba(0, 0, 0, 0.45);
+	}
+	&.failed {
+		box-shadow:
+			0 0 0 1px rgb(from var(--bad) r g b/60%),
+			0 6px 16px -10px rgba(0, 0, 0, 0.45);
+	}
+}
+.pk-ix {
+	display: flex;
+	align-items: center;
+	height: 26px;
+	gap: 5px;
+	padding: 0 7px;
+}
+.pk-dk {
+	display: inline-flex;
+	flex: none;
+	.tn-dk {
+		--dk: 15px;
+	}
+}
+/* a card-form title's icon: an emoji or a Nerd Fonts glyph, in the grid's
+   face, which carries the Nerd Fonts symbols */
+.pk-emoji {
+	font-family: var(--tv-font);
+	font-size: 14px;
+	line-height: 1;
+}
+/* a card-form title's code: the pile's index (the hand shows it in the far
+   corner) */
+.pk-code {
+	display: none;
+	font: 700 8px/1 var(--mono);
+	color: var(--t1);
+}
+.pk-n {
+	flex: 1;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font: 500 11.5px/1 var(--mono);
+	color: var(--t1);
+}
+.pk-suit {
+	flex: none;
+	margin-left: auto;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--t4);
+	.pk-c.working & {
+		background: var(--live);
+	}
+	.pk-c.calling & {
+		background: var(--ink-pen);
+	}
+	.pk-c.failed & {
+		background: var(--bad);
+	}
+}
+.pk-face {
+	position: absolute;
+	left: 6px;
+	right: 6px;
+	top: 26px;
+	bottom: 24px;
+	overflow: hidden;
+	border-radius: 4px;
+	background: var(--tv-bg);
+	box-shadow: inset 0 0 0 1px var(--l1);
+}
+.pk-tile {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	&.off {
+		display: none;
+	}
+	.tn-dk {
+		--dk: 30px;
+	}
+}
+.pk-st {
+	position: absolute;
+	left: 7px;
+	right: 24px;
+	bottom: 0;
+	height: 24px;
+	display: flex;
+	align-items: center;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font: 400 10.5px/1 var(--mono);
+	color: var(--t3);
+	.pk-c.calling & {
+		color: var(--ink-pen);
+	}
+	.pk-c.failed & {
+		color: var(--bad);
+	}
+}
+/* the playing card's second index, upside down in the far corner */
+.pk-back {
+	position: absolute;
+	right: 6px;
+	bottom: 5px;
+	display: inline-flex;
+	transform: rotate(180deg);
+	opacity: 0.7;
+	.tn-dk {
+		--dk: 12px;
+	}
+}
+.pk-bc {
+	font: 700 9.5px/1 var(--mono);
+	letter-spacing: 0.02em;
+	color: var(--t2);
+}
+
+/* ---------- the hand */
+.pk-hand {
+	position: absolute;
+	inset: 0;
+	z-index: 30;
+	display: none;
+	outline: none;
+	pointer-events: none;
+	&.open {
+		display: block;
+	}
+	&.open .pk-row,
+	&.open .pk-away {
+		pointer-events: auto;
+	}
+}
+.pk-away {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: var(--pk-push);
+	cursor: default;
+}
+.pk-row {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: var(--pk-push);
+	overflow: hidden;
+	box-shadow: inset 0 1px 0 var(--l1);
+}
+.pk-gh {
+	position: absolute;
+	top: 14px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 18px;
+	transform: translateX(-50%);
+	white-space: nowrap;
+	font-size: 12.5px;
+	font-weight: 550;
+	letter-spacing: -0.01em;
+	color: var(--t2);
+	zoom: var(--tn-zoom, 1);
+	&.calling {
+		color: var(--ink-pen);
+		&::before {
+			content: '';
+			width: 6px;
+			height: 6px;
+			border-radius: 50%;
+			background: var(--ink-pen);
+		}
+	}
+	&.off {
+		display: none;
+	}
+}
+.pk-gk {
+	font: 400 11.5px/1 var(--mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--t3);
+}
+.pk-hc {
+	position: absolute;
+	width: var(--pk-card-w);
+	height: var(--pk-card-h);
+	transform-origin: 50% 100%;
+	cursor: default;
+	transition:
+		left 0.3s var(--out),
+		top 0.3s var(--out),
+		transform 0.3s var(--out);
+	.pk-c {
+		border-radius: 10px;
+		transition:
+			transform 0.18s var(--ease),
+			box-shadow 0.18s var(--ease);
+	}
+	&:hover .pk-c {
+		transform: translateY(-8px);
+	}
+	&.sel .pk-c,
+	&.sel:hover .pk-c {
+		transform: translateY(-16px);
+		box-shadow:
+			0 0 0 2px var(--accent),
+			0 0 0 5px rgb(from var(--accent) r g b/18%),
+			0 14px 30px -14px rgba(0, 0, 0, 0.5);
+	}
+	&:active .pk-c {
+		transform: translateY(-14px) scale(0.985);
+	}
+}

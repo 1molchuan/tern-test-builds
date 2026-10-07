@@ -1,0 +1,6 @@
+\e]2;🧪 FLAKY: Fix flaky park tests\a$ cargo nextest run -p stencil-tern -E 'test(/park/)'
+    Starting 23 tests across 2 binaries
+        PASS [   0.046s] session::park::tests::parking_a_split_pane_collapses_its_split
+        FAIL [   0.211s] view::park::tests::a_pane_dropped_on_the_pile_is_parked
+     Summary [   0.325s] 23 tests run: 22 passed, 1 failed
+$ \e[?25h

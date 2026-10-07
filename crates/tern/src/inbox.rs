@@ -176,13 +176,16 @@ impl Inbox {
 
 impl Session {
 	/// Records `alert` in pane `pane` (its inbox entry and the unseen mark
-	/// its tab shows), with one line of `detail`.
+	/// its tab shows), with one line of `detail`. A parked pane that alert
+	/// calls for attention moves to its deck's calling stack
+	/// ([`crate::session::park`]).
 	pub fn record(&mut self, pane: u64, alert: Alert, detail: String) {
 		let Some(p) = self.pane_mut(pane) else {
 			return;
 		};
 		p.alert = Some(alert);
 		self.inbox.push(pane, alert, detail);
+		self.call_parked(pane, alert);
 		self.version += 1;
 	}
 

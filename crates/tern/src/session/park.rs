@@ -1,0 +1,461 @@
+//! Parked panes: each session's deck ([`Park`]), panes out of every tab
+//! whose programs keep running.
+//!
+//! Parking ([`Session::park_pane`]) takes a pane out of its tab into its
+//! session's deck: its split collapses, or its tab closes when it was the
+//! tab's only pane; `PiPs` it owned stay in the tab with the block taking
+//! its area over, as when it closes. The deck keeps two stacks, oldest
+//! first: `quiet` for parked panes, `calling` for those that came to need
+//! attention while parked (any alert but a bell: [`Session::record`]), which
+//! stay there once seen. Dealing a card ([`Session::deal`]) splits it into
+//! the current tab beside the focused block and focuses it, whichever
+//! session's deck held it; parked panes do not remember where they came
+//! from. Closing a parked pane, or its session, ends it like any other.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Alert, Session, Tab, hosts, pip};
+use crate::layout::{Dir, Node};
+
+/// A session's parked panes (the deck): panes out of every tab whose
+/// programs keep running, quiet ones first, then those calling for
+/// attention, each stack oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Park {
+	/// Stack 1: parked panes, oldest first.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub quiet:   Vec<u64>,
+	/// Stack 2: panes that came to need attention while parked, in the
+	/// order they did.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub calling: Vec<u64>,
+}
+
+impl Park {
+	/// Every card in deck order: stack 1, then stack 2.
+	pub fn cards(&self) -> impl Iterator<Item = u64> + '_ {
+		self.quiet.iter().chain(&self.calling).copied()
+	}
+
+	/// The card dealt first: the head of stack 1, else of stack 2.
+	pub fn first(&self) -> Option<u64> {
+		self.cards().next()
+	}
+
+	/// How many panes are parked.
+	pub const fn len(&self) -> usize {
+		self.quiet.len() + self.calling.len()
+	}
+
+	/// Whether no pane is parked.
+	pub const fn is_empty(&self) -> bool {
+		self.quiet.is_empty() && self.calling.is_empty()
+	}
+
+	/// Whether pane `pane` is parked here.
+	pub fn holds(&self, pane: u64) -> bool {
+		self.quiet.contains(&pane) || self.calling.contains(&pane)
+	}
+
+	/// Whether parked pane `pane` came to need attention (stack 2).
+	pub fn calls(&self, pane: u64) -> bool {
+		self.calling.contains(&pane)
+	}
+
+	/// Parks pane `pane` at the tail of stack 2 when `calling`, else of
+	/// stack 1.
+	fn push(&mut self, pane: u64, calling: bool) {
+		if calling {
+			self.calling.push(pane);
+		} else {
+			self.quiet.push(pane);
+		}
+	}
+
+	/// Moves quiet card `pane` to the tail of stack 2; false when it is not
+	/// in stack 1.
+	fn call(&mut self, pane: u64) -> bool {
+		let Some(at) = self.quiet.iter().position(|&id| id == pane) else {
+			return false;
+		};
+		self.quiet.remove(at);
+		self.calling.push(pane);
+		true
+	}
+
+	/// Takes card `pane` out of the deck.
+	pub(super) fn remove(&mut self, pane: u64) {
+		self.retain(|id| id != pane);
+	}
+
+	/// Keeps only the cards `keep` accepts, in order.
+	pub(super) fn retain(&mut self, mut keep: impl FnMut(u64) -> bool) {
+		self.quiet.retain(|&id| keep(id));
+		self.calling.retain(|&id| keep(id));
+	}
+
+	/// Its cards through `f` (ids to and from a host's daemon), without
+	/// those `f` drops.
+	pub(super) fn filter_map(&self, f: impl Fn(u64) -> Option<u64>) -> Self {
+		Self {
+			quiet:   self.quiet.iter().filter_map(|&id| f(id)).collect(),
+			calling: self.calling.iter().filter_map(|&id| f(id)).collect(),
+		}
+	}
+}
+
+impl Session {
+	/// The current session's deck.
+	pub fn park(&self) -> &Park {
+		&self.current_space().park
+	}
+
+	/// Session `space`'s deck.
+	pub fn park_of(&self, space: u64) -> Option<&Park> {
+		self.space_of(space).map(|s| &s.park)
+	}
+
+	/// Whether any session's deck holds `pane`.
+	pub fn parked(&self, pane: u64) -> bool {
+		self.parked_in(pane).is_some()
+	}
+
+	/// The session whose deck holds pane `pane`.
+	pub fn parked_in(&self, pane: u64) -> Option<u64> {
+		self
+			.spaces
+			.iter()
+			.find(|s| s.park.holds(pane))
+			.map(|s| s.id)
+	}
+
+	/// Session `space`'s deck, mutably.
+	fn park_mut(&mut self, space: u64) -> Option<&mut Park> {
+		self
+			.spaces
+			.iter_mut()
+			.find(|s| s.id == space)
+			.map(|s| &mut s.park)
+	}
+
+	/// Parks pane `pane` (a tab's leaf or a `PiP`) at the tail of its
+	/// session's stack 1 — or stack 2 when it already needs attention (its
+	/// alert is anything but a bell). Its split collapses, or its tab closes
+	/// when it was the only pane; `PiPs` it owned stay with the block taking
+	/// its area over (the tab's last leaf lands its front `PiP` as the tab's
+	/// pane instead). False, nothing changed, for an unknown or already
+	/// parked pane.
+	pub fn park_pane(&mut self, pane: u64) -> bool {
+		if self.parked(pane) {
+			return false;
+		}
+		let Some(at) = self.tab_of(pane) else {
+			return false;
+		};
+		let tab = &self.tabs[at];
+		let (space, lone, floats) =
+			(tab.space, tab.root == Node::Leaf(pane), tab.pip(pane).is_some());
+		tracing::debug!(id = pane, space, "pane parked");
+		if lone {
+			if !self.hand_over_pips(at, pane, pip::OVER_PARKED) {
+				self.remove_tab(at);
+			}
+		} else {
+			if !floats {
+				self.hand_over_pips(at, pane, pip::OVER_PARKED);
+			}
+			self.detach(pane);
+		}
+		let calling = self
+			.pane(pane)
+			.and_then(|p| p.alert)
+			.is_some_and(Alert::is_calling);
+		if let Some(park) = self.park_mut(space) {
+			park.push(pane, calling);
+		}
+		self.touch();
+		true
+	}
+
+	/// Deals parked pane `pane` into the current tab beside its focused
+	/// block (on its right) and focuses it, marking it seen; a card of
+	/// another session's deck moves to the current session. With no tab
+	/// here, or a tab on another host, it gets a new tab of its own: in the
+	/// current session, or (a program cannot move machines) in the session
+	/// that parked it when the current one is on another host. False when
+	/// `pane` isn't parked.
+	pub fn deal(&mut self, pane: u64) -> bool {
+		let Some(from) = self.parked_in(pane) else {
+			return false;
+		};
+		if let Some(park) = self.park_mut(from) {
+			park.remove(pane);
+		}
+		let host = hosts::host_of(pane);
+		let beside = self
+			.tab()
+			.map(Tab::zoom_target)
+			.filter(|&target| hosts::host_of(target) == host);
+		tracing::debug!(id = pane, beside, "parked pane dealt");
+		let placed = beside.is_some_and(|target| {
+			let split = self.id_on(host);
+			self.tab_mut().is_some_and(|tab| {
+				tab.zoomed = false;
+				tab.root.insert(target, pane, split, Dir::Right)
+			})
+		});
+		if !placed {
+			let space = if hosts::host_of(self.space) == host {
+				self.space
+			} else {
+				from
+			};
+			let id = self.id_on(host);
+			tracing::debug!(id, pane, space, "tab created");
+			self
+				.plugin_events
+				.push(crate::plugins::Event::TabCreated { tab: id });
+			self.tabs.push(Tab {
+				id,
+				space,
+				name: None,
+				color: None,
+				root: Node::Leaf(pane),
+				focus: pane,
+				zoomed: false,
+				pips: Vec::new(),
+			});
+		}
+		self.focus(pane);
+		true
+	}
+
+	/// Moves parked pane `pane` from stack 1 to the tail of its deck's
+	/// stack 2 when `alert` calls for attention (anything but a bell); a
+	/// card already in stack 2 keeps its place.
+	pub(crate) fn call_parked(&mut self, pane: u64, alert: Alert) {
+		if !alert.is_calling() {
+			return;
+		}
+		for space in &mut self.spaces {
+			if space.park.call(pane) {
+				tracing::debug!(id = pane, space = space.id, "parked pane calling");
+				return;
+			}
+		}
+	}
+
+	/// Keeps host `host`'s decks to panes that exist and sit in no tab, each
+	/// in one place (an adopted structure).
+	pub(super) fn settle_parks(&mut self, host: hosts::HostId) {
+		let known: HashSet<u64> = self.panes.iter().map(|p| p.id).collect();
+		let mut placed: HashSet<u64> = self.tabs.iter().flat_map(Tab::blocks).collect();
+		for space in self
+			.spaces
+			.iter_mut()
+			.filter(|s| hosts::host_of(s.id) == host)
+		{
+			space
+				.park
+				.retain(|id| known.contains(&id) && placed.insert(id));
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+	use crate::{
+		layout::{Axis, Corner},
+		settings::Settings,
+	};
+
+	/// A session whose shells never start (no wake).
+	fn session() -> Session {
+		Session::new(Settings::default(), PathBuf::from("/tmp"), true)
+	}
+
+	/// A session whose tab is `a | b`, focus on `b`.
+	fn two() -> (Session, u64, u64) {
+		let mut s = session();
+		let a = s.focus_id().expect("a pane");
+		s.split(Axis::Row);
+		let b = s.focus_id().expect("a second pane");
+		(s, a, b)
+	}
+
+	#[test]
+	fn parking_a_split_pane_collapses_its_split_and_keeps_its_program() {
+		let (mut s, a, b) = two();
+		assert!(s.park_pane(b));
+		let tab = s.tab().expect("the tab stays");
+		assert_eq!(tab.root, Node::Leaf(a));
+		assert_eq!(s.focus_id(), Some(a), "the heir takes focus");
+		assert!(s.pane(b).is_some(), "parking never ends a pane");
+		assert_eq!(s.tab_of(b), None);
+		assert_eq!(s.park().quiet, [b]);
+		assert_eq!(s.pane_space(b), Some(s.space));
+		assert!(!s.park_pane(b), "already parked");
+		assert!(!s.park_pane(u64::MAX), "unknown");
+	}
+
+	#[test]
+	fn a_parked_owners_pips_stay_in_the_tab() {
+		let (mut s, a, b) = two();
+		s.split(Axis::Row);
+		let c = s.focus_id().expect("third");
+		assert!(s.float(c, Some(b), Some(Corner::TopLeft)));
+		assert!(s.park_pane(b));
+		assert_eq!(s.pip(c).map(|p| p.owner), Some(a), "the heir takes its PiP");
+		assert!(!s.parked(c));
+		// The tab's last leaf: its PiP lands as the tab's pane instead.
+		assert!(s.park_pane(a));
+		let tab = s.tab().expect("the landed PiP keeps the tab");
+		assert_eq!(tab.root, Node::Leaf(c));
+		assert!(tab.pips.is_empty());
+		assert_eq!(s.focus_id(), Some(c));
+		assert_eq!(s.park().quiet, [b, a]);
+	}
+
+	#[test]
+	fn parking_a_tabs_only_pane_closes_the_tab_and_shows_a_neighbor() {
+		let (mut s, a, b) = two();
+		s.new_tab();
+		let c = s.focus_id().expect("the second tab's pane");
+		assert!(s.park_pane(c));
+		assert_eq!(s.tabs.len(), 1);
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![a, b]));
+		assert_eq!(s.focus_id(), Some(b));
+		// A session's last tab: the session stays, empty.
+		let other = s.new_space(None);
+		let d = s.focus_id().expect("the new session's pane");
+		assert!(s.park_pane(d));
+		assert_eq!(s.space, other);
+		assert!(s.tab().is_none());
+		assert!(s.pane(d).is_some());
+		assert_eq!(s.park().quiet, [d]);
+	}
+
+	#[test]
+	fn the_deck_deals_quiet_cards_oldest_first_then_calling_ones() {
+		let (mut s, a, b) = two();
+		s.split(Axis::Row);
+		let c = s.focus_id().expect("third");
+		for pane in [a, b, c] {
+			assert!(s.park_pane(pane));
+		}
+		assert_eq!(s.park().quiet, [a, b, c]);
+		assert_eq!(s.park().first(), Some(a));
+		s.record(a, Alert::Waiting, String::from("Allow edit?"));
+		assert_eq!(s.park().cards().collect::<Vec<_>>(), [b, c, a]);
+		assert_eq!(s.park().first(), Some(b));
+		assert!(s.deal(b));
+		assert!(s.deal(c));
+		assert_eq!(s.park().first(), Some(a), "stack 1 empty: stack 2's head");
+		assert_eq!(s.park().len(), 1);
+	}
+
+	#[test]
+	fn a_calling_alert_moves_a_quiet_card_to_calling_for_good() {
+		let (mut s, a, b) = two();
+		s.split(Axis::Row);
+		for pane in [a, b] {
+			assert!(s.park_pane(pane));
+		}
+		s.record(a, Alert::Bell, String::new());
+		assert_eq!(s.park().quiet, [a, b], "a bell does not call");
+		s.record(b, Alert::Waiting, String::from("Allow edit?"));
+		s.record(a, Alert::Done(1), String::from("cargo test · exit 1"));
+		assert_eq!(s.park().calling, [b, a]);
+		assert!(s.park().quiet.is_empty());
+		s.record(b, Alert::AgentDone, String::new());
+		assert_eq!(s.park().calling, [b, a], "a calling card keeps its place");
+		s.clear_inbox();
+		assert_eq!(s.pane(b).and_then(|p| p.alert), None);
+		assert_eq!(s.park().calling, [b, a], "seen, it stays in stack 2");
+		assert!(s.park().calls(b));
+	}
+
+	#[test]
+	fn a_pane_already_calling_parks_into_calling() {
+		let (mut s, a, b) = two();
+		s.split(Axis::Row);
+		s.record(a, Alert::Exited(130), String::from("exit 130 · /tmp"));
+		s.record(b, Alert::Bell, String::new());
+		assert!(s.park_pane(a));
+		assert!(s.park_pane(b));
+		assert_eq!(s.park().quiet, [b]);
+		assert_eq!(s.park().calling, [a]);
+	}
+
+	#[test]
+	fn dealing_splits_the_focused_block_and_focuses_the_card_seen() {
+		let (mut s, a, b) = two();
+		let home = s.space;
+		assert!(s.park_pane(a));
+		s.record(a, Alert::Waiting, String::from("Allow edit?"));
+		s.split(Axis::Column);
+		let c = s.focus_id().expect("a pane below");
+		assert!(s.deal(a));
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![b, c, a]));
+		assert_eq!(s.focus_id(), Some(a));
+		assert_eq!(s.pane(a).and_then(|p| p.alert), None);
+		assert!(s.inbox.entries().iter().all(|e| e.pane != a));
+		assert!(s.park().is_empty());
+		assert!(!s.deal(a), "no longer parked");
+		// Another session's card, into a session with no tab: a tab of its
+		// own there.
+		assert!(s.park_pane(b));
+		let other = s.new_space(None);
+		let d = s.focus_id().expect("the new session's pane");
+		assert!(s.park_pane(d));
+		assert!(s.deal(b));
+		let tab = s.tab().expect("a tab of its own");
+		assert_eq!((tab.space, tab.root.leaves()), (other, vec![b]));
+		assert_eq!(s.focus_id(), Some(b));
+		assert!(s.park_of(home).is_some_and(Park::is_empty));
+		assert!(s.deal(d));
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![b, d]));
+	}
+
+	#[test]
+	fn jumping_to_a_parked_pane_deals_it_back() {
+		let (mut s, a, b) = two();
+		assert!(s.park_pane(a));
+		s.focus(a);
+		assert!(!s.parked(a));
+		assert_eq!(s.focus_id(), Some(a));
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![b, a]));
+	}
+
+	#[test]
+	fn rescuing_orphans_leaves_parked_panes_alone() {
+		let (mut s, _, b) = two();
+		assert!(s.park_pane(b));
+		s.rescue_orphans(hosts::LOCAL, None);
+		assert!(s.parked(b));
+		assert!(!s.is_pip(b));
+		assert!(s.tabs.iter().all(|t| t.pips.is_empty()));
+	}
+
+	#[test]
+	fn closing_a_parked_pane_or_its_session_ends_it() {
+		let (mut s, a, b) = two();
+		assert!(s.park_pane(b));
+		s.close_pane(b);
+		assert!(s.pane(b).is_none());
+		assert!(s.park().is_empty());
+		let other = s.new_space(None);
+		s.split(Axis::Row);
+		let d = s.focus_id().expect("a second pane");
+		assert!(s.park_pane(d));
+		s.close_space(other);
+		assert!(s.pane(d).is_none(), "closing its session ends a parked pane");
+		assert!(!s.parked(d));
+		assert!(s.pane(a).is_some());
+	}
+}

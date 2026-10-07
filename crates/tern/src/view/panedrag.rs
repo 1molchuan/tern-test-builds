@@ -18,7 +18,8 @@
 //! and the vertical tab list accept
 //! it too ([`attach_tab`]): the pane moves into that tab, in any session.
 //! The session button and the vertical list's session heads take it into a
-//! new tab of that session ([`attach_space`]). A pane dropped on itself or
+//! new tab of that session ([`attach_space`]); the parked panes' pile on the
+//! stage's bottom edge parks it (`park`). A pane dropped on itself or
 //! its own tab changes nothing; one dropped on another host's session or
 //! tab stays put and a toast says why; Esc or dropping elsewhere cancels.
 //! Files dragged over a pane show where they land on the same overlay
@@ -254,13 +255,14 @@ pub fn begin(app: &mut Tern, pane: u64) {
 	}
 }
 
-/// The dragged pane, when the drag over the window is ours.
-fn accepts(app: &Tern, ev: &Event) -> Option<u64> {
+/// The dragged pane, when the drag over the window is ours (the parked
+/// panes' pile takes it too, `park::pile`).
+pub fn accepts(app: &Tern, ev: &Event) -> Option<u64> {
 	app.pane_drag.dragging.filter(|_| ev.kinds.text)
 }
 
 /// The pane a drop carries (`tern-pane:<id>`).
-fn payload(ev: &Event) -> Option<u64> {
+pub fn payload(ev: &Event) -> Option<u64> {
 	ev.data
 		.as_ref()
 		.and_then(|d| d.text.as_deref())
@@ -480,7 +482,7 @@ fn zone(r: Rect, place: Place, stage: [f32; 2], size: (f32, f32)) -> Rect {
 }
 
 /// Clears the drag: overlay, lifted pane, highlighted tabs.
-fn clear(app: &mut Tern) {
+pub fn clear(app: &mut Tern) {
 	set_hover(app, None);
 	if let Some(pane) = app.pane_drag.dragging.take()
 		&& let Some(view) = app.stage.pane_root(pane)

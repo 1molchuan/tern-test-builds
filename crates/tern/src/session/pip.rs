@@ -35,6 +35,11 @@ pub const PROFILE_SIZE: (f32, f32) = (520.0, 320.0);
 pub const CARLY_SIZE: (f32, f32) = (340.0, 420.0);
 /// How many `PiPs` one owner takes before a gentle warning.
 const MANY: usize = 8;
+/// Why a `PiP` became its tab's block: the block it floated over closed.
+pub(super) const OVER_CLOSED: &str = "It was a picture in picture over the closed block";
+/// Why a `PiP` became its tab's block: the block it floated over was
+/// parked (`session::park`).
+pub(super) const OVER_PARKED: &str = "It was a picture in picture over the parked block";
 
 impl Tab {
 	/// The panes of its split tree drawn: all of them, or only the zoomed
@@ -378,9 +383,10 @@ impl Session {
 
 	/// Leaf `gone` leaves tab `at`'s tree for good or for another tab: its
 	/// `PiPs` follow the leaf taking its area over; the tab's last leaf lands
-	/// its front `PiP` as the tab's pane instead. True when a `PiP` landed (the
-	/// tab stays).
-	pub(super) fn hand_over_pips(&mut self, at: usize, gone: u64) -> bool {
+	/// its front `PiP` as the tab's pane instead, with a toast saying `why`
+	/// ([`OVER_CLOSED`], [`OVER_PARKED`]). True when a `PiP` landed (the tab
+	/// stays).
+	pub(super) fn hand_over_pips(&mut self, at: usize, gone: u64, why: &str) -> bool {
 		let tab = &mut self.tabs[at];
 		let heir = tab.root.heir(gone);
 		match layout::on_leaf_removed(&mut tab.pips, gone, heir) {
@@ -393,7 +399,7 @@ impl Session {
 				self.toasts.push(Toast {
 					level: stencil_kit::ToastLevel::Info,
 					text:  format!("Kept {name} as a block"),
-					sub:   String::from("It was a picture in picture over the closed block"),
+					sub:   String::from(why),
 					pane:  Some(front),
 				});
 				true
@@ -403,9 +409,10 @@ impl Session {
 
 	/// Makes host `host`'s adopted structure whole: drops `PiPs` of unknown
 	/// panes or panes already in a tree, rebinds `PiPs` whose owner is no leaf
-	/// to their tab's first leaf, and re-homes panes in no tab (an older
-	/// window republished without `PiPs`) as `PiPs` of tab `prefer` (else the
-	/// host's first tab), bottom right, with a toast. Nothing is lost.
+	/// to their tab's first leaf, and re-homes panes in no tab and no deck
+	/// (an older window republished without `PiPs`) as `PiPs` of tab
+	/// `prefer` (else the host's first tab), bottom right, with a toast.
+	/// Nothing is lost; parked panes stay parked (`session::park`).
 	pub(super) fn rescue_orphans(&mut self, host: hosts::HostId, prefer: Option<u64>) {
 		let known: std::collections::HashSet<u64> = self.panes.iter().map(|p| p.id).collect();
 		let mut placed = std::collections::HashSet::new();
@@ -428,6 +435,7 @@ impl Session {
 				tab.focus = leaves[0];
 			}
 		}
+		placed.extend(self.spaces.iter().flat_map(|s| s.park.cards()));
 		let orphans: Vec<u64> = self
 			.panes
 			.iter()
@@ -476,7 +484,7 @@ impl Session {
 	}
 
 	/// Checks the `PiP` invariants: every owner a leaf, no `PiP` in a tree, each
-	/// pane in one tab at most, focus on one of the tab's blocks.
+	/// pane in one tab or deck at most, focus on one of the tab's blocks.
 	#[cfg(debug_assertions)]
 	pub(super) fn check_pips(&self) {
 		let mut seen = std::collections::HashSet::new();
@@ -494,6 +502,10 @@ impl Session {
 				let fresh = seen.insert(id);
 				debug_assert!(fresh, "pane {id} is in two places");
 			}
+		}
+		for id in self.spaces.iter().flat_map(|s| s.park.cards()) {
+			let fresh = seen.insert(id);
+			debug_assert!(fresh, "parked pane {id} is in two places");
 		}
 	}
 }

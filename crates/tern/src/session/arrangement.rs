@@ -750,7 +750,7 @@ mod tests {
 	use super::*;
 	use crate::{
 		layout::Place,
-		session::{Alert, Space},
+		session::{Alert, Park, Space},
 		settings::Settings,
 	};
 
@@ -998,6 +998,7 @@ mod tests {
 			name:   String::from("far"),
 			locked: false,
 			note:   None,
+			park:   Park::default(),
 		});
 		s.tabs.push(Tab {
 			id:     hosts::tagged(1, 51),

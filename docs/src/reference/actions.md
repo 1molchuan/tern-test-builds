@@ -22,7 +22,7 @@ from every loaded plugin.
 
 ## Commands
 
-Tern has 173 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
+Tern has 175 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
 
 ```lua
 tern.override("split_right", function(cx)
@@ -58,6 +58,8 @@ Every command can be overridden. The override is consulted at the top of the com
 | `focus_tabs` | Focus tab list |  |
 | `peek` | Peek at tabs |  |
 | `mission_control` | Mission Control |  |
+| `park_pane` | Park pane | Takes the focused pane out of its tab into the session's parked panes; its program keeps running. With the parked panes open, closes them |
+| `parked_panes` | Parked panes | Opens the session's parked panes with the first card selected; open, brings the selected one back beside the focused pane |
 | `inbox` | Show needs-attention inbox |  |
 | `clear_inbox` | Clear needs-attention inbox |  |
 

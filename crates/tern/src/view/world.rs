@@ -170,6 +170,10 @@ pub enum World {
 	/// The gesture is the harness's `swipe up|down [X Y] [to P] [hold]`.
 	#[op("peek [{level}]")]
 	Peek(Option<super::peek::Level>),
+	/// Parked panes: park, the hand, dealing, the pile's corner
+	/// ([`super::park::Op`]).
+	#[op(flatten)]
+	Park(super::park::Op),
 	/// Closes the current session, playing that much of the melt over its
 	/// last frame (0–1, default 1).
 	///
@@ -497,6 +501,10 @@ impl scenario::World for World {
 				app.render();
 				super::peek::show(app, level.unwrap_or(super::peek::Level::Peek));
 				return Ok(Settle::Until { done: super::peek::ready, then: SETTLED_MS });
+			},
+			Self::Park(op) => {
+				op.run(app).map_err(CommandError::Failed)?;
+				return Ok(Settle::Until { done: super::park::ready, then: SETTLED_MS });
 			},
 			Self::Melt(progress) => {
 				return Ok(super::melt::run(app, progress.unwrap_or(super::melt::Progress::END)));
@@ -1198,6 +1206,7 @@ impl Tern {
 		// Past `json!`'s recursion limit: set on its own.
 		state["quicklook"] = super::quicklook::state(self);
 		state["lightbox"] = super::lightbox::state(self);
+		state["park"] = super::park::state(self);
 		state["term_link"] = super::termlinks::state(self);
 		state["gate"] = super::gate::state(self);
 		state["task_manager_blocks"] = super::procs::state(self);

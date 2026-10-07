@@ -17,11 +17,12 @@
 //! dragged to new places in either list ([`tabdrag`]); panes
 //! are dragged onto each other or onto tabs ([`panedrag`]); the status line
 //! shows in every layout on request ([`tabbar::sync_line`]); tab peek and
-//! Mission Control float over the panel ([`peek`]); three fingers swiping
-//! sideways cycle the tabs ([`tabswipe`]). Settings… (⌘,) docks the
-//! preferences as a sheet at the stage's right edge, the panes live beside it
-//! ([`prefs`], the kit's scaffold). Over everything, a desktop window's
-//! closed-beta gate ([`gate`]): signed out, waiting for the browser,
+//! Mission Control float over the panel ([`peek`]); parked panes wait in a
+//! pile on the stage's bottom edge and rise from it as a hand ([`park`]);
+//! three fingers swiping sideways cycle the tabs ([`tabswipe`]). Settings… (⌘,)
+//! docks the preferences as a sheet at the stage's right edge, the panes live
+//! beside it ([`prefs`], the kit's scaffold). Over everything, a desktop
+//! window's closed-beta gate ([`gate`]): signed out, waiting for the browser,
 //! waitlisted or failed, until a Stencil account with Tern access signs in.
 //! Behind it, a desktop window updates itself ([`update`]): a Restart to
 //! update pill in the chrome once a new build is ready. At the top right,
@@ -87,6 +88,7 @@ pub mod notebook;
 pub mod open;
 pub mod palette;
 pub mod panedrag;
+pub mod park;
 pub mod peek;
 pub mod picker;
 pub mod picture;
@@ -161,6 +163,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("themes.css", include_str!("../../styles/themes.css")),
 	("inbox.css", include_str!("../../styles/inbox.css")),
 	("peek.css", include_str!("../../styles/peek.css")),
+	("park.css", include_str!("../../styles/park.css")),
 	("tabswipe.css", include_str!("../../styles/tabswipe.css")),
 	("deck.css", include_str!("../../styles/deck.css")),
 	("tabs.css", include_str!("../../styles/tabs.css")),
@@ -291,6 +294,8 @@ pub struct Tern {
 	pub inbox:          inbox::Inbox,
 	/// Tab peek and Mission Control.
 	pub peek:           peek::Peek,
+	/// Parked panes: the pile and the hand.
+	pub park:           park::View,
 	/// Retained tab frames, shared by both overview levels.
 	pub thumbs:         thumbs::Thumbs,
 	/// Three fingers swiping between tabs.
@@ -453,6 +458,7 @@ impl Tern {
 			tint: None,
 			inbox: inbox::Inbox::default(),
 			peek: peek::Peek::default(),
+			park: park::View::default(),
 			thumbs: thumbs::Thumbs::default(),
 			tabswipe: tabswipe::TabSwipe::default(),
 			launch: window::Launch::default(),
@@ -523,6 +529,7 @@ impl Tern {
 		fps::mount(&mut app);
 		inbox::mount(&mut app);
 		peek::mount(&mut app);
+		park::mount(&mut app);
 		tabswipe::mount(&mut app);
 		zoom::mount(&mut app);
 		pip::mount(&mut app);
@@ -588,6 +595,7 @@ impl Tern {
 		prefs::sync(self);
 		files::sync(self);
 		peek::sync(self);
+		park::sync(self);
 		find::sync(self);
 		palette::sync(self);
 		inbox::sync(self);
@@ -764,6 +772,7 @@ impl Tern {
 		tabbar::sync(self);
 		tabdrag::sync(self);
 		peek::screens_changed(self);
+		park::dodge(self);
 		find::sync(self);
 	}
 
@@ -875,6 +884,7 @@ impl TermHost for Tern {
 	fn grid_typed(&mut self, id: u64) {
 		tabbar::typed(self);
 		pip::typed(self, id);
+		park::typed(self);
 	}
 
 	/// A `file://` link, or a target that is a path (`./README.md`,

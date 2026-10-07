@@ -563,18 +563,20 @@ impl Doc for Tern {
 		let stage = stage::tick(self);
 		let pip = super::pip::tick(self);
 		let peek = peek::tick(self, now_ms);
+		let park = super::park::tick(self, now_ms);
 		let files = super::files::rows::tick(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		let git = super::git::tick(self, now_ms);
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		let git = false;
-		stage || pip || peek || files || git || launching || backlogged
+		stage || pip || peek || park || files || git || launching || backlogged
 	}
 
 	fn fit(&mut self) {
 		let _span = tracing::trace_span!("view_fit").entered();
 		stage::fit(self);
 		peek::fit(self);
+		super::park::fit(self);
 		// Last: whether this frame draws anyway is known once the fits wrote.
 		super::thumbs::retire(self);
 	}
