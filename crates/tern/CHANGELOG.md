@@ -42,7 +42,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Settings › General › Shell takes a path starting with `~/`, such as `~/.local/bin/nu`
 - Linux: Tern no longer ignores every key behind Sommelier (as in a Googlebook's Linux VM), or when the system lacks libxkbcommon or a keyboard layout from the compositor: it then types with the system's default layout, else US
 - A command that resets the terminal, such as `reset` or `kitten __benchmark__`, no longer counts as still running after it ends, so closing its tab no longer asks to end it
-- Remote hosts: looking for Tern hosts on your tailnet no longer leaves a "handshake failed: timed out" line in each host's log or ties up one of its connection slots for seconds
+- Remote hosts: looking for Tern hosts on your tailnet, or turning one down whose host key is new or changed, no longer leaves a "handshake failed: timed out" line in the host's log or ties up one of its connection slots for seconds
 - Remote windows: Tern on a Mac and a window attached to that Mac from another one show the same tabs again, whichever opens first, instead of each showing only its own
 - Browser blocks: the page zooms with ⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) and Settings › Appearance › Font size like the rest of Tern, instead of keeping its size
 

@@ -901,5 +901,6 @@ strip = "none"
 # stencil_shipping; normal builds keep upstream diagnostics. See its CHANGELOG.
 [patch.crates-io]
 merman-render = { path = "vendor/merman-render" }
+noq-proto = { path = "vendor/noq-proto" }
 taffy = { path = "vendor/taffy" }
 tracing-core = { path = "vendor/tracing-core" }
