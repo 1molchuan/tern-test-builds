@@ -723,6 +723,32 @@ impl FontSystem {
 		(face.glyph(ch) != 0).then_some((id, &*face))
 	}
 
+	/// [`Self::face_for_char`] for consumers that draw glyphs from the face's
+	/// own tables (resvg in diagram rasterization and canvas PNG export). On
+	/// macOS a face whose glyphs CoreText alone can draw (PingFang's `hvgl`
+	/// outlines on recent macOS) gives way to the first face of CoreText's
+	/// cascade list that maps `ch` with outlines or glyph images, such as
+	/// Hiragino Sans for Chinese. `None` when no such face maps `ch`.
+	pub fn drawable_face_for_char(
+		&mut self,
+		style: &TextStyle,
+		ch: char,
+	) -> Option<(FaceId, &Face)> {
+		let (id, _) = self.face_for_char(style, ch)?;
+		#[cfg(coretext)]
+		let id = {
+			let face = &mut self.faces[id as usize];
+			if face.platform.has_glyph_tables(&face.data) {
+				id
+			} else {
+				let mut chain = Vec::new();
+				self.resolve_chain(style, &mut chain);
+				backend::drawable_fallback(self, chain[0].face, ch)?
+			}
+		};
+		Some((id, &self.faces[id as usize]))
+	}
+
 	/// Face `id`'s sfnt with its glyph outlines, for consumers that draw
 	/// glyphs themselves (diagram rasterization with resvg). A CoreText
 	/// system face's [`Face::data`] holds only the tables shaping reads, so

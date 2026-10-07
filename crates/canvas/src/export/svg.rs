@@ -383,7 +383,8 @@ impl Writer<'_> {
 		Some(block)
 	}
 
-	/// Notes the faces `block`'s characters are drawn with.
+	/// Notes the faces `block`'s characters are drawn with, as resvg can draw
+	/// them ([`FontSystem::drawable_face_for_char`]).
 	fn collect_faces(&mut self, block: &Block) {
 		let Some(faces) = &mut self.faces else {
 			return;
@@ -402,7 +403,7 @@ impl Writer<'_> {
 		if faces.style.insert(key) {
 			let primary = self
 				.fonts
-				.face_for_char(&style, 'a')
+				.drawable_face_for_char(&style, 'a')
 				.map(|(id, f)| (id, f.index));
 			add(&mut faces.found, primary, Some(text::family(self.look)));
 		}
@@ -414,7 +415,7 @@ impl Writer<'_> {
 			if faces.seen.insert((key.0, key.1, ch)) {
 				let face = self
 					.fonts
-					.face_for_char(&style, ch)
+					.drawable_face_for_char(&style, ch)
 					.map(|(id, f)| (id, f.index));
 				add(&mut faces.found, face, None);
 			}

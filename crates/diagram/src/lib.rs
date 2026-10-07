@@ -12,7 +12,7 @@
 //! also available as premultiplied RGBA through resvg for export.
 //! Characters those fonts lack (Chinese labels) are measured and
 //! drawn in the faces the text stack falls back to for them, as everywhere
-//! else in the UI ([`Fonts`]).
+//! else in the UI, unless resvg cannot draw that face ([`Fonts`]).
 
 mod config;
 mod labels;
@@ -219,7 +219,11 @@ fn translation(node: Node) -> (f64, f64) {
 /// faces, plus, as diagrams need them, the faces the text stack falls back
 /// to for characters those lack (a system CJK font such as PingFang SC for
 /// Chinese labels), picked by the same font matching as the UI's own text.
-/// Fallback faces load on demand, so a `Fonts` serves one thread.
+///
+/// Where only CoreText draws that face's glyphs (`PingFang`'s `hvgl`
+/// outlines), the next cascade face resvg can draw stands in
+/// ([`FontSystem::drawable_face_for_char`]). Fallback faces load on demand, so
+/// a `Fonts` serves one thread.
 pub struct Fonts(RefCell<FontsInner>);
 
 /// The state behind [`Fonts`].
@@ -270,7 +274,7 @@ impl FontsInner {
 			families: vec![Family::Named(MONO_FAMILY.to_owned())],
 			..TextStyle::default()
 		};
-		let (id, face) = self.text.face_for_char(&style, ch)?;
+		let (id, face) = self.text.drawable_face_for_char(&style, ch)?;
 		if id < self.page {
 			return None;
 		}

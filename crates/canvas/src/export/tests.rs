@@ -442,6 +442,26 @@ fn png_decodes_at_twice_the_view_size() {
 	assert_eq!(info.height, (written.view.h * 2.0).ceil() as u32);
 }
 
+/// Chinese text draws in a face resvg can draw instead of coming out blank
+/// (on macOS, PingFang carries only `hvgl` outlines). Without such an
+/// installed CJK font there is nothing to check.
+#[test]
+fn png_draws_chinese_text() {
+	let style = stencil_text::TextStyle {
+		families: vec![stencil_text::Family::Named(text::family(Look::Clean).to_owned())],
+		..stencil_text::TextStyle::default()
+	};
+	if fonts().drawable_face_for_char(&style, '浏').is_none() {
+		return;
+	}
+	let png_of = |label: &str| {
+		let mut b = Builder::new();
+		b.add(0.0, 0.0, rect(300.0, 80.0, label));
+		png(&b.doc(Look::Clean), None, false, &Options::default(), &mut fonts(), SCALE).unwrap()
+	};
+	assert!(png_of("浏览器") != png_of(""), "Chinese text draws");
+}
+
 #[test]
 fn png_of_a_huge_document_is_clamped() {
 	let mut b = Builder::new();

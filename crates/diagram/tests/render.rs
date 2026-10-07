@@ -174,14 +174,16 @@ fn layout_matches_chrome_view_boxes() {
 }
 
 /// Chinese labels draw in the face the text stack falls back to for them (a
-/// system CJK font such as PingFang SC) instead of Berkeley Mono's hatched
-/// `.notdef`, and node boxes fit that face's advances. Without an installed
-/// CJK font there is nothing to fall back to, and nothing to check.
+/// system CJK font such as PingFang SC, or Hiragino Sans where PingFang's
+/// outlines are `hvgl`) instead of Berkeley Mono's hatched `.notdef` or
+/// nothing, and node boxes fit that face's advances. Without an installed
+/// CJK font resvg can draw there is nothing to fall back to, and nothing to
+/// check.
 #[test]
 fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 	let style = stencil_text::TextStyle::default();
 	if stencil_text::FontSystem::new()
-		.face_for_char(&style, '客')
+		.drawable_face_for_char(&style, '客')
 		.is_none()
 	{
 		return;

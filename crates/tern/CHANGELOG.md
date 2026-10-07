@@ -32,6 +32,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Focusing a picture in picture no longer renames its tab; the tab keeps the name and icon of the pane it floats over
 - omp's browser no longer takes your focus or switches tabs when a page focuses a field (macOS), and loads pages it opens while you're in another tab instead of staying blank
 - Browser blocks: pages zoom with ⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) and Settings › Appearance › Font size, and on macOS ⌘C, ⌘V, ⌘X, ⌘A, ⌘Z and Edit › Undo work in pages
+- Chinese text no longer comes out blank in Mermaid diagrams and canvas PNG exports (macOS)
 - Nushell as your login shell: Tern picks up its `PATH` again and finds omp; Settings › General › Shell also takes paths starting with `~/`, such as `~/.local/bin/nu`
 - Linux: Tern no longer ignores every key behind Sommelier (Googlebook and ChromeOS Linux VMs) or on systems without libxkbcommon or a keyboard layout from the compositor
 - Closing a tab after `reset` or another command that resets the terminal no longer asks to end a command that already finished

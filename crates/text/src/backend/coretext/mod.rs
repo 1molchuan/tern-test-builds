@@ -472,6 +472,11 @@ const HEAVY_TABLES: [&[u8; 4]; 12] = [
 	b"COLR", b"CPAL",
 ];
 
+/// Tables a glyph reader without CoreText draws glyphs from (resvg: outlines,
+/// SVG documents, color bitmaps). Apple's `hvgl` outlines, the only ones
+/// PingFang carries on recent macOS, are not among them.
+const GLYPH_TABLES: [&[u8; 4]; 6] = [b"glyf", b"CFF ", b"CFF2", b"sbix", b"CBDT", b"SVG "];
+
 /// Which of a CoreText font's tables [`sfnt_from_tables`] copies.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tables {
@@ -484,14 +489,12 @@ pub enum Tables {
 /// Rebuilds an in-memory sfnt from the font's tables, the `which` ones (like
 /// Skia's `SkTypeface_Mac::onOpenStream`).
 pub fn sfnt_from_tables(font: &CTFont, which: Tables) -> Vec<u8> {
-	// SAFETY: plain getter on a live font.
-	let Some(tags) = (unsafe { font.available_tables(CTFontTableOptions::NoOptions) }) else {
+	let tags = table_tags(font);
+	if tags.is_empty() {
 		return Vec::new();
-	};
+	}
 	let mut tables: Vec<(u32, CFRetained<CFData>)> = Vec::new();
-	for index in 0..tags.count() {
-		// SAFETY: the array holds `count()` unboxed table tags.
-		let tag = unsafe { tags.value_at_index(index) } as usize as u32;
+	for tag in tags {
 		if which == Tables::Shaping
 			&& HEAVY_TABLES
 				.iter()
@@ -534,6 +537,43 @@ pub fn sfnt_from_tables(font: &CTFont, which: Tables) -> Vec<u8> {
 	out
 }
 
+/// The tags of `font`'s tables.
+fn table_tags(font: &CTFont) -> SmallVec<[u32; 32]> {
+	// SAFETY: plain getter on a live font.
+	let Some(tags) = (unsafe { font.available_tables(CTFontTableOptions::NoOptions) }) else {
+		return SmallVec::new();
+	};
+	(0..tags.count())
+		// SAFETY: the array holds `count()` unboxed table tags.
+		.map(|index| unsafe { tags.value_at_index(index) } as usize as u32)
+		.collect()
+}
+
+/// Whether `font` carries glyphs in [`GLYPH_TABLES`].
+fn has_glyph_tables(font: &CTFont) -> bool {
+	table_tags(font).into_iter().any(|tag| {
+		GLYPH_TABLES
+			.iter()
+			.any(|glyphs| u32::from_be_bytes(**glyphs) == tag)
+	})
+}
+
+/// Whether `font` maps `ch` (`CTFontGetGlyphsForCharacters`).
+fn maps(font: &CTFont, ch: char) -> bool {
+	let mut units = [0u16; 2];
+	let units = ch.encode_utf16(&mut units);
+	let mut glyphs = [0u16; 2];
+	// SAFETY: `units.len()` UTF-16 units and as many glyph slots, both live for
+	// the call.
+	unsafe {
+		font.glyphs_for_characters(
+			NonNull::from(&*units).cast(),
+			NonNull::from(&mut glyphs).cast(),
+			units.len() as isize,
+		)
+	}
+}
+
 /// CoreText objects of a face at the base size (system faces always; data
 /// faces lazily).
 #[derive(Default)]
@@ -563,6 +603,12 @@ impl FaceHandle {
 		self
 			.base(data)
 			.map(|font| sfnt_from_tables(font, Tables::All))
+	}
+
+	/// Whether the face carries glyphs a reader without CoreText draws
+	/// ([`GLYPH_TABLES`]).
+	pub fn has_glyph_tables(&mut self, data: &[u8]) -> bool {
+		self.base(data).is_some_and(has_glyph_tables)
 	}
 }
 
@@ -646,6 +692,33 @@ pub fn fallback(
 	let font = for_string(base, str::from_utf8(&utf8[..len]).ok()?);
 	let found = system_face(fonts, font)?;
 	(found != primary && fonts.faces[found as usize].glyph(ch) != 0).then_some(found)
+}
+
+/// The first face of CoreText's cascade list from `primary` (the user's
+/// preferred languages) that maps `ch` and carries [`GLYPH_TABLES`], for
+/// consumers that draw glyphs from the font's own tables. Faces that fail
+/// either test are never loaded.
+pub fn drawable_fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> Option<FaceId> {
+	let face = &mut fonts.faces[primary as usize];
+	let base = face.platform.base(&face.data)?;
+	// SAFETY: plain CoreText query; `None` selects the user's languages.
+	let list = unsafe { base.default_cascade_list_for_languages(None) }?;
+	// SAFETY: the array holds only font descriptors.
+	let list = unsafe { list.cast_unchecked::<CTFontDescriptor>() };
+	for descriptor in list.iter() {
+		// SAFETY: a null matrix selects the identity transform.
+		let font = unsafe { CTFont::with_font_descriptor(&descriptor, BASE_SIZE, ptr::null()) };
+		if !maps(&font, ch) || !has_glyph_tables(&font) {
+			continue;
+		}
+		if let Some(found) = system_face(fonts, font)
+			&& found != primary
+			&& fonts.faces[found as usize].glyph(ch) != 0
+		{
+			return Some(found);
+		}
+	}
+	None
 }
 
 /// Glyph advances of one font instance at one size, in 16.16 px, from
