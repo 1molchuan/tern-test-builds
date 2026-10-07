@@ -142,11 +142,13 @@ html.lay-studio {
 			display: none;
 		}
 	}
+	/* an app icon is a full-bleed squircle: sized to the ink of a Nerd
+	   Fonts glyph (0.84em), so it stands as tall as a session's icon */
 	.tn-face {
 		display: block;
 		flex: none;
-		width: 13px;
-		height: 13px;
+		width: 0.84em;
+		height: 0.84em;
 		&.g {
 			width: auto;
 			height: auto;
