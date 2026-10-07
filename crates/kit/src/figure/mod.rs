@@ -320,8 +320,8 @@ pub fn settle_figures() -> bool {
 	FIGURES.with_borrow_mut(|f| f.receive(true))
 }
 
-/// Hash of `value`.
-fn hash(value: impl Hash) -> u64 {
+/// Hash of `value` (figure and model fence keys).
+pub(crate) fn hash(value: impl Hash) -> u64 {
 	let mut hasher = FxHasher::default();
 	value.hash(&mut hasher);
 	hasher.finish()

@@ -605,6 +605,237 @@ fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
 }
 
 #[test]
+fn model_fences_draw_as_they_stream_and_show_an_empty_finish_as_code() {
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let body = app.ui.body();
+	let stage = |ui: &Ui<App>, root: NodeId| {
+		let [fig] = with_class(ui, root, "m3d")[..] else {
+			panic!("one model figure")
+		};
+		assert_eq!(ui.node(fig).tag(), Some(stencil_ui::Tag::Figure));
+		let [body] = with_class(ui, fig, "m3d-body")[..] else {
+			panic!("one model body")
+		};
+		assert_eq!(attr(ui, body, "role").as_deref(), Some("img"));
+		let [stage] = with_class(ui, body, "m3d-stage")[..] else {
+			panic!("one stage")
+		};
+		stage
+	};
+	let head = |ui: &Ui<App>, root: NodeId| ui.text_content(with_class(ui, root, "mfig-head")[0]);
+	let facts = |ui: &Ui<App>, root: NodeId| ui.text_content(with_class(ui, root, "m3d-facts")[0]);
+	// Worker results show once the app's callbacks run, as a capture does.
+	let settle = |app: &mut App| {
+		while stencil_kit::model::settle_models() {
+			app.ui.update(0.0);
+			stencil_ui::run_callbacks(app);
+		}
+		app.ui.update(0.0);
+	};
+
+	let open = "Look:\n\n```obj\nv 0 0 0\nv 1 0";
+	let view = MarkdownView::default().source(open).streaming(true);
+	let mut handle = Component::mount(view, &mut app.ui, body);
+	settle(&mut app);
+	let size = app.ui.box_size(stage(&app.ui, handle.root));
+	let figure = app.ui.box_size(with_class(&app.ui, handle.root, "m3d")[0]);
+	assert!(
+		size[0] == figure[0] && size[1] == 320.0,
+		"the figure's width, a fixed height: {size:?} in {figure:?}"
+	);
+	assert_eq!(head(&app.ui, handle.root), "obj", "nothing has arrived");
+	let [reset] = with_class(&app.ui, handle.root, "m3d-reset")[..] else {
+		panic!("a reset button")
+	};
+	assert_eq!(attr(&app.ui, reset, "aria-label").as_deref(), Some("Reset view"));
+
+	// Two whole faces arrived; the third is still being written.
+	let partial = format!("{open} 0\nv 0 1 0\nv 1 1 0\nf 1 2 3\nf 2 4 3\nf 1 2");
+	handle.set_source(&mut app.ui, &partial);
+	settle(&mut app);
+	assert_eq!(app.ui.box_size(stage(&app.ui, handle.root)), size, "the box holds still");
+	assert_eq!(facts(&app.ui, handle.root), "2 triangles");
+
+	handle.set_streaming(false);
+	handle.set_source(&mut app.ui, &format!("{partial} 4\n```"));
+	app.ui.update(0.0);
+	assert_eq!(app.ui.box_size(stage(&app.ui, handle.root)), size, "finished, same box");
+	assert_eq!(facts(&app.ui, handle.root), "3 triangles", "decided when it finished");
+
+	// A point cloud counts its points; the language shows lowercased.
+	let cloud = "~~~PLY\nply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float \
+	             y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 0\n~~~";
+	handle.set_source(&mut app.ui, cloud);
+	app.ui.update(0.0);
+	stage(&app.ui, handle.root);
+	assert_eq!(head(&app.ui, handle.root), "ply3 points");
+
+	// A finished fence without geometry shows as its code.
+	handle.set_source(&mut app.ui, "```obj\nv 0 0 0\n```");
+	app.ui.update(0.0);
+	assert!(with_class(&app.ui, handle.root, "m3d").is_empty());
+	let [code] = with_class(&app.ui, handle.root, "code")[..] else {
+		panic!("the empty model is one code block")
+	};
+	assert_eq!(
+		app.ui
+			.text_content(with_class(&app.ui, code, "code-head")[0])
+			.trim_end_matches("Copy"),
+		"obj"
+	);
+
+	// A mapped render (an editor) shows the code it edits.
+	let src = "```obj\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n```";
+	let (doc, map) = stencil_markdown::parse_mapped(
+		src,
+		&stencil_markdown::Options::default(),
+		&stencil_markdown::Definitions::default(),
+	);
+	let root = app.ui.create(stencil_ui::Tag::Div);
+	app.ui.add_class(root, "md");
+	app.ui.append(body, root);
+	let (mut runs, mut blocks, mut highlights) = (Vec::new(), Vec::new(), Vec::new());
+	let hooks = stencil_kit::markdown::Hooks::default();
+	let sink = stencil_kit::markdown::Sink { src, map: &map, runs: &mut runs, blocks: &mut blocks };
+	stencil_kit::markdown::Builder::new(&mut app.ui, &hooks, &mut highlights)
+		.sink(sink)
+		.build(root, &doc);
+	assert!(with_class(&app.ui, root, "m3d").is_empty());
+	assert_eq!(with_class(&app.ui, root, "code").len(), 1, "the fence is its code block");
+}
+
+/// A finished model fence that holds no model is a code block to the window
+/// too: scrolled deep into it, it keeps its lines' height and draws the lines
+/// there, never collapsing to a stage-sized spacer (which threw a viewport
+/// inside it back up).
+#[test]
+fn a_model_fence_shown_as_code_keeps_its_lines_deep_in_a_window() {
+	// No `end_header`: the PLY never parses.
+	let rows: String = (0..600).map(|i| format!("{i}.5 0 0\n")).collect();
+	let source = format!(
+		"```ply\nply\nformat ascii 1.0\nelement vertex 600\nproperty float x\nproperty float \
+		 y\nproperty float z\n\n{rows}```"
+	);
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let body = app.ui.body();
+	let view = MarkdownView::default().source(source).window(0.0..600.0);
+	let mut handle = Component::mount(view, &mut app.ui, body);
+	app.ui.update(0.0);
+	for top in [0.0, 3000.0, 6000.0] {
+		handle.set_window(&mut app.ui, Some(top..top + 600.0));
+		app.ui.update(0.0);
+		let height = app.ui.box_size(handle.root)[1];
+		assert!(height > 600.0 * 20.0, "as tall as its lines at {top}: {height}");
+	}
+	assert!(with_class(&app.ui, handle.root, "m3d").is_empty());
+	assert!(
+		app.ui.text_content(handle.root).contains("285.5 0 0"),
+		"the lines in the window are drawn"
+	);
+}
+
+#[test]
+fn a_streamed_vrml_fence_is_a_model_figure() {
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let body = app.ui.body();
+	let open = "```wrl\n#VRML V2.0 utf8\nShape { geometry IndexedFaceSet {\n coord Coordinate { \
+	            point [ 0 0 0, 1 0 0, 1 1 0, 0 1 0 ] }\n coordIndex [ 0 1 2 -1 0 2";
+	let view = MarkdownView::default().source(open).streaming(true);
+	let mut handle = Component::mount(view, &mut app.ui, body);
+	while stencil_kit::model::settle_models() {
+		app.ui.update(0.0);
+		stencil_ui::run_callbacks(&mut app);
+	}
+	app.ui.update(0.0);
+	let [fig] = with_class(&app.ui, handle.root, "m3d")[..] else {
+		panic!("the streamed wrl fence is a model figure")
+	};
+	assert_eq!(with_class(&app.ui, fig, "m3d-stage").len(), 1);
+	let head = app
+		.ui
+		.text_content(with_class(&app.ui, fig, "mfig-head")[0]);
+	assert_eq!(head, "wrl1 triangle", "the closed face arrived, the open one not yet");
+
+	handle.set_streaming(false);
+	handle.set_source(&mut app.ui, &format!("{open} 3 -1 ]\n}} }}\n```"));
+	app.ui.update(0.0);
+	let facts = app
+		.ui
+		.text_content(with_class(&app.ui, handle.root, "m3d-facts")[0]);
+	assert_eq!(facts, "2 triangles");
+}
+
+#[test]
+fn a_zoom_over_an_inline_model_never_scrolls_the_page() {
+	use stencil_ui::ScrollPhase::{Began, Changed, Ended, None as Idle};
+
+	let mut app = App { ui: Ui::new() };
+	stencil_kit::install(&mut app.ui);
+	let errors = app
+		.ui
+		.add_sheet("scroller.css", ".scroller{height:300px;overflow:auto}");
+	assert!(errors.is_empty(), "{errors:?}");
+	app.ui.set_viewport(800.0, 600.0, 1.0);
+	let scroller = app.ui.create(stencil_ui::Tag::Div);
+	app.ui.add_class(scroller, "scroller");
+	let body = app.ui.body();
+	app.ui.append(body, scroller);
+	let filler = "Words.\n\n".repeat(12);
+	let src = format!("{filler}```obj\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n```\n\n{filler}");
+	let handle = Component::mount(MarkdownView::default().source(&src), &mut app.ui, scroller);
+	app.ui.update(0.0);
+	let [stage] = with_class(&app.ui, handle.root, "m3d-stage")[..] else {
+		panic!("one stage")
+	};
+	app.ui.set_scroll(scroller, 0.0, 400.0);
+	app.ui.update(0.0);
+	let r = app.ui.rect(stage);
+	let (x, y) = (r.x + r.w / 2.0, r.y.max(0.0) + 20.0);
+	assert!(y < 300.0, "the stage shows in the scroller at {r:?}");
+	let top = app.ui.node(scroller).scroll[1];
+	let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+	let mut t = 0.0;
+	let mut wheel = |app: &mut App, dy: f32, precise: bool, phase, momentum, mods| {
+		t += 16.0;
+		Ui::handle_input(app, |app| &mut app.ui, InputEvent::Wheel {
+			x,
+			y,
+			dx: 0.0,
+			dy,
+			precise,
+			phase,
+			momentum,
+			mods,
+		});
+		app.ui.update(t);
+		app.ui.node(scroller).scroll[1]
+	};
+
+	// A mouse wheel tick with Ctrl zooms the model only.
+	assert_eq!(wheel(&mut app, 100.0, false, Idle, Idle, ctrl), top);
+	// A trackpad zoom keeps its whole gesture, including the momentum that
+	// coasts on after Ctrl is let go.
+	for (dy, phase, momentum, mods) in [
+		(4.0, Began, Idle, ctrl),
+		(12.0, Changed, Idle, ctrl),
+		(0.0, Ended, Idle, ctrl),
+		(18.0, Idle, Began, Modifiers::default()),
+		(9.0, Idle, Changed, Modifiers::default()),
+		(0.0, Idle, Ended, Modifiers::default()),
+	] {
+		assert_eq!(wheel(&mut app, dy, true, phase, momentum, mods), top, "{phase:?} {momentum:?}");
+	}
+	// Without Ctrl the wheel scrolls the page past the model.
+	assert!(wheel(&mut app, 100.0, false, Idle, Idle, Modifiers::default()) > top);
+}
+
+#[test]
 fn streaming_code_keeps_its_colors_between_highlight_batches() {
 	let mut app = App { ui: Ui::new() };
 	stencil_kit::install(&mut app.ui);

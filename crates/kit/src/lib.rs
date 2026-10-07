@@ -22,6 +22,7 @@ pub mod fuzzy;
 pub mod highlight;
 pub mod js;
 pub mod lens;
+pub mod model;
 pub mod motion;
 pub mod particles;
 pub mod scroll;

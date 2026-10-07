@@ -24,7 +24,9 @@
 //! - Code blocks: one `span` per line, highlighted in the background by
 //!   [`highlight::Fill`], labeled with the lowercased fence language. Cached
 //!   colors survive streaming updates and remounts while new spans arrive;
-//!   wasm32 stays plain. [`Hooks::on_code`] may mount its own view instead.
+//!   wasm32 stays plain. [`Hooks::on_code`] may mount its own view instead;
+//!   with [`MarkdownView::fences`] each render records the blocks it drew
+//!   ([`MarkdownHandle::take_fences`]) for a host adding its own controls.
 //! - Code spans: newlines shown as spaces; `code.ref[data-go]` for artifact
 //!   paths; a `span.chip` color chip before a hex color. Their text is a text
 //!   node unless [`MarkdownView::on_code_span`] draws it.
@@ -66,6 +68,7 @@
 use std::{collections::BTreeMap, ops::Range, rc::Rc, sync::Arc};
 
 mod figure;
+mod model;
 mod window;
 
 use stencil_color::Rgba8;
@@ -183,6 +186,35 @@ pub struct CodeBlock<'b> {
 	pub text:  &'b str,
 }
 
+/// A code block kit drew itself (not [`Hooks::on_code`]), recorded with
+/// [`Hooks::fences`]: the host may add controls to its head and content
+/// under its code (stencil-surface's Run).
+#[derive(Clone, Debug)]
+pub struct Fence {
+	/// Its position among the source's code blocks, from 0: the same in
+	/// every render of the source, whatever a window mounts.
+	pub index: u32,
+	/// `div.code`.
+	pub card:  NodeId,
+	/// `div.code-head`: the language label, then Copy.
+	pub head:  NodeId,
+	/// The Copy button.
+	pub copy:  NodeId,
+	/// The fence language, lowercased (empty for none).
+	pub lang:  String,
+	/// The source holding the code (shared with the Copy button).
+	text:      Arc<str>,
+	/// The code's bytes in `text`.
+	range:     Range<usize>,
+}
+
+impl Fence {
+	/// The code.
+	pub fn code(&self) -> &str {
+		&self.text[self.range.clone()]
+	}
+}
+
 /// The host's callbacks for a render.
 pub struct Hooks<A: 'static> {
 	/// Copy button clicked (receives the code).
@@ -201,6 +233,9 @@ pub struct Hooks<A: 'static> {
 	pub on_task:      Option<OnTask<A>>,
 	/// Mounts a code block's view instead of the static one.
 	pub on_code:      Option<OnCode<A>>,
+	/// Records the code blocks kit draws itself, for a host adding its own
+	/// controls to them ([`MarkdownHandle::take_fences`]).
+	pub fences:       bool,
 }
 
 impl<A: 'static> Default for Hooks<A> {
@@ -213,6 +248,7 @@ impl<A: 'static> Default for Hooks<A> {
 			on_image:     None,
 			on_task:      None,
 			on_code:      None,
+			fences:       false,
 		}
 	}
 }
@@ -227,6 +263,7 @@ impl<A: 'static> Clone for Hooks<A> {
 			on_image:     self.on_image.clone(),
 			on_task:      self.on_task.clone(),
 			on_code:      self.on_code.clone(),
+			fences:       self.fences,
 		}
 	}
 }
@@ -268,6 +305,8 @@ pub struct Built {
 	/// A mounted line of a windowed code block, whose height every line
 	/// shares: the spacers of the lines not mounted take it once measured.
 	pub code_line:      Option<NodeId>,
+	/// The code blocks drawn, with [`Hooks::fences`].
+	pub fences:         Vec<Fence>,
 }
 
 /// A drawn mermaid figure.
@@ -504,6 +543,14 @@ impl<A: 'static> MarkdownView<A> {
 		self.streaming = streaming;
 		self
 	}
+
+	/// Records the code blocks each render draws ([`Hooks::fences`]), for
+	/// [`MarkdownHandle::take_fences`].
+	#[must_use]
+	pub const fn fences(mut self, fences: bool) -> Self {
+		self.hooks.fences = fences;
+		self
+	}
 }
 
 /// A mounted [`MarkdownView`].
@@ -537,6 +584,8 @@ pub struct MarkdownHandle<A: 'static> {
 	prepared:     window::Prepared,
 	/// Source-byte intervals of the mounted rich-content rows.
 	source_rows:  Vec<(Range<usize>, NodeId)>,
+	/// The code blocks the last render drew, until taken.
+	fences:       Vec<Fence>,
 }
 
 impl<A: 'static> Handle for MarkdownHandle<A> {
@@ -556,6 +605,14 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// [`MarkdownView::definitions`]) for the next [`Self::set_source`].
 	pub fn set_definitions(&mut self, defs: Rc<Definitions>) {
 		self.defs = defs;
+	}
+
+	/// The code blocks drawn since the last call, with
+	/// [`MarkdownView::fences`]: every render draws them anew (a source
+	/// change, a window that mounts other rows), and the elements of those
+	/// before it are gone.
+	pub fn take_fences(&mut self) -> Vec<Fence> {
+		std::mem::take(&mut self.fences)
 	}
 
 	/// Whether the last render drew a mermaid fence the source leaves open
@@ -588,7 +645,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 			return;
 		}
 		if self.window.is_some() && self.prepared.is_empty() {
-			self.prepared = window::Prepared::new(&self.source);
+			self.prepared = window::Prepared::new(&self.source, self.streaming);
 		}
 		self.render(ui);
 	}
@@ -621,7 +678,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 	pub fn reveal_source(&mut self, ui: &mut Ui<A>, offset: usize, height: f32) -> f32 {
 		if self.window.is_none() {
 			if self.prepared.is_empty() {
-				self.prepared = window::Prepared::new(&self.source);
+				self.prepared = window::Prepared::new(&self.source, self.streaming);
 			}
 			return self.source_y(offset);
 		}
@@ -685,7 +742,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 		let _span = tracing::trace_span!("markdown_set_source", bytes = source.len()).entered();
 		if self.source.as_ref() != source {
 			if self.window.is_some() {
-				self.prepared.revise(&self.source, source);
+				self.prepared.revise(&self.source, source, self.streaming);
 			} else {
 				self.prepared = window::Prepared::default();
 			}
@@ -723,6 +780,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.images = built.images;
 		self.held = built.held;
 		self.source_rows = built.source_rows;
+		self.fences = built.fences;
 	}
 }
 
@@ -735,7 +793,7 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 		ui.append(parent, root);
 		let source: Arc<str> = Arc::from(self.source);
 		let prepared = if self.window.is_some() {
-			window::Prepared::new(&source)
+			window::Prepared::new(&source, self.streaming)
 		} else {
 			window::Prepared::default()
 		};
@@ -754,6 +812,7 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 			window: self.window,
 			prepared,
 			source_rows: Vec::new(),
+			fences: Vec::new(),
 		};
 		handle.render(ui);
 		handle
@@ -784,6 +843,8 @@ pub struct Builder<'b, A: 'static> {
 	run:         usize,
 	/// The next task item.
 	task:        u32,
+	/// The next source code block ([`Fence::index`]).
+	fence:       u32,
 	/// Finite bounds within the document.
 	window:      Option<Range<f32>>,
 	/// A code line's measured height (px); `None`: estimated.
@@ -814,6 +875,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			block: 0,
 			run: 0,
 			task: 0,
+			fence: 0,
 			window: None,
 			code_line: None,
 			y: 0.0,
@@ -994,7 +1056,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// Appends one block; returns its outermost element.
 	fn block(&mut self, parent: NodeId, block: &Block) -> NodeId {
 		let top = self.y;
-		let height = window::block_height(block);
+		let height = window::block_height(block, self.streaming);
 		if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, height) {
 			self.skip(block);
 			self.y += height;
@@ -1053,9 +1115,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					.on_code
 					.clone()
 					.and_then(|f| f(self.ui, &CodeBlock { block: index, lang, text }, parent));
-				hooked.unwrap_or_else(|| self.code(parent, lang, text, true))
+				let el = hooked.unwrap_or_else(|| self.code(parent, lang, text, true));
+				self.fence += 1;
+				el
 			},
 			Block::Svg { source, closed } => self.svg(parent, index, source, *closed),
+			Block::Model { lang, source, closed } => self.model(parent, index, lang, source, *closed),
 			Block::Mermaid { source, closed: false, .. } if self.streaming => {
 				self.out.held = true;
 				let wrap = self.code(parent, "mermaid", source, false);
@@ -1086,10 +1151,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		el
 	}
 
-	/// Advances stable block/task ordinals without preparing invisible DOM.
+	/// Advances stable block/task/fence ordinals without preparing invisible
+	/// DOM.
 	fn skip(&mut self, block: &Block) {
 		self.block += 1;
 		match block {
+			Block::Code { .. } => self.fence += 1,
 			Block::List { items, .. } => {
 				for item in items {
 					self.block += 1;
@@ -1141,7 +1208,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		}
 		let mut gap = 0.0;
 		for (k, item) in (0_u64..).zip(items) {
-			let height = window::item_height(item, shape.tight);
+			let height = window::item_height(item, shape.tight, self.streaming);
 			let top = self.y;
 			if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, height) {
 				self.block += 1;
@@ -1334,7 +1401,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// `div.code > div.code-head (lang + Copy) + pre > code`, one `span` per
 	/// line (newlines between them), highlighted in the background; `mapped`:
-	/// the lines are the block's source text.
+	/// the lines are the block's source text (a code block, recorded as a
+	/// [`Fence`] with [`Hooks::fences`]).
 	fn code(&mut self, parent: NodeId, lang: &str, text: &str, mapped: bool) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["code"]);
 		let head = self.el(wrap, Tag::Div, &["code-head"]);
@@ -1437,6 +1505,17 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		if gap > 0.0 {
 			self.out.estimated |= self.code_line.is_none();
 			self.spacer(code, Tag::Span, gap);
+		}
+		if mapped && self.hooks.fences {
+			self.out.fences.push(Fence {
+				index: self.fence,
+				card: wrap,
+				head,
+				copy: copy.root,
+				lang: lang.clone(),
+				text: Arc::clone(&full),
+				range: copied.clone(),
+			});
 		}
 		if !lang.is_empty() {
 			if self.code_index == self.highlights.len() {

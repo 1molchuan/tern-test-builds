@@ -17,6 +17,7 @@ stencil-diagram.workspace = true
 stencil-icons.workspace = true
 stencil-markdown.workspace = true
 stencil-math.workspace = true
+stencil-mesh.workspace = true
 stencil-ui.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true

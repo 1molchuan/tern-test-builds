@@ -1,7 +1,10 @@
 //! Source-row windows. A scan stores byte ranges, never one owned string per
 //! invisible row. Only the selected list/table slice is inline-parsed.
 
+use stencil_mesh::Format;
+
 use super::*;
+use crate::model::fence;
 
 pub(super) const CODE_LINE: f32 = 21.25;
 pub(super) const CODE_HEAD: f32 = 48.0;
@@ -18,13 +21,15 @@ const TABLE_LINE: f32 = 39.25;
 /// Tallest a figure is estimated at before it is laid out (CSS caps it to
 /// the viewport).
 const SVG_MAX_HEIGHT: f32 = 720.0;
+/// A model figure's extent: its stage's fixed height under its header.
+const MODEL_HEIGHT: f32 = CODE_HEAD + fence::HEIGHT + 24.0;
 
 /// A finite empty range mounts no body, including overscan.
 pub(super) fn intersects(window: Option<&Range<f32>>, top: f32, height: f32) -> bool {
 	window.is_none_or(|r| r.end > r.start && top + height > r.start && top < r.end)
 }
 
-pub(super) fn item_height(item: &ListItem<'_>, tight: bool) -> f32 {
+pub(super) fn item_height(item: &ListItem<'_>, tight: bool, streaming: bool) -> f32 {
 	item
 		.blocks
 		.iter()
@@ -33,7 +38,7 @@ pub(super) fn item_height(item: &ListItem<'_>, tight: bool) -> f32 {
 			if tight && i == 0 && matches!(b, Block::Paragraph(_)) {
 				LIST_LINE - 5.0
 			} else {
-				block_height(b)
+				block_height(b, streaming)
 			}
 		})
 		.sum::<f32>()
@@ -44,16 +49,20 @@ pub(super) fn table_row_height(_row: &[Cell<'_>]) -> f32 {
 	TABLE_LINE
 }
 
-pub(super) fn block_height(block: &Block<'_>) -> f32 {
+/// A block's estimated extent before it is laid out; `streaming` while the
+/// source is still arriving (an open model fence is a figure then).
+pub(super) fn block_height(block: &Block<'_>, streaming: bool) -> f32 {
 	match block {
 		Block::List { items, tight, .. } => {
-			items.iter().map(|i| item_height(i, *tight)).sum::<f32>() + 16.0
+			items
+				.iter()
+				.map(|i| item_height(i, *tight, streaming))
+				.sum::<f32>()
+				+ 16.0
 		},
 		Block::Table { rows, .. } => TABLE_HEAD + rows.len() as f32 * TABLE_LINE + 26.0,
-		Block::Code { text, .. } => CODE_HEAD + text.split('\n').count() as f32 * CODE_LINE + 38.0,
-		Block::Mermaid { source, .. } => {
-			CODE_HEAD + source.split('\n').count() as f32 * CODE_LINE + 38.0
-		},
+		Block::Code { text, .. } => code_height(text),
+		Block::Mermaid { source, .. } => code_height(source),
 		// The figure's own height (at most a tall viewport's) under its header.
 		Block::Svg { source, .. } => {
 			let height = crate::figure::repair(source)
@@ -62,13 +71,45 @@ pub(super) fn block_height(block: &Block<'_>) -> f32 {
 				.map_or(0.0, |[_, h]| h.min(SVG_MAX_HEIGHT));
 			CODE_HEAD + height + 24.0
 		},
+		Block::Model { lang, source, closed } if model_is_code(lang, source, *closed, streaming) => {
+			code_height(source)
+		},
+		Block::Model { .. } => MODEL_HEIGHT,
 		Block::Quote(blocks) | Block::Callout { blocks, .. } => {
-			blocks.iter().map(block_height).sum::<f32>() + 20.0
+			blocks
+				.iter()
+				.map(|b| block_height(b, streaming))
+				.sum::<f32>()
+				+ 20.0
 		},
 		Block::Heading { .. } => 56.0,
 		Block::Rule => 20.0,
 		_ => 42.0,
 	}
+}
+
+/// A code block's estimated extent: its header and `text`'s lines.
+fn code_height(text: &str) -> f32 {
+	CODE_HEAD + text.split('\n').count() as f32 * CODE_LINE + 38.0
+}
+
+/// Whether model fence `source` in language `lang` draws as its code block,
+/// as the builder decides it ([`fence::is_code`]): a fence still open while
+/// `streaming` is a figure.
+fn model_is_code(lang: &str, source: &str, closed: bool, streaming: bool) -> bool {
+	Format::from_name(lang).is_some_and(|f| fence::is_code(f, source, streaming && !closed))
+}
+
+/// Whether chunk `chunk`, a model fence, draws as its code block
+/// ([`model_is_code`] of the fence it parses to).
+fn fence_is_code(chunk: &str, streaming: bool) -> bool {
+	let doc =
+		stencil_markdown::parse_visible(chunk, &Options::default(), &Definitions::default(), 0..0);
+	matches!(
+		doc.blocks.first(),
+		Some(Block::Model { lang, source, closed })
+			if model_is_code(lang, source, *closed, streaming)
+	)
 }
 
 /// Row shape recognized without inline parsing.
@@ -355,10 +396,11 @@ impl Prepared {
 		false
 	}
 
-	pub(super) fn new(source: &str) -> Self {
+	/// Sections `source`, `streaming` while it is still arriving.
+	pub(super) fn new(source: &str, streaming: bool) -> Self {
 		Self {
 			sections:  stencil_markdown::chunk_iter(source)
-				.map(|range| section(source, range))
+				.map(|range| section(source, range, streaming))
 				.collect(),
 			defs:      stencil_markdown::definitions(source),
 			visible:   0..0,
@@ -378,8 +420,8 @@ impl Prepared {
 	/// again, the rows above a viewport inside the document would move what
 	/// it shows on every append, until the next measure moved it back.
 	/// New link definitions start over (links may wrap differently).
-	pub(super) fn revise(&mut self, was: &str, source: &str) {
-		let mut fresh = Self::new(source);
+	pub(super) fn revise(&mut self, was: &str, source: &str, streaming: bool) {
+		let mut fresh = Self::new(source, streaming);
 		if fresh.defs != self.defs {
 			*self = fresh;
 			return;
@@ -630,7 +672,7 @@ impl Prepared {
 				section.height = if section.code {
 					CODE_HEAD + section.rows.len() as f32 * section.line + 38.0
 				} else {
-					doc.blocks.iter().map(block_height).sum()
+					doc.blocks.iter().map(|b| block_height(b, streaming)).sum()
 				};
 				let mut fills = vec![retained.next().unwrap_or_default()];
 				let mut builder = Builder::new(ui, hooks, &mut fills)
@@ -640,8 +682,10 @@ impl Prepared {
 					builder = builder.window(range.start - y..range.end - y);
 				}
 				builder.backing = Some(Arc::clone(source));
-				if hooks.on_task.is_some() {
-					builder.task = task_count(&source[..section.source.start]);
+				if hooks.on_task.is_some() || hooks.fences {
+					let before = ordinals(&source[..section.source.start]);
+					builder.task = before.tasks;
+					builder.fence = before.fences;
 				}
 				let previous = builder.ui.children(root).len();
 				let mut built = builder.build(root, &doc);
@@ -737,8 +781,10 @@ impl Prepared {
 			// These rows were selected using measured heights. Do not apply a
 			// second estimated window that could silently omit their prefix.
 			let mut builder = Builder::new(ui, hooks, &mut fills).streaming(streaming);
-			if hooks.on_task.is_some() {
-				builder.task = task_count(&source[..slice.start]);
+			if hooks.on_task.is_some() || hooks.fences {
+				let before = ordinals(&source[..slice.start]);
+				builder.task = before.tasks;
+				builder.fence = before.fences;
 			}
 			builder.backing = Some(Arc::clone(source));
 			let built = builder.build(root, &doc);
@@ -851,6 +897,7 @@ fn merge(out: &mut Built, built: Built) {
 	out.held |= built.held;
 	out.estimated |= built.estimated;
 	out.code_line = out.code_line.or(built.code_line);
+	out.fences.extend(built.fences);
 }
 
 fn space<A: HasUi>(ui: &mut Ui<A>, root: NodeId, height: f32) {
@@ -880,7 +927,7 @@ fn lines(source: &str, range: Range<usize>) -> Vec<Range<usize>> {
 		.collect()
 }
 
-fn section(source: &str, range: Range<usize>) -> Section {
+fn section(source: &str, range: Range<usize>, streaming: bool) -> Section {
 	let physical = lines(source, range.clone());
 	let mut section = Section {
 		source:   range,
@@ -912,9 +959,17 @@ fn section(source: &str, range: Range<usize>) -> Section {
 			.split_whitespace()
 			.next()
 			.unwrap_or_default();
-		// An SVG figure is one block, never windowed by its source lines.
+		// A figure is one block, never windowed by its source lines.
 		if language.eq_ignore_ascii_case("svg") {
 			section.code = false;
+			return section;
+		}
+		// So is a model fence, unless it draws as its code.
+		if Format::from_name(language).is_some()
+			&& !fence_is_code(&source[section.source.clone()], streaming)
+		{
+			section.code = false;
+			section.height = MODEL_HEIGHT;
 			return section;
 		}
 		section.held = language == "mermaid";
@@ -985,25 +1040,44 @@ fn section(source: &str, range: Range<usize>) -> Section {
 	section
 }
 
-/// Editable task hooks need semantic source ordinals: markers inside fences
-/// or indented code are not tasks. Inline preparation remains deferred.
-fn task_count(source: &str) -> u32 {
-	fn count(blocks: &[Block<'_>]) -> u32 {
-		blocks
-			.iter()
-			.map(|block| match block {
-				Block::List { items, .. } => items
-					.iter()
-					.map(|item| u32::from(item.task.is_some()).saturating_add(count(&item.blocks)))
-					.sum(),
-				Block::Quote(blocks) | Block::Callout { blocks, .. } => count(blocks),
-				_ => 0,
-			})
-			.sum()
+/// The task items and code blocks of a source prefix.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Ordinals {
+	tasks:  u32,
+	fences: u32,
+}
+
+/// What a build of the source after `source` numbers its task items and code
+/// blocks from: editable task hooks and recorded fences need semantic source
+/// ordinals (markers inside fences or indented code are not tasks; nested
+/// tasks and fences count). Inline preparation remains deferred.
+fn ordinals(source: &str) -> Ordinals {
+	fn count(blocks: &[Block<'_>], into: &mut Ordinals) {
+		for block in blocks {
+			match block {
+				Block::List { items, .. } => {
+					for item in items {
+						into.tasks += u32::from(item.task.is_some());
+						count(&item.blocks, into);
+					}
+				},
+				Block::Quote(blocks) | Block::Callout { blocks, .. } => count(blocks, into),
+				Block::Code { .. } => into.fences += 1,
+				_ => {},
+			}
+		}
 	}
-	let doc =
-		stencil_markdown::parse_visible(source, &Options::default(), &Definitions::default(), 0..0);
-	count(&doc.blocks)
+	let mut into = Ordinals::default();
+	if !source.is_empty() {
+		let doc = stencil_markdown::parse_visible(
+			source,
+			&Options::default(),
+			&Definitions::default(),
+			0..0,
+		);
+		count(&doc.blocks, &mut into);
+	}
+	into
 }
 
 /// Root marker, including delimiter identity (mixing bullets splits lists).
@@ -1055,7 +1129,7 @@ mod tests {
 		let Block::Quote(blocks) = &doc.blocks[0] else {
 			panic!("quote");
 		};
-		let first_height = block_height(&blocks[0]);
+		let first_height = block_height(&blocks[0], false);
 		let mut app = App { ui: Ui::new() };
 		crate::install(&mut app.ui);
 		let root = app.ui.create(Tag::Div);
@@ -1222,9 +1296,9 @@ mod tests {
 	}
 
 	#[test]
-	fn task_source_ordinals_ignore_code_and_include_nested_tasks() {
+	fn source_ordinals_count_nested_tasks_and_every_code_block() {
 		let source = "```text\n- [x] not a task\n```\n\n    - [ ] code\n\n- [ ] first\n  - [x] \
-		              second\n- plain\n";
-		assert_eq!(task_count(source), 2);
+		              second\n- plain\n\n  ```sh\n  ls\n  ```\n";
+		assert_eq!(ordinals(source), Ordinals { tasks: 2, fences: 3 });
 	}
 }

@@ -222,4 +222,43 @@
 			height: auto;
 		}
 	}
+	/* 3D model figures (stencil_kit::model): the mermaid figure's card; the stage fills the column
+	   at a fixed height (model::fence::HEIGHT) from the first streamed byte to the end. Unlit
+	   materials take --m3d-base: a light clay on dark pages, a mid gray on light ones */
+	.m3d-facts {
+		font: 11px var(--mono);
+		color: var(--t3);
+		opacity: 0.8;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.m3d-reset {
+		flex: none;
+		width: 24px;
+		height: 24px;
+		border-radius: 6px;
+		color: var(--t3);
+	}
+	.m3d-body {
+		display: block;
+		min-height: 0;
+		padding: 0;
+		background: none;
+		overflow: hidden;
+	}
+	.m3d-stage {
+		--m3d-base: light-dark(#8a8f99, #c9cbd1);
+		display: block;
+		width: 100%;
+		height: 320px;
+		cursor: grab;
+		touch-action: none;
+		outline: none;
+		&.dragging {
+			cursor: grabbing;
+		}
+		&:focus-visible {
+			box-shadow: inset 0 0 0 2px var(--accent);
+		}
+	}
 }
