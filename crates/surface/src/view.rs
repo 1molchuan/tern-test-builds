@@ -422,8 +422,12 @@ pub enum Output {
 		at:     usize,
 	},
 	/// Show this mermaid diagram large, to pan and zoom (its figure's
-	/// Open).
+	/// Open, or a click on its drawing).
 	Diagram(String),
+	/// Show this SVG figure large, to pan and zoom (a click on its drawing):
+	/// a standalone SVG drawn as the figure shows
+	/// ([`stencil_kit::figure::to_svg`]).
+	Figure(String),
 	/// Run `code` with `shell` where the program works (a shell code
 	/// block's Run, [`Env::run_code`]) and report what becomes of it under
 	/// `id` ([`View::ran`]).

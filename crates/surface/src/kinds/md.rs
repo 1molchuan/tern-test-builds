@@ -33,9 +33,11 @@
 //! keeps to that link.
 //!
 //! DOM: `div.sf-md > div.md[.streaming]…` (kit's markdown DOM per chunk).
-//! A code block's Copy button puts its code on the clipboard through the
-//! host ([`Output::Copy`]); a mermaid figure's Open shows it large
-//! ([`Output::Diagram`]). Shell code blocks offer Run ([`super::run`]):
+//! A code block's or figure's Copy button puts its code on the clipboard
+//! through the host ([`Output::Copy`]); a mermaid figure's Open or a click
+//! on its drawing shows it large ([`Output::Diagram`]), as a click on an SVG
+//! figure's drawing does ([`Output::Figure`]). Shell code blocks offer Run
+//! ([`super::run`]):
 //! each chunk render hands its code blocks to it ([`run::decorate`]),
 //! which keeps their runs by chunk as chunks change and move.
 
@@ -49,7 +51,7 @@ use std::{
 };
 
 use rustc_hash::FxBuildHasher;
-use stencil_kit::{MarkdownHandle, MarkdownView, Measures};
+use stencil_kit::{MarkdownHandle, MarkdownView, Measures, figure};
 use stencil_markdown::{Block, Definitions, Options};
 use stencil_term::Node;
 use stencil_termview::pathlink::{self, Found};
@@ -167,8 +169,9 @@ pub(crate) struct Content<'a> {
 ///
 /// `src` is a chunk of a document with `defs`, its prose drawn with `marks`,
 /// `streaming` while `src` is still arriving; its Copy buttons queue
-/// [`Output::Copy`] and its figures' Open buttons [`Output::Diagram`] on the
-/// view state.
+/// [`Output::Copy`], its mermaid figures' Open buttons and drawings
+/// [`Output::Diagram`] and its SVG figures' drawings [`Output::Figure`] on
+/// the view state.
 pub(crate) fn mount_view<A: HasUi>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
@@ -201,6 +204,14 @@ pub(crate) fn mount_view<A: HasUi>(
 				push(&st, Output::Copy { text: text.to_owned(), node: None });
 			}
 		})
+		.on_zoom({
+			let st = st.clone();
+			move |app: &mut A, fig| {
+				if let Some(svg) = standalone_figure(app.ui(), fig) {
+					push(&st, Output::Figure(svg));
+				}
+			}
+		})
 		.on_open(move |_app: &mut A, _, source: &str, _| {
 			push(&st, Output::Diagram(source.to_owned()));
 		});
@@ -211,6 +222,23 @@ pub(crate) fn mount_view<A: HasUi>(
 		view = view.measures(measures);
 	}
 	Component::<A>::mount(view, ui, parent)
+}
+
+/// SVG figure element `fig` as [`Output::Figure`] shows it: its source in its
+/// palette over the page color, made opaque (a glass window's page is
+/// translucent); `None` when it is no drawn figure.
+fn standalone_figure<A: 'static>(ui: &Ui<A>, fig: NodeId) -> Option<String> {
+	let source = figure::source_at(ui, fig)?;
+	let palette = figure::palette_at(ui, fig)?;
+	let page = ui
+		.node(fig)
+		.style
+		.computed
+		.var_color("--page")?
+		.to_rgba8()
+		.rgb()
+		.opaque();
+	figure::to_svg(&source, &palette, page)
 }
 
 /// Queues `out` on the view state, when it is still there.

@@ -37,7 +37,8 @@
 //!         Output::Menu { .. }
 //!         | Output::Reveal { .. }
 //!         | Output::Zoom { .. }
-//!         | Output::Diagram(_) => { /* host UI */ },
+//!         | Output::Diagram(_)
+//!         | Output::Figure(_) => { /* host UI */ },
 //!     }
 //! }
 //! ```

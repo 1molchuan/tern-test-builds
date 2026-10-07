@@ -3,8 +3,9 @@
 //! subtree equals the fixture's `html` parsed as a tree (tags, class sets,
 //! attributes, inline styles, text), ignoring the `\n` text between blocks,
 //! icon SVG internals, the diagram content of `.mmd` hosts (the page fills
-//! those asynchronously) and accessibility attributes (`role`, `aria-*`: kit's
-//! own semantics on top of the page's markup). Code blocks (`pre > code`)
+//! those asynchronously), their `.mfig-zoom` mark (kit's drawing that opens on
+//! a click) and accessibility attributes (`role`, `aria-*`: kit's own semantics
+//! on top of the page's markup). Code blocks (`pre > code`)
 //! compare by text only: kit wraps each line in a `span` that its background
 //! highlighter fills with `tk-*` runs, while the fixtures record the page's
 //! blocks as plain code.
@@ -12,7 +13,13 @@
 //! The constructs the page does not render (math, swatches, images, …) are
 //! checked against their documented kit markup.
 
-use std::{fmt::Write as _, fs, path::PathBuf};
+use std::{
+	cell::{Cell, RefCell},
+	fmt::Write as _,
+	fs,
+	path::PathBuf,
+	rc::Rc,
+};
 
 use serde_json::Value;
 use stencil_kit::MarkdownView;
@@ -52,8 +59,9 @@ enum N {
 impl N {
 	/// Builds an element, applying the comparison rules: `role` / `aria-*`
 	/// attributes go, `svg` keeps only its classes, `.mmd` hosts lose their
-	/// content, a `code` in a `pre` keeps only its text, adjacent texts
-	/// merge, and whitespace-only texts containing a newline outside `pre` go.
+	/// content and `.mfig-zoom`, a `code` in a `pre` keeps only its text,
+	/// adjacent texts merge, and whitespace-only texts containing a newline
+	/// outside `pre` go.
 	fn element(
 		tag: String,
 		mut classes: Vec<String>,
@@ -67,8 +75,9 @@ impl N {
 		attrs.sort();
 		let opaque = tag == "svg" || classes.iter().any(|c| c == "mmd");
 		if opaque {
-			// `.failed` is the page's post-render state of a rejected diagram.
-			classes.retain(|c| c != "failed");
+			// `.failed` is the page's post-render state of a rejected diagram;
+			// `.mfig-zoom` marks kit's drawing that opens on a click.
+			classes.retain(|c| c != "failed" && c != "mfig-zoom");
 		}
 		if tag == "svg" {
 			attrs.clear();
@@ -616,9 +625,10 @@ fn click(app: &mut App, el: NodeId) {
 }
 
 /// With sources on, a complete figure's Source toggle swaps its drawing for
-/// its fence's code and back; a figure still streaming offers none.
+/// its fence's code and back, its Copy copies that code and a click on its
+/// drawing reports the figure; a figure still streaming offers none of them.
 #[test]
-fn figure_source_toggles_between_the_drawing_and_its_code() {
+fn complete_figures_toggle_copy_and_zoom() {
 	let mut app = App { ui: Ui::new() };
 	stencil_kit::install(&mut app.ui);
 	app.ui.set_viewport(800.0, 600.0, 1.0);
@@ -626,12 +636,24 @@ fn figure_source_toggles_between_the_drawing_and_its_code() {
 	let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 100\">\n<rect \
 	           width=\"30\" height=\"40\"/>\n</svg>";
 	let open = format!("```svg\n{svg}");
+	let copied = Rc::new(RefCell::new(None));
+	let zoomed = Rc::new(Cell::new(None));
 	let view = MarkdownView::default()
 		.source(open.as_str())
 		.streaming(true)
-		.sources(true);
+		.sources(true)
+		.on_copy({
+			let copied = Rc::clone(&copied);
+			move |_: &mut App, text: &str| *copied.borrow_mut() = Some(text.to_owned())
+		})
+		.on_zoom({
+			let zoomed = Rc::clone(&zoomed);
+			move |_: &mut App, fig| zoomed.set(Some(fig))
+		});
 	let mut handle = Component::mount(view, &mut app.ui, body);
-	assert!(with_class(&app.ui, handle.root, "mfig-source").is_empty(), "none while streaming");
+	for class in ["mfig-source", "mfig-copy", "mfig-zoom"] {
+		assert!(with_class(&app.ui, handle.root, class).is_empty(), "no {class} while streaming");
+	}
 
 	handle.set_streaming(false);
 	handle.set_source(&mut app.ui, &format!("{open}\n```"));
@@ -645,6 +667,14 @@ fn figure_source_toggles_between_the_drawing_and_its_code() {
 	let [toggle] = with_class(&app.ui, fig, "mfig-source")[..] else {
 		panic!("one Source toggle")
 	};
+	let [copy] = with_class(&app.ui, fig, "mfig-copy")[..] else {
+		panic!("one Copy")
+	};
+	click(&mut app, copy);
+	assert_eq!(copied.borrow().as_deref(), Some(svg), "the fence's code, no closing newline");
+	click(&mut app, drawing);
+	assert_eq!(zoomed.get(), Some(fig));
+
 	click(&mut app, toggle);
 	assert_eq!(attr(&app.ui, toggle, "aria-pressed").as_deref(), Some("true"));
 	let [code] = with_class(&app.ui, fig, "mfig-src")[..] else {

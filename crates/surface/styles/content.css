@@ -353,6 +353,23 @@
 	width: 12px;
 	height: 12px;
 }
+/* its actions (Source, Copy, Open) as quiet as a fence's Copy, short enough to clear the head's rule */
+.sf-md .md .mfig-head > .btn {
+	height: 22px;
+	padding: 0 8px;
+	gap: 5px;
+	border-radius: 6px;
+	font: inherit;
+	color: var(--t3);
+}
+.sf-md .md .mfig-head > .btn:hover {
+	color: var(--t1);
+}
+.sf-md .md .mfig-head > .btn.on {
+	background: var(--l1);
+	box-shadow: none;
+	color: var(--t1);
+}
 .sf-md .md .mfig-body {
 	min-height: 0;
 	padding: 4px 12px 12px;

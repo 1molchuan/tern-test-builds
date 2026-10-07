@@ -18,7 +18,8 @@ use crate::{IconButton, model::fence};
 impl<A: HasUi> Builder<'_, A> {
 	/// Draws model fence `source` in language `lang` (`closed` once its
 	/// fence ended), the source map's block `index`; a complete fence's head
-	/// gets the Source toggle ([`Builder::source_toggle`]) before Reset view.
+	/// gets the Source toggle and Copy ([`Builder::figure_tools`]) before
+	/// Reset view.
 	pub(super) fn model(
 		&mut self,
 		parent: NodeId,
@@ -54,7 +55,7 @@ impl<A: HasUi> Builder<'_, A> {
 		let facts = self.el(head, Tag::Span, &["m3d-facts"]);
 		self.el(head, Tag::Span, &["grow"]);
 		if !partial {
-			self.source_toggle(fig, head, lang, source);
+			self.figure_tools(fig, head, lang, source);
 		}
 		let reset = Component::<A>::mount(
 			IconButton::default()

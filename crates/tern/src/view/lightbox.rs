@@ -1,6 +1,9 @@
-//! The image lightbox: a click on an image in a program's surface (omp's
-//! attachments, a tool's screenshot; `stencil_surface::Output::Zoom`)
-//! shows it large over the dimmed window.
+//! The image lightbox: a click on an image in a program's surface shows it
+//! large over the dimmed window.
+//!
+//! Images come from omp's attachments and tools' screenshots
+//! (`stencil_surface::Output::Zoom`) and from figures' drawings in its
+//! replies (`Output::Figure`, `Output::Diagram`).
 //!
 //! The image is the editor's [`ImageView`], hosted under [`BLOCK`]: it
 //! opens fitted, pinches and scrolls to zoom about the pointer, drags to pan
@@ -143,6 +146,13 @@ pub fn open_diagram(app: &mut Tern, source: &str) {
 		return;
 	};
 	let name = String::from("Mermaid diagram");
+	open(app, vec![Shot { bytes: Arc::from(svg.into_bytes()), name, href: None }], 0);
+}
+
+/// Shows standalone SVG figure `svg` large (a click on a figure's drawing):
+/// a vector, so it pans and zooms sharp.
+pub fn open_figure(app: &mut Tern, svg: String) {
+	let name = String::from("SVG figure");
 	open(app, vec![Shot { bytes: Arc::from(svg.into_bytes()), name, href: None }], 0);
 }
 

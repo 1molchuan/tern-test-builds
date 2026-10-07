@@ -86,7 +86,7 @@ use stencil_ui::{
 pub use window::Measures;
 
 use crate::{
-	Button, DiagramFit, DiagramHandle, DiagramView,
+	Button, ButtonHandle, DiagramFit, DiagramHandle, DiagramView,
 	highlight::{self, Grammar},
 };
 
@@ -95,6 +95,11 @@ pub type OnCopy<A> = Rc<dyn Fn(&mut A, &str)>;
 
 /// Open callback: receives the figure's mermaid index, source and `<figure>`.
 pub type OnOpen<A> = Rc<dyn Fn(&mut A, usize, &str, NodeId)>;
+
+/// Zoom callback: an SVG figure's drawing was clicked; receives its
+/// `<figure>`, which [`crate::figure::source_at`] and
+/// [`crate::figure::palette_at`] read.
+pub type OnZoom<A> = Rc<dyn Fn(&mut A, NodeId)>;
 
 /// Prose callback: appends a run of prose text to its parent element.
 pub type OnProse<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
@@ -220,8 +225,12 @@ impl Fence {
 pub struct Hooks<A: 'static> {
 	/// Copy button clicked (receives the code).
 	pub on_copy:      Option<OnCopy<A>>,
-	/// Mermaid figure's Open button clicked (no button without it).
+	/// Mermaid figure's Open button or drawing clicked (no button without
+	/// it).
 	pub on_open:      Option<OnOpen<A>>,
+	/// A complete SVG figure's drawing clicked, to show it large (without it
+	/// the drawing takes no click).
+	pub on_zoom:      Option<OnZoom<A>>,
 	/// Draws prose text in place of a plain text node (ignored with a
 	/// [`Sink`], whose runs map to plain text nodes).
 	pub on_prose:     Option<OnProse<A>>,
@@ -238,7 +247,7 @@ pub struct Hooks<A: 'static> {
 	/// controls to them ([`MarkdownHandle::take_fences`]).
 	pub fences:       bool,
 	/// Complete figures get a Source toggle showing their fence's code in
-	/// place of the drawing ([`Builder::source_toggle`]).
+	/// place of the drawing and a Copy button ([`Builder::figure_tools`]).
 	pub sources:      bool,
 }
 
@@ -247,6 +256,7 @@ impl<A: 'static> Default for Hooks<A> {
 		Self {
 			on_copy:      None,
 			on_open:      None,
+			on_zoom:      None,
 			on_prose:     None,
 			on_code_span: None,
 			on_image:     None,
@@ -263,6 +273,7 @@ impl<A: 'static> Clone for Hooks<A> {
 		Self {
 			on_copy:      self.on_copy.clone(),
 			on_open:      self.on_open.clone(),
+			on_zoom:      self.on_zoom.clone(),
 			on_prose:     self.on_prose.clone(),
 			on_code_span: self.on_code_span.clone(),
 			on_image:     self.on_image.clone(),
@@ -513,6 +524,14 @@ impl<A: 'static> MarkdownView<A> {
 		self
 	}
 
+	/// Sets the callback a click on a complete SVG figure's drawing calls
+	/// with its `<figure>` ([`OnZoom`]), for the host to show it large.
+	#[must_use]
+	pub fn on_zoom(mut self, f: impl Fn(&mut A, NodeId) + 'static) -> Self {
+		self.hooks.on_zoom = Some(Rc::new(f));
+		self
+	}
+
 	/// Draws prose text (paragraphs, headings, list items, emphasis and link
 	/// text; not code, math or raw HTML) through `f`, which appends it to the
 	/// given element: stencil-surface styles omp's inline tokens and Nerd
@@ -571,8 +590,8 @@ impl<A: 'static> MarkdownView<A> {
 		self
 	}
 
-	/// Gives complete SVG, 3D and mermaid figures a Source toggle
-	/// ([`Hooks::sources`]).
+	/// Gives complete SVG, 3D and mermaid figures a Source toggle and a Copy
+	/// button ([`Hooks::sources`]).
 	#[must_use]
 	pub const fn sources(mut self, sources: bool) -> Self {
 		self.hooks.sources = sources;
@@ -1449,11 +1468,6 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let label = self.el(head, Tag::Span, &[]);
 		let lang = lang.to_ascii_lowercase();
 		self.text(label, if lang.is_empty() { "text" } else { &lang });
-		let copy =
-			Component::<A>::mount(Button::default().label("Copy").sm(true).quiet(true), self.ui, head);
-		self.ui.add_class(copy.root, "code-copy");
-		let pre = self.el(wrap, Tag::Pre, &[]);
-		let code = self.el(pre, Tag::Code, &[]);
 		let (full, copied) = if let Some(source) = &self.backing {
 			let start = (text.as_ptr() as usize).checked_sub(source.as_ptr() as usize);
 			if let Some(start) = start.filter(|&start| start + text.len() <= source.len()) {
@@ -1464,6 +1478,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		} else {
 			(Arc::from(text), 0..text.len())
 		};
+		let copy = self.copy_button(head, None, Arc::clone(&full), copied.clone());
+		self.ui.add_class(copy.root, "code-copy");
+		let pre = self.el(wrap, Tag::Pre, &[]);
+		let code = self.el(pre, Tag::Code, &[]);
 		let finite = self.window.is_some() && self.sink.is_none();
 		if finite {
 			// Windowed lines and their spacers are blocks: inside the inline
@@ -1566,7 +1584,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					self.ui,
 					Grammar::Name(lang),
 					Arc::clone(&full),
-					copied.clone(),
+					copied,
 					targets,
 				);
 			} else {
@@ -1574,12 +1592,33 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			}
 			self.code_index += 1;
 		}
+		wrap
+	}
+
+	/// Mounts a Copy button (led by `icon`) in `head` that hands
+	/// `text[range]` to [`Hooks::on_copy`] and reads "Copied" for
+	/// [`COPIED_MS`]: a code block's and a figure's.
+	fn copy_button(
+		&mut self,
+		head: NodeId,
+		icon: Option<Icon>,
+		text: Arc<str>,
+		range: Range<usize>,
+	) -> ButtonHandle {
+		let copy = Component::<A>::mount(
+			Button::default()
+				.label("Copy")
+				.icon(icon)
+				.sm(true)
+				.quiet(true),
+			self.ui,
+			head,
+		);
 		let on_copy = self.hooks.on_copy.clone();
 		self
 			.ui
 			.on(copy.root, EventKind::Click, move |app: &mut A, _| {
 				let ui = app.ui();
-				let text = &full[copied.clone()];
 				copy.set_label(ui, "Copied");
 				ui.after(COPIED_MS, move |app: &mut A| {
 					let ui = app.ui();
@@ -1588,15 +1627,16 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					}
 				});
 				if let Some(f) = &on_copy {
-					f(app, text);
+					f(app, &text[range.clone()]);
 				}
 			});
-		wrap
+		copy
 	}
 
-	/// `figure.mfig[data-m]`: header (icon, kind, the Source toggle, Open when
-	/// handled) and a natural-size diagram body (`div.mfig-body.mmd`, an
-	/// image named by the kind).
+	/// `figure.mfig[data-m]`: header (icon, kind, the Source toggle and Copy,
+	/// Open when handled) and a natural-size diagram body (`div.mfig-body.mmd`,
+	/// an image named by the kind, `.mfig-zoom` and opening as Open does when
+	/// handled).
 	fn mermaid(&mut self, parent: NodeId, index: usize, source: &str) -> NodeId {
 		let fig = self.el(parent, Tag::Figure, &["mfig"]);
 		self.ui.set_attr(fig, "data-m", index.to_string());
@@ -1606,9 +1646,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let kind_name = mermaid_kind(source);
 		self.text(kind, &format!("mermaid · {kind_name}"));
 		self.el(head, Tag::Span, &["grow"]);
-		self.source_toggle(fig, head, "mermaid", source);
+		self.figure_tools(fig, head, "mermaid", source);
 		let source: Rc<str> = Rc::from(source);
-		if let Some(f) = self.hooks.on_open.clone() {
+		let on_open = self.hooks.on_open.clone();
+		if let Some(f) = on_open.clone() {
 			let open = Component::<A>::mount(
 				Button::default()
 					.label("Open")
@@ -1625,6 +1666,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				.on(open.root, EventKind::Click, move |app: &mut A, _| f(app, index, &source, fig));
 		}
 		let body = self.el(fig, Tag::Div, &["mfig-body"]);
+		if let Some(f) = on_open {
+			self.ui.add_class(body, "mfig-zoom");
+			let source = Rc::clone(&source);
+			self
+				.ui
+				.on(body, EventKind::Click, move |app: &mut A, _| f(app, index, &source, fig));
+		}
 		let diagram = DiagramView::default()
 			.source(&*source)
 			.fit(DiagramFit::Natural)
@@ -1634,13 +1682,14 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		fig
 	}
 
-	/// Appends figure `fig`'s Source toggle (`button.mfig-source`) to `head`
-	/// when the host asks for them ([`Hooks::sources`]): pressed, the fence's
-	/// `source` stands in for the drawing (`figure.mfig.source`) as
-	/// `pre.mfig-src`, highlighted as `lang` and built on the first press.
-	/// The state lives in the DOM, so a figure drawn again (a new window
-	/// mounting it, a restyle) shows its drawing.
-	fn source_toggle(&mut self, fig: NodeId, head: NodeId, lang: &str, source: &str) {
+	/// Appends figure `fig`'s Source toggle (`button.mfig-source`) and Copy
+	/// (`button.mfig-copy`) to `head` when the host asks for them
+	/// ([`Hooks::sources`]). Pressed, the toggle shows the fence's `source`
+	/// in place of the drawing (`figure.mfig.source`) as `pre.mfig-src`,
+	/// highlighted as `lang` and built on the first press; its state lives in
+	/// the DOM, so a figure drawn again (a new window mounting it, a restyle)
+	/// shows its drawing. Copy hands `source` to [`Hooks::on_copy`].
+	fn figure_tools(&mut self, fig: NodeId, head: NodeId, lang: &str, source: &str) {
 		if !self.hooks.sources {
 			return;
 		}
@@ -1657,7 +1706,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		);
 		self.ui.add_class(toggle.root, "mfig-source");
 		let lang = lang.to_ascii_lowercase();
-		let source: Rc<str> = Rc::from(source.strip_suffix('\n').unwrap_or(source));
+		let source: Arc<str> = Arc::from(source.strip_suffix('\n').unwrap_or(source));
+		let copy = self.copy_button(head, Some(Icon::Copy), Arc::clone(&source), 0..source.len());
+		self.ui.add_class(copy.root, "mfig-copy");
 		self
 			.ui
 			.on(toggle.root, EventKind::Click, move |app: &mut A, _| {

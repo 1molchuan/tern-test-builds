@@ -242,6 +242,8 @@ pub enum Ask {
 	},
 	/// Show this mermaid diagram large ([`lightbox::open_diagram`]).
 	Diagram(String),
+	/// Show this standalone SVG figure large ([`lightbox::open_figure`]).
+	Figure(String),
 	/// Deliver an action from a native canvas to its owner in this window.
 	Canvas {
 		/// The pane.
@@ -605,6 +607,7 @@ impl Views {
 					},
 					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
 					Output::Diagram(source) => asks.push(Ask::Diagram(source)),
+					Output::Figure(svg) => asks.push(Ask::Figure(svg)),
 					Output::Zoom { images, at } => {
 						let surfaces = term.screen().surfaces();
 						let shots = images
@@ -1058,6 +1061,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::Open { pane, target, mods } => app.open_url(pane, &target, mods),
 			Ask::Zoom { shots, at } => lightbox::open(app, shots, at),
 			Ask::Diagram(source) => lightbox::open_diagram(app, &source),
+			Ask::Figure(svg) => lightbox::open_figure(app, svg),
 			Ask::Block { pane, key, event } => {
 				app.session.block_event(pane, key.get(), event.to_string())
 			},

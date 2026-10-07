@@ -300,7 +300,7 @@ rows inside a big block mount the same way. Find and copy still see the whole so
 | Callouts | a quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` (any case) | `div.callout.<kind> > .co-ic + div.co-body`; warning and caution tint with `--warn` and a warning icon, the rest with `--accent` and an info icon |
 | Math | `$…$`, `\(…\)` inline; `$$…$$`, `\[…\]`, a `\begin{env}…\end{env}` block display | `span.math` (`.display`) or `div.math-display` around a typeset `svg` in `currentColor`; a formula that fails shows `code.math-err` titled with the error. The wrapper holds the TeX in `data-tex`, and a text selection copies it as `$tex$` / `$$tex$$` |
 | Code fences | ```` ```lang ```` | `div.code > div.code-head (language + Copy) + pre > code` on `--code-bg`, one span per line, highlighted with `.tk-*` classes (see [`code`](#code)). The head shows only on hover or focus, at the block's top right. The label is the lowercased fence language, `text` without one |
-| Mermaid | ```` ```mermaid ```` | `figure.mfig[data-m] > div.mfig-head (icon, "mermaid · <kind>", Source, Open) + div.mfig-body` with the diagram at natural size; wide diagrams scroll sideways |
+| Mermaid | ```` ```mermaid ```` | `figure.mfig[data-m] > div.mfig-head (icon, "mermaid · <kind>", Source, Copy, Open) + div.mfig-body` with the diagram at natural size; wide diagrams scroll sideways |
 | Color swatches | a hex color in a code span | a `span.chip` color chip before it |
 | File paths | a path in prose or as a whole code span, with an optional position: `` `crates/x/y.rs:10-20` ``, `src/a.ts#L4`, `./b.md:3:7` | A linked `path` span, `span.sf-t-path.sf-link[data-href]` (directory `.dir` and position `.ln` quiet, the name strong), opening the file at the line like a path `href`. Only what reads as a file links: a separator or a position, and an extension (`src/a.rs`, `keys.rs:12`; not `ui.now`, `and/or`, `styles/*.css`). Text inside a Markdown link keeps to that link |
 | Nerd icons | Private Use Area codepoints | `icon` spans (see [Span style tokens](#span-style-tokens)) |
@@ -313,9 +313,10 @@ Annotated adds `.sf-h-annotated` to the regions. Sized: `h1`–`h3` are 20/17/15
 decides whether a plain click opens a link, as for spans.
 
 **Copy.** A code block's Copy button (`.code-copy`, in the head shown on hover or focus) puts the
-code on the clipboard. A mermaid figure's Open button (`.mfig-open`) shows the diagram large. A figure's Source
-button (`.mfig-source`, on SVG, 3D and mermaid figures once their fence is complete) shows the fence's code
-(`pre.mfig-src`) in place of the drawing until it is pressed again. A text selection
+code on the clipboard. A mermaid figure's Open button (`.mfig-open`) or a click on its drawing shows the diagram
+large; a click on a complete SVG figure's drawing shows it large too, as it is drawn. On SVG, 3D and mermaid
+figures once their fence is complete, Source (`.mfig-source`) shows the fence's code (`pre.mfig-src`) in place
+of the drawing until it is pressed again, and Copy (`.mfig-copy`) puts that code on the clipboard. A text selection
 copies as Markdown-backed text, with math as its TeX.
 
 **Run.** In `main`, a `sh`, `shell`, `bash` or `zsh` fence has a Run button before Copy (`.code-run`) when Tern

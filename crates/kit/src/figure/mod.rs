@@ -513,6 +513,27 @@ pub struct Raster {
 	pub pixels: Vec<PremulRgba8>,
 }
 
+thread_local! {
+	/// The page fonts, for figures drawn standalone on this thread.
+	static STANDALONE_FONTS: Arc<fontdb::Database> = font_db();
+}
+
+/// Figure `source` (repaired when unfinished) parsed for `palette` on this
+/// thread; `None` when it does not parse.
+fn standalone(source: &str, palette: &Palette) -> Option<usvg::Tree> {
+	let svg = prepare(&repair(source).unwrap_or_else(|| source.to_owned()), palette);
+	STANDALONE_FONTS.with(|db| parse(&svg, db)).ok()
+}
+
+/// Figure `source` drawn for `palette` as a standalone SVG over opaque
+/// `background` (the lightbox's copy).
+///
+/// Text is outlines in the page fonts, so it draws as the figure does
+/// anywhere. `None` when it does not parse.
+pub fn to_svg(source: &str, palette: &Palette, background: Rgba8) -> Option<String> {
+	Some(stencil_diagram::svg_over(&standalone(source, palette)?, background))
+}
+
 /// Figure `source` drawn for `palette` as pixels on this thread (Copy
 /// Image): `scale` device px per CSS px (capped at 16 Mpx), over
 /// `background`. `None` when it does not parse.
@@ -523,11 +544,7 @@ pub struct Raster {
 	reason = "positive pixel sizes capped far below 2^24 per side"
 )]
 pub fn raster(source: &str, palette: &Palette, scale: f32, background: Rgba8) -> Option<Raster> {
-	thread_local! {
-		static DB: Arc<fontdb::Database> = font_db();
-	}
-	let svg = prepare(&repair(source).unwrap_or_else(|| source.to_owned()), palette);
-	let tree = DB.with(|db| parse(&svg, db)).ok()?;
+	let tree = standalone(source, palette)?;
 	let (w, h) = (tree.size().width(), tree.size().height());
 	let scale = scale.min((MAX_PIXELS / (w * h).max(1.0)).sqrt());
 	let (width, height) = ((w * scale).ceil().max(1.0) as u32, (h * scale).ceil().max(1.0) as u32);

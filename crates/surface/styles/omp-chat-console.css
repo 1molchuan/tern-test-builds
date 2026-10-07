@@ -779,6 +779,12 @@
 .sf-chat-console .sf-md .md .mfig-head .ico {
 	display: none;
 }
+.sf-chat-console .sf-md .md .mfig-head > .btn {
+	height: var(--sf-lh);
+	padding: 0 6px;
+	border-radius: 4px;
+	font: 11.5px/1 var(--tv-font, var(--mono));
+}
 .sf-chat-console .sf-md .md .mfig-body,
 .sf-chat-console .sf-md .md .mfig-src {
 	margin-left: calc(0.5 * var(--sf-cw));

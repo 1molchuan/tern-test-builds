@@ -496,25 +496,7 @@ impl Parsed {
 	/// The diagram as a standalone SVG over opaque `background`: text as
 	/// outlines, so it draws without the page fonts (a viewer's copy).
 	pub fn to_svg(&self, background: Rgba8) -> String {
-		let mut svg = self.tree.to_string(&usvg::WriteOptions::default());
-		// usvg writes the root in user units from the origin: the backdrop
-		// goes first inside it.
-		let size = self.tree.size();
-		if let Some(at) = svg
-			.find("<svg")
-			.and_then(|s| svg[s..].find('>').map(|e| s + e + 1))
-		{
-			let Rgba8([r, g, b, a]) = background;
-			let rect = format!(
-				"<rect width=\"{}\" height=\"{}\" fill=\"#{r:02x}{g:02x}{b:02x}\" \
-				 fill-opacity=\"{}\"/>",
-				size.width(),
-				size.height(),
-				f32::from(a) / 255.0
-			);
-			svg.insert_str(at, &rect);
-		}
-		svg
+		svg_over(&self.tree, background)
 	}
 
 	/// Rasterizes at `scale` onto `background`, else transparent.
@@ -534,6 +516,30 @@ impl Parsed {
 		resvg::render(&self.tree, transform, &mut pixmap.as_mut());
 		Ok(Raster { width, height, pixels: PremulRgba8::vec_from_bytes(pixmap.take()) })
 	}
+}
+
+/// Parsed `tree` as a standalone SVG over opaque `background`: text as the
+/// outlines it was laid out in, so it draws without those fonts (a viewer's
+/// copy: [`Parsed::to_svg`], kit's SVG figures).
+pub fn svg_over(tree: &usvg::Tree, background: Rgba8) -> String {
+	let mut svg = tree.to_string(&usvg::WriteOptions::default());
+	// usvg writes the root in user units from the origin: the backdrop goes
+	// first inside it.
+	let size = tree.size();
+	if let Some(at) = svg
+		.find("<svg")
+		.and_then(|s| svg[s..].find('>').map(|e| s + e + 1))
+	{
+		let Rgba8([r, g, b, a]) = background;
+		let rect = format!(
+			"<rect width=\"{}\" height=\"{}\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-opacity=\"{}\"/>",
+			size.width(),
+			size.height(),
+			f32::from(a) / 255.0
+		);
+		svg.insert_str(at, &rect);
+	}
+	svg
 }
 
 /// One pending byte-range replacement in the SVG source.
