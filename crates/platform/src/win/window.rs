@@ -284,6 +284,8 @@ pub struct Shared {
 	pub pressing:            Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	caret:                   Cell<Option<Rect>>,
+	/// The IME is enabled while text input is on ([`Self::set_ime`]).
+	ime:                     Cell<bool>,
 	/// A non-empty IME composition was reported.
 	marked:                  Cell<bool>,
 	/// High surrogate of a `WM_CHAR` pair awaiting its low half.
@@ -536,6 +538,7 @@ impl Shared {
 			last_tap: Cell::new(None),
 			pressing: Cell::new(false),
 			caret: Cell::new(None),
+			ime: Cell::new(true),
 			marked: Cell::new(false),
 			high_surrogate: Cell::new(None),
 			alt_code: Cell::default(),
@@ -1868,13 +1871,13 @@ impl Shared {
 	}
 
 	/// Enables (`Some`, with the caret rect in view points) or disables text
-	/// input and the IME.
+	/// input and the IME (unless [`Self::set_ime`] turned it off).
 	pub fn set_text_input(&self, caret: Option<Rect>) {
 		let previous = self.caret.replace(caret);
 		let hwnd = self.hwnd();
 		match (previous, caret) {
 			(None, Some(_)) => {
-				ime::enable(hwnd, true);
+				ime::enable(hwnd, self.ime.get());
 				self.place_ime();
 			},
 			(Some(old), Some(new)) if old != new => self.place_ime(),
@@ -1887,6 +1890,26 @@ impl Shared {
 			},
 			_ => {},
 		}
+	}
+
+	/// Turns the IME on (the default) or off for focused text fields: off,
+	/// the window has no input context and keys type through the keyboard
+	/// layout alone. A composition in progress ends.
+	pub fn set_ime(&self, on: bool) {
+		if self.ime.replace(on) == on || self.caret.get().is_none() {
+			return;
+		}
+		let hwnd = self.hwnd();
+		if on {
+			ime::enable(hwnd, true);
+			self.place_ime();
+			return;
+		}
+		if self.marked.get() {
+			self.end_composition();
+			ime::cancel(hwnd);
+		}
+		ime::enable(hwnd, false);
 	}
 
 	/// Places the IME windows at the caret.

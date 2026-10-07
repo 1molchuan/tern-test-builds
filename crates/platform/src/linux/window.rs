@@ -200,6 +200,9 @@ pub struct Win {
 	framing:       Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	pub caret:     Cell<Option<Rect>>,
+	/// The input method takes text input while it is on
+	/// ([`Win::set_ime`]).
+	pub ime:       Cell<bool>,
 	/// An input method or compose preedit is shown.
 	composing:     Cell<bool>,
 	/// The cursor the app asked for.
@@ -251,6 +254,7 @@ pub fn open(
 		deadline: Cell::new(None),
 		framing: Cell::new(false),
 		caret: Cell::new(None),
+		ime: Cell::new(true),
 		composing: Cell::new(false),
 		cursor: Cell::new(Cursor::Arrow),
 		edge: Cell::new(None),
@@ -955,6 +959,18 @@ impl Win {
 	pub fn set_text_input(&self, caret: Option<Rect>) {
 		self.caret.set(caret);
 		if caret.is_none() {
+			self.end_composition();
+		}
+		self.sync_text_input();
+	}
+
+	/// Turns the input method on (the default) or off for focused fields; a
+	/// composition in progress ends.
+	pub fn set_ime(&self, on: bool) {
+		if self.ime.replace(on) == on {
+			return;
+		}
+		if !on {
 			self.end_composition();
 		}
 		self.sync_text_input();

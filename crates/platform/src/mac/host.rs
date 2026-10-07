@@ -341,6 +341,15 @@ impl Host {
 		self.view.set_text_input(caret);
 	}
 
+	/// Turns input methods on (the default) or off for focused text input:
+	/// off, keys type what the keyboard layout has on them, no input method
+	/// composes, and while a field is focused the system switches to the
+	/// last Roman keyboard layout (ABC, U.S.), as in password fields, and
+	/// back after.
+	pub fn set_ime(&mut self, on: bool) {
+		self.view.set_ime(on);
+	}
+
 	/// Plain text on the general pasteboard.
 	pub fn clipboard_text(&self) -> Option<String> {
 		clipboard::text()

@@ -356,7 +356,8 @@ impl Ime {
 	}
 
 	/// Focuses `window`'s input context with the spot under `win`'s caret
-	/// while it has keyboard focus and a caret, else unfocuses and resets it.
+	/// while it has keyboard focus, a caret and the input method on, else
+	/// unfocuses and resets it.
 	pub fn sync_text_input(&self, x: &Conn, win: &Win, window: Window) {
 		if self.server.is_none() {
 			return;
@@ -366,7 +367,7 @@ impl Ime {
 		let spot = win
 			.caret
 			.get()
-			.filter(|_| focused)
+			.filter(|_| focused && win.ime.get())
 			.map(|caret| [pixel(caret.x * scale), pixel((caret.y + caret.height) * scale)]);
 		let mut state = self.state.borrow_mut();
 		match spot {

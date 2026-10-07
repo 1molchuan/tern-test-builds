@@ -33,6 +33,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Plugins: `tern.secrets` keeps a window plugin's API keys and tokens in the system keychain, where other plugins and Carly's Lua can't read them
 - Plugins: `tern.base64` encodes and decodes base64, URL-safe included, in plugins and Carly's Lua
 - Plugins: editor and input placeholders take styled spans, such as `em` for italics (Go SDK: `ui.Field.Placeholder` is now `ui.Rich`, so a plain string becomes `ui.T("…")`)
+- Settings › Keyboard › Input method turns Japanese, Chinese, Korean and other input methods off in terminals, in file editors, or both, so keys there type the keyboard layout's characters (on macOS a Roman layout such as ABC takes over meanwhile)
 
 ### Changed
 

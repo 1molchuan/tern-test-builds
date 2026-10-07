@@ -553,11 +553,11 @@ impl<D: Doc> DocWindow<D> {
 	/// `drag-end`.
 	fn sync(&mut self, host: &mut Host) {
 		let cursor = !self.synthetic_pointer;
-		let input = &mut self.doc.ui().input;
+		let ui = self.doc.ui();
 		if self.injecting {
-			input.start_drag_request();
+			ui.input.start_drag_request();
 		}
-		self.synced.push(host, input, cursor);
+		self.synced.push(host, ui, cursor);
 		self.doc.sync(host);
 		// The document may have traded the native traffic lights for its own.
 		self.sync_inset(host);

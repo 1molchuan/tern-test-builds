@@ -919,6 +919,9 @@ pub struct NodeInput {
 	/// Typing replaces the grapheme after the caret
 	/// ([`Document::set_input_overwrite`]).
 	overwrite:       bool,
+	/// The host's input method is off while this text input is focused
+	/// ([`Document::set_ime`]).
+	ime_off:         bool,
 	/// Counts value changes (spelling results carry the generation they were
 	/// computed for).
 	generation:      u64,
@@ -1147,6 +1150,21 @@ impl Document {
 				self.mark_paint(node);
 			}
 		}
+	}
+
+	/// Turns the host's input method (IME) off for text field or edit context
+	/// `node`, or back on (the default). While `node` is focused and it is
+	/// off, no input method composes: keys type what the keyboard layout has
+	/// on them. Drivers hand the focused element's choice to the host with
+	/// its caret.
+	pub fn set_ime(&mut self, node: NodeId, on: bool) {
+		self.node_mut(node).input.ime_off = !on;
+	}
+
+	/// Whether text input `node` takes the input method
+	/// ([`Self::set_ime`]).
+	pub fn ime(&self, node: NodeId) -> bool {
+		!self.node(node).input.ime_off
 	}
 
 	/// Stamps the input the next [`Ui::handle_input`] feeds with the host's

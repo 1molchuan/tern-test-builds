@@ -123,6 +123,8 @@ pub struct ViewIvars {
 	reported: Cell<Option<(Size, f64)>>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	caret: Cell<Option<Rect>>,
+	/// Input methods compose in the focused text field (`set_ime`).
+	ime: Cell<bool>,
 	/// The software keyboard is wanted (a field is focused and the user
 	/// touched the view since).
 	keyboard: Cell<bool>,
@@ -390,6 +392,15 @@ define_class!(
 		#[unsafe(method(smartInsertDeleteType))]
 		fn smart_insert_delete_type(&self) -> isize {
 			uikit::TRAIT_NO
+		}
+
+		#[unsafe(method(keyboardType))]
+		fn keyboard_type(&self) -> isize {
+			if self.ivars().ime.get() {
+				uikit::KEYBOARD_TYPE_DEFAULT
+			} else {
+				uikit::KEYBOARD_TYPE_ASCII
+			}
 		}
 
 		#[unsafe(method(keyboardAppearance))]
@@ -755,6 +766,7 @@ impl StencilView {
 			timer_deadline: Cell::new(0.0),
 			reported: Cell::new(None),
 			caret: Cell::new(None),
+			ime: Cell::new(true),
 			keyboard: Cell::new(false),
 			touching: Cell::new(false),
 			marked: RefCell::new(String::new()),
@@ -984,6 +996,14 @@ impl StencilView {
 		}
 		let keyboard = caret.is_some() && (iv.keyboard.get() || iv.touching.get());
 		self.show_keyboard(keyboard);
+	}
+
+	/// Turns input methods on (the default) or off in focused text fields:
+	/// off, the software keyboard offers only keyboards that type ASCII.
+	pub(crate) fn set_ime(&self, on: bool) {
+		if self.ivars().ime.replace(on) != on && self.ivars().keyboard.get() {
+			self.reload_input_views();
+		}
 	}
 
 	/// Replaces the row of keys above the software keyboard (`None`:

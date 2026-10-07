@@ -20,13 +20,14 @@ use objc2::{
 	sel,
 };
 use objc2_app_kit::{
-	NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
-	NSCellImagePosition, NSColor, NSDragOperation, NSDraggingContext, NSDraggingInfo,
-	NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem,
-	NSResponder, NSStatusBar, NSStatusItem, NSTextInputClient, NSTouch, NSTouchPhase,
-	NSTouchTypeMask, NSTrackingArea, NSTrackingAreaOptions, NSVariableStatusItemLength, NSView,
-	NSViewFrameDidChangeNotification, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
-	NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+	NSAllRomanInputSourcesLocaleIdentifier, NSAppearanceCustomization, NSAppearanceNameAqua,
+	NSAppearanceNameDarkAqua, NSApplication, NSCellImagePosition, NSColor, NSDragOperation,
+	NSDraggingContext, NSDraggingInfo, NSDraggingSession, NSDraggingSource, NSEvent,
+	NSEventModifierFlags, NSMenu, NSMenuItem, NSResponder, NSStatusBar, NSStatusItem,
+	NSTextInputClient, NSTouch, NSTouchPhase, NSTouchTypeMask, NSTrackingArea,
+	NSTrackingAreaOptions, NSVariableStatusItemLength, NSView, NSViewFrameDidChangeNotification,
+	NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy, NSWorkspace,
+	NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{
@@ -185,6 +186,8 @@ pub struct ViewIvars {
 	cursor: Cell<Cursor>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	caret: Cell<Option<Rect>>,
+	/// Input methods compose in the focused text field (`set_ime`).
+	ime: Cell<bool>,
 	/// Current IME marked text.
 	marked: RefCell<String>,
 	/// IME selection inside `marked`, in UTF-16 units.
@@ -266,6 +269,7 @@ impl ViewIvars {
 			tracking_installed: Cell::new(false),
 			cursor: Cell::new(Cursor::Arrow),
 			caret: Cell::new(None),
+			ime: Cell::new(true),
 			marked: RefCell::new(String::new()),
 			marked_selection: Cell::new(NSRange::new(0, 0)),
 			live_resizing: Cell::new(false),
@@ -1382,6 +1386,38 @@ impl StencilView {
 				context.discardMarkedText();
 			}
 		}
+		if previous.is_some() != caret.is_some() {
+			self.sync_input_sources();
+		}
+	}
+
+	/// Turns input methods on (the default) or off in focused text fields.
+	pub(crate) fn set_ime(&self, on: bool) {
+		if self.ivars().ime.replace(on) != on {
+			self.sync_input_sources();
+		}
+	}
+
+	/// Restricts the text input context to Roman input sources while text
+	/// input is on with input methods off, as AppKit does for password
+	/// fields: the system switches to the last Roman keyboard layout (ABC,
+	/// U.S.) meanwhile and back after. A composition in progress ends.
+	fn sync_input_sources(&self) {
+		let iv = self.ivars();
+		let Some(context) = self.inputContext() else {
+			return;
+		};
+		if iv.caret.get().is_none() || iv.ime.get() {
+			context.setAllowedInputSourceLocales(None);
+			return;
+		}
+		if !iv.marked.borrow().is_empty() {
+			self.end_composition();
+			context.discardMarkedText();
+		}
+		// SAFETY: an immutable AppKit string constant.
+		let roman = NSArray::from_slice(&[unsafe { NSAllRomanInputSourcesLocaleIdentifier }]);
+		context.setAllowedInputSourceLocales(Some(&*roman));
 	}
 
 	/// Replaces the window's menu bar (`None` removes it), showing it when

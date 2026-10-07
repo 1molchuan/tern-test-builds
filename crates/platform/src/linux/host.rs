@@ -233,13 +233,21 @@ impl Host {
 	/// input. While focused, the input method (`zwp_text_input_v3` on
 	/// Wayland; on X11 the XIM server `XMODIFIERS` names, which sees the
 	/// window's keys first and places its candidates under the caret) is
-	/// enabled with the caret rect; its preedit and commits arrive as
+	/// enabled with the caret rect (unless [`Host::set_ime`] turned it
+	/// off); its preedit and commits arrive as
 	/// [`Event::Preedit`](crate::Event::Preedit) and
 	/// [`Event::Text`](crate::Event::Text), unconsumed key-downs as typed
 	/// text (through the locale's compose sequences) and
 	/// [`Event::Command`](crate::Event::Command)s.
 	pub fn set_text_input(&mut self, caret: Option<Rect>) {
 		self.win.set_text_input(caret);
+	}
+
+	/// Turns the input method on (the default) or off for focused text
+	/// input: off, it is never enabled and keys type through the keymap and
+	/// the locale's compose sequences alone.
+	pub fn set_ime(&mut self, on: bool) {
+		self.win.set_ime(on);
 	}
 
 	/// Plain text of the clipboard (the seat's selection, X11's `CLIPBOARD`).

@@ -28,10 +28,12 @@
 //!   ones), and chosen items arrive at [`Doc::menu_action`] on every driver
 //!   (headless through the scenario `menu` command).
 //! - Tooltips are in-app: the document decides when the hovered element's
-//!   `title` shows ([`InputState::tooltip`]), and every driver draws it with a
-//!   [`stencil_kit::TooltipLayer`] per document after each update (a glass
-//!   overlay styled by kit's `tooltip.css`, shortcuts as keycaps); timing is
-//!   the document's, so headless `hover SEL` + `wait 700` shows it.
+//!   `title` shows
+//!   ([`InputState::tooltip`](stencil_ui::input::InputState::tooltip)), and
+//!   every driver draws it with a [`stencil_kit::TooltipLayer`] per document
+//!   after each update (a glass overlay styled by kit's `tooltip.css`,
+//!   shortcuts as keycaps); timing is the document's, so headless `hover SEL` +
+//!   `wait 700` shows it.
 //! - Touch, pen and trackpad gestures: every pointer event carries its pointer
 //!   (mouse, pen or finger, id, pressure, tilt), and trackpad pinches,
 //!   rotations, smart magnify, swipes and Force Touch pressure arrive as their
@@ -249,7 +251,7 @@ pub use stencil_platform::{
 	SaveDialog, ShareData, ShareMenu, Submenu, SubmenuKind, Tray, UrlScheme, WindowOptions,
 };
 pub use stencil_ui::gfx::RenderOptions;
-use stencil_ui::{HasUi, Ui, color::Rgba, input::InputState, paint};
+use stencil_ui::{Document, HasUi, Ui, color::Rgba, paint};
 pub use system::{Call, HapticId, System, SystemEvent, associations, set_associations};
 pub use webcall::{WebCalls, WebReport};
 pub use window::DocWindow;
@@ -517,22 +519,33 @@ pub fn clear_color(background: Rgba, transparent: bool) -> Rgba {
 pub struct HostSync {
 	/// Cursor shape.
 	cursor: Option<platform::Cursor>,
+	/// The input method is on for the focused text input.
+	ime:    Option<bool>,
 	/// Focused field caret (CSS px).
 	caret:  Option<[f32; 4]>,
 }
 
 impl HostSync {
 	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
-	/// injected pointer events), text-input caret, copied text and requested
-	/// drag out of the window
+	/// injected pointer events), whether the focused text input takes the
+	/// input method ([`Document::set_ime`]), its caret, copied text and
+	/// requested drag out of the window
 	/// ([`Document::start_drag`](stencil_ui::Document::start_drag)) to the host.
 	/// Tooltips are not native: drivers draw them into the document
 	/// ([`stencil_kit::TooltipLayer`]).
-	pub fn push(&mut self, host: &mut Host, input: &mut InputState, cursor: bool) {
+	pub fn push(&mut self, host: &mut Host, doc: &mut Document, cursor: bool) {
+		let ime = doc.focused().is_none_or(|n| doc.ime(n));
+		let input = &mut doc.input;
 		let shape = convert::cursor(input.cursor);
 		if cursor && self.cursor != Some(shape) {
 			self.cursor = Some(shape);
 			host.set_cursor(shape);
+		}
+		// Before the caret: text input coming on takes the input's choice
+		// from its first key.
+		if self.ime != Some(ime) {
+			self.ime = Some(ime);
+			host.set_ime(ime);
 		}
 		if self.caret != input.caret {
 			self.caret = input.caret;

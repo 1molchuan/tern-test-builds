@@ -149,6 +149,12 @@ impl Host {
 		self.view.set_text_input(caret);
 	}
 
+	/// Turns input methods on (the default) or off for focused text input:
+	/// off, the software keyboard offers only keyboards that type ASCII.
+	pub fn set_ime(&mut self, on: bool) {
+		self.view.set_ime(on);
+	}
+
 	/// Sets the row of keys shown above the software keyboard (`None`:
 	/// none): keys a phone keyboard lacks, such as Escape, Tab, Control and
 	/// the arrows. A [`RowKey::Key`] arrives as

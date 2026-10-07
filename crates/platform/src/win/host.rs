@@ -219,6 +219,12 @@ impl Host {
 		self.shared.set_text_input(caret);
 	}
 
+	/// Turns the IME on (the default) or off for focused text input: off,
+	/// keys type what the keyboard layout has on them and no IME composes.
+	pub fn set_ime(&mut self, on: bool) {
+		self.shared.set_ime(on);
+	}
+
 	/// Plain text on the clipboard (`CF_UNICODETEXT`, line breaks as `\n`).
 	pub fn clipboard_text(&self) -> Option<String> {
 		clipboard::text(self.shared.hwnd())

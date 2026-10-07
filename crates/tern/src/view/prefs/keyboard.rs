@@ -1,7 +1,7 @@
 //! Keyboard: on macOS the Option and Ctrl/⌘ keys and Secure Keyboard
-//! Entry, then the preset the
-//! defaults come from (another terminal's keys over Tern's, and tmux's
-//! prefix), then every command and its shortcuts,
+//! Entry, the global hotkey, whether input methods compose in terminals and
+//! editors, then the preset the defaults come from (another terminal's keys
+//! over Tern's, and tmux's prefix), then every command and its shortcuts,
 //! read off the keymap (`keymap::current`), by topic. Each row names the
 //! action, when it applies and the name `settings.json`'s `keybinds` binds
 //! it by, and shows its keys, the ones menus and tooltips show first; the
@@ -94,6 +94,10 @@ pub fn build(app: &mut Tern) {
 	}
 	if cfg!(any(target_os = "macos", windows)) {
 		global_hotkey(app);
+	}
+	// Browsers give a page no way to turn the input method off.
+	if cfg!(not(target_arch = "wasm32")) {
+		input_method(app);
 	}
 	let sec = section(app, "Preset");
 	let presets: Vec<(KeymapPreset, &str)> =
@@ -242,6 +246,29 @@ fn set_hotkey(app: &mut Tern, _: &(), presses: &[KeyPress]) -> Result<(), String
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "`KeyEdit::remove`'s signature")]
 fn clear_hotkey(app: &mut Tern, _: &(), _: usize) {
 	app.session.settings.global_hotkey.clear();
+}
+
+/// Input method: whether input methods (IME) compose in terminals and in
+/// file blocks' editors.
+fn input_method(app: &mut Tern) {
+	let sec = section(app, "Input method");
+	switch(
+		app,
+		sec,
+		"In terminals",
+		"Japanese, Chinese, Korean and other input methods compose what you type in terminals and \
+		 programs' composers. Off, keys type the keyboard layout's characters there. · terminal_ime",
+		|s| s.terminal_ime,
+		|s, v| s.terminal_ime = v,
+	);
+	switch(
+		app,
+		sec,
+		"In editors",
+		"The same in file blocks' code, text and Markdown editors. · editor_ime",
+		|s| s.editor_ime,
+		|s, v| s.editor_ime = v,
+	);
 }
 
 /// Secure Keyboard Entry (macOS): when other apps are kept from reading

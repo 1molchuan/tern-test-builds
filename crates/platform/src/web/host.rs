@@ -116,6 +116,10 @@ impl Host {
 		self.shared.set_text_input(caret);
 	}
 
+	/// Ignored: browsers give pages no way to turn the system's input
+	/// method off.
+	pub const fn set_ime(&mut self, _on: bool) {}
+
 	/// The `prefers-reduced-motion: reduce` media query.
 	pub fn reduce_motion(&self) -> bool {
 		self.shared.reduce_motion.get()

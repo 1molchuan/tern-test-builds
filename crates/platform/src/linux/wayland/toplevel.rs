@@ -687,7 +687,8 @@ impl Toplevel {
 		self.wl.cursors.apply(&self.wl, win.scale(), cursor);
 	}
 
-	/// Tells the input method whether a field is focused here, and where.
+	/// Tells the input method whether a field that takes it is focused
+	/// here, and where.
 	pub fn sync_text_input(&self, win: &Win) {
 		let seat = &self.wl.seat;
 		let text = seat.text.borrow();
@@ -697,7 +698,7 @@ impl Toplevel {
 		if win.shared.seat.text_focus.get() != Some(win.id) {
 			return;
 		}
-		match win.caret.get() {
+		match win.caret.get().filter(|_| win.ime.get()) {
 			Some(caret) => {
 				text.enable();
 				text.set_cursor_rectangle(

@@ -73,6 +73,9 @@ pub struct Prefs {
 	/// How carets look and move in the code view and the Markdown editor
 	/// (shape, blink, glide, trails and pulses).
 	pub cursor:       CursorStyle,
+	/// Input methods (IME) compose in the code view and the Markdown
+	/// editor; off, keys type what the keyboard layout has on them.
+	pub ime:          bool,
 }
 
 /// A save that failed, shown inline with its fix ([`Status::save_failed`]).
@@ -935,6 +938,7 @@ impl FileView {
 		}
 		if let Some(md) = self.markdown.as_mut() {
 			md.set_cursor(ui, prefs.cursor);
+			md.set_ime(ui, prefs.ime);
 		}
 		if let Some(hex) = self.hex.as_mut() {
 			hex.set_font(ui, prefs.font);
@@ -969,6 +973,7 @@ impl FileView {
 				}
 				if fresh && let Some(prefs) = self.prefs {
 					md.set_cursor(ui, prefs.cursor);
+					md.set_ime(ui, prefs.ime);
 				}
 				md.set_editable(ui, !doc.read_only());
 				md.show(ui, doc);
@@ -2020,6 +2025,7 @@ fn apply_prefs<A: 'static>(
 	code.set_font(ui, prefs.font);
 	code.set_line_numbers(ui, prefs.line_numbers);
 	code.set_cursor(ui, prefs.cursor);
+	ui.set_ime(code.root(), prefs.ime);
 	code.set_line_height(
 		ui,
 		if kind == Kind::Markdown {

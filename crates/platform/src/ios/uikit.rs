@@ -71,6 +71,10 @@ pub const ACTION_STYLE_CANCEL: isize = 1;
 pub const TRAIT_NO: isize = 1;
 /// `UITextAutocapitalizationTypeNone`.
 pub const AUTOCAPITALIZATION_NONE: isize = 0;
+/// `UIKeyboardTypeDefault`.
+pub const KEYBOARD_TYPE_DEFAULT: isize = 0;
+/// `UIKeyboardTypeASCIICapable`: only keyboards that type ASCII.
+pub const KEYBOARD_TYPE_ASCII: isize = 1;
 /// `UIKeyboardAppearanceDark`.
 pub const KEYBOARD_APPEARANCE_DARK: isize = 1;
 /// `UIKeyboardAppearanceLight`.

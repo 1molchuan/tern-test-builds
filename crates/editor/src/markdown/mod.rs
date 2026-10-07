@@ -413,6 +413,15 @@ impl MarkdownEditor {
 		ui.wake_at(now);
 	}
 
+	/// Turns input methods (IME) on or off here and in the inline code
+	/// views ([`stencil_ui::Document::set_ime`]).
+	pub fn set_ime<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+		ui.set_ime(self.root, on);
+		for code in &self.codes {
+			ui.set_ime(code.view.root(), on);
+		}
+	}
+
 	/// Shows `doc`: replays its changes since the version last shown
 	/// (re-chunking, re-parsing and rebuilding only what they touched),
 	/// maps the selection through edits made elsewhere, and lays out.

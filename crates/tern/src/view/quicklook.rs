@@ -411,8 +411,9 @@ fn show_text(
 			settings.files.wrap_code
 		},
 		line_numbers: settings.files.line_numbers,
-		// A preview, never edited.
+		// A preview, never edited: the plain caret, the default input method.
 		cursor:       stencil_kit::caret::CursorStyle::PLAIN,
+		ime:          true,
 	};
 	{
 		let Tern { ui, quicklook, .. } = app;

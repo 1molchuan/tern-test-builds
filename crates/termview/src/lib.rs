@@ -356,6 +356,9 @@ pub struct Options {
 	/// Whose conventions key and pointer modifiers follow: this host's, or
 	/// [`Keyboard::Swapped`] on a Mac whose Ctrl and ⌘ the system swaps.
 	pub keyboard:       Keyboard,
+	/// Input methods (IME) compose in the grid's input; off, keys type what
+	/// the keyboard layout has on them ([`stencil_ui::Document::set_ime`]).
+	pub ime:            bool,
 	/// Scrolls by pixels and eases discrete wheel steps, unless motion is
 	/// reduced. Precise trackpad and touch input follows the pointer.
 	pub smooth_scroll:  bool,
@@ -389,6 +392,7 @@ impl Default for Options {
 			bold_is_bright: false,
 			option_as_alt:  None,
 			keyboard:       Keyboard::HOST,
+			ime:            true,
 			smooth_scroll:  false,
 			cursor:         CursorStyle::PLAIN,
 			composer:       CursorStyle::PLAIN,
@@ -936,6 +940,7 @@ impl Grid {
 		if options.line_height != self.options.line_height {
 			self.metrics = None;
 		}
+		ui.set_ime(self.input, options.ime);
 		ui.toggle_class(self.root, "smooth-blink", options.cursor.smooth_blink);
 		ui.toggle_class(self.root, "arrow", options.pointer == Pointer::Arrow);
 		let (old, new) = (self.options.cursor, options.cursor);

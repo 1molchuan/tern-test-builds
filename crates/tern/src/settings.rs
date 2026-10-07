@@ -1339,6 +1339,13 @@ pub struct Settings {
 	pub swap_ctrl_cmd:           bool,
 	/// Which Option keys send Alt on macOS.
 	pub option_as_alt:           OptionKey,
+	/// Input methods (IME: Japanese, Chinese, Korean…) compose in terminal
+	/// panes, programs' composers included; off, keys there type what the
+	/// keyboard layout has on them (on macOS the last Roman layout, such as
+	/// ABC, takes over while a pane has focus). On by default.
+	pub terminal_ime:            bool,
+	/// The same for file blocks' editors (code, text and Markdown).
+	pub editor_ime:              bool,
 	/// A system-wide key that brings Tern to the front from any app, or
 	/// hides it when it is in front (`alt+space`), spelled like a
 	/// `keybinds` key; empty (the default) for none. macOS and Windows
@@ -1568,6 +1575,8 @@ impl Default for Settings {
 			keymap_prefix: String::from(DEFAULT_PREFIX),
 			swap_ctrl_cmd: false,
 			option_as_alt: OptionKey::default(),
+			terminal_ime: true,
+			editor_ime: true,
 			auto_secure_input: true,
 			secure_keyboard_entry: false,
 			secure_input_indication: true,
