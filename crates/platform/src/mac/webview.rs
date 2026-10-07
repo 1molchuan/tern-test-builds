@@ -12,6 +12,13 @@
 //! view's app as [`Event::WebView`]. A page asking for a new window opens
 //! nothing here: the request is reported ([`WebViewEvent::NewWindow`]).
 //!
+//! Focus: only a click into the view (`AppKit` routes it) or the app
+//! ([`crate::Host::focus_webview`]) makes it first responder. A page focusing
+//! an element (a script, `autofocus`, a driver's played click) asks `WebKit`
+//! for first responder too, which would take the keyboard from whatever the
+//! app has focused; those requests are suppressed, and the element still
+//! gets the page's focus.
+//!
 //! Keys: while a web view is first responder, plain keys go to the page;
 //! ⌘, ⌃ and function-key chords still pass through the `StencilView`'s
 //! `performKeyEquivalent:` first (the app's shortcuts), and the ones the app
@@ -158,10 +165,8 @@ define_class!(
 	impl WebView {
 		#[unsafe(method(becomeFirstResponder))]
 		fn become_first_responder(&self) -> bool {
-			// Played input leaves keyboard focus where the app has it.
 			// SAFETY: forwarding the same selector to WKWebView.
-			let became: bool =
-				!webinput::playing(self) && unsafe { msg_send![super(self), becomeFirstResponder] };
+			let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
 			if became {
 				self.ivars().report(WebViewEvent::Focus(true));
 			}
@@ -421,6 +426,18 @@ impl WebView {
 		if web.respondsToSelector(sel!(setInspectable:)) {
 			// SAFETY: selector presence checked on the line above.
 			unsafe { web.setInspectable(true) };
+		}
+		// The page never takes the keyboard itself (module docs, "Focus").
+		if web.respondsToSelector(sel!(_setShouldSuppressFirstResponderChanges:)) {
+			// SAFETY: selector presence checked on the line above; it takes a
+			// BOOL.
+			let () = unsafe { msg_send![&web, _setShouldSuppressFirstResponderChanges: true] };
+		} else {
+			/// The missing switch is reported once.
+			static MISSING: std::sync::Once = std::sync::Once::new();
+			MISSING.call_once(|| {
+				tracing::warn!("WebKit cannot suppress first responder changes: pages may take focus");
+			});
 		}
 		let watcher = Watcher::install(&web, Target { id, view: Weak::from(view) });
 		web.load(url);

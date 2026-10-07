@@ -1,7 +1,8 @@
 //! Trusted input for driven pages ([`WebCall::Input`](crate::WebCall::Input)):
 //! synthesized `NSEvent`s handed straight to the `WKWebView`'s responder
-//! methods, never through the window, so the app keeps keyboard focus and
-//! the real pointer and keyboard are untouched.
+//! methods, never through the window, so the app keeps keyboard focus (a
+//! played click focusing a field leaves the first responder alone,
+//! [`super::webview`]) and the real pointer and keyboard are untouched.
 //!
 //! Positions are page CSS px, which are the web view's own coordinates;
 //! they reach the window through the view's coordinate conversion, which
@@ -38,7 +39,7 @@ use std::{
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use objc2::{MainThreadOnly, Message, msg_send, rc::Retained, runtime::AnyObject, sel};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSResponder, NSScreen};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSScreen};
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventType, CGScrollEventUnit};
 use objc2_foundation::{NSNotFound, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange, NSString};
@@ -75,37 +76,11 @@ thread_local! {
 	/// The pages, by address, handling a played secondary click: the
 	/// context menu they ask for meanwhile is its.
 	static MENU_CLICKS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
-	/// The pages input is being played into, by address, with the number of
-	/// calls playing.
-	static PLAYING: RefCell<Vec<(usize, u32)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The address a page's view is known by in this module's registries.
 fn address<T>(web: &T) -> usize {
 	std::ptr::from_ref(web).cast::<()>() as usize
-}
-
-/// Whether input is being played into `web`'s page: it must not become
-/// first responder meanwhile (`WebKit` asks for it when a played click
-/// focuses a field), so the app keeps keyboard focus.
-pub fn playing(web: &WebView) -> bool {
-	let at = address(web);
-	PLAYING.with_borrow(|playing| playing.iter().any(|(page, _)| *page == at))
-}
-
-/// Counts a call playing into the page at `at` in (`true`) or out.
-fn set_playing(at: usize, on: bool) {
-	PLAYING.with_borrow_mut(|playing| match playing.iter().position(|(page, _)| *page == at) {
-		Some(i) if on => playing[i].1 += 1,
-		Some(i) => {
-			playing[i].1 -= 1;
-			if playing[i].1 == 0 {
-				playing.swap_remove(i);
-			}
-		},
-		None if on => playing.push((at, 1)),
-		None => {},
-	});
 }
 
 /// Whether the context menu `web`'s page asks for now comes from a played
@@ -282,16 +257,14 @@ pub fn play(
 			return Some(Err(format!("input: {message}")));
 		},
 	};
-	let Some(window) = web.window() else {
+	if web.window().is_none() {
 		tracing::debug!(call, "input refused: the page is in no window");
 		return Some(Err(String::from("input: the page is in no window")));
-	};
-	set_playing(address(web), true);
+	}
 	let player = Rc::new(Player {
 		web: web.retain(),
 		steps: RefCell::new(steps),
 		pressed,
-		responder: window.firstResponder(),
 		edit: Cell::new(None),
 		keys: RefCell::new(Vec::new()),
 		menu: Cell::new(false),
@@ -305,25 +278,23 @@ pub fn play(
 /// Input being played.
 struct Player {
 	/// The page's view.
-	web:       Retained<WebView>,
+	web:     Retained<WebView>,
 	/// The steps left.
-	steps:     RefCell<VecDeque<Step>>,
+	steps:   RefCell<VecDeque<Step>>,
 	/// The button held.
-	pressed:   Pressed,
-	/// The window's first responder before the input.
-	responder: Option<Retained<NSResponder>>,
+	pressed: Pressed,
 	/// The Edit menu command of the ⌘ chord just played, unless the page
 	/// prevents it.
-	edit:      Cell<Option<WebEdit>>,
+	edit:    Cell<Option<WebEdit>>,
 	/// The stamps of the key events played since the key queue last
 	/// drained.
-	keys:      RefCell<Vec<u64>>,
+	keys:    RefCell<Vec<u64>>,
 	/// A secondary click was played since the mouse queue last drained.
-	menu:      Cell<bool>,
+	menu:    Cell<bool>,
 	/// Where the answer goes.
-	target:    Target,
+	target:  Target,
 	/// The call's id.
-	call:      u64,
+	call:    u64,
 }
 
 impl Player {
@@ -332,7 +303,9 @@ impl Player {
 		loop {
 			let Some(step) = self.steps.borrow_mut().pop_front() else {
 				let me = Rc::clone(&self);
-				after(&self.web, Queue::Page, self.settling(Queue::Page), move || me.finish());
+				after(&self.web, Queue::Page, self.settling(Queue::Page), move || {
+					me.answer(Ok(WebAnswer::Done));
+				});
 				return;
 			};
 			let queue = step.queue();
@@ -418,30 +391,11 @@ impl Player {
 		}
 	}
 
-	/// Stops counting as playing and answers `result`.
+	/// Answers `result`.
 	fn answer(&self, result: Result<WebAnswer, String>) {
-		set_playing(address(&*self.web), false);
 		self
 			.target
 			.report(WebViewEvent::Answer { call: self.call, result });
-	}
-
-	/// Hands keyboard focus back if the input took it anyway, and answers.
-	fn finish(&self) {
-		if let Some(window) = self.web.window()
-			&& let Some(now) = window.firstResponder()
-		{
-			let web: &NSResponder = &self.web;
-			let took = std::ptr::eq(&*now, web)
-				&& self
-					.responder
-					.as_deref()
-					.is_some_and(|before| !std::ptr::eq(before, web));
-			if took {
-				window.makeFirstResponder(self.responder.as_deref());
-			}
-		}
-		self.answer(Ok(WebAnswer::Done));
 	}
 
 	/// Sends one step's event to the page.

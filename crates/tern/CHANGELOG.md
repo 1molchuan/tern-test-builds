@@ -21,6 +21,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Parked panes: ↓ puts the raised cards away, as Esc does, instead of moving to the next card
 - A tab's tooltip names its other panes by their titles, one per line, instead of by their programs
 
+### Fixed
+
+- omp's browser no longer takes your focus or switches you to its tab when the page it drives focuses a field: only a click into a page focuses it (macOS)
+
 ### Breaking Changes
 
 - Plugins: the SDKs no longer name the `app-*` icons (Go's `ui.IconAppPython`, Rust's `Icon::AppPython`, …); pass the name as a string, such as `"app-python"`
