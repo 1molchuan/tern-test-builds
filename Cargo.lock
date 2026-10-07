@@ -7822,6 +7822,7 @@ dependencies = [
  "libc",
  "log",
  "lz4_flex",
+ "memchr",
  "miniz_oxide 0.9.1",
  "parking_lot",
  "png",
