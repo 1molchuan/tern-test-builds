@@ -21,6 +21,8 @@
 
 use std::{env, fs, path::PathBuf};
 
+// Listed only for its features ("One build" in the workspace manifest).
+use data_encoding as _;
 use embed_resource::CompilationResult;
 
 /// The protocol schema: the daemon's file importing the file hub's and the

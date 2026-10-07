@@ -76,3 +76,4 @@ debug = false
 split-debuginfo = "off"
 [profile.release.package."*"]
 opt-level = 3
+codegen-units = 16

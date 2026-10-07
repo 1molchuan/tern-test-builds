@@ -57,6 +57,20 @@ anyhow.workspace = true
 [build-dependencies]
 prost-build.workspace = true
 protox.workspace = true
+# Unused: the runtime features of prost-build's and protox's dependencies, so
+# the script and the runtime share one build of each ("One build", workspace
+# manifest).
+either.workspace = true
+errno.workspace = true
+foldhash.workspace = true
+getrandom.workspace = true
+hashbrown.workspace = true
+indexmap.workspace = true
+lazy_static.workspace = true
+libc.workspace = true
+log.workspace = true
+regex.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 # Test PNGs in the color types and depths `stencil-image` never writes.

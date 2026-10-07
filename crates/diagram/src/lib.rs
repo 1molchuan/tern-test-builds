@@ -24,6 +24,8 @@ use merman::{
 	Engine, MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
 	svg::{SvgEnvironment, SvgPipeline, SvgRenderOptions},
 };
+// Listed only for its features ("One build" in the workspace manifest).
+use phf_shared_0_13 as _;
 use rustc_hash::FxHashMap;
 use skrifa::{
 	MetadataProvider,

@@ -125,6 +125,9 @@ embed-resource.workspace = true
 # schema in pure Rust (no `protoc`), prost-build writes the Rust.
 prost-build.workspace = true
 protox.workspace = true
+# Unused: the runtime features of iroh's proc-macro dependency, so it builds
+# once ("One build", workspace manifest).
+data-encoding.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

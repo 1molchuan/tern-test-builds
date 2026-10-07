@@ -68,6 +68,10 @@ pub mod vm;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod watch;
 
+// Listed only for their features ("One build" in the workspace manifest).
+#[cfg(not(target_arch = "wasm32"))]
+use {either as _, toml_datetime as _, toml_parser as _, winnow as _};
+
 /// Luau type definitions of the `tern` module for luau-lsp (`tern plugin
 /// types DIR` writes them out).
 pub const TYPES: &str = include_str!("../types/tern.d.luau");

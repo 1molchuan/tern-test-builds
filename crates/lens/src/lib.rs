@@ -30,6 +30,8 @@
 
 use std::sync::Arc;
 
+// Listed only for its features ("One build" in the workspace manifest).
+use regex_automata as _;
 pub use stencil_term::{Invocation, Lens, Lenses, OutputLine};
 
 pub use self::collect::{Ctx, collect};

@@ -36,6 +36,15 @@ serde_json.workspace = true
 # build.rs precompiles the grammar set (defaults + vendored syntaxes).
 [build-dependencies]
 syntect.workspace = true
+# Unused: the runtime features of syntect's, merman's and cssparser's
+# build-time dependencies, so they build once ("One build", workspace
+# manifest).
+crc32fast.workspace = true
+phf.workspace = true
+phf_shared.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+simd-adler32.workspace = true
 
 [lints]
 workspace = true

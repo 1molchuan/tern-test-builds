@@ -9,6 +9,8 @@
 use std::{env, fs, path::PathBuf};
 
 use syntect::parsing::{SyntaxDefinition, SyntaxSet};
+// Listed only for their features ("One build" in the workspace manifest).
+use {crc32fast as _, phf as _, phf_shared as _, serde as _, serde_json as _, simd_adler32 as _};
 
 fn main() {
 	let dir = PathBuf::from("src/highlight/syntaxes");

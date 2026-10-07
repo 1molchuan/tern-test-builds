@@ -3,6 +3,19 @@
 //! no `protoc` is needed, and prost-build writes the Rust with every `bytes`
 //! field as a `Vec<u8>` (snapshots are decoded from a slice and kept).
 
+// Listed only for their features ("One build" in the workspace manifest).
+use either as _;
+use errno as _;
+use foldhash as _;
+use getrandom as _;
+use hashbrown as _;
+use indexmap as _;
+use lazy_static as _;
+use libc as _;
+use log as _;
+use regex as _;
+use tempfile as _;
+
 /// The snapshot schema.
 const PROTO: &str = "proto/term.proto";
 

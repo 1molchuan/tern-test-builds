@@ -9,6 +9,9 @@ authors.workspace = true
 [dependencies]
 jiff.workspace = true
 regex.workspace = true
+# Unused: the features build-time code enables, so it builds once ("One
+# build", workspace manifest).
+regex-automata.workspace = true
 serde_json.workspace = true
 stencil-term.workspace = true
 tracing.workspace = true

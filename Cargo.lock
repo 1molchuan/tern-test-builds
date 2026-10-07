@@ -7305,6 +7305,7 @@ name = "stencil-diagram"
 version = "0.1.0"
 dependencies = [
  "merman",
+ "phf_shared 0.13.1",
  "resvg",
  "rustc-hash 2.1.3",
  "serde_json",
@@ -7473,12 +7474,16 @@ version = "0.1.0"
 dependencies = [
  "bevy_mikktspace",
  "bytemuck",
+ "crc32fast",
  "kanal",
  "parking_lot",
+ "phf 0.13.1",
+ "phf_shared 0.14.0",
  "resvg",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
+ "simd-adler32",
  "stencil-color",
  "stencil-diagram",
  "stencil-icons",
@@ -7499,6 +7504,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "regex",
+ "regex-automata",
  "serde_json",
  "stencil-term",
  "tracing",
@@ -7626,6 +7632,7 @@ name = "stencil-plugins"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "either",
  "kanal",
  "libc",
  "mlua",
@@ -7640,8 +7647,11 @@ dependencies = [
  "tempfile",
  "tern-sdk",
  "toml",
+ "toml_datetime",
+ "toml_parser",
  "tracing",
  "ureq",
+ "winnow",
 ]
 
 [[package]]
@@ -7781,8 +7791,16 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "bytemuck",
+ "either",
+ "errno",
+ "foldhash 0.2.0",
+ "getrandom 0.4.3",
+ "hashbrown 0.17.1",
+ "indexmap",
  "kanal",
+ "lazy_static",
  "libc",
+ "log",
  "lz4_flex",
  "miniz_oxide 0.9.1",
  "parking_lot",
@@ -7798,6 +7816,7 @@ dependencies = [
  "stencil-color",
  "stencil-image",
  "stencil-platform",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "web-time",
@@ -7828,6 +7847,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "data-encoding",
  "dunce",
  "embed-resource",
  "encoding_rs",

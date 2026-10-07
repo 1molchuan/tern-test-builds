@@ -26,6 +26,12 @@ parking_lot.workspace = true
 stencil-platform.workspace = true
 stencil-surface.workspace = true
 toml.workspace = true
+# Unused: the features build-time code enables on toml's parsing crates and
+# on mlua's either, so they build once ("One build", workspace manifest).
+either.workspace = true
+toml_datetime.workspace = true
+toml_parser.workspace = true
+winnow.workspace = true
 # `tern.fetch`: blocking HTTP/1.1, one thread per request.
 ureq.workspace = true
 

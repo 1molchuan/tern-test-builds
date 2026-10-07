@@ -17,6 +17,13 @@ authors = ["Stencil Labs, Inc."]
 # `dep.workspace = true` and never select dependency features locally. The
 # one exception: stencil-plugins adds mlua's `luau-jit` on desktop targets
 # (see `mlua` below).
+#
+# Cargo resolves the features of build scripts' and proc-macros' dependencies
+# apart from runtime ones, and compiles a crate twice when the two sets differ
+# (`feature-unification = "workspace"` does not merge them). Entries marked
+# "One build" exist to close such gaps: a member lists them, unused, on the
+# side that lacks features the other side enables. Drop one once its crate
+# leaves that other side, or it compiles a copy nothing else needs.
 [workspace.dependencies]
 # Workspace crates.
 stencil-app = { path = "crates/app" }
@@ -85,25 +92,40 @@ bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
 # tree through tokio and quinn).
 bytes = "1.12.1"
 console_error_panic_hook = "0.1.7"
+# One build: runtime enables the defaults of flate2's checksums; syntect's
+# (stencil-kit build script) leaves them off.
+crc32fast = "1.5.2"
 cssparser = "0.38.0"
+# One build: runtime enables the defaults; iroh's data-encoding-macro
+# (proc-macro) leaves them off.
+data-encoding = "2.11.1"
 dispatch2 = "0.3.1"
 # stencil-mesh: glTF `KHR_draco_mesh_compression` geometry (pure-Rust decoder).
 draco-core = { version = "2.3.0", default-features = false, features = ["decoder", "point_cloud_decode", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
 # stencil-tern: canonical paths without Windows' verbatim `\\?\` prefix,
 # which shells, prompts and titles show as is (already in the tree).
 dunce = "1.0.5"
+# One build: runtime (mlua) takes the defaults, prost-build's itertools
+# `use_std`; both sides get both.
+either = { version = "1.18.0", features = ["use_std"] }
 # stencil-tern's build script: the Windows executable's icon resource
 # (`rc.exe`, or `llvm-rc` when cross-compiling).
 embed-resource = "3.0.11"
 # stencil-textbuf: file encodings (BOM, UTF-16, the Windows-1252 fallback and
 # every WHATWG label a reopen can pick; already in the tree).
 encoding_rs = "0.8.42"
+# One build: runtime enables the defaults; rustix under prost-build's tempfile
+# leaves them off.
+errno = "0.3.14"
 # stencil-text (portable backend): installed font discovery and the family
 # index over file headers, memory-mapped (already in the tree through usvg).
 fontdb = { version = "0.24.0", default-features = false, features = ["fs", "memmap"] }
 # stencil-text (portable backend, Linux/BSD): the font directories fontconfig's
 # `fonts.conf` configures (already in the tree through usvg's fontdb).
 fontconfig-parser = { version = "0.5.8", default-features = false }
+# One build: hashbrown's default hasher; runtime enables it, prost-build's
+# indexmap (petgraph) leaves it off (see `hashbrown`).
+foldhash = "0.2.0"
 # stencil-image: first-frame GIF decoding (already in the tree through resvg).
 gif = "0.14.2"
 # stencil-vcs: in-process git reads, diffs and patch application. No
@@ -124,10 +146,16 @@ gix = { version = "0.85", default-features = false, features = [
 ] }
 # Tern remoting: nonces and host-key material from the OS; stencil-platform
 # (Linux): the `safeStorage` key and nonces.
-getrandom = "0.4.3"
+# `std` and `sys_rng`, one build: runtime (rand) enables them; tempfile under
+# prost-build leaves them off.
+getrandom = { version = "0.4.3", features = ["std", "sys_rng"] }
 # `serde`: stencil-canvas stores points and vectors in its documents.
 glam = { version = "0.33.11", features = ["serde"] }
+# The version usvg builds on, so read-fonts compiles once (see `skrifa`).
 harfrust = "0.12.0"
+# One build: runtime enables the defaults; prost-build's indexmap (petgraph)
+# and proc-macro-crate's (toml_edit) leave them off.
+hashbrown = "0.17.1"
 # stencil-image: WebP decoding (already in the tree through resvg).
 image-webp = "0.2.4"
 # Tern remoting: reaching hosts without Tailscale (hole punching, a relay and
@@ -141,12 +169,20 @@ iroh = { version = "1.3.0", default-features = false, features = ["platform-veri
 # Tern remoting tests: a relay on loopback (plain HTTP), so a host is reached
 # by endpoint id through a relay without the internet.
 iroh-relay = { version = "1.3.0", default-features = false, features = ["server", "tls-ring"] }
+# One build: runtime enables `serde`; prost-build (petgraph) and
+# proc-macro-crate (toml_edit) leave it off.
+indexmap = { version = "2.14.2", features = ["serde"] }
 # `js`: `Timestamp::now` and the system time zone through the JS runtime on
 # wasm32-unknown-unknown (inert on other targets).
 jiff = { version = "0.2.37", features = ["js"] }
 js-sys = "0.3"
+# One build: runtime enables `spin_no_std`; logos-codegen (protox's lexer)
+# leaves it off.
+lazy_static = { version = "1.5.0", features = ["spin_no_std"] }
 # stencil-term: POSIX shared memory for kitty graphics (`t=s`).
-libc = "0.2.189"
+# `extra_traits`, one build: runtime enables it; cc, jobserver and rustix
+# (build scripts) leave it off.
+libc = { version = "0.2.189", features = ["extra_traits"] }
 # stencil-canvas: Apple Freeform pasteboard flavors decoded for paste.
 libfreeform = "1.0.0"
 # stencil-screen (Linux): libpipewire for Wayland screen capture, loaded at
@@ -154,7 +190,8 @@ libfreeform = "1.0.0"
 libloading = "0.8.9"
 # stencil-trace: what dependencies log through the `log` facade (wgpu, naga,
 # ureq, rustls) arrives as tracing events; its max level gates their callsites.
-log = "0.4.34"
+# `std`, one build: runtime enables it; prost-build leaves it off.
+log = { version = "0.4.34", features = ["std"] }
 # stencil-term: scrollback pages compressed as fast as the screen fills
 # them (unsafe codecs; decoding stays bounds-checked).
 lz4_flex = { version = "0.11.6", default-features = false, features = ["std", "checked-decode"] }
@@ -258,6 +295,15 @@ objc2-web-kit = "0.3.2"
 onig = { version = "6.5.3", default-features = false }
 kanal = "0.1.1"
 parking_lot = "0.12.5"
+# One build: runtime (merman's cssparser, selectors) enables `macros`;
+# htmlize's build script (merman) leaves it off.
+phf = { version = "0.13.1", features = ["macros"] }
+# One build: runtime enables `std` (only); phf_macros 0.14 (cssparser's,
+# stencil-css) leaves it off.
+phf_shared = { version = "0.14.0", default-features = false, features = ["std"] }
+# One build: phf_macros 0.13 (merman's cssparser) takes the defaults; runtime
+# phf leaves them off.
+phf_shared_0_13 = { package = "phf_shared", version = "0.13.1" }
 png = "0.18.1"
 pollster = "1.0.1"
 # stencil-term: the shell on a pseudoterminal (ConPTY on Windows).
@@ -288,6 +334,9 @@ rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
 # the first prime twice); the version ssh-key already builds.
 rsa = { version = "0.9.10", default-features = false, features = ["std", "sha2"] }
 regex = "1.13.1"
+# One build: logos-codegen (protox's lexer) takes the defaults; runtime regex
+# enables the same engines one by one.
+regex-automata = "0.4.18"
 resvg = "0.48.1"
 # stencil-platform: Rust symbol names in process profiles (legacy and v0
 # mangling).
@@ -311,8 +360,11 @@ rusqlite = { version = "0.40.2", default-features = false, features = [
 ] }
 # Tern remoting: TLS 1.3 for QUIC on ring.
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+# `alloc` and `rc` (and serde_json's features), one build: runtime enables
+# them; syntect's dump (stencil-kit build script) and htmlize's entity table
+# (merman's build script) leave them off.
+serde = { version = "1.0.229", features = ["alloc", "derive", "rc"] }
+serde_json = { version = "1.0.151", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 # `tern web serve`: the WebSocket handshake's accept key (already in the
 # tree through gix).
 sha1 = "0.10.7"
@@ -330,6 +382,8 @@ syntect = { version = "5.3", default-features = false, features = [
 	"regex-onig",
 	"yaml-load",
 ] }
+# The version usvg 0.48 builds on, as is harfrust's, so read-fonts (~12 CPU-s
+# a copy) compiles once, not once per version. Bump the two with usvg.
 skrifa = "0.44.0"
 # stencil-procs: processes, CPU and memory totals and per-process disk I/O; no
 # components, disks, networks or user lists.
@@ -337,11 +391,15 @@ sysinfo = { version = "0.39.6", default-features = false, features = ["system"] 
 # Tern remoting: SSH keys (authorized_keys, SSHSIG challenges, key files).
 # `ecdsa` only parses ECDSA keys; signing and verifying take the curves.
 ssh-key = { version = "0.6.7", features = ["std", "ed25519", "ecdsa", "p256", "p384", "p521", "rsa", "getrandom"] }
+# One build: runtime enables the defaults; miniz_oxide (syntect's flate2 in
+# stencil-kit's build script) leaves them off.
+simd-adler32 = "0.3.10"
 slotmap = "1.1.1"
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 syn = { version = "2", features = ["full"] }
 taffy = { version = "0.14.0", default-features = false, features = ["std", "flexbox", "grid", "block_layout", "calc", "content_size"] }
-# Test-only scratch directories (stencil-vcs tests).
+# Test-only scratch directories (stencil-vcs tests). Defaults, one build:
+# runtime enables them; prost-build leaves them off.
 tempfile = "3"
 thiserror = "2.0.21"
 tiny-skia = "0.12.0"
@@ -366,8 +424,15 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 # Tern remoting: the QUIC service and client tasks (`signal`: the service
 # closes its connections on SIGTERM).
 tokio = { version = "1.53.1", features = ["rt", "net", "io-util", "time", "sync", "macros", "signal"] }
-# Tern remoting: the access policy file.
-toml = { version = "1.1.6", default-features = false, features = ["std", "serde", "parse"] }
+# Tern remoting: the access policy file. Defaults (`display` on top of what
+# Tern reads with), one build: embed-resource (stencil-tern build script)
+# takes them.
+toml = "1.1.6"
+# One build: proc-macro-crate's toml_edit (num_enum_derive) takes the
+# defaults of toml's parsing crates; runtime toml leaves them off.
+toml_datetime = "1.1.1"
+toml_parser = "1.1.3"
+winnow = "1.0.4"
 # UAX #9 bidirectional levels for stencil-text's right-to-left and mixed
 # paragraphs (already in the tree through usvg, same version).
 unicode-bidi = "0.3.18"
@@ -747,6 +812,17 @@ hint-mostly-unused = true
 [profile.dev.package.objc2-quartz-core]
 hint-mostly-unused = true
 
+# Mermaid diagrams (stencil-diagram) build like workspace members: at opt-level 3
+# merman-core and merman-render took 155 CPU-s, mostly LLVM on one thread while
+# the rest of a cold build held every jobserver token; opt-level 1 without
+# rustc's crate-local ThinLTO takes 98.
+[profile.dev.package.merman-core]
+opt-level = 1
+rustflags = ["-Clto=off"]
+[profile.dev.package.merman-render]
+opt-level = 1
+rustflags = ["-Clto=off"]
+
 # Thin LTO over 16 codegen units: LLVM optimizes the units in parallel and
 # ThinLTO still inlines across them and across crates. One unit would leave
 # ThinLTO only crate boundaries to work on and serialize the largest crate
@@ -757,8 +833,13 @@ debug = false
 lto = "thin"
 codegen-units = 16
 strip = "debuginfo"
+# `codegen-units` repeated here: on `package."*"` it outranks build-override's
+# built-in 256, so build scripts' and proc-macros' dependencies share the
+# runtime's build instead of compiling a second copy. Mirrored in
+# .cargo/config.toml.
 [profile.release.package."*"]
 opt-level = 3
+codegen-units = 16
 
 # What CI ships (tools/build/package-tern.sh): `release` with panic and
 # #[track_caller] locations redacted by -Zlocation-detail=none. stencil_shipping
