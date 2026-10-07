@@ -316,9 +316,20 @@ decides whether a plain click opens a link, as for spans.
 code on the clipboard. A mermaid figure's Open button (`.mfig-open`) shows the diagram large. A text selection
 copies as Markdown-backed text, with math as its TeX.
 
+**Run.** In `main`, a `sh`, `shell`, `bash` or `zsh` fence has a Run button before Copy (`.code-run`) when Tern
+can run the program's commands: a program on this machine, not one reached over `ssh`, on macOS and Linux.
+Run starts the code with that shell (`sh -c …`) in the pane's directory, its input empty and its output
+through a pipe (no pager, no terminal prompts), and the output streams in under the code: a mini terminal
+showing the last 16 lines ("N more lines" shows the rest) over a foot line with the state and time. While it
+runs the button is Stop, which interrupts the command (`SIGINT`, then a kill if it does not end within two
+seconds). Once it ends the foot says how (Done, `exit N`, Stopped) with its duration and a Clear button; Run
+runs it again in place of the old output. A fence still arriving (the streamed tail) offers no Run yet. The
+output is Tern's alone: the program does not see it, and it goes when the block leaves the transcript (a
+running command ends then too).
+
 **Children:** none (ignored).
 
-**Events:** none of its own; `actions` work as on any node. Copy, Open and link clicks are Tern's.
+**Events:** none of its own; `actions` work as on any node. Copy, Open, Run and link clicks are Tern's.
 
 **Styling:**
 
@@ -351,6 +362,7 @@ copies as Markdown-backed text, with math as its TeX.
 | Tables | `.tbl`, `table`, `th`, `td`, `.sev.high`/`.medium`/`.low` |
 | Callouts | `.callout`, `.callout.note`/`.tip`/`.important`/`.warning`/`.caution`, `.co-ic`, `.co-body` |
 | Code fences | `.code`, `.code-head`, `.code-copy`, `pre code`, `.tk-*` |
+| A fence's run | `.code.runnable`, `.code.ran`, `.code.running`, `.code.failed`, `.code-run`, `.code-out`, `.code-out-foot`, `.code-out-state[data-tone]`, `.code-out-time`, `.code-out-clear` |
 | Mermaid | `.mfig`, `.mfig-head`, `.mfig-open`, `.mfig-body` |
 | Math | `.math`, `.math.display`, `.math-display`, `code.math-err` |
 | Images | `.md-img`, `.md-img.framed`, `.md-img-frame`, `.md-img-alt` |

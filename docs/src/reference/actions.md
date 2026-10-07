@@ -75,6 +75,8 @@ Every command can be overridden. The override is consulted at the top of the com
 | `new_board_block` | New board block |  |
 | `open_board` | Open board… |  |
 | `open_as_board` | Open as board |  |
+| `new_canvas_block` | New canvas block |  |
+| `open_canvas` | Open canvas file… |  |
 | `open_url_in_split` | Open URL in split |  |
 | `focus_address` | Focus address field |  |
 | `split_right` | Split right |  |
@@ -728,6 +730,70 @@ Run in the focused board block, outside its text fields.
 | board.delete_lane | Delete lane |
 | board.done_lane | Done lane |
 | board.open_markdown | Open as Markdown |
+
+### Canvas blocks: `canvas.*`
+
+Run in the focused canvas block while its canvas holds the keys, outside its text editor. Undo and redo apply only when there is something to undo or redo, copy and cut only with a selection.
+
+| Action | Label |
+| --- | --- |
+| canvas.tool_select | Select tool |
+| canvas.tool_hand | Hand tool |
+| canvas.tool_draw | Draw tool |
+| canvas.tool_highlight | Highlighter |
+| canvas.tool_eraser | Eraser |
+| canvas.tool_arrow | Arrow |
+| canvas.tool_line | Line |
+| canvas.tool_rect | Rectangle |
+| canvas.tool_ellipse | Ellipse |
+| canvas.tool_diamond | Diamond |
+| canvas.tool_triangle | Triangle |
+| canvas.tool_polygon | Polygon |
+| canvas.tool_curve | Curve |
+| canvas.tool_text | Text tool |
+| canvas.toggle_tool_lock | Keep tool selected |
+| canvas.undo | Undo |
+| canvas.redo | Redo |
+| canvas.cut | Cut |
+| canvas.copy | Copy |
+| canvas.paste | Paste |
+| canvas.delete | Delete |
+| canvas.duplicate | Duplicate |
+| canvas.select_all | Select all |
+| canvas.deselect | Deselect |
+| canvas.group | Group |
+| canvas.ungroup | Ungroup |
+| canvas.toggle_lock | Lock |
+| canvas.copy_style | Copy style |
+| canvas.paste_style | Paste style |
+| canvas.bring_to_front | Bring to front |
+| canvas.bring_forward | Bring forward |
+| canvas.send_backward | Send backward |
+| canvas.send_to_back | Send to back |
+| canvas.align_left | Align left |
+| canvas.align_center | Align centers |
+| canvas.align_right | Align right |
+| canvas.align_top | Align top |
+| canvas.align_middle | Align middles |
+| canvas.align_bottom | Align bottom |
+| canvas.distribute_horizontally | Distribute horizontally |
+| canvas.distribute_vertically | Distribute vertically |
+| canvas.flip_horizontally | Flip horizontally |
+| canvas.flip_vertically | Flip vertically |
+| canvas.edit_text | Edit text |
+| canvas.insert_image | Insert image… |
+| canvas.zoom_in | Zoom in |
+| canvas.zoom_out | Zoom out |
+| canvas.zoom_to_fit | Zoom to fit |
+| canvas.zoom_to_selection | Zoom to selection |
+| canvas.zoom_reset | Zoom to 100% |
+| canvas.look_clean | Clean look |
+| canvas.look_mono | Mono look |
+| canvas.look_sketch | Hand-drawn look |
+| canvas.paper_dots | Dotted paper |
+| canvas.paper_grid | Grid paper |
+| canvas.paper_lines | Lined paper |
+| canvas.paper_none | Plain paper |
 
 ## Plugin actions
 

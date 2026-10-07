@@ -1,6 +1,6 @@
 # File Blocks
 
-`file` opens files and drives their text, image and hex views. Use it to
+`file` opens files and drives their text, image, 3D model (OBJ, PLY, VRML) and hex views. Use it to
 capture loading, editing, disk conflicts and git changes without navigating
 through the file picker. Commands target the focused file block, or the most
 recently focused file block in the current tab; commands needing a block fail
@@ -57,7 +57,7 @@ in `state.file_blocks[]`: `path`, `host`, `kind`, `mode`, `preview` and `load`.
 
 | Command | Does |
 | --- | --- |
-| `file mode rendered\|source\|hex\|image\|text` | Changes the file's display mode. |
+| `file mode rendered\|source\|hex\|image\|model\|text` | Changes the file's display mode. |
 | `file goto <line>[:<col>]` | Moves to a 1-based text position; the column defaults to 1. |
 | `file offset <byte>` | Moves the hex view to a decimal or `0x` hexadecimal byte offset. |
 | `file select <a> <b> [<a> <b> …]` | Sets text selections by decimal byte offsets; the last pair is primary. Equal endpoints make a caret. |
@@ -115,7 +115,7 @@ Action names are `compare`, `keep-mine`, `use-disk`, `recreate`, `close`,
 
 | Command | Does |
 | --- | --- |
-| `file choose mode:rendered\|mode:source\|mode:hex\|mode:image\|mode:text` | Selects a display mode. |
+| `file choose mode:rendered\|mode:source\|mode:hex\|mode:image\|mode:model\|mode:text` | Selects a display mode. |
 | `file choose eol:lf\|eol:crlf\|eol:cr` | Converts the document's line endings. |
 | `file choose reopen:<encoding>` | Reopens using an encoding label. |
 

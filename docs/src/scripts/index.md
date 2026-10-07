@@ -102,6 +102,7 @@ they drive.
 | SQLite blocks | `sqlite` | [SQLite Blocks](sqlite.md) |
 | Notebook blocks | `notebook` | [Notebook Blocks](notebook.md) |
 | Board blocks | `board` | [Board Blocks](board.md) |
+| Canvas blocks | `canvas` | [Canvas Blocks](canvas.md) |
 | Profile blocks | `profile` | [Profile Blocks](profile.md) |
 | Account, updates and cloud | `account`, `update`, `kickoff` | [Account, Updates and Kickoff](status.md) |
 | Carly | `carly` | [Carly](carly.md) |
