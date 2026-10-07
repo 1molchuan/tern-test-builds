@@ -4961,8 +4961,21 @@ fn svg_transcripts_keep_their_height_when_remounted_and_resized() {
 		 width=\"400\" height=\"900\"/></svg>\n```\n\n{}",
 		"After the figure.\n\n".repeat(100),
 	);
-	markdown(&mut pane, &source);
-	let [svg] = all(&pane, ".sfig-body > svg")[..] else {
+	let tail = format!(
+		"```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 900\">\n{}<rect \
+		 width=\"400\" height=\"900\"/></svg>\n```",
+		"<!-- detail -->\n".repeat(420),
+	);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "reply", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "m", "k": "md", "p": {"text": source}},
+		]},
+		{"id": "later", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "tail", "k": "md", "p": {"text": tail}},
+		]},
+	]}]]));
+	pane.sync(None);
+	let [svg] = all(&pane, "[data-id='m'] .sfig-body > svg")[..] else {
 		panic!("the complete transcript draws the figure");
 	};
 	let md = pane.el("m").expect("Markdown mounted");
@@ -4974,7 +4987,11 @@ fn svg_transcripts_keep_their_height_when_remounted_and_resized() {
 		pane.app.ui.set_viewport(width, 1200.0, 1.0);
 		for _ in 0..3 {
 			pane.sync(Some((top, top + 40.0)));
-			assert_eq!(all(&pane, ".sfig-body > svg").len(), 1, "the figure remains visible");
+			assert_eq!(
+				all(&pane, "[data-id='m'] .sfig-body > svg").len(),
+				1,
+				"the figure remains visible"
+			);
 			let now = pane.view.height(&mut pane.app.ui);
 			assert!((now - height).abs() < 1.0, "transcript height changed from {height} to {now}");
 		}

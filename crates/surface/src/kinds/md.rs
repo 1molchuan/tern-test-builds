@@ -51,7 +51,7 @@ use std::{
 use rustc_hash::FxBuildHasher;
 use stencil_kit::{MarkdownHandle, MarkdownView};
 use stencil_markdown::{Block, Definitions, Options};
-use stencil_term::Node;
+use stencil_term::{Kind, Node};
 use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, css::Property};
 
@@ -59,7 +59,9 @@ use crate::{
 	kinds::run,
 	props::Props,
 	text::{self, Span},
-	view::{CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State, text_rows},
+	view::{
+		CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State, block_height, text_rows,
+	},
 	virtualize::Window,
 };
 
@@ -106,9 +108,6 @@ struct MdState<A: 'static> {
 	hit:         Option<usize>,
 	/// Geometry used by unmounted estimates.
 	geometry:    (f32, f32),
-	/// What the node measured before a window last unmounted it, applied
-	/// once it is laid out at the same geometry.
-	restore:     Option<Extents>,
 }
 
 /// The chunk extents an `md` node measured, kept while a window has it
@@ -118,10 +117,25 @@ struct MdState<A: 'static> {
 pub(crate) struct Extents {
 	/// The source they are of (its hash).
 	source:   u64,
+	/// The node's full extent, including margins, when it was in layout.
+	height:   Option<f32>,
 	/// The node's width and line height they were laid out at.
 	geometry: (f32, f32),
 	/// Each chunk's extent, and whether its content was drawn whole.
 	chunks:   Vec<(f32, bool)>,
+}
+
+impl Extents {
+	/// The last laid-out extent of unchanged `node`, for its parent's window.
+	pub(crate) fn height(&self, node: &Node) -> Option<f32> {
+		if node.kind() != Kind::Md {
+			return None;
+		}
+		let source = Props(node.props()).str("text").unwrap_or_default();
+		(self.source == FxBuildHasher.hash_one(source))
+			.then_some(self.height)
+			.flatten()
+	}
 }
 
 impl<A: 'static> Default for MdState<A> {
@@ -139,7 +153,6 @@ impl<A: 'static> Default for MdState<A> {
 			first_paint: None,
 			hit:         None,
 			geometry:    (0.0, 0.0),
-			restore:     None,
 		}
 	}
 }
@@ -241,14 +254,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.window
 		.gap(cx.ui.node(el).style.computed.px(Property::RowGap, 0.0));
 	let cols = cx.cols(geometry.0);
-	if pass.first {
+	let kept = if pass.first {
 		let hash = FxBuildHasher.hash_one(source);
-		s.restore = cx
-			.st
+		cx.st
 			.kept
 			.remove(node.id())
-			.filter(|kept| kept.source == hash);
-	}
+			.filter(|kept| kept.source == hash)
+	} else {
+		None
+	};
 	let redefined = if changed {
 		let definitions = stencil_markdown::definitions(source);
 		if *s.defs != definitions {
@@ -313,21 +327,21 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let run_code = cx.env.run_code;
 	if remark || redefined || reflow || s.stream != stream || s.run_code != run_code {
-		for (index, chunk) in s.chunks.iter_mut().enumerate() {
+		for chunk in &mut s.chunks {
 			chunk.dirty = true;
 			if reflow {
+				// Keep the old extent until layout measures the new width.
 				chunk.exact = false;
-				s.window.set(index, estimate(&chunk.src, cx.st.line, cols));
 			}
 		}
 	}
-	if let Some(kept) = s
-		.restore
-		.take_if(|kept| kept.geometry == geometry && kept.chunks.len() == s.chunks.len())
-	{
+	// A remount has no width yet. Restore its extents before selecting the
+	// first window, as estimates until it is laid out at the same geometry.
+	if let Some(kept) = kept.filter(|kept| kept.chunks.len() == s.chunks.len()) {
+		let same = kept.geometry == geometry;
 		for (index, (height, exact)) in kept.chunks.into_iter().enumerate() {
 			s.window.set(index, height);
-			s.chunks[index].exact = exact;
+			s.chunks[index].exact = exact && same;
 		}
 	}
 	s.stream = stream;
@@ -557,6 +571,11 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: 
 	let Some(s) = m.get::<MdState<A>>() else {
 		return;
 	};
+	let height = ui
+		.node(m.el)
+		.layout
+		.has_box
+		.then(|| block_height(ui, m.el, 0.0));
 	for pad in s.pads.into_iter().flatten() {
 		if ui.contains(pad) {
 			ui.remove(pad);
@@ -572,7 +591,7 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: 
 			.collect();
 		let source = FxBuildHasher.hash_one(&s.source);
 		st.kept
-			.insert(id.to_owned(), Extents { source, geometry: s.geometry, chunks });
+			.insert(id.to_owned(), Extents { source, height, geometry: s.geometry, chunks });
 	}
 }
 

@@ -18,9 +18,6 @@ const LIST_LINE: f32 = 31.66;
 /// followed tail, where the window follows the height, never settle.
 const WHOLE_LINES: usize = 400;
 const TABLE_LINE: f32 = 39.25;
-/// Tallest a figure is estimated at before it is laid out (CSS caps it to
-/// the viewport).
-const SVG_MAX_HEIGHT: f32 = 720.0;
 /// A model figure's extent: its stage's fixed height under its header.
 const MODEL_HEIGHT: f32 = CODE_HEAD + fence::HEIGHT + 24.0;
 
@@ -63,14 +60,7 @@ pub(super) fn block_height(block: &Block<'_>, streaming: bool) -> f32 {
 		Block::Table { rows, .. } => TABLE_HEAD + rows.len() as f32 * TABLE_LINE + 26.0,
 		Block::Code { text, .. } => code_height(text),
 		Block::Mermaid { source, .. } => code_height(source),
-		// The figure's own height (at most a tall viewport's) under its header.
-		Block::Svg { source, .. } => {
-			let height = crate::figure::repair(source)
-				.as_deref()
-				.and_then(crate::figure::root_size)
-				.map_or(0.0, |[_, h]| h.min(SVG_MAX_HEIGHT));
-			CODE_HEAD + height + 24.0
-		},
+		Block::Svg { source, .. } => svg_height(source),
 		Block::Model { lang, source, closed } if model_is_code(lang, source, *closed, streaming) => {
 			code_height(source)
 		},
@@ -86,6 +76,12 @@ pub(super) fn block_height(block: &Block<'_>, streaming: bool) -> f32 {
 		Block::Rule => 20.0,
 		_ => 42.0,
 	}
+}
+
+/// An SVG's intrinsic extent before CSS fits it to the column and viewport.
+/// An upper bound keeps a cold window over the figure's lower part drawable.
+fn svg_height(source: &str) -> f32 {
+	CODE_HEAD + crate::figure::root_size(source).map_or(0.0, |[_, h]| h) + 24.0
 }
 
 /// A code block's estimated extent: its header and `text`'s lines.
@@ -115,8 +111,15 @@ fn fence_is_code(chunk: &str, streaming: bool) -> bool {
 /// Row shape recognized without inline parsing.
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
-	List { start: Option<u64>, tight: bool },
-	Table { prefix: usize },
+	List {
+		start: Option<u64>,
+		tight: bool,
+	},
+	Table {
+		prefix: usize,
+	},
+	/// A figure stays atomic regardless of how many lines describe it.
+	Figure,
 	Other,
 }
 
@@ -162,7 +165,7 @@ impl Section {
 				self.unit * (1 + lines / 160) as f32 + if tight { 0.0 } else { 14.0 }
 			},
 			Shape::Table { .. } => self.unit,
-			Shape::Other => {
+			Shape::Figure | Shape::Other => {
 				if self.code {
 					self.line
 				} else {
@@ -191,7 +194,7 @@ impl Section {
 	}
 
 	fn total(&self) -> f32 {
-		if matches!(self.shape, Shape::Other) {
+		if matches!(self.shape, Shape::Figure | Shape::Other) {
 			self
 				.measured
 				.or(self.seen)
@@ -244,13 +247,14 @@ impl Section {
 	/// Whether it builds whole once any of it is in the window
 	/// ([`WHOLE_LINES`]).
 	const fn builds_whole(&self) -> bool {
-		matches!(self.shape, Shape::Other) && !self.code && self.rows.len() <= WHOLE_LINES
+		matches!(self.shape, Shape::Figure)
+			|| (matches!(self.shape, Shape::Other) && !self.code && self.rows.len() <= WHOLE_LINES)
 	}
 
 	/// What a build for content interval `range` mounts of this section,
 	/// starting at `y`.
 	fn pick(&self, range: &Range<f32>, y: f32) -> Pick {
-		if matches!(self.shape, Shape::Other) {
+		if matches!(self.shape, Shape::Figure | Shape::Other) {
 			return if !intersects(Some(range), y, self.total()) {
 				Pick::Skip
 			} else if self.builds_whole() {
@@ -479,11 +483,10 @@ impl Prepared {
 		}
 		let kids = ui.children(root);
 		for section in &mut self.sections {
-			let Some(span) = section
-				.span
-				.clone()
-				.filter(|_| section.whole || (!section.code && matches!(section.shape, Shape::Other)))
-			else {
+			let Some(span) = section.span.clone().filter(|_| {
+				section.whole
+					|| (!section.code && matches!(section.shape, Shape::Figure | Shape::Other))
+			}) else {
 				continue;
 			};
 			let Some(&first) = kids
@@ -638,7 +641,7 @@ impl Prepared {
 			let part = &source[section.source.clone()];
 			let pick = section.pick(&range, y);
 			self.picks.push(pick.clone());
-			if matches!(section.shape, Shape::Other) {
+			if matches!(section.shape, Shape::Figure | Shape::Other) {
 				let Pick::Bytes(bytes) = pick else {
 					exact &= section.measured.is_some();
 					space(ui, root, section.total());
@@ -961,13 +964,16 @@ fn section(source: &str, range: Range<usize>, streaming: bool) -> Section {
 			.unwrap_or_default();
 		// A figure is one block, never windowed by its source lines.
 		if language.eq_ignore_ascii_case("svg") {
+			section.shape = Shape::Figure;
 			section.code = false;
+			section.height = svg_height(&source[first.end..section.source.end]);
 			return section;
 		}
 		// So is a model fence, unless it draws as its code.
 		if Format::from_name(language).is_some()
 			&& !fence_is_code(&source[section.source.clone()], streaming)
 		{
+			section.shape = Shape::Figure;
 			section.code = false;
 			section.height = MODEL_HEIGHT;
 			return section;
@@ -1186,6 +1192,42 @@ mod tests {
 		lis.iter()
 			.map(|&li| (app.ui.text_content(li), app.ui.offset_in(li, handle.root)[1]))
 			.collect()
+	}
+
+	#[test]
+	fn svg_windows_use_the_figure_extent_not_its_source_lines() {
+		for rows in [1, 396, 397] {
+			let source = format!(
+				"```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 \
+				 900\">\n{}</svg>\n```",
+				"<rect width=\"400\" height=\"900\" fill=\"currentColor\"/>\n".repeat(rows),
+			);
+			let mut app = App { ui: Ui::new() };
+			app.ui.set_viewport(1000.0, 1200.0, 1.0);
+			let mut handle = windowed(&mut app, &source, 820.0..860.0, 800.0);
+			let figures = app
+				.ui
+				.query_all(".sfig-body > svg")
+				.expect("figure selector");
+			assert_eq!(figures.len(), 1, "{rows} source rows: the lower part of the SVG draws");
+			let svg = figures[0];
+			assert!(
+				app.ui.offset_in(svg, handle.root)[1] + app.ui.box_size(svg)[1] > 820.0,
+				"the figure reaches the requested window"
+			);
+			let height = app.ui.box_size(handle.root)[1];
+			handle.set_window(&mut app.ui, Some(0.0..0.0));
+			app.ui.flush();
+			assert!(app.ui.query_all(".sfig-body > svg").unwrap().is_empty());
+			assert!(
+				(app.ui.box_size(handle.root)[1] - height).abs() < 1.0,
+				"unmounting the figure preserves its measured height"
+			);
+			handle.set_window(&mut app.ui, Some(820.0..860.0));
+			app.ui.flush();
+			assert_eq!(app.ui.query_all(".sfig-body > svg").unwrap().len(), 1);
+			assert!((app.ui.box_size(handle.root)[1] - height).abs() < 1.0);
+		}
 	}
 
 	#[test]

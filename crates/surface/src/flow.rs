@@ -133,7 +133,22 @@ pub(crate) fn reconcile<A: HasUi>(
 				let height = if Props(child.props()).flag("hidden") {
 					0.0
 				} else {
-					view::content_rows(cx.doc(), child, cols).max(1.0) * cx.st.line
+					// A nested window starts from its child's last layout,
+					// including Markdown whose DOM was virtualized away.
+					cx.st
+						.nodes
+						.get(id.as_ref())
+						.filter(|m| cx.ui.node(m.el).layout.has_box)
+						.map(|m| view::block_height(cx.ui, m.el, 0.0))
+						.or_else(|| {
+							cx.st
+								.kept
+								.get(id.as_ref())
+								.and_then(|kept| kept.height(child))
+						})
+						.unwrap_or_else(|| {
+							view::content_rows(cx.doc(), child, cols).max(1.0) * cx.st.line
+						})
 				};
 				flow.window.set(index, height);
 				flow.stamps[index] = child.subtree();

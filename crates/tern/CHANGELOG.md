@@ -40,6 +40,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- omp: SVG figures no longer disappear or shift your reading position when scrolling back, resizing the pane or streaming long drawings
 - A file already open in a block opens the same way in another one, whether from the palette, the Files pane or a split: a compiler's `.obj` object file shows as hex everywhere instead of an empty 3D view in the second block
 
 ## 0.5.3
