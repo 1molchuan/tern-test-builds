@@ -1016,7 +1016,7 @@ fn sync_foot(ui: &mut Ui<Tern>, view: &mut ProcsView, snap: &Snapshot) {
 	let Some(first) = picked.first() else {
 		return;
 	};
-	let icon = table::glyph(first).unwrap_or(Icon::Cpu);
+	let icon = table::glyph(first);
 	if foot.glyph != Some(icon) {
 		foot.glyph = Some(icon);
 		ui.clear_children(foot.icon);

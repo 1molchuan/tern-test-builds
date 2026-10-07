@@ -78,8 +78,14 @@
 			width: 14px;
 			height: 14px;
 		}
+	}
+	/* a tab's app icons stand on their own, the front one filling the slot */
+	.ck-ic.deck {
+		background: none;
+		box-shadow: none;
 		.tn-dk {
-			--dk: 18px;
+			--dk: 32px;
+			margin: -3px;
 		}
 	}
 }

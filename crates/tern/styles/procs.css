@@ -260,13 +260,9 @@
 	flex: none;
 	width: 14px;
 	height: 14px;
-	color: var(--t3);
 	.ico {
 		width: 14px;
 		height: 14px;
-	}
-	&.none {
-		visibility: hidden;
 	}
 }
 .pr-row.leaf .tw {
@@ -499,17 +495,14 @@
 }
 .pr-fic {
 	display: inline-flex;
-	align-items: center;
-	justify-content: center;
 	flex: none;
 	width: 30px;
 	height: 30px;
-	border-radius: var(--r-ctl);
-	background: var(--l1);
-	color: var(--t2);
+	border-radius: 23%;
+	box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 55%));
 	.ico {
-		width: 16px;
-		height: 16px;
+		width: 30px;
+		height: 30px;
 	}
 }
 .pr-fmain {

@@ -1,7 +1,8 @@
 //! [`Icon`] as a component: an `<svg>` element whose painter retains the
 //! icon's geometry at every scale, tinted with the computed `stroke`
-//! (stroke icons) or `color` (fill icons). `url(#ag)` keeps its SVG gradient.
-//! Explicit [`Icon::mask`] exports remain rasterized.
+//! (stroke icons) or `color` (fill icons); color icons keep their own paint.
+//! `url(#ag)` keeps its SVG gradient. Explicit [`Icon::mask`] exports remain
+//! rasterized.
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -98,14 +99,15 @@ fn document(icon: Icon, gradient: bool) -> String {
 /// The user stylesheet that paints a stroke icon at `stroke_width` (in
 /// viewBox units), black (tinted when drawn) or with the `#ag` gradient; CSS
 /// beats the file's presentation attributes. Fill icons keep their
-/// `currentColor` fill, also tinted when drawn.
+/// `currentColor` fill, also tinted when drawn; color icons keep their file
+/// as it is.
 fn style_sheet(icon: Icon, stroke_width: f32, gradient: bool) -> Option<String> {
 	match icon.style() {
 		IconStyle::Stroke => {
 			let stroke = if gradient { "url(#ag)" } else { "#000" };
 			Some(format!("svg{{stroke:{stroke};stroke-width:{stroke_width}}}"))
 		},
-		IconStyle::Fill => None,
+		IconStyle::Fill | IconStyle::Color => None,
 	}
 }
 
@@ -162,7 +164,7 @@ impl Icon {
 		};
 		let stroke_width = match self.style() {
 			IconStyle::Stroke => ICO_STROKE,
-			IconStyle::Fill => 0.0,
+			IconStyle::Fill | IconStyle::Color => 0.0,
 		};
 		if let Some(tree) = tree(self, stroke_width, false) {
 			let [vw, vh] = self.size();
@@ -192,22 +194,23 @@ fn paint(icon: Icon, cx: &mut PaintCx<'_>) {
 			.px_opt(Property::StrokeWidth, 0.0)
 			.or_else(|| cx.style.number(Property::StrokeWidth))
 			.unwrap_or(1.0),
-		IconStyle::Fill => 0.0,
+		IconStyle::Fill | IconStyle::Color => 0.0,
 	};
-	// `None` keeps the SVG's `#ag` gradient stroke.
-	let paint = match icon.style() {
+	// The tint; `None` draws the file's own paint (a color icon, or a
+	// stroke icon keeping its `#ag` gradient stroke).
+	let (paint, gradient) = match icon.style() {
 		IconStyle::Stroke => match cx.style.get(Property::Stroke) {
-			Value::Url(url) if url.trim_start_matches('#') == "ag" => None,
-			_ => Some(gfx::Paint::Solid(cx.style.color(Property::Stroke))),
+			Value::Url(url) if url.trim_start_matches('#') == "ag" => (None, true),
+			_ => (Some(gfx::Paint::Solid(cx.style.color(Property::Stroke))), false),
 		},
-		IconStyle::Fill => Some(gfx::Paint::Solid(cx.style.color(Property::Color))),
+		IconStyle::Fill => (Some(gfx::Paint::Solid(cx.style.color(Property::Color))), false),
+		IconStyle::Color => (None, false),
 	};
 	if let Some(gfx::Paint::Solid(c)) = &paint
 		&& c.a() <= 0.0
 	{
 		return;
 	}
-	let gradient = paint.is_none();
 	let Some(tree) = tree(icon, stroke_width, gradient) else {
 		return;
 	};

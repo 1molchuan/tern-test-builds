@@ -616,6 +616,36 @@ impl FileGlyph {
 		}
 	}
 
+	/// Its full-color app icon (`tile-*`), the one a file block's Deck card
+	/// shows: a language's own where it has one, else the kind of file's.
+	pub const fn tile(self) -> stencil_icons::Icon {
+		use stencil_icons::Icon;
+		match self {
+			Self::Note => Icon::TileNote,
+			Self::Markdown => Icon::TileMarkdown,
+			Self::Image => Icon::TileImage,
+			Self::Vector => Icon::TileVector,
+			Self::Model => Icon::TileModel,
+			Self::Code => Icon::TileCode,
+			Self::Python => Icon::TilePython,
+			Self::Go => Icon::TileGo,
+			Self::Node => Icon::TileNode,
+			Self::Script => Icon::TileScript,
+			Self::Data => Icon::TileData,
+			Self::Lock => Icon::TileLock,
+			Self::Docker => Icon::TileDocker,
+			Self::Build => Icon::TileMake,
+			Self::Git => Icon::TileGit,
+			Self::Text => Icon::TileText,
+			Self::Archive => Icon::TileArchive,
+			Self::Pdf => Icon::TilePdf,
+			Self::Video => Icon::TileVideo,
+			Self::Audio => Icon::TileAudio,
+			Self::Binary => Icon::TileBinary,
+			Self::Other => Icon::TileDocument,
+		}
+	}
+
 	/// What it is called (tooltips, `state`).
 	pub const fn label(self) -> &'static str {
 		match self {

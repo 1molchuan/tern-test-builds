@@ -1143,6 +1143,7 @@ fn row(app: &mut Tern, list: NodeId, item: &Item, marks: &[usize], on: bool) -> 
 		&& let Some(ic) = ui.children(root).first().copied()
 	{
 		ui.clear_children(ic);
+		ui.add_class(ic, "deck");
 		super::deck::mount(ui, ic, &super::deck::Deck::pane(pane), None);
 	}
 	mark_hits(ui, r.label, &item.label, marks);

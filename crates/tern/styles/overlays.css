@@ -55,6 +55,16 @@
 		color: var(--t1);
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
+	/* a pane's app icon stands on its own, filling the slot */
+	.ck-ic.deck,
+	&[aria-selected='true'] .ck-ic.deck {
+		background: none;
+		box-shadow: none;
+		.tn-dk {
+			--dk: 32px;
+			margin: -3px;
+		}
+	}
 	.ck-label {
 		font-size: 13.5px;
 	}

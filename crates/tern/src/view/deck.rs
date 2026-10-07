@@ -1,14 +1,14 @@
 //! The Deck icon: a tab's icon as a small stack of app-icon cards, one per
-//! pane, each wearing its program's icon on its own tile.
+//! pane, each its program's full-color app icon.
 //!
 //! Reusable: the tab bar, the vertical tab list, the palette's pane rows (one
 //! tile each, [`Deck::pane`]) and the peek thumbnails all mount decks through
 //! [`mount`].
 //!
-//! **Catalog.** [`glyph`] and [`finish`] give every [`Program`] its icon
-//! (`crates/icons/svg`, `app-*` for the tools with a mark of their own) and
-//! its tile: a two-tone cel-shaded fill with a lit top edge and an inked
-//! outline, in a light and a dark finish (`styles/deck.css`, `.a-*`).
+//! **Catalog.** [`Program::icon`] gives every program its app icon: an
+//! Apple-style squircle with its own colors, artwork and lighting
+//! (`crates/icons/svg/tile-*`, made by `tools/icons/tiles.ts`); the card
+//! adds the shadow it sits on and its state badges (`styles/deck.css`).
 //!
 //! **Composition.** One pane: a single centered tile. Two or more: the
 //! focused pane's tile in front and up to two more behind it, stepping
@@ -19,17 +19,21 @@
 //! **Motion and state.** Callers pass the deck they showed before for the
 //! same tab: a card for a new pane (a split) slides in from the split's
 //! side, a closed pane's card slides out, and cards whose depth changed
-//! glide to their new place. A busy program's card breathes a live ring;
-//! an unseen alert rings it in the attention color. Reduced motion shows
-//! every state without the movement (`kit/styles/motion.css`).
+//! glide to their new place. A busy program's card breathes a live dot on
+//! its corner; an unseen alert badges it in the attention color. Reduced
+//! motion shows every state without the movement (`kit/styles/motion.css`).
 
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{
+	NodeId, Ui,
+	css::{Length, Property},
+	ui,
+};
 
 use super::Tern;
 use crate::{
 	layout::{Axis, Node},
 	program::Program,
-	session::{Pane, Session, Tab, file::FileGlyph},
+	session::{Pane, Session, Tab},
 };
 
 /// Cards drawn; a tab with more panes shows its first three.
@@ -40,7 +44,7 @@ pub const MAX_CARDS: usize = 3;
 pub struct Card {
 	/// The pane.
 	pub pane:    u64,
-	/// Its program.
+	/// Its program, whose app icon the card is.
 	pub program: Program,
 	/// It is [busy](crate::session::Pane::busy).
 	pub busy:    bool,
@@ -104,76 +108,6 @@ impl Deck {
 	}
 }
 
-/// Program `program`'s tile finish: the `.a-*` class `deck.css` colors in
-/// both themes.
-pub const fn finish(program: Program) -> &'static str {
-	match program {
-		Program::Shell => "a-shell",
-		Program::Vim => "a-vim",
-		Program::Helix => "a-helix",
-		Program::Editor => "a-editor",
-		Program::Btop => "a-btop",
-		Program::Htop => "a-htop",
-		Program::Top => "a-top",
-		Program::Monitor => "a-monitor",
-		Program::Git => "a-git",
-		Program::Lazygit => "a-lazygit",
-		Program::Claude => "a-claude",
-		Program::Codex => "a-codex",
-		Program::Omp => "a-omp",
-		Program::Hermes => "a-hermes",
-		Program::Agent => "a-agent",
-		Program::Cargo => "a-cargo",
-		Program::Node => "a-node",
-		Program::Bun => "a-bun",
-		Program::Deno => "a-deno",
-		Program::Python => "a-python",
-		Program::Ruby => "a-ruby",
-		Program::Java => "a-java",
-		Program::Docker => "a-docker",
-		Program::Go => "a-go",
-		Program::Make => "a-make",
-		Program::Build => "a-build",
-		Program::Ssh => "a-ssh",
-		Program::Pager => "a-pager",
-		Program::Database => "a-database",
-		Program::Other => "a-other",
-		Program::File(glyph) => file_finish(glyph),
-		// A display is pictures.
-		Program::Screen => "a-image",
-		// A board is its Markdown file.
-		Program::Board => "a-md",
-		// Carly is an assistant, as agents are.
-		Program::Carly => "a-agent",
-	}
-}
-
-/// A file block's tile finish: code in its language's colors, the rest
-/// by what the file is (paper for text).
-const fn file_finish(glyph: FileGlyph) -> &'static str {
-	match glyph {
-		FileGlyph::Note => "a-note",
-		FileGlyph::Markdown => "a-md",
-		FileGlyph::Image | FileGlyph::Vector | FileGlyph::Model => "a-image",
-		FileGlyph::Pdf => "a-pdf",
-		FileGlyph::Video | FileGlyph::Audio => "a-media",
-		FileGlyph::Binary => "a-bin",
-		FileGlyph::Python => "a-python",
-		FileGlyph::Go => "a-go",
-		FileGlyph::Node => "a-node",
-		FileGlyph::Docker => "a-docker",
-		FileGlyph::Build => "a-make",
-		FileGlyph::Git => "a-git",
-		FileGlyph::Code
-		| FileGlyph::Script
-		| FileGlyph::Data
-		| FileGlyph::Lock
-		| FileGlyph::Text
-		| FileGlyph::Archive
-		| FileGlyph::Other => "a-file",
-	}
-}
-
 /// The class of a card `depth` cards back.
 const fn depth_class(depth: usize) -> &'static str {
 	match depth {
@@ -192,11 +126,17 @@ const fn from_class(depth: usize) -> &'static str {
 	}
 }
 
-/// Appends one `.tn-dk-c` tile for `card` at `depth` to deck `root`.
+/// Appends one `.tn-dk-c` tile for `card` at `depth` to deck `root`: its
+/// program's app icon.
 fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
 	let node = ui!(ui, root => <span class="tn-dk-c">{card.program.icon()}</span>).root;
+	// The icon is the whole card, whatever size its context gives icons.
+	if let Some(&icon) = ui.children(node).first() {
+		ui.style(icon)
+			.set(Property::Width, Length::Percent(100.0))
+			.set(Property::Height, Length::Percent(100.0));
+	}
 	ui.add_class(node, depth_class(depth));
-	ui.add_class(node, finish(card.program));
 	ui.toggle_class(node, "busy", card.busy);
 	ui.toggle_class(node, "alert", card.alert);
 	node

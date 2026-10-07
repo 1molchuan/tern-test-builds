@@ -544,11 +544,11 @@ return ui.row({ ui.node("icon", { name = "branch", tone = "accent" }), ui.text("
 
 ### Icon names
 
-Tern ships these 207 icons:
+Tern ships these 197 icons:
 
 | Group | Names |
 | --- | --- |
-| Apps and brands | `app-btop`, `app-bun`, `app-claude`, `app-codex`, `app-deno`, `app-docker`, `app-go`, `app-hammer`, `app-helix`, `app-hermes`, `app-htop`, `app-java`, `app-node`, `app-omp`, `app-python`, `app-ruby`, `app-rust`, `app-vim`, `logo`, `tern`, `pi-mark` |
+| Apps and brands | `app-docker`, `app-go`, `app-hammer`, `app-hermes`, `app-node`, `app-omp`, `app-python`, `logo`, `tern`, `pi-mark` |
 | Arrows and navigation | `arrow-up`, `arrow-down`, `arrow-left`, `arrow-right`, `back`, `forward`, `chev`, `chev-r`, `chev-up`, `corner-down-right`, `expand`, `shrink`, `minimize`, `fit`, `zoom-in`, `zoom-out`, `more`, `grip`, `compass` |
 | Status and alerts | `check`, `x`, `x-circle`, `warn`, `info`, `help`, `bell`, `shield`, `shield-alert`, `slash`, `slash-circle`, `lock`, `key`, `key-round`, `plus`, `minus`, `clock`, `timer` |
 | Files and documents | `doc`, `file`, `file-code`, `file-image`, `file-pdf`, `file-plus`, `files`, `folder`, `folder-go`, `folder-minus`, `folder-open`, `folder-plus`, `markdown`, `note`, `clipboard`, `save`, `inbox`, `image`, `newspaper`, `trash` |
@@ -560,8 +560,8 @@ Tern ships these 207 icons:
 | People and misc | `user`, `users`, `message`, `brain`, `sparkle`, `lightbulb`, `bolt`, `flame`, `rocket`, `moon`, `sun`, `cart`, `footprints`, `scale`, `log-in`, `log-out` |
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-icons.light.png" srcset="../figures/elements-data-icons.light.png 2x" alt="All 207 icons in a four-column grid, each labeled with its name, in alphabetical order">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-icons.dark.png" srcset="../figures/elements-data-icons.dark.png 2x" alt="All 207 icons in a four-column grid, each labeled with its name, in alphabetical order">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-icons.light.png" srcset="../figures/elements-data-icons.light.png 2x" alt="All 197 icons in a four-column grid, each labeled with its name, in alphabetical order">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-icons.dark.png" srcset="../figures/elements-data-icons.dark.png 2x" alt="All 197 icons in a four-column grid, each labeled with its name, in alphabetical order">
 <figcaption>Every icon, as <code>icon</code> nodes in the current text color.</figcaption>
 </figure>
 

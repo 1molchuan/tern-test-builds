@@ -1056,6 +1056,7 @@ fn mount_row(app: &mut Tern, list: NodeId, row: &Row, on: bool) -> NodeId {
 	);
 	match &row.deck {
 		Some(d) => {
+			ui.add_class(r.ic, "deck");
 			deck::mount(ui, r.ic, d, None);
 		},
 		None => {

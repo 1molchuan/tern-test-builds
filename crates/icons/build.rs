@@ -1,7 +1,8 @@
 //! Generates the [`Icon`] set from `svg/*.svg`: one variant per file (the
 //! kebab-case file stem in CamelCase), its name, embedded source, viewBox
-//! size and paint style (a root `stroke` attribute makes a stroke icon,
-//! otherwise it is filled).
+//! size and paint style (a root `stroke` attribute makes a stroke icon, a
+//! file that paints with `currentColor` a fill icon, any other file a color
+//! icon that keeps its own paint).
 
 use std::{
 	env,
@@ -21,8 +22,8 @@ struct Entry {
 	variant: String,
 	/// The `viewBox` width and height.
 	size:    [f32; 2],
-	/// Stroked (else filled).
-	stroke:  bool,
+	/// The `IconStyle` variant.
+	style:   &'static str,
 }
 
 fn main() {
@@ -90,7 +91,14 @@ fn entry(path: &Path) -> Entry {
 				.map_or_else(String::new, |c| c.to_ascii_uppercase().to_string() + chars.as_str())
 		})
 		.collect();
-	Entry { name, variant, size: [w, h], stroke: attr(root, "stroke").is_some() }
+	let style = if attr(root, "stroke").is_some() {
+		"Stroke"
+	} else if source.contains("currentColor") {
+		"Fill"
+	} else {
+		"Color"
+	};
+	Entry { name, variant, size: [w, h], style }
 }
 
 /// The value of attribute `name` in a start tag.
@@ -141,18 +149,12 @@ fn generate(entries: &[Entry]) -> String {
 	});
 	method(
 		&mut s,
-		"Stroke or fill (a root `stroke` attribute makes a stroke icon).",
+		"How it paints: a root `stroke` attribute makes a stroke icon, `currentColor` a fill icon, \
+		 its own colors a color icon.",
 		"style",
 		"IconStyle",
 		entries,
-		|e| {
-			if e.stroke {
-				"IconStyle::Stroke"
-			} else {
-				"IconStyle::Fill"
-			}
-			.to_owned()
-		},
+		|e| format!("IconStyle::{}", e.style),
 	);
 	s.push_str("}\n");
 	s

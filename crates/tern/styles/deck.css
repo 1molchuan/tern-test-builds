@@ -1,11 +1,10 @@
-/* The Deck icon (view/deck.rs): a tab's panes as a stack of app-icon
-   tiles, the focused pane's in front. --dk sizes the whole deck; offsets
-   are percentages of a tile, so they scale with it.
+/* The Deck icon (view/deck.rs): a tab's panes as a stack of app icons, the
+   focused pane's in front. --dk sizes the whole deck; offsets are
+   percentages of a card, so they scale with it.
 
-   Tiles are cel-shaded: two flat tones split by a hard band, a lit top
-   edge and an inked outline. Each program's finish sets --a (upper tone),
-   --b (lower tone) and --g (glyph); dark mode deepens the tones and swaps
-   the ink outline for a faint rim. */
+   A card is its program's app icon (crates/icons/svg/tile-*, which brings
+   its own squircle, colors, art and rim); the card adds the soft shadow it
+   sits on, rounded to match, and its state badges. No outlines. */
 
 .tn-dk {
 	--dk: 18px;
@@ -16,35 +15,15 @@
 	height: var(--dk);
 }
 .tn-dk-c {
-	--a: #50535a;
-	--b: #3a3c42;
-	--g: #fff;
 	position: absolute;
 	left: 13%;
 	top: 13%;
 	width: 74%;
 	height: 74%;
 	display: grid;
-	place-items: center;
-	border-radius: 27%;
-	color: var(--g);
-	background: linear-gradient(180deg, var(--a) 0%, var(--a) 47%, var(--b) 53%, var(--b) 100%);
-	box-shadow:
-		0 0 0 1px rgba(0, 0, 0, 0.28),
-		inset 0 1px 0 rgba(255, 255, 255, 0.42),
-		0 1px 1.5px rgba(0, 0, 0, 0.12);
+	border-radius: 23%;
+	box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 55%));
 	transition: transform 0.32s var(--out);
-	.ico {
-		width: 64%;
-		height: 64%;
-		stroke-width: 1.9;
-	}
-	[data-theme='dark'] & {
-		box-shadow:
-			0 0 0 1px rgba(255, 255, 255, 0.16),
-			inset 0 1px 0 rgba(255, 255, 255, 0.28),
-			0 1px 2px rgba(0, 0, 0, 0.5);
-	}
 }
 
 /* composition: side-by-side splits peek out to the right, stacked ones
@@ -84,10 +63,6 @@
 			transform: translate(0, -40%) scale(0.72);
 		}
 	}
-	&.d1 .ico,
-	&.d2 .ico {
-		opacity: 0.55;
-	}
 	&.d1 {
 		filter: brightness(0.88);
 	}
@@ -96,229 +71,40 @@
 	}
 }
 
-/* ---------- catalog: light finish */
-.tn-dk-c {
-	&.a-shell {
-		--a: light-dark(#43464e, #2e3036);
-		--b: light-dark(#2c2e33, #1c1d21);
-		--g: light-dark(#f4f4f5, #e4e4e7);
-	}
-	&.a-vim {
-		--a: light-dark(#3fbf63, #2f9e4f);
-		--b: light-dark(#1f8f41, #17702f);
-		--g: #fff;
-	}
-	&.a-helix {
-		--a: light-dark(#9a7cf6, #8467e8);
-		--b: light-dark(#6a4bdc, #5436c4);
-		--g: #fff;
-	}
-	&.a-editor {
-		--a: light-dark(#6f86b8, #5a70a2);
-		--b: light-dark(#4b6195, #3b4d7a);
-		--g: #fff;
-	}
-	&.a-btop {
-		--a: light-dark(#5d9bff, #4a86f0);
-		--b: light-dark(#2f6ae8, #2452c6);
-		--g: #fff;
-	}
-	&.a-htop {
-		--a: light-dark(#2fc2b4, #1fa89c);
-		--b: light-dark(#12918a, #0c7670);
-		--g: #fff;
-	}
-	&.a-top {
-		--a: light-dark(#ff6a5c, #e8574a);
-		--b: light-dark(#dc3b33, #b52c26);
-		--g: #fff;
-	}
-	&.a-monitor {
-		--a: light-dark(#3fb4e0, #2c9ccb);
-		--b: light-dark(#1c86b8, #156c97);
-		--g: #fff;
-	}
-	&.a-git {
-		--a: light-dark(#f77a45, #e5683a);
-		--b: light-dark(#d6501f, #b33f16);
-		--g: #fff;
-	}
-	&.a-lazygit {
-		--a: light-dark(#ffc53d, #f0b429);
-		--b: light-dark(#e39a0b, #c27f06);
-		--g: #3a2600;
-	}
-	&.a-claude {
-		--a: light-dark(#e4865f, #d47650);
-		--b: light-dark(#c45a35, #a74826);
-		--g: #fff7f2;
-	}
-	&.a-codex {
-		--a: light-dark(#fafafa, #3a3a40);
-		--b: light-dark(#e4e4e7, #26262b);
-		--g: light-dark(#18181b, #fafafa);
-	}
-	&.a-omp {
-		--a: light-dark(#44cfff, #33b8ee);
-		--b: light-dark(#3b6cff, #2f58e0);
-		--g: #fff;
-	}
-	/* Hermes's gold, its glyph in the default skin's night blue. */
-	&.a-hermes {
-		--a: light-dark(#ffd75e, #f5c542);
-		--b: light-dark(#e0a91b, #c48a0a);
-		--g: #1a1a2e;
-	}
-	&.a-agent {
-		--a: light-dark(#b38af7, #9d74e8);
-		--b: light-dark(#8a57e6, #7043cc);
-		--g: #fff;
-	}
-	&.a-cargo {
-		--a: light-dark(#d88a52, #c27744);
-		--b: light-dark(#a65a26, #8a4719);
-		--g: #fff;
-	}
-	&.a-node {
-		--a: light-dark(#79c95a, #63b247);
-		--b: light-dark(#468f2c, #387520);
-		--g: #fff;
-	}
-	&.a-python {
-		--a: light-dark(#4a87d0, #3b74ba);
-		--b: light-dark(#2e5f9e, #234b80);
-		--g: #ffd84d;
-	}
-	&.a-bun {
-		--a: light-dark(#fbf0df, #d9c6a3);
-		--b: light-dark(#e8d3b0, #b39a72);
-		--g: #3b2a1a;
-	}
-	&.a-deno {
-		--a: light-dark(#3d3d42, #2c2c31);
-		--b: light-dark(#1f1f23, #151518);
-		--g: #fff;
-	}
-	&.a-ruby {
-		--a: light-dark(#e2463f, #c63a34);
-		--b: light-dark(#b0201c, #8e1914);
-		--g: #fff;
-	}
-	&.a-java {
-		--a: light-dark(#f0913a, #d67e2e);
-		--b: light-dark(#c4621a, #9c4c12);
-		--g: #fff;
-	}
-	&.a-docker {
-		--a: light-dark(#3aa6f4, #2a92de);
-		--b: light-dark(#1373c6, #0e5ca3);
-		--g: #fff;
-	}
-	&.a-go {
-		--a: light-dark(#3fd0e0, #2bb6c6);
-		--b: light-dark(#0e9fb3, #0a8294);
-		--g: #fff;
-	}
-	&.a-make {
-		--a: light-dark(#9aa3ad, #7c858f);
-		--b: light-dark(#6b747e, #555d66);
-		--g: #fff;
-	}
-	&.a-build {
-		--a: light-dark(#ffb23e, #eb9e2a);
-		--b: light-dark(#e0840c, #b96a06);
-		--g: #fff;
-	}
-	&.a-ssh {
-		--a: light-dark(#5b6b8f, #4a5878);
-		--b: light-dark(#39456a, #2b3452);
-		--g: #e9eefc;
-	}
-	&.a-pager {
-		--a: light-dark(#e6dcc5, #b9ae94);
-		--b: light-dark(#cbbd9c, #8f8469);
-		--g: light-dark(#4a3f2a, #2a2418);
-	}
-	&.a-database {
-		--a: light-dark(#6f7ce6, #5d69d4);
-		--b: light-dark(#4450b9, #353fa1);
-		--g: #fff;
-	}
-	&.a-other {
-		--a: light-dark(#8b8f97, #6e727a);
-		--b: light-dark(#696d75, #4f535a);
-		--g: #fff;
-	}
-	/* file blocks (Program::File): paper for text and code, then by type */
-	&.a-file {
-		--a: light-dark(#fbfbf9, #d9d9d4);
-		--b: light-dark(#e7e7e2, #b3b3ad);
-		--g: light-dark(#3d4047, #26282d);
-	}
-	&.a-note {
-		--a: light-dark(#ffe07a, #e8c555);
-		--b: light-dark(#f5c542, #c29a1f);
-		--g: light-dark(#5a4200, #3d2d00);
-	}
-	&.a-md {
-		--a: light-dark(#5f7896, #4c6482);
-		--b: light-dark(#435a76, #33475f);
-		--g: #fff;
-	}
-	&.a-image {
-		--a: light-dark(#35c38a, #26a877);
-		--b: light-dark(#17975f, #0f7a4c);
-		--g: #fff;
-	}
-	&.a-pdf {
-		--a: light-dark(#ef5b52, #d9463e);
-		--b: light-dark(#c9322b, #a8241e);
-		--g: #fff;
-	}
-	&.a-media {
-		--a: light-dark(#e5609d, #cf4d89);
-		--b: light-dark(#bd3874, #9e2a5e);
-		--g: #fff;
-	}
-	&.a-bin {
-		--a: light-dark(#3c4048, #2b2e35);
-		--b: light-dark(#272a30, #1a1c21);
-		--g: light-dark(#8ee6b5, #7fd9a6);
-	}
-}
-
-/* ---------- catalog: dark finish (deeper tones, same identity) */
-
-/* ---------- state: a busy program breathes a live ring; an unseen alert
-   rings the tile in the attention color */
-.tn-dk-c.d0.busy::after {
+/* ---------- state, as badges on the icon's corners: a busy program
+   breathes a live dot at the bottom, an unseen alert badges the top in the
+   attention color */
+.tn-dk-c.d0.busy::after,
+.tn-dk-c.alert::before {
 	content: '';
 	position: absolute;
-	left: -1.5px;
-	top: -1.5px;
-	right: -1.5px;
-	bottom: -1.5px;
-	border-radius: 32%;
+	right: -9%;
+	width: 36%;
+	height: 36%;
+	z-index: 1;
+	border-radius: 50%;
 	pointer-events: none;
-	box-shadow: 0 0 0 1px rgb(from var(--live) r g b/55%);
+	box-shadow: 0 0.5px 1.5px rgb(0 0 0 / 35%);
+}
+.tn-dk-c.d0.busy::after {
+	bottom: -9%;
+	background: var(--live);
 	animation: tnDkLive 2.2s steps(11) infinite;
+}
+.tn-dk-c.alert::before {
+	top: -9%;
+	background: var(--ink-pen);
 }
 @keyframes tnDkLive {
 	0% {
-		opacity: 0;
+		opacity: 0.35;
 	}
 	50% {
 		opacity: 1;
 	}
 	100% {
-		opacity: 0;
+		opacity: 0.35;
 	}
-}
-.tn-dk-c.alert {
-	box-shadow:
-		0 0 0 1.5px var(--ink-pen),
-		inset 0 1px 0 rgba(255, 255, 255, 0.42),
-		0 0 6px rgb(from var(--ink-pen) r g b/45%);
 }
 
 /* ---------- motion: a split's tile slides in from its side, a closed

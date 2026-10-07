@@ -204,13 +204,10 @@ const BITS: [(u8, &str); 6] =
 pub struct Cells {
 	/// The fold chevron.
 	tw:    NodeId,
-	/// The program glyph's host.
-	ic:    NodeId,
-	/// The program glyph.
+	/// The program's app icon.
 	svg:   IconHandle,
-	/// The glyph shown (`None`: an unknown program, no glyph); a new slot
-	/// mounts [`Icon::Terminal`].
-	icon:  Option<Icon>,
+	/// The app icon shown; a new slot mounts [`Program::Other`]'s.
+	icon:  Icon,
 	/// The process name.
 	name:  NodeId,
 	/// Its arguments, dim after the name.
@@ -264,7 +261,7 @@ impl RowView<Tern> for Fill<'_> {
 		};
 		let ic = span(ui, node, "pr-ic");
 		ui.set_attr(ic, "aria-hidden", "true");
-		let svg = Component::<Tern>::mount(Icon::Terminal, ui, ic);
+		let svg = Component::<Tern>::mount(Program::Other.icon(), ui, ic);
 		let lbl = span(ui, node, "lbl");
 		ui.set_attr(lbl, "role", "gridcell");
 		let name = span(ui, lbl, "pr-n");
@@ -277,9 +274,8 @@ impl RowView<Tern> for Fill<'_> {
 		});
 		Cells {
 			tw,
-			ic,
 			svg,
-			icon: Some(Icon::Terminal),
+			icon: Program::Other.icon(),
 			name,
 			args,
 			cols,
@@ -342,10 +338,7 @@ impl RowView<Tern> for Fill<'_> {
 		}
 		let icon = glyph(p);
 		if slot.icon != icon {
-			ui.toggle_class(slot.ic, "none", icon.is_none());
-			if let Some(icon) = icon {
-				slot.svg.show(ui, icon);
-			}
+			slot.svg.show(ui, icon);
 			slot.icon = icon;
 		}
 		let gpu = p.gpu.map(units::share).unwrap_or_default();
@@ -429,13 +422,10 @@ fn arguments(p: &Proc) -> String {
 	out
 }
 
-/// The glyph of the program a process runs ([`Program::of_process`]), when
-/// Tern knows it.
-pub fn glyph(p: &Proc) -> Option<Icon> {
-	match Program::of_process(&p.name, &p.cmd) {
-		Program::Other => None,
-		program => Some(program.icon()),
-	}
+/// The app icon of the program a process runs ([`Program::of_process`]):
+/// the generic executable's for a program Tern doesn't know.
+pub fn glyph(p: &Proc) -> Icon {
+	Program::of_process(&p.name, &p.cmd).icon()
 }
 
 #[cfg(test)]

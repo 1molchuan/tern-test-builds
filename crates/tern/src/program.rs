@@ -6,8 +6,8 @@
 //! program set (OSC 0/2): `nvim`, `btop` and `lazygit` by their names,
 //! Claude Code by its `✳ Claude Code` title; [`Program::of_process`] names
 //! a task-manager block's rows the same way from their name and arguments.
-//! Common tools have their own entry and glyph ([`Program::icon`]: the Deck
-//! icon, `view::deck`, draws it on its own tile; process rows beside their
+//! Common tools have their own entry and app icon ([`Program::icon`]: the
+//! Deck icon, `view::deck`, stacks them; process rows show one beside their
 //! names); the rest fall into a family (editor, monitor, agent,
 //! build) or [`Program::Other`]. A file block "runs" its file
 //! ([`Program::File`], by the file's type), a board block its task file
@@ -194,42 +194,44 @@ impl Program {
 		matches!(self, Self::Omp | Self::Hermes)
 	}
 
-	/// Its glyph: an app's own, else its family's.
+	/// Its full-color app icon (`tile-*`): an app's own, else its family's;
+	/// anything else the generic executable's.
 	pub const fn icon(self) -> Icon {
 		match self {
-			Self::Shell => Icon::Prompt,
-			Self::Vim => Icon::AppVim,
-			Self::Helix => Icon::AppHelix,
-			Self::Editor => Icon::Code,
-			Self::Btop => Icon::AppBtop,
-			Self::Htop => Icon::AppHtop,
-			Self::Top | Self::Monitor => Icon::Activity,
-			Self::Git => Icon::Commit,
-			Self::Lazygit => Icon::Merge,
-			Self::Claude => Icon::AppClaude,
-			Self::Codex => Icon::AppCodex,
-			Self::Omp => Icon::AppOmp,
-			Self::Hermes => Icon::AppHermes,
-			Self::Agent => Icon::Sparkle,
-			Self::Cargo => Icon::AppRust,
-			Self::Node => Icon::AppNode,
-			Self::Bun => Icon::AppBun,
-			Self::Deno => Icon::AppDeno,
-			Self::Python => Icon::AppPython,
-			Self::Ruby => Icon::AppRuby,
-			Self::Java => Icon::AppJava,
-			Self::Docker => Icon::AppDocker,
-			Self::Go => Icon::AppGo,
-			Self::Make => Icon::AppHammer,
-			Self::Build => Icon::Bolt,
-			Self::Ssh => Icon::Key,
-			Self::Pager => Icon::Doc,
-			Self::Database => Icon::Database,
-			Self::Other => Icon::Terminal,
-			Self::File(glyph) => glyph.icon(),
-			Self::Screen => Icon::Monitor,
-			Self::Board => Icon::Kanban,
-			Self::Carly => Icon::Message,
+			Self::Shell => Icon::TileShell,
+			Self::Vim => Icon::TileVim,
+			Self::Helix => Icon::TileHelix,
+			Self::Editor => Icon::TileEditor,
+			Self::Btop => Icon::TileBtop,
+			Self::Htop => Icon::TileHtop,
+			Self::Top => Icon::TileTop,
+			Self::Monitor => Icon::TileMonitor,
+			Self::Git => Icon::TileGit,
+			Self::Lazygit => Icon::TileLazygit,
+			Self::Claude => Icon::TileClaude,
+			Self::Codex => Icon::TileCodex,
+			Self::Omp => Icon::TileOmp,
+			Self::Hermes => Icon::TileHermes,
+			Self::Agent => Icon::TileAgent,
+			Self::Cargo => Icon::TileCargo,
+			Self::Node => Icon::TileNode,
+			Self::Bun => Icon::TileBun,
+			Self::Deno => Icon::TileDeno,
+			Self::Python => Icon::TilePython,
+			Self::Ruby => Icon::TileRuby,
+			Self::Java => Icon::TileJava,
+			Self::Docker => Icon::TileDocker,
+			Self::Go => Icon::TileGo,
+			Self::Make => Icon::TileMake,
+			Self::Build => Icon::TileBuild,
+			Self::Ssh => Icon::TileSsh,
+			Self::Pager => Icon::TilePager,
+			Self::Database => Icon::TileDatabase,
+			Self::Other => Icon::TileExec,
+			Self::File(glyph) => glyph.tile(),
+			Self::Screen => Icon::TileScreen,
+			Self::Board => Icon::TileBoard,
+			Self::Carly => Icon::TileCarly,
 		}
 	}
 
