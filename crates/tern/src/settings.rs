@@ -1292,6 +1292,10 @@ pub struct Settings {
 	/// program's settings sheet (omp's `/settings`) docks as wide, within
 	/// its pane.
 	pub prefs_width:             u16,
+	/// Where the parked panes' pile rests on the stage's bottom edge: its
+	/// center as a share of the stage's width (0.5, the middle), set by
+	/// sliding a card of the pile sideways (`view::park`).
+	pub park_pile:               f32,
 	/// Shape edges are anti-aliased; off draws them hard (MSAA still
 	/// smooths them).
 	pub antialias:               bool,
@@ -1562,6 +1566,7 @@ impl Default for Settings {
 			ask_to_move: true,
 			desktop_integration: true,
 			prefs_width: DEFAULT_PREFS_WIDTH,
+			park_pile: 0.5,
 			antialias: true,
 			snap_text: false,
 			msaa: Msaa::default(),
@@ -1731,6 +1736,11 @@ impl Settings {
 		settings.opacity = settings.opacity.min(100);
 		settings.blur = settings.blur.min(MAX_BLUR);
 		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
+		settings.park_pile = if settings.park_pile.is_finite() {
+			settings.park_pile.clamp(0.0, 1.0)
+		} else {
+			0.5
+		};
 		settings.file_tree.width = settings
 			.file_tree
 			.width

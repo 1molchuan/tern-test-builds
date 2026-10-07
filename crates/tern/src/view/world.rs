@@ -170,7 +170,7 @@ pub enum World {
 	/// The gesture is the harness's `swipe up|down [X Y] [to P] [hold]`.
 	#[op("peek [{level}]")]
 	Peek(Option<super::peek::Level>),
-	/// Parked panes: park, the hand, dealing, the pile's corner
+	/// Parked panes: park, the hand, dealing, where the pile rests
 	/// ([`super::park::Op`]).
 	#[op(flatten)]
 	Park(super::park::Op),

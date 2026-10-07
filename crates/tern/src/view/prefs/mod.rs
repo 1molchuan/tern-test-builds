@@ -339,12 +339,14 @@ pub fn poll(app: &mut Tern) {
 }
 
 /// `settings` without what changes without restructuring the page: the
-/// text fields as they are typed, the sheet's width as its edge is dragged.
+/// text fields as they are typed, the sheet's width as its edge is dragged,
+/// the parked panes' pile as it is dragged along the stage's edge.
 fn discrete(settings: &Settings) -> Settings {
 	Settings {
 		shell: String::new(),
 		agent_command: String::new(),
 		prefs_width: 0,
+		park_pile: 0.0,
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git: git::discrete(&settings.git),
 		sqlite: databases::discrete(&settings.sqlite),

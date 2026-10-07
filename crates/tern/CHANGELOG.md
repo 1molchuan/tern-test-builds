@@ -22,6 +22,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Parked panes: ↓ puts the raised cards away, as Esc does, instead of moving to the next card
+- Parked panes: ⌃⇧↑ (Ctrl+Shift+↑ on PCs) fans the cards out large over the dimmed terminal, which no longer slides up out of view; the cards grow with the window
+- Parked panes: the pile rests in the middle of the bottom edge, and dragging a card sideways slides it where you like; it turns see-through while the line you're typing runs under it instead of jumping to the other corner
 - Parked panes: a card turned over to its title keeps its icon and code (such as 🧪 FLAKY) at the top, as on its face
 - A tab's tooltip names its other panes by their titles, one per line, instead of by their programs
 - Float and Tiles layouts: a tab with several panes shows the other panes' icons before the focused pane's icon and title

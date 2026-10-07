@@ -44,8 +44,9 @@ use crate::{
 	session::hosts::host_of,
 };
 
-/// Pointer travel (px) before a press on a handle becomes a drag.
-const THRESHOLD: f32 = 4.0;
+/// Pointer travel (px) before a press on a handle becomes a drag (the
+/// parked panes' pile slides past it too, `park`).
+pub const THRESHOLD: f32 = 4.0;
 /// What a dragged pane's text payload starts with.
 pub const PAYLOAD: &str = "tern-pane:";
 /// Share of a pane's width and height around its center that swaps.
@@ -243,6 +244,12 @@ fn pointermove(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	app.pane_drag.press = None;
+	start(app, pane);
+}
+
+/// Starts the system drag of pane `pane`, from a handle's press past the
+/// threshold (or a parked pane's card pulled out of the pile, `park`).
+pub fn start(app: &mut Tern, pane: u64) {
 	begin(app, pane);
 	let data = DragData { text: Some(format!("{PAYLOAD}{pane}")), ..DragData::default() };
 	app.ui.start_drag(data, None, DragOps::MOVE);

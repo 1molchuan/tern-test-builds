@@ -9,34 +9,34 @@
 //! only color.
 //! A card arrives from below; one that comes to need you hops across to the
 //! end of stack 2 (its face is taken again). The pointer on a card lifts it
-//! upright out of the fan and turns it over to its back, its index over its
-//! full title ([`super::turn`]), which an upright card draws sharp; a click
-//! deals it.
+//! out of the fan and turns it over to its back, its index over its full
+//! title ([`super::turn`]); a click deals it. The hand rises from the
+//! pile's cards and goes back into them ([`spot`]).
 //!
 //! **Size.** Drawn at its own size on stages up to [`BASE`], the pile
 //! grows with a larger stage ([`zoom`], inline `zoom`) up to [`MAX_ZOOM`].
 //!
-//! **Out of the caret's way.** The pile rests at the bottom right. When the
-//! focused grid's caret comes within [`FLEE`] px of the pocket, the pile
-//! wraps to the other corner the way it was going, as Mario Bros wraps the
-//! screen: out through the near edge, in through the far one ([`wrap`]);
-//! the caret coming after it sends it back. It sinks to a sliver, its tops
-//! and dots, while the user types (until the pointer moves) and while the
-//! caret's row runs through the band its cards would cover, so it never
-//! hides the line being typed; the pointer over it raises it, so the mouse
+//! **Place.** The pile rests in the middle of the bottom edge; a card
+//! pressed and moved sideways slides it along the edge, kept [`MARGIN`] px
+//! inside the stage ([`left`]), and the place it is let go at stays
+//! ([`crate::settings::Settings::park_pile`], a share of the stage's width).
+//!
+//! **Out of the caret's way.** While the line being typed reaches under its
+//! cards, the pile turns see-through ([`dodge`], `.dodge`), as a `PiP`
+//! does over the cursor; the pointer over it brings it back, so the mouse
 //! reaches it any time.
 //!
-//! **Drag.** A card pressed and moved past the pane drag's threshold leaves
-//! as a dragged pane does ([`panedrag`]): it lands on a pane, a tab or a
-//! session the same way, and its slot in the fan dims (`.lifted`) until the
-//! drag ends.
+//! **Drag.** A card pressed and moved up past the pane drag's threshold
+//! leaves as a dragged pane does ([`panedrag`]): it lands on a pane, a tab
+//! or a session the same way, and its slot in the fan dims (`.lifted`)
+//! until the drag ends.
 //!
 //! **Drop.** While a pane is dragged (`html.tn-dragging`) the pocket shows,
 //! even with nothing parked; a drag over it opens it wide and dropping
 //! parks the pane. A card dragged out of the pile is refused there.
 
 use stencil_ui::{
-	DropOp, Event, EventKind, NodeId, PointerButton, TimerId, Ui,
+	DropOp, Event, EventKind, NodeId, PointerButton, Ui,
 	css::{Property as P, TransformFn},
 	gfx, ui,
 };
@@ -57,21 +57,20 @@ const MAX_SPAN: f32 = 64.0;
 const GROUP_GAP: f32 = 0.9;
 /// How much taller stack 2's cards stand (px).
 const LIFT: f32 = 8.0;
-/// The pile's inset from the stage's side edges (px, `park.css`).
+/// The least room between the pile and the stage's side edges (px).
 const MARGIN: f32 = 10.0;
 /// The pile's width (px, `park.css`).
 const WIDTH: f32 = 260.0;
-/// The pocket's radius (px, `park.css`).
-const POCKET: f32 = 100.0;
-/// How near the caret may come to the pocket before the pile wraps (px).
-const FLEE: f32 = 28.0;
-/// How far up from the stage's bottom the risen cards reach (px,
-/// `park.css`): a caret row there sinks the pile under the text.
-const BAND: f32 = 64.0;
-/// The way out through the near edge (ms, `pkOut*`).
-const EXIT_MS: f64 = 180.0;
-/// The way in through the far edge (ms, `pkIn*`).
-const ENTER_MS: f64 = 360.0;
+/// A card's width in the pile (px, `park.css`).
+const CARD_W: f32 = 70.0;
+/// How far under the edge the cards turn about (px, `park.css`).
+const PIVOT: f32 = 90.0;
+/// How far a card's box reaches under its face, toward the pivot (px,
+/// `park.css`).
+const STEM: f32 = 40.0;
+/// Room around the caret its cards must keep clear of before the pile
+/// turns see-through (px, as a `PiP`'s).
+const CARET_PAD: f32 = 8.0;
 /// A new card rising into the pile (ms, `pkArrive`).
 const ARRIVE_MS: f64 = 420.0;
 /// A card hopping over to stack 2 (ms, `pkHop`).
@@ -80,34 +79,6 @@ const HOP_MS: f64 = 600.0;
 const BASE: [f32; 2] = [1280.0, 800.0];
 /// The most a large stage scales the pile up.
 const MAX_ZOOM: f32 = 2.0;
-
-/// A bottom corner of the stage.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Side {
-	/// Bottom right, where the pile starts.
-	#[default]
-	Right,
-	/// Bottom left.
-	Left,
-}
-
-impl Side {
-	/// The other corner.
-	const fn other(self) -> Self {
-		match self {
-			Self::Right => Self::Left,
-			Self::Left => Self::Right,
-		}
-	}
-
-	/// Its name in `state`.
-	const fn name(self) -> &'static str {
-		match self {
-			Self::Right => "right",
-			Self::Left => "left",
-		}
-	}
-}
 
 /// A card in the pile.
 struct Card {
@@ -127,6 +98,17 @@ struct Card {
 	turn:    Turn,
 }
 
+/// A press on a card, until it is let go or leaves as a pane drag.
+#[derive(Clone, Copy, Debug)]
+struct Press {
+	/// The card's pane.
+	pane:  u64,
+	/// Where the press started (viewport px).
+	at:    [f32; 2],
+	/// Sliding the pile: its center on the stage when the slide began (px).
+	slide: Option<f32>,
+}
+
 /// The pile's mounted views and state.
 #[derive(Default)]
 pub struct Pile {
@@ -136,27 +118,25 @@ pub struct Pile {
 	fan:      NodeId,
 	/// The cards, in deck order.
 	cards:    Vec<Card>,
-	/// The corner it rests in (or is on its way to).
-	side:     Side,
-	/// The wrap's timers.
-	timers:   Vec<TimerId>,
-	/// The user types (the pointer moving ends it).
-	typing:   bool,
-	/// The caret's row runs through the risen cards' band.
-	low:      bool,
+	/// The stage's width, the zoom and the place the pile was last put at
+	/// for ([`place`]).
+	placed:   Option<[f32; 3]>,
+	/// A card pressed.
+	press:    Option<Press>,
+	/// The caret is under the cards: the pile is see-through.
+	dodging:  bool,
 	/// Panes just parked: their cards rise in.
 	arriving: Vec<u64>,
 	/// The zoom it wears ([`zoom`]; 0 before the first [`fit`]).
 	zoom:     f32,
 }
 
-/// Mounts the pile into the stage, its drop target and the pointer
-/// listener that raises it.
+/// Mounts the pile into the stage and its drop target.
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
 	let r = ui!(ui, stage =>
-		<div class="pk-pile at-r" role="group" aria-label="Parked panes">
+		<div class="pk-pile" role="group" aria-label="Parked panes">
 			<div class="pk-pocket" aria-hidden="true"/>
 			<div ref=fan class="pk-fan"/>
 			<span class="pk-drop-l" aria-hidden="true">"Park"</span>
@@ -171,8 +151,6 @@ pub fn mount(app: &mut Tern) {
 		app.ui.remove_class(root, "drop");
 	});
 	ui.on(root, EventKind::Drop, dropped);
-	let body = ui.body();
-	ui.on(body, EventKind::PointerMove, |app: &mut Tern, _: &mut Event| sink(app, false));
 	app.park.pile.root = root;
 	app.park.pile.fan = r.fan;
 }
@@ -282,7 +260,9 @@ fn mount_card(app: &mut Tern, pane: u64, calling: bool) -> Card {
 	let ui = &mut app.ui;
 	let node = ui!(ui, fan =>
 		<button class="pk-card"
-			on:pointerdown={move |app: &mut Tern, ev| panedrag::arm(app, pane, ev)}
+			on:pointerdown={move |app: &mut Tern, ev| press(app, pane, ev)}
+			on:pointermove={slide}
+			on:pointerup={|app: &mut Tern, _| release(app)}
 			on:click={move |app: &mut Tern, ev: &mut Event| {
 				if ev.button == PointerButton::Primary {
 					ev.stop();
@@ -396,7 +376,21 @@ pub(super) fn parts(app: &Tern, pane: u64) -> Option<Parts> {
 		.map(|c| c.parts)
 }
 
-/// The hand is open (`on`): the pile steps aside.
+/// Where pane `pane`'s card shows in the pile: its face's bottom center
+/// (viewport px), its turn (degrees) and its width (px). The hand's cards
+/// rise from there and go back to it.
+pub(super) fn spot(app: &mut Tern, pane: u64) -> Option<([f32; 2], f32, f32)> {
+	let card = app.park.pile.cards.iter().find(|c| c.pane == pane)?;
+	let (angle, lift) = (card.angle, if card.calling { LIFT } else { 0.0 });
+	let z = app.park.pile.zoom.max(1.0);
+	let fan = app.ui.rect(app.park.pile.fan);
+	let (sin, cos) = angle.to_radians().sin_cos();
+	let reach = (STEM + lift) * z;
+	let pivot = [fan.x, fan.y + PIVOT * z];
+	Some(([pivot[0] + reach * sin, pivot[1] - reach * cos], angle, CARD_W * z))
+}
+
+/// The hand is open (`on`): the pile hides, its cards risen into the hand.
 pub(super) fn away(app: &mut Tern, on: bool) {
 	let root = app.park.pile.root;
 	app.ui.toggle_class(root, "away", on);
@@ -411,7 +405,7 @@ fn zoom(stage: [f32; 2]) -> f32 {
 }
 
 /// Post-layout pass: zooms the pile for the stage's size (on an ordinary
-/// stage, none).
+/// stage, none) and puts it in its place.
 pub(super) fn fit(app: &mut Tern) {
 	let z = zoom(app.ui.box_size(app.stage.root()));
 	if app.park.pile.zoom != z {
@@ -424,32 +418,109 @@ pub(super) fn fit(app: &mut Tern) {
 			style.clear(P::Zoom);
 		}
 	}
+	place(app);
 }
 
-// ------------------------------------------------------------ the caret
+// ------------------------------------------------------------ the place
 
-/// The user typed into a grid: the pile sinks out of the way, and wraps
-/// when the caret came near it.
-pub fn typed(app: &mut Tern) {
-	sink(app, true);
-	dodge(app);
+/// The pile's left edge (px) on a `stage` px wide stage at zoom `z`, its
+/// center at `share` of the width, kept [`MARGIN`] px inside both edges (a
+/// stage too narrow for that centers it).
+fn left(stage: f32, z: f32, share: f32) -> f32 {
+	let w = WIDTH * z;
+	let room = stage - w - 2.0 * MARGIN;
+	if room <= 0.0 {
+		return (stage - w) / 2.0;
+	}
+	(share * stage - w / 2.0).clamp(MARGIN, MARGIN + room)
 }
 
-/// Sinks the pile while the user types (`on`), or no longer for that.
-fn sink(app: &mut Tern, on: bool) {
-	if app.park.pile.typing != on {
-		app.park.pile.typing = on;
-		show_sunk(app);
+/// The pile's center (px) where [`left`] puts it.
+fn center(stage: f32, z: f32, share: f32) -> f32 {
+	left(stage, z, share) + WIDTH * z / 2.0
+}
+
+/// Puts the pile where the settings rest it on the stage's bottom edge.
+fn place(app: &mut Tern) {
+	let stage = app.ui.box_size(app.stage.root())[0];
+	let z = app.park.pile.zoom.max(1.0);
+	let share = app.session.settings.park_pile;
+	if app.park.pile.placed == Some([stage, z, share]) {
+		return;
+	}
+	app.park.pile.placed = Some([stage, z, share]);
+	let root = app.park.pile.root;
+	// The pile's own zoom scales the px written into its style.
+	app.ui.style(root).set(P::Left, left(stage, z, share) / z);
+}
+
+/// A primary press on pane `pane`'s card: moved past the pane drag's
+/// threshold, it slides the pile ([`slide`]) or leaves as a dragged pane.
+fn press(app: &mut Tern, pane: u64, ev: &Event) {
+	app.park.pile.press = (ev.button == PointerButton::Primary && !ev.mods.ctrl).then_some(Press {
+		pane,
+		at: [ev.x, ev.y],
+		slide: None,
+	});
+}
+
+/// The pointer moves with a card pressed: sideways, the pile slides along
+/// the edge after it; any other way, the card leaves as a dragged pane.
+fn slide(app: &mut Tern, ev: &mut Event) {
+	let Some(press) = app.park.pile.press else {
+		return;
+	};
+	let (dx, dy) = (ev.x - press.at[0], ev.y - press.at[1]);
+	let stage = app.ui.box_size(app.stage.root())[0];
+	let z = app.park.pile.zoom.max(1.0);
+	let from = if let Some(from) = press.slide {
+		from
+	} else {
+		if dx.hypot(dy) < panedrag::THRESHOLD {
+			return;
+		}
+		if dy.abs() >= dx.abs() || stage <= 0.0 {
+			app.park.pile.press = None;
+			panedrag::start(app, press.pane);
+			return;
+		}
+		let from = center(stage, z, app.session.settings.park_pile);
+		app.park.pile.press = Some(Press { slide: Some(from), ..press });
+		app.ui.deny_click();
+		let root = app.park.pile.root;
+		app.ui.add_class(root, "sliding");
+		from
+	};
+	ev.stop();
+	put(app, (from + dx) / stage);
+}
+
+/// The press ends; a slide keeps the pile where it was let go.
+fn release(app: &mut Tern) {
+	let Some(press) = app.park.pile.press.take() else {
+		return;
+	};
+	if press.slide.is_some() {
+		let root = app.park.pile.root;
+		app.ui.remove_class(root, "sliding");
+		app.session.save_settings();
 	}
 }
 
-/// Sinks the pile to a sliver (its tops, the dots) while the user types or
-/// the caret's row runs where the cards would cover it; a pointer over it
-/// raises it (`park.css`).
-fn show_sunk(app: &mut Tern) {
-	let Pile { root, typing, low, .. } = app.park.pile;
-	app.ui.toggle_class(root, "sunk", typing || low);
+/// Rests the pile with its center as near `share` of the stage's width as
+/// keeps it inside, and keeps that place (a slide, scenarios).
+pub(super) fn put(app: &mut Tern, share: f32) {
+	let stage = app.ui.box_size(app.stage.root())[0];
+	if stage <= 0.0 {
+		return;
+	}
+	let z = app.park.pile.zoom.max(1.0);
+	app.session.settings.park_pile = center(stage, z, share) / stage;
+	place(app);
+	dodge(app);
 }
+
+// ------------------------------------------------------------ the caret
 
 /// The focused grid's caret cell (viewport px), when it shows one.
 fn caret(app: &mut Tern) -> Option<gfx::Rect> {
@@ -459,108 +530,35 @@ fn caret(app: &mut Tern) -> Option<gfx::Rect> {
 	stage.grid(id)?.cell_rect(ui, row, col, 1)
 }
 
-/// Where the caret sends the pile away from corner `side` of a `stage` box
-/// (viewport px): the pocket, at the pile's [`zoom`], and [`FLEE`] px
-/// around it.
-fn zone(stage: gfx::Rect, side: Side) -> gfx::Rect {
-	let z = zoom([stage.w, stage.h]);
-	let cx = match side {
-		Side::Right => stage.x + stage.w - (MARGIN + WIDTH / 2.0) * z,
-		Side::Left => stage.x + (MARGIN + WIDTH / 2.0) * z,
-	};
-	let r = POCKET * z + FLEE;
-	gfx::Rect::new(cx - r, stage.y + stage.h - r, 2.0 * r, r)
-}
-
 /// Whether `a` and `b` overlap.
 fn meets(a: gfx::Rect, b: gfx::Rect) -> bool {
 	a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-/// Whether a `caret` cell runs through the band the risen cards cover at
-/// the bottom of a `stage` box (viewport px), at the pile's [`zoom`].
-fn in_band(stage: gfx::Rect, caret: gfx::Rect) -> bool {
-	caret.y + caret.h > stage.y + stage.h - BAND * zoom([stage.w, stage.h])
-}
-
-/// The caret moved (typing, output): the pile wraps to the other corner
-/// when the caret comes near it there and not near the other one, and
-/// sinks while the caret's row runs through its band.
+/// The caret or the pile moved: the pile turns see-through while the line
+/// being typed reaches under its cards.
+///
+/// That is while the focused grid's caret, with [`CARET_PAD`] around it, is
+/// under a card or past one on its row, so what was just typed stays
+/// readable too.
 pub fn dodge(app: &mut Tern) {
-	if app.park.pile.cards.is_empty() || app.park.is_open() {
-		return;
-	}
-	let caret = caret(app);
-	let stage = app.ui.rect(app.stage.root());
-	let was = app.park.pile.low;
-	app.park.pile.low = caret.is_some_and(|c| in_band(stage, c));
-	if app.park.pile.low != was {
-		show_sunk(app);
-	}
-	let Some(caret) = caret else {
-		return;
-	};
-	let here = app.park.pile.side;
-	if meets(zone(stage, here), caret) && !meets(zone(stage, here.other()), caret) {
-		wrap(app, here.other());
-	}
-}
-
-/// Wraps the pile to corner `to`, on its way: out through the near edge,
-/// in through the far one. Reduced motion switches corners at once.
-fn wrap(app: &mut Tern, to: Side) {
-	if app.park.pile.side == to {
-		return;
-	}
-	stop(app);
-	let from = app.park.pile.side;
-	app.park.pile.side = to;
-	if app.ui.reduced_motion {
-		place(app);
-		return;
-	}
-	let (out, into) = match from {
-		Side::Right => ("out-r", "in-l"),
-		Side::Left => ("out-l", "in-r"),
-	};
-	let root = app.park.pile.root;
-	app.ui.add_class(root, out);
-	let timer = app.ui.after(EXIT_MS, move |app: &mut Tern| {
-		app.ui.remove_class(root, out);
-		place(app);
-		app.ui.add_class(root, into);
-		let timer = app.ui.after(ENTER_MS, move |app: &mut Tern| {
-			app.ui.remove_class(root, into);
+	let under = !app.park.pile.cards.is_empty()
+		&& !app.park.is_open()
+		&& caret(app).is_some_and(|c| {
+			let p = CARET_PAD;
+			let typed = gfx::Rect::new(0.0, c.y - p, c.x + c.w + p, c.h + 2.0 * p);
+			let Tern { ui, park, .. } = app;
+			park
+				.pile
+				.cards
+				.iter()
+				.any(|card| meets(ui.rect(card.parts.card), typed))
 		});
-		app.park.pile.timers.push(timer);
-	});
-	app.park.pile.timers.push(timer);
-}
-
-/// Ends a wrap under way, the pile in its corner.
-fn stop(app: &mut Tern) {
-	for timer in std::mem::take(&mut app.park.pile.timers) {
-		app.ui.cancel_timer(timer);
+	if app.park.pile.dodging != under {
+		app.park.pile.dodging = under;
+		let root = app.park.pile.root;
+		app.ui.toggle_class(root, "dodge", under);
 	}
-	let root = app.park.pile.root;
-	for class in ["out-r", "out-l", "in-r", "in-l"] {
-		app.ui.remove_class(root, class);
-	}
-	place(app);
-}
-
-/// Shows the pile in its corner.
-fn place(app: &mut Tern) {
-	let root = app.park.pile.root;
-	let left = app.park.pile.side == Side::Left;
-	app.ui.toggle_class(root, "at-l", left);
-	app.ui.toggle_class(root, "at-r", !left);
-}
-
-/// Puts the pile in corner `side` at once (scenarios).
-pub fn put(app: &mut Tern, side: Side) {
-	app.park.pile.side = side;
-	stop(app);
 }
 
 // ------------------------------------------------------------ drop
@@ -591,13 +589,13 @@ fn dropped(app: &mut Tern, ev: &mut Event) {
 	super::park(app, pane);
 }
 
-/// The pile for `state`: its corner, whether it is sunk and its cards'
-/// turns.
+/// The pile for `state`: where it rests (a share of the stage's width),
+/// whether it is see-through and how many cards it holds.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let pile = &app.park.pile;
 	serde_json::json!({
-		"side": pile.side.name(),
-		"sunk": pile.typing || pile.low,
+		"at": (app.session.settings.park_pile * 100.0).round() / 100.0,
+		"dodge": pile.dodging,
 		"cards": pile.cards.len(),
 	})
 }
@@ -626,18 +624,6 @@ mod tests {
 	}
 
 	#[test]
-	fn the_caret_sends_the_pile_away_only_from_its_own_corner() {
-		let stage = gfx::Rect::new(0.0, 0.0, 1200.0, 800.0);
-		let bottom_right = gfx::Rect::new(1100.0, 780.0, 8.0, 16.0);
-		let bottom_left = gfx::Rect::new(40.0, 780.0, 8.0, 16.0);
-		let top = gfx::Rect::new(1100.0, 20.0, 8.0, 16.0);
-		assert!(meets(zone(stage, Side::Right), bottom_right));
-		assert!(!meets(zone(stage, Side::Left), bottom_right));
-		assert!(meets(zone(stage, Side::Left), bottom_left));
-		assert!(!meets(zone(stage, Side::Right), top));
-	}
-
-	#[test]
 	fn a_larger_stage_grows_the_pile_up_to_its_cap() {
 		assert_eq!(zoom([800.0, 500.0]), 1.0, "small windows keep its own size");
 		assert_eq!(zoom(BASE), 1.0);
@@ -645,18 +631,16 @@ mod tests {
 		assert_eq!(zoom([2560.0, 880.0]), 1.1);
 		assert_eq!(zoom([1920.0, 1200.0]), 1.5);
 		assert_eq!(zoom([6000.0, 4000.0]), MAX_ZOOM);
-		// The caret flees a grown pile from farther away.
-		let big = gfx::Rect::new(0.0, 0.0, 2560.0, 1600.0);
-		let near = gfx::Rect::new(2560.0 - 300.0, 1580.0, 8.0, 16.0);
-		assert!(meets(zone(big, Side::Right), near));
-		let small = gfx::Rect::new(0.0, 0.0, 1280.0, 800.0);
-		assert!(!meets(zone(small, Side::Right), gfx::Rect { x: 1280.0 - 300.0, y: 780.0, ..near }));
 	}
 
 	#[test]
-	fn only_a_caret_on_the_bottom_rows_sinks_the_pile() {
-		let stage = gfx::Rect::new(0.0, 0.0, 1200.0, 800.0);
-		assert!(in_band(stage, gfx::Rect::new(40.0, 780.0, 8.0, 16.0)));
-		assert!(!in_band(stage, gfx::Rect::new(40.0, 700.0, 8.0, 16.0)));
+	fn the_pile_rests_where_it_was_put_but_inside_the_stage() {
+		assert_eq!(left(1280.0, 1.0, 0.5), 640.0 - WIDTH / 2.0, "the middle");
+		assert_eq!(left(1280.0, 1.0, 0.0), MARGIN);
+		assert_eq!(left(1280.0, 1.0, 1.0), 1280.0 - WIDTH - MARGIN);
+		// A grown pile keeps the same margin.
+		assert_eq!(left(2560.0, 2.0, 1.0), 2560.0 - 2.0 * WIDTH - MARGIN);
+		// A stage too narrow for the pile and its margins centers it.
+		assert_eq!(left(200.0, 1.0, 0.0), (200.0 - WIDTH) / 2.0);
 	}
 }

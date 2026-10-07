@@ -23,11 +23,8 @@ use stencil_ui::{
 	snapshot::{Snapshot, SnapshotStatus},
 };
 
-use super::{CARD_W, Parts, Tern, paint, pile};
+use super::{Parts, Tern, card_size, paint, pile};
 use crate::view::surface;
-
-/// A face drawn in a card at most this tall (px): captures resolve twice it.
-const FACE_H: f32 = 140.0;
 
 /// A pane's last captured image.
 pub(super) struct Face {
@@ -248,9 +245,9 @@ pub(super) fn take(app: &mut Tern, pane: u64) {
 	let caret = caret_end(app, pane, root);
 	app.park.token = app.park.token.wrapping_add(1);
 	let token = app.park.token;
-	let card = app.park.geometry.card;
-	let face_w = if card[0] > 0.0 { card[0] } else { CARD_W.1 };
-	let zoom = (2.0 * scale(size, [face_w, FACE_H])).clamp(0.05, 1.0);
+	// Captures resolve twice the hand's card, the largest a face is drawn.
+	let card = card_size(app.ui.box_size(app.stage.root()));
+	let zoom = (2.0 * scale(size, card)).clamp(0.05, 1.0);
 	app.ui
 		.capture_subtree_local_then(root, zoom, move |app: &mut Tern, shot| {
 			develop(app, token, &shot);

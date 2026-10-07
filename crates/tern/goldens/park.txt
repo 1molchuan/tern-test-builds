@@ -1,10 +1,11 @@
-# Parked panes: the pile on the stage's bottom edge (stack 2, the card that
-# needs you, standing taller in the attention color; card-form titles put an
-# emoji or a Nerd Fonts glyph and a code in each index), the pile in the
-# other corner, the hand risen from the bottom with its first card lifted
-# and turned over to its title, the second card picked (turned over in its
-# place, the first back on its face), and that card dealt back beside the
-# focused pane.
+# Parked panes: the pile in the middle of the stage's bottom edge (stack 2,
+# the card that needs you, standing taller in the attention color;
+# card-form titles put an emoji or a Nerd Fonts glyph and a code in each
+# index), the pile slid toward the left, the hand fanned out large over the
+# dimmed stage with its first card lifted and turned over to its title, the
+# hand on its way up out of the pile, the second card picked (turned over
+# in its place, the first back on its face), and that card dealt back
+# beside the focused pane.
 size 1280 800
 ready
 run "ls -G"
@@ -19,13 +20,19 @@ alert waiting "Approve the edit to src/main.rs?"
 park
 wait 450
 shot park-pile
-park left
+park at 20
 wait 300
-shot park-pile-left
-park right
+shot park-pile-moved
+park at 50
 park hand
 wait 300
 shot park-hand
+park close
+wait 300
+key Ctrl+Shift+Up
+wait 60
+shot park-hand-rising
+wait 600
 park pick 2
 wait 300
 shot park-hand-pick

@@ -8,15 +8,19 @@
 //! pane that comes to need you moves to the end of stack 2 and stays there.
 //!
 //! **At rest** the cards wait in a pile on the stage's bottom edge
-//! ([`pile`]): only their tops show, like a hand of cards held low. A card
-//! dragged out of the pile lands where a dragged pane would
-//! ([`super::panedrag`]); a swap parks the pane it lands on.
+//! ([`pile`]): only their tops show, like a hand of cards held low. The
+//! pile rests in the middle and slides sideways after a card dragged that
+//! way; one dragged up lands where a dragged pane would
+//! ([`super::panedrag`]), a swap parking the pane it lands on.
 //!
-//! **The hand.** ⌃⇧↑ (Parked panes) is the tab peek from the other edge: the
-//! stage slides up by the hand's height on `transform` alone (nothing
-//! reflows) and the cards rise on an arc, stack 1 then stack 2, the first
-//! card lifted. ←→ pick a card; ⏎ or ⌃⇧↑ again deals it into the current tab
-//! beside its focused block (so does a click on a card, here or on the
+//! **The hand.** ⌃⇧↑ (Parked panes) raises the pile's cards into a large fan
+//! over the stage, which stays put under a dimmed, blurred scrim: each
+//! card flies from its place in the pile to its place on an arc centered
+//! on the stage, turning and growing on the way ([`Flight`]), stack 1 then
+//! stack 2 (standing taller), the first card lifted; putting the hand away
+//! flies them back. Cards take a share of the stage's height
+//! ([`card_size`]). ←→ pick a card; ⏎ or ⌃⇧↑ again deals it into the current
+//! tab beside its focused block (so does a click on a card, here or on the
 //! pile); ⌫ closes its pane (guarded); Esc, ↓ or ⌃⇧↓ goes back. Arrivals ease
 //! on `--out`, exits take half as long; reduced motion jumps.
 //!
@@ -38,11 +42,11 @@ use stencil_kit::motion::OUT;
 use stencil_ui::{
 	Event, Key, NodeId, PointerButton, TimerId, Ui,
 	css::{Length, Property as P, TransformFn},
-	ui,
+	gfx, ui,
 };
 use stencil_window::grammar::Grammar;
 
-pub use self::pile::{dodge, lift, typed};
+pub use self::pile::{dodge, lift};
 use self::{
 	face::{Face, Taking, want_changed},
 	turn::Turn,
@@ -59,33 +63,74 @@ const ARRIVE_MS: f64 = 420.0;
 const LEAVE_MS: f64 = 210.0;
 /// How often an open hand refreshes faces whose panes changed (ms).
 const REFRESH_MS: f64 = 1000.0;
-/// The hand's narrowest and widest cards (px).
-const CARD_W: (f32, f32) = (112.0, 148.0);
+/// The share of the stage's height a card of the hand stands.
+const CARD_H: f32 = 0.36;
+/// The hand's narrowest card (px).
+const MIN_CARD_W: f32 = 112.0;
 /// A card's height over its width (a playing card's 7:5).
 const ASPECT: f32 = 1.4;
-/// Inset of the hand from the stage's bottom and of the stacks' labels from
-/// its top (px).
+/// Least room between the hand's outer cards and the stage's sides (px).
 const PAD: f32 = 14.0;
-/// The stacks' label row (px at the default font size).
-const LABEL: f32 = 24.0;
-/// Room over the cards for the selected one's lift (px, `park.css`).
-const LIFT: f32 = 20.0;
-/// The arc's radius: how far below the hand its cards turn about (px).
-const RADIUS: f32 = 1400.0;
+/// Room under the hand's middle card, above the stage's bottom (px).
+const BOTTOM: f32 = 28.0;
+/// How much taller stack 2's cards stand (px).
+const CALL_LIFT: f32 = 14.0;
+/// The arc's radius: how far below the hand its cards turn about, in card
+/// widths.
+const RADIUS: f32 = 9.5;
 /// Space between neighboring cards, in card widths.
 const SPACING: f32 = 0.78;
 /// Extra space between the two stacks, in card widths.
 const GROUP_GAP: f32 = 0.4;
 
-/// The hand's measurements, from the stage's size.
+/// The hand's measurements, from the stage's box.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Geometry {
-	/// The stage (px).
-	stage: [f32; 2],
+	/// The hand's top left in the viewport (px): the panel's.
+	origin: [f32; 2],
+	/// The stage, in the hand's px.
+	stage:  gfx::Rect,
 	/// A card (px).
-	card:  [f32; 2],
-	/// The hand's height, which the stage moves up by (px).
-	push:  f32,
+	card:   [f32; 2],
+}
+
+/// The size of the hand's cards on a `stage` px stage: [`CARD_H`] of its
+/// height, no narrower than [`MIN_CARD_W`], and narrow enough that three
+/// fit across.
+fn card_size(stage: [f32; 2]) -> [f32; 2] {
+	let w = (stage[1] * CARD_H / ASPECT)
+		.min(stage[0] / 3.0)
+		.max(MIN_CARD_W);
+	[w, w * ASPECT]
+}
+
+/// Where a hand's card flies from when the hand opens, and back to when it
+/// closes: its card in the pile, as a move, turn and scale of the card at
+/// rest about its bottom center (the pile card's face's).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Flight {
+	/// From its place at rest to the pile card's (px).
+	by:    [f32; 2],
+	/// The pile card's turn (degrees).
+	turn:  f32,
+	/// The pile card's width over its own.
+	scale: f32,
+}
+
+impl Flight {
+	/// The transform of a card resting at `turn` degrees, `p` of the way
+	/// from the pile (0) to its place in the hand (1).
+	fn at(self, turn: f32, p: f32) -> Vec<TransformFn> {
+		if p >= 1.0 {
+			return vec![TransformFn::rotate(turn)];
+		}
+		let k = 1.0 - p;
+		vec![
+			TransformFn::translate(self.by[0] * k, self.by[1] * k),
+			TransformFn::rotate(self.turn * k + turn * p),
+			TransformFn::scale(self.scale * k + p),
+		]
+	}
 }
 
 /// How the hand moves.
@@ -321,6 +366,10 @@ struct Card {
 	look:  Option<Look>,
 	/// Its turn: the selected card turns over.
 	turn:  Turn,
+	/// Its place on the arc's turn (degrees).
+	rest:  f32,
+	/// Its way from the pile.
+	from:  Flight,
 }
 
 /// The pile, the hand and the faces.
@@ -330,10 +379,10 @@ pub struct View {
 	pile:     pile::Pile,
 	/// `.pk-hand`.
 	root:     NodeId,
-	/// `.pk-hand-row`, the strip the cards rise in.
+	/// `.pk-away`, the scrim over the stage.
+	away:     NodeId,
+	/// `.pk-hand-row`, the cards' layer.
 	row:      NodeId,
-	/// The stacks' labels and their counts: parked, then needing you.
-	labels:   [(NodeId, NodeId); 2],
 	/// The hand is open (or opening).
 	open:     bool,
 	/// 0 closed … 1 open.
@@ -346,8 +395,6 @@ pub struct View {
 	cards:    Vec<Card>,
 	/// The hand's measurements.
 	geometry: Geometry,
-	/// The stage wears the hand's transform.
-	moved:    bool,
 	/// Each parked pane's face.
 	faces:    Vec<Face>,
 	/// Captures under way.
@@ -396,18 +443,15 @@ pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, panel =>
 		<div class="pk-hand" tabindex="-1" aria-label="Parked panes" on:keydown={keydown}>
-			<div class="pk-away" title="Back to the terminal  Esc"
+			<div ref=away class="pk-away" title="Back to the terminal  Esc"
 				on:click={|app: &mut Tern, _| close(app)}/>
-			<div ref=row class="pk-hand-row" role="listbox" aria-label="Parked panes">
-				<span ref=quiet class="pk-gh">"Parked"<span ref=quiet_n class="pk-gk"/></span>
-				<span ref=calling class="pk-gh calling">"Needs you"<span ref=calling_n class="pk-gk"/></span>
-			</div>
+			<div ref=row class="pk-hand-row" role="listbox" aria-label="Parked panes"/>
 		</div>
 	);
 	stencil_kit::focus::contain(ui, r.root);
 	app.park.root = r.root;
+	app.park.away = r.away;
 	app.park.row = r.row;
-	app.park.labels = [(r.quiet, r.quiet_n), (r.calling, r.calling_n)];
 }
 
 // ------------------------------------------------------------ parking
@@ -584,28 +628,23 @@ fn closed(app: &mut Tern) {
 	apply(app);
 }
 
-/// Places the stage, the row and the pile for the current position.
+/// Shows the scrim, the cards on their way and the pile for the current
+/// position.
 fn apply(app: &mut Tern) {
 	let p = app.park.pos.clamp(0.0, 1.0);
-	let stage = app.stage.root();
-	let View { root, row, geometry, .. } = app.park;
 	let shown = p > 0.001;
 	pile::away(app, shown);
-	let ui = &mut app.ui;
-	ui.toggle_class(root, "open", shown);
-	ui.toggle_class(root, "at-rest", app.park.open && p >= 1.0);
+	let Tern { ui, park, .. } = app;
+	ui.toggle_class(park.root, "open", shown);
+	ui.toggle_class(park.root, "at-rest", park.open && p >= 1.0);
 	if !shown {
-		if std::mem::take(&mut app.park.moved) {
-			ui.style(stage).clear(P::Transform);
-		}
 		return;
 	}
-	app.park.moved = true;
-	ui.style(stage)
-		.set(P::Transform, TransformFn::translate_y(-geometry.push * p));
-	ui.style(row)
-		.set(P::Transform, TransformFn::translate_y((1.0 - p) * geometry.push))
-		.set(P::Opacity, (p * 1.6).min(1.0));
+	ui.style(park.away).set(P::Opacity, p);
+	for card in &park.cards {
+		ui.style(card.node)
+			.set(P::Transform, card.from.at(card.rest, p));
+	}
 }
 
 /// Advances the hand's motion; returns whether frames are needed.
@@ -651,20 +690,22 @@ fn turn_cards(app: &mut Tern, now: f64) -> bool {
 
 /// Measures the stage and sizes the hand's cards.
 fn sync_geometry(app: &mut Tern) {
-	let [w, h] = app.ui.box_size(app.stage.root());
-	let cw = (h * 0.2).clamp(CARD_W.0, CARD_W.1);
-	let ch = cw * ASPECT;
-	let push = PAD + LABEL * super::zoom::factor(app) + LIFT + ch + PAD;
-	let geometry = Geometry { stage: [w, h], card: [cw, ch], push };
+	let panel = app.ui.rect(app.regions.panel);
+	let s = app.ui.rect(app.stage.root());
+	let card = card_size([s.w, s.h]);
+	let geometry = Geometry {
+		origin: [panel.x, panel.y],
+		stage: gfx::Rect::new(s.x - panel.x, s.y - panel.y, s.w, s.h),
+		card,
+	};
 	if app.park.geometry == geometry {
 		return;
 	}
 	app.park.geometry = geometry;
 	app.ui
 		.style(app.park.root)
-		.var("--pk-push", Length::Px(push))
-		.var("--pk-card-w", Length::Px(cw))
-		.var("--pk-card-h", Length::Px(ch));
+		.var("--pk-card-w", Length::Px(card[0]))
+		.var("--pk-card-h", Length::Px(card[1]));
 }
 
 /// Where the hand's cards go: each one's center (px from the row's left),
@@ -689,11 +730,12 @@ fn arc(width: f32, card: f32, quiet: usize, calling: usize) -> Vec<(f32, f32, f3
 	} else {
 		0.0
 	};
+	let radius = RADIUS * card;
 	let mut d = -(step * steps + gap) / 2.0;
 	let mut out = Vec::with_capacity(n);
 	for i in 0..n {
-		let phi = d / RADIUS;
-		out.push((width / 2.0 + RADIUS * phi.sin(), RADIUS * (1.0 - phi.cos()), phi.to_degrees()));
+		let phi = d / radius;
+		out.push((width / 2.0 + radius * phi.sin(), radius * (1.0 - phi.cos()), phi.to_degrees()));
 		d += step;
 		if i + 1 == quiet {
 			d += gap;
@@ -703,7 +745,8 @@ fn arc(width: f32, card: f32, quiet: usize, calling: usize) -> Vec<(f32, f32, f3
 }
 
 /// Syncs the hand's cards with the deck: mounts new ones, drops gone ones,
-/// places each on the arc and labels the stacks.
+/// places each on the arc, stack 2 standing taller, and sets its way from
+/// the pile.
 fn sync_cards(app: &mut Tern) {
 	let park = app.session.park();
 	let (quiet, calling) = (park.quiet.len(), park.calling.len());
@@ -726,19 +769,34 @@ fn sync_cards(app: &mut Tern) {
 		cards.push(card);
 	}
 	let g = app.park.geometry;
-	let places = arc(g.stage[0], g.card[0], quiet, calling);
-	let top = PAD + LABEL * super::zoom::factor(app) + LIFT;
+	let [cw, ch] = g.card;
+	let places = arc(g.stage.w, cw, quiet, calling);
+	let p = app.park.pos.clamp(0.0, 1.0);
 	for (i, (card, &(x, drop, turn))) in cards.iter_mut().zip(&places).enumerate() {
 		let Some(look) = app.session.pane(card.pane).map(Look::of) else {
 			continue;
 		};
+		let lift = if i >= quiet { CALL_LIFT } else { 0.0 };
+		let left = g.stage.x + x - cw / 2.0;
+		let top = g.stage.y + g.stage.h - BOTTOM - ch + drop - lift;
+		// The card's bottom center at rest, which it turns and scales about.
+		let base = [g.origin[0] + left + cw / 2.0, g.origin[1] + top + ch];
+		card.rest = turn;
+		card.from = pile::spot(app, card.pane).map_or(
+			Flight { by: [0.0, ch + BOTTOM], turn, scale: 1.0 },
+			|(at, angle, width)| Flight {
+				by:    [at[0] - base[0], at[1] - base[1]],
+				turn:  angle,
+				scale: width / cw,
+			},
+		);
 		let ui = &mut app.ui;
 		#[expect(clippy::cast_possible_wrap, clippy::cast_possible_truncation, reason = "a handful")]
 		let z = i as i32;
 		ui.style(card.node)
-			.set(P::Left, x - g.card[0] / 2.0)
-			.set(P::Top, top + drop)
-			.set(P::Transform, TransformFn::rotate(turn))
+			.set(P::Left, left)
+			.set(P::Top, top)
+			.set(P::Transform, card.from.at(turn, p))
 			.set(P::ZIndex, z);
 		ui.toggle_class(card.node, "calling", i >= quiet);
 		if card.look.as_ref() != Some(&look) {
@@ -751,23 +809,6 @@ fn sync_cards(app: &mut Tern) {
 		paint(app, card.parts, card.pane);
 	}
 	app.park.cards = cards;
-	let ui = &mut app.ui;
-	for ((node, number), (count, range)) in app
-		.park
-		.labels
-		.into_iter()
-		.zip([(quiet, 0..quiet), (calling, quiet..quiet + calling)])
-	{
-		ui.toggle_class(node, "off", count == 0);
-		if count == 0 {
-			continue;
-		}
-		ui.set_text(number, &count.to_string());
-		let mid = places[range].iter().map(|p| p.0).sum::<f32>();
-		#[expect(clippy::cast_precision_loss, reason = "a handful of cards")]
-		let mid = mid / count as f32;
-		ui.style(node).set(P::Left, mid);
-	}
 	if app.park.selected.is_none_or(|p| !order.contains(&p)) {
 		app.park.selected = order.first().copied();
 	}
@@ -789,7 +830,8 @@ fn mount_card(app: &mut Tern, pane: u64) -> Card {
 	)
 	.root;
 	let parts = mount_parts(ui, node);
-	Card { pane, node, parts, look: None, turn: Turn::default() }
+	let from = Flight { by: [0.0; 2], turn: 0.0, scale: 1.0 };
+	Card { pane, node, parts, look: None, turn: Turn::default(), rest: 0.0, from }
 }
 
 /// Marks the selected card, which turns over to its back; the others turn
@@ -915,17 +957,16 @@ pub enum Op {
 	/// Closes the hand at rest.
 	#[op("park close")]
 	Close,
-	/// Moves the pile to the bottom left corner.
-	#[op("park left")]
-	Left,
-	/// Moves the pile to the bottom right corner.
-	#[op("park right")]
-	Right,
+	/// Rests the pile with its center `percent` of the way across the
+	/// stage (50 is the middle), as sliding it there does.
+	#[op("park at {percent}")]
+	At(u8),
 }
 
 impl Op {
 	/// Runs it; `park` fails without a focused pane, `park hand` and
-	/// `park deal` with nothing parked, `park pick` past the last card.
+	/// `park deal` with nothing parked, `park pick` past the last card,
+	/// `park at` past 100.
 	pub fn run(self, app: &mut Tern) -> Result<(), String> {
 		app.render();
 		match self {
@@ -962,15 +1003,19 @@ impl Op {
 				show(app, false);
 			},
 			Self::Close => show(app, false),
-			Self::Left => pile::put(app, pile::Side::Left),
-			Self::Right => pile::put(app, pile::Side::Right),
+			Self::At(percent) => {
+				if percent > 100 {
+					return Err(format!("park at {percent}: past 100"));
+				}
+				pile::put(app, f32::from(percent) / 100.0);
+			},
 		}
 		Ok(())
 	}
 }
 
 /// The deck for `state`: its cards in order with their stacks and states,
-/// the pile's side and the hand.
+/// the pile's place and the hand.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let s = &app.session;
 	let park = s.park();
@@ -1185,5 +1230,38 @@ mod tests {
 		assert!(app.session.park().is_empty());
 		assert_eq!(app.session.focus_id(), Some(right));
 		assert!(app.pane_drag.dragging().is_none());
+	}
+
+	/// A card pressed and moved sideways slides the pile along the edge,
+	/// which keeps that place; the card stays parked and its release deals
+	/// nothing.
+	#[test]
+	fn a_card_moved_sideways_slides_the_pile() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer};
+
+		let (mut app, left, right) = split_app();
+		park(&mut app, right);
+		fit(&mut app);
+		app.ui.update(2000.0);
+		let pile = app.ui.query_all(".pk-pile").expect("parses")[0];
+		let before = app.ui.rect(pile);
+		let card = app.ui.query_all(".pk-card").expect("parses")[0];
+		let r = app.ui.rect(card);
+		let (x, y) = (r.x + r.w / 2.0, r.y + 12.0);
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerMove { x: x - 30.0, y: y - 4.0, pointer, mods });
+		input(&mut app, InputEvent::PointerMove { x: x - 200.0, y: y - 6.0, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x: x - 200.0, y: y - 6.0, button, pointer, mods });
+		app.render();
+		assert!(app.pane_drag.dragging().is_none(), "no pane drag");
+		assert_eq!(leaves(&app), [left], "nothing dealt");
+		assert_eq!(app.session.park().cards().collect::<Vec<_>>(), [right]);
+		let after = app.ui.rect(pile);
+		assert!((before.x - 200.0 - after.x).abs() < 0.5, "it followed the pointer");
+		let stage = app.ui.rect(app.stage.root());
+		let share = (after.x + after.w / 2.0 - stage.x) / stage.w;
+		assert!((app.session.settings.park_pile - share).abs() < 1e-3, "and keeps that place");
 	}
 }

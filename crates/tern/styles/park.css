@@ -9,19 +9,21 @@
    to its back. Stack 2 (.calling) stands taller; the dots and the rims of
    cards that need you are the pile's only color: a working card's dot
    breathes in gray, since the theme's live orange would read as one that
-   needs you next to --ink-pen. The pile wraps between the bottom corners
-   away from the caret (pkOut*, pkIn*: out through the near edge, in
-   through the far one, the same way), sinks while the user types, steps
-   aside while the hand is open and opens wide under a dragged pane
+   needs you next to --ink-pen. The view sets the pile's `left` inline
+   (in the middle until it is slid along the edge, .sliding showing the
+   pocket); it turns see-through while the line being typed reaches under
+   its cards (.dodge) until the pointer comes onto it, hides while the hand
+   is open (.away: its cards are the hand's) and opens wide under a dragged pane
    (html.tn-dragging, .drop). A card dragged out of it to place it
    (.lifted) leaves its slot dimmed. The view zooms the whole pile with a
    large stage (inline `zoom`, view/park/pile.rs), so its px here are its
    size on an ordinary window.
 
-   The hand (.pk-hand) is the peek from the bottom: the view moves the stage
-   up by --pk-push and the row (.pk-hand-row) up from below; each card
-   (.pk-hc) is placed and turned on the arc inline, and the selected one
-   turns over.
+   The hand (.pk-hand) fans the cards out large over the stage, which stays
+   put under a dimmed, blurred scrim (.pk-away, its opacity inline). Each
+   card (.pk-hc, sized by --pk-card-w and --pk-card-h) is placed on the arc
+   inline and flies there from the pile on an inline transform; only at
+   rest (.at-rest) do changes of place ease. The selected card turns over.
 
    A card (.pk-c) has a face (.pk-fr: index, the pane's image, state) and a
    back (.pk-bk: the same index, so it stays put as the card turns, over a
@@ -33,72 +35,44 @@
    At rest the card lies flat, back up and unmirrored, keeping its text
    sharp.
 
-   Card faces are window px and never zoom; the hand's labels do. */
+   Card faces are window px and never zoom. */
 
 .pk-pile {
 	position: absolute;
 	bottom: 0;
-	right: 10px;
+	left: 0;
 	z-index: 22;
 	display: none;
 	width: 260px;
 	height: 140px;
 	pointer-events: none;
-	transition: opacity 0.2s var(--ease);
+	transition: opacity 0.25s var(--ease);
 	&.has {
 		display: block;
 	}
-	&.at-l {
-		right: auto;
-		left: 10px;
+	&.dodge {
+		opacity: 0.28;
+	}
+	&.dodge:hover,
+	&.sliding {
+		opacity: 1;
 	}
 	&.away {
-		opacity: 0;
+		visibility: hidden;
 		.pk-card {
 			pointer-events: none;
 		}
 	}
-	&.out-r {
-		animation: pkOutR 0.18s var(--ease) forwards;
-	}
-	&.out-l {
-		animation: pkOutL 0.18s var(--ease) forwards;
-	}
-	&.in-r {
-		animation: pkInR 0.36s var(--out);
-	}
-	&.in-l {
-		animation: pkInL 0.36s var(--out);
-	}
 	html.tn-dragging & {
 		display: block;
 		pointer-events: auto;
-	}
-}
-@keyframes pkOutR {
-	to {
-		transform: translateX(292px);
-	}
-}
-@keyframes pkOutL {
-	to {
-		transform: translateX(-292px);
-	}
-}
-@keyframes pkInR {
-	from {
-		transform: translateX(292px);
-	}
-}
-@keyframes pkInL {
-	from {
-		transform: translateX(-292px);
+		opacity: 1;
 	}
 }
 
 /* ---------- the pocket: a disc centered on the edge, whose lower half the
-   panel clips; it shows while the pointer is on the pile or a pane is
-   dragged, the cards alone otherwise */
+   panel clips; it shows while the pointer is on the pile, the pile slides
+   or a pane is dragged, the cards alone otherwise */
 .pk-pocket {
 	position: absolute;
 	left: 50%;
@@ -118,6 +92,7 @@
 		background 0.15s var(--ease),
 		box-shadow 0.15s var(--ease);
 	.pk-pile:hover &,
+	.pk-pile.sliding &,
 	html.tn-dragging & {
 		opacity: 1;
 	}
@@ -163,13 +138,6 @@
 	bottom: 0;
 	width: 0;
 	height: 0;
-	transition: transform 0.3s var(--ease);
-	.pk-pile.sunk & {
-		transform: translateY(36px);
-	}
-	.pk-pile.sunk:hover & {
-		transform: none;
-	}
 }
 .pk-card {
 	position: absolute;
@@ -478,72 +446,38 @@
 	&.open {
 		display: block;
 	}
-	&.open .pk-hand-row,
-	&.open .pk-away {
+	&.open .pk-away,
+	&.open .pk-hc {
 		pointer-events: auto;
 	}
 }
 .pk-away {
 	position: absolute;
-	left: 0;
-	right: 0;
-	top: 0;
-	bottom: var(--pk-push);
+	inset: 0;
 	cursor: default;
+	background: var(--dim);
+	-webkit-backdrop-filter: blur(3px);
+	backdrop-filter: blur(3px);
 }
 .pk-hand-row {
 	position: absolute;
-	left: 0;
-	right: 0;
-	bottom: 0;
-	height: var(--pk-push);
+	inset: 0;
 	overflow: hidden;
-	box-shadow: inset 0 1px 0 var(--l1);
-}
-.pk-gh {
-	position: absolute;
-	top: 14px;
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	height: 18px;
-	transform: translateX(-50%);
-	white-space: nowrap;
-	font-size: 12.5px;
-	font-weight: 550;
-	letter-spacing: -0.01em;
-	color: var(--t2);
-	zoom: var(--tn-zoom, 1);
-	&.calling {
-		color: var(--ink-pen);
-		&::before {
-			content: '';
-			width: 6px;
-			height: 6px;
-			border-radius: 50%;
-			background: var(--ink-pen);
-		}
-	}
-	&.off {
-		display: none;
-	}
-}
-.pk-gk {
-	font: 400 11.5px/1 var(--mono);
-	font-variant-numeric: tabular-nums;
-	color: var(--t3);
+	pointer-events: none;
 }
 .pk-hc {
 	position: absolute;
 	width: var(--pk-card-w);
 	height: var(--pk-card-h);
 	transform-origin: 50% 100%;
-	perspective: 700px;
+	perspective: 900px;
 	cursor: default;
-	transition:
-		left 0.3s var(--out),
-		top 0.3s var(--out),
-		transform 0.3s var(--out);
+	.pk-hand.at-rest & {
+		transition:
+			left 0.3s var(--out),
+			top 0.3s var(--out),
+			transform 0.3s var(--out);
+	}
 	.pk-c {
 		border-radius: 10px;
 		transition:

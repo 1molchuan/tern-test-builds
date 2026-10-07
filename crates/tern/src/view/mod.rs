@@ -895,7 +895,7 @@ impl TermHost for Tern {
 	fn grid_typed(&mut self, id: u64) {
 		tabbar::typed(self);
 		pip::typed(self, id);
-		park::typed(self);
+		park::dodge(self);
 	}
 
 	/// A `file://` link, or a target that is a path (`./README.md`,

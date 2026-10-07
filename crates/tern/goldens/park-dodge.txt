@@ -1,23 +1,21 @@
-# The parked panes' pile keeps out of the caret's way: typing toward the
-# bottom right corner sends it out through the right edge and in at the
-# bottom left; clearing the line brings the caret back left, and the pile
-# wraps back right. With the caret on the last row it rests sunk to a
-# sliver over the text; the pointer over a card raises it out of the fan,
-# turned over to its title.
+# The parked panes' pile keeps out of the caret's way: typing along the
+# last row until the line runs under the pile, which rests in the middle of
+# the bottom edge, turns it see-through; the pointer over a card brings it
+# back, raised out of the fan and turned over to its title; clearing the
+# line takes the caret back left of it and the pile is solid again.
 size 1280 800
 ready
 split right
 park
 run "seq 1 80"
-type "echo the caret walks along the last row toward the pile that rests at the bottom right corner of the window and it steps aside"
-expect "it steps aside"
+type "echo the caret walks along the last row until it runs under the parked panes resting in the middle"
+expect "in the middle"
 wait 600
 shot park-dodge
-hover .pk-card
+move 640 770
 wait 500
 shot park-dodge-raised
 key Ctrl+u
-wait 600
 move 640 300
-wait 400
+wait 600
 shot park-dodge-back
