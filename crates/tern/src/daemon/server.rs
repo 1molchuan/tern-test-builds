@@ -3844,8 +3844,8 @@ mod tests {
 	#[cfg(unix)]
 	#[test]
 	fn windows_at_the_blob_level_get_images_apart_and_older_ones_the_raw_output() {
-		use base64::Engine as _;
 		use sha2::{Digest as _, Sha256};
+		use stencil_encoding::base64::{Engine as _, STANDARD};
 
 		let run = tempfile::tempdir().expect("run dir");
 		let (wakeup, notes) = channel().expect("channel");
@@ -3873,7 +3873,7 @@ mod tests {
 		// A program printing its blob folder around an image it sends inline.
 		let image = b"\x89PNG\r\n\x1a\nnot really a picture".to_vec();
 		let id = crate::update::hex(&Sha256::digest(&image));
-		let b64 = base64::engine::general_purpose::STANDARD.encode(&image);
+		let b64 = STANDARD.encode(&image);
 		let blob = format!("\x1b_tsp;b;mime=image/png;{b64}\x1b\\");
 		let pane = 5;
 		let spawn = Spawn {

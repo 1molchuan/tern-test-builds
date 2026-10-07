@@ -1,6 +1,8 @@
 //! Answering [`super::Request`]s: reading the kitten's shared memory objects,
 //! the ssh data lines, the askpass question asked on the screen, the echo.
 
+use stencil_encoding::base64::{Engine as _, STANDARD};
+
 /// Why a request went unanswered.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum KittenError {
@@ -88,9 +90,7 @@ pub(crate) fn ssh_data(payload: &[u8]) -> Vec<u8> {
 /// The base64 tarball the `@kitty-ssh` request `payload` names, once its
 /// password matched; its object is gone afterwards.
 fn tarball(payload: &[u8]) -> Result<String, KittenError> {
-	use base64::Engine as _;
-
-	let text = base64::engine::general_purpose::STANDARD
+	let text = STANDARD
 		.decode(payload)
 		.ok()
 		.and_then(|bytes| String::from_utf8(bytes).ok())
@@ -140,11 +140,7 @@ fn read_tarball(file: &str, _password: &str) -> Result<String, KittenError> {
 /// The digits an `@kitty-echo` request carrying `payload` asks to have typed
 /// back; `None` for anything but digits, as in kitty.
 pub(crate) fn echo(payload: &[u8]) -> Option<Vec<u8>> {
-	use base64::Engine as _;
-
-	let digits = base64::engine::general_purpose::STANDARD
-		.decode(payload)
-		.ok()?;
+	let digits = STANDARD.decode(payload).ok()?;
 	(!digits.is_empty() && digits.iter().all(u8::is_ascii_digit)).then_some(digits)
 }
 
@@ -563,8 +559,6 @@ pub(crate) mod fixtures {
 
 #[cfg(all(test, unix))]
 mod tests {
-	use base64::Engine as _;
-
 	use super::{fixtures, *};
 
 	/// An object name unique to this process, within macOS's 31 bytes.
@@ -575,9 +569,7 @@ mod tests {
 	/// An `@kitty-ssh` payload naming `file` with `password`.
 	fn request(file: &str, password: &str) -> Vec<u8> {
 		let text = format!("id=1-1:pwfile={file}:pw={password}");
-		base64::engine::general_purpose::STANDARD
-			.encode(text)
-			.into_bytes()
+		STANDARD.encode(text).into_bytes()
 	}
 
 	/// The lines of an answer to an `@kitty-ssh` request.
@@ -673,11 +665,7 @@ mod tests {
 
 	#[test]
 	fn only_digits_are_echoed() {
-		let encode = |text: &str| {
-			base64::engine::general_purpose::STANDARD
-				.encode(text)
-				.into_bytes()
-		};
+		let encode = |text: &str| STANDARD.encode(text).into_bytes();
 		assert_eq!(echo(&encode("1234567")), Some(b"1234567".to_vec()));
 		assert_eq!(echo(&encode("12\r")), None);
 		assert_eq!(echo(&encode("")), None);

@@ -7,7 +7,6 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-base64.workspace = true
 kanal.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
@@ -15,6 +14,7 @@ serde.workspace = true
 # repr, which only matches when the parsed value is the nearest double.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2.workspace = true
+stencil-encoding.workspace = true
 # Markdown cells rendered to HTML in the HTML export.
 stencil-markdown.workspace = true
 thiserror.workspace = true

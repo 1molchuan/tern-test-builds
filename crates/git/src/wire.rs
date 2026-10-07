@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_textbuf::{
 	Rope,
 	encoding::{Encoding, Eol, Meta, UTF_8},
@@ -150,7 +150,7 @@ impl From<Picture> for PictureWire {
 			width:  picture.width,
 			height: picture.height,
 			svg:    picture.kind == ImageKind::Svg,
-			bytes:  B64.encode(&picture.bytes),
+			bytes:  STANDARD.encode(&picture.bytes),
 		}
 	}
 }
@@ -159,7 +159,7 @@ impl TryFrom<PictureWire> for Picture {
 	type Error = String;
 
 	fn try_from(wire: PictureWire) -> Result<Self, String> {
-		let bytes = B64
+		let bytes = STANDARD
 			.decode(wire.bytes)
 			.map_err(|error| format!("picture bytes: {error}"))?;
 		let kind = if wire.svg {

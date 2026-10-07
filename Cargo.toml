@@ -36,6 +36,7 @@ stencil-devtools = { path = "crates/devtools" }
 stencil-diagram = { path = "crates/diagram" }
 stencil-diff = { path = "crates/diff" }
 stencil-editor = { path = "crates/editor" }
+stencil-encoding = { path = "crates/encoding" }
 stencil-engine = { path = "crates/engine" }
 stencil-files = { path = "crates/files" }
 stencil-gfx = { path = "crates/gfx" }
@@ -79,7 +80,8 @@ accesskit_windows = "0.35.1"
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 # stencil-term: portable-pty's trait results, for pseudoterminals it adopts.
 anyhow = "1.0.104"
-# stencil-term: kitty graphics/clipboard/notification payloads.
+# stencil-encoding (its SIMD engines; every other member goes through it) and
+# tern-sdk, which stays standalone.
 base64 = "0.23.1"
 # stencil-kit: MikkTSpace tangents of normal-mapped models that lack them
 # (byte-identical to the reference implementation glTF names).

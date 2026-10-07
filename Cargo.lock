@@ -7241,7 +7241,6 @@ version = "0.1.0"
 name = "stencil-canvas"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "glam",
  "libfreeform",
  "resvg",
@@ -7251,6 +7250,7 @@ dependencies = [
  "sha2 0.11.0",
  "smallvec",
  "stencil-color",
+ "stencil-encoding",
  "stencil-gfx",
  "stencil-icons",
  "stencil-image",
@@ -7377,6 +7377,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-encoding"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+]
+
+[[package]]
 name = "stencil-engine"
 version = "0.1.0"
 dependencies = [
@@ -7434,7 +7441,6 @@ dependencies = [
 name = "stencil-git"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "bytemuck",
  "jiff",
  "kanal",
@@ -7446,6 +7452,7 @@ dependencies = [
  "sha2 0.11.0",
  "stencil-color",
  "stencil-diff",
+ "stencil-encoding",
  "stencil-image",
  "stencil-textbuf",
  "stencil-vcs",
@@ -7566,7 +7573,6 @@ dependencies = [
 name = "stencil-mesh"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "draco-core",
  "glam",
  "lz4_flex",
@@ -7576,6 +7582,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stencil-color",
+ "stencil-encoding",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -7584,13 +7591,13 @@ dependencies = [
 name = "stencil-notebook"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "kanal",
  "libc",
  "parking_lot",
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "stencil-encoding",
  "stencil-markdown",
  "tempfile",
  "thiserror 2.0.21",
@@ -7651,7 +7658,6 @@ dependencies = [
 name = "stencil-plugins"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "either",
  "kanal",
  "libc",
@@ -7660,6 +7666,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "stencil-encoding",
  "stencil-lens",
  "stencil-platform",
  "stencil-surface",
@@ -7762,7 +7769,6 @@ dependencies = [
 name = "stencil-sqlite"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "encoding_rs",
  "kanal",
  "onig",
@@ -7772,6 +7778,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "stencil-encoding",
  "stencil-image",
  "tempfile",
  "thiserror 2.0.21",
@@ -7782,7 +7789,6 @@ dependencies = [
 name = "stencil-surface"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "bytemuck",
  "parking_lot",
  "regex",
@@ -7791,6 +7797,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "stencil-diff",
+ "stencil-encoding",
  "stencil-icons",
  "stencil-image",
  "stencil-kit",
@@ -7809,7 +7816,6 @@ name = "stencil-term"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.23.1",
  "bytemuck",
  "either",
  "errno",
@@ -7835,6 +7841,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "stencil-color",
+ "stencil-encoding",
  "stencil-image",
  "stencil-platform",
  "tempfile",
@@ -7866,7 +7873,6 @@ dependencies = [
 name = "stencil-tern"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "bytes",
  "data-encoding",
  "dunce",
@@ -7907,6 +7913,7 @@ dependencies = [
  "stencil-color",
  "stencil-diff",
  "stencil-editor",
+ "stencil-encoding",
  "stencil-files",
  "stencil-git",
  "stencil-icons",
@@ -8033,6 +8040,7 @@ dependencies = [
  "smallvec",
  "stencil-color",
  "stencil-css",
+ "stencil-encoding",
  "stencil-gfx",
  "stencil-image",
  "stencil-macros",
@@ -8075,13 +8083,13 @@ dependencies = [
 name = "stencil-window"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "kanal",
  "parking_lot",
  "serde",
  "serde_json",
  "stencil-color",
  "stencil-devtools",
+ "stencil-encoding",
  "stencil-icons",
  "stencil-kit",
  "stencil-macros",

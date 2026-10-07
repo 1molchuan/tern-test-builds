@@ -51,11 +51,11 @@ use std::{
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use base64::Engine as _;
 use kanal::{Receiver, Sender};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_window::{Secrets, Wake};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
@@ -308,7 +308,7 @@ pub fn claims(id_token: &str) -> Result<Account, String> {
 		.split('.')
 		.nth(1)
 		.ok_or_else(|| String::from("The id_token is not a JWT"))?;
-	let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+	let bytes = URL_SAFE_NO_PAD
 		.decode(payload.trim_end_matches('='))
 		.map_err(|e| format!("The id_token's payload is not base64url: {e}"))?;
 	let json: Value = serde_json::from_slice(&bytes)
@@ -547,12 +547,12 @@ pub fn device_token(origin: &str, code: &DeviceCode) -> Result<Tokens, TokenErro
 fn random(n: usize) -> io::Result<String> {
 	let mut bytes = vec![0; n];
 	getrandom::fill(&mut bytes).map_err(io::Error::other)?;
-	Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+	Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
 /// The S256 PKCE challenge of `verifier`.
 pub fn challenge(verifier: &str) -> String {
-	base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+	URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
 /// The authorize URL at `origin` for these parameters; `prompt_login`
@@ -1268,7 +1268,7 @@ mod tests {
 
 	#[test]
 	fn id_token_claims_decode_without_padding() {
-		let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+		let payload = URL_SAFE_NO_PAD.encode(
 			br#"{"sub":"u_1","preferred_username":"ada","name":"Ada L\u00f6ve","email":"ada@x.io","email_verified":true,"picture":"https://auth.stencil.so/avatars/u_1/9f86.png"}"#,
 		);
 		let account = claims(&format!("eyJhbGciOiJSUzI1NiJ9.{payload}.sig")).expect("claims");
@@ -1280,7 +1280,7 @@ mod tests {
 			picture:  String::from("https://auth.stencil.so/avatars/u_1/9f86.png"),
 		});
 		assert!(claims("not-a-jwt").is_err());
-		let no_sub = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"name":"x"}"#);
+		let no_sub = URL_SAFE_NO_PAD.encode(br#"{"name":"x"}"#);
 		assert!(claims(&format!("h.{no_sub}.s")).is_err());
 	}
 

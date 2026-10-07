@@ -15,9 +15,9 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
 use stencil_carly::{Attachment, Image};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_image::Format;
 use stencil_ui::{InputEvent, NodeId, Ui};
 use stencil_window::ClipboardData;
@@ -106,7 +106,7 @@ fn pasted(data: ClipboardData) -> Option<Pasted> {
 	let image = data.image?;
 	let mut png = Vec::new();
 	stencil_image::encode_png(image.width, image.height, &image.pixels, &mut png).ok()?;
-	let image = Image { mime: String::from("image/png"), data: BASE64.encode(png) };
+	let image = Image { mime: String::from("image/png"), data: STANDARD.encode(png) };
 	Some(Pasted::Attach(vec![Attachment::Image(image)]))
 }
 
@@ -127,7 +127,7 @@ fn image_file(path: &Path) -> Option<Image> {
 	}
 	let mime = format.mime();
 	let bytes = std::fs::read(path).ok()?;
-	Some(Image { mime: mime.to_owned(), data: BASE64.encode(bytes) })
+	Some(Image { mime: mime.to_owned(), data: STANDARD.encode(bytes) })
 }
 
 /// What `body` is called and the Nerd glyph its token shows, with the space
@@ -296,8 +296,10 @@ mod tests {
 		let Some(Pasted::Attach(list)) = pasted(finder) else {
 			panic!("files attach");
 		};
-		let image_file =
-			Attachment::Image(Image { mime: String::from("image/png"), data: BASE64.encode(&bytes) });
+		let image_file = Attachment::Image(Image {
+			mime: String::from("image/png"),
+			data: STANDARD.encode(&bytes),
+		});
 		assert_eq!(list, [image_file, Attachment::File(clip)]);
 		assert_eq!(kind(&list[1]).0, "video");
 

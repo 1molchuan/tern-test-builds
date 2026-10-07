@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use stencil_color::{linear_to_srgb, srgb_to_linear};
+use stencil_encoding::base64::decode_lenient;
 
 use super::{
 	scene::{Prop, Scene},
@@ -481,32 +482,7 @@ fn video_bytes(node: Node) -> Option<Arc<[u8]>> {
 		}
 	}
 	if bytes.is_empty() && !text.is_empty() {
-		bytes = base64(&text);
+		bytes = decode_lenient(&text);
 	}
 	(!bytes.is_empty()).then(|| Arc::from(bytes))
-}
-
-/// Decodes base64 `text`, skipping whitespace and anything outside the
-/// alphabet.
-fn base64(text: &[u8]) -> Vec<u8> {
-	let mut out = Vec::with_capacity(text.len() / 4 * 3);
-	let (mut acc, mut bits) = (0u32, 0u32);
-	for &c in text {
-		let v = match c {
-			b'A'..=b'Z' => c - b'A',
-			b'a'..=b'z' => c - b'a' + 26,
-			b'0'..=b'9' => c - b'0' + 52,
-			b'+' | b'-' => 62,
-			b'/' | b'_' => 63,
-			_ => continue,
-		};
-		acc = (acc << 6) | u32::from(v);
-		bits += 6;
-		if bits >= 8 {
-			bits -= 8;
-			out.push((acc >> bits) as u8);
-			acc &= (1 << bits) - 1;
-		}
-	}
-	out
 }

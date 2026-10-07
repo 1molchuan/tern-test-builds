@@ -3,10 +3,10 @@
 
 use std::fmt::Write as _;
 
-use base64::Engine as _;
 use glam::{DAffine2, DVec2};
 use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba;
+use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_text::{FaceId, FontSystem};
 
 use super::{ExportError, Options};
@@ -458,7 +458,7 @@ impl Writer<'_> {
 			.push_str(" preserveAspectRatio=\"none\" xlink:href=\"data:");
 		escape(&mut self.body, &asset.mime);
 		self.body.push_str(";base64,");
-		base64::engine::general_purpose::STANDARD.encode_string(&asset.bytes, &mut self.body);
+		STANDARD.encode_string(&asset.bytes, &mut self.body);
 		self.body.push_str("\"/>");
 		if crop.is_some() {
 			self.body.push_str("</svg>");

@@ -442,12 +442,12 @@ fn get(
 	token: Option<&str>,
 	deadline: Instant,
 ) -> Result<Vec<u8>, String> {
-	use base64::Engine as _;
+	use stencil_encoding::base64::{Engine as _, STANDARD};
 	stream
 		.limit(remaining(deadline)?)
 		.map_err(|e| e.to_string())?;
 	let auth = token.map_or_else(String::new, |token| {
-		let basic = base64::engine::general_purpose::STANDARD.encode(format!(":{token}"));
+		let basic = STANDARD.encode(format!(":{token}"));
 		format!("Authorization: Basic {basic}\r\n")
 	});
 	// tailscaled checks the Host header against its socket name.

@@ -12,9 +12,9 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::Digest as _;
+use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_kit::Theme;
 use stencil_surface::{Chat, Env, Hosts, Output, Place, View, Viewport};
 use stencil_term::{Config, Screen};
@@ -228,7 +228,7 @@ fn feed(screen: &mut Screen) {
 			let _ = write!(out, "{b:02x}");
 			out
 		});
-	let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+	let b64 = STANDARD.encode(&png);
 	screen.feed(&apc("b", "mime=image/png;", &b64));
 	let nodes = [transcript(&id), dock(), layer()];
 	let frame = json!({"sf": "s1", "s": 1, "ops": [

@@ -12,7 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 kanal.workspace = true
-base64.workspace = true
 # The daemon protocol: its messages (`src/pb.rs`, generated from
 # `proto/*.proto`) and their payloads as slices of the frame they came in.
 bytes.workspace = true
@@ -32,6 +31,7 @@ stencil-canvas.workspace = true
 stencil-color.workspace = true
 stencil-diff.workspace = true
 stencil-editor.workspace = true
+stencil-encoding.workspace = true
 stencil-files.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true

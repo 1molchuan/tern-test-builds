@@ -20,8 +20,8 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-use base64::Engine as _;
 use rustc_hash::{FxHashMap, FxHasher};
+use stencil_encoding::base64::{decode_forgiving, decode_head};
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_kit::markdown::{OnImage, Picture};
 use stencil_notebook::MimeBundle;
@@ -480,13 +480,9 @@ fn spawn(wake: Option<Wake>) -> Pool {
 /// Reads and decodes one raster or retains one SVG (on a worker).
 fn run(source: &Source) -> Result<Decoded, String> {
 	let bytes: Arc<[u8]> = match source {
-		Source::Base64(data) => {
-			let clean: Vec<u8> = data.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-			base64::engine::general_purpose::STANDARD_PAD_INDIFFERENT
-				.decode(clean)
-				.map_err(|e| e.to_string())?
-				.into()
-		},
+		Source::Base64(data) => decode_forgiving(data.as_bytes())
+			.map_err(|e| e.to_string())?
+			.into(),
 		Source::Bytes(bytes) => Arc::clone(bytes),
 		Source::Path(path) => read_file(path)?.into(),
 		Source::Url(url) => fetch(url)?.into(),
@@ -621,16 +617,7 @@ pub fn local_path(dir: &Path, src: &str) -> Option<PathBuf> {
 /// promises, in px: the placeholder holds it until the image lands.
 pub fn header_size(src: Src<'_>) -> Option<[f32; 2]> {
 	let head: Vec<u8> = match src {
-		Src::Base64(data) => {
-			let prefix: Vec<u8> = data
-				.bytes()
-				.filter(|b| !b.is_ascii_whitespace())
-				.take(44)
-				.collect();
-			base64::engine::general_purpose::STANDARD_NO_PAD_INDIFFERENT
-				.decode(&prefix[..prefix.len() / 4 * 4])
-				.ok()?
-		},
+		Src::Base64(data) => decode_head(data.as_bytes(), 24)?,
 		Src::Bytes(bytes) => bytes.get(..32)?.to_vec(),
 		Src::Path(_) | Src::Url(_) => return None,
 	};
@@ -654,6 +641,8 @@ fn dimensions(head: &[u8]) -> Option<[u32; 2]> {
 
 #[cfg(test)]
 mod tests {
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+
 	use super::*;
 
 	#[test]
@@ -686,7 +675,7 @@ mod tests {
 		png.extend_from_slice(&640u32.to_be_bytes());
 		png.extend_from_slice(&480u32.to_be_bytes());
 		assert_eq!(dimensions(&png), Some([640, 480]));
-		let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+		let b64 = STANDARD.encode(&png);
 		assert_eq!(header_size(Src::Base64(&b64)), Some([640.0, 480.0]));
 		assert_eq!(dimensions(b"GIF89a\x10\x00\x20\x00"), Some([16, 32]));
 		assert_eq!(dimensions(b"<svg"), None);

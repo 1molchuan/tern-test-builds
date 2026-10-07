@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
 use glam::{DMat3, DVec3};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use super::*;
 use crate::{AlphaMode, Format, MapSource, Slot, Wrap, parse as parse_any};
@@ -304,7 +305,7 @@ fn value_text(p: &P, tabs: &str) -> String {
 		P::F32(v) => format!("{v:?}"),
 		P::S(v) => format!("\"{v}\""),
 		P::Name(class, name) => format!("\"{class}::{name}\""),
-		P::R(v) => format!("\"{}\"", base64(v)),
+		P::R(v) => format!("\"{}\"", STANDARD.encode(v)),
 		P::Ad(v) => list(v.iter().map(|x| format!("{x:?}")).collect()),
 		P::Af(v) => list(v.iter().map(|x| format!("{x:?}")).collect()),
 		P::Ai(v) => list(v.iter().map(ToString::to_string).collect()),
@@ -312,22 +313,6 @@ fn value_text(p: &P, tabs: &str) -> String {
 		P::Ab(v) => list(v.iter().map(|&b| u8::from(b).to_string()).collect()),
 		P::Ac(v) => list(v.iter().map(ToString::to_string).collect()),
 	}
-}
-
-fn base64(bytes: &[u8]) -> String {
-	const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-	let mut out = String::new();
-	for chunk in bytes.chunks(3) {
-		let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
-		let v = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-		for k in 0..=chunk.len() {
-			out.push(ALPHABET[(v >> (18 - 6 * k) & 63) as usize] as char);
-		}
-		for _ in chunk.len()..3 {
-			out.push('=');
-		}
-	}
-	out
 }
 
 fn parse_bytes(bytes: &[u8]) -> Result<Mesh, Error> {

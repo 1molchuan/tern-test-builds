@@ -7,7 +7,6 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-base64.workspace = true
 glam.workspace = true
 # Apple Freeform pasteboard flavors (ink, shapes, text, images) for paste.
 libfreeform.workspace = true
@@ -19,6 +18,7 @@ serde_json.workspace = true
 sha2.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
+stencil-encoding.workspace = true
 stencil-gfx.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true

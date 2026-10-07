@@ -13,11 +13,8 @@
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
-use base64::{
-	Engine as _, alphabet,
-	engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD},
-};
 use serde_json::{Map, Value};
+use stencil_encoding::base64::{Engine as _, STANDARD, decode_lenient};
 use stencil_markdown::{Block, Options};
 
 use crate::{
@@ -64,22 +61,6 @@ fn raw_mimetype(cell: &Cell) -> String {
 /// Python's `str.isspace` for one character.
 fn py_space(c: char) -> bool {
 	c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
-}
-
-/// Base64 decoded as Python's lenient `b64decode`/`a2b_base64`: characters
-/// outside the alphabet (line breaks) are skipped, padding is optional.
-fn base64_bytes(text: &str) -> Vec<u8> {
-	const LENIENT: GeneralPurpose = GeneralPurpose::new(
-		&alphabet::STANDARD,
-		GeneralPurposeConfig::new()
-			.with_decode_padding_mode(DecodePaddingMode::Indifferent)
-			.with_decode_allow_trailing_bits(true),
-	);
-	let clean: Vec<u8> = text
-		.bytes()
-		.filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
-		.collect();
-	LENIENT.decode(clean).unwrap_or_default()
 }
 
 /// A bundle entry as text: strings (and lists of strings) as they are, other
@@ -748,7 +729,7 @@ fn extract_attachments(cell: &Cell, dir: &str, files: &mut Vec<(String, Vec<u8>)
 			continue;
 		};
 		let path = format!("{dir}/{file}");
-		add_file(files, path.clone(), base64_bytes(&data));
+		add_file(files, path.clone(), decode_lenient(data.as_bytes()));
 		source = source.replace(&format!("attachment:{name}"), &path);
 	}
 	source
@@ -820,7 +801,7 @@ fn extract_output(
 		};
 		let bytes = match value {
 			Value::String(text) if *mime == "image/svg+xml" => text.clone().into_bytes(),
-			Value::String(text) => base64_bytes(text),
+			Value::String(text) => decode_lenient(text.as_bytes()),
 			other => other.to_string().into_bytes(),
 		};
 		let name = match metadata

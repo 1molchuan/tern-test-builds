@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use base64::Engine as _;
 use glam::DVec2;
 use serde::{
 	Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::SerializeSeq as _,
 };
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use super::{
 	AssetId, Id, ZIndex,
@@ -465,12 +465,12 @@ mod bytes {
 	use super::*;
 
 	pub fn serialize<S: Serializer>(bytes: &Arc<[u8]>, s: S) -> Result<S::Ok, S::Error> {
-		s.serialize_str(&base64::engine::general_purpose::STANDARD.encode(bytes))
+		s.serialize_str(&STANDARD.encode(bytes))
 	}
 
 	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<[u8]>, D::Error> {
 		let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
-		base64::engine::general_purpose::STANDARD
+		STANDARD
 			.decode(text.as_bytes())
 			.map(Arc::from)
 			.map_err(D::Error::custom)

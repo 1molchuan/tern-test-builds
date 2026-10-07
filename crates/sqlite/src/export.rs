@@ -12,9 +12,9 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use base64::Engine as _;
 use rusqlite::types::ValueRef;
 use serde::{Deserialize, Serialize};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use crate::{
 	Error, ObjectId, Result, Value,
@@ -256,7 +256,7 @@ fn json_object<'v>(
 			ValueRef::Real(f) => text.push_str(&json_number(f)),
 			ValueRef::Text(bytes) => json_string(text, &String::from_utf8_lossy(bytes)),
 			ValueRef::Blob(bytes) => {
-				json_string(text, &base64::engine::general_purpose::STANDARD.encode(bytes));
+				json_string(text, &STANDARD.encode(bytes));
 			},
 		}
 	}

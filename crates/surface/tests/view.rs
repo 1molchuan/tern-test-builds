@@ -535,8 +535,8 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 fn image_blob(bytes: &[u8], mime: &str) -> (String, Vec<u8>) {
 	use std::fmt::Write as _;
 
-	use base64::Engine as _;
 	use sha2::{Digest as _, Sha256};
+	use stencil_encoding::base64::{Engine as _, STANDARD};
 
 	let id = Sha256::digest(bytes)
 		.iter()
@@ -544,7 +544,7 @@ fn image_blob(bytes: &[u8], mime: &str) -> (String, Vec<u8>) {
 			let _ = write!(out, "{b:02x}");
 			out
 		});
-	let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+	let data = STANDARD.encode(bytes);
 	let wire = format!("\x1b_tsp;b;mime={mime};{data}\x1b\\").into_bytes();
 	(id, wire)
 }

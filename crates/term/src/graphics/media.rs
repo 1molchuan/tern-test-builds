@@ -1,4 +1,4 @@
-//! The image data side of the graphics protocol: base64, the transmission media
+//! The image data side of the graphics protocol: the transmission media
 //! (direct payload, files, temporary files, POSIX shared memory), zlib
 //! decompression and PNG decoding.
 //!
@@ -14,72 +14,6 @@ use std::{
 use stencil_image::{Bitmap, Format, Limits};
 
 use super::{MAX_IMAGE_DIMENSION, TEMP_FILE_MARKER, command::Transmission, reply::Code};
-
-/// Decode standard base64 the way kitty's decoder does: as much data as can be
-/// decoded is returned, and the first invalid character (or malformed padding)
-/// truncates the result instead of failing. The boolean is `true` when the
-/// input was a complete encoding; kitty ignores it.
-pub fn base64_decode(src: &[u8]) -> (Vec<u8>, bool) {
-	let mut out = Vec::with_capacity(src.len() / 4 * 3 + 3);
-	let mut carry = 0u32;
-	// How many characters of the current four character group have been read;
-	// a group emits one byte after its second character, two after the third
-	// and three after the fourth, exactly like libbase64.
-	let mut group = 0u32;
-	let mut i = 0;
-	let mut valid = true;
-	while i < src.len() {
-		let c = decode_table(src[i]);
-		if c >= 254 {
-			let padding_is_valid = c == 254
-				&& ((group == 3 && i + 1 == src.len())
-					|| (group == 2 && src.get(i + 1) == Some(&b'=') && i + 2 == src.len()));
-			if !padding_is_valid {
-				valid = false;
-			}
-			break;
-		}
-		i += 1;
-		match group {
-			0 => carry = u32::from(c) << 2,
-			1 => {
-				out.push((carry | (u32::from(c) >> 4)) as u8);
-				carry = (u32::from(c) & 0xf) << 4;
-			},
-			2 => {
-				out.push((carry | (u32::from(c) >> 2)) as u8);
-				carry = (u32::from(c) & 0x3) << 6;
-			},
-			_ => {
-				out.push((carry | u32::from(c)) as u8);
-				carry = 0;
-			},
-		}
-		group = (group + 1) % 4;
-	}
-	(out, valid)
-}
-
-/// The 6-bit value of a base64 character, 254 for `=` and 255 for anything
-/// else.
-const fn decode_table(c: u8) -> u8 {
-	let mut table = [255u8; 256];
-	let mut i = 0;
-	while i < 26 {
-		table[b'A' as usize + i] = i as u8;
-		table[b'a' as usize + i] = (i + 26) as u8;
-		i += 1;
-	}
-	let mut i = 0;
-	while i < 10 {
-		table[b'0' as usize + i] = (i + 52) as u8;
-		i += 1;
-	}
-	table[b'+' as usize] = 62;
-	table[b'/' as usize] = 63;
-	table[b'=' as usize] = 254;
-	table[c as usize]
-}
 
 /// Decompress a zlib stream of exactly `expected` bytes, as kitty requires: a
 /// stream that decompresses to anything else is an error.
@@ -330,29 +264,6 @@ pub fn write_shm(name: &str, data: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn base64_round_trips() {
-		assert_eq!(base64_decode(b"YWJjZA=="), (b"abcd".to_vec(), true));
-		assert_eq!(base64_decode(b"YWJj"), (b"abc".to_vec(), true));
-		assert_eq!(base64_decode(b"YWJjZA"), (b"abcd".to_vec(), true));
-		assert_eq!(base64_decode(b""), (Vec::new(), true));
-		assert_eq!(base64_decode(b"YQ=="), (b"a".to_vec(), true));
-		assert_eq!(base64_decode(b"YWI="), (b"ab".to_vec(), true));
-	}
-
-	#[test]
-	fn base64_tolerates_the_same_garbage_kitty_does() {
-		// An invalid character stops the decoding, keeping what came before it.
-		assert_eq!(base64_decode(b"YWJj!!ZA=="), (b"abc".to_vec(), false));
-		// Padding in the wrong place stops it as well.
-		assert_eq!(base64_decode(b"Y=Jj"), (Vec::new(), false));
-		assert_eq!(base64_decode(b"="), (Vec::new(), false));
-		assert_eq!(base64_decode(b"YWI=x"), (b"ab".to_vec(), false));
-		assert_eq!(base64_decode(b"YWJj="), (b"abc".to_vec(), false));
-		// Whitespace is not part of the alphabet.
-		assert_eq!(base64_decode(b"YWJj ZA=="), (b"abc".to_vec(), false));
-	}
 
 	#[test]
 	fn inflate_requires_the_exact_size() {

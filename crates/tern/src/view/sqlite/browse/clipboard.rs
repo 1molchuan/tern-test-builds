@@ -16,6 +16,7 @@
 use std::{borrow::Cow, fmt::Write as _, ops::Range, sync::LazyLock};
 
 use regex::Regex;
+use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_kit::grid::{Align, CellStyle, GridSelection};
 use stencil_sqlite::{ObjectId, Value, ident};
 
@@ -255,7 +256,7 @@ pub fn copy(picked: &Picked, source: &dyn Source, mode: Copy, table: Option<&Obj
 						let _ = write!(
 							html,
 							"<img src=\"data:{mime};base64,{}\" alt=\"Image\">",
-							base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes)
+							STANDARD.encode(&bytes)
 						);
 					}
 				},

@@ -2642,7 +2642,7 @@ impl PlacementView {
 
 #[cfg(test)]
 mod tests {
-	use base64::prelude::{BASE64_STANDARD, Engine as _};
+	use stencil_encoding::base64::{Engine as _, STANDARD};
 
 	use super::{placeholder::PLACEHOLDER_CHAR, *};
 	use crate::cell::{Cell, Pen, Style};
@@ -2669,7 +2669,7 @@ mod tests {
 		let mut out = command.as_bytes().to_vec();
 		if !payload.is_empty() {
 			out.push(b';');
-			out.extend_from_slice(BASE64_STANDARD.encode(payload).as_bytes());
+			out.extend_from_slice(STANDARD.encode(payload).as_bytes());
 		}
 		out
 	}

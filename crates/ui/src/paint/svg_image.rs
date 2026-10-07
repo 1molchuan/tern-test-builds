@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
+use stencil_encoding::base64::decode_forgiving;
 
 use crate::gfx;
 
@@ -160,7 +161,7 @@ pub(super) fn decode_image_url(url: &str) -> Option<Vec<u8>> {
 	}
 	let decoded = percent_decode(data);
 	if meta.ends_with(";base64") {
-		base64(&decoded)
+		decode_forgiving(&decoded).ok()
 	} else {
 		Some(decoded)
 	}
@@ -194,36 +195,6 @@ const fn hex(b: u8) -> Option<u8> {
 		b'A'..=b'F' => Some(b - b'A' + 10),
 		_ => None,
 	}
-}
-
-/// Standard base64 decoding (whitespace ignored, padding optional).
-fn base64(input: &[u8]) -> Option<Vec<u8>> {
-	let value = |c: u8| -> Option<u32> {
-		Some(match c {
-			b'A'..=b'Z' => c - b'A',
-			b'a'..=b'z' => c - b'a' + 26,
-			b'0'..=b'9' => c - b'0' + 52,
-			b'+' | b'-' => 62,
-			b'/' | b'_' => 63,
-			_ => return None,
-		} as u32)
-	};
-	let mut out = Vec::with_capacity(input.len() * 3 / 4);
-	let mut acc = 0u32;
-	let mut bits = 0;
-	for &c in input {
-		if c == b'=' || c.is_ascii_whitespace() {
-			continue;
-		}
-		acc = acc << 6 | value(c)?;
-		bits += 6;
-		if bits >= 8 {
-			bits -= 8;
-			out.push((acc >> bits) as u8);
-			acc &= (1 << bits) - 1;
-		}
-	}
-	Some(out)
 }
 
 #[cfg(test)]
@@ -260,10 +231,5 @@ mod tests {
 		assert!(load_url(INVALID_URL).is_none());
 		assert!(load_url(&dir.join("missing.svg").to_string_lossy()).is_none());
 		std::fs::remove_dir_all(dir).unwrap();
-	}
-
-	#[test]
-	fn base64_round_trip() {
-		assert_eq!(base64(b"PHN2Zy8+").unwrap(), b"<svg/>");
 	}
 }

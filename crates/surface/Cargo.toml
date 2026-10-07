@@ -27,8 +27,8 @@ tracing.workspace = true
 usvg.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
 sha2.workspace = true
+stencil-encoding.workspace = true
 
 [lints]
 workspace = true

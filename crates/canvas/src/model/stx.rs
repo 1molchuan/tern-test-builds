@@ -18,11 +18,11 @@
 
 use std::sync::{Arc, LazyLock};
 
-use base64::Engine as _;
 use glam::DVec2;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value};
 use stencil_color::Rgba8;
+use stencil_encoding::base64::decode_forgiving;
 
 use super::{
 	Align, Arrow, Asset, AssetId, Bind, Color, Crop, Curve, Dash, Easing, FORMAT, Form, Geo, Head,
@@ -612,9 +612,7 @@ fn decode_data_url(url: &str) -> Option<Asset> {
 	let rest = url.strip_prefix("data:")?;
 	let (header, data) = rest.split_once(',')?;
 	let declared = header.strip_suffix(";base64")?;
-	let bytes = base64::engine::general_purpose::STANDARD
-		.decode(data.trim())
-		.ok()?;
+	let bytes = decode_forgiving(data.as_bytes()).ok()?;
 	let asset = Asset::image(bytes)?;
 	if !declared.is_empty() && declared != asset.mime {
 		tracing::debug!(declared, mime = asset.mime, "image data URL declares another type");
@@ -889,6 +887,7 @@ fn scene_swatch(token: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
 	use serde_json::json;
+	use stencil_encoding::base64::{Engine as _, STANDARD};
 
 	use super::*;
 
@@ -917,7 +916,7 @@ mod tests {
 		let mut bytes = Vec::new();
 		let pixels = vec![Rgba8([1, 2, 3, 255]); (width * height) as usize];
 		stencil_image::encode_png(width, height, &pixels, &mut bytes).unwrap();
-		format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+		format!("data:image/png;base64,{}", STANDARD.encode(bytes))
 	}
 
 	#[test]

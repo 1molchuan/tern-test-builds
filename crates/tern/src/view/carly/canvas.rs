@@ -10,7 +10,6 @@
 
 use std::fmt::Write as _;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use glam::DVec2;
 use rustc_hash::FxHashSet;
 use serde::{Serialize, de::DeserializeOwned};
@@ -23,6 +22,7 @@ use stencil_canvas::{
 	view::CanvasView,
 };
 use stencil_carly::{Answer, Image, Tool};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use super::tools::{Builtin, Outcome};
 use crate::{
@@ -588,7 +588,7 @@ fn picture(app: &mut Tern, args: &Value) -> Result<Answer, String> {
 		round(area.w),
 		round(area.h),
 	);
-	let image = Image { mime: String::from("image/png"), data: BASE64.encode(&png) };
+	let image = Image { mime: String::from("image/png"), data: STANDARD.encode(&png) };
 	Ok(Answer::ok(text).with_image(image))
 }
 
@@ -1327,7 +1327,7 @@ mod tests {
 		let [image] = shot.images.as_slice() else {
 			panic!("one picture: {}", shot.text)
 		};
-		let png = BASE64.decode(&image.data).unwrap();
+		let png = STANDARD.decode(&image.data).unwrap();
 		let info = stencil_image::info(&png).unwrap();
 		assert_eq!((info.width, info.height), (800, 400), "a small area at 2 px per unit");
 		assert!(shot.text.contains("with 1 shape(s) in it"), "{}", shot.text);

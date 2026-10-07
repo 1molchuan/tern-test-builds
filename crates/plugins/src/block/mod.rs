@@ -13,8 +13,8 @@
 pub mod canvas;
 pub mod input;
 
-use base64::Engine as _;
 use serde_json::json;
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 /// The block's surface id.
 pub(crate) const SURFACE: &str = "p";
@@ -77,7 +77,7 @@ pub(crate) fn frame(out: &mut Vec<u8>, seq: u64, ops: Vec<impl serde::Serialize>
 /// Blob `data` of type `mime`; its `id` ([`blob_id`], which Tern computes
 /// itself) only names the chunks.
 pub(crate) fn blob(out: &mut Vec<u8>, id: &str, mime: &str, data: &[u8]) {
-	let b64 = base64::engine::general_purpose::STANDARD.encode(data);
+	let b64 = STANDARD.encode(data);
 	let params = format!(";mime={}", mime.replace(';', ""));
 	message(out, "b", &params, &format!("b{}", &id[..id.len().min(8)]), b64.as_bytes());
 }

@@ -27,8 +27,8 @@
 
 use std::sync::Arc;
 
-use base64::Engine as _;
 use serde_json::{Map, Value, json};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use super::Screen;
 use crate::{
@@ -658,7 +658,7 @@ impl Screen {
 			self.surface_error(None, None, format!("blob over {MAX_BLOB} bytes"));
 			return;
 		}
-		let bytes = match base64::engine::general_purpose::STANDARD.decode(&message.body) {
+		let bytes = match STANDARD.decode(&message.body) {
 			Ok(bytes) if bytes.len() <= MAX_BLOB => bytes,
 			Ok(_) => {
 				self.surface_error(None, None, format!("blob over {MAX_BLOB} bytes"));

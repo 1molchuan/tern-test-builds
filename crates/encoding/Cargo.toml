@@ -1,0 +1,13 @@
+[package]
+name = "stencil-encoding"
+description = "Binary-to-text encodings for the workspace: base64 on the base64 crate's SIMD engines (NEON, AVX2), with the lenient dialects file formats and terminal protocols speak."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+base64.workspace = true
+
+[lints]
+workspace = true

@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use stencil_encoding::base64::{Decoder, Engine as _, STANDARD, decode_python};
 
 use crate::notify::sanitize_id;
 
@@ -163,176 +163,6 @@ impl ClipboardPolicy {
 	}
 }
 
-// Base64 {{{
-
-/// The value of a standard base64 alphabet character (`A-Za-z0-9+/`), or
-/// `None` for anything else (including the padding character).
-const fn b64_value(c: u8) -> Option<u8> {
-	match c {
-		b'A'..=b'Z' => Some(c - b'A'),
-		b'a'..=b'z' => Some(c - b'a' + 26),
-		b'0'..=b'9' => Some(c - b'0' + 52),
-		b'+' => Some(62),
-		b'/' => Some(63),
-		_ => None,
-	}
-}
-
-/// Standard base64 encoding with padding, for the replies the terminal sends.
-pub(crate) fn encode_b64(data: &[u8]) -> String {
-	STANDARD.encode(data)
-}
-
-/// Decodes one complete base64 value, the way kitty's
-/// `base64.standard_b64decode` does for metadata values and reply payloads:
-/// characters outside the alphabet (padding included) are skipped, and what
-/// remains must be a whole number of 4 character quanta, padded at the end.
-/// Returns `None` where Python raises (bad padding), so the caller can ignore
-/// the malformed value.
-pub(crate) fn decode_b64(data: &[u8]) -> Option<Vec<u8>> {
-	let clean: Vec<u8> = data
-		.iter()
-		.copied()
-		.filter(|&c| b64_value(c).is_some() || c == b'=')
-		.collect();
-	let (body, padding) = match clean.iter().position(|&c| c == b'=') {
-		None => (clean.as_slice(), 0),
-		Some(at) => {
-			let padding = clean.len() - at;
-			// Python tolerates extra padding only after a complete quantum; we
-			// require the tail to be padding only, at most a full quantum.
-			if padding > 2 || clean[at..].iter().any(|&c| c != b'=') {
-				return None;
-			}
-			(&clean[..at], padding)
-		},
-	};
-	let head = body.len() % 4;
-	match head {
-		// A whole number of quanta (padding after them is ignored by Python).
-		0 => (),
-		// A single left over character can never be completed by padding.
-		1 => return None,
-		2 if padding >= 2 => (),
-		3 if padding >= 1 => (),
-		_ => return None,
-	}
-	let mut out = Vec::with_capacity(body.len() / 4 * 3 + 2);
-	for quantum in body.as_chunks::<4>().0 {
-		let mut v: u32 = 0;
-		for &c in quantum {
-			v = (v << 6) | u32::from(b64_value(c)?);
-		}
-		out.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8]);
-	}
-	let rest = &body[body.len() - head..];
-	if head == 2 {
-		out.push((u32::from(b64_value(rest[0])?) << 2 | u32::from(b64_value(rest[1])?) >> 4) as u8);
-	} else if head == 3 {
-		let v = u32::from(b64_value(rest[0])?) << 12
-			| u32::from(b64_value(rest[1])?) << 6
-			| u32::from(b64_value(rest[2])?);
-		out.push((v >> 10) as u8);
-		out.push(((v >> 2) & 0xff) as u8);
-	}
-	Some(out)
-}
-
-/// chunked OSC 52 and OSC 5522 payloads through: complete quanta decode as
-/// they arrive, a partial tail waits for the next chunk, and a chunk with any
-/// character outside the alphabet (or misplaced padding) fails as a whole and
-/// resets the decoder.
-#[derive(Debug, Default)]
-pub(crate) struct Base64Stream {
-	/// The characters of an incomplete quantum carried over from the previous
-	/// chunk, at most 3.
-	carry:    Vec<u8>,
-	/// The previous chunk ended with padding, so this quantum is complete.
-	finished: bool,
-}
-
-impl Base64Stream {
-	/// An empty decoder.
-	pub(crate) fn new() -> Self {
-		Self::default()
-	}
-
-	/// Feeds one chunk. `None` means the chunk is not valid base64: it is
-	/// dropped and the decoder reset, like kitty (which logs and ignores the
-	/// chunk).
-	pub(crate) fn feed(&mut self, chunk: &[u8]) -> Option<Vec<u8>> {
-		if self.finished {
-			self.carry.clear();
-			self.finished = false;
-		}
-		if chunk.is_empty() {
-			return Some(Vec::new());
-		}
-		if chunk.iter().any(|&c| b64_value(c).is_none() && c != b'=') {
-			self.reset();
-			return None;
-		}
-		let mut buf = std::mem::take(&mut self.carry);
-		buf.extend_from_slice(chunk);
-		let mut out = Vec::with_capacity(buf.len() / 4 * 3 + 2);
-		let mut at = 0;
-		while at + 4 <= buf.len() {
-			let quantum = &buf[at..at + 4];
-			match quantum.iter().position(|&c| c == b'=') {
-				None => {
-					let mut v: u32 = 0;
-					for &c in quantum {
-						v = (v << 6) | u32::from(b64_value(c)?);
-					}
-					out.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8]);
-				},
-				Some(pad)
-					if pad >= 2
-						&& quantum[pad..].iter().all(|&c| c == b'=')
-						&& buf[at + 4..].is_empty() =>
-				{
-					let mut v: u32 = 0;
-					for &c in &quantum[..pad] {
-						v = (v << 6) | u32::from(b64_value(c)?);
-					}
-					if pad == 2 {
-						out.push((v >> 4) as u8);
-					} else {
-						out.push((v >> 10) as u8);
-						out.push(((v >> 2) & 0xff) as u8);
-					}
-					self.finished = true;
-					at = buf.len();
-					break;
-				},
-				Some(_) => {
-					self.reset();
-					return None;
-				},
-			}
-			at += 4;
-		}
-		self.carry = buf[at..].to_vec();
-		Some(out)
-	}
-
-	/// Whether a partial quantum is still pending; kitty logs "received
-	/// incomplete encoded data" at the end of a payload in that case, but keeps
-	/// what it decoded.
-	#[cfg(test)]
-	pub(crate) const fn needs_more_data(&self) -> bool {
-		!self.carry.is_empty()
-	}
-
-	/// Drops any partial quantum.
-	pub(crate) fn reset(&mut self) {
-		self.carry.clear();
-		self.finished = false;
-	}
-}
-
-// }}}
-
 /// Which protocol a request arrived on; decides the reply format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
@@ -443,11 +273,11 @@ impl ReadRequest {
 		}
 		if let Some(mime) = mime.filter(|m| !m.is_empty()) {
 			out.push_str(":mime=");
-			out.push_str(&encode_b64(mime.as_bytes()));
+			out.push_str(&STANDARD.encode(mime.as_bytes()));
 		}
 		if !self.otp.is_empty() {
 			out.push_str(":pw=");
-			out.push_str(&encode_b64(self.otp.as_bytes()));
+			out.push_str(&STANDARD.encode(self.otp.as_bytes()));
 		}
 		out
 	}
@@ -463,7 +293,7 @@ impl ReadRequest {
 		let mut out = self.head(ClipboardStatus::Data, Some(mime)).into_bytes();
 		if !chunk.is_empty() {
 			out.push(b';');
-			out.extend_from_slice(encode_b64(chunk).as_bytes());
+			out.extend_from_slice(STANDARD.encode(chunk).as_bytes());
 		}
 		out
 	}
@@ -502,7 +332,7 @@ pub(crate) const READ_CHUNK_SIZE: usize = 4096;
 /// was refused).
 pub(crate) fn osc52_reply(target: ClipboardTarget, data: &[u8]) -> Vec<u8> {
 	let mut out = format!("52;{};", target.osc52_char() as char).into_bytes();
-	out.extend_from_slice(encode_b64(data).as_bytes());
+	out.extend_from_slice(STANDARD.encode(data).as_bytes());
 	out
 }
 
@@ -574,7 +404,7 @@ struct WriteState {
 	mimes:              Vec<(String, Vec<u8>)>,
 	/// Index in `mimes` of the type currently receiving data.
 	current:            Option<usize>,
-	decoder:            Base64Stream,
+	decoder:            Decoder,
 	/// MIME type → the type it aliases (`walias` packets).
 	aliases:            Vec<(String, String)>,
 	/// Bytes written so far, counted like kitty's temp file position (data
@@ -601,7 +431,7 @@ impl WriteState {
 			target,
 			mimes: Vec::new(),
 			current: None,
-			decoder: Base64Stream::new(),
+			decoder: Decoder::default(),
 			aliases: Vec::new(),
 			written: 0,
 			truncated: false,
@@ -861,7 +691,7 @@ impl Clipboard {
 
 	/// `type=read`: the program wants data out of a selection.
 	fn osc5522_read(&mut self, meta: &Metadata, payload: &[u8]) -> Vec<ClipboardAction> {
-		let Some(decoded) = decode_b64(payload) else {
+		let Some(decoded) = decode_python(payload) else {
 			tracing::debug!(kind = "osc5522", bytes = payload.len(), "malformed clipboard encoding");
 			return Vec::new();
 		};
@@ -921,7 +751,7 @@ impl Clipboard {
 		if mime.is_empty() {
 			return Vec::new();
 		}
-		let Some(decoded) = decode_b64(payload).and_then(|d| String::from_utf8(d).ok()) else {
+		let Some(decoded) = decode_python(payload).and_then(|d| String::from_utf8(d).ok()) else {
 			return Vec::new();
 		};
 		for alias in decoded.split_whitespace() {
@@ -1233,7 +1063,7 @@ impl Metadata {
 		for record in text.split(':') {
 			let (key, value) = record.split_once('=')?;
 			let value = if matches!(key, "mime" | "name" | "pw") {
-				String::from_utf8(decode_b64(value.as_bytes())?).ok()?
+				String::from_utf8(decode_python(value.as_bytes())?).ok()?
 			} else {
 				value.to_owned()
 			};
@@ -1285,50 +1115,6 @@ mod tests {
 				_ => None,
 			})
 			.expect("no write action")
-	}
-
-	#[test]
-	fn decode_b64_matches_python_for_metadata_values() {
-		assert_eq!(decode_b64(b"aGVsbG8=").unwrap(), b"hello");
-		assert_eq!(decode_b64(b"aGVs bG8=").unwrap(), b"hello");
-		assert_eq!(decode_b64(b"aGVs\nbG8=").unwrap(), b"hello");
-		assert_eq!(decode_b64(b"AA==").unwrap(), b"\x00");
-		assert_eq!(decode_b64(b"AAAA=").unwrap(), b"\x00\x00\x00");
-		assert_eq!(decode_b64(b"AAAAAA==").unwrap(), b"\x00\x00\x00\x00");
-		assert_eq!(decode_b64(b"").unwrap(), b"");
-		// Python raises Incorrect padding for all of these.
-		assert_eq!(decode_b64(b"aGVsbG8"), None);
-		assert_eq!(decode_b64(b"AA"), None);
-		assert_eq!(decode_b64(b"AAA"), None);
-		assert_eq!(decode_b64(b"AA="), None);
-		assert_eq!(decode_b64(b"AAAAA"), None);
-		assert_eq!(decode_b64(b"AAAAAA="), None);
-		assert_eq!(decode_b64(b"A==="), None);
-		assert_eq!(decode_b64(b"=AAA"), None);
-		assert_eq!(decode_b64(b"AA=A"), None);
-	}
-
-	#[test]
-	fn base64_stream_carries_partial_quanta_and_resets_on_bad_chunks() {
-		let mut d = Base64Stream::new();
-		// A chunk ending mid quantum carries the partial characters over.
-		assert_eq!(d.feed(b"aGVsbG").unwrap(), b"hel");
-		assert!(d.needs_more_data());
-		assert_eq!(d.feed(b"8=").unwrap(), b"lo");
-		assert!(!d.needs_more_data());
-		// A second quantum after padding decodes normally (kitty resets on
-		// end of data).
-		assert_eq!(d.feed(b"aGVs").unwrap(), b"hel");
-		assert_eq!(d.feed(b"bG8=").unwrap(), b"lo");
-		// Whitespace is not in the alphabet: the whole chunk is dropped.
-		d.feed(b"aGVsbG").unwrap();
-		assert_eq!(d.feed(b"8=\n"), None);
-		assert!(!d.needs_more_data(), "a failed chunk drops the partial quantum");
-		assert_eq!(d.feed(b"\xff\xff"), None);
-		assert_eq!(d.feed(b"aGVsbG8=").unwrap(), b"hello");
-		// Padding must complete a quantum: the tail waits for more data.
-		assert_eq!(d.feed(b"aGVsbG8").unwrap(), b"hel");
-		assert!(d.needs_more_data());
 	}
 
 	#[test]
@@ -1610,7 +1396,7 @@ mod tests {
 		let mut decoded = Vec::new();
 		for reply in &replies {
 			let payload = reply.rsplit(|&c| c == b';').next().unwrap();
-			decoded.extend(decode_b64(payload).unwrap());
+			decoded.extend(decode_python(payload).unwrap());
 		}
 		assert_eq!(decoded, data);
 	}
@@ -1637,7 +1423,7 @@ mod tests {
 		);
 		assert_eq!(request.mime_list_reply(&["text/plain".to_owned(), "image/png".to_owned()]), {
 			let mut want = b"5522;type=read:status=DATA:id=a1:mime=Lg==;".to_vec();
-			want.extend_from_slice(&encode_b64(b"text/plain image/png\n").into_bytes());
+			want.extend_from_slice(&STANDARD.encode(b"text/plain image/png\n").into_bytes());
 			want
 		});
 		// Empty list: the packet still goes out, without a payload.
@@ -1686,7 +1472,7 @@ mod tests {
 		assert_eq!(packets[0], b"5522;type=read:status=OK:pw=c2VjcmV0");
 		assert_eq!(packets[2], b"5522;type=read:status=DONE:pw=c2VjcmV0");
 		let mut want = b"5522;type=read:status=DATA:mime=Lg==:pw=c2VjcmV0;".to_vec();
-		want.extend_from_slice(&encode_b64(b"text/plain image/png\n").into_bytes());
+		want.extend_from_slice(&STANDARD.encode(b"text/plain image/png\n").into_bytes());
 		assert_eq!(packets[1], want);
 		// The password reads the paste exactly once, without a prompt; like
 		// kitty, it is only honored when a human readable name comes with it.

@@ -19,8 +19,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD_INDIFFERENT as B64};
 use stencil_color::{Rgb8, Rgba8};
+use stencil_encoding::base64::{Engine as _, STANDARD_NO_PAD, decode_forgiving};
 
 /// The OSC number that carries the protocol.
 const DND_CODE: u32 = 72;
@@ -1160,7 +1160,7 @@ impl Dnd {
 			if !slot.started {
 				continue;
 			}
-			let Some(raw) = decode_b64(&slot.b64) else {
+			let Ok(raw) = decode_forgiving(&slot.b64) else {
 				return self.abort(Errno::Einval, "could not base64 decode drag thumbnail data");
 			};
 			let image = match image_data(slot, raw) {
@@ -1182,7 +1182,7 @@ impl Dnd {
 			if item.pre_sent.is_empty() {
 				continue;
 			}
-			let Some(data) = decode_b64(&item.pre_sent) else {
+			let Ok(data) = decode_forgiving(&item.pre_sent) else {
 				return self.abort(Errno::Einval, "error while decoding base64 pre-sent data");
 			};
 			item.decoded.clone_from(&data);
@@ -1292,7 +1292,7 @@ impl Dnd {
 		};
 		if usable > 0 {
 			let text: Vec<u8> = item.streamed.drain(..usable).collect();
-			let Some(data) = decode_b64(&text) else {
+			let Ok(data) = decode_forgiving(&text) else {
 				return (Vec::new(), DragData::Failed(Errno::Einval));
 			};
 			return (Vec::new(), DragData::Available(data));
@@ -1517,7 +1517,7 @@ fn emit(header: &str, client_id: u32, payload: &[u8], base64: bool, terminate: b
 			out.extend_from_slice(b":m=1;");
 		}
 		if base64 {
-			out.extend_from_slice(B64.encode(chunk).as_bytes());
+			out.extend_from_slice(STANDARD_NO_PAD.encode(chunk).as_bytes());
 		} else {
 			out.extend_from_slice(chunk);
 		}
@@ -1563,17 +1563,6 @@ fn null_separated(entries: &[Vec<u8>]) -> Vec<u8> {
 		out.extend_from_slice(e);
 	}
 	out
-}
-
-/// Decodes a base64 payload, tolerating missing or extra padding and
-/// whitespace.
-fn decode_b64(data: &[u8]) -> Option<Vec<u8>> {
-	let clean: Vec<u8> = data
-		.iter()
-		.copied()
-		.filter(|b| !b.is_ascii_whitespace())
-		.collect();
-	B64.decode(&clean).ok()
 }
 
 /// Whether a client that sent `machine_id` runs on this machine.
@@ -1777,7 +1766,7 @@ mod tests {
 		let mut out = Vec::new();
 		for chunk in payload.chunks(MAX_BASE64_CHUNK) {
 			out.extend_from_slice(format!("\x1b]72;{header}:m=1;").as_bytes());
-			out.extend_from_slice(B64.encode(chunk).as_bytes());
+			out.extend_from_slice(STANDARD_NO_PAD.encode(chunk).as_bytes());
 			out.extend_from_slice(b"\x1b\\");
 		}
 		out.extend_from_slice(format!("\x1b]72;{header}:m=0\x1b\\").as_bytes());
@@ -1896,7 +1885,7 @@ mod tests {
 		d.osc72(b"t=r:x=1");
 		let data: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
 		let got = reply(&d.drop_data(Ok(data.clone())));
-		assert_eq!(B64.encode(&data[..MAX_BASE64_CHUNK]).len(), MAX_CHUNK);
+		assert_eq!(STANDARD_NO_PAD.encode(&data[..MAX_BASE64_CHUNK]).len(), MAX_CHUNK);
 		assert_eq!(got, stream("t=r:x=1:i=5", &data));
 		// Two data chunks plus the closing chunk.
 		assert_eq!(escapes(&got), 3);
@@ -2157,7 +2146,7 @@ mod tests {
 		let mut d = Dnd::default();
 		d.osc72(b"t=o:x=1");
 		d.osc72(b"t=o:o=1;a/b");
-		let msg = format!("t=p:x=-1:y=32:X=3:Y=3;{}", B64.encode([0u8; 4]));
+		let msg = format!("t=p:x=-1:y=32:X=3:Y=3;{}", STANDARD_NO_PAD.encode([0u8; 4]));
 		assert!(d.osc72(msg.as_bytes()).is_empty());
 		assert_eq!(
 			reply(&d.osc72(b"t=P:x=-1")),
@@ -2177,7 +2166,7 @@ mod tests {
 		let mut d = Dnd::default();
 		d.osc72(b"t=o:x=1");
 		d.osc72(b"t=o:o=1;image/x");
-		let msg = format!("t=p:x=-1:y=32:X=2:Y=2;{}", B64.encode(&bytes));
+		let msg = format!("t=p:x=-1:y=32:X=2:Y=2;{}", STANDARD_NO_PAD.encode(&bytes));
 		assert!(d.osc72(msg.as_bytes()).is_empty());
 		assert_eq!(d.osc72(b"t=P:x=-1"), vec![DndAction::StartDrag(DragRequest {
 			mimes:    vec!["image/x".to_owned()],
@@ -2193,7 +2182,7 @@ mod tests {
 		let mut d = Dnd::default();
 		d.osc72(b"t=o:x=1");
 		d.osc72(b"t=o:o=1;image/x");
-		let msg = format!("t=p:x=-1:y=0:X=1:Y=2:o=512;{}", B64.encode(b"hi"));
+		let msg = format!("t=p:x=-1:y=0:X=1:Y=2:o=512;{}", STANDARD_NO_PAD.encode(b"hi"));
 		assert!(d.osc72(msg.as_bytes()).is_empty());
 		assert_eq!(d.osc72(b"t=P:x=-1"), vec![DndAction::StartDrag(DragRequest {
 			mimes:    vec!["image/x".to_owned()],

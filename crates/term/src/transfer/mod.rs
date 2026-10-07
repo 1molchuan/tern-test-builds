@@ -34,6 +34,7 @@ use std::{
 	time::Duration,
 };
 
+use stencil_encoding::base64::{Engine as _, STANDARD};
 use web_time::Instant;
 
 mod rsync;
@@ -357,7 +358,7 @@ impl Ftc {
 			field(&mut out, "fid", sanitized(&self.file_id).as_bytes());
 		}
 		if !self.bypass.is_empty() {
-			field(&mut out, "pw", base64_encode(self.bypass.as_bytes()).as_bytes());
+			field(&mut out, "pw", STANDARD.encode(self.bypass.as_bytes()).as_bytes());
 		}
 		if self.quiet != 0 {
 			field(&mut out, "q", self.quiet.to_string().as_bytes());
@@ -372,16 +373,16 @@ impl Ftc {
 			field(&mut out, "sz", self.size.to_string().as_bytes());
 		}
 		if !self.name.is_empty() {
-			field(&mut out, "n", base64_encode(self.name.as_bytes()).as_bytes());
+			field(&mut out, "n", STANDARD.encode(self.name.as_bytes()).as_bytes());
 		}
 		if !self.status.is_empty() {
-			field(&mut out, "st", base64_encode(self.status.as_bytes()).as_bytes());
+			field(&mut out, "st", STANDARD.encode(self.status.as_bytes()).as_bytes());
 		}
 		if !self.parent.is_empty() {
 			field(&mut out, "pr", sanitized(&self.parent).as_bytes());
 		}
 		if !self.data.is_empty() {
-			field(&mut out, "d", base64_encode(&self.data).as_bytes());
+			field(&mut out, "d", STANDARD.encode(&self.data).as_bytes());
 		}
 		out.extend_from_slice(b"\x1b\\");
 		out
@@ -403,15 +404,15 @@ impl Ftc {
 				"tt" => ftc.ttype = TransmissionType::parse(value)?,
 				"id" => ftc.id = sanitized(value),
 				"fid" => ftc.file_id = sanitized(value),
-				"pw" => ftc.bypass = base64_decode_string(value)?,
+				"pw" => ftc.bypass = text_field(value)?,
 				"q" => ftc.quiet = value.parse().ok()?,
 				"mod" => ftc.mtime = value.parse().ok()?,
 				"prm" => ftc.permissions = value.parse().ok()?,
 				"sz" => ftc.size = value.parse().ok()?,
-				"n" => ftc.name = base64_decode_string(value)?,
-				"st" => ftc.status = base64_decode_string(value)?,
+				"n" => ftc.name = text_field(value)?,
+				"st" => ftc.status = text_field(value)?,
 				"pr" => ftc.parent = sanitized(value),
-				"d" => ftc.data = base64_decode(value)?,
+				"d" => ftc.data = STANDARD.decode(value).ok()?,
 				_ => (),
 			}
 		}
@@ -428,21 +429,9 @@ fn sanitized(value: &str) -> String {
 		.collect()
 }
 
-/// Encodes bytes as standard base64.
-fn base64_encode(data: &[u8]) -> String {
-	use base64::Engine as _;
-	base64::engine::general_purpose::STANDARD.encode(data)
-}
-
-/// Decodes standard base64 bytes.
-fn base64_decode(text: &str) -> Option<Vec<u8>> {
-	use base64::Engine as _;
-	base64::engine::general_purpose::STANDARD.decode(text).ok()
-}
-
-/// Decodes standard base64 holding UTF-8 text.
-fn base64_decode_string(text: &str) -> Option<String> {
-	String::from_utf8(base64_decode(text)?).ok()
+/// The UTF-8 text a base64 field (`pw`, `n`, `st`) carries.
+fn text_field(value: &str) -> Option<String> {
+	String::from_utf8(STANDARD.decode(value).ok()?).ok()
 }
 
 /// Renders bytes as lowercase hex.
@@ -2472,7 +2461,7 @@ mod tests {
 
 	/// Base64 of a UTF-8 string, for building payloads by hand.
 	fn b64(text: &str) -> String {
-		base64_encode(text.as_bytes())
+		STANDARD.encode(text)
 	}
 
 	/// Builds a command payload from `key=value` pairs.
@@ -2606,7 +2595,7 @@ mod tests {
 			} else {
 				"data"
 			};
-			let encoded = base64_encode(piece);
+			let encoded = STANDARD.encode(piece);
 			actions.extend(step(t, &[("ac", action), ("id", id), ("fid", file_id), ("d", &encoded)]));
 		}
 		actions

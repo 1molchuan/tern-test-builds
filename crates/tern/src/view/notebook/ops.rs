@@ -5,8 +5,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use base64::Engine;
 use serde_json::{Value, json};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_notebook::{Cell as NbCell, CellKind, MimeBundle, Output};
 use stencil_ui::ScrollBehavior;
 use stencil_window::grammar::Grammar;
@@ -701,7 +701,7 @@ pub fn attach_image(app: &mut Tern, id: u64, image: &stencil_window::Image) -> b
 	if stencil_image::encode_png(image.width, image.height, &image.pixels, &mut png).is_err() {
 		return false;
 	}
-	let data = base64::engine::general_purpose::STANDARD.encode(&png);
+	let data = STANDARD.encode(&png);
 	let tx = {
 		let Tern { ui, stage, .. } = app;
 		let Some(view) = stage.notebook_mut(id) else {

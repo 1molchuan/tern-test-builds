@@ -19,7 +19,6 @@ use std::{io, sync::Arc, time::Duration};
 #[cfg(all(unix, not(target_os = "ios")))]
 use std::{os::unix::fs::OpenOptionsExt as _, path::Path};
 
-use base64::Engine as _;
 #[cfg(all(unix, not(target_os = "ios")))]
 use noq::crypto::rustls::QuicServerConfig;
 use noq::{IdleTimeout, TransportConfig, VarInt, crypto::rustls::QuicClientConfig};
@@ -36,6 +35,7 @@ use rustls::{
 	server::ParsedCertificate,
 };
 use sha2::{Digest as _, Sha256};
+use stencil_encoding::base64::{Engine as _, STANDARD_NO_PAD};
 
 use super::conn::Conn;
 
@@ -169,10 +169,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// `SHA256:<base64>` of a `SubjectPublicKeyInfo`.
 pub(super) fn fingerprint(spki: &[u8]) -> String {
-	format!(
-		"SHA256:{}",
-		base64::engine::general_purpose::STANDARD_NO_PAD.encode(Sha256::digest(spki))
-	)
+	format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(spki)))
 }
 
 /// The crypto provider both sides use.

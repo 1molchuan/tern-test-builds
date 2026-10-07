@@ -7,8 +7,9 @@
 
 mod filter;
 
+use stencil_encoding::base64::{Decoder, decode_python};
+
 pub use self::filter::{FilterError, NotificationFilter};
-use crate::clipboard::{Base64Stream, decode_b64};
 
 /// The urgency of a notification (OSC 99's `u` key).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -331,13 +332,13 @@ impl DataStore {
 #[derive(Debug)]
 struct PayloadBuffer {
 	store:   DataStore,
-	decoder: Base64Stream,
+	decoder: Decoder,
 }
 
 impl PayloadBuffer {
 	/// An empty buffer.
 	fn new() -> Self {
-		Self { store: DataStore::new(), decoder: Base64Stream::new() }
+		Self { store: DataStore::new(), decoder: Decoder::default() }
 	}
 
 	/// Adds raw text; any partial base64 quantum from an earlier chunk is
@@ -692,7 +693,7 @@ fn sanitize_text(text: &mut String) {
 /// Decodes a base64 metadata value to text; `None` when it is not valid base64
 /// or not UTF-8, in which case the value is ignored.
 fn decode_str(value: &str) -> Option<String> {
-	String::from_utf8(decode_b64(value.as_bytes())?).ok()
+	String::from_utf8(decode_python(value.as_bytes())?).ok()
 }
 
 /// Icon data received with a notification, keyed by the `g` key the program
@@ -1020,6 +1021,8 @@ fn split_once(data: &[u8], sep: u8) -> (&[u8], &[u8]) {
 
 #[cfg(test)]
 mod tests {
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+
 	use super::*;
 
 	/// The single notification of `show`, or a panic.
@@ -1276,7 +1279,7 @@ mod tests {
 		let mut n = Notifications::new();
 		let png = b"\x89PNG\r\n\x1a\nrest of the icon".to_vec();
 		let mut osc = b"99;i=1:p=icon:e=1:g=icon-key;".to_vec();
-		osc.extend_from_slice(crate::clipboard::encode_b64(&png).as_bytes());
+		osc.extend_from_slice(STANDARD.encode(&png).as_bytes());
 		// An icon-only notification has no title, so nothing is shown, but the
 		// data is cached under the `g` key for later notifications.
 		assert!(n.osc99(&osc).is_empty());
@@ -1285,7 +1288,7 @@ mod tests {
 		assert_eq!(notification.icon_data.as_deref(), Some(png.as_slice()));
 		// An icon sent without a key is used but not cached.
 		let mut osc = b"99;i=3:p=icon:e=1;".to_vec();
-		osc.extend_from_slice(crate::clipboard::encode_b64(&png).as_bytes());
+		osc.extend_from_slice(STANDARD.encode(&png).as_bytes());
 		assert!(n.osc99(&osc).is_empty());
 		let notification = shown(n.osc99(b"99;i=4:g=icon-key;still cached"));
 		assert_eq!(notification.icon_data.as_deref(), Some(png.as_slice()));

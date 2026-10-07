@@ -28,9 +28,9 @@ use std::{
 	io,
 };
 
-use base64::Engine as _;
 use p256::ecdsa::signature::{Signer as _, Verifier as _};
 use sha2::{Digest as _, Sha256, Sha512};
+use stencil_encoding::base64::{Engine as _, STANDARD, STANDARD_NO_PAD, decode_forgiving};
 
 /// Why SSH data cannot be read or a signature is not accepted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,9 +250,7 @@ impl PublicKey {
 		let (Some(name), Some(base64)) = (fields.next(), fields.next()) else {
 			return Err(Error::Malformed);
 		};
-		let blob = base64::engine::general_purpose::STANDARD
-			.decode(base64)
-			.map_err(|_| Error::Malformed)?;
+		let blob = STANDARD.decode(base64).map_err(|_| Error::Malformed)?;
 		let mut key = Self::from_blob(&blob)?;
 		if key.algorithm() != name {
 			return Err(Error::Malformed);
@@ -267,7 +265,7 @@ impl PublicKey {
 
 	/// The key as an OpenSSH public key line (an `authorized_keys` entry).
 	pub fn to_openssh(&self) -> String {
-		let base64 = base64::engine::general_purpose::STANDARD.encode(&self.blob);
+		let base64 = STANDARD.encode(&self.blob);
 		match self.comment.as_str() {
 			"" => format!("{} {base64}", self.algorithm()),
 			comment => format!("{} {base64} {comment}", self.algorithm()),
@@ -277,7 +275,7 @@ impl PublicKey {
 	/// `SHA256:…`, as `ssh-keygen -l` shows the key.
 	pub fn fingerprint(&self) -> String {
 		let digest = Sha256::digest(&self.blob);
-		format!("SHA256:{}", base64::engine::general_purpose::STANDARD_NO_PAD.encode(digest))
+		format!("SHA256:{}", STANDARD_NO_PAD.encode(digest))
 	}
 
 	/// The key's material.
@@ -861,7 +859,7 @@ fn split_options(line: &str) -> Result<(Vec<String>, &str)> {
 /// `bytes` armored as PEM under `label`, wrapped at 70 columns (as OpenSSH
 /// writes it).
 fn armor(label: &str, bytes: &[u8]) -> String {
-	let body = base64::engine::general_purpose::STANDARD.encode(bytes);
+	let body = STANDARD.encode(bytes);
 	let mut pem = format!("-----BEGIN {label}-----\n");
 	for line in body.as_bytes().chunks(70) {
 		pem.push_str(std::str::from_utf8(line).unwrap_or_default());
@@ -880,10 +878,7 @@ fn unarmor(label: &str, text: &str) -> Result<Vec<u8>> {
 		.and_then(|(_, rest)| rest.split_once(&end))
 		.ok_or(Error::Malformed)?
 		.0;
-	let body: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-	base64::engine::general_purpose::STANDARD
-		.decode(body)
-		.map_err(|_| Error::Malformed)
+	decode_forgiving(body.as_bytes()).map_err(|_| Error::Malformed)
 }
 
 /// Appends an SSH string (big-endian `u32` length, then the bytes).

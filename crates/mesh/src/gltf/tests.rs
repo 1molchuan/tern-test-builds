@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use base64::Engine as _;
 use serde_json::{Value, json};
 use stencil_color::{Rgba8, linear_to_srgb};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use super::*;
 use crate::{
@@ -77,7 +77,7 @@ impl Doc {
 
 	fn embedded(&self, root: Value) -> Vec<u8> {
 		let mut root = self.document(root);
-		let data = base64::engine::general_purpose::STANDARD.encode(&self.bin);
+		let data = STANDARD.encode(&self.bin);
 		root["buffers"] = json!([{
 			"byteLength": self.bin.len(),
 			"uri": format!("data:application/octet-stream;base64,{data}"),

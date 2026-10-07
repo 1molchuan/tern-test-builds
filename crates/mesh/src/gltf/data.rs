@@ -9,7 +9,7 @@ use std::{
 	cell::{Cell, OnceCell, RefCell},
 };
 
-use base64::Engine as _;
+use stencil_encoding::base64::decode_forgiving;
 
 use super::{
 	json::{Accessor, Root},
@@ -460,9 +460,7 @@ fn data_uri(rest: &str) -> Option<(String, Vec<u8>)> {
 	};
 	let media = media.split(';').next().unwrap_or_default().to_owned();
 	let bytes = if base64 {
-		base64::engine::general_purpose::STANDARD_PAD_INDIFFERENT
-			.decode(payload.trim())
-			.ok()?
+		decode_forgiving(payload.as_bytes()).ok()?
 	} else {
 		percent_decode(payload)
 	};

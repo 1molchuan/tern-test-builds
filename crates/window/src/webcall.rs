@@ -63,8 +63,8 @@
 
 use std::path::PathBuf;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value as Json, json};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 pub use stencil_platform::{
 	DialogKind, DownloadState, ImageEncoding, Modifiers, MouseButton, PointerAction, WebAnswer,
 	WebCall, WebCookie, WebEdit, WebInput, WebPageEvent, WebScript, WebWorld,

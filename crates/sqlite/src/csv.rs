@@ -14,8 +14,8 @@ use std::{
 	ops::Range,
 };
 
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 /// How far a long operation got: `done` units (bytes, rows) out of `total`
 /// when known. Long operations take `&mut dyn FnMut(Progress) -> bool`
@@ -446,7 +446,7 @@ impl<W: Write> Writer<W> {
 				.filter(|_| is_text_only(bytes))
 			{
 				None => {
-					let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+					let encoded = STANDARD.encode(bytes);
 					self.out.write_all(encoded.as_bytes())?;
 				},
 				Some(text) => match self.options.quote {

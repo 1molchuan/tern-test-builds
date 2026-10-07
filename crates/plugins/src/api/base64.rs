@@ -6,15 +6,10 @@
 //! with or without padding, and ignores ASCII whitespace, so wrapped MIME
 //! bodies and JWT segments decode as they arrive.
 
-use std::borrow::Cow;
-
-use ::base64::{
-	DecodeError, Engine as _,
-	engine::general_purpose::{
-		STANDARD, STANDARD_PAD_INDIFFERENT, URL_SAFE_NO_PAD, URL_SAFE_PAD_INDIFFERENT,
-	},
-};
 use mlua::{Lua, LuaString, Table};
+use stencil_encoding::base64::{
+	DecodeError, Engine as _, STANDARD, URL_SAFE_NO_PAD, decode_forgiving,
+};
 
 /// Installs `tern.base64`.
 pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
@@ -45,29 +40,12 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 	tern.set("base64", base64)
 }
 
-/// The bytes `text` encodes in the standard or URL-safe alphabet, padding
-/// optional, ASCII whitespace skipped.
+/// The bytes `text` encodes ([`decode_forgiving`]).
 ///
 /// # Errors
 /// Why `text` is not base64.
 fn decode(text: &[u8]) -> Result<Vec<u8>, String> {
-	let text: Cow<'_, [u8]> = if text.iter().any(u8::is_ascii_whitespace) {
-		Cow::Owned(
-			text
-				.iter()
-				.copied()
-				.filter(|b| !b.is_ascii_whitespace())
-				.collect(),
-		)
-	} else {
-		Cow::Borrowed(text)
-	};
-	let engine = if text.iter().any(|b| matches!(b, b'-' | b'_')) {
-		&URL_SAFE_PAD_INDIFFERENT
-	} else {
-		&STANDARD_PAD_INDIFFERENT
-	};
-	engine.decode(&*text).map_err(|error| match error {
+	decode_forgiving(text).map_err(|error| match error {
 		DecodeError::InvalidByte(_, b'=') | DecodeError::InvalidPadding => {
 			String::from("misplaced padding")
 		},

@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use stencil_encoding::base64::decode_python;
+
 use super::Screen;
 use crate::{
 	cell::Prompt,
@@ -252,7 +254,7 @@ impl Screen {
 			let decoded = if value.is_empty() {
 				Vec::new()
 			} else {
-				match crate::clipboard::decode_b64(value.as_bytes()) {
+				match decode_python(value.as_bytes()) {
 					Some(bytes) => bytes,
 					// Invalid base64 makes kitty abort the whole escape code.
 					None => return,
@@ -777,6 +779,8 @@ fn first_shell_word(text: &str) -> String {
 mod tests {
 	use std::path::Path;
 
+	use stencil_encoding::base64::{Engine as _, STANDARD, decode_python};
+
 	use super::{Screen, windows_path};
 	use crate::{
 		cell::Prompt,
@@ -1143,7 +1147,7 @@ mod tests {
 		// pieces; the screen must accumulate it into one write.
 		let mut screen = Screen::new(10, 2);
 		let data: Vec<u8> = (0..300_000u32).map(|i| b'a' + (i % 26) as u8).collect();
-		let encoded = crate::clipboard::encode_b64(&data);
+		let encoded = STANDARD.encode(&data);
 		let mut escape = Vec::with_capacity(encoded.len() + 8);
 		escape.extend_from_slice(b"\x1b]52;c;");
 		escape.extend_from_slice(encoded.as_bytes());
@@ -1238,7 +1242,7 @@ mod tests {
 			.nth(1)
 			.unwrap()
 			.trim_end_matches("\x1b\\");
-		let decoded = crate::clipboard::decode_b64(encoded.as_bytes()).expect("status is base64");
+		let decoded = decode_python(encoded.as_bytes()).expect("status is base64");
 		let status = String::from_utf8(decoded).unwrap();
 		assert!(status.starts_with("EPERM"), "{status:?}");
 	}

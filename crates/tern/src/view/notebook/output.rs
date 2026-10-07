@@ -39,8 +39,8 @@ use std::{
 	sync::Arc,
 };
 
-use base64::Engine as _;
 use serde_json::{Map, Value};
+use stencil_encoding::base64::decode_forgiving;
 use stencil_icons::Icon;
 use stencil_kit::{MarkdownHandle, MarkdownView, MenuItem, ToastLevel, markdown::Picture};
 use stencil_notebook::{MimeBundle, Output, Stream, ansi, outputs::Outputs};
@@ -201,12 +201,7 @@ impl Payload {
 	/// The file's bytes.
 	fn bytes(&self) -> Option<Vec<u8>> {
 		match self {
-			Self::Base64(data) => {
-				let clean: Vec<u8> = data.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-				base64::engine::general_purpose::STANDARD_PAD_INDIFFERENT
-					.decode(clean)
-					.ok()
-			},
+			Self::Base64(data) => decode_forgiving(data.as_bytes()).ok(),
 			Self::Text(text) => Some(text.as_bytes().to_vec()),
 		}
 	}

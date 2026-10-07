@@ -2,10 +2,10 @@
 //! `key=value` list and the base64 payload of an `APC G … ST` command.
 //!
 //! or oversized numbers, and the same treatment of the payload (base64 decoded
-//! leniently, see [`super::media::base64_decode`]). Malformed control data is
-//! *not* answered: kitty logs it and drops the command.
+//! leniently, see [`decode_prefix`]). Malformed control data is *not*
+//! answered: kitty logs it and drops the command.
 
-use super::media;
+use stencil_encoding::base64::decode_prefix;
 
 /// The overall action of a graphics command, kitty's `a` key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,7 +298,7 @@ pub fn parse(body: &[u8]) -> Result<Command, ParseError> {
 				}
 			},
 			State::Payload => {
-				cmd.payload = media::base64_decode(&body[pos..]).0;
+				cmd.payload = decode_prefix(&body[pos..]).0;
 				pos = body.len();
 			},
 		}

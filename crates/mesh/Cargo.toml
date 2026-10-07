@@ -7,7 +7,6 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-base64.workspace = true
 draco-core.workspace = true
 glam.workspace = true
 lz4_flex.workspace = true
@@ -17,6 +16,7 @@ rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 stencil-color.workspace = true
+stencil-encoding.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

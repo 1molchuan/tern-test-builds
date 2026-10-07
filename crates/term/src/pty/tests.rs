@@ -1646,12 +1646,11 @@ fn askpass_script(file: &str) -> String {
 #[cfg(unix)]
 #[test]
 fn kitten_ssh_data_reaches_the_program_that_asked() {
-	use base64::Engine as _;
+	use stencil_encoding::base64::{Engine as _, STANDARD};
 
 	let file = format!("kssh-pty{}", std::process::id());
 	crate::kitten::fixtures::create(&file, 0, br#"{"pw":"pw","tarfile":"VGFy"}"#, 0, 0o600);
-	let request =
-		base64::engine::general_purpose::STANDARD.encode(format!("id=1-1:pwfile={file}:pw=pw"));
+	let request = STANDARD.encode(format!("id=1-1:pwfile={file}:pw=pw"));
 	let script = format!(
 		"stty -echo; printf '\\033P@kitty-ssh|{request}\\033\\\\'; while IFS= read -r l; do [ \
 		 \"$l\" = KITTY_DATA_END ] && break; printf '[%s]' \"$l\"; done; printf '\\nDONE\\n'"

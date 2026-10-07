@@ -10,9 +10,9 @@ use std::{
 	sync::Arc,
 };
 
-use base64::Engine as _;
 use parking_lot::Mutex;
 use sha1::{Digest as _, Sha1};
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 /// What the accept key hashes after the client's key.
 const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -50,7 +50,7 @@ pub(super) fn accept(key: &str) -> String {
 	let mut sha = Sha1::new();
 	sha.update(key.trim().as_bytes());
 	sha.update(GUID);
-	base64::engine::general_purpose::STANDARD.encode(sha.finalize())
+	STANDARD.encode(sha.finalize())
 }
 
 /// A whole message from the peer.

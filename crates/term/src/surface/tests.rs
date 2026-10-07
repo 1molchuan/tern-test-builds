@@ -648,8 +648,8 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 
 #[test]
 fn blobs_are_named_by_their_sha256_and_queryable() {
-	use base64::Engine as _;
-	let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+	let b64 = |bytes: &[u8]| STANDARD.encode(bytes);
 	let mut s = screen(20, 4, 10, crate::SURFACE_BUDGET);
 	let bytes = b"\x89PNG not really";
 	let id = super::sha256_hex(bytes);
@@ -681,7 +681,7 @@ fn blobs_are_named_by_their_sha256_and_queryable() {
 
 #[test]
 fn restored_screens_reload_blobs_from_the_blob_cache() {
-	use base64::Engine as _;
+	use stencil_encoding::base64::{Engine as _, STANDARD};
 	let dir = std::env::temp_dir().join(format!("tern-blob-cache-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&dir);
 	let config = Config { surfaces: true, blob_cache: Some(dir.clone()), ..Config::default() };
@@ -690,7 +690,7 @@ fn restored_screens_reload_blobs_from_the_blob_cache() {
 	let (png_id, svg_id) = (super::sha256_hex(png), super::sha256_hex(svg));
 	let corrupt_id = super::sha256_hex(b"what the program sent");
 	let upload = |mime: &str, bytes: &[u8]| {
-		let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+		let b64 = STANDARD.encode(bytes);
 		apc("b", &format!("mime={mime}"), b64.as_bytes())
 	};
 	let image = |id: &str, blob: &str| json!(["add", id, "main", null, {"id": id, "k": "image", "p": {"blob": blob}}]);
@@ -792,7 +792,7 @@ fn blobs_queries_find_blobs_in_the_blob_cache() {
 
 #[test]
 fn mirrors_fed_blobless_output_and_relayed_blobs_match_the_screen() {
-	use base64::Engine as _;
+	use stencil_encoding::base64::{Engine as _, STANDARD};
 
 	use crate::{Inbox, Terminal, pty::Silent};
 
@@ -824,7 +824,7 @@ fn mirrors_fed_blobless_output_and_relayed_blobs_match_the_screen() {
 		json!({"blobs": blobs, "surfaces": surfaces, "text": text, "title": s.title()})
 	}
 
-	let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+	let b64 = |bytes: &[u8]| STANDARD.encode(bytes);
 	let config = Config { surfaces: true, scrollback_lines: 20, ..Config::default() };
 	let env = SurfaceEnv { enabled: true, ..SurfaceEnv::default() };
 	for seed in 1..=60_u64 {
