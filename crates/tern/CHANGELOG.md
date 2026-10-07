@@ -12,6 +12,14 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Plugins: the `app-btop`, `app-bun`, `app-claude`, `app-codex`, `app-deno`, `app-helix`, `app-htop`, `app-java`, `app-ruby`, `app-rust` and `app-vim` icons are back, redrawn to match the new app icons
+
+### Breaking Changes
+
+- Plugins: the SDKs no longer name the `app-*` icons (Go's `ui.IconAppPython`, Rust's `Icon::AppPython`, …); pass the name as a string, such as `"app-python"`
+
 ## 0.6.1
 
 ### Breaking Changes
