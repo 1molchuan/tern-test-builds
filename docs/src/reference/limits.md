@@ -74,6 +74,10 @@ truncate, so cap long views yourself.
 | --- | --- | --- |
 | Chrome formatter cache | 256 inputs per formatter | The cache is cleared and refilled |
 | Pane and tab ids in Lua | The host's own id below 2^44; a remote host's tag above it | Ids stay exact in a Lua number |
+| Carly export arguments and answers | 1 MiB of encoded JSON | A longer string answer is cut and ends with `[… N bytes cut]`; anything else fails |
+| `call:fail` message | 16 KiB | The rest is dropped |
+| `tern.secrets` value | 64 KiB | The awaitable fails |
+| `tern.secrets` name | `[a-z0-9][a-z0-9._-]{0,63}` | The awaitable fails |
 
 ## Shared API
 

@@ -161,6 +161,33 @@ tern.json.null: JsonNull
 A value that stands for JSON `null` where Lua `nil` cannot (array items,
 explicit nulls in objects).
 
+## Base64
+
+### `tern.base64`
+
+```lua
+tern.base64.encode: (bytes: string, opts: { url: boolean? }?) -> string
+tern.base64.decode: (text: string) -> string
+```
+
+Converts binary strings to and from base64 text, for HTTP APIs, tokens and
+files. Both halves and Carly's VM have it.
+
+| Function | Behavior |
+| --- | --- |
+| `encode(bytes)` | The standard alphabet (`+`, `/`) with `=` padding |
+| `encode(bytes, { url = true })` | The URL-safe alphabet (`-`, `_`) without padding, as JWTs and Gmail's `raw` use |
+| `decode(text)` | The bytes `text` encodes in either alphabet (not both in one text), padding optional; ASCII whitespace (line breaks of MIME bodies) is ignored |
+
+`decode` raises `tern.base64.decode: <reason>` for anything else:
+``invalid character `<c>` ``, `invalid byte 0x<hh>`, `misplaced padding`,
+`truncated input` or `nonzero trailing bits`.
+
+```lua
+local auth = "Basic " .. tern.base64.encode(user .. ":" .. password)
+local body = tern.base64.decode(part.body.data) -- URL-safe, unpadded
+```
+
 ## Time and environment
 
 ### `tern.now`
@@ -267,7 +294,8 @@ tern.kv.get: (key: string) -> any
 tern.kv.set: (key: string, value: any) -> ()
 ```
 
-A persistent map of JSON values in `<data>/kv.json`.
+A persistent map of JSON values in `<data>/kv.json`. It is a plain file:
+window halves keep credentials in [`tern.secrets`](api-window.md#ternsecrets).
 
 | Function | Behavior |
 | --- | --- |

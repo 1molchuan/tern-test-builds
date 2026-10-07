@@ -58,7 +58,9 @@ serves both entries.
 | --- | --- | --- | --- |
 | `tern.context`, `tern.plugin`, `tern.runtime` | yes | yes | [Shared](api-shared.md#identity) |
 | `tern.log`, `tern.json`, `tern.now`, `tern.getenv`, `tern.timer` | yes | yes | [Shared](api-shared.md) |
+| `tern.base64` | yes | yes | [Shared](api-shared.md#base64) |
 | `tern.kv`, `tern.fs`, `tern.process` | yes | yes | [Shared](api-shared.md#storage) |
+| `tern.secrets` | no | yes | [Window](api-window.md#ternsecrets) |
 | `tern.fetch` | yes | yes | [Shared](api-shared.md#network) |
 | `tern.ui`, `tern.parse` | yes | yes | [UI Builders](ui.md) |
 | `tern.block.define` | yes | no | [Host](api-host.md#ternblockdefine) |

@@ -54,6 +54,7 @@ complete list of what a plugin can do directly. It is not a narrow list.
 | Programs | `tern.process.run` starts any program with any arguments, inheriting the daemon's environment plus `TERN_PLUGIN_DATA` | The same, from the window's process; raises on iOS |
 | Network | `tern.fetch` sends any HTTP(S) request, with any method, headers and body, from the daemon's machine | The same, from the machine the window runs on, iOS included |
 | Environment | `tern.getenv` reads the daemon's environment | `tern.getenv` reads the window's environment |
+| Keychain | Nothing | `tern.secrets` reads and writes this plugin's own secrets in the system keychain; it cannot name another plugin's |
 | Shell input | `tern.pane.write` types into any pane on the host | `cx:run` types into any pane in the window, remote hosts' panes included |
 | New shells | The `spawn` filter can change the program, arguments, directory and environment of every shell the host starts | `cx.layout` opens tabs and splits running commands |
 | What you run | `command_started` and `command_finished` carry every command line; `tern.pane.list` gives every pane's directory, program and title | The same events and `cx.session` for every pane in the window |
@@ -68,7 +69,11 @@ leave the machine. Any other program, such as `curl` or `ssh`, is still one
 
 Plugin data is not private either. `<state>/plugin-data/<id>/` and
 `kv.json` are ordinary files that every plugin and program running as you
-can read and write. See [Files, Processes, and Storage](../guides/io.md).
+can read and write. `tern.secrets` keeps each plugin's secrets in the
+system's secure storage (owner-only files where it fails) under accounts
+named after the plugin (`plugin.<id>.<name>`), so one plugin's
+`tern.secrets` never returns another's. See
+[Files, Processes, and Storage](../guides/io.md).
 
 ## Remote hosts
 
@@ -142,7 +147,10 @@ See [Packages and Manifests](packages.md#settings).
   text. Never build a `cx:run` or `tern.pane.write` string out of them
   without quoting, since that text runs in the user's shell; prefer
   `tern.process.run` with an argument vector.
-- Keep secrets out of `tern.kv` and the data folder, which are plain files.
+- Keep secrets out of `tern.kv` and the data folder, which are plain files:
+  store them with `tern.secrets` (window halves), which keeps each plugin's
+  secrets in the system keychain under accounts of its own. See
+  [`tern.secrets`](../reference/api-window.md#ternsecrets).
 - Say in your README which programs the plugin runs, which servers it
   contacts and which files it writes, so users can review it quickly.
 

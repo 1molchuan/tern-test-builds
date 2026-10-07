@@ -26,10 +26,11 @@ Globals a plugin defines are ordinary: they live in a writable layer over
 the read-only libraries and are shared by the entry and every module it
 loads, within that one VM.
 
-Files, processes, the environment and the network are reached only through
-`tern` (`tern.fs`, `tern.process`, `tern.fetch`, `tern.getenv`); there is no
-other way out of the VM. That is a boundary for robustness, not a security
-boundary: those `tern` members can reach anything the user can. See
+Files, processes, the environment, the network and the keychain are reached
+only through `tern` (`tern.fs`, `tern.process`, `tern.fetch`, `tern.getenv`,
+`tern.secrets`); there is no other way out of the VM. That is a boundary for
+robustness, not a security boundary: those `tern` members can reach anything
+the user can. See
 [Trust and Security](security.md).
 
 ## Modules

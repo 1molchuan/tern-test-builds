@@ -990,6 +990,7 @@ fn hidden(field: &str) -> bool {
 			| "on"
 			| "block"
 			| "lens"
+			| "secrets"
 	)
 }
 
@@ -1306,5 +1307,8 @@ mod tests {
 		assert!(help(Some("tern.fs")).contains("read:"));
 		assert!(!help(Some("tern.fs")).contains("Host only"));
 		assert!(help(Some("tern.route")).contains("not installed"));
+		assert!(help(Some("tern.secrets")).contains("not installed"));
+		assert!(!help(None).contains("tern.secrets"));
+		assert!(help(Some("tern.base64")).contains("decode:"));
 	}
 }

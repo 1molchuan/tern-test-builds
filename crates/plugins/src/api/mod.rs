@@ -1,12 +1,14 @@
 //! The `tern` module both contexts share.
 //!
-//! It holds identity, logging, JSON, time, timers, key-value storage, files,
-//! processes, HTTP requests, UI builders and parsers. Contexts add their own
-//! members (`tern.block`, `tern.command`, …) to the table `install` returns.
+//! It holds identity, logging, JSON, base64, time, timers, key-value storage,
+//! files, processes, HTTP requests, UI builders and parsers. Contexts add their
+//! own members (`tern.block`, `tern.command`, …) to the table `install`
+//! returns.
 //!
-//! Processes and requests run on threads of their own ([`off_thread`]); what
-//! they end with waits in `State::finished` until [`finished`] hands it to
-//! the callback on the VM's thread.
+//! Processes, requests and owners' blocking work
+//! ([`awaitable::Awaitable::off_thread`]) run on threads of their own
+//! ([`off_thread`]); what they end with waits in `State::finished` until
+//! [`finished`] hands it to the callback or awaitable on the VM's thread.
 
 use std::{
 	rc::Rc,
@@ -21,6 +23,7 @@ use crate::vm::{Cap, Profile, Ready, State};
 
 pub(crate) mod awaitable;
 
+mod base64;
 mod fetch;
 mod fs;
 pub mod json;
@@ -52,6 +55,9 @@ enum Outcome {
 	Process(process::Exit),
 	/// `tern.fetch`'s whole response, or why none arrived.
 	Fetch(Result<fetch::Answer, ureq::Error>),
+	/// An owner's blocking work: bytes (a Lua string), nothing (`nil`) or
+	/// why it failed.
+	Bytes(Result<Option<Vec<u8>>, String>),
 }
 
 /// Builds the `tern` table for the VM `state` belongs to.
@@ -83,6 +89,7 @@ pub(crate) fn install(lua: &Lua, state: &Rc<State>) -> mlua::Result<Table> {
 
 	log::install(lua, &tern, state)?;
 	json::install(lua, &tern)?;
+	base64::install(lua, &tern)?;
 	timer::install(lua, &tern, state)?;
 	awaitable::install(lua, &tern, state)?;
 	kv::install(lua, &tern, state)?;
@@ -114,6 +121,18 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 			#[cfg(not(target_os = "ios"))]
 			Outcome::Process(exit) => ("process", process::table(lua, exit)),
 			Outcome::Fetch(response) => ("fetch", fetch::table(lua, response)),
+			Outcome::Bytes(result) => {
+				let value = match result {
+					Ok(Some(bytes)) => lua
+						.create_string(bytes)
+						.map(Value::String)
+						.map_err(|error| error.to_string()),
+					Ok(None) => Ok(Value::Nil),
+					Err(error) => Err(error.clone()),
+				};
+				awaitable::settle(lua, state, f.id, value);
+				continue;
+			},
 		};
 		match result {
 			Ok(t) => match callback {

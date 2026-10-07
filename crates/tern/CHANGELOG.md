@@ -26,6 +26,12 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **omp: 3D models in answers**: OBJ, PLY, VRML (`wrl`) and X3D (`x3dv`) models in omp's replies show as 3D figures you can turn, building up as the reply streams
 - **omp: `/fork` splits the pane**: `/fork` opens the fork in a new pane beside omp and focuses it, while the original session keeps running where it was
 - omp: Source on an SVG, 3D or mermaid figure shows the code it was drawn from in its place; press it again for the drawing
+- Plugins: `tern.secrets` keeps a window plugin's API keys and tokens in the system keychain, where other plugins and Carly's Lua can't read them
+- Plugins: `tern.base64` encodes and decodes base64, URL-safe included, in plugins and Carly's Lua
+
+### Changed
+
+- Plugins: functions plugins export to Carly can answer with up to 1 MiB instead of 16 KiB, and a longer text answer is cut short instead of failing
 
 ## 0.5.3
 

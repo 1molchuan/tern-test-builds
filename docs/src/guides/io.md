@@ -81,6 +81,23 @@ error instead of returning missing keys or overwriting the file. A failed
 reload preserves the last successful cache and retries on the next call.
 Failed writes remove their temporary files.
 
+## Secrets: `tern.secrets`
+
+`kv.json` is a plain file any program running as you can read. Window halves
+keep credentials (API keys, OAuth tokens) in the system keychain instead,
+with `tern.secrets.get(name)` and `tern.secrets.set(name, value)`; a `nil`
+value deletes. Each plugin sees only its own secrets. The keychain can block
+on an unlock prompt, so both calls run off the UI thread and return
+awaitables:
+
+```lua
+tern.secrets.set("api.token", token):next(function(_, err, cx)
+	if err then cx:toast("error", "Keychain", err) end
+end)
+```
+
+Host halves don't have it. See [`tern.secrets`](../reference/api-window.md#ternsecrets).
+
 ## Processes: `tern.process.run`
 
 ```text

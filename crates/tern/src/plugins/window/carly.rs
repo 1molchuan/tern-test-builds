@@ -18,7 +18,10 @@ use stencil_plugins::{
 use super::{CALL, FORMATTER, Handlers, Window, cx, toast, with};
 use crate::view::Tern;
 
-const MAX_RESULT: usize = 16 * 1024;
+/// Most bytes of one export argument or answer, as encoded JSON.
+const MAX_RESULT: usize = 1024 * 1024;
+/// Most characters of a `call:fail` message.
+const MAX_FAIL: usize = 16 * 1024;
 
 /// A documented function registered in one plugin's VM.
 pub(super) struct Export {
@@ -71,7 +74,7 @@ impl UserData for ExportCall {
 			if call.0.borrow_mut().inactive() {
 				return Ok(false);
 			}
-			let result = encoded(&value, "reply");
+			let result = answer(&value, "reply");
 			call.0.borrow_mut().result = Some(result);
 			Ok(true)
 		});
@@ -80,7 +83,7 @@ impl UserData for ExportCall {
 			if state.inactive() {
 				return Ok(false);
 			}
-			state.result = Some(Err(message.chars().take(MAX_RESULT).collect()));
+			state.result = Some(Err(message.chars().take(MAX_FAIL).collect()));
 			Ok(true)
 		});
 		methods.add_method("wait", |lua, call, ms: Option<u64>| {
@@ -97,7 +100,7 @@ impl std::io::Write for ResultBytes {
 	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
 		self.0 += bytes.len();
 		if self.0 > MAX_RESULT {
-			return Err(std::io::Error::other("export value exceeds 16 KiB"));
+			return Err(std::io::Error::other("export value exceeds 1 MiB"));
 		}
 		Ok(bytes.len())
 	}
@@ -114,6 +117,48 @@ fn bounded(json: Json, path: &str) -> Result<Json, String> {
 
 fn encoded(value: &Value, path: &str) -> Result<Json, String> {
 	bounded(to_json_at(value, path).map_err(|e| e.to_string())?, path)
+}
+
+/// `value` as an export's whole answer: a string over [`MAX_RESULT`] is cut
+/// to fit and ends with `[… N bytes cut]`; any other value over it fails.
+fn answer(value: &Value, path: &str) -> Result<Json, String> {
+	match to_json_at(value, path).map_err(|e| e.to_string())? {
+		Json::String(text) => bounded(Json::String(cut(text)), path),
+		json => bounded(json, path),
+	}
+}
+
+/// `text`, or its longest prefix (on a char boundary) that encodes as a JSON
+/// string of at most [`MAX_RESULT`] bytes with the `[… N bytes cut]` marker
+/// appended.
+fn cut(mut text: String) -> String {
+	/// Bytes `c` takes inside a JSON string (`serde_json`'s escapes).
+	fn escaped(c: char) -> usize {
+		match c {
+			'"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+			c if u32::from(c) < 0x20 => 6,
+			c => c.len_utf8(),
+		}
+	}
+	let marker = |cut: usize| format!("\n[… {cut} bytes cut]");
+	// The quotes, and the longest marker this text can need.
+	let room = MAX_RESULT - 2 - marker(text.len()).chars().map(escaped).sum::<usize>();
+	let (mut total, mut end) = (0, None);
+	for (i, c) in text.char_indices() {
+		total += escaped(c);
+		if total > room && end.is_none() {
+			end = Some(i);
+		}
+	}
+	match end {
+		Some(end) if total + 2 > MAX_RESULT => {
+			let marker = marker(text.len() - end);
+			text.truncate(end);
+			text.push_str(&marker);
+			text
+		},
+		_ => text,
+	}
 }
 
 /// Adds window-only export and context registrations to a plugin's API.
@@ -301,7 +346,7 @@ pub(crate) fn call(
 						reply.result = Some(if values.is_empty() {
 							Err(String::from("plugin export returned no answer"))
 						} else if values.len() == 1 {
-							encoded(values.front().expect("one value"), "result")
+							answer(values.front().expect("one value"), "result")
 						} else {
 							values
 								.iter()
@@ -742,8 +787,60 @@ mod tests {
 		.unwrap_err()
 		.to_string();
 		assert!(error.contains("args[1].self: cyclic table"));
-		assert!(bounded(Json::String("x".repeat(MAX_RESULT)), "reply").is_err());
+		assert_eq!(MAX_RESULT, 1 << 20);
+		let error = bounded(Json::String("x".repeat(MAX_RESULT)), "reply").unwrap_err();
+		assert_eq!(error, "reply: export value exceeds 1 MiB");
 		assert!(bounded(Json::String("x".repeat(MAX_RESULT - 2)), "reply").is_ok());
+	}
+
+	#[test]
+	fn long_string_answers_are_cut_to_the_cap_with_a_marker() {
+		let mut h = harness(
+			r#"
+			tern.carly.export("long", {sig="() -> string", doc="A long answer."},
+				function() return string.rep("é", 600000) end)
+			tern.carly.export("quotes", {sig="() -> string", doc="A long escaped reply."},
+				function(cx, call)
+					tern.timer(0, function() call:reply(string.rep('"', 600000)) end)
+					return call:wait(1000)
+				end)
+			tern.carly.export("fits", {sig="() -> string", doc="An answer at the cap."},
+				function() return string.rep("x", 1024 * 1024 - 2) end)
+		"#,
+		);
+		let cut_answer = |json: Json, char_len: usize, original: usize| {
+			let encoded = serde_json::to_vec(&json).unwrap().len();
+			assert!((MAX_RESULT - 64..=MAX_RESULT).contains(&encoded), "{encoded} bytes");
+			let text = json.as_str().unwrap();
+			let (kept, marker) = text.rsplit_once("\n[… ").unwrap();
+			let removed: usize = marker.strip_suffix(" bytes cut]").unwrap().parse().unwrap();
+			assert_eq!(kept.len() + removed, original);
+			assert_eq!(kept.len() % char_len, 0, "cut on a character boundary");
+		};
+		let long = invoke(&mut h, "long", MultiValue::new());
+		cut_answer(result(&h, &long).unwrap().unwrap(), 2, 1_200_000);
+		let quotes = invoke(&mut h, "quotes", MultiValue::new());
+		super::super::poll(&mut h.app);
+		cut_answer(result(&h, &quotes).unwrap().unwrap(), 1, 600_000);
+		let fits = invoke(&mut h, "fits", MultiValue::new());
+		assert_eq!(result(&h, &fits), Some(Ok(Json::String("x".repeat(MAX_RESULT - 2)))));
+	}
+
+	#[test]
+	fn oversized_non_string_answers_fail_naming_the_cap() {
+		let mut h = harness(
+			r#"
+			tern.carly.export("table", {sig="() -> {string}", doc="A huge table."},
+				function() return {string.rep("x", 1024 * 1024)} end)
+			tern.carly.export("many", {sig="() -> (string, string)", doc="Huge values."},
+				function() return string.rep("x", 600000), string.rep("y", 600000) end)
+		"#,
+		);
+		for name in ["table", "many"] {
+			let value = invoke(&mut h, name, MultiValue::new());
+			let error = result(&h, &value).unwrap().unwrap_err();
+			assert!(error.contains("exceeds 1 MiB"), "{name}: {error}");
+		}
 	}
 
 	#[test]

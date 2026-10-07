@@ -17,6 +17,9 @@ tracing.workspace = true
 # The VM and the shared `tern` API: desktop and iOS (mlua has no
 # wasm32-unknown-unknown backend).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# `tern.base64`, and plugin blocks' TSP blobs (base64 bodies named by their
+# SHA-256).
+base64.workspace = true
 libc.workspace = true
 mlua.workspace = true
 parking_lot.workspace = true
@@ -31,9 +34,8 @@ ureq.workspace = true
 # interpreter).
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
 mlua = { workspace = true, features = ["luau-jit"] }
-# Plugin blocks' TSP blobs: base64 bodies named by their SHA-256.
-base64.workspace = true
 kanal.workspace = true
+# Plugin blocks' TSP blobs are named by their SHA-256.
 sha2.workspace = true
 
 [dev-dependencies]

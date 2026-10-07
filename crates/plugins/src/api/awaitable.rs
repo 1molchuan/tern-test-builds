@@ -40,6 +40,27 @@ impl Awaitable {
 			settle(lua, &state, id, result);
 		}
 	}
+
+	/// Runs `work` on a new thread named `thread`, for owner APIs that may
+	/// block (a keychain prompt), and returns an awaitable of `kind` in the
+	/// VM containing `lua`. It settles with the bytes as a Lua string, `nil`
+	/// or the error once the owner collects the VM's ready work
+	/// ([`crate::vm::Vm::ready`], after the VM's wake).
+	///
+	/// # Errors
+	/// When the VM is gone or the thread cannot be started.
+	pub fn off_thread(
+		lua: &Lua,
+		kind: &'static str,
+		thread: &str,
+		work: impl FnOnce() -> Result<Option<Vec<u8>>, String> + Send + 'static,
+	) -> mlua::Result<AnyUserData> {
+		let state = state(lua)?;
+		let value = hold(lua, &state, kind)?;
+		let id = value.borrow::<Self>()?.id;
+		super::off_thread(&state, thread, id, None, move || super::Outcome::Bytes(work()))?;
+		Ok(value)
+	}
 }
 
 fn state(lua: &Lua) -> mlua::Result<Rc<State>> {

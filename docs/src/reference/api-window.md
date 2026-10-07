@@ -16,8 +16,9 @@ them interpreted.
 
 On desktop Carly uses a separate, conversation-local Luau VM with the same
 window `cx`. `lua` calls retain globals until `/new` or daily rollover;
-plugin reloads do not reset them. Window registration APIs are absent; `loadstring`
-and ordinary environment/filesystem/process/network/window APIs are available.
+plugin reloads do not reset them. Window registration APIs and `tern.secrets`
+are absent; `loadstring` and ordinary environment/filesystem/process/network/
+window APIs are available.
 Use `help("cx.session")` or `help("tern.process")` to discover shared declarations.
 
 ```lua
@@ -74,10 +75,14 @@ array. No return and no reply is an immediate error.
 - `return call:wait(ms?)`: wait for a callback, default 30000 ms, capped at 120000.
 - `call.cancelled`: true after completion, cancellation, expiry or reload.
 
-Late replies return false. Values are capped at 16 KiB; functions, userdata, threads,
-cycles and non-finite numbers fail with the offending path. Reload fails pending
-calls with `plugin <id> reloaded before answering`. Cached Carly-side export
-functions look up the new implementation at call time.
+Late replies return false. Arguments and answers are capped at 1 MiB of encoded
+JSON: a string answer (a reply or a single returned value) over the cap is cut
+on a UTF-8 boundary to fit and ends with `[… N bytes cut]`, N being the bytes
+left out; any other value over it fails. `call:fail` messages are capped at
+16 KiB. Functions, userdata, threads, cycles and non-finite numbers fail with
+the offending path. Reload fails pending calls with `plugin <id> reloaded
+before answering`. Cached Carly-side export functions look up the new
+implementation at call time.
 
 Context appends a **Plugins** section and
 advertises registered exports from every loaded local window plugin. Errors and
@@ -557,6 +562,53 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 Raises ``tern.on: unknown window event `<name>` ``. Hook names are the event
 names. [Events](events.md#window-events) covers when each fires and in what
 order.
+
+## `tern.secrets`
+
+```lua
+tern.secrets.get: (name: string) -> Awaitable<string?>
+tern.secrets.set: (name: string, value: string?) -> Awaitable<nil>
+```
+
+Keeps a plugin's credentials (API keys, OAuth tokens) in the system's secure
+storage instead of plain files: the login keychain on macOS, Credential
+Manager on Windows, the Secret Service on Linux, falling back to owner-only
+files under Tern's state directory when the system's store fails. A
+development build keeps them in those files alone, and a headless session
+(`tern shot`, `serve`, tests) in memory, fresh at every boot.
+
+| Function | Behavior |
+| --- | --- |
+| `get(name)` | Resolves with the secret stored under `name` (any bytes), or `nil` |
+| `set(name, value)` | Stores `value` (any bytes, at most 64 KiB) under `name`, replacing any, and resolves with `nil`; a `nil` value deletes it |
+
+Each secret is stored under the account `plugin.<plugin id>.<name>`, so a
+plugin reads and writes only its own. Names match `[a-z0-9][a-z0-9._-]{0,63}`.
+
+The store can block while the system asks to unlock the keychain, so both
+calls run off the UI thread and return awaitables: plugins use
+`:next(function(value, err, cx) … end)`. A bad name, a value over 64 KiB
+(checked before the store is touched) and a store failure fail the
+awaitable with `tern.secrets.get: <reason>` or `tern.secrets.set: <reason>`;
+nothing raises at the call except a non-string argument.
+
+Window plugin halves only: host halves and Carly's own Lua VM don't have
+`tern.secrets`. Carly reaches a plugin's credentials only through the
+plugin's exports.
+
+```lua
+tern.secrets.get("api.token"):next(function(token, err, cx)
+	if err then
+		cx:toast("error", "Keychain", err)
+	elseif not token then
+		cx:toast("info", "Sign in first")
+	else
+		tern.fetch("https://api.example.com/me", {
+			headers = { Authorization = "Bearer " .. token },
+		}, function(result, cx) … end)
+	end
+end)
+```
 
 ## Window cx
 
