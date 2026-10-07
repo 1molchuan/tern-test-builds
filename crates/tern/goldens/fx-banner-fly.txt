@@ -1,0 +1,15 @@
+# Banner flight: a finished build's banner, its stay over, flies into the
+# tab bar's bell (frozen 300 ms into the flight, its slot not yet closing),
+# then has landed: the bell counts it.
+ready
+rename "web"
+split right
+ready
+alert done 0 "npm run build" 12
+focus left
+wait 7250
+motion-at 300
+shot fx-banner-fly
+thaw
+wait 1200
+shot fx-banner-landed

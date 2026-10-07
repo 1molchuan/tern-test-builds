@@ -14,6 +14,10 @@
 		color: var(--accent-ink);
 		background: rgb(from var(--accent) r g b/10%);
 	}
+	/* it swings from its top as a banner lands in it (inbox.rs land) */
+	> .ico {
+		transform-origin: 50% 12%;
+	}
 }
 /* the count pip: kept while the count changes, so its digits roll inside it */
 .tn-ib-pip {

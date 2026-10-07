@@ -7,7 +7,8 @@
 //! `stencil_termview::Grid` per pane, dividers, exit and error cards, the
 //! empty state). Overlays: the ⌘K palette ([`palette`]), the find bar
 //! ([`find`]), the rename field and context menus ([`menus`]), the
-//! needs-attention inbox under its chrome badge ([`inbox`]), the quick
+//! needs-attention inbox under its chrome badge ([`inbox`]) with the
+//! banners announcing what lands in it ([`banners`]), the quick
 //! pickers ([`picker`]: interface style, go to directory, insert path,
 //! move pane to tab), the glass HUD's opacity and blur sliders ([`glass`]),
 //! the host popover and the Add remote host dialog ([`hosts`]), the shell's
@@ -41,6 +42,7 @@
 
 pub mod ask;
 pub mod automation;
+pub mod banners;
 pub mod board;
 pub mod browser;
 pub mod canvas;
@@ -162,6 +164,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("layouts.css", include_str!("../../styles/layouts.css")),
 	("themes.css", include_str!("../../styles/themes.css")),
 	("inbox.css", include_str!("../../styles/inbox.css")),
+	("banners.css", include_str!("../../styles/banners.css")),
 	("peek.css", include_str!("../../styles/peek.css")),
 	("park.css", include_str!("../../styles/park.css")),
 	("tabswipe.css", include_str!("../../styles/tabswipe.css")),
@@ -292,6 +295,8 @@ pub struct Tern {
 	pub tint:           Option<crate::themes::Variant>,
 	/// The needs-attention inbox: its badges and popover.
 	pub inbox:          inbox::Inbox,
+	/// The notification banners announcing new inbox entries.
+	pub banners:        banners::Banners,
 	/// Tab peek and Mission Control.
 	pub peek:           peek::Peek,
 	/// Parked panes: the pile and the hand.
@@ -457,6 +462,7 @@ impl Tern {
 			fps: fps::Meter::default(),
 			tint: None,
 			inbox: inbox::Inbox::default(),
+			banners: banners::Banners::default(),
 			peek: peek::Peek::default(),
 			park: park::View::default(),
 			thumbs: thumbs::Thumbs::default(),
@@ -528,6 +534,7 @@ impl Tern {
 		glass::mount(&mut app);
 		fps::mount(&mut app);
 		inbox::mount(&mut app);
+		banners::mount(&mut app);
 		peek::mount(&mut app);
 		park::mount(&mut app);
 		tabswipe::mount(&mut app);
@@ -598,6 +605,8 @@ impl Tern {
 		park::sync(self);
 		find::sync(self);
 		palette::sync(self);
+		// Before the badge counts what the banners still hold.
+		banners::sync(self);
 		inbox::sync(self);
 		// The tab lists mounted new alerts' marks arriving: from here they rest.
 		tabbar::marks_shown(self);
@@ -615,6 +624,8 @@ impl Tern {
 		self.session.toast_repo_notes();
 		for toast in std::mem::take(&mut self.session.toasts) {
 			match toast.pane {
+				// The pane's banner says it already.
+				Some(id) if banners::shows(self, id) => {},
 				Some(id) => stencil_kit::toast_click(
 					&mut self.ui,
 					toast.level,

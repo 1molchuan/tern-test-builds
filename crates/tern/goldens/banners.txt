@@ -1,0 +1,32 @@
+# Notification banners: three panes called from out of sight, stacked at the
+# window's top right under the bar, newest on top: an agent in another
+# session done with its turn, Claude waiting on you and a long test run that
+# failed, each on its pane's app icon with the alert's badge; the bell counts
+# none of them yet. Then a press drags the top card partway off to the
+# right, and two fingers swiping right over the next one dismiss it (its
+# tab's mark goes too).
+ready
+rename "build"
+tab new
+ready
+rename "claude"
+tab 1
+alert done 1 "cargo test --workspace" 84
+tab 2
+alert waiting "Claude needs your permission to use Bash: rm -rf target/debug/incremental"
+session new "api"
+ready
+alert agent-done
+tab new
+ready
+wait 300
+shot banners
+down 1000 80
+move 1040 81
+move 1090 82
+shot banners-drag
+up 1090 82
+wait 500
+swipe right 1000 152
+wait 700
+shot banners-swiped

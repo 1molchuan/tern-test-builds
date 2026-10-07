@@ -498,6 +498,13 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.carly.open
 }
 
+/// Carly's bottom edge while she shows (window px): the notification
+/// banners stack under her ([`super::banners`]).
+pub fn bottom(app: &mut Tern) -> Option<f32> {
+	let r = app.ui.rect(app.carly.nodes.root);
+	(r.h > 0.0).then_some(r.y + r.h)
+}
+
 /// Opens Carly with the keys, or closes her when she has them (⌘ twice).
 pub fn toggle(app: &mut Tern) {
 	let held = app

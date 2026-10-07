@@ -11,17 +11,29 @@
 //! session, which clears its entries), ⌫ dismisses one, ⌘⌫ clears all, Esc
 //! or a press outside closes it. Nothing is modal: the terminal keeps
 //! running underneath and the popover follows the log while open.
+//!
+//! What calls for you arrives as a banner first ([`super::banners`]); the
+//! badge counts an entry once its banner has landed in the bell ([`land`]),
+//! and opening the popover puts every banner away.
 
 use std::time::Duration;
 
 use stencil_icons::Icon;
-use stencil_kit::Kbd;
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, ScrollBlock, css::Property as P, ui};
+use stencil_kit::{
+	Kbd,
+	motion::{Frame, frames, timing},
+};
+use stencil_ui::{
+	Component, Event, EventKind, Key, NodeId, ScrollBlock,
+	anim::Fill,
+	css::{Property as P, TimingFunction},
+	ui,
+};
 use stencil_window::grammar::Grammar;
 
-use super::{Tern, commands::Command, menus, palette, picker, stage};
+use super::{Tern, banners, commands::Command, menus, palette, picker, stage};
 use crate::{
-	inbox::{done_detail, exited_detail},
+	inbox::{Entry, done_detail, exited_detail},
 	session::{Alert, Session},
 };
 
@@ -30,6 +42,10 @@ use crate::{
 const GAP: f32 = 6.0;
 /// Least distance from the window edge (px).
 const EDGE: f32 = 8.0;
+/// How long the bell swings when a banner lands in it (ms).
+const SWING_MS: f64 = 720.0;
+/// How long the count pip bumps when a banner lands (ms).
+const BUMP_MS: f64 = 360.0;
 
 /// A mounted count badge.
 #[derive(Clone, Copy, Debug, Default)]
@@ -40,25 +56,62 @@ struct Badge {
 	pip:    NodeId,
 }
 
-/// One entry as the popover shows it.
+/// One entry as the popover and its banner ([`super::banners`]) show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Row {
+pub(super) struct Row {
 	/// The entry's sequence number.
-	seq:    u64,
+	pub(super) seq:    u64,
 	/// Its pane.
-	pane:   u64,
+	pub(super) pane:   u64,
 	/// What happened.
-	alert:  Alert,
-	/// The tab's title.
-	label:  String,
+	pub(super) alert:  Alert,
+	/// The tab's title (a parked pane's own label: it is in no tab).
+	pub(super) label:  String,
 	/// The pane's label, when its tab is split and it says something else.
-	sub:    Option<String>,
+	pub(super) sub:    Option<String>,
 	/// One line of detail.
-	detail: String,
+	pub(super) detail: String,
 	/// Repeats since the pane was seen.
-	count:  u32,
+	pub(super) count:  u32,
 	/// How long ago (live sessions only).
-	ago:    Option<String>,
+	pub(super) ago:    Option<String>,
+}
+
+impl Row {
+	/// Entry `e` as shown; `None` once its pane is gone.
+	pub(super) fn of(s: &Session, e: &Entry) -> Option<Self> {
+		let own = s.pane(e.pane)?.label();
+		let (label, sub) = match s.pane_tab(e.pane) {
+			Some(tab) => {
+				let label = s.tab_title(tab);
+				let sub = (tab.root.leaves().len() > 1 && own != label).then_some(own);
+				(label, sub)
+			},
+			None => (own, None),
+		};
+		Some(Self {
+			seq: e.seq,
+			pane: e.pane,
+			alert: e.alert,
+			label,
+			sub,
+			detail: e.detail.clone(),
+			count: e.count,
+			ago: e.at.map(|at| ago(at.elapsed())),
+		})
+	}
+
+	/// The line beside the label: the detail, else what happened in words
+	/// (a detail that would only repeat the label); and whether it is a
+	/// machine string (a command, a title) set in mono rather than prose (a
+	/// phrase, a program's message).
+	pub(super) fn line(&self) -> (String, bool) {
+		if self.detail.is_empty() || self.detail == self.label {
+			(phrase(self.alert), false)
+		} else {
+			(self.detail.clone(), self.alert != Alert::Waiting)
+		}
+	}
 }
 
 /// One session's entries.
@@ -173,6 +226,8 @@ pub fn open(app: &mut Tern) {
 	if picker::is_open(app) {
 		picker::cancel(app);
 	}
+	// The list shows what the banners announce.
+	banners::stow(app);
 	let (root, list) = (app.inbox.root, app.inbox.list);
 	app.inbox.prev = app.ui.focused();
 	app.inbox.open = true;
@@ -218,7 +273,8 @@ pub fn press_outside(app: &mut Tern, target: NodeId) {
 /// Syncs the badge's count and, while open, the list and placement.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("inbox_sync").entered();
-	let count = app.session.inbox.len();
+	// An entry a banner still announces joins the count when it lands.
+	let count = app.session.inbox.len().saturating_sub(banners::held(app));
 	if app.inbox.badged != Some(count) {
 		let grew = app.inbox.badged.is_some_and(|n| count > n);
 		app.inbox.badged = Some(count);
@@ -273,6 +329,41 @@ fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 	}
 }
 
+/// Takes in what a banner announced as it lands in the bell
+/// ([`super::banners`]): the count grows (its pip pops in, or rolls its
+/// digits and bumps) and the bell swings.
+pub(super) fn land(app: &mut Tern) {
+	let shown = app
+		.inbox
+		.bar
+		.is_some_and(|b| app.ui.attr(b.pip, "hidden").is_none());
+	sync(app);
+	let Some(badge) = app.inbox.bar.filter(|_| !app.ui.reduced_motion) else {
+		return;
+	};
+	let sway = TimingFunction::CubicBezier(0.37, 0.0, 0.63, 1.0);
+	let tilt = |deg: f32| {
+		Frame::new()
+			.set(P::Transform, format!("rotate({deg}deg)"))
+			.ease(sway)
+	};
+	if let Some(&bell) = app.ui.children(badge.button).first() {
+		let keys = frames([0.0, 16.0, -13.0, 8.0, -4.0, 1.5, 0.0].map(tilt));
+		app.ui
+			.animate(bell, keys, timing(SWING_MS, TimingFunction::Linear, Fill::None));
+	}
+	// A pip appearing pops in by itself (`.pop`).
+	if shown {
+		let keys = frames([1.0, 1.32, 1.0].map(|s| {
+			Frame::new()
+				.set(P::Transform, format!("scale({s})"))
+				.ease(sway)
+		}));
+		app.ui
+			.animate(badge.pip, keys, timing(BUMP_MS, TimingFunction::Linear, Fill::None));
+	}
+}
+
 /// The entries grouped by session: the current one first, then the others
 /// in switcher order; newest first within each.
 fn groups(s: &Session) -> Vec<Group> {
@@ -284,23 +375,8 @@ fn groups(s: &Session) -> Vec<Group> {
 			.inbox
 			.entries()
 			.iter()
-			.filter_map(|e| {
-				let tab = s.pane_tab(e.pane).filter(|t| t.space == space)?;
-				let pane = s.pane(e.pane)?;
-				let label = s.tab_title(tab);
-				let own = pane.label();
-				let sub = (tab.root.leaves().len() > 1 && own != label).then_some(own);
-				Some(Row {
-					seq: e.seq,
-					pane: e.pane,
-					alert: e.alert,
-					label,
-					sub,
-					detail: e.detail.clone(),
-					count: e.count,
-					ago: e.at.map(|at| ago(at.elapsed())),
-				})
-			})
+			.filter(|e| s.pane_tab(e.pane).is_some_and(|t| t.space == space))
+			.filter_map(|e| Row::of(s, e))
 			.collect();
 		if rows.is_empty() {
 			continue;
@@ -326,7 +402,7 @@ fn ago(d: Duration) -> String {
 
 /// What an alert is, in words (tooltips and details that would only
 /// repeat the label).
-fn phrase(alert: Alert) -> String {
+pub(super) fn phrase(alert: Alert) -> String {
 	match alert {
 		Alert::Bell => String::from("Rang the bell"),
 		Alert::Done(0) => String::from("Finished"),
@@ -338,7 +414,7 @@ fn phrase(alert: Alert) -> String {
 }
 
 /// An alert's icon and tone class.
-const fn look(alert: Alert) -> (Icon, &'static str) {
+pub(super) const fn look(alert: Alert) -> (Icon, &'static str) {
 	match alert {
 		Alert::Bell => (Icon::Bell, "bell"),
 		Alert::Done(0) => (Icon::Check, "done"),
@@ -416,13 +492,7 @@ fn list(app: &mut Tern, groups: &[Group]) {
 fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 	let (icon, tone) = look(row.alert);
 	let what = phrase(row.alert);
-	let detail = if row.detail.is_empty() || row.detail == row.label {
-		what.clone()
-	} else {
-		row.detail.clone()
-	};
-	// Commands and titles are machine strings; phrases and messages prose.
-	let mono = row.detail == detail && row.alert != Alert::Waiting;
+	let (detail, mono) = row.line();
 	let ui = &mut app.ui;
 	let r = ui!(ui, host =>
 		<div class="tn-ib-row" role="option" aria-selected="false">
@@ -724,8 +794,8 @@ impl Op {
 	}
 }
 
-/// The inbox for `state`: open, the selected entry and every entry
-/// (newest first) with its session.
+/// The inbox for `state`: open, the selected entry, every entry (newest
+/// first) with its session, and the banners announcing them.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let s = &app.session;
 	let entries: Vec<serde_json::Value> = s
@@ -758,6 +828,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"count": entries.len(),
 		"selected": selected(app),
 		"entries": entries,
+		"banners": banners::state(app),
 	})
 }
 

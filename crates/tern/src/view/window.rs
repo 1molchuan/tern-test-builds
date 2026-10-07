@@ -492,6 +492,8 @@ impl Doc for Tern {
 		if let Event::WindowFocus(focused) = event {
 			self.session.set_window_focused(*focused);
 			super::windows::focus(self, *focused);
+			// The banners' clocks run while the window is in front.
+			super::banners::rearm(self);
 			if *focused {
 				// The focused pane is in sight again: its inbox entries go.
 				self.session.seen();
