@@ -131,7 +131,7 @@ gif = "0.14.2"
 # stencil-vcs: in-process git reads, diffs and patch application. No
 # transport/credential features: stencil-git runs every network op through the
 # git CLI.
-gix = { version = "0.85", default-features = false, features = [
+gix = { version = "0.88", default-features = false, features = [
 	"attributes",
 	"blob-diff",
 	"index",
@@ -142,7 +142,6 @@ gix = { version = "0.85", default-features = false, features = [
 	"sha256",
 	"status",
 	"tracing",
-	"zlib-rs",
 ] }
 # Tern remoting: nonces and host-key material from the OS; stencil-platform
 # (Linux): the `safeStorage` key and nonces.
@@ -150,7 +149,7 @@ gix = { version = "0.85", default-features = false, features = [
 # prost-build leaves them off.
 getrandom = { version = "0.4.3", features = ["std", "sys_rng"] }
 # `serde`: stencil-canvas stores points and vectors in its documents.
-glam = { version = "0.33.11", features = ["serde"] }
+glam = { version = "0.34.1", features = ["serde"] }
 # The version usvg builds on, so read-fonts compiles once (see `skrifa`).
 harfrust = "0.12.0"
 # One build: runtime enables the defaults; prost-build's indexmap (petgraph)
@@ -186,7 +185,8 @@ libc = { version = "0.2.189", features = ["extra_traits"] }
 # stencil-canvas: Apple Freeform pasteboard flavors decoded for paste.
 libfreeform = "1.0.0"
 # stencil-screen (Linux): libpipewire for Wayland screen capture, loaded at
-# run time so hosts without PipeWire still start (already in the tree).
+# run time so hosts without PipeWire still start. 0.8, the version wgpu-hal,
+# ash and khronos-egl build on, so it compiles once (0.9 is out).
 libloading = "0.8.9"
 # stencil-trace: what dependencies log through the `log` facade (wgpu, naga,
 # ureq, rustls) arrives as tracing events; its max level gates their callsites.
@@ -194,11 +194,13 @@ libloading = "0.8.9"
 log = { version = "0.4.34", features = ["std"] }
 # stencil-term: scrollback pages compressed as fast as the screen fills
 # them (unsafe codecs; decoding stays bounds-checked).
-lz4_flex = { version = "0.11.6", default-features = false, features = ["std", "checked-decode"] }
+lz4_flex = { version = "0.14.0", default-features = false, features = ["std", "checked-decode"] }
 # stencil-textbuf: SIMD line-break counting and literal search over rope leaves
 # (already in the tree).
 memchr = "2.8.3"
-merman = { version = "0.8.0-alpha.6", default-features = false, features = ["svg"] }
+# stencil-diagram: merman 0.8.0 gates each diagram type behind a feature; the
+# page renders any of them, as before the gating.
+merman = { version = "0.8.0", default-features = false, features = ["svg", "all-diagrams"] }
 # stencil-plugins: the Luau VM Tern plugins run in. Its `luau-jit` feature
 # adds the native code generator in release builds of desktop Tern (iOS
 # forbids JIT; no VM on wasm32); dev builds interpret.
@@ -366,10 +368,9 @@ rustls = { version = "0.23.45", default-features = false, features = ["ring", "s
 # (merman's build script) leave them off.
 serde = { version = "1.0.229", features = ["alloc", "derive", "rc"] }
 serde_json = { version = "1.0.151", features = ["float_roundtrip", "preserve_order", "raw_value"] }
-# `tern web serve`: the WebSocket handshake's accept key (already in the
-# tree through gix).
-sha1 = "0.10.7"
-sha2 = "0.10.9"
+# `tern web serve`: the WebSocket handshake's accept key.
+sha1 = "0.11.0"
+sha2 = "0.11.0"
 # stencil-kit's syntax highlighting (pi's highlighter): syntect's grammars on
 # Oniguruma, not fancy-regex — compiled grammar regexes are ~5x smaller and
 # faster (TS+TSX warm: 29 vs 149 MB RSS; a 16.8k-line .d.ts highlights in 226
@@ -397,7 +398,7 @@ ssh-key = { version = "0.6.7", features = ["std", "ed25519", "ecdsa", "p256", "p
 simd-adler32 = "0.3.10"
 slotmap = "1.1.1"
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
-syn = { version = "2", features = ["full"] }
+syn = { version = "3", features = ["full"] }
 taffy = { version = "0.14.0", default-features = false, features = ["std", "flexbox", "grid", "block_layout", "calc", "content_size"] }
 # Test-only scratch directories (stencil-vcs tests). Defaults, one build:
 # runtime enables them; prost-build leaves them off.
@@ -880,7 +881,7 @@ debug = "line-tables-only"
 split-debuginfo = "unpacked"
 strip = "none"
 
-# merman-render 0.8.0-alpha.6 with `// stencil patch:` fixes that match the web
+# merman-render 0.8.0 with `// stencil patch:` fixes that match the web
 # prototype's mermaid 11.16 (PLAN.md, diagram section). Drop once upstream ships them.
 # taffy 0.14.0 with `// stencil patch:` fixes to the flex container's intrinsic
 # main size: its margins kept next to its flex basis (upstream #1164, unreleased)

@@ -66,14 +66,10 @@ impl GitRepo {
 pub fn load_index_or_head(repo: &gix::Repository, op: &'static str) -> Result<gix::index::File> {
 	match repo.open_index() {
 		Ok(index) => Ok(index),
-		Err(gix::worktree::open_index::Error::IndexFile(gix::index::file::init::Error::Io(err)))
-			if err.kind() == std::io::ErrorKind::NotFound =>
-		{
-			Ok(repo
-				.index_or_load_from_head_or_empty()
-				.map_err(|err| Error::backend(op, err))?
-				.into_owned())
-		},
+		Err(err) if index_missing(&err) => Ok(repo
+			.index_or_load_from_head_or_empty()
+			.map_err(|err| Error::backend(op, err))?
+			.into_owned()),
 		Err(err) => Err(Error::backend(op, err)),
 	}
 }
@@ -86,16 +82,19 @@ pub fn load_index_or_head(repo: &gix::Repository, op: &'static str) -> Result<gi
 pub fn load_index_or_empty(repo: &gix::Repository, op: &'static str) -> Result<gix::index::File> {
 	match repo.open_index() {
 		Ok(index) => Ok(index),
-		Err(gix::worktree::open_index::Error::IndexFile(gix::index::file::init::Error::Io(err)))
-			if err.kind() == std::io::ErrorKind::NotFound =>
-		{
-			Ok(repo
-				.index_or_empty()
-				.map_err(|err| Error::backend(op, err))?
-				.into_owned_or_cloned())
-		},
+		Err(err) if index_missing(&err) => Ok(repo
+			.index_or_empty()
+			.map_err(|err| Error::backend(op, err))?
+			.into_owned_or_cloned()),
 		Err(err) => Err(Error::backend(op, err)),
 	}
+}
+
+/// Whether [`gix::Repository::open_index`] failed only because the index file
+/// does not exist (a fresh repository, or nothing ever staged).
+fn index_missing(err: &gix::Error) -> bool {
+	err.downcast_any_ref::<gix::index::file::init::OpenError>()
+		.is_some_and(|err| err.source.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Load the persisted worktree index straight from disk without verifying its
@@ -154,7 +153,8 @@ pub fn status_with_fresh_index<'repo>(
 ///
 /// - Environment: deny `GIT_*` location/object overrides — operations bind to
 ///   the discovered repository, mirroring the env-stripping the subprocess
-///   wrapper performed. Home/XDG stay allowed so user config resolves.
+///   wrapper performed. Home/XDG stay allowed so user config resolves, and so
+///   do the variables in no other category (`TERM`, `EDITOR`).
 /// - Config: user/system/git config allowed (identity, diff drivers), without
 ///   ever executing the git binary for its install-prefix config.
 /// - Trust: full. This is a local dev tool operating on the user's own
@@ -171,6 +171,7 @@ fn open_options() -> Options {
 				objects:         Permission::Deny,
 				git_prefix:      Permission::Deny,
 				ssh_prefix:      Permission::Deny,
+				other:           Permission::Allow,
 			},
 			config:     permissions::Config::all(),
 			attributes: permissions::Attributes::all(),

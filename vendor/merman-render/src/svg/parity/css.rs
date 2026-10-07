@@ -60,10 +60,17 @@ where
     )?;
     write!(
         out,
-        r#"#{} svg{{font-family:{};font-size:{};}}#{} p{{margin:0;}}"#,
-        id, css.font_family, css.font_size_css, id
+        r#"#{} svg{{font-family:{};font-size:{};}}"#,
+        id, css.font_family, css.font_size_css
     )?;
-    Ok(())
+    write_mermaid_paragraph_css_to(out, id)
+}
+
+pub(super) fn write_mermaid_paragraph_css_to(
+    out: &mut dyn std::fmt::Write,
+    id: impl std::fmt::Display,
+) -> std::fmt::Result {
+    write!(out, "#{id} p{{margin:0;}}")
 }
 
 fn mermaid_stroke_width_px(effective_config: &serde_json::Value) -> String {
@@ -121,8 +128,11 @@ where
     }
 }
 
-fn write_mermaid_common_neo_css<I>(out: &mut String, id: I, effective_config: &serde_json::Value)
-where
+pub(super) fn write_mermaid_common_neo_css<I>(
+    out: &mut String,
+    id: I,
+    effective_config: &serde_json::Value,
+) where
     I: Copy + std::fmt::Display,
 {
     let css = MermaidCommonNeoCss::new(effective_config);
@@ -202,7 +212,7 @@ where
     out
 }
 
-fn write_mermaid_base_css_root_rule_to<I>(
+pub(in crate::svg::parity) fn write_mermaid_base_css_root_rule_to<I>(
     out: &mut dyn std::fmt::Write,
     id: I,
     font_family: &str,
@@ -210,6 +220,9 @@ fn write_mermaid_base_css_root_rule_to<I>(
 where
     I: Copy + std::fmt::Display,
 {
+    if font_family.is_empty() {
+        return Ok(());
+    }
     write!(
         out,
         r#"#{} :root{{--mermaid-font-family:{};}}"#,
@@ -260,6 +273,7 @@ enum InfoCssFontSizeSource {
 
 struct InfoCssValues {
     font_family: String,
+    root_font_family: String,
     font_size_css: String,
     normal_edge_stroke_width_css: String,
     text_color: String,
@@ -288,8 +302,10 @@ impl InfoCssValues {
         }
         .unwrap_or_else(|| "16px".to_string());
 
+        let root_font_family = crate::config::config_root_font_family_css(effective_config);
         Self {
             font_family,
+            root_font_family,
             font_size_css,
             normal_edge_stroke_width_css: mermaid_stroke_width_px(effective_config),
             text_color: theme_token(effective_config, "textColor", "#333"),
@@ -324,7 +340,7 @@ impl InfoCssValues {
         I: Copy + std::fmt::Display,
     {
         write_mermaid_common_neo_css_to(out, id, &self.neo)?;
-        write_mermaid_base_css_root_rule_to(out, id, &self.font_family)
+        write_mermaid_base_css_root_rule_to(out, id, &self.root_font_family)
     }
 }
 
@@ -407,6 +423,7 @@ where
 }
 
 #[cfg(feature = "layout-cytoscape")]
+#[cfg(feature = "diagram-architecture")]
 pub(super) struct ArchitectureCssParts {
     pub(super) css: String,
     pub(super) font_family: String,
@@ -414,6 +431,7 @@ pub(super) struct ArchitectureCssParts {
 }
 
 #[cfg(feature = "layout-cytoscape")]
+#[cfg(feature = "diagram-architecture")]
 pub(super) fn architecture_css_parts_with_config<I>(
     diagram_id: I,
     effective_config: &serde_json::Value,
@@ -499,7 +517,10 @@ where
 
     write_mermaid_common_neo_css(&mut out, id, effective_config);
     // Keep `:root` last (matches upstream Mermaid SVG baselines).
-    out.push_str(&mermaid_base_css_root_rule(id, &font_family));
+    out.push_str(&mermaid_base_css_root_rule(
+        id,
+        &crate::config::config_root_font_family_css(effective_config),
+    ));
     ArchitectureCssParts {
         css: out,
         font_family,
@@ -509,6 +530,7 @@ where
 
 #[cfg(feature = "layout-cytoscape")]
 #[cfg_attr(not(test), allow(dead_code))]
+#[cfg(feature = "diagram-architecture")]
 pub(super) fn architecture_css_with_config<I>(
     diagram_id: I,
     effective_config: &serde_json::Value,
@@ -519,6 +541,7 @@ where
     architecture_css_parts_with_config(diagram_id, effective_config).css
 }
 
+#[cfg(feature = "diagram-requirement")]
 pub(super) fn requirement_css<I>(diagram_id: I, effective_config: &serde_json::Value) -> String
 where
     I: Copy + std::fmt::Display,
@@ -616,6 +639,7 @@ where
     out
 }
 
+#[cfg(feature = "diagram-er")]
 pub(super) fn er_css<I>(diagram_id: I, effective_config: &serde_json::Value) -> Result<String>
 where
     I: Copy + std::fmt::Display,
@@ -732,7 +756,8 @@ where
     let _ = write!(
         &mut out,
         r#"#{} [data-look=neo].labelBkg{{background-color:{};}}"#,
-        id, label_background
+        id,
+        css_rgba_fade(&tertiary_color, 0.5)?
     );
     let _ = write!(
         &mut out,
@@ -740,10 +765,14 @@ where
         id, cluster_bkg, cluster_border, id, title_color, id, title_color
     );
     write_mermaid_common_neo_css(&mut out, id, effective_config);
-    out.push_str(&mermaid_base_css_root_rule(id, &font));
+    out.push_str(&mermaid_base_css_root_rule(
+        id,
+        &crate::config::config_root_font_family_css(effective_config),
+    ));
     Ok(out)
 }
 
+#[cfg(feature = "diagram-pie")]
 fn pie_theme_option(
     effective_config: &serde_json::Value,
     key: &str,
@@ -752,6 +781,7 @@ fn pie_theme_option(
     SvgTheme::new(effective_config).css_value(key, default_value)
 }
 
+#[cfg(feature = "diagram-pie")]
 pub(super) struct PieCss {
     info: InfoCssValues,
     pie_stroke_color: String,
@@ -767,6 +797,7 @@ pub(super) struct PieCss {
     pie_legend_text_color: String,
 }
 
+#[cfg(feature = "diagram-pie")]
 impl PieCss {
     pub(super) fn new(effective_config: &serde_json::Value) -> Self {
         let info = InfoCssValues::new(effective_config, InfoCssFontSizeSource::ThemeThenTopLevel);
@@ -842,6 +873,7 @@ impl PieCss {
     }
 }
 
+#[cfg(feature = "diagram-sankey")]
 pub(super) fn sankey_css<I>(diagram_id: I, effective_config: &serde_json::Value) -> String
 where
     I: Copy + std::fmt::Display,
@@ -872,6 +904,7 @@ where
     out
 }
 
+#[cfg(feature = "diagram-treemap")]
 pub(super) fn treemap_css<I>(diagram_id: I, effective_config: &serde_json::Value) -> Result<String>
 where
     I: Copy + std::fmt::Display,
@@ -908,6 +941,7 @@ where
     Ok(out)
 }
 
+#[cfg(feature = "diagram-xychart")]
 pub(super) fn push_xychart_css<I>(out: &mut String, diagram_id: I)
 where
     I: Copy + std::fmt::Display,
@@ -918,6 +952,7 @@ where
     info_css_into(out, diagram_id);
 }
 
+#[cfg(feature = "diagram-gantt")]
 pub(super) fn gantt_css<I>(diagram_id: I, effective_config: &serde_json::Value) -> String
 where
     I: Copy + std::fmt::Display,
@@ -1117,5 +1152,5 @@ where
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "all-diagrams"))]
 mod tests;

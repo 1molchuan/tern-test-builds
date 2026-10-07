@@ -12,6 +12,7 @@ pub(crate) struct ClassConfigView<'a> {
     effective_config: &'a Value,
     flowchart_config: &'a Value,
     class_config: &'a Value,
+    state_config: &'a Value,
     theme_variables: &'a Value,
 }
 
@@ -21,6 +22,7 @@ impl<'a> ClassConfigView<'a> {
             effective_config,
             flowchart_config: effective_config.get("flowchart").unwrap_or(&Value::Null),
             class_config: effective_config.get("class").unwrap_or(&Value::Null),
+            state_config: effective_config.get("state").unwrap_or(&Value::Null),
             theme_variables: effective_config
                 .get("themeVariables")
                 .unwrap_or(&Value::Null),
@@ -54,6 +56,10 @@ impl<'a> ClassConfigView<'a> {
         config_f64(self.flowchart_config, &[key])
     }
 
+    fn state_compat_f64(&self, key: &str) -> Option<f64> {
+        config_f64(self.state_config, &[key])
+    }
+
     fn class_compat_f64(&self, key: &str) -> Option<f64> {
         config_f64(self.class_config, &[key])
     }
@@ -67,18 +73,14 @@ impl<'a> ClassConfigView<'a> {
     }
 
     pub(super) fn layout_settings(&self) -> ClassLayoutSettings {
-        let conf = self.diagram_config();
-        let nodesep = config_f64(conf, &["nodeSpacing"]).unwrap_or(50.0);
-        let ranksep = config_f64(conf, &["rankSpacing"]).unwrap_or(50.0);
+        let nodesep = self.layout_spacing("nodeSpacing");
+        let ranksep = self.layout_spacing("rankSpacing");
 
         let node_html_labels = self.root_bool("htmlLabels").unwrap_or(true);
-        let edge_html_labels = self
-            .flowchart_bool("htmlLabels")
-            .or_else(|| self.root_bool("htmlLabels"))
-            .unwrap_or(true);
+        let edge_html_labels = self.render_edge_html_labels();
         let wrap_mode_node = class_wrap_mode(node_html_labels);
         let wrap_mode_label = class_wrap_mode(edge_html_labels);
-        let text_style = self.text_style_for_wrap_mode(wrap_mode_node);
+        let text_style = self.render_text_style(self.render_font_size());
         let html_calc_text_style = self.html_calculate_text_style();
 
         ClassLayoutSettings {
@@ -106,13 +108,20 @@ impl<'a> ClassConfigView<'a> {
         }
     }
 
-    fn text_style_for_wrap_mode(&self, wrap_mode: WrapMode) -> TextStyle {
-        TextStyle {
-            font_family: self.text_font_family(),
-            font_size: self.font_size_for_wrap_mode(wrap_mode),
-            font_weight: None,
-            font_style: None,
-        }
+    fn layout_spacing(&self, key: &str) -> f64 {
+        let renderer_spacing = self
+            .state_compat_f64(key)
+            .filter(|value| *value != 0.0)
+            .unwrap_or(50.0);
+        [
+            self.root_compat_f64(key),
+            Some(renderer_spacing),
+            self.flowchart_compat_f64(key),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|value| *value != 0.0)
+        .unwrap_or(50.0)
     }
 
     pub(crate) fn html_calculate_text_style(&self) -> TextStyle {
@@ -127,6 +136,12 @@ impl<'a> ClassConfigView<'a> {
         }
     }
 
+    pub(crate) fn interface_wrapping_width(&self) -> f64 {
+        self.flowchart_compat_f64("wrappingWidth")
+            .filter(|width| width.is_finite() && *width > 0.0)
+            .unwrap_or(crate::text::MERMAID_CREATE_TEXT_DEFAULT_WIDTH_PX)
+    }
+
     pub(crate) fn render_diagram_html_labels(&self) -> bool {
         self.root_bool("htmlLabels").unwrap_or(true)
     }
@@ -137,11 +152,8 @@ impl<'a> ClassConfigView<'a> {
             .unwrap_or(true)
     }
 
-    pub(crate) fn render_font_size(&self, diagram_use_html_labels: bool) -> f64 {
-        if diagram_use_html_labels {
-            return 16.0;
-        }
-
+    pub(crate) fn render_font_size(&self) -> f64 {
+        // HTML labels inherit the same root SVG theme font size as SVG labels.
         config_f64_explicit_css_px(self.effective_config, &["themeVariables", "fontSize"])
             .unwrap_or(16.0)
             .max(1.0)
@@ -202,16 +214,6 @@ impl<'a> ClassConfigView<'a> {
             .or_else(|| self.theme_string("fontFamily"))
             .or_else(|| Some(DEFAULT_CLASS_FONT_FAMILY.to_string()))
     }
-
-    fn font_size_for_wrap_mode(&self, wrap_mode: WrapMode) -> f64 {
-        match wrap_mode {
-            WrapMode::HtmlLike => 16.0,
-            WrapMode::SvgLike | WrapMode::SvgLikeSingleRun => {
-                config_f64_explicit_css_px(self.effective_config, &["themeVariables", "fontSize"])
-                    .unwrap_or(16.0)
-            }
-        }
-    }
 }
 
 pub(super) struct ClassLayoutSettings {
@@ -255,13 +257,17 @@ mod tests {
             },
             "flowchart": {
                 "htmlLabels": true,
-                "nodeSpacing": "70",
-                "rankSpacing": "80",
+                "nodeSpacing": "11",
+                "rankSpacing": "12",
                 "padding": "17",
                 "subGraphTitleMargin": {
                     "top": "3",
                     "bottom": "4"
                 }
+            },
+            "state": {
+                "nodeSpacing": "70",
+                "rankSpacing": "80"
             },
             "class": {
                 "padding": "30",
@@ -274,7 +280,7 @@ mod tests {
         assert_eq!(settings.nodesep, 70.0);
         assert_eq!(settings.ranksep, 80.0);
         assert_eq!(settings.wrap_mode_node, WrapMode::SvgLike);
-        assert_eq!(settings.wrap_mode_label, WrapMode::HtmlLike);
+        assert_eq!(settings.wrap_mode_label, WrapMode::SvgLike);
         assert_eq!(settings.wrap_mode_note, WrapMode::SvgLike);
         assert_eq!(settings.class_padding, 30.0);
         assert_eq!(settings.namespace_padding, 17.0);
@@ -292,6 +298,26 @@ mod tests {
         assert_eq!(settings.wrap_probe_font_size, 18.0);
         assert_eq!(settings.title_margin_top, 3.0);
         assert_eq!(settings.title_margin_bottom, 4.0);
+    }
+
+    #[test]
+    fn class_layout_settings_use_root_spacing_before_renderer_spacing() {
+        let cfg = json!({
+            "nodeSpacing": 90,
+            "rankSpacing": "91",
+            "state": {
+                "nodeSpacing": 70,
+                "rankSpacing": 80
+            },
+            "flowchart": {
+                "nodeSpacing": 11,
+                "rankSpacing": 12
+            }
+        });
+        let settings = ClassConfigView::new(&cfg).layout_settings();
+
+        assert_eq!(settings.nodesep, 90.0);
+        assert_eq!(settings.ranksep, 91.0);
     }
 
     #[test]
@@ -317,7 +343,7 @@ mod tests {
 
         assert!(!config.render_diagram_html_labels());
         assert!(!config.render_edge_html_labels());
-        assert_eq!(config.render_font_size(false), 24.0);
+        assert_eq!(config.render_font_size(), 24.0);
         assert_eq!(config.render_font_size_css(), "24px");
         assert_eq!(config.wrap_probe_font_size(), 18.0);
         assert_eq!(config.render_class_padding(), 12.0);

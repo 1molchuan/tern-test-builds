@@ -128,6 +128,30 @@ const DARK: &[(&str, &str)] = &[
 	("altBackground", "#18181b"),
 ];
 
+/// Variables mermaid derives from [`LIGHT`] that merman 0.8.0 derives
+/// differently from 0.8.0-alpha.6, pinned to alpha.6's values, which the
+/// page's mermaid 11.16 rendering matched: state labels (0.8.0 copies
+/// `stateBkg`, white on white), the end state's fill, state cluster and edge
+/// label boxes, flowchart `.arrowheadPath` and the tooltip border.
+const LIGHT_DERIVED: &[(&str, &str)] = &[
+	("stateLabelColor", "#333"),
+	("innerEndBackground", "hsl(40.5882352941, 60%, 83.3333333333%)"),
+	("compositeTitleBackground", "#fff4dd"),
+	("labelBackgroundColor", "#fff4dd"),
+	("arrowheadColor", "#8b909c"),
+	("border2", "#d8dbe2"),
+];
+
+/// [`LIGHT_DERIVED`] for [`DARK`].
+const DARK_DERIVED: &[(&str, &str)] = &[
+	("stateLabelColor", "#eee"),
+	("innerEndBackground", "hsl(40.5882352941, 60%, 100%)"),
+	("compositeTitleBackground", "#fff4dd"),
+	("labelBackgroundColor", "#fff4dd"),
+	("arrowheadColor", "#6b6e77"),
+	("border2", "#2a2b2f"),
+];
+
 /// Page tokens the `.mmd svg` overrides read through `var(...)`.
 struct Tokens {
 	/// `--t3` (light L18; dark: the kit's): tertiary text.
@@ -145,10 +169,17 @@ const fn tokens(theme: Theme) -> Tokens {
 
 /// The full `mermaid.initialize` object (L1245-1251) for `theme`, with the
 /// page's `.mmd svg` overrides carried as `themeCSS`.
+///
+/// merman 0.8.0 defaults to mermaid 12's appearance (ELK layout, `neo` look,
+/// 120px `wrappingWidth` and `minNodeWidth`); `layout`, `look` and the
+/// flowchart/state `wrappingWidth`/`minNodeWidth` pin the page's mermaid 11
+/// defaults instead.
 pub fn site_config(theme: Theme) -> Value {
 	json!({
 		"startOnLoad": false,
 		"theme": "base",
+		"layout": "dagre",
+		"look": "classic",
 		"securityLevel": "strict",
 		"fontFamily": FONT,
 		"flowchart": {
@@ -157,6 +188,8 @@ pub fn site_config(theme: Theme) -> Value {
 			"rankSpacing": RANK_SPACING,
 			"padding": 10,
 			"htmlLabels": true,
+			"wrappingWidth": 200,
+			"minNodeWidth": 0,
 		},
 		"sequence": {
 			"mirrorActors": false,
@@ -168,7 +201,13 @@ pub fn site_config(theme: Theme) -> Value {
 		// mermaid 11's dagre wrapper spaces every diagram it lays out with
 		// `flowchart.nodeSpacing`/`rankSpacing`; merman reads the state
 		// diagram's own keys, so they carry the same values.
-		"state": { "padding": 8, "nodeSpacing": NODE_SPACING, "rankSpacing": RANK_SPACING },
+		"state": {
+			"padding": 8,
+			"nodeSpacing": NODE_SPACING,
+			"rankSpacing": RANK_SPACING,
+			"wrappingWidth": 200,
+			"minNodeWidth": 0,
+		},
 		"themeVariables": theme_variables(theme),
 		"themeCSS": theme_css(theme),
 	})
@@ -190,13 +229,17 @@ const fn theme_pairs(theme: Theme) -> &'static [(&'static str, &'static str)] {
 	}
 }
 
-/// `THEMES[themeName]` (L1211-1239).
+/// `THEMES[themeName]` (L1211-1239), plus [`LIGHT_DERIVED`]/[`DARK_DERIVED`].
 fn theme_variables(theme: Theme) -> Value {
 	let pairs = theme_pairs(theme);
-	let mut map = Map::with_capacity(pairs.len() + 2);
+	let derived = match theme {
+		Theme::Light => LIGHT_DERIVED,
+		Theme::Dark => DARK_DERIVED,
+	};
+	let mut map = Map::with_capacity(pairs.len() + derived.len() + 2);
 	map.insert("fontFamily".to_owned(), FONT.into());
 	map.insert("darkMode".to_owned(), (theme == Theme::Dark).into());
-	for &(key, value) in pairs {
+	for &(key, value) in pairs.iter().chain(derived) {
 		map.insert(key.to_owned(), value.into());
 	}
 	Value::Object(map)

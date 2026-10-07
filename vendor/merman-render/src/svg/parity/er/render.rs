@@ -2,6 +2,31 @@ use super::super::*;
 
 // ER diagram SVG renderer implementation (split from parity.rs).
 
+// ELK overwrites the model curve after routing; Dagre retains ER's basis curve.
+fn er_edge_path_d(
+    points: &[crate::model::LayoutPoint],
+    is_elk_layout: bool,
+    missing_section: bool,
+) -> String {
+    if missing_section {
+        return super::super::curve::curve_linear_path_d(points);
+    }
+    if is_elk_layout {
+        return super::super::curve::curve_rounded_path_d_and_bounds(points, 5.0, false, None).0;
+    }
+    if let [a, b] = points {
+        return curve_basis_path_d(&[
+            a.clone(),
+            crate::model::LayoutPoint {
+                x: (a.x + b.x) / 2.0,
+                y: (a.y + b.y) / 2.0,
+            },
+            b.clone(),
+        ]);
+    }
+    curve_basis_path_d(points)
+}
+
 fn is_er_redux_color_theme(effective_config: &serde_json::Value) -> bool {
     matches!(
         SvgTheme::new(effective_config).theme_name().as_str(),
@@ -32,32 +57,26 @@ fn er_color_indices(
         .collect()
 }
 
-fn er_theme_color_limit(effective_config: &serde_json::Value) -> usize {
-    config_f64(effective_config, &["themeVariables", "THEME_COLOR_LIMIT"])
-        .filter(|value| value.is_finite())
-        .map(|value| value.clamp(0.0, 64.0).ceil() as usize)
-        .unwrap_or(12)
-}
-
 fn er_redux_color_css<I>(
     diagram_id: I,
     data_look: &str,
     border_colors: &[String],
     background_colors: &[String],
-    theme_color_limit: usize,
 ) -> String
 where
     I: Copy + std::fmt::Display,
 {
     let mut out = String::new();
-    for index in 0..theme_color_limit {
-        let Some(border_color) = border_colors.get(index) else {
-            continue;
+    for (index, border_color) in border_colors.iter().enumerate() {
+        let border_color = border_color.trim();
+        let fill = if background_colors.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "fill:{};",
+                background_colors[index % background_colors.len()].trim()
+            )
         };
-        let fill = background_colors
-            .get(index)
-            .map(|color| format!("fill:{color};"))
-            .unwrap_or_default();
         let _ = write!(
             &mut out,
             r#"#{} [data-look="{}"][data-color-id="color-{}"].node path{{stroke:{};{}}}#{} [data-look="{}"][data-color-id="color-{}"].node rect{{stroke:{};{}}}"#,
@@ -268,6 +287,8 @@ struct ErSubgraphRenderContext<'a> {
     data_look: &'a str,
     classes: &'a indexmap::IndexMap<String, crate::er::ErClassDef>,
     use_html_labels: bool,
+    measurer: &'a dyn crate::text::TextMeasurer,
+    label_style: &'a crate::text::TextStyle,
     translate_x: f64,
     translate_y: f64,
 }
@@ -308,10 +329,9 @@ fn render_er_subgraph_cluster(
     let title_height = cluster.title_label.height.max(0.0);
     let title_x = cluster.title_label.x + context.translate_x;
     let title_y = cluster.title_label.y + context.translate_y;
-    let title_fragment = er_subgraph_label_fragment(subgraph);
     let _ = write!(
         out,
-        r#"<g id="{}-{}" class="{}" data-look="{}"><rect class="basic label-container" {} x="{}" y="{}" width="{}" height="{}"/><g class="cluster-label" transform="translate({}, {})"><foreignObject x="{}" y="{}" width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; text-align: center;"><span class="nodeLabel" {}>{}</span></div></foreignObject></g></g>"#,
+        r#"<g id="{}-{}" class="{}" data-look="{}"><rect class="basic label-container" {} x="{}" y="{}" width="{}" height="{}"/>"#,
         escape_xml(&format!("{}", context.diagram_id)),
         escape_xml(&subgraph.id),
         escape_xml(&class_attr),
@@ -321,19 +341,47 @@ fn render_er_subgraph_cluster(
         fmt(top),
         fmt(width),
         fmt(height),
-        fmt(title_x),
-        fmt(title_y),
-        fmt(-title_width / 2.0),
-        fmt(-title_height / 2.0),
-        fmt(title_width),
-        fmt(title_height),
-        text_style_attr,
-        if context.use_html_labels {
-            title_fragment
-        } else {
-            escape_xml(&subgraph.title)
-        }
     );
+    if context.use_html_labels {
+        let _ = write!(
+            out,
+            r#"<g class="cluster-label" transform="translate({}, {})"><foreignObject x="{}" y="{}" width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; text-align: center;"><span class="nodeLabel" {}>{}</span></div></foreignObject></g>"#,
+            fmt(title_x),
+            fmt(title_y),
+            fmt(-title_width / 2.0),
+            fmt(-title_height / 2.0),
+            fmt(title_width),
+            fmt(title_height),
+            text_style_attr,
+            er_subgraph_label_fragment(subgraph),
+        );
+    } else {
+        let _ = write!(
+            out,
+            r#"<g class="cluster-label" transform="translate({}, {})" {}>"#,
+            fmt(title_x),
+            fmt(title_y - title_height / 2.0),
+            text_style_attr.replace("color:", "fill:"),
+        );
+        if subgraph.label_type == "string" || subgraph.label_type == "text" {
+            super::super::label::write_svg_text_centered_from_create_text_source_with_style(
+                out,
+                &subgraph.title,
+                &style_decls_with_important(&text_styles).replace("color:", "fill:"),
+            );
+        } else {
+            super::super::label::write_svg_text_markdown_wrapped_centered_with_style(
+                out,
+                &subgraph.title,
+                &style_decls_with_important(&text_styles).replace("color:", "fill:"),
+                context.measurer,
+                context.label_style,
+                None,
+            );
+        }
+        out.push_str("</g>");
+    }
+    out.push_str("</g>");
     out.push('\n');
 }
 
@@ -426,7 +474,6 @@ pub(crate) fn render_er_diagram_svg_model(
     } else {
         Vec::new()
     };
-    let theme_color_limit = er_theme_color_limit(effective_config);
     let color_indices = er_color_indices(model);
 
     // Mermaid's computed theme variables are not currently present in `effective_config`.
@@ -498,7 +545,65 @@ pub(crate) fn render_er_diagram_svg_model(
         };
         (self_loop, idx, 0)
     }
-    edges.sort_by_key(er_edge_sort_key);
+    edges.sort_by_key(|edge| {
+        let (self_loop, index, secondary) = er_edge_sort_key(edge);
+        (if is_elk_layout { 0 } else { self_loop }, index, secondary)
+    });
+
+    // Box and Rectpacking intentionally leave sections empty. Resolve their paint geometry
+    // before measuring bounds, while retaining provenance to select a linear curve below.
+    let mut missing_sections = rustc_hash::FxHashSet::default();
+    if is_elk_layout {
+        let nodes_by_id: rustc_hash::FxHashMap<_, _> =
+            nodes.iter().map(|node| (node.id.as_str(), node)).collect();
+        for edge in &mut edges {
+            if edge.points.is_empty()
+                && let (Some(start), Some(end)) = (
+                    nodes_by_id.get(edge.from.as_str()),
+                    nodes_by_id.get(edge.to.as_str()),
+                )
+            {
+                edge.points = crate::elk_geometry::missing_rect_section_points(start, end);
+                if let Some(label) = &mut edge.label {
+                    let first = &edge.points[0];
+                    let last = &edge.points[edge.points.len() - 1];
+                    label.x = (first.x + last.x) / 2.0;
+                    label.y = (first.y + last.y) / 2.0;
+                }
+                missing_sections.insert(edge.id.clone());
+            }
+        }
+    }
+
+    if is_elk_layout {
+        for edge in &edges {
+            options
+                .work_meter()
+                .charge(edge.points.len().saturating_add(2))?;
+        }
+        if effective_config
+            .pointer("/elk/straightenEdges")
+            .and_then(serde_json::Value::as_bool)
+            != Some(false)
+        {
+            crate::elk_terminal_jogs::straighten_edge_terminals(&mut edges, |units| {
+                options.work_meter().charge(units).map_err(Into::into)
+            })?;
+        }
+        crate::elk_terminal_jogs::separate_opposite_edge_labels(
+            edges.iter_mut().map(|edge| {
+                let has_label = er_rel_idx_from_edge_id(&edge.id)
+                    .and_then(|index| model.relationships.get(index))
+                    .is_some_and(|relation| !relation.role_a.is_empty());
+                (
+                    edge.from.as_str(),
+                    edge.to.as_str(),
+                    if has_label { edge.label.as_mut() } else { None },
+                )
+            }),
+            |units| options.work_meter().charge(units).map_err(Into::into),
+        )?;
+    }
 
     let include_md_parent = edges.iter().any(|e| {
         matches!(
@@ -626,7 +731,6 @@ pub(crate) fn render_er_diagram_svg_model(
         data_look,
         &redux_border_colors,
         &redux_background_colors,
-        theme_color_limit,
     );
     insert_er_redux_color_css(&mut css, diagram_id, &redux_color_css);
     let _ = write!(&mut out, r#"<style>{css}</style>"#);
@@ -634,7 +738,7 @@ pub(crate) fn render_er_diagram_svg_model(
     // Mermaid wraps diagram content (defs + root) in a single `<g>` element.
     out.push_str("<g>");
 
-    // Markers ported from Mermaid `@11.12.2` `erMarkers.js`.
+    // Mermaid 12 erRenderer-unified selects the themed marker variants only for Neo.
     // Note: ids follow Mermaid marker rules: `${diagramId}_${diagramType}-${markerType}{Start|End}`.
     // Mermaid's ER unified renderer enables four marker types by default; include MD_PARENT only if used.
     let diagram_type_esc = escape_xml(diagram_type);
@@ -648,16 +752,52 @@ pub(crate) fn render_er_diagram_svg_model(
         );
     }
 
+    let neo_markers = data_look == "neo";
+    let marker_units = if neo_markers {
+        r#" markerUnits="userSpaceOnUse""#
+    } else {
+        ""
+    };
+    let marker_stroke = if neo_markers {
+        let stroke_width = config_string(effective_config, &["themeVariables", "strokeWidth"])
+            .or_else(|| {
+                effective_config
+                    .pointer("/themeVariables/strokeWidth")
+                    .map(ToString::to_string)
+            })
+            .unwrap_or_else(|| "undefined".to_owned());
+        format!(r#" stroke-width="{}""#, escape_xml(&stroke_width))
+    } else {
+        String::new()
+    };
+    let marker_background = if neo_markers {
+        effective_config
+            .pointer("/themeVariables/mainBkg")
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string())
+            })
+            .unwrap_or_else(|| "white".to_owned())
+    } else {
+        "white".to_owned()
+    };
+    let marker_background = escape_xml(&marker_background);
+    let zero_more_start_x = if neo_markers { "45.5" } else { "48" };
+    let zero_more_end_x = if neo_markers { "11" } else { "9" };
+
     let _ = writeln!(
         &mut out,
-        r#"<defs><marker id="{diagram_id}_{diagram_type_esc}-onlyOneStart" class="marker onlyOne er" refX="0" refY="9" markerWidth="18" markerHeight="18" orient="auto"><path d="M9,0 L9,18 M15,0 L15,18"/></marker></defs>
-<defs><marker id="{diagram_id}_{diagram_type_esc}-onlyOneEnd" class="marker onlyOne er" refX="18" refY="9" markerWidth="18" markerHeight="18" orient="auto"><path d="M3,0 L3,18 M9,0 L9,18"/></marker></defs>
-<defs><marker id="{diagram_id}_{diagram_type_esc}-zeroOrOneStart" class="marker zeroOrOne er" refX="0" refY="9" markerWidth="30" markerHeight="18" orient="auto"><circle fill="white" cx="21" cy="9" r="6"/><path d="M9,0 L9,18"/></marker></defs>
-<defs><marker id="{diagram_id}_{diagram_type_esc}-zeroOrOneEnd" class="marker zeroOrOne er" refX="30" refY="9" markerWidth="30" markerHeight="18" orient="auto"><circle fill="white" cx="9" cy="9" r="6"/><path d="M21,0 L21,18"/></marker></defs>
-<defs><marker id="{diagram_id}_{diagram_type_esc}-oneOrMoreStart" class="marker oneOrMore er" refX="18" refY="18" markerWidth="45" markerHeight="36" orient="auto"><path d="M0,18 Q 18,0 36,18 Q 18,36 0,18 M42,9 L42,27"/></marker></defs>
-<defs><marker id="{diagram_id}_{diagram_type_esc}-oneOrMoreEnd" class="marker oneOrMore er" refX="27" refY="18" markerWidth="45" markerHeight="36" orient="auto"><path d="M3,9 L3,27 M9,18 Q27,0 45,18 Q27,36 9,18"/></marker></defs>
-<defs><marker id="{diagram_id}_{diagram_type_esc}-zeroOrMoreStart" class="marker zeroOrMore er" refX="18" refY="18" markerWidth="57" markerHeight="36" orient="auto"><circle fill="white" cx="48" cy="18" r="6"/><path d="M0,18 Q18,0 36,18 Q18,36 0,18"/></marker></defs>
-<defs><marker id="{diagram_id}_{diagram_type_esc}-zeroOrMoreEnd" class="marker zeroOrMore er" refX="39" refY="18" markerWidth="57" markerHeight="36" orient="auto"><circle fill="white" cx="9" cy="18" r="6"/><path d="M21,18 Q39,0 57,18 Q39,36 21,18"/></marker></defs>"#
+        r#"<defs><marker id="{diagram_id}_{diagram_type_esc}-onlyOneStart" class="marker onlyOne er" refX="0" refY="9" markerWidth="18" markerHeight="18" orient="auto"{marker_units}><path d="M9,0 L9,18 M15,0 L15,18"{marker_stroke}/></marker></defs>
+<defs><marker id="{diagram_id}_{diagram_type_esc}-onlyOneEnd" class="marker onlyOne er" refX="18" refY="9" markerWidth="18" markerHeight="18" orient="auto"{marker_units}><path d="M3,0 L3,18 M9,0 L9,18"{marker_stroke}/></marker></defs>
+<defs><marker id="{diagram_id}_{diagram_type_esc}-zeroOrOneStart" class="marker zeroOrOne er" refX="0" refY="9" markerWidth="30" markerHeight="18" orient="auto"{marker_units}><circle fill="{marker_background}" cx="21" cy="9" r="6"{marker_stroke}/><path d="M9,0 L9,18"{marker_stroke}/></marker></defs>
+<defs><marker id="{diagram_id}_{diagram_type_esc}-zeroOrOneEnd" class="marker zeroOrOne er" refX="30" refY="9" markerWidth="30" markerHeight="18" orient="auto"{marker_units}><circle fill="{marker_background}" cx="9" cy="9" r="6"{marker_stroke}/><path d="M21,0 L21,18"{marker_stroke}/></marker></defs>
+<defs><marker id="{diagram_id}_{diagram_type_esc}-oneOrMoreStart" class="marker oneOrMore er" refX="18" refY="18" markerWidth="45" markerHeight="36" orient="auto"{marker_units}><path d="M0,18 Q 18,0 36,18 Q 18,36 0,18 M42,9 L42,27"{marker_stroke}/></marker></defs>
+<defs><marker id="{diagram_id}_{diagram_type_esc}-oneOrMoreEnd" class="marker oneOrMore er" refX="27" refY="18" markerWidth="45" markerHeight="36" orient="auto"{marker_units}><path d="M3,9 L3,27 M9,18 Q27,0 45,18 Q27,36 9,18"{marker_stroke}/></marker></defs>
+<defs><marker id="{diagram_id}_{diagram_type_esc}-zeroOrMoreStart" class="marker zeroOrMore er" refX="18" refY="18" markerWidth="57" markerHeight="36" orient="auto"{marker_units}><circle fill="{marker_background}" cx="{zero_more_start_x}" cy="18" r="6"{marker_stroke}/><path d="M0,18 Q18,0 36,18 Q18,36 0,18"{marker_stroke}/></marker></defs>
+<defs><marker id="{diagram_id}_{diagram_type_esc}-zeroOrMoreEnd" class="marker zeroOrMore er" refX="39" refY="18" markerWidth="57" markerHeight="36" orient="auto"{marker_units}><circle fill="{marker_background}" cx="{zero_more_end_x}" cy="18" r="6"{marker_stroke}/><path d="M21,18 Q39,0 57,18 Q39,36 21,18"{marker_stroke}/></marker></defs>"#
     );
     options.checkpoint_emit()?;
 
@@ -696,33 +836,87 @@ pub(crate) fn render_er_diagram_svg_model(
         diagram_id,
         data_look,
         classes: &model.classes,
-        use_html_labels: matches!(entity_wrap_mode, crate::text::WrapMode::HtmlLike),
+        use_html_labels: edge_html_labels,
+        measurer,
+        label_style: &label_style,
         translate_x,
         translate_y,
     };
 
-    // Mermaid 11.17 renders both providers through the common layout painter. The provider only
-    // changes the edge group name and z-order: ELK lowers `.edges` beneath `.clusters`, while
-    // Dagre keeps the ordinary `edgePaths` group after clusters.
+    // Mermaid 12 keeps edges above clusters and below nodes for every layout.
     let _ = writeln!(&mut out, r#"<g class="root">"#);
-    if !is_elk_layout {
-        if layout.clusters.is_empty() {
-            out.push_str(r#"<g class="clusters"/>"#);
-        } else {
-            out.push_str(r#"<g class="clusters">"#);
-            render_er_subgraph_clusters(&mut out, &layout.clusters, model, subgraph_context);
-            out.push_str("</g>");
-        }
+    if layout.clusters.is_empty() {
+        out.push_str(r#"<g class="clusters"/>"#);
+    } else {
+        out.push_str(r#"<g class="clusters">"#);
+        render_er_subgraph_clusters(&mut out, &layout.clusters, model, subgraph_context);
+        out.push_str("</g>");
     }
 
     if is_elk_layout {
-        out.push_str(r#"<g class="edges edgePath">"#);
+        out.push_str(r#"<g class="edges edgePaths">"#);
     } else {
         out.push_str(r#"<g class="edgePaths">"#);
     }
+    let line_hops_enabled = is_elk_layout
+        && options.debug.include_edges
+        && effective_config
+            .pointer("/elk/lineHops")
+            .and_then(serde_json::Value::as_bool)
+            != Some(false);
+    let shifted_hop_points: Vec<Vec<crate::model::LayoutPoint>> = if line_hops_enabled {
+        options
+            .work_meter()
+            .charge(edges.iter().fold(0usize, |work, edge| {
+                work.saturating_add(edge.points.len()).saturating_add(1)
+            }))?;
+        edges
+            .iter()
+            .map(|edge| {
+                edge.points
+                    .iter()
+                    .map(|point| crate::model::LayoutPoint {
+                        x: point.x + translate_x,
+                        y: point.y + translate_y,
+                    })
+                    .collect()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let hop_paths = if line_hops_enabled {
+        options.work_meter().charge(edges.len())?;
+        let hop_edges: Vec<_> = edges
+            .iter()
+            .zip(&shifted_hop_points)
+            .map(|(edge, points)| {
+                super::super::line_hops::LineHopEdge {
+                    id: edge.id.as_str(),
+                    points,
+                    curve: Some(if missing_sections.contains(&edge.id) {
+                        "linear"
+                    } else {
+                        "rounded"
+                    }),
+                    // ER cardinality markers do not shorten the routed path terminals.
+                    arrow_type_start: None,
+                    arrow_type_end: None,
+                }
+            })
+            .collect();
+        super::super::line_hops::elk_line_hop_paths(
+            effective_config,
+            &hop_edges,
+            options.work_meter(),
+        )?
+    } else {
+        std::collections::HashMap::new()
+    };
     if options.debug.include_edges {
         for e in &edges {
-            if e.points.len() < 2 {
+            let missing_section = missing_sections.contains(&e.id);
+            if e.points.is_empty() || (!missing_section && e.points.len() < 2) {
                 continue;
             }
             let edge_dom_id = er_edge_dom_id(&e.id, &model.relationships);
@@ -745,26 +939,50 @@ pub(crate) fn render_er_diagram_svg_model(
                 .collect();
             let data_points = base64::engine::general_purpose::STANDARD
                 .encode(serde_json::to_vec(&shifted).unwrap_or_default());
-            let mut curve_points = shifted.clone();
-            if curve_points.len() == 2 {
-                let a = &curve_points[0];
-                let b = &curve_points[1];
-                curve_points.insert(
-                    1,
-                    crate::model::LayoutPoint {
-                        x: (a.x + b.x) / 2.0,
-                        y: (a.y + b.y) / 2.0,
-                    },
+            let original_d = er_edge_path_d(&shifted, is_elk_layout, missing_section);
+            let hopped_d = hop_paths.get(e.id.as_str()).map(String::as_str);
+            let d = hopped_d.unwrap_or(&original_d);
+
+            let mut edge_style = String::new();
+            if data_look == "neo"
+                && let Some(length) = super::super::svg_path_length_from_d(&original_d)
+            {
+                super::super::edge_path::write_neo_edge_mask(
+                    &mut edge_style,
+                    length,
+                    None,
+                    None,
+                    is_dashed,
+                    false,
                 );
             }
-            let d = curve_basis_path_d(&curve_points);
+            // ELK's buildEdgeData supplies fill:none when the ER model has no edge style.
+            edge_style.push_str(if is_elk_layout {
+                "fill:none;;;fill:none"
+            } else {
+                "undefined;;;undefined"
+            });
+            let edge_style = if let Some(hopped_d) = hopped_d {
+                super::super::line_hops::rewrite_style_after_line_hop(
+                    &edge_style,
+                    hopped_d,
+                    options.work_meter(),
+                )?
+            } else {
+                std::borrow::Cow::Borrowed(edge_style.as_str())
+            };
 
             let _ = write!(
                 &mut out,
-                r#"<path d="{}" id="{}" class="{}" style="undefined;;;undefined" data-edge="true" data-et="edge" data-id="{}" data-points="{}" data-look="{}""#,
-                escape_xml(&d),
+                r#"<path d="{}" id="{}" class="{}" style="{}"#,
+                escape_xml(d),
                 escape_xml(&edge_svg_id),
                 escape_xml(&line_classes),
+                escape_xml(&edge_style),
+            );
+            let _ = write!(
+                &mut out,
+                r#"" data-edge="true" data-et="edge" data-id="{}" data-points="{}" data-look="{}""#,
                 escape_xml(&edge_dom_id),
                 escape_xml(&data_points),
                 escape_xml(data_look)
@@ -783,18 +1001,6 @@ pub(crate) fn render_er_diagram_svg_model(
     }
     out.push_str("</g>");
 
-    // The published `@mermaid-js/layout-elk@0.2.3` common painter lowers the edge group after
-    // insertion, so its root order is edges, clusters, edgeLabels, nodes.
-    if is_elk_layout {
-        if layout.clusters.is_empty() {
-            out.push_str(r#"<g class="clusters"/>"#);
-        } else {
-            out.push_str(r#"<g class="clusters">"#);
-            render_er_subgraph_clusters(&mut out, &layout.clusters, model, subgraph_context);
-            out.push_str("</g>");
-        }
-    }
-
     out.push_str(r#"<g class="edgeLabels">"#);
     if options.debug.include_edges {
         for e in &edges {
@@ -805,8 +1011,12 @@ pub(crate) fn render_er_diagram_svg_model(
             let rel_text = rel_text_raw.trim();
             let edge_dom_id = er_edge_dom_id(&e.id, &model.relationships);
 
+            // Mermaid's shared renderer checks `Boolean(edge.label)`: an empty role has no
+            // label wrapper, while whitespace remains a real (zero-size) label.
+            if rel_text_raw.is_empty() {
+                continue;
+            }
             let has_label_text = !rel_text.is_empty();
-            let has_whitespace_only_label = !rel_text_raw.is_empty() && rel_text.is_empty();
             let (w, h, mut cx, mut cy) = if has_label_text {
                 if let Some(lbl) = &e.label {
                     (
@@ -819,16 +1029,22 @@ pub(crate) fn render_er_diagram_svg_model(
                     (0.0, 0.0, 0.0, 0.0)
                 }
             } else {
-                (0.0, 0.0, 0.0, 0.0)
+                let (x, y) = e
+                    .label
+                    .as_ref()
+                    .map(|label| (label.x + translate_x, label.y + translate_y))
+                    .or_else(|| {
+                        super::super::edge_label_geometry::calc_label_position(&e.points)
+                            .map(|point| (point.x + translate_x, point.y + translate_y))
+                    })
+                    .unwrap_or((0.0, 0.0));
+                (0.0, 0.0, x, y)
             };
 
-            if has_label_text && w > 0.0 && h > 0.0 {
-                // Mermaid positions edge labels using Dagre's `edge.x/edge.y` by default, but it
-                // recomputes the label position along the polyline when the edge path `d` doesn't
-                // contain the midpoint coordinates (see `edges.js:isLabelCoordinateInPath`).
-                //
-                // Replicate that behavior here to match upstream DOM parity for certain curved
-                // edges (notably parallel relationship edges in ER diagrams).
+            if has_label_text && w > 0.0 && h > 0.0 && !missing_sections.contains(&e.id) {
+                // Mermaid 12.1 preserves the layout anchor and adds only the midpoint delta
+                // from paint-time clipping. ER has no additional clipping here: curve and marker
+                // projection change `d`, while both label polylines remain the layout route.
                 let shifted: Vec<crate::model::LayoutPoint> = e
                     .points
                     .iter()
@@ -837,21 +1053,10 @@ pub(crate) fn render_er_diagram_svg_model(
                         y: p.y + translate_y,
                     })
                     .collect();
-                let mut curve_points = shifted.clone();
-                if curve_points.len() == 2 {
-                    let a = &curve_points[0];
-                    let b = &curve_points[1];
-                    curve_points.insert(
-                        1,
-                        crate::model::LayoutPoint {
-                            x: (a.x + b.x) / 2.0,
-                            y: (a.y + b.y) / 2.0,
-                        },
-                    );
-                }
-                let rendered_d = curve_basis_path_d(&curve_points);
+                let rendered_d = er_edge_path_d(&shifted, is_elk_layout, false);
                 let position = super::super::edge_label_geometry::position_edge_label(
                     crate::model::LayoutPoint { x: cx, y: cy },
+                    Some(&shifted),
                     &shifted,
                     &rendered_d,
                     false,
@@ -902,22 +1107,22 @@ pub(crate) fn render_er_diagram_svg_model(
                         fmt(w),
                         fmt(h)
                     );
-                    crate::svg::parity::flowchart::write_flowchart_svg_text_centered(
+                    crate::svg::parity::label::write_svg_text_centered_from_create_text_source(
                         &mut out, rel_text, true,
                     );
                     out.push_str("</g></g></g>");
                 }
             } else {
                 if edge_html_labels {
-                    // Mermaid emits a `translate(undefined,NaN)` transform for relationship labels
-                    // that are whitespace-only (but not for fully empty strings). Preserve that
-                    // oddity for DOM parity in `structure` mode (see upstream Cypress fixture
-                    // `*_blank_or_empty_labels_007`).
-                    if has_whitespace_only_label {
-                        out.push_str(r#"<g class="edgeLabel" transform="translate(undefined,NaN)"><g class="label""#);
-                    } else {
-                        out.push_str(r#"<g class="edgeLabel"><g class="label""#);
-                    }
+                    // Whitespace is truthy to Mermaid's `hasEdgeLabel`, so it receives a
+                    // zero-size wrapper at the measured edge position. Empty strings returned
+                    // above before reaching this branch.
+                    let _ = write!(
+                        &mut out,
+                        r#"<g class="edgeLabel" transform="translate({}, {})"><g class="label""#,
+                        fmt(cx),
+                        fmt(cy)
+                    );
                     let _ = write!(
                         &mut out,
                         r#" data-id="{}""#,
@@ -925,18 +1130,19 @@ pub(crate) fn render_er_diagram_svg_model(
                     );
                     out.push_str(r#" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g>"#);
                 } else {
-                    if has_whitespace_only_label {
-                        out.push_str(r#"<g class="edgeLabel" transform="translate(undefined,NaN)"><g class="label""#);
-                    } else {
-                        out.push_str(r#"<g class="edgeLabel"><g class="label""#);
-                    }
+                    let _ = write!(
+                        &mut out,
+                        r#"<g class="edgeLabel" transform="translate({}, {})"><g class="label""#,
+                        fmt(cx),
+                        fmt(cy)
+                    );
                     let _ = write!(
                         &mut out,
                         r#" data-id="{}""#,
                         escape_xml_display(&edge_dom_id)
                     );
                     out.push_str(r#" transform="translate(0, 0)"><g><rect class="background" style="" x="0" y="-1" width="0" height="0"/>"#);
-                    crate::svg::parity::flowchart::write_flowchart_svg_text_centered(
+                    crate::svg::parity::label::write_svg_text_centered_from_create_text_source(
                         &mut out, "", true,
                     );
                     out.push_str("</g></g></g>");
@@ -964,7 +1170,15 @@ pub(crate) fn render_er_diagram_svg_model(
                     fmt(cy)
                 );
                 out.push_str(r#"<rect width="0.1" height="0.1"/>"#);
-                out.push_str(r#"<g class="label" style="" transform="translate(0, 0)"><rect/><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 10px; text-align: center;"><span class="nodeLabel"></span></div></foreignObject></g></g>"#);
+                out.push_str(r#"<g class="label" style="" transform="translate(0, 0)"><rect/>"#);
+                if entity_wrap_mode == crate::text::WrapMode::HtmlLike {
+                    out.push_str(r#"<foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 10px; text-align: center;"><span class="nodeLabel"></span></div></foreignObject>"#);
+                } else {
+                    super::super::label::write_svg_text_markdown_from_create_text_source(
+                        &mut out, "", true,
+                    );
+                }
+                out.push_str("</g></g>");
             }
             continue;
         };
@@ -983,7 +1197,11 @@ pub(crate) fn render_er_diagram_svg_model(
         } else {
             format!(
                 r#"style="{}""#,
-                escape_xml(&style_decls_with_important(&text_style_decls))
+                escape_xml(&if entity_wrap_mode == crate::text::WrapMode::HtmlLike {
+                    style_decls_with_important(&text_style_decls)
+                } else {
+                    style_decls_with_important(&text_style_decls).replace("color:", "fill:")
+                })
             )
         };
 
@@ -1043,31 +1261,32 @@ pub(crate) fn render_er_diagram_svg_model(
                 fmt(w),
                 fmt(h)
             );
-            let wrap_mode = entity_wrap_mode;
-            let label_metrics = measurer.measure_wrapped(
-                measure.label.rendered_text(),
-                &label_style,
-                None,
-                wrap_mode,
-            );
-            let lw = if wrap_mode == crate::text::WrapMode::HtmlLike {
-                measure.label_html_width.max(0.0)
-            } else {
-                label_metrics.width.max(0.0)
-            };
-            let lh = label_metrics.height.max(0.0);
-
+            let lw = measure.label_html_width.max(0.0);
+            let lh = measure.label_height.max(0.0);
             let _ = write!(
                 &mut out,
-                r#"<g class="label" transform="translate({}, {})" {}><rect/><foreignObject width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: {}px; text-align: center;">{}</div></foreignObject></g>"#,
+                r#"<g class="label" transform="translate({}, {})" {}><rect/>"#,
                 fmt(-lw / 2.0),
                 fmt(-lh / 2.0),
                 label_style_attr,
-                fmt(lw),
-                fmt(lh),
-                measure.label_max_width_px.max(0),
-                html_label_content(&measure.label, "", true)
             );
+            if entity_wrap_mode == crate::text::WrapMode::HtmlLike {
+                let _ = write!(
+                    &mut out,
+                    r#"<foreignObject width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: {}px; text-align: center;">{}</div></foreignObject>"#,
+                    fmt(lw),
+                    fmt(lh),
+                    measure.label_max_width_px.max(0),
+                    html_label_content(&measure.label, "", true),
+                );
+            } else {
+                super::super::label::write_svg_text_markdown_from_create_text_source(
+                    &mut out,
+                    measure.label.markdown_input(),
+                    true,
+                );
+            }
+            out.push_str("</g>");
             out.push_str("</g>");
             continue;
         }
@@ -1116,7 +1335,7 @@ pub(crate) fn render_er_diagram_svg_model(
             )
         };
 
-        // Mermaid ER attribute tables (erBox.ts) use HTML labels (`foreignObject`) and paths for the table rows.
+        // Mermaid erBox.ts uses the configured label mode and paths for the table rows.
         let name_row_h = (measure.label_height + measure.text_padding).max(1.0);
         let box_x0 = ox;
         let box_y0 = oy;
@@ -1142,22 +1361,36 @@ pub(crate) fn render_er_diagram_svg_model(
             format!(r#"style="{}""#, escape_xml(&group_style))
         };
 
-        let mut override_decls: Vec<String> = Vec::new();
-        if let Some(v) = last_style_value(&rect_style_decls, "stroke") {
-            override_decls.push(format!("stroke:{v}"));
-        }
-        if let Some(v) = last_style_value(&rect_style_decls, "stroke-width") {
-            override_decls.push(format!("stroke-width:{v}"));
-        }
-        let override_style = if override_decls.is_empty() {
-            None
+        // Mermaid 12 lets explicit styles override every Redux table path, including
+        // palette colors. Other themes retain themed rows except for even-row overrides.
+        let redux_styles = matches!(
+            svg_theme.theme_name().as_str(),
+            "redux" | "redux-dark" | "redux-color" | "redux-dark-color"
+        );
+        let override_decls: Vec<String> = rect_style_decls
+            .iter()
+            .filter(|declaration| {
+                redux_styles
+                    || parse_style_decl(declaration).is_some_and(|(key, _)| key.contains("stroke"))
+            })
+            .cloned()
+            .collect();
+        let override_style_attr = if override_decls.is_empty() || data_look == "handDrawn" {
+            String::new()
         } else {
-            Some(style_decls_with_important(&override_decls))
+            format!(
+                r#" style="{}""#,
+                escape_xml(&style_decls_with_important(&override_decls))
+            )
         };
-        let override_style_attr = override_style
-            .as_deref()
-            .map(|s| format!(r#" style="{}""#, escape_xml(s)))
-            .unwrap_or_default();
+        let node_style_attr = if rect_style_decls.is_empty() || data_look == "handDrawn" {
+            String::new()
+        } else {
+            format!(
+                r#" style="{}""#,
+                escape_xml(&style_decls_with_important_join(&rect_style_decls, ";"))
+            )
+        };
 
         // Mermaid erBox.ts uses Rough.js with `roughness=0` for default (non-handDrawn) nodes.
         //
@@ -1277,12 +1510,8 @@ pub(crate) fn render_er_diagram_svg_model(
         out.push_str("</g>");
 
         // Row rectangles
-        let odd_fill = theme_token(effective_config, "rowOdd", "hsl(240, 100%, 100%)");
-        let even_fill = theme_token(
-            effective_config,
-            "rowEven",
-            "hsl(240, 100%, 97.2745098039%)",
-        );
+        let odd_fill = svg_theme.optional_color("rowOdd");
+        let even_fill = svg_theme.optional_color("rowEven");
         let mut y = sep_y;
         for (idx, row) in measure.rows.iter().enumerate() {
             let row_h = row.height.max(1.0);
@@ -1296,43 +1525,30 @@ pub(crate) fn render_er_diagram_svg_model(
                 "row-rect-even"
             };
             let row_fill = if is_odd {
-                odd_fill.as_str()
+                odd_fill.as_deref()
             } else {
-                even_fill.as_str()
+                even_fill.as_deref()
             };
             let _ = write!(
                 &mut out,
                 r#"<g {} class="{}">"#,
                 group_style_attr, row_class
             );
-            let row_override_style_attr =
-                if !is_odd && last_style_value(&rect_style_decls, "fill").is_some() {
-                    let mut decls: Vec<String> = Vec::new();
-                    if let Some(v) = last_style_value(&rect_style_decls, "fill") {
-                        decls.push(format!("fill:{v}"));
-                    }
-                    if let Some(v) = last_style_value(&rect_style_decls, "stroke") {
-                        decls.push(format!("stroke:{v}"));
-                    }
-                    if let Some(v) = last_style_value(&rect_style_decls, "stroke-width") {
-                        decls.push(format!("stroke-width:{v}"));
-                    }
-                    if decls.is_empty() {
-                        override_style_attr.clone()
-                    } else {
-                        let s = style_decls_with_important_join(&decls, ";");
-                        format!(r#" style="{}""#, escape_xml(&s))
-                    }
-                } else {
-                    override_style_attr.clone()
-                };
-            let _ = write!(
-                &mut out,
-                r#"<path d="{}" stroke="none" stroke-width="0" fill="{}"{} />"#,
-                roughjs46_rect_fill_path_d(box_x0, y0, box_x1, y1),
-                escape_xml(row_fill),
-                row_override_style_attr
-            );
+            let row_override_style_attr = if is_odd {
+                &override_style_attr
+            } else {
+                &node_style_attr
+            };
+            // RoughJS omits the fill path when the theme does not supply a row color.
+            if let Some(row_fill) = row_fill.filter(|fill| !fill.is_empty() && *fill != "none") {
+                let _ = write!(
+                    &mut out,
+                    r#"<path d="{}" stroke="none" stroke-width="0" fill="{}"{} />"#,
+                    roughjs46_rect_fill_path_d(box_x0, y0, box_x1, y1),
+                    escape_xml(row_fill),
+                    row_override_style_attr
+                );
+            }
             let _ = write!(
                 &mut out,
                 r#"<path d="{}" stroke="{}" stroke-width="{}" fill="none" stroke-dasharray="0 0"{} />"#,
@@ -1344,8 +1560,12 @@ pub(crate) fn render_er_diagram_svg_model(
             out.push_str("</g>");
         }
 
-        // HTML labels
-        let line_h = (font_size * 1.5).max(1.0);
+        // ER table labels use createText in both HTML and SVG modes.
+        let line_h = if entity_wrap_mode == crate::text::WrapMode::HtmlLike {
+            (font_size * 1.5).max(1.0)
+        } else {
+            measure.label_height.max(1.0)
+        };
         let mut pad = entity_measurement.diagram_padding;
         // Keep parity with Mermaid's erBox.ts `if (!config.htmlLabels) { PADDING *= 1.25; }`:
         // when `htmlLabels` is unset (undefined), upstream still applies the 1.25 multiplier.
@@ -1363,17 +1583,29 @@ pub(crate) fn render_er_diagram_svg_model(
         ) + 100;
         let _ = write!(
             &mut out,
-            r#"<g class="label name" transform="translate({}, {})" {}><foreignObject width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="{}display: table-cell; white-space: nowrap; line-height: 1.5; max-width: {}px; text-align: start;">{}"#,
+            r#"<g class="label name" transform="translate({}, {})" {}>"#,
             fmt(name_x),
             fmt(name_y),
             label_style_attr,
-            fmt(name_w),
-            fmt(line_h),
-            escape_xml(&label_div_color_prefix),
-            name_mw_px.max(0),
-            html_label_content(&measure.label, &span_style_attr, false)
         );
-        out.push_str("</div></foreignObject></g>");
+        if entity_wrap_mode == crate::text::WrapMode::HtmlLike {
+            let _ = write!(
+                &mut out,
+                r#"<foreignObject width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="{}display: table-cell; white-space: nowrap; line-height: 1.5; max-width: {}px; text-align: start;">{}</div></foreignObject>"#,
+                fmt(name_w),
+                fmt(line_h),
+                escape_xml(&label_div_color_prefix),
+                name_mw_px.max(0),
+                html_label_content(&measure.label, &span_style_attr, false),
+            );
+        } else {
+            super::super::label::write_svg_text_markdown_from_create_text_source(
+                &mut out,
+                measure.label.markdown_input(),
+                true,
+            );
+        }
+        out.push_str("</g>");
 
         let type_col_w = measure.type_col_w.max(0.0);
         let name_col_w = measure.name_col_w.max(0.0);
@@ -1389,106 +1621,60 @@ pub(crate) fn render_er_diagram_svg_model(
         let mut row_top = sep_y;
         for row in &measure.rows {
             let row_h = row.height.max(1.0);
-            let cell_y = row_top + row_h / 2.0 - line_h / 2.0;
+            let cell_y = if entity_wrap_mode == crate::text::WrapMode::HtmlLike {
+                row_top + row_h / 2.0 - line_h / 2.0
+            } else {
+                row_top + measure.text_padding / 2.0
+            };
 
-            let type_w = crate::er::er_box_label_metrics(&row.type_label, measurer, &attr_style)
-                .width
-                .max(0.0);
-            let name_w = crate::er::er_box_label_metrics(&row.name_label, measurer, &attr_style)
-                .width
-                .max(0.0);
-            let keys_w = crate::er::er_box_label_metrics(&row.key_label, measurer, &attr_style)
-                .width
-                .max(0.0);
-            let comment_w =
-                crate::er::er_box_label_metrics(&row.comment_label, measurer, &attr_style)
-                    .width
-                    .max(0.0);
-
-            let type_mw_px = crate::er::calculate_text_width_like_mermaid_px(
-                measurer,
-                &attr_style,
-                row.type_label.markdown_input(),
-            ) + 100;
-            let name_mw_px = crate::er::calculate_text_width_like_mermaid_px(
-                measurer,
-                &attr_style,
-                row.name_label.markdown_input(),
-            ) + 100;
-            let keys_mw_px = crate::er::calculate_text_width_like_mermaid_px(
-                measurer,
-                &attr_style,
-                row.key_label.markdown_input(),
-            ) + 100;
-            let comment_mw_px = crate::er::calculate_text_width_like_mermaid_px(
-                measurer,
-                &attr_style,
-                row.comment_label.markdown_input(),
-            ) + 100;
-
-            let _ = write!(
-                &mut out,
-                r#"<g class="label attribute-type" transform="translate({}, {})" {}><foreignObject width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="{}display: table-cell; white-space: nowrap; line-height: 1.5; max-width: {}px; text-align: start;">{}"#,
-                fmt(type_left),
-                fmt(cell_y),
-                label_style_attr,
-                fmt(type_w),
-                fmt(line_h),
-                escape_xml(&label_div_color_prefix),
-                type_mw_px.max(0),
-                html_label_content(&row.type_label, &span_style_attr, false)
-            );
-            out.push_str("</div></foreignObject></g>");
-
-            let _ = write!(
-                &mut out,
-                r#"<g class="label attribute-name" transform="translate({}, {})" {}><foreignObject width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="{}display: table-cell; white-space: nowrap; line-height: 1.5; max-width: {}px; text-align: start;">{}"#,
-                fmt(name_left),
-                fmt(cell_y),
-                label_style_attr,
-                fmt(name_w),
-                fmt(line_h),
-                escape_xml(&label_div_color_prefix),
-                name_mw_px.max(0),
-                html_label_content(&row.name_label, &span_style_attr, false)
-            );
-            out.push_str("</div></foreignObject></g>");
-
-            let _ = write!(
-                &mut out,
-                r#"<g class="label attribute-keys" transform="translate({}, {})" {}><foreignObject width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="{}display: table-cell; white-space: nowrap; line-height: 1.5; max-width: {}px; text-align: start;">{}"#,
-                fmt(key_left),
-                fmt(cell_y),
-                label_style_attr,
-                fmt(keys_w),
-                fmt(if row.key_label.rendered_text().is_empty() {
-                    0.0
+            for (class, label, left) in [
+                ("attribute-type", &row.type_label, type_left),
+                ("attribute-name", &row.name_label, name_left),
+                ("attribute-keys", &row.key_label, key_left),
+                ("attribute-comment", &row.comment_label, comment_left),
+            ] {
+                let metrics =
+                    crate::er::er_box_label_metrics(label, measurer, &attr_style, entity_wrap_mode);
+                let _ = write!(
+                    &mut out,
+                    r#"<g class="label {}" transform="translate({}, {})" {}>"#,
+                    class,
+                    fmt(left),
+                    fmt(cell_y),
+                    label_style_attr,
+                );
+                if entity_wrap_mode == crate::text::WrapMode::HtmlLike {
+                    let max_width = crate::er::calculate_text_width_like_mermaid_px(
+                        measurer,
+                        &attr_style,
+                        label.markdown_input(),
+                    ) + 100;
+                    let _ = write!(
+                        &mut out,
+                        r#"<foreignObject width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="{}display: table-cell; white-space: nowrap; line-height: 1.5; max-width: {}px; text-align: start;">{}</div></foreignObject>"#,
+                        fmt(metrics.width.max(0.0)),
+                        fmt(
+                            if matches!(class, "attribute-keys" | "attribute-comment")
+                                && label.rendered_text().is_empty()
+                            {
+                                0.0
+                            } else {
+                                line_h
+                            }
+                        ),
+                        escape_xml(&label_div_color_prefix),
+                        max_width.max(0),
+                        html_label_content(label, &span_style_attr, false),
+                    );
                 } else {
-                    line_h
-                }),
-                escape_xml(&label_div_color_prefix),
-                keys_mw_px.max(0),
-                html_label_content(&row.key_label, &span_style_attr, false)
-            );
-            out.push_str("</div></foreignObject></g>");
-
-            let _ = write!(
-                &mut out,
-                r#"<g class="label attribute-comment" transform="translate({}, {})" {}><foreignObject width="{}" height="{}"><div xmlns="http://www.w3.org/1999/xhtml" style="{}display: table-cell; white-space: nowrap; line-height: 1.5; max-width: {}px; text-align: start;">{}"#,
-                fmt(comment_left),
-                fmt(cell_y),
-                label_style_attr,
-                fmt(comment_w),
-                fmt(if row.comment_label.rendered_text().is_empty() {
-                    0.0
-                } else {
-                    line_h
-                }),
-                escape_xml(&label_div_color_prefix),
-                comment_mw_px.max(0),
-                html_label_content(&row.comment_label, &span_style_attr, false)
-            );
-            out.push_str("</div></foreignObject></g>");
+                    super::super::label::write_svg_text_markdown_from_create_text_source(
+                        &mut out,
+                        label.markdown_input(),
+                        true,
+                    );
+                }
+                out.push_str("</g>");
+            }
 
             row_top += row_h;
         }
@@ -1513,14 +1699,16 @@ pub(crate) fn render_er_diagram_svg_model(
             x1: f64,
             y1: f64,
             fill: &str,
+            fill_style_attr: &str,
             divider_path_attrs: &str,
         ) {
             let (rx0, ry0, rx1, ry1) = thin_divider_rect_bounds(x0, y0, x1, y1);
             let _ = write!(
                 out,
-                r#"<g class="divider"><path d="{}" stroke="none" stroke-width="0" fill="{}" fill-rule="evenodd"/><path d="{}"{} /></g>"#,
+                r#"<g class="divider"><path d="{}" stroke="none" stroke-width="0" fill="{}" fill-rule="evenodd"{}/><path d="{}"{} /></g>"#,
                 roughjs46_rect_fill_path_d(rx0, ry0, rx1, ry1),
                 escape_xml(fill),
+                fill_style_attr,
                 rough_rect_border_path_d(hand_drawn_seed, rx0, ry0, rx1, ry1),
                 divider_path_attrs
             );
@@ -1534,6 +1722,7 @@ pub(crate) fn render_er_diagram_svg_model(
             box_x1,
             sep_y,
             &box_fill,
+            &override_style_attr,
             &divider_path_attrs,
         );
 
@@ -1554,6 +1743,7 @@ pub(crate) fn render_er_diagram_svg_model(
                 x,
                 box_y1,
                 &box_fill,
+                &override_style_attr,
                 &divider_path_attrs,
             );
         }
@@ -1566,6 +1756,7 @@ pub(crate) fn render_er_diagram_svg_model(
             box_x1,
             sep_y,
             &box_fill,
+            &override_style_attr,
             &divider_path_attrs,
         );
 
@@ -1721,8 +1912,7 @@ mod tests {
             "an empty color palette must not produce a modulo-by-zero color id"
         );
 
-        assert_eq!(super::er_theme_color_limit(&config), 2);
-        let css = super::er_redux_color_css("er", "classic", &borders, &backgrounds, 2);
+        let css = super::er_redux_color_css("er", "classic", &borders, &backgrounds);
         assert!(css.contains(
             r##"#er [data-look="classic"][data-color-id="color-0"].node path{stroke:#e879f9;fill:#fdf4ff;}"##
         ));
@@ -1730,7 +1920,7 @@ mod tests {
             r##"#er [data-look="classic"][data-color-id="color-1"].node rect{stroke:#2dd4bf;fill:#f0fdfa;}"##
         ));
 
-        let dark_css = super::er_redux_color_css("er", "classic", &borders, &[], 2);
+        let dark_css = super::er_redux_color_css("er", "classic", &borders, &[]);
         assert!(dark_css.contains(
             r##"#er [data-look="classic"][data-color-id="color-0"].node path{stroke:#e879f9;}"##
         ));

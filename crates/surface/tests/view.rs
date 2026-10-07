@@ -530,14 +530,22 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 	}
 }
 
-/// Content-addressed real bytes, sent through the protocol's blob verb.
+/// Real bytes sent through the protocol's blob verb, and the id (their
+/// sha256) Tern names them by.
 fn image_blob(bytes: &[u8], mime: &str) -> (String, Vec<u8>) {
+	use std::fmt::Write as _;
+
 	use base64::Engine as _;
 	use sha2::{Digest as _, Sha256};
 
-	let id = format!("{:x}", Sha256::digest(bytes));
+	let id = Sha256::digest(bytes)
+		.iter()
+		.fold(String::new(), |mut out, b| {
+			let _ = write!(out, "{b:02x}");
+			out
+		});
 	let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-	let wire = format!("\x1b_tsp;b;id={id};mime={mime};{data}\x1b\\").into_bytes();
+	let wire = format!("\x1b_tsp;b;mime={mime};{data}\x1b\\").into_bytes();
 	(id, wire)
 }
 

@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.95"
 name = "merman-render"
-version = "0.8.0-alpha.6"
+version = "0.8.0"
 authors = ["Mingzhen Zhuang <superfrankie621@gmail.com>"]
 build = false
 exclude = [
@@ -48,7 +48,77 @@ fixed-capabilities = ["svg"]
 wasm-inputs = ["assets/zenuml"]
 
 [features]
+all-diagrams = [
+    "diagram-agentflow",
+    "diagram-architecture",
+    "diagram-block",
+    "diagram-c4",
+    "diagram-class",
+    "diagram-cynefin",
+    "diagram-er",
+    "diagram-event-modeling",
+    "diagram-flowchart",
+    "diagram-gantt",
+    "diagram-git-graph",
+    "diagram-info",
+    "diagram-ishikawa",
+    "diagram-journey",
+    "diagram-kanban",
+    "diagram-mindmap",
+    "diagram-packet",
+    "diagram-pie",
+    "diagram-quadrant-chart",
+    "diagram-radar",
+    "diagram-railroad",
+    "diagram-requirement",
+    "diagram-sankey",
+    "diagram-sequence",
+    "diagram-state",
+    "diagram-swimlane",
+    "diagram-timeline",
+    "diagram-tree-view",
+    "diagram-treemap",
+    "diagram-usecase",
+    "diagram-venn",
+    "diagram-wardley",
+    "diagram-xychart",
+    "diagram-zenuml",
+]
 default = []
+diagram-agentflow = ["merman-core/diagram-agentflow"]
+diagram-architecture = ["merman-core/diagram-architecture"]
+diagram-block = ["merman-core/diagram-block"]
+diagram-c4 = ["merman-core/diagram-c4"]
+diagram-class = ["merman-core/diagram-class"]
+diagram-cynefin = ["merman-core/diagram-cynefin"]
+diagram-er = ["merman-core/diagram-er"]
+diagram-event-modeling = ["merman-core/diagram-event-modeling"]
+diagram-flowchart = ["merman-core/diagram-flowchart"]
+diagram-gantt = ["merman-core/diagram-gantt"]
+diagram-git-graph = ["merman-core/diagram-git-graph"]
+diagram-info = ["merman-core/diagram-info"]
+diagram-ishikawa = ["merman-core/diagram-ishikawa"]
+diagram-journey = ["merman-core/diagram-journey"]
+diagram-kanban = ["merman-core/diagram-kanban"]
+diagram-mindmap = ["merman-core/diagram-mindmap"]
+diagram-packet = ["merman-core/diagram-packet"]
+diagram-pie = ["merman-core/diagram-pie"]
+diagram-quadrant-chart = ["merman-core/diagram-quadrant-chart"]
+diagram-radar = ["merman-core/diagram-radar"]
+diagram-railroad = ["merman-core/diagram-railroad"]
+diagram-requirement = ["merman-core/diagram-requirement"]
+diagram-sankey = ["merman-core/diagram-sankey"]
+diagram-sequence = ["merman-core/diagram-sequence"]
+diagram-state = ["merman-core/diagram-state"]
+diagram-swimlane = ["merman-core/diagram-swimlane"]
+diagram-timeline = ["merman-core/diagram-timeline"]
+diagram-tree-view = ["merman-core/diagram-tree-view"]
+diagram-treemap = ["merman-core/diagram-treemap"]
+diagram-usecase = ["merman-core/diagram-usecase"]
+diagram-venn = ["merman-core/diagram-venn"]
+diagram-wardley = ["merman-core/diagram-wardley"]
+diagram-xychart = ["merman-core/diagram-xychart"]
+diagram-zenuml = ["merman-core/diagram-zenuml"]
 layout-cytoscape = ["dep:manatee"]
 layout-elk = ["dep:merman-layout-elk"]
 math = [
@@ -72,19 +142,19 @@ name = "er_svg"
 path = "examples/er_svg.rs"
 
 [dependencies.base64]
-version = "0.22.1"
+version = "0.23.1"
 
 [dependencies.cssparser]
-version = "0.36.0"
+version = "0.38.0"
 
 [dependencies.data-url]
 version = "0.3.2"
 
 [dependencies.dugong]
-version = "0.8.0-alpha.6"
+version = "0.8.0"
 
 [dependencies.indexmap]
-version = "2.2.6"
+version = "2.14.2"
 features = ["serde"]
 
 [dependencies.kurbo]
@@ -95,15 +165,15 @@ version = "=0.2.16"
 default-features = false
 
 [dependencies.manatee]
-version = "0.8.0-alpha.6"
+version = "0.8.0"
 optional = true
 
 [dependencies.merman-core]
-version = "0.8.0-alpha.6"
+version = "0.8.0"
 default-features = false
 
 [dependencies.merman-layout-elk]
-version = "0.8.0-alpha.6"
+version = "0.8.0"
 optional = true
 
 [dependencies.pulldown-cmark]
@@ -111,7 +181,7 @@ version = "0.13.4"
 default-features = false
 
 [dependencies.quick-xml]
-version = "0.41.0"
+version = "0.42.0"
 
 [dependencies.ratex-layout]
 version = "0.1.14"
@@ -139,23 +209,23 @@ package = "roughr-merman"
 version = "0.21.1"
 
 [dependencies.rustc-hash]
-version = "2.1.1"
+version = "2.1.3"
 
 [dependencies.ryu-js]
-version = "1.0.2"
+version = "1.0.3"
 
 [dependencies.serde]
-version = "1.0.217"
+version = "1.0.229"
 features = ["derive"]
 
 [dependencies.serde_json]
-version = "1.0.150"
+version = "1.0.151"
 
 [dependencies.svgtypes]
 version = "=0.16.1"
 
 [dependencies.thiserror]
-version = "2.0.11"
+version = "2.0.21"
 
 [dependencies.unicode-linebreak]
 version = "0.1.5"
@@ -169,17 +239,21 @@ version = "0.2.2"
 default-features = false
 
 [dev-dependencies.futures]
-version = "0.3.31"
+version = "0.3.34"
 features = ["executor"]
 default-features = false
 
 [dev-dependencies.merman-core]
-version = "0.8.0-alpha.6"
+version = "0.8.0"
 features = ["test-support"]
 default-features = false
 
 [dev-dependencies.regex]
-version = "1.11.1"
+version = "1.13.1"
+
+[dev-dependencies.serde_json]
+version = "1.0.151"
+features = ["float_roundtrip"]
 
 # stencil patch: cargo caps lints only for registry dependencies, not path
 # ones; keep the vendored crate as quiet as the registry copy on our toolchain.

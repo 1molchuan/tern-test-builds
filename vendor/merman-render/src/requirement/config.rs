@@ -15,6 +15,7 @@ const DEFAULT_TITLE_TOP_MARGIN: f64 = 25.0;
 pub(crate) struct RequirementConfigView<'a> {
     effective_config: &'a Value,
     requirement_config: &'a Value,
+    state_config: &'a Value,
 }
 
 impl<'a> RequirementConfigView<'a> {
@@ -22,29 +23,28 @@ impl<'a> RequirementConfigView<'a> {
         Self {
             effective_config,
             requirement_config: effective_config.get("requirement").unwrap_or(&Value::Null),
+            state_config: effective_config.get("state").unwrap_or(&Value::Null),
         }
     }
 
     pub(crate) fn layout_settings(&self) -> RequirementLayoutSettings {
         RequirementLayoutSettings {
-            nodesep: self
-                .root_f64("nodeSpacing")
-                .or_else(|| self.config_f64(&["flowchart", "nodeSpacing"]))
-                .unwrap_or(DEFAULT_NODE_SPACING),
-            ranksep: self
-                .root_f64("rankSpacing")
-                .or_else(|| self.config_f64(&["flowchart", "rankSpacing"]))
-                .unwrap_or(DEFAULT_RANK_SPACING),
+            nodesep: self.layout_spacing("nodeSpacing", DEFAULT_NODE_SPACING),
+            ranksep: self.layout_spacing("rankSpacing", DEFAULT_RANK_SPACING),
             font_family: self.font_family(),
             font_size: self.font_size(),
             calculation_font_family: self.calculation_font_family(),
             calculation_font_size: self.calculation_font_size(),
+            html_labels: config_bool(self.effective_config, &["htmlLabels"]).unwrap_or(true),
+            edge_html_labels: crate::config::config_effective_html_labels(self.effective_config),
         }
     }
 
     pub(crate) fn render_settings(&self) -> RequirementRenderSettings<'a> {
         RequirementRenderSettings {
             look: config_diagram_look(self.effective_config),
+            html_labels: config_bool(self.effective_config, &["htmlLabels"]).unwrap_or(true),
+            edge_html_labels: crate::config::config_effective_html_labels(self.effective_config),
             viewport_padding: DEFAULT_VIEWPORT_PADDING,
             use_max_width: self
                 .requirement_bool("useMaxWidth")
@@ -68,6 +68,23 @@ impl<'a> RequirementConfigView<'a> {
 
     fn root_f64(&self, key: &str) -> Option<f64> {
         self.config_f64(&[key])
+    }
+
+    fn state_f64(&self, key: &str) -> Option<f64> {
+        config_f64(self.state_config, &[key])
+    }
+
+    fn layout_spacing(&self, key: &str, default: f64) -> f64 {
+        let renderer_spacing = self.state_f64(key).unwrap_or(default);
+        [
+            self.root_f64(key),
+            Some(renderer_spacing),
+            self.config_f64(&["flowchart", key]),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|value| *value != 0.0)
+        .unwrap_or(default)
     }
 
     fn requirement_bool(&self, key: &str) -> Option<bool> {
@@ -106,11 +123,15 @@ pub(crate) struct RequirementLayoutSettings {
     pub(crate) font_size: f64,
     pub(crate) calculation_font_family: String,
     pub(crate) calculation_font_size: f64,
+    pub(crate) html_labels: bool,
+    pub(crate) edge_html_labels: bool,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct RequirementRenderSettings<'a> {
     pub(crate) look: DiagramLook<'a>,
+    pub(crate) html_labels: bool,
+    pub(crate) edge_html_labels: bool,
     pub(crate) viewport_padding: f64,
     pub(crate) use_max_width: bool,
     pub(crate) hand_drawn_seed: f64,
@@ -148,6 +169,10 @@ mod tests {
         let cfg = json!({
             "nodeSpacing": "0",
             "rankSpacing": 70,
+            "state": {
+                "nodeSpacing": 0,
+                "rankSpacing": 60
+            },
             "flowchart": {
                 "nodeSpacing": 11,
                 "rankSpacing": 12
@@ -159,7 +184,7 @@ mod tests {
         });
         let settings = RequirementConfigView::new(&cfg).layout_settings();
 
-        assert_eq!(settings.nodesep, 0.0);
+        assert_eq!(settings.nodesep, 11.0);
         assert_eq!(settings.ranksep, 70.0);
         assert_eq!(settings.font_family, "Courier New");
         assert_eq!(settings.font_size, 18.0);
@@ -171,8 +196,26 @@ mod tests {
     }
 
     #[test]
-    fn requirement_layout_settings_fall_back_to_flowchart_spacing() {
+    fn requirement_layout_settings_default_renderer_spacing_precedes_flowchart_spacing() {
         let cfg = json!({
+            "flowchart": {
+                "nodeSpacing": "33",
+                "rankSpacing": 44
+            }
+        });
+        let settings = RequirementConfigView::new(&cfg).layout_settings();
+
+        assert_eq!(settings.nodesep, DEFAULT_NODE_SPACING);
+        assert_eq!(settings.ranksep, DEFAULT_RANK_SPACING);
+    }
+
+    #[test]
+    fn requirement_layout_settings_use_flowchart_spacing_when_renderer_spacing_is_zero() {
+        let cfg = json!({
+            "state": {
+                "nodeSpacing": 0,
+                "rankSpacing": 0
+            },
             "flowchart": {
                 "nodeSpacing": "33",
                 "rankSpacing": 44
@@ -235,5 +278,29 @@ mod tests {
         assert_eq!(settings.font_size, 24.0);
         assert_eq!(settings.calculation_font_family, "Trebuchet MS,sans-serif");
         assert_eq!(settings.calculation_font_size, 10.0);
+    }
+    #[test]
+    fn requirement_html_label_modes_follow_node_and_edge_source_precedence() {
+        for (config, node_html, edge_html) in [
+            (
+                json!({"htmlLabels": false, "flowchart": {"htmlLabels": true}}),
+                false,
+                false,
+            ),
+            (
+                json!({"htmlLabels": true, "flowchart": {"htmlLabels": false}}),
+                true,
+                true,
+            ),
+            (json!({"flowchart": {"htmlLabels": false}}), true, false),
+        ] {
+            let view = RequirementConfigView::new(&config);
+            let layout = view.layout_settings();
+            let render = view.render_settings();
+            assert_eq!(layout.html_labels, node_html);
+            assert_eq!(render.html_labels, node_html);
+            assert_eq!(layout.edge_html_labels, edge_html);
+            assert_eq!(render.edge_html_labels, edge_html);
+        }
     }
 }

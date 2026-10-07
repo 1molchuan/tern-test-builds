@@ -12,47 +12,51 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, BinaryHeap, HashMap};
 
 // Kept in sync with Mermaid's `generateRoundedPath` radius.
-pub(in crate::svg::parity::flowchart) const ROUNDED_CORNER_RADIUS: f64 = 5.0;
+pub(in crate::svg::parity) const ROUNDED_CORNER_RADIUS: f64 = 5.0;
 const CORNER_EPSILON: f64 = 1e-5;
 const ENDPOINT_EPSILON: f64 = 1e-6;
-const MIN_JUMP_RADIUS: f64 = 1e-3;
+const CORNER_JUMP_CLEARANCE: f64 = 2.0;
+const MIN_USEFUL_RADIUS_RATIO: f64 = 0.6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::svg::parity::flowchart) enum LineHopStyle {
+pub(in crate::svg::parity) enum LineHopStyle {
     Arc,
     Gap,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(in crate::svg::parity::flowchart) struct LineHopConfig {
-    pub(in crate::svg::parity::flowchart) enabled: bool,
-    pub(in crate::svg::parity::flowchart) jump_radius: f64,
-    pub(in crate::svg::parity::flowchart) jump_style: LineHopStyle,
+pub(in crate::svg::parity) struct LineHopConfig {
+    pub(in crate::svg::parity) enabled: bool,
+    pub(in crate::svg::parity) jump_radius: f64,
+    pub(in crate::svg::parity) jump_style: LineHopStyle,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(in crate::svg::parity::flowchart) struct LineHopEdge<'a> {
-    pub(in crate::svg::parity::flowchart) id: &'a str,
-    pub(in crate::svg::parity::flowchart) points: &'a [LayoutPoint],
-    pub(in crate::svg::parity::flowchart) curve: Option<&'a str>,
-    pub(in crate::svg::parity::flowchart) arrow_type_start: Option<&'a str>,
-    pub(in crate::svg::parity::flowchart) arrow_type_end: Option<&'a str>,
+pub(in crate::svg::parity) struct LineHopEdge<'a> {
+    pub(in crate::svg::parity) id: &'a str,
+    pub(in crate::svg::parity) points: &'a [LayoutPoint],
+    pub(in crate::svg::parity) curve: Option<&'a str>,
+    pub(in crate::svg::parity) arrow_type_start: Option<&'a str>,
+    pub(in crate::svg::parity) arrow_type_end: Option<&'a str>,
 }
 
 #[derive(Debug, Clone)]
-pub(in crate::svg::parity::flowchart) struct LineHopCrossing<'a> {
-    pub(in crate::svg::parity::flowchart) jump_edge_id: &'a str,
-    pub(in crate::svg::parity::flowchart) other_edge_id: &'a str,
-    pub(in crate::svg::parity::flowchart) segment_index: usize,
-    pub(in crate::svg::parity::flowchart) t: f64,
-    pub(in crate::svg::parity::flowchart) point: LayoutPoint,
+pub(in crate::svg::parity) struct LineHopCrossing<'a> {
+    pub(in crate::svg::parity) jump_edge_id: &'a str,
+    pub(in crate::svg::parity) other_edge_id: &'a str,
+    pub(in crate::svg::parity) segment_index: usize,
+    pub(in crate::svg::parity) t: f64,
+    pub(in crate::svg::parity) point: LayoutPoint,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::svg::parity::flowchart) struct LineHopPath<'a> {
-    pub(in crate::svg::parity::flowchart) edge_id: &'a str,
-    pub(in crate::svg::parity::flowchart) path: String,
-    pub(in crate::svg::parity::flowchart) has_hops: bool,
+pub(in crate::svg::parity) struct LineHopPath<'a> {
+    pub(in crate::svg::parity) edge_id: &'a str,
+    pub(in crate::svg::parity) path: String,
+    /// At least one arc or gap survived the available-radius checks.
+    pub(in crate::svg::parity) has_hops: bool,
+    /// A crossing triggered after-paint processing, even if all visible hops were suppressed.
+    pub(in crate::svg::parity) was_rewritten: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -155,7 +159,7 @@ fn path_emission_work_units(edges: &[LineHopEdge<'_>]) -> usize {
     })
 }
 
-pub(in crate::svg::parity::flowchart) fn find_edge_intersections<'a>(
+pub(in crate::svg::parity) fn find_edge_intersections<'a>(
     edges: &[LineHopEdge<'a>],
     work_meter: &OperationWorkMeter,
 ) -> crate::Result<Vec<LineHopCrossing<'a>>> {
@@ -259,6 +263,11 @@ pub(in crate::svg::parity::flowchart) fn find_edge_intersections<'a>(
 
         let edge_a = edges[segment_a.edge_index];
         let edge_b = edges[segment_b.edge_index];
+        if crossing_sits_in_rounded_corner(edge_a, segment_a.segment_index, intersection.t_a)
+            || crossing_sits_in_rounded_corner(edge_b, segment_b.segment_index, intersection.t_b)
+        {
+            continue;
+        }
         let a_is_horizontal = is_horizontally_dominant(segment_a.segment);
         let b_is_horizontal = is_horizontally_dominant(segment_b.segment);
         let jump_on_a = a_is_horizontal != b_is_horizontal && a_is_horizontal;
@@ -285,7 +294,7 @@ pub(in crate::svg::parity::flowchart) fn find_edge_intersections<'a>(
     Ok(crossings)
 }
 
-pub(in crate::svg::parity::flowchart) fn process_edges_with_line_hops<'a>(
+pub(in crate::svg::parity) fn process_edges_with_line_hops<'a>(
     edges: &[LineHopEdge<'a>],
     config: LineHopConfig,
     work_meter: &OperationWorkMeter,
@@ -298,6 +307,7 @@ pub(in crate::svg::parity::flowchart) fn process_edges_with_line_hops<'a>(
                 edge_id: edge.id,
                 path: plain_path(edge.points),
                 has_hops: false,
+                was_rewritten: false,
             })
             .collect());
     }
@@ -319,6 +329,7 @@ pub(in crate::svg::parity::flowchart) fn process_edges_with_line_hops<'a>(
                     edge_id: edge.id,
                     path: plain_path(edge.points),
                     has_hops: false,
+                    was_rewritten: false,
                 };
             };
             let (path, has_hops) = rewrite_edge_path(*edge, jumps, config);
@@ -326,12 +337,153 @@ pub(in crate::svg::parity::flowchart) fn process_edges_with_line_hops<'a>(
                 edge_id: edge.id,
                 path,
                 has_hops,
+                was_rewritten: true,
             }
         })
         .collect())
 }
 
-pub(in crate::svg::parity::flowchart) fn curve_supports_line_hops(curve: Option<&str>) -> bool {
+/// Return ELK paths rewritten for a crossing, even when nearby bends suppress every visible hop.
+/// Callers supply draw-projected points before marker offsets and retain their
+/// original paths for labels, marker placement, and all non-crossing edges.
+/// Curve eligibility applies after intersection discovery, as in Mermaid.
+pub(in crate::svg::parity) fn elk_line_hop_paths<'a>(
+    config: &serde_json::Value,
+    edges: &[LineHopEdge<'a>],
+    work_meter: &OperationWorkMeter,
+) -> crate::Result<HashMap<&'a str, String>> {
+    let line_hops = config.pointer("/elk/lineHops");
+    if line_hops.and_then(serde_json::Value::as_bool) == Some(false) {
+        return Ok(HashMap::new());
+    }
+    work_meter.charge(edges.len().saturating_mul(2))?;
+    let rendered_edges: Vec<_> = edges
+        .iter()
+        .copied()
+        .filter(|edge| edge.points.len() >= 2)
+        .collect();
+    let paths = process_edges_with_line_hops(
+        &rendered_edges,
+        LineHopConfig {
+            enabled: true,
+            jump_radius: 6.0,
+            jump_style: if line_hops.and_then(serde_json::Value::as_str) == Some("gap") {
+                LineHopStyle::Gap
+            } else {
+                LineHopStyle::Arc
+            },
+        },
+        work_meter,
+    )?;
+    Ok(paths
+        .into_iter()
+        .zip(rendered_edges)
+        .filter(|(path, edge)| path.was_rewritten && curve_supports_line_hops(edge.curve))
+        .map(|(path, _)| (path.edge_id, path.path))
+        .collect())
+}
+
+/// Mirror lineJump.ts's after-paint mask rewrite, including its dashed-prefix behavior.
+/// The first matching mask supplies the second and fourth numbers, even when that
+/// fourth number belongs to a repeated dash pattern. Every declaration is replaced.
+pub(in crate::svg::parity) fn rewrite_style_after_line_hop<'a>(
+    original_style: &'a str,
+    hopped_d: &str,
+    work_meter: &OperationWorkMeter,
+) -> crate::Result<std::borrow::Cow<'a, str>> {
+    work_meter.charge(original_style.len().saturating_add(hopped_d.len()))?;
+    use std::borrow::Cow;
+    const PROPERTY: &str = "stroke-dasharray";
+
+    use crate::text::is_ecmascript_whitespace as js_space;
+
+    fn value_start(style: &str, property_start: usize) -> Option<usize> {
+        let suffix = style[property_start + PROPERTY.len()..].trim_start_matches(js_space);
+        let value = suffix.strip_prefix(':')?;
+        Some(style.len() - value.len())
+    }
+    fn mask_offsets(value: &str) -> Option<(f64, f64)> {
+        let mut rest = value.trim_start_matches(js_space).strip_prefix('0')?;
+        let mut fields = [0.0; 3];
+        for field in &mut fields {
+            let trimmed = rest.trim_start_matches(js_space);
+            if trimmed.len() == rest.len() {
+                return None;
+            }
+            let end = trimmed
+                .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
+                .unwrap_or(trimmed.len());
+            if end == 0 {
+                return None;
+            }
+            let raw = &trimmed[..end];
+            // The source uses parseFloat on [\d.]+, which accepts a numeric prefix.
+            let numeric_end = raw.match_indices('.').nth(1).map_or(raw.len(), |(i, _)| i);
+            *field = raw[..numeric_end].parse().unwrap_or(f64::NAN);
+            rest = &trimmed[end..];
+        }
+        Some((fields[0], fields[2]))
+    }
+
+    let offsets = original_style
+        .match_indices(PROPERTY)
+        .find_map(|(start, _)| {
+            mask_offsets(&original_style[value_start(original_style, start)?..])
+        });
+    let Some((start_offset, end_offset)) = offsets else {
+        return Ok(Cow::Borrowed(original_style));
+    };
+    let Some(length) = super::svg_path_length_from_d(hopped_d) else {
+        return Ok(Cow::Borrowed(original_style));
+    };
+    let remaining = length - start_offset - end_offset;
+    let on_length = if remaining.is_nan() {
+        f64::NAN
+    } else {
+        remaining.max(0.0)
+    };
+    let number = |value| ryu_js::Buffer::new().format(value).to_owned();
+    let replacement = format!(
+        "stroke-dasharray: 0 {} {} {};",
+        number(start_offset),
+        number(on_length),
+        number(end_offset)
+    );
+    let mut rewritten = String::with_capacity(original_style.len());
+    let mut copied = 0;
+    let mut search = 0;
+    while let Some(relative) = original_style[search..].find(PROPERTY) {
+        let start = search + relative;
+        let Some(value) = value_start(original_style, start) else {
+            search = start + PROPERTY.len();
+            continue;
+        };
+        let end = original_style[value..]
+            .find(';')
+            .map_or(original_style.len(), |end| value + end + 1);
+        rewritten.push_str(&original_style[copied..start]);
+        rewritten.push_str(&replacement);
+        copied = end;
+        search = end;
+    }
+    rewritten.push_str(&original_style[copied..]);
+
+    // Single left-to-right replacement of /;\s*;+/g, not recursive CSS normalization.
+    let mut cleaned = String::with_capacity(rewritten.len());
+    let mut remaining = rewritten.as_str();
+    while let Some(index) = remaining.find(';') {
+        cleaned.push_str(&remaining[..=index]);
+        remaining = &remaining[index + 1..];
+        let trimmed = remaining.trim_start_matches(js_space);
+        if trimmed.starts_with(';') {
+            remaining = trimmed.trim_start_matches(';');
+        }
+    }
+    cleaned.push_str(remaining);
+    Ok(Cow::Owned(cleaned))
+}
+
+pub(in crate::svg::parity) fn curve_supports_line_hops(curve: Option<&str>) -> bool {
     matches!(
         curve,
         None | Some("linear" | "rounded" | "step" | "stepBefore" | "stepAfter")
@@ -399,6 +551,30 @@ fn segment_intersection(
 
 fn is_horizontally_dominant(segment: Segment<'_>) -> bool {
     (segment.end.x - segment.start.x).abs() >= (segment.end.y - segment.start.y).abs()
+}
+
+// Rounded strokes leave their provider polylines around a bend. A crossing on
+// either of those replaced stretches does not locate a crossing of the strokes.
+fn crossing_sits_in_rounded_corner(edge: LineHopEdge<'_>, index: usize, t: f64) -> bool {
+    if edge.curve != Some("rounded") {
+        return false;
+    }
+    let points = edge.points;
+    let (Some(start), Some(end)) = (points.get(index), points.get(index + 1)) else {
+        return false;
+    };
+    let length = (end.x - start.x).hypot(end.y - start.y);
+    let distance = t * length;
+    let entering = index
+        .checked_sub(1)
+        .and_then(|previous| compute_rounded_corner(&points[previous], start, end));
+    if entering.is_some_and(|corner| distance < corner.cut_length) {
+        return true;
+    }
+    points
+        .get(index + 2)
+        .and_then(|next| compute_rounded_corner(start, end, next))
+        .is_some_and(|corner| length - distance < corner.cut_length)
 }
 
 fn fmt_number(value: f64) -> String {
@@ -620,12 +796,16 @@ fn rewrite_edge_path(
         let mut segment_jumps = jumps_by_segment.remove(&segment_index).unwrap_or_default();
         segment_jumps
             .sort_by(|left, right| left.t.partial_cmp(&right.t).unwrap_or(Ordering::Equal));
-        for jump in &mut segment_jumps {
-            jump.radius = jump
-                .radius
-                .min(jump.distance - segment_start_consumed)
-                .min(segment_end_stop - jump.distance);
-        }
+        // Discard corner-squeezed hops before adjacency so they cannot shrink a
+        // usable neighbour. Mermaid reserves the same clearance on linear edges.
+        let min_useful_radius = config.jump_radius * MIN_USEFUL_RADIUS_RATIO;
+        segment_jumps.retain_mut(|jump| {
+            let room = (jump.distance - segment_start_consumed)
+                .min(segment_end_stop - jump.distance)
+                - CORNER_JUMP_CLEARANCE;
+            jump.radius = jump.radius.min(room);
+            jump.radius >= min_useful_radius
+        });
         for index in 0..segment_jumps.len().saturating_sub(1) {
             let (before, after) = segment_jumps.split_at_mut(index + 1);
             let first = &mut before[index];
@@ -639,7 +819,7 @@ fn rewrite_edge_path(
         }
 
         for jump in &segment_jumps {
-            if jump.radius < MIN_JUMP_RADIUS {
+            if jump.radius < min_useful_radius {
                 continue;
             }
             emit_jump(jump, unit_x, unit_y, sweep, config.jump_style, &mut parts);
@@ -699,6 +879,11 @@ mod tests {
             .expect("unbounded line-hop processing")
     }
 
+    fn rewrite_style_after_line_hop<'a>(style: &'a str, path: &str) -> std::borrow::Cow<'a, str> {
+        let meter = OperationWorkMeter::new(RenderResourcePolicy::unbounded_for_trusted_input());
+        super::rewrite_style_after_line_hop(style, path, &meter).unwrap()
+    }
+
     fn brute_force_edge_intersections<'a>(edges: &[LineHopEdge<'a>]) -> Vec<LineHopCrossing<'a>> {
         let mut crossings = Vec::new();
         for (edge_a_index, edge_a) in edges.iter().enumerate() {
@@ -716,6 +901,17 @@ mod tests {
                         let Some(intersection) = segment_intersection(segment_a, segment_b) else {
                             continue;
                         };
+                        if crossing_sits_in_rounded_corner(
+                            *edge_a,
+                            segment_a_index,
+                            intersection.t_a,
+                        ) || crossing_sits_in_rounded_corner(
+                            *edge_b,
+                            segment_b_index,
+                            intersection.t_b,
+                        ) {
+                            continue;
+                        }
                         let a_is_horizontal = is_horizontally_dominant(segment_a);
                         let b_is_horizontal = is_horizontally_dominant(segment_b);
                         let jump_on_a = a_is_horizontal != b_is_horizontal && a_is_horizontal;
@@ -775,6 +971,211 @@ mod tests {
             jump_radius: radius,
             jump_style: LineHopStyle::Arc,
         }
+    }
+
+    #[test]
+    fn elk_hop_modes_only_override_crossings_and_preserve_terminal_offsets() {
+        let horizontal = [point(0.0, 50.0), point(100.0, 50.0)];
+        let vertical = [point(50.0, 0.0), point(50.0, 100.0)];
+        let separate = [point(0.0, 150.0), point(100.0, 150.0)];
+        let mut edges = [
+            edge("horizontal", &horizontal),
+            edge("vertical", &vertical),
+            edge("separate", &separate),
+        ];
+        edges[0].curve = Some("rounded");
+        edges[0].arrow_type_start = Some("dependency");
+        edges[0].arrow_type_end = Some("arrow_point");
+        let meter = OperationWorkMeter::new(RenderResourcePolicy::unbounded_for_trusted_input());
+        let default_paths = elk_line_hop_paths(&serde_json::json!({}), &edges, &meter).unwrap();
+        let arc_paths = elk_line_hop_paths(
+            &serde_json::json!({"elk": {"lineHops": true}}),
+            &edges,
+            &meter,
+        )
+        .unwrap();
+        let gap_paths = elk_line_hop_paths(
+            &serde_json::json!({"elk": {"lineHops": "gap"}}),
+            &edges,
+            &meter,
+        )
+        .unwrap();
+        assert_eq!(default_paths, arc_paths);
+        assert_eq!(arc_paths.len(), 1);
+        assert_eq!(gap_paths.len(), 1);
+        let arc = &arc_paths["horizontal"];
+        let gap = &gap_paths["horizontal"];
+        assert!(arc.contains("A6,6"), "{arc}");
+        assert!(!gap.contains('A'), "{gap}");
+        assert_eq!(gap.matches('M').count(), 2, "{gap}");
+        for path in [arc, gap] {
+            assert!(path.starts_with("M6,50"), "{path}");
+            assert!(path.ends_with("L96,50"), "{path}");
+        }
+        assert_eq!(horizontal[0].x, 0.0);
+        assert_eq!(horizontal[1].x, 100.0);
+    }
+
+    #[test]
+    fn elk_hop_neo_masks_follow_after_paint_for_arcs_gaps_and_markers() {
+        let horizontal = [point(0.0, 50.0), point(100.0, 50.0)];
+        let vertical = [point(50.0, 0.0), point(50.0, 100.0)];
+        let meter = OperationWorkMeter::new(RenderResourcePolicy::unbounded_for_trusted_input());
+        for gap in [false, true] {
+            for marker in [None, Some("arrow_point")] {
+                let mut edges = [edge("horizontal", &horizontal), edge("vertical", &vertical)];
+                edges[0].curve = Some("rounded");
+                edges[0].arrow_type_start = marker;
+                edges[0].arrow_type_end = marker;
+                let config = serde_json::json!({"elk": {"lineHops":
+                    if gap { serde_json::json!("gap") } else { serde_json::json!(true) }
+                }});
+                let paths = elk_line_hop_paths(&config, &edges, &meter).unwrap();
+                let hopped = &paths["horizontal"];
+                let original = super::super::edge_path::render_path(
+                    &mut horizontal.to_vec(),
+                    "rounded",
+                    marker,
+                    marker,
+                );
+                let original_length = super::super::svg_path_length_from_d(&original).unwrap();
+                let new_length = super::super::svg_path_length_from_d(hopped).unwrap();
+                let offset = if marker.is_some() { 4.0 } else { 0.0 };
+                let expected_length = 100.0 - 2.0 * offset - 12.0
+                    + if gap { 0.0 } else { 6.0 * std::f64::consts::PI };
+                assert!((new_length - expected_length).abs() < 0.01);
+                for dashed in [false, true] {
+                    let mut style = String::new();
+                    super::super::edge_path::write_neo_edge_mask(
+                        &mut style,
+                        original_length,
+                        marker,
+                        marker,
+                        dashed,
+                        false,
+                    );
+                    style.push_str(";;fill:none;stroke-dasharray:10,7;");
+                    let rewritten = rewrite_style_after_line_hop(&style, hopped);
+                    assert!(!rewritten.contains(";;"));
+                    let masks: Vec<Vec<f64>> = rewritten
+                        .split(';')
+                        .filter_map(|part| part.trim().strip_prefix("stroke-dasharray:"))
+                        .map(|mask| {
+                            mask.split_whitespace()
+                                .map(|n| n.parse().unwrap())
+                                .collect()
+                        })
+                        .collect();
+                    assert_eq!(masks.len(), 2);
+                    assert_eq!(masks[0], masks[1]);
+                    let expected_end = if dashed { 2.0 } else { offset };
+                    assert_eq!(masks[0].len(), 4);
+                    assert_eq!(masks[0][0], 0.0);
+                    assert_eq!(masks[0][1], offset);
+                    assert_eq!(masks[0][3], expected_end);
+                    assert!((masks[0][2] - (new_length - offset - expected_end)).abs() < 1e-9);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn after_hop_style_charges_input_before_scanning_or_parsing_the_path() {
+        let policy = RenderResourcePolicy::unbounded_for_trusted_input()
+            .with_limit(ResourceLimitId::MaxLayoutWorkUnits, 1)
+            .unwrap();
+        let meter = OperationWorkMeter::new(policy);
+        let error = super::rewrite_style_after_line_hop(
+            "stroke-dasharray:0 0 100 0;",
+            "M0,0 L100,0",
+            &meter,
+        )
+        .unwrap_err();
+        let crate::Error::ResourceLimitExceeded(error) = error else {
+            panic!("expected line-hop style resource limit");
+        };
+        assert_eq!(error.limit, "max_layout_work_units");
+        assert_eq!(meter.used(), 0);
+    }
+
+    #[test]
+    fn after_hop_style_matches_the_source_prefix_and_single_pass_cleanup() {
+        let path = "M0,0 L100,0";
+        for (style, expected) in [
+            ("stroke-dasharray:3;", "stroke-dasharray:3;"),
+            ("stroke-dasharray:0 1e2 3 4;", "stroke-dasharray:0 1e2 3 4;"),
+            ("stroke-dasharray:0 1 -2 3;", "stroke-dasharray:0 1 -2 3;"),
+            ("stroke-dasharray:0 1 2 3e2;", "stroke-dasharray: 0 1 96 3;"),
+            (
+                "stroke-dasharray:0 .5.9 2 3.5.7;",
+                "stroke-dasharray: 0 0.5 96 3.5;",
+            ),
+            (
+                "stroke-dasharray:0 60 1 60;",
+                "stroke-dasharray: 0 60 0 60;",
+            ),
+            (
+                "stroke-dasharray:0 0 100 0; ; ;",
+                "stroke-dasharray: 0 0 100 0; ;",
+            ),
+            (
+                "stroke-dasharray:3;stroke-dasharray:0 4 92 4;stroke-dasharray:10,7",
+                "stroke-dasharray: 0 4 92 4;stroke-dasharray: 0 4 92 4;stroke-dasharray: 0 4 92 4;",
+            ),
+        ] {
+            assert_eq!(
+                rewrite_style_after_line_hop(style, path),
+                expected,
+                "{style}"
+            );
+        }
+    }
+
+    #[test]
+    fn elk_hop_curve_eligibility_does_not_remove_crossing_partners() {
+        let horizontal = [point(0.0, 50.0), point(100.0, 50.0)];
+        let vertical = [point(50.0, 0.0), point(50.0, 100.0)];
+        let mut edges = [edge("horizontal", &horizontal), edge("vertical", &vertical)];
+        edges[0].curve = Some("rounded");
+        edges[1].curve = Some("basis");
+        let meter = OperationWorkMeter::new(RenderResourcePolicy::unbounded_for_trusted_input());
+        let paths = elk_line_hop_paths(&serde_json::json!({}), &edges, &meter).unwrap();
+        assert!(paths.contains_key("horizontal"));
+        assert!(!paths.contains_key("vertical"));
+        edges[0].curve = Some("basis");
+        assert!(
+            elk_line_hop_paths(&serde_json::json!({}), &edges, &meter)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn elk_hop_wrapper_honors_disabled_mode_and_the_shared_work_budget() {
+        let horizontal = [point(0.0, 50.0), point(100.0, 50.0)];
+        let vertical = [point(50.0, 0.0), point(50.0, 100.0)];
+        let edges = [edge("horizontal", &horizontal), edge("vertical", &vertical)];
+        let policy = RenderResourcePolicy::unbounded_for_trusted_input()
+            .with_limit(ResourceLimitId::MaxLayoutWorkUnits, 1)
+            .unwrap();
+        let meter = OperationWorkMeter::new(policy);
+        assert!(
+            elk_line_hop_paths(
+                &serde_json::json!({"elk": {"lineHops": false}}),
+                &edges,
+                &meter,
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert_eq!(meter.used(), 0);
+        let error = elk_line_hop_paths(&serde_json::json!({}), &edges, &meter).unwrap_err();
+        let crate::Error::ResourceLimitExceeded(error) = error else {
+            panic!("expected ELK hop collection resource limit");
+        };
+        assert_eq!(error.limit, "max_layout_work_units");
+        assert_eq!(error.actual, 4);
+        assert_eq!(meter.used(), 0);
     }
 
     fn path_for<'a>(paths: &'a [LineHopPath<'_>], id: &str) -> &'a str {
@@ -1020,8 +1421,8 @@ mod tests {
 
     #[test]
     fn crossings_are_emitted_in_segment_order_and_adjacent_radii_are_clamped() {
-        let vertical_a = [point(4.5, 0.0), point(4.5, 10.0)];
-        let vertical_b = [point(5.5, 0.0), point(5.5, 10.0)];
+        let vertical_a = [point(4.2, 0.0), point(4.2, 10.0)];
+        let vertical_b = [point(5.8, 0.0), point(5.8, 10.0)];
         let horizontal = [point(0.0, 5.0), point(10.0, 5.0)];
         let edges = [
             edge("vertical-a", &vertical_a),
@@ -1034,7 +1435,7 @@ mod tests {
                 &process_edges_with_line_hops(&edges, arc_config(1.0)),
                 "horizontal"
             ),
-            "M0,5 L4,5 A0.5,0.5 0 0 1 5,5 L5,5 A0.5,0.5 0 0 1 6,5 L10,5"
+            "M0,5 L3.4,5 A0.8,0.8 0 0 1 5,5 L5,5 A0.8,0.8 0 0 1 6.6,5 L10,5"
         );
     }
 
@@ -1051,7 +1452,7 @@ mod tests {
                 &process_edges_with_line_hops(&edges, arc_config(2.0)),
                 "horizontal"
             ),
-            "M0,0 L0,0 A0.5,0.5 0 0 1 1,0 L10,0"
+            "M0,0 L10,0"
         );
 
         let almost_at_start = [point(0.0005, -1.0), point(0.0005, 1.0)];
@@ -1062,10 +1463,15 @@ mod tests {
         let paths = process_edges_with_line_hops(&tiny_edges, arc_config(2.0));
         assert_eq!(path_for(&paths, "horizontal"), "M0,0 L10,0");
         assert!(!paths[1].has_hops);
+        assert!(paths[1].was_rewritten);
+        assert!(!paths[0].was_rewritten);
+        let meter = OperationWorkMeter::new(RenderResourcePolicy::unbounded_for_trusted_input());
+        let overrides = elk_line_hop_paths(&serde_json::json!({}), &tiny_edges, &meter).unwrap();
+        assert_eq!(overrides["horizontal"], "M0,0 L10,0");
     }
 
     #[test]
-    fn rounded_edges_preserve_five_pixel_corners_and_share_space_with_hops() {
+    fn rounded_edges_preserve_corners_when_a_hop_has_too_little_room() {
         let vertical = [point(14.0, 0.0), point(14.0, 10.0)];
         let rounded_points = [point(0.0, 5.0), point(20.0, 5.0), point(20.0, 15.0)];
         let rounded = LineHopEdge {
@@ -1075,11 +1481,142 @@ mod tests {
         let paths =
             process_edges_with_line_hops(&[edge("vertical", &vertical), rounded], arc_config(5.0));
 
-        assert_eq!(
-            path_for(&paths, "rounded"),
-            "M0,5 L13,5 A1,1 0 0 1 15,5 L15,5 Q20,5 20,10 L20,15"
-        );
+        assert_eq!(path_for(&paths, "rounded"), "M0,5 L15,5 Q20,5 20,10 L20,15");
         assert_eq!(ROUNDED_CORNER_RADIUS, 5.0);
+    }
+
+    #[test]
+    fn state_api_014_crossing_inside_either_direction_of_other_corner_is_ignored() {
+        // These are the exact data-points of edge1 and edge5 in the pinned State
+        // upstream_pkgtests_mermaidapi_spec_014 SVG. The crossing is only 2px
+        // from edge1's final bend, inside its 7.071px rounded stretch.
+        let edge1_points = [
+            point(202.0, 41.125),
+            point(222.0, 41.125),
+            point(222.0, 12.0),
+            point(330.0, 12.0),
+            point(506.0, 12.0),
+            point(614.0, 12.0),
+            point(614.0, 35.875),
+            point(634.0, 35.875),
+        ];
+        let edge5_points = [
+            point(574.0, 51.5),
+            point(594.0, 51.5),
+            point(594.0, 33.875),
+            point(634.0, 33.875),
+        ];
+        let hopping = LineHopEdge {
+            curve: Some("rounded"),
+            arrow_type_end: Some("arrow_barb_neo"),
+            ..edge("edge5", &edge5_points)
+        };
+        for reverse in [false, true] {
+            let mut points = edge1_points.to_vec();
+            if reverse {
+                points.reverse();
+            }
+            for curve in [Some("rounded"), Some("linear")] {
+                let other = LineHopEdge {
+                    curve,
+                    ..edge("edge1", &points)
+                };
+                for edges in [[other, hopping], [hopping, other]] {
+                    let crossings = find_edge_intersections(&edges);
+                    let paths = process_edges_with_line_hops(&edges, arc_config(6.0));
+                    if curve == Some("rounded") {
+                        assert!(crossings.is_empty());
+                        assert!(!path_for(&paths, "edge5").contains('A'));
+                    } else {
+                        assert_eq!(crossings.len(), 1);
+                        assert!(path_for(&paths, "edge5").contains("A6,6"));
+                    }
+                }
+            }
+        }
+
+        let mut clear_points = edge1_points;
+        clear_points[6].y = 45.875;
+        clear_points[7].y = 45.875;
+        let clear = LineHopEdge {
+            curve: Some("rounded"),
+            ..edge("edge1", &clear_points)
+        };
+        let edges = [clear, hopping];
+        assert_eq!(find_edge_intersections(&edges).len(), 1);
+        assert!(
+            path_for(
+                &process_edges_with_line_hops(&edges, arc_config(6.0)),
+                "edge5"
+            )
+            .contains("A6,6")
+        );
+    }
+
+    #[test]
+    fn rounded_corner_crossing_boundary_is_strict() {
+        let points = [point(0.0, 0.0), point(20.0, 0.0), point(20.0, 10.0)];
+        let rounded = LineHopEdge {
+            curve: Some("rounded"),
+            ..edge("rounded", &points)
+        };
+        assert!(!crossing_sits_in_rounded_corner(rounded, 0, 0.75));
+        assert!(crossing_sits_in_rounded_corner(rounded, 0, 0.8));
+        assert!(crossing_sits_in_rounded_corner(rounded, 1, 0.4));
+        assert!(!crossing_sits_in_rounded_corner(rounded, 1, 0.5));
+    }
+
+    #[test]
+    fn rounded_hops_keep_two_pixels_clear_of_the_corner() {
+        // Port of lineJump.spec.ts's just-roomy-enough radius-6 example.
+        let points = [point(100.0, 0.0), point(100.0, 100.0), point(300.0, 100.0)];
+        let vertical = [point(113.0, 0.0), point(113.0, 200.0)];
+        let rounded = LineHopEdge {
+            curve: Some("rounded"),
+            ..edge("rounded", &points)
+        };
+        let paths =
+            process_edges_with_line_hops(&[rounded, edge("vertical", &vertical)], arc_config(6.0));
+        assert!(
+            path_for(&paths, "rounded").contains("L109.071,100 A3.929,3.929 0 0 1 116.929,100")
+        );
+    }
+
+    #[test]
+    fn corner_squeezed_hop_is_removed_before_it_can_shrink_its_neighbour() {
+        let points = [point(0.0, -20.0), point(0.0, 0.0), point(100.0, 0.0)];
+        let squeezed = [point(10.0, -10.0), point(10.0, 10.0)];
+        let usable = [point(17.0, -10.0), point(17.0, 10.0)];
+        let rounded = LineHopEdge {
+            curve: Some("rounded"),
+            ..edge("rounded", &points)
+        };
+        let edges = [
+            rounded,
+            edge("squeezed", &squeezed),
+            edge("usable", &usable),
+        ];
+        assert_eq!(find_edge_intersections(&edges).len(), 2);
+        let paths = process_edges_with_line_hops(&edges, arc_config(6.0));
+        let path = path_for(&paths, "rounded");
+        assert_eq!(path.matches('A').count(), 1);
+        assert!(path.contains("L11,0 A6,6 0 0 1 23,0"));
+    }
+
+    #[test]
+    fn adjacency_squeezed_hops_are_filtered_again_before_emission() {
+        let horizontal = [point(0.0, 5.0), point(10.0, 5.0)];
+        let first = [point(4.5, 0.0), point(4.5, 10.0)];
+        let second = [point(5.5, 0.0), point(5.5, 10.0)];
+        let edges = [
+            edge("h", &horizontal),
+            edge("a", &first),
+            edge("b", &second),
+        ];
+        assert_eq!(find_edge_intersections(&edges).len(), 2);
+        let paths = process_edges_with_line_hops(&edges, arc_config(1.0));
+        assert_eq!(path_for(&paths, "h"), "M0,5 L10,5");
+        assert!(!paths[0].has_hops);
     }
 
     #[test]

@@ -21,9 +21,12 @@ pub(in crate::svg::parity::flowchart) fn render_flowchart_edge_path(
         .filter(|c| (c.origin_x - origin_x).abs() <= 1e-9 && (c.origin_y - origin_y).abs() <= 1e-9)
         .map(|c| &c.geom);
 
-    // Trace collection recomputes the pre-line-hop geometry for diagnostics, but the emitted SVG
+    // Trace collection recomputes the geometry before graph-wide postprocessing for diagnostics, but the emitted SVG
     // must still consume the post-processed cache. Enabling diagnostics must not alter rendering.
     let owned_geom = if cached_geom.is_none() || trace_enabled {
+        if let Some(layout_edge) = ctx.layout_edges_by_id.get(edge.id.as_str()) {
+            ctx.work_meter.charge(layout_edge.points.len().max(2))?;
+        }
         flowchart_compute_edge_path_geom(
             FlowchartEdgePathGeomRequest {
                 ctx,
@@ -101,7 +104,9 @@ pub(in crate::svg::parity::flowchart) fn render_flowchart_edge_path(
             } else {
                 out.push(';');
             }
-            let _ = write!(out, "{}", escape_xml_display(part));
+            // Decode each original token before adding CSS delimiters: a trailing semicolon
+            // would make a literal hex color look like a Mermaid entity (#abcdef;).
+            out.push_str(crate::entities::decode_mermaid_entities_for_render_text(part).as_ref());
         }
     }
 
@@ -118,33 +123,46 @@ pub(in crate::svg::parity::flowchart) fn render_flowchart_edge_path(
         out.push_str(" transition");
     }
     out.push_str(r#"" style=""#);
+    scratch.edge_style.clear();
     if data_look == "neo"
         && !flowchart_edge_is_animated(ctx, edge)
-        && let Some(path_length) = flowchart_neo_edge_path_length(geom, edge)
+        && let Some(path_length) = geom.original_path_length
     {
-        write_flowchart_neo_edge_mask(out, path_length, edge, geom.line_hop_applied);
+        write_flowchart_neo_edge_mask(&mut scratch.edge_style, path_length, edge);
     }
     if hand_drawn {
-        scratch.style_escaped.clear();
         write_style_joined(
-            &mut scratch.style_escaped,
+            &mut scratch.edge_style,
             &ctx.default_edge_style,
             &edge.style,
         );
-        out.push_str(&scratch.style_escaped);
     } else if ctx.default_edge_style.is_empty() && edge.style.is_empty() {
-        out.push(';');
+        scratch.edge_style.push(';');
     } else {
-        scratch.style_escaped.clear();
+        let style_start = scratch.edge_style.len();
         write_style_joined(
-            &mut scratch.style_escaped,
+            &mut scratch.edge_style,
             &ctx.default_edge_style,
             &edge.style,
         );
-        out.push_str(&scratch.style_escaped);
-        out.push_str(";;;");
-        out.push_str(&scratch.style_escaped);
+        let style_end = scratch.edge_style.len();
+        scratch.edge_style.push_str(";;;");
+        scratch
+            .edge_style
+            .extend_from_within(style_start..style_end);
     }
+    // lineJump.ts rewrites the complete painted style after replacing the path. In
+    // particular, its first four dash numbers can come from a repeated dotted pattern.
+    let style = if geom.line_hop_applied {
+        crate::svg::parity::line_hops::rewrite_style_after_line_hop(
+            &scratch.edge_style,
+            d,
+            ctx.work_meter,
+        )?
+    } else {
+        std::borrow::Cow::Borrowed(scratch.edge_style.as_str())
+    };
+    let _ = write!(out, "{}", escape_attr_display(&style));
     if hand_drawn {
         out.push_str(r##"" stroke="#000" stroke-width="1" fill="none"##);
     }
@@ -157,12 +175,26 @@ pub(in crate::svg::parity::flowchart) fn render_flowchart_edge_path(
     );
     if let Some(base) = flowchart_edge_marker_start_base(edge) {
         out.push_str(r#" marker-start="url(#"#);
-        write_flowchart_marker_id_xml(out, ctx.diagram_id, ctx.diagram_type, base, marker_color);
+        write_flowchart_marker_id_xml(
+            out,
+            ctx.diagram_id,
+            ctx.diagram_type,
+            base,
+            data_look == "neo" && !flowchart_edge_is_animated(ctx, edge),
+            marker_color,
+        );
         out.push_str(r#")""#);
     }
     if let Some(base) = flowchart_edge_marker_end_base(edge) {
         out.push_str(r#" marker-end="url(#"#);
-        write_flowchart_marker_id_xml(out, ctx.diagram_id, ctx.diagram_type, base, marker_color);
+        write_flowchart_marker_id_xml(
+            out,
+            ctx.diagram_id,
+            ctx.diagram_type,
+            base,
+            data_look == "neo" && !flowchart_edge_is_animated(ctx, edge),
+            marker_color,
+        );
         out.push_str(r#")""#);
     }
     out.push_str(" />");
@@ -177,65 +209,21 @@ pub(in crate::svg::parity::flowchart) fn render_flowchart_edge_path(
     Ok(())
 }
 
-fn flowchart_edge_is_animated(
-    ctx: &FlowchartRenderCtx<'_>,
-    edge: &crate::flowchart::FlowEdge,
-) -> bool {
-    edge.animate == Some(true)
-        || edge.animation.is_some()
-        || edge
-            .classes
-            .iter()
-            .filter_map(|class| ctx.class_defs.get(class))
-            .flatten()
-            .any(|declaration| declaration.contains("animation"))
-}
-
-fn flowchart_neo_edge_path_length(
-    geom: &FlowchartEdgePathGeom,
-    edge: &crate::flowchart::FlowEdge,
-) -> Option<f64> {
-    if geom.line_hop_applied && !matches!(edge.stroke.as_deref(), Some("dotted" | "dashed")) {
-        geom.path_length
-    } else {
-        geom.original_path_length
-    }
-}
-
-fn flowchart_neo_marker_mask_offset(arrow_type: Option<&str>) -> f64 {
-    match arrow_type {
-        Some("arrow_point") => 4.0,
-        Some("arrow_cross" | "arrow_circle") => 12.5,
-        _ => 0.0,
-    }
-}
-
 fn write_flowchart_neo_edge_mask(
     out: &mut String,
     path_length: f64,
     edge: &crate::flowchart::FlowEdge,
-    line_hop_applied: bool,
 ) {
     let (arrow_type_start, arrow_type_end) =
         super::super::edge_geom::arrow_types_for_edge(edge.edge_type.as_deref());
-    let start_offset = flowchart_neo_marker_mask_offset(arrow_type_start);
-    let end_offset = flowchart_neo_marker_mask_offset(arrow_type_end);
-    let middle_length = if line_hop_applied {
-        (path_length - start_offset - end_offset).max(0.0)
-    } else {
-        path_length - start_offset - end_offset
-    };
-
-    out.push_str("stroke-dasharray: 0 ");
-    let _ = write!(out, "{} ", fmt(start_offset));
-    if matches!(edge.stroke.as_deref(), Some("dotted" | "dashed")) {
-        for _ in 0..(middle_length / 4.0).floor().max(0.0) as usize {
-            out.push_str("2 2 ");
-        }
-    } else {
-        let _ = write!(out, "{} ", fmt(middle_length));
-    }
-    let _ = write!(out, "{}; stroke-dashoffset: 0;", fmt(end_offset));
+    crate::svg::parity::edge_path::write_neo_edge_mask(
+        out,
+        path_length,
+        arrow_type_start,
+        arrow_type_end,
+        matches!(edge.stroke.as_deref(), Some("dotted" | "dashed")),
+        false,
+    );
 }
 
 #[cfg(test)]
@@ -279,18 +267,13 @@ mod tests {
     }
 
     #[test]
-    fn neo_solid_mask_uses_final_line_hop_length_and_marker_offsets() {
+    fn neo_solid_mask_uses_original_length_and_marker_offsets() {
         let mut style = String::new();
-        write_flowchart_neo_edge_mask(&mut style, 40.0, &edge("arrow_point", "normal"), true);
+        write_flowchart_neo_edge_mask(&mut style, 40.0, &edge("arrow_point", "normal"));
         assert_eq!(style, "stroke-dasharray: 0 0 36 4; stroke-dashoffset: 0;");
 
         style.clear();
-        write_flowchart_neo_edge_mask(
-            &mut style,
-            50.0,
-            &edge("double_arrow_circle", "normal"),
-            true,
-        );
+        write_flowchart_neo_edge_mask(&mut style, 50.0, &edge("double_arrow_circle", "normal"));
         assert_eq!(
             style,
             "stroke-dasharray: 0 12.5 25 12.5; stroke-dashoffset: 0;"
@@ -300,7 +283,7 @@ mod tests {
     #[test]
     fn neo_dotted_mask_preserves_upstream_two_pixel_pattern() {
         let mut style = String::new();
-        write_flowchart_neo_edge_mask(&mut style, 16.0, &edge("arrow_open", "dotted"), false);
+        write_flowchart_neo_edge_mask(&mut style, 16.0, &edge("arrow_open", "dotted"));
         assert_eq!(
             style,
             "stroke-dasharray: 0 0 2 2 2 2 2 2 2 2 0; stroke-dashoffset: 0;"

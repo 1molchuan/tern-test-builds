@@ -550,11 +550,11 @@ fn decode_binary_block(
 	}
 	let inflate_size = block.size;
 	let mut inflated = vec![0; inflate_size];
-	let mut decoder = gix::features::zlib::Inflate::default();
+	let mut decoder = gix::zlib::Inflate::default();
 	let (status, consumed, written) = decoder
 		.once(&compressed, &mut inflated)
 		.map_err(|err| ApplyFailure::Invalid(format!("invalid zlib stream: {err}")))?;
-	if status != gix::features::zlib::Status::StreamEnd || consumed != compressed.len() {
+	if status != gix::zlib::Status::StreamEnd || consumed != compressed.len() {
 		return Err(ApplyFailure::Invalid("incomplete zlib stream".into()));
 	}
 	inflated.truncate(written);
@@ -1579,11 +1579,14 @@ mod tests {
 
 	#[test]
 	fn patch_three_way_merges_drift_and_rejects_conflict() {
-		let temp = init(&[("file.txt", b"one\ntwo\nthree\n")]);
-		fs::write(temp.path().join("file.txt"), b"one\nTWO\nthree\n").expect("patch edit");
+		// The drift sits a line away from the patch's edit: git's merge (and
+		// gix's) conflicts on edits to adjacent lines, as `git merge-file` does.
+		let temp = init(&[("file.txt", b"one\ntwo\nthree\nfour\nfive\n")]);
+		fs::write(temp.path().join("file.txt"), b"one\ntwo\nTHREE\nfour\nfive\n")
+			.expect("patch edit");
 		let patch = git(temp.path(), &["diff", "--no-ext-diff", "--full-index"]);
 		reset(temp.path());
-		fs::write(temp.path().join("file.txt"), b"ONE\ntwo\nthree\n").expect("drift");
+		fs::write(temp.path().join("file.txt"), b"ONE\ntwo\nthree\nfour\nfive\n").expect("drift");
 		let repository = repo(temp.path());
 		assert!(
 			repository
@@ -1593,7 +1596,7 @@ mod tests {
 		);
 		assert_eq!(
 			fs::read(temp.path().join("file.txt")).expect("untouched file"),
-			b"ONE\ntwo\nthree\n"
+			b"ONE\ntwo\nthree\nfour\nfive\n"
 		);
 		let three_way =
 			ApplyOptions { cached: false, index_path: None, reverse: false, three_way: true };
@@ -1602,18 +1605,18 @@ mod tests {
 			.expect("three-way apply");
 		assert_eq!(
 			fs::read(temp.path().join("file.txt")).expect("merged file"),
-			b"ONE\nTWO\nthree\n"
+			b"ONE\ntwo\nTHREE\nfour\nfive\n"
 		);
 
 		reset(temp.path());
-		fs::write(temp.path().join("file.txt"), b"one\nOTHER\nthree\n").expect("conflict");
+		fs::write(temp.path().join("file.txt"), b"one\ntwo\nOTHER\nfour\nfive\n").expect("conflict");
 		assert!(
 			matches!(repository.apply_patch(&patch, &three_way), Err(Error::Conflict { .. })),
 			"overlapping edits must conflict"
 		);
 		assert_eq!(
 			fs::read(temp.path().join("file.txt")).expect("untouched file"),
-			b"one\nOTHER\nthree\n"
+			b"one\ntwo\nOTHER\nfour\nfive\n"
 		);
 	}
 }

@@ -98,6 +98,7 @@ fn write_class_attr(out: &mut String, base: &str, classes: &[String]) {
 
 pub(super) struct NodeWrapperAttrs<'a> {
     pub(super) diagram_id: crate::svg::parity::SvgDiagramId<'a>,
+    pub(super) diagram_type: &'a str,
     pub(super) node_id: &'a str,
     pub(super) dom_idx: Option<usize>,
     pub(super) class_attr_base: &'a str,
@@ -110,11 +111,13 @@ pub(super) struct NodeWrapperAttrs<'a> {
     pub(super) tooltip_enabled: bool,
     pub(super) tooltip: &'a str,
     pub(super) look: &'a str,
+    pub(super) color_slot: Option<usize>,
 }
 
 pub(super) fn open_node_wrapper(out: &mut String, attrs: NodeWrapperAttrs<'_>) {
     let NodeWrapperAttrs {
         diagram_id,
+        diagram_type,
         node_id,
         dom_idx,
         class_attr_base,
@@ -127,7 +130,15 @@ pub(super) fn open_node_wrapper(out: &mut String, attrs: NodeWrapperAttrs<'_>) {
         tooltip_enabled,
         tooltip,
         look,
+        color_slot,
     } = attrs;
+    // Mermaid uses the stable `flowchart` DOM namespace for ordinary flowcharts,
+    // even when the internal parser type is `flowchart-v2` or another variant.
+    let dom_diagram_type = if diagram_type == "agentflow" {
+        "agentflow"
+    } else {
+        "flowchart"
+    };
 
     if wrapped_in_a {
         if let Some(href) = href {
@@ -160,7 +171,9 @@ pub(super) fn open_node_wrapper(out: &mut String, attrs: NodeWrapperAttrs<'_>) {
         if let Some(dom_idx) = dom_idx {
             out.push_str(r#"" id=""#);
             let _ = write!(out, "{diagram_id}");
-            out.push_str(r#"-flowchart-"#);
+            out.push('-');
+            escape_xml_into(out, dom_diagram_type);
+            out.push('-');
             escape_xml_into(out, node_id);
             let _ = write!(out, "-{dom_idx}\"");
         } else {
@@ -176,7 +189,9 @@ pub(super) fn open_node_wrapper(out: &mut String, attrs: NodeWrapperAttrs<'_>) {
         if let Some(dom_idx) = dom_idx {
             out.push_str(r#"" id=""#);
             let _ = write!(out, "{diagram_id}");
-            out.push_str(r#"-flowchart-"#);
+            out.push('-');
+            escape_xml_into(out, dom_diagram_type);
+            out.push('-');
             escape_xml_into(out, node_id);
             let _ = write!(out, r#"-{dom_idx}" transform="translate("#);
             crate::svg::parity::util::fmt_into(out, x);
@@ -201,6 +216,9 @@ pub(super) fn open_node_wrapper(out: &mut String, attrs: NodeWrapperAttrs<'_>) {
     }
     if tooltip_enabled {
         let _ = write!(out, r#" title="{}""#, escape_attr_display(tooltip));
+    }
+    if let Some(slot) = color_slot {
+        let _ = write!(out, r#" data-color-id="color-{slot}""#);
     }
     out.push('>');
 }
@@ -394,14 +412,8 @@ pub(in crate::svg::parity::flowchart::render::node) fn compute_node_label_metric
     node_classes: &[String],
     node_styles: &[String],
 ) -> crate::text::TextMetrics {
-    // Shared across many Flowchart v2 shape renderers.
-    //
-    // Keep behavior identical to the inlined implementations to preserve Mermaid SVG parity.
-    let label_text_plain = crate::svg::parity::flowchart::flowchart_label_plain_text(
-        label_text,
-        label_type,
-        ctx.node_html_labels,
-    );
+    // Layout metrics are authoritative. Callers without them can reuse a prepared label or
+    // measure with the same effective styles as layout.
     let label_base_style = if ctx.node_wrap_mode == crate::text::WrapMode::HtmlLike {
         &ctx.html_label_text_style
     } else {
@@ -413,9 +425,12 @@ pub(in crate::svg::parity::flowchart::render::node) fn compute_node_label_metric
         node_classes,
         node_styles,
     );
+    // Shapes such as hourglass clear their label after layout. Its cached bounds then belong
+    // to a different label; let the measurement layer handle the actual empty render payload.
+    let layout_node = layout_node.filter(|_| !label_text.is_empty());
     let prepared_metrics =
         || prepared_node_label_metrics(ctx, layout_node?.id.as_str(), label_text, &node_text_style);
-    let mut metrics = if let Some(layout_node) = layout_node {
+    let metrics = if let Some(layout_node) = layout_node {
         if let (Some(width), Some(height)) = (layout_node.label_width, layout_node.label_height) {
             crate::text::TextMetrics {
                 width,
@@ -455,19 +470,20 @@ pub(in crate::svg::parity::flowchart::render::node) fn compute_node_label_metric
         )
     };
 
-    let label_has_visual_content =
-        super::super::super::util::flowchart_html_contains_img_tag(label_text)
-            || (label_type == "markdown" && label_text.contains("!["));
-    if crate::flowchart::flowchart_label_text_is_empty_for_mode(
-        &label_text_plain,
-        ctx.node_html_labels,
-    ) && !label_has_visual_content
-    {
-        metrics.width = 0.0;
-        metrics.height = 0.0;
-    }
+    // The measurement layer owns empty-label semantics. HTML line boxes and icons can have
+    // nonzero dimensions without plain text; preserve their measured bounds during painting.
 
-    metrics
+    let min_width = layout_node
+        .filter(|node| !ctx.subgraphs_by_id.contains_key(node.id.as_str()))
+        .and_then(|node| ctx.nodes_by_id.get(node.id.as_str()))
+        .map_or(0.0, |node| {
+            crate::flowchart::flowchart_node_label_min_width(
+                label_text,
+                node.layout_shape.as_deref(),
+                ctx.config,
+            )
+        });
+    metrics.with_label_min_width(label_text, min_width, None)
 }
 
 pub(in crate::svg::parity::flowchart::render::node) fn prepared_node_label_metrics(
@@ -478,7 +494,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn prepared_node_label_metri
 ) -> Option<crate::text::TextMetrics> {
     let sidecar = ctx.svg_label_sidecar?;
     let owner = sidecar.node_owner(node_id, ctx.swimlane_direction.is_some())?;
-    sidecar.prepared_metrics(
+    let metrics = sidecar.prepared_metrics(
         owner,
         label_text,
         ctx.measurer,
@@ -486,5 +502,36 @@ pub(in crate::svg::parity::flowchart::render::node) fn prepared_node_label_metri
         Some(ctx.wrapping_width),
         true,
         crate::flowchart::FlowchartSvgWidthMode::Bbox,
-    )
+    )?;
+    let min_width = ctx
+        .nodes_by_id
+        .get(node_id)
+        .filter(|_| !ctx.subgraphs_by_id.contains_key(node_id))
+        .map_or(0.0, |node| {
+            crate::flowchart::flowchart_node_label_min_width(
+                label_text,
+                node.layout_shape.as_deref(),
+                ctx.config,
+            )
+        });
+    Some(metrics.with_label_min_width(label_text, min_width, None))
+}
+
+/// Match createText's wrapping decision for labels with an icon/image background.
+pub(in crate::svg::parity::flowchart::render::node) fn asset_label_div_style(
+    ctx: &FlowchartRenderCtx<'_>,
+    label_bbox_width: f64,
+) -> String {
+    let width = fmt_display(ctx.wrapping_width);
+    if ctx.node_wrap_mode == crate::text::WrapMode::HtmlLike
+        && label_bbox_width >= ctx.wrapping_width
+    {
+        format!(
+            "display: table; white-space: break-spaces; line-height: 1.5; max-width: {width}px; text-align: center; width: {width}px;"
+        )
+    } else {
+        format!(
+            "display: table-cell; white-space: nowrap; line-height: 1.5; max-width: {width}px; text-align: center;"
+        )
+    }
 }

@@ -1,4 +1,5 @@
 use crate::environment::{BuiltinTextMeasurementOperationCarrier, TextMeasurementOperation};
+use crate::layout_work::OperationLayoutWorkControl;
 use crate::model::{
     Bounds, LayoutEdge, LayoutLabel, LayoutNode, LayoutPoint, RequirementDiagramLayout,
 };
@@ -15,24 +16,19 @@ use merman_core::diagrams::requirement::{
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 mod config;
+#[cfg(feature = "layout-elk")]
+mod elk;
 
 pub(crate) use config::RequirementConfigView;
 
 fn requirement_layout_work_units(model: &RequirementDiagramRenderModel) -> usize {
     let source_node_count = model
         .requirements
-        .iter()
-        .filter(|node| node.name != "__proto__")
-        .count()
-        .saturating_add(
-            model
-                .elements
-                .iter()
-                .filter(|node| node.name != "__proto__")
-                .count(),
-        );
+        .len()
+        .saturating_add(model.elements.len());
     let source_edge_count = model.relationships.len();
     let self_loop_count = model
         .relationships
@@ -83,6 +79,8 @@ struct RequirementLabelMeasurementBinding {
     font_size_bits: u64,
     calculation_font_family: String,
     calculation_font_size_bits: u64,
+    html_labels: bool,
+    edge_html_labels: bool,
     dimensions_carrier: BuiltinTextMeasurementOperationCarrier,
     wrapped_carrier: BuiltinTextMeasurementOperationCarrier,
 }
@@ -99,6 +97,8 @@ impl RequirementLabelMeasurementBinding {
             font_size_bits: settings.font_size.to_bits(),
             calculation_font_family: settings.calculation_font_family.clone(),
             calculation_font_size_bits: settings.calculation_font_size.to_bits(),
+            html_labels: settings.html_labels,
+            edge_html_labels: settings.edge_html_labels,
             dimensions_carrier: measurer.builtin_operation_carrier(
                 TextMeasurementOperation::MermaidCalculateTextDimensions,
             )?,
@@ -116,6 +116,8 @@ impl RequirementLabelMeasurementBinding {
             && self.font_size_bits == settings.font_size.to_bits()
             && self.calculation_font_family == settings.calculation_font_family
             && self.calculation_font_size_bits == settings.calculation_font_size.to_bits()
+            && self.html_labels == settings.html_labels
+            && self.edge_html_labels == settings.edge_html_labels
             && measurer
                 .builtin_operation_carrier(TextMeasurementOperation::MermaidCalculateTextDimensions)
                 == Some(self.dimensions_carrier)
@@ -127,6 +129,7 @@ impl RequirementLabelMeasurementBinding {
 #[derive(Debug)]
 pub(crate) struct RequirementPreparedArtifact {
     layout: RequirementDiagramLayout,
+    render_layout: Option<RequirementDiagramLayout>,
     nodes: HashMap<String, RequirementNodeRenderPlan>,
     edges: HashMap<EdgeKey, RequirementEdgeLabelPlan>,
     measurement_binding: Option<RequirementLabelMeasurementBinding>,
@@ -137,6 +140,10 @@ impl RequirementPreparedArtifact {
         &self.layout
     }
 
+    pub(crate) fn uses_elk(&self) -> bool {
+        self.render_layout.is_some()
+    }
+
     pub(crate) fn render_parts(
         &self,
     ) -> (
@@ -144,7 +151,11 @@ impl RequirementPreparedArtifact {
         &HashMap<String, RequirementNodeRenderPlan>,
         &HashMap<EdgeKey, RequirementEdgeLabelPlan>,
     ) {
-        (&self.layout, &self.nodes, &self.edges)
+        (
+            self.render_layout.as_ref().unwrap_or(&self.layout),
+            &self.nodes,
+            &self.edges,
+        )
     }
 
     pub(crate) fn label_measurements_for_render<'a>(
@@ -225,12 +236,11 @@ impl RequirementRenderLabelMeasurements<'_> {
         // observable whenever the private built-in binding cannot prove safe reuse.
         measure_requirement_label_metrics(
             self.measurer,
-            &styles.html_regular,
-            &styles.html_bold,
-            &styles.calculation,
+            styles,
             display_text,
             display_text,
             measurement_bold,
+            true,
         )
     }
 
@@ -279,11 +289,10 @@ impl RequirementRenderLabelMeasurements<'_> {
 
         measure_requirement_label_metrics(
             self.measurer,
-            &styles.html_regular,
-            &styles.html_bold,
-            &styles.calculation,
+            styles,
             &edge.display_text,
             &edge.display_text,
+            false,
             false,
         )
         .map(drop)
@@ -330,37 +339,63 @@ pub(crate) fn calculate_text_width_like_mermaid_px(
     crate::text::measure_mermaid_text_dimensions(measurer, text, style).width
 }
 
-pub(crate) fn measure_requirement_label_metrics(
+fn measure_requirement_label_metrics(
     measurer: &dyn TextMeasurer,
-    html_style_regular: &TextStyle,
-    html_style_bold: &TextStyle,
-    calculation_style: &TextStyle,
+    styles: &RequirementMeasurementStyles,
     display_text: &str,
     calculation_text: &str,
     bold: bool,
+    is_node: bool,
 ) -> Option<RequirementLabelMetrics> {
     if display_text.trim().is_empty() {
         return None;
     }
 
-    let html_style = if bold {
-        html_style_bold
+    let text_style = if bold {
+        &styles.html_bold
     } else {
-        html_style_regular
+        &styles.html_regular
     };
-    let max_width_px =
-        (calculate_text_width_like_mermaid_px(measurer, calculation_style, calculation_text) + 50)
-            .max(0);
+    let html_labels = if is_node {
+        styles.html_labels
+    } else {
+        styles.edge_html_labels
+    };
+    let max_width_px = if is_node {
+        (calculate_text_width_like_mermaid_px(measurer, &styles.calculation, calculation_text) + 50)
+            .max(0)
+    } else {
+        200
+    };
     let max_width = (max_width_px > 0).then_some(max_width_px as f64);
-    let measured = crate::text::measure_markdown_with_inline_styles(
-        measurer,
-        calculation_text,
-        html_style,
-        max_width,
-        WrapMode::HtmlLike,
-    );
-    let height = measured.height.max(1.0);
-    let width = measured.width.max(1.0);
+    let measured = if html_labels {
+        crate::text::measure_markdown_with_inline_styles(
+            measurer,
+            calculation_text,
+            text_style,
+            max_width,
+            WrapMode::HtmlLike,
+        )
+    } else {
+        crate::text::measure_wrapped_markdown_with_inline_styles(
+            measurer,
+            calculation_text,
+            text_style,
+            max_width,
+            WrapMode::SvgLike,
+        )
+    };
+    // requirementBox.addText adds six pixels to SVG node-label bounds after getBBox.
+    // Relationship labels use the shared edge label path and do not receive this padding.
+    let extra_height = if html_labels {
+        0.0
+    } else if is_node {
+        6.0
+    } else {
+        4.0
+    };
+    let height = (measured.height + extra_height).max(1.0);
+    let width = (measured.width + if !is_node && !html_labels { 4.0 } else { 0.0 }).max(1.0);
 
     Some(RequirementLabelMetrics {
         width,
@@ -392,9 +427,7 @@ impl RequirementBoxLayout {
 
 fn requirement_box_layout(
     measurer: &dyn TextMeasurer,
-    html_style_regular: &TextStyle,
-    html_style_bold: &TextStyle,
-    calculation_style: &TextStyle,
+    styles: &RequirementMeasurementStyles,
     lines: Vec<RequirementLabelSpec>,
     gap: f64,
     padding: f64,
@@ -406,12 +439,11 @@ fn requirement_box_layout(
         .filter_map(|(idx, line)| {
             let metrics = measure_requirement_label_metrics(
                 measurer,
-                html_style_regular,
-                html_style_bold,
-                calculation_style,
+                styles,
                 &line.display_text,
                 &line.display_text,
                 line.measurement_bold,
+                true,
             )?;
             Some((idx, line, metrics))
         })
@@ -606,6 +638,8 @@ struct RequirementMeasurementStyles {
     html_regular: TextStyle,
     html_bold: TextStyle,
     calculation: TextStyle,
+    html_labels: bool,
+    edge_html_labels: bool,
 }
 
 fn requirement_measurement_styles(
@@ -613,6 +647,8 @@ fn requirement_measurement_styles(
 ) -> RequirementMeasurementStyles {
     let font_family = Some(settings.font_family.clone());
     RequirementMeasurementStyles {
+        html_labels: settings.html_labels,
+        edge_html_labels: settings.edge_html_labels,
         html_regular: TextStyle {
             font_family: font_family.clone(),
             font_size: settings.font_size,
@@ -642,12 +678,14 @@ pub(crate) fn layout_requirement_diagram_typed_with_resource_policy(
     text_measurer: &dyn TextMeasurer,
     resource_limits: RenderResourcePolicy,
 ) -> Result<RequirementPreparedArtifact> {
-    let work_meter = OperationWorkMeter::new(resource_limits);
+    let work_meter = Arc::new(OperationWorkMeter::new(resource_limits));
     layout_requirement_diagram_typed_with_work_meter(
         model,
         effective_config,
         text_measurer,
-        &work_meter,
+        work_meter,
+        #[cfg(feature = "layout-elk")]
+        merman_layout_elk::ElkOperationSeed::from_operation_seed(std::num::NonZeroU64::MIN),
     )
 }
 
@@ -656,12 +694,17 @@ pub(crate) fn layout_requirement_diagram_typed_with_work_meter(
     model: &RequirementDiagramRenderModel,
     effective_config: &Value,
     text_measurer: &dyn TextMeasurer,
-    work_meter: &OperationWorkMeter,
+    work_meter: Arc<OperationWorkMeter>,
+    #[cfg(feature = "layout-elk")] operation_seed: merman_layout_elk::ElkOperationSeed,
 ) -> Result<RequirementPreparedArtifact> {
     work_meter
         .policy()
         .check_model_complexity(ModelComplexity::from_requirement(model))?;
     work_meter.charge(requirement_layout_work_units(model))?;
+    let mut work_control = OperationLayoutWorkControl::new(work_meter);
+    let selection = crate::layout_backend::resolve_graph_layout(effective_config);
+    selection.validate_rootless_graph()?;
+    let backend = selection.backend;
     let direction = if model.direction.trim().is_empty() {
         normalize_dir("TB")
     } else {
@@ -694,12 +737,6 @@ pub(crate) fn layout_requirement_diagram_typed_with_work_meter(
     });
 
     for r in &model.requirements {
-        // Mermaid's underlying graph data structures historically used plain JS objects in a few
-        // places. The `__proto__` id can still trigger prototype pollution safeguards, effectively
-        // dropping the node from the rendered graph. Mirror the upstream SVG baselines.
-        if r.name == "__proto__" {
-            continue;
-        }
         if r.name.trim().is_empty() {
             return Err(Error::InvalidModel {
                 message: format!("missing requirement name label for {}", r.name),
@@ -708,9 +745,7 @@ pub(crate) fn layout_requirement_diagram_typed_with_work_meter(
 
         let box_layout = requirement_box_layout(
             text_measurer,
-            &styles.html_regular,
-            &styles.html_bold,
-            &styles.calculation,
+            &styles,
             requirement_node_label_specs(r),
             gap,
             padding,
@@ -728,9 +763,6 @@ pub(crate) fn layout_requirement_diagram_typed_with_work_meter(
     }
 
     for e in &model.elements {
-        if e.name == "__proto__" {
-            continue;
-        }
         if e.name.trim().is_empty() {
             return Err(Error::InvalidModel {
                 message: format!("missing element name label for {}", e.name),
@@ -739,9 +771,7 @@ pub(crate) fn layout_requirement_diagram_typed_with_work_meter(
 
         let box_layout = requirement_box_layout(
             text_measurer,
-            &styles.html_regular,
-            &styles.html_bold,
-            &styles.calculation,
+            &styles,
             element_node_label_specs(e),
             gap,
             padding,
@@ -776,11 +806,10 @@ pub(crate) fn layout_requirement_diagram_typed_with_work_meter(
         let label_calculation = label_display.clone();
         let metrics = measure_requirement_label_metrics(
             text_measurer,
-            &styles.html_regular,
-            &styles.html_bold,
-            &styles.calculation,
+            &styles,
             &label_display,
             &label_calculation,
+            false,
             false,
         )
         .ok_or_else(|| Error::InvalidModel {
@@ -791,7 +820,7 @@ pub(crate) fn layout_requirement_diagram_typed_with_work_meter(
         })?;
 
         let is_contains = rel.rel_type == "contains";
-        if rel.src == rel.dst {
+        if rel.src == rel.dst && backend == crate::layout_backend::GraphLayoutBackend::Dagre {
             // The pinned Dagre renderer replaces a self-loop with two measured labelRect nodes and
             // three named edges. Requirement intentionally keeps those segments separate in SVG.
             let first_anchor = format!("{}---{}---1", rel.src, rel.src);
@@ -884,7 +913,14 @@ pub(crate) fn layout_requirement_diagram_typed_with_work_meter(
         }
     }
 
-    dugong::layout(&mut g)?;
+    match backend {
+        #[cfg(feature = "layout-elk")]
+        crate::layout_backend::GraphLayoutBackend::Elk => {
+            elk::layout(&mut g, effective_config, operation_seed, &mut work_control)?;
+        }
+        _ => dugong::layout_controlled(&mut g, &mut work_control)
+            .map_err(|error| work_control.map_dugong_error(error))?,
+    }
 
     let mut out_nodes: Vec<LayoutNode> = Vec::new();
     for v in g.nodes() {
@@ -1030,8 +1066,22 @@ pub(crate) fn layout_requirement_diagram_typed_with_work_meter(
         edges: out_edges,
         bounds,
     };
+    #[cfg(feature = "layout-elk")]
+    let render_layout = if backend == crate::layout_backend::GraphLayoutBackend::Elk {
+        Some(elk::render_layout(
+            &layout,
+            &g,
+            effective_config,
+            &mut work_control,
+        )?)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "layout-elk"))]
+    let render_layout = None;
     Ok(RequirementPreparedArtifact {
         layout,
+        render_layout,
         nodes: prepared_node_labels,
         edges: prepared_edge_labels,
         measurement_binding,
@@ -1106,6 +1156,29 @@ mod tests {
     }
 
     #[test]
+    fn requirement_layout_work_counts_prototype_named_requirements_and_elements() {
+        for (requirement_name, element_name) in
+            [("__proto__", "constructor"), ("constructor", "__proto__")]
+        {
+            let mut model: RequirementDiagramRenderModel =
+                serde_json::from_value(serde_json::json!({
+                    "requirements": [{ "name": requirement_name, "type": "Requirement" }],
+                    "elements": [{ "name": element_name, "type": "System" }],
+                }))
+                .expect("valid Requirement model");
+            assert_eq!(requirement_layout_work_units(&model), 2);
+            model.relationships.push(
+                merman_core::diagrams::requirement::RequirementRenderRelationship {
+                    rel_type: "satisfies".to_string(),
+                    src: element_name.to_string(),
+                    dst: requirement_name.to_string(),
+                },
+            );
+            assert_eq!(requirement_layout_work_units(&model), 5);
+        }
+    }
+
+    #[test]
     fn requirement_styles_detect_bold_font_weight() {
         assert!(super::requirement_styles_force_bold(&[
             "fill:#f9f".to_string(),
@@ -1172,18 +1245,16 @@ mod tests {
             node_label_spec("Verification: Test".to_string(), false, false, false),
         ];
 
-        let text = measure_requirement_label_metrics(
-            &measurer,
-            &regular,
-            &bold,
-            &calculation,
-            body,
-            body,
-            false,
-        )
-        .expect("text line should be measured");
-        let layout =
-            requirement_box_layout(&measurer, &regular, &bold, &calculation, lines, 20.0, 20.0);
+        let styles = RequirementMeasurementStyles {
+            html_regular: regular.clone(),
+            html_bold: bold,
+            calculation: calculation.clone(),
+            html_labels: true,
+            edge_html_labels: true,
+        };
+        let text = measure_requirement_label_metrics(&measurer, &styles, body, body, false, true)
+            .expect("text line should be measured");
+        let layout = requirement_box_layout(&measurer, &styles, lines, 20.0, 20.0);
 
         let expected_max_width =
             calculate_text_width_like_mermaid_px(&measurer, &calculation, body) + 50;
@@ -1211,12 +1282,12 @@ mod tests {
                 ..TextStyle::default()
             },
             calculation: TextStyle::default(),
+            html_labels: true,
+            edge_html_labels: true,
         };
         let prepared = requirement_box_layout(
             &measurer,
-            &styles.html_regular,
-            &styles.html_bold,
-            &styles.calculation,
+            &styles,
             vec![
                 node_label_spec(
                     "&lt;&lt;Requirement&gt;&gt;".to_string(),
@@ -1252,5 +1323,28 @@ mod tests {
             rendered.divider_y_offset,
             Some(rendered.lines[0].metrics.height + rendered.lines[1].metrics.height + 20.0)
         );
+    }
+    #[test]
+    fn requirement_svg_label_measurements_keep_node_and_edge_padding_distinct() {
+        let measurer = crate::text::DeterministicTextMeasurer::default();
+        let config = serde_json::json!({"htmlLabels":false});
+        let styles =
+            requirement_measurement_styles(&RequirementConfigView::new(&config).layout_settings());
+        let text = "two words";
+        let node =
+            measure_requirement_label_metrics(&measurer, &styles, text, text, false, true).unwrap();
+        let edge = measure_requirement_label_metrics(&measurer, &styles, text, text, false, false)
+            .unwrap();
+        let raw = crate::text::measure_wrapped_markdown_with_inline_styles(
+            &measurer,
+            text,
+            &styles.html_regular,
+            Some(200.0),
+            WrapMode::SvgLike,
+        );
+        assert_eq!(node.width, raw.width);
+        assert_eq!(node.height, raw.height + 6.0);
+        assert_eq!(edge.width, raw.width + 4.0);
+        assert_eq!(edge.height, raw.height + 4.0);
     }
 }

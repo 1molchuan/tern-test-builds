@@ -1,18 +1,27 @@
-use crate::environment::{RenderSession, TextMeasurementPhase};
+use crate::environment::RenderSession;
+#[cfg(feature = "diagram-sequence")]
+use crate::environment::TextMeasurementPhase;
 use crate::model::*;
+#[cfg(any(
+    feature = "diagram-flowchart",
+    feature = "diagram-swimlane",
+    feature = "diagram-agentflow"
+))]
+use crate::presentation::FlowchartPresentationPolicy;
 use crate::presentation::{
-    FlowchartPresentationPolicy, PresentationAspectResolution, PresentationProfile,
-    PresentationRenderPolicy,
+    PresentationAspectResolution, PresentationProfile, PresentationRenderPolicy,
 };
 use crate::resources::ResourceLimitPhase;
 use crate::svg::{
     FlowchartEdgeTraceCollector, ResvgCompatibleSvg, SvgDebugOptions, SvgPipeline,
     SvgPostprocessExecution, SvgPostprocessMetadata, SvgRenderOptions,
 };
+#[cfg(feature = "diagram-wardley")]
 use crate::wardley::WardleyDiagramLayout;
 use crate::{Error, LayoutExecution, LayoutOptions, RenderCapability, Result};
 use merman_core::OperationPhase;
 use merman_core::diagrams;
+#[cfg(feature = "diagram-class")]
 use merman_core::models::class_diagram::ClassDiagram;
 use merman_core::{BuiltinRenderSemantic, ParseMetadata, ParsedDiagramRender, RenderSemanticModel};
 use std::fmt;
@@ -54,6 +63,8 @@ pub enum RenderFamilyKind {
     Ishikawa,
     EventModeling,
     Venn,
+    Usecase,
+    Agentflow,
 }
 
 impl RenderFamilyKind {
@@ -92,6 +103,8 @@ impl RenderFamilyKind {
             Self::Ishikawa => "ishikawa",
             Self::EventModeling => "eventmodeling",
             Self::Venn => "venn",
+            Self::Usecase => "usecase",
+            Self::Agentflow => "agentflow",
         }
     }
 }
@@ -206,6 +219,11 @@ impl<S: BuiltinRenderSemantic, L> FamilyPair<S, L> {
 }
 
 #[derive(Debug)]
+#[cfg(any(
+    feature = "diagram-flowchart",
+    feature = "diagram-swimlane",
+    feature = "diagram-agentflow"
+))]
 pub(crate) struct FlowchartFamilyArtifact<L> {
     pair: FamilyPair<diagrams::flowchart::FlowchartModel, L>,
     render_context: diagrams::flowchart::FlowchartRenderContext,
@@ -213,6 +231,11 @@ pub(crate) struct FlowchartFamilyArtifact<L> {
     policy: Option<FlowchartPresentationPolicy>,
 }
 
+#[cfg(any(
+    feature = "diagram-flowchart",
+    feature = "diagram-swimlane",
+    feature = "diagram-agentflow"
+))]
 impl<L> FlowchartFamilyArtifact<L> {
     pub(crate) fn pair(&self) -> &FamilyPair<diagrams::flowchart::FlowchartModel, L> {
         &self.pair
@@ -233,9 +256,17 @@ impl<L> FlowchartFamilyArtifact<L> {
 
 #[derive(Debug)]
 pub(crate) enum BuiltinFamilyArtifact {
+    #[cfg(feature = "diagram-agentflow")]
+    Agentflow {
+        semantic: Box<diagrams::agentflow::AgentflowDiagramRenderModel>,
+        flow: Box<FlowchartFamilyArtifact<FlowchartLayout>>,
+    },
     Error(Box<FamilyPair<diagrams::error_diagram::ErrorDiagramRenderModel, ErrorDiagramLayout>>),
+    #[cfg(feature = "diagram-mindmap")]
     Mindmap(Box<FamilyPair<diagrams::mindmap::MindmapDiagramRenderModel, MindmapDiagramLayout>>),
+    #[cfg(feature = "diagram-state")]
     State(Box<FamilyPair<diagrams::state::StateDiagramRenderModel, StateDiagramLayout>>),
+    #[cfg(feature = "diagram-sequence")]
     Sequence(
         Box<
             FamilyPair<
@@ -244,6 +275,7 @@ pub(crate) enum BuiltinFamilyArtifact {
             >,
         >,
     ),
+    #[cfg(feature = "diagram-zenuml")]
     Zenuml(
         Box<
             FamilyPair<
@@ -252,9 +284,12 @@ pub(crate) enum BuiltinFamilyArtifact {
             >,
         >,
     ),
+    #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
     Flowchart(Box<FlowchartFamilyArtifact<FlowchartLayout>>),
+    #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
     Swimlane(Box<FlowchartFamilyArtifact<SwimlaneLayout>>),
     #[cfg(feature = "layout-cytoscape")]
+    #[cfg(feature = "diagram-architecture")]
     Architecture(
         Box<
             FamilyPair<
@@ -263,13 +298,19 @@ pub(crate) enum BuiltinFamilyArtifact {
             >,
         >,
     ),
+    #[cfg(feature = "diagram-class")]
     Class(Box<FamilyPair<ClassDiagram, ClassDiagramLayout>>),
+    #[cfg(feature = "diagram-c4")]
     C4(Box<FamilyPair<diagrams::c4::C4DiagramRenderModel, C4DiagramLayout>>),
+    #[cfg(feature = "diagram-cynefin")]
     Cynefin(Box<FamilyPair<diagrams::cynefin::CynefinDiagramRenderModel, CynefinDiagramLayout>>),
+    #[cfg(feature = "diagram-wardley")]
     Wardley(Box<FamilyPair<diagrams::wardley::WardleyDiagramRenderModel, WardleyDiagramLayout>>),
+    #[cfg(feature = "diagram-railroad")]
     Railroad(
         Box<FamilyPair<diagrams::railroad::RailroadDiagramRenderModel, RailroadDiagramLayout>>,
     ),
+    #[cfg(feature = "diagram-kanban")]
     Kanban(
         Box<
             FamilyPair<
@@ -278,13 +319,19 @@ pub(crate) enum BuiltinFamilyArtifact {
             >,
         >,
     ),
+    #[cfg(feature = "diagram-gantt")]
     Gantt(Box<FamilyPair<diagrams::gantt::GanttDiagramRenderModel, GanttDiagramLayout>>),
+    #[cfg(feature = "diagram-pie")]
     Pie(Box<FamilyPair<diagrams::pie::PieDiagramRenderModel, PieDiagramLayout>>),
+    #[cfg(feature = "diagram-packet")]
     Packet(Box<FamilyPair<diagrams::packet::PacketDiagramRenderModel, PacketDiagramLayout>>),
+    #[cfg(feature = "diagram-timeline")]
     Timeline(
         Box<FamilyPair<diagrams::timeline::TimelineDiagramRenderModel, TimelineDiagramLayout>>,
     ),
+    #[cfg(feature = "diagram-journey")]
     Journey(Box<FamilyPair<diagrams::journey::JourneyDiagramRenderModel, JourneyDiagramLayout>>),
+    #[cfg(feature = "diagram-requirement")]
     Requirement(
         Box<
             FamilyPair<
@@ -293,12 +340,19 @@ pub(crate) enum BuiltinFamilyArtifact {
             >,
         >,
     ),
+    #[cfg(feature = "diagram-sankey")]
     Sankey(Box<FamilyPair<diagrams::sankey::SankeyDiagramRenderModel, SankeyDiagramLayout>>),
+    #[cfg(feature = "diagram-radar")]
     Radar(Box<FamilyPair<diagrams::radar::RadarDiagramRenderModel, RadarDiagramLayout>>),
+    #[cfg(feature = "diagram-info")]
     Info(Box<FamilyPair<diagrams::info::InfoDiagramRenderModel, InfoDiagramLayout>>),
+    #[cfg(feature = "diagram-treemap")]
     Treemap(Box<FamilyPair<diagrams::treemap::TreemapDiagramRenderModel, TreemapDiagramLayout>>),
+    #[cfg(feature = "diagram-block")]
     Block(Box<FamilyPair<diagrams::block::BlockDiagramRenderModel, BlockDiagramLayout>>),
+    #[cfg(feature = "diagram-er")]
     Er(Box<FamilyPair<diagrams::er::ErDiagramRenderModel, ErDiagramLayout>>),
+    #[cfg(feature = "diagram-quadrant-chart")]
     QuadrantChart(
         Box<
             FamilyPair<
@@ -307,14 +361,19 @@ pub(crate) enum BuiltinFamilyArtifact {
             >,
         >,
     ),
+    #[cfg(feature = "diagram-xychart")]
     XyChart(Box<FamilyPair<diagrams::xychart::XyChartDiagramRenderModel, XyChartDiagramLayout>>),
+    #[cfg(feature = "diagram-git-graph")]
     GitGraph(Box<FamilyPair<diagrams::git_graph::GitGraphRenderModel, GitGraphDiagramLayout>>),
+    #[cfg(feature = "diagram-tree-view")]
     TreeView(
         Box<FamilyPair<diagrams::tree_view::TreeViewDiagramRenderModel, TreeViewDiagramLayout>>,
     ),
+    #[cfg(feature = "diagram-ishikawa")]
     Ishikawa(
         Box<FamilyPair<diagrams::ishikawa::IshikawaDiagramRenderModel, IshikawaDiagramLayout>>,
     ),
+    #[cfg(feature = "diagram-event-modeling")]
     EventModeling(
         Box<
             FamilyPair<
@@ -323,46 +382,92 @@ pub(crate) enum BuiltinFamilyArtifact {
             >,
         >,
     ),
+    #[cfg(feature = "diagram-venn")]
     Venn(Box<FamilyPair<diagrams::venn::VennDiagramRenderModel, VennDiagramLayout>>),
+    #[cfg(feature = "diagram-usecase")]
+    Usecase(
+        Box<
+            FamilyPair<
+                diagrams::usecase::UsecaseDiagramRenderModel,
+                crate::usecase::UsecasePreparedArtifact,
+            >,
+        >,
+    ),
 }
 
 #[derive(serde::Serialize)]
 enum LayoutProjection<'a> {
+    #[cfg(feature = "diagram-agentflow")]
+    AgentflowDiagram(&'a FlowchartLayout),
+    #[cfg(feature = "diagram-block")]
     BlockDiagram(&'a BlockDiagramLayout),
+    #[cfg(feature = "diagram-requirement")]
     RequirementDiagram(&'a RequirementDiagramLayout),
     #[cfg(feature = "layout-cytoscape")]
+    #[cfg(feature = "diagram-architecture")]
     ArchitectureDiagram(&'a ArchitectureDiagramLayout),
+    #[cfg(feature = "diagram-mindmap")]
     MindmapDiagram(&'a MindmapDiagramLayout),
+    #[cfg(feature = "diagram-sankey")]
     SankeyDiagram(&'a SankeyDiagramLayout),
+    #[cfg(feature = "diagram-radar")]
     RadarDiagram(&'a RadarDiagramLayout),
+    #[cfg(feature = "diagram-treemap")]
     TreemapDiagram(&'a TreemapDiagramLayout),
+    #[cfg(feature = "diagram-venn")]
     VennDiagram(&'a VennDiagramLayout),
+    #[cfg(feature = "diagram-usecase")]
+    UsecaseDiagram(&'a crate::usecase::UsecaseDiagramLayout),
+    #[cfg(feature = "diagram-xychart")]
     XyChartDiagram(&'a XyChartDiagramLayout),
+    #[cfg(feature = "diagram-quadrant-chart")]
     QuadrantChartDiagram(&'a QuadrantChartDiagramLayout),
     #[serde(rename = "FlowchartV2")]
+    #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
     Flowchart(&'a FlowchartLayout),
+    #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
     SwimlaneDiagram(&'a SwimlaneLayout),
     #[serde(rename = "StateDiagramV2")]
+    #[cfg(feature = "diagram-state")]
     StateDiagram(&'a StateDiagramLayout),
     #[serde(rename = "ClassDiagramV2")]
+    #[cfg(feature = "diagram-class")]
     ClassDiagram(&'a ClassDiagramLayout),
+    #[cfg(feature = "diagram-er")]
     ErDiagram(&'a ErDiagramLayout),
+    #[cfg(feature = "diagram-sequence")]
     SequenceDiagram(&'a SequenceDiagramLayout),
+    #[cfg(feature = "diagram-zenuml")]
     ZenumlDiagram(&'a crate::zenuml::ZenumlDiagramLayout),
+    #[cfg(feature = "diagram-info")]
     InfoDiagram(&'a InfoDiagramLayout),
+    #[cfg(feature = "diagram-packet")]
     PacketDiagram(&'a PacketDiagramLayout),
+    #[cfg(feature = "diagram-timeline")]
     TimelineDiagram(&'a TimelineDiagramLayout),
+    #[cfg(feature = "diagram-pie")]
     PieDiagram(&'a PieDiagramLayout),
+    #[cfg(feature = "diagram-journey")]
     JourneyDiagram(&'a JourneyDiagramLayout),
+    #[cfg(feature = "diagram-kanban")]
     KanbanDiagram(&'a KanbanDiagramLayout),
+    #[cfg(feature = "diagram-git-graph")]
     GitGraphDiagram(&'a GitGraphDiagramLayout),
+    #[cfg(feature = "diagram-tree-view")]
     TreeViewDiagram(&'a TreeViewDiagramLayout),
+    #[cfg(feature = "diagram-ishikawa")]
     IshikawaDiagram(&'a IshikawaDiagramLayout),
+    #[cfg(feature = "diagram-event-modeling")]
     EventModelingDiagram(&'a EventModelingDiagramLayout),
+    #[cfg(feature = "diagram-cynefin")]
     CynefinDiagram(&'a CynefinDiagramLayout),
+    #[cfg(feature = "diagram-wardley")]
     WardleyDiagram(&'a WardleyDiagramLayout),
+    #[cfg(feature = "diagram-railroad")]
     RailroadDiagram(&'a RailroadDiagramLayout),
+    #[cfg(feature = "diagram-gantt")]
     GanttDiagram(&'a GanttDiagramLayout),
+    #[cfg(feature = "diagram-c4")]
     C4Diagram(&'a C4DiagramLayout),
     ErrorDiagram(&'a ErrorDiagramLayout),
 }
@@ -426,40 +531,76 @@ fn clone_json_value_nonrecursive(value: &serde_json::Value) -> serde_json::Value
 impl BuiltinFamilyArtifact {
     pub fn kind(&self) -> RenderFamilyKind {
         match self {
+            #[cfg(feature = "diagram-agentflow")]
+            Self::Agentflow { .. } => RenderFamilyKind::Agentflow,
             Self::Error(_) => RenderFamilyKind::Error,
+            #[cfg(feature = "diagram-mindmap")]
             Self::Mindmap(_) => RenderFamilyKind::Mindmap,
+            #[cfg(feature = "diagram-state")]
             Self::State(_) => RenderFamilyKind::State,
+            #[cfg(feature = "diagram-sequence")]
             Self::Sequence(_) => RenderFamilyKind::Sequence,
+            #[cfg(feature = "diagram-zenuml")]
             Self::Zenuml(_) => RenderFamilyKind::Zenuml,
+            #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
             Self::Flowchart(_) => RenderFamilyKind::Flowchart,
+            #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
             Self::Swimlane(_) => RenderFamilyKind::Swimlane,
             #[cfg(feature = "layout-cytoscape")]
+            #[cfg(feature = "diagram-architecture")]
             Self::Architecture(_) => RenderFamilyKind::Architecture,
+            #[cfg(feature = "diagram-class")]
             Self::Class(_) => RenderFamilyKind::Class,
+            #[cfg(feature = "diagram-c4")]
             Self::C4(_) => RenderFamilyKind::C4,
+            #[cfg(feature = "diagram-cynefin")]
             Self::Cynefin(_) => RenderFamilyKind::Cynefin,
+            #[cfg(feature = "diagram-wardley")]
             Self::Wardley(_) => RenderFamilyKind::Wardley,
+            #[cfg(feature = "diagram-railroad")]
             Self::Railroad(_) => RenderFamilyKind::Railroad,
+            #[cfg(feature = "diagram-kanban")]
             Self::Kanban(_) => RenderFamilyKind::Kanban,
+            #[cfg(feature = "diagram-gantt")]
             Self::Gantt(_) => RenderFamilyKind::Gantt,
+            #[cfg(feature = "diagram-pie")]
             Self::Pie(_) => RenderFamilyKind::Pie,
+            #[cfg(feature = "diagram-packet")]
             Self::Packet(_) => RenderFamilyKind::Packet,
+            #[cfg(feature = "diagram-timeline")]
             Self::Timeline(_) => RenderFamilyKind::Timeline,
+            #[cfg(feature = "diagram-journey")]
             Self::Journey(_) => RenderFamilyKind::Journey,
+            #[cfg(feature = "diagram-requirement")]
             Self::Requirement(_) => RenderFamilyKind::Requirement,
+            #[cfg(feature = "diagram-sankey")]
             Self::Sankey(_) => RenderFamilyKind::Sankey,
+            #[cfg(feature = "diagram-radar")]
             Self::Radar(_) => RenderFamilyKind::Radar,
+            #[cfg(feature = "diagram-info")]
             Self::Info(_) => RenderFamilyKind::Info,
+            #[cfg(feature = "diagram-treemap")]
             Self::Treemap(_) => RenderFamilyKind::Treemap,
+            #[cfg(feature = "diagram-block")]
             Self::Block(_) => RenderFamilyKind::Block,
+            #[cfg(feature = "diagram-er")]
             Self::Er(_) => RenderFamilyKind::Er,
+            #[cfg(feature = "diagram-quadrant-chart")]
             Self::QuadrantChart(_) => RenderFamilyKind::QuadrantChart,
+            #[cfg(feature = "diagram-xychart")]
             Self::XyChart(_) => RenderFamilyKind::XyChart,
+            #[cfg(feature = "diagram-git-graph")]
             Self::GitGraph(_) => RenderFamilyKind::GitGraph,
+            #[cfg(feature = "diagram-tree-view")]
             Self::TreeView(_) => RenderFamilyKind::TreeView,
+            #[cfg(feature = "diagram-ishikawa")]
             Self::Ishikawa(_) => RenderFamilyKind::Ishikawa,
+            #[cfg(feature = "diagram-event-modeling")]
             Self::EventModeling(_) => RenderFamilyKind::EventModeling,
+            #[cfg(feature = "diagram-venn")]
             Self::Venn(_) => RenderFamilyKind::Venn,
+            #[cfg(feature = "diagram-usecase")]
+            Self::Usecase(_) => RenderFamilyKind::Usecase,
         }
     }
 
@@ -468,79 +609,151 @@ impl BuiltinFamilyArtifact {
         metadata: &ParseMetadata,
     ) -> merman_core::Result<serde_json::Value> {
         match self {
+            #[cfg(feature = "diagram-agentflow")]
+            Self::Agentflow { semantic, .. } => semantic.compatibility_json(metadata),
             Self::Error(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-mindmap")]
             Self::Mindmap(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-state")]
             Self::State(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-sequence")]
             Self::Sequence(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-zenuml")]
             Self::Zenuml(pair) => pair.compatibility_json(metadata),
+            #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
             Self::Flowchart(artifact) => artifact.pair.compatibility_json(metadata),
+            #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
             Self::Swimlane(artifact) => artifact.pair.compatibility_json(metadata),
             #[cfg(feature = "layout-cytoscape")]
+            #[cfg(feature = "diagram-architecture")]
             Self::Architecture(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-class")]
             Self::Class(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-c4")]
             Self::C4(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-cynefin")]
             Self::Cynefin(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-wardley")]
             Self::Wardley(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-railroad")]
             Self::Railroad(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-kanban")]
             Self::Kanban(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-gantt")]
             Self::Gantt(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-pie")]
             Self::Pie(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-packet")]
             Self::Packet(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-timeline")]
             Self::Timeline(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-journey")]
             Self::Journey(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-requirement")]
             Self::Requirement(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-sankey")]
             Self::Sankey(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-radar")]
             Self::Radar(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-info")]
             Self::Info(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-treemap")]
             Self::Treemap(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-block")]
             Self::Block(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-er")]
             Self::Er(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-quadrant-chart")]
             Self::QuadrantChart(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-xychart")]
             Self::XyChart(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-git-graph")]
             Self::GitGraph(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-tree-view")]
             Self::TreeView(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-ishikawa")]
             Self::Ishikawa(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-event-modeling")]
             Self::EventModeling(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-venn")]
             Self::Venn(pair) => pair.compatibility_json(metadata),
+            #[cfg(feature = "diagram-usecase")]
+            Self::Usecase(pair) => pair.compatibility_json(metadata),
         }
     }
 
     fn layout_projection(&self) -> LayoutProjection<'_> {
         match self {
+            #[cfg(feature = "diagram-agentflow")]
+            Self::Agentflow { flow, .. } => LayoutProjection::AgentflowDiagram(flow.pair.layout()),
             Self::Error(pair) => LayoutProjection::ErrorDiagram(pair.layout()),
+            #[cfg(feature = "diagram-mindmap")]
             Self::Mindmap(pair) => LayoutProjection::MindmapDiagram(pair.layout()),
+            #[cfg(feature = "diagram-state")]
             Self::State(pair) => LayoutProjection::StateDiagram(pair.layout()),
+            #[cfg(feature = "diagram-sequence")]
             Self::Sequence(pair) => LayoutProjection::SequenceDiagram(pair.layout().layout()),
+            #[cfg(feature = "diagram-zenuml")]
             Self::Zenuml(pair) => LayoutProjection::ZenumlDiagram(pair.layout()),
+            #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
             Self::Flowchart(artifact) => LayoutProjection::Flowchart(artifact.pair.layout()),
+            #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
             Self::Swimlane(artifact) => LayoutProjection::SwimlaneDiagram(artifact.pair.layout()),
             #[cfg(feature = "layout-cytoscape")]
+            #[cfg(feature = "diagram-architecture")]
             Self::Architecture(pair) => LayoutProjection::ArchitectureDiagram(pair.layout()),
+            #[cfg(feature = "diagram-class")]
             Self::Class(pair) => LayoutProjection::ClassDiagram(pair.layout()),
+            #[cfg(feature = "diagram-c4")]
             Self::C4(pair) => LayoutProjection::C4Diagram(pair.layout()),
+            #[cfg(feature = "diagram-cynefin")]
             Self::Cynefin(pair) => LayoutProjection::CynefinDiagram(pair.layout()),
+            #[cfg(feature = "diagram-wardley")]
             Self::Wardley(pair) => LayoutProjection::WardleyDiagram(pair.layout()),
+            #[cfg(feature = "diagram-railroad")]
             Self::Railroad(pair) => LayoutProjection::RailroadDiagram(pair.layout()),
+            #[cfg(feature = "diagram-kanban")]
             Self::Kanban(pair) => LayoutProjection::KanbanDiagram(pair.layout().layout()),
+            #[cfg(feature = "diagram-gantt")]
             Self::Gantt(pair) => LayoutProjection::GanttDiagram(pair.layout()),
+            #[cfg(feature = "diagram-pie")]
             Self::Pie(pair) => LayoutProjection::PieDiagram(pair.layout()),
+            #[cfg(feature = "diagram-packet")]
             Self::Packet(pair) => LayoutProjection::PacketDiagram(pair.layout()),
+            #[cfg(feature = "diagram-timeline")]
             Self::Timeline(pair) => LayoutProjection::TimelineDiagram(pair.layout()),
+            #[cfg(feature = "diagram-journey")]
             Self::Journey(pair) => LayoutProjection::JourneyDiagram(pair.layout()),
+            #[cfg(feature = "diagram-requirement")]
             Self::Requirement(pair) => LayoutProjection::RequirementDiagram(pair.layout().layout()),
+            #[cfg(feature = "diagram-sankey")]
             Self::Sankey(pair) => LayoutProjection::SankeyDiagram(pair.layout()),
+            #[cfg(feature = "diagram-radar")]
             Self::Radar(pair) => LayoutProjection::RadarDiagram(pair.layout()),
+            #[cfg(feature = "diagram-info")]
             Self::Info(pair) => LayoutProjection::InfoDiagram(pair.layout()),
+            #[cfg(feature = "diagram-treemap")]
             Self::Treemap(pair) => LayoutProjection::TreemapDiagram(pair.layout()),
+            #[cfg(feature = "diagram-block")]
             Self::Block(pair) => LayoutProjection::BlockDiagram(pair.layout()),
+            #[cfg(feature = "diagram-er")]
             Self::Er(pair) => LayoutProjection::ErDiagram(pair.layout()),
+            #[cfg(feature = "diagram-quadrant-chart")]
             Self::QuadrantChart(pair) => LayoutProjection::QuadrantChartDiagram(pair.layout()),
+            #[cfg(feature = "diagram-xychart")]
             Self::XyChart(pair) => LayoutProjection::XyChartDiagram(pair.layout()),
+            #[cfg(feature = "diagram-git-graph")]
             Self::GitGraph(pair) => LayoutProjection::GitGraphDiagram(pair.layout()),
+            #[cfg(feature = "diagram-tree-view")]
             Self::TreeView(pair) => LayoutProjection::TreeViewDiagram(pair.layout()),
+            #[cfg(feature = "diagram-ishikawa")]
             Self::Ishikawa(pair) => LayoutProjection::IshikawaDiagram(pair.layout()),
+            #[cfg(feature = "diagram-event-modeling")]
             Self::EventModeling(pair) => LayoutProjection::EventModelingDiagram(pair.layout()),
+            #[cfg(feature = "diagram-venn")]
             Self::Venn(pair) => LayoutProjection::VennDiagram(pair.layout()),
+            #[cfg(feature = "diagram-usecase")]
+            Self::Usecase(pair) => LayoutProjection::UsecaseDiagram(pair.layout().layout()),
         }
     }
 }
@@ -567,6 +780,7 @@ pub struct GanttTimeAxisDiagnostics {
 }
 
 impl GanttTimeAxisDiagnostics {
+    #[cfg(feature = "diagram-gantt")]
     fn from_layout(layout: &GanttDiagramLayout) -> Option<Self> {
         let min_ms = layout.tasks.iter().map(|task| task.start_ms).min()?;
         let max_ms = layout.tasks.iter().map(|task| task.end_ms).max()?;
@@ -787,10 +1001,13 @@ impl FamilyRenderArtifact {
     }
 
     pub fn gantt_time_axis_diagnostics(&self) -> Option<GanttTimeAxisDiagnostics> {
-        let BuiltinFamilyArtifact::Gantt(pair) = &self.family else {
-            return None;
-        };
-        GanttTimeAxisDiagnostics::from_layout(pair.layout())
+        match &self.family {
+            #[cfg(feature = "diagram-gantt")]
+            BuiltinFamilyArtifact::Gantt(pair) => {
+                GanttTimeAxisDiagnostics::from_layout(pair.layout())
+            }
+            _ => None,
+        }
     }
 
     pub fn layout_json(&self) -> Result<serde_json::Value> {
@@ -908,11 +1125,26 @@ fn render_family_artifact_svg(
     debug: &SvgDebugOptions,
 ) -> Result<String> {
     let options = crate::svg::normalize_svg_render_options(request, &artifact.session)?;
-    #[cfg(feature = "layout-cytoscape")]
+    #[cfg(feature = "diagram-agentflow")]
+    // Agentflow is adapted to the Flowchart renderer, while Mermaid's config namespace remains
+    // `agentflow`. Keep the public metadata untouched and project only the renderer input.
+    let projected_metadata = if matches!(&artifact.family, BuiltinFamilyArtifact::Agentflow { .. })
+    {
+        let mut metadata = artifact.metadata.clone();
+        metadata.effective_config = project_agentflow_flowchart_config(&metadata.effective_config);
+        Some(metadata)
+    } else {
+        None
+    };
+    #[cfg(feature = "diagram-agentflow")]
+    let metadata = projected_metadata.as_ref().unwrap_or(&artifact.metadata);
+    #[cfg(not(feature = "diagram-agentflow"))]
+    let metadata = &artifact.metadata;
+    #[cfg(all(feature = "layout-cytoscape", feature = "diagram-architecture"))]
     if let BuiltinFamilyArtifact::Architecture(pair) = &artifact.family {
         return crate::svg::render_architecture_family_artifact(
             pair,
-            &artifact.metadata.effective_config,
+            &metadata.effective_config,
             &artifact.session,
             &options,
             debug,
@@ -920,7 +1152,7 @@ fn render_family_artifact_svg(
     }
     crate::svg::render_builtin_family_artifact(
         &artifact.family,
-        &artifact.metadata,
+        metadata,
         &artifact.session,
         &options,
         debug,
@@ -940,6 +1172,11 @@ fn prepare_pair<S, L>(
 struct FlowchartSvgLabelPreparation(bool);
 
 impl FlowchartSvgLabelPreparation {
+    #[cfg(any(
+        feature = "diagram-flowchart",
+        feature = "diagram-swimlane",
+        feature = "diagram-agentflow"
+    ))]
     const fn enabled(self) -> bool {
         self.0
     }
@@ -948,6 +1185,11 @@ impl FlowchartSvgLabelPreparation {
 const DEFAULT_FLOWCHART_SVG_LABEL_PREPARATION: FlowchartSvgLabelPreparation =
     FlowchartSvgLabelPreparation(true);
 
+#[cfg(any(
+    feature = "diagram-flowchart",
+    feature = "diagram-swimlane",
+    feature = "diagram-agentflow"
+))]
 fn prepare_flowchart_artifact<L>(
     semantic: diagrams::flowchart::FlowchartModel,
     render_context: diagrams::flowchart::FlowchartRenderContext,
@@ -974,6 +1216,65 @@ fn prepare_flowchart_artifact<L>(
     }))
 }
 
+#[cfg(feature = "diagram-agentflow")]
+fn project_agentflow_flowchart_config(
+    config: &merman_core::MermaidConfig,
+) -> merman_core::MermaidConfig {
+    let mut projected = config.clone();
+    let root = config.as_value();
+    let agentflow = root.get("agentflow").unwrap_or(&serde_json::Value::Null);
+    // Agentflow's renderer owns the root viewport. Defaults here mirror its `??`
+    // expressions; normal Engine configuration already includes schema defaults.
+    // Overwrite even absent family values so unrelated Flowchart settings cannot leak in.
+    for (key, fallback) in [
+        ("diagramPadding", serde_json::json!(8)),
+        ("useMaxWidth", serde_json::json!(true)),
+        ("titleTopMargin", serde_json::json!(0)),
+    ] {
+        let value = agentflow.get(key).filter(|value| !value.is_null());
+        projected.set_value(
+            &format!("flowchart.{key}"),
+            value.cloned().unwrap_or(fallback),
+        );
+    }
+    // Dagre takes a truthy root override before the renderer's family spacing.
+    // Mermaid's ELK adapter ignores all three configuration namespaces for spacing.
+    // Our shared adapter reads Flowchart settings, so keep its default spacing for ELK.
+    // Resolve registration first: an unavailable ELK loader executes Dagre instead.
+    let uses_dagre = crate::layout_backend::resolve_graph_layout(root).backend
+        == crate::layout_backend::GraphLayoutBackend::Dagre;
+    for key in ["nodeSpacing", "rankSpacing"] {
+        let value = uses_dagre
+            .then(|| {
+                root.get(key)
+                    .filter(|value| crate::config::json_value_is_truthy(value))
+                    .or_else(|| {
+                        agentflow
+                            .get(key)
+                            .filter(|value| crate::config::json_value_is_truthy(value))
+                    })
+            })
+            .flatten();
+        projected.set_value(
+            &format!("flowchart.{key}"),
+            value.cloned().unwrap_or_else(|| serde_json::json!(50)),
+        );
+    }
+    // AgentflowDB assigns these values to each node before the shared shape helpers
+    // read them. Node-specific values precede Flowchart configuration; only a falsy
+    // wrappingWidth falls through via labelHelper's JavaScript `||` expression.
+    for key in ["minNodeWidth", "wrappingWidth"] {
+        if let Some(value) = agentflow.get(key) {
+            if key == "wrappingWidth" && !crate::config::json_value_is_truthy(value) {
+                continue;
+            }
+            projected.set_value(&format!("flowchart.{key}"), value.clone());
+        }
+    }
+    projected
+}
+
+#[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
 fn semantic_flowchart_requires_math(model: &diagrams::flowchart::FlowchartModel) -> bool {
     model
         .nodes
@@ -989,6 +1290,7 @@ fn semantic_flowchart_requires_math(model: &diagrams::flowchart::FlowchartModel)
         .any(crate::math::contains_delimited_math)
 }
 
+#[cfg(feature = "diagram-sequence")]
 fn sequence_requires_math(model: &diagrams::sequence::SequenceDiagramRenderModel) -> bool {
     model
         .actors
@@ -999,6 +1301,7 @@ fn sequence_requires_math(model: &diagrams::sequence::SequenceDiagramRenderModel
         .any(crate::math::contains_delimited_math)
 }
 
+#[cfg(feature = "diagram-mindmap")]
 fn mindmap_requires_math(model: &diagrams::mindmap::MindmapDiagramRenderModel) -> bool {
     model
         .nodes
@@ -1009,7 +1312,32 @@ fn mindmap_requires_math(model: &diagrams::mindmap::MindmapDiagramRenderModel) -
 
 fn parsed_render_requires_math(parsed: &ParsedDiagramRender) -> bool {
     match parsed.model() {
+        #[cfg(feature = "diagram-usecase")]
+        RenderSemanticModel::Usecase(model) => {
+            crate::usecase::requires_math(model, &parsed.metadata().effective_config)
+        }
+        #[cfg(feature = "diagram-agentflow")]
+        RenderSemanticModel::Agentflow(model) => model
+            .vertices
+            .iter()
+            .filter_map(|node| node.label.as_deref())
+            .chain(model.edges.iter().filter_map(|edge| edge.label.as_deref()))
+            .chain(
+                model
+                    .sub_graphs
+                    .iter()
+                    .filter_map(|graph| graph.title.as_deref()),
+            )
+            .chain(
+                model
+                    .connectors
+                    .iter()
+                    .filter_map(|connector| connector.title.as_deref()),
+            )
+            .any(crate::math::contains_delimited_math),
+        #[cfg(feature = "diagram-class")]
         RenderSemanticModel::Class(model) => crate::class::class_requires_math(model),
+        #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
         RenderSemanticModel::Flowchart(model) => parsed.flowchart_render_context().map_or_else(
             || semantic_flowchart_requires_math(model),
             |render_context| {
@@ -1017,7 +1345,9 @@ fn parsed_render_requires_math(parsed: &ParsedDiagramRender) -> bool {
                     .requires_math()
             },
         ),
+        #[cfg(feature = "diagram-mindmap")]
         RenderSemanticModel::Mindmap(model) => mindmap_requires_math(model),
+        #[cfg(feature = "diagram-sequence")]
         RenderSemanticModel::Sequence(model) => sequence_requires_math(model),
         _ => false,
     }
@@ -1027,27 +1357,74 @@ fn capability_is_available(capability: RenderCapability, session: &RenderSession
     session.supports_capability(capability)
 }
 
+#[allow(
+    unused_variables,
+    reason = "Dispatch inputs depend on the selected diagram families."
+)]
 fn required_capabilities(parsed: &ParsedDiagramRender) -> Vec<RenderCapability> {
     let mut required = Vec::with_capacity(2);
     let meta = parsed.metadata();
     let model = parsed.model();
     let effective_config = &meta.effective_config;
     match model {
+        #[cfg(feature = "diagram-architecture")]
         RenderSemanticModel::Architecture(_) => {
             required.push(RenderCapability::LayoutCytoscape);
         }
-        RenderSemanticModel::Mindmap(_)
-            if !crate::mindmap::uses_tidy_tree_layout(effective_config.as_value()) =>
-        {
-            required.push(RenderCapability::LayoutCytoscape);
+        #[cfg(feature = "diagram-mindmap")]
+        RenderSemanticModel::Mindmap(_) => {
+            if let Some(capability) = crate::mindmap::required_layout_capability(effective_config) {
+                required.push(capability);
+            }
         }
-        RenderSemanticModel::Flowchart(_) | RenderSemanticModel::Class(_)
-            if crate::uses_elk_layout(effective_config) =>
-        {
-            required.push(RenderCapability::LayoutElk);
+        #[cfg(feature = "diagram-agentflow")]
+        RenderSemanticModel::Agentflow(_) => {
+            required.extend(
+                crate::layout_backend::resolve_graph_layout(effective_config.as_value())
+                    .required_capability(),
+            );
         }
-        RenderSemanticModel::Er(_) if crate::er::uses_elk_layout(effective_config.as_value()) => {
-            required.push(RenderCapability::LayoutElk);
+        #[cfg(feature = "diagram-usecase")]
+        RenderSemanticModel::Usecase(_) => {
+            required.extend(
+                crate::layout_backend::resolve_graph_layout(effective_config.as_value())
+                    .required_capability(),
+            );
+        }
+        #[cfg(feature = "diagram-state")]
+        RenderSemanticModel::State(_) => {
+            required.extend(
+                crate::layout_backend::resolve_graph_layout(effective_config.as_value())
+                    .required_capability(),
+            );
+        }
+        #[cfg(feature = "diagram-requirement")]
+        RenderSemanticModel::Requirement(_) => {
+            required.extend(
+                crate::layout_backend::resolve_graph_layout(effective_config.as_value())
+                    .required_capability(),
+            );
+        }
+        #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
+        RenderSemanticModel::Flowchart(_) => {
+            required.extend(
+                crate::layout_backend::resolve_graph_layout(effective_config.as_value())
+                    .required_capability(),
+            );
+        }
+        #[cfg(feature = "diagram-class")]
+        RenderSemanticModel::Class(_) => {
+            required.extend(
+                crate::layout_backend::resolve_graph_layout(effective_config.as_value())
+                    .required_capability(),
+            );
+        }
+        #[cfg(feature = "diagram-er")]
+        RenderSemanticModel::Er(_) => {
+            required.extend(
+                crate::layout_backend::resolve_graph_layout(effective_config.as_value())
+                    .required_capability(),
+            );
         }
         _ => {}
     }
@@ -1056,6 +1433,53 @@ fn required_capabilities(parsed: &ParsedDiagramRender) -> Vec<RenderCapability> 
         required.push(RenderCapability::Math);
     }
     required
+}
+
+/// Reports whether this renderer contains the logical family handler for a known diagram type.
+/// Optional layout and math capabilities are admitted separately during planning.
+#[allow(
+    clippy::match_like_matches_macro,
+    reason = "Each arm has a distinct feature condition that only coincides in all-family builds."
+)]
+pub fn supports_diagram_type(diagram_type: &str) -> bool {
+    match merman_core::diagram_type_family_kind(diagram_type) {
+        Some("error") => true,
+        Some("agentflow") => cfg!(feature = "diagram-agentflow"),
+        Some("usecase") => cfg!(feature = "diagram-usecase"),
+        Some("flowchart") => cfg!(feature = "diagram-flowchart"),
+        Some("swimlane") => cfg!(feature = "diagram-swimlane"),
+        Some("mindmap") => cfg!(feature = "diagram-mindmap"),
+        Some("architecture") => cfg!(feature = "diagram-architecture"),
+        Some("zenuml") => cfg!(feature = "diagram-zenuml"),
+        Some("sequence") => cfg!(feature = "diagram-sequence"),
+        Some("c4") => cfg!(feature = "diagram-c4"),
+        Some("kanban") => cfg!(feature = "diagram-kanban"),
+        Some("class") => cfg!(feature = "diagram-class"),
+        Some("er") => cfg!(feature = "diagram-er"),
+        Some("gantt") => cfg!(feature = "diagram-gantt"),
+        Some("info") => cfg!(feature = "diagram-info"),
+        Some("pie") => cfg!(feature = "diagram-pie"),
+        Some("requirement") => cfg!(feature = "diagram-requirement"),
+        Some("timeline") => cfg!(feature = "diagram-timeline"),
+        Some("gitGraph") => cfg!(feature = "diagram-git-graph"),
+        Some("state") => cfg!(feature = "diagram-state"),
+        Some("journey") => cfg!(feature = "diagram-journey"),
+        Some("quadrantChart") => cfg!(feature = "diagram-quadrant-chart"),
+        Some("sankey") => cfg!(feature = "diagram-sankey"),
+        Some("packet") => cfg!(feature = "diagram-packet"),
+        Some("xychart") => cfg!(feature = "diagram-xychart"),
+        Some("block") => cfg!(feature = "diagram-block"),
+        Some("eventmodeling") => cfg!(feature = "diagram-event-modeling"),
+        Some("treeView") => cfg!(feature = "diagram-tree-view"),
+        Some("radar") => cfg!(feature = "diagram-radar"),
+        Some("ishikawa") => cfg!(feature = "diagram-ishikawa"),
+        Some("treemap") => cfg!(feature = "diagram-treemap"),
+        Some("railroad") => cfg!(feature = "diagram-railroad"),
+        Some("venn") => cfg!(feature = "diagram-venn"),
+        Some("wardley") => cfg!(feature = "diagram-wardley"),
+        Some("cynefin") => cfg!(feature = "diagram-cynefin"),
+        _ => false,
+    }
 }
 
 fn validate_render_input(parsed: &ParsedDiagramRender, session: &RenderSession) -> Result<()> {
@@ -1080,6 +1504,11 @@ fn validate_render_input(parsed: &ParsedDiagramRender, session: &RenderSession) 
         });
     }
 
+    if !supports_diagram_type(diagram_type) {
+        return Err(Error::UnsupportedDiagram {
+            diagram_type: diagram_type.to_owned(),
+        });
+    }
     session
         .work_meter()
         .preflight_parsed_render(parsed, OperationPhase::Layout)?;
@@ -1109,11 +1538,23 @@ pub fn plan_render_with_policy(
         .copied()
         .filter(|capability| !capability_is_available(*capability, session))
         .collect();
-    let flowchart_svg_applicable = matches!(model, RenderSemanticModel::Flowchart(_))
-        && meta.effective_config.get_str("layout") != Some("swimlane");
+    let flowchart_svg_applicable = match model {
+        #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
+        RenderSemanticModel::Flowchart(_) => {
+            meta.effective_config.get_str("layout") != Some("swimlane")
+        }
+        #[cfg(feature = "diagram-agentflow")]
+        RenderSemanticModel::Agentflow(_) => {
+            meta.effective_config.get_str("layout") != Some("swimlane")
+        }
+        _ => false,
+    };
     let presentation_aspects = render_policy.resolve_aspects(
         flowchart_svg_applicable,
-        crate::uses_elk_layout(&meta.effective_config),
+        crate::layout_backend::ElkRootAlgorithm::from_name(
+            crate::layout_backend::resolve_graph_layout(meta.effective_config.as_value()).requested,
+        )
+        .is_some(),
         capability_is_available(RenderCapability::LayoutElk, session),
     );
 
@@ -1127,26 +1568,20 @@ pub fn plan_render_with_policy(
 }
 
 #[inline(never)]
+#[cfg(feature = "diagram-class")]
 fn prepare_class_family(
     model: ClassDiagram,
     meta: &ParseMetadata,
-    diagram_type: &str,
     execution: &LayoutExecution<'_>,
 ) -> Result<BuiltinFamilyArtifact> {
     Ok(BuiltinFamilyArtifact::Class(prepare_pair(
         model,
-        |model| {
-            crate::layout_class_typed_by_engine(
-                diagram_type,
-                model,
-                &meta.effective_config,
-                execution,
-            )
-        },
+        |model| crate::layout_class_typed_by_engine(model, &meta.effective_config, execution),
     )?))
 }
 
 #[inline(never)]
+#[cfg(feature = "diagram-class")]
 fn prepare_class_render(
     parsed: ParsedDiagramRender,
     options: &LayoutOptions,
@@ -1157,9 +1592,8 @@ fn prepare_class_render(
     let RenderSemanticModel::Class(model) = model else {
         unreachable!("Class render dispatch requires a Class semantic model")
     };
-    let diagram_type = meta.diagram_type.as_str();
     let execution = LayoutExecution::new(options, &session);
-    let family = prepare_class_family(model, &meta, diagram_type, &execution)?;
+    let family = prepare_class_family(model, &meta, &execution)?;
 
     Ok(FamilyRenderArtifact {
         metadata: meta,
@@ -1229,6 +1663,7 @@ fn prepare_with_render_policy_impl(
     let required_capabilities = capability_plan.required_capabilities().to_vec();
     // The heterogeneous router has one generic layout call per family. Keep its debug-build
     // caller slots out of the Class Dagre call chain, whose own phase frames are already deep.
+    #[cfg(feature = "diagram-class")]
     if matches!(parsed.model(), RenderSemanticModel::Class(_)) {
         let artifact = prepare_class_render(parsed, options, required_capabilities, session)?;
         artifact.session.checkpoint(OperationPhase::Layout)?;
@@ -1247,6 +1682,10 @@ fn prepare_with_render_policy_impl(
 }
 
 #[inline(never)]
+#[allow(
+    unused_variables,
+    reason = "Dispatch inputs depend on the selected diagram families."
+)]
 fn prepare_non_class_render(
     parsed: ParsedDiagramRender,
     options: &LayoutOptions,
@@ -1256,6 +1695,7 @@ fn prepare_non_class_render(
     flowchart_svg_label_preparation: FlowchartSvgLabelPreparation,
 ) -> Result<FamilyRenderArtifact> {
     let (meta, model, render_context) = parsed.into_render_parts();
+    #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
     let flowchart_label_sources = render_context.into_flowchart_render_context();
     let diagram_type = meta.diagram_type.as_str();
     let execution = LayoutExecution::new(options, &session);
@@ -1271,6 +1711,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-mindmap")]
         RenderSemanticModel::Mindmap(model) => {
             BuiltinFamilyArtifact::Mindmap(prepare_pair(model, |model| {
                 crate::mindmap::layout_mindmap_diagram_typed_with_work_meter(
@@ -1279,19 +1720,22 @@ fn prepare_non_class_render(
                     execution.text_measurer(),
                     execution.math_renderer(),
                     execution.work_meter(),
+                    #[cfg(feature = "layout-elk")]
+                    execution.elk_operation_seed(),
                 )
             })?)
         }
+        #[cfg(feature = "diagram-state")]
         RenderSemanticModel::State(model) => {
             BuiltinFamilyArtifact::State(prepare_pair(model, |model| {
                 crate::state::layout_state_diagram_typed_with_work_meter(
                     model,
                     effective_config,
-                    execution.text_measurer(),
-                    execution.work_meter(),
+                    &execution,
                 )
             })?)
         }
+        #[cfg(feature = "diagram-sequence")]
         RenderSemanticModel::Sequence(model) => {
             let text_measurer = session
                 .controlled_text_measurer(TextMeasurementPhase::Layout, OperationPhase::Layout);
@@ -1306,11 +1750,13 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-zenuml")]
         RenderSemanticModel::Zenuml(model) => {
             BuiltinFamilyArtifact::Zenuml(prepare_pair(model, |model| {
                 crate::zenuml::layout_zenuml_diagram_typed(model, execution.text_measurer())
             })?)
         }
+        #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
         RenderSemanticModel::Flowchart(model)
             if meta.effective_config.get_str("layout") == Some("swimlane") =>
         {
@@ -1332,6 +1778,7 @@ fn prepare_non_class_render(
                 },
             )?)
         }
+        #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
         RenderSemanticModel::Flowchart(model) => {
             BuiltinFamilyArtifact::Flowchart(prepare_flowchart_artifact(
                 model,
@@ -1340,7 +1787,6 @@ fn prepare_non_class_render(
                 flowchart_svg_label_preparation,
                 |model, label_sources, svg_label_sidecar| {
                     crate::layout_flowchart_typed_with_render_labels_by_engine(
-                        diagram_type,
                         model,
                         label_sources,
                         &meta.effective_config,
@@ -1351,6 +1797,7 @@ fn prepare_non_class_render(
             )?)
         }
         #[cfg(feature = "layout-cytoscape")]
+        #[cfg(feature = "diagram-architecture")]
         RenderSemanticModel::Architecture(model) => {
             BuiltinFamilyArtifact::Architecture(prepare_pair(model, |model| {
                 crate::architecture::layout_architecture_diagram_typed(
@@ -1363,15 +1810,18 @@ fn prepare_non_class_render(
             })?)
         }
         #[cfg(not(feature = "layout-cytoscape"))]
+        #[cfg(feature = "diagram-architecture")]
         RenderSemanticModel::Architecture(_) => {
             return Err(Error::MissingCapability {
                 capability: RenderCapability::LayoutCytoscape,
                 diagram_type: diagram_type.to_string(),
             });
         }
+        #[cfg(feature = "diagram-class")]
         RenderSemanticModel::Class(_) => {
             unreachable!("Class models use the stack-bounded family dispatch path")
         }
+        #[cfg(feature = "diagram-c4")]
         RenderSemanticModel::C4(model) => {
             BuiltinFamilyArtifact::C4(prepare_pair(model, |model| {
                 crate::c4::layout_c4_diagram_typed(
@@ -1384,6 +1834,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-cynefin")]
         RenderSemanticModel::Cynefin(model) => {
             BuiltinFamilyArtifact::Cynefin(prepare_pair(model, |model| {
                 crate::cynefin::layout_cynefin_diagram_typed(
@@ -1393,6 +1844,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-wardley")]
         RenderSemanticModel::Wardley(model) => {
             BuiltinFamilyArtifact::Wardley(prepare_pair(model, |model| {
                 crate::wardley::layout_wardley_diagram_typed(
@@ -1403,6 +1855,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-railroad")]
         RenderSemanticModel::Railroad(model) => {
             BuiltinFamilyArtifact::Railroad(prepare_pair(model, |model| {
                 crate::railroad::layout_railroad_diagram_typed_for_type(
@@ -1413,6 +1866,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-kanban")]
         RenderSemanticModel::Kanban(model) => {
             BuiltinFamilyArtifact::Kanban(prepare_pair(model, |model| {
                 crate::kanban::prepare_kanban_diagram_typed_with_work_meter(
@@ -1423,6 +1877,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-gantt")]
         RenderSemanticModel::Gantt(model) => {
             BuiltinFamilyArtifact::Gantt(prepare_pair(model, |model| {
                 crate::gantt::layout_gantt_diagram_typed(
@@ -1435,6 +1890,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-pie")]
         RenderSemanticModel::Pie(model) => {
             BuiltinFamilyArtifact::Pie(prepare_pair(model, |model| {
                 crate::pie::layout_pie_diagram_typed(
@@ -1445,6 +1901,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-packet")]
         RenderSemanticModel::Packet(model) => {
             BuiltinFamilyArtifact::Packet(prepare_pair(model, |model| {
                 crate::packet::layout_packet_diagram_typed(
@@ -1455,6 +1912,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-timeline")]
         RenderSemanticModel::Timeline(model) => {
             BuiltinFamilyArtifact::Timeline(prepare_pair(model, |model| {
                 crate::timeline::layout_timeline_diagram_typed(
@@ -1464,6 +1922,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-journey")]
         RenderSemanticModel::Journey(model) => {
             BuiltinFamilyArtifact::Journey(prepare_pair(model, |model| {
                 crate::journey::layout_journey_diagram_typed(
@@ -1473,16 +1932,20 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-requirement")]
         RenderSemanticModel::Requirement(model) => {
             BuiltinFamilyArtifact::Requirement(prepare_pair(model, |model| {
                 crate::requirement::layout_requirement_diagram_typed_with_work_meter(
                     model,
                     effective_config,
                     execution.text_measurer(),
-                    execution.work_meter_ref(),
+                    execution.work_meter(),
+                    #[cfg(feature = "layout-elk")]
+                    execution.elk_operation_seed(),
                 )
             })?)
         }
+        #[cfg(feature = "diagram-sankey")]
         RenderSemanticModel::Sankey(model) => {
             BuiltinFamilyArtifact::Sankey(prepare_pair(model, |model| {
                 crate::sankey::layout_sankey_diagram_typed_with_work_meter(
@@ -1493,6 +1956,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-radar")]
         RenderSemanticModel::Radar(model) => {
             BuiltinFamilyArtifact::Radar(prepare_pair(model, |model| {
                 crate::radar::layout_radar_diagram_typed_with_work_meter(
@@ -1503,6 +1967,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-info")]
         RenderSemanticModel::Info(model) => {
             BuiltinFamilyArtifact::Info(prepare_pair(model, |model| {
                 crate::info::layout_info_diagram_typed(
@@ -1512,6 +1977,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-treemap")]
         RenderSemanticModel::Treemap(model) => {
             BuiltinFamilyArtifact::Treemap(prepare_pair(model, |model| {
                 crate::treemap::layout_treemap_diagram_typed(
@@ -1522,6 +1988,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-block")]
         RenderSemanticModel::Block(model) => {
             BuiltinFamilyArtifact::Block(prepare_pair(model, |model| {
                 crate::block::layout_block_diagram_typed(
@@ -1531,6 +1998,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-er")]
         RenderSemanticModel::Er(model) => {
             #[cfg(feature = "layout-elk")]
             {
@@ -1554,6 +2022,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-quadrant-chart")]
         RenderSemanticModel::QuadrantChart(model) => {
             BuiltinFamilyArtifact::QuadrantChart(prepare_pair(model, |model| {
                 crate::quadrantchart::layout_quadrantchart_diagram_typed(
@@ -1564,6 +2033,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-xychart")]
         RenderSemanticModel::XyChart(model) => {
             BuiltinFamilyArtifact::XyChart(prepare_pair(model, |model| {
                 crate::xychart::layout_xychart_diagram_typed(
@@ -1574,6 +2044,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-git-graph")]
         RenderSemanticModel::GitGraph(model) => {
             BuiltinFamilyArtifact::GitGraph(prepare_pair(model, |model| {
                 crate::gitgraph::layout_gitgraph_diagram_typed(
@@ -1583,6 +2054,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-tree-view")]
         RenderSemanticModel::TreeView(model) => {
             BuiltinFamilyArtifact::TreeView(prepare_pair(model, |model| {
                 crate::tree_view::layout_tree_view_diagram_typed(
@@ -1592,6 +2064,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-ishikawa")]
         RenderSemanticModel::Ishikawa(model) => {
             BuiltinFamilyArtifact::Ishikawa(prepare_pair(model, |model| {
                 crate::ishikawa::layout_ishikawa_diagram_typed(
@@ -1601,6 +2074,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-event-modeling")]
         RenderSemanticModel::EventModeling(model) => {
             BuiltinFamilyArtifact::EventModeling(prepare_pair(model, |model| {
                 crate::eventmodeling::layout_eventmodeling_diagram_typed(
@@ -1610,6 +2084,7 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-venn")]
         RenderSemanticModel::Venn(model) => {
             BuiltinFamilyArtifact::Venn(prepare_pair(model, |model| {
                 crate::venn::layout_venn_diagram_typed_with_work_meter(
@@ -1620,8 +2095,53 @@ fn prepare_non_class_render(
                 )
             })?)
         }
+        #[cfg(feature = "diagram-usecase")]
+        RenderSemanticModel::Usecase(model) => {
+            BuiltinFamilyArtifact::Usecase(prepare_pair(model, |model| {
+                crate::usecase::prepare_usecase_diagram(
+                    model,
+                    effective_config,
+                    execution.text_measurer(),
+                    execution.math_renderer(),
+                    execution.work_meter(),
+                    #[cfg(feature = "layout-elk")]
+                    execution.elk_operation_seed(),
+                )
+            })?)
+        }
+        #[cfg(feature = "diagram-agentflow")]
+        RenderSemanticModel::Agentflow(model) => {
+            let (flowchart, render_context) = model.to_flowchart_model();
+            let agentflow_config = project_agentflow_flowchart_config(&meta.effective_config);
+            let flow = prepare_flowchart_artifact(
+                flowchart,
+                render_context,
+                render_policy.flowchart(),
+                flowchart_svg_label_preparation,
+                |model, label_sources, svg_label_sidecar| {
+                    crate::layout_flowchart_typed_with_render_labels_by_engine(
+                        model,
+                        label_sources,
+                        &agentflow_config,
+                        &execution,
+                        svg_label_sidecar,
+                    )
+                },
+            )?;
+            BuiltinFamilyArtifact::Agentflow {
+                semantic: Box::new(model),
+                flow,
+            }
+        }
         RenderSemanticModel::CustomJson(_) => {
             unreachable!("custom JSON models return before built-in family dispatch")
+        }
+        // Another dependency can widen core without widening this renderer.
+        #[allow(unreachable_patterns)]
+        _ => {
+            return Err(Error::UnsupportedDiagram {
+                diagram_type: diagram_type.to_owned(),
+            });
         }
     };
     Ok(FamilyRenderArtifact {
@@ -1633,7 +2153,7 @@ fn prepare_non_class_render(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "all-diagrams"))]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1678,6 +2198,128 @@ mod tests {
         crate::environment::RenderEnvironment::deterministic()
             .begin_session()
             .unwrap()
+    }
+
+    #[test]
+    fn agentflow_layout_config_prioritizes_family_measurement_keys() {
+        let config = merman_core::MermaidConfig::from_value(json!({
+            "agentflow": { "minNodeWidth": 180, "wrappingWidth": 240 },
+            "flowchart": { "minNodeWidth": 90 }
+        }));
+        let projected = project_agentflow_flowchart_config(&config);
+        let number = |config: &merman_core::MermaidConfig, path: &str| {
+            config
+                .as_value()
+                .pointer(path)
+                .and_then(serde_json::Value::as_f64)
+        };
+        assert_eq!(number(&projected, "/flowchart/minNodeWidth"), Some(180.0));
+        assert_eq!(number(&projected, "/flowchart/wrappingWidth"), Some(240.0));
+        assert_eq!(number(&config, "/flowchart/wrappingWidth"), None);
+        assert_eq!(number(&config, "/agentflow/minNodeWidth"), Some(180.0));
+    }
+
+    #[test]
+    fn agentflow_layout_config_keeps_flowchart_wrapping_fallback() {
+        for wrapping in [json!(0), json!(null), json!(false), json!("")] {
+            let config = merman_core::MermaidConfig::from_value(json!({
+                "agentflow": { "minNodeWidth": 0, "wrappingWidth": wrapping },
+                "flowchart": { "minNodeWidth": 90, "wrappingWidth": 240 }
+            }));
+            let projected = project_agentflow_flowchart_config(&config);
+            assert_eq!(projected.as_value()["flowchart"]["minNodeWidth"], 0);
+            assert_eq!(projected.as_value()["flowchart"]["wrappingWidth"], 240);
+        }
+    }
+
+    #[test]
+    fn agentflow_projection_separates_renderer_ownership_from_shared_shape_settings() {
+        for family in [json!({}), json!(null)] {
+            let config = merman_core::MermaidConfig::from_value(json!({
+                "agentflow": family,
+                "flowchart": {
+                    "diagramPadding": 99, "titleTopMargin": 99, "useMaxWidth": false,
+                    "nodeSpacing": 99, "rankSpacing": 99,
+                    "padding": 17, "curve": "linear", "htmlLabels": false,
+                    "inheritDir": true, "subGraphTitleMargin": {"top": 7}
+                }
+            }));
+            let projected = project_agentflow_flowchart_config(&config);
+            let flow = &projected.as_value()["flowchart"];
+            assert_eq!(flow["diagramPadding"], 8);
+            assert_eq!(flow["titleTopMargin"], 0);
+            assert_eq!(flow["useMaxWidth"], true);
+            assert_eq!(flow["nodeSpacing"], 50);
+            assert_eq!(flow["rankSpacing"], 50);
+            for key in [
+                "padding",
+                "curve",
+                "htmlLabels",
+                "inheritDir",
+                "subGraphTitleMargin",
+            ] {
+                assert_eq!(flow[key], config.as_value()["flowchart"][key]);
+            }
+        }
+        for value in [json!(null), json!(0)] {
+            let config = merman_core::MermaidConfig::from_value(json!({
+                "nodeSpacing": 90, "rankSpacing": 0,
+                "agentflow": {
+                    "diagramPadding": value, "titleTopMargin": value, "useMaxWidth": false,
+                    "nodeSpacing": 200, "rankSpacing": value
+                }
+            }));
+            let projected = project_agentflow_flowchart_config(&config);
+            let flow = &projected.as_value()["flowchart"];
+            assert_eq!(flow["diagramPadding"], if value.is_null() { 8 } else { 0 });
+            assert_eq!(flow["titleTopMargin"], 0);
+            assert_eq!(flow["useMaxWidth"], false);
+            assert_eq!(flow["nodeSpacing"], 90);
+            assert_eq!(flow["rankSpacing"], 50);
+        }
+    }
+
+    #[test]
+    fn agentflow_spacing_projection_follows_registered_backend_selection() {
+        for layout in [
+            "dagre",
+            "unknown",
+            "elk.layered",
+            "elk",
+            "elk.stress",
+            "elk.force",
+            "elk.mrtree",
+            "elk.sporeOverlap",
+            "elk.box",
+            "elk.rectpacking",
+        ] {
+            let config = merman_core::MermaidConfig::from_value(json!({
+                "layout": layout,
+                "nodeSpacing": 90, "rankSpacing": 110,
+                "agentflow": {"nodeSpacing": 200, "rankSpacing": 210},
+                "flowchart": {"nodeSpacing": 300, "rankSpacing": 310}
+            }));
+            let selected = crate::layout_backend::resolve_graph_layout(config.as_value());
+            let projected = project_agentflow_flowchart_config(&config);
+            let flow = &projected.as_value()["flowchart"];
+            let elk_registered = cfg!(feature = "layout-elk")
+                && crate::layout_backend::ElkRootAlgorithm::from_name(layout).is_some();
+            assert_eq!(
+                selected.backend == crate::layout_backend::GraphLayoutBackend::Elk,
+                elk_registered,
+                "{layout}"
+            );
+            assert_eq!(
+                flow["nodeSpacing"],
+                if elk_registered { 50 } else { 90 },
+                "{layout}"
+            );
+            assert_eq!(
+                flow["rankSpacing"],
+                if elk_registered { 50 } else { 110 },
+                "{layout}"
+            );
+        }
     }
 
     #[test]
@@ -2014,6 +2656,7 @@ A traced-edge@-->|edge label words| B["delta epsilon"]
         )
         .expect("prepare flowchart artifact");
         let indexed_sidecar = match &artifact.family {
+            #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
             BuiltinFamilyArtifact::Flowchart(flowchart) => {
                 flowchart
                     .svg_label_sidecar()
@@ -2763,7 +3406,14 @@ system - satisfies -> req1
             .begin_session()
             .unwrap();
         let plan = plan_render(&parsed, &session).unwrap();
-        assert_eq!(plan.required_capabilities(), &[RenderCapability::Math]);
+        assert_eq!(
+            plan.required_capabilities(),
+            if cfg!(feature = "layout-elk") {
+                &[RenderCapability::LayoutElk, RenderCapability::Math][..]
+            } else {
+                &[RenderCapability::Math][..]
+            }
+        );
         assert_eq!(plan.missing_capabilities(), &[RenderCapability::Math]);
     }
 
@@ -2881,7 +3531,14 @@ class Formula["$$x^2$$"]
             .unwrap();
 
         let plan = plan_render(&parsed, &session).unwrap();
-        assert_eq!(plan.required_capabilities(), &[RenderCapability::Math]);
+        assert_eq!(
+            plan.required_capabilities(),
+            if cfg!(feature = "layout-elk") {
+                &[RenderCapability::LayoutElk, RenderCapability::Math][..]
+            } else {
+                &[RenderCapability::Math][..]
+            }
+        );
         assert_eq!(plan.missing_capabilities(), &[RenderCapability::Math]);
         assert!(!plan.is_ready());
 
@@ -2942,7 +3599,14 @@ class Formula["$$x^2$$"]
             .unwrap();
 
         let plan = plan_render(&parsed, &session).unwrap();
-        assert_eq!(plan.required_capabilities(), &[RenderCapability::Math]);
+        assert_eq!(
+            plan.required_capabilities(),
+            if cfg!(feature = "layout-elk") {
+                &[RenderCapability::LayoutElk, RenderCapability::Math][..]
+            } else {
+                &[RenderCapability::Math][..]
+            }
+        );
         assert!(plan.missing_capabilities().is_empty());
         assert!(plan.is_ready());
 
@@ -3024,7 +3688,14 @@ $$interface$$ ()-- Formula
                 .unwrap();
 
             let plan = plan_render(&parsed, &session).unwrap();
-            assert_eq!(plan.required_capabilities(), &[RenderCapability::Math]);
+            assert_eq!(
+                plan.required_capabilities(),
+                if cfg!(feature = "layout-elk") {
+                    &[RenderCapability::LayoutElk, RenderCapability::Math][..]
+                } else {
+                    &[RenderCapability::Math][..]
+                }
+            );
             assert_eq!(plan.missing_capabilities(), &[RenderCapability::Math]);
 
             let svg = render_class_math(source);

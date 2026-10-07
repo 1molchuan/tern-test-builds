@@ -5,7 +5,7 @@ use super::edge::{
     ClassEdgeGroupsRenderContext, ClassEdgeGroupsRenderState, render_class_edge_groups,
 };
 use crate::Result;
-use crate::model::{Bounds, LayoutEdge};
+use crate::model::{Bounds, LayoutEdge, LayoutPoint};
 use crate::svg::parity::SvgDiagramId;
 use crate::text::{TextMeasurer, TextStyle};
 use rustc_hash::FxHashMap;
@@ -17,6 +17,9 @@ pub(super) struct ClassSplitEdgeGroupsRenderState<'a> {
 
 pub(super) struct ClassSplitEdgeGroupsRenderContext<'a> {
     pub(super) edges: &'a [LayoutEdge],
+    pub(super) missing_section_points: &'a FxHashMap<&'a str, Vec<LayoutPoint>>,
+    pub(super) work_meter: &'a crate::resources::OperationWorkMeter,
+    pub(super) line_hop_paths: &'a std::collections::HashMap<&'a str, String>,
     pub(super) relations_by_id: &'a FxHashMap<&'a str, &'a ClassSvgRelation>,
     pub(super) relation_index_by_id: &'a FxHashMap<&'a str, usize>,
     pub(super) diagram_marker_class: &'a str,
@@ -31,6 +34,7 @@ pub(super) struct ClassSplitEdgeGroupsRenderContext<'a> {
     pub(super) look: &'a str,
     pub(super) hand_drawn_seed: roughr::core::RoughRandomness,
     pub(super) timing: RenderTiming,
+    pub(super) uses_elk_adapter_dom: bool,
     pub(super) edge_paths_class: &'static str,
     pub(super) emit: ClassEmitCheckpoint<'a>,
 }
@@ -62,6 +66,9 @@ pub(super) fn render_class_split_edge_groups(
         },
         &ClassEdgeGroupsRenderContext {
             edges: ctx.edges,
+            missing_section_points: ctx.missing_section_points,
+            work_meter: ctx.work_meter,
+            line_hop_paths: ctx.line_hop_paths,
             relations_by_id: ctx.relations_by_id,
             relation_index_by_id: ctx.relation_index_by_id,
             diagram_marker_class: ctx.diagram_marker_class,
@@ -78,6 +85,7 @@ pub(super) fn render_class_split_edge_groups(
             look: ctx.look,
             hand_drawn_seed: ctx.hand_drawn_seed.clone(),
             timing: ctx.timing,
+            uses_elk_adapter_dom: ctx.uses_elk_adapter_dom,
             edge_paths_class: ctx.edge_paths_class,
             emit: ctx.emit,
         },
