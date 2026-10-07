@@ -146,8 +146,8 @@ pub trait App: Doc + Sized {
 	/// [`SystemEvent::OpenFiles`](crate::SystemEvent::OpenFiles). None by
 	/// default.
 	const ASSOCIATIONS: fn() -> Associations = Associations::default;
-	/// What `<app> help` says about the app's own commands, environment and
-	/// world commands; the runtime adds its own.
+	/// What `<app> help` says about the app's own commands and environment;
+	/// the runtime adds its own, and `help dev` the [`App::World`] forms.
 	const HELP: Help = Help::NONE;
 	/// App flags that take a value (`--repo DIR`), passed to [`App::boot`]
 	/// with it.

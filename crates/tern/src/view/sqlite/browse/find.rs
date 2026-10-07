@@ -657,7 +657,7 @@ pub fn replace_all(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// `sqlite browse find TEXT [options]`: opens the bar and finds.
+/// Opens the bar and finds `text` with `options` (`sqlite browse find`).
 pub fn run(app: &mut Tern, id: u64, text: &str, options: Options) {
 	open(app, id, false);
 	if let Some(view) = app.stage.sqlite_mut(id) {
@@ -668,7 +668,8 @@ pub fn run(app: &mut Tern, id: u64, text: &str, options: Options) {
 	search(app, id, false, true);
 }
 
-/// `sqlite browse replace WITH [all]`: replaces in the open bar.
+/// Replaces the match, or every match with `all`, by `with` in the open bar
+/// (`sqlite browse replace`).
 pub fn run_replace(app: &mut Tern, id: u64, with: &str, all: bool) {
 	open(app, id, true);
 	if let Some(view) = app.stage.sqlite_mut(id) {

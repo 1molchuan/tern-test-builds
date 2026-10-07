@@ -16,10 +16,9 @@
 //! written whatever is checked, and indices and triggers come with their
 //! table.
 //!
-//! World words (`sqlite dialogs …` while it is open): `select NAME
-//! on|off`, `all`, `none`, `what everything|schema|data`, `column-names
-//! on|off`, `multi-row on|off`, `keep-original on|off`, `keep-schema
-//! on|off`; `accept PATH` writes PATH without asking.
+//! World words (`sqlite dialogs …` while it is open) are `Verb`'s, the
+//! table list's `Check`'s among them; `sqlite dialogs accept PATH` writes
+//! PATH without asking.
 
 use std::{
 	fmt::Write as _,
@@ -41,11 +40,14 @@ use stencil_sqlite::{
 	schema::Schema,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
-use stencil_window::{DialogResult, FileFilter, SaveDialog};
+use stencil_window::{
+	DialogResult, FileFilter, SaveDialog,
+	grammar::{Grammar, OnOff},
+};
 
 use super::{
-	Open,
-	export_data::{Picker, Picks},
+	Open, Words,
+	export_data::{Check, Picker, Picks},
 };
 use crate::{settings::sqlite::DialogMemory, view::Tern};
 
@@ -583,16 +585,11 @@ fn landed(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Result<(
 }
 
 /// The dialog's world words (see the module docs).
-pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), String> {
-	let set =
-		|word: Option<&&str>, name: &str| super::on_off(word).map_err(|e| format!("{name} {e}"));
-	let change: Box<dyn FnOnce(&mut DumpChoices)> = match words.first().copied() {
-		Some("select" | "all" | "none") => {
+pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
+	let change: Box<dyn FnOnce(&mut DumpChoices)> = match words.read::<Verb>()? {
+		Verb::Check(check) => {
 			let done = super::with::<ExportSql, _>(app, id, |ui, d| {
-				let r = d
-					.picker
-					.command(ui, words)
-					.unwrap_or_else(|| Err(String::from("unknown words")));
+				let r = d.picker.check(ui, &check);
 				d.handle.set_error(ui, None);
 				d.show(ui);
 				r
@@ -600,41 +597,49 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), Str
 			app.render();
 			return done.unwrap_or_else(|| Err(String::from("Export SQL isn't open")));
 		},
-		Some("what") => {
-			let what = words
-				.get(1)
-				.and_then(|w| what_of(w))
-				.ok_or_else(|| String::from("what takes everything, schema or data"))?;
-			Box::new(move |c| c.what = what)
-		},
-		Some("column-names") => {
-			let on = set(words.get(1), "column-names")?;
-			Box::new(move |c| c.column_names = on)
-		},
-		Some("multi-row") => {
-			let on = set(words.get(1), "multi-row")?;
-			Box::new(move |c| c.multi_row = on)
-		},
-		Some("keep-original") => {
-			let on = set(words.get(1), "keep-original")?;
-			Box::new(move |c| c.keep_original = on)
-		},
-		Some("keep-schema") => {
-			let on = set(words.get(1), "keep-schema")?;
-			Box::new(move |c| c.keep_old_schema = on)
-		},
-		_ => {
-			return Err(String::from(
-				"Export SQL takes select NAME on|off, all, none, what, column-names, multi-row, \
-				 keep-original, keep-schema or accept PATH",
-			));
-		},
+		Verb::Everything => Box::new(|c| c.what = DumpWhat::Everything),
+		Verb::Schema => Box::new(|c| c.what = DumpWhat::SchemaOnly),
+		Verb::Data => Box::new(|c| c.what = DumpWhat::DataOnly),
+		Verb::ColumnNames(on) => Box::new(move |c| c.column_names = on.on()),
+		Verb::MultiRow(on) => Box::new(move |c| c.multi_row = on.on()),
+		Verb::KeepOriginal(on) => Box::new(move |c| c.keep_original = on.on()),
+		Verb::KeepSchema(on) => Box::new(move |c| c.keep_old_schema = on.on()),
 	};
 	if super::get::<ExportSql>(app, id).is_none() {
 		return Err(String::from("Export SQL isn't open"));
 	}
 	edit(app, id, change);
 	Ok(())
+}
+
+/// The dialog's world words: the words after `sqlite dialogs` while it is
+/// open.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+enum Verb {
+	/// The table list's words.
+	#[op(flatten)]
+	Check(Check),
+	/// Exports the schema and the data.
+	#[op("what everything")]
+	Everything,
+	/// Exports the schema only.
+	#[op("what schema")]
+	Schema,
+	/// Exports the data only.
+	#[op("what data")]
+	Data,
+	/// Turns column names in each `INSERT INTO` on or off.
+	#[op("column-names {on}")]
+	ColumnNames(OnOff),
+	/// Turns several rows per `INSERT` on or off.
+	#[op("multi-row {on}")]
+	MultiRow(OnOff),
+	/// Turns keeping the original `CREATE` statements on or off.
+	#[op("keep-original {on}")]
+	KeepOriginal(OnOff),
+	/// Turns keeping the old schema (`CREATE TABLE IF NOT EXISTS`) on or off.
+	#[op("keep-schema {on}")]
+	KeepSchema(OnOff),
 }
 
 /// What `state` shows of the open dialog.

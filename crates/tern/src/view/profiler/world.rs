@@ -2,97 +2,86 @@
 //! fixture), record the focused task-manager block's selected process, and
 //! drive the focused profile block's graph for goldens and tests.
 
-use std::{fmt, path::PathBuf};
-
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
+use stencil_window::grammar::{Grammar, OnOff};
 
-use super::Tern;
+use super::{Sort, Tern};
 #[cfg(not(target_arch = "wasm32"))]
-use super::{Show, Sort, input};
+use super::{Show, input};
+use crate::view::fixture::Fixture;
 
 /// Where the committed profile fixtures live, under the crate.
 #[cfg(not(target_arch = "wasm32"))]
 const FIXTURES: &str = "goldens/fixtures/profile";
 
-/// A `profile` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A `profile` world command: drives profile blocks.
+///
+/// A function's name is its whole name, else its short name, else the
+/// busiest function whose name holds it; its box is the heaviest one.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `profile fixture NAME`: a block showing `goldens/fixtures/profile/NAME.*`
-	/// once it is read.
+	/// Opens a profile block showing a committed profile fixture.
+	///
+	/// `name` is `goldens/fixtures/profile/<name>.sample.txt` (or
+	/// `.folded`); settles once it is read.
+	#[op("profile fixture {name}")]
 	Fixture(String),
-	/// `profile open PATH`: a block showing the profile at `PATH`.
-	Open(PathBuf),
-	/// `profile record`: profile the focused task-manager block's selected
-	/// process.
+	/// Opens a profile block showing the profile file at a path.
+	#[op("profile open {path}")]
+	Open(Fixture),
+	/// Records the focused task-manager block's selected process into a new
+	/// profile block.
+	#[op("profile record")]
 	Record,
-	/// `profile stop`: end the focused block's recording; settles once its
-	/// graph (or its error) shows.
+	/// Ends the focused profile block's recording.
+	///
+	/// Settles once its graph (or its error) shows.
+	#[op("profile stop")]
 	Stop,
-	/// `profile zoom NAME|root`: zoom into the heaviest box of that
-	/// function (`root`: everything).
+	/// Zooms the focused profile block out to the whole profile.
+	#[op("profile zoom root")]
+	ZoomRoot,
+	/// Zooms the focused profile block into a function's heaviest box.
+	#[op("profile zoom {function}")]
 	Zoom(String),
-	/// `profile select NAME`: select the heaviest box of that function.
+	/// Selects a function's heaviest box in the focused profile block.
+	#[op("profile select {function}")]
 	Select(String),
-	/// `profile hover NAME`: the pointer over the heaviest box of that
-	/// function (its hover card shows).
+	/// Puts the pointer over a function's heaviest box in the focused
+	/// profile block, so its hover card shows.
+	#[op("profile hover {function}")]
 	Hover(String),
-	/// `profile pick NAME|none`: light every call of that function.
+	/// Unpicks the focused profile block's picked function.
+	#[op("profile pick none")]
+	Unpick,
+	/// Picks a function in the focused profile block, lighting its every
+	/// call.
+	#[op("profile pick {function}")]
 	Pick(String),
-	/// `profile find "TEXT"`: search.
+	/// Searches the focused profile block's functions for text.
+	///
+	/// No text clears the search.
+	#[op("profile find {text...}")]
 	Find(String),
-	/// `profile invert on|off`: bottom up or top down.
-	Invert(bool),
-	/// `profile idle on|off`: show idle samples.
-	Idle(bool),
-	/// `profile thread NAME|all`: one thread alone, or all.
+	/// Shows the focused profile block's graph bottom up (on) or top down.
+	#[op("profile invert {on}")]
+	Invert(OnOff),
+	/// Shows or hides the focused profile block's idle samples.
+	#[op("profile idle {on}")]
+	Idle(OnOff),
+	/// Shows every thread in the focused profile block.
+	#[op("profile thread all")]
+	AllThreads,
+	/// Shows one thread alone in the focused profile block.
+	#[op("profile thread {name}")]
 	Thread(String),
-	/// `profile sort self|total`: the functions sheet's order.
-	Sort(bool),
+	/// Sorts the focused profile block's functions sheet.
+	#[op("profile sort {by}")]
+	Sort(Sort),
 }
 
 impl Script {
-	/// Parses the words after `profile`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = || words[1..].join(" ").trim_matches('"').to_owned();
-		let switch = |what: &str| match words.get(1).copied() {
-			Some("on") => Ok(true),
-			Some("off") => Ok(false),
-			_ => Err(format!("profile {what} takes on or off")),
-		};
-		let named = |what: &str| {
-			let name = rest();
-			if name.is_empty() {
-				Err(format!("profile {what} takes a function's name"))
-			} else {
-				Ok(name)
-			}
-		};
-		match words.first().copied() {
-			Some("fixture") => named("fixture").map(Self::Fixture),
-			Some("open") => named("open").map(|p| Self::Open(PathBuf::from(p))),
-			Some("record") => Ok(Self::Record),
-			Some("stop") => Ok(Self::Stop),
-			Some("zoom") => named("zoom").map(Self::Zoom),
-			Some("select") => named("select").map(Self::Select),
-			Some("hover") => named("hover").map(Self::Hover),
-			Some("pick") => named("pick").map(Self::Pick),
-			Some("find") => Ok(Self::Find(rest())),
-			Some("invert") => switch("invert").map(Self::Invert),
-			Some("idle") => switch("idle").map(Self::Idle),
-			Some("thread") => named("thread").map(Self::Thread),
-			Some("sort") => match words.get(1).copied() {
-				Some("self") => Ok(Self::Sort(false)),
-				Some("total") => Ok(Self::Sort(true)),
-				_ => Err(String::from("profile sort takes self or total")),
-			},
-			_ => Err(String::from(
-				"profile takes fixture, open, record, stop, zoom, select, hover, pick, find, invert, \
-				 idle, thread or sort",
-			)),
-		}
-	}
-
 	/// Runs it on the focused profile block (`fixture`, `open`, `record`:
 	/// a new one).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -114,7 +103,7 @@ impl Script {
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
 			Self::Open(path) => {
-				super::open_path(app, path);
+				super::open_path(app, path.path());
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
 			Self::Record => {
@@ -139,7 +128,7 @@ impl Script {
 				super::stop(app, id);
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
-			Self::Zoom(name) if name == "root" => input::zoom(app, id, 0),
+			Self::ZoomRoot => input::zoom(app, id, 0),
 			Self::Zoom(name) => input::zoom(app, id, node(app, id, name)?),
 			Self::Select(name) => {
 				let node = node(app, id, name)?;
@@ -152,7 +141,7 @@ impl Script {
 				let node = node(app, id, name)?;
 				hover(app, id, node);
 			},
-			Self::Pick(name) if name == "none" => input::pick(app, id, None),
+			Self::Unpick => input::pick(app, id, None),
 			Self::Pick(name) => {
 				let frame = frame(app, id, name)?;
 				input::pick(app, id, Some(frame));
@@ -163,9 +152,9 @@ impl Script {
 				}
 				input::set_query(app, id, text.to_lowercase());
 			},
-			Self::Invert(on) => app.session.set_profile_inverted(id, *on),
-			Self::Idle(on) => app.session.set_profile_show_idle(id, *on),
-			Self::Thread(name) if name == "all" => input::set_thread(app, id, None),
+			Self::Invert(on) => app.session.set_profile_inverted(id, on.on()),
+			Self::Idle(on) => app.session.set_profile_show_idle(id, on.on()),
+			Self::AllThreads => input::set_thread(app, id, None),
 			Self::Thread(name) => {
 				let thread = app
 					.stage
@@ -176,7 +165,7 @@ impl Script {
 					.ok_or_else(|| CommandError::Failed(format!("no thread is called {name:?}")))?;
 				input::set_thread(app, id, Some(thread));
 			},
-			Self::Sort(total) => input::sort(app, id, if *total { Sort::Total } else { Sort::Own }),
+			Self::Sort(by) => input::sort(app, id, *by),
 		}
 		app.render();
 		Ok(Settle::After(SETTLED_MS))
@@ -252,28 +241,6 @@ fn hover(app: &mut Tern, id: u64, node: u32) {
 	input::hover_at(app, id, x, r.y + top + height * 0.5);
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let on = |b: bool| if b { "on" } else { "off" };
-		match self {
-			Self::Fixture(name) => write!(f, "profile fixture {name}"),
-			Self::Open(path) => write!(f, "profile open {}", path.display()),
-			Self::Record => write!(f, "profile record"),
-			Self::Stop => write!(f, "profile stop"),
-			Self::Zoom(name) => write!(f, "profile zoom {name:?}"),
-			Self::Select(name) => write!(f, "profile select {name:?}"),
-			Self::Hover(name) => write!(f, "profile hover {name:?}"),
-			Self::Pick(name) => write!(f, "profile pick {name:?}"),
-			Self::Find(text) => write!(f, "profile find {text:?}"),
-			Self::Invert(b) => write!(f, "profile invert {}", on(*b)),
-			Self::Idle(b) => write!(f, "profile idle {}", on(*b)),
-			Self::Thread(name) => write!(f, "profile thread {name:?}"),
-			Self::Sort(total) => write!(f, "profile sort {}", if *total { "total" } else { "self" }),
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::Script;
@@ -284,24 +251,25 @@ mod tests {
 			"profile fixture tern",
 			"profile record",
 			"profile stop",
-			"profile zoom \"tern::main\"",
-			"profile pick \"none\"",
-			"profile find \"paint\"",
+			"profile zoom root",
+			"profile zoom \"<stencil_ui::tree::Document>::flush\"",
+			"profile select tern::main",
+			"profile hover \"stencil_ui::style::visit_children\"",
+			"profile pick none",
+			"profile pick \"stencil_ui::style::visit\"",
+			"profile find \"paint all\"",
+			"profile find",
 			"profile invert on",
 			"profile idle off",
+			"profile thread all",
 			"profile thread \"Main thread\"",
 			"profile sort total",
+			"profile sort self",
 		] {
-			let words: Vec<&str> = line.split_whitespace().skip(1).collect();
-			let script = Script::parse(&words).unwrap_or_else(|e| panic!("{line}: {e}"));
-			let again: Vec<String> = script
-				.to_string()
-				.split_whitespace()
-				.skip(1)
-				.map(str::to_owned)
-				.collect();
-			let again: Vec<&str> = again.iter().map(String::as_str).collect();
-			assert_eq!(Script::parse(&again), Ok(script), "{line}");
+			let script: Script = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+			assert_eq!(script.to_string().parse::<Script>(), Ok(script), "{line}");
 		}
+		assert_eq!("profile pick \"none\"".parse::<Script>(), Ok(Script::Unpick));
+		assert_eq!("profile zoom root".parse::<Script>(), Ok(Script::ZoomRoot));
 	}
 }

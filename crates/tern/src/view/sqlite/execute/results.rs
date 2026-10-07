@@ -20,6 +20,7 @@ use stencil_kit::{
 };
 use stencil_sqlite::{Db, Value, conn::Rows};
 use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_window::grammar::Grammar;
 
 use super::Chord;
 use crate::view::{
@@ -500,13 +501,16 @@ pub fn focus(app: &mut Tern, id: u64) {
 }
 
 /// What a copy writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum CopyMode {
 	/// The values.
+	#[op("plain")]
 	Plain,
 	/// With the column names.
+	#[op("headers")]
 	Headers,
 	/// As `INSERT` statements.
+	#[op("sql")]
 	Sql,
 }
 

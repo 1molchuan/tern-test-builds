@@ -2,17 +2,16 @@
 //!
 //! They open databases (a fixture built from
 //! `goldens/fixtures/sqlite/NAME.sql`, a file, a new one, memory), switch
-//! areas and sheets, write, revert and undo, run SQL, close, and hand
-//! `sqlite <area> …` to the area's own `Script`. Every command waits
-//! until the focused block's jobs settled ([`super::settled`]).
+//! areas and sheets, write, revert and undo, run SQL, close, and drive the
+//! areas through their own grammars (`sqlite structure …`, `sqlite browse …`,
+//! …), flattened in. Every command waits until the focused block's jobs
+//! settled ([`super::settled`]).
 
-use std::{
-	fmt,
-	path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
+use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{browse, cell, dialogs, execute, plot, pragmas, structure, tools};
 use crate::{
@@ -31,138 +30,92 @@ pub const SETTLE_MS: f64 = 300.0;
 const FIXTURES: &str = "goldens/fixtures/sqlite";
 
 /// A `sqlite` world command.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Grammar)]
 pub enum Script {
-	/// `sqlite fixture NAME [ro]`: a fresh database built from
-	/// `goldens/fixtures/sqlite/NAME.sql` (as `tern-fixtures/sqlite/NAME.db`
-	/// in the temp folder),
-	/// open in a block beside the focused pane.
+	/// Opens a fresh database built from a SQL fixture beside the focused
+	/// pane, read-only after `ro`.
+	///
+	/// The fixture is `goldens/fixtures/sqlite/NAME.sql`, built into
+	/// `tern-fixtures/sqlite/NAME.db` in the temp folder.
+	#[op("sqlite fixture {name} [ro]")]
 	Fixture {
 		/// The fixture.
-		name:      String,
+		name: String,
 		/// Open it read-only.
-		read_only: bool,
+		ro:   bool,
 	},
-	/// `sqlite open PATH [ro]`: a database or project file.
+	/// Opens a database or project file, read-only after `ro`.
+	#[op("sqlite open {path} [ro]")]
 	Open {
 		/// The file.
-		path:      String,
+		path: String,
 		/// Open it read-only.
-		read_only: bool,
+		ro:   bool,
 	},
-	/// `sqlite new PATH`: create a database there (replacing a file).
+	/// Creates a database at a path (replacing a file there) and opens it.
+	#[op("sqlite new {path}")]
 	New(String),
-	/// `sqlite memory`: an in-memory database.
+	/// Opens an in-memory database.
+	#[op("sqlite memory")]
 	Memory,
-	/// `sqlite area NAME`: show an area of the focused block.
+	/// Shows an area of the focused block.
+	#[op("sqlite area {area}")]
 	Area(Area),
-	/// `sqlite sheet NAME|off`.
-	Sheet(Option<Sheet>),
-	/// `sqlite log on|off`.
-	Log(bool),
-	/// `sqlite write`.
+	/// Shows a right sheet in the focused block.
+	#[op("sqlite sheet {sheet}")]
+	Sheet(Sheet),
+	/// Hides the focused block's right sheet.
+	#[op("sqlite sheet off")]
+	NoSheet,
+	/// Shows or hides the focused block's log drawer.
+	#[op("sqlite log {on}")]
+	Log(OnOff),
+	/// Writes the focused block's changes.
+	#[op("sqlite write")]
 	Write,
-	/// `sqlite revert`: asks first (answer with `dialog button N`).
+	/// Reverts the focused block's changes, asking first.
+	///
+	/// Answer with `dialog button N`.
+	#[op("sqlite revert")]
 	Revert,
-	/// `sqlite undo`.
+	/// Takes back the focused block's last change.
+	#[op("sqlite undo")]
 	Undo,
-	/// `sqlite exec "SQL"`: run statements in the block's savepoints (the
-	/// block turns dirty).
+	/// Runs SQL statements in the focused block's savepoints.
+	///
+	/// The block turns dirty; Undo takes them back.
+	#[op("sqlite exec {sql}")]
 	Exec(String),
-	/// `sqlite close`: close the focused block through the close guard.
+	/// Closes the focused block through the close guard.
+	#[op("sqlite close")]
 	Close,
-	/// `sqlite structure …`.
+	/// Database Structure commands.
+	#[op(flatten)]
 	Structure(structure::Script),
-	/// `sqlite browse …`.
+	/// Browse Data commands.
+	#[op(flatten)]
 	Browse(browse::Script),
-	/// `sqlite execute …`.
+	/// Execute SQL commands.
+	#[op(flatten)]
 	Execute(execute::Script),
-	/// `sqlite pragmas …`.
+	/// Edit Pragmas commands.
+	#[op(flatten)]
 	Pragmas(pragmas::Script),
-	/// `sqlite cell …`.
+	/// Edit Cell commands.
+	#[op(flatten)]
 	Cell(cell::Script),
-	/// `sqlite plot …`.
+	/// Plot commands.
+	#[op(flatten)]
 	Plot(plot::Script),
-	/// `sqlite dialogs …`.
+	/// The block's dialogs' commands.
+	#[op(flatten)]
 	Dialogs(dialogs::Script),
-	/// `sqlite tools …` (Tools, Attach/Detach, Project, drop options).
+	/// Tools, Attach/Detach, Project and drop-option commands.
+	#[op(flatten)]
 	Tools(tools::Script),
 }
 
-/// The words after a verb, joined, quotes trimmed.
-fn rest(words: &[&str]) -> String {
-	words
-		.get(1..)
-		.unwrap_or_default()
-		.join(" ")
-		.trim_matches('"')
-		.to_owned()
-}
-
-/// A path argument and its trailing `ro`.
-fn path_ro(words: &[&str]) -> Option<(String, bool)> {
-	let read_only = words.last() == Some(&"ro") && words.len() > 2;
-	let end = if read_only {
-		words.len() - 1
-	} else {
-		words.len()
-	};
-	let path = words.get(1..end)?.join(" ").trim_matches('"').to_owned();
-	(!path.is_empty()).then_some((path, read_only))
-}
-
 impl Script {
-	/// Parses the words after `sqlite`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let sub = || words.get(1..).unwrap_or_default();
-		let on_off = |what: &str| match words.get(1).copied() {
-			Some("on") => Ok(true),
-			Some("off") => Ok(false),
-			_ => Err(format!("sqlite {what} takes on or off")),
-		};
-		match words.first().copied() {
-			Some("fixture") => path_ro(words)
-				.map(|(name, read_only)| Self::Fixture { name, read_only })
-				.ok_or_else(|| String::from("sqlite fixture takes NAME [ro]")),
-			Some("open") => path_ro(words)
-				.map(|(path, read_only)| Self::Open { path, read_only })
-				.ok_or_else(|| String::from("sqlite open takes PATH [ro]")),
-			Some("new") if words.len() > 1 => Ok(Self::New(rest(words))),
-			Some("memory") => Ok(Self::Memory),
-			Some("area") => words
-				.get(1)
-				.and_then(|w| Area::from_code(w))
-				.map(Self::Area)
-				.ok_or_else(|| String::from("sqlite area takes structure, browse, execute or pragmas")),
-			Some("sheet") => match words.get(1).copied() {
-				Some("off") => Ok(Self::Sheet(None)),
-				Some(code) => Sheet::from_code(code)
-					.map(|s| Self::Sheet(Some(s)))
-					.ok_or_else(|| String::from("sqlite sheet takes cell, plot, schema or off")),
-				None => Err(String::from("sqlite sheet takes cell, plot, schema or off")),
-			},
-			Some("log") => on_off("log").map(Self::Log),
-			Some("write") => Ok(Self::Write),
-			Some("revert") => Ok(Self::Revert),
-			Some("undo") => Ok(Self::Undo),
-			Some("exec") if words.len() > 1 => Ok(Self::Exec(rest(words))),
-			Some("close") => Ok(Self::Close),
-			Some("structure") => structure::Script::parse(sub()).map(Self::Structure),
-			Some("browse") => browse::Script::parse(sub()).map(Self::Browse),
-			Some("execute") => execute::Script::parse(sub()).map(Self::Execute),
-			Some("pragmas") => pragmas::Script::parse(sub()).map(Self::Pragmas),
-			Some("cell") => cell::Script::parse(sub()).map(Self::Cell),
-			Some("plot") => plot::Script::parse(sub()).map(Self::Plot),
-			Some("dialogs") => dialogs::Script::parse(sub()).map(Self::Dialogs),
-			Some("tools") => tools::Script::parse(sub()).map(Self::Tools),
-			_ => Err(String::from(
-				"sqlite takes fixture, open, new, memory, area, sheet, log, write, revert, undo, \
-				 exec, close, or an area: structure, browse, execute, pragmas, cell, plot, dialogs, \
-				 tools",
-			)),
-		}
-	}
-
 	/// Runs it: opening commands open a block, the rest act on the focused
 	/// one; then waits for its jobs.
 	#[cfg(not(target_arch = "wasm32"))]
@@ -170,18 +123,18 @@ impl Script {
 		let _span = tracing::debug_span!("sqlite_world").entered();
 		let settle = Settle::Until { done: super::settled, then: SETTLE_MS };
 		match self {
-			Self::Fixture { name, read_only } => {
+			Self::Fixture { name, ro } => {
 				let path = fixture(name).map_err(CommandError::Failed)?;
 				app.session.new_sqlite(
-					Target::File { path, read_only: *read_only },
+					Target::File { path, read_only: *ro },
 					Start::Open,
 					Where::Beside,
 				);
 				app.render();
 				return Ok(settle);
 			},
-			Self::Open { path, read_only } => {
-				super::open_path(app, Path::new(path), *read_only, Where::Default);
+			Self::Open { path, ro } => {
+				super::open_path(app, Path::new(path), *ro, Where::Default);
 				return Ok(settle);
 			},
 			Self::New(path) => {
@@ -206,9 +159,10 @@ impl Script {
 		match self {
 			Self::Fixture { .. } | Self::Open { .. } | Self::New(_) | Self::Memory => {},
 			Self::Area(area) => super::show_area(app, id, *area),
-			Self::Sheet(sheet) => super::set_sheet(app, id, *sheet),
+			Self::Sheet(sheet) => super::set_sheet(app, id, Some(*sheet)),
+			Self::NoSheet => super::set_sheet(app, id, None),
 			Self::Log(on) => {
-				app.session.set_sqlite_log(id, *on);
+				app.session.set_sqlite_log(id, on.on());
 				app.render();
 			},
 			Self::Write => super::write(app, id),
@@ -281,62 +235,41 @@ fn fixture(name: &str) -> Result<PathBuf, String> {
 	Ok(path)
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let ro = |on: bool| if on { " ro" } else { "" };
-		match self {
-			Self::Fixture { name, read_only } => write!(f, "sqlite fixture {name}{}", ro(*read_only)),
-			Self::Open { path, read_only } => write!(f, "sqlite open {path:?}{}", ro(*read_only)),
-			Self::New(path) => write!(f, "sqlite new {path:?}"),
-			Self::Memory => write!(f, "sqlite memory"),
-			Self::Area(area) => write!(f, "sqlite area {}", area.code()),
-			Self::Sheet(Some(sheet)) => write!(f, "sqlite sheet {}", sheet.code()),
-			Self::Sheet(None) => write!(f, "sqlite sheet off"),
-			Self::Log(on) => write!(f, "sqlite log {}", if *on { "on" } else { "off" }),
-			Self::Write => write!(f, "sqlite write"),
-			Self::Revert => write!(f, "sqlite revert"),
-			Self::Undo => write!(f, "sqlite undo"),
-			Self::Exec(sql) => write!(f, "sqlite exec {sql:?}"),
-			Self::Close => write!(f, "sqlite close"),
-			Self::Structure(s) => s.fmt(f),
-			Self::Browse(s) => s.fmt(f),
-			Self::Execute(s) => s.fmt(f),
-			Self::Pragmas(s) => s.fmt(f),
-			Self::Cell(s) => s.fmt(f),
-			Self::Plot(s) => s.fmt(f),
-			Self::Dialogs(s) => s.fmt(f),
-			Self::Tools(s) => s.fmt(f),
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::Script;
 
 	#[test]
 	fn sqlite_world_commands_print_back_as_they_parse() {
-		for text in [
-			"sqlite fixture sample",
-			"sqlite fixture sample ro",
-			"sqlite open \"/tmp/a b.db\" ro",
-			"sqlite new \"/tmp/new.db\"",
-			"sqlite memory",
-			"sqlite area browse",
-			"sqlite sheet schema",
-			"sqlite sheet off",
-			"sqlite log on",
-			"sqlite write",
-			"sqlite revert",
-			"sqlite undo",
-			"sqlite exec \"DELETE FROM t\"",
-			"sqlite close",
-			"sqlite structure open \"artists\"",
+		for (line, spelled) in [
+			("sqlite fixture sample", "sqlite fixture sample"),
+			("sqlite fixture sample ro", "sqlite fixture sample ro"),
+			("sqlite open \"/tmp/a b.db\" ro", "sqlite open \"/tmp/a b.db\" ro"),
+			("sqlite new \"/tmp/new.db\"", "sqlite new /tmp/new.db"),
+			("sqlite memory", "sqlite memory"),
+			("sqlite area browse", "sqlite area browse"),
+			("sqlite sheet schema", "sqlite sheet schema"),
+			("sqlite sheet off", "sqlite sheet off"),
+			("sqlite log on", "sqlite log on"),
+			("sqlite write", "sqlite write"),
+			("sqlite revert", "sqlite revert"),
+			("sqlite undo", "sqlite undo"),
+			("sqlite exec \"DELETE FROM t\"", "sqlite exec \"DELETE FROM t\""),
+			("sqlite close", "sqlite close"),
 		] {
-			let words: Vec<&str> = text.split(' ').skip(1).collect();
-			let script = Script::parse(&words).expect(text);
-			assert_eq!(script.to_string(), text);
+			let script: Script = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+			assert_eq!(script.to_string(), spelled, "{line}");
+			assert_eq!(spelled.parse(), Ok(script), "{spelled}");
 		}
+	}
+
+	#[test]
+	fn area_commands_spell_back_with_their_prefix() {
+		let line = "sqlite structure open \"artists\"";
+		let script: Script = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+		assert!(matches!(script, Script::Structure(_)), "{script:?}");
+		let spelled = script.to_string();
+		assert!(spelled.starts_with("sqlite structure "), "{spelled}");
+		assert_eq!(spelled.parse(), Ok(script), "{spelled}");
 	}
 }

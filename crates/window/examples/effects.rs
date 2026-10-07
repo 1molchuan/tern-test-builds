@@ -20,28 +20,12 @@ use stencil_ui::{
 };
 use stencil_window::{
 	CommandError, Doc, Mode, Settle,
-	scenario::{Args, World as WorldCommand},
+	grammar::{Arg, Grammar},
+	scenario::World as WorldCommand,
 };
 
 const SAMPLE: &str = "Resolve cafe\u{301} · 👩🏽‍💻 · שלום";
 const MORPHED: &str = "Resolved cafe\u{301} · 👩🏽‍💻 · مرحبا";
-const MODES: &[&str] = &[
-	"all",
-	"colors",
-	"glyphs",
-	"morph",
-	"roll",
-	"particles",
-	"physics",
-	"bud",
-	"absorb",
-	"materialize",
-	"living",
-	"rim",
-	"ripple",
-	"warp",
-	"dissolve",
-];
 
 /// A retained CSS-authored document and its explicitly requested capture/FLIP
 /// handles.
@@ -701,99 +685,186 @@ impl Gallery {
 	}
 }
 /// Fixed scenario/control commands; failed assertions stop the native runner.
+#[derive(Grammar)]
 pub enum World {
-	/// Starts the named CSS-authored effect family.
-	Start(String),
+	/// Starts the named CSS-authored effect family (default all).
+	#[op("fx-start [{family}]")]
+	Start(Option<Family>),
 	/// Retargets the current shape and motion toward their opposite state.
+	#[op("fx-reverse")]
 	Reverse,
 	/// Cancels active effects and releases their transient state.
+	#[op("fx-cancel")]
 	Cancel,
 	/// Releases a subtree capture before its next paint.
+	#[op("fx-capture-cancel")]
 	CancelCapture,
 	/// Restores the gallery's initial content and styling.
+	#[op("fx-reset")]
 	Reset,
 	/// Seeks running effects to elapsed document milliseconds.
-	Seek(f64),
+	#[op("fx-seek {ms}")]
+	Seek(Ms),
 	/// Captures and plays the named CSS-described snapshot transition.
-	Snapshot(String),
+	#[op("fx-snapshot {transition}")]
+	Snapshot(Transition),
 	/// Drives the caret field's focus, content or timing.
-	Caret(String),
+	#[op("fx-caret {preset}")]
+	Caret(Preset),
 	/// Checks a named observable gallery-state invariant.
-	Assert(String),
+	#[op("fx-assert {check}")]
+	Assert(Check),
 }
+
+/// A CSS-authored effect family.
+#[derive(Clone, Copy, Grammar)]
+pub enum Family {
+	/// Every family.
+	#[op("all")]
+	All,
+	/// Color transitions.
+	#[op("colors")]
+	Colors,
+	/// Glyph transitions.
+	#[op("glyphs")]
+	Glyphs,
+	/// Text morphing.
+	#[op("morph")]
+	Morph,
+	/// Rolling digits.
+	#[op("roll")]
+	Roll,
+	/// Particles.
+	#[op("particles")]
+	Particles,
+	/// Physics.
+	#[op("physics")]
+	Physics,
+	/// Budding.
+	#[op("bud")]
+	Bud,
+	/// Absorbing.
+	#[op("absorb")]
+	Absorb,
+	/// Materializing.
+	#[op("materialize")]
+	Materialize,
+	/// Living surfaces.
+	#[op("living")]
+	Living,
+	/// Rim light.
+	#[op("rim")]
+	Rim,
+	/// Ripples.
+	#[op("ripple")]
+	Ripple,
+	/// Warps.
+	#[op("warp")]
+	Warp,
+	/// Dissolving.
+	#[op("dissolve")]
+	Dissolve,
+}
+
+/// A CSS-described snapshot transition.
+#[derive(Clone, Copy, Grammar)]
+pub enum Transition {
+	/// Fade.
+	#[op("fade")]
+	Fade,
+	/// Blur.
+	#[op("blur")]
+	Blur,
+	/// Wipe.
+	#[op("wipe")]
+	Wipe,
+	/// Genie.
+	#[op("genie")]
+	Genie,
+	/// Poof.
+	#[op("poof")]
+	Poof,
+	/// Mirror.
+	#[op("mirror")]
+	Mirror,
+}
+
+/// A caret field preset.
+#[derive(Clone, Copy, Grammar)]
+pub enum Preset {
+	/// A breathing caret.
+	#[op("breathing")]
+	Breathing,
+	/// A steady caret.
+	#[op("steady")]
+	Steady,
+	/// The default caret.
+	#[op("default")]
+	Default,
+}
+
+/// An observable gallery-state invariant.
+#[derive(Clone, Copy, Grammar)]
+pub enum Check {
+	/// Nothing runs.
+	#[op("idle")]
+	Idle,
+	/// Something runs.
+	#[op("active")]
+	Active,
+	/// Snapshots and mirrors are released.
+	#[op("released")]
+	Released,
+	/// The source is gone.
+	#[op("removed")]
+	Removed,
+	/// The source is in the document.
+	#[op("source")]
+	Source,
+	/// One mirror is drawn.
+	#[op("mirror")]
+	Mirror,
+	/// Both callbacks fired once.
+	#[op("callbacks")]
+	Callbacks,
+	/// Effects were cancelled without callbacks.
+	#[op("cancelled")]
+	Cancelled,
+	/// The capture finished cleanly.
+	#[op("captured")]
+	Captured,
+}
+
+/// Elapsed document milliseconds: finite and not negative.
+#[derive(Clone, Copy)]
+pub struct Ms(f64);
+
+impl std::str::FromStr for Ms {
+	type Err = &'static str;
+
+	fn from_str(text: &str) -> Result<Self, Self::Err> {
+		text.parse()
+			.ok()
+			.filter(|ms: &f64| ms.is_finite() && *ms >= 0.0)
+			.map(Self)
+			.ok_or("expected finite nonnegative milliseconds")
+	}
+}
+
+impl fmt::Display for Ms {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		self.0.fmt(f)
+	}
+}
+
+impl Arg for Ms {}
+
 impl WorldCommand for World {
 	type App = Gallery;
 
-	fn parse(a: &Args<'_>) -> Option<Result<Self, String>> {
-		Some(match a.head {
-			"fx-start" => {
-				let s = if a.is_empty() {
-					Ok("all".into())
-				} else {
-					a.text()
-				};
-				s.and_then(|s| {
-					if MODES.contains(&s.as_str()) {
-						Ok(Self::Start(s))
-					} else {
-						Err(format!("unknown effect {s}"))
-					}
-				})
-			},
-			"fx-reverse" => a.arity(0).map(|()| Self::Reverse),
-			"fx-cancel" => a.arity(0).map(|()| Self::Cancel),
-			"fx-capture-cancel" => a.arity(0).map(|()| Self::CancelCapture),
-			"fx-reset" => a.arity(0).map(|()| Self::Reset),
-			"fx-seek" => a
-				.arity(1)
-				.and_then(|()| a.num(0, "milliseconds"))
-				.and_then(|ms| {
-					if ms.is_finite() && ms >= 0.0 {
-						Ok(Self::Seek(ms))
-					} else {
-						Err("fx-seek requires finite nonnegative milliseconds".into())
-					}
-				}),
-			"fx-snapshot" => a.text().and_then(|s| {
-				if ["fade", "blur", "wipe", "genie", "poof", "mirror"].contains(&s.as_str()) {
-					Ok(Self::Snapshot(s))
-				} else {
-					Err(format!("unknown snapshot transition {s}"))
-				}
-			}),
-			"fx-caret" => a.text().and_then(|s| {
-				if ["breathing", "steady", "default"].contains(&s.as_str()) {
-					Ok(Self::Caret(s))
-				} else {
-					Err(format!("unknown caret preset {s}"))
-				}
-			}),
-			"fx-assert" => a.text().and_then(|s| {
-				if [
-					"idle",
-					"active",
-					"released",
-					"removed",
-					"source",
-					"mirror",
-					"callbacks",
-					"cancelled",
-					"captured",
-				]
-				.contains(&s.as_str())
-				{
-					Ok(Self::Assert(s))
-				} else {
-					Err(format!("unknown assertion {s}"))
-				}
-			}),
-			_ => return None,
-		})
-	}
-
 	fn run(&self, a: &mut Gallery) -> Result<Settle<Gallery>, CommandError> {
 		match self {
-			Self::Start(s) => a.start(s),
+			Self::Start(family) => a.start(&family.unwrap_or(Family::All).to_string()),
 			Self::Reverse => a.reverse(),
 			Self::Cancel => a.cancel(),
 			Self::CancelCapture => {
@@ -801,51 +872,35 @@ impl WorldCommand for World {
 				a.cancel();
 			},
 			Self::Reset => a.reset(),
-			Self::Seek(ms) => a.seek(*ms),
-			Self::Snapshot(s) => a.capture(s),
-			Self::Caret(s) => a.caret(s),
-			Self::Assert(s) => {
-				let ok = match s.as_str() {
-					"idle" => !a.running(),
-					"active" => a.running(),
-					"released" => {
+			Self::Seek(Ms(ms)) => a.seek(*ms),
+			Self::Snapshot(transition) => a.capture(&transition.to_string()),
+			Self::Caret(preset) => a.caret(&preset.to_string()),
+			Self::Assert(check) => {
+				let ok = match check {
+					Check::Idle => !a.running(),
+					Check::Active => a.running(),
+					Check::Released => {
 						a.pending_snapshot.is_none()
 							&& !a.mirror
 							&& a.ui.background_extension_images() == 0
 							&& !a.playback.as_ref().is_some_and(SnapshotPlayback::active)
 					},
-					"removed" => a.source.is_none(),
-					"source" => a.source.is_some_and(|n| a.ui.contains(n)),
-					"mirror" => a.mirror && a.ui.background_extension_images() == 1,
-					"callbacks" => a.perceptual == 1 && a.settled == 1,
-					"cancelled" => {
+					Check::Removed => a.source.is_none(),
+					Check::Source => a.source.is_some_and(|n| a.ui.contains(n)),
+					Check::Mirror => a.mirror && a.ui.background_extension_images() == 1,
+					Check::Callbacks => a.perceptual == 1 && a.settled == 1,
+					Check::Cancelled => {
 						a.cancelled > 0 && a.perceptual == 0 && a.settled == 0 && !a.running()
 					},
-					"captured" => {
+					Check::Captured => {
 						a.pending_snapshot.is_none() && a.capture_error.is_none() && a.source.is_none()
 					},
-					_ => unreachable!(),
 				};
 				if !ok {
-					return Err(CommandError::Failed(format!("fx-assert {s}: {}", a.state())));
+					return Err(CommandError::Failed(format!("{self}: {}", a.state())));
 				}
 			},
 		}
 		Ok(Settle::NONE)
-	}
-}
-impl fmt::Display for World {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Start(s) => write!(f, "fx-start {s}"),
-			Self::Reverse => f.write_str("fx-reverse"),
-			Self::Cancel => f.write_str("fx-cancel"),
-			Self::CancelCapture => f.write_str("fx-capture-cancel"),
-			Self::Reset => f.write_str("fx-reset"),
-			Self::Seek(ms) => write!(f, "fx-seek {ms}"),
-			Self::Snapshot(s) => write!(f, "fx-snapshot {s}"),
-			Self::Caret(s) => write!(f, "fx-caret {s}"),
-			Self::Assert(s) => write!(f, "fx-assert {s}"),
-		}
 	}
 }

@@ -13,12 +13,9 @@
 //! removes the picked index column; an expression's ⏎ edits it), ⌫ removes,
 //! ⌥↑/⌥↓ move an index column. Double-click adds or removes.
 //!
-//! World verbs (`sqlite dialogs …` while it is open), rows from 1:
-//! `name X` · `table T` · `unique on|off` · `where EXPR` (empty: none) ·
-//! `add COL` · `add-expr EXPR` · `remove N` · `order N asc|desc|none` ·
-//! `expr N EXPR` · `up N` · `down N`.
+//! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-use std::sync::Arc;
+use std::{num::NonZero, sync::Arc};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -31,7 +28,9 @@ use stencil_sqlite::{
 	schema::{Create, Field, Index, IndexedColumn, Order, Schema, Table},
 };
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
+use stencil_window::grammar::{Grammar, OnOff};
 
+use super::Words;
 use crate::view::Tern;
 
 /// The open Edit Index dialog.
@@ -206,13 +205,28 @@ fn shift(columns: &mut [IndexedColumn], row: usize, down: bool) -> Option<usize>
 	Some(to)
 }
 
-/// An order as world commands spell it.
-fn parse_order(word: Option<&&str>) -> Result<Option<Order>, String> {
-	match word.map(|w| w.to_ascii_lowercase()).as_deref() {
-		Some("asc") => Ok(Some(Order::Asc)),
-		Some("desc") => Ok(Some(Order::Desc)),
-		Some("none" | "") => Ok(None),
-		_ => Err(String::from("order takes asc, desc or none")),
+/// An index column's order as world words name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+enum Sort {
+	/// `ASC`.
+	#[op("asc")]
+	Asc,
+	/// `DESC`.
+	#[op("desc")]
+	Desc,
+	/// No order given.
+	#[op("none")]
+	None,
+}
+
+impl Sort {
+	/// The order it names.
+	const fn order(self) -> Option<Order> {
+		match self {
+			Self::Asc => Some(Order::Asc),
+			Self::Desc => Some(Order::Desc),
+			Self::None => None,
+		}
 	}
 }
 
@@ -902,63 +916,60 @@ pub(super) fn cancelled(app: &mut Tern, id: u64, d: &EditIndex) {
 // World commands and state.
 
 /// A `sqlite dialogs …` verb for the open dialog (module docs).
-pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), String> {
-	let verb = words.first().copied().unwrap_or_default();
-	let rest = words.get(1..).unwrap_or_default().join(" ");
+pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
+	let verb: Verb = words.read()?;
 	let done = super::with::<EditIndex, _>(app, id, |ui, d| -> Result<(), String> {
 		let n = d.index.columns.len();
 		match verb {
-			"name" => d.index.name = rest,
-			"table" => {
+			Verb::Name(name) => d.index.name = name,
+			Verb::Table(name) => {
 				let t = d
 					.tables
 					.iter()
-					.find(|t| t.to_string() == rest || t.name.eq_ignore_ascii_case(&rest))
+					.find(|t| t.to_string() == name || t.name.eq_ignore_ascii_case(&name))
 					.cloned()
-					.ok_or_else(|| format!("no table {rest:?} is offered"))?;
+					.ok_or_else(|| format!("no table {name:?} is offered"))?;
 				choose_table(d, t);
 			},
-			"unique" => d.index.unique = super::on_off(words.get(1))?,
-			"where" => d.index.where_expr = condition(&rest),
-			"add" => {
+			Verb::Unique(on) => d.index.unique = on.on(),
+			Verb::Where(expr) => d.index.where_expr = condition(&expr),
+			Verb::Add(name) => {
 				let table = d.table.as_ref().and_then(|t| d.schema.table(t));
 				let row = available(table, &d.index)
 					.iter()
-					.position(|f| f.name.eq_ignore_ascii_case(&rest))
-					.ok_or_else(|| format!("no column {rest:?} is left to add"))?;
+					.position(|f| f.name.eq_ignore_ascii_case(&name))
+					.ok_or_else(|| format!("no column {name:?} is left to add"))?;
 				add_column_at(d, row);
 			},
-			"add-expr" => {
+			Verb::AddExpr(expr) => {
 				let row = add_expression(&mut d.index);
-				d.index.columns[row].name_or_expr = rest;
+				d.index.columns[row].name_or_expr = expr;
 				d.picked_col = Some(row);
 			},
-			"remove" => {
-				let row = super::row_number(words.get(1), n)?;
+			Verb::Remove(row) => {
+				let row = super::row(row, n)?;
 				d.index.columns.remove(row);
 				d.picked_col = Some(row);
 			},
-			"order" => {
-				let row = super::row_number(words.get(1), n)?;
-				d.index.columns[row].order = parse_order(words.get(2))?;
+			Verb::Order(row, sort) => {
+				let row = super::row(row, n)?;
+				d.index.columns[row].order = sort.order();
 			},
-			"expr" => {
-				let row = super::row_number(words.get(1), n)?;
+			Verb::Expr(row, expr) => {
+				let row = super::row(row, n)?;
 				let column = &mut d.index.columns[row];
 				if !column.is_expr {
 					return Err(format!("row {} is a column, not an expression", row + 1));
 				}
-				column.name_or_expr = words.get(2..).unwrap_or_default().join(" ");
+				column.name_or_expr = expr;
 			},
-			"up" | "down" => {
-				let row = super::row_number(words.get(1), n)?;
-				d.picked_col = Some(shift(&mut d.index.columns, row, verb == "down").unwrap_or(row));
+			Verb::Up(row) => {
+				let row = super::row(row, n)?;
+				d.picked_col = Some(shift(&mut d.index.columns, row, false).unwrap_or(row));
 			},
-			_ => {
-				return Err(String::from(
-					"edit-index takes name, table, unique, where, add, add-expr, remove, order, expr, \
-					 up or down",
-				));
+			Verb::Down(row) => {
+				let row = super::row(row, n)?;
+				d.picked_col = Some(shift(&mut d.index.columns, row, true).unwrap_or(row));
 			},
 		}
 		controls(ui, d);
@@ -967,6 +978,46 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), Str
 		Ok(())
 	});
 	done.ok_or_else(|| String::from("Edit Index isn't open"))?
+}
+
+/// The dialog's world words: the words after `sqlite dialogs` while it is
+/// open. Index columns are numbered from 1.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+enum Verb {
+	/// Names the index (the rest of the line).
+	#[op("name {name...}")]
+	Name(String),
+	/// Picks the table, by its name as offered or its bare name.
+	#[op("table {table...}")]
+	Table(String),
+	/// Turns Unique on or off.
+	#[op("unique {on}")]
+	Unique(OnOff),
+	/// Sets a partial index's `WHERE` (the rest of the line; none: no
+	/// condition).
+	#[op("where {expr...}")]
+	Where(String),
+	/// Adds a table column to the index, by name.
+	#[op("add {column...}")]
+	Add(String),
+	/// Adds an expression to the index.
+	#[op("add-expr {expr...}")]
+	AddExpr(String),
+	/// Removes an index column.
+	#[op("remove {row}")]
+	Remove(NonZero<usize>),
+	/// Sets an index column's order.
+	#[op("order {row} {order}")]
+	Order(NonZero<usize>, Sort),
+	/// Rewrites an expression index column.
+	#[op("expr {row} {expr...}")]
+	Expr(NonZero<usize>, String),
+	/// Moves an index column one up.
+	#[op("up {row}")]
+	Up(NonZero<usize>),
+	/// Moves an index column one down.
+	#[op("down {row}")]
+	Down(NonZero<usize>),
 }
 
 /// What `state.sqlite_blocks.blocks[].dialogs.dialog` shows of it.

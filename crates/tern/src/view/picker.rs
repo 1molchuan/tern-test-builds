@@ -37,6 +37,7 @@ use stencil_ui::{
 	css::{Property as P, TransformFn},
 	ui,
 };
+use stencil_window::grammar::Grammar;
 
 use super::{Tern, deck, palette::mark_hits};
 use crate::{
@@ -82,14 +83,17 @@ impl Style {
 	}
 }
 
-/// One choice of Change interface style.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One choice of Change interface style, by its word (`style islands`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum StyleOption {
 	/// A layout.
+	#[op("{layout}")]
 	Layout(Layout),
 	/// A material.
+	#[op("{material}")]
 	Material(Material),
 	/// A density.
+	#[op("{density}")]
 	Density(Density),
 }
 

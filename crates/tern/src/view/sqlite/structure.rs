@@ -34,7 +34,7 @@
 
 use std::{
 	collections::{HashMap, HashSet},
-	fmt::{self, Write as _},
+	fmt::Write as _,
 };
 
 use stencil_icons::Icon;
@@ -51,7 +51,7 @@ use stencil_ui::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::{MessageBox, MessageKind};
+use stencil_window::{MessageBox, MessageKind, grammar::Grammar};
 
 use super::{Reload, SqliteView, browse, dialogs, execute, tools};
 use crate::{
@@ -2065,86 +2065,56 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 	})
 }
 
-/// A `sqlite structure …` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A `sqlite structure …` world command. `sheet` before a command aims it at
+/// the Schema sheet's listing instead of the area's.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `sqlite structure open NAME`: unfold object `NAME` (any kind, `main`
-	/// first) or schema node `NAME`.
+	/// Unfolds an object (any kind, `main` first) or a schema node.
+	#[op("sqlite structure open {name}")]
 	Open(String),
-	/// `sqlite structure fold NAME`: fold it.
+	/// Folds an object or a schema node.
+	#[op("sqlite structure fold {name}")]
 	Fold(String),
-	/// `sqlite structure select NAME[/FIELD]`: select that row alone (in
-	/// the area; `sheet select …` in the Schema sheet).
+	/// Selects that row alone.
+	///
+	/// The row is `NAME` or `NAME/FIELD`.
+	#[op("sqlite structure [sheet] select {name}")]
 	Select {
 		/// The Schema sheet's listing.
 		sheet: bool,
 		/// The row.
 		name:  String,
 	},
-	/// `sqlite structure pick NAME[/FIELD]`: add the row to the selection
-	/// (⌘-press).
+	/// Adds the row to the selection (⌘-press).
+	///
+	/// The row is `NAME` or `NAME/FIELD`.
+	#[op("sqlite structure [sheet] pick {name}")]
 	Pick {
 		/// The Schema sheet's listing.
 		sheet: bool,
 		/// The row.
 		name:  String,
 	},
-	/// `sqlite structure menu [sheet]`: the current row's context menu.
-	Menu(bool),
-	/// `sqlite structure
-	/// browse|modify|delete|copy-create|copy-name|copy-drop|refresh|counts|unfold-all|fold-all`:
-	/// run that action as its keys would (the area's listing, or the sheet's
-	/// after `sheet`).
-	Chord(Chord, bool),
-	/// `sqlite structure drop-sql "SQL"`: drop text onto the listing (runs
-	/// it).
+	/// Opens the current row's context menu.
+	#[op("sqlite structure [sheet] menu")]
+	Menu {
+		/// The Schema sheet's listing.
+		sheet: bool,
+	},
+	/// Drops text onto the listing (runs it).
+	#[op("sqlite structure drop-sql {sql}")]
 	DropSql(String),
+	/// Runs an action as its keys would.
+	#[op("sqlite structure [sheet] {chord}")]
+	Chord {
+		/// The Schema sheet's listing.
+		sheet: bool,
+		/// The action.
+		chord: Chord,
+	},
 }
 
-/// World spellings of the structure chords.
-const CHORDS: [(&str, Chord); 11] = [
-	("browse", Chord::Browse),
-	("modify", Chord::Modify),
-	("delete", Chord::Delete),
-	("copy-create", Chord::CopyCreate),
-	("copy-name", Chord::CopyName),
-	("copy-drop", Chord::CopyDrop),
-	("refresh", Chord::Refresh),
-	("counts", Chord::RowCounts),
-	("unfold-all", Chord::UnfoldAll),
-	("fold-all", Chord::FoldAll),
-	("menu-key", Chord::Menu),
-];
-
 impl Script {
-	/// Parses the words after `sqlite structure`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let (sheet, words) = match words.first() {
-			Some(&"sheet") => (true, &words[1..]),
-			_ => (false, words),
-		};
-		let rest = || words[1..].join(" ").trim_matches('"').to_owned();
-		let named = words.len() > 1;
-		match words.first().copied() {
-			Some("open") if named => Ok(Self::Open(rest())),
-			Some("fold") if named => Ok(Self::Fold(rest())),
-			Some("select") if named => Ok(Self::Select { sheet, name: rest() }),
-			Some("pick") if named => Ok(Self::Pick { sheet, name: rest() }),
-			Some("menu") => Ok(Self::Menu(sheet)),
-			Some("drop-sql") if named => Ok(Self::DropSql(rest())),
-			Some(word) => CHORDS
-				.iter()
-				.find(|(w, _)| *w == word)
-				.map(|&(_, c)| Self::Chord(c, sheet))
-				.ok_or_else(|| format!("unknown command: sqlite structure {}", words.join(" "))),
-			None => Err(String::from(
-				"sqlite structure takes open|fold|select|pick NAME, menu, drop-sql SQL, or browse, \
-				 modify, delete, copy-create, copy-name, copy-drop, refresh, counts, unfold-all, \
-				 fold-all, menu-key (after `sheet` for the Schema sheet)",
-			)),
-		}
-	}
-
 	/// Runs it on block `id`.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
@@ -2187,7 +2157,7 @@ impl Script {
 				}
 				repaint(app, id, *sheet);
 			},
-			Self::Menu(sheet) => {
+			Self::Menu { sheet } => {
 				let node = listing(app, id, *sheet)
 					.and_then(|l| l.current())
 					.map(|r| r.node)
@@ -2196,7 +2166,7 @@ impl Script {
 				let z = crate::view::zoom::factor(app);
 				open_menu(app, id, *sheet, r.x + 120.0 * z, r.y + r.h);
 			},
-			Self::Chord(chord, sheet) => {
+			Self::Chord { sheet, chord } => {
 				if *sheet && let Some(list) = listing(app, id, true).map(|l| l.list) {
 					app.ui.focus(list);
 				}
@@ -2212,30 +2182,6 @@ impl Script {
 			Self::DropSql(sql) => run_dropped(app, id, sql.clone()),
 		}
 		Ok(Settle::Until { done: super::settled, then: super::world::SETTLE_MS })
-	}
-}
-
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let sheet = |s: bool| if s { "sheet " } else { "" };
-		match self {
-			Self::Open(name) => write!(f, "sqlite structure open {name:?}"),
-			Self::Fold(name) => write!(f, "sqlite structure fold {name:?}"),
-			Self::Select { sheet: s, name } => {
-				write!(f, "sqlite structure {}select {name:?}", sheet(*s))
-			},
-			Self::Pick { sheet: s, name } => write!(f, "sqlite structure {}pick {name:?}", sheet(*s)),
-			Self::Menu(s) => write!(f, "sqlite structure {}menu", sheet(*s)),
-			Self::Chord(chord, s) => {
-				let word = CHORDS
-					.iter()
-					.find(|(_, c)| c == chord)
-					.map_or("refresh", |(w, _)| w);
-				write!(f, "sqlite structure {}{word}", sheet(*s))
-			},
-			Self::DropSql(sql) => write!(f, "sqlite structure drop-sql {sql:?}"),
-		}
 	}
 }
 
@@ -2368,10 +2314,11 @@ mod tests {
 			"sqlite structure delete",
 			"sqlite structure sheet copy-drop",
 			"sqlite structure drop-sql \"CREATE TABLE x(a)\"",
+			"sqlite structure counts",
+			"sqlite structure sheet menu-key",
 		] {
-			let words: Vec<&str> = text.split(' ').skip(2).collect();
-			let script = Script::parse(&words).unwrap();
-			assert_eq!(script.to_string(), text);
+			let script: Script = text.parse().unwrap();
+			assert_eq!(script.to_string().parse::<Script>(), Ok(script));
 		}
 	}
 }

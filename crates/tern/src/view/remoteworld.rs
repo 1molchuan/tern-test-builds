@@ -5,50 +5,13 @@
 //! attached through the same client a network connection yields — its
 //! panes, directory listings and published structure take the real path —
 //! and link states it never goes through are set directly.
-//!
-//! - `remote loopback <address>`: attach an in-process daemon as host
-//!   `<address>` (`user@name`) and show its session; its first shell moves to
-//!   the window's directory.
-//! - `remote state <name> connected|connecting|stalled|reconnecting|failed
-//!   [<message>]|verify <fingerprint>`: show host `<name>` in that state.
-//! - `remote identity <name> <principal> <method> <from> <user>`: host
-//!   `<name>`'s identity chain (`method`: `local`, `ssh-key`, `tailscale`).
-//! - `remote service <name> <version>|old [system]`: host `<name>`'s Tern
-//!   service runs `<version>` (a packaged build of a user's own service, which
-//!   takes updates over the link; `system`: the system service), or (`old`) is
-//!   one from before services said: Settings › Hosts offers Update when it is
-//!   older than this Tern.
-//! - `remote add [<address>]`: the Add remote host dialog, filled in.
-//! - `remote stage <address> [<fingerprint>]`: a host the dialog waits on,
-//!   connecting or (with a fingerprint) waiting for its key to be trusted.
-//! - `remote peers <name>…`: the dialog's tailnet peers.
-//! - `remote ssh-hosts <alias>…`: the dialog's `~/.ssh/config` hosts.
-//! - `remote setup <destination>`: the dialog setting `<destination>` up over
-//!   SSH, with no engine behind it: `remote setup-step <step> [<note>]` moves
-//!   it to `<step>` (`login`, `inspect`, `install`, `service`, `route`) with
-//!   that note, `remote setup-fail <step> <error> [terminal]` fails it there
-//!   (`terminal`: ssh needs one to ask a password).
-//! - `remote setup-offer <name>`: failed host `<name>` (`remote stage`, then
-//!   `remote state … failed`) is one a setup over SSH may fix: the dialog
-//!   offers that.
-//! - `remote popover [<name>]`: host `<name>`'s popover (default: the current
-//!   host).
-//! - `remote hosts`: the palette's Hosts scope.
-//! - `remote switch <name>`, `remote disconnect <name>`.
-//! - `remote rtt <name> <ms>|off`: host `<name>`'s link round trip as its panes
-//!   see it (predictive echo guesses above 30 ms and underlines its guesses
-//!   above 80 ms); `off` goes back to the link's own.
-//! - `remote peer-join <name> <identity>`: someone else attached to the current
-//!   session's host from machine `<name>` as `<identity>` (a tailnet login,
-//!   `alice@github`), as another window there would be: presence shows
-//!   them. `remote peer-leave <name>`: they detach.
-//! - `remote hold <name>`: output already on its way from host `<name>` lands,
-//!   then the rest is held back, as if the link stalled (the echo of what is
-//!   typed next is still on its way); `remote release <name>` lets it through.
 
-use std::{fmt, time::Duration};
+use std::{fmt, str::FromStr, time::Duration};
 
-use stencil_window::{CommandError, Settle};
+use stencil_window::{
+	CommandError, Settle,
+	grammar::{self, Arg, Grammar},
+};
 
 use super::{Tern, hosts, world};
 #[cfg(not(target_os = "ios"))]
@@ -68,182 +31,287 @@ const SETTLED_MS: f64 = 450.0;
 const IN_FLIGHT: Duration = Duration::from_millis(300);
 
 /// A remote-host world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Remote {
-	/// `remote loopback <address>`.
+	/// Attaches an in-process daemon as a host and shows its session.
+	///
+	/// The address is `user@name`; the host's first shell moves to the
+	/// window's directory.
+	#[op("remote loopback {address}")]
 	Loopback(String),
-	/// `remote state <name> <state>`.
-	State(String, HostState),
-	/// `remote identity <name> <principal> <method> <from> <user>`.
-	Identity(String, [String; 4]),
-	/// `remote service <name> <version>|old [system]` (`None`: old).
-	Service(String, Option<String>, bool),
-	/// `remote add [<address>]`.
-	Add(String),
-	/// `remote stage <address> [<fingerprint>]`.
+	/// Shows a host in a link state.
+	#[op("remote state {name} {state...}")]
+	State(String, Link),
+	/// Sets a host's identity chain to one hop.
+	#[op("remote identity {name} {principal} {method} {from} {user}")]
+	Identity {
+		/// The host.
+		name:      String,
+		/// Who the hop is (`can@github`).
+		principal: String,
+		/// How it proved it.
+		method:    Via,
+		/// The machine it came from.
+		from:      String,
+		/// The user it acts as on the host.
+		user:      String,
+	},
+	/// Sets which Tern service a host runs.
+	///
+	/// A version is a packaged build of a user's own service, which takes
+	/// updates over the link (`system`: the system service, which does not);
+	/// `old` is one from before services said. Settings › Hosts offers
+	/// Update when it is older than this Tern.
+	#[op("remote service {name} {build} [system]")]
+	Service {
+		/// The host.
+		name:   String,
+		/// What it runs.
+		build:  Build,
+		/// It is the system service.
+		system: bool,
+	},
+	/// Opens the Add remote host dialog, filled in with the address.
+	#[op("remote add [{address}]")]
+	Add(Option<String>),
+	/// Stages a host the Add remote host dialog waits on.
+	///
+	/// It is connecting or, with a fingerprint, waiting for its key to be
+	/// trusted.
+	#[op("remote stage {address} [{fingerprint}]")]
 	Stage(String, Option<String>),
-	/// `remote peers <name>…`.
-	Peers(Vec<String>),
-	/// `remote ssh-hosts <alias>…`.
-	SshHosts(Vec<String>),
-	/// `remote setup…`.
+	/// Sets the Add remote host dialog's tailnet peers.
+	#[op("remote peers {names...}")]
+	Peers(Names),
+	/// Sets the Add remote host dialog's `~/.ssh/config` hosts.
+	#[op("remote ssh-hosts {aliases...}")]
+	SshHosts(Names),
+	/// Sets a host up over SSH in the Add remote host dialog.
+	///
+	/// No engine is behind it: `remote setup-step` and `remote setup-fail`
+	/// move it along.
 	#[cfg(not(target_os = "ios"))]
-	Setup(Setting),
-	/// `remote popover [<name>]`.
+	#[op("remote setup {destination}")]
+	Setup(String),
+	/// Moves the dialog's setup to a step, with a note when one is given.
+	#[cfg(not(target_os = "ios"))]
+	#[op("remote setup-step {step} {note...}")]
+	Step(SetupStep, String),
+	/// Fails the dialog's setup at a step.
+	///
+	/// `terminal` after the error: ssh needs one to ask a password.
+	#[cfg(not(target_os = "ios"))]
+	#[op("remote setup-fail {step} {failure...}")]
+	Fail(SetupStep, Failure),
+	/// Marks a failed host as one a setup over SSH may fix.
+	///
+	/// The host is one `remote stage` staged and `remote state … failed`
+	/// failed: the dialog offers the setup.
+	#[cfg(not(target_os = "ios"))]
+	#[op("remote setup-offer {name}")]
+	Offer(String),
+	/// Opens a host's popover, the current host's without a name.
+	#[op("remote popover [{name}]")]
 	Popover(Option<String>),
-	/// `remote hosts`.
+	/// Opens the palette's Hosts scope.
+	#[op("remote hosts")]
 	Hosts,
-	/// `remote switch <name>`.
+	/// Switches to a host.
+	#[op("remote switch {name}")]
 	Switch(String),
-	/// `remote disconnect <name>`.
+	/// Disconnects a host.
+	#[op("remote disconnect {name}")]
 	Disconnect(String),
-	/// `remote rtt <name> <ms>|off` (`None`: off).
-	Rtt(String, Option<u64>),
-	/// `remote hold <name>` (true) or `remote release <name>`.
-	Hold(String, bool),
-	/// `remote peer-join <name> <identity>`.
+	/// Sets a host's link round trip, in milliseconds, as its panes see it.
+	///
+	/// Predictive echo guesses above 30 ms and underlines its guesses above
+	/// 80 ms.
+	#[op("remote rtt {name} {ms}")]
+	Rtt(String, u64),
+	/// Gives a host back its link's own round trip.
+	#[op("remote rtt {name} off")]
+	RttOff(String),
+	/// Holds back a host's output, as if the link stalled.
+	///
+	/// Output already on its way lands first; the echo of what is typed next
+	/// is still on its way.
+	#[op("remote hold {name}")]
+	Hold(String),
+	/// Lets a held host's output through.
+	#[op("remote release {name}")]
+	Release(String),
+	/// Attaches someone from another machine to the current session's host.
+	///
+	/// They come from machine `<name>` as `<identity>` (a tailnet login,
+	/// `alice@github`), as another window there would: presence shows
+	/// them.
+	#[op("remote peer-join {name} {identity}")]
 	PeerJoin(String, String),
-	/// `remote peer-leave <name>`.
+	/// Detaches the people attached from a machine.
+	#[op("remote peer-leave {name}")]
 	PeerLeave(String),
 }
 
-/// A `remote setup…` command: the Add remote host dialog setting a host up
-/// over SSH.
+/// A host's link state as `remote state` spells it ([`HostState`]).
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+pub enum Link {
+	/// Attached and live.
+	#[op("connected")]
+	Connected,
+	/// Connecting.
+	#[op("connecting")]
+	Connecting,
+	/// Attached, but not answering for a few seconds.
+	#[op("stalled")]
+	Stalled,
+	/// Reconnecting after this error (none: the network went away).
+	#[op("reconnecting {error...}")]
+	Reconnecting(String),
+	/// Disconnected by this error (none: the connection timed out).
+	#[op("failed {error...}")]
+	Failed(String),
+	/// Waiting for its key, of this fingerprint, to be trusted.
+	#[op("verify {fingerprint}")]
+	Verify(String),
+}
+
+impl Link {
+	/// The state it shows.
+	fn state(&self) -> HostState {
+		let or = |error: &str, none: &str| {
+			if error.is_empty() { none.to_owned() } else { error.to_owned() }
+		};
+		match self {
+			Self::Connected => HostState::Connected,
+			Self::Connecting => HostState::Connecting,
+			Self::Stalled => HostState::Stalled,
+			Self::Reconnecting(error) => HostState::Reconnecting {
+				attempt: 2,
+				error:   or(error, "the network went away"),
+			},
+			Self::Failed(error) => HostState::Failed(or(error, "the connection timed out")),
+			Self::Verify(print) => HostState::Verify(print.clone()),
+		}
+	}
+}
+
+/// How `remote identity`'s hop proved who it is ([`Method`], as scenarios
+/// spell it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Via {
+	/// The local user.
+	#[op("local")]
+	Local,
+	/// An SSH key.
+	#[op("ssh-key")]
+	SshKey,
+	/// A Tailscale login.
+	#[op("tailscale")]
+	Tailscale,
+}
+
+impl From<Via> for Method {
+	fn from(via: Via) -> Self {
+		match via {
+			Via::Local => Self::Local,
+			Via::SshKey => Self::SshKey,
+			Via::Tailscale => Self::Tailscale,
+		}
+	}
+}
+
+/// The Tern service `remote service` says a host runs.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+pub enum Build {
+	/// One from before services said what they run.
+	#[op("old")]
+	Old,
+	/// A packaged build of this version.
+	#[op("{version}")]
+	Version(String),
+}
+
+/// Names, a word each: the rest of a `remote peers` or `remote ssh-hosts`
+/// line.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Names(pub Vec<String>);
+
+impl FromStr for Names {
+	type Err = String;
+
+	fn from_str(line: &str) -> Result<Self, String> {
+		let tokens = grammar::tokenize(line)?;
+		Ok(Self(tokens.into_iter().map(|t| t.text).collect()))
+	}
+}
+
+/// The names separated by spaces, each quoted when it needs to be.
+impl fmt::Display for Names {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		for (i, name) in self.0.iter().enumerate() {
+			if i > 0 {
+				f.write_str(" ")?;
+			}
+			grammar::word(f, name)?;
+		}
+		Ok(())
+	}
+}
+
+impl Arg for Names {}
+
+/// Why a setup failed: the rest of a `remote setup-fail` line, its last
+/// word `terminal` when ssh needs a terminal to ask a password.
+///
+/// A flag after text no form can say, hence its own reading.
 #[cfg(not(target_os = "ios"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Setting {
-	/// `remote setup <destination>`.
-	Start(String),
-	/// `remote setup-step <step> [<note>]`.
-	Step(SetupStep, String),
-	/// `remote setup-fail <step> <error> [terminal]`.
-	Fail(SetupStep, String, bool),
-	/// `remote setup-offer <name>`.
-	Offer(String),
+pub struct Failure {
+	/// Why, as one sentence.
+	pub error:          String,
+	/// `ssh` wanted to ask something only a terminal can.
+	pub needs_terminal: bool,
 }
 
-/// The scenario names of the setup steps.
 #[cfg(not(target_os = "ios"))]
-const STEPS: [(SetupStep, &str); 5] = [
-	(SetupStep::Login, "login"),
-	(SetupStep::Inspect, "inspect"),
-	(SetupStep::Install, "install"),
-	(SetupStep::Service, "service"),
-	(SetupStep::Route, "route"),
-];
+impl FromStr for Failure {
+	type Err = String;
 
-/// The setup step named `name` in scenarios.
-#[cfg(not(target_os = "ios"))]
-fn step(name: &str) -> Result<SetupStep, String> {
-	STEPS
-		.iter()
-		.find(|(_, n)| *n == name)
-		.map(|(s, _)| *s)
-		.ok_or_else(|| format!("the step is login, inspect, install, service or route, not {name}"))
+	fn from_str(line: &str) -> Result<Self, String> {
+		Self::from_rest(&grammar::tokenize(line)?)
+	}
 }
 
-/// Setup step `step`'s scenario name.
+/// The error as one word, then `terminal` when ssh needs one.
 #[cfg(not(target_os = "ios"))]
-fn step_name(step: SetupStep) -> &'static str {
-	STEPS
-		.iter()
-		.find(|(s, _)| *s == step)
-		.map_or("login", |(_, n)| n)
+impl fmt::Display for Failure {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		grammar::word(f, &self.error)?;
+		if self.needs_terminal {
+			f.write_str(" terminal")?;
+		}
+		Ok(())
+	}
 }
 
-/// The usage line.
-const USAGE: &str = "remote takes loopback, state, identity, service, add, stage, peers, \
-                     ssh-hosts, setup, setup-step, setup-fail, setup-offer, popover, hosts, \
-                     switch, disconnect, rtt, hold, release, peer-join or peer-leave";
+#[cfg(not(target_os = "ios"))]
+impl Arg for Failure {
+	fn from_rest(tokens: &[grammar::Token]) -> Result<Self, String> {
+		let (error, needs_terminal) = match tokens {
+			[error @ .., last] if !error.is_empty() && !last.quoted && last.text == "terminal" => {
+				(error, true)
+			},
+			error => (error, false),
+		};
+		if error.is_empty() {
+			return Err(String::from("expected why it failed"));
+		}
+		let words: Vec<&str> = error.iter().map(|t| t.text.as_str()).collect();
+		Ok(Self { error: words.join(" "), needs_terminal })
+	}
+}
 
 impl Remote {
-	/// Parses `remote` with the rest of the line `text`; `None` when `head`
-	/// is not `remote`.
-	pub fn parse(head: &str, text: Option<String>) -> Option<Result<Self, String>> {
-		if head != "remote" {
-			return None;
-		}
-		let text = text.unwrap_or_default();
-		let words: Vec<&str> = text.split_whitespace().collect();
-		let owned = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-		Some(match words.as_slice() {
-			["loopback", address] => Ok(Self::Loopback((*address).to_owned())),
-			["state", name, "connected"] => Ok(Self::State((*name).to_owned(), HostState::Connected)),
-			["state", name, "connecting"] => {
-				Ok(Self::State((*name).to_owned(), HostState::Connecting))
-			},
-			["state", name, "stalled"] => Ok(Self::State((*name).to_owned(), HostState::Stalled)),
-			["state", name, "reconnecting", rest @ ..] => {
-				let error = if rest.is_empty() {
-					String::from("the network went away")
-				} else {
-					rest.join(" ")
-				};
-				Ok(Self::State((*name).to_owned(), HostState::Reconnecting { attempt: 2, error }))
-			},
-			["state", name, "failed", rest @ ..] => {
-				let error = if rest.is_empty() {
-					String::from("the connection timed out")
-				} else {
-					rest.join(" ")
-				};
-				Ok(Self::State((*name).to_owned(), HostState::Failed(error)))
-			},
-			["state", name, "verify", print] => {
-				Ok(Self::State((*name).to_owned(), HostState::Verify((*print).to_owned())))
-			},
-			["identity", name, principal, method, from, user] => Ok(Self::Identity(
-				(*name).to_owned(),
-				[principal, method, from, user].map(|s| (*s).to_owned()),
-			)),
-			["service", name, version, rest @ ..] if matches!(rest, [] | ["system"]) => {
-				let version = (*version != "old").then(|| (*version).to_owned());
-				Ok(Self::Service((*name).to_owned(), version, !rest.is_empty()))
-			},
-			["add"] => Ok(Self::Add(String::new())),
-			["add", address] => Ok(Self::Add((*address).to_owned())),
-			["stage", address] => Ok(Self::Stage((*address).to_owned(), None)),
-			["stage", address, print] => {
-				Ok(Self::Stage((*address).to_owned(), Some((*print).to_owned())))
-			},
-			["peers", names @ ..] => Ok(Self::Peers(owned(names))),
-			["ssh-hosts", names @ ..] => Ok(Self::SshHosts(owned(names))),
-			#[cfg(not(target_os = "ios"))]
-			["setup", destination] => Ok(Self::Setup(Setting::Start((*destination).to_owned()))),
-			#[cfg(not(target_os = "ios"))]
-			["setup-step", name, note @ ..] => {
-				step(name).map(|s| Self::Setup(Setting::Step(s, note.join(" "))))
-			},
-			#[cfg(not(target_os = "ios"))]
-			["setup-fail", name, rest @ ..] if !rest.is_empty() => {
-				let (error, terminal) = match rest {
-					[error @ .., "terminal"] if !error.is_empty() => (error, true),
-					error => (error, false),
-				};
-				step(name).map(|s| Self::Setup(Setting::Fail(s, error.join(" "), terminal)))
-			},
-			#[cfg(not(target_os = "ios"))]
-			["setup-offer", name] => Ok(Self::Setup(Setting::Offer((*name).to_owned()))),
-			["popover"] => Ok(Self::Popover(None)),
-			["popover", name] => Ok(Self::Popover(Some((*name).to_owned()))),
-			["hosts"] => Ok(Self::Hosts),
-			["switch", name] => Ok(Self::Switch((*name).to_owned())),
-			["disconnect", name] => Ok(Self::Disconnect((*name).to_owned())),
-			["rtt", name, "off"] => Ok(Self::Rtt((*name).to_owned(), None)),
-			["rtt", name, ms] => ms
-				.parse()
-				.map(|ms| Self::Rtt((*name).to_owned(), Some(ms)))
-				.map_err(|_| String::from("remote rtt takes a host and milliseconds or off")),
-			["hold", name] => Ok(Self::Hold((*name).to_owned(), true)),
-			["release", name] => Ok(Self::Hold((*name).to_owned(), false)),
-			["peer-join", name, identity] => {
-				Ok(Self::PeerJoin((*name).to_owned(), (*identity).to_owned()))
-			},
-			["peer-leave", name] => Ok(Self::PeerLeave((*name).to_owned())),
-			_ => Err(String::from(USAGE)),
-		})
-	}
-
 	/// Runs the command.
 	///
 	/// # Errors
@@ -257,44 +325,39 @@ impl Remote {
 				app.render();
 				return Ok(Settle::Until { done: world::ready, then: SETTLED_MS });
 			},
-			Self::State(name, state) => {
+			Self::State(name, link) => {
 				let id = host(app, name)?;
-				app.session.set_host_state(id, state.clone());
+				app.session.set_host_state(id, link.state());
 			},
-			Self::Identity(name, [principal, method, from, user]) => {
+			Self::Identity { name, principal, method, from, user } => {
 				let id = host(app, name)?;
-				let method = match method.as_str() {
-					"local" => Method::Local,
-					"ssh-key" => Method::SshKey,
-					"tailscale" => Method::Tailscale,
-					_ => return Err(failed(String::from("the method is local, ssh-key or tailscale"))),
-				};
 				let hop = Hop {
 					principal: principal.clone(),
-					method,
-					from: from.clone(),
-					host: name.clone(),
-					user: user.clone(),
+					method:    (*method).into(),
+					from:      from.clone(),
+					host:      name.clone(),
+					user:      user.clone(),
 				};
 				app.session
 					.set_host_identity(id, Identity { hops: vec![hop] });
 			},
-			Self::Service(name, version, system) => {
+			Self::Service { name, build, system } => {
 				let id = host(app, name)?;
-				let service = version
-					.as_ref()
-					.map_or_else(Service::default, |version| Service {
+				let service = match build {
+					Build::Old => Service::default(),
+					Build::Version(version) => Service {
 						version: version.clone(),
 						commit:  String::from("0123456789abcdef0123456789abcdef01234567"),
 						target:  String::from("linux-x86_64"),
 						system:  *system,
 						updates: !*system,
-					});
+					},
+				};
 				app.session.set_host_service(id, service);
 			},
 			Self::Add(address) => {
 				app.render();
-				hosts::open_dialog(app, address);
+				hosts::open_dialog(app, address.as_deref().unwrap_or_default());
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Stage(address, print) => {
@@ -308,7 +371,7 @@ impl Remote {
 				}
 				hosts::follow(app, id);
 			},
-			Self::Peers(names) => {
+			Self::Peers(Names(names)) => {
 				let peers = names
 					.iter()
 					.map(|name| hosts::Peer {
@@ -320,14 +383,14 @@ impl Remote {
 				hosts::set_peers(app, peers);
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			Self::SshHosts(names) => {
+			Self::SshHosts(Names(names)) => {
 				hosts::set_ssh_hosts(app, names.clone());
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			#[cfg(not(target_os = "ios"))]
-			Self::Setup(Setting::Start(destination)) => hosts::stage_setup(app, destination),
+			Self::Setup(destination) => hosts::stage_setup(app, destination),
 			#[cfg(not(target_os = "ios"))]
-			Self::Setup(Setting::Step(step, note)) => {
+			Self::Step(step, note) => {
 				let mut events = vec![SetupEvent::Step(*step)];
 				if !note.is_empty() {
 					events.push(SetupEvent::Note(note.clone()));
@@ -335,7 +398,7 @@ impl Remote {
 				hosts::setup_events(app, events);
 			},
 			#[cfg(not(target_os = "ios"))]
-			Self::Setup(Setting::Fail(step, error, needs_terminal)) => {
+			Self::Fail(step, Failure { error, needs_terminal }) => {
 				hosts::setup_events(app, vec![SetupEvent::Failed {
 					step:           *step,
 					error:          error.clone(),
@@ -343,7 +406,7 @@ impl Remote {
 				}]);
 			},
 			#[cfg(not(target_os = "ios"))]
-			Self::Setup(Setting::Offer(name)) => {
+			Self::Offer(name) => {
 				let id = host(app, name)?;
 				app.session.offer_setup(id);
 				hosts::follow(app, id);
@@ -372,15 +435,20 @@ impl Remote {
 			},
 			Self::Rtt(name, ms) => {
 				let id = host(app, name)?;
-				app.session.set_host_rtt(id, ms.map(Duration::from_millis));
+				app.session
+					.set_host_rtt(id, Some(Duration::from_millis(*ms)));
 			},
-			Self::Hold(name, true) => {
+			Self::RttOff(name) => {
+				let id = host(app, name)?;
+				app.session.set_host_rtt(id, None);
+			},
+			Self::Hold(name) => {
 				let id = host(app, name)?;
 				app.session.hold_host(id, Some(IN_FLIGHT));
 				app.render();
 				return Ok(Settle::Until { done: holding, then: 100.0 });
 			},
-			Self::Hold(name, false) => {
+			Self::Release(name) => {
 				let id = host(app, name)?;
 				app.session.hold_host(id, None);
 				// What arrived meanwhile woke nobody (its wake came while held):
@@ -501,95 +569,30 @@ fn peer_leave(app: &mut Tern, from: &str) -> Result<(), String> {
 	}
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Remote {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Loopback(address) => write!(f, "remote loopback {address}"),
-			Self::State(name, HostState::Connected) => write!(f, "remote state {name} connected"),
-			Self::State(name, HostState::Connecting) => write!(f, "remote state {name} connecting"),
-			Self::State(name, HostState::Stalled) => write!(f, "remote state {name} stalled"),
-			Self::State(name, HostState::Reconnecting { error, .. }) => {
-				write!(f, "remote state {name} reconnecting {error}")
-			},
-			Self::State(name, HostState::Failed(error)) => {
-				write!(f, "remote state {name} failed {error}")
-			},
-			Self::State(name, HostState::Verify(print)) => {
-				write!(f, "remote state {name} verify {print}")
-			},
-			Self::Identity(name, [principal, method, from, user]) => {
-				write!(f, "remote identity {name} {principal} {method} {from} {user}")
-			},
-			Self::Service(name, version, system) => {
-				let system = if *system { " system" } else { "" };
-				write!(f, "remote service {name} {}{system}", version.as_deref().unwrap_or("old"))
-			},
-			Self::Add(address) if address.is_empty() => write!(f, "remote add"),
-			Self::Add(address) => write!(f, "remote add {address}"),
-			Self::Stage(address, None) => write!(f, "remote stage {address}"),
-			Self::Stage(address, Some(print)) => write!(f, "remote stage {address} {print}"),
-			Self::Peers(names) => write!(f, "remote peers {}", names.join(" ")),
-			Self::SshHosts(names) => write!(f, "remote ssh-hosts {}", names.join(" ")),
-			#[cfg(not(target_os = "ios"))]
-			Self::Setup(Setting::Start(destination)) => write!(f, "remote setup {destination}"),
-			#[cfg(not(target_os = "ios"))]
-			Self::Setup(Setting::Step(step, note)) if note.is_empty() => {
-				write!(f, "remote setup-step {}", step_name(*step))
-			},
-			#[cfg(not(target_os = "ios"))]
-			Self::Setup(Setting::Step(step, note)) => {
-				write!(f, "remote setup-step {} {note}", step_name(*step))
-			},
-			#[cfg(not(target_os = "ios"))]
-			Self::Setup(Setting::Fail(step, error, terminal)) => {
-				let terminal = if *terminal { " terminal" } else { "" };
-				write!(f, "remote setup-fail {} {error}{terminal}", step_name(*step))
-			},
-			#[cfg(not(target_os = "ios"))]
-			Self::Setup(Setting::Offer(name)) => write!(f, "remote setup-offer {name}"),
-			Self::Popover(None) => write!(f, "remote popover"),
-			Self::Popover(Some(name)) => write!(f, "remote popover {name}"),
-			Self::Hosts => write!(f, "remote hosts"),
-			Self::Switch(name) => write!(f, "remote switch {name}"),
-			Self::Disconnect(name) => write!(f, "remote disconnect {name}"),
-			Self::Rtt(name, Some(ms)) => write!(f, "remote rtt {name} {ms}"),
-			Self::Rtt(name, None) => write!(f, "remote rtt {name} off"),
-			Self::Hold(name, true) => write!(f, "remote hold {name}"),
-			Self::Hold(name, false) => write!(f, "remote release {name}"),
-			Self::PeerJoin(name, identity) => write!(f, "remote peer-join {name} {identity}"),
-			Self::PeerLeave(name) => write!(f, "remote peer-leave {name}"),
-		}
-	}
-}
-
 #[cfg(all(test, not(target_os = "ios")))]
 mod tests {
 	use super::*;
 
-	/// `remote` followed by `rest`, parsed.
-	fn parse(rest: &str) -> Result<Remote, String> {
-		Remote::parse("remote", Some(rest.to_owned())).expect("a remote command")
-	}
-
 	#[test]
 	fn setup_commands_parse_and_print_back() {
-		let failed = parse("setup-fail login Permission denied (publickey,password) terminal");
+		let failed = "remote setup-fail login Permission denied (publickey,password) terminal";
 		assert_eq!(
-			failed,
-			Ok(Remote::Setup(Setting::Fail(
-				SetupStep::Login,
-				String::from("Permission denied (publickey,password)"),
-				true,
-			)))
+			failed.parse::<Remote>(),
+			Ok(Remote::Fail(SetupStep::Login, Failure {
+				error:          String::from("Permission denied (publickey,password)"),
+				needs_terminal: true,
+			}))
 		);
 		assert_eq!(
-			parse("setup-fail install no space left"),
-			Ok(Remote::Setup(Setting::Fail(SetupStep::Install, String::from("no space left"), false))),
+			"remote setup-fail install no space left".parse::<Remote>(),
+			Ok(Remote::Fail(SetupStep::Install, Failure {
+				error:          String::from("no space left"),
+				needs_terminal: false,
+			})),
 			"without the flag ssh needs no terminal"
 		);
-		assert!(parse("setup-fail login").is_err(), "a failure says why");
-		assert!(parse("setup-step reboot").is_err(), "no such step");
+		assert!("remote setup-fail login".parse::<Remote>().is_err(), "a failure says why");
+		assert!("remote setup-step reboot".parse::<Remote>().is_err(), "no such step");
 		for line in [
 			"remote ssh-hosts spark pi",
 			"remote setup can@spark",
@@ -600,9 +603,12 @@ mod tests {
 			"remote service spark 0.5.1",
 			"remote service spark 0.5.1 system",
 			"remote service spark old",
+			"remote state devbox failed the connection timed out after 30 s",
+			"remote rtt devbox off",
+			"remote add",
 		] {
-			let command = parse(line.trim_start_matches("remote ")).expect(line);
-			assert_eq!(command.to_string(), line);
+			let command: Remote = line.parse().expect(line);
+			assert_eq!(command.to_string().parse::<Remote>(), Ok(command), "{line}");
 		}
 	}
 }

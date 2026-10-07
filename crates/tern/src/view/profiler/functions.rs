@@ -7,27 +7,21 @@ use std::cmp::Reverse;
 use stencil_kit::RowView;
 use stencil_platform::profile::{Function, Profile, compact, short};
 use stencil_ui::{NodeId, Tag, Ui, css::Length};
+use stencil_window::grammar::Grammar;
 
 use crate::view::Tern;
 
-/// What the sheet sorts by.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What the sheet sorts by, by its name in world commands and `state`
+/// (`profile sort total`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Grammar)]
 pub enum Sort {
 	/// Samples that ended in the function.
 	#[default]
+	#[op("self")]
 	Own,
 	/// Samples with the function anywhere on the stack.
+	#[op("total")]
 	Total,
-}
-
-impl Sort {
-	/// Its name in world commands and `state`.
-	pub const fn code(self) -> &'static str {
-		match self {
-			Self::Own => "self",
-			Self::Total => "total",
-		}
-	}
 }
 
 /// The rows `functions` shows sorted by `sort`, keeping those whose name

@@ -1,167 +1,219 @@
 //! `sqlite execute …` world commands: drive the Execute area as a user
 //! would (tabs, typing, selecting, running, stopping, completing, saving,
-//! exporting) for goldens and automation. Text arguments take `\n` and
-//! `\t` escapes.
+//! exporting) for goldens and automation. SQL text takes `\n` and `\t`
+//! escapes.
 
-use std::{fmt, path::PathBuf};
+use std::{convert::Infallible, fmt, str::FromStr};
 
 use stencil_sqlite::{conn::Source, run::Scope};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
+use stencil_window::grammar::{self, Arg, Grammar, OnOff, Token};
 
 use super::{Chord, complete, log, results, run, tabs};
 use crate::view::Tern;
 
 /// A `sqlite execute …` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `new [TITLE]`: a new SQL tab.
+	/// Opens a new SQL tab, titled when a title is given.
+	#[op("sqlite execute new [{title}]")]
 	New(Option<String>),
-	/// `text TEXT`: replace the current tab's SQL (caret at the end).
-	Text(String),
-	/// `type TEXT`: type at the caret (completion follows, as for keys).
-	Type(String),
-	/// `caret N`: put the caret at byte N.
+	/// Replaces the current tab's SQL, leaving the caret at the end.
+	#[op("sqlite execute text {sql...}")]
+	Text(Text),
+	/// Types at the caret, completion following as it does for keys.
+	#[op("sqlite execute type {sql...}")]
+	Type(Text),
+	/// Puts the caret at a byte offset.
+	#[op("sqlite execute caret {at}")]
 	Caret(usize),
-	/// `select FROM TO`: select bytes FROM..TO.
+	/// Selects the bytes from one offset to another.
+	#[op("sqlite execute select {from} {to}")]
 	Select(usize, usize),
-	/// `run`: Execute all (or the selection).
+	/// Executes all statements, or the selected ones.
+	#[op("sqlite execute run")]
 	Run,
-	/// `line`: Execute current line.
+	/// Executes the current line.
+	#[op("sqlite execute line")]
 	Line,
-	/// `stop`.
+	/// Stops the running execution.
+	#[op("sqlite execute stop")]
 	Stop,
-	/// `tab N`: show tab N (0-based).
+	/// Shows the tab at a 0-based index.
+	#[op("sqlite execute tab {index}")]
 	Tab(usize),
-	/// `close`: close the current tab (asking as the keys do).
+	/// Closes the current tab, asking as the keys do.
+	#[op("sqlite execute close")]
 	Close,
-	/// `rename TITLE`.
+	/// Renames the current tab.
+	#[op("sqlite execute rename {title...}")]
 	Rename(String),
-	/// `duplicate`.
+	/// Duplicates the current tab.
+	#[op("sqlite execute duplicate")]
 	Duplicate,
-	/// `move FROM TO`: reorder tabs.
+	/// Moves the tab at one index to another.
+	#[op("sqlite execute move {from} {to}")]
 	Move(usize, usize),
-	/// `complete`: ⌃Space.
+	/// Opens completion, as ⌃Space does.
+	#[op("sqlite execute complete")]
 	Complete,
-	/// `accept`: insert the selected completion.
+	/// Inserts the selected completion.
+	#[op("sqlite execute accept")]
 	Accept,
-	/// `pick N`: select completion row N.
+	/// Selects a completion row.
+	#[op("sqlite execute pick {row}")]
 	Pick(usize),
-	/// `open PATH`: open an SQL file into a tab.
-	Open(PathBuf),
-	/// `save PATH`: save the current tab to PATH.
-	Save(PathBuf),
-	/// `view NAME`: save the results as view NAME.
+	/// Opens an SQL file into a tab.
+	#[op("sqlite execute open {path}")]
+	Open(String),
+	/// Saves the current tab to a file.
+	#[op("sqlite execute save {path}")]
+	Save(String),
+	/// Saves the results as a view.
+	#[op("sqlite execute view {name...}")]
 	View(String),
-	/// `cell ROW COL`: select a results cell.
+	/// Selects a results cell.
+	#[op("sqlite execute cell {row} {col}")]
 	Cell(usize, usize),
-	/// `copy plain|headers|sql`: copy the selected results.
+	/// Copies the selected results.
+	#[op("sqlite execute copy {mode}")]
 	Copy(results::CopyMode),
-	/// `tiling on|off`.
-	Tiling(bool),
-	/// `zoom in|out|reset`.
-	Zoom(i16),
-	/// `focus editor|results`.
-	Focus(bool),
-	/// `chord ID`: run an Execute chord by its id.
-	Chord(Chord),
-	/// `log-source user|app|error`: what the SQL Log shows.
-	LogSource(Source),
-	/// `log-find QUERY`: the SQL Log's find bar searching for QUERY.
+	/// Turns horizontal tiling of the editor and results on or off.
+	#[op("sqlite execute tiling {state}")]
+	Tiling(OnOff),
+	/// Zooms the Execute area in, out or back to its default.
+	#[op("sqlite execute zoom {step}")]
+	Zoom(Zoom),
+	/// Focuses the editor or the results.
+	#[op("sqlite execute focus {pane}")]
+	Focus(Pane),
+	/// Runs an Execute chord by its id.
+	#[op("sqlite execute chord {id}")]
+	Chord(ChordId),
+	/// Chooses which statements the SQL Log shows.
+	#[op("sqlite execute log-source {source}")]
+	LogSource(LogSource),
+	/// Searches the SQL Log with its find bar.
+	#[op("sqlite execute log-find {query...}")]
 	LogFind(String),
 }
 
-/// `text` with `\n` and `\t` escapes read.
-fn unescape(text: &str) -> String {
-	text.replace("\\n", "\n").replace("\\t", "\t")
+/// A `sqlite execute zoom` step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Zoom {
+	/// One step larger.
+	#[op("in")]
+	In,
+	/// One step smaller.
+	#[op("out")]
+	Out,
+	/// Back to the default size.
+	#[op("reset")]
+	Reset,
 }
 
-/// `text` with line breaks and tabs escaped.
-fn escape(text: &str) -> String {
-	text.replace('\n', "\\n").replace('\t', "\\t")
+/// The Execute pane `sqlite execute focus` focuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Pane {
+	/// The SQL editor.
+	#[op("editor")]
+	Editor,
+	/// The results grid.
+	#[op("results")]
+	Results,
+}
+
+/// What the SQL Log shows ([`Source`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum LogSource {
+	/// The statements the user ran.
+	#[op("user")]
+	User,
+	/// The statements the app ran.
+	#[op("app")]
+	App,
+	/// The statements that failed.
+	#[op("error")]
+	Error,
+}
+
+impl From<LogSource> for Source {
+	fn from(source: LogSource) -> Self {
+		match source {
+			LogSource::User => Self::User,
+			LogSource::App => Self::App,
+			LogSource::Error => Self::Error,
+		}
+	}
+}
+
+/// An Execute chord named by its id ([`Chord::id`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChordId(pub Chord);
+
+impl FromStr for ChordId {
+	type Err = String;
+
+	fn from_str(id: &str) -> Result<Self, String> {
+		Chord::ALL
+			.into_iter()
+			.find(|c| c.id() == id)
+			.map(Self)
+			.ok_or_else(|| String::from("not an Execute chord's id (execute_line, export_csv, …)"))
+	}
+}
+
+impl fmt::Display for ChordId {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.0.id())
+	}
+}
+
+impl Arg for ChordId {}
+
+/// SQL text where `\n` and `\t` stand for a newline and a tab, so the
+/// command stays one line; as a command's rest it is the line's words
+/// joined by spaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Text(pub String);
+
+impl FromStr for Text {
+	type Err = Infallible;
+
+	fn from_str(text: &str) -> Result<Self, Infallible> {
+		Ok(Self(text.replace("\\n", "\n").replace("\\t", "\t")))
+	}
+}
+
+/// Newlines and tabs spelled `\n` and `\t`, as [`FromStr`] reads them.
+impl fmt::Display for Text {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&self.0.replace('\n', "\\n").replace('\t', "\\t"))
+	}
+}
+
+impl Arg for Text {
+	fn from_rest(tokens: &[Token]) -> Result<Self, String> {
+		let words: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
+		let Ok(text) = words.join(" ").parse();
+		Ok(text)
+	}
+
+	/// Bare words when they read back as the same text, else one string;
+	/// nothing for no text.
+	fn spell_rest(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let line = self.to_string();
+		if line.is_empty() {
+			return Ok(());
+		}
+		let bare = !line.contains(['\t', '#'])
+			&& line.split(' ').all(|w| !w.is_empty() && !w.starts_with('"'));
+		if bare { f.write_str(&line) } else { grammar::quoted(f, &line) }
+	}
 }
 
 impl Script {
-	/// Parses the words after `sqlite execute`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = || {
-			words
-				.get(1..)
-				.unwrap_or_default()
-				.join(" ")
-				.trim_matches('"')
-				.to_owned()
-		};
-		let num = |i: usize| -> Result<usize, String> {
-			words
-				.get(i)
-				.and_then(|w| w.parse().ok())
-				.ok_or_else(|| format!("sqlite execute {} takes numbers", words[0]))
-		};
-		match words.first().copied() {
-			Some("new") => Ok(Self::New((words.len() > 1).then(rest))),
-			Some("text") => Ok(Self::Text(unescape(&rest()))),
-			Some("type") if words.len() > 1 => Ok(Self::Type(unescape(&rest()))),
-			Some("caret") => num(1).map(Self::Caret),
-			Some("select") => Ok(Self::Select(num(1)?, num(2)?)),
-			Some("run") => Ok(Self::Run),
-			Some("line") => Ok(Self::Line),
-			Some("stop") => Ok(Self::Stop),
-			Some("tab") => num(1).map(Self::Tab),
-			Some("close") => Ok(Self::Close),
-			Some("rename") if words.len() > 1 => Ok(Self::Rename(rest())),
-			Some("duplicate") => Ok(Self::Duplicate),
-			Some("move") => Ok(Self::Move(num(1)?, num(2)?)),
-			Some("complete") => Ok(Self::Complete),
-			Some("accept") => Ok(Self::Accept),
-			Some("pick") => num(1).map(Self::Pick),
-			Some("open") if words.len() > 1 => Ok(Self::Open(PathBuf::from(rest()))),
-			Some("save") if words.len() > 1 => Ok(Self::Save(PathBuf::from(rest()))),
-			Some("view") if words.len() > 1 => Ok(Self::View(rest())),
-			Some("cell") => Ok(Self::Cell(num(1)?, num(2)?)),
-			Some("copy") => match words.get(1).copied() {
-				Some("plain") | None => Ok(Self::Copy(results::CopyMode::Plain)),
-				Some("headers") => Ok(Self::Copy(results::CopyMode::Headers)),
-				Some("sql") => Ok(Self::Copy(results::CopyMode::Sql)),
-				Some(_) => Err(String::from("sqlite execute copy takes plain, headers or sql")),
-			},
-			Some("tiling") => match words.get(1).copied() {
-				Some("on") => Ok(Self::Tiling(true)),
-				Some("off") => Ok(Self::Tiling(false)),
-				_ => Err(String::from("sqlite execute tiling takes on or off")),
-			},
-			Some("zoom") => match words.get(1).copied() {
-				Some("in") => Ok(Self::Zoom(1)),
-				Some("out") => Ok(Self::Zoom(-1)),
-				Some("reset") => Ok(Self::Zoom(0)),
-				_ => Err(String::from("sqlite execute zoom takes in, out or reset")),
-			},
-			Some("focus") => match words.get(1).copied() {
-				Some("editor") => Ok(Self::Focus(true)),
-				Some("results") => Ok(Self::Focus(false)),
-				_ => Err(String::from("sqlite execute focus takes editor or results")),
-			},
-			Some("chord") => words
-				.get(1)
-				.and_then(|w| Chord::ALL.into_iter().find(|c| c.id() == *w))
-				.map(Self::Chord)
-				.ok_or_else(|| String::from("sqlite execute chord takes an Execute chord id")),
-			Some("log-source") => match words.get(1).copied() {
-				Some("user") => Ok(Self::LogSource(Source::User)),
-				Some("app") => Ok(Self::LogSource(Source::App)),
-				Some("error") => Ok(Self::LogSource(Source::Error)),
-				_ => Err(String::from("sqlite execute log-source takes user, app or error")),
-			},
-			Some("log-find") if words.len() > 1 => Ok(Self::LogFind(rest())),
-			_ => Err(format!(
-				"unknown command: sqlite execute {} (new, text, type, caret, select, run, line, stop, \
-				 tab, close, rename, duplicate, move, complete, accept, pick, open, save, view, cell, \
-				 copy, tiling, zoom, focus, chord, log-source, log-find)",
-				words.join(" ")
-			)),
-		}
-	}
-
 	/// Runs it on block `id`.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
@@ -177,11 +229,11 @@ impl Script {
 		}
 		match self {
 			Self::New(title) => tabs::new_tab(app, id, title.clone(), String::new(), None),
-			Self::Text(text) => {
+			Self::Text(Text(text)) => {
 				let key = current_key(app, id)?;
 				tabs::set_text(app, id, key, text);
 			},
-			Self::Type(text) => {
+			Self::Type(Text(text)) => {
 				for chunk in text.split_inclusive(['.', ' ', '\n']) {
 					tabs::type_text(app, id, chunk);
 				}
@@ -209,10 +261,10 @@ impl Script {
 			Self::Complete => tabs::complete(app, id, true),
 			Self::Accept => complete::accept(app, id, None),
 			Self::Pick(i) => complete::select(app, id, *i, true),
-			Self::Open(path) => tabs::open_files(app, id, std::slice::from_ref(path)),
+			Self::Open(path) => tabs::open_files(app, id, &[std::path::PathBuf::from(path)]),
 			Self::Save(path) => {
 				let key = current_key(app, id)?;
-				tabs::save_to(app, id, key, path.clone());
+				tabs::save_to(app, id, key, std::path::PathBuf::from(path));
 			},
 			Self::View(name) => results::save_view_named(app, id, name),
 			Self::Cell(row, col) => results::select_cell(app, id, *row, *col),
@@ -221,20 +273,22 @@ impl Script {
 					return Err(CommandError::Failed(String::from("no results are selected")));
 				}
 			},
-			Self::Tiling(on) => {
-				app.session.settings.sqlite.horizontal_tiling = *on;
+			Self::Tiling(state) => {
+				app.session.settings.sqlite.horizontal_tiling = state.on();
 				app.session.save_settings();
 			},
-			Self::Zoom(by) => super::zoom(app, id, *by),
-			Self::Focus(editor) => {
-				if *editor {
-					super::focus_editor(app, id);
-				} else {
-					results::focus(app, id);
-				}
+			Self::Zoom(step) => {
+				let by = match step {
+					Zoom::In => 1,
+					Zoom::Out => -1,
+					Zoom::Reset => 0,
+				};
+				super::zoom(app, id, by);
 			},
-			Self::Chord(chord) => super::chord(app, id, *chord),
-			Self::LogSource(source) => log::set_source(app, id, *source),
+			Self::Focus(Pane::Editor) => super::focus_editor(app, id),
+			Self::Focus(Pane::Results) => results::focus(app, id),
+			Self::Chord(ChordId(chord)) => super::chord(app, id, *chord),
+			Self::LogSource(source) => log::set_source(app, id, (*source).into()),
 			Self::LogFind(query) => {
 				if !log::search(app, id, query) {
 					return Err(CommandError::Failed(String::from("the SQL Log isn't open")));
@@ -255,89 +309,58 @@ fn current_key(app: &Tern, id: u64) -> Result<u32, CommandError> {
 		.ok_or_else(|| CommandError::Failed(String::from("no SQL tab")))
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::New(None) => write!(f, "new"),
-			Self::New(Some(title)) => write!(f, "new {title}"),
-			Self::Text(text) => write!(f, "text {}", escape(text)),
-			Self::Type(text) => write!(f, "type {}", escape(text)),
-			Self::Caret(at) => write!(f, "caret {at}"),
-			Self::Select(a, b) => write!(f, "select {a} {b}"),
-			Self::Run => write!(f, "run"),
-			Self::Line => write!(f, "line"),
-			Self::Stop => write!(f, "stop"),
-			Self::Tab(i) => write!(f, "tab {i}"),
-			Self::Close => write!(f, "close"),
-			Self::Rename(t) => write!(f, "rename {t}"),
-			Self::Duplicate => write!(f, "duplicate"),
-			Self::Move(a, b) => write!(f, "move {a} {b}"),
-			Self::Complete => write!(f, "complete"),
-			Self::Accept => write!(f, "accept"),
-			Self::Pick(i) => write!(f, "pick {i}"),
-			Self::Open(p) => write!(f, "open {}", p.display()),
-			Self::Save(p) => write!(f, "save {}", p.display()),
-			Self::View(n) => write!(f, "view {n}"),
-			Self::Cell(r, c) => write!(f, "cell {r} {c}"),
-			Self::Copy(results::CopyMode::Plain) => write!(f, "copy plain"),
-			Self::Copy(results::CopyMode::Headers) => write!(f, "copy headers"),
-			Self::Copy(results::CopyMode::Sql) => write!(f, "copy sql"),
-			Self::Tiling(on) => write!(f, "tiling {}", if *on { "on" } else { "off" }),
-			Self::Zoom(1) => write!(f, "zoom in"),
-			Self::Zoom(-1) => write!(f, "zoom out"),
-			Self::Zoom(_) => write!(f, "zoom reset"),
-			Self::Focus(true) => write!(f, "focus editor"),
-			Self::Focus(false) => write!(f, "focus results"),
-			Self::Chord(c) => write!(f, "chord {}", c.id()),
-			Self::LogSource(Source::User) => write!(f, "log-source user"),
-			Self::LogSource(Source::App) => write!(f, "log-source app"),
-			Self::LogSource(Source::Error) => write!(f, "log-source error"),
-			Self::LogFind(query) => write!(f, "log-find {query}"),
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
-	use super::Script;
+	use super::{Script, Text};
 
 	#[test]
 	fn commands_round_trip() {
 		for line in [
-			"new",
-			"new Report",
-			"text SELECT 1;\\nSELECT 2;",
-			"type SELECT al",
-			"caret 4",
-			"select 0 9",
-			"run",
-			"line",
-			"stop",
-			"tab 1",
-			"close",
-			"rename My query",
-			"duplicate",
-			"move 0 2",
-			"complete",
-			"accept",
-			"pick 2",
-			"open /tmp/a.sql",
-			"save /tmp/b.sql",
-			"view top_albums",
-			"cell 0 1",
-			"copy headers",
-			"tiling on",
-			"zoom in",
-			"focus results",
-			"chord execute_line",
-			"log-source error",
-			"log-find SELECT",
+			"sqlite execute new",
+			"sqlite execute new Report",
+			"sqlite execute text SELECT 1;\\nSELECT 2;",
+			"sqlite execute text",
+			"sqlite execute type SELECT al",
+			"sqlite execute caret 4",
+			"sqlite execute select 0 9",
+			"sqlite execute run",
+			"sqlite execute line",
+			"sqlite execute stop",
+			"sqlite execute tab 1",
+			"sqlite execute close",
+			"sqlite execute rename My query",
+			"sqlite execute duplicate",
+			"sqlite execute move 0 2",
+			"sqlite execute complete",
+			"sqlite execute accept",
+			"sqlite execute pick 2",
+			"sqlite execute open /tmp/a.sql",
+			"sqlite execute save /tmp/b.sql",
+			"sqlite execute view top_albums",
+			"sqlite execute cell 0 1",
+			"sqlite execute copy headers",
+			"sqlite execute tiling on",
+			"sqlite execute zoom in",
+			"sqlite execute focus results",
+			"sqlite execute chord execute_line",
+			"sqlite execute log-source error",
+			"sqlite execute log-find SELECT",
 		] {
-			let words: Vec<&str> = line.split(' ').collect();
-			let script = Script::parse(&words).unwrap_or_else(|e| panic!("{line}: {e}"));
-			assert_eq!(script.to_string(), line);
+			let script: Script = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+			assert_eq!(script.to_string().parse::<Script>(), Ok(script), "{line}");
 		}
-		assert!(Script::parse(&["bogus"]).is_err());
+		assert!("sqlite execute bogus".parse::<Script>().is_err());
+	}
+
+	#[test]
+	fn text_reads_escapes() {
+		for (line, sql) in [
+			("sqlite execute text SELECT 1;\\n\\tSELECT  2", "SELECT 1;\n\tSELECT 2"),
+			("sqlite execute text \"SELECT 1;\\n\\tSELECT  2\"", "SELECT 1;\n\tSELECT  2"),
+		] {
+			let script: Script = line.parse().unwrap();
+			assert_eq!(script, Script::Text(Text(sql.to_owned())), "{line}");
+			assert_eq!(script.to_string().parse::<Script>(), Ok(script), "{line}");
+		}
 	}
 }

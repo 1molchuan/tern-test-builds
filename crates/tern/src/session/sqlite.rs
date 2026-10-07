@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use stencil_window::grammar::Grammar;
 
 use super::{Body, Pane, Session, file::Where, hosts};
 
@@ -76,18 +77,23 @@ pub enum Start {
 	Create,
 }
 
-/// The block's main areas (DB4S's tabs).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The block's main areas (DB4S's tabs); world commands spell them by
+/// [`Area::code`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 #[serde(rename_all = "snake_case")]
 pub enum Area {
 	/// Database Structure: tables, indices, views and triggers.
 	#[default]
+	#[op("structure")]
 	Structure,
 	/// Browse Data: one table's rows.
+	#[op("browse")]
 	Browse,
 	/// Execute SQL: editor tabs and results.
+	#[op("execute")]
 	Execute,
 	/// Edit Pragmas.
+	#[op("pragmas")]
 	Pragmas,
 }
 
@@ -105,7 +111,8 @@ impl Area {
 		}
 	}
 
-	/// Its name in world commands, `state` and the switch.
+	/// Its name in world commands (as its grammar spells it), `state` and the
+	/// switch.
 	pub const fn code(self) -> &'static str {
 		match self {
 			Self::Structure => "structure",
@@ -160,15 +167,19 @@ pub struct Startup {
 	pub import_csv: Vec<PathBuf>,
 }
 
-/// What the right sheet shows (DB4S's docks, one at a time).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What the right sheet shows (DB4S's docks, one at a time); world commands
+/// spell them by [`Sheet::code`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 #[serde(rename_all = "snake_case")]
 pub enum Sheet {
 	/// Edit Cell: the selected cell's value.
+	#[op("cell")]
 	Cell,
 	/// Plot: a chart of the browsed or queried rows.
+	#[op("plot")]
 	Plot,
 	/// Schema: the structure beside another area.
+	#[op("schema")]
 	Schema,
 }
 
@@ -185,7 +196,7 @@ impl Sheet {
 		}
 	}
 
-	/// Its name in world commands and `state`.
+	/// Its name in world commands (as its grammar spells it) and `state`.
 	pub const fn code(self) -> &'static str {
 		match self {
 			Self::Cell => "cell",

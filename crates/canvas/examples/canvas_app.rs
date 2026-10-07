@@ -6,11 +6,8 @@
 //! cango run -p stencil-canvas --example canvas_app -- shot demo --theme both
 //! ```
 //!
-//! Scenarios live in `crates/canvas/goldens/canvas_app/`. World commands:
-//! `seed demo|empty` (load a document), `look clean|mono|sketch`,
-//! `run COMMAND_ID` (any [`Command::id`]), `select all|none|N` (the Nth
-//! shape in paint order), `object-menu X Y` (the object menu as the house
-//! popover at a viewport point).
+//! Scenarios live in `crates/canvas/goldens/canvas_app/`; their world
+//! commands are [`World`] (`canvas_app help dev` lists them).
 
 #[path = "common/mod.rs"]
 mod common;
@@ -33,7 +30,8 @@ use stencil_ui::{HasUi, Ui};
 use stencil_window::{
 	Clipboard, ClipboardData, CommandError, DialogId, DialogResult, Doc, FileFilter, Mode,
 	OpenDialog, SaveDialog, Settle, System, SystemEvent, WindowOptions,
-	scenario::{Args, World as WorldCommand},
+	grammar::{Arg, Grammar},
+	scenario::World as WorldCommand,
 };
 
 /// The one canvas's key.
@@ -369,76 +367,97 @@ fn demo(look: Look) -> Snapshot {
 }
 
 /// The app's scenario commands.
+#[derive(Grammar)]
 pub enum World {
-	/// Load the demo board (`true`) or an empty one.
-	Seed(bool),
-	/// Set the look.
-	Look(Look),
-	/// Run a command by id.
-	Run(Command),
-	/// Select every shape (`None`), nothing (`Some(usize::MAX)`) or the Nth.
-	Select(Option<usize>),
-	/// Open the object menu popover at a viewport point.
+	/// Loads the demo board.
+	#[op("seed demo")]
+	SeedDemo,
+	/// Loads an empty board.
+	#[op("seed empty")]
+	SeedEmpty,
+	/// Sets the look.
+	#[op("look {look}")]
+	Look(LookName),
+	/// Runs a canvas command by its id.
+	#[op("run {command}")]
+	Run(CommandId),
+	/// Selects every shape.
+	#[op("select all")]
+	SelectAll,
+	/// Selects nothing.
+	#[op("select none")]
+	SelectNone,
+	/// Selects the Nth shape in paint order.
+	#[op("select {n}")]
+	Select(usize),
+	/// Opens the object menu popover at a viewport point.
+	#[op("object-menu {x} {y}")]
 	ObjectMenu(f32, f32),
 }
+
+/// A [`Look`] by its word.
+#[derive(Clone, Copy, Grammar)]
+pub enum LookName {
+	/// [`Look::Clean`].
+	#[op("clean")]
+	Clean,
+	/// [`Look::Mono`].
+	#[op("mono")]
+	Mono,
+	/// [`Look::Sketch`].
+	#[op("sketch")]
+	Sketch,
+}
+
+impl LookName {
+	/// The look it names.
+	const fn look(self) -> Look {
+		match self {
+			Self::Clean => Look::Clean,
+			Self::Mono => Look::Mono,
+			Self::Sketch => Look::Sketch,
+		}
+	}
+}
+
+/// A [`Command`] by its id ([`Command::id`]).
+#[derive(Clone, Copy)]
+pub struct CommandId(Command);
+
+impl std::str::FromStr for CommandId {
+	type Err = String;
+
+	fn from_str(id: &str) -> Result<Self, String> {
+		Command::from_id(id)
+			.map(Self)
+			.ok_or_else(|| format!("unknown command {id}"))
+	}
+}
+
+impl fmt::Display for CommandId {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.0.id())
+	}
+}
+
+impl Arg for CommandId {}
 
 impl WorldCommand for World {
 	type App = App;
 
-	fn parse(a: &Args<'_>) -> Option<Result<Self, String>> {
-		Some(match a.head {
-			"seed" => a.text().and_then(|s| match s.as_str() {
-				"demo" => Ok(Self::Seed(true)),
-				"empty" => Ok(Self::Seed(false)),
-				other => Err(format!("seed: unknown document {other}")),
-			}),
-			"look" => a.text().and_then(|s| match s.as_str() {
-				"clean" => Ok(Self::Look(Look::Clean)),
-				"mono" => Ok(Self::Look(Look::Mono)),
-				"sketch" => Ok(Self::Look(Look::Sketch)),
-				other => Err(format!("look: unknown look {other}")),
-			}),
-			"run" => a.text().and_then(|s| {
-				Command::ALL
-					.iter()
-					.find(|c| c.id() == s)
-					.map(|&c| Self::Run(c))
-					.ok_or_else(|| format!("run: unknown command {s}"))
-			}),
-			"select" => a.text().and_then(|s| match s.as_str() {
-				"all" => Ok(Self::Select(None)),
-				"none" => Ok(Self::Select(Some(usize::MAX))),
-				n => n
-					.parse()
-					.map(|n| Self::Select(Some(n)))
-					.map_err(|_| format!("select: expected all, none or N, got {n}")),
-			}),
-			"object-menu" => a
-				.arity(2)
-				.and_then(|()| Ok(Self::ObjectMenu(a.num32(0, "x")?, a.num32(1, "y")?))),
-			_ => return None,
-		})
-	}
-
 	fn run(&self, app: &mut App) -> Result<Settle<App>, CommandError> {
 		match *self {
-			Self::Seed(demo_board) => {
-				let snapshot = if demo_board {
-					demo(Look::Clean)
-				} else {
-					Snapshot::default()
-				};
-				app.load(snapshot);
-			},
+			Self::SeedDemo => app.load(demo(Look::Clean)),
+			Self::SeedEmpty => app.load(Snapshot::default()),
 			Self::Look(look) => {
-				CanvasView::run(app, KEY, Command::Look(look));
+				CanvasView::run(app, KEY, Command::Look(look.look()));
 			},
-			Self::Run(command) => {
+			Self::Run(CommandId(command)) => {
 				if !CanvasView::run(app, KEY, command) {
 					return Err(CommandError::Failed(format!("{} did not apply", command.id())));
 				}
 			},
-			Self::Select(which) => {
+			Self::SelectAll | Self::SelectNone | Self::Select(_) => {
 				let ids = {
 					let view = app
 						.view
@@ -447,9 +466,10 @@ impl WorldCommand for World {
 					let editor = view.editor();
 					let doc = editor.doc();
 					let top = doc.children(None).to_vec();
-					match which {
-						None => top,
-						Some(n) => top.get(n).copied().into_iter().collect(),
+					match *self {
+						Self::Select(n) => top.get(n).copied().into_iter().collect(),
+						Self::SelectNone => Vec::new(),
+						_ => top,
 					}
 				};
 				CanvasView::edit(app, KEY, |e, _| e.select(&ids));
@@ -463,18 +483,5 @@ impl WorldCommand for World {
 			},
 		}
 		Ok(Settle::After(120.0))
-	}
-}
-
-impl fmt::Display for World {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Seed(demo) => write!(f, "seed {}", if *demo { "demo" } else { "empty" }),
-			Self::Look(look) => write!(f, "look {look:?}"),
-			Self::Run(command) => write!(f, "run {}", command.id()),
-			Self::Select(None) => f.write_str("select all"),
-			Self::Select(Some(n)) => write!(f, "select {n}"),
-			Self::ObjectMenu(x, y) => write!(f, "object-menu {x} {y}"),
-		}
 	}
 }

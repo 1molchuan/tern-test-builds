@@ -14,6 +14,7 @@ use std::{
 	collections::BTreeMap,
 	fmt, io,
 	path::{Path, PathBuf},
+	str::FromStr,
 };
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -23,7 +24,10 @@ use stencil_platform::user::Env;
 use stencil_surface::Chat;
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt, Pointer};
-use stencil_window::{RenderOptions, Wake};
+use stencil_window::{
+	RenderOptions, Wake,
+	grammar::{Arg, Grammar},
+};
 
 /// The settings file name inside [`config_dir`].
 const FILE: &str = "settings.json";
@@ -196,19 +200,24 @@ impl ThemePref {
 ///
 /// Every layout is terminal-first (the window is the terminal, a
 /// tab bar above it) and shows the same tabs and panes. A layout name a
-/// settings file no longer knows loads as the default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+/// settings file no longer knows loads as the default. Automation names it
+/// by its word (`Display`, `FromStr`: `layout rail`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Grammar)]
 pub enum Layout {
 	/// Arc: two-line tabs down the left edge on the glass, no top bar.
+	#[op("rail")]
 	Rail,
 	/// Zen: the terminal fills the window; a glass pill holds the tabs and
 	/// fades while you type.
+	#[op("float")]
 	Float,
 	/// Tiling: every pane its own card on the glass: the default.
 	#[default]
+	#[op("tiles")]
 	Tiles,
 	/// Studio: tabs as pills inside a 38px titlebar, every pane
 	/// headed (title, split buttons), the whole window one tinted surface.
+	#[op("studio")]
 	Studio,
 }
 
@@ -238,16 +247,20 @@ impl Layout {
 ///
 /// The header also names the pane's directory and branch — unless the
 /// status line shows ([`Settings::status_bar`]), which is then their one
-/// home; nothing is said twice.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// home; nothing is said twice. Automation names it by its word
+/// (`pane-headers never|split|always`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 pub enum PaneHeaders {
 	/// Never, the default: the tab names what runs, the veil marks the
 	/// unfocused pane, and a split pane is dragged by its grip.
 	#[default]
+	#[op("never")]
 	Never,
 	/// Once a tab is split.
+	#[op("split")]
 	Split,
 	/// On every pane, lone ones too.
+	#[op("always")]
 	Always,
 }
 
@@ -284,13 +297,16 @@ impl PaneHeaders {
 }
 
 /// Where the tab list sits, switched at runtime (⇧⌘S). Each layout reads
-/// it its own way (`view::vtabs` has the rule).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// it its own way (`view::vtabs` has the rule). Automation names it by its
+/// word (`tabs horizontal|vertical`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 pub enum TabOrientation {
 	/// Along the top: the layout's own tab bar.
 	#[default]
+	#[op("horizontal")]
 	Horizontal,
 	/// Down the left edge: every session's tabs grouped, with a filter.
+	#[op("vertical")]
 	Vertical,
 }
 
@@ -305,17 +321,21 @@ impl TabOrientation {
 }
 
 /// What the window's surfaces are made of (Change interface style).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Automation names it by its word (`style glass|clear|solid`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 pub enum Material {
 	/// Liquid Glass: translucent page and panel over the window's
 	/// vibrancy.
+	#[op("glass")]
 	Glass,
 	/// Clear glass: the same translucent page and panel over the desktop
 	/// blurred by [`Settings::blur`] alone, without the vibrancy's own tint:
 	/// the default.
 	#[default]
+	#[op("clear")]
 	Clear,
 	/// Solid system colors: opaque kit surfaces paint over the material.
+	#[op("solid")]
 	Solid,
 }
 
@@ -333,13 +353,16 @@ impl Material {
 	}
 }
 
-/// How panes sit in the window (Change interface style).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// How panes sit in the window (Change interface style). Automation names it
+/// by its word (`style compact|islands`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 pub enum Density {
 	/// Panes flush against each other, hairline dividers.
 	#[default]
+	#[op("compact")]
 	Compact,
 	/// Every pane a padded card with a gutter, comfortable.
+	#[op("islands")]
 	Islands,
 }
 
@@ -755,6 +778,17 @@ impl fmt::Display for CellAdjust {
 	}
 }
 
+/// The modifier syntax ([`CellAdjust::parse`]), for `adjust-cell-height`.
+impl FromStr for CellAdjust {
+	type Err = &'static str;
+
+	fn from_str(text: &str) -> Result<Self, Self::Err> {
+		Self::parse(text).ok_or("expected whole px (2, -1) or a percentage (20%)")
+	}
+}
+
+impl Arg for CellAdjust {}
+
 impl Serialize for CellAdjust {
 	fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
 		match self {
@@ -903,19 +937,23 @@ pub enum Permission {
 	Deny,
 }
 
-/// When closing a block, tab, session or window asks first (`view::guard`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// When closing a block, tab, session or window asks first (`view::guard`);
+/// scenarios spell it by its word (`confirm-close running`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfirmClose {
 	/// Never: closing is immediate.
+	#[op("never")]
 	Never,
 	/// When a program other than an idle shell would end (a command running,
 	/// an agent mid-turn, an editor), as Terminal.app and iTerm2 do by
 	/// default: idle shells and agents between turns close at once, so only a
 	/// stray ⌘W over real work asks.
 	#[default]
+	#[op("running")]
 	RunningPrograms,
 	/// Every time.
+	#[op("always")]
 	Always,
 }
 
@@ -957,30 +995,16 @@ impl Default for PasteSettings {
 /// What a block runs: the login shell, or [`Settings::agent_command`]
 /// through it. [`Settings::new_blocks`] picks the kind new tabs and splits
 /// open; New shell block and New agent block always open their own.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Scenarios spell it by its word (`block agent`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 pub enum BlockKind {
 	/// The login shell: the default.
 	#[default]
+	#[op("shell")]
 	Shell,
 	/// The agent command.
+	#[op("agent")]
 	Agent,
-}
-
-impl BlockKind {
-	/// The kind's scenario spelling (`shell`, `agent`).
-	pub const fn name(self) -> &'static str {
-		match self {
-			Self::Shell => "shell",
-			Self::Agent => "agent",
-		}
-	}
-
-	/// The kind [`Self::name`] spells.
-	pub fn parse(name: &str) -> Option<Self> {
-		[Self::Shell, Self::Agent]
-			.into_iter()
-			.find(|k| k.name() == name)
-	}
 }
 
 /// Where New agent block (⇧⌘A) opens the agent.
@@ -1002,14 +1026,16 @@ pub enum AgentPlacement {
 /// It applies in the vertical tab list and Mission Control. Deliberate
 /// choices always switch: a double click, ⏎ in Mission Control, ↵ in the
 /// list's filter, the session switcher (⌃⌘K) and inbox jumps.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 #[serde(rename_all = "snake_case")]
 pub enum CrossSessionClick {
 	/// The press switches to that session and its tab.
 	#[default]
+	#[op("switch")]
 	Switch,
 	/// The current session stays: the press only points at the tab (the
 	/// list's row flashes; Mission Control selects the card).
+	#[op("stay")]
 	Stay,
 }
 

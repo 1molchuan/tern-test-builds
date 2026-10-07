@@ -15,33 +15,49 @@
 //! Add an action as a variant with its `id`, `label` and, when it has
 //! default keys, a [`DEFAULTS`] row (keys spelled as in
 //! `super::super::DEFAULTS`).
+//!
+//! Scenario scripts spell an action by its [`Grammar`] word
+//! (`sqlite structure counts`).
+
+use stencil_window::grammar::Grammar;
 
 /// A Database Structure action.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Key {
-	/// Read the schema again (DB4S Refresh).
+	/// Reads the schema again (DB4S Refresh).
+	#[op("refresh")]
 	Refresh,
-	/// Browse the selected table or view (DB4S Browse Table).
+	/// Browses the selected table or view (DB4S Browse Table).
+	#[op("browse")]
 	Browse,
-	/// Modify the selected object: Edit Table, Edit Index, or a view's or
+	/// Modifies the selected object: Edit Table, Edit Index, or a view's or
 	/// trigger's SQL in a new Execute tab.
+	#[op("modify")]
 	Modify,
-	/// Delete the selected object (asks first).
+	/// Deletes the selected object (asks first).
+	#[op("delete")]
 	Delete,
-	/// Copy the selected object's `CREATE` statement.
+	/// Copies the selected object's `CREATE` statement.
+	#[op("copy-create")]
 	CopyCreate,
-	/// Copy the selected rows' names.
+	/// Copies the selected rows' names.
+	#[op("copy-name")]
 	CopyName,
-	/// Copy the selection as dropping it on the SQL editor inserts it (the
+	/// Copies the selection as dropping it on the SQL editor inserts it (the
 	/// Schema sheet's Copy).
+	#[op("copy-drop")]
 	CopyDrop,
-	/// The selected row's context menu.
+	/// Opens the selected row's context menu.
+	#[op("menu-key")]
 	Menu,
-	/// Show or hide each table's row count.
+	/// Shows or hides each table's row count.
+	#[op("counts")]
 	RowCounts,
-	/// Unfold every table, view and index.
+	/// Unfolds every table, view and index.
+	#[op("unfold-all")]
 	UnfoldAll,
-	/// Fold everything.
+	/// Folds everything.
+	#[op("fold-all")]
 	FoldAll,
 }
 

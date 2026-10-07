@@ -349,7 +349,7 @@ pub fn open(app: &mut Tern, id: u64, replacing: bool) {
 	}
 }
 
-/// `notebook find TEXT [replace WITH]`: opens block `id`'s bar (with the
+/// [`super::world::Script::Find`]: opens block `id`'s bar (with the
 /// replace row holding `with`) searching for `text` from the active cell.
 pub fn script(app: &mut Tern, id: u64, text: &str, with: Option<&str>) {
 	open(app, id, with.is_some());

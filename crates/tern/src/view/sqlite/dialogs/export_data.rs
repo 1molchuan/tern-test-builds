@@ -12,12 +12,10 @@
 //! block's job (progress strip, Stop); the options are remembered
 //! (`DialogMemory.export_*`, `json_pretty`) once it starts.
 //!
-//! World words (`sqlite dialogs …` while it is open): `select NAME on|off`
-//! (`aux.t` outside main), `all`, `none`, `header on|off`, `separator
-//! ,|;|tab|"|"|other [C]`, `quote "|'|none|other [C]`, `newline
-//! crlf|lf|other [TEXT]` (`\r`, `\n`, `\t` escapes in quotes), `pretty
-//! on|off`; `accept PATH` exports to PATH (the folder when several
-//! tables are selected) without asking.
+//! World words (`sqlite dialogs …` while it is open) are `Verb`'s, the
+//! table list's `Check`'s among them; `sqlite dialogs accept PATH`
+//! exports to PATH (the folder when several tables are selected) without
+//! asking.
 
 use std::{
 	path::{Path, PathBuf},
@@ -37,17 +35,22 @@ use stencil_sqlite::{
 	schema::Schema,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
-use stencil_window::{DialogResult, FileFilter, OpenDialog, Pick, SaveDialog};
+use stencil_window::{
+	DialogResult, FileFilter, OpenDialog, Pick, SaveDialog,
+	grammar::{Grammar, OnOff},
+};
 
-use super::{Kind, Open};
+use super::{Kind, Open, Words};
 use crate::{settings::sqlite::DialogMemory, view::Tern};
 
 /// CSV or JSON.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum DataKind {
 	/// Comma-separated values (DB4S `ExportFormatCsv`).
+	#[op("csv")]
 	Csv,
 	/// An array of objects (DB4S `ExportFormatJson`).
+	#[op("json")]
 	Json,
 }
 
@@ -104,18 +107,27 @@ enum Given {
 
 // The options as the dialog holds them.
 
-/// DB4S's Field separator presets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// DB4S's Field separator presets, as world words name them (by
+/// [`Sep::code`] or the character).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub(super) enum Sep {
 	/// `,`.
+	#[op("comma")]
+	#[op(",")]
 	Comma,
 	/// `;`.
+	#[op("semicolon")]
+	#[op(";")]
 	Semicolon,
 	/// A tab.
+	#[op("tab")]
 	Tab,
 	/// `|`.
+	#[op("pipe")]
+	#[op("|")]
 	Pipe,
 	/// The Other field's first character (none while empty).
+	#[op("other")]
 	Other,
 }
 
@@ -154,16 +166,23 @@ impl Sep {
 	}
 }
 
-/// DB4S's Quote character presets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// DB4S's Quote character presets, as world words name them (by
+/// [`Quote::code`] or the character).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub(super) enum Quote {
 	/// `"`.
+	#[op("double")]
+	#[op("\"")]
 	Double,
 	/// `'`.
+	#[op("single")]
+	#[op("'")]
 	Single,
 	/// No quoting.
+	#[op("none")]
 	None,
 	/// The Other field's first character (none while empty).
+	#[op("other")]
 	Other,
 }
 
@@ -189,14 +208,17 @@ impl Quote {
 	}
 }
 
-/// DB4S's New line characters presets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// DB4S's New line characters presets, as world words name them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub(super) enum Newline {
 	/// `\r\n`.
+	#[op("crlf")]
 	Crlf,
 	/// `\n`.
+	#[op("lf")]
 	Lf,
 	/// The Other field's text, as typed.
+	#[op("other")]
 	Other,
 }
 
@@ -582,36 +604,39 @@ impl Picker {
 			.collect()
 	}
 
-	/// Parses and runs the picker's world words (`select NAME on|off`,
-	/// `all`, `none`); `None` when `words` aren't the picker's.
-	pub(super) fn command(
-		&mut self,
-		ui: &mut Ui<Tern>,
-		words: &[&str],
-	) -> Option<Result<(), String>> {
-		match words.first().copied() {
-			Some("all") => {
-				self.set_all(ui, true);
-				Some(Ok(()))
-			},
-			Some("none") => {
-				self.set_all(ui, false);
-				Some(Ok(()))
-			},
-			Some("select") => Some((|| {
-				let name = words
-					.get(1)
-					.ok_or_else(|| String::from("select takes a table name, then on or off"))?;
-				let on = super::on_off(words.get(2)).map_err(|e| format!("select {name} {e}"))?;
+	/// Runs the list's world words.
+	pub(super) fn check(&mut self, ui: &mut Ui<Tern>, check: &Check) -> Result<(), String> {
+		match check {
+			Check::All => self.set_all(ui, true),
+			Check::None => self.set_all(ui, false),
+			Check::Select { name, on } => {
 				let oid = self
 					.find(name)
 					.ok_or_else(|| format!("{name:?} isn't listed"))?;
-				self.set(ui, &oid, on);
-				Ok(())
-			})()),
-			_ => None,
+				self.set(ui, &oid, on.on());
+			},
 		}
+		Ok(())
 	}
+}
+
+/// The table list's world words (both export dialogs').
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+pub(super) enum Check {
+	/// Checks or unchecks a listed table or view (`aux.t` outside main).
+	#[op("select {name} {on}")]
+	Select {
+		/// The table or view as listed.
+		name: String,
+		/// Checked or not.
+		on:   OnOff,
+	},
+	/// Checks every listed table and view.
+	#[op("all")]
+	All,
+	/// Unchecks every listed table and view.
+	#[op("none")]
+	None,
 }
 
 // The dialog.
@@ -1224,71 +1249,47 @@ fn landed_many(app: &mut Tern, id: u64, dir: &Path, asked: usize, results: &[Tab
 }
 
 /// The dialog's world words (see the module docs).
-pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), String> {
-	let verb = Verb::parse(words)?;
+pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
+	let verb: Verb = words.read()?;
 	let done = super::with::<ExportData, _>(app, id, |ui, d| d.run(ui, verb))
 		.ok_or_else(|| String::from("Export data isn't open"))?;
 	app.render();
 	done
 }
 
-/// A parsed world command for the options.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The dialog's world words: the words after `sqlite dialogs` while it is
+/// open.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum Verb {
-	/// The picker's words (`select`, `all`, `none`).
-	Pick(Vec<String>),
-	/// `header on|off`.
-	Header(bool),
-	/// `separator …`, with the Other text.
-	Sep(Sep, Option<String>),
-	/// `quote …`.
-	Quote(Quote, Option<String>),
-	/// `newline …`.
-	Newline(Newline, Option<String>),
-	/// `pretty on|off`.
-	Pretty(bool),
-}
-
-impl Verb {
-	/// Parses the words after `sqlite dialogs`.
-	fn parse(words: &[&str]) -> Result<Self, String> {
-		let other = || {
-			words
-				.get(2)
-				.map(|w| (*w).to_owned())
-				.or_else(|| Some(String::new()))
-		};
-		match (words.first().copied(), words.get(1).copied()) {
-			(Some("select" | "all" | "none"), _) => {
-				Ok(Self::Pick(words.iter().map(|w| (*w).to_owned()).collect()))
-			},
-			(Some("header"), _) => super::on_off(words.get(1))
-				.map(Self::Header)
-				.map_err(|e| format!("header {e}")),
-			(Some("pretty"), _) => super::on_off(words.get(1))
-				.map(Self::Pretty)
-				.map_err(|e| format!("pretty {e}")),
-			(Some("separator"), Some(",")) => Ok(Self::Sep(Sep::Comma, None)),
-			(Some("separator"), Some(";")) => Ok(Self::Sep(Sep::Semicolon, None)),
-			(Some("separator"), Some("tab")) => Ok(Self::Sep(Sep::Tab, None)),
-			(Some("separator"), Some("|")) => Ok(Self::Sep(Sep::Pipe, None)),
-			(Some("separator"), Some("other")) => Ok(Self::Sep(Sep::Other, other())),
-			(Some("separator"), _) => Err(String::from("separator takes , ; tab | or other [CHAR]")),
-			(Some("quote"), Some("\"")) => Ok(Self::Quote(Quote::Double, None)),
-			(Some("quote"), Some("'")) => Ok(Self::Quote(Quote::Single, None)),
-			(Some("quote"), Some("none")) => Ok(Self::Quote(Quote::None, None)),
-			(Some("quote"), Some("other")) => Ok(Self::Quote(Quote::Other, other())),
-			(Some("quote"), _) => Err(String::from("quote takes \" ' none or other [CHAR]")),
-			(Some("newline"), Some("crlf")) => Ok(Self::Newline(Newline::Crlf, None)),
-			(Some("newline"), Some("lf")) => Ok(Self::Newline(Newline::Lf, None)),
-			(Some("newline"), Some("other")) => Ok(Self::Newline(Newline::Other, other())),
-			(Some("newline"), _) => Err(String::from("newline takes crlf, lf or other [TEXT]")),
-			_ => Err(String::from(
-				"Export data takes select NAME on|off, all, none, header, separator, quote, newline, \
-				 pretty or accept PATH",
-			)),
-		}
-	}
+	/// The table list's words.
+	#[op(flatten)]
+	Check(Check),
+	/// Turns CSV's column names in the first line on or off.
+	#[op("header {on}")]
+	Header(OnOff),
+	/// Picks the Other field separator, setting its text (none: empty).
+	#[op("separator other [{text}]")]
+	SepOther(Option<String>),
+	/// Picks a field separator preset.
+	#[op("separator {sep}")]
+	Sep(Sep),
+	/// Picks the Other quote character, setting its text (none: empty).
+	#[op("quote other [{text}]")]
+	QuoteOther(Option<String>),
+	/// Picks a quote character preset.
+	#[op("quote {quote}")]
+	Quote(Quote),
+	/// Picks the Other line break, setting its text (none: empty).
+	///
+	/// A quoted text takes `\n` and `\t` escapes.
+	#[op("newline other [{text}]")]
+	NewlineOther(Option<String>),
+	/// Picks a line break preset.
+	#[op("newline {newline}")]
+	Newline(Newline),
+	/// Turns JSON's pretty printing on or off.
+	#[op("pretty {on}")]
+	Pretty(OnOff),
 }
 
 impl ExportData {
@@ -1296,46 +1297,46 @@ impl ExportData {
 	fn run(&mut self, ui: &mut Ui<Tern>, verb: Verb) -> Result<(), String> {
 		let csv_only = |what: &str| format!("the JSON export has no {what}");
 		match verb {
-			Verb::Pick(words) => {
-				let words: Vec<&str> = words.iter().map(String::as_str).collect();
+			Verb::Check(check) => {
 				let picker = self
 					.picker
 					.as_mut()
 					.ok_or_else(|| String::from("a query export lists no tables"))?;
-				picker
-					.command(ui, &words)
-					.unwrap_or_else(|| Err(String::from("unknown words")))?;
+				picker.check(ui, &check)?;
 				self.handle.set_error(ui, None);
 			},
 			Verb::Pretty(on) => {
 				let Controls::Json(check) = &self.controls else {
 					return Err(String::from("the CSV export has no pretty printing"));
 				};
-				check.set_state(ui, on);
-				self.pretty = on;
+				check.set_state(ui, on.on());
+				self.pretty = on.on();
 			},
 			Verb::Header(_) if self.kind == DataKind::Json => return Err(csv_only("header line")),
-			Verb::Sep(..) if self.kind == DataKind::Json => return Err(csv_only("field separator")),
-			Verb::Quote(..) if self.kind == DataKind::Json => return Err(csv_only("quote character")),
-			Verb::Newline(..) if self.kind == DataKind::Json => return Err(csv_only("line break")),
-			Verb::Header(on) => self.csv.header = on,
-			Verb::Sep(sep, text) => {
-				self.csv.sep = sep;
-				if let Some(t) = text {
-					self.csv.sep_other = t;
-				}
+			Verb::Sep(_) | Verb::SepOther(_) if self.kind == DataKind::Json => {
+				return Err(csv_only("field separator"));
 			},
-			Verb::Quote(quote, text) => {
-				self.csv.quote = quote;
-				if let Some(t) = text {
-					self.csv.quote_other = t;
-				}
+			Verb::Quote(_) | Verb::QuoteOther(_) if self.kind == DataKind::Json => {
+				return Err(csv_only("quote character"));
 			},
-			Verb::Newline(newline, text) => {
-				self.csv.newline = newline;
-				if let Some(t) = text {
-					self.csv.newline_other = t;
-				}
+			Verb::Newline(_) | Verb::NewlineOther(_) if self.kind == DataKind::Json => {
+				return Err(csv_only("line break"));
+			},
+			Verb::Header(on) => self.csv.header = on.on(),
+			Verb::Sep(sep) => self.csv.sep = sep,
+			Verb::SepOther(text) => {
+				self.csv.sep = Sep::Other;
+				self.csv.sep_other = text.unwrap_or_default();
+			},
+			Verb::Quote(quote) => self.csv.quote = quote,
+			Verb::QuoteOther(text) => {
+				self.csv.quote = Quote::Other;
+				self.csv.quote_other = text.unwrap_or_default();
+			},
+			Verb::Newline(newline) => self.csv.newline = newline,
+			Verb::NewlineOther(text) => {
+				self.csv.newline = Newline::Other;
+				self.csv.newline_other = text.unwrap_or_default();
 			},
 		}
 		self.show_csv(ui, true);
@@ -1386,8 +1387,11 @@ mod tests {
 		export::{self, DataFormat},
 		ident::ObjectId,
 	};
+	use stencil_window::grammar::OnOff;
 
-	use super::{CsvChoices, DataKind, Newline, Quote, Sep, Verb, destination, files, format};
+	use super::{
+		Check, CsvChoices, DataKind, Newline, Quote, Sep, Verb, destination, files, format,
+	};
 	use crate::settings::sqlite::DialogMemory;
 
 	/// A memory database with values every option touches: separators,
@@ -1538,18 +1542,27 @@ lines', 1e300 * 1e300, 'x');",
 
 	#[test]
 	fn world_words_parse_every_option() {
-		let p = |w: &str| Verb::parse(&w.split(' ').collect::<Vec<_>>());
-		assert_eq!(p("separator tab"), Ok(Verb::Sep(Sep::Tab, None)));
-		assert_eq!(p("separator other #"), Ok(Verb::Sep(Sep::Other, Some(String::from("#")))));
-		assert_eq!(p("separator other"), Ok(Verb::Sep(Sep::Other, Some(String::new()))));
-		assert_eq!(p("quote none"), Ok(Verb::Quote(Quote::None, None)));
+		let p = |line: &str| line.parse::<Verb>();
+		assert_eq!(p("separator tab"), Ok(Verb::Sep(Sep::Tab)));
+		assert_eq!(p("separator ;"), Ok(Verb::Sep(Sep::Semicolon)));
+		assert_eq!(p("separator other \"#\""), Ok(Verb::SepOther(Some(String::from("#")))));
+		assert_eq!(p("separator other"), Ok(Verb::SepOther(None)));
+		assert_eq!(p("quote none"), Ok(Verb::Quote(Quote::None)));
+		assert_eq!(p("quote \"\\\"\""), Ok(Verb::Quote(Quote::Double)));
+		assert_eq!(p("newline other ||"), Ok(Verb::NewlineOther(Some(String::from("||")))));
+		assert_eq!(p("newline crlf"), Ok(Verb::Newline(Newline::Crlf)));
+		assert_eq!(p("header off"), Ok(Verb::Header(OnOff::Off)));
+		assert_eq!(p("pretty on"), Ok(Verb::Pretty(OnOff::On)));
 		assert_eq!(
-			p("newline other ||"),
-			Ok(Verb::Newline(Newline::Other, Some(String::from("||"))))
+			p("select scratch.notes on"),
+			Ok(Verb::Check(Check::Select { name: String::from("scratch.notes"), on: OnOff::On }))
 		);
-		assert_eq!(p("header off"), Ok(Verb::Header(false)));
-		assert_eq!(p("pretty on"), Ok(Verb::Pretty(true)));
+		assert_eq!(p("none"), Ok(Verb::Check(Check::None)));
 		assert!(p("separator x").is_err());
 		assert!(p("header maybe").is_err());
+		for line in ["separator ;", "separator other \"#\"", "quote \"\\\"\"", "select a on", "all"] {
+			let verb = p(line).expect(line);
+			assert_eq!(p(&verb.to_string()), Ok(verb), "{line}");
+		}
 	}
 }

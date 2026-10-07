@@ -63,6 +63,7 @@ use kanal::{ReceiveErrorTimeout, Receiver};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
+use stencil_window::grammar::Grammar;
 
 use super::{
 	DEFAULT_PORT, HostSpec, KnownHosts,
@@ -376,18 +377,24 @@ pub struct SetupOptions {
 	pub known_hosts: PathBuf,
 }
 
-/// A step of a setup, in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A step of a setup, in order; scenarios spell it by its word
+/// (`remote setup-step install`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum SetupStep {
 	/// Logging in over SSH.
+	#[op("login")]
 	Login,
 	/// Finding out what the host is and has.
+	#[op("inspect")]
 	Inspect,
 	/// Installing Tern there (or finding it there).
+	#[op("install")]
 	Install,
 	/// Letting this device in and starting the service.
+	#[op("service")]
 	Service,
 	/// Pinning the host's key and choosing how to reach it.
+	#[op("route")]
 	Route,
 }
 

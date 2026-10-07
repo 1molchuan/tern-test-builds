@@ -166,7 +166,7 @@ Every app is a `stencil_window::Doc` (its main document) booted by **`#[stencil_
 // crates/<app>/src/world.rs (or wherever the boot fn lives)
 #[stencil_window::app(
 	name = "stencil-app",            // binary name: usage, /tmp/<name>.sock, target/shots/<name>
-	world = World,                   // the app's scenario commands (impl stencil_window::scenario::World)
+	world = World,                   // the app's scenario commands (#[derive(Grammar)] + impl scenario::World)
 	window = crate::app::options,    // fn() -> WindowOptions
 	goldens = "../../goldens",       // scenario dir, relative to the crate manifest
 	state = Stencil::state           // fn(&mut App) -> serde_json::Value for `state`
@@ -182,6 +182,7 @@ Optional keys: `usage`, `value_flags = ["--repo"]`, `default_shots`, `appearance
 What you get for free, identical in every app: `<app> [--control EP]` (the window), `<app> shot [SCENARIO…] [--theme light|dark|both] [--size WxH[@S]]`, `<app> serve`, `<app> ctl COMMAND…` / `--file SCENARIO`, `<app> register` / `unregister` (the associations for the current user), `<app> bundle [--out DIR] [--version V]` (macOS `.app` with an `Info.plist` declaring them), `--open-url URL` / `--open-file PATH` on any launch (arriving as `SystemEvent::OpenUrl` / `OpenFiles`), and the control protocol (scenario commands plus `dump`, `tree`, `pick`, `state`, `stats`, `layers`, `perf`, `resize`, `thaw`, `quit`, one JSON line per reply).
 
 - **Screens are scenarios, not code paths.** Put each state you want to look at in `goldens/<name>.txt` as harness commands plus the app's world commands (`World::run` returns a `Settle`: `After(ms)`, `Until { done, then }` for background work, `Retry`). Adding a view to verify = adding a world command and a golden, never a bespoke screenshot function.
+- **World commands are a derived grammar.** `#[derive(stencil_window::grammar::Grammar)]` on the `World` enum: each variant's `#[op("glass {opacity}")]` is its syntax and its doc comment's first paragraph its `<app> help dev` row; parsing, canonical spelling and error messages are generated (`crates/window/src/grammar.rs` has the form rules). A module's own commands are a grammar `#[op(flatten)]`ed into `World`; never hand-write a parser, `Display` or usage string for them.
 - **`state` is for assertions**: return what a test or agent needs to check (selection, open surface, counts, running ops) as JSON.
 - **Drag and drop** is HTML5's: highlight a target on `on:dragenter`/`on:dragleave`, accept in `on:dragover` with `event.set_drop_operation(Some(DropOp::Copy))` (unanswered rejects; the deepest answer wins), read `event.data` in `on:drop`; drag data out with `ui.start_drag(data, image, allowed)` from the `PointerDown` handler (the web only arms it there) and finish in `on:dragend`. Verify headless with `drop SELECTOR file PATH …` (fails if rejected; `… hold` hovers without dropping, so `wait 300` + `shot` shows the drag-over highlight), `drag-end copy` and `ctl stats` (`drag`).
 - Doc hooks: `waker` (store the `Wake` for worker threads), `refresh` (apply background results after a wake), `appearance(dark)` (follow the system theme), `tick`, `update`, `sync(host)`, `host_event`, `menus` / `menu_action(id)` / `menu_closed` / `tray_clicked` (native menus; scenarios choose items with `menu ID` / `menu-close`, `ctl menus` lists them).

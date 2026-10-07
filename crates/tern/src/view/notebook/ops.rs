@@ -9,6 +9,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 use stencil_notebook::{Cell as NbCell, CellKind, MimeBundle, Output};
 use stencil_ui::ScrollBehavior;
+use stencil_window::grammar::Grammar;
 
 use super::{
 	Caret, Focus, NotebookView, code_id, drag, kernel,
@@ -17,11 +18,13 @@ use super::{
 use crate::view::{Tern, keymap::NotebookChord};
 
 /// Where pasted cells go.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Place {
 	/// Above the selection.
+	#[op("above")]
 	Above,
 	/// Below it.
+	#[op("below")]
 	Below,
 }
 

@@ -36,7 +36,7 @@
 pub mod chart;
 pub mod pdf;
 
-use std::{fmt, ops::Range as Span, path::PathBuf};
+use std::{fmt, num::NonZero, ops::Range as Span, path::PathBuf, str::FromStr};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -50,6 +50,7 @@ use stencil_sqlite::{
 use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, DialogResult, FileFilter, SaveDialog, Settle};
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::chart::{ColumnType, Data, Options, Scene, Series, YAxis, Zoom};
 use super::{AreaAsk, SqliteView};
@@ -1222,18 +1223,24 @@ pub fn set_shape(app: &mut Tern, id: u64, shape: PointShape) {
 	});
 }
 
-/// A context-menu toggle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A context-menu toggle, spelled by its word in scenarios and `state`
+/// (`sqlite plot legend on`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Toggle {
 	/// Show legend.
+	#[op("legend")]
 	Legend,
 	/// Stacked bars.
+	#[op("stacked")]
 	Stacked,
 	/// Fixed number format.
+	#[op("fixed")]
 	Fixed,
 	/// Logarithmic scale (X).
+	#[op("log-x")]
 	LogX,
 	/// Logarithmic scale (Y).
+	#[op("log-y")]
 	LogY,
 }
 
@@ -1260,17 +1267,6 @@ impl Toggle {
 			Self::Fixed => Chord::Fixed,
 			Self::LogX => Chord::LogX,
 			Self::LogY => Chord::LogY,
-		}
-	}
-
-	/// Its world command word.
-	pub const fn code(self) -> &'static str {
-		match self {
-			Self::Legend => "legend",
-			Self::Stacked => "stacked",
-			Self::Fixed => "fixed",
-			Self::LogX => "log-x",
-			Self::LogY => "log-y",
 		}
 	}
 
@@ -1922,7 +1918,7 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 		"x": plot.settings.x_axis,
 		"y1": active(&plot.settings.y1),
 		"y2": active(&plot.settings.y2),
-		"options": Toggle::ALL.iter().filter(|t| t.on(&plot.settings)).map(|t| t.code()).collect::<Vec<_>>(),
+		"options": Toggle::ALL.iter().filter(|t| t.on(&plot.settings)).map(Toggle::to_string).collect::<Vec<_>>(),
 		"rows": plot.data.as_ref().map_or(0, |d| d.x.len()),
 		"loaded": plot.loaded.0,
 		"total": plot.loaded.1,
@@ -1939,126 +1935,124 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 	})
 }
 
-/// A `sqlite plot …` world command.
+/// A `#rrggbb` (or `#rrggbbaa`) color as [`stencil_kit::parse_hex`] reads
+/// it: short forms expand, the `#` is optional.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rgb(pub String);
+
+impl FromStr for Rgb {
+	type Err = &'static str;
+
+	fn from_str(s: &str) -> Result<Self, Self::Err> {
+		stencil_kit::parse_hex(s).map(Self).ok_or("not a hex color")
+	}
+}
+
+impl fmt::Display for Rgb {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&self.0)
+	}
+}
+
+impl Arg for Rgb {}
+
+/// A line style by DB4S's name ([`line_label`], any case: `StepLeft`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Style(pub LineStyle);
+
+impl FromStr for Style {
+	type Err = &'static str;
+
+	fn from_str(s: &str) -> Result<Self, Self::Err> {
+		LineStyle::ALL
+			.into_iter()
+			.find(|style| s.eq_ignore_ascii_case(line_label(*style)))
+			.map(Self)
+			.ok_or("not a line style")
+	}
+}
+
+impl fmt::Display for Style {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(line_label(self.0))
+	}
+}
+
+impl Arg for Style {}
+
+/// A point shape by DB4S's name ([`shape_label`], any case: `Circle`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shape(pub PointShape);
+
+impl FromStr for Shape {
+	type Err = &'static str;
+
+	fn from_str(s: &str) -> Result<Self, Self::Err> {
+		PointShape::CHOICES
+			.into_iter()
+			.find(|shape| s.eq_ignore_ascii_case(shape_label(*shape)))
+			.map(Self)
+			.ok_or("not a point shape")
+	}
+}
+
+impl fmt::Display for Shape {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(shape_label(self.0))
+	}
+}
+
+impl Arg for Shape {}
+
+/// A `sqlite plot …` world command.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `sqlite plot x COLUMN`: the X column (`Row #` numbers rows).
+	/// Sets the X column.
+	///
+	/// `Row #` numbers the rows.
+	#[op("sqlite plot x {column}")]
 	X(String),
-	/// `sqlite plot y1|y2 COLUMN`: plot (or stop plotting) a column.
-	Y(YAxis, String),
-	/// `sqlite plot color y1|y2 #rrggbb COLUMN`.
-	Color(YAxis, String, String),
-	/// `sqlite plot line STYLE`.
-	Line(LineStyle),
-	/// `sqlite plot point SHAPE`.
-	Point(PointShape),
-	/// `sqlite plot legend|stacked|fixed|log-x|log-y on|off`.
-	Toggle(Toggle, bool),
-	/// `sqlite plot load-all`.
+	/// Sets a series' color on a Y axis.
+	#[op("sqlite plot color {axis} {color} {column}")]
+	Color(YAxis, Rgb, String),
+	/// Sets every series' line style.
+	#[op("sqlite plot line {style}")]
+	Line(Style),
+	/// Sets every series' point shape.
+	#[op("sqlite plot point {shape}")]
+	Point(Shape),
+	/// Loads every row of the source.
+	#[op("sqlite plot load-all")]
 	LoadAll,
-	/// `sqlite plot hover ROW`: the readout of row ROW's first point.
+	/// Shows the readout of a row's first point.
+	#[op("sqlite plot hover {row}")]
 	Hover(usize),
-	/// `sqlite plot pick ROW`: click row ROW's point (selects it in the
-	/// grid).
+	/// Clicks a row's point, selecting the row in the grid.
+	#[op("sqlite plot pick {row}")]
 	Pick(usize),
-	/// `sqlite plot zoom PERCENT`: shows PERCENT of the current ranges
-	/// (below 100 zooms in).
-	Zoom(u32),
-	/// `sqlite plot reset`.
+	/// Shows a percentage of the current ranges.
+	///
+	/// Below 100 zooms in.
+	#[op("sqlite plot zoom {percent}")]
+	Zoom(NonZero<u32>),
+	/// Fits the chart again, dropping the zoom.
+	#[op("sqlite plot reset")]
 	Reset,
-	/// `sqlite plot save PATH`: writes the plot (format by extension).
+	/// Saves the plot to a file, its format by the extension.
+	#[op("sqlite plot save {path}")]
 	Save(String),
-	/// `sqlite plot copy`.
+	/// Copies the plot as an image.
+	#[op("sqlite plot copy")]
 	Copy,
+	/// Plots a column on a Y axis, or stops plotting it there.
+	#[op("sqlite plot {axis} {column}")]
+	Y(YAxis, String),
+	/// Turns a context-menu toggle on or off.
+	#[op("sqlite plot {toggle} {on}")]
+	Toggle(Toggle, OnOff),
 }
 
 impl Script {
-	/// Parses the words after `sqlite plot`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = |from: usize| {
-			words
-				.get(from..)
-				.unwrap_or_default()
-				.join(" ")
-				.trim_matches('"')
-				.to_owned()
-		};
-		let axis = |w: Option<&&str>| match w.copied() {
-			Some("y1") => Some(YAxis::Y1),
-			Some("y2") => Some(YAxis::Y2),
-			_ => None,
-		};
-		let usage = "sqlite plot takes x COLUMN, y1|y2 COLUMN, color y1|y2 #RRGGBB COLUMN, line \
-		             STYLE, point SHAPE, legend|stacked|fixed|log-x|log-y on|off, load-all, hover \
-		             ROW, pick ROW, zoom PERCENT, reset, save PATH or copy";
-		let number = |w: Option<&&str>| {
-			w.and_then(|w| w.parse::<usize>().ok())
-				.ok_or_else(|| usage.to_owned())
-		};
-		match words.first().copied() {
-			Some("x") if words.len() > 1 => Ok(Self::X(rest(1))),
-			Some("y1" | "y2") if words.len() > 1 => {
-				Ok(Self::Y(axis(words.first()).unwrap_or(YAxis::Y1), rest(1)))
-			},
-			Some("color") if words.len() > 3 => {
-				let axis = axis(words.get(1)).ok_or_else(|| usage.to_owned())?;
-				let color = stencil_kit::parse_hex(words[2])
-					.ok_or_else(|| format!("not a color: {}", words[2]))?;
-				Ok(Self::Color(axis, color, rest(3)))
-			},
-			Some("line") => LineStyle::ALL
-				.into_iter()
-				.find(|s| {
-					words
-						.get(1)
-						.is_some_and(|w| w.eq_ignore_ascii_case(line_label(*s)))
-				})
-				.map(Self::Line)
-				.ok_or_else(|| {
-					String::from(
-						"sqlite plot line takes None, Line, StepLeft, StepRight, StepCenter or Impulse",
-					)
-				}),
-			Some("point") => PointShape::CHOICES
-				.into_iter()
-				.find(|s| {
-					words
-						.get(1)
-						.is_some_and(|w| w.eq_ignore_ascii_case(shape_label(*s)))
-				})
-				.map(Self::Point)
-				.ok_or_else(|| {
-					String::from(
-						"sqlite plot point takes a point shape (None, Cross, Plus, Circle, Disc, …)",
-					)
-				}),
-			Some(word) if Toggle::ALL.iter().any(|t| t.code() == word) => {
-				let toggle = Toggle::ALL
-					.into_iter()
-					.find(|t| t.code() == word)
-					.unwrap_or(Toggle::Legend);
-				match words.get(1).copied() {
-					Some("on") => Ok(Self::Toggle(toggle, true)),
-					Some("off") => Ok(Self::Toggle(toggle, false)),
-					_ => Err(format!("sqlite plot {word} takes on or off")),
-				}
-			},
-			Some("load-all") => Ok(Self::LoadAll),
-			Some("hover") => number(words.get(1)).map(Self::Hover),
-			Some("pick") => number(words.get(1)).map(Self::Pick),
-			Some("zoom") => words
-				.get(1)
-				.and_then(|w| w.parse::<u32>().ok())
-				.filter(|p| *p > 0)
-				.map(Self::Zoom)
-				.ok_or_else(|| usage.to_owned()),
-			Some("reset") => Ok(Self::Reset),
-			Some("save") if words.len() > 1 => Ok(Self::Save(rest(1))),
-			Some("copy") => Ok(Self::Copy),
-			_ => Err(usage.to_owned()),
-		}
-	}
-
 	/// Runs it on block `id`.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
@@ -2087,11 +2081,11 @@ impl Script {
 			},
 			Self::Color(axis, color, name) => {
 				column(app, name)?;
-				set_color(app, id, *axis, name, Some(color.clone()));
+				set_color(app, id, *axis, name, Some(color.0.clone()));
 			},
-			Self::Line(style) => set_line(app, id, *style),
-			Self::Point(shape) => set_shape(app, id, *shape),
-			Self::Toggle(toggle, on) => set_toggle(app, id, *toggle, Some(*on)),
+			Self::Line(style) => set_line(app, id, style.0),
+			Self::Point(shape) => set_shape(app, id, shape.0),
+			Self::Toggle(toggle, on) => set_toggle(app, id, *toggle, Some(on.on())),
 			Self::LoadAll => load_all(app, id),
 			Self::Hover(row) | Self::Pick(row) => {
 				let view = app.stage.sqlite_mut(id).ok_or_else(|| failed("no plot"))?;
@@ -2122,7 +2116,7 @@ impl Script {
 					draw(ui, &mut view.plot);
 				}
 			},
-			Self::Zoom(percent) => zoom_by(app, id, f64::from(*percent) / 100.0),
+			Self::Zoom(percent) => zoom_by(app, id, f64::from(percent.get()) / 100.0),
 			Self::Reset => reset_view(app, id),
 			Self::Save(path) => save(app, id, PathBuf::from(path)),
 			Self::Copy => copy_image(app, id),
@@ -2132,40 +2126,52 @@ impl Script {
 	}
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let axis = |a: &YAxis| if *a == YAxis::Y1 { "y1" } else { "y2" };
-		match self {
-			Self::X(name) => write!(f, "sqlite plot x {name:?}"),
-			Self::Y(a, name) => write!(f, "sqlite plot {} {name:?}", axis(a)),
-			Self::Color(a, color, name) => {
-				write!(f, "sqlite plot color {} {color:?} {name:?}", axis(a))
-			},
-			Self::Line(style) => write!(f, "sqlite plot line {}", line_label(*style)),
-			Self::Point(shape) => write!(f, "sqlite plot point {}", shape_label(*shape)),
-			Self::Toggle(t, on) => {
-				write!(f, "sqlite plot {} {}", t.code(), if *on { "on" } else { "off" })
-			},
-			Self::LoadAll => f.write_str("sqlite plot load-all"),
-			Self::Hover(row) => write!(f, "sqlite plot hover {row}"),
-			Self::Pick(row) => write!(f, "sqlite plot pick {row}"),
-			Self::Zoom(percent) => write!(f, "sqlite plot zoom {percent}"),
-			Self::Reset => f.write_str("sqlite plot reset"),
-			Self::Save(path) => write!(f, "sqlite plot save {path:?}"),
-			Self::Copy => f.write_str("sqlite plot copy"),
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use std::path::PathBuf;
 
 	use stencil_sqlite::project::{LineStyle, PointShape};
 
-	use super::{Format, default_line, default_shape, format_of};
+	use super::{Format, Script, Style, Toggle, YAxis, default_line, default_shape, format_of};
 	use crate::settings::sqlite::SqliteSettings;
+
+	#[test]
+	fn scripts_round_trip() {
+		for line in [
+			"sqlite plot load-all",
+			"sqlite plot x \"Row #\"",
+			"sqlite plot y1 \"milliseconds\"",
+			"sqlite plot y2 price",
+			"sqlite plot color y2 \"#f00\" total",
+			"sqlite plot point Circle",
+			"sqlite plot line StepLeft",
+			"sqlite plot legend on",
+			"sqlite plot log-y off",
+			"sqlite plot hover 40",
+			"sqlite plot pick 3",
+			"sqlite plot zoom 50",
+			"sqlite plot reset",
+			"sqlite plot save \"/tmp/a plot.svg\"",
+			"sqlite plot copy",
+		] {
+			let script: Script = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+			assert_eq!(script.to_string().parse::<Script>(), Ok(script), "{line}");
+		}
+		assert_eq!(
+			"sqlite plot y2 price".parse::<Script>(),
+			Ok(Script::Y(YAxis::Y2, String::from("price")))
+		);
+		assert_eq!(
+			"sqlite plot line stepleft".parse::<Script>(),
+			Ok(Script::Line(Style(LineStyle::StepLeft)))
+		);
+		assert_eq!(
+			"sqlite plot stacked on".parse::<Script>(),
+			Ok(Script::Toggle(Toggle::Stacked, true.into()))
+		);
+		assert!("sqlite plot zoom 0".parse::<Script>().is_err());
+		assert!("sqlite plot color y1 nope total".parse::<Script>().is_err());
+	}
 
 	#[test]
 	fn saving_picks_the_format_by_extension_and_defaults_to_png() {

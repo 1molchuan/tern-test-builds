@@ -1631,7 +1631,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"picked": v.picked.and_then(|p| v.profile.as_ref().map(|pr| pr.frames[p as usize].name.clone())),
 				"query": v.query,
 				"functions": v.rows.len(),
-				"sort": v.sort.code(),
+				"sort": v.sort.to_string(),
 				"side": v.side_open,
 			})
 		})

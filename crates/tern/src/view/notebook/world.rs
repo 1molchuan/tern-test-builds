@@ -3,20 +3,24 @@
 //! They open notebooks (a fixture copied from
 //! `goldens/fixtures/notebook/NAME.ipynb` into the temp folder, a new one, a
 //! file), move the selection and the mode, type into the edited cell, run
-//! cells with the real kernel, change cells (insert, type, delete, undo,
-//! redo, move, merge, split, collapse, clear), drive the kernel, save,
-//! wait for the kernel to go idle and show sheets, find and replace (`find`,
-//! `find-next`, `find-previous`, `replace`, `find-close`, `find-option`) and
-//! complete, accept, inspect or open help. Every command acts on
-//! the focused notebook block; `state.notebook_blocks` describes them.
+//! cells with the real kernel, change cells, drive the kernel, save, wait for
+//! the kernel to go idle, show sheets, find and replace, and complete,
+//! accept, inspect or open help. Every command but the opening ones and
+//! `notebook wait` acts on the focused notebook block;
+//! `state.notebook_blocks` describes them.
 
 use std::{
+	convert::Infallible,
 	fmt,
 	path::{Path, PathBuf},
+	str::FromStr,
 };
 
 use stencil_notebook::CellKind;
-use stencil_window::{CommandError, Settle};
+use stencil_window::{
+	CommandError, Settle,
+	grammar::{self, Arg, Grammar, Token},
+};
 
 use super::{Focus, kernel, ops};
 use crate::{
@@ -30,224 +34,232 @@ pub const SETTLE_MS: f64 = 300.0;
 /// Where the committed notebook fixtures live, under the crate.
 const FIXTURES: &str = "goldens/fixtures/notebook";
 
-/// What `run` runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Runs {
-	/// The selected cells.
-	Selected,
-	/// Every cell.
-	All,
-	/// Cell `n` (0-based).
-	Cell(usize),
-}
-
 /// A `notebook` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `notebook fixture NAME`: a fresh copy of
-	/// `goldens/fixtures/notebook/NAME.ipynb` (as
-	/// `tern-fixtures/notebook/NAME.ipynb` in the temp folder), open beside
-	/// the focused pane.
+	/// Opens a fresh copy of a committed notebook fixture beside the focused
+	/// pane.
+	///
+	/// `NAME` is `goldens/fixtures/notebook/NAME.ipynb`, copied to
+	/// `tern-fixtures/notebook/NAME.ipynb` in the temp folder.
+	#[op("notebook fixture {name}")]
 	Fixture(String),
-	/// `notebook new`: New notebook in a fresh temp folder.
+	/// Opens a new notebook in a fresh temp folder.
+	#[op("notebook new")]
 	New,
-	/// `notebook open PATH`.
+	/// Opens a notebook file.
+	#[op("notebook open {path}")]
 	Open(String),
-	/// `notebook select N`: cell `N` (0-based) alone, command mode.
+	/// Selects cell `n` (0-based) alone, in command mode.
+	#[op("notebook select {n}")]
 	Select(usize),
-	/// `notebook edit`: edit mode on the active cell.
+	/// Enters edit mode on the active cell.
+	#[op("notebook edit")]
 	Edit,
-	/// `notebook command`: command mode.
+	/// Enters command mode.
+	#[op("notebook command")]
 	Command,
-	/// `notebook type TEXT`: types into the edited cell (`\n` is a newline).
-	Type(String),
-	/// `notebook run [all|N]`: the selected cells, all, or cell N.
-	Run(Runs),
-	/// `notebook insert above|below [code|markdown|raw]`.
-	Insert(ops::Place, CellKind),
-	/// `notebook kind code|markdown|raw`.
-	Kind(CellKind),
-	/// `notebook delete`.
+	/// Types the rest of the line into the edited cell (`\n` is a newline).
+	#[op("notebook type {text...}")]
+	Type(Text),
+	/// Runs the selected cells.
+	#[op("notebook run")]
+	Run,
+	/// Runs every cell.
+	#[op("notebook run all")]
+	RunAll,
+	/// Runs cell `n` (0-based).
+	#[op("notebook run {n}")]
+	RunCell(usize),
+	/// Inserts a cell above or below the selection (code unless a kind is
+	/// given).
+	#[op("notebook insert {place} [{kind}]")]
+	Insert {
+		/// Where it goes.
+		place: ops::Place,
+		/// Its kind (`None`: code).
+		kind:  Option<Kind>,
+	},
+	/// Turns the selected cells into a kind.
+	#[op("notebook kind {kind}")]
+	Kind(Kind),
+	/// Deletes the selected cells.
+	#[op("notebook delete")]
 	Delete,
-	/// `notebook undo`.
+	/// Undoes the last cell operation.
+	#[op("notebook undo")]
 	Undo,
-	/// `notebook redo`.
+	/// Redoes the last undone cell operation.
+	#[op("notebook redo")]
 	Redo,
-	/// `notebook move up|down`.
-	Move(bool),
-	/// `notebook merge`.
+	/// Moves the selected cells up.
+	#[op("notebook move up")]
+	MoveUp,
+	/// Moves the selected cells down.
+	#[op("notebook move down")]
+	MoveDown,
+	/// Merges the selected cells.
+	#[op("notebook merge")]
 	Merge,
-	/// `notebook split`: at the edited cell's caret.
+	/// Splits the edited cell at its caret.
+	#[op("notebook split")]
 	Split,
-	/// `notebook collapse input|output`.
-	Collapse(bool),
-	/// `notebook clear [all]`.
-	Clear(bool),
-	/// `notebook interrupt`.
+	/// Collapses or expands the selected cells' inputs.
+	#[op("notebook collapse input")]
+	CollapseInput,
+	/// Collapses or expands the selected cells' outputs.
+	#[op("notebook collapse output")]
+	CollapseOutput,
+	/// Clears the selected cells' outputs, or every cell's.
+	#[op("notebook clear [all]")]
+	Clear {
+		/// Every cell's.
+		all: bool,
+	},
+	/// Interrupts the kernel.
+	#[op("notebook interrupt")]
 	Interrupt,
-	/// `notebook restart`: without asking.
+	/// Restarts the kernel without asking.
+	#[op("notebook restart")]
 	Restart,
-	/// `notebook save`.
+	/// Saves the notebook.
+	#[op("notebook save")]
 	Save,
-	/// `notebook wait`: until every notebook is loaded and its kernel idle.
+	/// Waits until every notebook is loaded and its kernel idle.
+	#[op("notebook wait")]
 	Wait,
-	/// `notebook sheet NAME|none`.
-	Sheet(Option<Sheet>),
-	/// `notebook find TEXT [replace TEXT]`: the notebook's find bar
-	/// searching for TEXT (with its replace row holding the replacement).
-	Find(String, Option<String>),
-	/// `notebook find-next` / `notebook find-previous`: the next or previous
-	/// match.
-	FindStep(bool),
-	/// `notebook replace [all]`: replaces the current match, or every one.
-	Replace(bool),
-	/// `notebook find-close`.
+	/// Hides the right sheet.
+	#[op("notebook sheet none")]
+	HideSheet,
+	/// Shows a right sheet.
+	#[op("notebook sheet {sheet}")]
+	Sheet(Sheet),
+	/// Opens the find bar searching for text, with the replace row holding
+	/// the replacement when one is given.
+	///
+	/// The search starts at the active cell. Text of several words is one
+	/// quoted string (`notebook find "total population" replace count`).
+	#[op("notebook find {text} [replace {with}]")]
+	Find {
+		/// What it searches for.
+		text: Text,
+		/// What the replace row holds.
+		with: Option<Text>,
+	},
+	/// Makes the next match current, wrapping.
+	#[op("notebook find-next")]
+	FindNext,
+	/// Makes the previous match current, wrapping.
+	#[op("notebook find-previous")]
+	FindPrevious,
+	/// Replaces the current match, or every one.
+	#[op("notebook replace [all]")]
+	Replace {
+		/// Every match.
+		all: bool,
+	},
+	/// Closes the find bar.
+	#[op("notebook find-close")]
 	FindClose,
-	/// `notebook find-option case|word|regex|outputs`: flips a find toggle.
-	FindOption(usize),
-	/// `notebook complete`: ⇥ in the edited cell (asks the kernel, waits
-	/// for its answer).
+	/// Flips a find bar toggle and searches again.
+	#[op("notebook find-option {toggle}")]
+	FindOption(FindToggle),
+	/// Asks the kernel to complete at the edited cell's caret (⇥) and waits
+	/// for its answer.
+	#[op("notebook complete")]
 	Complete,
-	/// `notebook accept`: ⏎ in the open completion list.
+	/// Accepts the open completion list's choice (⏎).
+	#[op("notebook accept")]
 	Accept,
-	/// `notebook inspect`: ⇧⇥ in the edited cell (again: expanded).
+	/// Inspects the name at the edited cell's caret (⇧⇥; again: expanded).
+	#[op("notebook inspect")]
 	Inspect,
-	/// `notebook help NAME`: the Help sheet on `NAME` (the Variables
-	/// sheet's Inspect).
+	/// Shows the Help sheet on a name (the Variables sheet's Inspect).
+	#[op("notebook help {name}")]
 	Help(String),
 }
 
-/// The find toggles' words, in the bar's order.
-const FIND_OPTIONS: [&str; 4] = ["case", "word", "regex", "outputs"];
+/// A cell kind, as commands name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Kind {
+	/// Code the kernel runs.
+	#[op("code")]
+	Code,
+	/// Markdown, rendered.
+	#[op("markdown")]
+	Markdown,
+	/// Raw text, kept as written.
+	#[op("raw")]
+	Raw,
+}
 
-/// The cell kind a word names.
-fn kind(word: &str) -> Option<CellKind> {
-	match word {
-		"code" => Some(CellKind::Code),
-		"markdown" => Some(CellKind::Markdown),
-		"raw" => Some(CellKind::Raw),
-		_ => None,
+impl From<Kind> for CellKind {
+	fn from(kind: Kind) -> Self {
+		match kind {
+			Kind::Code => Self::Code,
+			Kind::Markdown => Self::Markdown,
+			Kind::Raw => Self::Raw,
+		}
 	}
 }
 
-/// The word naming a cell kind.
-const fn kind_word(kind: CellKind) -> &'static str {
-	match kind {
-		CellKind::Code => "code",
-		CellKind::Markdown => "markdown",
-		CellKind::Raw => "raw",
+/// A find bar toggle, in the bar's order ([`super::find::toggle`]'s index).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum FindToggle {
+	/// Matching case.
+	#[op("case")]
+	Case,
+	/// Matching whole words.
+	#[op("word")]
+	Word,
+	/// Reading the text as a regex.
+	#[op("regex")]
+	Regex,
+	/// Searching outputs too.
+	#[op("outputs")]
+	Outputs,
+}
+
+/// Text a command types or finds, where `\n` is a newline; as a command's
+/// rest it is the line's words joined by spaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Text(pub String);
+
+impl FromStr for Text {
+	type Err = Infallible;
+
+	fn from_str(text: &str) -> Result<Self, Infallible> {
+		Ok(Self(text.replace("\\n", "\n")))
 	}
 }
 
-/// The words after a verb, joined, quotes trimmed.
-fn rest(words: &[&str]) -> String {
-	words
-		.get(1..)
-		.unwrap_or_default()
-		.join(" ")
-		.trim_matches('"')
-		.to_owned()
+/// Newlines spelled `\n`, as [`FromStr`] reads them.
+impl fmt::Display for Text {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&self.0.replace('\n', "\\n"))
+	}
+}
+
+impl Arg for Text {
+	fn from_rest(tokens: &[Token]) -> Result<Self, String> {
+		if tokens.is_empty() {
+			return Err(String::from("the text is missing"));
+		}
+		let words: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
+		let Ok(text) = words.join(" ").parse();
+		Ok(text)
+	}
+
+	/// Bare words when they read back as the same text, else one string.
+	fn spell_rest(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let line = self.to_string();
+		let bare = !line.contains(['\t', '#'])
+			&& line.split(' ').all(|w| !w.is_empty() && !w.starts_with('"'));
+		if bare { f.write_str(&line) } else { grammar::quoted(f, &line) }
+	}
 }
 
 impl Script {
-	/// Parses the words after `notebook`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let arg = words.get(1).copied();
-		match words.first().copied() {
-			Some("fixture") if words.len() > 1 => Ok(Self::Fixture(rest(words))),
-			Some("new") => Ok(Self::New),
-			Some("open") if words.len() > 1 => Ok(Self::Open(rest(words))),
-			Some("select") => arg
-				.and_then(|n| n.parse().ok())
-				.map(Self::Select)
-				.ok_or_else(|| String::from("notebook select takes a cell number (0-based)")),
-			Some("edit") => Ok(Self::Edit),
-			Some("command") => Ok(Self::Command),
-			Some("type") if words.len() > 1 => Ok(Self::Type(rest(words).replace("\\n", "\n"))),
-			Some("run") => match arg {
-				None => Ok(Self::Run(Runs::Selected)),
-				Some("all") => Ok(Self::Run(Runs::All)),
-				Some(n) => n
-					.parse()
-					.map(|n| Self::Run(Runs::Cell(n)))
-					.map_err(|_| String::from("notebook run takes all or a cell number")),
-			},
-			Some("insert") => {
-				let place = match arg {
-					Some("above") => ops::Place::Above,
-					Some("below") => ops::Place::Below,
-					_ => return Err(String::from("notebook insert takes above or below [kind]")),
-				};
-				let kind = match words.get(2) {
-					Some(w) => kind(w).ok_or_else(|| String::from("cell kinds: code, markdown, raw"))?,
-					None => CellKind::Code,
-				};
-				Ok(Self::Insert(place, kind))
-			},
-			Some("kind") => arg
-				.and_then(kind)
-				.map(Self::Kind)
-				.ok_or_else(|| String::from("notebook kind takes code, markdown or raw")),
-			Some("delete") => Ok(Self::Delete),
-			Some("undo") => Ok(Self::Undo),
-			Some("redo") => Ok(Self::Redo),
-			Some("move") => match arg {
-				Some("up") => Ok(Self::Move(true)),
-				Some("down") => Ok(Self::Move(false)),
-				_ => Err(String::from("notebook move takes up or down")),
-			},
-			Some("merge") => Ok(Self::Merge),
-			Some("split") => Ok(Self::Split),
-			Some("collapse") => match arg {
-				Some("input") => Ok(Self::Collapse(true)),
-				Some("output") => Ok(Self::Collapse(false)),
-				_ => Err(String::from("notebook collapse takes input or output")),
-			},
-			Some("clear") => Ok(Self::Clear(arg == Some("all"))),
-			Some("interrupt") => Ok(Self::Interrupt),
-			Some("restart") => Ok(Self::Restart),
-			Some("save") => Ok(Self::Save),
-			Some("wait") => Ok(Self::Wait),
-			Some("find") if words.len() > 1 => {
-				let at = words.iter().position(|w| *w == "replace");
-				let text = |w: &[&str]| w.join(" ").trim_matches('"').replace("\\n", "\n");
-				Ok(match at {
-					Some(i) if i > 1 => Self::Find(text(&words[1..i]), Some(text(&words[i + 1..]))),
-					_ => Self::Find(text(&words[1..]), None),
-				})
-			},
-			Some("find-next") => Ok(Self::FindStep(false)),
-			Some("find-previous") => Ok(Self::FindStep(true)),
-			Some("replace") => Ok(Self::Replace(arg == Some("all"))),
-			Some("find-close") => Ok(Self::FindClose),
-			Some("find-option") => arg
-				.and_then(|w| FIND_OPTIONS.iter().position(|o| *o == w))
-				.map(Self::FindOption)
-				.ok_or_else(|| String::from("notebook find-option takes case, word, regex or outputs")),
-			Some("complete") => Ok(Self::Complete),
-			Some("accept") => Ok(Self::Accept),
-			Some("inspect") => Ok(Self::Inspect),
-			Some("help") if words.len() > 1 => Ok(Self::Help(rest(words))),
-			Some("sheet") => match arg {
-				Some("none") => Ok(Self::Sheet(None)),
-				Some(code) => Sheet::from_code(code)
-					.map(|s| Self::Sheet(Some(s)))
-					.ok_or_else(|| {
-						String::from("notebook sheet takes contents, properties, variables, help or none")
-					}),
-				None => Err(String::from(
-					"notebook sheet takes contents, properties, variables, help or none",
-				)),
-			},
-			_ => Err(String::from(
-				"notebook takes fixture, new, open, select, edit, command, type, run, insert, kind, \
-				 delete, undo, redo, move, merge, split, collapse, clear, interrupt, restart, save, \
-				 wait, sheet, find, find-next, find-previous, find-close, find-option, replace, \
-				 complete, accept, inspect, help",
-			)),
-		}
-	}
-
 	/// Runs it on the focused notebook block (the opening commands open
 	/// one).
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
@@ -297,10 +309,10 @@ impl Script {
 			},
 			Self::Edit => chord(app, NotebookChord::Edit),
 			Self::Command => chord(app, NotebookChord::Command),
-			Self::Type(text) => type_text(app, id, text)?,
-			Self::Run(Runs::Selected) => chord(app, NotebookChord::Run),
-			Self::Run(Runs::All) => chord(app, NotebookChord::RunAll),
-			Self::Run(Runs::Cell(n)) => {
+			Self::Type(text) => type_text(app, id, &text.0)?,
+			Self::Run => chord(app, NotebookChord::Run),
+			Self::RunAll => chord(app, NotebookChord::RunAll),
+			Self::RunCell(n) => {
 				let key = app
 					.stage
 					.notebook(id)
@@ -311,27 +323,21 @@ impl Script {
 				kernel::run(app, id, &[key]);
 				app.render();
 			},
-			Self::Insert(place, kind) => {
-				ops::insert(app, id, *place, *kind, false);
+			Self::Insert { place, kind } => {
+				ops::insert(app, id, *place, kind.map_or(CellKind::Code, CellKind::from), false);
 				app.render();
 			},
-			Self::Kind(kind) => ops::set_kind(app, id, *kind),
+			Self::Kind(kind) => ops::set_kind(app, id, (*kind).into()),
 			Self::Delete => chord(app, NotebookChord::Delete),
 			Self::Undo => chord(app, NotebookChord::Undo),
 			Self::Redo => chord(app, NotebookChord::Redo),
-			Self::Move(up) => chord(
-				app,
-				if *up {
-					NotebookChord::MoveUp
-				} else {
-					NotebookChord::MoveDown
-				},
-			),
+			Self::MoveUp => chord(app, NotebookChord::MoveUp),
+			Self::MoveDown => chord(app, NotebookChord::MoveDown),
 			Self::Merge => chord(app, NotebookChord::Merge),
 			Self::Split => chord(app, NotebookChord::Split),
-			Self::Collapse(true) => chord(app, NotebookChord::CollapseInput),
-			Self::Collapse(false) => chord(app, NotebookChord::CollapseOutput),
-			Self::Clear(all) => chord(
+			Self::CollapseInput => chord(app, NotebookChord::CollapseInput),
+			Self::CollapseOutput => chord(app, NotebookChord::CollapseOutput),
+			Self::Clear { all } => chord(
 				app,
 				if *all {
 					NotebookChord::ClearAll
@@ -342,12 +348,16 @@ impl Script {
 			Self::Interrupt => chord(app, NotebookChord::Interrupt),
 			Self::Restart => kernel::restart(app, id, kernel::After::Nothing),
 			Self::Save => chord(app, NotebookChord::Save),
-			Self::Sheet(sheet) => super::set_sheet(app, id, *sheet),
-			Self::Find(text, with) => super::find::script(app, id, text, with.as_deref()),
-			Self::FindStep(back) => super::find::step(app, id, *back),
-			Self::Replace(all) => super::find::replace(app, id, *all),
+			Self::HideSheet => super::set_sheet(app, id, None),
+			Self::Sheet(sheet) => super::set_sheet(app, id, Some(*sheet)),
+			Self::Find { text, with } => {
+				super::find::script(app, id, &text.0, with.as_ref().map(|w| w.0.as_str()));
+			},
+			Self::FindNext => super::find::step(app, id, false),
+			Self::FindPrevious => super::find::step(app, id, true),
+			Self::Replace { all } => super::find::replace(app, id, *all),
 			Self::FindClose => super::find::close(app, id),
-			Self::FindOption(i) => super::find::toggle(app, id, *i),
+			Self::FindOption(toggle) => super::find::toggle(app, id, *toggle as usize),
 			Self::Complete => {
 				if !super::complete::wants_tab(app) {
 					return Err(CommandError::Failed(String::from(
@@ -425,74 +435,9 @@ fn fixture(name: &str) -> Result<PathBuf, String> {
 	Ok(path)
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Fixture(name) => write!(f, "notebook fixture {name}"),
-			Self::New => write!(f, "notebook new"),
-			Self::Open(path) => write!(f, "notebook open {path:?}"),
-			Self::Select(n) => write!(f, "notebook select {n}"),
-			Self::Edit => write!(f, "notebook edit"),
-			Self::Command => write!(f, "notebook command"),
-			Self::Type(text) => write!(f, "notebook type {}", text.replace('\n', "\\n")),
-			Self::Run(Runs::Selected) => write!(f, "notebook run"),
-			Self::Run(Runs::All) => write!(f, "notebook run all"),
-			Self::Run(Runs::Cell(n)) => write!(f, "notebook run {n}"),
-			Self::Insert(place, kind) => write!(
-				f,
-				"notebook insert {} {}",
-				if *place == ops::Place::Above {
-					"above"
-				} else {
-					"below"
-				},
-				kind_word(*kind)
-			),
-			Self::Kind(kind) => write!(f, "notebook kind {}", kind_word(*kind)),
-			Self::Delete => write!(f, "notebook delete"),
-			Self::Undo => write!(f, "notebook undo"),
-			Self::Redo => write!(f, "notebook redo"),
-			Self::Move(up) => write!(f, "notebook move {}", if *up { "up" } else { "down" }),
-			Self::Merge => write!(f, "notebook merge"),
-			Self::Split => write!(f, "notebook split"),
-			Self::Collapse(input) => {
-				write!(f, "notebook collapse {}", if *input { "input" } else { "output" })
-			},
-			Self::Clear(true) => write!(f, "notebook clear all"),
-			Self::Clear(false) => write!(f, "notebook clear"),
-			Self::Interrupt => write!(f, "notebook interrupt"),
-			Self::Restart => write!(f, "notebook restart"),
-			Self::Save => write!(f, "notebook save"),
-			Self::Wait => write!(f, "notebook wait"),
-			Self::Sheet(Some(sheet)) => write!(f, "notebook sheet {}", sheet.code()),
-			Self::Sheet(None) => write!(f, "notebook sheet none"),
-			Self::Find(text, None) => write!(f, "notebook find {}", text.replace('\n', "\\n")),
-			Self::Find(text, Some(with)) => {
-				write!(
-					f,
-					"notebook find {} replace {}",
-					text.replace('\n', "\\n"),
-					with.replace('\n', "\\n")
-				)
-			},
-			Self::FindStep(false) => write!(f, "notebook find-next"),
-			Self::FindStep(true) => write!(f, "notebook find-previous"),
-			Self::Replace(true) => write!(f, "notebook replace all"),
-			Self::Replace(false) => write!(f, "notebook replace"),
-			Self::FindClose => write!(f, "notebook find-close"),
-			Self::FindOption(i) => write!(f, "notebook find-option {}", FIND_OPTIONS[*i]),
-			Self::Complete => write!(f, "notebook complete"),
-			Self::Accept => write!(f, "notebook accept"),
-			Self::Inspect => write!(f, "notebook inspect"),
-			Self::Help(name) => write!(f, "notebook help {name}"),
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
-	use super::Script;
+	use super::{Script, Text};
 
 	#[test]
 	fn notebook_world_commands_print_back_as_they_parse() {
@@ -508,15 +453,20 @@ mod tests {
 			"notebook run all",
 			"notebook run 2",
 			"notebook insert below markdown",
+			"notebook insert above",
 			"notebook kind raw",
 			"notebook move up",
 			"notebook collapse output",
 			"notebook clear all",
+			"notebook clear",
 			"notebook sheet contents",
 			"notebook sheet none",
 			"notebook wait",
 			"notebook find df",
-			"notebook find total population replace count",
+			"notebook find \"total population\" replace count",
+			"notebook find df replace frame",
+			"notebook find (unclosed",
+			"notebook replace",
 			"notebook find-next",
 			"notebook find-previous",
 			"notebook replace all",
@@ -527,9 +477,20 @@ mod tests {
 			"notebook inspect",
 			"notebook help os.path.join",
 		] {
-			let words: Vec<&str> = text.split(' ').skip(1).collect();
-			let script = Script::parse(&words).expect(text);
+			let script: Script = text.parse().expect(text);
 			assert_eq!(script.to_string(), text);
+			assert_eq!(script.to_string().parse::<Script>().expect(text), script);
 		}
+	}
+
+	#[test]
+	fn notebook_text_reads_backslash_n_as_a_newline() {
+		let typed: Script = r"notebook type answer = 41 + 1\n".parse().unwrap();
+		assert_eq!(typed, Script::Type(Text(String::from("answer = 41 + 1\n"))));
+		let found: Script = "notebook find df replace frame".parse().unwrap();
+		assert_eq!(found, Script::Find {
+			text: Text(String::from("df")),
+			with: Some(Text(String::from("frame"))),
+		});
 	}
 }

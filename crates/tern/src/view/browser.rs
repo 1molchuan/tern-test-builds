@@ -15,14 +15,13 @@
 //! what a web view would report is the scenario's `webview` (`webview
 //! ".tn-pane.on .kit-web-page" title "…"`).
 
-use std::fmt;
-
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::browser::target;
 use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserView, Page, address};
 use stencil_ui::{NodeId, Ui, WebEvent};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
+use stencil_window::grammar::Grammar;
 
 use super::{Tern, commands::Command};
 use crate::settings::LinkTarget;
@@ -249,31 +248,28 @@ pub fn sync(app: &mut Tern) {
 }
 
 /// A `browser` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `browser open ["<address or search>"]`: a browser block beside the
-	/// focused pane (blank, its address field focused, without one).
-	Open(String),
-	/// `browser address`: focus the focused block's address field (⌘L).
+	/// Opens a browser block on an address or search beside the focused pane.
+	///
+	/// Without one the block opens blank, its address field focused.
+	#[op("browser open [{address}]")]
+	Open(Option<String>),
+	/// Focuses the focused browser block's address field (⌘L).
+	#[op("browser address")]
 	Address,
 }
 
 impl Script {
-	/// Parses the words after `browser`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		match words.first().copied() {
-			Some("open") => Ok(Self::Open(words[1..].join(" "))),
-			Some("address") => Ok(Self::Address),
-			_ => Err(String::from("browser takes open [\"<address>\"] or address")),
-		}
-	}
-
 	/// Runs it.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::Open(input) => {
-				let url = target(input).unwrap_or_default();
+				let url = input
+					.as_deref()
+					.and_then(target)
+					.unwrap_or_default();
 				open(app, &url);
 			},
 			Self::Address => {
@@ -282,16 +278,5 @@ impl Script {
 			},
 		}
 		Ok(Settle::After(SETTLED_MS))
-	}
-}
-
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Open(url) if url.is_empty() => write!(f, "browser open"),
-			Self::Open(url) => write!(f, "browser open {url:?}"),
-			Self::Address => write!(f, "browser address"),
-		}
 	}
 }

@@ -19,7 +19,7 @@
 //! - Find column: a bar matching column names (case option), ⏎ / ⇧⏎ or the
 //!   arrows step with wrap-around, the match is selected and scrolled to.
 
-use std::fmt;
+use std::{convert::Infallible, fmt, str::FromStr};
 
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem,
@@ -35,6 +35,7 @@ use stencil_sqlite::{
 use stencil_ui::{Component, Event, EventKind, Key, Modifiers, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use super::{
 	super::{Reload, SqliteView, dialogs},
@@ -1271,189 +1272,237 @@ impl Col {
 	}
 }
 
+/// Any text names a column; [`Col::resolve`] says whether the tab has it.
+impl FromStr for Col {
+	type Err = Infallible;
+
+	fn from_str(s: &str) -> Result<Self, Infallible> {
+		Ok(Self(s.to_owned()))
+	}
+}
+
 impl fmt::Display for Col {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		if !self.0.contains(char::is_whitespace) && !self.0.is_empty() {
-			f.write_str(&self.0)
-		} else {
-			write!(f, "{:?}", self.0)
+		f.write_str(&self.0)
+	}
+}
+
+impl Arg for Col {}
+
+/// The columns `sqlite browse unlock` makes a view's pseudo primary key,
+/// written `COL[,COL…]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PkColumns(pub Vec<String>);
+
+impl FromStr for PkColumns {
+	type Err = Infallible;
+
+	fn from_str(s: &str) -> Result<Self, Infallible> {
+		let names = s.split(',').map(str::trim).filter(|s| !s.is_empty());
+		Ok(Self(names.map(String::from).collect()))
+	}
+}
+
+impl fmt::Display for PkColumns {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&self.0.join(","))
+	}
+}
+
+impl Arg for PkColumns {}
+
+/// A column tools chord ([`Chord::is_columns`]) named by its id
+/// (`clear_filters`, `format_toolbar`, …).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColumnChord(pub Chord);
+
+impl ColumnChord {
+	/// Runs it on block `id`, when it applies there.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn run(self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
+		let Self(c) = self;
+		if !app.stage.sqlite(id).is_some_and(|v| applies(app, v, c)) {
+			return Err(CommandError::Failed(format!("{} can't run now", c.label())));
+		}
+		chord(app, id, c);
+		app.render();
+		Ok(Settle::Until { done: super::super::settled, then: super::super::world::SETTLE_MS })
+	}
+}
+
+impl FromStr for ColumnChord {
+	type Err = String;
+
+	fn from_str(s: &str) -> Result<Self, String> {
+		Chord::ALL
+			.into_iter()
+			.find(|c| c.is_columns() && c.id() == s)
+			.map(Self)
+			.ok_or_else(|| String::from("no column tools chord has that id"))
+	}
+}
+
+impl fmt::Display for ColumnChord {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.0.id())
+	}
+}
+
+impl Arg for ColumnChord {}
+
+/// A format toolbar action in a script.
+#[derive(Clone, Debug, PartialEq, Grammar)]
+pub enum Fmt {
+	/// Toggles bold.
+	#[op("bold")]
+	Bold,
+	/// Toggles italic.
+	#[op("italic")]
+	Italic,
+	/// Toggles underline.
+	#[op("underline")]
+	Underline,
+	/// Aligns left.
+	#[op("left")]
+	Left,
+	/// Centers.
+	#[op("center")]
+	Center,
+	/// Aligns right.
+	#[op("right")]
+	Right,
+	/// Justifies.
+	#[op("justify")]
+	Justify,
+	/// Clears the formats.
+	#[op("clear")]
+	Clear,
+	/// Sets the text color (`#rrggbb`; none clears it).
+	#[op("fg {color...}")]
+	Fg(String),
+	/// Sets the background color (`#rrggbb`; none clears it).
+	#[op("bg {color...}")]
+	Bg(String),
+	/// Sets the font family.
+	#[op("font {family...}")]
+	Font(String),
+	/// Sets the font size in points.
+	#[op("size {pt}")]
+	Size(f32),
+}
+
+impl Fmt {
+	/// Applies it to the selected cells of block `id`.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn run(&self, app: &mut Tern, id: u64) {
+		use formats::Change;
+		match self {
+			Self::Bold => formats::chord(app, id, Chord::Bold),
+			Self::Italic => formats::chord(app, id, Chord::Italic),
+			Self::Underline => formats::chord(app, id, Chord::Underline),
+			Self::Left => formats::chord(app, id, Chord::AlignLeft),
+			Self::Center => formats::chord(app, id, Chord::AlignCenter),
+			Self::Right => formats::chord(app, id, Chord::AlignRight),
+			Self::Justify => formats::chord(app, id, Chord::AlignJustify),
+			Self::Clear => formats::chord(app, id, Chord::ClearFormat),
+			Self::Fg(v) => formats::change(app, id, &Change::Fg(v.clone())),
+			Self::Bg(v) => formats::change(app, id, &Change::Bg(v.clone())),
+			Self::Font(v) => formats::change(app, id, &Change::Font(v.clone())),
+			Self::Size(v) => formats::change(app, id, &Change::Size(*v)),
 		}
 	}
 }
 
-/// A format toolbar action in a script.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Fmt {
-	/// A chord (bold, italic, underline, alignments, clear).
-	Chord(Chord),
-	/// A change with a value (fg, bg, font, size).
-	Change(formats::Change),
-}
-
 /// A `sqlite browse …` command of the column tools.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Grammar)]
 pub enum Script {
-	/// `filter COL [TEXT…]`: set (or clear) a column filter.
+	/// Sets a column filter; no text clears it.
+	#[op("sqlite browse filter {col} {text...}")]
 	Filter(Col, String),
-	/// `global [TEXT…]`: the global filter.
+	/// Sets the global filter; no text clears it.
+	#[op("sqlite browse global {text...}")]
 	Global(String),
-	/// `sort COL [add]`: a header click (⌘-click with `add`).
+	/// Sorts by a column as a header click does (`add`: a ⌘-click).
+	#[op("sqlite browse sort {col} [add]")]
 	Sort(Col, bool),
-	/// `hide COL`.
+	/// Hides a column.
+	#[op("sqlite browse hide {col}")]
 	Hide(Col),
-	/// `show-all`.
+	/// Shows every hidden column.
+	#[op("sqlite browse show-all")]
 	ShowAll,
-	/// `rowid on|off`.
-	Rowid(bool),
-	/// `freeze COL|off`.
-	Freeze(Option<Col>),
-	/// `width COL PX`.
+	/// Shows or hides the rowid column.
+	#[op("sqlite browse rowid {on}")]
+	Rowid(OnOff),
+	/// Unfreezes the columns.
+	#[op("sqlite browse freeze off")]
+	FreezeOff,
+	/// Freezes the columns up to a column.
+	#[op("sqlite browse freeze {col}")]
+	Freeze(Col),
+	/// Sets a column's width in px.
+	#[op("sqlite browse width {col} {px}")]
 	Width(Col, u16),
-	/// `format COL KEY|EXPR…`: a display format (preset key, `default`,
-	/// or a custom expression, vetted).
+	/// Sets a column's display format.
+	///
+	/// The format is a preset key, `default`, or a custom expression, which
+	/// goes through the display format dialog to be vetted.
+	#[op("sqlite browse format {col} {format...}")]
 	Format(Col, String),
-	/// `format-dialog COL`.
+	/// Opens a column's display format dialog.
+	#[op("sqlite browse format-dialog {col}")]
 	FormatDialog(Col),
-	/// `condformat COL FILTER…`: add a format from a filter text.
+	/// Adds a conditional format to a column from a filter text.
+	#[op("sqlite browse condformat {col} {filter...}")]
 	CondFormat(Col, String),
-	/// `condformats COL`: the manager.
+	/// Opens a column's conditional formats manager.
+	#[op("sqlite browse condformats {col}")]
 	CondFormats(Col),
-	/// `condformats-add` / `condformats-save`: the manager's buttons.
+	/// Presses the conditional formats manager's Add button.
+	#[op("sqlite browse condformats-add")]
 	ManagerAdd,
-	/// Save in the manager.
+	/// Presses the conditional formats manager's Save button.
+	#[op("sqlite browse condformats-save")]
 	ManagerSave,
-	/// `fmt bold|italic|underline|left|center|right|justify|clear|fg HEX|bg
-	/// HEX|font NAME|size N`.
+	/// Runs a format toolbar action on the selected cells.
+	#[op("sqlite browse fmt {action...}")]
 	Fmt(Fmt),
-	/// `select-col COL`.
+	/// Selects a column.
+	#[op("sqlite browse select-col {col}")]
 	SelectCol(Col),
-	/// `findcol TEXT…` (opens the bar), `findcol-next`, `findcol-prev`.
+	/// Opens the Find column bar and searches for the text.
+	#[op("sqlite browse findcol {text...}")]
 	FindCol(String),
-	/// Next match.
-	FindNext(bool),
-	/// `unlock COL[,COL…]` or `lock`.
-	Unlock(Vec<String>),
-	/// `encoding [all] NAME`.
+	/// Steps Find column to the next match.
+	#[op("sqlite browse findcol-next")]
+	FindNext,
+	/// Steps Find column to the previous match.
+	#[op("sqlite browse findcol-prev")]
+	FindPrev,
+	/// Unlocks view editing with a pseudo primary key of the columns.
+	#[op("sqlite browse unlock {columns}")]
+	Unlock(PkColumns),
+	/// Locks view editing again (drops the pseudo primary key).
+	#[op("sqlite browse lock")]
+	Lock,
+	/// Sets the text encoding of the table, or of every table with `all`.
+	#[op("sqlite browse encoding [all] {name...}")]
 	Encoding(bool, String),
-	/// `saveview NAME`.
+	/// Saves the current filter and sort as a view.
+	#[op("sqlite browse saveview {name...}")]
 	SaveView(String),
-	/// `header-menu COL`.
+	/// Opens a column's header menu.
+	#[op("sqlite browse header-menu {col}")]
 	HeaderMenu(Col),
-	/// `filter-menu COL`.
+	/// Opens a column's filter menu.
+	#[op("sqlite browse filter-menu {col}")]
 	FilterMenu(Col),
-	/// `filter-help`.
+	/// Opens the filter syntax help.
+	#[op("sqlite browse filter-help")]
 	FilterHelp,
-	/// A chord by its id (`clear_filters`, `format_toolbar`, …).
-	Chord(Chord),
 }
-
-/// The words [`Script::parse`] takes first.
-const WORDS: [&str; 24] = [
-	"filter",
-	"global",
-	"sort",
-	"hide",
-	"show-all",
-	"rowid",
-	"freeze",
-	"width",
-	"format",
-	"format-dialog",
-	"condformat",
-	"condformats",
-	"condformats-add",
-	"condformats-save",
-	"fmt",
-	"select-col",
-	"findcol",
-	"findcol-next",
-	"findcol-prev",
-	"unlock",
-	"lock",
-	"encoding",
-	"saveview",
-	"header-menu",
-];
 
 impl Script {
-	/// Whether `word` starts one of its commands (or names a column chord).
-	pub fn handles(word: &str) -> bool {
-		WORDS.contains(&word)
-			|| matches!(word, "filter-menu" | "filter-help")
-			|| Chord::ALL.iter().any(|c| c.is_columns() && c.id() == word)
-	}
-
-	/// Parses the words after `sqlite browse`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = |from: usize| {
-			words
-				.get(from..)
-				.map(|w| w.join(" "))
-				.unwrap_or_default()
-				.trim_matches('"')
-				.to_owned()
-		};
-		let col = |at: usize| {
-			words
-				.get(at)
-				.map(|w| Col(w.trim_matches('"').to_owned()))
-				.ok_or_else(|| String::from("missing column"))
-		};
-		Ok(match words.first().copied() {
-			Some("filter") => Self::Filter(col(1)?, rest(2)),
-			Some("global") => Self::Global(rest(1)),
-			Some("sort") => Self::Sort(col(1)?, words.get(2) == Some(&"add")),
-			Some("hide") => Self::Hide(col(1)?),
-			Some("show-all") => Self::ShowAll,
-			Some("rowid") => Self::Rowid(words.get(1) != Some(&"off")),
-			Some("freeze") => Self::Freeze(if words.get(1) == Some(&"off") {
-				None
-			} else {
-				Some(col(1)?)
-			}),
-			Some("width") => Self::Width(
-				col(1)?,
-				words
-					.get(2)
-					.and_then(|w| w.parse().ok())
-					.ok_or("width COL PX")?,
-			),
-			Some("format") => Self::Format(col(1)?, rest(2)),
-			Some("format-dialog") => Self::FormatDialog(col(1)?),
-			Some("condformat") => Self::CondFormat(col(1)?, rest(2)),
-			Some("condformats") => Self::CondFormats(col(1)?),
-			Some("condformats-add") => Self::ManagerAdd,
-			Some("condformats-save") => Self::ManagerSave,
-			Some("fmt") => Self::Fmt(parse_fmt(&words[1..])?),
-			Some("select-col") => Self::SelectCol(col(1)?),
-			Some("findcol") => Self::FindCol(rest(1)),
-			Some("findcol-next") => Self::FindNext(true),
-			Some("findcol-prev") => Self::FindNext(false),
-			Some("unlock") => Self::Unlock(
-				rest(1)
-					.split(',')
-					.map(str::trim)
-					.filter(|s| !s.is_empty())
-					.map(String::from)
-					.collect(),
-			),
-			Some("lock") => Self::Unlock(Vec::new()),
-			Some("encoding") if words.get(1) == Some(&"all") => Self::Encoding(true, rest(2)),
-			Some("encoding") => Self::Encoding(false, rest(1)),
-			Some("saveview") => Self::SaveView(rest(1)),
-			Some("header-menu") => Self::HeaderMenu(col(1)?),
-			Some("filter-menu") => Self::FilterMenu(col(1)?),
-			Some("filter-help") => Self::FilterHelp,
-			Some(word) => Self::Chord(
-				Chord::ALL
-					.into_iter()
-					.find(|c| c.is_columns() && c.id() == word)
-					.ok_or_else(|| format!("unknown command: sqlite browse {}", words.join(" ")))?,
-			),
-			None => return Err(String::from("missing command")),
-		})
-	}
-
 	/// Runs it on block `id`.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
@@ -1491,13 +1540,11 @@ impl Script {
 				hide(app, id, Some(col));
 			},
 			Self::ShowAll => show_all(app, id),
-			Self::Rowid(on) => show_rowid(app, id, Some(*on)),
-			Self::Freeze(c) => match c {
-				Some(c) => {
-					let col = at(app, c)?;
-					update(app, id, |s| s.frozen_columns = col + 1);
-				},
-				None => update(app, id, |s| s.frozen_columns = 0),
+			Self::Rowid(on) => show_rowid(app, id, Some(on.on())),
+			Self::FreezeOff => update(app, id, |s| s.frozen_columns = 0),
+			Self::Freeze(c) => {
+				let col = at(app, c)?;
+				update(app, id, |s| s.frozen_columns = col + 1);
 			},
 			Self::Width(c, px) => {
 				let col = at(app, c)?;
@@ -1542,8 +1589,7 @@ impl Script {
 				let primary = matches!(self, Self::ManagerSave);
 				condformats::press(app, id, primary);
 			},
-			Self::Fmt(Fmt::Chord(c)) => formats::chord(app, id, *c),
-			Self::Fmt(Fmt::Change(c)) => formats::change(app, id, c),
+			Self::Fmt(action) => action.run(app, id),
 			Self::SelectCol(c) => {
 				let col = at(app, c)?;
 				select_column(app, id, col);
@@ -1555,9 +1601,11 @@ impl Script {
 				}
 				search(app, id, true, true);
 			},
-			Self::FindNext(forward) => step(app, id, *forward),
-			Self::Unlock(pk) if pk.is_empty() => set_pseudo_pk(app, id, &[]),
-			Self::Unlock(pk) => check_pseudo_pk(app, id, pk.clone()),
+			Self::FindNext => step(app, id, true),
+			Self::FindPrev => step(app, id, false),
+			Self::Lock => set_pseudo_pk(app, id, &[]),
+			Self::Unlock(PkColumns(pk)) if pk.is_empty() => set_pseudo_pk(app, id, &[]),
+			Self::Unlock(PkColumns(pk)) => check_pseudo_pk(app, id, pk.clone()),
 			Self::Encoding(all, name) => set_encoding(app, id, name, *all),
 			Self::SaveView(name) => create_view(app, id, name),
 			Self::HeaderMenu(c) => {
@@ -1574,119 +1622,9 @@ impl Script {
 				let (x, y) = point(app, 1);
 				filters::help(app, id, x, y + 32.0);
 			},
-			Self::Chord(c) => {
-				let ready = app.stage.sqlite(id).is_some_and(|v| applies(app, v, *c));
-				if !ready {
-					return Err(fail(format!("{} can't run now", c.label())));
-				}
-				chord(app, id, *c);
-			},
 		}
 		app.render();
 		Ok(Settle::Until { done: super::super::settled, then: super::super::world::SETTLE_MS })
-	}
-}
-
-/// Parses `fmt …` words.
-fn parse_fmt(words: &[&str]) -> Result<Fmt, String> {
-	use formats::Change;
-	let arg = || {
-		words
-			.get(1..)
-			.map(|w| w.join(" "))
-			.unwrap_or_default()
-			.trim_matches('"')
-			.to_owned()
-	};
-	Ok(match words.first().copied() {
-		Some("bold") => Fmt::Chord(Chord::Bold),
-		Some("italic") => Fmt::Chord(Chord::Italic),
-		Some("underline") => Fmt::Chord(Chord::Underline),
-		Some("left") => Fmt::Chord(Chord::AlignLeft),
-		Some("center") => Fmt::Chord(Chord::AlignCenter),
-		Some("right") => Fmt::Chord(Chord::AlignRight),
-		Some("justify") => Fmt::Chord(Chord::AlignJustify),
-		Some("clear") => Fmt::Chord(Chord::ClearFormat),
-		Some("fg") => Fmt::Change(Change::Fg(arg())),
-		Some("bg") => Fmt::Change(Change::Bg(arg())),
-		Some("font") => Fmt::Change(Change::Font(arg())),
-		Some("size") => Fmt::Change(Change::Size(arg().parse().map_err(|_| "fmt size N")?)),
-		_ => {
-			return Err(String::from(
-				"fmt takes bold, italic, underline, left, center, right, justify, clear, fg HEX, bg \
-				 HEX, font NAME, size N",
-			));
-		},
-	})
-}
-
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		use formats::Change;
-		let tail = |s: &str| {
-			if s.is_empty() {
-				String::new()
-			} else {
-				format!(" {s}")
-			}
-		};
-		match self {
-			Self::Filter(c, t) => write!(f, "sqlite browse filter {c}{}", tail(t)),
-			Self::Global(t) => write!(f, "sqlite browse global{}", tail(t)),
-			Self::Sort(c, add) => {
-				write!(f, "sqlite browse sort {c}{}", if *add { " add" } else { "" })
-			},
-			Self::Hide(c) => write!(f, "sqlite browse hide {c}"),
-			Self::ShowAll => f.write_str("sqlite browse show-all"),
-			Self::Rowid(on) => write!(f, "sqlite browse rowid {}", if *on { "on" } else { "off" }),
-			Self::Freeze(Some(c)) => write!(f, "sqlite browse freeze {c}"),
-			Self::Freeze(None) => f.write_str("sqlite browse freeze off"),
-			Self::Width(c, px) => write!(f, "sqlite browse width {c} {px}"),
-			Self::Format(c, k) => write!(f, "sqlite browse format {c}{}", tail(k)),
-			Self::FormatDialog(c) => write!(f, "sqlite browse format-dialog {c}"),
-			Self::CondFormat(c, t) => write!(f, "sqlite browse condformat {c}{}", tail(t)),
-			Self::CondFormats(c) => write!(f, "sqlite browse condformats {c}"),
-			Self::ManagerAdd => f.write_str("sqlite browse condformats-add"),
-			Self::ManagerSave => f.write_str("sqlite browse condformats-save"),
-			Self::Fmt(Fmt::Chord(c)) => {
-				let word = match c {
-					Chord::Bold => "bold",
-					Chord::Italic => "italic",
-					Chord::Underline => "underline",
-					Chord::AlignLeft => "left",
-					Chord::AlignCenter => "center",
-					Chord::AlignRight => "right",
-					Chord::AlignJustify => "justify",
-					_ => "clear",
-				};
-				write!(f, "sqlite browse fmt {word}")
-			},
-			Self::Fmt(Fmt::Change(c)) => match c {
-				Change::Fg(v) => write!(f, "sqlite browse fmt fg {v}"),
-				Change::Bg(v) => write!(f, "sqlite browse fmt bg {v}"),
-				Change::Font(v) => write!(f, "sqlite browse fmt font {v}"),
-				Change::Size(v) => write!(f, "sqlite browse fmt size {v}"),
-				Change::Bold(_) => f.write_str("sqlite browse fmt bold"),
-				Change::Italic(_) => f.write_str("sqlite browse fmt italic"),
-				Change::Underline(_) => f.write_str("sqlite browse fmt underline"),
-				Change::Align(a) => write!(f, "sqlite browse fmt {}", a.label().to_lowercase()),
-			},
-			Self::SelectCol(c) => write!(f, "sqlite browse select-col {c}"),
-			Self::FindCol(t) => write!(f, "sqlite browse findcol{}", tail(t)),
-			Self::FindNext(true) => f.write_str("sqlite browse findcol-next"),
-			Self::FindNext(false) => f.write_str("sqlite browse findcol-prev"),
-			Self::Unlock(pk) if pk.is_empty() => f.write_str("sqlite browse lock"),
-			Self::Unlock(pk) => write!(f, "sqlite browse unlock {}", pk.join(",")),
-			Self::Encoding(all, n) => {
-				write!(f, "sqlite browse encoding{}{}", if *all { " all" } else { "" }, tail(n))
-			},
-			Self::SaveView(n) => write!(f, "sqlite browse saveview {n}"),
-			Self::HeaderMenu(c) => write!(f, "sqlite browse header-menu {c}"),
-			Self::FilterMenu(c) => write!(f, "sqlite browse filter-menu {c}"),
-			Self::FilterHelp => f.write_str("sqlite browse filter-help"),
-			Self::Chord(c) => write!(f, "sqlite browse {}", c.id()),
-		}
 	}
 }
 
@@ -1735,26 +1673,28 @@ mod tests {
 
 	#[test]
 	fn scripts_round_trip() {
-		for line in [
-			"filter title >5",
-			"filter 2",
-			"global rock 19",
-			"sort year add",
-			"freeze off",
-			"width title 180",
-			"format year epoch",
-			"condformat year >1990",
-			"fmt bg #ff0000",
-			"fmt bold",
-			"unlock id,title",
-			"lock",
-			"encoding all windows-1252",
-			"clear_filters",
-			"format_toolbar",
+		for (line, spelled) in [
+			("sqlite browse filter title >5", "sqlite browse filter title >5"),
+			("sqlite browse filter 2", "sqlite browse filter 2"),
+			("sqlite browse global rock 19", "sqlite browse global \"rock 19\""),
+			("sqlite browse sort year add", "sqlite browse sort year add"),
+			("sqlite browse rowid off", "sqlite browse rowid off"),
+			("sqlite browse freeze off", "sqlite browse freeze off"),
+			("sqlite browse freeze year", "sqlite browse freeze year"),
+			("sqlite browse width title 180", "sqlite browse width title 180"),
+			("sqlite browse format year epoch", "sqlite browse format year epoch"),
+			("sqlite browse condformat year >1990", "sqlite browse condformat year >1990"),
+			("sqlite browse fmt bg \"#ff0000\"", "sqlite browse fmt bg \"#ff0000\""),
+			("sqlite browse fmt bold", "sqlite browse fmt bold"),
+			("sqlite browse fmt font Helvetica Neue", "sqlite browse fmt font \"Helvetica Neue\""),
+			("sqlite browse unlock id,title", "sqlite browse unlock id,title"),
+			("sqlite browse lock", "sqlite browse lock"),
+			("sqlite browse encoding all windows-1252", "sqlite browse encoding all windows-1252"),
+			("sqlite browse findcol-prev", "sqlite browse findcol-prev"),
 		] {
-			let words: Vec<&str> = line.split(' ').collect();
-			let script = Script::parse(&words).unwrap();
-			assert_eq!(script.to_string(), format!("sqlite browse {line}"));
+			let script: Script = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+			assert_eq!(script.to_string(), spelled, "{line}");
+			assert_eq!(spelled.parse::<Script>(), Ok(script), "{spelled}");
 		}
 	}
 }

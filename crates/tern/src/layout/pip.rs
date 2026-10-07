@@ -10,18 +10,25 @@
 //! pane lifts out of the tree and back into exactly the split it left
 //! ([`Node::lift`], [`Node::restore`]).
 
+use stencil_window::grammar::Grammar;
+
 use super::{Axis, Dir, Floor, Node, Rect, Split};
 
-/// A corner of a `PiP`'s frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+/// A corner of a `PiP`'s frame, spelled by its short name in world commands
+/// (`pip corner br`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Grammar)]
 pub enum Corner {
 	/// Top left.
+	#[op("tl")]
 	TopLeft,
 	/// Top right.
+	#[op("tr")]
 	TopRight,
 	/// Bottom left.
+	#[op("bl")]
 	BottomLeft,
 	/// Bottom right.
+	#[op("br")]
 	BottomRight,
 }
 
@@ -102,11 +109,13 @@ impl Corner {
 }
 
 /// A side of a `PiP`'s frame a `PiP` stashes against.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Grammar)]
 pub enum Side {
 	/// The left edge.
+	#[op("left")]
 	Left,
 	/// The right edge.
+	#[op("right")]
 	Right,
 }
 

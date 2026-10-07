@@ -63,7 +63,8 @@ mod plugins;
 mod prompt;
 mod segments;
 
-use std::{fmt, path::PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use stencil_icons::Icon;
@@ -71,45 +72,59 @@ use stencil_kit::prefs::{self as kit, Form, Group, PrefsApp};
 use stencil_ui::{
 	Event, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, css::Length, ui,
 };
+use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
 pub use self::databases::dialog;
-use super::{Tern, menus, palette, stage, zoom};
+use super::{Tern, fixture::Fixture, menus, palette, stage, zoom};
 use crate::settings::{DEFAULT_PREFS_WIDTH, MIN_PREFS_WIDTH, Settings};
 
 /// The widest sheet, as a fraction of the panel.
 const MAX_WIDTH: f32 = 0.6;
 
-/// A preferences page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A preferences page, spelled by its slug (`prefs appearance`, the
+/// `state` JSON's `page`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Page {
 	/// Shell, agent command, tabs, selection.
+	#[op("general")]
 	General,
 	/// Themes, appearance, interface style.
+	#[op("appearance")]
 	Appearance,
 	/// Program surfaces and the built-in profile.
+	#[op("terminal")]
 	Terminal,
 	/// The SQLite block's preferences.
+	#[op("databases")]
 	Databases,
 	/// Notebook blocks: the kernel, running, editing, outputs, saving.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[op("notebooks")]
 	Notebooks,
 	/// Carly: her model, memory, voice and heartbeat.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[op("carly")]
 	Carly,
 	/// Every shortcut.
+	#[op("keyboard")]
 	Keyboard,
 	/// Git blocks and the focused repository.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[op("git")]
 	Git,
 	/// Plugins: which load, reload, install.
+	#[op("plugins")]
 	Plugins,
 	/// The session daemon and launch.
+	#[op("sessions")]
 	Sessions,
 	/// Remote hosts and their keys.
+	#[op("hosts")]
 	Hosts,
 	/// Files and one-time offers.
+	#[op("advanced")]
 	Advanced,
 }
 
@@ -143,32 +158,6 @@ impl Page {
 		Self::Hosts,
 		Self::Advanced,
 	];
-
-	/// The page's slug (world commands: `prefs <slug>`).
-	pub const fn slug(self) -> &'static str {
-		match self {
-			Self::General => "general",
-			Self::Appearance => "appearance",
-			Self::Terminal => "terminal",
-			Self::Databases => "databases",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::Notebooks => "notebooks",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::Carly => "carly",
-			Self::Keyboard => "keyboard",
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::Git => "git",
-			Self::Plugins => "plugins",
-			Self::Sessions => "sessions",
-			Self::Hosts => "hosts",
-			Self::Advanced => "advanced",
-		}
-	}
-
-	/// The page with `slug`.
-	pub fn from_slug(slug: &str) -> Option<Self> {
-		Self::ALL.into_iter().find(|p| p.slug() == slug)
-	}
 }
 
 impl kit::Page for Page {
@@ -780,7 +769,7 @@ pub fn state(app: &Tern) -> Value {
 	match p.kit.page() {
 		None => Value::Null,
 		Some(page) => json!({
-			"page": page.slug(),
+			"page": page.to_string(),
 			"query": p.kit.query(),
 			"preview": p.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
 			"prompt_preview": prompt::state(app),
@@ -789,60 +778,30 @@ pub fn state(app: &Tern) -> Value {
 }
 
 /// A preferences world command (see `world`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `prefs [<page>]`: open the page (default: the open one, else
-	/// General).
-	Open(Option<Page>),
-	/// `prefs search "<query>"`: type into the search field.
+	/// Types the query into the preferences search field, opening the page
+	/// first.
+	#[op("prefs search {query...}")]
 	Search(String),
-	/// `prefs preview "<theme>"`: preview a theme in the gallery as if
-	/// hovered.
+	/// Previews a theme in the preferences gallery as if hovered.
+	#[op("prefs preview {theme}")]
 	Preview(String),
-	/// `prefs known-hosts "<file>"`: read pinned host keys from this file.
-	KnownHosts(PathBuf),
-	/// `prefs close`.
+	/// Makes the Hosts page read pinned host keys from the file instead of
+	/// Tern's `known_hosts`.
+	#[op("prefs known-hosts {file}")]
+	KnownHosts(Fixture),
+	/// Closes the preferences page.
+	#[op("prefs close")]
 	Close,
+	/// Opens the preferences page (default: the open one, else General).
+	///
+	/// Last, so `prefs close` and the others are never read as a page.
+	#[op("prefs [{page}]")]
+	Open(Option<Page>),
 }
 
 impl Script {
-	/// Parses the words after `prefs`; `resolve` turns a fixture path into
-	/// a real one.
-	///
-	/// # Errors
-	/// An unknown page or subcommand, or a missing argument.
-	pub fn parse(
-		words: &[&str],
-		resolve: impl Fn(&str) -> Result<PathBuf, String>,
-	) -> Result<Self, String> {
-		let rest = || {
-			words
-				.get(1..)
-				.map(|w| w.join(" "))
-				.filter(|w| !w.is_empty())
-		};
-		match words.first().copied() {
-			None => Ok(Self::Open(None)),
-			Some("search") => Ok(Self::Search(rest().unwrap_or_default())),
-			Some("preview") => rest()
-				.map(Self::Preview)
-				.ok_or_else(|| String::from("prefs preview takes a theme")),
-			Some("known-hosts") => rest()
-				.ok_or_else(|| String::from("prefs known-hosts takes a file"))
-				.and_then(|p| resolve(&p))
-				.map(Self::KnownHosts),
-			Some("close") => Ok(Self::Close),
-			Some(slug) => Page::from_slug(slug)
-				.map(|p| Self::Open(Some(p)))
-				.ok_or_else(|| {
-					format!(
-						"prefs takes a page ({}), search, preview, known-hosts or close",
-						Page::ALL.map(Page::slug).join(", ")
-					)
-				}),
-		}
-	}
-
 	/// Runs it and settles.
 	///
 	/// # Errors
@@ -865,7 +824,7 @@ impl Script {
 					.ok_or_else(|| CommandError::Failed(format!("no theme called {name:?}")))?;
 				appearance::preview(app, Some(index));
 			},
-			Self::KnownHosts(path) => {
+			Self::KnownHosts(Fixture(path)) => {
 				app.prefs.known = Some(path.clone());
 				kit::refresh(app);
 				app.render();
@@ -873,18 +832,5 @@ impl Script {
 			Self::Close => close(app),
 		}
 		Ok(Settle::After(450.0))
-	}
-}
-
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Open(None) => write!(f, "prefs"),
-			Self::Open(Some(page)) => write!(f, "prefs {}", page.slug()),
-			Self::Search(query) => write!(f, "prefs search {query:?}"),
-			Self::Preview(name) => write!(f, "prefs preview {name:?}"),
-			Self::KnownHosts(path) => write!(f, "prefs known-hosts {:?}", path.display().to_string()),
-			Self::Close => write!(f, "prefs close"),
-		}
 	}
 }

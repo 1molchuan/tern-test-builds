@@ -61,6 +61,7 @@ pub mod filesworld;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod fileworld;
 pub mod find;
+pub mod fixture;
 pub mod fps;
 pub mod gate;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

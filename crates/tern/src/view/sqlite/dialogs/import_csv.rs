@@ -18,17 +18,9 @@
 //! or Stop). Files imported stay listed as done; the dialog closes once
 //! none is left. The options are remembered for next time.
 //!
-//! World verbs (`sqlite dialogs …` while it is open):
-//! `header on|off`, `separator comma|semicolon|tab|pipe|other C|code N`,
-//! `quote double|single|none|other C|code N`, `encoding NAME`,
-//! `trim on|off`, `separate on|off`, `advanced on|off`,
-//! `no-types on|off`, `local on|off`, `fail-missing on|off`,
-//! `ignore-defaults on|off`, `conflict abort|ignore|replace`,
-//! `sanitize on|off`, `table NAME`, `file N` (preview it),
-//! `file N on|off`, `file N table NAME`, `all on|off`, `match-similar`,
-//! `answer yes|no|all|cancel`.
+//! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::{collections::VecDeque, num::NonZero, path::PathBuf};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -42,8 +34,12 @@ use stencil_sqlite::import::{
 	Proceed, Source,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
-use stencil_window::{DialogResult, FileFilter, OpenDialog, Pick};
+use stencil_window::{
+	DialogResult, FileFilter, OpenDialog, Pick,
+	grammar::{Grammar, OnOff},
+};
 
+use super::Words;
 use super::super::grid::{GridArea, key as grid_key};
 use crate::{settings::sqlite::DialogMemory, view::Tern};
 
@@ -115,6 +111,21 @@ struct CharSetting {
 }
 
 impl CharSetting {
+	/// The setting picking `pick`, the typed fields empty.
+	const fn pick(pick: CharPick) -> Self {
+		Self { pick, other: String::new(), code: 0 }
+	}
+
+	/// Other (printable) with `text` typed.
+	fn other(text: &str) -> Self {
+		Self { pick: CharPick::Other, other: text.to_owned(), code: 0 }
+	}
+
+	/// Other (code) with `code`.
+	const fn code(code: u32) -> Self {
+		Self { pick: CharPick::Code, other: String::new(), code }
+	}
+
 	/// The setting showing `c` (DB4S `setSeparatorChar`/`setQuoteChar`):
 	/// a named character, None when offered, a printable character typed
 	/// in, else its code.
@@ -396,24 +407,32 @@ struct CharControls {
 	code:   NumberHandle,
 }
 
-/// The on/off options.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The on/off options, as world words name them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 enum Flag {
 	/// Column names in first line.
+	#[op("header")]
 	Header,
 	/// Trim fields.
+	#[op("trim")]
 	Trim,
 	/// Separate tables.
+	#[op("separate")]
 	Separate,
 	/// Disable data type detection.
+	#[op("no-types")]
 	NoTypes,
 	/// Use local number conventions.
+	#[op("local")]
 	Local,
 	/// Fail on missing values.
+	#[op("fail-missing")]
 	FailMissing,
 	/// Ignore default values.
+	#[op("ignore-defaults")]
 	IgnoreDefaults,
 	/// Replace non-alphanumeric characters in column names.
+	#[op("sanitize")]
 	Sanitize,
 }
 
@@ -1847,112 +1866,208 @@ pub(super) fn state(d: &ImportCsv) -> serde_json::Value {
 	})
 }
 
-/// A separator or quote as a world command words it: a name, the
-/// character itself, `none`, `other C` or `code N`.
-fn char_word(which: Which, words: &[&str]) -> Result<CharSetting, String> {
-	let presets: &[char] = match which {
-		Which::Separator => &SEPARATORS,
-		Which::Quote => &QUOTES,
-	};
-	let setting = |pick: CharPick| CharSetting { pick, other: String::new(), code: 0 };
-	match (which, words) {
-		(Which::Separator, ["comma"]) => Ok(setting(CharPick::Char(','))),
-		(Which::Separator, ["semicolon"]) => Ok(setting(CharPick::Char(';'))),
-		(Which::Separator, ["tab"]) => Ok(setting(CharPick::Char('\t'))),
-		(Which::Separator, ["pipe"]) => Ok(setting(CharPick::Char('|'))),
-		(Which::Quote, ["double"]) => Ok(setting(CharPick::Char('"'))),
-		(Which::Quote, ["single"]) => Ok(setting(CharPick::Char('\''))),
-		(Which::Quote, ["none"]) => Ok(setting(CharPick::None)),
-		(_, ["other", c]) => {
-			Ok(CharSetting { pick: CharPick::Other, other: (*c).to_owned(), code: 0 })
-		},
-		(_, ["code", n]) => {
-			let code = n
-				.parse::<u32>()
-				.map_err(|_| format!("{n:?} isn't a character code"))?;
-			Ok(CharSetting { pick: CharPick::Code, other: String::new(), code })
-		},
-		(_, [c]) if c.chars().count() == 1 => Ok(CharSetting::of(c.chars().next(), presets, false)),
-		_ => Err(String::from(match which {
-			Which::Separator => "separator takes comma, semicolon, tab, pipe, other C or code N",
-			Which::Quote => "quote takes double, single, none, other C or code N",
-		})),
+/// A field separator as world words name it.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+enum SepMark {
+	/// `,`.
+	#[op("comma")]
+	Comma,
+	/// `;`.
+	#[op("semicolon")]
+	Semicolon,
+	/// A tab.
+	#[op("tab")]
+	Tab,
+	/// `|`.
+	#[op("pipe")]
+	Pipe,
+	/// Other, with its text.
+	#[op("other {text}")]
+	Other(String),
+	/// A character by its code.
+	#[op("code {code}")]
+	Code(u32),
+	/// The character itself (a preset when it is one).
+	#[op("{c}")]
+	Char(char),
+}
+
+impl SepMark {
+	/// The setting it names.
+	fn setting(&self) -> CharSetting {
+		match self {
+			Self::Comma => CharSetting::pick(CharPick::Char(',')),
+			Self::Semicolon => CharSetting::pick(CharPick::Char(';')),
+			Self::Tab => CharSetting::pick(CharPick::Char('\t')),
+			Self::Pipe => CharSetting::pick(CharPick::Char('|')),
+			Self::Other(text) => CharSetting::other(text),
+			Self::Code(code) => CharSetting::code(*code),
+			Self::Char(c) => CharSetting::of(Some(*c), &SEPARATORS, false),
+		}
 	}
 }
 
+/// A quote character as world words name it.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+enum QuoteMark {
+	/// `"`.
+	#[op("double")]
+	Double,
+	/// `'`.
+	#[op("single")]
+	Single,
+	/// No quoting.
+	#[op("none")]
+	None,
+	/// Other, with its text.
+	#[op("other {text}")]
+	Other(String),
+	/// A character by its code.
+	#[op("code {code}")]
+	Code(u32),
+	/// The character itself (a preset when it is one).
+	#[op("{c}")]
+	Char(char),
+}
+
+impl QuoteMark {
+	/// The setting it names.
+	fn setting(&self) -> CharSetting {
+		match self {
+			Self::Double => CharSetting::pick(CharPick::Char('"')),
+			Self::Single => CharSetting::pick(CharPick::Char('\'')),
+			Self::None => CharSetting::pick(CharPick::None),
+			Self::Other(text) => CharSetting::other(text),
+			Self::Code(code) => CharSetting::code(*code),
+			Self::Char(c) => CharSetting::of(Some(*c), &QUOTES, false),
+		}
+	}
+}
+
+/// A conflict strategy as world words name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+enum Strategy {
+	/// Abort the import.
+	#[op("abort")]
+	Abort,
+	/// Skip the row.
+	#[op("ignore")]
+	Ignore,
+	/// Replace the existing row.
+	#[op("replace")]
+	Replace,
+}
+
+/// An answer to the inline question as world words name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+enum Reply {
+	/// Yes.
+	#[op("yes")]
+	Yes,
+	/// No.
+	#[op("no")]
+	No,
+	/// Yes to All.
+	#[op("all")]
+	All,
+	/// Cancel.
+	#[op("cancel")]
+	Cancel,
+}
+
+/// The dialog's world words: the words after `sqlite dialogs` while it is
+/// open. Files are numbered from 1.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+enum Verb {
+	/// Folds or unfolds the advanced options.
+	#[op("advanced {on}")]
+	Advanced(OnOff),
+	/// Sets the field separator.
+	#[op("separator {mark...}")]
+	Separator(SepMark),
+	/// Sets the quote character.
+	#[op("quote {mark...}")]
+	Quote(QuoteMark),
+	/// Picks an encoding by name (others: Other, with the name typed).
+	#[op("encoding {name}")]
+	Encoding(String),
+	/// Sets the conflict strategy.
+	#[op("conflict {strategy}")]
+	Conflict(Strategy),
+	/// Names the table (the previewed file's, with separate tables).
+	#[op("table {name}")]
+	Table(String),
+	/// Previews a file.
+	#[op("file {row}")]
+	File(NonZero<usize>),
+	/// Names a file's own table (separate tables).
+	#[op("file {row} table {name}")]
+	FileTable(NonZero<usize>, String),
+	/// Checks or unchecks a file.
+	#[op("file {row} {on}")]
+	FileChecked(NonZero<usize>, OnOff),
+	/// Checks or unchecks every file left.
+	#[op("all {on}")]
+	All(OnOff),
+	/// Checks the files shaped like the previewed one, unchecking the others.
+	#[op("match-similar")]
+	MatchSimilar,
+	/// Answers the inline question about an existing table.
+	#[op("answer {reply}")]
+	Answer(Reply),
+	/// Turns an on/off option on or off.
+	#[op("{flag} {on}")]
+	Flag(Flag, OnOff),
+}
+
 /// Runs the open dialog's world verbs (see the module docs).
-pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), String> {
-	let on = |n: usize| super::on_off(words.get(n));
-	let flag = |word: &str| match word {
-		"header" => Some(Flag::Header),
-		"trim" => Some(Flag::Trim),
-		"separate" => Some(Flag::Separate),
-		"no-types" => Some(Flag::NoTypes),
-		"local" => Some(Flag::Local),
-		"fail-missing" => Some(Flag::FailMissing),
-		"ignore-defaults" => Some(Flag::IgnoreDefaults),
-		"sanitize" => Some(Flag::Sanitize),
-		_ => None,
-	};
+pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
+	let verb: Verb = words.read()?;
 	let files = get(app, id).map_or(0, |d| d.files.len());
-	match words {
-		[w, _] if flag(w).is_some() => {
-			let which = flag(w).ok_or_else(String::new)?;
-			set_flag(app, id, which, on(1)?);
-		},
-		["advanced", _] => set_advanced(app, id, Some(on(1)?)),
-		["separator", rest @ ..] => {
-			let s = char_word(Which::Separator, rest)?;
+	match verb {
+		Verb::Flag(flag, on) => set_flag(app, id, flag, on.on()),
+		Verb::Advanced(on) => set_advanced(app, id, Some(on.on())),
+		Verb::Separator(mark) => {
+			let s = mark.setting();
 			edit_char(app, id, Which::Separator, |c| *c = s);
 		},
-		["quote", rest @ ..] => {
-			let s = char_word(Which::Quote, rest)?;
+		Verb::Quote(mark) => {
+			let s = mark.setting();
 			edit_char(app, id, Which::Quote, |c| *c = s);
 		},
-		["encoding", name] => match ENCODINGS.iter().find(|e| **e == *name) {
+		Verb::Encoding(name) => match ENCODINGS.iter().find(|e| **e == name) {
 			Some(e) => set_encoding(app, id, Some(e), None),
-			None => set_encoding(app, id, Some(OTHER_ENCODING), Some(name)),
+			None => set_encoding(app, id, Some(OTHER_ENCODING), Some(&name)),
 		},
-		["conflict", c] => set_conflict(app, id, match *c {
-			"abort" => OnConflict::Abort,
-			"ignore" => OnConflict::Ignore,
-			"replace" => OnConflict::Replace,
-			_ => return Err(String::from("conflict takes abort, ignore or replace")),
+		Verb::Conflict(strategy) => set_conflict(app, id, match strategy {
+			Strategy::Abort => OnConflict::Abort,
+			Strategy::Ignore => OnConflict::Ignore,
+			Strategy::Replace => OnConflict::Replace,
 		}),
-		["table", name] => {
+		Verb::Table(name) => {
 			let per_file = get(app, id).is_some_and(|d| d.several() && d.opts.separate_tables);
 			if per_file {
 				let i = get(app, id).map_or(0, |d| d.selected);
-				set_file_table(app, id, i, name);
+				set_file_table(app, id, i, &name);
 			} else {
-				set_name(app, id, name);
+				set_name(app, id, &name);
 			}
 		},
-		["file", n] => choose(app, id, super::row_number(Some(n), files)?),
-		["file", n, "table", name] => {
-			set_file_table(app, id, super::row_number(Some(n), files)?, name);
-		},
-		["file", n, _] => set_file_checked(app, id, super::row_number(Some(n), files)?, on(2)?),
-		["all", _] => set_all(app, id, on(1)?),
-		["match-similar"] => match_similar(app, id),
-		["answer", a] => {
+		Verb::File(n) => choose(app, id, super::row(n, files)?),
+		Verb::FileTable(n, name) => set_file_table(app, id, super::row(n, files)?, &name),
+		Verb::FileChecked(n, on) => set_file_checked(app, id, super::row(n, files)?, on.on()),
+		Verb::All(on) => set_all(app, id, on.on()),
+		Verb::MatchSimilar => match_similar(app, id),
+		Verb::Answer(reply) => {
 			if get(app, id).is_none_or(|d| d.question.is_none()) {
 				return Err(String::from("no question is asked"));
 			}
-			answer_question(app, id, match *a {
-				"yes" => Answer::Yes,
-				"no" => Answer::No,
-				"all" => Answer::YesToAll,
-				"cancel" => Answer::Cancel,
-				_ => return Err(String::from("answer takes yes, no, all or cancel")),
+			answer_question(app, id, match reply {
+				Reply::Yes => Answer::Yes,
+				Reply::No => Answer::No,
+				Reply::All => Answer::YesToAll,
+				Reply::Cancel => Answer::Cancel,
 			});
-		},
-		_ => {
-			return Err(String::from(
-				"import-csv takes header, separator, quote, encoding, trim, separate, advanced, \
-				 no-types, local, fail-missing, ignore-defaults, conflict, sanitize, table, file, \
-				 all, match-similar or answer",
-			));
 		},
 	}
 	Ok(())
@@ -1965,7 +2080,7 @@ mod tests {
 	use stencil_sqlite::import::{NumberLocale, OnConflict, Source};
 
 	use super::{
-		CharPick, CharSetting, DialogMemory, QUOTES, SEPARATORS, Which, char_word, conflict_of,
+		CharPick, CharSetting, DialogMemory, QUOTES, SEPARATORS, Verb, conflict_of,
 		conflict_word, encoding_of, encoding_pick, locale_for, locale_of, options_from, remember,
 		table_for,
 	};
@@ -2010,15 +2125,24 @@ mod tests {
 
 	#[test]
 	fn world_words_name_separators_and_quotes() {
-		let v = |which, words: &[&str]| char_word(which, words).map(|s| s.value());
-		assert_eq!(v(Which::Separator, &["tab"]), Ok(Some('\t')));
-		assert_eq!(v(Which::Separator, &[";"]), Ok(Some(';')));
-		assert_eq!(v(Which::Separator, &["other", "#"]), Ok(Some('#')));
-		assert_eq!(v(Which::Separator, &["code", "31"]), Ok(Some('\u{1f}')));
-		assert_eq!(v(Which::Quote, &["none"]), Ok(None));
-		assert_eq!(v(Which::Quote, &["'"]), Ok(Some('\'')));
-		assert!(char_word(Which::Separator, &["none"]).is_err());
-		assert!(char_word(Which::Quote, &["code", "x"]).is_err());
+		let v = |line: &str| match line.parse::<Verb>() {
+			Ok(Verb::Separator(mark)) => Ok(mark.setting().value()),
+			Ok(Verb::Quote(mark)) => Ok(mark.setting().value()),
+			Ok(other) => Err(format!("{other:?}")),
+			Err(e) => Err(e),
+		};
+		assert_eq!(v("separator tab"), Ok(Some('\t')));
+		assert_eq!(v("separator ;"), Ok(Some(';')));
+		assert_eq!(v("separator other \"#\""), Ok(Some('#')));
+		assert_eq!(v("separator code 31"), Ok(Some('\u{1f}')));
+		assert_eq!(v("quote none"), Ok(None));
+		assert_eq!(v("quote '"), Ok(Some('\'')));
+		assert!(v("separator none").is_err());
+		assert!(v("quote code x").is_err());
+		for line in ["separator other \"#\"", "separator ;", "quote '", "file 4 off", "trim on"] {
+			let verb: Verb = line.parse().expect(line);
+			assert_eq!(verb.to_string().parse(), Ok(verb), "{line}");
+		}
 	}
 
 	#[test]

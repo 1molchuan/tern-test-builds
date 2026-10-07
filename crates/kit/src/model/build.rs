@@ -240,9 +240,9 @@ pub fn build(mesh: &Mesh, textures: &Textures) -> Model {
 	let mut fallbacks = Vec::with_capacity(mesh.materials.len());
 	let mut materials: Vec<ModelMaterial> = Vec::with_capacity(mesh.materials.len() + 1);
 	for (at, m) in mesh.materials.iter().enumerate() {
-		let loaded = Slot::ALL.map(|slot| {
-			let map = m.map(slot)?;
-			match textures.get(at, slot) {
+		let loaded = ModelSlot::ALL.map(|slot| {
+			let map = m.map(source(slot))?;
+			match textures.get(at, source(slot)) {
 				Some(texture) => Some(images.intern(texture)),
 				None => images.embedded(map),
 			}
@@ -425,9 +425,24 @@ fn tangents(
 	}
 }
 
+/// The mesh slot gfx `slot` reads: the shared slots line up one to one.
+const fn source(slot: ModelSlot) -> Slot {
+	match slot {
+		ModelSlot::Diffuse => Slot::Diffuse,
+		ModelSlot::Normal => Slot::Normal,
+		ModelSlot::Bump => Slot::Bump,
+		ModelSlot::Emissive => Slot::Emissive,
+		ModelSlot::Occlusion => Slot::Occlusion,
+		ModelSlot::Metallic => Slot::Metallic,
+		ModelSlot::Roughness => Slot::Roughness,
+		ModelSlot::Specular => Slot::Specular,
+		ModelSlot::Opacity => Slot::Opacity,
+	}
+}
+
 /// The GPU material of `m`; `loaded` its maps' images by slot (in
-/// [`Slot::ALL`] order), `fallback` its color when the file never defined
-/// it.
+/// [`ModelSlot::ALL`] order), `fallback` its color when the file never
+/// defined it.
 fn material(m: &Material, loaded: &[Option<Loaded>; 9], fallback: Option<Rgba>) -> ModelMaterial {
 	let diffuse_map = loaded[0].and(m.diffuse_map.as_ref());
 	let vrml = diffuse_map.is_some_and(|map| map.blend == Blend::Vrml);
@@ -451,8 +466,8 @@ fn material(m: &Material, loaded: &[Option<Loaded>; 9], fallback: Option<Rgba>) 
 		None => SHEEN,
 	};
 	let mut maps = [None; 9];
-	for ((slot, out), loaded) in Slot::ALL.into_iter().zip(&mut maps).zip(loaded) {
-		if let (Some(map), Some(l)) = (m.map(slot), loaded) {
+	for (slot, out) in ModelSlot::ALL.into_iter().zip(&mut maps) {
+		if let (Some(map), Some(l)) = (m.map(source(slot)), loaded[slot.index()]) {
 			*out = Some(model_map(map, l.texture, channel(slot, map, l.components)));
 		}
 	}
@@ -520,7 +535,7 @@ fn model_map(map: &Map, texture: u32, channel: Option<ModelChannel>) -> ModelMap
 
 /// The channel `slot`'s `map` reads of an image of `components` channels:
 /// the one named, else the slot's default (None: the color).
-fn channel(slot: Slot, map: &Map, components: u8) -> Option<ModelChannel> {
+fn channel(slot: ModelSlot, map: &Map, components: u8) -> Option<ModelChannel> {
 	let named = map.channel.map(|c| match c {
 		Channel::R => ModelChannel::R,
 		Channel::G => ModelChannel::G,
@@ -529,14 +544,14 @@ fn channel(slot: Slot, map: &Map, components: u8) -> Option<ModelChannel> {
 		Channel::Luminance => ModelChannel::Luminance,
 	});
 	let default = match slot {
-		Slot::Normal => return None,
-		Slot::Diffuse | Slot::Emissive | Slot::Specular => return named,
-		Slot::Bump => ModelChannel::Luminance,
-		Slot::Occlusion => ModelChannel::R,
-		Slot::Metallic => ModelChannel::B,
-		Slot::Roughness => ModelChannel::G,
-		Slot::Opacity if components.is_multiple_of(2) => ModelChannel::A,
-		Slot::Opacity => ModelChannel::Luminance,
+		ModelSlot::Normal => return None,
+		ModelSlot::Diffuse | ModelSlot::Emissive | ModelSlot::Specular => return named,
+		ModelSlot::Bump => ModelChannel::Luminance,
+		ModelSlot::Occlusion => ModelChannel::R,
+		ModelSlot::Metallic => ModelChannel::B,
+		ModelSlot::Roughness => ModelChannel::G,
+		ModelSlot::Opacity if components.is_multiple_of(2) => ModelChannel::A,
+		ModelSlot::Opacity => ModelChannel::Luminance,
 	};
 	Some(named.unwrap_or(default))
 }

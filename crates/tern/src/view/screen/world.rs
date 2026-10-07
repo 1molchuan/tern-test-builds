@@ -1,11 +1,15 @@
 //! `screen …` world commands: open a screen block, drive the focused one's
 //! modes and send its host input directly (in display px), waiting for the
-//! frames that answer.
+//! frames that answer. Headless runs share the synthetic test pattern, never
+//! the real screen.
 
-use std::{fmt, time::Duration};
+use std::{fmt, str::FromStr, time::Duration};
 
 use stencil_screen::{Buttons, Mods, keys::Code, proto::Request};
-use stencil_window::{CommandError, Settle};
+use stencil_window::{
+	CommandError, Settle,
+	grammar::{Arg, Grammar, OnOff},
+};
 
 use super::{Phase, ScreenView, Tern, focused, input::send, open};
 
@@ -17,75 +21,77 @@ const QUIET: Duration = Duration::from_millis(250);
 /// Real time after which input the host drew nothing for counts as done.
 const UNDRAWN: Duration = Duration::from_secs(2);
 
-/// A `screen` world command.
-#[derive(Clone, Debug, PartialEq)]
+/// A `screen` world command: drives screen blocks.
+#[derive(Clone, Debug, PartialEq, Grammar)]
 pub enum Script {
-	/// `screen open`: a screen block beside the focused pane, once its
-	/// first frame shows (or sharing failed).
+	/// Opens a screen block beside the focused pane.
+	///
+	/// Settles once its first frame shows (or sharing failed).
+	#[op("screen open")]
 	Open,
-	/// `screen display ID`: share display `ID` (`main`: the host's main one).
-	Display(Option<String>),
-	/// `screen fit|actual`.
-	Actual(bool),
-	/// `screen control on|off`.
-	Control(bool),
-	/// `screen click X Y`: a primary click at display px (`X`, `Y`).
+	/// Shares the host's main display in the focused screen block.
+	#[op("screen display main")]
+	MainDisplay,
+	/// Shares a display by its id in the focused screen block.
+	#[op("screen display {id}")]
+	Display(String),
+	/// Scales the focused screen block's display to fit the block.
+	#[op("screen fit")]
+	Fit,
+	/// Shows the focused screen block's display at its actual size.
+	#[op("screen actual")]
+	Actual,
+	/// Turns sending input to the focused screen block's host on or off.
+	#[op("screen control {on}")]
+	Control(OnOff),
+	/// Sends a primary click at a point of the focused screen block's display.
+	///
+	/// `x` and `y` are display px.
+	#[op("screen click {x} {y}")]
 	Click(f32, f32),
-	/// `screen key NAME`: press and release a key (`a`–`z`, `0`–`9`,
-	/// `enter`, `escape`, `backspace`, `tab`, `space`, arrows).
-	Key(String),
-	/// `screen type "TEXT"`: type `TEXT` as text (an input method's commit).
+	/// Sends a key press and release to the focused screen block's host.
+	#[op("screen key {key}")]
+	Key(HidKey),
+	/// Sends text to the focused screen block's host as an input method's
+	/// commit.
+	#[op("screen type {text}")]
 	Type(String),
-	/// `screen wait`: until the host has drawn the input sent last.
+	/// Waits until the focused screen block's host has drawn the input sent
+	/// last.
+	#[op("screen wait")]
 	Wait,
 }
 
-/// The usage line.
-const USAGE: &str = "screen takes open, display ID|main, fit, actual, control on|off, click X Y, \
-                     key NAME, type \"TEXT\" or wait";
+/// A key `screen key` sends: `a`–`z`, `0`–`9`, `enter`, `escape`,
+/// `backspace`, `tab`, `space` or an arrow (`left`, `right`, `up`,
+/// `down`), with its USB HID usage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HidKey {
+	/// Its name.
+	name:  String,
+	/// Its USB HID usage.
+	usage: u16,
+}
+
+impl FromStr for HidKey {
+	type Err = &'static str;
+
+	fn from_str(name: &str) -> Result<Self, Self::Err> {
+		hid(name).map(|usage| Self { name: name.to_owned(), usage }).ok_or(
+			"expected a-z, 0-9, enter, escape, backspace, tab, space, left, right, up or down",
+		)
+	}
+}
+
+impl fmt::Display for HidKey {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&self.name)
+	}
+}
+
+impl Arg for HidKey {}
 
 impl Script {
-	/// Parses the words after `screen`.
-	///
-	/// # Errors
-	///
-	/// A missing or unknown verb, or arguments that don't parse.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = || words[1..].join(" ").trim_matches('"').to_owned();
-		match words.first().copied() {
-			Some("open") => Ok(Self::Open),
-			Some("display") => match words.get(1).copied() {
-				Some("main") => Ok(Self::Display(None)),
-				Some(id) => Ok(Self::Display(Some(id.trim_matches('"').to_owned()))),
-				None => Err(String::from("screen display takes a display id or main")),
-			},
-			Some("fit") => Ok(Self::Actual(false)),
-			Some("actual") => Ok(Self::Actual(true)),
-			Some("control") => match words.get(1).copied() {
-				Some("on") => Ok(Self::Control(true)),
-				Some("off") => Ok(Self::Control(false)),
-				_ => Err(String::from("screen control takes on or off")),
-			},
-			Some("click") => {
-				let at = |i: usize| words.get(i).and_then(|w| w.parse::<f32>().ok());
-				match (at(1), at(2)) {
-					(Some(x), Some(y)) => Ok(Self::Click(x, y)),
-					_ => Err(String::from("screen click takes X Y (display px)")),
-				}
-			},
-			Some("key") => match words.get(1) {
-				Some(name) if hid(name).is_some() => Ok(Self::Key((*name).to_owned())),
-				_ => Err(String::from(
-					"screen key takes a-z, 0-9, enter, escape, backspace, tab, space, left, right, up \
-					 or down",
-				)),
-			},
-			Some("type") => Ok(Self::Type(rest())),
-			Some("wait") => Ok(Self::Wait),
-			_ => Err(String::from(USAGE)),
-		}
-	}
-
 	/// Runs it on the focused screen block (`open`: a new one).
 	///
 	/// # Errors
@@ -103,10 +109,12 @@ impl Script {
 			.ok_or_else(|| CommandError::Failed(String::from("no screen block has focus")))?;
 		match self {
 			Self::Open | Self::Wait => {},
-			Self::Display(display) => app.session.set_screen_display(id, display.clone()),
-			Self::Actual(actual) => app.session.set_screen_actual(id, *actual),
+			Self::MainDisplay => app.session.set_screen_display(id, None),
+			Self::Display(display) => app.session.set_screen_display(id, Some(display.clone())),
+			Self::Fit => app.session.set_screen_actual(id, false),
+			Self::Actual => app.session.set_screen_actual(id, true),
 			Self::Control(control) => {
-				app.session.set_screen_control(id, *control);
+				app.session.set_screen_control(id, control.on());
 				app.render();
 				return Ok(Settle::After(SETTLED_MS));
 			},
@@ -118,16 +126,16 @@ impl Script {
 					send(view, Request::Pointer { x, y, buttons, mods: Mods::NONE });
 				}
 			},
-			Self::Key(name) => {
+			Self::Key(key) => {
 				let view = driven(app, id)?;
-				let code = Code(hid(name).unwrap_or_default());
+				let code = Code(key.usage);
 				for down in [true, false] {
 					send(view, Request::Key { code, down, mods: Mods::NONE });
 				}
 			},
 			Self::Type(text) => send(driven(app, id)?, Request::Text(text.clone())),
 		}
-		if matches!(self, Self::Display(_) | Self::Actual(_)) {
+		if matches!(self, Self::MainDisplay | Self::Display(_) | Self::Fit | Self::Actual) {
 			// The host starts over: wait for its next frame.
 			if let Some(view) = app.stage.screen_mut(id) {
 				view.held.sent = Some(web_time::Instant::now());
@@ -200,24 +208,6 @@ fn drawn(app: &Tern) -> bool {
 	})
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Open => write!(f, "screen open"),
-			Self::Display(None) => write!(f, "screen display main"),
-			Self::Display(Some(id)) => write!(f, "screen display {id}"),
-			Self::Actual(false) => write!(f, "screen fit"),
-			Self::Actual(true) => write!(f, "screen actual"),
-			Self::Control(on) => write!(f, "screen control {}", if *on { "on" } else { "off" }),
-			Self::Click(x, y) => write!(f, "screen click {x} {y}"),
-			Self::Key(name) => write!(f, "screen key {name}"),
-			Self::Type(text) => write!(f, "screen type {text:?}"),
-			Self::Wait => write!(f, "screen wait"),
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::Script;
@@ -233,13 +223,15 @@ mod tests {
 			"screen control off",
 			"screen click 120 64.5",
 			"screen key enter",
-			"screen type \"hello\"",
+			"screen type hello",
+			"screen type \"hello world\"",
 			"screen wait",
 		] {
-			let words: Vec<&str> = text.split(' ').skip(1).collect();
-			let script = Script::parse(&words).expect(text);
+			let script: Script = text.parse().expect(text);
 			assert_eq!(script.to_string(), text);
 		}
-		assert!(Script::parse(&["key", "f13"]).is_err(), "only the keys it names");
+		let quoted = "screen type \"!\"".parse::<Script>();
+		assert_eq!(quoted, Ok(Script::Type(String::from("!"))));
+		assert!("screen key f13".parse::<Script>().is_err(), "only the keys it names");
 	}
 }

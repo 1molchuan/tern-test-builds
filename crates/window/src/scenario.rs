@@ -8,8 +8,8 @@
 //!
 //! [`Op`]s are the harness's own commands (viewport, time, input, shots);
 //! every app runs them the same way. [`World`] commands are the app's hooks
-//! (the harness's `window.__demo`): each app parses its own with [`Args`]
-//! and runs them in [`App::command`](crate::App::command).
+//! (the harness's `window.__demo`): each app's are a [`Grammar`] (usually
+//! `#[derive(Grammar)]`, see [`crate::grammar`]) that runs them.
 //!
 //! Extensions the harness does not know (native drivers only):
 //! - `size W H [scale]`: the optional third argument sets the device scale of
@@ -145,6 +145,8 @@ use stencil_platform::{
 	ScrollPhase, SwipeDirection, accesskit::Action,
 };
 use stencil_ui::WebEvent;
+
+use crate::grammar::{Grammar, Token, quoted, tokenize, word};
 
 /// A point in viewport CSS px.
 pub type Point = [f32; 2];
@@ -1562,14 +1564,12 @@ fn a11y_pair<T: std::str::FromStr>(
 	}
 }
 
-/// An app's own scenario commands (the harness's `window.__demo` hooks).
-pub trait World: fmt::Display + Sized {
+/// An app's own scenario commands (the harness's `window.__demo` hooks): a
+/// [`Grammar`] reads them (after the harness's [`Op`]s, so a world command
+/// never shadows one) and `help dev` lists its forms.
+pub trait World: Grammar {
 	/// The app they drive.
 	type App;
-
-	/// Parses `a`; `None` when its word is not one of the app's commands.
-	/// Errors use the harness's wording (see [`Args`]).
-	fn parse(a: &Args<'_>) -> Option<Result<Self, String>>;
 
 	/// Runs the command on `app`; the settle is how long the next command
 	/// waits.
@@ -1595,25 +1595,6 @@ impl<W: fmt::Display> fmt::Display for Command<W> {
 			Self::World(world) => world.fmt(f),
 		}
 	}
-}
-
-/// Writes a quoted DSL string.
-pub fn quoted(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
-	f.write_str("\"")?;
-	for ch in s.chars() {
-		if ch == '"' || ch == '\\' {
-			f.write_str("\\")?;
-		}
-		write!(f, "{ch}")?;
-	}
-	f.write_str("\"")
-}
-
-/// Writes a single-token argument: bare when it tokenizes back to itself,
-/// quoted otherwise.
-fn word(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
-	let bare = !s.is_empty() && !s.starts_with('"') && !s.contains([' ', '\t', '#']);
-	if bare { f.write_str(s) } else { quoted(f, s) }
 }
 
 /// Writes held modifiers as option words (` ctrl meta alt shift`).
@@ -1723,59 +1704,6 @@ pub struct ScenarioError {
 	pub message: String,
 }
 
-/// One token: its text and whether it was a quoted string.
-#[derive(Clone, Debug)]
-pub struct Token {
-	/// Unescaped text.
-	pub text:   String,
-	/// Written as a `"…"` string (never a number or keyword).
-	pub quoted: bool,
-}
-
-/// Splits a line into tokens, stopping at a `#` comment.
-fn tokenize(line: &str) -> Result<Vec<Token>, String> {
-	let mut out = Vec::new();
-	let mut chars = line.chars().peekable();
-	while let Some(&c) = chars.peek() {
-		match c {
-			' ' | '\t' => {
-				chars.next();
-			},
-			'#' => break,
-			'"' => {
-				chars.next();
-				let mut text = String::new();
-				loop {
-					match chars.next() {
-						None => return Err("unterminated string".to_owned()),
-						Some('"') => break,
-						Some('\\') => match chars.next() {
-							Some('n') => text.push('\n'),
-							Some('t') => text.push('\t'),
-							Some(d) => text.push(d),
-							None => return Err("unterminated string".to_owned()),
-						},
-						Some(d) => text.push(d),
-					}
-				}
-				out.push(Token { text, quoted: true });
-			},
-			_ => {
-				let mut text = String::new();
-				while let Some(&d) = chars.peek() {
-					if d == ' ' || d == '\t' {
-						break;
-					}
-					text.push(d);
-					chars.next();
-				}
-				out.push(Token { text, quoted: false });
-			},
-		}
-	}
-	Ok(out)
-}
-
 /// `^-?(\d+\.?\d*|\.\d+)$` on an unquoted token.
 fn is_num(token: Option<&Token>) -> bool {
 	let Some(token) = token.filter(|t| !t.quoted) else {
@@ -1802,7 +1730,14 @@ pub struct Args<'a> {
 	pub args: &'a [Token],
 }
 
-impl Args<'_> {
+impl<'a> Args<'a> {
+	/// A line's first word and the tokens after it; `None` for an empty
+	/// line.
+	pub fn new(tokens: &'a [Token]) -> Option<Self> {
+		let (head, args) = tokens.split_first()?;
+		Some(Self { head: &head.text, args })
+	}
+
 	/// Argument count.
 	pub const fn len(&self) -> usize {
 		self.args.len()
@@ -1888,14 +1823,13 @@ impl Args<'_> {
 /// Parses one line; `Ok(None)` for blank and comment-only lines.
 pub fn parse_line<W: World>(raw: &str) -> Result<Option<Command<W>>, String> {
 	let tokens = tokenize(raw)?;
-	let Some((head, args)) = tokens.split_first() else {
+	let Some(a) = Args::new(&tokens) else {
 		return Ok(None);
 	};
-	let a = Args { head: &head.text, args };
 	if let Some(op) = Op::parse(&a)? {
 		return Ok(Some(Command::Op(op)));
 	}
-	match W::parse(&a) {
+	match W::from_tokens(&tokens) {
 		Some(world) => world.map(|w| Some(Command::World(w))),
 		None => Err(format!("unknown command {:?}", a.head)),
 	}
@@ -1905,10 +1839,7 @@ pub fn parse_line<W: World>(raw: &str) -> Result<Option<Command<W>>, String> {
 /// words that are not harness commands (control or app commands).
 pub fn parse_op(raw: &str) -> Result<Option<Op>, String> {
 	let tokens = tokenize(raw)?;
-	let Some((head, args)) = tokens.split_first() else {
-		return Ok(None);
-	};
-	Op::parse(&Args { head: &head.text, args })
+	Args::new(&tokens).map_or(Ok(None), |a| Op::parse(&a))
 }
 
 /// Whether `raw` has no command (blank or comment-only; false when it does
@@ -1951,10 +1882,11 @@ mod tests {
 		}
 	}
 
-	impl World for Run {
-		type App = ();
+	impl Grammar for Run {
+		const FORMS: &'static [crate::grammar::Form] = &[];
 
-		fn parse(a: &Args<'_>) -> Option<Result<Self, String>> {
+		fn claim(tokens: &[Token]) -> Option<Result<Self, String>> {
+			let a = Args::new(tokens)?;
 			(a.head == "run").then(|| {
 				let at = if a.len() == 3 {
 					Some(a.point(1)?)
@@ -1964,6 +1896,10 @@ mod tests {
 				Ok(Self(a.args[0].text.clone(), at))
 			})
 		}
+	}
+
+	impl World for Run {
+		type App = ();
 
 		fn run(&self, (): &mut ()) -> Result<crate::Settle<()>, crate::CommandError> {
 			Ok(crate::Settle::NONE)

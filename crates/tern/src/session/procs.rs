@@ -8,32 +8,42 @@
 //! are each window's ([`crate::view::procs`]).
 
 use serde::{Deserialize, Serialize};
+use stencil_window::grammar::Grammar;
 
 use super::{Body, Pane, Session};
 
 /// What a task-manager block calls itself (its header, tab and palette rows).
 pub const TITLE: &str = "Processes";
 
-/// A column of the process table, the one it sorts by.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A column of the process table, the one it sorts by (`procs sort
+/// memory`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 #[serde(rename_all = "lowercase")]
 pub enum Column {
 	/// The process name.
+	#[op("name")]
 	Name,
 	/// The process id.
+	#[op("pid")]
 	Pid,
 	/// The user it runs as.
+	#[op("user")]
 	User,
 	/// CPU use.
 	#[default]
+	#[op("cpu")]
 	Cpu,
 	/// Resident memory.
+	#[op("memory")]
 	Memory,
 	/// GPU use.
+	#[op("gpu")]
 	Gpu,
 	/// Threads.
+	#[op("threads")]
 	Threads,
 	/// Disk reads and writes per second.
+	#[op("disk")]
 	Disk,
 }
 
@@ -64,7 +74,8 @@ impl Column {
 		}
 	}
 
-	/// Its name in world commands and `state` (`cpu`, `memory`, …).
+	/// Its name in `state` and its header's class (`cpu`, `memory`, …), as
+	/// world commands spell it.
 	pub const fn code(self) -> &'static str {
 		match self {
 			Self::Name => "name",

@@ -14,7 +14,7 @@
 //! (F5 / ⌘R); `case_sensitive_like` can't be read, so the engine probes
 //! it.
 
-use std::{collections::HashMap, fmt, hash::BuildHasher};
+use std::{collections::HashMap, hash::BuildHasher};
 
 use stencil_kit::{
 	CheckState, Checkbox, CheckboxHandle, NumberField, NumberHandle, NumberRange, Select,
@@ -27,7 +27,7 @@ use stencil_sqlite::{
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_window::{MessageBox, MessageKind};
+use stencil_window::{MessageBox, MessageKind, grammar::Grammar};
 
 use super::{Reload, SqliteView, tools};
 use crate::{
@@ -779,35 +779,23 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 }
 
 /// A `sqlite pragmas …` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `sqlite pragmas set NAME VALUE`: edit a pragma as its control would.
+	/// Edits a pragma as its control would.
+	#[op("sqlite pragmas set {name} {value}")]
 	Set(String, String),
-	/// `sqlite pragmas save`.
+	/// Saves the edits.
+	#[op("sqlite pragmas save")]
 	Save,
-	/// `sqlite pragmas reset`.
+	/// Drops the edits.
+	#[op("sqlite pragmas reset")]
 	Reset,
-	/// `sqlite pragmas refresh`.
+	/// Reads the values again.
+	#[op("sqlite pragmas refresh")]
 	Refresh,
 }
 
 impl Script {
-	/// Parses the words after `sqlite pragmas`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		match words {
-			["set", name, value] => {
-				Ok(Self::Set((*name).to_owned(), (*value).trim_matches('"').to_owned()))
-			},
-			["save"] => Ok(Self::Save),
-			["reset"] => Ok(Self::Reset),
-			["refresh"] => Ok(Self::Refresh),
-			_ => Err(format!(
-				"unknown command: sqlite pragmas {} (takes set NAME VALUE, save, reset, refresh)",
-				words.join(" ")
-			)),
-		}
-	}
-
 	/// Runs it on block `id`.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
@@ -847,18 +835,6 @@ impl Script {
 			Self::Refresh => refresh(app, id),
 		}
 		Ok(Settle::Until { done: super::settled, then: super::world::SETTLE_MS })
-	}
-}
-
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Set(name, value) => write!(f, "sqlite pragmas set {name} {value}"),
-			Self::Save => f.write_str("sqlite pragmas save"),
-			Self::Reset => f.write_str("sqlite pragmas reset"),
-			Self::Refresh => f.write_str("sqlite pragmas refresh"),
-		}
 	}
 }
 
@@ -912,11 +888,14 @@ mod tests {
 
 	#[test]
 	fn scripts_round_trip() {
-		for text in
-			["sqlite pragmas set journal_mode WAL", "sqlite pragmas save", "sqlite pragmas reset"]
-		{
-			let words: Vec<&str> = text.split(' ').skip(2).collect();
-			assert_eq!(Script::parse(&words).unwrap().to_string(), text);
+		for text in [
+			"sqlite pragmas set journal_mode WAL",
+			"sqlite pragmas set foreign_keys off",
+			"sqlite pragmas save",
+			"sqlite pragmas reset",
+			"sqlite pragmas refresh",
+		] {
+			assert_eq!(text.parse::<Script>().unwrap().to_string(), text);
 		}
 	}
 }

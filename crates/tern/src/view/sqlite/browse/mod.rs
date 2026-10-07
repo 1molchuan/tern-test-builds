@@ -36,6 +36,7 @@ pub mod records;
 use std::{
 	fmt::{self, Write as _},
 	ops::Range,
+	str::FromStr,
 };
 
 use stencil_icons::Icon;
@@ -56,6 +57,7 @@ use stencil_sqlite::{
 use stencil_ui::{Component as _, EventKind, NodeId, Ui, css::Length, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
+use stencil_window::grammar::{Arg, Grammar};
 
 use self::model::{Display, QueryModel, RowCount, Source};
 use super::{
@@ -2192,14 +2194,46 @@ pub fn state(view: &SqliteView, block: &SqliteBlock) -> serde_json::Value {
 	})
 }
 
-/// Parses a cell position `ROW:COL` (1-based row, column name or 1-based
-/// column number; `rowid` for the rowid column).
-fn parse_pos(word: &str) -> Result<(usize, String), String> {
-	let (row, col) = word
-		.split_once(':')
-		.ok_or_else(|| format!("expected ROW:COLUMN, got {word:?}"))?;
-	let row: usize = row.parse().map_err(|_| format!("bad row {row:?}"))?;
-	Ok((row.max(1) - 1, col.trim_matches('"').to_owned()))
+/// A cell a script names, written `ROW:COL`: a 1-based row and a column
+/// name, `rowid` for the rowid column, or a 1-based column number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CellAt {
+	/// The row, from 0.
+	pub row: usize,
+	/// The column as written.
+	pub col: String,
+}
+
+impl FromStr for CellAt {
+	type Err = String;
+
+	fn from_str(s: &str) -> Result<Self, String> {
+		let (row, col) = s.split_once(':').ok_or("expected ROW:COLUMN")?;
+		let row: usize = row.parse().map_err(|_| format!("bad row {row:?}"))?;
+		Ok(Self { row: row.max(1) - 1, col: col.to_owned() })
+	}
+}
+
+impl fmt::Display for CellAt {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{}:{}", self.row + 1, self.col)
+	}
+}
+
+impl Arg for CellAt {}
+
+/// Which Data Browser tab `sqlite browse tab` works on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum TabOp {
+	/// Opens a new tab.
+	#[op("new")]
+	New,
+	/// Closes the current tab.
+	#[op("close")]
+	Close,
+	/// Switches to the `n`th tab (from 1).
+	#[op("{n}")]
+	Nth(usize),
 }
 
 /// The grid column `name` names in `tab` (a column name, `rowid`, or a
@@ -2222,116 +2256,99 @@ fn column_index(tab: &Tab, name: &str) -> Option<usize> {
 }
 
 /// A `sqlite browse …` world command.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Grammar)]
 pub enum Script {
-	/// A column tools command (filter, sort, hide, format, …; see
-	/// [`columns::Script`]).
+	/// Runs a column tools command (filter, sort, hide, format, …).
+	#[op(flatten)]
 	Columns(columns::Script),
-	/// `sqlite browse table NAME`: show table or view `NAME`.
+	/// Shows a table or view, by its name or its schema-qualified name.
+	#[op("sqlite browse table {name}")]
 	Table(String),
-	/// `sqlite browse select ROW:COL [ROW:COL]`: select a cell or a range.
-	Select(String, Option<String>),
-	/// `sqlite browse rows A B`: select rows `A`..=`B` (1-based).
+	/// Selects a cell, or the range from one cell to another.
+	#[op("sqlite browse select {from} [{to}]")]
+	Select(CellAt, Option<CellAt>),
+	/// Selects rows `from` through `to` (from 1).
+	#[op("sqlite browse rows {from} {to}")]
 	Rows(usize, usize),
-	/// `sqlite browse edit ROW:COL [TEXT]`: open the inline editor (and
-	/// type `TEXT` into it).
-	Edit(String, Option<String>),
-	/// `sqlite browse commit`: commit the inline editor.
+	/// Opens the inline editor on a cell, typing the text when one is given.
+	#[op("sqlite browse edit {cell} [{text}]")]
+	Edit(CellAt, Option<String>),
+	/// Commits the inline editor.
+	#[op("sqlite browse commit")]
 	Commit,
-	/// `sqlite browse set ROW:COL TEXT`: edit a cell to `TEXT` at once.
-	Set(String, String),
-	/// `sqlite browse key CHORD`: run a Browse Data chord by its id.
+	/// Edits a cell to the text at once.
+	#[op("sqlite browse set {cell} {text...}")]
+	Set(CellAt, String),
+	/// Runs a Browse Data chord by its id.
+	#[op("sqlite browse key {chord}")]
 	Key(String),
-	/// `sqlite browse copy [headers|sql]`: copy the selection.
-	Copy(clipboard::Copy),
-	/// `sqlite browse paste TEXT`: paste text (`\t`, `\n` escapes).
+	/// Copies the selection.
+	#[op("sqlite browse copy")]
+	Copy,
+	/// Copies the selection under a row of column names.
+	#[op("sqlite browse copy headers")]
+	CopyHeaders,
+	/// Copies the selection as `INSERT` statements.
+	#[op("sqlite browse copy sql")]
+	CopySql,
+	/// Pastes text (rows split by newlines, cells by tabs).
+	#[op("sqlite browse paste {text...}")]
 	Paste(String),
-	/// `sqlite browse find TEXT [case] [whole] [regex]`: open the find bar
-	/// and find.
-	Find(String, find::Options),
-	/// `sqlite browse replace TEXT WITH [all]`: replace the match (or all).
+	/// Opens the find bar and finds the text.
+	#[op("sqlite browse find {text} [case] [whole] [regex]")]
+	Find {
+		/// What to find.
+		text:  String,
+		/// Match case.
+		case:  bool,
+		/// The whole cell must match.
+		whole: bool,
+		/// The text is a regular expression.
+		regex: bool,
+	},
+	/// Replaces the current match with the text, or every match with `all`.
+	#[op("sqlite browse replace {with} [all]")]
 	Replace(String, bool),
-	/// `sqlite browse menu ROW:COL|row N`: open a cell's or a record
-	/// header's context menu.
-	Menu(String),
-	/// `sqlite browse tab new|close|N`: tabs.
-	Tab(String),
-	/// `sqlite browse goto N`: go to row `N`.
+	/// Opens a record header's context menu (rows from 1).
+	#[op("sqlite browse menu row {row}")]
+	MenuRow(usize),
+	/// Opens a cell's context menu.
+	#[op("sqlite browse menu {cell}")]
+	Menu(CellAt),
+	/// Opens a new tab, closes the current one or switches to one.
+	#[op("sqlite browse tab {tab}")]
+	Tab(TabOp),
+	/// Goes to a row (from 1).
+	#[op("sqlite browse goto {row}")]
 	Goto(usize),
-	/// `sqlite browse jump ROW:COL`: ⌘⇧-click the cell (FK jump).
-	Jump(String),
+	/// Follows a cell's foreign key, as a ⌘⇧-click does.
+	#[op("sqlite browse jump {cell}")]
+	Jump(CellAt),
+	/// Runs a column tools chord by its id (`clear_filters`, …).
+	///
+	/// Last: its form takes any word after `sqlite browse`.
+	#[op("sqlite browse {chord}")]
+	ColumnChord(columns::ColumnChord),
 }
 
 impl Script {
-	/// Parses the words after `sqlite browse`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = |from: usize| {
-			words
-				.get(from..)
-				.map(|w| w.join(" "))
-				.unwrap_or_default()
-				.trim_matches('"')
-				.to_owned()
-		};
-		let unescape = |s: String| s.replace("\\t", "\t").replace("\\n", "\n");
-		match words {
-			[first, ..] if columns::Script::handles(first) => {
-				columns::Script::parse(words).map(Self::Columns)
-			},
-			["table", _, ..] => Ok(Self::Table(rest(1))),
-			["select", a] => Ok(Self::Select((*a).to_owned(), None)),
-			["select", a, b] => Ok(Self::Select((*a).to_owned(), Some((*b).to_owned()))),
-			["rows", a, b] => {
-				Ok(Self::Rows(a.parse().map_err(|_| "bad row")?, b.parse().map_err(|_| "bad row")?))
-			},
-			["edit", p] => Ok(Self::Edit((*p).to_owned(), None)),
-			["edit", p, ..] => Ok(Self::Edit((*p).to_owned(), Some(unescape(rest(2))))),
-			["commit"] => Ok(Self::Commit),
-			["set", p, ..] => Ok(Self::Set((*p).to_owned(), unescape(rest(2)))),
-			["key", k] => Ok(Self::Key((*k).to_owned())),
-			["copy"] => Ok(Self::Copy(clipboard::Copy::Plain)),
-			["copy", "headers"] => Ok(Self::Copy(clipboard::Copy::Headers)),
-			["copy", "sql"] => Ok(Self::Copy(clipboard::Copy::Sql)),
-			["paste", ..] => Ok(Self::Paste(unescape(rest(1)))),
-			["find", text, flags @ ..] => {
-				let options = find::Options {
-					case:  flags.contains(&"case"),
-					whole: flags.contains(&"whole"),
-					regex: flags.contains(&"regex"),
-				};
-				Ok(Self::Find(text.trim_matches('"').to_owned(), options))
-			},
-			["replace", with, "all"] => Ok(Self::Replace(with.trim_matches('"').to_owned(), true)),
-			["replace", with] => Ok(Self::Replace(with.trim_matches('"').to_owned(), false)),
-			["menu", "row", n] => Ok(Self::Menu(format!("row {n}"))),
-			["menu", p] => Ok(Self::Menu((*p).to_owned())),
-			["tab", what] => Ok(Self::Tab((*what).to_owned())),
-			["goto", n] => Ok(Self::Goto(n.parse().map_err(|_| "bad row")?)),
-			["jump", p] => Ok(Self::Jump((*p).to_owned())),
-			_ => Err(format!(
-				"unknown command: sqlite browse {} (table, select, rows, edit, commit, set, key, \
-				 copy, paste, find, replace, menu, tab, goto, jump)",
-				words.join(" ")
-			)),
-		}
-	}
-
 	/// Runs it on block `id`.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let fail = |m: String| CommandError::Failed(m);
-		let pos = |app: &Tern, word: &str| -> Result<Pos, CommandError> {
-			let (row, col) = parse_pos(word).map_err(fail)?;
+		let pos = |app: &Tern, at: &CellAt| -> Result<Pos, CommandError> {
 			let tab = app
 				.stage
 				.sqlite(id)
 				.and_then(tab)
 				.ok_or_else(|| fail(String::from("no table shows")))?;
-			let col = column_index(tab, &col).ok_or_else(|| fail(format!("no column {col:?}")))?;
-			Ok(Pos::new(row, col))
+			let col = column_index(tab, &at.col)
+				.ok_or_else(|| fail(format!("no column {:?}", at.col)))?;
+			Ok(Pos::new(at.row, col))
 		};
 		match self {
 			Self::Columns(script) => return script.run(app, id),
+			Self::ColumnChord(c) => return c.run(app, id),
 			Self::Table(name) => {
 				let table = app
 					.stage
@@ -2347,7 +2364,7 @@ impl Script {
 			},
 			Self::Select(a, b) => {
 				let a = pos(app, a)?;
-				let b = b.as_deref().map(|b| pos(app, b)).transpose()?;
+				let b = b.as_ref().map(|b| pos(app, b)).transpose()?;
 				with_current(app, id, &mut |ctx| {
 					ctx.grid.select(ctx.ui, a, SelectMode::Replace);
 					if let Some(b) = b {
@@ -2380,9 +2397,14 @@ impl Script {
 				focus_grid(app, id);
 				run(app, id, chord);
 			},
-			Self::Copy(mode) => {
+			Self::Copy | Self::CopyHeaders | Self::CopySql => {
+				let mode = match self {
+					Self::CopyHeaders => clipboard::Copy::Headers,
+					Self::CopySql => clipboard::Copy::Sql,
+					_ => clipboard::Copy::Plain,
+				};
 				focus_grid(app, id);
-				if !copy_as(app, id, *mode) {
+				if !copy_as(app, id, mode) {
 					return Err(fail(String::from("nothing selected to copy")));
 				}
 			},
@@ -2390,61 +2412,22 @@ impl Script {
 				focus_grid(app, id);
 				paste(app, id, text);
 			},
-			Self::Find(text, options) => find::run(app, id, text, *options),
+			Self::Find { text, case, whole, regex } => {
+				let options = find::Options { case: *case, whole: *whole, regex: *regex };
+				find::run(app, id, text, options);
+			},
 			Self::Replace(with, all) => find::run_replace(app, id, with, *all),
-			Self::Menu(target) => {
-				let (row, col, header) = if let Some(n) = target.strip_prefix("row ") {
-					(
-						n.parse::<usize>()
-							.map_err(|_| fail(format!("bad row {n:?}")))?
-							.max(1)
-							- 1,
-						1,
-						true,
-					)
-				} else {
-					let p = pos(app, target)?;
-					(p.row, p.col, false)
-				};
-				let at = app
-					.stage
-					.sqlite(id)
-					.and_then(tab)
-					.map(|t| app.ui.rect(t.grid.root()));
-				let z = crate::view::zoom::factor(app);
-				let (x, y) = at.map_or((200.0, 200.0), |r| (r.x + 160.0 * z, r.y + 80.0 * z));
-				// As a secondary click does: the grid takes focus and selects.
-				with_current(app, id, &mut |ctx| {
-					ctx.grid.focus(ctx.ui);
-					if header {
-						ctx.grid.select_rows(ctx.ui, row, SelectMode::Replace);
-					} else {
-						ctx.grid
-							.select(ctx.ui, Pos::new(row, col), SelectMode::Replace);
-					}
-				});
-				app.ui.flush();
-				if header {
-					record_menu(app, id, row, x, y);
-				} else {
-					cell_menu(app, id, Pos::new(row, col), x, y);
-				}
+			Self::MenuRow(n) => script_menu(app, id, n.saturating_sub(1), 1, true),
+			Self::Menu(at) => {
+				let p = pos(app, at)?;
+				script_menu(app, id, p.row, p.col, false);
 			},
-			Self::Tab(what) => match what.as_str() {
-				"new" => new_tab(app, id, None),
-				"close" => {
-					let i = app.stage.sqlite(id).map_or(0, |v| v.browse.current);
-					close_tab(app, id, i);
-				},
-				n => set_current(
-					app,
-					id,
-					n.parse::<usize>()
-						.map_err(|_| fail(format!("bad tab {n:?}")))?
-						.max(1)
-						- 1,
-				),
+			Self::Tab(TabOp::New) => new_tab(app, id, None),
+			Self::Tab(TabOp::Close) => {
+				let i = app.stage.sqlite(id).map_or(0, |v| v.browse.current);
+				close_tab(app, id, i);
 			},
+			Self::Tab(TabOp::Nth(n)) => set_current(app, id, n.saturating_sub(1)),
 			Self::Goto(n) => goto_row(app, id, n.saturating_sub(1)),
 			Self::Jump(p) => {
 				let p = pos(app, p)?;
@@ -2456,41 +2439,32 @@ impl Script {
 	}
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let escape = |s: &str| s.replace('\t', "\\t").replace('\n', "\\n");
-		match self {
-			Self::Columns(script) => script.fmt(f),
-			Self::Table(name) => write!(f, "sqlite browse table {name:?}"),
-			Self::Select(a, None) => write!(f, "sqlite browse select {a}"),
-			Self::Select(a, Some(b)) => write!(f, "sqlite browse select {a} {b}"),
-			Self::Rows(a, b) => write!(f, "sqlite browse rows {a} {b}"),
-			Self::Edit(p, None) => write!(f, "sqlite browse edit {p}"),
-			Self::Edit(p, Some(t)) => write!(f, "sqlite browse edit {p} {}", escape(t)),
-			Self::Commit => f.write_str("sqlite browse commit"),
-			Self::Set(p, t) => write!(f, "sqlite browse set {p} {}", escape(t)),
-			Self::Key(k) => write!(f, "sqlite browse key {k}"),
-			Self::Copy(clipboard::Copy::Plain) => f.write_str("sqlite browse copy"),
-			Self::Copy(clipboard::Copy::Headers) => f.write_str("sqlite browse copy headers"),
-			Self::Copy(clipboard::Copy::Sql) => f.write_str("sqlite browse copy sql"),
-			Self::Paste(t) => write!(f, "sqlite browse paste {}", escape(t)),
-			Self::Find(t, o) => {
-				write!(f, "sqlite browse find {t:?}")?;
-				for (on, word) in [(o.case, "case"), (o.whole, "whole"), (o.regex, "regex")] {
-					if on {
-						write!(f, " {word}")?;
-					}
-				}
-				Ok(())
-			},
-			Self::Replace(w, false) => write!(f, "sqlite browse replace {w:?}"),
-			Self::Replace(w, true) => write!(f, "sqlite browse replace {w:?} all"),
-			Self::Menu(t) => write!(f, "sqlite browse menu {t}"),
-			Self::Tab(t) => write!(f, "sqlite browse tab {t}"),
-			Self::Goto(n) => write!(f, "sqlite browse goto {n}"),
-			Self::Jump(p) => write!(f, "sqlite browse jump {p}"),
+/// Opens the context menu of record `row` (`header`) or of cell
+/// (`row`, `col`) of block `id` as a secondary click there does: the grid
+/// takes focus and selects first.
+#[cfg(not(target_arch = "wasm32"))]
+fn script_menu(app: &mut Tern, id: u64, row: usize, col: usize, header: bool) {
+	let at = app
+		.stage
+		.sqlite(id)
+		.and_then(tab)
+		.map(|t| app.ui.rect(t.grid.root()));
+	let z = crate::view::zoom::factor(app);
+	let (x, y) = at.map_or((200.0, 200.0), |r| (r.x + 160.0 * z, r.y + 80.0 * z));
+	with_current(app, id, &mut |ctx| {
+		ctx.grid.focus(ctx.ui);
+		if header {
+			ctx.grid.select_rows(ctx.ui, row, SelectMode::Replace);
+		} else {
+			ctx.grid
+				.select(ctx.ui, Pos::new(row, col), SelectMode::Replace);
 		}
+	});
+	app.ui.flush();
+	if header {
+		record_menu(app, id, row, x, y);
+	} else {
+		cell_menu(app, id, Pos::new(row, col), x, y);
 	}
 }
 
@@ -2500,31 +2474,40 @@ mod tests {
 
 	#[test]
 	fn scripts_round_trip() {
-		for line in [
-			"table \"albums\"",
-			"select 2:title 4:notes",
-			"rows 1 3",
-			"edit 1:title New\\tname",
-			"set 3:released 1999",
-			"key set_null",
-			"copy sql",
-			"paste a\\tb\\nc\\td",
-			"find \"Rock\" case whole",
-			"replace \"Pop\" all",
-			"menu row 2",
-			"tab new",
-			"goto 40",
-			"jump 1:artist_id",
+		for (line, spelled) in [
+			("sqlite browse table \"albums\"", "sqlite browse table albums"),
+			("sqlite browse select 2:title 4:notes", "sqlite browse select 2:title 4:notes"),
+			("sqlite browse select 2:5", "sqlite browse select 2:5"),
+			("sqlite browse rows 1 3", "sqlite browse rows 1 3"),
+			("sqlite browse edit 2:artist_id", "sqlite browse edit 2:artist_id"),
+			("sqlite browse edit 1:title \"New\\tname\"", "sqlite browse edit 1:title \"New\\tname\""),
+			("sqlite browse commit", "sqlite browse commit"),
+			("sqlite browse set 3:released 1999", "sqlite browse set 3:released 1999"),
+			(
+				"sqlite browse set 1:title Blue Train (Remastered)",
+				"sqlite browse set 1:title \"Blue Train (Remastered)\"",
+			),
+			("sqlite browse key set_null", "sqlite browse key set_null"),
+			("sqlite browse copy", "sqlite browse copy"),
+			("sqlite browse copy sql", "sqlite browse copy sql"),
+			("sqlite browse paste \"a\\tb\\nc\\td\"", "sqlite browse paste \"a\\tb\\nc\\td\""),
+			("sqlite browse find \"Rock\" case whole", "sqlite browse find Rock case whole"),
+			("sqlite browse replace \"Pop\" all", "sqlite browse replace Pop all"),
+			("sqlite browse menu row 2", "sqlite browse menu row 2"),
+			("sqlite browse menu 2:released", "sqlite browse menu 2:released"),
+			("sqlite browse tab new", "sqlite browse tab new"),
+			("sqlite browse tab 2", "sqlite browse tab 2"),
+			("sqlite browse goto 40", "sqlite browse goto 40"),
+			("sqlite browse jump 1:artist_id", "sqlite browse jump 1:artist_id"),
+			("sqlite browse filter name e", "sqlite browse filter name e"),
+			("sqlite browse clear_filters", "sqlite browse clear_filters"),
+			("sqlite browse format_toolbar", "sqlite browse format_toolbar"),
+			// `#` starts a comment: the color never reaches the command.
+			("sqlite browse fmt bg #ffd320", "sqlite browse fmt bg"),
 		] {
-			let words: Vec<&str> = line.split(' ').collect();
-			let script = Script::parse(&words).unwrap();
-			let shown = script.to_string();
-			let again: Vec<&str> = shown
-				.strip_prefix("sqlite browse ")
-				.unwrap()
-				.split(' ')
-				.collect();
-			assert_eq!(Script::parse(&again).unwrap(), script, "{line}");
+			let script: Script = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+			assert_eq!(script.to_string(), spelled, "{line}");
+			assert_eq!(spelled.parse::<Script>(), Ok(script), "{spelled}");
 		}
 	}
 

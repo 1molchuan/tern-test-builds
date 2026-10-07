@@ -2,52 +2,9 @@
 //! over a repository. Commands other than `git open` act on the focused
 //! git block, else the newest git block of the current tab.
 //!
-//! - `git open [fixture|media|"<dir>"]`: a git block on the repository
-//!   containing `<dir>` (a relative path resolves like other fixtures), on
-//!   [`fixture::repo`] (`orbit`, the default) or on [`fixture::media`]
-//!   (`brand-kit`, changed images); one already in the tab takes focus instead.
-//!   Settles once the repository was read.
-//! - `git select wip|none|<n>|<a>..<b>|"<rev>"`: the working tree (the Files
-//!   pane's Changes tab shows it), nothing, graph row `n` (0-based, scrolled
-//!   to), rows `a` through `b` (a range), or a revision: `HEAD`, a branch, a
-//!   tag, `stash@{n}` or a commit id prefix with a letter in it (all-digit
-//!   words are rows). Settles once the detail loaded.
-//! - `git search "<query>"`: the graph's search, focused, with `query`.
-//! - `git loading`: the repository as if not read yet (the snapshot emptied,
-//!   the selection cleared).
-//! - `git diff ["<path>"] [file|history]`: opens `path` on the diff surface
-//!   (default: the first changed working-tree file, else the selected commit's
-//!   first file) as its change, its whole file or its history; a working-tree
-//!   path selects the working tree. Settles once loaded.
-//! - `git find "<query>"`: find in the open diff, or in the whole file.
-//! - `git pick <n>`: picks the open diff's first `n` changed rows.
-//! - `git context more|all`: reveals unchanged lines around the open diff's
-//!   current hunk (Z), or every one of them / folds them again (⇧Z).
-//! - `git set split|hunk|wrap|tree on|off`: side-by-side diffs, the hunk view,
-//!   wrapped lines, file lists as a tree (Preferences › Git).
-//! - `git whitespace exact|ignore-space|ignore-formatting`: how diffs treat
-//!   whitespace.
-//! - `git ai explain|message|staging|staged`: a canned AI answer on `HEAD`
-//!   (prose, or a proposed message), or the working tree's AI staging banner
-//!   running or finished.
-//! - `git tab files|changes|refs`: the Files pane on that tab.
-//! - `git refs fold <kind>|unfold <kind>|filter ["<text>"]`: the Refs tab's
-//!   sections (`branches`, `remotes`, `tags`, `stashes`, `worktrees`,
-//!   `submodules`) folded or unfolded, or its filter.
-//! - `git dialog <form>`: a partly filled form dialog ([`git::dialog::demo`]:
-//!   `branch`, `rename`, `tag`, `message`, `remote`, `remote-url`, `init`,
-//!   `clone`, `patch`, `stash`, `confirm`, `discard`, `ai-stage`).
-//! - `git menu commit|branch|tag|stash|file|rows`: the context menu of the
-//!   selected commit (else `HEAD`), the current branch, the first tag, the
-//!   newest stash, the first changed file, or the picked diff rows.
-//! - `git peek`: the peek of the selected commit (else `HEAD`), as Space or a
-//!   force click opens it.
-//! - `git wait`: settles once the repository was read, the selection's detail
-//!   and the open file loaded (highlighted, images shown).
-//!
 //! `state.git_blocks.blocks[]` describes the blocks ([`state`]).
 
-use std::{fmt, path::PathBuf, rc::Rc};
+use std::{fmt, path::PathBuf, rc::Rc, str::FromStr};
 
 use serde_json::{Value, json};
 use stencil_git::{
@@ -56,10 +13,14 @@ use stencil_git::{
 	model::{DiffDoc, DiffRequest, Head, RowKind, Scope, Snapshot, Whitespace},
 	repo::{AiAsk, AiPanel, AiStaging, AiState, Open, OpenMode, RepoSession, Selection, Travel},
 };
-use stencil_window::{CommandError, Settle};
+use stencil_window::{
+	CommandError, Settle,
+	grammar::{Arg, Grammar, OnOff},
+};
 
 use super::{
 	Tern,
+	fixture::Fixture,
 	git::{self, GitView, Origin, changes, dialog, diff, editor, graph, menus, peek, refs},
 };
 use crate::{filetree::FilesTab, session::Pane};
@@ -68,162 +29,239 @@ use crate::{filetree::FilesTab, session::Pane};
 const SETTLED_MS: f64 = 450.0;
 
 /// A `git` world command (see the module docs).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Git {
-	/// `git open [fixture|media|"<dir>"]`.
-	Open(Repo),
-	/// `git select …`.
+	/// Opens a git block on the `orbit` fixture repository.
+	///
+	/// The repository is [`fixture::repo`]. A git block on it already in the
+	/// tab takes focus instead. Settles once the repository was read (as every
+	/// `git open` does).
+	#[op("git open fixture")]
+	#[op("git open")]
+	Open,
+	/// Opens a git block on the `brand-kit` fixture repository, changed
+	/// images.
+	///
+	/// The repository is [`fixture::media`].
+	#[op("git open media")]
+	OpenMedia,
+	/// Opens a git block on the repository containing a directory.
+	///
+	/// A relative path resolves like other fixtures.
+	#[op("git open {dir}")]
+	OpenDir(Fixture),
+	/// Selects the working tree, nothing, graph rows or a revision.
+	///
+	/// Settles once the detail loaded.
+	#[op("git select {target}")]
 	Select(Target),
-	/// `git search "<query>"`.
+	/// Focuses the graph's search with a query.
+	#[op("git search {query...}")]
 	Search(String),
-	/// `git loading`.
+	/// Shows the repository as if not read yet.
+	///
+	/// The snapshot is emptied and the selection cleared.
+	#[op("git loading")]
 	Loading,
-	/// `git diff ["<path>"] [file|history]`.
-	Diff(Option<String>, OpenMode),
-	/// `git find "<query>"`.
+	/// Opens a path's whole file on the diff surface.
+	///
+	/// The path defaults as `git diff`'s does.
+	#[op("git diff [{path}] file")]
+	DiffFile(Option<String>),
+	/// Opens a path's history on the diff surface.
+	///
+	/// The path defaults as `git diff`'s does.
+	#[op("git diff [{path}] history")]
+	DiffHistory(Option<String>),
+	/// Opens a path's change on the diff surface.
+	///
+	/// The path defaults to the first changed working-tree file, else the
+	/// selected commit's first file; a working-tree path selects the working
+	/// tree. Settles once loaded. (After the `file` and `history` forms, whose
+	/// last words would otherwise read as paths.)
+	#[op("git diff [{path}]")]
+	Diff(Option<String>),
+	/// Finds text in the open diff, or in the whole file when that is open.
+	#[op("git find {query...}")]
 	Find(String),
-	/// `git pick <n>`.
+	/// Picks the open diff's first changed rows.
+	#[op("git pick {rows}")]
 	Pick(usize),
-	/// `git context more|all` (`true`: all).
-	Context(bool),
-	/// `git set <option> on|off`.
-	Set(Toggle, bool),
-	/// `git whitespace <mode>`.
-	Whitespace(Whitespace),
-	/// `git ai <canned>`.
+	/// Reveals unchanged lines around the open diff's current hunk, as Z does.
+	#[op("git context more")]
+	ContextMore,
+	/// Reveals every unchanged line of the open diff, or folds them again, as
+	/// ⇧Z does.
+	#[op("git context all")]
+	ContextAll,
+	/// Switches a diff preference of Preferences › Git.
+	#[op("git set {option} {on}")]
+	Set(Toggle, OnOff),
+	/// Sets how diffs treat whitespace.
+	#[op("git whitespace {mode}")]
+	Whitespace(DiffWhitespace),
+	/// Shows a canned AI answer on `HEAD`, or the working tree's AI staging
+	/// banner.
+	#[op("git ai {canned}")]
 	Ai(Ai),
-	/// `git tab files|changes|refs`.
+	/// Shows a tab of the Files pane.
+	#[op("git tab {tab}")]
 	Tab(Tab),
-	/// `git refs …`.
-	Refs(RefsOp),
-	/// `git dialog <form>`.
+	/// Folds a section of the Refs tab.
+	#[op("git refs fold {section}")]
+	RefsFold(refs::Kind),
+	/// Unfolds a section of the Refs tab.
+	#[op("git refs unfold {section}")]
+	RefsUnfold(refs::Kind),
+	/// Filters the Refs tab; no text clears the filter.
+	#[op("git refs filter {text...}")]
+	RefsFilter(String),
+	/// Opens a partly filled form dialog by name.
+	///
+	/// The forms are [`git::dialog::demo`]'s: `branch`, `rename`, `tag`,
+	/// `message`, `remote`, `remote-url`, `init`, `clone`, `patch`, `stash`,
+	/// `confirm`, `discard`, `ai-stage`.
+	#[op("git dialog {form}")]
 	Dialog(String),
-	/// `git menu <kind>`.
+	/// Opens a context menu where a right click would.
+	#[op("git menu {kind}")]
 	Menu(MenuKind),
-	/// `git peek`.
+	/// Opens the peek of the selected commit (else `HEAD`), as Space or a
+	/// force click does.
+	#[op("git peek")]
 	Peek,
-	/// `git wait`.
+	/// Settles once the repository was read and the selection's detail and
+	/// the open file loaded.
+	///
+	/// Loaded files are highlighted and their images shown.
+	#[op("git wait")]
 	Wait,
 }
 
-/// Which repository `git open` shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Repo {
-	/// [`fixture::repo`].
-	Fixture,
-	/// [`fixture::media`].
-	Media,
-	/// The repository containing a directory.
-	Dir {
-		/// The directory as written.
-		spec: String,
-		/// The resolved directory.
-		path: PathBuf,
-	},
-}
-
 /// What `git select` selects.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Target {
-	/// The working tree.
+	/// The working tree (the Files pane's Changes tab shows it).
+	#[op("wip")]
 	Wip,
 	/// Nothing.
+	#[op("none")]
 	None,
-	/// Graph row `n`.
+	/// Graph row `n` (0-based), scrolled to.
+	#[op("{row}")]
 	Row(usize),
 	/// Graph rows `a` through `b`.
-	Rows(usize, usize),
-	/// A revision.
+	#[op("{rows}")]
+	Rows(RowSpan),
+	/// A revision: `HEAD`, a branch, a tag, `stash@{n}` or a commit id
+	/// prefix with a letter in it (all-digit words are rows).
+	#[op("{rev}")]
 	Rev(String),
 }
 
-/// A diff preference `git set` switches.
+/// Graph rows `first` through `last`, spelled `first..last`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowSpan {
+	/// The first row (0-based).
+	pub first: usize,
+	/// The last row.
+	pub last:  usize,
+}
+
+impl FromStr for RowSpan {
+	type Err = String;
+
+	fn from_str(text: &str) -> Result<Self, String> {
+		let (first, last) =
+			text.split_once("..").ok_or_else(|| String::from("expected <a>..<b>"))?;
+		let row = |n: &str| n.parse::<usize>().map_err(|e| e.to_string());
+		Ok(Self { first: row(first)?, last: row(last)? })
+	}
+}
+
+impl fmt::Display for RowSpan {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{}..{}", self.first, self.last)
+	}
+}
+
+impl Arg for RowSpan {}
+
+/// A diff preference `git set` switches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Toggle {
 	/// Side-by-side diffs.
+	#[op("split")]
 	Split,
 	/// One hunk at a time.
+	#[op("hunk")]
 	Hunk,
 	/// Wrapped lines.
+	#[op("wrap")]
 	Wrap,
 	/// File lists as a tree.
+	#[op("tree")]
 	Tree,
 }
 
-impl Toggle {
-	/// Every option.
-	const ALL: [Self; 4] = [Self::Split, Self::Hunk, Self::Wrap, Self::Tree];
+/// How `git whitespace` has diffs treat whitespace ([`Whitespace`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum DiffWhitespace {
+	/// Every byte counts.
+	#[op("exact")]
+	Exact,
+	/// Lines are compared ignoring whitespace.
+	#[op("ignore-space")]
+	IgnoreSpace,
+	/// Changes that only move whitespace around or touch imports show as
+	/// context.
+	#[op("ignore-formatting")]
+	IgnoreFormatting,
+}
 
-	/// The word for it.
-	const fn word(self) -> &'static str {
+impl DiffWhitespace {
+	/// The diff setting.
+	const fn whitespace(self) -> Whitespace {
 		match self {
-			Self::Split => "split",
-			Self::Hunk => "hunk",
-			Self::Wrap => "wrap",
-			Self::Tree => "tree",
+			Self::Exact => Whitespace::Exact,
+			Self::IgnoreSpace => Whitespace::IgnoreSpace,
+			Self::IgnoreFormatting => Whitespace::IgnoreFormatting,
 		}
 	}
 }
 
-/// The words for whitespace modes.
-const WHITESPACE: [(Whitespace, &str); 3] = [
-	(Whitespace::Exact, "exact"),
-	(Whitespace::IgnoreSpace, "ignore-space"),
-	(Whitespace::IgnoreFormatting, "ignore-formatting"),
-];
-
 /// A canned AI state `git ai` shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Ai {
 	/// An explanation of `HEAD`.
+	#[op("explain")]
 	Explain,
 	/// A proposed message for `HEAD`.
+	#[op("message")]
 	Message,
 	/// The working tree's AI staging, running.
+	#[op("staging")]
 	Staging,
 	/// The working tree's AI staging, finished.
+	#[op("staged")]
 	Staged,
 }
 
-impl Ai {
-	/// Every canned state.
-	const ALL: [Self; 4] = [Self::Explain, Self::Message, Self::Staging, Self::Staged];
-
-	/// The word for it.
-	const fn word(self) -> &'static str {
-		match self {
-			Self::Explain => "explain",
-			Self::Message => "message",
-			Self::Staging => "staging",
-			Self::Staged => "staged",
-		}
-	}
-}
-
 /// The Files pane tab `git tab` shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Tab {
 	/// The file tree.
+	#[op("files")]
 	Files,
 	/// Staging and the commit composer.
+	#[op("changes")]
 	Changes,
 	/// The ref digest.
+	#[op("refs")]
 	Refs,
 }
 
 impl Tab {
-	/// Every tab.
-	const ALL: [Self; 3] = [Self::Files, Self::Changes, Self::Refs];
-
-	/// The word for it.
-	const fn word(self) -> &'static str {
-		match self {
-			Self::Files => "files",
-			Self::Changes => "changes",
-			Self::Refs => "refs",
-		}
-	}
-
 	/// The Files pane's tab.
 	const fn files_tab(self) -> FilesTab {
 		match self {
@@ -234,154 +272,30 @@ impl Tab {
 	}
 }
 
-/// What `git refs` does with the Refs tab.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RefsOp {
-	/// Folds (`true`) or unfolds a section, by kind key.
-	Fold(String, bool),
-	/// Filters the refs.
-	Filter(String),
-}
-
 /// Whose context menu `git menu` opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum MenuKind {
 	/// The selected commit (else `HEAD`).
+	#[op("commit")]
 	Commit,
 	/// The current branch.
+	#[op("branch")]
 	Branch,
 	/// The first tag.
+	#[op("tag")]
 	Tag,
 	/// The newest stash.
+	#[op("stash")]
 	Stash,
 	/// The first changed working-tree file.
+	#[op("file")]
 	File,
 	/// The picked diff rows.
+	#[op("rows")]
 	Rows,
 }
 
-impl MenuKind {
-	/// Every menu.
-	const ALL: [Self; 6] =
-		[Self::Commit, Self::Branch, Self::Tag, Self::Stash, Self::File, Self::Rows];
-
-	/// The word for it.
-	const fn word(self) -> &'static str {
-		match self {
-			Self::Commit => "commit",
-			Self::Branch => "branch",
-			Self::Tag => "tag",
-			Self::Stash => "stash",
-			Self::File => "file",
-			Self::Rows => "rows",
-		}
-	}
-}
-
-/// `word` without the quotes a scenario may put around it.
-fn unquote(word: &str) -> &str {
-	word.trim_matches('"')
-}
-
-/// The word naming one of `all`, by `word_of`.
-fn one_of<T: Copy>(all: &[T], word_of: fn(T) -> &'static str, word: Option<&str>) -> Option<T> {
-	all.iter().copied().find(|&t| Some(word_of(t)) == word)
-}
-
-/// `on|off`.
-fn on_off(word: Option<&str>) -> Option<bool> {
-	match word {
-		Some("on") => Some(true),
-		Some("off") => Some(false),
-		_ => None,
-	}
-}
-
 impl Git {
-	/// Parses the words after `git`; `resolve` finds a directory the way
-	/// other world commands find fixtures.
-	///
-	/// # Errors
-	/// An unknown subcommand, or missing or bad arguments.
-	pub fn parse(
-		words: &[&str],
-		resolve: impl Fn(&str) -> Result<PathBuf, String>,
-	) -> Result<Self, String> {
-		let usage = || {
-			String::from(
-				"git takes open, select, search, loading, diff, find, pick, context, set, whitespace, \
-				 ai, tab, refs, dialog, menu, peek or wait",
-			)
-		};
-		let (head, rest) = words.split_first().ok_or_else(usage)?;
-		let text = || unquote(&rest.join(" ")).to_owned();
-		let first = rest.first().copied();
-		Ok(match *head {
-			"open" => Self::Open(match text().as_str() {
-				"" | "fixture" => Repo::Fixture,
-				"media" => Repo::Media,
-				spec => Repo::Dir { spec: spec.to_owned(), path: resolve(spec)? },
-			}),
-			"select" => Self::Select(target(&text())?),
-			"search" => Self::Search(text()),
-			"loading" => Self::Loading,
-			"diff" => {
-				let (mode, path) = match rest.split_last() {
-					Some((&"file", path)) => (OpenMode::File, path),
-					Some((&"history", path)) => (OpenMode::History, path),
-					_ => (OpenMode::Diff, rest),
-				};
-				let path = unquote(&path.join(" ")).to_owned();
-				Self::Diff((!path.is_empty()).then_some(path), mode)
-			},
-			"find" => Self::Find(text()),
-			"pick" => Self::Pick(
-				first
-					.and_then(|n| n.parse().ok())
-					.ok_or_else(|| String::from("git pick takes a number of rows"))?,
-			),
-			"context" => Self::Context(match first {
-				Some("more") => false,
-				Some("all") => true,
-				_ => return Err(String::from("git context takes more or all")),
-			}),
-			"set" => {
-				let usage = || String::from("git set takes split, hunk, wrap or tree, then on or off");
-				let toggle = one_of(&Toggle::ALL, Toggle::word, first).ok_or_else(usage)?;
-				Self::Set(toggle, on_off(rest.get(1).copied()).ok_or_else(usage)?)
-			},
-			"whitespace" => Self::Whitespace(
-				WHITESPACE
-					.iter()
-					.find(|(_, w)| Some(*w) == first)
-					.map(|(ws, _)| *ws)
-					.ok_or_else(|| {
-						String::from("git whitespace takes exact, ignore-space or ignore-formatting")
-					})?,
-			),
-			"ai" => Self::Ai(
-				one_of(&Ai::ALL, Ai::word, first)
-					.ok_or_else(|| String::from("git ai takes explain, message, staging or staged"))?,
-			),
-			"tab" => Self::Tab(
-				one_of(&Tab::ALL, Tab::word, first)
-					.ok_or_else(|| String::from("git tab takes files, changes or refs"))?,
-			),
-			"refs" => Self::Refs(refs_op(rest)?),
-			"dialog" => Self::Dialog(
-				first
-					.map(str::to_owned)
-					.ok_or_else(|| String::from("git dialog takes a form"))?,
-			),
-			"menu" => Self::Menu(one_of(&MenuKind::ALL, MenuKind::word, first).ok_or_else(|| {
-				String::from("git menu takes commit, branch, tag, stash, file or rows")
-			})?),
-			"peek" => Self::Peek,
-			"wait" => Self::Wait,
-			_ => return Err(usage()),
-		})
-	}
-
 	/// Runs it and settles.
 	///
 	/// # Errors
@@ -389,12 +303,18 @@ impl Git {
 	/// to show.
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let _span = tracing::trace_span!("git_world_command").entered();
-		if let Self::Open(repo) = self {
-			return open(app, repo);
+		let dir = match self {
+			Self::Open => Some(fixture::repo()),
+			Self::OpenMedia => Some(fixture::media()),
+			Self::OpenDir(dir) => Some(Ok(dir.path().to_owned())),
+			_ => None,
+		};
+		if let Some(dir) = dir {
+			return open(app, dir.map_err(CommandError::Failed)?);
 		}
 		let (id, origin) = need(app)?;
 		match self {
-			Self::Open(_) => {},
+			Self::Open | Self::OpenMedia | Self::OpenDir(_) => {},
 			Self::Select(target) => return select(app, id, &origin, target),
 			Self::Search(query) => {
 				git::with_repo(app, id, |repo, _| {
@@ -413,7 +333,12 @@ impl Git {
 					repo.ready = false;
 				});
 			},
-			Self::Diff(path, mode) => {
+			Self::Diff(path) | Self::DiffFile(path) | Self::DiffHistory(path) => {
+				let mode = match self {
+					Self::DiffFile(_) => OpenMode::File,
+					Self::DiffHistory(_) => OpenMode::History,
+					_ => OpenMode::Diff,
+				};
 				let request = git::repo(app, id)
 					.ok_or_else(not_open)
 					.and_then(|repo| request(repo, path.as_deref()))?;
@@ -422,7 +347,7 @@ impl Git {
 					if wip {
 						repo.select_wip();
 					}
-					repo.open_file(request, *mode);
+					repo.open_file(request, mode);
 				});
 				app.render();
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
@@ -451,11 +376,11 @@ impl Git {
 					}
 				});
 			},
-			Self::Context(all) => {
+			Self::ContextMore | Self::ContextAll => {
 				if git::repo(app, id).and_then(|r| r.open.as_ref()).is_none() {
 					return Err(CommandError::Failed(String::from("git context: no diff is open")));
 				}
-				if *all {
+				if matches!(self, Self::ContextAll) {
 					diff::toggle_all_context(app, id);
 				} else {
 					diff::expand_context(app, id);
@@ -471,15 +396,16 @@ impl Git {
 					Toggle::Wrap => &mut prefs.diff_wrap,
 					Toggle::Tree => &mut prefs.path_tree,
 				};
-				*setting = *on;
+				*setting = on.on();
 				app.session.save_settings();
 				app.render();
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
-			Self::Whitespace(ws) => {
-				app.session.settings.git.diff_whitespace = *ws;
+			Self::Whitespace(mode) => {
+				let ws = mode.whitespace();
+				app.session.settings.git.diff_whitespace = ws;
 				app.session.save_settings();
-				app.session.repos.set_whitespace(*ws);
+				app.session.repos.set_whitespace(ws);
 				app.render();
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
@@ -488,14 +414,9 @@ impl Git {
 				super::files::show_tab(app, tab.files_tab());
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			Self::Refs(op) => match op {
-				RefsOp::Fold(key, folded) => {
-					let kind = refs::Kind::from_key(key)
-						.ok_or_else(|| CommandError::Failed(format!("no Refs section {key:?}")))?;
-					refs::set_folded(app, kind, *folded);
-				},
-				RefsOp::Filter(text) => refs::filter(app, text),
-			},
+			Self::RefsFold(kind) => refs::set_folded(app, *kind, true),
+			Self::RefsUnfold(kind) => refs::set_folded(app, *kind, false),
+			Self::RefsFilter(text) => refs::filter(app, text),
 			Self::Dialog(name) => {
 				if !dialog::demo(app, &origin, name) {
 					return Err(CommandError::Failed(format!("no dialog form {name:?}")));
@@ -531,98 +452,6 @@ impl Git {
 	}
 }
 
-/// Parses `git select`'s target.
-fn target(text: &str) -> Result<Target, String> {
-	let row = |w: &str| w.parse::<usize>().ok();
-	Ok(match text {
-		"" => return Err(String::from("git select takes wip, none, <n>, <a>..<b> or a revision")),
-		"wip" => Target::Wip,
-		"none" => Target::None,
-		_ => {
-			if let Some(n) = row(text) {
-				Target::Row(n)
-			} else if let Some((a, b)) = text.split_once("..")
-				&& let (Some(a), Some(b)) = (row(a), row(b))
-			{
-				Target::Rows(a, b)
-			} else {
-				Target::Rev(text.to_owned())
-			}
-		},
-	})
-}
-
-/// Parses the words after `git refs`.
-fn refs_op(rest: &[&str]) -> Result<RefsOp, String> {
-	let usage = || String::from("git refs takes fold <kind>, unfold <kind> or filter [\"<text>\"]");
-	let (head, args) = rest.split_first().ok_or_else(usage)?;
-	let text = unquote(&args.join(" ")).to_owned();
-	match *head {
-		"fold" | "unfold" => {
-			if refs::Kind::from_key(&text).is_none() {
-				return Err(String::from(
-					"git refs fold takes branches, remotes, tags, stashes, worktrees or submodules",
-				));
-			}
-			Ok(RefsOp::Fold(text, *head == "fold"))
-		},
-		"filter" => Ok(RefsOp::Filter(text)),
-		_ => Err(usage()),
-	}
-}
-
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Git {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Open(Repo::Fixture) => write!(f, "git open fixture"),
-			Self::Open(Repo::Media) => write!(f, "git open media"),
-			Self::Open(Repo::Dir { spec, .. }) => write!(f, "git open {spec:?}"),
-			Self::Select(Target::Wip) => write!(f, "git select wip"),
-			Self::Select(Target::None) => write!(f, "git select none"),
-			Self::Select(Target::Row(n)) => write!(f, "git select {n}"),
-			Self::Select(Target::Rows(a, b)) => write!(f, "git select {a}..{b}"),
-			Self::Select(Target::Rev(rev)) => write!(f, "git select {rev:?}"),
-			Self::Search(query) => write!(f, "git search {query:?}"),
-			Self::Loading => write!(f, "git loading"),
-			Self::Diff(path, mode) => {
-				write!(f, "git diff")?;
-				if let Some(path) = path {
-					write!(f, " {path:?}")?;
-				}
-				match mode {
-					OpenMode::Diff => Ok(()),
-					OpenMode::File => write!(f, " file"),
-					OpenMode::History => write!(f, " history"),
-				}
-			},
-			Self::Find(query) => write!(f, "git find {query:?}"),
-			Self::Pick(n) => write!(f, "git pick {n}"),
-			Self::Context(all) => write!(f, "git context {}", if *all { "all" } else { "more" }),
-			Self::Set(toggle, on) => {
-				write!(f, "git set {} {}", toggle.word(), if *on { "on" } else { "off" })
-			},
-			Self::Whitespace(ws) => {
-				let word = WHITESPACE
-					.iter()
-					.find(|(w, _)| w == ws)
-					.map_or("exact", |(_, word)| word);
-				write!(f, "git whitespace {word}")
-			},
-			Self::Ai(canned) => write!(f, "git ai {}", canned.word()),
-			Self::Tab(tab) => write!(f, "git tab {}", tab.word()),
-			Self::Refs(RefsOp::Fold(kind, true)) => write!(f, "git refs fold {kind}"),
-			Self::Refs(RefsOp::Fold(kind, false)) => write!(f, "git refs unfold {kind}"),
-			Self::Refs(RefsOp::Filter(text)) if text.is_empty() => write!(f, "git refs filter"),
-			Self::Refs(RefsOp::Filter(text)) => write!(f, "git refs filter {text:?}"),
-			Self::Dialog(name) => write!(f, "git dialog {name}"),
-			Self::Menu(kind) => write!(f, "git menu {}", kind.word()),
-			Self::Peek => write!(f, "git peek"),
-			Self::Wait => write!(f, "git wait"),
-		}
-	}
-}
-
 /// The git block commands act on: the focused one, else the newest in the
 /// current tab.
 fn block(app: &Tern) -> Option<u64> {
@@ -649,14 +478,9 @@ fn not_open() -> CommandError {
 	CommandError::Failed(String::from("the git block's repository is not open"))
 }
 
-/// `git open`: a git block on `repo` (one in the tab takes focus).
-fn open(app: &mut Tern, repo: &Repo) -> Result<Settle<Tern>, CommandError> {
-	let dir = match repo {
-		Repo::Fixture => fixture::repo(),
-		Repo::Media => fixture::media(),
-		Repo::Dir { path, .. } => Ok(path.clone()),
-	}
-	.map_err(CommandError::Failed)?;
+/// `git open`: a git block on the repository containing `dir` (one in the
+/// tab takes focus).
+fn open(app: &mut Tern, dir: PathBuf) -> Result<Settle<Tern>, CommandError> {
 	let dir = stencil_git::repos::Place::local(dir);
 	let root = git::block_root(app, &dir).map_err(CommandError::Failed)?;
 	match git::block_for(app, &root) {
@@ -701,8 +525,8 @@ fn select(
 				repo.jump(&commit);
 			});
 		},
-		Target::Rows(a, b) => {
-			let (first, last) = (row(*a)?, row(*b)?);
+		Target::Rows(span) => {
+			let (first, last) = (row(span.first)?, row(span.last)?);
 			git::with_repo(app, id, |repo, _| {
 				repo.close_file();
 				repo.select_commit(&first, false, false);
@@ -1170,20 +994,19 @@ pub fn state(app: &Tern) -> Value {
 		"blocks": blocks,
 		"dialog": dialog::is_open(app),
 		"peek": peek::root(app).is_some_and(|p| app.ui.contains(p)),
-		"files_tab": tab.word(),
+		"files_tab": tab.to_string(),
 		"refs": refs::state(app),
 	})
 }
 
 #[cfg(test)]
 mod tests {
-	use std::path::PathBuf;
-
-	use super::Git;
+	use super::{Git, RowSpan, Target};
 
 	#[test]
 	fn world_commands_print_back_as_they_parse() {
 		for text in [
+			"git open",
 			"git open fixture",
 			"git open media",
 			"git open \"fixtures/repo\"",
@@ -1215,18 +1038,27 @@ mod tests {
 			"git peek",
 			"git wait",
 		] {
-			let words: Vec<&str> = text.split(' ').skip(1).collect();
-			let git = Git::parse(&words, |p: &str| Ok(PathBuf::from(p))).expect(text);
-			assert_eq!(git.to_string(), text);
+			let git: Git = text.parse().expect(text);
+			assert_eq!(git.to_string().parse::<Git>(), Ok(git), "{text}");
 		}
 	}
 
 	#[test]
 	fn digits_select_rows_and_other_words_revisions() {
-		let parse =
-			|text: &str| Git::parse(&["select", text], |p: &str| Ok(PathBuf::from(p))).unwrap();
-		assert_eq!(parse("12"), Git::Select(super::Target::Row(12)));
-		assert_eq!(parse("1..x"), Git::Select(super::Target::Rev(String::from("1..x"))));
-		assert_eq!(parse("v0.1.0"), Git::Select(super::Target::Rev(String::from("v0.1.0"))));
+		let parse = |text: &str| format!("git select {text}").parse::<Git>().unwrap();
+		assert_eq!(parse("12"), Git::Select(Target::Row(12)));
+		assert_eq!(parse("0..2"), Git::Select(Target::Rows(RowSpan { first: 0, last: 2 })));
+		assert_eq!(parse("1..x"), Git::Select(Target::Rev(String::from("1..x"))));
+		assert_eq!(parse("v0.1.0"), Git::Select(Target::Rev(String::from("v0.1.0"))));
+	}
+
+	#[test]
+	fn diff_modes_are_last_words_and_paths_are_optional() {
+		let parse = |text: &str| text.parse::<Git>().unwrap();
+		assert_eq!(parse("git diff"), Git::Diff(None));
+		assert_eq!(parse("git diff history"), Git::DiffHistory(None));
+		let path = Some(String::from("src/lib.rs"));
+		assert_eq!(parse("git diff \"src/lib.rs\""), Git::Diff(path.clone()));
+		assert_eq!(parse("git diff \"src/lib.rs\" file"), Git::DiffFile(path));
 	}
 }

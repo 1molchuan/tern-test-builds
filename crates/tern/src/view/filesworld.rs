@@ -1,33 +1,19 @@
-//! World commands for the Files pane (see `world`):
-//!
-//! - `files show|hide|toggle|focus`: the pane.
-//! - `files fixture small|git|wide|deep|denied|empty|synth <n>`: builds a
-//!   deterministic tree in the temp directory and moves the focused block there
-//!   (the root follows it). `small`: mixed kinds, dotfiles, a symlink, a
-//!   compact chain; `git`: a repository with modified, staged, untracked,
-//!   conflicted and ignored files (pinned dates); `wide`: 10 000 files in one
-//!   folder; `deep`: a compact chain over two nested folders (a three-level
-//!   sticky stack); `synth <n>`: an `n`-entry balanced tree (perf); `denied`: a
-//!   folder without permission; `empty`: nothing.
-//! - `files root <path>` / `files follow`: pin / unpin.
-//! - `files expand <rel>…` / `collapse <rel>…` / `select <rel>…` / `cursor
-//!   <rel>`: model operations on the shown root.
-//! - `files filter "<query>"`: types into the filter (empty clears).
-//! - `files touch <rel>` / `rm <rel>` / `storm <n>`: change the fixture on disk
-//!   (the watcher reports it).
-//! - `files hold` / `release`: answers wait (loading states) / flow again.
-//! - `files poll` / `watch`: poll instead of watching (the "Not live" state) /
-//!   watch again.
-//! - `files width <px>`, `files reveal <rel>`.
-//! - `files model <n>`: `n` synthetic rows merged into the shown root's model,
-//!   every folder open (perf: no disk involved).
-//! - `files wait`: settles once no listing, status, filter or operation is on
-//!   its way.
+//! World commands for the Files pane (see `world`): the pane itself,
+//! deterministic fixture trees, model operations by path relative to the
+//! shown root, and changes on disk the watcher reports.
 
-use std::path::{Path, PathBuf};
+use std::{
+	fmt,
+	io,
+	path::{Path, PathBuf},
+	str::FromStr,
+};
 
 use stencil_files::{model::Load, proto::Prio};
-use stencil_window::{CommandError, Settle};
+use stencil_window::{
+	CommandError, Settle,
+	grammar::{self, Arg, Grammar},
+};
 
 use super::{Tern, files};
 use crate::filetree::{self, RootKey};
@@ -36,143 +22,172 @@ use crate::filetree::{self, RootKey};
 const SETTLED_MS: f64 = 350.0;
 
 /// A Files world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Files {
-	/// `files show|hide|toggle|focus`.
-	Pane(&'static str),
-	/// `files fixture <name> [n]`.
-	Fixture(String, usize),
-	/// `files root <path>`.
-	Root(PathBuf),
-	/// `files follow`.
+	/// Shows the Files pane.
+	#[op("files show")]
+	Show,
+	/// Hides the Files pane.
+	#[op("files hide")]
+	Hide,
+	/// Shows the Files pane when hidden, else hides it.
+	#[op("files toggle")]
+	Toggle,
+	/// Focuses the Files pane.
+	#[op("files focus")]
+	Focus,
+	/// Builds a fixture tree in the temp directory and moves the focused block
+	/// there.
+	///
+	/// The root follows the block. Each build gets its own parent directory,
+	/// so builds running at once never share one; the root is named
+	/// `tern-files-<tree>`, as shots show it.
+	#[op("files fixture {tree}")]
+	Fixture(Tree),
+	/// Builds a balanced tree of `entries` entries and moves the focused block
+	/// there.
+	///
+	/// Folders of 32 entries, three levels of folders then files (perf).
+	#[op("files fixture synth {entries}")]
+	Synth(usize),
+	/// Pins the pane's root to a directory.
+	#[op("files root {path}")]
+	Root(String),
+	/// Unpins the root: it follows the focused block again.
+	#[op("files follow")]
 	Follow,
-	/// `files expand|collapse|select <rel>…`, `cursor <rel>`.
-	Rows(&'static str, Vec<String>),
-	/// `files filter "<query>"`.
+	/// Opens folders by path relative to the shown root.
+	///
+	/// A path not listed yet opens, with the folders down to it, as their
+	/// listings land.
+	#[op("files expand {paths...}")]
+	Expand(Rels),
+	/// Closes folders by path relative to the shown root.
+	#[op("files collapse {paths...}")]
+	Collapse(Rels),
+	/// Selects rows by path relative to the shown root.
+	///
+	/// The first replaces the selection, the others join it.
+	#[op("files select {paths...}")]
+	Select(Rels),
+	/// Moves the cursor to a row by path relative to the shown root.
+	#[op("files cursor {path}")]
+	Cursor(String),
+	/// Types a query into the filter; an empty one clears it.
+	#[op("files filter {query...}")]
 	Filter(String),
-	/// `files touch|rm <rel>`.
-	Change(&'static str, String),
-	/// `files storm <n>`.
+	/// Creates an empty file (and its folders) under the shown root.
+	#[op("files touch {path}")]
+	Touch(String),
+	/// Removes a file or folder under the shown root.
+	#[op("files rm {path}")]
+	Rm(String),
+	/// Writes `n` files into `storm/` under the shown root at once.
+	#[op("files storm {n}")]
 	Storm(usize),
-	/// `files hold|release`.
-	Hold(bool),
-	/// `files poll|watch`.
-	Watch(bool),
-	/// `files width <px>`.
+	/// Holds the hub's answers back (the pane shows its loading states).
+	#[op("files hold")]
+	Hold,
+	/// Lets held answers flow again.
+	#[op("files release")]
+	Release,
+	/// Polls instead of watching (the "Not live" state).
+	#[op("files poll")]
+	Poll,
+	/// Watches the root again.
+	#[op("files watch")]
+	Watch,
+	/// Sets the pane's width in px.
+	#[op("files width {px}")]
 	Width(u16),
-	/// `files reveal <rel>`.
+	/// Reveals a path relative to the shown root and focuses its row.
+	#[op("files reveal {path}")]
 	Reveal(String),
-	/// `files wait`.
+	/// Waits until no listing, status, filter or operation is on its way.
+	#[op("files wait")]
 	Wait,
-	/// `files model <n>`: `n` synthetic rows merged into the shown root's
-	/// model, every folder open (perf: no disk involved).
+	/// Merges `rows` synthetic rows into the shown root's model.
+	///
+	/// 100 folders of `rows / 100` files, every folder open (perf: no disk
+	/// involved).
+	#[op("files model {rows}")]
 	Model(usize),
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl std::fmt::Display for Files {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		match self {
-			Self::Pane(what) => write!(f, "files {what}"),
-			Self::Fixture(name, n) if name == "synth" => write!(f, "files fixture synth {n}"),
-			Self::Fixture(name, _) => write!(f, "files fixture {name}"),
-			Self::Root(path) => write!(f, "files root {:?}", path.to_string_lossy()),
-			Self::Follow => write!(f, "files follow"),
-			Self::Rows(op, paths) => {
-				write!(f, "files {op}")?;
-				paths.iter().try_for_each(|p| write!(f, " {p:?}"))
-			},
-			Self::Filter(query) => write!(f, "files filter {query:?}"),
-			Self::Change(op, rel) => write!(f, "files {op} {rel:?}"),
-			Self::Storm(n) => write!(f, "files storm {n}"),
-			Self::Hold(on) => write!(f, "files {}", if *on { "hold" } else { "release" }),
-			Self::Watch(on) => write!(f, "files {}", if *on { "watch" } else { "poll" }),
-			Self::Width(px) => write!(f, "files width {px}"),
-			Self::Reveal(rel) => write!(f, "files reveal {rel:?}"),
-			Self::Wait => write!(f, "files wait"),
-			Self::Model(n) => write!(f, "files model {n}"),
-		}
+/// A fixture tree `files fixture` builds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Tree {
+	/// Mixed kinds, dotfiles, a symlink and a compact chain.
+	#[op("small")]
+	Small,
+	/// A repository with modified, staged, untracked, conflicted and ignored
+	/// files (pinned dates).
+	#[op("git")]
+	Git,
+	/// 10 000 files in one folder.
+	#[op("wide")]
+	Wide,
+	/// A compact chain over two nested folders (a three-level sticky stack).
+	#[op("deep")]
+	Deep,
+	/// `small` with a folder without permission.
+	#[op("denied")]
+	Denied,
+	/// Nothing.
+	#[op("empty")]
+	Empty,
+}
+
+/// Paths relative to the shown root: the rest of a line's words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rels(pub Vec<String>);
+
+impl FromStr for Rels {
+	type Err = String;
+
+	fn from_str(line: &str) -> Result<Self, String> {
+		let tokens = grammar::tokenize(line)?;
+		Ok(Self(tokens.into_iter().map(|t| t.text).collect()))
 	}
 }
 
-impl Files {
-	/// Parses `files …`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let usage = || {
-			String::from(
-				"files takes show|hide|toggle|focus|fixture|root|follow|expand|collapse|select|\
-				 cursor|filter|touch|rm|storm|hold|release|poll|watch|width|reveal|model|wait",
-			)
-		};
-		let (head, rest) = words.split_first().ok_or_else(usage)?;
-		let rest: Vec<String> = rest.iter().map(|w| (*w).to_owned()).collect();
-		let one = || {
-			rest
-				.first()
-				.cloned()
-				.ok_or_else(|| format!("files {head} takes a path"))
-		};
-		Ok(match *head {
-			"show" => Self::Pane("show"),
-			"hide" => Self::Pane("hide"),
-			"toggle" => Self::Pane("toggle"),
-			"focus" => Self::Pane("focus"),
-			"fixture" => {
-				let name = one()?;
-				let n = rest.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
-				if !matches!(
-					name.as_str(),
-					"small" | "git" | "wide" | "deep" | "denied" | "empty" | "synth"
-				) {
-					return Err(String::from(
-						"files fixture takes small, git, wide, deep, denied, empty or synth <n>",
-					));
-				}
-				Self::Fixture(name, n)
-			},
-			"root" => Self::Root(PathBuf::from(one()?)),
-			"follow" => Self::Follow,
-			"expand" => Self::Rows("expand", rest),
-			"collapse" => Self::Rows("collapse", rest),
-			"select" => Self::Rows("select", rest),
-			"cursor" => Self::Rows("cursor", rest),
-			"filter" => Self::Filter(rest.join(" ")),
-			"touch" => Self::Change("touch", one()?),
-			"rm" => Self::Change("rm", one()?),
-			"storm" => Self::Storm(
-				one()?
-					.parse()
-					.map_err(|_| String::from("files storm takes a count"))?,
-			),
-			"hold" => Self::Hold(true),
-			"release" => Self::Hold(false),
-			"poll" => Self::Watch(false),
-			"watch" => Self::Watch(true),
-			"width" => Self::Width(
-				one()?
-					.parse()
-					.map_err(|_| String::from("files width takes px"))?,
-			),
-			"reveal" => Self::Reveal(one()?),
-			"wait" => Self::Wait,
-			"model" => Self::Model(
-				one()?
-					.parse()
-					.map_err(|_| String::from("files model takes a row count"))?,
-			),
-			_ => return Err(usage()),
-		})
+impl fmt::Display for Rels {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		for (i, rel) in self.0.iter().enumerate() {
+			if i > 0 {
+				f.write_str(" ")?;
+			}
+			grammar::word(f, rel)?;
+		}
+		Ok(())
 	}
+}
 
+impl Arg for Rels {}
+
+/// What [`rows`] does with each path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowOp {
+	/// Opens the folder.
+	Expand,
+	/// Closes the folder.
+	Collapse,
+	/// Selects the row (the first alone, the others joining).
+	Select,
+	/// Moves the cursor to the row.
+	Cursor,
+}
+
+impl Files {
 	/// Runs the command.
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let fail = |text: String| CommandError::Failed(text);
 		match self {
-			Self::Pane(what) => {
-				match *what {
-					"show" => files::set_open(app, true),
-					"hide" => files::set_open(app, false),
-					"toggle" => {
+			Self::Show | Self::Hide | Self::Toggle | Self::Focus => {
+				match self {
+					Self::Show => files::set_open(app, true),
+					Self::Hide => files::set_open(app, false),
+					Self::Toggle => {
 						let open = files::is_open(app);
 						files::set_open(app, !open);
 					},
@@ -184,37 +199,26 @@ impl Files {
 				app.render();
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
-			Self::Fixture(name, n) => {
-				let dir = fixture(name, *n).map_err(|e| fail(format!("fixture {name}: {e}")))?;
-				let id = app
-					.session
-					.focus_id()
-					.ok_or_else(|| fail(String::from("no focused block")))?;
-				if let Some(pane) = app.session.pane_mut(id) {
-					pane.cwd.clone_from(&dir);
-				}
-				if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
-					term.write(
-						format!("cd {}\r", crate::browse::shell_quote(&dir.to_string_lossy())).as_bytes(),
-					);
-				}
-				files::set_open(app, true);
-				app.render();
-				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
+			Self::Fixture(tree) => {
+				let name = tree.to_string();
+				return enter(app, &name, fixture(&name, |dir| build(dir, *tree)));
+			},
+			Self::Synth(n) => {
+				return enter(app, "synth", fixture("synth", |dir| synth(dir, (*n).max(1))));
 			},
 			Self::Root(path) => {
 				files::set_open(app, true);
 				filetree::pin(
 					&mut app.session,
-					Some(RootKey { host: crate::session::hosts::LOCAL, path: path.clone() }),
+					Some(RootKey { host: crate::session::hosts::LOCAL, path: PathBuf::from(path) }),
 				);
 			},
 			Self::Follow => filetree::pin(&mut app.session, None),
-			Self::Rows(op, paths) => {
-				app.render();
-				rows(app, op, paths).map_err(fail)?;
-				app.render();
-				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
+			Self::Expand(Rels(paths)) => return rows(app, RowOp::Expand, paths).map_err(fail),
+			Self::Collapse(Rels(paths)) => return rows(app, RowOp::Collapse, paths).map_err(fail),
+			Self::Select(Rels(paths)) => return rows(app, RowOp::Select, paths).map_err(fail),
+			Self::Cursor(rel) => {
+				return rows(app, RowOp::Cursor, std::slice::from_ref(rel)).map_err(fail);
 			},
 			Self::Filter(query) => {
 				files::input::open_filter(app);
@@ -224,7 +228,7 @@ impl Files {
 				app.render();
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
-			Self::Change(op, rel) => {
+			Self::Touch(rel) | Self::Rm(rel) => {
 				let root = app
 					.session
 					.files
@@ -232,7 +236,7 @@ impl Files {
 					.map(|r| r.key.path.clone())
 					.ok_or_else(|| fail(String::from("no root")))?;
 				let path = root.join(rel);
-				let done = if *op == "touch" {
+				let done = if matches!(self, Self::Touch(_)) {
 					if let Some(parent) = path.parent() {
 						let _ = std::fs::create_dir_all(parent);
 					}
@@ -259,13 +263,13 @@ impl Files {
 				}
 				return Ok(Settle::Until { done: settled, then: 1000.0 });
 			},
-			Self::Hold(on) => {
-				app.session.files.hold = *on;
-				if !*on {
-					super::files::poll(app);
-				}
+			Self::Hold => app.session.files.hold = true,
+			Self::Release => {
+				app.session.files.hold = false;
+				super::files::poll(app);
 			},
-			Self::Watch(on) => filetree::set_watching(&mut app.session, *on),
+			Self::Poll => filetree::set_watching(&mut app.session, false),
+			Self::Watch => filetree::set_watching(&mut app.session, true),
 			Self::Width(px) => {
 				app.session.settings.file_tree.width = *px;
 			},
@@ -291,14 +295,15 @@ fn settled(app: &Tern) -> bool {
 	app.session.files.hold || !app.session.files.busy()
 }
 
-/// Model operations by relative path.
-fn rows(app: &mut Tern, op: &str, paths: &[String]) -> Result<(), String> {
+/// Model operations by relative path; settles once the pane did.
+fn rows(app: &mut Tern, op: RowOp, paths: &[String]) -> Result<Settle<Tern>, String> {
+	app.render();
 	let view = filetree::view_of(&app.session.settings.file_tree);
 	let mut picked = Vec::new();
 	for rel in paths {
 		let root = app.session.files.root_mut().ok_or("no root")?;
 		let Some(node) = root.tree.resolve(rel.as_bytes()) else {
-			if op != "expand" {
+			if op != RowOp::Expand {
 				return Err(format!("{rel} is not listed"));
 			}
 			// Not listed yet (its parent is on its way): it and the folders
@@ -327,8 +332,8 @@ fn rows(app: &mut Tern, op: &str, paths: &[String]) -> Result<(), String> {
 			continue;
 		};
 		match op {
-			"expand" | "collapse" => {
-				let open = op == "expand";
+			RowOp::Expand | RowOp::Collapse => {
+				let open = op == RowOp::Expand;
 				root.tree.set_open(node, open);
 				match (open, root.flat.find(&root.tree, node)) {
 					(true, Some(i)) if root.tree.load(node) == Load::Loaded => {
@@ -346,7 +351,7 @@ fn rows(app: &mut Tern, op: &str, paths: &[String]) -> Result<(), String> {
 				}
 				root.follow_splices();
 			},
-			_ => {
+			RowOp::Select | RowOp::Cursor => {
 				let i = root
 					.flat
 					.find(&root.tree, node)
@@ -360,7 +365,7 @@ fn rows(app: &mut Tern, op: &str, paths: &[String]) -> Result<(), String> {
 		let root = app.session.files.root_mut().ok_or("no root")?;
 		let sel = root.shown_mut().2;
 		for (k, &i) in picked.iter().enumerate() {
-			if k == 0 || op == "cursor" {
+			if k == 0 || op == RowOp::Cursor {
 				sel.select_only(i);
 			} else {
 				sel.toggle(i);
@@ -369,7 +374,8 @@ fn rows(app: &mut Tern, op: &str, paths: &[String]) -> Result<(), String> {
 		app.render();
 		files::focus_rows(app);
 	}
-	Ok(())
+	app.render();
+	Ok(Settle::Until { done: settled, then: SETTLED_MS })
 }
 
 /// Merges `n` synthetic rows into the shown root: 100 folders of
@@ -405,14 +411,38 @@ fn model(app: &mut Tern, n: usize) -> Result<(), String> {
 	Ok(())
 }
 
-/// Builds fixture `name` (`n` entries for `synth`) in the temp directory;
-/// returns its root. Each build claims its own parent, the lowest
+/// Moves the focused block to fixture root `dir` (built as `name`) and
+/// shows the pane.
+fn enter(
+	app: &mut Tern,
+	name: &str,
+	dir: io::Result<PathBuf>,
+) -> Result<Settle<Tern>, CommandError> {
+	let fail = CommandError::Failed;
+	let dir = dir.map_err(|e| fail(format!("fixture {name}: {e}")))?;
+	let id = app
+		.session
+		.focus_id()
+		.ok_or_else(|| fail(String::from("no focused block")))?;
+	if let Some(pane) = app.session.pane_mut(id) {
+		pane.cwd.clone_from(&dir);
+	}
+	if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+		term.write(format!("cd {}\r", crate::browse::shell_quote(&dir.to_string_lossy())).as_bytes());
+	}
+	files::set_open(app, true);
+	app.render();
+	Ok(Settle::Until { done: settled, then: SETTLED_MS })
+}
+
+/// Makes fixture root `tern-files-<name>` in the temp directory, filled by
+/// `fill`; returns it. Each build claims its own parent, the lowest
 /// `tern-files/<k>` whose lock no build holds (locks last as long as
 /// their process), so builds running at once — `tern shot` running
 /// themes, other processes — never share one, and a lone session's
 /// paths stay the same run to run; the root keeps the name
 /// `tern-files-<name>` that shots show.
-fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
+fn fixture(name: &str, fill: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
 	static HELD: parking_lot::Mutex<Vec<std::fs::File>> = parking_lot::Mutex::new(Vec::new());
 	let base = std::env::temp_dir().join("tern-files");
 	std::fs::create_dir_all(&base)?;
@@ -440,15 +470,21 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 	}
 	std::fs::create_dir_all(&dir)?;
 	let dir = dunce::canonicalize(&dir)?;
-	let write = |rel: &str, text: &str| -> std::io::Result<()> {
+	fill(&dir)?;
+	Ok(dir)
+}
+
+/// Fills `dir` with `tree`.
+fn build(dir: &Path, tree: Tree) -> io::Result<()> {
+	let write = |rel: &str, text: &str| -> io::Result<()> {
 		let path = dir.join(rel);
 		if let Some(parent) = path.parent() {
 			std::fs::create_dir_all(parent)?;
 		}
 		std::fs::write(path, text)
 	};
-	match name {
-		"small" | "denied" => {
+	match tree {
+		Tree::Small | Tree::Denied => {
 			for rel in [
 				"crates/tern/src/main.rs",
 				"crates/tern/src/view/files.rs",
@@ -473,7 +509,7 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 			}
 			#[cfg(unix)]
 			std::os::unix::fs::symlink(dir.join("docs"), dir.join("docs-link"))?;
-			if name == "denied" {
+			if tree == Tree::Denied {
 				write("locked/secret.txt", "")?;
 				#[cfg(unix)]
 				{
@@ -485,10 +521,10 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 				}
 			}
 		},
-		"git" => {
-			let git = |args: &[&str]| -> std::io::Result<()> {
+		Tree::Git => {
+			let git = |args: &[&str]| -> io::Result<()> {
 				let out = std::process::Command::new("git")
-					.current_dir(&dir)
+					.current_dir(dir)
 					.args(args)
 					.env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
 					.env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
@@ -500,7 +536,7 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 				if out.status.success() {
 					Ok(())
 				} else {
-					Err(std::io::Error::other(String::from_utf8_lossy(&out.stderr).into_owned()))
+					Err(io::Error::other(String::from_utf8_lossy(&out.stderr).into_owned()))
 				}
 			};
 			git(&["init", "-q", "-b", "main"])?;
@@ -532,8 +568,8 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 			write("target/debug/tern", "")?;
 			write("build.log", "")?;
 		},
-		"empty" => {},
-		"deep" => {
+		Tree::Empty => {},
+		Tree::Deep => {
 			for i in 0..40 {
 				write(&format!("vendor/merman-render/src/block/block{i:02}.rs"), "")?;
 			}
@@ -551,20 +587,19 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 			write("vendor/merman-render/Cargo.toml", "")?;
 			write("README.md", "")?;
 		},
-		"wide" => {
+		Tree::Wide => {
 			for i in 0..10_000 {
 				write(&format!("wide/file{i:05}.rs"), "")?;
 			}
 			write("README.md", "")?;
 		},
-		_ => synth(&dir, n.max(1))?,
 	}
-	Ok(dir)
+	Ok(())
 }
 
 /// An `n`-entry balanced tree: folders of 32 entries, 3 levels of folders
 /// then files.
-fn synth(dir: &Path, n: usize) -> std::io::Result<()> {
+fn synth(dir: &Path, n: usize) -> io::Result<()> {
 	let per = 32;
 	let mut made = 0;
 	'out: for a in 0..per {

@@ -21,7 +21,7 @@
 //! ([`section`]) shows this build, where the update stands, the Check or
 //! Restart button and "Update automatically".
 
-use std::fmt;
+use std::{fmt, str::FromStr};
 
 use serde_json::{Value, json};
 use stencil_icons::Icon;
@@ -30,7 +30,10 @@ use stencil_kit::{
 	prefs::{actions, section as prefs_section, switch},
 };
 use stencil_ui::{Component, NodeId, TimerId, Ui, ui};
-use stencil_window::{CommandError, Settle, Wake};
+use stencil_window::{
+	CommandError, Settle, Wake,
+	grammar::{Arg, Grammar},
+};
 
 use super::{Tern, inbox};
 use crate::update::{self, Relaunch, Release, Status, Updater};
@@ -495,23 +498,54 @@ pub fn state(app: &Tern) -> Value {
 
 /// The `update` world command: puts a status in place as if the updater
 /// reported it (with a fixed release), without the network.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `update idle`: up to date, checked just now.
+	/// Shows the auto update up to date, checked just now.
+	#[op("update idle")]
 	Idle,
-	/// `update checking`.
+	/// Shows the auto update checking.
+	#[op("update checking")]
 	Checking,
-	/// `update downloading <percent>`.
-	Downloading(u8),
-	/// `update ready`: downloaded; the toast announces it.
+	/// Shows the auto update downloading, this far along.
+	#[op("update downloading {percent}")]
+	Downloading(Percent),
+	/// Shows the auto update downloaded; the toast announces it.
+	#[op("update ready")]
 	Ready,
-	/// `update installed`: another window installed it.
+	/// Shows the auto update installed by another window.
+	#[op("update installed")]
 	Installed,
-	/// `update failed "<message>"`.
+	/// Shows the auto update failed with the message.
+	#[op("update failed {message}")]
 	Failed(String),
-	/// `update unsupported "<message>"`.
+	/// Shows the auto update unsupported, saying why.
+	#[op("update unsupported {message}")]
 	Unsupported(String),
 }
+
+/// How far a scripted download is: a whole percent, 0 to 100.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Percent(u8);
+
+impl FromStr for Percent {
+	type Err = &'static str;
+
+	fn from_str(s: &str) -> Result<Self, Self::Err> {
+		s.parse::<u8>()
+			.ok()
+			.filter(|&p| p <= 100)
+			.map(Self)
+			.ok_or("a percent is 0 to 100")
+	}
+}
+
+impl fmt::Display for Percent {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{}", self.0)
+	}
+}
+
+impl Arg for Percent {}
 
 /// The fake release scenarios update to, and its size (bytes).
 fn sample() -> (Release, u64) {
@@ -525,41 +559,6 @@ fn sample() -> (Release, u64) {
 }
 
 impl Script {
-	/// Parses the words after `update`.
-	///
-	/// # Errors
-	/// An unknown status, a percent over 100, or `failed`/`unsupported`
-	/// without a message.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = words
-			.get(1..)
-			.map(|w| w.join(" "))
-			.filter(|w| !w.trim().is_empty());
-		let message = |what: &str| {
-			rest
-				.clone()
-				.ok_or_else(|| format!("update {what} takes a message"))
-		};
-		match words.first().copied() {
-			Some("idle") => Ok(Self::Idle),
-			Some("checking") => Ok(Self::Checking),
-			Some("downloading") => rest
-				.as_deref()
-				.and_then(|p| p.trim().trim_end_matches('%').parse::<u8>().ok())
-				.filter(|&p| p <= 100)
-				.map(Self::Downloading)
-				.ok_or_else(|| String::from("update downloading takes a percent (0–100)")),
-			Some("ready") => Ok(Self::Ready),
-			Some("installed") => Ok(Self::Installed),
-			Some("failed") => message("failed").map(Self::Failed),
-			Some("unsupported") => message("unsupported").map(Self::Unsupported),
-			_ => Err(String::from(
-				"update takes idle, checking, downloading <percent>, ready, installed, failed \
-				 \"<message>\" or unsupported \"<message>\"",
-			)),
-		}
-	}
-
 	/// Puts the status in place and settles.
 	///
 	/// # Errors
@@ -569,7 +568,7 @@ impl Script {
 		let status = match self {
 			Self::Idle => Status::Idle { checked: crate::account::now() },
 			Self::Checking => Status::Checking,
-			Self::Downloading(percent) => {
+			Self::Downloading(Percent(percent)) => {
 				Status::Downloading { release, received: size / 100 * u64::from(*percent), total: size }
 			},
 			Self::Ready => Status::Ready(release),
@@ -580,19 +579,5 @@ impl Script {
 		apply(app, status);
 		app.render();
 		Ok(Settle::After(450.0))
-	}
-}
-
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Idle => write!(f, "update idle"),
-			Self::Checking => write!(f, "update checking"),
-			Self::Downloading(percent) => write!(f, "update downloading {percent}"),
-			Self::Ready => write!(f, "update ready"),
-			Self::Installed => write!(f, "update installed"),
-			Self::Failed(message) => write!(f, "update failed {message:?}"),
-			Self::Unsupported(message) => write!(f, "update unsupported {message:?}"),
-		}
 	}
 }

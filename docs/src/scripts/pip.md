@@ -12,11 +12,10 @@ stacked decks, or the landing of a drag without relying on pointer coordinates.
 | `pip new [<corner>] ["<address>"]` | Creates a browser card over the focused block. Omitting the address opens a blank browser. |
 | `pip corner [#<n>] <corner>` | Moves a card to another corner of its owner. |
 
-Corners are `tl`, `tr`, `bl` and `br`. Long names such as `top-left`,
-`top_left`, `topleft` and `"top left"` also work, without regard to case.
-`float` defaults to the owner's corner nearest the block's old center;
-`new` defaults to bottom right. A browser address can be a URL or a bare host
-such as `example.com`; all words after the optional corner form the address.
+Corners are `tl`, `tr`, `bl` and `br`. `float` defaults to the owner's corner
+nearest the block's old center; `new` defaults to bottom right. A browser
+address can be a URL or a bare host such as `example.com`; all words after the
+optional corner form the address.
 
 `float` fails if the focused block cannot float: it needs another eligible
 block to own it. Creating a browser card needs a block to float over.
@@ -24,8 +23,9 @@ block to own it. Creating a browser card needs a block to float over.
 Commands with `[#<n>]` select the card's one-based position in the active tab's
 list: `#1` is the oldest. Quote it in scripts (`"#1"`) so it is not treated as
 a comment. Without a number, commands choose the focused card, otherwise the
-most recently raised card. An out-of-range number, including `#0`, fails with
-`no picture in picture to act on`. Bare numbers are not card selectors.
+most recently raised card. `#0` does not read; a number past the last card
+fails with `no picture in picture to act on`. Bare numbers are not card
+selectors.
 
 `tern ctl state` exposes the active tab's cards in `pips`: `id`, `owner`,
 `corner`, `slot` and `rect` describe their placement.
@@ -39,11 +39,11 @@ most recently raised card. An out-of-range number, including `#0`, fails with
 | `pip resize [#<n>] <w> <h>` | Sets the card's glance or focused size, depending on its current mode. |
 | `pip dock [left\|right\|up\|down]` | Returns the focused card to a split beside its owner; if no card is focused, selects the default card first. |
 
-Sizes are integer CSS pixels. Negative widths and heights are converted to
-their absolute values; the displayed card is constrained to its frame.
-Glance and focused sizes are stored separately. `expand` does nothing unless
-a card is focused. Without a direction, `dock` restores the original split
-position when available, otherwise uses the side facing the card's corner.
+Sizes are non-negative integer CSS pixels; the displayed card is constrained
+to its frame. Glance and focused sizes are stored separately. `expand` does
+nothing unless a card is focused. Without a direction, `dock` restores the
+original split position when available, otherwise uses the side facing the
+card's corner.
 Docking removes the card from `pips`.
 
 State fields `mode`, `size`, `focus_size`, `rect` and `stage_frame` describe
@@ -59,9 +59,9 @@ size and presentation. `mode` is `glance`, `focus`, `expanded` or `hidden`.
 
 Offsets are integer CSS pixels and velocities are integer CSS pixels per
 second. Positive x points right; positive y points down. A drag defaults to
-8 steps. Negative step counts become positive, and zero becomes 1. Use
-`pip release 0 0` to land without momentum. A landing can change the corner,
-rebind the card to another owner, dock it or stash it at an edge.
+8 steps; a step count is a positive integer. Use `pip release 0 0` to land
+without momentum. A landing can change the corner, rebind the card to another
+owner, dock it or stash it at an edge.
 
 `drag` and `fling` fail if the selected card is not shown. `release` fails
 with `no picture in picture is held` unless a drag is active. Landing updates
@@ -96,13 +96,11 @@ except `drag`, which settles for 50 ms and leaves the card held. They do not
 wait for a browser page to load and have no separate real-time timeout. Use
 `webview` reports when a capture needs a particular page title or URL.
 
-Missing required numbers, invalid required corners or stash sides, and
-unknown subcommands produce usage errors. Numbers must fit a signed 32-bit
-integer. Optional invalid corners on `float`, or directions on `dock`, use
-the default rather than failing. An unrecognized first word on `new` is part
-of the address. The parser ignores extra words after most commands; keep to
-the forms above. A leading `#<n>` is consumed after any subcommand, but only
-the forms listing it actually use it.
+A line must match one of the forms above exactly: a missing or extra word, or
+an argument that does not read (a corner, side, direction, card number or
+number outside a signed 32-bit integer), is an error naming the forms or the
+argument. A first word after `new` that is not a corner is part of the
+address.
 
 ## Examples
 

@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use stencil_window::grammar::Grammar;
 
 use super::{Body, Pane, Session, file::Where, hosts};
 
@@ -21,14 +22,16 @@ pub const SUPPORTED: bool = cfg!(not(target_arch = "wasm32"));
 /// What a board block whose path has no file name calls itself.
 pub const TITLE: &str = "Board";
 
-/// How a board block shows its file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// How a board block shows its file (`board view list`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Grammar)]
 #[serde(rename_all = "lowercase")]
 pub enum View {
 	/// Lanes as columns of cards.
 	#[default]
+	#[op("board")]
 	Board,
 	/// A checklist grouped by lane.
+	#[op("list")]
 	List,
 }
 

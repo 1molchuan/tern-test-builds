@@ -95,10 +95,10 @@ succeeded; inspect the outputs.
 | `notebook find-close` | Closes the find bar. |
 | `notebook find-option case\|word\|regex\|outputs` | Toggles case sensitivity, whole-word matching, regular expressions or searching outputs. |
 
-Search and replacement text accept `\n` for a newline. The first separate
-word `replace` after the search text introduces the replacement; an empty
-replacement is allowed. Options toggle rather than set a value. These
-commands settle for 300 ms of app time.
+Search and replacement text accept `\n` for a newline. Each is one word:
+quote text with spaces (`notebook find "total population" replace count`);
+`replace ""` sets an empty replacement. Options toggle rather than set a
+value. These commands settle for 300 ms of app time.
 
 There is no dedicated find-bar field in `notebook_blocks`. Use the visible
 find bar to inspect search state; replacement changes appear in `dirty`

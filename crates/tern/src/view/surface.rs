@@ -35,8 +35,7 @@
 //! marks ([`stencil_surface::find`]), and the pane scrolls to. A command
 //! block is one hit when its raw output's plain text holds it, ringed whole.
 //!
-//! World command (`surface-play`, see `world`): `surface-play
-//! "<file.jsonl>" [from <frame>] [until <frame>] [paced [<times>]]` feeds a
+//! World command (`surface-play`, [`Play`]): feeds a
 //! recording of a program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
 //! `{"t","dir","verb","params","body"}` per message; the `out`
 //! `o`/`t`/`s`/`f`/`x`/`b` messages are replayed, a hand-written `osc`
@@ -58,7 +57,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
-use std::{fmt, path::PathBuf};
+use std::{fmt, str::FromStr};
 
 use serde_json::{Value, json};
 use stencil_surface::{
@@ -68,10 +67,11 @@ use stencil_surface::{
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
 use stencil_termview::{Align, Grid, Target, TermHost};
 use stencil_ui::{Modifiers, NodeId, Ui, ui};
+use stencil_window::grammar::{Arg, Grammar};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
-use super::{Tern, lightbox, menus, runs};
+use super::{Tern, fixture::Fixture, lightbox, menus, runs};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::session::Pane;
 use crate::session::place::Place;
@@ -1239,19 +1239,65 @@ fn node_text(node: &stencil_term::Node) -> String {
 
 // ---------------------------------------------------------------- play
 
-/// `surface-play "<file.jsonl>" [from <frame>] [until <frame>] [paced
-/// [<times>]]` (see the module docs).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Play {
-	/// The recording.
-	pub file:  PathBuf,
-	/// Start after this frame.
-	pub from:  Option<Mark>,
-	/// Stop after this frame.
-	pub until: Option<Mark>,
-	/// Play at the recorded pace, this many times faster; `None`: at once.
-	pub paced: Option<f64>,
+/// The `surface-play` world command (see the module docs).
+#[derive(Clone, Debug, PartialEq, Grammar)]
+pub enum Play {
+	/// Replays a surface protocol recording into the focused pane, restarted
+	/// as a stand-in `omp` first.
+	///
+	/// `from` starts after a frame (continuing a play in the focused pane),
+	/// `until` stops after one; `paced` plays it at its recorded pace instead
+	/// of at once.
+	#[op("surface-play {file} [from {from}] [until {until}] [paced]")]
+	Recording {
+		/// The recording (JSONL).
+		file:  Fixture,
+		/// Start after this frame.
+		from:  Option<Mark>,
+		/// Stop after this frame.
+		until: Option<Mark>,
+		/// Play at the recorded pace, else at once.
+		paced: bool,
+	},
+	/// Replays a surface protocol recording at its recorded pace, this many
+	/// times faster.
+	#[op("surface-play {file} [from {from}] [until {until}] paced {times}")]
+	Faster {
+		/// The recording (JSONL).
+		file:  Fixture,
+		/// Start after this frame.
+		from:  Option<Mark>,
+		/// Stop after this frame.
+		until: Option<Mark>,
+		/// How many times faster than recorded.
+		times: Times,
+	},
 }
+
+/// How many times faster than recorded a paced play goes: finite and over
+/// zero.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Times(f64);
+
+impl FromStr for Times {
+	type Err = &'static str;
+
+	fn from_str(s: &str) -> Result<Self, Self::Err> {
+		s.parse::<f64>()
+			.ok()
+			.filter(|t| t.is_finite() && *t > 0.0)
+			.map(Self)
+			.ok_or("a speed is a number over 0")
+	}
+}
+
+impl fmt::Display for Times {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{}", self.0)
+	}
+}
+
+impl Arg for Times {}
 
 /// A frame of a recording: `<seq>` (the first frame with that sequence
 /// number, whatever its surface) or `<sf>#<seq>` (surface `sf`'s).
@@ -1264,14 +1310,6 @@ pub struct Mark {
 }
 
 impl Mark {
-	/// `<seq>` or `<sf>#<seq>`.
-	fn parse(word: &str) -> Option<Self> {
-		match word.rsplit_once('#') {
-			Some((sf, seq)) => Some(Self { sf: Some(sf.to_owned()), seq: seq.parse().ok()? }),
-			None => Some(Self { sf: None, seq: word.parse().ok()? }),
-		}
-	}
-
 	/// Whether frame `body` is this one.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn is(&self, body: &Value) -> bool {
@@ -1280,6 +1318,21 @@ impl Mark {
 				.sf
 				.as_deref()
 				.is_none_or(|sf| body.get("sf").and_then(Value::as_str) == Some(sf))
+	}
+}
+
+/// `<seq>` or `<sf>#<seq>`.
+impl FromStr for Mark {
+	type Err = &'static str;
+
+	fn from_str(word: &str) -> Result<Self, Self::Err> {
+		const BAD: &str = "a frame is <seq> or <sf>#<seq>";
+		match word.rsplit_once('#') {
+			Some((sf, seq)) => {
+				Ok(Self { sf: Some(sf.to_owned()), seq: seq.parse().map_err(|_| BAD)? })
+			},
+			None => Ok(Self { sf: None, seq: word.parse().map_err(|_| BAD)? }),
+		}
 	}
 }
 
@@ -1292,53 +1345,39 @@ impl fmt::Display for Mark {
 	}
 }
 
+impl Arg for Mark {}
+
 impl Play {
-	/// Parses the arguments after `surface-play`.
-	pub fn parse(
-		words: &[&str],
-		file: impl Fn(&str) -> Result<PathBuf, String>,
-	) -> Result<Self, String> {
-		const USAGE: &str = "surface-play takes a recording, then optionally from <frame> and until \
-		                     <frame> (<seq> or <sf>#<seq>), and paced [<times>]";
-		let (path, rest) = words.split_first().ok_or(USAGE)?;
-		let mut play = Self { file: file(path)?, from: None, until: None, paced: None };
-		let mut rest = rest.iter().peekable();
-		while let Some(&word) = rest.next() {
-			if word == "paced" {
-				let times = rest
-					.next_if(|w| w.parse::<f64>().is_ok())
-					.map_or(Some(1.0), |w| w.parse::<f64>().ok().filter(|t| t.is_finite() && *t > 0.0));
-				play.paced = Some(times.ok_or(USAGE)?);
-				continue;
-			}
-			let seq = rest.next().and_then(|s| Mark::parse(s)).ok_or(USAGE)?;
-			match word {
-				"from" => play.from = Some(seq),
-				"until" => play.until = Some(seq),
-				_ => return Err(String::from(USAGE)),
-			}
+	/// The pace: this many times faster than recorded; `None`: at once.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn pace(&self) -> Option<f64> {
+		match self {
+			Self::Recording { paced: true, .. } => Some(1.0),
+			Self::Recording { paced: false, .. } => None,
+			Self::Faster { times: Times(times), .. } => Some(*times),
 		}
-		Ok(play)
 	}
 
 	/// Feeds the recording into the focused pane: at once ([`feed`]), or
 	/// paced ([`Plays`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
-		let text = std::fs::read_to_string(&self.file)
-			.map_err(|e| CommandError::Failed(format!("{}: {e}", self.file.display())))?;
+		let (Self::Recording { file, from, until, .. } | Self::Faster { file, from, until, .. }) =
+			self;
+		let text = std::fs::read_to_string(file.path())
+			.map_err(|e| CommandError::Failed(format!("{}: {e}", file.path().display())))?;
 		let absent = app
 			.session
 			.focused()
 			.is_none_or(|pane| StandIn::of(pane) == StandIn::Absent);
-		if self.from.is_some() && absent {
+		if from.is_some() && absent {
 			return Err(CommandError::Failed(String::from(
 				"surface-play from <frame> continues a recording playing in the focused pane",
 			)));
 		}
 		let messages =
-			messages(&text, self.from.as_ref(), self.until.as_ref()).map_err(CommandError::Failed)?;
-		let Some(times) = self.paced else {
+			messages(&text, from.as_ref(), until.as_ref()).map_err(CommandError::Failed)?;
+		let Some(times) = self.pace() else {
 			return feed(
 				app,
 				&messages
@@ -1536,22 +1575,6 @@ fn listening(app: &Tern) -> bool {
 		.is_some_and(|p| StandIn::of(p) == StandIn::Listening)
 }
 
-impl fmt::Display for Play {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		write!(f, "surface-play {:?}", self.file.display().to_string())?;
-		if let Some(from) = &self.from {
-			write!(f, " from {from}")?;
-		}
-		if let Some(until) = &self.until {
-			write!(f, " until {until}")?;
-		}
-		if let Some(times) = self.paced {
-			write!(f, " paced {times}")?;
-		}
-		Ok(())
-	}
-}
-
 /// The terminal-bound bytes of a recording's `out` `q`/`o`/`t`/`f`/`x`/`b`
 /// messages after frame `from` and through frame `until`, one entry per
 /// message with its recorded time `t` (ms; a line without one keeps the
@@ -1710,7 +1733,7 @@ mod tests {
 		// its params.
 		assert_eq!(verbs(&all), ["o", "t", "f", "b", "f", "x"]);
 		assert!(String::from_utf8_lossy(&all).contains("\x1b_tsp;b;id=y;mime=image/png;QUJD\x1b\\"));
-		let mark = |w: &str| Mark::parse(w).expect("mark");
+		let mark = |w: &str| w.parse::<Mark>().expect("mark");
 		assert_eq!(verbs(&replay(RECORDING, None, Some(&mark("1"))).expect("replays")), [
 			"o", "t", "f"
 		]);
@@ -1797,22 +1820,26 @@ mod tests {
 	}
 
 	#[test]
-	fn parses_bounds_in_any_order() {
-		let file = |p: &str| Ok(PathBuf::from(p));
-		let play = Play::parse(&["a.jsonl", "until", "s:2#9", "from", "3"], file).expect("parses");
-		assert_eq!(play.from, Some(Mark { sf: None, seq: 3 }));
-		assert_eq!(play.until, Some(Mark { sf: Some(String::from("s:2")), seq: 9 }));
-		assert_eq!(play.to_string(), "surface-play \"a.jsonl\" from 3 until s:2#9");
-		assert!(Play::parse(&["a.jsonl", "until"], file).is_err());
-		assert!(Play::parse(&[], file).is_err());
-		// `paced` takes an optional speed, before or after the bounds.
-		let paced = |words: &[&str]| Play::parse(words, file).map(|p| p.paced);
-		assert_eq!(paced(&["a.jsonl", "paced"]), Ok(Some(1.0)));
-		assert_eq!(paced(&["a.jsonl", "paced", "4", "from", "3"]), Ok(Some(4.0)));
-		assert_eq!(paced(&["a.jsonl", "until", "3", "paced", "0.5"]), Ok(Some(0.5)));
-		assert!(paced(&["a.jsonl", "paced", "0"]).is_err());
-		assert!(paced(&["a.jsonl", "paced", "-2"]).is_err());
-		let play = Play::parse(&["a.jsonl", "paced", "2", "until", "s:1#4"], file).expect("parses");
-		assert_eq!(play.to_string(), "surface-play \"a.jsonl\" until s:1#4 paced 2");
+	fn parses_bounds_and_pace() {
+		// An absolute path reads as given (a relative one resolves under the crate).
+		let play: Play = "surface-play /a.jsonl from 3 until s:2#9".parse().expect("parses");
+		let Play::Recording { from, until, paced, .. } = &play else {
+			panic!("a recording played at once: {play:?}");
+		};
+		assert_eq!(*from, Some(Mark { sf: None, seq: 3 }));
+		assert_eq!(*until, Some(Mark { sf: Some(String::from("s:2")), seq: 9 }));
+		assert!(!paced);
+		assert_eq!(play.to_string(), "surface-play /a.jsonl from 3 until s:2#9");
+		assert!("surface-play /a.jsonl until".parse::<Play>().is_err());
+		assert!("surface-play".parse::<Play>().is_err());
+		// `paced` takes an optional speed, after the bounds.
+		let pace = |line: &str| line.parse::<Play>().map(|p| p.pace());
+		assert_eq!(pace("surface-play /a.jsonl paced"), Ok(Some(1.0)));
+		assert_eq!(pace("surface-play /a.jsonl from 3 paced 4"), Ok(Some(4.0)));
+		assert_eq!(pace("surface-play /a.jsonl until 3 paced 0.5"), Ok(Some(0.5)));
+		assert!(pace("surface-play /a.jsonl paced 0").is_err());
+		assert!(pace("surface-play /a.jsonl paced -2").is_err());
+		let play: Play = "surface-play /a.jsonl until s:1#4 paced 2".parse().expect("parses");
+		assert_eq!(play.to_string(), "surface-play /a.jsonl until s:1#4 paced 2");
 	}
 }

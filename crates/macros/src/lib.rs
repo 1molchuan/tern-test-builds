@@ -1,5 +1,5 @@
-//! Proc macros for the retained UI: `ui!` markup that mounts element trees and
-//! binds refs.
+//! Proc macros for the retained UI (`ui!` markup that mounts element trees and
+//! binds refs), apps (`#[app]`) and command grammars (`#[derive(Grammar)]`).
 //!
 //! [`ui!`] lowers HTML-like markup into calls on `stencil_ui::Ui` (the
 //! contract is `plan/ui-contract.md`):
@@ -41,6 +41,7 @@
 use proc_macro::TokenStream;
 
 mod app;
+mod grammar;
 mod markup;
 mod ui;
 
@@ -88,6 +89,44 @@ mod ui;
 #[proc_macro_attribute]
 pub fn app(attr: TokenStream, item: TokenStream) -> TokenStream {
 	match app::expand(attr.into(), item.into()) {
+		Ok(tokens) => tokens.into(),
+		Err(error) => error.into_compile_error().into(),
+	}
+}
+
+/// Makes an enum a command grammar (re-exported as
+/// `stencil_window::grammar::Grammar`).
+///
+/// Implements `stencil_window::grammar::Grammar`, `FromStr`, `Display` and
+/// `stencil_window::grammar::Arg` from each variant's `#[op("…")]` forms and
+/// doc comment.
+///
+/// A form is words, `{argument}`s (one token, `FromStr` / `Display`),
+/// `{argument...}` (the remaining tokens, last) and `[optional]` groups
+/// (whose arguments are `Option`s); `#[op(flatten)]` makes the commands of a
+/// variant's one field (another grammar) the enum's. The full rules are the
+/// `stencil_window::grammar` docs.
+///
+/// ```ignore
+/// #[derive(Grammar)]
+/// pub enum World {
+/// 	/// Sets the window glass's opacity.
+/// 	#[op("glass {opacity}")]
+/// 	Glass(Opacity),
+/// 	/// Sets the Bold, Italic or Bold italic font.
+/// 	#[op("font-family {style} {families}")]
+/// 	FontFamily { style: FontStyle, families: String },
+/// 	/// Opens the command palette, typing the query when one is given.
+/// 	#[op("palette [{query}]")]
+/// 	Palette(Option<String>),
+/// 	/// Tabs and navigation.
+/// 	#[op(flatten)]
+/// 	Nav(Nav),
+/// }
+/// ```
+#[proc_macro_derive(Grammar, attributes(op))]
+pub fn grammar(input: TokenStream) -> TokenStream {
+	match grammar::expand(input.into()) {
 		Ok(tokens) => tokens.into(),
 		Err(error) => error.into_compile_error().into(),
 	}

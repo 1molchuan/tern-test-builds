@@ -17,9 +17,12 @@
 //! the DOM as it was until the next paint has captured it, and renders the
 //! change right after.
 
+use std::{fmt, str::FromStr};
+
 use stencil_ui::Effect;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::Settle;
+use stencil_window::grammar::Arg;
 
 use super::Tern;
 
@@ -60,23 +63,28 @@ pub struct Progress(pub u16);
 impl Progress {
 	/// The whole melt.
 	pub const END: Self = Self(1000);
+}
 
-	/// Parses `0`–`1` (`0.45`).
-	pub fn parse(word: &str) -> Result<Self, String> {
-		let v: f64 = word
-			.parse()
-			.map_err(|_| String::from("melt takes a progress from 0 to 1"))?;
+/// `0`–`1` (`0.45`).
+impl FromStr for Progress {
+	type Err = &'static str;
+
+	fn from_str(word: &str) -> Result<Self, Self::Err> {
+		const RANGE: &str = "expected a progress from 0 to 1";
+		let v: f64 = word.trim().parse().map_err(|_| RANGE)?;
 		if !(0.0..=1.0).contains(&v) {
-			return Err(String::from("melt takes a progress from 0 to 1"));
+			return Err(RANGE);
 		}
 		u16::try_from((v * 1000.0).round() as i64)
 			.map(Self)
-			.map_err(|_| String::from("melt takes a progress from 0 to 1"))
+			.map_err(|_| RANGE)
 	}
 }
 
-impl std::fmt::Display for Progress {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Progress {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		write!(f, "{}", f64::from(self.0) / 1000.0)
 	}
 }
+
+impl Arg for Progress {}

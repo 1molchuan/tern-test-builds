@@ -13,10 +13,7 @@
 //! refreshes dirty/undo and the schema, then does what [`Then`] says.
 //! Native dialogs answer through [`track`] → [`answer`].
 
-use std::{
-	fmt,
-	path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -33,6 +30,7 @@ use stencil_ui::{Component, ui};
 use stencil_window::{CommandError, Settle};
 use stencil_window::{
 	DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick,
+	grammar::{Grammar, OnOff},
 };
 
 use super::{AreaAsk, Landed, Reload, SqliteView, Status, execute, project, structure};
@@ -922,125 +920,159 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 }
 
 /// A `sqlite tools …` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `sqlite tools
-	/// compact|integrity|quick-check|fk-check|optimize|row-counts|save-all|close-project|save-project`:
-	/// that action, as its menu row runs it.
-	Chord(Chord),
-	/// `sqlite tools pick SCHEMA on|off`: a Compact dialog checkbox.
-	Pick(String, bool),
-	/// `sqlite tools alias NAME`: the Attach dialog's name.
+	/// Ticks or clears a schema in the Compact dialog.
+	#[op("sqlite tools pick {schema} {state}")]
+	Pick(String, OnOff),
+	/// Types the name to attach under into the Attach dialog.
+	#[op("sqlite tools alias {name}")]
 	Alias(String),
-	/// `sqlite tools ok`: the open tools dialog's primary button.
+	/// Presses the open tools dialog's primary button.
+	#[op("sqlite tools ok")]
 	Ok,
-	/// `sqlite tools cancel`: closes the open tools dialog.
+	/// Closes the open tools dialog.
+	#[op("sqlite tools cancel")]
 	Cancel,
-	/// `sqlite tools load-extension PATH`.
+	/// Loads the extension library at a path.
+	#[op("sqlite tools load-extension {path}")]
 	LoadExtension(String),
-	/// `sqlite tools attach PATH`: the Attach dialog for that file.
+	/// Opens the Attach dialog for a database file.
+	#[op("sqlite tools attach {path}")]
 	Attach(String),
-	/// `sqlite tools detach NAME`.
+	/// Detaches an attached database.
+	#[op("sqlite tools detach {name}")]
 	Detach(String),
-	/// `sqlite tools open-project PATH`.
+	/// Opens a project file.
+	#[op("sqlite tools open-project {path}")]
 	OpenProject(String),
-	/// `sqlite tools save-project-as PATH`.
+	/// Saves the project to a file.
+	#[op("sqlite tools save-project-as {path}")]
 	SaveProjectAs(String),
-	/// `sqlite tools save-database-as PATH`: Save Database As… to that
-	/// file.
+	/// Saves the database to another file (Save Database As…).
+	#[op("sqlite tools save-database-as {path}")]
 	SaveDatabaseAs(String),
-	/// `sqlite tools drop select|insert|names|qualified|quoted`.
-	Drop(Chord),
+	/// Runs a Clipboard/Drop option of the Schema sheet.
+	#[op("sqlite tools drop {option}")]
+	Drop(DropOption),
+	/// Runs a Tools action as its menu row runs it.
+	///
+	/// Tried last: it reads any one word after `sqlite tools`.
+	#[op("sqlite tools {action}")]
+	Chord(Action),
 }
 
-/// World spellings of the tools chords [`Script::Chord`] runs.
-const CHORDS: [(&str, Chord); 12] = [
-	("compact", Chord::Compact),
-	("integrity", Chord::IntegrityCheck),
-	("quick-check", Chord::QuickCheck),
-	("fk-check", Chord::ForeignKeyCheck),
-	("optimize", Chord::Optimize),
-	("row-counts", Chord::RowCounts),
-	("save-project", Chord::SaveProject),
-	("save-all", Chord::SaveAll),
-	("close-project", Chord::CloseProject),
-	("detach-menu", Chord::Detach),
-	("save-project-as-dialog", Chord::SaveProjectAs),
-	("save-database-as-dialog", Chord::SaveDatabaseAs),
-];
+/// A tools or project action `sqlite tools` runs by its word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Action {
+	/// Compact Database… (the dialog).
+	#[op("compact")]
+	Compact,
+	/// Integrity Check.
+	#[op("integrity")]
+	IntegrityCheck,
+	/// Quick Integrity Check.
+	#[op("quick-check")]
+	QuickCheck,
+	/// Foreign-Key Check.
+	#[op("fk-check")]
+	ForeignKeyCheck,
+	/// Optimize.
+	#[op("optimize")]
+	Optimize,
+	/// Show Row Counts.
+	#[op("row-counts")]
+	RowCounts,
+	/// Save Project.
+	#[op("save-project")]
+	SaveProject,
+	/// Save All.
+	#[op("save-all")]
+	SaveAll,
+	/// Close Project.
+	#[op("close-project")]
+	CloseProject,
+	/// Detach… from the keyboard (the menu of attached databases).
+	#[op("detach-menu")]
+	Detach,
+	/// Save Project As… (the dialog).
+	#[op("save-project-as-dialog")]
+	SaveProjectAs,
+	/// Save Database As… (the dialog).
+	#[op("save-database-as-dialog")]
+	SaveDatabaseAs,
+}
 
-/// World spellings of the drop options.
-const DROPS: [(&str, Chord); 5] = [
-	("select", Chord::DropSelect),
-	("insert", Chord::DropInsert),
-	("names", Chord::DropNames),
-	("qualified", Chord::DropQualified),
-	("quoted", Chord::DropQuoted),
-];
-
-impl Script {
-	/// Parses the words after `sqlite tools`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = || {
-			words
-				.get(1..)
-				.unwrap_or_default()
-				.join(" ")
-				.trim_matches('"')
-				.to_owned()
-		};
-		let named = words.len() > 1;
-		match words.first().copied() {
-			Some("pick") if words.len() == 3 => match words[2] {
-				"on" => Ok(Self::Pick(words[1].to_owned(), true)),
-				"off" => Ok(Self::Pick(words[1].to_owned(), false)),
-				_ => Err(String::from("sqlite tools pick takes SCHEMA on|off")),
-			},
-			Some("alias") if named => Ok(Self::Alias(rest())),
-			Some("ok") => Ok(Self::Ok),
-			Some("cancel") => Ok(Self::Cancel),
-			Some("load-extension") if named => Ok(Self::LoadExtension(rest())),
-			Some("attach") if named => Ok(Self::Attach(rest())),
-			Some("detach") if named => Ok(Self::Detach(rest())),
-			Some("open-project") if named => Ok(Self::OpenProject(rest())),
-			Some("save-project-as") if named => Ok(Self::SaveProjectAs(rest())),
-			Some("save-database-as") if named => Ok(Self::SaveDatabaseAs(rest())),
-			Some("drop") if named => DROPS
-				.iter()
-				.find(|(w, _)| *w == words[1])
-				.map(|&(_, c)| Self::Drop(c))
-				.ok_or_else(|| {
-					String::from("sqlite tools drop takes select, insert, names, qualified or quoted")
-				}),
-			Some(word) => CHORDS
-				.iter()
-				.find(|(w, _)| *w == word)
-				.map(|&(_, c)| Self::Chord(c))
-				.ok_or_else(|| format!("unknown command: sqlite tools {}", words.join(" "))),
-			None => Err(String::from(
-				"sqlite tools takes compact, integrity, quick-check, fk-check, optimize, row-counts, \
-				 save-project, save-all, close-project, detach-menu, save-project-as-dialog, \
-				 save-database-as-dialog, pick, alias, ok, cancel, load-extension, attach, detach, \
-				 open-project, save-project-as, save-database-as or drop",
-			)),
+impl From<Action> for Chord {
+	fn from(action: Action) -> Self {
+		match action {
+			Action::Compact => Self::Compact,
+			Action::IntegrityCheck => Self::IntegrityCheck,
+			Action::QuickCheck => Self::QuickCheck,
+			Action::ForeignKeyCheck => Self::ForeignKeyCheck,
+			Action::Optimize => Self::Optimize,
+			Action::RowCounts => Self::RowCounts,
+			Action::SaveProject => Self::SaveProject,
+			Action::SaveAll => Self::SaveAll,
+			Action::CloseProject => Self::CloseProject,
+			Action::Detach => Self::Detach,
+			Action::SaveProjectAs => Self::SaveProjectAs,
+			Action::SaveDatabaseAs => Self::SaveDatabaseAs,
 		}
 	}
+}
 
+/// A Schema-sheet Clipboard/Drop option `sqlite tools drop` runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum DropOption {
+	/// Drops and copies write a `SELECT` of the dragged names.
+	#[op("select")]
+	Select,
+	/// Drops and copies write an `INSERT` of them.
+	#[op("insert")]
+	Insert,
+	/// Drops and copies write just the names.
+	#[op("names")]
+	Names,
+	/// Toggles schema-qualified names.
+	#[op("qualified")]
+	Qualified,
+	/// Toggles quoted names.
+	#[op("quoted")]
+	Quoted,
+}
+
+impl From<DropOption> for Chord {
+	fn from(option: DropOption) -> Self {
+		match option {
+			DropOption::Select => Self::DropSelect,
+			DropOption::Insert => Self::DropInsert,
+			DropOption::Names => Self::DropNames,
+			DropOption::Qualified => Self::DropQualified,
+			DropOption::Quoted => Self::DropQuoted,
+		}
+	}
+}
+
+impl Script {
 	/// Runs it on block `id`.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let failed = |what: &str| CommandError::Failed(what.to_owned());
+		let run_ready = |app: &mut Tern, chord: Chord| {
+			let ready = app
+				.stage
+				.sqlite(id)
+				.is_some_and(|v| applies(app, v, chord));
+			if !ready {
+				return Err(failed(&format!("{} can't run now", chord.label())));
+			}
+			run_chord(app, id, chord);
+			Ok(())
+		};
 		match self {
-			Self::Chord(chord) | Self::Drop(chord) => {
-				let ready = app
-					.stage
-					.sqlite(id)
-					.is_some_and(|v| applies(app, v, *chord));
-				if !ready {
-					return Err(failed(&format!("{} can't run now", chord.label())));
-				}
-				run_chord(app, id, *chord);
-			},
+			Self::Chord(action) => run_ready(app, (*action).into())?,
+			Self::Drop(option) => run_ready(app, (*option).into())?,
 			Self::Pick(schema, on) => {
 				let check = app
 					.stage
@@ -1048,7 +1080,7 @@ impl Script {
 					.and_then(|v| v.structure.tools.vacuum.as_ref())
 					.and_then(|v| v.picks.iter().find(|(n, _)| n == schema).map(|(_, c)| *c))
 					.ok_or_else(|| failed("no Compact dialog lists that schema"))?;
-				check.set_state(&mut app.ui, *on);
+				check.set_state(&mut app.ui, on.on());
 				compact_changed(app, id);
 			},
 			Self::Alias(name) => {
@@ -1100,40 +1132,6 @@ impl Script {
 	}
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Chord(chord) => {
-				let word = CHORDS
-					.iter()
-					.find(|(_, c)| c == chord)
-					.map_or("compact", |(w, _)| w);
-				write!(f, "sqlite tools {word}")
-			},
-			Self::Drop(chord) => {
-				let word = DROPS
-					.iter()
-					.find(|(_, c)| c == chord)
-					.map_or("names", |(w, _)| w);
-				write!(f, "sqlite tools drop {word}")
-			},
-			Self::Pick(schema, on) => {
-				write!(f, "sqlite tools pick {schema} {}", if *on { "on" } else { "off" })
-			},
-			Self::Alias(name) => write!(f, "sqlite tools alias {name:?}"),
-			Self::Ok => f.write_str("sqlite tools ok"),
-			Self::Cancel => f.write_str("sqlite tools cancel"),
-			Self::LoadExtension(path) => write!(f, "sqlite tools load-extension {path:?}"),
-			Self::Attach(path) => write!(f, "sqlite tools attach {path:?}"),
-			Self::Detach(alias) => write!(f, "sqlite tools detach {alias:?}"),
-			Self::OpenProject(path) => write!(f, "sqlite tools open-project {path:?}"),
-			Self::SaveProjectAs(path) => write!(f, "sqlite tools save-project-as {path:?}"),
-			Self::SaveDatabaseAs(path) => write!(f, "sqlite tools save-database-as {path:?}"),
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::Script;
@@ -1145,15 +1143,17 @@ mod tests {
 			"sqlite tools pick temp on",
 			"sqlite tools alias \"aux\"",
 			"sqlite tools ok",
-			"sqlite tools attach \"/tmp/a.db\"",
+			"sqlite tools attach \":memory:\"",
+			"sqlite tools attach \"/tmp/a b.db\"",
 			"sqlite tools drop qualified",
 			"sqlite tools save-all",
 			"sqlite tools save-project-as \"/tmp/p.sqbpro\"",
 			"sqlite tools save-database-as \"/tmp/copy.db\"",
 			"sqlite tools save-database-as-dialog",
 		] {
-			let words: Vec<&str> = text.split(' ').skip(2).collect();
-			assert_eq!(Script::parse(&words).unwrap().to_string(), text);
+			let script: Script = text.parse().unwrap_or_else(|e| panic!("{text}: {e}"));
+			assert_eq!(script.to_string().parse::<Script>(), Ok(script), "{text}");
 		}
+		assert!("sqlite tools bogus".parse::<Script>().is_err());
 	}
 }

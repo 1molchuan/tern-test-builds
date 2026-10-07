@@ -1,37 +1,7 @@
-//! The `carly` world command: Carly's states without omp (headless windows
+//! The `carly` world commands: Carly's states without omp (headless windows
 //! never start it), and her Tern tools run for real.
-//!
-//! - `carly open|close|new`: show her with the keys, close her, start a new
-//!   conversation.
-//! - `carly paste text "<text>"|image <width> <height>|file "<path>"`: the
-//!   clipboard (a gray bitmap for `image`) pasted into her field, which she
-//!   opens with the keys first ([`super::attach`]).
-//! - `carly ask "<text>"`: a question as typed, under way.
-//! - `carly queue "<text>"`: a question as typed that omp has not started.
-//! - `carly stream "<markdown>"`, `carly reply "<markdown>"`: the turn under
-//!   way's answer so far, or its last answer (the turn ends).
-//! - `carly step run|ok|bad "<label>"`: a tool call on the turn under way;
-//!   `carly command run|ok|bad "<command line>"`: a command her Lua ran.
-//! - `carly fail "<message>"`: the turn under way, else the question waiting,
-//!   fails.
-//! - `carly tool <name> [<json>]`: runs one of her Tern tools in this window
-//!   (`state.carly.last_tool` holds the answer; pending calls settle before the
-//!   command does).
-//! - `carly lua "<code>"`: runs her `lua` tool and shows its output in a turn.
-//! - `carly voice connecting|listening|speaking|working|muted|error|off
-//!   [<level>]`, `carly heard "<text>"`, `carly said "<text>"`: the realtime
-//!   voice.
-//! - `carly task add|fire|run|fail|event`: scheduled tasks and their outcomes.
-//! - `carly last ["<contains>"]`: shows the last tool answer or queued canvas
-//!   request, optionally requiring that it contains the given text.
-//! - `carly ok`: requires that the last tool answer exists and is no error.
-//! - `carly context`: what a question asked now would carry
-//!   (`state.carly.last_tool`).
-//! - `carly history "<file>"`: what omp kept from before this window, as its
-//!   `get_messages` answers it (a JSON array of omp's messages), for Carly
-//!   blocks ([`super::block`]).
 
-use std::{fmt, path::PathBuf, sync::Arc, time::Instant};
+use std::{fmt, path::PathBuf, str::FromStr, sync::Arc, time::Instant};
 
 use serde_json::Value;
 use stencil_carly::{
@@ -39,81 +9,134 @@ use stencil_carly::{
 	schedule::{By, TaskId},
 };
 use stencil_color::Rgba8;
-use stencil_window::{ClipboardData, CommandError, Settle};
+use stencil_window::{
+	ClipboardData, CommandError, Settle,
+	grammar::{self, Arg, Grammar, Token},
+};
 
 use super::{VoiceView, tools};
-use crate::view::Tern;
+use crate::view::{Tern, fixture::Fixture};
 
 /// A `carly` world command.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Grammar)]
 pub enum Script {
-	/// `carly open`.
+	/// Shows Carly as her keys do.
+	#[op("carly open")]
 	Open,
-	/// `carly close`.
+	/// Closes Carly.
+	#[op("carly close")]
 	Close,
-	/// `carly new`.
+	/// Starts a new conversation.
+	#[op("carly new")]
 	New,
-	/// `carly paste text|image|file …`.
+	/// Pastes a clipboard into Carly's field, opening her first.
+	///
+	/// She opens with the keys unless her field already takes the paste
+	/// ([`super::attach`]).
+	#[op("carly paste {clip...}")]
 	Paste(Clip),
-	/// `carly ask "<text>"`.
+	/// Asks a question as typed, under way.
+	#[op("carly ask {text...}")]
 	Ask(String),
-	/// `carly queue "<text>"`.
+	/// Asks a question as typed that omp has not started.
+	#[op("carly queue {text...}")]
 	Queue(String),
-	/// `carly stream "<markdown>"`.
+	/// Streams the answer so far of the turn under way.
+	#[op("carly stream {markdown...}")]
 	Stream(String),
-	/// `carly reply "<markdown>"`.
+	/// Answers the turn under way, ending it.
+	#[op("carly reply {markdown...}")]
 	Reply(String),
-	/// `carly step|command run|ok|bad "<label>"`.
+	/// Records a tool call on the turn under way.
+	#[op("carly step {state} {label...}")]
 	Step {
-		/// `run`, `ok` or `bad`.
-		state:   ToolState,
+		/// How far it got.
+		state: StepState,
 		/// What the step does.
-		label:   String,
-		/// `carly command`: the label is a command line.
-		command: bool,
+		label: String,
 	},
-	/// `carly fail "<message>"`.
+	/// Records a command line her Lua ran on the turn under way.
+	#[op("carly command {state} {line...}")]
+	Command {
+		/// How far it got.
+		state: StepState,
+		/// The command line.
+		line:  String,
+	},
+	/// Fails the turn under way, else the question waiting.
+	#[op("carly fail {message...}")]
 	Fail(String),
-	/// `carly tool <name> [<json>]`.
-	Tool(String, Value),
-	/// `carly lua "<code>"`.
+	/// Runs one of Carly's Tern tools in this window with JSON arguments.
+	///
+	/// No arguments are `{}`. `state.carly.last_tool` holds the answer;
+	/// pending calls settle before the command does.
+	#[op("carly tool {name} {args...}")]
+	Tool(String, Json),
+	/// Runs Carly's `lua` tool and shows its output in a turn.
+	#[op("carly lua {code...}")]
 	Lua(String),
-	/// `carly voice <phase>|off [<level>]`.
-	Voice(Option<String>, f32),
-	/// `carly heard "<text>"`.
+	/// Shows the realtime voice in a phase at a level (0–1, default 0).
+	#[op("carly voice {phase} [{level}]")]
+	Voice(Phase, Option<f32>),
+	/// Turns the realtime voice off.
+	#[op("carly voice off")]
+	VoiceOff,
+	/// Shows what the realtime voice heard the user say.
+	#[op("carly heard {text...}")]
 	Heard(String),
-	/// `carly said "<text>"`.
+	/// Shows what the realtime voice said.
+	#[op("carly said {text...}")]
 	Said(String),
-	/// `carly context`.
+	/// Sets the last tool answer to what a question asked now would carry.
+	#[op("carly context")]
 	Context,
-	/// `carly last ["<contains>"]`.
+	/// Shows the last tool answer or queued canvas request in a turn,
+	/// requiring that it contains the text when one is given.
+	///
+	/// Fails when no answer exists or the text is absent.
+	#[op("carly last [{contains}]")]
 	Last(Option<String>),
-	/// `carly ok`: the last tool answer exists and is no error (a scenario's
-	/// assertion after `carly lua`, whose own errors only show in the card).
+	/// Requires that the last tool answer exists and is no error.
+	///
+	/// A scenario's assertion after `carly lua`, whose own errors only show in
+	/// the card.
+	#[op("carly ok")]
 	Ok,
-	/// Creates a task from its Lua API JSON spec.
-	TaskAdd(Value),
-	/// Fires a task's check or model turn.
-	TaskFire(TaskId),
-	/// Settles a simulated task turn.
-	TaskRun(TaskId, String),
-	/// Fails a simulated task turn.
-	TaskFail(TaskId, String),
-	/// Delivers a simulated shell completion event.
+	/// Creates a scheduled task from its Lua API JSON spec.
+	#[op("carly task add {spec...}")]
+	TaskAdd(Json),
+	/// Fires a scheduled task's check or model turn.
+	#[op("carly task fire {id}")]
+	TaskFire(u32),
+	/// Settles a simulated task turn with its answer.
+	#[op("carly task run {id} {text...}")]
+	TaskRun(u32, String),
+	/// Fails a simulated task turn with its error.
+	#[op("carly task fail {id} {error...}")]
+	TaskFail(u32, String),
+	/// Delivers a simulated shell completion event to scheduled tasks.
+	#[op("carly task event command_finished {pane} {status} {line...}")]
 	TaskEvent(u64, i32, String),
-	/// `carly history "<file>"`.
-	History(PathBuf),
+	/// Loads what omp kept from before this window, for Carly blocks.
+	///
+	/// The file is a JSON array of omp's messages, as its `get_messages`
+	/// answers ([`super::block`]).
+	#[op("carly history {file}")]
+	History(Fixture),
 }
 
 /// What `carly paste` puts on the clipboard.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Clip {
-	/// `text "<text>"`.
+	/// Text.
+	#[op("text {text...}")]
 	Text(String),
-	/// `image <width> <height>`: a gray bitmap.
+	/// A gray bitmap of a size.
+	#[op("image {width} {height}")]
 	Image(u32, u32),
-	/// `file "<path>"`.
-	File(PathBuf),
+	/// A file.
+	#[op("file {path}")]
+	File(String),
 }
 
 impl Clip {
@@ -135,145 +158,101 @@ impl Clip {
 				..ClipboardData::default()
 			},
 			Self::File(path) => {
-				ClipboardData { files: vec![path.clone()], ..ClipboardData::default() }
+				ClipboardData { files: vec![PathBuf::from(path)], ..ClipboardData::default() }
 			},
 		}
 	}
 }
 
-impl Script {
-	/// Parses the words after `carly`.
-	///
-	/// # Errors
-	/// An unknown verb, or one missing its argument.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = || {
-			words
-				.get(1..)
-				.map(|w| w.join(" "))
-				.filter(|w| !w.trim().is_empty())
-				.ok_or_else(|| {
-					format!("carly {} takes text", words.first().copied().unwrap_or_default())
-				})
-		};
-		Ok(match words.first().copied() {
-			Some("task") => {
-				let id = || {
-					words
-						.get(2)
-						.and_then(|n| n.parse::<u32>().ok())
-						.map(TaskId)
-						.ok_or_else(|| String::from("task id: expected an integer"))
-				};
-				let text = || words.get(3..).map(|w| w.join(" ")).unwrap_or_default();
-				match words.get(1).copied() {
-					Some("add") => Self::TaskAdd(
-						serde_json::from_str(&words.get(2..).unwrap_or_default().join(" "))
-							.map_err(|why| format!("task spec: {why}"))?,
-					),
-					Some("fire") => Self::TaskFire(id()?),
-					Some("run") => Self::TaskRun(id()?, text()),
-					Some("fail") => Self::TaskFail(id()?, text()),
-					Some("event") if words.get(2) == Some(&"command_finished") => {
-						let pane = words
-							.get(3)
-							.and_then(|v| v.parse().ok())
-							.ok_or("task event pane: expected integer")?;
-						let status = words
-							.get(4)
-							.and_then(|v| v.parse().ok())
-							.ok_or("task event status: expected integer")?;
-						Self::TaskEvent(pane, status, words.get(5..).unwrap_or_default().join(" "))
-					},
-					_ => return Err(String::from("carly task takes add, fire, run, fail or event")),
-				}
-			},
-			Some("open") => Self::Open,
-			Some("close") => Self::Close,
-			Some("new") => Self::New,
-			Some("paste") => {
-				let text = || {
-					words
-						.get(2..)
-						.map(|w| w.join(" "))
-						.filter(|w| !w.is_empty())
-				};
-				let size = |at: usize| words.get(at).and_then(|w| w.parse::<u32>().ok());
-				let clip = match words.get(1).copied() {
-					Some("text") => text().map(Clip::Text),
-					Some("image") => size(2).zip(size(3)).map(|(w, h)| Clip::Image(w, h)),
-					Some("file") => text().map(|path| Clip::File(PathBuf::from(path))),
-					_ => None,
-				};
-				Self::Paste(clip.ok_or_else(|| {
-					String::from(
-						"carly paste takes text \"<text>\", image <width> <height> or file \"<path>\"",
-					)
-				})?)
-			},
-			Some("ask") => Self::Ask(rest()?),
-			Some("queue") => Self::Queue(rest()?),
-			Some("stream") => Self::Stream(rest()?),
-			Some("reply") => Self::Reply(rest()?),
-			Some("fail") => Self::Fail(rest()?),
-			Some("lua") => Self::Lua(rest()?),
-			Some(verb @ ("step" | "command")) => {
-				let state = match words.get(1).copied() {
-					Some("run") => ToolState::Running,
-					Some("ok") => ToolState::Done,
-					Some("bad") => ToolState::Failed,
-					_ => return Err(format!("carly {verb} takes run, ok or bad, then a label")),
-				};
-				let label = words.get(2..).map(|w| w.join(" ")).unwrap_or_default();
-				Self::Step { state, label, command: verb == "command" }
-			},
-			Some("tool") => {
-				let name = words
-					.get(1)
-					.ok_or_else(|| String::from("carly tool takes a tool name"))?;
-				let args = match words
-					.get(2..)
-					.map(|w| w.join(" "))
-					.filter(|w| !w.is_empty())
-				{
-					Some(json) => {
-						serde_json::from_str(&json).map_err(|e| format!("carly tool: bad JSON: {e}"))?
-					},
-					None => Value::Object(serde_json::Map::new()),
-				};
-				Self::Tool((*name).to_owned(), args)
-			},
-			Some("voice") => {
-				let phase = match words.get(1).copied() {
-					Some("off") => None,
-					Some(
-						phase @ ("connecting" | "listening" | "speaking" | "working" | "muted" | "error"),
-					) => Some(phase.to_owned()),
-					_ => {
-						return Err(String::from(
-							"carly voice takes connecting, listening, speaking, working, muted, error or \
-							 off",
-						));
-					},
-				};
-				let level = words.get(2).and_then(|w| w.parse().ok()).unwrap_or(0.0);
-				Self::Voice(phase, level)
-			},
-			Some("heard") => Self::Heard(rest()?),
-			Some("said") => Self::Said(rest()?),
-			Some("context") => Self::Context,
-			Some("last") => Self::Last(rest().ok()),
-			Some("ok") => Self::Ok,
-			Some("history") => Self::History(PathBuf::from(rest()?)),
-			_ => {
-				return Err(String::from(
-					"carly takes open, close, new, paste, ask, queue, stream, reply, step, command, \
-					 fail, tool, voice, heard, said, task, lua, last, ok, context or history",
-				));
-			},
-		})
+/// How far a `carly step` or `carly command` got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum StepState {
+	/// Running.
+	#[op("run")]
+	Run,
+	/// Done.
+	#[op("ok")]
+	Ok,
+	/// Failed.
+	#[op("bad")]
+	Bad,
+}
+
+impl StepState {
+	/// The tool call state it shows.
+	const fn tool(self) -> ToolState {
+		match self {
+			Self::Run => ToolState::Running,
+			Self::Ok => ToolState::Done,
+			Self::Bad => ToolState::Failed,
+		}
+	}
+}
+
+/// A realtime voice phase, as omp names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Phase {
+	/// Connecting.
+	#[op("connecting")]
+	Connecting,
+	/// Listening to the user.
+	#[op("listening")]
+	Listening,
+	/// Speaking.
+	#[op("speaking")]
+	Speaking,
+	/// Working on what it heard.
+	#[op("working")]
+	Working,
+	/// Muted.
+	#[op("muted")]
+	Muted,
+	/// Failed.
+	#[op("error")]
+	Error,
+}
+
+/// A JSON value at the end of a line: the words as written, even unquoted
+/// (`carly tool arrange {"rest":"keep"}`); none read as `{}`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Json(pub Value);
+
+impl FromStr for Json {
+	type Err = String;
+
+	fn from_str(text: &str) -> Result<Self, String> {
+		serde_json::from_str(text)
+			.map(Self)
+			.map_err(|e| e.to_string())
+	}
+}
+
+impl fmt::Display for Json {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		fmt::Display::fmt(&self.0, f)
+	}
+}
+
+impl Arg for Json {
+	fn from_rest(tokens: &[Token]) -> Result<Self, String> {
+		if tokens.is_empty() {
+			return Ok(Self(Value::Object(serde_json::Map::new())));
+		}
+		let texts: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
+		texts.join(" ").parse()
 	}
 
+	/// One token, quoted when the JSON has spaces, so it reads back as written;
+	/// nothing for `{}`.
+	fn spell_rest(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		if self.0.as_object().is_some_and(serde_json::Map::is_empty) {
+			return Ok(());
+		}
+		grammar::word(f, &self.to_string())
+	}
+}
+
+impl Script {
 	/// Puts the state in place.
 	///
 	/// # Errors
@@ -281,25 +260,26 @@ impl Script {
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::TaskAdd(spec) => {
-				let id =
-					super::tasks::add(app, spec.clone(), By::User).map_err(CommandError::Failed)?;
+				let id = super::tasks::add(app, spec.0.clone(), By::User)
+					.map_err(CommandError::Failed)?;
 				app.carly.last = Some(Answer::ok(id.0.to_string()));
 			},
-			Self::TaskFire(id) => super::tasks::run_now(app, *id),
+			Self::TaskFire(id) => super::tasks::run_now(app, TaskId(*id)),
 			Self::TaskRun(id, text) | Self::TaskFail(id, text) => {
+				let id = TaskId(*id);
 				if !app
 					.carly
 					.turns
 					.iter()
-					.any(|t| t.task == Some(*id) && !t.done)
+					.any(|t| t.task == Some(id) && !t.done)
 				{
-					super::apply(app, Event::Started(Origin::Task(*id)));
+					super::apply(app, Event::Started(Origin::Task(id)));
 				}
 				let failed = matches!(self, Self::TaskFail(..));
 				super::apply(
 					app,
 					Event::Done(
-						Origin::Task(*id),
+						Origin::Task(id),
 						if failed { String::new() } else { text.clone() },
 						failed.then(|| text.clone()),
 					),
@@ -341,19 +321,21 @@ impl Script {
 			Self::Fail(error) => {
 				super::apply(app, Event::Done(Origin::User, String::new(), Some(error.clone())));
 			},
-			Self::Step { state, label, command } => super::record(app, super::Step {
-				id:      format!("step-{label}"),
-				label:   label.clone(),
-				state:   *state,
-				command: *command,
-			}),
+			Self::Step { state, label } | Self::Command { state, line: label } => {
+				super::record(app, super::Step {
+					id:      format!("step-{label}"),
+					label:   label.clone(),
+					state:   state.tool(),
+					command: matches!(self, Self::Command { .. }),
+				});
+			},
 			Self::Lua(code) => {
 				if app.carly.world.is_none() {
 					super::push(app, super::Turn::new(super::Kind::Asked, code.clone()));
 					super::apply(app, Event::Started(Origin::User));
 				}
-				let settle =
-					Self::Tool(String::from("lua"), serde_json::json!({ "code": code })).run(app)?;
+				let args = Json(serde_json::json!({ "code": code }));
+				let settle = Self::Tool(String::from("lua"), args).run(app)?;
 				if app.carly.world.is_none() {
 					if let Some(answer) = app.carly.last.clone() {
 						super::apply(app, Event::Done(Origin::User, literal(&answer.text), None));
@@ -369,7 +351,7 @@ impl Script {
 						let call = Call {
 							id:     String::from("world"),
 							name:   name.clone(),
-							args:   args.clone(),
+							args:   args.0.clone(),
 							origin: Origin::User,
 						};
 						tools::run(app, &call)
@@ -394,12 +376,15 @@ impl Script {
 				app.carly.last = answer;
 			},
 			Self::Voice(phase, level) => {
-				app.carly.voice = match phase {
-					Some(phase) => VoiceView { on: true, phase: phase.clone(), level: *level },
-					None => VoiceView::default(),
-				};
+				let level = level.unwrap_or(0.0);
+				app.carly.voice = VoiceView { on: true, phase: phase.to_string(), level };
 				let root = app.carly.nodes.root;
 				app.ui.style(root).var("--cy-level", level.min(1.0));
+			},
+			Self::VoiceOff => {
+				app.carly.voice = VoiceView::default();
+				let root = app.carly.nodes.root;
+				app.ui.style(root).var("--cy-level", 0.0);
 			},
 			Self::Heard(text) => super::apply_voice(app, Voice::Heard(text.clone(), true)),
 			Self::Said(text) => super::apply_voice(app, Voice::Said(text.clone(), true)),
@@ -442,10 +427,9 @@ impl Script {
 				app.carly.last = Some(Answer::ok(tools::context(app, target)));
 			},
 			Self::History(file) => {
-				let failed = |why: String| {
-					CommandError::Failed(format!("carly history {}: {why}", file.display()))
-				};
-				let text = std::fs::read_to_string(file).map_err(|e| failed(e.to_string()))?;
+				let failed =
+					|why: String| CommandError::Failed(format!("carly history {file}: {why}"));
+				let text = std::fs::read_to_string(file.path()).map_err(|e| failed(e.to_string()))?;
 				let messages: Vec<Value> =
 					serde_json::from_str(&text).map_err(|e| failed(e.to_string()))?;
 				let exchanges = stencil_carly::history::exchanges(&messages, super::tool_label);
@@ -475,11 +459,10 @@ fn waited(app: &Tern) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use super::literal;
+	use super::{Json, Script, StepState, literal};
 
 	#[test]
 	fn last_shows_new_context_after_the_previous_turn_completed() {
-		use super::Script;
 		use crate::{session::Session, settings::Settings, view::Tern};
 
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
@@ -504,49 +487,37 @@ mod tests {
 		assert_eq!(literal(output), format!("````text\n{output}\n````"));
 		assert_eq!(literal("plain"), "```text\nplain\n```");
 	}
-}
 
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::TaskAdd(spec) => write!(f, "carly task add {spec}"),
-			Self::TaskFire(id) => write!(f, "carly task fire {}", id.0),
-			Self::TaskRun(id, text) => write!(f, "carly task run {} {text:?}", id.0),
-			Self::TaskFail(id, text) => write!(f, "carly task fail {} {text:?}", id.0),
-			Self::TaskEvent(pane, status, line) => {
-				write!(f, "carly task event command_finished {pane} {status} {line:?}")
-			},
-			Self::Open => write!(f, "carly open"),
-			Self::Close => write!(f, "carly close"),
-			Self::New => write!(f, "carly new"),
-			Self::Paste(Clip::Text(text)) => write!(f, "carly paste text {text:?}"),
-			Self::Paste(Clip::Image(width, height)) => write!(f, "carly paste image {width} {height}"),
-			Self::Paste(Clip::File(path)) => write!(f, "carly paste file {:?}", path.display()),
-			Self::Ask(text) => write!(f, "carly ask {text:?}"),
-			Self::Queue(text) => write!(f, "carly queue {text:?}"),
-			Self::Stream(text) => write!(f, "carly stream {text:?}"),
-			Self::Reply(text) => write!(f, "carly reply {text:?}"),
-			Self::Fail(text) => write!(f, "carly fail {text:?}"),
-			Self::Step { state, label, command } => {
-				let verb = if *command { "command" } else { "step" };
-				let state = match state {
-					ToolState::Running => "run",
-					ToolState::Done => "ok",
-					ToolState::Failed => "bad",
-				};
-				write!(f, "carly {verb} {state} {label:?}")
-			},
-			Self::Tool(name, args) => write!(f, "carly tool {name} {args}"),
-			Self::Lua(code) => write!(f, "carly lua {code:?}"),
-			Self::Last(Some(contains)) => write!(f, "carly last {contains:?}"),
-			Self::Last(None) => write!(f, "carly last"),
-			Self::Ok => write!(f, "carly ok"),
-			Self::Voice(Some(phase), level) => write!(f, "carly voice {phase} {level}"),
-			Self::Voice(None, _) => write!(f, "carly voice off"),
-			Self::Heard(text) => write!(f, "carly heard {text:?}"),
-			Self::Said(text) => write!(f, "carly said {text:?}"),
-			Self::Context => write!(f, "carly context"),
-			Self::History(file) => write!(f, "carly history {:?}", file.display()),
+	#[test]
+	fn scenario_spellings_read_and_spell_back() {
+		for line in [
+			"carly open",
+			"carly paste text \"now?\"",
+			"carly paste image 1280 800",
+			"carly paste file \"/Users/demo/Movies/launch.mov\"",
+			"carly ask why did my build fail?",
+			"carly fail No API key",
+			"carly command run \"/bin/sh -c find '~/Tern' -name '*.json'\"",
+			"carly tool lua {\"code\":\"local rows = cx.actions:list('new tab'); return rows\"}",
+			"carly tool canvas_read {}",
+			"carly voice listening 0.55",
+			"carly voice off",
+			"carly task add {\"title\":\"Build\",\"when\":\"every 30m\"}",
+			"carly task run 1 HEARTBEAT_OK",
+			"carly task event command_finished 3 1 \"cargo build\"",
+			"carly last \"tab 3 of 3 \\\"goldens\\\"\"",
+			"carly last",
+		] {
+			let script: Script = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+			assert_eq!(script.to_string().parse::<Script>(), Ok(script), "{line}");
 		}
+		assert_eq!(
+			"carly step ok Read the zsh block".parse(),
+			Ok(Script::Step { state: StepState::Ok, label: String::from("Read the zsh block") })
+		);
+		assert_eq!(
+			"carly tool canvas_read".parse(),
+			Ok(Script::Tool(String::from("canvas_read"), Json(serde_json::json!({}))))
+		);
 	}
 }

@@ -12,26 +12,34 @@ pub use pip::{
 	Corner, FOCUS_GROWTH, Home, MIN_SIZE, Pip, Removed, Side, dock, on_leaf_removed, owned, rebind,
 	stack,
 };
+use stencil_window::grammar::Grammar;
 
-/// Which way a split divides its area.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// Which way a split divides its area, named for where the new pane goes
+/// (`split right|down`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Grammar)]
 pub enum Axis {
 	/// Side by side (split right): the divider is vertical.
+	#[op("right")]
 	Row,
 	/// Stacked (split down): the divider is horizontal.
+	#[op("down")]
 	Column,
 }
 
 /// A direction to move focus or a divider in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Grammar)]
 pub enum Dir {
 	/// Towards the left edge.
+	#[op("left")]
 	Left,
 	/// Towards the right edge.
+	#[op("right")]
 	Right,
 	/// Towards the top edge.
+	#[op("up")]
 	Up,
 	/// Towards the bottom edge.
+	#[op("down")]
 	Down,
 }
 
@@ -50,15 +58,19 @@ impl Dir {
 	}
 }
 
-/// Where a moved pane lands, relative to the pane it is dropped on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a moved pane lands, relative to the pane it is dropped on, by its
+/// words: a side, `center` or a corner (`drag-pane 1 2 br`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Place {
 	/// Beside it on this side: the two share its area half and half.
+	#[op("{side}")]
 	Edge(Dir),
 	/// In its place; it takes the moved pane's.
+	#[op("center")]
 	Swap,
 	/// Floating over it as a picture in picture in this corner (the
 	/// session's move; the tree itself never takes it).
+	#[op("{corner}")]
 	Float(Corner),
 }
 

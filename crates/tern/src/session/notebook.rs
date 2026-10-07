@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use stencil_window::grammar::Grammar;
 
 use super::{Body, Pane, Session, file::Where, hosts};
 
@@ -22,16 +23,20 @@ pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "io
 
 /// What the right sheet shows (Jupyter Lab's right sidebar panels, one at a
 /// time).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Grammar)]
 #[serde(rename_all = "snake_case")]
 pub enum Sheet {
 	/// Table of contents from the markdown headings.
+	#[op("contents")]
 	Contents,
 	/// Cell and notebook properties: tags, raw format, metadata.
+	#[op("properties")]
 	Properties,
 	/// The kernel's variables.
+	#[op("variables")]
 	Variables,
 	/// Contextual help following the cursor.
+	#[op("help")]
 	Help,
 }
 

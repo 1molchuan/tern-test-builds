@@ -21,19 +21,23 @@
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_platform::Decorations;
 use stencil_ui::{NodeId, ui};
+use stencil_window::grammar::Grammar;
 
 use super::Tern;
 
-/// Who draws the window controls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Who draws the window controls (`decorations system|lights|buttons`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Controls {
 	/// The system: macOS's traffic lights, a title bar elsewhere.
+	#[op("system")]
 	System,
 	/// Tern's traffic lights at the top bar's leading end, as macOS has
 	/// them.
+	#[op("lights")]
 	Lights,
 	/// Tern's minimize, maximize and close at its trailing end (Linux,
 	/// Windows).
+	#[op("buttons")]
 	Buttons,
 }
 

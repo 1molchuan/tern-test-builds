@@ -18,6 +18,7 @@ use stencil_sqlite::{
 	Value,
 	project::{LineStyle, PointShape},
 };
+use stencil_window::grammar::Grammar;
 
 /// Rows [`guess`] looks at (DB4S reads the first 10).
 pub const GUESS_ROWS: usize = 10;
@@ -271,12 +272,14 @@ pub fn y_value(value: &Value) -> f64 {
 	}
 }
 
-/// A Y axis.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// A Y axis, spelled `y1` or `y2` in scenarios (`sqlite plot y1 total`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Grammar)]
 pub enum YAxis {
 	/// The left one.
+	#[op("y1")]
 	Y1,
 	/// The right one.
+	#[op("y2")]
 	Y2,
 }
 

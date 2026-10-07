@@ -16,9 +16,10 @@
 //! keeps the dialog open with SQLite's message. Restore Defaults (after a
 //! confirmation when something was entered) blanks every value.
 //!
-//! World verbs (`sqlite dialogs …` while it is open), rows from 1:
-//! `value N TEXT` (empty: blank) · `null N` · `empty N` (an empty string) ·
-//! `default N` (blank) · `restore` (no confirmation).
+//! World words (`sqlite dialogs …` while it is open) are `Verb`'s;
+//! `restore` asks no confirmation.
+
+use std::num::NonZero;
 
 use stencil_icons::Icon;
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem, Side, ToastLevel};
@@ -28,8 +29,9 @@ use stencil_sqlite::{
 	schema::{Affinity, Relation},
 };
 use stencil_ui::{Component, Event, NodeId, PointerButton, Shortcut, Ui, ui};
-use stencil_window::{DialogResult, MessageBox, MessageKind};
+use stencil_window::{DialogResult, MessageBox, MessageKind, grammar::Grammar};
 
+use super::Words;
 use crate::view::{
 	Tern,
 	keymap::{self, sqlite::dialogs::Key as Chord},
@@ -651,34 +653,47 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 // World commands and state.
 
 /// A `sqlite dialogs …` verb for the open dialog (module docs).
-pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), String> {
+pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
+	let verb: Verb = words.read()?;
 	let d = super::get::<AddRecord>(app, id).ok_or_else(|| String::from("Add Record isn't open"))?;
-	let n = d.columns.len();
-	let verb = words.first().copied().unwrap_or_default();
-	if verb == "restore" {
-		super::with::<AddRecord, _>(app, id, restore);
-		return Ok(());
-	}
-	let row = super::row_number(words.get(1), n)?;
+	let (row, entry) = match verb {
+		Verb::Restore => {
+			super::with::<AddRecord, _>(app, id, restore);
+			return Ok(());
+		},
+		Verb::Value(row, text) if text.is_empty() => (row, Entry::Default),
+		Verb::Value(row, text) => (row, Entry::Text(text)),
+		Verb::Null(row) => (row, Entry::Null),
+		Verb::Empty(row) => (row, Entry::Text(String::new())),
+		Verb::Default(row) => (row, Entry::Default),
+	};
+	let row = super::row(row, d.columns.len())?;
 	if d.columns[row].generated {
 		return Err(format!("{} is a generated column", d.columns[row].name));
 	}
-	let entry = match verb {
-		"value" => {
-			let text = words.get(2..).unwrap_or_default().join(" ");
-			if text.is_empty() {
-				Entry::Default
-			} else {
-				Entry::Text(text)
-			}
-		},
-		"null" => Entry::Null,
-		"empty" => Entry::Text(String::new()),
-		"default" => Entry::Default,
-		_ => return Err(String::from("add-record takes value, null, empty, default or restore")),
-	};
 	set_entry(app, id, row, entry, true);
 	Ok(())
+}
+
+/// The dialog's world words: the words after `sqlite dialogs` while it is
+/// open. Fields are numbered from 1.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+enum Verb {
+	/// Sets every field back to its default entry.
+	#[op("restore")]
+	Restore,
+	/// Types a field's value (the rest of the line; none: its default).
+	#[op("value {row} {text...}")]
+	Value(NonZero<usize>, String),
+	/// Sets a field to NULL.
+	#[op("null {row}")]
+	Null(NonZero<usize>),
+	/// Sets a field to the empty text.
+	#[op("empty {row}")]
+	Empty(NonZero<usize>),
+	/// Leaves a field to its default.
+	#[op("default {row}")]
+	Default(NonZero<usize>),
 }
 
 /// What `state.sqlite_blocks.blocks[].dialogs.dialog` shows of it.

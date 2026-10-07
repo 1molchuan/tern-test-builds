@@ -4,7 +4,8 @@
 //! `help` is for people running the app: its command lines and environment,
 //! plus `register` / `unregister`. `help dev` is the developer tooling every
 //! app shares: the control endpoint, `shot`, `serve`, `ctl`, `bundle`, the
-//! control commands and the app's world commands.
+//! control commands and the app's world commands (its
+//! [`World`](crate::scenario::World)'s forms, [`Grammar::usage`]).
 //!
 //! On a terminal ([`color`]) the pages are styled: titles and headers bold
 //! magenta, command literals bold, flags yellow, placeholders (`DIR`,
@@ -13,7 +14,7 @@
 
 use std::{fmt::Write as _, io::IsTerminal as _};
 
-use crate::{App, control::Endpoint};
+use crate::{App, control::Endpoint, grammar::Grammar};
 
 /// What an app tells `<app> help` about itself ([`App::HELP`],
 /// `#[app(help = …)]`); [`page`] and [`dev`] add the runtime's commands and
@@ -27,15 +28,11 @@ pub struct Help {
 	/// Environment variables it reads (`TERN_AUTH_URL=ORIGIN`), each with
 	/// what it changes.
 	pub environment: &'static [(&'static str, &'static str)],
-	/// Its world commands (`split right|down`), each with what it does:
-	/// `help dev` lists them with the control commands.
-	pub world:       &'static [(&'static str, &'static str)],
 }
 
 impl Help {
 	/// Nothing beyond the runtime's own help.
-	pub const NONE: Self =
-		Self { about: "", commands: &[], environment: &[], world: &[] };
+	pub const NONE: Self = Self { about: "", commands: &[], environment: &[] };
 }
 
 /// The width help wraps to.
@@ -109,7 +106,7 @@ pub fn page<A: App>(color: bool) -> String {
 /// `<app> help dev`: the runtime's developer tooling and the app's world
 /// commands, styled when `color`.
 pub fn dev<A: App>(color: bool) -> String {
-	let (name, help) = (A::NAME, A::HELP);
+	let name = A::NAME;
 	let shots = if A::DEFAULT_SHOTS.is_empty() {
 		String::from("every golden")
 	} else {
@@ -173,9 +170,13 @@ pub fn dev<A: App>(color: bool) -> String {
 		 the harness's own (size, wait, click, key, type, shot, swipe, drop, dialog, … documented \
 		 in crates/window/src/scenario.rs) plus its world commands.",
 	);
-	if !help.world.is_empty() {
+	let world: Vec<(String, &str)> = A::World::usage()
+		.map(|form| (form.to_string(), form.help()))
+		.collect();
+	if !world.is_empty() {
+		let rows: Vec<(&str, &str)> = world.iter().map(|(form, help)| (form.as_str(), *help)).collect();
 		w.out.push('\n');
-		w.section(&format!("{name} world commands"), help.world, Ink::Grammar);
+		w.section(&format!("{name} world commands"), &rows, Ink::Grammar);
 	}
 	w.out.push('\n');
 	w.section("environment", ENVIRONMENT, Ink::Env);

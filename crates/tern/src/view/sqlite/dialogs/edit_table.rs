@@ -15,17 +15,9 @@
 //! asking), turns them off for the rebuild, checks them afterwards
 //! (reverting on violations) and turns them back on.
 //!
-//! World verbs (`sqlite dialogs …` while it is open): `name X`, `schema S`,
-//! `without-rowid on|off`, `strict on|off`, `conflict none|rollback|abort|
-//! fail|ignore|replace`, `tab fields|constraints`, `add-field`,
-//! `remove-field N`, `move-field N up|down|top|bottom`, `select N`,
-//! `field N name|type|default|check|collation VALUE`, `field N
-//! nn|pk|ai|unique on|off`, `field N fk TABLE [COLUMN [CLAUSES]]|none`,
-//! `add-pk`, `add-unique`, `add-fk`, `add-check`, `key N
-//! columns a,b|kind pk|unique|name X`, `remove-key N`, `fk N columns
-//! a,b|references TABLE [COLUMN [CLAUSES]]|name X`, `remove-fk N`, `check N
-//! expr E|name X`, `remove-check N`, `popover key N|fk-columns N|fk N|field-fk
-//! N` (opens a popover), `columns a,b` (applies the open column picker).
+//! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
+
+use std::{convert::Infallible, fmt, num::NonZero, str::FromStr};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -42,51 +34,68 @@ use stencil_sqlite::{
 	},
 };
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
-use stencil_window::{DialogResult, MessageBox, MessageKind};
+use stencil_window::{
+	DialogResult, MessageBox, MessageKind,
+	grammar::{Arg, Grammar, OnOff},
+};
 
-use super::{Landing, select_items};
+use super::{Landing, Words, select_items};
 use crate::view::Tern;
 
 // The model: DB4S's rules, without UI.
 
-/// How a field moves (DB4S's Move Up/Down/Top/Bottom).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a field moves (DB4S's Move Up/Down/Top/Bottom), as world words name
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub(super) enum Move {
 	/// One up.
+	#[op("up")]
 	Up,
 	/// One down.
+	#[op("down")]
 	Down,
 	/// First.
+	#[op("top")]
 	Top,
 	/// Last.
+	#[op("bottom")]
 	Bottom,
 }
 
-/// A field's checkbox column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A field's checkbox column, as world words name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub(super) enum Flag {
 	/// NOT NULL.
+	#[op("nn")]
 	NotNull,
 	/// PRIMARY KEY.
+	#[op("pk")]
 	PrimaryKey,
 	/// AUTOINCREMENT.
+	#[op("ai")]
 	AutoIncrement,
 	/// UNIQUE.
+	#[op("unique")]
 	Unique,
 }
 
-/// A field's text column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A field's text column, as world words name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub(super) enum Text {
 	/// Its name.
+	#[op("name")]
 	Name,
 	/// Its type.
+	#[op("type")]
 	Type,
 	/// Its default (as typed: `'x'`, `5`, `=(expr)`, plain text gets quoted).
+	#[op("default")]
 	Default,
 	/// Its CHECK expression.
+	#[op("check")]
 	Check,
 	/// Its collation.
+	#[op("collation")]
 	Collation,
 }
 
@@ -681,12 +690,14 @@ pub enum Asked {
 	Notice,
 }
 
-/// Which tab shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Which tab shows, as world words name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 enum Tab {
 	/// The fields.
+	#[op("fields")]
 	Fields,
 	/// Keys, foreign keys and checks.
+	#[op("constraints")]
 	Constraints,
 }
 
@@ -929,7 +940,9 @@ fn build(
 		})
 		.icon(Icon::Grid)
 		.size(DialogSize::Lg)
-		.tabs(tabs, "fields", move |app: &mut Tern, tab: &str| set_tab(app, id, tab))
+		.tabs(tabs, "fields", move |app: &mut Tern, tab: &str| {
+			set_tab(app, id, if tab == "constraints" { Tab::Constraints } else { Tab::Fields });
+		})
 		.primary(if new { "Create" } else { "Save" }, move |app: &mut Tern| accept(app, id));
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
@@ -1612,12 +1625,7 @@ fn set_table_name(app: &mut Tern, id: u64, name: &str) {
 }
 
 /// Shows tab `tab`.
-fn set_tab(app: &mut Tern, id: u64, tab: &str) {
-	let tab = if tab == "constraints" {
-		Tab::Constraints
-	} else {
-		Tab::Fields
-	};
+fn set_tab(app: &mut Tern, id: u64, tab: Tab) {
 	super::close_popover(app, id);
 	super::with::<EditTable, _>(app, id, |ui, d| {
 		d.tab = tab;
@@ -2222,55 +2230,243 @@ pub(super) fn state(d: &EditTable) -> serde_json::Value {
 	})
 }
 
-/// Parses an on/off word.
-fn on(words: &[&str], at: usize) -> Result<bool, String> {
-	super::on_off(words.get(at))
-}
+/// Column names as one comma-separated word (`a,b`); empty names are left
+/// out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Columns(Vec<String>);
 
-/// A foreign key target from words `TABLE [COLUMN [CLAUSES…]]`, or `none`.
-fn fk_words(words: &[&str]) -> Option<(String, String, String)> {
-	match words {
-		[] | ["none"] => None,
-		[table] => Some(((*table).to_owned(), String::new(), String::new())),
-		[table, column, rest @ ..] => {
-			Some(((*table).to_owned(), (*column).to_owned(), rest.join(" ")))
-		},
+impl FromStr for Columns {
+	type Err = Infallible;
+
+	fn from_str(word: &str) -> Result<Self, Infallible> {
+		Ok(Self(word.split(',').filter(|c| !c.is_empty()).map(str::to_owned).collect()))
 	}
 }
 
+impl fmt::Display for Columns {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&self.0.join(","))
+	}
+}
+
+impl Arg for Columns {}
+
+/// A foreign key's target as world words name it.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+enum FkTarget {
+	/// No foreign key.
+	#[op("none")]
+	None,
+	/// A table (its primary key).
+	#[op("{table}")]
+	Table(String),
+	/// A table's column, then clauses (`ON DELETE CASCADE`).
+	#[op("{table} {column} {clauses...}")]
+	Column {
+		/// The table.
+		table:   String,
+		/// Its column.
+		column:  String,
+		/// The clauses after it (the rest of the line).
+		clauses: String,
+	},
+}
+
+impl FkTarget {
+	/// The table, column and clauses it names, or none.
+	fn key(self) -> Option<(String, String, String)> {
+		match self {
+			Self::None => None,
+			Self::Table(table) => Some((table, String::new(), String::new())),
+			Self::Column { table, column, clauses } => Some((table, column, clauses)),
+		}
+	}
+}
+
+/// A primary key's `ON CONFLICT` action as world words name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+enum Resolution {
+	/// None given.
+	#[op("none")]
+	None,
+	/// `ROLLBACK`.
+	#[op("rollback")]
+	Rollback,
+	/// `ABORT`.
+	#[op("abort")]
+	Abort,
+	/// `FAIL`.
+	#[op("fail")]
+	Fail,
+	/// `IGNORE`.
+	#[op("ignore")]
+	Ignore,
+	/// `REPLACE`.
+	#[op("replace")]
+	Replace,
+}
+
+impl Resolution {
+	/// The action it names.
+	const fn conflict(self) -> Option<Conflict> {
+		match self {
+			Self::None => None,
+			Self::Rollback => Some(Conflict::Rollback),
+			Self::Abort => Some(Conflict::Abort),
+			Self::Fail => Some(Conflict::Fail),
+			Self::Ignore => Some(Conflict::Ignore),
+			Self::Replace => Some(Conflict::Replace),
+		}
+	}
+}
+
+/// The dialog's world words: the words after `sqlite dialogs` while it is
+/// open. Fields, keys, foreign keys and checks are numbered from 1, each in
+/// its own list.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+enum Verb {
+	/// Names the table (the rest of the line).
+	#[op("name {name...}")]
+	Name(String),
+	/// Picks the schema the table goes into.
+	#[op("schema {schema}")]
+	Schema(String),
+	/// Turns WITHOUT ROWID on or off.
+	#[op("without-rowid {on}")]
+	WithoutRowid(OnOff),
+	/// Turns STRICT on or off.
+	#[op("strict {on}")]
+	Strict(OnOff),
+	/// Sets the primary key's `ON CONFLICT` action.
+	#[op("conflict {action}")]
+	Conflict(Resolution),
+	/// Shows a tab.
+	#[op("tab {tab}")]
+	Tab(Tab),
+	/// Adds a field.
+	#[op("add-field")]
+	AddField,
+	/// Removes a field.
+	#[op("remove-field {row}")]
+	RemoveField(NonZero<usize>),
+	/// Moves a field.
+	#[op("move-field {row} {to}")]
+	MoveField(NonZero<usize>, Move),
+	/// Selects a field.
+	#[op("select {row}")]
+	Select(NonZero<usize>),
+	/// Turns a field's checkbox on or off.
+	#[op("field {row} {flag} {on}")]
+	FieldFlag(NonZero<usize>, Flag, OnOff),
+	/// Sets a field's foreign key (the rest of the line).
+	#[op("field {row} fk {target...}")]
+	FieldFk(NonZero<usize>, FkTarget),
+	/// Types a field's text column (the rest of the line).
+	#[op("field {row} {column} {value...}")]
+	FieldText(NonZero<usize>, Text, String),
+	/// Adds a primary key.
+	#[op("add-pk")]
+	AddPk,
+	/// Adds a unique key.
+	#[op("add-unique")]
+	AddUnique,
+	/// Adds a foreign key.
+	#[op("add-fk")]
+	AddFk,
+	/// Adds a check.
+	#[op("add-check")]
+	AddCheck,
+	/// Sets a key's columns.
+	#[op("key {row} columns {columns}")]
+	KeyColumns(NonZero<usize>, Columns),
+	/// Makes a key the primary key.
+	#[op("key {row} kind pk")]
+	KeyPk(NonZero<usize>),
+	/// Makes a key a unique key.
+	#[op("key {row} kind unique")]
+	KeyUnique(NonZero<usize>),
+	/// Names a key (the rest of the line).
+	#[op("key {row} name {name...}")]
+	KeyName(NonZero<usize>, String),
+	/// Removes a key.
+	#[op("remove-key {row}")]
+	RemoveKey(NonZero<usize>),
+	/// Sets a foreign key's columns.
+	#[op("fk {row} columns {columns}")]
+	FkColumns(NonZero<usize>, Columns),
+	/// Sets what a foreign key references (the rest of the line).
+	#[op("fk {row} references {target...}")]
+	FkReferences(NonZero<usize>, FkTarget),
+	/// Names a foreign key (the rest of the line).
+	#[op("fk {row} name {name...}")]
+	FkName(NonZero<usize>, String),
+	/// Removes a foreign key.
+	#[op("remove-fk {row}")]
+	RemoveFk(NonZero<usize>),
+	/// Sets a check's expression (the rest of the line).
+	#[op("check {row} expr {expr...}")]
+	CheckExpr(NonZero<usize>, String),
+	/// Names a check (the rest of the line).
+	#[op("check {row} name {name...}")]
+	CheckName(NonZero<usize>, String),
+	/// Removes a check.
+	#[op("remove-check {row}")]
+	RemoveCheck(NonZero<usize>),
+	/// Opens a key's column picker.
+	#[op("popover key {row}")]
+	PopoverKey(NonZero<usize>),
+	/// Opens a foreign key's column picker.
+	#[op("popover fk-columns {row}")]
+	PopoverFkColumns(NonZero<usize>),
+	/// Opens a foreign key's target editor.
+	#[op("popover fk {row}")]
+	PopoverFk(NonZero<usize>),
+	/// Opens a field's foreign key editor.
+	#[op("popover field-fk {row}")]
+	PopoverFieldFk(NonZero<usize>),
+	/// Applies the open column picker with these columns checked.
+	#[op("columns {columns}")]
+	Columns(Columns),
+}
+
 /// A `sqlite dialogs …` command while Edit Table is open.
-pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), String> {
+pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
+	let verb: Verb = words.read()?;
 	let d = super::get::<EditTable>(app, id).ok_or("Edit Table isn't open")?;
 	let fields = d.model.table.fields.len();
 	let kinds = [d.model.of_kind(0), d.model.of_kind(1), d.model.of_kind(2)];
 	let (name_input, card, rows_node) = (d.n.name.input, d.handle.card, d.n.rows);
 	let schemata = d.schemata.clone();
-	let rows = |kind: usize| kinds[kind].clone();
-	let nth = |kind: usize, at: usize| -> Result<usize, String> {
-		let list = rows(kind);
-		let row = super::row_number(words.get(at), list.len())?;
-		Ok(list[row])
+	let field = |n| super::row(n, fields);
+	// Row `n` of list `kind` (0 keys, 1 foreign keys, 2 checks), and the
+	// constraint it shows.
+	let row = |kind: usize, n| super::row(n, kinds[kind].len());
+	let nth = |kind: usize, n| row(kind, n).map(|r| kinds[kind][r]);
+	let name_constraint = |app: &mut Tern, ci: usize, name: String| {
+		update(app, id, move |d| {
+			d.model.set_constraint_name(ci, &name);
+			Ok(())
+		});
 	};
-	let columns = |at: usize| -> Vec<String> {
-		words
-			.get(at)
-			.map(|w| {
-				w.split(',')
-					.filter(|c| !c.is_empty())
-					.map(str::to_owned)
-					.collect()
-			})
-			.unwrap_or_default()
+	let remove = |app: &mut Tern, kind: usize, n| -> Result<(), String> {
+		let r = row(kind, n)?;
+		super::with::<EditTable, _>(app, id, |_, d| d.chosen[kind] = Some(r));
+		remove_chosen(app, id, kind);
+		Ok(())
 	};
-	let rest = |at: usize| words.get(at..).map(|w| w.join(" ")).unwrap_or_default();
-	match words {
-		["name", ..] => {
-			let name = rest(1);
+	let pick_columns = |app: &mut Tern, kind: usize, n| -> Result<(), String> {
+		let ci = nth(kind, n)?;
+		let key = format!("{}{}.cols", if kind == 0 { "k" } else { "fk" }, row(kind, n)?);
+		let anchor = find_key(&app.ui, card, &key).ok_or("that row isn't shown")?;
+		open_columns(app, id, Target::Columns(ci), anchor);
+		Ok(())
+	};
+	match verb {
+		Verb::Name(name) => {
 			app.ui.set_input_value(name_input, &name);
 			set_table_name(app, id, &name);
 		},
-		["schema", s] => {
-			let s = (*s).to_owned();
+		Verb::Schema(s) => {
 			if !schemata.contains(&s) {
 				return Err(format!("no schema is called {s}"));
 			}
@@ -2279,81 +2475,32 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), Str
 				Ok(())
 			});
 		},
-		["without-rowid", ..] => {
-			let v = on(words, 1)?;
-			update(app, id, move |d| d.model.set_without_rowid(v));
-		},
-		["strict", ..] => {
-			let v = on(words, 1)?;
-			update(app, id, move |d| {
-				d.model.set_strict(v);
-				Ok(())
-			});
-		},
-		["conflict", c] => {
-			let c = if c.eq_ignore_ascii_case("none") {
-				None
-			} else {
-				Some(Conflict::parse(c).ok_or("unknown conflict action")?)
-			};
+		Verb::WithoutRowid(on) => update(app, id, move |d| d.model.set_without_rowid(on.on())),
+		Verb::Strict(on) => update(app, id, move |d| {
+			d.model.set_strict(on.on());
+			Ok(())
+		}),
+		Verb::Conflict(action) => {
+			let c = action.conflict();
 			update(app, id, move |d| d.model.set_conflict(c));
 		},
-		["tab", t] => set_tab(app, id, t),
-		["add-field"] => add_field(app, id),
-		["remove-field", _] => {
-			let i = super::row_number(words.get(1), fields)?;
-			remove_field(app, id, i);
-		},
-		["move-field", _, to] => {
-			let i = super::row_number(words.get(1), fields)?;
-			let to = match *to {
-				"up" => Move::Up,
-				"down" => Move::Down,
-				"top" => Move::Top,
-				"bottom" => Move::Bottom,
-				_ => return Err(String::from("move-field N takes up, down, top or bottom")),
-			};
+		Verb::Tab(tab) => set_tab(app, id, tab),
+		Verb::AddField => add_field(app, id),
+		Verb::RemoveField(n) => remove_field(app, id, field(n)?),
+		Verb::MoveField(n, to) => {
+			let i = field(n)?;
 			update(app, id, move |d| {
 				d.selected = Some(d.model.move_field(i, to));
 				Ok(())
 			});
 		},
-		["select", _] => {
-			let i = super::row_number(words.get(1), fields)?;
-			select_quiet(app, id, i);
+		Verb::Select(n) => select_quiet(app, id, field(n)?),
+		Verb::FieldFlag(n, flag, on) => set_flag(app, id, field(n)?, flag, on.on()),
+		Verb::FieldFk(n, target) => {
+			picked(app, id, Target::FieldFk(field(n)?), Picked::Fk(target.key()));
 		},
-		["field", _, what, ..] => {
-			let i = super::row_number(words.get(1), fields)?;
-			let flag = match *what {
-				"nn" => Some(Flag::NotNull),
-				"pk" => Some(Flag::PrimaryKey),
-				"ai" => Some(Flag::AutoIncrement),
-				"unique" => Some(Flag::Unique),
-				_ => None,
-			};
-			if let Some(flag) = flag {
-				set_flag(app, id, i, flag, on(words, 3)?);
-				return Ok(());
-			}
-			let text = match *what {
-				"name" => Text::Name,
-				"type" => Text::Type,
-				"default" => Text::Default,
-				"check" => Text::Check,
-				"collation" => Text::Collation,
-				"fk" => {
-					let key = fk_words(&words[3..]);
-					picked(app, id, Target::FieldFk(i), Picked::Fk(key));
-					return Ok(());
-				},
-				_ => {
-					return Err(format!(
-						"field N takes name, type, default, check, collation, nn, pk, ai, unique or fk, \
-						 not {what}"
-					));
-				},
-			};
-			let value = rest(3);
+		Verb::FieldText(n, text, value) => {
+			let i = field(n)?;
 			let mut failed = None;
 			super::with::<EditTable, _>(app, id, |ui, d| {
 				match d.model.set_text(i, text, &value) {
@@ -2370,98 +2517,59 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), Str
 				return Err(e);
 			}
 		},
-		["add-pk"] => add_key(app, id, true),
-		["add-unique"] => add_key(app, id, false),
-		["add-fk"] => add_fk(app, id),
-		["add-check"] => add_check(app, id),
-		["key", _, "columns", _] => {
-			let ci = nth(0, 1)?;
-			picked(app, id, Target::Columns(ci), Picked::Columns(columns(3)));
+		Verb::AddPk => add_key(app, id, true),
+		Verb::AddUnique => add_key(app, id, false),
+		Verb::AddFk => add_fk(app, id),
+		Verb::AddCheck => add_check(app, id),
+		Verb::KeyColumns(n, columns) => {
+			picked(app, id, Target::Columns(nth(0, n)?), Picked::Columns(columns.0));
 		},
-		["key", _, "kind", k] => {
-			let ci = nth(0, 1)?;
-			let pk = *k == "pk";
-			update(app, id, move |d| d.model.set_key_kind(ci, pk));
+		Verb::KeyPk(n) => {
+			let ci = nth(0, n)?;
+			update(app, id, move |d| d.model.set_key_kind(ci, true));
 		},
-		["key" | "fk" | "check", _, "name", ..] => {
-			let kind = match words[0] {
-				"key" => 0,
-				"fk" => 1,
-				_ => 2,
-			};
-			let ci = nth(kind, 1)?;
-			let name = rest(3);
-			update(app, id, move |d| {
-				d.model.set_constraint_name(ci, &name);
-				Ok(())
-			});
+		Verb::KeyUnique(n) => {
+			let ci = nth(0, n)?;
+			update(app, id, move |d| d.model.set_key_kind(ci, false));
 		},
-		["fk", _, "columns", _] => {
-			let ci = nth(1, 1)?;
-			picked(app, id, Target::Columns(ci), Picked::Columns(columns(3)));
+		Verb::KeyName(n, name) => name_constraint(app, nth(0, n)?, name),
+		Verb::FkName(n, name) => name_constraint(app, nth(1, n)?, name),
+		Verb::CheckName(n, name) => name_constraint(app, nth(2, n)?, name),
+		Verb::FkColumns(n, columns) => {
+			picked(app, id, Target::Columns(nth(1, n)?), Picked::Columns(columns.0));
 		},
-		["fk", _, "references", ..] => {
-			let ci = nth(1, 1)?;
-			let key = fk_words(&words[3..]);
-			picked(app, id, Target::FkRef(ci), Picked::Fk(key));
+		Verb::FkReferences(n, target) => {
+			picked(app, id, Target::FkRef(nth(1, n)?), Picked::Fk(target.key()));
 		},
-		["check", _, "expr", ..] => {
-			let ci = nth(2, 1)?;
-			let expr = rest(3);
+		Verb::CheckExpr(n, expr) => {
+			let ci = nth(2, n)?;
 			update(app, id, move |d| {
 				d.model.set_check_expr(ci, &expr);
 				Ok(())
 			});
 		},
-		["remove-key" | "remove-fk" | "remove-check", _] => {
-			let kind = match words[0] {
-				"remove-key" => 0,
-				"remove-fk" => 1,
-				_ => 2,
-			};
-			let row = super::row_number(words.get(1), rows(kind).len())?;
-			super::with::<EditTable, _>(app, id, |_, d| d.chosen[kind] = Some(row));
-			remove_chosen(app, id, kind);
+		Verb::RemoveKey(n) => remove(app, 0, n)?,
+		Verb::RemoveFk(n) => remove(app, 1, n)?,
+		Verb::RemoveCheck(n) => remove(app, 2, n)?,
+		Verb::PopoverKey(n) => pick_columns(app, 0, n)?,
+		Verb::PopoverFkColumns(n) => pick_columns(app, 1, n)?,
+		Verb::PopoverFk(n) => {
+			let ci = nth(1, n)?;
+			let key = format!("fk{}.ref", row(1, n)?);
+			let anchor = find_key(&app.ui, card, &key).ok_or("that row isn't shown")?;
+			open_fk_target(app, id, ci, anchor);
 		},
-		["popover", what, _] => {
-			let row = words.get(2);
-			match *what {
-				"key" | "fk-columns" => {
-					let kind = usize::from(*what == "fk-columns");
-					let ci = nth(kind, 2)?;
-					let key = format!(
-						"{}{}.cols",
-						if kind == 0 { "k" } else { "fk" },
-						super::row_number(row, rows(kind).len())?
-					);
-					let anchor = find_key(&app.ui, card, &key).ok_or("that row isn't shown")?;
-					open_columns(app, id, Target::Columns(ci), anchor);
-				},
-				"fk" => {
-					let ci = nth(1, 2)?;
-					let key = format!("fk{}.ref", super::row_number(row, rows(1).len())?);
-					let anchor = find_key(&app.ui, card, &key).ok_or("that row isn't shown")?;
-					open_fk_target(app, id, ci, anchor);
-				},
-				"field-fk" => {
-					let i = super::row_number(row, fields)?;
-					let anchor = find_key(&app.ui, rows_node, &format!("f{i}.fk"))
-						.ok_or("that row isn't shown")?;
-					open_field_fk(app, id, i, anchor);
-				},
-				_ => {
-					return Err(String::from(
-						"popover takes key, fk-columns, fk or field-fk, then a row",
-					));
-				},
-			}
+		Verb::PopoverFieldFk(n) => {
+			let i = field(n)?;
+			let anchor = find_key(&app.ui, rows_node, &format!("f{i}.fk"))
+				.ok_or("that row isn't shown")?;
+			open_field_fk(app, id, i, anchor);
 		},
-		["columns", _] => {
-			if !select_items::apply_columns(app, id, columns(1)) {
+		Verb::Columns(columns) => {
+			if !select_items::apply_columns(app, id, columns.0) {
 				return Err(String::from("no column picker is open"));
 			}
 		},
-		_ => return Err(format!("Edit Table doesn't know `{}`", words.join(" "))),
 	}
 	Ok(())
 }
@@ -2486,11 +2594,39 @@ mod tests {
 		schema::{Conflict, Constraint},
 	};
 
-	use super::{Flag, Model, Move, Text, default_shown, default_stored, strict_type};
+	use super::{Flag, Model, Move, Text, Verb, default_shown, default_stored, strict_type};
 
 	/// A model of `sql` as an existing table in `main`.
 	fn existing(sql: &str) -> Model {
 		Model::new(parse::table(sql), "main", false, None)
+	}
+
+	#[test]
+	fn world_words_read_back_as_they_spell() {
+		for line in [
+			"field 4 name release_date",
+			"field 2 nn on",
+			"field 2 default untitled",
+			"field 3 fk artists id ON DELETE CASCADE",
+			"key 2 columns artist_id,title",
+			"check 1 expr \"length(title) > 0\"",
+			"popover field-fk 2",
+			"move-field 1 top",
+			"conflict replace",
+			"tab constraints",
+		] {
+			let verb: Verb = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+			assert_eq!(verb.to_string().parse(), Ok(verb), "{line}");
+		}
+		assert!(matches!(
+			"field 2 nn on".parse::<Verb>(),
+			Ok(Verb::FieldFlag(_, Flag::NotNull, _))
+		));
+		assert!(matches!(
+			"field 2 name x".parse::<Verb>(),
+			Ok(Verb::FieldText(_, Text::Name, _))
+		));
+		assert!("field 0 nn on".parse::<Verb>().is_err());
 	}
 
 	#[test]

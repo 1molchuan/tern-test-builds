@@ -23,16 +23,16 @@ use std::sync::{
 	Arc,
 	atomic::{AtomicBool, Ordering},
 };
-use std::{fmt, path::PathBuf};
 
 use serde_json::{Value, json};
 use stencil_icons::Icon;
 use stencil_kit::{Button, DotState, Kbd, StatusDot, ToastLevel};
 use stencil_ui::{Component, Event, Key, NodeId, ui};
+use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
-use super::{Tern, menus, palette, picture::Source};
+use super::{Tern, fixture::Fixture, menus, palette, picture::Source};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use crate::account::{self, Check, Flow, SignIn, Stored, Worker};
 
@@ -671,63 +671,35 @@ pub fn state(app: &Tern) -> Value {
 
 /// The `account` world command: puts the gate in a state (as if this
 /// window were gated), without the network.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `account signed-out`.
+	/// Shows the closed-beta gate signed out.
+	#[op("account signed-out")]
 	SignedOut,
-	/// `account waiting`: a sign-in waiting for the browser.
+	/// Shows the closed-beta gate waiting for the browser's sign-in.
+	#[op("account waiting")]
 	Waiting,
-	/// `account waitlisted ["<username>"]`.
+	/// Shows the closed-beta gate's waitlist for the username, if given.
+	#[op("account waitlisted [{name}]")]
 	Waitlisted(Option<String>),
-	/// `account failed "<message>"`.
+	/// Shows the closed-beta gate failed with the message.
+	#[op("account failed {message}")]
 	Failed(String),
-	/// `account signed-in ["<username>"] [picture "<file>"]`: the gate goes;
-	/// the palette offers signing out and the avatar shows the picture.
+	/// Signs in as the username (`ada` when not given), with the picture
+	/// file as its avatar.
+	///
+	/// The gate goes; the palette offers signing out and the tab bar's
+	/// avatar shows the picture.
+	#[op("account signed-in [{name}] [picture {picture}]")]
 	SignedIn {
 		/// Who (`ada` when not given).
 		name:    Option<String>,
 		/// The account's picture: a local image.
-		picture: Option<PathBuf>,
+		picture: Option<Fixture>,
 	},
 }
 
 impl Script {
-	/// Parses the words after `account`.
-	///
-	/// # Errors
-	/// An unknown state, `failed` without a message or `picture` without a
-	/// file.
-	pub fn parse(
-		words: &[&str],
-		resolve: impl Fn(&str) -> Result<PathBuf, String>,
-	) -> Result<Self, String> {
-		let joined = |w: &[&str]| Some(w.join(" ")).filter(|w| !w.trim().is_empty());
-		let rest = words.get(1..).and_then(joined);
-		match words.first().copied() {
-			Some("signed-out") => Ok(Self::SignedOut),
-			Some("waiting") => Ok(Self::Waiting),
-			Some("waitlisted") => Ok(Self::Waitlisted(rest)),
-			Some("failed") => rest
-				.map(Self::Failed)
-				.ok_or_else(|| String::from("account failed takes a message")),
-			Some("signed-in") => {
-				let words = &words[1..];
-				let (name, picture) = match words.iter().position(|&w| w == "picture") {
-					Some(at) => match words.get(at + 1..) {
-						Some([file]) => (&words[..at], Some(resolve(file)?)),
-						_ => return Err(String::from("account signed-in … picture takes a file")),
-					},
-					None => (words, None),
-				};
-				Ok(Self::SignedIn { name: joined(name), picture })
-			},
-			_ => Err(String::from(
-				"account takes signed-out, waiting, waitlisted [\"<username>\"], failed \"<message>\" \
-				 or signed-in [\"<username>\"] [picture \"<file>\"]",
-			)),
-		}
-	}
-
 	/// Puts the gate in the state and settles.
 	///
 	/// # Errors
@@ -768,33 +740,11 @@ impl Script {
 			Self::SignedIn { name, picture } => {
 				gate.signed_in = true;
 				gate.handle = handle(name).or_else(|| Some(String::from("@ada")));
-				gate.picture = picture.clone().map(Source::File);
+				gate.picture = picture.clone().map(|Fixture(path)| Source::File(path));
 				gate.phase = Phase::Off;
 			},
 		}
 		app.render();
 		Ok(Settle::After(450.0))
-	}
-}
-
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::SignedOut => write!(f, "account signed-out"),
-			Self::Waiting => write!(f, "account waiting"),
-			Self::Waitlisted(None) => write!(f, "account waitlisted"),
-			Self::Waitlisted(Some(name)) => write!(f, "account waitlisted {name:?}"),
-			Self::Failed(message) => write!(f, "account failed {message:?}"),
-			Self::SignedIn { name, picture } => {
-				write!(f, "account signed-in")?;
-				if let Some(name) = name {
-					write!(f, " {name:?}")?;
-				}
-				if let Some(picture) = picture {
-					write!(f, " picture {:?}", picture.display().to_string())?;
-				}
-				Ok(())
-			},
-		}
 	}
 }

@@ -42,7 +42,7 @@ mod units;
 
 use std::{
 	collections::{HashMap, HashSet, VecDeque},
-	fmt::{self, Write as _},
+	fmt::Write as _,
 	sync::Arc,
 	time::Duration,
 };
@@ -57,6 +57,7 @@ use stencil_ui::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
+use stencil_window::grammar::{Grammar, OnOff};
 
 use self::table::{Cells, Fill, Row};
 use super::{Tern, menus};
@@ -1772,52 +1773,44 @@ fn toggle_paused(app: &mut Tern) {
 	sync(app);
 }
 
-/// A `procs` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A `procs` world command: drives task-manager blocks.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `procs open`: a task-manager block beside the focused pane, once its
-	/// first sample shows.
+	/// Opens a task-manager block beside the focused pane.
+	///
+	/// Settles once its first sample shows.
+	#[op("procs open")]
 	Open,
-	/// `procs sort <column>`: sort the focused block (again: the other way).
+	/// Sorts the focused task-manager block by a column.
+	///
+	/// The column it already sorts by sorts the other way.
+	#[op("procs sort {column}")]
 	Sort(Column),
-	/// `procs tree on|off`.
-	Tree(bool),
-	/// `procs filter "<text>"`.
+	/// Shows the focused task-manager block's processes as a tree or a list.
+	#[op("procs tree {on}")]
+	Tree(OnOff),
+	/// Filters the focused task-manager block's rows by text.
+	///
+	/// No text clears the filter.
+	#[op("procs filter {text...}")]
 	Filter(String),
-	/// `procs select "<name>"`: select the first row of that name.
+	/// Selects the focused task-manager block's first row of a process name.
+	#[op("procs select {name}")]
 	Select(String),
-	/// `procs menu`: the row menu over the selection.
+	/// Opens the row menu over the focused task-manager block's selection.
+	#[op("procs menu")]
 	Menu,
-	/// `procs quit [force]`: ask to quit the selection.
-	Quit(bool),
+	/// Asks to quit the focused task-manager block's selected processes.
+	///
+	/// `force` asks to force quit them.
+	#[op("procs quit [force]")]
+	Quit {
+		/// Force quit (SIGKILL) rather than quit (SIGTERM).
+		force: bool,
+	},
 }
 
 impl Script {
-	/// Parses the words after `procs`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = || words[1..].join(" ").trim_matches('"').to_owned();
-		match words.first().copied() {
-			Some("open") => Ok(Self::Open),
-			Some("sort") => words
-				.get(1)
-				.and_then(|w| Column::from_code(w))
-				.map(Self::Sort)
-				.ok_or_else(|| {
-					String::from("procs sort takes name, pid, user, cpu, memory, gpu, threads or disk")
-				}),
-			Some("tree") => match words.get(1).copied() {
-				Some("on") => Ok(Self::Tree(true)),
-				Some("off") => Ok(Self::Tree(false)),
-				_ => Err(String::from("procs tree takes on or off")),
-			},
-			Some("filter") => Ok(Self::Filter(rest())),
-			Some("select") => Ok(Self::Select(rest())),
-			Some("menu") => Ok(Self::Menu),
-			Some("quit") => Ok(Self::Quit(words.get(1) == Some(&"force"))),
-			_ => Err(String::from("procs takes open, sort, tree, filter, select, menu or quit")),
-		}
-	}
-
 	/// Runs it on the focused task-manager block (`open`: a new one).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
@@ -1834,7 +1827,7 @@ impl Script {
 		match self {
 			Self::Open => {},
 			Self::Sort(column) => app.session.sort_procs(id, *column),
-			Self::Tree(on) => app.session.set_procs_tree(id, *on),
+			Self::Tree(on) => app.session.set_procs_tree(id, on.on()),
 			Self::Filter(text) => {
 				if let Some(view) = app.stage.procs_mut(id) {
 					let filter = view.filter;
@@ -1863,7 +1856,7 @@ impl Script {
 				row_menu(app, id, r.x + r.w * 0.4, r.y + 40.0);
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			Self::Quit(force) => ask_quit(app, id, *force),
+			Self::Quit { force } => ask_quit(app, id, *force),
 		}
 		app.render();
 		Ok(Settle::After(SETTLED_MS))
@@ -1877,22 +1870,6 @@ fn sampled(app: &Tern) -> bool {
 		.focus_id()
 		.and_then(|id| app.stage.procs(id))
 		.is_some_and(|v| v.shown.is_some())
-}
-
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Open => write!(f, "procs open"),
-			Self::Sort(column) => write!(f, "procs sort {}", column.code()),
-			Self::Tree(on) => write!(f, "procs tree {}", if *on { "on" } else { "off" }),
-			Self::Filter(text) => write!(f, "procs filter {text:?}"),
-			Self::Select(name) => write!(f, "procs select {name:?}"),
-			Self::Menu => write!(f, "procs menu"),
-			Self::Quit(false) => write!(f, "procs quit"),
-			Self::Quit(true) => write!(f, "procs quit force"),
-		}
-	}
 }
 
 /// Reads a capped process inventory from the existing background sampler.
@@ -2078,14 +2055,19 @@ mod tests {
 			"procs open",
 			"procs sort memory",
 			"procs tree on",
-			"procs filter \"node\"",
-			"procs select \"zsh\"",
+			"procs filter node",
+			"procs filter",
+			"procs select zsh",
+			"procs select \"Google Chrome\"",
 			"procs menu",
+			"procs quit",
 			"procs quit force",
 		] {
-			let words: Vec<&str> = text.split(' ').skip(1).collect();
-			let script = Script::parse(&words).expect(text);
+			let script: Script = text.parse().expect(text);
 			assert_eq!(script.to_string(), text);
 		}
+		let quoted = "procs filter \"node\"".parse::<Script>();
+		assert_eq!(quoted, Ok(Script::Filter(String::from("node"))));
+		assert!("procs sort size".parse::<Script>().is_err(), "only the columns it names");
 	}
 }

@@ -1,17 +1,19 @@
 //! `board …` world commands: board blocks in scenarios and goldens.
 //!
-//! They open boards (a fixture copied from `goldens/fixtures/board/NAME.md`
-//! into the temp folder as `NAME/TODO.md`, a project without a task file, a
-//! file), switch the view and hide-done, select cards and lanes, run any
-//! board chord, type into the inline editor, filter, fold sections, open the
-//! card and lane menus, drag a card (optionally still held, for a shot of
-//! the drag), and write the file as another program would. `state.board_blocks`
+//! They open boards (fixtures, a project without a task file, a file),
+//! switch the view and hide-done, select cards and lanes, run any board
+//! chord, type into the inline editor, filter, fold sections, open the card
+//! and lane menus, drag a card (optionally still held, for a shot of the
+//! drag), and write the file as another program would. `state.board_blocks`
 //! describes the blocks.
 
-use std::{fmt, path::PathBuf};
+use std::{fmt, path::PathBuf, str::FromStr};
 
 use stencil_ui::NodeId;
-use stencil_window::{CommandError, Settle};
+use stencil_window::{
+	CommandError, Settle,
+	grammar::{Arg, Grammar, OnOff},
+};
 
 use super::{Phase, drag, ops};
 use crate::{
@@ -26,41 +28,58 @@ const FIXTURES: &str = "goldens/fixtures/board";
 const SETTLE_MS: f64 = 350.0;
 
 /// A `board` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `board fixture NAME`: a fresh copy of
-	/// `goldens/fixtures/board/NAME.md` (as `tern-fixtures/board/NAME/TODO.md`
-	/// in the temp folder), open beside the focused pane.
+	/// Opens a fresh copy of a board fixture beside the focused pane.
+	///
+	/// Fixture `NAME` is `goldens/fixtures/board/NAME.md`, copied into the
+	/// temp folder as `tern-fixtures/board/NAME/TODO.md`.
+	#[op("board fixture {name}")]
 	Fixture(String),
-	/// `board new`: New board block on an empty temp folder (no task file
-	/// yet).
+	/// Opens a board block on an empty temp folder (no task file yet).
+	#[op("board new")]
 	New,
-	/// `board open PATH`.
+	/// Opens a board block on a file beside the focused pane.
+	#[op("board open {path}")]
 	Open(String),
-	/// `board view board|list`.
+	/// Shows the focused board as a board or a list.
+	#[op("board view {view}")]
 	View(View),
-	/// `board hide-done on|off`.
-	HideDone(bool),
-	/// `board select "TEXT"`: the first card whose title holds TEXT.
+	/// Hides or shows the focused board's done cards.
+	#[op("board hide-done {on}")]
+	HideDone(OnOff),
+	/// Selects the first card whose title holds the text.
+	#[op("board select {text}")]
 	Select(String),
-	/// `board lane N`: lane N (0-based) with no card selected.
+	/// Selects a lane (0-based) with no card selected.
+	#[op("board lane {lane}")]
 	Lane(usize),
-	/// `board key CHORD`: runs a board chord (`board.CHORD`'s id, e.g.
-	/// `move_right`).
-	Key(BoardChord),
-	/// `board type "TEXT"`: replaces the inline editor's text.
+	/// Runs a board chord by its id (`board.ID`'s: `move_right`, `toggle`).
+	#[op("board key {chord}")]
+	Key(Chord),
+	/// Replaces the inline editor's text.
+	#[op("board type {text}")]
 	Type(String),
-	/// `board commit`: ⏎ in the inline editor.
+	/// Presses ⏎ in the inline editor.
+	#[op("board commit")]
 	Commit,
-	/// `board filter "TEXT"`.
+	/// Filters the focused board's cards.
+	#[op("board filter {text}")]
 	Filter(String),
-	/// `board fold N`: folds (or unfolds) section N (List).
+	/// Folds (or unfolds) a section (0-based) of the list view.
+	#[op("board fold {lane}")]
 	Fold(usize),
-	/// `board menu [lane]`: the selected card's (or lane's) menu.
-	Menu(bool),
-	/// `board drag LANE SLOT [hold] "TEXT"`: drags the card titled TEXT
-	/// into lane LANE at slot SLOT among its shown cards; `hold` keeps it
-	/// lifted over the slot.
+	/// Opens the selected card's menu, or with `lane` the selected lane's.
+	#[op("board menu [lane]")]
+	Menu {
+		/// The lane's menu rather than the card's.
+		lane: bool,
+	},
+	/// Drags the card whose title holds the text into a lane at a slot among
+	/// its shown cards.
+	///
+	/// `hold` keeps it lifted over the slot, for a shot of the drag.
+	#[op("board drag {lane} {slot} [hold] {card}")]
 	Drag {
 		/// Lane to drop into.
 		lane: usize,
@@ -71,88 +90,60 @@ pub enum Script {
 		/// The card's title (a part of it).
 		card: String,
 	},
-	/// `board write "MARKDOWN"`: writes the focused board's file as another
-	/// program would (`\n` for newlines), then waits for the reload.
-	Write(String),
-	/// `board wait`: until the focused board's file is read.
+	/// Writes the focused board's file as another program would, then waits
+	/// for the reload.
+	#[op("board write {markdown}")]
+	Write(Markdown),
+	/// Waits until the focused board's file is read.
+	#[op("board wait")]
 	Wait,
 }
 
-/// The words after a verb, joined, quotes trimmed.
-fn rest(words: &[&str], from: usize) -> String {
-	words
-		.get(from..)
-		.unwrap_or_default()
-		.join(" ")
-		.trim_matches('"')
-		.to_owned()
-}
+/// A board chord named by its id ([`BoardChord::id`]): what `board key`
+/// runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chord(pub BoardChord);
 
-/// `on` or `off`.
-fn switch(word: Option<&&str>, what: &str) -> Result<bool, String> {
-	match word.copied() {
-		Some("on") => Ok(true),
-		Some("off") => Ok(false),
-		_ => Err(format!("board {what} takes on or off")),
+impl FromStr for Chord {
+	type Err = String;
+
+	fn from_str(id: &str) -> Result<Self, String> {
+		BoardChord::from_id(id)
+			.map(Self)
+			.ok_or_else(|| String::from("not a board chord's id (move_right, toggle, …)"))
 	}
 }
 
-/// A number argument.
-fn number(word: Option<&&str>, what: &str) -> Result<usize, String> {
-	word
-		.and_then(|w| w.parse().ok())
-		.ok_or_else(|| format!("board {what} takes a number (0-based)"))
+impl fmt::Display for Chord {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.0.id())
+	}
 }
+
+impl Arg for Chord {}
+
+/// File text `board write` writes: one argument where `\n` stands for a
+/// newline, so the command stays one line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Markdown(pub String);
+
+impl FromStr for Markdown {
+	type Err = String;
+
+	fn from_str(text: &str) -> Result<Self, String> {
+		Ok(Self(text.replace("\\n", "\n")))
+	}
+}
+
+impl fmt::Display for Markdown {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&self.0.replace('\n', "\\n"))
+	}
+}
+
+impl Arg for Markdown {}
 
 impl Script {
-	/// Parses the words after `board`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let arg = words.get(1);
-		match words.first().copied() {
-			Some("fixture") if words.len() > 1 => Ok(Self::Fixture(rest(words, 1))),
-			Some("new") => Ok(Self::New),
-			Some("open") if words.len() > 1 => Ok(Self::Open(rest(words, 1))),
-			Some("view") => arg
-				.and_then(|w| View::from_code(w))
-				.map(Self::View)
-				.ok_or_else(|| String::from("board view takes board or list")),
-			Some("hide-done") => switch(arg, "hide-done").map(Self::HideDone),
-			Some("select") if words.len() > 1 => Ok(Self::Select(rest(words, 1))),
-			Some("lane") => number(arg, "lane").map(Self::Lane),
-			Some("key") => arg
-				.and_then(|w| BoardChord::from_id(w))
-				.map(Self::Key)
-				.ok_or_else(|| {
-					String::from("board key takes a board chord's id (move_right, toggle, …)")
-				}),
-			Some("type") => Ok(Self::Type(rest(words, 1))),
-			Some("commit") => Ok(Self::Commit),
-			Some("filter") => Ok(Self::Filter(rest(words, 1))),
-			Some("fold") => number(arg, "fold").map(Self::Fold),
-			Some("menu") => match arg.copied() {
-				None => Ok(Self::Menu(false)),
-				Some("lane") => Ok(Self::Menu(true)),
-				Some(_) => Err(String::from("board menu takes nothing or lane")),
-			},
-			Some("drag") => {
-				let lane = number(arg, "drag")?;
-				let slot = number(words.get(2), "drag")?;
-				let hold = words.get(3) == Some(&"hold");
-				let card = rest(words, if hold { 4 } else { 3 });
-				if card.is_empty() {
-					return Err(String::from("board drag takes LANE SLOT [hold] \"<card>\""));
-				}
-				Ok(Self::Drag { lane, slot, hold, card })
-			},
-			Some("write") if words.len() > 1 => Ok(Self::Write(rest(words, 1).replace("\\n", "\n"))),
-			Some("wait") => Ok(Self::Wait),
-			_ => Err(String::from(
-				"board takes fixture, new, open, view, hide-done, select, lane, key, type, commit, \
-				 filter, fold, menu, drag, write or wait",
-			)),
-		}
-	}
-
 	/// Runs it (`fixture`, `new`, `open`: a new block; the rest on the
 	/// focused board block).
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
@@ -180,7 +171,7 @@ impl Script {
 		match self {
 			Self::Fixture(_) | Self::New | Self::Open(_) => {},
 			Self::View(view) => app.session.set_board_view(id, *view),
-			Self::HideDone(on) => app.session.set_board_hide_done(id, *on),
+			Self::HideDone(on) => app.session.set_board_hide_done(id, on.on()),
 			Self::Select(text) => select(app, id, text)?,
 			Self::Lane(lane) => {
 				let view = app.stage.board_mut(id).ok_or_else(gone)?;
@@ -192,7 +183,7 @@ impl Script {
 				view.refocus = true;
 				view.touch();
 			},
-			Self::Key(chord) => {
+			Self::Key(Chord(chord)) => {
 				app.render();
 				super::chord_in(app, id, *chord);
 			},
@@ -216,7 +207,7 @@ impl Script {
 					return Err(CommandError::Failed(format!("there is no lane {lane}")));
 				}
 			},
-			Self::Menu(lane) => {
+			Self::Menu { lane } => {
 				app.render();
 				let view = app.stage.board(id).ok_or_else(gone)?;
 				if *lane {
@@ -239,7 +230,7 @@ impl Script {
 				drag_card(app, id, card, *lane, *slot, *hold)?;
 				return Ok(Settle::After(SETTLE_MS));
 			},
-			Self::Write(text) => {
+			Self::Write(Markdown(text)) => {
 				let path = app
 					.session
 					.pane(id)
@@ -405,37 +396,9 @@ fn drag_card(
 	Ok(())
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Fixture(name) => write!(f, "board fixture {name}"),
-			Self::New => write!(f, "board new"),
-			Self::Open(path) => write!(f, "board open {path}"),
-			Self::View(view) => write!(f, "board view {}", view.code()),
-			Self::HideDone(on) => write!(f, "board hide-done {}", if *on { "on" } else { "off" }),
-			Self::Select(text) => write!(f, "board select {text:?}"),
-			Self::Lane(lane) => write!(f, "board lane {lane}"),
-			Self::Key(chord) => write!(f, "board key {}", chord.id()),
-			Self::Type(text) => write!(f, "board type {text:?}"),
-			Self::Commit => write!(f, "board commit"),
-			Self::Filter(text) => write!(f, "board filter {text:?}"),
-			Self::Fold(lane) => write!(f, "board fold {lane}"),
-			Self::Menu(false) => write!(f, "board menu"),
-			Self::Menu(true) => write!(f, "board menu lane"),
-			Self::Drag { lane, slot, hold, card } => {
-				let hold = if *hold { " hold" } else { "" };
-				write!(f, "board drag {lane} {slot}{hold} {card:?}")
-			},
-			Self::Write(text) => write!(f, "board write {:?}", text.replace('\n', "\\n")),
-			Self::Wait => write!(f, "board wait"),
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
-	use super::Script;
+	use super::{Markdown, Script};
 
 	#[test]
 	fn world_commands_print_back_as_they_parse() {
@@ -444,20 +407,28 @@ mod tests {
 			"board new",
 			"board view list",
 			"board hide-done on",
-			"board select \"parser\"",
+			"board select parser",
 			"board lane 2",
 			"board key move_right",
 			"board type \"Ship it\"",
 			"board commit",
 			"board filter \"#ui\"",
 			"board fold 1",
+			"board menu",
 			"board menu lane",
 			"board drag 2 0 hold \"Write the parser\"",
+			"board drag 1 3 parser",
+			"board write \"- [ ] One\\\\n- [x] Two\"",
 			"board wait",
 		] {
-			let words: Vec<&str> = text.split(' ').skip(1).collect();
-			let script = Script::parse(&words).expect(text);
+			let script: Script = text.parse().expect(text);
 			assert_eq!(script.to_string(), text);
 		}
+	}
+
+	#[test]
+	fn write_takes_backslash_n_for_newlines() {
+		let script: Script = "board write \"a\\\\nb\"".parse().expect("parses");
+		assert_eq!(script, Script::Write(Markdown(String::from("a\nb"))));
 	}
 }

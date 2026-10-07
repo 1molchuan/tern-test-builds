@@ -1674,7 +1674,8 @@ mod tests {
 	use super::*;
 	use crate::{
 		Action, Doc, Menu,
-		scenario::{Args, World},
+		grammar::{Form, Grammar, Token},
+		scenario::World,
 	};
 
 	/// A document with a menu bar whose right clicks open a context menu,
@@ -1717,12 +1718,16 @@ mod tests {
 		}
 	}
 
-	impl<A> World for NoWorld<A> {
-		type App = A;
+	impl<A> Grammar for NoWorld<A> {
+		const FORMS: &'static [Form] = &[];
 
-		fn parse(_: &Args<'_>) -> Option<Result<Self, String>> {
+		fn claim(_: &[Token]) -> Option<Result<Self, String>> {
 			None
 		}
+	}
+
+	impl<A> World for NoWorld<A> {
+		type App = A;
 
 		fn run(&self, _: &mut A) -> Result<Settle<A>, CommandError> {
 			Ok(Settle::NONE)

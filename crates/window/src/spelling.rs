@@ -502,7 +502,8 @@ mod tests {
 	use super::*;
 	use crate::{
 		App, CommandError, Menus, Mode, Session, Settle, Viewport,
-		scenario::{Args, World},
+		grammar::{Form, Grammar, Token},
+		scenario::World,
 	};
 
 	/// A document with one textarea whose secondary presses open the
@@ -543,12 +544,16 @@ mod tests {
 		}
 	}
 
-	impl World for NoWorld {
-		type App = Memo;
+	impl Grammar for NoWorld {
+		const FORMS: &'static [Form] = &[];
 
-		fn parse(_: &Args<'_>) -> Option<Result<Self, String>> {
+		fn claim(_: &[Token]) -> Option<Result<Self, String>> {
 			None
 		}
+	}
+
+	impl World for NoWorld {
+		type App = Memo;
 
 		fn run(&self, _: &mut Memo) -> Result<Settle<Memo>, CommandError> {
 			Ok(Settle::NONE)

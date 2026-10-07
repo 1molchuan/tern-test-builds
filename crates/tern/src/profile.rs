@@ -32,6 +32,7 @@ use stencil_platform::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme};
 use stencil_termview::{Keyboard, Options, Pointer};
 use stencil_ui::text::{Family, FontSystem, TextStyle};
+use stencil_window::grammar::Grammar;
 
 use crate::{settings::Settings, themes::Variant};
 
@@ -241,15 +242,22 @@ pub fn quoted_families(typed: &str) -> String {
 
 /// A grid text style with a font setting of its own: the Font setting's
 /// regular text, or bold, italic or bold italic text with its own families.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// Its word (`Display`, `FromStr`) names it in automation (`font-family bold
+/// "…"`, the state's `faces`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum FontStyle {
 	/// Plain text: the Font setting ([`Settings::font_family`]).
+	#[op("regular")]
 	Regular,
 	/// Bold text ([`Settings::font_family_bold`]).
+	#[op("bold")]
 	Bold,
 	/// Italic text ([`Settings::font_family_italic`]).
+	#[op("italic")]
 	Italic,
 	/// Bold italic text ([`Settings::font_family_bold_italic`]).
+	#[op("bold-italic")]
 	BoldItalic,
 }
 
@@ -267,22 +275,6 @@ impl FontStyle {
 			Self::Italic => "--tv-font-italic",
 			Self::BoldItalic => "--tv-font-bold-italic",
 		}
-	}
-
-	/// The word naming it in automation (`font-family bold "…"`, the
-	/// state's `faces`).
-	pub const fn word(self) -> &'static str {
-		match self {
-			Self::Regular => "regular",
-			Self::Bold => "bold",
-			Self::Italic => "italic",
-			Self::BoldItalic => "bold-italic",
-		}
-	}
-
-	/// The style its word names.
-	pub fn from_word(word: &str) -> Option<Self> {
-		Self::ALL.into_iter().find(|s| s.word() == word)
 	}
 
 	/// Its setting: the families as typed.
@@ -346,7 +338,7 @@ impl Face {
 	/// built-in faces), matched the same way: a Light Font's bold text in
 	/// its family's Bold.
 	pub fn styled(fonts: &mut FontSystem, style: FontStyle, typed: &str, grid: &str) -> Self {
-		let _span = tracing::debug_span!("grid_font_resolve", style = style.word()).entered();
+		let _span = tracing::debug_span!("grid_font_resolve", style = %style).entered();
 		let fallback = resolve(fonts, &font_family(grid), style);
 		Self { chosen: resolve(fonts, typed, style), fallback }
 	}

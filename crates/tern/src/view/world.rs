@@ -2,142 +2,23 @@
 //! headless boot, the world commands scenario scripts (and `tern shot`)
 //! drive, and the `state` JSON.
 //!
-//! World commands:
-//! - `ready`: wait until every visible pane shows its shell prompt.
-//! - `git-read`: wait until the focused pane's directory has been read for its
-//!   git part ([`crate::gitinfo`]; a checkout or not).
-//! - `link-read`: wait until the path under the pointer (link modifier held)
-//!   has been checked for existence ([`super::termlinks`]).
-//! - `run "<command>"`: type a command line and Enter into the focused pane,
-//!   then let it print for a moment (real time). `{fixtures}` in it is the
-//!   committed file fixtures' absolute directory
-//!   (`crates/tern/goldens/fixtures/files`), so scenarios can `cd` there
-//!   wherever the shells start. Fixture and named-scenario roots honor
-//!   `STENCIL_FIXTURE_ROOT`, which names the app crate directory (for Tern,
-//!   `crates/tern`, containing `goldens`; plugins are in the sibling
-//!   `../plugins/fixtures`). Developer builds default to the checkout. Shipping
-//!   builds require this override only for built-in fixtures; explicit file
-//!   paths and ordinary commands work without it.
-//! - `expect "<text>"`: wait (real time) until the focused pane's grid shows
-//!   `text` on one row: a shell's echo of typed or dropped input, a command's
-//!   output. Fails at the harness timeout.
-//! - `completing`: wait (real time) until the completion popover is open: the
-//!   focused pane's shell answered Tab ([`super::complete`]). Fails at the
-//!   harness timeout.
-//! - `split right|down`, `close`, `zoom`, `equalize`, `focus
-//!   left|right|up|down|next|prev`, `resize left|right|up|down`.
-//! - `tab new|next|prev|close|<n>`, `rename "<name>"`.
-//! - `palette ["<query>"]`, `find "<query>"`, `context pane|tab` (the pane or
-//!   tab popover menu), `font <px>`, `font-family [bold|italic|bold-italic]
-//!   "<families>"`, `font-weight <n>`, `adjust-cell-height <px>|<n>%`, `ui-font
-//!   "<families>"`, `code-font "<families>"`.
-//! - `layout rail|float|tiles|studio`.
-//! - `decorations system|lights|buttons`: the system's window controls, or the
-//!   ones Tern draws in their place: macOS's traffic lights or Linux's and
-//!   Windows' title bar buttons (see [`super::csd`]).
-//! - `glass <opacity>`: the window glass at Opacity `<opacity>` %, as a window
-//!   draws it: the page stays translucent offscreen too (headless frames are
-//!   otherwise opaque, with no desktop behind them), so shots keep the alpha a
-//!   desktop would show through and can be composited over one.
-//! - `alert bell ["<detail>"]|done <status> "<command>" [<seconds>]|exited
-//!   <status>|waiting "<message>"`: a needs-attention entry on the focused
-//!   pane; `inbox [go|clear|close]`: open the inbox, go to its selected entry,
-//!   clear it, close it.
-//! - `theme [dark|light] "<name>"`, `themes ["<name>"]`, `scroll <lines>`,
-//!   `copy`: see [`super::qol`].
-//! - `melt [progress]`: close the current session (the melt plays over its last
-//!   frame) and let `progress` (0–1, default 1) of the melt play;
-//!   `freeze-anims` after it holds the frame mid-melt.
-//! - `tabs …`, `filter …`, `status-bar …`, `pane-headers …`, `style …`,
-//!   `interface-style`, `picker …`, `goto …`, `insert-path …`, `running …`,
-//!   `drag-pane …`, `move-pane …`, `tidy`, `previous-tab`, `cross-session-click
-//!   …`: see [`super::navworld`].
-//! - `session new|switch|rename|close|lock …`, `sessions ["<query>"]`, `block
-//!   shell|agent`, `agent-command "<command>"`, `confirm-close …`: see
-//!   [`super::sessworld`].
-//! - `surface-play "<file.jsonl>" [from <frame>] [until <frame>]`: replay a
-//!   recording of a program's surface protocol output into the focused pane,
-//!   which it restarts as a stand-in `omp` first (see [`super::surface`]).
-//! - `feed "<file>"`: print a file's text into the focused pane as if its
-//!   program wrote it (lines end in CR LF, `\e` is ESC, `\a` BEL), through the
-//!   same stand-in: prompts, bars and output drawn from fixed bytes.
-//! - `remote loopback|state|identity|service|add|stage|peers|ssh-hosts|setup|
-//!   setup-step|setup-fail|setup-offer|popover|hosts|switch|disconnect|rtt|
-//!   hold|release|peer-join|peer-leave …`: remote hosts, played by an
-//!   in-process daemon; see [`super::remoteworld`].
-//! - `plugins fixtures`: this process's plugins become
-//!   `crates/plugins/fixtures`, loaded into the window now, host halves
-//!   included (no daemon: one's plugins are its own), under the `plugins` and
-//!   `plugins_disabled` that `settings.json` saves (a headless session's
-//!   settings are otherwise the defaults); `plugins run <action>` runs an
-//!   action by name as a key would (`new_tab`, `plugin.hello.say_hi`); `plugins
-//!   expect "<text>"` waits (real time) until a surface of the focused pane (a
-//!   plugin block, a lens block's native view) shows `text`.
-//! - `prefs [<page>]`, `prefs search "<query>"`, `prefs preview "<theme>"`,
-//!   `prefs known-hosts "<file>"`, `prefs close`: the preferences page (see
-//!   [`super::prefs::Script`]).
-//! - `browser open ["<address or search>"]`, `browser address`: browser blocks
-//!   (see [`super::browser::Script`]); what their pages report is the
-//!   scenario's `webview` (`webview ".tn-pane.on .kit-web-page" title "…"`).
-//! - `file open|mode|goto|select|zoom|find|save|disk|delete-on-disk|
-//!   fixture|scratch|offset|menu|choose|change|peek|autosave|wait …`: file
-//!   blocks (see [`super::fileworld`]); `state.file_blocks[]` describes them.
-//! - `procs open|sort <column>|tree on|off|filter "<text>"|select
-//!   "<name>"|menu|quit [force]`: task-manager blocks (see
-//!   [`super::procs::Script`]); `state.task_manager_blocks` describes them.
-//! - `screen open|display ID|main|fit|actual|control on|off|click X Y|key
-//!   NAME|type "<text>"|wait`: screen blocks (see
-//!   [`super::screen::world::Script`]); headless runs share the synthetic test
-//!   pattern, never the real screen; `state.screen_blocks` describes them.
-//! - `git open|select|search|loading|diff|find|pick|context|set|whitespace|ai|
-//!   tab|refs|dialog|menu|peek|wait …`: git blocks and the Files pane's Changes
-//!   and Refs tabs over a fixture repository or a directory (see
-//!   [`super::gitworld`]; desktop); `state.git_blocks.blocks[]` describes them.
-//! - `sqlite fixture NAME [ro]|open PATH [ro]|new PATH|memory|area NAME|sheet
-//!   NAME|off|log on|off|write|revert|undo|exec "<sql>"|close` and `sqlite
-//!   <area> …`: SQLite blocks (see [`super::sqlite::world::Script`]);
-//!   `state.sqlite_blocks.blocks[]` describes them.
-//! - `notebook fixture NAME|new|open PATH|select N|edit|command|type TEXT|run
-//!   [all|N]|insert above|below [KIND]|kind KIND|delete|undo|redo| move
-//!   up|down|merge|split|collapse input|output|clear [all]|interrupt|
-//!   restart|save|wait|sheet NAME|none|find|find-next|find-previous|replace|
-//!   find-close|find-option|complete|accept|inspect|help …`: notebook blocks
-//!   with the real kernel (see [`super::notebook::world::Script`]; desktop);
-//!   `state.notebook_blocks` describes them.
-//! - `board fixture NAME|new|open PATH|view board|list|hide-done on|off|select
-//!   "<text>"|lane N|key CHORD|type "<text>"|commit|filter "<text>"|fold N|
-//!   menu [lane]|drag LANE SLOT [hold] "<card>"|write "<markdown>"|wait`: board
-//!   blocks (see [`super::board::world::Script`]); `state.board_blocks`
-//!   describes them.
-//! - `canvas new|second|tool T|draw X,Y X,Y …|rect X Y W H|text X Y "<text>"|
-//!   key K|select-all|look clean|mono|sketch|wait`: canvas blocks (see
-//!   [`super::canvas::world::Script`]); `state.canvas_blocks` describes them.
-//! - `profile fixture NAME|open PATH|record|stop|zoom "<function>"|root|
-//!   select|hover|pick "<function>"|none|find "<text>"|invert on|off|idle
-//!   on|off|thread "<name>"|all|sort self|total`: profile blocks (see
-//!   [`super::profiler::Script`]): a committed report from
-//!   goldens/fixtures/profile, or a recording of the focused task-manager
-//!   block's selected process; `state.profile_blocks` describes them.
-//! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
-//!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
-//!   [X Y] [to P] [hold]`).
-//! - `account signed-out|waiting|waitlisted ["<username>"]|failed
-//!   "<message>"|signed-in ["<username>"] [picture "<file>"]`: the closed-beta
-//!   gate in that state, as if the window were gated (headless runs never are;
-//!   see [`super::gate::Script`]).
-//! - `carly open|close|new|paste|ask|queue|stream|reply|step|command|fail|tool|
-//!   lua|voice|heard|said|task|last|ok|context …`: Carly, the assistant, in a
-//!   state without omp, or one of her Tern tools run for real (see
-//!   [`super::carly::world::Script`]; desktop); `state.carly` describes her.
-//! - `update idle|checking|downloading <percent>|ready|installed|failed
-//!   "<message>"|unsupported "<message>"`: the auto update in that status, as
-//!   if the updater reported it (a fixed release, 0.2.0 (abcdef0); ready
-//!   announces it; see [`super::update::Script`]).
+//! [`World`] is the world commands' grammar: each variant's form says how it
+//! is spelled and its doc what it does (`tern help dev` lists them), with the
+//! commands of blocks and other parts flattened in from their modules
+//! ([`super::navworld`], [`super::gitworld`], [`super::sqlite::world`], …).
+//!
+//! Fixture and named-scenario roots honor `STENCIL_FIXTURE_ROOT`, which names
+//! the app crate directory (for Tern, `crates/tern`, containing `goldens`;
+//! plugins are in the sibling `../plugins/fixtures`). Developer builds default
+//! to the checkout. Shipping builds require this override only for built-in
+//! fixtures; explicit file paths and ordinary commands work without it.
 
 use std::{
 	fmt,
 	io::IsTerminal as _,
+	num::NonZero,
 	path::{Path, PathBuf},
+	str::FromStr,
 	time::{Duration, Instant},
 };
 
@@ -145,10 +26,11 @@ use serde_json::{Value, json};
 use stencil_termview::GridMenu;
 use stencil_window::{
 	CommandError, Mode, Settle,
-	scenario::{self, Args},
+	grammar::{Arg, Grammar},
+	scenario,
 };
 
-use super::{Tern, csd::Controls, find, menus, palette, stage};
+use super::{Tern, csd::Controls, find, fixture::Fixture, menus, palette, stage};
 use crate::{
 	layout::{Axis, Dir},
 	profile::FontStyle,
@@ -161,168 +43,315 @@ const SETTLED_MS: f64 = 450.0;
 /// How long `run` lets a command print (real time).
 const RUN_OUTPUT: Duration = Duration::from_millis(1200);
 
-/// A world command (see the module docs).
-#[derive(Clone, Debug, PartialEq)]
+/// Tern's world commands (see the module docs).
+#[derive(Clone, Debug, PartialEq, Grammar)]
 pub enum World {
-	/// `ready`.
+	/// Waits until every visible pane shows its shell prompt.
+	#[op("ready")]
 	Ready,
-	/// `git-read`.
+	/// Waits until the focused pane's directory has been read for its git
+	/// part.
+	///
+	/// A checkout or not ([`crate::gitinfo`]).
+	#[op("git-read")]
 	GitRead,
-	/// `link-read`.
+	/// Waits until the path under the pointer has been checked for
+	/// existence.
+	///
+	/// The link modifier held ([`super::termlinks`]).
+	#[op("link-read")]
 	LinkRead,
-	/// `run "<command>"`.
+	/// Types a command line and Enter into the focused pane and lets it print
+	/// for a moment (real time); `{fixtures}` is the file fixtures' directory.
+	///
+	/// `{fixtures}` is the committed file fixtures' absolute directory
+	/// (`crates/tern/goldens/fixtures/files`), so scenarios can `cd` there
+	/// wherever the shells start.
+	#[op("run {command}")]
 	Run(String),
-	/// `expect "<text>"`.
+	/// Waits (real time) until the focused pane's grid shows the text on one
+	/// row.
+	///
+	/// A shell's echo of typed or dropped input, a command's output. Fails at
+	/// the harness timeout.
+	#[op("expect {text}")]
 	Expect(String),
-	/// `completing`.
+	/// Waits (real time) until the completion popover is open.
+	///
+	/// The focused pane's shell answered Tab ([`super::complete`]). Fails at
+	/// the harness timeout.
+	#[op("completing")]
 	Completing,
-	/// `split right|down`.
+	/// Splits the focused pane.
+	#[op("split {to}")]
 	Split(Axis),
-	/// `close`.
+	/// Closes the focused pane.
+	#[op("close")]
 	Close,
-	/// `zoom`.
+	/// Zooms the focused pane.
+	#[op("zoom")]
 	Zoom,
-	/// `equalize`.
+	/// Evens out the split.
+	#[op("equalize")]
 	Equalize,
-	/// `focus <dir>` (`next`/`prev`: reading order).
+	/// Moves the focus towards a side or along reading order.
+	#[op("focus {to}")]
 	Focus(Step),
-	/// `resize <dir>`.
+	/// Resizes the focused pane.
+	#[op("resize {dir}")]
 	Resize(Dir),
-	/// `tab new|next|prev|close|<n>`.
+	/// Opens, switches to or closes a tab.
+	#[op("tab {op}")]
 	Tab(TabOp),
-	/// `rename "<name>"`.
+	/// Renames the active tab.
+	#[op("rename {name}")]
 	Rename(String),
-	/// `palette ["<query>"]`.
-	Palette(String),
-	/// `find "<query>"`.
+	/// Opens the command palette, typing the query when one is given.
+	#[op("palette [{query}]")]
+	Palette(Option<String>),
+	/// Finds in the focused pane's scrollback.
+	#[op("find {query}")]
 	Find(String),
-	/// `context pane|tab`.
-	Context(bool),
-	/// `font <px>`.
+	/// Opens the pane or tab popover menu.
+	#[op("context {menu}")]
+	Context(Menu),
+	/// Sets the font size (px).
+	#[op("font {px}")]
 	Font(u16),
-	/// `font-family [bold|italic|bold-italic] "<families>"`: the Font
-	/// setting (empty: the built-in faces), or the style's font setting
-	/// (empty: Font's families in that style).
-	FontFamily(FontStyle, String),
-	/// `font-weight <n>`: the Font weight setting.
+	/// Sets the Font setting (none or empty: the built-in faces).
+	#[op("font-family [{families}]")]
+	FontFamily(Option<String>),
+	/// Sets a style's font setting, such as Bold (empty: Font's families in
+	/// that style).
+	#[op("font-family {style} {families}")]
+	StyleFamily(FontStyle, String),
+	/// Sets the grid's Font weight (100–900).
+	#[op("font-weight {weight}")]
 	FontWeight(u16),
-	/// `adjust-cell-height <px>|<n>%`: the Line height setting.
+	/// Sets Line height: whole px or a percentage added to each grid row
+	/// (`2`, `-1`, `20%`).
+	#[op("adjust-cell-height {height}")]
 	CellHeight(CellAdjust),
-	/// `ui-font "<families>"`: the UI font setting (empty: the built-in face).
-	UiFont(String),
-	/// `code-font "<families>"`: the Code font setting (empty: the built-in
-	/// face).
-	CodeFont(String),
-	/// `decorations system|lights|buttons`: who draws the window controls
+	/// Sets the UI font (none or empty: the built-in face).
+	#[op("ui-font [{families}]")]
+	UiFont(Option<String>),
+	/// Sets the Code font (none or empty: the built-in face).
+	#[op("code-font [{families}]")]
+	CodeFont(Option<String>),
+	/// Draws the system's window controls, or Tern's traffic lights or title
+	/// bar buttons in their place.
+	///
+	/// macOS's traffic lights, Linux's and Windows' title bar buttons
 	/// ([`super::csd`]).
+	#[op("decorations {controls}")]
 	Decorations(Controls),
-	/// `glass <opacity>`: the window glass at that opacity (%), translucent
-	/// offscreen too.
-	Glass(u8),
-	/// `layout <name>`.
+	/// Sets the window glass to that opacity (%), translucent in shots for a
+	/// desktop to show through.
+	///
+	/// As a window draws it: the page stays translucent offscreen too
+	/// (headless frames are otherwise opaque, with no desktop behind them), so
+	/// shots keep the alpha a desktop would show through and can be
+	/// composited over one.
+	#[op("glass {opacity}")]
+	Glass(Opacity),
+	/// Switches the window layout.
+	#[op("layout {layout}")]
 	Layout(Layout),
-	/// `alert …`.
+	/// Needs-attention entries recorded on the focused pane
+	/// ([`super::inbox::Seed`]).
+	#[op(flatten)]
 	Alert(super::inbox::Seed),
-	/// `inbox [go|clear|close]`.
+	/// The inbox: open it, go to its selected entry, clear or close it.
+	#[op(flatten)]
 	Inbox(super::inbox::Op),
-	/// `peek [strip|mission|close]`: tab peek or Mission Control at rest.
-	Peek(super::peek::Level),
-	/// `melt [progress]`.
-	Melt(super::melt::Progress),
-	/// `theme …`, `themes …`, `scroll …`, `copy`.
+	/// Shows tab peek (bare) or Mission Control at rest, or goes back to the
+	/// terminal.
+	///
+	/// The gesture is the harness's `swipe up|down [X Y] [to P] [hold]`.
+	#[op("peek [{level}]")]
+	Peek(Option<super::peek::Level>),
+	/// Closes the current session, playing that much of the melt over its
+	/// last frame (0–1, default 1).
+	///
+	/// `freeze-anims` after it holds the frame mid-melt.
+	#[op("melt [{progress}]")]
+	Melt(Option<super::melt::Progress>),
+	/// Themes, scrolling and copying ([`super::qol`]).
+	#[op(flatten)]
 	Qol(super::qol::Qol),
-	/// Tabs and navigation: `tabs …`, `goto …`, `drag-pane …` and more.
+	/// Tabs and navigation ([`super::navworld`]).
+	#[op(flatten)]
 	Nav(super::navworld::Nav),
-	/// Sessions and blocks: `session …`, `sessions …`, `block …`,
-	/// `agent-command …`.
+	/// Sessions and blocks ([`super::sessworld`]).
+	#[op(flatten)]
 	Sess(super::sessworld::Sess),
-	/// Remote hosts: `remote …`.
+	/// Remote hosts, played by an in-process daemon
+	/// ([`super::remoteworld`]).
+	#[op(flatten)]
 	Remote(super::remoteworld::Remote),
-	/// The preferences page: `prefs …`.
+	/// The preferences page ([`super::prefs::Script`]).
+	#[op(flatten)]
 	Prefs(super::prefs::Script),
-	/// `surface-play "<file.jsonl>" [from <frame>] [until <frame>]`.
+	/// A surface protocol recording replayed into the focused pane
+	/// ([`super::surface`]).
+	#[op(flatten)]
 	SurfacePlay(super::surface::Play),
-	/// `feed "<file>"`.
-	Feed(PathBuf),
-	/// Browser blocks: `browser …`.
+	/// Prints a file's text into the focused pane as if its program wrote it
+	/// (`\e`: ESC, `\a`: BEL).
+	///
+	/// Lines end in CR LF, through the stand-in `surface-play` uses: prompts,
+	/// bars and output drawn from fixed bytes.
+	#[op("feed {file}")]
+	Feed(Fixture),
+	/// Browser blocks ([`super::browser::Script`]).
+	#[op(flatten)]
 	Browser(super::browser::Script),
-	/// Pictures in picture: `pip …`.
+	/// Pictures in picture ([`super::pip::Script`]).
+	#[op(flatten)]
 	Pip(super::pip::Script),
-	/// The Files pane: `files …`.
+	/// The Files pane ([`super::filesworld`]).
+	#[op(flatten)]
 	Files(super::filesworld::Files),
-	/// File blocks: `file …`.
+	/// File blocks ([`super::fileworld`]).
+	#[op(flatten)]
 	File(super::fileworld::File),
-	/// Task-manager blocks: `procs …`.
+	/// Task-manager blocks ([`super::procs::Script`]).
+	#[op(flatten)]
 	Procs(super::procs::Script),
-	/// Screen blocks: `screen …`.
+	/// Screen blocks ([`super::screen::world::Script`]).
+	#[op(flatten)]
 	Screen(super::screen::world::Script),
-	/// Git blocks: `git …`.
+	/// Git blocks ([`super::gitworld`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[op(flatten)]
 	Git(super::gitworld::Git),
-	/// SQLite blocks: `sqlite …`.
+	/// SQLite blocks ([`super::sqlite::world::Script`]).
+	#[op(flatten)]
 	Sqlite(super::sqlite::world::Script),
-	/// Notebook blocks: `notebook …`.
+	/// Notebook blocks ([`super::notebook::world::Script`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[op(flatten)]
 	Notebook(super::notebook::world::Script),
-	/// Board blocks: `board …`.
+	/// Board blocks ([`super::board::world::Script`]).
+	#[op(flatten)]
 	Board(super::board::world::Script),
-	/// Canvas blocks: `canvas …`.
+	/// Canvas blocks ([`super::canvas::world::Script`]).
+	#[op(flatten)]
 	Canvas(super::canvas::world::Script),
-	/// Profile blocks: `profile …`.
+	/// Profile blocks ([`super::profiler::Script`]).
+	#[op(flatten)]
 	Profile(super::profiler::Script),
-	/// The closed-beta gate: `account …`.
+	/// The closed-beta gate ([`super::gate::Script`]).
+	#[op(flatten)]
 	Account(super::gate::Script),
-	/// Auto update: `update …`.
+	/// Auto update ([`super::update::Script`]).
 	#[cfg(not(target_os = "ios"))]
+	#[op(flatten)]
 	Update(super::update::Script),
-	/// Kick off to cloud's pill: `kickoff …`.
+	/// Kick off to cloud's pill ([`super::kickoff::Script`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[op(flatten)]
 	Kickoff(super::kickoff::Script),
-	/// Carly: `carly …`.
+	/// Carly, the assistant ([`super::carly::world::Script`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[op(flatten)]
 	Carly(super::carly::world::Script),
-	/// Plugins: `plugins fixtures`, `plugins run <action>`.
+	/// Plugins.
+	#[op(flatten)]
 	Plugins(Plugins),
 }
 
 /// What `plugins` does.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Plugins {
-	/// `plugins fixtures`: this process's plugins are the repository's
-	/// fixtures (`crates/plugins/fixtures`), loaded now under the saved
-	/// `plugins` and `plugins_disabled`; only without a daemon, whose
-	/// plugins are its own.
+	/// Makes this process's plugins `crates/plugins/fixtures`, loaded now
+	/// (only without a daemon, whose plugins are its own).
+	///
+	/// Host halves included, under the `plugins` and `plugins_disabled` that
+	/// `settings.json` saves (a headless session's settings are otherwise the
+	/// defaults).
+	#[op("plugins fixtures")]
 	Fixtures,
-	/// `plugins run <action>`: runs an action by name, as a key would
-	/// (`new_tab`, `plugin.hello.say_hi`).
+	/// Runs an action by name, as a key would (`new_tab`,
+	/// `plugin.hello.say_hi`).
+	#[op("plugins run {action}")]
 	Run(String),
-	/// `plugins expect "<text>"`: waits (real time) until a surface of the
-	/// focused pane (a plugin block's view, a lens block's native view)
-	/// shows `text`.
+	/// Waits (real time) until a surface of the focused pane shows the text.
+	///
+	/// A plugin block's view, a lens block's native view.
+	#[op("plugins expect {text}")]
 	Expect(String),
 }
 
 /// Where `focus` moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Step {
 	/// Towards a side.
+	#[op("{dir}")]
 	Dir(Dir),
-	/// Along reading order.
-	Cycle(isize),
+	/// To the next pane in reading order.
+	#[op("next")]
+	Next,
+	/// To the previous pane in reading order.
+	#[op("prev")]
+	Prev,
 }
 
 /// What `tab` does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum TabOp {
-	/// Open one.
+	/// Opens one.
+	#[op("new")]
 	New,
-	/// Move along.
-	Cycle(isize),
-	/// Close the active one.
+	/// Activates the next one.
+	#[op("next")]
+	Next,
+	/// Activates the previous one.
+	#[op("prev")]
+	Prev,
+	/// Closes the active one.
+	#[op("close")]
 	Close,
-	/// Activate this one (1-based).
-	Select(usize),
+	/// Activates the `n`th.
+	#[op("{n}")]
+	Select(NonZero<usize>),
 }
+
+/// The popover menu `context` opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Menu {
+	/// The pane menu, over the focused pane.
+	#[op("pane")]
+	Pane,
+	/// The tab menu, under the active tab.
+	#[op("tab")]
+	Tab,
+}
+
+/// The window glass's opacity (%): 0–100.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Opacity(u8);
+
+impl FromStr for Opacity {
+	type Err = String;
+
+	fn from_str(word: &str) -> Result<Self, String> {
+		word
+			.parse()
+			.ok()
+			.filter(|&o| o <= 100)
+			.map(Self)
+			.ok_or_else(|| String::from("expected an opacity from 0 to 100"))
+	}
+}
+
+impl fmt::Display for Opacity {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{}", self.0)
+	}
+}
+
+impl Arg for Opacity {}
 
 /// Real-time state of a running world command.
 #[derive(Debug, Default)]
@@ -333,213 +362,8 @@ pub struct Script {
 	expect: Option<String>,
 }
 
-/// `left|right|up|down`.
-fn dir(word: &str) -> Option<Dir> {
-	match word {
-		"left" => Some(Dir::Left),
-		"right" => Some(Dir::Right),
-		"up" => Some(Dir::Up),
-		"down" => Some(Dir::Down),
-		_ => None,
-	}
-}
-
-/// `left|right|up|down`, as a direction word.
-const fn dir_name(d: Dir) -> &'static str {
-	match d {
-		Dir::Left => "left",
-		Dir::Right => "right",
-		Dir::Up => "up",
-		Dir::Down => "down",
-	}
-}
-
 impl scenario::World for World {
 	type App = Tern;
-
-	fn parse(a: &Args<'_>) -> Option<Result<Self, String>> {
-		let text = || a.text();
-		let word = || a.text().map(|t| t.trim().to_owned());
-		// A font setting's families: empty (the built-in face) without one.
-		let font_list = || match a.args {
-			[] => Ok(String::new()),
-			_ => a.text(),
-		};
-		let parsed = match a.head {
-			"ready" => Ok(Self::Ready),
-			"git-read" => Ok(Self::GitRead),
-			"link-read" => Ok(Self::LinkRead),
-			"run" => text().map(Self::Run),
-			"expect" => text().map(Self::Expect),
-			"completing" => Ok(Self::Completing),
-			"split" => word().and_then(|w| match w.as_str() {
-				"right" => Ok(Self::Split(Axis::Row)),
-				"down" => Ok(Self::Split(Axis::Column)),
-				_ => Err(String::from("split takes right or down")),
-			}),
-			"close" => Ok(Self::Close),
-			"zoom" => Ok(Self::Zoom),
-			"equalize" => Ok(Self::Equalize),
-			"focus" => word().and_then(|w| match w.as_str() {
-				"next" => Ok(Self::Focus(Step::Cycle(1))),
-				"prev" => Ok(Self::Focus(Step::Cycle(-1))),
-				w => dir(w)
-					.map(|d| Self::Focus(Step::Dir(d)))
-					.ok_or_else(|| String::from("focus takes left, right, up, down, next or prev")),
-			}),
-			"resize" => word().and_then(|w| {
-				dir(&w)
-					.map(Self::Resize)
-					.ok_or_else(|| String::from("resize takes left, right, up or down"))
-			}),
-			"tab" => word().and_then(|w| match w.as_str() {
-				"new" => Ok(Self::Tab(TabOp::New)),
-				"next" => Ok(Self::Tab(TabOp::Cycle(1))),
-				"prev" => Ok(Self::Tab(TabOp::Cycle(-1))),
-				"close" => Ok(Self::Tab(TabOp::Close)),
-				n => n
-					.parse::<usize>()
-					.ok()
-					.filter(|&n| n > 0)
-					.map(|n| Self::Tab(TabOp::Select(n)))
-					.ok_or_else(|| String::from("tab takes new, next, prev, close or a number")),
-			}),
-			"rename" => text().map(Self::Rename),
-			"palette" => Ok(Self::Palette(a.text().unwrap_or_default())),
-			"find" => text().map(Self::Find),
-			"context" => word().and_then(|w| match w.as_str() {
-				"pane" => Ok(Self::Context(true)),
-				"tab" => Ok(Self::Context(false)),
-				_ => Err(String::from("context takes pane or tab")),
-			}),
-			"decorations" => word().and_then(|w| match w.as_str() {
-				"system" => Ok(Self::Decorations(Controls::System)),
-				"lights" => Ok(Self::Decorations(Controls::Lights)),
-				"buttons" => Ok(Self::Decorations(Controls::Buttons)),
-				_ => Err(String::from("decorations takes system, lights or buttons")),
-			}),
-			"glass" => word().and_then(|w| {
-				w.parse()
-					.ok()
-					.filter(|&o| o <= 100)
-					.map(Self::Glass)
-					.ok_or_else(|| String::from("glass takes an opacity from 0 to 100"))
-			}),
-			"font" => word().and_then(|w| {
-				w.parse()
-					.map(Self::Font)
-					.map_err(|_| String::from("font takes a size in px"))
-			}),
-			"font-family" => match a.args {
-				[families] => Ok(Self::FontFamily(FontStyle::Regular, families.text.clone())),
-				[style, families] => FontStyle::from_word(&style.text)
-					.filter(|&s| s != FontStyle::Regular)
-					.map(|s| Self::FontFamily(s, families.text.clone()))
-					.ok_or_else(|| String::from("font-family takes bold, italic or bold-italic")),
-				[] => Ok(Self::FontFamily(FontStyle::Regular, String::new())),
-				_ => Err(String::from("font-family takes [bold|italic|bold-italic] \"<families>\"")),
-			},
-			"font-weight" => word().and_then(|w| {
-				w.parse()
-					.map(Self::FontWeight)
-					.map_err(|_| String::from("font-weight takes a weight (100–900)"))
-			}),
-			"adjust-cell-height" => word().and_then(|w| {
-				CellAdjust::parse(&w).map(Self::CellHeight).ok_or_else(|| {
-					String::from("adjust-cell-height takes whole px (2, -1) or a percentage (20%)")
-				})
-			}),
-			"ui-font" => font_list().map(Self::UiFont),
-			"code-font" => font_list().map(Self::CodeFont),
-			"layout" => word().and_then(|w| {
-				Layout::ALL
-					.into_iter()
-					.find(|l| l.label().eq_ignore_ascii_case(&w))
-					.map(Self::Layout)
-					.ok_or_else(|| String::from("layout takes rail, float, tiles or studio"))
-			}),
-			"alert" => super::inbox::Seed::parse(&words(a)).map(Self::Alert),
-			"inbox" => super::inbox::Op::parse(&words(a)).map(Self::Inbox),
-			"peek" => match a
-				.text()
-				.map(|t| t.trim().to_owned())
-				.unwrap_or_default()
-				.as_str()
-			{
-				"" | "strip" => Ok(Self::Peek(super::peek::Level::Peek)),
-				"mission" => Ok(Self::Peek(super::peek::Level::Mission)),
-				"close" => Ok(Self::Peek(super::peek::Level::Closed)),
-				_ => Err(String::from("peek takes strip, mission or close")),
-			},
-			"melt" if a.args.is_empty() => Ok(Self::Melt(super::melt::Progress::END)),
-			"melt" => text().and_then(|w| super::melt::Progress::parse(w.trim()).map(Self::Melt)),
-			"surface-play" => super::surface::Play::parse(&words(a), fixture).map(Self::SurfacePlay),
-			"feed" => text().and_then(|path| fixture(&path)).map(Self::Feed),
-			head @ ("theme" | "themes" | "scroll" | "copy") => {
-				return super::qol::Qol::parse(head, &words(a)).map(|q| q.map(Self::Qol));
-			},
-			head @ ("tabs"
-			| "filter"
-			| "status-bar"
-			| "pane-headers"
-			| "style"
-			| "interface-style"
-			| "picker"
-			| "goto"
-			| "insert-path"
-			| "running"
-			| "drag-pane"
-			| "move-pane"
-			| "tidy"
-			| "previous-tab"
-			| "cross-session-click") => {
-				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
-				return super::navworld::Nav::parse(head, Some(text.join(" ")))
-					.map(|n| n.map(Self::Nav));
-			},
-			head @ ("session" | "sessions" | "block" | "agent-command" | "new-blocks"
-			| "confirm-close") => {
-				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
-				return super::sessworld::Sess::parse(head, Some(text.join(" ")))
-					.map(|n| n.map(Self::Sess));
-			},
-			head @ "remote" => {
-				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
-				return super::remoteworld::Remote::parse(head, Some(text.join(" ")))
-					.map(|n| n.map(Self::Remote));
-			},
-			"prefs" => super::prefs::Script::parse(&words(a), fixture).map(Self::Prefs),
-			"browser" => super::browser::Script::parse(&words(a)).map(Self::Browser),
-			"pip" => super::pip::Script::parse(&words(a)).map(Self::Pip),
-			"files" => super::filesworld::Files::parse(&words(a)).map(Self::Files),
-			"file" => super::fileworld::File::parse(&words(a), fixture).map(Self::File),
-			"procs" => super::procs::Script::parse(&words(a)).map(Self::Procs),
-			"screen" => super::screen::world::Script::parse(&words(a)).map(Self::Screen),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			"git" => super::gitworld::Git::parse(&words(a), fixture).map(Self::Git),
-			"sqlite" => super::sqlite::world::Script::parse(&words(a)).map(Self::Sqlite),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			"notebook" => super::notebook::world::Script::parse(&words(a)).map(Self::Notebook),
-			"board" => super::board::world::Script::parse(&words(a)).map(Self::Board),
-			"canvas" => super::canvas::world::Script::parse(&words(a)).map(Self::Canvas),
-			"profile" => super::profiler::Script::parse(&words(a)).map(Self::Profile),
-			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
-			#[cfg(not(target_os = "ios"))]
-			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			"kickoff" => super::kickoff::Script::parse(&words(a)).map(Self::Kickoff),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			"carly" => super::carly::world::Script::parse(&words(a)).map(Self::Carly),
-			"plugins" => match words(a).as_slice() {
-				["fixtures"] => Ok(Self::Plugins(Plugins::Fixtures)),
-				["run", action] => Ok(Self::Plugins(Plugins::Run((*action).to_owned()))),
-				["expect", text] => Ok(Self::Plugins(Plugins::Expect((*text).to_owned()))),
-				_ => Err(String::from("plugins takes fixtures, run <action> or expect \"<text>\"")),
-			},
-			_ => return None,
-		};
-		Some(parsed)
-	}
 
 	fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let _span = tracing::trace_span!("world_command").entered();
@@ -597,22 +421,24 @@ impl scenario::World for World {
 			Self::Focus(Step::Dir(d)) => {
 				s.focus_dir(*d);
 			},
-			Self::Focus(Step::Cycle(n)) => s.focus_cycle(*n),
+			Self::Focus(Step::Next) => s.focus_cycle(1),
+			Self::Focus(Step::Prev) => s.focus_cycle(-1),
 			Self::Resize(d) => {
 				let floor = super::stage::floor(app);
 				app.session.resize(*d, floor);
 			},
 			Self::Tab(TabOp::New) => s.new_tab(),
-			Self::Tab(TabOp::Cycle(n)) => s.cycle_tab(*n),
+			Self::Tab(TabOp::Next) => s.cycle_tab(1),
+			Self::Tab(TabOp::Prev) => s.cycle_tab(-1),
 			Self::Tab(TabOp::Close) => {
 				let active = s.active;
 				s.close_tab(active);
 			},
-			Self::Tab(TabOp::Select(n)) => s.select_tab(n - 1),
+			Self::Tab(TabOp::Select(n)) => s.select_tab(n.get() - 1),
 			Self::Rename(name) => s.rename_tab(Some(name)),
 			Self::Palette(query) => {
 				palette::open(app);
-				palette::set_query(app, query);
+				palette::set_query(app, query.as_deref().unwrap_or_default());
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Find(query) => {
@@ -620,19 +446,23 @@ impl scenario::World for World {
 				find::set_query(app, query);
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			Self::Context(pane) => {
+			Self::Context(menu) => {
 				app.render();
-				open_menu(app, *pane);
+				open_menu(app, *menu);
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Decorations(controls) => super::csd::force(app, *controls),
-			Self::Glass(opacity) => {
+			Self::Glass(Opacity(opacity)) => {
 				s.settings.opacity = *opacity;
 				s.save_settings();
 				stencil_kit::set_glass(&mut app.ui);
 			},
 			Self::Font(px) => s.set_font(*px),
-			Self::FontFamily(style, families) => {
+			Self::FontFamily(families) => {
+				s.settings.font_family = families.clone().unwrap_or_default();
+				s.save_settings();
+			},
+			Self::StyleFamily(style, families) => {
 				style.typed_mut(&mut s.settings).clone_from(families);
 				s.save_settings();
 			},
@@ -646,11 +476,11 @@ impl scenario::World for World {
 				s.save_settings();
 			},
 			Self::UiFont(families) => {
-				s.settings.ui_font.clone_from(families);
+				s.settings.ui_font = families.clone().unwrap_or_default();
 				s.save_settings();
 			},
 			Self::CodeFont(families) => {
-				s.settings.code_font.clone_from(families);
+				s.settings.code_font = families.clone().unwrap_or_default();
 				s.save_settings();
 			},
 			Self::Layout(layout) => {
@@ -665,10 +495,12 @@ impl scenario::World for World {
 			},
 			Self::Peek(level) => {
 				app.render();
-				super::peek::show(app, *level);
+				super::peek::show(app, level.unwrap_or(super::peek::Level::Peek));
 				return Ok(Settle::Until { done: super::peek::ready, then: SETTLED_MS });
 			},
-			Self::Melt(progress) => return Ok(super::melt::run(app, *progress)),
+			Self::Melt(progress) => {
+				return Ok(super::melt::run(app, progress.unwrap_or(super::melt::Progress::END)));
+			},
 			Self::Qol(command) => {
 				command.run(app)?;
 				return Ok(Settle::After(SETTLED_MS));
@@ -684,7 +516,7 @@ impl scenario::World for World {
 				app.render();
 				return play.run(app);
 			},
-			Self::Feed(path) => {
+			Self::Feed(Fixture(path)) => {
 				let text = std::fs::read_to_string(path)
 					.map_err(|e| CommandError::Failed(format!("{}: {e}", path.display())))?;
 				app.render();
@@ -775,10 +607,10 @@ impl scenario::World for World {
 	}
 }
 
-/// Opens the pane menu over the focused pane or the tab menu under the
-/// active tab.
-fn open_menu(app: &mut Tern, pane: bool) {
-	if !pane {
+/// Opens `menu`: the pane menu over the focused pane or the tab menu under
+/// the active tab.
+fn open_menu(app: &mut Tern, menu: Menu) {
+	if menu == Menu::Tab {
 		let anchor = super::tabbar::anchor(app);
 		let r = app.ui.rect(anchor);
 		menus::tab_menu(app, r.x, r.y + r.h + 6.0);
@@ -790,92 +622,6 @@ fn open_menu(app: &mut Tern, pane: bool) {
 	let r = app.ui.rect(app.regions.panel);
 	let menu = GridMenu { x: r.x + r.w * 0.5, y: r.y + r.h * 0.3, ..Default::default() };
 	menus::pane_menu(app, id, menu);
-}
-
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for World {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Ready => write!(f, "ready"),
-			Self::GitRead => write!(f, "git-read"),
-			Self::LinkRead => write!(f, "link-read"),
-			Self::Run(line) => write!(f, "run {line:?}"),
-			Self::Expect(text) => write!(f, "expect {text:?}"),
-			Self::Completing => write!(f, "completing"),
-			Self::Split(Axis::Row) => write!(f, "split right"),
-			Self::Split(Axis::Column) => write!(f, "split down"),
-			Self::Close => write!(f, "close"),
-			Self::Zoom => write!(f, "zoom"),
-			Self::Equalize => write!(f, "equalize"),
-			Self::Focus(Step::Dir(d)) => write!(f, "focus {}", dir_name(*d)),
-			Self::Focus(Step::Cycle(n)) => write!(f, "focus {}", if *n > 0 { "next" } else { "prev" }),
-			Self::Resize(d) => write!(f, "resize {}", dir_name(*d)),
-			Self::Tab(TabOp::New) => write!(f, "tab new"),
-			Self::Tab(TabOp::Cycle(n)) => write!(f, "tab {}", if *n > 0 { "next" } else { "prev" }),
-			Self::Tab(TabOp::Close) => write!(f, "tab close"),
-			Self::Tab(TabOp::Select(n)) => write!(f, "tab {n}"),
-			Self::Rename(name) => write!(f, "rename {name:?}"),
-			Self::Palette(q) if q.is_empty() => write!(f, "palette"),
-			Self::Palette(q) => write!(f, "palette {q:?}"),
-			Self::Find(q) => write!(f, "find {q:?}"),
-			Self::Context(pane) => write!(f, "context {}", if *pane { "pane" } else { "tab" }),
-			Self::Decorations(controls) => write!(f, "decorations {}", match controls {
-				Controls::System => "system",
-				Controls::Lights => "lights",
-				Controls::Buttons => "buttons",
-			}),
-			Self::Glass(opacity) => write!(f, "glass {opacity}"),
-			Self::Font(px) => write!(f, "font {px}"),
-			Self::FontFamily(FontStyle::Regular, families) => write!(f, "font-family {families:?}"),
-			Self::FontFamily(style, families) => {
-				write!(f, "font-family {} {families:?}", style.word())
-			},
-			Self::FontWeight(weight) => write!(f, "font-weight {weight}"),
-			Self::CellHeight(adjust) => write!(f, "adjust-cell-height {adjust}"),
-			Self::UiFont(families) => write!(f, "ui-font {families:?}"),
-			Self::CodeFont(families) => write!(f, "code-font {families:?}"),
-			Self::Layout(layout) => write!(f, "layout {}", layout.label().to_lowercase()),
-			Self::Alert(seed) => write!(f, "alert {seed}"),
-			Self::Inbox(op) => write!(f, "{op}"),
-			Self::Peek(level) => write!(f, "peek {}", match level {
-				super::peek::Level::Closed => "close",
-				super::peek::Level::Peek => "strip",
-				super::peek::Level::Mission => "mission",
-			}),
-			Self::Melt(progress) => write!(f, "melt {progress}"),
-			Self::Qol(command) => write!(f, "{command}"),
-			Self::Nav(command) => write!(f, "{command}"),
-			Self::Sess(command) => write!(f, "{command}"),
-			Self::Remote(command) => write!(f, "{command}"),
-			Self::Files(command) => write!(f, "{command}"),
-			Self::File(command) => write!(f, "{command}"),
-			Self::Procs(script) => write!(f, "{script}"),
-			Self::Screen(script) => write!(f, "{script}"),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::Git(command) => write!(f, "{command}"),
-			Self::Sqlite(script) => write!(f, "{script}"),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::Notebook(script) => write!(f, "{script}"),
-			Self::Board(script) => write!(f, "{script}"),
-			Self::Canvas(script) => write!(f, "{script}"),
-			Self::Profile(script) => write!(f, "{script}"),
-			Self::Prefs(script) => write!(f, "{script}"),
-			Self::SurfacePlay(play) => write!(f, "{play}"),
-			Self::Feed(path) => write!(f, "feed {:?}", path.display().to_string()),
-			Self::Browser(script) => write!(f, "{script}"),
-			Self::Pip(script) => write!(f, "{script}"),
-			Self::Account(script) => write!(f, "{script}"),
-			#[cfg(not(target_os = "ios"))]
-			Self::Update(script) => write!(f, "{script}"),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::Kickoff(script) => write!(f, "{script}"),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			Self::Carly(script) => write!(f, "{script}"),
-			Self::Plugins(Plugins::Fixtures) => write!(f, "plugins fixtures"),
-			Self::Plugins(Plugins::Run(name)) => write!(f, "plugins run {name}"),
-			Self::Plugins(Plugins::Expect(text)) => write!(f, "plugins expect {text:?}"),
-		}
-	}
 }
 
 /// Whether every visible pane shows its prompt (or ended).
@@ -938,19 +684,6 @@ fn deadline(app: &Tern) -> bool {
 	app.script.until.is_none_or(|t| Instant::now() >= t)
 }
 
-/// A fixture path: as given when it exists from the current directory,
-/// else under the crate (goldens run from the repository or the crate).
-fn fixture(path: &str) -> Result<PathBuf, String> {
-	let given = PathBuf::from(path.trim());
-	if given.is_absolute() || given.exists() {
-		Ok(given)
-	} else {
-		stencil_window::fixture_root!()
-			.map(|root| root.join(given))
-			.map_err(|e| e.to_string())
-	}
-}
-
 /// What `feed` prints for fixture text `text`: its lines ending in CR LF
 /// (none after the last), `\e` as ESC and `\a` as BEL.
 fn printed(text: &str) -> Vec<u8> {
@@ -963,14 +696,9 @@ fn printed(text: &str) -> Vec<u8> {
 		.into_bytes()
 }
 
-/// A command's arguments as text.
-fn words<'a>(a: &'a Args<'_>) -> Vec<&'a str> {
-	a.args.iter().map(|t| t.text.as_str()).collect()
-}
-
 /// What `tern help` says: the window, the daemon's commands `main.rs` runs
-/// before the runtime, the environment, and (`tern help dev`) the world
-/// commands above.
+/// before the runtime, and the environment (`tern help dev` adds the
+/// [`World`] forms).
 const HELP: stencil_window::Help = stencil_window::Help {
 	about:       "a multiplexing terminal",
 	commands:    &[
@@ -1033,198 +761,6 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		(
 			"TERN_BUILD_URL=ORIGIN",
 			"take updates from the build service at ORIGIN (default https://build.stencil.so)",
-		),
-	],
-	world:       &[
-		("ready", "wait until every visible pane shows its shell prompt"),
-		("git-read", "wait until the focused pane's directory has been read for its git part"),
-		("link-read", "wait until the path under the pointer has been checked for existence"),
-		(
-			"run \"<command>\"",
-			"type a command line and Enter into the focused pane and let it print ({fixtures}: the \
-			 file fixtures' directory)",
-		),
-		("expect \"<text>\"", "wait until the focused pane shows text on one row"),
-		("completing", "wait until the completion popover is open"),
-		("split right|down", "split the focused pane"),
-		("close", "close the focused pane"),
-		("zoom", "zoom the focused pane"),
-		("equalize", "even out the split"),
-		("focus left|right|up|down|next|prev", "move the focus"),
-		("resize left|right|up|down", "resize the focused pane"),
-		("tab new|next|prev|close|<n>", "open, switch to or close a tab"),
-		("rename \"<name>\"", "rename the active tab"),
-		("palette [\"<query>\"]", "open the command palette"),
-		("find \"<query>\"", "find in the focused pane's scrollback"),
-		("context pane|tab", "open the pane or tab popover menu"),
-		("font <px>", "set the font size"),
-		("font-family \"<families>\"", "set the Font setting (empty: the built-in faces)"),
-		(
-			"font-family bold|italic|bold-italic \"<families>\"",
-			"set the Bold, Italic or Bold italic font setting (empty: Font's families)",
-		),
-		("font-weight <n>", "set the grid's Font weight (100–900)"),
-		(
-			"adjust-cell-height <px>|<n>%",
-			"set Line height: whole px or a percentage added to each grid row",
-		),
-		("ui-font \"<families>\"", "set the UI font (empty: the built-in face)"),
-		("code-font \"<families>\"", "set the Code font (empty: the built-in face)"),
-		(
-			"decorations system|lights|buttons",
-			"the system's window controls, or Tern's traffic lights or title bar buttons",
-		),
-		("layout rail|float|tiles|studio", "switch the window layout"),
-		(
-			"alert bell|done|exited|waiting|agent-done ...",
-			"a needs-attention entry on the focused pane (`alert` alone: its arguments)",
-		),
-		("inbox [go|clear|close]", "open the inbox, go to its selected entry, clear it or close it"),
-		("peek [strip|mission|close]", "tab peek, Mission Control at rest, or back to the terminal"),
-		("melt [<progress>]", "close the current session, playing progress (0–1) of the melt"),
-		("theme [dark|light] \"<name>\"", "keep the named omp theme for its appearance (or the one given)"),
-		("themes [\"<name>\"]", "open the theme picker, arrowed to the theme"),
-		("scroll <lines>", "scroll the focused pane back (negative: towards the live end)"),
-		("copy", "copy the focused pane's selection"),
-		("tabs [horizontal|vertical|toggle]", "the tab orientation (bare: toggle)"),
-		("tabs autohide on|off", "hide the vertical tab column at the window's edge"),
-		("filter \"<query>\"", "type into the vertical tab list's filter"),
-		("status-bar [on|off]", "show the status line (default: toggle)"),
-		("pane-headers never|split|always", "when panes wear their headers"),
-		("style <layout>|glass|clear|solid|islands|compact", "keep that interface style option"),
-		("interface-style", "open Change interface style"),
-		("picker up|down [n]|enter|split|esc", "arrow, choose (⌘↵: split) or cancel the open picker"),
-		("goto [\"<path/query>\"]", "open Go to directory"),
-		("insert-path [\"<path/query>\"]", "open Insert path"),
-		("running \"<command line>\"", "the focused pane reports that command as running"),
-		(
-			"drag-pane <n> [<m> left|right|up|down|center|tl|tr|bl|br]",
-			"pick up pane n and hover it over pane m's drop zone",
-		),
-		(
-			"move-pane left|right|up|down|tab <n> [\"<session>\"]|new-tab|session \"<session>\"",
-			"move the focused pane",
-		),
-		("tidy", "Tidy tab title"),
-		("previous-tab", "Show previous tab"),
-		("cross-session-click switch|stay", "what a press on another session's tab does"),
-		("session new [\"<name>\"]", "create a session and switch to it"),
-		(
-			"session switch|rename \"<name>\"",
-			"switch to a session, or rename the current one",
-		),
-		("session close|lock", "close the current session, or lock or unlock it"),
-		("confirm-close never|running|always", "the Confirm before closing setting"),
-		("sessions [\"<query>\"]", "open the session switcher"),
-		("block shell|agent", "a shell or agent block beside the focused pane"),
-		("agent-command \"<command>\"", "what agent blocks run"),
-		("new-blocks shell|agent", "what new tabs and splits open"),
-		(
-			"glass <opacity>",
-			"the window glass at that opacity, translucent in shots for a desktop to show through",
-		),
-		(
-			"surface-play \"<file.jsonl>\" [from <frame>] [until <frame>]",
-			"replay a surface protocol recording into the focused pane",
-		),
-		(
-			"feed \"<file>\"",
-			"print a file's text into the focused pane as if its program wrote it (\\e: ESC, \\a: BEL)",
-		),
-		(
-			"remote loopback|state|identity|service|add|stage|peers|ssh-hosts|setup|setup-step|\
-			 setup-fail|setup-offer|popover|hosts|switch|disconnect|rtt|hold|release|peer-join|\
-			 peer-leave ...",
-			"remote hosts, played by an in-process daemon",
-		),
-		(
-			"prefs [<page>|search \"<query>\"|preview \"<theme>\"|known-hosts \"<file>\"|close]",
-			"the preferences page",
-		),
-		(
-			"browser open [\"<address>\"]|address",
-			"browser blocks (their pages' reports are the scenario's `webview`)",
-		),
-		(
-			"pip float|new|corner|fling|drag|release|focus|dock|stash|unstash|stash-all|expand|\
-			 resize|fan|see|menu ...",
-			"pictures in picture (`pip` alone: their arguments)",
-		),
-		(
-			"files show|hide|toggle|focus|fixture|root|follow|expand|collapse|select|cursor|filter|\
-			 touch|rm|storm|hold|release|poll|watch|width|reveal|model <n>|wait ...",
-			"the Files pane",
-		),
-		(
-			"file open|mode|goto|offset|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|\
-			 menu|choose|change|peek|autosave|wait ...",
-			"file blocks",
-		),
-		(
-			"procs open|sort|tree|filter|select|menu|quit ...",
-			"task-manager blocks: sort, tree, filter, select and quit processes",
-		),
-		(
-			"screen open|display|fit|actual|control|click|key|type|wait ...",
-			"screen blocks: open one, pick its display and modes, send its host input (headless \
-			 runs share the synthetic test pattern, never the real screen)",
-		),
-		(
-			"git open|select|search|loading|diff|find|pick|context|set|whitespace|ai|tab|refs|\
-			 dialog|menu|peek|wait ...",
-			"git blocks and the Files pane's Changes and Refs tabs (desktop)",
-		),
-		(
-			"sqlite fixture|open|new|memory|area|sheet|log|write|revert|undo|exec|close ..., sqlite \
-			 structure|browse|execute|pragmas|cell|plot|dialogs|tools ...",
-			"SQLite blocks: open databases (fixtures from goldens/fixtures/sqlite), drive their \
-			 areas",
-		),
-		(
-			"notebook fixture|new|open|select|edit|command|type|run|insert|kind|delete|undo|redo|\
-			 move|merge|split|collapse|clear|interrupt|restart|save|wait|sheet|find|find-next|\
-			 find-previous|replace|find-close|find-option|complete|accept|inspect|help ...",
-			"notebook blocks: open notebooks (fixtures from goldens/fixtures/notebook), edit and \
-			 run cells with the real kernel (desktop)",
-		),
-		(
-			"board fixture|new|open|view|hide-done|select|lane|key|type|commit|filter|fold|menu|\
-			 drag|write|wait ...",
-			"board blocks: open task files (fixtures from goldens/fixtures/board), select, edit, \
-			 move and drag cards",
-		),
-		(
-			"canvas new|second|tool|draw|rect|text|key|select-all|look|wait ...",
-			"canvas blocks: open a canvas, draw ink and shapes, write text, run canvas chords",
-		),
-		(
-			"profile fixture|open|record|stop|zoom|select|hover|pick|find|invert|idle|thread|sort \
-			 ...",
-			"profile blocks: open a profile (fixtures from goldens/fixtures/profile) or record the \
-			 selected process, zoom, select and search the flame graph",
-		),
-		(
-			"account signed-out|waiting|waitlisted|failed|signed-in ...",
-			"the closed-beta gate in that state",
-		),
-		(
-			"update idle|checking|downloading <percent>|ready|installed|failed|unsupported ...",
-			"the auto update in that status",
-		),
-		(
-			"kickoff packing|starting|installing|connecting|uploading <sent> <total>|setting-up \
-			 \"<line>\"|off",
-			"the Kick off to cloud pill at that step (a stand-in job), or gone",
-		),
-		(
-			"carly open|close|new|paste|ask|queue|stream|reply|step|command|fail|tool|lua|voice|\
-			 heard|said|task|last|ok|context ...",
-			"Carly, the assistant: her states without omp, or one of her Tern tools run for real",
-		),
-		(
-			"plugins fixtures|run <action>|expect \"<text>\"",
-			"plugins: load crates/plugins/fixtures (no daemon), run an action by name, or wait for a \
-			 surface to show text",
 		),
 	],
 };
@@ -1683,10 +1219,7 @@ impl Tern {
 			let typed = style.typed(&self.session.settings);
 			let grid = &self.session.settings.font_family;
 			let styled = crate::profile::Face::styled(&mut self.ui.fonts, style, typed, grid);
-			faces.insert(
-				style.word().to_owned(),
-				json!({ "font_family": typed, "face": styled.used() }),
-			);
+			faces.insert(style.to_string(), json!({ "font_family": typed, "face": styled.used() }));
 		}
 		state["faces"] = Value::Object(faces);
 		state["tabs_out"] = json!(super::sidebar::out(self));
@@ -1727,18 +1260,62 @@ mod tests {
 			Ok(Some(scenario::Command::World(world))) => Ok(world),
 			other => Err(format!("{other:?}")),
 		};
-		let regular = |families: &str| -> Result<World, String> {
-			Ok(World::FontFamily(FontStyle::Regular, families.into()))
-		};
-		assert_eq!(parsed("font-family"), regular(""));
-		assert_eq!(parsed("font-family \"A, B\""), regular("A, B"));
-		assert_eq!(parsed("font-family bold X"), Ok(World::FontFamily(FontStyle::Bold, "X".into())));
-		assert_eq!(parsed("code-font"), Ok(World::CodeFont(String::new())));
-		assert_eq!(parsed("ui-font Georgia"), Ok(World::UiFont("Georgia".into())));
+		assert_eq!(parsed("font-family"), Ok(World::FontFamily(None)));
+		assert_eq!(parsed("font-family \"A, B\""), Ok(World::FontFamily(Some("A, B".into()))));
+		// One word is the families, even a style's name.
+		assert_eq!(parsed("font-family bold"), Ok(World::FontFamily(Some("bold".into()))));
+		assert_eq!(parsed("font-family bold X"), Ok(World::StyleFamily(FontStyle::Bold, "X".into())));
+		assert_eq!(parsed("code-font"), Ok(World::CodeFont(None)));
+		assert_eq!(parsed("ui-font Georgia"), Ok(World::UiFont(Some("Georgia".into()))));
 		let extra = ["font-family bold X extra", "font-family A B C", "ui-font A B", "code-font A B"];
 		for line in extra {
 			assert!(parsed(line).is_err(), "{line} is a syntax error");
 		}
+	}
+
+	#[test]
+	fn zz_dump_golden_world_commands() {
+		let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("goldens");
+		let mut files = Vec::new();
+		let mut stack = vec![root.clone()];
+		while let Some(dir) = stack.pop() {
+			for entry in std::fs::read_dir(&dir).expect("dir") {
+				let path = entry.expect("entry").path();
+				if path.is_dir() {
+					if path.file_name().is_some_and(|n| n != "fixtures") {
+						stack.push(path);
+					}
+				} else if path.extension().is_some_and(|e| e == "txt") {
+					files.push(path);
+				}
+			}
+		}
+		files.sort();
+		let mut out = String::new();
+		for file in files {
+			let name = file
+				.strip_prefix(&root)
+				.expect("prefix")
+				.display()
+				.to_string();
+			let text = std::fs::read_to_string(&file).expect("read");
+			for (i, raw) in text.lines().enumerate() {
+				let line = match scenario::parse_line::<World>(raw) {
+					Ok(Some(scenario::Command::World(w))) => {
+						let spelled = w.to_string();
+						let back = match scenario::parse_line::<World>(&spelled) {
+							Ok(Some(scenario::Command::World(b))) if b == w => "",
+							_ => " ROUNDTRIP-FAIL",
+						};
+						format!("{spelled}{back}")
+					},
+					Ok(_) => continue,
+					Err(e) => format!("ERR {e}"),
+				};
+				out.push_str(&format!("{name}:{}: {line}\n", i + 1));
+			}
+		}
+		std::fs::write(std::env::var("WORLD_DUMP").expect("WORLD_DUMP"), out).expect("write");
 	}
 
 	#[cfg(unix)]

@@ -45,7 +45,9 @@ mod hex;
 
 use std::{
 	fmt::{self, Write as _},
+	num::ParseIntError,
 	path::{Path, PathBuf},
+	str::FromStr,
 	sync::Arc,
 };
 
@@ -65,6 +67,7 @@ use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
 use stencil_window::{
 	CommandError, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog, Settle,
 };
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::hex::HexEditor;
 use super::{AreaAsk, SqliteView};
@@ -131,23 +134,32 @@ impl CellRef {
 }
 
 /// An editor mode (DB4S's Mode combo, plus SVG: a preview over its XML).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Scenarios spell it by its [`Mode::code`] (`sqlite cell mode json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Grammar)]
 pub enum Mode {
 	/// Plain text.
+	#[op("text")]
 	Text,
 	/// Right-to-left text.
+	#[op("rtl")]
 	RtlText,
 	/// Bytes in the hex editor.
+	#[op("binary")]
 	Binary,
 	/// An image.
+	#[op("image")]
 	Image,
 	/// JSON, validated and formatted.
+	#[op("json")]
 	Json,
 	/// XML, validated and formatted.
+	#[op("xml")]
 	Xml,
 	/// An SVG image with its source.
+	#[op("svg")]
 	Svg,
 	/// An SQL expression, evaluated on Apply.
+	#[op("evaluation")]
 	Evaluation,
 }
 
@@ -178,7 +190,8 @@ impl Mode {
 		}
 	}
 
-	/// Its world command word.
+	/// Its word (`data-mode`, `state`), as scenarios spell it (`Display`)
+	/// without allocating.
 	pub const fn code(self) -> &'static str {
 		match self {
 			Self::Text => "text",
@@ -190,11 +203,6 @@ impl Mode {
 			Self::Svg => "svg",
 			Self::Evaluation => "evaluation",
 		}
-	}
-
-	/// The mode [`Mode::code`] names.
-	pub fn from_code(code: &str) -> Option<Self> {
-		Self::ALL.into_iter().find(|m| m.code() == code)
 	}
 
 	/// The mode Auto-switch picks for `kind` (DB4S `updateCellInfoAndMode`;
@@ -1398,16 +1406,21 @@ pub(super) fn focus_editor(app: &mut Tern, id: u64) {
 	}
 }
 
-/// A settings toggle in the bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A settings toggle in the bar, spelled by its word in scenarios
+/// (`sqlite cell wrap on`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Toggle {
 	/// Auto-switch the mode by the data.
+	#[op("auto-switch")]
 	AutoSwitch,
 	/// Word wrap.
+	#[op("wrap")]
 	Wrap,
 	/// Auto-format JSON and XML.
+	#[op("format")]
 	Format,
 	/// Sort JSON keys.
+	#[op("sort-keys")]
 	SortKeys,
 }
 
@@ -2533,126 +2546,92 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 	})
 }
 
+/// A byte offset in the hex editor: decimal, or hexadecimal after `0x`
+/// (`sqlite cell hex-goto 0x13`). Spelled back in decimal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offset(pub usize);
+
+impl FromStr for Offset {
+	type Err = ParseIntError;
+
+	fn from_str(s: &str) -> Result<Self, Self::Err> {
+		s.strip_prefix("0x")
+			.map_or_else(|| s.parse(), |hex| usize::from_str_radix(hex, 16))
+			.map(Self)
+	}
+}
+
+impl fmt::Display for Offset {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{}", self.0)
+	}
+}
+
+impl Arg for Offset {}
+
 /// A `sqlite cell …` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `sqlite cell load TABLE ROWID COLUMN`: edit that cell (as Browse
-	/// Data hands it over).
+	/// Edits a cell of a table's row, as Browse Data hands it over.
+	#[op("sqlite cell load {table} {rowid} {column}")]
 	Load(String, i64, String),
-	/// `sqlite cell mode MODE`.
+	/// Switches the editor mode.
+	#[op("sqlite cell mode {mode}")]
 	Mode(Mode),
-	/// `sqlite cell type TEXT`: replace the text editor's content.
+	/// Replaces the text editor's content.
+	#[op("sqlite cell type {text...}")]
 	Type(String),
-	/// `sqlite cell hex-goto OFFSET`: the hex editor's caret.
-	HexGoto(usize),
-	/// `sqlite cell hex-type DIGITS`: type into the hex editor.
+	/// Moves the hex editor's caret to a byte offset.
+	#[op("sqlite cell hex-goto {offset}")]
+	HexGoto(Offset),
+	/// Types hex digits into the hex editor.
+	#[op("sqlite cell hex-type {digits...}")]
 	HexType(String),
-	/// `sqlite cell apply`.
+	/// Writes the edited value to the cell.
+	#[op("sqlite cell apply")]
 	Apply,
-	/// `sqlite cell null`.
+	/// Sets the value to NULL (Apply writes it).
+	#[op("sqlite cell null")]
 	Null,
-	/// `sqlite cell discard`.
+	/// Drops the edits and shows the cell again.
+	#[op("sqlite cell discard")]
 	Discard,
-	/// `sqlite cell import PATH`.
+	/// Imports a file's content as the value.
+	#[op("sqlite cell import {path}")]
 	Import(String),
-	/// `sqlite cell import-ref PATH`.
+	/// Sets the value to a file's path.
+	#[op("sqlite cell import-ref {path}")]
 	ImportReference(String),
-	/// `sqlite cell export PATH`.
+	/// Exports the value to a file.
+	#[op("sqlite cell export {path}")]
 	Export(String),
-	/// `sqlite cell export-dump PATH`.
+	/// Exports the value's hex dump to a file.
+	#[op("sqlite cell export-dump {path}")]
 	ExportDump(String),
-	/// `sqlite cell external`: open in the default app and watch.
+	/// Opens the value in an external app and watches its file.
+	#[op("sqlite cell external")]
 	External,
-	/// `sqlite cell external-apply`.
+	/// Reads the externally edited file back and applies it.
+	#[op("sqlite cell external-apply")]
 	ExternalApply,
-	/// `sqlite cell external-cancel`.
+	/// Forgets the externally edited file and deletes it.
+	#[op("sqlite cell external-cancel")]
 	ExternalCancel,
-	/// `sqlite cell open-default`.
+	/// Opens the URL or path the value names in its default app.
+	#[op("sqlite cell open-default")]
 	OpenDefault,
-	/// `sqlite cell copy-hex`.
+	/// Copies the hex editor's bytes as hex and ASCII.
+	#[op("sqlite cell copy-hex")]
 	CopyHex,
-	/// `sqlite cell auto-switch|wrap|format|sort-keys on|off`.
-	Toggle(Toggle, bool),
-	/// `sqlite cell overwrite on|off`.
-	Overwrite(bool),
+	/// Turns the editors' overwrite mode on or off.
+	#[op("sqlite cell overwrite {on}")]
+	Overwrite(OnOff),
+	/// Turns a bar toggle on or off.
+	#[op("sqlite cell {toggle} {on}")]
+	Toggle(Toggle, OnOff),
 }
 
 impl Script {
-	/// Parses the words after `sqlite cell`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let rest = |from: usize| {
-			words
-				.get(from..)
-				.unwrap_or_default()
-				.join(" ")
-				.trim_matches('"')
-				.to_owned()
-		};
-		let usage = "sqlite cell takes load TABLE ROWID COLUMN, mode MODE, type TEXT, hex-goto \
-		             OFFSET, hex-type DIGITS, apply, null, discard, import PATH, import-ref PATH, \
-		             export PATH, export-dump PATH, external, external-apply, external-cancel, \
-		             open-default, copy-hex, auto-switch|wrap|format|sort-keys on|off or overwrite \
-		             on|off";
-		let on = || match words.get(1).copied() {
-			Some("on") => Ok(true),
-			Some("off") => Ok(false),
-			_ => Err(format!("sqlite cell {} takes on or off", words[0])),
-		};
-		let path = |verb: &str| {
-			let p = rest(1);
-			if p.is_empty() {
-				Err(format!("sqlite cell {verb} takes PATH"))
-			} else {
-				Ok(p)
-			}
-		};
-		match words.first().copied() {
-			Some("load") if words.len() > 3 => {
-				let rowid = words[2]
-					.parse::<i64>()
-					.map_err(|_| String::from("sqlite cell load takes TABLE ROWID COLUMN"))?;
-				Ok(Self::Load(words[1].trim_matches('"').to_owned(), rowid, rest(3)))
-			},
-			Some("mode") => words
-				.get(1)
-				.and_then(|w| Mode::from_code(w))
-				.map(Self::Mode)
-				.ok_or_else(|| {
-					String::from(
-						"sqlite cell mode takes text, rtl, binary, image, json, xml, svg or evaluation",
-					)
-				}),
-			Some("type") => Ok(Self::Type(words.get(1..).unwrap_or_default().join(" "))),
-			Some("hex-goto") => {
-				let w = words.get(1).copied().unwrap_or_default();
-				let n = w
-					.strip_prefix("0x")
-					.map_or_else(|| w.parse().ok(), |h| usize::from_str_radix(h, 16).ok());
-				n.map(Self::HexGoto)
-					.ok_or_else(|| String::from("sqlite cell hex-goto takes OFFSET"))
-			},
-			Some("hex-type") if words.len() > 1 => Ok(Self::HexType(rest(1))),
-			Some("apply") => Ok(Self::Apply),
-			Some("null") => Ok(Self::Null),
-			Some("discard") => Ok(Self::Discard),
-			Some("import") => path("import").map(Self::Import),
-			Some("import-ref") => path("import-ref").map(Self::ImportReference),
-			Some("export") => path("export").map(Self::Export),
-			Some("export-dump") => path("export-dump").map(Self::ExportDump),
-			Some("external") => Ok(Self::External),
-			Some("external-apply") => Ok(Self::ExternalApply),
-			Some("external-cancel") => Ok(Self::ExternalCancel),
-			Some("open-default") => Ok(Self::OpenDefault),
-			Some("copy-hex") => Ok(Self::CopyHex),
-			Some("auto-switch") => on().map(|o| Self::Toggle(Toggle::AutoSwitch, o)),
-			Some("wrap") => on().map(|o| Self::Toggle(Toggle::Wrap, o)),
-			Some("format") => on().map(|o| Self::Toggle(Toggle::Format, o)),
-			Some("sort-keys") => on().map(|o| Self::Toggle(Toggle::SortKeys, o)),
-			Some("overwrite") => on().map(Self::Overwrite),
-			_ => Err(usage.to_owned()),
-		}
-	}
-
 	/// Runs it on block `id`.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
@@ -2696,7 +2675,7 @@ impl Script {
 				let Some((ui, cv, _)) = parts(app, id) else {
 					return Err(CommandError::Failed(String::from("no sheet")));
 				};
-				cv.hex.goto(ui, *offset);
+				cv.hex.goto(ui, offset.0);
 				update_info(ui, cv);
 			},
 			Self::HexType(digits) => {
@@ -2731,7 +2710,7 @@ impl Script {
 					Toggle::Format => s.indent_compact,
 					Toggle::SortKeys => s.sort_keys,
 				};
-				if now != *on {
+				if now != on.on() {
 					toggle(app, id, *which);
 				}
 			},
@@ -2739,7 +2718,7 @@ impl Script {
 				if app
 					.stage
 					.sqlite(id)
-					.is_some_and(|v| v.cell.overwrite != *on)
+					.is_some_and(|v| v.cell.overwrite != on.on())
 				{
 					toggle_overwrite(app, id);
 				}
@@ -2750,51 +2729,13 @@ impl Script {
 	}
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let on = |b: &bool| if *b { "on" } else { "off" };
-		match self {
-			Self::Load(table, rowid, column) => {
-				write!(f, "sqlite cell load {table:?} {rowid} {column:?}")
-			},
-			Self::Mode(mode) => write!(f, "sqlite cell mode {}", mode.code()),
-			Self::Type(text) => write!(f, "sqlite cell type {text:?}"),
-			Self::HexGoto(offset) => write!(f, "sqlite cell hex-goto {offset}"),
-			Self::HexType(digits) => write!(f, "sqlite cell hex-type {digits}"),
-			Self::Apply => f.write_str("sqlite cell apply"),
-			Self::Null => f.write_str("sqlite cell null"),
-			Self::Discard => f.write_str("sqlite cell discard"),
-			Self::Import(p) => write!(f, "sqlite cell import {p:?}"),
-			Self::ImportReference(p) => write!(f, "sqlite cell import-ref {p:?}"),
-			Self::Export(p) => write!(f, "sqlite cell export {p:?}"),
-			Self::ExportDump(p) => write!(f, "sqlite cell export-dump {p:?}"),
-			Self::External => f.write_str("sqlite cell external"),
-			Self::ExternalApply => f.write_str("sqlite cell external-apply"),
-			Self::ExternalCancel => f.write_str("sqlite cell external-cancel"),
-			Self::OpenDefault => f.write_str("sqlite cell open-default"),
-			Self::CopyHex => f.write_str("sqlite cell copy-hex"),
-			Self::Toggle(which, b) => {
-				let word = match which {
-					Toggle::AutoSwitch => "auto-switch",
-					Toggle::Wrap => "wrap",
-					Toggle::Format => "format",
-					Toggle::SortKeys => "sort-keys",
-				};
-				write!(f, "sqlite cell {word} {}", on(b))
-			},
-			Self::Overwrite(b) => write!(f, "sqlite cell overwrite {}", on(b)),
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use std::path::Path;
 
 	use stencil_sqlite::data::{Image, ImageFormat, Kind};
 
-	use super::{Mode, Script, Target, target_of};
+	use super::{Mode, Offset, Script, Target, target_of};
 
 	#[test]
 	fn auto_switch_maps_kinds_like_db4s() {
@@ -2837,31 +2778,24 @@ mod tests {
 	#[test]
 	fn scripts_round_trip() {
 		for line in [
-			"load \"albums\" 3 \"meta\"",
-			"mode json",
-			"type plain",
-			"hex-goto 16",
-			"hex-type 4142",
-			"apply",
-			"null",
-			"export-dump \"/tmp/x.dat\"",
-			"format off",
-			"overwrite on",
+			"sqlite cell load \"albums\" 3 \"meta\"",
+			"sqlite cell mode json",
+			"sqlite cell type \"{\\\"a\\\": 1,\\n  \\\"b\\\": [2 3]\\n}\"",
+			"sqlite cell hex-goto 0x13",
+			"sqlite cell hex-type 4142",
+			"sqlite cell apply",
+			"sqlite cell null",
+			"sqlite cell export-dump \"/tmp/x y.dat\"",
+			"sqlite cell format off",
+			"sqlite cell overwrite on",
 		] {
-			// The scenario tokenizer drops the quotes around a word.
-			let tokens = |s: &str| {
-				s.split(' ')
-					.map(|w| w.trim_matches('"').to_owned())
-					.collect::<Vec<_>>()
-			};
-			let words = tokens(line);
-			let words: Vec<&str> = words.iter().map(String::as_str).collect();
-			let script = Script::parse(&words).unwrap_or_else(|e| panic!("{line}: {e}"));
-			let shown = script.to_string();
-			let again = tokens(shown.trim_start_matches("sqlite cell "));
-			let again: Vec<&str> = again.iter().map(String::as_str).collect();
-			assert_eq!(Script::parse(&again), Ok(script), "{line}");
+			let script: Script = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+			assert_eq!(script.to_string().parse::<Script>(), Ok(script), "{line}");
 		}
-		assert!(Script::parse(&["mode", "nope"]).is_err());
+		assert_eq!("sqlite cell hex-goto 0x13".parse::<Script>(), Ok(Script::HexGoto(Offset(19))));
+		assert!("sqlite cell mode nope".parse::<Script>().is_err());
+		for mode in Mode::ALL {
+			assert_eq!(mode.to_string(), mode.code());
+		}
 	}
 }

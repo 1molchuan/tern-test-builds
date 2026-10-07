@@ -179,6 +179,9 @@
 // Proving the GPU device `Send` (it opens on a worker thread, `live::open_gpu`)
 // walks wgpu's nested hub types deeper than the default limit.
 #![recursion_limit = "256"]
+// `#[derive(Grammar)]` names this crate `::stencil_window`, here too.
+extern crate self as stencil_window;
+
 
 #[cfg(not(target_arch = "wasm32"))]
 mod app;
@@ -194,6 +197,7 @@ mod convert;
 #[cfg(target_os = "linux")]
 mod drawn_menu;
 pub mod dump;
+pub mod grammar;
 #[cfg(not(target_arch = "wasm32"))]
 mod help;
 #[cfg(not(target_arch = "wasm32"))]

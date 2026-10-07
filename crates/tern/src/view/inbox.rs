@@ -12,11 +12,12 @@
 //! or a press outside closes it. Nothing is modal: the terminal keeps
 //! running underneath and the popover follows the log while open.
 
-use std::{fmt, time::Duration};
+use std::time::Duration;
 
 use stencil_icons::Icon;
 use stencil_kit::Kbd;
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, ScrollBlock, css::Property as P, ui};
+use stencil_window::grammar::Grammar;
 
 use super::{Tern, commands::Command, menus, palette, picker, stage};
 use crate::{
@@ -626,117 +627,84 @@ fn place(app: &mut Tern) {
 /// The `alert` world command: an entry on the focused pane, as if it happened
 /// out of sight (headless scenarios have no clocks or real agents).
 ///
-/// `alert bell ["<detail>"]`, `alert done <status> "<command>" [<seconds>]`,
-/// `alert exited <status>`, `alert waiting "<message>"`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Seed {
-	/// What happened.
-	alert: Alert,
-	/// The bell's detail, the command line or the message.
-	text:  String,
-	/// How long the command ran.
-	secs:  Option<u64>,
+/// The details are what the inbox would show: a bell's (none or empty: the
+/// pane's label), a finished command's line with its status and duration, the
+/// waiting message.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
+pub enum Seed {
+	/// Records a bell rung on the focused pane, with its detail.
+	#[op("alert bell [{detail}]")]
+	Bell(Option<String>),
+	/// Records a command on the focused pane finishing with a status, after
+	/// running that many seconds.
+	#[op("alert done {status} {command} [{seconds}]")]
+	Done {
+		/// Its exit status.
+		status:  i32,
+		/// Its command line.
+		command: String,
+		/// How long it ran (s).
+		seconds: Option<u64>,
+	},
+	/// Records the focused pane's program exiting with a status.
+	#[op("alert exited {status}")]
+	Exited(i32),
+	/// Records the focused pane waiting for you, with its message.
+	#[op("alert waiting {message}")]
+	Waiting(String),
+	/// Records the focused pane's agent finishing its turn.
+	#[op("alert agent-done")]
+	AgentDone,
 }
 
 impl Seed {
-	/// Parses the arguments after `alert`.
-	pub fn parse(args: &[&str]) -> Result<Self, String> {
-		const USAGE: &str = "alert takes bell [\"<detail>\"], done <status> \"<command>\" \
-		                     [<seconds>], exited <status>, waiting \"<message>\" or agent-done";
-		let status = |i: usize| -> Result<i32, String> {
-			args
-				.get(i)
-				.and_then(|s| s.parse().ok())
-				.ok_or_else(|| String::from(USAGE))
-		};
-		let text = |i: usize| args.get(i).map(|s| (*s).to_owned());
-		let seed = match args.first().copied() {
-			Some("bell") if args.len() <= 2 => {
-				Self { alert: Alert::Bell, text: text(1).unwrap_or_default(), secs: None }
-			},
-			Some("done") if (3..=4).contains(&args.len()) => Self {
-				alert: Alert::Done(status(1)?),
-				text:  text(2).unwrap_or_default(),
-				secs:  match args.get(3) {
-					Some(s) => Some(s.parse().map_err(|_| String::from(USAGE))?),
-					None => None,
-				},
-			},
-			Some("exited") if args.len() == 2 => {
-				Self { alert: Alert::Exited(status(1)?), text: String::new(), secs: None }
-			},
-			Some("waiting") if args.len() == 2 => {
-				Self { alert: Alert::Waiting, text: text(1).unwrap_or_default(), secs: None }
-			},
-			Some("agent-done") if args.len() == 1 => {
-				Self { alert: Alert::AgentDone, text: String::new(), secs: None }
-			},
-			_ => return Err(String::from(USAGE)),
-		};
-		Ok(seed)
-	}
-
 	/// Records the entry on the focused pane.
 	pub fn apply(&self, s: &mut Session) -> Result<(), String> {
 		let pane = s
 			.focused()
 			.ok_or_else(|| String::from("no pane has focus"))?;
-		let detail = match self.alert {
-			Alert::Bell if self.text.is_empty() => pane.label(),
-			Alert::AgentDone => pane.label(),
-			Alert::Bell | Alert::Waiting => self.text.clone(),
-			Alert::Done(status) => done_detail(&self.text, status, self.secs.map(Duration::from_secs)),
-			Alert::Exited(status) => exited_detail(status, &s.place(pane).label),
+		let (alert, detail) = match self {
+			Self::Bell(detail) => (
+				Alert::Bell,
+				detail
+					.clone()
+					.filter(|d| !d.is_empty())
+					.unwrap_or_else(|| pane.label()),
+			),
+			Self::Done { status, command, seconds } => (
+				Alert::Done(*status),
+				done_detail(command, *status, seconds.map(Duration::from_secs)),
+			),
+			Self::Exited(status) => {
+				(Alert::Exited(*status), exited_detail(*status, &s.place(pane).label))
+			},
+			Self::Waiting(message) => (Alert::Waiting, message.clone()),
+			Self::AgentDone => (Alert::AgentDone, pane.label()),
 		};
 		let id = pane.id;
-		s.record(id, self.alert, detail);
+		s.record(id, alert, detail);
 		Ok(())
 	}
 }
 
-/// Canonical DSL spelling after `alert`; parses back to the same seed.
-impl fmt::Display for Seed {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self.alert {
-			Alert::Bell if self.text.is_empty() => write!(f, "bell"),
-			Alert::Bell => write!(f, "bell {:?}", self.text),
-			Alert::Done(status) => {
-				write!(f, "done {status} {:?}", self.text)?;
-				self.secs.map_or(Ok(()), |s| write!(f, " {s}"))
-			},
-			Alert::Exited(status) => write!(f, "exited {status}"),
-			Alert::Waiting => write!(f, "waiting {:?}", self.text),
-			Alert::AgentDone => write!(f, "agent-done"),
-		}
-	}
-}
-
-/// The `inbox` world command: `inbox` opens the popover, `inbox go` goes
-/// to the selected entry's pane, `inbox clear` clears all, `inbox close`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The `inbox` world command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 pub enum Op {
-	/// Open it.
+	/// Opens the inbox.
+	#[op("inbox")]
 	Open,
-	/// Go to the selected entry.
+	/// Goes to the inbox's selected entry.
+	#[op("inbox go")]
 	Go,
-	/// Clear all.
+	/// Clears the inbox.
+	#[op("inbox clear")]
 	Clear,
-	/// Close it.
+	/// Closes the inbox.
+	#[op("inbox close")]
 	Close,
 }
 
 impl Op {
-	/// Parses the arguments after `inbox`.
-	pub fn parse(args: &[&str]) -> Result<Self, String> {
-		match args {
-			[] => Ok(Self::Open),
-			["go"] => Ok(Self::Go),
-			["clear"] => Ok(Self::Clear),
-			["close"] => Ok(Self::Close),
-			_ => Err(String::from("inbox takes nothing, go, clear or close")),
-		}
-	}
-
 	/// Runs it; `inbox go` fails without an open popover and a selection.
 	pub fn run(self, app: &mut Tern) -> Result<(), String> {
 		match self {
@@ -754,18 +722,6 @@ impl Op {
 			Self::Close => close(app),
 		}
 		Ok(())
-	}
-}
-
-/// Canonical DSL spelling (`inbox …`).
-impl fmt::Display for Op {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Open => write!(f, "inbox"),
-			Self::Go => write!(f, "inbox go"),
-			Self::Clear => write!(f, "inbox clear"),
-			Self::Close => write!(f, "inbox close"),
-		}
 	}
 }
 

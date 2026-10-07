@@ -39,6 +39,7 @@ use stencil_ui::{
 	css::{Keyword as K, Property as P},
 	ui,
 };
+use stencil_window::grammar::Grammar;
 
 use super::{Origin, dialog::Form, fmt, menus, menus::RefTarget, refdrag};
 use crate::{filetree::FilesTab, view::Tern};
@@ -46,20 +47,27 @@ use crate::{filetree::FilesTab, view::Tern};
 /// Remote branches a remote's sub-list shows before it scrolls.
 const SUB_ROWS: usize = 5;
 
-/// A kind of ref: one section of the digest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// A kind of ref: one section of the digest, named in world commands
+/// (`git refs fold tags`) by its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Grammar)]
 pub enum Kind {
 	/// Local branches (a folder tree on `/`).
+	#[op("branches")]
 	Branches,
 	/// Remotes with their remote-tracking branches.
+	#[op("remotes")]
 	Remotes,
 	/// Tags.
+	#[op("tags")]
 	Tags,
 	/// Stash entries.
+	#[op("stashes")]
 	Stashes,
 	/// Linked worktrees.
+	#[op("worktrees")]
 	Worktrees,
 	/// Submodules.
+	#[op("submodules")]
 	Submodules,
 }
 
@@ -78,11 +86,6 @@ impl Kind {
 			Self::Worktrees => "worktrees",
 			Self::Submodules => "submodules",
 		}
-	}
-
-	/// The kind for key `key`.
-	pub fn from_key(key: &str) -> Option<Self> {
-		Self::ALL.into_iter().find(|k| k.key() == key)
 	}
 
 	/// Section title.

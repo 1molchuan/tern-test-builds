@@ -22,8 +22,10 @@ mod import_sql;
 mod select_items;
 
 use std::{
-	fmt::{self, Write as _},
+	fmt,
+	num::NonZero,
 	path::PathBuf,
+	str::FromStr,
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
@@ -39,7 +41,10 @@ use stencil_ui::{
 	css::{Length, Property as P},
 	ui,
 };
-use stencil_window::{CommandError, DialogResult, MessageBox, OpenDialog, SaveDialog, Settle};
+use stencil_window::{
+	CommandError, DialogResult, MessageBox, OpenDialog, SaveDialog, Settle,
+	grammar::{self, Arg, Grammar},
+};
 
 use super::{AreaAsk, Reload, SqliteView};
 use crate::{
@@ -913,110 +918,104 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 // World commands.
 
 /// A `sqlite dialogs …` world command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `create-table`.
+	/// Opens Edit Table on a new table.
+	#[op("sqlite dialogs create-table")]
 	CreateTable,
-	/// `edit-table NAME`.
+	/// Opens Edit Table on a table.
+	#[op("sqlite dialogs edit-table {name}")]
 	EditTable(String),
-	/// `create-index [TABLE]`.
+	/// Opens Edit Index on a new index, on a table when one is named.
+	#[op("sqlite dialogs create-index [{table}]")]
 	CreateIndex(Option<String>),
-	/// `edit-index NAME`.
+	/// Opens Edit Index on an index.
+	#[op("sqlite dialogs edit-index {name}")]
 	EditIndex(String),
-	/// `add-record TABLE`.
+	/// Opens Add Record on a table.
+	#[op("sqlite dialogs add-record {table}")]
 	AddRecord(String),
-	/// `import-csv PATH…`.
-	ImportCsv(Vec<String>),
-	/// `import-csv-text TEXT`: as from the clipboard.
+	/// Opens Import CSV on files.
+	#[op("sqlite dialogs import-csv {path} {more...}")]
+	ImportCsv {
+		/// The first file.
+		path: String,
+		/// The other files.
+		more: Words,
+	},
+	/// Opens Import CSV on text, as pasted from the clipboard.
+	#[op("sqlite dialogs import-csv-text {text}")]
 	ImportCsvText(String),
-	/// `import-sql PATH [new DB]`: into the open database, or a new one.
+	/// Imports a SQL script into the open database, or into a new one.
+	#[op("sqlite dialogs import-sql {path} [new {new}]")]
 	ImportSql {
 		/// The script.
 		path: String,
 		/// A new database file to import into.
 		new:  Option<String>,
 	},
-	/// `export-csv|export-json [TABLE…]`.
-	Export(DataKind, Vec<String>),
-	/// `export-query csv|json SQL`.
+	/// Opens Export data as CSV with tables checked (none: the browsed one).
+	#[op("sqlite dialogs export-csv {tables...}")]
+	ExportCsv(Words),
+	/// Opens Export data as JSON with tables checked (none: the browsed one).
+	#[op("sqlite dialogs export-json {tables...}")]
+	ExportJson(Words),
+	/// Opens Export data on a query's result.
+	#[op("sqlite dialogs export-query {kind} {sql}")]
 	ExportQuery(DataKind, String),
-	/// `export-sql [TABLE…]`.
-	ExportSql(Vec<String>),
-	/// `accept [PATH]`: the primary action (exports write to PATH instead
-	/// of asking).
+	/// Opens Export SQL with tables checked (none: every one).
+	#[op("sqlite dialogs export-sql {tables...}")]
+	ExportSql(Words),
+	/// Takes the open dialog's primary action.
+	///
+	/// Exports write to the path, when one is given, instead of asking.
+	#[op("sqlite dialogs accept [{path}]")]
 	Accept(Option<String>),
-	/// `cancel`: Esc.
+	/// Closes the open dialog, as Esc does.
+	#[op("sqlite dialogs cancel")]
 	Cancel,
-	/// Anything else: words for the open dialog (`field 2 name "x"`).
-	Do(Vec<String>),
+	/// Hands words to the open dialog (`field 2 name "x"`).
+	///
+	/// Each dialog reads its own words (its module docs list them).
+	#[op("sqlite dialogs {words...}")]
+	Do(Words),
 }
 
-/// `word` as the DSL writes it: bare when it is plain, else quoted.
-fn spell(word: &str) -> String {
-	let plain = !word.is_empty()
-		&& word
-			.chars()
-			.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ',' | '/' | '+'))
-		&& !word.starts_with('-');
-	if plain {
-		word.to_owned()
-	} else {
-		format!("{word:?}")
+/// Words as a line spells them (bare or quoted), none or more: dialogs'
+/// words and lists of tables or files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Words(Vec<String>);
+
+impl Words {
+	/// The words read as grammar `T`'s command (a dialog's own words).
+	fn read<T: FromStr<Err = String>>(&self) -> Result<T, String> {
+		self.to_string().parse()
 	}
 }
+
+impl FromStr for Words {
+	type Err = String;
+
+	fn from_str(line: &str) -> Result<Self, String> {
+		Ok(Self(grammar::tokenize(line)?.into_iter().map(|t| t.text).collect()))
+	}
+}
+
+impl fmt::Display for Words {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		for (i, w) in self.0.iter().enumerate() {
+			if i > 0 {
+				f.write_str(" ")?;
+			}
+			grammar::word(f, w)?;
+		}
+		Ok(())
+	}
+}
+
+impl Arg for Words {}
 
 impl Script {
-	/// Parses the words after `sqlite dialogs`.
-	pub fn parse(raw: &[&str]) -> Result<Self, String> {
-		let w: Vec<String> = raw.iter().map(|w| (*w).to_owned()).collect();
-		let rest = || w[1..].to_vec();
-		let one = |what: &str| {
-			w.get(1)
-				.cloned()
-				.ok_or_else(|| format!("sqlite dialogs {what} takes a name"))
-		};
-		let kind = |word: Option<&String>| match word.map(String::as_str) {
-			Some("csv") => Ok(DataKind::Csv),
-			Some("json") => Ok(DataKind::Json),
-			_ => Err(String::from("sqlite dialogs export-query takes csv or json, then the SQL")),
-		};
-		match w.first().map(String::as_str) {
-			Some("create-table") => Ok(Self::CreateTable),
-			Some("edit-table") => one("edit-table").map(Self::EditTable),
-			Some("create-index") => Ok(Self::CreateIndex(w.get(1).cloned())),
-			Some("edit-index") => one("edit-index").map(Self::EditIndex),
-			Some("add-record") => one("add-record").map(Self::AddRecord),
-			Some("import-csv") if w.len() > 1 => Ok(Self::ImportCsv(rest())),
-			Some("import-csv-text") => one("import-csv-text").map(Self::ImportCsvText),
-			Some("import-sql") => match (w.get(1), w.get(2).map(String::as_str), w.get(3)) {
-				(Some(path), None, _) => Ok(Self::ImportSql { path: path.clone(), new: None }),
-				(Some(path), Some("new"), Some(db)) => {
-					Ok(Self::ImportSql { path: path.clone(), new: Some(db.clone()) })
-				},
-				_ => Err(String::from("sqlite dialogs import-sql takes PATH [new DB]")),
-			},
-			Some("export-csv") => Ok(Self::Export(DataKind::Csv, rest())),
-			Some("export-json") => Ok(Self::Export(DataKind::Json, rest())),
-			Some("export-query") => {
-				let k = kind(w.get(1))?;
-				let sql = w
-					.get(2)
-					.cloned()
-					.ok_or_else(|| String::from("sqlite dialogs export-query takes the SQL"))?;
-				Ok(Self::ExportQuery(k, sql))
-			},
-			Some("export-sql") => Ok(Self::ExportSql(rest())),
-			Some("accept") => Ok(Self::Accept(w.get(1).cloned())),
-			Some("cancel") => Ok(Self::Cancel),
-			Some(_) => Ok(Self::Do(w)),
-			None => Err(String::from(
-				"sqlite dialogs takes create-table, edit-table, create-index, edit-index, add-record, \
-				 import-csv, import-csv-text, import-sql, export-csv, export-json, export-query, \
-				 export-sql, accept, cancel, or words for the open dialog",
-			)),
-		}
-	}
-
 	/// Runs it on block `id`.
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let failed = |e: String| CommandError::Failed(e);
@@ -1063,19 +1062,25 @@ impl Script {
 				let t = object(app, name)?;
 				add_record::open(app, id, &t);
 			},
-			Self::ImportCsv(paths) => {
-				import_csv::open_files(app, id, paths.iter().map(PathBuf::from).collect());
+			Self::ImportCsv { path, more } => {
+				let paths = std::iter::once(path).chain(&more.0).map(PathBuf::from).collect();
+				import_csv::open_files(app, id, paths);
 			},
 			Self::ImportCsvText(text) => import_csv::open_text(app, id, text.clone()),
 			Self::ImportSql { path, new } => {
 				import_sql::start(app, id, PathBuf::from(path), new.as_ref().map(PathBuf::from));
 			},
-			Self::Export(kind, tables) => {
+			Self::ExportCsv(tables) | Self::ExportJson(tables) => {
+				let kind = match self {
+					Self::ExportJson(_) => DataKind::Json,
+					_ => DataKind::Csv,
+				};
 				let tables = tables
+					.0
 					.iter()
 					.map(|t| object(app, t))
 					.collect::<Result<Vec<_>, _>>()?;
-				export_data::open(app, id, *kind, export_data::Source::Tables(tables));
+				export_data::open(app, id, kind, export_data::Source::Tables(tables));
 			},
 			Self::ExportQuery(kind, sql) => {
 				export_data::open(app, id, *kind, export_data::Source::Query {
@@ -1083,7 +1088,7 @@ impl Script {
 					name: String::from("query"),
 				});
 			},
-			Self::ExportSql(tables) => export_sql::open(app, id, tables.clone()),
+			Self::ExportSql(tables) => export_sql::open(app, id, tables.0.clone()),
 			Self::Accept(path) => {
 				let path = path.as_ref().map(PathBuf::from);
 				let open = app
@@ -1117,14 +1122,13 @@ impl Script {
 					.sqlite(id)
 					.and_then(|v| v.dialogs.open.as_ref())
 					.map(Open::code);
-				let words: Vec<&str> = words.iter().map(String::as_str).collect();
 				match open {
-					Some("edit-table") => edit_table::command(app, id, &words),
-					Some("edit-index") => edit_index::command(app, id, &words),
-					Some("add-record") => add_record::command(app, id, &words),
-					Some("import-csv") => import_csv::command(app, id, &words),
-					Some("export-data") => export_data::command(app, id, &words),
-					Some("export-sql") => export_sql::command(app, id, &words),
+					Some("edit-table") => edit_table::command(app, id, words),
+					Some("edit-index") => edit_index::command(app, id, words),
+					Some("add-record") => add_record::command(app, id, words),
+					Some("import-csv") => import_csv::command(app, id, words),
+					Some("export-data") => export_data::command(app, id, words),
+					Some("export-sql") => export_sql::command(app, id, words),
 					_ => Err(String::from("no dialog is open")),
 				}
 				.map_err(failed)?;
@@ -1135,64 +1139,10 @@ impl Script {
 	}
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let list = |words: &[String]| {
-			words.iter().fold(String::new(), |mut s, w| {
-				write!(s, " {}", spell(w)).ok();
-				s
-			})
-		};
-		let kind = |k: DataKind| match k {
-			DataKind::Csv => "csv",
-			DataKind::Json => "json",
-		};
-		match self {
-			Self::CreateTable => write!(f, "sqlite dialogs create-table"),
-			Self::EditTable(t) => write!(f, "sqlite dialogs edit-table {}", spell(t)),
-			Self::CreateIndex(None) => write!(f, "sqlite dialogs create-index"),
-			Self::CreateIndex(Some(t)) => write!(f, "sqlite dialogs create-index {}", spell(t)),
-			Self::EditIndex(i) => write!(f, "sqlite dialogs edit-index {}", spell(i)),
-			Self::AddRecord(t) => write!(f, "sqlite dialogs add-record {}", spell(t)),
-			Self::ImportCsv(paths) => write!(f, "sqlite dialogs import-csv{}", list(paths)),
-			Self::ImportCsvText(text) => write!(f, "sqlite dialogs import-csv-text {}", spell(text)),
-			Self::ImportSql { path, new: None } => {
-				write!(f, "sqlite dialogs import-sql {}", spell(path))
-			},
-			Self::ImportSql { path, new: Some(db) } => {
-				write!(f, "sqlite dialogs import-sql {} new {}", spell(path), spell(db))
-			},
-			Self::Export(k, tables) => write!(f, "sqlite dialogs export-{}{}", kind(*k), list(tables)),
-			Self::ExportQuery(k, sql) => {
-				write!(f, "sqlite dialogs export-query {} {}", kind(*k), spell(sql))
-			},
-			Self::ExportSql(tables) => write!(f, "sqlite dialogs export-sql{}", list(tables)),
-			Self::Accept(None) => write!(f, "sqlite dialogs accept"),
-			Self::Accept(Some(p)) => write!(f, "sqlite dialogs accept {}", spell(p)),
-			Self::Cancel => write!(f, "sqlite dialogs cancel"),
-			Self::Do(words) => write!(f, "sqlite dialogs{}", list(words)),
-		}
-	}
-}
-
-/// Parses `word` as on/off for world commands.
-fn on_off(word: Option<&&str>) -> Result<bool, String> {
-	match word.copied() {
-		Some("on" | "yes" | "true") => Ok(true),
-		Some("off" | "no" | "false") => Ok(false),
-		_ => Err(String::from("takes on or off")),
-	}
-}
-
-/// Parses `word` as a row number (from 1) for world commands.
-fn row_number(word: Option<&&str>, rows: usize) -> Result<usize, String> {
-	let n: usize = word
-		.and_then(|w| w.parse().ok())
-		.ok_or_else(|| String::from("takes a row number"))?;
-	(1..=rows)
-		.contains(&n)
-		.then(|| n - 1)
+/// `n` (from 1) as an index into `rows` for world commands.
+fn row(n: NonZero<usize>, rows: usize) -> Result<usize, String> {
+	(n.get() <= rows)
+		.then(|| n.get() - 1)
 		.ok_or_else(|| format!("row {n} isn't there (1–{rows})"))
 }
 
@@ -1203,47 +1153,7 @@ fn block(app: &Tern, id: u64) -> Option<&SqliteBlock> {
 
 #[cfg(test)]
 mod tests {
-	use super::Script;
-
-	/// The words of `text` as the world harness hands them: `"…"` quoted
-	/// ones unescaped.
-	fn words(text: &str) -> Result<Vec<String>, String> {
-		let mut out = Vec::new();
-		let mut chars = text.chars().peekable();
-		while let Some(&c) = chars.peek() {
-			if c == ' ' {
-				chars.next();
-				continue;
-			}
-			if c != '"' {
-				let mut word = String::new();
-				while let Some(&c) = chars.peek().filter(|c| **c != ' ') {
-					word.push(c);
-					chars.next();
-				}
-				out.push(word);
-				continue;
-			}
-			chars.next();
-			let mut word = String::new();
-			loop {
-				match chars.next() {
-					None => return Err(String::from("unterminated quote")),
-					Some('"') => break,
-					Some('\\') => match chars.next() {
-						Some('n') => word.push('\n'),
-						Some('t') => word.push('\t'),
-						Some('r') => word.push('\r'),
-						Some(c) => word.push(c),
-						None => return Err(String::from("unterminated quote")),
-					},
-					Some(c) => word.push(c),
-				}
-			}
-			out.push(word);
-		}
-		Ok(out)
-	}
+	use super::{DataKind, Script};
 
 	#[test]
 	fn dialog_world_commands_print_back_as_they_parse() {
@@ -1254,19 +1164,44 @@ mod tests {
 			"sqlite dialogs edit-index tracks_album",
 			"sqlite dialogs add-record \"my table\"",
 			"sqlite dialogs import-csv /tmp/a.csv /tmp/b.csv",
-			"sqlite dialogs import-csv-text \"a,b\\n1,2\"",
+			"sqlite dialogs import-csv-text \"a,b 1,2\"",
 			"sqlite dialogs import-sql /tmp/x.sql new /tmp/y.db",
 			"sqlite dialogs export-csv albums artists",
 			"sqlite dialogs export-query json \"SELECT 1\"",
 			"sqlite dialogs export-sql",
 			"sqlite dialogs accept /tmp/out.csv",
+			"sqlite dialogs accept",
 			"sqlite dialogs cancel",
 			"sqlite dialogs field 2 name \"new name\"",
+			"sqlite dialogs separator other \"#\"",
 		] {
-			let words = words(text).expect(text);
-			let words: Vec<&str> = words.iter().skip(2).map(String::as_str).collect();
-			let script = Script::parse(&words).expect(text);
+			let script: Script = text.parse().expect(text);
 			assert_eq!(script.to_string(), text);
+			assert_eq!(script.to_string().parse(), Ok(script), "{text}");
 		}
+	}
+
+	#[test]
+	fn dialog_lines_read_as_their_commands() {
+		let read = |line: &str| line.parse::<Script>().map(|s| s.to_string());
+		assert_eq!(
+			"sqlite dialogs export-query csv \"SELECT 1\"".parse::<Script>(),
+			Ok(Script::ExportQuery(DataKind::Csv, String::from("SELECT 1")))
+		);
+		assert_eq!(
+			"sqlite dialogs import-sql x.sql".parse::<Script>(),
+			Ok(Script::ImportSql { path: String::from("x.sql"), new: None })
+		);
+		// A quoted word reads as the same text.
+		assert_eq!(
+			read("sqlite dialogs edit-table \"albums\""),
+			Ok(String::from("sqlite dialogs edit-table albums"))
+		);
+		// Text with a line break reads back the same.
+		let text: Script = "sqlite dialogs import-csv-text \"a,b\\n1,2\"".parse().expect("text");
+		assert_eq!(text, Script::ImportCsvText(String::from("a,b\n1,2")));
+		assert_eq!(text.to_string().parse(), Ok(text));
+		// Words no form takes go to the open dialog.
+		assert!(matches!("sqlite dialogs select albums on".parse::<Script>(), Ok(Script::Do(_))));
 	}
 }

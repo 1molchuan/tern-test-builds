@@ -43,6 +43,7 @@ use stencil_ui::{
 	paint::client_rect,
 	ui,
 };
+use stencil_window::grammar::Grammar;
 
 use super::{Tern, deck, menus, stage, tabbar, thumbs};
 use crate::{
@@ -76,15 +77,18 @@ const STRIP_W: (f32, f32) = (150.0, 232.0);
 /// a card grows (px).
 const GRID_W: (f32, f32) = (230.0, 340.0);
 
-/// How deep the view is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+/// How deep the view is (`peek close|strip|mission`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Grammar)]
 pub enum Level {
 	/// The terminal as usual.
 	#[default]
+	#[op("close")]
 	Closed,
 	/// The strip of the current session's tabs.
+	#[op("strip")]
 	Peek,
 	/// Every tab of every session.
+	#[op("mission")]
 	Mission,
 }
 

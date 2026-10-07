@@ -24,11 +24,11 @@
 //! empty, the command is not offered, and no keeper starts. Scenarios
 //! show the pill at a step without the cloud (`kickoff …`, [`Script`]).
 
-use std::{fmt, path::PathBuf};
+use std::path::PathBuf;
 
 use stencil_kit::ToastLevel;
 use stencil_ui::{NodeId, TimerId, ui};
-use stencil_window::{CommandError, Settle, Wake};
+use stencil_window::{CommandError, Settle, Wake, grammar::Grammar};
 
 use super::{Tern, ask, gate, inbox};
 use crate::{
@@ -486,38 +486,53 @@ const SCRIPT_NAME: &str = "stencil";
 
 /// The `kickoff` world command: shows the pill at a step as if a job ran
 /// (for the checkout [`SCRIPT_NAME`]), without the cloud.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `kickoff packing|starting|installing|connecting`, `kickoff
-	/// uploading <sent> <total>` (MB) or `kickoff setting-up "<line>"`.
-	Step(Step),
-	/// `kickoff off`: the stand-in job ends.
+	/// Shows the Kick off to cloud pill packing the checkout.
+	#[op("kickoff packing")]
+	Packing,
+	/// Shows the Kick off to cloud pill starting a cloud machine.
+	#[op("kickoff starting")]
+	Starting,
+	/// Shows the Kick off to cloud pill installing Tern.
+	#[op("kickoff installing")]
+	Installing,
+	/// Shows the Kick off to cloud pill connecting.
+	#[op("kickoff connecting")]
+	Connecting,
+	/// Shows the Kick off to cloud pill uploading, megabytes sent of the
+	/// total.
+	#[op("kickoff uploading {sent} {total}")]
+	Uploading {
+		/// Megabytes sent.
+		sent:  u64,
+		/// Megabytes in all.
+		total: u64,
+	},
+	/// Shows the Kick off to cloud pill setting up, with the setup's latest
+	/// line.
+	#[op("kickoff setting-up {line}")]
+	SettingUp(String),
+	/// Hides the Kick off to cloud pill: the stand-in job ends.
+	#[op("kickoff off")]
 	Off,
 }
 
 impl Script {
-	/// Parses the words after `kickoff`.
-	///
-	/// # Errors
-	/// An unknown step, or `uploading` without two sizes.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let bytes = |megabytes: &str| megabytes.parse::<u64>().ok().map(|n| n * 1_000_000);
-		match words {
-			["packing"] => Ok(Self::Step(Step::Packing)),
-			["starting"] => Ok(Self::Step(Step::Starting)),
-			["installing"] => Ok(Self::Step(Step::Installing)),
-			["connecting"] => Ok(Self::Step(Step::Connecting)),
-			["uploading", sent, total] => match (bytes(sent), bytes(total)) {
-				(Some(sent), Some(total)) => Ok(Self::Step(Step::Uploading { sent, total })),
-				_ => Err(String::from("kickoff uploading takes <sent> <total> (MB)")),
+	/// The step it puts the stand-in job at; `None` for [`Script::Off`].
+	fn step(&self) -> Option<Step> {
+		let bytes = |megabytes: u64| megabytes.saturating_mul(1_000_000);
+		Some(match self {
+			Self::Packing => Step::Packing,
+			Self::Starting => Step::Starting,
+			Self::Installing => Step::Installing,
+			Self::Connecting => Step::Connecting,
+			Self::Uploading { sent, total } => {
+				Step::Uploading { sent: bytes(*sent), total: bytes(*total) }
 			},
-			["setting-up", line] => Ok(Self::Step(Step::SettingUp((*line).to_owned()))),
-			["off"] => Ok(Self::Off),
-			_ => Err(String::from(
-				"kickoff takes packing, starting, installing, connecting, uploading <sent> <total>, \
-				 setting-up \"<line>\" or off",
-			)),
-		}
+			Self::SettingUp(line) => Step::SettingUp(line.clone()),
+			Self::Off => return None,
+		})
 	}
 
 	/// Puts the stand-in job at the step (or ends it) and settles.
@@ -525,34 +540,11 @@ impl Script {
 	/// # Errors
 	/// None: every step applies.
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
-		match self {
-			Self::Step(step) => {
-				app.kickoff.scripted = Some(String::from(SCRIPT_NAME));
-				app.kickoff.step = Some(describe(SCRIPT_NAME, step));
-			},
-			Self::Off => {
-				app.kickoff.scripted = None;
-				app.kickoff.step = None;
-			},
-		}
+		let step = self.step();
+		app.kickoff.scripted = step.as_ref().map(|_| String::from(SCRIPT_NAME));
+		app.kickoff.step = step.map(|step| describe(SCRIPT_NAME, &step));
 		app.render();
 		Ok(Settle::After(450.0))
-	}
-}
-
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Step(Step::Packing) => write!(f, "kickoff packing"),
-			Self::Step(Step::Starting) => write!(f, "kickoff starting"),
-			Self::Step(Step::Installing) => write!(f, "kickoff installing"),
-			Self::Step(Step::Connecting) => write!(f, "kickoff connecting"),
-			Self::Step(Step::Uploading { sent, total }) => {
-				write!(f, "kickoff uploading {} {}", mb(*sent), mb(*total))
-			},
-			Self::Step(Step::SettingUp(line)) => write!(f, "kickoff setting-up {line:?}"),
-			Self::Off => write!(f, "kickoff off"),
-		}
 	}
 }
 
@@ -563,10 +555,9 @@ mod tests {
 	#[test]
 	fn scenario_steps_parse_and_print_back() {
 		for line in ["kickoff packing", "kickoff uploading 12 48", "kickoff off"] {
-			let words: Vec<&str> = line.split(' ').skip(1).collect();
-			assert_eq!(Script::parse(&words).map(|s| s.to_string()).as_deref(), Ok(line));
+			assert_eq!(line.parse::<Script>().map(|s| s.to_string()).as_deref(), Ok(line));
 		}
-		assert!(Script::parse(&["uploading", "12"]).is_err());
+		assert!("kickoff uploading 12".parse::<Script>().is_err());
 	}
 
 	#[test]

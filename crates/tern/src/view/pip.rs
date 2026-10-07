@@ -44,7 +44,7 @@
 //! per axis stepped each frame, and eases back when the pointer leaves or
 //! presses. Any motion that carries the card drops its lean first.
 
-use std::fmt::Write as _;
+use std::{fmt::Write as _, num::NonZero, str::FromStr};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -61,6 +61,7 @@ use stencil_ui::{
 	css::{Calc, Length, Position, Property, TimingFunction, TransformFn, Value},
 	gfx, ui,
 };
+use stencil_window::grammar::{Arg, Grammar};
 
 use super::{Tern, commands::Command, menus};
 use crate::{
@@ -3354,134 +3355,113 @@ pub fn state(app: &Tern) -> serde_json::Value {
 
 // ------------------------------------------------------------ scripts
 
-/// A `pip` world command (scenarios and automation). `PiPs` are named by
-/// their 1-based place in the active tab's list (`#1` is the oldest);
-/// without one, the focused `PiP`, else the newest.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A `pip` world command (scenarios and automation). A command that takes
+/// an optional [`Nth`] acts on that `PiP`; without one, on the focused
+/// `PiP`, else the newest.
+#[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// `pip float [<corner>]`: pop the focused split pane out.
+	/// Pops the focused split pane out into a `PiP`, at the corner when one
+	/// is given.
+	#[op("pip float [{corner}]")]
 	Float(Option<Corner>),
-	/// `pip new [<corner>] ["<address>"]`: a browser `PiP` over the focused
-	/// block.
+	/// Opens a browser `PiP` over the focused block, at the corner and on
+	/// the address when given.
+	#[op("pip new [{corner}] {address...}")]
 	New(Option<Corner>, String),
-	/// `pip corner [<n>] <corner>`.
-	Corner(Option<usize>, Corner),
-	/// `pip fling [<n>] <vx> <vy>`: released from rest at that velocity.
-	Fling(Option<usize>, i32, i32),
-	/// `pip drag [<n>] <dx> <dy> [steps <k>]`: lifted and moved by the
-	/// pointer in `k` steps, still held.
-	Drag(Option<usize>, i32, i32, u32),
-	/// `pip release [<vx> <vy>]`: lets the held card go at that velocity
-	/// (default: what the drag's samples say).
-	Release(Option<(i32, i32)>),
-	/// `pip focus [<n>]` (a double-click).
-	Focus(Option<usize>),
-	/// `pip dock [left|right|up|down]`.
+	/// Moves a `PiP` to a corner of its owner.
+	#[op("pip corner [{nth}] {corner}")]
+	Corner(Option<Nth>, Corner),
+	/// Flings a `PiP` from rest at a velocity (px/s).
+	///
+	/// It lifts as a press on its center would, then lets go at once.
+	#[op("pip fling [{nth}] {vx} {vy}")]
+	Fling(Option<Nth>, i32, i32),
+	/// Lifts a `PiP` and drags it by an offset (px), still held.
+	///
+	/// The pointer moves in `steps` even steps (8 by default) a frame apart,
+	/// so `pip release` has samples to read a velocity off.
+	#[op("pip drag [{nth}] {dx} {dy} [steps {steps}]")]
+	Drag(Option<Nth>, i32, i32, Option<NonZero<u32>>),
+	/// Lets the held `PiP` go at the velocity its drag's samples say.
+	#[op("pip release")]
+	Release,
+	/// Lets the held `PiP` go at a velocity (px/s).
+	#[op("pip release {vx} {vy}")]
+	ReleaseAt(i32, i32),
+	/// Focuses a `PiP`, as a double-click on it does.
+	#[op("pip focus [{nth}]")]
+	Focus(Option<Nth>),
+	/// Docks the focused `PiP` (else the newest) into the split tree, beside
+	/// its owner in the direction when one is given.
+	///
+	/// Without one it goes back where it came from, else on the side its
+	/// corner faces.
+	#[op("pip dock [{dir}]")]
 	Dock(Option<Dir>),
-	/// `pip stash [<n>] left|right`, `pip unstash [<n>]`.
-	Stash(Option<usize>, Option<Side>),
-	/// `pip stash-all`.
+	/// Stashes a `PiP` against a side of its frame.
+	#[op("pip stash [{nth}] {side}")]
+	Stash(Option<Nth>, Side),
+	/// Brings a stashed `PiP` back to its corner.
+	#[op("pip unstash [{nth}]")]
+	Unstash(Option<Nth>),
+	/// Stashes every `PiP` of the active tab against its side, or brings
+	/// them all back.
+	#[op("pip stash-all")]
 	StashAll,
-	/// `pip expand`.
+	/// Toggles the focused `PiP` filling its frame.
+	#[op("pip expand")]
 	Expand,
-	/// `pip resize [<n>] <w> <h>`.
-	Resize(Option<usize>, u32, u32),
-	/// `pip fan [<n>]`: fans the deck `PiP` `n` is in.
-	Fan(Option<usize>),
-	/// `pip see [<n>]`: ⌥ held over it.
-	See(Option<usize>),
-	/// `pip menu [<n>]`: its context menu.
-	Menu(Option<usize>),
+	/// Resizes a `PiP` (px).
+	#[op("pip resize [{nth}] {w} {h}")]
+	Resize(Option<Nth>, u32, u32),
+	/// Fans out the deck a `PiP` is in, as a click on the deck does.
+	#[op("pip fan [{nth}]")]
+	Fan(Option<Nth>),
+	/// Shows a `PiP` see-through, as holding ⌥ over it does.
+	#[op("pip see [{nth}]")]
+	See(Option<Nth>),
+	/// Opens a `PiP`'s context menu.
+	#[op("pip menu [{nth}]")]
+	Menu(Option<Nth>),
 }
+
+/// A `PiP` named by its 1-based place in the active tab's list: `#1` is the
+/// oldest. Scripts quote it (`pip resize "#1" 300 180`), since a bare `#`
+/// starts a comment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Nth(pub NonZero<usize>);
+
+impl FromStr for Nth {
+	type Err = String;
+
+	fn from_str(s: &str) -> Result<Self, Self::Err> {
+		s.strip_prefix('#')
+			.and_then(|n| n.parse().ok())
+			.map(Self)
+			.ok_or_else(|| String::from("a picture in picture is #1, #2, …"))
+	}
+}
+
+impl std::fmt::Display for Nth {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "#{}", self.0)
+	}
+}
+
+impl Arg for Nth {}
 
 /// Settle time after a `pip` command (ms): the landing spring and a bit.
 #[cfg(not(target_arch = "wasm32"))]
 const SCRIPT_MS: f64 = 650.0;
 
 impl Script {
-	/// Parses the words after `pip`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let usage = || {
-			String::from(
-				"pip float [corner] | new [corner] [\"<address>\"] | corner [#n] <corner> | fling \
-				 [#n] <vx> <vy> | drag [#n] <dx> <dy> [steps k] | release [vx vy] | focus [#n] | dock \
-				 [dir] | stash [#n] left|right | unstash [#n] | stash-all | expand | resize [#n] <w> \
-				 <h> | fan [#n] | see [#n] | menu [#n]",
-			)
-		};
-		let (head, rest) = words.split_first().ok_or_else(usage)?;
-		// An optional `#n` (or bare n where numbers follow) names the PiP.
-		let (nth, rest) = match rest
-			.first()
-			.and_then(|w| w.strip_prefix('#'))
-			.and_then(|n| n.parse::<usize>().ok())
-		{
-			Some(n) => (Some(n), &rest[1..]),
-			None => (None, rest),
-		};
-		let num = |w: Option<&&str>| w.and_then(|w| w.parse::<i32>().ok()).ok_or_else(usage);
-		let side = |w: &str| match w {
-			"left" => Some(Side::Left),
-			"right" => Some(Side::Right),
-			_ => None,
-		};
-		let dir = |w: &str| match w {
-			"left" => Some(Dir::Left),
-			"right" => Some(Dir::Right),
-			"up" => Some(Dir::Up),
-			"down" => Some(Dir::Down),
-			_ => None,
-		};
-		let parsed = match *head {
-			"float" => Self::Float(rest.first().and_then(|w| Corner::parse(w))),
-			"new" => {
-				let corner = rest.first().and_then(|w| Corner::parse(w));
-				let skip = usize::from(corner.is_some());
-				Self::New(corner, rest[skip..].join(" ").trim_matches('"').to_owned())
-			},
-			"corner" => Self::Corner(
-				nth,
-				rest
-					.first()
-					.and_then(|w| Corner::parse(w))
-					.ok_or_else(usage)?,
-			),
-			"fling" => Self::Fling(nth, num(rest.first())?, num(rest.get(1))?),
-			"drag" => {
-				let steps = match rest.get(2) {
-					Some(&"steps") => num(rest.get(3))?.unsigned_abs(),
-					_ => 8,
-				};
-				Self::Drag(nth, num(rest.first())?, num(rest.get(1))?, steps.max(1))
-			},
-			"release" => Self::Release(match rest {
-				[] => None,
-				_ => Some((num(rest.first())?, num(rest.get(1))?)),
-			}),
-			"focus" => Self::Focus(nth),
-			"dock" => Self::Dock(rest.first().and_then(|w| dir(w))),
-			"stash" => Self::Stash(nth, Some(rest.first().and_then(|w| side(w)).ok_or_else(usage)?)),
-			"unstash" => Self::Stash(nth, None),
-			"stash-all" => Self::StashAll,
-			"expand" => Self::Expand,
-			"resize" => {
-				Self::Resize(nth, num(rest.first())?.unsigned_abs(), num(rest.get(1))?.unsigned_abs())
-			},
-			"fan" => Self::Fan(nth),
-			"see" => Self::See(nth),
-			"menu" => Self::Menu(nth),
-			_ => return Err(usage()),
-		};
-		Ok(parsed)
-	}
-
 	/// The `PiP` a command names: `#n` in the active tab's list, else the
 	/// focused `PiP`, else the newest.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn pick(app: &Tern, nth: Option<usize>) -> Option<u64> {
+	fn pick(app: &Tern, nth: Option<Nth>) -> Option<u64> {
 		let tab = app.session.tab()?;
 		match nth {
-			Some(n) => tab.pips.get(n.checked_sub(1)?).map(|p| p.pane),
+			Some(Nth(n)) => tab.pips.get(n.get() - 1).map(|p| p.pane),
 			None => tab
 				.pip(tab.focus)
 				.or_else(|| tab.pips.iter().max_by_key(|p| p.raised))
@@ -3542,9 +3522,10 @@ impl Script {
 				grab(app, id)?;
 				let (sx, sy) = app.pip.drag.as_ref().map(|d| d.start).ok_or_else(missing)?;
 				let step_ms = 1000.0 / HZ;
-				for i in 1..=*steps {
+				let steps = steps.map_or(8, NonZero::get);
+				for i in 1..=steps {
 					#[expect(clippy::cast_precision_loss, reason = "few steps")]
-					let f = i as f32 / *steps as f32;
+					let f = i as f32 / steps as f32;
 					#[expect(clippy::cast_precision_loss, reason = "px")]
 					let (x, y) = (sx + *dx as f32 * f, sy + *dy as f32 * f);
 					let t = app.ui.now + f64::from(i) * step_ms;
@@ -3555,14 +3536,15 @@ impl Script {
 				}
 				return Ok(Settle::After(50.0));
 			},
-			Self::Release(v) => {
+			Self::Release | Self::ReleaseAt(..) => {
 				let d = app.pip.drag.take().ok_or_else(|| {
 					CommandError::Failed(String::from("no picture in picture is held"))
 				})?;
 				let id = d.pane;
-				let now = app.ui.now;
-				let v =
-					v.map_or_else(|| d.tracker.velocity(now), |(x, y)| (f64::from(x), f64::from(y)));
+				let v = match *self {
+					Self::ReleaseAt(x, y) => (f64::from(x), f64::from(y)),
+					_ => d.tracker.velocity(app.ui.now),
+				};
 				#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
 				let at = gfx::Rect::new(
 					d.base.x + d.offset.0 as f32,
@@ -3592,13 +3574,12 @@ impl Script {
 			},
 			Self::Stash(nth, side) => {
 				let id = Self::pick(app, *nth).ok_or_else(missing)?;
-				match side {
-					Some(side) => {
-						app.session.stash_pip(id, Some(*side));
-						app.render();
-					},
-					None => unstash(app, id),
-				}
+				app.session.stash_pip(id, Some(*side));
+				app.render();
+			},
+			Self::Unstash(nth) => {
+				let id = Self::pick(app, *nth).ok_or_else(missing)?;
+				unstash(app, id);
 			},
 			Self::StashAll => stash_all(app),
 			Self::Expand => toggle_expand(app),
@@ -3675,47 +3656,4 @@ fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_window::CommandError> {
 	app.ui.add_class(root, "pip-lift");
 	lifted(app, root);
 	Ok(())
-}
-
-impl std::fmt::Display for Script {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		let n = |nth: &Option<usize>| nth.map(|n| format!(" #{n}")).unwrap_or_default();
-		let dir = |d: Dir| match d {
-			Dir::Left => "left",
-			Dir::Right => "right",
-			Dir::Up => "up",
-			Dir::Down => "down",
-		};
-		let side = |s: Side| if s == Side::Left { "left" } else { "right" };
-		match self {
-			Self::Float(None) => write!(f, "pip float"),
-			Self::Float(Some(c)) => write!(f, "pip float {}", c.code()),
-			Self::New(c, url) => {
-				write!(f, "pip new")?;
-				if let Some(c) = c {
-					write!(f, " {}", c.code())?;
-				}
-				if !url.is_empty() {
-					write!(f, " {url:?}")?;
-				}
-				Ok(())
-			},
-			Self::Corner(nth, c) => write!(f, "pip corner{} {}", n(nth), c.code()),
-			Self::Fling(nth, vx, vy) => write!(f, "pip fling{} {vx} {vy}", n(nth)),
-			Self::Drag(nth, dx, dy, k) => write!(f, "pip drag{} {dx} {dy} steps {k}", n(nth)),
-			Self::Release(None) => write!(f, "pip release"),
-			Self::Release(Some((vx, vy))) => write!(f, "pip release {vx} {vy}"),
-			Self::Focus(nth) => write!(f, "pip focus{}", n(nth)),
-			Self::Dock(None) => write!(f, "pip dock"),
-			Self::Dock(Some(d)) => write!(f, "pip dock {}", dir(*d)),
-			Self::Stash(nth, Some(s)) => write!(f, "pip stash{} {}", n(nth), side(*s)),
-			Self::Stash(nth, None) => write!(f, "pip unstash{}", n(nth)),
-			Self::StashAll => write!(f, "pip stash-all"),
-			Self::Expand => write!(f, "pip expand"),
-			Self::Resize(nth, w, h) => write!(f, "pip resize{} {w} {h}", n(nth)),
-			Self::Fan(nth) => write!(f, "pip fan{}", n(nth)),
-			Self::See(nth) => write!(f, "pip see{}", n(nth)),
-			Self::Menu(nth) => write!(f, "pip menu{}", n(nth)),
-		}
-	}
 }

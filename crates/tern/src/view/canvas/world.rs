@@ -7,7 +7,7 @@
 //! until every edit reached the host. Points are the canvas's view px, from
 //! its top-left. `state.canvas_blocks` describes the blocks.
 
-use std::fmt;
+use std::{fmt, str::FromStr};
 
 use glam::DVec2;
 use stencil_canvas::{
@@ -16,7 +16,10 @@ use stencil_canvas::{
 	view::CanvasView,
 };
 use stencil_ui::{Key, Modifiers, PointerType};
-use stencil_window::{CommandError, Settle};
+use stencil_window::{
+	CommandError, Settle,
+	grammar::{Arg, Grammar},
+};
 
 use super::Phase;
 use crate::{
@@ -31,149 +34,227 @@ const SETTLE_MS: f64 = 350.0;
 const STEP: f64 = 6.0;
 
 /// A `canvas` world command.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Grammar)]
 pub enum Script {
-	/// `canvas new`: New canvas block beside the focused block.
+	/// Opens a new canvas block beside the focused block.
+	#[op("canvas new")]
 	New,
-	/// `canvas second`: another block on the focused block's canvas.
+	/// Opens another block on the focused block's canvas.
+	#[op("canvas second")]
 	Second,
-	/// `canvas tool NAME`: a tool by its command's name without `tool_`
-	/// (`draw`, `rect`, `arrow`, `highlight`, …).
-	Tool(Command),
-	/// `canvas draw X,Y X,Y …`: a press at the first point dragged through
-	/// the rest with the current tool.
-	Draw(Vec<DVec2>),
-	/// `canvas rect X Y W H`: a rectangle.
-	Rect([f64; 4]),
-	/// `canvas text X Y "TEXT"`: a text box.
-	Text(DVec2, String),
-	/// `canvas key K`: a canvas chord by its id (`undo`, `group`, `copy`), or
-	/// a key the canvas takes itself (`escape`, `delete`, `enter`, `space`,
-	/// arrows).
+	/// Picks a tool by its command's id without `tool_` (`draw`, `rect`,
+	/// `arrow`, `highlight`, …).
+	#[op("canvas tool {tool}")]
+	Tool(ToolId),
+	/// Presses at the first point and drags through the rest with the
+	/// current tool.
+	#[op("canvas draw {points...}")]
+	Draw(Points),
+	/// Draws a rectangle at a point with a width and a height.
+	#[op("canvas rect {x} {y} {w} {h}")]
+	Rect {
+		/// Left edge.
+		x: f64,
+		/// Top edge.
+		y: f64,
+		/// Width.
+		w: f64,
+		/// Height.
+		h: f64,
+	},
+	/// Writes a text box at a point.
+	#[op("canvas text {x} {y} {text}")]
+	Text {
+		/// Where it is clicked, across.
+		x:    f64,
+		/// Where it is clicked, down.
+		y:    f64,
+		/// What it says.
+		text: String,
+	},
+	/// Presses a key the canvas takes itself or runs a canvas chord.
+	#[op("canvas key {key}")]
 	Key(KeyName),
-	/// `canvas select-all`.
+	/// Selects everything on the focused canvas.
+	#[op("canvas select-all")]
 	SelectAll,
-	/// `canvas look clean|mono|sketch`.
-	Look(Look),
-	/// `canvas wait`: until every canvas block shows and the hosts took
-	/// every edit.
+	/// Sets the focused canvas's look.
+	#[op("canvas look {look}")]
+	Look(LookName),
+	/// Waits until every canvas block shows and the hosts took every edit.
+	#[op("canvas wait")]
 	Wait,
 }
 
-/// What `canvas key` presses.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum KeyName {
-	/// A canvas chord.
-	Chord(CanvasChord),
-	/// A key by its name.
-	Key(&'static str, Key),
-}
+/// A tool named by its command's id without `tool_` (`draw` for
+/// `tool_draw`): what `canvas tool` picks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToolId(pub Command);
 
-/// The keys `canvas key` names.
-const KEYS: [(&str, Key); 9] = [
-	("escape", Key::Escape),
-	("delete", Key::Backspace),
-	("enter", Key::Enter),
-	("space", Key::Space),
-	("tab", Key::Tab),
-	("left", Key::Left),
-	("right", Key::Right),
-	("up", Key::Up),
-	("down", Key::Down),
-];
+impl FromStr for ToolId {
+	type Err = String;
 
-/// `X,Y`.
-fn point(word: &str) -> Option<DVec2> {
-	let (x, y) = word.split_once(',')?;
-	Some(DVec2::new(x.parse().ok()?, y.parse().ok()?))
-}
-
-/// The words after a verb, joined, quotes trimmed.
-fn rest(words: &[&str], from: usize) -> String {
-	words
-		.get(from..)
-		.unwrap_or_default()
-		.join(" ")
-		.trim_matches('"')
-		.to_owned()
-}
-
-/// The look named `name`.
-fn look(name: &str) -> Option<Look> {
-	match name {
-		"clean" => Some(Look::Clean),
-		"mono" => Some(Look::Mono),
-		"sketch" => Some(Look::Sketch),
-		_ => None,
+	fn from_str(name: &str) -> Result<Self, String> {
+		Command::from_id(&format!("tool_{name}"))
+			.map(Self)
+			.ok_or_else(|| String::from("not a tool (draw, rect, arrow, text, …)"))
 	}
 }
 
-/// `look`'s name.
-const fn look_name(look: Look) -> &'static str {
-	match look {
-		Look::Clean => "clean",
-		Look::Mono => "mono",
-		Look::Sketch => "sketch",
+impl fmt::Display for ToolId {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.0.id().trim_start_matches("tool_"))
+	}
+}
+
+impl Arg for ToolId {}
+
+/// The view points `X,Y` a drag goes through, two or more: what `canvas
+/// draw` takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Points(pub Vec<DVec2>);
+
+impl FromStr for Points {
+	type Err = String;
+
+	fn from_str(line: &str) -> Result<Self, String> {
+		let points: Option<Vec<DVec2>> = line
+			.split_whitespace()
+			.map(|word| {
+				let (x, y) = word.split_once(',')?;
+				Some(DVec2::new(x.parse().ok()?, y.parse().ok()?))
+			})
+			.collect();
+		match points {
+			Some(points) if points.len() >= 2 => Ok(Self(points)),
+			_ => Err(String::from("not two or more X,Y points")),
+		}
+	}
+}
+
+impl fmt::Display for Points {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		for (i, p) in self.0.iter().enumerate() {
+			if i > 0 {
+				f.write_str(" ")?;
+			}
+			write!(f, "{},{}", p.x, p.y)?;
+		}
+		Ok(())
+	}
+}
+
+impl Arg for Points {}
+
+/// What `canvas key` presses: a key the canvas takes itself, else a canvas
+/// chord.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum KeyName {
+	/// Presses a key the canvas takes itself.
+	#[op("{key}")]
+	Key(Press),
+	/// Runs a canvas chord by its id (`undo`, `group`, `copy`).
+	#[op("{chord}")]
+	Chord(Chord),
+}
+
+/// A key the canvas takes itself rather than through a chord.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Press {
+	/// Escape.
+	#[op("escape")]
+	Escape,
+	/// Backspace, which deletes the selection.
+	#[op("delete")]
+	Delete,
+	/// Return.
+	#[op("enter")]
+	Enter,
+	/// Space.
+	#[op("space")]
+	Space,
+	/// Tab.
+	#[op("tab")]
+	Tab,
+	/// The left arrow.
+	#[op("left")]
+	Left,
+	/// The right arrow.
+	#[op("right")]
+	Right,
+	/// The up arrow.
+	#[op("up")]
+	Up,
+	/// The down arrow.
+	#[op("down")]
+	Down,
+}
+
+impl Press {
+	/// The key it presses.
+	const fn key(self) -> Key {
+		match self {
+			Self::Escape => Key::Escape,
+			Self::Delete => Key::Backspace,
+			Self::Enter => Key::Enter,
+			Self::Space => Key::Space,
+			Self::Tab => Key::Tab,
+			Self::Left => Key::Left,
+			Self::Right => Key::Right,
+			Self::Up => Key::Up,
+			Self::Down => Key::Down,
+		}
+	}
+}
+
+/// A canvas chord named by its id ([`CanvasChord::id`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chord(pub CanvasChord);
+
+impl FromStr for Chord {
+	type Err = String;
+
+	fn from_str(id: &str) -> Result<Self, String> {
+		CanvasChord::from_id(id)
+			.map(Self)
+			.ok_or_else(|| String::from("not a canvas chord's id (undo, group, copy, …)"))
+	}
+}
+
+impl fmt::Display for Chord {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.0.id())
+	}
+}
+
+impl Arg for Chord {}
+
+/// A canvas look by name: what `canvas look` sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum LookName {
+	/// Clean lines.
+	#[op("clean")]
+	Clean,
+	/// Clean lines in one ink.
+	#[op("mono")]
+	Mono,
+	/// Hand-drawn lines.
+	#[op("sketch")]
+	Sketch,
+}
+
+impl LookName {
+	/// The look it names.
+	const fn look(self) -> Look {
+		match self {
+			Self::Clean => Look::Clean,
+			Self::Mono => Look::Mono,
+			Self::Sketch => Look::Sketch,
+		}
 	}
 }
 
 impl Script {
-	/// Parses the words after `canvas`.
-	pub fn parse(words: &[&str]) -> Result<Self, String> {
-		let arg = words.get(1).copied();
-		match words.first().copied() {
-			Some("new") => Ok(Self::New),
-			Some("second") => Ok(Self::Second),
-			Some("tool") => arg
-				.and_then(|t| Command::from_id(&format!("tool_{t}")))
-				.map(Self::Tool)
-				.ok_or_else(|| String::from("canvas tool takes a tool (draw, rect, arrow, text, …)")),
-			Some("draw") => {
-				let points: Option<Vec<DVec2>> = words[1..].iter().map(|w| point(w)).collect();
-				match points {
-					Some(points) if points.len() >= 2 => Ok(Self::Draw(points)),
-					_ => Err(String::from("canvas draw takes two or more X,Y points")),
-				}
-			},
-			Some("rect") => {
-				let n: Option<Vec<f64>> = words[1..].iter().map(|w| w.parse().ok()).collect();
-				match n.as_deref() {
-					Some(&[x, y, w, h]) => Ok(Self::Rect([x, y, w, h])),
-					_ => Err(String::from("canvas rect takes X Y W H")),
-				}
-			},
-			Some("text") => {
-				let at = words
-					.get(1)
-					.zip(words.get(2))
-					.and_then(|(x, y)| Some(DVec2::new(x.parse().ok()?, y.parse().ok()?)));
-				let text = rest(words, 3);
-				match at {
-					Some(at) if !text.is_empty() => Ok(Self::Text(at, text)),
-					_ => Err(String::from("canvas text takes X Y \"TEXT\"")),
-				}
-			},
-			Some("key") => {
-				let name = arg.ok_or_else(|| String::from("canvas key takes a chord or a key"))?;
-				if let Some(&(name, ref key)) = KEYS.iter().find(|(n, _)| *n == name) {
-					return Ok(Self::Key(KeyName::Key(name, key.clone())));
-				}
-				CanvasChord::from_id(name)
-					.map(|c| Self::Key(KeyName::Chord(c)))
-					.ok_or_else(|| format!("canvas key: no chord or key {name}"))
-			},
-			Some("select-all") => Ok(Self::SelectAll),
-			Some("look") => arg
-				.and_then(look)
-				.map(Self::Look)
-				.ok_or_else(|| String::from("canvas look takes clean, mono or sketch")),
-			Some("wait") => Ok(Self::Wait),
-			_ => Err(String::from(
-				"canvas takes new, second, tool, draw, rect, text, key, select-all, look or wait",
-			)),
-		}
-	}
-
 	/// Runs it (`new`, `second`: a new block; the rest in the focused canvas
 	/// block).
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
@@ -202,9 +283,9 @@ impl Script {
 		let id = focused(app)?;
 		match self {
 			Self::New | Self::Second | Self::Wait => {},
-			Self::Tool(command) => run(app, id, *command),
-			Self::Draw(points) => drag(app, id, points),
-			Self::Rect([x, y, w, h]) => {
+			Self::Tool(ToolId(command)) => run(app, id, *command),
+			Self::Draw(Points(points)) => drag(app, id, points),
+			Self::Rect { x, y, w, h } => {
 				run(
 					app,
 					id,
@@ -212,8 +293,9 @@ impl Script {
 				);
 				drag(app, id, &[DVec2::new(*x, *y), DVec2::new(x + w, y + h)]);
 			},
-			Self::Text(at, text) => {
+			Self::Text { x, y, text } => {
 				run(app, id, Command::Tool(stencil_canvas::editor::Tool::Text));
+				let at = &DVec2::new(*x, *y);
 				let now = app.ui.now;
 				let editing = CanvasView::edit(app, id, |e, m| {
 					e.pointer_down(&pointer(*at, now));
@@ -228,15 +310,16 @@ impl Script {
 					return Err(CommandError::Failed(String::from("the click started no text")));
 				}
 			},
-			Self::Key(KeyName::Chord(chord)) => super::run_chord(app, *chord),
-			Self::Key(KeyName::Key(_, key)) => {
+			Self::Key(KeyName::Chord(Chord(chord))) => super::run_chord(app, *chord),
+			Self::Key(KeyName::Key(press)) => {
+				let key = press.key();
 				CanvasView::edit(app, id, |e, _| {
-					e.key_down(key, Modifiers::default());
-					e.key_up(key, Modifiers::default());
+					e.key_down(&key, Modifiers::default());
+					e.key_up(&key, Modifiers::default());
 				});
 			},
 			Self::SelectAll => run(app, id, Command::SelectAll),
-			Self::Look(look) => run(app, id, Command::Look(*look)),
+			Self::Look(look) => run(app, id, Command::Look(look.look())),
 		}
 		app.render();
 		Ok(Settle::After(SETTLE_MS))
@@ -309,33 +392,6 @@ fn synced(app: &Tern) -> bool {
 		.all(|v| v.phase != Phase::Loading && v.doc.is_some_and(|d| app.canvases.client.synced(d)))
 }
 
-/// Canonical DSL spelling; parses back to the same command.
-impl fmt::Display for Script {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::New => write!(f, "canvas new"),
-			Self::Second => write!(f, "canvas second"),
-			Self::Tool(command) => {
-				write!(f, "canvas tool {}", command.id().trim_start_matches("tool_"))
-			},
-			Self::Draw(points) => {
-				write!(f, "canvas draw")?;
-				for p in points {
-					write!(f, " {},{}", p.x, p.y)?;
-				}
-				Ok(())
-			},
-			Self::Rect([x, y, w, h]) => write!(f, "canvas rect {x} {y} {w} {h}"),
-			Self::Text(at, text) => write!(f, "canvas text {} {} {text:?}", at.x, at.y),
-			Self::Key(KeyName::Chord(chord)) => write!(f, "canvas key {}", chord.id()),
-			Self::Key(KeyName::Key(name, _)) => write!(f, "canvas key {name}"),
-			Self::SelectAll => write!(f, "canvas select-all"),
-			Self::Look(look) => write!(f, "canvas look {}", look_name(*look)),
-			Self::Wait => write!(f, "canvas wait"),
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use std::time::{Duration, Instant};
@@ -365,8 +421,7 @@ mod tests {
 			"canvas look sketch",
 			"canvas wait",
 		] {
-			let words: Vec<&str> = text.split(' ').skip(1).collect();
-			let script = Script::parse(&words).expect(text);
+			let script: Script = text.parse().expect(text);
 			assert_eq!(script.to_string(), text);
 		}
 	}
@@ -399,8 +454,7 @@ mod tests {
 	}
 
 	fn run(app: &mut Tern, line: &str) {
-		let words: Vec<&str> = line.split(' ').skip(1).collect();
-		Script::parse(&words)
+		line.parse::<Script>()
 			.expect(line)
 			.run(app)
 			.unwrap_or_else(|e| panic!("{line}: {e:?}"));
