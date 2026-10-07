@@ -4,8 +4,10 @@
 //! The drivers hold the agent ([`stencil_devtools::Inspector`]) and lend it
 //! the inspected document through a [`Target`]: the headless session as
 //! `session.rs`'s `SessionTarget`, a [`DocWindow`] as [`WindowTarget`]
-//! here. A window opens its devtools with ⌥⌘I (Ctrl+Shift+I off macOS; not
-//! F12, which terminals hand to their programs) and the `devtools
+//! here. A window opens its devtools with ⌥⌘I (Ctrl+Shift+I off macOS) or
+//! F12, unless its app binds the toggle itself
+//! ([`Doc::devtools_shortcut`], [`crate::System::toggle_devtools`]: Tern's
+//! keymap, so it can be rebound or unbound), and with the `devtools
 //! [open|close]` control command, as a second window
 //! named [`NAME`] (so `target devtools` drives it); it serves the agent
 //! after every update of its document and on every wake, lets it see input
@@ -104,11 +106,15 @@ impl Doc for Devtools {
 	}
 }
 
+/// `kVK_F12`: the code F12 arrives with on every host.
+const F12: u16 = 111;
+
 /// Whether `event` is the devtools shortcut, ⌥⌘I (Ctrl+Shift+I off
-/// macOS): `Some(true)` for a press that toggles them, `Some(false)` for
-/// its repeats and its release (swallowed too), `None` for anything else.
+/// macOS) or F12: `Some(true)` for a press that toggles them, `Some(false)`
+/// for its repeats and its release (swallowed too), `None` for anything
+/// else.
 pub(crate) fn toggle_key(event: &Event) -> Option<bool> {
-	let Event::Key { code, unshifted, mods, repeat, down, .. } = event else {
+	let Event::Key { key, code, unshifted, mods, repeat, down, .. } = event else {
 		return None;
 	};
 	// The I key by what the layout types, or by position where it types no
@@ -122,7 +128,9 @@ pub(crate) fn toggle_key(event: &Event) -> Option<bool> {
 	// `cmd` is Ctrl off macOS.
 	#[cfg(not(target_os = "macos"))]
 	let chord = mods.cmd && mods.shift && !mods.alt && !mods.ctrl;
-	(chord && letter_i).then_some(*down && !*repeat)
+	let bare = !(mods.cmd || mods.alt || mods.shift || mods.ctrl);
+	let f12 = bare && (*key == Key::Other(F12) || *code == Some(F12));
+	((chord && letter_i) || f12).then_some(*down && !*repeat)
 }
 
 /// A drawn frame's timing as the devtools' Performance panel takes it:
@@ -188,7 +196,8 @@ pub(crate) enum State {
 }
 
 impl<D: Doc> DocWindow<D> {
-	/// ⌥⌘I: opens the devtools on this window, or closes them.
+	/// ⌥⌘I / F12 / [`crate::System::toggle_devtools`]: opens the devtools on
+	/// this window, or closes them.
 	pub(crate) fn toggle_devtools(&mut self, host: &mut Host) {
 		match self.devtools {
 			State::Open(_) => self.close_devtools(host),
@@ -428,5 +437,37 @@ impl<D: Doc> Target for WindowTarget<'_, D> {
 
 	fn copy(&mut self, text: &str) {
 		self.host.set_clipboard_text(text);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_platform::{Event, Key, Modifiers};
+
+	use super::{F12, toggle_key};
+
+	/// A key event: `key` with `mods`, down or up, maybe repeating.
+	fn press(key: Key, unshifted: Option<char>, mods: Modifiers, down: bool, repeat: bool) -> Event {
+		let code = matches!(key, Key::Other(_)).then_some(F12);
+		Event::Key { key, code, unshifted, chars: String::new(), mods, repeat, down }
+	}
+
+	#[test]
+	fn f12_and_the_chord_toggle_once_per_press_and_nothing_else_does() {
+		let none = Modifiers::default();
+		let f12 = Key::Other(F12);
+		assert_eq!(toggle_key(&press(f12, None, none, true, false)), Some(true));
+		assert_eq!(toggle_key(&press(f12, None, none, true, true)), Some(false), "a repeat");
+		assert_eq!(toggle_key(&press(f12, None, none, false, false)), Some(false), "the release");
+		let shift = Modifiers { shift: true, ..none };
+		assert_eq!(toggle_key(&press(f12, None, shift, true, false)), None, "⇧F12 is the app's");
+		#[cfg(target_os = "macos")]
+		let chord = Modifiers { cmd: true, alt: true, ..none };
+		#[cfg(not(target_os = "macos"))]
+		let chord = Modifiers { cmd: true, shift: true, ..none };
+		let i = Key::Char('i');
+		assert_eq!(toggle_key(&press(i, Some('i'), chord, true, false)), Some(true));
+		let cmd = Modifiers { cmd: true, ..none };
+		assert_eq!(toggle_key(&press(i, Some('i'), cmd, true, false)), None, "⌘I is the app's");
 	}
 }

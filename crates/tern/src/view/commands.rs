@@ -334,6 +334,9 @@ pub enum Command {
 	SecureKeyboardEntry,
 	/// Show or hide the frames-per-second meter.
 	Fps,
+	/// Open or close the developer tools on this window (the runtime's
+	/// devtools, bound here so the keys can be rebound or unbound).
+	Devtools,
 	/// Copy (and save) the window rendered offscreen on a backdrop of the
 	/// theme's colors.
 	Screenshot,
@@ -399,7 +402,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 194] = [
+	pub const ALL: [Self; 195] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -569,6 +572,7 @@ impl Command {
 		Self::InterfaceStyle,
 		Self::Screenshot,
 		Self::Fps,
+		Self::Devtools,
 		Self::ShowCommands,
 		Self::OpenFile,
 		Self::NewNote,
@@ -767,6 +771,7 @@ impl Command {
 			Self::UpdateRemoteHost => "Update remote host…",
 			Self::KickOff => "Kick off to cloud",
 			Self::Fps => "Debug: Show FPS",
+			Self::Devtools => "Toggle developer tools",
 			Self::Screenshot => "Screenshot",
 			Self::ShowCommands => "Show all commands",
 			Self::OpenFile => "Open file…",
@@ -977,6 +982,7 @@ impl Command {
 			Self::Preferences => "preferences",
 			Self::SecureKeyboardEntry => "secure_keyboard_entry",
 			Self::Fps => "fps",
+			Self::Devtools => "devtools",
 			Self::Screenshot => "screenshot",
 			Self::ShowCommands => "show_commands",
 			Self::OpenFile => "open_file",
@@ -1189,6 +1195,7 @@ impl Command {
 			Self::UpdateRemoteHost => Icon::Download,
 			Self::KickOff => Icon::Rocket,
 			Self::Fps => Icon::Gauge,
+			Self::Devtools => Icon::Code,
 			Self::Screenshot => Icon::Image,
 			Self::ShowCommands => Icon::Slash,
 			Self::OpenFile => Icon::File,
@@ -1298,6 +1305,8 @@ impl Command {
 				.is_some_and(stencil_termview::Grid::has_marks),
 			// Only macOS keeps other apps from reading the keys.
 			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
+			// Only hosts that open a second window.
+			Self::Devtools => cfg!(any(target_os = "macos", target_os = "linux")),
 			// Carly runs omp: desktop windows only.
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks | Self::NewCarlyBlock => {
 				cfg!(not(any(target_arch = "wasm32", target_os = "ios")))
@@ -1868,6 +1877,10 @@ impl Command {
 			Self::SecureKeyboardEntry => s.toggle_secure_keyboard_entry(),
 			Self::Fps => {
 				fps::toggle(app);
+				return;
+			},
+			Self::Devtools => {
+				app.system.toggle_devtools();
 				return;
 			},
 			Self::Screenshot => {

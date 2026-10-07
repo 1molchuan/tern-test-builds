@@ -1680,13 +1680,15 @@ impl<A: 'static> Ui<A> {
 	/// whether it runs in the capture phase ([`Ui::on_capture`]), bubbling
 	/// ones first. Devtools' Event Listeners pane lists them.
 	pub fn listeners(&self, id: NodeId) -> Vec<(EventKind, bool)> {
-		self.handlers
+		self
+			.handlers
 			.get(&id)
 			.into_iter()
 			.flatten()
 			.map(|(kind, _)| (*kind, false))
 			.chain(
-				self.captures
+				self
+					.captures
 					.get(&id)
 					.into_iter()
 					.flatten()
@@ -1746,15 +1748,13 @@ impl<A: 'static> Ui<A> {
 
 /// The handlers of `kind` in one node's `list`, cloned.
 fn of_kind<A>(list: Option<&NodeHandlers<A>>, kind: EventKind) -> SmallVec<[Handler<A>; 2]> {
-	list
-		.map(|list| {
-			list
-				.iter()
-				.filter(|(k, _)| *k == kind)
-				.map(|(_, h)| Rc::clone(h))
-				.collect()
-		})
-		.unwrap_or_default()
+	list.map_or_default(|list| {
+		list
+			.iter()
+			.filter(|(k, _)| *k == kind)
+			.map(|(_, h)| Rc::clone(h))
+			.collect()
+	})
 }
 
 impl<A: 'static> Deref for Ui<A> {

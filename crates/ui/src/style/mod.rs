@@ -34,6 +34,11 @@
 //! style `Rc` (refreshed whenever the parent's computed style changes).
 //! Generated text commits bypass DOM glyph-effect capture: the cascade already
 //! owns style resolution, and layout shapes the updated text afterward.
+//!
+//! Inspection: [`Document::cascade`] replays one element's cascade as the
+//! engine runs it (matched rules in priority order with their sheet, line,
+//! specificity and `@media`, each declaration applied or overridden, and the
+//! ancestors' inherited declarations) for devtools' Styles pane.
 
 mod cascade;
 mod groups;

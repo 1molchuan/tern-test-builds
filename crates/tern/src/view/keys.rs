@@ -93,6 +93,7 @@
 //! | ⌥ held over a picture in picture | see-through and click-through while held |
 //! | ⇧⌥⌘←↑→↓ | move the focused pane past its neighbor that way (or to that edge of the tab); the palette's Move pane to tab… moves it into another tab. With the mouse: drag a pane's grip |
 //! | ⌘, | settings (the preferences page; on macOS the menu bar's Settings… item takes it first). Open: ⌘F searches, Esc clears the search or closes, ⌘W closes |
+//! | ⌥⌘I, F12 | developer tools for Tern's own interface, open or closed (F12 alone on PCs; `"f12": "unbind"` hands F12 to programs) |
 //! | ⌘P, ⌘O | open a file (the palette's Files scope: fuzzy over the focused pane's directory) |
 //! | ⌥⌘N | new note: an empty Markdown block beside the focused one, rendered, kept with the session (no file to name; closing it offers Undo) |
 //! | ⌘Z | while a closed note's Undo toast is up: bring the note back (else ⌘Z is the focused view's own) |

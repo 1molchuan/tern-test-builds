@@ -56,13 +56,13 @@ fn flattening_shows_open_and_closing_tags_inline_text_and_skips_the_overlay() {
 	// The overlay draws while something is highlighted.
 	p.send(Request::Highlight(Some(crate::link::Highlight::Node(main))));
 	p.settle();
-	assert!(
+	assert_eq!(
 		p.target
 			.document()
 			.query_all("[data-devtools=overlay]")
 			.unwrap()
-			.len()
-			== 1
+			.len(),
+		1
 	);
 	assert_eq!(lines(&p), [
 		"<html>",

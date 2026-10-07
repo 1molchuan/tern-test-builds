@@ -1,10 +1,12 @@
-//! The Elements panel: the virtualized DOM tree (Chrome's look: disclosure
-//! triangles, syntax colors, `…` for collapsed children, badges, the
-//! selected row's `== $0`), inline attribute and text editors, the context
-//! menu, the search bar (⌘F) and breadcrumbs; and the sidebar's Layout,
-//! Event Listeners and Properties panes.
+//! The Elements panel.
 //!
-//! Keys on the tree: ↑↓ Home End PageUp PageDown move, ← / → collapse and
+//! The virtualized DOM tree (Chrome's look: disclosure triangles, syntax
+//! colors, `…` for collapsed children, badges, the selected row's `== $0`),
+//! inline attribute and text editors, the context menu, the search bar (⌘F)
+//! and breadcrumbs; and the sidebar's Layout, Event Listeners and Properties
+//! panes.
+//!
+//! Keys on the tree: ↑↓ Home End `PageUp` `PageDown` move, ← / → collapse and
 //! expand (or step to the parent / first child), ⌥→ expands recursively, ⏎
 //! edits the first attribute, Delete / Backspace removes, H hides, ⌘Z / ⇧⌘Z
 //! undo and redo, ⌥↑ / ⌥↓ move the element, ⌘F finds, Esc closes the search
@@ -377,10 +379,10 @@ fn mount_find(ui: &mut Ui<Devtools>, root: NodeId) -> Find {
 	let next = button(ui, Icon::Chev, "Next match", "⏎");
 	let close = button(ui, Icon::X, "Close search", "Esc");
 	ui.on(prev, EventKind::Click, |dt: &mut Devtools, _| {
-		dt.send(Request::Elements(R::SearchStep(false)))
+		dt.send(Request::Elements(R::SearchStep(false)));
 	});
 	ui.on(next, EventKind::Click, |dt: &mut Devtools, _| {
-		dt.send(Request::Elements(R::SearchStep(true)))
+		dt.send(Request::Elements(R::SearchStep(true)));
 	});
 	ui.on(close, EventKind::Click, |dt: &mut Devtools, _| close_find(dt));
 	ui.on(input, EventKind::Input, move |dt: &mut Devtools, _| {
@@ -605,7 +607,7 @@ fn tree_hover(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// Whether `ev` is ⌘ (Ctrl off macOS).
-fn cmd(ev: &Event) -> bool {
+const fn cmd(ev: &Event) -> bool {
 	if cfg!(target_os = "macos") {
 		ev.mods.meta
 	} else {
@@ -689,10 +691,10 @@ fn tree_key(dt: &mut Devtools, ev: &mut Event) {
 		Key::Home => select(dt, first),
 		Key::End => select(dt, last),
 		Key::PageUp => {
-			select(dt, cursor.map(|c| step(c, -page.cast_signed()).or(first).unwrap_or(c)))
+			select(dt, cursor.map(|c| step(c, -page.cast_signed()).or(first).unwrap_or(c)));
 		},
 		Key::PageDown => {
-			select(dt, cursor.map(|c| step(c, page.cast_signed()).or(last).unwrap_or(c)))
+			select(dt, cursor.map(|c| step(c, page.cast_signed()).or(last).unwrap_or(c)));
 		},
 		Key::Left => {
 			let Some((c, r)) = cursor.zip(cur) else {
@@ -735,7 +737,7 @@ fn tree_key(dt: &mut Devtools, ev: &mut Event) {
 		},
 		Key::Delete | Key::Backspace => send_on(dt, cur.as_ref(), R::Remove),
 		Key::Char(c) if c.eq_ignore_ascii_case(&'h') && !alt => {
-			send_on(dt, cur.as_ref(), R::ToggleHidden)
+			send_on(dt, cur.as_ref(), R::ToggleHidden);
 		},
 		_ => return,
 	}
@@ -778,8 +780,7 @@ fn edit(dt: &mut Devtools, i: usize, field: Field) {
 			.attrs
 			.iter()
 			.find(|(k, _)| k == n)
-			.map(|(_, v)| v.clone())
-			.unwrap_or_default(),
+			.map_or_default(|(_, v)| v.clone()),
 		Field::Name(n) => n.clone(),
 		Field::Add => String::new(),
 		Field::Text => r.text.clone(),
@@ -869,9 +870,8 @@ fn tab_editor(dt: &mut Devtools, back: bool) {
 	else {
 		return;
 	};
-	let names: Vec<String> = row(dt, i)
-		.map(|r| r.attrs.into_iter().map(|(k, _)| k).collect())
-		.unwrap_or_default();
+	let names: Vec<String> =
+		row(dt, i).map_or_default(|r| r.attrs.into_iter().map(|(k, _)| k).collect());
 	let at = |n: &str| names.iter().position(|k| k == n);
 	let next = match (&field, back) {
 		(Field::Name(n), false) => Some(Field::Value(n.clone())),

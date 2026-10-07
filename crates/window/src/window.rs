@@ -58,10 +58,11 @@ use crate::{
 /// the host after the event that requested them, and their end reaches the
 /// source element as `DragEnd`.
 ///
-/// ⌥⌘I (Ctrl+Shift+I off macOS) opens and closes the devtools on the
-/// window ([`crate::devtools`]): a second window whose agent the window
-/// serves after every update and wake, shows input first and feeds frame
-/// timing, and which may override the document's media features and drive
+/// ⌥⌘I (Ctrl+Shift+I off macOS) and F12 open and close the devtools on the
+/// window ([`crate::devtools`]; an app that binds the toggle itself asks
+/// through [`crate::System::toggle_devtools`]): a second window whose agent
+/// the window serves after every update and wake, shows input first and feeds
+/// frame timing, and which may override the document's media features and drive
 /// its timeline.
 ///
 /// The document's web views
@@ -679,7 +680,13 @@ impl<D: Doc> DocWindow<D> {
 			{
 				title.clone_into(&mut self.title);
 			}
+			#[cfg(not(target_arch = "wasm32"))]
+			let devtools = system.take_devtools();
 			let events = system.take_events();
+			#[cfg(not(target_arch = "wasm32"))]
+			if devtools {
+				self.toggle_devtools(host);
+			}
 			if events.is_empty() {
 				return;
 			}
@@ -948,6 +955,7 @@ impl<D: Doc> DocWindow<D> {
 		#[cfg(not(target_arch = "wasm32"))]
 		if self.name != crate::devtools::NAME
 			&& let Some(toggle) = crate::devtools::toggle_key(&event)
+			&& self.doc.devtools_shortcut()
 		{
 			if toggle {
 				self.toggle_devtools(host);

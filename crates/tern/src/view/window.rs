@@ -689,6 +689,12 @@ impl Doc for Tern {
 		Some(&mut self.system)
 	}
 
+	/// The keymap binds the devtools (`devtools`: ⌥⌘I, F12), so they can be
+	/// rebound or unbound and F12 reaches programs once it is.
+	fn devtools_shortcut(&mut self) -> bool {
+		false
+	}
+
 	fn web_calls(&mut self) -> Option<&mut WebCalls> {
 		Some(self.automation.web_calls())
 	}

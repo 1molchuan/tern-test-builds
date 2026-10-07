@@ -489,7 +489,11 @@ impl Devtools {
 			Key::Char(c)
 				if cmd
 					&& c.eq_ignore_ascii_case(&'i')
-					&& if cfg!(target_os = "macos") { mods.alt } else { mods.shift } =>
+					&& if cfg!(target_os = "macos") {
+						mods.alt
+					} else {
+						mods.shift
+					} =>
 			{
 				self.close();
 				true

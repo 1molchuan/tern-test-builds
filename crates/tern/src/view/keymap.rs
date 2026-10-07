@@ -719,6 +719,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("apple:shift+cmd+e", "focus_files"),
 	("pc:ctrl+digit_0", "focus_files"),
 	("shift+cmd+i", "inbox"),
+	// Chrome's: ⌥⌘I, and F12 everywhere (PCs' Ctrl+Shift+I is the inbox).
+	("apple:alt+cmd+i", "devtools"),
+	("f12", "devtools"),
 	("apple:cmd+,", "preferences"),
 	("pc:ctrl+,", "preferences"),
 	("pc:ctrl+shift+f2", "open_config"),

@@ -582,6 +582,7 @@ fn update_requests_frames_for_transitions_its_own_restyle_starts() {
 #[test]
 fn flat_keyframe_stretches_wake_at_their_next_change_instead_of_ticking() {
 	let mut doc = Document::new();
+	#[expect(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 	let errors = doc.add_sheet(
 		"test.css",
 		"@keyframes blink{0%,50%{opacity:1}75%,100%{opacity:0}}@keyframes \

@@ -364,6 +364,15 @@ pub trait Doc: HasUi + 'static {
 		false
 	}
 
+	/// Whether the runtime's devtools shortcut (⌥⌘I, Ctrl+Shift+I off
+	/// macOS, F12) opens the devtools on this document's window. An app
+	/// whose own keymap binds the toggle, so people can rebind or unbind it,
+	/// returns `false` and calls
+	/// [`System::toggle_devtools`](crate::System::toggle_devtools) instead.
+	fn devtools_shortcut(&mut self) -> bool {
+		true
+	}
+
 	/// Edit ▸ Paste (the paste shortcut or Edit menu command, a host paste
 	/// command, the scenario's paste key) is about to insert the clipboard's
 	/// text into the focused field: return `true` to paste yourself instead,

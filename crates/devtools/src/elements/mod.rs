@@ -1,8 +1,10 @@
-//! Elements: the agent side. Keeps the expanded set and flattens the
-//! expanded part of the inspected DOM into [`Row`]s (opening tags, inline
-//! short text, text nodes, `::before`/`::after`, closing tags), applies DOM
-//! edits undoably, searches, copies, forces element states, and publishes
-//! the Layout, Event Listeners and Properties panes for the selection.
+//! Elements: the agent side.
+//!
+//! Keeps the expanded set and flattens the expanded part of the inspected DOM
+//! into [`Row`]s (opening tags, inline short text, text nodes,
+//! `::before`/`::after`, closing tags), applies DOM edits undoably, searches,
+//! copies, forces element states, and publishes the Layout, Event Listeners
+//! and Properties panes for the selection.
 //!
 //! Publishing costs what the expanded tree shows: collapsed subtrees are
 //! never visited, the overlay subtree is skipped, and while the document
@@ -100,7 +102,7 @@ impl Badges {
 }
 
 /// One line of the Elements tree.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
 	/// The node it shows.
 	pub node:         NodeId,
@@ -348,7 +350,7 @@ enum Edit {
 	/// The class list changed.
 	Classes { node: NodeId, old: Vec<String>, new: Vec<String> },
 	/// The inline style changed.
-	Style { node: NodeId, old: Option<InlineStyle>, new: Option<InlineStyle> },
+	Style { node: NodeId, old: Box<Option<InlineStyle>>, new: Box<Option<InlineStyle>> },
 	/// The text changed.
 	Text { node: NodeId, old: String, new: String },
 	/// The node moved: `(parent, next sibling)`, `None` while detached.
@@ -481,6 +483,8 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, requ
 				doc.style(node).text(Property::Visibility, "hidden");
 			}
 			let new = doc.node(node).inline.as_deref().cloned();
+			let old = Box::new(old);
+			let new = Box::new(new);
 			commit(state, cx, Edit::Style { node, old, new });
 		},
 		Request::Duplicate(node) => duplicate(state, cx, node),
@@ -621,7 +625,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	}
 	if cx.view.side_shows(SideTab::Properties) {
 		let doc = cx.target.document();
-		let props = selected.map(|n| properties(doc, n)).unwrap_or_default();
+		let props = selected.map_or_default(|n| properties(doc, n));
 		if props != model.properties {
 			model.properties = props;
 			changed = true;
@@ -725,10 +729,10 @@ fn apply(doc: &mut Document, edit: &Edit, forward: bool) {
 			None => doc.remove_attr(*node, name),
 		},
 		Edit::Classes { node, old, new } => {
-			set_classes(doc, *node, pick::<Vec<String>>(forward, old, new))
+			set_classes(doc, *node, pick::<Vec<String>>(forward, old, new));
 		},
 		Edit::Style { node, old, new } => {
-			doc.set_style(*node, pick(forward, old, new).clone().unwrap_or_default());
+			doc.set_style(*node, (**pick(forward, old, new)).clone().unwrap_or_default());
 		},
 		Edit::Text { node, old, new } => doc.set_text(*node, pick::<String>(forward, old, new)),
 		Edit::Place { node, from, to } => place(doc, *node, *pick(forward, from, to)),
@@ -816,7 +820,7 @@ fn attr_edit(cx: &mut Cx<'_>, node: NodeId, name: &str, value: Option<&str>) -> 
 				},
 				None => None,
 			};
-			(old != new).then_some(Edit::Style { node, old, new })
+			(old != new).then_some(Edit::Style { node, old: Box::new(old), new: Box::new(new) })
 		},
 		_ => {
 			let old = doc.attr(node, name).cloned();
@@ -1144,7 +1148,7 @@ fn flatten(doc: &Document, skip: Option<NodeId>, expanded: &FxHashSet<NodeId>, o
 			tag: tag.name(),
 			attrs: row_attrs(doc, node),
 			text: if inline {
-				only_text.map(|t| t.trim().to_owned()).unwrap_or_default()
+				only_text.map_or_default(|t| t.trim().to_owned())
 			} else {
 				String::new()
 			},
@@ -1249,8 +1253,7 @@ fn search(doc: &Document, skip: Option<NodeId>, query: &str) -> Vec<NodeId> {
 	let q = query.trim_start_matches('<').to_lowercase();
 	let selected: FxHashSet<NodeId> = doc
 		.query_all(query)
-		.map(|v| v.into_iter().collect())
-		.unwrap_or_default();
+		.map_or_default(|v| v.into_iter().collect());
 	let hit = |s: &str| s.to_lowercase().contains(&q);
 	let mut out = Vec::new();
 	let mut stack = vec![doc.root()];
@@ -1417,7 +1420,7 @@ fn layout(state: &State, doc: &Document, skip: Option<NodeId>, selected: Option<
 	}
 	let facts = selected
 		.filter(|n| !doc.node(*n).is_text())
-		.map(|node| {
+		.map_or_default(|node| {
 			let style = &doc.node(node).style.computed;
 			let display = style.keyword(Property::Display);
 			let mut props = vec![Property::Display];
@@ -1440,8 +1443,7 @@ fn layout(state: &State, doc: &Document, skip: Option<NodeId>, selected: Option<
 				.into_iter()
 				.map(|p| (p.name().to_owned(), style.get(p).css(p).to_string()))
 				.collect()
-		})
-		.unwrap_or_default();
+		});
 	Layout { containers, facts }
 }
 

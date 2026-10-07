@@ -1,7 +1,8 @@
 //! Chrome-style developer tools for [`stencil_ui`] documents.
 //!
-//! Every app on `stencil-window` gets them: ⌥⌘I (Ctrl+Shift+I off macOS)
-//! opens a devtools window beside the inspected one, `devtools` does it in a
+//! Every app on `stencil-window` gets them: ⌥⌘I (Ctrl+Shift+I off macOS) or
+//! F12 opens a devtools window beside the inspected one (apps with their own
+//! keymap bind the toggle there), `devtools` does it in a
 //! scenario. The window is itself a stencil-ui document ([`Devtools`]) with
 //! Chrome's panels carried over to the engine:
 //!

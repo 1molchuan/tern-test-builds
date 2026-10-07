@@ -175,7 +175,7 @@ pub fn dev<A: App>(color: bool) -> String {
 		"`devtools [open|close]` opens the devtools on the main window or document (Chrome's: \
 		 elements, styles, console, sources, performance, …) as the window or document `devtools`, \
 		 which `target devtools` then drives, or closes them. In a window, ⌥⌘I (Ctrl+Shift+I off \
-		 macOS) opens and closes them.",
+		 macOS) or F12 opens and closes them, unless the app binds the toggle in its own keymap.",
 	);
 	let world: Vec<(String, &str)> = A::World::usage()
 		.map(|form| (form.to_string(), form.help()))

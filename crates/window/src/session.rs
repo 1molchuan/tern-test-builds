@@ -942,8 +942,9 @@ impl<A: App> Session<A> {
 	/// Opens and closes the documents' requested context menus, and applies
 	/// their system requests (clipboard writes fill the headless clipboard;
 	/// titles name their accessibility trees; registration results reach the
-	/// documents).
+	/// documents; the main document's devtools toggle opens or closes them).
 	fn settle_menus(&mut self) {
+		let mut devtools = false;
 		for i in 0..self.slots.len() {
 			let pane = self.pane(i);
 			if pane.menus().is_some_and(Menus::settle) {
@@ -951,11 +952,7 @@ impl<A: App> Session<A> {
 				self.wants = true;
 			}
 			// No page shows headless: every web call fails at once.
-			let calls = self
-				.pane(i)
-				.web_calls()
-				.map(WebCalls::take)
-				.unwrap_or_default();
+			let calls = self.pane(i).web_calls().map_or_default(WebCalls::take);
 			for (node, call, _) in calls {
 				let result = Err(String::from("a headless session shows no pages"));
 				self
@@ -970,6 +967,7 @@ impl<A: App> Session<A> {
 				continue;
 			};
 			system.sync_secure_input(focused, password);
+			devtools |= i == 0 && system.take_devtools();
 			let copied = system.settle();
 			let title = system.title().map(str::to_owned);
 			let events = system.take_events();
@@ -988,6 +986,13 @@ impl<A: App> Session<A> {
 				}
 				pane.system_event(event);
 				self.wants = true;
+			}
+		}
+		if devtools {
+			if self.devtools.is_some() {
+				self.close_devtools();
+			} else {
+				self.open_devtools();
 			}
 		}
 	}
@@ -2349,6 +2354,10 @@ mod tests {
 
 		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
 			let mut ui = Ui::new();
+			#[expect(
+				clippy::literal_string_with_formatting_args,
+				reason = "test CSS contains braces"
+			)]
 			ui.add_sheet("page.css", "body{margin:0}.page{height:80px}");
 			let body = ui.body();
 			let mut div = |parent, class: &str| {
@@ -2442,6 +2451,10 @@ mod tests {
 
 		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
 			let mut ui = Ui::new();
+			#[expect(
+				clippy::literal_string_with_formatting_args,
+				reason = "test CSS contains braces"
+			)]
 			ui.add_sheet("pad.css", "body{margin:0}div{height:80px}");
 			let pad = ui.create(stencil_ui::Tag::Div);
 			let body = ui.body();
@@ -3119,11 +3132,14 @@ mod tests {
 		]);
 	}
 
-	/// A button counting its clicks and a box whose opacity transitions
-	/// over a second once the button is clicked.
+	/// A button counting its clicks, a box whose opacity transitions over a
+	/// second once the button is clicked, and a button toggling the
+	/// devtools as an app's own key binding would.
 	struct Lab {
 		/// The UI.
 		ui:     Ui<Self>,
+		/// Its system integration.
+		system: crate::System,
 		/// Clicks the button heard.
 		clicks: u32,
 		/// The button.
@@ -3138,7 +3154,11 @@ mod tests {
 		}
 	}
 
-	impl Doc for Lab {}
+	impl Doc for Lab {
+		fn system(&mut self) -> Option<&mut crate::System> {
+			Some(&mut self.system)
+		}
+	}
 
 	impl App for Lab {
 		type World = NoWorld<Self>;
@@ -3169,7 +3189,12 @@ mod tests {
 				let fade = lab.fade;
 				lab.ui.add_class(fade, "on");
 			});
-			Ok(Self { ui, clicks: 0, go, fade })
+			let tools = ui.create(stencil_ui::Tag::Div);
+			ui.add_class(tools, "tools");
+			ui.set_style(tools, "position:absolute;left:10px;top:150px;width:40px;height:20px");
+			ui.append(body, tools);
+			ui.on(tools, EventKind::Click, |lab: &mut Self, _| lab.system.toggle_devtools());
+			Ok(Self { ui, system: crate::System::default(), clicks: 0, go, fade })
 		}
 	}
 
@@ -3215,6 +3240,19 @@ mod tests {
 		assert_eq!(session.names(), "main");
 		assert_eq!(overlay(&mut session), 0, "the overlay left with the devtools");
 		assert!(session.control("target devtools").0.is_err());
+	}
+
+	#[test]
+	fn an_apps_own_devtools_binding_opens_and_closes_them() {
+		let out = tempfile::tempdir().expect("a temp dir");
+		let mut session = lab(out.path());
+		let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
+
+		run(&mut session, "click .tools");
+		assert_eq!(session.names(), "main, devtools");
+		run(&mut session, "click .tools");
+		assert_eq!(session.names(), "main");
+		assert_eq!(overlay(&mut session), 0);
 	}
 
 	#[test]

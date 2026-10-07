@@ -393,6 +393,9 @@ pub struct System {
 	registered:        bool,
 	/// Failures and results of the last pushes, for the document.
 	events:            Vec<SystemEvent>,
+	/// The document asked to open or close its devtools
+	/// ([`System::toggle_devtools`]).
+	devtools:          bool,
 	/// Results of calls running on worker threads.
 	#[cfg(not(target_arch = "wasm32"))]
 	inbox:             Arc<Mutex<Vec<SystemEvent>>>,
@@ -452,6 +455,24 @@ impl System {
 	/// [`SystemEvent::Dialog`] with the returned id.
 	pub fn message_box(&mut self, message: MessageBox) -> DialogId {
 		self.dialog(Dialog::Message(message))
+	}
+
+	/// Opens the devtools on the document's window, or closes them: what the
+	/// runtime's ⌥⌘I / F12 does, for an app whose own keymap binds the
+	/// toggle ([`Doc::devtools_shortcut`](crate::Doc::devtools_shortcut)).
+	/// Headless, it opens the companion `devtools` as the scenario's
+	/// `devtools` does; windows that cannot open a second window (Windows,
+	/// iOS) log why.
+	pub fn toggle_devtools(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.record(json!({ "op": "devtools" }));
+		self.devtools = true;
+	}
+
+	/// Whether [`System::toggle_devtools`] was called since the last take.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) const fn take_devtools(&mut self) -> bool {
+		std::mem::replace(&mut self.devtools, false)
 	}
 
 	/// Opens `url` in its default app (the browser for web URLs).

@@ -112,8 +112,10 @@ pub struct Cascade {
 	/// SVG presentation attributes: declarations ranking above the
 	/// user-agent rules and below every author rule.
 	pub hints:     Vec<TracedDeclaration>,
-	/// Matched rules, highest priority first: the element's, then each
-	/// pseudo-element's (in the order their first rule matched).
+	/// Matched rules, highest priority first: the element's, then those of
+	/// each pseudo-element it has (a generated `::before`/`::after` box, a
+	/// marker, a placeholder, a `::selection` style), in the order their
+	/// first rule matched.
 	pub rules:     Vec<TracedRule>,
 	/// Ancestors with inherited declarations, nearest first.
 	pub inherited: Vec<InheritedTrace>,
@@ -526,10 +528,20 @@ impl Document {
 			let hints = trace.own(HINTS);
 			out.hints = trace.take(HINTS, hints);
 			out.rules = trace.own_rules(self, element);
-			// Pseudo-elements, each in the order its first rule matched.
+			// The pseudo-elements the element has, each in the order its
+			// first rule matched.
+			let style = &self.nodes[element].style;
+			let has = |kind: PseudoElement| match kind {
+				PseudoElement::Before => style.before.is_some(),
+				PseudoElement::After => style.after.is_some(),
+				PseudoElement::Marker => style.marker.is_some(),
+				PseudoElement::Placeholder => style.placeholder.is_some(),
+				PseudoElement::Selection => style.selection.is_some(),
+				PseudoElement::WebkitScrollbar => style.hide_scrollbar,
+			};
 			let mut kinds: Vec<PseudoElement> = Vec::new();
 			for kind in matched.iter().filter_map(|m| m.pseudo) {
-				if !kinds.contains(&kind) {
+				if !kinds.contains(&kind) && has(kind) {
 					kinds.push(kind);
 				}
 			}
