@@ -43,8 +43,11 @@
 		padding-bottom: 0;
 	}
 }
-/* shrinks with the row; its card keeps its height, overflowing */
+/* shrinks with the row; its card keeps its height, overflowing. Never wider
+   than the stack: long titles ellipsize instead of pushing the card out of
+   the window. */
 .tn-bn-in {
+	min-width: 0;
 	min-height: 0;
 }
 
@@ -212,9 +215,10 @@
 	min-width: 0;
 	line-height: 17px;
 }
+/* the pane's label takes the row; the session beside it keeps up to 40% */
 .tn-bn-t {
-	flex: none;
-	max-width: 70%;
+	flex: 0 1 auto;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -224,7 +228,8 @@
 	color: var(--t1);
 }
 .tn-bn-s {
-	min-width: 0;
+	flex: none;
+	max-width: 40%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;

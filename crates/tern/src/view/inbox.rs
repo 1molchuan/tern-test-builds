@@ -65,10 +65,10 @@ pub(super) struct Row {
 	pub(super) pane:   u64,
 	/// What happened.
 	pub(super) alert:  Alert,
-	/// The tab's title (a parked pane's own label: it is in no tab).
+	/// What the pane is called: the name you gave its tab when it is alone
+	/// there, else its own label (never another pane's title through its
+	/// tab's).
 	pub(super) label:  String,
-	/// The pane's label, when its tab is split and it says something else.
-	pub(super) sub:    Option<String>,
 	/// One line of detail.
 	pub(super) detail: String,
 	/// Repeats since the pane was seen.
@@ -81,20 +81,16 @@ impl Row {
 	/// Entry `e` as shown; `None` once its pane is gone.
 	pub(super) fn of(s: &Session, e: &Entry) -> Option<Self> {
 		let own = s.pane(e.pane)?.label();
-		let (label, sub) = match s.pane_tab(e.pane) {
-			Some(tab) => {
-				let label = s.tab_title(tab);
-				let sub = (tab.root.leaves().len() > 1 && own != label).then_some(own);
-				(label, sub)
-			},
-			None => (own, None),
-		};
+		let label = s
+			.pane_tab(e.pane)
+			.filter(|tab| tab.root.leaves().len() == 1)
+			.and_then(|tab| tab.name.clone())
+			.unwrap_or(own);
 		Some(Self {
 			seq: e.seq,
 			pane: e.pane,
 			alert: e.alert,
 			label,
-			sub,
 			detail: e.detail.clone(),
 			count: e.count,
 			ago: e.at.map(|at| ago(at.elapsed())),
@@ -102,7 +98,8 @@ impl Row {
 	}
 
 	/// The line beside the label: the detail, else what happened in words
-	/// (a detail that would only repeat the label); and whether it is a
+	/// (a detail that would only repeat the label, as an agent's finished
+	/// turn and a bell record the pane's label); and whether it is a
 	/// machine string (a command, a title) set in mono rather than prose (a
 	/// phrase, a program's message).
 	pub(super) fn line(&self) -> (String, bool) {
@@ -487,7 +484,7 @@ fn list(app: &mut Tern, groups: &[Group]) {
 	select(app);
 }
 
-/// One entry row in `host`: icon · label (pane) · detail · count, age ·
+/// One entry row in `host`: icon · the pane's label · detail · count, age ·
 /// dismiss. `index` staggers its arrival.
 fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 	let (icon, tone) = look(row.alert);
@@ -507,22 +504,13 @@ fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 	Component::<Tern>::mount(icon, ui, r.ic);
 	ui.toggle_class(r.det, "mono", mono);
 	ui.style(r.root).var("--i", index.min(12));
-	if let Some(sub) = &row.sub {
-		let s = ui!(ui, r.root => <span class="tn-ib-sub">{sub.clone()}</span>).root;
-		ui.insert_before(r.root, s, Some(r.det));
-	}
 	if row.count > 1 {
 		ui!(ui, r.meta => <span class="tn-ib-x-n" title="Times since you looked">{format!("×{}", row.count)}</span>);
 	}
 	if let Some(ago) = &row.ago {
 		ui!(ui, r.meta => <span>{ago.clone()}</span>);
 	}
-	let sub = row
-		.sub
-		.as_deref()
-		.map(|s| format!(" · {s}"))
-		.unwrap_or_default();
-	ui.set_attr(r.root, "title", format!("{what} · {}{sub} · {detail}", row.label));
+	ui.set_attr(r.root, "title", format!("{what} · {} · {detail}", row.label));
 	let (root, seq) = (r.root, row.seq);
 	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
 		if let Some(i) = app.inbox.rows.iter().position(|&(n, ..)| n == root)

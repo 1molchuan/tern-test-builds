@@ -6,9 +6,10 @@
 //! on you or done with its turn, a long command that finished, a program
 //! that failed; never a bell) slides in from the right as a glass card under
 //! the layout's bar (under Carly while she shows), newest on top: the pane's
-//! app icon wearing the alert's badge, its tab (the pane and the session when
-//! they say more) and the entry's line. A newer entry for a pane whose card
-//! is up shows on that card, which nudges.
+//! app icon wearing the alert's badge, the pane's label (and its session when
+//! it is another one) and what happened. A newer entry for a pane whose card
+//! is up shows on that card, which nudges. A card is never wider than the
+//! stack: long labels ellipsize.
 //!
 //! A card leaves one of four ways:
 //! - **Seen**: its entries went (a click on it goes to the pane, focusing it
@@ -132,11 +133,11 @@ struct Banner {
 	card:    NodeId,
 	/// The app icon and its badge.
 	icon:    NodeId,
-	/// The tab.
+	/// The pane's label.
 	title:   NodeId,
-	/// The pane and the session, when they say more.
+	/// The pane's session, when it is another one.
 	sub:     NodeId,
-	/// The entry's line.
+	/// What happened.
 	body:    NodeId,
 	/// The timer sending it into the bell.
 	timer:   Option<TimerId>,
@@ -150,16 +151,16 @@ struct Banner {
 	shown:   Option<Shown>,
 }
 
-/// What a card shows: its newest entry still listed, where that is and the
-/// pane's app icon.
+/// What a card shows: its newest entry still listed, the pane's session
+/// when it is another one and the pane's app icon.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Shown {
 	/// The entry.
-	row:   Row,
-	/// The pane and the session, when they say more than the tab.
-	place: String,
+	row:     Row,
+	/// The pane's session's name when it is not the current one, else empty.
+	session: String,
 	/// The pane's program alone (the card is about the pane, not its state).
-	face:  Option<Card>,
+	face:    Option<Card>,
 }
 
 impl Shown {
@@ -176,18 +177,11 @@ impl Shown {
 			.map(|t| t.space)
 			.filter(|&id| id != s.space)
 			.and_then(|id| s.space_of(id))
-			.map(|sp| sp.name.clone());
-		let place = row
-			.sub
-			.iter()
-			.chain(&session)
-			.map(String::as_str)
-			.collect::<Vec<_>>()
-			.join(" · ");
+			.map_or_default(|sp| sp.name.clone());
 		let face = s
 			.pane(row.pane)
 			.map(|p| Card { busy: false, alert: false, ..Card::of(p) });
-		Some(Self { row, place, face })
+		Some(Self { row, session, face })
 	}
 }
 
@@ -428,8 +422,8 @@ fn create(app: &mut Tern, e: &Entry) -> NodeId {
 }
 
 /// Shows card `slot`'s newest entry when it changed ([`Shown`]): the
-/// pane's app icon wearing the alert's badge, the tab (the pane, the
-/// session when it is another one) and the line.
+/// pane's app icon wearing the alert's badge, the pane's label (its session
+/// when it is another one) and the line.
 fn fill(app: &mut Tern, slot: NodeId) {
 	let Some(b) = banner(app, slot) else {
 		return;
@@ -450,7 +444,7 @@ fn fill(app: &mut Tern, slot: NodeId) {
 	ui.add_class(badge, tone);
 	Component::<Tern>::mount(kind, ui, badge);
 	ui.set_text(title, &row.label);
-	ui.set_text(sub, &want.place);
+	ui.set_text(sub, &want.session);
 	ui.set_text(body, &line);
 	ui.toggle_class(body, "mono", mono);
 	ui.set_attr(card, "aria-label", format!("{}: {line}", row.label));

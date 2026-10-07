@@ -10,6 +10,11 @@
 //!   comes instead) springs it back too: before, the card kept the lost press
 //!   and stayed where the drag left it.
 //!
+//! A card about a pane with a long label, in a split tab with another name,
+//! stays inside the window (before, its unbroken title widened it past the
+//! window's right edge) and says which pane and what happened, without the
+//! tab's name or the label twice.
+//!
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock.
 
 mod hermetic;
@@ -24,6 +29,15 @@ const VIEWPORT: Viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 }
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	let (result, _) = session.control(line);
 	result.unwrap_or_else(|e| panic!("{line}: {e}"))
+}
+
+/// The text of the first element matching `selector`.
+fn text(session: &mut Session<Tern>, selector: &str) -> String {
+	let tree = run(session, &format!("tree {selector}")).expect("tree");
+	tree["nodes"][0]["text"]
+		.as_str()
+		.unwrap_or_else(|| panic!("no {selector}: {tree}"))
+		.to_owned()
 }
 
 /// The card's layout box (`[x, y, w, h]`, viewport px; its place, before
@@ -85,6 +99,44 @@ fn sliding(session: &mut Session<Tern>) -> bool {
 				.iter()
 				.any(|p| p.as_str().is_some_and(|p| p.contains("tn-bn-card")))
 		})
+}
+
+#[test]
+fn a_banner_about_a_long_label_fits_and_names_the_pane() {
+	let mut session = hermetic::session("banner-long");
+	let out = std::env::temp_dir().join(format!("stencil-banner-long-out-{}", std::process::id()));
+	std::fs::create_dir_all(&out).expect("output directory");
+	session
+		.open("banner-long", out, VIEWPORT, false, "")
+		.expect("tern boots");
+	// The pane's label is its directory's name.
+	let pane = "rewrite-unreleased-tern-changelog-entries-and-more-words-that-run-long";
+	let tab = "IPV6: Find tdpServer vulnerability";
+	let dir = std::env::temp_dir()
+		.join(format!("stencil-banner-long-{}", std::process::id()))
+		.join(pane);
+	std::fs::create_dir_all(&dir).expect("pane directory");
+	for line in [
+		"ready".to_owned(),
+		"split right".to_owned(),
+		"ready".to_owned(),
+		format!("rename \"{tab}\""),
+		format!("run \"cd '{}'\"", dir.display()),
+		"ready".to_owned(),
+		"window-focus off".to_owned(),
+		"alert agent-done".to_owned(),
+		"wait 800".to_owned(),
+	] {
+		run(&mut session, &line);
+	}
+	let [x, _, w, _] = card(&mut session);
+	let width = f64::from(VIEWPORT.width);
+	assert!(x >= 0.0 && x + w <= width, "the card fits the window: x {x}, w {w}");
+	let card = text(&mut session, ".tn-bn-card");
+	assert_eq!(text(&mut session, ".tn-bn-t"), pane, "the card names the pane");
+	assert!(!card.contains(tab), "the tab's name stays off the card: {card}");
+	assert_eq!(card.matches(pane).count(), 1, "the label shows once: {card}");
+	let _ = std::fs::remove_dir_all(dir.parent().expect("parent"));
 }
 
 #[test]
