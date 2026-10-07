@@ -194,7 +194,7 @@ impl Daemon {
 				wrote_at: Instant::now(),
 				window,
 				omp: None,
-				resume: None,
+				typed: None,
 				plugin: Some(launch.clone()),
 				inbox: Some(inbox),
 				running: None,

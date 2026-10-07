@@ -202,6 +202,17 @@
 //! `{"id":N,"browser":ANSWER}`. The relay serves it as any other script,
 //! and it depends on no protocol level.
 //!
+//! # Forks
+//!
+//! omp's `/fork` in a pane asks over the same JSON frames
+//! (`{"id":N,"fork":{"block":TERN_PANE}}`) to go on in a block of its own:
+//! the daemon splits that block in its window's structure, starts the new
+//! block running the pane's omp again on a fork of the session file it
+//! reported (`--fork FILE`, as a crash restore relaunches it with
+//! `--resume`), focuses it and publishes the structure as a script's split
+//! does. The omp that asked keeps its session; one whose daemon lists no
+//! `fork` in its welcome forks in place.
+//!
 //! # Screen sharing
 //!
 //! The daemon shares its machine's display with any client it admits (a

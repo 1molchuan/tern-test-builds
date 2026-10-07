@@ -30,8 +30,11 @@
 //! prompt style it had), and the structure the next window's welcome offers
 //! marks it `"restored": true` (its window drops the agent command it
 //! named). A shell that was running an omp gets `omp --resume FILE` typed
-//! at its first prompt ([`typed_resume`]), so that omp comes back in it as
+//! at its first prompt ([`typed_reopen`]), so that omp comes back in it as
 //! if typed again. The daemon's own saves replace the file from then on.
+//!
+//! The same relaunch starts the pane an omp forks into, with `--fork` in
+//! place of `--resume` ([`Reopen`]).
 
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
@@ -66,28 +69,67 @@ const STATE_CAP: usize = 64 << 20;
 const FILE: &str = "daemon.state";
 /// The OSC 1337 user variable omp sets to its session file's absolute path.
 pub(super) const OMP_SESSION_VAR: &str = "omp_session_file";
-/// What a POSIX shell's relaunched agent command gets appended: the session
-/// file is the shell's first positional parameter, never spliced into the
-/// command.
-const POSIX_RESUME: &str = " --resume \"$1\"";
-/// What a fish relaunched agent command gets appended: fish puts every
-/// argument after `-c COMMAND` in `$argv`, so the file is its second.
-const FISH_RESUME: &str = " --resume \"$argv[2]\"";
 /// The first argument after `-c COMMAND` in a POSIX shell's (its `$0`) or
 /// fish's (`$argv[1]`) relaunched agent command.
 const RELAUNCHED: &str = "tern";
-/// What a PowerShell relaunched agent command gets appended, before the
-/// session file's escaped text and a closing `'`: PowerShell joins all after
-/// `-c` into one command, so the file goes in as a single-quoted literal.
-const POWERSHELL_RESUME: &str = " --resume '";
-/// What a restored login shell is typed before the session file (escaped
-/// for its single quotes) and a closing `'` to resume the omp it ran
-/// ([`typed_resume`]).
-const TYPED_RESUME: &str = "omp --resume '";
+
+/// How a relaunched omp opens the session file it is handed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reopen {
+	/// `--resume`: it goes on with that session (a restored pane).
+	Resume,
+	/// `--fork`: it goes on with a copy of that session under an id of its
+	/// own (the pane an omp forks into: `fork` in [`super::json`]).
+	Fork,
+}
+
+impl Reopen {
+	/// Every way, to recognize the relaunches each made.
+	const ALL: [Self; 2] = [Self::Resume, Self::Fork];
+
+	/// What a POSIX shell's relaunched agent command gets appended: the
+	/// session file is the shell's first positional parameter, never spliced
+	/// into the command.
+	const fn posix(self) -> &'static str {
+		match self {
+			Self::Resume => " --resume \"$1\"",
+			Self::Fork => " --fork \"$1\"",
+		}
+	}
+
+	/// What a fish relaunched agent command gets appended: fish puts every
+	/// argument after `-c COMMAND` in `$argv`, so the file is its second.
+	const fn fish(self) -> &'static str {
+		match self {
+			Self::Resume => " --resume \"$argv[2]\"",
+			Self::Fork => " --fork \"$argv[2]\"",
+		}
+	}
+
+	/// What a PowerShell relaunched agent command gets appended, before the
+	/// session file's escaped text and a closing `'`: PowerShell joins all
+	/// after `-c` into one command, so the file goes in as a single-quoted
+	/// literal.
+	const fn powershell(self) -> &'static str {
+		match self {
+			Self::Resume => " --resume '",
+			Self::Fork => " --fork '",
+		}
+	}
+
+	/// What a login shell is typed before the session file (escaped for its
+	/// single quotes) and a closing `'` ([`typed_reopen`]).
+	const fn typed(self) -> &'static str {
+		match self {
+			Self::Resume => "omp --resume '",
+			Self::Fork => "omp --fork '",
+		}
+	}
+}
 
 /// The shell a pane runs in ([`crate::profile::shell`]), which decides how
 /// a relaunch of its `-c COMMAND` passes it the session file, and how a
-/// [`typed_resume`] quotes it.
+/// [`typed_reopen`] quotes it.
 #[derive(Clone, Copy)]
 pub(super) enum Flavor {
 	/// A POSIX shell (`zsh`, `bash`, `sh`): the file is its first positional
@@ -117,12 +159,12 @@ impl Flavor {
 		}
 	}
 
-	/// What a relaunched command gets appended before the file argument, in
-	/// the shells that pass it as one.
-	const fn resume(self) -> &'static str {
+	/// What a command relaunched to `reopen` its session file gets appended
+	/// before the file argument, in the shells that pass it as one.
+	const fn suffix(self, reopen: Reopen) -> &'static str {
 		match self {
-			Self::Fish => FISH_RESUME,
-			Self::Posix | Self::PowerShell => POSIX_RESUME,
+			Self::Fish => reopen.fish(),
+			Self::Posix | Self::PowerShell => reopen.posix(),
 		}
 	}
 
@@ -152,13 +194,17 @@ const fn powershell_quote(c: char) -> bool {
 	matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}')
 }
 
-/// `command` as a PowerShell relaunch left it: the command it ran again and
-/// the session file it resumed, when it ends in [`POWERSHELL_RESUME`] and a
-/// well-formed single-quoted literal (the file, unescaped).
-fn powershell_resumed(command: &str) -> Option<(&str, String)> {
-	command
-		.rmatch_indices(POWERSHELL_RESUME)
-		.find_map(|(at, resume)| Some((&command[..at], unquote(&command[at + resume.len()..])?)))
+/// `command` as a PowerShell relaunch left it: the command it ran again,
+/// the session file it opened and how, when it ends in a
+/// [`Reopen::powershell`] and a well-formed single-quoted literal (the
+/// file, unescaped).
+fn powershell_relaunched(command: &str) -> Option<(&str, String, Reopen)> {
+	command.rmatch_indices(" --").find_map(|(at, _)| {
+		let (reopen, literal) = Reopen::ALL
+			.into_iter()
+			.find_map(|reopen| Some((reopen, command[at..].strip_prefix(reopen.powershell())?)))?;
+		Some((&command[..at], unquote(literal)?, reopen))
+	})
 }
 
 /// The text of the PowerShell single-quoted literal whose opening quote
@@ -191,48 +237,67 @@ pub(super) fn session_file(value: &str) -> Option<&str> {
 	.then_some(value)
 }
 
-/// The arguments that run a saved agent pane's command again, resuming the
-/// omp session file it reported (`file`), in its shell `program`
-/// ([`relaunch_in`]); `None` in a shell of no known [`Flavor`].
-pub(super) fn relaunch(program: &str, args: &[String], file: Option<&str>) -> Option<Vec<String>> {
-	relaunch_in(Flavor::of(program)?, args, file)
+/// The arguments that run a saved agent pane's command again, opening the
+/// omp session file it reported (`file`) as `reopen` says, in its shell
+/// `program` ([`relaunch_in`]); `None` in a shell of no known [`Flavor`].
+pub(super) fn relaunch(
+	program: &str,
+	args: &[String],
+	file: Option<&str>,
+	reopen: Reopen,
+) -> Option<Vec<String>> {
+	relaunch_in(Flavor::of(program)?, args, file, reopen)
 }
 
 /// The arguments that run a saved agent pane's command again in a `shell`
-/// shell, resuming the omp session file it reported (`file`): `args` a
-/// login shell's `[FLAGS…, "-c", COMMAND]` (or such a relaunch, whose own
-/// file stands in when none was reported since) become
+/// shell, opening the omp session file it reported (`file`) as `reopen`
+/// says: `args` a login shell's `[FLAGS…, "-c", COMMAND]` become
 /// `[FLAGS…, "-c", COMMAND --resume "$1", "tern", FILE]` in a POSIX shell
-/// (`"$argv[2]"` in fish),
+/// (`"$argv[2]"` in fish; `--fork` to fork it),
 /// `[FLAGS…, "-c", "COMMAND --resume 'FILE'"]` in PowerShell (each quote in
-/// FILE doubled). `None` (restore a login shell) when `args` run no command
-/// or more than it, or the file is not an existing [`session_file`].
-fn relaunch_in(shell: Flavor, args: &[String], file: Option<&str>) -> Option<Vec<String>> {
+/// FILE doubled). `args` may be such a relaunch: its command runs again,
+/// and with no file reported since, it opens its own file the way it did.
+/// `None` (restore a login shell) when `args` run no command or more than
+/// it, or the file is not an existing [`session_file`].
+fn relaunch_in(
+	shell: Flavor,
+	args: &[String],
+	file: Option<&str>,
+	reopen: Reopen,
+) -> Option<Vec<String>> {
 	let at = args.iter().position(|a| a == "-c")?;
-	let (command, resumed) = match (shell, &args[at + 1..]) {
+	let (command, opened) = match (shell, &args[at + 1..]) {
 		(Flavor::Posix | Flavor::Fish, [command]) => (command.as_str(), None),
-		(Flavor::Posix | Flavor::Fish, [command, name, resumed]) if name == RELAUNCHED => {
-			(command.strip_suffix(shell.resume())?, Some(Cow::Borrowed(resumed.as_str())))
+		(Flavor::Posix | Flavor::Fish, [command, name, opened]) if name == RELAUNCHED => {
+			Reopen::ALL.into_iter().find_map(|was| {
+				let command = command.strip_suffix(shell.suffix(was))?;
+				Some((command, Some((Cow::Borrowed(opened.as_str()), was))))
+			})?
 		},
-		(Flavor::PowerShell, [command]) => match powershell_resumed(command) {
-			Some((command, resumed)) => (command, Some(Cow::Owned(resumed))),
+		(Flavor::PowerShell, [command]) => match powershell_relaunched(command) {
+			Some((command, opened, was)) => (command, Some((Cow::Owned(opened), was))),
 			None => (command.as_str(), None),
 		},
 		_ => return None,
 	};
-	let file = session_file(file.or(resumed.as_deref())?)?;
+	let (file, reopen) = match (file, &opened) {
+		(Some(file), _) => (file, reopen),
+		(None, Some((opened, was))) => (opened.as_ref(), *was),
+		(None, None) => return None,
+	};
+	let file = session_file(file)?;
 	if command.trim().is_empty() || !Path::new(file).is_file() {
 		return None;
 	}
 	let mut relaunched = args[..=at].to_vec();
 	match shell {
 		Flavor::Posix | Flavor::Fish => relaunched.extend([
-			format!("{command}{}", shell.resume()),
+			format!("{command}{}", shell.suffix(reopen)),
 			RELAUNCHED.to_owned(),
 			file.to_owned(),
 		]),
 		Flavor::PowerShell => {
-			let mut line = format!("{command}{POWERSHELL_RESUME}");
+			let mut line = format!("{command}{}", reopen.powershell());
 			shell.quote_into(file, &mut line);
 			line.push('\'');
 			relaunched.push(line);
@@ -241,13 +306,19 @@ fn relaunch_in(shell: Flavor, args: &[String], file: Option<&str>) -> Option<Vec
 	Some(relaunched)
 }
 
-/// What a restored login shell `program` (its `args` run no command) is
-/// typed at its first prompt to resume the omp its saved pane was running
-/// when the daemon stopped, which reported session file `file`: `omp
-/// --resume 'FILE'`, quoted for the shell. `None` when `args` run a command
-/// (`-c`: [`relaunch`] runs it again), the shell is of no known [`Flavor`],
-/// or the file is not an existing [`session_file`].
-pub(super) fn typed_resume(program: &str, args: &[String], file: Option<&str>) -> Option<String> {
+/// What a login shell `program` (its `args` run no command) is typed at its
+/// first prompt to open omp session file `file` as `reopen` says, quoted
+/// for the shell: `omp --resume 'FILE'` in a restored shell whose saved
+/// pane was running that omp, so it comes back as if typed again; `omp
+/// --fork 'FILE'` in a shell an omp forks into. `None` when `args` run a
+/// command (`-c`: [`relaunch`] runs it again), the shell is of no known
+/// [`Flavor`], or the file is not an existing [`session_file`].
+pub(super) fn typed_reopen(
+	program: &str,
+	args: &[String],
+	file: Option<&str>,
+	reopen: Reopen,
+) -> Option<String> {
 	if args.iter().any(|a| a == "-c") {
 		return None;
 	}
@@ -256,7 +327,7 @@ pub(super) fn typed_resume(program: &str, args: &[String], file: Option<&str>) -
 	if !Path::new(file).is_file() {
 		return None;
 	}
-	let mut line = String::from(TYPED_RESUME);
+	let mut line = String::from(reopen.typed());
 	shell.quote_into(file, &mut line);
 	line.push('\'');
 	Some(line)
@@ -724,7 +795,8 @@ mod tests {
 		let file = file.to_str().expect("UTF-8");
 		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
 		let agent = own(&["-l", "-c", "printf '%s\\n'"]);
-		let relaunch = |args: &[String], file| relaunch("/bin/sh", args, file);
+		let fork = |args: &[String], file| relaunch("/bin/sh", args, file, Reopen::Fork);
+		let relaunch = |args: &[String], file| relaunch("/bin/sh", args, file, Reopen::Resume);
 		let args = relaunch(&agent, Some(file)).expect("relaunches");
 		let run = |args: &[String]| {
 			let out = std::process::Command::new("/bin/sh")
@@ -740,6 +812,13 @@ mod tests {
 		let other = other.to_str().expect("UTF-8");
 		assert_eq!(relaunch(&args, Some(other)), relaunch(&agent, Some(other)));
 		assert_eq!(relaunch(&args, None), Some(args.clone()));
+		// A fork hands the file to `--fork`. Restored, the fork resumes the
+		// file its omp reported, else forks its own again.
+		let forked = fork(&agent, Some(file)).expect("forks");
+		assert_eq!(run(&forked), format!("--fork\n{file}\n"));
+		assert_eq!(relaunch(&forked, Some(other)), relaunch(&agent, Some(other)));
+		assert_eq!(relaunch(&forked, None), Some(forked.clone()));
+		assert_eq!(fork(&args, Some(other)), fork(&agent, Some(other)));
 		// Else the pane restores as a login shell.
 		let missing = dir.path().join("gone.jsonl");
 		for file in [
@@ -764,17 +843,21 @@ mod tests {
 		let file = file.to_str().expect("UTF-8");
 		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
 		let agent = own(&["-l", "-c", "printf '%s\\n'"]);
-		let args = relaunch("/usr/bin/fish", &agent, Some(file)).expect("relaunches");
+		let resume = |shell, args: &[String], file| relaunch(shell, args, file, Reopen::Resume);
+		let args = resume("/usr/bin/fish", &agent, Some(file)).expect("relaunches");
 		assert_eq!(args, own(&["-l", "-c", "printf '%s\\n' --resume \"$argv[2]\"", "tern", file]));
-		assert_eq!(relaunch("fish", &args, None), Some(args.clone()));
+		assert_eq!(resume("fish", &args, None), Some(args.clone()));
+		let forked = relaunch("fish", &agent, Some(file), Reopen::Fork).expect("forks");
+		assert_eq!(forked[2], "printf '%s\\n' --fork \"$argv[2]\"");
+		assert_eq!(resume("fish", &forked, Some(file)), Some(args.clone()));
 		// Where fish is installed, it prints the file whole.
 		if let Ok(out) = std::process::Command::new("fish").args(&args[1..]).output() {
 			assert_eq!(String::from_utf8(out.stdout).expect("UTF-8"), format!("--resume\n{file}\n"));
 		}
 		for shell in ["/usr/bin/nu", "xonsh", "elvish"] {
-			assert_eq!(relaunch(shell, &agent, Some(file)), None, "{shell}");
+			assert_eq!(resume(shell, &agent, Some(file)), None, "{shell}");
 		}
-		assert!(relaunch("/bin/bash", &agent, Some(file)).is_some());
+		assert!(resume("/bin/bash", &agent, Some(file)).is_some());
 	}
 
 	#[test]
@@ -784,7 +867,9 @@ mod tests {
 		std::fs::write(&file, b"{}\n").expect("writes");
 		let file = file.to_str().expect("UTF-8");
 		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-		let relaunch = |args: &[String], file| relaunch_in(Flavor::PowerShell, args, file);
+		let fork = |args: &[String], file| relaunch_in(Flavor::PowerShell, args, file, Reopen::Fork);
+		let relaunch =
+			|args: &[String], file| relaunch_in(Flavor::PowerShell, args, file, Reopen::Resume);
 		let agent = own(&["-NoLogo", "-c", "omp"]);
 		let args = relaunch(&agent, Some(file)).expect("relaunches");
 		let quoted = file
@@ -798,6 +883,12 @@ mod tests {
 		let other = other.to_str().expect("UTF-8");
 		assert_eq!(relaunch(&args, Some(other)), relaunch(&agent, Some(other)));
 		assert_eq!(relaunch(&args, None), Some(args.clone()));
+		// A fork forks its file; restored without a file reported since, it
+		// forks it again.
+		let forked = fork(&agent, Some(file)).expect("forks");
+		assert_eq!(forked, own(&["-NoLogo", "-c", &format!("omp --fork '{quoted}'")]));
+		assert_eq!(relaunch(&forked, None), Some(forked.clone()));
+		assert_eq!(relaunch(&forked, Some(other)), relaunch(&agent, Some(other)));
 		// A `--resume` of the command's own, or one not ending in a whole
 		// quoted literal, stays part of the command.
 		for command in ["omp --resume 'a.jsonl' --model x", "omp --resume 'a'b.jsonl'"] {
@@ -819,7 +910,7 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
-	fn a_typed_resume_reaches_omp_as_one_argument_in_each_shell() {
+	fn a_typed_reopen_reaches_omp_as_one_argument_in_each_shell() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let file = dir.path().join("it's a \"session\" $HOME `x` \\n.jsonl");
 		std::fs::write(&file, b"{}\n").expect("writes");
@@ -830,31 +921,34 @@ mod tests {
 			("/bin/sh", "omp() { printf '%s\\n' \"$@\"; }; "),
 			("fish", "function omp; printf '%s\\n' $argv; end; "),
 		];
+		let typed = |shell, args: &[String], file| typed_reopen(shell, args, file, Reopen::Resume);
 		for (shell, omp) in shells {
-			let line = typed_resume(shell, &login, Some(file)).expect("typed");
-			// Where the shell is installed, omp gets the file whole.
-			if let Ok(out) = std::process::Command::new(shell)
-				.args(["-c", &format!("{omp}{line}")])
-				.output()
-			{
-				let out = String::from_utf8(out.stdout).expect("UTF-8");
-				assert_eq!(out, format!("--resume\n{file}\n"), "{shell}: {line}");
+			for (reopen, flag) in [(Reopen::Resume, "--resume"), (Reopen::Fork, "--fork")] {
+				let line = typed_reopen(shell, &login, Some(file), reopen).expect("typed");
+				// Where the shell is installed, omp gets the file whole.
+				if let Ok(out) = std::process::Command::new(shell)
+					.args(["-c", &format!("{omp}{line}")])
+					.output()
+				{
+					let out = String::from_utf8(out.stdout).expect("UTF-8");
+					assert_eq!(out, format!("{flag}\n{file}\n"), "{shell}: {line}");
+				}
 			}
 		}
 		let quoted = file.replace('\'', "''");
 		assert_eq!(
-			typed_resume("pwsh", &[String::from("-NoLogo")], Some(file)),
+			typed("pwsh", &[String::from("-NoLogo")], Some(file)),
 			Some(format!("omp --resume '{quoted}'"))
 		);
 		// An agent pane relaunches its command instead; nothing is typed
 		// without a session file to resume, or in a shell Tern can't quote
 		// for.
 		let agent = [String::from("-l"), String::from("-c"), String::from("omp")];
-		assert_eq!(typed_resume("/bin/sh", &agent, Some(file)), None);
+		assert_eq!(typed("/bin/sh", &agent, Some(file)), None);
 		let missing = dir.path().join("gone.jsonl");
-		assert_eq!(typed_resume("/bin/sh", &login, missing.to_str()), None);
-		assert_eq!(typed_resume("/bin/sh", &login, None), None);
-		assert_eq!(typed_resume("/usr/bin/nu", &login, Some(file)), None);
+		assert_eq!(typed("/bin/sh", &login, missing.to_str()), None);
+		assert_eq!(typed("/bin/sh", &login, None), None);
+		assert_eq!(typed("/usr/bin/nu", &login, Some(file)), None);
 	}
 
 	#[test]

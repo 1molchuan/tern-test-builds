@@ -11,8 +11,8 @@
 //! proxy) may talk to it ([`transport`](super::transport) sees to it). A
 //! connection must say hello before anything but `Whoami`, or it is
 //! dropped. Its first frame also picks its protocol: protobuf
-//! ([`wire`]), or JSON for a script that drives browser blocks
-//! ([`json`]).
+//! ([`wire`]), or JSON for a script that drives browser blocks or forks
+//! the omp it is into a block of its own ([`json`], [`fork`]).
 //!
 //! The loop also captures what a restarted daemon needs ([`super::state`]):
 //! right after a structure arrives and, while panes write, every few
@@ -68,7 +68,7 @@ use super::{
 	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
 	json, process,
 	relay::Relay,
-	state::{self, Store},
+	state::{self, Reopen, Store},
 	tmux,
 	transport::{self, Claim, Listener},
 	wire::{
@@ -101,6 +101,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 	}
 }
 
+mod fork;
 #[cfg(unix)]
 mod handoff;
 mod plugins;
@@ -192,6 +193,15 @@ enum Note {
 	Request(u64, Request),
 	/// A JSON script ([`json`]) said hello.
 	JsonHello(u64),
+	/// A JSON script asked for a fork ([`json::Fork`]).
+	Fork {
+		/// The script.
+		client: u64,
+		/// Its id for the answer.
+		id:     u64,
+		/// The op, or what is wrong with it.
+		op:     Result<json::Fork, String>,
+	},
 	/// A window disconnected.
 	Gone(u64),
 	/// A client's Files tree session has events ready.
@@ -334,10 +344,11 @@ struct Pane {
 	/// runs. Forgotten as its shell starts or finishes a command, so a
 	/// restore resumes an omp only while it ran.
 	omp:       Option<String>,
-	/// What its restored shell is typed at its first prompt to resume the
-	/// omp it ran ([`state::typed_resume`]); `None` once typed, or once the
-	/// shell ran a command first.
-	resume:    Option<String>,
+	/// What its shell is typed at its first prompt to open an omp session
+	/// ([`state::typed_reopen`]): a restored shell's, the omp it ran, or a
+	/// fork's, the omp it forks; `None` once typed, or once the shell ran a
+	/// command first.
+	typed:     Option<String>,
 	/// The plugin block it runs in place of a program, with the state the
 	/// block saved last.
 	plugin:    Option<PluginLaunch>,
@@ -486,8 +497,12 @@ struct Client {
 	opens:    bool,
 	/// The window key it shows or scripts (empty: the first window).
 	window:   String,
-	/// A JSON script ([`json`]): it says only hello and browser ops, so it
-	/// hears only its welcome and their answers, through [`Self::frame`].
+	/// The next id of the block its welcome gave it, for what the daemon
+	/// makes on its behalf (a JSON script's forks).
+	next_id:  u64,
+	/// A JSON script ([`json`]): it says only hello and its ops, so it hears
+	/// only its welcome and their answers, through [`Self::frame`] (forks
+	/// through [`json::fork_answer`]).
 	json:     bool,
 	/// Its window closed for good ([`Request::CloseWindow`]): it no longer
 	/// shows its key, though its connection has not ended yet.
@@ -824,6 +839,9 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 											json::Message::Hello => Note::JsonHello(id),
 											json::Message::Browser { id: op, json } => {
 												Note::Request(id, Request::Browser { id: op, json })
+											},
+											json::Message::Fork { id: op_id, op } => {
+												Note::Fork { client: id, id: op_id, op }
 											},
 										})
 									} else {
@@ -1431,13 +1449,13 @@ impl Daemon {
 			let seed =
 				state::seed(&pane, profile::config(self.theme, self.scrollback, self.mirror_lenses()));
 			let file = pane.omp_session_file.as_deref();
-			let relaunch = state::relaunch(&pane.program, &pane.args, file);
+			let relaunch = state::relaunch(&pane.program, &pane.args, file, Reopen::Resume);
 			let relaunched = relaunch.is_some();
 			let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
-			let resume = seed
+			let typed = seed
 				.as_ref()
 				.is_some_and(|s| s.running)
-				.then(|| state::typed_resume(&pane.program, &pane.args, file))
+				.then(|| state::typed_reopen(&pane.program, &pane.args, file, Reopen::Resume))
 				.flatten();
 			let spawn = Spawn {
 				pane: pane.pane,
@@ -1460,7 +1478,7 @@ impl Daemon {
 			}
 			if let Some(p) = self.panes.get_mut(&pane.pane) {
 				p.resize(pane.cols, pane.rows, pane.width, pane.height);
-				p.resume = resume;
+				p.typed = typed;
 				if let Some(seed) = seed {
 					let screen = p.term.screen_mut();
 					screen.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);
@@ -1545,11 +1563,11 @@ impl Daemon {
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
-		if pane.resume.is_some()
+		if pane.typed.is_some()
 			&& state::at_prompt(pane.term.screen())
-			&& let Some(line) = pane.resume.take()
+			&& let Some(line) = pane.typed.take()
 		{
-			tracing::debug!(id, "restored shell resuming its omp");
+			tracing::debug!(id, "shell opening an omp session");
 			pane.term.write(format!("{line}\r").as_bytes());
 		}
 		self.tell_pane(id, &Reply::Output { pane: id, bytes: Bytes::from(out) });
@@ -1745,6 +1763,7 @@ impl Daemon {
 					browsers: false,
 					opens: false,
 					window: String::new(),
+					next_id: 0,
 					json: false,
 					closed: false,
 				});
@@ -1785,6 +1804,7 @@ impl Daemon {
 				});
 			},
 			Note::Request(id, request) => self.request(id, request),
+			Note::Fork { client, id, op } => self.fork(client, id, op),
 			Note::JsonHello(id) => {
 				if let Some(client) = self.clients.get_mut(&id) {
 					client.json = true;
@@ -1877,23 +1897,7 @@ impl Daemon {
 			},
 			Request::Layout(json) => {
 				let window = self.window_of(from);
-				self.broadcast(&Reply::Layout(json.clone()), Some(from), &window);
-				let named = pane_ids(&json);
-				for id in &named {
-					if let Some(p) = self.panes.get_mut(id) {
-						p.window.clone_from(&window);
-					}
-				}
-				// Another window whose blocks are all closed is forgotten
-				// (no launch reopens it); the first window's stays.
-				if named.is_empty() && !window.is_empty() {
-					self.layouts.remove(&window);
-				} else {
-					self.layouts.insert(window, json);
-				}
-				self.relaid = true;
-				self.tell_notes();
-				self.emit(&Event::LayoutChanged { by: from });
+				self.relay_layout(from, window, json);
 			},
 			Request::Theme(theme) => {
 				self.theme = *theme;
@@ -2567,6 +2571,7 @@ impl Daemon {
 			.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 		let ids = self.next_block;
 		self.next_block += ID_BLOCK;
+		client.next_id = ids;
 		// A script gets no screens: it asks for what it needs.
 		let screens = client.kind != ClientKind::Cli;
 		let shown: Vec<(u64, &Pane)> = self
@@ -2633,23 +2638,7 @@ impl Daemon {
 			.map_or_else(|| self.local.clone(), |c| c.identity.clone());
 		let window = self.window_of(from);
 		match self.start(spawn, identity, window) {
-			Ok(()) => {
-				self.dirty = true;
-				let Some(screen) = self.panes.get(&spawn.pane).map(|p| p.term.screen()) else {
-					return;
-				};
-				let blank = Reply::Snapshot {
-					pane:      spawn.pane,
-					cols:      screen.cols(),
-					rows:      screen.rows(),
-					exited:    None,
-					keep_open: spawn.keep_open,
-					screen:    Bytes::from(screen.save()),
-				};
-				let window = self.window_of(from);
-				self.broadcast(&blank, Some(from), &window);
-				self.emit(&Event::PaneSpawned { pane: spawn.pane, by: from });
-			},
+			Ok(()) => self.started(spawn.pane, from, Some(from)),
 			Err(error) => {
 				tracing::error!(id = spawn.pane, error = %error, "cannot spawn pane process");
 				if let Some(client) = self.clients.get(&from) {
@@ -2658,6 +2647,51 @@ impl Daemon {
 				}
 			},
 		}
+	}
+
+	/// Tells pane `pane`'s windows (but `skip`, which has it already) about
+	/// it, just started for client `by`: its blank screen, so its output
+	/// has somewhere to go, and subscribers that it started.
+	fn started(&mut self, pane: u64, by: u64, skip: Option<u64>) {
+		self.dirty = true;
+		let Some(p) = self.panes.get(&pane) else {
+			return;
+		};
+		let screen = p.term.screen();
+		let blank = Reply::Snapshot {
+			pane,
+			cols: screen.cols(),
+			rows: screen.rows(),
+			exited: None,
+			keep_open: p.keep_open,
+			screen: Bytes::from(screen.save()),
+		};
+		self.broadcast(&blank, skip, &p.window);
+		self.emit(&Event::PaneSpawned { pane, by });
+	}
+
+	/// Adopts structure `json` client `by` made for window key `window`:
+	/// relays it to the key's windows (but `by`, when it is one of them and
+	/// has it already), gives them the panes it names and keeps it for the
+	/// key's next window.
+	fn relay_layout(&mut self, by: u64, window: String, json: String) {
+		self.broadcast(&Reply::Layout(json.clone()), Some(by), &window);
+		let named = pane_ids(&json);
+		for id in &named {
+			if let Some(p) = self.panes.get_mut(id) {
+				p.window.clone_from(&window);
+			}
+		}
+		// Another window whose blocks are all closed is forgotten
+		// (no launch reopens it); the first window's stays.
+		if named.is_empty() && !window.is_empty() {
+			self.layouts.remove(&window);
+		} else {
+			self.layouts.insert(window, json);
+		}
+		self.relaid = true;
+		self.tell_notes();
+		self.emit(&Event::LayoutChanged { by });
 	}
 
 	/// Starts `spawn`'s program as pane `spawn.pane` of window key
@@ -2751,7 +2785,7 @@ impl Daemon {
 			wrote_at: Instant::now(),
 			window,
 			omp: None,
-			resume: None,
+			typed: None,
 			plugin: None,
 			inbox: None,
 			running: None,
@@ -2981,7 +3015,7 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 			},
 			Term::CommandStarted { cmdline } => {
 				pane.omp = None;
-				pane.resume = None;
+				pane.typed = None;
 				let cwd = term
 					.screen()
 					.cwd()

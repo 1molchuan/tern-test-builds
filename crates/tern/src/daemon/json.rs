@@ -1,15 +1,26 @@
-//! The JSON script protocol: how a program that does not link Tern (omp's
-//! `browser` tool) drives browser blocks over the daemon's socket (see the
-//! [module docs](super#browser-automation)), without Tern's protobuf schema.
+//! The JSON script protocol: how a program that does not link Tern (omp)
+//! drives browser blocks and forks itself into a block of its own over the
+//! daemon's socket (see the [module docs](super#browser-automation)),
+//! without Tern's protobuf schema.
 //!
 //! Frames are delimited as on the wire ([`read_frame`]: a
 //! little-endian `u32` length), each payload one UTF-8 JSON object. The
-//! script greets with `{"hello":{}}` and hears `{"welcome":{}}`, then each
-//! `{"id":N,"browser":OP}` (`OP` a browser op, `{"op":…}`) is answered,
-//! in any order, by `{"id":N,"browser":ANSWER}` (`{"ok":…}` or
-//! `{"error":{"kind","message"}}`). Members and message kinds a side does
-//! not know are skipped; a frame that is no such object ends the connection.
-//! A JSON script is a [`ClientKind::Cli`] client of the first window's key.
+//! script greets with `{"hello":{}}` and hears `{"welcome":{"ops":[…]}}`,
+//! the ops this daemon serves (a daemon from before `ops` says
+//! `{"welcome":{}}` and serves only browser ops). Each op is answered, in
+//! any order, under the id it came with, by `{"ok":…}` or
+//! `{"error":{"kind","message"}}`:
+//!
+//! - `{"id":N,"browser":OP}` (`OP` a browser op, `{"op":…}`), answered by
+//!   `{"id":N,"browser":ANSWER}`.
+//! - `{"id":N,"fork":{"block":B,"dir":"right"|"down"}}` ([`Fork`]): the omp in
+//!   block `B` forks its session into a new block beside it, which the windows
+//!   focus; answered by `{"id":N,"fork":{"ok":{"block":NEW}}}` or an error of a
+//!   [`ForkError`] kind.
+//!
+//! Members and message kinds a side does not know are skipped; a frame
+//! that is no such object ends the connection. A JSON script is a
+//! [`ClientKind::Cli`] client of the first window's key.
 //!
 //! A connection's first frame picks its protocol ([`opens`]): a JSON object
 //! starts with `{`, which no protobuf `Request` does (0x7B would be field 15
@@ -21,9 +32,11 @@
 //! # Example
 //! ```text
 //! → {"hello":{}}
-//! ← {"welcome":{}}
+//! ← {"welcome":{"ops":["browser","fork"]}}
 //! → {"id":1,"browser":{"op":"open","owner":3,"url":"https://example.com"}}
 //! ← {"id":1,"browser":{"ok":{"block":12,"url":"https://example.com/"}}}
+//! → {"id":2,"fork":{"block":3}}
+//! ← {"id":2,"fork":{"ok":{"block":13}}}
 //! ```
 //!
 //! [`ClientKind::Cli`]: super::wire::ClientKind::Cli
@@ -33,6 +46,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use super::wire::{DecodeError, Reply};
+use crate::layout::Axis;
 
 /// Whether `payload`, a connection's first frame, opens a JSON script's
 /// conversation rather than a protobuf one.
@@ -52,12 +66,92 @@ pub(super) enum Message {
 		/// The op, verbatim.
 		json: String,
 	},
+	/// `{"id":…,"fork":…}`: the fork op under the script's `id`.
+	Fork {
+		/// The script's id for the answer.
+		id: u64,
+		/// The op, or what is wrong with it (answered `invalid`).
+		op: Result<Fork, String>,
+	},
+}
+
+/// A fork op: block `block`'s omp goes on in a block of its own beside it,
+/// with a fork of its session (`omp --fork`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub(super) struct Fork {
+	/// The block whose omp forks (the `TERN_PANE` it runs in).
+	pub(super) block: u64,
+	/// Where the new block goes.
+	#[serde(default)]
+	pub(super) dir:   Beside,
+}
+
+/// Where a fork op's new block goes, beside the block it forks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Beside {
+	/// To its right (`"right"`).
+	#[default]
+	Right,
+	/// Below it (`"down"`).
+	Down,
+}
+
+impl Beside {
+	/// The axis of the split that puts the new block there.
+	pub(super) const fn axis(self) -> Axis {
+		match self {
+			Self::Right => Axis::Row,
+			Self::Down => Axis::Column,
+		}
+	}
+}
+
+/// Why a fork op failed; [`Self::kind`] is its answer's `error.kind`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ForkError {
+	/// `invalid`: the op does not parse.
+	Invalid(String),
+	/// `not_found`: no such block, or no structure holds it in a tab.
+	NotFound(u64),
+	/// `not_agent`: the block runs no omp that reported a session file
+	/// still on disk.
+	NotAgent(u64),
+	/// `unsupported`: the block floats as a picture in picture, or its shell
+	/// is one Tern cannot hand the session file to.
+	Unsupported(&'static str),
+	/// `failed`: the new block's program could not start.
+	Failed(String),
+}
+
+impl ForkError {
+	/// The answer's `error.kind`.
+	const fn kind(&self) -> &'static str {
+		match self {
+			Self::Invalid(_) => "invalid",
+			Self::NotFound(_) => "not_found",
+			Self::NotAgent(_) => "not_agent",
+			Self::Unsupported(_) => "unsupported",
+			Self::Failed(_) => "failed",
+		}
+	}
+
+	/// The answer's `error.message`.
+	fn message(&self) -> String {
+		match self {
+			Self::Invalid(why) => format!("not a fork op: {why}"),
+			Self::NotFound(block) => format!("no tab holds block {block}"),
+			Self::NotAgent(block) => format!("block {block} runs no omp with a session file"),
+			Self::Unsupported(why) => (*why).to_owned(),
+			Self::Failed(error) => format!("the fork could not start: {error}"),
+		}
+	}
 }
 
 /// A frame's members this build reads.
 #[derive(Deserialize)]
 struct Frame<'a> {
-	/// The id a browser op's answer repeats.
+	/// The id an op's answer repeats.
 	id:      Option<u64>,
 	/// A hello.
 	#[serde(borrow)]
@@ -65,14 +159,17 @@ struct Frame<'a> {
 	/// A browser op.
 	#[serde(borrow)]
 	browser: Option<&'a RawValue>,
+	/// A fork op.
+	#[serde(borrow)]
+	fork:    Option<&'a RawValue>,
 }
 
 /// A JSON script's frame `payload`.
 ///
 /// # Errors
-/// [`DecodeError::Malformed`] when it is not a JSON object, or carries a
-/// browser op without an id; [`DecodeError::Unknown`] when it says nothing
-/// this build knows.
+/// [`DecodeError::Malformed`] when it is not a JSON object, or carries an
+/// op without an id; [`DecodeError::Unknown`] when it says nothing this
+/// build knows.
 pub(super) fn decode(payload: &[u8]) -> Result<Message, DecodeError> {
 	if !opens(payload) {
 		return Err(DecodeError::Malformed);
@@ -83,23 +180,43 @@ pub(super) fn decode(payload: &[u8]) -> Result<Message, DecodeError> {
 		Frame { browser: Some(op), id: Some(id), .. } => {
 			Ok(Message::Browser { id, json: op.get().to_owned() })
 		},
-		Frame { browser: Some(_), id: None, .. } => Err(DecodeError::Malformed),
+		Frame { fork: Some(op), id: Some(id), .. } => Ok(Message::Fork {
+			id,
+			op: serde_json::from_str(op.get()).map_err(|error| error.to_string()),
+		}),
+		Frame { browser: Some(_), id: None, .. } | Frame { fork: Some(_), id: None, .. } => {
+			Err(DecodeError::Malformed)
+		},
 		Frame { .. } => Err(DecodeError::Unknown),
 	}
 }
 
 /// `reply` as a JSON script's frame payload: its welcome and its browser
-/// answers, the only replies to what a JSON script can say (`None` for any
-/// other).
+/// answers (`None` for any other reply; fork answers are
+/// [`fork_answer`]s).
 pub(super) fn encode(reply: &Reply) -> Option<Vec<u8>> {
 	match reply {
-		Reply::Welcome { .. } => Some(br#"{"welcome":{}}"#.to_vec()),
+		Reply::Welcome { .. } => Some(br#"{"welcome":{"ops":["browser","fork"]}}"#.to_vec()),
 		// Every answer the relay hands on is JSON (`Relay::answer`).
 		Reply::Browser { id, json } => {
 			Some(format!(r#"{{"id":{id},"browser":{json}}}"#).into_bytes())
 		},
 		_ => None,
 	}
+}
+
+/// The frame payload answering fork op `id`: the new block, or why there
+/// is none.
+pub(super) fn fork_answer(id: u64, answer: &Result<u64, ForkError>) -> Vec<u8> {
+	let answer = match answer {
+		Ok(block) => serde_json::json!({ "ok": { "block": block } }),
+		Err(error) => {
+			serde_json::json!({ "error": { "kind": error.kind(), "message": error.message() } })
+		},
+	};
+	serde_json::json!({ "id": id, "fork": answer })
+		.to_string()
+		.into_bytes()
 }
 
 #[cfg(test)]
@@ -118,6 +235,7 @@ mod tests {
 		assert_eq!(decode(br#"{"id":8,"capture":{}}"#), Err(DecodeError::Unknown));
 		for broken in [
 			&br#"{"browser":{"op":"state"}}"#[..],
+			br#"{"fork":{"block":3}}"#,
 			br#"{"id":-1,"browser":{}}"#,
 			br#"{"id":1,"browser":"#,
 			b"[7,null,{}]",
@@ -129,6 +247,26 @@ mod tests {
 				"{}",
 				String::from_utf8_lossy(broken)
 			);
+		}
+	}
+
+	#[test]
+	fn a_fork_op_goes_right_unless_it_says_down_and_a_bad_one_is_answered() {
+		let fork = |payload: &[u8]| match decode(payload) {
+			Ok(Message::Fork { id: 4, op }) => op,
+			other => panic!("not fork 4: {other:?}"),
+		};
+		let right = fork(br#"{"id":4,"fork":{"block":3,"from":"omp"}}"#).expect("parses");
+		assert_eq!((right.block, right.dir.axis()), (3, Axis::Row));
+		let down = fork(br#"{"id":4,"fork":{"block":3,"dir":"down"}}"#).expect("parses");
+		assert_eq!(down.dir.axis(), Axis::Column);
+		// A bad op still has an id to answer under.
+		for bad in [
+			&br#"{"id":4,"fork":{"block":3,"dir":"left"}}"#[..],
+			br#"{"id":4,"fork":{"block":"3"}}"#,
+			br#"{"id":4,"fork":{}}"#,
+		] {
+			assert!(fork(bad).is_err(), "{}", String::from_utf8_lossy(bad));
 		}
 	}
 }

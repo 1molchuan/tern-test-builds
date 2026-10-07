@@ -3,8 +3,11 @@
 //! attaching again gets its screen, its scrollback and its live output; a
 //! daemon killed hard comes back from its state file. Scripts ask it what
 //! runs, read screens, type keys, follow events and wait for programs. A
-//! window mirrors the daemon's (synthetic) display and drives it.
+//! window mirrors the daemon's (synthetic) display and drives it. An omp
+//! forks itself into a block beside its own.
 #![cfg(unix)]
+
+mod json_script;
 
 use std::{
 	os::unix::fs::PermissionsExt as _,
@@ -19,14 +22,20 @@ use std::{
 };
 
 use bytes::Bytes;
+use json_script::JsonScript;
+use serde_json::json;
 use stencil_screen::{
 	Button, Buttons, FailureKind, Mods as ScreenMods,
 	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
 };
 use stencil_term::{CaptureFormat, Config, ProgressState, SurfaceEnv, Terminal};
-use stencil_tern::daemon::{
-	client::{Attach, Client, ConnectError, ScreenSession, Update, Welcome},
-	wire::{self, ClientKind, Event, Events, Spawn, Until},
+use stencil_tern::{
+	daemon::{
+		client::{Attach, Client, ConnectError, ScreenSession, Update, Welcome},
+		script::{Launch, Script},
+		wire::{self, ClientKind, Event, Events, Spawn, Until},
+	},
+	layout::{Axis, Node},
 };
 
 /// A daemon on its own socket, killed when dropped.
@@ -577,6 +586,92 @@ fn a_restored_shell_resumes_the_omp_it_was_running_and_not_one_that_ended() {
 	capture_until(&client, b, "the restored prompt", |t| t.contains("restored"));
 	thread::sleep(Duration::from_millis(300));
 	assert!(!dir.join("ended/typed").exists(), "an omp that ended is not resumed");
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A stand-in omp, `omp` in a directory of its own: it reports the session
+/// file beside it (`session.jsonl`), says `omp-up`, and keeps what it was
+/// run with, if anything (a fork's arguments), in `argv` beside itself.
+fn fake_omp(dir: &Path) -> PathBuf {
+	std::fs::create_dir_all(dir).expect("omp's directory");
+	std::fs::write(dir.join("session.jsonl"), b"{}\n").expect("the session file");
+	let omp = dir.join("omp");
+	let script = r#"#!/bin/sh
+here=$(dirname "$0")
+if [ $# -gt 0 ]; then printf '%s\n' "$@" > "$here/argv"; fi
+file=$(printf %s "$here/session.jsonl" | base64 | tr -d '\n')
+printf '\033]1337;SetUserVar=omp_session_file=%s\007' "$file"
+echo omp-up
+exec sleep 30
+"#;
+	std::fs::write(&omp, script).expect("omp");
+	std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+	omp
+}
+
+#[test]
+fn an_omp_forks_into_a_focused_block_beside_it_that_runs_its_command_on_a_fork() {
+	let d = daemon_with("fork", &[("SHELL", "/bin/sh")]);
+	let dir = std::env::temp_dir().join(format!("tern-fork-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let omp = fake_omp(&dir);
+	// A window's tab: the omp as its agent command, a shell below it.
+	let (window, _) = connect(&d.socket);
+	let (cli, _) = connect_cli(&d.socket);
+	let mut script = Script::connect_in(&d.socket, "").expect("a script");
+	let agent = Launch { command: Some(omp.display().to_string()), ..Launch::default() };
+	let omp_block = script.new_session("work", &agent).expect("a session").block;
+	let shell = script
+		.split(omp_block, Axis::Column, &Launch::default())
+		.expect("a split")
+		.block;
+	capture_until(&cli, omp_block, "omp up", |t| t.contains("omp-up"));
+
+	let (mut json, welcome) = JsonScript::connect(&d.socket);
+	assert_eq!(welcome["welcome"]["ops"], json!(["browser", "fork"]), "{welcome}");
+	// A block running no omp has no session to fork.
+	json.send(&json!({ "id": 1, "fork": { "block": shell } }));
+	let refused = json.next();
+	assert_eq!(
+		(&refused["id"], &refused["fork"]["error"]["kind"]),
+		(&json!(1), &json!("not_agent"))
+	);
+	json.send(&json!({ "id": 2, "fork": { "block": omp_block } }));
+	let answer = json.next();
+	assert_eq!(answer["id"], 2);
+	let fork = answer["fork"]["ok"]["block"]
+		.as_u64()
+		.unwrap_or_else(|| panic!("no fork: {answer}"));
+
+	// The fork runs the omp's command again on a fork of the session file
+	// that omp reported.
+	let argv = eventually("the fork's arguments", || std::fs::read_to_string(dir.join("argv")).ok());
+	assert_eq!(argv, format!("--fork\n{}\n", dir.join("session.jsonl").display()));
+	// It sits right of the omp, focused, and every window shows it.
+	script.reload().expect("reloads");
+	let tree = script.tree();
+	let tab = &tree.sessions[0].tabs[0];
+	let ids: Vec<u64> = tab.blocks.iter().map(|b| b.id).collect();
+	assert_eq!(ids, [omp_block, fork, shell]);
+	assert!(tab.blocks[1].focused, "the fork has the focus");
+	let Node::Split(outer) = &tab.splits else {
+		panic!("no split: {:?}", tab.splits);
+	};
+	assert!(
+		matches!(&*outer.a, Node::Split(s)
+			if s.axis == Axis::Row && *s.a == Node::Leaf(omp_block) && *s.b == Node::Leaf(fork)),
+		"{:?}",
+		tab.splits
+	);
+	eventually("the window shown the fork", || {
+		window.updates().into_iter().find_map(|u| match u {
+			Update::Layout(layout) => serde_json::from_str::<serde_json::Value>(&layout)
+				.ok()
+				.filter(|l| l["reveal"] == fork),
+			_ => None,
+		})
+	});
+	assert!(window.take_terminal(fork, Config::default()).is_some(), "the window has its screen");
 	let _ = std::fs::remove_dir_all(&dir);
 }
 

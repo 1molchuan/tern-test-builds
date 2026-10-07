@@ -205,7 +205,7 @@ impl Daemon {
 				wrote_at: Instant::now(),
 				window: pane.window,
 				omp: saved.omp_session_file,
-				resume: None,
+				typed: None,
 				plugin: None,
 				inbox: None,
 				running: None,

@@ -23,6 +23,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **omp: run code blocks**: Run on a shell code block (sh, bash, zsh) in omp's replies runs it in the pane's folder and streams its output under the block; Stop interrupts it (macOS and Linux, programs on this machine)
 - **3D models**: `.obj` (with its `.mtl` colors and textures), `.ply`, VRML 97 `.wrl` (with the files it inlines) and X3D `.x3dv` files open and preview as models you turn by dragging or scrolling, compressed ones too (`.wrl.gz`, `.wrz`, `.ply.gz`); ⇧-drag pans, pinch or the mouse wheel zooms, double-click or 0 goes back to the start view, and ⓘ lists materials and sizes
 - **omp: 3D models in answers**: OBJ, PLY, VRML (`wrl`) and X3D (`x3dv`) models in omp's replies show as 3D figures you can turn, building up as the reply streams
+- **omp: `/fork` splits the pane**: `/fork` opens the fork in a new pane beside omp and focuses it, while the original session keeps running where it was
 
 ## 0.5.3
 

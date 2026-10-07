@@ -1660,7 +1660,7 @@ impl SavedTab {
 // of that tab's tree.
 impl Structure {
 	/// The index of the tab holding pane `pane` (a leaf or a `PiP`).
-	fn tab_of(&self, pane: u64) -> Option<usize> {
+	pub(super) fn tab_of(&self, pane: u64) -> Option<usize> {
 		self.tabs.iter().position(|t| t.holds(pane))
 	}
 
@@ -1754,7 +1754,7 @@ impl Structure {
 
 	/// Splits pane `target` along `axis` with `pane` after it, as split
 	/// `split`; the focus stays. False when `target` is no tab's leaf.
-	fn split(&mut self, target: u64, pane: SavedPane, split: u64, axis: Axis) -> bool {
+	pub(super) fn split(&mut self, target: u64, pane: SavedPane, split: u64, axis: Axis) -> bool {
 		let Some(at) = self.tabs.iter().position(|t| t.root.contains(target)) else {
 			return false;
 		};
@@ -2167,7 +2167,7 @@ impl Structure {
 	/// asking every window to follow. Zoom holds while its pane (or a `PiP`
 	/// over it) has focus; a stashed `PiP` comes back. False when it is in no
 	/// tab.
-	fn focus(&mut self, pane: u64) -> bool {
+	pub(super) fn focus(&mut self, pane: u64) -> bool {
 		let Some(at) = self.tab_of(pane) else {
 			return false;
 		};
