@@ -402,7 +402,10 @@
 	}
 	.perf-row {
 		display: grid;
-		grid-template-columns: 48px 72px 64px 52px 52px 52px 52px 52px 52px 52px 112px minmax(80px, 1fr);
+		grid-template-columns: 48px 72px 64px 52px 52px 52px 52px 52px 52px 52px 112px minmax(
+				80px,
+				1fr
+			);
 		align-items: center;
 		height: 20px;
 		padding: 0 8px;
@@ -622,7 +625,11 @@
 		height: 6px;
 		margin-right: 4px;
 		border-radius: 3px;
-		background: linear-gradient(90deg, rgb(from var(--accent) r g b/45%) var(--w, 0%), var(--l1) var(--w, 0%));
+		background: linear-gradient(
+			90deg,
+			rgb(from var(--accent) r g b/45%) var(--w, 0%),
+			var(--l1) var(--w, 0%)
+		);
 	}
 	.mem-root {
 		display: grid;

@@ -24,6 +24,12 @@ pub trait Target {
 	/// The inspected window's title (`Tern`, `Reel — review`).
 	fn title(&self) -> String;
 
+	/// The driver's clock in ms: a window's app time, a headless session's
+	/// virtual time. [`Cx::now`](crate::Cx::now) and [`FrameStats::at`]
+	/// count in it, so throttles and frame rates follow the session's
+	/// virtual frames headless.
+	fn now(&self) -> f64;
+
 	/// Handlers on `node`: each one's event kind and whether it runs in the
 	/// capture phase ([`stencil_ui::Ui::listeners`]).
 	fn listeners(&mut self, node: NodeId) -> Vec<(EventKind, bool)>;
@@ -83,17 +89,17 @@ pub trait Target {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Media {
 	/// `prefers-color-scheme: dark` (the app's appearance hook).
-	pub dark:                        Option<bool>,
+	pub dark: Option<bool>,
 	/// `prefers-reduced-motion: reduce`.
-	pub reduce_motion:               Option<bool>,
+	pub reduce_motion: Option<bool>,
 	/// `prefers-reduced-transparency: reduce`.
-	pub reduce_transparency:         Option<bool>,
+	pub reduce_transparency: Option<bool>,
 	/// `prefers-contrast: more`.
-	pub increase_contrast:           Option<bool>,
+	pub increase_contrast: Option<bool>,
 	/// The system's Differentiate Without Color.
 	pub differentiate_without_color: Option<bool>,
 	/// The window has key focus (`:focus-visible`, inactive styling).
-	pub focused:                     Option<bool>,
+	pub focused: Option<bool>,
 }
 
 /// The inspected document's timeline, as the Animations drawer drives it.
@@ -116,8 +122,7 @@ pub enum Clock {
 /// [`Inspector::frame`](crate::Inspector::frame) while the devtools are open.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
-	/// When the frame ran: ms since the inspector opened, on the driver's
-	/// clock (a headless session's is virtual).
+	/// When the frame ran, on [`Target::now`]'s clock.
 	pub at:       f64,
 	/// Input handling since the previous frame.
 	pub input:    f64,

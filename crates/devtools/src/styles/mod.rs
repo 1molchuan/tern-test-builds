@@ -142,7 +142,7 @@ pub enum SectionKind {
 }
 
 /// One block of the Styles pane.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Section {
 	/// What it is.
 	pub kind:        SectionKind,
@@ -320,9 +320,24 @@ struct RuleInfo {
 	specificity: (u32, u32, u32),
 }
 
+/// The sections last built and what they were built from.
+#[derive(Debug)]
+struct Cache {
+	/// The element.
+	node:     NodeId,
+	/// [`crate::edits::Edits::version`] then.
+	edits:    u64,
+	/// Its cascade then.
+	cascade:  Cascade,
+	/// The sections.
+	sections: Vec<Section>,
+}
+
 /// The agent's Styles state for one inspected document.
 #[derive(Debug, Default)]
 pub struct State {
+	/// The sections last built.
+	cache:     Option<Cache>,
 	/// The element last published.
 	node:      Option<NodeId>,
 	/// The panes last published for (Styles, Computed).
@@ -440,7 +455,6 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 			return;
 		}
 	}
-	state.dirty = false;
 	state.pending = false;
 	state.last = cx.now;
 	state.last_anim = cx.now;
@@ -457,7 +471,9 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 		}
 		return;
 	};
-	let built = build(state, cx.doc(), node, computed);
+	let edits = cx.core.edits.version;
+	let rebuild = std::mem::take(&mut state.dirty);
+	let built = build(state, cx.doc(), node, computed, rebuild, edits);
 	let changed = model.node != Some(node)
 		|| model.label != built.label
 		|| model.classes != built.classes
@@ -716,8 +732,17 @@ struct Built {
 	vars:      Vec<String>,
 }
 
-/// Builds what the panes show for element `node`.
-fn build(state: &mut State, doc: &Document, node: NodeId, computed: bool) -> Built {
+/// Builds what the panes show for element `node`; the sections are rebuilt
+/// only when `rebuild` (a request changed something) or the cascade or the
+/// devtools' sheet edits (`edits`) changed since the last build.
+fn build(
+	state: &mut State,
+	doc: &Document,
+	node: NodeId,
+	computed: bool,
+	rebuild: bool,
+	edits: u64,
+) -> Built {
 	let n = doc.node(node);
 	for class in &n.classes {
 		let class = class.text();
@@ -731,15 +756,56 @@ fn build(state: &mut State, doc: &Document, node: NodeId, computed: bool) -> Bui
 		.map(|c| (c.clone(), n.classes.iter().any(|k| *k.text() == **c)))
 		.collect();
 	let cascade = doc.cascade(node);
-	let sheets: Vec<(String, String)> = doc
+	let sections = match state.cache.take() {
+		Some(cache)
+			if !rebuild && cache.node == node && cache.edits == edits && cache.cascade == cascade =>
+		{
+			let sections = cache.sections.clone();
+			state.cache = Some(cache);
+			sections
+		},
+		_ => {
+			let sections = sections(state, doc, node, &cascade);
+			state.cache =
+				Some(Cache { node, edits, cascade: cascade.clone(), sections: sections.clone() });
+			sections
+		},
+	};
+	let mut vars: Vec<String> = n
+		.style
+		.computed
+		.vars
+		.keys()
+		.map(|k| k.to_string())
+		.collect();
+	vars.sort_unstable();
+	Built {
+		label: describe(doc, node),
+		classes,
+		sections,
+		animating: animated(doc, node),
+		computed: if computed {
+			computed_list(doc, node, &cascade)
+		} else {
+			Vec::new()
+		},
+		boxes: computed.then(|| box_model(doc, node)).flatten(),
+		vars,
+	}
+}
+
+/// The Styles sections of element `node` from its `cascade`, as authored.
+fn sections(state: &mut State, doc: &Document, node: NodeId, cascade: &Cascade) -> Vec<Section> {
+	let n = doc.node(node);
+	let sheets: Vec<(&str, &str)> = doc
 		.sheets()
 		.into_iter()
-		.map(|s| (s.name.to_owned(), s.source.to_owned()))
+		.map(|s| (s.name, s.source))
 		.collect();
 	state.rules.clear();
 	state
 		.ghosts
-		.retain(|g| sheets.iter().any(|(name, _)| *name == g.sheet));
+		.retain(|g| sheets.iter().any(|(name, _)| **name == g.sheet));
 	let mut sections = Vec::new();
 	if !n.is_text() && n.pseudo.is_none() {
 		sections.push(inline_section(state, node, &cascade.inline));
@@ -770,27 +836,7 @@ fn build(state: &mut State, doc: &Document, node: NodeId, computed: bool) -> Bui
 			sections.push(rule_section(state, rule, &sheets, from.clone()));
 		}
 	}
-	let mut vars: Vec<String> = n
-		.style
-		.computed
-		.vars
-		.keys()
-		.map(|k| k.to_string())
-		.collect();
-	vars.sort_unstable();
-	Built {
-		label: describe(doc, node),
-		classes,
-		sections,
-		animating: animated(doc, node),
-		computed: if computed {
-			computed_list(doc, node, &cascade)
-		} else {
-			Vec::new()
-		},
-		boxes: computed.then(|| box_model(doc, node)).flatten(),
-		vars,
-	}
+	sections
 }
 
 /// The `element.style` section of `node` from its traced inline
@@ -840,13 +886,13 @@ fn engine_decl(d: &TracedDeclaration) -> Decl {
 fn rule_section(
 	state: &mut State,
 	rule: &TracedRule,
-	sheets: &[(String, String)],
+	sheets: &[(&str, &str)],
 	inherited: Option<(NodeId, String)>,
 ) -> Section {
 	let source = sheets
 		.iter()
 		.find(|(name, _)| *name == rule.sheet)
-		.map(|(_, s)| s.as_str());
+		.map(|(_, s)| *s);
 	let authored = source.and_then(|src| {
 		let at = source::offset(src, rule.line, rule.column)?;
 		let run = source::run(src, at)?;
@@ -955,7 +1001,7 @@ fn merge_ghosts(
 	state: &mut State,
 	doc: &Document,
 	node: NodeId,
-	sheets: &[(String, String)],
+	sheets: &[(&str, &str)],
 	own: &mut Vec<Section>,
 ) {
 	let viewport = doc.viewport;
@@ -965,7 +1011,7 @@ fn merge_ghosts(
 			.iter()
 			.enumerate()
 			.find(|(_, (name, _))| *name == ghost.sheet)
-			.map(|(i, (_, s))| (i, s))
+			.map(|(i, (_, s))| (i, *s))
 		else {
 			continue;
 		};
@@ -1026,7 +1072,7 @@ fn merge_ghosts(
 			};
 			// Before the first rule it outranks: lower specificity, or equal
 			// and from an earlier sheet or line.
-			let sheet_order = |name: &str| sheets.iter().position(|(n, _)| n == name).unwrap_or(0);
+			let sheet_order = |name: &str| sheets.iter().position(|(n, _)| *n == name).unwrap_or(0);
 			let at = own
 				.iter()
 				.position(|s| {

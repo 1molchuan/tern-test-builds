@@ -15,8 +15,10 @@ pub mod view;
 
 use std::rc::Rc;
 
-use crate::agent::{Cx, Level};
-use crate::link::{DrawerTab, Tab};
+use crate::{
+	agent::{Cx, Level},
+	link::{DrawerTab, Tab},
+};
 
 /// How often the sheet list is re-checked while the document changes.
 const REFRESH_MS: f64 = 100.0;
@@ -196,11 +198,16 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	let force = std::mem::take(&mut state.force);
 	state.edits_seen = Some(edits);
 	let sheets = cx.target.document().sheets();
-	let signature: Vec<(usize, usize)> =
-		sheets.iter().map(|s| (s.source.as_ptr().addr(), s.source.len())).collect();
+	let signature: Vec<(usize, usize)> = sheets
+		.iter()
+		.map(|s| (s.source.as_ptr().addr(), s.source.len()))
+		.collect();
 	let same_set = signature == state.signature
 		&& sheets.len() == model.sheets.len()
-		&& sheets.iter().zip(&model.sheets).all(|(s, m)| s.name == m.name);
+		&& sheets
+			.iter()
+			.zip(&model.sheets)
+			.all(|(s, m)| s.name == m.name);
 	if same_set && !edited && !force {
 		return;
 	}

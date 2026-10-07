@@ -1,7 +1,7 @@
 //! Styles agent behavior through the real agent and front-end.
 
 use stencil_ui::{
-	Document, HasUi, NodeId, Tag, Ui,
+	Document, HasUi, InputEvent, Key, Modifiers, NodeId, Physical, Tag, Ui,
 	css::{self, Property, Value},
 };
 
@@ -186,7 +186,7 @@ fn element_style_edits_and_toggles_the_inline_style() {
 	p.target
 		.document()
 		.set_style(card, "width: 10px; color: blue");
-	p.settle();
+	p.wait(super::REFRESH_MS);
 	let inline = BlockRef::Inline(card);
 	let names = |p: &Pair| -> Vec<(String, Status)> {
 		p.front.model().styles.sections[0]
@@ -233,7 +233,7 @@ fn ancestors_show_what_is_inherited() {
 	doc.add_class(outer, "outer");
 	doc.append(body, outer);
 	doc.append(outer, card);
-	p.settle();
+	p.wait(super::REFRESH_MS);
 	let model = p.front.model();
 	let inherited: Vec<&Section> = model
 		.styles
@@ -302,4 +302,105 @@ fn the_declaration_checkbox_disables_it() {
 		.query_all(".dt-styles .dt-st-chk[aria-checked=false]")
 		.expect("selector");
 	assert_eq!(unchecked.len(), 1, "the rule still shows, unchecked");
+}
+
+/// Presses `key` in the devtools window (the focused editor gets it).
+fn press(p: &mut Pair, key: Key, shift: bool) {
+	let mods = Modifiers { shift, ..Modifiers::default() };
+	let event = InputEvent::KeyDown { key, mods, repeat: false, physical: Physical::default() };
+	Ui::handle_input(&mut p.front, <Devtools as HasUi>::ui, event);
+}
+
+#[test]
+fn values_edit_in_place_with_live_arrow_steps() {
+	let (mut p, card) = pair(".card {\n\twidth: 10px;\n}\n");
+	let values = p
+		.front
+		.ui
+		.query_all(".dt-styles .dt-st-val.edit")
+		.expect("selector");
+	Ui::click(&mut p.front, <Devtools as HasUi>::ui, values[0]);
+	let input = p.front.ui.query_all(".dt-st-in").expect("selector")[0];
+	assert_eq!(p.front.ui.input_value(input), "10px");
+	press(&mut p, Key::Up, true);
+	assert_eq!(p.front.ui.input_value(input), "20px");
+	p.settle();
+	let px = |v: f32| Value::Length(css::Length::Px(v));
+	assert_eq!(computed(&mut p, card, Property::Width), px(20.0), "previewed live");
+	press(&mut p, Key::Up, false);
+	p.settle();
+	assert_eq!(computed(&mut p, card, Property::Width), px(21.0));
+	press(&mut p, Key::Escape, false);
+	p.settle();
+	assert_eq!(computed(&mut p, card, Property::Width), px(10.0), "Esc undoes the preview");
+	let values = p
+		.front
+		.ui
+		.query_all(".dt-styles .dt-st-val.edit")
+		.expect("selector");
+	Ui::click(&mut p.front, <Devtools as HasUi>::ui, values[0]);
+	let input = p.front.ui.query_all(".dt-st-in").expect("selector")[0];
+	p.front.ui.set_input_value(input, "3em");
+	press(&mut p, Key::Enter, false);
+	p.settle();
+	assert_eq!(source(p.target.document(), "app.css"), ".card {\n\twidth: 3em;\n}\n");
+	assert!(
+		p.front
+			.ui
+			.query_all(".dt-st-in")
+			.expect("selector")
+			.is_empty(),
+		"the editor closed"
+	);
+}
+
+#[test]
+fn animated_values_publish_while_they_run() {
+	let (mut p, _) = pair(
+		"@keyframes fade { from { opacity: 0 } to { opacity: 1 } } .card { animation: fade 1s \
+		 linear infinite }",
+	);
+	let opacity = |p: &Pair| {
+		let model = p.front.model();
+		model
+			.styles
+			.animating
+			.iter()
+			.find(|l| l.name == "opacity")
+			.map(|l| l.value.clone())
+	};
+	p.settle();
+	let first = opacity(&p).expect("opacity animates");
+	for _ in 0..6 {
+		p.settle();
+	}
+	// Republishing is throttled by wall time.
+	std::thread::sleep(std::time::Duration::from_millis(120));
+	p.settle();
+	let later = opacity(&p).expect("opacity animates");
+	assert_ne!(first, later, "the value follows the animation");
+}
+
+#[test]
+fn a_click_in_a_rule_adds_a_declaration_name_then_value() {
+	let (mut p, card) = pair(".card {\n\tcolor: red;\n}\n");
+	let close = p
+		.front
+		.ui
+		.query_all(".dt-styles .dt-st-sec.edit .dt-st-close")
+		.expect("selector");
+	// `.card` is the second editable section, after `element.style`.
+	Ui::click(&mut p.front, <Devtools as HasUi>::ui, close[1]);
+	let name = p.front.ui.query_all(".dt-st-in.name").expect("selector")[0];
+	p.front.ui.set_input_value(name, "margin-left");
+	press(&mut p, Key::Tab, false);
+	let value = p.front.ui.query_all(".dt-st-in.value").expect("selector")[0];
+	p.front.ui.set_input_value(value, "5px");
+	press(&mut p, Key::Enter, false);
+	p.settle();
+	assert_eq!(
+		source(p.target.document(), "app.css"),
+		".card {\n\tcolor: red;\n\tmargin-left: 5px;\n}\n"
+	);
+	assert_eq!(computed(&mut p, card, Property::MarginLeft), Value::Length(css::Length::Px(5.0)));
 }

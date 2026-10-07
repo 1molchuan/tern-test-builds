@@ -56,7 +56,14 @@ fn flattening_shows_open_and_closing_tags_inline_text_and_skips_the_overlay() {
 	// The overlay draws while something is highlighted.
 	p.send(Request::Highlight(Some(crate::link::Highlight::Node(main))));
 	p.settle();
-	assert!(p.target.document().query_all("[data-devtools=overlay]").unwrap().len() == 1);
+	assert!(
+		p.target
+			.document()
+			.query_all("[data-devtools=overlay]")
+			.unwrap()
+			.len()
+			== 1
+	);
 	assert_eq!(lines(&p), [
 		"<html>",
 		"  <body>",
@@ -92,10 +99,21 @@ fn selecting_expands_ancestors_and_asks_to_reveal() {
 	let model = p.front.model();
 	assert!(model.elements.reveal > reveal);
 	assert_eq!(model.elements.reveal_node, Some(li));
-	let open: Vec<_> = model.elements.rows.iter().filter(|r| r.open).map(|r| r.node).collect();
+	let open: Vec<_> = model
+		.elements
+		.rows
+		.iter()
+		.filter(|r| r.open)
+		.map(|r| r.node)
+		.collect();
 	assert!(open.contains(&main) && open.contains(&ul));
 	assert!(model.elements.rows.iter().any(|r| r.node == li));
-	let crumbs: Vec<_> = model.elements.crumbs.iter().map(|c| c.label.as_str()).collect();
+	let crumbs: Vec<_> = model
+		.elements
+		.crumbs
+		.iter()
+		.map(|c| c.label.as_str())
+		.collect();
 	assert_eq!(crumbs, ["html", "body", "main#app", "ul.list", "li.item"]);
 }
 
@@ -182,18 +200,41 @@ fn forced_state_survives_a_hover_recompute() {
 	let [main, ..] = page(&mut p);
 	p.send(Request::Elements(R::ForceState { node: main, flag: ElementState::HOVER, on: true }));
 	p.settle();
-	assert!(p.target.document().node(main).state.contains(ElementState::HOVER));
+	assert!(
+		p.target
+			.document()
+			.node(main)
+			.state
+			.contains(ElementState::HOVER)
+	);
 	assert_eq!(p.front.model().elements.forced, [(main, ElementState::HOVER)]);
 	// The pointer moves over nothing: input clears hover, the agent puts it
 	// back.
-	let mv = InputEvent::PointerMove { x: 900.0, y: 700.0, pointer: Pointer::MOUSE, mods: Modifiers::default() };
+	let mv = InputEvent::PointerMove {
+		x:       900.0,
+		y:       700.0,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	};
 	p.target.input(mv);
 	p.settle();
-	assert!(p.target.document().node(main).state.contains(ElementState::HOVER));
+	assert!(
+		p.target
+			.document()
+			.node(main)
+			.state
+			.contains(ElementState::HOVER)
+	);
 	p.send(Request::Elements(R::ForceState { node: main, flag: ElementState::HOVER, on: false }));
 	p.settle();
 	assert!(p.front.model().elements.forced.is_empty());
-	assert!(!p.target.document().node(main).state.contains(ElementState::HOVER));
+	assert!(
+		!p.target
+			.document()
+			.node(main)
+			.state
+			.contains(ElementState::HOVER)
+	);
 }
 
 #[test]

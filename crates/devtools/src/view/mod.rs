@@ -1,7 +1,8 @@
-//! [`Devtools`]: the devtools window's document. The shell (toolbar with
-//! the picker, the device toggle, the panel tabs, issue counts and
-//! settings; the panels; the Elements sidebar; the Esc drawer) and the
-//! [`Hosts`] each domain's panel mounts into.
+//! [`Devtools`]: the devtools window's document.
+//!
+//! The shell (toolbar with the picker, the device toggle, the panel tabs,
+//! issue counts and settings; the panels; the Elements sidebar; the Esc
+//! drawer) and the [`Hosts`] each domain's panel mounts into.
 //!
 //! ```text
 //! ┌ .dt-bar ─ [⌖] [▭] │ Elements Console Sources … ─────── ⚠3 ✖1  ⚙ ┐
@@ -44,11 +45,10 @@ const SHEETS: &[(&str, &str)] = &[
 ];
 
 /// Something the devtools window asks of its host (applied by the window
-/// driver after each event, through `Devtools::take_effects`).
+/// driver after each event, through `Devtools::take_effects`). Copies go
+/// through the document's own clipboard request ([`Devtools::copy`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
-	/// Writes text to the clipboard.
-	Copy(String),
 	/// Shows a file in Finder / Explorer.
 	Reveal(PathBuf),
 	/// Opens a URL in the default browser.
@@ -150,21 +150,21 @@ struct Shell {
 /// The devtools window's document and front-end state.
 pub struct Devtools {
 	/// The document.
-	pub ui:           Ui<Self>,
+	pub ui:          Ui<Self>,
 	/// Shared with the inspected window's [`crate::Inspector`].
-	pub(crate) link:  Shared,
+	pub(crate) link: Shared,
 	/// The panels.
-	pub panels:       Panels,
+	pub panels:      Panels,
 	/// The shell.
-	shell:            Shell,
+	shell:           Shell,
 	/// Host requests not yet taken.
-	effects:          Vec<Effect>,
+	effects:         Vec<Effect>,
 	/// The system appearance is dark.
-	system_dark:      bool,
+	system_dark:     bool,
 	/// The theme setting: `None` follows the system.
-	theme:            Option<bool>,
+	theme:           Option<bool>,
 	/// The core model version last rendered.
-	seen:             u64,
+	seen:            u64,
 }
 
 impl HasUi for Devtools {
@@ -239,7 +239,9 @@ impl Devtools {
 			self.ui.toggle_class(self.shell.pick, "on", picking);
 			let pressed = if picking { "true" } else { "false" };
 			self.ui.set_attr(self.shell.pick, "aria-pressed", pressed);
-			self.ui.set_attr(self.shell.root, "aria-label", format!("DevTools — {title}"));
+			self
+				.ui
+				.set_attr(self.shell.root, "aria-label", format!("DevTools — {title}"));
 		}
 		self.render_view();
 		elements::view::Panel::render(self);
@@ -301,6 +303,13 @@ impl Devtools {
 	/// Queues a host request.
 	pub fn effect(&mut self, effect: Effect) {
 		self.effects.push(effect);
+	}
+
+	/// Copies `text` to the clipboard the way a text copy does: every driver
+	/// takes the document's copy request after the event (a window's
+	/// pasteboard, a session's headless clipboard).
+	pub fn copy(&mut self, text: String) {
+		self.ui.input.copied = Some(text);
 	}
 
 	/// Shows panel `tab`.
@@ -415,7 +424,11 @@ impl Devtools {
 			.item(pick("Light", Some(false)))
 			.item(pick("Dark", Some(true)))
 			.item(MenuItem::separator())
-			.item(MenuItem::new("Close DevTools").sub("⌥⌘I").on_click(Self::close));
+			.item(
+				MenuItem::new("Close DevTools")
+					.sub("⌥⌘I")
+					.on_click(Self::close),
+			);
 		menu.open_below(&mut self.ui, self.shell.gear);
 	}
 
@@ -431,7 +444,9 @@ impl Devtools {
 					.on_click(move |dt: &mut Self| dt.show(tab)),
 			);
 		}
-		menu = menu.item(MenuItem::separator()).item(MenuItem::section("Drawer"));
+		menu = menu
+			.item(MenuItem::separator())
+			.item(MenuItem::section("Drawer"));
 		for &tab in DrawerTab::ALL {
 			menu = menu.item(
 				MenuItem::new(tab.label())
@@ -448,9 +463,16 @@ impl Devtools {
 			return;
 		};
 		let mods = event.mods;
-		let cmd = if cfg!(target_os = "macos") { mods.meta } else { mods.ctrl };
+		let cmd = if cfg!(target_os = "macos") {
+			mods.meta
+		} else {
+			mods.ctrl
+		};
 		let target = event.target;
-		let typing = self.ui.closest(target, "input,textarea,[contenteditable]").is_some();
+		let typing = self
+			.ui
+			.closest(target, "input,textarea,[contenteditable]")
+			.is_some();
 		let handled = match key {
 			Key::Char(c) if cmd && mods.shift && c.eq_ignore_ascii_case(&'c') => {
 				let picking = self.model().picking;
@@ -462,7 +484,13 @@ impl Devtools {
 				self.show_device(on);
 				true
 			},
-			Key::Char(c) if cmd && mods.alt && c.eq_ignore_ascii_case(&'i') => {
+			// ⌥⌘I on macOS, Ctrl+Shift+I elsewhere: the inspected window's
+			// toggle, here too.
+			Key::Char(c)
+				if cmd
+					&& c.eq_ignore_ascii_case(&'i')
+					&& if cfg!(target_os = "macos") { mods.alt } else { mods.shift } =>
+			{
 				self.close();
 				true
 			},
@@ -659,12 +687,6 @@ fn mount_shell(ui: &mut Ui<Devtools>) -> (Shell, Hosts) {
 		shown: None,
 		last: DrawerTab::Console,
 	};
-	let hosts = Hosts {
-		panels,
-		side,
-		drawer,
-		device: r.device_bar,
-		issues: r.issues,
-	};
+	let hosts = Hosts { panels, side, drawer, device: r.device_bar, issues: r.issues };
 	(shell, hosts)
 }

@@ -71,13 +71,11 @@ fn steps(doc: &Document, node: NodeId) -> Vec<String> {
 			out.push(format!("{tag}[{name}=\"{}\"]", escape(&value)));
 		}
 	}
-	let classes: String = n
-		.classes
-		.iter()
-		.map(|c| c.text())
-		.filter(|c| is_ident(c))
-		.map(|c| format!(".{c}"))
-		.collect();
+	let mut classes = String::new();
+	for class in n.classes.iter().map(|c| c.text()).filter(|c| is_ident(c)) {
+		classes.push('.');
+		classes.push_str(&class);
+	}
 	if !classes.is_empty() {
 		out.push(format!("{tag}{classes}"));
 	}

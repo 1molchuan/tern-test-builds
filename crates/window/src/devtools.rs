@@ -4,8 +4,9 @@
 //! The drivers hold the agent ([`stencil_devtools::Inspector`]) and lend it
 //! the inspected document through a [`Target`]: the headless session as
 //! `session.rs`'s `SessionTarget`, a [`DocWindow`] as [`WindowTarget`]
-//! here. A window opens its devtools with ⌥⌘I (Ctrl+Shift+I off macOS) or
-//! F12, and the `devtools [open|close]` control command, as a second window
+//! here. A window opens its devtools with ⌥⌘I (Ctrl+Shift+I off macOS; not
+//! F12, which terminals hand to their programs) and the `devtools
+//! [open|close]` control command, as a second window
 //! named [`NAME`] (so `target devtools` drives it); it serves the agent
 //! after every update of its document and on every wake, lets it see input
 //! before the document does, and feeds it every drawn frame's timing. The
@@ -77,10 +78,6 @@ impl Doc for Devtools {
 	fn sync(&mut self, host: &mut Host) {
 		for effect in self.take_effects() {
 			let failed = match &effect {
-				Effect::Copy(text) => {
-					host.set_clipboard_text(text);
-					Ok(())
-				},
 				Effect::Reveal(path) => host.reveal_path(path),
 				Effect::Open(url) => host.open_url(url),
 			};
@@ -107,14 +104,11 @@ impl Doc for Devtools {
 	}
 }
 
-/// `kVK_F12`: the code F12 arrives with on every host.
-const F12: u16 = 111;
-
-/// Whether `event` is the devtools shortcut, ⌥⌘I (Ctrl+Shift+I off macOS)
-/// or F12: `Some(true)` for a press that toggles them, `Some(false)` for
+/// Whether `event` is the devtools shortcut, ⌥⌘I (Ctrl+Shift+I off
+/// macOS): `Some(true)` for a press that toggles them, `Some(false)` for
 /// its repeats and its release (swallowed too), `None` for anything else.
 pub(crate) fn toggle_key(event: &Event) -> Option<bool> {
-	let Event::Key { key, code, unshifted, mods, repeat, down, .. } = event else {
+	let Event::Key { code, unshifted, mods, repeat, down, .. } = event else {
 		return None;
 	};
 	// The I key by what the layout types, or by position where it types no
@@ -128,14 +122,12 @@ pub(crate) fn toggle_key(event: &Event) -> Option<bool> {
 	// `cmd` is Ctrl off macOS.
 	#[cfg(not(target_os = "macos"))]
 	let chord = mods.cmd && mods.shift && !mods.alt && !mods.ctrl;
-	let bare = !(mods.cmd || mods.alt || mods.shift || mods.ctrl);
-	let f12 = bare && (*key == Key::Other(F12) || *code == Some(F12));
-	((chord && letter_i) || f12).then_some(*down && !*repeat)
+	(chord && letter_i).then_some(*down && !*repeat)
 }
 
 /// A drawn frame's timing as the devtools' Performance panel takes it:
 /// `sample` with the GPU time that came in with it, the input events and
-/// wakes since the previous frame, at `at` ([`Inspector::now`]).
+/// wakes since the previous frame, at app time `at` ([`Target::now`]).
 pub(crate) fn frame_stats(
 	sample: &perf::Sample,
 	gpu: Option<f64>,
@@ -196,7 +188,7 @@ pub(crate) enum State {
 }
 
 impl<D: Doc> DocWindow<D> {
-	/// ⌥⌘I / F12: opens the devtools on this window, or closes them.
+	/// ⌥⌘I: opens the devtools on this window, or closes them.
 	pub(crate) fn toggle_devtools(&mut self, host: &mut Host) {
 		match self.devtools {
 			State::Open(_) => self.close_devtools(host),
@@ -261,7 +253,9 @@ impl<D: Doc> DocWindow<D> {
 			},
 		};
 		crate::live::unregister(NAME);
-		attached.inspector.detach(&mut WindowTarget::new(self, host));
+		attached
+			.inspector
+			.detach(&mut WindowTarget::new(self, host));
 		self.devtools = State::Closed;
 		// Dropping it closes the window.
 		drop(attached);
@@ -314,8 +308,7 @@ impl<D: Doc> DocWindow<D> {
 	/// Hands a drawn frame's timing to the agent (Performance).
 	pub(crate) fn devtools_frame(&mut self, sample: &perf::Sample, gpu: Option<f64>) {
 		if let State::Open(attached) = &mut self.devtools {
-			let at = attached.inspector.now();
-			let stats = frame_stats(sample, gpu, self.perf.pending(), at);
+			let stats = frame_stats(sample, gpu, self.perf.pending(), self.now);
 			attached.inspector.frame(&stats);
 		}
 	}
@@ -348,6 +341,10 @@ impl<D: Doc> Target for WindowTarget<'_, D> {
 
 	fn title(&self) -> String {
 		self.window.title.clone()
+	}
+
+	fn now(&self) -> f64 {
+		self.window.now
 	}
 
 	fn listeners(&mut self, node: NodeId) -> Vec<(EventKind, bool)> {

@@ -36,6 +36,8 @@ pub struct Fake {
 	pub copied:   Option<String>,
 	/// What [`Target::state`] answers.
 	pub state:    Json,
+	/// The driver's clock ([`Target::now`]), advanced by [`Pair::settle`].
+	pub now:      f64,
 }
 
 impl Default for Fake {
@@ -50,6 +52,7 @@ impl Default for Fake {
 			ran:      Vec::new(),
 			copied:   None,
 			state:    json!({ "open": true }),
+			now:      0.0,
 		}
 	}
 }
@@ -69,6 +72,10 @@ impl Target for Fake {
 
 	fn title(&self) -> String {
 		String::from("Fake")
+	}
+
+	fn now(&self) -> f64 {
+		self.now
 	}
 
 	fn listeners(&mut self, node: NodeId) -> Vec<(EventKind, bool)> {
@@ -151,10 +158,19 @@ impl Pair {
 		self.front.send(request);
 	}
 
+	/// Lets `ms` pass on the driver's clock, then [`Pair::settle`]s: what a
+	/// change the app made on its own needs before a throttled panel
+	/// republishes it.
+	pub fn wait(&mut self, ms: f64) {
+		self.now += ms;
+		self.settle();
+	}
+
 	/// One round trip: the inspected document updates a frame later, the
 	/// agent serves, the front-end refreshes and lays out.
 	pub fn settle(&mut self) {
 		self.now += 1000.0 / 60.0;
+		self.target.now = self.now;
 		self.target.update(self.now);
 		self.inspector.serve(&mut self.target);
 		self.target.update(self.now);

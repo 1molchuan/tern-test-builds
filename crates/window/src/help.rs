@@ -175,13 +175,16 @@ pub fn dev<A: App>(color: bool) -> String {
 		"`devtools [open|close]` opens the devtools on the main window or document (Chrome's: \
 		 elements, styles, console, sources, performance, …) as the window or document `devtools`, \
 		 which `target devtools` then drives, or closes them. In a window, ⌥⌘I (Ctrl+Shift+I off \
-		 macOS) or F12 opens and closes them.",
+		 macOS) opens and closes them.",
 	);
 	let world: Vec<(String, &str)> = A::World::usage()
 		.map(|form| (form.to_string(), form.help()))
 		.collect();
 	if !world.is_empty() {
-		let rows: Vec<(&str, &str)> = world.iter().map(|(form, help)| (form.as_str(), *help)).collect();
+		let rows: Vec<(&str, &str)> = world
+			.iter()
+			.map(|(form, help)| (form.as_str(), *help))
+			.collect();
 		w.out.push('\n');
 		w.section(&format!("{name} world commands"), &rows, Ink::Grammar);
 	}

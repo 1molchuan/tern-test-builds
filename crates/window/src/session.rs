@@ -165,9 +165,6 @@ pub struct Session<A: App> {
 	/// The agent of the devtools open on the main document (their document
 	/// is the companion named [`devtools::NAME`]).
 	devtools:   Option<Inspector>,
-	/// Virtual app time (ms) the devtools opened at: their frame timings
-	/// run on the session's clock, not the wall clock frames race past.
-	devtools_at: f64,
 	/// Driver state per document, main first.
 	slots:      Vec<Slot>,
 	/// Index of the document input commands go to.
@@ -333,7 +330,6 @@ impl<A: App> Session<A> {
 			app,
 			companions: Vec::new(),
 			devtools: None,
-			devtools_at: 0.0,
 			slots: vec![slot],
 			target: 0,
 			wakes,
@@ -1031,7 +1027,6 @@ impl<A: App> Session<A> {
 		});
 		self.companions.push(doc);
 		self.devtools = Some(inspector);
-		self.devtools_at = self.now;
 		self.wants = true;
 		self.frame();
 		self.frame();
@@ -1072,10 +1067,14 @@ impl<A: App> Session<A> {
 		// The agent holds the link while it serves, and commands it runs
 		// advance the session: the devtools' document sits out meanwhile.
 		let target = self.target;
-		let parked = self.slots.iter().position(|s| s.name == devtools::NAME).map(|i| {
-			let front = self.companions.remove(i - 1);
-			(i, self.slots.remove(i), front)
-		});
+		let parked = self
+			.slots
+			.iter()
+			.position(|s| s.name == devtools::NAME)
+			.map(|i| {
+				let front = self.companions.remove(i - 1);
+				(i, self.slots.remove(i), front)
+			});
 		let generation = self.app.doc().generation();
 		inspector.serve(&mut SessionTarget { session: self });
 		if let Some((i, slot, front)) = parked {
@@ -1110,8 +1109,7 @@ impl<A: App> Session<A> {
 	fn devtools_frame(&mut self, sample: &perf::Sample, gpu: Option<f64>) {
 		if let Some(inspector) = &mut self.devtools {
 			let pending = self.perf.as_ref().map_or((0, 0), Perf::pending);
-			let at = self.now - self.devtools_at;
-			let stats = devtools::frame_stats(sample, gpu, pending, at);
+			let stats = devtools::frame_stats(sample, gpu, pending, self.now);
 			inspector.frame(&stats);
 		}
 	}
@@ -1337,10 +1335,7 @@ impl<A: App> Session<A> {
 			self.update_pane(i, doc_now);
 		}
 		let main_now = self.time_of(0);
-		let timer_due = self
-			.app
-			.next_timer_due()
-			.is_some_and(|due| due <= main_now);
+		let timer_due = self.app.next_timer_due().is_some_and(|due| due <= main_now);
 		let draw = self.wants || timer_due;
 		// Thread CPU clock minus the input's share, so the difference at the
 		// end includes it.
@@ -1734,6 +1729,10 @@ impl<A: App> Target for SessionTarget<'_, A> {
 		self.session.slots[0].title.clone()
 	}
 
+	fn now(&self) -> f64 {
+		self.session.now
+	}
+
 	fn listeners(&mut self, node: NodeId) -> Vec<(EventKind, bool)> {
 		HasUi::ui(&mut self.session.app).listeners(node)
 	}
@@ -1785,7 +1784,9 @@ impl<A: App> Target for SessionTarget<'_, A> {
 
 	fn set_viewport(&mut self, width: f32, height: f32, scale: Option<f32>) {
 		let scale = scale.unwrap_or(self.session.slots[0].viewport.scale);
-		self.session.set_viewport(0, Viewport { width, height, scale });
+		self
+			.session
+			.set_viewport(0, Viewport { width, height, scale });
 		self.session.wants = true;
 	}
 
@@ -3152,9 +3153,9 @@ mod tests {
 			let mut ui = Ui::new();
 			ui.add_sheet(
 				"lab.css",
-				".go{position:absolute;left:10px;top:10px;width:100px;height:40px}\
-				 .fade{position:absolute;left:10px;top:80px;width:100px;height:40px;opacity:0;\
-				 transition:opacity 1000ms linear}.fade.on{opacity:1}",
+				".go{position:absolute;left:10px;top:10px;width:100px;height:40px}.fade{position:\
+				 absolute;left:10px;top:80px;width:100px;height:40px;opacity:0;transition:opacity \
+				 1000ms linear}.fade.on{opacity:1}",
 			);
 			let body = ui.body();
 			let go = ui.create(stencil_ui::Tag::Div);
@@ -3246,7 +3247,13 @@ mod tests {
 			run(&mut session, "click .go");
 			run(&mut session, "wait 400");
 			let fade = session.app.fade;
-			let opacity = session.app.doc().node(fade).style.computed.number(P::Opacity);
+			let opacity = session
+				.app
+				.doc()
+				.node(fade)
+				.style
+				.computed
+				.number(P::Opacity);
 			opacity.expect("an opacity")
 		};
 		let (normal, slow) = (opacity_after(1.0), opacity_after(0.25));
@@ -3259,12 +3266,18 @@ mod tests {
 		let out = tempfile::tempdir().expect("a temp dir");
 		let mut session = lab(out.path());
 		let reduced = |session: &mut Session<Lab>| session.app.doc().reduced_motion;
-		session.control("reduce-motion on").0.expect("reduce-motion");
+		session
+			.control("reduce-motion on")
+			.0
+			.expect("reduce-motion");
 		assert!(reduced(&mut session));
 		let off = Media { reduce_motion: Some(false), ..Media::default() };
 		SessionTarget { session: &mut session }.emulate(&off);
 		assert!(!reduced(&mut session), "the override wins");
-		session.control("reduce-motion on").0.expect("reduce-motion");
+		session
+			.control("reduce-motion on")
+			.0
+			.expect("reduce-motion");
 		assert!(!reduced(&mut session), "and outlives system changes");
 		SessionTarget { session: &mut session }.emulate(&Media::default());
 		assert!(reduced(&mut session), "the system's setting is back");

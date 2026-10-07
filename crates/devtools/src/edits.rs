@@ -10,7 +10,7 @@ use stencil_ui::{Document, css::ParseError};
 #[derive(Debug, Default)]
 pub struct Edits {
 	/// `(sheet name, text before the first edit)`, in first-edit order.
-	originals: Vec<(String, Rc<str>)>,
+	originals:   Vec<(String, Rc<str>)>,
 	/// Bumped on every edit or revert.
 	pub version: u64,
 }
@@ -50,7 +50,8 @@ impl Edits {
 
 	/// The text sheet `name` had before its first edit, when edited.
 	pub fn original(&self, name: &str) -> Option<&str> {
-		self.originals
+		self
+			.originals
 			.iter()
 			.find(|(n, _)| n == name)
 			.map(|(_, text)| &**text)

@@ -7,7 +7,7 @@
 //! (selection, highlight, picking, the overlay, log lines for the console)
 //! and the front-end's [`View`].
 
-use std::{cell::RefCell, rc::Rc, time::Instant};
+use std::{cell::RefCell, rc::Rc};
 
 use stencil_ui::{Document, InputEvent, Key, NodeId, paint};
 
@@ -40,8 +40,6 @@ pub struct Inspector {
 	core:  Core,
 	/// Each domain's agent state.
 	agent: Agent,
-	/// When it opened ([`Cx::now`] counts from here).
-	start: Instant,
 }
 
 impl Inspector {
@@ -51,8 +49,7 @@ impl Inspector {
 		let link: Shared = Rc::new(RefCell::new(Link::default()));
 		title.clone_into(&mut link.borrow_mut().model.title);
 		let front = Devtools::new(Rc::clone(&link));
-		let inspector =
-			Self { link, core: Core::default(), agent: Agent::default(), start: Instant::now() };
+		let inspector = Self { link, core: Core::default(), agent: Agent::default() };
 		(inspector, front)
 	}
 
@@ -89,15 +86,7 @@ impl Inspector {
 		let view = link.view;
 		let generation = target.document().generation();
 		let changed = generation != self.core.generation;
-		let mut cx = Cx {
-			target,
-			core: &mut self.core,
-			view,
-			now: self.start.elapsed().as_secs_f64() * 1000.0,
-			changed,
-			published: false,
-			again: None,
-		};
+		let mut cx = Cx::new(target, &mut self.core, view, changed);
 		let model = &mut link.model;
 		for request in requests {
 			self.agent.serve(&mut cx, model, request);
@@ -133,15 +122,8 @@ impl Inspector {
 				core.swallow_up = false;
 				return true;
 			}
-			let mut cx = Cx {
-				target,
-				core,
-				view: self.link.borrow().view,
-				now: self.start.elapsed().as_secs_f64() * 1000.0,
-				changed: false,
-				published: false,
-				again: None,
-			};
+			let view = self.link.borrow().view;
+			let mut cx = Cx::new(target, core, view, false);
 			recorder::observe(&mut self.agent.recorder, &mut cx, event);
 			return false;
 		}
@@ -181,24 +163,11 @@ impl Inspector {
 		self.core.selected
 	}
 
-	/// Milliseconds since the inspector opened: [`FrameStats::at`]'s clock.
-	pub fn now(&self) -> f64 {
-		self.start.elapsed().as_secs_f64() * 1000.0
-	}
-
 	/// Undoes what the agent changed in `target` that should not outlive the
 	/// devtools: the overlay, forced element states, emulated media, the
 	/// slowed or frozen clock, the emulated viewport.
 	pub fn detach(&mut self, target: &mut dyn Target) {
-		let mut cx = Cx {
-			target,
-			core: &mut self.core,
-			view: View::default(),
-			now: self.start.elapsed().as_secs_f64() * 1000.0,
-			changed: false,
-			published: false,
-			again: None,
-		};
+		let mut cx = Cx::new(target, &mut self.core, View::default(), false);
 		elements::detach(&mut self.agent.elements, &mut cx);
 		styles::detach(&mut self.agent.styles, &mut cx);
 		animations::detach(&mut self.agent.animations, &mut cx);
@@ -296,7 +265,10 @@ impl Agent {
 		animations::publish(&mut self.animations, cx, &mut model.animations);
 		rendering::publish(&mut self.rendering, cx, &mut model.rendering);
 		device::publish(&mut self.device, cx, &mut model.device);
-		let selected = cx.core.selected.filter(|n| cx.target.document().contains(*n));
+		let selected = cx
+			.core
+			.selected
+			.filter(|n| cx.target.document().contains(*n));
 		let title = cx.target.title();
 		if model.selected != selected || model.picking != cx.core.picking || model.title != title {
 			model.selected = selected;
@@ -385,7 +357,7 @@ pub struct Cx<'a> {
 	pub core:    &'a mut Core,
 	/// What the front-end shows.
 	pub view:    View,
-	/// Ms since the inspector opened (for throttling).
+	/// The driver's clock in ms ([`Target::now`]): throttles and timings.
 	pub now:     f64,
 	/// The document changed since the last serve (by the app, or by a
 	/// request applied in this serve).
@@ -396,7 +368,13 @@ pub struct Cx<'a> {
 	again:       Option<f64>,
 }
 
-impl Cx<'_> {
+impl<'a> Cx<'a> {
+	/// A context over `target` and `core` at the driver's current time.
+	fn new(target: &'a mut dyn Target, core: &'a mut Core, view: View, changed: bool) -> Self {
+		let now = target.now();
+		Self { target, core, view, now, changed, published: false, again: None }
+	}
+
 	/// The inspected document.
 	pub fn doc(&mut self) -> &mut Document {
 		self.target.document()
@@ -415,7 +393,10 @@ impl Cx<'_> {
 
 	/// Logs a line to the console.
 	pub fn log(&mut self, level: Level, source: impl Into<String>, text: impl Into<String>) {
-		self.core.logs.push(Log { level, source: source.into(), text: text.into() });
+		self
+			.core
+			.logs
+			.push(Log { level, source: source.into(), text: text.into() });
 	}
 
 	/// Replaces stylesheet `name` with `source` through [`Core::edits`]
@@ -435,7 +416,7 @@ impl Cx<'_> {
 
 	/// Marks a model part republished: bumps its `version` so the front-end
 	/// renders it, and wakes the front-end after this serve.
-	pub fn bump(&mut self, version: &mut u64) {
+	pub const fn bump(&mut self, version: &mut u64) {
 		*version += 1;
 		self.published = true;
 	}
@@ -481,7 +462,11 @@ mod tests {
 		let moved = InputEvent::PointerMove { x: 20.0, y: 20.0, pointer, mods };
 		assert!(p.inspector.intercept(&mut p.target, &moved), "moves stay with the picker");
 		p.settle();
-		let overlay = p.target.document().query_all("[data-devtools=overlay] > div").unwrap();
+		let overlay = p
+			.target
+			.document()
+			.query_all("[data-devtools=overlay] > div")
+			.unwrap();
 		assert!(!overlay.is_empty(), "the hovered element is highlighted");
 
 		let button = PointerButton::Primary;

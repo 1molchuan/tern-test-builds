@@ -499,7 +499,13 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, requ
 		Request::SearchStep(forward) => {
 			let n = state.matches.len();
 			if n > 0 {
-				let at = state.current.map_or(0, |c| if forward { (c + 1) % n } else { (c + n - 1) % n });
+				let at = state.current.map_or(0, |c| {
+					if forward {
+						(c + 1) % n
+					} else {
+						(c + n - 1) % n
+					}
+				});
 				state.current = Some(at);
 				cx.select(Some(state.matches[at]));
 				state.reveal += 1;
@@ -644,11 +650,8 @@ pub(crate) fn detach(state: &mut State, cx: &mut Cx<'_>) {
 /// whether any changed.
 fn sync_small(state: &State, model: &mut Model) -> bool {
 	let mut changed = false;
-	let search = Search {
-		query:   state.query.clone(),
-		count:   state.matches.len(),
-		current: state.current,
-	};
+	let search =
+		Search { query: state.query.clone(), count: state.matches.len(), current: state.current };
 	if search != model.search {
 		model.search = search;
 		changed = true;
@@ -721,7 +724,9 @@ fn apply(doc: &mut Document, edit: &Edit, forward: bool) {
 			Some(value) => doc.set_attr(*node, name, value.clone()),
 			None => doc.remove_attr(*node, name),
 		},
-		Edit::Classes { node, old, new } => set_classes(doc, *node, pick::<Vec<String>>(forward, old, new)),
+		Edit::Classes { node, old, new } => {
+			set_classes(doc, *node, pick::<Vec<String>>(forward, old, new))
+		},
 		Edit::Style { node, old, new } => {
 			doc.set_style(*node, pick(forward, old, new).clone().unwrap_or_default());
 		},
@@ -754,7 +759,11 @@ fn place(doc: &mut Document, node: NodeId, at: Place) {
 
 /// `node`'s classes.
 fn classes(doc: &Document, node: NodeId) -> Vec<String> {
-	doc.node(node).classes.iter().map(|c| c.text().to_string()).collect()
+	doc.node(node)
+		.classes
+		.iter()
+		.map(|c| c.text().to_string())
+		.collect()
 }
 
 /// Replaces `node`'s class list with `list`.
@@ -771,7 +780,10 @@ fn set_classes(doc: &mut Document, node: NodeId, list: &[String]) {
 
 /// Whether `style` declares `visibility`.
 fn has_visibility(style: &InlineStyle) -> bool {
-	style.declarations().iter().any(|d| d.property == Property::Visibility)
+	style
+		.declarations()
+		.iter()
+		.any(|d| d.property == Property::Visibility)
 }
 
 /// The edit that sets attribute `name` of `node` to `value` (`None`
@@ -851,7 +863,10 @@ fn attr_text(doc: &Document, node: NodeId, name: &str) -> Option<String> {
 	match name {
 		"class" => Some(classes(doc, node).join(" ")).filter(|c| !c.is_empty()),
 		"style" => doc.node(node).inline.as_deref().map(inline_text),
-		_ => doc.attr(node, name).and_then(AttrValue::text).map(Cow::into_owned),
+		_ => doc
+			.attr(node, name)
+			.and_then(AttrValue::text)
+			.map(Cow::into_owned),
 	}
 }
 
@@ -940,7 +955,11 @@ fn deep_copy(doc: &mut Document, node: NodeId) -> NodeId {
 		NodeKind::Element(tag) => *tag,
 	};
 	let classes = classes(doc, node);
-	let attrs: Vec<_> = n.attrs.iter().map(|(k, v)| (k.text().to_string(), v.clone())).collect();
+	let attrs: Vec<_> = n
+		.attrs
+		.iter()
+		.map(|(k, v)| (k.text().to_string(), v.clone()))
+		.collect();
 	let inline = n.inline.as_deref().cloned();
 	let intrinsic = n.intrinsic;
 	let kids: Vec<NodeId> = n
@@ -1114,7 +1133,8 @@ fn flatten(doc: &Document, skip: Option<NodeId>, expanded: &FxHashSet<NodeId>, o
 			}
 		}
 		let inline = !pseudo
-			&& (shown == 0 || (shown == 1 && only_text.is_some_and(|t| t.trim().chars().count() <= INLINE_TEXT)));
+			&& (shown == 0
+				|| (shown == 1 && only_text.is_some_and(|t| t.trim().chars().count() <= INLINE_TEXT)));
 		let has_children = !inline;
 		let open = has_children && expanded.contains(&node);
 		out.push(Row {
@@ -1123,7 +1143,11 @@ fn flatten(doc: &Document, skip: Option<NodeId>, expanded: &FxHashSet<NodeId>, o
 			kind: RowKind::Open,
 			tag: tag.name(),
 			attrs: row_attrs(doc, node),
-			text: if inline { only_text.map(|t| t.trim().to_owned()).unwrap_or_default() } else { String::new() },
+			text: if inline {
+				only_text.map(|t| t.trim().to_owned()).unwrap_or_default()
+			} else {
+				String::new()
+			},
 			has_children,
 			open,
 			badges: badges(doc, node),
@@ -1223,7 +1247,10 @@ fn search(doc: &Document, skip: Option<NodeId>, query: &str) -> Vec<NodeId> {
 	}
 	let tag_only = query.starts_with('<');
 	let q = query.trim_start_matches('<').to_lowercase();
-	let selected: FxHashSet<NodeId> = doc.query_all(query).map(|v| v.into_iter().collect()).unwrap_or_default();
+	let selected: FxHashSet<NodeId> = doc
+		.query_all(query)
+		.map(|v| v.into_iter().collect())
+		.unwrap_or_default();
 	let hit = |s: &str| s.to_lowercase().contains(&q);
 	let mut out = Vec::new();
 	let mut stack = vec![doc.root()];
@@ -1249,9 +1276,12 @@ fn search(doc: &Document, skip: Option<NodeId>, query: &str) -> Vec<NodeId> {
 					tag.name().to_lowercase().starts_with(&q)
 				} else {
 					selected.contains(&node)
-					|| hit(tag.name())
-					|| n.classes.iter().any(|c| hit(&c.text()))
-					|| n.attrs.iter().any(|(k, v)| hit(&k.text()) || v.text().is_some_and(|t| hit(&t)))
+						|| hit(tag.name())
+						|| n.classes.iter().any(|c| hit(&c.text()))
+						|| n
+							.attrs
+							.iter()
+							.any(|(k, v)| hit(&k.text()) || v.text().is_some_and(|t| hit(&t)))
 				};
 				if matched {
 					out.push(node);
@@ -1457,7 +1487,11 @@ fn pair(a: f32, b: f32) -> String {
 /// A px number without trailing zeros.
 fn num(v: f32) -> String {
 	let r = (v * 10.0).round() / 10.0;
-	if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r:.1}") }
+	if r.fract() == 0.0 {
+		format!("{r:.0}")
+	} else {
+		format!("{r:.1}")
+	}
 }
 
 /// `top right bottom left`.
@@ -1474,14 +1508,15 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 	let row = |k: &str, v: String| (k.to_owned(), v);
 	let mut ident = vec![
 		row("nodeId", format!("{node:?}")),
+		row("kind", match &n.kind {
+			NodeKind::Text(_) => "text".to_owned(),
+			NodeKind::Element(t) => format!("element <{}>", t.name()),
+		}),
 		row(
-			"kind",
-			match &n.kind {
-				NodeKind::Text(_) => "text".to_owned(),
-				NodeKind::Element(t) => format!("element <{}>", t.name()),
-			},
+			"parent",
+			n.parent
+				.map_or_else(|| "none".to_owned(), |p| node::describe(doc, p)),
 		),
-		row("parent", n.parent.map_or_else(|| "none".to_owned(), |p| node::describe(doc, p))),
 	];
 	let (mut el, mut tx, mut ps) = (0, 0, 0);
 	for &c in &n.children {
@@ -1527,7 +1562,14 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 		}
 	}
 	let mut st = vec![
-		row("state", if flags.is_empty() { "none".to_owned() } else { flags.join(" ") }),
+		row(
+			"state",
+			if flags.is_empty() {
+				"none".to_owned()
+			} else {
+				flags.join(" ")
+			},
+		),
 		row("focused", (doc.focused() == Some(node)).to_string()),
 	];
 	if n.tag().is_some_and(stencil_ui::Tag::is_text_field) {
@@ -1556,7 +1598,15 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 	if let Some([w, h]) = n.intrinsic {
 		lay.push(row("intrinsic", pair(w, h)));
 	}
-	lay.push(row("painter", if n.painter.is_some() { "custom" } else { "none" }.to_owned()));
+	lay.push(row(
+		"painter",
+		if n.painter.is_some() {
+			"custom"
+		} else {
+			"none"
+		}
+		.to_owned(),
+	));
 	if let Some(slot) = doc.web_slot(node) {
 		lay.push(row("web view", slot.url.clone()));
 	}

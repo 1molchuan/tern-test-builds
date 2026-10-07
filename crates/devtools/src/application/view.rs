@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
 	link::{Highlight, Request as Top, Tab},
-	view::{Devtools, Effect, Hosts},
+	view::{Devtools, Hosts},
 };
 
 /// The sidebar's sections.
@@ -219,7 +219,7 @@ fn click(dt: &mut Devtools, target: NodeId) {
 		return;
 	};
 	match tree.click(&dt.ui, target) {
-		Some(JsonAction::Copy(text)) => dt.effect(Effect::Copy(text)),
+		Some(JsonAction::Copy(text)) => dt.copy(text),
 		Some(JsonAction::Render) => tree.render(&mut dt.ui),
 		None => {},
 	}

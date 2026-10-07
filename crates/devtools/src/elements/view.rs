@@ -14,13 +14,15 @@ use std::rc::Rc;
 
 use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuItem, RowPool, RowView};
-use stencil_ui::{Component, ElementState, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, paint};
+use stencil_ui::{
+	Component, ElementState, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, paint,
+};
 
 use super::{Badges, Copy, Crumb, Request as R, Row, RowKind, STATES};
 use crate::{
 	console,
 	link::{Highlight, Request, SideTab, Tab},
-	view::{Devtools, Effect, Hosts},
+	view::{Devtools, Hosts},
 };
 
 /// Row pitch in CSS px.
@@ -92,7 +94,8 @@ impl RowView<Devtools> for Fill<'_> {
 		{
 			return;
 		}
-		ui.style(node).set(stencil_ui::css::Property::PaddingLeft, 6.0 + f32::from(r.depth) * INDENT);
+		ui.style(node)
+			.set(stencil_ui::css::Property::PaddingLeft, 6.0 + f32::from(r.depth) * INDENT);
 		ui.set_attr(node, "aria-level", u32::from(r.depth) + 1);
 		ui.set_attr(node, "aria-selected", if selected { "true" } else { "false" });
 		if r.has_children && r.kind == RowKind::Open {
@@ -373,8 +376,12 @@ fn mount_find(ui: &mut Ui<Devtools>, root: NodeId) -> Find {
 	let prev = button(ui, Icon::ChevUp, "Previous match", "⇧⏎");
 	let next = button(ui, Icon::Chev, "Next match", "⏎");
 	let close = button(ui, Icon::X, "Close search", "Esc");
-	ui.on(prev, EventKind::Click, |dt: &mut Devtools, _| dt.send(Request::Elements(R::SearchStep(false))));
-	ui.on(next, EventKind::Click, |dt: &mut Devtools, _| dt.send(Request::Elements(R::SearchStep(true))));
+	ui.on(prev, EventKind::Click, |dt: &mut Devtools, _| {
+		dt.send(Request::Elements(R::SearchStep(false)))
+	});
+	ui.on(next, EventKind::Click, |dt: &mut Devtools, _| {
+		dt.send(Request::Elements(R::SearchStep(true)))
+	});
 	ui.on(close, EventKind::Click, |dt: &mut Devtools, _| close_find(dt));
 	ui.on(input, EventKind::Input, move |dt: &mut Devtools, _| {
 		let q = dt.ui.input_value(input).to_owned();
@@ -421,7 +428,8 @@ fn sync(dt: &mut Devtools, all: bool) {
 	let link = Rc::clone(&dt.link);
 	let link = link.borrow();
 	let m = &link.model;
-	let mut fill = Fill { rows: &m.elements.rows, selected: m.selected, overlays: &m.elements.overlays };
+	let mut fill =
+		Fill { rows: &m.elements.rows, selected: m.selected, overlays: &m.elements.overlays };
 	dt.panels.elements.pool.sync(&mut dt.ui, &mut fill, all);
 }
 
@@ -432,7 +440,9 @@ fn render_tree(dt: &mut Devtools) {
 		let m = dt.model();
 		let e = &m.elements;
 		let target = e.reveal_node.and_then(|n| {
-			e.rows.iter().position(|r| r.node == n && r.kind != RowKind::Close)
+			e.rows
+				.iter()
+				.position(|r| r.node == n && r.kind != RowKind::Close)
 		});
 		(e.rows.len(), e.reveal, target, e.crumbs.clone(), e.search.clone())
 	};
@@ -472,7 +482,10 @@ fn render_crumbs(dt: &mut Devtools, crumbs: &[Crumb]) {
 		if i == last {
 			ui.set_attr(b, "aria-current", "true");
 		}
-		let (tag, rest) = c.label.find(['#', '.']).map_or((c.label.as_str(), ""), |at| c.label.split_at(at));
+		let (tag, rest) = c
+			.label
+			.find(['#', '.'])
+			.map_or((c.label.as_str(), ""), |at| c.label.split_at(at));
 		span(ui, b, "dt-tag", tag);
 		if !rest.is_empty() {
 			span(ui, b, "dt-attr", rest);
@@ -518,11 +531,16 @@ fn tree_click(dt: &mut Devtools, ev: &mut Event) {
 	};
 	let ui = &dt.ui;
 	if ui.closest(ev.target, ".dt-el-tw, .dt-el-more").is_some() && r.has_children {
-		let req = if ev.mods.alt { R::ExpandRecursive(r.node) } else { R::Expand(r.node, !r.open) };
+		let req = if ev.mods.alt {
+			R::ExpandRecursive(r.node)
+		} else {
+			R::Expand(r.node, !r.open)
+		};
 		dt.send(Request::Elements(req));
 		return;
 	}
-	if let Some(b) = ui.closest(ev.target, ".dt-badge[data-badge=flex], .dt-badge[data-badge=grid]") {
+	if let Some(b) = ui.closest(ev.target, ".dt-badge[data-badge=flex], .dt-badge[data-badge=grid]")
+	{
 		let on = !ui.has_class(b, "on");
 		dt.send(Request::Elements(R::LayoutOverlay(r.node, on)));
 		return;
@@ -542,7 +560,11 @@ fn tree_dblclick(dt: &mut Devtools, ev: &mut Event) {
 	};
 	let part = dt.ui.closest(ev.target, "[data-part]");
 	let field = part.and_then(|p| {
-		let name = dt.ui.attr(p, "data-attr").and_then(|v| v.text()).map(|t| t.into_owned());
+		let name = dt
+			.ui
+			.attr(p, "data-attr")
+			.and_then(|v| v.text())
+			.map(|t| t.into_owned());
 		match dt.ui.attr(p, "data-part").and_then(|v| v.text()).as_deref() {
 			Some("value") => name.map(Field::Value),
 			Some("name") => name.map(Field::Name),
@@ -584,7 +606,11 @@ fn tree_hover(dt: &mut Devtools, ev: &mut Event) {
 
 /// Whether `ev` is ⌘ (Ctrl off macOS).
 fn cmd(ev: &Event) -> bool {
-	if cfg!(target_os = "macos") { ev.mods.meta } else { ev.mods.ctrl }
+	if cfg!(target_os = "macos") {
+		ev.mods.meta
+	} else {
+		ev.mods.ctrl
+	}
 }
 
 /// Keys anywhere in the panel: ⌘F, ⌘Z, ⇧⌘Z.
@@ -662,8 +688,12 @@ fn tree_key(dt: &mut Devtools, ev: &mut Event) {
 		Key::Down => select(dt, cursor.map_or(first, |c| step(c, 1).or(Some(c)))),
 		Key::Home => select(dt, first),
 		Key::End => select(dt, last),
-		Key::PageUp => select(dt, cursor.map(|c| step(c, -page.cast_signed()).or(first).unwrap_or(c))),
-		Key::PageDown => select(dt, cursor.map(|c| step(c, page.cast_signed()).or(last).unwrap_or(c))),
+		Key::PageUp => {
+			select(dt, cursor.map(|c| step(c, -page.cast_signed()).or(first).unwrap_or(c)))
+		},
+		Key::PageDown => {
+			select(dt, cursor.map(|c| step(c, page.cast_signed()).or(last).unwrap_or(c)))
+		},
 		Key::Left => {
 			let Some((c, r)) = cursor.zip(cur) else {
 				return;
@@ -671,7 +701,9 @@ fn tree_key(dt: &mut Devtools, ev: &mut Event) {
 			if r.open && r.kind == RowKind::Open {
 				dt.send(Request::Elements(R::Expand(r.node, false)));
 			} else {
-				let parent = rows[..c].iter().rposition(|p| p.depth < r.depth && navigable(p));
+				let parent = rows[..c]
+					.iter()
+					.rposition(|p| p.depth < r.depth && navigable(p));
 				select(dt, parent);
 			}
 		},
@@ -693,13 +725,18 @@ fn tree_key(dt: &mut Devtools, ev: &mut Event) {
 			};
 			let field = match r.kind {
 				RowKind::Text => Field::Text,
-				RowKind::Open => r.attrs.first().map_or(Field::Add, |(n, _)| Field::Value(n.clone())),
+				RowKind::Open => r
+					.attrs
+					.first()
+					.map_or(Field::Add, |(n, _)| Field::Value(n.clone())),
 				_ => return,
 			};
 			edit(dt, c, field);
 		},
 		Key::Delete | Key::Backspace => send_on(dt, cur.as_ref(), R::Remove),
-		Key::Char(c) if c.eq_ignore_ascii_case(&'h') && !alt => send_on(dt, cur.as_ref(), R::ToggleHidden),
+		Key::Char(c) if c.eq_ignore_ascii_case(&'h') && !alt => {
+			send_on(dt, cur.as_ref(), R::ToggleHidden)
+		},
 		_ => return,
 	}
 	ev.prevent();
@@ -737,7 +774,12 @@ fn edit(dt: &mut Devtools, i: usize, field: Field) {
 		return;
 	};
 	let value = match &field {
-		Field::Value(n) => r.attrs.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()).unwrap_or_default(),
+		Field::Value(n) => r
+			.attrs
+			.iter()
+			.find(|(k, _)| k == n)
+			.map(|(_, v)| v.clone())
+			.unwrap_or_default(),
 		Field::Name(n) => n.clone(),
 		Field::Add => String::new(),
 		Field::Text => r.text.clone(),
@@ -818,18 +860,30 @@ fn close_editor(dt: &mut Devtools, commit: bool) {
 
 /// Commits the editor and opens the next (or previous) attribute field.
 fn tab_editor(dt: &mut Devtools, back: bool) {
-	let Some((i, field)) = dt.panels.elements.editor.as_ref().map(|e| (e.row, e.field.clone())) else {
+	let Some((i, field)) = dt
+		.panels
+		.elements
+		.editor
+		.as_ref()
+		.map(|e| (e.row, e.field.clone()))
+	else {
 		return;
 	};
-	let names: Vec<String> = row(dt, i).map(|r| r.attrs.into_iter().map(|(k, _)| k).collect()).unwrap_or_default();
+	let names: Vec<String> = row(dt, i)
+		.map(|r| r.attrs.into_iter().map(|(k, _)| k).collect())
+		.unwrap_or_default();
 	let at = |n: &str| names.iter().position(|k| k == n);
 	let next = match (&field, back) {
 		(Field::Name(n), false) => Some(Field::Value(n.clone())),
-		(Field::Value(n), false) => {
-			Some(at(n).and_then(|j| names.get(j + 1)).map_or(Field::Add, |k| Field::Name(k.clone())))
-		},
+		(Field::Value(n), false) => Some(
+			at(n)
+				.and_then(|j| names.get(j + 1))
+				.map_or(Field::Add, |k| Field::Name(k.clone())),
+		),
 		(Field::Value(n), true) => Some(Field::Name(n.clone())),
-		(Field::Name(n), true) => at(n).and_then(|j| j.checked_sub(1)).map(|j| Field::Value(names[j].clone())),
+		(Field::Name(n), true) => at(n)
+			.and_then(|j| j.checked_sub(1))
+			.map(|j| Field::Value(names[j].clone())),
 		_ => None,
 	};
 	close_editor(dt, true);
@@ -843,7 +897,9 @@ fn parse_attrs(text: &str) -> Vec<(String, String)> {
 	let mut out = Vec::new();
 	let mut rest = text.trim();
 	while !rest.is_empty() {
-		let end = rest.find(|c: char| c == '=' || c.is_whitespace()).unwrap_or(rest.len());
+		let end = rest
+			.find(|c: char| c == '=' || c.is_whitespace())
+			.unwrap_or(rest.len());
 		let name = rest[..end].to_owned();
 		rest = rest[end..].trim_start();
 		let value = if let Some(v) = rest.strip_prefix('=') {
@@ -881,48 +937,96 @@ fn context_menu(dt: &mut Devtools, i: usize, r: &Row, x: f32, y: f32) {
 		.map_or_else(ElementState::default, |(_, f)| *f);
 	let checked = r.attrs.iter().any(|(k, _)| k == "checked");
 	let first = r.attrs.first().map(|(k, _)| k.clone());
-	let send = move |req: fn(NodeId) -> R| move |dt: &mut Devtools| dt.send(Request::Elements(req(node)));
+	let send =
+		move |req: fn(NodeId) -> R| move |dt: &mut Devtools| dt.send(Request::Elements(req(node)));
 	let mut states: Vec<MenuItem<Devtools>> = STATES
 		.iter()
 		.map(|&(flag, name)| {
 			let on = forced.contains(flag);
-			MenuItem::new(name).checked(on).on_click(move |dt: &mut Devtools| {
-				dt.send(Request::Elements(R::ForceState { node, flag, on: !on }));
-			})
+			MenuItem::new(name)
+				.checked(on)
+				.on_click(move |dt: &mut Devtools| {
+					dt.send(Request::Elements(R::ForceState { node, flag, on: !on }));
+				})
 		})
 		.collect();
 	states.push(MenuItem::separator());
-	states.push(MenuItem::new("checked").checked(checked).on_click(move |dt: &mut Devtools| {
-		let name = "checked".to_owned();
-		let req = if checked { R::RemoveAttr { node, name } } else { R::SetAttr { node, name, value: String::new() } };
-		dt.send(Request::Elements(req));
-	}));
+	states.push(
+		MenuItem::new("checked")
+			.checked(checked)
+			.on_click(move |dt: &mut Devtools| {
+				let name = "checked".to_owned();
+				let req = if checked {
+					R::RemoveAttr { node, name }
+				} else {
+					R::SetAttr { node, name, value: String::new() }
+				};
+				dt.send(Request::Elements(req));
+			}),
+	);
 	let copy = |label: &str, what: Copy| {
-		MenuItem::new(label).on_click(move |dt: &mut Devtools| dt.send(Request::Elements(R::Copy(node, what))))
+		MenuItem::new(label)
+			.on_click(move |dt: &mut Devtools| dt.send(Request::Elements(R::Copy(node, what))))
 	};
 	let menu = Menu::<Devtools>::default()
 		.label("Element")
-		.item(MenuItem::new("Add attribute").disabled(!element).on_click(move |dt: &mut Devtools| edit(dt, i, Field::Add)))
-		.item(MenuItem::new("Edit attribute").sub("⏎").disabled(first.is_none()).on_click(move |dt: &mut Devtools| {
-			if let Some(n) = first.clone() {
-				edit(dt, i, Field::Value(n));
-			}
-		}))
+		.item(
+			MenuItem::new("Add attribute")
+				.disabled(!element)
+				.on_click(move |dt: &mut Devtools| edit(dt, i, Field::Add)),
+		)
+		.item(
+			MenuItem::new("Edit attribute")
+				.sub("⏎")
+				.disabled(first.is_none())
+				.on_click(move |dt: &mut Devtools| {
+					if let Some(n) = first.clone() {
+						edit(dt, i, Field::Value(n));
+					}
+				}),
+		)
 		.item(
 			MenuItem::new("Edit text")
 				.disabled(r.kind != RowKind::Text && (r.has_children || !element))
 				.on_click(move |dt: &mut Devtools| edit(dt, i, Field::Text)),
 		)
-		.item(MenuItem::new("Duplicate element").disabled(!element).on_click(send(R::Duplicate)))
-		.item(MenuItem::new("Hide element").sub("H").disabled(!element).on_click(send(R::ToggleHidden)))
-		.item(MenuItem::new("Delete element").sub("⌫").danger().on_click(send(R::Remove)))
+		.item(
+			MenuItem::new("Duplicate element")
+				.disabled(!element)
+				.on_click(send(R::Duplicate)),
+		)
+		.item(
+			MenuItem::new("Hide element")
+				.sub("H")
+				.disabled(!element)
+				.on_click(send(R::ToggleHidden)),
+		)
+		.item(
+			MenuItem::new("Delete element")
+				.sub("⌫")
+				.danger()
+				.on_click(send(R::Remove)),
+		)
 		.item(MenuItem::separator())
 		.item(MenuItem::submenu("Force state", states).disabled(!element))
 		.item(MenuItem::separator())
-		.item(MenuItem::new("Expand recursively").sub("⌥→").disabled(!r.has_children).on_click(send(R::ExpandRecursive)))
-		.item(MenuItem::new("Collapse children").disabled(!r.has_children).on_click(send(R::CollapseChildren)))
+		.item(
+			MenuItem::new("Expand recursively")
+				.sub("⌥→")
+				.disabled(!r.has_children)
+				.on_click(send(R::ExpandRecursive)),
+		)
+		.item(
+			MenuItem::new("Collapse children")
+				.disabled(!r.has_children)
+				.on_click(send(R::CollapseChildren)),
+		)
 		.item(MenuItem::new("Scroll into view").on_click(send(R::ScrollIntoView)))
-		.item(MenuItem::new("Focus").disabled(!element).on_click(send(R::Focus)))
+		.item(
+			MenuItem::new("Focus")
+				.disabled(!element)
+				.on_click(send(R::Focus)),
+		)
 		.item(MenuItem::separator())
 		.item(MenuItem::submenu("Copy", vec![
 			copy("Copy element", Copy::Element),
@@ -971,7 +1075,7 @@ fn kv(ui: &mut Ui<Devtools>, pane: NodeId, name: &str, value: &str, copy: bool) 
 		Component::<Devtools>::mount(Icon::Copy, ui, b);
 		ui.append(row, b);
 		let value = value.to_owned();
-		ui.on(b, EventKind::Click, move |dt: &mut Devtools, _| dt.effect(Effect::Copy(value.clone())));
+		ui.on(b, EventKind::Click, move |dt: &mut Devtools, _| dt.copy(value.clone()));
 	}
 }
 
@@ -992,9 +1096,17 @@ fn render_layout(dt: &mut Devtools) {
 	}
 	for (grid, title) in [(true, "Grid"), (false, "Flexbox")] {
 		heading(ui, pane, title);
-		let list: Vec<_> = layout.containers.iter().filter(|c| c.grid == grid).collect();
+		let list: Vec<_> = layout
+			.containers
+			.iter()
+			.filter(|c| c.grid == grid)
+			.collect();
 		if list.is_empty() {
-			let none = if grid { "No grid containers" } else { "No flex containers" };
+			let none = if grid {
+				"No grid containers"
+			} else {
+				"No flex containers"
+			};
 			empty(ui, pane, none);
 			continue;
 		}
@@ -1006,7 +1118,11 @@ fn render_layout(dt: &mut Devtools) {
 			ui.add_class(check, "dt-check");
 			ui.set_attr(check, "role", "checkbox");
 			ui.set_attr(check, "aria-checked", if c.color.is_some() { "true" } else { "false" });
-			ui.set_attr(check, "aria-label", format!("Show the {} overlay of {}", if grid { "grid" } else { "flex" }, c.label));
+			ui.set_attr(
+				check,
+				"aria-label",
+				format!("Show the {} overlay of {}", if grid { "grid" } else { "flex" }, c.label),
+			);
 			ui.set_attr(check, "title", "Show overlay");
 			if let Some(color) = c.color {
 				ui.set_style(check, format!("--sw:{color}"));

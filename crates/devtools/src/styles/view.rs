@@ -559,6 +559,24 @@ fn el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	node
 }
 
+/// Makes `class` (space-separated) exactly `node`'s classes.
+fn set_classes(ui: &mut Ui<Devtools>, node: NodeId, class: &str) {
+	let old: Vec<String> = ui
+		.node(node)
+		.classes
+		.iter()
+		.map(|c| c.text().to_string())
+		.collect();
+	for c in old {
+		if !class.split_whitespace().any(|k| k == c) {
+			ui.remove_class(node, &c);
+		}
+	}
+	for c in class.split_whitespace() {
+		ui.add_class(node, c);
+	}
+}
+
 /// Creates `tag.class` holding `text` under `parent`.
 fn text_el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, class: &str, text: &str) -> NodeId {
 	let node = el(ui, parent, tag, class);
@@ -572,7 +590,7 @@ fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
 		let Entry::Animating(values) = &entry else {
 			unreachable!("two kinds")
 		};
-		ui.set_attr(host, "class", "dt-st-sec anim");
+		set_classes(ui, host, "dt-st-sec anim");
 		ui.set_attr(host, "role", "listitem");
 		let head = el_head(ui, host);
 		text_el(ui, head, Tag::Span, "dt-st-live", "");
@@ -598,7 +616,7 @@ fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
 		(_, _, true) => "dt-st-sec inh",
 		_ => "dt-st-sec",
 	};
-	ui.set_attr(host, "class", class);
+	set_classes(ui, host, class);
 	ui.set_attr(host, "role", "listitem");
 	match header {
 		Header::None => {},
@@ -668,10 +686,7 @@ fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
 			}
 			if editable {
 				ui.add_class(sel, "edit");
-				ui.on(sel, EventKind::Click, move |dt: &mut Devtools, ev| {
-					ev.stop();
-					begin(dt, sec, 0, Field::Selector);
-				});
+				on_press(ui, sel, move |dt| begin(dt, sec, 0, Field::Selector));
 			}
 			sel
 		},
@@ -698,6 +713,28 @@ fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
 		}
 	}
 	Shown { entry, el: host, rows, selector: Some(selector), decls: Some(decls) }
+}
+
+/// Runs `action` on a click of `node`, or ⏎ / Space while it has focus.
+fn on_press(ui: &mut Ui<Devtools>, node: NodeId, action: impl Fn(&mut Devtools) + Clone + 'static) {
+	let click = action.clone();
+	ui.on(node, EventKind::Click, move |dt: &mut Devtools, ev| {
+		ev.stop();
+		click(dt);
+	});
+	keyable(ui, node, action);
+}
+
+/// Makes `node` focusable; ⏎ and Space on it run `action`.
+fn keyable(ui: &mut Ui<Devtools>, node: NodeId, action: impl Fn(&mut Devtools) + 'static) {
+	ui.set_attr(node, "tabindex", "0");
+	ui.on(node, EventKind::KeyDown, move |dt: &mut Devtools, ev| {
+		if ev.target == ev.current && matches!(ev.key, Some(Key::Enter | Key::Space)) {
+			ev.prevent();
+			ev.stop();
+			action(dt);
+		}
+	});
 }
 
 /// A section's head line container.
@@ -736,14 +773,12 @@ fn build_row(
 	if let Some(block) = block {
 		let chk = el(ui, row, Tag::Span, "dt-st-chk");
 		ui.set_attr(chk, "role", "checkbox");
-		ui.set_attr(chk, "tabindex", "0");
 		ui.set_attr(chk, "aria-checked", if d.enabled { "true" } else { "false" });
 		let verb = if d.enabled { "Disable" } else { "Enable" };
 		ui.set_attr(chk, "aria-label", format!("{verb} {}", d.name));
 		ui.set_attr(chk, "title", format!("{verb} {}", d.name));
 		let (block, on) = (block.clone(), !d.enabled);
-		ui.on(chk, EventKind::Click, move |dt: &mut Devtools, ev| {
-			ev.stop();
+		on_press(ui, chk, move |dt| {
 			dt.send(Top::Styles(Request::Toggle { block: block.clone(), index, on }));
 		});
 	} else {
@@ -760,8 +795,7 @@ fn build_row(
 		ui!(ui, tw => <i:chev-r/>);
 		if let Some(block) = block {
 			let key = (block.clone(), index);
-			ui.on(tw, EventKind::Click, move |dt: &mut Devtools, ev| {
-				ev.stop();
+			on_press(ui, tw, move |dt| {
 				let panel = &mut dt.panels.styles;
 				if !panel.expanded.remove(&key) {
 					panel.expanded.insert(key.clone());
@@ -787,14 +821,8 @@ fn build_row(
 	if block.is_some() {
 		ui.add_class(name, "edit");
 		ui.add_class(value, "edit");
-		ui.on(name, EventKind::Click, move |dt: &mut Devtools, ev| {
-			ev.stop();
-			begin(dt, sec, index, Field::Name);
-		});
-		ui.on(value, EventKind::Click, move |dt: &mut Devtools, ev| {
-			ev.stop();
-			begin(dt, sec, index, Field::Value);
-		});
+		on_press(ui, name, move |dt| begin(dt, sec, index, Field::Name));
+		on_press(ui, value, move |dt| begin(dt, sec, index, Field::Value));
 	}
 	if open {
 		let long = el(ui, parent, Tag::Div, "dt-st-long");
@@ -826,11 +854,13 @@ fn fill_value(ui: &mut Ui<Devtools>, node: NodeId, value: &str, edit: Option<(us
 			ui.add_class(sw, "edit");
 			ui.set_attr(sw, "role", "button");
 			ui.set_attr(sw, "title", "Open color picker  ·  ⇧-click to change format");
-			let range = range.clone();
+			let at = range.clone();
 			ui.on(sw, EventKind::Click, move |dt: &mut Devtools, ev| {
 				ev.stop();
-				swatch(dt, sec, index, range.clone(), color, ev.mods.shift, ev.current);
+				swatch(dt, sec, index, at.clone(), color, ev.mods.shift, ev.current);
 			});
+			let at = range.clone();
+			keyable(ui, sw, move |dt| swatch(dt, sec, index, at.clone(), color, false, sw));
 		}
 		ui.append_text(node, text);
 		at = range.end;
@@ -1212,7 +1242,7 @@ fn open_input(ui: &mut Ui<Devtools>, span: NodeId, text: &str, field: Field) -> 
 		Field::Value => "dt-st-in value",
 		Field::Selector => "dt-st-in sel",
 	};
-	ui.set_attr(input, "class", class);
+	set_classes(ui, input, class);
 	ui.set_attr(input, "spellcheck", "false");
 	ui.set_attr(input, "autocomplete", "off");
 	let label = match field {
@@ -1721,7 +1751,7 @@ fn build_computed_row(ui: &mut Ui<Devtools>, row: NodeId, c: &Computed, open: bo
 		(true, false) => "dt-cp-row",
 		(false, _) => "dt-cp-row dim",
 	};
-	ui.set_attr(row, "class", class);
+	set_classes(ui, row, class);
 	ui.set_attr(row, "role", "listitem");
 	let line = el(ui, row, Tag::Div, "dt-cp-line");
 	let tw = el(

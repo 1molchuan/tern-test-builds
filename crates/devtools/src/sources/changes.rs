@@ -12,7 +12,7 @@ use stencil_ui::{NodeId, Ui, ui};
 use super::Request;
 use crate::{
 	link::{DrawerTab, Request as LinkRequest},
-	view::{Devtools, Effect},
+	view::Devtools,
 };
 
 /// Context lines around each change.
@@ -254,6 +254,6 @@ pub(super) fn unified(dt: &Devtools) -> String {
 fn copy_all(dt: &mut Devtools) {
 	let text = unified(dt);
 	if !text.is_empty() {
-		dt.effect(Effect::Copy(text));
+		dt.copy(text);
 	}
 }

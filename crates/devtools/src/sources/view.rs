@@ -25,7 +25,9 @@ use stencil_editor::{CodeView, Diagnostic, Document, FileMeta, Kind, Layout, Wak
 use stencil_icons::Icon;
 use stencil_kit::{Split, Tree, TreeItem, TreePane, TreePaneHandle};
 use stencil_textbuf::{Rope, encoding};
-use stencil_ui::{Component, EditContext, Event, EventKind, Key as UiKey, NodeId, Tag, TimerId, Ui, ui};
+use stencil_ui::{
+	Component, EditContext, Event, EventKind, Key as UiKey, NodeId, Tag, TimerId, Ui, ui,
+};
 
 use super::{
 	Group, Request, changes,
@@ -138,15 +140,17 @@ impl Panel {
 			root,
 		);
 		let tree = Component::mount(
-			TreePane::<Devtools>::default().placeholder("Filter sources").tree(
-				Tree::default()
-					.label("Sources")
-					.on_select(|dt: &mut Devtools, id: &str| select(dt, id))
-					.on_activate(|dt: &mut Devtools, id: &str| {
-						select(dt, id);
-						focus_active(dt);
-					}),
-			),
+			TreePane::<Devtools>::default()
+				.placeholder("Filter sources")
+				.tree(
+					Tree::default()
+						.label("Sources")
+						.on_select(|dt: &mut Devtools, id: &str| select(dt, id))
+						.on_activate(|dt: &mut Devtools, id: &str| {
+							select(dt, id);
+							focus_active(dt);
+						}),
+				),
 			ui,
 			split.first,
 		);
@@ -332,7 +336,11 @@ fn open(dt: &mut Devtools, key: Key) -> Option<usize> {
 	let mut view = CodeView::mount(ui, pane, id, 0, Layout::Block);
 	let editor = view.root();
 	ui.set_edit_context(editor, Some(EditContext { multiline: true, read_only }));
-	let name = if read_only { format!("{label} (read-only)") } else { label.clone() };
+	let name = if read_only {
+		format!("{label} (read-only)")
+	} else {
+		label.clone()
+	};
 	ui.set_attr(editor, "aria-label", name);
 	view.set_line_numbers(ui, true);
 	view.set_range(ui, &doc, 0..doc.text.len());
@@ -579,7 +587,11 @@ fn mark_tab(dt: &mut Devtools, i: usize) {
 	let dirty = file.dirty();
 	ui.toggle_class(file.tab, "dirty", dirty);
 	let label = ui.text_content(file.label);
-	let name = if dirty { format!("{label}, unsaved changes") } else { label };
+	let name = if dirty {
+		format!("{label}, unsaved changes")
+	} else {
+		label
+	};
 	ui.set_attr(file.tab, "aria-label", name);
 }
 
@@ -641,7 +653,9 @@ fn render_head(dt: &mut Devtools) {
 	let read_only = p.active.is_some_and(|i| p.files[i].doc.read_only());
 	let (path, found) = match &key {
 		None => (String::new(), false),
-		Some(Key::Snippet(_)) => (String::from("Snippet · Luau, kept in memory for this session"), false),
+		Some(Key::Snippet(_)) => {
+			(String::from("Snippet · Luau, kept in memory for this session"), false)
+		},
 		Some(Key::Sheet(name)) if read_only => {
 			(format!("{name} · user-agent stylesheet, read-only"), false)
 		},
@@ -677,7 +691,11 @@ fn render_tree(dt: &mut Devtools) {
 					.map(|s| {
 						let item = TreeItem::new(Key::Sheet(s.name.clone()).item_id(), s.name.clone())
 							.icon(Icon::FileCode);
-						if s.original.is_some() { item.meta("●") } else { item }
+						if s.original.is_some() {
+							item.meta("●")
+						} else {
+							item
+						}
 					})
 					.collect();
 				let open = group != Group::UserAgent;
@@ -698,7 +716,9 @@ fn render_tree(dt: &mut Devtools) {
 			.collect();
 		vec![
 			TreeItem::section("page", "Page").children(groups),
-			TreeItem::section("snippets", "Snippets").spaced().children(snippets),
+			TreeItem::section("snippets", "Snippets")
+				.spaced()
+				.children(snippets),
 		]
 	};
 	let p = &mut dt.panels.sources;

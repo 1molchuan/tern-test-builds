@@ -46,14 +46,34 @@ fn navigator_groups_sheets_by_origin() {
 	assert_eq!(group(kit), Some(Group::Kit));
 	assert_eq!(group("app.css"), Some(Group::App));
 	assert_eq!(group("inspector.css"), Some(Group::Devtools));
-	assert!(model.sources.sheets.iter().any(|s| s.group == Group::UserAgent && s.read_only()));
+	assert!(
+		model
+			.sources
+			.sheets
+			.iter()
+			.any(|s| s.group == Group::UserAgent && s.read_only())
+	);
 	drop(model);
 	let under = |group: &str, sheet: &str| {
 		format!(".tree-node[data-id=\"group:{group}\"] .tree-node[data-id=\"sheet:{sheet}\"]")
 	};
 	assert_eq!(p.front.ui.query_all(&under("kit", kit)).unwrap().len(), 1);
-	assert_eq!(p.front.ui.query_all(&under("app", "app.css")).unwrap().len(), 1);
-	assert_eq!(p.front.ui.query_all(&under("devtools", "inspector.css")).unwrap().len(), 1);
+	assert_eq!(
+		p.front
+			.ui
+			.query_all(&under("app", "app.css"))
+			.unwrap()
+			.len(),
+		1
+	);
+	assert_eq!(
+		p.front
+			.ui
+			.query_all(&under("devtools", "inspector.css"))
+			.unwrap()
+			.len(),
+		1
+	);
 	assert!(p.front.ui.query_all(&under("app", kit)).unwrap().is_empty());
 }
 
@@ -87,7 +107,12 @@ fn an_edit_typed_in_the_editor_applies_and_shows_in_changes() {
 	assert!(sheet.source.contains("color: green"));
 	drop(model);
 	let html = p.target.document();
-	assert!(html.sheets().iter().any(|s| s.name == "app.css" && s.source.contains("green")));
+	assert!(
+		html
+			.sheets()
+			.iter()
+			.any(|s| s.name == "app.css" && s.source.contains("green"))
+	);
 	assert_eq!(texts(&p, ".dt-chg-line.add .dt-chg-text"), ["\tcolor: green;"]);
 	assert_eq!(texts(&p, ".dt-chg-line.del .dt-chg-text"), ["\tcolor: red;"]);
 	assert!(texts(&p, ".dt-chg-count")[0].starts_with("1 stylesheet changed"));
@@ -124,7 +149,13 @@ fn parse_errors_are_published_for_the_sheet() {
 	p.send(LinkRequest::Sources(Request::Apply { sheet: "app.css".into(), source }));
 	p.settle();
 	let model = p.front.model();
-	assert!(model.sources.errors.iter().any(|e| e.sheet == "app.css" && e.line == 1));
+	assert!(
+		model
+			.sources
+			.errors
+			.iter()
+			.any(|e| e.sheet == "app.css" && e.line == 1)
+	);
 }
 
 #[test]

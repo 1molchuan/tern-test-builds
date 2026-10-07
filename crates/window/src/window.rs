@@ -58,7 +58,7 @@ use crate::{
 /// the host after the event that requested them, and their end reaches the
 /// source element as `DragEnd`.
 ///
-/// ⌥⌘I (Ctrl+Shift+I off macOS) and F12 open and close the devtools on the
+/// ⌥⌘I (Ctrl+Shift+I off macOS) opens and closes the devtools on the
 /// window ([`crate::devtools`]): a second window whose agent the window
 /// serves after every update and wake, shows input first and feeds frame
 /// timing, and which may override the document's media features and drive
@@ -270,28 +270,28 @@ impl Timeline {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemMedia {
 	/// Dark appearance.
-	pub(crate) dark:                        bool,
+	pub(crate) dark: bool,
 	/// Reduce Motion.
-	pub(crate) reduce_motion:               bool,
+	pub(crate) reduce_motion: bool,
 	/// Reduce Transparency.
-	pub(crate) reduce_transparency:         bool,
+	pub(crate) reduce_transparency: bool,
 	/// Increase Contrast.
-	pub(crate) increase_contrast:           bool,
+	pub(crate) increase_contrast: bool,
 	/// Differentiate Without Color.
 	pub(crate) differentiate_without_color: bool,
 	/// The window has key focus (input, never [`SystemMedia::apply`]'d).
-	pub(crate) focused:                     bool,
+	pub(crate) focused: bool,
 }
 
 impl Default for SystemMedia {
 	fn default() -> Self {
 		Self {
-			dark:                        false,
-			reduce_motion:               false,
-			reduce_transparency:         false,
-			increase_contrast:           false,
+			dark: false,
+			reduce_motion: false,
+			reduce_transparency: false,
+			increase_contrast: false,
 			differentiate_without_color: false,
-			focused:                     true,
+			focused: true,
 		}
 	}
 }
@@ -323,16 +323,16 @@ impl SystemMedia {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn emulated(self, media: stencil_devtools::Media) -> Self {
 		Self {
-			dark:                        media.dark.unwrap_or(self.dark),
-			reduce_motion:               media.reduce_motion.unwrap_or(self.reduce_motion),
-			reduce_transparency:         media
+			dark: media.dark.unwrap_or(self.dark),
+			reduce_motion: media.reduce_motion.unwrap_or(self.reduce_motion),
+			reduce_transparency: media
 				.reduce_transparency
 				.unwrap_or(self.reduce_transparency),
-			increase_contrast:           media.increase_contrast.unwrap_or(self.increase_contrast),
+			increase_contrast: media.increase_contrast.unwrap_or(self.increase_contrast),
 			differentiate_without_color: media
 				.differentiate_without_color
 				.unwrap_or(self.differentiate_without_color),
-			focused:                     media.focused.unwrap_or(self.focused),
+			focused: media.focused.unwrap_or(self.focused),
 		}
 	}
 }

@@ -69,9 +69,9 @@
 //!   ([`Doc::menus`](crate::Doc::menus)): from its open context menu (which
 //!   then closes), else its menu bar, Dock or tray menu. `menu-close` dismisses
 //!   the open context menu.
-//! - `devtools [open|close]`: opens the devtools window
-//!   ([`stencil_devtools`]) on the main document as the document `devtools`
-//!   (so `target devtools` drives it and `shot` captures it), or closes it.
+//! - `devtools [open|close]`: opens the devtools window ([`stencil_devtools`])
+//!   on the main document as the document `devtools` (so `target devtools`
+//!   drives it and `shot` captures it), or closes it.
 //! - `a11y ACTION SELECTOR [VALUE]`: an assistive-technology action (AccessKit
 //!   [`Action`], [`A11Y_ACTIONS`]) on the first element matching `SELECTOR`
 //!   (one token: quote selectors with spaces), as a screen reader requests it:

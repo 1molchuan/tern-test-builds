@@ -5,8 +5,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use stencil_editor::{
-	CodeMut, CodeView, DocMut, Document, EditorHost, EditorMut, FileAction, Mode, SaveRequest,
-	Waker,
+	CodeMut, CodeView, DocMut, Document, EditorHost, EditorMut, FileAction, Mode, SaveRequest, Waker,
 };
 use stencil_textbuf::Transaction;
 use stencil_ui::{Key as UiKey, KeyPress, NodeId};
@@ -81,7 +80,11 @@ impl File {
 /// Whether `press` is ⌘ (Ctrl off macOS) with `key` and no other modifier.
 pub fn command(press: &KeyPress, key: &UiKey) -> bool {
 	let mods = press.mods;
-	let cmd = if cfg!(target_os = "macos") { mods.meta } else { mods.ctrl };
+	let cmd = if cfg!(target_os = "macos") {
+		mods.meta
+	} else {
+		mods.ctrl
+	};
 	let same = match (&press.key, key) {
 		(UiKey::Char(a), UiKey::Char(b)) => a.eq_ignore_ascii_case(b),
 		(a, b) => a == b,

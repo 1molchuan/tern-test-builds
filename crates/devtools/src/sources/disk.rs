@@ -77,8 +77,8 @@ pub fn root(start: &Path) -> PathBuf {
 		.to_path_buf()
 }
 
-/// The single file under the [`root`] above `start` named like sheet `name` whose
-/// content is `text`; `None` when none or several match.
+/// The single file under the [`root`] above `start` named like sheet `name`
+/// whose content is `text`; `None` when none or several match.
 pub fn find(start: &Path, name: &str, text: &str) -> Option<PathBuf> {
 	let file_name = Path::new(name).file_name()?;
 	let mut found = None;

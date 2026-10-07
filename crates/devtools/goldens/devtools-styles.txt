@@ -4,6 +4,7 @@ reset
 wait 300
 devtools
 target devtools
+size 1280 800
 wait 300
 click .dt-tabs > .dt-tab:nth-child(1)
 wait 200

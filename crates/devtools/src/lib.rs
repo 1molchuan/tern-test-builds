@@ -1,7 +1,7 @@
 //! Chrome-style developer tools for [`stencil_ui`] documents.
 //!
-//! Every app on `stencil-window` gets them: ⌥⌘I (Ctrl+Shift+I, F12) opens a
-//! devtools window beside the inspected one, `devtools` does it in a
+//! Every app on `stencil-window` gets them: ⌥⌘I (Ctrl+Shift+I off macOS)
+//! opens a devtools window beside the inspected one, `devtools` does it in a
 //! scenario. The window is itself a stencil-ui document ([`Devtools`]) with
 //! Chrome's panels carried over to the engine:
 //!
@@ -25,7 +25,7 @@
 //! # Architecture
 //!
 //! The inspected document's driver owns an [`Inspector`] (the agent, like
-//! Chrome's renderer-side DevTools agent); the devtools window owns a
+//! Chrome's renderer-side `DevTools` agent); the devtools window owns a
 //! [`Devtools`] (the front-end). Both run on the UI thread and share one
 //! [`Link`]:
 //!

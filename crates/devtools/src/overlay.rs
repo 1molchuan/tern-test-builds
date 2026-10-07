@@ -1,7 +1,8 @@
-//! The overlay the agent draws in the inspected document: Chrome's element
-//! highlight (margin, border, padding and content boxes in their colors,
-//! with a `div.class  120 × 32` label) and the rect layers other panels draw
-//! (paint flashing, layer borders, flex and grid outlines).
+//! The overlay the agent draws in the inspected document.
+//!
+//! Chrome's element highlight (margin, border, padding and content boxes in
+//! their colors, with a `div.class  120 × 32` label) and the rect layers
+//! other panels draw (paint flashing, layer borders, flex and grid outlines).
 //!
 //! It is real DOM, like the runtime's tooltip layer: one
 //! `div[data-devtools=overlay]` last under `<body>`, `position:fixed`,
@@ -98,7 +99,8 @@ impl Overlay {
 
 	/// Whether `node` is the overlay or inside it.
 	pub fn contains(&self, doc: &Document, node: NodeId) -> bool {
-		self.root
+		self
+			.root
 			.is_some_and(|root| doc.inclusive_ancestors(node).any(|a| a == root))
 	}
 
@@ -155,13 +157,14 @@ impl Overlay {
 		}
 		let root = self.ensure_root(doc);
 		let zoom = doc.node(root).style.computed.zoom();
-		let at = match self.layers.iter().position(|(name, _)| *name == layer) {
-			Some(at) => at,
-			None => {
+		let at = self
+			.layers
+			.iter()
+			.position(|(name, _)| *name == layer)
+			.unwrap_or_else(|| {
 				self.layers.push((layer, Vec::new()));
 				self.layers.len() - 1
-			},
-		};
+			});
 		if marks.is_empty() {
 			for slot in self.layers.remove(at).1 {
 				doc.remove(slot.node);
@@ -212,8 +215,8 @@ impl Overlay {
 		doc.set_attr(root, "aria-hidden", "true");
 		doc.set_style(
 			root,
-			"position:fixed;left:0;top:0;width:0;height:0;overflow:visible;\
-			 pointer-events:none;z-index:2147483647;margin:0;padding:0;border:0",
+			"position:fixed;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none;\
+			 z-index:2147483647;margin:0;padding:0;border:0",
 		);
 		let body = doc.body();
 		doc.append(body, root);
@@ -250,8 +253,8 @@ impl Geometry {
 		let ring = |rect: [f32; 4], widths: [f32; 4], color: &str, fill: &str| {
 			format!(
 				"position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;\
-				 border-style:solid;border-color:{color};border-width:{}px {}px {}px {}px;\
-				 background:{fill}",
+				 border-style:solid;border-color:{color};border-width:{}px {}px {}px \
+				 {}px;background:{fill}",
 				z(rect[0]),
 				z(rect[1]),
 				z(rect[2].max(0.0)),
@@ -268,7 +271,7 @@ impl Geometry {
 			|rect| ring(rect, self.margins, color::MARGIN, "transparent"),
 		);
 		let border = if self.plain {
-			hidden.clone()
+			hidden
 		} else {
 			ring(self.border, self.borders, color::BORDER, "transparent")
 		};
@@ -297,10 +300,10 @@ impl Geometry {
 		};
 		let x = outer[0].clamp(0.0, (viewport[0] - 120.0).max(0.0));
 		let label = format!(
-			"position:absolute;left:{}px;top:{}px;height:{}px;display:flex;align-items:center;\
-			 gap:8px;padding:0 8px;border-radius:4px;background:#fff;color:#1d1d1f;\
-			 box-shadow:0 0 0 1px rgba(0,0,0,.12),0 6px 16px -6px rgba(0,0,0,.4);\
-			 font:500 11px/1 var(--mono,monospace);white-space:nowrap",
+			"position:absolute;left:{}px;top:{}px;height:{}px;display:flex;align-items:center;gap:\
+			 8px;padding:0 8px;border-radius:4px;background:#fff;color:#1d1d1f;box-shadow:0 0 0 1px \
+			 rgba(0,0,0,.12),0 6px 16px -6px rgba(0,0,0,.4);font:500 11px/1 \
+			 var(--mono,monospace);white-space:nowrap",
 			z(x),
 			z(y),
 			z(h),
@@ -320,13 +323,9 @@ fn node_geometry(doc: &Document, node: NodeId) -> Option<Geometry> {
 		.parent(node)
 		.map_or(doc.viewport[0], |p| doc.node(p).layout.width);
 	let style = &n.style.computed;
-	let margins = [
-		Property::MarginTop,
-		Property::MarginRight,
-		Property::MarginBottom,
-		Property::MarginLeft,
-	]
-	.map(|p| style.px(p, base).max(0.0));
+	let margins =
+		[Property::MarginTop, Property::MarginRight, Property::MarginBottom, Property::MarginLeft]
+			.map(|p| style.px(p, base).max(0.0));
 	let border = [r.x, r.y, r.w, r.h];
 	let margin = [
 		r.x - margins[3],
@@ -382,9 +381,9 @@ fn mark_style(mark: &Mark, zoom: f32) -> String {
 	let z = |v: f32| v / zoom.max(0.01);
 	let [x, y, w, h] = mark.rect;
 	let mut style = format!(
-		"position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;\
-		 font:500 10px/14px var(--mono,monospace);color:#fff;padding:0 3px;\
-		 white-space:nowrap;overflow:visible",
+		"position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;font:500 \
+		 10px/14px var(--mono,monospace);color:#fff;padding:0 \
+		 3px;white-space:nowrap;overflow:visible",
 		z(x),
 		z(y),
 		z(w.max(0.0)),
@@ -407,6 +406,6 @@ fn mark_style(mark: &Mark, zoom: f32) -> String {
 
 /// `v` rounded to two decimals, without trailing zeros (`120`, `120.5`).
 fn round(v: f32) -> String {
-	let s = format!("{:.2}", v);
+	let s = format!("{v:.2}");
 	s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }

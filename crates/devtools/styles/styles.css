@@ -394,6 +394,18 @@
 		background: rgb(from var(--live) r g b/5%);
 	}
 
+	.dt-st-name,
+	.dt-st-val,
+	.dt-st-sel,
+	.dt-st-tw,
+	.dt-st-sw {
+		&:focus-visible {
+			border-radius: 3px;
+			outline: none;
+			box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/45%);
+		}
+	}
+
 	/* in-place editors and completions */
 	.dt-st-in {
 		height: 18px;
