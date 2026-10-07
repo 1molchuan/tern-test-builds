@@ -399,6 +399,7 @@ fn raster_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>, h: &mut FxH
 	h.write_u64(filters_hash(&layer.filters, images));
 	layer.raster_scale.feed(h);
 	layer.raster_offset.feed(h);
+	h.write_u8(u8::from(layer.raster_hold));
 }
 
 /// Hash of everything about `layer` that affects its composite into the
@@ -635,6 +636,16 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			h.write_u64(image_hash(images, *image));
 			opacity.feed(&mut h);
 			h.write_u8(*sampling as u8);
+		},
+		Cmd::Model { rect, radii, model, view } => {
+			h.write_u8(17);
+			rel(rect, o).feed(&mut h);
+			radii.feed(&mut h);
+			h.write_u64(model.id());
+			view.clip.to_cols_array().feed(&mut h);
+			view.view.to_cols_array().feed(&mut h);
+			view.base.feed(&mut h);
+			view.point_size.feed(&mut h);
 		},
 		Cmd::Mask { rect, mask, paint } => {
 			h.write_u8(9);

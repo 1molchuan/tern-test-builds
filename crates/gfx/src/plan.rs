@@ -433,13 +433,14 @@ const MAX_DENSITY: f32 = 1.45;
 
 /// Texels per local px at the actual effective transform scale. Explicit
 /// density may request supersampling but must not blur retained vectors at
-/// high zoom. Only the device's real texture limit reduces quality.
+/// high zoom, unless the layer holds it ([`Layer::raster_hold`]). Only the
+/// device's real texture limit reduces quality.
 fn layer_scale(layer: &Layer, parent: f32, device: f32, area: &Rect, max: f32) -> f32 {
 	let ideal = (parent * transform_scale(&layer.transform, area)).max(device / 64.0);
 	let s = layer
 		.raster_scale
 		.filter(|s| s.is_finite() && *s > 0.0)
-		.map_or(ideal, |s| s.max(ideal));
+		.map_or(ideal, |s| if layer.raster_hold { s } else { s.max(ideal) });
 	let fit = (max / area.w.max(1e-3)).min(max / area.h.max(1e-3));
 	s.min(fit)
 }
@@ -665,6 +666,7 @@ impl Renderer {
 	) -> Tex {
 		self.drain_retired_images();
 		self.retire_svg_rasters();
+		self.retire_models();
 		self.frame += 1;
 		self.atlas.begin_frame(self.frame);
 		self.timings.backdrops = 0;
@@ -962,6 +964,9 @@ impl Renderer {
 				},
 				Cmd::Image { rect, radii, image, opacity, sampling } => {
 					self.image(scale, surf, *rect, *radii, image.0, *opacity, *sampling);
+				},
+				Cmd::Model { rect, radii, model, view } => {
+					self.plan_model(cx.gpu, surf, *rect, *radii, model, view);
 				},
 				Cmd::Mask { rect, mask, paint } => self.mask_prim(scale, surf, *rect, mask.0, paint),
 				Cmd::Stroke { points, width, paint, dash, round_caps } => {
@@ -1682,6 +1687,37 @@ impl Renderer {
 			}
 			top += height;
 		}
+	}
+
+	/// Renders `model` at the surface's device scale (capped at the texture
+	/// size limit) when its rect can show, then composites the render like
+	/// an image clipped to `radii`.
+	fn plan_model(
+		&mut self,
+		gpu: &Gpu,
+		surf: &mut Surf,
+		rect: Rect,
+		radii: Radii,
+		model: &Arc<crate::Model>,
+		view: &crate::ModelView,
+	) {
+		let scale = surf.scale;
+		if model.is_empty()
+			|| !(rect.w.is_finite() && rect.h.is_finite() && rect.w > 0.0 && rect.h > 0.0)
+			|| !rect.outset(1.0 / scale).intersects(&surf.visible())
+		{
+			return;
+		}
+		let (w, h) = (rect.w * scale, rect.h * scale);
+		let fit = (self.max_dim as f32 / w.max(h)).min(1.0);
+		let size = [
+			((w * fit).round() as u32).clamp(1, self.max_dim),
+			((h * fit).round() as u32).clamp(1, self.max_dim),
+		];
+		let Some(image) = self.render_model(gpu, model, view, size, scale * fit) else {
+			return;
+		};
+		self.image(scale, surf, rect, radii, image, 1.0, Sampling::Linear);
 	}
 
 	fn image(
@@ -3117,6 +3153,19 @@ mod tests {
 		fn rasterize(&mut self, _: crate::GlyphKey) -> Option<crate::GlyphImage> {
 			None
 		}
+	}
+
+	#[test]
+	fn held_layers_keep_their_density_under_magnification() {
+		let area = Rect::new(0.0, 0.0, 256.0, 256.0);
+		let mut layer = Layer::new(area);
+		layer.transform = Mat4::from_scale(glam::Vec3::new(1.5, 1.5, 1.0));
+		layer.raster_scale = Some(2.0);
+		assert_eq!(layer_scale(&layer, 2.0, 2.0, &area, 16384.0), 3.0, "magnification raises it");
+		layer.raster_hold = true;
+		assert_eq!(layer_scale(&layer, 2.0, 2.0, &area, 16384.0), 2.0, "a held layer upsamples");
+		layer.raster_scale = Some(1e6);
+		assert!(layer_scale(&layer, 2.0, 2.0, &area, 16384.0) <= 64.0, "still within the texture");
 	}
 
 	#[test]

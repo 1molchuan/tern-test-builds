@@ -735,6 +735,12 @@ pub struct Layer {
 	/// `None`: grid at local 0, and a 1:1 axis-aligned layer is nudged onto
 	/// the parent's pixel grid at composite time instead.
 	pub raster_offset:  Option<[f32; 2]>,
+	/// Raster at exactly `raster_scale` even where the transform magnifies
+	/// past it, upsampling the raster to composite. For transient motion
+	/// that settles at an exact scale (a canvas held through a zoom-in
+	/// gesture keeps its cached rasters instead of re-rasterizing each
+	/// frame); without it an explicit density is only ever raised.
+	pub raster_hold:    bool,
 }
 
 impl Layer {
@@ -753,6 +759,7 @@ impl Layer {
 			blend: BlendMode::Normal,
 			raster_scale: None,
 			raster_offset: None,
+			raster_hold: false,
 		}
 	}
 }
@@ -837,6 +844,13 @@ pub enum Cmd {
 		rect:  Rect,
 		mask:  ImageId,
 		paint: Paint,
+	},
+	/// A 3D model rendered offscreen over `rect`, clipped to `radii`.
+	Model {
+		rect:  Rect,
+		radii: Radii,
+		model: Arc<crate::Model>,
+		view:  crate::ModelView,
 	},
 	Stroke {
 		points:     Range<usize>,
@@ -1118,6 +1132,22 @@ impl Scene {
 		self
 			.cmds
 			.push(Cmd::Image { rect, radii, image, opacity, sampling });
+	}
+
+	/// `model` seen through `view`, rendered over `rect` (clip space spans
+	/// the rect) and clipped to `radii`. 3D figures and model viewers call it;
+	/// the renderer keeps the model's GPU data and its last render while the
+	/// model, view and size hold.
+	pub fn model(
+		&mut self,
+		rect: Rect,
+		radii: Radii,
+		model: &Arc<crate::Model>,
+		view: &crate::ModelView,
+	) {
+		self
+			.cmds
+			.push(Cmd::Model { rect, radii, model: model.clone(), view: *view });
 	}
 
 	/// Coverage from an A8 image stretched over `rect`, times `paint`.

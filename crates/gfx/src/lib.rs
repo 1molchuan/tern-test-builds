@@ -10,6 +10,9 @@
 //! coverage at the final device scale. [`Svg`] converts parsed documents into
 //! these operations, including vector masks and patterns; embedded images
 //! and isolated filter/blend effects use deferred pixel surfaces.
+//!
+//! [`Model`]s ([`Scene::model`]) render offscreen per draw, depth-tested and
+//! multisampled, lit in linear light internally, and composite like images.
 // Proving `Gpu::open`'s future `Send` walks wgpu-core's whole type graph.
 #![recursion_limit = "256"]
 
@@ -18,6 +21,8 @@ mod damage;
 mod gpu_types;
 mod image;
 pub mod melt;
+mod model;
+mod model_render;
 mod options;
 mod path;
 mod plan;
@@ -30,6 +35,7 @@ mod timing;
 
 pub use atlas::AtlasGeometry;
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
+pub use model::{Model, ModelMaterial, ModelPart, ModelVertex, ModelView, ModelWrap, Topology};
 pub use options::RenderOptions;
 pub use path::Path;
 pub use plan::filter_margin;

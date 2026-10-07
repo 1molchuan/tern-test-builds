@@ -404,6 +404,14 @@ pub struct Renderer {
 	pub(crate) cache: FxHashMap<u64, CacheEntry>,
 	pub(crate) images: FxHashMap<u64, ImageEntry>,
 	pub(crate) svg_rasters: FxHashMap<u64, SvgRasterCache>,
+	/// Uploaded models and their renders, by [`crate::Model::id`].
+	pub(crate) models: FxHashMap<u64, crate::model_render::ModelGpu>,
+	/// Model pipelines, built when the first model is drawn.
+	pub(crate) model_pipes: Option<crate::model_render::ModelPipes>,
+	/// Model renders planned this frame, encoded before `ops`.
+	pub(crate) model_passes: Vec<crate::model_render::ModelPass>,
+	/// Multisampled attachments of model renders, per size.
+	pub(crate) model_targets: Vec<crate::model_render::ModelTarget>,
 	free_images: FreeImages,
 	retired_images: Arc<Mutex<Vec<ImageId>>>,
 	image_leases: FxHashMap<u64, Weak<ImageRetirement>>,
@@ -980,6 +988,10 @@ impl Renderer {
 			cache: FxHashMap::default(),
 			images: FxHashMap::default(),
 			svg_rasters: FxHashMap::default(),
+			models: FxHashMap::default(),
+			model_pipes: None,
+			model_passes: Vec::new(),
+			model_targets: Vec::new(),
 			free_images: FreeImages::default(),
 			retired_images: Arc::new(Mutex::new(Vec::new())),
 			image_leases: FxHashMap::default(),
@@ -1342,7 +1354,45 @@ impl Renderer {
 				self.images.remove(&entry.image.0);
 			}
 		}
+		self.drop_models();
 		self.drop_rasters();
+	}
+
+	/// Inserts a `size` image that model renders draw into (render target
+	/// and sampled like an upload); returns its id.
+	pub(crate) fn insert_render_image(&mut self, device: &wgpu::Device, [w, h]: [u32; 2]) -> u64 {
+		let texture = device.create_texture(&wgpu::TextureDescriptor {
+			label:           Some("stencil model render"),
+			size:            wgpu::Extent3d {
+				width:                 w,
+				height:                h,
+				depth_or_array_layers: 1,
+			},
+			mip_level_count: 1,
+			sample_count:    1,
+			dimension:       wgpu::TextureDimension::D2,
+			format:          TARGET_FORMAT,
+			// Copy destination too: like any image, it may be handed to
+			// `upload_image` for reuse.
+			usage:           wgpu::TextureUsages::RENDER_ATTACHMENT
+				| wgpu::TextureUsages::TEXTURE_BINDING
+				| wgpu::TextureUsages::COPY_DST,
+			view_formats:    &[],
+		});
+		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let bind = tex_bind(device, &self.pipes.tex_layout, &view);
+		let id = self.next_image;
+		self.next_image += 1;
+		self.images.insert(id, ImageEntry {
+			texture,
+			view,
+			bind,
+			a8: false,
+			size: [w, h],
+			format: TARGET_FORMAT,
+			version: 0,
+		});
+		id
 	}
 
 	/// Drops every cached layer raster and backdrop result and redraws the
@@ -2102,7 +2152,7 @@ impl Renderer {
 		encoder: &mut wgpu::CommandEncoder,
 		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'s>>,
 	) -> u32 {
-		let mut passes = 0;
+		let mut passes = self.encode_models(encoder, stamp);
 		let base = &self.pipes.base;
 		for (i, op) in self.ops.iter().enumerate() {
 			match op {
