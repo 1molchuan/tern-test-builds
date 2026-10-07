@@ -1,0 +1,700 @@
+/* Carly blocks (view/carly/block.rs): the conversation with Carly as a chat
+   in Messages' shape. A contact card heads the transcript; questions are
+   the accent's bubbles on the right, her answers neutral ones on the left
+   (Markdown inside), 2px apart within a run from one side, 10px between
+   runs, the last of a run with a tail: its box grows 7px toward its side
+   and -stencil-shape masks it to the bubble smoothly joined to a small bud
+   at that corner (the join is the tail's curve). Times are centered meta
+   lines. What Tern adds hides behind quiet controls: the ⓘ beside a question
+   (shown on hover, or while open) reveals what Tern sent with it as mono
+   text; her steps (carly.css .cy-steps) sit over her answer; background
+   runs that found nothing are one centered line. While she works a typing
+   bubble breathes three dots. The field is a pill at the bottom with one
+   round button: microphone, send (the accent) or stop. No directory, model
+   or usage anywhere. Sizes follow the font size (zoom: var(--tn-zoom)). */
+
+.tn-pane.carly .tn-body {
+	background: var(--tv-bg);
+}
+
+.tn-cy-block {
+	--cb-in: light-dark(
+		color-mix(in srgb, var(--t1) 8%, var(--tv-bg)),
+		color-mix(in srgb, var(--t1) 13%, var(--tv-bg))
+	);
+	--cb-out: var(--accent-fill);
+	--cb-measure: min(76%, 560px);
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	color: var(--t1);
+	font: 14px/1.36 var(--sans);
+	letter-spacing: -0.003em;
+	zoom: var(--tn-zoom, 1);
+
+	/* ---------- the transcript */
+	.cb-log {
+		flex: 1;
+		min-height: 0;
+		overflow-x: hidden;
+		overflow-y: auto;
+		scrollbar-width: thin;
+		padding: 18px 14px 12px;
+		overflow-wrap: break-word;
+	}
+
+	/* Carly, as a conversation's contact card. */
+	.cb-who {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 2px;
+		padding: 6px 0 14px;
+	}
+
+	.cb-avatar {
+		position: relative;
+		width: 44px;
+		height: 44px;
+		margin-bottom: 6px;
+		border-radius: 50%;
+		background:
+			radial-gradient(70% 70% at 30% 25%, rgba(86, 150, 255, 0.55), transparent 70%),
+			radial-gradient(70% 70% at 75% 80%, rgba(236, 72, 153, 0.5), transparent 70%),
+			radial-gradient(circle, rgba(139, 92, 246, 0.35), rgba(139, 92, 246, 0.12));
+		box-shadow:
+			inset 0 0 0 1px light-dark(rgba(24, 26, 44, 0.1), rgba(255, 255, 255, 0.14)),
+			0 6px 16px -8px rgba(80, 60, 200, 0.5);
+
+		/* Her glyph's orbits, slow. */
+		.cy-blob {
+			position: absolute;
+			inset: 11px;
+			border: 1.5px solid;
+			border-radius: 50%;
+			pointer-events: none;
+			border-color: light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.85));
+			transform: rotate(-30deg) scaleY(0.38);
+			animation: cyOrbit 9s linear infinite;
+
+			&.b {
+				transform: rotate(30deg) scaleY(0.38);
+				animation-duration: 12s;
+				animation-delay: -3s;
+				animation-direction: reverse;
+			}
+
+			&.c {
+				transform: rotate(90deg) scaleY(0.38);
+				animation-duration: 15s;
+				animation-delay: -7s;
+			}
+		}
+	}
+
+	.cb-name {
+		font-size: 15px;
+		font-weight: 550;
+		letter-spacing: -0.014em;
+	}
+
+	.cb-sub,
+	.cb-past,
+	.cb-empty {
+		font-size: 12px;
+		line-height: 1.4;
+		letter-spacing: 0;
+		color: var(--t3);
+		text-align: center;
+	}
+
+	.cb-past,
+	.cb-empty {
+		max-width: 300px;
+		margin: 0 auto 12px;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cb-list {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.cb-turn {
+		display: flex;
+		flex-direction: column;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cb-time {
+		align-self: center;
+		margin: 12px 0 8px;
+		font-size: 11px;
+		font-weight: 500;
+		letter-spacing: 0;
+		color: var(--t3);
+		font-variant-numeric: tabular-nums;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	/* ---------- the two sides */
+	.cb-side {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+
+		&[hidden] {
+			display: none;
+		}
+
+		&.out {
+			align-items: flex-end;
+		}
+
+		&.in {
+			align-items: flex-start;
+		}
+	}
+
+	/* Spans the side, so a bubble's measure is the transcript's. */
+	.cb-row {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 6px;
+		width: 100%;
+	}
+
+	.cb-bubble {
+		position: relative;
+		max-width: var(--cb-measure);
+		margin-bottom: 2px;
+		padding: 7px 12px 8px;
+		border-radius: 18px;
+		user-select: text;
+
+		&[hidden] {
+			display: none;
+		}
+
+		&.tail {
+			margin-bottom: 10px;
+		}
+	}
+
+	.out .cb-bubble {
+		white-space: pre-wrap;
+		color: #fff;
+		background: linear-gradient(
+			180deg,
+			color-mix(in oklab, var(--cb-out), white 10%),
+			var(--cb-out)
+		);
+
+		&.tail {
+			margin-right: -7px;
+			padding-right: 19px;
+			border-radius: 0;
+			-stencil-shape: shape-union(
+				8px,
+				round-rect(0 0 calc(100% - 7px) 100% / 18px),
+				round-rect(calc(100% - 9px) calc(100% - 9px) 9px 9px / 4.5px)
+			);
+		}
+
+		/* Heard while she listens: not final yet. */
+		&.live {
+			opacity: 0.6;
+		}
+
+		&::selection {
+			background: rgba(255, 255, 255, 0.32);
+		}
+	}
+
+	.in .cb-bubble {
+		background: var(--cb-in);
+
+		&.tail {
+			margin-left: -7px;
+			padding-left: 19px;
+			border-radius: 0;
+			-stencil-shape: shape-union(
+				8px,
+				round-rect(7px 0 calc(100% - 7px) 100% / 18px),
+				round-rect(0 calc(100% - 9px) 9px 9px / 4.5px)
+			);
+		}
+
+		.md {
+			font-size: 14px;
+			line-height: 1.42;
+
+			> :first-child {
+				margin-top: 0;
+			}
+
+			> :last-child {
+				margin-bottom: 0;
+			}
+
+			p {
+				margin: 0 0 6px;
+			}
+
+			/* Code wraps instead of scrolling sideways. */
+			pre {
+				overflow: hidden;
+				white-space: pre-wrap;
+			}
+
+			.tbl,
+			.mfig-body {
+				scrollbar-width: none;
+			}
+		}
+	}
+
+	/* ---------- what Tern sent with a question */
+	.cb-info {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: none;
+		color: var(--t3);
+		opacity: 0;
+		transition:
+			opacity 0.15s var(--ease),
+			color 0.15s var(--ease),
+			background 0.15s var(--ease);
+
+		&[hidden] {
+			display: none;
+		}
+
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+
+		&:hover {
+			color: var(--t1);
+			background: var(--l1);
+		}
+
+		&.on,
+		&:focus-visible {
+			opacity: 1;
+			color: var(--accent-ink);
+		}
+	}
+
+	.cb-side.out:hover .cb-info {
+		opacity: 1;
+	}
+
+	.cb-context {
+		max-width: var(--cb-measure);
+		max-height: 240px;
+		overflow: auto;
+		scrollbar-width: thin;
+		margin: 0 0 10px;
+		padding: 8px 10px;
+		border-radius: 10px;
+		background: var(--l1);
+		font: 11px/1.45 var(--mono);
+		color: var(--t2);
+		white-space: pre-wrap;
+		user-select: text;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cb-chips {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 4px;
+		max-width: var(--cb-measure);
+		margin: 0 0 8px;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cb-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 22px;
+		padding: 0 8px;
+		border-radius: 11px;
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		font-size: 11.5px;
+		color: var(--t2);
+
+		.ico {
+			width: 12px;
+			height: 12px;
+			color: var(--t3);
+		}
+	}
+
+	.cb-meta {
+		margin: -6px 4px 8px;
+		font-size: 11px;
+		letter-spacing: 0;
+		color: var(--t3);
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	/* ---------- her side: steps, typing, failures */
+	.in .cy-steps {
+		max-width: var(--cb-measure);
+		margin: 2px 0 4px 6px;
+	}
+
+	.cb-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 2px 0 4px 6px;
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--ink-pen);
+
+		&[hidden] {
+			display: none;
+		}
+
+		.cb-ic {
+			display: inline-flex;
+
+			.ico {
+				width: 13px;
+				height: 13px;
+			}
+		}
+	}
+
+	.cb-typing {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		height: 34px;
+		padding: 0 13px;
+
+		&[hidden] {
+			display: none;
+		}
+
+		span {
+			width: 7px;
+			height: 7px;
+			border-radius: 50%;
+			background: var(--t3);
+			animation: cbDot 1.2s var(--ease) infinite;
+
+			&:nth-child(2) {
+				animation-delay: 0.16s;
+			}
+
+			&:nth-child(3) {
+				animation-delay: 0.32s;
+			}
+		}
+	}
+
+	.cb-error {
+		display: flex;
+		align-items: flex-start;
+		gap: 6px;
+		max-width: var(--cb-measure);
+		margin: 0 6px 10px;
+		font: 11.5px/1.45 var(--mono);
+		color: var(--bad);
+		user-select: text;
+
+		&[hidden] {
+			display: none;
+		}
+
+		.ico {
+			flex: none;
+			width: 13px;
+			height: 13px;
+			margin-top: 2px;
+		}
+	}
+
+	/* ---------- background runs that found nothing: one quiet line */
+	.cb-quiet {
+		align-self: center;
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		max-width: 100%;
+		height: 22px;
+		margin: 4px 0;
+		padding: 0 8px;
+		border: 0;
+		border-radius: 11px;
+		background: none;
+		font-size: 11.5px;
+		letter-spacing: 0;
+		color: var(--t3);
+		transition:
+			color 0.15s var(--ease),
+			background 0.15s var(--ease);
+
+		&[hidden] {
+			display: none;
+		}
+
+		.lbl {
+			min-width: 0;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+
+		.chev {
+			display: grid;
+			place-items: center;
+			transform: rotate(-90deg);
+			transition: transform 0.26s var(--out);
+
+			.ico {
+				width: 11px;
+				height: 11px;
+			}
+		}
+
+		&:hover {
+			color: var(--t1);
+			background: var(--l1);
+		}
+
+		&[aria-expanded='true'] .chev {
+			transform: none;
+		}
+
+		/* A run's later lines, shown while it is open: no control. */
+		&.member {
+			pointer-events: none;
+
+			.chev {
+				display: none;
+			}
+		}
+	}
+
+	.cb-turn.quiet .cb-side.in {
+		align-items: center;
+
+		.cy-steps {
+			margin: 0 0 6px;
+		}
+	}
+
+	/* ---------- the field */
+	.cb-notice {
+		padding: 6px 16px;
+		font-size: 12px;
+		color: var(--t3);
+		text-align: center;
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.cb-bar {
+		flex: none;
+		padding: 6px 12px 12px;
+	}
+
+	.cb-field {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		height: 34px;
+		padding: 0 4px 0 14px;
+		border-radius: 17px;
+		background: light-dark(var(--tv-bg), color-mix(in srgb, var(--t1) 4%, var(--tv-bg)));
+		box-shadow: inset 0 0 0 1px var(--l3);
+		transition: box-shadow 0.15s var(--ease);
+
+		&:focus-within {
+			box-shadow:
+				inset 0 0 0 1px rgb(from var(--accent) r g b/60%),
+				0 0 0 3px rgb(from var(--accent) r g b/14%);
+		}
+	}
+
+	/* What a paste became (view/carly/attach.rs) sits in the text as a
+	   token, in the accent; the Nerd-patched mono face draws its glyph. */
+	.cb-input {
+		--input-atom-color: var(--accent-ink);
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		padding: 0;
+		border: 0;
+		background: none;
+		font:
+			14px/1 var(--sans),
+			'Berkeley Mono';
+		color: var(--t1);
+
+		&::placeholder {
+			color: var(--t3);
+		}
+	}
+
+	.cb-btn {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 26px;
+		height: 26px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: none;
+		color: var(--t3);
+		transition:
+			background 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.12s var(--ease);
+
+		&[hidden] {
+			display: none;
+		}
+
+		.ico {
+			width: 15px;
+			height: 15px;
+		}
+
+		&:hover {
+			color: var(--t1);
+			background: var(--l1);
+		}
+
+		&:active {
+			transform: scale(0.92);
+		}
+
+		&.cb-mic[aria-pressed='true'] {
+			color: #fff;
+			background: linear-gradient(135deg, #ff4f9a, #7b5cff);
+		}
+
+		&.cb-send {
+			color: #fff;
+			background: var(--accent-fill);
+
+			.ico {
+				stroke-width: 2.2;
+			}
+
+			&:hover {
+				background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 16%);
+			}
+		}
+
+		&.cb-stop .ico {
+			width: 11px;
+			height: 11px;
+		}
+	}
+
+	/* ---------- where Carly doesn't run (the web client, iOS) */
+	&.noted {
+		align-items: center;
+		justify-content: center;
+	}
+
+	.cb-noted {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		max-width: 320px;
+		text-align: center;
+	}
+
+	.cb-ring {
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 40px;
+		margin-bottom: 4px;
+		border-radius: 50%;
+		background: var(--l1);
+		color: var(--t2);
+	}
+
+	.cb-noted-t {
+		font-size: 14px;
+		font-weight: 550;
+	}
+
+	.cb-noted-s {
+		font-size: 12px;
+		color: var(--t3);
+	}
+}
+
+/* A narrow block (a PiP, a thin split) gives the bubbles more of its width. */
+.tn-pane.pip .tn-cy-block {
+	--cb-measure: 86%;
+}
+
+@keyframes cbDot {
+	0%,
+	60%,
+	100% {
+		opacity: 0.4;
+		transform: none;
+	}
+
+	30% {
+		opacity: 1;
+		transform: translateY(-2px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tn-cy-block {
+		.cb-typing span,
+		.cb-avatar .cy-blob {
+			animation: none;
+		}
+	}
+}

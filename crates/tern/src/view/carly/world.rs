@@ -27,6 +27,9 @@
 //! - `carly ok`: requires that the last tool answer exists and is no error.
 //! - `carly context`: what a question asked now would carry
 //!   (`state.carly.last_tool`).
+//! - `carly history "<file>"`: what omp kept from before this window, as its
+//!   `get_messages` answers it (a JSON array of omp's messages), for Carly
+//!   blocks ([`super::block`]).
 
 use std::{fmt, path::PathBuf, sync::Arc, time::Instant};
 
@@ -98,6 +101,8 @@ pub enum Script {
 	TaskFail(TaskId, String),
 	/// Delivers a simulated shell completion event.
 	TaskEvent(u64, i32, String),
+	/// `carly history "<file>"`.
+	History(PathBuf),
 }
 
 /// What `carly paste` puts on the clipboard.
@@ -259,10 +264,11 @@ impl Script {
 			Some("context") => Self::Context,
 			Some("last") => Self::Last(rest().ok()),
 			Some("ok") => Self::Ok,
+			Some("history") => Self::History(PathBuf::from(rest()?)),
 			_ => {
 				return Err(String::from(
 					"carly takes open, close, new, paste, ask, queue, stream, reply, step, command, \
-					 fail, tool, voice, heard, said, task, lua, last, ok or context",
+					 fail, tool, voice, heard, said, task, lua, last, ok, context or history",
 				));
 			},
 		})
@@ -435,6 +441,17 @@ impl Script {
 				let target = app.carly.target.or_else(|| app.session.focus_id());
 				app.carly.last = Some(Answer::ok(tools::context(app, target)));
 			},
+			Self::History(file) => {
+				let failed = |why: String| {
+					CommandError::Failed(format!("carly history {}: {why}", file.display()))
+				};
+				let text = std::fs::read_to_string(file).map_err(|e| failed(e.to_string()))?;
+				let messages: Vec<Value> =
+					serde_json::from_str(&text).map_err(|e| failed(e.to_string()))?;
+				let exchanges = stencil_carly::history::exchanges(&messages, super::tool_label);
+				app.carly.past = super::Past::Loading;
+				super::apply(app, Event::History(Ok(exchanges)));
+			},
 		}
 		super::sync(app);
 		Ok(Settle::After(350.0))
@@ -529,6 +546,7 @@ impl fmt::Display for Script {
 			Self::Heard(text) => write!(f, "carly heard {text:?}"),
 			Self::Said(text) => write!(f, "carly said {text:?}"),
 			Self::Context => write!(f, "carly context"),
+			Self::History(file) => write!(f, "carly history {:?}", file.display()),
 		}
 	}
 }

@@ -761,6 +761,7 @@ const fn topic(command: Command) -> usize {
 		| Command::OpenAsBoard
 		| Command::NewCanvasBlock
 		| Command::OpenCanvas
+		| Command::NewCarlyBlock
 		| Command::NewGitBlock
 		| Command::NewDatabase
 		| Command::NewMemoryDatabase

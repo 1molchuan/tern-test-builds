@@ -89,10 +89,16 @@ fn carly_focus_and_task_request_transitions() {
 		run(&mut session, line);
 	}
 	let state = run(&mut session, "state").unwrap();
-	assert_eq!(state["carly"]["turns"][0]["answer"], "task-stream");
-	assert_eq!(state["carly"]["turns"][0]["steps"][0]["label"], "task-step");
-	assert_eq!(state["carly"]["turns"][1]["answer"], "");
-	assert_eq!(state["carly"]["turns"][1]["started"], false);
+	// The conversation keeps every turn: the task and the question are its
+	// last two.
+	let turns = state["carly"]["turns"].as_array().unwrap();
+	let [task, question] = &turns[turns.len() - 2..] else {
+		panic!("the task and the question: {state}");
+	};
+	assert_eq!(task["answer"], "task-stream");
+	assert_eq!(task["steps"][0]["label"], "task-step");
+	assert_eq!(question["answer"], "");
+	assert_eq!(question["started"], false);
 	run(&mut session, "carly task run 1 task-result");
 	run(&mut session, "carly reply requested-answer");
 	assert!(

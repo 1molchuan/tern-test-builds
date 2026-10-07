@@ -20,10 +20,14 @@
 //! - [`memory`]: the workspace of Markdown files (openclaw's layout).
 //! - [`heartbeat`]: the periodic check's prompt and all-clear contract.
 //! - [`schedule`]: persistent task definitions, triggers and run history.
-//! - [`prompt`]: the system prompt, the voice's instructions, requests.
+//! - [`prompt`]: the system prompt, the voice's instructions, requests, and
+//!   their parsing back into what the host wrapped around them.
+//! - [`history`]: the conversation omp keeps, read back as exchanges for the
+//!   window to show.
 
 pub mod agent;
 pub mod heartbeat;
+pub mod history;
 pub mod memory;
 pub mod prompt;
 pub mod rpc;
@@ -32,5 +36,7 @@ pub mod schedule;
 pub use agent::{
 	Agent, Answer, Attachment, Call, Config, Event, IDLE, Image, Origin, Tool, ToolState, Voice,
 };
+pub use history::{Exchange, Step};
+pub use prompt::{Asked, Mention, MentionKind, Request};
 pub use rpc::{Launcher, Wake};
 pub use schedule::{By, Days, Outcome, Run, Schedule, ScheduleError, Task, TaskId, When};

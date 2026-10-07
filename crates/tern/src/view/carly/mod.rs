@@ -33,10 +33,17 @@
 //! the glyph or the spinner's stop stops her mid-turn (as omp does when it
 //! stops answering for a while).
 //!
+//! The card shows one exchange; the window keeps the whole conversation
+//! (`turns`), which a Carly block shows as a chat ([`block`], palette New
+//! Carly block): what omp kept from before this window ([`Agent::history`]),
+//! then every question asked here, in the block or the pill, with what Tern
+//! sent along and her steps folded away.
+//!
 //! Headless windows never start omp: the `carly …` world commands play her
 //! states ([`world`]).
 
 pub mod attach;
+pub mod block;
 pub mod canvas;
 pub mod lua;
 pub mod tasks;
@@ -45,8 +52,13 @@ pub mod world;
 
 use std::time::{Duration, Instant};
 
+use jiff::Timestamp;
 use serde_json::{Value, json};
-use stencil_carly::{Agent, Answer, Call, Event, Origin, ToolState, Voice};
+use stencil_carly::{
+	Agent, Answer, Attachment, Call, Event, Origin, ToolState, Voice,
+	history::Exchange,
+	prompt::{Asked, Mention, MentionKind},
+};
 use stencil_icons::Icon;
 use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel};
 use stencil_ui::{
@@ -86,9 +98,17 @@ pub struct Carly {
 	target: Option<u64>,
 	/// The agent (desktop windows; none headless).
 	agent: Option<Agent>,
-	/// The turns events can still reach, oldest first: the card shows the
-	/// last; earlier ones stay while under way.
+	/// The conversation's turns, oldest first: the card shows the last one
+	/// this window had, Carly blocks every one ([`block`]); one under way
+	/// keeps taking its events when a later one shows.
 	turns: Vec<Turn>,
+	/// The next turn's id.
+	next_turn: u64,
+	/// Counts changes to which turns there are (one added, earlier ones
+	/// loaded, the conversation reset): Carly blocks lay them out again.
+	epoch: u64,
+	/// Where the conversation omp kept before this window stands.
+	past: Past,
 	/// `send_input` calls waiting for output, by call id.
 	waits: Vec<(String, tools::Pending)>,
 	/// Scratch VM shared by this conversation's Lua calls.
@@ -123,6 +143,21 @@ pub struct Carly {
 	shown: Option<(String, bool)>,
 }
 
+/// Where the conversation omp kept before this window stands for Carly
+/// blocks ([`Agent::history`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Past {
+	/// Not asked for yet: the first Carly block shown asks omp.
+	#[default]
+	Unasked,
+	/// omp is asked.
+	Loading,
+	/// Its turns are in the thread (or it had none).
+	Loaded,
+	/// omp could not say, and why.
+	Failed(String),
+}
+
 /// The pill's and card's nodes.
 #[derive(Clone, Copy, Debug, Default)]
 struct Nodes {
@@ -155,7 +190,7 @@ struct VoiceView {
 	level: f32,
 }
 
-/// Where a turn came from, as the card shows it.
+/// Where a turn came from, as the card and Carly blocks show it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
 	/// Typed.
@@ -166,24 +201,44 @@ enum Kind {
 	Task,
 	/// A background result needing attention.
 	Alert,
+	/// The silent memory save before a new conversation (only in the
+	/// conversation omp keeps: the window never shows it under way).
+	Flush,
 }
 
-/// One exchange in the card.
+/// One exchange of the conversation: the card shows the last, Carly blocks
+/// all of them.
 struct Turn {
+	/// Stable in the window: Carly blocks key their DOM by it.
+	id:       u64,
 	/// Where it came from.
 	kind:     Kind,
+	/// When it was asked (or arrived).
+	at:       Option<Timestamp>,
+	/// It came from the conversation omp keeps ([`Event::History`]), not
+	/// from this window: the card never shows it.
+	past:     bool,
 	/// Its agent has actually started (queued questions cannot take events).
 	started:  bool,
 	/// The scheduled task, including heartbeat zero.
 	task:     Option<stencil_carly::schedule::TaskId>,
 	/// The question (typed, or what the voice heard).
 	asked:    String,
+	/// What Tern sent with it that the question doesn't say (the window's
+	/// context, a canvas action's data, a task's prompt): Carly blocks show
+	/// it on request.
+	context:  String,
+	/// Its attachments, as Carly blocks list them.
+	mentions: Vec<Mention>,
 	/// The heard transcript is final.
 	heard:    bool,
 	/// Its tool calls, in order.
 	steps:    Vec<Step>,
-	/// The user unfolded its steps.
+	/// The user unfolded its steps (a quiet turn heading a run in a Carly
+	/// block: the run).
 	unfolded: bool,
+	/// The user showed what Tern sent with it, in Carly blocks.
+	revealed: bool,
 	/// The agent's reply (Markdown).
 	reply:    String,
 	/// What the voice said.
@@ -192,29 +247,41 @@ struct Turn {
 	error:    Option<String>,
 	/// It ended.
 	done:     bool,
-	/// Its DOM, once drawn.
+	/// Its DOM in the card, once drawn.
 	dom:      Option<TurnDom>,
-	/// It changed since it was drawn.
-	dirty:    bool,
+	/// Counts its changes: a view whose drawing is of an older one redraws
+	/// it.
+	rev:      u64,
 }
 
 impl Turn {
 	fn new(kind: Kind, asked: String) -> Self {
 		Self {
+			id: 0,
 			kind,
+			at: None,
+			past: false,
 			started: false,
 			task: None,
 			asked,
+			context: String::new(),
+			mentions: Vec::new(),
 			heard: kind != Kind::Spoken,
 			steps: Vec::new(),
 			unfolded: false,
+			revealed: false,
 			reply: String::new(),
 			said: String::new(),
 			error: None,
 			done: false,
 			dom: None,
-			dirty: true,
+			rev: 1,
 		}
+	}
+
+	/// Marks a change for the views to draw.
+	const fn touch(&mut self) {
+		self.rev += 1;
 	}
 
 	/// What the card shows as the answer: the voice's words, else the
@@ -278,6 +345,8 @@ struct TurnDom {
 	shown: String,
 	/// The error line.
 	error: NodeId,
+	/// The turn's [`Turn::rev`] drawn.
+	rev:   u64,
 }
 
 /// Mounts the hidden pill and card into `<body>`.
@@ -479,10 +548,14 @@ fn show(app: &mut Tern) {
 	let c = &mut app.carly;
 	c.open = true;
 	c.target = app.session.focus_id();
-	let placeholder = c.target.and_then(|id| app.session.pane(id)).map_or_else(
-		|| String::from("Ask Carly"),
-		|p| format!("Ask Carly about “{}”", clip(&p.label(), 32)),
-	);
+	let placeholder = c
+		.target
+		.and_then(|id| app.session.pane(id))
+		.filter(|p| !p.is_carly())
+		.map_or_else(
+			|| String::from("Ask Carly"),
+			|p| format!("Ask Carly about “{}”", clip(&p.label(), 32)),
+		);
 	let (root, input) = (c.nodes.root, c.nodes.input);
 	// While she thinks the field says so ([`sync`]).
 	if app.ui.attr(input, "disabled").is_none() {
@@ -536,25 +609,34 @@ pub fn ask(app: &mut Tern, text: &str) {
 /// an empty field is a click on the microphone.
 fn submit(app: &mut Tern) {
 	let input = app.carly.nodes.input;
-	let (text, attached) = attach::take(app);
+	let (text, attached) = attach::take(app, input);
 	let text = text.trim().to_owned();
 	if text.is_empty() {
 		toggle_voice(app);
 		return;
 	}
+	app.ui.set_input_value(input, "");
 	if text == "/new" {
-		app.ui.set_input_value(input, "");
 		new_conversation(app);
 		return;
 	}
-	app.ui.set_input_value(input, "");
 	app.carly.history.push(text.clone());
 	// The field is empty: ↑ recalls the question just asked.
 	app.carly.recall = None;
-	app.carly.notice = None;
-	push(app, Turn::new(Kind::Asked, text.clone()));
 	let target = app.carly.target.or_else(|| app.session.focus_id());
+	send(app, text, attached, target);
+}
+
+/// Asks Carly `text` with what the user `attached`, about block `target`
+/// (`None`: the window alone, as from a Carly block): the question shows at
+/// once in her card and Carly blocks, before omp says anything.
+fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: Option<u64>) {
+	app.carly.notice = None;
 	let context = tools::context(app, target);
+	let mut turn = Turn::new(Kind::Asked, text.clone());
+	turn.mentions = attached.iter().map(|(n, body)| mention(*n, body)).collect();
+	turn.context.clone_from(&context);
+	push(app, turn);
 	match &mut app.carly.agent {
 		Some(agent) => agent.ask(&text, attached, &context),
 		// Headless windows play her side with `carly …`; a desktop window
@@ -570,12 +652,35 @@ fn submit(app: &mut Tern) {
 	poll(app);
 }
 
+/// What a tool call omp gave no intent for is called: its tool's label
+/// (Tern's, or her memory's), else its name.
+fn tool_label(name: &str) -> String {
+	tools::BUILTINS
+		.iter()
+		.map(|b| &b.tool)
+		.chain(stencil_carly::agent::memory_tools())
+		.find(|t| t.name == name)
+		.map_or_else(|| name.to_owned(), |t| t.label.to_owned())
+}
+
+/// How a Carly block lists attachment `body`, numbered `n`.
+fn mention(n: u32, body: &Attachment) -> Mention {
+	let (kind, body) = match body {
+		Attachment::Text(text) => (MentionKind::Text, text.clone()),
+		Attachment::Image(_) => (MentionKind::Image, String::new()),
+		Attachment::File(path) => (MentionKind::File, path.display().to_string()),
+	};
+	Mention { n, kind, body }
+}
+
 /// Queues a clicked canvas action without taking the keys from its pane.
 pub fn act(app: &mut Tern, pane: u64, payload: &str) {
 	let context = tools::context(app, Some(pane));
 	app.carly.target = Some(pane);
 	app.carly.notice = None;
-	push(app, Turn::new(Kind::Asked, String::from("Canvas action")));
+	let mut turn = Turn::new(Kind::Asked, String::from("Canvas action"));
+	turn.context = format!("{context}\n\n{payload}");
+	push(app, turn);
 	match &mut app.carly.agent {
 		Some(agent) => agent.act(payload, &context),
 		None if app.session.ephemeral() => {
@@ -614,6 +719,10 @@ pub fn new_conversation(app: &mut Tern) {
 			app.ui.remove(dom.root);
 		}
 	}
+	// A new conversation has nothing before it: history omp may still send
+	// for the old one is dropped.
+	app.carly.past = Past::Loaded;
+	app.carly.epoch += 1;
 	app.carly.notice = None;
 	if let Some(state) = app.carly.lua.take() {
 		crate::plugins::pending::cancel(app, state.vm().lua());
@@ -674,6 +783,7 @@ fn apply(app: &mut Tern, event: Event) {
 			}
 			if let Some(turn) = app.carly.turns.last_mut() {
 				turn.started = true;
+				turn.touch();
 			}
 		},
 		Event::Started(Origin::Task(id)) => {
@@ -685,7 +795,8 @@ fn apply(app: &mut Tern, event: Event) {
 			turn.started = true;
 			turn.task = Some(id);
 			push(app, turn);
-			if !app.carly.open {
+			// A Carly block in sight shows it already.
+			if !app.carly.open && !block::shows(app) {
 				show(app);
 				app.carly.peek = true;
 				app.carly.peek_epoch = app.carly.peek_epoch.wrapping_add(1);
@@ -699,13 +810,14 @@ fn apply(app: &mut Tern, event: Event) {
 				.find(|t| t.kind == Kind::Asked && !t.started && !t.done)
 			{
 				turn.started = true;
+				turn.touch();
 			}
 		},
 		Event::Started(Origin::Flush) => {},
 		Event::Reply(text) => {
 			if let Some(turn) = current(app) {
 				turn.reply = text;
-				turn.dirty = true;
+				turn.touch();
 			}
 		},
 		Event::Tool(id, label, state) => record(app, Step { id, label, state, command: false }),
@@ -749,11 +861,77 @@ fn apply(app: &mut Tern, event: Event) {
 			if let Some(turn) = settling(app, true).and_then(|at| app.carly.turns.get_mut(at)) {
 				turn.error = Some(why.clone());
 				turn.done = true;
-				turn.dirty = true;
+				turn.touch();
 			}
 			app.carly.notice = Some(why);
 		},
+		// History asked for before a new conversation started is the old
+		// one's.
+		Event::History(_) if app.carly.past != Past::Loading => {},
+		Event::History(Ok(exchanges)) => remember(app, exchanges),
+		Event::History(Err(why)) => {
+			tracing::warn!(error = %why, "carly's earlier messages did not load");
+			app.carly.past = Past::Failed(why);
+			app.carly.epoch += 1;
+		},
 	}
+}
+
+/// Puts what omp kept from before this window ahead of the turns this
+/// window had: the exchanges asked before its first one (the later ones are
+/// its own turns already).
+fn remember(app: &mut Tern, exchanges: Vec<Exchange>) {
+	let first = app.carly.turns.iter().filter_map(|t| t.at).min();
+	let mut past: Vec<Turn> = exchanges
+		.into_iter()
+		.filter(|e| first.is_none_or(|first| e.at.is_none_or(|at| at < first)))
+		.map(remembered)
+		.collect();
+	for turn in &mut past {
+		turn.id = app.carly.next_turn;
+		app.carly.next_turn += 1;
+	}
+	app.carly.turns.splice(0..0, past);
+	app.carly.past = Past::Loaded;
+	app.carly.epoch += 1;
+}
+
+/// Exchange `e` of the conversation omp kept, as a turn: a scheduled run
+/// that found nothing for the user is quiet, as the card has it.
+fn remembered(e: Exchange) -> Turn {
+	let request = e.asked;
+	let (kind, asked, context, task) = match request.kind {
+		Asked::User => (Kind::Asked, request.text, request.context, None),
+		Asked::Action => (
+			Kind::Asked,
+			String::from("Canvas action"),
+			format!("{}\n\n{}", request.context, request.text),
+			None,
+		),
+		Asked::Task { id, title } => {
+			let quiet = e.error.is_none() && stencil_carly::heartbeat::is_ack(&e.reply);
+			let kind = if quiet { Kind::Task } else { Kind::Alert };
+			(kind, title, format!("{}\n\n{}", request.context, request.text), Some(id))
+		},
+		Asked::Flush => (Kind::Flush, String::from("Memory saved"), request.text, None),
+	};
+	let quiet = matches!(kind, Kind::Task | Kind::Flush);
+	let mut turn = Turn::new(kind, asked);
+	turn.at = e.at;
+	turn.past = true;
+	turn.started = true;
+	turn.done = true;
+	turn.task = task;
+	context.trim().clone_into(&mut turn.context);
+	turn.mentions = request.attachments;
+	turn.steps = e
+		.steps
+		.into_iter()
+		.map(|s| Step { id: s.id, label: s.label, state: s.state, command: false })
+		.collect();
+	turn.reply = if quiet { String::new() } else { e.reply };
+	turn.error = e.error;
+	turn
 }
 
 /// Offers one layout undo when the turn that captured it finishes.
@@ -840,7 +1018,7 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 			if let Some(turn) = app.carly.turns.last_mut() {
 				turn.asked = text;
 				turn.heard = last;
-				turn.dirty = true;
+				turn.touch();
 			}
 		},
 		Voice::Said(text, last) => {
@@ -855,7 +1033,7 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 			if let Some(turn) = app.carly.turns.last_mut() {
 				turn.said = text;
 				turn.done |= last;
-				turn.dirty = true;
+				turn.touch();
 			}
 		},
 		Voice::Ended(error) => {
@@ -864,7 +1042,7 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 			for turn in &mut app.carly.turns {
 				if turn.kind == Kind::Spoken && !turn.done {
 					turn.done = true;
-					turn.dirty = true;
+					turn.touch();
 				}
 			}
 		},
@@ -901,7 +1079,7 @@ fn settle_task(
 		};
 		turn.error = error.clone();
 		turn.done = true;
-		turn.dirty = true;
+		turn.touch();
 		if !quiet {
 			turn.kind = Kind::Alert;
 		}
@@ -914,7 +1092,7 @@ fn settle_task(
 			}
 		});
 	} else {
-		if !app.carly.open {
+		if !app.carly.open && !block::shows(app) {
 			show(app);
 		}
 		notify_task(app, error.as_deref().unwrap_or(text));
@@ -929,7 +1107,7 @@ fn task_alert(app: &mut Tern, id: stencil_carly::schedule::TaskId, title: &str, 
 	turn.started = true;
 	turn.done = true;
 	push(app, turn);
-	if !app.carly.open {
+	if !app.carly.open && !block::shows(app) {
 		show(app);
 	}
 	notify_task(app, text);
@@ -947,17 +1125,21 @@ fn notify_task(app: &mut Tern, text: &str) {
 	}
 }
 
-/// Shows `turn` in the card in place of the last one, dropping the turns
-/// that ended (one still under way keeps taking its events, unseen).
-fn push(app: &mut Tern, turn: Turn) {
+/// Adds `turn` to the conversation, now: the card shows it in place of the
+/// last one (one still under way keeps taking its events, unseen), Carly
+/// blocks after the others.
+fn push(app: &mut Tern, mut turn: Turn) {
 	let Tern { ui, carly, .. } = app;
-	carly.turns.retain_mut(|t| {
+	for t in &mut carly.turns {
 		if let Some(dom) = t.dom.take() {
 			ui.remove(dom.root);
 		}
-		!t.done
-	});
+	}
+	turn.id = carly.next_turn;
+	carly.next_turn += 1;
+	turn.at.get_or_insert_with(Timestamp::now);
 	carly.turns.push(turn);
+	carly.epoch += 1;
 	// The new answer reads from its top.
 	ui.set_scroll(carly.nodes.log, 0.0, 0.0);
 }
@@ -977,7 +1159,7 @@ fn record(app: &mut Tern, step: Step) {
 		Some(known) => known.state = step.state,
 		None => turn.steps.push(step),
 	}
-	turn.dirty = true;
+	turn.touch();
 }
 
 /// Where the turn an end settles is: for a question or action (`asked`),
@@ -997,9 +1179,10 @@ fn settling(app: &Tern, asked: bool) -> Option<usize> {
 }
 
 /// Ends turn `at` with `text` (kept when empty) and `error`; a question or
-/// action (`asked`) that ends while Carly is closed says so in a toast.
+/// action (`asked`) that ends while Carly is closed and no Carly block is in
+/// sight says so in a toast.
 fn end(app: &mut Tern, at: usize, asked: bool, text: String, error: Option<String>) {
-	let shown = app.carly.open;
+	let shown = app.carly.open || block::shows(app);
 	let Some(turn) = app.carly.turns.get_mut(at) else {
 		return;
 	};
@@ -1008,7 +1191,7 @@ fn end(app: &mut Tern, at: usize, asked: bool, text: String, error: Option<Strin
 	}
 	turn.error = error;
 	turn.done = true;
-	turn.dirty = true;
+	turn.touch();
 	if !shown && asked {
 		let sub = summary(turn);
 		stencil_kit::toast_click(&mut app.ui, ToastLevel::Info, "Carly", &sub, |app: &mut Tern| {
@@ -1145,13 +1328,18 @@ pub fn sync(app: &mut Tern) {
 	if let Some(notice) = &notice {
 		app.ui.set_text(n.notice, notice);
 	}
-	if let Some(i) = app.carly.turns.len().checked_sub(1)
-		&& app.carly.turns[i].dirty
-	{
+	// The card shows the last turn this window had, never one omp kept from
+	// before.
+	let last = app.carly.turns.len().checked_sub(1).filter(|&i| {
+		let turn = &app.carly.turns[i];
+		!turn.past && turn.dom.as_ref().is_none_or(|d| d.rev != turn.rev)
+	});
+	if let Some(i) = last {
 		draw(app, i);
 	}
-	let shows = app.carly.turns.last().is_some_and(Turn::shows) || notice.is_some();
+	let shows = app.carly.turns.last().is_some_and(|t| !t.past && t.shows()) || notice.is_some();
 	app.ui.set_attr(n.card, "hidden", !shows);
+	block::sync(app);
 }
 
 /// Disables the field (dimmed) while she works on its question, her root
@@ -1199,52 +1387,28 @@ fn draw(app: &mut Tern, i: usize) {
 				if alert {
 					<div class="cy-head"><span class="cy-ic"><i:bell/></span>{head}</div>
 				}
-				<div ref=steps class="cy-steps" hidden>
-					<button ref=fold_head class="cy-steps-head" aria-expanded="false" hidden
-						on:click={fold}>
-						<span ref=fold_icon class="ic" aria-hidden="true"/>
-						<span ref=fold_label class="lbl"/>
-						<span ref=fold_count class="meta"/>
-						<span ref=fold_failed class="meta failed"/>
-						<span class="chev" aria-hidden="true"><i:chev/></span>
-					</button>
-					<div ref=list class="cy-steps-list"></div>
-				</div>
-				<div ref=body class="cy-reply"></div>
-				<div ref=error class="cy-error" hidden></div>
 			</div>
 		);
+		let steps = StepsDom::mount(ui, r.root);
+		ui.on(steps.head, EventKind::Click, fold);
+		let body = ui!(ui, r.root => <div class="cy-reply"></div>).root;
+		let error = ui!(ui, r.root => <div class="cy-error" hidden></div>).root;
 		let reply = MarkdownView::<Tern>::default()
 			.streaming(true)
-			.mount(ui, r.body);
-		app.carly.turns[i].dom = Some(TurnDom {
-			root: r.root,
-			steps: StepsDom {
-				root:   r.steps,
-				head:   r.fold_head,
-				icon:   r.fold_icon,
-				label:  r.fold_label,
-				count:  r.fold_count,
-				failed: r.fold_failed,
-				tone:   None,
-				list:   r.list,
-				rows:   Vec::new(),
-			},
-			reply,
-			shown: String::new(),
-			error: r.error,
-		});
+			.mount(ui, body);
+		app.carly.turns[i].dom =
+			Some(TurnDom { root: r.root, steps, reply, shown: String::new(), error, rev: 0 });
 	}
 	let Tern { ui, carly, .. } = app;
 	let turn = &mut carly.turns[i];
-	turn.dirty = false;
 	let Some(mut dom) = turn.dom.take() else {
 		return;
 	};
+	dom.rev = turn.rev;
 	ui.toggle_class(dom.root, "done", turn.done);
 	ui.toggle_class(dom.root, "alert", turn.kind == Kind::Alert);
 	ui.toggle_class(dom.root, "spoken", turn.kind == Kind::Spoken);
-	draw_steps(ui, &mut dom.steps, turn);
+	draw_steps(ui, &mut dom.steps, turn, turn.unfolded);
 	if dom.shown != turn.answer() {
 		dom.reply.set_streaming(!turn.done);
 		dom.reply.set_source(ui, turn.answer());
@@ -1257,10 +1421,41 @@ fn draw(app: &mut Tern, i: usize) {
 	turn.dom = Some(dom);
 }
 
-/// Draws `turn`'s steps: a row arrives once and changes state in place.
-/// Two or more fold under a head naming the step under way while she works
-/// and counting them once she is done; one stands alone.
-fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn) {
+impl StepsDom {
+	/// Mounts empty, hidden steps (`.cy-steps`) into `parent`; the caller
+	/// listens for clicks on the head, which fold and unfold them.
+	fn mount(ui: &mut Ui<Tern>, parent: NodeId) -> Self {
+		let r = ui!(ui, parent =>
+			<div class="cy-steps" hidden>
+				<button ref=head class="cy-steps-head" aria-expanded="false" hidden>
+					<span ref=icon class="ic" aria-hidden="true"/>
+					<span ref=label class="lbl"/>
+					<span ref=count class="meta"/>
+					<span ref=failed class="meta failed"/>
+					<span class="chev" aria-hidden="true"><i:chev/></span>
+				</button>
+				<div ref=list class="cy-steps-list"></div>
+			</div>
+		);
+		Self {
+			root:   r.root,
+			head:   r.head,
+			icon:   r.icon,
+			label:  r.label,
+			count:  r.count,
+			failed: r.failed,
+			tone:   None,
+			list:   r.list,
+			rows:   Vec::new(),
+		}
+	}
+}
+
+/// Draws `turn`'s steps, their rows shown when `unfolded`: a row arrives
+/// once and changes state in place. Two or more fold under a head naming
+/// the step under way while she works and counting them once she is done;
+/// one stands alone.
+fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn, unfolded: bool) {
 	let steps = &turn.steps;
 	ui.set_attr(dom.root, "hidden", steps.is_empty());
 	for (at, step) in steps.iter().enumerate() {
@@ -1288,7 +1483,7 @@ fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn) {
 	let folds = steps.len() > 1;
 	ui.toggle_class(dom.root, "single", !folds);
 	ui.set_attr(dom.head, "hidden", !folds);
-	ui.set_attr(dom.list, "hidden", folds && !turn.unfolded);
+	ui.set_attr(dom.list, "hidden", folds && !unfolded);
 	if !folds {
 		return;
 	}
@@ -1316,7 +1511,7 @@ fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn) {
 		.count();
 	ui.set_attr(dom.failed, "hidden", failed == 0);
 	ui.set_text(dom.failed, &format!("{failed} failed"));
-	let (expanded, title) = if turn.unfolded {
+	let (expanded, title) = if unfolded {
 		("true", "Hide the steps")
 	} else {
 		("false", "Show the steps")
@@ -1352,6 +1547,7 @@ fn fold(app: &mut Tern, ev: &mut UiEvent) {
 	};
 	let turn = &mut app.carly.turns[i];
 	turn.unfolded = !turn.unfolded;
+	turn.touch();
 	draw(app, i);
 }
 
@@ -1410,23 +1606,30 @@ fn clip(text: &str, max: usize) -> String {
 }
 
 /// Carly for `state`: whether she shows, her phase, the block she knows,
-/// the turns and the voice.
+/// the turns (with where omp's earlier ones stand) and the voice.
 pub fn state(app: &Tern) -> Value {
 	let c = &app.carly;
 	json!({
+		"past": match &c.past {
+			Past::Unasked => json!("unasked"),
+			Past::Loading => json!("loading"),
+			Past::Loaded => json!("loaded"),
+			Past::Failed(why) => json!({ "failed": why }),
+		},
 		"open": c.open,
 		"peek": c.peek,
 		"tasks": tasks::info(app),
 		"phase": phase(app),
 		"target": c.target,
 		"field": app.ui.input_value(c.nodes.input),
-		"attachments": attach::state(app),
+		"attachments": attach::state(app, c.nodes.input),
 		"placeholder": c.placeholder,
 		"notice": c.notice,
 		"voice": c.voice.on.then(|| json!({ "phase": c.voice.phase, "level": c.voice.level })),
 		"turns": c.turns.iter().map(|t| json!({
 			"kind": match t.kind { Kind::Asked => "asked", Kind::Spoken => "spoken",
-				Kind::Task => "task", Kind::Alert => "alert" },
+				Kind::Task => "task", Kind::Alert => "alert", Kind::Flush => "flush" },
+			"past": t.past,
 			"started": t.started,
 			"task": t.task.map(|id| id.0),
 			"asked": t.asked,
@@ -1465,6 +1668,67 @@ while IFS= read -r line; do
 	esac
 done
 "#;
+
+	#[test]
+	fn earlier_messages_go_ahead_of_this_windows_without_repeating_them() {
+		use jiff::SignedDuration;
+		use stencil_carly::{prompt, schedule::TaskId};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		world::Script::Ask(String::from("now"))
+			.run(&mut app)
+			.unwrap();
+		world::Script::Reply(String::from("Here"))
+			.run(&mut app)
+			.unwrap();
+		let asked = app.carly.turns[0].at.expect("asked now");
+		let exchange = |message: String, reply: &str, at: Timestamp| Exchange {
+			asked: prompt::parse(&message),
+			steps: Vec::new(),
+			reply: reply.to_owned(),
+			error: None,
+			at:    Some(at),
+		};
+		let earlier = asked - SignedDuration::from_hours(1);
+		app.carly.past = Past::Loading;
+		apply(
+			&mut app,
+			Event::History(Ok(vec![
+				exchange(prompt::request("Time: 09:00", "earlier"), "Hi", earlier),
+				exchange(
+					prompt::task(TaskId(0), "Heartbeat", "check", ""),
+					stencil_carly::heartbeat::ACK,
+					earlier,
+				),
+				// omp holds this window's own question too.
+				exchange(prompt::request("", "now"), "Here", asked + SignedDuration::from_secs(1)),
+			])),
+		);
+		let shown: Vec<_> = app
+			.carly
+			.turns
+			.iter()
+			.map(|t| {
+				(t.kind, t.asked.as_str(), t.reply.as_str(), t.past.then_some(t.context.as_str()))
+			})
+			.collect();
+		assert_eq!(shown, [
+			(Kind::Asked, "earlier", "Hi", Some("Time: 09:00")),
+			// A run that found nothing is quiet: its all-clear never shows.
+			(Kind::Task, "Heartbeat", "", Some("check")),
+			(Kind::Asked, "now", "Here", None),
+		]);
+		let mut ids: Vec<_> = app.carly.turns.iter().map(|t| t.id).collect();
+		ids.sort_unstable();
+		ids.dedup();
+		assert_eq!(ids.len(), 3, "every turn keeps its own id");
+		assert_eq!(app.carly.past, Past::Loaded);
+
+		// History omp sends for the conversation a reset left behind is dropped.
+		new_conversation(&mut app);
+		apply(&mut app, Event::History(Ok(vec![exchange(String::from("old"), "", earlier)])));
+		assert!(app.carly.turns.is_empty());
+	}
 
 	/// Polls Carly until `done` holds.
 	fn until(app: &mut Tern, what: &str, done: impl Fn(&Tern) -> bool) {

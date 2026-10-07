@@ -8,7 +8,8 @@
 //! [`NotebookBlock`]), a Markdown task file (a board block,
 //! [`BoardBlock`]), a canvas of shapes and ink on its host (a canvas block,
 //! [`CanvasBlock`]), its host's display (a screen block, [`ScreenBlock`]),
-//! a process's sampled call stacks (a profile block, [`ProfileBlock`]) or
+//! a process's sampled call stacks (a profile block, [`ProfileBlock`]),
+//! the window's conversation with Carly (a Carly block, [`carly`]) or
 //! a plugin's Lua block, which its host runs like a program
 //! ([`PluginPane`], [`plugin`]).
 //!
@@ -111,8 +112,8 @@ pub enum Alert {
 }
 
 /// What a block shows: its own program, a web page, a file, the machine's
-/// processes, a repository, a database, a notebook, a task board or a
-/// host's display.
+/// processes, a repository, a database, a notebook, a task board, a
+/// host's display or the conversation with Carly.
 pub enum Body {
 	/// A program on a pseudoterminal (a shell or agent block).
 	Program,
@@ -142,6 +143,9 @@ pub enum Body {
 	/// A profile block ([`profiler`]); such a pane runs no program (the
 	/// recording and the loaded profile are each window's).
 	Profile(Box<ProfileBlock>),
+	/// A Carly block ([`carly`]); such a pane runs no program (the
+	/// conversation is each window's Carly).
+	Carly,
 }
 
 impl Body {
@@ -165,6 +169,7 @@ impl Body {
 			Self::Canvas(_) => stencil_icons::Icon::Sketch,
 			Self::Screen(_) => stencil_icons::Icon::Monitor,
 			Self::Profile(_) => stencil_icons::Icon::Flame,
+			Self::Carly => stencil_icons::Icon::Message,
 		}
 	}
 }
@@ -414,6 +419,7 @@ impl Pane {
 			Body::Canvas(_) => return Some(canvas::TITLE),
 			Body::Screen(_) => return Some(screen::TITLE),
 			Body::Profile(block) => return Some(&block.process),
+			Body::Carly => return Some(carly::TITLE),
 			Body::Program => {},
 		}
 		self
@@ -1170,16 +1176,21 @@ impl Session {
 	}
 
 	/// What pane `pane`'s directory shows as a git checkout, when it is
-	/// known and on this machine.
+	/// known and on this machine (never a Carly block's: it names no
+	/// directory).
 	fn checkout(&self, pane: &Pane) -> Option<&crate::gitinfo::Checkout> {
-		(hosts::host_of(pane.id) == hosts::LOCAL)
+		(hosts::host_of(pane.id) == hosts::LOCAL && !pane.is_carly())
 			.then(|| self.git.get(&pane.cwd))
 			.flatten()
 	}
 
 	/// How the window names pane `pane`'s directory ([`place::Place`]): by
-	/// its linked worktree's project once its checkout is read.
+	/// its linked worktree's project once its checkout is read. A Carly
+	/// block is nowhere: she works across the window.
 	pub fn place(&self, pane: &Pane) -> place::Place {
+		if pane.is_carly() {
+			return place::Place::default();
+		}
 		place::Place::of(&pane.cwd, &home_dir(), self.checkout(pane))
 	}
 
@@ -1192,7 +1203,12 @@ impl Session {
 			.unwrap_or_default()
 			.into_iter()
 			.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
-			.filter_map(|id| self.pane(id).map(|p| p.cwd.clone()))
+			.filter_map(|id| {
+				self
+					.pane(id)
+					.filter(|p| !p.is_carly())
+					.map(|p| p.cwd.clone())
+			})
 			.collect();
 		self.git.watch(dirs);
 	}
@@ -3500,6 +3516,7 @@ pub use arrangement::{
 pub(crate) mod attach;
 pub mod board;
 pub mod canvas;
+pub mod carly;
 pub mod file;
 pub mod git;
 pub mod hosts;

@@ -199,6 +199,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("git-dialog.css", include_str!("../../styles/git-dialog.css")),
 	("git-prefs.css", include_str!("../../styles/git-prefs.css")),
 	("carly.css", include_str!("../../styles/carly.css")),
+	("carly-block.css", include_str!("../../styles/carly-block.css")),
 ];
 
 /// Where a clipboard paste waiting for the host goes ([`Tern::paste`]).

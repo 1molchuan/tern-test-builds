@@ -12,7 +12,8 @@
 //! A conversation spans a day: the child resumes it (`--continue`) until
 //! the date changes, then a silent memory flush lets Carly save what matters
 //! before a new one starts ([`Agent::new_conversation`] does the same on
-//! request).
+//! request). [`Agent::history`] asks omp for the conversation so far, for
+//! the window to show it ([`Event::History`]).
 
 use std::{
 	collections::VecDeque,
@@ -27,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-	heartbeat,
+	heartbeat, history,
 	memory::{self, Workspace},
 	prompt,
 	rpc::{Launcher, Process, Wake},
@@ -234,6 +235,9 @@ pub enum Event {
 	Voice(Voice),
 	/// omp could not start or stopped with work in flight.
 	Failed(String),
+	/// The conversation so far, oldest exchange first, for the window to show
+	/// ([`Agent::history`]), or why omp could not tell.
+	History(Result<Vec<history::Exchange>, String>),
 }
 
 /// A prompt's message: its text and the images omp sends with it (taken
@@ -257,6 +261,8 @@ enum Job {
 	Prompt(Message, Origin),
 	/// Archive the conversation and start a new one.
 	NewSession,
+	/// Fetch the conversation's messages ([`Agent::history`]).
+	Messages,
 }
 
 /// The conversation's day, kept in [`Config::state`].
@@ -304,13 +310,7 @@ struct Turn {
 impl Turn {
 	/// The reply: the messages' text, a blank line apart.
 	fn text(&self) -> String {
-		self
-			.texts
-			.iter()
-			.map(|(_, text)| text.trim())
-			.filter(|text| !text.is_empty())
-			.collect::<Vec<_>>()
-			.join("\n\n")
+		reply(self.texts.iter().map(|(_, text)| text.as_str()))
 	}
 
 	/// Message `id`'s text, made on first use.
@@ -412,13 +412,13 @@ impl Agent {
 		}
 	}
 
-	/// Whether a job or turn is in flight or waiting.
+	/// Whether a job or turn is in flight or waiting; fetching the
+	/// conversation ([`Agent::history`]) is not work the window waits on.
 	pub fn busy(&self) -> bool {
-		!self.queue.is_empty()
-			|| self
-				.child
-				.as_ref()
-				.is_some_and(|c| c.job.is_some() || c.turn.is_some())
+		self.queue.iter().any(|job| *job != Job::Messages)
+			|| self.child.as_ref().is_some_and(|c| {
+				c.turn.is_some() || c.job.as_ref().is_some_and(|(_, job)| *job != Job::Messages)
+			})
 	}
 
 	/// Whether the voice is on.
@@ -464,18 +464,24 @@ impl Agent {
 			return false;
 		}
 		self.rollover();
-		let title = serde_json::to_string(title).expect("a string serializes");
-		let text = format!(
-			"[task #{} {title}] Scheduled run. Reply exactly {} if nothing needs the user's \
-			 attention; otherwise reply with the result in one or two short sentences.\n\n{text}",
-			id.0,
-			heartbeat::ACK,
-		);
 		self
 			.queue
-			.push_back(Job::Prompt(prompt::request(context, &text).into(), Origin::Task(id)));
+			.push_back(Job::Prompt(prompt::task(id, title, text, context).into(), Origin::Task(id)));
 		self.pump();
 		true
+	}
+
+	/// Asks omp for the conversation so far ([`Event::History`]); with no
+	/// conversation to show, answers at once without starting omp. The
+	/// window calls it to fill its conversation view.
+	pub fn history(&mut self) {
+		let day = self.load_day();
+		if self.child.is_some() || (day.day == Some(Zoned::now().date()) && day.turns > 0) {
+			self.queue.push_back(Job::Messages);
+			self.pump();
+		} else {
+			self.events.push(Event::History(Ok(Vec::new())));
+		}
 	}
 
 	/// Starts a new conversation: outstanding host calls are cancelled and
@@ -714,8 +720,10 @@ impl Agent {
 		}
 		self.ensure_child();
 		let id = self.id();
-		let waits_for_turn =
-			matches!(self.queue.front(), Some(Job::NewSession | Job::Prompt(_, Origin::Flush)));
+		let waits_for_turn = matches!(
+			self.queue.front(),
+			Some(Job::NewSession | Job::Messages | Job::Prompt(_, Origin::Flush))
+		);
 		let Some(child) = self
 			.child
 			.as_mut()
@@ -745,6 +753,7 @@ impl Agent {
 				frame
 			},
 			Job::NewSession => json!({ "id": id, "type": "new_session" }),
+			Job::Messages => json!({ "id": id, "type": "get_messages" }),
 		};
 		self.active = Instant::now();
 		child.deadline =
@@ -783,9 +792,11 @@ impl Agent {
 	}
 
 	/// Settles waiting `jobs`, which will never run: each shown prompt's turn
-	/// ends with `why` ([`Event::Dropped`]; not counting toward the day); the
-	/// memory flush and resets are dropped. Whether the window heard of one.
+	/// ends with `why` ([`Event::Dropped`]; not counting toward the day), each
+	/// conversation fetch fails with it ([`Event::History`]); the memory
+	/// flush and resets are dropped. Whether the window heard of one.
 	fn discard(&mut self, jobs: VecDeque<Job>, why: &str) -> bool {
+		let mut fetches = 0;
 		let dropped: Vec<Event> = jobs
 			.into_iter()
 			.rev()
@@ -793,10 +804,14 @@ impl Agent {
 				Job::Prompt(_, origin) if origin.shown() => {
 					Some(Event::Dropped(origin, why.to_owned()))
 				},
+				Job::Messages => {
+					fetches += 1;
+					None
+				},
 				_ => None,
 			})
 			.collect();
-		let said = !dropped.is_empty();
+		let said = !dropped.is_empty() || fetches > 0;
 		// Drops the window has yet to hear are of older prompts (each failed
 		// start drops the one just queued): these go ahead of them, keeping
 		// every drop newest first.
@@ -806,6 +821,9 @@ impl Agent {
 			.position(|event| matches!(event, Event::Dropped(..)))
 			.unwrap_or(self.events.len());
 		self.events.splice(at..at, dropped);
+		for _ in 0..fetches {
+			self.events.push(Event::History(Err(why.to_owned())));
+		}
 		said
 	}
 
@@ -1001,6 +1019,18 @@ impl Agent {
 						tracing::warn!(error = %error(), "carly's new session failed");
 					}
 				},
+				Job::Messages => {
+					let history = if ok {
+						frame
+							.pointer("/data/messages")
+							.and_then(Value::as_array)
+							.map(|messages| history::exchanges(messages, |name| self.label(name)))
+							.ok_or_else(|| String::from("omp sent no messages"))
+					} else {
+						Err(error())
+					};
+					self.events.push(Event::History(history));
+				},
 				Job::Prompt(_, origin) if !ok => {
 					child.deadline = None;
 					let turn = child.turn.take();
@@ -1052,7 +1082,7 @@ impl Agent {
 
 	/// Tells the window how a turn of `origin` ended.
 	fn settle(&mut self, origin: Origin, turn: Option<Turn>, error: Option<String>) {
-		let text = turn.as_ref().map(Turn::text).unwrap_or_default();
+		let text = turn.as_ref().map_or_default(Turn::text);
 		let counts = match origin {
 			Origin::User | Origin::Voice | Origin::Action => true,
 			Origin::Task(_) => !heartbeat::is_ack(&text),
@@ -1199,7 +1229,7 @@ impl Agent {
 						.or_else(|| {
 							child.job.as_ref().and_then(|(_, job)| match job {
 								Job::Prompt(_, origin) => Some(*origin),
-								Job::NewSession => None,
+								Job::NewSession | Job::Messages => None,
 							})
 						})
 				})
@@ -1300,6 +1330,9 @@ impl Agent {
 		}
 		self.voice_resume = None;
 		self.refresh = false;
+		if matches!(child.job, Some((_, Job::Messages))) {
+			self.events.push(Event::History(Err(why.to_owned())));
+		}
 		if let Some((_, Job::Prompt(_, origin))) = child.job {
 			self.settle(origin, child.turn, Some(why.to_owned()));
 		} else if let Some(turn) = child.turn {
@@ -1330,14 +1363,17 @@ impl Agent {
 		}
 		self.voice_resume = None;
 		self.refresh = false;
-		let mut said = false;
+		let mut said = matches!(child.job, Some((_, Job::Messages)));
+		if said {
+			self.events.push(Event::History(Err(why.clone())));
+		}
 		if let Some((_, Job::Prompt(_, origin))) = child.job {
 			self.settle(origin, child.turn, Some(why.clone()));
-			said = origin.shown();
+			said |= origin.shown();
 		} else if let Some(turn) = child.turn {
 			let origin = turn.origin.unwrap_or(Origin::Voice);
 			self.settle(origin, Some(turn), Some(why.clone()));
-			said = origin.shown();
+			said |= origin.shown();
 		}
 		if self.voice {
 			self.voice = false;
@@ -1463,12 +1499,23 @@ fn definition(tool: &Tool) -> Value {
 	})
 }
 
-/// An assistant message's visible text: its text blocks, joined.
-fn visible_text(message: &Value) -> String {
+/// A reply from its assistant messages' `texts`: each trimmed, the empty
+/// ones dropped, a blank line apart (a turn's, and a history exchange's).
+pub(crate) fn reply<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
+	texts
+		.into_iter()
+		.map(str::trim)
+		.filter(|text| !text.is_empty())
+		.collect::<Vec<_>>()
+		.join("\n\n")
+}
+
+/// A message's visible text: its text blocks, joined.
+pub(crate) fn visible_text(message: &Value) -> String {
 	message
 		.get("content")
 		.and_then(Value::as_array)
-		.map(|blocks| {
+		.map_or_default(|blocks| {
 			blocks
 				.iter()
 				.filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
@@ -1476,11 +1523,10 @@ fn visible_text(message: &Value) -> String {
 				.collect::<Vec<_>>()
 				.join("")
 		})
-		.unwrap_or_default()
 }
 
 /// String field `key` of `value` (empty when missing).
-fn str_of(value: &Value, key: &str) -> String {
+pub(crate) fn str_of(value: &Value, key: &str) -> String {
 	value
 		.get(key)
 		.and_then(Value::as_str)
@@ -1518,7 +1564,8 @@ mod tests {
 	/// prompts by what they say: `use-tool` streams tool events and calls
 	/// `read_block`, `remember` calls `memory_write`, `crash` dies saying why,
 	/// `alert-me` reports a failure, `heartbeat` is all clear, and anything
-	/// else gets `Hello there` in two parts.
+	/// else gets `Hello there` in two parts. `get_messages` answers with the
+	/// conversation of those plain prompts so far.
 	const FAKE_OMP: &str = r#"
 log="$CARLY_FAKE_LOG"
 echo "args: $*" >> "$log"
@@ -1532,6 +1579,7 @@ for arg in "$@"; do
 	previous="$arg"
 done
 echo '{"type":"ready"}'
+messages=
 reply() {
 	echo '{"type":"agent_start"}'
 	echo "{\"type\":\"message_update\",\"messageId\":\"m-$1\",\"assistantMessageEvent\":{\"type\":\"text_delta\",\"delta\":\"$2\"}}"
@@ -1574,8 +1622,13 @@ while IFS= read -r line; do
 		*alert-me*) reply "$id" "Build failed" ;;
 		*go-quiet*) ;;
 		*heartbeat*) reply "$id" "HEARTBEAT_OK" ;;
-		*) reply "$id" "Hello" " there" ;;
+		*)
+			reply "$id" "Hello" " there"
+			message=$(printf '%s' "$line" | sed -E -n 's/.*"message":("([^"\\]|\\.)*").*/\1/p')
+			messages="$messages${messages:+,}{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":$message}],\"timestamp\":1791260640378},{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Hello there\"}],\"stopReason\":\"stop\"}" ;;
 		esac ;;
+	*'"type":"get_messages"'*)
+		printf '%s\n' "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"get_messages\",\"success\":true,\"data\":{\"messages\":[$messages]}}" ;;
 	*'"type":"new_session"'*)
 		cancelled=false
 		if [ -f "$log.cancel-reset" ]; then cancelled=true; fi
@@ -2260,5 +2313,109 @@ done
 		assert!(log[bootstrap..ask].contains("FRESH-PREFERENCE"), "{log}");
 		assert_eq!(fake.carly.load_day(), Day { day: Some(Zoned::now().date()), turns: 1 });
 		assert_eq!(fake.carly.conversation(), 1);
+	}
+
+	/// The exchange the fake keeps for plain question `text` behind
+	/// `context`.
+	fn hello(context: &str, text: &str) -> history::Exchange {
+		history::Exchange {
+			asked: prompt::parse(&prompt::request(context, text)),
+			steps: Vec::new(),
+			reply: String::from("Hello there"),
+			error: None,
+			at:    Some(jiff::Timestamp::from_millisecond(1_791_260_640_378).unwrap()),
+		}
+	}
+
+	/// Whether `events` hold a history.
+	fn has_history(_: &Agent, events: &[Event]) -> bool {
+		events.iter().any(|e| matches!(e, Event::History(_)))
+	}
+
+	#[test]
+	fn history_without_a_conversation_today_answers_without_omp() {
+		let mut fake = Fake::new();
+		fake.carly.history();
+		assert_eq!(fake.carly.poll(Instant::now()), [Event::History(Ok(Vec::new()))]);
+		let yesterday = Zoned::now().date().yesterday().unwrap();
+		fake.carly.save_day(Day { day: Some(yesterday), turns: 3 });
+		fake.carly.history();
+		assert_eq!(fake.carly.poll(Instant::now()), [Event::History(Ok(Vec::new()))]);
+		assert!(!fake.carly.running());
+		assert_eq!(fake.log(), "");
+	}
+
+	#[test]
+	fn history_after_a_question_holds_its_exchange() {
+		let mut fake = Fake::new();
+		fake.carly.ask("hi", Vec::new(), "Focused: block 3");
+		fake.carly.history();
+		let events = fake.until(has_history);
+		let done = events.iter().position(|e| matches!(e, Event::Done(..)));
+		let history = events.iter().position(|e| matches!(e, Event::History(_)));
+		assert!(done.is_some_and(|done| Some(done) < history), "{events:?}");
+		let first = hello("Focused: block 3", "hi");
+		assert_eq!(events.last(), Some(&Event::History(Ok(vec![first.clone()]))));
+
+		fake.carly.ask("and \"this\"?", Vec::new(), "");
+		fake.settled();
+		fake.carly.history();
+		assert!(!fake.carly.busy(), "fetching is not work the window waits on");
+		let events = fake.until(has_history);
+		assert_eq!(events, [Event::History(Ok(vec![first, hello("", "and \"this\"?")]))]);
+	}
+
+	#[test]
+	fn history_waits_for_the_running_prompt_to_settle() {
+		let mut fake = Fake::new();
+		fake.carly.ask("use-tool", Vec::new(), "");
+		fake.carly.history();
+		fake.until(|_, events| events.iter().any(|e| matches!(e, Event::Call(_))));
+		assert_eq!(fake.carly.queue, VecDeque::from([Job::Messages]));
+		fake.carly.answer("h-read_block", Answer::ok("Read"));
+		let events = fake.until(has_history);
+		let done = events.iter().position(|e| matches!(e, Event::Done(..)));
+		assert!(done.is_some_and(|done| done + 1 < events.len()), "{events:?}");
+		assert_eq!(events.last(), Some(&Event::History(Ok(Vec::new()))));
+		let log = fake.log();
+		let answered = log.find(r#""type":"host_tool_result""#).unwrap();
+		let fetched = log.find(r#""type":"get_messages""#).unwrap();
+		assert!(answered < fetched, "{log}");
+	}
+
+	#[test]
+	fn history_of_todays_conversation_resumes_omp_to_ask() {
+		let mut fake = Fake::new();
+		fake.carly.ask("hi", Vec::new(), "");
+		fake.settled();
+		fake.relaunch();
+		fake.carly.history();
+		assert!(fake.carly.running());
+		// The relaunched fake remembers nothing; omp would.
+		assert_eq!(fake.until(has_history), [Event::History(Ok(Vec::new()))]);
+		let log = fake.log();
+		let relaunch = log.rfind("args:").unwrap();
+		assert!(log[relaunch..].contains("--continue"), "{log}");
+		assert!(log[relaunch..].contains(r#""type":"get_messages""#), "{log}");
+	}
+
+	#[test]
+	fn a_fetch_omp_cannot_answer_fails_instead_of_hanging() {
+		let mut fake = Fake::new();
+		fake.carly.ask("crash", Vec::new(), "");
+		fake.carly.history();
+		let events = fake.until(has_history);
+		let why = String::from("omp stopped: boom");
+		assert!(events.contains(&Event::History(Err(why))), "{events:?}");
+		assert!(!events.iter().any(|e| matches!(e, Event::Failed(_))), "{events:?}");
+
+		fake
+			.carly
+			.save_day(Day { day: Some(Zoned::now().date()), turns: 1 });
+		fake.carly.wake = None;
+		fake.carly.history();
+		assert_eq!(fake.carly.poll(Instant::now()), [Event::History(Err(String::from(
+			"Carly is not ready yet"
+		)))]);
 	}
 }

@@ -277,6 +277,9 @@ pub struct SavedPane {
 	/// profile block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) profiler: Option<super::ProfileBlock>,
+	/// It is a Carly block (older structures have none).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub(crate) carly:    bool,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -944,6 +947,7 @@ impl Session {
 					canvas:   p.canvas().cloned(),
 					screen:   p.screen().cloned(),
 					profiler: p.profile().cloned(),
+					carly:    p.is_carly(),
 					restored: false,
 					note:     p.note.clone(),
 					plugin:   p.plugin.clone(),
@@ -1118,6 +1122,9 @@ impl Session {
 				},
 				(None, None, None, None, None, None, None, None, None, None, Some(canvas)) => {
 					Pane::canvas_block(id, saved.cwd, canvas)
+				},
+				(None, None, None, None, None, None, None, None, None, None, None) if saved.carly => {
+					Pane::carly_block(id, saved.cwd)
 				},
 				(None, None, None, None, None, None, None, None, None, None, None) => {
 					Pane::new(id, saved.cwd, saved.command)

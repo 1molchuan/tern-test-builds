@@ -36,6 +36,7 @@ Inspect `state.carly.open`, `peek`, `target`, `field` and `attachments` for the
 | `carly fail "<message>"` | Finishes the user turn with an error, including a waiting question. |
 | `carly step run\|ok\|bad ["<label>"]` | Records a running, completed or failed tool step. |
 | `carly command run\|ok\|bad ["<command line>"]` | Records the same step states, displayed as a shell command. |
+| `carly history "<file>"` | Supplies what omp kept from before this window: a JSON array of omp's messages, as its RPC `get_messages` answers. |
 
 These commands supply conversation events; `command` does not execute its
  command line. Repeating a step label updates that step. Text for `ask`,
@@ -43,9 +44,15 @@ These commands supply conversation events; `command` does not execute its
  step labels may be empty. In a real window, submitting a question can also
  reach the running agent; the simulation does not wait for an agent answer.
 
-`state.carly.phase` describes the current activity. `turns` holds each turn's
- `kind`, `started`, `task`, `asked`, `steps`, `unfolded`, `answer`, `error` and
- `done`. Step state values are `running`, `done` and `failed`.
+`state.carly.phase` describes the current activity. `turns` holds the whole
+ conversation, oldest first, each turn's `kind` (`asked`, `spoken`, `task`,
+ `alert` or `flush`), `past` (it came from `history`), `started`, `task`,
+ `asked`, `steps`, `unfolded`, `answer`, `error` and `done`. Step state values
+ are `running`, `done` and `failed`. `state.carly.past` is `unasked`,
+ `loading`, `loaded` or `{ "failed": … }`: whether a Carly block (palette New
+ Carly block) has the conversation from before this window yet. Headless
+ windows never ask omp for it: a Carly block showing marks it loaded, and
+ `history` supplies one.
 
 ```text
 ready
@@ -60,7 +67,8 @@ shot carly-answer
 ```
 
 This follows the conversation and step progression in the `carly-steps`
- golden.
+ golden. The `carly-block` golden shows a conversation in a Carly block, its
+ earlier part from `carly history "goldens/fixtures/carly-history.json"`.
 
 ## Real tools and assertions
 

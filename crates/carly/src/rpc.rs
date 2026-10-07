@@ -236,7 +236,7 @@ fn exit_reason(ready: bool, said: &VecDeque<String>) -> String {
 		(true, None) => String::from("omp stopped"),
 		(false, line) => format!(
 			"omp could not start{}; Carly needs an omp with RPC mode (`omp update`)",
-			line.map(|line| format!(": {line}")).unwrap_or_default()
+			line.map_or_default(|line| format!(": {line}"))
 		),
 	}
 }

@@ -636,7 +636,7 @@ fn process_steps(app: &mut Tern, vm: &Vm, n: u64) {
 					} else {
 						ToolState::Failed
 					};
-					turn.dirty = true;
+					turn.touch();
 					changed = true;
 					break;
 				}

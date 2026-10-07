@@ -141,6 +141,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `carly` | Ask Carly… |  |
 | `carly_new_conversation` | Carly: New conversation |  |
 | `carly_tasks` | Carly: Scheduled tasks | Opens Settings › Carly › Scheduled |
+| `new_carly_block` | New Carly block | The conversation with Carly as a chat beside the focused block |
 
 ### Databases and notebooks
 

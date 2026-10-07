@@ -170,6 +170,9 @@ pub struct Block {
 	/// A profile block: the process it samples.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub profile:   Option<String>,
+	/// A Carly block.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub carly:     bool,
 	/// Columns.
 	pub cols:      u16,
 	/// Rows.
@@ -534,6 +537,7 @@ impl Script {
 			profile: saved
 				.and_then(|p| p.profiler.as_ref())
 				.map(|b| b.process.clone()),
+			carly: saved.is_some_and(|p| p.carly),
 			cols: info.map_or(0, |p| p.cols),
 			rows: info.map_or(0, |p| p.rows),
 			exited: info.and_then(|p| p.exited),
@@ -656,6 +660,9 @@ impl Script {
 				if block.profile.is_some() {
 					names.push(String::from("profile"));
 				}
+				if block.carly {
+					names.push(String::from("carly"));
+				}
 				if processes
 					&& block.live
 					&& block.exited.is_none()
@@ -714,6 +721,7 @@ impl Script {
 			canvas: None,
 			screen: None,
 			profiler: None,
+			carly: false,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -1187,6 +1195,7 @@ impl Script {
 				canvas: None,
 				screen: None,
 				profiler: None,
+				carly: false,
 				restored: false,
 				note: None,
 				plugin: None,
@@ -1278,6 +1287,7 @@ impl Script {
 			canvas: None,
 			screen: None,
 			profiler: None,
+			carly: false,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -1329,6 +1339,7 @@ impl Script {
 			canvas: None,
 			screen: None,
 			profiler: None,
+			carly: false,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -2215,6 +2226,7 @@ mod tests {
 			canvas: None,
 			screen: None,
 			profiler: None,
+			carly: false,
 			restored: false,
 			note: None,
 			plugin: None,

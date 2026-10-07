@@ -96,6 +96,7 @@ pub fn kind(pane: &Pane) -> &'static str {
 		Body::Procs(_) => "procs",
 		Body::Screen(_) => "screen",
 		Body::Profile(_) => "profile",
+		Body::Carly => "carly",
 	}
 }
 
@@ -142,6 +143,8 @@ pub fn read(app: &Tern, id: u64, caps: &Caps) -> Option<Value> {
 		Body::Procs(_) => super::procs::read(app, id, caps),
 		Body::Screen(_) => super::screen::read(app, id, caps),
 		Body::Profile(_) => super::profiler::read(app, id, caps),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Body::Carly => super::carly::block::read(app, caps),
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		_ => json!({}),
 	};

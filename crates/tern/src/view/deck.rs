@@ -143,6 +143,8 @@ pub const fn finish(program: Program) -> &'static str {
 		Program::Screen => "a-image",
 		// A board is its Markdown file.
 		Program::Board => "a-md",
+		// Carly is an assistant, as agents are.
+		Program::Carly => "a-agent",
 	}
 }
 

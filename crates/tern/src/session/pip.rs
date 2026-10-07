@@ -31,6 +31,8 @@ pub const SCREEN_SIZE: (f32, f32) = (480.0, 330.0);
 /// A profile `PiP`'s default outer size (the bar and a flame graph's top
 /// levels).
 pub const PROFILE_SIZE: (f32, f32) = (520.0, 320.0);
+/// A Carly `PiP`'s default outer size (a phone-like column of messages).
+pub const CARLY_SIZE: (f32, f32) = (340.0, 420.0);
 /// How many `PiPs` one owner takes before a gentle warning.
 const MANY: usize = 8;
 
@@ -98,6 +100,7 @@ pub const fn default_size(pane: &Pane) -> (f32, f32) {
 		Body::Canvas(_) => CANVAS_SIZE,
 		Body::Screen(_) => SCREEN_SIZE,
 		Body::Profile(_) => PROFILE_SIZE,
+		Body::Carly => CARLY_SIZE,
 	}
 }
 

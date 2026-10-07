@@ -45,6 +45,9 @@ pub enum Command {
 	CarlyNewConversation,
 	/// Open Carly's scheduled tasks in Settings.
 	CarlyTasks,
+	/// Open a Carly block beside the focused one: the conversation with
+	/// Carly as a chat ([`super::carly::block`]).
+	NewCarlyBlock,
 	/// Open the palette's session switcher.
 	SwitchSession,
 	/// Create a session with a random name and switch to it.
@@ -396,12 +399,13 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 193] = [
+	pub const ALL: [Self; 194] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
 		Self::CarlyNewConversation,
 		Self::CarlyTasks,
+		Self::NewCarlyBlock,
 		Self::SwitchSession,
 		Self::NewSession,
 		Self::RenameSession,
@@ -600,6 +604,7 @@ impl Command {
 			Self::Carly => "Ask Carly…",
 			Self::CarlyNewConversation => "Carly: New conversation",
 			Self::CarlyTasks => "Carly: Scheduled tasks",
+			Self::NewCarlyBlock => "New Carly block",
 			Self::SwitchSession => "Switch session…",
 			Self::NewSession => "New session",
 			Self::RenameSession => "Rename session…",
@@ -796,6 +801,7 @@ impl Command {
 		match self {
 			Self::Help => &["docs", "manual", "guide"],
 			Self::NextTabAcross | Self::PrevTabAcross => &["session"],
+			Self::NewCarlyBlock => &["chat", "messages", "assistant"],
 			_ => &[],
 		}
 	}
@@ -808,6 +814,7 @@ impl Command {
 			Self::Carly => "carly",
 			Self::CarlyNewConversation => "carly_new_conversation",
 			Self::CarlyTasks => "carly_tasks",
+			Self::NewCarlyBlock => "new_carly_block",
 			Self::SwitchSession => "switch_session",
 			Self::NewSession => "new_session",
 			Self::RenameSession => "rename_session",
@@ -1057,6 +1064,7 @@ impl Command {
 		match self {
 			Self::NewTab | Self::NewWindow => Icon::Plus,
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks => Icon::Sparkle,
+			Self::NewCarlyBlock => Icon::Message,
 			Self::SwitchSession => Icon::Layers,
 			Self::NewSession => Icon::Plus,
 			Self::RenameSession => Icon::Pen,
@@ -1291,7 +1299,7 @@ impl Command {
 			// Only macOS keeps other apps from reading the keys.
 			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
 			// Carly runs omp: desktop windows only.
-			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks => {
+			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks | Self::NewCarlyBlock => {
 				cfg!(not(any(target_arch = "wasm32", target_os = "ios")))
 			},
 			_ => true,
@@ -1380,8 +1388,15 @@ impl Command {
 				super::prefs::open_carly_tasks(app);
 				return;
 			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::NewCarlyBlock => {
+				super::carly::block::open(app);
+				return;
+			},
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks => return,
+			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks | Self::NewCarlyBlock => {
+				return;
+			},
 			Self::NewWindow => {
 				palette::close(app);
 				super::windows::request(app);

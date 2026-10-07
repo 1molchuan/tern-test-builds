@@ -422,156 +422,9 @@
 		}
 	}
 
-	/* Her work: one row per tool call (`.cmd`: a command her Lua ran, mono).
-	   Two or more fold under a head like omp's work fold: the step under way
-	   and the count while she works, the count and failures once she is
-	   done; unfolded, the rows hang behind a guide under its icon. One step
-	   alone stands where the head would. */
+	/* Her work (the steps, below): its own line over the answer. */
 	.cy-steps {
 		margin-bottom: 10px;
-
-		&[hidden] {
-			display: none;
-		}
-	}
-
-	.cy-steps-head,
-	.cy-step {
-		display: flex;
-		align-items: center;
-		gap: 7px;
-		height: 22px;
-		font: 12.5px/1 var(--sans);
-		color: var(--t2);
-
-		&[hidden] {
-			display: none;
-		}
-
-		.ic {
-			flex: none;
-			display: grid;
-			place-items: center;
-			width: 14px;
-			height: 14px;
-			color: var(--t3);
-
-			.ico {
-				width: 12px;
-				height: 12px;
-			}
-		}
-
-		.lbl {
-			min-width: 0;
-			overflow: hidden;
-			white-space: nowrap;
-			text-overflow: ellipsis;
-		}
-
-		&.cmd .lbl {
-			font: 11.5px/1 var(--mono);
-		}
-
-		&.run .ic {
-			color: var(--live);
-
-			.ico {
-				animation: cyPulse 1.2s var(--ease) infinite;
-			}
-		}
-
-		&.bad {
-			.ic,
-			.lbl {
-				color: var(--bad);
-			}
-		}
-	}
-
-	.cy-steps-head {
-		max-width: 100%;
-		padding: 0;
-		border: 0;
-		border-radius: 6px;
-		background: none;
-		transition: color 0.15s var(--ease);
-
-		.meta {
-			flex: none;
-			color: var(--t3);
-			font-variant-numeric: tabular-nums;
-
-			&::before {
-				content: '·';
-				margin-right: 7px;
-			}
-
-			&.failed {
-				color: var(--bad);
-			}
-
-			&[hidden] {
-				display: none;
-			}
-		}
-
-		.chev {
-			flex: none;
-			display: grid;
-			place-items: center;
-			width: 14px;
-			height: 14px;
-			margin-left: -3px;
-			color: var(--t3);
-			transform: rotate(-90deg);
-			transition:
-				transform 0.26s var(--out),
-				color 0.15s var(--ease);
-
-			.ico {
-				width: 12px;
-				height: 12px;
-			}
-		}
-
-		&:hover {
-			color: var(--t1);
-
-			.chev {
-				color: var(--t1);
-			}
-		}
-
-		&:focus-visible {
-			box-shadow:
-				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
-		}
-
-		&[aria-expanded='true'] .chev {
-			transform: none;
-		}
-	}
-
-	.cy-steps-list {
-		margin: 2px 0 0 6px;
-		padding-left: 13px;
-		box-shadow: inset 1px 0 0 var(--l2);
-
-		&[hidden] {
-			display: none;
-		}
-	}
-
-	.cy-steps.single .cy-steps-list {
-		margin: 0;
-		padding: 0;
-		box-shadow: none;
-	}
-
-	.cy-step {
-		animation: cyRise 0.22s var(--out) both;
 	}
 
 	.cy-reply {
@@ -692,6 +545,155 @@
 	&[data-phase='error'] .cy-orb {
 		box-shadow: inset 0 0 0 1.25px rgb(from var(--bad) r g b / 70%);
 	}
+}
+
+/* Her work, in the card and in Carly blocks (carly-block.css places it):
+   one row per tool call (`.cmd`: a command her Lua ran, mono). Two or more
+   fold under a head like omp's work fold: the step under way and the count
+   while she works, the count and failures once she is done; unfolded, the
+   rows hang behind a guide under its icon. One step alone stands where the
+   head would. */
+.cy-steps[hidden] {
+	display: none;
+}
+
+.cy-steps-head,
+.cy-step {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	height: 22px;
+	font: 12.5px/1 var(--sans);
+	color: var(--t2);
+
+	&[hidden] {
+		display: none;
+	}
+
+	.ic {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 14px;
+		height: 14px;
+		color: var(--t3);
+
+		.ico {
+			width: 12px;
+			height: 12px;
+		}
+	}
+
+	.lbl {
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	&.cmd .lbl {
+		font: 11.5px/1 var(--mono);
+	}
+
+	&.run .ic {
+		color: var(--live);
+
+		.ico {
+			animation: cyPulse 1.2s var(--ease) infinite;
+		}
+	}
+
+	&.bad {
+		.ic,
+		.lbl {
+			color: var(--bad);
+		}
+	}
+}
+
+.cy-steps-head {
+	max-width: 100%;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	transition: color 0.15s var(--ease);
+
+	.meta {
+		flex: none;
+		color: var(--t3);
+		font-variant-numeric: tabular-nums;
+
+		&::before {
+			content: '·';
+			margin-right: 7px;
+		}
+
+		&.failed {
+			color: var(--bad);
+		}
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	.chev {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 14px;
+		height: 14px;
+		margin-left: -3px;
+		color: var(--t3);
+		transform: rotate(-90deg);
+		transition:
+			transform 0.26s var(--out),
+			color 0.15s var(--ease);
+
+		.ico {
+			width: 12px;
+			height: 12px;
+		}
+	}
+
+	&:hover {
+		color: var(--t1);
+
+		.chev {
+			color: var(--t1);
+		}
+	}
+
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
+
+	&[aria-expanded='true'] .chev {
+		transform: none;
+	}
+}
+
+.cy-steps-list {
+	margin: 2px 0 0 6px;
+	padding-left: 13px;
+	box-shadow: inset 1px 0 0 var(--l2);
+
+	&[hidden] {
+		display: none;
+	}
+}
+
+.cy-steps.single .cy-steps-list {
+	margin: 0;
+	padding: 0;
+	box-shadow: none;
+}
+
+.cy-step {
+	animation: cyRise 0.22s var(--out) both;
 }
 
 /* Arrival: a droplet that settles, transform only (the pill fades itself:

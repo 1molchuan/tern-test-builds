@@ -1,4 +1,5 @@
-//! What a paste into Carly's field becomes ([`paste`]).
+//! What a paste into one of Carly's fields becomes ([`paste`]): the pill's,
+//! or a Carly block's ([`super::block`]).
 //!
 //! The clipboard's files, an image alone, or text of more than [`WORDS`]
 //! words become attachments: a token at the caret, written as omp's composer
@@ -30,12 +31,14 @@ const WORDS: usize = 10;
 const VIDEO: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "mpg", "mpeg"];
 
 /// A pasted attachment (a [`super::Carly`] list), in the question while its
-/// token is in her field.
+/// token is in the field it was pasted into.
 pub struct Attached {
-	/// Its number (`#1`).
-	n:    u32,
+	/// The field holding its token.
+	input: NodeId,
+	/// Its number (`#1`), counted in its field.
+	n:     u32,
 	/// What the question carries.
-	body: Attachment,
+	body:  Attachment,
 }
 
 impl Attached {
@@ -54,20 +57,32 @@ enum Pasted {
 	Attach(Vec<Attachment>),
 }
 
-/// Whether a paste goes to Carly: her field has the keys.
-pub fn takes_paste(app: &Tern) -> bool {
-	app.carly.open && app.ui.focused() == Some(app.carly.nodes.input)
+/// The Carly field that has the keys: the pill's while she shows, or a
+/// Carly block's.
+fn field(app: &Tern) -> Option<NodeId> {
+	let focused = app.ui.focused()?;
+	let pill = app.carly.open && focused == app.carly.nodes.input;
+	(pill || app.ui.has_class(focused, super::block::INPUT)).then_some(focused)
 }
 
-/// Pastes the clipboard's `data` into her field ([`pasted`] says how).
+/// Whether a paste goes to Carly: one of her fields has the keys.
+pub fn takes_paste(app: &Tern) -> bool {
+	field(app).is_some()
+}
+
+/// Pastes the clipboard's `data` into the Carly field that has the keys
+/// ([`pasted`] says how).
 pub fn paste(app: &mut Tern, data: ClipboardData) {
+	let Some(input) = field(app) else {
+		return;
+	};
 	match pasted(data) {
 		Some(Pasted::Text(text)) => {
 			Ui::handle_input(app, |app| &mut app.ui, InputEvent::Paste(text));
 		},
 		Some(Pasted::Attach(list)) => {
 			for body in list {
-				add(app, body);
+				add(app, input, body);
 			}
 		},
 		None => {},
@@ -145,30 +160,43 @@ fn held(ui: &Ui<Tern>, input: NodeId, attached: &Attached) -> bool {
 		.any(|atom| value[atom.clone()] == token)
 }
 
-/// Puts `body`'s token at her field's caret as `#N`, one past the highest
-/// still there.
-fn add(app: &mut Tern, body: Attachment) {
-	let input = app.carly.nodes.input;
-	app.carly.attached.retain(|a| held(&app.ui, input, a));
-	let n = app.carly.attached.iter().map(|a| a.n).max().unwrap_or(0) + 1;
-	let attached = Attached { n, body };
+/// Puts `body`'s token at field `input`'s caret as `#N`, one past the
+/// highest still there.
+fn add(app: &mut Tern, input: NodeId, body: Attachment) {
+	let ui = &app.ui;
+	app.carly
+		.attached
+		.retain(|a| a.input != input || held(ui, input, a));
+	let n = app
+		.carly
+		.attached
+		.iter()
+		.filter(|a| a.input == input)
+		.map(|a| a.n)
+		.max()
+		.unwrap_or(0)
+		+ 1;
+	let attached = Attached { input, n, body };
 	app.ui.insert_input_atom(input, &attached.token());
 	app.carly.attached.push(attached);
 }
 
-/// Her field's question with each token as its `#N`, and the attachments
-/// whose tokens it holds, by number; none are left behind.
-pub(super) fn take(app: &mut Tern) -> (String, Vec<(u32, Attachment)>) {
-	let input = app.carly.nodes.input;
+/// Field `input`'s question with each token as its `#N`, and the
+/// attachments whose tokens it holds, by number; none of its own are left
+/// behind.
+pub(super) fn take(app: &mut Tern, input: NodeId) -> (String, Vec<(u32, Attachment)>) {
 	let value = app.ui.input_value(input);
-	let mut attached = std::mem::take(&mut app.carly.attached);
+	let (mut attached, others): (Vec<_>, Vec<_>) = std::mem::take(&mut app.carly.attached)
+		.into_iter()
+		.partition(|a| a.input == input);
+	app.carly.attached = others;
 	let (mut text, mut kept, mut at) = (String::with_capacity(value.len()), Vec::new(), 0);
 	for atom in app.ui.input_atoms(input) {
 		let token = &value[atom.clone()];
 		let Some(i) = attached.iter().position(|a| a.token() == token) else {
 			continue;
 		};
-		let Attached { n, body } = attached.swap_remove(i);
+		let Attached { n, body, .. } = attached.swap_remove(i);
 		text.push_str(&value[at..atom.start]);
 		let _ = write!(text, "#{n}");
 		kept.push((n, body));
@@ -179,13 +207,12 @@ pub(super) fn take(app: &mut Tern) -> (String, Vec<(u32, Attachment)>) {
 	(text, kept)
 }
 
-/// The attachments her field holds, for `state`.
-pub(super) fn state(app: &Tern) -> Value {
-	let input = app.carly.nodes.input;
+/// The attachments field `input` holds, for `state`.
+pub(super) fn state(app: &Tern, input: NodeId) -> Value {
 	app.carly
 		.attached
 		.iter()
-		.filter(|a| held(&app.ui, input, a))
+		.filter(|a| a.input == input && held(&app.ui, input, a))
 		.map(|a| json!({ "n": a.n, "kind": kind(&a.body).0 }))
 		.collect()
 }
@@ -237,7 +264,7 @@ mod tests {
 		paste(&mut app, file("/tmp/notes.pdf"));
 		assert_eq!(app.ui.input_value(input), "compare \u{f15c}  #1 \u{f15b}  #2 ");
 
-		let (question, attached) = take(&mut app);
+		let (question, attached) = take(&mut app, input);
 		assert_eq!(question, "compare #1 #2 ");
 		assert_eq!(attached, [
 			(1, Attachment::Text("word ".repeat(11))),

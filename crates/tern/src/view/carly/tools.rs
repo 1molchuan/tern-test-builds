@@ -501,7 +501,8 @@ pub fn context(app: &mut Tern, target: Option<u64>) -> String {
 	}
 	out.push_str("Window outline:\n");
 	outline(app, &mut out);
-	let Some(pane) = target.and_then(|id| s.pane(id)) else {
+	// A Carly block is this conversation: it shows her nothing new.
+	let Some(pane) = target.and_then(|id| s.pane(id)).filter(|p| !p.is_carly()) else {
 		out.push_str("Looking at: no block");
 		out.push_str(&plugin_context);
 		return out;
@@ -634,6 +635,8 @@ pub fn describe(app: &Tern, pane: &Pane) -> String {
 				let _ = write!(out, " · could not start: {error}");
 			}
 		},
+		// This conversation, which works nowhere in particular.
+		Body::Carly => {},
 		_ => {
 			let _ = write!(out, " · {}", display_path(&pane.cwd));
 		},
@@ -663,6 +666,7 @@ fn kind(pane: &Pane) -> &'static str {
 		Body::Canvas(_) => "canvas",
 		Body::Screen(_) => "screen",
 		Body::Profile(_) => "profile",
+		Body::Carly => "Carly chat",
 	}
 }
 

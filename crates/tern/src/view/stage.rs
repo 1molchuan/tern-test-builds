@@ -315,6 +315,13 @@ enum BodyView {
 	Canvas(Box<super::canvas::CanvasBlockView>),
 	/// A profile block's flame graph.
 	Profile(Box<super::profiler::ProfilerView>),
+	/// A Carly block's conversation.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Carly(Box<super::carly::block::CarlyView>),
+	/// A Carly block where Carly doesn't run (the web client, iOS): its
+	/// note.
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	Carly(NodeId),
 }
 
 impl BodyView {
@@ -448,6 +455,24 @@ impl BodyView {
 	fn notebook_mut(&mut self) -> Option<&mut super::notebook::NotebookView> {
 		match self {
 			Self::Notebook(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The Carly view.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn carly(&self) -> Option<&super::carly::block::CarlyView> {
+		match self {
+			Self::Carly(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The Carly view, mutably.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn carly_mut(&mut self) -> Option<&mut super::carly::block::CarlyView> {
+		match self {
+			Self::Carly(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -814,6 +839,38 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.board())
 	}
 
+	/// Carly block `id`'s view.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn carly(&self, id: u64) -> Option<&super::carly::block::CarlyView> {
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.carly())
+	}
+
+	/// Carly block `id`'s view, mutably.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn carly_mut(&mut self, id: u64) -> Option<&mut super::carly::block::CarlyView> {
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.carly_mut())
+	}
+
+	/// Every Carly block's view.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn carly_views(&mut self) -> impl Iterator<Item = &mut super::carly::block::CarlyView> {
+		self.panes.iter_mut().filter_map(|v| v.body.carly_mut())
+	}
+
+	/// Every Carly block's view.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn carly_views_ref(&self) -> impl Iterator<Item = &super::carly::block::CarlyView> {
+		self.panes.iter().filter_map(|v| v.body.carly())
+	}
+
 	/// Canvas block `id`'s view.
 	pub fn canvas(&self, id: u64) -> Option<&super::canvas::CanvasBlockView> {
 		self
@@ -1020,6 +1077,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let board = app.session.pane(id).and_then(|p| p.board().cloned());
 	let canvas = app.session.pane(id).and_then(|p| p.canvas().cloned());
 	let profiled = app.session.pane(id).and_then(|p| p.profile().cloned());
+	let carly = app.session.pane(id).is_some_and(Pane::is_carly);
 	let canvas_seed = super::canvas::seed(app, id);
 	let file = app
 		.session
@@ -1149,6 +1207,25 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_icons::Icon::Flame, ui, r.glyph);
 		ui.add_class(r.root, "profile");
 		BodyView::Profile(Box::new(super::profiler::mount(ui, r.body, id, &block)))
+	} else if carly {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_icons::Icon::Message, ui, r.glyph);
+		ui.add_class(r.root, "carly");
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			BodyView::Carly(Box::new(super::carly::block::mount(ui, r.body, id)))
+		}
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		{
+			let note = ui!(ui, r.body =>
+				<div class="tn-cy-block noted"><div class="cb-noted">
+					<span class="cb-ring"><i:message/></span>
+					<div class="cb-noted-t">"Carly runs in the desktop app"</div>
+					<div class="cb-noted-s">"Open this session in Tern on your Mac or PC to chat with her."</div>
+				</div></div>
+			);
+			BodyView::Carly(note.root)
+		}
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
@@ -1690,6 +1767,8 @@ pub fn sync(app: &mut Tern) {
 	super::board::sync(app);
 	super::canvas::sync(app);
 	super::profiler::sync(app);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	super::carly::block::sync(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
 		super::pip::unfloat(app, root, id);
@@ -2300,12 +2379,13 @@ fn sync_head(
 		facts:   view.body.file().map(FileView::summary).unwrap_or_default(),
 		icon:    b.glyph().icon(),
 	});
-	// The process table has no directory to name; a file block's toolbar
-	// names its location, a git block's its branch, a SQLite block's its
-	// database.
+	// The process table and Carly have no directory to name; a file block's
+	// toolbar names its location, a git block's its branch, a SQLite block's
+	// its database.
 	let (cwd, path) = if pane.file().is_some()
 		|| pane.procs().is_some()
 		|| pane.screen().is_some()
+		|| pane.is_carly()
 		|| pane.git().is_some()
 		|| pane.sqlite().is_some()
 		|| pane.notebook().is_some()
@@ -2365,6 +2445,7 @@ fn sync_head(
 		None if pane.sqlite().is_some() => format!("SQLite block, {}", head.title),
 		None if pane.notebook().is_some() => format!("Notebook block, {}", head.title),
 		None if pane.profile().is_some() => format!("Profile block, {}", head.title),
+		None if pane.is_carly() => String::from("Carly block"),
 		None if head.agent => String::from("Agent block"),
 		None => String::from("Shell block"),
 	};
@@ -2674,6 +2755,15 @@ pub fn focus_grid(app: &mut Tern) {
 		}
 		return;
 	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if let Some(view) = stage.carly(id) {
+		// A Carly block: its field takes the keys unless something in the
+		// block (a disclosure, a bubble's selection) holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
 	match stage.grid_mut(id) {
 		Some(grid) if !grid.focused(ui) => grid.focus(ui),
 		Some(_) => {},
@@ -2727,6 +2817,8 @@ pub fn fit(app: &mut Tern) {
 	if resized {
 		super::tabbar::sync(app);
 	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	super::carly::block::fit(app);
 }
 
 /// Shows the session's tab once a lagging switch is due ([`catch_up`],

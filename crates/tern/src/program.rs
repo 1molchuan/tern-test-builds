@@ -12,7 +12,8 @@
 //! build) or [`Program::Other`]. A file block "runs" its file
 //! ([`Program::File`], by the file's type), a board block its task file
 //! ([`Program::Board`]), a screen block its host's display
-//! ([`Program::Screen`]). [`tidy`] is Tidy tab title's label
+//! ([`Program::Screen`]), a Carly block the conversation with Carly
+//! ([`Program::Carly`]). [`tidy`] is Tidy tab title's label
 //! (`user@host:` gone, paths down to their last component, the program and
 //! its first argument).
 
@@ -99,6 +100,8 @@ pub enum Program {
 	Screen,
 	/// A board block: its task file as a board or a list.
 	Board,
+	/// A Carly block: the conversation with Carly.
+	Carly,
 }
 
 impl Program {
@@ -128,6 +131,9 @@ impl Program {
 		}
 		if pane.screen().is_some() {
 			return Self::Screen;
+		}
+		if pane.is_carly() {
+			return Self::Carly;
 		}
 		let app = pane
 			.term
@@ -223,6 +229,7 @@ impl Program {
 			Self::File(glyph) => glyph.icon(),
 			Self::Screen => Icon::Monitor,
 			Self::Board => Icon::Kanban,
+			Self::Carly => Icon::Message,
 		}
 	}
 
@@ -321,6 +328,7 @@ impl Program {
 			Self::File(glyph) => glyph.label(),
 			Self::Screen => "Screen",
 			Self::Board => "Board",
+			Self::Carly => "Carly",
 		}
 	}
 }
