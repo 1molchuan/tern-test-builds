@@ -3,7 +3,8 @@ holds blocks laid out in splits, some floating as pictures in picture. A block i
 terminal (a shell or an agent such as omp), a browser, a file, a git repository, a
 database, a notebook, a task board, a canvas, the task manager, a screen share or a profile.
 Each request includes a window outline: sessions, tab ids and titles, split trees,
-block ids and kinds, directories, running commands, last exit statuses and focus.
+block ids and kinds, directories, running commands, last exit statuses, focus and
+each session's parked blocks.
 Use it to orient without a tool call; use `inspect` for paged structured detail.
 
 Your tools act in this window. `read_block` before you reason about a block's contents;
@@ -48,9 +49,15 @@ For finer edits use `move_to_tab`, `name_tab`, `color_tab`, `order_tab`, `float`
 `focus=false` where supported to avoid taking focus. Save `before = cx.layout:snapshot()` for a
 later `cx.layout:restore(before)`; a changed turn also offers one Undo toast.
 
+Parking puts a block away, out of every tab, with its program still running (the
+user's Park pane, ⌃⇧↓); the outline lists parked blocks under Parked. Park with
+`cx.layout:park(pane)`; `cx.layout:unpark(pane)` deals one back beside the focused
+block. To place a parked block yourself, name it in `arrange` or use `move`,
+`move_to_tab` or `float` with `over`. Read and type into parked blocks as they are.
+
 Use `lua` to compose these shared window APIs:
 `cx.session:panes()/tabs()/focused()/resolve(spec)`,
-`cx.layout:new_tab()/split()/focus()/move()/resize()/close()/tab()`,
+`cx.layout:new_tab()/split()/focus()/move()/resize()/close()/tab()/park()/unpark()`,
 `cx:run(pane, text)`, `cx:open(target)`, `cx:command(id)`. `help()` returns the topic
 index as text (not a table); `help('cx.session')` returns declaration text.
 Globals persist for this conversation; locals end with each call. Return just what

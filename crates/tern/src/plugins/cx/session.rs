@@ -13,7 +13,7 @@ pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
 		for pane in s
 			.panes
 			.iter()
-			.filter(|p| s.tabs.iter().any(|t| t.holds(p.id)))
+			.filter(|p| s.tabs.iter().any(|t| t.holds(p.id)) || s.parked(p.id))
 		{
 			list
 				.push(super::super::window::pane_table(lua, &super::super::PaneInput::of(s, pane))?)?;

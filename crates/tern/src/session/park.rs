@@ -559,6 +559,21 @@ mod tests {
 	}
 
 	#[test]
+	fn specs_name_parked_panes_after_those_in_tabs() {
+		let (mut s, a, b) = two();
+		s.new_tab();
+		let c = s.focus_id().expect("the second tab's pane");
+		for (pane, title) in [(a, "logs"), (b, "logs"), (c, "shell")] {
+			s.pane_mut(pane).expect("pane").title = String::from(title);
+		}
+		assert!(s.park_pane(a));
+		assert_eq!(s.resolve(&a.to_string()), Some(a), "an id names a parked pane");
+		assert_eq!(s.resolve("logs"), Some(b), "a pane in a tab before a parked one");
+		assert!(s.park_pane(b));
+		assert_eq!(s.resolve("LOGS"), Some(a), "parked panes answer to their names");
+	}
+
+	#[test]
 	fn rescuing_orphans_leaves_parked_panes_alone() {
 		let (mut s, _, b) = two();
 		assert!(s.park_pane(b));

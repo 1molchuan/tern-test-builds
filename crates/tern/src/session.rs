@@ -1657,14 +1657,16 @@ impl Session {
 
 	/// The pane `spec` names, as `tern` scripts name blocks: an id,
 	/// `@focused`, an exact title, a title in any case, then a program
-	/// name; among several, one in the active tab first.
+	/// name, parked panes included; among several, one in the active tab
+	/// first, then one in any tab before a parked one.
 	pub fn resolve(&self, spec: &str) -> Option<u64> {
 		let spec = spec.trim();
 		if spec == "@focused" {
 			return self.focus_id();
 		}
+		let placed = |id: u64| self.tab_of(id).is_some() || self.parked(id);
 		if let Ok(id) = spec.parse::<u64>()
-			&& self.tab_of(id).is_some()
+			&& placed(id)
 		{
 			return Some(id);
 		}
@@ -1679,7 +1681,7 @@ impl Session {
 			let found: Vec<u64> = self
 				.panes
 				.iter()
-				.filter(|p| self.tab_of(p.id).is_some() && tier(p))
+				.filter(|p| placed(p.id) && tier(p))
 				.map(|p| p.id)
 				.collect();
 			if let Some(&first) = found.first() {
@@ -1688,6 +1690,7 @@ impl Session {
 						.iter()
 						.copied()
 						.find(|id| near.contains(id))
+						.or_else(|| found.iter().copied().find(|&id| !self.parked(id)))
 						.unwrap_or(first),
 				);
 			}
@@ -2741,9 +2744,10 @@ impl Session {
 	}
 
 	/// Moves pane `pane` out into a tab of its own in its session (with its
-	/// `PiPs`). False when it already is its tab's only pane.
+	/// `PiPs`; a parked pane, in its deck's session). False when it already
+	/// is its tab's only pane.
 	pub fn move_pane_to_new_tab(&mut self, pane: u64) -> bool {
-		let Some(space) = self.tab_of(pane).map(|at| self.tabs[at].space) else {
+		let Some(space) = self.pane_space(pane) else {
 			return false;
 		};
 		self.move_pane_to_space(pane, space)

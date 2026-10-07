@@ -5,7 +5,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use super::{Launch, Session, Tab, TabColor, hosts};
+use super::{Launch, Park, Session, Tab, TabColor, hosts};
 use crate::layout::{Axis, Corner, Dir, Floor, Node, Split};
 
 /// A declarative tab tree, with launch descriptions at its leaves.
@@ -174,9 +174,11 @@ impl Shown {
 /// A restorable arrangement that never owns or restarts programs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Arrangement {
-	tabs:  Vec<Tab>,
-	names: Vec<(u64, String)>,
-	panes: HashSet<u64>,
+	tabs:   Vec<Tab>,
+	/// Each session's id, name and deck.
+	spaces: Vec<(u64, String, Park)>,
+	/// Every block in a tab or a deck.
+	panes:  HashSet<u64>,
 }
 
 /// A declarative regrouping of one session's tabs.
@@ -313,32 +315,41 @@ impl Session {
 		})
 	}
 
-	/// Captures every tab's arrangement and session names, not programs or shown
-	/// focus.
+	/// Captures every tab's arrangement, session names and parked panes, not
+	/// programs or shown focus.
 	pub fn snapshot(&self) -> Arrangement {
 		Arrangement {
-			tabs:  self.tabs.clone(),
-			names: self.spaces.iter().map(|s| (s.id, s.name.clone())).collect(),
-			panes: self.tabs.iter().flat_map(Tab::blocks).collect(),
+			tabs:   self.tabs.clone(),
+			spaces: self
+				.spaces
+				.iter()
+				.map(|s| (s.id, s.name.clone(), s.park.clone()))
+				.collect(),
+			panes:  self.placed(),
 		}
 	}
 
-	/// Restores layout if the blocks and sessions still exist, keeping the shown
-	/// block.
-	pub fn restore(&mut self, snap: &Arrangement) -> Result<(), &'static str> {
-		if self
+	/// Every block in a tab or a deck.
+	fn placed(&self) -> HashSet<u64> {
+		self
 			.tabs
 			.iter()
 			.flat_map(Tab::blocks)
-			.collect::<HashSet<_>>()
-			!= snap.panes
-		{
+			.chain(self.spaces.iter().flat_map(|s| s.park.cards()))
+			.collect()
+	}
+
+	/// Restores layout if the blocks and sessions still exist, keeping the shown
+	/// block. Decks come back too; a session opened since loses its parked
+	/// panes to where the snapshot had them.
+	pub fn restore(&mut self, snap: &Arrangement) -> Result<(), &'static str> {
+		if self.placed() != snap.panes {
 			return Err("blocks opened or closed since");
 		}
 		if snap
-			.names
+			.spaces
 			.iter()
-			.any(|(id, _)| self.space_of(*id).is_none())
+			.any(|(id, ..)| self.space_of(*id).is_none())
 		{
 			return Err("sessions closed since");
 		}
@@ -346,9 +357,13 @@ impl Session {
 		let focus = self.focus_id();
 		self.arrangement_events(&snap.tabs);
 		self.tabs.clone_from(&snap.tabs);
-		for (id, name) in &snap.names {
-			if let Some(space) = self.spaces.iter_mut().find(|s| s.id == *id) {
-				space.name.clone_from(name);
+		for space in &mut self.spaces {
+			match snap.spaces.iter().find(|(id, ..)| *id == space.id) {
+				Some((_, name, park)) => {
+					space.name.clone_from(name);
+					space.park.clone_from(park);
+				},
+				None => space.park = Park::default(),
 			}
 		}
 		let at = focus
@@ -452,7 +467,8 @@ impl Session {
 	}
 
 	/// Regroups tabs atomically without ending programs, keeping the previously
-	/// focused block.
+	/// focused block. A parked block named by a group leaves its deck for the
+	/// group's tab.
 	pub fn arrange(&mut self, spec: &Arrange) -> Result<Arranged, String> {
 		let space = spec.session.unwrap_or(self.space);
 		if self.space_of(space).is_none() {
@@ -471,7 +487,7 @@ impl Session {
 				}
 			}
 			for &id in &group.blocks {
-				if self.tab_of(id).is_none() {
+				if self.tab_of(id).is_none() && !self.parked(id) {
 					return Err(format!("unknown block {id}"));
 				}
 				if !named.insert(id) {
@@ -625,6 +641,9 @@ impl Session {
 		arranged.extend(tabs);
 		self.arrangement_events(&arranged);
 		self.tabs = arranged;
+		for &id in &named {
+			self.unpark(id);
+		}
 		if let Some(at) = focused.and_then(|id| self.tab_of(id)) {
 			self.active = at;
 			self.space = self.tabs[at].space;
@@ -813,6 +832,34 @@ mod tests {
 	}
 
 	#[test]
+	fn restore_puts_parked_panes_back_where_the_snapshot_had_them() {
+		let (mut s, panes) = three();
+		let home = s.space;
+		assert!(s.park_pane(panes[1]));
+		let before = s.snapshot();
+		assert!(s.park_pane(panes[0]));
+		assert!(s.deal(panes[1]));
+		// A session opened since parks a pane the snapshot had in a tab.
+		let other = s.id_on(hosts::LOCAL);
+		s.spaces.push(Space {
+			id:     other,
+			name:   String::from("other"),
+			locked: false,
+			note:   None,
+			park:   Park::default(),
+		});
+		assert!(s.move_pane_to_space(panes[2], other));
+		assert!(s.park_pane(panes[2]));
+		s.restore(&before).expect("restore");
+		assert_eq!(s.park_of(home).map(|p| p.cards().collect()), Some(vec![panes[1]]));
+		assert_eq!(s.tab_of(panes[1]), None);
+		assert!(s.park_of(other).is_some_and(Park::is_empty));
+		for pane in [panes[0], panes[2]] {
+			assert!(s.tab_of(pane).is_some() && !s.parked(pane), "{pane} back in its tab only");
+		}
+	}
+
+	#[test]
 	fn built_tree_matches_the_spec_and_ratio() {
 		let mut s = session();
 		let spec = TabSpec {
@@ -971,6 +1018,20 @@ mod tests {
 		assert!(s.tabs[0].root.contains(panes[1]));
 		assert_eq!(s.focus_id(), focus);
 		assert_eq!(s.panes.len(), panes.len());
+	}
+
+	#[test]
+	fn arrange_deals_parked_blocks_into_their_group() {
+		let (mut s, panes) = three();
+		assert!(s.park_pane(panes[1]));
+		let result = s
+			.arrange(&Arrange {
+				tabs: vec![TabGroup { blocks: vec![panes[1], panes[2]], ..TabGroup::default() }],
+				..Arrange::default()
+			})
+			.expect("arrange");
+		assert_eq!(result.tabs[0].blocks, [panes[2], panes[1]]);
+		assert!(s.park().is_empty());
 	}
 
 	#[test]

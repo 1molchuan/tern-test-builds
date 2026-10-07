@@ -845,10 +845,10 @@ end
 
 | Method | Returns |
 | --- | --- |
-| `panes()` | Every pane in the window's tabs, as [`PaneInfo`](#ternchromestatus) (`cwd` is always a string here) |
+| `panes()` | Every pane of the window, in a tab or parked, as [`PaneInfo`](#ternchromestatus) (`cwd` is always a string here) |
 | `tabs()` | Every tab of the window, in every session, as [`TabInfo`](#ternchrometab_title) |
 | `focused()` | The focused pane's id, or `nil` |
-| `resolve(spec)` | The pane `spec` names, or `nil`: `"@focused"`, a pane id, an exact title, a title in any case, then a program name; among several matches, one in the active tab first |
+| `resolve(spec)` | The pane `spec` names, or `nil`: `"@focused"`, a pane id, an exact title, a title in any case, then a program name, parked panes included; among several matches, one in the active tab first, then one in any tab before a parked one |
 
 ```lua
 local pane = cx.session:resolve("nvim")
@@ -874,7 +874,7 @@ trees, not the TSP trees returned by `surface`.
 
 #### Pane reads and trees
 
-`pane` and `panes` include window-only kind/tab/focused/floating/busy/at_prompt,
+`pane` and `panes` include window-only kind/tab/focused/floating/parked/busy/at_prompt,
 current `running = {line, ms}`, `last = {line, status, took_ms}`, exited/error/alert,
 browser URL, native path and plugin block kind. Host `tern.pane.list` stays unchanged.
 Inspection supplies `program`, `busy`, `at_prompt`, `running`, `last` and `exited`
@@ -1290,6 +1290,8 @@ declare extern type LayoutCx with
 	function move_to_new_tab(self, pane: number, session: number?, reveal: Reveal?): (number?, string?)
 	function float(self, pane: number, over: number?, corner: Corner?, reveal: Reveal?): (boolean, string?)
 	function dock(self, pane: number, target: number?, dir: Dir?, reveal: Reveal?): (boolean, string?)
+	function park(self, pane: number): (boolean, string?)
+	function unpark(self, pane: number, reveal: Reveal?): (boolean, string?)
 	function even(self, tab: number): ()
 	function name_tab(self, tab: number, name: string?): ()
 	function color_tab(self, tab: number, color: TabColor?): ()
@@ -1331,10 +1333,21 @@ Cross-host moves refuse. `float` defaults to the leaf taking over the old
 area and its nearest corner; an existing float may be re-placed. `dock`
 defaults to the original split when still valid, else beside the owner.
 
+`park` takes a block out of its tab into its session's deck of parked panes,
+as **Park pane** (⌃⇧↓) does, with its program still running: its split
+collapses, or its tab closes when it was the tab's only block. It returns
+`false, why` for an unknown or already parked block. `unpark` deals a parked
+block into the current tab beside its focused block, as **Parked panes** does,
+and returns `false, why` for a block that isn't parked. To place a parked
+block elsewhere, `move`, `move_to_tab`, `move_to_new_tab`, `float` with `over`,
+`arrange` and `focus` all take it straight from the deck. A parked block has
+`parked = true` and no `tab`.
+
 `even` equalizes splits by tab id. `name_tab` clears the explicit title for
 nil/blank; `color_tab` clears for nil; `order_tab` uses a one-based session
 position. `rename_session` refuses a blank name or unknown session.
-`snapshot` captures trees, floats, names, colors and order, not programs.
+`snapshot` captures trees, floats, names, colors, order and parked panes, not
+programs.
 `restore` returns `false, why` if blocks opened/closed or a saved session
 disappeared; otherwise restores without stealing shown focus.
 
@@ -1365,7 +1378,8 @@ rename-only calls. Groups lead the tab list in the supplied order; untouched
 tabs keep their relative order. Omitted `split` preserves the target tree,
 appending incoming blocks; `columns`, `rows` or balanced `grid` rebuild it.
 Unmentioned blocks stay put (`rest = "keep"`) or collect in one trailing
-**Other** tab (`"last"`). Empty tabs close without ending programs.
+**Other** tab (`"last"`); a parked block named in a group leaves its deck for
+the group's tab. Empty tabs close without ending programs.
 Validation rejects unknown, duplicate or cross-host blocks before changing
 anything. The result contains `{id, position, name, blocks}` for every
 resulting session tab. Focus stays on the same block and follows its tab.

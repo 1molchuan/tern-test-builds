@@ -14,6 +14,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Carly parks panes and brings parked ones back, beside your focused pane or into any tab; she sees what's parked in every session
+- Plugins: `cx.layout:park` and `cx.layout:unpark` park a pane and bring it back; `cx.session:panes()` lists parked panes (`parked`) and layout snapshots restore them
 - Plugins: the `app-btop`, `app-bun`, `app-claude`, `app-codex`, `app-deno`, `app-helix`, `app-htop`, `app-java`, `app-ruby`, `app-rust` and `app-vim` icons are back, redrawn to match the new app icons
 
 ### Changed

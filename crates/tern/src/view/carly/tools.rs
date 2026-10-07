@@ -228,10 +228,11 @@ fn build_registry() -> Vec<Builtin> {
 				label:       "Arrange tabs",
 				description: String::from(
 					"Rename, recolor, reorder and regroup tabs in one call without opening a picker. \
-					 Blocks move between tabs; tabs left empty close without ending programs. Use ids \
-					 or block specs from the window outline. Empty blocks means rename-only: \
-					 {tabs:[{tab:\"2\", name:\"Logs\", blocks:[]}]}. Focus stays on the same block. \
-					 Unmentioned blocks stay put unless rest is last (a final Other tab).",
+					 Blocks move between tabs (parked ones leave the deck); tabs left empty close \
+					 without ending programs. Use ids or block specs from the window outline. Empty \
+					 blocks means rename-only: {tabs:[{tab:\"2\", name:\"Logs\", blocks:[]}]}. Focus \
+					 stays on the same block. Unmentioned blocks stay put unless rest is last (a final \
+					 Other tab).",
 				),
 				parameters:  json!({
 					"type": "object",
@@ -596,6 +597,17 @@ fn outline(app: &Tern, out: &mut String) {
 						return;
 					}
 				}
+			}
+		}
+		if space.park.is_empty() {
+			continue;
+		}
+		if !emit(String::from("  Parked")) {
+			return;
+		}
+		for pane in space.park.cards().filter_map(|id| s.pane(id)) {
+			if !emit(format!("    {}", describe(app, pane))) {
+				return;
 			}
 		}
 	}
@@ -1267,7 +1279,11 @@ mod tests {
 		let running = app.session.focus_id().unwrap();
 		app.session.pane_mut(running).unwrap().running =
 			Some(crate::session::Running { line: "sleep 3600".into(), started: Instant::now() });
+		app.session.split(crate::layout::Axis::Row);
+		let parked = app.session.focus_id().unwrap();
+		assert!(app.session.park_pane(parked));
 		let text = context(&mut app, Some(running));
+		assert!(text.contains(&format!("  Parked\n    [{parked}] terminal")), "{text}");
 		assert!(text.contains("Session \"Default\" (current)"), "{text}");
 		assert!(text.contains("\"Build\""), "{text}");
 		assert!(text.contains("\"Workers\" (active)"), "{text}");

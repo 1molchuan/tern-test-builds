@@ -136,6 +136,28 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			Ok((ok, (!ok).then_some("block is not floating, or target is not a leaf of its tab")))
 		},
 	);
+	methods.add_method("park", |_, cx, pane: i64| {
+		let mut app = borrow(&cx.app)?;
+		let pane = app_id(pane);
+		// Panes in a tab are never parked.
+		let ok = app.session.tab_of(pane).is_some();
+		if ok {
+			begin(&mut app, &cx.caller);
+			crate::view::park::park(&mut app, pane);
+		}
+		Ok((ok, (!ok).then_some("unknown block, or block already parked")))
+	});
+	methods.add_method("unpark", |_, cx, (pane, opts): (i64, Option<Table>)| {
+		let reveal = reveal(opts.as_ref())?;
+		let mut app = borrow(&cx.app)?;
+		let pane = app_id(pane);
+		begin(&mut app, &cx.caller);
+		let shown = Shown::capture(&app.session);
+
+		let ok = app.session.deal(pane);
+		finish(&mut app, shown, (ok && reveal).then_some(pane));
+		Ok((ok, (!ok).then_some("block is not parked")))
+	});
 	methods.add_method("even", |_, cx, tab: i64| {
 		let mut app = borrow(&cx.app)?;
 
@@ -521,6 +543,34 @@ mod tests {
 		)
 		.expect("focus option and error");
 		assert_eq!(app.session.focus_id(), focus);
+	}
+
+	#[test]
+	fn park_and_unpark_move_a_block_through_the_deck_and_refuse_as_values() {
+		let mut app = app();
+		let parked = app.session.tabs[0].root.leaves()[1];
+		let focus = app.session.focus_id();
+		run(
+			&mut app,
+			&carly(),
+			&format!(
+				"
+				local p = {}
+				assert(cx.layout:park(p))
+				local ok, err = cx.layout:park(p)
+				assert(not ok and err)
+				local info = cx.session:pane(p)
+				assert(info.parked and info.tab == nil)
+				assert(cx.layout:unpark(p, {{focus=false}}))
+				ok, err = cx.layout:unpark(p)
+				assert(not ok and err)
+			",
+				lua_id(parked)
+			),
+		)
+		.expect("park and unpark");
+		assert_eq!(app.session.focus_id(), focus, "focus=false keeps the shown block");
+		assert!(app.session.tab().is_some_and(|t| t.holds(parked)), "dealt into the shown tab");
 	}
 
 	#[test]

@@ -554,6 +554,8 @@ pub struct PaneInput {
 	pub focused:   bool,
 	/// Whether it floats over another pane.
 	pub floating:  bool,
+	/// Whether it is parked, out of every tab ([`crate::session::park`]).
+	pub parked:    bool,
 	/// Whether the terminal is listening or showing a prompt.
 	pub at_prompt: bool,
 	/// The current command and its start time.
@@ -597,6 +599,7 @@ impl PaneInput {
 			tab:       tab.map(|tab| tab.id),
 			focused:   session.focus_id() == Some(pane.id),
 			floating:  tab.is_some_and(|tab| tab.pips.iter().any(|pip| pip.pane == pane.id)),
+			parked:    session.parked(pane.id),
 			at_prompt: pane.at_prompt(),
 			running:   pane
 				.running
@@ -620,7 +623,7 @@ impl PaneInput {
 		serde_json::json!({
 			"pane": self.pane, "cwd": self.cwd, "program": self.program, "title": self.title,
 			"kind": self.kind, "tab": self.tab, "focused": self.focused, "floating": self.floating,
-			"busy": self.busy, "at_prompt": self.at_prompt,
+			"parked": self.parked, "busy": self.busy, "at_prompt": self.at_prompt,
 			"running": self.running.as_ref().map(|(line, started)| serde_json::json!({
 				"line": line, "ms": started.elapsed().as_millis() })),
 			"last": self.last.as_ref().map(|(line, status, ms)| serde_json::json!({
