@@ -1,0 +1,6 @@
+# Write of figure files, collapsed: a mermaid file drawn as its diagram and an OBJ drawn as an orbitable 3D model, as their fences draw in a message, each card clamped to the drawing with the source below.
+size 1100 1400
+ready
+surface-play "goldens/fixtures/omp-tool-write-figure.jsonl" until 4
+wait 300
+shot omp-tool-write-figure
