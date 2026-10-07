@@ -549,3 +549,29 @@ fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
 	let (gone, _) = run(&mut session, &d.socket, &json!({ "op": "blocks" }));
 	assert_eq!(gone["ok"]["blocks"], json!([]), "{gone}");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_goto_points_the_web_view_of_a_browser_whose_tab_is_not_shown() {
+	let d = daemon("hidden");
+	let (mut session, shell) = window(&d.socket);
+	let (answer, ok) = run(&mut session, &d.socket, &json!({ "op": "open", "owner": shell }));
+	assert!(ok, "{answer}");
+	let block = answer["ok"]["block"].as_u64().expect("the new block");
+
+	// The user moves to another tab: the browser's owner leaves the stage.
+	let app = session.app();
+	app.session.new_tab();
+	app.render();
+	frames(&mut session, 1000);
+	let goto = json!({ "op": "goto", "block": block, "url": "https://example.com/next" });
+	let (answer, ok) = run(&mut session, &d.socket, &goto);
+	assert!(ok, "{answer}");
+	let (state, _) = run(&mut session, &d.socket, &json!({ "op": "state", "block": block }));
+	assert_eq!(state["ok"]["shown"], false, "{state}");
+	let app = session.app();
+	let page = app.stage.web(block).expect("the block's view").page();
+	let slot = app.ui.web_slot(page).expect("its web view");
+	assert_eq!(slot.url, "https://example.com/next", "the web view loads the new address");
+	assert_ne!(app.session.focus_id(), Some(block), "the focus stays in the tab shown");
+}

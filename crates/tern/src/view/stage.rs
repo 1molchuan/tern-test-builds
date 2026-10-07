@@ -1659,6 +1659,13 @@ pub fn sync(app: &mut Tern) {
 			placed(&rects).or_else(|| placed(&held))
 		};
 		ui.toggle_class(view.root, "off", rect.is_none());
+		// The page follows the session out of sight too: a page pointed
+		// elsewhere in a tab not shown, or a PiP not placed, still loads.
+		if let (Some(web_view), Some(web)) =
+			(view.body.web_mut(), session.pane(me).and_then(Pane::page))
+		{
+			web_view.show(ui, web);
+		}
 		let Some(r) = rect else {
 			if let Some(pane) = session.pane_mut(view.id) {
 				// A turn that ends out of sight marks the tab, not the
@@ -1704,9 +1711,6 @@ pub fn sync(app: &mut Tern) {
 			continue;
 		};
 		ui.toggle_class(view.root, "headed", !floating && headed);
-		if let (Some(web_view), Some(web)) = (view.body.web_mut(), pane.page()) {
-			web_view.show(ui, web);
-		}
 		// An exited program's transcript draws once more, its surfaces
 		// closed. The grid fits its element once the frame is laid out
 		// ([`fit`]).
