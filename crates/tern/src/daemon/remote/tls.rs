@@ -246,6 +246,29 @@ pub(super) fn client_config(
 	seen: Arc<Mutex<Option<String>>>,
 	idle: Duration,
 ) -> io::Result<noq::ClientConfig> {
+	quic_client(Some(trusted), seen, idle)
+}
+
+/// A discovery probe's QUIC settings: whatever key the server presents
+/// (proven by its handshake signature) completes the handshake and is left
+/// in `seen`. A probe sends nothing over the connection; it closes it as
+/// soon as it is up.
+///
+/// # Errors
+/// When rustls cannot build the configuration.
+pub(super) fn probe_config(
+	seen: Arc<Mutex<Option<String>>>,
+	idle: Duration,
+) -> io::Result<noq::ClientConfig> {
+	quic_client(None, seen, idle)
+}
+
+/// [`client_config`] for `trusted` keys, or [`probe_config`] (`None`: any).
+fn quic_client(
+	trusted: Option<Vec<String>>,
+	seen: Arc<Mutex<Option<String>>>,
+	idle: Duration,
+) -> io::Result<noq::ClientConfig> {
 	let provider = provider();
 	let verifier = Pinned { trusted, seen, provider: Arc::clone(&provider) };
 	let mut tls = rustls::ClientConfig::builder_with_provider(provider)
@@ -262,12 +285,14 @@ pub(super) fn client_config(
 	Ok(config)
 }
 
-/// Accepts exactly the trusted keys; the certificate's other contents
-/// (names, validity) mean nothing here.
+/// Accepts exactly the trusted keys (or, for a probe, whichever the server
+/// presents); the certificate's other contents (names, validity) mean
+/// nothing here.
 #[derive(Debug)]
 struct Pinned {
-	/// The pinned fingerprint, or those vouched for by endpoint ids.
-	trusted:  Vec<String>,
+	/// The pinned fingerprint, or those vouched for by endpoint ids; `None`
+	/// takes any key.
+	trusted:  Option<Vec<String>>,
 	/// What the server presented.
 	seen:     Arc<Mutex<Option<String>>>,
 	/// Signature algorithms for the handshake signature.
@@ -285,7 +310,10 @@ impl ServerCertVerifier for Pinned {
 	) -> Result<ServerCertVerified, rustls::Error> {
 		let cert = ParsedCertificate::try_from(end_entity)?;
 		let presented = fingerprint(cert.subject_public_key_info().as_ref());
-		let trusted = self.trusted.contains(&presented);
+		let trusted = self
+			.trusted
+			.as_ref()
+			.is_none_or(|keys| keys.contains(&presented));
 		*self.seen.lock() = Some(presented);
 		if trusted {
 			Ok(ServerCertVerified::assertion())

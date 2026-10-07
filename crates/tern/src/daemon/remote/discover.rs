@@ -4,8 +4,9 @@
 //! The tailnet rule: an online peer counts when it is tagged `tag:tern`
 //! (without a probe), or when a QUIC handshake to its [`DEFAULT_PORT`] with
 //! Tern's ALPN reaches the point where the server presents its host key
-//! (within [`PROBE_TIMEOUT`]; nothing is pinned or sent). Peers already
-//! added (by name, `MagicDNS` name or address) are listed once, as added.
+//! (within [`PROBE_TIMEOUT`]; nothing is pinned or sent, and the probe
+//! hangs up as soon as the handshake is done). Peers already added (by
+//! name, `MagicDNS` name or address) are listed once, as added.
 
 use std::{fmt, net::SocketAddr, sync::Arc, time::Duration};
 
@@ -55,7 +56,8 @@ impl fmt::Display for PeerSource {
 }
 
 /// The hosts the user added, then tailnet peers running Tern. Blocks for
-/// up to about a second (the probes run in parallel).
+/// up to about a second (the probes run in parallel), and a round trip
+/// more for a host that answered to hear the probe hang up.
 pub fn discover() -> Vec<Peer> {
 	let _span = tracing::debug_span!("remote_discover").entered();
 	let configured = hosts().into_iter().map(|h| h.spec).collect();
@@ -140,11 +142,14 @@ fn probe_all(addrs: &[SocketAddr]) -> Vec<bool> {
 	})
 }
 
-/// Whether `addr` presents a Tern host key: the handshake is cut short by
-/// a verifier that pins nothing, having seen one.
+/// Whether `addr` presents a Tern host key: the handshake takes whichever
+/// it presents, then the probe closes the connection and waits (up to
+/// [`PROBE_TIMEOUT`]) for the host's answering close, so the host lets the
+/// connection go at once instead of holding its handshake slot until its
+/// deadline.
 async fn probe(addr: SocketAddr) -> bool {
 	let seen = Arc::new(Mutex::new(None));
-	let Ok(config) = tls::client_config(Vec::new(), Arc::clone(&seen), PROBE_TIMEOUT) else {
+	let Ok(config) = tls::probe_config(Arc::clone(&seen), PROBE_TIMEOUT) else {
 		return false;
 	};
 	let local = if addr.is_ipv6() {
@@ -155,8 +160,11 @@ async fn probe(addr: SocketAddr) -> bool {
 	let Ok(endpoint) = noq::Endpoint::client(local) else {
 		return false;
 	};
-	if let Ok(connecting) = endpoint.connect_with(config, addr, "tern") {
-		let _ = tokio::time::timeout(PROBE_TIMEOUT, connecting).await;
+	if let Ok(connecting) = endpoint.connect_with(config, addr, "tern")
+		&& let Ok(Ok(conn)) = tokio::time::timeout(PROBE_TIMEOUT, connecting).await
+	{
+		conn.close(0u32.into(), b"probe");
+		let _ = tokio::time::timeout(PROBE_TIMEOUT, endpoint.wait_all_draining()).await;
 	}
 	seen.lock().is_some()
 }
@@ -230,14 +238,16 @@ mod tests {
 
 	#[test]
 	#[cfg(all(unix, not(target_os = "ios")))]
-	fn a_probe_sees_a_tern_host_key_and_gives_up_on_silence_in_time() {
+	fn a_probe_sees_a_tern_host_key_hangs_up_and_gives_up_on_silence_in_time() {
 		use std::{net::UdpSocket, time::Instant};
 		let dir = tempfile::tempdir().expect("tmp");
 		let host = tls::HostKey::load_or_create(dir.path()).expect("host key");
 		let config = tls::server_config(&host, Duration::from_secs(5)).expect("server config");
 		let (tx, rx) = crossbeam_channel::unbounded();
+		let (ended_tx, ended) = crossbeam_channel::unbounded();
 		let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-		// The service's listener: its TLS and ALPN on a loopback port.
+		// The service's listener: its TLS and ALPN on a loopback port. It
+		// says how each connection ended.
 		let server = std::thread::spawn(move || {
 			let runtime = tokio::runtime::Builder::new_current_thread()
 				.enable_all()
@@ -250,8 +260,13 @@ mod tests {
 					.expect("send");
 				let accept = async {
 					while let Some(incoming) = endpoint.accept().await {
+						let ended = ended_tx.clone();
 						tokio::spawn(async move {
-							let _ = incoming.await;
+							let end = match incoming.await {
+								Ok(conn) => conn.closed().await,
+								Err(error) => error,
+							};
+							let _ = ended.send(end);
 						});
 					}
 				};
@@ -272,6 +287,18 @@ mod tests {
 		assert!(
 			took < PROBE_TIMEOUT + Duration::from_millis(700),
 			"the probes run in parallel and give up after {PROBE_TIMEOUT:?}: took {took:?}"
+		);
+		// The host heard the probe hang up, long before its handshake
+		// deadline would have dropped the connection.
+		let end = ended
+			.recv_timeout(PROBE_TIMEOUT)
+			.expect("the host hears the probe hang up");
+		assert!(
+			matches!(
+				end,
+				noq::ConnectionError::ApplicationClosed(_) | noq::ConnectionError::ConnectionClosed(_)
+			),
+			"closed by the probe, not timed out: {end:?}"
 		);
 		let _ = stop.send(());
 		server.join().expect("the listener stops");
