@@ -25,8 +25,9 @@
 //! output and exits reach only its key's windows, a structure only its
 //! key's other windows, and among a key's windows sizes follow the one
 //! focused last. A window opening afresh (`fresh`) whose key another window
-//! shows gets a key of its own ([`Daemon::claim`]); one closed for good
-//! ends its key's panes ([`Request::CloseWindow`]).
+//! of the daemon's own user shows gets a key of its own ([`Daemon::claim`]);
+//! one whose key only another machine's window shows mirrors that window.
+//! A window closed for good ends its key's panes ([`Request::CloseWindow`]).
 //!
 //! The daemon hosts this machine's plugins' host halves ([`plugins`]):
 //! their lenses read its panes' commands, their blocks run as panes, and
@@ -1009,16 +1010,29 @@ impl Daemon {
 			.any(|c| c.ready && c.kind != ClientKind::Cli && !c.closed && c.window == key)
 	}
 
+	/// Whether a window of the daemon's own user ([`ClientKind::Window`]:
+	/// not a script, nor a client the network service vouched for) shows
+	/// window key `key`, one closed for good aside: a window opening
+	/// afresh makes way for those alone. Another machine's window keeps
+	/// the key it asked for to mirror this machine's window of that key,
+	/// so this machine's window mirrors it in turn, whichever came first.
+	fn shown_here(&self, key: &str) -> bool {
+		self
+			.clients
+			.values()
+			.any(|c| c.ready && c.kind == ClientKind::Window && !c.closed && c.window == key)
+	}
+
 	/// The window key a window asking for `asked` attaches as: `asked`,
 	/// unless it opens afresh (`fresh`: a launch, New Window) while another
-	/// window shows that key, or (a numbered key) its structure waits for
+	/// window of the daemon's own user shows that key
+	/// ([`Daemon::shown_here`]), or (a numbered key) its structure waits for
 	/// its own window to reopen. Then the lowest key from 2 that no window
-	/// shows and no structure holds: a window of its own, as New Window
-	/// gives, whichever way it opened.
+	/// (another machine's included) shows and no structure holds: a window
+	/// of its own, as New Window gives, whichever way it opened.
 	fn claim(&self, asked: String, fresh: bool) -> String {
-		let taken =
-			|key: &str| self.shows(key) || (!key.is_empty() && self.layouts.contains_key(key));
-		if !fresh || !taken(&asked) {
+		let held = |key: &str| !key.is_empty() && self.layouts.contains_key(key);
+		if !fresh || !(self.shown_here(&asked) || held(&asked)) {
 			return asked;
 		}
 		// Every taken key is a client's or a structure's, so one of the first
@@ -1026,7 +1040,7 @@ impl Daemon {
 		let last = 2 + (self.clients.len() + self.layouts.len()) as u64;
 		(2..=last)
 			.map(|n| n.to_string())
-			.find(|key| !taken(key))
+			.find(|key| !self.shows(key) && !held(key))
 			.unwrap_or(asked)
 	}
 
@@ -3510,6 +3524,43 @@ mod tests {
 			"{welcome:?}"
 		);
 		assert_eq!(daemon.clients[&3].kind, ClientKind::Remote);
+	}
+
+	#[test]
+	fn a_launch_mirrors_the_first_window_of_another_machine_and_not_of_its_own() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |identity, fresh| Request::Hello {
+			version: wire::VERSION,
+			identity,
+			kind: ClientKind::Window,
+			window: String::new(),
+			fresh,
+		};
+		let welcome = |replies: &[Reply]| match replies {
+			[Reply::Welcome { window, layout, .. }] => (window.clone(), layout.clone()),
+			other => panic!("no welcome: {other:?}"),
+		};
+		// Another machine's first window, through the network service, came
+		// first and keeps its sessions under the first key.
+		let chain = Identity::chain(
+			Vec::new(),
+			Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+		);
+		let remote = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello(Some(chain), false)));
+		heard(&remote);
+		let shared = String::from(r#"{"panes":[{"id":7}],"spaces":[1]}"#);
+		daemon.note(Note::Request(1, Request::Layout(shared.clone())));
+		// This machine's Tern launching after it shows those sessions…
+		let launch = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello(None, true)));
+		assert_eq!(welcome(&heard(&launch)), (Some(String::new()), Some(shared)));
+		// …and a second Tern launching here, beside that window, opens one
+		// of its own.
+		let second = join(&mut daemon, 3);
+		daemon.note(Note::Request(3, hello(None, true)));
+		assert_eq!(welcome(&heard(&second)), (Some(String::from("2")), None));
 	}
 
 	#[test]

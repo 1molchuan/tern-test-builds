@@ -140,9 +140,10 @@ pub struct Welcome {
 /// ([`Client::connect_running`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attach {
-	/// Opening afresh (a launch, New Window): when another window already
-	/// shows the key asked for, the daemon gives this one a key of its own
-	/// ([`Welcome::window`]).
+	/// Opening afresh (a launch, New Window): when another of the daemon's
+	/// machine's windows already shows the key asked for, the daemon gives
+	/// this one a key of its own ([`Welcome::window`]); another machine's
+	/// window showing it is mirrored.
 	Fresh,
 	/// Taking the key asked for as it is: a window reconnecting, or
 	/// reopening the sessions the daemon kept for it.

@@ -321,9 +321,9 @@ impl Session {
 	pub fn attach_daemon(&mut self) {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
 		self.restore.get_or_insert_with(Restore::default);
-		// A launch while another window shows this key opens a window of
-		// its own, as New Window does; a restart's replacement takes its
-		// predecessor's.
+		// A launch while another window here shows this key opens a window
+		// of its own, as New Window does (one another machine's window shows
+		// it mirrors); a restart's replacement takes its predecessor's.
 		match Client::connect_running(&self.window_key, self.boot_attach()) {
 			Ok((client, welcome)) => self.attach(client, welcome),
 			// An older daemon that hung up is offered for replacement, given

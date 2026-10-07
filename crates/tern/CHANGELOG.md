@@ -43,6 +43,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Linux: Tern no longer ignores every key when the system lacks libxkbcommon or the compositor sends no keyboard layout; it types with the system's default layout, else US
 - A command that resets the terminal, such as `reset` or `kitten __benchmark__`, no longer counts as still running after it ends, so closing its tab no longer asks to end it
 - Remote hosts: looking for Tern hosts on your tailnet no longer leaves a "handshake failed: timed out" line in each host's log or ties up one of its connection slots for seconds
+- Remote windows: Tern on a Mac and a window attached to that Mac from another one show the same tabs again, whichever opens first, instead of each showing only its own
 
 ### Breaking Changes
 

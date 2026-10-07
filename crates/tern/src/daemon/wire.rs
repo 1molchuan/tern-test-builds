@@ -157,9 +157,10 @@ pub enum Request {
 		/// and its panes' screens and output reach only that key's windows.
 		window:   String,
 		/// A window opening afresh (a launch, New Window), not reconnecting:
-		/// when another window already shows `window` (or, for a numbered
-		/// key, its structure waits to reopen), it gets a key of its own,
-		/// which [`Reply::Welcome`]'s `window` names.
+		/// when another of the daemon's machine's windows already shows
+		/// `window` (or, for a numbered key, its structure waits to reopen),
+		/// it gets a key of its own, which [`Reply::Welcome`]'s `window`
+		/// names; another machine's window showing it is mirrored.
 		fresh:    bool,
 	},
 	/// Start a program in a new pane.

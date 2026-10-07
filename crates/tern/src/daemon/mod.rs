@@ -34,15 +34,19 @@
 //! that started it (else of the structure naming it), and its screens,
 //! output and exits reach only that key's windows. A window opening afresh
 //! (a launch, New Window: the hello's `fresh`) gets sessions of its own:
-//! when another window already shows the key it asked for, the daemon gives
-//! it the lowest numbered key no window shows nor structure holds, and its
-//! welcome names the key. So a second Tern started from a shell opens a
-//! window of its own, as New Window does. Windows reconnecting, browser
-//! tabs and other machines keep the key they ask for, and two windows of
-//! one key mirror each other. The first window's welcome lists the keys
-//! whose structures no window shows (`"windows"` in its structure) for it
-//! to open again at launch; a key whose structure lost its last pane is
-//! forgotten, as is one whose window closed for good
+//! when another window of the daemon's own user (a local connection, not a
+//! remote client the network service vouched for) already shows the key it
+//! asked for, the daemon gives it the lowest numbered key no window shows
+//! nor structure holds, and its welcome names the key. So a second Tern
+//! started from a shell opens a window of its own, as New Window does.
+//! Windows reconnecting, browser tabs and other machines keep the key they
+//! ask for, and two windows of one key mirror each other: a launch whose
+//! key only another machine's window shows mirrors that window, so the
+//! first windows of two machines share their sessions whichever opened
+//! first. The first window's welcome lists the keys whose structures no
+//! window shows (`"windows"` in its structure) for it to open again at
+//! launch; a key whose structure lost its last pane is forgotten, as is
+//! one whose window closed for good
 //! ([`Request::CloseWindow`](wire::Request::CloseWindow): a window closed
 //! while the app keeps others open, unless another window mirrors it),
 //! whose programs end. Quitting keeps every window's. Panes learn their

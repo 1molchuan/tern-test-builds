@@ -161,9 +161,10 @@ message Request {
     // the first window).
     string window = 4;
     // A window opening afresh (a launch, New Window), not reconnecting:
-    // when another window already shows `window` (or, for a numbered key,
-    // its structure waits to reopen) it gets a key of its own, which the
-    // welcome names (level 16).
+    // when another of the daemon's machine's windows already shows `window`
+    // (or, for a numbered key, its structure waits to reopen) it gets a key
+    // of its own, which the welcome names (level 16); another machine's
+    // window showing it is mirrored.
     bool fresh = 5;
   }
   // Input for a pane's program.
