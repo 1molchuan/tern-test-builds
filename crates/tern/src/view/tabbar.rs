@@ -2,8 +2,9 @@
 //! [`Layout`]).
 //!
 //! [`tab_rows`] is what a tab shows anywhere (the sidebar's rows too):
-//! its Deck icon (`deck`), color label ([`color`]), title, the focused
-//! leaf's directory, pane
+//! its Deck icon (`deck`; where tabs are text alone, its other blocks'
+//! icons before the title instead), color label ([`color`]), title, the
+//! focused leaf's directory, pane
 //! count, an unseen alert or a live dot, else the tab's shortcut
 //! ([`meta`]); while ⌥ alone is held, its number instead, the digit ⌥N
 //! picks it by ([`number`], [`show_numbers`]); its tooltip lists the blocks
@@ -60,7 +61,7 @@ use stencil_ui::{
 use super::{
 	Tern,
 	commands::Command,
-	deck::{self, Deck},
+	deck::{self, Card, Deck},
 	keymap, menus, palette, panedrag,
 	tabdrag::{self, List},
 };
@@ -104,33 +105,37 @@ const SWAP_IN_MS: f64 = 160.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabRow {
 	/// Its tab's id (stable across closes and moves, unlike `index`).
-	pub id:    u64,
+	pub id:     u64,
 	/// Its index into [`Session::tabs`] (what selecting it passes).
-	pub index: usize,
+	pub index:  usize,
 	/// Title.
-	pub title: String,
+	pub title:  String,
 	/// Its color label.
-	pub color: Option<TabColor>,
+	pub color:  Option<TabColor>,
 	/// The focused leaf's directory, and the pane count when split.
-	pub sub:   String,
+	pub sub:    String,
 	/// Pane count.
-	pub panes: usize,
+	pub panes:  usize,
 	/// Active.
-	pub on:    bool,
+	pub on:     bool,
 	/// One of its panes is [busy](crate::session::Pane::busy).
-	pub busy:  bool,
+	pub busy:   bool,
 	/// An unseen alert.
-	pub alert: Option<Alert>,
+	pub alert:  Option<Alert>,
 	/// The alert's inbox entry number ([`Session::tab_alert_seq`]): a newer
 	/// one mounts the mark again, arriving ([`arrive`]).
-	pub seq:   Option<u64>,
+	pub seq:    Option<u64>,
 	/// Its Deck icon.
-	pub deck:  Deck,
+	pub deck:   Deck,
 	/// The labels of the blocks its title leaves out
 	/// ([`Session::tab_rest`]): its tooltip's lines ([`tooltip`]).
-	pub rest:  Vec<String>,
+	pub rest:   Vec<String>,
+	/// Where tabs are text alone ([`Layout::tab_icons`]): its other blocks
+	/// (leaves and `PiPs`, in reading order), whose icons lead the title
+	/// the focused leaf's own icon starts.
+	pub others: Vec<Card>,
 	/// How often another client changed it (each change flashes it).
-	pub peer:  u32,
+	pub peer:   u32,
 }
 
 /// What the status line shows about the focused pane.
@@ -167,6 +172,8 @@ struct Item {
 	sub:  NodeId,
 	/// `.mk`, the alert, live dot or shortcut.
 	mk:   NodeId,
+	/// `.ot`, the other blocks' icons ([`TabRow::others`]).
+	ot:   NodeId,
 	/// Its Deck icon.
 	dk:   Option<NodeId>,
 }
@@ -239,10 +246,8 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 		.map(|i| {
 			let t = &s.tabs[i];
 			let panes = t.root.leaves().len();
-			let cwd = s
-				.pane(t.focused_leaf())
-				.map(|p| s.place(p).label)
-				.unwrap_or_default();
+			let lead = t.focused_leaf();
+			let cwd = s.pane(lead).map(|p| s.place(p).label).unwrap_or_default();
 			let title = retitle
 				.then(|| plugins.tab_title(&crate::plugins::TabInput::of(s, t)))
 				.flatten();
@@ -254,15 +259,22 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 				}
 			});
 			let deck = Deck::of(s, t);
+			let icons = s.settings.layout.tab_icons();
+			let others = if icons {
+				Vec::new()
+			} else {
+				t.blocks()
+					.into_iter()
+					.filter(|&id| id != lead)
+					.filter_map(|id| s.pane(id))
+					.map(Card::of)
+					.collect()
+			};
 			TabRow {
 				id: t.id,
 				index: i,
 				// A text-only tab keeps the session icon its hidden deck wears.
-				title: if s.settings.layout.tab_icons() {
-					deck.beside(title)
-				} else {
-					title
-				},
+				title: if icons { deck.beside(title) } else { title },
 				color: t.color,
 				sub: if panes > 1 {
 					format!("{cwd} · {panes} panes")
@@ -276,6 +288,7 @@ pub fn tab_rows(s: &Session, plugins: &crate::plugins::Window) -> Vec<TabRow> {
 				seq: s.tab_alert_seq(t),
 				deck,
 				rest: s.tab_rest(t),
+				others,
 				peer: s.peer_changes(t.id),
 			}
 		})
@@ -974,6 +987,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 			<button class="tt" role="tab"
 				on:click={move |app: &mut Tern, _| select(app, index)}>
 				<span class="tn-tc" aria-hidden="true"/>
+				<span ref=ot class="ot" aria-hidden="true"/>
 				<span class="tx"><span ref=nm class="nm"/><span ref=sub class="sub"/></span>
 				<span ref=mk class="mk"/>
 			</button>
@@ -989,7 +1003,8 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 				tabdrag::arm(app, List::Bar, id, ev);
 			}
 		});
-		let mut item = Item { root: r.root, nm: r.nm, sub: r.sub, mk: r.mk, dk: None };
+		let mut item =
+			Item { root: r.root, nm: r.nm, sub: r.sub, mk: r.mk, ot: r.ot, dk: None };
 		let old = before.and_then(|b| b.iter().find(|p| p.id == row.id));
 		fill(ui, &mut item, row, i, i > 0 && rows[i - 1].on, old, true, marked);
 		app.tabbar.items.push(item);
@@ -1042,6 +1057,12 @@ fn fill(
 		let first = ui.children(root).first().copied();
 		ui.insert_before(root, dk, first);
 		item.dk = Some(dk);
+	}
+	if fresh || old.is_none_or(|o| o.others != row.others) {
+		ui.clear_children(item.ot);
+		for card in &row.others {
+			deck::face(ui, item.ot, card);
+		}
 	}
 	if fresh || old.is_none_or(|o| o.alert != row.alert || o.seq != row.seq || o.busy != row.busy) {
 		meta(ui, item.mk, row.alert, row.busy, &keys);

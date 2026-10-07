@@ -130,6 +130,28 @@ html.lay-studio {
 		display: none;
 		--dk: 16px;
 	}
+	/* where tabs are text alone, the other blocks' icons (tabbar.rs),
+	   quieter than the title the focused one's icon starts */
+	.ot {
+		display: flex;
+		align-items: center;
+		flex: none;
+		gap: 4px;
+		color: var(--t4);
+		&:empty {
+			display: none;
+		}
+	}
+	.tn-face {
+		display: block;
+		flex: none;
+		width: 13px;
+		height: 13px;
+		&.g {
+			width: auto;
+			height: auto;
+		}
+	}
 	.tx {
 		display: flex;
 		flex-direction: column;

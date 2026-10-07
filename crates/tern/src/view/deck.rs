@@ -8,7 +8,8 @@
 //!
 //! Reusable: the tab bar, the vertical tab list, the palette's pane rows (one
 //! tile each, [`Deck::pane`]), the peek thumbnails and parked panes' cards
-//! all mount decks through [`mount`].
+//! all mount decks through [`mount`]; a text-only tab leads its title with
+//! its other blocks' icons, flat ([`face`]).
 //!
 //! **Catalog.** [`Program::icon`] gives every program its app icon: an
 //! Apple-style squircle with its own colors, artwork and lighting
@@ -175,16 +176,35 @@ fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
 		},
 		None => ui!(ui, root => <span class="tn-dk-c">{card.program.icon()}</span>).root,
 	};
-	// The icon is the whole card, whatever size its context gives icons.
+	fit(ui, node);
+	ui.add_class(node, depth_class(depth));
+	ui.toggle_class(node, "busy", card.busy);
+	ui.toggle_class(node, "alert", card.alert);
+	node
+}
+
+/// Makes the icon `node` holds the whole of it, whatever size its context
+/// gives icons.
+fn fit(ui: &mut Ui<Tern>, node: NodeId) {
 	if let Some(&icon) = ui.children(node).first() {
 		ui.style(icon)
 			.set(Property::Width, Length::Percent(100.0))
 			.set(Property::Height, Length::Percent(100.0));
 	}
-	ui.add_class(node, depth_class(depth));
-	ui.toggle_class(node, "busy", card.busy);
-	ui.toggle_class(node, "alert", card.alert);
-	node
+}
+
+/// Appends `card`'s icon to `parent` flat, outside any deck.
+///
+/// Its session's icon as text (`span.tn-face.g`, the way a text-only tab's
+/// title starts with it), else its program's app icon filling a
+/// `span.tn-face` (CSS sizes it).
+pub fn face(ui: &mut Ui<Tern>, parent: NodeId, card: &Card) {
+	if let Some(glyph) = &card.glyph {
+		ui!(ui, parent => <span class="tn-face g">{glyph.as_str()}</span>);
+	} else {
+		let node = ui!(ui, parent => <span class="tn-face">{card.program.icon()}</span>).root;
+		fit(ui, node);
+	}
 }
 
 /// Appends deck `deck` to `parent` as a decorative `span.tn-dk` (18 px; CSS
