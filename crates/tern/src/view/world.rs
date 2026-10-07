@@ -35,6 +35,10 @@
 //! - `decorations system|lights|buttons`: the system's window controls, or the
 //!   ones Tern draws in their place: macOS's traffic lights or Linux's and
 //!   Windows' title bar buttons (see [`super::csd`]).
+//! - `glass <opacity>`: the window glass at Opacity `<opacity>` %, as a window
+//!   draws it: the page stays translucent offscreen too (headless frames are
+//!   otherwise opaque, with no desktop behind them), so shots keep the alpha a
+//!   desktop would show through and can be composited over one.
 //! - `alert bell ["<detail>"]|done <status> "<command>" [<seconds>]|exited
 //!   <status>|waiting "<message>"`: a needs-attention entry on the focused
 //!   pane; `inbox [go|clear|close]`: open the inbox, go to its selected entry,
@@ -212,6 +216,9 @@ pub enum World {
 	/// `decorations system|lights|buttons`: who draws the window controls
 	/// ([`super::csd`]).
 	Decorations(Controls),
+	/// `glass <opacity>`: the window glass at that opacity (%), translucent
+	/// offscreen too.
+	Glass(u8),
 	/// `layout <name>`.
 	Layout(Layout),
 	/// `alert …`.
@@ -410,6 +417,13 @@ impl scenario::World for World {
 				"lights" => Ok(Self::Decorations(Controls::Lights)),
 				"buttons" => Ok(Self::Decorations(Controls::Buttons)),
 				_ => Err(String::from("decorations takes system, lights or buttons")),
+			}),
+			"glass" => word().and_then(|w| {
+				w.parse()
+					.ok()
+					.filter(|&o| o <= 100)
+					.map(Self::Glass)
+					.ok_or_else(|| String::from("glass takes an opacity from 0 to 100"))
 			}),
 			"font" => word().and_then(|w| {
 				w.parse()
@@ -612,6 +626,11 @@ impl scenario::World for World {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Decorations(controls) => super::csd::force(app, *controls),
+			Self::Glass(opacity) => {
+				s.settings.opacity = *opacity;
+				s.save_settings();
+				stencil_kit::set_glass(&mut app.ui);
+			},
 			Self::Font(px) => s.set_font(*px),
 			Self::FontFamily(style, families) => {
 				style.typed_mut(&mut s.settings).clone_from(families);
@@ -805,6 +824,7 @@ impl fmt::Display for World {
 				Controls::Lights => "lights",
 				Controls::Buttons => "buttons",
 			}),
+			Self::Glass(opacity) => write!(f, "glass {opacity}"),
 			Self::Font(px) => write!(f, "font {px}"),
 			Self::FontFamily(FontStyle::Regular, families) => write!(f, "font-family {families:?}"),
 			Self::FontFamily(style, families) => {
@@ -1099,6 +1119,10 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		("block shell|agent", "a shell or agent block beside the focused pane"),
 		("agent-command \"<command>\"", "what agent blocks run"),
 		("new-blocks shell|agent", "what new tabs and splits open"),
+		(
+			"glass <opacity>",
+			"the window glass at that opacity, translucent in shots for a desktop to show through",
+		),
 		(
 			"surface-play \"<file.jsonl>\" [from <frame>] [until <frame>]",
 			"replay a surface protocol recording into the focused pane",

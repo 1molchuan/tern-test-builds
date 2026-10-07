@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { Subprocess } from 'bun';
-import { copyBlobs, field, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR, trim } from './omp-rig';
+import { copyBlobs, cutAt, field, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR, trim } from './omp-rig';
 
 const BENCH = join(TERN_DIR, 'bench', 'omp');
 const SCENARIO = join(BENCH, 'bench.txt');
@@ -142,14 +142,6 @@ function split(text: string): { history: string; replies: Reply[] } {
    const answer = partsOf(last, 'assistant')?.find(p => p.type === 'text' && p.text.trim())?.text;
    replies.push({ text: answer ? trim(answer, ANSWER) : 'Done.' });
    return { history: `${lines.slice(0, cut).join('\n')}\n`, replies };
-}
-
-/** A recording's `out` messages through frame `frame` (`<sf>#<seq>`), and the rest. */
-function cutAt(text: string, frame: string): [string[], string[]] {
-   const out = text.split('\n').filter(line => line.trim() !== '' && recorded(line).out);
-   const at = out.findIndex(line => recorded(line).frame === frame);
-   if (at < 0) throw new Error(`no frame ${frame} in the recording`);
-   return [out.slice(0, at + 1), out.slice(at + 1)];
 }
 
 async function recordSessions() {

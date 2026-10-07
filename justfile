@@ -248,6 +248,15 @@ tern-race-video *args:
     cargo build --release --locked -p stencil-tern
     bun tools/tern/race-video.ts {{ args }}
 
+# Film a time-lapse of real omp sessions answering side by side in Tern: record each session file's
+# last turn, then film them (tools/tern/timelapse-video.ts), e.g.
+# `just tern-timelapse-video record ~/.omp/agent/sessions/…/a.jsonl …/b.jsonl`, then
+# `just tern-timelapse-video film --seconds 16`.
+[group('tern')]
+tern-timelapse-video *args:
+    cargo build --release --locked -p stencil-tern
+    bun tools/tern/timelapse-video.ts {{ args }}
+
 # Serve the Tern plugin SDK docs (docs, an mdBook) with live reload.
 [group('tern')]
 tern-sdk-docs:

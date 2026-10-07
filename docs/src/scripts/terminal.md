@@ -76,6 +76,7 @@ shot split-status
 | `ui-font ["<families>"]` | Sets UI font families; no argument or an empty string restores the built-in face. |
 | `code-font ["<families>"]` | Sets code font families; no argument or an empty string restores the built-in face. |
 | `decorations system\|lights\|buttons` | Selects system window controls, Tern traffic lights or title-bar buttons. |
+| `glass <opacity>` | Sets the window glass's opacity (0–100 %) and keeps the page translucent in headless shots, whose PNGs then carry the alpha a desktop would show through. |
 
 Quote a family list as one argument, for example `font-family "A, B"`.
 Styled forms require both the style and a family string. Pixel adjustments
@@ -83,10 +84,14 @@ accept signs (`+3`, `-1`); percentages also accept fractions (`-12.5%`). The
 resulting row height is rounded and limited to half through three times the
 unadjusted height. Font size and weight take unsigned whole numbers.
 
+Headless frames are otherwise opaque, with no desktop behind them; composite a
+`glass` shot over a wallpaper to show the window as a desktop shows it.
+
 State: `font`, `font_family`, `face` and `faces` expose terminal size and the
 requested and resolved families. `csd` indicates client-side decorations, but
-does not distinguish lights from buttons. Weight, row-height adjustment and
-UI/code family settings have no dedicated top-level state fields.
+does not distinguish lights from buttons. `opacity` is the glass's opacity.
+Weight, row-height adjustment and UI/code family settings have no dedicated
+top-level state fields.
 
 ## Themes, scrolling and copying
 

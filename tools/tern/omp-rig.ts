@@ -64,28 +64,41 @@ function pieces(text: string) {
    return out;
 }
 
+/** A local model server omp's providers point at instead of a real one: `Model`, or a recipe's own. */
+export interface ModelServer {
+   /** Points omp home `home` at the server (its `models.yml`). */
+   install(home: string): void;
+   /** Waits until every reply scripted for `prompt` has been streamed. */
+   finished(prompt: string): Promise<void>;
+   stop(): void;
+}
+
 /**
  * An OpenAI-compatible `POST /v1/chat/completions` server answering from a script. A
  * session-title request gets `title`; any other request is matched to the last user message
  * holding one of the script's prompts and answered with the reply for the number of assistant
- * turns since it. Streams a piece every `pace` ms. Every request is appended to `log`.
+ * turns since it. Streams a piece every `pace` ms (default 35). Every request is appended to
+ * `log`. omp sees it as provider `demo`, model `demo` ("Demo Model"), with a context window of
+ * `contextWindow` tokens (default 200 000).
  */
-export class Model {
+export class Model implements ModelServer {
    readonly #script: Script;
    readonly #title: string;
    readonly #log: string;
    readonly #pace: number;
+   readonly #contextWindow: number;
    readonly #server: Server<undefined>;
    /** Replies streamed to the end, per prompt. */
    readonly #served = new Map<string, number>();
    #calls = 0;
    #first: number | undefined;
 
-   constructor(script: Script, title: string, log: string, pace = 35) {
+   constructor(script: Script, title: string, log: string, { pace = 35, contextWindow = 200_000 } = {}) {
       this.#script = script;
       this.#title = title;
       this.#log = log;
       this.#pace = pace;
+      this.#contextWindow = contextWindow;
       this.#server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => this.#fetch(request) });
    }
 
@@ -102,11 +115,7 @@ export class Model {
       this.#server.stop(true);
    }
 
-   /**
-    * Registers the model in omp home `home` as provider `demo`, model `demo` ("Demo Model"),
-    * with a context window of `contextWindow` tokens.
-    */
-   install(home: string, contextWindow = 200_000) {
+   install(home: string) {
       writeFileSync(
          join(home, '.omp', 'agent', 'models.yml'),
          [
@@ -120,7 +129,7 @@ export class Model {
             '        name: Demo Model',
             '        reasoning: false',
             '        input: [text]',
-            `        contextWindow: ${contextWindow}`,
+            `        contextWindow: ${this.#contextWindow}`,
             '        maxTokens: 16384',
             '        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }',
             '',
@@ -258,6 +267,14 @@ export function recorded(line: string): Recorded {
    };
 }
 
+/** A recording's `out` messages through frame `frame` (`<sf>#<seq>`), and the rest. */
+export function cutAt(text: string, frame: string): [string[], string[]] {
+   const out = text.split('\n').filter(line => line.trim() !== '' && recorded(line).out);
+   const at = out.findIndex(line => recorded(line).frame === frame);
+   if (at < 0) throw new Error(`no frame ${frame} in the recording`);
+   return [out.slice(0, at + 1), out.slice(at + 1)];
+}
+
 /** `text` as a quoted scenario argument. */
 export function quote(text: string) {
    return `"${text.replace(/[\\"]/g, m => `\\${m}`).replace(/\n/g, '\\n')}"`;
@@ -393,6 +410,11 @@ export interface Recipe {
     * omp's read gives a workspace file now, which a hashline edit must name.
     */
    script?(tag: (path: string) => string): Script;
+   /**
+    * The model server instead of the demo model answering `script`, made after `setup`; it
+    * appends the requests it gets to `log`.
+    */
+   server?(log: string): ModelServer;
    /** Session title the model gives. */
    title?: string;
    /** Extra environment for omp. */
@@ -404,6 +426,11 @@ export interface Recipe {
    setup(cwd: string, scratch: string, home: string): void;
    /** The omp command line (arguments after the omp command). */
    command(scratch: string): string;
+   /**
+    * Drive from omp's first frame on rather than once it has gone quiet: a prompt on its
+    * command line starts streaming at once.
+    */
+   eager?: boolean;
    /** Drives omp once its first frame is drawn; omp is quit afterwards. */
    drive(run: Run): Promise<void>;
    /** Quits omp (default: Ctrl+D in the empty composer). */
@@ -495,8 +522,11 @@ export async function record(name: string, recipe: Recipe, tools: Tools): Promis
       if (!head) throw new Error(`omp read ${path}: no snapshot tag in ${read.stdout.toString().slice(0, 200)}`);
       return head[0];
    };
-   const model = new Model(recipe.script?.(tag) ?? {}, recipe.title ?? 'Demo', join(dir, 'requests.jsonl'));
-   model.install(home, recipe.contextWindow);
+   const log = join(dir, 'requests.jsonl');
+   const model =
+      recipe.server?.(log) ??
+      new Model(recipe.script?.(tag) ?? {}, recipe.title ?? 'Demo', log, { contextWindow: recipe.contextWindow });
+   model.install(home);
 
    // The shell reads its startup files from the empty ZDOTDIR; omp's own environment goes on its
    // command line (panes start from a fresh login's environment, whatever Tern's).
@@ -509,7 +539,7 @@ export async function record(name: string, recipe: Recipe, tools: Tools): Promis
       if (recipe.size) await rig.ctl('size', String(recipe.size[0]), String(recipe.size[1]));
       await rig.ctl('run', quote(`cd ${recipe.cwd} && clear && env ${assignments} ${omp} ${recipe.command(dir)}`));
       await rig.waitFor('"verb":"f"', 60_000);
-      await rig.settle();
+      if (!recipe.eager) await rig.settle();
       const send = async (text: string) => {
          await rig.type(text);
          await rig.key('Enter');
