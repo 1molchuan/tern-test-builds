@@ -11,7 +11,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_term::{
-	Config, PromptConfig, PromptStyle, ShellIntegration, SpawnOptions, Terminal,
+	Config, PromptConfig, PromptStyle, ShellIntegration, SpawnOptions, Tee, Terminal,
 	prompt_bar::{BarLook, BarState, StyledRun},
 };
 
@@ -101,7 +101,9 @@ impl Session {
 	fn wait_raw(&mut self, mut check: impl FnMut(&Terminal, &[u8]) -> bool) -> bool {
 		let deadline = Instant::now() + PATIENCE;
 		loop {
-			self.term.pump_tee(&mut self.raw);
+			let mut tee = Tee::default();
+			self.term.pump_tee(&mut tee);
+			self.raw.append(&mut tee.raw);
 			if check(&self.term, &self.raw) {
 				return true;
 			}

@@ -6,6 +6,9 @@
 //! reads the images its documents name back from here instead of waiting for
 //! a program that sent them once and won't again. The bytes are the ones the
 //! program transmitted, so this works for programs on other hosts (ssh) too.
+//! A `blobs` query looks ids the screen doesn't hold up here as well, so a
+//! program on this machine may write a blob as a file (Tern's
+//! `TERN_BLOB_DIR`) and ask for it instead of sending it.
 //! Files are written off the parsing thread, atomically (temp file, rename),
 //! and verified against their name when read; [`prune`] bounds the folder.
 

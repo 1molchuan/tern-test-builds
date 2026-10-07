@@ -33,6 +33,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Plugins: `tern.secrets` keeps a window plugin's API keys and tokens in the system keychain, where other plugins and Carly's Lua can't read them
 - Plugins: `tern.base64` encodes and decodes base64, URL-safe included, in plugins and Carly's Lua
 - Plugins: editor and input placeholders take styled spans, such as `em` for italics (Go SDK: `ui.Field.Placeholder` is now `ui.Rich`, so a plain string becomes `ui.T("…")`)
+- Surface protocol: programs on the same machine can hand Tern images through its blob cache (`TERN_BLOB_DIR`) instead of the terminal, and the `blobs` query finds images Tern kept on disk
 - Settings › Keyboard › Input method turns Japanese, Chinese, Korean and other input methods off in terminals, in file editors, or both, so keys there type the keyboard layout's characters (on macOS a Roman layout such as ABC takes over meanwhile)
 
 ### Changed
@@ -42,6 +43,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: the transcript in the default chat style runs wider when the pane has room, so diffs and search results wrap and cut off less; the composer keeps its width
 - Plugins: functions plugins export to Carly can answer with up to 1 MiB instead of 16 KiB, and a longer text answer is cut short instead of failing
 - Surface protocol: a blob (`b`) no longer needs an `id`; Tern names it by the SHA-256 of its bytes and ignores an `id` a program still sends
+- Programs that send large images or long native frames take less CPU to read, and a window no longer decodes their images a second time
 - Output dense with escape codes, as full-screen apps send, takes less CPU, and characters repeated with REP print several times faster (`kitten __benchmark__`'s CSI test)
 
 ### Fixed

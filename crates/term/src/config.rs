@@ -81,6 +81,11 @@ pub struct Config {
 	/// (which carries documents, not blobs) gets its images back; `None`
 	/// keeps blobs in memory only. [`crate::prune_blob_cache`] bounds it.
 	pub blob_cache: Option<PathBuf>,
+	/// Whether the screen keeps each blob it newly takes in (from a `b`
+	/// message, or from [`Config::blob_cache`] for a `blobs` query) for
+	/// [`crate::Screen::take_relayed_blobs`]: a host mirroring the screen
+	/// elsewhere sends them there instead of the `b` messages.
+	pub relay_blobs: bool,
 	/// The command-lens registry that reads shell commands' output into
 	/// native blocks while [`crate::SurfaceEnv::lenses`] is on; `None` never
 	/// diverts output.
@@ -109,6 +114,7 @@ impl fmt::Debug for Config {
 			.field("term_program", &self.term_program)
 			.field("surface_budget", &self.surface_budget)
 			.field("blob_cache", &self.blob_cache)
+			.field("relay_blobs", &self.relay_blobs)
 			.field("lenses", &self.lenses.is_some())
 			.finish()
 	}
@@ -162,6 +168,7 @@ impl Default for Config {
 			term_program: None,
 			surface_budget: SURFACE_BUDGET,
 			blob_cache: None,
+			relay_blobs: false,
 			lenses: None,
 		}
 	}

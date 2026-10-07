@@ -120,6 +120,22 @@ ESC _ tsp;b;mime=image/png;<base64> ESC \
   which you still need to send with the `blobs` query
   ([Handshake](handshake.md#other-queries)).
 
+### Through Tern's blob cache
+
+A program on the machine that keeps Tern's blob cache finds the cache's
+folder in `TERN_BLOB_DIR`: Tern sets it for every pane it starts, and ssh
+doesn't pass it on. Instead of sending a blob's bytes through the pty:
+
+1. Write them to `$TERN_BLOB_DIR/<id>`, the id being the blob's lowercase hex
+   SHA-256: write `<id>.tmp<pid>` in that folder, then rename it, so Tern
+   never reads a partial file. Skip this when `<id>` is there already.
+2. Ask the `blobs` query for the id. Tern reads the file, checks that its
+   bytes hash to its name and lists the id in `have`; it tells the image
+   type from the bytes.
+3. Send every id missing from `have` with `b` as usual.
+
+You may send the frame that shows the image before the reply comes.
+
 ## Windows
 
 On Windows the pty is a ConPTY, whose host (`OpenConsole.exe` or conhost) sits

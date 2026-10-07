@@ -60,8 +60,8 @@ use kanal::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
-	CellSize, Inbox, MouseEvent, PromptConfig, PromptStyle, ShellIntegration, ShellState,
-	SpawnOptions, SurfaceEnv, Terminal, Theme,
+	CellSize, Inbox, MouseEvent, PromptConfig, PromptStyle, RelayedBlob, ShellIntegration,
+	ShellState, SpawnOptions, SurfaceEnv, Tee, Terminal, Theme,
 };
 
 use super::{
@@ -471,6 +471,8 @@ struct Client {
 	tx:       Sender<Arc<[u8]>>,
 	/// It said hello with the right version.
 	ready:    bool,
+	/// The protocol level its hello gave ([`wire::VERSION`] of its build).
+	version:  u32,
 	/// Who it is: what the network service verified, else the daemon's
 	/// own user.
 	identity: Identity,
@@ -1068,12 +1070,25 @@ impl Daemon {
 	/// Sends `reply` to every welcomed window (not scripts) of window key
 	/// `window` except `skip`.
 	fn broadcast(&self, reply: &Reply, skip: Option<u64>, window: &str) {
+		self.broadcast_at(reply, skip, window, |_| true);
+	}
+
+	/// [`Daemon::broadcast`] to only the windows whose protocol level
+	/// `level` admits, for a reply older windows get in another form.
+	fn broadcast_at(
+		&self,
+		reply: &Reply,
+		skip: Option<u64>,
+		window: &str,
+		level: impl Fn(u32) -> bool,
+	) {
 		let mut frame: Option<Arc<[u8]>> = None;
 		for (&id, client) in &self.clients {
 			if client.ready
 				&& client.kind != ClientKind::Cli
 				&& client.window == window
 				&& Some(id) != skip
+				&& level(client.version)
 			{
 				let frame = frame.get_or_insert_with(|| Arc::from(reply.encode()));
 				let _ = client.tx.send(Arc::clone(frame));
@@ -1092,8 +1107,14 @@ impl Daemon {
 
 	/// Pane `pane`'s pane-scoped `reply` to its window key's windows.
 	fn tell_pane(&self, pane: u64, reply: &Reply) {
+		self.tell_pane_at(pane, reply, |_| true);
+	}
+
+	/// [`Daemon::tell_pane`] to only the windows whose protocol level
+	/// `level` admits ([`Daemon::broadcast_at`]).
+	fn tell_pane_at(&self, pane: u64, reply: &Reply, level: impl Fn(u32) -> bool) {
 		if let Some(p) = self.panes.get(&pane) {
-			self.broadcast(reply, None, &p.window);
+			self.broadcast_at(reply, None, &p.window, level);
 		}
 	}
 
@@ -1542,16 +1563,23 @@ impl Daemon {
 
 	/// Parses what pane `id`'s program wrote (queued in its terminal), tees
 	/// it to the windows and tells subscribers what it changed.
+	///
+	/// Windows at [`wire::BLOB_LEVEL`] or later get the surface images the
+	/// screen took in as [`Reply::Blob`]s, then the output without the TSP
+	/// `b` messages that carried them, so they neither receive the images
+	/// base64-encoded nor decode and hash them again; older windows get the
+	/// output raw.
 	fn output(&mut self, id: u64) {
 		let _span = tracing::trace_span!("daemon_output", id).entered();
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
-		let mut out = Vec::new();
+		let mut tee = Tee { raw: Vec::new(), blobless: Vec::new() };
 		let clock = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
 		pane.term.screen_mut().set_surface_clock(clock);
-		pane.term.pump_tee(&mut out);
-		if out.is_empty() {
+		pane.term.pump_tee(&mut tee);
+		let blobs = pane.term.screen_mut().take_relayed_blobs();
+		if tee.raw.is_empty() && blobs.is_empty() {
 			return;
 		}
 		self.dirty = true;
@@ -1570,7 +1598,19 @@ impl Daemon {
 			tracing::debug!(id, "shell opening an omp session");
 			pane.term.write(format!("{line}\r").as_bytes());
 		}
-		self.tell_pane(id, &Reply::Output { pane: id, bytes: Bytes::from(out) });
+		let blobbed = |level: u32| level >= wire::BLOB_LEVEL;
+		for RelayedBlob { id: blob, mime, bytes } in blobs {
+			let bytes = Bytes::from_owner(bytes);
+			self.tell_pane_at(id, &Reply::Blob { pane: id, id: blob, mime, bytes }, blobbed);
+		}
+		if !tee.blobless.is_empty() {
+			let bytes = Bytes::from(tee.blobless);
+			self.tell_pane_at(id, &Reply::Output { pane: id, bytes }, blobbed);
+		}
+		if !tee.raw.is_empty() {
+			let bytes = Bytes::from(tee.raw);
+			self.tell_pane_at(id, &Reply::Output { pane: id, bytes }, |level| !blobbed(level));
+		}
 		for event in events {
 			self.emit(&event);
 		}
@@ -1750,6 +1790,7 @@ impl Daemon {
 				self.clients.insert(id, Client {
 					tx,
 					ready: false,
+					version: 0,
 					identity: self.local.clone(),
 					kind: ClientKind::Window,
 					since: 0,
@@ -2549,6 +2590,7 @@ impl Daemon {
 			tracing::info!(id, version, daemon = wire::VERSION, "client protocol level differs");
 		}
 		client.ready = true;
+		client.version = version;
 		tracing::info!(id, kind = ?kind, "daemon client attached");
 		client.window = window;
 		// A JSON script asks for no files or canvases.
@@ -2726,6 +2768,9 @@ impl Daemon {
 			// `tern open` here goes to this daemon, never to a window the
 			// daemon's own environment came from.
 			(String::from(super::open::WINDOW_SOCKET_ENV), String::new()),
+			// Images the program leaves in this machine's blob cache reach
+			// the windows as `Reply::Blob`s.
+			profile::blob_dir_var(),
 		];
 		env.extend(crate::settings::pane_vars(self.surfaces.lenses, self.surfaces.complete));
 		// A native prompt's shell reports the variables the engine's segments
@@ -2742,7 +2787,7 @@ impl Daemon {
 			cwd:               &cwd,
 			cols:              spawn.cols,
 			rows:              spawn.rows,
-			config:            profile::config(
+			config:            profile::daemon_config(
 				spawn.theme.as_deref().copied().unwrap_or(self.theme),
 				self.scrollback,
 				self.lenses_for(spawn.pane),
@@ -3794,6 +3839,112 @@ mod tests {
 				_ => None,
 			})
 			.collect()
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn windows_at_the_blob_level_get_images_apart_and_older_ones_the_raw_output() {
+		use base64::Engine as _;
+		use sha2::{Digest as _, Sha256};
+
+		let run = tempfile::tempdir().expect("run dir");
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+		let hello = |version| Request::Hello {
+			version,
+			identity: None,
+			kind: ClientKind::Window,
+			window: String::new(),
+			fresh: false,
+		};
+		let (new, old) = (join(&mut daemon, 1), join(&mut daemon, 2));
+		daemon.note(Note::Request(1, hello(wire::VERSION)));
+		daemon.note(Note::Request(2, hello(wire::BLOB_LEVEL - 1)));
+		daemon.note(Note::Request(1, Request::Surfaces {
+			enabled:       true,
+			dark:          false,
+			reduce_motion: false,
+			lenses:        false,
+			complete:      false,
+			hour12:        false,
+		}));
+		heard(&new);
+		heard(&old);
+		// A program printing its blob folder around an image it sends inline.
+		let image = b"\x89PNG\r\n\x1a\nnot really a picture".to_vec();
+		let id = crate::update::hex(&Sha256::digest(&image));
+		let b64 = base64::engine::general_purpose::STANDARD.encode(&image);
+		let blob = format!("\x1b_tsp;b;mime=image/png;{b64}\x1b\\");
+		let pane = 5;
+		let spawn = Spawn {
+			pane,
+			cwd: run.path().to_string_lossy().into_owned(),
+			program: String::from("/bin/sh"),
+			args: ["-c", r#"printf 'dir=[%s] %s done' "$TERN_BLOB_DIR" "$1"; sleep 30"#, "sh", &blob]
+				.map(String::from)
+				.to_vec(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+		};
+		daemon.note(Note::Request(1, Request::Spawn(spawn)));
+		let has = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
+		let output = |replies: &[Reply]| -> Vec<u8> {
+			replies
+				.iter()
+				.filter_map(|r| match r {
+					Reply::Output { pane: p, bytes } if *p == pane => Some(bytes.to_vec()),
+					_ => None,
+				})
+				.flatten()
+				.collect()
+		};
+		let seen = run_until(&mut daemon, &wakeup, &[&new, &old], |_, seen| {
+			seen.iter().all(|replies| has(&output(replies), b" done"))
+		});
+		let (dir_env, dir) = profile::blob_dir_var();
+		assert_eq!(dir_env, "TERN_BLOB_DIR");
+		assert!(dir.is_empty() || Path::new(&dir).is_dir(), "the folder is made: {dir}");
+		let printed = format!("dir=[{dir}] ");
+		let blobs = |replies: &[Reply]| -> Vec<usize> {
+			replies
+				.iter()
+				.enumerate()
+				.filter(|(_, r)| matches!(r, Reply::Blob { .. }))
+				.map(|(at, _)| at)
+				.collect()
+		};
+
+		// A current window gets the image once, before the output it was
+		// left out of.
+		let (current, older) = (&seen[0], &seen[1]);
+		let [at] = blobs(current)[..] else {
+			panic!("one blob: {current:?}");
+		};
+		assert_eq!(current[at], Reply::Blob {
+			pane,
+			id,
+			mime: String::from("image/png"),
+			bytes: Bytes::from(image),
+		});
+		let done = current
+			.iter()
+			.position(|r| matches!(r, Reply::Output { bytes, .. } if has(bytes, b" done")))
+			.expect("the end");
+		assert!(at < done, "{current:?}");
+		let text = output(current);
+		assert!(has(&text, printed.as_bytes()), "{}", String::from_utf8_lossy(&text));
+		assert!(!has(&text, b"tsp;b;"), "{}", String::from_utf8_lossy(&text));
+
+		// An older window gets no blobs, the output as the program wrote it.
+		assert!(blobs(older).is_empty(), "{older:?}");
+		let text = output(older);
+		assert!(has(&text, format!("{printed}{blob} done").as_bytes()), "{text:?}");
+
+		daemon.note(Note::Request(1, Request::Kill { pane }));
 	}
 
 	#[cfg(unix)]

@@ -25,6 +25,8 @@
 //! too, but it goes on its own buffer that a mirroring terminal still
 //! forwards ([`Screen::take_surface_input`]).
 
+use std::sync::Arc;
+
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
@@ -33,8 +35,8 @@ use crate::{
 	cell::Line,
 	events::Event,
 	surface::{
-		Buffer, Kind, MAX_BLOB, MAX_SHEETS, ProgramFeatures, ProgramPalette, ProgramSheet, Surface,
-		SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState, Surfaces,
+		Buffer, Kind, MAX_BLOB, MAX_SHEETS, ProgramFeatures, ProgramPalette, ProgramSheet,
+		RelayedBlob, Surface, SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState, Surfaces, blob_cache,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
 };
@@ -69,6 +71,39 @@ impl Screen {
 	/// The surfaces, for view-side changes.
 	pub const fn surfaces_mut(&mut self) -> &mut Surfaces {
 		&mut self.surfaces
+	}
+
+	/// Takes the blobs the screen took in since the last call, oldest first,
+	/// for a host mirroring it elsewhere; always empty unless
+	/// [`crate::Config::relay_blobs`] is on.
+	pub fn take_relayed_blobs(&mut self) -> Vec<RelayedBlob> {
+		std::mem::take(&mut self.relayed_blobs)
+	}
+
+	/// Stores a blob a mirror's host relayed ([`crate::Inbox::push_blob`]),
+	/// keeping it in the blob cache too (and for this screen's own mirrors,
+	/// which its blobless output doesn't carry it to either).
+	pub(crate) fn store_relayed_blob(&mut self, blob: RelayedBlob) {
+		if let Some(dir) = &self.config.blob_cache {
+			blob_cache::save(dir, &blob.id, Arc::clone(&blob.bytes));
+		}
+		self.take_in_blob(blob.id, blob.mime, blob.bytes);
+		self.open_surfaces_changed();
+	}
+
+	/// Stores a blob the screen took in, keeping it for mirrors
+	/// ([`crate::Config::relay_blobs`]) when it is new.
+	fn take_in_blob(&mut self, id: String, mime: String, bytes: Arc<[u8]>) {
+		let relay = self.config.relay_blobs.then(|| RelayedBlob {
+			id:    id.clone(),
+			mime:  mime.clone(),
+			bytes: Arc::clone(&bytes),
+		});
+		if self.surfaces.store_blob(id, mime, bytes)
+			&& let Some(relay) = relay
+		{
+			self.relayed_blobs.push(relay);
+		}
 	}
 
 	/// What the `hello` reply tells programs.
@@ -431,10 +466,32 @@ impl Screen {
 							.collect()
 					})
 					.unwrap_or_default();
+				// An id not in memory may be in the blob cache: sent before
+				// (to another screen too), or written there by a program on
+				// this machine (`TERN_BLOB_DIR`).
+				let mut loaded = false;
 				let have: Vec<String> = ids
 					.into_iter()
-					.filter(|id| self.surfaces.touch_blob(id))
+					.filter(|id| {
+						if self.surfaces.touch_blob(id) {
+							return true;
+						}
+						let Some((mime, bytes)) = self
+							.config
+							.blob_cache
+							.as_deref()
+							.and_then(|dir| blob_cache::load(dir, id))
+						else {
+							return false;
+						};
+						self.take_in_blob(id.clone(), mime, bytes.into());
+						loaded = true;
+						true
+					})
 					.collect();
+				if loaded {
+					self.open_surfaces_changed();
+				}
 				self.surface_reply("r", &json!({"r": "blobs", "have": have}));
 			},
 			_ => {},
@@ -614,10 +671,11 @@ impl Screen {
 		};
 		let id = crate::surface::sha256_hex(&bytes);
 		let mime = message.param("mime").unwrap_or_default().to_owned();
-		self.surfaces.store_blob(id.clone(), mime, bytes);
-		if let (Some(dir), Some(blob)) = (&self.config.blob_cache, self.surfaces.blob(&id)) {
-			crate::surface::blob_cache::save(dir, &id, blob.shared());
+		let bytes: Arc<[u8]> = bytes.into();
+		if let Some(dir) = &self.config.blob_cache {
+			blob_cache::save(dir, &id, Arc::clone(&bytes));
 		}
+		self.take_in_blob(id, mime, bytes);
 		self.open_surfaces_changed();
 	}
 

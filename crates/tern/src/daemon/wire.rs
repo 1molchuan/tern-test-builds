@@ -57,14 +57,16 @@ use crate::{
 /// ([`Request::PromptConfig`], [`Request::PromptPreview`],
 /// [`Reply::PromptValues`], [`Reply::PromptConfig`]). 21: process
 /// sessions ([`Request::Procs`], [`Reply::Procs`]). 22: canvases
-/// ([`Request::Canvas`], [`Reply::Canvas`]).
+/// ([`Request::Canvas`], [`Reply::Canvas`]). 23: [`Reply::Blob`], and a
+/// [`Reply::Output`] without TSP `b` messages for windows at this level
+/// ([`BLOB_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 22;
+pub const VERSION: u32 = 23;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -84,6 +86,11 @@ pub const PROCS_LEVEL: u32 = 21;
 
 /// The first level whose daemons keep canvases ([`Request::Canvas`]).
 pub const CANVAS_LEVEL: u32 = 22;
+
+/// The first level whose windows take a pane's surface images as
+/// [`Reply::Blob`]s and its [`Reply::Output`] without the TSP `b` messages
+/// that carried them; older ones get the output raw.
+pub const BLOB_LEVEL: u32 = 23;
 
 /// The first level whose windows hold a pane's scrollback until its
 /// screen came.
@@ -975,11 +982,26 @@ pub enum Reply {
 		/// The scrollback (`stencil_term::Screen::restore_history` reads it).
 		bytes: Bytes,
 	},
-	/// Program output of pane `pane`.
+	/// Program output of pane `pane`: raw as the program wrote it for a
+	/// window below level 23, without TSP `b` messages (their blobs come as
+	/// [`Reply::Blob`] first) for later ones.
 	Output {
 		/// The pane.
 		pane:  u64,
-		/// Raw bytes as the program wrote them.
+		/// The output.
+		bytes: Bytes,
+	},
+	/// A surface image pane `pane`'s screen took in, ahead of the
+	/// [`Reply::Output`] it was left out of (level 23): the window stores
+	/// it in its mirror instead of decoding it again.
+	Blob {
+		/// The pane.
+		pane:  u64,
+		/// Its sha256, lowercase hex.
+		id:    String,
+		/// Its MIME type.
+		mime:  String,
+		/// The image file.
 		bytes: Bytes,
 	},
 	/// Pane `pane`'s program exited.
@@ -2263,6 +2285,12 @@ impl From<&Reply> for pb::Reply {
 			Reply::Output { pane, bytes } => {
 				Kind::Output(reply::Output { pane: *pane, bytes: bytes.clone() })
 			},
+			Reply::Blob { pane, id, mime, bytes } => Kind::Blob(reply::Blob {
+				pane:  *pane,
+				id:    id.clone(),
+				mime:  mime.clone(),
+				bytes: bytes.clone(),
+			}),
 			&Reply::Exited { pane, status } => Kind::Exited(reply::Exited { pane, status }),
 			Reply::Layout(json) => Kind::Layout(reply::Layout { json: json.clone() }),
 			Reply::Failed { pane, error } => {
@@ -2358,6 +2386,7 @@ impl TryFrom<pb::Reply> for Reply {
 				Self::History { pane: m.pane, cols: u16_of(m.cols)?, bytes: m.bytes }
 			},
 			Kind::Output(m) => Self::Output { pane: m.pane, bytes: m.bytes },
+			Kind::Blob(m) => Self::Blob { pane: m.pane, id: m.id, mime: m.mime, bytes: m.bytes },
 			Kind::Exited(m) => Self::Exited { pane: m.pane, status: m.status },
 			Kind::Layout(m) => Self::Layout(m.json),
 			Kind::Failed(m) => Self::Failed { pane: m.pane, error: m.error },
@@ -2437,15 +2466,16 @@ impl Reply {
 	/// The stream the reply travels on over a network link; `None` for
 	/// control traffic.
 	///
-	/// The network service routes each pane's replies (snapshot, output,
-	/// exit, failure, keep-open, password input, prompt values and config,
-	/// lens views), each pane's scrollback
+	/// The network service routes each pane's replies (snapshot, blobs,
+	/// output, exit, failure, keep-open, password input, prompt values and
+	/// config, lens views), each pane's scrollback
 	/// and each screen session's to a stream of their own, so a flood of
 	/// output, frames or scrollback never delays the rest.
 	pub const fn route(&self) -> Option<Route> {
 		match self {
 			Self::History { pane, .. } => Some(Route::History(*pane)),
 			Self::Snapshot { pane, .. }
+			| Self::Blob { pane, .. }
 			| Self::Output { pane, .. }
 			| Self::Exited { pane, .. }
 			| Self::Failed { pane, .. }
@@ -2845,6 +2875,12 @@ mod tests {
 			},
 			Reply::History { pane: 2, cols: 80, bytes: Bytes::from_static(b"old\r\n") },
 			Reply::Output { pane: 2, bytes: Bytes::from(vec![0, 255, 27]) },
+			Reply::Blob {
+				pane:  2,
+				id:    String::from("ab").repeat(32),
+				mime:  String::from("image/png"),
+				bytes: Bytes::from(vec![0x89, b'P', b'N', b'G', 0, 255]),
+			},
 			Reply::Exited { pane: 2, status: 130 },
 			Reply::Layout(String::from("{}")),
 			Reply::Failed { pane: 2, error: String::from("no such file") },
@@ -2980,6 +3016,7 @@ mod tests {
 			let route = match &message {
 				Reply::History { pane, .. } => Some(Route::History(*pane)),
 				Reply::Snapshot { pane, .. }
+				| Reply::Blob { pane, .. }
 				| Reply::Output { pane, .. }
 				| Reply::Exited { pane, .. }
 				| Reply::Failed { pane, .. }

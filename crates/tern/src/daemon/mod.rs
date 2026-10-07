@@ -98,8 +98,10 @@
 //! scrollback: enough to draw at once), then one
 //! [`Reply::History`](wire::Reply::History) per pane (its scrollback, sent
 //! after every screen so the first frame never waits on it). From then on
-//! every pane's raw output is teed to every window as
-//! [`Reply::Output`](wire::Reply::Output), exits as
+//! every pane's output is teed to every window as
+//! [`Reply::Output`](wire::Reply::Output) (raw, or for a window at
+//! [`wire::BLOB_LEVEL`] without the TSP `b` messages whose images came
+//! just before as [`Reply::Blob`](wire::Reply::Blob)s), exits as
 //! [`Reply::Exited`](wire::Reply::Exited), and panes other windows start
 //! arrive as a `Snapshot` of their blank screen before their first output.
 //! Whether a pane's program waits for a password (its terminal reads a line

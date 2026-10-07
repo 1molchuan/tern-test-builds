@@ -864,6 +864,18 @@ message Reply {
     uint64 id = 1;
     string reply = 2;
   }
+  // A surface image pane `pane`'s program handed the daemon (a TSP `b`
+  // message, or one a `blobs` query loaded from the blob cache), sent to
+  // windows at level 23 or later ahead of the `Output` that would have
+  // carried it: their `Output` leaves TSP `b` messages out, so a window
+  // stores `bytes` (sha256 `id`, of type `mime`) instead of decoding them
+  // again. An older window ignores it and gets the raw output instead.
+  message Blob {
+    uint64 pane = 1;
+    string id = 2;
+    string mime = 3;
+    bytes bytes = 4;
+  }
 
   oneof kind {
     Welcome welcome = 1;
@@ -909,6 +921,8 @@ message Reply {
     Procs procs = 34;
     // Level 22.
     tern.canvas.Reply canvas = 35;
+    // Level 23.
+    Blob blob = 36;
   }
   reserved 17, 21;
 }

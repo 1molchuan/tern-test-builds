@@ -1482,6 +1482,7 @@ impl Session {
 		}
 		let surfaces = self.surface_env;
 		let mut env = self.open_env(id);
+		env.push(profile::blob_dir_var());
 		env.extend(crate::settings::pane_vars(
 			self.settings.command_lenses,
 			self.settings.native_completion,

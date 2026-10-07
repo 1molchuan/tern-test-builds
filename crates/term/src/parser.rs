@@ -469,6 +469,63 @@ pub(crate) struct Parser {
 	string:               Vec<u8>,
 	/// The last payload byte was an ESC, so a `\` now terminates the string.
 	string_ends_with_esc: bool,
+	/// Stream offset of the first byte of the current [`Parser::advance`]
+	/// call: how many bytes every earlier call was handed.
+	base:                 u64,
+	/// Stream offset of the ESC that began the escape sequence in progress.
+	esc_at:               u64,
+	/// Stream offset of the ESC that began the string in progress.
+	string_at:            u64,
+	/// The APC strings that ended during the last [`Parser::advance`] call.
+	apc_ends:             Vec<ApcEnd>,
+	/// The output [`Parser::advance_tee`] holds back.
+	held:                 Held,
+}
+
+/// The start of a TSP `b` message's APC data, which
+/// [`Parser::advance_tee`] leaves out of its copy of the output.
+const TSP_BLOB: &[u8] = b"tsp;b;";
+
+/// An APC string the parser finished with, dispatched or abandoned at its
+/// size limit, in stream offsets.
+#[derive(Clone, Copy, Debug)]
+struct ApcEnd {
+	/// Where its `ESC _` began.
+	begin: u64,
+	/// Just past its terminator (dispatched), or past the last byte the
+	/// parser took into it (abandoned).
+	end:   u64,
+	/// Its data started with [`TSP_BLOB`].
+	blob:  bool,
+}
+
+/// Output [`Parser::advance_tee`] has not copied yet: the stream from the
+/// start of an escape sequence that is, or may still become, an APC string
+/// to the end of the input so far.
+#[derive(Clone, Debug, Default)]
+struct Held {
+	/// The bytes.
+	bytes: Vec<u8>,
+	/// Stream offset of the first of them.
+	from:  u64,
+}
+
+impl Held {
+	/// Copies stream bytes `start..end` to `out`, from the held bytes and
+	/// `input`, the call's input starting at stream offset `base` right
+	/// after them.
+	fn copy(&self, input: &[u8], base: u64, start: u64, end: u64, out: &mut Vec<u8>) {
+		if start >= end {
+			return;
+		}
+		if start < base {
+			let held = (start - self.from) as usize..(end.min(base) - self.from) as usize;
+			out.extend_from_slice(&self.bytes[held]);
+		}
+		if end > base {
+			out.extend_from_slice(&input[(start.max(base) - base) as usize..(end - base) as usize]);
+		}
+	}
 }
 
 impl Default for Parser {
@@ -489,6 +546,11 @@ impl Parser {
 			print:                String::new(),
 			string:               Vec::new(),
 			string_ends_with_esc: false,
+			base:                 0,
+			esc_at:               0,
+			string_at:            0,
+			apc_ends:             Vec::new(),
+			held:                 Held::default(),
 		};
 		parser.csi.reset();
 		parser
@@ -500,6 +562,7 @@ impl Parser {
 	/// be split), except that an oversized escape sequence is abandoned as
 	/// soon as the bytes of one call run out.
 	pub(crate) fn advance<H: Handler>(&mut self, handler: &mut H, bytes: &[u8]) {
+		self.apc_ends.clear();
 		let mut at = 0;
 		while at < bytes.len() {
 			at = match self.state {
@@ -509,8 +572,66 @@ impl Parser {
 				State::Str(kind) => self.consume_string(handler, kind, bytes, at),
 			};
 		}
+		self.base += bytes.len() as u64;
 		self.finish(handler);
 		self.flush_print(handler);
+	}
+
+	/// [`Parser::advance`], also appending to `blobless` the output parsed so
+	/// far without its TSP `b` messages (`ESC _ tsp;b;… ST`): what a mirror of
+	/// the screen parses next to the blobs relayed to it.
+	///
+	/// The copy follows this parser's own view of where each APC string
+	/// begins and ends, so it never disagrees with the screen. Output that
+	/// may still belong to an APC string (an escape sequence or string in
+	/// progress at the end of the call) is held back until the string ends
+	/// (then copied, or dropped when it is a `b` message) or the sequence
+	/// turns out to be something else. A `b` message abandoned at the size
+	/// limit is dropped up to where it was abandoned; the rest is text to
+	/// both screens. Output parsed with plain `advance` in between is not
+	/// copied: the copy picks up after it, passing on whatever was held and,
+	/// whole, a string that began before it.
+	pub(crate) fn advance_tee<H: Handler>(
+		&mut self,
+		handler: &mut H,
+		bytes: &[u8],
+		blobless: &mut Vec<u8>,
+	) {
+		let base = self.base;
+		self.advance(handler, bytes);
+		let end = self.base;
+		let mut held = std::mem::take(&mut self.held);
+		if held.from + held.bytes.len() as u64 != base {
+			blobless.extend_from_slice(&held.bytes);
+			held.bytes.clear();
+			held.from = base;
+		}
+		// Everything before `done` is copied or dropped.
+		let mut done = held.from;
+		for apc in &self.apc_ends {
+			if apc.blob && apc.begin >= done {
+				held.copy(bytes, base, done, apc.begin, blobless);
+				done = apc.end;
+			}
+		}
+		let pending = match self.state {
+			State::Esc => Some(self.esc_at),
+			State::Str(StrKind::Apc) => Some(self.string_at),
+			_ => None,
+		};
+		let keep = pending.filter(|&from| from >= done).unwrap_or(end);
+		held.copy(bytes, base, done, keep, blobless);
+		if keep < base {
+			held.bytes.drain(..(keep - held.from) as usize);
+			held.bytes.extend_from_slice(bytes);
+		} else {
+			held.bytes.clear();
+			held
+				.bytes
+				.extend_from_slice(&bytes[(keep - base) as usize..]);
+		}
+		held.from = keep;
+		self.held = held;
 	}
 
 	/// Plain text, C0 controls and the ESC that starts everything else.
@@ -519,6 +640,7 @@ impl Parser {
 			if bytes[at] == 0x1b {
 				// An incomplete sequence is replaced before the escape starts.
 				self.flush_pending_utf8();
+				self.esc_at = self.base + at as u64;
 				at += 1;
 				if bytes.get(at) == Some(&b'[')
 					&& let Some(end) = self.csi_whole(handler, bytes, at + 1)
@@ -654,6 +776,7 @@ impl Parser {
 			}
 			if byte == 0x1b {
 				// ESC abandons the sequence and starts a new one.
+				self.esc_at = self.base + at as u64 - 1;
 				self.abort_csi();
 				self.state = State::Esc;
 				self.n_esc_intermediates = 0;
@@ -826,23 +949,30 @@ impl Parser {
 		mut at: usize,
 	) -> usize {
 		while at < bytes.len() {
-			let byte = bytes[at];
-			at += 1;
-			if byte == 0x07 {
-				// BEL terminates any string sequence, as in kitty.
-				self.dispatch_string(handler, kind, true);
-				return at;
-			}
-			if byte == b'\\' && self.string_ends_with_esc {
+			if self.string_ends_with_esc && bytes[at] == b'\\' {
 				// ST: the ESC that introduced it is not part of the payload.
 				self.string.pop();
-				self.dispatch_string(handler, kind, false);
+				self.dispatch_string(handler, kind, false, at + 1);
+				return at + 1;
+			}
+			// Only BEL and ESC mean anything inside a string: the run before
+			// the next of them is payload whole. An ESC not followed by `\` is
+			// payload too, like a stray `\`.
+			let rest = &bytes[at..];
+			let Some(stop) = memchr::memchr2(0x07, 0x1b, rest) else {
+				self.string.extend_from_slice(rest);
+				self.string_ends_with_esc = false;
+				return bytes.len();
+			};
+			self.string.extend_from_slice(&rest[..stop]);
+			at += stop + 1;
+			if rest[stop] == 0x07 {
+				// BEL terminates any string sequence, as in kitty.
+				self.dispatch_string(handler, kind, true, at);
 				return at;
 			}
-			// An ESC not followed by `\` is payload, like any other byte; a
-			// stray `\` is payload too.
-			self.string_ends_with_esc = byte == 0x1b;
-			self.string.push(byte);
+			self.string.push(0x1b);
+			self.string_ends_with_esc = true;
 		}
 		at
 	}
@@ -858,6 +988,13 @@ impl Parser {
 				if kind == StrKind::Osc && self.string.starts_with(b"52;") {
 					self.flush_osc_52_chunk(handler);
 				} else {
+					if kind == StrKind::Apc {
+						self.apc_ends.push(ApcEnd {
+							begin: self.string_at,
+							end:   self.base,
+							blob:  self.string.starts_with(TSP_BLOB),
+						});
+					}
 					// Silently dropped, like kitty: the terminator, if it
 					// ever comes, is ordinary text by then.
 					self.string.clear();
@@ -873,11 +1010,26 @@ impl Parser {
 	fn begin_string(&mut self, kind: StrKind) {
 		self.string.clear();
 		self.string_ends_with_esc = false;
+		self.string_at = self.esc_at;
 		self.state = State::Str(kind);
 	}
 
-	/// Hands the accumulated string to the handler and returns to normal mode.
-	fn dispatch_string<H: Handler>(&mut self, handler: &mut H, kind: StrKind, bell: bool) {
+	/// Hands the accumulated string, whose terminator ends before index `end`
+	/// of the call's input, to the handler and returns to normal mode.
+	fn dispatch_string<H: Handler>(
+		&mut self,
+		handler: &mut H,
+		kind: StrKind,
+		bell: bool,
+		end: usize,
+	) {
+		if kind == StrKind::Apc {
+			self.apc_ends.push(ApcEnd {
+				begin: self.string_at,
+				end:   self.base + end as u64,
+				blob:  self.string.starts_with(TSP_BLOB),
+			});
+		}
 		self.flush_print(handler);
 		let data: &[u8] = &self.string;
 		match kind {
@@ -1853,6 +2005,43 @@ mod tests {
 			},
 			other => panic!("expected an OSC event, got {other:?}"),
 		}
+	}
+
+	#[test]
+	fn tee_drops_blob_messages_and_holds_back_what_may_become_one() {
+		let mut parser = Parser::new();
+		let mut recorder = Recorder::default();
+		let mut tee = |bytes: &[u8]| {
+			let mut out = Vec::new();
+			parser.advance_tee(&mut recorder, bytes, &mut out);
+			String::from_utf8(out).expect("ascii")
+		};
+		// A trailing ESC may begin an APC; the APC is held until it ends, and
+		// a blob message ends up dropped whole, its ST split too.
+		assert_eq!(tee(b"a\x1b"), "a");
+		assert_eq!(tee(b"_tsp;b;xy"), "");
+		assert_eq!(tee(b"z\x1b"), "");
+		assert_eq!(tee(b"\\b\x1b_Gq\x07c\x1b_tsp;b;q\x07d\x1b"), "b\x1b_Gq\x07cd");
+		// The held ESC turns out to start a CSI.
+		assert_eq!(tee(b"[m"), "\x1b[m");
+		// Other strings pass through, `tsp;b;` in them or not.
+		assert_eq!(
+			tee(b"\x1b]2;\x1b_tsp;b;x\x07\x1b_tsp;o;{}\x1b\\"),
+			"\x1b]2;\x1b_tsp;b;x\x07\x1b_tsp;o;{}\x1b\\"
+		);
+		// A blob message abandoned at the size limit is dropped up to there;
+		// the rest is text to the screen and the copy alike.
+		let mut big = b"\x1b_tsp;b;".to_vec();
+		big.resize(MAX_ESCAPE_CODE_LENGTH + 10, b'A');
+		assert_eq!(tee(&big), "");
+		assert_eq!(tee(b"AA\x1b\\e"), "AA\x1b\\e");
+		// Output parsed without the tee is not copied; a string begun before
+		// it passes on whole.
+		assert_eq!(tee(b"\x1b_tsp;b;"), "");
+		parser.advance(&mut recorder, b"x");
+		let mut out = Vec::new();
+		parser.advance_tee(&mut recorder, b"y\x1b\\f", &mut out);
+		assert_eq!(out, b"\x1b_tsp;b;y\x1b\\f");
 	}
 
 	/// A deterministic xorshift generator, so the fuzzing below is repeatable.

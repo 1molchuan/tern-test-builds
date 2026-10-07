@@ -407,11 +407,47 @@ pub const BLOB_CACHE_BYTES: u64 = 1 << 30;
 /// restored after a crash, shows them again; `None` without a cache folder.
 pub fn blob_cache() -> Option<PathBuf> {
 	static DIR: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+		// Unit tests' panes keep their images out of the user's cache.
+		if cfg!(test) {
+			return Some(std::env::temp_dir().join("tern-test-blobs"));
+		}
 		Env::current()
 			.cache_dir("Tern")
 			.map(|dir| dir.join("blobs"))
 	});
 	DIR.clone()
+}
+
+/// Pane environment variable naming the [`blob_cache`] folder of the
+/// pane's machine (empty without one).
+///
+/// A program may write a surface image there itself, named by its sha256
+/// in lowercase hex (through a `<id>.tmp<pid>` file it renames), and ask
+/// for it with a TSP `blobs` query instead of sending it inline.
+pub const BLOB_DIR_ENV: &str = "TERN_BLOB_DIR";
+
+/// [`BLOB_DIR_ENV`] for a pane whose program runs on this machine.
+///
+/// The [`blob_cache`] folder, created on first use, or empty when there is
+/// none or it cannot be made, so a value inherited from another Tern does
+/// not leak in.
+pub fn blob_dir_var() -> (String, String) {
+	static DIR: LazyLock<Option<String>> = LazyLock::new(|| {
+		let dir = blob_cache()?;
+		if let Err(error) = std::fs::create_dir_all(&dir) {
+			tracing::warn!(path = %dir.display(), error = %error, "cannot create the blob cache");
+			return None;
+		}
+		Some(dir.to_string_lossy().into_owned())
+	});
+	(String::from(BLOB_DIR_ENV), DIR.clone().unwrap_or_default())
+}
+
+/// [`config`] for a pane's screen in the daemon: it also records the
+/// images it takes in, which the daemon relays to its windows
+/// (`daemon::wire::Reply::Blob`) instead of the TSP messages carrying them.
+pub fn daemon_config(theme: Theme, scrollback_lines: usize, lenses: Arc<dyn Lenses>) -> Config {
+	Config { relay_blobs: true, ..config(theme, scrollback_lines, lenses) }
 }
 
 /// A pane's screen settings with the colors `theme`, keeping

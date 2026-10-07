@@ -36,8 +36,8 @@ use stencil_files::proto as fs;
 use stencil_platform::{AgentError, user::Env};
 use stencil_screen::{Mirror, proto as screen};
 use stencil_term::{
-	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, PromptConfig, Screen,
-	Terminal,
+	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, PromptConfig, RelayedBlob,
+	Screen, Terminal,
 };
 
 #[cfg(unix)]
@@ -800,6 +800,11 @@ impl Shared {
 			Reply::Output { pane, bytes } => {
 				if let Some(inbox) = self.inboxes.lock().get(&pane) {
 					inbox.push(&bytes);
+				}
+			},
+			Reply::Blob { pane, id, mime, bytes } => {
+				if let Some(inbox) = self.inboxes.lock().get(&pane) {
+					inbox.push_blob(RelayedBlob { id, mime, bytes: Arc::from(&*bytes) });
 				}
 			},
 			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {

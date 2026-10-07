@@ -47,7 +47,9 @@ use parking_lot::Mutex;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use web_time::Instant;
 
-use crate::{CellSize, Event, Key, KeyAction, KeyEvent, Mods, MouseButton, MouseEvent, Screen};
+use crate::{
+	CellSize, Event, Key, KeyAction, KeyEvent, Mods, MouseButton, MouseEvent, RelayedBlob, Screen,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{Config, TermProgram, shell, terminfo};
 
@@ -212,7 +214,14 @@ const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 /// Program output waiting to be parsed by a [`Terminal::remote`] terminal:
 /// the thread receiving it pushes, then wakes the UI, which pumps.
 #[derive(Clone, Debug, Default)]
-pub struct Inbox(Arc<Mutex<Vec<u8>>>);
+pub struct Inbox {
+	/// The output, in order (a local terminal's reader thread fills it).
+	bytes: Arc<Mutex<Vec<u8>>>,
+	/// Blobs relayed by the far end, each with the length `bytes` had when
+	/// it came: it is stored before the output after that point is parsed.
+	/// Locked after `bytes`.
+	blobs: Arc<Mutex<Vec<(usize, RelayedBlob)>>>,
+}
 
 impl Inbox {
 	/// An empty inbox.
@@ -223,8 +232,30 @@ impl Inbox {
 
 	/// Queues program output.
 	pub fn push(&self, bytes: &[u8]) {
-		self.0.lock().extend_from_slice(bytes);
+		self.bytes.lock().extend_from_slice(bytes);
 	}
+
+	/// Queues a blob the far end's screen took in
+	/// ([`Screen::take_relayed_blobs`]), sent there instead of its `b`
+	/// message ([`Tee::blobless`]): the next [`Terminal::pump`] stores it,
+	/// and saves it to the blob cache, before it parses the output queued
+	/// after it.
+	pub fn push_blob(&self, blob: RelayedBlob) {
+		let bytes = self.bytes.lock();
+		self.blobs.lock().push((bytes.len(), blob));
+	}
+}
+
+/// Output a [`Terminal::pump_tee`] parsed, for mirrors of the screen.
+#[derive(Clone, Debug, Default)]
+pub struct Tee {
+	/// Exactly as the program wrote it.
+	pub raw:      Vec<u8>,
+	/// Without TSP `b` messages: a screen fed this (in any chunking) plus the
+	/// blobs [`Screen::take_relayed_blobs`] gives ([`Inbox::push_blob`]) ends
+	/// as one fed `raw` does. Output that may still be part of an APC string
+	/// is held back until the string ends.
+	pub blobless: Vec<u8>,
 }
 
 /// Where a terminal's program runs.
@@ -255,8 +286,8 @@ enum Backend {
 pub struct Terminal {
 	/// The program: a local child or a remote link.
 	backend:         Backend,
-	/// Output read but not yet parsed.
-	inbox:           Arc<Mutex<Vec<u8>>>,
+	/// Output read (or, remote, received) but not yet parsed.
+	inbox:           Inbox,
 	/// The screen model.
 	screen:          Screen,
 	/// The program's exit code once known.
@@ -282,6 +313,9 @@ pub struct Terminal {
 	/// pump's [`PARSE_BUDGET`]; `backlog[parsed..]` is still to parse.
 	backlog:         Vec<u8>,
 	parsed:          usize,
+	/// Relayed blobs taken from the inbox but not stored yet, each with the
+	/// index in `backlog` before which it is stored (past `parsed`).
+	blobs:           std::collections::VecDeque<(usize, RelayedBlob)>,
 	/// The question `kitten ssh`'s askpass waits on, asked on the screen:
 	/// typed input answers it instead of reaching the program.
 	#[cfg(unix)]
@@ -515,8 +549,8 @@ impl Terminal {
 			let wake = Arc::clone(&wake);
 			windows::watch_exit(child.as_ref(), move || wake())?;
 		}
-		let inbox = Arc::new(Mutex::new(Vec::new()));
-		let reader = reader::Reader::start(source, Arc::clone(&inbox), wake)?;
+		let inbox = Inbox::new();
+		let reader = reader::Reader::start(source, Arc::clone(&inbox.bytes), wake)?;
 		let mut screen = Screen::with_config(cols, rows, config);
 		// A preset's bars are Tern's to draw, in its style.
 		if let ShellIntegration::NativePrompt(style) = shell_integration {
@@ -535,6 +569,7 @@ impl Terminal {
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
+			blobs: std::collections::VecDeque::new(),
 			#[cfg(unix)]
 			asking: None,
 		})
@@ -570,8 +605,8 @@ impl Terminal {
 			.take_writer()
 			.map_err(|e| TermError::Io(e.to_string()))?;
 		let input = start_writer(Waiting::boxed(writer, &source)?)?;
-		let inbox = Arc::new(Mutex::new(Vec::new()));
-		let reader = reader::Reader::start(source, Arc::clone(&inbox), Arc::new(wake))?;
+		let inbox = Inbox::new();
+		let reader = reader::Reader::start(source, Arc::clone(&inbox.bytes), Arc::new(wake))?;
 		tracing::debug!(pid, "pty program adopted");
 		Ok(Self {
 			backend: Backend::Pty { master, input, child: Box::new(adopted::Child(pid)), reader },
@@ -586,6 +621,7 @@ impl Terminal {
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
+			blobs: std::collections::VecDeque::new(),
 			asking: None,
 		})
 	}
@@ -600,7 +636,7 @@ impl Terminal {
 		drop(screen.take_replies());
 		Self {
 			backend: Backend::Remote(link),
-			inbox: Arc::clone(&inbox.0),
+			inbox: inbox.clone(),
 			screen,
 			status: None,
 			last_mouse_cell: None,
@@ -611,6 +647,7 @@ impl Terminal {
 			untold: false,
 			backlog: Vec::new(),
 			parsed: 0,
+			blobs: std::collections::VecDeque::new(),
 			#[cfg(unix)]
 			asking: None,
 		}
@@ -623,8 +660,10 @@ impl Terminal {
 	}
 
 	/// [`Terminal::pump`], also appending the output it parsed to `tee`
-	/// (for mirroring the program to other screens).
-	pub fn pump_tee(&mut self, tee: &mut Vec<u8>) -> bool {
+	/// (for mirroring the program to other screens): raw, and without TSP
+	/// `b` messages for mirrors that receive the blobs on the side
+	/// ([`Screen::take_relayed_blobs`]).
+	pub fn pump_tee(&mut self, tee: &mut Tee) -> bool {
 		self.pump_inner(Some(tee))
 	}
 
@@ -659,28 +698,41 @@ impl Terminal {
 		sync.into_iter().chain(predicted).min()
 	}
 
+	/// Parses `bytes` into the screen, copying them to `tee` when given.
+	fn feed(screen: &mut Screen, bytes: &[u8], tee: Option<&mut Tee>) {
+		match tee {
+			Some(tee) => {
+				screen.feed_tee(bytes, &mut tee.blobless);
+				tee.raw.extend_from_slice(bytes);
+			},
+			None => screen.feed(bytes),
+		}
+	}
+
 	/// [`Terminal::pump`], copying the parsed output to `tee` when given.
 	///
 	/// Every update is timed on its own: one that ends and the next that
 	/// begins in the same batch leave the frame between them frozen to draw,
 	/// so back-to-back updates still show the frames they complete.
-	fn pump_inner(&mut self, mut tee: Option<&mut Vec<u8>>) -> bool {
+	fn pump_inner(&mut self, mut tee: Option<&mut Tee>) -> bool {
 		let mut changed = match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty { reader, .. } => {
-				let bytes = reader.taken(&mut self.inbox.lock());
+				let bytes = reader.taken(&mut self.inbox.bytes.lock());
 				if !bytes.is_empty() {
 					let _span = tracing::trace_span!("pty_parse", bytes = bytes.len()).entered();
-					self.screen.feed(&bytes);
-					if let Some(tee) = tee {
-						tee.extend_from_slice(&bytes);
-					}
+					Self::feed(&mut self.screen, &bytes, tee);
 				}
 				!bytes.is_empty()
 			},
 			Backend::Remote(_) => {
 				{
-					let mut inbox = self.inbox.lock();
+					let mut inbox = self.inbox.bytes.lock();
+					let mut blobs = self.inbox.blobs.lock();
+					// Blobs still waiting lie past `parsed`, which is dropped.
+					for (at, _) in &mut self.blobs {
+						*at -= self.parsed;
+					}
 					if self.parsed == self.backlog.len() {
 						self.backlog.clear();
 						self.parsed = 0;
@@ -688,27 +740,44 @@ impl Terminal {
 					} else {
 						self.backlog.drain(..self.parsed);
 						self.parsed = 0;
+						let queued = self.backlog.len();
+						for (at, _) in blobs.iter_mut() {
+							*at += queued;
+						}
 						self.backlog.extend_from_slice(&inbox);
 						inbox.clear();
 					}
+					self.blobs.extend(blobs.drain(..));
 				}
 				let start = self.parsed;
 				let deadline = Instant::now() + PARSE_BUDGET;
 				let _span =
 					tracing::trace_span!("pty_parse", bytes = self.backlog.len() - start).entered();
-				while self.parsed < self.backlog.len() {
-					let end = self.backlog.len().min(self.parsed + PARSE_CHUNK);
-					let chunk = &self.backlog[self.parsed..end];
-					self.screen.feed(chunk);
-					if let Some(tee) = tee.as_deref_mut() {
-						tee.extend_from_slice(chunk);
+				let mut stored = false;
+				loop {
+					while let Some(&(at, _)) = self.blobs.front()
+						&& at <= self.parsed
+						&& let Some((_, blob)) = self.blobs.pop_front()
+					{
+						self.screen.store_relayed_blob(blob);
+						stored = true;
 					}
-					self.parsed = end;
-					if Instant::now() >= deadline {
+					if self.parsed == self.backlog.len()
+						|| (self.parsed > start && Instant::now() >= deadline)
+					{
 						break;
 					}
+					// A chunk stops at the next blob, stored before what follows.
+					let next_blob = self.blobs.front().map_or(usize::MAX, |&(at, _)| at);
+					let end = self
+						.backlog
+						.len()
+						.min(self.parsed + PARSE_CHUNK)
+						.min(next_blob);
+					Self::feed(&mut self.screen, &self.backlog[self.parsed..end], tee.as_deref_mut());
+					self.parsed = end;
 				}
-				self.parsed > start
+				stored || self.parsed > start
 			},
 		};
 		self.flush_replies();
@@ -959,7 +1028,7 @@ impl Terminal {
 			},
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty { .. } => {
-				self.inbox.lock().extend_from_slice(CLEAR);
+				self.inbox.push(CLEAR);
 				self.write(b"\x0c");
 			},
 		}

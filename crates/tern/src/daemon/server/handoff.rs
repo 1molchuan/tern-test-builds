@@ -228,7 +228,7 @@ impl Daemon {
 	/// Pane `saved`'s screen and scrollback as they were, its commands read
 	/// by `lenses` (the pane's: the same rules as before the handoff).
 	fn screen_of(&self, saved: &PaneState, lenses: Arc<dyn Lenses>) -> Screen {
-		let config = profile::config(self.theme, self.scrollback, lenses);
+		let config = profile::daemon_config(self.theme, self.scrollback, lenses);
 		let mut screen = Screen::restore(&saved.screen, config.clone()).unwrap_or_else(|_| {
 			tracing::warn!(id = saved.pane, "cannot read a handed-over screen");
 			Screen::with_config(saved.cols, saved.rows, config)

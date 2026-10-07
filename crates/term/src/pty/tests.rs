@@ -194,26 +194,27 @@ fn stopping_the_reader_loses_none_of_the_output() {
 	let mut term =
 		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 5, || {})
 			.expect("spawn /bin/sh");
-	let mut out = Vec::new();
+	let mut tee = Tee::default();
 	// Stopped mid-stream: what it read is queued, the rest still in the
 	// pseudoterminal for when it reads on.
 	for _ in 0..5 {
 		thread::sleep(Duration::from_millis(2));
 		term.stop_reading();
-		term.pump_tee(&mut out);
+		term.pump_tee(&mut tee);
 		term.resume_reading().expect("reads on");
 	}
 	term.stop_reading();
-	term.pump_tee(&mut out);
+	term.pump_tee(&mut tee);
 	// And handed over: the next owner reads what is left. (Parsing a
 	// million lines into a 40×5 screen takes seconds on a busy machine.)
 	let mut term = hand_over(term, Screen::new(40, 5));
 	let deadline = Instant::now() + Duration::from_secs(60);
-	while !out.ends_with(b"END") {
-		assert!(Instant::now() < deadline, "{} bytes", out.len());
+	while !tee.raw.ends_with(b"END") {
+		assert!(Instant::now() < deadline, "{} bytes", tee.raw.len());
 		thread::sleep(Duration::from_millis(5));
-		term.pump_tee(&mut out);
+		term.pump_tee(&mut tee);
 	}
+	let out = tee.raw;
 	let mut expected = String::new();
 	for n in 1..1_000_000 {
 		writeln!(expected, "{n}").expect("formats");
@@ -242,24 +243,24 @@ fn a_flood_nobody_parses_stays_bounded_and_finishes_once_parsed() {
 		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, || {})
 			.expect("spawn /bin/sh");
 	let deadline = Instant::now() + Duration::from_secs(10);
-	while term.inbox.lock().len() < reader::QUEUE_CAP {
-		assert!(Instant::now() < deadline, "{} bytes queued", term.inbox.lock().len());
+	while term.inbox.bytes.lock().len() < reader::QUEUE_CAP {
+		assert!(Instant::now() < deadline, "{} bytes queued", term.inbox.bytes.lock().len());
 		thread::sleep(Duration::from_millis(10));
 	}
 	thread::sleep(Duration::from_millis(200));
-	let queued = term.inbox.lock().len();
+	let queued = term.inbox.bytes.lock().len();
 	assert!(queued <= reader::QUEUE_CAP + reader::BATCH, "{queued} bytes queued");
 	assert_eq!(term.exit_status(), None, "the program is held back");
-	let mut out = Vec::new();
+	let mut tee = Tee::default();
 	let deadline = Instant::now() + Duration::from_secs(20);
 	while !term.output_closed() || term.exit_status().is_none() {
-		assert!(Instant::now() < deadline, "{} bytes parsed", out.len());
-		term.pump_tee(&mut out);
+		assert!(Instant::now() < deadline, "{} bytes parsed", tee.raw.len());
+		term.pump_tee(&mut tee);
 		thread::sleep(Duration::from_millis(1));
 	}
-	term.pump_tee(&mut out);
-	assert_eq!(out.len(), TOTAL);
-	assert!(out.iter().all(|&b| b == b'x'));
+	term.pump_tee(&mut tee);
+	assert_eq!(tee.raw.len(), TOTAL);
+	assert!(tee.raw.iter().all(|&b| b == b'x'));
 	assert_eq!(term.exit_status(), Some(0));
 }
 
@@ -270,7 +271,7 @@ fn a_clear_reaches_mirrors_after_the_output_before_it() {
 		Terminal::spawn_command("/bin/sh", &["-c", "seq 1 30; exec cat"], &dir, 20, 5, || {})
 			.unwrap();
 	let mut mirror = Screen::new(20, 5);
-	let mut tee = Vec::new();
+	let mut tee = Tee::default();
 	let deadline = Instant::now() + Duration::from_secs(10);
 	while !screen_text(&term).contains("30") {
 		assert!(Instant::now() < deadline, "{}", screen_text(&term));
@@ -280,7 +281,7 @@ fn a_clear_reaches_mirrors_after_the_output_before_it() {
 	assert!(term.screen().history_len() > 0);
 	term.clear();
 	term.pump_tee(&mut tee);
-	mirror.feed(&tee);
+	mirror.feed(&tee.blobless);
 	for screen in [term.screen(), &mirror] {
 		assert_eq!(screen.history_len(), 0);
 		let text: String = (0..5)

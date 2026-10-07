@@ -80,7 +80,8 @@ applies without laying out anything between it and the viewport.
   surfaces don't come back.
 - Blobs are kept on disk by their SHA-256 (Tern's cache folder, `blobs/`), so
   a snapshot or a restored pane shows its images without your program
-  resending them.
+  resending them, and the `blobs` query finds them there for a program that
+  restarts.
 - View-only state (folds, control flips, scroll positions) is the window's and
   isn't in a snapshot. Mirror what matters into your props.
 

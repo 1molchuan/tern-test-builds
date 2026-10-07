@@ -547,6 +547,9 @@ pub struct Screen {
 	inline_undo:         Option<(SurfaceId, surface::Anchored)>,
 	/// Whether a snapshot's surfaces are being replayed.
 	surfaces_restoring:  bool,
+	/// Blobs taken in for mirrors ([`Config::relay_blobs`]), until
+	/// [`Screen::take_relayed_blobs`].
+	relayed_blobs:       Vec<crate::surface::RelayedBlob>,
 	/// The command output being diverted into a lens block (see
 	/// `screen/lens.rs`).
 	lens:                Option<Box<lens::Capture>>,
@@ -657,6 +660,7 @@ impl Screen {
 			surface_acks: Vec::new(),
 			inline_undo: None,
 			surfaces_restoring: false,
+			relayed_blobs: Vec::new(),
 			lens: None,
 			blocks: false,
 			version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
@@ -695,10 +699,26 @@ impl Screen {
 
 	/// Parses program output into the screen.
 	pub fn feed(&mut self, bytes: &[u8]) {
+		self.feed_inner(bytes, None);
+	}
+
+	/// [`Screen::feed`], also appending to `blobless` the output parsed so
+	/// far without its TSP `b` messages, for a mirror that receives the
+	/// blobs separately ([`crate::Config::relay_blobs`]). Output that may
+	/// still be part of an APC string is held back until the string ends.
+	pub(crate) fn feed_tee(&mut self, bytes: &[u8], blobless: &mut Vec<u8>) {
+		self.feed_inner(bytes, Some(blobless));
+	}
+
+	/// [`Screen::feed`], copying to `blobless` when given.
+	fn feed_inner(&mut self, bytes: &[u8], blobless: Option<&mut Vec<u8>>) {
 		self.touch();
 		let _span = tracing::trace_span!("vt", bytes = bytes.len()).entered();
 		let mut parser = std::mem::take(&mut self.parser);
-		parser.advance(self, bytes);
+		match blobless {
+			Some(blobless) => parser.advance_tee(self, bytes, blobless),
+			None => parser.advance(self, bytes),
+		}
 		self.parser = parser;
 		self.lens_fed();
 		self.sweep_surface_anchors();

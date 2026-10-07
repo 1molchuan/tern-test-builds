@@ -170,7 +170,7 @@ impl Daemon {
 			let link = plugins
 				.start_block(spawn.pane, &block, spawn.cols, spawn.rows)
 				.inspect_err(|_| self.sync_panes())?;
-			let config = profile::config(
+			let config = profile::daemon_config(
 				spawn.theme.as_deref().copied().unwrap_or(self.theme),
 				self.scrollback,
 				plugins.lenses_for(spawn.pane),

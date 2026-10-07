@@ -340,6 +340,20 @@ impl Blob {
 	}
 }
 
+/// A blob a screen took in (from a `b` message or loaded from the blob cache
+/// for a `blobs` query), for a host mirroring that screen elsewhere
+/// ([`crate::Config::relay_blobs`], [`crate::Inbox::push_blob`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayedBlob {
+	/// The lowercase hex sha256 of `bytes`.
+	pub id:    String,
+	/// The MIME type the program gave, or the one sniffed from a cached
+	/// file; possibly empty.
+	pub mime:  String,
+	/// The bytes.
+	pub bytes: Arc<[u8]>,
+}
+
 /// The lowercase hex sha256 of `bytes`: a blob's id.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 	use std::fmt::Write as _;
@@ -704,25 +718,24 @@ impl Surfaces {
 				continue;
 			}
 			if let Some((mime, bytes)) = blob_cache::load(dir, &id) {
-				self.store_blob(id, mime, bytes);
+				self.store_blob(id, mime, Arc::from(bytes));
 			}
 		}
 	}
 
-	/// Stores a blob, evicting unreferenced ones beyond [`MAX_BLOBS`].
-	pub(crate) fn store_blob(&mut self, id: String, mime: String, bytes: Vec<u8>) {
+	/// Stores a blob, evicting unreferenced ones beyond [`MAX_BLOBS`]; false
+	/// when it was held already (it is marked used then).
+	pub(crate) fn store_blob(&mut self, id: String, mime: String, bytes: Arc<[u8]>) -> bool {
 		self.blob_use += 1;
 		let used = self.blob_use;
 		if let Some(blob) = self.blobs.get_mut(&id) {
 			blob.used = used;
-			return;
+			return false;
 		}
 		self.blob_len += bytes.len();
-		self
-			.blobs
-			.insert(id, Blob { mime, bytes: Arc::from(bytes), used });
+		self.blobs.insert(id, Blob { mime, bytes, used });
 		if self.blob_len <= MAX_BLOBS {
-			return;
+			return true;
 		}
 		let mut referenced = std::collections::HashSet::new();
 		for surface in &self.list {
@@ -747,6 +760,7 @@ impl Surfaces {
 				self.blob_len -= blob.bytes.len();
 			}
 		}
+		true
 	}
 
 	/// Marks a blob used (a `q blobs` hit).

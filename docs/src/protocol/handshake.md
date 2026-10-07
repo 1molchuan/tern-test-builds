@@ -92,8 +92,9 @@ only what's missing:
 ```
 
 `ids` are blob ids, the lowercase hex SHA-256 of each blob's bytes
-([Blobs](transport.md#blobs)). `have` lists the ones
-Tern holds, in the order you asked. Asking counts as a use: when Tern
+([Blobs](transport.md#blobs)). `have` lists the ones Tern holds, in the
+order you asked: in memory, or in its blob cache on disk, which it then
+loads. Asking counts as a use: when Tern
 evicts unreferenced blobs, least recently used first, the ones you just
 asked about go last.
 
@@ -122,6 +123,9 @@ own renderer. omp starts this way.
   what counts.
 - Tern's "Native program surfaces" setting turns TSP off: Tern then never
   answers `hello` and ignores every TSP message.
+- `TERN_BLOB_DIR` names Tern's blob cache folder on the machine your program
+  runs on, for handing blobs over without the pty
+  ([Through Tern's blob cache](transport.md#through-terns-blob-cache)).
 - tmux, screen and zellij swallow APC strings. Inside one, don't probe.
 - Give your users a switch of their own to force your ANSI renderer (omp has
   `PI_TUI_NATIVE=0`).

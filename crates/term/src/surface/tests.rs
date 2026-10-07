@@ -738,6 +738,212 @@ fn restored_screens_reload_blobs_from_the_blob_cache() {
 }
 
 #[test]
+fn blobs_queries_find_blobs_in_the_blob_cache() {
+	let dir = std::env::temp_dir().join(format!("tern-blob-query-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	std::fs::create_dir_all(&dir).expect("creates");
+	// What a program on this machine writes (`TERN_BLOB_DIR`), and a file
+	// whose bytes don't hash to its name.
+	let png = b"\x89PNG\r\n\x1a\n written by the program";
+	let png_id = super::sha256_hex(png);
+	std::fs::write(dir.join(&png_id), png).expect("writes");
+	let forged_id = super::sha256_hex(b"what the name promises");
+	std::fs::write(dir.join(&forged_id), b"something else").expect("writes");
+	let missing_id = super::sha256_hex(b"never written");
+	let config = Config {
+		surfaces: true,
+		blob_cache: Some(dir.clone()),
+		relay_blobs: true,
+		..Config::default()
+	};
+	let mut s = Screen::with_config(20, 4, config);
+	s.set_surface_env(SurfaceEnv { enabled: true, ..SurfaceEnv::default() });
+	let query = msg("q", &json!({"q": "blobs", "ids": [png_id, forged_id, missing_id]}));
+	s.feed(&query);
+	assert_eq!(messages(&s.take_replies())[0].1, json!({"r": "blobs", "have": [png_id]}));
+	let blob = s.surfaces().blob(&png_id).expect("held");
+	assert_eq!((blob.mime(), blob.bytes()), ("image/png", &png[..]));
+	assert!(s.surfaces().blob(&forged_id).is_none());
+	// Loaded once, so relayed to mirrors once; asked again, it is in memory.
+	let relayed = s.take_relayed_blobs();
+	assert_eq!(relayed.len(), 1);
+	assert_eq!((relayed[0].id.as_str(), &relayed[0].bytes[..]), (png_id.as_str(), &png[..]));
+	s.feed(&query);
+	assert_eq!(messages(&s.take_replies())[0].1, json!({"r": "blobs", "have": [png_id]}));
+	assert!(s.take_relayed_blobs().is_empty());
+	// An image naming it draws it without the program sending it.
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col"}],
+			["add", "img", "main", null, {"id": "img", "k": "image", "p": {"blob": png_id}}],
+		]}),
+	));
+	let surface = s.surfaces().iter().next().expect("open");
+	let named = surface
+		.doc()
+		.get("img")
+		.and_then(|n| n.prop("blob")?.as_str());
+	assert_eq!(named, Some(png_id.as_str()));
+	assert!(s.surfaces().blob(&png_id).is_some());
+	std::fs::remove_dir_all(&dir).expect("cleans up");
+}
+
+#[test]
+fn mirrors_fed_blobless_output_and_relayed_blobs_match_the_screen() {
+	use base64::Engine as _;
+
+	use crate::{Inbox, Terminal, pty::Silent};
+
+	/// What a screen shows that the output decides: blobs, surfaces, text.
+	fn state(s: &Screen) -> Value {
+		let mut blobs: Vec<[String; 3]> = s
+			.surfaces()
+			.blobs
+			.iter()
+			.map(|(id, blob)| [id.clone(), blob.mime().to_owned(), super::sha256_hex(blob.bytes())])
+			.collect();
+		blobs.sort();
+		let surfaces: Vec<Value> = s
+			.surfaces()
+			.iter()
+			.map(|x| {
+				json!([
+					x.id(),
+					format!("{:?}", x.mode()),
+					format!("{:?}", x.state()),
+					x.seq(),
+					x.doc().to_wire()
+				])
+			})
+			.collect();
+		let text: Vec<String> = (0..s.rows())
+			.map(|row| s.runs(row).into_iter().map(|run| run.text).collect())
+			.collect();
+		json!({"blobs": blobs, "surfaces": surfaces, "text": text, "title": s.title()})
+	}
+
+	let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+	let config = Config { surfaces: true, scrollback_lines: 20, ..Config::default() };
+	let env = SurfaceEnv { enabled: true, ..SurfaceEnv::default() };
+	for seed in 1..=60_u64 {
+		let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+		let blobs: Vec<Vec<u8>> = (0..4)
+			.map(|n| (0..20 + n * 150).map(|_| rng.next() as u8).collect())
+			.collect();
+		let ids: Vec<String> = blobs.iter().map(|b| super::sha256_hex(b)).collect();
+		// The program's output, and what the mirror should get of it.
+		let (mut raw, mut expected) = (Vec::new(), Vec::new());
+		let mut sent = std::collections::BTreeSet::new();
+		let mut out = |bytes: &[u8], blob: bool| {
+			raw.extend_from_slice(bytes);
+			if !blob {
+				expected.extend_from_slice(bytes);
+			}
+		};
+		out(&msg("o", &json!({"id": "s1"})), false);
+		out(
+			&msg(
+				"f",
+				&json!({"sf": "s1", "s": 1, "ops": [["add", "main", "s1", null, {"id": "main", "k": "col"}]]}),
+			),
+			false,
+		);
+		let mut seq = 1;
+		for _ in 0..30 {
+			let k = rng.below(blobs.len());
+			match rng.below(11) {
+				0 => out("text é中 \x1b[1mbold\x1b[0m\r\n".as_bytes(), false),
+				1 => out(b"\x1b[2;3H\x1b[31mred\x1b[K\x1b[m", false),
+				// A title that only looks like a blob message.
+				2 => out(b"\x1b]2;tsp;b;mime=x;AAAA\x07", false),
+				3 => out(b"\x1b]0;title\x1b\\", false),
+				// kitty graphics, and an unknown APC with an ESC inside.
+				4 => out(b"\x1b_Gi=7,a=q;AAAA\x1b\\", false),
+				5 => out(b"\x1b_x\x1by\x1b\\", false),
+				6 => {
+					let end: &[u8] = if rng.below(2) == 0 {
+						b"\x07"
+					} else {
+						b"\x1b\\"
+					};
+					let mut m = b"\x1b_tsp;b;mime=image/png;".to_vec();
+					m.extend_from_slice(b64(&blobs[k]).as_bytes());
+					m.extend_from_slice(end);
+					out(&m, true);
+					sent.insert(ids[k].clone());
+				},
+				7 => {
+					let body = b64(&blobs[k]);
+					let size = 7 + rng.below(60);
+					let text = String::from_utf8(chunks("b", &format!("c{k}"), body.as_bytes(), size))
+						.expect("ascii")
+						.replace("tsp;b;", "tsp;b;mime=image/png;");
+					out(text.as_bytes(), true);
+					sent.insert(ids[k].clone());
+				},
+				8 => {
+					seq += 1;
+					let node = json!({"id": format!("n{seq}"), "k": "image", "p": {"blob": ids[k]}});
+					let ops = json!([["add", format!("n{seq}"), "main", null, node]]);
+					out(&msg("f", &json!({"sf": "s1", "s": seq, "ops": ops})), false);
+				},
+				9 => out(&msg("q", &json!({"q": "blobs", "ids": [ids[k]]})), false),
+				_ => out(b"\x1bP$qm\x1b\\\x1b(B", false),
+			}
+		}
+
+		// The daemon's screen parses the output in reads of any size; the
+		// mirror gets blobs and blobless output, pumping now and then.
+		let mut daemon = Screen::with_config(30, 6, Config { relay_blobs: true, ..config.clone() });
+		daemon.set_surface_env(env);
+		let mut screen = Screen::with_config(30, 6, config.clone());
+		screen.set_surface_env(env);
+		let inbox = Inbox::new();
+		let mut mirror = Terminal::remote(screen, Box::new(Silent), &inbox);
+		let max = *rng.pick(&[1, 2, 3, 7, 40, 600, 5000]);
+		let (mut blobless, mut relayed) = (Vec::new(), Vec::new());
+		let mut at = 0;
+		while at < raw.len() {
+			let end = raw.len().min(at + 1 + rng.below(max));
+			let mut part = Vec::new();
+			daemon.feed_tee(&raw[at..end], &mut part);
+			drop(daemon.take_replies());
+			for blob in daemon.take_relayed_blobs() {
+				relayed.push(blob.id.clone());
+				inbox.push_blob(blob);
+			}
+			inbox.push(&part);
+			blobless.extend_from_slice(&part);
+			if rng.below(3) == 0 {
+				mirror.pump();
+			}
+			at = end;
+		}
+		mirror.pump();
+		while mirror.backlogged() {
+			mirror.pump();
+		}
+
+		assert_eq!(
+			String::from_utf8_lossy(&blobless),
+			String::from_utf8_lossy(&expected),
+			"seed {seed}, reads up to {max}"
+		);
+		assert!(!blobless.windows(9).any(|w| w == b"\x1b_tsp;b;"), "seed {seed}");
+		// Every blob relayed once, when it was new.
+		let mut once = relayed.clone();
+		once.sort();
+		once.dedup();
+		assert_eq!(once.len(), relayed.len(), "seed {seed}: {relayed:?}");
+		assert_eq!(daemon.surfaces().blobs.len(), sent.len(), "seed {seed}");
+		assert_eq!(once, sent.into_iter().collect::<Vec<_>>(), "seed {seed}");
+		assert_eq!(state(mirror.screen()), state(&daemon), "seed {seed}, reads up to {max}");
+	}
+}
+
+#[test]
 fn program_palette_colors_its_surface_and_survives_close_and_snapshot() {
 	let mut s = screen(20, 4, 100, crate::SURFACE_BUDGET);
 	let palette = json!({
