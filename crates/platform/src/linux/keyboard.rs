@@ -3,8 +3,10 @@
 //! evdev key codes into [`Key`], `NSEvent.characters` and typed text.
 //!
 //! The keymap is the server's, compiled by xkbcommon: the one the
-//! compositor sends (Wayland) or the X server's XKB keyboard (through
-//! libxkbcommon-x11), with the modifier and layout state the server reports.
+//! compositor sends (Wayland: mapped, else read through, since proxies such
+//! as Sommelier may pass a descriptor that doesn't seek) or the X server's
+//! XKB keyboard (through libxkbcommon-x11), with the modifier and layout
+//! state the server reports.
 //! When that fails, keys still type ([`Keyboard::fallback`]): xkbcommon
 //! compiles the layout the server names (X11's `_XKB_RULES_NAMES`) or its
 //! default one, and without libxkbcommon or its layout data the built-in US
@@ -17,7 +19,8 @@ mod us;
 use std::{
 	ffi::{CStr, CString, c_char, c_void},
 	fs::File,
-	os::{fd::OwnedFd, unix::fs::FileExt},
+	io::{self, Read},
+	os::fd::{AsRawFd, OwnedFd},
 	ptr::{self, NonNull},
 };
 
@@ -129,12 +132,13 @@ impl Keyboard {
 	/// NUL included). `None` (logged) when the keymap can't be read, without
 	/// libxkbcommon, or for a keymap it rejects.
 	pub fn from_keymap(fd: OwnedFd, size: u32) -> Option<Self> {
-		let mut text = vec![0; size.checked_sub(1)? as usize];
-		if let Err(err) = File::from(fd).read_exact_at(&mut text, 0) {
-			tracing::warn!(error = %err, size, "cannot read the keymap");
-			return None;
-		}
-		let text = CString::new(text).ok()?;
+		let text = match read_keymap(File::from(fd), size) {
+			Ok(text) => text,
+			Err(err) => {
+				tracing::warn!(error = %err, size, "cannot read the keymap");
+				return None;
+			},
+		};
 		let xkb = Xkb::from_string(&text);
 		if xkb.is_none() {
 			tracing::warn!(size, "cannot compile the compositor's keymap");
@@ -657,6 +661,61 @@ impl Xkb {
 	}
 }
 
+/// The keymap text the compositor sent in `file` (`size` bytes, NUL
+/// included): mapped from its start, as the protocol has clients read it,
+/// else read through from where it stands (a pipe neither maps nor seeks).
+///
+/// # Errors
+/// The descriptor neither maps nor reads, or holds no text.
+fn read_keymap(file: File, size: u32) -> io::Result<CString> {
+	let mut len = size as usize;
+	// Touching a mapped page past the end of a file faults: a file shorter
+	// than the size sent is mapped as far as it goes.
+	if let Ok(meta) = file.metadata()
+		&& meta.is_file()
+	{
+		len = len.min(usize::try_from(meta.len()).unwrap_or(usize::MAX));
+	}
+	// Private mappings are the protocol's since wl_keyboard 7; older
+	// compositors' memory may only map shared (read-only either way).
+	for flags in [libc::MAP_PRIVATE, libc::MAP_SHARED] {
+		if len == 0 {
+			break;
+		}
+		// SAFETY: maps `len` bytes of the open `file` read-only; unmapped
+		// below.
+		let map =
+			unsafe { libc::mmap(ptr::null_mut(), len, libc::PROT_READ, flags, file.as_raw_fd(), 0) };
+		if map == libc::MAP_FAILED {
+			tracing::debug!(error = %io::Error::last_os_error(), flags, "cannot map the keymap");
+			continue;
+		}
+		// SAFETY: `map` holds `len` readable bytes until the unmap below.
+		let text = keymap_text(unsafe { std::slice::from_raw_parts(map.cast::<u8>(), len) });
+		// SAFETY: mapped above, unmapped once.
+		unsafe { libc::munmap(map, len) };
+		return text;
+	}
+	let mut bytes = Vec::with_capacity(size as usize);
+	file.take(u64::from(size)).read_to_end(&mut bytes)?;
+	keymap_text(&bytes)
+}
+
+/// The text of keymap `bytes`, up to its NUL.
+///
+/// # Errors
+/// [`io::ErrorKind::UnexpectedEof`] when it is empty.
+fn keymap_text(bytes: &[u8]) -> io::Result<CString> {
+	let end = bytes
+		.iter()
+		.position(|&byte| byte == 0)
+		.unwrap_or(bytes.len());
+	if end == 0 {
+		return Err(io::ErrorKind::UnexpectedEof.into());
+	}
+	Ok(CString::new(&bytes[..end]).expect("cut at the first NUL"))
+}
+
 /// The xkbcommon library and a fresh context; `None` (logged) without them.
 fn context() -> Option<(&'static XkbCommon, NonNull<xkb_context>)> {
 	let Some(lib) = xkbcommon_option() else {
@@ -788,6 +847,49 @@ mod tests {
 			..Names::default()
 		});
 		assert_eq!(Names::from_x11(b""), Names::default());
+	}
+
+	const KEYMAP: &[u8] = b"xkb_keymap {\n\txkb_keycodes { include \"evdev\" };\n};\n\0";
+
+	#[test]
+	fn a_keymap_reads_through_a_pipe_that_cannot_seek_or_map() {
+		let (reader, mut writer) = io::pipe().unwrap();
+		std::io::Write::write_all(&mut writer, KEYMAP).unwrap();
+		drop(writer);
+		let text = read_keymap(File::from(OwnedFd::from(reader)), KEYMAP.len() as u32).unwrap();
+		assert_eq!(text.as_bytes_with_nul(), KEYMAP);
+	}
+
+	#[test]
+	fn a_mapped_keymap_reads_from_its_start_wherever_the_shared_offset_stands() {
+		// SAFETY: plain constructor with a NUL-terminated name.
+		let fd = unsafe { libc::memfd_create(c"keymap".as_ptr(), libc::MFD_CLOEXEC) };
+		assert!(fd >= 0);
+		// SAFETY: a new descriptor nobody else owns.
+		let mut file = File::from(unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd) });
+		std::io::Write::write_all(&mut file, KEYMAP).unwrap();
+		let text = read_keymap(file, KEYMAP.len() as u32).unwrap();
+		assert_eq!(text.as_bytes_with_nul(), KEYMAP);
+	}
+
+	#[test]
+	fn a_size_past_the_end_of_the_file_reads_what_it_holds() {
+		// SAFETY: as above.
+		let fd = unsafe { libc::memfd_create(c"keymap".as_ptr(), libc::MFD_CLOEXEC) };
+		assert!(fd >= 0);
+		// SAFETY: as above.
+		let mut file = File::from(unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd) });
+		std::io::Write::write_all(&mut file, KEYMAP).unwrap();
+		let text = read_keymap(file, 1 << 20).unwrap();
+		assert_eq!(text.as_bytes_with_nul(), KEYMAP);
+	}
+
+	#[test]
+	fn an_empty_keymap_is_an_error() {
+		let (reader, writer) = io::pipe().unwrap();
+		drop(writer);
+		assert!(read_keymap(File::from(OwnedFd::from(reader)), 64).is_err());
+		assert!(keymap_text(b"\0rest").is_err());
 	}
 
 	/// A keyboard on the built-in layout, as [`Keyboard::fallback`] makes
