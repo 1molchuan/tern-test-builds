@@ -27,8 +27,8 @@
 //! **Turning over.** A card's face shows its index (its Deck tile, which a
 //! card-form title's icon heads ([`crate::session::mark`]), and that title's
 //! code, else the title), its pane as it last looked and its state; its
-//! back, its full title set large. The hand's selected card turns over, as
-//! does the pile's card under the pointer ([`turn`]).
+//! back, the same index over its full title set large. The hand's selected
+//! card turns over, as does the pile's card under the pointer ([`turn`]).
 
 mod face;
 mod pile;
@@ -150,8 +150,8 @@ struct Look {
 	/// The title the card's back shows: the label without its card form's
 	/// icon and code ([`Pane::mark`]).
 	title:  String,
-	/// The card form's code: it names the card in place of the title (the
-	/// hand's cards repeat it upside down in the far corner).
+	/// The card form's code: it names the card in place of the title on
+	/// both sides (the hand's cards repeat it upside down in the far corner).
 	code:   Option<String>,
 	/// Its state dot.
 	suit:   Suit,
@@ -218,6 +218,11 @@ struct Parts {
 	state:  NodeId,
 	/// The upside-down index in the far corner.
 	corner: NodeId,
+	/// The back's index's Deck tile host.
+	bdeck:  NodeId,
+	/// The back's index's name: a card-form title's code (the title is set
+	/// large under it).
+	bname:  NodeId,
 	/// The back's title.
 	title:  NodeId,
 	/// The back's state line.
@@ -225,7 +230,8 @@ struct Parts {
 }
 
 /// Mounts a card's parts into `host`: its face (`.pk-fr`) and its back
-/// (`.pk-bk`).
+/// (`.pk-bk`), each headed by the same index, so the icon and code stay in
+/// place as the card turns over.
 fn mount_parts(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
 	let r = ui!(ui, host =>
 		<div class="pk-c">
@@ -240,8 +246,15 @@ fn mount_parts(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
 				<span ref=corner class="pk-corner" aria-hidden="true"/>
 			</div>
 			<div class="pk-bk" aria-hidden="true">
-				<div ref=title class="pk-bt"/>
-				<div ref=note class="pk-bs"/>
+				<div class="pk-ix">
+					<span ref=bdeck class="pk-dk"/>
+					<span ref=bname class="pk-n"/>
+					<span class="pk-suit"/>
+				</div>
+				<div class="pk-bb">
+					<div ref=title class="pk-bt"/>
+					<div ref=note class="pk-bs"/>
+				</div>
 			</div>
 		</div>
 	);
@@ -253,21 +266,24 @@ fn mount_parts(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
 		tile:   r.tile,
 		state:  r.state,
 		corner: r.corner,
+		bdeck:  r.bdeck,
+		bname:  r.bname,
 		title:  r.title,
 		note:   r.note,
 	}
 }
 
 /// Shows `look` on `parts`; `before` is what they showed. A card-form title
-/// puts its code in the name and the corner (`.marked`) and the title on
-/// the back; its icon is on the Deck tile.
+/// puts its code in both sides' names and the corner (`.marked`) and the
+/// title on the back; its icon is on the Deck tiles.
 fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
 	if before.is_none_or(|b| (&b.deck, &b.code) != (&look.deck, &look.code)) {
-		for host in [parts.deck, parts.tile, parts.corner] {
+		for host in [parts.deck, parts.bdeck, parts.tile, parts.corner] {
 			ui.clear_children(host);
 		}
-		deck::mount(ui, parts.deck, &look.deck, None);
-		deck::mount(ui, parts.tile, &look.deck, None);
+		for host in [parts.deck, parts.bdeck, parts.tile] {
+			deck::mount(ui, host, &look.deck, None);
+		}
 		if let Some(code) = &look.code {
 			ui!(ui, parts.corner => <span class="pk-bc">{code.as_str()}</span>);
 		} else {
@@ -277,6 +293,7 @@ fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
 	}
 	let name = look.code.as_deref().unwrap_or(&look.title);
 	ui.set_text(parts.name, name);
+	ui.set_text(parts.bname, look.code.as_deref().unwrap_or_default());
 	ui.set_text(parts.title, &look.title);
 	ui.set_text(parts.state, &look.status);
 	ui.set_text(parts.note, &look.status);

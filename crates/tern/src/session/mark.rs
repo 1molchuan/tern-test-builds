@@ -3,7 +3,8 @@
 //!
 //! The icon (an emoji or a Nerd Fonts glyph) goes on the pane's Deck tile in
 //! place of its program's (`view::deck`); a parked pane's card takes the
-//! code for its index and the title for its back (`view::park`).
+//! code for its index, on both sides, and the title for its back
+//! (`view::park`).
 
 use std::fmt;
 

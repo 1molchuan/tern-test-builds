@@ -1,11 +1,11 @@
 //! Cards turning over: a picked card turns to its back, where its full
-//! title is set large ([`super::fill`]), as a playing card turns over in the
-//! hand. The hand's selected card and the pile's hovered one turn over; the
-//! others show their faces. A turn reverses from wherever it is, and the
-//! face and back swap as the card passes edge-on (`.over`). At rest a card
-//! lies flat, with no turn left on it and its back unmirrored (`.turning`
-//! mirrors it only on the way), so its back's text is not resampled
-//! through a turn and a mirror.
+//! title is set large under its index ([`super::fill`]), as a playing card
+//! turns over in the hand. The hand's selected card and the pile's hovered
+//! one turn over; the others show their faces. A turn reverses from
+//! wherever it is, and the face and back swap as the card passes edge-on
+//! (`.over`). At rest a card lies flat, with no turn left on it and its
+//! back unmirrored (`.turning` mirrors it only on the way), so its back's
+//! text is not resampled through a turn and a mirror.
 
 use stencil_ui::{
 	NodeId, Ui,

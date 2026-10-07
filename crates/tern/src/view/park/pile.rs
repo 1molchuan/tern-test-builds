@@ -9,8 +9,9 @@
 //! only color.
 //! A card arrives from below; one that comes to need you hops across to the
 //! end of stack 2 (its face is taken again). The pointer on a card lifts it
-//! upright out of the fan and turns it over to its back, its full title
-//! ([`super::turn`]), which an upright card draws sharp; a click deals it.
+//! upright out of the fan and turns it over to its back, its index over its
+//! full title ([`super::turn`]), which an upright card draws sharp; a click
+//! deals it.
 //!
 //! **Size.** Drawn at its own size on stages up to [`BASE`], the pile
 //! grows with a larger stage ([`zoom`], inline `zoom`) up to [`MAX_ZOOM`].

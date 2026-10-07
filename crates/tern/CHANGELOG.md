@@ -21,6 +21,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Parked panes: ↓ puts the raised cards away, as Esc does, instead of moving to the next card
+- Parked panes: a card turned over to its title keeps its icon and code (such as 🧪 FLAKY) at the top, as on its face
 - A tab's tooltip names its other panes by their titles, one per line, instead of by their programs
 - Float and Tiles layouts: a tab with several panes shows the other panes' icons before the focused pane's icon and title
 
