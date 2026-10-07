@@ -102,10 +102,10 @@ const RETRY_CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 const CAPTURED_VARS: [&str; 5] =
 	["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
 
-/// Brackets each of [`CAPTURED_VARS`] the login shell prints ([`login_vars`]),
-/// apart from whatever its startup files print.
+/// Brackets the environment the login shell prints ([`login_vars`]), apart
+/// from whatever its startup files print.
 #[cfg(unix)]
-const MARK: &str = "__tern_login_path__";
+const MARK: &str = "__tern_login_env__";
 
 /// A login shell pane's environment ([`local`]).
 #[cfg(unix)]
@@ -380,11 +380,10 @@ fn local() -> Vec<(String, String)> {
 }
 
 /// The [`CAPTURED_VARS`] `shell` has as an interactive login shell started
-/// with `env`, `None` for those it lacks or has empty: what `printenv` prints
-/// for each between [`MARK`] lines through `-l -i -c`, so what its startup
-/// files print is left out ([`marked`]). A variable it lacks is no error, even
-/// when its startup files turn on `set -e`. `None` when it fails, prints no
-/// `PATH` or takes longer than `timeout`.
+/// with `env`, `None` for those it lacks or has empty: what `env -0` prints
+/// between [`MARK`] lines through `-l -i -c`, so what its startup files print
+/// is left out ([`marked`]). `None` when it fails, prints no `PATH` or takes
+/// longer than `timeout`.
 ///
 /// The shell runs in a session of its own, without a terminal to take over
 /// when Tern has one. Once it has answered or run out of time, it goes with
@@ -404,16 +403,12 @@ fn login_vars(
 		.map(|(_, home)| home.as_str())
 		.filter(|home| Path::new(home).is_dir())
 		.unwrap_or("/");
-	let mut script = String::new();
-	for key in CAPTURED_VARS {
-		// `|| true`: a variable the shell lacks must not end the script under
-		// `set -e`, which would leave the marks after it out.
-		for part in ["echo ", MARK, "; printenv ", key, " || true; "] {
-			script.push_str(part);
-		}
-	}
-	script.push_str("echo ");
-	script.push_str(MARK);
+	// One line POSIX shells, fish and nu all run: `;` and single quotes, no
+	// `||` or `$`, and no command that fails (which ends it under `set -e`
+	// and in nu) as a variable the shell lacks is just not printed. `env` by
+	// path so no alias or builtin stands in; `-0` ends each entry with a NUL
+	// so a value keeps its newlines.
+	let script = format!("printf '{MARK}\\n'; /usr/bin/env -0; printf '{MARK}\\n'");
 	let mut command = Command::new(shell);
 	command
 		.args(["-l", "-i", "-c", &script])
@@ -490,29 +485,37 @@ fn login_vars(
 	vars
 }
 
-/// The [`CAPTURED_VARS`] between the [`MARK`]s in `out`, each the text
-/// between its mark and the next without the newline ending the mark and the
-/// one `printenv` ends the value with, once every mark is there and `PATH`
-/// (the first) is not empty; `None` for the empty others.
+/// The [`CAPTURED_VARS`] in the environment `env -0` printed after the first
+/// [`MARK`] line in `out`, `None` for those it lacks or has empty, once the
+/// closing mark is in and `PATH` (the first) is not empty.
+///
+/// Each `KEY=value` entry ends with a NUL, which no value holds, so a value
+/// keeps its newlines and spaces and the closing mark is the first entry that
+/// starts with a mark line.
 #[cfg(unix)]
 fn marked(out: &[u8]) -> Option<Vec<(&'static str, Option<String>)>> {
-	let out = String::from_utf8_lossy(out);
-	let parts: Vec<&str> = out.split(MARK).skip(1).collect();
-	// The last var's value is followed by a closing mark.
-	if parts.len() <= CAPTURED_VARS.len() {
-		return None;
+	let mark = MARK.as_bytes();
+	let is_mark = |line: &[u8]| {
+		line
+			.strip_prefix(mark)
+			.is_some_and(|rest| rest.starts_with(b"\n"))
+	};
+	let open = out.windows(mark.len() + 1).position(is_mark)?;
+	let mut vars: Vec<_> = CAPTURED_VARS.into_iter().map(|key| (key, None)).collect();
+	for entry in out[open + mark.len() + 1..].split(|&byte| byte == 0) {
+		if is_mark(entry) {
+			vars[0].1.as_ref()?;
+			return Some(vars);
+		}
+		let Some(eq) = entry.iter().position(|&byte| byte == b'=') else {
+			continue;
+		};
+		let (key, value) = (&entry[..eq], &entry[eq + 1..]);
+		if let Some(var) = vars.iter_mut().find(|(name, _)| name.as_bytes() == key) {
+			var.1 = (!value.is_empty()).then(|| String::from_utf8_lossy(value).into_owned());
+		}
 	}
-	let vars: Vec<_> = CAPTURED_VARS
-		.into_iter()
-		.zip(parts)
-		.map(|(key, part)| {
-			let line = part.strip_prefix('\n').unwrap_or(part);
-			let value = line.strip_suffix('\n').unwrap_or(line);
-			(key, (!value.is_empty()).then(|| value.to_owned()))
-		})
-		.collect();
-	vars[0].1.as_ref()?;
-	Some(vars)
+	None
 }
 
 /// `env` with the [`CAPTURED_VARS`] a login shell answered with
@@ -696,10 +699,10 @@ mod tests {
 	}
 
 	#[test]
-	fn the_vars_count_once_every_mark_is_in() {
-		let mark = |text: &str| marked(text.replace('M', MARK).as_bytes());
+	fn the_vars_count_once_the_closing_mark_is_in() {
+		let mark = |text: &str| marked(text.replace('#', MARK).as_bytes());
 		assert_eq!(
-			mark("motd\nM\n/a:/b\nM\nM\n/d\nM\nM\n\nM\nbye\n"),
+			mark("motd\n#\nHOME=/h\0XDG_DATA_HOME=/d\0PATH=/a:/b\0XDG_CONFIG_HOME=\0#\nbye\0\n"),
 			Some(vec![
 				("PATH", Some(String::from("/a:/b"))),
 				("XDG_CONFIG_HOME", None),
@@ -708,10 +711,11 @@ mod tests {
 				("XDG_CACHE_HOME", None),
 			])
 		);
-		assert_eq!(mark("motd\nM\n/a:/b\nM\nM\n/d\nM\nM\n"), None, "the end may still come");
-		assert_eq!(mark("M\n\nM\nM\nM\nM\nM\n"), None, "no PATH");
-		let spaced = mark("M\n/a\nM\n /c \nM\nM\nM\nM\n").expect("every mark is in");
-		assert_eq!(spaced[1].1.as_deref(), Some(" /c "), "only the framing goes");
+		assert_eq!(mark("motd\n#\nPATH=/a:/b\0XDG_DATA_HOME=/d\0#"), None, "the end may still come");
+		assert_eq!(mark("#\nHOME=/h\0PATH=\0#\n"), None, "no PATH");
+		let odd = mark("#\nPATH=/a\0F=x\n#\nPATH=/no\0XDG_DATA_HOME= /c=\n/d \0#\n").expect("closed");
+		assert_eq!(odd[0].1.as_deref(), Some("/a"), "a mark inside a value closes nothing");
+		assert_eq!(odd[2].1.as_deref(), Some(" /c=\n/d "), "only the framing goes");
 		assert_eq!(mark("no marks at all\n"), None);
 	}
 }

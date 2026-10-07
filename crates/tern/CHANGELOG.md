@@ -32,6 +32,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Focusing a picture in picture no longer renames its tab after it; the tab keeps the name and icon of the pane it floats over
 - omp's browser no longer takes your focus or switches you to its tab when the page it drives focuses a field: only a click into a page focuses it (macOS)
 - omp's browser loads the pages it opens while you're in another tab, instead of staying blank until you come back to the tab it floats over
+- Nushell as your login shell: Tern picks up its `PATH` again, so it finds omp and links `tern` into your `PATH`, instead of falling back to the system's
 
 ### Breaking Changes
 
