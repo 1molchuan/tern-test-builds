@@ -229,7 +229,7 @@ fn feed(screen: &mut Screen) {
 			out
 		});
 	let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
-	screen.feed(&apc("b", &format!("id={id};mime=image/png;"), &b64));
+	screen.feed(&apc("b", "mime=image/png;", &b64));
 	let nodes = [transcript(&id), dock(), layer()];
 	let frame = json!({"sf": "s1", "s": 1, "ops": [
 		["add", "main", "s1", null, nodes[0]],

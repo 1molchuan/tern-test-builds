@@ -594,35 +594,25 @@ impl Screen {
 		self.surface_changed(key);
 	}
 
-	/// `b`: one blob, base64, addressed by its sha256.
+	/// `b`: one blob, base64, named by the sha256 of its bytes. An `id`
+	/// parameter (older programs send one) is ignored.
 	fn surface_blob(&mut self, message: &Message) {
-		let Some(id) = message
-			.param("id")
-			.filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
-			.map(str::to_ascii_lowercase)
-		else {
-			self.surface_error(None, None, "blob without a sha256 id".into());
-			return;
-		};
 		if message.body.len() / 4 * 3 > MAX_BLOB + 3 {
-			self.surface_error(None, None, format!("blob {id} is over {MAX_BLOB} bytes"));
+			self.surface_error(None, None, format!("blob over {MAX_BLOB} bytes"));
 			return;
 		}
 		let bytes = match base64::engine::general_purpose::STANDARD.decode(&message.body) {
 			Ok(bytes) if bytes.len() <= MAX_BLOB => bytes,
 			Ok(_) => {
-				self.surface_error(None, None, format!("blob {id} is over {MAX_BLOB} bytes"));
+				self.surface_error(None, None, format!("blob over {MAX_BLOB} bytes"));
 				return;
 			},
 			Err(error) => {
-				self.surface_error(None, None, format!("blob {id}: {error}"));
+				self.surface_error(None, None, format!("malformed b body: {error}"));
 				return;
 			},
 		};
-		if crate::surface::sha256_hex(&bytes) != id {
-			self.surface_error(None, None, format!("blob {id} does not match its sha256"));
-			return;
-		}
+		let id = crate::surface::sha256_hex(&bytes);
 		let mime = message.param("mime").unwrap_or_default().to_owned();
 		self.surfaces.store_blob(id.clone(), mime, bytes);
 		if let (Some(dir), Some(blob)) = (&self.config.blob_cache, self.surfaces.blob(&id)) {

@@ -34,7 +34,7 @@ The parameters Tern reads:
 | Parameter | On | Meaning |
 | --- | --- | --- |
 | `c`, `m` | any verb | [Chunking](#chunking) |
-| `id`, `mime` | `b` | The blob's SHA-256 and MIME type ([Blobs](#blobs)) |
+| `mime` | `b` | The blob's MIME type ([Blobs](#blobs)) |
 | `key`, `buf`, `seeded` | `o` | Reserved for the snapshots Tern's session daemon replays, and read only there: on a program's `o` they are ignored. |
 
 | Verb | Direction | Meaning |
@@ -70,8 +70,7 @@ carrying `c=<chunk-id>` (a token you choose) and, on every chunk except the
 last, `m=1`. Tern joins the bodies byte by byte before parsing, so a split
 may fall inside a UTF-8 character, but not where the next chunk's body would
 start with a parameter-shaped segment (below). The joined message keeps the
-first chunk's other parameters (a blob's `id` and `mime`); later chunks' are
-ignored:
+first chunk's other parameters (a blob's `mime`); later chunks' are ignored:
 
 ```text
 ESC _ tsp;f;c=k7;m=1;{"sf":"s1","s":9,"ops":[["text","log","append","…first 65 000 bytes… ESC \
@@ -104,16 +103,18 @@ that size, but keep each chunk within `apc`.
 `b` sends binary data, an image an `image` node shows, once:
 
 ```text
-ESC _ tsp;b;id=<sha256 hex>;mime=image/png;<base64> ESC \
+ESC _ tsp;b;mime=image/png;<base64> ESC \
 ```
 
-- The body is standard base64 (`+/`, `=` padding, no line breaks).
-- `id` is the hex SHA-256 of the decoded bytes (64 digits; nodes name the
-  blob by its lowercase form). Tern rejects, with an `error` event, a blob
-  without a valid `id`, with bad base64, or whose bytes don't match `id`.
-  `mime` is optional.
-- A blob is at most 16 MiB decoded, and chunks like any message (`id` and
-  `mime` on the first chunk).
+- The body is standard base64 (`+/`, `=` padding, no line breaks). Tern
+  rejects bad base64 with an `error` event.
+- A blob's id is the lowercase hex SHA-256 of its decoded bytes (64 digits).
+  It isn't sent: Tern hashes what arrives, and you hash the bytes yourself to
+  name the blob in an `image` node or the `blobs` query. Tern ignores an `id`
+  parameter.
+- `mime` is optional.
+- A blob is at most 16 MiB decoded, and chunks like any message (`mime` on
+  the first chunk).
 - Blobs are content-addressed, shared by the pane's surfaces, and kept on
   disk by Tern, so a restored screen shows its images without a resend. Ask
   which you still need to send with the `blobs` query

@@ -74,10 +74,11 @@ pub(crate) fn frame(out: &mut Vec<u8>, seq: u64, ops: Vec<impl serde::Serialize>
 	message(out, "f", "", &format!("f{seq}"), body.to_string().as_bytes());
 }
 
-/// Blob `id` of type `mime`.
+/// Blob `data` of type `mime`; its `id` ([`blob_id`], which Tern computes
+/// itself) only names the chunks.
 pub(crate) fn blob(out: &mut Vec<u8>, id: &str, mime: &str, data: &[u8]) {
 	let b64 = base64::engine::general_purpose::STANDARD.encode(data);
-	let params = format!(";id={id};mime={}", mime.replace(';', ""));
+	let params = format!(";mime={}", mime.replace(';', ""));
 	message(out, "b", &params, &format!("b{}", &id[..id.len().min(8)]), b64.as_bytes());
 }
 
@@ -159,13 +160,7 @@ mod tests {
 		let mut out = Vec::new();
 		blob(&mut out, &blob_id(b"ABC"), "image/png", b"ABC");
 		let text = String::from_utf8(out).unwrap();
-		assert!(
-			text.starts_with(
-				"\x1b_tsp;b;id=b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78;\
-				 mime=image/png;QUJD\x1b\\"
-			),
-			"{text}"
-		);
+		assert_eq!(text, "\x1b_tsp;b;mime=image/png;QUJD\x1b\\");
 
 		let mut out = Vec::new();
 		close(&mut out, Some("boom\nat line 2"));

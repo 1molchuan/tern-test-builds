@@ -5,7 +5,7 @@
 //!   in `currentColor`): `display:true` as a centered display block, else
 //!   inline. A formula that does not typeset shows its source, titled with the
 //!   error. DOM: `div.sf-math[.display] > div.md > …`.
-//! - `image`: the blob `blob` (sha256 id of a `b` verb) decoded natively (PNG,
+//! - `image`: the blob `blob` (the sha256 of a `b` verb's bytes) decoded natively (PNG,
 //!   JPEG, GIF, WebP; at most [`MAX_SIDE`] px a side), uploaded premultiplied
 //!   and painted into a frame with the image's aspect ratio: `w`/`h` (source
 //!   px) give the natural size and ratio (else the decoded size), the frame

@@ -647,33 +647,35 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 }
 
 #[test]
-fn blobs_are_content_addressed_and_queryable() {
+fn blobs_are_named_by_their_sha256_and_queryable() {
 	use base64::Engine as _;
+	let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
 	let mut s = screen(20, 4, 10, crate::SURFACE_BUDGET);
 	let bytes = b"\x89PNG not really";
 	let id = super::sha256_hex(bytes);
-	let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-	s.feed(&chunks("b", "q", b64.as_bytes(), 5).pipe(|mut c| {
+	s.feed(&chunks("b", "q", b64(bytes).as_bytes(), 5).pipe(|mut c| {
 		// Every chunk carries the blob's parameters.
 		let text = String::from_utf8(std::mem::take(&mut c)).expect("ascii");
-		text
-			.replace("tsp;b;", &format!("tsp;b;id={id};mime=image/png;"))
-			.into_bytes()
+		text.replace("tsp;b;", "tsp;b;mime=image/png;").into_bytes()
 	}));
 	assert!(s.take_replies().is_empty());
 	let blob = s.surfaces().blob(&id).expect("stored");
 	assert_eq!((blob.mime(), blob.bytes()), ("image/png", &bytes[..]));
-	let forged = "0".repeat(64);
-	s.feed(&apc("b", &format!("id={forged}"), b64.as_bytes()));
+	// An `id` an older program still sends names nothing: the bytes do.
+	let other = b"other bytes";
+	let stale = "0".repeat(64);
+	s.feed(&apc("b", &format!("id={stale}"), b64(other).as_bytes()));
+	assert!(s.take_replies().is_empty());
+	assert!(s.surfaces().blob(&super::sha256_hex(other)).is_some());
+	s.feed(&apc("b", "", b"not base64!"));
 	let errors = messages(&s.take_replies());
 	assert!(
 		errors[0].1["msg"]
 			.as_str()
-			.is_some_and(|m| m.contains("sha256")),
+			.is_some_and(|m| m.starts_with("malformed b body")),
 		"{errors:?}"
 	);
-	assert!(s.surfaces().blob(&forged).is_none());
-	s.feed(&msg("q", &json!({"q": "blobs", "ids": [id, forged]})));
+	s.feed(&msg("q", &json!({"q": "blobs", "ids": [id, stale]})));
 	assert_eq!(messages(&s.take_replies())[0].1, json!({"r": "blobs", "have": [id]}));
 }
 
@@ -687,16 +689,16 @@ fn restored_screens_reload_blobs_from_the_blob_cache() {
 	let svg = br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>"#;
 	let (png_id, svg_id) = (super::sha256_hex(png), super::sha256_hex(svg));
 	let corrupt_id = super::sha256_hex(b"what the program sent");
-	let upload = |id: &str, mime: &str, bytes: &[u8]| {
+	let upload = |mime: &str, bytes: &[u8]| {
 		let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-		apc("b", &format!("id={id};mime={mime}"), b64.as_bytes())
+		apc("b", &format!("mime={mime}"), b64.as_bytes())
 	};
 	let image = |id: &str, blob: &str| json!(["add", id, "main", null, {"id": id, "k": "image", "p": {"blob": blob}}]);
 	let mut s = Screen::with_config(20, 4, config.clone());
 	s.set_surface_env(SurfaceEnv { enabled: true, ..SurfaceEnv::default() });
 	s.feed(&msg("o", &json!({"id": "s1"})));
-	s.feed(&upload(&png_id, "image/png", png));
-	s.feed(&upload(&svg_id, "image/svg+xml", svg));
+	s.feed(&upload("image/png", png));
+	s.feed(&upload("image/svg+xml", svg));
 	s.feed(&msg(
 		"f",
 		&json!({"sf": "s1", "s": 1, "ops": [

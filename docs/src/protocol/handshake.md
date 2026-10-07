@@ -91,7 +91,8 @@ only what's missing:
 ← ESC _ tsp;r;{"r":"blobs","have":["9f86d0…"]} ESC \
 ```
 
-`ids` are sha256 hex ids as the `b` verb names them. `have` lists the ones
+`ids` are blob ids, the lowercase hex SHA-256 of each blob's bytes
+([Blobs](transport.md#blobs)). `have` lists the ones
 Tern holds, in the order you asked. Asking counts as a use: when Tern
 evicts unreferenced blobs, least recently used first, the ones you just
 asked about go last.

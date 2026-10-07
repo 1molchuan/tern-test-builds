@@ -281,9 +281,9 @@ mod tests {
 
 	#[test]
 	fn parameters_stop_at_the_first_segment_that_is_not_one() {
-		let m = msg("b;id=ab;mime=image/png;QUJD");
+		let m = msg("b;c=ab;mime=image/png;QUJD");
 		assert_eq!(m.verb, "b");
-		assert_eq!(m.param("id"), Some("ab"));
+		assert_eq!(m.param("c"), Some("ab"));
 		assert_eq!(m.param("mime"), Some("image/png"));
 		assert_eq!(m.body, b"QUJD");
 		// A JSON body with `;` and `=` inside stays whole.
