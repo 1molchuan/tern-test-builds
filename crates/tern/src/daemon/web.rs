@@ -782,7 +782,7 @@ fn forward(
 					window,
 					fresh,
 				};
-				wire::write_frame(daemon, &hello.encode())?;
+				wire::write_frame(daemon, &hello.frame()?)?;
 			},
 			Ok(Request::Hello { .. }) => return Err(broken("a browser says hello as a window")),
 			_ if !greeted => return Err(broken("a request before the hello")),

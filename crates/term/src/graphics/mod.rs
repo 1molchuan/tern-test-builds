@@ -20,6 +20,7 @@ mod reply;
 use std::{sync::Arc, time::Duration};
 
 use stencil_color::{Rgba, Rgba8};
+use stencil_encoding::base64;
 use web_time::Instant;
 
 pub use self::{
@@ -28,7 +29,7 @@ pub use self::{
 };
 use self::{
 	command::{Action, Command, DeleteKind, Transmission},
-	image::{AnimationState, Frame, Image, ImageStore, storage_for},
+	image::{AnimationState, Frame, Image, ImageStore, frame_pixels, storage_for},
 	placement::{Placement, Resolved},
 	reply::{Code, Reply, ReplyHeader},
 };
@@ -113,6 +114,70 @@ pub struct Outcome {
 	/// A malformed command that was dropped, which kitty only logs. These never
 	/// produce a reply.
 	pub error:                Option<ParseError>,
+	/// The command's part in a direct upload, for relaying it to mirrors.
+	pub upload:               Option<Upload>,
+}
+
+/// A command's part in a direct upload of an image.
+///
+/// A direct upload is `a=t`, `a=T` or no `a` (not a query) with the image
+/// data in the escape codes; a host mirroring the screen relays it decoded
+/// instead of the escape codes ([`RelayedImage`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Upload {
+	/// The command started the upload.
+	pub first: bool,
+	/// For a first chunk, the size of the upload's image data when known up
+	/// front (uncompressed RGB or RGBA); zero otherwise.
+	pub size:  usize,
+	/// Where the upload stands after it.
+	pub state: UploadState,
+}
+
+/// Where a direct upload stands after one of its commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UploadState {
+	/// More chunks are to come.
+	Loading,
+	/// It is over: the image with this internal id holds its pixels
+	/// ([`Graphics::relay`]).
+	Stored(u64),
+	/// It is over and failed: refused, broken, or its image gone.
+	Failed,
+}
+
+/// The image of a direct upload a host decoded, relayed to a mirror.
+///
+/// [`Graphics::store_relayed`] takes it in where the upload's last chunk
+/// was, through the same steps the upload went through on the host, so both
+/// end in the same state without the mirror receiving or decoding the image
+/// data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayedImage {
+	/// Which of the host screen's relayed images it is: the reference the
+	/// mirror's output carries in place of the upload names it.
+	pub serial:  u64,
+	/// The control data (keys, no payload) of the command that started the
+	/// upload.
+	pub command: Vec<u8>,
+	/// Width in pixels.
+	pub width:   u32,
+	/// Height in pixels.
+	pub height:  u32,
+	/// Whether it was sent as RGB (`f=24`): no transparency, and three bytes
+	/// of the storage quota per pixel.
+	pub opaque:  bool,
+	/// Its RGBA8 pixels, as the host stored them.
+	pub pixels:  Arc<Vec<u8>>,
+}
+
+/// Where the image data of an upload comes from.
+#[derive(Clone, Copy, Debug)]
+enum Data<'a> {
+	/// The command's payload, still base64 encoded.
+	Payload(&'a [u8]),
+	/// The whole upload, decoded by a host ([`Graphics::store_relayed`]).
+	Relayed(&'a RelayedImage),
 }
 
 impl Outcome {
@@ -229,8 +294,8 @@ impl Graphics {
 	pub fn handle_command(&mut self, body: &[u8], ctx: &Ctx) -> Outcome {
 		let _span = tracing::trace_span!("kitty_graphics", bytes = body.len()).entered();
 		let mut outcome = Outcome::default();
-		let mut cmd = match command::parse(body) {
-			Ok(cmd) => cmd,
+		let (cmd, payload) = match command::parse(body) {
+			Ok(parsed) => parsed,
 			Err(e) => {
 				tracing::debug!(
 					kind = "kitty_graphics",
@@ -241,9 +306,6 @@ impl Graphics {
 				return outcome;
 			},
 		};
-		// Taking the payload out keeps the command cheap to clone for the
-		// chunked upload bookkeeping.
-		let payload = std::mem::take(&mut cmd.payload);
 		let generation = self.generation;
 		let mut reply = Reply::new();
 		if cmd.id != 0 && cmd.image_number != 0 {
@@ -260,12 +322,13 @@ impl Graphics {
 		let action = self.effective_action(&cmd);
 		match action {
 			Action::Transmit | Action::TransmitAndPut | Action::Query => {
-				self.handle_transmit(&cmd, &payload, ctx, action, &mut reply, &mut outcome);
+				let data = Data::Payload(payload);
+				self.handle_transmit(&cmd, data, ctx, action, &mut reply, &mut outcome);
 			},
 			Action::Put => self.handle_put_command(&cmd, ctx, &mut reply, &mut outcome),
 			Action::Delete => self.handle_delete(&cmd, ctx),
 			Action::Frame | Action::Animate | Action::Compose => {
-				self.handle_animation(&cmd, &payload, action, &mut reply, &mut outcome);
+				self.handle_animation(&cmd, payload, action, &mut reply, &mut outcome);
 			},
 		}
 		if !reply.is_ok() {
@@ -280,6 +343,50 @@ impl Graphics {
 			outcome.placeholders_changed = true;
 		}
 		outcome.changed |= self.generation != generation;
+		outcome
+	}
+
+	/// The image a direct upload stored ([`UploadState::Stored`]) as a
+	/// [`RelayedImage`] numbered `serial`, for a host to relay to its mirrors
+	/// in place of the upload that started with the control data `command`.
+	#[must_use]
+	pub fn relay(&self, internal_id: u64, serial: u64, command: Vec<u8>) -> Option<RelayedImage> {
+		let image = self.images.get(&internal_id)?;
+		Some(RelayedImage {
+			serial,
+			command,
+			width: image.width,
+			height: image.height,
+			opaque: image.root_frame.is_opaque,
+			pixels: Arc::clone(&image.root_frame.data),
+		})
+	}
+
+	/// Takes in a [`RelayedImage`] where the upload it stands for ended, as
+	/// a mirror of the host's screen: the upload starts, completes with the
+	/// host's pixels (neither received nor decoded here) and, for `a=T`, is
+	/// placed, exactly as on the host, which ran the same steps.
+	pub fn store_relayed(&mut self, image: &RelayedImage, ctx: &Ctx) -> Outcome {
+		let mut outcome = Outcome::default();
+		let size = (image.width as usize)
+			.checked_mul(image.height as usize)
+			.and_then(|pixels| pixels.checked_mul(4));
+		let Ok((cmd, _)) = command::parse(&image.command) else {
+			return outcome;
+		};
+		if size != Some(image.pixels.len()) {
+			tracing::warn!(serial = image.serial, "relayed image of the wrong size dropped");
+			return outcome;
+		}
+		let generation = self.generation;
+		let mut reply = Reply::new();
+		let action = self.effective_action(&cmd);
+		self.handle_transmit(&cmd, Data::Relayed(image), ctx, action, &mut reply, &mut outcome);
+		if cmd.unicode_placement {
+			outcome.placeholders_changed = true;
+		}
+		outcome.changed |= self.generation != generation;
+		outcome.upload = None;
 		outcome
 	}
 
@@ -304,7 +411,7 @@ impl Graphics {
 	fn handle_transmit(
 		&mut self,
 		cmd: &Command,
-		payload: &[u8],
+		data: Data<'_>,
 		ctx: &Ctx,
 		action: Action,
 		reply: &mut Reply,
@@ -319,7 +426,26 @@ impl Graphics {
 				return;
 			}
 		}
-		let added = self.handle_add(cmd, payload, iid, is_query, reply);
+		// What `handle_add` takes the command for: the start of an upload,
+		// or a chunk continuing the one in progress.
+		let direct = cmd.transmission.unwrap_or(Transmission::Direct) == Transmission::Direct;
+		let first = !(direct && self.loading.loading_for.is_some());
+		let added = self.handle_add(cmd, data, iid, is_query, reply);
+		if direct && !is_query {
+			let state = match added {
+				Some(image) => UploadState::Stored(image),
+				None if self.loading.loading_for.is_some() => UploadState::Loading,
+				None => UploadState::Failed,
+			};
+			let start = &self.loading.start_command;
+			let known = first && !start.compressed && start.format != FORMAT_PNG;
+			let size = if known && state == UploadState::Loading {
+				self.loading.data_size
+			} else {
+				0
+			};
+			outcome.upload = Some(Upload { first, size, state });
+		}
 		if self.loading.loading_for.is_none() {
 			self.loading.release_buffers();
 		}
@@ -356,11 +482,12 @@ impl Graphics {
 
 	/// Upload image data into an image, creating it or reusing the one with the
 	/// given client id. Returns the internal id of the image once its data is
-	/// complete.
+	/// complete: at once for a relayed upload, which starts with its command
+	/// and ends with the host's pixels.
 	fn handle_add(
 		&mut self,
 		cmd: &Command,
-		payload: &[u8],
+		data: Data<'_>,
 		iid: u32,
 		is_query: bool,
 		reply: &mut Reply,
@@ -442,6 +569,25 @@ impl Graphics {
 			}
 			loading_for.image
 		};
+		let payload = match data {
+			Data::Payload(payload) => payload,
+			Data::Relayed(relayed) => {
+				// The host's last chunk completed the upload here, decoding a
+				// PNG to these pixels.
+				self.loading.completed = true;
+				self.loading.loading_for = None;
+				if format == FORMAT_PNG {
+					self.loading.width = relayed.width;
+					self.loading.height = relayed.height;
+					self.loading.data_size = relayed.pixels.len();
+				}
+				let size = (relayed.width, relayed.height);
+				let pixels = Arc::clone(&relayed.pixels);
+				let transient = command.usage_hints & 1 != 0;
+				self.store_root_frame(image_id, size, relayed.opaque, pixels, transient, is_query);
+				return Some(image_id);
+			},
+		};
 		if !self.append_payload(command, payload, transmission, format, reply) {
 			return None;
 		}
@@ -474,25 +620,34 @@ impl Graphics {
 			std::mem::take(&mut self.loading.buf)
 		};
 		let transient = command.usage_hints & 1 != 0;
-		{
-			let image = self.images.get_mut(&image_id).expect("the image exists");
-			let frame_id = image.next_frame_id();
-			image.width = width;
-			image.height = height;
-			image.root_frame = Frame {
-				id: frame_id,
-				data: Arc::from(pixels.into_boxed_slice()),
-				is_opaque,
-				gap: 0,
-				transient,
-			};
-			if !is_query {
-				image.used_storage = required;
-				self.used_storage += required;
-			}
-			image.root_frame_data_loaded = true;
-		}
+		let pixels = frame_pixels(pixels);
+		self.store_root_frame(image_id, (width, height), is_opaque, pixels, transient, is_query);
 		Some(image_id)
+	}
+
+	/// Stores a finished upload's RGBA8 `pixels` of `width`×`height` as image
+	/// `image_id`'s root frame, counted against the storage quota (as RGB
+	/// when `is_opaque`) unless a query loaded them.
+	fn store_root_frame(
+		&mut self,
+		image_id: u64,
+		(width, height): (u32, u32),
+		is_opaque: bool,
+		pixels: Arc<Vec<u8>>,
+		transient: bool,
+		is_query: bool,
+	) {
+		let required = storage_for(width, height, is_opaque);
+		let image = self.images.get_mut(&image_id).expect("the image exists");
+		let frame_id = image.next_frame_id();
+		image.width = width;
+		image.height = height;
+		image.root_frame = Frame { id: frame_id, data: pixels, is_opaque, gap: 0, transient };
+		if !is_query {
+			image.used_storage = required;
+			self.used_storage += required;
+		}
+		image.root_frame_data_loaded = true;
 	}
 
 	/// Prepare the upload bookkeeping from the command that starts it.
@@ -507,7 +662,6 @@ impl Graphics {
 	) -> bool {
 		self.loading.clear();
 		self.loading.start_command = cmd.clone();
-		self.loading.start_command.payload = Vec::new();
 		self.loading.width = cmd.data_width;
 		self.loading.height = cmd.data_height;
 		match format {
@@ -548,7 +702,8 @@ impl Graphics {
 		true
 	}
 
-	/// Collect this chunk of the payload, decoding the medium it comes from.
+	/// Collect this chunk of the payload (still base64 encoded), decoding the
+	/// medium it comes from.
 	fn append_payload(
 		&mut self,
 		cmd: &Command,
@@ -559,22 +714,28 @@ impl Graphics {
 	) -> bool {
 		match transmission {
 			Transmission::Direct => {
-				if self
-					.loading
-					.buf_capacity
-					.saturating_sub(self.loading.buf.len())
-					< payload.len()
-				{
-					if self.loading.buf.len() + payload.len() > MAX_DATA_SZ || format != FORMAT_PNG {
+				if self.loading.buf.capacity() == 0 && !cmd.compressed && format != FORMAT_PNG {
+					// The first chunk: the pixels' size is known, so the buffer
+					// is allocated once and a complete upload fills it exactly,
+					// to be stored as it is.
+					self.loading.buf.reserve_exact(self.loading.data_size);
+				}
+				// Decoded straight into the buffer; the limits apply to the
+				// decoded length as if it had been appended afterwards.
+				let start = self.loading.buf.len();
+				base64::decode_prefix_into(payload, &mut self.loading.buf);
+				let decoded = self.loading.buf.len() - start;
+				if self.loading.buf_capacity.saturating_sub(start) < decoded {
+					if start + decoded > MAX_DATA_SZ || format != FORMAT_PNG {
+						self.loading.buf.truncate(start);
 						reply.fail(Code::EBig, "Too much data");
 						self.abort_loading();
 						return false;
 					}
 					self.loading.buf_capacity = (2 * self.loading.buf_capacity)
 						.min(MAX_DATA_SZ)
-						.max(self.loading.buf.len() + payload.len());
+						.max(start + decoded);
 				}
-				self.loading.buf.extend_from_slice(payload);
 				if !cmd.more {
 					self.loading.completed = true;
 					self.loading.loading_for = None;
@@ -582,14 +743,15 @@ impl Graphics {
 				true
 			},
 			Transmission::File | Transmission::TempFile | Transmission::Shm => {
-				if payload.len() > 2048 {
+				let (name, _) = base64::decode_prefix(payload);
+				if name.len() > 2048 {
 					reply.fail(Code::EInval, "Filename too long");
 					self.abort_loading();
 					return false;
 				}
 				match media::read_medium(
 					transmission,
-					&medium_name(payload),
+					&medium_name(&name),
 					cmd.data_offset,
 					cmd.data_size,
 				) {
@@ -1291,7 +1453,7 @@ impl Graphics {
 		let frame_id = image.next_frame_id();
 		image.frames.push(Frame {
 			id: frame_id,
-			data: Arc::from(pixels.into_boxed_slice()),
+			data: Arc::new(pixels),
 			is_opaque: canvas_is_opaque,
 			gap,
 			transient: transient || canvas_transient,
@@ -1327,25 +1489,20 @@ impl Graphics {
 			let image = self.images.get_mut(&image_id).expect("the image exists");
 			image.set_frame_gap(index, gap as i32);
 		}
-		let (mut pixels, old_is_opaque) = {
-			let image = self.images.get(&image_id).expect("the image exists");
-			let frame = image.frame_at(index).expect("the frame exists");
-			(frame.data.to_vec(), frame.is_opaque)
-		};
+		let atime = self.next_clock();
+		let image = self.images.get_mut(&image_id).expect("the image exists");
+		let frame = image.frame_at_mut(index).expect("the frame exists");
+		// Pixels the renderer still holds are copied before the edit, so its
+		// upload of the old frame stays valid and no longer matches.
 		blit(
-			&mut pixels,
+			Arc::make_mut(&mut frame.data).as_mut_slice(),
 			image_width,
 			image_height,
 			(cmd.x, cmd.y),
 			Blit { pixels: raw, stride: width, rect: Rect { x: 0, y: 0, width, height } },
 			alpha_blend && !is_opaque,
 		);
-		let atime = self.next_clock();
-		let image = self.images.get_mut(&image_id).expect("the image exists");
-		let frame = image.frame_at_mut(index).expect("the frame exists");
-		frame.data = Arc::from(pixels.into_boxed_slice());
 		// An edited frame keeps the opacity of the pixels it was composed onto,
-		frame.is_opaque = old_is_opaque;
 		frame.transient = frame.transient || transient;
 		image.atime = atime;
 		if image.current_frame_index == index {
@@ -1476,7 +1633,6 @@ impl Graphics {
 			return;
 		}
 		let source = source.clone();
-		let mut pixels = destination.data.to_vec();
 		if source.id == destination.id
 			&& src_x.max(dest_x) < src_x.min(dest_x) + width
 			&& src_y.max(dest_y) < src_y.min(dest_y) + height
@@ -1489,14 +1645,21 @@ impl Graphics {
 			outcome.reply = reply.finish(header, true);
 			return;
 		}
+		let (image_width, image_height) = (image.width, image.height);
+		let atime = self.next_clock();
+		let index = cmd.num_cells - 1;
+		let image = self.images.get_mut(&image_id).expect("the image exists");
+		let destination = image.frame_at_mut(index).expect("the frame exists");
+		// `source` holds the source frame's pixels, so composing a frame onto
+		// itself copies them first, as does a destination the renderer holds.
 		blit(
-			&mut pixels,
-			image.width,
-			image.height,
+			Arc::make_mut(&mut destination.data).as_mut_slice(),
+			image_width,
+			image_height,
 			(dest_x as u32, dest_y as u32),
 			Blit {
 				pixels: &source.data,
-				stride: image.width,
+				stride: image_width,
 				rect:   Rect {
 					x:      src_x as u32,
 					y:      src_y as u32,
@@ -1506,11 +1669,6 @@ impl Graphics {
 			},
 			cmd.cursor_movement == 0 && !source.is_opaque,
 		);
-		let atime = self.next_clock();
-		let index = cmd.num_cells - 1;
-		let image = self.images.get_mut(&image_id).expect("the image exists");
-		let destination = image.frame_at_mut(index).expect("the frame exists");
-		destination.data = Arc::from(pixels.into_boxed_slice());
 		destination.transient = source.transient || destination.transient;
 		image.atime = atime;
 		if image.current_frame_index == index {
@@ -2500,7 +2658,7 @@ pub struct ImageView<'a> {
 	/// blending it.
 	pub is_opaque:       bool,
 	/// The RGBA8 pixels, shared with the manager.
-	pub pixels:          &'a Arc<[u8]>,
+	pub pixels:          &'a Arc<Vec<u8>>,
 	/// Whether the image asked to be evicted first.
 	pub transient:       bool,
 	/// How many placements the image has.
@@ -2577,8 +2735,9 @@ pub struct PlacementView {
 	pub image_width:           u32,
 	/// The height of the image in pixels.
 	pub image_height:          u32,
-	/// The RGBA8 pixels of the image, shared with the manager.
-	pub pixels:                Arc<[u8]>,
+	/// The RGBA8 pixels of the image, shared with the manager; the allocation
+	/// identifies the frame, a changed frame gets a new one.
+	pub pixels:                Arc<Vec<u8>>,
 }
 
 impl PlacementView {
@@ -2758,14 +2917,14 @@ mod tests {
 		let image = game.image_by_id(5).expect("the image is stored");
 		assert_eq!((image.width, image.height), (2, 1));
 		assert!(image.is_opaque, "RGB has no alpha channel");
-		assert_eq!(image.pixels.as_ref(), &[255, 0, 0, 255, 0, 0, 255, 255]);
+		assert_eq!(image.pixels.as_slice(), &[255, 0, 0, 255, 0, 0, 255, 255]);
 		assert_eq!(image.used_storage, 6);
 		// RGBA keeps its alpha channel and is not opaque.
 		let outcome = send(&mut game, &ctx, "a=t,f=32,i=6,s=1,v=1", &[1, 2, 3, 128]);
 		assert_eq!(reply(&outcome), "\u{1b}_Gi=6;OK\u{1b}\\");
 		let image = game.image_by_id(6).expect("the image is stored");
 		assert!(!image.is_opaque);
-		assert_eq!(image.pixels.as_ref(), &[1, 2, 3, 128]);
+		assert_eq!(image.pixels.as_slice(), &[1, 2, 3, 128]);
 		assert_eq!(image.used_storage, 4);
 		assert_eq!(game.used_storage(), 10);
 	}
@@ -2786,6 +2945,44 @@ mod tests {
 		assert_eq!(reply(&last), "\u{1b}_Gi=1;OK\u{1b}\\");
 		assert_eq!(pixels(&game, 1), data);
 		assert_eq!(game.image_count(), 1);
+	}
+
+	#[test]
+	fn a_finished_upload_is_stored_in_the_buffer_it_arrived_in() {
+		let mut game = Graphics::new();
+		let ctx = ctx();
+		let data = rgba(2, 2);
+		send(&mut game, &ctx, "a=t,f=32,i=1,s=2,v=2,m=1", &data[0..8]);
+		let buffer = game.loading.buf.as_ptr();
+		send(&mut game, &ctx, "m=0", &data[8..16]);
+		let image = game.image_by_id(1).expect("the image is stored");
+		assert_eq!(image.pixels.as_slice(), data);
+		assert_eq!(image.pixels.as_ptr(), buffer, "the pixels are not copied");
+		assert_eq!(image.pixels.capacity(), data.len(), "the buffer has no slack");
+	}
+
+	#[test]
+	fn chunks_decode_into_the_reserved_buffer_without_regrowing_it() {
+		let mut game = Graphics::new();
+		let ctx = ctx();
+		// 4000 bytes: the last chunk is padded, as a client's would be.
+		let data: Vec<u8> = (0..=255u8).cycle().take(4000).collect();
+		let mut chunks = data.chunks(768);
+		send(&mut game, &ctx, "a=t,f=32,i=1,s=40,v=25,m=1", chunks.next().unwrap());
+		let buffer = game.loading.buf.as_ptr();
+		assert_eq!(game.loading.buf.capacity(), data.len());
+		let last = chunks.len() - 1;
+		for (i, chunk) in chunks.enumerate() {
+			let more = if i == last { "m=0" } else { "m=1" };
+			send(&mut game, &ctx, more, chunk);
+			if i != last {
+				assert_eq!(game.loading.buf.as_ptr(), buffer, "chunk {i} regrew the buffer");
+			}
+		}
+		let image = game.image_by_id(1).expect("the image is stored");
+		assert_eq!(image.pixels.as_slice(), data);
+		assert_eq!(image.pixels.as_ptr(), buffer, "the buffer never moved");
+		assert_eq!(image.pixels.capacity(), data.len(), "the buffer never grew");
 	}
 
 	#[test]

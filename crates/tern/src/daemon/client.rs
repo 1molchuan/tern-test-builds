@@ -37,7 +37,7 @@ use stencil_platform::{AgentError, user::Env};
 use stencil_screen::{Mirror, proto as screen};
 use stencil_term::{
 	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, PromptConfig, RelayedBlob,
-	Screen, Terminal,
+	RelayedImage, Screen, Terminal,
 };
 
 #[cfg(unix)]
@@ -351,7 +351,10 @@ struct Socket(Mutex<Stream>);
 #[cfg(not(target_arch = "wasm32"))]
 impl Transport for Socket {
 	fn send(&self, request: &Request) {
-		let _ = wire::write_frame(&mut *self.0.lock(), &request.encode());
+		// Built before taking the lock: the writer waits only for the write.
+		if let Ok(frame) = request.frame() {
+			let _ = wire::write_frame(&mut *self.0.lock(), &frame);
+		}
 	}
 
 	fn close(&self) {
@@ -805,6 +808,20 @@ impl Shared {
 			Reply::Blob { pane, id, mime, bytes } => {
 				if let Some(inbox) = self.inboxes.lock().get(&pane) {
 					inbox.push_blob(RelayedBlob { id, mime, bytes: Arc::from(&*bytes) });
+				}
+			},
+			Reply::Image { pane, serial, command, width, height, opaque, pixels } => {
+				if let Some(inbox) = self.inboxes.lock().get(&pane) {
+					inbox.push_image(RelayedImage {
+						serial,
+						command: Vec::from(command),
+						width,
+						height,
+						opaque,
+						// The frame's pixels: at most one copy, out of the frame
+						// the reply was decoded from.
+						pixels: Arc::new(Vec::from(pixels)),
+					});
 				}
 			},
 			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
@@ -1460,7 +1477,7 @@ impl Client {
 				window: window.to_owned(),
 				fresh: attach == Attach::Fresh,
 			}
-			.encode(),
+			.frame()?,
 		)?;
 		let malformed = |e: DecodeError| io::Error::new(io::ErrorKind::InvalidData, e);
 		let first = match wire::read_frame(&mut stream) {

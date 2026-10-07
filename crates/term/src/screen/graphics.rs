@@ -4,37 +4,196 @@
 //! scroll, disappear on the erase and reset commands, are relaid out when the
 //! grid or the cell size changes, and the visible rows are rescanned for
 //! Unicode placeholders before a frame is drawn.
+//!
+//! A screen a host mirrors elsewhere relays the direct uploads it decoded
+//! ([`Screen::take_relayed_images`]); the mirror's output carries a
+//! reference where each ended ([`crate::parser::IMAGE_REF`]), which takes
+//! in the image the host relayed ([`Screen::queue_relayed_image`]).
+
+use std::collections::VecDeque;
 
 use web_time::Instant;
 
 use super::Screen;
 use crate::{
 	cell::Line,
-	graphics::{CellSize, Ctx, Graphics, ImageView, PlacementView, Scroll},
+	graphics::{
+		CellSize, Ctx, Graphics, ImageView, Outcome, PlacementView, RelayedImage, Scroll, Upload,
+		UploadState,
+	},
+	parser::Chunk,
 };
+
+/// A screen's side of relaying direct uploads (see the module docs).
+#[derive(Debug, Default)]
+pub(crate) struct ImageRelay {
+	/// Whether the output being parsed is copied for mirrors that take
+	/// images relayed.
+	on:       bool,
+	/// The control data of the command that started the upload in progress,
+	/// kept while relaying.
+	command:  Option<Vec<u8>>,
+	/// The serial the next relayed image gets.
+	next:     u64,
+	/// The images the output being parsed completed, until its copy tells
+	/// which it referenced.
+	made:     Vec<RelayedImage>,
+	/// The images referenced, until [`Screen::take_relayed_images`].
+	relayed:  Vec<RelayedImage>,
+	/// Images a host relayed to this screen, until their reference comes.
+	incoming: VecDeque<RelayedImage>,
+}
+
+impl ImageRelay {
+	/// Whether the output about to be parsed is copied for mirrors that take
+	/// images relayed.
+	pub(crate) fn relaying(&mut self, on: bool) {
+		if !on {
+			self.command = None;
+		}
+		self.on = on;
+	}
+
+	/// The copy of the output just parsed referenced the images `serials`:
+	/// they are relayed, the other images it completed are not.
+	pub(crate) fn referenced(&mut self, serials: &[u64]) {
+		for image in self.made.drain(..) {
+			if serials.contains(&image.serial) {
+				self.relayed.push(image);
+			}
+		}
+	}
+
+	/// What `upload`, the outcome of the graphics command `body` (after the
+	/// `G`), was to the images relayed: its first chunk's control data is
+	/// kept, and the image its last chunk stored is relayed from `graphics`.
+	fn chunk(&mut self, body: &[u8], upload: Upload, graphics: &Graphics) -> Chunk {
+		if !self.on {
+			return Chunk::None;
+		}
+		let first = upload.first;
+		// The escape codes the upload is expected to take: chunks like its
+		// first one until its data is in.
+		let mut size = 0;
+		if first {
+			let control = memchr::memchr(b';', body).map_or(body, |end| &body[..end]);
+			let encoded = upload.size.div_ceil(3) * 4;
+			size = match body.len().saturating_sub(control.len() + 1) {
+				0 => encoded,
+				payload => encoded.div_ceil(payload) * (body.len() + 5),
+			};
+			self.command = Some(control.to_vec());
+		}
+		match upload.state {
+			UploadState::Loading => Chunk::More { first, size },
+			UploadState::Failed => {
+				self.command = None;
+				Chunk::Ended { first }
+			},
+			UploadState::Stored(image) => {
+				let relayed = self
+					.command
+					.take()
+					.and_then(|command| graphics.relay(image, self.next, command));
+				let Some(relayed) = relayed else {
+					return Chunk::Ended { first };
+				};
+				let serial = relayed.serial;
+				self.next += 1;
+				self.made.push(relayed);
+				Chunk::Relayed { first, serial }
+			},
+		}
+	}
+
+	/// The image a host relayed as `serial`, dropping those queued before it
+	/// (whose references never came).
+	fn take(&mut self, serial: u64) -> Option<RelayedImage> {
+		let at = self
+			.incoming
+			.iter()
+			.position(|image| image.serial == serial)?;
+		self.incoming.drain(..at);
+		self.incoming.pop_front()
+	}
+}
 
 /// The codepoint that marks a cell as a Unicode placeholder for an image, the
 /// `U+10EEEE` of [`crate::graphics::placeholders_in_row`].
 const PLACEHOLDER_CHAR: char = '\u{10EEEE}';
 
 impl Screen {
-	pub(super) fn apc_dispatch(&mut self, data: &[u8]) {
+	/// An APC string (kitty graphics commands start with `G`), and what it
+	/// was to a direct upload this screen relays.
+	pub(super) fn apc_dispatch(&mut self, data: &[u8]) -> Chunk {
 		let Some(body) = data.strip_prefix(b"G") else {
+			return Chunk::None;
+		};
+		let ctx = self.graphics_ctx();
+		let mut outcome = self.graphics_mut().handle_command(body, &ctx);
+		let chunk = match outcome.upload {
+			Some(upload) => {
+				let graphics = if self.main_stash.is_some() {
+					&self.graphics_alt
+				} else {
+					&self.graphics_main
+				};
+				self.image_relay.chunk(body, upload, graphics)
+			},
+			None => Chunk::None,
+		};
+		self.graphics_outcome(&mut outcome);
+		chunk
+	}
+
+	/// A reference to a relayed image ([`crate::parser::IMAGE_REF`], `serial`
+	/// the rest of its APC data): the image a host relayed under that serial
+	/// is taken in where the upload it stands for ended. Without one (this
+	/// is no mirror, or a program wrote it) nothing happens.
+	pub(super) fn image_ref_apc(&mut self, serial: &[u8]) {
+		let Some(serial) = std::str::from_utf8(serial)
+			.ok()
+			.and_then(|serial| serial.parse().ok())
+		else {
 			return;
 		};
-		let ctx = Ctx {
+		let Some(image) = self.image_relay.take(serial) else {
+			return;
+		};
+		let ctx = self.graphics_ctx();
+		let mut outcome = self.graphics_mut().store_relayed(&image, &ctx);
+		self.graphics_outcome(&mut outcome);
+	}
+
+	/// Queues an image a host relayed ([`crate::Inbox::push_image`]) for the
+	/// reference to it in the output that follows.
+	pub(crate) fn queue_relayed_image(&mut self, image: RelayedImage) {
+		self.image_relay.incoming.push_back(image);
+	}
+
+	/// Takes the images of the direct uploads this screen relayed since the
+	/// last call, oldest first, for a host mirroring it elsewhere: the
+	/// imageless copy of its output ([`crate::Tee::imageless`]) refers to
+	/// them in place of the uploads. Mirrors take them in with
+	/// [`crate::Inbox::push_image`], before that output.
+	pub fn take_relayed_images(&mut self) -> Vec<RelayedImage> {
+		std::mem::take(&mut self.image_relay.relayed)
+	}
+
+	/// The screen as a graphics command sees it.
+	const fn graphics_ctx(&self) -> Ctx {
+		Ctx {
 			cursor_row: self.cursor.row as u32,
 			cursor_col: self.cursor.col as u32,
 			rows:       self.rows as u32,
 			cols:       self.cols as u32,
 			cell:       self.cell_px,
-		};
-		let alt = self.main_stash.is_some();
-		let mut outcome = if alt {
-			self.graphics_alt.handle_command(body, &ctx)
-		} else {
-			self.graphics_main.handle_command(body, &ctx)
-		};
+		}
+	}
+
+	/// Acts on what a graphics command did: queues its reply and moves the
+	/// cursor as it asks.
+	fn graphics_outcome(&mut self, outcome: &mut Outcome) {
 		if let Some(reply) = outcome.reply.take() {
 			self.replies.extend_from_slice(&reply);
 		}
@@ -267,7 +426,7 @@ mod tests {
 	use stencil_encoding::base64::{Engine as _, STANDARD};
 
 	use super::*;
-	use crate::{config::Config, graphics::CellSize};
+	use crate::{Inbox, Terminal, config::Config, graphics::CellSize, pty::Silent};
 
 	/// A four by five cell screen whose cells are ten by twenty pixels.
 	fn screen() -> Screen {
@@ -589,5 +748,286 @@ mod tests {
 			replies(&mut screen),
 			"\u{1b}_Gi=1;EINVAL:The destination rectangle is out of bounds\u{1b}\\"
 		);
+	}
+
+	/// `keys` uploading `data` base64 encoded in chunks of `size` bytes, the
+	/// chunks after the first with only `m`, as kitty clients send them.
+	fn chunked(keys: &str, data: &[u8], size: usize) -> Vec<Vec<u8>> {
+		let encoded = STANDARD.encode(data);
+		let parts: Vec<&[u8]> = if encoded.is_empty() {
+			vec![&[]]
+		} else {
+			encoded.as_bytes().chunks(size).collect()
+		};
+		let last = parts.len() - 1;
+		parts
+			.into_iter()
+			.enumerate()
+			.map(|(at, part)| {
+				let more = u8::from(at < last);
+				let keys = if at == 0 {
+					format!("{keys},m={more}")
+				} else {
+					format!("m={more}")
+				};
+				[&b"\x1b_G"[..], keys.as_bytes(), b";", part, b"\x1b\\"].concat()
+			})
+			.collect()
+	}
+
+	/// A screen relaying images, as the daemon's are, and a mirror of it fed
+	/// its imageless output and what it relays, as a window's is.
+	struct Mirrored {
+		/// The host's screen.
+		host:      Screen,
+		/// The mirror.
+		mirror:    Terminal,
+		/// What the mirror is fed.
+		inbox:     Inbox,
+		/// All the imageless output.
+		imageless: Vec<u8>,
+		/// The serials of the images relayed.
+		relayed:   Vec<u64>,
+	}
+
+	impl Mirrored {
+		/// Host and mirror screens of ten by four cells made with `config`.
+		fn new(config: &Config) -> Self {
+			let made = |config: Config| {
+				let mut screen = Screen::with_config(10, 4, config);
+				screen.set_cell_size(CellSize::new(10, 20));
+				screen.set_surface_env(crate::SurfaceEnv { enabled: true, ..Default::default() });
+				screen
+			};
+			let host = made(Config { relay_blobs: true, ..config.clone() });
+			let inbox = Inbox::new();
+			let mirror = Terminal::remote(made(config.clone()), Box::new(Silent), &inbox);
+			Self { host, mirror, inbox, imageless: Vec::new(), relayed: Vec::new() }
+		}
+
+		/// The host parses `bytes`; the mirror is handed what it relays.
+		fn feed(&mut self, bytes: &[u8]) {
+			let mut out = Vec::new();
+			self.host.feed_tee(bytes, None, Some(&mut out));
+			drop(self.host.take_replies());
+			for blob in self.host.take_relayed_blobs() {
+				self.inbox.push_blob(blob);
+			}
+			for image in self.host.take_relayed_images() {
+				self.relayed.push(image.serial);
+				self.inbox.push_image(image);
+			}
+			self.inbox.push(&out);
+			self.imageless.extend_from_slice(&out);
+		}
+
+		/// The mirror parses everything it was handed.
+		fn settle(&mut self) {
+			self.mirror.pump();
+			while self.mirror.backlogged() {
+				self.mirror.pump();
+			}
+		}
+	}
+
+	/// What the output decides of a screen: its text and cursor, and both
+	/// buffers' images, placements and upload bookkeeping.
+	fn state(screen: &Screen) -> String {
+		let text: Vec<String> = (0..screen.rows())
+			.map(|row| screen.runs(row).into_iter().map(|run| run.text).collect())
+			.collect();
+		format!(
+			"{text:?}\n{:?} {} {}\n{:?}\n{:?}",
+			screen.cursor(),
+			screen.history_len(),
+			screen.alt_screen(),
+			screen.graphics_main,
+			screen.graphics_alt
+		)
+	}
+
+	#[test]
+	fn a_chunked_upload_reaches_a_mirror_as_one_reference() {
+		// As `kitten __benchmark__ images` sends them, smaller.
+		let data: Vec<u8> = (0..64 * 64 * 4).map(|n: u32| n.to_le_bytes()[0]).collect();
+		let upload = chunked("a=t,f=32,s=64,v=64,i=1,q=2", &data, 4096).concat();
+		let delete = &b"\x1b_Ga=d,d=A\x1b\\"[..];
+		let raw = [&upload[..], delete, &upload[..], delete, &upload[..]].concat();
+		let mut mirrored = Mirrored::new(&Config::default());
+		for read in raw.chunks(1000) {
+			mirrored.feed(read);
+			mirrored.mirror.pump();
+		}
+		mirrored.settle();
+		// Neither the base64 nor the escape codes of the uploads reach the
+		// mirror, only a reference to each where it ended.
+		let reference = |serial| format!("\x1b_tern;img;{serial}\x1b\\");
+		let delete = String::from_utf8_lossy(delete);
+		assert_eq!(
+			String::from_utf8_lossy(&mirrored.imageless),
+			format!("{}{delete}{}{delete}{}", reference(0), reference(1), reference(2))
+		);
+		assert_eq!(mirrored.relayed, [0, 1, 2]);
+		let mut alone = Screen::new(10, 4);
+		alone.set_cell_size(CellSize::new(10, 20));
+		alone.feed(&raw);
+		assert_eq!(state(mirrored.mirror.screen()), state(&alone));
+		assert_eq!(state(&mirrored.host), state(&alone));
+		let image = mirrored
+			.mirror
+			.screen()
+			.graphics_main
+			.image_by_id(1)
+			.expect("the image");
+		assert_eq!(image.pixels.as_slice(), data);
+	}
+
+	#[test]
+	fn mirrors_fed_imageless_output_and_relayed_images_match_the_screen() {
+		use crate::surface::sha256_hex;
+
+		/// A deterministic xorshift generator.
+		struct Rng(u64);
+		impl Rng {
+			fn next(&mut self) -> u64 {
+				self.0 ^= self.0 << 13;
+				self.0 ^= self.0 >> 7;
+				self.0 ^= self.0 << 17;
+				self.0
+			}
+
+			fn below(&mut self, limit: usize) -> usize {
+				usize::try_from(self.next() % limit as u64).expect("fits")
+			}
+		}
+
+		/// `rgba` (`width`×`height`) as a PNG file.
+		fn png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+			let mut out = Vec::new();
+			let mut encoder = png::Encoder::new(&mut out, width, height);
+			encoder.set_color(png::ColorType::Rgba);
+			encoder.set_depth(png::BitDepth::Eight);
+			let mut writer = encoder.write_header().expect("a PNG header");
+			writer.write_image_data(rgba).expect("PNG data");
+			drop(writer);
+			out
+		}
+
+		let config = Config { surfaces: true, scrollback_lines: 20, ..Config::default() };
+		let mut relayed = 0;
+		for seed in 1..=80_u64 {
+			let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+			let mut raw = Vec::new();
+			for _ in 0..24 {
+				let id = 1 + rng.below(3);
+				let (w, h) = (1 + rng.below(4), 1 + rng.below(3));
+				let rgba: Vec<u8> = (0..w * h * 4)
+					.map(|_| rng.next().to_le_bytes()[0])
+					.collect();
+				let size = 4 * (1 + rng.below(6));
+				let rgba_keys = format!("f=32,s={w},v={h},i={id}");
+				let chunks = match rng.below(17) {
+					0 => vec!["text é\r\n\x1b[1mb\x1b[m ".as_bytes().to_vec()],
+					1 => chunked(&format!("a=t,{rgba_keys},q=2"), &rgba, size),
+					// Placed where the text around it puts the cursor.
+					2 => {
+						let mut chunks = chunked(&format!("a=T,{rgba_keys},X=3,z=-1"), &rgba, size);
+						chunks.insert(0, b"x".to_vec());
+						chunks.push(b"y\r\n".to_vec());
+						chunks
+					},
+					3 => {
+						let rgb: Vec<u8> = rgba.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+						chunked(&format!("a=T,f=24,s={w},v={h},i={id}"), &rgb, size)
+					},
+					4 => chunked(&format!("a=t,f=100,i={id}"), &png(w as u32, h as u32, &rgba), size),
+					5 => {
+						let deflated = miniz_oxide::deflate::compress_to_vec_zlib(&rgba, 6);
+						chunked(&format!("a=t,o=z,{rgba_keys}"), &deflated, size)
+					},
+					// Refused or broken uploads.
+					6 => match rng.below(4) {
+						0 => chunked(&format!("a=t,{rgba_keys}"), &rgba[1..], size),
+						1 => chunked(&format!("a=t,f=7,s=1,v=1,i={id}"), b"abc", size),
+						2 => chunked(&format!("a=T,f=32,s=20000,v=1,i={id}"), &rgba, size),
+						_ => chunked(&format!("a=t,f=100,i={id}"), b"not a PNG", size),
+					},
+					7 => vec![
+						[&b"\x1b_Ga=d,d=A\x1b\\"[..], b"\x1b_Ga=d\x1b\\"][rng.below(2)].to_vec(),
+						format!("\x1b_Ga=d,d=I,i={id}\x1b\\").into_bytes(),
+					],
+					8 => vec![format!("\x1b_Ga=p,i={id},c=1,r=1\x1b\\").into_bytes()],
+					// An upload something else interrupts, which aborts it or
+					// not.
+					9 => {
+						let mut chunks = chunked(&format!("a=T,{rgba_keys}"), &rgba, size);
+						let between: &[u8] = [
+							&b"z"[..],
+							b"\x1b[?1049h",
+							b"\x1b_Ga=d\x1b\\",
+							b"\x1b_tern;img;0\x1b\\",
+							b"\x1b_Ga=p,i=1\x1b\\",
+						][rng.below(5)];
+						chunks.insert(1.min(chunks.len()), between.to_vec());
+						chunks
+					},
+					10 => {
+						let blob = &rgba[..rgba.len().min(9)];
+						let body = STANDARD.encode(blob);
+						vec![format!("\x1b_tsp;b;mime=image/png;{body}\x1b\\").into_bytes()]
+					},
+					// A reference the program wrote itself.
+					11 => vec![format!("\x1b_tern;img;{}\x1b\\", rng.below(4)).into_bytes()],
+					12 => vec![[&b"\x1b[?1049h"[..], b"\x1b[?1049l"][rng.below(2)].to_vec()],
+					13 => vec![apc(&format!("a=f,{rgba_keys}"), &rgba)],
+					14 => vec![apc(&format!("a=q,{rgba_keys}"), &rgba)],
+					15 => chunked(&format!("a=T,I=7,f=32,s={w},v={h}"), &rgba, size),
+					_ => chunked(&format!("a=t,i={id},f=32,s=2,v=1"), &[1, 2, 3, 4, 5, 6, 7, 8], 4),
+				};
+				raw.extend(chunks.concat());
+			}
+			raw.extend_from_slice(b"\r\nend");
+
+			// The host parses the output in reads of any size; the mirror is
+			// fed what the host relays, pumping now and then.
+			let mut mirrored = Mirrored::new(&config);
+			let max = [1, 2, 7, 40, 600, 5000][rng.below(6)];
+			let mut at = 0;
+			while at < raw.len() {
+				let end = raw.len().min(at + 1 + rng.below(max));
+				mirrored.feed(&raw[at..end]);
+				if rng.below(3) == 0 {
+					mirrored.mirror.pump();
+				}
+				at = end;
+			}
+			mirrored.settle();
+			let mut alone = Screen::with_config(10, 4, config.clone());
+			alone.set_cell_size(CellSize::new(10, 20));
+			alone.set_surface_env(crate::SurfaceEnv { enabled: true, ..Default::default() });
+			alone.feed(&raw);
+			let want = state(&alone);
+			assert_eq!(state(&mirrored.host), want, "seed {seed}: the host");
+			assert_eq!(state(mirrored.mirror.screen()), want, "seed {seed}, reads up to {max}");
+			let blobs = |s: &Screen| -> Vec<String> {
+				let mut ids: Vec<String> = s
+					.surfaces()
+					.blobs
+					.values()
+					.map(|b| sha256_hex(b.bytes()))
+					.collect();
+				ids.sort();
+				ids
+			};
+			assert_eq!(blobs(mirrored.mirror.screen()), blobs(&alone), "seed {seed}");
+			// One reference per image relayed; the program's own are emptied.
+			let references = mirrored
+				.imageless
+				.windows(11)
+				.filter(|w| w == b"\x1b_tern;img;");
+			assert_eq!(references.count(), mirrored.relayed.len(), "seed {seed}");
+			relayed += mirrored.relayed.len();
+		}
+		assert!(relayed > 100, "{relayed} images relayed");
 	}
 }

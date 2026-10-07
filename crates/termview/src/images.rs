@@ -33,7 +33,7 @@ struct Upload {
 	/// The screen's id of the image.
 	image:  u64,
 	/// The frame's pixels; held so the allocation identifies the frame.
-	pixels: Arc<[u8]>,
+	pixels: Arc<Vec<u8>>,
 	/// Its upload.
 	key:    ImageKey,
 }

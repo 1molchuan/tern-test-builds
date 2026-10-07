@@ -8,7 +8,6 @@ use std::{
 	fs::{self, OpenOptions},
 	io::{self, Write as _},
 	path::PathBuf,
-	sync::Arc,
 	thread,
 };
 
@@ -20,7 +19,7 @@ use super::{Daemon, Reply, expand_home};
 /// One chunk for the writer thread.
 pub(super) struct PutJob {
 	/// The client's writer.
-	tx:     Sender<Arc<[u8]>>,
+	tx:     Sender<Bytes>,
 	/// The request to answer.
 	id:     u64,
 	/// The file, home expanded.
@@ -127,6 +126,6 @@ impl PutJob {
 }
 
 /// Sends `reply` to a client's writer.
-fn answer(tx: &Sender<Arc<[u8]>>, reply: Reply) {
-	let _ = tx.send(Arc::from(reply.encode()));
+fn answer(tx: &Sender<Bytes>, reply: Reply) {
+	super::queue(tx, &reply);
 }

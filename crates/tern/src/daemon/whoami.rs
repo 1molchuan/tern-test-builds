@@ -65,7 +65,7 @@ fn ask(socket: &std::path::Path, pane: u64) -> std::io::Result<Reply> {
 	let mut stream = transport::connect(socket)?;
 	stream.set_read_timeout(Some(TIMEOUT))?;
 	stream.set_write_timeout(Some(TIMEOUT))?;
-	wire::write_frame(&mut stream, &Request::Whoami { pane }.encode())?;
+	wire::write_frame(&mut stream, &Request::Whoami { pane }.frame()?)?;
 	let payload = bytes::Bytes::from(wire::read_frame(&mut stream)?);
 	Reply::decode(payload).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }

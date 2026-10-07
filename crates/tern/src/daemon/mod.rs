@@ -101,7 +101,10 @@
 //! every pane's output is teed to every window as
 //! [`Reply::Output`](wire::Reply::Output) (raw, or for a window at
 //! [`wire::BLOB_LEVEL`] without the TSP `b` messages whose images came
-//! just before as [`Reply::Blob`](wire::Reply::Blob)s), exits as
+//! just before as [`Reply::Blob`](wire::Reply::Blob)s, and for one at
+//! [`wire::IMAGE_LEVEL`] also with a reference in place of each kitty
+//! graphics upload whose decoded image came just before as a
+//! [`Reply::Image`](wire::Reply::Image)), exits as
 //! [`Reply::Exited`](wire::Reply::Exited), and panes other windows start
 //! arrive as a `Snapshot` of their blank screen before their first output.
 //! Whether a pane's program waits for a password (its terminal reads a line

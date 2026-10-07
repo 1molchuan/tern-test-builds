@@ -54,8 +54,7 @@ unsafe impl Sync for Socket {}
 
 impl Transport for Socket {
 	fn send(&self, request: &Request) {
-		let mut frame = Vec::new();
-		if wire::write_frame(&mut frame, &request.encode()).is_ok() {
+		if let Ok(frame) = request.frame() {
 			// A closed socket throws; its close event reports the loss.
 			let _ = self.0.send_with_u8_array(&frame);
 		}

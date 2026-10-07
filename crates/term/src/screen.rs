@@ -550,6 +550,9 @@ pub struct Screen {
 	/// Blobs taken in for mirrors ([`Config::relay_blobs`]), until
 	/// [`Screen::take_relayed_blobs`].
 	relayed_blobs:       Vec<crate::surface::RelayedBlob>,
+	/// Direct kitty graphics uploads relayed to mirrors, or from a host (see
+	/// `screen/graphics.rs`).
+	image_relay:         graphics::ImageRelay,
 	/// The command output being diverted into a lens block (see
 	/// `screen/lens.rs`).
 	lens:                Option<Box<lens::Capture>>,
@@ -661,6 +664,7 @@ impl Screen {
 			inline_undo: None,
 			surfaces_restoring: false,
 			relayed_blobs: Vec::new(),
+			image_relay: graphics::ImageRelay::default(),
 			lens: None,
 			blocks: false,
 			version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
@@ -699,25 +703,41 @@ impl Screen {
 
 	/// Parses program output into the screen.
 	pub fn feed(&mut self, bytes: &[u8]) {
-		self.feed_inner(bytes, None);
+		self.feed_tee(bytes, None, None);
 	}
 
-	/// [`Screen::feed`], also appending to `blobless` the output parsed so
-	/// far without its TSP `b` messages, for a mirror that receives the
-	/// blobs separately ([`crate::Config::relay_blobs`]). Output that may
-	/// still be part of an APC string is held back until the string ends.
-	pub(crate) fn feed_tee(&mut self, bytes: &[u8], blobless: &mut Vec<u8>) {
-		self.feed_inner(bytes, Some(blobless));
+	/// Whether the output fed so far stopped inside an escape sequence or a
+	/// character, so more of it must follow.
+	pub(crate) fn mid_sequence(&self) -> bool {
+		self.parser.mid_sequence()
 	}
 
-	/// [`Screen::feed`], copying to `blobless` when given.
-	fn feed_inner(&mut self, bytes: &[u8], blobless: Option<&mut Vec<u8>>) {
+	/// [`Screen::feed`], also appending the output parsed so far to the
+	/// copies given, for mirrors: `blobless` without its TSP `b` messages,
+	/// for a mirror that receives the blobs separately
+	/// ([`crate::Config::relay_blobs`]); `imageless` also with the direct
+	/// kitty graphics uploads the screen relays
+	/// ([`Screen::take_relayed_images`]) replaced by references to them.
+	/// Output that may still be part of an APC string, or of an upload, is
+	/// held back until it ends.
+	pub(crate) fn feed_tee(
+		&mut self,
+		bytes: &[u8],
+		blobless: Option<&mut Vec<u8>>,
+		imageless: Option<&mut Vec<u8>>,
+	) {
 		self.touch();
 		let _span = tracing::trace_span!("vt", bytes = bytes.len()).entered();
+		let relaying = imageless.is_some();
+		self.image_relay.relaying(relaying);
 		let mut parser = std::mem::take(&mut self.parser);
-		match blobless {
-			Some(blobless) => parser.advance_tee(self, bytes, blobless),
-			None => parser.advance(self, bytes),
+		if blobless.is_none() && !relaying {
+			parser.advance(self, bytes);
+		} else {
+			parser.advance_tee(self, bytes, blobless, imageless);
+		}
+		if relaying {
+			self.image_relay.referenced(parser.relayed());
 		}
 		self.parser = parser;
 		self.lens_fed();

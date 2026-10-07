@@ -48,7 +48,8 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 use web_time::Instant;
 
 use crate::{
-	CellSize, Event, Key, KeyAction, KeyEvent, Mods, MouseButton, MouseEvent, RelayedBlob, Screen,
+	CellSize, Event, Key, KeyAction, KeyEvent, Mods, MouseButton, MouseEvent, RelayedBlob,
+	RelayedImage, Screen,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{Config, TermProgram, shell, terminfo};
@@ -216,11 +217,14 @@ const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 #[derive(Clone, Debug, Default)]
 pub struct Inbox {
 	/// The output, in order (a local terminal's reader thread fills it).
-	bytes: Arc<Mutex<Vec<u8>>>,
+	bytes:  Arc<Mutex<Vec<u8>>>,
 	/// Blobs relayed by the far end, each with the length `bytes` had when
 	/// it came: it is stored before the output after that point is parsed.
 	/// Locked after `bytes`.
-	blobs: Arc<Mutex<Vec<(usize, RelayedBlob)>>>,
+	blobs:  Arc<Mutex<Vec<(usize, RelayedBlob)>>>,
+	/// Images relayed by the far end, each pushed before the output that
+	/// refers to it. Locked after `bytes`.
+	images: Arc<Mutex<Vec<RelayedImage>>>,
 }
 
 impl Inbox {
@@ -244,18 +248,36 @@ impl Inbox {
 		let bytes = self.bytes.lock();
 		self.blobs.lock().push((bytes.len(), blob));
 	}
+
+	/// Queues an image the far end's screen relayed
+	/// ([`Screen::take_relayed_images`]) in place of the upload its output
+	/// ([`Tee::imageless`]) refers to it by, ahead of that output: the next
+	/// [`Terminal::pump`] hands it to the screen, which takes it in where the
+	/// reference is parsed.
+	pub fn push_image(&self, image: RelayedImage) {
+		self.images.lock().push(image);
+	}
 }
 
-/// Output a [`Terminal::pump_tee`] parsed, for mirrors of the screen.
+/// Output a [`Terminal::pump_tee`] parsed, for mirrors of the screen, in the
+/// forms asked for (`Some`): a screen fed any of them (in any chunking),
+/// plus what it needs relayed beside, ends as the screen does.
 #[derive(Clone, Debug, Default)]
 pub struct Tee {
 	/// Exactly as the program wrote it.
-	pub raw:      Vec<u8>,
-	/// Without TSP `b` messages: a screen fed this (in any chunking) plus the
-	/// blobs [`Screen::take_relayed_blobs`] gives ([`Inbox::push_blob`]) ends
-	/// as one fed `raw` does. Output that may still be part of an APC string
-	/// is held back until the string ends.
-	pub blobless: Vec<u8>,
+	pub raw:       Option<Vec<u8>>,
+	/// Without TSP `b` messages, for a screen given the blobs
+	/// [`Screen::take_relayed_blobs`] gives ([`Inbox::push_blob`]). Output
+	/// that may still be part of an APC string is held back until the
+	/// string ends.
+	pub blobless:  Option<Vec<u8>>,
+	/// [`Tee::blobless`], with a reference where each direct kitty graphics
+	/// upload the screen relays ended, in place of the upload, for a screen
+	/// also given the images [`Screen::take_relayed_images`] gives
+	/// ([`Inbox::push_image`]). An upload is held back until it ends.
+	pub imageless: Option<Vec<u8>>,
+	/// How many bytes of output were parsed.
+	pub parsed:    usize,
 }
 
 /// Where a terminal's program runs.
@@ -660,9 +682,11 @@ impl Terminal {
 	}
 
 	/// [`Terminal::pump`], also appending the output it parsed to `tee`
-	/// (for mirroring the program to other screens): raw, and without TSP
-	/// `b` messages for mirrors that receive the blobs on the side
-	/// ([`Screen::take_relayed_blobs`]).
+	/// (for mirroring the program to other screens) in the forms it asks
+	/// for: raw, without TSP `b` messages for mirrors that receive the blobs
+	/// on the side ([`Screen::take_relayed_blobs`]), and also without the
+	/// direct kitty graphics uploads whose images they receive on the side
+	/// ([`Screen::take_relayed_images`]).
 	pub fn pump_tee(&mut self, tee: &mut Tee) -> bool {
 		self.pump_inner(Some(tee))
 	}
@@ -688,6 +712,26 @@ impl Terminal {
 		self.parsed < self.backlog.len()
 	}
 
+	/// Whether more of the program's output is on its way to the next
+	/// [`Terminal::pump`]: what was parsed stopped inside an escape sequence
+	/// or a character (a kitty image split across batches), or more is
+	/// queued, or read into a batch the reader thread is still gathering,
+	/// which wakes the host when it is queued. Work only the end of a burst
+	/// needs (asking [`Terminal::password_input`] after the prompt a program
+	/// prints last, which never ends mid-sequence) can wait while it holds;
+	/// a program that stops mid-sequence for good is left to the host's
+	/// periodic checks. Never for a remote terminal.
+	#[must_use]
+	pub fn output_pending(&self) -> bool {
+		match &self.backend {
+			#[cfg(not(target_arch = "wasm32"))]
+			Backend::Pty { reader, .. } => {
+				self.screen.mid_sequence() || reader.pending(&self.inbox.bytes.lock())
+			},
+			Backend::Remote(_) => false,
+		}
+	}
+
 	/// When the held synchronized update times out, or a predicted prompt's
 	/// bar does ([`Screen::prompt_bar_predicted`]), so the host can wake and
 	/// call [`Terminal::pump`] then; None when nothing waits.
@@ -702,8 +746,11 @@ impl Terminal {
 	fn feed(screen: &mut Screen, bytes: &[u8], tee: Option<&mut Tee>) {
 		match tee {
 			Some(tee) => {
-				screen.feed_tee(bytes, &mut tee.blobless);
-				tee.raw.extend_from_slice(bytes);
+				screen.feed_tee(bytes, tee.blobless.as_mut(), tee.imageless.as_mut());
+				if let Some(raw) = &mut tee.raw {
+					raw.extend_from_slice(bytes);
+				}
+				tee.parsed += bytes.len();
 			},
 			None => screen.feed(bytes),
 		}
@@ -728,6 +775,9 @@ impl Terminal {
 			Backend::Remote(_) => {
 				{
 					let mut inbox = self.inbox.bytes.lock();
+					for image in self.inbox.images.lock().drain(..) {
+						self.screen.queue_relayed_image(image);
+					}
 					let mut blobs = self.inbox.blobs.lock();
 					// Blobs still waiting lie past `parsed`, which is dropped.
 					for (at, _) in &mut self.blobs {

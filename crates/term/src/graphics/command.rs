@@ -1,11 +1,11 @@
 //! Parsing of the kitty graphics protocol control data: the comma separated
 //! `key=value` list and the base64 payload of an `APC G … ST` command.
 //!
-//! or oversized numbers, and the same treatment of the payload (base64 decoded
-//! leniently, see [`decode_prefix`]). Malformed control data is *not*
-//! answered: kitty logs it and drops the command.
-
-use stencil_encoding::base64::decode_prefix;
+//! or oversized numbers. The payload is handed back still base64 encoded;
+//! its consumer decodes it leniently, see
+//! [`decode_prefix_into`](stencil_encoding::base64::decode_prefix_into).
+//! Malformed control data is *not* answered: kitty logs it and drops the
+//! command.
 
 /// The overall action of a graphics command, kitty's `a` key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +88,7 @@ impl Default for DeleteSpec {
 }
 
 /// A parsed graphics command: every key of both the `GraphicsCommand` and the
-/// control-data reference, plus the decoded payload.
+/// control-data reference.
 ///
 /// them in C unions); the field documentation names both meanings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -168,8 +168,6 @@ pub struct Command {
 	pub h_offset:            i32,
 	/// `V`: how many cells below its parent a relative placement is.
 	pub v_offset:            i32,
-	/// The base64 decoded payload following the `;`.
-	pub payload:             Vec<u8>,
 }
 
 /// Why a graphics command could not be parsed. Kitty only logs these (it sends
@@ -236,9 +234,10 @@ const MAX_DIGITS: usize = 10;
 /// Parse the body of a graphics command: everything after the `G` of the APC,
 /// i.e. `<control data>[;<base64 payload>]`.
 ///
-/// callers that need kitty's behavior must ignore the command (and send no
-/// reply) when this fails.
-pub fn parse(body: &[u8]) -> Result<Command, ParseError> {
+/// without one); callers that need kitty's behavior must ignore the command
+/// (and send no reply) when this fails.
+pub fn parse(body: &[u8]) -> Result<(Command, &[u8]), ParseError> {
+	let mut payload: &[u8] = &[];
 	let mut cmd = Command::default();
 	let mut pos = 0;
 	let mut state = State::Key;
@@ -298,7 +297,7 @@ pub fn parse(body: &[u8]) -> Result<Command, ParseError> {
 				}
 			},
 			State::Payload => {
-				cmd.payload = decode_prefix(&body[pos..]).0;
+				payload = &body[pos..];
 				pos = body.len();
 			},
 		}
@@ -309,7 +308,7 @@ pub fn parse(body: &[u8]) -> Result<Command, ParseError> {
 		State::Flag => return Err(ParseError::NoFlagValue(key)),
 		State::Uint | State::Int => return Err(ParseError::NoNumber(key)),
 	}
-	Ok(cmd)
+	Ok((cmd, payload))
 }
 
 /// Read an unsigned 32-bit value, as kitty does: at most ten digits, the value
@@ -435,6 +434,11 @@ mod tests {
 		s.as_bytes().to_vec()
 	}
 
+	/// The command `body` parses to, its payload dropped.
+	fn parse(body: &[u8]) -> Result<Command, ParseError> {
+		super::parse(body).map(|(cmd, _)| cmd)
+	}
+
 	#[test]
 	fn every_key_parses() {
 		let cmd = parse(&body(
@@ -526,12 +530,12 @@ mod tests {
 	}
 
 	#[test]
-	fn payload_is_base64_decoded() {
-		let cmd = parse(&body("a=t;YWJjZA==")).unwrap();
-		assert_eq!(cmd.payload, b"abcd");
-		assert_eq!(parse(&body("a=t;")).unwrap().payload, b"");
+	fn payload_is_everything_after_the_semicolon() {
+		assert_eq!(super::parse(b"a=t;YWJjZA==").unwrap().1, b"YWJjZA==");
+		assert_eq!(super::parse(b"a=t;").unwrap().1, b"");
+		assert_eq!(super::parse(b"a=t").unwrap().1, b"");
 		assert_eq!(parse(&body(";YWJj")).unwrap().action, None);
-		assert_eq!(parse(&body(";YWJj")).unwrap().payload, b"abc");
+		assert_eq!(super::parse(b";YWJj").unwrap().1, b"YWJj");
 	}
 
 	#[test]

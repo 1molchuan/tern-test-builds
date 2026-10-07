@@ -59,14 +59,16 @@ use crate::{
 /// sessions ([`Request::Procs`], [`Reply::Procs`]). 22: canvases
 /// ([`Request::Canvas`], [`Reply::Canvas`]). 23: [`Reply::Blob`], and a
 /// [`Reply::Output`] without TSP `b` messages for windows at this level
-/// ([`BLOB_LEVEL`]).
+/// ([`BLOB_LEVEL`]). 24: [`Reply::Image`], and a [`Reply::Output`] with a
+/// reference in place of each kitty graphics upload relayed so for windows
+/// at this level ([`IMAGE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 23;
+pub const VERSION: u32 = 24;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -91,6 +93,14 @@ pub const CANVAS_LEVEL: u32 = 22;
 /// [`Reply::Blob`]s and its [`Reply::Output`] without the TSP `b` messages
 /// that carried them; older ones get the output raw.
 pub const BLOB_LEVEL: u32 = 23;
+
+/// The first level whose windows take kitty graphics uploads decoded.
+///
+/// They get the images a pane's screen decoded from direct uploads as
+/// [`Reply::Image`]s and its [`Reply::Output`] (also without TSP `b`
+/// messages) with a reference in place of each such upload; windows at
+/// [`BLOB_LEVEL`] get the uploads in their output.
+pub const IMAGE_LEVEL: u32 = 24;
 
 /// The first level whose windows hold a pane's scrollback until its
 /// screen came.
@@ -984,7 +994,9 @@ pub enum Reply {
 	},
 	/// Program output of pane `pane`: raw as the program wrote it for a
 	/// window below level 23, without TSP `b` messages (their blobs come as
-	/// [`Reply::Blob`] first) for later ones.
+	/// [`Reply::Blob`] first) for later ones, and from level 24 with a
+	/// reference where each kitty graphics upload whose image came as a
+	/// [`Reply::Image`] first ended, in place of the upload.
 	Output {
 		/// The pane.
 		pane:  u64,
@@ -1003,6 +1015,27 @@ pub enum Reply {
 		mime:  String,
 		/// The image file.
 		bytes: Bytes,
+	},
+	/// A kitty graphics image pane `pane`'s screen decoded from a direct
+	/// upload (`stencil_term::RelayedImage`), ahead of the
+	/// [`Reply::Output`] that refers to it in place of the upload (level
+	/// 24): the window's mirror takes it in there instead of receiving and
+	/// decoding the upload.
+	Image {
+		/// The pane.
+		pane:    u64,
+		/// The serial the reference names.
+		serial:  u64,
+		/// The keys of the command that started the upload.
+		command: Bytes,
+		/// Width in pixels.
+		width:   u32,
+		/// Height in pixels.
+		height:  u32,
+		/// Sent as RGB.
+		opaque:  bool,
+		/// RGBA8 pixels.
+		pixels:  Bytes,
 	},
 	/// Pane `pane`'s program exited.
 	Exited {
@@ -2225,6 +2258,15 @@ impl Request {
 		pb::Request::from(self).encode_to_vec()
 	}
 
+	/// The message as a whole frame (length prefix and payload), built once.
+	///
+	/// # Errors
+	/// When the payload passes `u32::MAX` bytes.
+	pub fn frame(&self) -> io::Result<Bytes> {
+		let _span = tracing::trace_span!("daemon_wire_encode").entered();
+		encode_frame(&pb::Request::from(self))
+	}
+
 	/// Decodes a frame payload; its byte strings are slices of `payload`,
 	/// not copies.
 	///
@@ -2291,6 +2333,17 @@ impl From<&Reply> for pb::Reply {
 				mime:  mime.clone(),
 				bytes: bytes.clone(),
 			}),
+			Reply::Image { pane, serial, command, width, height, opaque, pixels } => {
+				Kind::Image(reply::Image {
+					pane:    *pane,
+					serial:  *serial,
+					command: command.clone(),
+					width:   *width,
+					height:  *height,
+					opaque:  *opaque,
+					pixels:  pixels.clone(),
+				})
+			},
 			&Reply::Exited { pane, status } => Kind::Exited(reply::Exited { pane, status }),
 			Reply::Layout(json) => Kind::Layout(reply::Layout { json: json.clone() }),
 			Reply::Failed { pane, error } => {
@@ -2387,6 +2440,15 @@ impl TryFrom<pb::Reply> for Reply {
 			},
 			Kind::Output(m) => Self::Output { pane: m.pane, bytes: m.bytes },
 			Kind::Blob(m) => Self::Blob { pane: m.pane, id: m.id, mime: m.mime, bytes: m.bytes },
+			Kind::Image(m) => Self::Image {
+				pane:    m.pane,
+				serial:  m.serial,
+				command: m.command,
+				width:   m.width,
+				height:  m.height,
+				opaque:  m.opaque,
+				pixels:  m.pixels,
+			},
 			Kind::Exited(m) => Self::Exited { pane: m.pane, status: m.status },
 			Kind::Layout(m) => Self::Layout(m.json),
 			Kind::Failed(m) => Self::Failed { pane: m.pane, error: m.error },
@@ -2449,6 +2511,16 @@ impl Reply {
 		pb::Reply::from(self).encode_to_vec()
 	}
 
+	/// The message as a whole frame (length prefix and payload), built once
+	/// and shared by every window it goes to.
+	///
+	/// # Errors
+	/// When the payload passes `u32::MAX` bytes.
+	pub fn frame(&self) -> io::Result<Bytes> {
+		let _span = tracing::trace_span!("daemon_wire_encode").entered();
+		encode_frame(&pb::Reply::from(self))
+	}
+
 	/// Decodes a frame payload; its byte strings are slices of `payload`,
 	/// not copies.
 	///
@@ -2467,8 +2539,8 @@ impl Reply {
 	/// control traffic.
 	///
 	/// The network service routes each pane's replies (snapshot, blobs,
-	/// output, exit, failure, keep-open, password input, prompt values and
-	/// config, lens views), each pane's scrollback
+	/// images, output, exit, failure, keep-open, password input, prompt
+	/// values and config, lens views), each pane's scrollback
 	/// and each screen session's to a stream of their own, so a flood of
 	/// output, frames or scrollback never delays the rest.
 	pub const fn route(&self) -> Option<Route> {
@@ -2476,6 +2548,7 @@ impl Reply {
 			Self::History { pane, .. } => Some(Route::History(*pane)),
 			Self::Snapshot { pane, .. }
 			| Self::Blob { pane, .. }
+			| Self::Image { pane, .. }
 			| Self::Output { pane, .. }
 			| Self::Exited { pane, .. }
 			| Self::Failed { pane, .. }
@@ -2570,16 +2643,43 @@ impl TryFrom<pb::State> for State {
 	}
 }
 
-/// Writes one frame.
+/// The 4-byte little-endian length prefix for a `len`-byte payload.
+fn frame_prefix(len: usize) -> io::Result<[u8; 4]> {
+	let len = u32::try_from(len).map_err(|_| io::Error::other("frame too large"))?;
+	Ok(len.to_le_bytes())
+}
+
+/// `msg` (a daemon `pb::Reply` or `pb::Request`) as a whole frame in one
+/// exactly sized allocation: the prefix, then the protobuf encoded in place.
+///
+/// # Errors
+/// When the payload passes `u32::MAX` bytes.
+pub fn encode_frame(msg: &impl Message) -> io::Result<Bytes> {
+	let len = msg.encoded_len();
+	let mut frame = Vec::with_capacity(len + 4);
+	frame.extend_from_slice(&frame_prefix(len)?);
+	msg.encode_raw(&mut frame);
+	Ok(Bytes::from(frame))
+}
+
+/// An already encoded `payload` (a JSON script's) as a whole frame.
+///
+/// # Errors
+/// When the payload passes `u32::MAX` bytes.
+pub fn frame(payload: &[u8]) -> io::Result<Bytes> {
+	let mut frame = Vec::with_capacity(payload.len() + 4);
+	frame.extend_from_slice(&frame_prefix(payload.len())?);
+	frame.extend_from_slice(payload);
+	Ok(Bytes::from(frame))
+}
+
+/// Writes one prebuilt frame ([`Reply::frame`], [`Request::frame`],
+/// [`frame`]) and flushes.
 ///
 /// # Errors
 /// When the stream fails.
-pub fn write_frame(w: &mut impl Write, payload: &[u8]) -> io::Result<()> {
-	let len = u32::try_from(payload.len()).map_err(|_| io::Error::other("frame too large"))?;
-	let mut frame = Vec::with_capacity(payload.len() + 4);
-	frame.extend_from_slice(&len.to_le_bytes());
-	frame.extend_from_slice(payload);
-	w.write_all(&frame)?;
+pub fn write_frame(w: &mut impl Write, frame: &[u8]) -> io::Result<()> {
+	w.write_all(frame)?;
 	w.flush()
 }
 
@@ -2594,8 +2694,12 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Vec<u8>> {
 	if len > MAX_FRAME {
 		return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
 	}
-	let mut payload = vec![0; len];
-	r.read_exact(&mut payload)?;
+	// Read into spare capacity: no zeroing pass over a large payload.
+	let mut payload = Vec::with_capacity(len);
+	r.take(len as u64).read_to_end(&mut payload)?;
+	if payload.len() < len {
+		return Err(io::ErrorKind::UnexpectedEof.into());
+	}
 	Ok(payload)
 }
 
@@ -2829,7 +2933,7 @@ mod tests {
 		];
 		for message in requests {
 			let mut stream = Vec::new();
-			write_frame(&mut stream, &message.encode()).expect("write");
+			write_frame(&mut stream, &message.frame().expect("frame")).expect("write");
 			let payload = read_frame(&mut stream.as_slice()).expect("read");
 			assert_eq!(message.closes_screen(), None);
 			assert_eq!(Request::decode(Bytes::from(payload)), Ok(message));
@@ -2880,6 +2984,24 @@ mod tests {
 				id:    String::from("ab").repeat(32),
 				mime:  String::from("image/png"),
 				bytes: Bytes::from(vec![0x89, b'P', b'N', b'G', 0, 255]),
+			},
+			Reply::Image {
+				pane:    2,
+				serial:  u64::MAX,
+				command: Bytes::from_static(b"a=T,f=24,s=2,v=1,i=7,m=1"),
+				width:   2,
+				height:  1,
+				opaque:  true,
+				pixels:  Bytes::from(vec![255, 0, 0, 255, 0, 0, 255, 255]),
+			},
+			Reply::Image {
+				pane:    2,
+				serial:  0,
+				command: Bytes::new(),
+				width:   0,
+				height:  0,
+				opaque:  false,
+				pixels:  Bytes::new(),
 			},
 			Reply::Exited { pane: 2, status: 130 },
 			Reply::Layout(String::from("{}")),
@@ -3017,6 +3139,7 @@ mod tests {
 				Reply::History { pane, .. } => Some(Route::History(*pane)),
 				Reply::Snapshot { pane, .. }
 				| Reply::Blob { pane, .. }
+				| Reply::Image { pane, .. }
 				| Reply::Output { pane, .. }
 				| Reply::Exited { pane, .. }
 				| Reply::Failed { pane, .. }
@@ -3292,6 +3415,28 @@ mod tests {
 		);
 		let huge = u32::try_from(MAX_FRAME + 1).expect("fits").to_le_bytes();
 		assert!(read_frame(&mut huge.as_slice()).is_err());
+	}
+
+	#[test]
+	fn a_built_frame_is_its_length_then_the_payload_and_reads_back_whole() {
+		// Larger than one socket read, as an image upload's output batch is.
+		let reply = Reply::Output { pane: 3, bytes: Bytes::from(vec![0x5a; 3 << 20]) };
+		let frame = reply.frame().expect("frame");
+		let payload = reply.encode();
+		assert_eq!(frame.len(), payload.len() + 4, "one exactly sized allocation");
+		assert_eq!(frame[..4], u32::try_from(payload.len()).expect("fits").to_le_bytes());
+		assert_eq!(frame[4..], payload[..]);
+		let mut stream = frame.as_ref();
+		let read = read_frame(&mut stream).expect("read");
+		assert!(stream.is_empty(), "exactly one frame consumed");
+		assert_eq!(Reply::decode(Bytes::from(read)), Ok(reply));
+		// A frame cut short is an error, not a short payload.
+		assert_eq!(
+			read_frame(&mut &frame[..frame.len() - 1])
+				.map(|_| ())
+				.map_err(|e| e.kind()),
+			Err(io::ErrorKind::UnexpectedEof)
+		);
 	}
 
 	#[test]

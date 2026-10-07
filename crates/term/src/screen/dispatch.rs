@@ -3,7 +3,7 @@
 //! lens captures, what it takes goes to its block instead (`screen/lens.rs`).
 
 use super::Screen;
-use crate::parser::{Csi, Handler, Osc};
+use crate::parser::{Chunk, Csi, Handler, IMAGE_REF, Osc};
 
 impl Handler for Screen {
 	fn print(&mut self, text: &str) {
@@ -62,10 +62,11 @@ impl Handler for Screen {
 	/// TSP messages (`tsp;`) go to the surfaces, prompt bars (`npp;`) to the
 	/// prompt's rows, completion requests (`cmp;`) to the host as
 	/// [`Event::Completion`](crate::Event::Completion) (their ends as
-	/// [`Event::CompletionEnded`](crate::Event::CompletionEnded)), the rest
-	/// to the graphics protocol. Anything but a prompt bar ends a lens
-	/// capture first.
-	fn apc(&mut self, data: &[u8]) {
+	/// [`Event::CompletionEnded`](crate::Event::CompletionEnded)), references
+	/// to relayed images (`tern;img;`) to the images, the rest to the
+	/// graphics protocol. Anything but a prompt bar ends a lens capture
+	/// first.
+	fn apc(&mut self, data: &[u8]) -> Chunk {
 		let bar = data.strip_prefix(crate::prompt_bar::PREFIX);
 		if self.lens.is_some() && bar.is_none() {
 			self.lens_abort();
@@ -80,9 +81,12 @@ impl Handler for Screen {
 			} else if let Some(id) = crate::completion::Request::parse_end(inner) {
 				self.events.push(crate::Event::CompletionEnded(id));
 			}
+		} else if let Some(serial) = data.strip_prefix(IMAGE_REF) {
+			self.image_ref_apc(serial);
 		} else {
-			self.apc_dispatch(data);
+			return self.apc_dispatch(data);
 		}
+		Chunk::None
 	}
 
 	/// kitty ignores privacy messages.

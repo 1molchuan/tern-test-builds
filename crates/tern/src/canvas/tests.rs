@@ -642,7 +642,7 @@ fn a_snapshot_too_large_for_a_frame_comes_in_pieces() {
 	let reply = loop {
 		let frame = frames.recv_timeout(PATIENCE).expect("a frame");
 		assert!(frame.len() <= 256 + 128, "a frame of {} bytes", frame.len());
-		let Ok(DaemonReply::Canvas(reply)) = DaemonReply::decode(Bytes::from(frame.to_vec())) else {
+		let Ok(DaemonReply::Canvas(reply)) = DaemonReply::decode(frame.slice(4..)) else {
 			panic!("a canvas reply");
 		};
 		pieces += 1;

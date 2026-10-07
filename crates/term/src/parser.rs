@@ -77,8 +77,9 @@ pub(crate) trait Handler {
 	/// A DCS string: every byte after `ESC P` up to (excluding) the terminator.
 	fn dcs(&mut self, data: &[u8]);
 	/// An APC string (`ESC _` …): every byte up to the terminator (kitty
-	/// graphics: starts with `G`).
-	fn apc(&mut self, data: &[u8]);
+	/// graphics: starts with `G`). Returns what it was to a direct kitty
+	/// graphics upload, for the imageless copy of [`Parser::advance_tee`].
+	fn apc(&mut self, data: &[u8]) -> Chunk;
 	/// A PM string (`ESC ^`).
 	fn pm(&mut self, data: &[u8]);
 	/// A SOS string (`ESC X`).
@@ -478,13 +479,56 @@ pub(crate) struct Parser {
 	string_at:            u64,
 	/// The APC strings that ended during the last [`Parser::advance`] call.
 	apc_ends:             Vec<ApcEnd>,
-	/// The output [`Parser::advance_tee`] holds back.
-	held:                 Held,
+	/// [`Parser::advance_tee`]'s copy without TSP `b` messages.
+	blobless:             TeeCopy,
+	/// [`Parser::advance_tee`]'s copy without TSP `b` messages or relayed
+	/// image uploads.
+	imageless:            TeeCopy,
+	/// The serials of the images the last [`Parser::advance_tee`] put a
+	/// reference to in the imageless copy.
+	relayed:              Vec<u64>,
 }
 
 /// The start of a TSP `b` message's APC data, which
-/// [`Parser::advance_tee`] leaves out of its copy of the output.
+/// [`Parser::advance_tee`] leaves out of its copies of the output.
 const TSP_BLOB: &[u8] = b"tsp;b;";
+
+/// The start of the APC data of a reference to a relayed image
+/// ([`crate::RelayedImage`]), `ESC _ tern;img;<serial> ESC \`, which the
+/// imageless copy of [`Parser::advance_tee`] carries where the upload it
+/// stands for ended. A screen takes in the image it names, if a host relayed
+/// it one; a program writing one has it emptied in that copy.
+pub(crate) const IMAGE_REF: &[u8] = b"tern;img;";
+
+/// What an APC string was to a direct kitty graphics upload (the image data
+/// in the escape codes), as the [`Handler`] reports it for the imageless
+/// copy of [`Parser::advance_tee`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Chunk {
+	/// Not a chunk of one, or not relaying.
+	#[default]
+	None,
+	/// A chunk with more to come; `first` when it started the upload, which
+	/// is expected to take about `size` bytes of escape codes (0: unknown).
+	More {
+		/// It started the upload.
+		first: bool,
+		/// The escape codes the whole upload is expected to take.
+		size:  usize,
+	},
+	/// The last chunk: the screen relays the image as `serial`.
+	Relayed {
+		/// It also started the upload.
+		first:  bool,
+		/// The relayed image's serial.
+		serial: u64,
+	},
+	/// The last chunk of an upload that is not relayed (it failed).
+	Ended {
+		/// It also started the upload.
+		first: bool,
+	},
+}
 
 /// An APC string the parser finished with, dispatched or abandoned at its
 /// size limit, in stream offsets.
@@ -495,9 +539,200 @@ struct ApcEnd {
 	/// Just past its terminator (dispatched), or past the last byte the
 	/// parser took into it (abandoned).
 	end:   u64,
-	/// Its data started with [`TSP_BLOB`].
-	blob:  bool,
+	/// What the copies make of it.
+	kind:  ApcKind,
 }
+
+/// What the copies of [`Parser::advance_tee`] make of an APC string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ApcKind {
+	/// It passes on as it is.
+	Other,
+	/// A TSP `b` message ([`TSP_BLOB`]): left out of both copies.
+	Blob,
+	/// A dispatched [`IMAGE_REF`] the program wrote: an empty APC string in
+	/// the imageless copy, which a mirror ignores just as this screen did.
+	Forged,
+	/// A chunk of a direct kitty graphics upload.
+	Upload(Chunk),
+}
+
+impl ApcKind {
+	/// The kind of an APC string with data `data`, which its handler
+	/// reported as `chunk`.
+	fn of(data: &[u8], chunk: Chunk) -> Self {
+		if chunk != Chunk::None {
+			Self::Upload(chunk)
+		} else if data.starts_with(TSP_BLOB) {
+			Self::Blob
+		} else if data.starts_with(IMAGE_REF) {
+			Self::Forged
+		} else {
+			Self::Other
+		}
+	}
+}
+
+/// What the imageless copy of [`Parser::advance_tee`] carries in place of a
+/// program's own [`IMAGE_REF`]: an APC string that does nothing.
+const EMPTY_APC: &[u8] = b"\x1b_\x1b\\";
+
+/// Above this many bytes, the buffer that held back an upload is given back
+/// once the upload is over.
+const HELD_KEEP: usize = 1 << 20;
+
+/// Appends the reference to relayed image `serial` ([`IMAGE_REF`]).
+fn write_image_ref(serial: u64, out: &mut Vec<u8>) {
+	use std::io::Write as _;
+	out.extend_from_slice(b"\x1b_");
+	out.extend_from_slice(IMAGE_REF);
+	let _ = write!(out, "{serial}\x1b\\");
+}
+
+/// One copy of the output for mirrors ([`Parser::advance_tee`]).
+#[derive(Clone, Debug, Default)]
+struct TeeCopy {
+	/// The output not copied yet.
+	held:   Held,
+	/// The direct kitty graphics upload the imageless copy holds back, from
+	/// its first chunk's `ESC _` to the end of its last chunk so far, in
+	/// stream offsets, while every chunk followed the one before at once:
+	/// relayed, it gives way to a reference; otherwise it passes on.
+	upload: Option<(u64, u64)>,
+}
+
+impl TeeCopy {
+	/// Appends to `out` what this copy passes on of `input`, the bytes the
+	/// last [`Parser::advance`] parsed from stream offset `base`, in which
+	/// the APC strings `apcs` ended; `pending` is where an escape sequence or
+	/// APC string still in progress began.
+	///
+	/// The blobless copy (`relayed` is `None`) leaves out TSP `b` messages.
+	/// The imageless copy also holds back a direct upload whose chunks follow
+	/// each other with nothing in between and, when its last chunk was
+	/// relayed, puts a reference there instead (noting its serial in
+	/// `relayed`); one that fails or is interrupted passes on as it is. It
+	/// empties [`IMAGE_REF`]s the program wrote.
+	fn extend(
+		&mut self,
+		input: &[u8],
+		base: u64,
+		apcs: &[ApcEnd],
+		pending: Option<u64>,
+		mut relayed: Option<&mut Vec<u64>>,
+		out: &mut Vec<u8>,
+	) {
+		let end = base + input.len() as u64;
+		let held = &mut self.held;
+		if held.from + held.bytes.len() as u64 != base {
+			// Output was parsed without this copy: what it held passes on,
+			// an upload included.
+			out.extend_from_slice(&held.bytes);
+			held.bytes.clear();
+			held.from = base;
+			self.upload = None;
+		}
+		// Everything before `done` is copied or dropped.
+		let mut done = held.from;
+		// Whether this output held back an upload, and the escape codes one
+		// that began in it is expected to take.
+		let mut uploading = self.upload.is_some();
+		let mut reserve = 0;
+		for apc in apcs {
+			if apc.begin < done {
+				// Begun before this copy picked up.
+				continue;
+			}
+			let Some(relayed) = relayed.as_deref_mut() else {
+				if apc.kind == ApcKind::Blob {
+					held.copy(input, base, done, apc.begin, out);
+					done = apc.end;
+				}
+				continue;
+			};
+			let chunk = match apc.kind {
+				ApcKind::Upload(chunk) => chunk,
+				_ => Chunk::None,
+			};
+			if let Some((first, last)) = self.upload.take()
+				&& apc.begin == last
+			{
+				match chunk {
+					Chunk::More { first: false, .. } => {
+						self.upload = Some((first, apc.end));
+						continue;
+					},
+					Chunk::Relayed { first: false, serial } => {
+						held.copy(input, base, done, first, out);
+						write_image_ref(serial, out);
+						relayed.push(serial);
+						done = apc.end;
+						continue;
+					},
+					// It failed: it passes on as it is.
+					Chunk::Ended { first: false } => continue,
+					_ => {},
+				}
+			}
+			// Anything else interrupts an upload held back, which passes on.
+			match apc.kind {
+				ApcKind::Blob => {
+					held.copy(input, base, done, apc.begin, out);
+					done = apc.end;
+				},
+				ApcKind::Forged => {
+					held.copy(input, base, done, apc.begin, out);
+					out.extend_from_slice(EMPTY_APC);
+					done = apc.end;
+				},
+				ApcKind::Upload(Chunk::More { first: true, size }) => {
+					self.upload = Some((apc.begin, apc.end));
+					uploading = true;
+					reserve = size;
+				},
+				ApcKind::Upload(Chunk::Relayed { first: true, serial }) => {
+					held.copy(input, base, done, apc.begin, out);
+					write_image_ref(serial, out);
+					relayed.push(serial);
+					done = apc.end;
+				},
+				_ => {},
+			}
+		}
+		if let Some((_, last)) = self.upload
+			&& last != end
+			&& pending != Some(last)
+		{
+			// Something other than its next chunk follows the upload.
+			self.upload = None;
+		}
+		let keep = match self.upload {
+			Some((first, _)) => first,
+			None => pending.filter(|&from| from >= done).unwrap_or(end),
+		};
+		held.copy(input, base, done, keep, out);
+		if keep < base {
+			held.bytes.drain(..(keep - held.from) as usize);
+		} else {
+			held.bytes.clear();
+		}
+		if !uploading && held.bytes.capacity() > HELD_KEEP {
+			// The uploads that needed the room are over.
+			held.bytes.shrink_to(held.bytes.len() + input.len());
+		}
+		if self.upload.is_some() {
+			let room = reserve.min(MAX_UPLOAD_RESERVE);
+			held.bytes.reserve(room.saturating_sub(held.bytes.len()));
+		}
+		held
+			.bytes
+			.extend_from_slice(&input[(keep.max(base) - base) as usize..]);
+		held.from = keep;
+	}
+}
+
+/// The most [`TeeCopy`] reserves up front for an upload it holds back.
+const MAX_UPLOAD_RESERVE: usize = 64 << 20;
 
 /// Output [`Parser::advance_tee`] has not copied yet: the stream from the
 /// start of an escape sequence that is, or may still become, an APC string
@@ -550,10 +785,19 @@ impl Parser {
 			esc_at:               0,
 			string_at:            0,
 			apc_ends:             Vec::new(),
-			held:                 Held::default(),
+			blobless:             TeeCopy::default(),
+			imageless:            TeeCopy::default(),
+			relayed:              Vec::new(),
 		};
 		parser.csi.reset();
 		parser
+	}
+
+	/// Whether the output so far stopped inside an escape sequence or a
+	/// character: more of it must follow before the program can wait for
+	/// input (a prompt never ends mid-sequence).
+	pub(crate) fn mid_sequence(&self) -> bool {
+		self.state != State::Normal || self.utf8.is_pending()
 	}
 
 	/// Parses `bytes`, keeping partial sequences and partial UTF-8 for the
@@ -577,61 +821,58 @@ impl Parser {
 		self.flush_print(handler);
 	}
 
-	/// [`Parser::advance`], also appending to `blobless` the output parsed so
-	/// far without its TSP `b` messages (`ESC _ tsp;b;… ST`): what a mirror of
-	/// the screen parses next to the blobs relayed to it.
+	/// [`Parser::advance`], also appending the output parsed so far to the
+	/// copies given, for mirrors of the screen: `blobless` without its TSP
+	/// `b` messages (`ESC _ tsp;b;… ST`), which a mirror parses next to the
+	/// blobs relayed to it; `imageless` also with a reference
+	/// ([`IMAGE_REF`]) in place of each direct kitty graphics upload whose
+	/// image the screen relays ([`Chunk::Relayed`]), where its last chunk
+	/// ended, and the references the program wrote itself emptied. The
+	/// serials referenced are [`Parser::relayed`]'s until the next call.
 	///
-	/// The copy follows this parser's own view of where each APC string
-	/// begins and ends, so it never disagrees with the screen. Output that
+	/// The copies follow this parser's own view of where each APC string
+	/// begins and ends, so they never disagree with the screen. Output that
 	/// may still belong to an APC string (an escape sequence or string in
 	/// progress at the end of the call) is held back until the string ends
 	/// (then copied, or dropped when it is a `b` message) or the sequence
-	/// turns out to be something else. A `b` message abandoned at the size
-	/// limit is dropped up to where it was abandoned; the rest is text to
-	/// both screens. Output parsed with plain `advance` in between is not
-	/// copied: the copy picks up after it, passing on whatever was held and,
-	/// whole, a string that began before it.
+	/// turns out to be something else; the imageless copy holds back a direct
+	/// upload too while its chunks follow each other with nothing in between,
+	/// passing it on as it is when it fails or anything else comes first. A
+	/// `b` message abandoned at the size limit is dropped up to where it was
+	/// abandoned; the rest is text to both screens. Output parsed without a
+	/// copy is not copied: it picks up after it, passing on whatever it held
+	/// and, whole, a string that began before it.
 	pub(crate) fn advance_tee<H: Handler>(
 		&mut self,
 		handler: &mut H,
 		bytes: &[u8],
-		blobless: &mut Vec<u8>,
+		blobless: Option<&mut Vec<u8>>,
+		imageless: Option<&mut Vec<u8>>,
 	) {
 		let base = self.base;
 		self.advance(handler, bytes);
-		let end = self.base;
-		let mut held = std::mem::take(&mut self.held);
-		if held.from + held.bytes.len() as u64 != base {
-			blobless.extend_from_slice(&held.bytes);
-			held.bytes.clear();
-			held.from = base;
-		}
-		// Everything before `done` is copied or dropped.
-		let mut done = held.from;
-		for apc in &self.apc_ends {
-			if apc.blob && apc.begin >= done {
-				held.copy(bytes, base, done, apc.begin, blobless);
-				done = apc.end;
-			}
-		}
+		self.relayed.clear();
 		let pending = match self.state {
 			State::Esc => Some(self.esc_at),
 			State::Str(StrKind::Apc) => Some(self.string_at),
 			_ => None,
 		};
-		let keep = pending.filter(|&from| from >= done).unwrap_or(end);
-		held.copy(bytes, base, done, keep, blobless);
-		if keep < base {
-			held.bytes.drain(..(keep - held.from) as usize);
-			held.bytes.extend_from_slice(bytes);
-		} else {
-			held.bytes.clear();
-			held
-				.bytes
-				.extend_from_slice(&bytes[(keep - base) as usize..]);
+		let apcs = &self.apc_ends;
+		if let Some(out) = blobless {
+			self.blobless.extend(bytes, base, apcs, pending, None, out);
 		}
-		held.from = keep;
-		self.held = held;
+		if let Some(out) = imageless {
+			let relayed = Some(&mut self.relayed);
+			self
+				.imageless
+				.extend(bytes, base, apcs, pending, relayed, out);
+		}
+	}
+
+	/// The serials of the relayed images the last [`Parser::advance_tee`]
+	/// referenced in its imageless copy.
+	pub(crate) fn relayed(&self) -> &[u64] {
+		&self.relayed
 	}
 
 	/// Plain text, C0 controls and the ESC that starts everything else.
@@ -992,7 +1233,11 @@ impl Parser {
 						self.apc_ends.push(ApcEnd {
 							begin: self.string_at,
 							end:   self.base,
-							blob:  self.string.starts_with(TSP_BLOB),
+							kind:  if self.string.starts_with(TSP_BLOB) {
+								ApcKind::Blob
+							} else {
+								ApcKind::Other
+							},
 						});
 					}
 					// Silently dropped, like kitty: the terminator, if it
@@ -1023,19 +1268,19 @@ impl Parser {
 		bell: bool,
 		end: usize,
 	) {
-		if kind == StrKind::Apc {
-			self.apc_ends.push(ApcEnd {
-				begin: self.string_at,
-				end:   self.base + end as u64,
-				blob:  self.string.starts_with(TSP_BLOB),
-			});
-		}
 		self.flush_print(handler);
 		let data: &[u8] = &self.string;
 		match kind {
 			StrKind::Osc => handler.osc(&Osc { data, bell, more: false }),
 			StrKind::Dcs => handler.dcs(data),
-			StrKind::Apc => handler.apc(data),
+			StrKind::Apc => {
+				let chunk = handler.apc(data);
+				self.apc_ends.push(ApcEnd {
+					begin: self.string_at,
+					end:   self.base + end as u64,
+					kind:  ApcKind::of(data, chunk),
+				});
+			},
 			StrKind::Pm => handler.pm(data),
 			StrKind::Sos => handler.sos(data),
 		}
@@ -1379,10 +1624,12 @@ mod tests {
 		}
 	}
 
-	/// A [`Handler`] that records calls.
+	/// A [`Handler`] that records calls, reporting each APC string as the
+	/// next of `chunks` (none once they ran out).
 	#[derive(Default)]
 	struct Recorder {
 		events: Vec<Event>,
+		chunks: std::collections::VecDeque<Chunk>,
 	}
 
 	impl Handler for Recorder {
@@ -1426,8 +1673,9 @@ mod tests {
 			self.events.push(Event::Dcs(data.to_vec()));
 		}
 
-		fn apc(&mut self, data: &[u8]) {
+		fn apc(&mut self, data: &[u8]) -> Chunk {
 			self.events.push(Event::Apc(data.to_vec()));
+			self.chunks.pop_front().unwrap_or_default()
 		}
 
 		fn pm(&mut self, data: &[u8]) {
@@ -2013,7 +2261,7 @@ mod tests {
 		let mut recorder = Recorder::default();
 		let mut tee = |bytes: &[u8]| {
 			let mut out = Vec::new();
-			parser.advance_tee(&mut recorder, bytes, &mut out);
+			parser.advance_tee(&mut recorder, bytes, Some(&mut out), None);
 			String::from_utf8(out).expect("ascii")
 		};
 		// A trailing ESC may begin an APC; the APC is held until it ends, and
@@ -2040,8 +2288,75 @@ mod tests {
 		assert_eq!(tee(b"\x1b_tsp;b;"), "");
 		parser.advance(&mut recorder, b"x");
 		let mut out = Vec::new();
-		parser.advance_tee(&mut recorder, b"y\x1b\\f", &mut out);
+		parser.advance_tee(&mut recorder, b"y\x1b\\f", Some(&mut out), None);
 		assert_eq!(out, b"\x1b_tsp;b;y\x1b\\f");
+	}
+
+	#[test]
+	fn the_imageless_copy_puts_a_reference_where_a_relayed_upload_ended() {
+		/// The imageless copy of `bytes`, and the serials it referenced.
+		fn tee(parser: &mut Parser, recorder: &mut Recorder, bytes: &[u8]) -> (String, Vec<u64>) {
+			let mut out = Vec::new();
+			parser.advance_tee(recorder, bytes, None, Some(&mut out));
+			(String::from_utf8(out).expect("ascii"), parser.relayed().to_vec())
+		}
+		let mut parser = Parser::new();
+		let mut recorder = Recorder::default();
+		let more = |first| Chunk::More { first, size: 0 };
+		let mut copy = |recorder: &mut Recorder, bytes: &[u8]| tee(&mut parser, recorder, bytes);
+		// Chunks back to back are held back, across calls and split anywhere,
+		// and give way to one reference where the last one ended.
+		recorder.chunks.extend([more(true), more(false)]);
+		assert_eq!(copy(&mut recorder, b"a\x1b_Gm=1;A\x1b\\\x1b_Gm=1;B\x1b"), ("a".into(), vec![]));
+		recorder
+			.chunks
+			.push_back(Chunk::Relayed { first: false, serial: 7 });
+		assert_eq!(
+			copy(&mut recorder, b"\\\x1b_Gm=0;C\x1b\\b"),
+			("\x1b_tern;img;7\x1b\\b".into(), vec![7])
+		);
+		// A one-chunk upload, and a TSP blob, a program's own reference and
+		// an upload that is not relayed around it.
+		recorder.chunks.extend([
+			Chunk::None,
+			Chunk::Relayed { first: true, serial: 8 },
+			Chunk::None,
+			Chunk::Ended { first: true },
+		]);
+		assert_eq!(
+			copy(&mut recorder, b"\x1b_tsp;b;x\x07\x1b_Gq\x1b\\\x1b_tern;img;9\x1b\\\x1b_Gx\x1b\\"),
+			("\x1b_tern;img;8\x1b\\\x1b_\x1b\\\x1b_Gx\x1b\\".into(), vec![8])
+		);
+		// Something between two chunks, or a failed last chunk, passes the
+		// whole upload on as it is.
+		recorder.chunks.extend([more(true), more(false)]);
+		assert_eq!(copy(&mut recorder, b"\x1b_Gm=1;A\x1b\\"), (String::new(), vec![]));
+		assert_eq!(
+			copy(&mut recorder, b"c\x1b_Gm=1;B\x1b\\"),
+			("\x1b_Gm=1;A\x1b\\c\x1b_Gm=1;B\x1b\\".into(), vec![])
+		);
+		recorder
+			.chunks
+			.extend([more(true), Chunk::Ended { first: false }]);
+		assert_eq!(copy(&mut recorder, b"\x1b_Gm=1;A\x1b\\\x1b_G"), (String::new(), vec![]));
+		assert_eq!(
+			copy(&mut recorder, b"m=0;B\x1b\\d"),
+			("\x1b_Gm=1;A\x1b\\\x1b_Gm=0;B\x1b\\d".into(), vec![])
+		);
+		// A relayed last chunk after an interruption is not referenced.
+		recorder
+			.chunks
+			.extend([more(true), Chunk::Relayed { first: false, serial: 10 }]);
+		assert_eq!(
+			copy(&mut recorder, b"\x1b_Gm=1;A\x1b\\\x1b[m\x1b_Gm=0;B\x1b\\"),
+			("\x1b_Gm=1;A\x1b\\\x1b[m\x1b_Gm=0;B\x1b\\".into(), vec![])
+		);
+		// Output parsed without the copy passes on what it held back.
+		recorder.chunks.push_back(more(true));
+		let mut parser = Parser::new();
+		assert_eq!(tee(&mut parser, &mut recorder, b"\x1b_Gm=1;A\x1b\\"), (String::new(), vec![]));
+		parser.advance(&mut recorder, b"e");
+		assert_eq!(tee(&mut parser, &mut recorder, b"f"), ("\x1b_Gm=1;A\x1b\\f".into(), vec![]));
 	}
 
 	/// A deterministic xorshift generator, so the fuzzing below is repeatable.
@@ -2194,7 +2509,9 @@ mod tests {
 
 			fn dcs(&mut self, _data: &[u8]) {}
 
-			fn apc(&mut self, _data: &[u8]) {}
+			fn apc(&mut self, _data: &[u8]) -> Chunk {
+				Chunk::None
+			}
 
 			fn pm(&mut self, _data: &[u8]) {}
 

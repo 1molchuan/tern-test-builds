@@ -16,6 +16,7 @@
 //! | [`decode_head`] | ASCII whitespace | optional | must be zero | sniffing a header off a long payload |
 //! | [`decode_lenient`] | every non-symbol | optional | ignored | FBX, notebook exports |
 //! | [`decode_python`] | every non-symbol but `=` | required | ignored | kitty metadata (Python `b64decode`) |
+//! | [`decode_prefix`], [`decode_prefix_into`] | nothing: stops at the first bad byte | either | ignored | kitty graphics payloads |
 //! | [`Decoder`] | nothing: fails the chunk | closes the data | ignored | chunked OSC 52, 5522, 99 |
 //!
 //! ```
@@ -158,12 +159,36 @@ pub fn decode_python(text: &[u8]) -> Option<Vec<u8>> {
 /// after two symbols, two after three). The flag is whether `text` was a
 /// complete encoding, unpadded included.
 pub fn decode_prefix(text: &[u8]) -> (Vec<u8>, bool) {
+	let mut out = Vec::new();
+	let complete = decode_prefix_into(text, &mut out);
+	(out, complete)
+}
+
+/// [`decode_prefix`] appending to `out` instead of allocating: the same bytes
+/// and the same completeness flag.
+///
+/// A canonical encoding grows `out` by exactly its decoded length, so a
+/// buffer reserved for the whole data never reallocates.
+pub fn decode_prefix_into(text: &[u8], out: &mut Vec<u8>) -> bool {
 	// Canonical encodings (every chunk a client sends but an unpadded last
-	// one) decode with SIMD; what that rejects goes symbol by symbol.
-	if let Ok(out) = STANDARD.decode(text) {
-		return (out, true);
+	// one) decode with SIMD straight into `out`; what that rejects goes
+	// symbol by symbol.
+	let start = out.len();
+	if text.len().is_multiple_of(4) {
+		let padding = text
+			.iter()
+			.rev()
+			.take(2)
+			.take_while(|&&b| b == b'=')
+			.count();
+		let exact = (text.len() / 4 * 3).saturating_sub(padding);
+		out.resize(start + exact, 0);
+		if let Ok(written) = STANDARD.decode_slice(text, &mut out[start..]) {
+			out.truncate(start + written);
+			return true;
+		}
+		out.truncate(start);
 	}
-	let mut out = Vec::with_capacity(text.len() / 4 * 3 + 3);
 	let mut carry = 0u32;
 	// How many symbols of the current quantum have been read.
 	let mut group = 0u32;
@@ -173,7 +198,7 @@ pub fn decode_prefix(text: &[u8]) -> (Vec<u8>, bool) {
 			let padded = text[i] == b'='
 				&& ((group == 3 && i + 1 == text.len())
 					|| (group == 2 && text.get(i + 1) == Some(&b'=') && i + 2 == text.len()));
-			return (out, padded);
+			return padded;
 		};
 		let c = u32::from(c);
 		match group {
@@ -191,7 +216,7 @@ pub fn decode_prefix(text: &[u8]) -> (Vec<u8>, bool) {
 		group = (group + 1) % 4;
 		i += 1;
 	}
-	(out, true)
+	true
 }
 
 /// The first `len` bytes `text` encodes, for sniffing a file header out of a
@@ -395,6 +420,46 @@ mod tests {
 			let kept = at / 4 * 3 + (at % 4).saturating_sub(1);
 			assert_eq!(decode_prefix(&bad), (raw[..kept].to_vec(), false), "invalid at {at}");
 		}
+	}
+
+	#[test]
+	fn prefix_into_appends_to_what_the_vec_holds() {
+		let raw: Vec<u8> = (0..100u8).map(|i| i.wrapping_mul(37)).collect();
+		let check = |text: &[u8], want: &[u8], complete: bool| {
+			let mut out = b"head".to_vec();
+			assert_eq!(decode_prefix_into(text, &mut out), complete, "{text:?}");
+			assert_eq!(&out[..4], b"head");
+			assert_eq!(&out[4..], want, "{text:?}");
+		};
+		for len in 0..raw.len() {
+			let padded = STANDARD.encode(&raw[..len]).into_bytes();
+			check(&padded, &raw[..len], true);
+			// Unpadded: every length mod 4 the encoder can produce.
+			let bare: Vec<u8> = padded.iter().copied().filter(|&b| b != b'=').collect();
+			check(&bare, &raw[..len], true);
+			// An invalid byte mid-chunk keeps its whole quanta before it.
+			for at in 0..bare.len() {
+				let mut bad = padded.clone();
+				bad[at] = b'!';
+				let kept = at / 4 * 3 + (at % 4).saturating_sub(1);
+				check(&bad, &raw[..kept], false);
+			}
+		}
+		check(b"=", b"", false);
+		check(b"Y=Jj", b"", false);
+		check(b"YWI=x", b"ab", false);
+		check(b"YWJj====", b"abc", false);
+	}
+
+	#[test]
+	fn prefix_into_fills_a_reserved_buffer_without_growing_it() {
+		let raw: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+		let mut out = Vec::with_capacity(raw.len());
+		for chunk in raw.chunks(96) {
+			assert!(decode_prefix_into(STANDARD.encode(chunk).as_bytes(), &mut out));
+		}
+		assert_eq!(out, raw);
+		assert_eq!(out.capacity(), raw.len());
 	}
 
 	#[test]

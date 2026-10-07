@@ -161,7 +161,7 @@ impl std::error::Error for FlushError {}
 #[derive(Clone)]
 pub enum Sink {
 	/// A daemon connection's writer queue: replies go as frames.
-	Frames(Sender<Arc<[u8]>>),
+	Frames(Sender<Bytes>),
 	/// An in-process window: replies go as values.
 	Values(Arc<dyn Fn(Reply) + Send + Sync>),
 }
@@ -173,7 +173,9 @@ impl Sink {
 		match self {
 			Self::Frames(tx) => {
 				for part in reply.split(piece) {
-					let _ = tx.send(frame(&part));
+					if let Some(frame) = frame(&part) {
+						let _ = tx.send(frame);
+					}
 				}
 			},
 			Self::Values(put) => put(reply),
@@ -190,11 +192,12 @@ impl std::fmt::Debug for Sink {
 	}
 }
 
-/// `reply` as a daemon frame payload.
-fn frame(reply: &Reply) -> Arc<[u8]> {
-	use prost::Message as _;
+/// `reply` as a whole daemon frame (`None`, logged, when it cannot be one).
+fn frame(reply: &Reply) -> Option<Bytes> {
 	let kind = pb::daemon::reply::Kind::Canvas(pb::canvas::Reply::from(reply));
-	Arc::from(pb::daemon::Reply { kind: Some(kind) }.encode_to_vec())
+	crate::daemon::wire::encode_frame(&pb::daemon::Reply { kind: Some(kind) })
+		.map_err(|error| tracing::warn!(%error, "cannot frame a canvas reply"))
+		.ok()
 }
 
 /// Where a hub journaling into `journals` keeps its canvases.
@@ -1088,12 +1091,13 @@ fn snapshot_reply(doc: &Doc, id: u64, canvas: String, client: u64, snapshot: &By
 
 /// Sends `reply` to every connection, encoding it once for all frame sinks.
 fn broadcast<'a>(conns: impl IntoIterator<Item = &'a Conn>, reply: &Reply) {
-	let mut encoded: Option<Arc<[u8]>> = None;
+	let mut encoded = None;
 	for conn in conns {
 		match &conn.sink {
 			Sink::Frames(tx) => {
-				let frame = encoded.get_or_insert_with(|| frame(reply));
-				let _ = tx.send(Arc::clone(frame));
+				if let Some(frame) = encoded.get_or_insert_with(|| frame(reply)) {
+					let _ = tx.send(frame.clone());
+				}
 			},
 			Sink::Values(put) => put(reply.clone()),
 		}

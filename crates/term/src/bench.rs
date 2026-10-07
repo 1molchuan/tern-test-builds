@@ -11,7 +11,7 @@ use std::hint::black_box;
 
 use crate::{
 	Config, Screen,
-	parser::{Csi, Handler, Osc, Parser},
+	parser::{Chunk, Csi, Handler, Osc, Parser},
 };
 
 /// A screen fed and drained the way a live pane is.
@@ -94,8 +94,9 @@ impl Handler for Sink {
 		black_box(data);
 	}
 
-	fn apc(&mut self, data: &[u8]) {
+	fn apc(&mut self, data: &[u8]) -> Chunk {
 		black_box(data);
+		Chunk::None
 	}
 
 	fn pm(&mut self, data: &[u8]) {

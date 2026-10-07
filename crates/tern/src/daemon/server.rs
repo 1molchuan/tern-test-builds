@@ -60,8 +60,8 @@ use crossbeam_channel::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
-	CellSize, Inbox, MouseEvent, PromptConfig, PromptStyle, RelayedBlob, ShellIntegration,
-	ShellState, SpawnOptions, SurfaceEnv, Tee, Terminal, Theme,
+	CellSize, Inbox, MouseEvent, PromptConfig, PromptStyle, RelayedBlob, RelayedImage,
+	ShellIntegration, ShellState, SpawnOptions, SurfaceEnv, Tee, Terminal, Theme,
 };
 
 use super::{
@@ -188,7 +188,7 @@ impl Screen {
 /// What the other threads tell the loop.
 enum Note {
 	/// A window connected; frames for it go to this sender.
-	Joined(u64, Sender<Arc<[u8]>>),
+	Joined(u64, Sender<Bytes>),
 	/// A window sent a request.
 	Request(u64, Request),
 	/// A JSON script ([`json`]) said hello.
@@ -468,7 +468,7 @@ impl Pane {
 /// One connection: a window, a script, or a client on another machine.
 struct Client {
 	/// Its writer thread's queue.
-	tx:       Sender<Arc<[u8]>>,
+	tx:       Sender<Bytes>,
 	/// It said hello with the right version.
 	ready:    bool,
 	/// The protocol level its hello gave ([`wire::VERSION`] of its build).
@@ -519,12 +519,13 @@ impl Client {
 
 	/// `reply` as a frame for it: protobuf, or for a JSON script the
 	/// replies it reads (`None` for the rest).
-	fn frame(&self, reply: &Reply) -> Option<Arc<[u8]>> {
-		if self.json {
-			json::encode(reply).map(Arc::from)
-		} else {
-			Some(Arc::from(reply.encode()))
+	fn frame(&self, reply: &Reply) -> Option<Bytes> {
+		if !self.json {
+			return framed(reply);
 		}
+		wire::frame(&json::encode(reply)?)
+			.map_err(|error| tracing::warn!(%error, "cannot frame a script reply"))
+			.ok()
 	}
 }
 
@@ -798,7 +799,7 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 						continue;
 					},
 				};
-				let (frames, queue) = crossbeam_channel::unbounded::<Arc<[u8]>>();
+				let (frames, queue) = crossbeam_channel::unbounded::<Bytes>();
 				// The loop is done: the daemon is saving and letting go. The
 				// socket keeps answering (each connection hung up at once)
 				// until it does, so nothing takes this daemon for gone early.
@@ -1082,16 +1083,16 @@ impl Daemon {
 		window: &str,
 		level: impl Fn(u32) -> bool,
 	) {
-		let mut frame: Option<Arc<[u8]>> = None;
+		let mut frame: Option<Option<Bytes>> = None;
 		for (&id, client) in &self.clients {
 			if client.ready
 				&& client.kind != ClientKind::Cli
 				&& client.window == window
 				&& Some(id) != skip
 				&& level(client.version)
+				&& let Some(frame) = frame.get_or_insert_with(|| framed(reply))
 			{
-				let frame = frame.get_or_insert_with(|| Arc::from(reply.encode()));
-				let _ = client.tx.send(Arc::clone(frame));
+				let _ = client.tx.send(frame.clone());
 			}
 		}
 	}
@@ -1567,19 +1568,24 @@ impl Daemon {
 	/// Windows at [`wire::BLOB_LEVEL`] or later get the surface images the
 	/// screen took in as [`Reply::Blob`]s, then the output without the TSP
 	/// `b` messages that carried them, so they neither receive the images
-	/// base64-encoded nor decode and hash them again; older windows get the
-	/// output raw.
+	/// base64-encoded nor decode and hash them again; windows at
+	/// [`wire::IMAGE_LEVEL`] also get the kitty graphics images the screen
+	/// decoded from direct uploads as [`Reply::Image`]s, and the output with
+	/// a reference in place of each upload, so they neither receive nor
+	/// decode those either; older windows get the output raw. Only the forms
+	/// some window takes are made.
 	fn output(&mut self, id: u64) {
 		let _span = tracing::trace_span!("daemon_output", id).entered();
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
-		let mut tee = Tee { raw: Vec::new(), blobless: Vec::new() };
+		let mut tee = output_tee(&self.clients, &pane.window);
 		let clock = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
 		pane.term.screen_mut().set_surface_clock(clock);
 		pane.term.pump_tee(&mut tee);
 		let blobs = pane.term.screen_mut().take_relayed_blobs();
-		if tee.raw.is_empty() && blobs.is_empty() {
+		let images = pane.term.screen_mut().take_relayed_images();
+		if tee.parsed == 0 && blobs.is_empty() {
 			return;
 		}
 		self.dirty = true;
@@ -1599,17 +1605,29 @@ impl Daemon {
 			pane.term.write(format!("{line}\r").as_bytes());
 		}
 		let blobbed = |level: u32| level >= wire::BLOB_LEVEL;
+		let imaged = |level: u32| level >= wire::IMAGE_LEVEL;
 		for RelayedBlob { id: blob, mime, bytes } in blobs {
 			let bytes = Bytes::from_owner(bytes);
 			self.tell_pane_at(id, &Reply::Blob { pane: id, id: blob, mime, bytes }, blobbed);
 		}
-		if !tee.blobless.is_empty() {
-			let bytes = Bytes::from(tee.blobless);
-			self.tell_pane_at(id, &Reply::Output { pane: id, bytes }, blobbed);
+		for RelayedImage { serial, command, width, height, opaque, pixels } in images {
+			let command = Bytes::from(command);
+			let pixels = Bytes::from_owner(Pixels(pixels));
+			let image = Reply::Image { pane: id, serial, command, width, height, opaque, pixels };
+			self.tell_pane_at(id, &image, imaged);
 		}
-		if !tee.raw.is_empty() {
-			let bytes = Bytes::from(tee.raw);
-			self.tell_pane_at(id, &Reply::Output { pane: id, bytes }, |level| !blobbed(level));
+		let output = |bytes: Option<Vec<u8>>| {
+			let bytes = Bytes::from(bytes.filter(|bytes| !bytes.is_empty())?);
+			Some(Reply::Output { pane: id, bytes })
+		};
+		if let Some(imageless) = output(tee.imageless) {
+			self.tell_pane_at(id, &imageless, imaged);
+		}
+		if let Some(blobless) = output(tee.blobless) {
+			self.tell_pane_at(id, &blobless, |level| blobbed(level) && !imaged(level));
+		}
+		if let Some(raw) = output(tee.raw) {
+			self.tell_pane_at(id, &raw, |level| !blobbed(level));
 		}
 		for event in events {
 			self.emit(&event);
@@ -1628,8 +1646,17 @@ impl Daemon {
 		if relist {
 			self.sync_panes();
 		}
-		// A prompt printed right after the echo went off.
-		self.check_password(id);
+		// A prompt printed right after the echo went off. It is the last
+		// thing the program prints before it waits, so while more output is
+		// on its way (whose batch asks again) the terminal isn't asked: a
+		// stream costs no `tcgetattr` per batch.
+		if self
+			.panes
+			.get(&id)
+			.is_some_and(|p| !p.term.output_pending())
+		{
+			self.check_password(id);
+		}
 	}
 
 	/// Follows tmux clients in front of the panes' shells
@@ -2022,7 +2049,7 @@ impl Daemon {
 					Some(p) => Reply::Identity(p.identity.clone()),
 					None => Reply::Failed { pane, error: String::from(NO_PANE) },
 				};
-				let _ = client.tx.send(Arc::from(reply.encode()));
+				queue(&client.tx, &reply);
 			},
 			Request::SetKeepOpen { pane, on } => {
 				let Some(p) = self.panes.get_mut(&pane) else {
@@ -2193,12 +2220,13 @@ impl Daemon {
 	/// Tells every client subscribed to its kind about `event`.
 	fn emit(&self, event: &Event) {
 		let kind = event.kind();
-		let mut frame: Option<Arc<[u8]>> = None;
+		let mut frame: Option<Option<Bytes>> = None;
 		for client in self.clients.values() {
-			if client.ready && client.events.contains(kind) {
-				let frame =
-					frame.get_or_insert_with(|| Arc::from(Reply::Event(event.clone()).encode()));
-				let _ = client.tx.send(Arc::clone(frame));
+			if client.ready
+				&& client.events.contains(kind)
+				&& let Some(frame) = frame.get_or_insert_with(|| framed(&Reply::Event(event.clone())))
+			{
+				let _ = client.tx.send(frame.clone());
 			}
 		}
 	}
@@ -2240,7 +2268,7 @@ impl Daemon {
 						_ => PathBuf::new(),
 					};
 					let event = fs::Event::Opened { root, repo: None, error: Some(error) };
-					let _ = client.tx.send(Arc::from(Reply::Fs { id, event }.encode()));
+					queue(&client.tx, &Reply::Fs { id, event });
 					return;
 				},
 			}
@@ -2259,7 +2287,7 @@ impl Daemon {
 			return;
 		};
 		while let Some(event) = worker.try_recv() {
-			let _ = c.tx.send(Arc::from(Reply::Fs { id, event }.encode()));
+			queue(&c.tx, &Reply::Fs { id, event });
 		}
 	}
 
@@ -2512,9 +2540,7 @@ impl Daemon {
 				},
 				Err(failure) => {
 					let event = screen::Event::Failed(failure);
-					let _ = client
-						.tx
-						.send(Arc::from(Reply::Screen { id, event }.encode()));
+					queue(&client.tx, &Reply::Screen { id, event });
 					return;
 				},
 			}
@@ -2533,7 +2559,7 @@ impl Daemon {
 			return;
 		};
 		while let Some(event) = session.try_recv() {
-			let _ = c.tx.send(Arc::from(Reply::Screen { id, event }.encode()));
+			queue(&c.tx, &Reply::Screen { id, event });
 		}
 	}
 
@@ -2685,7 +2711,7 @@ impl Daemon {
 				tracing::error!(id = spawn.pane, error = %error, "cannot spawn pane process");
 				if let Some(client) = self.clients.get(&from) {
 					let failed = Reply::Failed { pane: spawn.pane, error };
-					let _ = client.tx.send(Arc::from(failed.encode()));
+					queue(&client.tx, &failed);
 				}
 			},
 		}
@@ -2890,6 +2916,37 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Open { .. } => "open",
 		Request::OpenAnswer { .. } => "open_answer",
 		Request::Opens => "opens",
+	}
+}
+
+/// The forms of a pane's output the windows of window key `window` among
+/// `clients` take (those [`Daemon::broadcast_at`] reaches): raw below
+/// [`wire::BLOB_LEVEL`], blobless below [`wire::IMAGE_LEVEL`], imageless
+/// from there; none without windows.
+fn output_tee(clients: &HashMap<u64, Client>, window: &str) -> Tee {
+	let mut tee = Tee::default();
+	for client in clients.values() {
+		if client.ready && client.kind != ClientKind::Cli && client.window == window {
+			let form = if client.version >= wire::IMAGE_LEVEL {
+				&mut tee.imageless
+			} else if client.version >= wire::BLOB_LEVEL {
+				&mut tee.blobless
+			} else {
+				&mut tee.raw
+			};
+			form.get_or_insert_default();
+		}
+	}
+	tee
+}
+
+/// A relayed image's pixels owning the [`Bytes`] that send them, so they
+/// are not copied.
+struct Pixels(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Pixels {
+	fn as_ref(&self) -> &[u8] {
+		&self.0
 	}
 }
 
@@ -3126,12 +3183,11 @@ fn list(
 	depth: Depth,
 	dirs_only: bool,
 	stop: &AtomicBool,
-	tx: &Sender<Arc<[u8]>>,
+	tx: &Sender<Bytes>,
 ) {
 	let name = root.to_string_lossy().into_owned();
 	let send = |entries: Vec<browse::Entry>, done: bool, error: Option<String>| {
-		let reply = Reply::Dir { id, root: name.clone(), entries, done, error };
-		tx.send(Arc::from(reply.encode())).is_ok()
+		queue(tx, &Reply::Dir { id, root: name.clone(), entries, done, error })
 	};
 	match std::fs::metadata(root) {
 		Ok(meta) if meta.is_dir() => {},
@@ -3177,12 +3233,26 @@ fn list(
 	}
 }
 
+/// `reply` as one frame for any number of clients (`None`, logged, when it
+/// cannot be framed).
+fn framed(reply: &Reply) -> Option<Bytes> {
+	reply
+		.frame()
+		.map_err(|error| tracing::warn!(%error, "cannot frame a daemon reply"))
+		.ok()
+}
+
+/// Queues `reply` on a client's writer; false once that writer is gone.
+fn queue(tx: &Sender<Bytes>, reply: &Reply) -> bool {
+	framed(reply).is_none_or(|frame| tx.send(frame).is_ok())
+}
+
 /// Sends process session `id`'s reply (`super::procs::ProcsReply` JSON) on
 /// a client's frame queue.
-fn send_procs(tx: &Sender<Arc<[u8]>>, id: u64, json: serde_json::Result<String>) {
+fn send_procs(tx: &Sender<Bytes>, id: u64, json: serde_json::Result<String>) {
 	match json {
 		Ok(json) => {
-			let _ = tx.send(Arc::from(Reply::Procs { id, json }.encode()));
+			queue(tx, &Reply::Procs { id, json });
 		},
 		Err(error) => tracing::warn!(id, %error, "cannot encode a process reply"),
 	}
@@ -3191,9 +3261,9 @@ fn send_procs(tx: &Sender<Arc<[u8]>>, id: u64, json: serde_json::Result<String>)
 /// Sends git session `id`'s `reply` on a client's frame queue (from the
 /// loop or a thread of its own).
 #[cfg(not(target_os = "ios"))]
-fn send_git(tx: &Sender<Arc<[u8]>>, id: u64, reply: &super::git::GitReply) {
+fn send_git(tx: &Sender<Bytes>, id: u64, reply: &super::git::GitReply) {
 	if let Some(json) = git_json(id, reply, GIT_REPLY_MAX) {
-		let _ = tx.send(Arc::from(Reply::Git { id, json }.encode()));
+		queue(tx, &Reply::Git { id, json });
 	}
 }
 
@@ -3377,17 +3447,20 @@ mod tests {
 
 	/// Connection `id` joining `daemon` without a transport; its frames
 	/// arrive on the receiver.
-	fn join(daemon: &mut Daemon, id: u64) -> Receiver<Arc<[u8]>> {
+	fn join(daemon: &mut Daemon, id: u64) -> Receiver<Bytes> {
 		let (tx, rx) = crossbeam_channel::unbounded();
 		daemon.note(Note::Joined(id, tx));
 		rx
 	}
 
 	/// The replies waiting on `rx`.
-	fn heard(rx: &Receiver<Arc<[u8]>>) -> Vec<Reply> {
+	fn heard(rx: &Receiver<Bytes>) -> Vec<Reply> {
 		let mut replies = Vec::new();
 		while let Ok(frame) = rx.try_recv() {
-			replies.push(Reply::decode(Bytes::copy_from_slice(&frame)).expect("decodes"));
+			let mut stream = frame.as_ref();
+			let payload = wire::read_frame(&mut stream).expect("one whole frame");
+			assert!(stream.is_empty(), "one frame per message");
+			replies.push(Reply::decode(Bytes::from(payload)).expect("decodes"));
 		}
 		replies
 	}
@@ -3764,7 +3837,8 @@ mod tests {
 			assert_eq!(mode(&socket), 0o600, "the socket is private");
 		}
 		// `tern whoami` may ask before a hello…
-		wire::write_frame(&mut early, &Request::Whoami { pane: 9 }.encode()).expect("write");
+		wire::write_frame(&mut early, &Request::Whoami { pane: 9 }.frame().expect("frame"))
+			.expect("write");
 		let reply = Reply::decode(Bytes::from(wire::read_frame(&mut early).expect("an answer")))
 			.expect("decodes");
 		assert!(matches!(reply, Reply::Failed { pane: 9, .. }), "{reply:?}");
@@ -3781,7 +3855,7 @@ mod tests {
 			prompt:    None,
 			plugin:    None,
 		};
-		wire::write_frame(&mut early, &Request::Spawn(spawn).encode()).expect("write");
+		wire::write_frame(&mut early, &Request::Spawn(spawn).frame().expect("frame")).expect("write");
 		assert!(wire::read_frame(&mut early).is_err(), "dropped without an answer");
 		let mut window = connect(&socket);
 		wire::write_frame(
@@ -3793,7 +3867,8 @@ mod tests {
 				window:   String::new(),
 				fresh:    false,
 			}
-			.encode(),
+			.frame()
+			.expect("frame"),
 		)
 		.expect("write");
 		let welcome = Reply::decode(Bytes::from(wire::read_frame(&mut window).expect("welcome")))
@@ -3810,7 +3885,7 @@ mod tests {
 	fn run_until(
 		daemon: &mut Daemon,
 		wakeup: &Wakeup,
-		rxs: &[&Receiver<Arc<[u8]>>],
+		rxs: &[&Receiver<Bytes>],
 		mut done: impl FnMut(&Daemon, &[Vec<Reply>]) -> bool,
 	) -> Vec<Vec<Reply>> {
 		let mut seen = vec![Vec::new(); rxs.len()];
@@ -3843,7 +3918,7 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
-	fn windows_at_the_blob_level_get_images_apart_and_older_ones_the_raw_output() {
+	fn windows_get_the_images_they_take_apart_and_older_ones_the_raw_output() {
 		use sha2::{Digest as _, Sha256};
 		use stencil_encoding::base64::{Engine as _, STANDARD};
 
@@ -3858,8 +3933,10 @@ mod tests {
 			fresh: false,
 		};
 		let (new, old) = (join(&mut daemon, 1), join(&mut daemon, 2));
+		let blobbed = join(&mut daemon, 3);
 		daemon.note(Note::Request(1, hello(wire::VERSION)));
 		daemon.note(Note::Request(2, hello(wire::BLOB_LEVEL - 1)));
+		daemon.note(Note::Request(3, hello(wire::IMAGE_LEVEL - 1)));
 		daemon.note(Note::Request(1, Request::Surfaces {
 			enabled:       true,
 			dark:          false,
@@ -3870,17 +3947,23 @@ mod tests {
 		}));
 		heard(&new);
 		heard(&old);
-		// A program printing its blob folder around an image it sends inline.
+		heard(&blobbed);
+		// A program printing its blob folder around an image it sends inline,
+		// and a kitty graphics image in two chunks.
 		let image = b"\x89PNG\r\n\x1a\nnot really a picture".to_vec();
 		let id = crate::update::hex(&Sha256::digest(&image));
 		let b64 = STANDARD.encode(&image);
 		let blob = format!("\x1b_tsp;b;mime=image/png;{b64}\x1b\\");
+		let rgb = STANDARD.encode([255, 0, 0, 0, 0, 255]);
+		let (first, rest) = rgb.split_at(4);
+		let kitty = format!("\x1b_Ga=T,f=24,s=2,v=1,i=9,q=2,m=1;{first}\x1b\\\x1b_Gm=0;{rest}\x1b\\");
 		let pane = 5;
+		let script = r#"printf 'dir=[%s] %s%s done' "$TERN_BLOB_DIR" "$1" "$2"; sleep 30"#;
 		let spawn = Spawn {
 			pane,
 			cwd: run.path().to_string_lossy().into_owned(),
 			program: String::from("/bin/sh"),
-			args: ["-c", r#"printf 'dir=[%s] %s done' "$TERN_BLOB_DIR" "$1"; sleep 30"#, "sh", &blob]
+			args: ["-c", script, "sh", &blob, &kitty]
 				.map(String::from)
 				.to_vec(),
 			cols: 80,
@@ -3902,7 +3985,7 @@ mod tests {
 				.flatten()
 				.collect()
 		};
-		let seen = run_until(&mut daemon, &wakeup, &[&new, &old], |_, seen| {
+		let seen = run_until(&mut daemon, &wakeup, &[&new, &old, &blobbed], |_, seen| {
 			seen.iter().all(|replies| has(&output(replies), b" done"))
 		});
 		let (dir_env, dir) = profile::blob_dir_var();
@@ -3918,9 +4001,9 @@ mod tests {
 				.collect()
 		};
 
-		// A current window gets the image once, before the output it was
+		// A current window gets the images once, before the output they were
 		// left out of.
-		let (current, older) = (&seen[0], &seen[1]);
+		let (current, older, blob_level) = (&seen[0], &seen[1], &seen[2]);
 		let [at] = blobs(current)[..] else {
 			panic!("one blob: {current:?}");
 		};
@@ -3938,12 +4021,79 @@ mod tests {
 		let text = output(current);
 		assert!(has(&text, printed.as_bytes()), "{}", String::from_utf8_lossy(&text));
 		assert!(!has(&text, b"tsp;b;"), "{}", String::from_utf8_lossy(&text));
+		let images: Vec<(usize, &Reply)> = current
+			.iter()
+			.enumerate()
+			.filter(|(_, r)| matches!(r, Reply::Image { .. }))
+			.collect();
+		let [(at, image)] = images[..] else {
+			panic!("one image: {current:?}");
+		};
+		assert_eq!(*image, Reply::Image {
+			pane,
+			serial: 0,
+			command: Bytes::from_static(b"a=T,f=24,s=2,v=1,i=9,q=2,m=1"),
+			width: 2,
+			height: 1,
+			opaque: true,
+			pixels: Bytes::from_static(&[255, 0, 0, 255, 0, 0, 255, 255]),
+		});
+		assert!(at < done, "{current:?}");
+		let reference = format!("{printed}\x1b_tern;img;0\x1b\\ done");
+		assert!(has(&text, reference.as_bytes()), "{}", String::from_utf8_lossy(&text));
 
-		// An older window gets no blobs, the output as the program wrote it.
+		// A window at the blob level gets the blob alone, the kitty image in
+		// its output.
+		assert_eq!(blobs(blob_level).len(), 1, "{blob_level:?}");
+		assert!(!blob_level.iter().any(|r| matches!(r, Reply::Image { .. })), "{blob_level:?}");
+		let text = output(blob_level);
+		assert!(has(&text, format!("{printed}{kitty} done").as_bytes()), "{text:?}");
+
+		// An older window gets neither, the output as the program wrote it.
 		assert!(blobs(older).is_empty(), "{older:?}");
+		assert!(!older.iter().any(|r| matches!(r, Reply::Image { .. })), "{older:?}");
 		let text = output(older);
-		assert!(has(&text, format!("{printed}{blob} done").as_bytes()), "{text:?}");
+		assert!(has(&text, format!("{printed}{blob}{kitty} done").as_bytes()), "{text:?}");
 
+		daemon.note(Note::Request(1, Request::Kill { pane }));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_password_prompt_at_the_end_of_a_long_burst_reaches_the_windows() {
+		let run = tempfile::tempdir().expect("run dir");
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+		let window = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		}));
+		heard(&window);
+		// Two queues' worth of output, then a password prompt.
+		let script = "head -c 2097152 /dev/zero | tr '\\0' x; stty -echo; printf PW; read l";
+		let pane = 5;
+		let spawn = Spawn {
+			pane,
+			cwd: run.path().to_string_lossy().into_owned(),
+			program: String::from("/bin/sh"),
+			args: ["-c", script].map(String::from).to_vec(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+		};
+		daemon.note(Note::Request(1, Request::Spawn(spawn)));
+		// `run_until` skips the loop's periodic poll: only the batch that
+		// ended the output can have asked.
+		run_until(&mut daemon, &wakeup, &[&window], |_, seen| {
+			seen[0].contains(&Reply::PasswordInput { pane, on: true })
+		});
 		daemon.note(Note::Request(1, Request::Kill { pane }));
 	}
 

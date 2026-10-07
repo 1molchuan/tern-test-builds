@@ -93,15 +93,19 @@ pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
 /// What a terminal and its reader thread share.
 struct Shared {
 	/// The terminal's output queue (`Terminal::inbox`).
-	queue:    Arc<Mutex<Vec<u8>>>,
+	queue:     Arc<Mutex<Vec<u8>>>,
 	/// Signaled when the consumer takes the queue, or the thread must stop.
-	taken:    Condvar,
+	taken:     Condvar,
 	/// The thread must stop (set under the queue's lock).
-	stopping: AtomicBool,
+	stopping:  AtomicBool,
 	/// The consumer was woken for output it has not taken yet.
-	woken:    AtomicBool,
+	woken:     AtomicBool,
+	/// The thread holds bytes of a batch it has yet to queue (cleared under
+	/// the queue's lock as it queues them, so a consumer that sees it set
+	/// under that lock is sure to be woken for them).
+	gathering: AtomicBool,
 	/// The pseudoterminal reached its end: the thread is done for good.
-	closed:   AtomicBool,
+	closed:    AtomicBool,
 }
 
 impl Shared {
@@ -115,10 +119,17 @@ impl Shared {
 	}
 
 	/// Queues a batch, waking the consumer unless it is still to take
-	/// output it was woken for.
-	fn push(&self, batch: &[u8], wake: &dyn Fn()) {
+	/// output it was woken for; `gathered` when the thread read it, which
+	/// ends the batch it was [gathering](Shared::gathering).
+	fn push(&self, batch: &[u8], gathered: bool, wake: &dyn Fn()) {
 		let _span = tracing::trace_span!("pty_read", bytes = batch.len()).entered();
-		self.queue.lock().extend_from_slice(batch);
+		{
+			let mut queue = self.queue.lock();
+			queue.extend_from_slice(batch);
+			if gathered {
+				self.gathering.store(false, Ordering::Relaxed);
+			}
+		}
 		if !self.woken.swap(true, Ordering::AcqRel) {
 			wake();
 		}
@@ -161,6 +172,7 @@ impl Reader {
 			taken: Condvar::new(),
 			stopping: AtomicBool::new(false),
 			woken: AtomicBool::new(false),
+			gathering: AtomicBool::new(false),
 			closed: AtomicBool::new(false),
 		});
 		let mut reader = Self {
@@ -214,13 +226,20 @@ impl Reader {
 		bytes
 	}
 
+	/// Whether more output is on its way to the consumer, whose locked
+	/// queue is `queue`: it holds some, or the thread holds bytes of a
+	/// batch it is still gathering, which it queues with a wake.
+	pub(super) fn pending(&self, queue: &[u8]) -> bool {
+		!queue.is_empty() || self.shared.gathering.load(Ordering::Relaxed)
+	}
+
 	/// Queues `bytes` as if the program had written them, waking the
 	/// consumer: what the terminal itself shows in the program's place (a
 	/// question it asks for `kitten ssh`) reaches the screen and its mirrors
 	/// in order with the program's output.
 	#[cfg(unix)]
 	pub(super) fn inject(&self, bytes: &[u8]) {
-		self.shared.push(bytes, &*self.wake);
+		self.shared.push(bytes, false, &*self.wake);
 	}
 
 	/// The pseudoterminal reached its end (every process holding its
@@ -342,9 +361,9 @@ fn read_loop(source: &mut File, stopped: &PipeReader, shared: &Shared, wake: &dy
 		if fds[1].revents != 0 {
 			break;
 		}
-		let (n, ended) = gather(source, &mut buf);
+		let (n, ended) = gather(source, &mut buf, &shared.gathering);
 		if n > 0 {
-			shared.push(&buf[..n], wake);
+			shared.push(&buf[..n], true, wake);
 		}
 		if ended {
 			shared.close(wake);
@@ -355,10 +374,10 @@ fn read_loop(source: &mut File, stopped: &PipeReader, shared: &Shared, wake: &dy
 }
 
 /// Reads one batch into `buf` from the non-blocking `source` until it runs
-/// dry (see the [module docs](self)). Returns the bytes read and whether
-/// the pseudoterminal ended.
+/// dry (see the [module docs](self)), setting `gathering` once it holds
+/// bytes. Returns the bytes read and whether the pseudoterminal ended.
 #[cfg(unix)]
-fn gather(source: &mut File, buf: &mut [u8]) -> (usize, bool) {
+fn gather(source: &mut File, buf: &mut [u8], gathering: &AtomicBool) -> (usize, bool) {
 	let started = std::time::Instant::now();
 	let mut gathered = 0;
 	let mut retries = 0;
@@ -369,6 +388,9 @@ fn gather(source: &mut File, buf: &mut [u8]) -> (usize, bool) {
 				return (gathered, true);
 			},
 			Ok(n) => {
+				if gathered == 0 {
+					gathering.store(true, Ordering::Relaxed);
+				}
 				gathered += n;
 				retries = 0;
 				if gathered == buf.len() {
@@ -425,7 +447,7 @@ fn read_loop(source: &mut Source, shared: &Shared, wake: &dyn Fn()) {
 				shared.close(wake);
 				break;
 			},
-			Ok(n) => shared.push(&buf[..n], wake),
+			Ok(n) => shared.push(&buf[..n], true, wake),
 			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {},
 			Err(e) => {
 				tracing::warn!(error = %e, "pty reader exited after a read failure");

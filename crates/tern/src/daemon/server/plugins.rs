@@ -332,11 +332,13 @@ impl Daemon {
 	/// Sends `reply` to every welcomed window, whatever its key (not
 	/// scripts).
 	pub(super) fn tell_windows(&self, reply: &Reply) {
-		let mut frame: Option<Arc<[u8]>> = None;
+		let mut frame = None;
 		for client in self.clients.values() {
-			if client.ready && client.kind != ClientKind::Cli {
-				let frame = frame.get_or_insert_with(|| Arc::from(reply.encode()));
-				let _ = client.tx.send(Arc::clone(frame));
+			if client.ready
+				&& client.kind != ClientKind::Cli
+				&& let Some(frame) = frame.get_or_insert_with(|| super::framed(reply))
+			{
+				let _ = client.tx.send(frame.clone());
 			}
 		}
 	}

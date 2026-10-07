@@ -876,6 +876,23 @@ message Reply {
     string mime = 3;
     bytes bytes = 4;
   }
+  // A kitty graphics image pane `pane`'s screen decoded from a direct upload
+  // (`stencil_term::RelayedImage`), sent to windows at level 24 or later
+  // ahead of the `Output` whose escape codes carried it: their `Output`
+  // has `ESC _ tern;img;<serial> ESC \` where the upload ended instead, so
+  // a window stores `pixels` (RGBA8, `width`×`height`) as the upload that
+  // began with the keys `command` instead of receiving and decoding it. An
+  // older window ignores it and gets an `Output` with the upload instead.
+  message Image {
+    uint64 pane = 1;
+    uint64 serial = 2;
+    bytes command = 3;
+    uint32 width = 4;
+    uint32 height = 5;
+    // Sent as RGB: no transparency, three bytes a pixel of the quota.
+    bool opaque = 6;
+    bytes pixels = 7;
+  }
 
   oneof kind {
     Welcome welcome = 1;
@@ -923,6 +940,8 @@ message Reply {
     tern.canvas.Reply canvas = 35;
     // Level 23.
     Blob blob = 36;
+    // Level 24.
+    Image image = 37;
   }
   reserved 17, 21;
 }

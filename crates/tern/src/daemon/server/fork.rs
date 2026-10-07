@@ -7,7 +7,7 @@
 //! structure as a script's split would, so every window of the block's key
 //! adopts it at once. The omp that asked stays on its own session.
 
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 use super::{
 	Daemon, Note, Spawn,
@@ -40,8 +40,14 @@ impl Daemon {
 		if let Err(error) = &answer {
 			tracing::debug!(?error, "fork refused");
 		}
-		if let Some(client) = self.clients.get(&from) {
-			let _ = client.tx.send(Arc::from(json::fork_answer(id, &answer)));
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		match super::wire::frame(&json::fork_answer(id, &answer)) {
+			Ok(frame) => {
+				let _ = client.tx.send(frame);
+			},
+			Err(error) => tracing::warn!(%error, "cannot frame a fork answer"),
 		}
 	}
 

@@ -908,7 +908,7 @@ fn mirrors_fed_blobless_output_and_relayed_blobs_match_the_screen() {
 		while at < raw.len() {
 			let end = raw.len().min(at + 1 + rng.below(max));
 			let mut part = Vec::new();
-			daemon.feed_tee(&raw[at..end], &mut part);
+			daemon.feed_tee(&raw[at..end], Some(&mut part), None);
 			drop(daemon.take_replies());
 			for blob in daemon.take_relayed_blobs() {
 				relayed.push(blob.id.clone());

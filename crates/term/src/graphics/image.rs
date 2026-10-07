@@ -2,7 +2,8 @@
 //!
 //! Kitty stores the pixels in GPU textures and keeps the full data only in a
 //! disk cache; here every frame keeps its pixels in memory as RGBA8, shared
-//! with the renderer through an [`Arc`].
+//! with the renderer through an [`Arc`] around the very `Vec` the upload
+//! produced, so storing a finished upload never copies its pixels.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -32,8 +33,10 @@ pub enum AnimationState {
 pub struct Frame {
 	/// The 1-based id of this frame within its image.
 	pub(crate) id:        u32,
-	/// RGBA8 pixels, `width * height * 4` bytes for the image's size.
-	pub(crate) data:      Arc<[u8]>,
+	/// RGBA8 pixels, `width * height * 4` bytes for the image's size. The
+	/// allocation identifies the frame's pixels: an edit of a frame nobody
+	/// else holds happens in place, a shared one is copied first.
+	pub(crate) data:      Arc<Vec<u8>>,
 	/// Whether the frame's pixels have no transparency, so the renderer can
 	/// skip blending it.
 	pub(crate) is_opaque: bool,
@@ -107,7 +110,7 @@ impl Image {
 			height: 0,
 			root_frame: Frame {
 				id:        0,
-				data:      Arc::from(Vec::new()),
+				data:      Arc::default(),
 				is_opaque: false,
 				gap:       0,
 				transient: false,
@@ -139,7 +142,7 @@ impl Image {
 		self.placements.clear();
 		self.root_frame = Frame {
 			id:        0,
-			data:      Arc::from(Vec::new()),
+			data:      Arc::default(),
 			is_opaque: false,
 			gap:       0,
 			transient: false,
@@ -249,4 +252,15 @@ pub type ImageStore = BTreeMap<u64, Image>;
 pub const fn storage_for(width: u32, height: u32, is_opaque: bool) -> usize {
 	let bytes_per_pixel = if is_opaque { 3 } else { 4 };
 	bytes_per_pixel * width as usize * height as usize
+}
+
+/// Frame pixels holding the finished buffer `pixels` itself, not a copy. Spare
+/// capacity over an eighth of the length (a decoder's or a regrown buffer's
+/// slack) is given back first, so a stored frame does not pin it; smaller
+/// slack is kept rather than paying for a reallocation.
+pub fn frame_pixels(mut pixels: Vec<u8>) -> Arc<Vec<u8>> {
+	if pixels.capacity() - pixels.len() > pixels.len() / 8 {
+		pixels.shrink_to_fit();
+	}
+	Arc::new(pixels)
 }

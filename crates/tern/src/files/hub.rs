@@ -98,6 +98,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use bytes::Bytes;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use stencil_textbuf::{
 	Builder, ChangeSet, Rope,
@@ -158,7 +159,7 @@ const IN_PROCESS: u64 = 1 << 62;
 #[derive(Clone)]
 pub enum Sink {
 	/// A daemon connection's writer queue: replies go as frames.
-	Frames(Sender<Arc<[u8]>>),
+	Frames(Sender<Bytes>),
 	/// An in-process window: replies go as values.
 	Values(Arc<dyn Fn(Reply) + Send + Sync>),
 }
@@ -168,7 +169,9 @@ impl Sink {
 	fn send(&self, reply: Reply) {
 		match self {
 			Self::Frames(tx) => {
-				let _ = tx.send(frame(&reply));
+				if let Some(frame) = frame(&reply) {
+					let _ = tx.send(frame);
+				}
 			},
 			Self::Values(put) => put(reply),
 		}
@@ -184,21 +187,23 @@ impl std::fmt::Debug for Sink {
 	}
 }
 
-/// `reply` as a daemon frame payload.
-fn frame(reply: &Reply) -> Arc<[u8]> {
-	use prost::Message as _;
+/// `reply` as a whole daemon frame (`None`, logged, when it cannot be one).
+fn frame(reply: &Reply) -> Option<Bytes> {
 	let kind = pb::daemon::reply::Kind::File(pb::files::Reply::from(reply));
-	Arc::from(pb::daemon::Reply { kind: Some(kind) }.encode_to_vec())
+	crate::daemon::wire::encode_frame(&pb::daemon::Reply { kind: Some(kind) })
+		.map_err(|error| tracing::warn!(%error, "cannot frame a file reply"))
+		.ok()
 }
 
 /// Sends `reply` to every sink, encoding it once for all frame sinks.
 fn broadcast<'a>(sinks: impl IntoIterator<Item = &'a Sink>, reply: &Reply) {
-	let mut encoded: Option<Arc<[u8]>> = None;
+	let mut encoded = None;
 	for sink in sinks {
 		match sink {
 			Sink::Frames(tx) => {
-				let frame = encoded.get_or_insert_with(|| frame(reply));
-				let _ = tx.send(Arc::clone(frame));
+				if let Some(frame) = encoded.get_or_insert_with(|| frame(reply)) {
+					let _ = tx.send(frame.clone());
+				}
 			},
 			Sink::Values(put) => put(reply.clone()),
 		}

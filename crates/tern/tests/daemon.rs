@@ -1411,8 +1411,8 @@ fn a_daemon_upgraded_in_place_keeps_every_line_a_streaming_program_wrote() {
 		fresh:    false,
 	};
 	let upgrade = Request::Upgrade { id: 1, exe: env!("CARGO_BIN_EXE_tern").to_owned() };
-	wire::write_frame(&mut window, &hello.encode()).expect("says hello");
-	wire::write_frame(&mut window, &upgrade.encode()).expect("asks");
+	wire::write_frame(&mut window, &hello.frame().expect("frame")).expect("says hello");
+	wire::write_frame(&mut window, &upgrade.frame().expect("frame")).expect("asks");
 	// It closes the connection once it hands over, answering only a failure.
 	loop {
 		match wire::read_frame(&mut window) {

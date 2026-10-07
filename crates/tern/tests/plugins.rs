@@ -455,7 +455,7 @@ impl Raw {
 			window:   String::new(),
 			fresh:    false,
 		};
-		wire::write_frame(&mut stream, &hello.encode()).expect("hello");
+		wire::write_frame(&mut stream, &hello.frame().expect("frame")).expect("hello");
 		let mut raw = Self(stream);
 		raw.recv(|reply| matches!(reply, Reply::Welcome { .. }).then_some(()));
 		raw
@@ -463,7 +463,7 @@ impl Raw {
 
 	/// Sends `request`.
 	fn send(&mut self, request: &Request) {
-		wire::write_frame(&mut self.0, &request.encode()).expect("sent");
+		wire::write_frame(&mut self.0, &request.frame().expect("frame")).expect("sent");
 	}
 
 	/// Reads replies until `want` takes one.

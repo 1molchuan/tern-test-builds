@@ -45,6 +45,16 @@ fn screen_text(term: &Terminal) -> String {
 		.join("\n")
 }
 
+/// A tee taking the output raw.
+fn raw_tee() -> Tee {
+	Tee { raw: Some(Vec::new()), ..Tee::default() }
+}
+
+/// The raw output `tee` took.
+fn raw(tee: &Tee) -> &[u8] {
+	tee.raw.as_deref().unwrap_or_default()
+}
+
 /// Pumps `term` until the screen text contains `needle`.
 fn wait_for_text(term: &mut Terminal, needle: &str, timeout: Duration) -> bool {
 	wait_until(term, timeout, |term| screen_text(term).contains(needle))
@@ -194,7 +204,7 @@ fn stopping_the_reader_loses_none_of_the_output() {
 	let mut term =
 		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 5, || {})
 			.expect("spawn /bin/sh");
-	let mut tee = Tee::default();
+	let mut tee = raw_tee();
 	// Stopped mid-stream: what it read is queued, the rest still in the
 	// pseudoterminal for when it reads on.
 	for _ in 0..5 {
@@ -209,12 +219,12 @@ fn stopping_the_reader_loses_none_of_the_output() {
 	// million lines into a 40×5 screen takes seconds on a busy machine.)
 	let mut term = hand_over(term, Screen::new(40, 5));
 	let deadline = Instant::now() + Duration::from_secs(60);
-	while !tee.raw.ends_with(b"END") {
-		assert!(Instant::now() < deadline, "{} bytes", tee.raw.len());
+	while !raw(&tee).ends_with(b"END") {
+		assert!(Instant::now() < deadline, "{} bytes", tee.parsed);
 		thread::sleep(Duration::from_millis(5));
 		term.pump_tee(&mut tee);
 	}
-	let out = tee.raw;
+	let out = tee.raw.unwrap_or_default();
 	let mut expected = String::new();
 	for n in 1..1_000_000 {
 		writeln!(expected, "{n}").expect("formats");
@@ -251,16 +261,17 @@ fn a_flood_nobody_parses_stays_bounded_and_finishes_once_parsed() {
 	let queued = term.inbox.bytes.lock().len();
 	assert!(queued <= reader::QUEUE_CAP + reader::BATCH, "{queued} bytes queued");
 	assert_eq!(term.exit_status(), None, "the program is held back");
-	let mut tee = Tee::default();
+	let mut tee = raw_tee();
 	let deadline = Instant::now() + Duration::from_secs(20);
 	while !term.output_closed() || term.exit_status().is_none() {
-		assert!(Instant::now() < deadline, "{} bytes parsed", tee.raw.len());
+		assert!(Instant::now() < deadline, "{} bytes parsed", tee.parsed);
 		term.pump_tee(&mut tee);
 		thread::sleep(Duration::from_millis(1));
 	}
 	term.pump_tee(&mut tee);
-	assert_eq!(tee.raw.len(), TOTAL);
-	assert!(tee.raw.iter().all(|&b| b == b'x'));
+	assert_eq!(tee.parsed, TOTAL);
+	assert_eq!(raw(&tee).len(), TOTAL);
+	assert!(raw(&tee).iter().all(|&b| b == b'x'));
 	assert_eq!(term.exit_status(), Some(0));
 }
 
@@ -271,7 +282,7 @@ fn a_clear_reaches_mirrors_after_the_output_before_it() {
 		Terminal::spawn_command("/bin/sh", &["-c", "seq 1 30; exec cat"], &dir, 20, 5, || {})
 			.unwrap();
 	let mut mirror = Screen::new(20, 5);
-	let mut tee = Tee::default();
+	let mut tee = Tee { imageless: Some(Vec::new()), ..Tee::default() };
 	let deadline = Instant::now() + Duration::from_secs(10);
 	while !screen_text(&term).contains("30") {
 		assert!(Instant::now() < deadline, "{}", screen_text(&term));
@@ -281,7 +292,7 @@ fn a_clear_reaches_mirrors_after_the_output_before_it() {
 	assert!(term.screen().history_len() > 0);
 	term.clear();
 	term.pump_tee(&mut tee);
-	mirror.feed(&tee.blobless);
+	mirror.feed(tee.imageless.as_deref().unwrap_or_default());
 	for screen in [term.screen(), &mirror] {
 		assert_eq!(screen.history_len(), 0);
 		let text: String = (0..5)
@@ -614,6 +625,46 @@ fn only_a_line_read_without_echo_is_a_password_prompt() {
 	assert!(!step(&mut term, "RAW"));
 	term.write(b"x");
 	assert!(!step(&mut term, "SANE"));
+}
+
+#[test]
+fn a_burst_is_asked_about_a_password_once_its_output_stops() {
+	// Back-to-back APC strings (as kitty image chunks come) of 200 KiB, 4 MiB
+	// in all, then a password prompt.
+	const STRINGS: usize = 20;
+	let string = r"printf '\033_X'; head -c 204800 /dev/zero | tr '\0' A; printf '\033\\'";
+	let burst = format!("i=0; while [ $i -lt {STRINGS} ]; do {string}; i=$((i+1)); done");
+	let script = format!("{burst}; stty -echo; printf PW; read l");
+	let (woke, wakes) = crossbeam_channel::unbounded();
+	let wake = move || {
+		let _ = woke.send(());
+	};
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, wake)
+			.expect("spawn /bin/sh");
+	// The daemon's discipline: on each wake parse what came, and ask only
+	// when nothing more is on its way. A batch that ends inside a string
+	// never asks, however the reader cut the stream.
+	let mut tee = raw_tee();
+	let (mut batches, mut asked) = (0_usize, 0_usize);
+	loop {
+		let wake = wakes.recv_timeout(Duration::from_secs(30));
+		assert!(wake.is_ok(), "missed the prompt: {asked} asks, {} bytes", tee.parsed);
+		let parsed = tee.parsed;
+		term.pump_tee(&mut tee);
+		if tee.parsed == parsed {
+			continue;
+		}
+		batches += 1;
+		if !term.output_pending() {
+			asked += 1;
+			if term.password_input() && raw(&tee).ends_with(b"PW") {
+				break;
+			}
+		}
+	}
+	assert!(asked <= STRINGS + 1, "{asked} asks over {batches} batches");
+	assert!(batches > STRINGS + 1, "{batches} batches");
 }
 
 /// Whether zsh would read a startup file in `home`, which is what makes

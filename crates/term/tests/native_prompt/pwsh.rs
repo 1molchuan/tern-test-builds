@@ -95,9 +95,9 @@ impl Session {
 	fn wait_raw(&mut self, mut check: impl FnMut(&Terminal, &[u8]) -> bool) -> bool {
 		let deadline = Instant::now() + PATIENCE;
 		loop {
-			let mut tee = Tee::default();
+			let mut tee = Tee { raw: Some(std::mem::take(&mut self.raw)), ..Tee::default() };
 			self.term.pump_tee(&mut tee);
-			self.raw.append(&mut tee.raw);
+			self.raw = tee.raw.unwrap_or_default();
 			if check(&self.term, &self.raw) {
 				return true;
 			}

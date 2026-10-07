@@ -27,6 +27,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Parked panes: a card turned over to its title keeps its icon and code (such as 🧪 FLAKY) at the top, as on its face
 - A tab's tooltip names its other panes by their titles, one per line, instead of by their programs
 - Float and Tiles layouts: a tab with several panes shows the other panes' icons before the focused pane's icon and title
+- Programs that show images with the kitty graphics protocol (`kitten icat` and the like) finish sooner and use less CPU: windows get each image once, already decoded, instead of decoding it again
 
 ### Fixed
 
