@@ -124,6 +124,12 @@
 //!   for. Fails when no match has a web view
 //!   ([`Document::embed_web`](stencil_ui::Document::embed_web)). Headless there
 //!   are no pages, so this is how scripts show one.
+//! - `clipboard [text "T"] [html "H"] [file PATH]... [flavor TYPE PATH]...`,
+//!   `clipboard clear`: the clipboard (headless: the session's, live: the
+//!   system's) holds exactly those flavors; a raw flavor `TYPE` (a UTI such as
+//!   `com.apple.drawing`, a MIME type) holds the bytes of the file at `PATH`,
+//!   read when the command runs. Paste it with the paste key (`key Meta+v`),
+//!   which runs [`Doc::paste`](crate::Doc::paste) before a text field's paste.
 //! - `spelling [WORD[=GUESS,…]…]`: the target document's text fields are
 //!   spell-checked against a deterministic dictionary in which exactly the
 //!   `WORD`s are misspelled (case-insensitively; `GUESS`es are the replacement
@@ -135,8 +141,8 @@
 use std::{fmt, path::PathBuf};
 
 use stencil_platform::{
-	Accelerator, DragData, DropOp, HapticOutcome, HostError, Modifiers, PowerEvent, ScrollPhase,
-	SwipeDirection, accesskit::Action,
+	Accelerator, ClipboardData, DragData, DropOp, HapticOutcome, HostError, Modifiers, PowerEvent,
+	ScrollPhase, SwipeDirection, accesskit::Action,
 };
 use stencil_ui::WebEvent;
 
@@ -497,6 +503,47 @@ pub enum Op {
 	/// misspelled (with their replacement guesses), or turns spell checking
 	/// off (`None`).
 	Spelling(Option<Vec<String>>),
+	/// `clipboard [text "T"] [html "H"] [file PATH]... [flavor TYPE PATH]...`
+	/// / `clipboard clear`: the clipboard holds exactly these flavors.
+	Clipboard(ClipboardFill),
+}
+
+/// What the `clipboard` command puts on the clipboard.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClipboardFill {
+	/// Plain text.
+	pub text:    Option<String>,
+	/// HTML.
+	pub html:    Option<String>,
+	/// File paths.
+	pub files:   Vec<PathBuf>,
+	/// Raw flavors: each type with the file holding its bytes.
+	pub flavors: Vec<(String, PathBuf)>,
+}
+
+impl ClipboardFill {
+	/// The clipboard contents, reading each raw flavor's file.
+	///
+	/// # Errors
+	/// A flavor's file cannot be read.
+	pub fn data(&self) -> Result<ClipboardData, String> {
+		let custom = self
+			.flavors
+			.iter()
+			.map(|(kind, path)| {
+				std::fs::read(path)
+					.map(|bytes| (kind.clone(), bytes))
+					.map_err(|e| format!("clipboard: cannot read {}: {e}", path.display()))
+			})
+			.collect::<Result<_, _>>()?;
+		Ok(ClipboardData {
+			text: self.text.clone(),
+			html: self.html.clone(),
+			image: None,
+			files: self.files.clone(),
+			custom,
+		})
+	}
 }
 
 impl Op {
@@ -551,6 +598,7 @@ impl Op {
 			Self::Power(_) => "power",
 			Self::ShareFinish(_) => "share-finish",
 			Self::Spelling(_) => "spelling",
+			Self::Clipboard(_) => "clipboard",
 		}
 	}
 
@@ -801,6 +849,7 @@ impl Op {
 				[token] if token.text == "off" => Self::Spelling(None),
 				words => Self::Spelling(Some(words.iter().map(|t| t.text.clone()).collect())),
 			},
+			"clipboard" => parse_clipboard(a)?,
 			_ => return Ok(None),
 		}))
 	}
@@ -1078,8 +1127,72 @@ impl fmt::Display for Op {
 				}
 				Ok(())
 			},
+			Self::Clipboard(fill) if *fill == ClipboardFill::default() => f.write_str(" clear"),
+			Self::Clipboard(fill) => {
+				if let Some(text) = &fill.text {
+					f.write_str(" text ")?;
+					quoted(f, text)?;
+				}
+				if let Some(html) = &fill.html {
+					f.write_str(" html ")?;
+					quoted(f, html)?;
+				}
+				for path in &fill.files {
+					f.write_str(" file ")?;
+					word(f, &path.to_string_lossy())?;
+				}
+				for (kind, path) in &fill.flavors {
+					f.write_str(" flavor ")?;
+					word(f, kind)?;
+					f.write_str(" ")?;
+					word(f, &path.to_string_lossy())?;
+				}
+				Ok(())
+			},
 		}
 	}
+}
+
+/// Parses `clipboard [text "T"] [html "H"] [file PATH]... [flavor TYPE
+/// PATH]...` and `clipboard clear`.
+fn parse_clipboard(a: &Args<'_>) -> Result<Op, String> {
+	const USAGE: &str =
+		"clipboard: expected clear or [text \"T\"] [html \"H\"] [file PATH]... [flavor TYPE PATH]...";
+	if let [token] = a.args
+		&& token.text == "clear"
+		&& !token.quoted
+	{
+		return Ok(Op::Clipboard(ClipboardFill::default()));
+	}
+	if a.is_empty() {
+		return Err(USAGE.to_owned());
+	}
+	let mut fill = ClipboardFill::default();
+	let mut it = a.args.iter();
+	while let Some(t) = it.next() {
+		let word = t.text.as_str();
+		let mut value = || {
+			it.next()
+				.map(|v| v.text.clone())
+				.ok_or_else(|| format!("clipboard: {word} needs a value"))
+		};
+		match word {
+			"text" if fill.text.is_some() => return Err("clipboard: more than one text".to_owned()),
+			"text" => fill.text = Some(value()?),
+			"html" if fill.html.is_some() => return Err("clipboard: more than one html".to_owned()),
+			"html" => fill.html = Some(value()?),
+			"file" => fill.files.push(value()?.into()),
+			"flavor" => {
+				let kind = value()?;
+				let path = it
+					.next()
+					.ok_or_else(|| format!("clipboard: flavor {kind} needs a PATH"))?;
+				fill.flavors.push((kind, path.text.clone().into()));
+			},
+			_ => return Err(format!("clipboard: unknown option {word:?}; {USAGE}")),
+		}
+	}
+	Ok(Op::Clipboard(fill))
 }
 
 /// The `swipe` command's directions by DSL name.
@@ -2196,6 +2309,40 @@ mod tests {
 		for cmd in cmds {
 			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
 		}
+	}
+
+	#[test]
+	fn clipboard_commands_parse_and_print_back() {
+		let src = "clipboard text \"hi there\" flavor com.apple.drawing /tmp/d.bin flavor \"x y\" \
+		           /a\nclipboard clear\nclipboard html \"<b>b</b>\" file /f.png\n";
+		let cmds: Vec<_> = parse::<Run>(src, "s.txt")
+			.unwrap()
+			.into_iter()
+			.map(|s| s.cmd)
+			.collect();
+		assert_eq!(cmds, [
+			Command::Op(Op::Clipboard(ClipboardFill {
+				text: Some("hi there".to_owned()),
+				flavors: vec![
+					("com.apple.drawing".to_owned(), "/tmp/d.bin".into()),
+					("x y".to_owned(), "/a".into()),
+				],
+				..ClipboardFill::default()
+			})),
+			Command::Op(Op::Clipboard(ClipboardFill::default())),
+			Command::Op(Op::Clipboard(ClipboardFill {
+				html: Some("<b>b</b>".to_owned()),
+				files: vec!["/f.png".into()],
+				..ClipboardFill::default()
+			})),
+		]);
+		for cmd in cmds {
+			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+		}
+		let line = |src| parse_line::<Run>(src).unwrap_err();
+		assert!(line("clipboard").starts_with("clipboard: expected clear"));
+		assert_eq!(line("clipboard flavor a"), "clipboard: flavor a needs a PATH");
+		assert_eq!(line("clipboard text a text b"), "clipboard: more than one text");
 	}
 
 	#[test]

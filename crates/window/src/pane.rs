@@ -7,7 +7,8 @@ use stencil_ui::{
 };
 
 use crate::{
-	Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport, clear_color,
+	Clipboard, Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport,
+	clear_color,
 };
 
 /// A document as drivers see it (implemented for every [`Doc`]).
@@ -57,6 +58,8 @@ pub trait Pane {
 	fn menu_action(&mut self, id: &str);
 	/// [`Doc::menu_closed`].
 	fn menu_closed(&mut self);
+	/// [`Doc::paste`].
+	fn paste(&mut self, clipboard: &dyn Clipboard) -> bool;
 	/// [`Doc::system`].
 	fn system(&mut self) -> Option<&mut System>;
 	/// [`Doc::system_event`].
@@ -153,6 +156,10 @@ impl<D: Doc> Pane for D {
 		Doc::menu_closed(self);
 	}
 
+	fn paste(&mut self, clipboard: &dyn Clipboard) -> bool {
+		Doc::paste(self, clipboard)
+	}
+
 	fn system(&mut self) -> Option<&mut System> {
 		Doc::system(self)
 	}
@@ -171,11 +178,11 @@ impl<D: Doc> Pane for D {
 }
 
 /// Renders `pane` offscreen at its viewport's device size as a window
-/// showing it idle would: waits for the code highlighting and diagram
-/// rasters worker threads are producing (ticking the app at `now_ms`, app
-/// time, while editable views have highlighting to pull), paints again
-/// while layers settle, renders again when the glyph atlas ran out of room,
-/// hides the text caret (like Playwright's `caret: "hide"`).
+/// showing it idle would: waits for the code highlighting, diagram rasters
+/// and streamed models worker threads are producing (ticking the app at
+/// `now_ms`, app time, while editable views have highlighting to pull), paints
+/// again while layers settle, renders again when the glyph atlas ran out of
+/// room, hides the text caret (like Playwright's `caret: "hide"`).
 pub fn capture(
 	pane: &mut dyn Pane,
 	gpu: &gfx::Gpu,
@@ -196,6 +203,12 @@ pub fn capture(
 		pane.update(now);
 	}
 	if stencil_kit::highlight::settle() {
+		let now = pane.doc().now;
+		pane.update(now);
+	}
+	// Streamed model fences show what their worker built when the app's
+	// callbacks run; a round that brings nothing ends it.
+	while stencil_kit::model::settle_models() {
 		let now = pane.doc().now;
 		pane.update(now);
 	}

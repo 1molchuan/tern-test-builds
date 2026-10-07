@@ -890,6 +890,10 @@ impl<D: crate::Doc> DocWindow<D> {
 				host.request_frame();
 				done(Ok(None))
 			},
+			Op::Clipboard(fill) => done(fill.data().map(|data| {
+				host.set_clipboard(&data);
+				None
+			})),
 			Op::Shot(name) => done(self.shot(name)),
 			// Routed to the hub, never here.
 			Op::Target(_) => done(Ok(None)),

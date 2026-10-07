@@ -358,6 +358,17 @@ pub trait Doc: HasUi + 'static {
 		false
 	}
 
+	/// Edit ▸ Paste (the paste shortcut or Edit menu command, a host paste
+	/// command, the scenario's paste key) is about to insert the clipboard's
+	/// text into the focused field: return `true` to paste yourself instead,
+	/// reading what the paste needs from `clipboard` (an image, files, raw
+	/// flavors such as an app's own format or another app's). Every driver;
+	/// in a window it runs after [`Doc::host_event`] passed the command on,
+	/// headless sessions read the headless clipboard.
+	fn paste(&mut self, _clipboard: &dyn Clipboard) -> bool {
+		false
+	}
+
 	/// Applies host effects queued by handlers. Runs after every event, wake
 	/// and frame (windows only).
 	fn sync(&mut self, _host: &mut Host) {}
@@ -412,6 +423,54 @@ pub trait Doc: HasUi + 'static {
 	/// opened, a call's answer, or what its driven page reported on its own
 	/// (every driver).
 	fn web_report(&mut self, _node: stencil_ui::NodeId, _report: WebReport) {}
+}
+
+/// The clipboard a paste reads ([`Doc::paste`]), on demand: the host's in a
+/// window, the headless one ([`ClipboardData`]) in a [`Session`].
+pub trait Clipboard {
+	/// The standard flavors: text, HTML, image and files
+	/// ([`ClipboardData::custom`] stays empty; read raw flavors with
+	/// [`Clipboard::flavors`]).
+	fn data(&self) -> ClipboardData;
+	/// The type names present, distinct, in clipboard order (for prefixed
+	/// families such as `com.apple.freeform.CRLAsset.*`): see
+	/// [`Host::clipboard_types`].
+	fn types(&self) -> Vec<String>;
+	/// The raw bytes of each of `types` present, in clipboard order (the
+	/// first of each type): see [`Host::clipboard_flavors`].
+	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)>;
+}
+
+/// The host's clipboard.
+impl Clipboard for Host {
+	fn data(&self) -> ClipboardData {
+		self.clipboard()
+	}
+
+	fn types(&self) -> Vec<String> {
+		self.clipboard_types()
+	}
+
+	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		self.clipboard_flavors(types)
+	}
+}
+
+/// Clipboard contents held in memory (the headless clipboard): its raw
+/// flavors are [`ClipboardData::custom`], whose types are the only ones
+/// [`Clipboard::types`] names.
+impl Clipboard for ClipboardData {
+	fn data(&self) -> ClipboardData {
+		Self { custom: Vec::new(), ..self.clone() }
+	}
+
+	fn types(&self) -> Vec<String> {
+		self.custom_types()
+	}
+
+	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		Self::flavors(self, types)
+	}
 }
 
 /// The default [`Doc::update`]: document update, due callbacks, forced

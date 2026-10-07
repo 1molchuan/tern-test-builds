@@ -12,7 +12,7 @@ use stencil_platform::{
 	WebViewEvent, WebViewId, WindowOptions,
 };
 use stencil_ui::{
-	InputEvent, PointerButton, Ui, a11y,
+	InputEvent, PointerButton, PointerSample, Ui, a11y,
 	css::Length,
 	gfx::{Gpu, Presented, Renderer, Surface},
 };
@@ -663,13 +663,46 @@ impl<D: Doc> DocWindow<D> {
 			}
 		}
 		let time = time.filter(|_| !self.injecting);
-		translate(event).is_some_and(|input| {
+		// Predictions belong to the contact move being delivered (deferred
+		// hover moves would read a later event's).
+		let predicted =
+			if !self.injecting && matches!(event, Event::PointerMove { pressed: true, .. }) {
+				host.predicted()
+			} else {
+				Vec::new()
+			};
+		#[cfg(target_os = "ios")]
+		let touch_down = matches!(event, Event::PointerDown {
+			pointer: stencil_platform::Pointer { kind: stencil_platform::PointerKind::Touch, .. },
+			..
+		});
+		let handled = translate(event).is_some_and(|input| {
 			if let Some(secs) = time {
 				let at = self.doc_time(secs);
 				self.doc.ui().set_input_time(at);
 			}
+			if !predicted.is_empty() {
+				let samples = predicted
+					.iter()
+					.map(|s| PointerSample {
+						x:        s.pos.x as f32,
+						y:        s.pos.y as f32,
+						pressure: s.pressure,
+						tilt:     s.tilt,
+						time:     self.doc_time(s.time),
+					})
+					.collect();
+				self.doc.ui().set_predicted(samples);
+			}
 			self.dispatch(input)
-		})
+		});
+		// iOS recognizes pinches itself: it hands further fingers over raw
+		// where the document asks for them (`touch-action`).
+		#[cfg(target_os = "ios")]
+		if touch_down {
+			host.set_raw_touches(self.doc.ui().input.raw_touches());
+		}
+		handled
 	}
 
 	/// Host time `secs` (the host clock, like [`Host::now`]) on the document
@@ -784,9 +817,14 @@ impl<D: Doc> DocWindow<D> {
 			},
 			Event::WebView { id, event } => self.web_event(id, event),
 			ref other if self.doc.host_event(host, other) => true,
-			Event::Command(EditCommand::Paste) => host
-				.clipboard_text()
-				.is_some_and(|text| self.dispatch(InputEvent::Paste(text))),
+			Event::Command(EditCommand::Paste) => {
+				if self.doc.paste(&*host) {
+					return true;
+				}
+				host
+					.clipboard_text()
+					.is_some_and(|text| self.dispatch(InputEvent::Paste(text)))
+			},
 			Event::DragEnter { .. } | Event::DragOver { .. } => {
 				let handled = self.input(host, event, time);
 				let op = self.doc.ui().input.drop_operation();

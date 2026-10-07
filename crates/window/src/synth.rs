@@ -182,6 +182,7 @@ impl Touches {
 			pressure,
 			tilt: [0.0, 0.0],
 			primary: self.primary == Some(id),
+			eraser: false,
 		}
 	}
 

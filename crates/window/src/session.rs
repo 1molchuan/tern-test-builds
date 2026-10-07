@@ -55,7 +55,8 @@ use stencil_ui::{
 };
 
 use crate::{
-	App, CommandError, MAIN, Menus, Mode, Pane, Settle, SystemEvent, WebCalls, WebReport,
+	App, ClipboardData, CommandError, MAIN, Menus, Mode, Pane, Settle, SystemEvent, WebCalls,
+	WebReport,
 	control::{self, Control, PerfCmd},
 	dump,
 	menus::{no_menus_json, swallowed_release},
@@ -172,8 +173,9 @@ pub struct Session<A: App> {
 	doc_now:    f64,
 	/// `freeze-anims` is in effect.
 	frozen:     bool,
-	/// Text copied by the app (the headless clipboard).
-	clipboard:  Option<String>,
+	/// What the app copied, every flavor (the headless clipboard), or what
+	/// the scenario's `clipboard` command put there.
+	clipboard:  ClipboardData,
 	/// Frames run since the documents were created.
 	frames:     u64,
 	/// Phase timings of the last frame / shot.
@@ -316,7 +318,7 @@ impl<A: App> Session<A> {
 			now: 0.0,
 			doc_now: 0.0,
 			frozen: false,
-			clipboard: None,
+			clipboard: ClipboardData::default(),
 			frames: 0,
 			timings: Timings::default(),
 			perf: None,
@@ -466,7 +468,7 @@ impl<A: App> Session<A> {
 		self.now = 0.0;
 		self.doc_now = 0.0;
 		self.frozen = false;
-		self.clipboard = None;
+		self.clipboard = ClipboardData::default();
 		self.frames = 0;
 		self.target = 0;
 		self.dark = dark;
@@ -829,6 +831,7 @@ impl<A: App> Session<A> {
 				crate::spelling::command(self.target().doc(), words.as_deref());
 				self.frame();
 			},
+			Op::Clipboard(fill) => self.clipboard = fill.data()?,
 		}
 		Ok(None)
 	}
@@ -929,8 +932,8 @@ impl<A: App> Session<A> {
 			let copied = system.settle();
 			let title = system.title().map(str::to_owned);
 			let events = system.take_events();
-			if let Some(text) = copied.and_then(|data| data.text) {
-				self.clipboard = Some(text);
+			if let Some(data) = copied {
+				self.clipboard = data;
 			}
 			if let Some(title) = title {
 				self.slots[i].title = title;
@@ -1243,16 +1246,31 @@ impl<A: App> Session<A> {
 		let _input = tracing::trace_span!("input").entered();
 		let target = self.target();
 		let handled = target.input(event);
-		// The headless clipboard holds text: a rich copy's HTML goes.
 		let input = &mut target.doc().input;
-		input.copied_html = None;
+		let html = input.copied_html.take();
 		if let Some(text) = input.copied.take() {
-			self.clipboard = Some(text);
+			self.clipboard = ClipboardData { text: Some(text), html, ..ClipboardData::default() };
 		}
 		self.wants = true;
 		self.input_ms += ms_since(start);
 		self.input_cpu += perf::thread_cpu_ms() - cpu;
 		handled
+	}
+
+	/// Edit ▸ Paste from the headless clipboard: the target's
+	/// [`Doc::paste`](crate::Doc::paste) first, else its text into the
+	/// focused field (`caret`). Returns whether anything took it.
+	fn paste(&mut self, caret: bool) -> bool {
+		self.poll_wakes();
+		let clipboard = self.clipboard.clone();
+		if self.target().paste(&clipboard) {
+			self.wants = true;
+			return true;
+		}
+		match clipboard.text {
+			Some(text) if caret => self.input(InputEvent::Paste(text)),
+			_ => false,
+		}
 	}
 
 	/// Performs an assistive-technology action on the target, timed as
@@ -1318,20 +1336,19 @@ impl<A: App> Session<A> {
 		let down =
 			InputEvent::KeyDown { key: ui_key.clone(), mods: ui_mods, repeat: false, physical };
 		let handled = self.input(down);
-		if !handled && self.target().doc().input.caret.is_some() {
-			if let Some(text) = commit {
+		let caret = self.target().doc().input.caret.is_some();
+		if !handled {
+			if caret && let Some(text) = commit {
 				self.input(InputEvent::Text(text.to_owned()));
 			}
 			match synth::edit_command(key, mods) {
 				Some(platform::EditCommand::Paste) => {
-					if let Some(text) = self.clipboard.clone() {
-						self.input(InputEvent::Paste(text));
-					}
+					self.paste(caret);
 				},
-				Some(command) => {
+				Some(command) if caret => {
 					self.input(InputEvent::Command(crate::edit_command(command)));
 				},
-				None => {
+				None if caret => {
 					if let Some(text) = typed
 						.map(String::from)
 						.or_else(|| synth::key_text(key, mods))
@@ -1339,6 +1356,7 @@ impl<A: App> Session<A> {
 						self.input(InputEvent::Text(text));
 					}
 				},
+				Some(_) | None => {},
 			}
 		}
 		if typed.is_some() {
@@ -2702,5 +2720,95 @@ mod tests {
 		run(&mut session, "click .b");
 		run(&mut session, "wait 1000");
 		assert_eq!(shown_keys(&mut session), None, "a press dismisses it");
+	}
+
+	/// A document that copies its own clipboard flavor beside text and pastes
+	/// raw flavors itself, logging what each paste read.
+	struct Clipper {
+		/// The UI.
+		ui:     Ui<Self>,
+		/// Its system integration.
+		system: crate::System,
+		/// One line per paste: the types present, then each flavor read.
+		log:    Vec<String>,
+	}
+
+	impl HasUi for Clipper {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Clipper {
+		fn system(&mut self) -> Option<&mut crate::System> {
+			Some(&mut self.system)
+		}
+
+		fn paste(&mut self, clipboard: &dyn crate::Clipboard) -> bool {
+			let read = clipboard.flavors(&["com.example.board", "com.apple.drawing"]);
+			let flavors: Vec<String> = read
+				.iter()
+				.map(|(kind, bytes)| format!("{kind}={}", String::from_utf8_lossy(bytes)))
+				.collect();
+			let text = clipboard.data().text.unwrap_or_default();
+			self
+				.log
+				.push(format!("{:?} {} text={text}", clipboard.types(), flavors.join(" ")));
+			!read.is_empty()
+		}
+	}
+
+	impl App for Clipper {
+		type World = NoWorld<Self>;
+
+		const NAME: &'static str = "clipper";
+
+		fn window() -> platform::WindowOptions {
+			platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+			let mut ui = Ui::new();
+			ui.add_sheet("clipper.css", "div{height:50px}");
+			let body = ui.body();
+			let copy = ui.create(stencil_ui::Tag::Div);
+			ui.append(body, copy);
+			ui.add_class(copy, "copy");
+			ui.on(copy, EventKind::Click, |doc: &mut Self, _| {
+				doc.system.set_clipboard(ClipboardData {
+					text: Some("2 shapes".to_owned()),
+					custom: vec![("com.example.board".to_owned(), b"{\"shapes\":2}".to_vec())],
+					..ClipboardData::default()
+				});
+			});
+			Ok(Self { ui, system: crate::System::default(), log: Vec::new() })
+		}
+	}
+
+	#[test]
+	fn the_headless_clipboard_keeps_raw_flavors_for_the_documents_paste() {
+		let mut session = Session::<Clipper>::new(Vec::new()).expect("a GPU");
+		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+		session
+			.open("clipboard", PathBuf::new(), viewport, false, "")
+			.expect("boots");
+		let run = |session: &mut Session<Clipper>, line: &str| session.control(line).0.expect(line);
+		run(&mut session, "click .copy");
+		run(&mut session, "wait 1");
+		run(&mut session, "key Meta+v");
+		let drawing =
+			std::env::temp_dir().join(format!("stencil-drawing-{}.bin", std::process::id()));
+		fs::write(&drawing, b"pk").expect("writes the fixture");
+		let line = format!("clipboard text hi flavor com.apple.drawing {}", drawing.display());
+		run(&mut session, &line);
+		run(&mut session, "key Meta+v");
+		run(&mut session, "clipboard clear");
+		run(&mut session, "key Meta+v");
+		fs::remove_file(&drawing).expect("removes the fixture");
+		assert_eq!(session.app().log, [
+			r#"["com.example.board"] com.example.board={"shapes":2} text=2 shapes"#,
+			r#"["com.apple.drawing"] com.apple.drawing=pk text=hi"#,
+			"[]  text=",
+		]);
 	}
 }

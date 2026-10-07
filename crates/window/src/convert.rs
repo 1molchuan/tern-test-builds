@@ -7,7 +7,8 @@ use stencil_ui::{
 	InputEvent, Key, Modifiers, Physical, Pointer, PointerButton, PointerType, SwipeDirection,
 	WebEvent, WebNav,
 	input::{
-		Blob, Cursor, DragData, DragImage, DragKinds, DragOps, DropOp, EditCommand, ScrollPhase,
+		Blob, Cursor, DragData, DragImage, DragKinds, DragOps, DropOp, EditCommand, Pencil,
+		PencilAction, PencilGesture, ScrollPhase,
 	},
 };
 
@@ -165,7 +166,35 @@ pub const fn pointer(p: platform::Pointer) -> Pointer {
 		platform::PointerKind::Pen => PointerType::Pen,
 		platform::PointerKind::Touch => PointerType::Touch,
 	};
-	Pointer { kind, id: p.id, pressure: p.pressure, tilt: p.tilt, primary: p.primary }
+	Pointer {
+		kind,
+		id: p.id,
+		pressure: p.pressure,
+		tilt: p.tilt,
+		primary: p.primary,
+		eraser: p.eraser,
+	}
+}
+
+/// Platform → document Pencil gesture.
+pub const fn pencil_gesture(g: platform::PencilGesture) -> PencilGesture {
+	match g {
+		platform::PencilGesture::DoubleTap => PencilGesture::DoubleTap,
+		platform::PencilGesture::Squeeze => PencilGesture::Squeeze,
+	}
+}
+
+/// Platform → document Pencil action.
+pub const fn pencil_action(a: platform::PencilAction) -> PencilAction {
+	match a {
+		platform::PencilAction::Ignore => PencilAction::Ignore,
+		platform::PencilAction::SwitchEraser => PencilAction::SwitchEraser,
+		platform::PencilAction::SwitchPrevious => PencilAction::SwitchPrevious,
+		platform::PencilAction::ShowColorPalette => PencilAction::ShowColorPalette,
+		platform::PencilAction::ShowInkAttributes => PencilAction::ShowInkAttributes,
+		platform::PencilAction::ShowContextualPalette => PencilAction::ShowContextualPalette,
+		platform::PencilAction::RunSystemShortcut => PencilAction::RunSystemShortcut,
+	}
 }
 
 /// Platform → document swipe direction.
@@ -374,6 +403,14 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		Event::Pressure { pos, stage, pressure } => {
 			InputEvent::Pressure { x: pos.x as f32, y: pos.y as f32, stage, pressure }
 		},
+		Event::Pencil { gesture, phase, preferred, pos } => {
+			let pencil = Pencil {
+				gesture:   pencil_gesture(gesture),
+				preferred: pencil_action(preferred),
+				hover:     pos.map(|p| [p.x as f32, p.y as f32]),
+			};
+			InputEvent::Pencil { pencil, phase: scroll_phase(phase) }
+		},
 		Event::Key { key: k, code, unshifted, mods, repeat, down: true, .. } => InputEvent::KeyDown {
 			key: key(k),
 			mods: modifiers(mods),
@@ -459,6 +496,7 @@ mod tests {
 			pressure: 0.25,
 			tilt:     [10.0, -20.0],
 			primary:  false,
+			eraser:   false,
 		};
 		let down = translate(Event::PointerDown {
 			pos:     AT,
@@ -473,6 +511,7 @@ mod tests {
 			pressure: 0.25,
 			tilt:     [10.0, -20.0],
 			primary:  false,
+			eraser:   false,
 		};
 		assert!(matches!(
 			down,
@@ -585,6 +624,27 @@ mod tests {
 		assert_eq!(
 			translate(Event::Pressure { pos: AT, stage: 2, pressure: 0.5 }),
 			Some(InputEvent::Pressure { x: 12.5, y: 40.0, stage: 2, pressure: 0.5 })
+		);
+	}
+
+	#[test]
+	fn pencil_gestures_translate() {
+		let tap = translate(Event::Pencil {
+			gesture:   platform::PencilGesture::DoubleTap,
+			phase:     platform::ScrollPhase::None,
+			preferred: platform::PencilAction::SwitchEraser,
+			pos:       Some(AT),
+		});
+		assert_eq!(
+			tap,
+			Some(InputEvent::Pencil {
+				pencil: Pencil {
+					gesture:   PencilGesture::DoubleTap,
+					preferred: PencilAction::SwitchEraser,
+					hover:     Some([12.5, 40.0]),
+				},
+				phase:  ScrollPhase::None,
+			})
 		);
 	}
 }
