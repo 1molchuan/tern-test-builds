@@ -7,11 +7,13 @@
    show: the index (Deck tile, or a card-form title's icon and code) and the
    state dot; the card under the pointer rises out of the fan and turns over
    to its back. Stack 2 (.calling) stands taller; the dots and the rims of
-   cards that need you are the pile's only color. The pile wraps between
-   the bottom corners away from the caret (pkOut*, pkIn*: out through the
-   near edge, in through the far one, the same way), sinks while the user
-   types, steps aside while the hand is open and opens wide under a dragged
-   pane (html.tn-dragging, .drop). A card dragged out of it to place it
+   cards that need you are the pile's only color: a working card's dot
+   breathes in gray, since the theme's live orange would read as one that
+   needs you next to --ink-pen. The pile wraps between the bottom corners
+   away from the caret (pkOut*, pkIn*: out through the near edge, in
+   through the far one, the same way), sinks while the user types, steps
+   aside while the hand is open and opens wide under a dragged pane
+   (html.tn-dragging, .drop). A card dragged out of it to place it
    (.lifted) leaves its slot dimmed. The view zooms the whole pile with a
    large stage (inline `zoom`, view/park/pile.rs), so its px here are its
    size on an ordinary window.
@@ -325,7 +327,9 @@
 	border-radius: 50%;
 	background: var(--t4);
 	.pk-c.working & {
-		background: var(--live);
+		background: var(--t3);
+		/* deck.css: the Deck tile's busy dot breathes the same way */
+		animation: tnDkLive 2.2s steps(11) infinite;
 	}
 	.pk-c.calling & {
 		background: var(--ink-pen);
