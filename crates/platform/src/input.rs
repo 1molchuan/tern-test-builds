@@ -214,6 +214,12 @@ pub struct Pointer {
 	/// The primary pointer of its kind: the mouse, the pen, the first finger
 	/// down (DOM `isPrimary`).
 	pub primary:  bool,
+	/// A pen is used by its eraser end (DOM: `button` 5 on the press and
+	/// release, `buttons & 32` while it touches): a flipped tablet pen
+	/// (macOS `NSPointingDeviceType.eraser` from its proximity event,
+	/// Windows `PEN_FLAG_ERASER` / `PEN_FLAG_INVERTED`). The press itself is
+	/// still reported as [`MouseButton::Left`]. `false` for other kinds.
+	pub eraser:   bool,
 }
 
 impl Pointer {
@@ -224,7 +230,54 @@ impl Pointer {
 		pressure: 0.0,
 		tilt:     [0.0, 0.0],
 		primary:  true,
+		eraser:   false,
 	};
+}
+
+/// Where a pointer will probably be, beside the move being delivered: one
+/// of [`Host::predicted`](crate::Host::predicted)'s samples (DOM
+/// `PointerEvent.getPredictedEvents()`; iOS `predictedTouchesForTouch:`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerSample {
+	/// Position in view points.
+	pub pos:      Point,
+	/// Normalized pressure `0..=1`, as [`Pointer::pressure`].
+	pub pressure: f32,
+	/// Pen tilt from vertical in degrees, as [`Pointer::tilt`].
+	pub tilt:     [f32; 2],
+	/// When, in seconds on [`Host::now`](crate::Host::now)'s clock (like
+	/// [`Host::event_time`](crate::Host::event_time)).
+	pub time:     f64,
+}
+
+/// An Apple Pencil gesture ([`Event::Pencil`], `UIPencilInteraction`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PencilGesture {
+	/// The user double-tapped the Pencil's flat side.
+	DoubleTap,
+	/// The user squeezed Apple Pencil Pro (phased).
+	Squeeze,
+}
+
+/// What the user chose Apple Pencil gestures to do in Settings
+/// (`UIPencilPreferredAction`): apps should follow it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PencilAction {
+	/// Do nothing.
+	#[default]
+	Ignore,
+	/// Switch between the current tool and the eraser.
+	SwitchEraser,
+	/// Switch between the current tool and the previous one.
+	SwitchPrevious,
+	/// Show the color palette.
+	ShowColorPalette,
+	/// Show the current tool's ink attributes.
+	ShowInkAttributes,
+	/// Show the contextual tool palette.
+	ShowContextualPalette,
+	/// The system runs the user's shortcut; the app does nothing.
+	RunSystemShortcut,
 }
 
 /// Direction the fingers moved in a discrete trackpad swipe
@@ -515,6 +568,21 @@ pub enum Event {
 		stage:    u8,
 		/// Pressure within the stage, `0..=1`.
 		pressure: f32,
+	},
+	/// An Apple Pencil gesture (iOS `UIPencilInteraction`): a double tap on
+	/// its side, or a squeeze of Apple Pencil Pro, with the action the user
+	/// prefers for it.
+	Pencil {
+		/// What the user did.
+		gesture:   PencilGesture,
+		/// A squeeze's phase (`Began`, `Changed`, `Ended`, `Canceled`);
+		/// `None` for a double tap.
+		phase:     ScrollPhase,
+		/// What the user chose the gesture to do in Settings.
+		preferred: PencilAction,
+		/// Where the Pencil hovered over the view when it happened (Apple
+		/// Pencil hover), when the system knows.
+		pos:       Option<Point>,
 	},
 	/// Raw key transition, delivered before text input and menus.
 	Key {

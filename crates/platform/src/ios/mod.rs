@@ -7,10 +7,16 @@
 //! `WKWebView`s over the view. There is no accessibility adapter, Dock,
 //! tray, global shortcut, cursor or drag and drop out of the view.
 //!
-//! Input: fingers and Apple Pencil are touch and pen pointers; a second
-//! finger turns the contact into a pinch
-//! ([`Event::Magnify`](crate::Event::Magnify)) or a two-finger swipe
-//! ([`Event::FingerSwipe`](crate::Event::FingerSwipe)) (see `gesture`).
+//! Input: fingers and Apple Pencil are touch and pen pointers, a move per
+//! coalesced touch at its own time, with Apple Pencil's predicted touches
+//! ([`Host::predicted`](crate::Host::predicted)). Apple Pencil stays a
+//! pointer whatever the fingers do; a second finger turns the touch into a
+//! pinch ([`Event::Magnify`](crate::Event::Magnify)) or a two-finger swipe
+//! ([`Event::FingerSwipe`](crate::Event::FingerSwipe)) unless the document
+//! asked for raw touches
+//! ([`Host::set_raw_touches`](crate::Host::set_raw_touches)) (see
+//! `gesture`). Apple Pencil double taps and squeezes arrive as
+//! [`Event::Pencil`](crate::Event::Pencil) (`UIPencilInteraction`).
 //! Hardware keyboards arrive as keys with their `kVK_*` codes like the macOS
 //! host's (see `keys`), the software keyboard and IMEs through `UITextInput`,
 //! and the app can put a row of keys above the software keyboard

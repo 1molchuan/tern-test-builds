@@ -262,9 +262,31 @@ impl Host {
 		shared.server.clipboard(shared)
 	}
 
+	/// The type names present on the clipboard, distinct, in pasteboard
+	/// order: what to look up prefixed types in before
+	/// [`Self::clipboard_flavors`].
+	///
+	/// Linux: the media types (targets) the selection's owner offers (this
+	/// process's own when it holds the clipboard); X11's protocol targets
+	/// (`TARGETS`, `TIMESTAMP`, `MULTIPLE`, `SAVE_TARGETS`) are left out.
+	pub fn clipboard_types(&self) -> Vec<String> {
+		self.win.shared.server.clipboard_types()
+	}
+
+	/// The raw bytes of each of `types` present on the clipboard, in
+	/// pasteboard order (the first occurrence of each type wins; absent types
+	/// are skipped).
+	///
+	/// Linux: `types` are media types, fetched from the selection's owner
+	/// (each bounded by the read timeout; unreadable ones are skipped), or
+	/// served from memory when this process holds the clipboard.
+	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		self.win.shared.server.clipboard_flavors(types)
+	}
+
 	/// Replaces the clipboard with `data`'s flavors (empty data clears it);
 	/// files also go out as `x-special/gnome-copied-files` for file
-	/// managers.
+	/// managers, custom flavors under their media types.
 	pub fn set_clipboard(&mut self, data: &ClipboardData) {
 		let shared = &self.win.shared;
 		shared.server.set_clipboard(shared, data);
@@ -704,6 +726,12 @@ impl Host {
 	/// which carries the document clock.
 	pub fn event_time(&self) -> Option<f64> {
 		self.win.shared.seat.event_time.get()
+	}
+
+	/// Predicted positions of the pointer move being delivered (DOM
+	/// `getPredictedEvents()`): none, Wayland and X11 predict nothing.
+	pub const fn predicted(&self) -> Vec<crate::PointerSample> {
+		Vec::new()
 	}
 }
 

@@ -380,6 +380,12 @@ impl Host {
 	pub fn event_time(&self) -> Option<f64> {
 		self.shared.event_time.get()
 	}
+
+	/// Predicted positions of the pointer move being delivered (DOM
+	/// `getPredictedEvents()`): none, the host forwards no predicted events.
+	pub const fn predicted(&self) -> Vec<crate::PointerSample> {
+		Vec::new()
+	}
 }
 
 /// Wakes the app from a later task: each [`wake`](Self::wake) schedules one

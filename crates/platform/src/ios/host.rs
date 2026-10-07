@@ -182,8 +182,29 @@ impl Host {
 		clipboard::read()
 	}
 
-	/// Replaces the general pasteboard with `data`'s flavors, as one item
-	/// (empty data clears it).
+	/// The type names present on the clipboard, distinct, in pasteboard
+	/// order: what to look up prefixed types (`com.apple.freeform.CRLAsset.*`)
+	/// in before [`Self::clipboard_flavors`].
+	///
+	/// iOS: the UTIs of every item of the general pasteboard
+	/// (`pasteboardTypesForItemSet:nil`, flattened).
+	pub fn clipboard_types(&self) -> Vec<String> {
+		clipboard::types()
+	}
+
+	/// The raw bytes of each of `types` present on the clipboard, in
+	/// pasteboard order (the first occurrence of each type wins; absent types
+	/// are skipped).
+	///
+	/// iOS: walks the general pasteboard's items, each item's types in
+	/// order, reading `dataForPasteboardType:inItemSet:` of the requested
+	/// ones.
+	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		clipboard::flavors(types)
+	}
+
+	/// Replaces the general pasteboard with `data`'s flavors, custom flavors
+	/// (by UTI) included, as one item (empty data clears it).
 	pub fn set_clipboard(&mut self, data: &ClipboardData) {
 		clipboard::write(data);
 	}
@@ -556,10 +577,36 @@ impl Host {
 		true
 	}
 
-	/// The `UITouch.timestamp` of the touches being delivered (seconds on
-	/// [`now`](Self::now)'s clock), `None` outside them.
+	/// When the event being delivered happened (seconds on
+	/// [`now`](Self::now)'s clock): the `timestamp` of its touch, of its
+	/// coalesced touch sample (each pointer move of a coalesced batch has its
+	/// own) or of its Apple Pencil gesture; `None` outside them.
 	pub fn event_time(&self) -> Option<f64> {
 		self.view.event_time()
+	}
+
+	/// The predicted samples (`predictedTouchesForTouch:`) of the pen
+	/// pointer move being delivered, oldest first; empty otherwise, and for
+	/// fingers (DOM `getPredictedEvents()`).
+	pub fn predicted(&self) -> Vec<crate::PointerSample> {
+		self.view.predicted()
+	}
+
+	/// Raw touches: while `raw`, every further finger of the touch sequence
+	/// in progress is delivered as a touch pointer of its own
+	/// ([`PointerDown`](crate::Event::PointerDown) with `primary: false`,
+	/// its moves, then [`PointerUp`](crate::Event::PointerUp) or
+	/// [`PointerCancel`](crate::Event::PointerCancel)) instead of being
+	/// recognized as a pinch ([`Magnify`](crate::Event::Magnify)) or a
+	/// two-finger swipe ([`FingerSwipe`](crate::Event::FingerSwipe)). The
+	/// document asks for it when the first finger landed on an element whose
+	/// CSS `touch-action` does not allow `pinch-zoom` (e.g. `none`), see
+	/// `stencil_ui::InputState::raw_touches`; call it while that finger's
+	/// `PointerDown` is delivered. Once a further finger became a pointer the
+	/// sequence stays raw; it resets when every finger lifted, and is ignored
+	/// while no finger is down. Apple Pencil is never part of finger gestures.
+	pub fn set_raw_touches(&mut self, raw: bool) {
+		self.view.set_raw_touches(raw);
 	}
 }
 

@@ -1,9 +1,10 @@
 //! What the clipboard and drags carry, whichever display server moves it:
 //! the media types the host offers and reads, [`Payload`]s of this
 //! process's own data, and the conversions between their bytes and
-//! [`ClipboardData`] / [`DragData`] (URI lists, PNG images, text).
+//! [`ClipboardData`] / [`DragData`] (URI lists, PNG images, text, raw
+//! flavors of any media type).
 
-use std::{fmt::Write as _, path::PathBuf, sync::Arc};
+use std::{borrow::Cow, fmt::Write as _, path::PathBuf, sync::Arc};
 
 use crate::{ClipboardData, DragData, Image};
 
@@ -24,7 +25,7 @@ pub const GNOME_FILES: &str = "x-special/gnome-copied-files";
 #[derive(Debug, Default)]
 pub struct Payload {
 	/// Media types and their bytes.
-	pub flavors: Vec<(&'static str, Arc<[u8]>)>,
+	pub flavors: Vec<(Cow<'static, str>, Arc<[u8]>)>,
 	/// The clipboard contents it was built from.
 	pub clip:    ClipboardData,
 	/// The drag contents it was built from.
@@ -36,30 +37,51 @@ impl Payload {
 	fn add_text(&mut self, text: &str) {
 		let bytes: Arc<[u8]> = Arc::from(text.as_bytes());
 		for mime in TEXT {
-			self.flavors.push((mime, Arc::clone(&bytes)));
+			self.flavors.push((Cow::Borrowed(mime), Arc::clone(&bytes)));
 		}
 	}
 
-	/// The clipboard flavors of `data`.
+	/// The clipboard flavors of `data`: its standard flavors, then its
+	/// custom ones under their media types (the first of each type not
+	/// already offered). [`Self::clip`] keeps the standard flavors only, as
+	/// [`Host::clipboard`](crate::Host::clipboard) answers.
 	pub fn clipboard(data: &ClipboardData) -> Self {
-		let mut payload = Self { clip: data.clone(), ..Self::default() };
+		let clip = ClipboardData {
+			text:   data.text.clone(),
+			html:   data.html.clone(),
+			image:  data.image.clone(),
+			files:  data.files.clone(),
+			custom: Vec::new(),
+		};
+		let mut payload = Self { clip, ..Self::default() };
 		if let Some(text) = &data.text {
 			payload.add_text(text);
 		}
 		if let Some(html) = &data.html {
-			payload.flavors.push((HTML, Arc::from(html.as_bytes())));
+			payload
+				.flavors
+				.push((Cow::Borrowed(HTML), Arc::from(html.as_bytes())));
 		}
 		if let Some(png) = data.image.as_ref().and_then(encode_png) {
-			payload.flavors.push((PNG, Arc::from(png)));
+			payload.flavors.push((Cow::Borrowed(PNG), Arc::from(png)));
 		}
 		if !data.files.is_empty() {
 			let uris: Vec<String> = data.files.iter().map(|path| file_uri(path)).collect();
-			payload
-				.flavors
-				.push((URI_LIST, Arc::from(format!("{}\r\n", uris.join("\r\n")).as_bytes())));
-			payload
-				.flavors
-				.push((GNOME_FILES, Arc::from(format!("copy\n{}", uris.join("\n")).as_bytes())));
+			payload.flavors.push((
+				Cow::Borrowed(URI_LIST),
+				Arc::from(format!("{}\r\n", uris.join("\r\n")).as_bytes()),
+			));
+			payload.flavors.push((
+				Cow::Borrowed(GNOME_FILES),
+				Arc::from(format!("copy\n{}", uris.join("\n")).as_bytes()),
+			));
+		}
+		for (mime, bytes) in &data.custom {
+			if payload.bytes(mime).is_none() {
+				payload
+					.flavors
+					.push((Cow::Owned(mime.clone()), Arc::from(bytes.as_slice())));
+			}
 		}
 		payload
 	}
@@ -75,9 +97,10 @@ impl Payload {
 			.chain(data.urls.iter().cloned())
 			.collect();
 		if !uris.is_empty() {
-			payload
-				.flavors
-				.push((URI_LIST, Arc::from(format!("{}\r\n", uris.join("\r\n")).as_bytes())));
+			payload.flavors.push((
+				Cow::Borrowed(URI_LIST),
+				Arc::from(format!("{}\r\n", uris.join("\r\n")).as_bytes()),
+			));
 		}
 		match &data.text {
 			Some(text) => payload.add_text(text),
@@ -95,6 +118,49 @@ impl Payload {
 			.find(|(m, _)| *m == mime)
 			.map(|(_, bytes)| Arc::clone(bytes))
 	}
+
+	/// The distinct media types offered, in order.
+	pub fn offered_types(&self) -> Vec<String> {
+		types_of(self.flavors.iter().map(|(mime, _)| &**mime))
+	}
+
+	/// The bytes of each of `types` offered, in order (the first of each).
+	pub fn offered_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		flavors_of(self.flavors.iter().map(|(mime, _)| &**mime), types, |mime| {
+			self.bytes(mime).map(|bytes| bytes.to_vec())
+		})
+	}
+}
+
+/// The distinct media types among `offered`, in order.
+pub fn types_of<'a>(offered: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+	let mut types: Vec<String> = Vec::new();
+	for mime in offered {
+		if !types.iter().any(|t| t == mime) {
+			types.push(mime.to_owned());
+		}
+	}
+	types
+}
+
+/// The bytes of each of `types` among the media types `offered`, in their
+/// order (the first of each; skipped when `fetch` cannot read it): `fetch`
+/// reads the bytes of an offered media type.
+pub fn flavors_of<'a>(
+	offered: impl IntoIterator<Item = &'a str>,
+	types: &[&str],
+	mut fetch: impl FnMut(&str) -> Option<Vec<u8>>,
+) -> Vec<(String, Vec<u8>)> {
+	let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+	for mime in offered {
+		if !types.contains(&mime) || found.iter().any(|(m, _)| m == mime) {
+			continue;
+		}
+		if let Some(bytes) = fetch(mime) {
+			found.push((mime.to_owned(), bytes));
+		}
+	}
+	found
 }
 
 /// The first of `wanted` among the media types `offered`.
@@ -121,7 +187,7 @@ pub fn clipboard_of<'a>(
 	let files = read(&[URI_LIST])
 		.map(|list| parse_uris(&text_of(&list)).0)
 		.unwrap_or_default();
-	ClipboardData { text, html, image, files }
+	ClipboardData { text, html, image, files, custom: Vec::new() }
 }
 
 /// What a drag carries from its flavors: files and URLs from its URI list,

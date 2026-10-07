@@ -43,7 +43,13 @@
 //! rubber-band overscroll, momentum and spring back after the finger lifts
 //! ([`FLING_DECAY`], [`RUBBER_BAND`], [`SPRING_RATE`]), a press held
 //! [`LONG_PRESS_MS`] opens the context menu (a secondary press, no click),
-//! and two fingers pinch and rotate. Momentum and springs keep
+//! and two fingers pinch and rotate; CSS `touch-action` takes pans and
+//! pinches away (`none`: every finger reaches the document as its own
+//! pointer, as drawing surfaces need; [`InputState::raw_touches`]). Pen
+//! pointers say when their eraser end is used ([`Pointer::eraser`]); a move
+//! may carry the host's predicted samples ([`Event::predicted`]); Apple
+//! Pencil double taps and squeezes arrive at the focused element as
+//! [`EventKind::Pencil`]. Momentum and springs keep
 //! [`Document::update`] asking for frames; the long-press timer is part of
 //! [`Ui::next_timer_due`] and fires from [`crate::run_callbacks`]. Where the
 //! platform ends trackpad scrolls without momentum
@@ -236,6 +242,11 @@ pub enum EventKind {
 	/// The element's web view ([`Document::embed_web`]) reported something
 	/// ([`Event::web`]; delivered by [`Ui::web_event`]).
 	WebView,
+	/// An Apple Pencil gesture ([`Event::pencil`]: a double tap on its side
+	/// or a squeeze, with the action the user prefers; a squeeze's course
+	/// in [`Event::phase`]), fired at the focused element (the root without
+	/// one) and bubbling. No default action.
+	Pencil,
 }
 
 /// Pointer buttons.
@@ -429,6 +440,10 @@ pub struct Pointer {
 	pub tilt:     [f32; 2],
 	/// The primary pointer of its kind (DOM `isPrimary`).
 	pub primary:  bool,
+	/// A pen used by its eraser end (DOM: `button` 5 on its press and
+	/// release, `buttons & 32` while it touches). Its press and release are
+	/// still [`PointerButton::Primary`]; `false` for other kinds.
+	pub eraser:   bool,
 }
 
 impl Pointer {
@@ -439,7 +454,66 @@ impl Pointer {
 		pressure: 0.0,
 		tilt:     [0.0, 0.0],
 		primary:  true,
+		eraser:   false,
 	};
+}
+
+/// Where the pointer of a move will probably be next ([`Event::predicted`],
+/// DOM `PointerEvent.getPredictedEvents()`), as the host predicted it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerSample {
+	/// Position in viewport CSS px.
+	pub x:        f32,
+	/// Position in viewport CSS px.
+	pub y:        f32,
+	/// Normalized pressure `0..=1`, as [`Pointer::pressure`].
+	pub pressure: f32,
+	/// Pen tilt in degrees, as [`Pointer::tilt`].
+	pub tilt:     [f32; 2],
+	/// When, in document time ms (like [`Event::time`]).
+	pub time:     f64,
+}
+
+/// An Apple Pencil gesture ([`Pencil::gesture`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PencilGesture {
+	/// A double tap on the Pencil's flat side.
+	DoubleTap,
+	/// A squeeze of Apple Pencil Pro; [`Event::phase`] says how far along.
+	Squeeze,
+}
+
+/// What the user chose Apple Pencil gestures to do in Settings
+/// (`UIPencilPreferredAction`): drawing surfaces follow it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PencilAction {
+	/// Do nothing.
+	#[default]
+	Ignore,
+	/// Switch between the current tool and the eraser.
+	SwitchEraser,
+	/// Switch between the current tool and the previous one.
+	SwitchPrevious,
+	/// Show the color palette.
+	ShowColorPalette,
+	/// Show the current tool's ink attributes.
+	ShowInkAttributes,
+	/// Show the contextual tool palette.
+	ShowContextualPalette,
+	/// The system runs the user's shortcut: nothing for the app to do.
+	RunSystemShortcut,
+}
+
+/// An Apple Pencil gesture ([`EventKind::Pencil`], [`Event::pencil`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pencil {
+	/// What the user did.
+	pub gesture:   PencilGesture,
+	/// What they want it to do.
+	pub preferred: PencilAction,
+	/// Where the Pencil hovered over the window (viewport CSS px), when the
+	/// host knows; [`Event::x`] and [`Event::y`] carry it too.
+	pub hover:     Option<[f32; 2]>,
 }
 
 impl Default for Pointer {
@@ -570,6 +644,9 @@ pub enum InputEvent {
 	/// Force Touch pressure while the primary button is down: `stage` 0
 	/// released, 1 click, 2 force click; `pressure` within the stage.
 	Pressure { x: f32, y: f32, stage: u8, pressure: f32 },
+	/// An Apple Pencil gesture; `phase` is a squeeze's course (`None` for a
+	/// double tap). Fired as [`EventKind::Pencil`] at the focused element.
+	Pencil { pencil: Pencil, phase: ScrollPhase },
 	/// Scroll deltas in CSS px, web convention (positive `dy` scrolls content up
 	/// / toward the end).
 	Wheel {
@@ -674,6 +751,12 @@ pub struct Event {
 	pub web:          Option<crate::WebEvent>,
 	/// The text input (`BeforeInput`).
 	pub before_input: Option<BeforeInput>,
+	/// Where the pointer of a `PointerMove` will probably be next, oldest
+	/// first, when the host predicted it ([`Document::set_predicted`]; DOM
+	/// `getPredictedEvents()`): empty otherwise.
+	pub predicted:    Vec<PointerSample>,
+	/// The Apple Pencil gesture (`Pencil`).
+	pub pencil:       Option<Pencil>,
 	/// When it happened, in document time ms: the host's timestamp of the
 	/// input behind it ([`Document::set_input_time`]), else the document
 	/// clock ([`Document::now`]) when it was dispatched (synthesized and
@@ -728,6 +811,8 @@ impl Event {
 			data: None,
 			web: None,
 			before_input: None,
+			predicted: Vec::new(),
+			pencil: None,
 			time: 0.0,
 			stopped: false,
 			prevented: false,
@@ -950,6 +1035,9 @@ pub struct InputState {
 	/// The host's timestamp of the input being handled (document time ms),
 	/// until [`Ui::handle_input`] returns.
 	time:               Option<f64>,
+	/// The host's predicted samples of the pointer move being handled
+	/// ([`Document::set_predicted`]), until [`Ui::handle_input`] returns.
+	predicted:          Vec<PointerSample>,
 	/// Events raised by default actions and document calls, awaiting delivery.
 	pending:            VecDeque<Event>,
 	/// Recently scrolled boxes whose overlay scrollbars are fading.
@@ -1037,6 +1125,16 @@ impl InputState {
 	pub const fn long_press_due(&self) -> Option<f64> {
 		self.touch.long_press_due()
 	}
+
+	/// Whether the fingers of the touch sequence in progress go to the
+	/// document as pointers of their own rather than pinching: the first
+	/// finger landed where `touch-action` allows no `pinch-zoom` (`none`,
+	/// `pan-x`, …), or while another pointer held a press. Hosts that
+	/// recognize multi-finger gestures themselves (iOS) deliver further
+	/// fingers raw while this holds.
+	pub fn raw_touches(&self) -> bool {
+		self.touch.raw()
+	}
 }
 
 impl Document {
@@ -1057,6 +1155,13 @@ impl Document {
 	/// [`Event::time`]. Without it they carry the document clock.
 	pub const fn set_input_time(&mut self, ms: f64) {
 		self.input.time = Some(ms);
+	}
+
+	/// Hands the next [`Ui::handle_input`], a pointer move, the host's
+	/// predictions of where that pointer goes next (oldest first): its
+	/// `PointerMove` events carry them as [`Event::predicted`].
+	pub fn set_predicted(&mut self, samples: Vec<PointerSample>) {
+		self.input.predicted = samples;
 	}
 }
 
@@ -1499,6 +1604,7 @@ fn handle<A: 'static>(
 		InputEvent::Pressure { x, y, stage, pressure } => {
 			gesture::pressure(app, ui_of, [x, y], stage, pressure)
 		},
+		InputEvent::Pencil { pencil, phase } => gesture::pencil(app, ui_of, pencil, phase),
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
 			let target = hit(app, x, y);
 			let scale = ui_of(app).wheel_scale;
@@ -1540,6 +1646,7 @@ fn handle<A: 'static>(
 	dispatch::flush_pending(app, ui_of);
 	let doc: &mut Document = ui_of(app);
 	doc.input.time = None;
+	doc.input.predicted.clear();
 	if std::mem::take(&mut doc.input.reveal) {
 		doc.flush();
 		if let Some(node) = focus::focused_field(doc) {

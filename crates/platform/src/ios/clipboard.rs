@@ -1,10 +1,10 @@
-//! The general pasteboard (`UIPasteboard`): text, HTML, a PNG image and
-//! file URLs.
+//! The general pasteboard (`UIPasteboard`): text, HTML, a PNG image, file
+//! URLs and raw flavors of any UTI.
 
 use std::sync::Arc;
 
 use objc2::{ClassType, msg_send, rc::Retained, runtime::AnyObject};
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSString, NSURL};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSIndexSet, NSString, NSURL};
 
 use super::uikit::UIPasteboard;
 use crate::{ClipboardData, Image};
@@ -46,10 +46,10 @@ pub fn read() -> ClipboardData {
 	// SAFETY: `URLs` returns the items' URLs, or nil.
 	let urls: Option<Retained<NSArray<NSURL>>> = unsafe { msg_send![&*board, URLs] };
 	ClipboardData {
-		text:  text(),
-		html:  data(HTML).map(|html| String::from_utf8_lossy(&html.to_vec()).into_owned()),
-		image: data(PNG).and_then(|png| decode(&png.to_vec())),
-		files: urls
+		text:   text(),
+		html:   data(HTML).map(|html| String::from_utf8_lossy(&html.to_vec()).into_owned()),
+		image:  data(PNG).and_then(|png| decode(&png.to_vec())),
+		files:  urls
 			.map(|urls| {
 				urls
 					.iter()
@@ -58,11 +58,74 @@ pub fn read() -> ClipboardData {
 					.collect()
 			})
 			.unwrap_or_default(),
+		custom: Vec::new(),
 	}
 }
 
-/// Replaces the pasteboard with one item holding `data`'s flavors (empty
-/// data clears it).
+/// Each pasteboard item's types (UTIs), items in order.
+fn item_types(board: &UIPasteboard) -> Vec<Vec<String>> {
+	// SAFETY: `pasteboardTypesForItemSet:` with nil (every item) returns an
+	// array holding each item's array of type strings, or nil.
+	let types: Option<Retained<NSArray<NSArray<NSString>>>> =
+		unsafe { msg_send![board, pasteboardTypesForItemSet: Option::<&NSIndexSet>::None] };
+	types
+		.map(|items| {
+			items
+				.iter()
+				.map(|item| item.iter().map(|kind| kind.to_string()).collect())
+				.collect()
+		})
+		.unwrap_or_default()
+}
+
+/// The distinct types (UTIs) of every pasteboard item, in pasteboard order.
+pub fn types() -> Vec<String> {
+	let mut types: Vec<String> = Vec::new();
+	for kind in item_types(&general()).into_iter().flatten() {
+		if !types.contains(&kind) {
+			types.push(kind);
+		}
+	}
+	types
+}
+
+/// The raw bytes of each of `types` present on the pasteboard, in pasteboard
+/// order (items in order, each item's types in order; the first occurrence
+/// of a type wins).
+pub fn flavors(types: &[&str]) -> Vec<(String, Vec<u8>)> {
+	let board = general();
+	let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+	for (index, kinds) in item_types(&board).into_iter().enumerate() {
+		for kind in kinds {
+			if !types.contains(&kind.as_str()) || found.iter().any(|(k, _)| *k == kind) {
+				continue;
+			}
+			let set = NSIndexSet::indexSetWithIndex(index);
+			// SAFETY: `dataForPasteboardType:inItemSet:` takes a UTI and an
+			// index set of existing items and returns their data of that
+			// type, or nil.
+			let data: Option<Retained<NSArray<AnyObject>>> = unsafe {
+				msg_send![
+					&*board,
+					dataForPasteboardType: &*NSString::from_str(&kind),
+					inItemSet: &*set
+				]
+			};
+			let bytes = data
+				.and_then(|data| data.firstObject())
+				.and_then(|data| data.downcast::<NSData>().ok())
+				.map(|data| data.to_vec());
+			if let Some(bytes) = bytes {
+				found.push((kind, bytes));
+			}
+		}
+	}
+	tracing::debug!(asked = types.len(), found = found.len(), "pasteboard flavors read");
+	found
+}
+
+/// Replaces the pasteboard with one item holding `data`'s flavors, custom
+/// flavors as `NSData` under their UTIs (empty data clears it).
 pub fn write(data: &ClipboardData) {
 	let mut keys: Vec<Retained<NSString>> = Vec::new();
 	let mut values: Vec<Retained<AnyObject>> = Vec::new();
@@ -85,6 +148,12 @@ pub fn write(data: &ClipboardData) {
 	{
 		keys.push(NSString::from_str("public.file-url"));
 		values.push(Retained::into_super(Retained::into_super(url)));
+	}
+	for (index, (kind, bytes)) in data.custom.iter().enumerate() {
+		if !data.custom[..index].iter().any(|(k, _)| k == kind) {
+			keys.push(NSString::from_str(kind));
+			values.push(Retained::into_super(Retained::into_super(NSData::with_bytes(bytes))));
+		}
 	}
 	let keys: Vec<&NSString> = keys.iter().map(|k| &**k).collect();
 	let values: Vec<&AnyObject> = values.iter().map(|v| &**v).collect();

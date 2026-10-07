@@ -2,8 +2,12 @@
 //! or tablet pen), gesture phases, scroll deltas, swipe directions, key
 //! codes, and key-binding selectors.
 
+use std::cell::RefCell;
+
 use objc2::rc::Retained;
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventPhase, NSEventSubtype, NSEventType};
+use objc2_app_kit::{
+	NSEvent, NSEventModifierFlags, NSEventPhase, NSEventSubtype, NSEventType, NSPointingDeviceType,
+};
 use objc2_foundation::{NSString, NSUInteger};
 
 use crate::{
@@ -19,6 +23,27 @@ const DEVICE_RIGHT_ALT: NSUInteger = 0x40;
 /// Lowest pen [`Pointer::id`]: tablet device ids are offset past the
 /// mouse's 1.
 const PEN_ID_BASE: u32 = 2;
+
+thread_local! {
+	/// The `deviceID`s of the tablet pointers in proximity by their eraser
+	/// end (their proximity event's `pointingDeviceType` was `eraser`).
+	static ERASERS: RefCell<Vec<NSUInteger>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Notes a tablet proximity event (`tabletProximity:`, or a mouse event of
+/// subtype `TabletProximity`): a pointer entering by its eraser end makes
+/// that device's later pointers [`Pointer::eraser`] until it leaves.
+pub fn proximity(event: &NSEvent) {
+	let device = event.deviceID();
+	let eraser =
+		event.isEnteringProximity() && event.pointingDeviceType() == NSPointingDeviceType::Eraser;
+	ERASERS.with_borrow_mut(|erasers| {
+		erasers.retain(|&d| d != device);
+		if eraser {
+			erasers.push(device);
+		}
+	});
+}
 
 /// Modifier state from `NSEvent.modifierFlags`.
 pub const fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
@@ -49,9 +74,10 @@ pub fn other_button(event: &NSEvent) -> Option<MouseButton> {
 /// Pen pressure is `NSEvent.pressure` (0 while hovering), tilt is
 /// `NSEvent.tilt` scaled from `-1..=1` to degrees (AppKit's +x right and
 /// +y toward the bottom match DOM `tiltX`/`tiltY`), and the id is the
-/// device's `deviceID`, stable while it stays in proximity. AppKit raises
-/// when these are read from events that lack them, so each is only read
-/// where its documentation allows.
+/// device's `deviceID`, stable while it stays in proximity. The pen is an
+/// eraser while its device came into proximity by its eraser end
+/// ([`proximity`]). AppKit raises when these are read from events that lack
+/// them, so each is only read where its documentation allows.
 pub fn pointer(event: &NSEvent) -> Pointer {
 	use NSEventType as T;
 	let kind = event.r#type();
@@ -73,6 +99,10 @@ pub fn pointer(event: &NSEvent) -> Pointer {
 	if !point && subtype != NSEventSubtype::TabletProximity {
 		return Pointer::MOUSE;
 	}
+	// A mouse event of subtype `TabletProximity` carries proximity data.
+	if !point {
+		proximity(event);
+	}
 	// `pressure` is valid for presses, releases, drags and tablet points;
 	// a hovering pen (mouse-moved) presses nothing.
 	let pressure = if point && kind != T::MouseMoved {
@@ -87,7 +117,15 @@ pub fn pointer(event: &NSEvent) -> Pointer {
 	} else {
 		[0.0, 0.0]
 	};
-	Pointer { kind: PointerKind::Pen, id: pen_id(event.deviceID()), pressure, tilt, primary: true }
+	let device = event.deviceID();
+	Pointer {
+		kind: PointerKind::Pen,
+		id: pen_id(device),
+		pressure,
+		tilt,
+		primary: true,
+		eraser: ERASERS.with_borrow(|erasers| erasers.contains(&device)),
+	}
 }
 
 /// [`Pointer::id`] of the tablet device `device` (`NSEvent.deviceID`),

@@ -1,6 +1,6 @@
 //! The general pasteboard (Electron's `clipboard`): plain text
 //! (`public.utf8-plain-text`), HTML (`public.html`), a bitmap (PNG or TIFF
-//! read, PNG written) and file URLs.
+//! read, PNG written), file URLs and raw flavors of any UTI.
 
 use objc2::{
 	AnyThread,
@@ -31,18 +31,62 @@ pub fn read() -> ClipboardData {
 	let _span = tracing::debug_span!("clipboard_read").entered();
 	let dropped = drag::read(&pasteboard);
 	ClipboardData {
-		text:  dropped.text,
-		html:  pasteboard.stringForType(html).map(|html| html.to_string()),
-		image: pasteboard
+		text:   dropped.text,
+		html:   pasteboard.stringForType(html).map(|html| html.to_string()),
+		image:  pasteboard
 			.dataForType(png)
 			.or_else(|| pasteboard.dataForType(tiff))
 			.and_then(|data| decode(&data)),
-		files: dropped.files,
+		files:  dropped.files,
+		custom: Vec::new(),
 	}
 }
 
+/// The items on the general pasteboard, in order.
+fn items() -> Vec<Retained<NSPasteboardItem>> {
+	NSPasteboard::generalPasteboard()
+		.pasteboardItems()
+		.map_or_else(Vec::new, |items| items.to_vec())
+}
+
+/// The distinct types (UTIs) of every item on the general pasteboard, in
+/// pasteboard order.
+pub fn types() -> Vec<String> {
+	let mut types: Vec<String> = Vec::new();
+	for item in items() {
+		for kind in &item.types() {
+			let kind = kind.to_string();
+			if !types.contains(&kind) {
+				types.push(kind);
+			}
+		}
+	}
+	types
+}
+
+/// The raw bytes of each of `types` present on the general pasteboard, in
+/// pasteboard order (items in order, each item's types in order; the first
+/// occurrence of a type wins).
+pub fn flavors(types: &[&str]) -> Vec<(String, Vec<u8>)> {
+	let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+	for item in items() {
+		for kind in &item.types() {
+			let name = kind.to_string();
+			if !types.contains(&name.as_str()) || found.iter().any(|(k, _)| *k == name) {
+				continue;
+			}
+			if let Some(data) = item.dataForType(&kind) {
+				found.push((name, data.to_vec()));
+			}
+		}
+	}
+	tracing::debug!(asked = types.len(), found = found.len(), "clipboard flavors read");
+	found
+}
+
 /// Replaces the general pasteboard's contents with `data`: one item holding
-/// the text, HTML and image (PNG), then one item per file URL.
+/// the text, HTML, image (PNG) and custom flavors, then one item per file
+/// URL.
 pub fn write(data: &ClipboardData) {
 	let pasteboard = NSPasteboard::generalPasteboard();
 	pasteboard.clearContents();
@@ -69,11 +113,17 @@ pub fn write(data: &ClipboardData) {
 			);
 		}
 	}
+	for (index, (kind, bytes)) in data.custom.iter().enumerate() {
+		if !data.custom[..index].iter().any(|(k, _)| k == kind) {
+			filled |= item.setData_forType(&NSData::with_bytes(bytes), &NSString::from_str(kind));
+		}
+	}
 	tracing::debug!(
 		text = data.text.as_ref().map(String::len),
 		html = data.html.as_ref().map(String::len),
 		image = data.image.is_some(),
 		files = data.files.len(),
+		custom = data.custom.len(),
 		"clipboard written"
 	);
 	let mut writers: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = Vec::new();

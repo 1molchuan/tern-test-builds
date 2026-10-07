@@ -360,11 +360,31 @@ impl Host {
 		clipboard::read()
 	}
 
+	/// The type names present on the clipboard, distinct, in pasteboard
+	/// order: what to look up prefixed types (`com.apple.freeform.CRLAsset.*`)
+	/// in before [`Self::clipboard_flavors`].
+	///
+	/// macOS: the UTIs of every item of the general pasteboard
+	/// (`NSPasteboard.pasteboardItems`, each item's `types`).
+	pub fn clipboard_types(&self) -> Vec<String> {
+		clipboard::types()
+	}
+
+	/// The raw bytes of each of `types` present on the clipboard, in
+	/// pasteboard order (the first occurrence of each type wins; absent types
+	/// are skipped).
+	///
+	/// macOS: walks the general pasteboard's items, each item's types in
+	/// order, reading `dataForType:` of the requested ones.
+	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		clipboard::flavors(types)
+	}
+
 	/// Replaces the clipboard with the flavors in `data` (empty data clears
 	/// it).
 	///
-	/// macOS: one pasteboard item holds the text, HTML and image (as PNG);
-	/// each file follows as a file-URL item.
+	/// macOS: one pasteboard item holds the text, HTML, image (as PNG) and
+	/// the custom flavors (by UTI); each file follows as a file-URL item.
 	pub fn set_clipboard(&mut self, data: &ClipboardData) {
 		clipboard::write(data);
 	}
@@ -932,6 +952,13 @@ impl Host {
 	/// [`now`](Self::now)'s clock: `NSEvent.timestamp`), `None` outside one.
 	pub fn event_time(&self) -> Option<f64> {
 		self.view.current_event().map(|event| event.timestamp())
+	}
+
+	/// Predicted positions of the pointer move being delivered (DOM
+	/// `getPredictedEvents()`): none, AppKit predicts no tablet or mouse
+	/// points.
+	pub const fn predicted(&self) -> Vec<crate::PointerSample> {
+		Vec::new()
 	}
 
 	/// A handle to this callback's window.

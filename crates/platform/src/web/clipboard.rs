@@ -1,7 +1,8 @@
 //! The clipboard in the browser: pages read the system clipboard only
 //! inside a paste event, so the host keeps what the last paste carried (text,
-//! HTML and a decoded image) and writes through the copy or cut event being
-//! handled, else through the asynchronous Clipboard API.
+//! HTML, a decoded image and the other string flavors by media type) and
+//! writes through the copy or cut event being handled, else through the
+//! asynchronous Clipboard API.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -34,6 +35,43 @@ impl Clipboard {
 	fn set(&self, data: ClipboardData) {
 		self.data.replace(data);
 	}
+
+	/// The remembered flavors' media types, distinct: `text/plain` and
+	/// `text/html` when present, then the custom ones.
+	fn types(&self) -> Vec<String> {
+		let data = self.data.borrow();
+		let mut types: Vec<String> = [("text/plain", &data.text), ("text/html", &data.html)]
+			.into_iter()
+			.filter(|(_, text)| text.is_some())
+			.map(|(kind, _)| kind.to_owned())
+			.collect();
+		for kind in data.custom_types() {
+			if !types.contains(&kind) {
+				types.push(kind);
+			}
+		}
+		types
+	}
+
+	/// The bytes of each of `types` among the remembered flavors, in
+	/// [`Self::types`] order (the first of each).
+	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		let data = self.data.borrow();
+		let mut found: Vec<(String, Vec<u8>)> =
+			[("text/plain", &data.text), ("text/html", &data.html)]
+				.into_iter()
+				.filter(|(kind, _)| types.contains(kind))
+				.filter_map(|(kind, text)| {
+					Some((kind.to_owned(), text.as_deref()?.as_bytes().to_vec()))
+				})
+				.collect();
+		for (kind, bytes) in data.flavors(types) {
+			if !found.iter().any(|(k, _)| *k == kind) {
+				found.push((kind, bytes));
+			}
+		}
+		found
+	}
 }
 
 impl Host {
@@ -62,9 +100,40 @@ impl Host {
 	/// [`EditCommand::Paste`] and stale otherwise: a paste carrying an image
 	/// delivers its `Paste` only once the image is decoded (an undecodable
 	/// one leaves `image` `None`). Pages see no file paths: `files` is always
-	/// empty.
+	/// empty. Custom flavors are read with [`Self::clipboard_flavors`].
 	pub fn clipboard(&self) -> ClipboardData {
-		self.shared.clipboard.data.borrow().clone()
+		let data = self.shared.clipboard.data.borrow();
+		ClipboardData {
+			text:   data.text.clone(),
+			html:   data.html.clone(),
+			image:  data.image.clone(),
+			files:  data.files.clone(),
+			custom: Vec::new(),
+		}
+	}
+
+	/// The type names present on the clipboard, distinct, in pasteboard
+	/// order: what to look up prefixed types in before
+	/// [`Self::clipboard_flavors`].
+	///
+	/// Web: the media types of the last paste into the canvas (or of the
+	/// last [`Self::set_clipboard`]): `text/plain` and `text/html` when
+	/// present, then the custom flavors' types. Current while handling
+	/// [`EditCommand::Paste`] and stale otherwise, like [`Self::clipboard`].
+	pub fn clipboard_types(&self) -> Vec<String> {
+		self.shared.clipboard.types()
+	}
+
+	/// The raw bytes of each of `types` present on the clipboard, in
+	/// pasteboard order (the first occurrence of each type wins; absent types
+	/// are skipped).
+	///
+	/// Web: served from the last paste into the canvas (or the last
+	/// [`Self::set_clipboard`]), in [`Self::clipboard_types`] order: plain
+	/// text and HTML as UTF-8, a paste's other flavors as the strings the
+	/// browser exposed (UTF-8), written custom flavors as written.
+	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		self.shared.clipboard.flavors(types)
 	}
 
 	/// Replaces the clipboard's contents with `data`'s flavors (all of them
@@ -75,7 +144,11 @@ impl Host {
 	/// which browsers may refuse outside a user gesture or insecure context
 	/// (silently: the write is asynchronous). Browsers without
 	/// `ClipboardItem` get the text only. Files are not written: pages cannot
-	/// name them.
+	/// name them. Custom flavors are remembered (for
+	/// [`Self::clipboard_flavors`] until the next paste) and, inside a copy
+	/// or cut event, written through it when they are UTF-8 (a
+	/// `DataTransfer` carries strings); the Clipboard API cannot carry
+	/// arbitrary types, so they never reach it.
 	pub fn set_clipboard(&mut self, data: &ClipboardData) {
 		write(&self.shared, data);
 	}
@@ -93,9 +166,25 @@ pub fn paste(shared: &Shared, transfer: Option<DataTransfer>) {
 			.and_then(|data| data.get_data(kind).ok())
 			.filter(|text| !text.is_empty())
 	};
+	let custom: Vec<(String, Vec<u8>)> = transfer
+		.as_ref()
+		.map(|data| {
+			data
+				.types()
+				.iter()
+				.filter_map(|kind| kind.as_string())
+				.filter(|kind| !matches!(kind.as_str(), "text/plain" | "text/html" | "Files"))
+				.filter_map(|kind| {
+					let text = flavor(&kind)?;
+					Some((kind, text.into_bytes()))
+				})
+				.collect()
+		})
+		.unwrap_or_default();
 	let data = ClipboardData {
 		text: flavor("text/plain"),
 		html: flavor("text/html"),
+		custom,
 		..ClipboardData::default()
 	};
 	let image = transfer
@@ -186,8 +275,9 @@ fn context(document: &Document, width: u32, height: u32) -> Option<CanvasRenderi
 }
 
 /// [`Host::set_clipboard`]: remembers `data` (without files) and writes it
-/// through the copy or cut event being handled when it has no image, else
-/// through the Clipboard API.
+/// through the copy or cut event being handled when it has no image (with
+/// its UTF-8 custom flavors), else through the Clipboard API (without
+/// custom flavors).
 pub fn write(shared: &Shared, data: &ClipboardData) {
 	shared
 		.clipboard
@@ -207,6 +297,15 @@ pub fn write(shared: &Shared, data: &ClipboardData) {
 					.is_none_or(|text| transfer.set_data(kind, text).is_ok())
 			});
 			if written {
+				let custom = data
+					.custom
+					.iter()
+					.enumerate()
+					.filter(|&(index, (kind, _))| !data.custom[..index].iter().any(|(k, _)| k == kind))
+					.filter_map(|(_, (kind, bytes))| Some((kind, std::str::from_utf8(bytes).ok()?)));
+				for (kind, text) in custom {
+					let _ = transfer.set_data(kind, text);
+				}
 				shared.clipboard_wrote.set(true);
 				return;
 			}

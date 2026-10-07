@@ -25,17 +25,31 @@
 //!   (`Canceled` when the host cancels one). The second finger gets no pointer
 //!   events of its own; further fingers, and the one left after a pinch, are
 //!   ignored until every finger lifted.
+//! - CSS `touch-action` (Pointer Events) takes those behaviors away where the
+//!   first finger lands: what is allowed is the intersection of the values on
+//!   the element and its ancestors. A pan needs `pan-x` / `pan-y` for its axis
+//!   on every element from the press target up to the container it pans (else
+//!   the moves go on as pointer moves, like a kept press); without `pinch-zoom`
+//!   (as under `touch-action: none`), further fingers pinch nothing and are
+//!   *raw*: each gets its own `PointerDown`, `PointerMove`s and `PointerUp` (or
+//!   `PointerCancel`) at the element it touched down on, with no `:active`,
+//!   focus, click or long press. A finger landing while another pointer (a pen)
+//!   holds a press is raw too, so drawing surfaces see every contact
+//!   ([`crate::input::InputState::raw_touches`]).
 
 use smallvec::SmallVec;
 
 use super::{
-	EventKind, ScrollPhase, UiOf, assist,
+	EventKind, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, UiOf, assist,
 	dispatch::dispatch,
 	gesture, momentum,
 	pointer::{self, PointerInput},
 	scroll,
 };
-use crate::{Document, NodeId};
+use crate::{
+	Document, NodeId,
+	css::{Keyword, Property, Value},
+};
 
 /// How far (CSS px) a finger may move from where it touched down and still
 /// tap or long-press; beyond it, it pans.
@@ -49,9 +63,64 @@ pub const LONG_PRESS_MS: f64 = 500.0;
 #[derive(Clone, Copy, Debug)]
 struct Contact {
 	/// Pointer id.
-	id:  u32,
+	id:     u32,
 	/// Last position, viewport CSS px.
-	pos: [f32; 2],
+	pos:    [f32; 2],
+	/// The element it touched down on (the root when it hit nothing).
+	target: NodeId,
+	/// Its events go straight to `target`, outside the press machinery.
+	raw:    bool,
+}
+
+/// What `touch-action` lets fingers do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Allowed {
+	/// Panning on each axis (`pan-x`, `pan-y`).
+	pan:   [bool; 2],
+	/// Pinching (`pinch-zoom`).
+	pinch: bool,
+}
+
+impl Allowed {
+	/// `auto` (and `manipulation`): everything.
+	const ALL: Self = Self { pan: [true; 2], pinch: true };
+
+	/// What both allow.
+	const fn and(self, other: Self) -> Self {
+		Self {
+			pan:   [self.pan[0] && other.pan[0], self.pan[1] && other.pan[1]],
+			pinch: self.pinch && other.pinch,
+		}
+	}
+}
+
+impl Default for Allowed {
+	fn default() -> Self {
+		Self::ALL
+	}
+}
+
+/// What `node`'s own `touch-action` allows (text nodes allow everything).
+fn touch_action(doc: &Document, node: NodeId) -> Allowed {
+	let n = doc.node(node);
+	if n.is_text() {
+		return Allowed::ALL;
+	}
+	match n.style.computed.get(Property::TouchAction) {
+		Value::Keyword(Keyword::None) => Allowed { pan: [false; 2], pinch: false },
+		Value::Keywords(list) => Allowed {
+			pan:   [list.contains(&Keyword::PanX), list.contains(&Keyword::PanY)],
+			pinch: list.contains(&Keyword::PinchZoom),
+		},
+		_ => Allowed::ALL,
+	}
+}
+
+/// What fingers landing on `hit` may do: the intersection of `touch-action`
+/// over it and its ancestors.
+fn allowed_at(doc: &Document, hit: NodeId) -> Allowed {
+	doc.inclusive_ancestors(hit)
+		.fold(Allowed::ALL, |allowed, node| allowed.and(touch_action(doc, node)))
 }
 
 /// A pan in progress.
@@ -99,6 +168,9 @@ enum Mode {
 	},
 	/// The first finger pans a scroll container.
 	Pan(Pan),
+	/// The fingers down are raw (one landed while another pointer held a
+	/// press); later ones are too.
+	Raw,
 	/// Two fingers pinch and rotate.
 	Pinch {
 		/// The element holding the gesture.
@@ -115,10 +187,13 @@ enum Mode {
 /// Touch contacts and what they are doing.
 #[derive(Clone, Debug, Default)]
 pub(super) struct TouchState {
-	/// Fingers down (at most two tracked), in touch-down order.
+	/// Fingers down (at most two tracked, besides raw ones), in touch-down
+	/// order.
 	contacts: SmallVec<[Contact; 2]>,
 	/// What they are doing.
 	mode:     Mode,
+	/// What `touch-action` allows them, from where the first one landed.
+	allowed:  Allowed,
 	/// Document time the held press opens the context menu at.
 	long_due: Option<f64>,
 }
@@ -127,6 +202,12 @@ impl TouchState {
 	/// Document time the long press fires at, while one is pending.
 	pub(super) const fn long_press_due(&self) -> Option<f64> {
 		self.long_due
+	}
+
+	/// Whether further fingers of the touch sequence in progress are raw
+	/// (see [`crate::input::InputState::raw_touches`]).
+	pub(super) fn raw(&self) -> bool {
+		!self.contacts.is_empty() && (!self.allowed.pinch || matches!(self.mode, Mode::Raw))
 	}
 }
 
@@ -176,12 +257,16 @@ fn pinch_step<A: 'static>(
 /// convention) from `from` pans: the nearest one on the dominant axis that
 /// can move that way, else the nearest one on that axis (which stretches);
 /// the search stops at a container whose `overscroll-behavior` contains the
-/// axis.
+/// axis, and at an element whose `touch-action` forbids panning that axis
+/// (only containers below it may pan).
 fn pan_target(doc: &Document, from: NodeId, delta: [f32; 2]) -> Option<NodeId> {
 	let axis = usize::from(delta[1].abs() >= delta[0].abs());
 	let d = delta[axis];
 	let mut edge = None;
 	for node in doc.inclusive_ancestors(from) {
+		if !touch_action(doc, node).pan[axis] {
+			return edge;
+		}
 		let Some(s) = scroll::scroller(doc, node) else {
 			continue;
 		};
@@ -210,11 +295,41 @@ pub(super) fn down<A: 'static>(
 ) -> bool {
 	let doc: &mut Document = ui_of(app);
 	let id = p.pointer.id;
-	let touch = &mut doc.input.touch;
-	if touch.contacts.len() >= 2 || touch.contacts.iter().any(|c| c.id == id) {
+	if doc.input.touch.contacts.iter().any(|c| c.id == id) {
 		return false;
 	}
-	touch.contacts.push(Contact { id, pos: p.pos });
+	let target = hit.unwrap_or_else(|| doc.root());
+	if doc.input.touch.contacts.is_empty() {
+		doc.input.touch.allowed = allowed_at(doc, target);
+	}
+	let pressed_by_other = doc
+		.input
+		.press
+		.is_some_and(|press| press.pointer.id != id && doc.contains(press.target));
+	let raw = match doc.input.touch.mode {
+		Mode::Raw => true,
+		Mode::Idle => pressed_by_other,
+		Mode::Done => false,
+		_ => !doc.input.touch.allowed.pinch,
+	};
+	if raw {
+		let touch = &mut doc.input.touch;
+		touch
+			.contacts
+			.push(Contact { id, pos: p.pos, target, raw: true });
+		touch.long_due = None;
+		if matches!(touch.mode, Mode::Idle) {
+			touch.mode = Mode::Raw;
+		}
+		return pointer::raw(app, ui_of, EventKind::PointerDown, target, p);
+	}
+	let touch = &mut doc.input.touch;
+	if touch.contacts.len() >= 2 {
+		return false;
+	}
+	touch
+		.contacts
+		.push(Contact { id, pos: p.pos, target, raw: false });
 	match std::mem::take(&mut touch.mode) {
 		Mode::Idle => {
 			let from = hit.unwrap_or_else(|| doc.root());
@@ -268,6 +383,15 @@ pub(super) fn moved<A: 'static>(
 		return false;
 	};
 	contact.pos = p.pos;
+	let contact = *contact;
+	if contact.raw {
+		return pointer::raw(app, ui_of, EventKind::PointerMove, contact.target, p);
+	}
+	if presses(doc, id) && !owns_press(doc, id) {
+		// Another pointer took the press: this finger goes on raw.
+		go_raw(doc, id);
+		return pointer::raw(app, ui_of, EventKind::PointerMove, contact.target, p);
+	}
 	match &mut doc.input.touch.mode {
 		Mode::Press { id: pressing, start } if *pressing == id => {
 			let start = *start;
@@ -327,6 +451,30 @@ pub(super) fn moved<A: 'static>(
 	}
 }
 
+/// Whether finger `id` is the one pressing (`Press` or `Held`).
+const fn presses(doc: &Document, id: u32) -> bool {
+	match doc.input.touch.mode {
+		Mode::Press { id: pressing, .. } | Mode::Held { id: pressing } => pressing == id,
+		_ => false,
+	}
+}
+
+/// Whether finger `id` holds the document's press.
+fn owns_press(doc: &Document, id: u32) -> bool {
+	doc.input.press.is_some_and(|press| press.pointer.id == id)
+}
+
+/// Finger `id`, whose press another pointer took, goes on raw; so do the
+/// fingers that land after it.
+fn go_raw(doc: &mut Document, id: u32) {
+	let touch = &mut doc.input.touch;
+	if let Some(contact) = touch.contacts.iter_mut().find(|c| c.id == id) {
+		contact.raw = true;
+	}
+	touch.mode = Mode::Raw;
+	touch.long_due = None;
+}
+
 /// Pans by the finger's move to `pos`.
 fn pan_to(doc: &mut Document, pan: &mut Pan, pos: [f32; 2], phase: ScrollPhase) {
 	let delta = [pan.last[0] - pos[0], pan.last[1] - pos[1]];
@@ -364,8 +512,19 @@ pub(super) fn up<A: 'static>(
 ) -> bool {
 	let doc: &mut Document = ui_of(app);
 	let id = p.pointer.id;
-	if !doc.input.touch.contacts.iter().any(|c| c.id == id) {
+	let Some(contact) = doc
+		.input
+		.touch
+		.contacts
+		.iter()
+		.find(|c| c.id == id)
+		.copied()
+	else {
 		return false;
+	};
+	if contact.raw || (presses(doc, id) && !owns_press(doc, id)) {
+		lift(doc, id);
+		return pointer::raw(app, ui_of, EventKind::PointerUp, contact.target, p);
 	}
 	let mode = doc.input.touch.mode.clone();
 	match mode {
@@ -397,8 +556,26 @@ pub(super) fn up<A: 'static>(
 /// springs back without momentum, its pinch is canceled.
 pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 	let doc: &mut Document = ui_of(app);
-	if !doc.input.touch.contacts.iter().any(|c| c.id == id) {
+	let Some(contact) = doc
+		.input
+		.touch
+		.contacts
+		.iter()
+		.find(|c| c.id == id)
+		.copied()
+	else {
 		return pointer::cancel(app, ui_of, id);
+	};
+	if contact.raw || (presses(doc, id) && !owns_press(doc, id)) {
+		lift(doc, id);
+		let p = PointerInput {
+			pos:     contact.pos,
+			button:  PointerButton::Primary,
+			clicks:  0,
+			pointer: Pointer { kind: PointerType::Touch, id, pressure: 0.0, ..Pointer::MOUSE },
+			mods:    Modifiers::default(),
+		};
+		return pointer::raw(app, ui_of, EventKind::PointerCancel, contact.target, p);
 	}
 	let mode = doc.input.touch.mode.clone();
 	match mode {

@@ -1,9 +1,9 @@
 //! `StencilView`: the app's view. A `UIView` whose layer is the
 //! `CAMetalLayer` the app renders into; it owns the display link, the
-//! redraw timer, touch and hardware-key translation, the text-input
-//! document the software keyboard and IMEs type into (`UITextInput`), the
-//! row of keys above the keyboard, and it dispatches everything to the
-//! [`App`].
+//! redraw timer, touch, Apple Pencil and hardware-key translation, the
+//! text-input document the software keyboard and IMEs type into
+//! (`UITextInput`), the row of keys above the keyboard, and it dispatches
+//! everything to the [`App`].
 //!
 //! The view stays first responder so hardware keys always arrive; the
 //! software keyboard shows only while a field is focused and the user
@@ -29,7 +29,7 @@ use objc2_foundation::{
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange, CAMetalLayer};
 
 use super::{
-	gesture::{Fingers, Touch},
+	gesture::{self, Fingers, Touch},
 	host::Host,
 	keyrow::{KeyRowView, RowKey},
 	keys::{self, Stroke},
@@ -37,12 +37,14 @@ use super::{
 	text::{self, TextPosition, TextRange},
 	uikit::{
 		self, UIAccessibilityIsReduceMotionEnabled,
-		UIAccessibilityReduceMotionStatusDidChangeNotification, UIKey, UIKeyInput, UIPress,
-		UIResponder, UITextInput, UITextInputTraits, UITextPosition, UITextRange, UITouch, UIView,
+		UIAccessibilityReduceMotionStatusDidChangeNotification, UIKey, UIKeyInput,
+		UIPencilInteractionDelegate, UIPress, UIResponder, UITextInput, UITextInputTraits,
+		UITextPosition, UITextRange, UITouch, UIView,
 	},
 };
 use crate::{
-	App, EditCommand, Event, FrameTime, Key, Modifiers, PointerKind, Rect, Size,
+	App, EditCommand, Event, FrameTime, Key, Modifiers, PencilAction, PencilGesture, Point,
+	PointerKind, PointerSample, Rect, ScrollPhase, Size,
 	conventions::{self, Binding, Held, Keymap, TextInput},
 	drawables::MetalLayer,
 	input::vk,
@@ -67,13 +69,12 @@ enum Queued {
 	Wake,
 }
 
-/// Where a UIKit touch callback is in the touch's life.
+/// Where a UIKit touch callback other than `touchesMoved:withEvent:` is in
+/// the touch's life.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
 	/// `touchesBegan:withEvent:`.
 	Began,
-	/// `touchesMoved:withEvent:`.
-	Moved,
 	/// `touchesEnded:withEvent:`.
 	Ended,
 	/// `touchesCancelled:withEvent:`.
@@ -155,8 +156,11 @@ pub struct ViewIvars {
 	control: Cell<bool>,
 	/// The right Option key is down.
 	right_alt: Cell<bool>,
-	/// The latest `UITouch.timestamp` of the touches being delivered.
+	/// When the touch (or coalesced sample, or Apple Pencil gesture) being
+	/// delivered happened (`timestamp`).
 	event_time: Cell<Option<f64>>,
+	/// The predicted samples of the pen move being delivered.
+	predicted: RefCell<Vec<PointerSample>>,
 	/// The row above the software keyboard.
 	key_row: RefCell<Option<Retained<KeyRowView>>>,
 	/// The window menu, resolved: its accelerators apply to hardware keys.
@@ -218,8 +222,8 @@ define_class!(
 		}
 
 		#[unsafe(method(touchesMoved:withEvent:))]
-		fn touches_moved(&self, touches: &NSSet<UITouch>, _event: Option<&AnyObject>) {
-			self.touches(touches, Phase::Moved);
+		fn touches_moved(&self, touches: &NSSet<UITouch>, event: Option<&AnyObject>) {
+			self.moves(touches, event);
 		}
 
 		#[unsafe(method(touchesEnded:withEvent:))]
@@ -230,6 +234,25 @@ define_class!(
 		#[unsafe(method(touchesCancelled:withEvent:))]
 		fn touches_canceled(&self, touches: &NSSet<UITouch>, _event: Option<&AnyObject>) {
 			self.touches(touches, Phase::Canceled);
+		}
+
+		#[unsafe(method(pencilInteractionDidTap:))]
+		fn pencil_interaction_did_tap(&self, _interaction: &AnyObject) {
+			self.pencil_double_tap();
+		}
+
+		#[unsafe(method(pencilInteraction:didReceiveTap:))]
+		fn pencil_interaction_did_receive_tap(&self, _interaction: &AnyObject, tap: &AnyObject) {
+			self.pencil_tap(tap);
+		}
+
+		#[unsafe(method(pencilInteraction:didReceiveSqueeze:))]
+		fn pencil_interaction_did_receive_squeeze(
+			&self,
+			_interaction: &AnyObject,
+			squeeze: &AnyObject,
+		) {
+			self.pencil_squeeze(squeeze);
 		}
 
 		#[unsafe(method(pressesBegan:withEvent:))]
@@ -331,6 +354,11 @@ define_class!(
 			}
 		}
 	}
+
+	// SAFETY: every `UIPencilInteractionDelegate` method is optional. The
+	// view implements its ones in the block above: the iOS 17.5 ones are not
+	// in older systems' protocol, which `define_class!` checks against.
+	unsafe impl UIPencilInteractionDelegate for StencilView {}
 
 	// SAFETY: the getters match `UITextInputTraits`' property types.
 	unsafe impl UITextInputTraits for StencilView {
@@ -744,6 +772,7 @@ impl StencilView {
 			control: Cell::new(false),
 			right_alt: Cell::new(false),
 			event_time: Cell::new(None),
+			predicted: RefCell::new(Vec::new()),
 			key_row: RefCell::new(None),
 			menu: RefCell::new(Vec::new()),
 		});
@@ -757,7 +786,27 @@ impl StencilView {
 			let _: () = msg_send![&*view, setMultipleTouchEnabled: true];
 			let _: () = msg_send![&*view, setBackgroundColor: &*uikit::color(background)];
 		}
+		view.add_pencil_interaction();
 		view
+	}
+
+	/// Has a `UIPencilInteraction` report Apple Pencil double taps and
+	/// squeezes to the view (none before iOS 12.1, which lacks the class).
+	fn add_pencil_interaction(&self) {
+		let Some(class) = AnyClass::get(c"UIPencilInteraction") else {
+			return;
+		};
+		let delegate: &AnyObject = self;
+		// SAFETY: `init` makes an enabled interaction; `setDelegate:` takes an
+		// object answering the delegate's optional methods (held weakly: the
+		// view owns the interaction); `addInteraction:` takes a
+		// `UIInteraction`, which `UIPencilInteraction` is.
+		unsafe {
+			let interaction: Allocated<AnyObject> = msg_send![class, alloc];
+			let interaction: Retained<AnyObject> = msg_send![interaction, init];
+			let _: () = msg_send![&*interaction, setDelegate: delegate];
+			let _: () = msg_send![self, addInteraction: &*interaction];
+		}
 	}
 
 	/// The view's backing layer, a [`MetalLayer`] (`layerClass`).
@@ -974,10 +1023,22 @@ impl StencilView {
 		}
 	}
 
-	/// The `UITouch.timestamp` of the touches being delivered, `None`
-	/// outside a touch callback.
+	/// When the touch, coalesced touch sample or Apple Pencil gesture being
+	/// delivered happened (its `timestamp`), `None` outside them.
 	pub(crate) fn event_time(&self) -> Option<f64> {
 		self.ivars().event_time.get()
+	}
+
+	/// The predicted samples of the pen move being delivered, empty
+	/// otherwise.
+	pub(crate) fn predicted(&self) -> Vec<PointerSample> {
+		self.ivars().predicted.borrow().clone()
+	}
+
+	/// Raw touches for the touch sequence in progress (see
+	/// [`Fingers::set_raw`]).
+	pub(crate) fn set_raw_touches(&self, raw: bool) {
+		self.ivars().fingers.borrow_mut().set_raw(raw);
 	}
 
 	/// Delivers an event to the app; returns whether it was consumed.
@@ -1193,47 +1254,184 @@ impl StencilView {
 		uikit::rect(caret.x, caret.y, caret.width.max(1.0), caret.height)
 	}
 
-	/// Touches in `phase`: through the finger tracker to the app. Lifting a
-	/// finger with a field focused brings the keyboard up.
+	/// Touches began, ended or were canceled: one by one through the finger
+	/// tracker to the app, each touch's events delivered at its time before
+	/// the next touch is taken (the app asks for raw touches while a
+	/// finger's `PointerDown` is delivered). Lifting a finger with a field
+	/// focused brings the keyboard up.
 	fn touches(&self, touches: &NSSet<UITouch>, phase: Phase) {
-		let list: Vec<Touch> = touches.iter().map(|touch| self.touch(&touch)).collect();
-		// SAFETY: `timestamp` is a documented `UITouch` accessor returning a
-		// `NSTimeInterval` on the `CACurrentMediaTime` clock.
-		let time = touches
-			.iter()
-			.map(|touch| unsafe { msg_send![&*touch, timestamp] })
-			.reduce(f64::max);
-		self.ivars().event_time.set(time);
-		let events = {
-			let mut fingers = self.ivars().fingers.borrow_mut();
-			match phase {
-				Phase::Began => list.iter().flat_map(|t| fingers.down(*t)).collect(),
-				Phase::Moved => fingers.moved(&list),
-				Phase::Ended => list.iter().flat_map(|t| fingers.up(t)).collect::<Vec<_>>(),
-				Phase::Canceled => list.iter().flat_map(|t| fingers.cancel(t.key)).collect(),
+		let iv = self.ivars();
+		iv.touching.set(true);
+		for touch in touches.iter() {
+			let touch = self.touch(&touch);
+			let events = {
+				let mut fingers = iv.fingers.borrow_mut();
+				match phase {
+					Phase::Began => fingers.down(touch),
+					Phase::Ended => fingers.up(&touch),
+					Phase::Canceled => fingers.cancel(touch.key),
+				}
+			};
+			for event in events {
+				self.deliver(event, touch.time, Vec::new());
 			}
-		};
-		self.ivars().touching.set(true);
-		for event in events {
-			self.dispatch(event);
 		}
-		self.ivars().touching.set(false);
-		self.ivars().event_time.set(None);
-		if phase == Phase::Ended && self.ivars().caret.get().is_some() {
+		iv.touching.set(false);
+		if phase == Phase::Ended && iv.caret.get().is_some() {
 			self.show_keyboard(true);
 		}
 	}
 
-	/// A `UITouch` as the finger tracker takes it.
+	/// Touches moved in UIKit event `event`: every touch's coalesced samples
+	/// (oldest first) through the finger tracker to the app, each pointer
+	/// move delivered at its sample's time and the pen's last one with the
+	/// pen's predicted samples.
+	fn moves(&self, touches: &NSSet<UITouch>, event: Option<&AnyObject>) {
+		let touches: Vec<Retained<UITouch>> = touches.iter().collect();
+		let mut samples = Vec::new();
+		for touch in &touches {
+			let coalesced = self.samples(touch, event, false);
+			if coalesced.is_empty() {
+				samples.push(self.touch(touch));
+			} else {
+				samples.extend(coalesced);
+			}
+		}
+		let (events, pen) = {
+			let mut fingers = self.ivars().fingers.borrow_mut();
+			(fingers.moved(&samples), fingers.pen())
+		};
+		let last_pen = events.iter().rposition(|(moved, _)| {
+			matches!(moved, Event::PointerMove { pointer, .. } if pointer.kind == PointerKind::Pen)
+		});
+		let mut predicted: Vec<PointerSample> = match (last_pen, pen) {
+			(Some(_), Some(key)) => touches
+				.iter()
+				.find(|touch| touch_key(touch) == key)
+				.map_or_else(Vec::new, |touch| self.samples(touch, event, true))
+				.into_iter()
+				.map(|sample| PointerSample {
+					pos:      sample.pos,
+					pressure: sample.pressure,
+					tilt:     sample.tilt,
+					time:     sample.time,
+				})
+				.collect(),
+			_ => Vec::new(),
+		};
+		self.ivars().touching.set(true);
+		for (index, (moved, time)) in events.into_iter().enumerate() {
+			let predicted = if last_pen == Some(index) {
+				std::mem::take(&mut predicted)
+			} else {
+				Vec::new()
+			};
+			self.deliver(moved, time, predicted);
+		}
+		self.ivars().touching.set(false);
+	}
+
+	/// `touch`'s coalesced samples in UIKit event `event` (with `predicted`,
+	/// its predicted ones instead), oldest first and keyed as `touch`; empty
+	/// when UIKit has none.
+	fn samples(&self, touch: &UITouch, event: Option<&AnyObject>, predicted: bool) -> Vec<Touch> {
+		let Some(event) = event else {
+			return Vec::new();
+		};
+		// SAFETY: `coalescedTouchesForTouch:` and `predictedTouchesForTouch:`
+		// take one of the event's touches and return an array of touches, or
+		// nil.
+		let list: Option<Retained<NSArray<UITouch>>> = unsafe {
+			if predicted {
+				msg_send![event, predictedTouchesForTouch: touch]
+			} else {
+				msg_send![event, coalescedTouchesForTouch: touch]
+			}
+		};
+		let key = touch_key(touch);
+		list.map_or_else(Vec::new, |list| {
+			list
+				.iter()
+				.map(|sample| Touch { key, ..self.touch(&sample) })
+				.collect()
+		})
+	}
+
+	/// Dispatches touch or Apple Pencil event `event`, which happened at
+	/// `time`, with the predicted samples of a pen move: they are
+	/// [`Self::event_time`] and [`Self::predicted`] while it is delivered.
+	fn deliver(&self, event: Event, time: f64, predicted: Vec<PointerSample>) {
+		let iv = self.ivars();
+		iv.event_time.set(Some(time));
+		iv.predicted.replace(predicted);
+		self.dispatch(event);
+		iv.predicted.replace(Vec::new());
+		iv.event_time.set(None);
+	}
+
+	/// Apple Pencil was double-tapped (`pencilInteractionDidTap:`, iOS
+	/// 12.1–17.4): neither its time nor its hover position is known.
+	fn pencil_double_tap(&self) {
+		self.dispatch(Event::Pencil {
+			gesture:   PencilGesture::DoubleTap,
+			phase:     ScrollPhase::None,
+			preferred: preferred_pencil_action(PencilGesture::DoubleTap),
+			pos:       None,
+		});
+	}
+
+	/// Apple Pencil was double-tapped (`pencilInteraction:didReceiveTap:`,
+	/// iOS 17.5+; the system then no longer calls `pencilInteractionDidTap:`).
+	fn pencil_tap(&self, tap: &AnyObject) {
+		let (time, pos) = pencil_pose(tap);
+		let event = Event::Pencil {
+			gesture: PencilGesture::DoubleTap,
+			phase: ScrollPhase::None,
+			preferred: preferred_pencil_action(PencilGesture::DoubleTap),
+			pos,
+		};
+		self.deliver(event, time, Vec::new());
+	}
+
+	/// A phase of an Apple Pencil Pro squeeze
+	/// (`pencilInteraction:didReceiveSqueeze:`, iOS 17.5+).
+	fn pencil_squeeze(&self, squeeze: &AnyObject) {
+		// SAFETY: `phase` returns a `UIPencilInteractionPhase` (`NSUInteger`).
+		let phase: usize = unsafe { msg_send![squeeze, phase] };
+		let Some(phase) = gesture::squeeze_phase(phase) else {
+			tracing::debug!(phase, "unknown pencil squeeze phase");
+			return;
+		};
+		let (time, pos) = pencil_pose(squeeze);
+		let event = Event::Pencil {
+			gesture: PencilGesture::Squeeze,
+			phase,
+			preferred: preferred_pencil_action(PencilGesture::Squeeze),
+			pos,
+		};
+		self.deliver(event, time, Vec::new());
+	}
+
+	/// A `UITouch` (or a coalesced or predicted sample of one) as the finger
+	/// tracker takes it.
 	fn touch(&self, touch: &UITouch) -> Touch {
-		// SAFETY: `UITouch`'s documented accessors with their C types.
-		let (pos, kind, force, max_force, clicks): (CGPoint, isize, CGFloat, CGFloat, usize) = unsafe {
+		// SAFETY: `UITouch`'s documented accessors with their C types; the
+		// timestamp is on the `CACurrentMediaTime` clock.
+		let (pos, kind, force, max_force, clicks, time): (
+			CGPoint,
+			isize,
+			CGFloat,
+			CGFloat,
+			usize,
+			f64,
+		) = unsafe {
 			(
 				msg_send![touch, locationInView: self],
 				msg_send![touch, type],
 				msg_send![touch, force],
 				msg_send![touch, maximumPossibleForce],
 				msg_send![touch, tapCount],
+				msg_send![touch, timestamp],
 			)
 		};
 		let pencil = kind == uikit::touch_type::PENCIL;
@@ -1242,14 +1440,13 @@ impl StencilView {
 			let (altitude, azimuth): (CGFloat, CGFloat) = unsafe {
 				(msg_send![touch, altitudeAngle], msg_send![touch, azimuthAngleInView: self])
 			};
-			let from_vertical = 90.0 - altitude.to_degrees();
-			[(from_vertical * azimuth.cos()) as f32, (from_vertical * azimuth.sin()) as f32]
+			gesture::tilt(altitude, azimuth)
 		} else {
 			[0.0, 0.0]
 		};
 		Touch {
-			key: std::ptr::from_ref(touch).addr(),
-			pos: crate::Point { x: pos.x, y: pos.y },
+			key: touch_key(touch),
+			pos: Point { x: pos.x, y: pos.y },
 			kind: if pencil {
 				PointerKind::Pen
 			} else {
@@ -1262,6 +1459,7 @@ impl StencilView {
 			},
 			tilt,
 			clicks: u32::try_from(clicks).unwrap_or(u32::MAX),
+			time,
 		}
 	}
 
@@ -1459,6 +1657,58 @@ impl StencilView {
 			}
 		}
 	}
+}
+
+/// The finger tracker's key of `touch`: its address, stable while the
+/// contact lasts.
+fn touch_key(touch: &UITouch) -> usize {
+	std::ptr::from_ref(touch).addr()
+}
+
+/// When a `UIPencilInteractionTap` or `UIPencilInteractionSqueeze` happened
+/// (`timestamp`, on the `CACurrentMediaTime` clock) and where its
+/// `hoverPose` had Apple Pencil over the view (`None` out of hover range).
+fn pencil_pose(action: &AnyObject) -> (f64, Option<Point>) {
+	// SAFETY: `timestamp` returns an `NSTimeInterval`.
+	let time: f64 = unsafe { msg_send![action, timestamp] };
+	if !action.class().responds_to(sel!(hoverPose)) {
+		return (time, None);
+	}
+	// SAFETY: `hoverPose` (answered, checked above) returns a
+	// `UIPencilHoverPose` or nil.
+	let pose: Option<Retained<AnyObject>> = unsafe { msg_send![action, hoverPose] };
+	let pos = pose.map(|pose| {
+		// SAFETY: `location` returns a `CGPoint` in the interaction's view.
+		let at: CGPoint = unsafe { msg_send![&*pose, location] };
+		Point { x: at.x, y: at.y }
+	});
+	(time, pos)
+}
+
+/// The action the user prefers for Apple Pencil gesture `kind` in Settings
+/// (`UIPencilInteraction`'s class properties `preferredTapAction` and, iOS
+/// 17.5+, `preferredSqueezeAction`); `Ignore` where the system has none.
+fn preferred_pencil_action(kind: PencilGesture) -> PencilAction {
+	let Some(class) = AnyClass::get(c"UIPencilInteraction") else {
+		return PencilAction::Ignore;
+	};
+	let property = match kind {
+		PencilGesture::DoubleTap => sel!(preferredTapAction),
+		PencilGesture::Squeeze => sel!(preferredSqueezeAction),
+	};
+	if class.class_method(property).is_none() {
+		return PencilAction::Ignore;
+	}
+	// SAFETY: both are class properties returning a
+	// `UIPencilPreferredAction` (`NSInteger`); the class answers the one
+	// sent (checked above).
+	let raw: isize = unsafe {
+		match kind {
+			PencilGesture::DoubleTap => msg_send![class, preferredTapAction],
+			PencilGesture::Squeeze => msg_send![class, preferredSqueezeAction],
+		}
+	};
+	gesture::pencil_action(raw)
 }
 
 /// The edit command of a standard edit action the view performs.

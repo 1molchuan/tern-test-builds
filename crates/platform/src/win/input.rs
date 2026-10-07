@@ -34,8 +34,8 @@ use windows_sys::Win32::{
 			},
 		},
 		WindowsAndMessaging::{
-			PEN_MASK_PRESSURE, PEN_MASK_TILT_X, PEN_MASK_TILT_Y, PT_PEN, PT_TOUCH,
-			SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+			PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE, PEN_MASK_TILT_X, PEN_MASK_TILT_Y,
+			PT_PEN, PT_TOUCH, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
 			TOUCH_MASK_PRESSURE,
 		},
 	},
@@ -379,7 +379,7 @@ pub fn contact(id: u32) -> Option<Contact> {
 	if unsafe { GetPointerType(id, &mut kind) } == 0 {
 		return None;
 	}
-	let (info, kind, pressure, tilt) = match kind {
+	let (info, kind, pressure, tilt, eraser) = match kind {
 		PT_TOUCH => {
 			let mut touch = POINTER_TOUCH_INFO::default();
 			// SAFETY: `touch` is a writable `POINTER_TOUCH_INFO`.
@@ -387,7 +387,7 @@ pub fn contact(id: u32) -> Option<Contact> {
 				return None;
 			}
 			let raw = (touch.touchMask & TOUCH_MASK_PRESSURE != 0).then_some(touch.pressure);
-			(touch.pointerInfo, PointerKind::Touch, raw, [0.0, 0.0])
+			(touch.pointerInfo, PointerKind::Touch, raw, [0.0, 0.0], false)
 		},
 		PT_PEN => {
 			let mut pen = POINTER_PEN_INFO::default();
@@ -397,7 +397,7 @@ pub fn contact(id: u32) -> Option<Contact> {
 			}
 			let raw = (pen.penMask & PEN_MASK_PRESSURE != 0).then_some(pen.pressure);
 			let tilt = pen_tilt(pen.penMask, pen.tiltX, pen.tiltY);
-			(pen.pointerInfo, PointerKind::Pen, raw, tilt)
+			(pen.pointerInfo, PointerKind::Pen, raw, tilt, is_eraser(pen.penFlags))
 		},
 		_ => return None,
 	};
@@ -408,8 +408,15 @@ pub fn contact(id: u32) -> Option<Contact> {
 		pressure: pressure_of(pressure, flags & POINTER_FLAG_INCONTACT != 0),
 		tilt,
 		primary: flags & POINTER_FLAG_PRIMARY != 0,
+		eraser,
 	};
 	Some(Contact { pointer, flags, screen })
+}
+
+/// Whether a pen's `penFlags` say its eraser end is in use: pressed to the
+/// screen (`PEN_FLAG_ERASER`) or hovering upside down (`PEN_FLAG_INVERTED`).
+pub const fn is_eraser(flags: u32) -> bool {
+	flags & (PEN_FLAG_ERASER | PEN_FLAG_INVERTED) != 0
 }
 
 /// Normalized pressure of a raw `0..=1024` reading; without one, DOM's
@@ -496,6 +503,15 @@ mod tests {
 		assert_eq!(pen_tilt(PEN_MASK_TILT_X | PEN_MASK_TILT_Y, -30, 45), [-30.0, 45.0]);
 		assert_eq!(pen_tilt(PEN_MASK_TILT_Y, -30, 45), [0.0, 45.0]);
 		assert_eq!(pen_tilt(0, -30, 45), [0.0, 0.0]);
+	}
+
+	#[test]
+	fn either_eraser_flag_flips_the_pen() {
+		const BARREL: u32 = 1;
+		assert!(!is_eraser(0));
+		assert!(!is_eraser(BARREL));
+		assert!(is_eraser(PEN_FLAG_INVERTED));
+		assert!(is_eraser(PEN_FLAG_ERASER | BARREL));
 	}
 
 	#[test]

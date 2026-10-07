@@ -267,6 +267,23 @@ impl Server {
 		}
 	}
 
+	/// The media types the clipboard's owner offers, distinct, in its order.
+	pub fn clipboard_types(&self) -> Vec<String> {
+		match self {
+			Self::Wayland(wl) => wl.data.clipboard_types(),
+			Self::X11(x) => x.data.clipboard_types(x),
+		}
+	}
+
+	/// The bytes of each of `types` the clipboard's owner offers, in its
+	/// order (the first of each).
+	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		match self {
+			Self::Wayland(wl) => wl.data.clipboard_flavors(wl, types),
+			Self::X11(x) => x.data.clipboard_flavors(x, types),
+		}
+	}
+
 	/// Replaces the clipboard with `data` (empty data clears it).
 	pub fn set_clipboard(&self, shared: &Shared, data: &ClipboardData) {
 		match self {

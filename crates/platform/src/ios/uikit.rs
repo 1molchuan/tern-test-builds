@@ -320,6 +320,12 @@ extern_protocol!(
 	pub unsafe trait UIDocumentPickerDelegate: NSObjectProtocol {}
 );
 
+extern_protocol!(
+	/// `UIPencilInteractionDelegate`: Apple Pencil double taps and squeezes
+	/// (every method optional; iOS 12.1+).
+	pub unsafe trait UIPencilInteractionDelegate: NSObjectProtocol {}
+);
+
 /// `[UIApplication sharedApplication]`.
 pub fn application() -> Retained<UIApplication> {
 	// SAFETY: a class method without arguments returning the singleton.

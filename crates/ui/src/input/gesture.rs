@@ -1,7 +1,7 @@
 //! Trackpad gestures without a default action — pinch
 //! ([`EventKind::Magnify`]), rotation ([`EventKind::Rotate`]), smart zoom
-//! ([`EventKind::SmartMagnify`]) — and Force Touch
-//! ([`EventKind::ForceClick`]).
+//! ([`EventKind::SmartMagnify`]) — Force Touch ([`EventKind::ForceClick`])
+//! and Apple Pencil gestures ([`EventKind::Pencil`], at the focused element).
 //!
 //! Magnify and rotate go to the element under their anchor and bubble. A
 //! phased gesture latches onto the element its `Began` hit and stays there
@@ -10,7 +10,7 @@
 //! hosts that report them as magnification) hit test each time. The two
 //! latch independently, since a trackpad reports both at once.
 
-use super::{Event, EventKind, PointerButton, ScrollPhase, UiOf, dispatch::dispatch};
+use super::{Event, EventKind, Pencil, PointerButton, ScrollPhase, UiOf, dispatch::dispatch};
 use crate::{Document, NodeId};
 
 /// The elements holding the phased gestures in progress.
@@ -101,6 +101,21 @@ pub(super) fn smart_magnify<A: 'static>(
 ) -> bool {
 	let target = hit.unwrap_or_else(|| ui_of(app).root());
 	dispatch(app, ui_of, &mut event(EventKind::SmartMagnify, target, pos, ScrollPhase::None))
+}
+
+/// An Apple Pencil gesture: `Pencil` at the focused element (the root
+/// without one), anchored where the Pencil hovered when the host knows.
+pub(super) fn pencil<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	pencil: Pencil,
+	phase: ScrollPhase,
+) -> bool {
+	let doc: &mut Document = ui_of(app);
+	let target = doc.focused().unwrap_or_else(|| doc.root());
+	let mut event = event(EventKind::Pencil, target, pencil.hover.unwrap_or_default(), phase);
+	event.pencil = Some(pencil);
+	dispatch(app, ui_of, &mut event)
 }
 
 /// Force Touch pressure during a press: the first time `stage` reaches 2

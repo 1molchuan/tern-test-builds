@@ -213,22 +213,58 @@ pub struct Display {
 }
 
 /// Clipboard contents in several flavors (Electron's `clipboard` read/write
-/// of text, HTML, images and files).
+/// of text, HTML, images and files, plus raw flavors of any type).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClipboardData {
 	/// Plain text.
-	pub text:  Option<String>,
+	pub text:   Option<String>,
 	/// HTML markup (a fragment).
-	pub html:  Option<String>,
+	pub html:   Option<String>,
 	/// A bitmap.
-	pub image: Option<Image>,
+	pub image:  Option<Image>,
 	/// File paths (macOS, Windows).
-	pub files: Vec<PathBuf>,
+	pub files:  Vec<PathBuf>,
+	/// Raw flavors by type name, in order: a UTI on Apple hosts
+	/// (`com.apple.drawing`), a registered clipboard format name on
+	/// Windows, a MIME type on Linux and the web. Writes put them beside
+	/// the standard flavors (on the same pasteboard item on Apple hosts);
+	/// [`Host::clipboard`](crate::Host::clipboard) leaves them empty: read
+	/// them with [`Host::clipboard_flavors`](crate::Host::clipboard_flavors).
+	pub custom: Vec<(String, Vec<u8>)>,
 }
 
 impl ClipboardData {
 	/// Whether no flavor is present.
 	pub const fn is_empty(&self) -> bool {
-		self.text.is_none() && self.html.is_none() && self.image.is_none() && self.files.is_empty()
+		self.text.is_none()
+			&& self.html.is_none()
+			&& self.image.is_none()
+			&& self.files.is_empty()
+			&& self.custom.is_empty()
+	}
+
+	/// The raw flavors of `types` among [`Self::custom`], in its order (the
+	/// first of each type): what
+	/// [`Host::clipboard_flavors`](crate::Host::clipboard_flavors) answers
+	/// for a clipboard holding this data.
+	pub fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+		for (kind, bytes) in &self.custom {
+			if types.contains(&kind.as_str()) && !found.iter().any(|(k, _)| k == kind) {
+				found.push((kind.clone(), bytes.clone()));
+			}
+		}
+		found
+	}
+
+	/// The distinct types of [`Self::custom`], in order.
+	pub fn custom_types(&self) -> Vec<String> {
+		let mut types: Vec<String> = Vec::new();
+		for (kind, _) in &self.custom {
+			if !types.contains(kind) {
+				types.push(kind.clone());
+			}
+		}
+		types
 	}
 }

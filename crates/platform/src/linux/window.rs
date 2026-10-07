@@ -1305,6 +1305,7 @@ const fn touch_pointer(id: i32, primary: bool, pressure: f32) -> Pointer {
 		pressure,
 		tilt: [0.0, 0.0],
 		primary,
+		eraser: false,
 	}
 }
 

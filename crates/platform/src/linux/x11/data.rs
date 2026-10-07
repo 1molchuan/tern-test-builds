@@ -73,6 +73,9 @@ const ESCAPE: u32 = 9;
 const DROP_BUTTONS: [u32; 5] = [1, 2, 3, 8, 9];
 /// Deepest window nesting searched for a drop target.
 const MAX_DEPTH: usize = 16;
+/// Targets of the selection protocol itself rather than of data (ICCCM),
+/// left out of the clipboard's types.
+const PROTOCOL_TARGETS: [&str; 4] = ["TARGETS", "TIMESTAMP", "MULTIPLE", "SAVE_TARGETS"];
 
 x11rb::atom_manager! {
 	/// The atoms of selections and XDND, interned on first use.
@@ -391,6 +394,40 @@ impl Data {
 		})
 	}
 
+	/// The media types the clipboard's owner offers, distinct, in its order
+	/// (without the selection protocol's own targets such as `TARGETS`).
+	pub fn clipboard_types(&self, x: &Conn) -> Vec<String> {
+		if let Some(own) = self.own.borrow().as_ref() {
+			return own.payload.offered_types();
+		}
+		let clipboard = self.atoms(x).CLIPBOARD;
+		let targets = self.targets(x, clipboard, CURRENT_TIME);
+		payload::types_of(
+			targets
+				.iter()
+				.map(String::as_str)
+				.filter(|mime| !PROTOCOL_TARGETS.contains(mime)),
+		)
+	}
+
+	/// The bytes of each of `types` the clipboard's owner offers, in its
+	/// order (the first of each; absent and unreadable types skipped).
+	pub fn clipboard_flavors(&self, x: &Conn, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		if let Some(own) = self.own.borrow().as_ref() {
+			return own.payload.offered_flavors(types);
+		}
+		let clipboard = self.atoms(x).CLIPBOARD;
+		let targets = self.targets(x, clipboard, CURRENT_TIME);
+		payload::flavors_of(
+			targets
+				.iter()
+				.map(String::as_str)
+				.filter(|mime| !PROTOCOL_TARGETS.contains(mime)),
+			types,
+			|mime| self.fetch(x, clipboard, mime, CURRENT_TIME),
+		)
+	}
+
 	/// Makes `data` the clipboard (empty data clears it).
 	pub fn set_clipboard(&self, x: &Conn, _shared: &Shared, data: &ClipboardData) {
 		let clipboard = self.atoms(x).CLIPBOARD;
@@ -493,7 +530,7 @@ impl Data {
 		else {
 			return false;
 		};
-		let (kind, bytes) = match *mime {
+		let (kind, bytes) = match &**mime {
 			"STRING" => (u32::from(AtomEnum::STRING), Arc::from(to_latin1(&payload::text_of(bytes)))),
 			"UTF8_STRING" | "TEXT" => (atoms.UTF8_STRING, Arc::clone(bytes)),
 			_ => (target, Arc::clone(bytes)),

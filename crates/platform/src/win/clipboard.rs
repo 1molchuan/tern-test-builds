@@ -1,8 +1,8 @@
 //! The clipboard and the global-memory blocks both it and drag and drop
 //! exchange: plain text (`CF_UNICODETEXT`), HTML (`HTML Format`), images
-//! (registered `PNG`, and `CF_DIBV5`/`CF_DIB` bitmaps) and files
-//! (`CF_HDROP`). Windows text uses CRLF line breaks; the app sees `\n` like
-//! on macOS.
+//! (registered `PNG`, and `CF_DIBV5`/`CF_DIB` bitmaps), files (`CF_HDROP`)
+//! and raw flavors of any registered format, by name. Windows text uses CRLF
+//! line breaks; the app sees `\n` like on macOS.
 
 use std::{
 	mem, ptr, slice,
@@ -17,8 +17,8 @@ use windows_sys::Win32::{
 	Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND},
 	System::{
 		DataExchange::{
-			CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
-			SetClipboardData,
+			CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+			GetClipboardFormatNameW, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 		},
 		Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
 		Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT},
@@ -30,6 +30,13 @@ use crate::{ClipboardData, Image};
 
 /// Attempts to open the clipboard, which another process may hold briefly.
 const OPEN_ATTEMPTS: u32 = 5;
+/// The first registered (named) clipboard format; lower ones are predefined.
+const FIRST_REGISTERED: u32 = 0xc000;
+/// What starts the block of a custom flavor [`write`] put on the clipboard:
+/// the payload's length (8 bytes, little-endian) and the payload follow. A
+/// global memory block's size (`GlobalSize`) may run past what was stored,
+/// so the length tells the payload from the rest.
+const FRAMED: [u8; 8] = *b"StnclCF\x01";
 /// `BI_RGB`: uncompressed DIB pixels.
 const BI_RGB: u32 = 0;
 /// `BI_BITFIELDS`: DIB pixels with explicit channel masks.
@@ -164,6 +171,7 @@ pub fn read(owner: HWND) -> ClipboardData {
 		} else {
 			drag::files(HDROP(files))
 		},
+		custom: Vec::new(),
 	};
 	tracing::debug!(
 		text = data.text.is_some(),
@@ -175,17 +183,115 @@ pub fn read(owner: HWND) -> ClipboardData {
 	data
 }
 
+/// The names of the registered formats on the clipboard, in the order its
+/// owner offered them (predefined formats such as `CF_UNICODETEXT` have no
+/// name and are left out). Empty when the clipboard cannot be opened.
+pub fn types(owner: HWND) -> Vec<String> {
+	let _span = tracing::debug_span!("clipboard_types").entered();
+	let Some(_open) = Open::new(owner) else {
+		return Vec::new();
+	};
+	let mut names: Vec<String> = Vec::new();
+	for name in formats().into_iter().filter_map(format_name) {
+		if !names.contains(&name) {
+			names.push(name);
+		}
+	}
+	names
+}
+
+/// The bytes of each of `types` (registered format names, matched without
+/// case like Windows does) on the clipboard, in the order its owner offered
+/// them: exactly what [`write`] stored for a flavor written here
+/// ([`FRAMED`]); another app's block may hold trailing bytes past what it
+/// stored (`GlobalSize` rounds up). Empty when the clipboard cannot be
+/// opened.
+pub fn flavors(owner: HWND, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+	let _span = tracing::debug_span!("clipboard_flavors", asked = types.len()).entered();
+	let wanted: Vec<(u32, &str)> = types
+		.iter()
+		.map(|&name| (register(name), name))
+		.filter(|&(format, _)| format != 0)
+		.collect();
+	let Some(_open) = Open::new(owner) else {
+		return Vec::new();
+	};
+	let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+	for format in formats() {
+		let Some(&(_, name)) = wanted.iter().find(|&&(id, _)| id == format) else {
+			continue;
+		};
+		if found.iter().any(|(k, _)| k == name) {
+			continue;
+		}
+		// SAFETY: the clipboard is open; the handle stays owned by it and is
+		// only used until it closes.
+		let data = unsafe { GetClipboardData(format) };
+		if let Some(bytes) = with_bytes(data, |block| unframe(block).to_vec()) {
+			found.push((name.to_owned(), bytes));
+		}
+	}
+	tracing::debug!(found = found.len(), "clipboard flavors read");
+	found
+}
+
+/// The formats on the open clipboard, in the order its owner offered them.
+fn formats() -> Vec<u32> {
+	let mut formats = Vec::new();
+	let mut format = 0;
+	loop {
+		// SAFETY: the caller opened the clipboard; 0 starts the enumeration
+		// and each format continues it.
+		format = unsafe { EnumClipboardFormats(format) };
+		if format == 0 {
+			return formats;
+		}
+		formats.push(format);
+	}
+}
+
+/// The name of registered format `format`; `None` for a predefined format.
+fn format_name(format: u32) -> Option<String> {
+	if format < FIRST_REGISTERED {
+		return None;
+	}
+	let mut name = [0u16; 256];
+	// SAFETY: `name` holds the units passed as its capacity.
+	let len = unsafe { GetClipboardFormatNameW(format, name.as_mut_ptr(), name.len() as i32) };
+	let len = usize::try_from(len).ok().filter(|&len| len > 0)?;
+	Some(String::from_utf16_lossy(&name[..len]))
+}
+
+/// The format registered as `name` (registering it when new); 0 when
+/// registration fails, which no data matches.
+fn register(name: &str) -> u32 {
+	let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+	// SAFETY: `wide` is a NUL-terminated UTF-16 string.
+	let format = unsafe { RegisterClipboardFormatW(wide.as_ptr()) };
+	if format == 0 {
+		tracing::warn!(
+			name,
+			error = %std::io::Error::last_os_error(),
+			"cannot register a clipboard format"
+		);
+	}
+	format
+}
+
 /// Replaces the clipboard's contents with `data`'s flavors (empty data
 /// clears it): text, HTML as `CF_HTML`, the image as `PNG`, `CF_DIBV5` and
 /// `CF_DIB` (straight alpha; the system derives `CF_BITMAP`), files as
-/// `CF_HDROP`. Does nothing when the clipboard cannot be opened.
+/// `CF_HDROP`, custom flavors as formats registered by their names (the
+/// first of each), their length first ([`FRAMED`]). Does nothing when the
+/// clipboard cannot be opened.
 pub fn write(owner: HWND, data: &ClipboardData) {
 	let _span = tracing::debug_span!(
 		"clipboard_write",
 		text = data.text.is_some(),
 		html = data.html.is_some(),
 		image = data.image.is_some(),
-		files = data.files.len()
+		files = data.files.len(),
+		custom = data.custom.len()
 	)
 	.entered();
 	let Some(_open) = Open::new(owner) else {
@@ -213,6 +319,36 @@ pub fn write(owner: HWND, data: &ClipboardData) {
 	}
 	if !data.files.is_empty() {
 		put(u32::from(CF_HDROP), &drag::drop_files(&data.files));
+	}
+	for (index, (kind, bytes)) in data.custom.iter().enumerate() {
+		if !data.custom[..index].iter().any(|(k, _)| k == kind) {
+			put(register(kind), &frame(bytes));
+		}
+	}
+}
+
+/// `payload` as the block of a custom flavor holds it: [`FRAMED`], its
+/// length, the payload.
+fn frame(payload: &[u8]) -> Vec<u8> {
+	let mut block = Vec::with_capacity(FRAMED.len() + 8 + payload.len());
+	block.extend_from_slice(&FRAMED);
+	block.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+	block.extend_from_slice(payload);
+	block
+}
+
+/// The payload of custom flavor block `block`: one [`frame`] wrote, cut to
+/// its length; any other (another app's) as it is.
+fn unframe(block: &[u8]) -> &[u8] {
+	let Some((&FRAMED, rest)) = block.split_first_chunk::<8>() else {
+		return block;
+	};
+	let Some((len, payload)) = rest.split_first_chunk::<8>() else {
+		return block;
+	};
+	match usize::try_from(u64::from_le_bytes(*len)) {
+		Ok(len) if len <= payload.len() => &payload[..len],
+		_ => block,
 	}
 }
 
@@ -497,10 +633,14 @@ pub fn global<T: Copy>(items: &[T]) -> Option<HGLOBAL> {
 		unsafe { GlobalFree(memory) };
 		return None;
 	}
-	// SAFETY: the block holds `bytes` bytes and does not overlap `items`;
-	// `GlobalUnlock` balances the `GlobalLock` above.
+	// SAFETY: the handle is the fresh block above.
+	let size = unsafe { GlobalSize(memory) }.max(bytes);
+	// SAFETY: the block holds `size` bytes (its size may run past `bytes`:
+	// zeroed, so no stale memory leaves the process) and does not overlap
+	// `items`; `GlobalUnlock` balances the `GlobalLock` above.
 	unsafe {
 		ptr::copy_nonoverlapping(items.as_ptr().cast::<u8>(), locked, bytes);
+		ptr::write_bytes(locked.add(bytes), 0, size - bytes);
 		GlobalUnlock(memory);
 	}
 	Some(memory)
@@ -573,5 +713,21 @@ mod tests {
 			let dib = encode_dib(&image, v5).unwrap();
 			assert_eq!(decode_dib(&dib), Some((2, 2, image.pixels.to_vec())));
 		}
+	}
+
+	#[test]
+	fn a_custom_flavor_written_here_reads_back_without_block_padding() {
+		let payload = br#"{"shapes":[]}"#;
+		// The block as another process sees it: `GlobalSize` rounded up.
+		for padding in [&[][..], &[0u8; 3][..], &b"\xff\xfe junk"[..]] {
+			let mut block = frame(payload);
+			block.extend_from_slice(padding);
+			assert_eq!(unframe(&block), payload);
+		}
+		assert_eq!(unframe(&frame(b"")), b"");
+		// Another app's block is its own business; so is one cut short.
+		assert_eq!(unframe(b"<svg/>\0\0"), b"<svg/>\0\0");
+		let short = &frame(payload)[..20];
+		assert_eq!(unframe(short), short);
 	}
 }

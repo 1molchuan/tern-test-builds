@@ -380,6 +380,27 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 	ran
 }
 
+/// A pointer event of `kind` from a contact outside the press machinery (a
+/// raw touch, see [`super::touch`]): dispatched at `target`, the element it
+/// touched down on (touch pointers are implicitly captured), or the root
+/// once that left the document. No hover, `:active`, focus, click, capture
+/// or cursor change. Returns whether a handler ran.
+pub(super) fn raw<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	kind: EventKind,
+	target: NodeId,
+	p: PointerInput,
+) -> bool {
+	let doc: &mut Document = ui_of(app);
+	let target = if doc.contains(target) {
+		target
+	} else {
+		doc.root()
+	};
+	dispatch(app, ui_of, &mut event(kind, target, &p))
+}
+
 /// Pointer left the window: the hovered chain empties. An explicit capture
 /// keeps its cursor (the drag goes on outside the window).
 pub(super) fn leave<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {

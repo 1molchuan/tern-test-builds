@@ -2511,6 +2511,7 @@ fn pointer_events_carry_their_pointer_and_mouse_pressure() {
 		pressure: 0.3,
 		tilt:     [10.0, -5.0],
 		primary:  true,
+		eraser:   false,
 	};
 	let mods = Modifiers::default();
 	let at = |pointer| InputEvent::PointerDown {
@@ -2908,7 +2909,7 @@ fn force_click_fires_once_per_press_and_prevented_takes_the_click() {
 }
 
 fn finger(id: u32) -> Pointer {
-	Pointer { kind: PointerType::Touch, id, pressure: 0.5, tilt: [0.0; 2], primary: id == 1 }
+	Pointer { kind: PointerType::Touch, id, pressure: 0.5, primary: id == 1, ..Pointer::MOUSE }
 }
 
 fn touch_down(id: u32, x: f32, y: f32) -> InputEvent {
@@ -3328,6 +3329,156 @@ fn two_fingers_pinch_and_rotate_about_their_centroid() {
 		"magnify b Ended 1.00 @100,200",
 		"rotate b Ended 0.0 @100,200",
 	]);
+}
+
+/// Logs the pointer events (and pinches) reaching `node` with their pointer
+/// ids: `down 1`, `magnify`.
+fn log_contacts(app: &mut App, node: NodeId) {
+	for (kind, label) in [
+		(EventKind::PointerDown, "down"),
+		(EventKind::PointerMove, "move"),
+		(EventKind::PointerCancel, "cancel"),
+		(EventKind::PointerUp, "up"),
+		(EventKind::Click, "click"),
+	] {
+		log_with(app, node, kind, label, |e| e.pointer.id.to_string());
+	}
+	log(app, node, EventKind::Magnify, "magnify");
+}
+
+#[test]
+fn touch_action_none_keeps_drags_and_further_fingers_raw() {
+	let (mut app, s, items) = scroller_app(".i{touch-action:none}");
+	log_contacts(&mut app, items[0]);
+	send(&mut app, touch_down(1, 50.0, 80.0), Some(items[0]));
+	assert!(app.ui.input.raw_touches(), "hosts deliver further fingers raw");
+	send(&mut app, touch_move(1, 50.0, 20.0), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 0.0, "nothing pans under touch-action: none");
+	send(&mut app, touch_down(2, 60.0, 80.0), Some(items[0]));
+	send(&mut app, touch_move(2, 90.0, 40.0), Some(items[1]));
+	send(&mut app, touch_move(1, 50.0, 10.0), Some(items[0]));
+	send(&mut app, touch_up(2, 90.0, 40.0), None);
+	send(&mut app, touch_up(1, 50.0, 10.0), Some(items[0]));
+	assert_eq!(app.log, ["down 1", "move 1", "down 2", "move 2", "move 1", "up 2", "up 1"]);
+	assert!(!app.ui.input.raw_touches(), "every finger lifted");
+	assert!(!state(&app, items[0], ElementState::ACTIVE));
+}
+
+#[test]
+fn touch_action_pan_y_pans_but_does_not_pinch() {
+	let (mut app, s, items) = scroller_app(".i{touch-action:pan-y}");
+	log_contacts(&mut app, items[0]);
+	send(&mut app, touch_down(1, 50.0, 80.0), Some(items[0]));
+	send(&mut app, touch_move(1, 50.0, 50.0), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 30.0, "pan-y lets the finger pan vertically");
+	send(&mut app, touch_down(2, 60.0, 80.0), Some(items[0]));
+	send(&mut app, touch_up(2, 60.0, 80.0), Some(items[0]));
+	send(&mut app, touch_up(1, 50.0, 50.0), Some(items[0]));
+	assert_eq!(app.log, ["down 1", "cancel 1", "down 2", "up 2"], "no pinch");
+}
+
+#[test]
+fn touch_action_without_the_axis_keeps_the_press_and_still_pinches() {
+	let (mut app, s, items) = scroller_app(".i{touch-action:pan-x pinch-zoom}");
+	log_contacts(&mut app, items[0]);
+	send(&mut app, touch_down(1, 50.0, 80.0), Some(items[0]));
+	assert!(!app.ui.input.raw_touches());
+	send(&mut app, touch_move(1, 50.0, 50.0), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 0.0, "pan-x forbids the vertical pan");
+	send(&mut app, touch_down(2, 50.0, 90.0), Some(items[0]));
+	send(&mut app, touch_up(1, 50.0, 50.0), Some(items[0]));
+	send(&mut app, touch_up(2, 50.0, 90.0), Some(items[0]));
+	assert_eq!(app.log, ["down 1", "move 1", "cancel 1", "magnify", "magnify"]);
+}
+
+#[test]
+fn a_finger_landing_during_a_pen_press_is_raw_and_leaves_the_press_alone() {
+	let mut app = app();
+	let body = app.ui.body();
+	let canvas = el(&mut app, body, Tag::Div);
+	log_contacts(&mut app, canvas);
+	let pen = Pointer { kind: PointerType::Pen, id: 7, pressure: 0.4, ..Pointer::MOUSE };
+	let mods = Modifiers::default();
+	let pen_down = InputEvent::PointerDown {
+		x: 5.0,
+		y: 5.0,
+		button: PointerButton::Primary,
+		clicks: 1,
+		pointer: pen,
+		mods,
+	};
+	send(&mut app, pen_down, Some(canvas));
+	send(&mut app, touch_down(1, 40.0, 40.0), Some(canvas));
+	assert!(app.ui.input.raw_touches());
+	send(&mut app, touch_move(1, 80.0, 80.0), Some(canvas));
+	send(&mut app, touch_up(1, 80.0, 80.0), Some(canvas));
+	assert_eq!(app.ui.input.pressed_pointer().map(|(p, _)| p.id), Some(7), "the pen still presses");
+	let pen_move = InputEvent::PointerMove { x: 9.0, y: 9.0, pointer: pen, mods };
+	send(&mut app, pen_move, None);
+	let pen_up =
+		InputEvent::PointerUp { x: 9.0, y: 9.0, button: PointerButton::Primary, pointer: pen, mods };
+	send(&mut app, pen_up, Some(canvas));
+	assert_eq!(app.log, ["down 7", "down 1", "move 1", "up 1", "move 7", "up 7", "click 7"]);
+}
+
+#[test]
+fn pencil_gestures_reach_the_focused_element_and_bubble() {
+	let (mut app, input) = field_app();
+	app.ui.blur();
+	let root = app.ui.root();
+	app.ui
+		.on(root, EventKind::Pencil, |app: &mut App, e: &mut Event| {
+			let pencil = e.pencil.expect("pencil details");
+			let at = e.target;
+			app.log.push(format!(
+				"{:?} {:?} {:?} @{},{} focused:{}",
+				pencil.gesture,
+				pencil.preferred,
+				e.phase,
+				e.x,
+				e.y,
+				app.ui.focused() == Some(at)
+			));
+		});
+	let tap = Pencil {
+		gesture:   PencilGesture::DoubleTap,
+		preferred: PencilAction::SwitchEraser,
+		hover:     None,
+	};
+	send(&mut app, InputEvent::Pencil { pencil: tap, phase: ScrollPhase::None }, None);
+	app.ui.focus(input);
+	let squeeze = Pencil {
+		gesture:   PencilGesture::Squeeze,
+		preferred: PencilAction::ShowContextualPalette,
+		hover:     Some([12.0, 34.0]),
+	};
+	send(&mut app, InputEvent::Pencil { pencil: squeeze, phase: ScrollPhase::Ended }, None);
+	assert_eq!(app.log, [
+		"DoubleTap SwitchEraser None @0,0 focused:false",
+		"Squeeze ShowContextualPalette Ended @12,34 focused:true",
+	]);
+}
+
+#[test]
+fn predicted_samples_ride_on_the_next_moves_pointer_moves_only() {
+	let mut app = app();
+	let body = app.ui.body();
+	let canvas = el(&mut app, body, Tag::Div);
+	log_with(&mut app, canvas, EventKind::PointerMove, "move", |e| {
+		e.predicted
+			.iter()
+			.map(|s| format!("{},{}@{}", s.x, s.y, s.time))
+			.collect::<Vec<_>>()
+			.join(" ")
+	});
+	let sample =
+		|x: f32, time: f64| PointerSample { x, y: 1.0, pressure: 0.5, tilt: [0.0; 2], time };
+	app.ui.set_input_time(100.0);
+	app.ui
+		.set_predicted(vec![sample(4.0, 108.0), sample(6.0, 116.0)]);
+	send(&mut app, move_to(), Some(canvas));
+	send(&mut app, move_to(), Some(canvas));
+	assert_eq!(app.log, ["move 4,1@108 6,1@116", "move"]);
 }
 
 /// A primary press at viewport `(x, y)`.

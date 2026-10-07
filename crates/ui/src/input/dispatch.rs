@@ -55,6 +55,9 @@ pub fn dispatch<A: 'static>(app: &mut A, ui_of: UiOf<A>, event: &mut Event) -> b
 			return false;
 		}
 		event.time = ui.input.time.unwrap_or(ui.now);
+		if event.kind == EventKind::PointerMove && event.predicted.is_empty() {
+			event.predicted.clone_from(&ui.input.predicted);
+		}
 		let capture = ui.captures(event.kind);
 		let path: SmallVec<[NodeId; 32]> = if capture || bubbles(event.kind) {
 			ui.inclusive_ancestors(event.target).collect()

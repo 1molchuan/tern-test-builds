@@ -567,8 +567,10 @@ define_class!(
 
 		#[unsafe(method(tabletProximity:))]
 		fn tablet_proximity(&self, event: &NSEvent) {
-			// A pen leaving the tablet's range stops hovering (DOM
-			// `pointerleave`); entering needs nothing, its points follow.
+			// Which end the pen entered by decides `Pointer::eraser`. A pen
+			// leaving the tablet's range stops hovering (DOM `pointerleave`);
+			// entering needs nothing more, its points follow.
+			input::proximity(event);
 			if !event.isEnteringProximity() {
 				self.dispatch_ns(event, Event::PointerLeave);
 			}

@@ -501,9 +501,35 @@ impl Host {
 		clipboard::read(self.shared.hwnd())
 	}
 
+	/// The type names present on the clipboard, distinct, in pasteboard
+	/// order: what to look up prefixed types in before
+	/// [`Self::clipboard_flavors`].
+	///
+	/// Windows: the names of the registered formats on the clipboard
+	/// (`EnumClipboardFormats`, formats from `0xC000` on, by
+	/// `GetClipboardFormatNameW`); predefined formats such as
+	/// `CF_UNICODETEXT` have no name and are left out. Empty when the
+	/// clipboard cannot be opened.
+	pub fn clipboard_types(&self) -> Vec<String> {
+		clipboard::types(self.shared.hwnd())
+	}
+
+	/// The raw bytes of each of `types` present on the clipboard, in
+	/// pasteboard order (the first occurrence of each type wins; absent types
+	/// are skipped).
+	///
+	/// Windows: `types` are registered format names (matched without case,
+	/// like Windows does), read as the bytes of their global memory blocks
+	/// (which may run past what the writer stored: `GlobalSize` rounds up).
+	/// Empty when the clipboard cannot be opened.
+	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		clipboard::flavors(self.shared.hwnd(), types)
+	}
+
 	/// Replaces the clipboard with `data`'s flavors (empty data clears it):
-	/// text, HTML (as `CF_HTML`), the image (`PNG`, `CF_DIBV5` and `CF_DIB`)
-	/// and files (`CF_HDROP`).
+	/// text, HTML (as `CF_HTML`), the image (`PNG`, `CF_DIBV5` and `CF_DIB`),
+	/// files (`CF_HDROP`) and custom flavors (as formats registered by their
+	/// names).
 	pub fn set_clipboard(&mut self, data: &ClipboardData) {
 		clipboard::write(self.shared.hwnd(), data);
 	}
@@ -739,6 +765,12 @@ impl Host {
 		};
 		let age = tick.wrapping_sub(message as u32);
 		Some(self.now() - f64::from(age) / 1000.0)
+	}
+
+	/// Predicted positions of the pointer move being delivered (DOM
+	/// `getPredictedEvents()`): none, `WM_POINTER` predicts nothing.
+	pub const fn predicted(&self) -> Vec<crate::PointerSample> {
+		Vec::new()
 	}
 }
 

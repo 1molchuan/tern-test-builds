@@ -67,14 +67,16 @@ pub fn gesture_position(event: &GestureEvent, canvas: &Element) -> Point {
 
 /// The pointer of a pointer event: [`Pointer::MOUSE`] for a mouse (whatever
 /// id the browser gave it), else the pen or touch with its DOM id, pressure,
-/// pen tilt and primary flag.
+/// pen tilt, primary flag and whether a pen's eraser end is used (`button`
+/// 5 on its press and release, `buttons & 32` while it touches).
 pub fn pointer(event: &PointerEvent) -> Pointer {
 	let kind = match event.pointer_type().as_str() {
 		"pen" => PointerKind::Pen,
 		"touch" => PointerKind::Touch,
 		_ => return Pointer::MOUSE,
 	};
-	let tilt = if kind == PointerKind::Pen {
+	let pen = kind == PointerKind::Pen;
+	let tilt = if pen {
 		[event.tilt_x() as f32, event.tilt_y() as f32]
 	} else {
 		[0.0, 0.0]
@@ -85,7 +87,14 @@ pub fn pointer(event: &PointerEvent) -> Pointer {
 		pressure: event.pressure(),
 		tilt,
 		primary: event.is_primary(),
+		eraser: pen && is_eraser(event.button(), event.buttons()),
 	}
+}
+
+/// Whether DOM `button` / `buttons` name a pen's eraser (button 5, buttons
+/// bit 32).
+const fn is_eraser(button: i16, buttons: u16) -> bool {
+	button == 5 || buttons & 32 != 0
 }
 
 impl Keymap {

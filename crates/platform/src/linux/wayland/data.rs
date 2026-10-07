@@ -170,6 +170,35 @@ impl Data {
 		})
 	}
 
+	/// The media types the selection's owner offers, distinct, in its order.
+	pub fn clipboard_types(&self) -> Vec<String> {
+		if let Some((_, payload)) = self.own.borrow().as_ref() {
+			return payload.offered_types();
+		}
+		let selection = self.selection.borrow();
+		selection
+			.as_ref()
+			.and_then(offered)
+			.map(|offered| payload::types_of(offered.mimes().iter().map(String::as_str)))
+			.unwrap_or_default()
+	}
+
+	/// The bytes of each of `types` the selection's owner offers, in its
+	/// order (the first of each; absent and unreadable types skipped).
+	pub fn clipboard_flavors(&self, wl: &Conn, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		if let Some((_, payload)) = self.own.borrow().as_ref() {
+			return payload.offered_flavors(types);
+		}
+		let selection = self.selection.borrow();
+		let Some((offer, offered)) = selection.as_ref().and_then(|o| Some((o, offered(o)?))) else {
+			return Vec::new();
+		};
+		let mimes = offered.mimes();
+		payload::flavors_of(mimes.iter().map(String::as_str), types, |mime| {
+			receive(&wl.connection, offer, mime)
+		})
+	}
+
 	/// The compositor announced a new selection.
 	fn set_selection(&self, offer: Option<WlDataOffer>) {
 		if let Some(old) = self.selection.replace(offer) {
@@ -416,7 +445,7 @@ fn offer_source(
 ) -> WlDataSource {
 	let source = manager.create_data_source(qh, Arc::clone(payload));
 	for (mime, _) in &payload.flavors {
-		source.offer((*mime).to_owned());
+		source.offer(mime.clone().into_owned());
 	}
 	source
 }

@@ -35,13 +35,15 @@
 //! - iOS: [`run`] hands the app to `UIApplicationMain`; the scene's one window
 //!   shows the app's `CAMetalLayer`-backed view inside the safe area and above
 //!   the software keyboard. Fingers and Apple Pencil are touch and pen pointers
-//!   (two fingers pinch as `Magnify` or swipe as `FingerSwipe`), hardware keys
-//!   arrive like the macOS host's, typing and IMEs come through `UITextInput`,
-//!   and `Host::set_key_row` puts keys above the software keyboard. Context
-//!   menus are action sheets, dialogs alerts and document pickers; the
-//!   pasteboard, share sheet, notifications, Keychain and web views are
-//!   `UIKit`'s. There is no accessibility adapter, Dock, tray, cursor or global
-//!   shortcut.
+//!   (coalesced moves; Apple Pencil's predicted touches through
+//!   `Host::predicted`, its double taps and squeezes as `Pencil`; two fingers
+//!   pinch as `Magnify` or swipe as `FingerSwipe` unless the document asked for
+//!   raw touches with `Host::set_raw_touches`), hardware keys arrive like the
+//!   macOS host's, typing and IMEs come through `UITextInput`, and
+//!   `Host::set_key_row` puts keys above the software keyboard. Context menus
+//!   are action sheets, dialogs alerts and document pickers; the pasteboard,
+//!   share sheet, notifications, Keychain and web views are `UIKit`'s. There is
+//!   no accessibility adapter, Dock, tray, cursor or global shortcut.
 //! - Windows: [`run`] owns the Win32 message loop, creates one
 //!   per-monitor-DPI-aware window with the native title bar (and the app's
 //!   native menu bar, context menus and notification-area icon), and drives an
@@ -257,8 +259,8 @@ pub use dialog::{
 pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};
 pub use identity::{AppIcon, AppIdentity, app_identity, set_app_identity};
 pub use input::{
-	Cursor, EditCommand, Event, Key, Modifiers, MouseButton, Pointer, PointerKind, ScrollPhase,
-	SwipeDirection, keyboard_layout, vk::us_physical,
+	Cursor, EditCommand, Event, Key, Modifiers, MouseButton, PencilAction, PencilGesture, Pointer,
+	PointerKind, PointerSample, ScrollPhase, SwipeDirection, keyboard_layout, vk::us_physical,
 };
 pub use instance::single_instance;
 #[cfg(target_os = "ios")]
