@@ -24,7 +24,7 @@ html.lay-float {
 	--tn-bar: max(28px, calc(44px * var(--tn-zoom, 1)));
 }
 html.lay-tiles {
-	--tn-bar: max(28px, calc(46px * var(--tn-zoom, 1)));
+	--tn-bar: max(28px, calc(40px * var(--tn-zoom, 1)));
 }
 html.lay-studio {
 	--tn-bar: max(28px, calc(38px * var(--tn-zoom, 1)));
@@ -550,8 +550,9 @@ html.lay-float {
 }
 
 /* ---------- tiles: every pane its own card on the glass, 6px apart;
-   tabs as text in a 46px bar with the pane tools; the tabs clear the
-   traffic lights (--tl-inset, window px) */
+   tabs as text in a 40px bar with the pane tools, 6px clear of the
+   window's top and the cards like the cards' own gaps; the tabs clear
+   the traffic lights (--tl-inset, window px) */
 html.lay-tiles {
 	#tabbar {
 		top: 0;

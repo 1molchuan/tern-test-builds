@@ -32,6 +32,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Reduced tiles layout title bar height from 46 px to 40 px
 - Plugins: functions plugins export to Carly can answer with up to 1 MiB instead of 16 KiB, and a longer text answer is cut short instead of failing
 
 ## 0.5.3

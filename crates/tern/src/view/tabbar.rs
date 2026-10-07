@@ -494,7 +494,7 @@ pub fn titlebar_height(layout: Layout, zoom: f32) -> f64 {
 	let px = match layout {
 		Layout::Rail => 48.0,
 		Layout::Float => 44.0,
-		Layout::Tiles => 46.0,
+		Layout::Tiles => 40.0,
 		Layout::Studio => 38.0,
 	};
 	(px * f64::from(zoom)).max(MIN_TITLEBAR)
