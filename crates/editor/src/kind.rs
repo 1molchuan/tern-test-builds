@@ -23,6 +23,9 @@ pub enum Kind {
 	Image,
 	/// An SVG drawing.
 	Vector,
+	/// A 3D model: OBJ, PLY, VRML97 or X3D Classic, plain or
+	/// gzip-compressed.
+	Model,
 	/// Binary content: the read-only hex view.
 	Hex,
 	/// PDF, video or audio: the platform web view plays it.
@@ -42,6 +45,8 @@ pub enum Mode {
 	Source,
 	/// A raster or vector image.
 	Image,
+	/// A 3D model in the orbiting viewer.
+	Model,
 	/// Bytes in the hex view.
 	Hex,
 	/// The platform's own player or reader.
@@ -58,6 +63,7 @@ impl Mode {
 			Self::Rendered => "rendered",
 			Self::Source => "source",
 			Self::Image => "image",
+			Self::Model => "model",
 			Self::Hex => "hex",
 			Self::External => "external",
 			Self::Card => "card",
@@ -71,6 +77,7 @@ impl Mode {
 			"rendered" => Self::Rendered,
 			"source" => Self::Source,
 			"image" => Self::Image,
+			"model" => Self::Model,
 			"hex" => Self::Hex,
 			"external" => Self::External,
 			"card" => Self::Card,
@@ -94,6 +101,14 @@ impl Mode {
 const MARKDOWN: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"];
 /// Raster formats stencil-image decodes.
 const IMAGE: &[&str] = &["png", "apng", "jpg", "jpeg", "jpe", "jfif", "gif", "webp"];
+/// 3D model formats the model viewer reads (`wrz`, `x3dvz`: gzip-compressed
+/// VRML and X3D Classic).
+const MODEL: &[&str] = &["obj", "ply", "wrl", "vrml", "wrz", "x3dv", "x3dvz"];
+/// Model formats the viewer also reads gzip-compressed, named with a
+/// trailing `.gz` (`scan.ply.gz`).
+const MODEL_GZ: &[&str] = &["obj", "ply", "wrl", "vrml", "x3dv"];
+/// The gzip signature.
+const GZIP: &[u8] = b"\x1f\x8b";
 /// Formats the platform web view reads or plays.
 const EXTERNAL: &[&str] =
 	&["pdf", "mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus"];
@@ -106,6 +121,21 @@ const UNSUPPORTED: &[&str] = &[
 /// A path's extension, lowercased (`None`: none, or not UTF-8).
 fn extension(path: &Path) -> Option<String> {
 	path.extension()?.to_str().map(str::to_ascii_lowercase)
+}
+
+/// Whether `path`'s name says 3D model: a model extension, or one
+/// gzip-compressed (`scene.wrl.gz`).
+fn model_name(path: &Path) -> bool {
+	let Some(ext) = extension(path) else {
+		return false;
+	};
+	MODEL.contains(&ext.as_str())
+		|| (ext == "gz"
+			&& path
+				.file_stem()
+				.map(Path::new)
+				.and_then(extension)
+				.is_some_and(|inner| MODEL_GZ.contains(&inner.as_str())))
 }
 
 impl Kind {
@@ -121,6 +151,8 @@ impl Kind {
 			Self::Image
 		} else if ext == "svg" {
 			Self::Vector
+		} else if model_name(path) {
+			Self::Model
 		} else if EXTERNAL.contains(&ext) {
 			Self::External
 		} else if UNSUPPORTED.contains(&ext) {
@@ -137,6 +169,11 @@ impl Kind {
 		if let Some(kind) = magic(head) {
 			return kind;
 		}
+		// A compressed model (`scene.wrl.gz`, `.wrz`): the viewer inflates
+		// it and tells what is inside. Other gzip files stay binary.
+		if head.starts_with(GZIP) && model_name(path) {
+			return Self::Model;
+		}
 		let guess = Self::guess(path);
 		let binary = memchr_nul(&head[..head.len().min(SNIFF_LEN)]);
 		match guess {
@@ -148,6 +185,12 @@ impl Kind {
 			// with many signatures), but an "image" that is text is text.
 			Self::Image if !binary => Self::Code,
 			Self::Image => Self::Hex,
+			// An `.obj` with NULs (and no gzip signature, above) is a
+			// compiler's object file (COFF); a PLY or VRML file without its
+			// header (the magic above) is not a model. OBJ has no header.
+			Self::Model if binary => Self::Hex,
+			Self::Model if extension(path).as_deref() != Some("obj") => Self::Code,
+			Self::Model => guess,
 			Self::External | Self::Unsupported | Self::Hex => guess,
 		}
 	}
@@ -161,6 +204,7 @@ impl Kind {
 			Self::Markdown => &[Mode::Source, Mode::Rendered, Mode::Hex],
 			Self::Image => &[Mode::Image, Mode::Hex],
 			Self::Vector => &[Mode::Image, Mode::Source, Mode::Hex],
+			Self::Model => &[Mode::Model, Mode::Text, Mode::Hex],
 			Self::Hex => &[Mode::Hex, Mode::Text],
 			Self::External => &[Mode::External, Mode::Hex],
 			Self::Unsupported => &[Mode::Card, Mode::Hex],
@@ -185,6 +229,7 @@ impl Kind {
 			Self::Markdown => "Markdown",
 			Self::Image => "Image",
 			Self::Vector => "SVG",
+			Self::Model => "3D model",
 			Self::Hex => "Binary",
 			Self::External => "Media",
 			Self::Unsupported => "File",
@@ -198,6 +243,7 @@ impl Kind {
 			Self::Code => Icon::FileCode,
 			Self::Markdown => Icon::Markdown,
 			Self::Image | Self::Vector => Icon::FileImage,
+			Self::Model => Icon::Cube,
 			Self::Hex | Self::External | Self::Unsupported => Icon::File,
 		}
 	}
@@ -220,6 +266,10 @@ fn magic(head: &[u8]) -> Option<Kind> {
 		if head.starts_with(sig) && (*sig != b"BM" || memchr_nul(&head[..head.len().min(64)])) {
 			return Some(*kind);
 		}
+	}
+	// PLY and VRML headers (OBJ has none).
+	if stencil_mesh::Format::sniff(head).is_some() {
+		return Some(Kind::Model);
 	}
 	if head.len() >= 12 && &head[..4] == b"RIFF" {
 		return match &head[8..12] {
@@ -259,6 +309,45 @@ mod tests {
 		assert_eq!(Kind::sniff(Path::new("x.svg"), b"<svg/>"), Kind::Vector);
 		assert_eq!(Kind::sniff(Path::new("clip"), b"\0\0\0\x18ftypmp42"), Kind::External);
 		assert_eq!(Kind::sniff(Path::new("p.heic"), b"\0\0\0\x18ftypheic"), Kind::Unsupported);
+	}
+
+	#[test]
+	fn models_by_content() {
+		let ply = b"ply\nformat binary_little_endian 1.0\nelement vertex 1\n\0\0";
+		assert_eq!(Kind::sniff(Path::new("cloud.txt"), ply), Kind::Model);
+		assert_eq!(Kind::sniff(Path::new("scan.ply"), ply), Kind::Model);
+		assert_eq!(Kind::sniff(Path::new("house.obj"), b"v 0 0 0\nv 1 0 0\n"), Kind::Model);
+		let coff = b"\x64\x86\x03\0\0\0\0\0.text\0\0\0";
+		assert_eq!(Kind::sniff(Path::new("main.obj"), coff), Kind::Hex);
+		assert_eq!(Kind::sniff(Path::new("notes.ply"), b"not a model\n"), Kind::Code);
+		assert_eq!(Kind::sniff(Path::new("blob.ply"), b"\0\x01\x02"), Kind::Hex);
+		assert_eq!(Kind::guess(Path::new("HOUSE.OBJ")), Kind::Model);
+		let wrl = b"#VRML V2.0 utf8\nShape { geometry Box {} }\n";
+		assert_eq!(Kind::sniff(Path::new("scene.wrl"), wrl), Kind::Model);
+		assert_eq!(Kind::sniff(Path::new("scene.txt"), wrl), Kind::Model);
+		assert_eq!(Kind::guess(Path::new("world.vrml")), Kind::Model);
+		assert_eq!(Kind::sniff(Path::new("scene.wrl"), b"Shape {}\n"), Kind::Code);
+		assert_eq!(Kind::modes(Kind::Model, false), &[Mode::Model, Mode::Text, Mode::Hex]);
+		assert_eq!(Mode::parse(Mode::Model.name()), Some(Mode::Model));
+	}
+
+	#[test]
+	fn compressed_models_by_name_and_signature() {
+		let gz = b"\x1f\x8b\x08\0\0\0\0\0\0\x03";
+		for name in ["scene.wrl.gz", "scene.wrz", "SCAN.PLY.GZ", "house.obj.gz", "world.x3dvz"] {
+			assert_eq!(Kind::guess(Path::new(name)), Kind::Model, "{name}");
+			assert_eq!(Kind::sniff(Path::new(name), gz), Kind::Model, "{name}");
+		}
+		// A gzipped `.wrl` is a compressed model too.
+		assert_eq!(Kind::sniff(Path::new("scene.wrl"), gz), Kind::Model);
+		assert_eq!(Kind::guess(Path::new("world.x3dv")), Kind::Model);
+		// Unrelated gzip stays binary; a bare `.gz` names no model.
+		assert_eq!(Kind::sniff(Path::new("logs.tar.gz"), gz), Kind::Hex);
+		assert_eq!(Kind::sniff(Path::new("notes.gz"), gz), Kind::Hex);
+		assert_eq!(Kind::guess(Path::new("archive.gz")), Kind::Code);
+		// A `.wrz` holding plain VRML is still one.
+		let wrl = b"#VRML V2.0 utf8\nGroup {}\n";
+		assert_eq!(Kind::sniff(Path::new("scene.wrz"), wrl), Kind::Model);
 	}
 
 	#[test]

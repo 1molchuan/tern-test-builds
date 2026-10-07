@@ -27,6 +27,9 @@
 //!   view (`file:` loads scoped to the file), or the External card where there
 //!   is none.
 //! - `image`: the view itself: DOM, input, toolbar controls, facts.
+//! - `model`: [`ModelView`], 3D models (OBJ, PLY, VRML97/X3D Classic, gzip too)
+//!   on an orbiting stage, their MTL materials, inlined scenes and textures
+//!   loaded through the host's assets.
 //!
 //! [`limits::IMAGE_RING`]: crate::limits::IMAGE_RING
 
@@ -36,6 +39,7 @@ mod external;
 mod image;
 pub mod link;
 mod meta;
+mod model;
 mod paint;
 mod pyramid;
 mod vector;
@@ -44,3 +48,4 @@ pub use camera::STEPS as ZOOM_STEPS;
 pub use external::{ExternalView, file_url};
 pub use image::{ImageFacts, ImageView, Zoom, copy_color, copy_diagram, copy_image};
 pub use link::Link;
+pub use model::{ModelFacts, ModelView};

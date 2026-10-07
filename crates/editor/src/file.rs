@@ -47,7 +47,7 @@ use crate::{
 	document::Document,
 	hex::HexView,
 	host::{EditorHost, MenuContext, MenuEntry, Waker, encoding_entries, line_ending_entries},
-	media::{ExternalView, ImageView},
+	media::{ExternalView, ImageView, ModelView},
 };
 
 /// How long a load may take before the skeleton shows (ms): quick loads
@@ -285,6 +285,8 @@ pub struct FileView {
 	/// The image view (images; SVG in Image mode, and its live preview
 	/// beside the source in Source mode), mounted on first need.
 	image:          Option<ImageView>,
+	/// The 3D model viewer (Model mode), mounted on first need.
+	model:          Option<ModelView>,
 	/// The platform reader/player of PDFs, video and audio (External
 	/// mode), mounted on first need.
 	external:       Option<ExternalView>,
@@ -303,6 +305,13 @@ pub struct FileView {
 	prefs:          Option<Prefs>,
 	/// The bytes the image view shows.
 	image_bytes:    Option<Arc<[u8]>>,
+	/// The bytes the model view shows (a binary model).
+	model_bytes:    Option<Arc<[u8]>>,
+	/// The document version the model view shows (a text model).
+	model_seen:     Option<u64>,
+	/// The file came as bytes, not text: a binary model offers no Text
+	/// mode.
+	binary:         bool,
 	/// The bytes the hex view shows.
 	hex_bytes:      Option<Arc<[u8]>>,
 	/// The source the hex view pages.
@@ -432,6 +441,7 @@ impl FileView {
 			updated: None,
 			rendered,
 			image: None,
+			model: None,
 			external: None,
 			code: None,
 			markdown: None,
@@ -440,6 +450,9 @@ impl FileView {
 			waker,
 			prefs: None,
 			image_bytes: None,
+			model_bytes: None,
+			model_seen: None,
+			binary: false,
 			hex_bytes: None,
 			hex_source: None,
 			hex_seen: None,
@@ -477,6 +490,49 @@ impl FileView {
 		self
 			.image
 			.get_or_insert_with(|| ImageView::mount(ui, body, tools, id))
+	}
+
+	/// The model view, when mounted.
+	pub const fn model_mut(&mut self) -> Option<&mut ModelView> {
+		self.model.as_mut()
+	}
+
+	/// Mounts the model view into the body (and its controls into the
+	/// tools slot) unless it is there.
+	pub fn ensure_model<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ModelView {
+		let (body, tools, id) = (self.body, self.tools, self.id);
+		if self.model.is_none() {
+			// Its controls join the bar.
+			self.fitting.widths = None;
+		}
+		self
+			.model
+			.get_or_insert_with(|| ModelView::mount(ui, body, tools, id))
+	}
+
+	/// Shows a text model's `doc` in the model view once it loaded, unless
+	/// that version shows already (a reload parses again; the camera
+	/// stays).
+	fn show_model_text<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		self.ensure_model(ui);
+		let loaded = self.shown.as_ref().is_none_or(|s| s.load == Load::Ready);
+		if !loaded || self.model_seen == Some(doc.version) {
+			return;
+		}
+		let _span = tracing::trace_span!("model_text", bytes = doc.text.len()).entered();
+		self.model_seen = Some(doc.version);
+		self.model_bytes = None;
+		let bytes: Arc<[u8]> = Arc::from(doc.text.text(0..doc.text.len()).as_bytes());
+		let name = self.shown_path();
+		let waker = self.waker.clone();
+		if let Some(model) = self.model.as_mut() {
+			model.load(ui, bytes, &name, &waker);
+		}
+	}
+
+	/// The shown file's path (empty before its status).
+	fn shown_path(&self) -> String {
+		self.shown.as_ref().map_or_default(|s| s.path.clone())
 	}
 
 	/// The external view, when mounted.
@@ -642,7 +698,8 @@ impl FileView {
 		let image =
 			!image || (self.svg_since.is_none() && self.image.as_ref().is_none_or(ImageView::settled));
 		let hex = self.mode != Mode::Hex || self.hex.as_ref().is_none_or(HexView::settled);
-		image && hex
+		let model = self.mode != Mode::Model || self.model.as_ref().is_some_and(ModelView::settled);
+		image && hex && model
 	}
 
 	/// The shown view's git baseline and change count, as the chip shows
@@ -826,6 +883,7 @@ impl FileView {
 			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::summary),
 			Mode::Rendered => self.markdown.as_ref().map(|md| md.summary().to_owned()),
 			Mode::Image => self.image.as_ref().map(ImageView::summary),
+			Mode::Model => self.model.as_ref().map(ModelView::summary),
 			Mode::Hex => self.hex.as_ref().map(HexView::summary),
 			Mode::External | Mode::Card => None,
 		}
@@ -838,6 +896,15 @@ impl FileView {
 	pub fn image_facts(&self) -> Option<crate::ImageFacts> {
 		(self.mode == Mode::Image)
 			.then(|| self.image.as_ref().map(ImageView::facts))
+			.flatten()
+	}
+
+	/// The model's status facts while the model is shown (the status bar's
+	/// file variant for models: `OBJ · 245 KB` · `12,345 vertices` ·
+	/// `24,576 triangles`); `None` in other modes.
+	pub fn model_facts(&self) -> Option<crate::ModelFacts> {
+		(self.mode == Mode::Model)
+			.then(|| self.model.as_ref().map(ModelView::facts))
 			.flatten()
 	}
 
@@ -884,7 +951,13 @@ impl FileView {
 		let Some(doc) = doc else {
 			return;
 		};
+		if self.binary {
+			self.binary = false;
+			self.chrome = None;
+			self.apply_chrome(ui);
+		}
 		match self.mode {
+			Mode::Model => self.show_model_text(ui, doc),
 			Mode::Rendered => {
 				let (body, id, waker) = (self.body, self.id, self.waker.clone());
 				let fresh = self.markdown.is_none();
@@ -975,10 +1048,23 @@ impl FileView {
 	/// Shows a binary file's `bytes` (images, hex); cheap when they are the
 	/// bytes already shown.
 	pub fn show_bytes<A: EditorHost>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>) {
+		if !self.binary {
+			self.binary = true;
+			self.chrome = None;
+		}
 		self.apply_chrome(ui);
 		self.sync_views(ui);
 		let same = |shown: &Option<Arc<[u8]>>| shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, bytes));
 		match self.mode {
+			Mode::Model if !same(&self.model_bytes) => {
+				self.model_bytes = Some(Arc::clone(bytes));
+				self.model_seen = None;
+				let name = self.shown_path();
+				let waker = self.waker.clone();
+				self
+					.ensure_model(ui)
+					.load(ui, Arc::clone(bytes), &name, &waker);
+			},
 			Mode::Image if !same(&self.image_bytes) => {
 				self.image_bytes = Some(Arc::clone(bytes));
 				let name = self
@@ -1061,6 +1147,9 @@ impl FileView {
 		}
 		if let Some(hex) = &self.hex {
 			ui.toggle_class(hex.root(), "ed-off", self.mode != Mode::Hex);
+		}
+		if let Some(model) = &self.model {
+			ui.toggle_class(model.root(), "ed-off", self.mode != Mode::Model);
 		}
 		if let Some(external) = &self.external {
 			ui.toggle_class(
@@ -1175,6 +1264,9 @@ impl FileView {
 		if let Some(image) = self.image.take() {
 			image.unmount(ui);
 		}
+		if let Some(model) = self.model.take() {
+			model.unmount(ui);
+		}
 		if let Some(external) = self.external.take() {
 			external.unmount(ui);
 		}
@@ -1184,6 +1276,9 @@ impl FileView {
 		self.opening = None;
 		self.updated = None;
 		self.image_bytes = None;
+		self.model_bytes = None;
+		self.model_seen = None;
+		self.binary = false;
 		self.hex_bytes = None;
 		self.hex_source = None;
 		self.hex_seen = None;
@@ -1227,6 +1322,7 @@ impl FileView {
 				.map(crate::markdown::MarkdownEditor::root),
 			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::root),
 			Mode::Image => self.image.as_ref().map(ImageView::root),
+			Mode::Model => self.model.as_ref().map(ModelView::root),
 			Mode::Hex => self.hex.as_ref().map(HexView::root),
 			Mode::External | Mode::Card => Some(self.root),
 		};
@@ -1251,6 +1347,11 @@ impl FileView {
 					image.focus(ui);
 				}
 			},
+			Mode::Model => {
+				if let Some(model) = &self.model {
+					model.focus(ui);
+				}
+			},
 			Mode::Hex => {
 				if let Some(hex) = self.hex.as_mut() {
 					hex.focus(ui);
@@ -1261,14 +1362,17 @@ impl FileView {
 	}
 
 	/// An asset the document referenced arrived (`Err`: why it could not
-	/// be read): rendered Markdown shows it in place.
+	/// be read): rendered Markdown shows it in place; a model applies its
+	/// material library or texture.
 	pub fn asset<A: EditorHost>(
 		&mut self,
 		ui: &mut Ui<A>,
 		path: &str,
 		bytes: Result<Arc<[u8]>, String>,
 	) {
-		if let Some(md) = self.markdown.as_mut() {
+		if let Some(model) = self.model.as_mut() {
+			model.asset(ui, path, bytes);
+		} else if let Some(md) = self.markdown.as_mut() {
 			md.asset(ui, path, bytes);
 		}
 	}
@@ -1539,6 +1643,14 @@ impl FileView {
 					more = true;
 				}
 			}
+			// A text model shows once its text loaded (a peek's status
+			// follows its text).
+			if self.mode == Mode::Model && self.model_seen != Some(doc.version) {
+				self.show_model_text(ui, doc);
+			}
+		}
+		if let Some(model) = self.model.as_mut().filter(|_| self.mode == Mode::Model) {
+			more |= model.tick(ui, now);
 		}
 		if let Some(image) = self
 			.image
@@ -1589,7 +1701,12 @@ impl FileView {
 	/// differ; else only its selection moves). A no-op while the spec and
 	/// keys are the ones applied.
 	fn apply_chrome<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let spec = chrome(self.kind, self.mode, self.rendered);
+		let mut spec = chrome(self.kind, self.mode, self.rendered);
+		if self.kind == Kind::Model && self.binary {
+			// A binary model has no text to show.
+			spec.modes = &[];
+			spec.seg_title = "";
+		}
 		let keys = A::mode_keys();
 		let old = self.chrome.replace(spec);
 		let keys_old = std::mem::replace(&mut self.mode_keys, keys.clone());
@@ -1652,6 +1769,7 @@ impl FileView {
 		let icon = match next {
 			Mode::Rendered => stencil_icons::Icon::Eye,
 			Mode::Image => stencil_icons::Icon::Image,
+			Mode::Model => stencil_icons::Icon::Cube,
 			_ => stencil_icons::Icon::Code,
 		};
 		Component::<A>::mount(icon, ui, r.root);
@@ -1966,15 +2084,19 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 		Kind::Markdown if rendered => (&[Mode::Rendered, Mode::Source], "Rendered or source"),
 		Kind::Markdown => (&[Mode::Source, Mode::Rendered], "Rendered or source"),
 		Kind::Vector => (&[Mode::Image, Mode::Source], "Image or source"),
+		Kind::Model => (&[Mode::Model, Mode::Text], "Model or source"),
 		_ => (&[], ""),
 	};
-	let offered = matches!(mode, Mode::Rendered | Mode::Source | Mode::Image) && !modes.is_empty();
+	// Each kind's modes are its everyday views: one of them shows.
+	let offered =
+		matches!(mode, Mode::Rendered | Mode::Source | Mode::Image | Mode::Model | Mode::Text)
+			&& !modes.is_empty();
 	Chrome {
 		kind,
 		mode,
 		modes: if offered { modes } else { &[] },
 		seg_title: if offered { seg_title } else { "" },
-		tools: matches!(mode, Mode::Image),
+		tools: matches!(mode, Mode::Image | Mode::Model),
 	}
 }
 
@@ -2001,6 +2123,7 @@ const fn kind_name(kind: Kind) -> &'static str {
 		Kind::Markdown => "markdown",
 		Kind::Image => "image",
 		Kind::Vector => "svg",
+		Kind::Model => "model",
 		Kind::Hex => "hex",
 		Kind::External => "external",
 		Kind::Unsupported => "unsupported",
@@ -2014,6 +2137,7 @@ const fn mode_label(mode: Mode) -> &'static str {
 		Mode::Rendered => "Rendered",
 		Mode::Source => "Source",
 		Mode::Image => "Image",
+		Mode::Model => "Model",
 		Mode::Hex => "Hex",
 		Mode::External => "Preview",
 		Mode::Card => "Info",
@@ -2335,7 +2459,9 @@ impl FileView {
 			rows.push(MenuEntry::new("Copy as Markdown", "", FileAction::CopyAsMarkdown));
 			return rows;
 		}
-		let text = self.kind.is_text() && self.mode != Mode::Hex;
+		// A text model's source is a buffer like any text.
+		let text = (self.kind.is_text() && self.mode != Mode::Hex)
+			|| (self.kind == Kind::Model && self.mode == Mode::Text);
 		if text {
 			rows.push(MenuEntry::new("Save", "CmdOrCtrl+S", FileAction::Save));
 			rows.push(MenuEntry::new("Save As…", "Alt+Shift+CmdOrCtrl+S", FileAction::SaveAs));

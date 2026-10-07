@@ -27,7 +27,7 @@ pub use host::{
 	line_ending_entries,
 };
 pub use kind::{Kind, Mode, SNIFF_LEN};
-pub use media::{ImageFacts, ImageView, Zoom};
+pub use media::{ImageFacts, ImageView, ModelFacts, ModelView, Zoom};
 
 /// The views' stylesheets `(name, css)`, in cascade order; hosts add them
 /// after kit's (Tern: after its own).

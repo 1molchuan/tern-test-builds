@@ -21,6 +21,7 @@ stencil-image.workspace = true
 stencil-kit.workspace = true
 stencil-markdown.workspace = true
 stencil-math.workspace = true
+stencil-mesh.workspace = true
 stencil-text.workspace = true
 stencil-textbuf.workspace = true
 stencil-ui.workspace = true

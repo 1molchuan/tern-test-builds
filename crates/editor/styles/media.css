@@ -1,4 +1,4 @@
-/* stencil-editor: the image view (`stencil_editor::media`).
+/* stencil-editor: the image and 3D model views (`stencil_editor::media`).
    The stage is painted (checkerboard, tiles, pixel grid): nothing here is
    touched per frame. Controls: the zoom menu and ⓘ in the toolbar's tools
    slot, the animation strip over the image, the ⓘ popover. */
@@ -257,6 +257,154 @@
 	}
 }
 
+/* ---------- 3D models: an orbiting stage over a soft floor of light; the
+   materials without a color of their own take --m3d-base, a clay gray that
+   reads on either theme's stage */
+.ed-mdl {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	background: radial-gradient(
+		120% 90% at 50% 38%,
+		light-dark(rgba(0, 0, 0, 0), rgba(255, 255, 255, 0.045)) 0,
+		light-dark(rgba(0, 0, 0, 0.045), rgba(0, 0, 0, 0.16)) 100%
+	);
+}
+.ed-mdl-stage {
+	--m3d-base: light-dark(#8a8f99, #c9cbd1);
+	position: absolute;
+	inset: 0;
+	outline: none;
+	touch-action: none;
+	cursor: grab;
+	&.dragging {
+		cursor: grabbing;
+	}
+	&:focus-visible {
+		box-shadow:
+			inset 0 0 0 1px var(--accent),
+			inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
+	}
+}
+.ed[data-mode='hex'] .ed-mdl,
+.ed[data-mode='text'] .ed-mdl {
+	display: none;
+}
+/* loading: a cube breathes in the middle (only past 50 ms) */
+.ed-mdl-ph {
+	position: absolute;
+	inset: 0;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	pointer-events: none;
+	color: var(--t3);
+	.ico {
+		width: 28px;
+		height: 28px;
+		animation: edMdlBreathe 1.4s var(--ease) infinite alternate;
+	}
+	&.on {
+		display: flex;
+	}
+}
+@keyframes edMdlBreathe {
+	from {
+		opacity: 0.35;
+	}
+	to {
+		opacity: 0.8;
+	}
+}
+/* the file cannot be read: why, where the model would be */
+.ed-mdl-err {
+	position: absolute;
+	inset: 0;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	text-align: center;
+	font-size: 13px;
+	color: var(--t2);
+	&.on {
+		display: flex;
+	}
+}
+.ed-mdl-tools {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+/* the popover's materials and what did not load */
+.ed-mdl-sec {
+	margin-top: 12px;
+}
+.ed-mdl-h {
+	margin-bottom: 6px;
+	font-size: 12px;
+	color: var(--t3);
+}
+.ed-mdl-list {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		font-size: 12px;
+	}
+}
+.ed-mdl-sw {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	border-radius: 3px;
+	box-shadow: inset 0 0 0 1px light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.16));
+	&.none {
+		background: repeating-linear-gradient(
+			135deg,
+			var(--l2) 0 2px,
+			transparent 2px 4px
+		);
+	}
+}
+.ed-mdl-mn {
+	flex: none;
+	max-width: 55%;
+	font: 12px var(--mono);
+	color: var(--t1);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	user-select: text;
+}
+.ed-mdl-mx {
+	flex: 1;
+	min-width: 0;
+	text-align: right;
+	font: 12px var(--mono);
+	color: var(--t3);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	.missing &,
+	.ed-mdl-miss & {
+		color: var(--warn);
+	}
+}
+.ed-mdl-miss .ed-mdl-mn {
+	max-width: 60%;
+	color: var(--t2);
+}
+
 /* ---------- external files: the platform's reader or player fills the body */
 .ed-ext {
 	position: relative;
@@ -285,9 +433,10 @@
 	pointer-events: none;
 }
 
-/* ---------- picture in picture: a glance is fitted and untouchable */
+/* ---------- picture in picture: a glance is fitted (a model home) and untouchable */
 .pip-glance {
-	.ed-img-stage {
+	.ed-img-stage,
+	.ed-mdl-stage {
 		pointer-events: none;
 	}
 	.ed-anim,
