@@ -2003,6 +2003,22 @@ impl View {
 			.find(|&a| ui.parent(a) == Some(dock))
 	}
 
+	/// Where what `main` shows across `band` (viewport px, top and bottom)
+	/// starts: the left edge (viewport px) of its leftmost child there,
+	/// which a chat style lays on a measure centered in a wide pane
+	/// ([`Chat`]). `None` while none shows there.
+	pub fn left<A: 'static>(&self, ui: &mut Ui<A>, band: [f32; 2]) -> Option<f32> {
+		let main = self.st.borrow().regions[0];
+		(0..ui.children(main).len())
+			.map(|i| {
+				let el = ui.children(main)[i];
+				ui.rect(el)
+			})
+			.filter(|r| r.w > 0.0 && r.h > 0.0 && r.y < band[1] && r.y + r.h > band[0])
+			.map(|r| r.x)
+			.reduce(f32::min)
+	}
+
 	/// The natural height of `main` (px, after layout).
 	pub fn height<A: 'static>(&self, ui: &mut Ui<A>) -> f32 {
 		let main = self.st.borrow().regions[0];

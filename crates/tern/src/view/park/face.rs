@@ -8,6 +8,10 @@
 //! at a time from a queue ([`want`]) in the post-layout pass ([`fit`]),
 //! never while the hand moves; a failed one keeps the old face. Browser
 //! pages are native views no capture sees: their cards show their tile.
+//!
+//! A face shows its pane from where its content starts ([`content_left`]):
+//! a terminal's rows at its left edge, omp's chat on the measure it
+//! centers in a wide pane.
 
 use std::rc::Rc;
 
@@ -31,6 +35,9 @@ pub(super) struct Face {
 	pub pane: u64,
 	/// Its box when captured (px).
 	size:     [f32; 2],
+	/// How far into the box its content started (px, [`content_left`]):
+	/// the face shows it from there.
+	left:     f32,
 	/// How far down the box its caret's row ended (px): the face shows the
 	/// rows up to there, where a terminal's latest output is.
 	caret:    Option<f32>,
@@ -42,11 +49,14 @@ pub(super) struct Face {
 
 impl Face {
 	/// The face's painter: the pane scaled to cover the card's face from
-	/// its left edge, down to its caret's row (else from its top).
+	/// where its content starts, down to its caret's row (else from its
+	/// top).
 	pub fn painter(&self) -> Option<Painter> {
 		let shot = self.shot.clone()?;
-		let (size, caret) = (self.size, self.caret);
-		Some(Rc::new(move |cx: &mut PaintCx<'_>| cover(&shot, size, caret, cx.scene, cx.content)))
+		let (size, left, caret) = (self.size, self.left, self.caret);
+		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
+			cover(&shot, size, left, caret, cx.scene, cx.content);
+		}))
 	}
 }
 
@@ -55,6 +65,9 @@ const BELOW_CARET: f32 = 10.0;
 /// The smallest a face draws its pane, so its text stays legible: a face
 /// then shows the start of the rows by the caret, not the whole pane.
 const MIN_SCALE: f32 = 0.42;
+/// Room left before the content's left edge in a face (px of the pane): a
+/// terminal's rows have as much from its edge.
+const BESIDE_CONTENT: f32 = crate::profile::GRID.padding.0;
 
 /// The scale a face of `rect` draws a `size` px pane at: covering it, and
 /// no smaller than [`MIN_SCALE`].
@@ -69,11 +82,19 @@ fn top_shown(size: [f32; 2], caret: Option<f32>, shown: f32) -> f32 {
 	(end - shown).clamp(0.0, (size[1] - shown).max(0.0))
 }
 
+/// The left of the part of a `size` px pane a face `shown` px of the pane
+/// wide shows: from where its content starts (`left`, and a little room),
+/// as far as its right edge allows.
+fn left_shown(size: [f32; 2], left: f32, shown: f32) -> f32 {
+	(left - BESIDE_CONTENT).clamp(0.0, (size[0] - shown).max(0.0))
+}
+
 /// Draws capture `shot` of a `size` px box over `rect`, covering it from
-/// its left edge down to `caret` ([`top_shown`]).
+/// `left` ([`left_shown`]) down to `caret` ([`top_shown`]).
 fn cover(
 	shot: &Snapshot,
 	size: [f32; 2],
+	left: f32,
 	caret: Option<f32>,
 	scene: &mut gfx::Scene,
 	rect: gfx::Rect,
@@ -85,7 +106,8 @@ fn cover(
 		return;
 	}
 	let k = scale(size, [rect.w, rect.h]);
-	let (x, y) = (rect.x, rect.y - top_shown(size, caret, rect.h / k) * k);
+	let x = rect.x - left_shown(size, left, rect.w / k) * k;
+	let y = rect.y - top_shown(size, caret, rect.h / k) * k;
 	scene.push_clip(rect, gfx::Radii::ZERO);
 	shot.draw(scene, gfx::Rect::new(x + ink.x * k, y + ink.y * k, ink.w * k, ink.h * k), 1.0);
 	scene.pop_clip();
@@ -100,6 +122,19 @@ fn caret_end(app: &mut Tern, pane: u64, root: NodeId) -> Option<f32> {
 	Some(cell.y + cell.h - ui.rect(root).y)
 }
 
+/// How far into pane view `root` its content starts (px): where its
+/// surfaces lay out what they show across it ([`surface::left`]), as omp's
+/// chat reads on a measure centered in a wide pane; else its left edge,
+/// where a terminal's rows start.
+fn content_left(app: &mut Tern, pane: u64, root: NodeId) -> f32 {
+	let Tern { ui, stage, .. } = app;
+	let Some(views) = stage.surfaces(pane) else {
+		return 0.0;
+	};
+	let r = ui.rect(root);
+	surface::left(ui, views, [r.y, r.y + r.h]).map_or(0.0, |x| (x - r.x).max(0.0))
+}
+
 /// A capture under way.
 pub(super) struct Taking {
 	/// The pane.
@@ -110,6 +145,8 @@ pub(super) struct Taking {
 	root:     NodeId,
 	/// Its box (px).
 	size:     [f32; 2],
+	/// Where its content starts ([`Face::left`]).
+	left:     f32,
 	/// Where its caret's row ends ([`Face::caret`]).
 	caret:    Option<f32>,
 	/// The screen version it captures.
@@ -207,6 +244,7 @@ pub(super) fn take(app: &mut Tern, pane: u64) {
 		return;
 	}
 	let version = version(app, pane);
+	let left = content_left(app, pane, root);
 	let caret = caret_end(app, pane, root);
 	app.park.token = app.park.token.wrapping_add(1);
 	let token = app.park.token;
@@ -219,7 +257,7 @@ pub(super) fn take(app: &mut Tern, pane: u64) {
 		});
 	app.park
 		.taking
-		.push(Taking { pane, token, root, size, caret, version, hidden });
+		.push(Taking { pane, token, root, size, left, caret, version, hidden });
 }
 
 /// Draws hidden pane `pane`'s grid at the box it was just laid out at,
@@ -277,6 +315,7 @@ fn develop(app: &mut Tern, token: u64, shot: &Snapshot) {
 		let face = Face {
 			pane:    t.pane,
 			size:    t.size,
+			left:    t.left,
 			caret:   t.caret,
 			shot:    Some(shot.clone()),
 			version: t.version,
@@ -365,5 +404,19 @@ mod tests {
 		assert_eq!(top_shown(size, None, 200.0), 0.0);
 		// A face taller than the pane shows it whole.
 		assert_eq!(top_shown(size, Some(590.0), 900.0), 0.0);
+	}
+
+	#[test]
+	fn a_face_starts_where_the_content_does() {
+		let size = [1800.0, 600.0];
+		// A terminal's rows start at its left edge.
+		assert_eq!(left_shown(size, 0.0, 350.0), 0.0);
+		// A chat's measure centered in a wide pane: from its left edge,
+		// with the room a terminal's rows have.
+		assert_eq!(left_shown(size, 460.0, 350.0), 450.0);
+		// No further than the pane's right edge allows.
+		assert_eq!(left_shown(size, 1700.0, 350.0), 1450.0);
+		// A face wider than the pane shows it whole.
+		assert_eq!(left_shown(size, 460.0, 2000.0), 0.0);
 	}
 }

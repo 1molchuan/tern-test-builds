@@ -933,6 +933,19 @@ pub fn fit<A: stencil_ui::HasUi>(
 	resized
 }
 
+/// Where the content pane `views` show across `band` starts.
+///
+/// `band` is viewport px, top and bottom; the result is the left edge
+/// (viewport px) of the leftmost of their `main` regions' content there
+/// ([`View::left`]), `None` while they show none there.
+pub fn left<A: 'static>(ui: &mut Ui<A>, views: &Views, band: [f32; 2]) -> Option<f32> {
+	views
+		.mounted
+		.iter()
+		.filter_map(|m| m.view.left(ui, band))
+		.reduce(f32::min)
+}
+
 /// Refreshes a hidden primary at its real, temporarily laid-out geometry.
 /// Unlike `fit`, this never resizes the terminal, moves its input field,
 /// consumes view outputs, sends visibility/viewport events or commits the
