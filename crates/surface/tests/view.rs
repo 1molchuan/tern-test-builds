@@ -668,8 +668,9 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 	let image = pane.el("image").expect("placeholder drawn");
 	assert!(pane.app.ui.has_class(image, "missing"));
 
+	// The blob comes after the frame (a `blobs` query finding it in the blob
+	// cache): the image draws without its node changing again.
 	pane.screen.feed(&wide_wire);
-	pane.frame(json!([["set", "image", {"alt": "arrived"}]]));
 	pane.sync(None);
 	assert!(pane.app.ui.has_class(image, "missing"), "the native miss returns before upload");
 	assert!(!pane.app.ui.has_class(image, "sf-zoom"), "loading is not a fake drawn image");

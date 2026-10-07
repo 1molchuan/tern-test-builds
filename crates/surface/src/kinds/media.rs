@@ -24,11 +24,11 @@
 //!   and back does not decode it again. Raster misses decode on a bounded
 //!   native worker pool, showing a loading card until a weak-view callback
 //!   installs the pixels. wasm defers decoding to a `ui.after(0)` callback. A
-//!   blob arriving after its image drew shows on the node's next change.
-//!   `builtin` names an image Tern ships ([`BUILTIN_IMAGES`]), drawn instead of
-//!   any blob. A click on a drawn blob image (`.sf-zoom`, a zoom-in cursor)
-//!   zooms it (the `zoom` action: [`crate::Output::Zoom`]) unless the node has
-//!   a click action of its own.
+//!   blob arriving after its image drew (a program may send the frame first)
+//!   shows on the next sync ([`arrived`]). `builtin` names an image Tern ships
+//!   ([`BUILTIN_IMAGES`]), drawn instead of any blob. A click on a drawn blob
+//!   image (`.sf-zoom`, a zoom-in cursor) zooms it (the `zoom` action:
+//!   [`crate::Output::Zoom`]) unless the node has a click action of its own.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -604,6 +604,35 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	size_image(ui, el, s, &shown);
 	s.shown = Some(shown);
+}
+
+/// Draws again the mounted images whose blob was absent and is in the store
+/// now; [`crate::View::sync`] calls it when blobs came since it last did.
+/// Returns whether any did.
+pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let surfaces = cx.env.surfaces;
+	let waiting: Vec<String> = cx
+		.st
+		.nodes
+		.iter()
+		.filter(|(_, m)| m.kind == Kind::Image)
+		.filter_map(|(id, m)| {
+			let s = m.state.as_ref()?.downcast_ref::<ImageState>()?;
+			let blob = &s.shown.as_ref()?.blob;
+			(!s.raster && !s.vector && surfaces.blob(blob).is_some()).then(|| id.clone())
+		})
+		.collect();
+	for id in &waiting {
+		let Some(node) = cx.doc().get(id) else {
+			continue;
+		};
+		let Some(mut m) = cx.st.nodes.remove(id) else {
+			continue;
+		};
+		image(cx, node, &mut m);
+		cx.st.nodes.insert(id.clone(), m);
+	}
+	!waiting.is_empty()
 }
 
 /// Applies the latest sizing/name props, whether rendered or completed.

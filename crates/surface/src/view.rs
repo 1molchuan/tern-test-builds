@@ -739,6 +739,10 @@ pub struct State {
 	pass:                u64,
 	/// Shared raster uploads, retained briefly while blocks are virtualized.
 	pub(crate) images:   kinds::media::ImageCache,
+	/// [`Surfaces::blob_version`] the images were drawn with: a blob that
+	/// came since may be one a drawn image waits for
+	/// ([`kinds::media::arrived`]).
+	blob_version:        u64,
 	/// What windowed nodes a window unmounted measured of their items, by
 	/// node id: a remount starts from it, not from estimates. Pruned of
 	/// nodes gone from the document.
@@ -1216,6 +1220,7 @@ impl State {
 			&& self.role.as_deref() == surface.role()
 			&& self.app.as_deref() == env.surfaces.app()
 			&& self.sheets_version == surface.sheets_version()
+			&& self.blob_version == env.surfaces.blob_version()
 			&& self.drawn.as_ref().is_some_and(|d| d.holds(surface, env))
 	}
 
@@ -1544,6 +1549,7 @@ impl View {
 			flip_anim: None,
 			pass: 0,
 			images: kinds::media::ImageCache::default(),
+			blob_version: 0,
 			retained: FxHashMap::default(),
 			retained_at: u64::MAX,
 			runs: kinds::run::Runs::default(),
@@ -1820,6 +1826,11 @@ impl View {
 		changed |= decos;
 		sync_fold(&mut cx);
 		changed |= refocus(&mut cx);
+		let blobs = env.surfaces.blob_version();
+		if cx.st.blob_version != blobs {
+			cx.st.blob_version = blobs;
+			changed |= kinds::media::arrived(&mut cx);
+		}
 		sweep_orphans(&mut cx);
 		kinds::chrome::prune(cx.ui, cx.st, doc);
 		kinds::run::prune(cx.st, doc);

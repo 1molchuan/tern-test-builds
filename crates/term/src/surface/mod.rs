@@ -498,6 +498,8 @@ pub struct Surfaces {
 	pub(crate) blob_len:  usize,
 	/// Blob use counter.
 	pub(crate) blob_use:  u64,
+	/// Blobs newly stored ([`Surfaces::blob_version`]).
+	pub(crate) blobs_in:  u64,
 	/// Palette messages received (the next [`ProgramPalette::version`]).
 	pub(crate) palettes:  u64,
 	/// Stylesheet messages accepted (the next [`Surface::sheets_version`]).
@@ -637,6 +639,14 @@ impl Surfaces {
 		self.blobs.get(id)
 	}
 
+	/// Counts the blobs newly stored, never going back: a view that drew an
+	/// image before its blob came (a program may send the frame first) sees
+	/// it move and draws the image again.
+	#[must_use]
+	pub const fn blob_version(&self) -> u64 {
+		self.blobs_in
+	}
+
 	/// The host clock (ms) as last set.
 	#[must_use]
 	pub const fn clock(&self) -> u64 {
@@ -733,6 +743,7 @@ impl Surfaces {
 			return false;
 		}
 		self.blob_len += bytes.len();
+		self.blobs_in += 1;
 		self.blobs.insert(id, Blob { mime, bytes, used });
 		if self.blob_len <= MAX_BLOBS {
 			return true;
